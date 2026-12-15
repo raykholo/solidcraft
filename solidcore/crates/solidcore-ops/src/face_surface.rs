@@ -8,34 +8,27 @@
 
 use solidcore::kernel::Kernel;
 use solidcore::surface::face_evaluation as fe;
-use solidcore::surface::face_surface::{face_surface, FaceSurface as KernelFace};
+use solidcore::surface::face_surface::{FaceSurface as KernelFace, face_surface};
 use solidcore::surface::procedural_blend::convert::definition_surface;
 use solidcore_record::brep::{Brep, Loop, Surface};
 
 use crate::error::{Error, Result};
-use crate::session::{run, Answer};
+use crate::session::{Answer, run};
 
 /// Whether the natural orientations of two qualified coplanar supports oppose.
-pub fn opposed(
-    face: &solidcore_record::brep::Face,
-    support: &solidcore_record::brep::Face,
-) -> Result<bool> {
+pub fn opposed(face: &solidcore_record::brep::Face, support: &solidcore_record::brep::Face) -> Result<bool> {
     let evaluator = |surface: &Surface| {
         let surface = solidcore_convert::surface(surface).map_err(|_| Error::Argument)?;
         solidcore::eval::SurfaceEval::new(&surface).map_err(|_| Error::Argument)
     };
     let a = evaluator(&face.surface)?;
     let b = evaluator(&support.surface)?;
-    a.opposed_to(face.domain, &b, support.domain)
-        .ok_or(Error::Argument)
+    a.opposed_to(face.domain, &b, support.domain).ok_or(Error::Argument)
 }
 
 /// Give a planar tensor face an analytic support, projecting its existing
 /// boundary curves without changing their intervals or weights.
-pub fn planar_tensor(
-    face: &mut solidcore_record::brep::Face,
-    edges: &[solidcore_record::brep::Edge],
-) -> Result<bool> {
+pub fn planar_tensor(face: &mut solidcore_record::brep::Face, edges: &[solidcore_record::brep::Edge]) -> Result<bool> {
     use solidcore::eval::planar_tensor::PlanarTensor;
     let surface = solidcore_convert::surface(&face.surface).map_err(|_| Error::Argument)?;
     let evaluator = solidcore::eval::SurfaceEval::new(&surface).map_err(|_| Error::Argument)?;
@@ -59,29 +52,17 @@ pub fn planar_tensor(
     let domain = PlanarTensor::parameter_box(curves.iter()).ok_or(Error::Argument)?;
     let xyz = |p: solidcore::Vec3| [p.x, p.y, p.z];
     face.nurbs = None;
-    face.surface = Surface::Plane {
-        origin: xyz(plane.origin),
-        u_axis: xyz(plane.u),
-        v_axis: xyz(plane.v),
-    };
+    face.surface = Surface::Plane { origin: xyz(plane.origin), u_axis: xyz(plane.u), v_axis: xyz(plane.v) };
     face.domain = domain;
     face.loops = loops;
     Ok(true)
 }
 
 /// Exact spline evaluator and parameter map for a native surface record.
-pub fn eval_surface(
-    surface: &Surface,
-    domain: [[f64; 2]; 2],
-) -> Result<(
-    solidcore::eval::plan::EvalSurface,
-    solidcore::eval::surface_plan::Params,
-)> {
+pub fn eval_surface(surface: &Surface, domain: [[f64; 2]; 2]) -> Result<(solidcore::eval::plan::EvalSurface, solidcore::eval::surface_plan::Params)> {
     let surface = solidcore_convert::surface(surface).map_err(|_| Error::Argument)?;
     solidcore::eval::surface_plan::eval_surface(&surface, domain).map_err(|error| match error {
-        solidcore::eval::EvalError::Unsupported(_) => {
-            Error::Unsupported("the face has no supported exact evaluator")
-        }
+        solidcore::eval::EvalError::Unsupported(_) => Error::Unsupported("the face has no supported exact evaluator"),
         other => Error::Record(other.to_string()),
     })
 }
@@ -101,10 +82,7 @@ pub fn rectangular_trim(face: &solidcore_record::brep::Face, span: [[f64; 2]; 2]
     let [Loop::Edges { edges }] = face.loops.as_slice() else {
         return false;
     };
-    let curves: Vec<_> = edges
-        .iter()
-        .map(|edge| solidcore_convert::curve2(&edge.pcurve))
-        .collect();
+    let curves: Vec<_> = edges.iter().map(|edge| solidcore_convert::curve2(&edge.pcurve)).collect();
     solidcore::eval::planar_tensor::rectangular_trim(&curves, span)
 }
 
@@ -175,11 +153,7 @@ impl FaceSurface {
         // A blend is built on its net; a label on its form; a ball patch's loops, which the
         // kernel certifies on its sphere.
         let (label, form, definition) = match (&f.surface, &f.nurbs) {
-            (Surface::Blend { definition }, Some(net)) => (
-                conv(net)?,
-                None,
-                Some(solidcore_convert::blend::blend(definition)),
-            ),
+            (Surface::Blend { definition }, Some(net)) => (conv(net)?, None, Some(solidcore_convert::blend::blend(definition))),
             (Surface::Blend { .. } | Surface::Sweep { .. }, None) => return Err(Error::Argument),
             // A sweep is built on its net (its definition is not yet given back).
             (Surface::Sweep { .. }, Some(net)) => (conv(net)?, None, None),
@@ -191,44 +165,26 @@ impl FaceSurface {
                 if let Loop::Edges { edges } = l {
                     for u in edges {
                         let e = record.edges.get(u.edge as usize).ok_or(Error::Argument)?;
-                        boundary.push(
-                            solidcore_convert::curve(e.nurbs.as_ref().unwrap_or(&e.curve))
-                                .map_err(|_| Error::Argument)?,
-                        );
+                        boundary.push(solidcore_convert::curve(e.nurbs.as_ref().unwrap_or(&e.curve)).map_err(|_| Error::Argument)?);
                     }
                 }
             }
         }
         let domain = f.domain;
-        let labelled = !matches!(
-            f.surface,
-            Surface::Spline { .. }
-                | Surface::RationalSpline { .. }
-                | Surface::Blend { .. }
-                | Surface::Sweep { .. }
-        );
+        let labelled = !matches!(f.surface, Surface::Spline { .. } | Surface::RationalSpline { .. } | Surface::Blend { .. } | Surface::Sweep { .. });
         let surface_label = f.surface.clone();
         run("face_surface::of", move |k: &mut Kernel| {
             let mut made = face_surface(k, &label, form.as_ref(), domain, &boundary)?;
             if !made.trims {
-                return Ok(Err(Error::Unsupported(
-                    "a face whose (u, v) are its label's own",
-                )));
+                return Ok(Err(Error::Unsupported("a face whose (u, v) are its label's own")));
             }
             let exact = match &definition {
                 Some(definition) => match definition_surface(k, definition, &made.surface)? {
                     Ok(surface) => {
                         made.surface = surface;
                         match fe::circle_round_torus(k, &made)? {
-                            Some(t) => Exact::Torus {
-                                centre: triple(t.centre),
-                                axis: triple(t.axis),
-                                major: t.major,
-                                minor: t.minor,
-                            },
-                            None => Exact::Blend {
-                                bound: made.surface.certified_bound(),
-                            },
+                            Some(t) => Exact::Torus { centre: triple(t.centre), axis: triple(t.axis), major: t.major, minor: t.minor },
+                            None => Exact::Blend { bound: made.surface.certified_bound() },
                         }
                     }
                     Err(eps) => {
@@ -260,9 +216,7 @@ impl FaceSurface {
     ///
     /// The kernel's refusal of the evaluation.
     pub fn point(&self, uv: [f64; 2]) -> Result<[f64; 3]> {
-        run("face_surface::point", |k| {
-            fe::point(k, &self.face, uv).map(triple)
-        })
+        run("face_surface::point", |k| fe::point(k, &self.face, uv).map(triple))
     }
 
     /// The unit normal at the face's (u, v), `∂S/∂u × ∂S/∂v` made unit.
@@ -272,9 +226,7 @@ impl FaceSurface {
     /// [`Error::Degenerate`] where the partials are parallel; the kernel's refusal of the
     /// evaluation.
     pub fn normal(&self, uv: [f64; 2]) -> Result<[f64; 3]> {
-        run("face_surface::normal", |k| {
-            fe::normal(k, &self.face, uv).map(triple)
-        })
+        run("face_surface::normal", |k| fe::normal(k, &self.face, uv).map(triple))
     }
 
     /// The two principal curvatures `[k1, k2]` (1/mm, `k1 >= k2`) at the face's (u, v), signed
@@ -286,9 +238,7 @@ impl FaceSurface {
     /// The kernel's refusal at a singular point (a pole, an apex), where the fundamental forms
     /// degenerate, or of the evaluation.
     pub fn principal_curvatures(&self, uv: [f64; 2]) -> Result<[f64; 2]> {
-        run("face_surface::principal_curvatures", |k| {
-            fe::principal_curvatures(k, &self.face, uv)
-        })
+        run("face_surface::principal_curvatures", |k| fe::principal_curvatures(k, &self.face, uv))
     }
 
     /// The point of the face's surface nearest `p`, from the guess `guess` (the face's (u, v)),
@@ -302,11 +252,7 @@ impl FaceSurface {
     pub fn closest_point(&self, p: [f64; 3], guess: [f64; 2]) -> Result<Closest> {
         let p = solidcore::Vec3::new(p[0], p[1], p[2]);
         run("face_surface::closest_point", |k| {
-            fe::nearest(k, &self.face, p, guess).map(|n| Closest {
-                uv: n.uv,
-                point: triple(n.point),
-                distance: n.distance,
-            })
+            fe::nearest(k, &self.face, p, guess).map(|n| Closest { uv: n.uv, point: triple(n.point), distance: n.distance })
         })
     }
 
@@ -319,11 +265,7 @@ impl FaceSurface {
     pub fn closest_point_from_middle(&self, p: [f64; 3]) -> Result<Closest> {
         let p = solidcore::Vec3::new(p[0], p[1], p[2]);
         run("face_surface::closest_point_from_middle", |k| {
-            fe::nearest_from_middle(k, &self.face, p).map(|n| Closest {
-                uv: n.uv,
-                point: triple(n.point),
-                distance: n.distance,
-            })
+            fe::nearest_from_middle(k, &self.face, p).map(|n| Closest { uv: n.uv, point: triple(n.point), distance: n.distance })
         })
     }
 }
@@ -385,43 +327,11 @@ impl Analytic {
         use solidcore::query::same_surface::Analytic as K;
         let v = |p: [f64; 3]| solidcore::Vec3::new(p[0], p[1], p[2]);
         match self {
-            Self::Plane { point, normal } => K::Plane {
-                point: v(point),
-                normal: v(normal),
-            },
-            Self::Cylinder {
-                origin,
-                axis,
-                radius,
-            } => K::Cylinder {
-                origin: v(origin),
-                axis: v(axis),
-                radius,
-            },
-            Self::Cone {
-                apex,
-                axis,
-                half_angle,
-            } => K::Cone {
-                apex: v(apex),
-                axis: v(axis),
-                half_angle,
-            },
-            Self::Sphere { centre, radius } => K::Sphere {
-                centre: v(centre),
-                radius,
-            },
-            Self::Torus {
-                centre,
-                axis,
-                major,
-                minor,
-            } => K::Torus {
-                centre: v(centre),
-                axis: v(axis),
-                major,
-                minor,
-            },
+            Self::Plane { point, normal } => K::Plane { point: v(point), normal: v(normal) },
+            Self::Cylinder { origin, axis, radius } => K::Cylinder { origin: v(origin), axis: v(axis), radius },
+            Self::Cone { apex, axis, half_angle } => K::Cone { apex: v(apex), axis: v(axis), half_angle },
+            Self::Sphere { centre, radius } => K::Sphere { centre: v(centre), radius },
+            Self::Torus { centre, axis, major, minor } => K::Torus { centre: v(centre), axis: v(axis), major, minor },
         }
     }
 }
@@ -437,18 +347,9 @@ impl Analytic {
 /// [`Error::Refused`] for a `tol` that is negative or not finite, a box that is empty, not
 /// finite or of no extent, a number that is not finite, a direction of zero length, or a cone's
 /// half-angle of a right angle or more.
-pub fn same_surface(
-    a: Analytic,
-    b: Analytic,
-    tol: f64,
-    min: [f64; 3],
-    max: [f64; 3],
-) -> Result<bool> {
-    let region = solidcore::geom::extent3d::Extent3d::from_bounds(
-        min[0], min[1], min[2], max[0], max[1], max[2],
-    );
-    solidcore::query::same_surface::same_surface(&a.kernel(), &b.kernel(), tol, &region)
-        .map_err(crate::error::status)
+pub fn same_surface(a: Analytic, b: Analytic, tol: f64, min: [f64; 3], max: [f64; 3]) -> Result<bool> {
+    let region = solidcore::geom::extent3d::Extent3d::from_bounds(min[0], min[1], min[2], max[0], max[1], max[2]);
+    solidcore::query::same_surface::same_surface(&a.kernel(), &b.kernel(), tol, &region).map_err(crate::error::status)
 }
 
 /// Whether two revolved face surfaces (`PlacedRevolution` or `RationalSpline` recognised as a
@@ -460,17 +361,10 @@ pub fn same_surface(
 ///
 /// [`Error::Argument`] if either surface cannot convert; [`Error::Refused`] for a negative or
 /// non-finite tolerance.
-pub fn same_revolution(
-    a: &Surface,
-    a_out: bool,
-    b: &Surface,
-    b_out: bool,
-    tol: f64,
-) -> Result<bool> {
+pub fn same_revolution(a: &Surface, a_out: bool, b: &Surface, b_out: bool, tol: f64) -> Result<bool> {
     let a = solidcore_convert::surface(a).map_err(|_| Error::Argument)?;
     let b = solidcore_convert::surface(b).map_err(|_| Error::Argument)?;
-    solidcore::query::same_surface::same_revolution(&a, a_out, &b, b_out, tol)
-        .map_err(crate::error::status)
+    solidcore::query::same_surface::same_revolution(&a, a_out, &b, b_out, tol).map_err(crate::error::status)
 }
 
 /// The analytic surface `found` (a plane, cylinder, cone, sphere or torus a reader recognised in a
@@ -521,18 +415,10 @@ use solidcore::query::walls_square::Wall;
 /// there (no side faces out, a pole) makes it [`Draft::Other`]. `None` when `face` is past the
 /// record's or is not a plane.
 #[must_use]
-pub fn walls_draft_to(
-    body: &crate::Body,
-    order: &crate::order::Order,
-    record: &Brep,
-    face: usize,
-) -> Option<Draft> {
-    use solidcore::query::walls_square::{walls_draft, WallAt};
+pub fn walls_draft_to(body: &crate::Body, order: &crate::order::Order, record: &Brep, face: usize) -> Option<Draft> {
+    use solidcore::query::walls_square::{WallAt, walls_draft};
     let f = record.faces.get(face)?;
-    if !matches!(
-        f.surface,
-        Surface::Plane { .. } | Surface::PlaneThrough { .. }
-    ) {
+    if !matches!(f.surface, Surface::Plane { .. } | Surface::PlaneThrough { .. }) {
         return None;
     }
     let mut beside = Vec::new();
@@ -543,24 +429,12 @@ pub fn walls_draft_to(
         let Some(edge) = record.edges.get(e) else {
             return Some(Draft::Other);
         };
-        for g in edge
-            .uses
-            .iter()
-            .map(|u| u.face as usize)
-            .filter(|g| *g != face)
-        {
+        for g in edge.uses.iter().map(|u| u.face as usize).filter(|g| *g != face) {
             let at = (|| {
                 let normal = body.face_normal_at_edge(order, e, g).ok()?.value;
                 let face_normal = body.face_normal_at_edge(order, e, face).ok()?.value;
-                let wall = record
-                    .faces
-                    .get(g)
-                    .map_or(Wall::Other, |w| wall(&w.surface));
-                Some(WallAt {
-                    wall,
-                    normal,
-                    face_normal,
-                })
+                let wall = record.faces.get(g).map_or(Wall::Other, |w| wall(&w.surface));
+                Some(WallAt { wall, normal, face_normal })
             })();
             match at {
                 Some(at) => beside.push(at),
@@ -577,33 +451,11 @@ pub use solidcore::query::walls_square::Draft;
 /// takes it.
 fn wall(s: &Surface) -> Wall {
     match s {
-        Surface::Plane { u_axis, v_axis, .. } => Wall::Plane {
-            u: *u_axis,
-            v: *v_axis,
-        },
-        Surface::PlaneThrough {
-            origin,
-            u_point,
-            v_point,
-        } => Wall::PlaneThrough {
-            origin: *origin,
-            u_point: *u_point,
-            v_point: *v_point,
-        },
-        Surface::Cylinder { frame, .. } => Wall::Cylinder {
-            x: frame.x_axis,
-            y: frame.y_axis,
-        },
-        Surface::Cone { frame, .. } => Wall::Cone {
-            x: frame.x_axis,
-            y: frame.y_axis,
-        },
-        Surface::Spline { points, .. } => Wall::Net(
-            points
-                .iter()
-                .map(|row| row.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect())
-                .collect(),
-        ),
+        Surface::Plane { u_axis, v_axis, .. } => Wall::Plane { u: *u_axis, v: *v_axis },
+        Surface::PlaneThrough { origin, u_point, v_point } => Wall::PlaneThrough { origin: *origin, u_point: *u_point, v_point: *v_point },
+        Surface::Cylinder { frame, .. } => Wall::Cylinder { x: frame.x_axis, y: frame.y_axis },
+        Surface::Cone { frame, .. } => Wall::Cone { x: frame.x_axis, y: frame.y_axis },
+        Surface::Spline { points, .. } => Wall::Net(points.iter().map(|row| row.iter().map(|p| [p[0], p[1], p[2], 1.0]).collect()).collect()),
         Surface::RationalSpline { homogeneous, .. } => Wall::Net(homogeneous.clone()),
         _ => Wall::Other,
     }

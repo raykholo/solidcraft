@@ -581,9 +581,7 @@ impl BSplineFailure {
             | Self::ParameterOutside { .. }
             | Self::RoutineFailed => ErrorKind::Failed,
             Self::Missing(_) => ErrorKind::Missing,
-            Self::NotRational | Self::NotIntersectionCurve | Self::ArcKindUnsupported => {
-                ErrorKind::Unsupported
-            }
+            Self::NotRational | Self::NotIntersectionCurve | Self::ArcKindUnsupported => ErrorKind::Unsupported,
             Self::StageFailed | Self::Defect { .. } => ErrorKind::StageFailed,
         }
     }
@@ -592,56 +590,22 @@ impl BSplineFailure {
 impl core::fmt::Display for BSplineFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::ArcCentresApart {
-                distance,
-                tolerance,
-            } => write!(
-                f,
-                "the arcs' centres are {distance} apart, farther than {tolerance}"
-            ),
+            Self::ArcCentresApart { distance, tolerance } => write!(f, "the arcs' centres are {distance} apart, farther than {tolerance}"),
             Self::ArcKindUnsupported => f.write_str("an arc is neither a B-spline nor an ellipse"),
-            Self::ArcLoopDegenerate {
-                radius,
-                facing,
-                tolerance,
-            } => write!(
-                f,
-                "the arcs' radius {radius} or their facing {facing} is not above {tolerance}"
-            ),
-            Self::ArcRadiiDiffer {
-                radius,
-                other,
-                tolerance,
-            } => write!(
-                f,
-                "the arcs have radii {radius} and {other}, farther apart than {tolerance}"
-            ),
-            Self::ArcSweepDegenerate { angle } => write!(
-                f,
-                "the arc's sweep of {angle} radians is nearly zero or half a turn"
-            ),
+            Self::ArcLoopDegenerate { radius, facing, tolerance } => {
+                write!(f, "the arcs' radius {radius} or their facing {facing} is not above {tolerance}")
+            }
+            Self::ArcRadiiDiffer { radius, other, tolerance } => {
+                write!(f, "the arcs have radii {radius} and {other}, farther apart than {tolerance}")
+            }
+            Self::ArcSweepDegenerate { angle } => write!(f, "the arc's sweep of {angle} radians is nearly zero or half a turn"),
             Self::ArcsDoNotMeet => f.write_str("the arcs do not meet end to end"),
             Self::BoundaryCurveMissing => f.write_str("a boundary curve is missing"),
-            Self::BoundaryWithoutSurface => {
-                f.write_str("a boundary's parameter curve or neighbouring surface is missing")
-            }
-            Self::ContinuityNotExtendable { continuity } => write!(
-                f,
-                "an extension keeps G1, G1G2 or C-infinity continuity, not {continuity:?}"
-            ),
-            Self::ControlPointCountsDiffer { ours, theirs } => write!(
-                f,
-                "the curves have {ours} and {theirs} control points, not the same number"
-            ),
-            Self::ControlPointIndex { index, count } => write!(
-                f,
-                "control point {index} is past the last of {count} control points"
-            ),
-            Self::ControlPointsShort {
-                span,
-                degree,
-                count,
-            } => write!(
+            Self::BoundaryWithoutSurface => f.write_str("a boundary's parameter curve or neighbouring surface is missing"),
+            Self::ContinuityNotExtendable { continuity } => write!(f, "an extension keeps G1, G1G2 or C-infinity continuity, not {continuity:?}"),
+            Self::ControlPointCountsDiffer { ours, theirs } => write!(f, "the curves have {ours} and {theirs} control points, not the same number"),
+            Self::ControlPointIndex { index, count } => write!(f, "control point {index} is past the last of {count} control points"),
+            Self::ControlPointsShort { span, degree, count } => write!(
                 f,
                 "span {span} of a degree-{degree} curve needs more than its {count} control \
                  points"
@@ -678,121 +642,66 @@ impl core::fmt::Display for BSplineFailure {
                 write!(f, "the grid has {rows} rows and {columns} columns")
             }
             Self::EndTangentNotGiven => f.write_str("the end tangent is specified but not given"),
-            Self::EndsApart {
-                distance,
-                tolerance,
-            } => write!(
-                f,
-                "the ends to join are {distance} apart, farther than the tolerance {tolerance}"
-            ),
+            Self::EndsApart { distance, tolerance } => write!(f, "the ends to join are {distance} apart, farther than the tolerance {tolerance}"),
             Self::EndsCoincide => f.write_str("the curve's ends coincide"),
-            Self::ExpansionChangesCounts => {
-                f.write_str("expanding the boundary span changes the surface's counts")
-            }
+            Self::ExpansionChangesCounts => f.write_str("expanding the boundary span changes the surface's counts"),
             Self::Failed(what) => f.write_str(what),
-            Self::FairBlendInputs { points, tangents } => write!(
-                f,
-                "{points} points and {tangents} tangents are given, not two of each"
-            ),
-            Self::FreeBoundaryNotDegenerate => {
-                f.write_str("a boundary curve without a surface is not degenerate")
-            }
-            Self::GeneratorOnAxis => {
-                f.write_str("every control point of the generating curve is on the axis")
-            }
-            Self::IntervalNotSplittable { lo, hi } => write!(
-                f,
-                "the parameter interval [{lo}, {hi}] cannot be subdivided further"
-            ),
-            Self::IntervalSelectsNoControlPoints => {
-                f.write_str("the interval selects no control point")
-            }
+            Self::FairBlendInputs { points, tangents } => write!(f, "{points} points and {tangents} tangents are given, not two of each"),
+            Self::FreeBoundaryNotDegenerate => f.write_str("a boundary curve without a surface is not degenerate"),
+            Self::GeneratorOnAxis => f.write_str("every control point of the generating curve is on the axis"),
+            Self::IntervalNotSplittable { lo, hi } => write!(f, "the parameter interval [{lo}, {hi}] cannot be subdivided further"),
+            Self::IntervalSelectsNoControlPoints => f.write_str("the interval selects no control point"),
             Self::JoinEndWeightZero => f.write_str("an end weight of the curves to join is zero"),
             Self::JoinNotBuilt => f.write_str("the curves could not be joined into one"),
             Self::Missing(what) => write!(f, "{what} is missing"),
-            Self::NetIndexOutside {
-                u_index,
-                v_index,
-                u_last,
-                v_last,
-            } => write!(
-                f,
-                "control point ({u_index}, {v_index}) is past the last, ({u_last}, {v_last})"
-            ),
+            Self::NetIndexOutside { u_index, v_index, u_last, v_last } => {
+                write!(f, "control point ({u_index}, {v_index}) is past the last, ({u_last}, {v_last})")
+            }
             Self::NoControlPoints => f.write_str("no control points are asked for"),
             Self::NoFootWithinTolerance { tolerance } => {
-                write!(
-                    f,
-                    "no point of the surface was found within {tolerance} of the point"
-                )
+                write!(f, "no point of the surface was found within {tolerance} of the point")
             }
             Self::NoNurbGiven => f.write_str("no NURB is given"),
             Self::NoNurbsForm => f.write_str("it holds no NURBS form"),
             Self::NoOutputSlot => f.write_str("the output has no slot for the point"),
             Self::NotAnArc => f.write_str("a boundary curve is not an arc"),
-            Self::NotIntersectionCurve => {
-                f.write_str("the curve is not a piecewise degree-3 intersection curve")
-            }
+            Self::NotIntersectionCurve => f.write_str("the curve is not a piecewise degree-3 intersection curve"),
             Self::NotRational => f.write_str("the curve is not rational"),
             Self::ParameterOutside { parameter, lo, hi } => {
-                write!(
-                    f,
-                    "parameter {parameter} is outside the domain [{lo}, {hi}]"
-                )
+                write!(f, "parameter {parameter} is outside the domain [{lo}, {hi}]")
             }
-            Self::PatchTooCoarse {
-                u_count,
-                v_count,
-                u_degree,
-                v_degree,
-            } => write!(
+            Self::PatchTooCoarse { u_count, v_count, u_degree, v_degree } => write!(
                 f,
                 "the corner patch has {u_count} x {v_count} control points of degrees \
                  {u_degree}, {v_degree}, fewer than five or degree 0 in a direction"
             ),
-            Self::PatchWithoutSpan => {
-                f.write_str("the corner patch has fewer than two knots in a direction")
-            }
-            Self::PointOffSurface {
-                residual,
-                tolerance,
-            } => write!(
+            Self::PatchWithoutSpan => f.write_str("the corner patch has fewer than two knots in a direction"),
+            Self::PointOffSurface { residual, tolerance } => write!(
                 f,
                 "a point projects onto its surface with residual {residual}, more than \
                  {tolerance}"
             ),
-            Self::RailIntersectionsMissing => {
-                f.write_str("the rails are given without their intersections")
-            }
+            Self::RailIntersectionsMissing => f.write_str("the rails are given without their intersections"),
             Self::RoutineFailed => f.write_str("a NURBS routine it calls failed"),
             Self::SphereArcCount { given } => {
                 write!(f, "a sphere is made from three or four arcs, not {given}")
             }
             Self::SpineRailMissing => f.write_str("the spine rail is missing"),
             Self::StageFailed => write!(f, "{}", ErrorKind::StageFailed),
-            Self::StartTangentNotGiven => {
-                f.write_str("the start tangent is specified but not given")
-            }
+            Self::StartTangentNotGiven => f.write_str("the start tangent is specified but not given"),
             Self::SubdivisionCap { limit } => {
                 write!(f, "the tangent field needs more than {limit} subdivisions")
             }
             Self::TangentsVanish => f.write_str("both first derivatives cannot be made nonzero"),
-            Self::TooFewBoundaryCurves { given } => write!(
-                f,
-                "a corner blend needs at least four boundary curves, not {given}"
-            ),
+            Self::TooFewBoundaryCurves { given } => write!(f, "a corner blend needs at least four boundary curves, not {given}"),
             Self::TooFewBreakpoints { given } => {
                 write!(f, "the curve has {given} breakpoints, fewer than two")
             }
             Self::TooManyVectors { given } => {
                 write!(f, "{given} end vectors are given, more than two")
             }
-            Self::TrimDomainOutside => {
-                f.write_str("the trim domain is not inside the surface's domain")
-            }
-            Self::WeightOnNonRational => {
-                f.write_str("a weight is given for a curve that is not rational")
-            }
+            Self::TrimDomainOutside => f.write_str("the trim domain is not inside the surface's domain"),
+            Self::WeightOnNonRational => f.write_str("a weight is given for a curve that is not rational"),
             Self::ZeroAxis => f.write_str("the axis direction is a zero vector"),
         }
     }
@@ -850,21 +759,14 @@ impl core::fmt::Display for NurbsFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::BSpline(b) => b.fmt(f),
-            Self::CallFailed => f.write_str(
-                "a routine it calls rejected its arguments, or the direction is not handled",
-            ),
-            Self::CurveDefinition => {
-                f.write_str("the curve's control point, knot and degree counts do not agree")
-            }
+            Self::CallFailed => f.write_str("a routine it calls rejected its arguments, or the direction is not handled"),
+            Self::CurveDefinition => f.write_str("the curve's control point, knot and degree counts do not agree"),
             Self::Degree => f.write_str("the degree is not allowed here"),
             Self::DegreeTooHigh { given, max } => {
                 write!(f, "degree {given} is above the largest degree, {max}")
             }
             Self::DerivativeOrder { given, max } => {
-                write!(
-                    f,
-                    "derivative order {given} is above the largest order, {max}"
-                )
+                write!(f, "derivative order {given} is above the largest order, {max}")
             }
             Self::Geometry => f.write_str("the geometry does not allow the operation"),
             Self::Index => f.write_str("an index is out of range"),
@@ -883,26 +785,15 @@ impl core::fmt::Display for NurbsFailure {
             Self::Numerical => f.write_str("a numerical failure (a division by zero or overflow)"),
             Self::Parameter => f.write_str("a parameter is outside the domain"),
             Self::ParameterOutside { parameter, lo, hi } => {
-                write!(
-                    f,
-                    "parameter {parameter} is outside the domain [{lo}, {hi}]"
-                )
+                write!(f, "parameter {parameter} is outside the domain [{lo}, {hi}]")
             }
             Self::Singular => f.write_str("the system of equations is singular"),
             Self::Storage => f.write_str("a buffer supplied by the caller is too small"),
-            Self::SurfaceDefinition => {
-                f.write_str("the surface's control net, knot and degree counts do not agree")
-            }
+            Self::SurfaceDefinition => f.write_str("the surface's control net, knot and degree counts do not agree"),
             Self::Weight => f.write_str("a weight is not valid here"),
-            Self::WeightOutOfRange {
-                index,
-                weight,
-                min,
-                max,
-            } => write!(
-                f,
-                "the weight of control point {index} is {weight}, outside [{min}, {max}]"
-            ),
+            Self::WeightOutOfRange { index, weight, min, max } => {
+                write!(f, "the weight of control point {index} is {weight}, outside [{min}, {max}]")
+            }
             Self::ZeroDerivative => f.write_str("a derivative is zero where a direction is needed"),
         }
     }
@@ -935,8 +826,7 @@ impl crate::SolidError {
     /// does, drop it by this test.
     #[must_use]
     pub(crate) fn is_nurbs_failure(&self) -> bool {
-        self.nurbs_failure()
-            .is_some_and(|n| !matches!(n, NurbsFailure::BSpline(_)))
+        self.nurbs_failure().is_some_and(|n| !matches!(n, NurbsFailure::BSpline(_)))
     }
 
     /// [`crate::SolidError::Failed`] for a B-spline curve or surface method that fails
@@ -952,14 +842,8 @@ impl crate::SolidError {
     /// a [`BSplineFailure::NoNurbsForm`] where upstream's `NER` returns it).
     #[must_use]
     #[track_caller]
-    pub(crate) fn b_spline_with_status(
-        operation: &'static str,
-        failure: BSplineFailure,
-        status: i32,
-    ) -> Self {
-        Failure::new(operation, NurbsFailure::BSpline(failure))
-            .with_status(status)
-            .into_error()
+    pub(crate) fn b_spline_with_status(operation: &'static str, failure: BSplineFailure, status: i32) -> Self {
+        Failure::new(operation, NurbsFailure::BSpline(failure)).with_status(status).into_error()
     }
 
     /// Maps the error of a failed NLib call inside a B-spline method (upstream
@@ -972,17 +856,9 @@ impl crate::SolidError {
     /// `.map_err(SolidError::nurbs_routine(OP))`.
     pub fn nurbs_routine(operation: &'static str) -> impl Fn(Self) -> Self {
         move |e| match e {
-            Self::Unported { .. }
-            | Self::Cancelled { .. }
-            | Self::OutOfFuel { .. }
-            | Self::PreparationRequired { .. } => e,
+            Self::Unported { .. } | Self::Cancelled { .. } | Self::OutOfFuel { .. } | Self::PreparationRequired { .. } => e,
             e if e.is_not_certified() => e,
-            _ => Failure::new(
-                operation,
-                NurbsFailure::BSpline(BSplineFailure::RoutineFailed),
-            )
-            .caused_by(e)
-            .into_error(),
+            _ => Failure::new(operation, NurbsFailure::BSpline(BSplineFailure::RoutineFailed)).caused_by(e).into_error(),
         }
     }
 }
@@ -1015,28 +891,14 @@ mod tests {
     #[test]
     fn b_spline_causes_have_their_class_whatever_their_status() {
         let cases = [
-            (
-                BSplineFailure::DegreeOutside {
-                    given: 9,
-                    min: 1,
-                    max: 3,
-                },
-                ErrorKind::Failed,
-            ),
+            (BSplineFailure::DegreeOutside { given: 9, min: 1, max: 3 }, ErrorKind::Failed),
             (BSplineFailure::EndsCoincide, ErrorKind::Failed),
             (BSplineFailure::ExpansionChangesCounts, ErrorKind::Failed),
             (BSplineFailure::Failed("x"), ErrorKind::Failed),
             (BSplineFailure::JoinNotBuilt, ErrorKind::Failed),
             (BSplineFailure::Missing("x"), ErrorKind::Missing),
             (BSplineFailure::NoNurbsForm, ErrorKind::Failed),
-            (
-                BSplineFailure::ParameterOutside {
-                    parameter: 2.0,
-                    lo: 0.0,
-                    hi: 1.0,
-                },
-                ErrorKind::Failed,
-            ),
+            (BSplineFailure::ParameterOutside { parameter: 2.0, lo: 0.0, hi: 1.0 }, ErrorKind::Failed),
             (BSplineFailure::RoutineFailed, ErrorKind::Failed),
             (BSplineFailure::ZeroAxis, ErrorKind::InvalidInput),
         ]
@@ -1046,18 +908,8 @@ mod tests {
 
     #[test]
     fn a_stage_failure_is_a_defect_and_a_typed_cause_keeps_its_status() {
-        super::super::tests::assert_stage_failure(
-            &SolidError::b_spline("nurbs::op", BSplineFailure::StageFailed),
-            "nurbs::op",
-            SM_ERR,
-        );
-        for cause in [
-            BSplineFailure::EndsCoincide,
-            BSplineFailure::EndsApart {
-                distance: 0.5,
-                tolerance: 0.01,
-            },
-        ] {
+        super::super::tests::assert_stage_failure(&SolidError::b_spline("nurbs::op", BSplineFailure::StageFailed), "nurbs::op", SM_ERR);
+        for cause in [BSplineFailure::EndsCoincide, BSplineFailure::EndsApart { distance: 0.5, tolerance: 0.01 }] {
             let e = SolidError::b_spline("nurbs::op", cause);
             assert_eq!(e.upstream_status(), Some(SM_ERR), "{cause:?}");
             assert_eq!(e.kind(), ErrorKind::Failed, "{cause:?}");
@@ -1070,9 +922,7 @@ mod tests {
     #[test]
     fn the_named_causes_keep_the_phrase_status_and_name_their_class() {
         let invalid = [
-            BSplineFailure::ContinuityNotExtendable {
-                continuity: ContinuityType::C0,
-            },
+            BSplineFailure::ContinuityNotExtendable { continuity: ContinuityType::C0 },
             BSplineFailure::DimensionNot2Or3 { dim: 4 },
             BSplineFailure::TooManyVectors { given: 3 },
             BSplineFailure::NoControlPoints,
@@ -1082,43 +932,19 @@ mod tests {
             BSplineFailure::IntervalSelectsNoControlPoints,
             BSplineFailure::JoinEndWeightZero,
             BSplineFailure::ControlPointCountsDiffer { ours: 5, theirs: 2 },
-            BSplineFailure::DegreeBelowCurrent {
-                given: 2,
-                current: 3,
-            },
+            BSplineFailure::DegreeBelowCurrent { given: 2, current: 3 },
             BSplineFailure::ControlPointIndex { index: 9, count: 5 },
-            BSplineFailure::ControlPointsShort {
-                span: 2,
-                degree: 3,
-                count: 2,
-            },
+            BSplineFailure::ControlPointsShort { span: 2, degree: 3, count: 2 },
             BSplineFailure::SphereArcCount { given: 2 },
             BSplineFailure::NotAnArc,
-            BSplineFailure::ArcRadiiDiffer {
-                radius: 1.0,
-                other: 2.0,
-                tolerance: 1e-6,
-            },
-            BSplineFailure::ArcCentresApart {
-                distance: 1.0,
-                tolerance: 1e-6,
-            },
+            BSplineFailure::ArcRadiiDiffer { radius: 1.0, other: 2.0, tolerance: 1e-6 },
+            BSplineFailure::ArcCentresApart { distance: 1.0, tolerance: 1e-6 },
             BSplineFailure::ArcsDoNotMeet,
             BSplineFailure::CurvesNotCoplanar { tolerance: 1e-6 },
-            BSplineFailure::NetIndexOutside {
-                u_index: 5,
-                v_index: 0,
-                u_last: 2,
-                v_last: 2,
-            },
-            BSplineFailure::DirectionNotUOrV {
-                direction: SurfParamType::Both,
-            },
+            BSplineFailure::NetIndexOutside { u_index: 5, v_index: 0, u_last: 2, v_last: 2 },
+            BSplineFailure::DirectionNotUOrV { direction: SurfParamType::Both },
             BSplineFailure::DegreeTooLarge { given: u64::MAX },
-            BSplineFailure::EmptyGrid {
-                rows: 0,
-                columns: 4,
-            },
+            BSplineFailure::EmptyGrid { rows: 0, columns: 4 },
             BSplineFailure::TooFewBreakpoints { given: 1 },
             BSplineFailure::TooFewBoundaryCurves { given: 3 },
             BSplineFailure::TrimDomainOutside,
@@ -1126,43 +952,21 @@ mod tests {
             BSplineFailure::NoOutputSlot,
             BSplineFailure::WeightOnNonRational,
             BSplineFailure::NoNurbGiven,
-            BSplineFailure::FairBlendInputs {
-                points: 2,
-                tangents: 1,
-            },
+            BSplineFailure::FairBlendInputs { points: 2, tangents: 1 },
             BSplineFailure::DerivativeCurvesMissing,
         ];
-        let unsupported = [
-            BSplineFailure::NotRational,
-            BSplineFailure::NotIntersectionCurve,
-            BSplineFailure::ArcKindUnsupported,
-        ];
+        let unsupported = [BSplineFailure::NotRational, BSplineFailure::NotIntersectionCurve, BSplineFailure::ArcKindUnsupported];
         let degenerate = [
-            BSplineFailure::ArcLoopDegenerate {
-                radius: 0.0,
-                facing: 1.0,
-                tolerance: 1e-6,
-            },
+            BSplineFailure::ArcLoopDegenerate { radius: 0.0, facing: 1.0, tolerance: 1e-6 },
             BSplineFailure::GeneratorOnAxis,
             BSplineFailure::TangentsVanish,
             BSplineFailure::PatchWithoutSpan,
-            BSplineFailure::PatchTooCoarse {
-                u_count: 4,
-                v_count: 9,
-                u_degree: 3,
-                v_degree: 3,
-            },
+            BSplineFailure::PatchTooCoarse { u_count: 4, v_count: 9, u_degree: 3, v_degree: 3 },
             BSplineFailure::ArcSweepDegenerate { angle: 0.0 },
         ];
         let tolerance = [
-            BSplineFailure::DegreeNotReducible {
-                error: 0.5,
-                tolerance: 0.01,
-            },
-            BSplineFailure::PointOffSurface {
-                residual: 0.5,
-                tolerance: 1e-8,
-            },
+            BSplineFailure::DegreeNotReducible { error: 0.5, tolerance: 0.01 },
+            BSplineFailure::PointOffSurface { residual: 0.5, tolerance: 1e-8 },
             BSplineFailure::SubdivisionCap { limit: 8192 },
             BSplineFailure::IntervalNotSplittable { lo: 1.0, hi: 1.0 },
             BSplineFailure::NoFootWithinTolerance { tolerance: 1e-6 },
@@ -1201,10 +1005,7 @@ mod tests {
             BSplineFailure::ControlPointCountsDiffer { ours: 5, theirs: 2 }.to_string(),
             "the curves have 5 and 2 control points, not the same number"
         );
-        assert_eq!(
-            BSplineFailure::ControlPointIndex { index: 9, count: 5 }.to_string(),
-            "control point 9 is past the last of 5 control points"
-        );
+        assert_eq!(BSplineFailure::ControlPointIndex { index: 9, count: 5 }.to_string(), "control point 9 is past the last of 5 control points");
     }
 
     /// A reviewed defect is of class 127 with the stage failure's status, and says why.
@@ -1222,9 +1023,7 @@ mod tests {
         );
         assert_eq!(e.nurbs_failure(), Some(&NurbsFailure::BSpline(defect)));
         assert_eq!(nlib_number(&e), None);
-        let missing = Failure::new("nurbs::op", NurbsFailure::BSpline(defect))
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error();
+        let missing = Failure::new("nurbs::op", NurbsFailure::BSpline(defect)).with_status(SM_ERR_NULL_POINTER).into_error();
         super::super::tests::assert_defect(
             &missing,
             &SolidError::b_spline("nurbs::op", BSplineFailure::Missing("x")),
@@ -1239,10 +1038,7 @@ mod tests {
     /// whose conversion waits on other open work.
     #[test]
     fn the_nurbs_routines_build_no_bare_statuses() {
-        assert_eq!(
-            super::super::query::tests::bare_statuses_in("nurbs", 60),
-            Vec::<(String, usize)>::new()
-        );
+        assert_eq!(super::super::query::tests::bare_statuses_in("nurbs", 60), Vec::<(String, usize)>::new());
     }
 
     /// The sites that build a B-spline phrase cause only fall:
@@ -1252,21 +1048,14 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_bspline_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
-            builders: &[
-                Builder::Variant("BSplineFailure", "Failed"),
-                Builder::Variant("BSplineFailure", "Missing"),
-            ],
+            builders: &[Builder::Variant("BSplineFailure", "Failed"), Builder::Variant("BSplineFailure", "Missing")],
             wrappers: Wrappers::Phrase,
         };
         #[rustfmt::skip] // one file per line, so conversions in parallel merge cleanly
         const PINNED: &[(&str, usize)] = &[
         ];
-        assert_pinned(
-            "B-spline phrase-cause sites",
-            &crate_sites(&PHRASES),
-            PINNED,
-        );
+        assert_pinned("B-spline phrase-cause sites", &crate_sites(&PHRASES), PINNED);
     }
 }

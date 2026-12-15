@@ -59,8 +59,7 @@ fn edge_cost_bound(edge: &solidcore_record::brep::Edge) -> Result<()> {
     if controls > MAX_EDGE_CONTROLS {
         return Err(Error::Refused {
             operation: "spline_projection::projected_edge",
-            reason:
-                "a spline edge of more than 9500 controls costs more to project than one edge may",
+            reason: "a spline edge of more than 9500 controls costs more to project than one edge may",
         });
     }
     Ok(())
@@ -76,21 +75,14 @@ fn kernel_spline(s: &PlanarSpline) -> solidcore::prism::read::PlanarSpline {
 }
 
 fn record_spline(s: solidcore::prism::read::PlanarSpline) -> PlanarSpline {
-    PlanarSpline {
-        degree: s.degree,
-        knots: s.knots,
-        points: s.points.into_iter().map(convert::record_vec2).collect(),
-        weights: s.weights,
-    }
+    PlanarSpline { degree: s.degree, knots: s.knots, points: s.points.into_iter().map(convert::record_vec2).collect(), weights: s.weights }
 }
 
 fn record_pieces(pieces: Vec<solidcore::prism::read::PlanarPiece>) -> Vec<PlanarPiece> {
     pieces
         .into_iter()
         .map(|p| match p {
-            solidcore::prism::read::PlanarPiece::Seg(s) => {
-                PlanarPiece::Seg(convert::record_seg2(&s))
-            }
+            solidcore::prism::read::PlanarPiece::Seg(s) => PlanarPiece::Seg(convert::record_seg2(&s)),
             solidcore::prism::read::PlanarPiece::Spline(s) => PlanarPiece::Spline(record_spline(s)),
         })
         .collect()
@@ -101,9 +93,7 @@ fn record_pieces(pieces: Vec<solidcore::prism::read::PlanarPiece>) -> Vec<Planar
 /// # Errors
 /// Refuses malformed data, nonpositive weights and a budget smaller than one span.
 pub fn split_spline(s: &PlanarSpline, limit: usize) -> Result<Vec<PlanarSpline>> {
-    kernel::split_planar(&kernel_spline(s), limit)
-        .map(|pieces| pieces.into_iter().map(record_spline).collect())
-        .map_err(crate::error::status)
+    kernel::split_planar(&kernel_spline(s), limit).map(|pieces| pieces.into_iter().map(record_spline).collect()).map_err(crate::error::status)
 }
 
 /// The points edge `edge` of `body` is read between: its vertices, or its curve's own ends
@@ -118,13 +108,7 @@ fn edge_ends(
     let vertex = |i: u32| body.vertices.get(i as usize);
     let (a, b) = (vertex(edge.vertices[0])?, vertex(edge.vertices[1])?);
     let source_tol = edge.tolerance.max(a.tolerance).max(b.tolerance);
-    kernel::edge_ends(
-        curve,
-        edge.interval,
-        [a.point, b.point].map(|p| convert::vec3(Vec3::from(p))),
-        tol,
-        source_tol,
-    )
+    kernel::edge_ends(curve, edge.interval, [a.point, b.point].map(|p| convert::vec3(Vec3::from(p))), tol, source_tol)
 }
 
 /// Project a native interval in its selected direction, preserving its exact form.
@@ -156,41 +140,19 @@ pub fn project_curve_within(
     nets: &mut usize,
 ) -> Option<Vec<PlanarPiece>> {
     let curve = convert::curve(curve).ok()?;
-    kernel::project_curve_within(
-        &curve,
-        interval,
-        forward,
-        ends.map(convert::vec3),
-        &convert::plane(plane),
-        tol,
-        work,
-        nets,
-    )
-    .map(record_pieces)
+    kernel::project_curve_within(&curve, interval, forward, ends.map(convert::vec3), &convert::plane(plane), tol, work, nets).map(record_pieces)
 }
 
 /// A boundary of an analytic cylinder, projected along its axis. The kernel
 /// certifies the complete native interval against that support's exact circle.
 /// Conflicting supporting circles are ambiguous and do not select an image.
-pub fn cylinder_edge_projection(
-    body: &solidcore_record::brep::Brep,
-    plane: &Plane,
-    index: usize,
-    tol: f64,
-) -> Option<Vec<PlanarPiece>> {
+pub fn cylinder_edge_projection(body: &solidcore_record::brep::Brep, plane: &Plane, index: usize, tol: f64) -> Option<Vec<PlanarPiece>> {
     let edge = body.edges.get(index)?;
     // An analytic curve keeps the general path's own reading.
-    if matches!(
-        &edge.curve,
-        Curve::Line { .. } | Curve::Circle { .. } | Curve::Ellipse { .. } | Curve::Polyline { .. }
-    ) {
+    if matches!(&edge.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::Ellipse { .. } | Curve::Polyline { .. }) {
         return None;
     }
-    if !edge.uses.iter().any(|usage| {
-        body.faces
-            .get(usage.face as usize)
-            .is_some_and(|face| matches!(face.surface, Surface::Cylinder { .. }))
-    }) {
+    if !edge.uses.iter().any(|usage| body.faces.get(usage.face as usize).is_some_and(|face| matches!(face.surface, Surface::Cylinder { .. }))) {
         return None;
     }
     let curve = convert::curve(edge.parameters()).ok()?;
@@ -198,19 +160,10 @@ pub fn cylinder_edge_projection(
     let target = convert::plane(plane);
     let mut found = None;
     for usage in &edge.uses {
-        let Some(Surface::Cylinder { frame, radius }) =
-            body.faces.get(usage.face as usize).map(|f| &f.surface)
-        else {
+        let Some(Surface::Cylinder { frame, radius }) = body.faces.get(usage.face as usize).map(|f| &f.surface) else {
             continue;
         };
-        let Some(pieces) = kernel::cylinder_projection(
-            &curve,
-            edge.interval,
-            ends,
-            (&convert::frame(frame), *radius),
-            &target,
-            tol,
-        ) else {
+        let Some(pieces) = kernel::cylinder_projection(&curve, edge.interval, ends, (&convert::frame(frame), *radius), &target, tol) else {
             continue;
         };
         if found.as_ref().is_some_and(|previous| previous != &pieces) {
@@ -226,33 +179,19 @@ pub fn cylinder_edge_projection(
 /// ([`kernel::end_tangent_circle_projection`]): the end of a variable round, whose radius there is
 /// that circle's. An analytic curve keeps the general path's own reading. The caller checks that
 /// the edge lies in a plane parallel to `plane` ([`has_parallel_projection`]).
-pub fn end_tangent_circle_projection(
-    body: &solidcore_record::brep::Brep,
-    plane: &Plane,
-    index: usize,
-    tol: f64,
-) -> Option<Vec<PlanarPiece>> {
+pub fn end_tangent_circle_projection(body: &solidcore_record::brep::Brep, plane: &Plane, index: usize, tol: f64) -> Option<Vec<PlanarPiece>> {
     let edge = body.edges.get(index)?;
-    if matches!(
-        &edge.curve,
-        Curve::Line { .. } | Curve::Circle { .. } | Curve::Ellipse { .. } | Curve::Polyline { .. }
-    ) {
+    if matches!(&edge.curve, Curve::Line { .. } | Curve::Circle { .. } | Curve::Ellipse { .. } | Curve::Polyline { .. }) {
         return None;
     }
     let curve = convert::curve(edge.parameters()).ok()?;
     let ends = edge_ends(body, edge, &curve, tol)?;
-    kernel::end_tangent_circle_projection(&curve, edge.interval, ends, &convert::plane(plane), tol)
-        .map(record_pieces)
+    kernel::end_tangent_circle_projection(&curve, edge.interval, ends, &convert::plane(plane), tol).map(record_pieces)
 }
 
 /// Project the requested native record edges without building or changing their body.
 /// Indices or curves that cannot be read exactly have `None` as their result.
-pub fn project_edges(
-    body: &solidcore_record::brep::Brep,
-    plane: &Plane,
-    edges: &[usize],
-    tol: f64,
-) -> Vec<Option<Vec<PlanarPiece>>> {
+pub fn project_edges(body: &solidcore_record::brep::Brep, plane: &Plane, edges: &[usize], tol: f64) -> Vec<Option<Vec<PlanarPiece>>> {
     project_edges_within(body, plane, edges, tol, &mut 0)
 }
 
@@ -272,17 +211,7 @@ pub fn project_edges_within(
             let curve = convert::curve(edge.parameters()).ok()?;
             let ends = edge_ends(body, edge, &curve, tol)?;
             let mut work = EDGE_WORK;
-            kernel::project_curve_within(
-                &curve,
-                edge.interval,
-                true,
-                ends,
-                &convert::plane(plane),
-                tol,
-                &mut work,
-                nets,
-            )
-            .map(record_pieces)
+            kernel::project_curve_within(&curve, edge.interval, true, ends, &convert::plane(plane), tol, &mut work, nets).map(record_pieces)
         })
         .collect()
 }
@@ -316,11 +245,7 @@ pub fn projected_part(
 ///
 /// # Errors
 /// Refuses malformed data and a tolerance not finite and positive.
-pub fn split_spline_at(
-    s: &PlanarSpline,
-    at: &[solidcore_record::Vec2],
-    tol: f64,
-) -> Result<Option<Vec<PlanarSpline>>> {
+pub fn split_spline_at(s: &PlanarSpline, at: &[solidcore_record::Vec2], tol: f64) -> Result<Option<Vec<PlanarSpline>>> {
     let at: Vec<_> = at.iter().copied().map(convert::vec2).collect();
     kernel::split_planar_at(&kernel_spline(s), &at, tol)
         .map(|pieces| pieces.map(|p| p.into_iter().map(record_spline).collect()))
@@ -329,24 +254,13 @@ pub fn split_spline_at(
 
 /// Whether an edge can be read in a plane parallel to the target, before cylinder recognition.
 /// Invalid indices or an exhausted certificate budget are not readable.
-pub fn has_parallel_projection(
-    body: &solidcore_record::brep::Brep,
-    plane: &Plane,
-    index: usize,
-    tol: f64,
-) -> bool {
+pub fn has_parallel_projection(body: &solidcore_record::brep::Brep, plane: &Plane, index: usize, tol: f64) -> bool {
     has_parallel_projection_within(body, plane, index, tol, &mut 0)
 }
 
 /// [`has_parallel_projection`] where the edge's big net draws on `nets` (see
 /// [`project_edges_within`]).
-pub fn has_parallel_projection_within(
-    body: &solidcore_record::brep::Brep,
-    plane: &Plane,
-    index: usize,
-    tol: f64,
-    nets: &mut usize,
-) -> bool {
+pub fn has_parallel_projection_within(body: &solidcore_record::brep::Brep, plane: &Plane, index: usize, tol: f64, nets: &mut usize) -> bool {
     let Some(edge) = body.edges.get(index) else {
         return false;
     };
@@ -357,15 +271,7 @@ pub fn has_parallel_projection_within(
         return false;
     };
     let mut work = EDGE_WORK;
-    kernel::has_parallel_projection_within(
-        &curve,
-        edge.interval,
-        ends,
-        &convert::plane(plane),
-        tol,
-        &mut work,
-        nets,
-    )
+    kernel::has_parallel_projection_within(&curve, edge.interval, ends, &convert::plane(plane), tol, &mut work, nets)
 }
 
 /// Project a circular native edge after its source plane and arc have been certified.
@@ -386,22 +292,9 @@ pub fn circle_edge(
     let Some(ends) = edge_ends(body, edge, &curve, tol) else {
         return Ok(None);
     };
-    kernel::circle_projection(
-        &curve,
-        edge.interval,
-        ends,
-        &convert::plane(plane),
-        tol,
-        max_coord,
-    )
-    .map(|projections| {
-        projections.map(|ps| {
-            ps.into_iter()
-                .map(crate::conic_projection::record_projection)
-                .collect()
-        })
-    })
-    .map_err(crate::error::status)
+    kernel::circle_projection(&curve, edge.interval, ends, &convert::plane(plane), tol, max_coord)
+        .map(|projections| projections.map(|ps| ps.into_iter().map(crate::conic_projection::record_projection).collect()))
+        .map_err(crate::error::status)
 }
 
 /// Read and classify one native edge's exact projection for a sketch workflow.
@@ -437,50 +330,20 @@ pub fn projected_edge_within(
     if let Some(edge) = body.edges.get(index) {
         edge_cost_bound(edge)?;
     }
-    if let Some(edge) = body
-        .edges
-        .get(index)
-        .filter(|e| matches!(e.curve, Curve::Ellipse { .. }))
-    {
+    if let Some(edge) = body.edges.get(index).filter(|e| matches!(e.curve, Curve::Ellipse { .. })) {
         let definition = convert::curve(&edge.curve).map_err(|e| Error::Record(e.to_string()))?;
-        let form = edge
-            .nurbs
-            .as_ref()
-            .map(convert::curve)
-            .transpose()
-            .map_err(|e| Error::Record(e.to_string()))?;
-        if let Some(projections) = kernel::full_ellipse_projection(
-            &definition,
-            form.as_ref(),
-            edge.interval,
-            &convert::plane(plane),
-            max_coord,
-        )
-        .map_err(crate::error::status)?
+        let form = edge.nurbs.as_ref().map(convert::curve).transpose().map_err(|e| Error::Record(e.to_string()))?;
+        if let Some(projections) = kernel::full_ellipse_projection(&definition, form.as_ref(), edge.interval, &convert::plane(plane), max_coord)
+            .map_err(crate::error::status)?
         {
-            return Ok(Some(
-                projections
-                    .into_iter()
-                    .map(crate::conic_projection::record_projection)
-                    .collect(),
-            ));
+            return Ok(Some(projections.into_iter().map(crate::conic_projection::record_projection).collect()));
         }
     }
-    let Some(pieces) = project_edges_within(body, plane, &[index], tol, nets)
-        .into_iter()
-        .next()
-        .flatten()
-    else {
+    let Some(pieces) = project_edges_within(body, plane, &[index], tol, nets).into_iter().next().flatten() else {
         return Ok(None);
     };
     let free_form = pieces.iter().any(|p| {
-        matches!(
-            p,
-            PlanarPiece::Spline(_)
-                | PlanarPiece::Seg(
-                    solidcore_record::Seg2::Cubic { .. } | solidcore_record::Seg2::Bezier { .. }
-                )
-        )
+        matches!(p, PlanarPiece::Spline(_) | PlanarPiece::Seg(solidcore_record::Seg2::Cubic { .. } | solidcore_record::Seg2::Bezier { .. }))
     });
     if free_form {
         if let Some(projections) = circle_edge(body, plane, index, tol, max_coord)? {
@@ -488,13 +351,8 @@ pub fn projected_edge_within(
         }
     }
     // The merge of a big net's part is paid from the body's budget; a small net's is not charged.
-    if body
-        .edges
-        .get(index)
-        .is_some_and(|e| is_big_net(e.parameters()))
-    {
-        crate::conic_projection::classify_pieces_within(plane, &pieces, limit, max_coord, nets)
-            .map(Some)
+    if body.edges.get(index).is_some_and(|e| is_big_net(e.parameters())) {
+        crate::conic_projection::classify_pieces_within(plane, &pieces, limit, max_coord, nets).map(Some)
     } else {
         crate::conic_projection::classify_pieces(plane, &pieces, limit, max_coord).map(Some)
     }
@@ -508,10 +366,7 @@ mod tests {
     /// One short cubic edge whose curve starts 4e-3 mm from its start vertex, as a STEP part
     /// had one, with the edge tolerance `edge_tol`.
     fn sliver(edge_tol: f64) -> Brep {
-        let vertex = |point| Vertex {
-            point,
-            tolerance: 1e-7,
-        };
+        let vertex = |point| Vertex { point, tolerance: 1e-7 };
         Brep {
             version: 1,
             tolerance: 1e-6,
@@ -521,12 +376,7 @@ mod tests {
             edges: vec![Edge {
                 curve: Curve::Spline {
                     knots: vec![0., 0., 0., 0., 1e-3, 1e-3, 1e-3, 1e-3],
-                    points: vec![
-                        [0., 0., 0.],
-                        [3e-4, 2e-4, 0.],
-                        [6e-4, 2e-4, 0.],
-                        [1e-3, 0., 0.],
-                    ],
+                    points: vec![[0., 0., 0.], [3e-4, 2e-4, 0.], [6e-4, 2e-4, 0.], [1e-3, 0., 0.]],
                 },
                 nurbs: None,
                 interval: [0., 1e-3],
@@ -542,12 +392,8 @@ mod tests {
     fn an_edge_curve_off_its_vertex_within_its_tolerance_projects() {
         let body = sliver(1e-2);
         let read = project_edges(&body, &Plane::XY, &[0], 1e-6);
-        let [Some(pieces)] = read.as_slice() else {
-            panic!("the edge's curve is read between its own ends: {read:?}")
-        };
-        let [PlanarPiece::Spline(s)] = pieces.as_slice() else {
-            panic!("{pieces:?}")
-        };
+        let [Some(pieces)] = read.as_slice() else { panic!("the edge's curve is read between its own ends: {read:?}") };
+        let [PlanarPiece::Spline(s)] = pieces.as_slice() else { panic!("{pieces:?}") };
         assert_eq!(s.points.first().map(|p| [p.x, p.y]), Some([0., 0.]));
         assert!(has_parallel_projection(&body, &Plane::XY, 0, 1e-6));
         let projected = projected_edge(&body, &Plane::XY, 0, 1e-6, 64, 1e6).unwrap();

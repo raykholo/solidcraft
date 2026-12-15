@@ -70,28 +70,24 @@
 //! recursion.
 
 use super::certify::{
-    affine_fundamentals, affine_net, fundamentals, minor_without, t_axpy, t_det3, t_du, t_dv,
-    t_make, t_mul_fast, t_nonneg, t_scale, AffinePatch,
+    AffinePatch, affine_fundamentals, affine_net, fundamentals, minor_without, t_axpy, t_det3, t_du, t_dv, t_make, t_mul_fast, t_nonneg, t_scale,
 };
-use super::convexity::{sector_pieces, SectorPieces, SectorRows};
-use super::graph::{fill_from, GRAPH_DEPTH, P2};
-use super::qp::{dual_qp_source, QpOutcome, QpStats};
+use super::convexity::{SectorPieces, SectorRows, sector_pieces};
+use super::graph::{GRAPH_DEPTH, P2, fill_from};
+use super::qp::{QpOutcome, QpStats, dual_qp_source};
 use super::spring::spring_curve;
 use super::{
-    affine_solutions, along_line, axpy, bern_elevate, bern_mul, binomial, corner_step, defect, el,
-    el_mut, el_ref, fill_not_from_split, least_squares, monomials, over_patch, past_table,
-    round_jets, row_middle, second, smax, smax_usize, smin, Bern, Face, FaceKind, Fill, FillStats,
-    Hom, Net, Refusal, Round, RoundJets, Tensor, GW, GX, HOM_ZERO,
+    Bern, Face, FaceKind, Fill, FillStats, GW, GX, HOM_ZERO, Hom, Net, Refusal, Round, RoundJets, Tensor, affine_solutions, along_line, axpy,
+    bern_elevate, bern_mul, binomial, corner_step, defect, el, el_mut, el_ref, fill_not_from_split, least_squares, monomials, over_patch, past_table,
+    round_jets, row_middle, second, smax, smax_usize, smin,
 };
-use crate::blend::fillet_exact::class::{
-    classify_blend_spine, BlendQuadric, BlendSpine, ExactBlend, QuadricKind,
-};
-use crate::error::blend::CornerStep;
+use crate::blend::fillet_exact::class::{BlendQuadric, BlendSpine, ExactBlend, QuadricKind, classify_blend_spine};
 use crate::error::Result;
+use crate::error::blend::CornerStep;
 use crate::geom::vector3d::sqrt;
 use crate::kernel::Kernel;
 use crate::math::det;
-use crate::math::{Point3, Vec3, BIG_DOUBLE, PI};
+use crate::math::{BIG_DOUBLE, PI, Point3, Vec3};
 use crate::nurbs::b_spline_surface::BSplineSurface;
 
 /// A homogeneous point's Euclidean point.
@@ -144,16 +140,8 @@ fn first_form(h: &[Tensor; 4]) -> Result<[Tensor; 3]> {
     let mut xu: [Tensor; 3] = Default::default();
     let mut xv: [Tensor; 3] = Default::default();
     for c in 0..3 {
-        *el_mut(&mut xu, c)? = t_axpy(
-            &t_mul_fast(h3, el_ref(&hu, c)?)?,
-            -1.0,
-            &t_mul_fast(&hu[3], el_ref(h, c)?)?,
-        )?;
-        *el_mut(&mut xv, c)? = t_axpy(
-            &t_mul_fast(h3, el_ref(&hv, c)?)?,
-            -1.0,
-            &t_mul_fast(&hv[3], el_ref(h, c)?)?,
-        )?;
+        *el_mut(&mut xu, c)? = t_axpy(&t_mul_fast(h3, el_ref(&hu, c)?)?, -1.0, &t_mul_fast(&hu[3], el_ref(h, c)?)?)?;
+        *el_mut(&mut xv, c)? = t_axpy(&t_mul_fast(h3, el_ref(&hv, c)?)?, -1.0, &t_mul_fast(&hv[3], el_ref(h, c)?)?)?;
     }
     let mut j: [Tensor; 3] = Default::default();
     for (k, jk) in j.iter_mut().enumerate() {
@@ -255,20 +243,12 @@ struct Strict {
 
 impl Strict {
     /// The plain certificate of a corner at the origin ([`no_more_concave`]'s).
-    const PLAIN: Self = Self {
-        factor: 1.0,
-        world: 0.0,
-        margin: false,
-    };
+    const PLAIN: Self = Self { factor: 1.0, world: 0.0, margin: false };
 
     /// The slack allowed below 0 for a quantity of `scale`.
     fn eps(self, scale: f64) -> f64 {
         let eps = 1.0e-12 * self.factor * scale;
-        if self.margin {
-            0.5 * eps
-        } else {
-            eps
-        }
+        if self.margin { 0.5 * eps } else { eps }
     }
 }
 
@@ -279,12 +259,7 @@ impl Strict {
 /// points of size up to |P| (in world coordinates).
 fn net_monotone(net: &Net, strict: Strict) -> Result<bool> {
     let points: Vec<Point3> = net.pts.iter().map(pt).collect();
-    if crate::surface::surface::assert_valid::grid_has_non_monotonic_points(
-        &points,
-        net.q + 1,
-        false,
-        false,
-    )? {
+    if crate::surface::surface::assert_valid::grid_has_non_monotonic_points(&points, net.q + 1, false, false)? {
         return Ok(false);
     }
     if !strict.margin {
@@ -325,13 +300,7 @@ fn net_monotone(net: &Net, strict: Strict) -> Result<bool> {
 /// diagonal of the net's box): where the patch is G1 to a curved face, its next column lies on
 /// those tangent planes by construction. With `margin`, by more than the rounding of the
 /// distances, `16 eps` times the points' and faces' size in world coordinates.
-fn net_contained(
-    net: &Net,
-    faces: &[Face],
-    convex: bool,
-    tol: f64,
-    strict: Strict,
-) -> Result<bool> {
+fn net_contained(net: &Net, faces: &[Face], convex: bool, tol: f64, strict: Strict) -> Result<bool> {
     let side = if convex { 1.0 } else { -1.0 };
     let points: Vec<Point3> = net.pts.iter().map(pt).collect();
     let first = *points.first().ok_or_else(past_table)?;
@@ -361,11 +330,7 @@ fn net_contained(
         }
         for x in &points {
             let past = side * face.distance(*x).0;
-            let rounding = if strict.margin {
-                16.0 * f64::EPSILON * ((*x - face.point).length() + face.radius + strict.world)
-            } else {
-                0.0
-            };
+            let rounding = if strict.margin { 16.0 * f64::EPSILON * ((*x - face.point).length() + face.radius + strict.world) } else { 0.0 };
             if past + rounding > allowed {
                 return Ok(false);
             }
@@ -450,24 +415,12 @@ fn normal_field(net: &Net, a: &Face, b: &Face, e: Vec3) -> Result<([Tensor; 3], 
             } else {
                 // cylinder (slope 0) or cone: rho w = R w + slope h; G = U - h a - slope rho w
                 // a, |G| = sqrt(1 + slope^2) rho w on the face: the constant kept in q
-                let rho = t_axpy(
-                    &t_axpy(&t_make(net.p, net.q), face.radius, &sw)?,
-                    face.slope,
-                    &sh,
-                )?;
+                let rho = t_axpy(&t_axpy(&t_make(net.p, net.q), face.radius, &sw)?, face.slope, &sh)?;
                 for (c, g) in gse.iter_mut().enumerate() {
                     let dac = el(&da, c)?;
-                    *g = t_axpy(
-                        &t_axpy(el_ref(&su, c)?, -dac, &sh)?,
-                        -face.slope * dac,
-                        &rho,
-                    )?;
+                    *g = t_axpy(&t_axpy(el_ref(&su, c)?, -dac, &sh)?, -face.slope * dac, &rho)?;
                 }
-                *sqe = t_axpy(
-                    &t_make(net.p, net.q),
-                    sqrt(1.0 + face.slope * face.slope),
-                    &rho,
-                )?;
+                *sqe = t_axpy(&t_make(net.p, net.q), sqrt(1.0 + face.slope * face.slope), &rho)?;
             }
         }
         // its side: G . e > 0 at the column's middle
@@ -488,25 +441,13 @@ fn normal_field(net: &Net, a: &Face, b: &Face, e: Vec3) -> Result<([Tensor; 3], 
             }
         }
     }
-    let lo = Tensor {
-        p: 0,
-        q: 1,
-        c: vec![1.0, 0.0],
-    };
-    let hi = Tensor {
-        p: 0,
-        q: 1,
-        c: vec![0.0, 1.0],
-    };
+    let lo = Tensor { p: 0, q: 1, c: vec![1.0, 0.0] };
+    let hi = Tensor { p: 0, q: 1, c: vec![0.0, 1.0] };
     let [g0, g1] = &gs;
     let [q0, q1] = &sq;
     let mut v: [Tensor; 3] = Default::default();
     for (c, vc) in v.iter_mut().enumerate() {
-        *vc = t_axpy(
-            &t_mul_fast(&t_mul_fast(&lo, q1)?, el_ref(g0, c)?)?,
-            1.0,
-            &t_mul_fast(&t_mul_fast(&hi, q0)?, el_ref(g1, c)?)?,
-        )?;
+        *vc = t_axpy(&t_mul_fast(&t_mul_fast(&lo, q1)?, el_ref(g0, c)?)?, 1.0, &t_mul_fast(&t_mul_fast(&hi, q0)?, el_ref(g1, c)?)?)?;
     }
     Ok((v, t_mul_fast(q0, q1)?))
 }
@@ -521,14 +462,7 @@ fn normal_field(net: &Net, a: &Face, b: &Face, e: Vec3) -> Result<([Tensor; 3], 
 /// `s [D w^3 (l, m, n) + 2 |k| ot g S J]` PSD, `D = w^2 ot^2 + g^2 S`, certified as `s C11`,
 /// `s C22`, `C11 C22 - C12^2 >= 0`. 1 certified, 0 a negative value found, -1 undecided (ot
 /// not certified one-signed counts as undecided).
-fn no_more_concave_net(
-    net: &Net,
-    a: &Face,
-    b: &Face,
-    e: Vec3,
-    k: f64,
-    strict: Strict,
-) -> Result<i32> {
+fn no_more_concave_net(net: &Net, a: &Face, b: &Face, e: Vec3, k: f64, strict: Strict) -> Result<i32> {
     let f = fundamentals(net, e)?;
     let (v, g) = normal_field(net, a, b, e)?;
     let ot = t_det_with(net, &v)?;
@@ -540,11 +474,7 @@ fn no_more_concave_net(
     let j = first_form(&h)?;
     let w2 = t_mul_fast(&h[3], &h[3])?;
     let ss = t_axpy(&t_mul_fast(&j[0], &j[2])?, -1.0, &t_mul_fast(&j[1], &j[1])?)?;
-    let d = t_axpy(
-        &t_mul_fast(&w2, &t_mul_fast(&ot, &ot)?)?,
-        1.0,
-        &t_mul_fast(&t_mul_fast(&g, &g)?, &ss)?,
-    )?;
+    let d = t_axpy(&t_mul_fast(&w2, &t_mul_fast(&ot, &ot)?)?, 1.0, &t_mul_fast(&t_mul_fast(&g, &g)?, &ss)?)?;
     let dw3 = t_mul_fast(&d, &t_mul_fast(&w2, &h[3])?)?;
     let lift = t_mul_fast(&t_mul_fast(&ot, &g)?, &ss)?;
     // each entry's rounding is that of its two terms (where II + |k| I is singular they
@@ -559,16 +489,8 @@ fn no_more_concave_net(
     }
     let sl = scaled(&cm[0], s);
     let sn = scaled(&cm[2], s);
-    let disc = t_axpy(
-        &t_mul_fast(&cm[0], &cm[2])?,
-        -1.0,
-        &t_mul_fast(&cm[1], &cm[1])?,
-    )?;
-    let eps = [
-        strict.eps(term[0]),
-        strict.eps(term[2]),
-        strict.eps(term[0] * term[2] + term[1] * term[1]),
-    ];
+    let disc = t_axpy(&t_mul_fast(&cm[0], &cm[2])?, -1.0, &t_mul_fast(&cm[1], &cm[1])?)?;
+    let eps = [strict.eps(term[0]), strict.eps(term[2]), strict.eps(term[0] * term[2] + term[1] * term[1])];
     let mut result = 1;
     for (check, &ep) in [&sl, &sn, &disc].into_iter().zip(&eps) {
         let non = t_nonneg(check, ep, GRAPH_DEPTH)?;
@@ -589,43 +511,24 @@ fn no_more_concave_net(
 ///
 /// # Errors
 /// `SM_ERR_INVALID_INPUT` for a patch of more than one span or a k that is not negative.
-pub fn no_more_concave(
-    patch: &BSplineSurface,
-    a: &Face,
-    b: &Face,
-    into: Vec3,
-    k: f64,
-) -> Result<Option<bool>> {
+pub fn no_more_concave(patch: &BSplineSurface, a: &Face, b: &Face, into: Vec3, k: f64) -> Result<Option<bool>> {
     let c = patch.canonical()?;
     let p = patch.degree(crate::nurbs::b_spline_surface::SurfParamType::U);
     let q = patch.degree(crate::nurbs::b_spline_surface::SurfParamType::V);
-    if c.u_knots.len() != 2
-        || c.v_knots.len() != 2
-        || !(k < 0.0)
-        || c.control_points.len() != (p + 1) * (q + 1)
-    {
-        return Err(crate::error::SolidError::invalid_input(
-            "blend::blend_setback::no_more_concave",
-            "a patch of one span and a negative k",
-        ));
+    if c.u_knots.len() != 2 || c.v_knots.len() != 2 || !(k < 0.0) || c.control_points.len() != (p + 1) * (q + 1) {
+        return Err(crate::error::SolidError::invalid_input("blend::blend_setback::no_more_concave", "a patch of one span and a negative k"));
     }
     let mut pts = Vec::with_capacity(c.control_points.len());
     for (i, x) in c.control_points.iter().enumerate() {
-        let w = if c.weights.len() == c.control_points.len() {
-            el(&c.weights, i)?
-        } else {
-            1.0
-        };
+        let w = if c.weights.len() == c.control_points.len() { el(&c.weights, i)? } else { 1.0 };
         pts.push([x.x * w, x.y * w, x.z * w, w]);
     }
     let net = Net { p, q, pts };
-    Ok(
-        match no_more_concave_net(&net, a, b, into, k, Strict::PLAIN)? {
-            1 => Some(true),
-            0 => Some(false),
-            _ => None,
-        },
-    )
+    Ok(match no_more_concave_net(&net, a, b, into, k, Strict::PLAIN)? {
+        1 => Some(true),
+        0 => Some(false),
+        _ => None,
+    })
 }
 
 /// `sm_SbGeometricRows`: a round's end rows from its geometry (owner, section 24): `jets`
@@ -641,8 +544,7 @@ fn geometric_rows(jets: &mut Vec<Vec<Hom>>, q: usize) -> core::result::Result<us
     let a = pt(&el(&j0, 0)?);
     let m = pt(&row_middle(&j0)?);
     let b = pt(&el(&j0, q)?);
-    let not_arc =
-        || Refusal::invalid("SmBlendSetback: a round's end section is not a circular arc");
+    let not_arc = || Refusal::invalid("SmBlendSetback: a round's end section is not a circular arc");
     let c = circumcentre(a, m, b).ok_or_else(not_arc)?;
     let ua = a - c;
     let rr = ua.length();
@@ -650,19 +552,13 @@ fn geometric_rows(jets: &mut Vec<Vec<Hom>>, q: usize) -> core::result::Result<us
     let ub = (b - c).unitize()?;
     let cos = ua.dot(ub);
     if !(cos > -1.0 + 1.0e-9) {
-        return Err(Refusal::invalid(
-            "SmBlendSetback: a round's end section spans half its ball or more",
-        ));
+        return Err(Refusal::invalid("SmBlendSetback: a round's end section spans half its ball or more"));
     }
     let mut t = ua.cross(ub).unitize()?;
     // T toward the round's rails' increasing parameter (its raw derivative along, at the
     // middle)
     let dm = row_middle(&j1)?;
-    let dx = Vec3::new(
-        dm[0] - dm[3] * m.x,
-        dm[1] - dm[3] * m.y,
-        dm[2] - dm[3] * m.z,
-    );
+    let dx = Vec3::new(dm[0] - dm[3] * m.x, dm[1] - dm[3] * m.y, dm[2] - dm[3] * m.z);
     if dx.dot(t) < 0.0 {
         t *= -1.0;
     }
@@ -680,10 +576,7 @@ fn geometric_rows(jets: &mut Vec<Vec<Hom>>, q: usize) -> core::result::Result<us
     }
     let deriv = |bb: &[f64]| -> Bern {
         let n = bb.len().saturating_sub(1);
-        bb.iter()
-            .zip(bb.iter().skip(1))
-            .map(|(x0, x1)| n as f64 * (x1 - x0))
-            .collect()
+        bb.iter().zip(bb.iter().skip(1)).map(|(x0, x1)| n as f64 * (x1 - x0)).collect()
     };
     let mut sv: [Bern; 3] = Default::default();
     for (cc, svc) in sv.iter_mut().enumerate() {
@@ -701,18 +594,12 @@ fn geometric_rows(jets: &mut Vec<Vec<Hom>>, q: usize) -> core::result::Result<us
         let h0 = el(&j0, col)?;
         let h1 = el(&j1, col)?;
         let p0 = pt(&h0);
-        let d1 = Vec3::new(
-            h1[0] - h1[3] * p0.x,
-            h1[1] - h1[3] * p0.y,
-            h1[2] - h1[3] * p0.z,
-        );
+        let d1 = Vec3::new(h1[0] - h1[3] * p0.x, h1[1] - h1[3] * p0.y, h1[2] - h1[3] * p0.z);
         let i = if e == 0 { 0 } else { sv[0].len() - 1 };
         let v0 = Vec3::new(el(&sv[0], i)?, el(&sv[1], i)?, el(&sv[2], i)?);
         let along = d1.dot(t);
         if !(along > 0.0) {
-            return Err(Refusal::invalid(
-                "SmBlendSetback: a round's rail turns back across its end section",
-            ));
+            return Err(Refusal::invalid("SmBlendSetback: a round's rail turns back across its end section"));
         }
         *be = d1.dot(v0) / (v0.dot(v0) * along);
     }
@@ -748,10 +635,7 @@ fn line_spine(a: &Face, b: &Face, ends: [Point3; 2], row: &[Hom], tol: f64) -> R
     let Some(c) = circumcentre(ends[0], pt(&mid), ends[1]) else {
         return Ok(false);
     };
-    let mut blend = ExactBlend {
-        radius: (ends[0] - c).length(),
-        ..ExactBlend::default()
-    };
+    let mut blend = ExactBlend { radius: (ends[0] - c).length(), ..ExactBlend::default() };
     for (e, face) in [a, b].into_iter().enumerate() {
         let mut quadric = BlendQuadric::default();
         match face.kind {
@@ -809,12 +693,7 @@ const WHY_CURVATURE_JETS: &str = "a round's end curvature is read from its jets,
 /// `1e-13` of it, each step certified) is taken, 0 where the row is certified not concave (an
 /// end on a plane face exactly 0 along its rail, `plane_end`; a line spine's round, a
 /// cylinder, 0 along its rails everywhere, `line`).
-fn round_row_k(
-    jets: &[Vec<Hom>],
-    e: Vec3,
-    plane_end: [bool; 2],
-    line: bool,
-) -> core::result::Result<f64, Refusal> {
+fn round_row_k(jets: &[Vec<Hom>], e: Vec3, plane_end: [bool; 2], line: bool) -> core::result::Result<f64, Refusal> {
     if jets.len() < 3 {
         return Err(defect(WHY_CURVATURE_JETS).into());
     }
@@ -835,16 +714,11 @@ fn round_row_k(
     let at = |t: f64| -> Result<Vec3> {
         let mut h = HOM_ZERO;
         for (j, hj) in j0.iter().enumerate() {
-            h = axpy(
-                &h,
-                binomial(q, j)? * det::powf(t, j as f64) * det::powf(1.0 - t, (q - j) as f64),
-                hj,
-            );
+            h = axpy(&h, binomial(q, j)? * det::powf(t, j as f64) * det::powf(1.0 - t, (q - j) as f64), hj);
         }
         Ok(pt(&h))
     };
-    let not_arc =
-        || Refusal::invalid("SmBlendSetback: a round's end section is not a circular arc");
+    let not_arc = || Refusal::invalid("SmBlendSetback: a round's end section is not a circular arc");
     let c = circumcentre(at(0.0)?, at(0.5)?, at(1.0)?).ok_or_else(not_arc)?;
     let r = (at(0.0)? - c).length();
     let mut sw = t_make(2, q);
@@ -888,16 +762,11 @@ fn round_row_k(
     let s = certified_sign(&o, Strict::PLAIN)?;
     let sigma = certified_sign(&dc, Strict::PLAIN)?;
     if s == 0.0 || sigma == 0.0 {
-        return Err(Refusal::invalid(
-            "SmBlendSetback: a round's end section turns across the corner's axis",
-        ));
+        return Err(Refusal::invalid("SmBlendSetback: a round's end section turns across the corner's axis"));
     }
     let h = comps(&net)?;
     let jj = first_form(&h)?;
-    let w4 = row(&t_mul_fast(
-        &t_mul_fast(&h[3], &h[3])?,
-        &t_mul_fast(&h[3], &h[3])?,
-    )?)?;
+    let w4 = row(&t_mul_fast(&t_mul_fast(&h[3], &h[3])?, &t_mul_fast(&h[3], &h[3])?)?)?;
     let mut sa: [Tensor; 3] = Default::default();
     let mut sb: [Tensor; 3] = Default::default();
     for k in 0..3 {
@@ -931,18 +800,10 @@ fn round_row_k(
             *el_mut(&mut cm, i)? = t_axpy(el_ref(&sa, i)?, -k, el_ref(&sb, i)?)?;
             *el_mut(&mut dt, i)? = t_scale(el_ref(&sa, i)?) + k.abs() * t_scale(el_ref(&sb, i)?);
         }
-        let disc = t_axpy(
-            &t_mul_fast(&cm[0], &cm[2])?,
-            -1.0,
-            &t_mul_fast(&cm[1], &cm[1])?,
-        )?;
+        let disc = t_axpy(&t_mul_fast(&cm[0], &cm[2])?, -1.0, &t_mul_fast(&cm[1], &cm[1])?)?;
         Ok(t_nonneg(&cm[0], 1.0e-12 * dt[0], GRAPH_DEPTH)? == 1
             && t_nonneg(&cm[2], 1.0e-12 * dt[2], GRAPH_DEPTH)? == 1
-            && t_nonneg(
-                &disc,
-                1.0e-12 * (dt[0] * dt[2] + dt[1] * dt[1]),
-                GRAPH_DEPTH,
-            )? == 1)
+            && t_nonneg(&disc, 1.0e-12 * (dt[0] * dt[2] + dt[1] * dt[1]), GRAPH_DEPTH)? == 1)
     };
     if certified(0.0)? {
         return Ok(0.0);
@@ -979,11 +840,7 @@ fn round_row_k(
 ///
 /// # Errors
 /// [`Refusal`] where the section is not a circular arc, or its jets cannot be taken.
-pub fn round_end_curvature(
-    kernel: &Kernel,
-    round: &Round<'_>,
-    into: Vec3,
-) -> core::result::Result<f64, Refusal> {
+pub fn round_end_curvature(kernel: &Kernel, round: &Round<'_>, into: Vec3) -> core::result::Result<f64, Refusal> {
     let RoundJets { h, .. } = round_jets(kernel, round, 2)?;
     round_row_k(&h, into, [false, false], false)
 }
@@ -1029,21 +886,9 @@ pub(super) struct CurvedInput<'a, 'r> {
 
 /// `sm_SbGraphG1Curved`: the G1 fill beside curved faces (module docs), least degree first.
 #[allow(clippy::too_many_lines)] // the fork's one function
-pub(super) fn graph_g1_curved(
-    input: &CurvedInput<'_, '_>,
-    stats: &mut FillStats,
-) -> core::result::Result<Fill, Refusal> {
-    let CurvedInput {
-        faces: world_faces,
-        rounds,
-        jets: world_jets,
-        qs: q_in,
-        round: cycle_round,
-        face: cycle_face,
-        rev: cycle_rev,
-        tol,
-        margin,
-    } = *input;
+pub(super) fn graph_g1_curved(input: &CurvedInput<'_, '_>, stats: &mut FillStats) -> core::result::Result<Fill, Refusal> {
+    let CurvedInput { faces: world_faces, rounds, jets: world_jets, qs: q_in, round: cycle_round, face: cycle_face, rev: cycle_rev, tol, margin } =
+        *input;
     let n = cycle_round.len();
     let mut qs: Vec<usize> = q_in.to_vec();
     // the frame about the rails' ends' centre (rounding of the corner's size, not its place)
@@ -1073,11 +918,7 @@ pub(super) fn graph_g1_curved(
         if !(size > 0.0) {
             return Err(corner_step(CornerStep::SetbackRailEndsCoincide).into());
         }
-        Strict {
-            factor: 1.0 + o.length() / size,
-            world: o.length(),
-            margin,
-        }
+        Strict { factor: 1.0 + o.length() / size, world: o.length(), margin }
     };
     let mut jets: Vec<Vec<Vec<Hom>>> = world_jets.to_vec();
     for jr in &mut jets {
@@ -1113,11 +954,7 @@ pub(super) fn graph_g1_curved(
     for m in 0..n {
         let r = el(cycle_round, m)?;
         let q = el(&qs, r)?;
-        let sign = if el_ref(rounds, r)?.corner_above {
-            1.0
-        } else {
-            -1.0
-        };
+        let sign = if el_ref(rounds, r)?.corner_above { 1.0 } else { -1.0 };
         let jr = el_ref(&jets, r)?;
         let (j0, j1) = (el_ref(jr, 0)?, el_ref(jr, 1)?);
         let rev = el(cycle_rev, m)?;
@@ -1134,16 +971,9 @@ pub(super) fn graph_g1_curved(
             let b = el(&h1, col)?;
             let p = pt(&a);
             if face_of(m + e)?.distance(p).0.abs() > tol {
-                return Err(Refusal::invalid(
-                    "SmBlendSetback: a round does not meet its faces at its end",
-                ));
+                return Err(Refusal::invalid("SmBlendSetback: a round does not meet its faces at its end"));
             }
-            let t = Vec3::new(
-                (b[0] - p.x * b[3]) / a[3],
-                (b[1] - p.y * b[3]) / a[3],
-                (b[2] - p.z * b[3]) / a[3],
-            )
-            .unitize()?;
+            let t = Vec3::new((b[0] - p.x * b[3]) / a[3], (b[1] - p.y * b[3]) / a[3], (b[2] - p.z * b[3]) / a[3]).unitize()?;
             *el_mut(if e == 0 { &mut end0 } else { &mut end1 }, m)? = p;
             *el_mut(if e == 0 { &mut dir0 } else { &mut dir1 }, m)? = t;
         }
@@ -1157,15 +987,9 @@ pub(super) fn graph_g1_curved(
     for m in 0..n {
         let face = face_of(m)?;
         sum += face.normal;
-        let side = if face.distance(el(&mids, m)?).0 < 0.0 {
-            1
-        } else {
-            -1
-        };
+        let side = if face.distance(el(&mids, m)?).0 < 0.0 { 1 } else { -1 };
         if convex != 0 && side != convex {
-            return Err(Refusal::invalid(
-                "SmBlendSetback: a convex G1 fill needs rounds all convex or all concave",
-            ));
+            return Err(Refusal::invalid("SmBlendSetback: a convex G1 fill needs rounds all convex or all concave"));
         }
         convex = side;
     }
@@ -1179,10 +1003,7 @@ pub(super) fn graph_g1_curved(
     a1 = a1 - e * a1.dot(e);
     let a1 = a1.unitize()?;
     let a2 = e.cross(a1);
-    let in_plane = |v: Vec3| P2 {
-        x: v.dot(a1),
-        y: v.dot(a2),
-    };
+    let in_plane = |v: Vec3| P2 { x: v.dot(a1), y: v.dot(a2) };
 
     // the faces' least normal curvature on the fill's convex side (ruling (a)): a cylinder
     // or sphere whose material is on the other side than a convex body's, -1 / R; such a
@@ -1210,13 +1031,7 @@ pub(super) fn graph_g1_curved(
         }
         let mut line = false;
         if face_at[0] < faces.len() && face_at[1] < faces.len() {
-            line = line_spine(
-                el_ref(&faces, face_at[0])?,
-                el_ref(&faces, face_at[1])?,
-                ends,
-                rj0,
-                tol,
-            )?;
+            line = line_spine(el_ref(&faces, face_at[0])?, el_ref(&faces, face_at[1])?, ends, rj0, tol)?;
         }
         *rk = round_row_k(el_ref(&raw_jets, r)?, e, plane_end, line)?;
     }
@@ -1230,13 +1045,7 @@ pub(super) fn graph_g1_curved(
     for m in 0..n {
         let mp = (m + n - 1) % n;
         let face = *face_of(m)?;
-        let spring = spring_curve(
-            &face,
-            el(&end0, m)?,
-            el(&dir0, m)?,
-            el(&end1, mp)?,
-            -el(&dir1, mp)?,
-        )?;
+        let spring = spring_curve(&face, el(&end0, m)?, el(&dir0, m)?, el(&end1, mp)?, -el(&dir1, mp)?)?;
         // the face's curvature bound
         if face.kind != FaceKind::Plane && ((face.side < 0.0) == (convex > 0)) {
             let fk = el_mut(&mut face_k, el(cycle_face, m)?)?;
@@ -1249,9 +1058,7 @@ pub(super) fn graph_g1_curved(
                 }
                 let rho = face.radius + face.slope * hmin;
                 if !(rho > 0.0) {
-                    return Err(Refusal::invalid(
-                        "SmBlendSetback: a spring curve reaches a cone's apex",
-                    ));
+                    return Err(Refusal::invalid("SmBlendSetback: a spring curve reaches a cone's apex"));
                 }
                 *fk = -1.0 / (rho * sqrt(1.0 + face.slope * face.slope));
             } else {
@@ -1259,11 +1066,7 @@ pub(super) fn graph_g1_curved(
             }
         }
         for s in 0..2 {
-            let half = if s == 0 {
-                &spring.from_p
-            } else {
-                &spring.from_q
-            };
+            let half = if s == 0 { &spring.from_p } else { &spring.from_q };
             let patch = if s == 0 { m } else { mp };
             let ds = half.curve.len().checked_sub(1).ok_or_else(past_table)?;
             let mut sc: Vec<Hom> = half.curve.clone();
@@ -1275,11 +1078,7 @@ pub(super) fn graph_g1_curved(
             let w0 = el(&sc, 0)?[3];
             let sc1 = el(&sc, 1)?;
             let alpha = sc1[3];
-            let sb = Vec3::new(
-                sc1[0] - alpha * p.x,
-                sc1[1] - alpha * p.y,
-                sc1[2] - alpha * p.z,
-            );
+            let sb = Vec3::new(sc1[0] - alpha * p.x, sc1[1] - alpha * p.y, sc1[2] - alpha * p.z);
             let mu = r1[3];
             let nu = Vec3::new(r1[0] - mu * p.x, r1[1] - mu * p.y, r1[2] - mu * p.z);
             // the half's tangent part over the round's (both along the rail)
@@ -1288,9 +1087,7 @@ pub(super) fn graph_g1_curved(
             let dc = r0[3] / w0;
             let lambda = ds as f64 * dc * rho * kappa;
             if !(kappa > 0.0) || !(rho > 0.0) || !(lambda > 0.0) {
-                return Err(Refusal::invalid(
-                    "SmBlendSetback: a spring curve cannot be matched to its round's end",
-                ));
+                return Err(Refusal::invalid("SmBlendSetback: a spring curve cannot be matched to its round's end"));
             }
             let mut pow = 1.0;
             for h in &mut sc {
@@ -1305,9 +1102,7 @@ pub(super) fn graph_g1_curved(
             let q3 = 1.0 / wl;
             let q2 = q3 * (1.0 + dwl / (3.0 * wl));
             if !(q2 > 0.0) {
-                return Err(Refusal::invalid(
-                    "SmBlendSetback: a spring curve's weight would not stay positive",
-                ));
+                return Err(Refusal::invalid("SmBlendSetback: a spring curve's weight would not stay positive"));
             }
             let factor = [1.0, 1.0, q2, q3];
             let mut col = vec![HOM_ZERO; ds + 4];
@@ -1333,13 +1128,7 @@ pub(super) fn graph_g1_curved(
             let cl = el(&col, ds + 3)?;
             let cl1 = el(&col, ds + 2)?;
             let der = Vec3::new(cl[0] - cl1[0], cl[1] - cl1[1], cl[2] - cl1[2]) * (ds + 3) as f64;
-            let side = Side {
-                col,
-                deg: ds + 3,
-                t: tv,
-                lambda,
-                d: in_plane(der * -1.0),
-            };
+            let side = Side { col, deg: ds + 3, t: tv, lambda, d: in_plane(der * -1.0) };
             if s == 0 {
                 *el_mut(&mut xi, m)? = in_plane(Vec3::new(cl[0], cl[1], cl[2]));
                 *el_mut(&mut side0, m)? = side;
@@ -1352,10 +1141,7 @@ pub(super) fn graph_g1_curved(
     let mut centre = P2::default();
     let mut rho = 0.0;
     for p in &xi {
-        centre = P2 {
-            x: centre.x + p.x / nf,
-            y: centre.y + p.y / nf,
-        };
+        centre = P2 { x: centre.x + p.x / nf, y: centre.y + p.y / nf };
     }
     for p in &xi {
         let (dx, dy) = (p.x - centre.x, p.y - centre.y);
@@ -1364,13 +1150,7 @@ pub(super) fn graph_g1_curved(
     if !(rho > 0.0) {
         return Err(corner_step(CornerStep::SetbackBasePointsCoincide).into());
     }
-    let bs: Vec<P2> = xi
-        .iter()
-        .map(|p| P2 {
-            x: (p.x - centre.x) / rho,
-            y: (p.y - centre.y) / rho,
-        })
-        .collect();
+    let bs: Vec<P2> = xi.iter().map(|p| P2 { x: (p.x - centre.x) / rho, y: (p.y - centre.y) / rho }).collect();
     let height_of = |h: &Hom| h[0] * e.x + h[1] * e.y + h[2] * e.z;
 
     // the degrees: up from the least, then 9 (the fork's caller asks least first)
@@ -1429,8 +1209,7 @@ pub(super) fn graph_g1_curved(
                 let sde = bern_elevate(&sdp, qv)?;
                 for j in 0..=qv {
                     *el_mut(el_mut(el_mut(&mut rows, nc)?, j)?, c)? = el(&s3, j)?;
-                    *el_mut(el_mut(el_mut(&mut rows, nc - 1)?, j)?, c)? =
-                        el(&s3, j)? + el(&sde, j)? / nc as f64;
+                    *el_mut(el_mut(el_mut(&mut rows, nc - 1)?, j)?, c)? = el(&s3, j)? + el(&sde, j)? / nc as f64;
                 }
             }
             for j in 0..=qv {
@@ -1520,12 +1299,7 @@ pub(super) fn graph_g1_curved(
                 // map's projection and weight (3 each)
                 let mut sa: Vec<f64> = Vec::new();
                 let mut sbv: Vec<f64> = Vec::new();
-                let add_row = |sa: &mut Vec<f64>,
-                               sbv: &mut Vec<f64>,
-                               i: usize,
-                               w: [f64; 4],
-                               target: f64|
-                 -> Result<()> {
+                let add_row = |sa: &mut Vec<f64>, sbv: &mut Vec<f64>, i: usize, w: [f64; 4], target: f64| -> Result<()> {
                     for bu in &basis {
                         let bui = el(bu, i)?;
                         let mut s = 0.0;
@@ -1555,20 +1329,8 @@ pub(super) fn graph_g1_curved(
                     let w2 = [a2.x, a2.y, a2.z, 0.0];
                     let ww = [0.0, 0.0, 0.0, 1.0];
                     let rn = el(el_ref(&rows, i)?, j_next)?;
-                    add_row(
-                        &mut sa,
-                        &mut sbv,
-                        i,
-                        w1,
-                        rn[0] * a1.x + rn[1] * a1.y + rn[2] * a1.z,
-                    )?;
-                    add_row(
-                        &mut sa,
-                        &mut sbv,
-                        i,
-                        w2,
-                        rn[0] * a2.x + rn[1] * a2.y + rn[2] * a2.z,
-                    )?;
+                    add_row(&mut sa, &mut sbv, i, w1, rn[0] * a1.x + rn[1] * a1.y + rn[2] * a1.z)?;
+                    add_row(&mut sa, &mut sbv, i, w2, rn[0] * a2.x + rn[1] * a2.y + rn[2] * a2.z)?;
                     add_row(&mut sa, &mut sbv, i, ww, 1.0)?;
                 }
                 let mut sz = 0.0;
@@ -1668,15 +1430,13 @@ pub(super) fn graph_g1_curved(
             for (j, &(a, b)) in mono.iter().enumerate() {
                 let mut s1 = vec![0.0; d + 1];
                 if a >= 1 {
-                    let t =
-                        bern_elevate(&bern_mul(&along_line(a - 1, b, &sx, &sy, d - 1)?, &sdx)?, d)?;
+                    let t = bern_elevate(&bern_mul(&along_line(a - 1, b, &sx, &sy, d - 1)?, &sdx)?, d)?;
                     for i in 0..=d {
                         *el_mut(&mut s1, i)? += a as f64 * el(&t, i)?;
                     }
                 }
                 if b >= 1 {
-                    let t =
-                        bern_elevate(&bern_mul(&along_line(a, b - 1, &sx, &sy, d - 1)?, &sdy)?, d)?;
+                    let t = bern_elevate(&bern_mul(&along_line(a, b - 1, &sx, &sy, d - 1)?, &sdy)?, d)?;
                     for i in 0..=d {
                         *el_mut(&mut s1, i)? += b as f64 * el(&t, i)?;
                     }
@@ -1745,24 +1505,10 @@ pub(super) fn graph_g1_curved(
             let bq = el(&bs, q)?;
             let bnext = el(&bs, (q + 1) % n)?;
             let bprev = el(&bs, (q + n - 1) % n)?;
-            let mq = P2 {
-                x: (bq.x + bnext.x) * 0.5,
-                y: (bq.y + bnext.y) * 0.5,
-            };
-            let mp = P2 {
-                x: (bq.x + bprev.x) * 0.5,
-                y: (bq.y + bprev.y) * 0.5,
-            };
-            let sx = Tensor {
-                p: 1,
-                q: 1,
-                c: vec![0.0, mp.x, mq.x, bq.x],
-            };
-            let sy = Tensor {
-                p: 1,
-                q: 1,
-                c: vec![0.0, mp.y, mq.y, bq.y],
-            };
+            let mq = P2 { x: (bq.x + bnext.x) * 0.5, y: (bq.y + bnext.y) * 0.5 };
+            let mp = P2 { x: (bq.x + bprev.x) * 0.5, y: (bq.y + bprev.y) * 0.5 };
+            let sx = Tensor { p: 1, q: 1, c: vec![0.0, mp.x, mq.x, bq.x] };
+            let sy = Tensor { p: 1, q: 1, c: vec![0.0, mp.y, mq.y, bq.y] };
             let patch = el_mut(&mut patches, n + q)?;
             patch.base.p = d;
             patch.base.q = d;
@@ -1772,12 +1518,7 @@ pub(super) fn graph_g1_curved(
             for (i, ptq) in patch.base.pts.iter_mut().enumerate() {
                 let xi1 = centre.x + rho * el(&sxd.c, i)?;
                 let xi2 = centre.y + rho * el(&syd.c, i)?;
-                *ptq = [
-                    xi1 * a1.x + xi2 * a2.x,
-                    xi1 * a1.y + xi2 * a2.y,
-                    xi1 * a1.z + xi2 * a2.z,
-                    1.0,
-                ];
+                *ptq = [xi1 * a1.x + xi2 * a2.x, xi1 * a1.y + xi2 * a2.y, xi1 * a1.z + xi2 * a2.z, 1.0];
             }
             for (j, &(a, b)) in mono.iter().enumerate() {
                 patch.index.push(j);
@@ -1877,20 +1618,11 @@ pub(super) fn graph_g1_curved(
         // affine in the heights; o's sign certified
         let mut ks = vec![0.0; 2 * n];
         for m in 0..n {
-            let km = smin(
-                smin(
-                    el(&face_k, el(cycle_face, m)?)?,
-                    el(&face_k, el(cycle_face, (m + 1) % n)?)?,
-                ),
-                el(&round_k, el(cycle_round, m)?)?,
-            );
+            let km = smin(smin(el(&face_k, el(cycle_face, m)?)?, el(&face_k, el(cycle_face, (m + 1) % n)?)?), el(&round_k, el(cycle_round, m)?)?);
             *el_mut(&mut ks, m)? = km;
         }
         for m in 0..n {
-            let kq = smin(
-                el(&face_k, el(cycle_face, m)?)?,
-                smin(el(&ks, m)?, el(&ks, (m + n - 1) % n)?),
-            );
+            let kq = smin(el(&face_k, el(cycle_face, m)?)?, smin(el(&ks, m)?, el(&ks, (m + n - 1) % n)?));
             *el_mut(&mut ks, n + m)? = kq;
         }
         let mut q0s: Vec<[Tensor; 3]> = Vec::with_capacity(2 * n);
@@ -1898,13 +1630,7 @@ pub(super) fn graph_g1_curved(
         let mut signs = vec![0.0; 2 * n];
         for (p, patch) in patches.iter().enumerate() {
             let af = affine_fundamentals(patch, e)?;
-            let sp = certified_sign(
-                &af.o,
-                Strict {
-                    margin: false,
-                    ..strict
-                },
-            )?;
+            let sp = certified_sign(&af.o, Strict { margin: false, ..strict })?;
             *el_mut(&mut signs, p)? = sp;
             if sp == 0.0 {
                 return Err(Refusal::unbuildable(
@@ -1936,22 +1662,14 @@ pub(super) fn graph_g1_curved(
                 // (where k = 0, w^3 > 0 changes nothing but the sufficient conditions: left
                 // out)
                 let afq = el_ref(&af.q0, k)?;
-                let mut q0k = if kp < 0.0 {
-                    t_mul_fast(&w3, afq)?
-                } else {
-                    afq.clone()
-                };
+                let mut q0k = if kp < 0.0 { t_mul_fast(&w3, afq)? } else { afq.clone() };
                 if kp < 0.0 {
                     q0k = t_axpy(&q0k, -kp, &t_mul_fast(&af.o, el_ref(&jp, k)?)?)?;
                 }
                 *el_mut(&mut q0p, k)? = q0k;
                 let out = el_mut(&mut qjp, k)?;
                 for qt in el_ref(&af.qj, k)? {
-                    out.push(if kp < 0.0 {
-                        t_mul_fast(&w3, qt)?
-                    } else {
-                        qt.clone()
-                    });
+                    out.push(if kp < 0.0 { t_mul_fast(&w3, qt)? } else { qt.clone() });
                 }
             }
             q0s.push(q0p);
@@ -1986,14 +1704,8 @@ pub(super) fn graph_g1_curved(
             let bq = el(&bs, q)?;
             let bprev = el(&bs, (q + n - 1) % n)?;
             let bnext = el(&bs, (q + 1) % n)?;
-            let ds = P2 {
-                x: (bq.x - bprev.x) * 0.5,
-                y: (bq.y - bprev.y) * 0.5,
-            };
-            let dt = P2 {
-                x: (bq.x - bnext.x) * 0.5,
-                y: (bq.y - bnext.y) * 0.5,
-            };
+            let ds = P2 { x: (bq.x - bprev.x) * 0.5, y: (bq.y - bprev.y) * 0.5 };
+            let dt = P2 { x: (bq.x - bnext.x) * 0.5, y: (bq.y - bnext.y) * 0.5 };
             let det = ds.x * dt.y - ds.y * dt.x;
             if !(det.abs() > 0.0) {
                 return Err(corner_step(CornerStep::SetbackBaseSidesParallel).into());
@@ -2012,29 +1724,10 @@ pub(super) fn graph_g1_curved(
         }
         let mut rows = SectorRows::new(free);
         for (p, patch) in patches.iter().enumerate() {
-            let SectorPieces {
-                theta,
-                scale,
-                pc0,
-                pcf,
-            } = sector_pieces(
-                &patch.index,
-                el_ref(&q0s, p)?,
-                el_ref(&qjs, p)?,
-                el(&kernel, p)?,
-                &yp,
-                &zn,
-                free,
-            )?;
+            let SectorPieces { theta, scale, pc0, pcf } =
+                sector_pieces(&patch.index, el_ref(&q0s, p)?, el_ref(&qjs, p)?, el(&kernel, p)?, &yp, &zn, free)?;
             let sp = el(&signs, p)?;
-            rows.add_patch(
-                &theta,
-                sp,
-                scale,
-                1.0e-12 * strict.factor * scale,
-                pc0,
-                &pcf,
-            )?;
+            rows.add_patch(&theta, sp, scale, 1.0e-12 * strict.factor * scale, pc0, &pcf)?;
         }
         stats.solves += 1;
         stats.curved_degrees += 1;
@@ -2086,19 +1779,11 @@ pub(super) fn graph_g1_curved(
                 }
             }
             let w3 = t_mul_fast(&t_mul_fast(&h[3], &h[3])?, &h[3])?;
-            let jn = if kp < 0.0 {
-                Some(first_form(&h)?)
-            } else {
-                None
-            };
+            let jn = if kp < 0.0 { Some(first_form(&h)?) } else { None };
             let mut cmk: [Tensor; 3] = Default::default();
             for k in 0..3 {
                 let fk = el_ref(&f, k)?;
-                let mut c = if kp < 0.0 {
-                    t_mul_fast(&w3, fk)?
-                } else {
-                    fk.clone()
-                };
+                let mut c = if kp < 0.0 { t_mul_fast(&w3, fk)? } else { fk.clone() };
                 if let Some(jn) = &jn {
                     c = t_axpy(&c, -kp, &t_mul_fast(&f[3], el_ref(jn, k)?)?)?;
                 }
@@ -2106,11 +1791,7 @@ pub(super) fn graph_g1_curved(
             }
             let sl = scaled(&cmk[0], s);
             let sn = scaled(&cmk[2], s);
-            let disc = t_axpy(
-                &t_mul_fast(&cmk[0], &cmk[2])?,
-                -1.0,
-                &t_mul_fast(&cmk[1], &cmk[1])?,
-            )?;
+            let disc = t_axpy(&t_mul_fast(&cmk[0], &cmk[2])?, -1.0, &t_mul_fast(&cmk[1], &cmk[1])?)?;
             for check in [&sl, &sn, &disc] {
                 if t_nonneg(check, strict.eps(t_scale(check)), GRAPH_DEPTH)? != 1 {
                     certified = false;
@@ -2121,9 +1802,7 @@ pub(super) fn graph_g1_curved(
         // the net: never turning back (check_brep's test #5), and contained (net_contained)
         if certified {
             for net in &nets {
-                if !net_monotone(net, strict)?
-                    || !net_contained(net, &faces, convex > 0, tol, strict)?
-                {
+                if !net_monotone(net, strict)? || !net_contained(net, &faces, convex > 0, tol, strict)? {
                     certified = false;
                     break;
                 }
@@ -2148,13 +1827,7 @@ pub(super) fn graph_g1_curved(
         return Ok(fill_from(&nets, cycle_round, cycle_face, cycle_rev, d)?);
     }
     if !top.is_empty() {
-        return Ok(fill_from(
-            &top,
-            cycle_round,
-            cycle_face,
-            cycle_rev,
-            top_degree,
-        )?);
+        return Ok(fill_from(&top, cycle_round, cycle_face, cycle_rev, top_degree)?);
     }
     stats.uncertified = true;
     Err(Refusal::unbuildable(
@@ -2201,11 +1874,7 @@ pub(super) fn containment_curved(fill: &Fill, faces: &[Face], convex: bool) -> R
                 // fewer control points than a one-span net of degrees (p, q): the caller's
                 // fill (a NURBS net built as given does not bound a knot's multiplicity by
                 // the degree)
-                *x = if rational {
-                    *canonical.weights.get(k).ok_or_else(fill_not_from_split)?
-                } else {
-                    1.0
-                };
+                *x = if rational { *canonical.weights.get(k).ok_or_else(fill_not_from_split)? } else { 1.0 };
             }
             let origin = [face.point.x, face.point.y, face.point.z];
             let axis = [face.axis.x, face.axis.y, face.axis.z];
@@ -2241,11 +1910,7 @@ pub(super) fn containment_curved(fill: &Fill, faces: &[Face], convex: bool) -> R
             } else {
                 let mut a = t_make(0, 0);
                 for (c, uc) in u.iter().enumerate() {
-                    let r = if face.kind == FaceKind::Sphere {
-                        uc.clone()
-                    } else {
-                        t_axpy(uc, -el(&axis, c)?, &h)?
-                    };
+                    let r = if face.kind == FaceKind::Sphere { uc.clone() } else { t_axpy(uc, -el(&axis, c)?, &h)? };
                     a = t_axpy(&a, 1.0, &t_mul_fast(&r, &r)?)?;
                 }
                 let rho = if face.kind == FaceKind::Sphere {
@@ -2289,8 +1954,7 @@ pub(super) fn containment_curved(fill: &Fill, faces: &[Face], convex: bool) -> R
                             dropped = smax(dropped, c.abs());
                             continue;
                         }
-                        let f2 =
-                            (qq as f64) * ((qq - 1) as f64) / ((jj as f64) * ((jj - 1) as f64));
+                        let f2 = (qq as f64) * ((qq - 1) as f64) / ((jj as f64) * ((jj - 1) as f64));
                         let at = a * (qq - 1) + if col == 0 { j - 2 } else { j };
                         *el_mut(&mut r.c, at)? = c * f2;
                     }
@@ -2356,28 +2020,15 @@ mod tests {
     /// (side -1): a bore (cylinder R 5), a spherical cavity (R 5) or a countersink (cone of
     /// radius `4 + z`).
     fn bore() -> Face {
-        Face {
-            kind: FaceKind::Cylinder,
-            radius: 5.0,
-            side: -1.0,
-            ..Face::default()
-        }
+        Face { kind: FaceKind::Cylinder, radius: 5.0, side: -1.0, ..Face::default() }
     }
 
     fn cavity() -> Face {
-        Face {
-            kind: FaceKind::Sphere,
-            ..bore()
-        }
+        Face { kind: FaceKind::Sphere, ..bore() }
     }
 
     fn countersink() -> Face {
-        Face {
-            kind: FaceKind::Cone,
-            radius: 4.0,
-            slope: 1.0,
-            ..bore()
-        }
+        Face { kind: FaceKind::Cone, radius: 4.0, slope: 1.0, ..bore() }
     }
 
     /// `no_more_concave` on patches lying ON a concave face, so G1 to it along both columns:
@@ -2417,24 +2068,14 @@ mod tests {
         // cone's. Each face reaches its own least curvature on the patch, below that k, so
         // II >= k I fails there and the certificate must refuse.
         let cases = [
-            (
-                "bore",
-                bore,
-                vec![[5.0, 0.0, 1.0], [5.0, 4.0, 1.0]],
-                k_bore,
-                0.5 * k_bore,
-            ),
+            ("bore", bore, vec![[5.0, 0.0, 1.0], [5.0, 4.0, 1.0]], k_bore, 0.5 * k_bore),
             (
                 "spherical cavity",
                 cavity,
                 // the meridian arc from latitude 0 to 45 degrees, the rational quadratic about
                 // the centre: its middle control point at the tangents' meeting, (R, R tan
                 // 22.5 deg), of weight cos 22.5 deg
-                vec![
-                    [5.0, 0.0, 1.0],
-                    [5.0, 5.0 * t22, c22],
-                    [5.0 * c45, 5.0 * c45, 1.0],
-                ],
+                vec![[5.0, 0.0, 1.0], [5.0, 5.0 * t22, c22], [5.0 * c45, 5.0 * c45, 1.0]],
                 k_cavity,
                 0.5 * k_cavity,
             ),
@@ -2451,21 +2092,14 @@ mod tests {
         let into = Vec3::new(c45, c45, 0.0);
         for (name, face, rows, k, smaller) in cases {
             let patch = swept(&rows);
-            assert_eq!(
-                no_more_concave(&patch, &face, &face, into, k).unwrap(),
-                Some(true),
-                "{name}: the equality k {k} is certified"
-            );
+            assert_eq!(no_more_concave(&patch, &face, &face, into, k).unwrap(), Some(true), "{name}: the equality k {k} is certified");
             assert_eq!(
                 no_more_concave(&patch, &face, &face, into, smaller).unwrap(),
                 Some(false),
                 "{name}: k {smaller}, the face more concave than it allows, is refused"
             );
             for bad in [0.0, 0.1, f64::NAN] {
-                assert!(
-                    no_more_concave(&patch, &face, &face, into, bad).is_err(),
-                    "{name}: k {bad} is invalid input"
-                );
+                assert!(no_more_concave(&patch, &face, &face, into, bad).is_err(), "{name}: k {bad} is invalid input");
             }
         }
     }
@@ -2494,17 +2128,8 @@ mod tests {
         let (big_a, a) = (10.0, 2.0);
         let s2 = 2f64.sqrt();
         let c45 = 0.5f64.sqrt();
-        let torus = Surface::from(swept(&[
-            [big_a - a / s2, -a / s2, 1.0],
-            [big_a - a * s2, 0.0, c45],
-            [big_a - a / s2, a / s2, 1.0],
-        ]));
-        let round = Round {
-            surface: &torus,
-            along: SurfParamType::U,
-            end: 0.0,
-            corner_above: false,
-        };
+        let torus = Surface::from(swept(&[[big_a - a / s2, -a / s2, 1.0], [big_a - a * s2, 0.0, c45], [big_a - a / s2, a / s2, 1.0]]));
+        let round = Round { surface: &torus, along: SurfParamType::U, end: 0.0, corner_above: false };
         let kernel = Kernel::default();
         let k_in = round_end_curvature(&kernel, &round, Vec3::new(1.0, 0.0, 0.0)).unwrap();
         let k_out = round_end_curvature(&kernel, &round, Vec3::new(-1.0, 0.0, 0.0)).unwrap();
@@ -2525,14 +2150,8 @@ mod tests {
         let want_in = (1.0 / a).min(-1.0 / (big_a - a));
         let want_out = -1.0 / a;
         assert_eq!((want_in, want_out), (-0.125, -0.5));
-        assert!(
-            (k_in - want_in).abs() <= 1e-11 * want_in.abs(),
-            "toward the tube's centre: k {k_in}, not -1/8"
-        );
-        assert!(
-            (k_out - want_out).abs() <= 1e-11 * want_out.abs(),
-            "away from the tube's centre: k {k_out}, not -1/2"
-        );
+        assert!((k_in - want_in).abs() <= 1e-11 * want_in.abs(), "toward the tube's centre: k {k_in}, not -1/8");
+        assert!((k_out - want_out).abs() <= 1e-11 * want_out.abs(), "away from the tube's centre: k {k_out}, not -1/2");
     }
 
     /// `containment_curved` beside a concave quadric (material outside, side -1): a
@@ -2545,14 +2164,8 @@ mod tests {
     fn containment_curved_accepts_a_contained_patch_and_refuses_one_past_the_face() {
         for (name, face) in [("bore", bore()), ("countersink", countersink())] {
             for off in [0.5, -0.5] {
-                let rows: Vec<[f64; 3]> = [0.0, 3.0]
-                    .iter()
-                    .map(|&z| [face.radius + face.slope * z + off, z, 1.0])
-                    .collect();
-                let fill = Fill {
-                    patches: vec![swept(&rows)],
-                    ..Fill::default()
-                };
+                let rows: Vec<[f64; 3]> = [0.0, 3.0].iter().map(|&z| [face.radius + face.slope * z + off, z, 1.0]).collect();
+                let fill = Fill { patches: vec![swept(&rows)], ..Fill::default() };
                 // The expected sign from the geometry: each patch's points lie at
                 // distance rho_face(z) + off from the axis (a quarter circle at each z,
                 // linear between z 0 and 3 along the face's own ruling direction, so the
@@ -2590,22 +2203,9 @@ mod tests {
     ///   side.
     #[test]
     fn containment_curved_on_a_column_lying_on_a_sphere() {
-        let sphere = Face {
-            kind: FaceKind::Sphere,
-            radius: 5.0,
-            side: 1.0,
-            ..Face::default()
-        };
+        let sphere = Face { kind: FaceKind::Sphere, radius: 5.0, side: 1.0, ..Face::default() };
         for (b, c, contained) in [(0.0, 1.0, true), (0.0, -1.0, false), (0.5, 1.0, false)] {
-            let fill = Fill {
-                patches: vec![swept(&[
-                    [5.0, 0.0, 1.0],
-                    [5.0 + b, 1.0, 1.0],
-                    [5.0 + c, 2.0, 1.0],
-                ])],
-                face: vec![0],
-                ..Fill::default()
-            };
+            let fill = Fill { patches: vec![swept(&[[5.0, 0.0, 1.0], [5.0 + b, 1.0, 1.0], [5.0 + c, 2.0, 1.0]])], face: vec![0], ..Fill::default() };
             let worst = containment_curved(&fill, &[sphere], false).unwrap();
             let want = if contained { 0.0 } else { f64::INFINITY };
             assert_eq!(worst, want, "rows b {b}, c {c}: {worst}");

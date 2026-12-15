@@ -21,15 +21,14 @@
 //! face is a plane with the round and its corners all on one side of it).
 
 use solidcore::blend::exact_round::{
-    self as x, arc, ball_centre, corner_face, curve_points, grown, interval_has_length,
-    keep_definitions, line_parameter, overlap, plane_loops_hold, plane_pcurve, round_face,
-    same_point, surface_points, End, KeptCorner, KeptRound, PlaneEdge, Round, RoundFace, Side,
+    self as x, End, KeptCorner, KeptRound, PlaneEdge, Round, RoundFace, Side, arc, ball_centre, corner_face, curve_points, grown,
+    interval_has_length, keep_definitions, line_parameter, overlap, plane_loops_hold, plane_pcurve, round_face, same_point, surface_points,
 };
 use solidcore::eval as k;
 use solidcore::topology::brep::p3::brep_copy;
 use solidcore::topology::{EdgeId, FaceId, VertexId};
 use solidcore::{Brep, EntityRef, Kernel};
-use solidcore_convert::brep::{to_kernel, to_record, Unsupported};
+use solidcore_convert::brep::{Unsupported, to_kernel, to_record};
 use solidcore_convert::{record_curve, record_curve2, record_surface};
 use solidcore_record::brep::{self as r, Curve2, Loop, OrientedEdge, OrientedFace, Shell};
 
@@ -55,11 +54,7 @@ pub(crate) struct Rounded {
 pub(crate) enum Made {
     /// A round of `radius` on the input faces `supports` (side 0's, side 1's), its axis
     /// through `centre`.
-    Round {
-        supports: [u32; 2],
-        radius: f64,
-        centre: x::V3,
-    },
+    Round { supports: [u32; 2], radius: f64, centre: x::V3 },
     /// A corner's patch on the ball of `radius` about `centre`.
     Corner { centre: x::V3, radius: f64 },
 }
@@ -101,18 +96,10 @@ impl Picked {
 enum EndAt {
     /// The one round `round` ends on the plane `face` square to it, cutting back `edges[k]`
     /// (the edge from the vertex along side k's face).
-    Open {
-        round: usize,
-        face: u32,
-        edges: [u32; 2],
-    },
+    Open { round: usize, face: u32, edges: [u32; 2] },
     /// Three rounds or more end at the ball centred at `ball`, which touches all their
     /// planes, each at its end `which` (0 at its start, 1 at its end).
-    Corner {
-        rounds: Vec<usize>,
-        ball: x::V3,
-        which: Vec<usize>,
-    },
+    Corner { rounds: Vec<usize>, ball: x::V3, which: Vec<usize> },
 }
 
 /// A vertex where rounds end, and how.
@@ -174,11 +161,7 @@ pub(crate) fn round(k: &Kernel, rec: &r::Brep, picked: &[u32], radii: &[f64]) ->
 }
 
 /// The picked edges' rounds, and each input edge's place among them.
-fn picked_rounds(
-    input: &Input<'_>,
-    picked: &[u32],
-    radii: &[f64],
-) -> Option<(Vec<Picked>, Vec<Option<usize>>)> {
+fn picked_rounds(input: &Input<'_>, picked: &[u32], radii: &[f64]) -> Option<(Vec<Picked>, Vec<Option<usize>>)> {
     let mut rounds: Vec<Picked> = Vec::with_capacity(picked.len());
     let mut round_of: Vec<Option<usize>> = vec![None; input.rec.edges.len()];
     for (i, &e) in picked.iter().enumerate() {
@@ -204,26 +187,10 @@ fn picked_rounds(
         }
         let side = |u: Use| -> Option<Side<'_>> {
             let (plane, outward) = input.plane(u.face)?;
-            Some(Side {
-                plane,
-                outward,
-                forward: u.forward,
-            })
+            Some(Side { plane, outward, forward: u.forward })
         };
-        let round = Round::new(
-            input.point(va)?,
-            input.point(vb)?,
-            [side(u0)?, side(u1)?],
-            radius,
-        )?;
-        rounds.push(Picked {
-            edge: e,
-            va,
-            vb,
-            uses: [u0, u1],
-            round,
-            ridge: None,
-        });
+        let round = Round::new(input.point(va)?, input.point(vb)?, [side(u0)?, side(u1)?], radius)?;
+        rounds.push(Picked { edge: e, va, vb, uses: [u0, u1], round, ridge: None });
     }
     Some((rounds, round_of))
 }
@@ -234,11 +201,7 @@ fn picked_rounds(
 /// round, each short is convex, no corner holds two, and each short's edge is square to the
 /// plane at each of its corners that it does not lie on (its own two planes may meet at any
 /// angle, solidcore#3577).
-pub(crate) fn full_round_shorts(
-    rec: &r::Brep,
-    picked: &[u32],
-    radii: &[f64],
-) -> Option<Vec<usize>> {
+pub(crate) fn full_round_shorts(rec: &r::Brep, picked: &[u32], radii: &[f64]) -> Option<Vec<usize>> {
     if picked.is_empty() || !(radii.len() == 1 || radii.len() == picked.len()) {
         return None;
     }
@@ -252,10 +215,7 @@ pub(crate) fn full_round_shorts(
         return None;
     }
     let corner_at = |v: u32| -> Option<(&[usize], x::V3)> {
-        match &endings
-            .get(ending_at.get(v as usize).copied().flatten()?)?
-            .end
-        {
+        match &endings.get(ending_at.get(v as usize).copied().flatten()?)?.end {
             EndAt::Corner { rounds, ball, .. } => Some((rounds.as_slice(), *ball)),
             EndAt::Open { .. } => None,
         }
@@ -288,12 +248,7 @@ pub(crate) fn full_round_shorts(
             // own two planes make (solidcore#3577)
             let at = input.point(v)?;
             let own = rd.uses.map(|u| u.face);
-            let cap = three
-                .iter()
-                .filter_map(|o| rounds.get(*o))
-                .flat_map(|o| o.uses)
-                .map(|u| u.face)
-                .find(|f| !own.contains(f))?;
+            let cap = three.iter().filter_map(|o| rounds.get(*o)).flat_map(|o| o.uses).map(|u| u.face).find(|f| !own.contains(f))?;
             let (plane, outward) = input.plane(cap)?;
             rd.round.open_end(at, plane, outward)?;
         }
@@ -313,11 +268,7 @@ fn read(rec: &r::Brep) -> Option<Input<'_>> {
     if outer.shells.first() != Some(&shell) || rec.shells.len() != 1 {
         return None;
     }
-    let Shell::Faces {
-        faces: shell_faces,
-        wires,
-    } = rec.shells.get(shell as usize)?
-    else {
+    let Shell::Faces { faces: shell_faces, wires } = rec.shells.get(shell as usize)? else {
         return None;
     };
     if !wires.is_empty() {
@@ -337,10 +288,7 @@ fn read(rec: &r::Brep) -> Option<Input<'_>> {
         for l in &f.loops {
             if let Loop::Edges { edges } = l {
                 for u in edges {
-                    uses.get_mut(u.edge as usize)?.push(Use {
-                        face: u32::try_from(fi).ok()?,
-                        forward: u.forward,
-                    });
+                    uses.get_mut(u.edge as usize)?.push(Use { face: u32::try_from(fi).ok()?, forward: u.forward });
                 }
             }
         }
@@ -354,55 +302,17 @@ fn read(rec: &r::Brep) -> Option<Input<'_>> {
             at_vertex.get_mut(t as usize)?.push(ei);
         }
     }
-    let surfaces = rec
-        .faces
-        .iter()
-        .map(|f| solidcore_convert::surface(&f.surface).ok())
-        .collect();
-    let nets = rec
-        .faces
-        .iter()
-        .map(|f| {
-            f.nurbs
-                .as_ref()
-                .and_then(|n| solidcore_convert::surface(n).ok())
-        })
-        .collect();
-    let curves = rec
-        .edges
-        .iter()
-        .map(|e| solidcore_convert::curve(&e.curve).ok())
-        .collect();
-    let forms = rec
-        .edges
-        .iter()
-        .map(|e| {
-            e.nurbs
-                .as_ref()
-                .and_then(|n| solidcore_convert::curve(n).ok())
-        })
-        .collect();
-    Some(Input {
-        rec,
-        surfaces,
-        nets,
-        curves,
-        forms,
-        outward,
-        uses,
-        at_vertex,
-    })
+    let surfaces = rec.faces.iter().map(|f| solidcore_convert::surface(&f.surface).ok()).collect();
+    let nets = rec.faces.iter().map(|f| f.nurbs.as_ref().and_then(|n| solidcore_convert::surface(n).ok())).collect();
+    let curves = rec.edges.iter().map(|e| solidcore_convert::curve(&e.curve).ok()).collect();
+    let forms = rec.edges.iter().map(|e| e.nurbs.as_ref().and_then(|n| solidcore_convert::curve(n).ok())).collect();
+    Some(Input { rec, surfaces, nets, curves, forms, outward, uses, at_vertex })
 }
 
 /// How the rounds end at each of their vertices, and each vertex's ending (the first of a
 /// ridge's). A ridge ([`apex`]) adds its own round to `rounds`.
 /// With `skip`, a vertex whose ending is not read here has none, instead of `None` for all.
-fn endings(
-    input: &Input<'_>,
-    rounds: &mut Vec<Picked>,
-    round_of: &[Option<usize>],
-    skip: bool,
-) -> Option<(Vec<Ending>, Vec<Option<usize>>)> {
+fn endings(input: &Input<'_>, rounds: &mut Vec<Picked>, round_of: &[Option<usize>], skip: bool) -> Option<(Vec<Ending>, Vec<Option<usize>>)> {
     let mut endings: Vec<Ending> = Vec::new();
     let mut ending_at: Vec<Option<usize>> = vec![None; input.rec.vertices.len()];
     let mut ri = 0;
@@ -417,14 +327,9 @@ fn endings(
                 continue;
             }
             let here = input.at_vertex.get(v as usize)?;
-            let rounded: Vec<usize> = here
-                .iter()
-                .filter_map(|e| round_of.get(*e as usize).copied().flatten())
-                .collect();
+            let rounded: Vec<usize> = here.iter().filter_map(|e| round_of.get(*e as usize).copied().flatten()).collect();
             let made = match (here.len(), rounded.as_slice()) {
-                (3, [only]) if *only == ri - 1 => {
-                    open_end(input, &rd, here, v, ri - 1).map(|e| vec![e])
-                }
+                (3, [only]) if *only == ri - 1 => open_end(input, &rd, here, v, ri - 1).map(|e| vec![e]),
                 (3, [a, b, c]) => corner(input, rounds, [*a, *b, *c], v).map(|e| vec![e]),
                 (n, all) if n > 3 && all.len() == n => apex(input, rounds, all, v),
                 _ => None,
@@ -452,11 +357,7 @@ fn open_end(input: &Input<'_>, rd: &Picked, here: &[u32], v: u32, ri: usize) -> 
     // the face across `faces` from side k's face, where that is one of them
     let across = |faces: [u32; 2], side: usize| -> Option<u32> {
         let f = rd.uses.get(side)?.face;
-        if faces.contains(&f) {
-            faces.iter().copied().find(|x| *x != f)
-        } else {
-            None
-        }
+        if faces.contains(&f) { faces.iter().copied().find(|x| *x != f) } else { None }
     };
     let (e0, e1, end0, end1) = match (across(fg, 0), across(fh, 1)) {
         (Some(a), Some(b)) => (*g, *h, a, b),
@@ -470,25 +371,15 @@ fn open_end(input: &Input<'_>, rd: &Picked, here: &[u32], v: u32, ri: usize) -> 
     }
     let (plane, outward) = input.plane(end0)?;
     rd.round.open_end(input.point(v)?, plane, outward)?;
-    Some(EndAt::Open {
-        round: ri,
-        face: end0,
-        edges: [e0, e1],
-    })
+    Some(EndAt::Open { round: ri, face: end0, edges: [e0, e1] })
 }
 
 /// The corner at vertex `v` of the three rounds `three`: one radius and one convexity, between
 /// three planes each two of the rounds share.
 fn corner(input: &Input<'_>, rounds: &[Picked], three: [usize; 3], v: u32) -> Option<EndAt> {
-    let rs: Vec<&Picked> = three
-        .iter()
-        .map(|i| rounds.get(*i))
-        .collect::<Option<_>>()?;
+    let rs: Vec<&Picked> = three.iter().map(|i| rounds.get(*i)).collect::<Option<_>>()?;
     let first = rs.first()?.round;
-    if rs
-        .iter()
-        .any(|q| q.round.radius() != first.radius() || q.round.convex() != first.convex())
-    {
+    if rs.iter().any(|q| q.round.radius() != first.radius() || q.round.convex() != first.convex()) {
         return None;
     }
     let mut faces: Vec<u32> = Vec::new();
@@ -502,22 +393,9 @@ fn corner(input: &Input<'_>, rounds: &[Picked], three: [usize; 3], v: u32) -> Op
     let [f0, f1, f2] = faces.as_slice() else {
         return None;
     };
-    let ball = ball_centre(
-        input.point(v)?,
-        [input.plane(*f0)?, input.plane(*f1)?, input.plane(*f2)?],
-        first.convex(),
-        first.radius(),
-    )?;
-    let which = [
-        usize::from(rs.first()?.vb == v),
-        usize::from(rs.get(1)?.vb == v),
-        usize::from(rs.get(2)?.vb == v),
-    ];
-    Some(EndAt::Corner {
-        rounds: three.to_vec(),
-        ball,
-        which: which.to_vec(),
-    })
+    let ball = ball_centre(input.point(v)?, [input.plane(*f0)?, input.plane(*f1)?, input.plane(*f2)?], first.convex(), first.radius())?;
+    let which = [usize::from(rs.first()?.vb == v), usize::from(rs.get(1)?.vb == v), usize::from(rs.get(2)?.vb == v)];
+    Some(EndAt::Corner { rounds: three.to_vec(), ball, which: which.to_vec() })
 }
 
 /// The corners at vertex `v` of the rounds `ring` (four or more, every edge at the vertex), of
@@ -532,16 +410,10 @@ fn corner(input: &Input<'_>, rounds: &[Picked], three: [usize; 3], v: u32) -> Op
 /// The ridges' rounds go into `rounds`. `None` where the offsets are not such a tree
 /// ([`x::apex`]), and for concave rounds anywhere but at one ball.
 fn apex(input: &Input<'_>, rounds: &mut Vec<Picked>, ring: &[usize], v: u32) -> Option<Vec<EndAt>> {
-    let rs: Vec<Picked> = ring
-        .iter()
-        .map(|i| rounds.get(*i).copied())
-        .collect::<Option<_>>()?;
+    let rs: Vec<Picked> = ring.iter().map(|i| rounds.get(*i).copied()).collect::<Option<_>>()?;
     let first = rs.first()?.round;
     let (radius, convex) = (first.radius(), first.convex());
-    if rs
-        .iter()
-        .any(|q| q.round.radius() != radius || q.round.convex() != convex)
-    {
+    if rs.iter().any(|q| q.round.radius() != radius || q.round.convex() != convex) {
         return None;
     }
     // as many planes as rounds, each on exactly two of them: one ring round the vertex
@@ -553,25 +425,12 @@ fn apex(input: &Input<'_>, rounds: &mut Vec<Picked>, ring: &[usize], v: u32) -> 
             }
         }
     }
-    if faces.len() != rs.len()
-        || faces.iter().any(|f| {
-            rs.iter()
-                .filter(|q| q.uses.iter().any(|u| u.face == *f))
-                .count()
-                != 2
-        })
-    {
+    if faces.len() != rs.len() || faces.iter().any(|f| rs.iter().filter(|q| q.uses.iter().any(|u| u.face == *f)).count() != 2) {
         return None;
     }
     let index = |f: u32| faces.iter().position(|g| *g == f);
-    let pairs: Vec<[usize; 2]> = rs
-        .iter()
-        .map(|q| Some([index(q.uses[0].face)?, index(q.uses[1].face)?]))
-        .collect::<Option<_>>()?;
-    let planes: Vec<(&k::Surface, bool)> = faces
-        .iter()
-        .map(|f| input.plane(*f))
-        .collect::<Option<_>>()?;
+    let pairs: Vec<[usize; 2]> = rs.iter().map(|q| Some([index(q.uses[0].face)?, index(q.uses[1].face)?])).collect::<Option<_>>()?;
+    let planes: Vec<(&k::Surface, bool)> = faces.iter().map(|f| input.plane(*f)).collect::<Option<_>>()?;
     let at = input.point(v)?;
     let margin = x::margin(radius, input.rec.tolerance);
     let found = x::apex(at, &planes, &pairs, convex, radius, margin)?;
@@ -584,14 +443,7 @@ fn apex(input: &Input<'_>, rounds: &mut Vec<Picked>, ring: &[usize], v: u32) -> 
         let side = |i: usize, forward: bool| -> Option<(Side<'_>, Use)> {
             let f = *faces.get(i)?;
             let (plane, outward) = input.plane(f)?;
-            Some((
-                Side {
-                    plane,
-                    outward,
-                    forward,
-                },
-                Use { face: f, forward },
-            ))
+            Some((Side { plane, outward, forward }, Use { face: f, forward }))
         };
         let [a, c] = ridge.faces;
         let [fa, fc] = ridge.forward;
@@ -601,14 +453,7 @@ fn apex(input: &Input<'_>, rounds: &mut Vec<Picked>, ring: &[usize], v: u32) -> 
             return None;
         }
         ridge_round.push(rounds.len());
-        rounds.push(Picked {
-            edge: u32::MAX,
-            va: v,
-            vb: v,
-            uses: [ua, uc],
-            round,
-            ridge: Some(ridge.ends),
-        });
+        rounds.push(Picked { edge: u32::MAX, va: v, vb: v, uses: [ua, uc], round, ridge: Some(ridge.ends) });
     }
     // a corner at each ball: the rounds on two of its planes, and the ridges ending there
     let mut corners = Vec::with_capacity(found.balls.len());
@@ -630,23 +475,14 @@ fn apex(input: &Input<'_>, rounds: &mut Vec<Picked>, ring: &[usize], v: u32) -> 
         if here.len() < 3 {
             return None;
         }
-        corners.push(EndAt::Corner {
-            rounds: here,
-            ball: ball.centre,
-            which,
-        });
+        corners.push(EndAt::Corner { rounds: here, ball: ball.centre, which });
     }
     Some(corners)
 }
 
 /// Whether nothing of the body but the faces each round rounds and ends on reaches into the
 /// box round the material it takes away or adds.
-fn clear(
-    input: &Input<'_>,
-    rounds: &[Picked],
-    endings: &[Ending],
-    ending_at: &[Option<usize>],
-) -> bool {
+fn clear(input: &Input<'_>, rounds: &[Picked], endings: &[Ending], ending_at: &[Option<usize>]) -> bool {
     let face_box = |f: usize| -> Option<x::Bounds> {
         let face = input.rec.faces.get(f)?;
         // a face on its NURBS form (a blend's net among them) lies in its net's box
@@ -695,11 +531,7 @@ fn clear(
             for ending in endings.iter().filter(|e| e.vertex == v) {
                 match &ending.end {
                     EndAt::Open { face, .. } => own.push(*face),
-                    EndAt::Corner {
-                        rounds: three,
-                        ball,
-                        ..
-                    } => {
+                    EndAt::Corner { rounds: three, ball, .. } => {
                         for q in three.iter().filter_map(|q| rounds.get(*q)) {
                             own.extend(q.uses.iter().map(|u| u.face));
                             if let Some(end) = q.round.corner_end(*ball) {
@@ -715,17 +547,9 @@ fn clear(
         };
         let margin = x::margin(rd.round.radius(), input.rec.tolerance);
         // a plane face whose plane has the whole hull on one side, past the margin
-        let beside = |f: u32| {
-            input
-                .plane(f)
-                .is_some_and(|(plane, _)| x::plane_clear_of(plane, &hull, margin))
-        };
+        let beside = |f: u32| input.plane(f).is_some_and(|(plane, _)| x::plane_clear_of(plane, &hull, margin));
         boxes.iter().enumerate().all(|(fi, fb)| {
-            u32::try_from(fi).is_ok_and(|f| {
-                own.contains(&f)
-                    || fb.as_ref().is_some_and(|fb| !overlap(&reach, fb, margin))
-                    || beside(f)
-            })
+            u32::try_from(fi).is_ok_and(|f| own.contains(&f) || fb.as_ref().is_some_and(|fb| !overlap(&reach, fb, margin)) || beside(f))
         })
     })
 }
@@ -738,10 +562,7 @@ fn rc(c: k::Curve) -> Option<r::Curve> {
 /// A pcurve [`replane`] works out: an arc put into its end face's loop before that face's
 /// pcurves are, over the arc's [0, 1].
 fn placeholder() -> Curve2 {
-    Curve2::Spline {
-        knots: vec![0.0, 0.0, 1.0, 1.0],
-        points: vec![[0.0, 0.0], [1.0, 1.0]],
-    }
+    Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![[0.0, 0.0], [1.0, 1.0]] }
 }
 
 /// Each round's ends (at its start and its end), `None` where one does not hold or a round
@@ -755,14 +576,9 @@ fn round_ends(input: &Input<'_>, rounds: &[Picked], endings: &[Ending]) -> Optio
                 let rd = rounds.get(*round)?;
                 let (plane, outward) = input.plane(*face)?;
                 let which = usize::from(ending.vertex == rd.vb);
-                *ends.get_mut(*round)?.get_mut(which)? =
-                    Some(rd.round.open_end(p, plane, outward)?);
+                *ends.get_mut(*round)?.get_mut(which)? = Some(rd.round.open_end(p, plane, outward)?);
             }
-            EndAt::Corner {
-                rounds: three,
-                ball,
-                which,
-            } => {
+            EndAt::Corner { rounds: three, ball, which } => {
                 for (&ri, &which) in three.iter().zip(which.iter()) {
                     let rd = rounds.get(ri)?;
                     *ends.get_mut(ri)?.get_mut(which)? = Some(rd.round.corner_end(*ball)?);
@@ -770,15 +586,8 @@ fn round_ends(input: &Input<'_>, rounds: &[Picked], endings: &[Ending]) -> Optio
             }
         }
     }
-    let ends: Vec<[End; 2]> = ends
-        .into_iter()
-        .map(|[a, b]| Some([a?, b?]))
-        .collect::<Option<_>>()?;
-    rounds
-        .iter()
-        .zip(&ends)
-        .all(|(rd, [e0, e1])| rd.round.runs_between([e0, e1]))
-        .then_some(ends)
+    let ends: Vec<[End; 2]> = ends.into_iter().map(|[a, b]| Some([a?, b?])).collect::<Option<_>>()?;
+    rounds.iter().zip(&ends).all(|(rd, [e0, e1])| rd.round.runs_between([e0, e1])).then_some(ends)
 }
 
 /// Builds the result record from the rounds and their endings.
@@ -796,19 +605,10 @@ fn build(
     let made_tolerance = x::made_tolerance(tolerance);
     let ends = round_ends(input, rounds, endings)?;
     // each round's face, between its ends: open ones square on a plane, the rest at corners
-    let open = |v: u32| {
-        ending_at
-            .get(v as usize)
-            .copied()
-            .flatten()
-            .and_then(|i| endings.get(i))
-            .is_some_and(|e| matches!(e.end, EndAt::Open { .. }))
-    };
-    let round_faces: Vec<RoundFace> = rounds
-        .iter()
-        .zip(&ends)
-        .map(|(rd, [e0, e1])| round_face(&rd.round, [e0, e1], [open(rd.va), open(rd.vb)]))
-        .collect::<Option<_>>()?;
+    let open =
+        |v: u32| ending_at.get(v as usize).copied().flatten().and_then(|i| endings.get(i)).is_some_and(|e| matches!(e.end, EndAt::Open { .. }));
+    let round_faces: Vec<RoundFace> =
+        rounds.iter().zip(&ends).map(|(rd, [e0, e1])| round_face(&rd.round, [e0, e1], [open(rd.va), open(rd.vb)])).collect::<Option<_>>()?;
 
     // Vertices: the input's but those where rounds end; then the new ones, each round's end
     // contacts, shared at a corner by the two rounds along each face.
@@ -841,20 +641,13 @@ fn build(
                         return None;
                     }
                     let nv = u32::try_from(vertices.len()).ok()?;
-                    vertices.push(r::Vertex {
-                        point: q,
-                        tolerance: made_tolerance,
-                    });
+                    vertices.push(r::Vertex { point: q, tolerance: made_tolerance });
                     vertex_source.push(None);
                     cut.get_mut(edge as usize)?.push((at, nv, q));
                     *end_vertex.get_mut(*round)?.get_mut(which)?.get_mut(side)? = nv;
                 }
             }
-            EndAt::Corner {
-                rounds: three,
-                which,
-                ..
-            } => {
+            EndAt::Corner { rounds: three, which, .. } => {
                 for (&ri, &which) in three.iter().zip(which.iter()) {
                     let rd = rounds.get(ri)?;
                     let end = ends.get(ri)?.get(which)?;
@@ -868,10 +661,7 @@ fn build(
                             nv
                         } else {
                             let nv = u32::try_from(vertices.len()).ok()?;
-                            vertices.push(r::Vertex {
-                                point: q,
-                                tolerance: made_tolerance,
-                            });
+                            vertices.push(r::Vertex { point: q, tolerance: made_tolerance });
                             vertex_source.push(None);
                             corner_vertex.get_mut(ei)?.push((face, nv, q));
                             nv
@@ -922,10 +712,7 @@ fn build(
     let mut arc_edge: Vec<[u32; 2]> = vec![[0; 2]; rounds.len()];
     for (ri, rd) in rounds.iter().enumerate() {
         // a ridge's round rounds no edge of the input
-        let tol = rec
-            .edges
-            .get(rd.edge as usize)
-            .map_or(made_tolerance, |e| e.tolerance.max(made_tolerance));
+        let tol = rec.edges.get(rd.edge as usize).map_or(made_tolerance, |e| e.tolerance.max(made_tolerance));
         let [e0, e1] = ends.get(ri)?;
         let [v0, v1] = *end_vertex.get(ri)?;
         let rf = round_faces.get(ri)?;
@@ -967,10 +754,7 @@ fn build(
         .zip(&edges)
         .map(|(src, e)| match src {
             None => true,
-            Some(old) => rec
-                .edges
-                .get(*old as usize)
-                .is_none_or(|o| o.interval != e.interval),
+            Some(old) => rec.edges.get(*old as usize).is_none_or(|o| o.interval != e.interval),
         })
         .collect();
 
@@ -979,10 +763,7 @@ fn build(
     let mut faces: Vec<r::Face> = Vec::new();
     let mut face_source: Vec<Option<u32>> = Vec::new();
     let mut shell: Vec<OrientedFace> = Vec::new();
-    let Shell::Faces {
-        faces: input_shell, ..
-    } = rec.shells.first()?
-    else {
+    let Shell::Faces { faces: input_shell, .. } = rec.shells.first()? else {
         return None;
     };
     // the arc that goes in at an open end on its end face: (end face, arc edge)
@@ -1018,9 +799,7 @@ fn build(
             let old = match l {
                 Loop::Edges { edges } => edges,
                 Loop::Vertex { vertex } => {
-                    loops.push(Loop::Vertex {
-                        vertex: new_vertex_of.get(*vertex as usize).copied().flatten()?,
-                    });
+                    loops.push(Loop::Vertex { vertex: new_vertex_of.get(*vertex as usize).copied().flatten()? });
                     continue;
                 }
             };
@@ -1035,11 +814,7 @@ fn build(
                     touched |= !cut.get(u.edge as usize)?.is_empty();
                     new_edge_of.get(u.edge as usize).copied().flatten()?
                 };
-                out.push(OrientedEdge {
-                    edge,
-                    forward: u.forward,
-                    pcurve: u.pcurve.clone(),
-                });
+                out.push(OrientedEdge { edge, forward: u.forward, pcurve: u.pcurve.clone() });
             }
             // an open end's arc between the two cut-back edges on its end face
             let n = out.len();
@@ -1069,20 +844,12 @@ fn build(
                     let mut at = stop;
                     let mut left = chain;
                     while at != start {
-                        let k = left.iter().position(|a| {
-                            edges
-                                .get(*a as usize)
-                                .is_some_and(|e| e.vertices.contains(&at))
-                        })?;
+                        let k = left.iter().position(|a| edges.get(*a as usize).is_some_and(|e| e.vertices.contains(&at)))?;
                         let a = left.swap_remove(k);
                         let [v0, v1] = edges.get(a as usize)?.vertices;
                         let forward = v0 == at;
                         at = if forward { v1 } else { v0 };
-                        with_arcs.push(OrientedEdge {
-                            edge: a,
-                            forward,
-                            pcurve: placeholder(),
-                        });
+                        with_arcs.push(OrientedEdge { edge: a, forward, pcurve: placeholder() });
                     }
                     if !left.is_empty() {
                         return None;
@@ -1092,12 +859,7 @@ fn build(
             }
             loops.push(Loop::Edges { edges: with_arcs });
         }
-        let mut face = r::Face {
-            surface: f.surface.clone(),
-            nurbs: f.nurbs.clone(),
-            domain: f.domain,
-            loops,
-        };
+        let mut face = r::Face { surface: f.surface.clone(), nurbs: f.nurbs.clone(), domain: f.domain, loops };
         if touched {
             // a plane face the rounds change: its pcurves anew, its domain round its loops,
             // which must still be simple and nested as they were
@@ -1105,10 +867,7 @@ fn build(
             replane(&mut face, plane, &edges, &vertices, &changed, tolerance)?;
         }
         face_source.push(Some(fi));
-        shell.push(OrientedFace {
-            face: u32::try_from(faces.len()).ok()?,
-            forward: of.forward,
-        });
+        shell.push(OrientedFace { face: u32::try_from(faces.len()).ok()?, forward: of.forward });
         faces.push(face);
     }
     let mut made = Vec::new();
@@ -1120,32 +879,12 @@ fn build(
         let [line0, line1] = rf.contacts.clone().map(record_curve2);
         // counter-clockwise in (u, v): the start's arc from u = 0 to 1, up the contact at u = 1,
         // the end's arc back, down the contact at u = 0
-        let ((k_at0, l_at0), (k_at1, l_at1)) = if rf.u0_side == 0 {
-            ((k0, line0), (k1, line1))
-        } else {
-            ((k1, line1), (k0, line0))
-        };
+        let ((k_at0, l_at0), (k_at1, l_at1)) = if rf.u0_side == 0 { ((k0, line0), (k1, line1)) } else { ((k1, line1), (k0, line0)) };
         let uses = vec![
-            OrientedEdge {
-                edge: a0,
-                forward: true,
-                pcurve: arc0,
-            },
-            OrientedEdge {
-                edge: k_at1,
-                forward: true,
-                pcurve: l_at1,
-            },
-            OrientedEdge {
-                edge: a1,
-                forward: true,
-                pcurve: arc1,
-            },
-            OrientedEdge {
-                edge: k_at0,
-                forward: false,
-                pcurve: l_at0,
-            },
+            OrientedEdge { edge: a0, forward: true, pcurve: arc0 },
+            OrientedEdge { edge: k_at1, forward: true, pcurve: l_at1 },
+            OrientedEdge { edge: a1, forward: true, pcurve: arc1 },
+            OrientedEdge { edge: k_at0, forward: false, pcurve: l_at0 },
         ];
         let fi = u32::try_from(faces.len()).ok()?;
         faces.push(r::Face {
@@ -1156,27 +895,15 @@ fn build(
         });
         face_source.push(None);
         // the net's normal points away from the axis: out of the material at a convex edge
-        shell.push(OrientedFace {
-            face: fi,
-            forward: rd.round.convex(),
-        });
+        shell.push(OrientedFace { face: fi, forward: rd.round.convex() });
         made.push(fi);
-        made_as.push(Made::Round {
-            supports: [rd.uses[0].face, rd.uses[1].face],
-            radius: rd.round.radius(),
-            centre: ends.get(ri)?[0].centre,
-        });
+        made_as.push(Made::Round { supports: [rd.uses[0].face, rd.uses[1].face], radius: rd.round.radius(), centre: ends.get(ri)?[0].centre });
     }
     // each corner's patch: the ball's triangle between its three contacts, bounded by the three
     // rounds' end arcs there; where more rounds meet at the ball, its polygon between their
     // contacts, fanned from one contact into triangles
     for (ei, ending) in endings.iter().enumerate() {
-        let EndAt::Corner {
-            rounds: three,
-            ball,
-            which,
-        } = &ending.end
-        else {
+        let EndAt::Corner { rounds: three, ball, which } = &ending.end else {
             continue;
         };
         let ball = *ball;
@@ -1192,9 +919,7 @@ fn build(
         let mut walk = vec![(a0, true, s0, t0)];
         let mut at = t0;
         for _ in 1..arcs.len() {
-            let &(a, x0, x1) = arcs
-                .iter()
-                .find(|(e, x0, x1)| !walk.iter().any(|w| w.0 == *e) && (*x0 == at || *x1 == at))?;
+            let &(a, x0, x1) = arcs.iter().find(|(e, x0, x1)| !walk.iter().any(|w| w.0 == *e) && (*x0 == at || *x1 == at))?;
             let forward = x0 == at;
             at = if forward { x1 } else { x0 };
             walk.push((a, forward, x0, x1));
@@ -1214,8 +939,7 @@ fn build(
             // three rounds: the one triangle, its pole at the first contact made
             let contacts: Vec<x::V3> = corner_vertex.get(ei)?.iter().map(|c| c.2).collect();
             let contacts = <[x::V3; 3]>::try_from(contacts).ok()?;
-            let at =
-                <[x::V3; 3]>::try_from(corners.iter().map(|c| c.1).collect::<Vec<_>>()).ok()?;
+            let at = <[x::V3; 3]>::try_from(corners.iter().map(|c| c.1).collect::<Vec<_>>()).ok()?;
             let patch = corner_face(k, ball, first.radius(), contacts, first.convex()).ok()??;
             corner_patches(
                 &mut faces,
@@ -1266,8 +990,7 @@ fn build(
             } else {
                 (*diagonal.get(i - 1)?, false)
             };
-            let patch =
-                corner_face(k, ball, first.radius(), [p0, pi, pj], first.convex()).ok()??;
+            let patch = corner_face(k, ball, first.radius(), [p0, pi, pj], first.convex()).ok()??;
             corner_patches(
                 &mut faces,
                 &mut face_source,
@@ -1287,29 +1010,14 @@ fn build(
         version: rec.version,
         tolerance: rec.tolerance,
         regions: rec.regions.clone(),
-        shells: vec![Shell::Faces {
-            faces: shell,
-            wires: Vec::new(),
-        }],
+        shells: vec![Shell::Faces { faces: shell, wires: Vec::new() }],
         faces,
         edges,
         vertices,
     };
     let part = built.canonical().ok()?;
-    let source = |list: &[u32], from: &[Option<u32>]| -> Vec<Option<u32>> {
-        list.iter()
-            .map(|&i| from.get(i as usize).copied().flatten())
-            .collect()
-    };
-    let made = made
-        .iter()
-        .map(|f| {
-            part.faces
-                .iter()
-                .position(|x| x == f)
-                .and_then(|p| u32::try_from(p).ok())
-        })
-        .collect::<Option<_>>()?;
+    let source = |list: &[u32], from: &[Option<u32>]| -> Vec<Option<u32>> { list.iter().map(|&i| from.get(i as usize).copied().flatten()).collect() };
+    let made = made.iter().map(|f| part.faces.iter().position(|x| x == f).and_then(|p| u32::try_from(p).ok())).collect::<Option<_>>()?;
     Some(Rounded {
         faces: source(&part.faces, &face_source),
         edges: source(&part.edges, &edge_source),
@@ -1346,11 +1054,7 @@ fn corner_patches(
     let mut uses = Vec::with_capacity(walk.len());
     for &(edge, forward) in &walk {
         let form = solidcore_convert::curve(edges.get(edge as usize)?.nurbs.as_ref()?).ok()?;
-        uses.push(OrientedEdge {
-            edge,
-            forward,
-            pcurve: record_curve2(patch.pcurve(&form)?),
-        });
+        uses.push(OrientedEdge { edge, forward, pcurve: record_curve2(patch.pcurve(&form)?) });
     }
     let fi = u32::try_from(faces.len()).ok()?;
     faces.push(r::Face {
@@ -1360,10 +1064,7 @@ fn corner_patches(
         loops: vec![Loop::Edges { edges: uses }],
     });
     face_source.push(None);
-    shell.push(OrientedFace {
-        face: fi,
-        forward: true,
-    });
+    shell.push(OrientedFace { face: fi, forward: true });
     made.push(fi);
     made_as.push(Made::Corner { centre, radius });
     Some(())
@@ -1384,24 +1085,9 @@ fn start_of(edges: &[r::Edge], u: &OrientedEdge) -> Option<u32> {
 /// A plane face the rounds change: the pcurves of the edges the rounds made or cut back worked
 /// out on its plane, its domain grown round its edges, and its loops checked to be simple and
 /// nested still (`None` where they are not).
-fn replane(
-    face: &mut r::Face,
-    plane: &k::Surface,
-    edges: &[r::Edge],
-    vertices: &[r::Vertex],
-    changed: &[bool],
-    tolerance: f64,
-) -> Option<()> {
+fn replane(face: &mut r::Face, plane: &k::Surface, edges: &[r::Edge], vertices: &[r::Vertex], changed: &[bool], tolerance: f64) -> Option<()> {
     // per use: its curve and form, interval, vertices and their points, changed, loop
-    type Use = (
-        k::Curve,
-        Option<k::Curve>,
-        [f64; 2],
-        [u32; 2],
-        [x::V3; 2],
-        bool,
-        usize,
-    );
+    type Use = (k::Curve, Option<k::Curve>, [f64; 2], [u32; 2], [x::V3; 2], bool, usize);
     let mut domain = face.domain;
     let mut all: Vec<Use> = Vec::new();
     for (li, l) in face.loops.iter_mut().enumerate() {
@@ -1427,26 +1113,21 @@ fn replane(
                 None => {}
             }
             let [s, t] = e.vertices;
-            let points = [
-                vertices.get(s as usize)?.point,
-                vertices.get(t as usize)?.point,
-            ];
+            let points = [vertices.get(s as usize)?.point, vertices.get(t as usize)?.point];
             all.push((curve, form, e.interval, e.vertices, points, is_changed, li));
         }
     }
     let pieces: Vec<PlaneEdge<'_>> = all
         .iter()
-        .map(
-            |(curve, form, interval, vs, points, is_changed, li)| PlaneEdge {
-                curve,
-                nurbs: form.as_ref(),
-                interval: *interval,
-                vertices: *vs,
-                points: *points,
-                changed: *is_changed,
-                r#loop: *li,
-            },
-        )
+        .map(|(curve, form, interval, vs, points, is_changed, li)| PlaneEdge {
+            curve,
+            nurbs: form.as_ref(),
+            interval: *interval,
+            vertices: *vs,
+            points: *points,
+            changed: *is_changed,
+            r#loop: *li,
+        })
         .collect();
     if !plane_loops_hold(plane, domain, &pieces, tolerance)? {
         return None;
@@ -1479,11 +1160,7 @@ fn record_of(k: &mut Kernel, b: &Brep, picked: &[EdgeId]) -> solidcore::Result<O
         .map(|e| {
             let place = b.edge_list().iter().position(|x| x == e)?;
             let copied = copy.edge_list().get(place)?;
-            order
-                .edges
-                .iter()
-                .position(|x| x == copied)
-                .and_then(|p| u32::try_from(p).ok())
+            order.edges.iter().position(|x| x == copied).and_then(|p| u32::try_from(p).ok())
         })
         .collect();
     Ok(at.map(|at| (copy, rec, order, at)))
@@ -1493,12 +1170,7 @@ fn record_of(k: &mut Kernel, b: &Brep, picked: &[EdgeId]) -> solidcore::Result<O
 ///
 /// # Errors
 /// A cancellation while reading the body.
-pub(super) fn full_round_shorts_on(
-    k: &mut Kernel,
-    b: &Brep,
-    picked: &[EdgeId],
-    radii: &[f64],
-) -> solidcore::Result<Option<Vec<usize>>> {
+pub(super) fn full_round_shorts_on(k: &mut Kernel, b: &Brep, picked: &[EdgeId], radii: &[f64]) -> solidcore::Result<Option<Vec<usize>>> {
     Ok(record_of(k, b, picked)?.and_then(|(_, rec, _, at)| full_round_shorts(&rec, &at, radii)))
 }
 
@@ -1509,18 +1181,12 @@ pub(super) fn full_round_shorts_on(
 ///
 /// # Errors
 /// A cancellation, and the kernel's failures copying `b` or putting attributes on the result.
-pub(super) fn round_on(
-    k: &mut Kernel,
-    b: &Brep,
-    picked: &[EdgeId],
-    radii: &[f64],
-) -> solidcore::Result<Option<(Brep, Vec<FaceId>)>> {
+pub(super) fn round_on(k: &mut Kernel, b: &Brep, picked: &[EdgeId], radii: &[f64]) -> solidcore::Result<Option<(Brep, Vec<FaceId>)>> {
     // [`round`] covers straight edges only, and the record's curve is a line exactly where the
     // kernel's is (`record_of` in solidcore's `curve::from_parameters`): an edge on any other
     // curve is known not to be covered before the body is copied and recorded for it.
     for &e in picked {
-        let line = solidcore::topology::edge::curve(b, e)?
-            .is_some_and(|c| matches!(c.kind(), solidcore::curve::curve::CurveKind::Line(_)));
+        let line = solidcore::topology::edge::curve(b, e)?.is_some_and(|c| matches!(c.kind(), solidcore::curve::curve::CurveKind::Line(_)));
         if !line {
             return Ok(None);
         }
@@ -1537,71 +1203,32 @@ pub(super) fn round_on(
         Err(_) => return Ok(None),
     };
     let pairs = |sources: &[Option<u32>], from: &[EntityRef], to: &[EntityRef]| {
-        sources
-            .iter()
-            .zip(to)
-            .filter_map(|(s, t)| s.and_then(|s| from.get(s as usize)).map(|f| (*f, *t)))
-            .collect::<Vec<_>>()
+        sources.iter().zip(to).filter_map(|(s, t)| s.and_then(|s| from.get(s as usize)).map(|f| (*f, *t))).collect::<Vec<_>>()
     };
     let faces = |l: &[FaceId]| l.iter().map(|f| EntityRef::Face(*f)).collect::<Vec<_>>();
     let edges = |l: &[EdgeId]| l.iter().map(|e| EntityRef::Edge(*e)).collect::<Vec<_>>();
     let vertices = |l: &[VertexId]| l.iter().map(|v| EntityRef::Vertex(*v)).collect::<Vec<_>>();
-    let mut moves = pairs(
-        &rounded.faces,
-        &faces(&order.faces),
-        &faces(&made_order.faces),
-    );
-    moves.extend(pairs(
-        &rounded.edges,
-        &edges(&order.edges),
-        &edges(&made_order.edges),
-    ));
-    moves.extend(pairs(
-        &rounded.vertices,
-        &vertices(&order.vertices),
-        &vertices(&made_order.vertices),
-    ));
+    let mut moves = pairs(&rounded.faces, &faces(&order.faces), &faces(&made_order.faces));
+    moves.extend(pairs(&rounded.edges, &edges(&order.edges), &edges(&made_order.edges)));
+    moves.extend(pairs(&rounded.vertices, &vertices(&order.vertices), &vertices(&made_order.vertices)));
     for (from, to) in moves {
         for (_, a) in copy.entity_attributes(from) {
             out.add_attribute(to, a.make_copy())?;
         }
     }
-    let made: Vec<FaceId> = rounded
-        .made
-        .iter()
-        .filter_map(|f| made_order.faces.get(*f as usize).copied())
-        .collect();
+    let made: Vec<FaceId> = rounded.made.iter().filter_map(|f| made_order.faces.get(*f as usize).copied()).collect();
     // each round and corner keeps its definition, as the sessions' do
-    let result_face = |input: u32| {
-        rounded
-            .faces
-            .iter()
-            .position(|f| *f == Some(input))
-            .and_then(|i| made_order.faces.get(i).copied())
-    };
+    let result_face = |input: u32| rounded.faces.iter().position(|f| *f == Some(input)).and_then(|i| made_order.faces.get(i).copied());
     let (mut kept_rounds, mut kept_corners) = (Vec::new(), Vec::new());
     for (&face, made_as) in made.iter().zip(&rounded.made_as) {
         match *made_as {
-            Made::Round {
-                supports: [s0, s1],
-                radius,
-                centre,
-            } => {
+            Made::Round { supports: [s0, s1], radius, centre } => {
                 let (Some(a), Some(b)) = (result_face(s0), result_face(s1)) else {
                     return Ok(None);
                 };
-                kept_rounds.push(KeptRound {
-                    face,
-                    supports: [a, b],
-                    radius,
-                    centre,
-                });
+                kept_rounds.push(KeptRound { face, supports: [a, b], radius, centre });
             }
-            Made::Corner { centre, radius } => kept_corners.push(KeptCorner {
-                face,
-                centre,
-                radius,
-            }),
+            Made::Corner { centre, radius } => kept_corners.push(KeptCorner { face, centre, radius }),
         }
     }
     match keep_definitions(k, &mut out, &kept_rounds, &kept_corners) {

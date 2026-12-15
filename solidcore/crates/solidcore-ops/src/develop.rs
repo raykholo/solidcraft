@@ -10,6 +10,7 @@
 //!
 //! Deviations: no upstream counterpart. No call recurses.
 
+pub use solidcore::develop::DevelopFailure;
 use solidcore::develop::chart::Chart;
 use solidcore::develop::face as kf;
 use solidcore::develop::flat as kflat;
@@ -18,18 +19,14 @@ use solidcore::develop::hermite as kh;
 use solidcore::develop::rigid::{Rigid2, Uncertainty};
 use solidcore::develop::tangent as ktan;
 pub use solidcore::develop::tangent::AxisSide;
-pub use solidcore::develop::DevelopFailure;
 use solidcore::eval::form;
 use solidcore::math::Vec2;
-use solidcore_record::brep::{
-    Brep, Curve2, Edge, EdgeUseRef, Face, Loop, OrientedEdge, OrientedFace, Region, Shell, Surface,
-    Vertex, VERSION,
-};
+use solidcore_record::brep::{Brep, Curve2, Edge, EdgeUseRef, Face, Loop, OrientedEdge, OrientedFace, Region, Shell, Surface, VERSION, Vertex};
 use solidcore_record::{Region2, Seg2};
 
 use crate::label::edge_curve_interval;
 use crate::pcurve::{self, EdgeUse};
-use crate::session::{run, Answer};
+use crate::session::{Answer, run};
 use crate::stitch::Sewn;
 use crate::{Body, Error, Result};
 
@@ -192,10 +189,7 @@ impl Answer for Flat {}
 /// Tags a development refusal with the record face it read; any other error passes unchanged.
 fn at_face(e: Error, face: usize) -> Error {
     match e {
-        Error::Develop(r) => Error::Develop(DevelopRefusal {
-            face: Some(face),
-            ..r
-        }),
+        Error::Develop(r) => Error::Develop(DevelopRefusal { face: Some(face), ..r }),
         other => other,
     }
 }
@@ -203,23 +197,10 @@ fn at_face(e: Error, face: usize) -> Error {
 /// A kernel edge as a record edge of the flat.
 fn flat_edge(e: &kf::FlatEdge) -> FlatEdge {
     match e {
-        kf::FlatEdge::Seg { seg, ends } => FlatEdge::Seg {
-            seg: solidcore_convert::record_seg2(seg),
-            ends: *ends,
-        },
-        kf::FlatEdge::Curve { curve, ends, .. } => FlatEdge::Curve {
-            curve: solidcore_convert::record_curve2(curve.clone()),
-            ends: *ends,
-        },
+        kf::FlatEdge::Seg { seg, ends } => FlatEdge::Seg { seg: solidcore_convert::record_seg2(seg), ends: *ends },
+        kf::FlatEdge::Curve { curve, ends, .. } => FlatEdge::Curve { curve: solidcore_convert::record_curve2(curve.clone()), ends: *ends },
         kf::FlatEdge::Spans { spans, bound } => FlatEdge::Spans {
-            spans: spans
-                .iter()
-                .map(|s| FlatSpan {
-                    t: s.t,
-                    seg: solidcore_convert::record_seg2(&s.seg()),
-                    bound: s.bound,
-                })
-                .collect(),
+            spans: spans.iter().map(|s| FlatSpan { t: s.t, seg: solidcore_convert::record_seg2(&s.seg()), bound: s.bound }).collect(),
             bound: *bound,
         },
     }
@@ -227,15 +208,7 @@ fn flat_edge(e: &kf::FlatEdge) -> FlatEdge {
 
 /// A kernel's flat face as the record's flat, with its development.
 pub(crate) fn flat(face: &kf::FlatFace, development: Development) -> Flat {
-    Flat {
-        development,
-        loops: face
-            .loops
-            .iter()
-            .map(|l| l.iter().map(flat_edge).collect())
-            .collect(),
-        bound: face.bound(),
-    }
+    Flat { development, loops: face.loops.iter().map(|l| l.iter().map(flat_edge).collect()).collect(), bound: face.bound() }
 }
 
 /// Face `face` of `record` laid flat at `depth` along the natural normal of its surface
@@ -254,15 +227,7 @@ pub(crate) fn flat(face: &kf::FlatFace, development: Development) -> Flat {
 pub fn flatten(record: &Brep, face: usize, depth: f64, target: f64) -> Result<Flat> {
     let made = flat_face(record, face, depth, target)?;
     let f = record.faces.get(face).ok_or(Error::Argument)?;
-    Ok(flat(
-        &made,
-        Development {
-            surface: f.surface.clone(),
-            depth,
-            placement: Placement::IDENTITY,
-            mirrored: false,
-        },
-    ))
+    Ok(flat(&made, Development { surface: f.surface.clone(), depth, placement: Placement::IDENTITY, mirrored: false }))
 }
 
 /// Face `face` of `record` developed at `depth` in its chart's frame.
@@ -271,83 +236,48 @@ fn flat_face(record: &Brep, face: usize, depth: f64, target: f64) -> Result<kf::
         return Err(Error::Argument);
     }
     let f = record.faces.get(face).ok_or(Error::Argument)?;
-    let surface =
-        solidcore_convert::surface(&f.surface).map_err(|e| Error::Record(e.to_string()))?;
+    let surface = solidcore_convert::surface(&f.surface).map_err(|e| Error::Record(e.to_string()))?;
     // The class is the surface's type: a B-spline is the certified class's, any other the chart's.
     let certified = match surface {
-        solidcore::eval::Surface::Spline { .. }
-        | solidcore::eval::Surface::RationalSpline { .. } => Some(
-            run("develop::flatten", |k| {
-                kflat::certify_flat(k, &surface, f.domain).map(Some)
-            })
-            .map_err(|e| at_face(e, face))?
-            .ok_or(Error::Exception)?,
+        solidcore::eval::Surface::Spline { .. } | solidcore::eval::Surface::RationalSpline { .. } => Some(
+            run("develop::flatten", |k| kflat::certify_flat(k, &surface, f.domain).map(Some))
+                .map_err(|e| at_face(e, face))?
+                .ok_or(Error::Exception)?,
         ),
         _ => {
-            run("develop::flatten", |_| {
-                Chart::of(&surface, depth).map(|_| ())
-            })
-            .map_err(|e| at_face(e, face))?;
+            run("develop::flatten", |_| Chart::of(&surface, depth).map(|_| ())).map_err(|e| at_face(e, face))?;
             None
         }
     };
 
-    let plane = matches!(
-        f.surface,
-        Surface::Plane { .. } | Surface::PlaneThrough { .. }
-    );
+    let plane = matches!(f.surface, Surface::Plane { .. } | Surface::PlaneThrough { .. });
     let mut uses = Vec::new();
     for l in &f.loops {
         let edges = match l {
             Loop::Edges { edges } => edges,
-            Loop::Vertex { .. } => {
-                return Err(Error::Unsupported("a vertex loop on a developed face"))
-            }
+            Loop::Vertex { .. } => return Err(Error::Unsupported("a vertex loop on a developed face")),
         };
         let mut row = Vec::new();
         for u in edges {
-            let e = record
-                .edges
-                .get(usize::try_from(u.edge).map_err(|_| Error::Argument)?)
-                .ok_or(Error::Argument)?;
+            let e = record.edges.get(usize::try_from(u.edge).map_err(|_| Error::Argument)?).ok_or(Error::Argument)?;
             let (curve, interval) = if plane {
                 (e.parameters(), e.interval)
             } else {
-                (
-                    &e.curve,
-                    edge_curve_interval(e)
-                        .ok_or(Error::Unsupported("an edge's interval on its curve"))?,
-                )
+                (&e.curve, edge_curve_interval(e).ok_or(Error::Unsupported("an edge's interval on its curve"))?)
             };
-            row.push(EdgeUse {
-                edge: u.edge,
-                curve,
-                interval,
-                forward: u.forward,
-                tolerance: e.tolerance,
-                given: None,
-            });
+            row.push(EdgeUse { edge: u.edge, curve, interval, forward: u.forward, tolerance: e.tolerance, given: None });
         }
         uses.push(row);
     }
 
-    let pcs =
-        pcurve::pcurves_within(&f.surface, &uses, record.tolerance, None).map_err(|e| match e {
-            pcurve::Error::Failed(_) => Error::Develop(DevelopRefusal {
-                face: Some(face),
-                why: DevelopFailure::NoExactImage,
-            }),
-            pcurve::Error::Invalid(w) | pcurve::Error::TooLarge(w) => Error::Record(w),
-        })?;
+    let pcs = pcurve::pcurves_within(&f.surface, &uses, record.tolerance, None).map_err(|e| match e {
+        pcurve::Error::Failed(_) => Error::Develop(DevelopRefusal { face: Some(face), why: DevelopFailure::NoExactImage }),
+        pcurve::Error::Invalid(w) | pcurve::Error::TooLarge(w) => Error::Record(w),
+    })?;
     let loops: Vec<Vec<solidcore::eval::Curve2>> = pcs
         .iter()
         .zip(uses.iter())
-        .map(|(row, uses)| {
-            row.iter()
-                .zip(uses.iter())
-                .map(|(c, u)| kf::along(&solidcore_convert::curve2(c), u.forward))
-                .collect()
-        })
+        .map(|(row, uses)| row.iter().zip(uses.iter()).map(|(c, u)| kf::along(&solidcore_convert::curve2(c), u.forward)).collect())
         .collect();
 
     run("develop::flatten", |k| {
@@ -369,48 +299,27 @@ fn side(record: &Brep, face: usize) -> Result<bool> {
         .shells
         .iter()
         .find_map(|s| match s {
-            Shell::Faces { faces, .. } => faces
-                .iter()
-                .find(|o| usize::try_from(o.face).is_ok_and(|f| f == face))
-                .map(|o| o.forward),
+            Shell::Faces { faces, .. } => faces.iter().find(|o| usize::try_from(o.face).is_ok_and(|f| f == face)).map(|o| o.forward),
             _ => None,
         })
         .ok_or(Error::Argument)?;
-    let turns = record
-        .faces
-        .get(face)
-        .and_then(crate::label::form_turns)
-        .ok_or(Error::Unsupported(
-            "a face whose form's turn is not certified",
-        ))?;
+    let turns = record.faces.get(face).and_then(crate::label::form_turns).ok_or(Error::Unsupported("a face whose form's turn is not certified"))?;
     Ok(forward != turns)
 }
 
 /// `depth` on the natural-normal side, its negative on the other.
-#[allow(
-    clippy::float_arithmetic,
-    reason = "a sign choice, no geometric quantity"
-)]
+#[allow(clippy::float_arithmetic, reason = "a sign choice, no geometric quantity")]
 fn signed(depth: f64, on: bool) -> f64 {
-    if on {
-        depth
-    } else {
-        -depth
-    }
+    if on { depth } else { -depth }
 }
 
 /// The edge `e` of record face `face` carried by `m`; the kernel's refusal names the face.
 fn moved_on(e: &kf::FlatEdge, m: &Rigid2, face: usize) -> Result<kf::FlatEdge> {
-    run("develop::flatten_faces", |_| e.moved(m).map(Some))
-        .map_err(|err| at_face(err, face))?
-        .ok_or(Error::Exception)
+    run("develop::flatten_faces", |_| e.moved(m).map(Some)).map_err(|err| at_face(err, face))?.ok_or(Error::Exception)
 }
 
 /// The slack `Rigid2::onto` allows: the sum of the four end bounds of the two images.
-#[allow(
-    clippy::float_arithmetic,
-    reason = "adds proved rounding bounds the kernel returned"
-)]
+#[allow(clippy::float_arithmetic, reason = "adds proved rounding bounds the kernel returned")]
 fn total(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] + a[1] + b[0] + b[1]
 }
@@ -461,10 +370,7 @@ pub fn flatten_faces(record: &Brep, faces: &[usize], depth: f64, target: f64) ->
                 return Err(Error::Unsupported("a vertex loop on a developed face"));
             };
             for (p, u) in edges.iter().enumerate() {
-                let edge = record
-                    .edges
-                    .get(usize::try_from(u.edge).map_err(|_| Error::Argument)?)
-                    .ok_or(Error::Argument)?;
+                let edge = record.edges.get(usize::try_from(u.edge).map_err(|_| Error::Argument)?).ok_or(Error::Argument)?;
                 for r in &edge.uses {
                     let face_b = usize::try_from(r.face).map_err(|_| Error::Argument)?;
                     let Some(b) = faces.iter().position(|&g| g == face_b) else {
@@ -473,15 +379,7 @@ pub fn flatten_faces(record: &Brep, faces: &[usize], depth: f64, target: f64) ->
                     if face_b == face_a || placed.get(b).is_some_and(Option::is_some) {
                         continue;
                     }
-                    let a_img = moved_on(
-                        flat_a
-                            .loops
-                            .get(li)
-                            .and_then(|row| row.get(p))
-                            .ok_or(Error::Argument)?,
-                        &m_a,
-                        face_a,
-                    )?;
+                    let a_img = moved_on(flat_a.loops.get(li).and_then(|row| row.get(p)).ok_or(Error::Argument)?, &m_a, face_a)?;
                     let b_img = flats
                         .get(b)
                         .and_then(|f| f.loops.get(usize::try_from(r.r#loop).ok()?))
@@ -492,11 +390,7 @@ pub fn flatten_faces(record: &Brep, faces: &[usize], depth: f64, target: f64) ->
                         let ([b0, b1], eb) = b_img.ends()?;
                         let slack = total([ea0, ea1], eb);
                         let opposite = sides.get(a) == sides.get(b);
-                        let (to, to_bounds) = if opposite {
-                            ([a1, a0], [ea1, ea0])
-                        } else {
-                            ([a0, a1], [ea0, ea1])
-                        };
+                        let (to, to_bounds) = if opposite { ([a1, a0], [ea1, ea0]) } else { ([a0, a1], [ea0, ea1]) };
                         let m = Rigid2::onto([b0, b1], to, slack)?;
                         Ok(Some((m, u_a.laid([b0, b1], eb, to, to_bounds)?)))
                     })
@@ -510,14 +404,8 @@ pub fn flatten_faces(record: &Brep, faces: &[usize], depth: f64, target: f64) ->
             }
         }
     }
-    let motions: Vec<(Rigid2, Uncertainty)> = placed
-        .iter()
-        .map(|m| {
-            m.ok_or(Error::Unsupported(
-                "a face no placed face shares an edge with",
-            ))
-        })
-        .collect::<Result<_>>()?;
+    let motions: Vec<(Rigid2, Uncertainty)> =
+        placed.iter().map(|m| m.ok_or(Error::Unsupported("a face no placed face shares an edge with"))).collect::<Result<_>>()?;
     for (a, &face_a) in faces.iter().enumerate() {
         let loops = &record.faces.get(face_a).ok_or(Error::Argument)?.loops;
         for (li, l) in loops.iter().enumerate() {
@@ -525,10 +413,7 @@ pub fn flatten_faces(record: &Brep, faces: &[usize], depth: f64, target: f64) ->
                 return Err(Error::Unsupported("a vertex loop on a developed face"));
             };
             for (p, u) in edges.iter().enumerate() {
-                let edge = record
-                    .edges
-                    .get(usize::try_from(u.edge).map_err(|_| Error::Argument)?)
-                    .ok_or(Error::Argument)?;
+                let edge = record.edges.get(usize::try_from(u.edge).map_err(|_| Error::Argument)?).ok_or(Error::Argument)?;
                 for r in &edge.uses {
                     let face_b = usize::try_from(r.face).map_err(|_| Error::Argument)?;
                     let Some(b) = faces.iter().position(|&g| g == face_b) else {
@@ -539,26 +424,17 @@ pub fn flatten_faces(record: &Brep, faces: &[usize], depth: f64, target: f64) ->
                     }
                     let image = |i: usize, li: usize, p: usize| {
                         let (m, u) = motions.get(i).ok_or(Error::Exception)?;
-                        let e = flats
-                            .get(i)
-                            .and_then(|f| f.loops.get(li))
-                            .and_then(|row| row.get(p))
-                            .ok_or(Error::Argument)?;
+                        let e = flats.get(i).and_then(|f| f.loops.get(li)).and_then(|row| row.get(p)).ok_or(Error::Argument)?;
                         let face = *faces.get(i).ok_or(Error::Argument)?;
                         Ok::<_, Error>((moved_on(e, m, face)?, *u))
                     };
                     let (a_img, u_a) = image(a, li, p)?;
-                    let (b_img, u_b) = image(
-                        b,
-                        usize::try_from(r.r#loop).map_err(|_| Error::Argument)?,
-                        usize::try_from(r.position).map_err(|_| Error::Argument)?,
-                    )?;
+                    let (b_img, u_b) =
+                        image(b, usize::try_from(r.r#loop).map_err(|_| Error::Argument)?, usize::try_from(r.position).map_err(|_| Error::Argument)?)?;
                     let reversed = sides.get(a) == sides.get(b);
-                    run("develop::flatten_faces", |_| {
-                        kf::same_image(&a_img, &u_a, &b_img, &u_b, reversed).map(Some)
-                    })
-                    .map_err(|e| at_face(e, face_b))?
-                    .ok_or(Error::Exception)?;
+                    run("develop::flatten_faces", |_| kf::same_image(&a_img, &u_a, &b_img, &u_b, reversed).map(Some))
+                        .map_err(|e| at_face(e, face_b))?
+                        .ok_or(Error::Exception)?;
                 }
             }
         }
@@ -567,21 +443,10 @@ pub fn flatten_faces(record: &Brep, faces: &[usize], depth: f64, target: f64) ->
     for (i, &f) in faces.iter().enumerate() {
         let (m, _) = *motions.get(i).ok_or(Error::Exception)?;
         let on = *sides.get(i).ok_or(Error::Argument)?;
-        let made = run("develop::flatten_faces", |_| {
-            flats.get(i).map(|fl| fl.moved(&m)).transpose()
-        })
-        .map_err(|e| at_face(e, f))?
-        .ok_or(Error::Argument)?;
+        let made =
+            run("develop::flatten_faces", |_| flats.get(i).map(|fl| fl.moved(&m)).transpose()).map_err(|e| at_face(e, f))?.ok_or(Error::Argument)?;
         let record_face = record.faces.get(f).ok_or(Error::Argument)?;
-        out.push(flat(
-            &made,
-            Development {
-                surface: record_face.surface.clone(),
-                depth: signed(depth, on),
-                placement: Placement(m),
-                mirrored: !on,
-            },
-        ));
+        out.push(flat(&made, Development { surface: record_face.surface.clone(), depth: signed(depth, on), placement: Placement(m), mirrored: !on }));
     }
     Ok(out)
 }
@@ -613,29 +478,14 @@ fn laid(l: ktan::Laid) -> Result<Development> {
 /// kernel's refusal (`NotRuling` for a line that is no ruling of a cylinder or a cone,
 /// `EdgeNoLength` for a line of no length, `AtApex`, the chart's refusals); [`Error::Record`] for a
 /// surface the conversion refuses.
-pub fn tangent_plane(
-    development: &Development,
-    line: [[f64; 2]; 2],
-    slack: f64,
-) -> Result<Development> {
+pub fn tangent_plane(development: &Development, line: [[f64; 2]; 2], slack: f64) -> Result<Development> {
     let ends = flat_line(line)?;
     if !(slack.is_finite() && slack >= 0.0) {
         return Err(Error::Argument);
     }
-    let made = chart_at(
-        "develop::tangent_plane",
-        &development.surface,
-        development.depth,
-        |_, chart| {
-            ktan::tangent_plane(
-                chart,
-                development.placement.kernel(),
-                development.mirrored,
-                ends,
-                slack,
-            )
-        },
-    )?;
+    let made = chart_at("develop::tangent_plane", &development.surface, development.depth, |_, chart| {
+        ktan::tangent_plane(chart, development.placement.kernel(), development.mirrored, ends, slack)
+    })?;
     laid(made)
 }
 
@@ -648,52 +498,24 @@ pub fn tangent_plane(
 /// # Errors
 /// As [`tangent_plane`]; [`Error::Develop`] with `Radius` for a radius not above 0 and
 /// `NeutralRadius` where the depth reaches the axis.
-pub fn tangent_cylinder(
-    development: &Development,
-    line: [[f64; 2]; 2],
-    slack: f64,
-    radius: f64,
-    side: AxisSide,
-) -> Result<Development> {
+pub fn tangent_cylinder(development: &Development, line: [[f64; 2]; 2], slack: f64, radius: f64, side: AxisSide) -> Result<Development> {
     let ends = flat_line(line)?;
     if !(slack.is_finite() && slack >= 0.0 && radius.is_finite()) {
         return Err(Error::Argument);
     }
-    let made = chart_at(
-        "develop::tangent_cylinder",
-        &development.surface,
-        development.depth,
-        |_, chart| {
-            ktan::tangent_cylinder(
-                chart,
-                development.placement.kernel(),
-                development.mirrored,
-                ends,
-                slack,
-                radius,
-                side,
-            )
-        },
-    )?;
+    let made = chart_at("develop::tangent_cylinder", &development.surface, development.depth, |_, chart| {
+        ktan::tangent_cylinder(chart, development.placement.kernel(), development.mirrored, ends, slack, radius, side)
+    })?;
     laid(made)
 }
 
 /// Refuses a number not finite.
 fn finite(xs: &[f64]) -> Result<()> {
-    if xs.iter().all(|x| x.is_finite()) {
-        Ok(())
-    } else {
-        Err(Error::Argument)
-    }
+    if xs.iter().all(|x| x.is_finite()) { Ok(()) } else { Err(Error::Argument) }
 }
 
 /// The chart of a record surface at `depth`, refused as the kernel refuses it.
-fn chart_at<T>(
-    op: &'static str,
-    surface: &Surface,
-    depth: f64,
-    then: impl FnOnce(&solidcore::Kernel, &Chart) -> solidcore::Result<T>,
-) -> Result<T> {
+fn chart_at<T>(op: &'static str, surface: &Surface, depth: f64, then: impl FnOnce(&solidcore::Kernel, &Chart) -> solidcore::Result<T>) -> Result<T> {
     if !depth.is_finite() {
         return Err(Error::Argument);
     }
@@ -712,9 +534,7 @@ fn chart_at<T>(
 /// [`Error::Record`] for a surface the conversion refuses.
 pub fn chart_point(surface: &Surface, depth: f64, uv: [f64; 2]) -> Result<[f64; 2]> {
     finite(&uv)?;
-    chart_at("develop::chart_point", surface, depth, |_, c| {
-        c.point(uv).map(Vec2::to_array)
-    })
+    chart_at("develop::chart_point", surface, depth, |_, c| c.point(uv).map(Vec2::to_array))
 }
 
 /// The parameters of the flat point `p` of `surface` laid at `depth`; on a cone the angle in the
@@ -724,9 +544,7 @@ pub fn chart_point(surface: &Surface, depth: f64, uv: [f64; 2]) -> Result<[f64; 
 /// As [`chart_point`].
 pub fn chart_param(surface: &Surface, depth: f64, p: [f64; 2], near_u: f64) -> Result<[f64; 2]> {
     finite(&[p[0], p[1], near_u])?;
-    chart_at("develop::chart_param", surface, depth, |_, c| {
-        c.param(Vec2::from_array(p), near_u)
-    })
+    chart_at("develop::chart_param", surface, depth, |_, c| c.param(Vec2::from_array(p), near_u))
 }
 
 /// The chart's partial derivatives at `uv`, `[∂/∂u, ∂/∂v]`, of `surface` laid at `depth`.
@@ -735,10 +553,7 @@ pub fn chart_param(surface: &Surface, depth: f64, p: [f64; 2], near_u: f64) -> R
 /// As [`chart_point`].
 pub fn chart_jacobian(surface: &Surface, depth: f64, uv: [f64; 2]) -> Result<[[f64; 2]; 2]> {
     finite(&uv)?;
-    chart_at("develop::chart_jacobian", surface, depth, |_, c| {
-        c.jacobian(uv)
-            .map(|[du, dv]| [du.to_array(), dv.to_array()])
-    })
+    chart_at("develop::chart_jacobian", surface, depth, |_, c| c.jacobian(uv).map(|[du, dv]| [du.to_array(), dv.to_array()]))
 }
 
 /// Each curve of `surface`'s parameters laid flat at `depth`, in order: a line or arc where the
@@ -748,20 +563,13 @@ pub fn chart_jacobian(surface: &Surface, depth: f64, uv: [f64; 2]) -> Result<[[f
 /// # Errors
 /// [`Error::Argument`] for a depth or target not finite or a target not above 0; [`Error::Develop`]
 /// with the kernel's refusal; [`Error::Record`] for a surface the conversion refuses.
-pub fn flatten_curves(
-    surface: &Surface,
-    depth: f64,
-    curves: &[Curve2],
-    target: f64,
-) -> Result<Vec<FlatEdge>> {
+pub fn flatten_curves(surface: &Surface, depth: f64, curves: &[Curve2], target: f64) -> Result<Vec<FlatEdge>> {
     if !(target.is_finite() && target > 0.0) {
         return Err(Error::Argument);
     }
     let cs: Vec<solidcore::eval::Curve2> = curves.iter().map(solidcore_convert::curve2).collect();
     let made = chart_at("develop::flatten_curves", surface, depth, |k, c| {
-        cs.iter()
-            .map(|curve| kf::flat_edge(k, c, curve, target))
-            .collect::<solidcore::Result<Vec<_>>>()
+        cs.iter().map(|curve| kf::flat_edge(k, c, curve, target)).collect::<solidcore::Result<Vec<_>>>()
     })?;
     Ok(made.iter().map(flat_edge).collect())
 }
@@ -783,10 +591,7 @@ fn index(i: usize) -> Result<u32> {
 
 /// The trim of a use until its pcurve is fitted on the folded face.
 fn placeholder() -> Curve2 {
-    Curve2::Spline {
-        knots: vec![0.0, 0.0, 1.0, 1.0],
-        points: vec![[0.0, 0.0], [1.0, 1.0]],
-    }
+    Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![[0.0, 0.0], [1.0, 1.0]] }
 }
 
 /// The point of space a flat point `p` folds to, `at` along the surface's natural normal from it.
@@ -801,13 +606,7 @@ pub fn fold_point(development: &Development, p: [f64; 2], at: f64) -> Result<[f6
     let surface = chart_of(development)?;
     run("develop::fold_point", |_| {
         let chart = Chart::of(&surface, development.depth)?;
-        let q = kfold::fold_point(
-            &chart,
-            development.placement.kernel(),
-            development.mirrored,
-            Vec2::new(x, y),
-            at,
-        )?;
+        let q = kfold::fold_point(&chart, development.placement.kernel(), development.mirrored, Vec2::new(x, y), at)?;
         Ok(Some([q.x, q.y, q.z]))
     })?
     .ok_or(Error::Exception)
@@ -823,8 +622,7 @@ pub fn fold_point(development: &Development, p: [f64; 2], at: f64) -> Result<[f6
 /// is not empty; [`Error::Develop`] with the face of the kernel's refusal; [`Error::Record`] for a
 /// record the conversion or the trims refuse.
 pub fn fold(development: &Development, region: &Region2, at: f64, tolerance: f64) -> Result<Body> {
-    if !(at.is_finite() && tolerance.is_finite() && tolerance > 0.0) || region.outer.segs.is_empty()
-    {
+    if !(at.is_finite() && tolerance.is_finite() && tolerance > 0.0) || region.outer.segs.is_empty() {
         return Err(Error::Argument);
     }
     let surface = chart_of(development)?;
@@ -834,39 +632,24 @@ pub fn fold(development: &Development, region: &Region2, at: f64, tolerance: f64
         Surface::Plane { .. } | Surface::PlaneThrough { .. } => {
             let frame = run("develop::fold", |_| {
                 let chart = Chart::of(&surface, development.depth)?;
-                Ok(Some(kfold::flat_frame(
-                    &chart,
-                    placement.kernel(),
-                    mirrored,
-                    at,
-                )?))
+                Ok(Some(kfold::flat_frame(&chart, placement.kernel(), mirrored, at)?))
             })?
             .ok_or(Error::Exception)?;
             let plane = solidcore_convert::record_plane(&frame);
             let mut curves = Vec::new();
             for l in region.loops() {
                 for seg in &l.segs {
-                    curves
-                        .push(crate::sweep::Curve::from_seg2(seg, &plane).ok_or(Error::Argument)?);
+                    curves.push(crate::sweep::Curve::from_seg2(seg, &plane).ok_or(Error::Argument)?);
                 }
             }
             crate::sweep::planar_faces(&curves)
         }
         _ => {
-            let loops: Vec<Vec<solidcore::prism::profile::Seg2>> = region
-                .loops()
-                .map(|l| l.segs.iter().map(solidcore_convert::seg2).collect())
-                .collect();
+            let loops: Vec<Vec<solidcore::prism::profile::Seg2>> =
+                region.loops().map(|l| l.segs.iter().map(solidcore_convert::seg2).collect()).collect();
             let folded = run("develop::fold", |_| {
                 let chart = Chart::of(&surface, development.depth)?;
-                Ok(Some(kfold::fold_face(
-                    &chart,
-                    placement.kernel(),
-                    mirrored,
-                    &loops,
-                    at,
-                    tolerance,
-                )?))
+                Ok(Some(kfold::fold_face(&chart, placement.kernel(), mirrored, &loops, at, tolerance)?))
             })?
             .ok_or(Error::Exception)?;
             let rec = sheet_record(folded, tolerance)?;
@@ -880,11 +663,7 @@ pub fn fold(development: &Development, region: &Region2, at: f64, tolerance: f64
 fn sheet_record(folded: kfold::FoldedFace, tolerance: f64) -> Result<Brep> {
     let forward = folded.forward;
     let folded = canonical(folded)?;
-    let vertices = folded
-        .vertices
-        .iter()
-        .map(|&point| Vertex { point, tolerance })
-        .collect();
+    let vertices = folded.vertices.iter().map(|&point| Vertex { point, tolerance }).collect();
     let forwards: Vec<bool> = folded.edges.iter().map(|e| e.forward).collect();
     let mut edges: Vec<Edge> = Vec::new();
     for e in folded.edges {
@@ -903,38 +682,23 @@ fn sheet_record(folded: kfold::FoldedFace, tolerance: f64) -> Result<Brep> {
         for (p, &edge) in lp.iter().enumerate() {
             let i = usize::try_from(edge).map_err(|_| Error::Exception)?;
             let forward = *forwards.get(i).ok_or(Error::Exception)?;
-            let at = EdgeUseRef {
-                face: 0,
-                r#loop: index(li)?,
-                position: index(p)?,
-                upper: !forward,
-            };
+            let at = EdgeUseRef { face: 0, r#loop: index(li)?, position: index(p)?, upper: !forward };
             edges.get_mut(i).ok_or(Error::Exception)?.uses.push(at);
-            oes.push(OrientedEdge {
-                edge,
-                forward,
-                pcurve: placeholder(),
-            });
+            oes.push(OrientedEdge { edge, forward, pcurve: placeholder() });
         }
         face_loops.push(Loop::Edges { edges: oes });
     }
-    let mut face = Face {
-        surface: solidcore_convert::record_surface(folded.surface).map_err(invalid)?,
-        nurbs: None,
-        domain: folded.domain,
-        loops: face_loops,
-    };
+    let mut face =
+        Face { surface: solidcore_convert::record_surface(folded.surface).map_err(invalid)?, nurbs: None, domain: folded.domain, loops: face_loops };
 
     let ks = solidcore_convert::surface(&face.surface).map_err(invalid)?;
     let frames: Vec<solidcore::eval::Frame> = form::frame_of(&ks).into_iter().collect();
-    let (n, d) = form::surface(&ks, face.domain)
-        .ok_or(Error::Unsupported("no NURBS form over the folded face"))?;
+    let (n, d) = form::surface(&ks, face.domain).ok_or(Error::Unsupported("no NURBS form over the folded face"))?;
     face.nurbs = Some(solidcore_convert::record_surface(n).map_err(invalid)?);
     face.domain = d;
     for e in &mut edges {
         let curve = solidcore_convert::curve(&e.curve).map_err(invalid)?;
-        if let Some((label, _, Some((n, iv)))) = form::edge(&curve, e.interval, &frames, tolerance)
-        {
+        if let Some((label, _, Some((n, iv)))) = form::edge(&curve, e.interval, &frames, tolerance) {
             e.curve = solidcore_convert::record_curve(label).map_err(invalid)?;
             e.nurbs = Some(solidcore_convert::record_curve(n).map_err(invalid)?);
             e.interval = iv;
@@ -946,9 +710,7 @@ fn sheet_record(folded: kfold::FoldedFace, tolerance: f64) -> Result<Brep> {
         let mut row = Vec::new();
         if let Loop::Edges { edges: oes } = l {
             for u in oes {
-                let e = edges
-                    .get(usize::try_from(u.edge).map_err(|_| Error::Exception)?)
-                    .ok_or(Error::Exception)?;
+                let e = edges.get(usize::try_from(u.edge).map_err(|_| Error::Exception)?).ok_or(Error::Exception)?;
                 row.push(EdgeUse {
                     edge: u.edge,
                     curve: e.parameters(),
@@ -961,8 +723,7 @@ fn sheet_record(folded: kfold::FoldedFace, tolerance: f64) -> Result<Brep> {
         }
         uses.push(row);
     }
-    let fitted = pcurve::pcurves_within(face.parameters(), &uses, tolerance, Some(face.domain))
-        .map_err(invalid)?;
+    let fitted = pcurve::pcurves_within(face.parameters(), &uses, tolerance, Some(face.domain)).map_err(invalid)?;
     for (l, row) in face.loops.iter_mut().zip(fitted) {
         if let Loop::Edges { edges: oes } = l {
             for (u, pc) in oes.iter_mut().zip(row) {
@@ -974,14 +735,8 @@ fn sheet_record(folded: kfold::FoldedFace, tolerance: f64) -> Result<Brep> {
     Ok(Brep {
         version: VERSION,
         tolerance,
-        regions: vec![Region {
-            shells: vec![0],
-            void: false,
-        }],
-        shells: vec![Shell::Faces {
-            faces: vec![OrientedFace { face: 0, forward }],
-            wires: vec![],
-        }],
+        regions: vec![Region { shells: vec![0], void: false }],
+        shells: vec![Shell::Faces { faces: vec![OrientedFace { face: 0, forward }], wires: vec![] }],
         faces: vec![face],
         edges,
         vertices,
@@ -1053,9 +808,7 @@ pub fn fold_sew(pieces: &[(Development, Region2)], at: f64, tolerance: f64) -> R
     let bodies = pieces
         .iter()
         .enumerate()
-        .map(|(i, (development, region))| {
-            fold(development, region, at, tolerance).map_err(|e| at_face(e, i))
-        })
+        .map(|(i, (development, region))| fold(development, region, at, tolerance).map_err(|e| at_face(e, i)))
         .collect::<Result<Vec<Body>>>()?;
     let refs: Vec<&Body> = bodies.iter().collect();
     crate::stitch::sew(&refs, tolerance)
@@ -1096,12 +849,7 @@ impl Smooth {
     /// the piece, the rate from its side.
     #[must_use]
     pub fn at(&self, t: f64) -> Option<(solidcore_record::Vec3, solidcore_record::Vec3)> {
-        self.0.at(t).map(|(p, d)| {
-            (
-                solidcore_convert::record_vec3(p),
-                solidcore_convert::record_vec3(d),
-            )
-        })
+        self.0.at(t).map(|(p, d)| (solidcore_convert::record_vec3(p), solidcore_convert::record_vec3(d)))
     }
 }
 
@@ -1138,13 +886,7 @@ pub fn nodes(off: impl Fn(f64, f64) -> Option<f64>, span: [f64; 2], tol: f64) ->
 /// The cubic from `p0`, leaving it at the rate `d0`, to `p3`, reaching it at the rate `d3`, over
 /// a step `h` of the parameter.
 #[must_use]
-pub fn cubic(
-    p0: solidcore_record::Vec2,
-    d0: solidcore_record::Vec2,
-    p3: solidcore_record::Vec2,
-    d3: solidcore_record::Vec2,
-    h: f64,
-) -> Seg2 {
+pub fn cubic(p0: solidcore_record::Vec2, d0: solidcore_record::Vec2, p3: solidcore_record::Vec2, d3: solidcore_record::Vec2, h: f64) -> Seg2 {
     solidcore_convert::record_seg2(&kh::cubic(
         solidcore_convert::vec2(p0),
         solidcore_convert::vec2(d0),
@@ -1164,21 +906,14 @@ mod tests {
     #[test]
     fn a_folded_face_listing_an_edge_twice_is_refused() {
         let edge = |a: u32, b: u32| kfold::FoldedEdge {
-            curve: Curve::Line {
-                start: [0.0, 0.0, 0.0],
-                end: [1.0, 0.0, 0.0],
-            },
+            curve: Curve::Line { start: [0.0, 0.0, 0.0], end: [1.0, 0.0, 0.0] },
             interval: [0.0, 1.0],
             vertices: [a, b],
             forward: true,
             bound: 0.0,
         };
         let face = |loops: Vec<Vec<u32>>| kfold::FoldedFace {
-            surface: KSurface::Plane {
-                origin: [0.0, 0.0, 0.0],
-                u_axis: [1.0, 0.0, 0.0],
-                v_axis: [0.0, 1.0, 0.0],
-            },
+            surface: KSurface::Plane { origin: [0.0, 0.0, 0.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] },
             domain: [[0.0, 1.0], [0.0, 1.0]],
             vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
             edges: vec![edge(0, 1), edge(1, 0)],
@@ -1186,9 +921,6 @@ mod tests {
             forward: true,
         };
         assert_eq!(canonical(face(vec![vec![0, 1]])).unwrap().edges.len(), 2);
-        assert_eq!(
-            canonical(face(vec![vec![0, 1, 0]])).unwrap_err(),
-            Error::Exception
-        );
+        assert_eq!(canonical(face(vec![vec![0, 1, 0]])).unwrap_err(), Error::Exception);
     }
 }

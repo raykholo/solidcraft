@@ -65,11 +65,7 @@ const DEFAULTS: &[(&str, u64)] = &[];
 /// without a limit.
 #[must_use]
 pub fn default_limit(call: &str) -> Option<u64> {
-    DEFAULTS
-        .binary_search_by(|(name, _)| (*name).cmp(call))
-        .ok()
-        .and_then(|i| DEFAULTS.get(i))
-        .map(|&(_, n)| n)
+    DEFAULTS.binary_search_by(|(name, _)| (*name).cmp(call)).ok().and_then(|i| DEFAULTS.get(i)).map(|&(_, n)| n)
 }
 
 thread_local! {
@@ -116,10 +112,7 @@ mod tests {
 
     #[test]
     fn defaults_are_sorted_and_positive() {
-        assert!(
-            DEFAULTS.windows(2).all(|w| w[0].0 < w[1].0),
-            "DEFAULTS sorted, no repeats"
-        );
+        assert!(DEFAULTS.windows(2).all(|w| w[0].0 < w[1].0), "DEFAULTS sorted, no repeats");
         assert!(DEFAULTS.iter().all(|&(_, n)| n > 0));
     }
 

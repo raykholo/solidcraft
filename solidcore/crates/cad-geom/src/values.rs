@@ -60,11 +60,7 @@ impl UnitVec3 {
     /// has no length (or is not finite).
     pub fn from_unit(v: Vec3) -> Option<UnitVec3> {
         let finite = v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
-        if finite && (v.x * v.x + v.y * v.y + v.z * v.z - 1.0).abs() <= 8.0 * f64::EPSILON {
-            Some(UnitVec3(v))
-        } else {
-            UnitVec3::new(v)
-        }
+        if finite && (v.x * v.x + v.y * v.y + v.z * v.z - 1.0).abs() <= 8.0 * f64::EPSILON { Some(UnitVec3(v)) } else { UnitVec3::new(v) }
     }
 
     /// The vector it holds.
@@ -173,26 +169,15 @@ impl Aabb3 {
         if o.is_empty() {
             return *self;
         }
-        Aabb3 {
-            min: min(self.min, o.min),
-            max: max(self.max, o.max),
-        }
+        Aabb3 { min: min(self.min, o.min), max: max(self.max, o.max) }
     }
     /// Its centre; the origin for an empty box.
     pub fn center(&self) -> Vec3 {
-        if self.is_empty() {
-            Vec3::ZERO
-        } else {
-            (self.min + self.max) * 0.5
-        }
+        if self.is_empty() { Vec3::ZERO } else { (self.min + self.max) * 0.5 }
     }
     /// Its extent along each axis; zero for an empty box.
     pub fn size(&self) -> Vec3 {
-        if self.is_empty() {
-            Vec3::ZERO
-        } else {
-            self.max - self.min
-        }
+        if self.is_empty() { Vec3::ZERO } else { self.max - self.min }
     }
     /// The length of its diagonal.
     pub fn diagonal(&self) -> f64 {
@@ -205,19 +190,11 @@ impl Aabb3 {
             return *self;
         }
         let d = Vec3::new(by, by, by);
-        Aabb3 {
-            min: self.min - d,
-            max: self.max + d,
-        }
+        Aabb3 { min: self.min - d, max: self.max + d }
     }
     /// Whether `p` lies in the box, its sides included (never in an empty box, never for NaN).
     pub fn contains(&self, p: Vec3) -> bool {
-        p.x >= self.min.x
-            && p.y >= self.min.y
-            && p.z >= self.min.z
-            && p.x <= self.max.x
-            && p.y <= self.max.y
-            && p.z <= self.max.z
+        p.x >= self.min.x && p.y >= self.min.y && p.z >= self.min.z && p.x <= self.max.x && p.y <= self.max.y && p.z <= self.max.z
     }
     /// How far `p` lies from the box: 0 in it or on its sides, infinite from an empty box. Not
     /// meaningful for a point or box that is not finite.
@@ -236,10 +213,7 @@ impl Aabb3 {
     /// The box both hold: empty when they do not meet.
     #[must_use]
     pub fn intersection(&self, o: &Aabb3) -> Aabb3 {
-        Aabb3 {
-            min: max(self.min, o.min),
-            max: min(self.max, o.max),
-        }
+        Aabb3 { min: max(self.min, o.min), max: min(self.max, o.max) }
     }
     /// Whether the two boxes share a point (never when either is empty).
     pub fn meets(&self, o: &Aabb3) -> bool {

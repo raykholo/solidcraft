@@ -24,11 +24,7 @@ pub struct Cylinder {
 
 impl Cylinder {
     fn kernel(&self) -> cc::Cylinder {
-        cc::Cylinder {
-            origin: vec(self.origin),
-            axis: vec(self.axis),
-            radius: self.radius,
-        }
+        cc::Cylinder { origin: vec(self.origin), axis: vec(self.axis), radius: self.radius }
     }
 
     /// How far `p` lies along the axis from [`Cylinder::origin`].
@@ -58,17 +54,8 @@ impl Cylinder {
 
     /// Whether the circle is this cylinder's at `height` ([`cc::Cylinder::is_circle_at`]).
     #[must_use]
-    pub fn is_circle_at(
-        &self,
-        origin: [f64; 3],
-        x_axis: [f64; 3],
-        y_axis: [f64; 3],
-        radius: f64,
-        height: f64,
-        tol: f64,
-    ) -> bool {
-        self.kernel()
-            .is_circle_at(vec(origin), vec(x_axis), vec(y_axis), radius, height, tol)
+    pub fn is_circle_at(&self, origin: [f64; 3], x_axis: [f64; 3], y_axis: [f64; 3], radius: f64, height: f64, tol: f64) -> bool {
+        self.kernel().is_circle_at(vec(origin), vec(x_axis), vec(y_axis), radius, height, tol)
     }
 
     /// Whether `p` and `q` lie on one circle of the cylinder's: the same height within `tol`.
@@ -86,17 +73,8 @@ impl Cylinder {
     /// The centre of the circle where the plane `normal · x = d`, square to the axis, cuts the
     /// cylinder, when `a` and `b` both lie on that circle within `tol`.
     #[must_use]
-    pub fn plane_circle(
-        &self,
-        normal: [f64; 3],
-        d: f64,
-        a: [f64; 3],
-        b: [f64; 3],
-        tol: f64,
-    ) -> Option<[f64; 3]> {
-        self.kernel()
-            .plane_circle(vec(normal), d, vec(a), vec(b), tol)
-            .map(arr)
+    pub fn plane_circle(&self, normal: [f64; 3], d: f64, a: [f64; 3], b: [f64; 3], tol: f64) -> Option<[f64; 3]> {
+        self.kernel().plane_circle(vec(normal), d, vec(a), vec(b), tol).map(arr)
     }
     /// Whether `other` is this cylinder ([`cc::Cylinder::same_cylinder`]).
     #[must_use]
@@ -113,21 +91,11 @@ impl Cylinder {
     /// The plane with normal `n`'s section of the cylinder from `a` to `b`, as a rational
     /// quadratic curve over `[0, 1]` ([`cc::Cylinder::plane_section`]).
     #[must_use]
-    pub fn plane_section(
-        &self,
-        n: [f64; 3],
-        a: [f64; 3],
-        b: [f64; 3],
-        tol: f64,
-    ) -> Option<solidcore_record::brep::Curve> {
-        self.kernel()
-            .plane_section(vec(n), vec(a), vec(b), tol)
-            .map(
-                |homogeneous| solidcore_record::brep::Curve::RationalSpline {
-                    knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    homogeneous: homogeneous.to_vec(),
-                },
-            )
+    pub fn plane_section(&self, n: [f64; 3], a: [f64; 3], b: [f64; 3], tol: f64) -> Option<solidcore_record::brep::Curve> {
+        self.kernel().plane_section(vec(n), vec(a), vec(b), tol).map(|homogeneous| solidcore_record::brep::Curve::RationalSpline {
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            homogeneous: homogeneous.to_vec(),
+        })
     }
 
     /// Whether the line from `a` to `b` is a ruling ([`cc::Cylinder::runs_along_axis`]).
@@ -139,38 +107,20 @@ impl Cylinder {
     /// Where the line `p0 + u·t` meets the cylinder ([`cc::Cylinder::line_hits`]).
     #[must_use]
     pub fn line_hits(&self, p0: [f64; 3], u: [f64; 3], tol: f64) -> Vec<[f64; 3]> {
-        self.kernel()
-            .line_hits(vec(p0), vec(u), tol)
-            .into_iter()
-            .map(arr)
-            .collect()
+        self.kernel().line_hits(vec(p0), vec(u), tol).into_iter().map(arr).collect()
     }
 
     /// The centre and outward side of an edge round the cylinder ([`cc::Cylinder::round_side`]).
     #[must_use]
-    pub fn round_side(
-        &self,
-        pts: &[[f64; 3]],
-        a: [f64; 3],
-        b: [f64; 3],
-        tol: f64,
-    ) -> Option<([f64; 3], [f64; 3])> {
+    pub fn round_side(&self, pts: &[[f64; 3]], a: [f64; 3], b: [f64; 3], tol: f64) -> Option<([f64; 3], [f64; 3])> {
         let pts: Vec<Vec3> = pts.iter().map(|p| vec(*p)).collect();
-        self.kernel()
-            .round_side(&pts, vec(a), vec(b), tol)
-            .map(|(c, out)| (arr(c), arr(out)))
+        self.kernel().round_side(&pts, vec(a), vec(b), tol).map(|(c, out)| (arr(c), arr(out)))
     }
 }
 
 /// The line where planes `n1·x = d1` and `n2·x = d2` meet ([`cc::plane_pair_line`]).
 #[must_use]
-pub fn plane_pair_line(
-    n1: [f64; 3],
-    d1: f64,
-    n2: [f64; 3],
-    d2: f64,
-    parallel_sine: f64,
-) -> Option<([f64; 3], [f64; 3])> {
+pub fn plane_pair_line(n1: [f64; 3], d1: f64, n2: [f64; 3], d2: f64, parallel_sine: f64) -> Option<([f64; 3], [f64; 3])> {
     cc::plane_pair_line(vec(n1), d1, vec(n2), d2, parallel_sine).map(|(p0, u)| (arr(p0), arr(u)))
 }
 
@@ -190,14 +140,7 @@ pub struct Arc {
 
 /// The arc from `a` to `b` about `centre` whose middle lies on `out`'s side ([`cc::arc_toward`]).
 #[must_use]
-pub fn arc_toward(
-    a: [f64; 3],
-    b: [f64; 3],
-    centre: [f64; 3],
-    axis: [f64; 3],
-    out: [f64; 3],
-    tol: f64,
-) -> Option<Arc> {
+pub fn arc_toward(a: [f64; 3], b: [f64; 3], centre: [f64; 3], axis: [f64; 3], out: [f64; 3], tol: f64) -> Option<Arc> {
     cc::arc_toward(vec(a), vec(b), vec(centre), vec(axis), vec(out), tol).map(|arc| Arc {
         x_axis: arr(arc.x_axis),
         y_axis: arr(arc.y_axis),
@@ -208,14 +151,7 @@ pub fn arc_toward(
 
 /// The arc from `a` through `mid` to `b` about `centre` ([`cc::circle_arc_through`]).
 #[must_use]
-pub fn circle_arc_through(
-    a: [f64; 3],
-    mid: [f64; 3],
-    b: [f64; 3],
-    centre: [f64; 3],
-    axis: [f64; 3],
-    tol: f64,
-) -> Option<Arc> {
+pub fn circle_arc_through(a: [f64; 3], mid: [f64; 3], b: [f64; 3], centre: [f64; 3], axis: [f64; 3], tol: f64) -> Option<Arc> {
     cc::circle_arc_through(vec(a), vec(mid), vec(b), vec(centre), vec(axis), tol).map(|arc| Arc {
         x_axis: arr(arc.x_axis),
         y_axis: arr(arc.y_axis),

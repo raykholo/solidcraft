@@ -13,30 +13,19 @@ pub fn step_points(
     incident: &[Vec<usize>],
     corners: &[f64],
 ) -> solidcore::Result<Vec<Vec3>> {
-    if points
-        .len()
-        .checked_add(edges.len())
-        .and_then(|n| n.checked_add(faces.len()))
-        .is_none_or(|n| n > kernel::MAX_STEP_POINTS)
+    if points.len().checked_add(edges.len()).and_then(|n| n.checked_add(faces.len())).is_none_or(|n| n > kernel::MAX_STEP_POINTS)
         || faces.len() > kernel::MAX_STEP_FACES
     {
-        return Err(solidcore::SolidError::invalid_input(
-            "Form subdivision",
-            "step point budget exceeded",
-        ));
+        return Err(solidcore::SolidError::invalid_input("Form subdivision", "step point budget exceeded"));
     }
     let points = points.iter().copied().map(vec3).collect::<Vec<_>>();
-    kernel::step_points(&points, faces, edges, incident, corners)
-        .map(|p| p.into_iter().map(record_vec3).collect())
+    kernel::step_points(&points, faces, edges, incident, corners).map(|p| p.into_iter().map(record_vec3).collect())
 }
 
 /// Area-weighted preview normals, independent of logical model ownership.
 pub fn vertex_normals(points: &[Vec3], triangles: &[[u32; 3]]) -> solidcore::Result<Vec<Vec3>> {
     if points.len() > kernel::MAX_STEP_POINTS || triangles.len() > 2 * kernel::MAX_STEP_FACES {
-        return Err(solidcore::SolidError::invalid_input(
-            "Form subdivision",
-            "display normal budget exceeded",
-        ));
+        return Err(solidcore::SolidError::invalid_input("Form subdivision", "display normal budget exceeded"));
     }
     let points = points.iter().copied().map(vec3).collect::<Vec<_>>();
     kernel::vertex_normals(&points, triangles).map(|p| p.into_iter().map(record_vec3).collect())
@@ -63,18 +52,8 @@ pub fn crease_limit(point: Vec3, neighbors: [Vec3; 2]) -> Vec3 {
 }
 
 /// Limit point of a smooth quad fan.
-pub fn smooth_limit(
-    point: Vec3,
-    neighbors: impl IntoIterator<Item = Vec3>,
-    diagonals: impl IntoIterator<Item = Vec3>,
-    valence: usize,
-) -> Vec3 {
-    record_vec3(kernel::smooth_limit(
-        vec3(point),
-        neighbors.into_iter().map(vec3),
-        diagonals.into_iter().map(vec3),
-        valence,
-    ))
+pub fn smooth_limit(point: Vec3, neighbors: impl IntoIterator<Item = Vec3>, diagonals: impl IntoIterator<Item = Vec3>, valence: usize) -> Vec3 {
+    record_vec3(kernel::smooth_limit(vec3(point), neighbors.into_iter().map(vec3), diagonals.into_iter().map(vec3), valence))
 }
 
 /// The kernel's `star_tangents`.
@@ -115,16 +94,9 @@ pub fn move_trim_wall(delta: Vec3, offset: Vec3) -> solidcore::Result<Vec3> {
 }
 
 /// Construct all numerical wall data before application preview mutation.
-pub fn trim_wall(
-    base: &[Vec3],
-    controls: [Vec3; 2],
-    delta: Vec3,
-) -> solidcore::Result<TrimWallGeometry> {
+pub fn trim_wall(base: &[Vec3], controls: [Vec3; 2], delta: Vec3) -> solidcore::Result<TrimWallGeometry> {
     if !(2..=1_000_000).contains(&base.len()) {
-        return Err(solidcore::SolidError::invalid_input(
-            "Form trim wall",
-            "trim preview path needs bounded stations",
-        ));
+        return Err(solidcore::SolidError::invalid_input("Form trim wall", "trim preview path needs bounded stations"));
     }
     let base: Vec<_> = base.iter().copied().map(vec3).collect();
     let geometry = kernel::trim_wall(&base, controls.map(vec3), vec3(delta))?;

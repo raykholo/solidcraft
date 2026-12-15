@@ -13,10 +13,7 @@ pub use solidcore_failure::FitKind;
 /// [`ErrorKind::OverflowKeepsNothing`] (129).
 /// [`ErrorKind::CliffSubtractionLeavesNoSolid`] is the one defect among them.
 #[must_use]
-#[allow(
-    clippy::match_same_arms,
-    reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-)]
+#[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
 pub const fn no_room_class(reason: NoRoomReason) -> ErrorKind {
     use NoRoomReason as R;
     match reason {

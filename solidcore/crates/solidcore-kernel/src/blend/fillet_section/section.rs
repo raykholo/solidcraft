@@ -21,40 +21,28 @@
 //! C1 there ([`c1_at`], #30754), the net's rows the same curves to rounding; the fork's
 //! `sm_HermiteKnots` holds every inner one three times, as the net and the seeds still do.
 
-use super::certificate::{
-    arc_rows, gn_certify_span_reusing, law_series, CertifiedLevel, GnLaw, GnVarying, NurbsCurve,
-    SpanReuse,
-};
-use super::definition_box::{definition_enclosable, gn_def_face_of, GnDefs};
-use super::form::{
-    c1_at, gn_form, gn_form_normalized, hermite_knots, hermite_knots_held, hermite_points_sided,
-    without_double,
-};
+use super::certificate::{CertifiedLevel, GnLaw, GnVarying, NurbsCurve, SpanReuse, arc_rows, gn_certify_span_reusing, law_series};
+use super::definition_box::{GnDefs, definition_enclosable, gn_def_face_of};
+use super::form::{c1_at, gn_form, gn_form_normalized, hermite_knots, hermite_knots_held, hermite_points_sided, without_double};
 use super::series::{Trunc, VSer};
 use super::station::{
-    feet_on_knots, gn_solve_station_with, knot_line_turns, may_kink, smax, surface_partials, vec3,
-    GnStation, Nurbs, StationOptions,
+    GnStation, Nurbs, StationOptions, feet_on_knots, gn_solve_station_with, knot_line_turns, may_kink, smax, surface_partials, vec3,
 };
-use super::tay::{
-    acos_clamped, gn_area_sum, gn_half_angle, gn_invert, gn_target, gn_wedge_cos, GnAreaCells,
-    Ring, Tay,
-};
+use super::tay::{GnAreaCells, Ring, Tay, acos_clamped, gn_area_sum, gn_half_angle, gn_invert, gn_target, gn_wedge_cos};
 use crate::error::blend::{BlendFailure, SectionDegeneracy, SectionInput, SectionLimit};
 use crate::error::{Result, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::intersect::surface_intersector::p1::TsectPnt;
 use crate::kernel::{Counted, Kernel};
 use crate::math::det;
-use crate::math::{Point2, Point3, Vec3, BIG_DOUBLE, PI};
+use crate::math::{BIG_DOUBLE, PI, Point2, Point3, Vec3};
 use crate::nurbs::b_spline_curve::{BSplineCurve, BSplineCurveForm, CanonicalData, KnotType};
 use crate::nurbs::b_spline_surface::p1::CanonicalSurfaceData;
 use crate::nurbs::b_spline_surface::{BSplineSurface, BSplineSurfaceForm};
 use crate::nurbs::knots::Side;
 use crate::surface::offset_surface::OffsetSurface;
 use crate::surface::procedural_blend::chamfer::ChamferDefinition;
-use crate::surface::procedural_blend::{
-    count_area_root, BlendCounts, BlendDefinitionInput, ProceduralBlend,
-};
+use crate::surface::procedural_blend::{BlendCounts, BlendDefinitionInput, ProceduralBlend, count_area_root};
 use crate::surface::surface::{Surface, SurfaceKind};
 use core::sync::atomic::{AtomicU32, Ordering};
 use std::borrow::Cow;
@@ -195,12 +183,7 @@ pub struct ArcSection {
 impl Default for ArcSection {
     /// `SmArcSection()`: `TRUE, 0.05, FALSE, FALSE`.
     fn default() -> Self {
-        Self {
-            approximate_arcs: true,
-            tol_percent_radius: 0.05,
-            mirror: false,
-            complement: false,
-        }
+        Self { approximate_arcs: true, tol_percent_radius: 0.05, mirror: false, complement: false }
     }
 }
 
@@ -261,17 +244,8 @@ type Built = (Surface, Option<BSplineCurve>);
 /// definition keeps its definition.
 pub fn rolled_on(offset: &OffsetSurface) -> Cow<'_, Surface> {
     let base = offset.base_surface();
-    let extends = matches!(
-        base.kind(),
-        SurfaceKind::BSpline(_)
-            | SurfaceKind::SurfOfRevolution(_)
-            | SurfaceKind::SurfOfExtrusion(_)
-    );
-    let extended = if extends {
-        offset.with_extended_base_surface(|e| e.map(Surface::clone_keeping_owner))
-    } else {
-        None
-    };
+    let extends = matches!(base.kind(), SurfaceKind::BSpline(_) | SurfaceKind::SurfOfRevolution(_) | SurfaceKind::SurfOfExtrusion(_));
+    let extended = if extends { offset.with_extended_base_surface(|e| e.map(Surface::clone_keeping_owner)) } else { None };
     extended.map_or(Cow::Borrowed(base), Cow::Owned)
 }
 
@@ -305,29 +279,15 @@ fn solve_top(
     law: Option<&GnLaw<'_>>,
 ) -> Result<GnStation> {
     let series = law_series(law, s, tr.s(), before)?;
-    let opts = StationOptions {
-        law: series.as_ref(),
-        equal_setback: law.and_then(GnLaw::equal_setback),
-        top: n,
-        sides,
-        pin: None,
-        before,
-    };
-    gn_solve_station_with(k, faces, center, s, seed, r, side, tr, tol, opts)
-        .0
-        .map(|(st, _)| st)
+    let opts = StationOptions { law: series.as_ref(), equal_setback: law.and_then(GnLaw::equal_setback), top: n, sides, pin: None, before };
+    gn_solve_station_with(k, faces, center, s, seed, r, side, tr, tol, opts).0.map(|(st, _)| st)
 }
 
 /// The radius used by the point solve and by the enclosure of the same station.
-pub(crate) fn section_law(
-    curve: Option<&BSplineCurve>,
-    chamfer: Option<ChamferDefinition>,
-) -> Result<Option<GnLaw<'_>>> {
+pub(crate) fn section_law(curve: Option<&BSplineCurve>, chamfer: Option<ChamferDefinition>) -> Result<Option<GnLaw<'_>>> {
     match curve {
         Some(curve) => Ok(Some(GnLaw::of(curve)?)),
-        None => Ok(chamfer
-            .and_then(ChamferDefinition::constant_setback)
-            .map(GnLaw::EqualSetback)),
+        None => Ok(chamfer.and_then(ChamferDefinition::constant_setback).map(GnLaw::EqualSetback)),
     }
 }
 
@@ -352,11 +312,10 @@ fn foot(st: &GnStation, f: usize, i: usize, e: usize) -> Vec3 {
 
 /// [`foot`] as the span ending at the station takes it (`sm_InF`, 3bc54a4).
 fn foot_in(st: &GnStation, f: usize, i: usize, e: usize) -> Vec3 {
-    st.in_f(f)
-        .map_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN), |fs| {
-            let [x, y, z] = &fs.a;
-            Vec3::new(x.at(i, e), y.at(i, e), z.at(i, e))
-        })
+    st.in_f(f).map_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN), |fs| {
+        let [x, y, z] = &fs.a;
+        Vec3::new(x.at(i, e), y.at(i, e), z.at(i, e))
+    })
 }
 
 /// [`param`] as the span ending at the station takes it (`sm_InX`, 3bc54a4).
@@ -382,11 +341,7 @@ pub(crate) fn param(st: &GnStation, q: usize, i: usize, e: usize) -> f64 {
 /// `smos_Min(a, b)`: `(a < b) ? a : b`.
 #[inline]
 fn smin(a: f64, b: f64) -> f64 {
-    if a < b {
-        a
-    } else {
-        b
-    }
+    if a < b { a } else { b }
 }
 
 /// `SM_GN_W_MEMO`: the most equal area thumbweights [`ThumbweightMemo`] keeps before it
@@ -507,10 +462,7 @@ fn gn_equal_area_w_solve(order: usize, u: f64) -> Result<f64> {
         held = lo >= -1.0e3;
     }
     if !held {
-        return Err(SolidError::invalid_input(
-            OP_EA,
-            "no thumbweight gives this wedge's section the ball's circle's area",
-        ));
+        return Err(SolidError::invalid_input(OP_EA, "no thumbweight gives this wedge's section the ball's circle's area"));
     }
     let mut it = 0;
     while it < 200 && hi - lo > 1.0e-15 * (1.0 - lo) {
@@ -535,10 +487,7 @@ fn gn_station_thumbweight(k: &Kernel, n: usize, rr: f64, st: &mut GnStation) -> 
     let falls = d.at(1) < 0.0;
     if !falls {
         // "the section's area does not fall with its thumbweight"
-        return Err(SolidError::blend(
-            OP,
-            BlendFailure::SectionDegenerate(SectionDegeneracy::AreaDoesNotFall),
-        ));
+        return Err(SolidError::blend(OP, BlendFailure::SectionDegenerate(SectionDegeneracy::AreaDoesNotFall)));
     }
     let sw = gn_invert(&gn_target(&u), &d, w);
     st.w = w;
@@ -555,12 +504,7 @@ fn gn_station_thumbweight(k: &Kernel, n: usize, rr: f64, st: &mut GnStation) -> 
 /// `SM_ERR` for a face that is not a NURBS surface, or a blend by its definition the
 /// certificate does not enclose (only a round of one radius, on a round of one radius
 /// between NURBS faces, with WR-714); those of [`Nurbs::of`] and of the enclosure.
-pub(crate) fn certificate_faces<'a>(
-    k: &Kernel,
-    faces: [&'a Surface; 2],
-    order: usize,
-    has_law: bool,
-) -> Result<([Nurbs; 2], GnDefs<'a>)> {
+pub(crate) fn certificate_faces<'a>(k: &Kernel, faces: [&'a Surface; 2], order: usize, has_law: bool) -> Result<([Nurbs; 2], GnDefs<'a>)> {
     let mut nurbs = Vec::new();
     // a face that is a blend by its definition: its definition enclosed over the
     // certificate's boxes (definition_partials_over_box), on the faces under it and its
@@ -574,10 +518,7 @@ pub(crate) fn certificate_faces<'a>(
         let Some(bs) = super::station::as_b_spline(k, face)? else {
             // "a face that is not a NURBS surface: its blend of order 2 and up cannot
             // be certified"
-            return Err(SolidError::blend(
-                OP,
-                BlendFailure::SectionUnsupported(SectionLimit::FaceNotNurbs),
-            ));
+            return Err(SolidError::blend(OP, BlendFailure::SectionUnsupported(SectionLimit::FaceNotNurbs)));
         };
         if matches!(face.kind(), SurfaceKind::ProceduralBlend(_)) {
             // the certificate takes the face's partials to total order 7 in a round of
@@ -588,10 +529,7 @@ pub(crate) fn certificate_faces<'a>(
             // radius between NURBS faces" (WR-714)
             let enclosed = order == 1 && !has_law && definition_enclosable(face);
             if !enclosed {
-                return Err(SolidError::blend(
-                    OP,
-                    BlendFailure::SectionUnsupported(SectionLimit::DefinitionFaceNotOneRadius),
-                ));
+                return Err(SolidError::blend(OP, BlendFailure::SectionUnsupported(SectionLimit::DefinitionFaceNotOneRadius)));
             }
             if let Some(slot) = defs.faces.get_mut(f) {
                 *slot = Some(gn_def_face_of(k, face)?);
@@ -636,18 +574,8 @@ pub(crate) fn crosses_knot(xa: f64, xb: f64, dk: f64) -> bool {
 /// The varying thumbweight's certificate data: I's enclosures on a grid over the
 /// stations' equal area thumbweights (a little wider: stations put in later lie between
 /// these); empty cells without the equal area thumbweight.
-pub(crate) fn varying(
-    n: usize,
-    r: [f64; 2],
-    stations: &[GnStation],
-    equal_area: bool,
-) -> GnVarying {
-    let mut vary = GnVarying {
-        n,
-        r,
-        cells: GnAreaCells::default(),
-        w: [f64::INFINITY, f64::NEG_INFINITY],
-    };
+pub(crate) fn varying(n: usize, r: [f64; 2], stations: &[GnStation], equal_area: bool) -> GnVarying {
+    let mut vary = GnVarying { n, r, cells: GnAreaCells::default(), w: [f64::INFINITY, f64::NEG_INFINITY] };
     if equal_area {
         let mut w_lo = f64::INFINITY;
         let mut w_hi = f64::NEG_INFINITY;
@@ -656,8 +584,7 @@ pub(crate) fn varying(
             w_hi = smax(w_hi, st.w);
         }
         let pad = 0.05 * (w_hi - w_lo) + 1.0e-6 * (1.0 + smax(w_lo.abs(), w_hi.abs()));
-        vary.cells
-            .init(n, w_lo - pad, smin(w_hi + pad, 0.5 * (1.0 + w_hi)), 64);
+        vary.cells.init(n, w_lo - pad, smin(w_hi + pad, 0.5 * (1.0 + w_hi)), 64);
     }
     vary
 }
@@ -689,13 +616,7 @@ impl StationSystem<'_> {
     /// The station at `s` from the feet `seed`, on the pieces after it along s (`sides`:
     /// a face's side where a foot is on one of its knot lines), its equal area thumbweight
     /// resolved.
-    pub(crate) fn solve_after(
-        &self,
-        k: &Kernel,
-        s: f64,
-        seed: [f64; 4],
-        sides: Option<[i32; 4]>,
-    ) -> Result<GnStation> {
+    pub(crate) fn solve_after(&self, k: &Kernel, s: f64, seed: [f64; 4], sides: Option<[i32; 4]>) -> Result<GnStation> {
         let m = self.leader.evaluate_point(s)?;
         let mut st = solve_top(
             k,
@@ -788,9 +709,7 @@ fn sampled_span_error(
         let mut st = *b;
         match sys.solve_before(k, &mut st) {
             Ok(()) => {}
-            Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
-                return Err(e)
-            }
+            Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => return Err(e),
             Err(_) => return Ok(f64::INFINITY),
         }
         before_memo.insert(b.s.to_bits(), st);
@@ -826,10 +745,7 @@ fn sampled_span_error(
                 })
                 .collect();
         }
-        c.first()
-            .map_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN), |(p, w)| {
-                *p * (1.0 / w)
-            })
+        c.first().map_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN), |(p, w)| *p * (1.0 / w))
     };
     let mut err = 0.0_f64;
     for t in [0.25, 0.5, 0.75] {
@@ -841,9 +757,7 @@ fn sampled_span_error(
         }
         let st = match sys.solve_after(k, s, seed, None) {
             Ok(st) => st,
-            Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
-                return Err(e)
-            }
+            Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => return Err(e),
             Err(_) => return Ok(f64::INFINITY),
         };
         let Ok(rs) = nf.station_rows(&st) else {
@@ -852,23 +766,14 @@ fn sampled_span_error(
         // the station's own section: its rows as a span of no length
         let (eh, ew) = nf.span(&st, &rs, &st, &rs);
         // the Hermite rows at t, row by row across (de Casteljau along s)
-        let b3 = [
-            det::powi(1.0 - t, 3),
-            3.0 * t * det::powi(1.0 - t, 2),
-            3.0 * t * t * (1.0 - t),
-            det::powi(t, 3),
-        ];
+        let b3 = [det::powi(1.0 - t, 3), 3.0 * t * det::powi(1.0 - t, 2), 3.0 * t * t * (1.0 - t), det::powi(t, 3)];
         let mut hp = Vec::new();
         let mut hwv = Vec::new();
         for j in 0..ld {
             let mut p = Vec3::new(0.0, 0.0, 0.0);
             let mut w = 0.0;
             for (i, bi) in b3.iter().enumerate() {
-                p += hh
-                    .get(i * ld + j)
-                    .copied()
-                    .unwrap_or(Vec3::new(f64::NAN, 0.0, 0.0))
-                    * *bi;
+                p += hh.get(i * ld + j).copied().unwrap_or(Vec3::new(f64::NAN, 0.0, 0.0)) * *bi;
                 w += hw.get(i * ld + j).copied().unwrap_or(f64::NAN) * *bi;
             }
             hp.push(p);
@@ -961,11 +866,7 @@ pub(crate) const fn section_width(n: usize) -> usize {
 ///
 /// `SM_ERR` for spans that are not the stations' (their number or size) or a weight that is
 /// not positive; those of the canonical surface.
-pub(crate) fn net_of_spans(
-    ss: &[f64],
-    spans: &[(Vec<Vec3>, Vec<f64>)],
-    ld: usize,
-) -> Result<BSplineSurface> {
+pub(crate) fn net_of_spans(ss: &[f64], spans: &[(Vec<Vec3>, Vec<f64>)], ld: usize) -> Result<BSplineSurface> {
     let (u_knots, u_mult) = hermite_knots(ss);
     let lnu = 3 * spans.len() + 1;
     if spans.len() + 1 != ss.len() {
@@ -1002,10 +903,7 @@ pub(crate) fn net_of_spans(
     let positive = w_min > 0.0;
     if !positive {
         // "a weight of the section's rows is not positive"
-        return Err(SolidError::blend(
-            OP,
-            BlendFailure::SectionDegenerate(SectionDegeneracy::WeightOrLengthZero),
-        ));
+        return Err(SolidError::blend(OP, BlendFailure::SectionDegenerate(SectionDegeneracy::WeightOrLengthZero)));
     }
     let w_scale = 1.0 / crate::geom::vector3d::sqrt(w_min * w_max);
     let mut cps: Vec<Point3> = Vec::new();
@@ -1081,11 +979,7 @@ impl NetForm {
                 for q in 0..3 {
                     for (f, rf) in rho.iter_mut().enumerate() {
                         let value = foot(st, f, 0, 0);
-                        let d = if l_in {
-                            foot_in(st, f, 1, 0)
-                        } else {
-                            foot(st, f, 1, 0)
-                        };
+                        let d = if l_in { foot_in(st, f, 1, 0) } else { foot(st, f, 1, 0) };
                         if let Some(x) = rf.get_mut(q) {
                             *x = Tay::of_terms(vec3_at(value, q), vec3_at(d, q));
                         }
@@ -1118,10 +1012,7 @@ impl NetForm {
                     let moving = dd.c[0] > 0.0;
                     if !moving {
                         // "the balls' centres stand still"
-                        return Err(SolidError::blend(
-                            OP,
-                            BlendFailure::SectionDegenerate(SectionDegeneracy::CentresStandStill),
-                        ));
+                        return Err(SolidError::blend(OP, BlendFailure::SectionDegenerate(SectionDegeneracy::CentresStandStill)));
                     }
                     let kk = bd / dd;
                     for (mq, &dq) in mc.iter_mut().zip(&dm) {
@@ -1134,10 +1025,7 @@ impl NetForm {
                 let [rho0, rho1] = &rho;
                 let Some((h, w)) = arc_rows(rho0, rho1, &mc, o) else {
                     // "a section of the ball's circle is a half turn or more"
-                    return Err(SolidError::blend(
-                        OP,
-                        BlendFailure::SectionDegenerate(SectionDegeneracy::ArcHalfTurn),
-                    ));
+                    return Err(SolidError::blend(OP, BlendFailure::SectionDegenerate(SectionDegeneracy::ArcHalfTurn)));
                 };
                 for (hj, wj) in h.iter().zip(&w).take(ld) {
                     let sd = Vec3::new(hj[0].at(1), hj[1].at(1), hj[2].at(1));
@@ -1165,11 +1053,7 @@ impl NetForm {
                     for (f, gf) in sf.g.iter().enumerate() {
                         for (kk, gk) in gf.iter().enumerate().take(n + 1) {
                             let c = foot(st, f, 0, kk);
-                            let c1 = if l_in {
-                                foot_in(st, f, 1, kk)
-                            } else {
-                                foot(st, f, 1, kk)
-                            };
+                            let c1 = if l_in { foot_in(st, f, 1, kk) } else { foot(st, f, 1, kk) };
                             let g = gk.get(j).copied().unwrap_or_else(|| Tay::lift(f64::NAN));
                             sv += c * g.at(0);
                             sd = sd + c * g.at(1) + c1 * g.at(0);
@@ -1203,27 +1087,12 @@ impl NetForm {
     /// The net's span between stations `a` and `b` (`ra`, `rb` their
     /// [`NetForm::station_rows`]): its homogeneous control points `W P` and weights `W`,
     /// 4 along s by [`NetForm::width`] across, `[i * width + j]`.
-    pub(crate) fn span(
-        &self,
-        a: &GnStation,
-        ra: &StationRows,
-        b: &GnStation,
-        rb: &StationRows,
-    ) -> (Vec<Vec3>, Vec<f64>) {
+    pub(crate) fn span(&self, a: &GnStation, ra: &StationRows, b: &GnStation, rb: &StationRows) -> (Vec<Vec3>, Vec<f64>) {
         let ld = self.width();
         let ss = [a.s, b.s];
         let hermite = |va: &[Vec3], da: &[Vec3], vb: &[Vec3], db: &[Vec3], dib: &[Vec3], q| {
-            let at = |x: &[Vec3]| {
-                x.get(q)
-                    .copied()
-                    .unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN))
-            };
-            hermite_points_sided(
-                &ss,
-                &[at(va), at(vb)],
-                &[at(da), at(db)],
-                &[at(&ra.d_in), at(dib)],
-            )
+            let at = |x: &[Vec3]| x.get(q).copied().unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN));
+            hermite_points_sided(&ss, &[at(va), at(vb)], &[at(da), at(db)], &[at(&ra.d_in), at(dib)])
         };
         let mut homog = vec![Vec3::new(0.0, 0.0, 0.0); 4 * ld];
         let mut wv = vec![0.0_f64; 4 * ld];
@@ -1231,25 +1100,11 @@ impl NetForm {
             for j in 0..ld {
                 let hp = hermite(&ra.v, &ra.d, &rb.v, &rb.d, &rb.d_in, j);
                 let wp = {
-                    let at = |x: &[Vec3]| {
-                        x.get(j)
-                            .copied()
-                            .unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN))
-                    };
-                    hermite_points_sided(
-                        &ss,
-                        &[at(&ra.w), at(&rb.w)],
-                        &[at(&ra.wd), at(&rb.wd)],
-                        &[at(&ra.wd_in), at(&rb.wd_in)],
-                    )
+                    let at = |x: &[Vec3]| x.get(j).copied().unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN));
+                    hermite_points_sided(&ss, &[at(&ra.w), at(&rb.w)], &[at(&ra.wd), at(&rb.wd)], &[at(&ra.wd_in), at(&rb.wd_in)])
                 };
                 for i in 0..4 {
-                    if let (Some(h), Some(w), Some(&p), Some(q)) = (
-                        homog.get_mut(i * ld + j),
-                        wv.get_mut(i * ld + j),
-                        hp.get(i),
-                        wp.get(i),
-                    ) {
+                    if let (Some(h), Some(w), Some(&p), Some(q)) = (homog.get_mut(i * ld + j), wv.get_mut(i * ld + j), hp.get(i), wp.get(i)) {
                         *h = p;
                         *w = q.x;
                     }
@@ -1260,9 +1115,7 @@ impl NetForm {
             for j in 0..ld {
                 let hp = hermite(&ra.v, &ra.d, &rb.v, &rb.d, &rb.d_in, j);
                 for i in 0..4 {
-                    if let (Some(h), Some(w), Some(&p)) =
-                        (homog.get_mut(i * ld + j), wv.get_mut(i * ld + j), hp.get(i))
-                    {
+                    if let (Some(h), Some(w), Some(&p)) = (homog.get_mut(i * ld + j), wv.get_mut(i * ld + j), hp.get(i)) {
                         *h = p;
                         *w = 1.0;
                     }
@@ -1272,14 +1125,9 @@ impl NetForm {
             // the jets' Hermite curves, then one form's rows of them
             let n = self.n;
             let form = gn_form(n, self.thumbweight);
-            let jets: Vec<Vec<Vec3>> = (0..2 * (n + 1))
-                .map(|q| hermite(&ra.v, &ra.d, &rb.v, &rb.d, &rb.d_in, q))
-                .collect();
+            let jets: Vec<Vec<Vec3>> = (0..2 * (n + 1)).map(|q| hermite(&ra.v, &ra.d, &rb.v, &rb.d, &rb.d_in, q)).collect();
             let jet = |f: usize, kk: usize, i: usize| -> Vec3 {
-                jets.get(f * (n + 1) + kk)
-                    .and_then(|j| j.get(i))
-                    .copied()
-                    .unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN))
+                jets.get(f * (n + 1) + kk).and_then(|j| j.get(i)).copied().unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN))
             };
             for i in 0..4 {
                 for j in 0..ld {
@@ -1289,8 +1137,7 @@ impl NetForm {
                             p += jet(f, kk, i) * g.get(j).copied().unwrap_or(f64::NAN);
                         }
                     }
-                    if let (Some(h), Some(w)) = (homog.get_mut(i * ld + j), wv.get_mut(i * ld + j))
-                    {
+                    if let (Some(h), Some(w)) = (homog.get_mut(i * ld + j), wv.get_mut(i * ld + j)) {
                         *h = p;
                         *w = form.w.get(j).copied().unwrap_or(f64::NAN);
                     }
@@ -1313,12 +1160,7 @@ impl GnSectionFsg {
             certifications: 0,
             halvings: 0,
             halving_budget: GN_HALVING_BUDGET,
-            arcs: ArcSection {
-                approximate_arcs: true,
-                tol_percent_radius: 0.05,
-                mirror: false,
-                complement: false,
-            },
+            arcs: ArcSection { approximate_arcs: true, tol_percent_radius: 0.05, mirror: false, complement: false },
         }
     }
 
@@ -1334,12 +1176,7 @@ impl GnSectionFsg {
             certifications: 0,
             halvings: 0,
             halving_budget: GN_HALVING_BUDGET,
-            arcs: ArcSection {
-                approximate_arcs: true,
-                tol_percent_radius: 0.05,
-                mirror: false,
-                complement: false,
-            },
+            arcs: ArcSection { approximate_arcs: true, tol_percent_radius: 0.05, mirror: false, complement: false },
         }
     }
 
@@ -1365,9 +1202,7 @@ impl GnSectionFsg {
     /// the equal area default.
     #[must_use]
     pub fn is_valid(order: usize, thumbweight: f64) -> bool {
-        (2..=GN_MAX_ORDER).contains(&order)
-            && (thumbweight == GN_THUMBWEIGHT_EQUAL_AREA
-                || (thumbweight.is_finite() && thumbweight < 1.0))
+        (2..=GN_MAX_ORDER).contains(&order) && (thumbweight == GN_THUMBWEIGHT_EQUAL_AREA || (thumbweight.is_finite() && thumbweight < 1.0))
     }
 
     /// `EqualAreaThumbweight`: the w at which the order-n section between two planes
@@ -1395,10 +1230,7 @@ impl GnSectionFsg {
     /// the memo keeps what the solve gives). No blend operation calls it.
     pub fn equal_area_thumbweight(order: usize, alpha: f64) -> Result<f64> {
         if !(alpha > 0.0 && alpha < PI) {
-            return Err(SolidError::invalid_input(
-                "blend::fillet_section::GnSectionFsg::equal_area_thumbweight",
-                "wedge angle",
-            ));
+            return Err(SolidError::invalid_input("blend::fillet_section::GnSectionFsg::equal_area_thumbweight", "wedge angle"));
         }
         gn_equal_area_w_solve(order, 0.5 * (PI - alpha))
     }
@@ -1439,21 +1271,9 @@ impl GnSectionFsg {
         let [s1, s2] = surfaces;
         let (f1, f2) = (face_of(s1), face_of(s2));
         let faces = [f1.as_ref(), f2.as_ref()];
-        self.build(
-            k,
-            center_line,
-            rails,
-            approx_tol_3d,
-            faces,
-            uvs,
-            true,
-            [0.0, 0.0],
-            false,
-            None,
-            None,
-        )?
-        .map(|(s, _)| s)
-        .ok_or_else(no_surface_built)
+        self.build(k, center_line, rails, approx_tol_3d, faces, uvs, true, [0.0, 0.0], false, None, None)?
+            .map(|(s, _)| s)
+            .ok_or_else(no_surface_built)
     }
 
     /// `CreateSurfaceFromCurves`: the blend surface between two rails on the faces'
@@ -1473,21 +1293,9 @@ impl GnSectionFsg {
         let [u1, u2] = faces.uv;
         let mut uv1 = u1.clone();
         let mut uv2 = u2.clone();
-        self.build(
-            k,
-            center_line,
-            rails,
-            approx_tol_3d,
-            faces.surfaces,
-            [&mut uv1, &mut uv2],
-            false,
-            [0.0, 0.0],
-            false,
-            None,
-            None,
-        )?
-        .map(|(s, _)| s)
-        .ok_or_else(no_surface_built)
+        self.build(k, center_line, rails, approx_tol_3d, faces.surfaces, [&mut uv1, &mut uv2], false, [0.0, 0.0], false, None, None)?
+            .map(|(s, _)| s)
+            .ok_or_else(no_surface_built)
     }
 
     /// `Build(..., bReplaceRails, rpFilletSurface, dRadius)` (cc08236): [`Self::build`]
@@ -1511,21 +1319,9 @@ impl GnSectionFsg {
         replace_rails: bool,
         radius: f64,
     ) -> Result<Surface> {
-        self.build(
-            k,
-            center,
-            rails,
-            tol,
-            faces,
-            uvs,
-            replace_rails,
-            [radius, radius],
-            false,
-            None,
-            None,
-        )?
-        .map(|(s, _)| s)
-        .ok_or_else(no_surface_built)
+        self.build(k, center, rails, tol, faces, uvs, replace_rails, [radius, radius], false, None, None)?
+            .map(|(s, _)| s)
+            .ok_or_else(no_surface_built)
     }
 
     /// `Build(..., TRUE, rpFilletSurface, dRadius, &bNotTheFeet)` as the fork's circle
@@ -1555,19 +1351,7 @@ impl GnSectionFsg {
         radius: f64,
         law: Option<&GnLawRound<'_>>,
     ) -> Result<Option<Surface>> {
-        let built = self.build(
-            k,
-            center,
-            rails,
-            tol,
-            faces,
-            uvs,
-            true,
-            [radius, radius],
-            true,
-            law,
-            None,
-        )?;
+        let built = self.build(k, center, rails, tol, faces, uvs, true, [radius, radius], true, law, None)?;
         Ok(built.map(|(s, c)| {
             if let Some(c) = c {
                 *center = c;
@@ -1598,24 +1382,9 @@ impl GnSectionFsg {
         chamfer: ChamferDefinition,
     ) -> Result<Option<Surface>> {
         if self.order != 0 {
-            return Err(SolidError::invalid_input(
-                OP,
-                "a chamfer is the chord, order 0",
-            ));
+            return Err(SolidError::invalid_input(OP, "a chamfer is the chord, order 0"));
         }
-        let built = self.build(
-            k,
-            center,
-            rails,
-            tol,
-            faces,
-            uvs,
-            true,
-            offsets,
-            true,
-            None,
-            Some(chamfer),
-        )?;
+        let built = self.build(k, center, rails, tol, faces, uvs, true, offsets, true, None, Some(chamfer))?;
         Ok(built.map(|(s, _)| s))
     }
 
@@ -1646,10 +1415,7 @@ impl GnSectionFsg {
         // whose planes square to it at t hold the ball's centre (the solver's), t the
         // stations' parameter (0d43b4c)
         if law_round.is_some() && self.order != 1 {
-            return Err(SolidError::invalid_input(
-                OP,
-                "a radius law is for the ball's circle",
-            ));
+            return Err(SolidError::invalid_input(OP, "a radius law is for the ball's circle"));
         }
         let gn_law = section_law(law_round.map(|l| l.law), chamfer)?;
         let gn_law = gn_law.as_ref();
@@ -1659,10 +1425,7 @@ impl GnSectionFsg {
         // the chord (#2486): a chamfer, its sizes given
         let chord = n == 0 && chamfer.is_some() && law_round.is_none();
         if !chord && !exact_circle && !Self::is_valid(n, self.thumbweight) {
-            return Err(SolidError::invalid_input(
-                OP,
-                "the order must be 1 (the ball's circle) or 2 to 4 with a thumbweight below 1",
-            ));
+            return Err(SolidError::invalid_input(OP, "the order must be 1 (the ball's circle) or 2 to 4 with a thumbweight below 1"));
         }
         let [rail1, rail2] = rails;
         let (c_min, c_max) = interval(center);
@@ -1689,18 +1452,12 @@ impl GnSectionFsg {
             pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal));
             let (Some(&(t_front, _)), Some(&(t_back, _))) = (pts.first(), pts.last()) else {
                 // "the round's stations have no length"
-                return Err(SolidError::blend(
-                    OP,
-                    BlendFailure::SectionDegenerate(SectionDegeneracy::NoLength),
-                ));
+                return Err(SolidError::blend(OP, BlendFailure::SectionDegenerate(SectionDegeneracy::NoLength)));
             };
             let has_length = t_back > t_front;
             if pts.len() < 2 || !has_length {
                 // "the round's stations have no length"
-                return Err(SolidError::blend(
-                    OP,
-                    BlendFailure::SectionDegenerate(SectionDegeneracy::NoLength),
-                ));
+                return Err(SolidError::blend(OP, BlendFailure::SectionDegenerate(SectionDegeneracy::NoLength)));
             }
             i_min = t_front;
             i_max = t_back;
@@ -1708,10 +1465,7 @@ impl GnSectionFsg {
                 let inside = r.min() >= t_front && r.max() <= t_back && r.max() > r.min();
                 if !inside {
                     // "the round's range is not within its stations"
-                    return Err(SolidError::blend(
-                        OP,
-                        BlendFailure::SectionInputInvalid(SectionInput::RangeOutsideStations),
-                    ));
+                    return Err(SolidError::blend(OP, BlendFailure::SectionInputInvalid(SectionInput::RangeOutsideStations)));
                 }
                 i_min = r.min();
                 i_max = r.max();
@@ -1778,10 +1532,7 @@ impl GnSectionFsg {
             let (lo, hi) = interval(c);
             if (lo - c_min).abs() > 1.0e-9 * scale || (hi - c_max).abs() > 1.0e-9 * scale {
                 // "the rails and the centre line run over different intervals"
-                return Err(SolidError::blend(
-                    OP,
-                    BlendFailure::SectionInputInvalid(SectionInput::IntervalsDiffer),
-                ));
+                return Err(SolidError::blend(OP, BlendFailure::SectionInputInvalid(SectionInput::IntervalsDiffer)));
             }
             ss.extend(c.knots(None)?.0);
         }
@@ -1803,10 +1554,7 @@ impl GnSectionFsg {
         }
         if ss.len() < 2 {
             // "the rails have no length"
-            return Err(SolidError::blend(
-                OP,
-                BlendFailure::SectionDegenerate(SectionDegeneracy::NoLength),
-            ));
+            return Err(SolidError::blend(OP, BlendFailure::SectionDegenerate(SectionDegeneracy::NoLength)));
         }
         // (on the curves' own parameter: with a law it is not t, and the first station is the
         // round's start, i_min, at its parameter on the rails; a piece of a law-cornered
@@ -1828,13 +1576,7 @@ impl GnSectionFsg {
                 None => 0.0,
             };
             let rl: [&BSplineCurve; 2] = [&*rail1, &*rail2];
-            let rows = r
-                .iter_mut()
-                .zip(side.iter_mut())
-                .zip(rl)
-                .zip(uvs.iter())
-                .zip(faces)
-                .zip(radii);
+            let rows = r.iter_mut().zip(side.iter_mut()).zip(rl).zip(uvs.iter()).zip(faces).zip(radii);
             for (((((rf, sf), rail), uv), face), radius) in rows {
                 let rho = rail.evaluate_point(s_first)?;
                 let w = uv.evaluate_point(s_first)?;
@@ -1853,10 +1595,7 @@ impl GnSectionFsg {
                 let has_radius = *rf > tol;
                 if !has_radius {
                     // "the ball has no radius at the rails' start"
-                    return Err(SolidError::blend(
-                        OP,
-                        BlendFailure::SectionDegenerate(SectionDegeneracy::BallHasNoRadius),
-                    ));
+                    return Err(SolidError::blend(OP, BlendFailure::SectionDegenerate(SectionDegeneracy::BallHasNoRadius)));
                 }
             }
         }
@@ -1864,10 +1603,7 @@ impl GnSectionFsg {
         // every station's feet and their series: values and s-derivatives (sigma order
         // 1), jets to order n (the ball's circle takes the rails and the centre only;
         // with a law the centre to one order more, for the touch circle's m')
-        let tr = Trunc::new(
-            if law_round.is_some() { 2 } else { 1 },
-            if n >= 2 { n } else { 0 },
-        )?;
+        let tr = Trunc::new(if law_round.is_some() { 2 } else { 1 }, if n >= 2 { n } else { 0 })?;
         let mut stations: Vec<GnStation> = Vec::new();
         for (j, &s) in ss.iter().enumerate() {
             k.check_cancelled(OP_BUILD)?;
@@ -1901,14 +1637,11 @@ impl GnSectionFsg {
                 pin: None,
                 before: false,
             };
-            let solved =
-                gn_solve_station_with(k, faces, leader, s, seed, r, side, tr, solve_tol, opts);
+            let solved = gn_solve_station_with(k, faces, leader, s, seed, r, side, tr, solve_tol, opts);
             let st = match solved.0 {
                 Ok((st, _)) => st,
                 // a cancel (#2136) is not a refused ball: it ends the operation
-                Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => {
-                    return Err(e)
-                }
+                Err(e @ (SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => return Err(e),
                 Err(_) if feet_check => return Ok(None),
                 Err(e) => return Err(e),
             };
@@ -1923,11 +1656,7 @@ impl GnSectionFsg {
                     if law_round.is_some() && !law_foot.get(j).copied().unwrap_or(false) {
                         continue;
                     }
-                    let at = if law_round.is_some() {
-                        law_cp.get(j).copied().unwrap_or(f64::NAN)
-                    } else {
-                        s
-                    };
+                    let at = if law_round.is_some() { law_cp.get(j).copied().unwrap_or(f64::NAN) } else { s };
                     let rail: &BSplineCurve = if f == 0 { rail1 } else { rail2 };
                     if rail.evaluate_point(at)?.distance(rho) > tol {
                         return Ok(None);
@@ -1935,29 +1664,15 @@ impl GnSectionFsg {
                     continue;
                 }
                 if (m.distance(rho) - rf).abs() > smax(tol, 1.0e-6 * rf) {
-                    return Err(SolidError::invalid_input(
-                        OP,
-                        "a section of order 2 and up is built for a ball of one radius only",
-                    ));
+                    return Err(SolidError::invalid_input(OP, "a section of order 2 and up is built for a ball of one radius only"));
                 }
             }
             stations.push(st);
         }
 
         // the certificate
-        let (mut stations, bound, spans, [certifications, halvings]) = self.certify(
-            k,
-            faces,
-            leader,
-            stations,
-            r,
-            side,
-            tr,
-            tol,
-            equal_area,
-            gn_law,
-            law_round.is_some(),
-        )?;
+        let (mut stations, bound, spans, [certifications, halvings]) =
+            self.certify(k, faces, leader, stations, r, side, tr, tol, equal_area, gn_law, law_round.is_some())?;
         self.certified_bound = bound;
         self.certified_spans = spans;
         self.certifications = certifications;
@@ -1967,16 +1682,7 @@ impl GnSectionFsg {
         // each station's series on the pieces before it, for the span ending there: a
         // Hermite span interpolates the values and s-derivatives of its own pieces, which
         // the certificate bounds (3bc54a4)
-        let system = StationSystem {
-            faces,
-            leader,
-            r,
-            side,
-            tr,
-            n,
-            equal_area,
-            law: gn_law,
-        };
+        let system = StationSystem { faces, leader, r, side, tr, n, equal_area, law: gn_law };
         for st in stations.iter_mut().skip(1) {
             k.check_cancelled(OP_BUILD)?;
             system.solve_before(k, st)?;
@@ -1992,8 +1698,7 @@ impl GnSectionFsg {
             let m1 = Vec3::new(at(last, 0), at(last, 1), at(last, 2));
             // (the station solve's tolerance: within it two stations are one point)
             let same = 1.0e-9 * smax(1.0, m0.length());
-            let closes = m0.distance(m1) <= same
-                && (0..2).all(|f| foot(first, f, 0, 0).distance(foot(last, f, 0, 0)) <= same);
+            let closes = m0.distance(m1) <= same && (0..2).all(|f| foot(first, f, 0, 0).distance(foot(last, f, 0, 0)) <= same);
             if closes {
                 for (lf, ff) in last.f.iter_mut().zip(&first.f) {
                     for (lq, fq) in lf.a.iter_mut().zip(&ff.a) {
@@ -2022,22 +1727,13 @@ impl GnSectionFsg {
             }
         }
         let jet = |f: usize, kk: usize, i: usize| -> Vec3 {
-            jets.get(f)
-                .and_then(|j| j.get(kk))
-                .and_then(|j| j.get(i))
-                .copied()
-                .unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN))
+            jets.get(f).and_then(|j| j.get(kk)).and_then(|j| j.get(i)).copied().unwrap_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN))
         };
         let lnu = jets[0].first().map_or(0, Vec::len);
 
         // the homogeneous control points W P and weights W, [i along s][j across], span by
         // span (a span's first row is the one before's last)
-        let net_form = NetForm {
-            n,
-            thumbweight: self.thumbweight,
-            equal_area,
-            law: law_round.is_some(),
-        };
+        let net_form = NetForm { n, thumbweight: self.thumbweight, equal_area, law: law_round.is_some() };
         let mut rows = Vec::new();
         for st in &stations {
             k.check_cancelled(OP_BUILD)?;
@@ -2054,10 +1750,7 @@ impl GnSectionFsg {
         let uv_rows: Vec<Vec<Vec3>> = (0..2)
             .map(|f| {
                 let at = |o: usize, p: &dyn Fn(&GnStation, usize, usize, usize) -> f64| {
-                    stations
-                        .iter()
-                        .map(|st| Vec3::new(p(st, 2 * f, o, 0), p(st, 2 * f + 1, o, 0), 0.0))
-                        .collect::<Vec<Vec3>>()
+                    stations.iter().map(|st| Vec3::new(p(st, 2 * f, o, 0), p(st, 2 * f + 1, o, 0), 0.0)).collect::<Vec<Vec3>>()
                 };
                 hermite_points_sided(&ss, &at(0, &param), &at(1, &param), &at(1, &param_in))
             })
@@ -2116,12 +1809,7 @@ impl GnSectionFsg {
                 weights: None,
                 trim: None,
             };
-            let uv_data = CanonicalData {
-                control_points: &uv_cps,
-                knot_multiplicities: &held_mult,
-                knots: &held_knots,
-                ..seed_data
-            };
+            let uv_data = CanonicalData { control_points: &uv_cps, knot_multiplicities: &held_mult, knots: &held_knots, ..seed_data };
             // (apUV[f]->Copy, then SetCanonical on the copy)
             let mut seed = uv.clone();
             seed.set_canonical(&seed_data)?;
@@ -2189,8 +1877,8 @@ impl GnSectionFsg {
         // control points divided out of the rows and its weights scaled, each rounded) is
         // from them; and three floors, how far rows computed again may be (#2388)
         // (measured to each span's own rows: the certificate's bound is from those)
-        let rounding = super::recertify::stored_net_distance(&surface, &own_spans, ld)?
-            + 3.0 * super::recertify::precision_floor(k, faces, n as u32, &surface)?;
+        let rounding =
+            super::recertify::stored_net_distance(&surface, &own_spans, ld)? + 3.0 * super::recertify::precision_floor(k, faces, n as u32, &surface)?;
         let input = BlendDefinitionInput {
             supports: faces,
             sides: side,
@@ -2206,9 +1894,7 @@ impl GnSectionFsg {
             bound: self.certified_bound + rounding,
             chamfer,
         };
-        let mut blend = ProceduralBlend::create(k, &surface, &input, |order, w| {
-            Self::is_valid(order as usize, w)
-        })?;
+        let mut blend = ProceduralBlend::create(k, &surface, &input, |order, w| Self::is_valid(order as usize, w))?;
         // its bound sampled, not proved ("Certify geometry" off): marked so a reader proves it
         if k.uncertified() {
             blend.mark_uncertified();
@@ -2241,24 +1927,9 @@ impl GnSectionFsg {
     ) -> Result<(Vec<GnStation>, f64, usize, [usize; 2])> {
         // "Certify geometry" off: each span is decided by its sampled error, not proved
         let uncertified = k.uncertified();
-        let sampled_sys = StationSystem {
-            faces,
-            leader: center,
-            r,
-            side,
-            tr,
-            n: self.order,
-            equal_area,
-            law,
-        };
-        let sampled_form = NetForm {
-            n: self.order,
-            thumbweight: self.thumbweight,
-            equal_area,
-            law: net_law,
-        };
-        let mut sampled_before: std::collections::HashMap<u64, GnStation> =
-            std::collections::HashMap::new();
+        let sampled_sys = StationSystem { faces, leader: center, r, side, tr, n: self.order, equal_area, law };
+        let sampled_form = NetForm { n: self.order, thumbweight: self.thumbweight, equal_area, law: net_law };
+        let mut sampled_before: std::collections::HashMap<u64, GnStation> = std::collections::HashMap::new();
         let ([n0, n1], mut defs) = certificate_faces(k, faces, self.order, law.is_some())?;
         let any_defs = defs.faces.iter().any(Option::is_some);
         let face_n = [&n0, &n1];
@@ -2338,28 +2009,10 @@ impl GnSectionFsg {
                                 }
                                 // (the seed names the piece: kept on xa's side of the line)
                                 if let Some(sq) = seed.get_mut(q) {
-                                    *sq = if after > 0 {
-                                        smin(*sq, dk)
-                                    } else {
-                                        smax(*sq, dk)
-                                    };
+                                    *sq = if after > 0 { smin(*sq, dk) } else { smax(*sq, dk) };
                                 }
                                 let tol_ds = solve_tol(ds)?;
-                                let st = solve_top(
-                                    k,
-                                    faces,
-                                    center,
-                                    ds,
-                                    seed,
-                                    r,
-                                    side,
-                                    tr,
-                                    tol_ds,
-                                    self.order,
-                                    Some(ai_before),
-                                    false,
-                                    law,
-                                )?;
+                                let st = solve_top(k, faces, center, ds, seed, r, side, tr, tol_ds, self.order, Some(ai_before), false, law)?;
                                 let x = param(&st, q, 0, 0) - dk;
                                 at = Some(st);
                                 if x.abs() <= 1.0e-12 * (1.0 + dk.abs()) {
@@ -2381,21 +2034,7 @@ impl GnSectionFsg {
                                 // for the span ending there (3bc54a4)
                                 let on = [0, 1, 2, 3].map(|q2| param(&st, q2, 0, 0));
                                 let tol_on = solve_tol(st.s)?;
-                                let mut st = solve_top(
-                                    k,
-                                    faces,
-                                    center,
-                                    st.s,
-                                    on,
-                                    r,
-                                    side,
-                                    tr,
-                                    tol_on,
-                                    self.order,
-                                    Some(ai_after),
-                                    false,
-                                    law,
-                                )?;
+                                let mut st = solve_top(k, faces, center, st.s, on, r, side, tr, tol_on, self.order, Some(ai_after), false, law)?;
                                 st.before = ai_before;
                                 next.push(st);
                             }
@@ -2412,21 +2051,7 @@ impl GnSectionFsg {
                             *sq = dk;
                             *fq = after;
                         }
-                        let from = solve_top(
-                            k,
-                            faces,
-                            center,
-                            a.s,
-                            start,
-                            r,
-                            side,
-                            tr,
-                            solve_tol(a.s)?,
-                            self.order,
-                            Some(from_sides),
-                            false,
-                            law,
-                        )?;
+                        let from = solve_top(k, faces, center, a.s, start, r, side, tr, solve_tol(a.s)?, self.order, Some(from_sides), false, law)?;
                         let xa_after = param(&from, q, 0, 0) - dk;
                         if (xa_after < 0.0) != (xa < dk) {
                             return Err(SolidError::blend(
@@ -2455,28 +2080,10 @@ impl GnSectionFsg {
                             }
                             // (the seed names the piece: kept on xb's side of the line)
                             if let Some(sq) = seed.get_mut(q) {
-                                *sq = if after > 0 {
-                                    smax(*sq, dk)
-                                } else {
-                                    smin(*sq, dk)
-                                };
+                                *sq = if after > 0 { smax(*sq, dk) } else { smin(*sq, dk) };
                             }
                             let tol_ds = solve_tol(ds)?;
-                            let st = solve_top(
-                                k,
-                                faces,
-                                center,
-                                ds,
-                                seed,
-                                r,
-                                side,
-                                tr,
-                                tol_ds,
-                                self.order,
-                                Some(ai_after),
-                                false,
-                                law,
-                            )?;
+                            let st = solve_top(k, faces, center, ds, seed, r, side, tr, tol_ds, self.order, Some(ai_after), false, law)?;
                             let x = param(&st, q, 0, 0) - dk;
                             at = Some(st);
                             if x.abs() <= 1.0e-12 * (1.0 + dk.abs()) {
@@ -2542,21 +2149,7 @@ impl GnSectionFsg {
             let (before, _) = feet_on_knots(k, faces, on, dir, true, partials)?;
             if other {
                 let tol_on = solve_tol(st.s)?;
-                *st = solve_top(
-                    k,
-                    faces,
-                    center,
-                    st.s,
-                    on,
-                    r,
-                    side,
-                    tr,
-                    tol_on,
-                    self.order,
-                    Some(after),
-                    false,
-                    law,
-                )?;
+                *st = solve_top(k, faces, center, st.s, on, r, side, tr, tol_on, self.order, Some(after), false, law)?;
             }
             st.before = before;
         }
@@ -2576,29 +2169,8 @@ impl GnSectionFsg {
         let certify_ahead = |wk: &Kernel, a: &GnStation, b: &GnStation, item: &AheadItem<'_>| {
             let before = wk.blend_counts.get();
             let mut copy = equal_area.then(|| item.vary.clone());
-            let mut reuse = SpanReuse {
-                inherit: item.inherit,
-                start: item.start,
-                over_is_halved: true,
-                ..SpanReuse::default()
-            };
-            let bound = gn_certify_span_reusing(
-                wk,
-                face_n,
-                &leader,
-                faces,
-                center,
-                a,
-                b,
-                r,
-                side,
-                n,
-                target,
-                copy.as_mut(),
-                law,
-                None,
-                &mut reuse,
-            );
+            let mut reuse = SpanReuse { inherit: item.inherit, start: item.start, over_is_halved: true, ..SpanReuse::default() };
+            let bound = gn_certify_span_reusing(wk, face_n, &leader, faces, center, a, b, r, side, n, target, copy.as_mut(), law, None, &mut reuse);
             SpanAhead {
                 start: item.start,
                 bound,
@@ -2614,10 +2186,7 @@ impl GnSectionFsg {
         let mut levels: Vec<Option<Arc<CertifiedLevel>>> = vec![None; bounds.len()];
         // the span certifications made, and the spans halved (against the budget)
         let (mut certifications, mut halvings) = (0_usize, 0_usize);
-        let budget = bounds
-            .len()
-            .saturating_mul(GN_HALVINGS_PER_SPAN)
-            .saturating_add(self.halving_budget);
+        let budget = bounds.len().saturating_mul(GN_HALVINGS_PER_SPAN).saturating_add(self.halving_budget);
         // for each span: its parent's bound (none for a span not halved from another) and how
         // many halvings in a row, itself included once certified, left a bound no better than
         // half the parent's
@@ -2633,13 +2202,7 @@ impl GnSectionFsg {
             // this round's spans to certify, with the levels they inherit, and their
             // certificates worked out ahead, beside each other
             let todo: Vec<(usize, Option<Arc<CertifiedLevel>>)> = if ahead_on {
-                bounds
-                    .iter()
-                    .zip(&levels)
-                    .enumerate()
-                    .filter(|&(_, (&bj, _))| bj < 0.0)
-                    .map(|(j, (_, lj))| (j, lj.clone()))
-                    .collect()
+                bounds.iter().zip(&levels).enumerate().filter(|&(_, (&bj, _))| bj < 0.0).map(|(j, (_, lj))| (j, lj.clone())).collect()
             } else {
                 Vec::new()
             };
@@ -2659,14 +2222,7 @@ impl GnSectionFsg {
                         ));
                     };
                     if uncertified {
-                        *bj = sampled_span_error(
-                            k,
-                            &sampled_sys,
-                            &sampled_form,
-                            a,
-                            b,
-                            &mut sampled_before,
-                        )?;
+                        *bj = sampled_span_error(k, &sampled_sys, &sampled_form, a, b, &mut sampled_before)?;
                         *lj = None;
                         if let (Some(&parent), Some(count)) = (parents.get(j), stalled.get_mut(j)) {
                             let stalled_here = match parent {
@@ -2675,10 +2231,7 @@ impl GnSectionFsg {
                             };
                             *count = if stalled_here { *count + 1 } else { 0 };
                             if *bj > target && *count >= MAX_STALLED_HALVINGS {
-                                return Err(SolidError::NotConverged {
-                                    operation: OP_CERTIFY,
-                                    iterations: rounds,
-                                });
+                                return Err(SolidError::NotConverged { operation: OP_CERTIFY, iterations: rounds });
                             }
                         }
                         if *bj > target {
@@ -2687,24 +2240,10 @@ impl GnSectionFsg {
                         continue;
                     }
                     // a bound over the target is only ever halved below, never read
-                    let mut reuse = SpanReuse {
-                        inherit: lj.as_deref(),
-                        start: hint,
-                        over_is_halved: true,
-                        ..SpanReuse::default()
-                    };
+                    let mut reuse = SpanReuse { inherit: lj.as_deref(), start: hint, over_is_halved: true, ..SpanReuse::default() };
                     let reads = reuse.reads_start(a.s, b.s);
                     if ahead_here && !has_ahead(&ahead, j, hint, reads) {
-                        ahead_here = work_ahead(
-                            k,
-                            &mut ahead,
-                            j,
-                            hint,
-                            &todo,
-                            &stations,
-                            &vary,
-                            &certify_ahead,
-                        );
+                        ahead_here = work_ahead(k, &mut ahead, j, hint, &todo, &stations, &vary, &certify_ahead);
                     }
                     // the span's certificate worked out ahead where it is this call's (the
                     // same start, or one the span does not read), else made here
@@ -2750,18 +2289,11 @@ impl GnSectionFsg {
                         *count = if stalled_here { *count + 1 } else { 0 };
                         if *bj > target && *count >= MAX_STALLED_HALVINGS {
                             // the halving did not converge: a typed failure, the rounds it took
-                            return Err(SolidError::NotConverged {
-                                operation: OP_CERTIFY,
-                                iterations: rounds,
-                            });
+                            return Err(SolidError::NotConverged { operation: OP_CERTIFY, iterations: rounds });
                         }
                     }
                     let within = *bj <= target;
-                    *lj = if within {
-                        None
-                    } else {
-                        reuse.kept.map(Arc::new)
-                    };
+                    *lj = if within { None } else { reuse.kept.map(Arc::new) };
                 }
                 let within = *bj <= target;
                 if !within {
@@ -2772,25 +2304,12 @@ impl GnSectionFsg {
                 break;
             }
             // the spans this round halves (a bound that is no number is over the target)
-            let over = bounds
-                .iter()
-                .filter(|&&bj| {
-                    !matches!(
-                        bj.partial_cmp(&target),
-                        Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal)
-                    )
-                })
-                .count();
+            let over =
+                bounds.iter().filter(|&&bj| !matches!(bj.partial_cmp(&target), Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal))).count();
             // the certificate's work budget, or the fork's stop: refused, not certified
             // ("the blend could not be certified within its tolerance")
             if halvings + over > budget || stations.len() > GN_MAX_STATIONS {
-                return Err(SolidError::blend(
-                    OP_CERTIFY,
-                    BlendFailure::NotCertified {
-                        halvings,
-                        stations: stations.len(),
-                    },
-                ));
+                return Err(SolidError::blend(OP_CERTIFY, BlendFailure::NotCertified { halvings, stations: stations.len() }));
             }
             halvings += over;
             let mut next: Vec<GnStation> = Vec::new();
@@ -2798,9 +2317,7 @@ impl GnSectionFsg {
             let mut next_levels: Vec<Option<Arc<CertifiedLevel>>> = Vec::new();
             let mut next_parents: Vec<Option<f64>> = Vec::new();
             let mut next_stalled: Vec<u32> = Vec::new();
-            for (((pair, &bj), lj), &uj) in
-                stations.windows(2).zip(&bounds).zip(&levels).zip(&stalled)
-            {
+            for (((pair, &bj), lj), &uj) in stations.windows(2).zip(&bounds).zip(&levels).zip(&stalled) {
                 k.check_cancelled(OP_CERTIFY)?;
                 let [a, b] = pair else { continue };
                 next.push(*a);
@@ -2814,19 +2331,14 @@ impl GnSectionFsg {
                 let mid = 0.5 * (a.s + b.s);
                 let inside = mid > a.s && mid < b.s;
                 if !inside {
-                    return Err(SolidError::blend(
-                        OP,
-                        BlendFailure::SectionDegenerate(SectionDegeneracy::SpanCannotSplit),
-                    ));
+                    return Err(SolidError::blend(OP, BlendFailure::SectionDegenerate(SectionDegeneracy::SpanCannotSplit)));
                 }
                 let mut seed = [0.0_f64; 4];
                 for (c, sc) in seed.iter_mut().enumerate() {
                     *sc = 0.5 * (param(a, c, 0, 0) + param(b, c, 0, 0));
                 }
                 let tol_mid = solve_tol(mid)?;
-                let mut st = solve_top(
-                    k, faces, center, mid, seed, r, side, tr, tol_mid, n, None, false, law,
-                )?;
+                let mut st = solve_top(k, faces, center, mid, seed, r, side, tr, tol_mid, n, None, false, law)?;
                 if equal_area {
                     gn_station_thumbweight(k, n, rr, &mut st)?;
                 }
@@ -2888,12 +2400,7 @@ impl GnSectionFsg {
         let mut r = [0.0_f64; 2];
         let mut side = [0.0_f64; 2];
         let [u0, v0, u1, v1] = seed;
-        let rows = r
-            .iter_mut()
-            .zip(side.iter_mut())
-            .zip(faces)
-            .zip(rail_points)
-            .zip([[u0, v0], [u1, v1]]);
+        let rows = r.iter_mut().zip(side.iter_mut()).zip(faces).zip(rail_points).zip([[u0, v0], [u1, v1]]);
         for ((((rf, sf), face), rho), [u, v]) in rows {
             let nrm = unit_normal(k, face, Point2::new(u, v))?;
             let off = m - rho;
@@ -2901,65 +2408,32 @@ impl GnSectionFsg {
             *sf = if off.dot(nrm) >= 0.0 { 1.0 } else { -1.0 };
         }
         let tr = Trunc::new(0, n + 1)?;
-        let opts = StationOptions {
-            law: None,
-            equal_setback: None,
-            top: n,
-            sides: None,
-            pin: None,
-            before: false,
-        };
-        let (at, curves) = gn_solve_station_with(
-            k,
-            faces,
-            center,
-            s,
-            seed,
-            r,
-            side,
-            tr,
-            1.0e-9 * smax(1.0, m.length()),
-            opts,
-        )
-        .0?;
+        let opts = StationOptions { law: None, equal_setback: None, top: n, sides: None, pin: None, before: false };
+        let (at, curves) = gn_solve_station_with(k, faces, center, s, seed, r, side, tr, 1.0e-9 * smax(1.0, m.length()), opts).0?;
         // the thumbweight of the station's own wedge: the ball's radii to its contacts from V
         let v = Vec3::new(at.v.a[0].at(0, 0), at.v.a[1].at(0, 0), at.v.a[2].at(0, 0));
-        let w = self.thumbweight_at(
-            k,
-            (foot(&at, 0, 0, 0) - v).dot(foot(&at, 1, 0, 0) - v) / (r[0] * r[1]),
-        )?;
+        let w = self.thumbweight_at(k, (foot(&at, 0, 0, 0) - v).dot(foot(&at, 1, 0, 0) - v) / (r[0] * r[1]))?;
         let (i, o) = (rail, 1 - rail);
         let mut t_o = Vec3::new(0.0, 0.0, 0.0);
         for kk in 0..=n {
             t_o += foot(&at, o, 0, kk) * if kk % 2 == 0 { 1.0 } else { -1.0 };
         }
-        let p = surface_partials(
-            k,
-            if i == 0 { faces[0] } else { faces[1] },
-            Point2::new(param(&at, 2 * i, 0, 0), param(&at, 2 * i + 1, 0, 0)),
-            1,
-        )?;
+        let p = surface_partials(k, if i == 0 { faces[0] } else { faces[1] }, Point2::new(param(&at, 2 * i, 0, 0), param(&at, 2 * i + 1, 0, 0)), 1)?;
         let ni = vec3(p.at(1, 0)).cross(vec3(p.at(0, 1))).unitize()?;
         let scale = det::powf(-1.0 / (1.0 - w), (n + 1) as f64);
         // the jet's n-th coefficient leaves out the face curve's tangent part tau_n: the
         // section is off the curve by -tau_n (u - 1)^n in the tangent plane at the rail,
         // which the face's normal, turning by N_1 (u - 1) along the curve, sees at order
         // n + 1 (3bc54a4)
-        let at_vs =
-            |v: &VSer<f64>, e: usize| Vec3::new(v.a[0].at(0, e), v.a[1].at(0, e), v.a[2].at(0, e));
+        let at_vs = |v: &VSer<f64>, e: usize| Vec3::new(v.a[0].at(0, e), v.a[1].at(0, e), v.a[2].at(0, e));
         let ci = if i == 0 { &curves.c[0] } else { &curves.c[1] };
         let nci = if i == 0 { &curves.n[0] } else { &curves.n[1] };
         let cn = at_vs(ci, n);
         let tau = cn - ni * cn.dot(ni);
         let n1 = at_vs(nci, 1);
-        let coef = ((t_o - foot(&at, i, 0, 0)) - foot(&at, i, 0, n + 1) * scale).dot(ni)
-            - tau.dot(n1) * scale;
+        let coef = ((t_o - foot(&at, i, 0, 0)) - foot(&at, i, 0, n + 1) * scale).dot(ni) - tau.dot(n1) * scale;
         let size = foot(&at, 0, 0, 0).distance(foot(&at, 1, 0, 0));
-        Ok(if coef.abs() > 1.0e-9 * smax(1.0, size) {
-            n + 1
-        } else {
-            n + 2
-        })
+        Ok(if coef.abs() > 1.0e-9 * smax(1.0, size) { n + 1 } else { n + 2 })
     }
 }
 
@@ -3012,29 +2486,14 @@ fn takes(made: &SpanAhead, start: u32, reads: bool) -> bool {
 
 /// Span `j`'s certificate worked out ahead that the walk takes from `start` ([`takes`]);
 /// the span's others are dropped (the walk passes each span once a round).
-fn take_ahead(
-    ahead: &mut BTreeMap<usize, Vec<(SpanAhead, Counted)>>,
-    j: usize,
-    start: u32,
-    reads: bool,
-) -> Option<(SpanAhead, Counted)> {
-    ahead
-        .remove(&j)?
-        .into_iter()
-        .find(|(made, _)| takes(made, start, reads))
+fn take_ahead(ahead: &mut BTreeMap<usize, Vec<(SpanAhead, Counted)>>, j: usize, start: u32, reads: bool) -> Option<(SpanAhead, Counted)> {
+    ahead.remove(&j)?.into_iter().find(|(made, _)| takes(made, start, reads))
 }
 
 /// Whether span `j` has a certificate worked out ahead that the walk takes from `start`
 /// ([`takes`]).
-fn has_ahead(
-    ahead: &BTreeMap<usize, Vec<(SpanAhead, Counted)>>,
-    j: usize,
-    start: u32,
-    reads: bool,
-) -> bool {
-    ahead
-        .get(&j)
-        .is_some_and(|m| m.iter().any(|(made, _)| takes(made, start, reads)))
+fn has_ahead(ahead: &BTreeMap<usize, Vec<(SpanAhead, Counted)>>, j: usize, start: u32, reads: bool) -> bool {
+    ahead.get(&j).is_some_and(|m| m.iter().any(|(made, _)| takes(made, start, reads)))
 }
 
 /// Works out ahead, beside each other, span `j` from the walk's start `hint` and every
@@ -3061,24 +2520,11 @@ fn work_ahead(
             continue;
         };
         let inherit = inherit.as_deref();
-        let reads = SpanReuse {
-            inherit,
-            ..SpanReuse::default()
-        }
-        .reads_start(a.s, b.s);
+        let reads = SpanReuse { inherit, ..SpanReuse::default() }.reads_start(a.s, b.s);
         let made = ahead.get(i).map_or(&[][..], Vec::as_slice);
         let fits = made.iter().find(|(s, _)| takes(s, guess, reads));
         if fits.is_none() {
-            items.push((
-                *i,
-                a,
-                b,
-                AheadItem {
-                    inherit,
-                    start: guess,
-                    vary,
-                },
-            ));
+            items.push((*i, a, b, AheadItem { inherit, start: guess, vary }));
         }
         if let Some((s, _)) = fits.or_else(|| made.last()) {
             guess = start_after(s.first);
@@ -3092,10 +2538,7 @@ fn work_ahead(
         Some((_, a, b, item)) => certify(wk, a, b, item),
         None => SpanAhead {
             start: 0,
-            bound: Err(SolidError::invalid_input(
-                OP_CERTIFY,
-                "a span worked out ahead past the round's",
-            )),
+            bound: Err(SolidError::invalid_input(OP_CERTIFY, "a span worked out ahead past the round's")),
             first: None,
             kept: None,
             vary: None,
@@ -3177,8 +2620,7 @@ mod tests {
     fn past_its_face_a_section_rolls_on_the_offset_s_extension() {
         let k = Kernel::default();
         let d = 0.25;
-        let mut offset =
-            OffsetSurface::new(&k, d, dome(), true, crate::geom::extent2d::SS_NONE).unwrap();
+        let mut offset = OffsetSurface::new(&k, d, dome(), true, crate::geom::extent2d::SS_NONE).unwrap();
         offset.set_allow_extension(true);
         let past = Point2::new(1.6, 0.4);
         // the trace's ball centre there, on the offset, which extends its base to reach it
@@ -3187,28 +2629,16 @@ mod tests {
             let p = surface_partials(&k, s, past, 1).unwrap();
             let foot = vec3(p.at(0, 0));
             let n = vec3(p.at(1, 0)).cross(vec3(p.at(0, 1))).unitize().unwrap();
-            (foot + n * d)
-                .distance(centre)
-                .min((foot - n * d).distance(centre))
+            (foot + n * d).distance(centre).min((foot - n * d).distance(centre))
         };
         let faced = Surface::from(offset.clone());
         let face = face_of(&faced);
         assert!(miss(&face) < 1e-9, "the extension's foot: {}", miss(&face));
-        assert!(
-            miss(&dome()) > 1e-2,
-            "the base carried on: {}",
-            miss(&dome())
-        );
+        assert!(miss(&dome()) > 1e-2, "the base carried on: {}", miss(&dome()));
     }
 
     fn plane(x_axis: Vec3, y_axis: Vec3) -> Surface {
-        Surface::from(Plane::new(
-            Vec3::ZERO,
-            x_axis,
-            y_axis,
-            Vec2::new(1.0, 1.0),
-            &Extent2d::from_bounds(-10.0, -10.0, 10.0, 10.0),
-        ))
+        Surface::from(Plane::new(Vec3::ZERO, x_axis, y_axis, Vec2::new(1.0, 1.0), &Extent2d::from_bounds(-10.0, -10.0, 10.0, 10.0)))
     }
 
     /// `EqualAreaThumbweight` for orders 2 to 4 over wedges from 0.3 to 3 radians: the
@@ -3221,16 +2651,7 @@ mod tests {
     /// wedges (0.05, 0.3, 1.0) had none.
     #[test]
     fn equal_area_thumbweights_are_the_fork_s() {
-        let al = [
-            0.05,
-            0.3,
-            1.0,
-            core::f64::consts::FRAC_PI_2,
-            2.0,
-            2.5,
-            3.0,
-            3.1,
-        ];
+        let al = [0.05, 0.3, 1.0, core::f64::consts::FRAC_PI_2, 2.0, 2.5, 3.0, 3.1];
         let fork: [[f64; 8]; 3] = [
             [
                 -40.158432198687606,
@@ -3287,15 +2708,9 @@ mod tests {
         // thumbweight given is kept
         let k = Kernel::default();
         let g = GnSectionFsg::new(2, GN_DEFAULT_THUMBWEIGHT);
-        assert_eq!(
-            g.thumbweight_at(&k, 0.0).unwrap().to_bits(),
-            (-0.52521240458755813_f64).to_bits()
-        );
+        assert_eq!(g.thumbweight_at(&k, 0.0).unwrap().to_bits(), (-0.52521240458755813_f64).to_bits());
         assert_eq!(g.thumbweight, GN_THUMBWEIGHT_EQUAL_AREA);
-        assert_eq!(
-            GnSectionFsg::new(2, 0.3).thumbweight_at(&k, 0.7).unwrap(),
-            0.3
-        );
+        assert_eq!(GnSectionFsg::new(2, 0.3).thumbweight_at(&k, 0.7).unwrap(), 0.3);
         // radii that coincide or oppose: no wedge
         assert!(g.thumbweight_at(&k, 1.0).is_err());
         assert!(g.thumbweight_at(&k, -1.0).is_err());
@@ -3311,16 +2726,10 @@ mod tests {
         let square = GnSectionFsg::equal_area_thumbweight(2, core::f64::consts::FRAC_PI_2).unwrap();
         let sixty = GnSectionFsg::equal_area_thumbweight(2, PI / 3.0).unwrap();
         // radii at a right angle (cos 0): the square corner's; at 120 degrees: the 60 degree wedge's
-        assert_eq!(
-            marked.thumbweight_at(&k, 0.0).unwrap().to_bits(),
-            square.to_bits()
-        );
+        assert_eq!(marked.thumbweight_at(&k, 0.0).unwrap().to_bits(), square.to_bits());
         assert!((marked.thumbweight_at(&k, -0.5).unwrap() - sixty).abs() < 1e-12);
         assert!((square - sixty).abs() > 0.1);
-        assert_eq!(
-            GN_DEFAULT_THUMBWEIGHT.to_bits(),
-            GN_THUMBWEIGHT_EQUAL_AREA.to_bits()
-        );
+        assert_eq!(GN_DEFAULT_THUMBWEIGHT.to_bits(), GN_THUMBWEIGHT_EQUAL_AREA.to_bits());
         // the stale value is an ordinary thumbweight, kept at every station
         let stale_marker = -2.0;
         let stale = GnSectionFsg::new(2, stale_marker);
@@ -3415,16 +2824,11 @@ mod tests {
             (Vec3::Z, Vec3::new(r, 0.0, r)),
             // the second face along (c, 0, s60): the ball's centre on the bisector at
             // distance r from both
-            (
-                Vec3::new(c, 0.0, s60),
-                Vec3::new(r / det::tan(30.0_f64.to_radians()), 0.0, r),
-            ),
+            (Vec3::new(c, 0.0, s60), Vec3::new(r / det::tan(30.0_f64.to_radians()), 0.0, r)),
         ] {
             let f1 = plane(Vec3::X, Vec3::Y);
             let f2 = plane(Vec3::Y, dir2);
-            let leader =
-                BSplineCurve::create_line_segment(3, center, center + Vec3::new(0.0, 4.0, 0.0))
-                    .unwrap();
+            let leader = BSplineCurve::create_line_segment(3, center, center + Vec3::new(0.0, 4.0, 0.0)).unwrap();
             let s = 0.5;
             let m = center + Vec3::new(0.0, 2.0, 0.0);
             let rho1 = Vec3::new(m.x, m.y, 0.0);
@@ -3438,9 +2842,7 @@ mod tests {
                 for w in [0.0, 0.3] {
                     let g = GnSectionFsg::new(n, w);
                     for rail in 0..2 {
-                        let order = g
-                            .contact_order_at(&k, [&f1, &f2], &leader, s, seed, [rho1, rho2], rail)
-                            .unwrap();
+                        let order = g.contact_order_at(&k, [&f1, &f2], &leader, s, seed, [rho1, rho2], rail).unwrap();
                         assert_eq!(order, n + 2, "n {n} w {w} rail {rail}");
                     }
                 }
@@ -3451,10 +2853,7 @@ mod tests {
     #[test]
     fn spans_that_are_not_the_stations_are_a_typed_failure() {
         let error = net_of_spans(&[0.0], &[(Vec::new(), Vec::new())], 3).unwrap_err();
-        assert!(
-            matches!(error.blend_failure(), Some(BlendFailure::Defect { .. })),
-            "{error:?}"
-        );
+        assert!(matches!(error.blend_failure(), Some(BlendFailure::Defect { .. })), "{error:?}");
         assert_eq!(error.upstream_status(), Some(crate::error::SM_ERR));
     }
 
@@ -3468,12 +2867,7 @@ mod tests {
     /// build's frames are deep for the 2 MiB of a plain `cargo test` thread.
     #[test]
     fn a_certificate_past_its_work_budget_is_refused_not_certified() {
-        std::thread::Builder::new()
-            .stack_size(64 << 20)
-            .spawn(|| work_budget_case(1, 1e-4))
-            .unwrap()
-            .join()
-            .unwrap();
+        std::thread::Builder::new().stack_size(64 << 20).spawn(|| work_budget_case(1, 1e-4)).unwrap().join().unwrap();
     }
 
     /// A round that halves every first span through two full levels builds on the per-span
@@ -3513,10 +2907,7 @@ mod tests {
                 a.unwrap();
                 b.unwrap();
                 assert!(ga.halvings > 0);
-                assert_eq!(
-                    (ga.halvings, ga.certifications, ga.certified_spans),
-                    (gb.halvings, gb.certifications, gb.certified_spans)
-                );
+                assert_eq!((ga.halvings, ga.certifications, ga.certified_spans), (gb.halvings, gb.certifications, gb.certified_spans));
             })
             .unwrap()
             .join()
@@ -3531,8 +2922,7 @@ mod tests {
             .spawn(|| {
                 let k = Kernel::default();
                 let tol = 1e-3;
-                let (built, section) =
-                    round_at_cylinder_root(&k, 4, tol, 1.0, GN_HALVING_BUDGET, &[0.0, 0.5, 1.0]);
+                let (built, section) = round_at_cylinder_root(&k, 4, tol, 1.0, GN_HALVING_BUDGET, &[0.0, 0.5, 1.0]);
                 assert!(built.unwrap().procedural_blend().is_some());
                 assert!(section.certified_bound <= 0.1 * tol);
                 assert_eq!(k.work_counters.blend_knot_line_checks(), 0);
@@ -3542,31 +2932,17 @@ mod tests {
             .unwrap();
     }
 
-    fn budget_round(
-        knots: usize,
-        tol: f64,
-        scale: f64,
-        budget: usize,
-    ) -> (Result<Surface>, GnSectionFsg) {
+    fn budget_round(knots: usize, tol: f64, scale: f64, budget: usize) -> (Result<Surface>, GnSectionFsg) {
         round_at_cylinder_root(&Kernel::default(), knots, tol, scale, budget, &[0.0, 1.0])
     }
 
     /// The ball of radius 2 on the plane z = 0 and outside a cylinder of radius 8 about the z
     /// axis, over a quarter turn, its centre line with `knots - 1` knots inserted, the model
     /// and its tolerance scaled by `scale`, certified with a fixed part `budget`.
-    fn round_at_cylinder_root(
-        k: &Kernel,
-        knots: usize,
-        tol: f64,
-        scale: f64,
-        budget: usize,
-        wall_knots: &[f64],
-    ) -> (Result<Surface>, GnSectionFsg) {
+    fn round_at_cylinder_root(k: &Kernel, knots: usize, tol: f64, scale: f64, budget: usize, wall_knots: &[f64]) -> (Result<Surface>, GnSectionFsg) {
         use crate::geom::vector3d::Point3;
         use crate::nurbs::b_spline_curve::{BSplineCurveForm, CanonicalData, KnotType};
-        use crate::nurbs::b_spline_surface::{
-            BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData,
-        };
+        use crate::nurbs::b_spline_surface::{BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData};
         let quarter = |dim: u64, r: f64, z: f64, [ax, bx]: [f64; 2], [ay, by]: [f64; 2]| {
             let p = |x: f64, y: f64| Point3::new(ax * x + bx, ay * y + by, z);
             let w = 0.5_f64.sqrt();
@@ -3607,23 +2983,11 @@ mod tests {
         let c = scale;
         let (wall, rc) = (8.0, 10.0);
         let w = 20.0 * c;
-        let plate = surface(
-            1,
-            &[0.0, 1.0],
-            &[
-                Point3::new(-w, -w, 0.0),
-                Point3::new(-w, w, 0.0),
-                Point3::new(w, -w, 0.0),
-                Point3::new(w, w, 0.0),
-            ],
-            None,
-        );
+        let plate =
+            surface(1, &[0.0, 1.0], &[Point3::new(-w, -w, 0.0), Point3::new(-w, w, 0.0), Point3::new(w, -w, 0.0), Point3::new(w, w, 0.0)], None);
         let (mut cps, mut ws) = (Vec::new(), Vec::new());
         let h = 0.5_f64.sqrt();
-        for (p, wi) in [(wall, 0.0), (wall, wall), (0.0, wall)]
-            .into_iter()
-            .zip([1.0, h, 1.0])
-        {
+        for (p, wi) in [(wall, 0.0), (wall, wall), (0.0, wall)].into_iter().zip([1.0, h, 1.0]) {
             for &v in wall_knots {
                 cps.push(Point3::new(c * p.0, c * p.1, c * (10.0 * v)));
                 ws.push(wi);
@@ -3637,28 +3001,11 @@ mod tests {
         let mut rail1 = quarter(3, rc * c, 0.0, id, id);
         let mut rail2 = quarter(3, wall * c, 2.0 * c, id, id);
         let mut uv1 = quarter(2, rc * c, 0.0, [0.5 / w, 0.5], [0.5 / w, 0.5]);
-        let mut uv2 = BSplineCurve::create_line_segment(
-            2,
-            Point3::new(0.0, 0.2, 0.0),
-            Point3::new(1.0, 0.2, 0.0),
-        )
-        .unwrap();
-        let mut g = GnSectionFsg::circle(ArcSection {
-            approximate_arcs: false,
-            ..ArcSection::default()
-        });
+        let mut uv2 = BSplineCurve::create_line_segment(2, Point3::new(0.0, 0.2, 0.0), Point3::new(1.0, 0.2, 0.0)).unwrap();
+        let mut g = GnSectionFsg::circle(ArcSection { approximate_arcs: false, ..ArcSection::default() });
         assert_eq!(g.halving_budget, GN_HALVING_BUDGET);
         g.halving_budget = budget;
-        let built = g.build_with_radius(
-            k,
-            &center,
-            [&mut rail1, &mut rail2],
-            tol * c,
-            [&plate, &cylinder],
-            [&mut uv1, &mut uv2],
-            false,
-            2.0 * c,
-        );
+        let built = g.build_with_radius(k, &center, [&mut rail1, &mut rail2], tol * c, [&plate, &cylinder], [&mut uv1, &mut uv2], false, 2.0 * c);
         (built, g)
     }
 
@@ -3669,14 +3016,7 @@ mod tests {
     fn the_walk_takes_a_span_worked_out_ahead_only_from_its_own_start() {
         let made = |start: u32, bound: f64| {
             (
-                SpanAhead {
-                    start,
-                    bound: Ok(bound),
-                    first: Some(start + 1),
-                    kept: None,
-                    vary: None,
-                    counts: BlendCounts::default(),
-                },
+                SpanAhead { start, bound: Ok(bound), first: Some(start + 1), kept: None, vary: None, counts: BlendCounts::default() },
                 Counted::default(),
             )
         };
@@ -3726,38 +3066,14 @@ mod tests {
                     assert!(!crate::beside::declines(&beside));
                 }
                 for (knots, tol) in [(16, 1e-6), (3, 1e-7)] {
-                    let walk = round_at_cylinder_root(
-                        &alone,
-                        knots,
-                        tol,
-                        1.0,
-                        GN_HALVING_BUDGET,
-                        &[0.0, 1.0],
-                    );
-                    let ahead = round_at_cylinder_root(
-                        &beside,
-                        knots,
-                        tol,
-                        1.0,
-                        GN_HALVING_BUDGET,
-                        &[0.0, 1.0],
-                    );
+                    let walk = round_at_cylinder_root(&alone, knots, tol, 1.0, GN_HALVING_BUDGET, &[0.0, 1.0]);
+                    let ahead = round_at_cylinder_root(&beside, knots, tol, 1.0, GN_HALVING_BUDGET, &[0.0, 1.0]);
                     let (sw, gw) = (walk.0.unwrap(), walk.1);
                     let (sa, ga) = (ahead.0.unwrap(), ahead.1);
                     assert!(gw.halvings > 0, "{knots} {tol}");
                     assert_eq!(
-                        (
-                            ga.halvings,
-                            ga.certifications,
-                            ga.certified_spans,
-                            ga.certified_bound.to_bits()
-                        ),
-                        (
-                            gw.halvings,
-                            gw.certifications,
-                            gw.certified_spans,
-                            gw.certified_bound.to_bits()
-                        ),
+                        (ga.halvings, ga.certifications, ga.certified_spans, ga.certified_bound.to_bits()),
+                        (gw.halvings, gw.certifications, gw.certified_spans, gw.certified_bound.to_bits()),
                         "{knots} {tol}"
                     );
                     assert_eq!(format!("{sa:?}"), format!("{sw:?}"), "{knots} {tol}");
@@ -3773,11 +3089,7 @@ mod tests {
         built.unwrap();
         let h = g.halvings;
         // some spans were halved, every final span certified once at least
-        assert!(
-            h > 0 && g.certifications > g.certified_spans,
-            "{h} {}",
-            g.certifications
-        );
+        assert!(h > 0 && g.certifications > g.certified_spans, "{h} {}", g.certifications);
         // its first spans (each halving made one span more), and the fixed part of a budget
         // of exactly `h`: more halvings than the per-span allowance, so it decides
         let first = g.certified_spans - h;
@@ -3788,18 +3100,8 @@ mod tests {
         let (again, g2) = budget_round(knots, tol, 1.0, exact);
         again.unwrap();
         assert_eq!(
-            (
-                g2.halvings,
-                g2.certifications,
-                g2.certified_spans,
-                g2.certified_bound.to_bits()
-            ),
-            (
-                h,
-                g.certifications,
-                g.certified_spans,
-                g.certified_bound.to_bits()
-            )
+            (g2.halvings, g2.certifications, g2.certified_spans, g2.certified_bound.to_bits()),
+            (h, g.certifications, g.certified_spans, g.certified_bound.to_bits())
         );
         // one short: the last round is refused before it starts, not certified
         let (refused, _) = budget_round(knots, tol, 1.0, exact - 1);

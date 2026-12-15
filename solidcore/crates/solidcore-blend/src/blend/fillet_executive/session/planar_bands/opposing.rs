@@ -19,17 +19,17 @@
 //! Deviations: no station sampling, no parallel-angle tolerance, and no retry
 //! builds. Unsupported selected corners name no contact, matching `family`.
 
-use super::{inward, Band, BandContact, CornerBand, OP};
+use super::{Band, BandContact, CornerBand, OP, inward};
 use crate::blend::fillet_executive::FitKind;
 use crate::curve::curve::{Curve, CurveKind};
 use crate::error::blend::BandInput;
 use crate::error::{Result, SolidError};
 use crate::intersect::api_intersectors::curve_crossings;
 use crate::kernel::Kernel;
-use crate::math::{Point3, Vec3, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point3, Vec3};
 use crate::primitive::api_curves::create_line_segment;
 use crate::surface::surface::SurfaceKind;
-use crate::topology::{edge, face, vertex, Brep, EdgeId, FaceId, VertexId};
+use crate::topology::{Brep, EdgeId, FaceId, VertexId, edge, face, vertex};
 
 /// A 1D interval on the bisector parameter `u`, tracking whether each finite
 /// endpoint is closed (certified planar cap) or open (interior bound or
@@ -44,12 +44,7 @@ struct Interval {
 
 impl Interval {
     fn all() -> Self {
-        Self {
-            lo: f64::NEG_INFINITY,
-            hi: f64::INFINITY,
-            lo_closed: false,
-            hi_closed: false,
-        }
+        Self { lo: f64::NEG_INFINITY, hi: f64::INFINITY, lo_closed: false, hi_closed: false }
     }
 
     fn is_empty(&self) -> bool {
@@ -104,23 +99,13 @@ impl Interval {
             return;
         }
         if cut_lo > self.lo {
-            let left = Self {
-                lo: self.lo,
-                hi: cut_lo,
-                lo_closed: self.lo_closed,
-                hi_closed: false,
-            };
+            let left = Self { lo: self.lo, hi: cut_lo, lo_closed: self.lo_closed, hi_closed: false };
             if !left.is_empty() {
                 out.push(left);
             }
         }
         if cut_hi < self.hi {
-            let right = Self {
-                lo: cut_hi,
-                hi: self.hi,
-                lo_closed: false,
-                hi_closed: self.hi_closed,
-            };
+            let right = Self { lo: cut_hi, hi: self.hi, lo_closed: false, hi_closed: self.hi_closed };
             if !right.is_empty() {
                 out.push(right);
             }
@@ -184,12 +169,7 @@ fn straight_inward(k: &Kernel, band: &Band, mid: Point3, tangent: Vec3) -> Resul
     Ok(Some(if unit.dot(raw) >= 0.0 { unit } else { -unit }))
 }
 
-fn faces_share_edge_at_vertex(
-    target: &Brep,
-    vertex_id: VertexId,
-    face_a: FaceId,
-    face_b: FaceId,
-) -> Result<bool> {
+fn faces_share_edge_at_vertex(target: &Brep, vertex_id: VertexId, face_a: FaceId, face_b: FaceId) -> Result<bool> {
     for e in vertex::edges(target, vertex_id, None)? {
         let faces = edge::faces(target, e, None)?;
         if faces.contains(&face_a) && faces.contains(&face_b) {
@@ -215,30 +195,17 @@ fn end_boundary(
 ) -> Result<EndBoundary> {
     let edge_tol = edge::tolerance(target, band.edge)?;
     let from_end = (other_pt - end_pt).unitize()?;
-    let open = EndBoundary {
-        origin: end_pt,
-        inward: from_end,
-        offset: edge_tol,
-        edge_tol,
-        closed: false,
-        convex_cap: None,
-    };
+    let open = EndBoundary { origin: end_pt, inward: from_end, offset: edge_tol, edge_tol, closed: false, convex_cap: None };
     let Some(v) = vertex_id else {
         return Ok(open);
     };
     // Any selected adjacent edge at this vertex places a moving corner rather
     // than a fixed end cap.
     let incident_all = vertex::edges(target, v, None)?;
-    if incident_all
-        .iter()
-        .any(|&e| e != band.edge && blended.contains(&e))
-    {
+    if incident_all.iter().any(|&e| e != band.edge && blended.contains(&e)) {
         return Ok(open);
     }
-    let on_face: Vec<EdgeId> = vertex::edges(target, v, Some(band.face))?
-        .into_iter()
-        .filter(|&e| e != band.edge)
-        .collect();
+    let on_face: Vec<EdgeId> = vertex::edges(target, v, Some(band.face))?.into_iter().filter(|&e| e != band.edge).collect();
     let [cap_edge] = on_face.as_slice() else {
         return Ok(open);
     };
@@ -251,21 +218,14 @@ fn end_boundary(
     let cap_ivl = edge::interval(target, *cap_edge)?;
     let p0 = curve.evaluate_point(k, cap_ivl.min())?;
     let p1 = curve.evaluate_point(k, cap_ivl.max())?;
-    let (cap_near, cap_far) = if p0.distance(end_pt) <= p1.distance(end_pt) {
-        (p0, p1)
-    } else {
-        (p1, p0)
-    };
+    let (cap_near, cap_far) = if p0.distance(end_pt) <= p1.distance(end_pt) { (p0, p1) } else { (p1, p0) };
     let cap_vec = cap_far - cap_near;
     let cap_len = cap_vec.length();
     if !(cap_len.is_finite() && cap_len > EFF_ZERO) {
         return Ok(open);
     }
     let cap_dir = cap_vec / cap_len;
-    let other_faces: Vec<FaceId> = edge::faces(target, *cap_edge, None)?
-        .into_iter()
-        .filter(|&f| f != band.face)
-        .collect();
+    let other_faces: Vec<FaceId> = edge::faces(target, *cap_edge, None)?.into_iter().filter(|&f| f != band.face).collect();
     let [end_face] = other_faces.as_slice() else {
         return Ok(open);
     };
@@ -293,26 +253,14 @@ fn end_boundary(
         cap_inward = -cap_inward;
     }
     let convex_cap = (cap_dir.dot(band_inward) > 0.0).then_some((cap_dir, cap_len));
-    Ok(EndBoundary {
-        origin: end_pt,
-        inward: cap_inward,
-        offset: 0.0,
-        edge_tol,
-        closed: true,
-        convex_cap,
-    })
+    Ok(EndBoundary { origin: end_pt, inward: cap_inward, offset: 0.0, edge_tol, closed: true, convex_cap })
 }
 
 /// Prepare the opposing-bisector geometry of a straight planar band once per
 /// `(solver, face)` rail. Returns `None` if the edge direction tilts out of the
 /// shared plane or lacks a constant inward normal (leaving exact-parallel pairs
 /// unaffected in `planar_bands::prepare_straight_band`).
-pub(super) fn prepare(
-    k: &Kernel,
-    target: &Brep,
-    band: &Band,
-    blended: &[EdgeId],
-) -> Result<Option<PreparedOpposing>> {
+pub(super) fn prepare(k: &Kernel, target: &Brep, band: &Band, blended: &[EdgeId]) -> Result<Option<PreparedOpposing>> {
     if !matches!(band.curve.kind(), CurveKind::Line(_)) {
         return Ok(None);
     }
@@ -332,36 +280,10 @@ pub(super) fn prepare(
         return Ok(None);
     };
     let boundaries = [
-        end_boundary(
-            k,
-            target,
-            band,
-            edge::start_vertex(target, band.edge)?,
-            p0,
-            p1,
-            band_inward,
-            blended,
-        )?,
-        end_boundary(
-            k,
-            target,
-            band,
-            edge::end_vertex(target, band.edge)?,
-            p1,
-            p0,
-            band_inward,
-            blended,
-        )?,
+        end_boundary(k, target, band, edge::start_vertex(target, band.edge)?, p0, p1, band_inward, blended)?,
+        end_boundary(k, target, band, edge::end_vertex(target, band.edge)?, p1, p0, band_inward, blended)?,
     ];
-    Ok(Some(PreparedOpposing {
-        face: band.face,
-        plane_normal: band.plane_normal,
-        p0,
-        p1,
-        inward: band_inward,
-        width: band.width,
-        boundaries,
-    }))
+    Ok(Some(PreparedOpposing { face: band.face, plane_normal: band.plane_normal, p0, p1, inward: band_inward, width: band.width, boundaries }))
 }
 
 struct OpposingBisector {
@@ -397,11 +319,7 @@ impl OpposingBisector {
         }
         let mut u_dir = a.plane_normal.cross(m) / m_len;
         let mut s_slope = a.plane_normal.dot(na.cross(nb)) / m_len;
-        if !(u_dir.x.is_finite()
-            && u_dir.y.is_finite()
-            && u_dir.z.is_finite()
-            && s_slope.is_finite())
-        {
+        if !(u_dir.x.is_finite() && u_dir.y.is_finite() && u_dir.z.is_finite() && s_slope.is_finite()) {
             return None;
         }
         if s_slope < 0.0 {
@@ -449,19 +367,7 @@ impl OpposingBisector {
         if !(domain.lo.is_finite() && domain.hi.is_finite()) {
             return None;
         }
-        Some(Self {
-            a0: a.p0,
-            a1: a.p1,
-            b0: b.p0,
-            b1: b.p1,
-            na,
-            nb,
-            x0,
-            u_dir,
-            s0,
-            s_slope,
-            domain,
-        })
+        Some(Self { a0: a.p0, a1: a.p1, b0: b.p0, b1: b.p1, na, nb, x0, u_dir, s0, s_slope, domain })
     }
 
     fn point(&self, u: f64) -> Point3 {
@@ -485,12 +391,7 @@ pub(super) fn overlap_candidate_prepared(a: &PreparedOpposing, b: &PreparedOppos
 
 /// Subtract the closed strip `|(X(u) - origin) · n_c| <= width_c * s(u)` from
 /// every interval in `kept`.
-fn subtract_corner_strip(
-    kept: &mut Vec<Interval>,
-    bisector: &OpposingBisector,
-    plane_normal: Vec3,
-    line: (Point3, Vec3, f64),
-) -> Result<()> {
+fn subtract_corner_strip(kept: &mut Vec<Interval>, bisector: &OpposingBisector, plane_normal: Vec3, line: (Point3, Vec3, f64)) -> Result<()> {
     let (origin, tangent, width_c) = line;
     let perp = plane_normal.cross(tangent);
     if perp.length() <= EFF_ZERO {
@@ -502,10 +403,7 @@ fn subtract_corner_strip(
     let g0 = width_c * bisector.s0;
     let g1 = width_c * bisector.s_slope;
     // Forbidden set: -g(u) <= f(u) <= g(u), i.e., f(u)+g(u) >= 0 AND g(u)-f(u) >= 0.
-    let Some(cut) = Interval::all()
-        .clip_linear(f0 + g0, f1 + g1, true)
-        .and_then(|iv| iv.clip_linear(g0 - f0, g1 - f1, true))
-    else {
+    let Some(cut) = Interval::all().clip_linear(f0 + g0, f1 + g1, true).and_then(|iv| iv.clip_linear(g0 - f0, g1 - f1, true)) else {
         return Ok(());
     };
     let mut next = Vec::new();
@@ -542,10 +440,7 @@ fn first_on_face_parameter(
     let cross_tol = tolerance.max(EFF_ZERO);
     for &iv in kept {
         if iv.lo == iv.hi {
-            if iv.lo_closed
-                && iv.hi_closed
-                && !super::super::sample_off_face(k, target, face_id, bisector.point(iv.lo))?
-            {
+            if iv.lo_closed && iv.hi_closed && !super::super::sample_off_face(k, target, face_id, bisector.point(iv.lo))? {
                 return Ok(Some((iv.lo, iv.lo)));
             }
             continue;
@@ -557,8 +452,7 @@ fn first_on_face_parameter(
             let seg = Curve::from(create_line_segment(start, end)?);
             let seg_ivl = seg.natural_interval();
             for (edge_curve, edge_ivl) in &edge_curves {
-                let crossings =
-                    curve_crossings(k, &seg, &seg_ivl, edge_curve, edge_ivl, None, cross_tol)?;
+                let crossings = curve_crossings(k, &seg, &seg_ivl, edge_curve, edge_ivl, None, cross_tol)?;
                 for (t_seg, _) in crossings {
                     let pt = seg.evaluate_point(k, t_seg)?;
                     let u = (pt - bisector.x0).dot(bisector.u_dir);
@@ -577,28 +471,20 @@ fn first_on_face_parameter(
                 continue;
             }
             let mid = 0.5 * (sub_lo + sub_hi);
-            let mid_on_face =
-                !super::super::sample_off_face(k, target, face_id, bisector.point(mid))?;
+            let mid_on_face = !super::super::sample_off_face(k, target, face_id, bisector.point(mid))?;
             if mid_on_face {
                 if bisector.s_slope == 0.0 {
                     return Ok(Some((mid, mid)));
                 }
                 let can_use_sub_lo = !sub_lo_is_iv_lo || iv.lo_closed;
-                let u_witness = if can_use_sub_lo
-                    && !super::super::sample_off_face(k, target, face_id, bisector.point(sub_lo))?
-                {
-                    sub_lo
-                } else {
-                    mid
-                };
+                let u_witness =
+                    if can_use_sub_lo && !super::super::sample_off_face(k, target, face_id, bisector.point(sub_lo))? { sub_lo } else { mid };
                 return Ok(Some((sub_lo, u_witness)));
             }
             sub_lo = sub_hi;
             sub_lo_is_iv_lo = false;
         }
-        if iv.hi_closed
-            && !super::super::sample_off_face(k, target, face_id, bisector.point(iv.hi))?
-        {
+        if iv.hi_closed && !super::super::sample_off_face(k, target, face_id, bisector.point(iv.hi))? {
             return Ok(Some((iv.hi, iv.hi)));
         }
     }
@@ -616,10 +502,7 @@ pub(super) fn retained_contact(
     corners: &[CornerBand],
     as_scale: bool,
 ) -> Result<Option<BandContact>> {
-    let (Some(prep_a), Some(prep_b)) = (
-        prepare(k, target, a, blended)?,
-        prepare(k, target, b, blended)?,
-    ) else {
+    let (Some(prep_a), Some(prep_b)) = (prepare(k, target, a, blended)?, prepare(k, target, b, blended)?) else {
         return Ok(None);
     };
     let Some(bisector) = OpposingBisector::from_prepared(&prep_a, &prep_b) else {
@@ -633,13 +516,7 @@ pub(super) fn retained_contact(
     ];
     let mut kept = vec![bisector.domain];
     for corner in corners {
-        if corner.edge == a.edge
-            || corner.edge == b.edge
-            || !ends
-                .iter()
-                .flatten()
-                .any(|v| corner.ends.contains(&Some(*v)))
-        {
+        if corner.edge == a.edge || corner.edge == b.edge || !ends.iter().flatten().any(|v| corner.ends.contains(&Some(*v))) {
             continue;
         }
         let Some(line) = corner.line else {
@@ -651,9 +528,7 @@ pub(super) fn retained_contact(
         }
     }
     let tolerance = edge::tolerance(target, a.edge)?.max(edge::tolerance(target, b.edge)?);
-    let Some((u_min, u_witness)) =
-        first_on_face_parameter(k, target, a.face, &bisector, &kept, tolerance)?
-    else {
+    let Some((u_min, u_witness)) = first_on_face_parameter(k, target, a.face, &bisector, &kept, tolerance)? else {
         return Ok(None);
     };
     let at_min = bisector.point(u_min);
@@ -670,10 +545,7 @@ pub(super) fn retained_contact(
     let total_gap = da + db;
     let scale = (da / a.width).max(db / b.width);
     if !(scale.is_finite() && scale > 0.0 && total_gap.is_finite()) {
-        return Err(SolidError::invalid_input(
-            OP,
-            "invalid planar contact scale",
-        ));
+        return Err(SolidError::invalid_input(OP, "invalid planar contact scale"));
     }
     let coord_scale = at_min
         .max_dimension()
@@ -684,40 +556,17 @@ pub(super) fn retained_contact(
         + widths;
     let rounding = crate::nurbs::math::gamma(32) * coord_scale;
     let overlapping = rounding.is_finite() && rounding < widths && (widths - total_gap) > rounding;
-    let rho = a
-        .offsets
-        .first()
-        .copied()
-        .ok_or_else(|| super::missing(BandInput::FirstOffset))?
-        .abs();
-    let equal = !as_scale
-        && a.offsets
-            .iter()
-            .chain(b.offsets.iter())
-            .all(|offset| (offset.abs() - rho).abs() <= EFF_ZERO * (1.0 + rho));
+    let rho = a.offsets.first().copied().ok_or_else(|| super::missing(BandInput::FirstOffset))?.abs();
+    let equal = !as_scale && a.offsets.iter().chain(b.offsets.iter()).all(|offset| (offset.abs() - rho).abs() <= EFF_ZERO * (1.0 + rho));
     let (size, kind) = if equal {
         (rho * scale, FitKind::Radius)
     } else {
-        (
-            ((total_gap - 1000.0 * tolerance) / widths).max(0.0)
-                * (1.0 - crate::nurbs::math::gamma(7)),
-            FitKind::Scale,
-        )
+        (((total_gap - 1000.0 * tolerance) / widths).max(0.0) * (1.0 - crate::nurbs::math::gamma(7)), FitKind::Scale)
     };
     if !size.is_finite() {
-        return Err(SolidError::invalid_input(
-            OP,
-            "non-finite planar band contact",
-        ));
+        return Err(SolidError::invalid_input(OP, "non-finite planar band contact"));
     }
-    Ok(Some(BandContact {
-        size,
-        kind,
-        edge: a.edge,
-        face: a.face,
-        at: contact_at,
-        overlapping,
-    }))
+    Ok(Some(BandContact { size, kind, edge: a.edge, face: a.face, at: contact_at, overlapping }))
 }
 
 #[cfg(test)]
@@ -726,10 +575,7 @@ mod tests {
 
     #[test]
     fn linear_interval_clips_and_subtracts_cleanly() {
-        let base = Interval::all()
-            .clip_linear(0.0, 1.0, true)
-            .and_then(|iv| iv.clip_linear(10.0, -1.0, true))
-            .expect("non-empty [0, 10]");
+        let base = Interval::all().clip_linear(0.0, 1.0, true).and_then(|iv| iv.clip_linear(10.0, -1.0, true)).expect("non-empty [0, 10]");
         assert_eq!(base.lo, 0.0);
         assert_eq!(base.hi, 10.0);
         assert!(base.lo_closed && base.hi_closed);
@@ -756,13 +602,9 @@ mod tests {
 
     #[test]
     fn touching_open_and_closed_bounds_leave_empty_interval() {
-        let open = Interval::all()
-            .clip_linear(0.0, 1.0, false)
-            .and_then(|iv| iv.clip_linear(0.0, -1.0, true));
+        let open = Interval::all().clip_linear(0.0, 1.0, false).and_then(|iv| iv.clip_linear(0.0, -1.0, true));
         assert!(open.is_none());
-        let closed = Interval::all()
-            .clip_linear(0.0, 1.0, true)
-            .and_then(|iv| iv.clip_linear(0.0, -1.0, true));
+        let closed = Interval::all().clip_linear(0.0, 1.0, true).and_then(|iv| iv.clip_linear(0.0, -1.0, true));
         let single = closed.expect("closed singleton [0, 0]");
         assert_eq!((single.lo, single.hi), (0.0, 0.0));
         let mut out = Vec::new();

@@ -38,24 +38,13 @@ impl Aabb3 {
         if o.is_empty() {
             return *self;
         }
-        Aabb3 {
-            min: self.min.min(o.min),
-            max: self.max.max(o.max),
-        }
+        Aabb3 { min: self.min.min(o.min), max: self.max.max(o.max) }
     }
     fn center(&self) -> Vec3 {
-        if self.is_empty() {
-            Vec3::ZERO
-        } else {
-            (self.min + self.max) * 0.5
-        }
+        if self.is_empty() { Vec3::ZERO } else { (self.min + self.max) * 0.5 }
     }
     fn size(&self) -> Vec3 {
-        if self.is_empty() {
-            Vec3::ZERO
-        } else {
-            self.max - self.min
-        }
+        if self.is_empty() { Vec3::ZERO } else { self.max - self.min }
     }
 }
 
@@ -88,11 +77,7 @@ impl Bvh {
         }
         let item = |i: u32| boxes.get(i as usize).copied().unwrap_or(Aabb3::EMPTY);
         let centre = |i: u32| item(i).center();
-        let mut nodes = vec![Node {
-            bounds: Aabb3::EMPTY,
-            first: 0,
-            count: 0,
-        }];
+        let mut nodes = vec![Node { bounds: Aabb3::EMPTY, first: 0, count: 0 }];
         // (node, start, end) in `order` still to be filled in.
         let mut todo = vec![(0usize, 0usize, order.len())];
         while let Some((n, start, end)) = todo.pop() {
@@ -119,11 +104,7 @@ impl Bvh {
                 if let Some(node) = nodes.get_mut(n) {
                     // Proven: start and the span's length are at most order.len(), which is at
                     // most u32::MAX (its range is cut there).
-                    *node = Node {
-                        bounds,
-                        first: start as u32,
-                        count: span.len() as u32,
-                    };
+                    *node = Node { bounds, first: start as u32, count: span.len() as u32 };
                 }
                 continue;
             }
@@ -132,24 +113,12 @@ impl Bvh {
             let mid = span.len() / 2;
             span.select_nth_unstable_by(mid, |a, b| key(a).total_cmp(&key(b)));
             let left = nodes.len();
-            nodes.push(Node {
-                bounds: Aabb3::EMPTY,
-                first: 0,
-                count: 0,
-            });
-            nodes.push(Node {
-                bounds: Aabb3::EMPTY,
-                first: 0,
-                count: 0,
-            });
+            nodes.push(Node { bounds: Aabb3::EMPTY, first: 0, count: 0 });
+            nodes.push(Node { bounds: Aabb3::EMPTY, first: 0, count: 0 });
             if let Some(node) = nodes.get_mut(n) {
                 // Proven: nodes split spans longer than LEAF (4) in two, so there are fewer
                 // than order.len() of them, at most u32::MAX.
-                *node = Node {
-                    bounds,
-                    first: left as u32,
-                    count: 0,
-                };
+                *node = Node { bounds, first: left as u32, count: 0 };
             }
             todo.push((left, start, start + mid));
             todo.push((left + 1, start + mid, end));
@@ -168,10 +137,7 @@ impl Bvh {
                 continue;
             }
             if node.count > 0 {
-                let (a, b) = (
-                    node.first as usize,
-                    node.first as usize + node.count as usize,
-                );
+                let (a, b) = (node.first as usize, node.first as usize + node.count as usize);
                 for &i in self.order.get(a..b).unwrap_or(&[]) {
                     item(i);
                 }
@@ -184,9 +150,7 @@ impl Bvh {
 }
 
 fn finite(b: &Aabb3) -> bool {
-    [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]
-        .iter()
-        .all(|v| v.is_finite())
+    [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].iter().all(|v| v.is_finite())
 }
 
 /// The point of triangle `abc` nearest `p` (Ericson, Real-Time Collision Detection, 5.1.5).
@@ -219,11 +183,7 @@ pub(super) fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     let va = d3 * d6 - d5 * d4;
     if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
         let den = (d4 - d3) + (d5 - d6);
-        return if den > 0.0 {
-            b + (c - b) * ((d4 - d3) / den)
-        } else {
-            b
-        };
+        return if den > 0.0 { b + (c - b) * ((d4 - d3) / den) } else { b };
     }
     let den = va + vb + vc;
     if den.abs() < 1e-300 {

@@ -76,37 +76,18 @@ fn a_solids_face_comes_out() {
 #[test]
 fn a_hole_of_a_solid_stays_in_place() {
     let (b, o) = block();
-    assert!(matches!(
-        untrim_face(&b, &o, 0, Holes::All, false, true),
-        Err(Error::Unsupported(_))
-    ));
+    assert!(matches!(untrim_face(&b, &o, 0, Holes::All, false, true), Err(Error::Unsupported(_))));
 }
 
 #[test]
 fn bad_asks_are_refused() {
     let (b, o) = sheet();
     let refused = |face, holes, outer| untrim_face(&b, &o, face, holes, outer, true).err();
-    assert_eq!(
-        refused(1, Holes::All, false),
-        Some(Error::Argument),
-        "no face 1"
-    );
-    assert_eq!(
-        refused(0, Holes::Along(&[]), false),
-        Some(Error::Argument),
-        "nothing to do"
-    );
-    assert_eq!(
-        refused(0, Holes::Along(&[99]), false),
-        Some(Error::Argument),
-        "no edge 99"
-    );
+    assert_eq!(refused(1, Holes::All, false), Some(Error::Argument), "no face 1");
+    assert_eq!(refused(0, Holes::Along(&[]), false), Some(Error::Argument), "nothing to do");
+    assert_eq!(refused(0, Holes::Along(&[99]), false), Some(Error::Argument), "no edge 99");
     // edge 0 is on the outer loop, no hole
-    assert_eq!(
-        refused(0, Holes::Along(&[0]), false),
-        Some(Error::Argument),
-        "edge on no hole"
-    );
+    assert_eq!(refused(0, Holes::Along(&[0]), false), Some(Error::Argument), "edge on no hole");
 }
 
 /// The body untrimmed is never changed.
@@ -124,29 +105,16 @@ fn the_body_stays_as_it_was() {
 fn corpus_case(case: &str, operand_name: &str) {
     rig_fixes();
     let e = entry(case);
-    let call = e["calls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["op"] == "untrim_face")
-        .unwrap();
+    let call = e["calls"].as_array().unwrap().iter().find(|c| c["op"] == "untrim_face").unwrap();
     let p = &call["params"];
     assert!(p["holes"].is_null(), "{case}: every hole");
     let face = usize::try_from(p["face"]["picked"][0]["index"].as_u64().unwrap()).unwrap();
-    let (outer, in_place) = (
-        p["outer"].as_bool().unwrap(),
-        p["in_place"].as_bool().unwrap(),
-    );
+    let (outer, in_place) = (p["outer"].as_bool().unwrap(), p["in_place"].as_bool().unwrap());
     let (b, o) = operand(case, operand_name);
     let r = untrim_face(&b, &o, face, Holes::All, outer, in_place).unwrap();
     valid(case, &r);
     let (a, m) = (area(&r), rig(&e));
-    println!(
-        "{case}: area {a} (rig {}), counts {:?} (rig raw {:?})",
-        m.area,
-        r.counts().unwrap(),
-        raw_counts(&e)
-    );
+    println!("{case}: area {a} (rig {}), counts {:?} (rig raw {:?})", m.area, r.counts().unwrap(), raw_counts(&e));
     assert!(rel(a, m.area) < 1e-9, "{case}: area {a} vs rig {}", m.area);
     assert_eq!(r.counts().unwrap(), raw_counts(&e), "{case}: counts");
 }

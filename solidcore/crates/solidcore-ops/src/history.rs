@@ -14,9 +14,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use solidcore::geom::attribute::{ids, Attribute, Behavior};
-use solidcore::topology::face;
+use solidcore::geom::attribute::{Attribute, Behavior, ids};
 use solidcore::topology::EdgeId;
+use solidcore::topology::face;
 use solidcore::{Brep, EntityRef};
 
 use crate::body::Body;
@@ -124,12 +124,7 @@ pub struct History {
 /// # Errors
 /// `op`'s error; the kernel's, from the tags (an `order` that names entities the body does not
 /// have) or the result's record.
-pub fn recorded(
-    body: &Body,
-    order: &Order,
-    made: Made<'_>,
-    op: impl FnOnce() -> Result<()>,
-) -> Result<History> {
+pub fn recorded(body: &Body, order: &Order, made: Made<'_>, op: impl FnOnce() -> Result<()>) -> Result<History> {
     with_tags(body, order, || {
         op()?;
         result_history(body, made)
@@ -138,15 +133,8 @@ pub fn recorded(
 
 /// Record history only when the edit changed the body. An unmatched edit has no
 /// result to export, even if the input has trims the exporter cannot represent.
-pub(crate) fn recorded_if_changed(
-    body: &Body,
-    order: &Order,
-    made: Made<'_>,
-    op: impl FnOnce() -> Result<bool>,
-) -> Result<Option<History>> {
-    with_tags(body, order, || {
-        op()?.then(|| result_history(body, made)).transpose()
-    })
+pub(crate) fn recorded_if_changed(body: &Body, order: &Order, made: Made<'_>, op: impl FnOnce() -> Result<bool>) -> Result<Option<History>> {
+    with_tags(body, order, || op()?.then(|| result_history(body, made)).transpose())
 }
 
 fn result_history(body: &Body, made: Made<'_>) -> Result<History> {
@@ -171,12 +159,7 @@ fn with_tags<T>(body: &Body, order: &Order, op: impl FnOnce() -> Result<T>) -> R
 ///
 /// # Errors
 /// `op`'s error; the kernel's, from the tags or the new body's record.
-pub fn recorded_into(
-    body: &Body,
-    order: &Order,
-    made: Made<'_>,
-    op: impl FnOnce() -> Result<Body>,
-) -> Result<(Body, History)> {
+pub fn recorded_into(body: &Body, order: &Order, made: Made<'_>, op: impl FnOnce() -> Result<Body>) -> Result<(Body, History)> {
     tag(body, order)?;
     let done = op().and_then(|new| {
         let (_, out) = new.to_record()?;
@@ -200,11 +183,7 @@ fn tag(body: &Body, order: &Order) -> Result<()> {
     let faces = order.faces.iter().map(|&f| EntityRef::Face(f)).enumerate();
     let edges = order.edges.iter().map(|&e| EntityRef::Edge(e)).enumerate();
     for (i, e) in faces.chain(edges) {
-        b.add_attribute(
-            e,
-            Attribute::application(ids::OPS_HISTORY, Behavior::Copy, Carried(Operand(vec![i]))),
-        )
-        .map_err(status)?;
+        b.add_attribute(e, Attribute::application(ids::OPS_HISTORY, Behavior::Copy, Carried(Operand(vec![i])))).map_err(status)?;
     }
     Ok(())
 }
@@ -220,11 +199,7 @@ pub(crate) fn tag_edges(b: &mut Brep) -> Result<()> {
     clear(b)?;
     let edges: Vec<EdgeId> = b.edge_list().to_vec();
     for (i, e) in edges.into_iter().enumerate() {
-        b.add_attribute(
-            EntityRef::Edge(e),
-            Attribute::application(ids::OPS_HISTORY, Behavior::Copy, Carried(Operand(vec![i]))),
-        )
-        .map_err(status)?;
+        b.add_attribute(EntityRef::Edge(e), Attribute::application(ids::OPS_HISTORY, Behavior::Copy, Carried(Operand(vec![i])))).map_err(status)?;
     }
     Ok(())
 }
@@ -233,21 +208,13 @@ pub(crate) fn tag_edges(b: &mut Brep) -> Result<()> {
 /// edges those edits made, whole or in pieces (a piece split off a tagged edge carries its
 /// tag, so it is not one of them).
 pub(crate) fn untagged_edges(b: &Brep) -> Vec<EdgeId> {
-    b.edge_list()
-        .iter()
-        .copied()
-        .filter(|&e| tags(b, EntityRef::Edge(e)).is_empty())
-        .collect()
+    b.edge_list().iter().copied().filter(|&e| tags(b, EntityRef::Edge(e)).is_empty()).collect()
 }
 
 /// Every ops tag and offset role on `b`'s faces and edges removed.
 pub(crate) fn clear(b: &mut Brep) -> Result<()> {
-    let entities: Vec<EntityRef> = b
-        .face_list()
-        .iter()
-        .map(|&f| EntityRef::Face(f))
-        .chain(b.edge_list().iter().map(|&e| EntityRef::Edge(e)))
-        .collect();
+    let entities: Vec<EntityRef> =
+        b.face_list().iter().map(|&f| EntityRef::Face(f)).chain(b.edge_list().iter().map(|&e| EntityRef::Edge(e))).collect();
     for e in entities {
         let marks: Vec<_> = b
             .entity_attributes(e)
@@ -269,10 +236,7 @@ fn tags(b: &Brep, e: EntityRef) -> Vec<usize> {
 
 /// The offset role face `e` carries, if any.
 fn role(b: &Brep, e: EntityRef) -> Option<i64> {
-    b.entity_attributes(e)
-        .into_iter()
-        .find(|(_, a)| a.attribute_id() == ids::OFFSET_ROLE)
-        .and_then(|(_, a)| a.long_value())
+    b.entity_attributes(e).into_iter().find(|(_, a)| a.attribute_id() == ids::OFFSET_ROLE).and_then(|(_, a)| a.long_value())
 }
 
 /// The result's history, read off its tags and roles (`out`: the result's record order).
@@ -295,33 +259,14 @@ fn read(b: &Brep, out: &Order, made: Made<'_>) -> Result<History> {
     let mut history = Vec::new();
     for (&f, (t, role)) in out.faces.iter().zip(&faces) {
         history.push(match *role {
-            Some(ids::OFFSET_ROLE_COPY) => FaceHistory {
-                change: Change::Generated,
-                origins: t.iter().map(|&i| FaceOrigin::OffsetOf(i)).collect(),
-            },
-            Some(ids::OFFSET_ROLE_EDGE) => FaceHistory {
-                change: Change::Generated,
-                origins: along(b, f)?,
-            },
-            Some(_) => FaceHistory {
-                change: Change::Generated,
-                origins: Vec::new(),
-            },
-            None => FaceHistory {
-                change: change(t, &on, made),
-                origins: t.iter().map(|&i| FaceOrigin::Face(i)).collect(),
-            },
+            Some(ids::OFFSET_ROLE_COPY) => FaceHistory { change: Change::Generated, origins: t.iter().map(|&i| FaceOrigin::OffsetOf(i)).collect() },
+            Some(ids::OFFSET_ROLE_EDGE) => FaceHistory { change: Change::Generated, origins: along(b, f)? },
+            Some(_) => FaceHistory { change: Change::Generated, origins: Vec::new() },
+            None => FaceHistory { change: change(t, &on, made), origins: t.iter().map(|&i| FaceOrigin::Face(i)).collect() },
         });
     }
-    let edges = out
-        .edges
-        .iter()
-        .map(|&e| tags(b, EntityRef::Edge(e)))
-        .collect();
-    Ok(History {
-        faces: history,
-        edges,
-    })
+    let edges = out.edges.iter().map(|&e| tags(b, EntityRef::Edge(e))).collect();
+    Ok(History { faces: history, edges })
 }
 
 /// What became of a face that lies on its operand faces `t`.

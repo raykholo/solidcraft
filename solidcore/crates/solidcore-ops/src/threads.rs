@@ -31,18 +31,15 @@
 use solidcore::threads::{catalogue, custom};
 use solidcore_convert::threads as convert;
 use solidcore_record::threads::{
-    CatalogueItem, CatalogueThread, ClassLimits, CustomProfile, DefaultDrill, FitRule, TapDrill,
-    ThreadClass, ThreadGroove, ThreadItem, ThreadRefusal, ThreadSide,
+    CatalogueItem, CatalogueThread, ClassLimits, CustomProfile, DefaultDrill, FitRule, TapDrill, ThreadClass, ThreadGroove, ThreadItem,
+    ThreadRefusal, ThreadSide,
 };
 
 /// Every item of the catalogue, in its order, with the catalogue's names for it and for its group
 /// and the facts of its series.
 #[must_use]
 pub fn items() -> Vec<CatalogueItem> {
-    catalogue::Item::ALL
-        .into_iter()
-        .map(convert::record_catalogue_item)
-        .collect()
+    catalogue::Item::ALL.into_iter().map(convert::record_catalogue_item).collect()
 }
 
 /// One item of the catalogue, as [`items`] lists it: its names and the facts of its series.
@@ -56,11 +53,7 @@ pub fn item(item: ThreadItem) -> CatalogueItem {
 /// sizes.
 #[must_use]
 pub fn designations(item: ThreadItem) -> Vec<String> {
-    convert::item(item)
-        .threads()
-        .into_iter()
-        .map(catalogue::Thread::designation)
-        .collect()
+    convert::item(item).threads().into_iter().map(catalogue::Thread::designation).collect()
 }
 
 /// The threads of `item` as a side takes them, by their designations, in the catalogue's order:
@@ -76,20 +69,14 @@ pub fn designations_on(item: ThreadItem, side: ThreadSide) -> Vec<String> {
 /// mm), by its designation as listed (`M8`, not `M8x1.25`); `None` where it lists none.
 #[must_use]
 pub fn size_of(item: ThreadItem, major_mm: f64, pitch_mm: f64) -> Option<String> {
-    convert::item(item)
-        .size_of(major_mm, pitch_mm)
-        .map(catalogue::Thread::designation)
+    convert::item(item).size_of(major_mm, pitch_mm).map(catalogue::Thread::designation)
 }
 
 /// The threads `item` lists at this basic major diameter, millimetres (to 1e-9 mm), by their
 /// designations, in the catalogue's order: from the coarsest pitch.
 #[must_use]
 pub fn sizes_at(item: ThreadItem, major_mm: f64) -> Vec<String> {
-    convert::item(item)
-        .sizes_at(major_mm)
-        .into_iter()
-        .map(catalogue::Thread::designation)
-        .collect()
+    convert::item(item).sizes_at(major_mm).into_iter().map(catalogue::Thread::designation).collect()
 }
 
 /// The largest basic major diameter of the threads `item` lists, millimetres; `None` for `Custom`,
@@ -109,9 +96,7 @@ pub fn largest_major(item: ThreadItem) -> Option<f64> {
 /// of more than six decimals and for inch numbers that make no inch size; the kernel's refusal of
 /// numbers that are no length above zero or that the family's rule makes no thread of.
 pub fn write_size(item: ThreadItem, major_mm: f64, pitch_mm: f64) -> Result<String, ThreadRefusal> {
-    convert::item(item)
-        .write_size(major_mm, pitch_mm)
-        .map_err(|e| convert::record_refusal(&e))
+    convert::item(item).write_size(major_mm, pitch_mm).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The thread a designation names, as data, with what the designation says besides the size (its
@@ -135,18 +120,10 @@ pub fn write_size(item: ThreadItem, major_mm: f64, pitch_mm: f64) -> Result<Stri
 /// [`ThreadRefusal::RepeatedClass`] for an ISO metric class written the same for both diameters
 /// (`M8-6g6g`).
 pub fn find(designation: &str) -> Result<CatalogueThread, ThreadRefusal> {
-    let reading =
-        catalogue::read_as_written(designation).map_err(|m| convert::record_misread(&m))?;
-    let dimensions = reading
-        .thread
-        .dimensions()
-        .map_err(|e| convert::record_refusal(&e))?;
+    let reading = catalogue::read_as_written(designation).map_err(|m| convert::record_misread(&m))?;
+    let dimensions = reading.thread.dimensions().map_err(|e| convert::record_refusal(&e))?;
     let dimensions_mm = dimensions.to_mm();
-    Ok(convert::record_reading(
-        &reading,
-        &dimensions,
-        &dimensions_mm,
-    ))
+    Ok(convert::record_reading(&reading, &dimensions, &dimensions_mm))
 }
 
 /// The kernel's thread a designation names, read as [`find`] reads it: as its standard writes it.
@@ -155,9 +132,7 @@ pub fn find(designation: &str) -> Result<CatalogueThread, ThreadRefusal> {
 ///
 /// As [`find`].
 fn as_written(designation: &str) -> Result<catalogue::Thread, ThreadRefusal> {
-    catalogue::read_as_written(designation)
-        .map(|r| r.thread)
-        .map_err(|m| convert::record_misread(&m))
+    catalogue::read_as_written(designation).map(|r| r.thread).map_err(|m| convert::record_misread(&m))
 }
 
 /// The full designation of the thread a designation names: its size as [`find`] spells it, then a
@@ -168,14 +143,8 @@ fn as_written(designation: &str) -> Result<catalogue::Thread, ThreadRefusal> {
 ///
 /// As [`find`]; [`ThreadRefusal::NotFound`] for a class longer than a designation the kernel
 /// reads.
-pub fn spell(
-    designation: &str,
-    class: Option<&str>,
-    left_hand: bool,
-) -> Result<String, ThreadRefusal> {
-    as_written(designation)?
-        .spelled(class, left_hand)
-        .map_err(|e| convert::record_refusal(&e))
+pub fn spell(designation: &str, class: Option<&str>, left_hand: bool) -> Result<String, ThreadRefusal> {
+    as_written(designation)?.spelled(class, left_hand).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The limits of size of the thread a designation names, in one of its classes
@@ -191,14 +160,9 @@ pub fn spell(
 pub fn limits(designation: &str, class: &ThreadClass) -> Result<ClassLimits, ThreadRefusal> {
     let thread = as_written(designation)?;
     let Some(offered) = convert::class(thread, class) else {
-        return Err(ThreadRefusal::ClassNotOffered {
-            class: class.clone(),
-        });
+        return Err(ThreadRefusal::ClassNotOffered { class: class.clone() });
     };
-    thread
-        .limits(offered)
-        .map(|made| convert::record_class_limits(&made))
-        .map_err(|e| convert::record_refusal(&e))
+    thread.limits(offered).map(|made| convert::record_class_limits(&made)).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The tap drills of the thread a designation names: every drill of every table that has the
@@ -211,10 +175,7 @@ pub fn limits(designation: &str, class: &ThreadClass) -> Result<ClassLimits, Thr
 /// [`ThreadRefusal::NotFound`] where the kernel reads the designation as no thread; any other
 /// refusal is the kernel's, working out the drills.
 pub fn tap_drills(designation: &str) -> Result<Vec<TapDrill>, ThreadRefusal> {
-    as_written(designation)?
-        .tap_drill()
-        .map(|drills| drills.iter().map(convert::record_tap_drill).collect())
-        .map_err(|e| convert::record_refusal(&e))
+    as_written(designation)?.tap_drill().map(|drills| drills.iter().map(convert::record_tap_drill).collect()).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The basic groove of one side of the thread a designation names, millimetres and radians: the
@@ -228,10 +189,7 @@ pub fn tap_drills(designation: &str) -> Result<Vec<TapDrill>, ThreadRefusal> {
 /// [`ThreadRefusal::Invalid`] for the knuckle thread, whose round form is no polygon, and for a
 /// size whose groove would have no root.
 pub fn groove(designation: &str, side: ThreadSide) -> Result<ThreadGroove, ThreadRefusal> {
-    as_written(designation)?
-        .groove(convert::side(side))
-        .map(|made| convert::record_groove(&made))
-        .map_err(|e| convert::record_refusal(&e))
+    as_written(designation)?.groove(convert::side(side)).map(|made| convert::record_groove(&made)).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The groove a modelled thread of one side of the thread a designation names is cut with,
@@ -249,16 +207,9 @@ pub fn groove(designation: &str, side: ThreadSide) -> Result<ThreadGroove, Threa
 /// kernel's [`ThreadRefusal::Invalid`] for a class of the other side, for any class of a taper
 /// thread (R, Rc, NPT, NPTF: toleranced by gauging, it has no limits of size) and for the knuckle
 /// thread, whose round form is no polygon.
-pub fn modelled_groove(
-    designation: &str,
-    side: ThreadSide,
-    class: Option<&ThreadClass>,
-) -> Result<ThreadGroove, ThreadRefusal> {
+pub fn modelled_groove(designation: &str, side: ThreadSide, class: Option<&ThreadClass>) -> Result<ThreadGroove, ThreadRefusal> {
     let (thread, class) = thread_and_class(designation, class)?;
-    thread
-        .modelled_groove(convert::side(side), class.as_ref())
-        .map(|made| convert::record_groove(&made))
-        .map_err(|e| convert::record_refusal(&e))
+    thread.modelled_groove(convert::side(side), class.as_ref()).map(|made| convert::record_groove(&made)).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The diameter the face of a modelled thread of one side of the thread a designation names is
@@ -270,15 +221,9 @@ pub fn modelled_groove(
 /// # Errors
 ///
 /// As [`modelled_groove`].
-pub fn modelled_crest_diameter(
-    designation: &str,
-    side: ThreadSide,
-    class: Option<&ThreadClass>,
-) -> Result<f64, ThreadRefusal> {
+pub fn modelled_crest_diameter(designation: &str, side: ThreadSide, class: Option<&ThreadClass>) -> Result<f64, ThreadRefusal> {
     let (thread, class) = thread_and_class(designation, class)?;
-    thread
-        .modelled_crest_diameter(convert::side(side), class.as_ref())
-        .map_err(|e| convert::record_refusal(&e))
+    thread.modelled_crest_diameter(convert::side(side), class.as_ref()).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The thread a designation names and, for a class by its name and side, the kernel's class of
@@ -288,19 +233,14 @@ pub fn modelled_crest_diameter(
 ///
 /// The kernel's refusal of the designation; [`ThreadRefusal::ClassNotOffered`] where the thread
 /// has no class of that name and side.
-fn thread_and_class(
-    designation: &str,
-    class: Option<&ThreadClass>,
-) -> Result<(catalogue::Thread, Option<catalogue::Class>), ThreadRefusal> {
+fn thread_and_class(designation: &str, class: Option<&ThreadClass>) -> Result<(catalogue::Thread, Option<catalogue::Class>), ThreadRefusal> {
     let thread = as_written(designation)?;
     let Some(asked) = class else {
         return Ok((thread, None));
     };
     match convert::class(thread, asked) {
         Some(offered) => Ok((thread, Some(offered))),
-        None => Err(ThreadRefusal::ClassNotOffered {
-            class: asked.clone(),
-        }),
+        None => Err(ThreadRefusal::ClassNotOffered { class: asked.clone() }),
     }
 }
 
@@ -315,9 +255,7 @@ fn thread_and_class(
 /// [`ThreadRefusal::NotFound`] where the kernel reads the text as no thread; any other refusal is
 /// the kernel's, working out the drill.
 pub fn default_tap_drill(designation: &str) -> Result<f64, ThreadRefusal> {
-    as_written(designation)?
-        .default_tap_drill()
-        .map_err(|e| convert::record_refusal(&e))
+    as_written(designation)?.default_tap_drill().map_err(|e| convert::record_refusal(&e))
 }
 
 /// The one drill to make a tapped hole of the thread a designation names with
@@ -329,10 +267,7 @@ pub fn default_tap_drill(designation: &str) -> Result<f64, ThreadRefusal> {
 ///
 /// As [`default_tap_drill`].
 pub fn default_drill(designation: &str) -> Result<DefaultDrill, ThreadRefusal> {
-    as_written(designation)?
-        .default_drill()
-        .map(|d| convert::record_default_drill(&d))
-        .map_err(|e| convert::record_refusal(&e))
+    as_written(designation)?.default_drill().map(|d| convert::record_default_drill(&d)).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The drills a tapped hole of the thread a designation names accepts, (smallest, largest),
@@ -347,14 +282,9 @@ pub fn default_drill(designation: &str) -> Result<DefaultDrill, ThreadRefusal> {
 /// As [`find`]; [`ThreadRefusal::ClassNotOffered`] where the thread has no class of that name and
 /// side; the kernel's [`ThreadRefusal::Invalid`] for a class of the external thread; and the
 /// refusals of [`default_tap_drill`].
-pub fn tap_drill_range(
-    designation: &str,
-    class: Option<&ThreadClass>,
-) -> Result<(f64, f64), ThreadRefusal> {
+pub fn tap_drill_range(designation: &str, class: Option<&ThreadClass>) -> Result<(f64, f64), ThreadRefusal> {
     let (thread, class) = thread_and_class(designation, class)?;
-    thread
-        .tap_drill_range(class.as_ref())
-        .map_err(|e| convert::record_refusal(&e))
+    thread.tap_drill_range(class.as_ref()).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The radii the thread a designation names spans on a side, (inner, outer), millimetres, from its
@@ -366,9 +296,7 @@ pub fn tap_drill_range(
 ///
 /// As [`find`]; the kernel's refusal working out the thread's dimensions.
 pub fn span(designation: &str, side: ThreadSide) -> Result<(f64, f64), ThreadRefusal> {
-    as_written(designation)?
-        .span(convert::side(side))
-        .map_err(|e| convert::record_refusal(&e))
+    as_written(designation)?.span(convert::side(side)).map_err(|e| convert::record_refusal(&e))
 }
 
 /// The size of `item` a cylinder of `diameter_mm` takes on a side, by its designation: by the
@@ -382,9 +310,7 @@ pub fn span(designation: &str, side: ThreadSide) -> Result<(f64, f64), ThreadRef
 /// for `Custom`.
 #[must_use]
 pub fn fit(item: ThreadItem, diameter_mm: f64, side: ThreadSide, rule: FitRule) -> Option<String> {
-    convert::item(item)
-        .fit(diameter_mm, convert::side(side), convert::fit_rule(rule))
-        .map(catalogue::Thread::designation)
+    convert::item(item).fit(diameter_mm, convert::side(side), convert::fit_rule(rule)).map(catalogue::Thread::designation)
 }
 
 /// Whether a face of `diameter_mm` takes the thread a designation names on a side: within one
@@ -396,9 +322,7 @@ pub fn fit(item: ThreadItem, diameter_mm: f64, side: ThreadSide, rule: FitRule) 
 ///
 /// As [`find`].
 pub fn fits(designation: &str, side: ThreadSide, diameter_mm: f64) -> Result<bool, ThreadRefusal> {
-    as_written(designation)?
-        .fits(convert::side(side), diameter_mm)
-        .map_err(|e| convert::record_refusal(&e))
+    as_written(designation)?.fits(convert::side(side), diameter_mm).map_err(|e| convert::record_refusal(&e))
 }
 
 /// A groove's axial width at radius `r`, millimetres: its pitch less the tooth's width there.
@@ -460,11 +384,7 @@ pub fn groove_section(g: &ThreadGroove, face_r: f64) -> (Vec<[f64; 2]>, f64) {
 ///
 /// The kernel's refusal of the numbers: a V's angle outside 20 to 90 degrees, a diameter or a pitch
 /// not above zero, a pitch above the diameter or too coarse for it.
-pub fn custom_designation(
-    profile: CustomProfile,
-    major_mm: f64,
-    pitch_mm: f64,
-) -> Result<String, ThreadRefusal> {
+pub fn custom_designation(profile: CustomProfile, major_mm: f64, pitch_mm: f64) -> Result<String, ThreadRefusal> {
     convert::custom_profile(profile)
         .and_then(|p| custom::Thread::of_mm(p, major_mm, pitch_mm))
         .map(custom::Thread::designation)
@@ -474,12 +394,12 @@ pub fn custom_designation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use solidcore::threads::types;
-    use solidcore::threads::ThreadFailure;
     use solidcore::SolidError;
+    use solidcore::threads::ThreadFailure;
+    use solidcore::threads::types;
     use solidcore_record::threads::{
-        DrillTable, SizeLimits, TapDrillFrom, ThreadDimensions, ThreadFamily, ThreadForm,
-        ThreadGroup, ThreadProfile, ThreadStanding, ThreadUnit, TipStandard,
+        DrillTable, SizeLimits, TapDrillFrom, ThreadDimensions, ThreadFamily, ThreadForm, ThreadGroup, ThreadProfile, ThreadStanding, ThreadUnit,
+        TipStandard,
     };
 
     /// The record's dimensions for the kernel's `k`, number for number, in `unit`.
@@ -504,12 +424,7 @@ mod tests {
 
     /// The record's form for the kernel's `k`, whose kind of profile is `profile`.
     fn form(k: &catalogue::Form, profile: ThreadProfile) -> ThreadForm {
-        ThreadForm {
-            profile,
-            flanks: k.flanks.map(|(first, second)| [first, second]),
-            included_angle: k.included_angle(),
-            taper: k.taper,
-        }
+        ThreadForm { profile, flanks: k.flanks.map(|(first, second)| [first, second]), included_angle: k.included_angle(), taper: k.taper }
     }
 
     /// The record's limits for the kernel's `k`, limit for limit.
@@ -530,13 +445,7 @@ mod tests {
             types::Side::External => ThreadSide::External,
             types::Side::Internal => ThreadSide::Internal,
         };
-        t.classes()
-            .into_iter()
-            .map(|c| ThreadClass {
-                name: c.name(),
-                side: side(c.side()),
-            })
-            .collect()
+        t.classes().into_iter().map(|c| ThreadClass { name: c.name(), side: side(c.side()) }).collect()
     }
 
     /// The kernel's class of `t` named `name`.
@@ -572,10 +481,7 @@ mod tests {
         assert_eq!(made.limits, size_limits(&expected.limits));
         assert_eq!(made.limits_mm, size_limits(&expected.limits_mm));
         assert!(made.provenance.is_some());
-        assert_eq!(
-            made.provenance,
-            expected.provenance.map(convert::record_provenance)
-        );
+        assert_eq!(made.provenance, expected.provenance.map(convert::record_provenance));
     }
 
     /// The thread's tap drills are the kernel's, drill for drill: ISO 2306's and the handbook's
@@ -600,18 +506,11 @@ mod tests {
             assert_eq!(drill.not_in_iso_r_235, k.not_in_iso_r_235);
             assert_eq!(drill.kept_as_printed.len(), k.kept_as_printed.len());
         }
-        let iso = TapDrillFrom::Table {
-            table: DrillTable::Unc,
-        };
+        let iso = TapDrillFrom::Table { table: DrillTable::Unc };
         assert!(drills.iter().any(|d| d.from == iso));
-        let handbook = TapDrillFrom::Table {
-            table: DrillTable::Handbook,
-        };
+        let handbook = TapDrillFrom::Table { table: DrillTable::Handbook };
         assert!(drills.iter().any(|d| d.from == handbook));
-        let fractions: Vec<&str> = drills
-            .iter()
-            .filter_map(|d| d.drill.as_ref()?.fraction.as_deref())
-            .collect();
+        let fractions: Vec<&str> = drills.iter().filter_map(|d| d.drill.as_ref()?.fraction.as_deref()).collect();
         assert!(fractions.contains(&"13/64"));
     }
 
@@ -640,19 +539,14 @@ mod tests {
         assert_eq!(made.unit, ThreadUnit::Millimetre);
         assert_eq!(made.limits, size_limits(&expected.limits));
         assert_eq!(made.limits_mm, made.limits);
-        assert_eq!(
-            made.provenance,
-            expected.provenance.map(convert::record_provenance)
-        );
+        assert_eq!(made.provenance, expected.provenance.map(convert::record_provenance));
         // ISO 2306's drill, from its table of the coarse threads.
         let drills = tap_drills("M8").unwrap();
         let kernel_drills = kernel.tap_drill().unwrap();
         assert_eq!(drills.len(), kernel_drills.len());
         let first = drills.first().unwrap();
         assert_eq!(first.diameter_mm, kernel_drills[0].diameter_mm);
-        let coarse = TapDrillFrom::Table {
-            table: DrillTable::MetricCoarse,
-        };
+        let coarse = TapDrillFrom::Table { table: DrillTable::MetricCoarse };
         assert_eq!(first.from, coarse);
     }
 
@@ -669,11 +563,7 @@ mod tests {
         }
         let unc = listed.iter().find(|e| e.item == ThreadItem::Unc).unwrap();
         assert_eq!(unc.group, ThreadGroup::Fastener);
-        let kernel: Vec<String> = catalogue::Item::Unc
-            .threads()
-            .into_iter()
-            .map(catalogue::Thread::designation)
-            .collect();
+        let kernel: Vec<String> = catalogue::Item::Unc.threads().into_iter().map(catalogue::Thread::designation).collect();
         let named = designations(ThreadItem::Unc);
         assert_eq!(named, kernel);
         assert!(named.iter().any(|d| d == "1/4-20 UNC"));
@@ -689,26 +579,17 @@ mod tests {
     #[test]
     fn an_unknown_designation_is_refused_as_the_kernel_refuses_it() {
         let long = "M8".repeat(40);
-        let class = ThreadClass {
-            name: "6g".to_string(),
-            side: ThreadSide::External,
-        };
+        let class = ThreadClass { name: "6g".to_string(), side: ThreadSide::External };
         for text in ["M8x", "1/4-20 UNX", "", "a screw", long.as_str()] {
             let kernel = catalogue::find(text).unwrap_err();
             let Some(&ThreadFailure::NotFound { what }) = kernel.thread_failure() else {
                 panic!("{text}: {kernel:?}");
             };
-            let refused = ThreadRefusal::NotFound {
-                what: what.to_string(),
-            };
+            let refused = ThreadRefusal::NotFound { what: what.to_string() };
             assert_eq!(find(text), Err(refused.clone()), "{text}");
             assert_eq!(limits(text, &class), Err(refused.clone()), "{text}");
             assert_eq!(tap_drills(text), Err(refused.clone()), "{text}");
-            assert_eq!(
-                groove(text, ThreadSide::External),
-                Err(refused.clone()),
-                "{text}"
-            );
+            assert_eq!(groove(text, ThreadSide::External), Err(refused.clone()), "{text}");
             assert_eq!(default_tap_drill(text), Err(refused), "{text}");
         }
     }
@@ -723,16 +604,10 @@ mod tests {
         assert!(!custom.listed && !kernel.is_listed());
         assert_eq!(custom.designation, "M7x0.9");
         assert_eq!(custom.item, ThreadItem::IsoMetricFine);
-        assert_eq!(
-            (custom.dimensions_mm.major, custom.dimensions_mm.pitch),
-            (7.0, 0.9)
-        );
+        assert_eq!((custom.dimensions_mm.major, custom.dimensions_mm.pitch), (7.0, 0.9));
         assert_eq!(custom.classes, classes(kernel));
         assert!(custom.classes.iter().any(|c| c.name == "6g"));
-        assert_eq!(
-            (custom.starts, custom.left_hand, custom.class.clone()),
-            (1, false, None)
-        );
+        assert_eq!((custom.starts, custom.left_hand, custom.class.clone()), (1, false, None));
         let lead = find("M16xPh3P1.5-LH").unwrap();
         assert_eq!(lead.designation, "M16x1.5");
         assert!(lead.listed);
@@ -763,11 +638,7 @@ mod tests {
             let expected = convert::record_groove(&made);
             assert_eq!(groove(designation, side), Ok(expected), "{designation}");
             assert_eq!(expected.internal, side == ThreadSide::Internal);
-            assert_eq!(
-                default_tap_drill(designation),
-                Ok(thread.default_tap_drill().unwrap()),
-                "{designation}"
-            );
+            assert_eq!(default_tap_drill(designation), Ok(thread.default_tap_drill().unwrap()), "{designation}");
         }
         assert_eq!(default_tap_drill("1/4-20 UNC"), Ok(5.1054));
         assert_eq!(default_tap_drill("M8"), Ok(6.8));
@@ -779,9 +650,7 @@ mod tests {
         let Some(&ThreadFailure::Invalid { why }) = why.thread_failure() else {
             panic!("{why:?}");
         };
-        let refused = ThreadRefusal::Invalid {
-            why: why.to_string(),
-        };
+        let refused = ThreadRefusal::Invalid { why: why.to_string() };
         assert_eq!(groove("Rd 40 x 1/6", ThreadSide::External), Err(refused));
     }
 
@@ -789,18 +658,9 @@ mod tests {
     /// is asked for limits.
     #[test]
     fn a_class_the_thread_does_not_offer_is_refused() {
-        for (name, side) in [
-            ("2B", ThreadSide::Internal),
-            ("6g", ThreadSide::Internal),
-            ("6H", ThreadSide::External),
-        ] {
-            let class = ThreadClass {
-                name: name.to_string(),
-                side,
-            };
-            let refused = ThreadRefusal::ClassNotOffered {
-                class: class.clone(),
-            };
+        for (name, side) in [("2B", ThreadSide::Internal), ("6g", ThreadSide::Internal), ("6H", ThreadSide::External)] {
+            let class = ThreadClass { name: name.to_string(), side };
+            let refused = ThreadRefusal::ClassNotOffered { class: class.clone() };
             assert_eq!(limits("M8", &class), Err(refused), "{name}");
         }
     }
@@ -821,9 +681,7 @@ mod tests {
         let Some(&ThreadFailure::Invalid { why }) = expected.thread_failure() else {
             panic!("{expected:?}");
         };
-        let invalid = ThreadRefusal::Invalid {
-            why: why.to_string(),
-        };
+        let invalid = ThreadRefusal::Invalid { why: why.to_string() };
         assert_eq!(refused, invalid);
     }
 
@@ -831,9 +689,7 @@ mod tests {
     #[test]
     fn another_kernel_error_names_its_routine() {
         let refused = convert::record_refusal(&SolidError::sm_err("threads::elsewhere"));
-        let kernel = ThreadRefusal::Kernel {
-            operation: "threads::elsewhere".to_string(),
-        };
+        let kernel = ThreadRefusal::Kernel { operation: "threads::elsewhere".to_string() };
         assert_eq!(refused, kernel);
     }
 
@@ -850,10 +706,7 @@ mod tests {
             ("1/4-20 UNC", "2B", ThreadSide::Internal),
         ] {
             let kernel = catalogue::find(designation).unwrap();
-            let class = ThreadClass {
-                name: name.to_string(),
-                side,
-            };
+            let class = ThreadClass { name: name.to_string(), side };
             let offered = convert::class(kernel, &class).unwrap();
             let on = convert::side(side);
             let made = kernel.modelled_groove(on, Some(&offered)).unwrap();
@@ -865,10 +718,7 @@ mod tests {
             let face = modelled_crest_diameter(designation, side, Some(&class));
             assert_eq!(face, Ok(2.0 * made.crest_r), "{designation} {name}");
         }
-        for (designation, side) in [
-            ("M8", ThreadSide::External),
-            ("1/2 NPT", ThreadSide::Internal),
-        ] {
+        for (designation, side) in [("M8", ThreadSide::External), ("1/2 NPT", ThreadSide::Internal)] {
             let basic = groove(designation, side);
             assert_eq!(modelled_groove(designation, side, None), basic);
             let crest = basic.map(|g| 2.0 * g.crest_r);
@@ -882,30 +732,19 @@ mod tests {
     #[test]
     fn a_modelled_groove_refuses_a_class_as_the_kernel_does() {
         let side = ThreadSide::External;
-        let shaft = ThreadClass {
-            name: "6H".to_string(),
-            side,
-        };
-        let not_offered = ThreadRefusal::ClassNotOffered {
-            class: shaft.clone(),
-        };
+        let shaft = ThreadClass { name: "6H".to_string(), side };
+        let not_offered = ThreadRefusal::ClassNotOffered { class: shaft.clone() };
         let cut = modelled_groove("M6", side, Some(&shaft));
         assert_eq!(cut, Err(not_offered.clone()));
         let face = modelled_crest_diameter("M6", side, Some(&shaft));
         assert_eq!(face, Err(not_offered));
         // 6H is a class of the hole, which the kernel refuses on a shaft.
-        let hole = ThreadClass {
-            name: "6H".to_string(),
-            side: ThreadSide::Internal,
-        };
+        let hole = ThreadClass { name: "6H".to_string(), side: ThreadSide::Internal };
         let kernel = catalogue::find("M6").unwrap();
         let six_h = convert::class(kernel, &hole).unwrap();
         let why = kernel.modelled_groove(types::Side::External, Some(&six_h));
         let refused = convert::record_refusal(&why.unwrap_err());
-        assert!(
-            matches!(refused, ThreadRefusal::Invalid { .. }),
-            "{refused:?}"
-        );
+        assert!(matches!(refused, ThreadRefusal::Invalid { .. }), "{refused:?}");
         let cut = modelled_groove("M6", side, Some(&hole));
         assert_eq!(cut, Err(refused.clone()));
         let face = modelled_crest_diameter("M6", side, Some(&hole));
@@ -914,10 +753,7 @@ mod tests {
         let npt = find("1/2 NPT").unwrap();
         for class in &npt.classes {
             let refused = modelled_groove("1/2 NPT", class.side, Some(class));
-            assert!(
-                matches!(refused, Err(ThreadRefusal::Invalid { .. })),
-                "{refused:?}"
-            );
+            assert!(matches!(refused, Err(ThreadRefusal::Invalid { .. })), "{refused:?}");
         }
         for text in ["M8x", "a screw"] {
             let refused = find(text).unwrap_err();
@@ -938,10 +774,7 @@ mod tests {
     fn a_custom_thread_is_the_kernels() {
         let listed = items();
         let last = listed.last().unwrap();
-        assert_eq!(
-            (last.item, last.name.as_str(), last.group),
-            (ThreadItem::Custom, "Custom", ThreadGroup::Custom)
-        );
+        assert_eq!((last.item, last.name.as_str(), last.group), (ThreadItem::Custom, "Custom", ThreadGroup::Custom));
         assert_eq!(last.group_name, catalogue::Group::Custom.name());
         assert!(designations(ThreadItem::Custom).is_empty());
         let designation = "Custom 10x1.5x60";
@@ -951,10 +784,7 @@ mod tests {
         assert_eq!(thread.designation, kernel.designation());
         assert_eq!(thread.item, ThreadItem::Custom);
         assert_eq!(thread.group, ThreadGroup::Custom);
-        assert_eq!(
-            (thread.listed, thread.unit),
-            (false, ThreadUnit::Millimetre)
-        );
+        assert_eq!((thread.listed, thread.unit), (false, ThreadUnit::Millimetre));
         assert_eq!(thread.standing, ThreadStanding::UserDefined);
         assert!(thread.classes.is_empty());
         let mm = dimensions(&kernel.dimensions().unwrap(), ThreadUnit::Millimetre);
@@ -972,13 +802,8 @@ mod tests {
             assert_eq!(groove(designation, side), expected);
             assert_eq!(modelled_groove(designation, side, None), expected);
         }
-        let class = ThreadClass {
-            name: "6g".to_string(),
-            side: ThreadSide::External,
-        };
-        let not_offered = ThreadRefusal::ClassNotOffered {
-            class: class.clone(),
-        };
+        let class = ThreadClass { name: "6g".to_string(), side: ThreadSide::External };
+        let not_offered = ThreadRefusal::ClassNotOffered { class: class.clone() };
         assert_eq!(limits(designation, &class), Err(not_offered.clone()));
         let cut = modelled_groove(designation, ThreadSide::External, Some(&class));
         assert_eq!(cut, Err(not_offered));
@@ -987,9 +812,7 @@ mod tests {
             let Some(&ThreadFailure::Invalid { why }) = kernel.thread_failure() else {
                 panic!("{text}: {kernel:?}");
             };
-            let refused = ThreadRefusal::Invalid {
-                why: why.to_string(),
-            };
+            let refused = ThreadRefusal::Invalid { why: why.to_string() };
             assert_eq!(find(text), Err(refused), "{text}");
         }
     }
@@ -1003,11 +826,7 @@ mod tests {
         for (entry, k) in items().iter().zip(catalogue::Item::ALL) {
             assert_eq!(item(entry.item), *entry);
             let sides = k.sides();
-            assert_eq!(
-                (entry.sides.external, entry.sides.internal),
-                (sides.external, sides.internal),
-                "{k}"
-            );
+            assert_eq!((entry.sides.external, entry.sides.internal), (sides.external, sides.internal), "{k}");
             assert_eq!(entry.family.is_some(), k.series_family().is_some(), "{k}");
             assert_eq!(entry.unit, convert::record_unit(k.unit()), "{k}");
             let profile = convert::record_profile(k.form().profile);
@@ -1018,24 +837,11 @@ mod tests {
         let coarse = item(ThreadItem::IsoMetricCoarse);
         assert_eq!(coarse.family, Some(ThreadFamily::IsoMetric));
         assert_eq!(
-            (
-                coarse.unit,
-                coarse.profile,
-                coarse.off_list_sizes,
-                coarse.tip
-            ),
-            (
-                ThreadUnit::Millimetre,
-                ThreadProfile::V,
-                true,
-                Some(TipStandard::Iso4753)
-            )
+            (coarse.unit, coarse.profile, coarse.off_list_sizes, coarse.tip),
+            (ThreadUnit::Millimetre, ThreadProfile::V, true, Some(TipStandard::Iso4753))
         );
         let unc = item(ThreadItem::Unc);
-        assert_eq!(
-            (unc.family, unc.unit),
-            (Some(ThreadFamily::Unified), ThreadUnit::Inch)
-        );
+        assert_eq!((unc.family, unc.unit), (Some(ThreadFamily::Unified), ThreadUnit::Inch));
         assert_eq!((unc.off_list_sizes, unc.tip), (false, None));
         let bspt = item(ThreadItem::BsptR).sides;
         assert!(bspt.external && bspt.internal);
@@ -1052,23 +858,14 @@ mod tests {
     #[test]
     fn sizes_and_fits_are_the_kernels() {
         let hole = designations_on(ThreadItem::BsptR, ThreadSide::Internal);
-        assert_eq!(
-            hole.get(..2),
-            Some(&["Rc 1/16".to_string(), "Rp 1/16".to_string()][..])
-        );
+        assert_eq!(hole.get(..2), Some(&["Rc 1/16".to_string(), "Rp 1/16".to_string()][..]));
         let coarse = ThreadItem::IsoMetricCoarse;
         assert_eq!(size_of(coarse, 8.0, 1.25).as_deref(), Some("M8"));
-        assert_eq!(
-            sizes_at(ThreadItem::IsoMetricFine, 8.0),
-            ["M8x1", "M8x0.75"]
-        );
+        assert_eq!(sizes_at(ThreadItem::IsoMetricFine, 8.0), ["M8x1", "M8x0.75"]);
         assert_eq!(largest_major(coarse), Some(68.0));
         assert_eq!(write_size(coarse, 8.5, 1.0).as_deref(), Ok("M8.5x1"));
         let refused = write_size(ThreadItem::Unc, 6.35, 25.4 / 21.0);
-        assert!(
-            matches!(refused, Err(ThreadRefusal::NotFound { .. })),
-            "{refused:?}"
-        );
+        assert!(matches!(refused, Err(ThreadRefusal::NotFound { .. })), "{refused:?}");
         let internal = ThreadSide::Internal;
         let m12 = fit(coarse, 12.0, internal, FitRule::Nominal);
         assert_eq!(m12.as_deref(), Some("M12"));
@@ -1082,14 +879,8 @@ mod tests {
         let g = groove("M8", internal).unwrap();
         assert_eq!(fits("M8", internal, 2.0 * g.crest_r), Ok(true));
         let kernel = catalogue::find("M8").unwrap();
-        assert_eq!(
-            span("M8", ThreadSide::External).ok(),
-            kernel.span(types::Side::External).ok()
-        );
-        assert!(matches!(
-            span("M8x", internal),
-            Err(ThreadRefusal::NotFound { .. })
-        ));
+        assert_eq!(span("M8", ThreadSide::External).ok(), kernel.span(types::Side::External).ok());
+        assert!(matches!(span("M8x", internal), Err(ThreadRefusal::NotFound { .. })));
     }
 
     /// A tapped hole's drill with its table, the drills it accepts, a thread's full spelling and a
@@ -1100,65 +891,34 @@ mod tests {
     #[test]
     fn drills_spellings_and_custom_designations_are_the_kernels() {
         let unc = default_drill("1/4-20 UNC").unwrap();
-        assert_eq!(
-            (unc.diameter_mm, unc.unit, unc.from_table),
-            (5.1054, ThreadUnit::Inch, Some(DrillTable::Handbook))
-        );
+        assert_eq!((unc.diameter_mm, unc.unit, unc.from_table), (5.1054, ThreadUnit::Inch, Some(DrillTable::Handbook)));
         let m8 = default_drill("M8").unwrap();
-        assert_eq!(
-            (m8.diameter_mm, m8.unit, m8.from_table),
-            (6.8, ThreadUnit::Millimetre, Some(DrillTable::MetricCoarse))
-        );
+        assert_eq!((m8.diameter_mm, m8.unit, m8.from_table), (6.8, ThreadUnit::Millimetre, Some(DrillTable::MetricCoarse)));
         let custom = default_drill("Custom 10x1.5x60").unwrap();
-        assert_eq!(
-            (custom.diameter_mm, custom.unit, custom.from_table),
-            (8.376, ThreadUnit::Millimetre, None)
-        );
-        let class = |name: &str, side| ThreadClass {
-            name: name.to_string(),
-            side,
-        };
+        assert_eq!((custom.diameter_mm, custom.unit, custom.from_table), (8.376, ThreadUnit::Millimetre, None));
+        let class = |name: &str, side| ThreadClass { name: name.to_string(), side };
         let six_h = class("6H", ThreadSide::Internal);
         assert_eq!(tap_drill_range("M8", Some(&six_h)), Ok((6.647, 6.912)));
         let six_g = class("6g", ThreadSide::External);
         let refused = tap_drill_range("M8", Some(&six_g));
-        assert!(
-            matches!(refused, Err(ThreadRefusal::Invalid { .. })),
-            "{refused:?}"
-        );
+        assert!(matches!(refused, Err(ThreadRefusal::Invalid { .. })), "{refused:?}");
         let lacks = class("6H", ThreadSide::External);
-        let not_offered = ThreadRefusal::ClassNotOffered {
-            class: lacks.clone(),
-        };
+        let not_offered = ThreadRefusal::ClassNotOffered { class: lacks.clone() };
         assert_eq!(tap_drill_range("M8", Some(&lacks)), Err(not_offered));
         assert_eq!(spell("M8x1", Some("6g"), true).as_deref(), Ok("M8x1-6g-LH"));
-        assert_eq!(
-            spell("1/4-20 unc-2a", None, false).as_deref(),
-            Ok("1/4-20 UNC")
-        );
+        assert_eq!(spell("1/4-20 unc-2a", None, false).as_deref(), Ok("1/4-20 UNC"));
         let refused = spell("1/4-20 UNF", None, false);
-        assert!(
-            matches!(refused, Err(ThreadRefusal::SymbolMismatch { .. })),
-            "{refused:?}"
-        );
+        assert!(matches!(refused, Err(ThreadRefusal::SymbolMismatch { .. })), "{refused:?}");
         for (profile, d, p, written) in [
             (CustomProfile::V(60.0), 10.0, 1.5, "Custom 10x1.5x60"),
             (CustomProfile::Trapezoidal, 20.0, 2.5, "Custom Tr20x2.5"),
-            (
-                CustomProfile::InchButtress,
-                50.8,
-                6.35,
-                "Custom Butt50.8x6.35",
-            ),
+            (CustomProfile::InchButtress, 50.8, 6.35, "Custom Butt50.8x6.35"),
         ] {
             let made = custom_designation(profile, d, p);
             assert_eq!(made.as_deref(), Ok(written), "{written}");
         }
         let refused = custom_designation(CustomProfile::V(19.0), 10.0, 1.5);
-        assert!(
-            matches!(refused, Err(ThreadRefusal::Invalid { .. })),
-            "{refused:?}"
-        );
+        assert!(matches!(refused, Err(ThreadRefusal::Invalid { .. })), "{refused:?}");
     }
 
     /// `find` reads a designation as its standard writes it: an en dash before a class is the
@@ -1168,30 +928,16 @@ mod tests {
     /// profile, the V's angle as read.
     #[test]
     fn a_designation_is_read_as_written() {
-        let not_a_class = ThreadRefusal::NotAClass {
-            class: "5g".to_string(),
-        };
+        let not_a_class = ThreadRefusal::NotAClass { class: "5g".to_string() };
         assert_eq!(find("M8-5g"), Err(not_a_class));
-        let twice = ThreadRefusal::RepeatedClass {
-            class: "6g6g".to_string(),
-        };
+        let twice = ThreadRefusal::RepeatedClass { class: "6g6g".to_string() };
         assert_eq!(find("M8-6g6g"), Err(twice));
-        let symbol = ThreadRefusal::SymbolMismatch {
-            named: ThreadItem::Unf,
-            found: "1/4-20 UNC".to_string(),
-        };
+        let symbol = ThreadRefusal::SymbolMismatch { named: ThreadItem::Unf, found: "1/4-20 UNC".to_string() };
         assert_eq!(find("1/4-20 UNF"), Err(symbol.clone()));
         assert_eq!(groove("1/4-20 UNF", ThreadSide::External), Err(symbol));
         let typeset = find("M20 × 2 – 5H").unwrap();
-        assert_eq!(
-            (typeset.designation.as_str(), typeset.class.as_deref()),
-            ("M20x2", Some("5H"))
-        );
-        for (text, nominal) in [
-            ("M6x0.75", "M6"),
-            ("1/4-20 UNC", "1/4"),
-            ("#10-24 UNC", "#10"),
-        ] {
+        assert_eq!((typeset.designation.as_str(), typeset.class.as_deref()), ("M20x2", Some("5H")));
+        for (text, nominal) in [("M6x0.75", "M6"), ("1/4-20 UNC", "1/4"), ("#10-24 UNC", "#10")] {
             assert_eq!(find(text).unwrap().nominal, nominal, "{text}");
         }
         let custom = find("custom 10 x 1.5 x 60").unwrap();
@@ -1206,10 +952,7 @@ mod tests {
     /// crest flat allows ((P/8) / (4 tan 30 degrees) is 0.054 P).
     #[test]
     fn a_grooves_geometry_is_the_kernels() {
-        let kernel = catalogue::find("M10")
-            .unwrap()
-            .groove(types::Side::External)
-            .unwrap();
+        let kernel = catalogue::find("M10").unwrap().groove(types::Side::External).unwrap();
         let g = groove("M10", ThreadSide::External).unwrap();
         assert_eq!(g.pitch, 1.5);
         assert_eq!(convert::groove(&g), kernel);
@@ -1223,10 +966,6 @@ mod tests {
         assert_eq!(groove_reach(&g), kernel.reach());
         let moved = convert::record_groove(&kernel.at_major(11.0));
         assert_eq!(groove_at_major(&g, 11.0), moved);
-        assert!(
-            (groove_reach(&g) - 0.05 * 1.5).abs() < 1e-12,
-            "{}",
-            groove_reach(&g)
-        );
+        assert!((groove_reach(&g) - 0.05 * 1.5).abs() < 1e-12, "{}", groove_reach(&g));
     }
 }

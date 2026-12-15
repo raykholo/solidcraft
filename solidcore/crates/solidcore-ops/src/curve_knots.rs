@@ -14,9 +14,9 @@
 use solidcore::error::nurbs::NurbsFailure;
 use solidcore::nurbs::crv_basic::Curve as NurbCurve;
 use solidcore::nurbs::crv_deviation::{certified_distance, certified_rational_distance_by_span};
-use solidcore::nurbs::crv_reduce::{reduce_to_points as reduce_to_points_of, Reduction};
+use solidcore::nurbs::crv_reduce::{Reduction, reduce_to_points as reduce_to_points_of};
 use solidcore::nurbs::math::{CPoint, NOW};
-use solidcore_record::brep::{check_curve, Budget, Curve, Natural, MAX_SPLINE_DEGREE};
+use solidcore_record::brep::{Budget, Curve, MAX_SPLINE_DEGREE, Natural, check_curve};
 
 use crate::session::run;
 use crate::{Error, Result};
@@ -31,31 +31,14 @@ use crate::{Error, Result};
 /// [`Error::Argument`] for a curve that is not a valid spline or rational spline, or a
 /// coordinate or interval end that is not finite; the kernel's status otherwise (an interval
 /// that is not increasing).
-pub fn turn_about_axis(
-    curve: &Curve,
-    interval: [f64; 2],
-    origin: [f64; 3],
-    axis: [f64; 3],
-) -> Result<Option<f64>> {
+pub fn turn_about_axis(curve: &Curve, interval: [f64; 2], origin: [f64; 3], axis: [f64; 3]) -> Result<Option<f64>> {
     let nurb = net_of(curve)?;
-    if !origin
-        .iter()
-        .chain(&axis)
-        .chain(&interval)
-        .all(|x| x.is_finite())
-    {
+    if !origin.iter().chain(&axis).chain(&interval).all(|x| x.is_finite()) {
         return Err(Error::Argument);
     }
     let ([ox, oy, oz], [ax, ay, az]) = (origin, axis);
-    let (o, a) = (
-        solidcore::Point3::new(ox, oy, oz),
-        solidcore::Vec3::new(ax, ay, az),
-    );
-    run("curve_knots::turn_about_axis", |_| {
-        Ok(Ok(solidcore::nurbs::certificate::turn_about_axis(
-            &nurb, o, a, interval,
-        )?))
-    })?
+    let (o, a) = (solidcore::Point3::new(ox, oy, oz), solidcore::Vec3::new(ax, ay, az));
+    run("curve_knots::turn_about_axis", |_| Ok(Ok(solidcore::nurbs::certificate::turn_about_axis(&nurb, o, a, interval)?)))?
 }
 
 /// `curve` with the knot `t` inserted once: the same curve, one control point more.
@@ -69,9 +52,7 @@ pub fn insert_knot(curve: &Curve, t: f64) -> Result<Curve> {
     if !interior(curve, t) || multiplicity(nurb.knots(), t) >= nurb.degree() {
         return Err(Error::Argument);
     }
-    run("curve_knots::insert_knot", |_| {
-        Ok(record_of(&nurb.insert_knot(t, 1)?))
-    })?
+    run("curve_knots::insert_knot", |_| Ok(record_of(&nurb.insert_knot(t, 1)?)))?
 }
 
 /// `curve` with a knot inserted at the middle of each of its spans
@@ -123,13 +104,11 @@ pub fn remove_knot(curve: &Curve, t: f64, tol: f64) -> Result<(Curve, f64)> {
         return Err(Error::Argument);
     }
     run("curve_knots::remove_knot", |_| {
-        Ok(remove_one(&nurb, t)?.and_then(|(c, bound)| {
-            if bound <= tol {
-                record_of(&c).map(|c| (c, bound))
-            } else {
-                Err(Error::PastTolerance { bound })
-            }
-        }))
+        Ok(remove_one(&nurb, t)?.and_then(
+            |(c, bound)| {
+                if bound <= tol { record_of(&c).map(|c| (c, bound)) } else { Err(Error::PastTolerance { bound }) }
+            },
+        ))
     })?
 }
 
@@ -149,15 +128,9 @@ fn remove_one(nurb: &NurbCurve, t: f64) -> solidcore::Result<Result<(NurbCurve, 
         return Ok(Ok((removal.curve, bound)));
     }
     if !removal.curve.cpts().iter().all(|p| p.w > 0.0) {
-        return Ok(Err(Error::Refused {
-            operation: "curve_knots::remove_knot",
-            reason: WEIGHT_NOT_POSITIVE,
-        }));
+        return Ok(Err(Error::Refused { operation: "curve_knots::remove_knot", reason: WEIGHT_NOT_POSITIVE }));
     }
-    let bound = certified_rational_distance_by_span(nurb, &removal.curve)?
-        .iter()
-        .map(|s| s.bound)
-        .fold(0.0_f64, f64::max);
+    let bound = certified_rational_distance_by_span(nurb, &removal.curve)?.iter().map(|s| s.bound).fold(0.0_f64, f64::max);
     Ok(Ok((removal.curve, bound)))
 }
 
@@ -208,12 +181,7 @@ pub const TOO_FEW_KNOTS: &str = "too few of its knots can be taken out (a corner
 /// [`Error::PastTolerance`] with the certified distance of the curve with all the removals made,
 /// past `budget`, when that curve reaches `cap`; [`Error::Refused`] with [`TOO_FEW_KNOTS`] when no
 /// knot is left to take out before `cap` is reached.
-pub fn reduce_to_points(
-    curve: &Curve,
-    cap: usize,
-    budget: f64,
-    keep: &[f64],
-) -> Result<(Curve, f64)> {
+pub fn reduce_to_points(curve: &Curve, cap: usize, budget: f64, keep: &[f64]) -> Result<(Curve, f64)> {
     let Curve::Spline { knots, points } = curve else {
         return Err(Error::Argument);
     };
@@ -231,10 +199,7 @@ pub fn reduce_to_points(
         Ok(match reduce_to_points_of(nurb, cap, budget, keep)? {
             Reduction::Reached { curve, bound } => record_of(&curve).map(|c| (c, bound)),
             Reduction::PastBudget { bound } => Err(Error::PastTolerance { bound }),
-            Reduction::TooFewKnots { .. } => Err(Error::Refused {
-                operation: "curve_knots::reduce_to_points",
-                reason: TOO_FEW_KNOTS,
-            }),
+            Reduction::TooFewKnots { .. } => Err(Error::Refused { operation: "curve_knots::reduce_to_points", reason: TOO_FEW_KNOTS }),
         })
     })?
 }
@@ -242,31 +207,21 @@ pub fn reduce_to_points(
 /// The kernel's curve of a clamped spline of any size, valid as the record takes a spline but for
 /// the number of its control points.
 fn long_nurb_of(knots: &[f64], points: &[[f64; 3]]) -> Result<NurbCurve> {
-    let degree = knots
-        .len()
-        .checked_sub(points.len() + 1)
-        .ok_or(Error::Argument)?;
+    let degree = knots.len().checked_sub(points.len() + 1).ok_or(Error::Argument)?;
     let n = points.len();
-    let flat =
-        |ends: Option<&[f64]>| ends.is_some_and(|e| e.windows(2).all(|w| w.first() == w.get(1)));
+    let flat = |ends: Option<&[f64]>| ends.is_some_and(|e| e.windows(2).all(|w| w.first() == w.get(1)));
     let valid = (1..=MAX_SPLINE_DEGREE).contains(&degree)
         && n > degree
         && knots.iter().all(|k| k.is_finite())
         && knots.windows(2).all(|w| w.first() <= w.get(1))
-        && points
-            .iter()
-            .flatten()
-            .all(|x| x.is_finite() && x.abs() <= 1e12)
+        && points.iter().flatten().all(|x| x.is_finite() && x.abs() <= 1e12)
         && flat(knots.get(..=degree))
         && flat(knots.get(n..))
         && knots.get(degree) < knots.get(n);
     if !valid {
         return Err(Error::Argument);
     }
-    let pw: Vec<CPoint> = points
-        .iter()
-        .map(|&[x, y, z]| CPoint::new(x, y, z, NOW))
-        .collect();
+    let pw: Vec<CPoint> = points.iter().map(|&[x, y, z]| CPoint::new(x, y, z, NOW)).collect();
     NurbCurve::new(pw, degree, knots.to_vec()).map_err(|_| Error::Argument)
 }
 
@@ -337,9 +292,7 @@ pub fn split_at(curve: &Curve, t: f64) -> Result<(Curve, Curve)> {
     run("curve_knots::split_at", |_| {
         let (before, after) = match nurb.split(t) {
             Ok(pieces) => pieces,
-            Err(e) if e.nurbs_failure() == Some(&NurbsFailure::Parameter) => {
-                return Ok(Err(Error::Argument))
-            }
+            Err(e) if e.nurbs_failure() == Some(&NurbsFailure::Parameter) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
         Ok(record_of(&before).and_then(|b| record_of(&after).map(|a| (b, a))))
@@ -365,17 +318,9 @@ pub fn joints(curve: &Curve, interval: [f64; 2]) -> Result<Vec<f64>> {
 
 /// The record of `changed` and the kernel's certified bound of its distance from `original`,
 /// when that is within `tol`, else [`Error::PastTolerance`] with the bound.
-fn within(
-    original: &NurbCurve,
-    changed: &NurbCurve,
-    tol: f64,
-) -> solidcore::Result<Result<(Curve, f64)>> {
+fn within(original: &NurbCurve, changed: &NurbCurve, tol: f64) -> solidcore::Result<Result<(Curve, f64)>> {
     let bound = certified_distance(original, changed)?;
-    Ok(if bound <= tol {
-        record_of(changed).map(|c| (c, bound))
-    } else {
-        Err(Error::PastTolerance { bound })
-    })
+    Ok(if bound <= tol { record_of(changed).map(|c| (c, bound)) } else { Err(Error::PastTolerance { bound }) })
 }
 
 /// The kernel's curve of a record spline or rational spline that is valid and clamped (its
@@ -386,8 +331,7 @@ fn within(
 pub(crate) fn nurb_of(curve: &Curve) -> Result<NurbCurve> {
     let nurb = net_of(curve)?;
     let (knots, degree) = (nurb.knots(), nurb.degree());
-    let flat =
-        |ends: Option<&[f64]>| ends.is_some_and(|e| e.windows(2).all(|w| w.first() == w.get(1)));
+    let flat = |ends: Option<&[f64]>| ends.is_some_and(|e| e.windows(2).all(|w| w.first() == w.get(1)));
     let last = knots.len().checked_sub(degree + 1);
     if !flat(knots.get(..=degree)) || !flat(last.and_then(|s| knots.get(s..))) {
         return Err(Error::Argument);
@@ -404,26 +348,11 @@ pub(crate) fn nurb_of(curve: &Curve) -> Result<NurbCurve> {
 pub(crate) fn net_of(curve: &Curve) -> Result<NurbCurve> {
     check_curve(curve, &mut Budget::input()).map_err(|_| Error::Argument)?;
     let (knots, pw): (&[f64], Vec<CPoint>) = match curve {
-        Curve::Spline { knots, points } => (
-            knots,
-            points
-                .iter()
-                .map(|&[x, y, z]| CPoint::new(x, y, z, NOW))
-                .collect(),
-        ),
-        Curve::RationalSpline { knots, homogeneous } => (
-            knots,
-            homogeneous
-                .iter()
-                .map(|&[x, y, z, w]| CPoint::new(x, y, z, w))
-                .collect(),
-        ),
+        Curve::Spline { knots, points } => (knots, points.iter().map(|&[x, y, z]| CPoint::new(x, y, z, NOW)).collect()),
+        Curve::RationalSpline { knots, homogeneous } => (knots, homogeneous.iter().map(|&[x, y, z, w]| CPoint::new(x, y, z, w)).collect()),
         _ => return Err(Error::Argument),
     };
-    let degree = knots
-        .len()
-        .checked_sub(pw.len() + 1)
-        .ok_or(Error::Argument)?;
+    let degree = knots.len().checked_sub(pw.len() + 1).ok_or(Error::Argument)?;
     NurbCurve::new(pw, degree, knots.to_vec()).map_err(|_| Error::Argument)
 }
 
@@ -437,15 +366,9 @@ pub(crate) fn record_of(nurb: &NurbCurve) -> Result<Curve> {
     let pw = nurb.cpts();
     let knots = nurb.knots().to_vec();
     let curve = if pw.iter().all(|p| p.w == NOW) {
-        Curve::Spline {
-            knots,
-            points: pw.iter().map(|p| [p.x, p.y, p.z]).collect(),
-        }
+        Curve::Spline { knots, points: pw.iter().map(|p| [p.x, p.y, p.z]).collect() }
     } else if pw.iter().all(|p| p.w != NOW) {
-        Curve::RationalSpline {
-            knots,
-            homogeneous: pw.iter().map(|p| [p.x, p.y, p.z, p.w]).collect(),
-        }
+        Curve::RationalSpline { knots, homogeneous: pw.iter().map(|p| [p.x, p.y, p.z, p.w]).collect() }
     } else {
         return Err(Error::Argument);
     };
@@ -491,14 +414,7 @@ mod tests {
     }
 
     /// Six control points no cubic with fewer knots passes through.
-    const WAVE: [[f64; 3]; 6] = [
-        [0.0, 0.0, 0.0],
-        [1.0, 2.0, 0.0],
-        [2.0, -1.0, 0.0],
-        [3.0, 3.0, 0.0],
-        [4.0, 0.0, 1.0],
-        [5.0, 1.0, 0.0],
-    ];
+    const WAVE: [[f64; 3]; 6] = [[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [2.0, -1.0, 0.0], [3.0, 3.0, 0.0], [4.0, 0.0, 1.0], [5.0, 1.0, 0.0]];
 
     /// The point of `c` at `t`, by the kernel's evaluator.
     fn at(c: &Curve, t: f64) -> [f64; 3] {
@@ -511,10 +427,7 @@ mod tests {
         for i in 0..=100 {
             let t = f64::from(i) / 100.0;
             let (p, q) = (at(a, t), at(b, t));
-            assert!(
-                p.iter().zip(q).all(|(x, y)| (x - y).abs() <= tol),
-                "at {t}: {p:?} and {q:?}"
-            );
+            assert!(p.iter().zip(q).all(|(x, y)| (x - y).abs() <= tol), "at {t}: {p:?} and {q:?}");
         }
     }
 
@@ -557,29 +470,19 @@ mod tests {
         let (knots, count) = parts(&halved);
         assert_eq!(count, WAVE.len() + 3);
         for t in [1.0 / 6.0, 0.5, 5.0 / 6.0] {
-            assert!(
-                knots.iter().any(|k| (k - t).abs() < 1e-15),
-                "{t}: {knots:?}"
-            );
+            assert!(knots.iter().any(|k| (k - t).abs() < 1e-15), "{t}: {knots:?}");
         }
         same_shape(&c, &halved, 1e-12);
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let arc = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [10.0, 0.0, 0.0, 1.0],
-                [10.0 * w, 10.0 * w, 0.0, w],
-                [0.0, 10.0, 0.0, 1.0],
-            ],
+            homogeneous: vec![[10.0, 0.0, 0.0, 1.0], [10.0 * w, 10.0 * w, 0.0, w], [0.0, 10.0, 0.0, 1.0]],
         };
         let halved = halve_spans(&arc).unwrap();
         assert!(matches!(halved, Curve::RationalSpline { .. }), "{halved:?}");
         assert_eq!(parts(&halved).1, 4);
         same_shape(&arc, &halved, 1e-12);
-        let line = Curve::Line {
-            start: [0.0; 3],
-            end: [1.0; 3],
-        };
+        let line = Curve::Line { start: [0.0; 3], end: [1.0; 3] };
         assert_eq!(halve_spans(&line), Err(Error::Argument));
     }
 
@@ -589,10 +492,7 @@ mod tests {
         for t in [0.0, 1.0, -0.5, 1.5, f64::NAN, f64::INFINITY] {
             assert_eq!(insert_knot(&c, t), Err(Error::Argument), "{t}");
         }
-        let line = Curve::Line {
-            start: [0.0; 3],
-            end: [1.0; 3],
-        };
+        let line = Curve::Line { start: [0.0; 3], end: [1.0; 3] };
         assert_eq!(insert_knot(&line, 0.5), Err(Error::Argument));
         assert_eq!(remove_knot(&line, 0.5, 1.0), Err(Error::Argument));
         assert_eq!(set_degree(&line, 3, 0.0), Err(Error::Argument));
@@ -646,9 +546,7 @@ mod tests {
         // The interior knots of six points' cubic are 1/3 and 2/3.
         let first = parts(&c).0[4];
         assert!(first > 0.0 && first < 1.0, "{first}");
-        assert!(
-            matches!(remove_knot(&c, first, 1e-6), Err(Error::PastTolerance { bound }) if bound > 1e-6)
-        );
+        assert!(matches!(remove_knot(&c, first, 1e-6), Err(Error::PastTolerance { bound }) if bound > 1e-6));
         // Not a knot, an end knot, or a bad tolerance.
         assert_eq!(remove_knot(&c, 0.25, 1.0), Err(Error::Argument));
         assert_eq!(remove_knot(&c, 0.0, 1.0), Err(Error::Argument));
@@ -668,10 +566,7 @@ mod tests {
         same_shape(&c, &quintic, 1e-12);
         assert_eq!(set_degree(&c, 3, 0.0), Ok((c.clone(), Some(0.0))));
         assert_eq!(set_degree(&c, 0, 0.0), Err(Error::Argument));
-        assert_eq!(
-            set_degree(&c, MAX_SPLINE_DEGREE + 1, 0.0),
-            Err(Error::Argument)
-        );
+        assert_eq!(set_degree(&c, MAX_SPLINE_DEGREE + 1, 0.0), Err(Error::Argument));
         assert_eq!(set_degree(&c, 5, f64::NAN), Err(Error::Argument));
     }
 
@@ -687,9 +582,7 @@ mod tests {
         assert_eq!(knots.len() - count - 1, 3);
         same_shape(&c, &back, 1e-9);
         // the wave is no quadratic
-        assert!(
-            matches!(set_degree(&c, 2, 1e-6), Err(Error::PastTolerance { bound }) if bound > 1e-6)
-        );
+        assert!(matches!(set_degree(&c, 2, 1e-6), Err(Error::PastTolerance { bound }) if bound > 1e-6));
     }
 
     #[test]
@@ -698,11 +591,7 @@ mod tests {
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let arc = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [10.0, 0.0, 0.0, 1.0],
-                [10.0 * w, 10.0 * w, 0.0, w],
-                [0.0, 10.0, 0.0, 1.0],
-            ],
+            homogeneous: vec![[10.0, 0.0, 0.0, 1.0], [10.0 * w, 10.0 * w, 0.0, w], [0.0, 10.0, 0.0, 1.0]],
         };
         let (cubic, bound) = set_degree(&arc, 3, 0.0).unwrap();
         assert_eq!(bound, None);
@@ -736,24 +625,11 @@ mod tests {
     fn smooth_joints_come_out_and_a_corner_stays() {
         let w = [1.0, 2.0, 0.5, 1.5, 1.0, 1.0];
         let plain = cv_curve(&WAVE, 3).unwrap();
-        let Curve::Spline { knots, .. } = &plain else {
-            panic!("a spline")
-        };
-        let rational = Curve::RationalSpline {
-            knots: knots.clone(),
-            homogeneous: WAVE
-                .iter()
-                .zip(w)
-                .map(|(p, w)| [p[0] * w, p[1] * w, p[2] * w, w])
-                .collect(),
-        };
+        let Curve::Spline { knots, .. } = &plain else { panic!("a spline") };
+        let rational =
+            Curve::RationalSpline { knots: knots.clone(), homogeneous: WAVE.iter().zip(w).map(|(p, w)| [p[0] * w, p[1] * w, p[2] * w, w]).collect() };
         for c in [plain, rational] {
-            let inner: Vec<f64> = parts(&c)
-                .0
-                .iter()
-                .copied()
-                .filter(|k| *k > 0.0 && *k < 1.0)
-                .collect();
+            let inner: Vec<f64> = parts(&c).0.iter().copied().filter(|k| *k > 0.0 && *k < 1.0).collect();
             let mut bezier = c.clone();
             for t in &inner {
                 bezier = insert_knot(&insert_knot(&bezier, *t).unwrap(), *t).unwrap();
@@ -770,15 +646,7 @@ mod tests {
         // a corner: two lines' worth of a cubic meeting at a right angle at t = 0.5
         let corner = Curve::Spline {
             knots: vec![0.0, 0.0, 0.0, 0.0, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0, 1.0],
-            points: vec![
-                [0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [2.0, 0.0, 0.0],
-                [3.0, 0.0, 0.0],
-                [3.0, 1.0, 0.0],
-                [3.0, 2.0, 0.0],
-                [3.0, 3.0, 0.0],
-            ],
+            points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 1.0, 0.0], [3.0, 2.0, 0.0], [3.0, 3.0, 0.0]],
         };
         let (kept, bound) = without_smooth_joints(&corner, 1e-9).unwrap();
         assert_eq!(parts(&kept).1, 7);
@@ -793,11 +661,7 @@ mod tests {
         let w = [1.0, 2.0, 0.5, 1.5, 1.0, 1.0];
         let curve = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 0.0, 0.4, 0.7, 1.0, 1.0, 1.0, 1.0],
-            homogeneous: WAVE
-                .iter()
-                .zip(w)
-                .map(|(p, w)| [p[0] * w, p[1] * w, p[2] * w, w])
-                .collect(),
+            homogeneous: WAVE.iter().zip(w).map(|(p, w)| [p[0] * w, p[1] * w, p[2] * w, w]).collect(),
         };
         let (fewer, bound) = remove_knot(&curve, 0.4, 100.0).unwrap();
         assert_eq!(parts(&fewer).1, 5);
@@ -808,18 +672,12 @@ mod tests {
         }
         assert!(largest > 1e-3, "the removal moves the curve: {largest}");
         assert!(largest <= bound, "sampled {largest} past the bound {bound}");
-        assert!(matches!(
-            remove_knot(&curve, 0.4, 0.5 * bound),
-            Err(Error::PastTolerance { .. })
-        ));
+        assert!(matches!(remove_knot(&curve, 0.4, 0.5 * bound), Err(Error::PastTolerance { .. })));
     }
 
     #[test]
     fn unclamped_knots_are_refused() {
-        let floating = Curve::Spline {
-            knots: (0..10).map(f64::from).collect(),
-            points: WAVE.to_vec(),
-        };
+        let floating = Curve::Spline { knots: (0..10).map(f64::from).collect(), points: WAVE.to_vec() };
         assert_eq!(nurb_of(&floating).err(), Some(Error::Argument));
         assert_eq!(insert_knot(&floating, 4.5), Err(Error::Argument));
     }
@@ -836,10 +694,7 @@ mod tests {
         for i in 0..=100 {
             let t = a + (b - a) * f64::from(i) / 100.0;
             let (p, q) = (at(piece, t), at(whole, t));
-            assert!(
-                p.iter().zip(q).all(|(x, y)| (x - y).abs() <= tol),
-                "at {t}: {p:?} and {q:?}"
-            );
+            assert!(p.iter().zip(q).all(|(x, y)| (x - y).abs() <= tol), "at {t}: {p:?} and {q:?}");
         }
     }
 
@@ -852,19 +707,12 @@ mod tests {
         same_over(&before, &c, 1e-12);
         same_over(&after, &c, 1e-12);
         // clamped: the pieces start and end on their end points, and meet
-        let (Curve::Spline { points: p0, .. }, Curve::Spline { points: p1, .. }) =
-            (&before, &after)
-        else {
-            panic!("splines: {before:?} {after:?}")
-        };
+        let (Curve::Spline { points: p0, .. }, Curve::Spline { points: p1, .. }) = (&before, &after) else { panic!("splines: {before:?} {after:?}") };
         assert_eq!(p0[0], WAVE[0]);
         assert_eq!(p1[p1.len() - 1], WAVE[5]);
         let (m0, m1) = (p0[p0.len() - 1], p1[0]);
         assert!(m0.iter().zip(m1).all(|(a, b)| (a - b).abs() < 1e-12));
-        assert!(m0
-            .iter()
-            .zip(at(&c, 0.4))
-            .all(|(a, b)| (a - b).abs() < 1e-12));
+        assert!(m0.iter().zip(at(&c, 0.4)).all(|(a, b)| (a - b).abs() < 1e-12));
 
         // at an interior knot (1/3 for six points' cubic)
         let knot = parts(&c).0[4];
@@ -879,11 +727,7 @@ mod tests {
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let arc = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [10.0, 0.0, 0.0, 1.0],
-                [10.0 * w, 10.0 * w, 0.0, w],
-                [0.0, 10.0, 0.0, 1.0],
-            ],
+            homogeneous: vec![[10.0, 0.0, 0.0, 1.0], [10.0 * w, 10.0 * w, 0.0, w], [0.0, 10.0, 0.0, 1.0]],
         };
         let (before, after) = split_at(&arc, 0.5).unwrap();
         for piece in [&before, &after] {
@@ -910,10 +754,7 @@ mod tests {
         assert_eq!(split_at(&c, 1.0 - 1e-8), Err(Error::Argument));
         let closed = crate::curve_fit::closed_cv_curve(&WAVE, 3).unwrap();
         assert_eq!(split_at(&closed, 0.5), Err(Error::Argument));
-        let line = Curve::Line {
-            start: [0.0; 3],
-            end: [1.0; 3],
-        };
+        let line = Curve::Line { start: [0.0; 3], end: [1.0; 3] };
         assert_eq!(split_at(&line, 0.5), Err(Error::Argument));
     }
 
@@ -929,32 +770,18 @@ mod tests {
         assert_eq!(joints(&c, [0.0, 1.0]), Ok(vec![0.5]));
         assert_eq!(joints(&c, [0.5, 1.0]), Ok(vec![]));
         // Unclamped knots are read as they are: 0 to 9 under 6 points, a cubic, each held once.
-        let floating = Curve::Spline {
-            knots: (0..10).map(f64::from).collect(),
-            points: WAVE.to_vec(),
-        };
+        let floating = Curve::Spline { knots: (0..10).map(f64::from).collect(), points: WAVE.to_vec() };
         assert_eq!(joints(&floating, [3.0, 6.0]), Ok(vec![]));
         // Not a spline, or fewer knots than its points need: refused.
-        let line = Curve::Line {
-            start: [0.0; 3],
-            end: [1.0; 3],
-        };
+        let line = Curve::Line { start: [0.0; 3], end: [1.0; 3] };
         assert_eq!(joints(&line, [0.0, 1.0]), Err(Error::Argument));
-        let short = Curve::Spline {
-            knots: vec![0.0, 1.0],
-            points: WAVE.to_vec(),
-        };
+        let short = Curve::Spline { knots: vec![0.0, 1.0], points: WAVE.to_vec() };
         assert_eq!(joints(&short, [0.0, 1.0]), Err(Error::Argument));
     }
 
     /// A clamped cubic chain of Bezier pieces over `[t0, t1]` through `m` samples of a curve: knots
     /// of multiplicity 3 at the joints, a Hermite fit of each piece, as a fine trace is held.
-    fn chain(
-        m: usize,
-        [t0, t1]: [f64; 2],
-        f: impl Fn(f64) -> [f64; 3],
-        df: impl Fn(f64) -> [f64; 3],
-    ) -> Curve {
+    fn chain(m: usize, [t0, t1]: [f64; 2], f: impl Fn(f64) -> [f64; 3], df: impl Fn(f64) -> [f64; 3]) -> Curve {
         let h = (t1 - t0) / (m - 1) as f64;
         let mut knots = vec![t0; 4];
         let mut points = Vec::new();
@@ -996,13 +823,8 @@ mod tests {
 
     /// The point of the spline `c` (of any size) at `t`.
     fn long_at(c: &Curve, t: f64) -> [f64; 3] {
-        let Curve::Spline { knots, points } = c else {
-            panic!("a spline: {c:?}")
-        };
-        let p = long_nurb_of(knots, points)
-            .unwrap()
-            .eval(t, Side::Left)
-            .unwrap();
+        let Curve::Spline { knots, points } = c else { panic!("a spline: {c:?}") };
+        let p = long_nurb_of(knots, points).unwrap().eval(t, Side::Left).unwrap();
         [p.x, p.y, p.z]
     }
 
@@ -1025,10 +847,7 @@ mod tests {
         let budget = 2e-3;
         let (reduced, bound) = reduce_to_points(&c, 4096, budget, &[]).unwrap();
         assert!(count_of(&reduced) <= 4096, "{}", count_of(&reduced));
-        assert!(
-            bound > 0.0 && bound <= budget,
-            "bound {bound} budget {budget}"
-        );
+        assert!(bound > 0.0 && bound <= budget, "bound {bound} budget {budget}");
         let real = gap(&c, &reduced, [0.0, 1.0]);
         assert!(real <= bound, "real {real} bound {bound}");
         assert!(check_curve(&reduced, &mut Budget::input()).is_ok());
@@ -1055,9 +874,7 @@ mod tests {
             .collect();
         let base = Curve::Spline { knots, points };
         // the budget is the cheapest single removal of the base curve, and a hundredth over
-        let cheapest = (1..m - 3)
-            .filter_map(|i| remove_knot(&base, i as f64, f64::MAX).ok().map(|(_, b)| b))
-            .fold(f64::MAX, f64::min);
+        let cheapest = (1..m - 3).filter_map(|i| remove_knot(&base, i as f64, f64::MAX).ok().map(|(_, b)| b)).fold(f64::MAX, f64::min);
         let budget = cheapest * 1.01;
         assert!(reduce_to_points(&base, m - 1, budget, &[]).is_ok());
         let mut padded = base.clone();
@@ -1104,15 +921,9 @@ mod tests {
             let started = std::time::Instant::now();
             let done = reduce_to_points(&c, 4096, 1e-10, &[0.0, 1.0]);
             refused = refused.min(started.elapsed().as_secs_f64());
-            assert!(
-                matches!(done, Err(Error::PastTolerance { bound }) if bound > 1e-10),
-                "{done:?}"
-            );
+            assert!(matches!(done, Err(Error::PastTolerance { bound }) if bound > 1e-10), "{done:?}");
         }
-        assert!(
-            refused < 2.0 * reached,
-            "refused in {refused} s, reached in {reached} s"
-        );
+        assert!(refused < 2.0 * reached, "refused in {refused} s, reached in {reached} s");
     }
 
     /// The kernel's own function takes no budget that is not a number, finite and positive, as
@@ -1140,20 +951,8 @@ mod tests {
     #[test]
     fn a_budget_that_is_not_a_usable_number_is_refused_without_a_loop() {
         let c = chain(301, [0.0, 1.0], helix, dhelix);
-        for budget in [
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            0.0,
-            -1e-3,
-            1e-322,
-            f64::MIN_POSITIVE / 2.0,
-        ] {
-            assert_eq!(
-                reduce_to_points(&c, 600, budget, &[]),
-                Err(Error::Argument),
-                "{budget}"
-            );
+        for budget in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1e-3, 1e-322, f64::MIN_POSITIVE / 2.0] {
+            assert_eq!(reduce_to_points(&c, 600, budget, &[]), Err(Error::Argument), "{budget}");
         }
         // a cap that cannot be reached ends in the refusal too, with a small usable budget
         let tiny = reduce_to_points(&c, 100, 1e-300, &[]);
@@ -1185,9 +984,7 @@ mod tests {
             let c = Curve::Spline { knots, points };
             assert_eq!(count_of(&c), 601);
             let (reduced, bound) = reduce_to_points(&c, 400, 1e-2, &[]).unwrap();
-            let Curve::Spline { knots, .. } = &reduced else {
-                panic!("a spline")
-            };
+            let Curve::Spline { knots, .. } = &reduced else { panic!("a spline") };
             assert_eq!(multiplicity(knots, 0.5), 3, "{angle} degrees: {bound}");
             assert!(count_of(&reduced) <= 400);
         }
@@ -1198,10 +995,7 @@ mod tests {
     /// leave them be.
     #[test]
     fn the_points_to_keep_do_not_move() {
-        let (f, df) = (
-            |t: f64| helix((t + 0.2) / 1.4),
-            |t: f64| dhelix((t + 0.2) / 1.4).map(|x| x / 1.4),
-        );
+        let (f, df) = (|t: f64| helix((t + 0.2) / 1.4), |t: f64| dhelix((t + 0.2) / 1.4).map(|x| x / 1.4));
         let c = chain(1401, [-0.2, 1.2], f, df);
         let budget = 4e-3;
         let (reduced, bound) = reduce_to_points(&c, 4096, budget, &[0.0, 1.0]).unwrap();
@@ -1220,33 +1014,18 @@ mod tests {
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let arc = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [10.0, 0.0, 0.0, 1.0],
-                [10.0 * w, 10.0 * w, 0.0, w],
-                [0.0, 10.0, 0.0, 1.0],
-            ],
+            homogeneous: vec![[10.0, 0.0, 0.0, 1.0], [10.0 * w, 10.0 * w, 0.0, w], [0.0, 10.0, 0.0, 1.0]],
         };
         assert_eq!(reduce_to_points(&arc, 2, 1.0, &[]), Err(Error::Argument));
         let c = chain(1401, [0.0, 1.0], helix, dhelix);
         assert_eq!(reduce_to_points(&c, 3, 1.0, &[]), Err(Error::Argument));
         assert_eq!(reduce_to_points(&c, 4097, 1.0, &[]), Err(Error::Argument));
-        assert_eq!(
-            reduce_to_points(&c, 4096, 1.0, &[f64::NAN]),
-            Err(Error::Argument)
-        );
-        let Curve::Spline { knots, mut points } = c else {
-            panic!("a spline")
-        };
+        assert_eq!(reduce_to_points(&c, 4096, 1.0, &[f64::NAN]), Err(Error::Argument));
+        let Curve::Spline { knots, mut points } = c else { panic!("a spline") };
         let mut open = knots.clone();
         open[0] = -1.0;
-        let open = Curve::Spline {
-            knots: open,
-            points: points.clone(),
-        };
-        assert_eq!(
-            reduce_to_points(&open, 4096, 1.0, &[]),
-            Err(Error::Argument)
-        );
+        let open = Curve::Spline { knots: open, points: points.clone() };
+        assert_eq!(reduce_to_points(&open, 4096, 1.0, &[]), Err(Error::Argument));
         points[7][0] = f64::NAN;
         let nan = Curve::Spline { knots, points };
         assert_eq!(reduce_to_points(&nan, 4096, 1.0, &[]), Err(Error::Argument));

@@ -14,14 +14,7 @@ use std::ops::{Add, Div, Mul, Neg, Sub};
 pub const N: usize = 18;
 
 /// What a residual is computed in: plain numbers, or numbers with their derivatives.
-pub trait Num:
-    Copy
-    + Add<Output = Self>
-    + Sub<Output = Self>
-    + Mul<Output = Self>
-    + Div<Output = Self>
-    + Neg<Output = Self>
-{
+pub trait Num: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Div<Output = Self> + Neg<Output = Self> {
     /// A constant, with no derivatives.
     fn num(v: f64) -> Self;
     /// Its plain value.
@@ -68,10 +61,7 @@ impl Dual {
         Dual { v, d }
     }
     fn map(self, v: f64, f: f64) -> Dual {
-        Dual {
-            v,
-            d: self.d.map(|x| x * f),
-        }
+        Dual { v, d: self.d.map(|x| x * f) }
     }
 }
 
@@ -99,9 +89,7 @@ impl Mul for Dual {
     #[allow(clippy::suspicious_arithmetic_impl)]
     fn mul(self, o: Dual) -> Dual {
         let mut d = self.d;
-        d.iter_mut()
-            .zip(o.d)
-            .for_each(|(a, b)| *a = *a * o.v + self.v * b);
+        d.iter_mut().zip(o.d).for_each(|(a, b)| *a = *a * o.v + self.v * b);
         Dual { v: self.v * o.v, d }
     }
 }
@@ -114,9 +102,7 @@ impl Div for Dual {
         // solve refuses.
         let q = self.v / o.v;
         let mut d = self.d;
-        d.iter_mut()
-            .zip(o.d)
-            .for_each(|(a, b)| *a = (*a - q * b) / o.v);
+        d.iter_mut().zip(o.d).for_each(|(a, b)| *a = (*a - q * b) / o.v);
         Dual { v: q, d }
     }
 }
@@ -145,14 +131,9 @@ impl Num for Dual {
         let r2 = self.v * self.v + x.v * x.v;
         let mut d = [0.0; N];
         if r2 > 1e-300 {
-            d.iter_mut()
-                .zip(self.d.iter().zip(x.d))
-                .for_each(|(o, (dy, dx))| *o = (x.v * dy - self.v * dx) / r2);
+            d.iter_mut().zip(self.d.iter().zip(x.d)).for_each(|(o, (dy, dx))| *o = (x.v * dy - self.v * dx) / r2);
         }
-        Dual {
-            v: det::atan2(self.v, x.v),
-            d,
-        }
+        Dual { v: det::atan2(self.v, x.v), d }
     }
 }
 
@@ -170,11 +151,7 @@ pub struct V<T> {
 impl<T: Num> V<T> {
     /// A constant vector from plain coordinates.
     pub fn of([x, y, z]: [f64; 3]) -> V<T> {
-        V {
-            x: T::num(x),
-            y: T::num(y),
-            z: T::num(z),
-        }
+        V { x: T::num(x), y: T::num(y), z: T::num(z) }
     }
     /// The scalar product.
     pub fn dot(self, o: V<T>) -> T {
@@ -183,11 +160,7 @@ impl<T: Num> V<T> {
     /// The vector product.
     #[must_use]
     pub fn cross(self, o: V<T>) -> V<T> {
-        V {
-            x: self.y * o.z - self.z * o.y,
-            y: self.z * o.x - self.x * o.z,
-            z: self.x * o.y - self.y * o.x,
-        }
+        V { x: self.y * o.z - self.z * o.y, y: self.z * o.x - self.x * o.z, z: self.x * o.y - self.y * o.x }
     }
     /// The Euclidean length.
     pub fn len(self) -> T {
@@ -196,11 +169,7 @@ impl<T: Num> V<T> {
     /// Scale every coordinate.
     #[must_use]
     pub fn scale(self, s: T) -> V<T> {
-        V {
-            x: self.x * s,
-            y: self.y * s,
-            z: self.z * s,
-        }
+        V { x: self.x * s, y: self.y * s, z: self.z * s }
     }
     /// The coordinates in order.
     pub fn xyz(self) -> [T; 3] {
@@ -211,22 +180,14 @@ impl<T: Num> V<T> {
 impl<T: Num> Add for V<T> {
     type Output = V<T>;
     fn add(self, o: V<T>) -> V<T> {
-        V {
-            x: self.x + o.x,
-            y: self.y + o.y,
-            z: self.z + o.z,
-        }
+        V { x: self.x + o.x, y: self.y + o.y, z: self.z + o.z }
     }
 }
 
 impl<T: Num> Sub for V<T> {
     type Output = V<T>;
     fn sub(self, o: V<T>) -> V<T> {
-        V {
-            x: self.x - o.x,
-            y: self.y - o.y,
-            z: self.z - o.z,
-        }
+        V { x: self.x - o.x, y: self.y - o.y, z: self.z - o.z }
     }
 }
 
@@ -307,20 +268,10 @@ pub fn plane_reversed(start: V<f64>, end: V<f64>, normal: V<f64>) -> bool {
 
 /// Residuals for a line rising at `value` radians to a plane (0 through pi/2).
 /// At pi/2 use the vector direction, which stays smooth at that angle.
-pub fn plane_angle_residual<T: Num>(
-    start: V<T>,
-    end: V<T>,
-    normal: V<T>,
-    reversed: bool,
-    value: f64,
-) -> Vec<T> {
+pub fn plane_angle_residual<T: Num>(start: V<T>, end: V<T>, normal: V<T>, reversed: bool, value: f64) -> Vec<T> {
     let run = end - start;
     let (u, length) = (unit(run), weight(run.len()));
-    let normal = if reversed {
-        normal.scale(-T::num(1.0))
-    } else {
-        normal
-    };
+    let normal = if reversed { normal.scale(-T::num(1.0)) } else { normal };
     if value >= std::f64::consts::FRAC_PI_2 - 1e-9 {
         (u - normal).scale(length).xyz().to_vec()
     } else {
@@ -354,12 +305,7 @@ struct CornerRound {
     leg_b: f64,
 }
 
-fn corner_round_with_legs(
-    corner: V<f64>,
-    far_a: V<f64>,
-    far_b: V<f64>,
-    radius: f64,
-) -> Result<CornerRound, NoCorner> {
+fn corner_round_with_legs(corner: V<f64>, far_a: V<f64>, far_b: V<f64>, radius: f64) -> Result<CornerRound, NoCorner> {
     let (a, b) = (far_a - corner, far_b - corner);
     let (la, lb) = (a.len(), b.len());
     // A segment shorter than 1e-12 has no direction, the floor `unit` divides by.
@@ -383,18 +329,9 @@ fn corner_round_with_legs(
     let bisector = sum.scale(1.0 / sum.len());
     let setback = radius / det::tan(half);
     let centre = corner + bisector.scale(radius / det::sin(half));
-    let arc = [
-        (corner + u.scale(setback)).xyz(),
-        (centre - bisector.scale(radius)).xyz(),
-        (corner + v.scale(setback)).xyz(),
-    ];
+    let arc = [(corner + u.scale(setback)).xyz(), (centre - bisector.scale(radius)).xyz(), (corner + v.scale(setback)).xyz()];
     if setback.is_finite() && arc.iter().flatten().all(|x| x.is_finite()) {
-        Ok(CornerRound {
-            arc,
-            setback,
-            leg_a: la,
-            leg_b: lb,
-        })
+        Ok(CornerRound { arc, setback, leg_a: la, leg_b: lb })
     } else {
         Err(NoCorner::OutOfRange)
     }
@@ -405,30 +342,15 @@ fn corner_round_with_legs(
 /// end on the second, and the length each segment loses. With θ the angle between the segments
 /// at the corner, each loses `radius` / tan(θ/2), and the centre is `radius` / sin(θ/2) from the
 /// corner along the bisector. The arc lies in the plane of the two segments.
-pub fn corner_round(
-    corner: V<f64>,
-    far_a: V<f64>,
-    far_b: V<f64>,
-    radius: f64,
-) -> Result<([[f64; 3]; 3], f64), NoCorner> {
+pub fn corner_round(corner: V<f64>, far_a: V<f64>, far_b: V<f64>, radius: f64) -> Result<([[f64; 3]; 3], f64), NoCorner> {
     let CornerRound { arc, setback, .. } = corner_round_with_legs(corner, far_a, far_b, radius)?;
     Ok((arc, setback))
 }
 
 /// [`corner_round`], returning [`NoCorner::OutOfRange`] when either leg `[corner, far_a]` or
 /// `[corner, far_b]` is too short to trim back by the fillet's setback.
-pub fn corner_round_fit(
-    corner: V<f64>,
-    far_a: V<f64>,
-    far_b: V<f64>,
-    radius: f64,
-) -> Result<([[f64; 3]; 3], f64), NoCorner> {
-    let CornerRound {
-        arc,
-        setback,
-        leg_a,
-        leg_b,
-    } = corner_round_with_legs(corner, far_a, far_b, radius)?;
+pub fn corner_round_fit(corner: V<f64>, far_a: V<f64>, far_b: V<f64>, radius: f64) -> Result<([[f64; 3]; 3], f64), NoCorner> {
+    let CornerRound { arc, setback, leg_a, leg_b } = corner_round_with_legs(corner, far_a, far_b, radius)?;
     if setback >= leg_a || setback >= leg_b {
         return Err(NoCorner::OutOfRange);
     }
@@ -456,35 +378,18 @@ pub fn frame_normal(x_axis: [f64; 3], y_axis: [f64; 3]) -> [f64; 3] {
 
 /// A point expressed in the plane frame at `origin` with axes `x_axis` and `y_axis`, in the
 /// coordinates that frame is defined in.
-pub fn frame_point(
-    origin: [f64; 3],
-    x_axis: [f64; 3],
-    y_axis: [f64; 3],
-    [u, v]: [f64; 2],
-) -> [f64; 3] {
+pub fn frame_point(origin: [f64; 3], x_axis: [f64; 3], y_axis: [f64; 3], [u, v]: [f64; 2]) -> [f64; 3] {
     (V::of(origin) + V::of(x_axis).scale(u) + V::of(y_axis).scale(v)).xyz()
 }
 
 /// Three points on a planar arc's circle about `c`, starting at the arc's first point `start`,
 /// in the plane frame at `origin` with axes `x_axis` and `y_axis`.
-pub fn frame_arc_circle_points(
-    c: [f64; 2],
-    start: [f64; 2],
-    origin: [f64; 3],
-    x_axis: [f64; 3],
-    y_axis: [f64; 3],
-) -> [[f64; 3]; 3] {
+pub fn frame_arc_circle_points(c: [f64; 2], start: [f64; 2], origin: [f64; 3], x_axis: [f64; 3], y_axis: [f64; 3]) -> [[f64; 3]; 3] {
     let [cx, cy] = c;
     let [ax, ay] = start;
     let (dx, dy) = (ax - cx, ay - cy);
     let radius = (dx * dx + dy * dy).sqrt();
-    circle_points(
-        V::of(frame_point(origin, x_axis, y_axis, c)),
-        V::of(x_axis),
-        V::of(y_axis),
-        radius,
-        det::atan2(dy, dx),
-    )
+    circle_points(V::of(frame_point(origin, x_axis, y_axis, c)), V::of(x_axis), V::of(y_axis), radius, det::atan2(dy, dx))
 }
 
 /// The constraint recipes on the plain values a sketch holds (`cad_values`' points, directions and
@@ -519,24 +424,14 @@ pub mod values {
     /// The arc of radius `radius` that rounds the corner at `corner` between the segments running
     /// to `far_a` and `far_b`, tangent to both: its end on the first segment, its middle point and
     /// its end on the second, and the length each segment loses.
-    pub fn corner_round(
-        corner: Vec3,
-        far_a: Vec3,
-        far_b: Vec3,
-        radius: f64,
-    ) -> Result<([Vec3; 3], f64), NoCorner> {
+    pub fn corner_round(corner: Vec3, far_a: Vec3, far_b: Vec3, radius: f64) -> Result<([Vec3; 3], f64), NoCorner> {
         let (arc, setback) = super::corner_round(of(corner), of(far_a), of(far_b), radius)?;
         Ok((arc.map(|[x, y, z]| Vec3::new(x, y, z)), setback))
     }
 
     /// [`corner_round`], returning [`NoCorner::OutOfRange`] when either leg is no longer than the
     /// required setback.
-    pub fn corner_round_fit(
-        corner: Vec3,
-        far_a: Vec3,
-        far_b: Vec3,
-        radius: f64,
-    ) -> Result<([Vec3; 3], f64), NoCorner> {
+    pub fn corner_round_fit(corner: Vec3, far_a: Vec3, far_b: Vec3, radius: f64) -> Result<([Vec3; 3], f64), NoCorner> {
         let (arc, setback) = super::corner_round_fit(of(corner), of(far_a), of(far_b), radius)?;
         Ok((arc.map(|[x, y, z]| Vec3::new(x, y, z)), setback))
     }
@@ -548,14 +443,7 @@ pub mod values {
 
     /// The three solver operands of a 2D arc's circle through its sketch frame.
     pub fn arc_circle_points(c: [f64; 2], start: [f64; 2], plane: &Plane) -> [Vec3; 3] {
-        super::frame_arc_circle_points(
-            c,
-            start,
-            plane.origin.into(),
-            plane.x.into(),
-            plane.y.into(),
-        )
-        .map(|[x, y, z]| Vec3::new(x, y, z))
+        super::frame_arc_circle_points(c, start, plane.origin.into(), plane.x.into(), plane.y.into()).map(|[x, y, z]| Vec3::new(x, y, z))
     }
 
     /// The normal of an orthonormal plane.
@@ -566,12 +454,7 @@ pub mod values {
 
     /// A point of the sketch through its orthonormal plane.
     pub fn plane_point(plane: &Plane, point: Vec2) -> Vec3 {
-        let [x, y, z] = super::frame_point(
-            plane.origin.into(),
-            plane.x.into(),
-            plane.y.into(),
-            [point.x, point.y],
-        );
+        let [x, y, z] = super::frame_point(plane.origin.into(), plane.x.into(), plane.y.into(), [point.x, point.y]);
         Vec3::new(x, y, z)
     }
 }
@@ -599,18 +482,10 @@ mod tests {
         let pts = [[1.2, -0.7, 3.4], [2.8, 1.9, -0.5], [5.1, 2.3, 4.6]];
         let v_dual = |k: usize| {
             let p = pts[k];
-            V {
-                x: Dual::var(p[0], 3 * k),
-                y: Dual::var(p[1], 3 * k + 1),
-                z: Dual::var(p[2], 3 * k + 2),
-            }
+            V { x: Dual::var(p[0], 3 * k), y: Dual::var(p[1], 3 * k + 1), z: Dual::var(p[2], 3 * k + 2) }
         };
         let dual = arc_midpoint(v_dual(0), v_dual(1), v_dual(2));
-        let plain = arc_midpoint(
-            V::<f64>::of(pts[0]),
-            V::<f64>::of(pts[1]),
-            V::<f64>::of(pts[2]),
-        );
+        let plain = arc_midpoint(V::<f64>::of(pts[0]), V::<f64>::of(pts[1]), V::<f64>::of(pts[2]));
         assert!((dual.v - plain).abs() < 1e-12);
 
         let h = 1e-7;
@@ -620,20 +495,10 @@ mod tests {
                 let mut minus = pts;
                 plus[k][axis] += h;
                 minus[k][axis] -= h;
-                let fd = (arc_midpoint(
-                    V::<f64>::of(plus[0]),
-                    V::<f64>::of(plus[1]),
-                    V::<f64>::of(plus[2]),
-                ) - arc_midpoint(
-                    V::<f64>::of(minus[0]),
-                    V::<f64>::of(minus[1]),
-                    V::<f64>::of(minus[2]),
-                )) / (2.0 * h);
-                assert!(
-                    (dual.d[3 * k + axis] - fd).abs() < 1e-8,
-                    "k={k} axis={axis}: {} vs {fd}",
-                    dual.d[3 * k + axis]
-                );
+                let fd = (arc_midpoint(V::<f64>::of(plus[0]), V::<f64>::of(plus[1]), V::<f64>::of(plus[2]))
+                    - arc_midpoint(V::<f64>::of(minus[0]), V::<f64>::of(minus[1]), V::<f64>::of(minus[2])))
+                    / (2.0 * h);
+                assert!((dual.d[3 * k + axis] - fd).abs() < 1e-8, "k={k} axis={axis}: {} vs {fd}", dual.d[3 * k + axis]);
             }
         }
     }
@@ -648,14 +513,8 @@ mod tests {
         assert!((arc[0][0] - 3.0).abs() < 1e-12 && (arc[2][1] - 3.0).abs() < 1e-12);
 
         // Setback equal to or larger than a leg is rejected as OutOfRange.
-        assert_eq!(
-            corner_round_fit(corner, far_a, far_b, 10.0),
-            Err(NoCorner::OutOfRange)
-        );
-        assert_eq!(
-            corner_round_fit(corner, far_a, far_b, 12.0),
-            Err(NoCorner::OutOfRange)
-        );
+        assert_eq!(corner_round_fit(corner, far_a, far_b, 10.0), Err(NoCorner::OutOfRange));
+        assert_eq!(corner_round_fit(corner, far_a, far_b, 12.0), Err(NoCorner::OutOfRange));
 
         assert!(distinct_points(corner, V::of([0.0, 0.0, 1e-5]), 1e-6));
         assert!(!distinct_points(corner, V::of([0.0, 0.0, 1e-7]), 1e-6));

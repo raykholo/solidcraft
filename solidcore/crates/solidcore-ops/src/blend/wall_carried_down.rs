@@ -11,23 +11,22 @@
 //!   on (the wedges left out), less the walls' foot carried down, taken off the body;
 //! - the pieces joined, the result checked, and the body takes it.
 
+use solidcore::EntityRef;
 use solidcore::blend::wall_carried_down::{
-    edge_between, lie_on, marks_of, may_apply, plan, same_volume, stands_upright, Prism, Stroke,
-    TangentEnd, WallCarriedDown,
+    Prism, Stroke, TangentEnd, WallCarriedDown, edge_between, lie_on, marks_of, may_apply, plan, same_volume, stands_upright,
 };
 use solidcore::geom::attribute::{Attribute, AttributeHandle, Behavior};
 use solidcore::math::Vec3;
 use solidcore::topology::{Brep, EdgeId};
-use solidcore::EntityRef;
 
 use super::{
-    blend_expect, blend_impl_in, done, picked_on, untagged, Asked, Blend, BlendOptions, Blended,
-    Corners, EdgeTurn, InTurn, Picked, TurnMade, PICKED_ID, TURN_MADE_ID,
+    Asked, Blend, BlendOptions, Blended, Corners, EdgeTurn, InTurn, PICKED_ID, Picked, TURN_MADE_ID, TurnMade, blend_expect, blend_impl_in, done,
+    picked_on, untagged,
 };
 use crate::body::{Body, Expect};
-use crate::boolean::{boolean_with, BooleanOp};
+use crate::boolean::{BooleanOp, boolean_with};
 use crate::session::{read_body, with_body};
-use crate::sweep::{extrude, Curve, DraftCorner};
+use crate::sweep::{Curve, DraftCorner, extrude};
 use crate::{Error, FitKind, Result, RoomReason};
 
 /// The call's name in the session's records.
@@ -44,34 +43,13 @@ fn prism(tool: &Prism) -> Result<Body> {
         .profile
         .iter()
         .map(|stroke| match *stroke {
-            Stroke::Line { start, end } => Curve::Line {
-                start: xyz(start),
-                end: xyz(end),
-            },
-            Stroke::Arc {
-                centre,
-                axis,
-                reference,
-                radius,
-                angle,
-            } => Curve::Arc {
-                center: xyz(centre),
-                axis: xyz(axis),
-                reference: xyz(reference),
-                radius,
-                start: 0.0,
-                end: angle,
-            },
+            Stroke::Line { start, end } => Curve::Line { start: xyz(start), end: xyz(end) },
+            Stroke::Arc { centre, axis, reference, radius, angle } => {
+                Curve::Arc { center: xyz(centre), axis: xyz(axis), reference: xyz(reference), radius, start: 0.0, end: angle }
+            }
         })
         .collect();
-    extrude(
-        &profile,
-        xyz(tool.direction),
-        tool.distance,
-        0.0,
-        DraftCorner::default(),
-        true,
-    )
+    extrude(&profile, xyz(tool.direction), tool.distance, 0.0, DraftCorner::default(), true)
 }
 
 /// The native edges at `edges` of `edge_order`, if every one is an edge of `b`.
@@ -92,10 +70,7 @@ fn mark_made(body: &Body, made: &[usize]) -> Result<()> {
         let faces = b.face_list().to_vec();
         for &i in made {
             if let Some(&f) = faces.get(i) {
-                b.add_attribute(
-                    EntityRef::Face(f),
-                    Attribute::application(TURN_MADE_ID, Behavior::Copy, TurnMade),
-                )?;
+                b.add_attribute(EntityRef::Face(f), Attribute::application(TURN_MADE_ID, Behavior::Copy, TurnMade))?;
             }
         }
         Ok(Ok::<_, Error>(()))
@@ -106,9 +81,7 @@ fn mark_made(body: &Body, made: &[usize]) -> Result<()> {
 fn place_between(body: &Body, ends: [Vec3; 2], tol: f64) -> Result<Option<usize>> {
     with_body(CALL, body, |_, b| {
         let found = edge_between(b, ends, tol)?;
-        Ok(Ok::<_, Error>(
-            found.and_then(|e| b.edge_list().iter().position(|n| *n == e)),
-        ))
+        Ok(Ok::<_, Error>(found.and_then(|e| b.edge_list().iter().position(|n| *n == e))))
     })?
 }
 
@@ -132,28 +105,15 @@ fn less(body: Body, tools: &[Body], options: BlendOptions) -> Result<Option<Body
 /// The local model of a tangent end rounded and kept inside its wedge, with the wedge; `None`
 /// where the model does not build, does not agree with `body` inside the wedge, or its round is
 /// refused.
-fn end_piece(
-    body: &Body,
-    plan: &WallCarriedDown,
-    end: &TangentEnd,
-    size: f64,
-    options: BlendOptions,
-) -> Result<Option<(Body, Body)>> {
-    let Some(model) = bool_op(
-        prism(&end.lower)?,
-        prism(&end.upper)?,
-        BooleanOp::Union,
-        options,
-    )?
-    else {
+fn end_piece(body: &Body, plan: &WallCarriedDown, end: &TangentEnd, size: f64, options: BlendOptions) -> Result<Option<(Body, Body)>> {
+    let Some(model) = bool_op(prism(&end.lower)?, prism(&end.upper)?, BooleanOp::Union, options)? else {
         return Ok(None);
     };
     // the body is the model inside the wedge, above the face as below it
     let around = prism(&end.around)?;
-    let (Some(of_body), Some(of_model)) = (
-        bool_op(body.copy()?, around.copy()?, BooleanOp::Intersect, options)?,
-        bool_op(model.copy()?, around, BooleanOp::Intersect, options)?,
-    ) else {
+    let (Some(of_body), Some(of_model)) =
+        (bool_op(body.copy()?, around.copy()?, BooleanOp::Intersect, options)?, bool_op(model.copy()?, around, BooleanOp::Intersect, options)?)
+    else {
         return Ok(None);
     };
     if !same_volume(of_body.volume(1e-9)?, of_model.volume(1e-9)?) {
@@ -162,18 +122,7 @@ fn end_piece(
     let Some(place) = place_between(&model, end.edge, plan.tol)? else {
         return Ok(None);
     };
-    let made = blend_impl_in(
-        &model,
-        None,
-        Blend::Round,
-        &[place],
-        &[size],
-        &[],
-        &[],
-        Corners::Filled,
-        options,
-        InTurn::Yes,
-    )?;
+    let made = blend_impl_in(&model, None, Blend::Round, &[place], &[size], &[], &[], Corners::Filled, options, InTurn::Yes)?;
     mark_made(&model, &made.made)?;
     let wedge = prism(&end.wedge)?;
     let Some(piece) = bool_op(model, wedge.copy()?, BooleanOp::Intersect, options)? else {
@@ -193,10 +142,7 @@ fn no_new_failure(before: &[u32], after: &[u32]) -> bool {
 
 /// Whether `e` stops the call: a cancellation, fuel run out, or `body` changed meanwhile.
 fn stops(e: &Error) -> bool {
-    matches!(
-        e,
-        Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile
-    )
+    matches!(e, Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)
 }
 
 /// The refusal where the event holds and its construction does not build: too large, running
@@ -205,11 +151,7 @@ fn stops(e: &Error) -> bool {
 /// that is less than `size` (the blend's own pass builds at it before naming it), else none.
 fn refusal(plan: &WallCarriedDown, size: f64) -> Error {
     Error::TooLarge {
-        size: if plan.fits > 0.0 && plan.fits < size {
-            plan.fits
-        } else {
-            0.0
-        },
+        size: if plan.fits > 0.0 && plan.fits < size { plan.fits } else { 0.0 },
         kind: FitKind::Radius,
         at: Some(xyz(plan.at)),
         face: None,
@@ -234,17 +176,8 @@ fn refusal(plan: &WallCarriedDown, size: f64) -> Error {
 /// model check the body passes, or the blends' finish contract (the caller's judge with it)
 /// refuses it. A cancellation, and a session running out of fuel; [`Error::ChangedMeanwhile`]
 /// where another call changed `body` since the copy.
-pub(super) fn round_ending_under_a_wall(
-    body: &Body,
-    asked: Asked<'_>,
-    options: BlendOptions,
-) -> Result<Option<Blended>> {
-    let Asked {
-        order,
-        edges,
-        each,
-        edge_turns,
-    } = asked;
+pub(super) fn round_ending_under_a_wall(body: &Body, asked: Asked<'_>, options: BlendOptions) -> Result<Option<Blended>> {
+    let Asked { order, edges, each, edge_turns } = asked;
     let Some((&size, rest)) = each.split_first() else {
         return Ok(None);
     };
@@ -271,9 +204,7 @@ pub(super) fn round_ending_under_a_wall(
         (copy, None, seen)
     };
     let planned = with_body(CALL, &snapshot, |k, b| {
-        let edge_order = copied_order
-            .as_ref()
-            .map_or_else(|| b.edge_list().to_vec(), |o| o.edges.clone());
+        let edge_order = copied_order.as_ref().map_or_else(|| b.edge_list().to_vec(), |o| o.edges.clone());
         let Some(picked) = picked(b, &edge_order, edges) else {
             return Ok(Ok(None));
         };
@@ -290,10 +221,7 @@ pub(super) fn round_ending_under_a_wall(
         for (e, from) in &plan.carried_on {
             places.push((native.iter().position(|n| n == e), *from));
         }
-        let places: Option<Vec<(usize, usize)>> = places
-            .into_iter()
-            .map(|(place, from)| place.map(|p| (p, from)))
-            .collect();
+        let places: Option<Vec<(usize, usize)>> = places.into_iter().map(|(place, from)| place.map(|p| (p, from))).collect();
         let expect = blend_expect(k, b, options.contract)?.judged_by(options.judge);
         Ok(Ok::<_, Error>(places.map(|places| (plan, places, expect))))
     })??;
@@ -302,13 +230,7 @@ pub(super) fn round_ending_under_a_wall(
     };
     // from here the event holds: this is the round's one construction, and where it does not
     // build that is the answer
-    let laid = Laid {
-        snapshot: &snapshot,
-        plan: &plan,
-        places: &places,
-        edge_turns,
-        size,
-    };
+    let laid = Laid { snapshot: &snapshot, plan: &plan, places: &places, edge_turns, size };
     let (out, made) = match build(laid, options, expect) {
         Ok(Some(built)) => built,
         Err(e) if stops(&e) => return Err(e),
@@ -317,11 +239,7 @@ pub(super) fn round_ending_under_a_wall(
     if !body.take_from_unchanged(&out, seen) {
         return Err(Error::ChangedMeanwhile);
     }
-    Ok(Some(Blended {
-        dropped: vec![false; edges.len()],
-        holes: Vec::new(),
-        made,
-    }))
+    Ok(Some(Blended { dropped: vec![false; edges.len()], holes: Vec::new(), made }))
 }
 
 /// What [`build`] builds from: the copy of the body, the kernel's plan, the edges to round (by
@@ -343,23 +261,10 @@ struct Laid<'a> {
 /// the caller's judge; the result is held to the blends' finish contract under `expect`, the
 /// judge with it.
 #[allow(clippy::too_many_lines)] // the steps of one construction, in order
-fn build(
-    laid: Laid<'_>,
-    options: BlendOptions,
-    expect: Expect,
-) -> Result<Option<(Body, Vec<usize>)>> {
-    let Laid {
-        snapshot,
-        plan,
-        places,
-        edge_turns,
-        size,
-    } = laid;
+fn build(laid: Laid<'_>, options: BlendOptions, expect: Expect) -> Result<Option<(Body, Vec<usize>)>> {
+    let Laid { snapshot, plan, places, edge_turns, size } = laid;
     let contract = options.contract;
-    let options = BlendOptions {
-        judge: None,
-        ..options
-    };
+    let options = BlendOptions { judge: None, ..options };
     // the pieces at the touch points, and their wedges
     let (mut pieces, mut wedges) = (Vec::new(), Vec::new());
     for end in &plan.ends {
@@ -380,10 +285,7 @@ fn build(
             let Some(&e) = native.get(*place) else {
                 return Ok(Err(Error::Exception));
             };
-            b.add_attribute(
-                EntityRef::Edge(e),
-                Attribute::application(PICKED_ID, Behavior::Copy, Picked(i)),
-            )?;
+            b.add_attribute(EntityRef::Edge(e), Attribute::application(PICKED_ID, Behavior::Copy, Picked(i)))?;
         }
         Ok(Ok(()))
     })??;
@@ -442,18 +344,7 @@ fn build(
     // what the round takes off it
     let rounded = lowered.copy()?;
     let sizes = vec![size; at.len()];
-    let made = blend_impl_in(
-        &rounded,
-        None,
-        Blend::Round,
-        &at,
-        &sizes,
-        &turns,
-        &[],
-        Corners::Filled,
-        options,
-        InTurn::Yes,
-    )?;
+    let made = blend_impl_in(&rounded, None, Blend::Round, &at, &sizes, &turns, &[], Corners::Filled, options, InTurn::Yes)?;
     mark_made(&rounded, &made.made)?;
     let Some(taken) = bool_op(lowered, rounded, BooleanOp::Subtract, options)? else {
         return Ok(None);
@@ -465,24 +356,10 @@ fn build(
     }
     // the walls' foot: the body's section just above the face, upright that far up, carried
     // down
-    let Some(foot) = bool_op(
-        snapshot.copy()?,
-        prism(&plan.foot)?,
-        BooleanOp::Intersect,
-        options,
-    )?
-    else {
+    let Some(foot) = bool_op(snapshot.copy()?, prism(&plan.foot)?, BooleanOp::Intersect, options)? else {
         return Ok(None);
     };
-    let upright = with_body(CALL, &foot, |_, b| {
-        Ok(Ok::<_, Error>(stands_upright(
-            b,
-            plan.up,
-            plan.level,
-            plan.foot_height,
-            plan.tol,
-        )?))
-    })??;
+    let upright = with_body(CALL, &foot, |_, b| Ok(Ok::<_, Error>(stands_upright(b, plan.up, plan.level, plan.foot_height, plan.tol)?)))??;
     if !upright {
         return Ok(None);
     }
@@ -509,12 +386,8 @@ fn build(
         untagged(b)?;
         let mut made = Vec::new();
         for (i, f) in b.face_list().to_vec().into_iter().enumerate() {
-            let marks: Vec<AttributeHandle> = b
-                .entity_attributes(EntityRef::Face(f))
-                .iter()
-                .filter(|(_, a)| a.attribute_id() == TURN_MADE_ID)
-                .map(|&(h, _)| h)
-                .collect();
+            let marks: Vec<AttributeHandle> =
+                b.entity_attributes(EntityRef::Face(f)).iter().filter(|(_, a)| a.attribute_id() == TURN_MADE_ID).map(|&(h, _)| h).collect();
             if !marks.is_empty() {
                 made.push(i);
             }

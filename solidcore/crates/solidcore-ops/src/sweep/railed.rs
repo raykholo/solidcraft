@@ -2,20 +2,19 @@
 //! [`solidcore::sweep::loft_rails`] and [`solidcore::sweep::section_blend`] behind ops. Ops
 //! converts and checks shapes and maps the kernel's refusals; it computes no geometry.
 
+use solidcore::Vec3;
 use solidcore::geom::geom_utility::p2::segment_segment_closest_point;
 use solidcore::geom::tol::USE_DEFAULT;
 use solidcore::sweep::loft_rails::{
-    arc_nurbs as kernel_arc_nurbs, loft_rails as kernel_loft_rails,
-    loft_rails_space as kernel_loft_rails_space, polyline, RailLoftOptions,
-    RailSection as KernelSection, SpaceRailSection as KernelSpaceSection, DEFAULT_MAX_WIRES,
+    DEFAULT_MAX_WIRES, RailLoftOptions, RailSection as KernelSection, SpaceRailSection as KernelSpaceSection, arc_nurbs as kernel_arc_nurbs,
+    loft_rails as kernel_loft_rails, loft_rails_space as kernel_loft_rails_space, polyline,
 };
-use solidcore::sweep::section_blend::{section_blend_surface, EndOrder, SectionFrame};
+use solidcore::sweep::section_blend::{EndOrder, SectionFrame, section_blend_surface};
 use solidcore::sweep::stations::RailFit as KernelRailFit;
 use solidcore::topology::brep::p3::new_brep;
-use solidcore::Vec3;
 
-use super::{making, parse, Curve};
-use crate::body::{finish_closed, Body, Expect};
+use super::{Curve, making, parse};
+use crate::body::{Body, Expect, finish_closed};
 use crate::error::status;
 use crate::{Error, Result};
 pub use solidcore::sweep::loft_rails::Tolerance;
@@ -74,21 +73,13 @@ impl RailLoft {
     /// kernel's default wires.
     #[must_use]
     pub const fn new(tolerance: f64) -> Self {
-        Self {
-            fit: RailFit::Scale,
-            tolerance: Tolerance::Absolute(tolerance),
-            max_wires: DEFAULT_MAX_WIRES,
-            cap: true,
-        }
+        Self { fit: RailFit::Scale, tolerance: Tolerance::Absolute(tolerance), max_wires: DEFAULT_MAX_WIRES, cap: true }
     }
 
     /// A capped loft scaled by its rails, certified within `fraction` of the loft's size.
     #[must_use]
     pub const fn relative(fraction: f64) -> Self {
-        Self {
-            tolerance: Tolerance::Relative(fraction),
-            ..Self::new(0.0)
-        }
+        Self { tolerance: Tolerance::Relative(fraction), ..Self::new(0.0) }
     }
 }
 
@@ -107,11 +98,7 @@ pub fn loft_rails(sections: &[RailSection], rails: &[Curve], how: &RailLoft) -> 
     {
         return Err(Error::Argument);
     }
-    let all: Vec<Curve> = sections
-        .iter()
-        .flat_map(|s| s.curves.iter().cloned())
-        .chain(rails.iter().cloned())
-        .collect();
+    let all: Vec<Curve> = sections.iter().flat_map(|s| s.curves.iter().cloned()).chain(rails.iter().cloned()).collect();
     making("loft_rails", |k| {
         let made = match parse(k, &all) {
             Ok(m) => m,
@@ -147,15 +134,7 @@ pub fn loft_rails(sections: &[RailSection], rails: &[Curve], how: &RailLoft) -> 
             max_wires: how.max_wires,
         };
         match kernel_loft_rails(k, &kernel_sections, &rail_refs, &opts) {
-            Ok(made) => finish_closed(
-                k,
-                made.skin.brep,
-                if how.cap {
-                    Expect::SOLID
-                } else {
-                    Expect::FACES
-                },
-            ),
+            Ok(made) => finish_closed(k, made.skin.brep, if how.cap { Expect::SOLID } else { Expect::FACES }),
             Err(e) => Ok(Err(refused(e))),
         }
     })
@@ -166,21 +145,13 @@ pub fn loft_rails(sections: &[RailSection], rails: &[Curve], how: &RailLoft) -> 
 ///
 /// # Errors
 /// As [`loft_rails`].
-pub fn loft_rails_space(
-    sections: &[SpaceRailSection],
-    rails: &[Curve],
-    how: &RailLoft,
-) -> Result<Body> {
+pub fn loft_rails_space(sections: &[SpaceRailSection], rails: &[Curve], how: &RailLoft) -> Result<Body> {
     if !(2..=solidcore::sweep::loft_rails::MAX_SECTIONS).contains(&sections.len())
         || !(1..=solidcore::sweep::loft_rails::MAX_RAILS).contains(&rails.len())
     {
         return Err(Error::Argument);
     }
-    let all: Vec<Curve> = sections
-        .iter()
-        .flat_map(|s| s.curves.iter().cloned())
-        .chain(rails.iter().cloned())
-        .collect();
+    let all: Vec<Curve> = sections.iter().flat_map(|s| s.curves.iter().cloned()).chain(rails.iter().cloned()).collect();
     making("loft_rails", |k| {
         let made = match parse(k, &all) {
             Ok(m) => m,
@@ -195,9 +166,7 @@ pub fn loft_rails_space(
             };
             at += n;
             kernel_sections.push(KernelSpaceSection {
-                plane: s
-                    .plane
-                    .map(|(o, n)| (Vec3::new(o[0], o[1], o[2]), Vec3::new(n[0], n[1], n[2]))),
+                plane: s.plane.map(|(o, n)| (Vec3::new(o[0], o[1], o[2]), Vec3::new(n[0], n[1], n[2]))),
                 curves: curves.iter().collect(),
             });
         }
@@ -217,15 +186,7 @@ pub fn loft_rails_space(
             max_wires: how.max_wires,
         };
         match kernel_loft_rails_space(k, &kernel_sections, &rail_refs, &opts) {
-            Ok(made) => finish_closed(
-                k,
-                made.skin.brep,
-                if how.cap {
-                    Expect::SOLID
-                } else {
-                    Expect::FACES
-                },
-            ),
+            Ok(made) => finish_closed(k, made.skin.brep, if how.cap { Expect::SOLID } else { Expect::FACES }),
             Err(e) => Ok(Err(refused(e))),
         }
     })
@@ -239,10 +200,7 @@ pub fn loft_rails_space(
 /// # Errors
 /// [`Error::Refused`] in the kernel's words for a curve not valid or a column whose curves do
 /// not pair.
-pub fn refine_for_rails(
-    columns: &[Vec<super::LoftCurve>],
-    rails: usize,
-) -> Result<Vec<Vec<super::LoftCurve>>> {
+pub fn refine_for_rails(columns: &[Vec<super::LoftCurve>], rails: usize) -> Result<Vec<Vec<super::LoftCurve>>> {
     solidcore::sweep::loft_rails::refine_for_rails(columns, rails).map_err(refused)
 }
 
@@ -264,8 +222,7 @@ pub fn warp_rail_station(
 ) -> Result<Vec<super::LoftCurve>> {
     let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
     let pairs: Vec<(Vec3, Vec3)> = pairs.iter().map(|(p, q)| (v(*p), v(*q))).collect();
-    solidcore::sweep::loft_rails::warp_rail_station(station, gs, &pairs, v(normal), size)
-        .map_err(refused)
+    solidcore::sweep::loft_rails::warp_rail_station(station, gs, &pairs, v(normal), size).map_err(refused)
 }
 
 /// A plane a railed loft's stations keep: a point of it and its unit normal
@@ -286,20 +243,13 @@ pub struct SidePlane {
 /// application that makes a loft's stations and moves them with [`move_rail_station`]. It never
 /// refuses a loft: a curve not valid or a value not finite keeps no plane.
 #[must_use]
-pub fn loft_side_planes(
-    columns: &[Vec<super::LoftCurve>],
-    rails: &[Vec<[f64; 3]>],
-    size: f64,
-) -> Vec<SidePlane> {
+pub fn loft_side_planes(columns: &[Vec<super::LoftCurve>], rails: &[Vec<[f64; 3]>], size: f64) -> Vec<SidePlane> {
     let v = |p: &[f64; 3]| Vec3::new(p[0], p[1], p[2]);
     let rails: Vec<Vec<Vec3>> = rails.iter().map(|r| r.iter().map(v).collect()).collect();
     let arr = |p: Vec3| [p.x, p.y, p.z];
     solidcore::sweep::loft_rails::loft_side_planes(columns, &rails, size)
         .into_iter()
-        .map(|p| SidePlane {
-            origin: arr(p.origin),
-            normal: arr(p.normal),
-        })
+        .map(|p| SidePlane { origin: arr(p.origin), normal: arr(p.normal) })
         .collect()
 }
 
@@ -329,27 +279,12 @@ pub fn move_rail_station(
     use solidcore::sweep::loft_rails::side_planes::SidePlane as KernelPlane;
     let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
     let pairs: Vec<(Vec3, Vec3)> = pairs.iter().map(|(p, q)| (v(*p), v(*q))).collect();
-    let planes: Vec<KernelPlane> = planes
-        .iter()
-        .map(|p| KernelPlane {
-            origin: v(p.origin),
-            normal: v(p.normal),
-        })
-        .collect();
+    let planes: Vec<KernelPlane> = planes.iter().map(|p| KernelPlane { origin: v(p.origin), normal: v(p.normal) }).collect();
     let fit = match fit {
         RailFit::Scale => KernelRailFit::Scale,
         RailFit::Stretch => KernelRailFit::Stretch,
     };
-    solidcore::sweep::loft_rails::move_rail_station(
-        station,
-        &pairs,
-        v(middle),
-        v(dir),
-        fit,
-        size,
-        &planes,
-    )
-    .map_err(refused)
+    solidcore::sweep::loft_rails::move_rail_station(station, &pairs, v(middle), v(dir), fit, size, &planes).map_err(refused)
 }
 
 /// A guide rail through `points` in order: solidcore's [`polyline`] (a degree-1 curve through
@@ -363,22 +298,10 @@ pub fn polyline_rail(points: &[[f64; 3]]) -> Result<Curve> {
     let base = rail.b_spline_base().ok_or(Error::Argument)?;
     let degree = base.degree().map_err(refused)?;
     let (unique, mult) = base.knots(None).map_err(refused)?;
-    let knots: Vec<f64> = unique
-        .iter()
-        .zip(&mult)
-        .flat_map(|(u, m)| std::iter::repeat_n(*u, *m))
-        .collect();
+    let knots: Vec<f64> = unique.iter().zip(&mult).flat_map(|(u, m)| std::iter::repeat_n(*u, *m)).collect();
     let (cp, weights) = base.control_polygon().map_err(refused)?;
-    let points = cp
-        .iter()
-        .enumerate()
-        .map(|(i, q)| [q.x, q.y, q.z, weights.get(i).copied().unwrap_or(1.0)])
-        .collect();
-    Ok(Curve::Nurbs {
-        degree,
-        points,
-        knots,
-    })
+    let points = cp.iter().enumerate().map(|(i, q)| [q.x, q.y, q.z, weights.get(i).copied().unwrap_or(1.0)]).collect();
+    Ok(Curve::Nurbs { degree, points, knots })
 }
 
 /// A 3D circular arc from `start` about `center` and `axis` turning by `sweep` radians as a
@@ -387,18 +310,8 @@ pub fn polyline_rail(points: &[[f64; 3]]) -> Result<Curve> {
 ///
 /// # Errors
 /// [`Error::Argument`] for a non-finite coordinate or sweep; the kernel's refusal otherwise.
-pub fn arc_nurbs(
-    start: [f64; 3],
-    center: [f64; 3],
-    axis: [f64; 3],
-    sweep: f64,
-) -> Result<(Vec<f64>, Vec<[f64; 4]>)> {
-    if ![start, center, axis]
-        .iter()
-        .flatten()
-        .all(|x| x.is_finite())
-        || !sweep.is_finite()
-    {
+pub fn arc_nurbs(start: [f64; 3], center: [f64; 3], axis: [f64; 3], sweep: f64) -> Result<(Vec<f64>, Vec<[f64; 4]>)> {
+    if ![start, center, axis].iter().flatten().all(|x| x.is_finite()) || !sweep.is_finite() {
         return Err(Error::Argument);
     }
     let v = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
@@ -410,12 +323,7 @@ pub fn arc_nurbs(
 ///
 /// # Errors
 /// [`Error::Argument`] for a non-finite coordinate; the kernel's refusal otherwise.
-pub fn segment_segment_closest(
-    a0: [f64; 3],
-    a1: [f64; 3],
-    b0: [f64; 3],
-    b1: [f64; 3],
-) -> Result<(f64, f64)> {
+pub fn segment_segment_closest(a0: [f64; 3], a1: [f64; 3], b0: [f64; 3], b1: [f64; 3]) -> Result<(f64, f64)> {
     if ![a0, a1, b0, b1].iter().flatten().all(|x| x.is_finite()) {
         return Err(Error::Argument);
     }
@@ -466,24 +374,11 @@ pub struct BlendFrame {
 /// [`Error::Argument`] for a frame not finite; the kernel's refusals ([`Error::Refused`] in its
 /// words for input it refuses, else by their status);
 /// [`Error::Empty`].
-pub fn loft_blend(
-    sections: &[Vec<BlendFrame>],
-    orders: [Continuity; 2],
-    crown: [f64; 2],
-) -> Result<Body> {
+pub fn loft_blend(sections: &[Vec<BlendFrame>], orders: [Continuity; 2], crown: [f64; 2]) -> Result<Body> {
     let v = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
     let frames: Vec<Vec<SectionFrame>> = sections
         .iter()
-        .map(|s| {
-            s.iter()
-                .map(|f| SectionFrame {
-                    p: v(f.p),
-                    leave: v(f.leave),
-                    bend: v(f.bend),
-                    bend_change: v(f.bend_change),
-                })
-                .collect()
-        })
+        .map(|s| s.iter().map(|f| SectionFrame { p: v(f.p), leave: v(f.leave), bend: v(f.bend), bend_change: v(f.bend_change) }).collect())
         .collect();
     let order = |c: Continuity| match c {
         Continuity::G0 => EndOrder::G0,
@@ -492,15 +387,12 @@ pub fn loft_blend(
         Continuity::G3 => EndOrder::G3,
     };
     making("loft_blend", |k| {
-        let surface =
-            match section_blend_surface(frames, [order(orders[0]), order(orders[1])], crown) {
-                Ok(s) => s,
-                Err(e) => return Ok(Err(status(e))),
-            };
+        let surface = match section_blend_surface(frames, [order(orders[0]), order(orders[1])], crown) {
+            Ok(s) => s,
+            Err(e) => return Ok(Err(status(e))),
+        };
         let mut b = new_brep(k, USE_DEFAULT, USE_DEFAULT)?;
-        if let Err(e) =
-            solidcore::blend::fillet_executive::api::create_face_from_surface(k, &mut b, &surface)
-        {
+        if let Err(e) = solidcore::blend::fillet_executive::api::create_face_from_surface(k, &mut b, &surface) {
             return Ok(Err(status(e)));
         }
         b.refresh_cached_topology();
@@ -510,20 +402,11 @@ pub fn loft_blend(
 
 /// The kernel's refusal of a railed loft as ops' error.
 pub(super) fn refused(e: solidcore::SolidError) -> Error {
-    use solidcore::error::sweep::SweepFailure;
     use solidcore::error::Reason;
+    use solidcore::error::sweep::SweepFailure;
     if let solidcore::SolidError::Failed(f) = &e {
-        if let Reason::Sweep(SweepFailure::RailPastStationCap {
-            asked,
-            reached,
-            wires,
-        }) = f.reason
-        {
-            return Error::RailPastTolerance {
-                asked,
-                reached,
-                wires,
-            };
+        if let Reason::Sweep(SweepFailure::RailPastStationCap { asked, reached, wires }) = f.reason {
+            return Error::RailPastTolerance { asked, reached, wires };
         }
     }
     status(e)
@@ -538,13 +421,7 @@ pub(super) fn refused(e: solidcore::SolidError) -> Error {
 /// # Errors
 /// [`Error::Argument`] for an edge index not in the body; the kernel's refusals
 /// ([`Error::Refused`] in its words for input it refuses, else by their status).
-pub fn section_frames(
-    body: &Body,
-    edges: &[usize],
-    leave: [f64; 3],
-    stations: usize,
-    min_in_plane: f64,
-) -> Result<Vec<BlendFrame>> {
+pub fn section_frames(body: &Body, edges: &[usize], leave: [f64; 3], stations: usize, min_in_plane: f64) -> Result<Vec<BlendFrame>> {
     section_frames_ordered(body, None, edges, leave, stations, min_in_plane)
 }
 
@@ -561,7 +438,7 @@ pub fn section_frames_ordered(
     stations: usize,
     min_in_plane: f64,
 ) -> Result<Vec<BlendFrame>> {
-    use solidcore::sweep::section_blend::{section_frames as kernel_frames, FrameOptions};
+    use solidcore::sweep::section_blend::{FrameOptions, section_frames as kernel_frames};
     let arr = |v: Vec3| [v.x, v.y, v.z];
     crate::session::read_body("section_frames", body, |k, b| {
         let list = b.edge_list();
@@ -576,24 +453,14 @@ pub fn section_frames_ordered(
             };
             chain.push(e);
         }
-        let opts = FrameOptions {
-            stations,
-            min_in_plane,
-        };
-        Ok(
-            match kernel_frames(k, b, &chain, Vec3::new(leave[0], leave[1], leave[2]), &opts) {
-                Ok(frames) => Ok(frames
-                    .into_iter()
-                    .map(|f| BlendFrame {
-                        p: arr(f.p),
-                        leave: arr(f.leave),
-                        bend: arr(f.bend),
-                        bend_change: arr(f.bend_change),
-                    })
-                    .collect()),
-                Err(e) => Err(status(e)),
-            },
-        )
+        let opts = FrameOptions { stations, min_in_plane };
+        Ok(match kernel_frames(k, b, &chain, Vec3::new(leave[0], leave[1], leave[2]), &opts) {
+            Ok(frames) => Ok(frames
+                .into_iter()
+                .map(|f| BlendFrame { p: arr(f.p), leave: arr(f.leave), bend: arr(f.bend), bend_change: arr(f.bend_change) })
+                .collect()),
+            Err(e) => Err(status(e)),
+        })
     })?
 }
 
@@ -605,11 +472,7 @@ pub fn section_frames_ordered(
 /// # Errors
 /// The kernel's refusals ([`Error::Refused`] in its words: stations out of range, a point or
 /// `leave` not finite, a chain of no length).
-pub fn point_frames(
-    points: &[[f64; 3]],
-    leave: [f64; 3],
-    stations: usize,
-) -> Result<Vec<BlendFrame>> {
+pub fn point_frames(points: &[[f64; 3]], leave: [f64; 3], stations: usize) -> Result<Vec<BlendFrame>> {
     use solidcore::sweep::section_blend::point_frames as kernel_frames;
     let v = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
     let arr = |v: Vec3| [v.x, v.y, v.z];
@@ -617,12 +480,7 @@ pub fn point_frames(
     match kernel_frames(&points, v(leave), stations) {
         Ok(frames) => Ok(frames
             .into_iter()
-            .map(|f| BlendFrame {
-                p: arr(f.p),
-                leave: arr(f.leave),
-                bend: arr(f.bend),
-                bend_change: arr(f.bend_change),
-            })
+            .map(|f| BlendFrame { p: arr(f.p), leave: arr(f.leave), bend: arr(f.bend), bend_change: arr(f.bend_change) })
             .collect()),
         Err(e) => Err(status(e)),
     }
@@ -637,12 +495,7 @@ pub fn point_frames(
 /// [`Error::Argument`] for an edge index off the body; the kernel's refusals ([`Error::Refused`]
 /// in its words: stations out of range, `leave` not finite or of no length, a chain that is
 /// empty or does not join).
-pub fn section_positions(
-    body: &Body,
-    edges: &[usize],
-    leave: [f64; 3],
-    stations: usize,
-) -> Result<Vec<BlendFrame>> {
+pub fn section_positions(body: &Body, edges: &[usize], leave: [f64; 3], stations: usize) -> Result<Vec<BlendFrame>> {
     section_positions_ordered(body, None, edges, leave, stations)
 }
 
@@ -673,26 +526,13 @@ pub fn section_positions_ordered(
             };
             chain.push(e);
         }
-        Ok(
-            match kernel_positions(
-                k,
-                b,
-                &chain,
-                Vec3::new(leave[0], leave[1], leave[2]),
-                stations,
-            ) {
-                Ok(frames) => Ok(frames
-                    .into_iter()
-                    .map(|f| BlendFrame {
-                        p: arr(f.p),
-                        leave: arr(f.leave),
-                        bend: arr(f.bend),
-                        bend_change: arr(f.bend_change),
-                    })
-                    .collect()),
-                Err(e) => Err(status(e)),
-            },
-        )
+        Ok(match kernel_positions(k, b, &chain, Vec3::new(leave[0], leave[1], leave[2]), stations) {
+            Ok(frames) => Ok(frames
+                .into_iter()
+                .map(|f| BlendFrame { p: arr(f.p), leave: arr(f.leave), bend: arr(f.bend), bend_change: arr(f.bend_change) })
+                .collect()),
+            Err(e) => Err(status(e)),
+        })
     })?
 }
 
@@ -711,7 +551,5 @@ pub fn open_section_turns(ends: &[[[f64; 3]; 2]]) -> Result<Vec<bool>> {
     }
     let v = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
     let ends: Vec<[Vec3; 2]> = ends.iter().map(|&[s, e]| [v(s), v(e)]).collect();
-    crate::session::run("open_section_turns", |k| {
-        Ok(kernel_turns(k, &ends).map_err(status))
-    })?
+    crate::session::run("open_section_turns", |k| Ok(kernel_turns(k, &ends).map_err(status)))?
 }

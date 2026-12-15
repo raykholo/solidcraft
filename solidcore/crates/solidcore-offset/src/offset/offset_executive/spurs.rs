@@ -24,7 +24,7 @@ use crate::geom::extent2d::Extent2d;
 use crate::geom::object::NotifyOperation;
 use crate::geom::solution_array::SolutionType;
 use crate::kernel::Kernel;
-use crate::math::{Point2, Point3, Vec3, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point2, Point3, Vec3};
 use crate::nurbs::b_spline_curve::ProjectionType;
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
@@ -34,7 +34,7 @@ use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::brep::p1 as bp1;
 use crate::topology::brep::p5 as bp5;
-use crate::topology::brep::p7::{make_face_with_curve_owners, FaceCurvesInput};
+use crate::topology::brep::p7::{FaceCurvesInput, make_face_with_curve_owners};
 use crate::topology::edge::{self, NotificationStores, NotifyState};
 use crate::topology::edgeuse::{p1 as eu, p3 as eu3};
 use crate::topology::face::p2 as face;
@@ -48,12 +48,9 @@ const OP: &str = "offset::offset_executive::spurs";
 /// Where along a span's parameter interval it is sampled.
 const SAMPLES: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
-const EDGE_MISSING: &str =
-    "a spur edge use has no edge, though every edge use of a loop stands on an edge";
-const CURVE_MISSING: &str =
-    "a spur edge has no 3D curve, though every edge of an offset face carries one";
-const UV_MISSING: &str =
-    "a spur edge use has no UV trim curve after one was requested, though the request builds it";
+const EDGE_MISSING: &str = "a spur edge use has no edge, though every edge use of a loop stands on an edge";
+const CURVE_MISSING: &str = "a spur edge has no 3D curve, though every edge of an offset face carries one";
+const UV_MISSING: &str = "a spur edge use has no UV trim curve after one was requested, though the request builds it";
 
 fn required<T>(value: Option<T>, what: &'static str, f: FaceId) -> Result<T> {
     value.ok_or_else(|| super::cancel::defect(what, Some(f)))
@@ -82,28 +79,10 @@ fn span(k: &Kernel, b: &Brep, f: FaceId, source: EdgeuseId, lo: f64, hi: f64) ->
     let a = curve.evaluate_point(k, lo)?;
     let c = curve.evaluate_point(k, hi)?;
     let whole = b.edge(e)?.interval;
-    let first = if lo == whole.min() {
-        edge::start_vertex(b, e)?
-    } else {
-        None
-    };
-    let last = if hi == whole.max() {
-        edge::end_vertex(b, e)?
-    } else {
-        None
-    };
-    let (start, end, vertices) = if eu::orientation(b, source)? == OrientType::Same {
-        (a, c, [first, last])
-    } else {
-        (c, a, [last, first])
-    };
-    Ok(Span {
-        source,
-        interval: Extent1d::from_min_max(lo, hi),
-        start,
-        end,
-        vertices,
-    })
+    let first = if lo == whole.min() { edge::start_vertex(b, e)? } else { None };
+    let last = if hi == whole.max() { edge::end_vertex(b, e)? } else { None };
+    let (start, end, vertices) = if eu::orientation(b, source)? == OrientType::Same { (a, c, [first, last]) } else { (c, a, [last, first]) };
+    Ok(Span { source, interval: Extent1d::from_min_max(lo, hi), start, end, vertices })
 }
 
 /// Whether `next` goes on where `s` ends: at one vertex, whose edges' curves may end a
@@ -153,13 +132,7 @@ fn spans_touch(k: &Kernel, b: &Brep, f: FaceId, a: &Span, c: &Span) -> Result<bo
     };
     let (ca, cc) = (curve(a)?, curve(c)?);
     if let (CurveKind::Line(_), CurveKind::Line(_)) = (ca.kind(), cc.kind()) {
-        return Ok(segments_touch(
-            a.start,
-            a.end,
-            c.start,
-            c.end,
-            b.tolerance(),
-        ));
+        return Ok(segments_touch(a.start, a.end, c.start, c.end, b.tolerance()));
     }
     let proved = proved_apart(k, (ca, a.interval), (cc, c.interval), b.tolerance())?;
     if let Some(apart) = proved {
@@ -176,11 +149,7 @@ fn spans_touch(k: &Kernel, b: &Brep, f: FaceId, a: &Span, c: &Span) -> Result<bo
         }
         Ok(shape)
     };
-    Ok(polylines_touch(
-        &shape(a, ca)?,
-        &shape(c, cc)?,
-        b.tolerance(),
-    ))
+    Ok(polylines_touch(&shape(a, ca)?, &shape(c, cc)?, b.tolerance()))
 }
 
 /// Whether the polylines through five points of two spans touch. Not a proof that the spans
@@ -206,12 +175,7 @@ const MAX_PAIRS: usize = 1024;
 /// pair halved until its hulls part. `false` for curves that meet and for those too close to
 /// tell apart in [`MAX_PAIRS`] pairs; `None` where a curve or a piece of it has no hull
 /// ([`hull`]), which says nothing either way.
-fn proved_apart(
-    k: &Kernel,
-    a: (&Curve, Extent1d),
-    c: (&Curve, Extent1d),
-    tolerance: f64,
-) -> Result<Option<bool>> {
+fn proved_apart(k: &Kernel, a: (&Curve, Extent1d), c: (&Curve, Extent1d), tolerance: f64) -> Result<Option<bool>> {
     let mut pairs = vec![(a.1, c.1)];
     for _ in 0..MAX_PAIRS {
         let Some((ia, ic)) = pairs.pop() else {
@@ -231,10 +195,7 @@ fn proved_apart(
         if !(lo < middle && middle < hi) {
             return Ok(Some(false));
         }
-        for half in [
-            Extent1d::from_min_max(lo, middle),
-            Extent1d::from_min_max(middle, hi),
-        ] {
+        for half in [Extent1d::from_min_max(lo, middle), Extent1d::from_min_max(middle, hi)] {
             pairs.push(if first { (half, ic) } else { (ia, half) });
         }
     }
@@ -284,11 +245,7 @@ fn projected_curve_hull(curve: &ProjectedCurve, interval: &Extent1d) -> Option<H
 fn offset_curve_hull(curve: &OffsetCurve, interval: &Extent1d) -> Option<Hull> {
     let whole = curve.natural_interval();
     let read = if curve.is_reversed() {
-        let back = |t: f64| {
-            (whole.min() + whole.max() - t)
-                .max(whole.min())
-                .min(whole.max())
-        };
+        let back = |t: f64| (whole.min() + whole.max() - t).max(whole.min()).min(whole.max());
         Extent1d::from_min_max(back(interval.max()), back(interval.min()))
     } else {
         *interval
@@ -309,14 +266,9 @@ fn offset_curve_hull(curve: &OffsetCurve, interval: &Extent1d) -> Option<Hull> {
     let sum = sides.iter().fold(Vec3::ZERO, |sum, &(side, _)| sum + side);
     let middle = sum / sum.length();
     // (a shorter distance than `EFF_ZERO` is evaluated as none)
-    let narrow = d.abs() >= EFF_ZERO
-        && sides
-            .iter()
-            .all(|&(side, turn)| side.dot(middle) > 0.5 && turn < 0.25);
+    let narrow = d.abs() >= EFF_ZERO && sides.iter().all(|&(side, turn)| side.dot(middle) > 0.5 && turn < 0.25);
     let (shift, lean) = if narrow {
-        let lean = sides
-            .iter()
-            .map(|&(side, turn)| (side - middle).length() + turn);
+        let lean = sides.iter().map(|&(side, turn)| (side - middle).length() + turn);
         (middle * d, lean.fold(0.0, f64::max) + gamma(16))
     } else {
         (Vec3::ZERO, 1.0)
@@ -377,9 +329,7 @@ fn size(hull: &[(Point3, f64)]) -> f64 {
     let Some(&(from, _)) = hull.first() else {
         return 0.0;
     };
-    hull.iter()
-        .map(|&(p, _)| (p - from).dot(p - from))
-        .fold(0.0, f64::max)
+    hull.iter().map(|&(p, _)| (p - from).dot(p - from)).fold(0.0, f64::max)
 }
 
 /// Whether a plane parts the convex hulls of `p` and `q`, each point with the error bound of
@@ -387,9 +337,7 @@ fn size(hull: &[(Point3, f64)]) -> f64 {
 /// across the line between the chords' middles. Every bound includes its rounding; a number
 /// that is not finite parts nothing.
 fn hulls_apart(p: &[(Point3, f64)], q: &[(Point3, f64)], tolerance: f64) -> bool {
-    let (Some(&(p0, _)), Some(&(p1, _)), Some(&(q0, _)), Some(&(q1, _))) =
-        (p.first(), p.last(), q.first(), q.last())
-    else {
+    let (Some(&(p0, _)), Some(&(p1, _)), Some(&(q0, _)), Some(&(q1, _))) = (p.first(), p.last(), q.first(), q.last()) else {
         return false;
     };
     // the farthest the hull of `points` reaches from `p0` along `n`
@@ -397,38 +345,22 @@ fn hulls_apart(p: &[(Point3, f64)], q: &[(Point3, f64)], tolerance: f64) -> bool
         points
             .iter()
             .map(|&(x, error)| {
-                let rounding = gamma(8)
-                    * (n.x.abs() * (x.x.abs() + p0.x.abs())
-                        + n.y.abs() * (x.y.abs() + p0.y.abs())
-                        + n.z.abs() * (x.z.abs() + p0.z.abs()));
+                let rounding =
+                    gamma(8) * (n.x.abs() * (x.x.abs() + p0.x.abs()) + n.y.abs() * (x.y.abs() + p0.y.abs()) + n.z.abs() * (x.z.abs() + p0.z.abs()));
                 n.dot(x - p0) + 2.0 * error * (n.x.abs() + n.y.abs() + n.z.abs()) + rounding
             })
-            .fold(f64::NEG_INFINITY, |most, x| {
-                if x > most || x.is_nan() {
-                    x
-                } else {
-                    most
-                }
-            })
+            .fold(f64::NEG_INFINITY, |most, x| if x > most || x.is_nan() { x } else { most })
     };
     let between = ((q0 - p0) + (q1 - p1)) * 0.5;
     let across = |chord: Vec3| between * chord.dot(chord) - chord * between.dot(chord);
     let (along_p, along_q) = (p1 - p0, q1 - q0);
-    [
-        across(along_p),
-        across(along_q),
-        between,
-        along_p,
-        along_q,
-        -along_p,
-        -along_q,
-    ]
-    .into_iter()
-    // scaled so that its length does not underflow (one that is zero parts nothing)
-    .map(|n| n / n.x.abs().max(n.y.abs()).max(n.z.abs()))
-    // the hull of `p` ends below `reach(p, n)` along `n`, that of `q` begins above
-    // `-reach(q, -n)`
-    .any(|n| -reach(q, -n) - reach(p, n) > tolerance * n.length())
+    [across(along_p), across(along_q), between, along_p, along_q, -along_p, -along_q]
+        .into_iter()
+        // scaled so that its length does not underflow (one that is zero parts nothing)
+        .map(|n| n / n.x.abs().max(n.y.abs()).max(n.z.abs()))
+        // the hull of `p` ends below `reach(p, n)` along `n`, that of `q` begins above
+        // `-reach(q, -n)`
+        .any(|n| -reach(q, -n) - reach(p, n) > tolerance * n.length())
 }
 
 /// The retained cycles, `None` without an overlap and for every ambiguous arrangement.
@@ -448,11 +380,7 @@ fn plan(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<Vec<Vec<Span>>>> {
         return Ok(None);
     };
     if eu::faceuse_orientation(b, fu)? != OrientType::Same {
-        fu = required(
-            eu::faceuse_mate(b, fu)?,
-            "a face use of a spur face has no mate, though face uses come in pairs",
-            f,
-        )?;
+        fu = required(eu::faceuse_mate(b, fu)?, "a face use of a spur face has no mate, though face uses come in pairs", f)?;
     }
     let loops = eu::faceuse_loopuses(b, fu, false, None)?;
     let [lu] = loops.as_slice() else {
@@ -476,16 +404,8 @@ fn plan(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<Vec<Vec<Span>>>> {
             if la.line_vector().cross(lc.line_vector()) != Vec3::ZERO {
                 continue;
             }
-            let sign_a = if eu::orientation(b, a)? == OrientType::Same {
-                1.0
-            } else {
-                -1.0
-            };
-            let sign_c = if eu::orientation(b, c)? == OrientType::Same {
-                1.0
-            } else {
-                -1.0
-            };
+            let sign_a = if eu::orientation(b, a)? == OrientType::Same { 1.0 } else { -1.0 };
+            let sign_c = if eu::orientation(b, c)? == OrientType::Same { 1.0 } else { -1.0 };
             if la.line_vector().dot(lc.line_vector()) * sign_a * sign_c >= 0.0 {
                 continue;
             }
@@ -505,23 +425,14 @@ fn plan(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<Vec<Vec<Span>>>> {
                 let a1 = solution.end.param(0)?;
                 let c0 = solution.start.param(1)?;
                 let c1 = solution.end.param(1)?;
-                if !(a0.is_finite() && a1.is_finite() && c0.is_finite() && c1.is_finite())
-                    || a0 == a1
-                    || c0 == c1
-                {
+                if !(a0.is_finite() && a1.is_finite() && c0.is_finite() && c1.is_finite()) || a0 == a1 || c0 == c1 {
                     continue;
                 }
                 // A solver's zone coincidence alone is insufficient: the paired
                 // overlap ends must coincide to arithmetic error as well.
-                if !coincident(
-                    ca.evaluate_point(k, a0)?,
-                    cc.evaluate_point(k, c0)?,
-                    b.tolerance(),
-                ) || !coincident(
-                    ca.evaluate_point(k, a1)?,
-                    cc.evaluate_point(k, c1)?,
-                    b.tolerance(),
-                ) {
+                if !coincident(ca.evaluate_point(k, a0)?, cc.evaluate_point(k, c0)?, b.tolerance())
+                    || !coincident(ca.evaluate_point(k, a1)?, cc.evaluate_point(k, c1)?, b.tolerance())
+                {
                     continue;
                 }
                 cuts.push((a, a0.min(a1), a0.max(a1)));
@@ -568,8 +479,7 @@ fn plan(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<Vec<Vec<Span>>>> {
     for (n, &(c, i, count, a)) in placed.iter().enumerate() {
         k.check_cancelled(OP)?;
         for &(d, j, _, other) in placed.iter().skip(n.saturating_add(1)) {
-            let neighbours =
-                c == d && (j == i.saturating_add(1) || (i == 0 && j.saturating_add(1) == count));
+            let neighbours = c == d && (j == i.saturating_add(1) || (i == 0 && j.saturating_add(1) == count));
             if !neighbours && spans_touch(k, b, f, a, other)? {
                 return Ok(None);
             }
@@ -586,9 +496,7 @@ fn cycles(mut spans: Vec<Span>, tolerance: f64) -> Option<Vec<Vec<Span>>> {
         let mut chain = vec![first];
         let mut tail = first;
         while !goes_on(&tail, &first, tolerance) {
-            let (following, rest): (Vec<Span>, Vec<Span>) = spans
-                .into_iter()
-                .partition(|s| goes_on(&tail, s, tolerance));
+            let (following, rest): (Vec<Span>, Vec<Span>) = spans.into_iter().partition(|s| goes_on(&tail, s, tolerance));
             let [next] = following.as_slice() else {
                 return None;
             };
@@ -609,11 +517,7 @@ fn cycles(mut spans: Vec<Span>, tolerance: f64) -> Option<Vec<Vec<Span>>> {
 /// point of the face's surface at sampled parameters (a UV trim reparameterized
 /// against its edge would be cut at a different place).
 fn parameters_agree(k: &Kernel, b: &Brep, f: FaceId, chain: &[Span]) -> Result<bool> {
-    let surface = required(
-        b.face(f)?.surface.as_ref(),
-        "a spur face has no surface, though every offset face carries one",
-        f,
-    )?;
+    let surface = required(b.face(f)?.surface.as_ref(), "a spur face has no surface, though every offset face carries one", f)?;
     for s in chain {
         let e = required(eu::edge(b, s.source)?, EDGE_MISSING, f)?;
         let curve = required(b.edge(e)?.curve.as_ref(), CURVE_MISSING, f)?;
@@ -644,17 +548,8 @@ type Piece = (FaceCurvesInput, Vec<Source>);
 /// The curves of the face `chain` bounds, trimmed to its spans, on the side
 /// `orientation` of face `f`, with the edge each comes from and the vertices it keeps of
 /// it, in the edge's direction; and the orientation the chain winds in UV.
-fn face_of(
-    k: &Kernel,
-    b: &mut Brep,
-    f: FaceId,
-    chain: &[Span],
-    orientation: OrientType,
-) -> Result<(FaceCurvesInput, Vec<Source>, OrientType)> {
-    let mut input = FaceCurvesInput {
-        loops: vec![chain.len()],
-        ..FaceCurvesInput::default()
-    };
+fn face_of(k: &Kernel, b: &mut Brep, f: FaceId, chain: &[Span], orientation: OrientType) -> Result<(FaceCurvesInput, Vec<Source>, OrientType)> {
+    let mut input = FaceCurvesInput { loops: vec![chain.len()], ..FaceCurvesInput::default() };
     let mut curves = Vec::new();
     let mut uvs = Vec::new();
     let mut sources = Vec::new();
@@ -674,11 +569,7 @@ fn face_of(
         senses.push(sense == OrientType::Same);
         input.orientations.push(sense);
         let [first, last] = s.vertices;
-        sources.push(if sense == OrientType::Same {
-            (e, [first, last])
-        } else {
-            (e, [last, first])
-        });
+        sources.push(if sense == OrientType::Same { (e, [first, last]) } else { (e, [last, first]) });
     }
     let winding = uv_loop_orientation(k, &uvs, &senses, None)?;
     if orientation == OrientType::Opposite {
@@ -687,11 +578,7 @@ fn face_of(
         sources.reverse();
         input.orientations.reverse();
         for orientation in &mut input.orientations {
-            *orientation = if *orientation == OrientType::Same {
-                OrientType::Opposite
-            } else {
-                OrientType::Same
-            };
+            *orientation = if *orientation == OrientType::Same { OrientType::Opposite } else { OrientType::Same };
         }
     }
     input.curves_3d = Some(curves);
@@ -701,13 +588,7 @@ fn face_of(
 
 /// The curves of the faces `chains` bound ([`face_of`]), `None` where they are not certain
 /// to bound faces of their own. Makes the missing UV trims of the chains' edge uses.
-fn pieces_of(
-    k: &Kernel,
-    b: &mut Brep,
-    f: FaceId,
-    chains: &[Vec<Span>],
-    orientation: OrientType,
-) -> Result<Option<Vec<Piece>>> {
+fn pieces_of(k: &Kernel, b: &mut Brep, f: FaceId, chains: &[Vec<Span>], orientation: OrientType) -> Result<Option<Vec<Piece>>> {
     // Span parameters belong to the 3D edges. Independently parameterized
     // UV trims cannot be shortened at those parameters without a mapping.
     for s in chains.iter().flatten() {
@@ -733,25 +614,11 @@ fn pieces_of(
 
 /// [`pieces_of`], the body put back as it was where they are not certain: no trim made and
 /// no edge tolerance raised for a face that stays.
-fn certain_pieces(
-    k: &Kernel,
-    b: &mut Brep,
-    f: FaceId,
-    chains: &[Vec<Span>],
-    orientation: OrientType,
-) -> Result<Option<Vec<Piece>>> {
-    b.with_rollback(
-        |b| pieces_of(k, b, f, chains, orientation),
-        |pieces| matches!(pieces, Ok(Some(_))),
-    )
+fn certain_pieces(k: &Kernel, b: &mut Brep, f: FaceId, chains: &[Vec<Span>], orientation: OrientType) -> Result<Option<Vec<Piece>>> {
+    b.with_rollback(|b| pieces_of(k, b, f, chains, orientation), |pieces| matches!(pieces, Ok(Some(_))))
 }
 
-pub(super) fn repair(
-    exec: &mut OffsetExecutive,
-    k: &mut Kernel,
-    b: &mut Brep,
-    n: &mut OffsetNotifications<'_>,
-) -> Result<()> {
+pub(super) fn repair(exec: &mut OffsetExecutive, k: &mut Kernel, b: &mut Brep, n: &mut OffsetNotifications<'_>) -> Result<()> {
     for f in bp1::faces(b, None)? {
         let Some(chains) = plan(k, b, f)? else {
             continue;
@@ -763,19 +630,10 @@ pub(super) fn repair(
         let Some(pieces) = certain_pieces(k, b, f, &chains, original_orientation)? else {
             continue;
         };
-        let surface = required(
-            b.face(f)?.surface.as_ref(),
-            "a spur face has no surface, though every offset face carries one",
-            f,
-        )?
-        .copy(k)?;
+        let surface = required(b.face(f)?.surface.as_ref(), "a spur face has no surface, though every offset face carries one", f)?.copy(k)?;
         let domain = b.face(f)?.uv_domain;
         let region = b.infinite_region();
-        let mut stores = NotificationStores {
-            records: &mut *n.records,
-            attributes: &mut *n.attributes,
-            key_of: n.result_key_of,
-        };
+        let mut stores = NotificationStores { records: &mut *n.records, attributes: &mut *n.attributes, key_of: n.result_key_of };
         NotifyState::from_kernel_stores(&mut stores).with_kernel_env(k, |k, env| {
             let key_of = env.key_of;
             let mut made_faces = Vec::new();
@@ -795,11 +653,7 @@ pub(super) fn repair(
                     &mut owners,
                     env,
                 )?;
-                let new = required(
-                    made.face,
-                    "rebuilding a spur face made no face, though its loop of curves is closed",
-                    f,
-                )?;
+                let new = required(made.face, "rebuilding a spur face made no face, though its loop of curves is closed", f)?;
                 made_faces.push(new);
                 pairs.push((EntityRef::Face(f), EntityRef::Face(new)));
                 for ((old, kept), new) in sources.into_iter().zip(owners) {
@@ -866,22 +720,12 @@ mod tests {
     /// A sheet of one face on the plane `z = 0`, its one loop walking `curves` in turn.
     fn sheet(k: &mut Kernel, curves: Vec<Curve>) -> (Brep, FaceId) {
         let mut b = Brep::new();
-        let region = b
-            .add_region_record(Region {
-                in_brep: true,
-                ..Region::default()
-            })
-            .unwrap();
+        let region = b.add_region_record(Region { in_brep: true, ..Region::default() }).unwrap();
         b.set_infinite_region(Some(region));
         let key_of = super::super::attributes::copy_key;
         let mut records = topology::NotifyRecords::new();
         let mut attributes = AttributeStore::default();
-        let mut env = edge::NotifyEnv {
-            records: &mut records,
-            attributes: &mut attributes,
-            context: None,
-            key_of: &key_of,
-        };
+        let mut env = edge::NotifyEnv { records: &mut records, attributes: &mut attributes, context: None, key_of: &key_of };
         let input = FaceCurvesInput {
             loops: vec![curves.len()],
             orientations: vec![OrientType::Same; curves.len()],
@@ -919,8 +763,7 @@ mod tests {
             a = next;
         }
         let peak = SAMPLES.iter().fold(1.0, |q, root| q * (0.125 - root));
-        let choose =
-            |n: usize, k: usize| (0..k).fold(1.0, |acc, i| acc * (n - i) as f64 / (i + 1) as f64);
+        let choose = |n: usize, k: usize| (0..k).fold(1.0, |acc, i| acc * (n - i) as f64 / (i + 1) as f64);
         let points = (0..=5)
             .map(|i| {
                 let q: f64 = (0..=i).map(|j| choose(i, j) / choose(5, j) * a[j]).sum();
@@ -977,19 +820,14 @@ mod tests {
         });
         let uv = NurbCurve::new(points.collect(), b.degree(), b.knots().to_vec()).unwrap();
         let uv = Curve::from(BSplineCurve::from_nurb(uv, 2, false));
-        let surface = if net {
-            Surface::from(plane.base_with_nurb().unwrap().into_owned())
-        } else {
-            Surface::from(plane.copy())
-        };
+        let surface = if net { Surface::from(plane.base_with_nurb().unwrap().into_owned()) } else { Surface::from(plane.copy()) };
         Curve::from(CrvOnSurf::new(k, uv, surface, None, 2).unwrap())
     }
 
     /// `curve` a little above the plane `z = 0`, projected onto it.
     fn projected(k: &Kernel, mut curve: Curve) -> Curve {
         let mut up = Axis2Placement::IDENTITY;
-        up.set_canonical(Vec3::new(0.0, 0.0, 3.0), Vec3::X, Vec3::Y)
-            .unwrap();
+        up.set_canonical(Vec3::new(0.0, 0.0, 3.0), Vec3::X, Vec3::Y).unwrap();
         curve.transform(k, &up, None).unwrap();
         let (on, along) = (Some(Vec3::ZERO), Some(Vec3::Z));
         let kind = ProjectionType::Parallel;
@@ -1013,28 +851,12 @@ mod tests {
         let plane = Plane::new(Vec3::ZERO, x, y, Vec2::new(2.0, 0.5), &domain);
         let straight = |y: f64| line(at(5.0, y), at(0.0, y));
         for (name, low, high) in [
-            (
-                "on a plane",
-                on_surface(&k, &wave(0.5), &plane, false),
-                Some(on_surface(&k, &wave(2.0), &plane, false)),
-            ),
-            (
-                "on a net",
-                on_surface(&k, &wave(0.5), &plane, true),
-                Some(on_surface(&k, &wave(2.0), &plane, true)),
-            ),
-            (
-                "projected",
-                projected(&k, wave(0.5)),
-                Some(projected(&k, wave(2.0))),
-            ),
+            ("on a plane", on_surface(&k, &wave(0.5), &plane, false), Some(on_surface(&k, &wave(2.0), &plane, false))),
+            ("on a net", on_surface(&k, &wave(0.5), &plane, true), Some(on_surface(&k, &wave(2.0), &plane, true))),
+            ("projected", projected(&k, wave(0.5)), Some(projected(&k, wave(2.0)))),
             ("offset line", offset(straight(0.5), 0.5), None),
             ("offset line down", offset(straight(1.5), -0.5), None),
-            (
-                "offset by nothing",
-                offset(wave(0.5), 0.0),
-                Some(offset(wave(2.0), 0.0)),
-            ),
+            ("offset by nothing", offset(wave(0.5), 0.0), Some(offset(wave(2.0), 0.0))),
         ] {
             let (mut b, f) = pinched(&mut k, low);
             let chains = plan(&k, &b, f).unwrap();
@@ -1069,15 +891,10 @@ mod tests {
                 for j in 0..=8 {
                     let t = lo + (hi - lo) * f64::from(j) / 8.0;
                     let x = curve.evaluate_point(&k, t).unwrap();
-                    for (u, v) in [(1.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0)]
-                        .into_iter()
-                        .flat_map(|(u, v)| [(u, v), (-v, u), (-u, -v), (v, -u)])
+                    for (u, v) in [(1.0, 0.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0)].into_iter().flat_map(|(u, v)| [(u, v), (-v, u), (-u, -v), (v, -u)])
                     {
                         let n = at(u, v);
-                        let reach = hull
-                            .iter()
-                            .map(|&(p, error)| p.dot(n) + error * (n.x.abs() + n.y.abs()))
-                            .fold(f64::NEG_INFINITY, f64::max);
+                        let reach = hull.iter().map(|&(p, error)| p.dot(n) + error * (n.x.abs() + n.y.abs())).fold(f64::NEG_INFINITY, f64::max);
                         assert!(x.dot(n) <= reach, "{distance} {back} {t}: {x:?} {hull:?}");
                     }
                 }
@@ -1201,15 +1018,11 @@ mod tests {
         let k = Kernel::default();
         let top = wave(0.5);
         let whole = top.natural_interval();
-        let highest = (0..=1000)
-            .map(|i| top.evaluate_point(&k, f64::from(i) / 1000.0).unwrap().y)
-            .fold(0.0, f64::max);
+        let highest = (0..=1000).map(|i| top.evaluate_point(&k, f64::from(i) / 1000.0).unwrap().y).fold(0.0, f64::max);
         let apart = |gap: f64| {
             let over = line(at(-1.0, highest + gap), at(6.0, highest + gap));
             let over_whole = over.natural_interval();
-            proved_apart(&k, (&top, whole), (&over, over_whole), 1e-3)
-                .unwrap()
-                .unwrap()
+            proved_apart(&k, (&top, whole), (&over, over_whole), 1e-3).unwrap().unwrap()
         };
         assert!(apart(2e-3));
         assert!(!apart(1e-4));
@@ -1275,12 +1088,6 @@ mod tests {
         let far = Point3::new(9.0, 0.0, 0.0);
         let far_end = Point3::new(12.0, 0.0, 0.0);
         assert!(!segments_touch(p, q, far, far_end, 1e-7));
-        assert!(segments_touch(
-            p,
-            q,
-            Point3::new(3.0, 0.0, 0.0),
-            far_end,
-            1e-7
-        ));
+        assert!(segments_touch(p, q, Point3::new(3.0, 0.0, 0.0), far_end, 1e-7));
     }
 }

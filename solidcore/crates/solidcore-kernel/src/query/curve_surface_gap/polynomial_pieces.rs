@@ -45,16 +45,16 @@
 //! Deviations: none (new code). The bisection is bounded by `MAX_PIECES` and `MAX_DEPTH`
 //! of [`super`], and polls cancellation at every piece.
 
-use super::{NetSurface, CLOSE_ABSOLUTE, CLOSE_RELATIVE, MAX_DEPTH, MAX_PIECES, OP};
+use super::{CLOSE_ABSOLUTE, CLOSE_RELATIVE, MAX_DEPTH, MAX_PIECES, NetSurface, OP};
+use crate::Result;
 use crate::blend::fillet_section::certificate::NurbsCurve;
 use crate::blend::fillet_section::interval::Ivl;
 use crate::blend::fillet_section::series::V3;
-use crate::blend::fillet_section::station::{ders_basis, knot, span, Nurbs};
+use crate::blend::fillet_section::station::{Nurbs, ders_basis, knot, span};
 use crate::kernel::Kernel;
 use crate::math::Point2;
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::surface::surface::Surface;
-use crate::Result;
 
 /// The most knot cells of the surface one piece's UV values may reach into before the piece
 /// is bisected instead.
@@ -108,11 +108,7 @@ pub(super) fn magnitude(c: &[Ivl], rho: f64, from: usize) -> f64 {
         }
         power = power * r;
     }
-    if sum.is_finite() {
-        sum.hi
-    } else {
-        f64::INFINITY
-    }
+    if sum.is_finite() { sum.hi } else { f64::INFINITY }
 }
 
 /// `c`'s constant coefficient (its value at `δ = 0`), enclosed.
@@ -179,13 +175,7 @@ fn shifted(c: &[Ivl], s: f64) -> Poly {
 /// positive there, may lie in `[ka, kb]` (`ka` past the net's start and `kb` past its end
 /// are `None`, no bound), enclosed: `None` where no `δ` does. A coefficient enclosure that
 /// cannot decide a side leaves that side whole.
-fn linear_preimage(
-    num: &[Ivl],
-    den: &[Ivl],
-    ka: Option<f64>,
-    kb: Option<f64>,
-    [mut lo, mut hi]: [f64; 2],
-) -> Option<[f64; 2]> {
+fn linear_preimage(num: &[Ivl], den: &[Ivl], ka: Option<f64>, kb: Option<f64>, [mut lo, mut hi]: [f64; 2]) -> Option<[f64; 2]> {
     let coef = |c: &[Ivl], j: usize| c.get(j).copied().unwrap_or_else(zero);
     // `f(δ) = f0 + f1 δ >= 0`, an affine side
     let mut side = |f0: Ivl, f1: Ivl| {
@@ -201,17 +191,11 @@ fn linear_preimage(
     // u >= ka: num − ka den >= 0; u <= kb: kb den − num >= 0 (den > 0)
     if let Some(k) = ka {
         let k = Ivl::from(k);
-        side(
-            coef(num, 0) - k * coef(den, 0),
-            coef(num, 1) - k * coef(den, 1),
-        );
+        side(coef(num, 0) - k * coef(den, 0), coef(num, 1) - k * coef(den, 1));
     }
     if let Some(k) = kb {
         let k = Ivl::from(k);
-        side(
-            k * coef(den, 0) - coef(num, 0),
-            k * coef(den, 1) - coef(num, 1),
-        );
+        side(k * coef(den, 0) - coef(num, 0), k * coef(den, 1) - coef(num, 1));
     }
     (lo <= hi).then_some([lo, hi])
 }
@@ -234,17 +218,10 @@ pub(super) fn curve_taylor(cn: &NurbsCurve, k: usize, m: f64) -> [Poly; 4] {
     for j in 0..=p {
         let f = inverse_factorial(j);
         for i in 0..=p {
-            let n = ders
-                .get(j)
-                .and_then(|r| r.get(i))
-                .copied()
-                .unwrap_or_else(zero);
+            let n = ders.get(j).and_then(|r| r.get(i)).copied().unwrap_or_else(zero);
             let base = (k + i).checked_sub(p).map(|c| 4 * c);
             for (comp, o) in out.iter_mut().enumerate() {
-                let w = base
-                    .and_then(|b| cn.pw.get(b + comp))
-                    .copied()
-                    .unwrap_or(f64::NAN);
+                let w = base.and_then(|b| cn.pw.get(b + comp)).copied().unwrap_or(f64::NAN);
                 if let Some(c) = o.get_mut(j) {
                     *c = *c + n * Ivl::from(w) * f;
                 }
@@ -313,17 +290,12 @@ impl CellQuotient {
     /// where `D` is not proved positive.
     fn bound_over(&self, [lo, hi]: [f64; 2]) -> Option<f64> {
         let mid = 0.5 * (lo + hi);
-        let rho = (Ivl::from(hi) - Ivl::from(mid))
-            .hi
-            .max((Ivl::from(mid) - Ivl::from(lo)).hi);
+        let rho = (Ivl::from(hi) - Ivl::from(mid)).hi.max((Ivl::from(mid) - Ivl::from(lo)).hi);
         if mid == 0.0 {
             return self.bound(rho);
         }
         let [x, y, z] = &self.n;
-        let moved = Self {
-            n: [shifted(x, mid), shifted(y, mid), shifted(z, mid)],
-            d: shifted(&self.d, mid),
-        };
+        let moved = Self { n: [shifted(x, mid), shifted(y, mid), shifted(z, mid)], d: shifted(&self.d, mid) };
         moved.bound(rho)
     }
 
@@ -344,13 +316,7 @@ impl CellQuotient {
 
 /// `N` and `D` of the cell `(ku, kv)` of `net`, for the curve's homogeneous Taylor
 /// polynomials `c` and the UV curve's `w` (`(u w, v w, ·, w)`), about `(u0, v0)`.
-fn cell_quotient(
-    net: &Nurbs,
-    (ku, kv): (usize, usize),
-    (u0, v0): (f64, f64),
-    c: &[Poly; 4],
-    w: &[Poly; 4],
-) -> CellQuotient {
+fn cell_quotient(net: &Nurbs, (ku, kv): (usize, usize), (u0, v0): (f64, f64), c: &[Poly; 4], w: &[Poly; 4]) -> CellQuotient {
     let (p, q) = (net.p, net.q);
     let nu = ders_basis(&net.u, ku, p, Ivl::from(u0), p);
     let nv = ders_basis(&net.v, kv, q, Ivl::from(v0), q);
@@ -373,31 +339,16 @@ fn cell_quotient(
             let mut s = [zero(); 4];
             for i in 0..=p {
                 for j in 0..=q {
-                    let na = nu
-                        .get(a)
-                        .and_then(|r| r.get(i))
-                        .copied()
-                        .unwrap_or_else(zero);
-                    let nb = nv
-                        .get(b)
-                        .and_then(|r| r.get(j))
-                        .copied()
-                        .unwrap_or_else(zero);
-                    let li = (ku + i)
-                        .checked_sub(p)
-                        .zip((kv + j).checked_sub(q))
-                        .map(|(ci, cj)| 4 * (ci * net.nv + cj));
+                    let na = nu.get(a).and_then(|r| r.get(i)).copied().unwrap_or_else(zero);
+                    let nb = nv.get(b).and_then(|r| r.get(j)).copied().unwrap_or_else(zero);
+                    let li = (ku + i).checked_sub(p).zip((kv + j).checked_sub(q)).map(|(ci, cj)| 4 * (ci * net.nv + cj));
                     for (comp, sc) in s.iter_mut().enumerate() {
-                        let x = li
-                            .and_then(|l| net.pw.get(l + comp))
-                            .copied()
-                            .unwrap_or(f64::NAN);
+                        let x = li.and_then(|l| net.pw.get(l + comp)).copied().unwrap_or(f64::NAN);
                         *sc = *sc + na * nb * Ivl::from(x);
                     }
                 }
             }
-            let (Some(ua), Some(vb), Some(wc)) = (up.get(a), vp.get(b), wp.get(p + q - a - b))
-            else {
+            let (Some(ua), Some(vb), Some(wc)) = (up.get(a), vp.get(b), wp.get(p + q - a - b)) else {
                 continue;
             };
             let term = mul(&mul(ua, vb), wc);
@@ -408,11 +359,7 @@ fn cell_quotient(
     }
     let [cx, cy, cz, cw] = c;
     let [hx, hy, hz, hw] = &h;
-    let n = [
-        sub(&mul(cx, hw), &mul(hx, cw)),
-        sub(&mul(cy, hw), &mul(hy, cw)),
-        sub(&mul(cz, hw), &mul(hz, cw)),
-    ];
+    let n = [sub(&mul(cx, hw), &mul(hx, cw)), sub(&mul(cy, hw), &mul(hy, cw)), sub(&mul(cz, hw), &mul(hz, cw))];
     CellQuotient { n, d: mul(cw, hw) }
 }
 
@@ -420,14 +367,7 @@ fn cell_quotient(
 /// `None` where the piece is not inside one knot span of each curve, its UV values leave
 /// the net or reach into more than [`MAX_CELLS`] cells, or a denominator is not proved
 /// positive.
-fn polynomial_piece(
-    cn: &NurbsCurve,
-    wn: &NurbsCurve,
-    s: &NetSurface,
-    a: f64,
-    b: f64,
-    map: Option<Reparam>,
-) -> Option<(f64, f64)> {
+fn polynomial_piece(cn: &NurbsCurve, wn: &NurbsCurve, s: &NetSurface, a: f64, b: f64, map: Option<Reparam>) -> Option<(f64, f64)> {
     let m = 0.5 * (a + b);
     let (da, db) = (Ivl::from(a) - Ivl::from(m), Ivl::from(b) - Ivl::from(m));
     let rho = da.mag().max(db.mag());
@@ -449,16 +389,9 @@ fn polynomial_piece(
             // span of `C` and inside `[lo, hi]`
             let slope = Ivl::from(r.slope);
             // (a constant map's one value exactly: the sum would round it out a ulp)
-            let image = if r.slope == 0.0 {
-                Ivl::from(r.at)
-            } else {
-                (Ivl::from(r.at) + slope * da).hull(Ivl::from(r.at) + slope * db)
-            };
+            let image = if r.slope == 0.0 { Ivl::from(r.at) } else { (Ivl::from(r.at) + slope * da).hull(Ivl::from(r.at) + slope * db) };
             let k = span(&cn.u, cn.p, cn.n, r.at);
-            let inside = knot(&cn.u, k as isize) <= image.lo
-                && image.hi <= knot(&cn.u, k as isize + 1)
-                && r.lo <= image.lo
-                && image.hi <= r.hi;
+            let inside = knot(&cn.u, k as isize) <= image.lo && image.hi <= knot(&cn.u, k as isize + 1) && r.lo <= image.lo && image.hi <= r.hi;
             if !(inside && image.is_finite()) {
                 return None;
             }
@@ -490,15 +423,9 @@ fn polynomial_piece(
     // out): past the end the cells' polynomials are the end span's continued, `S~`, and the
     // surface is read at the clamped point, within `NetSurface::partials`' slack of `S~`
     // (none where the surface is a line in that direction); that refuses a box too far past.
-    let past = |knots: &[f64], p: usize, n: usize, x: Ivl| {
-        x.lo < knot(knots, p as isize) || x.hi > knot(knots, n as isize)
-    };
+    let past = |knots: &[f64], p: usize, n: usize, x: Ivl| x.lo < knot(knots, p as isize) || x.hi > knot(knots, n as isize);
     let slack = if past(&net.u, net.p, net.nu, bu) || past(&net.v, net.q, net.nv, bv) {
-        let w0 = V3 {
-            x: bu,
-            y: bv,
-            z: zero(),
-        };
+        let w0 = V3 { x: bu, y: bv, z: zero() };
         s.partials(&[w0], 1, 0).ok()?.1
     } else {
         0.0
@@ -536,9 +463,7 @@ fn polynomial_piece(
             };
             let cell = cell_quotient(net, (ku, kv), (u0, v0), &c, &w);
             bound = bound.max(cell.bound_over(part)?);
-            let holds = |x: Ivl, k: usize, knots: &[f64]| {
-                knot(knots, k as isize) <= x.lo && x.hi <= knot(knots, k as isize + 1)
-            };
+            let holds = |x: Ivl, k: usize, knots: &[f64]| knot(knots, k as isize) <= x.lo && x.hi <= knot(knots, k as isize + 1);
             for ((e, (eu, ev)), d) in ends.iter_mut().zip(ends_at).zip([da, db]) {
                 if holds(eu, ku, &net.u) && holds(ev, kv, &net.v) {
                     *e = e.min(cell.at(d)?);
@@ -548,10 +473,7 @@ fn polynomial_piece(
     }
     // (an end whose value no cell holds alone, on a knot line within rounding, is taken at
     // 0: the scale only decides when a piece is closed, never the bound)
-    let ends = ends
-        .into_iter()
-        .map(|e| if e.is_finite() { e } else { 0.0 })
-        .fold(0.0_f64, f64::max);
+    let ends = ends.into_iter().map(|e| if e.is_finite() { e } else { 0.0 }).fold(0.0_f64, f64::max);
     let bound = (Ivl::from(bound) + Ivl::from(slack)).hi;
     (bound.is_finite() && bound >= 0.0).then_some((ends, bound))
 }
@@ -622,11 +544,7 @@ fn point_and_tangent(cn: &NurbsCurve, t: f64) -> Option<([f64; 3], [f64; 3])> {
         return None;
     }
     let point = [a0[0] / a0[3], a0[1] / a0[3], a0[2] / a0[3]];
-    let tangent = [
-        (a1[0] - point[0] * a1[3]) / a0[3],
-        (a1[1] - point[1] * a1[3]) / a0[3],
-        (a1[2] - point[2] * a1[3]) / a0[3],
-    ];
+    let tangent = [(a1[0] - point[0] * a1[3]) / a0[3], (a1[1] - point[1] * a1[3]) / a0[3], (a1[2] - point[2] * a1[3]) / a0[3]];
     Some((point, tangent))
 }
 
@@ -686,12 +604,7 @@ const HALVINGS: usize = 30;
 /// there has its two lines meet at a point of `C` near `S(W(s))` rather than at the
 /// straight line's `s`, where the two parameterisations may be far apart. `None` where
 /// `nearest` cannot evaluate the trim.
-fn knot_preimage(
-    nearest: &dyn Fn(f64, f64) -> Result<Option<f64>>,
-    (a, ta): (f64, f64),
-    (b, tb): (f64, f64),
-    x: f64,
-) -> Result<Option<f64>> {
+fn knot_preimage(nearest: &dyn Fn(f64, f64) -> Result<Option<f64>>, (a, ta): (f64, f64), (b, tb): (f64, f64), x: f64) -> Result<Option<f64>> {
     let (mut lo, mut flo) = (a, ta - x);
     let (mut hi, mut fhi) = (b, tb - x);
     let mut s = a + (x - ta) / (tb - ta) * (b - a);
@@ -803,11 +716,7 @@ pub(crate) fn trim_distance_bound(
     let Some(off) = super::cone_net_offset(k, &surface, &net, Some(uv))? else {
         return Ok(None);
     };
-    let accept = if off > 0.0 {
-        (Ivl::from(accept) - Ivl::from(off)).lo.max(0.0)
-    } else {
-        accept
-    };
+    let accept = if off > 0.0 { (Ivl::from(accept) - Ivl::from(off)).lo.max(0.0) } else { accept };
     let (Some(cn), Some(wn)) = (stored_nurbs(curve), stored_nurbs(uv)) else {
         return Ok(None);
     };
@@ -893,17 +802,8 @@ pub(crate) fn trim_distance_bound(
         // so its enclosed values stay inside `[ta, tb]` (a knot span of `C`, inside `edge`)
         let at = 0.5 * (ta + tb);
         let half = 0.5 * (tb - ta).abs() - MARGIN_ULPS * f64::EPSILON * at.abs();
-        let slope = if half > 0.0 {
-            (half / (0.5 * (b - a))).copysign(tb - ta)
-        } else {
-            0.0
-        };
-        let map = Reparam {
-            at,
-            slope,
-            lo: elo,
-            hi: ehi,
-        };
+        let slope = if half > 0.0 { (half / (0.5 * (b - a))).copysign(tb - ta) } else { 0.0 };
+        let map = Reparam { at, slope, lo: elo, hi: ehi };
         // (a piece a ulp wide the line is refused for, its values a few ulps across a knot
         // of `C`, is read through the constant map at the line's middle: any map holds)
         // the line, and on a piece the budget would end (or a piece a ulp wide, whose line
@@ -913,17 +813,10 @@ pub(crate) fn trim_distance_bound(
         let mut maps = vec![map];
         if last {
             for t in [ta, tb] {
-                maps.push(Reparam {
-                    at: t,
-                    slope: 0.0,
-                    ..map
-                });
+                maps.push(Reparam { at: t, slope: 0.0, ..map });
             }
         }
-        let bounded = maps
-            .into_iter()
-            .filter_map(|r| polynomial_piece(&cn, &wn, &net, a, b, Some(r)))
-            .min_by(|x, y| x.1.total_cmp(&y.1));
+        let bounded = maps.into_iter().filter_map(|r| polynomial_piece(&cn, &wn, &net, a, b, Some(r))).min_by(|x, y| x.1.total_cmp(&y.1));
         match bounded {
             Some((_, bound)) if !bound.is_finite() => return Ok(None),
             Some((ends, bound)) => {
@@ -937,9 +830,7 @@ pub(crate) fn trim_distance_bound(
                     }
                 }
                 let term = (Ivl::from(bound) - Ivl::from(scale)).hi;
-                if bound <= accept
-                    || term <= (CLOSE_RELATIVE * scale).max(floor).max(CLOSE_ABSOLUTE)
-                {
+                if bound <= accept || term <= (CLOSE_RELATIVE * scale).max(floor).max(CLOSE_ABSOLUTE) {
                     worst = worst.max(bound);
                     continue;
                 }
@@ -976,25 +867,15 @@ const MARGIN_ULPS: f64 = 16.0;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::det;
     use crate::math::Point3;
+    use crate::math::det;
     use crate::nurbs::b_spline_curve::KnotType;
-    use crate::nurbs::b_spline_surface::{
-        BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData,
-    };
+    use crate::nurbs::b_spline_surface::{BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData};
     use crate::nurbs::crv_basic::Curve as NurbCurve;
     use crate::nurbs::math::{CPoint, NOW};
 
     /// [`trim_distance_bound`] of `uv`'s image over `trim` from `curve` over `[0, 1]`.
-    fn distance(
-        k: &Kernel,
-        curve: &BSplineCurve,
-        uv: &BSplineCurve,
-        s: &Surface,
-        trim: [f64; 2],
-        floor: f64,
-        accept: f64,
-    ) -> Result<Option<f64>> {
+    fn distance(k: &Kernel, curve: &BSplineCurve, uv: &BSplineCurve, s: &Surface, trim: [f64; 2], floor: f64, accept: f64) -> Result<Option<f64>> {
         trim_distance_bound(k, curve, [0.0, 1.0], uv, trim, s, floor, accept)
     }
 
@@ -1056,13 +937,7 @@ mod tests {
         let r = 0.4;
         let at = |x: f64, y: f64, w: f64| CPoint::new((cx + x) * w, (cy + y) * w, z * w, w);
         let c = NurbCurve::new(
-            vec![
-                at(r, 0.0, 1.0),
-                at(r, r, w),
-                at(0.0, r, 1.0),
-                at(-r, r, w),
-                at(-r, 0.0, 1.0),
-            ],
+            vec![at(r, 0.0, 1.0), at(r, r, w), at(0.0, r, 1.0), at(-r, r, w), at(-r, 0.0, 1.0)],
             2,
             vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
         )
@@ -1082,13 +957,9 @@ mod tests {
         let lift = 3.0e-7;
         let curve = half_circle(0.45, 0.45, lift);
         let uv = half_circle(0.45, 0.45, 0.0);
-        let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, 0.0)
-            .unwrap()
-            .unwrap();
+        let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, 0.0).unwrap().unwrap();
         assert!(g >= lift && g <= lift * (1.0 + 1.1e-3), "{g:e}");
-        let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, 1e-5)
-            .unwrap()
-            .unwrap();
+        let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, 1e-5).unwrap().unwrap();
         assert!(g >= lift && g <= 1e-5, "{g:e}");
     }
 
@@ -1107,9 +978,7 @@ mod tests {
         for cx in [0.45, 0.5] {
             let curve = half_circle(cx, 0.6, lift);
             let uv = half_circle(cx, 0.6, 0.0);
-            let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, 0.0)
-                .unwrap()
-                .unwrap_or_else(|| panic!("{cx}: no bound"));
+            let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, 0.0).unwrap().unwrap_or_else(|| panic!("{cx}: no bound"));
             assert!(g >= lift && g <= lift * (1.0 + 1.1e-3), "{cx}: {g:e}");
         }
     }
@@ -1124,18 +993,11 @@ mod tests {
         let s = plane();
         let curve = half_circle(0.45, 0.45, 0.0);
         let uv = half_circle(0.45 + 1e-4, 0.45, 0.0);
-        let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-9, 1e-5)
-            .unwrap()
-            .unwrap();
-        assert!(
-            (1e-4 * (1.0 - 1e-12)..=1e-4 * (1.0 + 1e-3)).contains(&g),
-            "{g:e}"
-        );
+        let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-9, 1e-5).unwrap().unwrap();
+        assert!((1e-4 * (1.0 - 1e-12)..=1e-4 * (1.0 + 1e-3)).contains(&g), "{g:e}");
         // (over a part of the trim as well: there the image of each end is off the arc
         // radially, by `| |P − c| − r |` in closed form, and the bound is at least that)
-        let g = distance(&k, &curve, &uv, &s, [0.3, 0.7], 1e-9, 1e-5)
-            .unwrap()
-            .unwrap();
+        let g = distance(&k, &curve, &uv, &s, [0.3, 0.7], 1e-9, 1e-5).unwrap().unwrap();
         for t in [0.3, 0.7] {
             let p = uv.evaluate_point(t).unwrap();
             let off = (det::hypot(p.x - 0.45, p.y - 0.45) - 0.4).abs();
@@ -1155,10 +1017,7 @@ mod tests {
         let lift = 2.0e-7;
         let line = |a: [f64; 4], b: [f64; 4]| {
             let c = NurbCurve::new(
-                vec![
-                    CPoint::new(a[0] * a[3], a[1] * a[3], a[2] * a[3], a[3]),
-                    CPoint::new(b[0] * b[3], b[1] * b[3], b[2] * b[3], b[3]),
-                ],
+                vec![CPoint::new(a[0] * a[3], a[1] * a[3], a[2] * a[3], a[3]), CPoint::new(b[0] * b[3], b[1] * b[3], b[2] * b[3], b[3])],
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
             )
@@ -1169,9 +1028,7 @@ mod tests {
             let curve = line([0.2, 0.3, lift, 1.0], [0.9, 0.8, lift, w1]);
             let uv = line([0.2, 0.3, 0.0, 1.0], [0.9, 0.8, 0.0, w1]);
             for accept in [0.0, 1e-5] {
-                let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, accept)
-                    .unwrap()
-                    .unwrap();
+                let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, accept).unwrap().unwrap();
                 let most = (lift * (1.0 + 1.1e-3)).max(accept);
                 assert!(g >= lift && g <= most, "{w1} {accept:e}: {g:e}");
             }
@@ -1218,15 +1075,8 @@ mod tests {
         let k = Kernel::default();
         let s = ramp();
         let line = |a: [f64; 3], b: [f64; 3]| {
-            let c = NurbCurve::new(
-                vec![
-                    CPoint::new(a[0], a[1], a[2], NOW),
-                    CPoint::new(b[0], b[1], b[2], NOW),
-                ],
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-            )
-            .unwrap();
+            let c =
+                NurbCurve::new(vec![CPoint::new(a[0], a[1], a[2], NOW), CPoint::new(b[0], b[1], b[2], NOW)], 1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
             BSplineCurve::from_nurb(c, 3, false)
         };
         let end = 1.0 + 1e-10;
@@ -1235,9 +1085,7 @@ mod tests {
         let curve = line([0.5, 0.5, 0.5 + h], [end, 0.5, end + h]);
         let uv = line([0.5, 0.5, 0.0], [end, 0.5, 0.0]);
         for accept in [0.0, 1e-5] {
-            let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-14, accept)
-                .unwrap()
-                .unwrap();
+            let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-14, accept).unwrap().unwrap();
             assert!(g >= truth * (1.0 - 1e-9), "{accept:e}: {g:e} < {truth:e}");
             assert!(g <= truth * 1.01 || g <= accept, "{accept:e}: {g:e}");
         }
@@ -1258,20 +1106,10 @@ mod tests {
         let s = plane();
         let lift = 1e-7;
         let at = |x: f64, y: f64, z: f64| CPoint::new(x, y, z, NOW);
-        let c = NurbCurve::new(
-            vec![at(0.2, 0.3, lift), at(0.9, 0.8, lift)],
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-        )
-        .unwrap();
+        let c = NurbCurve::new(vec![at(0.2, 0.3, lift), at(0.9, 0.8, lift)], 1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
         let curve = BSplineCurve::from_nurb(c, 3, false);
         // W(s) = A + (B − A) s² (a quadratic Bezier with the middle point at A)
-        let w = NurbCurve::new(
-            vec![at(0.2, 0.3, 0.0), at(0.2, 0.3, 0.0), at(0.9, 0.8, 0.0)],
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        )
-        .unwrap();
+        let w = NurbCurve::new(vec![at(0.2, 0.3, 0.0), at(0.2, 0.3, 0.0), at(0.9, 0.8, 0.0)], 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
         let uv = BSplineCurve::from_nurb(w, 3, false);
         let same = {
             let p = uv.evaluate_point(0.5).unwrap();
@@ -1280,9 +1118,7 @@ mod tests {
         };
         assert!(same > 0.1, "{same:e}");
         for accept in [0.0, 1e-5] {
-            let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, accept)
-                .unwrap()
-                .unwrap();
+            let g = distance(&k, &curve, &uv, &s, [0.0, 1.0], 1e-12, accept).unwrap().unwrap();
             let most = (lift * (1.0 + 1.1e-3)).max(accept);
             assert!(g >= lift && g <= most, "{accept:e}: {g:e}");
         }
@@ -1306,18 +1142,11 @@ mod tests {
         let at = |t: f64| CPoint::new(0.2 + 0.5 * t, 0.3 + 0.3 * t, 0.0, NOW);
         let mut spike = at(1.0 / 64.0);
         spike.z = 1e-3;
-        let c = NurbCurve::new(
-            vec![at(0.0), spike, at(1.0 / 32.0), at(1.0)],
-            1,
-            vec![0.0, 0.0, 1.0 / 64.0, 1.0 / 32.0, 1.0, 1.0],
-        )
-        .unwrap();
+        let c = NurbCurve::new(vec![at(0.0), spike, at(1.0 / 32.0), at(1.0)], 1, vec![0.0, 0.0, 1.0 / 64.0, 1.0 / 32.0, 1.0, 1.0]).unwrap();
         let spiked = BSplineCurve::from_nurb(c, 3, false);
         let w = NurbCurve::new(vec![at(0.0), at(1.0)], 1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
         let uv = BSplineCurve::from_nurb(w, 3, false);
-        let g = distance(&k, &spiked, &uv, &s, [0.0, 1.0], 1e-9, 1e-5)
-            .unwrap()
-            .unwrap();
+        let g = distance(&k, &spiked, &uv, &s, [0.0, 1.0], 1e-9, 1e-5).unwrap().unwrap();
         // the trim's point under the spike is off both of the spike's legs by `L h /
         // sqrt(L² + h²)` (`L` the leg's run on the plane, `h` its rise), in closed form
         let run = det::hypot(0.5_f64 / 64.0, 0.3 / 64.0);
@@ -1341,23 +1170,13 @@ mod tests {
         }
         let token = crate::kernel::CancelToken::default();
         token.cancel();
-        let cancelled = Kernel {
-            cancel: Some(token),
-            ..Kernel::default()
-        };
+        let cancelled = Kernel { cancel: Some(token), ..Kernel::default() };
         let stopped = distance(&cancelled, &curve, &uv, &s, [0.0, 1.0], 1e-9, 1e-5);
-        assert!(
-            matches!(&stopped, Err(e) if e.is_cancelled()),
-            "{stopped:?}"
-        );
+        assert!(matches!(&stopped, Err(e) if e.is_cancelled()), "{stopped:?}");
         // (a cancelled kernel stops the trim bound before any range it would refuse)
         for range in [[0.0, 1.0], [0.7, 0.3], [f64::NAN, 1.0]] {
-            let stopped =
-                trim_distance_bound(&cancelled, &curve, range, &uv, [0.0, 1.0], &s, 1e-9, 1e-5);
-            assert!(
-                matches!(&stopped, Err(e) if e.is_cancelled()),
-                "{range:?} {stopped:?}"
-            );
+            let stopped = trim_distance_bound(&cancelled, &curve, range, &uv, [0.0, 1.0], &s, 1e-9, 1e-5);
+            assert!(matches!(&stopped, Err(e) if e.is_cancelled()), "{range:?} {stopped:?}");
         }
     }
 }

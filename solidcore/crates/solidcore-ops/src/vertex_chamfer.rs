@@ -2,8 +2,8 @@
 //! point, plane, volume and area): the application cuts each corner's tool from the body with a
 //! boolean. This module only takes and gives coordinates as plain arrays.
 
-use solidcore::vertex_chamfer as k;
 use solidcore::Vec3;
+use solidcore::vertex_chamfer as k;
 
 /// An edge at a corner's vertex ([`k::CornerEdge`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,38 +76,20 @@ pub fn describe(r: &k::Refusal) -> String {
     match r {
         k::Refusal::NoVertex { pick } => format!("no vertex at {}", at(*pick)),
         k::Refusal::Twice { at: p } => format!("the vertex at {} is picked twice", at(*p)),
-        k::Refusal::NotThreeEdges { at: p, count } => format!(
-            "the vertex at {} has {count} edges: only a corner of three edges is chamfered",
-            at(*p)
-        ),
-        k::Refusal::Curved { at: p } => format!(
-            "an edge at the vertex at {} is curved: only a corner of three straight edges is chamfered",
-            at(*p)
-        ),
+        k::Refusal::NotThreeEdges { at: p, count } => {
+            format!("the vertex at {} has {count} edges: only a corner of three edges is chamfered", at(*p))
+        }
+        k::Refusal::Curved { at: p } => format!("an edge at the vertex at {} is curved: only a corner of three straight edges is chamfered", at(*p)),
         k::Refusal::Distance { value } => {
             format!("the distance must be more than 0 (got {value})")
         }
-        k::Refusal::TooLong {
-            at: p,
-            distance,
-            length,
-        } => format!(
-            "the distance {distance} is longer than an edge at the vertex at {} ({length} long)",
-            at(*p)
-        ),
-        k::Refusal::Flat { at: p } => format!(
-            "the edges at the vertex at {} lie in one plane: there is no corner to cut",
-            at(*p)
-        ),
-        k::Refusal::Overlap {
-            at: [p, q],
-            distances: [d, e],
-            length,
-        } => format!(
-            "the cuts at the vertices at {} and {} overlap on the edge between them ({d} + {e} exceeds its length {length})",
-            at(*p),
-            at(*q)
-        ),
+        k::Refusal::TooLong { at: p, distance, length } => {
+            format!("the distance {distance} is longer than an edge at the vertex at {} ({length} long)", at(*p))
+        }
+        k::Refusal::Flat { at: p } => format!("the edges at the vertex at {} lie in one plane: there is no corner to cut", at(*p)),
+        k::Refusal::Overlap { at: [p, q], distances: [d, e], length } => {
+            format!("the cuts at the vertices at {} and {} overlap on the edge between them ({d} + {e} exceeds its length {length})", at(*p), at(*q))
+        }
     }
 }
 
@@ -122,14 +104,7 @@ pub fn plan(corners: &[Corner], reach: f64) -> Result<Vec<Cut>, Refusal> {
             vertex: c.vertex,
             pick: v(c.pick),
             at: v(c.at),
-            edges: c
-                .edges
-                .iter()
-                .map(|e| k::CornerEdge {
-                    edge: e.edge,
-                    far: e.far.map(v),
-                })
-                .collect(),
+            edges: c.edges.iter().map(|e| k::CornerEdge { edge: e.edge, far: e.far.map(v) }).collect(),
             distances: c.distances,
         })
         .collect();

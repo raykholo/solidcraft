@@ -1,29 +1,18 @@
 //! A circular round tangent to a thread's terminal plane keeps a circular rim.
 //! Intersecting the extended surfaces at tangency can produce a different trim.
 use super::{
-    curve_of, store_curve, surface_of, Axis2Placement, ClassObject, Curve, CurveKind, Ellipse,
-    Extent1d, KeepOld, Kernel, OffsetBrep, OffsetExecutive, OffsetGeometryCreation, Result,
-    SolutionObject, Surface, SurfaceKind, TrimMode, Vec3,
+    Axis2Placement, ClassObject, Curve, CurveKind, Ellipse, Extent1d, KeepOld, Kernel, OffsetBrep, OffsetExecutive, OffsetGeometryCreation, Result,
+    SolutionObject, Surface, SurfaceKind, TrimMode, Vec3, curve_of, store_curve, surface_of,
 };
 use crate::offset::screw_reach::cap_contact;
 use crate::query::curve_surface_gap::trim_image_gap_bound_within;
 
-fn contact_shift(
-    k: &Kernel,
-    arc: &Ellipse,
-    [a, b]: [&Surface; 2],
-    [moved_a, moved_b]: [&Surface; 2],
-    tolerance: f64,
-) -> Result<Option<Vec3>> {
-    for [cap, round, moved_cap, moved_round] in [[a, b, moved_a, moved_b], [b, a, moved_b, moved_a]]
-    {
-        if let (SurfaceKind::Plane(cap), SurfaceKind::Plane(moved_cap)) =
-            (cap.kind_with_nurb(k)?, moved_cap.kind_with_nurb(k)?)
-        {
-            if let (Some(old), Some(new)) = (
-                cap_contact(round, cap.position(), tolerance / 8.0)?,
-                cap_contact(moved_round, moved_cap.position(), tolerance / 8.0)?,
-            ) {
+fn contact_shift(k: &Kernel, arc: &Ellipse, [a, b]: [&Surface; 2], [moved_a, moved_b]: [&Surface; 2], tolerance: f64) -> Result<Option<Vec3>> {
+    for [cap, round, moved_cap, moved_round] in [[a, b, moved_a, moved_b], [b, a, moved_b, moved_a]] {
+        if let (SurfaceKind::Plane(cap), SurfaceKind::Plane(moved_cap)) = (cap.kind_with_nurb(k)?, moved_cap.kind_with_nurb(k)?) {
+            if let (Some(old), Some(new)) =
+                (cap_contact(round, cap.position(), tolerance / 8.0)?, cap_contact(moved_round, moved_cap.position(), tolerance / 8.0)?)
+            {
                 return Ok(axial_shift(arc, old, new, tolerance));
             }
         }
@@ -89,16 +78,9 @@ impl OffsetGeometryCreation {
             let Some(face) = brep.edgeuse_face(edgeuse)? else {
                 return Ok(None);
             };
-            brep.face_surface(face)?
-                .map(|s| surface_of(brep, s))
-                .transpose()
+            brep.face_surface(face)?.map(|s| surface_of(brep, s)).transpose()
         };
-        let [Some(a), Some(b), Some(moved_a), Some(moved_b)] = [
-            surface(old[0])?,
-            surface(old[1])?,
-            surface(target[0])?,
-            surface(target[1])?,
-        ] else {
+        let [Some(a), Some(b), Some(moved_a), Some(moved_b)] = [surface(old[0])?, surface(old[1])?, surface(target[0])?, surface(target[1])?] else {
             return Ok(false);
         };
         let Some(shift) = contact_shift(k, arc, [a, b], [moved_a, moved_b], tolerance)? else {
@@ -120,42 +102,17 @@ impl OffsetGeometryCreation {
                 return Ok(None);
             }
             let budget = tolerance / 2.0;
-            let gap = trim_image_gap_bound_within(
-                k,
-                support,
-                &rail,
-                &uv,
-                [span.min(), span.max()],
-                0.0,
-                [budget, budget],
-                Some(1024),
-            )?;
+            let gap = trim_image_gap_bound_within(k, support, &rail, &uv, [span.min(), span.max()], 0.0, [budget, budget], Some(1024))?;
             Ok(gap.is_some_and(|g| g <= budget).then_some(uv))
         };
-        let [Some(left), Some(right)] = [
-            checked_trim(old[0], moved_a)?,
-            checked_trim(old[1], moved_b)?,
-        ] else {
+        let [Some(left), Some(right)] = [checked_trim(old[0], moved_a)?, checked_trim(old[1], moved_b)?] else {
             return Ok(false);
         };
-        let sides = [
-            (old[0], target[0], rail.clone_for_evaluation()?, left),
-            (old[1], target[1], rail, right),
-        ];
+        let sides = [(old[0], target[0], rail.clone_for_evaluation()?, left), (old[1], target[1], rail, right)];
         for (original, edgeuse, rail, uv) in sides {
             let curve = store_curve(brep, rail)?;
             let trim = store_curve(brep, uv)?;
-            Self::replace_edge_curves_in(
-                k,
-                brep,
-                edgeuse,
-                Some(curve),
-                Some(trim),
-                Some(original),
-                KeepOld::Decided(false),
-                false,
-                None,
-            )?;
+            Self::replace_edge_curves_in(k, brep, edgeuse, Some(curve), Some(trim), Some(original), KeepOld::Decided(false), false, None)?;
         }
         for original in old {
             executive.note_mated_edgeuse(original)?;
@@ -186,20 +143,11 @@ mod tests {
         let zone = tolerance / 128.0;
         for axial in [0.0, -0.10, 0.15] {
             let shift = Vec3::Z * axial;
-            assert_eq!(
-                axial_shift(&arc, start, (shift, Vec3::Z, 3.0), tolerance),
-                Some(shift)
-            );
+            assert_eq!(axial_shift(&arc, start, (shift, Vec3::Z, 3.0), tolerance), Some(shift));
             for (error, fits) in [(zone / 2.0, true), (zone, true), (zone * 2.0, false)] {
                 let displaced = shift + Vec3::X * error;
-                assert_eq!(
-                    axial_shift(&arc, start, (displaced, Vec3::Z, 3.0), tolerance).is_some(),
-                    fits
-                );
-                assert_eq!(
-                    axial_shift(&arc, start, (shift, Vec3::Z, 3.0 + error), tolerance).is_some(),
-                    fits
-                );
+                assert_eq!(axial_shift(&arc, start, (displaced, Vec3::Z, 3.0), tolerance).is_some(), fits);
+                assert_eq!(axial_shift(&arc, start, (shift, Vec3::Z, 3.0 + error), tolerance).is_some(), fits);
             }
             assert!(axial_shift(&arc, start, (shift, Vec3::Z, 2.7), tolerance).is_none());
             assert!(axial_shift(&arc, start, (shift, Vec3::X, 3.0), tolerance).is_none());

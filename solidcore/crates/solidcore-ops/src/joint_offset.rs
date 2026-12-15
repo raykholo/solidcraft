@@ -14,9 +14,7 @@ use crate::{Error, Result};
 /// # Errors
 /// [`Error::Argument`] for a normal that is not finite or is zero-length.
 pub fn joint_offset_axes(normal: [f64; 3]) -> Result<[[f64; 3]; 2]> {
-    let [u, v] =
-        solidcore::query::joint_offset::offset_axes(Vec3::new(normal[0], normal[1], normal[2]))
-            .map_err(|_| Error::Argument)?;
+    let [u, v] = solidcore::query::joint_offset::offset_axes(Vec3::new(normal[0], normal[1], normal[2])).map_err(|_| Error::Argument)?;
     Ok([[u.x, u.y, u.z], [v.x, v.y, v.z]])
 }
 
@@ -37,10 +35,7 @@ mod tests {
 
     #[test]
     fn joint_offset_axes_on_a_top_face_are_world_x_and_y() {
-        assert_eq!(
-            joint_offset_axes([0.0, 0.0, 1.0]).unwrap(),
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
-        );
+        assert_eq!(joint_offset_axes([0.0, 0.0, 1.0]).unwrap(), [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
     }
 
     #[test]
@@ -55,18 +50,10 @@ mod tests {
 
     #[test]
     fn joint_offset_map_turns_world_x_into_the_frame() {
-        let up = [
-            [0.0, 1.0, 0.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
+        let up = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
         let m = joint_offset_map(&up, 1.0).unwrap();
         // Offset X = 10 is the joint's y = 10 (and x = 0).
         assert_eq!([m[0][0] * 10.0, m[1][0] * 10.0], [-0.0, 10.0]);
-        assert_eq!(
-            joint_offset_map(&[[f64::INFINITY; 4]; 4], 1.0),
-            Err(Error::Argument)
-        );
+        assert_eq!(joint_offset_map(&[[f64::INFINITY; 4]; 4], 1.0), Err(Error::Argument));
     }
 }

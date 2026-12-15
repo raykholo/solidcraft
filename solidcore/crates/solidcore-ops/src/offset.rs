@@ -25,28 +25,22 @@
 
 use solidcore::error::offset::OffsetFailure;
 use solidcore::error::{ErrorKind, Reason};
-use solidcore::geom::attribute::{ids, Attribute, Behavior};
-use solidcore::offset::draft::{draft_surface, refuse_closing_wall, Draft, DraftRefusal};
+use solidcore::geom::attribute::{Attribute, Behavior, ids};
+use solidcore::offset::draft::{Draft, DraftRefusal, draft_surface, refuse_closing_wall};
 use solidcore::offset::offset_executive::by_shell::offset_by_shell;
-use solidcore::offset::offset_executive::closed_thicken::{
-    orient_closed_sheet_outward, thicken_closed_symmetric,
-};
+use solidcore::offset::offset_executive::closed_thicken::{orient_closed_sheet_outward, thicken_closed_symmetric};
 use solidcore::offset::offset_executive::p1::certified_offset_surface;
-use solidcore::offset::offset_executive::p2::{
-    local_operation_simple, offset_brep_simple, shell_brep_simple, OffsetOptions, ShellOptions,
-};
+use solidcore::offset::offset_executive::p2::{OffsetOptions, ShellOptions, local_operation_simple, offset_brep_simple, shell_brep_simple};
 use solidcore::offset::offset_executive::past_axis::torus_grown_past_its_hole;
 use solidcore::offset::offset_faces::{OffsetFacesExecutive, OffsetFacesRefusal};
 use solidcore::offset::thin_features::shell_brep;
-use solidcore::offset::wall_room::{
-    face_offset_room_of_proved, shell_wall_room, shell_wall_room_of_proved, WallRoom,
-};
+use solidcore::offset::wall_room::{WallRoom, face_offset_room_of_proved, shell_wall_room, shell_wall_room_of_proved};
 use solidcore::surface::surface::{Surface, SurfaceKind};
-use solidcore::topology::brep::local_operation::{transformed_face_surface, FaceMotion};
+use solidcore::topology::brep::local_operation::{FaceMotion, transformed_face_surface};
 use solidcore::topology::brep::p2::is_manifold_solid;
 use solidcore::{Brep, EntityRef, FaceId, Kernel, SolidError, Vec3};
 
-use crate::body::{finish_closed, finish_proved, finish_under, Body, Contract, Expect, Proof};
+use crate::body::{Body, Contract, Expect, Proof, finish_closed, finish_proved, finish_under};
 use crate::error::status as kernel_status;
 use crate::order::{self, Order};
 use crate::session::{read_body, with_body, with_body_proof};
@@ -74,16 +68,8 @@ fn status(e: SolidError, index: &dyn Fn(EntityRef) -> Option<RecordEntity>) -> E
     match typed(&e, index) {
         Some(r) => crate::session::noted(&e, r),
         None => match e {
-            SolidError::ExtendRefused {
-                refusal, distance, ..
-            } => {
-                let r = Error::OffsetRefused {
-                    face: None,
-                    why: OffsetRefusal::NotExtended {
-                        refusal,
-                        largest: distance,
-                    },
-                };
+            SolidError::ExtendRefused { refusal, distance, .. } => {
+                let r = Error::OffsetRefused { face: None, why: OffsetRefusal::NotExtended { refusal, largest: distance } };
                 crate::session::noted(&e, r)
             }
             e => {
@@ -128,15 +114,9 @@ impl Body {
 /// # Errors
 /// The kernel's: a base with no B-spline form (an offset of an offset), a net not certified within
 /// `tolerance` in its budget (a pole, a fold), a tolerance that is not positive, a cancellation.
-pub fn certified_offset_net(
-    k: &Kernel,
-    surface: &Surface,
-    tolerance: f64,
-) -> solidcore::Result<Option<(Surface, f64)>> {
+pub fn certified_offset_net(k: &Kernel, surface: &Surface, tolerance: f64) -> solidcore::Result<Option<(Surface, f64)>> {
     match surface.kind() {
-        SurfaceKind::OffsetSurface(offset) => {
-            certified_offset_surface(k, offset, tolerance).map(Some)
-        }
+        SurfaceKind::OffsetSurface(offset) => certified_offset_surface(k, offset, tolerance).map(Some),
         _ => Ok(None),
     }
 }
@@ -173,10 +153,7 @@ pub fn outline_touch(k: &Kernel, b: &Brep) -> solidcore::Result<Option<[f64; 3]>
             // seam's edge in the loop twice, once each way.
             for (n, &v) in vertices.iter().enumerate() {
                 let again = vertices.iter().skip(n + 1).any(|&w| w == v);
-                let seam_end = edges
-                    .iter()
-                    .zip(&vertices)
-                    .any(|(e, &w)| w == v && edges.iter().filter(|&f| f == e).count() > 1);
+                let seam_end = edges.iter().zip(&vertices).any(|(e, &w)| w == v && edges.iter().filter(|&f| f == e).count() > 1);
                 if again && !seam_end {
                     let p = vertex::point(b, v)?;
                     return Ok(Some([p.x, p.y, p.z]));
@@ -196,10 +173,7 @@ pub fn outline_touch(k: &Kernel, b: &Brep) -> solidcore::Result<Option<[f64; 3]>
                     }
                     for &e in edges {
                         // an edge the kernel cannot measure the point against is not touched
-                        if matches!(
-                            solidcore::query::api_queries::vertex_on_edge(k, b, v, e),
-                            Ok(true)
-                        ) {
+                        if matches!(solidcore::query::api_queries::vertex_on_edge(k, b, v, e), Ok(true)) {
                             return Ok(Some([p.x, p.y, p.z]));
                         }
                     }
@@ -227,11 +201,7 @@ pub struct Diagnostic {
 pub fn diagnostic(e: &SolidError) -> Diagnostic {
     let detail = e.to_string();
     let mut refusal = refusal(e);
-    if let Some(Error::OffsetRefused {
-        why: OffsetRefusal::Phrase { phrase, .. },
-        ..
-    }) = &mut refusal
-    {
+    if let Some(Error::OffsetRefused { why: OffsetRefusal::Phrase { phrase, .. }, .. }) = &mut refusal {
         phrase.clone_from(&detail);
     }
     Diagnostic { refusal, detail }
@@ -254,14 +224,8 @@ fn typed(e: &SolidError, index: &dyn Fn(EntityRef) -> Option<RecordEntity>) -> O
 fn by_kind(kind: ErrorKind) -> Option<Error> {
     match kind {
         ErrorKind::OffsetWallsTouch => Some(Error::WallsTouch),
-        ErrorKind::OffsetFolds => Some(Error::WallFolds {
-            largest: None,
-            at: None,
-        }),
-        ErrorKind::OffsetEdgeVanishes => Some(Error::OffsetRefused {
-            face: None,
-            why: OffsetRefusal::EdgeVanishes,
-        }),
+        ErrorKind::OffsetFolds => Some(Error::WallFolds { largest: None, at: None }),
+        ErrorKind::OffsetEdgeVanishes => Some(Error::OffsetRefused { face: None, why: OffsetRefusal::EdgeVanishes }),
         _ => None,
     }
 }
@@ -276,90 +240,48 @@ fn by_kind(kind: ErrorKind) -> Option<Error> {
 /// ([`unsound`]). A reason this version does not name yet takes the error of its class where
 /// that has one ([`by_kind`]), as it did before it had a reason; it and a phrase are otherwise
 /// said by their class and in the kernel's words ([`unnamed`], #15035).
-fn offset_refused(
-    o: OffsetFailure,
-    entity: Option<EntityRef>,
-    index: &dyn Fn(EntityRef) -> Option<RecordEntity>,
-) -> Error {
+fn offset_refused(o: OffsetFailure, entity: Option<EntityRef>, index: &dyn Fn(EntityRef) -> Option<RecordEntity>) -> Error {
     let face = match entity.and_then(index) {
         Some(RecordEntity::Face(i)) => Some(i),
         _ => None,
     };
     let why = match o {
         OffsetFailure::Folds { largest, at, .. } => {
-            return Error::WallFolds {
-                largest: Some(largest),
-                at,
-            };
+            return Error::WallFolds { largest: Some(largest), at };
         }
         // a rounded offset's tube that folds (#13685): the wall is the tube's radius
         OffsetFailure::TubeFolds { largest, .. } => return Error::WallFolds { largest, at: None },
         OffsetFailure::WallsTouch { .. } => return Error::WallsTouch,
-        OffsetFailure::SectionOrderLost {
-            distance, limit, ..
-        } => OffsetRefusal::SectionOrderLost { distance, limit },
+        OffsetFailure::SectionOrderLost { distance, limit, .. } => OffsetRefusal::SectionOrderLost { distance, limit },
         OffsetFailure::EdgeVanishes { .. } => OffsetRefusal::EdgeVanishes,
         // (the kernel's fold kind also covers an offset not certified regular, which is no
         // fold: its own reason, #14783)
-        OffsetFailure::NotCertified { distance, .. }
-        | OffsetFailure::TubeNotCertified { distance, .. } => {
-            OffsetRefusal::NotCertified { distance }
-        }
-        OffsetFailure::Collapses {
-            distance, radius, ..
-        } => OffsetRefusal::Collapses { distance, radius },
-        OffsetFailure::WallsMeetAcross {
-            distance, largest, ..
-        } => OffsetRefusal::WallsMeetAcross { distance, largest },
-        OffsetFailure::BossInsetsPart {
-            distance, below, ..
-        } => OffsetRefusal::BossInsetsPart { distance, below },
+        OffsetFailure::NotCertified { distance, .. } | OffsetFailure::TubeNotCertified { distance, .. } => OffsetRefusal::NotCertified { distance },
+        OffsetFailure::Collapses { distance, radius, .. } => OffsetRefusal::Collapses { distance, radius },
+        OffsetFailure::WallsMeetAcross { distance, largest, .. } => OffsetRefusal::WallsMeetAcross { distance, largest },
+        OffsetFailure::BossInsetsPart { distance, below, .. } => OffsetRefusal::BossInsetsPart { distance, below },
         OffsetFailure::LoopsCross { crossing, .. } => OffsetRefusal::LoopsCross { crossing },
-        OffsetFailure::DistanceUnresolved {
-            distance,
-            resolution,
-        } => OffsetRefusal::DistanceUnresolved {
-            distance,
-            resolution,
-        },
-        OffsetFailure::ToleranceUnresolved { tolerance } => {
-            OffsetRefusal::ToleranceUnresolved { tolerance }
-        }
+        OffsetFailure::DistanceUnresolved { distance, resolution } => OffsetRefusal::DistanceUnresolved { distance, resolution },
+        OffsetFailure::ToleranceUnresolved { tolerance } => OffsetRefusal::ToleranceUnresolved { tolerance },
         OffsetFailure::SeamOpened { .. } => OffsetRefusal::SeamOpened,
         OffsetFailure::ExactCurveUncut => OffsetRefusal::ExactCurveUncut,
         OffsetFailure::FacesApart { .. } => OffsetRefusal::FacesApart,
         OffsetFailure::PastSide { largest, .. } => OffsetRefusal::PastSide { largest },
         OffsetFailure::FaceCloses { largest, .. } => OffsetRefusal::FaceCloses { largest },
-        OffsetFailure::DraftClosesWall { largest, .. } => {
-            OffsetRefusal::DraftClosesWall { largest }
-        }
+        OffsetFailure::DraftClosesWall { largest, .. } => OffsetRefusal::DraftClosesWall { largest },
         OffsetFailure::ReachUncertified { .. } => OffsetRefusal::ReachUncertified,
         OffsetFailure::LoopGapUncertified { .. } => OffsetRefusal::LoopGapUncertified,
-        OffsetFailure::SideMissesFace {
-            side,
-            vertex,
-            clear,
-            ..
-        } => OffsetRefusal::SideMissesFace {
+        OffsetFailure::SideMissesFace { side, vertex, clear, .. } => OffsetRefusal::SideMissesFace {
             side: face_index(index(EntityRef::Face(side))),
             vertex: vertex_index(index(EntityRef::Vertex(vertex))),
             clear,
         },
         OffsetFailure::ShellTangentCurveUncertified => OffsetRefusal::TangentGapUncertified,
-        OffsetFailure::ShellFeatureOverhangsRound { at } => {
-            OffsetRefusal::FeatureOverhangsOpening { at }
+        OffsetFailure::ShellFeatureOverhangsRound { at } => OffsetRefusal::FeatureOverhangsOpening { at },
+        OffsetFailure::ShellVoidsTouch { face, at } => OffsetRefusal::VoidsTouch { face: face_index(index(EntityRef::Face(face))), at },
+        OffsetFailure::PeriodicSeamIncidence { face, ends, rims, .. } => {
+            OffsetRefusal::SeamIncidence { face: face_index(index(EntityRef::Face(face))), ends, rims }
         }
-        OffsetFailure::ShellVoidsTouch { face, at } => OffsetRefusal::VoidsTouch {
-            face: face_index(index(EntityRef::Face(face))),
-            at,
-        },
-        OffsetFailure::PeriodicSeamIncidence {
-            face, ends, rims, ..
-        } => OffsetRefusal::SeamIncidence {
-            face: face_index(index(EntityRef::Face(face))),
-            ends,
-            rims,
-        },
         OffsetFailure::Unsound { what } => match unsound(what, index) {
             Some(what) => OffsetRefusal::Unsound { what },
             None => unnamed(&o),
@@ -393,19 +315,12 @@ fn vertex_index(e: Option<RecordEntity>) -> Option<usize> {
 /// A kernel offset failure ops does not name, as [`OffsetRefusal::Phrase`]: the kernel's class
 /// of it, whether it is a defect, and its own statement of it.
 fn unnamed(o: &OffsetFailure) -> OffsetRefusal {
-    OffsetRefusal::Phrase {
-        class: o.kind(),
-        defect: o.is_defect(),
-        phrase: o.to_string(),
-    }
+    OffsetRefusal::Phrase { class: o.kind(), defect: o.is_defect(), phrase: o.to_string() }
 }
 
 /// What the kernel says a built body fails, as ops' [`Unsoundness`]: the entity it names through
 /// `index`. `None` for a reason this version does not name yet ([`unnamed`] says it).
-fn unsound(
-    what: solidcore::error::offset::Unsoundness,
-    index: &dyn Fn(EntityRef) -> Option<RecordEntity>,
-) -> Option<Unsoundness> {
+fn unsound(what: solidcore::error::offset::Unsoundness, index: &dyn Fn(EntityRef) -> Option<RecordEntity>) -> Option<Unsoundness> {
     use solidcore::error::offset::Unsoundness as K;
     Some(match what {
         K::Check { failures, first } => Unsoundness::Check { failures, first },
@@ -415,15 +330,9 @@ fn unsound(
         K::NotManifoldSolid => Unsoundness::NotManifoldSolid,
         K::VolumeNotPositive => Unsoundness::VolumeNotPositive,
         K::VolumeUndecided => Unsoundness::VolumeUndecided,
-        K::ToleranceBeyondBound {
-            entity,
-            tolerance,
-            bound,
-        } => Unsoundness::ToleranceBeyondBound {
-            entity: entity.and_then(index),
-            tolerance,
-            bound,
-        },
+        K::ToleranceBeyondBound { entity, tolerance, bound } => {
+            Unsoundness::ToleranceBeyondBound { entity: entity.and_then(index), tolerance, bound }
+        }
         _ => return None,
     })
 }
@@ -476,26 +385,13 @@ fn faces_of(b: &Brep, order: &Order, faces: &[usize]) -> Result<Vec<FaceId>> {
 /// The convex edges extended and the results merged: `SmApiOffsetBrepFull`'s and
 /// `SmApiShellBrepFull`'s offset.
 const fn offset_options(distance: f64) -> OffsetOptions {
-    OffsetOptions {
-        distance,
-        extend_convex_edges: true,
-        merge_results: true,
-    }
+    OffsetOptions { distance, extend_convex_edges: true, merge_results: true }
 }
 
 /// `SmApiShellBrepFull(b, distance, TRUE, TRUE, TRUE, open, r)`: side walls made at a sheet's
 /// edges, and a thickened sheet's coplanar side walls one face.
-fn shell_brep_full(
-    k: &mut Kernel,
-    b: &Brep,
-    distance: f64,
-    open: &[FaceId],
-) -> solidcore::Result<Brep> {
-    let options = ShellOptions {
-        offset: offset_options(distance),
-        create_offset_solid: true,
-        merge_sheet_side_walls: true,
-    };
+fn shell_brep_full(k: &mut Kernel, b: &Brep, distance: f64, open: &[FaceId]) -> solidcore::Result<Brep> {
+    let options = ShellOptions { offset: offset_options(distance), create_offset_solid: true, merge_sheet_side_walls: true };
     // (a feature narrower than twice an inward wall stays solid: `thin_features`)
     shell_brep(k, b, options, open)
 }
@@ -510,12 +406,7 @@ fn room(k: &mut Kernel, b: &mut Brep, open: &[FaceId], wall: f64) -> solidcore::
 
 /// [`room`] for a call whose refusal stays the bare [`Error::NoRoom`] (faces moved in, a closed
 /// sheet thickened inward): its sizes are a shell wall's.
-fn bare_room(
-    k: &mut Kernel,
-    b: &mut Brep,
-    open: &[FaceId],
-    wall: f64,
-) -> solidcore::Result<Result<()>> {
+fn bare_room(k: &mut Kernel, b: &mut Brep, open: &[FaceId], wall: f64) -> solidcore::Result<Result<()>> {
     Ok(bare(room(k, b, open, wall)?))
 }
 
@@ -531,47 +422,22 @@ fn bare(room: Result<()>) -> Result<()> {
 /// made under [`Contract::Proved`] that is a solid's, `b` unchanged since), or one that counts
 /// as a solid by its topology under [`Contract::Closed`]: the room test does not prove it
 /// (again) ([`shell_wall_room_of_proved`]).
-fn room_of_proved(
-    k: &mut Kernel,
-    b: &mut Brep,
-    open: &[FaceId],
-    wall: f64,
-) -> solidcore::Result<Result<()>> {
-    Ok(room_answer(
-        shell_wall_room_of_proved(k, b, open, wall)?,
-        wall,
-    ))
+fn room_of_proved(k: &mut Kernel, b: &mut Brep, open: &[FaceId], wall: f64) -> solidcore::Result<Result<()>> {
+    Ok(room_answer(shell_wall_room_of_proved(k, b, open, wall)?, wall))
 }
 
 /// The room test's answer for a wall of `wall` as an operation's.
 fn room_answer(room: WallRoom, wall: f64) -> Result<()> {
     match room {
         WallRoom::Room { .. } | WallRoom::NoWalls => Ok(()),
-        WallRoom::NotShown {
-            needs,
-            deepest,
-            unproved,
-        } => Err(Error::WallLeavesNoRoom {
-            wall,
-            needs,
-            deepest,
-            unproved,
-        }),
-        WallRoom::Unmeasurable { .. } => Err(Error::Unsupported(
-            "a face whose surface the room test cannot measure",
-        )),
+        WallRoom::NotShown { needs, deepest, unproved } => Err(Error::WallLeavesNoRoom { wall, needs, deepest, unproved }),
+        WallRoom::Unmeasurable { .. } => Err(Error::Unsupported("a face whose surface the room test cannot measure")),
     }
 }
 
 /// Puts `made` in `b`'s place once it meets `expect`, with the proof the result contract made
 /// on it put in `kept`, for the body to keep ([`with_body_proof`]).
-fn replace_keeping(
-    k: &mut Kernel,
-    b: &mut Brep,
-    made: Brep,
-    expect: Expect,
-    kept: &mut Proof,
-) -> solidcore::Result<Result<()>> {
+fn replace_keeping(k: &mut Kernel, b: &mut Brep, made: Brep, expect: Expect, kept: &mut Proof) -> solidcore::Result<Result<()>> {
     Ok(finish_proved(k, made, expect)?.map(|(r, outward)| {
         *b = r;
         *kept = Proof::proved(outward);
@@ -582,12 +448,7 @@ fn replace_keeping(
 /// ([`finish_closed`]: the topology test alone): the proof's volume sign cannot be taken over
 /// an offset surface with no NURBS form (it errors), so a valid result with one is not refused
 /// for it.
-fn replace_closed(
-    k: &mut Kernel,
-    b: &mut Brep,
-    made: Brep,
-    expect: Expect,
-) -> solidcore::Result<Result<()>> {
+fn replace_closed(k: &mut Kernel, b: &mut Brep, made: Brep, expect: Expect) -> solidcore::Result<Result<()>> {
     Ok(finish_closed(k, made, expect)?.map(|r| *b = r))
 }
 
@@ -618,13 +479,7 @@ pub fn shell(body: &Body, order: &Order, open: &[usize], thickness: f64) -> Resu
 /// # Errors
 /// Those of [`shell`], the result's under `contract`; under [`Contract::Closed`] a closed
 /// manifold input is not refused for failing the validity check or facing in.
-pub fn shell_with(
-    body: &Body,
-    order: &Order,
-    open: &[usize],
-    thickness: f64,
-    contract: Contract,
-) -> Result<()> {
+pub fn shell_with(body: &Body, order: &Order, open: &[usize], thickness: f64, contract: Contract) -> Result<()> {
     if !distance_ok(thickness) {
         return Err(Error::Argument);
     }
@@ -640,10 +495,7 @@ pub fn shell_with(
         if is_manifold_solid(b)? && !expect.solid() {
             return Ok(Err(Error::Argument));
         }
-        #[allow(
-            clippy::float_arithmetic,
-            reason = "the asked thickness's size: a sign, not geometry"
-        )]
+        #[allow(clippy::float_arithmetic, reason = "the asked thickness's size: a sign, not geometry")]
         let inward = -thickness;
         if thickness < 0.0 && expect.solid() {
             // Proved: the expect proved the input a valid solid facing out just now. Closed: the
@@ -693,13 +545,7 @@ pub fn offset_faces(body: &Body, order: &Order, faces: &[usize], distance: f64) 
 /// # Errors
 /// Those of [`offset_faces`], the result's under `contract`; under [`Contract::Closed`] a
 /// closed manifold input is not refused for failing the validity check or facing in.
-pub fn offset_faces_with(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-    distance: f64,
-    contract: Contract,
-) -> Result<()> {
+pub fn offset_faces_with(body: &Body, order: &Order, faces: &[usize], distance: f64, contract: Contract) -> Result<()> {
     if !distance_ok(distance) || faces.is_empty() {
         return Err(Error::Argument);
     }
@@ -716,17 +562,11 @@ pub fn offset_faces_with(
         }
         // faces moved in: the body must reach deeper than the move behind them
         if distance < 0.0 {
-            #[allow(
-                clippy::float_arithmetic,
-                reason = "the asked distance's size: a sign, not geometry"
-            )]
+            #[allow(clippy::float_arithmetic, reason = "the asked distance's size: a sign, not geometry")]
             let inward = -distance;
             // (Proved: the expect above proved the body, or read its proof, so it is not proved
             // again; Closed: its orientation is taken as given)
-            if let Err(e) = bare(room_answer(
-                face_offset_room_of_proved(k, b, &picked, inward)?,
-                inward,
-            )) {
+            if let Err(e) = bare(room_answer(face_offset_room_of_proved(k, b, &picked, inward)?, inward)) {
                 return Ok(Err(e));
             }
         }
@@ -738,9 +578,7 @@ pub fn offset_faces_with(
         // starts from the body as it was, and the ring never refuses a wall the general move
         // would move. A cancelled call, or one out of fuel, stops there.
         let ring = match picked.as_slice() {
-            [f] => match solidcore::topology::brep::local_operation::offset_complete_cylinder(
-                k, b, *f, distance,
-            ) {
+            [f] => match solidcore::topology::brep::local_operation::offset_complete_cylinder(k, b, *f, distance) {
                 Ok(found) => found.is_some(),
                 Err(e) => match ring_failed(status(e, &in_order(order))) {
                     Some(stop) => return Ok(Err(stop)),
@@ -752,9 +590,7 @@ pub fn offset_faces_with(
         if !ring {
             let mut exec = OffsetFacesExecutive::new();
             if let Err(e) = exec.offset_faces(k, b, &picked, distance) {
-                return Ok(Err(
-                    faces_move_refused(&exec).unwrap_or_else(|| status(e, &in_order(order)))
-                ));
+                return Ok(Err(faces_move_refused(&exec).unwrap_or_else(|| status(e, &in_order(order)))));
             }
         }
         let moved = std::mem::take(b);
@@ -773,27 +609,8 @@ pub fn offset_faces_with(
 /// [`Error::Argument`] for an invalid record face, a body that is not an outward solid,
 /// or invalid motion parameters; the local operation's refusal or a result that fails
 /// the solid check. A failure rolls back the edit, including topology and provenance.
-pub fn transform_face(
-    body: &Body,
-    order: &Order,
-    face: usize,
-    translate: [f64; 3],
-    origin: [f64; 3],
-    axis: [f64; 3],
-    angle: f64,
-) -> Result<bool> {
-    transform_face_with(
-        body,
-        order,
-        face,
-        Motion {
-            translate,
-            origin,
-            axis,
-            angle,
-        },
-        Contract::Proved,
-    )
+pub fn transform_face(body: &Body, order: &Order, face: usize, translate: [f64; 3], origin: [f64; 3], axis: [f64; 3], angle: f64) -> Result<bool> {
+    transform_face_with(body, order, face, Motion { translate, origin, axis, angle }, Contract::Proved)
 }
 
 /// A face's motion for [`transform_face_with`]: rotated about `axis` through `origin` by `angle`
@@ -819,27 +636,11 @@ pub struct Motion {
 /// # Errors
 /// Those of [`transform_face`], the result's under `contract`; under [`Contract::Closed`] a
 /// closed manifold input is not refused for failing the validity check or facing in.
-pub fn transform_face_with(
-    body: &Body,
-    order: &Order,
-    face: usize,
-    motion: Motion,
-    contract: Contract,
-) -> Result<bool> {
-    let Motion {
-        translate,
-        origin,
-        axis,
-        angle,
-    } = motion;
+pub fn transform_face_with(body: &Body, order: &Order, face: usize, motion: Motion, contract: Contract) -> Result<bool> {
+    let Motion { translate, origin, axis, angle } = motion;
     let picked = order::face(order, face)?;
-    let motion = FaceMotion::new(
-        Vec3::from_array(translate),
-        Vec3::from_array(origin),
-        Vec3::from_array(axis),
-        angle,
-    )
-    .map_err(|_| Error::Argument)?;
+    let motion =
+        FaceMotion::new(Vec3::from_array(translate), Vec3::from_array(origin), Vec3::from_array(axis), angle).map_err(|_| Error::Argument)?;
     with_body_proof("TransformFace", body, |k, b, proof, kept| {
         if !b.face_list().contains(&picked) {
             return Ok(Err(Error::Argument));
@@ -873,21 +674,13 @@ pub fn transform_face_with(
 fn faces_move_refused(exec: &OffsetFacesExecutive) -> Option<Error> {
     let why = exec.reason().trim();
     let not_followed = |exact: bool, bare: Error| {
-        if why.is_empty() {
-            bare
-        } else {
-            Error::BlendsNotFollowed {
-                exact,
-                why: why.to_owned(),
-            }
-        }
+        if why.is_empty() { bare } else { Error::BlendsNotFollowed { exact, why: why.to_owned() } }
     };
     Some(match exec.refusal() {
         OffsetFacesRefusal::NoRoom => Error::NoRoom,
-        OffsetFacesRefusal::Unsupported | OffsetFacesRefusal::NotPutBack => not_followed(
-            false,
-            Error::Unsupported("a blend on a moved face cannot be taken off and put back"),
-        ),
+        OffsetFacesRefusal::Unsupported | OffsetFacesRefusal::NotPutBack => {
+            not_followed(false, Error::Unsupported("a blend on a moved face cannot be taken off and put back"))
+        }
         OffsetFacesRefusal::NotExact => not_followed(true, Error::NotExact),
         OffsetFacesRefusal::NoEffect => Error::NoEffect,
         OffsetFacesRefusal::None => return None,
@@ -912,10 +705,7 @@ pub fn thicken(body: &Body, thickness: f64, symmetric: bool) -> Result<()> {
         }
         // a thickened sheet must be a closed solid, whatever the sheet
         let expect = Expect::SOLID;
-        #[allow(
-            clippy::float_arithmetic,
-            reason = "half the asked thickness back for a symmetric thicken: a choice of parameter"
-        )]
+        #[allow(clippy::float_arithmetic, reason = "half the asked thickness back for a symmetric thicken: a choice of parameter")]
         let back = -0.5 * thickness;
         if symmetric {
             match offset_brep_simple(k, b, offset_options(back)) {
@@ -951,36 +741,23 @@ pub fn thicken_closed(body: &Body, thickness: f64, symmetric: bool) -> Result<()
         };
         let expect = Expect::SOLID;
         let made = if symmetric {
-            #[allow(
-                clippy::float_arithmetic,
-                reason = "half the asked thickness for each side of a symmetric closed thicken"
-            )]
+            #[allow(clippy::float_arithmetic, reason = "half the asked thickness for each side of a symmetric closed thicken")]
             let half = 0.5 * thickness.abs();
             if let Err(e) = bare_room(k, &mut work, &[], half)? {
                 return Ok(Err(e));
             }
             thicken_closed_symmetric(k, &work, half)
         } else {
-            #[allow(
-                clippy::float_arithmetic,
-                reason = "sign flip when an inward-facing closed sheet is oriented outward"
-            )]
+            #[allow(clippy::float_arithmetic, reason = "sign flip when an inward-facing closed sheet is oriented outward")]
             let effective = if flipped { -thickness } else { thickness };
             if effective < 0.0 {
-                #[allow(
-                    clippy::float_arithmetic,
-                    reason = "inward wall thickness for the room test: a sign, not geometry"
-                )]
+                #[allow(clippy::float_arithmetic, reason = "inward wall thickness for the room test: a sign, not geometry")]
                 let inward = -effective;
                 if let Err(e) = bare_room(k, &mut work, &[], inward)? {
                     return Ok(Err(e));
                 }
             }
-            let options = ShellOptions {
-                offset: offset_options(effective),
-                create_offset_solid: true,
-                merge_sheet_side_walls: true,
-            };
+            let options = ShellOptions { offset: offset_options(effective), create_offset_solid: true, merge_sheet_side_walls: true };
             shell_brep_simple(k, &work, options, &[])
         };
         match made {
@@ -1059,10 +836,7 @@ pub fn offset_solid(body: &Body, distance: f64, round: bool) -> Result<()> {
         if !is_manifold_solid(b)? {
             return Ok(Err(Error::Argument));
         }
-        let options = OffsetOptions {
-            extend_convex_edges: !round,
-            ..offset_options(distance)
-        };
+        let options = OffsetOptions { extend_convex_edges: !round, ..offset_options(distance) };
         let made = match torus_grown_past_its_hole(k, b, distance) {
             Ok(Some(made)) => Ok(made),
             Ok(None) => match offset_by_shell(k, b, options) {
@@ -1092,10 +866,7 @@ const MAX_NEUTRAL_ORIGIN: f64 = 1e9;
 /// survivor the mark, as SolidCraft's marks do.
 fn mark_moved(b: &mut Brep, picked: &[FaceId]) -> solidcore::Result<()> {
     for &f in picked {
-        b.add_attribute(
-            EntityRef::Face(f),
-            Attribute::long(ids::DRAFT_MOVED, 0, Behavior::Copy),
-        )?;
+        b.add_attribute(EntityRef::Face(f), Attribute::long(ids::DRAFT_MOVED, 0, Behavior::Copy))?;
     }
     Ok(())
 }
@@ -1133,12 +904,7 @@ fn moved_faces(b: &mut Brep) -> solidcore::Result<bool> {
     let mut moved = false;
     for f in b.face_list().to_vec() {
         let e = EntityRef::Face(f);
-        let marks: Vec<_> = b
-            .entity_attributes(e)
-            .into_iter()
-            .filter(|(_, a)| a.attribute_id() == ids::DRAFT_MOVED)
-            .map(|(h, _)| h)
-            .collect();
+        let marks: Vec<_> = b.entity_attributes(e).into_iter().filter(|(_, a)| a.attribute_id() == ids::DRAFT_MOVED).map(|(h, _)| h).collect();
         moved = moved || !marks.is_empty();
         for h in marks {
             b.remove_attribute(e, h)?;
@@ -1154,51 +920,25 @@ fn moved_faces(b: &mut Brep) -> solidcore::Result<bool> {
 fn draft_refused(r: DraftRefusal) -> Error {
     match r {
         DraftRefusal::PullInNeutralPlane => Error::Argument,
-        DraftRefusal::ConeCloses => Error::OffsetRefused {
-            face: None,
-            why: OffsetRefusal::DraftConeCloses,
-        },
-        DraftRefusal::NeutralPlanePastApex => Error::OffsetRefused {
-            face: None,
-            why: OffsetRefusal::DraftNeutralPlanePastApex,
-        },
-        DraftRefusal::NotPlaneOrCone => {
-            Error::Unsupported("a drafted face is neither a plane nor a cone or cylinder")
-        }
-        DraftRefusal::PlaneAcrossPull => {
-            Error::Unsupported("a drafted plane is not parallel to the pull")
-        }
+        DraftRefusal::ConeCloses => Error::OffsetRefused { face: None, why: OffsetRefusal::DraftConeCloses },
+        DraftRefusal::NeutralPlanePastApex => Error::OffsetRefused { face: None, why: OffsetRefusal::DraftNeutralPlanePastApex },
+        DraftRefusal::NotPlaneOrCone => Error::Unsupported("a drafted face is neither a plane nor a cone or cylinder"),
+        DraftRefusal::PlaneAcrossPull => Error::Unsupported("a drafted plane is not parallel to the pull"),
         DraftRefusal::PlaneParallelToNeutral => Error::Unsupported(
             "a drafted plane is parallel, or too near parallel, to the neutral plane: it has no \
              line on it to turn about",
         ),
-        DraftRefusal::HingeAlongPull => {
-            Error::Unsupported("a drafted plane meets the neutral plane along the pull")
+        DraftRefusal::HingeAlongPull => Error::Unsupported("a drafted plane meets the neutral plane along the pull"),
+        DraftRefusal::AngleBeyondHinge => Error::Unsupported("a drafted plane's line on the neutral plane is too near the pull for the draft angle"),
+        DraftRefusal::AxisNotAlongPull => Error::Unsupported("a drafted cone or cylinder's axis is not along the pull"),
+        DraftRefusal::AxisInNeutralPlane => Error::Unsupported("a drafted cone or cylinder's axis is parallel to the neutral plane"),
+        DraftRefusal::SenseNotProved => Error::Unsupported("whether a drafted cone or cylinder faces away from its axis is not proved"),
+        DraftRefusal::NotExtrusionAlongPull => Error::Unsupported("a drafted face is not an extrusion along the pull"),
+        DraftRefusal::NeutralNotAcrossPull => Error::Unsupported("the neutral plane of a drafted extrusion's side does not run across the pull"),
+        DraftRefusal::WallFolds => {
+            Error::Unsupported("a drafted side would fold: the draft moves its outline past where it curves most              tightly")
         }
-        DraftRefusal::AngleBeyondHinge => Error::Unsupported(
-            "a drafted plane's line on the neutral plane is too near the pull for the draft angle",
-        ),
-        DraftRefusal::AxisNotAlongPull => {
-            Error::Unsupported("a drafted cone or cylinder's axis is not along the pull")
-        }
-        DraftRefusal::AxisInNeutralPlane => {
-            Error::Unsupported("a drafted cone or cylinder's axis is parallel to the neutral plane")
-        }
-        DraftRefusal::SenseNotProved => Error::Unsupported(
-            "whether a drafted cone or cylinder faces away from its axis is not proved",
-        ),
-        DraftRefusal::NotExtrusionAlongPull => {
-            Error::Unsupported("a drafted face is not an extrusion along the pull")
-        }
-        DraftRefusal::NeutralNotAcrossPull => Error::Unsupported(
-            "the neutral plane of a drafted extrusion's side does not run across the pull",
-        ),
-        DraftRefusal::WallFolds => Error::Unsupported(
-            "a drafted side would fold: the draft moves its outline past where it curves most              tightly",
-        ),
-        DraftRefusal::WallNotCertified => {
-            Error::Unsupported("a drafted side's wall is not certified within the tolerance")
-        }
+        DraftRefusal::WallNotCertified => Error::Unsupported("a drafted side's wall is not certified within the tolerance"),
     }
 }
 
@@ -1237,16 +977,7 @@ pub fn draft(
     pull: [f64; 3],
     angle: f64,
 ) -> Result<()> {
-    draft_with(
-        body,
-        order,
-        faces,
-        neutral_origin,
-        neutral_normal,
-        pull,
-        angle,
-        Contract::Closed,
-    )
+    draft_with(body, order, faces, neutral_origin, neutral_normal, pull, angle, Contract::Closed)
 }
 
 /// [`draft`] under `contract`: [`Contract::Proved`] takes only a body proved valid and facing
@@ -1255,10 +986,7 @@ pub fn draft(
 ///
 /// # Errors
 /// Those of [`draft`], the result's under `contract`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the draft's own arguments and the contract every operation's _with call takes"
-)]
+#[allow(clippy::too_many_arguments, reason = "the draft's own arguments and the contract every operation's _with call takes")]
 pub fn draft_with(
     body: &Body,
     order: &Order,
@@ -1323,39 +1051,23 @@ pub fn draft_with(
             // to nothing, a bare status): that face is named; a cancelled call stays cancelled
             let refusal = if through.is_none()
                 && exec.followed_blends() == 0
-                && e.failure().is_some_and(|f| {
-                    matches!(
-                        f.reason,
-                        Reason::Defeature(
-                            solidcore::error::defeature::DefeatureFailure::NotEnclosed { .. }
-                        )
-                    )
-                }) {
+                && e.failure()
+                    .is_some_and(|f| matches!(f.reason, Reason::Defeature(solidcore::error::defeature::DefeatureFailure::NotEnclosed { .. })))
+            {
                 crate::session::noted(
                     &e,
-                    Error::Refused {
-                        operation: "draft",
-                        reason:
-                            "the faces around the draft could not be extended to close the opening",
-                    },
+                    Error::Refused { operation: "draft", reason: "the faces around the draft could not be extended to close the opening" },
                 )
             } else {
                 status(e, &in_order(order))
             };
             return Ok(Err(match (refusal, through) {
                 (Error::Cancelled, _) => Error::Cancelled,
-                (_, Some(t)) => Error::DraftCutsThrough {
-                    at: [t.at.x, t.at.y, t.at.z],
-                    depth: t.depth,
-                },
+                (_, Some(t)) => Error::DraftCutsThrough { at: [t.at.x, t.at.y, t.at.z], depth: t.depth },
                 // a bare status once blends were found to follow the faces: the kernel failed
                 // moving the faces with those blends off (#25310), which names the reason
                 (e, None) if e.is_generic_kernel_failure() && exec.followed_blends() > 0 => {
-                    Error::BlendsNotFollowed {
-                        exact: false,
-                        why: "the drafted faces could not be moved with their blends taken off"
-                            .to_owned(),
-                    }
+                    Error::BlendsNotFollowed { exact: false, why: "the drafted faces could not be moved with their blends taken off".to_owned() }
                 }
                 (refused, None) => refused,
             }));
@@ -1364,12 +1076,10 @@ pub fn draft_with(
             return Ok(Err(Error::NoEffect));
         }
         let drafted = std::mem::take(b);
-        Ok(
-            finish_under(k, drafted, expect, contract)?.map(|(r, outward)| {
-                *b = r;
-                *kept = Proof::proved(outward);
-            }),
-        )
+        Ok(finish_under(k, drafted, expect, contract)?.map(|(r, outward)| {
+            *b = r;
+            *kept = Proof::proved(outward);
+        }))
     })?
 }
 

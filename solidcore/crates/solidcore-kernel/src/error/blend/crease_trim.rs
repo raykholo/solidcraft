@@ -45,10 +45,7 @@ pub enum CreaseTrimStop {
 impl CreaseTrimStop {
     /// The kind of the failure.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn class(self) -> ErrorKind {
         match self {
             Self::CornerBetweenAddingAndTaking => ErrorKind::Unsupported,
@@ -69,26 +66,18 @@ impl CreaseTrimStop {
                 "a corner's face between blends that add and blends that take off material is \
                  not built"
             }
-            Self::MovedEdgeLeavesGeometry => {
-                "a body edge moved onto a blend's crease leaves geometry the trim does not take off"
-            }
+            Self::MovedEdgeLeavesGeometry => "a body edge moved onto a blend's crease leaves geometry the trim does not take off",
             Self::NoSectionThroughEndVertex => {
                 "the filleted edge has no tangent at an open end's vertex, so no section ends \
                  the round there"
             }
-            Self::NotSewn => {
-                "a blend past its faces does not sew into the body along its creases and rails"
-            }
-            Self::PieceOnBoundaryAwayFromCreases => {
-                "a blend past its faces lies on the body's boundary away from its creases"
-            }
+            Self::NotSewn => "a blend past its faces does not sew into the body along its creases and rails",
+            Self::PieceOnBoundaryAwayFromCreases => "a blend past its faces lies on the body's boundary away from its creases",
             Self::ReachesEveryFace => {
                 "a blend past its faces reaches every face of the body (its creases and rails \
                  enclose no part of it)"
             }
-            Self::SectionEndAlongUncutEdge => {
-                "a round's section end lies along an edge of the body that its rail does not cut"
-            }
+            Self::SectionEndAlongUncutEdge => "a round's section end lies along an edge of the body that its rail does not cut",
             Self::TakesOffNothing => "a blend past its faces takes off nothing round its edges",
             Self::TakesOffPastTheSheet => {
                 "a blend past its faces would take off part of the body beyond its sheet (its \

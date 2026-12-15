@@ -53,9 +53,7 @@ fn invariant(reason: &'static str) -> SolidError {
 
 fn buffer<T>(capacity: usize) -> Result<Vec<T>> {
     let mut values = Vec::new();
-    values
-        .try_reserve_exact(capacity)
-        .map_err(|_| invalid("mesh reduction buffers are too large"))?;
+    values.try_reserve_exact(capacity).map_err(|_| invalid("mesh reduction buffers are too large"))?;
     Ok(values)
 }
 
@@ -66,11 +64,7 @@ fn filled<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
 }
 
 fn check_cancel(cancel: &mut impl FnMut() -> bool) -> Result<()> {
-    if cancel() {
-        Err(SolidError::cancelled(OPERATION))
-    } else {
-        Ok(())
-    }
+    if cancel() { Err(SolidError::cancelled(OPERATION)) } else { Ok(()) }
 }
 
 fn check_stride(index: usize, cancel: &mut impl FnMut() -> bool) -> Result<()> {
@@ -104,11 +98,7 @@ fn orient(a: [f64; 3], b: [f64; 3], c: [f64; 3], axis: usize) -> Option<bool> {
     let q = by * cx;
     let det = p - q;
     let bound = (p.abs() + q.abs()) * 1.0e-14 + f64::MIN_POSITIVE;
-    if det.is_finite() && bound.is_finite() && det.abs() > bound {
-        Some(det > 0.0)
-    } else {
-        None
-    }
+    if det.is_finite() && bound.is_finite() && det.abs() > bound { Some(det > 0.0) } else { None }
 }
 // Exact floating expansions for collision predicates. An uncertain product
 // residual or overflow makes the caller conservatively reject the candidate.
@@ -144,11 +134,7 @@ fn product(a: &[f64], b: &[f64]) -> Option<Vec<f64>> {
     for &x in a {
         for &y in b {
             let high = x * y;
-            if !high.is_finite()
-                || (x != 0.0
-                    && y != 0.0
-                    && high.abs() < f64::MIN_POSITIVE * 18_014_398_509_481_984.0)
-            {
+            if !high.is_finite() || (x != 0.0 && y != 0.0 && high.abs() < f64::MIN_POSITIVE * 18_014_398_509_481_984.0) {
                 return None;
             }
             let low = x.mul_add(y, -high);
@@ -168,11 +154,7 @@ fn subtract_expansion(a: &[f64], b: &[f64]) -> Option<Vec<f64>> {
 }
 
 fn face_points(face: &Face, positions: &[[f64; 3]]) -> Option<[[f64; 3]; 3]> {
-    Some([
-        *positions.get(*face.vertices.first()?)?,
-        *positions.get(*face.vertices.get(1)?)?,
-        *positions.get(*face.vertices.get(2)?)?,
-    ])
+    Some([*positions.get(*face.vertices.first()?)?, *positions.get(*face.vertices.get(1)?)?, *positions.get(*face.vertices.get(2)?)?])
 }
 
 // The outgoing links of a consistently wound interior star form one cycle.
@@ -206,46 +188,23 @@ impl Star {
                 b += 1;
             }
         }
-        Some(
-            count
-                + usize::from(
-                    other.boundary_end.is_some_and(|end| {
-                        left.binary_search_by_key(&end, |&(from, _)| from).is_ok()
-                    }),
-                ),
-        )
+        Some(count + usize::from(other.boundary_end.is_some_and(|end| left.binary_search_by_key(&end, |&(from, _)| from).is_ok())))
     }
 }
 
-fn star(
-    vertex: usize,
-    faces: &[Option<Face>],
-    ids: &[usize],
-    require_interior: bool,
-) -> Option<Star> {
+fn star(vertex: usize, faces: &[Option<Face>], ids: &[usize], require_interior: bool) -> Option<Star> {
     if !(1..=MAX_STAR).contains(&ids.len()) || (require_interior && ids.len() < 3) {
         return None;
     }
-    let mut result = Star {
-        links: [(0, 0); MAX_STAR],
-        len: ids.len(),
-        boundary_end: None,
-    };
+    let mut result = Star { links: [(0, 0); MAX_STAR], len: ids.len(), boundary_end: None };
     let links = result.links.get_mut(..ids.len())?;
     for (link, &id) in links.iter_mut().zip(ids) {
         let face = faces.get(id)?.as_ref()?;
         let i = face.vertices.iter().position(|&v| v == vertex)?;
-        *link = (
-            *face.vertices.get((i + 1) % 3)?,
-            *face.vertices.get((i + 2) % 3)?,
-        );
+        *link = (*face.vertices.get((i + 1) % 3)?, *face.vertices.get((i + 2) % 3)?);
     }
     links.sort_unstable_by_key(|&(from, _)| from);
-    if links
-        .iter()
-        .zip(links.iter().skip(1))
-        .any(|(a, b)| a.0 == b.0)
-    {
+    if links.iter().zip(links.iter().skip(1)).any(|(a, b)| a.0 == b.0) {
         return None;
     }
     let first = links.first()?.0;
@@ -271,12 +230,7 @@ fn star(
         if next == start {
             return (!open && step + 1 == links.len()).then_some(result);
         }
-        if open
-            && step + 1 == links.len()
-            && links
-                .binary_search_by_key(&next, |&(from, _)| from)
-                .is_err()
-        {
+        if open && step + 1 == links.len() && links.binary_search_by_key(&next, |&(from, _)| from).is_err() {
             result.boundary_end = Some(next);
             return Some(result);
         }
@@ -295,11 +249,7 @@ fn face_normal([a, b, c]: [[f64; 3]; 3]) -> Option<[f64; 3]> {
     }
     let u = u.map(|x| x / scale);
     let v = v.map(|x| x / scale);
-    let n = [
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
-    ];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
     let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
     if !length.is_finite() || length <= 1.0e-14 {
         return None;
@@ -339,13 +289,7 @@ struct Collapse {
 const MIN_REPLACEMENT_NORMAL_DOT: f64 = 0.95;
 
 impl WorkingMesh<'_> {
-    fn conflicts(
-        &self,
-        face: &Face,
-        points: [[f64; 3]; 3],
-        skip_id: usize,
-        cancel: &mut impl FnMut() -> bool,
-    ) -> Result<bool> {
+    fn conflicts(&self, face: &Face, points: [[f64; 3]; 3], skip_id: usize, cancel: &mut impl FnMut() -> bool) -> Result<bool> {
         let scale = points.iter().flatten().fold(1.0_f64, |m, x| m.max(x.abs()));
         self.bvh.any_overlapping_bounds(
             Bounds::triangle(points),
@@ -354,31 +298,15 @@ impl WorkingMesh<'_> {
                 if id == skip_id {
                     return Ok(false);
                 }
-                let other = self
-                    .faces
-                    .get(id)
-                    .and_then(Option::as_ref)
-                    .ok_or_else(|| invariant("missing indexed face"))?;
-                let other_points = face_points(other, self.positions)
-                    .ok_or_else(|| invariant("invalid indexed face"))?;
-                Ok(collision::conflicts(
-                    face.vertices,
-                    points,
-                    other.vertices,
-                    other_points,
-                ))
+                let other = self.faces.get(id).and_then(Option::as_ref).ok_or_else(|| invariant("missing indexed face"))?;
+                let other_points = face_points(other, self.positions).ok_or_else(|| invariant("invalid indexed face"))?;
+                Ok(collision::conflicts(face.vertices, points, other.vertices, other_points))
             },
             cancel,
         )
     }
 
-    fn propose(
-        &self,
-        from: usize,
-        to: usize,
-        from_star: &Star,
-        proposed: &mut Vec<Replacement>,
-    ) -> Option<Collapse> {
+    fn propose(&self, from: usize, to: usize, from_star: &Star, proposed: &mut Vec<Replacement>) -> Option<Collapse> {
         let (from_faces, to_faces) = (self.incident.get(from)?, self.incident.get(to)?);
         let to_star = star(to, &self.faces, to_faces, false)?;
         if from_star.common_neighbours(&to_star)? != 2 {
@@ -417,19 +345,10 @@ impl WorkingMesh<'_> {
             let corner = changed.vertices.iter().position(|v| *v == from)?;
             *changed.vertices.get_mut(corner)? = to;
             let replacement = face_points(&changed, self.positions)?;
-            if dot(
-                face_normal(face_points(face, self.positions)?)?,
-                face_normal(replacement)?,
-            ) <= MIN_REPLACEMENT_NORMAL_DOT
-            {
+            if dot(face_normal(face_points(face, self.positions)?)?, face_normal(replacement)?) <= MIN_REPLACEMENT_NORMAL_DOT {
                 return None;
             }
-            proposed.push(Replacement {
-                id: *id,
-                face: changed,
-                points: replacement,
-                bounds: Bounds::triangle(replacement),
-            });
+            proposed.push(Replacement { id: *id, face: changed, points: replacement, bounds: Bounds::triangle(replacement) });
         }
         Some(Collapse { retained_normal })
     }
@@ -445,22 +364,12 @@ impl WorkingMesh<'_> {
         let Some(collapse) = self.propose(from, to, from_star, proposed) else {
             return Ok(None);
         };
-        let from_faces = self
-            .incident
-            .get(from)
-            .ok_or_else(|| invariant("missing vertex incidence"))?;
+        let from_faces = self.incident.get(from).ok_or_else(|| invariant("missing vertex incidence"))?;
 
         // Query each external triangle once for the whole fan. Leaf bounds
         // still gate each exact pair test, including pairs inside the fan.
-        let patch = proposed
-            .iter()
-            .map(|r| r.bounds)
-            .reduce(Bounds::union)
-            .ok_or_else(|| invariant("empty collapse fan"))?;
-        let scale = proposed
-            .iter()
-            .flat_map(|r| r.points.iter().flatten())
-            .fold(1.0_f64, |m, x| m.max(x.abs()));
+        let patch = proposed.iter().map(|r| r.bounds).reduce(Bounds::union).ok_or_else(|| invariant("empty collapse fan"))?;
+        let scale = proposed.iter().flat_map(|r| r.points.iter().flatten()).fold(1.0_f64, |m, x| m.max(x.abs()));
         let padding = scale * (64.0 * f64::EPSILON);
         let conflict = self.bvh.any_overlapping_bounds(
             patch,
@@ -469,26 +378,14 @@ impl WorkingMesh<'_> {
                 if from_faces.contains(&id) {
                     return Ok(false);
                 }
-                let bounds = self
-                    .bvh
-                    .face_bounds(id)?
-                    .ok_or_else(|| invariant("missing overlapping face bounds"))?;
-                let mut hits = proposed
-                    .iter()
-                    .filter(|r| r.bounds.overlaps(bounds, padding));
+                let bounds = self.bvh.face_bounds(id)?.ok_or_else(|| invariant("missing overlapping face bounds"))?;
+                let mut hits = proposed.iter().filter(|r| r.bounds.overlaps(bounds, padding));
                 let Some(first) = hits.next() else {
                     return Ok(false);
                 };
-                let other = self
-                    .faces
-                    .get(id)
-                    .and_then(Option::as_ref)
-                    .ok_or_else(|| invariant("missing overlapping face"))?;
-                let points = face_points(other, self.positions)
-                    .ok_or_else(|| invariant("invalid overlapping face"))?;
-                Ok(std::iter::once(first).chain(hits).any(|r| {
-                    collision::conflicts(r.face.vertices, r.points, other.vertices, points)
-                }))
+                let other = self.faces.get(id).and_then(Option::as_ref).ok_or_else(|| invariant("missing overlapping face"))?;
+                let points = face_points(other, self.positions).ok_or_else(|| invariant("invalid overlapping face"))?;
+                Ok(std::iter::once(first).chain(hits).any(|r| collision::conflicts(r.face.vertices, r.points, other.vertices, points)))
             },
             cancel,
         )?;
@@ -498,12 +395,7 @@ impl WorkingMesh<'_> {
         for (i, changed) in proposed.iter().enumerate() {
             for other in proposed.iter().take(i) {
                 if changed.bounds.overlaps(other.bounds, padding)
-                    && collision::conflicts(
-                        changed.face.vertices,
-                        changed.points,
-                        other.face.vertices,
-                        other.points,
-                    )
+                    && collision::conflicts(changed.face.vertices, changed.points, other.face.vertices, other.points)
                 {
                     return Ok(None);
                 }
@@ -513,28 +405,16 @@ impl WorkingMesh<'_> {
         // Do not erase a pre-existing crossing. Check each original at most
         // once after it is proven clear, even when other candidates fail.
         for &id in from_faces {
-            let clear = self
-                .clear
-                .get(id)
-                .copied()
-                .ok_or_else(|| invariant("invalid collapse fan face id"))?;
+            let clear = self.clear.get(id).copied().ok_or_else(|| invariant("invalid collapse fan face id"))?;
             if clear {
                 continue;
             }
-            let face = self
-                .faces
-                .get(id)
-                .and_then(Option::as_ref)
-                .ok_or_else(|| invariant("missing collapse fan face"))?;
-            let points = face_points(face, self.positions)
-                .ok_or_else(|| invariant("invalid collapse fan face"))?;
+            let face = self.faces.get(id).and_then(Option::as_ref).ok_or_else(|| invariant("missing collapse fan face"))?;
+            let points = face_points(face, self.positions).ok_or_else(|| invariant("invalid collapse fan face"))?;
             if self.conflicts(face, points, id, cancel)? {
                 return Ok(None);
             }
-            *self
-                .clear
-                .get_mut(id)
-                .ok_or_else(|| invariant("invalid collapse fan face id"))? = true;
+            *self.clear.get_mut(id).ok_or_else(|| invariant("invalid collapse fan face id"))? = true;
         }
         Ok(Some(collapse))
     }
@@ -557,25 +437,13 @@ fn band(cost: u64) -> u16 {
 }
 
 fn local(position: [f64; 3], origin: [f64; 3]) -> [f64; 3] {
-    [
-        position[0] - origin[0],
-        position[1] - origin[1],
-        position[2] - origin[2],
-    ]
+    [position[0] - origin[0], position[1] - origin[1], position[2] - origin[2]]
 }
 
-fn score(
-    from: usize,
-    to: usize,
-    positions: &[[f64; 3]],
-    quadrics: &[Quadric],
-    origin: [f64; 3],
-) -> Option<(u64, u64, usize)> {
+fn score(from: usize, to: usize, positions: &[[f64; 3]], quadrics: &[Quadric], origin: [f64; 3]) -> Option<(u64, u64, usize)> {
     let a = *positions.get(from)?;
     let b = *positions.get(to)?;
-    let cost = quadrics
-        .get(from)?
-        .evaluate_pair_at(quadrics.get(to)?, local(b, origin))?;
+    let cost = quadrics.get(from)?.evaluate_pair_at(quadrics.get(to)?, local(b, origin))?;
     let delta = local(b, a);
     Some((cost.to_bits(), dot(delta, delta).to_bits(), to))
 }
@@ -591,20 +459,12 @@ fn straight_crease(from: usize, to: usize, ends: [usize; 2], positions: &[[f64; 
         let length = dot(d, d).sqrt();
         (length.is_finite() && length > 0.0).then(|| d.map(|x| x / length))
     };
-    direction(other, from)
-        .zip(direction(from, to))
-        .is_some_and(|(a, b)| dot(a, b) > MIN_REPLACEMENT_NORMAL_DOT)
+    direction(other, from).zip(direction(from, to)).is_some_and(|(a, b)| dot(a, b) > MIN_REPLACEMENT_NORMAL_DOT)
 }
 
 // Replace `old` by `new` among a crease vertex's crease neighbours. A crease
 // that has closed onto itself fixes the vertex.
-fn relink_crease(
-    crease: &mut [Option<[usize; 2]>],
-    protected: &mut [bool],
-    vertex: usize,
-    old: usize,
-    new: usize,
-) -> Option<()> {
+fn relink_crease(crease: &mut [Option<[usize; 2]>], protected: &mut [bool], vertex: usize, old: usize, new: usize) -> Option<()> {
     let slot = crease.get_mut(vertex)?;
     let Some(ends) = slot else {
         return Some(());
@@ -621,13 +481,7 @@ fn relink_crease(
     Some(())
 }
 
-fn queue_vertex(
-    work: &mut Work,
-    queued: &mut [QueueState],
-    ticket: &mut usize,
-    vertex: usize,
-    priority: u16,
-) -> Option<()> {
+fn queue_vertex(work: &mut Work, queued: &mut [QueueState], ticket: &mut usize, vertex: usize, priority: u16) -> Option<()> {
     let flag = queued.get_mut(vertex)?;
     if matches!(flag, QueueState::Idle) {
         *flag = QueueState::Ready;
@@ -650,15 +504,8 @@ fn queue_vertex(
 /// Returns an error for malformed indices, non-finite data, numerically uncertain triangles, an all-degenerate mesh,
 /// oppositely wound or attribute-conflicting duplicate faces, or edges shared by more
 /// than two distinct faces or with inconsistent winding. Exact redundant facets are removed.
-pub fn reduce_mesh(
-    positions: &[[f64; 3]],
-    indices: &[u32],
-    corner_normals: Option<&[[f64; 3]]>,
-    target_triangles: usize,
-) -> Result<ReducedMesh> {
-    reduce_mesh_with_cancel(positions, indices, corner_normals, target_triangles, || {
-        false
-    })
+pub fn reduce_mesh(positions: &[[f64; 3]], indices: &[u32], corner_normals: Option<&[[f64; 3]]>, target_triangles: usize) -> Result<ReducedMesh> {
+    reduce_mesh_with_cancel(positions, indices, corner_normals, target_triangles, || false)
 }
 
 /// Reduce a persistent mesh, stopping cooperatively when `cancel` returns true.
@@ -692,14 +539,8 @@ pub fn reduce_mesh_with_cancel(
     }
     let original_triangles = indices.len() / 3;
     check_cancel(&mut cancel)?;
-    let topology::PreparedTopology {
-        mut protected,
-        mut crease,
-        retained,
-        triangles,
-        removed_degenerate_triangles,
-        closed,
-    } = topology::validate_with_cancel(indices, positions, corner_normals, &mut cancel)?;
+    let topology::PreparedTopology { mut protected, mut crease, retained, triangles, removed_degenerate_triangles, closed } =
+        topology::validate_with_cancel(indices, positions, corner_normals, &mut cancel)?;
     check_cancel(&mut cancel)?;
     let origin = positions.first().copied().unwrap_or([0.; 3]);
     let mut quadrics = filled(positions.len(), Quadric::default())?;
@@ -707,11 +548,7 @@ pub fn reduce_mesh_with_cancel(
     let mut incident = filled(positions.len(), Vec::<usize>::new())?;
     for (original, tri) in indices.chunks_exact(3).enumerate() {
         check_stride(original, &mut cancel)?;
-        if !retained
-            .get(original)
-            .copied()
-            .ok_or_else(|| invariant("invalid retained face"))?
-        {
+        if !retained.get(original).copied().ok_or_else(|| invariant("invalid retained face"))? {
             continue;
         }
         let id = faces.len();
@@ -720,49 +557,28 @@ pub fn reduce_mesh_with_cancel(
         };
         let vertices = [*a as usize, *b as usize, *c as usize];
         let face = Face { vertices };
-        let [p, q, r] =
-            face_points(&face, positions).ok_or_else(|| invalid("invalid triangle indices"))?;
+        let [p, q, r] = face_points(&face, positions).ok_or_else(|| invalid("invalid triangle indices"))?;
         let quadric = Quadric::from_triangle(local(p, origin), local(q, origin), local(r, origin))
             .ok_or_else(|| invalid("triangle is outside the finite quadric range"))?;
         for vertex in vertices {
-            let total = quadrics
-                .get_mut(vertex)
-                .ok_or_else(|| invalid("invalid triangle indices"))?;
-            *total = total
-                .merge(&quadric)
-                .ok_or_else(|| invalid("vertex quadric overflow"))?;
+            let total = quadrics.get_mut(vertex).ok_or_else(|| invalid("invalid triangle indices"))?;
+            *total = total.merge(&quadric).ok_or_else(|| invalid("vertex quadric overflow"))?;
         }
         for vertex in vertices {
-            let ids = incident
-                .get_mut(vertex)
-                .ok_or_else(|| invalid("invalid triangle indices"))?;
-            ids.try_reserve(1)
-                .map_err(|_| invalid("mesh incidence is too large"))?;
+            let ids = incident.get_mut(vertex).ok_or_else(|| invalid("invalid triangle indices"))?;
+            ids.try_reserve(1).map_err(|_| invalid("mesh incidence is too large"))?;
             ids.push(id);
         }
         faces.push(Some(face));
     }
     check_cancel(&mut cancel)?;
-    let bvh = collision::Bvh::new_with_cancel(
-        faces.len(),
-        |id| {
-            faces
-                .get(id)?
-                .as_ref()
-                .and_then(|face| face_points(face, positions))
-        },
-        &mut cancel,
-    )?;
+    let bvh = collision::Bvh::new_with_cancel(faces.len(), |id| faces.get(id)?.as_ref().and_then(|face| face_points(face, positions)), &mut cancel)?;
     check_cancel(&mut cancel)?;
     let normals = if let Some(normals) = corner_normals {
         let mut grouped = buffer(triangles)?;
         for (id, triangle) in normals.chunks_exact(3).enumerate() {
             check_stride(id, &mut cancel)?;
-            if !retained
-                .get(id)
-                .copied()
-                .ok_or_else(|| invariant("invalid retained normal"))?
-            {
+            if !retained.get(id).copied().ok_or_else(|| invariant("invalid retained normal"))? {
                 continue;
             }
             let &[a, b, c] = triangle else {
@@ -774,20 +590,11 @@ pub fn reduce_mesh_with_cancel(
     } else {
         None
     };
-    let mut mesh = WorkingMesh {
-        positions,
-        faces,
-        normals,
-        incident,
-        bvh,
-        clear: filled(triangles, false)?,
-    };
+    let mut mesh = WorkingMesh { positions, faces, normals, incident, bvh, clear: filled(triangles, false)? };
     drop(retained);
     let mut remaining = triangles;
     let mut pending = Work::new();
-    pending
-        .try_reserve_exact(positions.len())
-        .map_err(|_| invalid("mesh work queue is too large"))?;
+    pending.try_reserve_exact(positions.len()).map_err(|_| invalid("mesh work queue is too large"))?;
     let mut queued = filled(positions.len(), QueueState::Idle)?;
     let mut ticket = 0;
     for (vertex, ids) in mesh.incident.iter().enumerate() {
@@ -798,9 +605,7 @@ pub fn reduce_mesh_with_cancel(
         let Some(link) = star(vertex, &mesh.faces, ids, true) else {
             continue;
         };
-        let links = link
-            .links()
-            .ok_or_else(|| invariant("invalid vertex star size"))?;
+        let links = link.links().ok_or_else(|| invariant("invalid vertex star size"))?;
         let along = crease.get(vertex).copied().flatten();
         let Some(cost) = links
             .iter()
@@ -810,8 +615,7 @@ pub fn reduce_mesh_with_cancel(
         else {
             continue;
         };
-        queue_vertex(&mut pending, &mut queued, &mut ticket, vertex, band(cost.0))
-            .ok_or_else(|| invalid("mesh reduction work queue overflow"))?;
+        queue_vertex(&mut pending, &mut queued, &mut ticket, vertex, band(cost.0)).ok_or_else(|| invalid("mesh reduction work queue overflow"))?;
     }
     let mut proposed = buffer(MAX_STAR)?;
     let mut neighbours = buffer(MAX_STAR)?;
@@ -827,25 +631,16 @@ pub fn reduce_mesh_with_cancel(
         let Some(Reverse((priority, _, from))) = pending.pop() else {
             break;
         };
-        let flag = queued
-            .get_mut(from)
-            .ok_or_else(|| invalid("invalid queued vertex"))?;
+        let flag = queued.get_mut(from).ok_or_else(|| invalid("invalid queued vertex"))?;
         let previous = std::mem::replace(flag, QueueState::Idle);
         if priority == 0 && matches!(previous, QueueState::Deferred) {
-            queue_vertex(&mut pending, &mut queued, &mut ticket, from, priority)
-                .ok_or_else(|| invalid("mesh reduction work queue overflow"))?;
+            queue_vertex(&mut pending, &mut queued, &mut ticket, from, priority).ok_or_else(|| invalid("mesh reduction work queue overflow"))?;
             continue;
         }
-        let Some(from_star) = mesh
-            .incident
-            .get(from)
-            .and_then(|ids| star(from, &mesh.faces, ids, true))
-        else {
+        let Some(from_star) = mesh.incident.get(from).and_then(|ids| star(from, &mesh.faces, ids, true)) else {
             continue;
         };
-        let links = from_star
-            .links()
-            .ok_or_else(|| invariant("invalid vertex star size"))?;
+        let links = from_star.links().ok_or_else(|| invariant("invalid vertex star size"))?;
         let along = crease.get(from).copied().flatten();
         neighbours.clear();
         neighbours.extend(
@@ -858,8 +653,7 @@ pub fn reduce_mesh_with_cancel(
         for &(cost, _, to) in &neighbours {
             let next = band(cost);
             if next > priority {
-                queue_vertex(&mut pending, &mut queued, &mut ticket, from, next)
-                    .ok_or_else(|| invalid("mesh reduction work queue overflow"))?;
+                queue_vertex(&mut pending, &mut queued, &mut ticket, from, next).ok_or_else(|| invalid("mesh reduction work queue overflow"))?;
                 break;
             }
             if along.is_some_and(|ends| !straight_crease(from, to, ends, positions)) {
@@ -869,53 +663,31 @@ pub fn reduce_mesh_with_cancel(
                 continue;
             };
             // The cost orders candidates. It never overrides a guard.
-            let Some(Collapse { retained_normal }) =
-                mesh.candidate(from, to, &from_star, &mut proposed, &mut cancel)?
-            else {
+            let Some(Collapse { retained_normal }) = mesh.candidate(from, to, &from_star, &mut proposed, &mut cancel)? else {
                 continue;
             };
-            *quadrics
-                .get_mut(to)
-                .ok_or_else(|| invalid("invalid retained vertex"))? = merged;
+            *quadrics.get_mut(to).ok_or_else(|| invalid("invalid retained vertex"))? = merged;
             if let Some(ends) = along {
                 // The crease edge `from`-`other` becomes `to`-`other`.
                 let other = if ends[0] == to { ends[1] } else { ends[0] };
                 for (vertex, old, new) in [(to, from, other), (other, from, to)] {
-                    relink_crease(&mut crease, &mut protected, vertex, old, new)
-                        .ok_or_else(|| invalid("invalid crease vertex"))?;
+                    relink_crease(&mut crease, &mut protected, vertex, old, new).ok_or_else(|| invalid("invalid crease vertex"))?;
                 }
             }
-            let affected = std::mem::take(
-                mesh.incident
-                    .get_mut(from)
-                    .ok_or_else(|| invalid("invalid collapse vertex"))?,
-            );
+            let affected = std::mem::take(mesh.incident.get_mut(from).ok_or_else(|| invalid("invalid collapse vertex"))?);
             let mut changed = proposed.iter().peekable();
             for id in affected {
-                let slot = mesh
-                    .faces
-                    .get_mut(id)
-                    .ok_or_else(|| invalid("invalid affected face"))?;
-                let face = slot
-                    .take()
-                    .ok_or_else(|| invalid("missing affected face"))?;
+                let slot = mesh.faces.get_mut(id).ok_or_else(|| invalid("invalid affected face"))?;
+                let face = slot.take().ok_or_else(|| invalid("missing affected face"))?;
                 for vertex in face.vertices {
                     if vertex == from {
                         continue;
                     }
-                    let ids = mesh
-                        .incident
-                        .get_mut(vertex)
-                        .ok_or_else(|| invalid("invalid incident vertex"))?;
-                    let i = ids
-                        .iter()
-                        .position(|&other| other == id)
-                        .ok_or_else(|| invalid("missing incident face"))?;
+                    let ids = mesh.incident.get_mut(vertex).ok_or_else(|| invalid("invalid incident vertex"))?;
+                    let i = ids.iter().position(|&other| other == id).ok_or_else(|| invalid("missing incident face"))?;
                     // Remove by moving the last face ID into its slot. `i` was found
                     // in this vec; the slot is absent only when it was the last one.
-                    let last = ids
-                        .pop()
-                        .ok_or_else(|| invariant("empty incident face list"))?;
+                    let last = ids.pop().ok_or_else(|| invariant("empty incident face list"))?;
                     if let Some(slot) = ids.get_mut(i) {
                         *slot = last;
                     }
@@ -924,9 +696,7 @@ pub fn reduce_mesh_with_cancel(
                         // stars go first instead of growing a long fan in
                         // the input's vertex order.
                         if priority == 0 {
-                            let flag = queued
-                                .get_mut(vertex)
-                                .ok_or_else(|| invalid("invalid incident vertex"))?;
+                            let flag = queued.get_mut(vertex).ok_or_else(|| invalid("invalid incident vertex"))?;
                             if matches!(flag, QueueState::Ready) {
                                 *flag = QueueState::Deferred;
                             }
@@ -939,38 +709,21 @@ pub fn reduce_mesh_with_cancel(
                     remaining -= 1;
                     mesh.bvh.update(id, None)?;
                 } else {
-                    let replacement = changed
-                        .next_if(|replacement| replacement.id == id)
-                        .ok_or_else(|| invalid("missing replacement face"))?;
+                    let replacement = changed.next_if(|replacement| replacement.id == id).ok_or_else(|| invalid("missing replacement face"))?;
                     let face = replacement.face;
                     if let Some(normals) = &mut mesh.normals {
-                        let corner = face
-                            .vertices
-                            .iter()
-                            .position(|&v| v == to)
-                            .ok_or_else(|| invalid("missing retained corner"))?;
-                        let value =
-                            retained_normal.ok_or_else(|| invalid("missing retained normal"))?;
-                        *normals
-                            .get_mut(id)
-                            .and_then(|n| n.get_mut(corner))
-                            .ok_or_else(|| invalid("missing replacement normal"))? = value;
+                        let corner = face.vertices.iter().position(|&v| v == to).ok_or_else(|| invalid("missing retained corner"))?;
+                        let value = retained_normal.ok_or_else(|| invalid("missing retained normal"))?;
+                        *normals.get_mut(id).and_then(|n| n.get_mut(corner)).ok_or_else(|| invalid("missing replacement normal"))? = value;
                     }
                     for vertex in face.vertices {
-                        let ids = mesh
-                            .incident
-                            .get_mut(vertex)
-                            .ok_or_else(|| invariant("invalid replacement vertex"))?;
-                        ids.try_reserve(1)
-                            .map_err(|_| invalid("mesh incidence is too large"))?;
+                        let ids = mesh.incident.get_mut(vertex).ok_or_else(|| invariant("invalid replacement vertex"))?;
+                        ids.try_reserve(1).map_err(|_| invalid("mesh incidence is too large"))?;
                         ids.push(id);
                     }
                     mesh.bvh.update(id, Some(replacement.points))?;
                     *slot = Some(face);
-                    *mesh
-                        .clear
-                        .get_mut(id)
-                        .ok_or_else(|| invalid("invalid replacement face id"))? = true;
+                    *mesh.clear.get_mut(id).ok_or_else(|| invalid("invalid replacement face id"))? = true;
                 }
             }
             break;
@@ -984,11 +737,8 @@ pub fn reduce_mesh_with_cancel(
         if used.is_empty() {
             remap.push(None);
         } else {
-            let index = u32::try_from(out_positions.len())
-                .map_err(|_| invalid("vertex index exceeds u32"))?;
-            out_positions
-                .try_reserve(1)
-                .map_err(|_| invalid("mesh output is too large"))?;
+            let index = u32::try_from(out_positions.len()).map_err(|_| invalid("vertex index exceeds u32"))?;
+            out_positions.try_reserve(1).map_err(|_| invalid("mesh output is too large"))?;
             remap.push(Some(index));
             out_positions.push(*position);
         }
@@ -999,20 +749,10 @@ pub fn reduce_mesh_with_cancel(
         check_stride(id, &mut cancel)?;
         let Some(face) = face else { continue };
         for vertex in face.vertices {
-            out_indices.push(
-                remap
-                    .get(vertex)
-                    .copied()
-                    .flatten()
-                    .ok_or_else(|| invalid("invalid output vertex"))?,
-            );
+            out_indices.push(remap.get(vertex).copied().flatten().ok_or_else(|| invalid("invalid output vertex"))?);
         }
         if let (Some(out), Some(normals)) = (&mut out_normals, &mesh.normals) {
-            out.extend(
-                normals
-                    .get(id)
-                    .ok_or_else(|| invalid("missing output normal"))?,
-            );
+            out.extend(normals.get(id).ok_or_else(|| invalid("missing output normal"))?);
         }
     }
     check_cancel(&mut cancel)?;
@@ -1047,52 +787,26 @@ pub fn reduce_mesh_normalized_outward_with_cancel(
     target_triangles: usize,
     mut cancel: impl FnMut() -> bool,
 ) -> Result<ReducedMesh> {
-    let mesh = reduce_mesh_with_cancel(
-        positions,
-        indices,
-        corner_normals,
-        target_triangles,
-        &mut cancel,
-    )?;
+    let mesh = reduce_mesh_with_cancel(positions, indices, corner_normals, target_triangles, &mut cancel)?;
     finalize_repaired_closed_mesh(mesh, &mut cancel)
 }
 
-fn finalize_repaired_closed_mesh(
-    mut mesh: ReducedMesh,
-    cancel: &mut impl FnMut() -> bool,
-) -> Result<ReducedMesh> {
-    if (mesh.removed_duplicate_triangles == 0 && mesh.removed_degenerate_triangles == 0)
-        || !mesh.closed
-    {
+fn finalize_repaired_closed_mesh(mut mesh: ReducedMesh, cancel: &mut impl FnMut() -> bool) -> Result<ReducedMesh> {
+    if (mesh.removed_duplicate_triangles == 0 && mesh.removed_degenerate_triangles == 0) || !mesh.closed {
         return Ok(mesh);
     }
     check_cancel(cancel)?;
-    let origin = mesh
-        .positions
-        .first()
-        .copied()
-        .map_or(crate::math::Vec3::ZERO, crate::math::Vec3::from);
+    let origin = mesh.positions.first().copied().map_or(crate::math::Vec3::ZERO, crate::math::Vec3::from);
     let mut volume = volume::Volume::certified(origin);
     for (id, triangle) in mesh.indices.chunks_exact(3).enumerate() {
         check_stride(id, cancel)?;
         let [a, b, c] = triangle else {
             return Err(invariant("invalid compact triangle"));
         };
-        let point = |i: u32| {
-            mesh.positions
-                .get(i as usize)
-                .copied()
-                .map(crate::math::Vec3::from)
-                .ok_or_else(|| invariant("invalid compact vertex"))
-        };
+        let point = |i: u32| mesh.positions.get(i as usize).copied().map(crate::math::Vec3::from).ok_or_else(|| invariant("invalid compact vertex"));
         volume.add([point(*a)?, point(*b)?, point(*c)?]);
     }
-    let sign = volume.sign().ok_or_else(|| {
-        SolidError::mass(
-            OPERATION,
-            crate::error::mass::MassFailure::MeshVolumeSignUncertain,
-        )
-    })?;
+    let sign = volume.sign().ok_or_else(|| SolidError::mass(OPERATION, crate::error::mass::MassFailure::MeshVolumeSignUncertain))?;
     if sign == core::cmp::Ordering::Less {
         for (id, triangle) in mesh.indices.chunks_exact_mut(3).enumerate() {
             check_stride(id, cancel)?;
@@ -1144,11 +858,7 @@ mod tests {
         indices
             .chunks_exact(3)
             .map(|t| {
-                let [a, b, c] = [
-                    positions[t[0] as usize],
-                    positions[t[1] as usize],
-                    positions[t[2] as usize],
-                ];
+                let [a, b, c] = [positions[t[0] as usize], positions[t[1] as usize], positions[t[2] as usize]];
                 let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
                 assert!(cross > 0.0);
                 cross * 0.5
@@ -1187,13 +897,7 @@ mod tests {
 
     #[test]
     fn mesh_without_any_surface_is_refused() {
-        let error = reduce_mesh(
-            &[[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]],
-            &[0, 1, 2],
-            None,
-            1,
-        )
-        .unwrap_err();
+        let error = reduce_mesh(&[[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]], &[0, 1, 2], None, 1).unwrap_err();
         assert!(error.to_string().contains("no triangles with nonzero area"));
     }
 
@@ -1212,33 +916,15 @@ mod tests {
         let vertices = [extra, extra + 1, extra + 2];
         indices.extend(vertices);
         let error = reduce_mesh(&positions, &indices, None, 9).unwrap_err();
-        let expected = format!(
-            "numerically uncertain triangle at input index {triangle} (zero-based), vertices {vertices:?}"
-        );
-        assert!(
-            error.to_string().contains(&expected),
-            "expected original input location: {expected}; got {error}"
-        );
+        let expected = format!("numerically uncertain triangle at input index {triangle} (zero-based), vertices {vertices:?}");
+        assert!(error.to_string().contains(&expected), "expected original input location: {expected}; got {error}");
     }
 
     #[test]
     fn closed_mesh_restores_outward_winding_after_zero_area_cleanup() {
-        let positions = [
-            [0., 0., 0.],
-            [2., 0., 0.],
-            [0., 2., 0.],
-            [0., 0., 2.],
-            [4., 0., 0.],
-        ];
+        let positions = [[0., 0., 0.], [2., 0., 0.], [0., 2., 0.], [0., 0., 2.], [4., 0., 0.]];
         let inward_with_extra = [0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2, 0, 1, 4];
-        let result = reduce_mesh_normalized_outward_with_cancel(
-            &positions,
-            &inward_with_extra,
-            None,
-            1,
-            || false,
-        )
-        .unwrap();
+        let result = reduce_mesh_normalized_outward_with_cancel(&positions, &inward_with_extra, None, 1, || false).unwrap();
         assert!(result.closed);
         assert_eq!(result.removed_degenerate_triangles, 1);
         assert_eq!(result.indices, [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]);
@@ -1246,78 +932,37 @@ mod tests {
 
     #[test]
     fn zero_area_sliver_that_seals_a_closed_mesh_is_not_removed() {
-        let positions = [
-            [0., 0., 0.],
-            [2., 0., 0.],
-            [0., 2., 0.],
-            [0., 0., 2.],
-            [1., 0., 0.],
-        ];
+        let positions = [[0., 0., 0.], [2., 0., 0.], [0., 2., 0.], [0., 0., 2.], [1., 0., 0.]];
         // The underside uses edge (0, 1), while the adjacent face splits it
         // at 4. The final collinear triangle pairs all three unmatched edges.
         let indices = [0, 2, 1, 0, 4, 3, 4, 1, 3, 0, 3, 2, 1, 2, 3, 0, 1, 4];
-        let open = topology::validate_with_cancel(&indices[..15], &positions, None, &mut || false)
-            .unwrap();
+        let open = topology::validate_with_cancel(&indices[..15], &positions, None, &mut || false).unwrap();
         assert!(!open.closed);
         let error = reduce_mesh(&positions, &indices, None, 4).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("input index 5 (zero-based), vertices [0, 1, 4]"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("input index 5 (zero-based), vertices [0, 1, 4]"), "{error}");
     }
 
     #[test]
     fn stray_zero_area_facet_does_not_hide_a_crack_sealing_sliver() {
-        let positions = [
-            [0., 0., 0.],
-            [2., 0., 0.],
-            [0., 2., 0.],
-            [0., 0., 2.],
-            [1., 0., 0.],
-            [8., 0., 0.],
-            [9., 0., 0.],
-            [10., 0., 0.],
-        ];
+        let positions = [[0., 0., 0.], [2., 0., 0.], [0., 2., 0.], [0., 0., 2.], [1., 0., 0.], [8., 0., 0.], [9., 0., 0.], [10., 0., 0.]];
         let indices = [
             0, 2, 1, 0, 4, 3, 4, 1, 3, 0, 3, 2, 1, 2, 3, 0, 1, 4, // Seals the split edge.
             5, 6, 7, // Unrelated and intentionally open.
         ];
         let error = reduce_mesh(&positions, &indices, None, 4).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("input index 5 (zero-based), vertices [0, 1, 4]"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("input index 5 (zero-based), vertices [0, 1, 4]"), "{error}");
     }
 
     #[test]
     fn stray_zero_area_facet_does_not_hide_a_chained_seal() {
-        let positions = [
-            [0., 0., 0.],
-            [8., 0., 0.],
-            [0., 8., 0.],
-            [0., 0., 8.],
-            [2., 0., 0.],
-            [4., 0., 0.],
-            [16., 0., 0.],
-            [17., 0., 0.],
-            [18., 0., 0.],
-        ];
+        let positions =
+            [[0., 0., 0.], [8., 0., 0.], [0., 8., 0.], [0., 0., 8.], [2., 0., 0.], [4., 0., 0.], [16., 0., 0.], [17., 0., 0.], [18., 0., 0.]];
         let indices = [
-            0, 2, 1, 0, 4, 3, 4, 5, 3, 5, 1, 3, 0, 3, 2, 1, 2, 3, 0, 1, 4, 4, 1,
-            5, // Together seal the split edge; neither seals it alone.
+            0, 2, 1, 0, 4, 3, 4, 5, 3, 5, 1, 3, 0, 3, 2, 1, 2, 3, 0, 1, 4, 4, 1, 5, // Together seal the split edge; neither seals it alone.
             6, 7, 8, // A different edge-connected component.
         ];
         let error = reduce_mesh(&positions, &indices, None, 5).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("input index 6 (zero-based), vertices [0, 1, 4]"),
-            "{error}"
-        );
+        assert!(error.to_string().contains("input index 6 (zero-based), vertices [0, 1, 4]"), "{error}");
     }
 
     #[test]
@@ -1335,32 +980,15 @@ mod tests {
 
     #[test]
     fn chained_zero_area_seal_in_an_open_grid_is_refused_with_input_location() {
-        let positions = [
-            [0., 0., 0.],
-            [8., 0., 0.],
-            [0., 8., 0.],
-            [0., -8., 0.],
-            [2., 0., 0.],
-            [4., 0., 0.],
-            [8., 8., 0.],
-            [8., -8., 0.],
-        ];
+        let positions = [[0., 0., 0.], [8., 0., 0.], [0., 8., 0.], [0., -8., 0.], [2., 0., 0.], [4., 0., 0.], [8., 8., 0.], [8., -8., 0.]];
         // An open planar grid: one side uses a long edge (0, 1), while the
         // other uses the three short edges through 4 and 5. The last two
         // zero-area facets jointly seal that interior T-junction.
-        let indices = [
-            0, 2, 1, 2, 6, 1, 0, 4, 3, 4, 5, 3, 5, 1, 3, 3, 1, 7, 0, 1, 4, 4, 1, 5,
-        ];
+        let indices = [0, 2, 1, 2, 6, 1, 0, 4, 3, 4, 5, 3, 5, 1, 3, 3, 1, 7, 0, 1, 4, 4, 1, 5];
         let error = reduce_mesh(&positions, &indices, None, 4).unwrap_err();
         let diagnostic = error.to_string();
-        assert!(
-            diagnostic.contains("removing zero-area triangles would expose a boundary edge"),
-            "{error}"
-        );
-        assert!(
-            diagnostic.contains("input index 6 (zero-based), vertices [0, 1, 4]"),
-            "{error}"
-        );
+        assert!(diagnostic.contains("removing zero-area triangles would expose a boundary edge"), "{error}");
+        assert!(diagnostic.contains("input index 6 (zero-based), vertices [0, 1, 4]"), "{error}");
     }
 
     #[test]
@@ -1396,9 +1024,7 @@ mod tests {
         for y in 0..=8 {
             for x in 0..=8 {
                 if x == 0 || x == 8 || y == 0 || y == 8 {
-                    assert!(result
-                        .positions
-                        .contains(&[f64::from(x), f64::from(y), 0.0]));
+                    assert!(result.positions.contains(&[f64::from(x), f64::from(y), 0.0]));
                 }
             }
         }
@@ -1406,21 +1032,9 @@ mod tests {
 
     #[test]
     fn an_interior_fan_reduces_to_fixed_boundary_and_keeps_corner_attributes() {
-        let positions = [
-            [0., 0., 0.],
-            [2., 0., 0.],
-            [2., 2., 0.],
-            [0., 2., 0.],
-            [1., 1., 0.],
-        ];
+        let positions = [[0., 0., 0.], [2., 0., 0.], [2., 2., 0.], [0., 2., 0.], [1., 1., 0.]];
         let faces = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
-        let vertex_normals = [
-            [0., 0., 1.],
-            [0.6, 0., 0.8],
-            [0., 0.6, 0.8],
-            [-0.6, 0., 0.8],
-            [0., -0.6, 0.8],
-        ];
+        let vertex_normals = [[0., 0., 1.], [0.6, 0., 0.8], [0., 0.6, 0.8], [-0.6, 0., 0.8], [0., -0.6, 0.8]];
         let normals = faces.map(|i| vertex_normals[i as usize]);
         let result = reduce_mesh(&positions, &faces, Some(&normals), 2).unwrap();
         assert_eq!(result.reduced_triangles, 2);
@@ -1432,28 +1046,15 @@ mod tests {
                 *edges.entry([a.min(b), a.max(b)]).or_insert(0) += 1;
             }
         }
-        let boundary: Vec<_> = edges
-            .into_iter()
-            .filter_map(|(edge, n)| (n == 1).then_some(edge))
-            .collect();
+        let boundary: Vec<_> = edges.into_iter().filter_map(|(edge, n)| (n == 1).then_some(edge)).collect();
         assert_eq!(boundary, [[0, 1], [0, 3], [1, 2], [2, 3]]);
-        let expected: Vec<_> = result
-            .indices
-            .iter()
-            .map(|&i| vertex_normals[i as usize])
-            .collect();
+        let expected: Vec<_> = result.indices.iter().map(|&i| vertex_normals[i as usize]).collect();
         assert_eq!(result.corner_normals, Some(expected));
     }
 
     #[test]
     fn reduction_reaches_the_budget_when_triangle_parity_differs() {
-        let mut positions = vec![
-            [0., 0., 0.],
-            [2., 0., 0.],
-            [2., 2., 0.],
-            [0., 2., 0.],
-            [1., 1., 0.],
-        ];
+        let mut positions = vec![[0., 0., 0.], [2., 0., 0.], [2., 2., 0.], [0., 2., 0.], [1., 1., 0.]];
         let mut faces = vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
         let even = reduce_mesh(&positions, &faces, None, 3).unwrap();
         assert_eq!(even.reduced_triangles, 2);
@@ -1489,11 +1090,7 @@ mod tests {
     #[test]
     fn normal_seams_are_preserved() {
         let (positions, indices) = grid(5);
-        let normals: Vec<_> = indices
-            .iter()
-            .enumerate()
-            .map(|(i, _)| [i as f64, 0.0, 1.0])
-            .collect();
+        let normals: Vec<_> = indices.iter().enumerate().map(|(i, _)| [i as f64, 0.0, 1.0]).collect();
         let result = reduce_mesh(&positions, &indices, Some(&normals), 0).unwrap();
         assert_eq!(result.indices, indices);
         assert_eq!(result.corner_normals, Some(normals));
@@ -1501,13 +1098,7 @@ mod tests {
 
     #[test]
     fn a_corner_normal_seam_at_only_one_endpoint_protects_the_edge() {
-        let positions = [
-            [0., 0., 0.],
-            [2., 0., 0.],
-            [2., 2., 0.],
-            [0., 2., 0.],
-            [1., 1., 0.],
-        ];
+        let positions = [[0., 0., 0.], [2., 0., 0.], [2., 2., 0.], [0., 2., 0.], [1., 1., 0.]];
         let indices = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
         let mut normals = [[0., 0., 1.]; 12];
         normals[1] = [0.6, 0., 0.8];
@@ -1552,9 +1143,7 @@ mod tests {
             .chunks_exact(3)
             .map(|t| {
                 let [a, b, c] = [0, 1, 2].map(|k| positions[t[k] as usize]);
-                (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
-                    + a[2] * (b[0] * c[1] - b[1] * c[0]))
-                    / 6.0
+                (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6.0
             })
             .sum()
     }
@@ -1583,11 +1172,7 @@ mod tests {
                             p
                         };
                         let quad = [at(0, 0), at(1, 0), at(1, 1), at(0, 1)].map(&mut vertex);
-                        let [a, b, c, d] = if side == n {
-                            quad
-                        } else {
-                            [quad[0], quad[3], quad[2], quad[1]]
-                        };
+                        let [a, b, c, d] = if side == n { quad } else { [quad[0], quad[3], quad[2], quad[1]] };
                         indices.extend([a, b, c, a, c, d]);
                     }
                 }
@@ -1605,11 +1190,7 @@ mod tests {
         let fixed_floor = 2 * (12 * (n as usize - 1) + 8) - 4;
         let reduced = reduce_mesh(&positions, &indices, None, 12).unwrap();
         assert!(reduced.closed);
-        assert!(
-            reduced.reduced_triangles < fixed_floor / 2,
-            "{} triangles",
-            reduced.reduced_triangles
-        );
+        assert!(reduced.reduced_triangles < fixed_floor / 2, "{} triangles", reduced.reduced_triangles);
         let expected = f64::from(n * n * n);
         assert!((volume(&reduced.positions, &reduced.indices) - expected).abs() < 1e-9);
         // The eight corners stay and nothing leaves the cube's surface.
@@ -1638,12 +1219,7 @@ mod tests {
         let mut indices = Vec::new();
         for k in 0..rings {
             for i in 0..sides {
-                let [a, b, c, d] = [
-                    ring(k, i),
-                    ring(k, i + 1),
-                    ring(k + 1, i + 1),
-                    ring(k + 1, i),
-                ];
+                let [a, b, c, d] = [ring(k, i), ring(k, i + 1), ring(k + 1, i + 1), ring(k + 1, i)];
                 indices.extend([a, b, c, a, c, d]);
             }
         }
@@ -1668,21 +1244,9 @@ mod tests {
 
     #[test]
     fn a_repeated_cube_facet_is_removed_before_topology_and_crease_checks() {
-        let positions = [
-            [0., 0., 0.],
-            [0., 50., 0.],
-            [50., 50., 0.],
-            [50., 0., 0.],
-            [0., 0., 50.],
-            [50., 0., 50.],
-            [50., 50., 50.],
-            [0., 50., 50.],
-        ];
+        let positions = [[0., 0., 0.], [0., 50., 0.], [50., 50., 0.], [50., 0., 0.], [0., 0., 50.], [50., 0., 50.], [50., 50., 50.], [0., 50., 50.]];
         // Six outward square faces, each triangulated once. All corners lie on a sharp crease.
-        let unique = [
-            0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 3, 5, 0, 5, 4, 1, 7, 6, 1, 6, 2, 0, 4, 7, 0, 7,
-            1, 3, 2, 6, 3, 6, 5,
-        ];
+        let unique = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 3, 5, 0, 5, 4, 1, 7, 6, 1, 6, 2, 0, 4, 7, 0, 7, 1, 3, 2, 6, 3, 6, 5];
         let mut duplicated = unique.to_vec();
         duplicated.extend([3, 6, 5]);
         let reduced = reduce_mesh(&positions, &duplicated, None, 6).unwrap();
@@ -1713,10 +1277,7 @@ mod tests {
         let mut duplicated = unique.clone();
         duplicated.extend_from_slice(&unique[..3]);
         let expected = reduce_mesh(&positions, &unique, None, 4).unwrap();
-        assert!(
-            expected.reduced_triangles < expected.original_triangles,
-            "the clean fixture must actually reduce"
-        );
+        assert!(expected.reduced_triangles < expected.original_triangles, "the clean fixture must actually reduce");
         let actual = reduce_mesh(&positions, &duplicated, None, 4).unwrap();
         assert_eq!(actual.original_triangles, 9);
         assert_eq!(expected.original_triangles, 8);
@@ -1739,14 +1300,7 @@ mod tests {
 
     #[test]
     fn equal_positions_with_distinct_indices_are_not_welded_by_reduction() {
-        let positions = [
-            [0., 0., 0.],
-            [2., 0., 0.],
-            [0., 2., 0.],
-            [0., 0., 0.],
-            [2., 0., 0.],
-            [0., 2., 0.],
-        ];
+        let positions = [[0., 0., 0.], [2., 0., 0.], [0., 2., 0.], [0., 0., 0.], [2., 0., 0.], [0., 2., 0.]];
         let indices = [0, 1, 2, 3, 4, 5];
         let result = reduce_mesh(&positions, &indices, None, 1).unwrap();
         assert_eq!(result.positions, positions);
@@ -1766,32 +1320,15 @@ mod tests {
         assert_eq!(result.original_triangles, 5);
         assert_eq!(result.reduced_triangles, 4);
         assert!(result.closed, "each tetrahedron edge has two opposite uses");
-        assert_eq!(
-            result.indices, unique,
-            "closedness does not claim outward orientation"
-        );
+        assert_eq!(result.indices, unique, "closedness does not claim outward orientation");
         assert_eq!(result.positions, positions);
     }
 
     #[test]
     fn interleaved_duplicate_facets_keep_later_unique_corner_normal_blocks() {
-        let positions = [
-            [0., 0., 0.],
-            [2., 0., 0.],
-            [0., 2., 0.],
-            [5., 0., 0.],
-            [7., 0., 0.],
-            [5., 2., 0.],
-        ];
+        let positions = [[0., 0., 0.], [2., 0., 0.], [0., 2., 0.], [5., 0., 0.], [7., 0., 0.], [5., 2., 0.]];
         let indices = [0, 1, 2, 1, 2, 0, 3, 4, 5];
-        let per_vertex = [
-            [0., 0., 1.],
-            [1., 0., 1.],
-            [0., 1., 1.],
-            [0., 0., 2.],
-            [1., 0., 2.],
-            [0., 1., 2.],
-        ];
+        let per_vertex = [[0., 0., 1.], [1., 0., 1.], [0., 1., 1.], [0., 0., 2.], [1., 0., 2.], [0., 1., 2.]];
         let normals = indices.map(|i| per_vertex[i as usize]);
         let result = reduce_mesh(&positions, &indices, Some(&normals), 3).unwrap();
         assert_eq!(result.original_triangles, 3);
@@ -1799,10 +1336,7 @@ mod tests {
         assert_eq!(result.reduced_triangles, 2);
         assert_eq!(result.positions, positions);
         assert_eq!(result.indices, [0, 1, 2, 3, 4, 5]);
-        assert_eq!(
-            result.corner_normals,
-            Some([&normals[..3], &normals[6..]].concat())
-        );
+        assert_eq!(result.corner_normals, Some([&normals[..3], &normals[6..]].concat()));
         assert!(!result.closed);
     }
 
@@ -1820,20 +1354,10 @@ mod tests {
             }
             indices.extend_from_within(..3);
             let normals: Vec<_> = indices.iter().map(|&i| per_vertex[i as usize]).collect();
-            let result = reduce_mesh_normalized_outward_with_cancel(
-                &positions,
-                &indices,
-                Some(&normals),
-                1,
-                || false,
-            )
-            .unwrap();
+            let result = reduce_mesh_normalized_outward_with_cancel(&positions, &indices, Some(&normals), 1, || false).unwrap();
             assert_eq!(result.indices, outward);
             assert_eq!(result.removed_duplicate_triangles, 1);
-            assert_eq!(
-                result.corner_normals,
-                Some(outward.map(|i| per_vertex[i as usize]).to_vec())
-            );
+            assert_eq!(result.corner_normals, Some(outward.map(|i| per_vertex[i as usize]).to_vec()));
             assert!(result.closed);
         }
     }
@@ -1843,9 +1367,7 @@ mod tests {
         let positions = [[0., 0., 0.], [2., 0., 0.], [0., 2., 0.], [0., 0., 2.]];
         let inward = [0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2];
         let expected = reduce_mesh(&positions, &inward, None, 1).unwrap();
-        let actual =
-            reduce_mesh_normalized_outward_with_cancel(&positions, &inward, None, 1, || false)
-                .unwrap();
+        let actual = reduce_mesh_normalized_outward_with_cancel(&positions, &inward, None, 1, || false).unwrap();
         assert_eq!(expected, actual);
         assert_eq!(actual.indices, inward);
         assert_eq!(actual.removed_duplicate_triangles, 0);
@@ -1863,10 +1385,7 @@ mod tests {
             false
         })
         .unwrap();
-        assert!(
-            calls >= 5,
-            "entry, volume, indices, normals and exit are cancellable"
-        );
+        assert!(calls >= 5, "entry, volume, indices, normals and exit are cancellable");
         for stop in 1..=calls {
             let mut checks = 0;
             let error = finalize_repaired_closed_mesh(prepared.clone(), &mut || {
@@ -1886,10 +1405,7 @@ mod tests {
         let mesh = reduce_mesh(&positions, &indices, None, 4).unwrap();
         assert!(mesh.closed);
         let error = finalize_repaired_closed_mesh(mesh, &mut || false).unwrap_err();
-        assert_eq!(
-            error.mass_failure(),
-            Some(&crate::error::mass::MassFailure::MeshVolumeSignUncertain)
-        );
+        assert_eq!(error.mass_failure(), Some(&crate::error::mass::MassFailure::MeshVolumeSignUncertain));
     }
 
     #[test]
@@ -1903,11 +1419,7 @@ mod tests {
         assert_eq!(volume.value(), 4. / 3.);
         let mut overflow = volume::Volume::certified(a);
         let huge = f64::MAX;
-        overflow.add([
-            crate::math::Vec3::new(huge, 0., 0.),
-            crate::math::Vec3::new(0., huge, 0.),
-            crate::math::Vec3::new(0., 0., huge),
-        ]);
+        overflow.add([crate::math::Vec3::new(huge, 0., 0.), crate::math::Vec3::new(0., huge, 0.), crate::math::Vec3::new(0., 0., huge)]);
         assert_eq!(overflow.sign(), None);
     }
 
@@ -1950,11 +1462,7 @@ mod tests {
         use crate::math::Vec3;
         for shift in [0., det::powi(2_f64, 40)] {
             let origin = Vec3::new(shift, shift, shift);
-            let points = [
-                Vec3::new(shift + 2., shift, shift),
-                Vec3::new(shift, shift + 2., shift),
-                Vec3::new(shift, shift, shift + 2.),
-            ];
+            let points = [Vec3::new(shift + 2., shift, shift), Vec3::new(shift, shift + 2., shift), Vec3::new(shift, shift, shift + 2.)];
             for reverse in [false, true] {
                 let mut facet = points;
                 if reverse {
@@ -1964,14 +1472,7 @@ mod tests {
                 volume.add(facet);
                 let expected: f64 = if reverse { -4. / 3. } else { 4. / 3. };
                 assert_eq!(volume.value().to_bits(), expected.to_bits());
-                assert_eq!(
-                    volume.sign(),
-                    Some(if reverse {
-                        core::cmp::Ordering::Less
-                    } else {
-                        core::cmp::Ordering::Greater
-                    })
-                );
+                assert_eq!(volume.sign(), Some(if reverse { core::cmp::Ordering::Less } else { core::cmp::Ordering::Greater }));
             }
         }
     }
@@ -1986,16 +1487,8 @@ mod tests {
         let mut volume = volume::Volume::certified(Vec3::ZERO);
         volume.add([a, b, c]);
         volume.add([a, larger_c, b]);
-        assert_ne!(
-            volume.value(),
-            0.,
-            "the rounded sum alone has a nonzero sign"
-        );
-        assert_eq!(
-            volume.sign(),
-            None,
-            "one-ULP imbalance is below this enclosure's proof"
-        );
+        assert_ne!(volume.value(), 0., "the rounded sum alone has a nonzero sign");
+        assert_eq!(volume.sign(), None, "one-ULP imbalance is below this enclosure's proof");
     }
 
     #[test]
@@ -2003,21 +1496,9 @@ mod tests {
         use crate::math::Vec3;
         let origin = Vec3::new(0.1, -0.7, 3.3);
         let facets = [
-            [
-                Vec3::new(1.1, 2.7, -3.2),
-                Vec3::new(4.5, -0.2, 0.1),
-                Vec3::new(-2.8, 1.3, 8.9),
-            ],
-            [
-                Vec3::new(0.9, -7.1, 2.3),
-                Vec3::new(-4.2, 3.5, 1.7),
-                Vec3::new(2.1, 0.4, -0.8),
-            ],
-            [
-                Vec3::new(11.7, 4.2, 0.9),
-                Vec3::new(-0.3, 0.7, 1.9),
-                Vec3::new(3.8, -2.1, 0.6),
-            ],
+            [Vec3::new(1.1, 2.7, -3.2), Vec3::new(4.5, -0.2, 0.1), Vec3::new(-2.8, 1.3, 8.9)],
+            [Vec3::new(0.9, -7.1, 2.3), Vec3::new(-4.2, 3.5, 1.7), Vec3::new(2.1, 0.4, -0.8)],
+            [Vec3::new(11.7, 4.2, 0.9), Vec3::new(-0.3, 0.7, 1.9), Vec3::new(3.8, -2.1, 0.6)],
         ];
         let mut old_six = 0.;
         let mut plain = volume::Volume::new(origin);
@@ -2038,51 +1519,32 @@ mod tests {
         use volume::triangle_solid_angle as angle;
         let pi = std::f64::consts::PI;
         // The octant's face seen from the origin, behind its normal: an eighth of the sphere.
-        let octant = [
-            Vec3::new(1., 0., 0.),
-            Vec3::new(0., 1., 0.),
-            Vec3::new(0., 0., 1.),
-        ];
+        let octant = [Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.), Vec3::new(0., 0., 1.)];
         let behind = angle(octant, Vec3::new(0., 0., 0.)).unwrap_or(f64::NAN);
         assert!((behind - pi / 2.).abs() < 1e-12, "{behind}");
         let front = angle(octant, Vec3::new(1., 1., 1.)).unwrap_or(f64::NAN);
         assert!(front < 0. && front > -2. * pi, "{front}");
         // A triangle in z = 0: contact inside, on the rim and at a corner has no angle; a point
         // beside it in its plane sees it edge-on.
-        let flat = [
-            Vec3::new(0., 0., 0.),
-            Vec3::new(2., 0., 0.),
-            Vec3::new(0., 2., 0.),
-        ];
+        let flat = [Vec3::new(0., 0., 0.), Vec3::new(2., 0., 0.), Vec3::new(0., 2., 0.)];
         assert_eq!(angle(flat, Vec3::new(0.5, 0.5, 0.)), None);
         assert_eq!(angle(flat, Vec3::new(1., 0., 0.)), None);
         assert_eq!(angle(flat, Vec3::new(0., 0., 0.)), None);
         assert_eq!(angle(flat, Vec3::new(3., 3., 0.)), Some(0.));
         // A slanted triangle's edge midpoint is on it, though the rounded angle formula's
         // denominator comes out 1.1e-13 there, not 0 (#27143 review).
-        let slanted = [
-            Vec3::new(5., 7., -2.),
-            Vec3::new(4., -8., 4.),
-            Vec3::new(1., -6., 5.),
-        ];
+        let slanted = [Vec3::new(5., 7., -2.), Vec3::new(4., -8., 4.), Vec3::new(1., -6., 5.)];
         assert_eq!(angle(slanted, Vec3::new(4.5, -0.5, 1.)), None);
         assert_eq!(angle(slanted, Vec3::new(6., 22., -8.)), Some(0.));
         // A triangle with no area is a segment: on it, beside it on its line, beside it in a plane.
-        let needle = [
-            Vec3::new(0., 0., 0.),
-            Vec3::new(2., 2., 2.),
-            Vec3::new(1., 1., 1.),
-        ];
+        let needle = [Vec3::new(0., 0., 0.), Vec3::new(2., 2., 2.), Vec3::new(1., 1., 1.)];
         assert_eq!(angle(needle, Vec3::new(0.5, 0.5, 0.5)), None);
         assert_eq!(angle(needle, Vec3::new(3., 3., 3.)), Some(0.));
         assert_eq!(angle(needle, Vec3::new(0., 1., 0.)), Some(0.));
         // Just off the triangle's middle, nearly a half sphere, by side.
         let above = angle(flat, Vec3::new(0.5, 0.5, 1e-9)).unwrap_or(f64::NAN);
         let below = angle(flat, Vec3::new(0.5, 0.5, -1e-9)).unwrap_or(f64::NAN);
-        assert!(
-            above < -2. * pi + 1e-6 && below > 2. * pi - 1e-6,
-            "{above} {below}"
-        );
+        assert!(above < -2. * pi + 1e-6 && below > 2. * pi - 1e-6, "{above} {below}");
         // Each face of a tetrahedron turned out sums to a full turn from a point inside it.
         let [o, x, y, z] = [Vec3::new(0., 0., 0.), octant[0], octant[1], octant[2]];
         let faces = [[o, y, x], [o, x, z], [o, z, y], [x, y, z]];

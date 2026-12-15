@@ -30,10 +30,7 @@
 //! not upstream: it is the refusal of WR-536's fix (`Boolean2D` refuses a plane it cannot grow
 //! to cover the other faces).
 
-use super::{
-    ErrorKind, Failure, Reason, SM_ERR, SM_ERR_AXIS_INSIDE_FACE, SM_ERR_INVALID_INPUT,
-    SM_ERR_NOT_WITHIN_TOLERANCE, SM_ERR_NULL_POINTER,
-};
+use super::{ErrorKind, Failure, Reason, SM_ERR, SM_ERR_AXIS_INSIDE_FACE, SM_ERR_INVALID_INPUT, SM_ERR_NOT_WITHIN_TOLERANCE, SM_ERR_NULL_POINTER};
 
 /// Why a primitive, extrusion, revolution, skin or taper fails.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -348,17 +345,11 @@ impl core::fmt::Display for AnalyticSweepRefusal {
             }
             Self::CrossesAxis => f.write_str("the curve crosses the axis inside its ends"),
             Self::FullCircleMeetsAxis => f.write_str("the full circle meets the axis"),
-            Self::HalfCircleEndOffAxis {
-                distance,
-                tolerance,
-            } => write!(
-                f,
-                "an end of the half circle is {distance} off the axis, more than the tolerance {tolerance}"
-            ),
-            Self::LineOnAxis => f.write_str("the line lies on the axis"),
-            Self::LineSkewToAxis => {
-                f.write_str("the line is skew to the axis: it sweeps a hyperboloid, not a cone")
+            Self::HalfCircleEndOffAxis { distance, tolerance } => {
+                write!(f, "an end of the half circle is {distance} off the axis, more than the tolerance {tolerance}")
             }
+            Self::LineOnAxis => f.write_str("the line lies on the axis"),
+            Self::LineSkewToAxis => f.write_str("the line is skew to the axis: it sweeps a hyperboloid, not a cone"),
             Self::NotLineOrArc => f.write_str("the curve is neither a line nor an arc"),
             Self::RunsAlongAxis => f.write_str("the curve runs along the axis"),
         }
@@ -492,9 +483,7 @@ impl PrimitiveFailure {
             | Self::TreeLeftNoBrep => ErrorKind::Failed,
             Self::HelixDeviates { .. } => ErrorKind::NotWithinTolerance,
             Self::Missing(_) => ErrorKind::Missing,
-            Self::OffsetMakesNoSurface
-            | Self::PlanarDifferenceEmpty
-            | Self::RuledSidesTooShort { .. } => ErrorKind::Degenerate,
+            Self::OffsetMakesNoSurface | Self::PlanarDifferenceEmpty | Self::RuledSidesTooShort { .. } => ErrorKind::Degenerate,
             Self::PathTurnsBack | Self::SweepDoesNotClose => ErrorKind::Unsupported,
         }
     }
@@ -504,126 +493,75 @@ impl core::fmt::Display for PrimitiveFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::AnalyticSweepRefused(refusal) => refusal.fmt(f),
-            Self::AxisInsideFace => {
-                f.write_str("the revolution axis runs inside the face it would turn")
-            }
+            Self::AxisInsideFace => f.write_str("the revolution axis runs inside the face it would turn"),
             Self::AxisNormalToProfile => f.write_str(
                 "the revolution axis is square to the profile's plane, so the turn keeps \
                  the profile in that plane and encloses no volume",
             ),
-            Self::CappedRevolutionRepeats { repetitions } => write!(
-                f,
-                "a capped revolution repeats once, not {repetitions} times"
-            ),
-            Self::CappedSweepNoRepetition => {
-                f.write_str("a capped repeated sweep needs at least one repetition")
-            }
+            Self::CappedRevolutionRepeats { repetitions } => write!(f, "a capped revolution repeats once, not {repetitions} times"),
+            Self::CappedSweepNoRepetition => f.write_str("a capped repeated sweep needs at least one repetition"),
             Self::CircleNotMade => f.write_str("the circle could not be built"),
-            Self::ClosestPointNotFound => {
-                f.write_str("the closest point on the scale reference was not found")
-            }
-            Self::ConeHasNoRadius { base, top, minimum } => write!(
-                f,
-                "the cone's radii {base} and {top} are both within the tolerance {minimum}"
-            ),
-            Self::ConeSideTooShort { length, minimum } => write!(
-                f,
-                "a cone side of length {length} is not longer than the tolerance {minimum}"
-            ),
+            Self::ClosestPointNotFound => f.write_str("the closest point on the scale reference was not found"),
+            Self::ConeHasNoRadius { base, top, minimum } => write!(f, "the cone's radii {base} and {top} are both within the tolerance {minimum}"),
+            Self::ConeSideTooShort { length, minimum } => write!(f, "a cone side of length {length} is not longer than the tolerance {minimum}"),
             Self::ConeSurfaceNotMade => f.write_str("the cone surface could not be built"),
             Self::CurvesMakeNoLoop => f.write_str("the curves make no loop"),
-            Self::CylinderDomainNotSet => {
-                f.write_str("the cylinder could not be bounded to the height")
-            }
+            Self::CylinderDomainNotSet => f.write_str("the cylinder could not be bounded to the height"),
             Self::Defect { why } => write!(f, "{}: {why}", ErrorKind::StageFailed),
             Self::EdgeWithoutCurve => f.write_str("the edge has no curve"),
             Self::EdgeWithoutFace => f.write_str("the edge bounds no face"),
             Self::FaceWithoutSurface => f.write_str("the face has no surface"),
             Self::Failed(what) => f.write_str(what),
-            Self::HeightTooSmall { height, minimum } => write!(
-                f,
-                "the height {height} is below the zero tolerance {minimum}"
-            ),
-            Self::HelixDeviates {
-                deviation,
-                tolerance,
-            } => write!(
-                f,
-                "the fitted helix strays {deviation} from the helix, more than the tolerance {tolerance}"
-            ),
+            Self::HeightTooSmall { height, minimum } => write!(f, "the height {height} is below the zero tolerance {minimum}"),
+            Self::HelixDeviates { deviation, tolerance } => {
+                write!(f, "the fitted helix strays {deviation} from the helix, more than the tolerance {tolerance}")
+            }
             Self::HelixNotEvaluated => f.write_str("the fitted helix could not be evaluated"),
             Self::MergeGaveNoBrep => f.write_str("the merge gave no result B-rep"),
-            Self::MergeOperandMissing { other: false } => {
-                f.write_str("the merge stage has no primary operand")
-            }
-            Self::MergeOperandMissing { other: true } => {
-                f.write_str("the merge stage has no other operand")
-            }
+            Self::MergeOperandMissing { other: false } => f.write_str("the merge stage has no primary operand"),
+            Self::MergeOperandMissing { other: true } => f.write_str("the merge stage has no other operand"),
             Self::Missing(what) => write!(f, "{what} is missing"),
             Self::NoCurveGiven => f.write_str("no curve was given"),
             Self::NoProfiles => f.write_str("no profiles to sweep"),
             Self::NoRegion => f.write_str("there is no region to build the faces in"),
             Self::OffsetFacesMissing => f.write_str("the offset curve's faces are missing"),
             Self::OffsetMakesNoCurves => f.write_str("the untrimmed offset makes no curves"),
-            Self::OffsetMakesNoSurface => {
-                f.write_str("the offset collapses the surface, so it makes no surface")
-            }
-            Self::OffsetMapIndexOutOfRange { index, len } => write!(
-                f,
-                "the offset map's index {index} is outside its {len} curves"
-            ),
+            Self::OffsetMakesNoSurface => f.write_str("the offset collapses the surface, so it makes no surface"),
+            Self::OffsetMapIndexOutOfRange { index, len } => write!(f, "the offset map's index {index} is outside its {len} curves"),
             Self::OffsetMapMissing => f.write_str("the offset curve has no offset map"),
             Self::PathTurnsBack => f.write_str("the path turns back on itself at a corner"),
-            Self::PlanarDifferenceEmpty => f.write_str(
-                "the planar difference had an operand with no faces, so it made no B-rep",
-            ),
-            Self::PlaneCannotCover => {
-                f.write_str("a face's plane cannot be grown to cover the other faces")
-            }
+            Self::PlanarDifferenceEmpty => f.write_str("the planar difference had an operand with no faces, so it made no B-rep"),
+            Self::PlaneCannotCover => f.write_str("a face's plane cannot be grown to cover the other faces"),
             Self::PolygonSideNotMade => f.write_str("a polygon side could not be made"),
             Self::ProfileFrameDegenerate => f.write_str("the profile's frame is degenerate"),
             Self::ProfileMakesNoWire => f.write_str("a profile curve makes no wire"),
             Self::ProfileMakesSeveralFaces { faces } => {
                 write!(f, "a profile makes {faces} faces, not one")
             }
-            Self::ProfileNotOneComposite { composites } => write!(
-                f,
-                "the profile's curves make {composites} composite curves, not one"
-            ),
+            Self::ProfileNotOneComposite { composites } => write!(f, "the profile's curves make {composites} composite curves, not one"),
             Self::ProfileSlotEmpty => f.write_str("a profile curve slot is empty"),
             Self::ProfilesDoNotMatch { profile } => {
                 write!(f, "profile {profile} does not match the first")
             }
-            Self::RuledSidesTooShort {
-                lengths: [offset, generator],
-                minimum,
-            } => write!(
-                f,
-                "both ruled sides, of lengths {offset} and {generator}, are shorter than {minimum}"
-            ),
+            Self::RuledSidesTooShort { lengths: [offset, generator], minimum } => {
+                write!(f, "both ruled sides, of lengths {offset} and {generator}, are shorter than {minimum}")
+            }
             Self::SeamLeavesSpan { tau } => {
                 write!(f, "a seam piece leaves its span, at {tau} across it")
             }
             Self::SeamWeightNotPositive { weight } => {
                 write!(f, "a seam pcurve weight {weight} is not positive")
             }
-            Self::SectionLayersDiffer { first, this } => write!(
-                f,
-                "the sections have different numbers of loops: {first} in the first, {this} in this one"
-            ),
-            Self::SectionLoopNoInterval => {
-                f.write_str("a section loop has no finite parameter interval")
+            Self::SectionLayersDiffer { first, this } => {
+                write!(f, "the sections have different numbers of loops: {first} in the first, {this} in this one")
             }
+            Self::SectionLoopNoInterval => f.write_str("a section loop has no finite parameter interval"),
             Self::SectionNotFinite => f.write_str("a section gives a non-finite value"),
             Self::SheetHasNoFace => f.write_str("the sheet's face could not be made"),
-            Self::SphereEdgeNotDropped { tolerance } => write!(
-                f,
-                "the drop of a sphere patch's edge onto the cap patch found no UV curve at the tolerance {tolerance}"
-            ),
-            Self::SweepAngleTooSmall { angle, minimum } => write!(
-                f,
-                "the sweep angle {angle} is below the zero tolerance {minimum}"
-            ),
+            Self::SphereEdgeNotDropped { tolerance } => {
+                write!(f, "the drop of a sphere patch's edge onto the cap patch found no UV curve at the tolerance {tolerance}")
+            }
+            Self::SweepAngleTooSmall { angle, minimum } => write!(f, "the sweep angle {angle} is below the zero tolerance {minimum}"),
             Self::SweepDoesNotClose => f.write_str("the sweep does not close"),
             Self::SweepEnclosesNoMaterial => f.write_str("the sweep encloses no material"),
             Self::SweptFaceNotMade => f.write_str("the analytic face could not be built"),
@@ -631,10 +569,7 @@ impl core::fmt::Display for PrimitiveFailure {
             Self::TooFewProfiles { profiles } => {
                 write!(f, "a skin needs at least two profiles, not {profiles}")
             }
-            Self::TreeLeavesMoreBreps { left, given } => write!(
-                f,
-                "the Boolean tree leaves {left} B-reps, more than the {given} it was given"
-            ),
+            Self::TreeLeavesMoreBreps { left, given } => write!(f, "the Boolean tree leaves {left} B-reps, more than the {given} it was given"),
             Self::TreeLeftNoBrep => f.write_str("a slot the Boolean tree leaves holds no B-rep"),
         }
     }
@@ -656,9 +591,7 @@ impl crate::SolidError {
     #[must_use]
     #[track_caller]
     pub(crate) fn primitive_broken_link(operation: &'static str, why: &'static str) -> Self {
-        Failure::new(operation, PrimitiveFailure::Defect { why })
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error()
+        Failure::new(operation, PrimitiveFailure::Defect { why }).with_status(SM_ERR_NULL_POINTER).into_error()
     }
 
     /// The primitive-creation failure behind this error, for a
@@ -705,23 +638,13 @@ mod tests {
         let cases = [
             (PrimitiveFailure::Failed("x"), SM_ERR),
             (PrimitiveFailure::Missing("x"), SM_ERR_NULL_POINTER),
-            (
-                PrimitiveFailure::HelixDeviates {
-                    deviation: 2.0,
-                    tolerance: 1.0,
-                },
-                SM_ERR_NOT_WITHIN_TOLERANCE,
-            ),
+            (PrimitiveFailure::HelixDeviates { deviation: 2.0, tolerance: 1.0 }, SM_ERR_NOT_WITHIN_TOLERANCE),
             (PrimitiveFailure::AxisInsideFace, SM_ERR_AXIS_INSIDE_FACE),
             (PrimitiveFailure::PlaneCannotCover, SM_ERR_INVALID_INPUT),
         ];
         for (failure, code) in cases {
             let typed = SolidError::primitive("primitive::op", failure);
-            let before = SolidError::Upstream {
-                operation: "primitive::op",
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: "primitive::op", code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -730,58 +653,30 @@ mod tests {
             assert_eq!(typed.entity(), before.entity(), "{failure:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled()
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
             assert_eq!(typed.primitive_failure(), Some(&failure));
         }
         assert_eq!(
-            SolidError::primitive(
-                "primitive::op",
-                PrimitiveFailure::Missing("the face's surface")
-            )
-            .to_string(),
+            SolidError::primitive("primitive::op", PrimitiveFailure::Missing("the face's surface")).to_string(),
             "primitive::op: the face's surface is missing"
         );
         assert_eq!(
-            SolidError::primitive(
-                "primitive::op",
-                PrimitiveFailure::Failed("the step could not go on")
-            )
-            .to_string(),
+            SolidError::primitive("primitive::op", PrimitiveFailure::Failed("the step could not go on")).to_string(),
             "primitive::op: the step could not go on"
         );
         assert_eq!(
-            SolidError::primitive(
-                "primitive::op",
-                PrimitiveFailure::HelixDeviates {
-                    deviation: 0.5,
-                    tolerance: 0.25,
-                }
-            )
-            .kind(),
+            SolidError::primitive("primitive::op", PrimitiveFailure::HelixDeviates { deviation: 0.5, tolerance: 0.25 }).kind(),
             ErrorKind::NotWithinTolerance
         );
-        assert_eq!(
-            SolidError::primitive("primitive::op", PrimitiveFailure::Failed("x"))
-                .primitive_failure(),
-            Some(&PrimitiveFailure::Failed("x"))
-        );
-        assert_eq!(
-            SolidError::sm_err("primitive::op").primitive_failure(),
-            None
-        );
+        assert_eq!(SolidError::primitive("primitive::op", PrimitiveFailure::Failed("x")).primitive_failure(), Some(&PrimitiveFailure::Failed("x")));
+        assert_eq!(SolidError::sm_err("primitive::op").primitive_failure(), None);
     }
 
     /// The primitive-creation routines describe their failures: their library code builds
     /// no bare `Upstream` status.
     #[test]
     fn the_primitive_routines_build_no_bare_statuses() {
-        assert_eq!(
-            super::super::query::tests::bare_statuses_in("primitive", 25),
-            Vec::<(String, usize)>::new()
-        );
+        assert_eq!(super::super::query::tests::bare_statuses_in("primitive", 25), Vec::<(String, usize)>::new());
     }
 
     /// A reviewed defect is of class 127 with the status of the phrase cause it replaces,
@@ -798,9 +693,7 @@ mod tests {
             SM_ERR,
             &format!("{op}: stage_failed: {why}"),
         );
-        let missing = Failure::new(op, defect)
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error();
+        let missing = Failure::new(op, defect).with_status(SM_ERR_NULL_POINTER).into_error();
         super::super::tests::assert_defect(
             &missing,
             &SolidError::primitive(op, PrimitiveFailure::Missing("x")),
@@ -818,139 +711,56 @@ mod tests {
         use ErrorKind as K;
         let op = "primitive::op";
         let cases = [
+            (PrimitiveFailure::EdgeWithoutCurve, SM_ERR_NULL_POINTER, K::InvalidInput, "the edge has no curve"),
+            (PrimitiveFailure::NoCurveGiven, SM_ERR_NULL_POINTER, K::InvalidInput, "no curve was given"),
             (
-                PrimitiveFailure::EdgeWithoutCurve,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-                "the edge has no curve",
-            ),
-            (
-                PrimitiveFailure::NoCurveGiven,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-                "no curve was given",
-            ),
-            (
-                PrimitiveFailure::HeightTooSmall {
-                    height: 0.0,
-                    minimum: 1e-12,
-                },
+                PrimitiveFailure::HeightTooSmall { height: 0.0, minimum: 1e-12 },
                 SM_ERR,
                 K::InvalidInput,
                 "the height 0 is below the zero tolerance 0.000000000001",
             ),
-            (
-                PrimitiveFailure::NoRegion,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-                "there is no region to build the faces in",
-            ),
+            (PrimitiveFailure::NoRegion, SM_ERR_NULL_POINTER, K::InvalidInput, "there is no region to build the faces in"),
             (
                 PrimitiveFailure::TreeLeavesMoreBreps { left: 2, given: 1 },
                 SM_ERR,
                 K::InvalidInput,
                 "the Boolean tree leaves 2 B-reps, more than the 1 it was given",
             ),
+            (PrimitiveFailure::TreeLeftNoBrep, SM_ERR_NULL_POINTER, K::Failed, "a slot the Boolean tree leaves holds no B-rep"),
+            (PrimitiveFailure::PathTurnsBack, SM_ERR, K::Unsupported, "the path turns back on itself at a corner"),
+            (PrimitiveFailure::SweepDoesNotClose, SM_ERR, K::Unsupported, "the sweep does not close"),
+            (PrimitiveFailure::SweepEnclosesNoMaterial, SM_ERR, K::Failed, "the sweep encloses no material"),
             (
-                PrimitiveFailure::TreeLeftNoBrep,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-                "a slot the Boolean tree leaves holds no B-rep",
-            ),
-            (
-                PrimitiveFailure::PathTurnsBack,
-                SM_ERR,
-                K::Unsupported,
-                "the path turns back on itself at a corner",
-            ),
-            (
-                PrimitiveFailure::SweepDoesNotClose,
-                SM_ERR,
-                K::Unsupported,
-                "the sweep does not close",
-            ),
-            (
-                PrimitiveFailure::SweepEnclosesNoMaterial,
-                SM_ERR,
-                K::Failed,
-                "the sweep encloses no material",
-            ),
-            (
-                PrimitiveFailure::SweepAngleTooSmall {
-                    angle: 0.0,
-                    minimum: 0.5,
-                },
+                PrimitiveFailure::SweepAngleTooSmall { angle: 0.0, minimum: 0.5 },
                 SM_ERR,
                 K::InvalidInput,
                 "the sweep angle 0 is below the zero tolerance 0.5",
             ),
             (
-                PrimitiveFailure::ConeSideTooShort {
-                    length: 0.25,
-                    minimum: 0.5,
-                },
+                PrimitiveFailure::ConeSideTooShort { length: 0.25, minimum: 0.5 },
                 SM_ERR,
                 K::InvalidInput,
                 "a cone side of length 0.25 is not longer than the tolerance 0.5",
             ),
             (
-                PrimitiveFailure::ConeHasNoRadius {
-                    base: 0.0,
-                    top: 0.25,
-                    minimum: 0.5,
-                },
+                PrimitiveFailure::ConeHasNoRadius { base: 0.0, top: 0.25, minimum: 0.5 },
                 SM_ERR,
                 K::InvalidInput,
                 "the cone's radii 0 and 0.25 are both within the tolerance 0.5",
             ),
-            (
-                PrimitiveFailure::ProfileFrameDegenerate,
-                SM_ERR,
-                K::InvalidInput,
-                "the profile's frame is degenerate",
-            ),
-            (
-                PrimitiveFailure::TooFewProfiles { profiles: 1 },
-                SM_ERR,
-                K::InvalidInput,
-                "a skin needs at least two profiles, not 1",
-            ),
-            (
-                PrimitiveFailure::ProfilesDoNotMatch { profile: 2 },
-                SM_ERR,
-                K::InvalidInput,
-                "profile 2 does not match the first",
-            ),
-            (
-                PrimitiveFailure::ProfileMakesSeveralFaces { faces: 2 },
-                SM_ERR,
-                K::InvalidInput,
-                "a profile makes 2 faces, not one",
-            ),
+            (PrimitiveFailure::ProfileFrameDegenerate, SM_ERR, K::InvalidInput, "the profile's frame is degenerate"),
+            (PrimitiveFailure::TooFewProfiles { profiles: 1 }, SM_ERR, K::InvalidInput, "a skin needs at least two profiles, not 1"),
+            (PrimitiveFailure::ProfilesDoNotMatch { profile: 2 }, SM_ERR, K::InvalidInput, "profile 2 does not match the first"),
+            (PrimitiveFailure::ProfileMakesSeveralFaces { faces: 2 }, SM_ERR, K::InvalidInput, "a profile makes 2 faces, not one"),
             (
                 PrimitiveFailure::ProfileNotOneComposite { composites: 0 },
                 SM_ERR,
                 K::InvalidInput,
                 "the profile's curves make 0 composite curves, not one",
             ),
-            (
-                PrimitiveFailure::OffsetMakesNoCurves,
-                SM_ERR,
-                K::Failed,
-                "the untrimmed offset makes no curves",
-            ),
-            (
-                PrimitiveFailure::SeamWeightNotPositive { weight: -0.5 },
-                SM_ERR,
-                K::Failed,
-                "a seam pcurve weight -0.5 is not positive",
-            ),
-            (
-                PrimitiveFailure::SeamLeavesSpan { tau: 1.5 },
-                SM_ERR,
-                K::Failed,
-                "a seam piece leaves its span, at 1.5 across it",
-            ),
+            (PrimitiveFailure::OffsetMakesNoCurves, SM_ERR, K::Failed, "the untrimmed offset makes no curves"),
+            (PrimitiveFailure::SeamWeightNotPositive { weight: -0.5 }, SM_ERR, K::Failed, "a seam pcurve weight -0.5 is not positive"),
+            (PrimitiveFailure::SeamLeavesSpan { tau: 1.5 }, SM_ERR, K::Failed, "a seam piece leaves its span, at 1.5 across it"),
         ];
         for (failure, status, kind, message) in cases {
             let e = SolidError::primitive(op, failure);
@@ -964,9 +774,7 @@ mod tests {
         }
         // a caught error stays the cause; the status and class stay the site's
         let caught = SolidError::invalid_input(op, "an axis has zero length");
-        let e = Failure::new(op, PrimitiveFailure::ProfileFrameDegenerate)
-            .caused_by(caught)
-            .into_error();
+        let e = Failure::new(op, PrimitiveFailure::ProfileFrameDegenerate).caused_by(caught).into_error();
         assert_eq!(e.upstream_status(), Some(SM_ERR));
         assert_eq!(e.kind(), K::InvalidInput);
     }
@@ -978,115 +786,38 @@ mod tests {
         use ErrorKind as K;
         let op = "primitive::op";
         let cases = [
-            (
-                PrimitiveFailure::CurvesMakeNoLoop,
-                SM_ERR,
-                K::InvalidInput,
-                "the curves make no loop",
-            ),
-            (
-                PrimitiveFailure::OffsetMakesNoSurface,
-                SM_ERR,
-                K::Degenerate,
-                "the offset collapses the surface, so it makes no surface",
-            ),
-            (
-                PrimitiveFailure::HelixNotEvaluated,
-                SM_ERR,
-                K::Failed,
-                "the fitted helix could not be evaluated",
-            ),
-            (
-                PrimitiveFailure::PolygonSideNotMade,
-                SM_ERR,
-                K::Failed,
-                "a polygon side could not be made",
-            ),
-            (
-                PrimitiveFailure::MergeOperandMissing { other: false },
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-                "the merge stage has no primary operand",
-            ),
-            (
-                PrimitiveFailure::MergeOperandMissing { other: true },
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-                "the merge stage has no other operand",
-            ),
-            (
-                PrimitiveFailure::MergeGaveNoBrep,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-                "the merge gave no result B-rep",
-            ),
+            (PrimitiveFailure::CurvesMakeNoLoop, SM_ERR, K::InvalidInput, "the curves make no loop"),
+            (PrimitiveFailure::OffsetMakesNoSurface, SM_ERR, K::Degenerate, "the offset collapses the surface, so it makes no surface"),
+            (PrimitiveFailure::HelixNotEvaluated, SM_ERR, K::Failed, "the fitted helix could not be evaluated"),
+            (PrimitiveFailure::PolygonSideNotMade, SM_ERR, K::Failed, "a polygon side could not be made"),
+            (PrimitiveFailure::MergeOperandMissing { other: false }, SM_ERR_NULL_POINTER, K::Failed, "the merge stage has no primary operand"),
+            (PrimitiveFailure::MergeOperandMissing { other: true }, SM_ERR_NULL_POINTER, K::Failed, "the merge stage has no other operand"),
+            (PrimitiveFailure::MergeGaveNoBrep, SM_ERR_NULL_POINTER, K::Failed, "the merge gave no result B-rep"),
             (
                 PrimitiveFailure::PlanarDifferenceEmpty,
                 SM_ERR_NULL_POINTER,
                 K::Degenerate,
                 "the planar difference had an operand with no faces, so it made no B-rep",
             ),
+            (PrimitiveFailure::FaceWithoutSurface, SM_ERR_NULL_POINTER, K::InvalidInput, "the face has no surface"),
+            (PrimitiveFailure::EdgeWithoutFace, SM_ERR_NULL_POINTER, K::InvalidInput, "the edge bounds no face"),
+            (PrimitiveFailure::SheetHasNoFace, SM_ERR, K::Failed, "the sheet's face could not be made"),
+            (PrimitiveFailure::CircleNotMade, SM_ERR, K::Failed, "the circle could not be built"),
+            (PrimitiveFailure::CylinderDomainNotSet, SM_ERR, K::Failed, "the cylinder could not be bounded to the height"),
+            (PrimitiveFailure::ConeSurfaceNotMade, SM_ERR, K::Failed, "the cone surface could not be built"),
             (
-                PrimitiveFailure::FaceWithoutSurface,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-                "the face has no surface",
-            ),
-            (
-                PrimitiveFailure::EdgeWithoutFace,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-                "the edge bounds no face",
-            ),
-            (
-                PrimitiveFailure::SheetHasNoFace,
-                SM_ERR,
-                K::Failed,
-                "the sheet's face could not be made",
-            ),
-            (
-                PrimitiveFailure::CircleNotMade,
-                SM_ERR,
-                K::Failed,
-                "the circle could not be built",
-            ),
-            (
-                PrimitiveFailure::CylinderDomainNotSet,
-                SM_ERR,
-                K::Failed,
-                "the cylinder could not be bounded to the height",
-            ),
-            (
-                PrimitiveFailure::ConeSurfaceNotMade,
-                SM_ERR,
-                K::Failed,
-                "the cone surface could not be built",
-            ),
-            (
-                PrimitiveFailure::AnalyticSweepRefused(AnalyticSweepRefusal::ArcNotHalfOrFull {
-                    angle: 90.0,
-                }),
+                PrimitiveFailure::AnalyticSweepRefused(AnalyticSweepRefusal::ArcNotHalfOrFull { angle: 90.0 }),
                 SM_ERR,
                 K::InvalidInput,
                 "the arc of 90 degrees is neither a half nor a full circle",
             ),
             (
-                PrimitiveFailure::AnalyticSweepRefused(
-                    AnalyticSweepRefusal::HalfCircleEndOffAxis {
-                        distance: 0.5,
-                        tolerance: 0.25,
-                    },
-                ),
+                PrimitiveFailure::AnalyticSweepRefused(AnalyticSweepRefusal::HalfCircleEndOffAxis { distance: 0.5, tolerance: 0.25 }),
                 SM_ERR,
                 K::InvalidInput,
                 "an end of the half circle is 0.5 off the axis, more than the tolerance 0.25",
             ),
-            (
-                PrimitiveFailure::AnalyticSweepRefused(AnalyticSweepRefusal::LineOnAxis),
-                SM_ERR,
-                K::InvalidInput,
-                "the line lies on the axis",
-            ),
+            (PrimitiveFailure::AnalyticSweepRefused(AnalyticSweepRefusal::LineOnAxis), SM_ERR, K::InvalidInput, "the line lies on the axis"),
             (
                 PrimitiveFailure::AnalyticSweepRefused(AnalyticSweepRefusal::LineSkewToAxis),
                 SM_ERR,
@@ -1099,12 +830,7 @@ mod tests {
                 K::InvalidInput,
                 "the curve crosses the axis inside its ends",
             ),
-            (
-                PrimitiveFailure::AnalyticSweepRefused(AnalyticSweepRefusal::RunsAlongAxis),
-                SM_ERR,
-                K::InvalidInput,
-                "the curve runs along the axis",
-            ),
+            (PrimitiveFailure::AnalyticSweepRefused(AnalyticSweepRefusal::RunsAlongAxis), SM_ERR, K::InvalidInput, "the curve runs along the axis"),
             (
                 PrimitiveFailure::AnalyticSweepRefused(AnalyticSweepRefusal::FullCircleMeetsAxis),
                 SM_ERR,
@@ -1123,93 +849,35 @@ mod tests {
                 K::Failed,
                 "the drop of a sphere patch's edge onto the cap patch found no UV curve at the tolerance 0.5",
             ),
-            (
-                PrimitiveFailure::SweptSurfaceNotMade,
-                SM_ERR,
-                K::Failed,
-                "no analytic surface could be built",
-            ),
-            (
-                PrimitiveFailure::NoProfiles,
-                SM_ERR,
-                K::InvalidInput,
-                "no profiles to sweep",
-            ),
-            (
-                PrimitiveFailure::SectionNotFinite,
-                SM_ERR,
-                K::InvalidInput,
-                "a section gives a non-finite value",
-            ),
-            (
-                PrimitiveFailure::SectionLoopNoInterval,
-                SM_ERR,
-                K::InvalidInput,
-                "a section loop has no finite parameter interval",
-            ),
+            (PrimitiveFailure::SweptSurfaceNotMade, SM_ERR, K::Failed, "no analytic surface could be built"),
+            (PrimitiveFailure::NoProfiles, SM_ERR, K::InvalidInput, "no profiles to sweep"),
+            (PrimitiveFailure::SectionNotFinite, SM_ERR, K::InvalidInput, "a section gives a non-finite value"),
+            (PrimitiveFailure::SectionLoopNoInterval, SM_ERR, K::InvalidInput, "a section loop has no finite parameter interval"),
             (
                 PrimitiveFailure::SectionLayersDiffer { first: 1, this: 2 },
                 SM_ERR,
                 K::InvalidInput,
                 "the sections have different numbers of loops: 1 in the first, 2 in this one",
             ),
-            (
-                PrimitiveFailure::ClosestPointNotFound,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-                "the closest point on the scale reference was not found",
-            ),
-            (
-                PrimitiveFailure::OffsetMapMissing,
-                SM_ERR,
-                K::InvalidInput,
-                "the offset curve has no offset map",
-            ),
+            (PrimitiveFailure::ClosestPointNotFound, SM_ERR_NULL_POINTER, K::Failed, "the closest point on the scale reference was not found"),
+            (PrimitiveFailure::OffsetMapMissing, SM_ERR, K::InvalidInput, "the offset curve has no offset map"),
             (
                 PrimitiveFailure::OffsetMapIndexOutOfRange { index: 3, len: 2 },
                 SM_ERR,
                 K::InvalidInput,
                 "the offset map's index 3 is outside its 2 curves",
             ),
+            (PrimitiveFailure::OffsetFacesMissing, SM_ERR, K::Failed, "the offset curve's faces are missing"),
             (
-                PrimitiveFailure::OffsetFacesMissing,
-                SM_ERR,
-                K::Failed,
-                "the offset curve's faces are missing",
-            ),
-            (
-                PrimitiveFailure::RuledSidesTooShort {
-                    lengths: [0.5, 0.25],
-                    minimum: 1.0,
-                },
+                PrimitiveFailure::RuledSidesTooShort { lengths: [0.5, 0.25], minimum: 1.0 },
                 SM_ERR,
                 K::Degenerate,
                 "both ruled sides, of lengths 0.5 and 0.25, are shorter than 1",
             ),
-            (
-                PrimitiveFailure::ProfileSlotEmpty,
-                SM_ERR,
-                K::InvalidInput,
-                "a profile curve slot is empty",
-            ),
-            (
-                PrimitiveFailure::ProfileMakesNoWire,
-                SM_ERR,
-                K::Failed,
-                "a profile curve makes no wire",
-            ),
-            (
-                PrimitiveFailure::CappedSweepNoRepetition,
-                SM_ERR,
-                K::InvalidInput,
-                "a capped repeated sweep needs at least one repetition",
-            ),
-            (
-                PrimitiveFailure::CappedRevolutionRepeats { repetitions: 2 },
-                SM_ERR,
-                K::InvalidInput,
-                "a capped revolution repeats once, not 2 times",
-            ),
+            (PrimitiveFailure::ProfileSlotEmpty, SM_ERR, K::InvalidInput, "a profile curve slot is empty"),
+            (PrimitiveFailure::ProfileMakesNoWire, SM_ERR, K::Failed, "a profile curve makes no wire"),
+            (PrimitiveFailure::CappedSweepNoRepetition, SM_ERR, K::InvalidInput, "a capped repeated sweep needs at least one repetition"),
+            (PrimitiveFailure::CappedRevolutionRepeats { repetitions: 2 }, SM_ERR, K::InvalidInput, "a capped revolution repeats once, not 2 times"),
             (
                 PrimitiveFailure::AxisNormalToProfile,
                 SM_ERR,
@@ -1217,12 +885,7 @@ mod tests {
                 "the revolution axis is square to the profile's plane, so the turn keeps the \
                  profile in that plane and encloses no volume",
             ),
-            (
-                PrimitiveFailure::SweptFaceNotMade,
-                SM_ERR,
-                K::Failed,
-                "the analytic face could not be built",
-            ),
+            (PrimitiveFailure::SweptFaceNotMade, SM_ERR, K::Failed, "the analytic face could not be built"),
         ];
         for (failure, status, kind, message) in cases {
             let e = SolidError::primitive(op, failure);
@@ -1238,9 +901,7 @@ mod tests {
         // (`SM_ERR`), not the cause's (`SM_ERR_NULL_POINTER`)
         let why = "a step the kernel got wrong";
         let caught = SolidError::primitive_broken_link(op, why);
-        let e = Failure::new(op, PrimitiveFailure::PolygonSideNotMade)
-            .caused_by(caught)
-            .into_error();
+        let e = Failure::new(op, PrimitiveFailure::PolygonSideNotMade).caused_by(caught).into_error();
         assert!(e.is_defect(), "{e}");
         assert_eq!(e.upstream_status(), Some(SM_ERR));
         assert_eq!(e.kind(), K::Failed);
@@ -1248,10 +909,7 @@ mod tests {
         let link = SolidError::primitive_broken_link(op, why);
         assert!(link.is_defect(), "{link}");
         assert_eq!(link.upstream_status(), Some(SM_ERR_NULL_POINTER));
-        assert_eq!(
-            link.primitive_failure(),
-            Some(&PrimitiveFailure::Defect { why })
-        );
+        assert_eq!(link.primitive_failure(), Some(&PrimitiveFailure::Defect { why }));
         assert_eq!(link.to_string(), format!("{op}: stage_failed: {why}"));
     }
 
@@ -1262,7 +920,7 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_primitive_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("PrimitiveFailure", "Failed"),
@@ -1274,10 +932,6 @@ mod tests {
         };
         #[rustfmt::skip] // one file per line, so conversions in parallel merge cleanly
         const PINNED: &[(&str, usize)] = &[];
-        assert_pinned(
-            "primitive phrase-cause sites",
-            &crate_sites(&PHRASES),
-            PINNED,
-        );
+        assert_pinned("primitive phrase-cause sites", &crate_sites(&PHRASES), PINNED);
     }
 }

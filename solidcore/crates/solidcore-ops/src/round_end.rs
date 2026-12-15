@@ -9,9 +9,7 @@
 //! A round's supports meet it along its run, never along a section, and a mitre to the next
 //! round along an ellipse, so neither is capped.
 
-use solidcore::blend::feature_executive::{
-    round_section, round_section_tolerance, EndCap, RoundSection, RoundSurface,
-};
+use solidcore::blend::feature_executive::{EndCap, RoundSection, RoundSurface, round_section, round_section_tolerance};
 use solidcore::math::Vec3;
 use solidcore_record::brep::{Brep as Record, Surface};
 
@@ -41,21 +39,14 @@ pub fn round_end_caps(body: &Body, order: &Order, faces: &[usize]) -> Result<Vec
         let Some(&picked) = on.iter().find(|f| faces.contains(f)) else {
             continue;
         };
-        let Some(surface) = record
-            .faces
-            .get(picked)
-            .and_then(|f| round_surface(&f.surface))
-        else {
+        let Some(surface) = record.faces.get(picked).and_then(|f| round_surface(&f.surface)) else {
             continue;
         };
         for &n in on.iter().filter(|f| !faces.contains(f)) {
             let Some(face) = record.faces.get(n) else {
                 continue;
             };
-            if matches!(
-                face.surface,
-                Surface::Plane { .. } | Surface::PlaneThrough { .. }
-            ) {
+            if matches!(face.surface, Surface::Plane { .. } | Surface::PlaneThrough { .. }) {
                 continue;
             }
             let mut points = edge_ends(&record, edge.vertices);
@@ -71,11 +62,7 @@ pub fn round_end_caps(body: &Body, order: &Order, faces: &[usize]) -> Result<Vec
             }
         }
     }
-    found
-        .into_iter()
-        .filter(|c| !split.contains(&c.0))
-        .map(|(n, s)| Ok(s.cap(order::face(order, n)?)))
-        .collect()
+    found.into_iter().filter(|c| !split.contains(&c.0)).map(|(n, s)| Ok(s.cap(order::face(order, n)?))).collect()
 }
 
 fn vec(p: [f64; 3]) -> Vec3 {
@@ -83,28 +70,16 @@ fn vec(p: [f64; 3]) -> Vec3 {
 }
 
 fn edge_ends(record: &Record, [a, b]: [u32; 2]) -> Vec<Vec3> {
-    [a, b]
-        .iter()
-        .filter_map(|&v| record.vertices.get(v as usize))
-        .map(|v| vec(v.point))
-        .collect()
+    [a, b].iter().filter_map(|&v| record.vertices.get(v as usize)).map(|v| vec(v.point)).collect()
 }
 
 /// A picked face's surface as [`round_section`] reads it: a cylinder or a torus.
 fn round_surface(surface: &Surface) -> Option<RoundSurface> {
     match surface {
-        Surface::Cylinder { frame, radius } => Some(RoundSurface::Cylinder {
-            origin: vec(frame.origin),
-            x_axis: vec(frame.x_axis),
-            y_axis: vec(frame.y_axis),
-            radius: *radius,
-        }),
-        Surface::Torus {
-            frame,
-            major_radius,
-            minor_radius,
-            ..
-        } => Some(RoundSurface::Torus {
+        Surface::Cylinder { frame, radius } => {
+            Some(RoundSurface::Cylinder { origin: vec(frame.origin), x_axis: vec(frame.x_axis), y_axis: vec(frame.y_axis), radius: *radius })
+        }
+        Surface::Torus { frame, major_radius, minor_radius, .. } => Some(RoundSurface::Torus {
             centre: vec(frame.origin),
             x_axis: vec(frame.x_axis),
             y_axis: vec(frame.y_axis),

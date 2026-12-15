@@ -1,11 +1,11 @@
 //! The offset screw section and certification of its replacement cylinder trims.
 
 use super::{cubic_rail_cylinder_gap, trim_same_parameter_gap_bound_within};
-use crate::error::{ignored, Result};
+use crate::error::{Result, ignored};
 use crate::geom::extent2d::Extent2d;
 use crate::kernel::Kernel;
 use crate::surface::implicit::AnalyticSupport;
-use crate::surface::procedural_sweep::cylinder_section::{intersect, SectionOptions};
+use crate::surface::procedural_sweep::cylinder_section::{SectionOptions, intersect};
 use crate::surface::surface::exact_pieces::certified_lift;
 use crate::surface::surface::p2::SurfaceIntersection;
 use crate::surface::surface::p4::NoObject;
@@ -47,8 +47,7 @@ impl Surface {
         {
             return Ok(None);
         }
-        let Some(support @ AnalyticSupport::Cylinder { .. }) = AnalyticSupport::of(cylinder_source)
-        else {
+        let Some(support @ AnalyticSupport::Cylinder { .. }) = AnalyticSupport::of(cylinder_source) else {
             return Ok(None);
         };
         let SurfaceKind::BSpline(cylinder_net) = cylinder_extension.kind() else {
@@ -61,9 +60,7 @@ impl Surface {
         let SurfaceKind::Cone(cylinder) = labelled.kind() else {
             return Ok(None);
         };
-        if labelled.natural_uv_domain_with_nurb(k)?
-            != cylinder_extension.natural_uv_domain_with_nurb(k)?
-        {
+        if labelled.natural_uv_domain_with_nurb(k)? != cylinder_extension.natural_uv_domain_with_nurb(k)? {
             return Ok(None);
         }
 
@@ -74,34 +71,18 @@ impl Surface {
             (cylinder, &labelled),
             cylinder_domain,
             tolerance,
-            SectionOptions {
-                wall_first,
-                cubic_rail_bound: Some(cubic_rail_cylinder_gap),
-            },
+            SectionOptions { wall_first, cubic_rail_bound: Some(cubic_rail_cylinder_gap) },
         ))?
         .flatten() else {
             return Ok(None);
         };
-        for ((curve, cylinder_trim), deviation) in section
-            .curves_3d
-            .iter()
-            .zip(&mut section.surface2_uv_curves)
-            .zip(&mut section.deviations)
-        {
+        for ((curve, cylinder_trim), deviation) in section.curves_3d.iter().zip(&mut section.surface2_uv_curves).zip(&mut section.deviations) {
             k.check_cancelled(OP)?;
             let interval = curve.natural_interval();
             // Leave room for rounding and the lift proof by dropping more tightly
             // than the intersection tolerance. The lift, not the drop, decides.
-            let Some(drop) = ignored(labelled.drop_and_trim_curve::<NoObject>(
-                k,
-                cylinder_domain,
-                curve,
-                &interval,
-                tolerance / 16.0,
-                true,
-                true,
-                None,
-            ))?
+            let Some(drop) =
+                ignored(labelled.drop_and_trim_curve::<NoObject>(k, cylinder_domain, curve, &interval, tolerance / 16.0, true, true, None))?
             else {
                 return Ok(None);
             };
@@ -126,20 +107,10 @@ impl Surface {
                 Some(1),
             ))?
             .flatten();
-            let lift = if let Some(bound) =
-                quick_lift.filter(|bound| bound.is_finite() && *bound <= tolerance)
-            {
+            let lift = if let Some(bound) = quick_lift.filter(|bound| bound.is_finite() && *bound <= tolerance) {
                 bound
             } else {
-                let Some(bound) = ignored(certified_lift(
-                    k,
-                    cylinder_extension,
-                    &trim,
-                    curve,
-                    interval,
-                    tolerance,
-                ))?
-                else {
+                let Some(bound) = ignored(certified_lift(k, cylinder_extension, &trim, curve, interval, tolerance))? else {
                     return Ok(None);
                 };
                 bound
@@ -148,10 +119,7 @@ impl Surface {
             *cylinder_trim = Some(trim);
         }
         if !wall_first {
-            std::mem::swap(
-                &mut section.surface1_uv_curves,
-                &mut section.surface2_uv_curves,
-            );
+            std::mem::swap(&mut section.surface1_uv_curves, &mut section.surface2_uv_curves);
         }
         Ok(Some(section))
     }

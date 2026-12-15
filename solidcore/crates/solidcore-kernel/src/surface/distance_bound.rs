@@ -25,14 +25,14 @@ use std::collections::BinaryHeap;
 
 use cad_geom::interval::norm3_upper;
 
-use crate::blend::fillet_section::interval::{round_down, round_up, Ivl};
+use crate::blend::fillet_section::interval::{Ivl, round_down, round_up};
 use crate::blend::fillet_section::station::as_b_spline;
 use crate::error::query::QueryFailure;
 use crate::geom::certified::above;
 use crate::geom::extent2d::Extent2d;
 use crate::kernel::Kernel;
 use crate::math::Point3;
-use crate::nurbs::math::{gamma, NOW, NOZ};
+use crate::nurbs::math::{NOW, NOZ, gamma};
 use crate::nurbs::srf_tool::p1::decompose_to_bez;
 use crate::offset::construction::bernstein::Bernstein2;
 use crate::surface::surface::{Surface, SurfaceKind};
@@ -83,13 +83,7 @@ impl Piece {
     /// The piece with its bound, the coefficients `h` within `err` each, over `uv`.
     fn new(h: [Bernstein2; 4], err: f64, depth: usize, uv: [f64; 4]) -> Result<Self> {
         let lower = hull_bound(&h, err)?;
-        Ok(Self {
-            h,
-            err,
-            lower,
-            depth,
-            uv,
-        })
+        Ok(Self { h, err, lower, depth, uv })
     }
 
     /// The box of its Euclidean control points about the point, each coordinate widened
@@ -105,14 +99,7 @@ impl Piece {
         let [x, y, z, w] = &self.h;
         let wc = w.eval(0.5, 0.5);
         let [u0, u1, v0, v1] = self.uv;
-        (
-            [
-                x.eval(0.5, 0.5) / wc,
-                y.eval(0.5, 0.5) / wc,
-                z.eval(0.5, 0.5) / wc,
-            ],
-            [0.5 * (u0 + u1), 0.5 * (v0 + v1)],
-        )
+        ([x.eval(0.5, 0.5) / wc, y.eval(0.5, 0.5) / wc, z.eval(0.5, 0.5) / wc], [0.5 * (u0 + u1), 0.5 * (v0 + v1)])
     }
 
     /// The certified range of `x . u` over the piece, for a direction `u`: the least and
@@ -136,11 +123,7 @@ impl Piece {
     /// convex combination per level (`gamma` of twice the degree plus two) of the largest
     /// coefficient.
     pub fn quarters(&self) -> Result<[Self; 4]> {
-        let largest = self
-            .h
-            .iter()
-            .map(Bernstein2::max_abs_coefficient)
-            .fold(0.0_f64, f64::max);
+        let largest = self.h.iter().map(Bernstein2::max_abs_coefficient).fold(0.0_f64, f64::max);
         let (du, dv) = self.h[3].degrees();
         let err = self.err + gamma(2 * (du + dv) + 4) * (largest + self.err);
         let split = |h: &Bernstein2| {
@@ -198,10 +181,7 @@ fn hull_bound(h: &[Bernstein2; 4], err: f64) -> Result<f64> {
     if len > 0.0 && len.is_finite() {
         let u = [sx / len, sy / len, sz / len];
         let u_len = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt() * (1.0 + gamma(6));
-        let least = points
-            .iter()
-            .map(|e| e[0] * u[0] + e[1] * u[1] + e[2] * u[2])
-            .fold(f64::INFINITY, f64::min);
+        let least = points.iter().map(|e| e[0] * u[0] + e[1] * u[1] + e[2] * u[2]).fold(f64::INFINITY, f64::min);
         let slack = 2.0 * widen * u_len + gamma(3) * size * 3.0 * u_len;
         let lower = (least - slack) / u_len * (1.0 - gamma(2));
         if lower.is_finite() {
@@ -210,10 +190,7 @@ fn hull_bound(h: &[Bernstein2; 4], err: f64) -> Result<f64> {
     }
     let bound = by_box.max(by_support);
     if !bound.is_finite() {
-        return Err(SolidError::Unsupported {
-            operation: OP,
-            reason: "a patch's box is not finite",
-        });
+        return Err(SolidError::Unsupported { operation: OP, reason: "a patch's box is not finite" });
     }
     Ok(bound.max(0.0))
 }
@@ -235,18 +212,10 @@ fn euclid_points(h: &[Bernstein2; 4]) -> Vec<[f64; 3]> {
 /// widen)`.
 fn euclid_box(h: &[Bernstein2; 4], err: f64) -> Result<([f64; 3], [f64; 3], f64)> {
     let [x, y, z, w] = h;
-    let (xs, ys, zs, ws) = (
-        x.coefficients(),
-        y.coefficients(),
-        z.coefficients(),
-        w.coefficients(),
-    );
+    let (xs, ys, zs, ws) = (x.coefficients(), y.coefficients(), z.coefficients(), w.coefficients());
     let w_min = ws.iter().copied().fold(f64::INFINITY, f64::min);
     if !above(w_min - err, 0.0) {
-        return Err(SolidError::Unsupported {
-            operation: OP,
-            reason: "a patch's weights are not proved positive",
-        });
+        return Err(SolidError::Unsupported { operation: OP, reason: "a patch's weights are not proved positive" });
     }
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
@@ -265,10 +234,7 @@ fn euclid_box(h: &[Bernstein2; 4], err: f64) -> Result<([f64; 3], [f64; 3], f64)
     // own rounding
     let widen = err * (1.0 + size) / (w_min - err) + gamma(2) * size;
     if !(widen.is_finite() && lo.iter().chain(&hi).all(|v| v.is_finite())) {
-        return Err(SolidError::Unsupported {
-            operation: OP,
-            reason: "a patch's box is not finite",
-        });
+        return Err(SolidError::Unsupported { operation: OP, reason: "a patch's box is not finite" });
     }
     Ok((lo, hi, widen))
 }
@@ -283,9 +249,7 @@ fn analytic_origin(k: &Kernel, surf: &Surface) -> Result<Option<Point3>> {
         SurfaceKind::Plane(p) => Some(p.position().origin()),
         SurfaceKind::Cone(c) => Some(c.canonical().origin.origin()),
         SurfaceKind::Sphere(_) | SurfaceKind::Torus(_) => match A::of(surf) {
-            Some(A::Sphere { placement, .. } | A::Torus { placement, .. }) => {
-                Some(placement.origin())
-            }
+            Some(A::Sphere { placement, .. } | A::Torus { placement, .. }) => Some(placement.origin()),
             // (a sphere or torus without its analytic data: refused by the caller)
             _ => None,
         },
@@ -327,10 +291,7 @@ fn validate_distance_request(p: Point3, want: f64) -> Result<()> {
         return Err(SolidError::invalid_input(OP, "point not finite"));
     }
     if !(want.is_finite() && want >= 0.0) {
-        return Err(SolidError::invalid_input(
-            OP,
-            "the bound asked for is finite and not negative",
-        ));
+        return Err(SolidError::invalid_input(OP, "the bound asked for is finite and not negative"));
     }
     Ok(())
 }
@@ -348,13 +309,7 @@ fn validate_distance_request(p: Point3, want: f64) -> Result<()> {
 ///
 /// An invalid query point or requested bound, cancellation, missing dependencies and
 /// preparation failures during certification.
-pub fn surface_solve_distance_lower_bound(
-    k: &Kernel,
-    surface: &Surface,
-    domain: &Extent2d,
-    point: Point3,
-    want: f64,
-) -> Result<Option<f64>> {
+pub fn surface_solve_distance_lower_bound(k: &Kernel, surface: &Surface, domain: &Extent2d, point: Point3, want: f64) -> Result<Option<f64>> {
     validate_distance_request(point, want)?;
     let mut surface = surface;
     for _ in 0..crate::surface::surface::p2::MAX_GEOMETRY_NESTING {
@@ -377,15 +332,7 @@ pub fn surface_solve_distance_lower_bound(
                 base
             }
             SurfaceKind::Plane(plane) => return Ok(plane_distance_lower_bound(plane, point)),
-            _ => {
-                return crate::error::native_failure(surface_distance_lower_bound(
-                    k,
-                    surface,
-                    Some(domain),
-                    point,
-                    want,
-                ))
-            }
+            _ => return crate::error::native_failure(surface_distance_lower_bound(k, surface, Some(domain), point, want)),
         };
     }
     Ok(None)
@@ -426,19 +373,11 @@ pub fn plane_distance_lower_bound(plane: &crate::surface::plane::Plane, p: Point
 /// The upper norm bound scales before squaring to enclose subnormal products.
 /// `None` when the axes are not proved independent or the bound is not finite.
 #[must_use]
-pub fn plane_side_distance_lower_bound(
-    plane: &crate::surface::plane::Plane,
-    p: Point3,
-    reverse: bool,
-) -> Option<f64> {
+pub fn plane_side_distance_lower_bound(plane: &crate::surface::plane::Plane, p: Point3, reverse: bool) -> Option<f64> {
     let at = plane.position();
     let [x0, x1, x2] = at.x_axis().to_array().map(Ivl::from);
     let [y0, y1, y2] = at.y_axis().to_array().map(Ivl::from);
-    let normal = [
-        x1.mul_ulp(y2).sub_ulp(x2.mul_ulp(y1)),
-        x2.mul_ulp(y0).sub_ulp(x0.mul_ulp(y2)),
-        x0.mul_ulp(y1).sub_ulp(x1.mul_ulp(y0)),
-    ];
+    let normal = [x1.mul_ulp(y2).sub_ulp(x2.mul_ulp(y1)), x2.mul_ulp(y0).sub_ulp(x0.mul_ulp(y2)), x0.mul_ulp(y1).sub_ulp(x1.mul_ulp(y0))];
     if !normal.iter().all(|n| n.is_finite()) || normal.iter().all(|n| n.mig() == 0.0) {
         return None;
     }
@@ -448,9 +387,7 @@ pub fn plane_side_distance_lower_bound(
         .into_iter()
         .zip(at.origin().to_array())
         .zip(normal)
-        .fold(Ivl::from(0.0), |sum, ((p, o), n)| {
-            sum.add_ulp(Ivl::from(p).sub_ulp(Ivl::from(o)).mul_ulp(n))
-        });
+        .fold(Ivl::from(0.0), |sum, ((p, o), n)| sum.add_ulp(Ivl::from(p).sub_ulp(Ivl::from(o)).mul_ulp(n)));
     if !dot.is_finite() {
         return None;
     }
@@ -511,13 +448,7 @@ pub fn sphere_distance_lower_bound(centre: Point3, radius: f64, p: Point3) -> Op
 /// that rounding but past every patch; `Unsupported` for a surface without a NURBS
 /// form, a 2D form, or weights not proved positive; those of making the form and of its
 /// Bézier decomposition.
-pub fn surface_distance_lower_bound(
-    k: &Kernel,
-    surf: &Surface,
-    uv_box: Option<&Extent2d>,
-    p: Point3,
-    want: f64,
-) -> Result<f64> {
+pub fn surface_distance_lower_bound(k: &Kernel, surf: &Surface, uv_box: Option<&Extent2d>, p: Point3, want: f64) -> Result<f64> {
     validate_distance_request(p, want)?;
     BezierPatches::of(k, surf)?.distance_lower_bound(uv_box, p, want)
 }
@@ -532,54 +463,28 @@ pub fn surface_distance_lower_bound(
 /// # Errors
 /// Invalid spline dimensions or knot data, unsupported non-clamped curves,
 /// and the errors of [`surface_distance_lower_bound`].
-pub fn bspline_curve_distance_lower_bound(
-    k: &Kernel,
-    curve: &crate::nurbs::crv_basic::Curve,
-    p: Point3,
-    want: f64,
-) -> Result<f64> {
+pub fn bspline_curve_distance_lower_bound(k: &Kernel, curve: &crate::nurbs::crv_basic::Curve, p: Point3, want: f64) -> Result<f64> {
     const OP: &str = "query::distance_bound::bspline_curve_distance_lower_bound";
     let degree = curve.degree();
     let points = curve.cpts();
     let knots = curve.knots();
     if degree == 0
         || points.len() <= degree
-        || points
-            .len()
-            .checked_add(degree)
-            .and_then(|n| n.checked_add(1))
-            != Some(knots.len())
+        || points.len().checked_add(degree).and_then(|n| n.checked_add(1)) != Some(knots.len())
         || knots.iter().any(|x| !x.is_finite())
         || knots.windows(2).any(|pair| matches!(pair, [a, b] if a > b))
     {
         return Err(SolidError::invalid_input(OP, "invalid spline data"));
     }
-    let (&lo, &hi) = knots
-        .first()
-        .zip(knots.last())
-        .ok_or_else(|| SolidError::invalid_input(OP, "empty knot vector"))?;
-    if lo >= hi
-        || !knots.iter().take(degree + 1).all(|x| *x == lo)
-        || !knots.iter().rev().take(degree + 1).all(|x| *x == hi)
-    {
-        return Err(SolidError::Unsupported {
-            operation: OP,
-            reason: "a curve without a clamped knot domain",
-        });
+    let (&lo, &hi) = knots.first().zip(knots.last()).ok_or_else(|| SolidError::invalid_input(OP, "empty knot vector"))?;
+    if lo >= hi || !knots.iter().take(degree + 1).all(|x| *x == lo) || !knots.iter().rev().take(degree + 1).all(|x| *x == hi) {
+        return Err(SolidError::Unsupported { operation: OP, reason: "a curve without a clamped knot domain" });
     }
     let net = points.iter().map(|point| vec![*point, *point]).collect();
-    let surface = crate::nurbs::srf_basic::Surface::new(
-        net,
-        degree,
-        1,
-        knots.to_vec(),
-        vec![0.0, 0.0, 1.0, 1.0],
-    )?;
+    let surface = crate::nurbs::srf_basic::Surface::new(net, degree, 1, knots.to_vec(), vec![0.0, 0.0, 1.0, 1.0])?;
     // Preserve the curve's knots, rather than applying a surface constructor's
     // knot fixup to the lifted representation.
-    let surface = Surface::from(crate::nurbs::b_spline_surface::BSplineSurface::from_nurb(
-        surface, true,
-    ));
+    let surface = Surface::from(crate::nurbs::b_spline_surface::BSplineSurface::from_nurb(surface, true));
     surface_distance_lower_bound(k, &surface, None, p, want)
 }
 
@@ -594,12 +499,7 @@ pub fn bspline_curve_distance_lower_bound(
 /// # Errors
 ///
 /// As [`surface_distance_lower_bound`]'s, but for `want`.
-pub fn pieces_about(
-    k: &Kernel,
-    surf: &Surface,
-    uv_box: Option<&Extent2d>,
-    p: Point3,
-) -> Result<(Vec<Piece>, f64)> {
+pub fn pieces_about(k: &Kernel, surf: &Surface, uv_box: Option<&Extent2d>, p: Point3) -> Result<(Vec<Piece>, f64)> {
     if !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()) {
         return Err(SolidError::invalid_input(OP, "point not finite"));
     }
@@ -633,15 +533,9 @@ impl BezierPatches {
     /// the form and of its Bézier decomposition.
     pub fn of(k: &Kernel, surf: &Surface) -> Result<Self> {
         if !measurable(k, surf)? {
-            return Err(SolidError::Unsupported {
-                operation: OP,
-                reason: "a surface without a finite 3D NURBS form of positive weights",
-            });
+            return Err(SolidError::Unsupported { operation: OP, reason: "a surface without a finite 3D NURBS form of positive weights" });
         }
-        let unsupported = SolidError::Unsupported {
-            operation: OP,
-            reason: "a surface without a NURBS form",
-        };
+        let unsupported = SolidError::Unsupported { operation: OP, reason: "a surface without a NURBS form" };
         let form = as_b_spline(k, surf)?.ok_or_else(|| unsupported.clone())?;
         let nurb = form.gw_nurb().ok_or(unsupported)?;
         let slack = definition_bound(surf);
@@ -650,11 +544,7 @@ impl BezierPatches {
         for row in nurb.rows() {
             for q in row {
                 let w = if q.w == NOW { 1.0 } else { q.w };
-                net_size = net_size
-                    .max(q.x.abs())
-                    .max(q.y.abs())
-                    .max(q.z.abs())
-                    .max(w.abs());
+                net_size = net_size.max(q.x.abs()).max(q.y.abs()).max(q.z.abs()).max(w.abs());
             }
         }
         let (np, nq) = (nurb.p(), nurb.q());
@@ -692,10 +582,7 @@ impl BezierPatches {
         );
         let origin = analytic_origin(k, surf)?;
         if analytic_kind && origin.is_none() {
-            return Err(SolidError::Unsupported {
-                operation: OP,
-                reason: "an analytic surface without its analytic data",
-            });
+            return Err(SolidError::Unsupported { operation: OP, reason: "an analytic surface without its analytic data" });
         }
         if let Some(o) = origin {
             let far = o.x.abs().max(o.y.abs()).max(o.z.abs());
@@ -703,12 +590,7 @@ impl BezierPatches {
         }
         let patches = decompose_to_bez(nurb)?;
         // the patches' knot range
-        let (mut ulo, mut uhi, mut vlo, mut vhi) = (
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        );
+        let (mut ulo, mut uhi, mut vlo, mut vhi) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
         for patch in patches.iter().flatten() {
             let (uk, vk) = (patch.u_knots(), patch.v_knots());
             for &u in uk {
@@ -720,12 +602,7 @@ impl BezierPatches {
                 vhi = vhi.max(v);
             }
         }
-        Ok(Self {
-            patches,
-            form_err,
-            slack,
-            range: [ulo, uhi, vlo, vhi],
-        })
+        Ok(Self { patches, form_err, slack, range: [ulo, uhi, vlo, vhi] })
     }
 
     /// [`surface_distance_lower_bound`] on these patches: the same bound, for a caller that
@@ -734,12 +611,7 @@ impl BezierPatches {
     /// # Errors
     ///
     /// As [`surface_distance_lower_bound`]'s, but for making the patches.
-    pub fn distance_lower_bound(
-        &self,
-        uv_box: Option<&Extent2d>,
-        p: Point3,
-        want: f64,
-    ) -> Result<f64> {
+    pub fn distance_lower_bound(&self, uv_box: Option<&Extent2d>, p: Point3, want: f64) -> Result<f64> {
         validate_distance_request(p, want)?;
         let (pieces, slack) = self.pieces_about(uv_box, p)?;
         let want_net = want + slack;
@@ -750,18 +622,14 @@ impl BezierPatches {
             // (empty only at the start, for a box within the range's rounding but past every
             // patch, or a decomposition with no patch: each piece popped later is bounded or
             // replaced by its quarters)
-            let nearest = heap
-                .pop()
-                .ok_or_else(|| SolidError::query(OP, QueryFailure::NoPatchInBox))?;
+            let nearest = heap.pop().ok_or_else(|| SolidError::query(OP, QueryFailure::NoPatchInBox))?;
             if nearest.lower >= want_net || made >= MAX_PATCHES {
                 return Ok(off(nearest.lower));
             }
             // the piece's centre is a point of the net over the box: nearer than the target,
             // no bound reaches it
             let (centre, _) = nearest.centre();
-            if (centre[0] * centre[0] + centre[1] * centre[1] + centre[2] * centre[2]).sqrt()
-                < want_net
-            {
+            if (centre[0] * centre[0] + centre[1] * centre[1] + centre[2] * centre[2]).sqrt() < want_net {
                 return Ok(off(nearest.lower));
             }
             for q in nearest.quarters()? {
@@ -781,12 +649,7 @@ impl BezierPatches {
         if !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()) {
             return Err(SolidError::invalid_input(OP, "point not finite"));
         }
-        let Self {
-            patches,
-            slack,
-            range: [ulo, uhi, vlo, vhi],
-            ..
-        } = self;
+        let Self { patches, slack, range: [ulo, uhi, vlo, vhi], .. } = self;
         let (slack, ulo, uhi, vlo, vhi) = (*slack, *ulo, *uhi, *vlo, *vhi);
         let dom = uv_box.filter(|d| {
             let (lo, hi) = (d.min(), d.max());
@@ -798,10 +661,7 @@ impl BezierPatches {
             let du = 8.0 * f64::EPSILON * (ulo.abs() + uhi.abs());
             let dv = 8.0 * f64::EPSILON * (vlo.abs() + vhi.abs());
             if !(lo.x >= ulo - du && hi.x <= uhi + du && lo.y >= vlo - dv && hi.y <= vhi + dv) {
-                return Err(SolidError::invalid_input(
-                    OP,
-                    "a UV box outside its surface's patches",
-                ));
+                return Err(SolidError::invalid_input(OP, "a UV box outside its surface's patches"));
             }
         }
         // (the room is only asked for once: a failed reservation leaves the pushes to grow it)
@@ -842,11 +702,7 @@ impl BezierPatches {
     ///
     /// A defect for a patch without its knots.
     pub(crate) fn rectangles(&self) -> Result<Vec<[f64; 4]>> {
-        self.patches
-            .iter()
-            .flatten()
-            .map(|patch| Ok(rectangle(knots_of(patch)?, WHOLE)))
-            .collect()
+        self.patches.iter().flatten().map(|patch| Ok(rectangle(knots_of(patch)?, WHOLE))).collect()
     }
 
     /// The piece of the whole patch `index` (in the order of [`Self::rectangles`]) about `p`,
@@ -861,14 +717,12 @@ impl BezierPatches {
         if !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()) {
             return Err(SolidError::invalid_input(OP, "point not finite"));
         }
-        let patch = self
-            .patches
-            .iter()
-            .flatten()
-            .nth(index)
-            .ok_or_else(|| {
-                SolidError::query(OP, QueryFailure::Defect { why: "a patch index past the patches, though the index is a rectangle's of the same patches" })
-            })?;
+        let patch = self.patches.iter().flatten().nth(index).ok_or_else(|| {
+            SolidError::query(
+                OP,
+                QueryFailure::Defect { why: "a patch index past the patches, though the index is a rectangle's of the same patches" },
+            )
+        })?;
         self.piece(patch, knots_of(patch)?, WHOLE, p)
     }
 
@@ -881,13 +735,7 @@ impl BezierPatches {
 
     /// `patch`'s piece about `p`, restricted to `part` of its `[0, 1]^2` (`[a0, a1, b0, b1]`;
     /// [`WHOLE`] for all of it); `knots` its knot ranges ([`knots_of`]).
-    fn piece(
-        &self,
-        patch: &crate::nurbs::srf_basic::Surface,
-        knots: [f64; 4],
-        part: [f64; 4],
-        p: Point3,
-    ) -> Result<Piece> {
+    fn piece(&self, patch: &crate::nurbs::srf_basic::Surface, knots: [f64; 4], part: [f64; 4], p: Point3) -> Result<Piece> {
         let [a0, a1, b0, b1] = part;
         let (pu, pv) = patch.degrees();
         let mut c = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
@@ -900,10 +748,7 @@ impl BezierPatches {
         for prow in patch.rows() {
             for q in prow {
                 if q.z == NOZ {
-                    return Err(SolidError::Unsupported {
-                        operation: OP,
-                        reason: "a 2D form",
-                    });
+                    return Err(SolidError::Unsupported { operation: OP, reason: "a 2D form" });
                 }
                 let w = if q.w == NOW { 1.0 } else { q.w };
                 // H - p W, each rounded within gamma_2 of its terms
@@ -919,20 +764,12 @@ impl BezierPatches {
         // the form's error in H and in W, carried through the translation
         err += self.form_err * (1.0 + p_size) * (1.0 + gamma(2));
         let [cx, cy, cz, cw] = c;
-        let h = [
-            Bernstein2::new(pu, pv, cx)?,
-            Bernstein2::new(pu, pv, cy)?,
-            Bernstein2::new(pu, pv, cz)?,
-            Bernstein2::new(pu, pv, cw)?,
-        ];
+        let h = [Bernstein2::new(pu, pv, cx)?, Bernstein2::new(pu, pv, cy)?, Bernstein2::new(pu, pv, cz)?, Bernstein2::new(pu, pv, cw)?];
         let h = if part == WHOLE {
             h
         } else {
             // four de Casteljau levels at most, on the coefficients before them
-            let largest = h
-                .iter()
-                .map(Bernstein2::max_abs_coefficient)
-                .fold(0.0_f64, f64::max);
+            let largest = h.iter().map(Bernstein2::max_abs_coefficient).fold(0.0_f64, f64::max);
             err += gamma(4 * (2 * (pu + pv) + 4)) * (largest + err);
             h.map(|x| x.restrict(a0, a1, b0, b1))
         };
@@ -946,10 +783,13 @@ const WHOLE: [f64; 4] = [0.0, 1.0, 0.0, 1.0];
 /// `patch`'s knot range, `[u0, u1, v0, v1]`.
 fn knots_of(patch: &crate::nurbs::srf_basic::Surface) -> Result<[f64; 4]> {
     let (uk, vk) = (patch.u_knots(), patch.v_knots());
-    let (Some(&u0), Some(&u1), Some(&v0), Some(&v1)) =
-        (uk.first(), uk.last(), vk.first(), vk.last())
-    else {
-        return Err(SolidError::query(OP, QueryFailure::Defect { why: "a patch of the surface's Bézier decomposition has no knots, though the decomposition gives each patch the knots of its span" }));
+    let (Some(&u0), Some(&u1), Some(&v0), Some(&v1)) = (uk.first(), uk.last(), vk.first(), vk.last()) else {
+        return Err(SolidError::query(
+            OP,
+            QueryFailure::Defect {
+                why: "a patch of the surface's Bézier decomposition has no knots, though the decomposition gives each patch the knots of its span",
+            },
+        ));
     };
     Ok([u0, u1, v0, v1])
 }
@@ -957,35 +797,26 @@ fn knots_of(patch: &crate::nurbs::srf_basic::Surface) -> Result<[f64; 4]> {
 /// The rectangle in the surface's parameters of `part` (`[a0, a1, b0, b1]` of `[0, 1]^2`) of the
 /// patch over `knots` (`[u0, u1, v0, v1]`).
 fn rectangle([u0, u1, v0, v1]: [f64; 4], [a0, a1, b0, b1]: [f64; 4]) -> [f64; 4] {
-    [
-        u0 + a0 * (u1 - u0),
-        u0 + a1 * (u1 - u0),
-        v0 + b0 * (v1 - v0),
-        v0 + b1 * (v1 - v0),
-    ]
+    [u0 + a0 * (u1 - u0), u0 + a1 * (u1 - u0), v0 + b0 * (v1 - v0), v0 + b1 * (v1 - v0)]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geom::vector2d::{Point2, Vec2};
-    use crate::math::det;
     use crate::math::Vec3;
+    use crate::math::det;
     use crate::primitive::api_primitives::{create_box, create_cylinder, create_sphere};
     use crate::query::api_queries::face_bounding_box;
     use crate::query::distance_bound::face_distance_lower_bound;
-    use crate::query::exact::{distance2, le, Exact, Samples};
+    use crate::query::exact::{Exact, Samples, distance2, le};
     use crate::surface::plane::Plane;
     use crate::topology::brep::p1 as brep_p1;
     use crate::topology::{Brep, FaceId};
 
     /// Point-to-rectangle distance with exact clamped differences, including corners.
     fn rectangle_distance2(p: Point3, lo: Point3, hi: Point3) -> Exact {
-        let nearest = Point3::new(
-            p.x.clamp(lo.x, hi.x),
-            p.y.clamp(lo.y, hi.y),
-            p.z.clamp(lo.z, hi.z),
-        );
+        let nearest = Point3::new(p.x.clamp(lo.x, hi.x), p.y.clamp(lo.y, hi.y), p.z.clamp(lo.z, hi.z));
         distance2(p, nearest)
     }
 
@@ -993,14 +824,7 @@ mod tests {
     /// Every fixture's distance is positive and below 8; 64 is only a bisection
     /// bracket. A huge target could stop immediately at a non-nearest patch centre.
     fn want_above_exact_distance(norm2: &Exact, radius: f64) -> f64 {
-        let above = |want| {
-            Exact::of(want)
-                .add(&Exact::of(radius))
-                .square()
-                .sub(norm2)
-                .sign()
-                == Ordering::Greater
-        };
+        let above = |want| Exact::of(want).add(&Exact::of(radius)).square().sub(norm2).sign() == Ordering::Greater;
         let (mut lo, mut hi) = (0.0_f64, 64.0_f64);
         assert!(!above(lo) && above(hi));
         while lo.next_up() < hi {
@@ -1034,13 +858,7 @@ mod tests {
             let side = 16.0;
             let b = create_box(&mut k, c, side, side, side).unwrap();
             let x = c.x + side;
-            assert_eq!(
-                Exact::of(c.x)
-                    .add(&Exact::of(side))
-                    .sub(&Exact::of(x))
-                    .sign(),
-                Ordering::Equal
-            );
+            assert_eq!(Exact::of(c.x).add(&Exact::of(side)).sub(&Exact::of(x)).sign(), Ordering::Equal);
             let f = faces(&b)
                 .into_iter()
                 .min_by(|&a, &bface| {
@@ -1057,11 +875,7 @@ mod tests {
             let hi = Point3::new(x, c.y + side, c.z + side);
             for i in 0..8 {
                 let p = Point3::new(
-                    if i == 0 {
-                        x.next_up()
-                    } else {
-                        x + rng.mantissa()
-                    },
+                    if i == 0 { x.next_up() } else { x + rng.mantissa() },
                     c.y + if i % 2 == 0 { 8.0 } else { -rng.mantissa() },
                     c.z + if i % 3 == 0 { 18.0 } else { rng.mantissa() },
                 );
@@ -1071,8 +885,7 @@ mod tests {
                 for want in [0.0, want_above_exact_distance(&exact2, 0.0)] {
                     for bound in [
                         face_distance_lower_bound(&k, &b, f, p, want).unwrap(),
-                        surface_distance_lower_bound(&k, surf, Some(&face.uv_domain), p, want)
-                            .unwrap(),
+                        surface_distance_lower_bound(&k, surf, Some(&face.uv_domain), p, want).unwrap(),
                     ] {
                         assert!(bound >= 0.0);
                         le(&Exact::of(bound).square(), &exact2);
@@ -1095,11 +908,7 @@ mod tests {
             let radius = rng.mantissa();
             let b = create_sphere(&mut k, c, radius).unwrap();
             for _ in 0..16 {
-                let p = c + Point3::new(
-                    2.0 * rng.mantissa(),
-                    -2.0 * rng.mantissa(),
-                    2.0 * rng.mantissa(),
-                );
+                let p = c + Point3::new(2.0 * rng.mantissa(), -2.0 * rng.mantissa(), 2.0 * rng.mantissa());
                 let exact2 = distance2(p, c);
                 assert_eq!(
                     exact2.sub(&Exact::of(radius).square()).sign(),
@@ -1109,10 +918,7 @@ mod tests {
                 // Taking the minimum covers the complete sphere, rather than claiming
                 // that every trimmed face has the whole sphere's distance.
                 for want in [0.0, want_above_exact_distance(&exact2, radius)] {
-                    let bound = faces(&b)
-                        .into_iter()
-                        .map(|f| face_distance_lower_bound(&k, &b, f, p, want).unwrap())
-                        .fold(f64::INFINITY, f64::min);
+                    let bound = faces(&b).into_iter().map(|f| face_distance_lower_bound(&k, &b, f, p, want).unwrap()).fold(f64::INFINITY, f64::min);
                     assert!(bound >= 0.0);
                     le(&Exact::of(bound).add(&Exact::of(radius)).square(), &exact2);
                 }
@@ -1125,29 +931,18 @@ mod tests {
         fn curve(mut c: Vec<Exact>, t: f64) -> Exact {
             let complement = Exact::of(1.0).sub(&Exact::of(t));
             while c.len() > 1 {
-                c = c
-                    .windows(2)
-                    .map(|w| w[0].mul(&complement).add(&w[1].scale(t)))
-                    .collect();
+                c = c.windows(2).map(|w| w[0].mul(&complement).add(&w[1].scale(t))).collect();
             }
             c.pop().unwrap()
         }
-        curve(
-            h.coefficients()
-                .chunks_exact(h.degrees().1 + 1)
-                .map(|r| curve(r.iter().copied().map(Exact::of).collect(), v))
-                .collect(),
-            u,
-        )
+        curve(h.coefficients().chunks_exact(h.degrees().1 + 1).map(|r| curve(r.iter().copied().map(Exact::of).collect(), v)).collect(), u)
     }
 
     /// A rational point `(X,Y,Z)/W`: `bound^2 W^2 <= X^2+Y^2+Z^2`,
     /// so neither projection nor the reference norm is rounded.
     fn below_homogeneous_point(bound: f64, p: &[Exact; 4]) {
         assert_eq!(p[3].sign(), Ordering::Greater);
-        let norm2 = p[..3]
-            .iter()
-            .fold(Exact::of(0.0), |s, x| s.add(&x.square()));
+        let norm2 = p[..3].iter().fold(Exact::of(0.0), |s, x| s.add(&x.square()));
         le(&Exact::of(bound).square().mul(&p[3].square()), &norm2);
     }
 
@@ -1186,28 +981,20 @@ mod tests {
                     let bound = hull_bound(&h, err).unwrap();
                     assert!(bound >= 0.0);
                     for i in 0..count {
-                        let point =
-                            std::array::from_fn(|axis| Exact::of(h[axis].coefficients()[i]));
+                        let point = std::array::from_fn(|axis| Exact::of(h[axis].coefficients()[i]));
                         below_homogeneous_point(bound, &point);
                         // An allowed coefficient perturbation towards the origin,
                         // with increased weight: directly exercises quotient widening.
                         let perturbed = std::array::from_fn(|axis| {
                             let x = h[axis].coefficients()[i];
-                            Exact::of(x).add(&Exact::of(if axis == 3 {
-                                err
-                            } else {
-                                -err.copysign(x)
-                            }))
+                            Exact::of(x).add(&Exact::of(if axis == 3 { err } else { -err.copysign(x) }))
                         });
                         below_homogeneous_point(bound, &perturbed);
                     }
                     // Dyadic corners, centre and off-centre samples; exact evaluation
                     // also checks the interior where the hull support is attained.
                     for (u, v) in [(0.0, 0.0), (1.0, 1.0), (0.5, 0.5), (0.25, 0.75)] {
-                        below_homogeneous_point(
-                            bound,
-                            &std::array::from_fn(|axis| exact_eval(&h[axis], u, v)),
-                        );
+                        below_homogeneous_point(bound, &std::array::from_fn(|axis| exact_eval(&h[axis], u, v)));
                     }
                 }
             }
@@ -1227,10 +1014,8 @@ mod tests {
         for scale in [1.0, det::powi(2.0_f64, 20), det::powi(2.0_f64, 29)] {
             for _ in 0..16 {
                 let height = rng.mantissa() * scale;
-                let points: Vec<_> = [0.0, 1.0, 3.0, 4.0]
-                    .into_iter()
-                    .flat_map(|x| [Point3::new(x, 0.0, height), Point3::new(x, 2.0, height)])
-                    .collect();
+                let points: Vec<_> =
+                    [0.0, 1.0, 3.0, 4.0].into_iter().flat_map(|x| [Point3::new(x, 0.0, height), Point3::new(x, 2.0, height)]).collect();
                 let net = if scale == det::powi(2.0_f64, 29) {
                     BSplineSurface::create_bilinear_surface(
                         Point3::new(0.0, 0.0, height),
@@ -1299,9 +1084,7 @@ mod tests {
             let (du, dv) = h.degrees();
             let mut halves = [Vec::new(), Vec::new()];
             for j in 0..=dv {
-                let column: Vec<_> = (0..=du)
-                    .map(|i| Exact::of(h.coefficients()[i * (dv + 1) + j]))
-                    .collect();
+                let column: Vec<_> = (0..=du).map(|i| Exact::of(h.coefficients()[i * (dv + 1) + j])).collect();
                 let (l, r) = split(&column);
                 halves[0].push(l);
                 halves[1].push(r);
@@ -1323,25 +1106,13 @@ mod tests {
         for degree in 1..=4 {
             for _ in 0..32 {
                 let h = std::array::from_fn(|_| {
-                    Bernstein2::new(
-                        degree,
-                        degree,
-                        (0..(degree + 1) * (degree + 1))
-                            .map(|_| rng.mantissa())
-                            .collect(),
-                    )
-                    .unwrap()
+                    Bernstein2::new(degree, degree, (0..(degree + 1) * (degree + 1)).map(|_| rng.mantissa()).collect()).unwrap()
                 });
                 let exact = h.each_ref().map(exact_quarters);
-                let quarters = Piece::new(h, 0.0, 0, [0.0, 1.0, 0.0, 1.0])
-                    .unwrap()
-                    .quarters()
-                    .unwrap();
+                let quarters = Piece::new(h, 0.0, 0, [0.0, 1.0, 0.0, 1.0]).unwrap().quarters().unwrap();
                 for (q, quarter) in quarters.iter().enumerate() {
                     for (axis, component) in quarter.h.iter().enumerate() {
-                        for (rounded, reference) in
-                            component.coefficients().iter().zip(&exact[axis][q])
-                        {
+                        for (rounded, reference) in component.coefficients().iter().zip(&exact[axis][q]) {
                             let error = Exact::of(*rounded).sub(reference);
                             le(&error, &Exact::of(quarter.err));
                             le(&Exact::of(-quarter.err), &error);
@@ -1373,11 +1144,7 @@ mod tests {
     }
 
     fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
     }
 
     /// A plane placed 2^10 to 2^30 out whose face lies near the origin, the point just off
@@ -1393,33 +1160,16 @@ mod tests {
         // 2^-10 to 2^3, signs and tilts from the sample index.
         for i in 0..256_i32 {
             let sign = |bit: i32| if (i >> bit) & 1 == 0 { 1.0 } else { -1.0 };
-            let n = unit([
-                sign(0) * rng.mantissa(),
-                sign(1) * rng.mantissa(),
-                rng.mantissa(),
-            ]);
+            let n = unit([sign(0) * rng.mantissa(), sign(1) * rng.mantissa(), rng.mantissa()]);
             let x = unit(cross(n, [rng.mantissa(), -rng.mantissa(), rng.mantissa()]));
             let y = cross(n, x);
             let far = det::powi(2.0_f64, 10 + i % 21);
-            let (s0, t0) = (
-                sign(2) * rng.mantissa() * far,
-                sign(3) * rng.mantissa() * far,
-            );
+            let (s0, t0) = (sign(2) * rng.mantissa() * far, sign(3) * rng.mantissa() * far);
             let c = rng.mantissa() * det::powi(2.0_f64, (i / 3) % 9 - 4);
-            let o = Point3::new(
-                -s0 * x[0] - t0 * y[0] + c * n[0],
-                -s0 * x[1] - t0 * y[1] + c * n[1],
-                -s0 * x[2] - t0 * y[2] + c * n[2],
-            );
+            let o = Point3::new(-s0 * x[0] - t0 * y[0] + c * n[0], -s0 * x[1] - t0 * y[1] + c * n[1], -s0 * x[2] - t0 * y[2] + c * n[2]);
             let half = rng.mantissa() * det::powi(2.0_f64, (i / 5) % 7 - 3);
             let dom = Extent2d::from_bounds(s0 - half, t0 - half, s0 + half, t0 + half);
-            let plane = Plane::new(
-                o,
-                Vec3::new(x[0], x[1], x[2]),
-                Vec3::new(y[0], y[1], y[2]),
-                Vec2::new(1.0, 1.0),
-                &dom,
-            );
+            let plane = Plane::new(o, Vec3::new(x[0], x[1], x[2]), Vec3::new(y[0], y[1], y[2]), Vec2::new(1.0, 1.0), &dom);
             let pos = *plane.position();
             let s = Surface::from(plane);
             let d = c + rng.mantissa() * det::powi(2.0_f64, (i / 7) % 14 - 10);
@@ -1428,9 +1178,7 @@ mod tests {
             let (xs, ys) = ([xs.x, xs.y, xs.z], [ys.x, ys.y, ys.z]);
             let normal: [Exact; 3] = std::array::from_fn(|j| {
                 let (a, b) = ((j + 1) % 3, (j + 2) % 3);
-                Exact::of(xs[a])
-                    .scale(ys[b])
-                    .sub(&Exact::of(xs[b]).scale(ys[a]))
+                Exact::of(xs[a]).scale(ys[b]).sub(&Exact::of(xs[b]).scale(ys[a]))
             });
             let (pv, ov) = ([p.x, p.y, p.z], [o.x, o.y, o.z]);
             let mut height = Exact::of(0.0);
@@ -1451,13 +1199,7 @@ mod tests {
         use crate::error::query::QueryFailure;
         let k = Kernel::default();
         let dom = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
-        let plane = Plane::new(
-            Point3::new(0.0, 0.0, 0.0),
-            Vec3::X,
-            Vec3::Y,
-            Vec2::new(1.0, 1.0),
-            &dom,
-        );
+        let plane = Plane::new(Point3::new(0.0, 0.0, 0.0), Vec3::X, Vec3::Y, Vec2::new(1.0, 1.0), &dom);
         let s = Surface::from(plane);
         let full = s.natural_uv_domain_with_nurb(&k).unwrap();
         let u1 = full.max().x;
@@ -1480,24 +1222,16 @@ mod tests {
         let k = Kernel::default();
         let mut rng = Samples::new();
         // a 23-bit mantissa (hz, x0, y0) and 25-bit weights in [1/2, 1): products exact
-        let short = |m: f64, bits: i32| {
-            (m * det::powi(2.0_f64, bits - 1)).floor() * det::powi(2.0_f64, 1 - bits)
-        };
+        let short = |m: f64, bits: i32| (m * det::powi(2.0_f64, bits - 1)).floor() * det::powi(2.0_f64, 1 - bits);
         // 64 sheets 2^4 to 2^28 out, 2^-2 to 2^4 wide, 2^-12 to 2^3 below or above the point
         for i in 0..64_i32 {
             let sign = |bit: i32| if (i >> bit) & 1 == 0 { 1.0 } else { -1.0 };
             let far = det::powi(2.0_f64, 4 + (i * 7) % 25);
             let hz = sign(0) * short(rng.mantissa(), 23) * far;
-            let (x0, y0) = (
-                sign(1) * short(rng.mantissa(), 23) * far,
-                sign(2) * short(rng.mantissa(), 23) * far,
-            );
+            let (x0, y0) = (sign(1) * short(rng.mantissa(), 23) * far, sign(2) * short(rng.mantissa(), 23) * far);
             let half = det::powi(2.0_f64, i % 7 - 2);
             let weights: Vec<f64> = (0..4).map(|_| 0.5 * short(rng.mantissa(), 25)).collect();
-            let corners: Vec<Point3> = [-half, half]
-                .into_iter()
-                .flat_map(|du| [-half, half].map(|dv| Point3::new(x0 + du, y0 + dv, hz)))
-                .collect();
+            let corners: Vec<Point3> = [-half, half].into_iter().flat_map(|du| [-half, half].map(|dv| Point3::new(x0 + du, y0 + dv, hz))).collect();
             let s = Surface::from(
                 BSplineSurface::create_canonical(&CanonicalSurfaceData {
                     u_degree: 1,
@@ -1517,17 +1251,10 @@ mod tests {
             let [_, _, z, w] = stored_net(&k, &s);
             for (&z, &w) in z.iter().zip(&w) {
                 assert_ne!(w, 1.0, "the sheet stays rational");
-                assert_eq!(
-                    Exact::of(z).sub(&Exact::of(hz).scale(w)).sign(),
-                    Ordering::Equal
-                );
+                assert_eq!(Exact::of(z).sub(&Exact::of(hz).scale(w)).sign(), Ordering::Equal);
             }
             let gap = sign(3) * rng.mantissa() * det::powi(2.0_f64, (i * 5) % 16 - 12);
-            let p = Point3::new(
-                x0 + half * (rng.mantissa() - 1.5),
-                y0 + half * (rng.mantissa() - 1.5),
-                hz + gap,
-            );
+            let p = Point3::new(x0 + half * (rng.mantissa() - 1.5), y0 + half * (rng.mantissa() - 1.5), hz + gap);
             let exact2 = Exact::of(p.z).sub(&Exact::of(hz)).square();
             for want in [0.0, want_above_exact_distance(&exact2, 0.0)] {
                 let bound = surface_distance_lower_bound(&k, &s, None, p, want).unwrap();
@@ -1541,10 +1268,7 @@ mod tests {
     /// (Boehm). Every insertion's `alpha = (t - u_i) / (u_{i+p} - u_i)` is 0, 1 or `t`, since
     /// the knots are 0, `t` and 1, so `alpha` and `1 - alpha` are exact.
     fn exact_at_knot(row: &[Exact], p: usize, t: f64) -> Exact {
-        let mut knots: Vec<f64> = std::iter::repeat_n(0.0, p + 1)
-            .chain([t])
-            .chain(std::iter::repeat_n(1.0, p + 1))
-            .collect();
+        let mut knots: Vec<f64> = std::iter::repeat_n(0.0, p + 1).chain([t]).chain(std::iter::repeat_n(1.0, p + 1)).collect();
         let mut points = row.to_vec();
         let complement = Exact::of(1.0).sub(&Exact::of(t));
         for _ in 1..p {
@@ -1575,10 +1299,7 @@ mod tests {
     fn the_exact_knot_insertion_reproduces_a_square() {
         for p in 2..=6 {
             for t in [0.25, 0.375, 0.5, 0.6875] {
-                let knots: Vec<f64> = std::iter::repeat_n(0.0, p + 1)
-                    .chain([t])
-                    .chain(std::iter::repeat_n(1.0, p + 1))
-                    .collect();
+                let knots: Vec<f64> = std::iter::repeat_n(0.0, p + 1).chain([t]).chain(std::iter::repeat_n(1.0, p + 1)).collect();
                 let row: Vec<Exact> = (0..p + 2)
                     .map(|i| {
                         let k = &knots[i + 1..=i + p];
@@ -1593,11 +1314,7 @@ mod tests {
                     .collect();
                 let pairs = (p * (p - 1) / 2) as f64;
                 let want = Exact::of(t).square().scale(pairs);
-                assert_eq!(
-                    exact_at_knot(&row, p, t).sub(&want).sign(),
-                    Ordering::Equal,
-                    "p = {p}, t = {t}"
-                );
+                assert_eq!(exact_at_knot(&row, p, t).sub(&want).sign(), Ordering::Equal, "p = {p}, t = {t}");
             }
         }
     }
@@ -1616,10 +1333,7 @@ mod tests {
     fn an_extracted_ridge_is_bounded_below_its_knot_point() {
         let k = Kernel::default();
         let check = |p: usize, t: f64, gap: f64, z: &[f64]| {
-            let knots: Vec<f64> = std::iter::repeat_n(0.0, p + 1)
-                .chain([t])
-                .chain(std::iter::repeat_n(1.0, p + 1))
-                .collect();
+            let knots: Vec<f64> = std::iter::repeat_n(0.0, p + 1).chain([t]).chain(std::iter::repeat_n(1.0, p + 1)).collect();
             let mut points = Vec::new();
             for (i, &z) in z.iter().enumerate() {
                 // the Greville abscissa, scaled
@@ -1645,22 +1359,13 @@ mod tests {
             let net = stored_net(&k, &s);
             // C(t) at v = 1/2: the mean of the two rows' knot points
             let at: [Exact; 4] = std::array::from_fn(|a| {
-                let row = |j: usize| -> Vec<Exact> {
-                    (0..z.len()).map(|i| Exact::of(net[a][2 * i + j])).collect()
-                };
-                exact_at_knot(&row(0), p, t)
-                    .add(&exact_at_knot(&row(1), p, t))
-                    .scale(0.5)
+                let row = |j: usize| -> Vec<Exact> { (0..z.len()).map(|i| Exact::of(net[a][2 * i + j])).collect() };
+                exact_at_knot(&row(0), p, t).add(&exact_at_knot(&row(1), p, t)).scale(0.5)
             });
             assert_eq!(at[3].sub(&Exact::of(1.0)).sign(), Ordering::Equal);
             let foot = s.evaluate_point(&k, Point2::new(t, 0.5)).unwrap();
             let q = Point3::new(foot.x, 1.0, foot.z + gap);
-            let exact2 = at[..3]
-                .iter()
-                .zip([q.x, q.y, q.z])
-                .fold(Exact::of(0.0), |sum, (c, x)| {
-                    sum.add(&Exact::of(x).sub(c).square())
-                });
+            let exact2 = at[..3].iter().zip([q.x, q.y, q.z]).fold(Exact::of(0.0), |sum, (c, x)| sum.add(&Exact::of(x).sub(c).square()));
             let mut bounded = 0;
             for want in [0.0, want_above_exact_distance(&exact2, 0.0)] {
                 match surface_distance_lower_bound(&k, &s, None, q, want) {
@@ -1701,22 +1406,14 @@ mod tests {
             let up = if i % 2 == 0 { 1.0 } else { -1.0 };
             let height = up * rng.mantissa() * det::powi(2.0_f64, (i * 7) % 21);
             let bend = rng.mantissa() * det::powi(2.0_f64, -(i % 20)) * height.abs().max(1.0);
-            let knots: Vec<f64> = std::iter::repeat_n(0.0, p + 1)
-                .chain([t])
-                .chain(std::iter::repeat_n(1.0, p + 1))
-                .collect();
+            let knots: Vec<f64> = std::iter::repeat_n(0.0, p + 1).chain([t]).chain(std::iter::repeat_n(1.0, p + 1)).collect();
             let z: Vec<f64> = (0..p + 2)
                 .map(|j| {
                     let g = knots[j + 1..=j + p].iter().sum::<f64>() / p as f64;
                     height - up * bend * (g - t) * (g - t)
                 })
                 .collect();
-            bounded += check(
-                p,
-                t,
-                up * rng.mantissa() * det::powi(2.0_f64, -(i % 15)),
-                &z,
-            );
+            bounded += check(p, t, up * rng.mantissa() * det::powi(2.0_f64, -(i % 15)), &z);
         }
         // every ridge up to 2^20 out is bounded, at both targets
         assert_eq!(bounded, 64);
@@ -1746,10 +1443,7 @@ mod tests {
         // sqrt(25 + 225). The plane's form carries its analytic constants' rounding,
         // gamma_32 (2 M + |O|) (no knot insertion: one span), which the quotient widening
         // scales by the distance: proved to 1e-10 relative here
-        for (p, exact) in [
-            (Point3::new(15.0, 5.0, 5.0), 5.0),
-            (Point3::new(15.0, 25.0, 5.0), 250.0_f64.sqrt()),
-        ] {
+        for (p, exact) in [(Point3::new(15.0, 5.0, 5.0), 5.0), (Point3::new(15.0, 25.0, 5.0), 250.0_f64.sqrt())] {
             let d = face_distance_lower_bound(&k, &b, f, p, exact * (1.0 - 1e-10)).unwrap();
             assert!((exact * (1.0 - 1e-10)..=exact).contains(&d), "{d}");
         }
@@ -1761,17 +1455,12 @@ mod tests {
         let b = create_sphere(&mut k, Point3::ZERO, 5.0).unwrap();
         for i in 0..24 {
             let t = f64::from(i) * 0.37;
-            let dir = Point3::new(
-                det::cos(t) * det::cos(0.3 * t),
-                det::sin(t) * det::cos(0.3 * t),
-                det::sin(0.3 * t),
-            );
+            let dir = Point3::new(det::cos(t) * det::cos(0.3 * t), det::sin(t) * det::cos(0.3 * t), det::sin(0.3 * t));
             let p = dir * 7.0;
             // the sphere's distance from p is 2, over all its faces
             let mut least = f64::INFINITY;
             for f in faces(&b) {
-                least =
-                    least.min(face_distance_lower_bound(&k, &b, f, p, 2.0 * (1.0 - 1e-6)).unwrap());
+                least = least.min(face_distance_lower_bound(&k, &b, f, p, 2.0 * (1.0 - 1e-6)).unwrap());
             }
             assert!(least <= 2.0 + 1e-12, "{i}: {least} above the distance");
             assert!(least >= 2.0 * (1.0 - 1e-6), "{i}: {least} not proved");
@@ -1793,21 +1482,14 @@ mod tests {
         let b = create_sphere(&mut k, c, 1.0).unwrap();
         for i in 0..24 {
             let t = f64::from(i) * 0.37;
-            let dir = Point3::new(
-                det::cos(t) * det::cos(0.3 * t),
-                det::sin(t) * det::cos(0.3 * t),
-                det::sin(0.3 * t),
-            );
+            let dir = Point3::new(det::cos(t) * det::cos(0.3 * t), det::sin(t) * det::cos(0.3 * t), det::sin(0.3 * t));
             let p = c + dir * 3.0;
             let exact = (p - c).length() - 1.0;
             let mut least = f64::INFINITY;
             for f in faces(&b) {
                 least = least.min(face_distance_lower_bound(&k, &b, f, p, exact + 1e-9).unwrap());
             }
-            assert!(
-                least <= exact - 1e-15,
-                "{i}: {least} above the distance {exact}"
-            );
+            assert!(least <= exact - 1e-15, "{i}: {least} above the distance {exact}");
         }
     }
 
@@ -1823,38 +1505,20 @@ mod tests {
         }
         // every point of the wall's circle at mid height is nearest: the pieces a bound
         // within 1e-3 of it takes grow as the inverse square root of that precision
-        let least = faces(&b)
-            .into_iter()
-            .map(|f| face_distance_lower_bound(&k, &b, f, p, 3.0 * (1.0 - 1e-3)).unwrap())
-            .fold(f64::INFINITY, f64::min);
-        assert!(
-            (3.0 * (1.0 - 1e-3)..=3.0 + 1e-12).contains(&least),
-            "{least}"
-        );
+        let least = faces(&b).into_iter().map(|f| face_distance_lower_bound(&k, &b, f, p, 3.0 * (1.0 - 1e-3)).unwrap()).fold(f64::INFINITY, f64::min);
+        assert!((3.0 * (1.0 - 1e-3)..=3.0 + 1e-12).contains(&least), "{least}");
     }
 
     #[test]
     fn solve_distance_refuses_invalid_queries_before_certifying_the_surface() {
         let k = Kernel::default();
         let surface = Surface::from(
-            BSplineSurface::create_bilinear_surface(
-                Point3::ZERO,
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(0.0, 1.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-            )
-            .unwrap(),
+            BSplineSurface::create_bilinear_surface(Point3::ZERO, Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 1.0, 0.0))
+                .unwrap(),
         );
         let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
-        for (point, want) in [
-            (Point3::new(f64::NAN, 0.0, 0.0), 1.0),
-            (Point3::ZERO, f64::INFINITY),
-            (Point3::ZERO, -1.0),
-        ] {
-            assert!(matches!(
-                surface_solve_distance_lower_bound(&k, &surface, &domain, point, want),
-                Err(SolidError::InvalidInput { .. })
-            ));
+        for (point, want) in [(Point3::new(f64::NAN, 0.0, 0.0), 1.0), (Point3::ZERO, f64::INFINITY), (Point3::ZERO, -1.0)] {
+            assert!(matches!(surface_solve_distance_lower_bound(&k, &surface, &domain, point, want), Err(SolidError::InvalidInput { .. })));
         }
     }
 
@@ -1877,13 +1541,7 @@ mod tests {
     fn surface_solve_keeps_the_conservative_plane_bound_for_a_distant_tangent_origin() {
         let k = Kernel::default();
         let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
-        let surface = Surface::from(Plane::new(
-            Point3::new(2e15, 0.0, 0.0),
-            Vec3::X,
-            Vec3::Y,
-            Vec2::new(1.0, 1.0),
-            &domain,
-        ));
+        let surface = Surface::from(Plane::new(Point3::new(2e15, 0.0, 0.0), Vec3::X, Vec3::Y, Vec2::new(1.0, 1.0), &domain));
         let point = Point3::new(0.0, 0.0, 2.0);
         // The shared bound subtracts gamma(10) * 6 * 2e15, which exceeds the
         // exact distance of 2. It therefore cannot certify discarding this candidate.
@@ -1894,22 +1552,13 @@ mod tests {
     #[test]
     fn plane_depth_ignores_a_distant_tangent_origin_and_keeps_its_side() {
         let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
-        let plane = Plane::new(
-            Point3::new(2e15, 0.0, 0.0),
-            Vec3::X,
-            Vec3::Y,
-            Vec2::new(1.0, 1.0),
-            &domain,
-        );
+        let plane = Plane::new(Point3::new(2e15, 0.0, 0.0), Vec3::X, Vec3::Y, Vec2::new(1.0, 1.0), &domain);
         let front = Point3::new(0.0, 0.0, 2.0);
         let back = Point3::new(0.0, 0.0, -2.0);
         for (point, reverse) in [(front, false), (back, true)] {
             let depth = plane_side_distance_lower_bound(&plane, point, reverse).unwrap();
             assert!(depth > 1.999999999 && depth <= 2.0, "{depth}");
-            assert_eq!(
-                plane_side_distance_lower_bound(&plane, point, !reverse),
-                Some(0.0)
-            );
+            assert_eq!(plane_side_distance_lower_bound(&plane, point, !reverse), Some(0.0));
         }
     }
 
@@ -1917,15 +1566,8 @@ mod tests {
     fn plane_depth_bounds_a_normal_whose_squared_length_is_subnormal() {
         let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
         // A failed canonical placement leaves X as Z and retains the supplied Y.
-        let plane = Plane::new(
-            Point3::ZERO,
-            Vec3::ZERO,
-            Vec3::new(0.0, 2.5e-162, 0.0),
-            Vec2::new(1.0, 1.0),
-            &domain,
-        );
-        let depth =
-            plane_side_distance_lower_bound(&plane, Point3::new(-1.0, 0.0, 0.0), false).unwrap();
+        let plane = Plane::new(Point3::ZERO, Vec3::ZERO, Vec3::new(0.0, 2.5e-162, 0.0), Vec2::new(1.0, 1.0), &domain);
+        let depth = plane_side_distance_lower_bound(&plane, Point3::new(-1.0, 0.0, 0.0), false).unwrap();
         assert!(depth > 0.999999999 && depth <= 1.0, "{depth}");
     }
 
@@ -1936,17 +1578,11 @@ mod tests {
     #[test]
     fn a_sphere_is_bounded_by_its_exact_distance() {
         let c = Point3::new(1.0, 2.0, 3.0);
-        for (off, exact) in [
-            (Vec3::ZERO, 1000.0),
-            (Vec3::new(3.0, 4.0, 0.0), 995.0),
-            (Vec3::new(600.0, 0.0, 800.0), 0.0),
-            (Vec3::new(0.0, 0.0, 1200.0), 200.0),
-        ] {
+        for (off, exact) in
+            [(Vec3::ZERO, 1000.0), (Vec3::new(3.0, 4.0, 0.0), 995.0), (Vec3::new(600.0, 0.0, 800.0), 0.0), (Vec3::new(0.0, 0.0, 1200.0), 200.0)]
+        {
             let lo = sphere_distance_lower_bound(c, 1000.0, c + off).unwrap();
-            assert!(
-                lo <= exact && lo >= exact - 1e-9 * 2200.0,
-                "{off:?}: {lo} vs {exact}"
-            );
+            assert!(lo <= exact && lo >= exact - 1e-9 * 2200.0, "{off:?}: {lo} vs {exact}");
         }
         for r in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             assert_eq!(sphere_distance_lower_bound(c, r, c), None, "{r}");
@@ -1966,8 +1602,7 @@ mod tests {
             let d2 = distance2(p, c);
             let out = d2.sub(&Exact::of(r).add(&Exact::of(lo)).square()).sign() != Ordering::Less;
             let r_lo = Exact::of(r).sub(&Exact::of(lo));
-            let inside =
-                r_lo.sign() != Ordering::Less && r_lo.square().sub(&d2).sign() != Ordering::Less;
+            let inside = r_lo.sign() != Ordering::Less && r_lo.square().sub(&d2).sign() != Ordering::Less;
             lo == 0.0 || out || inside
         };
         let mut rng = Samples::new();
@@ -1978,17 +1613,9 @@ mod tests {
                 2 => det::powi(2.0_f64, -20),
                 _ => 1e6,
             };
-            let c = Point3::new(
-                rng.mantissa() * scale,
-                -rng.mantissa() * scale,
-                rng.mantissa() * scale,
-            );
+            let c = Point3::new(rng.mantissa() * scale, -rng.mantissa() * scale, rng.mantissa() * scale);
             let r = rng.mantissa() * scale;
-            let dir = Vec3::new(
-                rng.mantissa() - 1.5,
-                rng.mantissa() - 1.5,
-                rng.mantissa() - 1.5,
-            );
+            let dir = Vec3::new(rng.mantissa() - 1.5, rng.mantissa() - 1.5, rng.mantissa() - 1.5);
             let t = match i % 3 {
                 0 => 1.0,
                 1 => 1.0 - f64::EPSILON,
@@ -1999,11 +1626,7 @@ mod tests {
             assert!(at_most(lo, c, r, p), "{i}: {c:?} {r} {p:?}: {lo}");
         }
         let c = Point3::new(1.0, 2.0, 3.0);
-        for p in [
-            Point3::new(f64::NAN, 0.0, 0.0),
-            Point3::new(f64::INFINITY, 0.0, 0.0),
-            Point3::new(1e200, 1e200, 0.0),
-        ] {
+        for p in [Point3::new(f64::NAN, 0.0, 0.0), Point3::new(f64::INFINITY, 0.0, 0.0), Point3::new(1e200, 1e200, 0.0)] {
             assert_eq!(sphere_distance_lower_bound(c, 1.0, p), None, "{p:?}");
         }
     }
@@ -2013,16 +1636,11 @@ mod tests {
         let mut k = Kernel::default();
         let b = create_box(&mut k, Point3::ZERO, 10.0, 10.0, 10.0).unwrap();
         let f = box_side(&k, &b);
-        assert!(matches!(
-            face_distance_lower_bound(&k, &b, f, Point3::new(f64::NAN, 0.0, 0.0), 1.0),
-            Err(SolidError::InvalidInput { .. })
-        ));
+        assert!(matches!(face_distance_lower_bound(&k, &b, f, Point3::new(f64::NAN, 0.0, 0.0), 1.0), Err(SolidError::InvalidInput { .. })));
     }
     use crate::geom::extent2d::Extent2d;
     use crate::nurbs::b_spline_curve::p1::KnotType;
-    use crate::nurbs::b_spline_surface::p1::{
-        BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData,
-    };
+    use crate::nurbs::b_spline_surface::p1::{BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData};
 
     /// The face's surface bound over half its UV box is the bound of the half: from a point
     /// beyond the half, at least the bound of the whole, and never more than the half's
@@ -2036,8 +1654,7 @@ mod tests {
         let whole = b.face(f).unwrap().uv_domain;
         let (lo, hi) = (whole.min(), whole.max());
         let mut half = Extent2d::default();
-        half.set_min_max_coords(lo.x, lo.y, 0.5 * (lo.x + hi.x), hi.y)
-            .unwrap();
+        half.set_min_max_coords(lo.x, lo.y, 0.5 * (lo.x + hi.x), hi.y).unwrap();
         // the sampled least distance over the half, from a point off the face's far half
         let probe = |p: Point3| {
             let mut best = f64::INFINITY;
@@ -2052,13 +1669,8 @@ mod tests {
         for p in [Point3::new(15.0, 9.0, 9.0), Point3::new(15.0, 1.0, 1.0)] {
             let sampled = probe(p);
             let all = surface_distance_lower_bound(&k, &surf, Some(&whole), p, 4.0).unwrap();
-            let part =
-                surface_distance_lower_bound(&k, &surf, Some(&half), p, sampled * (1.0 - 1e-9))
-                    .unwrap();
-            assert!(
-                part >= all - 1e-12 && part <= sampled + 1e-12,
-                "{all} {part} {sampled}"
-            );
+            let part = surface_distance_lower_bound(&k, &surf, Some(&half), p, sampled * (1.0 - 1e-9)).unwrap();
+            assert!(part >= all - 1e-12 && part <= sampled + 1e-12, "{all} {part} {sampled}");
             assert!(part >= sampled * (1.0 - 1e-9) - 1e-9, "{part} {sampled}");
         }
     }
@@ -2099,10 +1711,7 @@ mod tests {
             }
         }
         let d = surface_distance_lower_bound(&k, &s, None, p, sampled * (1.0 - 1e-4)).unwrap();
-        assert!(
-            (sampled * (1.0 - 1e-4)..=sampled + 1e-12).contains(&d),
-            "{d} {sampled}"
-        );
+        assert!((sampled * (1.0 - 1e-4)..=sampled + 1e-12).contains(&d), "{d} {sampled}");
     }
 
     /// One decomposition serves many boxes: [`BezierPatches::pieces_about`] gives each box's
@@ -2163,11 +1772,7 @@ mod tests {
             assert_eq!(patches.slack().to_bits(), slack.to_bits());
             for (i, (whole, rect)) in all.into_iter().zip(&rects).enumerate() {
                 let one = patches.piece_about(i, p).unwrap();
-                assert_eq!(
-                    bits((vec![one], slack)),
-                    bits((vec![whole.clone()], slack)),
-                    "{i}"
-                );
+                assert_eq!(bits((vec![one], slack)), bits((vec![whole.clone()], slack)), "{i}");
                 assert_eq!(rect.map(f64::to_bits), whole.uv.map(f64::to_bits), "{i}");
             }
             let past = patches.piece_about(rects.len(), p).unwrap_err();
@@ -2184,30 +1789,13 @@ mod tests {
         use crate::nurbs::b_spline_curve::BSplineCurve;
         use crate::surface::procedural_blend::{BlendDefinitionInput, ProceduralBlend};
         let k = Kernel::default();
-        let bilinear = |p: [Point3; 4]| {
-            BSplineSurface::create_bilinear_surface(p[0], p[1], p[2], p[3]).unwrap()
-        };
+        let bilinear = |p: [Point3; 4]| BSplineSurface::create_bilinear_surface(p[0], p[1], p[2], p[3]).unwrap();
         let line = |a: Point3, b: Point3| BSplineCurve::create_line_segment(3, a, b).unwrap();
         let (l, r) = (10.0, 2.0);
         let o = Point3::ZERO;
-        let a = Surface::from(bilinear([
-            o,
-            Point3::new(l, 0.0, 0.0),
-            Point3::new(0.0, 0.0, l),
-            Point3::new(l, 0.0, l),
-        ]));
-        let b = Surface::from(bilinear([
-            o,
-            Point3::new(l, 0.0, 0.0),
-            Point3::new(0.0, l, 0.0),
-            Point3::new(l, l, 0.0),
-        ]));
-        let net = bilinear([
-            o,
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(0.0, 1.0, 0.0),
-            Point3::new(1.0, 1.0, 0.0),
-        ]);
+        let a = Surface::from(bilinear([o, Point3::new(l, 0.0, 0.0), Point3::new(0.0, 0.0, l), Point3::new(l, 0.0, l)]));
+        let b = Surface::from(bilinear([o, Point3::new(l, 0.0, 0.0), Point3::new(0.0, l, 0.0), Point3::new(l, l, 0.0)]));
+        let net = bilinear([o, Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 1.0, 0.0)]);
         let leader = line(Point3::new(0.0, r, r), Point3::new(l, r, r));
         let seed = line(Point3::new(0.0, r / l, 0.0), Point3::new(1.0, r / l, 0.0));
         let input = BlendDefinitionInput {
@@ -2222,13 +1810,9 @@ mod tests {
             bound: 1e-3,
             chamfer: None,
         };
-        let pb = ProceduralBlend::create(&k, &net, &input, |n, w| {
-            GnSectionFsg::is_valid(n as usize, w)
-        })
-        .unwrap();
+        let pb = ProceduralBlend::create(&k, &net, &input, |n, w| GnSectionFsg::is_valid(n as usize, w)).unwrap();
         let s = Surface::from(pb);
-        let d =
-            surface_distance_lower_bound(&k, &s, None, Point3::new(0.5, 0.5, 1.0), 0.99).unwrap();
+        let d = surface_distance_lower_bound(&k, &s, None, Point3::new(0.5, 0.5, 1.0), 0.99).unwrap();
         assert!((1.0 - 1e-3 - 1e-9..=1.0 - 1e-3 + 1e-12).contains(&d), "{d}");
     }
 
@@ -2240,29 +1824,17 @@ mod tests {
         let surf = b.face(f).unwrap().surface.clone().unwrap();
         let p = Point3::new(20.0, 0.0, 0.0);
         for want in [f64::NAN, -1.0, f64::INFINITY] {
-            assert!(matches!(
-                surface_distance_lower_bound(&k, &surf, None, p, want),
-                Err(SolidError::InvalidInput { .. })
-            ));
+            assert!(matches!(surface_distance_lower_bound(&k, &surf, None, p, want), Err(SolidError::InvalidInput { .. })));
         }
         // a UV box outside the surface's patches
         let dom = surf.natural_uv_domain_with_nurb(&k).unwrap();
         let (lo, hi) = (dom.min(), dom.max());
         let mut out = Extent2d::default();
-        out.set_min_max_coords(hi.x + 1.0, lo.y, hi.x + 2.0, hi.y)
-            .unwrap();
-        assert!(matches!(
-            surface_distance_lower_bound(&k, &surf, Some(&out), p, 1.0),
-            Err(SolidError::InvalidInput { .. })
-        ));
+        out.set_min_max_coords(hi.x + 1.0, lo.y, hi.x + 2.0, hi.y).unwrap();
+        assert!(matches!(surface_distance_lower_bound(&k, &surf, Some(&out), p, 1.0), Err(SolidError::InvalidInput { .. })));
         // an offset surface has no NURBS form
-        let off = Surface::from(
-            crate::surface::offset_surface::OffsetSurface::new(&k, 1.0, surf, true, 0).unwrap(),
-        );
-        assert!(matches!(
-            surface_distance_lower_bound(&k, &off, None, p, 1.0),
-            Err(SolidError::Unsupported { .. })
-        ));
+        let off = Surface::from(crate::surface::offset_surface::OffsetSurface::new(&k, 1.0, surf, true, 0).unwrap());
+        assert!(matches!(surface_distance_lower_bound(&k, &off, None, p, 1.0), Err(SolidError::Unsupported { .. })));
     }
 
     #[test]
@@ -2272,14 +1844,8 @@ mod tests {
         let k = Kernel::default();
         let knots = vec![0.0, 0.0, 1.0, 1.0];
         for points in [
-            vec![
-                CPoint::new(0.0, 0.0, 0.0, NOW),
-                CPoint::new(2.0, 0.0, 0.0, NOW),
-            ],
-            vec![
-                CPoint::new(0.0, 0.0, 0.0, 1.0),
-                CPoint::new(4.0, 0.0, 0.0, 2.0),
-            ],
+            vec![CPoint::new(0.0, 0.0, 0.0, NOW), CPoint::new(2.0, 0.0, 0.0, NOW)],
+            vec![CPoint::new(0.0, 0.0, 0.0, 1.0), CPoint::new(4.0, 0.0, 0.0, 2.0)],
         ] {
             let curve = Curve::new(points, 1, knots.clone()).unwrap();
             let p = Point3::new(1.0, 3.0, 0.0);
@@ -2296,19 +1862,8 @@ mod tests {
     fn curve_distance_bound_refuses_unclamped_knots() {
         use crate::nurbs::crv_basic::Curve;
         use crate::nurbs::math::CPoint;
-        let curve = Curve::new(
-            vec![
-                CPoint::new(0.0, 0.0, 0.0, NOW),
-                CPoint::new(1.0, 0.0, 0.0, NOW),
-            ],
-            1,
-            vec![0.0, 1.0, 2.0, 3.0],
-        )
-        .unwrap();
-        assert!(matches!(
-            bspline_curve_distance_lower_bound(&Kernel::default(), &curve, Point3::ZERO, 0.0),
-            Err(SolidError::Unsupported { .. })
-        ));
+        let curve = Curve::new(vec![CPoint::new(0.0, 0.0, 0.0, NOW), CPoint::new(1.0, 0.0, 0.0, NOW)], 1, vec![0.0, 1.0, 2.0, 3.0]).unwrap();
+        assert!(matches!(bspline_curve_distance_lower_bound(&Kernel::default(), &curve, Point3::ZERO, 0.0), Err(SolidError::Unsupported { .. })));
     }
 
     /// Every point of the wall's circle at mid height is nearest to the axis: a bound asked
@@ -2324,10 +1879,7 @@ mod tests {
             assert!(d.is_finite() && d <= 5.0 + 1e-12, "{d}");
             least = least.min(d);
         }
-        assert!(
-            least < 3.0 * (1.0 - 1e-12),
-            "the cap stopped it short: {least}"
-        );
+        assert!(least < 3.0 * (1.0 - 1e-12), "the cap stopped it short: {least}");
     }
 
     /// A net with a coefficient that is not finite is refused before anything (it was left out
@@ -2337,19 +1889,10 @@ mod tests {
         let k = Kernel::default();
         let nan = Point3::new(f64::NAN, 0.0, 0.0);
         let s = Surface::from(
-            BSplineSurface::create_bilinear_surface(
-                nan,
-                Point3::new(1.0, 0.0, 0.0),
-                Point3::new(0.0, 1.0, 0.0),
-                Point3::new(1.0, 1.0, 0.0),
-            )
-            .unwrap(),
+            BSplineSurface::create_bilinear_surface(nan, Point3::new(1.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 1.0, 0.0)).unwrap(),
         );
         assert!(!measurable(&k, &s).unwrap());
-        assert!(matches!(
-            surface_distance_lower_bound(&k, &s, None, Point3::new(0.0, 0.0, 1.0), 0.5),
-            Err(SolidError::Unsupported { .. })
-        ));
+        assert!(matches!(surface_distance_lower_bound(&k, &s, None, Point3::new(0.0, 0.0, 1.0), 0.5), Err(SolidError::Unsupported { .. })));
     }
 
     /// A large net restricted to a tiny box: the restriction's rounding is measured on the
@@ -2370,8 +1913,7 @@ mod tests {
         let dom = s.natural_uv_domain_with_nurb(&k).unwrap();
         let c = dom.evaluate(0.5, 0.5);
         let mut tiny = Extent2d::default();
-        tiny.set_min_max_coords(c.x, c.y, c.x + 1e-12, c.y + 1e-12)
-            .unwrap();
+        tiny.set_min_max_coords(c.x, c.y, c.x + 1e-12, c.y + 1e-12).unwrap();
         let at = s.evaluate_point(&k, c).unwrap();
         let p = at + Vec3::new(0.0, 0.0, 1e-3);
         let d = surface_distance_lower_bound(&k, &s, Some(&tiny), p, 0.0).unwrap();

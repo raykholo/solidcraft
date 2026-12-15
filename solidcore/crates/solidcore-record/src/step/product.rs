@@ -402,8 +402,7 @@ fn entity(ex: &Exchange, id: u64) -> R<&Entity> {
 }
 
 fn reference(p: Option<&Param>, what: &str) -> R<u64> {
-    p.and_then(Param::as_ref_id)
-        .ok_or_else(|| format!("{what}: expected a reference"))
+    p.and_then(Param::as_ref_id).ok_or_else(|| format!("{what}: expected a reference"))
 }
 
 /// A string attribute; `$`, or anything that is not a string, is empty.
@@ -412,9 +411,7 @@ fn text(p: Option<&Param>) -> String {
 }
 
 fn colour_number(p: Option<&Param>, what: &str) -> R<f64> {
-    p.and_then(Param::as_f64)
-        .filter(|x| x.abs() < MAX_COORD)
-        .ok_or_else(|| format!("{what}: expected a number"))
+    p.and_then(Param::as_f64).filter(|x| x.abs() < MAX_COORD).ok_or_else(|| format!("{what}: expected a number"))
 }
 
 /// The name, items and context of a representation entity: a simple `…REPRESENTATION` or
@@ -423,12 +420,8 @@ fn colour_number(p: Option<&Param>, what: &str) -> R<f64> {
 /// parameters.
 fn representation_params(e: &Entity) -> Option<&[Param]> {
     if e.is_complex() {
-        e.record("REPRESENTATION").or_else(|| {
-            e.records
-                .iter()
-                .find(|r| r.name.ends_with("REPRESENTATION") && r.params.len() >= 3)
-                .map(|r| r.params.as_slice())
-        })
+        e.record("REPRESENTATION")
+            .or_else(|| e.records.iter().find(|r| r.name.ends_with("REPRESENTATION") && r.params.len() >= 3).map(|r| r.params.as_slice()))
     } else if e.name().ends_with("REPRESENTATION") || e.name() == "DRAUGHTING_MODEL" {
         Some(e.params())
     } else {
@@ -460,16 +453,12 @@ fn occurrence_kind(name: &str) -> Option<OccurrenceKind> {
 fn link_params(e: &Entity) -> Option<(Option<&Param>, Option<&Param>, Option<&Param>)> {
     if e.is_complex() {
         let rr = e.record("REPRESENTATION_RELATIONSHIP")?;
-        let op = e
-            .record("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
-            .and_then(<[Param]>::first);
+        let op = e.record("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION").and_then(<[Param]>::first);
         return Some((rr.get(2), rr.get(3), op));
     }
     let p = e.params();
     match e.name() {
-        "SHAPE_REPRESENTATION_RELATIONSHIP" | "REPRESENTATION_RELATIONSHIP" => {
-            Some((p.get(2), p.get(3), None))
-        }
+        "SHAPE_REPRESENTATION_RELATIONSHIP" | "REPRESENTATION_RELATIONSHIP" => Some((p.get(2), p.get(3), None)),
         "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION" => Some((p.get(2), p.get(3), p.get(4))),
         _ => None,
     }
@@ -480,12 +469,7 @@ fn link_params(e: &Entity) -> Option<(Option<&Param>, Option<&Param>, Option<&Pa
 /// representation and the B-rep representation it links to) describe one shape, so an item one
 /// of them lists is listed by the whole group. Relationships that cannot be read are left out
 /// here; reading them reports why. Linear in the relationships (union-find with path halving).
-fn plain_link_groups(
-    ex: &Exchange,
-    link_ids: &[u64],
-    rep_index: &BTreeMap<u64, usize>,
-    count: usize,
-) -> Vec<usize> {
+fn plain_link_groups(ex: &Exchange, link_ids: &[u64], rep_index: &BTreeMap<u64, usize>, count: usize) -> Vec<usize> {
     fn root(parent: &mut [usize], mut i: usize) -> usize {
         loop {
             let Some(&p) = parent.get(i) else { return i };
@@ -504,10 +488,7 @@ fn plain_link_groups(
         let Some((r1, r2, None)) = ex.get(id).and_then(link_params) else {
             continue;
         };
-        let index = |p: Option<&Param>| {
-            p.and_then(Param::as_ref_id)
-                .and_then(|r| rep_index.get(&r).copied())
-        };
+        let index = |p: Option<&Param>| p.and_then(Param::as_ref_id).and_then(|r| rep_index.get(&r).copied());
         let (Some(a), Some(b)) = (index(r1), index(r2)) else {
             continue;
         };
@@ -534,11 +515,9 @@ fn optional_direction(reader: &Reader<'_>, p: Option<&Param>, what: &str) -> R<O
 fn optional_scale(p: Option<&Param>, what: &str) -> R<Option<f64>> {
     match p {
         None | Some(Param::Null | Param::Derived) => Ok(None),
-        Some(v) => v
-            .as_f64()
-            .filter(|x| *x != 0.0 && x.abs() < MAX_COORD)
-            .map(Some)
-            .ok_or_else(|| format!("{what}: expected a number other than zero")),
+        Some(v) => {
+            v.as_f64().filter(|x| *x != 0.0 && x.abs() < MAX_COORD).map(Some).ok_or_else(|| format!("{what}: expected a number other than zero"))
+        }
     }
 }
 
@@ -555,11 +534,7 @@ fn optional_scale(p: Option<&Param>, what: &str) -> R<Option<f64>> {
 /// parameter is not a reference either has all three labels.
 pub fn operator_attributes(e: &Entity) -> &[Param] {
     let p = e.params();
-    let with_description = if e.name().ends_with("NON_UNIFORM") {
-        9
-    } else {
-        7
-    };
+    let with_description = if e.name().ends_with("NON_UNIFORM") { 9 } else { 7 };
     let labels = match p.get(1) {
         Some(Param::Ref(_)) => 1,
         Some(Param::Null | Param::Derived) if p.len() + 1 == with_description => 1,
@@ -574,8 +549,7 @@ fn frame(ex: &Exchange, id: u64, units: Units) -> R<Frame> {
     let e = entity(ex, id)?;
     let reader = Reader::new(ex, units);
     match e.name() {
-        "CARTESIAN_TRANSFORMATION_OPERATOR_3D"
-        | "CARTESIAN_TRANSFORMATION_OPERATOR_3D_NON_UNIFORM" => {
+        "CARTESIAN_TRANSFORMATION_OPERATOR_3D" | "CARTESIAN_TRANSFORMATION_OPERATOR_3D_NON_UNIFORM" => {
             let p = operator_attributes(e);
             let non_uniform = e.name().ends_with("NON_UNIFORM");
             Ok(Frame::Operator(Operator {
@@ -584,21 +558,11 @@ fn frame(ex: &Exchange, id: u64, units: Units) -> R<Frame> {
                 origin: reader.point(reference(p.get(2), "operator origin")?)?,
                 scale: optional_scale(p.get(3), "operator scale")?,
                 axis3: optional_direction(&reader, p.get(4), "operator axis3")?,
-                scale2: if non_uniform {
-                    optional_scale(p.get(5), "operator scale2")?
-                } else {
-                    None
-                },
-                scale3: if non_uniform {
-                    optional_scale(p.get(6), "operator scale3")?
-                } else {
-                    None
-                },
+                scale2: if non_uniform { optional_scale(p.get(5), "operator scale2")? } else { None },
+                scale3: if non_uniform { optional_scale(p.get(6), "operator scale3")? } else { None },
             }))
         }
-        "AXIS2_PLACEMENT_3D" | "AXIS2_PLACEMENT_2D" => Ok(Frame::Placement(
-            reader.frame(id).map_err(|e| format!("#{id}: {e}"))?,
-        )),
+        "AXIS2_PLACEMENT_3D" | "AXIS2_PLACEMENT_2D" => Ok(Frame::Placement(reader.frame(id).map_err(|e| format!("#{id}: {e}"))?)),
         n => Err(format!("#{id}: expected a placement, found {n}")),
     }
 }
@@ -610,11 +574,7 @@ fn colour(ex: &Exchange, id: u64) -> R<Option<Colour>> {
     match e.name() {
         "COLOUR_RGB" => Ok(Some(Colour::Rgb {
             name: text(p.first()),
-            rgb: [
-                colour_number(p.get(1), "red")?,
-                colour_number(p.get(2), "green")?,
-                colour_number(p.get(3), "blue")?,
-            ],
+            rgb: [colour_number(p.get(1), "red")?, colour_number(p.get(2), "green")?, colour_number(p.get(3), "blue")?],
         })),
         "DRAUGHTING_PRE_DEFINED_COLOUR" => {
             let name = text(p.first());
@@ -627,9 +587,7 @@ fn colour(ex: &Exchange, id: u64) -> R<Option<Colour>> {
 
 /// The references of a list parameter.
 fn refs<'a>(p: Option<&'a Param>, what: &str) -> R<impl Iterator<Item = u64> + 'a> {
-    let list = p
-        .and_then(Param::as_list)
-        .ok_or_else(|| format!("{what}: expected a list"))?;
+    let list = p.and_then(Param::as_list).ok_or_else(|| format!("{what}: expected a list"))?;
     Ok(list.iter().filter_map(Param::as_ref_id))
 }
 
@@ -641,12 +599,7 @@ fn surface_style(ex: &Exchange, usage: &Entity) -> R<SurfaceStyle> {
         Some("NEGATIVE") => Side::Negative,
         _ => Side::Both,
     };
-    let mut out = SurfaceStyle {
-        side,
-        fill: None,
-        rendering: None,
-        transparency: None,
-    };
+    let mut out = SurfaceStyle { side, fill: None, rendering: None, transparency: None };
     let side_style = entity(ex, reference(p.get(1), "surface style usage")?)?;
     if side_style.name() != "SURFACE_SIDE_STYLE" {
         return Ok(out);
@@ -667,16 +620,13 @@ fn surface_style(ex: &Exchange, usage: &Entity) -> R<SurfaceStyle> {
                     }
                 }
             }
-            "SURFACE_STYLE_RENDERING" | "SURFACE_STYLE_RENDERING_WITH_PROPERTIES"
-                if out.rendering.is_none() =>
-            {
+            "SURFACE_STYLE_RENDERING" | "SURFACE_STYLE_RENDERING_WITH_PROPERTIES" if out.rendering.is_none() => {
                 out.rendering = colour(ex, reference(ep.get(1), "surface rendering colour")?)?;
                 if element.name() == "SURFACE_STYLE_RENDERING_WITH_PROPERTIES" {
                     for prop in refs(ep.get(2), "rendering properties")? {
                         let pe = entity(ex, prop)?;
                         if pe.name() == "SURFACE_STYLE_TRANSPARENT" {
-                            out.transparency =
-                                Some(colour_number(pe.params().first(), "transparency")?);
+                            out.transparency = Some(colour_number(pe.params().first(), "transparency")?);
                             break;
                         }
                     }
@@ -726,14 +676,7 @@ fn styled_item(ex: &Exchange, id: u64, e: &Entity) -> R<Option<StyledItem>> {
     if let Some(o) = overrides {
         entity(ex, o)?;
     }
-    let mut out = StyledItem {
-        entity: id,
-        name: text(p.first()),
-        item,
-        overrides,
-        surface: Vec::new(),
-        curve: Vec::new(),
-    };
+    let mut out = StyledItem { entity: id, name: text(p.first()), item, overrides, surface: Vec::new(), curve: Vec::new() };
     for s in refs(p.get(1), "styled item styles")? {
         add_styles(ex, s, &mut out, false)?;
     }
@@ -742,23 +685,14 @@ fn styled_item(ex: &Exchange, id: u64, e: &Entity) -> R<Option<StyledItem>> {
 
 /// Index of `id` in an id → index map, or an error naming what was expected.
 fn index_of(map: &BTreeMap<u64, usize>, id: u64, what: &str) -> R<usize> {
-    map.get(&id)
-        .copied()
-        .ok_or_else(|| format!("#{id}: expected {what}"))
+    map.get(&id).copied().ok_or_else(|| format!("#{id}: expected {what}"))
 }
 
 /// The height of node `n` of the graph `children` (the longest path below it), checking that no
 /// path from a root is longer than [`MAX_ASSEMBLY_DEPTH`] and that the graph has no cycle.
 /// Recursion is bounded: `depth` grows by one per level and is refused past the bound. Each node's
 /// height is computed once, so the walk is linear in the graph.
-fn height(
-    children: &[Vec<usize>],
-    n: usize,
-    depth: usize,
-    memo: &mut [Option<usize>],
-    on_path: &mut [bool],
-    what: &str,
-) -> R<usize> {
+fn height(children: &[Vec<usize>], n: usize, depth: usize, memo: &mut [Option<usize>], on_path: &mut [bool], what: &str) -> R<usize> {
     if depth > MAX_ASSEMBLY_DEPTH {
         return Err(format!("{what} nested too deeply"));
     }
@@ -816,12 +750,7 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
         match e.name() {
             "PRODUCT" => {
                 products.insert(id, out.products.len());
-                out.products.push(Product {
-                    entity: id,
-                    id: text(p.first()),
-                    name: text(p.get(1)),
-                    description: text(p.get(2)),
-                });
+                out.products.push(Product { entity: id, id: text(p.first()), name: text(p.get(1)), description: text(p.get(2)) });
             }
             "PRODUCT_DEFINITION" | "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS" => {
                 definition_ids.push(id);
@@ -829,11 +758,9 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
             "PRODUCT_DEFINITION_SHAPE" | "PROPERTY_DEFINITION" => {
                 pds.insert(id, reference(p.get(2), "property definition")?);
             }
-            "SHAPE_DEFINITION_REPRESENTATION" => sdrs.push((
-                id,
-                reference(p.first(), "shape definition representation")?,
-                reference(p.get(1), "shape definition representation")?,
-            )),
+            "SHAPE_DEFINITION_REPRESENTATION" => {
+                sdrs.push((id, reference(p.first(), "shape definition representation")?, reference(p.get(1), "shape definition representation")?))
+            }
             "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION" => cdsrs.push((
                 id,
                 reference(p.first(), "context dependent shape representation")?,
@@ -849,11 +776,7 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
         }
         if let Some(rp) = representation_params(e)
             && let Some(items) = rp.get(1).and_then(Param::as_list)
-            && items.iter().any(|i| {
-                i.as_ref_id()
-                    .and_then(|i| ex.get(i))
-                    .is_some_and(|i| body_kind(i.name()).is_some())
-            })
+            && items.iter().any(|i| i.as_ref_id().and_then(|i| ex.get(i)).is_some_and(|i| body_kind(i.name()).is_some()))
         {
             pending.push(id);
         }
@@ -863,10 +786,7 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
     for id in definition_ids {
         let p = entity(ex, id)?.params();
         let formation = reference(p.get(2), "product definition formation")?;
-        let of_product = reference(
-            entity(ex, formation)?.params().get(2),
-            "product definition formation product",
-        )?;
+        let of_product = reference(entity(ex, formation)?.params().get(2), "product definition formation product")?;
         definitions.insert(id, out.definitions.len());
         out.definitions.push(Definition {
             entity: id,
@@ -881,9 +801,7 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
     // PRODUCT_DEFINITION (one of anything else, a shape aspect's, is not the product's shape).
     let mut shapes: Vec<(usize, u64)> = Vec::new();
     for &(sdr, d, rep) in &sdrs {
-        let of = *pds
-            .get(&d)
-            .ok_or_else(|| format!("#{sdr}: #{d} is not a property definition"))?;
+        let of = *pds.get(&d).ok_or_else(|| format!("#{sdr}: #{d} is not a property definition"))?;
         if let Some(&def) = definitions.get(&of) {
             shapes.push((def, rep));
             pending.push(rep);
@@ -897,18 +815,14 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
             continue;
         }
         let e = entity(ex, r)?;
-        let rp = representation_params(e)
-            .ok_or_else(|| format!("#{r}: expected a representation, found {}", e.name()))?;
+        let rp = representation_params(e).ok_or_else(|| format!("#{r}: expected a representation, found {}", e.name()))?;
         for item in refs(rp.get(1), "representation items")? {
             let ie = entity(ex, item)?;
             if ie.name() == "MAPPED_ITEM" {
                 let map = reference(ie.params().get(1), "mapped item source")?;
                 let me = entity(ex, map)?;
                 if me.name() != "REPRESENTATION_MAP" {
-                    return Err(format!(
-                        "#{item}: mapping source #{map} is a {}, not a REPRESENTATION_MAP",
-                        me.name()
-                    ));
+                    return Err(format!("#{item}: mapping source #{map} is a {}, not a REPRESENTATION_MAP", me.name()));
                 }
                 maps.insert(map);
                 pending.push(reference(me.params().get(1), "mapped representation")?);
@@ -918,16 +832,12 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
     let rep_index: BTreeMap<u64, usize> = reps.iter().enumerate().map(|(i, &r)| (r, i)).collect();
     let map_index: BTreeMap<u64, usize> = maps.iter().enumerate().map(|(i, &m)| (m, i)).collect();
     let mut contexts: BTreeMap<u64, Context> = BTreeMap::new();
-    let mut context_of = |ctx: Option<u64>| -> Context {
-        ctx.map_or_else(Context::default, |c| {
-            *contexts.entry(c).or_insert_with(|| units::context(ex, c))
-        })
-    };
+    let mut context_of =
+        |ctx: Option<u64>| -> Context { ctx.map_or_else(Context::default, |c| *contexts.entry(c).or_insert_with(|| units::context(ex, c))) };
     // Representations, then maps (whose origins are in their representation's units).
     for &r in &reps {
         let e = entity(ex, r)?;
-        let rp =
-            representation_params(e).ok_or_else(|| format!("#{r}: expected a representation"))?;
+        let rp = representation_params(e).ok_or_else(|| format!("#{r}: expected a representation"))?;
         let context = rp.get(2).and_then(Param::as_ref_id);
         let ctx = context_of(context);
         let mut items = Vec::new();
@@ -940,39 +850,23 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
                 let map = reference(ip.get(1), "mapped item source")?;
                 ItemKind::Mapped {
                     map: index_of(&map_index, map, "a REPRESENTATION_MAP")?,
-                    target: frame(ex, reference(ip.get(2), "mapped item target")?, ctx.units)
-                        .map_err(|e| format!("mapped item #{item}: {e}"))?,
+                    target: frame(ex, reference(ip.get(2), "mapped item target")?, ctx.units).map_err(|e| format!("mapped item #{item}: {e}"))?,
                 }
             } else {
                 ItemKind::Other(ie.name().to_string())
             };
-            items.push(Item {
-                entity: item,
-                name: text(ie.params().first()),
-                kind,
-            });
+            items.push(Item { entity: item, name: text(ie.params().first()), kind });
         }
-        out.representations.push(Representation {
-            entity: r,
-            kind: e.name().to_string(),
-            name: text(rp.first()),
-            items,
-            context,
-            units: ctx,
-        });
+        out.representations.push(Representation { entity: r, kind: e.name().to_string(), name: text(rp.first()), items, context, units: ctx });
     }
     for &m in &maps {
         let p = entity(ex, m)?.params();
         let rep = reference(p.get(1), "mapped representation")?;
         let representation = index_of(&rep_index, rep, "a representation")?;
-        let units = out
-            .representations
-            .get(representation)
-            .map_or_else(Units::default, |r| r.units.units);
+        let units = out.representations.get(representation).map_or_else(Units::default, |r| r.units.units);
         out.maps.push(RepresentationMap {
             entity: m,
-            origin: frame(ex, reference(p.first(), "mapping origin")?, units)
-                .map_err(|e| format!("representation map #{m}: {e}"))?,
+            origin: frame(ex, reference(p.first(), "mapping origin")?, units).map_err(|e| format!("representation map #{m}: {e}"))?,
             representation,
         });
     }
@@ -983,11 +877,7 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
         }
     }
     // Relationships between representations.
-    let units_of = |out: &ProductStructure, r: usize| {
-        out.representations
-            .get(r)
-            .map_or_else(Units::default, |r| r.units.units)
-    };
+    let units_of = |out: &ProductStructure, r: usize| out.representations.get(r).map_or_else(Units::default, |r| r.units.units);
     // Which groups of plainly linked representations list each item, to tell whose a
     // transformation's items are (as the kernel's reader does with a representation's closure).
     let group = plain_link_groups(ex, &link_ids, &rep_index, out.representations.len());
@@ -1004,26 +894,14 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
         let Some((r1, r2, op)) = link_params(e) else {
             continue;
         };
-        let rep_1 = index_of(
-            &rep_index,
-            reference(r1, "relationship rep_1")?,
-            "a representation",
-        )?;
-        let rep_2 = index_of(
-            &rep_index,
-            reference(r2, "relationship rep_2")?,
-            "a representation",
-        )?;
+        let rep_1 = index_of(&rep_index, reference(r1, "relationship rep_1")?, "a representation")?;
+        let rep_2 = index_of(&rep_index, reference(r2, "relationship rep_2")?, "a representation")?;
         let transformation = (|| -> R<Option<Transformation>> {
             let Some(op) = op else { return Ok(None) };
             let op = reference(Some(op), "relationship transformation")?;
             let oe = entity(ex, op)?;
             if oe.name() != "ITEM_DEFINED_TRANSFORMATION" {
-                return Ok(Some(Transformation::Frame(frame(
-                    ex,
-                    op,
-                    units_of(&out, rep_2),
-                )?)));
+                return Ok(Some(Transformation::Frame(frame(ex, op, units_of(&out, rep_2))?)));
             }
             let p = oe.params();
             let written_1 = reference(p.get(2), "transform item 1")?;
@@ -1034,24 +912,15 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
             // lists alone says whose it is: HOOPS Exchange (Onshape's exports) lists one
             // identity placement in every representation, and a file may list both items in
             // the assembly, which is the usual order.
-            let holds = |r: usize, item: u64| {
-                listed
-                    .get(&item)
-                    .is_some_and(|groups| groups.contains(&group_of(r)))
-            };
+            let holds = |r: usize, item: u64| listed.get(&item).is_some_and(|groups| groups.contains(&group_of(r)));
             let only = |item: u64| match (holds(rep_1, item), holds(rep_2, item)) {
                 (true, false) => Some(1),
                 (false, true) => Some(2),
                 _ => None,
             };
             let (side_1, side_2) = (only(written_1), only(written_2));
-            let swapped = (side_1 == Some(2) && side_2 != Some(2))
-                || (side_2 == Some(1) && side_1 != Some(1));
-            let (item_1, item_2) = if swapped {
-                (written_2, written_1)
-            } else {
-                (written_1, written_2)
-            };
+            let swapped = (side_1 == Some(2) && side_2 != Some(2)) || (side_2 == Some(1) && side_1 != Some(1));
+            let (item_1, item_2) = if swapped { (written_2, written_1) } else { (written_1, written_2) };
             Ok(Some(Transformation::Items {
                 entity: op,
                 item_1: frame(ex, item_1, units_of(&out, rep_1))?,
@@ -1060,12 +929,7 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
         })()
         .map_err(|e| format!("relationship #{id}: {e}"))?;
         links.insert(id, out.links.len());
-        out.links.push(Link {
-            entity: id,
-            rep_1,
-            rep_2,
-            transformation,
-        });
+        out.links.push(Link { entity: id, rep_1, rep_2, transformation });
     }
     // Assembly occurrences and their placements.
     let mut occurrences: BTreeMap<u64, usize> = BTreeMap::new();
@@ -1082,26 +946,18 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
             id: text(p.first()),
             name: text(p.get(1)),
             description: text(p.get(2)),
-            parent: index_of(&definitions, parent, "a PRODUCT_DEFINITION")
-                .map_err(|e| format!("occurrence #{id}: {e}"))?,
-            child: index_of(&definitions, child, "a PRODUCT_DEFINITION")
-                .map_err(|e| format!("occurrence #{id}: {e}"))?,
+            parent: index_of(&definitions, parent, "a PRODUCT_DEFINITION").map_err(|e| format!("occurrence #{id}: {e}"))?,
+            child: index_of(&definitions, child, "a PRODUCT_DEFINITION").map_err(|e| format!("occurrence #{id}: {e}"))?,
             reference_designator: p.get(5).and_then(Param::as_str).map(str::to_string),
             placements: Vec::new(),
         });
     }
     for &(cdsr, rel, d) in &cdsrs {
-        let link = index_of(&links, rel, "a representation relationship")
-            .map_err(|e| format!("#{cdsr}: {e}"))?;
-        let of = *pds
-            .get(&d)
-            .ok_or_else(|| format!("#{cdsr}: #{d} is not a property definition"))?;
+        let link = index_of(&links, rel, "a representation relationship").map_err(|e| format!("#{cdsr}: {e}"))?;
+        let of = *pds.get(&d).ok_or_else(|| format!("#{cdsr}: #{d} is not a property definition"))?;
         // One for anything but an occurrence (a file may give a part's own shape this way)
         // places nothing; its relationship is a link like any other.
-        if let Some(o) = occurrences
-            .get(&of)
-            .and_then(|&o| out.occurrences.get_mut(o))
-        {
+        if let Some(o) = occurrences.get(&of).and_then(|&o| out.occurrences.get_mut(o)) {
             o.placements.push(link);
         }
     }
@@ -1128,12 +984,7 @@ pub fn read(ex: &Exchange) -> R<ProductStructure> {
         }
     }
     check_nesting(&mapped, "mapped item")?;
-    out.roots = used
-        .iter()
-        .enumerate()
-        .filter(|(_, u)| !**u)
-        .map(|(i, _)| i)
-        .collect();
+    out.roots = used.iter().enumerate().filter(|(_, u)| !**u).map(|(i, _)| i).collect();
     // Styles.
     for (&id, e) in &ex.entities {
         if let Some(s) = styled_item(ex, id, e).map_err(|e| format!("styled item #{id}: {e}"))? {
@@ -1179,11 +1030,7 @@ impl ProductStructure {
             return Err(format!("more than {MAX_VISITS} assembly instances"));
         }
         let me = out.len();
-        out.push(Instance {
-            definition,
-            occurrence,
-            parent,
-        });
+        out.push(Instance { definition, occurrence, parent });
         for &o in below.get(definition).map_or(&[][..], Vec::as_slice) {
             if let Some(occ) = self.occurrences.get(o) {
                 self.expand(below, occ.child, Some(o), Some(me), depth + 1, out)?;

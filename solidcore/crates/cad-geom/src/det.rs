@@ -539,10 +539,7 @@ mod tests {
             assert_eq!(got.to_bits(), want, "{x:#x} ^ {n}");
         }
         assert_eq!(powi(-3.0, std::hint::black_box(0)), 1.0);
-        assert_eq!(
-            powi(2.0, std::hint::black_box(-1023)),
-            f64::from_bits(1 << 51)
-        );
+        assert_eq!(powi(2.0, std::hint::black_box(-1023)), f64::from_bits(1 << 51));
         // 2^1074 overflows, so its reciprocal is zero, as `__powidf2` gives it.
         assert_eq!(powi(2.0, std::hint::black_box(-1074)), 0.0);
     }

@@ -118,10 +118,7 @@ pub enum EaseStop {
 impl EaseStop {
     /// The stop's kind.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn class(self) -> ErrorKind {
         match self {
             Self::EaseHasNoLength => ErrorKind::Degenerate,
@@ -148,50 +145,28 @@ impl EaseStop {
 
     pub(super) const fn what(self) -> &'static str {
         match self {
-            Self::EaseHasNoLength => {
-                "the ease's start drops onto the rail where the setback's section does"
-            }
-            Self::EasePastEdgeEnd => {
-                "the setback plus the ease runs past the end of the filleted edge"
-            }
+            Self::EaseHasNoLength => "the ease's start drops onto the rail where the setback's section does",
+            Self::EasePastEdgeEnd => "the setback plus the ease runs past the end of the filleted edge",
             Self::EaseStartOffRail => "the ease's start does not drop onto the rail",
             Self::EasedWeightNotPositive => "a weight of the eased surface is not positive",
-            Self::NetsNotOneStructure => {
-                "the eased surfaces, raised to common degrees and knots, do not share one net"
-            }
-            Self::NoDirectionAlongRails => {
-                "neither direction of the round's surface runs along its rails"
-            }
-            Self::NoSectionInPlane => {
-                "no section of the round lies in the plane at the eased setback"
-            }
+            Self::NetsNotOneStructure => "the eased surfaces, raised to common degrees and knots, do not share one net",
+            Self::NoDirectionAlongRails => "neither direction of the round's surface runs along its rails",
+            Self::NoSectionInPlane => "no section of the round lies in the plane at the eased setback",
             Self::PlaneOriginNotOneClosest => {
                 "the plane's origin at the eased setback has no single closest point on an \
                  offset surface"
             }
             Self::RailIntervalsDiffer => "the eased surfaces' rails run over different intervals",
-            Self::RailNotOneUvCurve => {
-                "a rail does not drop onto its face's surface as one UV curve"
-            }
+            Self::RailNotOneUvCurve => "a rail does not drop onto its face's surface as one UV curve",
             Self::RampPastSurface => "an ease ramp ends outside the surface's rail interval",
             Self::RampsOverlap => "two ease ramps disagree over one span",
-            Self::SectionsNotCircular => {
-                "an eased round's sections are neither circular nor curvature-continuous"
-            }
-            Self::SetbackFaceCarriesNoRail => {
-                "the face a setback vertex classifies on carries neither rail of the round"
-            }
-            Self::SetbackNotOnOneRound => {
-                "a setback vertex of an eased corner is not on exactly one round"
-            }
+            Self::SectionsNotCircular => "an eased round's sections are neither circular nor curvature-continuous",
+            Self::SetbackFaceCarriesNoRail => "the face a setback vertex classifies on carries neither rail of the round",
+            Self::SetbackNotOnOneRound => "a setback vertex of an eased corner is not on exactly one round",
             Self::SetbackVertexNotPlaced => "a setback vertex of an eased corner is not placed",
             Self::SetbackVertexOffRail => "a setback vertex does not drop onto the round's rail",
-            Self::TurnedSurfaceNotTurned => {
-                "the eased target, turned across, still runs the other way"
-            }
-            Self::UvCurveOffRailInterval => {
-                "a rail's UV curve does not run over the rail's own interval"
-            }
+            Self::TurnedSurfaceNotTurned => "the eased target, turned across, still runs the other way",
+            Self::UvCurveOffRailInterval => "a rail's UV curve does not run over the rail's own interval",
         }
     }
 }

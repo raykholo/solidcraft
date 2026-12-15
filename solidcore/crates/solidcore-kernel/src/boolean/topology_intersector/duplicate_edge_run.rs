@@ -119,30 +119,27 @@
 //!
 //! Deviations: not upstream at all; always on. No recursion.
 
+use crate::EntityRef;
 use crate::curve::curve::Curve;
 use crate::error::boolean::BooleanStage;
 use crate::error::{Result, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::intersect::curve_class::p1::{CurveClassification, CurveInterval};
-use crate::intersect::point_class::{
-    ClassGeometry, ClassObject, PointClassType, PointClassification,
-};
+use crate::intersect::point_class::{ClassGeometry, ClassObject, PointClassType, PointClassification};
 use crate::kernel::Kernel;
-use crate::math::{Point2, Point3, Vec3, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point2, Point3, Vec3};
 use crate::nurbs::math::gamma;
 use crate::query::api_queries::curve_closest_point;
 use crate::surface::surface::p2::SurfaceKind;
 use crate::topology::edgeuse::p1 as eu1;
-use crate::topology::{edge, vertexuse, Brep, EdgeId, EdgeuseId, FaceId, VertexId};
-use crate::EntityRef;
+use crate::topology::{Brep, EdgeId, EdgeuseId, FaceId, VertexId, edge, vertexuse};
 
 use super::coincident_strip::FacePairIntersection;
 use super::p1::can_imprint;
 use super::p2::IntersectorBrepP2;
 
 const OP: &str = "boolean::topology_intersector::duplicate_edge_run::drop_duplicate_edge_runs";
-const OP_MERGE: &str =
-    "boolean::topology_intersector::duplicate_edge_run::merge_runs_read_on_neighbour_edges";
+const OP_MERGE: &str = "boolean::topology_intersector::duplicate_edge_run::merge_runs_read_on_neighbour_edges";
 const OP_SPUR: &str = "boolean::topology_intersector::duplicate_edge_run::drop_grazing_edge_spurs";
 
 /// The edge a classification object names (an edge or its use), with its B-rep.
@@ -155,11 +152,7 @@ pub(super) fn edge_of<O: ClassObject>(g: &impl ClassGeometry<O>, o: O) -> Option
 }
 
 /// The vertex a classification object of B-rep `b` names (a vertex or its use).
-pub(super) fn vertex_of<O: ClassObject>(
-    g: &impl ClassGeometry<O>,
-    b: &Brep,
-    o: O,
-) -> Option<VertexId> {
+pub(super) fn vertex_of<O: ClassObject>(g: &impl ClassGeometry<O>, b: &Brep, o: O) -> Option<VertexId> {
     match g.topology_entity(o)? {
         (ob, EntityRef::Vertex(v)) if core::ptr::eq(ob, b) => Some(v),
         (ob, EntityRef::Vertexuse(vu)) if core::ptr::eq(ob, b) => vertexuse::vertex(b, vu).ok()?,
@@ -168,10 +161,7 @@ pub(super) fn vertex_of<O: ClassObject>(
 }
 
 /// The two vertices of the edge `o` names, with its B-rep and the edge.
-pub(super) fn edge_ends<O: ClassObject>(
-    g: &impl ClassGeometry<O>,
-    o: O,
-) -> Option<(&Brep, EdgeId, VertexId, VertexId)> {
+pub(super) fn edge_ends<O: ClassObject>(g: &impl ClassGeometry<O>, o: O) -> Option<(&Brep, EdgeId, VertexId, VertexId)> {
     let (b, e) = edge_of(g, o)?;
     let v1 = edge::vertex(b, e).ok()??;
     let v2 = edge::other_vertex(b, e, Some(v1)).ok()??;
@@ -191,9 +181,7 @@ pub(super) fn end_on_edge<O: ClassObject>(
         return false;
     };
     match class {
-        PointClassType::Edge => {
-            edge_of(g, o).is_some_and(|(ob, oe)| core::ptr::eq(ob, b) && oe == e)
-        }
+        PointClassType::Edge => edge_of(g, o).is_some_and(|(ob, oe)| core::ptr::eq(ob, b) && oe == e),
         PointClassType::Vertex => vertex_of(g, b, o).is_some_and(|v| v == v1 || v == v2),
         _ => false,
     }
@@ -201,29 +189,20 @@ pub(super) fn end_on_edge<O: ClassObject>(
 
 /// Whether `ivl` runs along part of an edge E: its middle is classified to E, each end to
 /// E or one of E's vertices, and it is not vertex/E/vertex. Returns E's ends if so.
-fn partial_edge_run<'g, O: ClassObject>(
-    g: &'g impl ClassGeometry<O>,
-    ivl: &CurveInterval<O>,
-) -> Option<(&'g Brep, EdgeId, VertexId, VertexId)> {
+fn partial_edge_run<'g, O: ClassObject>(g: &'g impl ClassGeometry<O>, ivl: &CurveInterval<O>) -> Option<(&'g Brep, EdgeId, VertexId, VertexId)> {
     if ivl.mid.point_class() != PointClassType::Edge
-        || (ivl.start.point_class() == PointClassType::Vertex
-            && ivl.end.point_class() == PointClassType::Vertex)
+        || (ivl.start.point_class() == PointClassType::Vertex && ivl.end.point_class() == PointClassType::Vertex)
     {
         return None;
     }
     let ends = edge_ends(g, ivl.mid.object()?)?;
-    (end_on_edge(g, ends, ivl.start.point_class(), ivl.start.object())
-        && end_on_edge(g, ends, ivl.end.point_class(), ivl.end.object()))
-    .then_some(ends)
+    (end_on_edge(g, ends, ivl.start.point_class(), ivl.start.object()) && end_on_edge(g, ends, ivl.end.point_class(), ivl.end.object()))
+        .then_some(ends)
 }
 
 /// Whether `ivl` is the whole of the edge `ends` names: its middle is that edge and its
 /// ends are the edge's own two vertices.
-pub(super) fn is_whole_edge<O: ClassObject>(
-    g: &impl ClassGeometry<O>,
-    ivl: &CurveInterval<O>,
-    ends: (&Brep, EdgeId, VertexId, VertexId),
-) -> bool {
+pub(super) fn is_whole_edge<O: ClassObject>(g: &impl ClassGeometry<O>, ivl: &CurveInterval<O>, ends: (&Brep, EdgeId, VertexId, VertexId)) -> bool {
     let (b, _, v1, v2) = ends;
     let vertex = |class: PointClassType, object: Option<O>| {
         if class != PointClassType::Vertex {
@@ -244,12 +223,7 @@ pub(super) fn is_whole_edge<O: ClassObject>(
 
 /// The 3D point of curve classification `cc` at parameter `t`, `None` when its curve is
 /// not there.
-pub(super) fn point_of<O: ClassObject>(
-    k: &Kernel,
-    g: &impl ClassGeometry<O>,
-    cc: &CurveClassification<O>,
-    t: f64,
-) -> Result<Option<Point3>> {
+pub(super) fn point_of<O: ClassObject>(k: &Kernel, g: &impl ClassGeometry<O>, cc: &CurveClassification<O>, t: f64) -> Result<Option<Point3>> {
     let Some(curve) = cc.curve().and_then(|h| g.curve(h)) else {
         return Ok(None);
     };
@@ -285,10 +259,7 @@ fn kept_by<O: ClassObject>(
     if differs && mid != PointClassType::Nothing {
         return Ok(false);
     }
-    for (end, end_a, t) in [
-        (&run.start, &run_on_a.start, run.interval.min()),
-        (&run.end, &run_on_a.end, run.interval.max()),
-    ] {
+    for (end, end_a, t) in [(&run.start, &run_on_a.start, run.interval.min()), (&run.end, &run_on_a.end, run.interval.max())] {
         let class = end.point_class();
         if class != PointClassType::Edge && class != PointClassType::Vertex {
             continue;
@@ -308,10 +279,7 @@ fn kept_by<O: ClassObject>(
             }
             let w = whole.at(n)?;
             let w_a = whole_a.at(n)?;
-            for (b, b_a, tw) in [
-                (&w.start, &w_a.start, w.interval.min()),
-                (&w.end, &w_a.end, w.interval.max()),
-            ] {
+            for (b, b_a, tw) in [(&w.start, &w_a.start, w.interval.min()), (&w.end, &w_a.end, w.interval.max())] {
                 if b.point_class() != class || b.object() != end.object() {
                     continue;
                 }
@@ -404,9 +372,7 @@ pub(super) fn drop_duplicate_edge_runs<O: ClassObject>(
                             if dropped.contains(&[pi, cj, m]) {
                                 continue;
                             }
-                            if is_whole_edge(g, other.at(m)?, ends)
-                                && kept_by(k, g, (run_b, run_a), ll, (other_b, other), m)?
-                            {
+                            if is_whole_edge(g, other.at(m)?, ends) && kept_by(k, g, (run_b, run_a), ll, (other_b, other), m)? {
                                 duplicate = true;
                             }
                         }
@@ -450,18 +416,11 @@ fn optional_check<T>(res: Result<T>) -> Result<Option<T>> {
 /// Whether `p` lies within `tol` of `edge_curve` over `range`: `p`'s distance to the
 /// curve's point at the closest parameter, clamped to `range`, is at most `tol`.
 /// A non-cancellation check failure or non-finite value gives `false`; cancellation propagates.
-fn point_within_edge_curve(
-    k: &Kernel,
-    edge_curve: &Curve,
-    range: Extent1d,
-    p: Point3,
-    tol: f64,
-) -> Result<bool> {
+fn point_within_edge_curve(k: &Kernel, edge_curve: &Curve, range: Extent1d, p: Point3, tol: f64) -> Result<bool> {
     let Some(near) = optional_check(curve_closest_point(k, edge_curve, p))? else {
         return Ok(false);
     };
-    let Some(q) = optional_check(edge_curve.evaluate_point(k, range.clamp_value(near.parameter)))?
-    else {
+    let Some(q) = optional_check(edge_curve.evaluate_point(k, range.clamp_value(near.parameter)))? else {
         return Ok(false);
     };
     // A non-finite distance or tolerance refuses the merge rather than passing it.
@@ -513,10 +472,7 @@ fn run_within_edge<O: ClassObject>(
 }
 
 /// The edge, with its B-rep, that classification `pc` names when it is an edge.
-fn edge_class<'g, O: ClassObject>(
-    g: &'g impl ClassGeometry<O>,
-    pc: &PointClassification<O>,
-) -> Option<(&'g Brep, EdgeId)> {
+fn edge_class<'g, O: ClassObject>(g: &'g impl ClassGeometry<O>, pc: &PointClassification<O>) -> Option<(&'g Brep, EdgeId)> {
     if pc.point_class() != PointClassType::Edge {
         return None;
     }
@@ -529,11 +485,7 @@ fn same_class<O: ClassObject>(a: &PointClassification<O>, b: &PointClassificatio
 }
 
 /// Merges interval `ll` of `cc` with interval `ll + 1`, optionally updating its middle.
-fn merge_interval_with_next<O: ClassObject>(
-    cc: &mut CurveClassification<O>,
-    ll: usize,
-    new_mid: Option<PointClassification<O>>,
-) -> Result<()> {
+fn merge_interval_with_next<O: ClassObject>(cc: &mut CurveClassification<O>, ll: usize, new_mid: Option<PointClassification<O>>) -> Result<()> {
     let next = *cc.at(ll + 1)?;
     let ivl = cc.at_mut(ll)?;
     ivl.end = next.end;
@@ -560,10 +512,7 @@ fn run_read_on_neighbour<O: ClassObject>(
     let (b0, b1) = (on_b.at(ll)?, on_b.at(ll + 1)?);
     let (a0, a1) = (on_a.at(ll)?, on_a.at(ll + 1)?);
     // (on A the split point is no event: one class and object over both intervals)
-    if !(same_class(&a0.mid, &a1.mid)
-        && same_class(&a0.end, &a0.mid)
-        && same_class(&a1.start, &a0.mid))
-    {
+    if !(same_class(&a0.mid, &a1.mid) && same_class(&a0.end, &a0.mid) && same_class(&a1.start, &a0.mid)) {
         return Ok(None);
     }
     let (Some(m0), Some(m1)) = (edge_class(g, &b0.mid), edge_class(g, &b1.mid)) else {
@@ -630,28 +579,20 @@ fn other_event_at_point<O: ClassObject>(
                     continue;
                 }
                 k.check_cancelled(OP_MERGE)?;
-                let (Some(oi1), Some(oi2)) =
-                    (optional_check(oc1.at(oll))?, optional_check(oc2.at(oll))?)
-                else {
+                let (Some(oi1), Some(oi2)) = (optional_check(oc1.at(oll))?, optional_check(oc2.at(oll))?) else {
                     return Ok(true);
                 };
                 if !can_imprint(oi1.mid.point_class()) || !can_imprint(oi2.mid.point_class()) {
                     continue;
                 }
-                for (t_end, pc1, pc2) in [
-                    (oi1.interval.min(), &oi1.start, &oi2.start),
-                    (oi1.interval.max(), &oi1.end, &oi2.end),
-                ] {
+                for (t_end, pc1, pc2) in [(oi1.interval.min(), &oi1.start, &oi2.start), (oi1.interval.max(), &oi1.end, &oi2.end)] {
                     if !can_imprint(pc1.point_class()) || !can_imprint(pc2.point_class()) {
                         continue;
                     }
                     let Some(Some(q)) = optional_check(point_of(k, g, oc1, t_end))? else {
                         return Ok(true);
                     };
-                    let (Some(t1), Some(t2)) = (
-                        optional_check(pc1.obj_zone_tol_3d(k, g))?,
-                        optional_check(pc2.obj_zone_tol_3d(k, g))?,
-                    ) else {
+                    let (Some(t1), Some(t2)) = (optional_check(pc1.obj_zone_tol_3d(k, g))?, optional_check(pc2.obj_zone_tol_3d(k, g))?) else {
                         return Ok(true);
                     };
                     if !t1.is_finite() || !t2.is_finite() {
@@ -684,23 +625,15 @@ fn same_edge_split_on_neighbour<O: ClassObject>(
     on_a: &CurveClassification<O>,
 ) -> Result<bool> {
     let (_, _, ll) = at;
-    let (Some(b0), Some(b1), Some(a0), Some(a1)) = (
-        optional_check(on_b.at(ll))?,
-        optional_check(on_b.at(ll + 1))?,
-        optional_check(on_a.at(ll))?,
-        optional_check(on_a.at(ll + 1))?,
-    ) else {
+    let (Some(b0), Some(b1), Some(a0), Some(a1)) =
+        (optional_check(on_b.at(ll))?, optional_check(on_b.at(ll + 1))?, optional_check(on_a.at(ll))?, optional_check(on_a.at(ll + 1))?)
+    else {
         return Ok(false);
     };
-    if !(can_imprint(a0.mid.point_class())
-        && same_class(&a0.mid, &a1.mid)
-        && same_class(&a0.end, &a0.mid)
-        && same_class(&a1.start, &a0.mid))
-    {
+    if !(can_imprint(a0.mid.point_class()) && same_class(&a0.mid, &a1.mid) && same_class(&a0.end, &a0.mid) && same_class(&a1.start, &a0.mid)) {
         return Ok(false);
     }
-    let (Some((eb, e_id)), Some((eb1, e_id1))) = (edge_class(g, &b0.mid), edge_class(g, &b1.mid))
-    else {
+    let (Some((eb, e_id)), Some((eb1, e_id1))) = (edge_class(g, &b0.mid), edge_class(g, &b1.mid)) else {
         return Ok(false);
     };
     if !core::ptr::eq(eb, eb1) || e_id != e_id1 || !same_class(&b0.end, &b1.start) {
@@ -712,10 +645,7 @@ fn same_edge_split_on_neighbour<O: ClassObject>(
     if !core::ptr::eq(gb, eb) || g_id == e_id {
         return Ok(false);
     }
-    let (Some(e_tol), Some(split_tol)) = (
-        optional_check(b0.mid.obj_zone_tol_3d(k, g))?,
-        optional_check(b0.end.obj_zone_tol_3d(k, g))?,
-    ) else {
+    let (Some(e_tol), Some(split_tol)) = (optional_check(b0.mid.obj_zone_tol_3d(k, g))?, optional_check(b0.end.obj_zone_tol_3d(k, g))?) else {
         return Ok(false);
     };
     if !e_tol.is_finite() || !split_tol.is_finite() {
@@ -1029,10 +959,7 @@ fn proved_outside_trim<O: ClassObject>(
         return Ok(false);
     };
     let eval_t = {
-        let near_min = match edge_of(brep, e_handle)
-            .and_then(|(b, eid)| b.edge(eid).ok())
-            .and_then(|rec| rec.curve.as_ref())
-        {
+        let near_min = match edge_of(brep, e_handle).and_then(|(b, eid)| b.edge(eid).ok()).and_then(|rec| rec.curve.as_ref()) {
             Some(c) => {
                 let p0 = c.evaluate_point(k, e_ivl.min())?;
                 let p1 = c.evaluate_point(k, e_ivl.max())?;
@@ -1041,11 +968,7 @@ fn proved_outside_trim<O: ClassObject>(
             None => true,
         };
         let span = e_ivl.max() - e_ivl.min();
-        if near_min {
-            e_ivl.min() + 0.01 * span
-        } else {
-            e_ivl.max() - 0.01 * span
-        }
+        if near_min { e_ivl.min() + 0.01 * span } else { e_ivl.max() - 0.01 * span }
     };
     let binorm_3d = match brep.edgeuse_evaluate_binormal(k, eu_handle, eval_t) {
         Ok(b) if b.is_initialized() => b,
@@ -1068,19 +991,7 @@ fn proved_outside_trim<O: ClassObject>(
     }
 
     // 2. Certified 3D half-space proof against any planar neighbour face `Z` of `E`.
-    if proved_outside_planar_neighbour(
-        k,
-        brep,
-        b_e,
-        eid,
-        fe_id,
-        e_tol,
-        binorm_3d,
-        binorm_len,
-        curve_3d_handle,
-        interval,
-        adj_interval,
-    )? {
+    if proved_outside_planar_neighbour(k, brep, b_e, eid, fe_id, e_tol, binorm_3d, binorm_len, curve_3d_handle, interval, adj_interval)? {
         return Ok(true);
     }
 
@@ -1136,11 +1047,7 @@ fn proved_outside_trim<O: ClassObject>(
     if !cos_align.is_finite() || cos_align.abs() <= 0.5 {
         return Ok(false);
     }
-    let n_in = if cos_align > 0.0 {
-        n_left
-    } else {
-        (-n_left.0, -n_left.1)
-    };
+    let n_in = if cos_align > 0.0 { n_left } else { (-n_left.0, -n_left.1) };
 
     let Some(uv_crv) = brep.curve(uv_handle) else {
         return Ok(false);
@@ -1162,17 +1069,12 @@ fn proved_outside_trim<O: ClassObject>(
         return Ok(false);
     }
     let signed_inward = |q: Point3| (q.x - a_uv.x) * n_in.0 + (q.y - a_uv.y) * n_in.1;
-    let round_err = |q: Point3, err: f64| {
-        trim_eps + 2.0 * err + ((q.x - a_uv.x).abs() + (q.y - a_uv.y).abs()) * gamma(6)
-    };
+    let round_err = |q: Point3, err: f64| trim_eps + 2.0 * err + ((q.x - a_uv.x).abs() + (q.y - a_uv.y).abs()) * gamma(6);
 
     // Ensure `uv_crv` lies on the same periodic copy of `trim_uv` at vertex `V`.
     let q_v = uv_crv.evaluate_point(k, v_t)?;
     let t_along = ((q_v.x - a_uv.x) * dx + (q_v.y - a_uv.y) * dy) / (seg_len * seg_len);
-    if !t_along.is_finite()
-        || !(-0.01..=1.01).contains(&t_along)
-        || signed_inward(q_v).abs() > 1e-3 * seg_len.max(1.0)
-    {
+    if !t_along.is_finite() || !(-0.01..=1.01).contains(&t_along) || signed_inward(q_v).abs() > 1e-3 * seg_len.max(1.0) {
         return Ok(false);
     }
 
@@ -1253,10 +1155,9 @@ pub(super) fn drop_grazing_edge_spurs<O: ClassObject>(
                 let uv_on = |list: &[O]| at.and_then(|j| list.get(j).copied());
                 for ll in 0..c1.size() {
                     k.check_cancelled(OP_SPUR)?;
-                    for (e_is_1, (on_e, on_f), (fe_handle, ff_handle), uv_handle) in [
-                        (true, (c1, c2), (*f1, *f2), uv_on(cc_uv1)),
-                        (false, (c2, c1), (*f2, *f1), uv_on(cc_uv2)),
-                    ] {
+                    for (e_is_1, (on_e, on_f), (fe_handle, ff_handle), uv_handle) in
+                        [(true, (c1, c2), (*f1, *f2), uv_on(cc_uv1)), (false, (c2, c1), (*f2, *f1), uv_on(cc_uv2))]
+                    {
                         let Some(curve_3d_handle) = on_e.curve() else {
                             continue;
                         };
@@ -1283,34 +1184,20 @@ pub(super) fn drop_grazing_edge_spurs<O: ClassObject>(
                         let (p_is_start, v_t, p_t) = match (start_v, end_v) {
                             (Some(_), None)
                                 if ivl_e.end.point_class() == PointClassType::Edge
-                                    && end_on_edge(
-                                        g,
-                                        ends,
-                                        ivl_e.end.point_class(),
-                                        ivl_e.end.object(),
-                                    ) =>
+                                    && end_on_edge(g, ends, ivl_e.end.point_class(), ivl_e.end.object()) =>
                             {
                                 (false, ivl_e.interval.min(), ivl_e.interval.max())
                             }
                             (None, Some(_))
                                 if ivl_e.start.point_class() == PointClassType::Edge
-                                    && end_on_edge(
-                                        g,
-                                        ends,
-                                        ivl_e.start.point_class(),
-                                        ivl_e.start.object(),
-                                    ) =>
+                                    && end_on_edge(g, ends, ivl_e.start.point_class(), ivl_e.start.object()) =>
                             {
                                 (true, ivl_e.interval.max(), ivl_e.interval.min())
                             }
                             _ => continue,
                         };
                         // Adjacent interval across the free end `p_end` must leave `fe` outside.
-                        let adj_ll = if p_is_start {
-                            ll.checked_sub(1)
-                        } else {
-                            (ll + 1 < on_e.size()).then_some(ll + 1)
-                        };
+                        let adj_ll = if p_is_start { ll.checked_sub(1) } else { (ll + 1 < on_e.size()).then_some(ll + 1) };
                         let Some(adj_ll) = adj_ll else {
                             continue;
                         };
@@ -1340,30 +1227,20 @@ pub(super) fn drop_grazing_edge_spurs<O: ClassObject>(
                         };
                         let mut supported_by_z = false;
                         for (of1, of2, _, ofi, _) in intersections.iter() {
-                            let (z_handle, f_handle, z_is_1) = if e_is_1 {
-                                (*of1, *of2, true)
-                            } else {
-                                (*of2, *of1, false)
-                            };
+                            let (z_handle, f_handle, z_is_1) = if e_is_1 { (*of1, *of2, true) } else { (*of2, *of1, false) };
                             let Some((ob_f, of_id)) = face_of(g, f_handle) else {
                                 continue;
                             };
                             let Some((ob_z, oz_id)) = face_of(g, z_handle) else {
                                 continue;
                             };
-                            if !core::ptr::eq(ob_f, ff_brep)
-                                || of_id != ff_id
-                                || !core::ptr::eq(ob_z, b_e)
-                                || !zs.contains(&oz_id)
-                            {
+                            if !core::ptr::eq(ob_f, ff_brep) || of_id != ff_id || !core::ptr::eq(ob_z, b_e) || !zs.contains(&oz_id) {
                                 continue;
                             }
                             let ccs = if z_is_1 { &ofi.cc1 } else { &ofi.cc2 };
                             for occ in ccs {
                                 for oll in 0..occ.size() {
-                                    if let Some((ob, oe)) =
-                                        occ.at(oll)?.mid.object().and_then(|o| edge_of(g, o))
-                                    {
+                                    if let Some((ob, oe)) = occ.at(oll)?.mid.object().and_then(|o| edge_of(g, o)) {
                                         if core::ptr::eq(ob, b_e) && oe == eid {
                                             supported_by_z = true;
                                             break;
@@ -1391,8 +1268,7 @@ pub(super) fn drop_grazing_edge_spurs<O: ClassObject>(
                         let e_tol = ivl_e.mid.obj_zone_tol_3d(k, g)?;
                         let mut other_event_at_p = false;
                         'scan: for (opi, (_, _, _, ofi, _)) in intersections.iter().enumerate() {
-                            for (oci, (oc1, oc2)) in ofi.cc1.iter().zip(ofi.cc2.iter()).enumerate()
-                            {
+                            for (oci, (oc1, oc2)) in ofi.cc1.iter().zip(ofi.cc2.iter()).enumerate() {
                                 if oc1.size() != oc2.size() {
                                     continue;
                                 }
@@ -1401,26 +1277,18 @@ pub(super) fn drop_grazing_edge_spurs<O: ClassObject>(
                                         continue;
                                     }
                                     let (oi1, oi2) = (oc1.at(oll)?, oc2.at(oll)?);
-                                    if !can_imprint(oi1.mid.point_class())
-                                        || !can_imprint(oi2.mid.point_class())
-                                    {
+                                    if !can_imprint(oi1.mid.point_class()) || !can_imprint(oi2.mid.point_class()) {
                                         continue;
                                     }
-                                    for (t_end, pc1, pc2) in [
-                                        (oi1.interval.min(), &oi1.start, &oi2.start),
-                                        (oi1.interval.max(), &oi1.end, &oi2.end),
-                                    ] {
-                                        if !can_imprint(pc1.point_class())
-                                            || !can_imprint(pc2.point_class())
-                                        {
+                                    for (t_end, pc1, pc2) in [(oi1.interval.min(), &oi1.start, &oi2.start), (oi1.interval.max(), &oi1.end, &oi2.end)]
+                                    {
+                                        if !can_imprint(pc1.point_class()) || !can_imprint(pc2.point_class()) {
                                             continue;
                                         }
                                         let Some(q) = point_of(k, g, oc1, t_end)? else {
                                             continue;
                                         };
-                                        let q_tol = e_tol
-                                            .max(pc1.obj_zone_tol_3d(k, g)?)
-                                            .max(pc2.obj_zone_tol_3d(k, g)?);
+                                        let q_tol = e_tol.max(pc1.obj_zone_tol_3d(k, g)?).max(pc2.obj_zone_tol_3d(k, g)?);
                                         if q.distance(p_pt) <= q_tol {
                                             other_event_at_p = true;
                                             break 'scan;
@@ -1504,17 +1372,9 @@ mod tests {
         assert_eq!(optional_check::<i32>(Err(non_cancel)).unwrap(), None);
 
         let cancelled = SolidError::cancelled("test");
-        assert!(optional_check::<i32>(Err(cancelled))
-            .unwrap_err()
-            .is_cancelled());
+        assert!(optional_check::<i32>(Err(cancelled)).unwrap_err().is_cancelled());
 
-        let out_of_fuel = SolidError::OutOfFuel {
-            operation: "test",
-            spent: 1,
-            limit: 1,
-        };
-        assert!(optional_check::<i32>(Err(out_of_fuel))
-            .unwrap_err()
-            .is_cancelled());
+        let out_of_fuel = SolidError::OutOfFuel { operation: "test", spent: 1, limit: 1 };
+        assert!(optional_check::<i32>(Err(out_of_fuel)).unwrap_err().is_cancelled());
     }
 }

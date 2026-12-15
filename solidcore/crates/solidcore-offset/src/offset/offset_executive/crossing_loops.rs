@@ -77,20 +77,20 @@ use std::collections::BTreeMap;
 
 use super::p1::{OffsetExecutive, OffsetOperation};
 use super::p2::OffsetNotifications;
+use crate::curve::curve::Curve;
 use crate::curve::curve::p3::local_curve_intersect;
 use crate::curve::curve::p8::CurveIntersectOptions;
-use crate::curve::curve::Curve;
-use crate::error::{EntityRef, Result, SolidError, SM_ERR_ASSERT_FAILURE, SM_ERR_NULL_POINTER};
+use crate::error::{EntityRef, Result, SM_ERR_ASSERT_FAILURE, SM_ERR_NULL_POINTER, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::object::NotifyOperation;
 use crate::geom::point_set::PointContainment;
 use crate::geom::solution_array::SolutionType;
 use crate::geom::tol::ANG_TOL_DEG;
-use crate::geom::tol::{are_same, brep_zone_tol_3d, SmallTopoType};
+use crate::geom::tol::{SmallTopoType, are_same, brep_zone_tol_3d};
 use crate::geom::vector2d::Point2;
 use crate::intersect::api_intersectors::intersect_faces_read_only;
-use crate::intersect::point_class::{live_owned_surface_global_point_solve, PointClassType};
+use crate::intersect::point_class::{PointClassType, live_owned_surface_global_point_solve};
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
 use crate::nurbs::b_spline_curve::BSplineCurve;
@@ -104,11 +104,9 @@ use crate::surface::surface::exact_pieces::{common_trim_interval, trim_unsnapped
 use crate::surface::surface::p1::{map_to_2d, zone_tol_3d};
 use crate::surface::surface::p4::NoObject;
 use crate::topology::brep::p1 as bp1;
-use crate::topology::brep::p3::{delete_face_with_body_identity, DeleteFaceOptions};
-use crate::topology::brep::p5::{make_edge_in_face, EdgeInFace};
-use crate::topology::brep::p7::{
-    make_face_with_curve_owners, make_face_with_curves_with_kernel_context, FaceCurvesInput,
-};
+use crate::topology::brep::p3::{DeleteFaceOptions, delete_face_with_body_identity};
+use crate::topology::brep::p5::{EdgeInFace, make_edge_in_face};
+use crate::topology::brep::p7::{FaceCurvesInput, make_face_with_curve_owners, make_face_with_curves_with_kernel_context};
 use crate::topology::brep::p9::{make_vertex_loop, make_vertex_split_edge_with_state};
 use crate::topology::edge::{self, NotificationStores, NotifyState};
 use crate::topology::edgeuse::{p1 as eu, p3 as eu3};
@@ -117,14 +115,12 @@ use crate::topology::face::p3 as face3;
 use crate::topology::face::p3::uv_loop_orientation;
 use crate::topology::topology;
 use crate::topology::topology_traverser::face_edges;
-use crate::topology::{
-    loopuse, vertexuse, Brep, EdgeId, EdgeuseId, FaceId, LoopId, LoopuseStart, VertexId,
-};
+use crate::topology::{Brep, EdgeId, EdgeuseId, FaceId, LoopId, LoopuseStart, VertexId, loopuse, vertexuse};
 
 const OP: &str = "offset::offset_executive::crossing_loops::resolve_crossing_loops";
 
-use crate::error::offset::{LoopCrossing, OffsetFailure, WallContact};
 use crate::error::Failure;
+use crate::error::offset::{LoopCrossing, OffsetFailure, WallContact};
 // `SM_ERR_ASSERT_FAILURE`.
 
 /// A stretch of a loop of an offset face between two of its crossings with other loops
@@ -162,14 +158,7 @@ struct LoopStretch {
 /// than merge a face whose loops cross; `crossing` names the configuration. The face is
 /// named by `resolve_crossing_loops`, which knows the input face it comes from.
 fn unresolved(crossing: LoopCrossing) -> SolidError {
-    Failure::new(
-        OP,
-        OffsetFailure::LoopsCross {
-            face: None,
-            crossing,
-        },
-    )
-    .into_error()
+    Failure::new(OP, OffsetFailure::LoopsCross { face: None, crossing }).into_error()
 }
 
 /// Loops of an offset face that touch without crossing (`sm_WallsTouch`, fork a759622):
@@ -177,14 +166,7 @@ fn unresolved(crossing: LoopCrossing) -> SolidError {
 /// along a line (or over a stretch). No face is bounded there, and the offset is refused
 /// with `SM_ERR_OFFSET_WALLS_TOUCH`; `contact` names the configuration.
 fn walls_touch(contact: WallContact) -> SolidError {
-    Failure::new(
-        OP,
-        OffsetFailure::WallsTouch {
-            face: None,
-            contact,
-        },
-    )
-    .into_error()
+    Failure::new(OP, OffsetFailure::WallsTouch { face: None, contact }).into_error()
 }
 
 /// Where edge uses `a` and `b` of different loops meet (`sm_LoopContact`, fork a759622):
@@ -207,19 +189,10 @@ fn curve_tangent(k: &Kernel, curve: &Curve, t: f64, from_left: bool) -> Result<V
 /// of its edge use `on` (at edge parameter `t`) (`sm_LoopDirectionsAt`, fork a759622):
 /// both ways along `on`'s curve where `p` lies inside the edge; where `p` is a vertex of
 /// the loop (within `tol_3d`), along each of the loop's edges from it.
-fn loop_directions_at(
-    k: &Kernel,
-    b: &Brep,
-    loop_edgeuses: &[EdgeuseId],
-    on: EdgeuseId,
-    t: f64,
-    p: Point3,
-    tol_3d: f64,
-) -> Result<Vec<Vec3>> {
+fn loop_directions_at(k: &Kernel, b: &Brep, loop_edgeuses: &[EdgeuseId], on: EdgeuseId, t: f64, p: Point3, tol_3d: f64) -> Result<Vec<Vec3>> {
     let mut dirs = Vec::new();
     let on_edge = edge_of(b, on)?;
-    if p.distance(vertex_point(b, edge::start_vertex(b, on_edge)?)?) > tol_3d
-        && p.distance(vertex_point(b, edge::end_vertex(b, on_edge)?)?) > tol_3d
+    if p.distance(vertex_point(b, edge::start_vertex(b, on_edge)?)?) > tol_3d && p.distance(vertex_point(b, edge::end_vertex(b, on_edge)?)?) > tol_3d
     {
         let d = curve_tangent(k, edge_curve(b, on_edge)?, t, true)?;
         dirs.push(d);
@@ -320,14 +293,7 @@ struct CrossingInputs<'a> {
 /// that the moved outer rim of a cone's top passes at a shallow angle, the lens between
 /// them no wider than the body's tolerance, is such a pair; a single tangent contact, or
 /// two within the tolerance of each other, is still a touch.
-fn crossed_again_apart(
-    kernel: &Kernel,
-    b: &Brep,
-    inp: &CrossingInputs<'_>,
-    contacts: &[LoopContact],
-    c: &LoopContact,
-    p: Point3,
-) -> Result<bool> {
+fn crossed_again_apart(kernel: &Kernel, b: &Brep, inp: &CrossingInputs<'_>, contacts: &[LoopContact], c: &LoopContact, p: Point3) -> Result<bool> {
     let loops = (*at(inp.loop_of, c.a)?, *at(inp.loop_of, c.b)?);
     for other in contacts {
         if (*at(inp.loop_of, other.a)?, *at(inp.loop_of, other.b)?) != loops {
@@ -365,14 +331,7 @@ struct StretchInputs<'a> {
 /// # Errors
 ///
 /// Those of the curve and surface evaluations.
-fn side_left_at_crossing(
-    kernel: &Kernel,
-    b: &Brep,
-    f: FaceId,
-    s: &LoopStretch,
-    other: usize,
-    inp: &StretchInputs<'_>,
-) -> Result<Option<bool>> {
+fn side_left_at_crossing(kernel: &Kernel, b: &Brep, f: FaceId, s: &LoopStretch, other: usize, inp: &StretchInputs<'_>) -> Result<Option<bool>> {
     // the crossing it starts at, else the one it ends at, and whether it is its start
     let (node, at_start) = if s.start >= 0 {
         (s.start, true)
@@ -401,22 +360,13 @@ fn side_left_at_crossing(
     // the stretch's edge parameter at the crossing: its loop runs from `lo` to `hi` where
     // its edge use runs with the edge
     let from_lo = s.same == at_start;
-    let leaving = if from_lo {
-        curve_tangent(kernel, own, s.lo, false)?
-    } else {
-        -curve_tangent(kernel, own, s.hi, true)?
-    };
+    let leaving = if from_lo { curve_tangent(kernel, own, s.lo, false)? } else { -curve_tangent(kernel, own, s.hi, true)? };
     let other_use = *at(inp.edgeuses, gg)?;
     let tangent = curve_tangent(kernel, edge_curve(b, edge_of(b, other_use)?)?, t, true)?;
-    let along = if eu::orientation(b, other_use)? == OrientType::Same {
-        tangent
-    } else {
-        -tangent
-    };
+    let along = if eu::orientation(b, other_use)? == OrientType::Same { tangent } else { -tangent };
     let uv3 = at(inp.uvs, gg)?.evaluate_point(kernel, t)?;
     let surface = present(b.face(f)?.surface.as_ref(), FACE_NO_SURFACE)?;
-    let normal =
-        surface.evaluate_normal(kernel, Point2::new(uv3.x, uv3.y), Side::Left, Side::Left)?;
+    let normal = surface.evaluate_normal(kernel, Point2::new(uv3.x, uv3.y), Side::Left, Side::Left)?;
     let turn = normal.dot(along.cross(leaving));
     // the triple product's rounding is within a few units in the last place of the
     // product of the lengths
@@ -433,23 +383,13 @@ fn side_left_at_crossing(
 /// different loops is found first (in UV space, as `SmFace` test #38 finds them), loops
 /// that touch at any of them are refused (`SM_ERR_OFFSET_WALLS_TOUCH`), then a crossing
 /// at a loop vertex is refused (`SM_ERR_BAD_INTERSECTIONS`) and the rest cut the loops.
-fn cut_at_crossings_refusing_touch(
-    kernel: &Kernel,
-    b: &Brep,
-    f: FaceId,
-    inp: &CrossingInputs<'_>,
-    cuts: &mut [Vec<(f64, i64)>],
-) -> Result<i64> {
+fn cut_at_crossings_refusing_touch(kernel: &Kernel, b: &Brep, f: FaceId, inp: &CrossingInputs<'_>, cuts: &mut [Vec<(f64, i64)>]) -> Result<i64> {
     let (edgeuses, uvs, loop_of, tol_3d) = (inp.edgeuses, inp.uvs, inp.loop_of, inp.tol_3d);
     // Where edge uses of different loops meet, in UV space; of a face of one loop, where
     // its edge uses meet away from the vertices they share.
     let mut contacts: Vec<LoopContact> = Vec::new();
     for aa in 0..edgeuses.len() {
-        let first_b = if inp.one_loop {
-            aa + 1
-        } else {
-            *at(inp.first_of_loop, *at(loop_of, aa)? + 1)?
-        };
+        let first_b = if inp.one_loop { aa + 1 } else { *at(inp.first_of_loop, *at(loop_of, aa)? + 1)? };
         for bb in first_b..edgeuses.len() {
             let (uv_a, uv_b) = (at(uvs, aa)?, at(uvs, bb)?);
             let solutions = uv_a.global_curve_intersect(
@@ -460,11 +400,7 @@ fn cut_at_crossings_refusing_touch(
                 inp.uv_tol,
                 &CurveIntersectOptions::<NoObject>::default(),
             )?;
-            let shared = if inp.one_loop {
-                shared_vertex_points(b, *at(edgeuses, aa)?, *at(edgeuses, bb)?)?
-            } else {
-                Vec::new()
-            };
+            let shared = if inp.one_loop { shared_vertex_points(b, *at(edgeuses, aa)?, *at(edgeuses, bb)?)? } else { Vec::new() };
             for solution in solutions.as_slice() {
                 // a single touch at a shared vertex is the loop's own corner; a run along
                 // from it still goes on to the refusal below
@@ -483,19 +419,11 @@ fn cut_at_crossings_refusing_touch(
                 }
                 let (mut t_a, mut t_b) = (solution.start.param(0)?, solution.start.param(1)?);
                 if inp.shallow_crossings {
-                    let edges = [
-                        edge_of(b, *at(edgeuses, aa)?)?,
-                        edge_of(b, *at(edgeuses, bb)?)?,
-                    ];
+                    let edges = [edge_of(b, *at(edgeuses, aa)?)?, edge_of(b, *at(edgeuses, bb)?)?];
                     let spans = [uv_a.natural_interval(), uv_b.natural_interval()];
                     (t_a, t_b) = polished_contact(kernel, b, edges, spans, [t_a, t_b], tol_3d)?;
                 }
-                contacts.push(LoopContact {
-                    a: aa,
-                    b: bb,
-                    t_a,
-                    t_b,
-                });
+                contacts.push(LoopContact { a: aa, b: bb, t_a, t_b });
             }
         }
     }
@@ -507,37 +435,15 @@ fn cut_at_crossings_refusing_touch(
     // resolved.
     let surface = present(b.face(f)?.surface.as_ref(), FACE_NO_SURFACE)?;
     for c in &contacts {
-        let (e_a, e_b) = (
-            edge_of(b, *at(edgeuses, c.a)?)?,
-            edge_of(b, *at(edgeuses, c.b)?)?,
-        );
+        let (e_a, e_b) = (edge_of(b, *at(edgeuses, c.a)?)?, edge_of(b, *at(edgeuses, c.b)?)?);
         let p_a = edge_curve(b, e_a)?.evaluate_point(kernel, c.t_a)?;
         let p_b = edge_curve(b, e_b)?.evaluate_point(kernel, c.t_b)?;
         let uv3 = at(uvs, c.a)?.evaluate_point(kernel, c.t_a)?;
-        let normal =
-            surface.evaluate_normal(kernel, Point2::new(uv3.x, uv3.y), Side::Left, Side::Left)?;
-        let dirs_a = loop_directions_at(
-            kernel,
-            b,
-            at(inp.loop_edgeuses, *at(loop_of, c.a)?)?,
-            *at(edgeuses, c.a)?,
-            c.t_a,
-            p_a,
-            tol_3d,
-        )?;
-        let dirs_b = loop_directions_at(
-            kernel,
-            b,
-            at(inp.loop_edgeuses, *at(loop_of, c.b)?)?,
-            *at(edgeuses, c.b)?,
-            c.t_b,
-            p_b,
-            tol_3d,
-        )?;
+        let normal = surface.evaluate_normal(kernel, Point2::new(uv3.x, uv3.y), Side::Left, Side::Left)?;
+        let dirs_a = loop_directions_at(kernel, b, at(inp.loop_edgeuses, *at(loop_of, c.a)?)?, *at(edgeuses, c.a)?, c.t_a, p_a, tol_3d)?;
+        let dirs_b = loop_directions_at(kernel, b, at(inp.loop_edgeuses, *at(loop_of, c.b)?)?, *at(edgeuses, c.b)?, c.t_b, p_b, tol_3d)?;
         if loop_touches_at(&dirs_a, &dirs_b, normal)?
-            && !(inp.shallow_crossings
-                && !loop_turns_back_at(&dirs_a, &dirs_b, normal)?
-                && crossed_again_apart(kernel, b, inp, &contacts, c, p_a)?)
+            && !(inp.shallow_crossings && !loop_turns_back_at(&dirs_a, &dirs_b, normal)? && crossed_again_apart(kernel, b, inp, &contacts, c, p_a)?)
         {
             if inp.only_clear_crossings {
                 return Ok(0);
@@ -549,10 +455,7 @@ fn cut_at_crossings_refusing_touch(
     // The crossings: where each edge use is cut.
     let mut num_crossings: i64 = 0;
     for c in &contacts {
-        let (e_a, e_b) = (
-            edge_of(b, *at(edgeuses, c.a)?)?,
-            edge_of(b, *at(edgeuses, c.b)?)?,
-        );
+        let (e_a, e_b) = (edge_of(b, *at(edgeuses, c.a)?)?, edge_of(b, *at(edgeuses, c.b)?)?);
         let p_a = edge_curve(b, e_a)?.evaluate_point(kernel, c.t_a)?;
         let p_b = edge_curve(b, e_b)?.evaluate_point(kernel, c.t_b)?;
         if p_a.distance(vertex_point(b, edge::start_vertex(b, e_a)?)?) <= tol_3d
@@ -588,35 +491,17 @@ fn cut_at_crossings_refusing_touch(
 ///
 /// A cancellation or spent work budget ([`SolidError::is_cancelled`]); an edge with no
 /// curve, which the contact's check after it reads as well.
-fn polished_contact(
-    kernel: &Kernel,
-    b: &Brep,
-    edges: [EdgeId; 2],
-    spans: [Extent1d; 2],
-    t: [f64; 2],
-    tol_3d: f64,
-) -> Result<(f64, f64)> {
+fn polished_contact(kernel: &Kernel, b: &Brep, edges: [EdgeId; 2], spans: [Extent1d; 2], t: [f64; 2], tol_3d: f64) -> Result<(f64, f64)> {
     let curves = [edge_curve(b, edges[0])?, edge_curve(b, edges[1])?];
     polished_or_found(nearer_contact(kernel, curves, spans, t, tol_3d), t)
 }
 
 /// (not upstream, solidcraft#32075) The intersection of `curves` near `t` that
 /// [`polished_contact`] keeps, or `None`.
-fn nearer_contact(
-    kernel: &Kernel,
-    [curve_a, curve_b]: [&Curve; 2],
-    spans: [Extent1d; 2],
-    t: [f64; 2],
-    tol_3d: f64,
-) -> Result<Option<(f64, f64)>> {
-    let (p, q) = (
-        curve_a.evaluate_point(kernel, t[0])?,
-        curve_b.evaluate_point(kernel, t[1])?,
-    );
+fn nearer_contact(kernel: &Kernel, [curve_a, curve_b]: [&Curve; 2], spans: [Extent1d; 2], t: [f64; 2], tol_3d: f64) -> Result<Option<(f64, f64)>> {
+    let (p, q) = (curve_a.evaluate_point(kernel, t[0])?, curve_b.evaluate_point(kernel, t[1])?);
     let gap = p.distance(q);
-    let found = local_curve_intersect(
-        kernel, curve_a, &spans[0], curve_b, &spans[1], tol_3d, t[0], t[1],
-    )?;
+    let found = local_curve_intersect(kernel, curve_a, &spans[0], curve_b, &spans[1], tol_3d, t[0], t[1])?;
     if let Some(x) = found {
         if x.deviation < gap
             && curve_a.evaluate_point(kernel, x.my_param)?.distance(p) <= tol_3d
@@ -719,12 +604,7 @@ fn classify_one_loop(kernel: &Kernel, stretches: &mut [LoopStretch], uvs: &[Curv
 
 /// The orientation in UV ([`uv_loop_orientation`]) of the loop that `chain`'s stretches close
 /// into, each its UV trim curve trimmed to the stretch.
-fn chain_orientation(
-    kernel: &Kernel,
-    stretches: &[LoopStretch],
-    uvs: &[Curve],
-    chain: &[usize],
-) -> Result<OrientType> {
+fn chain_orientation(kernel: &Kernel, stretches: &[LoopStretch], uvs: &[Curve], chain: &[usize]) -> Result<OrientType> {
     let mut pieces = Vec::new();
     let mut senses = Vec::new();
     for &tt in chain {
@@ -805,9 +685,7 @@ fn trim_interval_mismatch() -> SolidError {
 /// `SM_ERR_NULL_POINTER` of the `NER` it replaces.
 #[track_caller]
 fn defect(why: &'static str) -> SolidError {
-    Failure::new(OP, OffsetFailure::Defect { why })
-        .with_status(SM_ERR_NULL_POINTER)
-        .into_error()
+    Failure::new(OP, OffsetFailure::Defect { why }).with_status(SM_ERR_NULL_POINTER).into_error()
 }
 
 /// `value`, or the defect `why` ([`defect`]): a link or entity of the offset B-rep, or of
@@ -865,53 +743,42 @@ fn index_i64(i: usize) -> Result<i64> {
 const NO_OFFSET: &str = "the offset B-rep is not there, though the executive builds it before \
                          it resolves crossing loops";
 /// Why an offset face has no surface.
-const FACE_NO_SURFACE: &str =
-    "an offset face has no surface, though the offset gives every face it builds one";
+const FACE_NO_SURFACE: &str = "an offset face has no surface, though the offset gives every face it builds one";
 /// Why an offset face has no face use.
-const FACE_NO_FACEUSE: &str =
-    "an offset face has no face use, though the kernel makes every face with its face uses";
+const FACE_NO_FACEUSE: &str = "an offset face has no face use, though the kernel makes every face with its face uses";
 /// Why a face use has no mate.
 const FU_NO_MATE: &str = "a face use has no mate, though the kernel makes face uses in mated pairs";
 /// Why a vertex loop has no vertex use.
 const VLOOP_NO_VU: &str = "a vertex loop use has no vertex use, though the kernel starts every \
                            vertex loop use with one";
 /// Why a vertex use has no vertex.
-const VU_NO_VERTEX: &str =
-    "a vertex use has no vertex, though the kernel links every vertex use to its vertex";
+const VU_NO_VERTEX: &str = "a vertex use has no vertex, though the kernel links every vertex use to its vertex";
 /// Why a loop use has no loop.
-const LU_NO_LOOP: &str =
-    "a loop use has no loop, though the kernel links every loop use to its loop";
+const LU_NO_LOOP: &str = "a loop use has no loop, though the kernel links every loop use to its loop";
 /// Why an edge use has no UV trim curve.
 const EU_NO_UV: &str = "an edge use has no UV trim curve right after the curve was made for it \
                         without an error";
 /// Why an edge use has no edge.
-const EU_NO_EDGE: &str =
-    "an edge use has no edge, though the kernel links every edge use to its edge";
+const EU_NO_EDGE: &str = "an edge use has no edge, though the kernel links every edge use to its edge";
 /// Why an edge use has no mate.
-const EU_NO_MATE: &str =
-    "an edge use has no mate, though the kernel makes edge uses in mated pairs";
+const EU_NO_MATE: &str = "an edge use has no mate, though the kernel makes edge uses in mated pairs";
 /// Why an edge use has no face use.
 const EU_NO_FU: &str = "an edge use of an offset face has no face use, though the kernel makes \
                         every edge use of a face in a loop of its face use";
 /// Why an edge has no edge use.
-const EDGE_NO_EU: &str =
-    "an offset edge has no edge use, though the kernel makes every edge with its uses";
+const EDGE_NO_EU: &str = "an offset edge has no edge use, though the kernel makes every edge with its uses";
 /// Why an offset edge has no curve.
-const EDGE_NO_CURVE: &str =
-    "an offset edge has no curve, though the offset gives every edge it builds one";
+const EDGE_NO_CURVE: &str = "an offset edge has no curve, though the offset gives every edge it builds one";
 /// Why an edge has no vertex at an end.
-const EDGE_NO_VERTEX: &str =
-    "an offset edge has no vertex at an end, though the kernel bounds every edge by its vertices";
+const EDGE_NO_VERTEX: &str = "an offset edge has no vertex at an end, though the kernel bounds every edge by its vertices";
 /// Why a face just built is not returned.
 const NO_NEW_FACE: &str = "the face built from the kept stretches was not returned, though its \
                            construction succeeded";
 
 /// Why a new loop has no stretch.
-const NO_STRETCH: &str =
-    "a new loop has no stretch, though each is closed from at least one kept stretch";
+const NO_STRETCH: &str = "a new loop has no stretch, though each is closed from at least one kept stretch";
 /// Why a new face has no edge loop.
-const FACE_NO_LOOP: &str =
-    "a face just built from loops of stretches has no edge loop, though it was built from one";
+const FACE_NO_LOOP: &str = "a face just built from loops of stretches has no edge loop, though it was built from one";
 
 /// The vertex node of edge use `k`: `-1 - k`.
 fn vertex_node(k: usize) -> Result<i64> {
@@ -929,13 +796,7 @@ fn vertex_node(k: usize) -> Result<i64> {
 /// # Errors
 ///
 /// A cancellation; those of the topology lookups and the curves' evaluations.
-fn loop_crosses_itself(
-    kernel: &Kernel,
-    b: &Brep,
-    loop_edgeuses: &[Vec<EdgeuseId>],
-    tol: f64,
-    sine: f64,
-) -> Result<bool> {
+fn loop_crosses_itself(kernel: &Kernel, b: &Brep, loop_edgeuses: &[Vec<EdgeuseId>], tol: f64, sine: f64) -> Result<bool> {
     let Some(list) = loop_edgeuses.first() else {
         return Ok(false);
     };
@@ -947,24 +808,14 @@ fn loop_crosses_itself(
         }
         let interval = b.edge(e)?.interval;
         let curve = edge_curve(b, e)?;
-        let ends = [
-            curve.evaluate_point(kernel, interval.min())?,
-            curve.evaluate_point(kernel, interval.max())?,
-        ];
+        let ends = [curve.evaluate_point(kernel, interval.min())?, curve.evaluate_point(kernel, interval.max())?];
         edges.push((e, interval, ends, b.edge(e)?.tolerance));
     }
     for (i, (e_a, ivl_a, ends_a, tol_a)) in edges.iter().enumerate() {
         let curve_a = edge_curve(b, *e_a)?;
         for (e_b, ivl_b, ends_b, tol_b) in edges.iter().skip(i + 1) {
             let curve_b = edge_curve(b, *e_b)?;
-            let solutions = match curve_a.global_curve_intersect(
-                kernel,
-                ivl_a,
-                curve_b,
-                ivl_b,
-                tol,
-                &CurveIntersectOptions::<NoObject>::default(),
-            ) {
+            let solutions = match curve_a.global_curve_intersect(kernel, ivl_a, curve_b, ivl_b, tol, &CurveIntersectOptions::<NoObject>::default()) {
                 Ok(solutions) => solutions,
                 Err(e) if e.is_cancelled() => return Err(e),
                 Err(_) => continue,
@@ -976,18 +827,11 @@ fn loop_crosses_itself(
                 }
                 let (t_a, t_b) = (solution.start.param(0)?, solution.start.param(1)?);
                 let p = curve_a.evaluate_point(kernel, t_a)?;
-                if ends_a
-                    .iter()
-                    .chain(ends_b.iter())
-                    .any(|end| p.distance(*end) <= near)
-                {
+                if ends_a.iter().chain(ends_b.iter()).any(|end| p.distance(*end) <= near) {
                     continue;
                 }
-                let tangent = |c: &Curve, t: f64| -> Result<Option<Vec3>> {
-                    Ok(c.evaluate(kernel, t, 1, false, false)?.get(1).copied())
-                };
-                let (Some(d_a), Some(d_b)) = (tangent(curve_a, t_a)?, tangent(curve_b, t_b)?)
-                else {
+                let tangent = |c: &Curve, t: f64| -> Result<Option<Vec3>> { Ok(c.evaluate(kernel, t, 1, false, false)?.get(1).copied()) };
+                let (Some(d_a), Some(d_b)) = (tangent(curve_a, t_a)?, tangent(curve_b, t_b)?) else {
                     continue;
                 };
                 let lengths = d_a.length() * d_b.length();
@@ -1025,13 +869,7 @@ struct Crossing {
 /// (not in the fork, solidcraft#18374) The crossings `cuts` holds (per edge use of
 /// `edgeuses`, whose UV trim curves are `uvs`: its parameter and crossing there), each at
 /// the point of the first edge use cut there.
-fn crossings_of(
-    kernel: &Kernel,
-    b: &Brep,
-    edgeuses: &[EdgeuseId],
-    uvs: &[Curve],
-    cuts: &[Vec<(f64, i64)>],
-) -> Result<Vec<Crossing>> {
+fn crossings_of(kernel: &Kernel, b: &Brep, edgeuses: &[EdgeuseId], uvs: &[Curve], cuts: &[Vec<(f64, i64)>]) -> Result<Vec<Crossing>> {
     let mut found: BTreeMap<i64, (Point3, Point2, Vec<EdgeuseId>)> = BTreeMap::new();
     for (gg, edge_cuts) in cuts.iter().enumerate() {
         let edgeuse = *at(edgeuses, gg)?;
@@ -1050,11 +888,7 @@ fn crossings_of(
     found
         .into_values()
         .map(|(point, uv, uses)| match uses.as_slice() {
-            [a, bb] => Ok(Crossing {
-                point,
-                uv,
-                edgeuses: [*a, *bb],
-            }),
+            [a, bb] => Ok(Crossing { point, uv, edgeuses: [*a, *bb] }),
             _ => Err(unresolved(LoopCrossing::Unmerged)),
         })
         .collect()
@@ -1062,14 +896,7 @@ fn crossings_of(
 
 /// (not in the fork, solidcraft#18301) An edge of face `g` not among `except` that passes
 /// within `tol_3d` of `p`.
-fn edge_through(
-    kernel: &Kernel,
-    b: &Brep,
-    g: FaceId,
-    p: Point3,
-    except: &[EdgeId],
-    tol_3d: f64,
-) -> Result<Option<EdgeId>> {
+fn edge_through(kernel: &Kernel, b: &Brep, g: FaceId, p: Point3, except: &[EdgeId], tol_3d: f64) -> Result<Option<EdgeId>> {
     for e in face_edges(b, g)? {
         if except.contains(&e) {
             continue;
@@ -1093,17 +920,13 @@ struct Meeting {
 }
 
 /// Why a cut made in a wall has no edge.
-const NO_CUT_EDGE: &str =
-    "an edge made in a wall is not returned, though its construction succeeded";
+const NO_CUT_EDGE: &str = "an edge made in a wall is not returned, though its construction succeeded";
 
 /// (not in the fork, solidcraft#18301) The vertices of face `g`'s edges.
 fn face_vertices(b: &Brep, g: FaceId) -> Result<Vec<VertexId>> {
     let mut vertices = Vec::new();
     for e in face_edges(b, g)? {
-        for v in [edge::start_vertex(b, e)?, edge::end_vertex(b, e)?]
-            .into_iter()
-            .flatten()
-        {
+        for v in [edge::start_vertex(b, e)?, edge::end_vertex(b, e)?].into_iter().flatten() {
             if !vertices.contains(&v) {
                 vertices.push(v);
             }
@@ -1122,15 +945,7 @@ fn face_vertices(b: &Brep, g: FaceId) -> Result<Vec<VertexId>> {
 /// closest parameter, taken at the other end of the edge's interval where it lies at one end
 /// of a closed edge (a seam), so that the interval holds the middle's. `None` where an end
 /// or the middle is not on the edge within `tol_3d`, or no such interval is found.
-fn stretch_on_wall(
-    kernel: &Kernel,
-    b: &Brep,
-    wall: EdgeId,
-    from: Point3,
-    mid: Point3,
-    to: Point3,
-    tol_3d: f64,
-) -> Result<Option<(f64, f64)>> {
+fn stretch_on_wall(kernel: &Kernel, b: &Brep, wall: EdgeId, from: Point3, mid: Point3, to: Point3, tol_3d: f64) -> Result<Option<(f64, f64)>> {
     let mut at = [0.0; 3];
     for (slot, p) in at.iter_mut().zip([from, mid, to]) {
         let Some(cp) = closest_point(kernel, b, wall, p)? else {
@@ -1211,8 +1026,7 @@ impl OffsetExecutive {
                 if self.is_kept_offset_face(f) {
                     return Ok(());
                 }
-                self.resolve_crossing_loops_of_face(kernel, original, &mut offset, f, notifications)
-                    .map_err(|e| self.on_input_face(original, f, e))
+                self.resolve_crossing_loops_of_face(kernel, original, &mut offset, f, notifications).map_err(|e| self.on_input_face(original, f, e))
             })
         });
         // (solidcraft#32075) the two far ends of every meeting walked through to another face
@@ -1285,9 +1099,7 @@ impl OffsetExecutive {
             let zone_tol = zone_tol_3d(kernel, surface)?;
             let uv_mid = surface.natural_uv_domain_with_nurb(kernel)?.mid();
             let uv_tol = map_to_2d(kernel, zone_tol, uv_mid, surface)?;
-            let orig_uv_tol = if self.operation() == OffsetOperation::LocalOperation
-                && original.tolerance() > zone_tol
-            {
+            let orig_uv_tol = if self.operation() == OffsetOperation::LocalOperation && original.tolerance() > zone_tol {
                 Some(map_to_2d(kernel, original.tolerance(), uv_mid, surface)?)
             } else {
                 None
@@ -1441,10 +1253,8 @@ impl OffsetExecutive {
             }
             // (not upstream) a loop crossing nowhere bounds the face unless it winds round
             // the other way: the whole face turned inside out
-            let inverted = one_loop
-                && inverted_edge
-                && face3::compute_loop_orientation(kernel, b, f, *at(&loops, 0)?, None, false)?
-                    == OrientType::Opposite;
+            let inverted =
+                one_loop && inverted_edge && face3::compute_loop_orientation(kernel, b, f, *at(&loops, 0)?, None, false)? == OrientType::Opposite;
             if !inverted {
                 return Ok(());
             }
@@ -1483,17 +1293,8 @@ impl OffsetExecutive {
             // other there: a hole's wall, carried up with a moved top, leaving through the
             // side that narrows as it is carried up. The stitch alone cannot close them;
             // each is cut where the two meet once the face's stretches are sorted
-            let parted =
-                self.walls_part_at_crossings(kernel, original, b, f, &crossings, tol_3d)?;
-            self.split_walls_at_crossings(
-                kernel,
-                original,
-                b,
-                f,
-                &crossings,
-                tol_3d,
-                notifications,
-            )?;
+            let parted = self.walls_part_at_crossings(kernel, original, b, f, &crossings, tol_3d)?;
+            self.split_walls_at_crossings(kernel, original, b, f, &crossings, tol_3d, notifications)?;
             // the face is rebuilt from its stretches, each edge new (cut at a crossing, or
             // run the other way round a region turned over): no edge of it is kept as it
             // was ([`OffsetExecutive::keep_unmoved_edges`])
@@ -1538,11 +1339,7 @@ impl OffsetExecutive {
             let edge_cuts = edge_cuts.clone();
             let loop_index = *at(&loop_of, gg)?;
             let first = *at(&first_of_loop, loop_index)?;
-            let prev = if gg == first {
-                *at(&first_of_loop, loop_index + 1)? - 1
-            } else {
-                gg - 1
-            };
+            let prev = if gg == first { *at(&first_of_loop, loop_index + 1)? - 1 } else { gg - 1 };
             let mut from = if same { ivl.min() } else { ivl.max() };
             let mut from_node = vertex_node(prev)?;
             for cc in 0..=edge_cuts.len() {
@@ -1555,8 +1352,7 @@ impl OffsetExecutive {
                 let curve = edge_curve(b, e)?;
                 let from_pt = curve.evaluate_point(kernel, lo)?;
                 let to_pt = curve.evaluate_point(kernel, hi)?;
-                if hi.partial_cmp(&lo) != Some(core::cmp::Ordering::Greater)
-                    || stretch_too_short(from_node, to_node, from_pt.distance(to_pt), tol_3d)
+                if hi.partial_cmp(&lo) != Some(core::cmp::Ordering::Greater) || stretch_too_short(from_node, to_node, from_pt.distance(to_pt), tol_3d)
                 {
                     return Err(unresolved(LoopCrossing::ThreeAtOnePoint));
                 }
@@ -1589,8 +1385,7 @@ impl OffsetExecutive {
         } else {
             for ss in 0..stretches.len() {
                 let stretch = at(&stretches, ss)?;
-                let uv3 = at(&uvs, stretch.uv)?
-                    .evaluate_point(kernel, 0.5 * (stretch.lo + stretch.hi))?;
+                let uv3 = at(&uvs, stretch.uv)?.evaluate_point(kernel, 0.5 * (stretch.lo + stretch.hi))?;
                 let uv = Point2::new(uv3.x, uv3.y);
                 let own_loop = stretch.loop_index;
                 let mut keep = true;
@@ -1600,14 +1395,11 @@ impl OffsetExecutive {
                     if ll == own_loop {
                         continue;
                     }
-                    let mut found =
-                        contains_uv_point(kernel, b, l, None, uv, zone_tol)?.containment;
+                    let mut found = contains_uv_point(kernel, b, l, None, uv, zone_tol)?.containment;
                     // (solidcraft#18301) a stretch within the face's tolerance of the other
                     // loop all along (the lens between two shallow crossings no wider than
                     // the tolerance) lies on the side it leaves its crossing to
-                    if found != PointContainment::Inside
-                        && found != PointContainment::Outside
-                        && self.operation() == OffsetOperation::LocalOperation
+                    if found != PointContainment::Inside && found != PointContainment::Outside && self.operation() == OffsetOperation::LocalOperation
                     {
                         let side = side_left_at_crossing(
                             kernel,
@@ -1615,29 +1407,16 @@ impl OffsetExecutive {
                             f,
                             stretch,
                             ll,
-                            &StretchInputs {
-                                edgeuses: &edgeuses,
-                                loop_of: &loop_of,
-                                uvs: &uvs,
-                                cuts: &cuts,
-                            },
+                            &StretchInputs { edgeuses: &edgeuses, loop_of: &loop_of, uvs: &uvs, cuts: &cuts },
                         )?;
                         if let Some(inside) = side {
-                            found = if inside {
-                                PointContainment::Inside
-                            } else {
-                                PointContainment::Outside
-                            };
+                            found = if inside { PointContainment::Inside } else { PointContainment::Outside };
                         }
                     }
                     if found != PointContainment::Inside && found != PointContainment::Outside {
                         return Err(unresolved(LoopCrossing::StretchUnclassified));
                     }
-                    let wanted = if ll == 0 {
-                        PointContainment::Inside
-                    } else {
-                        PointContainment::Outside
-                    };
+                    let wanted = if ll == 0 { PointContainment::Inside } else { PointContainment::Outside };
                     if found != wanted {
                         keep = false;
                     }
@@ -1653,11 +1432,7 @@ impl OffsetExecutive {
                 // other way: a hole's stretch outside the outer loop and every other hole,
                 // and the outer loop's stretch inside one hole (the region of a hole that ran
                 // out past the moved outer loop).
-                stretch.floor = if own_loop != 0 {
-                    !in_outer && in_inner == 0
-                } else {
-                    in_inner == 1
-                };
+                stretch.floor = if own_loop != 0 { !in_outer && in_inner == 0 } else { in_inner == 1 };
             }
         }
 
@@ -1722,17 +1497,7 @@ impl OffsetExecutive {
         // where they meet, each region between two crossings the loops wind round the other
         // way going with the parts of the two walls above it
         if let Some(crossings) = &passing {
-            self.cut_passing_walls(
-                kernel,
-                original,
-                b,
-                f,
-                &stretches,
-                &floor_loops,
-                crossings,
-                tol_3d,
-                notifications,
-            )?;
+            self.cut_passing_walls(kernel, original, b, f, &stretches, &floor_loops, crossings, tol_3d, notifications)?;
             floor_loops.clear();
         }
 
@@ -1746,10 +1511,7 @@ impl OffsetExecutive {
                 continue;
             }
             for (tt, other) in stretches.iter().enumerate() {
-                if !other.keep
-                    || other.start != stretch.end
-                    || stretch.follows.is_some_and(|f| f != tt)
-                {
+                if !other.keep || other.start != stretch.end || stretch.follows.is_some_and(|f| f != tt) {
                     continue;
                 }
                 if at(&next, ss)?.is_some() {
@@ -1792,9 +1554,7 @@ impl OffsetExecutive {
         }
 
         // Outer loops first (MakeFaceWithCurves takes the first loop for the outer one).
-        let outer_loops: Vec<usize> = (0..new_loops.len())
-            .filter(|&ll| new_loop_is_outer.get(ll).copied().unwrap_or(false))
-            .collect();
+        let outer_loops: Vec<usize> = (0..new_loops.len()).filter(|&ll| new_loop_is_outer.get(ll).copied().unwrap_or(false)).collect();
         // (not in the fork, solidcraft#18278) An island: a new loop of inner loops' stretches
         // only that winds round the way an outer loop does. Where the offsets of a ring of
         // holes overlap their neighbours but leave the ring's middle, the stretches of the
@@ -1813,10 +1573,8 @@ impl OffsetExecutive {
                 }
             }
         }
-        let hole_loops: Vec<usize> = (0..new_loops.len())
-            .filter(|&ll| !new_loop_is_outer.get(ll).copied().unwrap_or(false))
-            .filter(|ll| !islands.contains(ll))
-            .collect();
+        let hole_loops: Vec<usize> =
+            (0..new_loops.len()).filter(|&ll| !new_loop_is_outer.get(ll).copied().unwrap_or(false)).filter(|ll| !islands.contains(ll)).collect();
         // (deviation: SmBrep::MakeFaceFromLoopOnFace is not ported, so a face that
         // comes apart is made one face per outer loop, and only without holes; an island
         // is made first, a face of its one loop, and the holes go to the face around it
@@ -1824,15 +1582,11 @@ impl OffsetExecutive {
         if outer_loops.len() > 1 && !hole_loops.is_empty() {
             return Err(unresolved(LoopCrossing::ComesApartAroundHole));
         }
-        let mut face_loops: Vec<(Vec<usize>, bool)> =
-            islands.iter().map(|&ll| (vec![ll], true)).collect();
+        let mut face_loops: Vec<(Vec<usize>, bool)> = islands.iter().map(|&ll| (vec![ll], true)).collect();
         if outer_loops.len() > 1 {
             face_loops.extend(outer_loops.iter().map(|&ll| (vec![ll], false)));
         } else if !outer_loops.is_empty() {
-            face_loops.push((
-                outer_loops.iter().chain(&hole_loops).copied().collect(),
-                false,
-            ));
+            face_loops.push((outer_loops.iter().chain(&hole_loops).copied().collect(), false));
         }
 
         // The face(s) the old one becomes; none when no stretch of its outer loop bounds
@@ -1846,16 +1600,7 @@ impl OffsetExecutive {
             if !*island && !island_faces.is_empty() {
                 // every hole outside every island, else the face around the ring is not
                 // the hole's (refused as before)
-                holes_outside_islands(
-                    kernel,
-                    b,
-                    &stretches,
-                    &uvs,
-                    &new_loops,
-                    &hole_loops,
-                    &island_faces,
-                    zone_tol,
-                )?;
+                holes_outside_islands(kernel, b, &stretches, &uvs, &new_loops, &hole_loops, &island_faces, zone_tol)?;
                 island_faces.clear();
             }
             let mut input = FaceCurvesInput {
@@ -1878,52 +1623,37 @@ impl OffsetExecutive {
                     let e = edge_of(b, stretch.edgeuse)?;
                     let mut curve_3d = edge_curve(b, e)?.copy(kernel)?;
                     let mut uv_curve = at(&uvs, stretch.uv)?.copy(kernel)?;
-                    let interval = common_trim_interval(
-                        kernel,
-                        &[&curve_3d, &uv_curve],
-                        Extent1d::from_min_max(stretch.lo, stretch.hi),
-                        OP,
-                    )?;
+                    let interval = common_trim_interval(kernel, &[&curve_3d, &uv_curve], Extent1d::from_min_max(stretch.lo, stretch.hi), OP)?;
                     trim_unsnapped(kernel, &mut curve_3d, interval, OP)?;
                     trim_unsnapped(kernel, &mut uv_curve, interval, OP)?;
                     curves_3d.push(Some(curve_3d));
                     curve_sources.push(stretch.edgeuse);
                     uv_curves.push(uv_curve);
-                    input
-                        .orientations
-                        .push(eu::orientation(b, stretch.edgeuse)?);
+                    input.orientations.push(eu::orientation(b, stretch.edgeuse)?);
                 }
             }
             input.curves_3d = Some(curves_3d);
             input.uv_curves = Some(uv_curves);
-            let new_surface =
-                present(b.face(f)?.surface.as_ref(), FACE_NO_SURFACE)?.copy(kernel)?;
+            let new_surface = present(b.face(f)?.surface.as_ref(), FACE_NO_SURFACE)?.copy(kernel)?;
             let region = b.infinite_region();
             let key_of = notifications.result_key_of;
-            let mut stores = NotificationStores {
-                records: &mut *notifications.records,
-                attributes: &mut *notifications.attributes,
-                key_of,
-            };
+            let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
             let mut owners = Vec::new();
-            let made = NotifyState::from_kernel_stores(&mut stores).with_kernel_env(
-                kernel,
-                |kernel, env| {
-                    make_face_with_curve_owners(
-                        kernel,
-                        b,
-                        region,
-                        input,
-                        new_surface,
-                        &uv_domain,
-                        OrientType::Same,
-                        Some(true),
-                        &|face| key_of(EntityRef::Face(face)),
-                        &mut owners,
-                        env,
-                    )
-                },
-            )?;
+            let made = NotifyState::from_kernel_stores(&mut stores).with_kernel_env(kernel, |kernel, env| {
+                make_face_with_curve_owners(
+                    kernel,
+                    b,
+                    region,
+                    input,
+                    new_surface,
+                    &uv_domain,
+                    OrientType::Same,
+                    Some(true),
+                    &|face| key_of(EntityRef::Face(face)),
+                    &mut owners,
+                    env,
+                )
+            })?;
             if owners.len() != curve_sources.len() {
                 return Err(unresolved(LoopCrossing::StretchUnclassified));
             }
@@ -1944,16 +1674,7 @@ impl OffsetExecutive {
             new_faces.push(made_face);
         }
         // islands and no face round them: a hole inside one is still refused
-        holes_outside_islands(
-            kernel,
-            b,
-            &stretches,
-            &uvs,
-            &new_loops,
-            &hole_loops,
-            &island_faces,
-            zone_tol,
-        )?;
+        holes_outside_islands(kernel, b, &stretches, &uvs, &new_loops, &hole_loops, &island_faces, zone_tol)?;
 
         // Fork 1b016ca: the regions the loops wind round the other way that are cavity,
         // each a face on the surface turned over (the loop runs round the region the
@@ -1970,20 +1691,13 @@ impl OffsetExecutive {
                 let e = edge_of(b, stretch.edgeuse)?;
                 let mut curve_3d = edge_curve(b, e)?.copy(kernel)?;
                 let mut uv_curve = at(&uvs, stretch.uv)?.copy(kernel)?;
-                let interval = common_trim_interval(
-                    kernel,
-                    &[&curve_3d, &uv_curve],
-                    Extent1d::from_min_max(stretch.lo, stretch.hi),
-                    OP,
-                )?;
+                let interval = common_trim_interval(kernel, &[&curve_3d, &uv_curve], Extent1d::from_min_max(stretch.lo, stretch.hi), OP)?;
                 trim_unsnapped(kernel, &mut curve_3d, interval, OP)?;
                 trim_unsnapped(kernel, &mut uv_curve, interval, OP)?;
                 curves_3d.push(Some(curve_3d));
                 curve_sources.push(stretch.edgeuse);
                 uv_curves.push(uv_curve);
-                input
-                    .orientations
-                    .push(eu::orientation(b, stretch.edgeuse)?);
+                input.orientations.push(eu::orientation(b, stretch.edgeuse)?);
             }
             // (not in the fork, solidcore#3329) of an offset that opens faces (a shell), only a
             // region under an opening can be the cavity's floor; then a point inside the
@@ -2000,11 +1714,8 @@ impl OffsetExecutive {
                 // it as a strip's ends are
                 let wall_tol = self.approximation_tol_3d().max(b.tolerance()) * 10.0;
                 let passing = strip_result(
-                    crossings_of(kernel, b, &edgeuses, &uvs, &cuts).and_then(|crossings| {
-                        self.walls_pass_round_region(
-                            kernel, original, b, f, &crossings, &stretches, chain, wall_tol,
-                        )
-                    }),
+                    crossings_of(kernel, b, &edgeuses, &uvs, &cuts)
+                        .and_then(|crossings| self.walls_pass_round_region(kernel, original, b, f, &crossings, &stretches, chain, wall_tol)),
                 )?
                 .unwrap_or(false);
                 if !passing {
@@ -2017,34 +1728,26 @@ impl OffsetExecutive {
             }
             input.curves_3d = Some(curves_3d);
             input.uv_curves = Some(uv_curves);
-            let new_surface =
-                present(b.face(f)?.surface.as_ref(), FACE_NO_SURFACE)?.copy(kernel)?;
+            let new_surface = present(b.face(f)?.surface.as_ref(), FACE_NO_SURFACE)?.copy(kernel)?;
             let region = b.infinite_region();
             let key_of = notifications.result_key_of;
-            let mut stores = NotificationStores {
-                records: &mut *notifications.records,
-                attributes: &mut *notifications.attributes,
-                key_of,
-            };
+            let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
             let mut owners = Vec::new();
-            let made = NotifyState::from_kernel_stores(&mut stores).with_kernel_env(
-                kernel,
-                |kernel, env| {
-                    make_face_with_curve_owners(
-                        kernel,
-                        b,
-                        region,
-                        input,
-                        new_surface,
-                        &uv_domain,
-                        OrientType::Opposite,
-                        Some(true),
-                        &|face| key_of(EntityRef::Face(face)),
-                        &mut owners,
-                        env,
-                    )
-                },
-            )?;
+            let made = NotifyState::from_kernel_stores(&mut stores).with_kernel_env(kernel, |kernel, env| {
+                make_face_with_curve_owners(
+                    kernel,
+                    b,
+                    region,
+                    input,
+                    new_surface,
+                    &uv_domain,
+                    OrientType::Opposite,
+                    Some(true),
+                    &|face| key_of(EntityRef::Face(face)),
+                    &mut owners,
+                    env,
+                )
+            })?;
             if owners.len() != curve_sources.len() {
                 return Err(unresolved(LoopCrossing::StretchUnclassified));
             }
@@ -2074,11 +1777,7 @@ impl OffsetExecutive {
         // to the new ones.
         let key_of = notifications.result_key_of;
         for &new_face in &new_faces {
-            let mut stores = NotificationStores {
-                records: &mut *notifications.records,
-                attributes: &mut *notifications.attributes,
-                key_of,
-            };
+            let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
             NotifyState::from_kernel_stores(&mut stores).with_kernel_env(kernel, |_, env| {
                 topology::notify(
                     env.records,
@@ -2100,14 +1799,8 @@ impl OffsetExecutive {
                      reports the slot that owns every edge it makes",
                 )?;
                 let old_edge = edge_of(b, old_eu)?;
-                let new_vertices = [
-                    edge::start_vertex(b, new_edge)?,
-                    edge::end_vertex(b, new_edge)?,
-                ];
-                let old_vertices = [
-                    edge::start_vertex(b, old_edge)?,
-                    edge::end_vertex(b, old_edge)?,
-                ];
+                let new_vertices = [edge::start_vertex(b, new_edge)?, edge::end_vertex(b, new_edge)?];
+                let old_vertices = [edge::start_vertex(b, old_edge)?, edge::end_vertex(b, old_edge)?];
                 let mut pairs = vec![(EntityRef::Edge(old_edge), EntityRef::Edge(new_edge))];
                 for &new_v in &new_vertices {
                     for &old_v in &old_vertices {
@@ -2118,34 +1811,26 @@ impl OffsetExecutive {
                         }
                     }
                 }
-                let mut stores = NotificationStores {
-                    records: &mut *notifications.records,
-                    attributes: &mut *notifications.attributes,
-                    key_of,
-                };
-                NotifyState::from_kernel_stores(&mut stores).with_kernel_env(
-                    kernel,
-                    |_, env| {
-                        for &(old, new) in &pairs {
-                            topology::notify(
-                                env.records,
-                                env.attributes,
-                                env.context.as_deref_mut(),
-                                NotifyOperation::Copy,
-                                key_of(old),
-                                Some(key_of(new)),
-                                None,
-                                None,
-                            )?;
-                        }
-                        Ok(())
-                    },
-                )?;
+                let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
+                NotifyState::from_kernel_stores(&mut stores).with_kernel_env(kernel, |_, env| {
+                    for &(old, new) in &pairs {
+                        topology::notify(
+                            env.records,
+                            env.attributes,
+                            env.context.as_deref_mut(),
+                            NotifyOperation::Copy,
+                            key_of(old),
+                            Some(key_of(new)),
+                            None,
+                            None,
+                        )?;
+                    }
+                    Ok(())
+                })?;
                 let new_eus = b.edge(new_edge)?.edgeuses.clone();
                 for old in [Some(old_eu), eu::mate(b, old_eu)?] {
                     let old = present(old, EU_NO_MATE)?;
-                    let old_orientation =
-                        eu::faceuse_orientation(b, present(eu::faceuse(b, old)?, EU_NO_FU)?)?;
+                    let old_orientation = eu::faceuse_orientation(b, present(eu::faceuse(b, old)?, EU_NO_FU)?)?;
                     let originals = self.edgeuse_to_edgeuses.firsts(old);
                     for &new_eu in &new_eus {
                         let new_fu = present(eu::faceuse(b, new_eu)?, EU_NO_FU)?;
@@ -2201,22 +1886,14 @@ impl OffsetExecutive {
             }
         }
         let body = notifications.result_brep;
-        let mut stores = NotificationStores {
-            records: &mut *notifications.records,
-            attributes: &mut *notifications.attributes,
-            key_of,
-        };
+        let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
         NotifyState::from_kernel_stores(&mut stores).with_kernel_env(kernel, |kernel, env| {
             delete_face_with_body_identity(
                 kernel,
                 b,
                 env,
                 f,
-                DeleteFaceOptions {
-                    delete_edges_vertices: true,
-                    do_region_nesting: true,
-                    region_to_keep: None,
-                },
+                DeleteFaceOptions { delete_edges_vertices: true, do_region_nesting: true, region_to_keep: None },
                 body,
             )
         })?;
@@ -2226,13 +1903,7 @@ impl OffsetExecutive {
     /// (not in the fork, solidcraft#18374) The edges of the other offset faces across the
     /// edge of offset edge use `edgeuse` of face `f`: the offsets, on the faces beside it,
     /// of the original edge it comes from (the walls that edge bounds).
-    fn walls_across(
-        &self,
-        original: &Brep,
-        b: &Brep,
-        f: FaceId,
-        edgeuse: EdgeuseId,
-    ) -> Result<Vec<EdgeId>> {
+    fn walls_across(&self, original: &Brep, b: &Brep, f: FaceId, edgeuse: EdgeuseId) -> Result<Vec<EdgeId>> {
         let mut walls = Vec::new();
         for offset_use in [Some(edgeuse), eu::mate(b, edgeuse)?].into_iter().flatten() {
             for source in self.edgeuse_to_edgeuses.firsts(offset_use) {
@@ -2330,18 +2001,9 @@ impl OffsetExecutive {
     /// # Errors
     ///
     /// Those of the closest points, binormals and normals.
-    fn wall_sides_at(
-        &self,
-        kernel: &Kernel,
-        original: &Brep,
-        b: &mut Brep,
-        f: FaceId,
-        crossing: &Crossing,
-        tol_3d: f64,
-    ) -> Result<Option<[f64; 2]>> {
-        let Ok(normal) = present(b.face(f)?.surface.as_ref(), FACE_NO_SURFACE)?
-            .evaluate_normal(kernel, crossing.uv, Side::Left, Side::Left)?
-            .unitize()
+    fn wall_sides_at(&self, kernel: &Kernel, original: &Brep, b: &mut Brep, f: FaceId, crossing: &Crossing, tol_3d: f64) -> Result<Option<[f64; 2]>> {
+        let Ok(normal) =
+            present(b.face(f)?.surface.as_ref(), FACE_NO_SURFACE)?.evaluate_normal(kernel, crossing.uv, Side::Left, Side::Left)?.unitize()
         else {
             return Ok(None);
         };
@@ -2359,16 +2021,7 @@ impl OffsetExecutive {
                     return Ok(None);
                 }
                 let wall_use = present(b.edge(wall)?.edgeuses.first().copied(), EDGE_NO_EU)?;
-                let into = eu3::evaluate_binormal(
-                    kernel,
-                    b,
-                    wall_use,
-                    cp.parameter,
-                    false,
-                    &eu3::BinormalOptions::default(),
-                )?
-                .binormal
-                .dot(normal);
+                let into = eu3::evaluate_binormal(kernel, b, wall_use, cp.parameter, false, &eu3::BinormalOptions::default())?.binormal.dot(normal);
                 // every wall across one edge use leaves the face the same way
                 if !(into.is_finite() && into != 0.0 && *side * into >= 0.0) {
                     return Ok(None);
@@ -2395,13 +2048,7 @@ impl OffsetExecutive {
     /// onto `new_edge` after splitting a wall edge in offset B-rep `b`, so every surviving
     /// piece keeps its link to the input edge even after another piece is cut away, and drops
     /// the split input edge from `kept_edges`.
-    fn relate_split_wall_edge(
-        &mut self,
-        original: &Brep,
-        b: &Brep,
-        old_edge: EdgeId,
-        new_edge: EdgeId,
-    ) -> Result<()> {
+    fn relate_split_wall_edge(&mut self, original: &Brep, b: &Brep, old_edge: EdgeId, new_edge: EdgeId) -> Result<()> {
         let old_uses = b.edge(old_edge)?.edgeuses.clone();
         let new_uses = b.edge(new_edge)?.edgeuses.clone();
         for old_u in old_uses {
@@ -2471,14 +2118,7 @@ impl OffsetExecutive {
                 key_of: notifications.result_key_of,
             };
             let mut state = NotifyState::from_kernel_stores(&mut stores);
-            let output = make_vertex_split_edge_with_state(
-                kernel,
-                b,
-                e,
-                cp.parameter,
-                &mut state,
-                notifications.result_curve_ref,
-            )?;
+            let output = make_vertex_split_edge_with_state(kernel, b, e, cp.parameter, &mut state, notifications.result_curve_ref)?;
             if let (true, Some(v)) = (output.split, output.vertex) {
                 if let Some([old_e, new_e]) = output.edges {
                     self.relate_split_wall_edge(original, b, old_e, new_e)?;
@@ -2533,9 +2173,7 @@ impl OffsetExecutive {
                             continue;
                         }
                         let ends = [edge::start_vertex(b, e)?, edge::end_vertex(b, e)?];
-                        if ends.iter().any(|&v| {
-                            vertex_point(b, v).is_ok_and(|p| p.distance(crossing.point) <= tol_3d)
-                        }) {
+                        if ends.iter().any(|&v| vertex_point(b, v).is_ok_and(|p| p.distance(crossing.point) <= tol_3d)) {
                             // the wall ends at the crossing already
                             through = None;
                             break;
@@ -2551,14 +2189,7 @@ impl OffsetExecutive {
                         key_of: notifications.result_key_of,
                     };
                     let mut state = NotifyState::from_kernel_stores(&mut stores);
-                    let output = make_vertex_split_edge_with_state(
-                        kernel,
-                        b,
-                        e,
-                        t,
-                        &mut state,
-                        notifications.result_curve_ref,
-                    )?;
+                    let output = make_vertex_split_edge_with_state(kernel, b, e, t, &mut state, notifications.result_curve_ref)?;
                     if !output.split {
                         return Err(unresolved(LoopCrossing::Unmerged));
                     }
@@ -2634,11 +2265,7 @@ impl OffsetExecutive {
             for &ss in chain {
                 let stretch = at(stretches, ss)?;
                 match runs.last_mut() {
-                    Some(run)
-                        if run
-                            .last()
-                            .is_some_and(|r| r.loop_index == stretch.loop_index) =>
-                    {
+                    Some(run) if run.last().is_some_and(|r| r.loop_index == stretch.loop_index) => {
                         run.push(stretch);
                     }
                     _ => runs.push(vec![stretch]),
@@ -2664,18 +2291,11 @@ impl OffsetExecutive {
             let [run_s, run_t] = runs.as_slice() else {
                 return Err(unresolved(LoopCrossing::Unmerged));
             };
-            let (Some(s), Some(s_last), Some(t), Some(t_last)) =
-                (run_s.first(), run_s.last(), run_t.first(), run_t.last())
-            else {
+            let (Some(s), Some(s_last), Some(t), Some(t_last)) = (run_s.first(), run_s.last(), run_t.first(), run_t.last()) else {
                 return Err(unresolved(LoopCrossing::Unmerged));
             };
             // the two runs between the same two crossings, round the lens
-            if s.start < 0
-                || s_last.end < 0
-                || s.start == s_last.end
-                || t.start != s_last.end
-                || t_last.end != s.start
-            {
+            if s.start < 0 || s_last.end < 0 || s.start == s_last.end || t.start != s_last.end || t_last.end != s.start {
                 return Err(unresolved(LoopCrossing::Unmerged));
             }
             if self.floor_is_cavity(kernel, original, b, f, stretches, chain)? {
@@ -2698,17 +2318,12 @@ impl OffsetExecutive {
             let fit = original.tolerance().max(b.tolerance());
             // (a NaN distance is never within the fit: a walk that cannot place its end stops
             // there, and the cut refuses at it)
-            let near = |p: Point3, q: Point3| {
-                matches!(
-                    p.distance(q).partial_cmp(&fit),
-                    Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal)
-                )
-            };
+            let near = |p: Point3, q: Point3| matches!(p.distance(q).partial_cmp(&fit), Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal));
             // (solidcraft#32075) a region whose crossings are the far ends of a meeting walked
             // through from another face: its walls were cut along it there
-            if let Some((_, matched)) = self.walls_cut_through.iter_mut().find(|([p, q], _)| {
-                (near(*p, from) && near(*q, to)) || (near(*p, to) && near(*q, from))
-            }) {
+            if let Some((_, matched)) =
+                self.walls_cut_through.iter_mut().find(|([p, q], _)| (near(*p, from) && near(*q, to)) || (near(*p, to) && near(*q, from)))
+            {
                 *matched = true;
                 continue;
             }
@@ -2732,25 +2347,15 @@ impl OffsetExecutive {
                     walls_t.push((w, r.mid));
                 }
             }
-            if walls_s.is_empty()
-                || walls_t.is_empty()
-                || walls_s
-                    .iter()
-                    .any(|(ws, _)| walls_t.iter().any(|(wt, _)| ws == wt))
-            {
+            if walls_s.is_empty() || walls_t.is_empty() || walls_s.iter().any(|(ws, _)| walls_t.iter().any(|(wt, _)| ws == wt)) {
                 return Err(unresolved(LoopCrossing::Unmerged));
             }
             let mut pool: Vec<(Meeting, usize, usize)> = Vec::new();
             for (si, &(wall_s, _)) in walls_s.iter().enumerate() {
                 for (ti, &(wall_t, _)) in walls_t.iter().enumerate() {
-                    for curve in
-                        intersect_faces_read_only(kernel, b, wall_s, b, wall_t, false)?.curves
-                    {
+                    for curve in intersect_faces_read_only(kernel, b, wall_s, b, wall_t, false)?.curves {
                         let ivl = curve.natural_interval();
-                        let ends = [
-                            curve.evaluate_point(kernel, ivl.min())?,
-                            curve.evaluate_point(kernel, ivl.max())?,
-                        ];
+                        let ends = [curve.evaluate_point(kernel, ivl.min())?, curve.evaluate_point(kernel, ivl.max())?];
                         pool.push((Meeting { curve, ivl, ends }, si, ti));
                     }
                 }
@@ -2765,10 +2370,7 @@ impl OffsetExecutive {
                     kernel.check_cancelled(OP)?;
                     let next: Vec<usize> = (0..pool.len())
                         .filter(|&i| {
-                            !used.get(i).copied().unwrap_or(true)
-                                && pool
-                                    .get(i)
-                                    .is_some_and(|(m, _, _)| m.ends.iter().any(|&p| near(p, here)))
+                            !used.get(i).copied().unwrap_or(true) && pool.get(i).is_some_and(|(m, _, _)| m.ends.iter().any(|&p| near(p, here)))
                         })
                         .collect();
                     let i = match next.as_slice() {
@@ -2778,11 +2380,7 @@ impl OffsetExecutive {
                     };
                     *at_mut(&mut used, i)? = true;
                     let [p0, p1] = at(&pool, i)?.0.ends;
-                    here = if p0.distance(here) <= p1.distance(here) {
-                        p1
-                    } else {
-                        p0
-                    };
+                    here = if p0.distance(here) <= p1.distance(here) { p1 } else { p0 };
                     path.push(i);
                 }
                 Ok((path, here))
@@ -2797,36 +2395,31 @@ impl OffsetExecutive {
                 // along both, and the region between their far ends, on the other face, has
                 // its walls cut with them
                 let (path, far) = walk(to, None)?;
-                if near(far, end)
-                    || [end, far]
-                        .iter()
-                        .any(|&p| crossings.iter().any(|c| near(c.point, p)))
-                {
+                if near(far, end) || [end, far].iter().any(|&p| crossings.iter().any(|c| near(c.point, p))) {
                     return Err(unresolved(LoopCrossing::Unmerged));
                 }
                 paths.push(path);
                 self.walls_cut_through.push(([end, far], false));
             }
             // of each path, the run along the walls that `want` picks: one run or none
-            let run_for =
-                |path: &[usize], want: &dyn Fn(usize, usize) -> bool| -> Result<Vec<usize>> {
-                    let mut indices = Vec::new();
-                    let mut started = false;
-                    let mut ended = false;
-                    for &i in path {
-                        let &(_, si, ti) = at(&pool, i)?;
-                        if want(si, ti) {
-                            if ended {
-                                return Err(unresolved(LoopCrossing::Unmerged));
-                            }
-                            started = true;
-                            indices.push(i);
-                        } else if started {
-                            ended = true;
+            let run_for = |path: &[usize], want: &dyn Fn(usize, usize) -> bool| -> Result<Vec<usize>> {
+                let mut indices = Vec::new();
+                let mut started = false;
+                let mut ended = false;
+                for &i in path {
+                    let &(_, si, ti) = at(&pool, i)?;
+                    if want(si, ti) {
+                        if ended {
+                            return Err(unresolved(LoopCrossing::Unmerged));
                         }
+                        started = true;
+                        indices.push(i);
+                    } else if started {
+                        ended = true;
                     }
-                    Ok(indices)
-                };
+                }
+                Ok(indices)
+            };
             let runs_for = |want: &dyn Fn(usize, usize) -> bool| -> Result<Vec<Vec<usize>>> {
                 let mut runs = Vec::new();
                 for path in &paths {
@@ -2853,24 +2446,11 @@ impl OffsetExecutive {
                     let mut meeting = Vec::new();
                     for i in run {
                         let (m, _, _) = at(&pool, i)?;
-                        meeting.push(Meeting {
-                            curve: m.curve.copy(kernel)?,
-                            ivl: m.ivl,
-                            ends: m.ends,
-                        });
+                        meeting.push(Meeting { curve: m.curve.copy(kernel)?, ivl: m.ivl, ends: m.ends });
                     }
                     meetings.push(meeting);
                 }
-                self.cut_wall(
-                    kernel,
-                    original,
-                    b,
-                    wall,
-                    &meetings,
-                    beyond,
-                    tol_3d,
-                    notifications,
-                )?;
+                self.cut_wall(kernel, original, b, wall, &meetings, beyond, tol_3d, notifications)?;
             }
         }
         Ok(())
@@ -2884,15 +2464,7 @@ impl OffsetExecutive {
     ///
     /// [`LoopCrossing::Unmerged`] where there is none, or more than one; those of the
     /// closest points.
-    fn wall_through(
-        &self,
-        kernel: &Kernel,
-        original: &Brep,
-        b: &Brep,
-        f: FaceId,
-        s: &LoopStretch,
-        tol_3d: f64,
-    ) -> Result<FaceId> {
+    fn wall_through(&self, kernel: &Kernel, original: &Brep, b: &Brep, f: FaceId, s: &LoopStretch, tol_3d: f64) -> Result<FaceId> {
         let mut faces: Vec<FaceId> = Vec::new();
         for wall in self.walls_across(original, b, f, s.edgeuse)? {
             for wf in edge::faces(b, wall, None)? {
@@ -2968,11 +2540,7 @@ impl OffsetExecutive {
             let back = match (here, next) {
                 (Some(p), _) => m.ends[1].distance(p) < m.ends[0].distance(p),
                 (None, Some(next)) => {
-                    let near = |q: Point3| {
-                        next.ends
-                            .iter()
-                            .fold(f64::INFINITY, |d, e| d.min(e.distance(q)))
-                    };
+                    let near = |q: Point3| next.ends.iter().fold(f64::INFINITY, |d, e| d.min(e.distance(q)));
                     near(m.ends[0]) < near(m.ends[1])
                 }
                 (None, None) => false,
@@ -2988,23 +2556,16 @@ impl OffsetExecutive {
         while first < meeting.len() {
             let ends_of = |i: usize| -> Result<[Point3; 2]> {
                 let m = at(&meeting, i)?;
-                Ok(if *at(&reversed, i)? {
-                    [m.ends[1], m.ends[0]]
-                } else {
-                    m.ends
-                })
+                Ok(if *at(&reversed, i)? { [m.ends[1], m.ends[0]] } else { m.ends })
             };
             let [entry, _] = ends_of(first)?;
-            let from = self
-                .vertex_on(kernel, original, b, &pieces, entry, tol_3d, notifications)?
-                .ok_or_else(|| unresolved(LoopCrossing::Unmerged))?;
+            let from =
+                self.vertex_on(kernel, original, b, &pieces, entry, tol_3d, notifications)?.ok_or_else(|| unresolved(LoopCrossing::Unmerged))?;
             let mut last = first;
             let mut inner: Vec<Point3> = Vec::new();
             let to = loop {
                 let [_, exit] = ends_of(last)?;
-                if let Some(v) =
-                    self.vertex_on(kernel, original, b, &pieces, exit, tol_3d, notifications)?
-                {
+                if let Some(v) = self.vertex_on(kernel, original, b, &pieces, exit, tol_3d, notifications)? {
                     break v;
                 }
                 inner.push(exit);
@@ -3026,57 +2587,40 @@ impl OffsetExecutive {
             let face = *face;
             let mut joints = vec![from];
             for &p in &inner {
-                let mut stores = NotificationStores {
-                    records: &mut *notifications.records,
-                    attributes: &mut *notifications.attributes,
-                    key_of,
-                };
+                let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
                 let (_, v) = NotifyState::from_kernel_stores(&mut stores)
-                    .with_kernel_env(kernel, |_, env| {
-                        make_vertex_loop(b, face, p, OrientType::Opposite, env)
-                    })?;
+                    .with_kernel_env(kernel, |_, env| make_vertex_loop(b, face, p, OrientType::Opposite, env))?;
                 joints.push(v);
             }
             joints.push(to);
             for (j, i) in (first..=last).enumerate() {
                 let m = at(&meeting, i)?;
                 let (start, end) = (*at(&joints, j)?, *at(&joints, j + 1)?);
-                let (v0, v1) = if *at(&reversed, i)? {
-                    (end, start)
-                } else {
-                    (start, end)
-                };
+                let (v0, v1) = if *at(&reversed, i)? { (end, start) } else { (start, end) };
                 let mut made = EdgeInFace::default();
-                let mut stores = NotificationStores {
-                    records: &mut *notifications.records,
-                    attributes: &mut *notifications.attributes,
-                    key_of,
-                };
+                let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
                 let editing = b.editing_enabled();
                 let curve = m.curve.copy(kernel)?;
                 // (the edge's tolerance is the gap measured between the curve and its trim, at
                 // least the B-rep's: not the crossings' search tolerance)
                 let floor = b.tolerance();
-                NotifyState::from_kernel_stores(&mut stores).with_kernel_env(
-                    kernel,
-                    |kernel, env| {
-                        make_edge_in_face(
-                            kernel,
-                            b,
-                            editing,
-                            Some(face),
-                            Some(v0),
-                            Some(v1),
-                            curve,
-                            None,
-                            m.ivl,
-                            OrientType::Same,
-                            floor,
-                            &mut made,
-                            Some(env),
-                        )
-                    },
-                )?;
+                NotifyState::from_kernel_stores(&mut stores).with_kernel_env(kernel, |kernel, env| {
+                    make_edge_in_face(
+                        kernel,
+                        b,
+                        editing,
+                        Some(face),
+                        Some(v0),
+                        Some(v1),
+                        curve,
+                        None,
+                        m.ivl,
+                        OrientType::Same,
+                        floor,
+                        &mut made,
+                        Some(env),
+                    )
+                })?;
                 cuts.push(present(made.edge, NO_CUT_EDGE)?);
                 if let Some(piece) = made.face {
                     pieces.push(piece);
@@ -3102,10 +2646,7 @@ impl OffsetExecutive {
                 let edges = face_edges(b, g)?;
                 let mut joined = false;
                 for &h in &gone {
-                    if face_edges(b, h)?
-                        .iter()
-                        .any(|e| !cuts.contains(e) && edges.contains(e))
-                    {
+                    if face_edges(b, h)?.iter().any(|e| !cuts.contains(e) && edges.contains(e)) {
                         joined = true;
                     }
                 }
@@ -3115,11 +2656,7 @@ impl OffsetExecutive {
                 }
             }
         }
-        let stays: Vec<FaceId> = pieces
-            .iter()
-            .copied()
-            .filter(|g| !gone.contains(g))
-            .collect();
+        let stays: Vec<FaceId> = pieces.iter().copied().filter(|g| !gone.contains(g)).collect();
         if gone.is_empty() || stays.is_empty() {
             return Err(unresolved(LoopCrossing::Unmerged));
         }
@@ -3128,11 +2665,7 @@ impl OffsetExecutive {
             if piece == wall {
                 continue;
             }
-            let mut stores = NotificationStores {
-                records: &mut *notifications.records,
-                attributes: &mut *notifications.attributes,
-                key_of,
-            };
+            let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
             NotifyState::from_kernel_stores(&mut stores).with_kernel_env(kernel, |_, env| {
                 topology::notify(
                     env.records,
@@ -3168,28 +2701,17 @@ impl OffsetExecutive {
         }
         let body = notifications.result_brep;
         for g in gone {
-            let mut stores = NotificationStores {
-                records: &mut *notifications.records,
-                attributes: &mut *notifications.attributes,
-                key_of,
-            };
-            NotifyState::from_kernel_stores(&mut stores).with_kernel_env(
-                kernel,
-                |kernel, env| {
-                    delete_face_with_body_identity(
-                        kernel,
-                        b,
-                        env,
-                        g,
-                        DeleteFaceOptions {
-                            delete_edges_vertices: true,
-                            do_region_nesting: true,
-                            region_to_keep: None,
-                        },
-                        body,
-                    )
-                },
-            )?;
+            let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
+            NotifyState::from_kernel_stores(&mut stores).with_kernel_env(kernel, |kernel, env| {
+                delete_face_with_body_identity(
+                    kernel,
+                    b,
+                    env,
+                    g,
+                    DeleteFaceOptions { delete_edges_vertices: true, do_region_nesting: true, region_to_keep: None },
+                    body,
+                )
+            })?;
         }
         Ok(())
     }
@@ -3275,10 +2797,7 @@ impl OffsetExecutive {
         };
         // the body as the caller gave it
         let Some(surface) = face::surface(original, orig)? else {
-            return Err(SolidError::offset(
-                OP,
-                OffsetFailure::FaceHasNoSurface { face: orig },
-            ));
+            return Err(SolidError::offset(OP, OffsetFailure::FaceHasNoSurface { face: orig }));
         };
         let surface = surface.clone_for_evaluation()?;
         let domain = surface.natural_uv_domain_with_nurb(kernel)?;
@@ -3297,10 +2816,7 @@ impl OffsetExecutive {
             return Ok(None);
         };
         let uv = Point2::new(first.param(0)?, first.param(1)?);
-        let Ok(mut normal) = surface
-            .evaluate_normal(kernel, uv, Side::Left, Side::Left)?
-            .unitize()
-        else {
+        let Ok(mut normal) = surface.evaluate_normal(kernel, uv, Side::Left, Side::Left)?.unitize() else {
             return Ok(None);
         };
         // the face use's normal points into the region it bounds: out of the body where
@@ -3311,11 +2827,7 @@ impl OffsetExecutive {
         if original.region(region)?.is_void() == 0 {
             normal *= -1.0;
         }
-        Ok(Some(if normal.dot(surface_normal) >= 0.0 {
-            1.0
-        } else {
-            -1.0
-        }))
+        Ok(Some(if normal.dot(surface_normal) >= 0.0 { 1.0 } else { -1.0 }))
     }
 
     /// (not in the fork, solidcore#3329) Whether the region of an offset face that the
@@ -3335,13 +2847,7 @@ impl OffsetExecutive {
     /// # Errors
     ///
     /// Those of the topology queries.
-    fn under_an_opening(
-        &self,
-        original: &Brep,
-        b: &Brep,
-        stretches: &[LoopStretch],
-        chain: &[usize],
-    ) -> Result<bool> {
+    fn under_an_opening(&self, original: &Brep, b: &Brep, stretches: &[LoopStretch], chain: &[usize]) -> Result<bool> {
         let open = self.shell_faces();
         for &ss in chain {
             let edgeuse = at(stretches, ss)?.edgeuse;
@@ -3391,31 +2897,16 @@ impl OffsetExecutive {
             let stretch = at(stretches, ss)?;
             let (from, to) = {
                 let curve = edge_curve(b, edge_of(b, stretch.edgeuse)?)?;
-                (
-                    curve.evaluate_point(kernel, stretch.lo)?,
-                    curve.evaluate_point(kernel, stretch.hi)?,
-                )
+                (curve.evaluate_point(kernel, stretch.lo)?, curve.evaluate_point(kernel, stretch.hi)?)
             };
             for wall in self.walls_across(original, b, f, stretch.edgeuse)? {
-                let Some((lo, hi)) =
-                    stretch_on_wall(kernel, b, wall, from, stretch.mid, to, tol_3d)?
-                else {
+                let Some((lo, hi)) = stretch_on_wall(kernel, b, wall, from, stretch.mid, to, tol_3d)? else {
                     continue;
                 };
                 for wf in edge::faces(b, wall, None)? {
                     // a strip that cannot be made leaves the walls apart, which the
                     // shell's gate refuses; a defect is passed on
-                    let strip = strip_result(self.wall_strip(
-                        kernel,
-                        b,
-                        wf,
-                        wall,
-                        lo,
-                        hi,
-                        reach,
-                        notifications,
-                    ))?
-                    .flatten();
+                    let strip = strip_result(self.wall_strip(kernel, b, wf, wall, lo, hi, reach, notifications))?.flatten();
                     if let Some(strip) = strip {
                         for original_use in self.faceuse_to_faces.firsts(wf) {
                             self.faceuse_to_faces.relate_pair(original_use, strip)?;
@@ -3449,13 +2940,7 @@ impl OffsetExecutive {
         if eu::faceuse_orientation(b, fu)? != OrientType::Same {
             fu = present(eu::faceuse_mate(b, fu)?, FU_NO_MATE)?;
         }
-        let Some(edgeuse) = b
-            .edge(wall)?
-            .edgeuses
-            .iter()
-            .copied()
-            .find(|&u| eu::faceuse(b, u).ok().flatten() == Some(fu))
-        else {
+        let Some(edgeuse) = b.edge(wall)?.edgeuses.iter().copied().find(|&u| eu::faceuse(b, u).ok().flatten() == Some(fu)) else {
             return Ok(None);
         };
         eu3::get_or_create_uv_trim_curve(kernel, b, edgeuse, false, false, true)?.status?;
@@ -3463,11 +2948,7 @@ impl OffsetExecutive {
         let same = eu::orientation(b, edgeuse)? == OrientType::Same;
         // the wall's surface carried on past its sides, its parameters kept (a bounded
         // surface can end where the wall does)
-        let surface = super::reach::extended_by_margin(
-            kernel,
-            present(b.face(wf)?.surface.as_ref(), FACE_NO_SURFACE)?,
-            2.0 * reach,
-        )?;
+        let surface = super::reach::extended_by_margin(kernel, present(b.face(wf)?.surface.as_ref(), FACE_NO_SURFACE)?, 2.0 * reach)?;
         let uv_at = |t: f64| -> Result<Point2> {
             let p = uv.evaluate_point(kernel, t)?;
             Ok(Point2::new(p.x, p.y))
@@ -3502,39 +2983,18 @@ impl OffsetExecutive {
         let flat = |p: Point2| Point3::new(p.x, p.y, 0.0);
 
         let mut along = uv.copy(kernel)?;
-        along.trim(
-            kernel,
-            &mut Extent1d::from_min_max(lo, hi),
-            TrimMode::Notify,
-        )?;
+        along.trim(kernel, &mut Extent1d::from_min_max(lo, hi), TrimMode::Notify)?;
         let mut beyond = along.copy(kernel)?;
         beyond.transform(
             kernel,
-            &crate::geom::axis2_placement::Axis2Placement::new(
-                Point3::new(su, sv, 0.0),
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ),
+            &crate::geom::axis2_placement::Axis2Placement::new(Point3::new(su, sv, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)),
             None,
         )?;
         let mut along_3d = edge_curve(b, wall)?.copy(kernel)?;
-        along_3d.trim(
-            kernel,
-            &mut Extent1d::from_min_max(lo, hi),
-            TrimMode::Notify,
-        )?;
-        let mut rail_out = Curve::from(BSplineCurve::create_line_segment(
-            2,
-            flat(start),
-            lift(start),
-        )?);
-        let mut rail_back =
-            Curve::from(BSplineCurve::create_line_segment(2, lift(end), flat(end))?);
-        let (back, on) = if same {
-            (OrientType::Opposite, OrientType::Same)
-        } else {
-            (OrientType::Same, OrientType::Opposite)
-        };
+        along_3d.trim(kernel, &mut Extent1d::from_min_max(lo, hi), TrimMode::Notify)?;
+        let mut rail_out = Curve::from(BSplineCurve::create_line_segment(2, flat(start), lift(start))?);
+        let mut rail_back = Curve::from(BSplineCurve::create_line_segment(2, lift(end), flat(end))?);
+        let (back, on) = if same { (OrientType::Opposite, OrientType::Same) } else { (OrientType::Same, OrientType::Opposite) };
         let mut uv_domain = b.face(wf)?.uv_domain;
         for p in [start, end] {
             uv_domain.add_point(Point2::new(p.x + su, p.y + sv));
@@ -3545,16 +3005,7 @@ impl OffsetExecutive {
         for c in [&mut rail_out, &mut beyond, &mut rail_back] {
             c.convert_to_2d(kernel)?;
             let ivl = c.natural_interval();
-            let on = surface
-                .lift_curve(
-                    kernel,
-                    &uv_domain,
-                    &c.clone_for_evaluation()?,
-                    &ivl,
-                    tol,
-                    false,
-                )?
-                .curve;
+            let on = surface.lift_curve(kernel, &uv_domain, &c.clone_for_evaluation()?, &ivl, tol, false)?.curve;
             lifted.push(Some(on));
         }
         let mut curves_3d = vec![Some(along_3d)];
@@ -3569,11 +3020,7 @@ impl OffsetExecutive {
         };
         let region = b.infinite_region();
         let key_of = notifications.result_key_of;
-        let mut stores = NotificationStores {
-            records: &mut *notifications.records,
-            attributes: &mut *notifications.attributes,
-            key_of,
-        };
+        let mut stores = NotificationStores { records: &mut *notifications.records, attributes: &mut *notifications.attributes, key_of };
         let made = make_face_with_curves_with_kernel_context(
             kernel,
             b,
@@ -3619,26 +3066,14 @@ impl OffsetExecutive {
         let count = chain.len() as f64;
         mid = Point3::new(0.0, 0.0, 0.0) + (mid - Point3::new(0.0, 0.0, 0.0)) * (1.0 / count);
         let domain = surface.natural_uv_domain_with_nurb(kernel)?;
-        let solutions = live_owned_surface_global_point_solve(
-            kernel,
-            &surface,
-            b,
-            f,
-            &domain,
-            SolverOperation::Minimize,
-            mid,
-            wall,
-            SolutionRequested::Single,
-        )?;
+        let solutions =
+            live_owned_surface_global_point_solve(kernel, &surface, b, f, &domain, SolverOperation::Minimize, mid, wall, SolutionRequested::Single)?;
         let Some(first) = solutions.first() else {
             return Ok(false);
         };
         let uv = Point2::new(first.param(0)?, first.param(1)?);
         let p = surface.evaluate_point(kernel, uv)?;
-        let Ok(n) = surface
-            .evaluate_normal(kernel, uv, Side::Left, Side::Left)?
-            .unitize()
-        else {
+        let Ok(n) = surface.evaluate_normal(kernel, uv, Side::Left, Side::Left)?.unitize() else {
             return Ok(false);
         };
         let Some(sign) = self.outward_of_body(kernel, original, f, p, n, wall)? else {
@@ -3649,8 +3084,7 @@ impl OffsetExecutive {
         let step = 1.0e-3 * wall;
         let q = p + n * (sign * step);
         let zone = brep_zone_tol_3d(kernel, original, SmallTopoType::NormalSize);
-        let classified =
-            BrepQuery::of_brep(original).point_3d_classify(kernel, original, q, zone, true)?;
+        let classified = BrepQuery::of_brep(original).point_3d_classify(kernel, original, q, zone, true)?;
         let in_body = classified.point_class() == PointClassType::Region
             && match classified.object() {
                 Some(EntityRef::Region(r)) => original.region(r)?.is_void() == 0,
@@ -3704,13 +3138,8 @@ impl OffsetExecutive {
                 if !inside {
                     break;
                 }
-                let found =
-                    contains_uv_point(kernel, b, l, None, other_uv, other_zone)?.containment;
-                let wanted = if ll == 0 {
-                    PointContainment::Inside
-                } else {
-                    PointContainment::Outside
-                };
+                let found = contains_uv_point(kernel, b, l, None, other_uv, other_zone)?.containment;
+                let wanted = if ll == 0 { PointContainment::Inside } else { PointContainment::Outside };
                 if found != wanted {
                     inside = false;
                 }
@@ -3719,15 +3148,10 @@ impl OffsetExecutive {
                 continue;
             }
             let on = other_surface.evaluate_point(kernel, other_uv)?;
-            let Ok(other_normal) = other_surface
-                .evaluate_normal(kernel, other_uv, Side::Left, Side::Left)?
-                .unitize()
-            else {
+            let Ok(other_normal) = other_surface.evaluate_normal(kernel, other_uv, Side::Left, Side::Left)?.unitize() else {
                 continue;
             };
-            let Some(other_sign) =
-                self.outward_of_body(kernel, original, other, on, other_normal, wall)?
-            else {
+            let Some(other_sign) = self.outward_of_body(kernel, original, other, on, other_normal, wall)? else {
                 continue;
             };
             // the cavity side is against the outward normal
@@ -3781,21 +3205,9 @@ mod tests {
                 "an offset edge use's UV trim curve does not span its edge's interval, though \
                  the kernel keeps an edge use's trim curve over its edge's interval",
             ),
-            (
-                present(None::<u8>, FU_NO_MATE).unwrap_err(),
-                SM_ERR_NULL_POINTER,
-                FU_NO_MATE,
-            ),
-            (
-                at(&short, 1).unwrap_err(),
-                SM_ERR_NULL_POINTER,
-                INDEX_PAST_END,
-            ),
-            (
-                present(None::<u8>, EVAL_1ST).unwrap_err(),
-                SM_ERR_NULL_POINTER,
-                EVAL_1ST,
-            ),
+            (present(None::<u8>, FU_NO_MATE).unwrap_err(), SM_ERR_NULL_POINTER, FU_NO_MATE),
+            (at(&short, 1).unwrap_err(), SM_ERR_NULL_POINTER, INDEX_PAST_END),
+            (present(None::<u8>, EVAL_1ST).unwrap_err(), SM_ERR_NULL_POINTER, EVAL_1ST),
         ];
         for (error, status, why) in cases {
             assert_eq!(error.upstream_status(), Some(status), "{error:?}");
@@ -3803,11 +3215,7 @@ mod tests {
             assert!(error.is_defect(), "{error:?}");
             assert_eq!(error.operation(), OP, "{error:?}");
             assert_eq!(error.entity(), None, "{error:?}");
-            assert_eq!(
-                error.offset_failure(),
-                Some(&OffsetFailure::Defect { why }),
-                "{error:?}"
-            );
+            assert_eq!(error.offset_failure(), Some(&OffsetFailure::Defect { why }), "{error:?}");
         }
         assert_eq!(at(&short, 0).ok(), Some(&0));
         assert_eq!(present(Some(7_u8), FU_NO_MATE).ok(), Some(7));
@@ -3819,12 +3227,7 @@ mod tests {
     fn a_wall_strip_defect_is_passed_on_and_other_failures_skip_the_strip() {
         let defect = strip_result::<u8>(present(None, FACE_NO_FACEUSE)).unwrap_err();
         assert!(defect.is_defect(), "{defect:?}");
-        assert_eq!(
-            defect.offset_failure(),
-            Some(&OffsetFailure::Defect {
-                why: FACE_NO_FACEUSE
-            })
-        );
+        assert_eq!(defect.offset_failure(), Some(&OffsetFailure::Defect { why: FACE_NO_FACEUSE }));
         let failed = SolidError::invalid_input(OP, "no step found");
         assert!(!failed.is_defect());
         assert_eq!(strip_result::<u8>(Err(failed)).ok(), Some(None));
@@ -3839,30 +3242,16 @@ mod tests {
     fn a_failed_polish_keeps_the_contact_found_and_a_cancellation_passes() {
         let found = [0.25, 0.75];
         let cancelled = SolidError::cancelled(OP);
-        assert_eq!(
-            polished_or_found(Err(cancelled.clone()), found),
-            Err(cancelled)
-        );
-        let spent = SolidError::OutOfFuel {
-            operation: OP,
-            spent: 2,
-            limit: 1,
-        };
+        assert_eq!(polished_or_found(Err(cancelled.clone()), found), Err(cancelled));
+        let spent = SolidError::OutOfFuel { operation: OP, spent: 2, limit: 1 };
         assert_eq!(polished_or_found(Err(spent.clone()), found), Err(spent));
-        let failures = [
-            SolidError::invalid_input(OP, "no step found"),
-            at(&[0_u8], 1).unwrap_err(),
-            present(None::<u8>, EVAL_1ST).unwrap_err(),
-        ];
+        let failures = [SolidError::invalid_input(OP, "no step found"), at(&[0_u8], 1).unwrap_err(), present(None::<u8>, EVAL_1ST).unwrap_err()];
         for failure in failures {
             assert!(!failure.is_cancelled(), "{failure:?}");
             assert_eq!(polished_or_found(Err(failure), found), Ok((0.25, 0.75)));
         }
         assert_eq!(polished_or_found(Ok(None), found), Ok((0.25, 0.75)));
-        assert_eq!(
-            polished_or_found(Ok(Some((0.25 + 1e-6, 0.75 - 1e-6))), found),
-            Ok((0.25 + 1e-6, 0.75 - 1e-6))
-        );
+        assert_eq!(polished_or_found(Ok(Some((0.25 + 1e-6, 0.75 - 1e-6))), found), Ok((0.25 + 1e-6, 0.75 - 1e-6)));
     }
 
     /// #22806, #27064: in a local operation, `resolve_crossing_loops` passes over a kept
@@ -3888,10 +3277,7 @@ mod tests {
         let (mut offset, face_id) = build();
         let mut records = topology::NotifyRecords::new();
         let mut attributes = AttributeStore::default();
-        let dummy = ObjectRef {
-            key: ObjectKey(1),
-            type_code: 0,
-        };
+        let dummy = ObjectRef { key: ObjectKey(1), type_code: 0 };
         let key_of = |_: EntityRef| dummy;
         let curve_ref = |_: EdgeId, _: i64| dummy;
         let source_lists = |_: bool, _: RegionId| [dummy, dummy];
@@ -3913,25 +3299,12 @@ mod tests {
         exec.set_offset_brep(build().0);
 
         // A face that is not kept is read.
-        assert!(exec
-            .resolve_crossing_loops(&mut kernel, &mut original, &mut notifications)
-            .is_err());
+        assert!(exec.resolve_crossing_loops(&mut kernel, &mut original, &mut notifications).is_err());
 
         // A kept face is passed over by the pass, not by the face's own resolution.
         exec.kept_faceuses.insert(source_fu);
         exec.set_offset_brep(build().0);
-        assert_eq!(
-            exec.resolve_crossing_loops(&mut kernel, &mut original, &mut notifications),
-            Ok(())
-        );
-        assert!(exec
-            .resolve_crossing_loops_of_face(
-                &mut kernel,
-                &mut original,
-                &mut offset,
-                face_id,
-                &mut notifications,
-            )
-            .is_err());
+        assert_eq!(exec.resolve_crossing_loops(&mut kernel, &mut original, &mut notifications), Ok(()));
+        assert!(exec.resolve_crossing_loops_of_face(&mut kernel, &mut original, &mut offset, face_id, &mut notifications,).is_err());
     }
 }

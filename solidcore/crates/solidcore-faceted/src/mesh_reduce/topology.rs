@@ -4,10 +4,7 @@
 //! Disconnected vertex links are accepted, as they were by the reducer's
 //! original edge-based validation.
 
-use super::{
-    buffer, check_cancel, check_stride, collision, dot, face_normal, filled, invalid, invariant,
-    orient, Result,
-};
+use super::{Result, buffer, check_cancel, check_stride, collision, dot, face_normal, filled, invalid, invariant, orient};
 use crate::error::SolidError;
 
 /// Compare directions without changing the original corner attributes. Scaling
@@ -27,11 +24,7 @@ pub(super) fn same_normal_direction(a: [f64; 3], b: [f64; 3]) -> bool {
         return a.iter().all(|x| x.is_finite()) && a.iter().any(|&x| x != 0.0);
     }
 
-    direction(a).zip(direction(b)).is_some_and(|(a, b)| {
-        a.into_iter()
-            .zip(b)
-            .all(|(x, y)| (x - y).abs() <= 32.0 * f64::EPSILON)
-    })
+    direction(a).zip(direction(b)).is_some_and(|(a, b)| a.into_iter().zip(b).all(|(x, y)| (x - y).abs() <= 32.0 * f64::EPSILON))
 }
 
 /// Normalized topology. Retained facet slots keep their original order and winding.
@@ -62,62 +55,31 @@ fn triangle_at(indices: &[u32], face: usize) -> Option<[u32; 3]> {
 fn sort_records<T: Ord>(items: &mut [T], cancel: &mut impl FnMut() -> bool) -> Result<()> {
     fn swap<T>(items: &mut [T], a: usize, b: usize) -> Result<()> {
         if a == b {
-            return items
-                .get(a)
-                .map(|_| ())
-                .ok_or_else(|| invariant("invalid sort slot"));
+            return items.get(a).map(|_| ()).ok_or_else(|| invariant("invalid sort slot"));
         }
         let (low, high) = if a < b { (a, b) } else { (b, a) };
-        let (left, right) = items
-            .split_at_mut_checked(high)
-            .ok_or_else(|| invariant("invalid sort slot"))?;
-        let a = left
-            .get_mut(low)
-            .ok_or_else(|| invariant("invalid sort slot"))?;
-        let b = right
-            .first_mut()
-            .ok_or_else(|| invariant("invalid sort slot"))?;
+        let (left, right) = items.split_at_mut_checked(high).ok_or_else(|| invariant("invalid sort slot"))?;
+        let a = left.get_mut(low).ok_or_else(|| invariant("invalid sort slot"))?;
+        let b = right.first_mut().ok_or_else(|| invariant("invalid sort slot"))?;
         std::mem::swap(a, b);
         Ok(())
     }
-    fn sift<T: Ord>(
-        items: &mut [T],
-        mut root: usize,
-        end: usize,
-        work: &mut usize,
-        cancel: &mut impl FnMut() -> bool,
-    ) -> Result<()> {
+    fn sift<T: Ord>(items: &mut [T], mut root: usize, end: usize, work: &mut usize, cancel: &mut impl FnMut() -> bool) -> Result<()> {
         loop {
             check_stride(*work, cancel)?;
             *work = work.wrapping_add(1);
-            let left = root
-                .checked_mul(2)
-                .and_then(|n| n.checked_add(1))
-                .ok_or_else(|| invariant("sort child overflow"))?;
+            let left = root.checked_mul(2).and_then(|n| n.checked_add(1)).ok_or_else(|| invariant("sort child overflow"))?;
             if left >= end {
                 return Ok(());
             }
-            let right = left
-                .checked_add(1)
-                .ok_or_else(|| invariant("sort child overflow"))?;
+            let right = left.checked_add(1).ok_or_else(|| invariant("sort child overflow"))?;
             let mut child = left;
             if right < end
-                && items
-                    .get(left)
-                    .ok_or_else(|| invariant("invalid sort slot"))?
-                    < items
-                        .get(right)
-                        .ok_or_else(|| invariant("invalid sort slot"))?
+                && items.get(left).ok_or_else(|| invariant("invalid sort slot"))? < items.get(right).ok_or_else(|| invariant("invalid sort slot"))?
             {
                 child = right;
             }
-            if items
-                .get(root)
-                .ok_or_else(|| invariant("invalid sort slot"))?
-                >= items
-                    .get(child)
-                    .ok_or_else(|| invariant("invalid sort slot"))?
-            {
+            if items.get(root).ok_or_else(|| invariant("invalid sort slot"))? >= items.get(child).ok_or_else(|| invariant("invalid sort slot"))? {
                 return Ok(());
             }
             swap(items, root, child)?;
@@ -137,18 +99,10 @@ fn sort_records<T: Ord>(items: &mut [T], cancel: &mut impl FnMut() -> bool) -> R
     check_cancel(cancel)
 }
 
-fn check_duplicate(
-    indices: &[u32],
-    normals: Option<&[[f64; 3]]>,
-    first: usize,
-    other: usize,
-) -> Result<()> {
+fn check_duplicate(indices: &[u32], normals: Option<&[[f64; 3]]>, first: usize, other: usize) -> Result<()> {
     let a = triangle_at(indices, first).ok_or_else(|| invariant("missing original triangle"))?;
     let b = triangle_at(indices, other).ok_or_else(|| invariant("missing duplicate triangle"))?;
-    let start = a
-        .iter()
-        .position(|vertex| b.first() == Some(vertex))
-        .ok_or_else(|| invariant("mismatched duplicate vertices"))?;
+    let start = a.iter().position(|vertex| b.first() == Some(vertex)).ok_or_else(|| invariant("mismatched duplicate vertices"))?;
     for corner in 0..3 {
         let original = (start + corner) % 3;
         if a.get(original) != b.get(corner) {
@@ -222,39 +176,21 @@ pub(super) fn validate_with_cancel(
             let &[a, b, c] = tri else {
                 return Err(invalid("indices are not triangle triples"));
             };
-            if a == b
-                || b == c
-                || c == a
-                || a as usize >= positions.len()
-                || b as usize >= positions.len()
-                || c as usize >= positions.len()
-            {
+            if a == b || b == c || c == a || a as usize >= positions.len() || b as usize >= positions.len() || c as usize >= positions.len() {
                 return Err(invalid("invalid triangle indices"));
             }
-            let vertex = |v: u32| {
-                positions
-                    .get(v as usize)
-                    .copied()
-                    .ok_or_else(|| invalid("invalid triangle indices"))
-            };
+            let vertex = |v: u32| positions.get(v as usize).copied().ok_or_else(|| invalid("invalid triangle indices"));
             let (p, q, r) = (vertex(a)?, vertex(b)?, vertex(c)?);
             // The fast orientation filter also returns None for uncertain but
             // nonzero determinants. Drop a facet only when every projection
             // is certified exactly zero, before forming edge incidence.
             if !(0..3).any(|axis| orient(p, q, r, axis).is_some()) {
                 if !(0..3).all(|axis| collision::orient2_exact(p, q, r, axis) == Some(0)) {
-                    return Err(SolidError::MeshReductionTriangleUncertain {
-                        triangle: i,
-                        vertices: [a, b, c],
-                    });
+                    return Err(SolidError::MeshReductionTriangleUncertain { triangle: i, vertices: [a, b, c] });
                 }
-                *retained
-                    .get_mut(i)
-                    .ok_or_else(|| invariant("invalid degenerate slot"))? = false;
+                *retained.get_mut(i).ok_or_else(|| invariant("invalid degenerate slot"))? = false;
                 triangles -= 1;
-                degenerate_faces
-                    .try_reserve(1)
-                    .map_err(|_| invalid("mesh topology is too large"))?;
+                degenerate_faces.try_reserve(1).map_err(|_| invalid("mesh topology is too large"))?;
                 degenerate_faces.push(i);
                 continue;
             }
@@ -268,12 +204,8 @@ pub(super) fn validate_with_cancel(
             check_stride(i, cancel)?;
             if let Some((_, original)) = first.filter(|(previous, _)| *previous == key) {
                 check_duplicate(indices, corner_normals, original, face)?;
-                *retained
-                    .get_mut(face)
-                    .ok_or_else(|| invariant("invalid duplicate slot"))? = false;
-                triangles = triangles
-                    .checked_sub(1)
-                    .ok_or_else(|| invariant("duplicate count underflow"))?;
+                *retained.get_mut(face).ok_or_else(|| invariant("invalid duplicate slot"))? = false;
+                triangles = triangles.checked_sub(1).ok_or_else(|| invariant("duplicate count underflow"))?;
             } else {
                 first = Some((key, face));
             }
@@ -288,19 +220,11 @@ pub(super) fn validate_with_cancel(
     // The low bit records direction; the remaining bits are the face index.
     let mut edges = Vec::new();
     edges
-        .try_reserve_exact(
-            triangles
-                .checked_mul(3)
-                .ok_or_else(|| invalid("mesh topology is too large"))?,
-        )
+        .try_reserve_exact(triangles.checked_mul(3).ok_or_else(|| invalid("mesh topology is too large"))?)
         .map_err(|_| invalid("mesh topology is too large"))?;
     for (face, tri) in indices.chunks_exact(3).enumerate() {
         check_stride(face, cancel)?;
-        if !retained
-            .get(face)
-            .copied()
-            .ok_or_else(|| invariant("invalid retained face"))?
-        {
+        if !retained.get(face).copied().ok_or_else(|| invariant("invalid retained face"))? {
             continue;
         }
         let &[a, b, c] = tri else {
@@ -323,18 +247,12 @@ pub(super) fn validate_with_cancel(
     };
     let normal = |face: usize| {
         let [a, b, c] = triangle(face)?;
-        face_normal([
-            *positions.get(a as usize)?,
-            *positions.get(b as usize)?,
-            *positions.get(c as usize)?,
-        ])
+        face_normal([*positions.get(a as usize)?, *positions.get(b as usize)?, *positions.get(c as usize)?])
     };
     let corner_normal = |normals: &[[f64; 3]], face: usize, vertex: u32| {
         let tri = triangle(face)?;
         let corner = tri.iter().position(|&v| v == vertex)?;
-        normals
-            .get(face.checked_mul(3)?.checked_add(corner)?)
-            .copied()
+        normals.get(face.checked_mul(3)?.checked_add(corner)?).copied()
     };
     let mut i = 0;
     let mut groups = 0usize;
@@ -353,17 +271,8 @@ pub(super) fn validate_with_cancel(
         }
         let lo = (key >> 32) as u32;
         let hi = key as u32;
-        let already_fixed = matches!(
-            features
-                .get(lo as usize)
-                .ok_or_else(|| invalid("invalid triangle indices"))?,
-            Feature::Fixed
-        ) && matches!(
-            features
-                .get(hi as usize)
-                .ok_or_else(|| invalid("invalid triangle indices"))?,
-            Feature::Fixed
-        );
+        let already_fixed = matches!(features.get(lo as usize).ok_or_else(|| invalid("invalid triangle indices"))?, Feature::Fixed)
+            && matches!(features.get(hi as usize).ok_or_else(|| invalid("invalid triangle indices"))?, Feature::Fixed);
         // `Some(true)` fixes both endpoints, `Some(false)` is a clean sharp edge.
         let feature = match end - i {
             1 => {
@@ -371,10 +280,7 @@ pub(super) fn validate_with_cancel(
                 Some(true)
             }
             2 => {
-                let second = edges
-                    .get(i + 1)
-                    .ok_or_else(|| invalid("invalid edge group"))?
-                    .1;
+                let second = edges.get(i + 1).ok_or_else(|| invalid("invalid edge group"))?.1;
                 if first & 1 == second & 1 {
                     return Err(invalid("non-manifold or inconsistently wound edge"));
                 }
@@ -384,10 +290,8 @@ pub(super) fn validate_with_cancel(
                     let seam = if let Some(normals) = corner_normals {
                         let mut seam = false;
                         for vertex in [lo, hi] {
-                            let a = corner_normal(normals, first >> 1, vertex)
-                                .ok_or_else(|| invalid("invalid corner normals"))?;
-                            let b = corner_normal(normals, second >> 1, vertex)
-                                .ok_or_else(|| invalid("invalid corner normals"))?;
+                            let a = corner_normal(normals, first >> 1, vertex).ok_or_else(|| invalid("invalid corner normals"))?;
+                            let b = corner_normal(normals, second >> 1, vertex).ok_or_else(|| invalid("invalid corner normals"))?;
                             seam |= !same_normal_direction(a, b);
                         }
                         seam
@@ -407,14 +311,8 @@ pub(super) fn validate_with_cancel(
         };
         if let Some(fixed) = feature {
             for (vertex, other) in [(lo, hi), (hi, lo)] {
-                let slot = features
-                    .get_mut(vertex as usize)
-                    .ok_or_else(|| invalid("invalid triangle indices"))?;
-                *slot = if fixed {
-                    Feature::Fixed
-                } else {
-                    slot.sharp(other)
-                };
+                let slot = features.get_mut(vertex as usize).ok_or_else(|| invalid("invalid triangle indices"))?;
+                *slot = if fixed { Feature::Fixed } else { slot.sharp(other) };
             }
         }
         i = end;
@@ -427,38 +325,23 @@ pub(super) fn validate_with_cancel(
     if !closed && !degenerate_faces.is_empty() {
         let sealing_error = |face| -> Result<SolidError> {
             let vertices = triangle(face).ok_or_else(|| invariant("invalid degenerate face"))?;
-            Ok(SolidError::MeshReductionBoundarySeal {
-                triangle: face,
-                vertices,
-            })
+            Ok(SolidError::MeshReductionBoundarySeal { triangle: face, vertices })
         };
-        let mut dropped_edges = buffer(
-            degenerate_faces
-                .len()
-                .checked_mul(3)
-                .ok_or_else(|| invalid("mesh topology is too large"))?,
-        )?;
+        let mut dropped_edges = buffer(degenerate_faces.len().checked_mul(3).ok_or_else(|| invalid("mesh topology is too large"))?)?;
         for (slot, &face) in degenerate_faces.iter().enumerate() {
             check_stride(slot, cancel)?;
             let tri = triangle(face).ok_or_else(|| invariant("invalid degenerate face"))?;
             let records = triangle_edge_records(slot, tri);
             // Preserve the earlier check even if a single seal shares an
             // edge with additional degenerate facets.
-            if records
-                .iter()
-                .all(|&(key, dropped)| pairs_boundary_edge(&edges, key, dropped))
-            {
+            if records.iter().all(|&(key, dropped)| pairs_boundary_edge(&edges, key, dropped)) {
                 return Err(sealing_error(face)?);
             }
             dropped_edges.extend(records);
         }
         sort_records(&mut dropped_edges, cancel)?;
-        if let Some(slot) =
-            sealed_dropped_patch(&edges, &dropped_edges, degenerate_faces.len(), cancel)?
-        {
-            let face = *degenerate_faces
-                .get(slot)
-                .ok_or_else(|| invariant("invalid sealing facet"))?;
+        if let Some(slot) = sealed_dropped_patch(&edges, &dropped_edges, degenerate_faces.len(), cancel)? {
+            let face = *degenerate_faces.get(slot).ok_or_else(|| invariant("invalid sealing facet"))?;
             return Err(sealing_error(face)?);
         }
     }
@@ -472,14 +355,7 @@ pub(super) fn validate_with_cancel(
             _ => None,
         });
     }
-    Ok(PreparedTopology {
-        protected,
-        crease,
-        retained,
-        triangles,
-        removed_degenerate_triangles,
-        closed,
-    })
+    Ok(PreparedTopology { protected, crease, retained, triangles, removed_degenerate_triangles, closed })
 }
 
 fn triangle_edge_records(face: usize, [a, b, c]: [u32; 3]) -> [(u64, usize); 3] {
@@ -492,11 +368,9 @@ fn triangle_edge_records(face: usize, [a, b, c]: [u32; 3]) -> [(u64, usize); 3] 
 
 fn pairs_boundary_edge(edges: &[(u64, usize)], key: u64, dropped: usize) -> bool {
     let first = edges.partition_point(|record| record.0 < key);
-    edges.get(first).is_some_and(|&(kept_key, kept)| {
-        kept_key == key
-            && kept & 1 != dropped & 1
-            && edges.get(first + 1).is_none_or(|record| record.0 != key)
-    })
+    edges
+        .get(first)
+        .is_some_and(|&(kept_key, kept)| kept_key == key && kept & 1 != dropped & 1 && edges.get(first + 1).is_none_or(|record| record.0 != key))
 }
 
 #[derive(Clone, Copy)]
@@ -511,21 +385,12 @@ struct Component {
 
 fn component_root(components: &mut [Component], mut face: usize) -> Result<usize> {
     loop {
-        let parent = components
-            .get(face)
-            .ok_or_else(|| invariant("invalid component face"))?
-            .parent;
+        let parent = components.get(face).ok_or_else(|| invariant("invalid component face"))?.parent;
         if parent == face {
             return Ok(face);
         }
-        let next = components
-            .get(parent)
-            .ok_or_else(|| invariant("invalid component parent"))?
-            .parent;
-        components
-            .get_mut(face)
-            .ok_or_else(|| invariant("invalid component face"))?
-            .parent = next;
+        let next = components.get(parent).ok_or_else(|| invariant("invalid component parent"))?.parent;
+        components.get_mut(face).ok_or_else(|| invariant("invalid component face"))?.parent = next;
         face = next;
     }
 }
@@ -536,23 +401,12 @@ fn join_components(components: &mut [Component], first: usize, second: usize) ->
     if a == b {
         return Ok(());
     }
-    let rank = |id: usize| {
-        components
-            .get(id)
-            .map(|c| c.rank)
-            .ok_or_else(|| invariant("invalid component root"))
-    };
+    let rank = |id: usize| components.get(id).map(|c| c.rank).ok_or_else(|| invariant("invalid component root"));
     let (ra, rb) = (rank(a)?, rank(b)?);
     let (parent, child) = if ra < rb { (b, a) } else { (a, b) };
-    components
-        .get_mut(child)
-        .ok_or_else(|| invariant("invalid component root"))?
-        .parent = parent;
+    components.get_mut(child).ok_or_else(|| invariant("invalid component root"))?.parent = parent;
     if ra == rb {
-        components
-            .get_mut(parent)
-            .ok_or_else(|| invariant("invalid component root"))?
-            .rank += 1;
+        components.get_mut(parent).ok_or_else(|| invariant("invalid component root"))?.rank += 1;
     }
     Ok(())
 }
@@ -570,12 +424,7 @@ fn sealed_dropped_patch(
     let mut components = buffer(count)?;
     for parent in 0..count {
         check_stride(parent, cancel)?;
-        components.push(Component {
-            parent,
-            rank: 0,
-            closed: true,
-            exposes_edge: None,
-        });
+        components.push(Component { parent, rank: 0, closed: true, exposes_edge: None });
     }
     for (i, pair) in dropped_edges.windows(2).enumerate() {
         check_stride(i, cancel)?;
@@ -588,22 +437,16 @@ fn sealed_dropped_patch(
     }
     for (i, group) in dropped_edges.chunk_by(|a, b| a.0 == b.0).enumerate() {
         check_stride(i, cancel)?;
-        let &(key, first) = group
-            .first()
-            .ok_or_else(|| invariant("empty dropped edge group"))?;
+        let &(key, first) = group.first().ok_or_else(|| invariant("empty dropped edge group"))?;
         let root = component_root(&mut components, first >> 1)?;
-        let component = components
-            .get_mut(root)
-            .ok_or_else(|| invariant("invalid dropped component"))?;
+        let component = components.get_mut(root).ok_or_else(|| invariant("invalid dropped component"))?;
         match *group {
             [(key, edge)] if pairs_boundary_edge(retained_edges, key, edge) => {
                 record_exposed_face(component, edge >> 1);
             }
             [(_, a), (_, b)]
                 if a & 1 != b & 1
-                    && retained_edges
-                        .get(retained_edges.partition_point(|record| record.0 < key))
-                        .is_none_or(|record| record.0 != key) => {}
+                    && retained_edges.get(retained_edges.partition_point(|record| record.0 < key)).is_none_or(|record| record.0 != key) => {}
             _ => component.closed = false,
         }
     }
@@ -622,13 +465,7 @@ fn sealed_dropped_patch(
 mod tests {
     use super::{same_normal_direction, sort_records, validate, validate_with_cancel};
 
-    const P: [[f64; 3]; 5] = [
-        [0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [-1.0, 0.0, 0.0],
-    ];
+    const P: [[f64; 3]; 5] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]];
 
     #[test]
     fn dropped_edge_groups_poll_cancellation_after_a_singleton() {
@@ -672,9 +509,7 @@ mod tests {
 
     #[test]
     fn protects_only_boundary_and_sharp_edge_endpoints() {
-        let indices = [
-            0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7,
-        ];
+        let indices = [0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 3, 4, 7, 3, 7, 6, 4, 5, 8, 4, 8, 7];
         let mut positions = [[0.0; 3]; 9];
         for y in 0..3 {
             for x in 0..3 {
@@ -690,56 +525,29 @@ mod tests {
         let topology = validate_with_cancel(&indices, &positions, None, &mut || false).unwrap();
         assert_eq!(topology.protected, boundary);
         assert_eq!(topology.crease[4], Some([1, 7]));
-        assert!(topology
-            .crease
-            .iter()
-            .enumerate()
-            .all(|(v, c)| c.is_none() || v == 4));
+        assert!(topology.crease.iter().enumerate().all(|(v, c)| c.is_none() || v == 4));
     }
 
     #[test]
     fn normal_directions_ignore_magnitude_but_not_invalid_or_opposite_vectors() {
         assert!(same_normal_direction([0.0, 0.0, 1.0], [0.0, 0.0, 2.0]));
-        assert!(same_normal_direction(
-            [f64::MAX, f64::MAX, 0.0],
-            [f64::MIN_POSITIVE, f64::MIN_POSITIVE, 0.0],
-        ));
+        assert!(same_normal_direction([f64::MAX, f64::MAX, 0.0], [f64::MIN_POSITIVE, f64::MIN_POSITIVE, 0.0],));
         assert!(!same_normal_direction([0.0; 3], [0.0; 3]));
         assert!(!same_normal_direction([0.0, 0.0, 1.0], [0.0, 0.0, -1.0]));
-        assert!(!same_normal_direction(
-            [f64::NAN, 0.0, 1.0],
-            [0.0, 0.0, 1.0]
-        ));
-        assert!(!same_normal_direction(
-            [f64::INFINITY, 0.0, 1.0],
-            [1.0, 0.0, 0.0]
-        ));
+        assert!(!same_normal_direction([f64::NAN, 0.0, 1.0], [0.0, 0.0, 1.0]));
+        assert!(!same_normal_direction([f64::INFINITY, 0.0, 1.0], [1.0, 0.0, 0.0]));
     }
 
     #[test]
     fn a_seam_at_one_edge_endpoint_protects_the_other_endpoint() {
-        let positions = [
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [1.0, 1.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.5, 0.5, 0.0],
-        ];
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.5, 0.5, 0.0]];
         let indices = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
         let mut normals = [[0.0, 0.0, 1.0]; 12];
-        let protected = |normals: &[[f64; 3]]| {
-            validate_with_cancel(&indices, &positions, Some(normals), &mut || false)
-                .map(|topology| topology.protected)
-        };
-        assert_eq!(
-            protected(&normals).unwrap(),
-            vec![true, true, true, true, false]
-        );
+        let protected =
+            |normals: &[[f64; 3]]| validate_with_cancel(&indices, &positions, Some(normals), &mut || false).map(|topology| topology.protected);
+        assert_eq!(protected(&normals).unwrap(), vec![true, true, true, true, false]);
         normals[1] = [0.0, 0.0, 2.0];
-        assert_eq!(
-            protected(&normals).unwrap(),
-            vec![true, true, true, true, false]
-        );
+        assert_eq!(protected(&normals).unwrap(), vec![true, true, true, true, false]);
         normals[1] = [1.0, 0.0, 0.0];
         assert_eq!(protected(&normals).unwrap(), vec![true; 5]);
         assert!(protected(&[]).is_err());
@@ -761,9 +569,6 @@ mod tests {
         })
         .unwrap_err();
         assert!(error.is_cancelled());
-        assert_eq!(
-            checks, 3,
-            "cancelled sorting must not keep comparing records"
-        );
+        assert_eq!(checks, 3, "cancelled sorting must not keep comparing records");
     }
 }

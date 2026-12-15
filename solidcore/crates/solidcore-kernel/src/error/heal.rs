@@ -26,10 +26,7 @@
 //! sites they replace named none. Checks of a caller's arguments that report no status
 //! (upstream dereferences null) stay [`crate::SolidError::InvalidInput`].
 
-use super::{
-    ErrorKind, Failure, Reason, SM_ERR, SM_ERR_ASSERT_FAILURE, SM_ERR_NOTYET_HEAL_FACE,
-    SM_ERR_NULL_POINTER,
-};
+use super::{ErrorKind, Failure, Reason, SM_ERR, SM_ERR_ASSERT_FAILURE, SM_ERR_NOTYET_HEAL_FACE, SM_ERR_NULL_POINTER};
 
 /// Why a healing or stitching step fails.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -142,9 +139,7 @@ impl HealFailure {
             | Self::NotInBrep
             | Self::VerticesApart { .. } => SM_ERR,
             Self::Inconsistent(_) | Self::EmptySampleInterval => SM_ERR_ASSERT_FAILURE,
-            Self::Missing(_) | Self::PairOfDifferentKinds | Self::EdgeWithoutCurve => {
-                SM_ERR_NULL_POINTER
-            }
+            Self::Missing(_) | Self::PairOfDifferentKinds | Self::EdgeWithoutCurve => SM_ERR_NULL_POINTER,
             Self::NotYetHealable => SM_ERR_NOTYET_HEAL_FACE,
         }
     }
@@ -168,16 +163,10 @@ impl HealFailure {
             | Self::HealStepNotRun
             | Self::NotInBrep
             | Self::PairOfDifferentKinds => ErrorKind::InvalidInput,
-            Self::CoincidentEdgesUnfixed | Self::MissedEdgeIntersectionsUnfixed => {
-                ErrorKind::Unsupported
-            }
+            Self::CoincidentEdgesUnfixed | Self::MissedEdgeIntersectionsUnfixed => ErrorKind::Unsupported,
             Self::Defect { .. } => ErrorKind::StageFailed,
             Self::DegenerateEdgeInterval => ErrorKind::Degenerate,
-            Self::EdgeNotSplit
-            | Self::EdgesNotGlued
-            | Self::Failed(_)
-            | Self::Inconsistent(_)
-            | Self::NotYetHealable => ErrorKind::Failed,
+            Self::EdgeNotSplit | Self::EdgesNotGlued | Self::Failed(_) | Self::Inconsistent(_) | Self::NotYetHealable => ErrorKind::Failed,
             Self::Missing(_) => ErrorKind::Missing,
             Self::VerticesApart { .. } | Self::EdgesApart { .. } => ErrorKind::NotWithinTolerance,
         }
@@ -187,55 +176,27 @@ impl HealFailure {
 impl core::fmt::Display for HealFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::ChangesStillTracked => {
-                f.write_str("the topology changes are still being tracked")
-            }
+            Self::ChangesStillTracked => f.write_str("the topology changes are still being tracked"),
             Self::CoincidentEdgesUnfixed => f.write_str("coincident edges cannot be fixed"),
             Self::Defect { why } => write!(f, "{}: {why}", ErrorKind::StageFailed),
-            Self::DegenerateEdgeInterval => {
-                f.write_str("the edge's parameter interval has no length")
-            }
+            Self::DegenerateEdgeInterval => f.write_str("the edge's parameter interval has no length"),
             Self::EdgeNotSplit => f.write_str("the edge was not split"),
             Self::EdgeWithoutCurve => f.write_str("the edge has no curve"),
-            Self::EdgesApart {
-                distance,
-                tolerance,
-            } => write!(
-                f,
-                "the edges are {distance} apart, farther than the tolerance {tolerance}"
-            ),
+            Self::EdgesApart { distance, tolerance } => write!(f, "the edges are {distance} apart, farther than the tolerance {tolerance}"),
             Self::EdgesNotGlued => f.write_str("the edges could not be glued"),
             Self::EmptySampleInterval => f.write_str("the sample interval holds no knot interval"),
-            Self::FaceListsDiffer => f.write_str(
-                "the lists of faces to keep and to delete are empty or of different lengths",
-            ),
-            Self::FacesDoNotMatch => {
-                f.write_str("the face to keep and the face to delete do not match")
-            }
+            Self::FaceListsDiffer => f.write_str("the lists of faces to keep and to delete are empty or of different lengths"),
+            Self::FacesDoNotMatch => f.write_str("the face to keep and the face to delete do not match"),
             Self::Failed(what) => f.write_str(what),
             Self::GapWithoutTwoEnds => f.write_str("the gap does not have two end points"),
-            Self::HealStepNotRun => {
-                f.write_str("the heal step these properties depend on has not run yet")
-            }
+            Self::HealStepNotRun => f.write_str("the heal step these properties depend on has not run yet"),
             Self::Inconsistent(what) => write!(f, "a consistency check failed: {what}"),
-            Self::MissedEdgeIntersectionsUnfixed => {
-                f.write_str("missed edge intersections cannot be fixed")
-            }
+            Self::MissedEdgeIntersectionsUnfixed => f.write_str("missed edge intersections cannot be fixed"),
             Self::Missing(what) => write!(f, "{what} is missing"),
             Self::NotInBrep => f.write_str("the topology given is not part of the B-rep"),
-            Self::NotYetHealable => {
-                f.write_str("the face has problems the healer does not handle yet")
-            }
-            Self::PairOfDifferentKinds => {
-                f.write_str("the two entities to choose between are not of one kind")
-            }
-            Self::VerticesApart {
-                distance,
-                tolerance,
-            } => write!(
-                f,
-                "the vertices are {distance} apart, farther than the tolerance {tolerance}"
-            ),
+            Self::NotYetHealable => f.write_str("the face has problems the healer does not handle yet"),
+            Self::PairOfDifferentKinds => f.write_str("the two entities to choose between are not of one kind"),
+            Self::VerticesApart { distance, tolerance } => write!(f, "the vertices are {distance} apart, farther than the tolerance {tolerance}"),
         }
     }
 }
@@ -290,11 +251,7 @@ mod tests {
         ];
         for (failure, code) in cases {
             let typed = SolidError::heal("heal::op", failure);
-            let before = SolidError::Upstream {
-                operation: "heal::op",
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: "heal::op", code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -303,20 +260,11 @@ mod tests {
             assert_eq!(typed.entity(), before.entity(), "{failure:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled()
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
             assert_eq!(typed.heal_failure(), Some(&failure));
         }
-        assert_eq!(
-            SolidError::heal("heal::op", HealFailure::Missing("the edge")).to_string(),
-            "heal::op: the edge is missing"
-        );
-        assert_eq!(
-            SolidError::heal("heal::op", HealFailure::Failed("x")).kind(),
-            ErrorKind::Failed
-        );
+        assert_eq!(SolidError::heal("heal::op", HealFailure::Missing("the edge")).to_string(), "heal::op: the edge is missing");
+        assert_eq!(SolidError::heal("heal::op", HealFailure::Failed("x")).kind(), ErrorKind::Failed);
         assert_eq!(SolidError::sm_err("heal::op").heal_failure(), None);
     }
 
@@ -335,8 +283,7 @@ mod tests {
     /// and says why.
     #[test]
     fn a_reviewed_defect_is_class_127_with_its_reason() {
-        let why =
-            "the stitcher lost the edge pairing it had just made, which its own matching keeps";
+        let why = "the stitcher lost the edge pairing it had just made, which its own matching keeps";
         let defect = HealFailure::Defect { why };
         let op = "heal::op";
         super::super::tests::assert_defect(
@@ -346,9 +293,7 @@ mod tests {
             SM_ERR,
             &format!("{op}: stage_failed: {why}"),
         );
-        let missing = Failure::new(op, defect)
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error();
+        let missing = Failure::new(op, defect).with_status(SM_ERR_NULL_POINTER).into_error();
         super::super::tests::assert_defect(
             &missing,
             &SolidError::heal(op, HealFailure::Missing("x")),
@@ -366,51 +311,21 @@ mod tests {
         use ErrorKind as K;
         let (distance, tolerance) = (1.5, 0.25);
         let cases = [
-            (
-                HealFailure::PairOfDifferentKinds,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                HealFailure::EdgeWithoutCurve,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (HealFailure::PairOfDifferentKinds, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (HealFailure::EdgeWithoutCurve, SM_ERR_NULL_POINTER, K::InvalidInput),
             (HealFailure::DegenerateEdgeInterval, SM_ERR, K::Degenerate),
             (HealFailure::EdgeNotSplit, SM_ERR, K::Failed),
             (HealFailure::FaceListsDiffer, SM_ERR, K::InvalidInput),
             (HealFailure::NotInBrep, SM_ERR, K::InvalidInput),
             (HealFailure::FacesDoNotMatch, SM_ERR, K::InvalidInput),
-            (
-                HealFailure::VerticesApart {
-                    distance,
-                    tolerance,
-                },
-                SM_ERR,
-                K::NotWithinTolerance,
-            ),
-            (
-                HealFailure::EdgesApart {
-                    distance,
-                    tolerance,
-                },
-                SM_ERR,
-                K::NotWithinTolerance,
-            ),
+            (HealFailure::VerticesApart { distance, tolerance }, SM_ERR, K::NotWithinTolerance),
+            (HealFailure::EdgesApart { distance, tolerance }, SM_ERR, K::NotWithinTolerance),
             (HealFailure::EdgesNotGlued, SM_ERR, K::Failed),
             (HealFailure::GapWithoutTwoEnds, SM_ERR, K::InvalidInput),
-            (
-                HealFailure::EmptySampleInterval,
-                SM_ERR_ASSERT_FAILURE,
-                K::InvalidInput,
-            ),
+            (HealFailure::EmptySampleInterval, SM_ERR_ASSERT_FAILURE, K::InvalidInput),
             (HealFailure::HealStepNotRun, SM_ERR, K::InvalidInput),
             (HealFailure::CoincidentEdgesUnfixed, SM_ERR, K::Unsupported),
-            (
-                HealFailure::MissedEdgeIntersectionsUnfixed,
-                SM_ERR,
-                K::Unsupported,
-            ),
+            (HealFailure::MissedEdgeIntersectionsUnfixed, SM_ERR, K::Unsupported),
             (HealFailure::ChangesStillTracked, SM_ERR, K::InvalidInput),
         ];
         for (failure, status, kind) in cases {
@@ -422,20 +337,12 @@ mod tests {
             assert_eq!(e.heal_failure(), Some(&failure));
             assert!(!e.is_defect() && !e.is_refusal(), "{failure:?}");
         }
-        let apart = HealFailure::EdgesApart {
-            distance,
-            tolerance,
-        };
-        assert_eq!(
-            SolidError::heal("heal::op", apart).to_string(),
-            "heal::op: the edges are 1.5 apart, farther than the tolerance 0.25"
-        );
+        let apart = HealFailure::EdgesApart { distance, tolerance };
+        assert_eq!(SolidError::heal("heal::op", apart).to_string(), "heal::op: the edges are 1.5 apart, farther than the tolerance 0.25");
         // the glue's failure stays its cause, and decides defect or refusal
         let why = "a step the kernel got wrong";
         let cause = SolidError::heal("heal::op", HealFailure::Defect { why });
-        let e = Failure::new("heal::op", HealFailure::EdgesNotGlued)
-            .caused_by(cause.clone())
-            .into_error();
+        let e = Failure::new("heal::op", HealFailure::EdgesNotGlued).caused_by(cause.clone()).into_error();
         assert_eq!(e.cause(), Some(&cause));
         assert!(e.is_defect());
         assert_eq!(e.upstream_status(), Some(SM_ERR));
@@ -448,7 +355,7 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_heal_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("HealFailure", "Failed"),

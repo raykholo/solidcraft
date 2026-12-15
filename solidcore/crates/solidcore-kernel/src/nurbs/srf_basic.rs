@@ -85,14 +85,12 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use crate::error::{nurbs::NurbsFailure, Result, SolidError};
+use crate::error::{Result, SolidError, nurbs::NurbsFailure};
 use crate::limits;
 use crate::math::Vec3;
-use crate::nurbs::geom::{
-    dist_pt_pt, dist_signed_pt_plane, plane_pt_normal_to_implicit, Rectangle,
-};
+use crate::nurbs::geom::{Rectangle, dist_pt_pt, dist_signed_pt_plane, plane_pt_normal_to_implicit};
 use crate::nurbs::knots::{KnotVector, MAX_DEGREE};
-use crate::nurbs::math::{combine2_pts, combine4_pts, CPoint, MODEL_TOL, NOW, NOZ};
+use crate::nurbs::math::{CPoint, MODEL_TOL, NOW, NOZ, combine2_pts, combine4_pts};
 
 /// Minimum valid weight (`NL_WMIN`).
 pub const WEIGHT_MIN: f64 = 1.0e-03;
@@ -230,10 +228,7 @@ fn net_holds(net: &[Vec<CPoint>], n: usize, m: usize) -> bool {
 /// `true` when every point of rows `0..=n`, columns `0..=m` shares the rationality
 /// of `Pw[0][0]` (all weighted, or all carrying the non-rational marker [`NOW`]).
 fn rationality_is_uniform(net: &[Vec<CPoint>], n: usize, m: usize) -> bool {
-    let mut points = net
-        .iter()
-        .take(n.saturating_add(1))
-        .flat_map(|row| row.iter().take(m.saturating_add(1)));
+    let mut points = net.iter().take(n.saturating_add(1)).flat_map(|row| row.iter().take(m.saturating_add(1)));
     let Some(first) = points.next() else {
         return true;
     };
@@ -254,46 +249,19 @@ impl Surface {
     /// Errors with `InvalidInput` for an empty net, rows of different lengths, an empty
     /// knot array, or control points that do not all share the rationality of
     /// `Pw[0][0]`. Nothing else is checked (see [`Surface::is_valid`]).
-    pub fn new(
-        net: Vec<Vec<CPoint>>,
-        p: usize,
-        q: usize,
-        u: Vec<f64>,
-        v: Vec<f64>,
-    ) -> Result<Self> {
-        let n = net
-            .len()
-            .checked_sub(1)
-            .ok_or_else(|| invalid(OP_NEW, "empty control net"))?;
+    pub fn new(net: Vec<Vec<CPoint>>, p: usize, q: usize, u: Vec<f64>, v: Vec<f64>) -> Result<Self> {
+        let n = net.len().checked_sub(1).ok_or_else(|| invalid(OP_NEW, "empty control net"))?;
         let cols = net.first().map_or(0, Vec::len);
-        let m = cols
-            .checked_sub(1)
-            .ok_or_else(|| invalid(OP_NEW, "empty control net row"))?;
+        let m = cols.checked_sub(1).ok_or_else(|| invalid(OP_NEW, "empty control net row"))?;
         if net.iter().any(|row| row.len() != cols) {
             return Err(invalid(OP_NEW, "control net rows differ in length"));
         }
-        let r = u
-            .len()
-            .checked_sub(1)
-            .ok_or_else(|| invalid(OP_NEW, "empty u knot vector"))?;
-        let s = v
-            .len()
-            .checked_sub(1)
-            .ok_or_else(|| invalid(OP_NEW, "empty v knot vector"))?;
+        let r = u.len().checked_sub(1).ok_or_else(|| invalid(OP_NEW, "empty u knot vector"))?;
+        let s = v.len().checked_sub(1).ok_or_else(|| invalid(OP_NEW, "empty v knot vector"))?;
         if !rationality_is_uniform(&net, n, m) {
             return Err(invalid(OP_NEW, MIXED_RATIONALITY));
         }
-        Ok(Self {
-            net: Arc::new(net),
-            n,
-            m,
-            p,
-            q,
-            u: Arc::new(u),
-            r,
-            v: Arc::new(v),
-            s,
-        })
+        Ok(Self { net: Arc::new(net), n, m, p, q, u: Arc::new(u), r, v: Arc::new(v), s })
     }
 
     /// Surface over the first `n + 1` rows / `m + 1` columns of `net` and the first
@@ -302,12 +270,7 @@ impl Surface {
     ///
     /// Errors with `InvalidInput` when the storage does not hold the indices, or when
     /// the control points in use do not all share the rationality of `Pw[0][0]`.
-    pub fn with_indices(
-        net: Vec<Vec<CPoint>>,
-        u: Vec<f64>,
-        v: Vec<f64>,
-        idx: SurfaceIndices,
-    ) -> Result<Self> {
+    pub fn with_indices(net: Vec<Vec<CPoint>>, u: Vec<f64>, v: Vec<f64>, idx: SurfaceIndices) -> Result<Self> {
         let SurfaceIndices { n, m, p, q, r, s } = idx;
         if !net_holds(&net, n, m) {
             return Err(invalid(OP_WITH_INDICES, "control net smaller than (n, m)"));
@@ -318,30 +281,13 @@ impl Surface {
         if !rationality_is_uniform(&net, n, m) {
             return Err(invalid(OP_WITH_INDICES, MIXED_RATIONALITY));
         }
-        Ok(Self {
-            net: Arc::new(net),
-            n,
-            m,
-            p,
-            q,
-            u: Arc::new(u),
-            r,
-            v: Arc::new(v),
-            s,
-        })
+        Ok(Self { net: Arc::new(net), n, m, p, q, u: Arc::new(u), r, v: Arc::new(v), s })
     }
 
     /// All indices and degrees.
     #[must_use]
     pub fn indices(&self) -> SurfaceIndices {
-        SurfaceIndices {
-            n: self.n,
-            m: self.m,
-            p: self.p,
-            q: self.q,
-            r: self.r,
-            s: self.s,
-        }
+        SurfaceIndices { n: self.n, m: self.m, p: self.p, q: self.q, r: self.r, s: self.s }
     }
 
     /// Highest u index of the control net.
@@ -397,11 +343,7 @@ impl Surface {
         if i > self.n || j > self.m {
             return Err(invalid(OP_CPT, "control point index out of range"));
         }
-        self.net
-            .get(i)
-            .and_then(|row| row.get(j))
-            .copied()
-            .ok_or_else(|| invalid(OP_CPT, "control point index out of range"))
+        self.net.get(i).and_then(|row| row.get(j)).copied().ok_or_else(|| invalid(OP_CPT, "control point index out of range"))
     }
 
     /// Mutable control point `Pw[i][j]`; `InvalidInput` for `i > n` or `j > m`.
@@ -409,10 +351,7 @@ impl Surface {
         if i > self.n || j > self.m {
             return Err(invalid(OP_CPT, "control point index out of range"));
         }
-        Arc::make_mut(&mut self.net)
-            .get_mut(i)
-            .and_then(|row| row.get_mut(j))
-            .ok_or_else(|| invalid(OP_CPT, "control point index out of range"))
+        Arc::make_mut(&mut self.net).get_mut(i).and_then(|row| row.get_mut(j)).ok_or_else(|| invalid(OP_CPT, "control point index out of range"))
     }
 
     /// Row `Pw[i][0..=m]`; `InvalidInput` for `i > n`.
@@ -420,28 +359,19 @@ impl Surface {
         if i > self.n {
             return Err(invalid(OP_CPT, "control net row out of range"));
         }
-        self.net
-            .get(i)
-            .and_then(|row| row.get(..=self.m))
-            .ok_or_else(|| invalid(OP_CPT, "control net row out of range"))
+        self.net.get(i).and_then(|row| row.get(..=self.m)).ok_or_else(|| invalid(OP_CPT, "control net row out of range"))
     }
 
     /// The rows `Pw[0..=n][0..=m]` in use.
     pub fn rows(&self) -> impl Iterator<Item = &[CPoint]> + '_ {
         let m = self.m;
-        self.net
-            .iter()
-            .take(self.n.saturating_add(1))
-            .map(move |row| row.get(..=m).unwrap_or(&[]))
+        self.net.iter().take(self.n.saturating_add(1)).map(move |row| row.get(..=m).unwrap_or(&[]))
     }
 
     /// Mutable rows `Pw[0..=n][0..=m]` in use.
     fn rows_mut(&mut self) -> impl Iterator<Item = &mut [CPoint]> + '_ {
         let m = self.m;
-        Arc::make_mut(&mut self.net)
-            .iter_mut()
-            .take(self.n.saturating_add(1))
-            .map(move |row| row.get_mut(..=m).unwrap_or(&mut []))
+        Arc::make_mut(&mut self.net).iter_mut().take(self.n.saturating_add(1)).map(move |row| row.get_mut(..=m).unwrap_or(&mut []))
     }
 
     /// Copy of the control net in use (`(n+1) x (m+1)`).
@@ -486,12 +416,7 @@ impl Surface {
                 return Err(invalid(OP_DISPLACE, "a 2D control net"));
             }
             let w = if c.w == NOW { 1.0 } else { c.w };
-            let moved = CPoint {
-                x: c.x + w * t * delta.x,
-                y: c.y + w * t * delta.y,
-                z: c.z + w * t * delta.z,
-                w: c.w,
-            };
+            let moved = CPoint { x: c.x + w * t * delta.x, y: c.y + w * t * delta.y, z: c.z + w * t * delta.z, w: c.w };
             if !(moved.x.is_finite() && moved.y.is_finite() && moved.z.is_finite()) {
                 return Err(invalid(OP_DISPLACE, "a moved point not finite"));
             }
@@ -515,24 +440,17 @@ impl Surface {
 
     /// Mutable u knots `U[0..=r]`.
     pub fn u_knots_mut(&mut self) -> &mut [f64] {
-        Arc::make_mut(&mut self.u)
-            .get_mut(..=self.r)
-            .unwrap_or(&mut [])
+        Arc::make_mut(&mut self.u).get_mut(..=self.r).unwrap_or(&mut [])
     }
 
     /// Mutable v knots `V[0..=s]`.
     pub fn v_knots_mut(&mut self) -> &mut [f64] {
-        Arc::make_mut(&mut self.v)
-            .get_mut(..=self.s)
-            .unwrap_or(&mut [])
+        Arc::make_mut(&mut self.v).get_mut(..=self.s).unwrap_or(&mut [])
     }
 
     /// The knot vectors over the knot storage (`N_SrfGetKnotVectors`).
     pub fn knot_vectors(&self) -> Result<(KnotVector<'_>, KnotVector<'_>)> {
-        Ok((
-            KnotVector::new(&self.u, self.r)?,
-            KnotVector::new(&self.v, self.s)?,
-        ))
+        Ok((KnotVector::new(&self.u, self.r)?, KnotVector::new(&self.v, self.s)?))
     }
 
     /// Replaces the net and knot storage, keeping the indices
@@ -540,12 +458,7 @@ impl Surface {
     ///
     /// Errors with `InvalidInput` (and changes nothing) when the new storage does not
     /// hold the current indices.
-    pub fn set_cpts_and_knots(
-        &mut self,
-        net: Vec<Vec<CPoint>>,
-        u: Vec<f64>,
-        v: Vec<f64>,
-    ) -> Result<()> {
+    pub fn set_cpts_and_knots(&mut self, net: Vec<Vec<CPoint>>, u: Vec<f64>, v: Vec<f64>) -> Result<()> {
         if !net_holds(&net, self.n, self.m) || u.len() <= self.r || v.len() <= self.s {
             return Err(invalid(OP_SET_CPTS, "storage smaller than the indices"));
         }
@@ -605,10 +518,7 @@ impl Surface {
     /// [`Surface::compress`] leaves).
     pub(crate) fn is_compact(&self) -> bool {
         self.net.len() == self.n.saturating_add(1)
-            && self
-                .net
-                .iter()
-                .all(|row| row.len() == self.m.saturating_add(1))
+            && self.net.iter().all(|row| row.len() == self.m.saturating_add(1))
             && self.u.len() == self.r.saturating_add(1)
             && self.v.len() == self.s.saturating_add(1)
     }
@@ -705,30 +615,16 @@ impl Surface {
         let (n, m, p, q, r, s) = (self.n, self.m, self.p, self.q, self.r, self.s);
 
         // Check definition and degrees.
-        if n.checked_add(p).and_then(|k| k.checked_add(1)) != Some(r)
-            || m.checked_add(q).and_then(|k| k.checked_add(1)) != Some(s)
-        {
-            return Err(SolidError::nurbs(
-                OP_COUNTS,
-                NurbsFailure::SurfaceDefinition,
-            ));
+        if n.checked_add(p).and_then(|k| k.checked_add(1)) != Some(r) || m.checked_add(q).and_then(|k| k.checked_add(1)) != Some(s) {
+            return Err(SolidError::nurbs(OP_COUNTS, NurbsFailure::SurfaceDefinition));
         }
         if p > MAX_DEGREE || q > MAX_DEGREE {
-            return Err(SolidError::nurbs(
-                OP_COUNTS,
-                NurbsFailure::DegreeTooHigh {
-                    given: p.max(q),
-                    max: MAX_DEGREE,
-                },
-            ));
+            return Err(SolidError::nurbs(OP_COUNTS, NurbsFailure::DegreeTooHigh { given: p.max(q), max: MAX_DEGREE }));
         }
 
         // Check for consistency.
         if !rationality_is_uniform(&self.net, n, m) {
-            return Err(SolidError::nurbs(
-                OP_COUNTS,
-                NurbsFailure::SurfaceDefinition,
-            ));
+            return Err(SolidError::nurbs(OP_COUNTS, NurbsFailure::SurfaceDefinition));
         }
         Ok(())
     }
@@ -783,11 +679,7 @@ impl Surface {
     /// a mutator: `InvalidInput` from `operation` when the control points do not all
     /// share the rationality of `Pw[0][0]`.
     pub(crate) fn refuse_mixed_rationality(&self, operation: &'static str) -> Result<()> {
-        if rationality_is_uniform(&self.net, self.n, self.m) {
-            Ok(())
-        } else {
-            Err(invalid(operation, MIXED_RATIONALITY))
-        }
+        if rationality_is_uniform(&self.net, self.n, self.m) { Ok(()) } else { Err(invalid(operation, MIXED_RATIONALITY)) }
     }
 
     /// `true` when `Pw[0][0]` carries a weight (`N_IsSrfRat`).
@@ -841,12 +733,7 @@ impl Surface {
     /// within `tol1d` (`N_SrfsAreEqual`).
     #[must_use]
     pub fn equals(&self, other: &Surface, tol3d: f64, tol1d: f64) -> bool {
-        let mut b_rtn = self.p == other.p
-            && self.q == other.q
-            && self.n == other.n
-            && self.m == other.m
-            && self.r == other.r
-            && self.s == other.s;
+        let mut b_rtn = self.p == other.p && self.q == other.q && self.n == other.n && self.m == other.m && self.r == other.r && self.s == other.s;
         if b_rtn {
             'net: for (prow, qrow) in self.rows().zip(other.rows()) {
                 for (pw, qw) in prow.iter().zip(qrow) {
@@ -913,9 +800,7 @@ impl Surface {
         (ku..=lu)
             .map(|i| {
                 let row = self.row(i)?;
-                let part = row
-                    .get(kv..=lv)
-                    .ok_or_else(|| SolidError::nurbs(OP_ENET, NurbsFailure::Index))?;
+                let part = row.get(kv..=lv).ok_or_else(|| SolidError::nurbs(OP_ENET, NurbsFailure::Index))?;
                 Ok(part.iter().map(|pw| pw.to_euclid()).collect())
             })
             .collect()
@@ -970,22 +855,10 @@ impl Surface {
             return Err(invalid(OP_REPARAM, "knot vector shorter than the degree"));
         }
         if needs_u {
-            rescale(
-                Arc::make_mut(&mut self.u).as_mut_slice(),
-                self.r,
-                self.p,
-                a,
-                b,
-            )?;
+            rescale(Arc::make_mut(&mut self.u).as_mut_slice(), self.r, self.p, a, b)?;
         }
         if needs_v {
-            rescale(
-                Arc::make_mut(&mut self.v).as_mut_slice(),
-                self.s,
-                self.q,
-                c,
-                d,
-            )?;
+            rescale(Arc::make_mut(&mut self.v).as_mut_slice(), self.s, self.q, c, d)?;
         }
         Ok(())
     }
@@ -1001,16 +874,10 @@ impl Surface {
     pub fn is_flat_cheap(&self, eps: f64) -> Result<Flatness> {
         // Check if surface is closed.
         if self.is_closed(Direction::U) {
-            return Ok(Flatness {
-                flat: false,
-                dir: Direction::V,
-            });
+            return Ok(Flatness { flat: false, dir: Direction::V });
         }
         if self.is_closed(Direction::V) {
-            return Ok(Flatness {
-                flat: false,
-                dir: Direction::U,
-            });
+            return Ok(Flatness { flat: false, dir: Direction::U });
         }
 
         // Get approximating plane.
@@ -1030,13 +897,9 @@ impl Surface {
         let ln = nrm.length();
         let split = if lu > lv { Direction::V } else { Direction::U };
         if ln < MODEL_TOL {
-            return Ok(Flatness {
-                flat: false,
-                dir: split,
-            });
+            return Ok(Flatness { flat: false, dir: split });
         }
-        let [pa, pb, pc, pd] = plane_pt_normal_to_implicit(p, nrm)
-            .map_err(|_| SolidError::nurbs(OP_FLAT, NurbsFailure::Geometry))?;
+        let [pa, pb, pc, pd] = plane_pt_normal_to_implicit(p, nrm).map_err(|_| SolidError::nurbs(OP_FLAT, NurbsFailure::Geometry))?;
 
         // Check flatness.
         let mut flat = true;
@@ -1091,17 +954,12 @@ impl Surface {
         }
 
         // Estimate area and length.
-        AverageLen {
-            area: maxu * maxv,
-            lu: sumu / (m as f64 + 1.0),
-            lv: sumv / (n as f64 + 1.0),
-        }
+        AverageLen { area: maxu * maxv, lu: sumu / (m as f64 + 1.0), lv: sumv / (n as f64 + 1.0) }
     }
 
     /// Euclidean image of `Pw[i][j]` (in range by construction; NaN otherwise).
     fn euclid(&self, i: usize, j: usize) -> Vec3 {
-        self.cpt(i, j)
-            .map_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN), CPoint::to_euclid)
+        self.cpt(i, j).map_or(Vec3::new(f64::NAN, f64::NAN, f64::NAN), CPoint::to_euclid)
     }
 
     /// Returns the collapsed 3D point `Some(p0)` if `side` is a clamped natural boundary
@@ -1122,12 +980,7 @@ impl Surface {
     /// `|H_i.a - w_i p0.a| <= w_i * 4u * |p0.a|` per axis (`u = eps / 2`, Higham 2002 §3.1
     /// Theorem 3.1; `8u = 4 * eps` after one rigid transform or knot refinement).
     #[must_use]
-    pub fn clamped_collapsed_side(
-        &self,
-        side: NetSide,
-        expected_param: Option<f64>,
-        exact_tol: f64,
-    ) -> Option<Vec3> {
+    pub fn clamped_collapsed_side(&self, side: NetSide, expected_param: Option<f64>, exact_tol: f64) -> Option<Vec3> {
         let (knots, degree, at_max, count) = match side {
             NetSide::UMin => (self.u_knots(), self.p, false, self.m.checked_add(1)?),
             NetSide::VMin => (self.v_knots(), self.q, false, self.n.checked_add(1)?),
@@ -1152,11 +1005,7 @@ impl Surface {
         if first.w == NOW {
             Some(Vec3::new(first.x, first.y, first.z))
         } else {
-            Some(Vec3::new(
-                first.x / first.w,
-                first.y / first.w,
-                first.z / first.w,
-            ))
+            Some(Vec3::new(first.x / first.w, first.y / first.w, first.z / first.w))
         }
     }
 
@@ -1214,11 +1063,7 @@ pub(crate) fn clamped_collapsed_side_cpoint(
         if expected_param.is_some_and(|t| (t - kn).abs() > crate::math::EFF_ZERO) {
             return None;
         }
-        tail.iter().all(|&t| t == kn)
-            && start
-                .checked_sub(1)
-                .and_then(|i| knots.get(i))
-                .is_some_and(|&prev| prev < kn)
+        tail.iter().all(|&t| t == kn) && start.checked_sub(1).and_then(|i| knots.get(i)).is_some_and(|&prev| prev < kn)
     } else {
         let head = knots.get(..order)?;
         let &k0 = head.first()?;
@@ -1261,11 +1106,7 @@ pub(crate) fn clamped_collapsed_side_cpoint(
                 }
                 for idx in 0..count {
                     let c = point_at(idx)?;
-                    if c.z == NOZ
-                        || !c.x.is_finite()
-                        || !c.y.is_finite()
-                        || !c.z.is_finite()
-                        || (Vec3::new(c.x, c.y, c.z) - p0).length() > exact_tol
+                    if c.z == NOZ || !c.x.is_finite() || !c.y.is_finite() || !c.z.is_finite() || (Vec3::new(c.x, c.y, c.z) - p0).length() > exact_tol
                     {
                         return None;
                     }
@@ -1276,13 +1117,7 @@ pub(crate) fn clamped_collapsed_side_cpoint(
     }
 
     let w0 = if first.w == NOW { 1.0 } else { first.w };
-    if first.z == NOZ
-        || !w0.is_finite()
-        || w0 <= 0.0
-        || !first.x.is_finite()
-        || !first.y.is_finite()
-        || !first.z.is_finite()
-    {
+    if first.z == NOZ || !w0.is_finite() || w0 <= 0.0 || !first.x.is_finite() || !first.y.is_finite() || !first.z.is_finite() {
         return None;
     }
     let p0 = Vec3::new(first.x / w0, first.y / w0, first.z / w0);
@@ -1294,13 +1129,7 @@ pub(crate) fn clamped_collapsed_side_cpoint(
             for idx in 1..count {
                 let c = point_at(idx)?;
                 let w = if c.w == NOW { 1.0 } else { c.w };
-                if c.z == NOZ
-                    || !w.is_finite()
-                    || w <= 0.0
-                    || !c.x.is_finite()
-                    || !c.y.is_finite()
-                    || !c.z.is_finite()
-                {
+                if c.z == NOZ || !w.is_finite() || w <= 0.0 || !c.x.is_finite() || !c.y.is_finite() || !c.z.is_finite() {
                     return None;
                 }
                 if w == w0 {
@@ -1474,10 +1303,7 @@ pub fn size_arrays(slot: &mut Option<Surface>, idx: SurfaceIndices) -> Result<&m
     let SurfaceIndices { n, m, p, q, r, s } = idx;
     let fresh = || -> Result<Surface> {
         // The whole net counts against the bound, not just one row of it.
-        let points = n
-            .checked_add(1)
-            .zip(m.checked_add(1))
-            .and_then(|(rows, cols)| rows.checked_mul(cols));
+        let points = n.checked_add(1).zip(m.checked_add(1)).and_then(|(rows, cols)| rows.checked_mul(cols));
         if !points.is_some_and(limits::fits::<CPoint>) {
             return Err(SolidError::nurbs(OP_SIZE_ARRAYS, NurbsFailure::Memory));
         }
@@ -1485,22 +1311,11 @@ pub fn size_arrays(slot: &mut Option<Surface>, idx: SurfaceIndices) -> Result<&m
         let mut net = try_filled(n, Vec::new())?;
         for r in &mut net {
             let mut copy = Vec::new();
-            copy.try_reserve_exact(row.len())
-                .map_err(|_| SolidError::nurbs(OP_SIZE_ARRAYS, NurbsFailure::Memory))?;
+            copy.try_reserve_exact(row.len()).map_err(|_| SolidError::nurbs(OP_SIZE_ARRAYS, NurbsFailure::Memory))?;
             copy.extend_from_slice(&row);
             *r = copy;
         }
-        Ok(Surface {
-            net: Arc::new(net),
-            n,
-            m,
-            p,
-            q,
-            u: Arc::new(try_filled(r, 0.0)?),
-            r,
-            v: Arc::new(try_filled(s, 0.0)?),
-            s,
-        })
+        Ok(Surface { net: Arc::new(net), n, m, p, q, u: Arc::new(try_filled(r, 0.0)?), r, v: Arc::new(try_filled(s, 0.0)?), s })
     };
     let sur = match slot {
         Some(sur) => {
@@ -1520,17 +1335,7 @@ pub fn size_arrays(slot: &mut Option<Surface>, idx: SurfaceIndices) -> Result<&m
 /// degrees and the knots, the storage beyond the indices in use too.
 impl crate::geom::content::Content for Surface {
     fn content(&self, d: &mut crate::geom::content::Digest) -> Option<()> {
-        let Self {
-            net,
-            n,
-            m,
-            p,
-            q,
-            u,
-            r,
-            v,
-            s,
-        } = self;
+        let Self { net, n, m, p, q, u, r, v, s } = self;
         d.tag(0x50);
         d.usize(net.len());
         for row in net.iter() {
@@ -1572,23 +1377,10 @@ mod tests {
 
     fn bilinear() -> Surface {
         let net = vec![
-            vec![
-                CPoint::new(0.0, 0.0, 0.0, NOW),
-                CPoint::new(0.0, 1.0, 0.0, NOW),
-            ],
-            vec![
-                CPoint::new(1.0, 0.0, 0.0, NOW),
-                CPoint::new(1.0, 1.0, 0.0, NOW),
-            ],
+            vec![CPoint::new(0.0, 0.0, 0.0, NOW), CPoint::new(0.0, 1.0, 0.0, NOW)],
+            vec![CPoint::new(1.0, 0.0, 0.0, NOW), CPoint::new(1.0, 1.0, 0.0, NOW)],
         ];
-        Surface::new(
-            net,
-            1,
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![0.0, 0.0, 1.0, 1.0],
-        )
-        .unwrap()
+        Surface::new(net, 1, 1, vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]).unwrap()
     }
 
     #[test]
@@ -1604,10 +1396,7 @@ mod tests {
         }
         // s = 1/4 at one step of radius 3
         assert_eq!(falloff_weight(FalloffShape::Linear, 3, 1), 0.75);
-        assert_eq!(
-            falloff_weight(FalloffShape::Smooth, 3, 1),
-            1.0 - 0.0625 * 2.5
-        );
+        assert_eq!(falloff_weight(FalloffShape::Smooth, 3, 1), 1.0 - 0.0625 * 2.5);
     }
 
     #[test]
@@ -1615,8 +1404,7 @@ mod tests {
         let mut s = bilinear();
         let d = Vec3::new(0.0, 0.0, 2.0);
         // a point listed twice moves by the sum of its fractions
-        s.displace_cpts(&[((1, 1), 0.5), ((0, 0), 1.0), ((1, 1), 0.25)], d)
-            .unwrap();
+        s.displace_cpts(&[((1, 1), 0.5), ((0, 0), 1.0), ((1, 1), 0.25)], d).unwrap();
         assert_eq!(s.cpt(0, 0).unwrap(), CPoint::new(0.0, 0.0, 2.0, NOW));
         assert_eq!(s.cpt(1, 1).unwrap(), CPoint::new(1.0, 1.0, 1.5, NOW));
         assert_eq!(s.cpt(0, 1).unwrap(), CPoint::new(0.0, 1.0, 0.0, NOW));
@@ -1632,9 +1420,7 @@ mod tests {
         let mut t = before.clone();
         assert!(t.displace_cpts(&[((0, 0), 1.0), ((2, 0), 1.0)], d).is_err());
         assert!(t.displace_cpts(&[((0, 0), f64::NAN)], d).is_err());
-        assert!(t
-            .displace_cpts(&[((0, 0), 1.0)], Vec3::new(f64::INFINITY, 0.0, 0.0))
-            .is_err());
+        assert!(t.displace_cpts(&[((0, 0), 1.0)], Vec3::new(f64::INFINITY, 0.0, 0.0)).is_err());
         assert!(t.displace_cpts(&[((0, 0), f64::MAX)], d).is_err());
         assert_eq!(t, before);
     }
@@ -1649,33 +1435,17 @@ mod tests {
         assert_eq!(s.parameter_bounds(), Rectangle::new(0.0, 1.0, 0.0, 1.0));
         assert!(s.cpt(2, 0).is_err());
         assert!(Surface::new(vec![], 1, 1, vec![0.0], vec![0.0]).is_err());
-        assert!(
-            Surface::new(vec![vec![CPoint::ZERO], vec![]], 1, 1, vec![0.0], vec![0.0]).is_err()
-        );
+        assert!(Surface::new(vec![vec![CPoint::ZERO], vec![]], 1, 1, vec![0.0], vec![0.0]).is_err());
     }
 
     #[test]
     fn mixed_rationality_is_refused_where_built() {
         let refused = |r: Result<Surface>| matches!(r, Err(SolidError::InvalidInput { reason, .. }) if reason == MIXED_RATIONALITY);
         // A biquadratic 3 x 3 net whose weights are all `w`.
-        let net = |w: f64| -> Vec<Vec<CPoint>> {
-            (0..3)
-                .map(|i| {
-                    (0..3)
-                        .map(|j| CPoint::new(f64::from(i), f64::from(j), 0.0, w))
-                        .collect()
-                })
-                .collect()
-        };
+        let net =
+            |w: f64| -> Vec<Vec<CPoint>> { (0..3).map(|i| (0..3).map(|j| CPoint::new(f64::from(i), f64::from(j), 0.0, w)).collect()).collect() };
         let knots = || vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-        let idx = SurfaceIndices {
-            n: 2,
-            m: 2,
-            p: 2,
-            q: 2,
-            r: 5,
-            s: 5,
-        };
+        let idx = SurfaceIndices { n: 2, m: 2, p: 2, q: 2, r: 5, s: 5 };
         // One weighted point among non-rational ones, and one non-rational point among
         // weighted ones: at the first point, inside the net and on an edge.
         for (base, odd) in [(NOW, 2.0), (1.0, NOW)] {
@@ -1699,15 +1469,7 @@ mod tests {
     #[test]
     fn counts_and_weights() {
         let mut s = bilinear();
-        s.set_size_indices(SurfaceIndices {
-            n: 1,
-            m: 1,
-            p: 2,
-            q: 1,
-            r: 3,
-            s: 3,
-        })
-        .unwrap();
+        s.set_size_indices(SurfaceIndices { n: 1, m: 1, p: 2, q: 1, r: 3, s: 3 }).unwrap();
         assert!(matches!(
             s.counts_are_valid(),
             Err(ref e) if matches!(e.nurbs_failure(), Some(NurbsFailure::SurfaceDefinition))
@@ -1749,17 +1511,14 @@ mod tests {
     #[test]
     fn reparam_and_size_arrays() {
         let mut s = bilinear();
-        s.reparam_to_interval(Rectangle::new(2.0, 4.0, -1.0, 1.0), Direction::UV)
-            .unwrap();
+        s.reparam_to_interval(Rectangle::new(2.0, 4.0, -1.0, 1.0), Direction::UV).unwrap();
         assert_eq!(s.u_knots(), &[2.0, 2.0, 4.0, 4.0]);
         assert_eq!(s.v_knots(), &[-1.0, -1.0, 1.0, 1.0]);
         let mut slot = None;
         s.copy_into(&mut slot);
         assert_eq!(slot.as_ref(), Some(&s));
         let mut short = Surface::new(vec![vec![CPoint::ZERO]], 1, 1, vec![0.0], vec![0.0]).unwrap();
-        assert!(short
-            .reparam_to_interval(Rectangle::new(2.0, 4.0, 0.0, 0.0), Direction::U)
-            .is_err());
+        assert!(short.reparam_to_interval(Rectangle::new(2.0, 4.0, 0.0, 0.0), Direction::U).is_err());
         let len = s.average_len();
         assert_eq!((len.area, len.lu, len.lv), (1.0, 1.0, 1.0));
         assert!(s.equals(&slot.unwrap(), 0.0, 0.0));
@@ -1769,14 +1528,7 @@ mod tests {
     /// `i64::MAX` / `2^32` are a memory error, not an allocation abort or panic.
     #[test]
     fn size_arrays_huge_is_a_memory_error() {
-        let idx = |n| SurfaceIndices {
-            n,
-            m: 1,
-            p: 1,
-            q: 1,
-            r: 3,
-            s: 3,
-        };
+        let idx = |n| SurfaceIndices { n, m: 1, p: 1, q: 1, r: 3, s: 3 };
         let mut slot = None;
         assert!(size_arrays(&mut slot, idx(usize::MAX)).is_err());
         assert!(slot.is_none());
@@ -1798,18 +1550,8 @@ mod tests {
             (1.0, -1.0, w),
             (1.0, 0.0, 1.0),
         ];
-        let net = circ
-            .iter()
-            .map(|&(x, y, w)| {
-                vec![
-                    CPoint::new(x * w, y * w, 0.0, w),
-                    CPoint::new(x * w, y * w, 3.0 * w, w),
-                ]
-            })
-            .collect();
-        let u = vec![
-            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
-        ];
+        let net = circ.iter().map(|&(x, y, w)| vec![CPoint::new(x * w, y * w, 0.0, w), CPoint::new(x * w, y * w, 3.0 * w, w)]).collect();
+        let u = vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0];
         let s = Surface::new(net, 2, 1, u, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
         assert!(s.is_valid().is_ok());
         assert!(s.is_closed(Direction::U));
@@ -1839,58 +1581,25 @@ mod tests {
             let net = (0..3)
                 .map(|i| {
                     let w = weights[i];
-                    vec![
-                        CPoint::new(xs[i] * w, 0.0, 0.0, w),
-                        CPoint::new(xs[i] * w, w, 0.0, w),
-                    ]
+                    vec![CPoint::new(xs[i] * w, 0.0, 0.0, w), CPoint::new(xs[i] * w, w, 0.0, w)]
                 })
                 .collect();
-            Surface::new(
-                net,
-                2,
-                1,
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                vec![0.0, 0.0, 1.0, 1.0],
-            )
-            .unwrap()
+            Surface::new(net, 2, 1, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]).unwrap()
         };
         let collapsed = make_rat(0.0);
-        assert_eq!(
-            collapsed.clamped_collapsed_side(NetSide::VMin, Some(0.0), 0.0),
-            Some(Vec3::new(x_far, 0.0, 0.0))
-        );
+        assert_eq!(collapsed.clamped_collapsed_side(NetSide::VMin, Some(0.0), 0.0), Some(Vec3::new(x_far, 0.0, 0.0)));
         // Mismatched expected_param rejects an interior/trimmed slice.
-        assert_eq!(
-            collapsed.clamped_collapsed_side(NetSide::VMin, Some(0.25), 0.0),
-            None
-        );
-        assert_eq!(
-            collapsed.clamped_collapsed_sides(0.0),
-            [
-                None,
-                Some(Vec3::new(x_far, 0.0, 0.0)),
-                None,
-                Some(Vec3::new(x_far, 1.0, 0.0)),
-            ]
-        );
+        assert_eq!(collapsed.clamped_collapsed_side(NetSide::VMin, Some(0.25), 0.0), None);
+        assert_eq!(collapsed.clamped_collapsed_sides(0.0), [None, Some(Vec3::new(x_far, 0.0, 0.0)), None, Some(Vec3::new(x_far, 1.0, 0.0)),]);
         // 2^-20 separation on rational net at 2^27 is not collapsed.
         let separated_rat = make_rat(gap);
-        assert_eq!(
-            separated_rat.clamped_collapsed_side(NetSide::VMin, Some(0.0), 1e-10),
-            None
-        );
+        assert_eq!(separated_rat.clamped_collapsed_side(NetSide::VMin, Some(0.0), 1e-10), None);
 
         // Non-rational net with 2^-20 separation at 2^27 keeps zero scale allowance.
         let separated_nr = Surface::new(
             vec![
-                vec![
-                    CPoint::from_point(Vec3::new(x_far, 0.0, 0.0)),
-                    CPoint::from_point(Vec3::new(x_far, 1.0, 0.0)),
-                ],
-                vec![
-                    CPoint::from_point(Vec3::new(x_far + gap, 0.0, 0.0)),
-                    CPoint::from_point(Vec3::new(x_far + gap, 1.0, 0.0)),
-                ],
+                vec![CPoint::from_point(Vec3::new(x_far, 0.0, 0.0)), CPoint::from_point(Vec3::new(x_far, 1.0, 0.0))],
+                vec![CPoint::from_point(Vec3::new(x_far + gap, 0.0, 0.0)), CPoint::from_point(Vec3::new(x_far + gap, 1.0, 0.0))],
             ],
             1,
             1,
@@ -1898,22 +1607,13 @@ mod tests {
             vec![0.0, 0.0, 1.0, 1.0],
         )
         .unwrap();
-        assert_eq!(
-            separated_nr.clamped_collapsed_side(NetSide::VMin, Some(0.0), 1e-10),
-            None
-        );
+        assert_eq!(separated_nr.clamped_collapsed_side(NetSide::VMin, Some(0.0), 1e-10), None);
 
         // Unclamped v knot vector must return None even with identical boundary control points.
         let unclamped = Surface::new(
             vec![
-                vec![
-                    CPoint::from_point(Vec3::new(x_far, 0.0, 0.0)),
-                    CPoint::from_point(Vec3::new(x_far, 1.0, 0.0)),
-                ],
-                vec![
-                    CPoint::from_point(Vec3::new(x_far, 0.0, 0.0)),
-                    CPoint::from_point(Vec3::new(x_far, 1.0, 0.0)),
-                ],
+                vec![CPoint::from_point(Vec3::new(x_far, 0.0, 0.0)), CPoint::from_point(Vec3::new(x_far, 1.0, 0.0))],
+                vec![CPoint::from_point(Vec3::new(x_far, 0.0, 0.0)), CPoint::from_point(Vec3::new(x_far, 1.0, 0.0))],
             ],
             1,
             1,
@@ -1921,10 +1621,7 @@ mod tests {
             vec![0.0, 0.25, 0.75, 1.0],
         )
         .unwrap();
-        assert_eq!(
-            unclamped.clamped_collapsed_side(NetSide::VMin, None, 1e-10),
-            None
-        );
+        assert_eq!(unclamped.clamped_collapsed_side(NetSide::VMin, None, 1e-10), None);
     }
 
     #[test]
@@ -1934,41 +1631,16 @@ mod tests {
 
         // Distinct weights representing the exact point (1, 0, 0): 1 * w_mid is exact,
         // so projective equality holds in real arithmetic.
-        let exact_unit = [
-            CPoint::new(1.0, 0.0, 0.0, 1.0),
-            CPoint::new(w_mid, 0.0, 0.0, w_mid),
-            CPoint::new(1.0, 0.0, 0.0, 1.0),
-        ];
+        let exact_unit = [CPoint::new(1.0, 0.0, 0.0, 1.0), CPoint::new(w_mid, 0.0, 0.0, w_mid), CPoint::new(1.0, 0.0, 0.0, 1.0)];
         assert_eq!(
-            clamped_collapsed_side_cpoint(
-                &knots,
-                1,
-                false,
-                None,
-                exact_unit.len(),
-                |i| exact_unit.get(i).copied(),
-                true,
-                CollapseBound::ExactReal,
-            ),
+            clamped_collapsed_side_cpoint(&knots, 1, false, None, exact_unit.len(), |i| exact_unit.get(i).copied(), true, CollapseBound::ExactReal,),
             Some(CPoint::new(1.0, 0.0, 0.0, 1.0))
         );
 
         // Non-binary ratio 1/3 represented with weights 3 and 6: 1*6 == 2*3 exactly.
-        let exact_third = [
-            CPoint::new(1.0, 0.0, 0.0, 3.0),
-            CPoint::new(2.0, 0.0, 0.0, 6.0),
-        ];
+        let exact_third = [CPoint::new(1.0, 0.0, 0.0, 3.0), CPoint::new(2.0, 0.0, 0.0, 6.0)];
         assert_eq!(
-            clamped_collapsed_side_cpoint(
-                &knots,
-                1,
-                false,
-                None,
-                exact_third.len(),
-                |i| exact_third.get(i).copied(),
-                true,
-                CollapseBound::ExactReal,
-            ),
+            clamped_collapsed_side_cpoint(&knots, 1, false, None, exact_third.len(), |i| exact_third.get(i).copied(), true, CollapseBound::ExactReal,),
             Some(CPoint::new(1.0, 0.0, 0.0, 3.0))
         );
 
@@ -1977,22 +1649,8 @@ mod tests {
         // arithmetic. Tolerance(0.0) accepts it via the Higham rational bound, while
         // ExactReal refuses it so interval proofs relying on S_s(s, t_e) == 0 stay sound.
         let x_inexact = 100_000.3_f64;
-        let rounded_far = [
-            CPoint::new(x_inexact, 0.0, 0.0, 1.0),
-            CPoint::new(x_inexact * w_mid, 0.0, 0.0, w_mid),
-        ];
-        assert!(clamped_collapsed_side_cpoint(
-            &knots,
-            1,
-            false,
-            None,
-            rounded_far.len(),
-            |i| rounded_far.get(i).copied(),
-            true,
-            CollapseBound::Tolerance(0.0),
-        )
-        .is_some());
-        assert_eq!(
+        let rounded_far = [CPoint::new(x_inexact, 0.0, 0.0, 1.0), CPoint::new(x_inexact * w_mid, 0.0, 0.0, w_mid)];
+        assert!(
             clamped_collapsed_side_cpoint(
                 &knots,
                 1,
@@ -2001,8 +1659,12 @@ mod tests {
                 rounded_far.len(),
                 |i| rounded_far.get(i).copied(),
                 true,
-                CollapseBound::ExactReal,
-            ),
+                CollapseBound::Tolerance(0.0),
+            )
+            .is_some()
+        );
+        assert_eq!(
+            clamped_collapsed_side_cpoint(&knots, 1, false, None, rounded_far.len(), |i| rounded_far.get(i).copied(), true, CollapseBound::ExactReal,),
             None
         );
 
@@ -2052,10 +1714,7 @@ mod tests {
 
         // Equal-weight rational side uses the exact Euclidean L2 limit (no sqrt(3) box-corner
         // loosening): (0.76e-9, 0.76e-9, 0.76e-9) has L2 norm ~1.316e-9 > 1e-9.
-        let equal_w_diag = [
-            CPoint::new(0.0, 0.0, 0.0, 1.0),
-            CPoint::new(0.76e-9, 0.76e-9, 0.76e-9, 1.0),
-        ];
+        let equal_w_diag = [CPoint::new(0.0, 0.0, 0.0, 1.0), CPoint::new(0.76e-9, 0.76e-9, 0.76e-9, 1.0)];
         assert_eq!(
             clamped_collapsed_side_cpoint(
                 &knots,

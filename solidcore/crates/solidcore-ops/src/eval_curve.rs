@@ -2,7 +2,7 @@
 
 use solidcore::eval::{CurveEval, EvalError};
 use solidcore_convert::record_vec3;
-use solidcore_record::{brep::Curve, Vec3};
+use solidcore_record::{Vec3, brep::Curve};
 
 use crate::{Error, Result};
 
@@ -31,8 +31,7 @@ impl ExactCurve {
 
     /// Read a portable curve record, saying why one is refused.
     pub fn read(curve: &Curve) -> std::result::Result<Self, EvalError> {
-        let curve =
-            solidcore_convert::curve(curve).map_err(|e| EvalError::Invalid(e.0.to_string()))?;
+        let curve = solidcore_convert::curve(curve).map_err(|e| EvalError::Invalid(e.0.to_string()))?;
         CurveEval::new(&curve).map(Self)
     }
 
@@ -43,15 +42,12 @@ impl ExactCurve {
 
     /// Whether the curve has linear geometry.
     pub fn is_linear(&self) -> bool {
-        matches!(self.0, CurveEval::Line { .. })
-            || matches!(&self.0, CurveEval::Spline(c) if c.degree() == 1 && c.ctrl().len() == 2)
+        matches!(self.0, CurveEval::Line { .. }) || matches!(&self.0, CurveEval::Spline(c) if c.degree() == 1 && c.ctrl().len() == 2)
     }
 
     /// Position and derivative at a fraction of an oriented record interval.
     pub fn at(&self, range: [f64; 2], fraction: f64) -> Option<(Vec3, Vec3)> {
-        self.0
-            .interval_derivs(range, fraction)
-            .map(solidcore_convert::record_pair)
+        self.0.interval_derivs(range, fraction).map(solidcore_convert::record_pair)
     }
 
     /// The first derivative at parameter `t` on the curve itself, in its record parameter (a
@@ -75,10 +71,6 @@ impl ExactCurve {
 
     /// The point, unit tangent and curvature vector at `t` ([`CurveEval::jet`]).
     pub fn jet(&self, t: f64) -> Option<CurveJet> {
-        self.0.jet(t).map(|j| CurveJet {
-            point: record_vec3(j.point),
-            tangent: record_vec3(j.tangent),
-            curvature: record_vec3(j.curvature),
-        })
+        self.0.jet(t).map(|j| CurveJet { point: record_vec3(j.point), tangent: record_vec3(j.tangent), curvature: record_vec3(j.curvature) })
     }
 }

@@ -7,15 +7,15 @@
 //! refusal, never a fitted surface. Ops sequences: every face, offset and stitch is the
 //! kernel's.
 
+use solidcore::EntityRef;
 use solidcore::geom::tol::USE_DEFAULT;
-use solidcore::topology::brep::p2::{copy_source_ref, CopyNotifyState};
+use solidcore::topology::brep::p2::{CopyNotifyState, copy_source_ref};
 use solidcore::topology::brep::p3::{brep_copy_mapped, new_brep};
 use solidcore::topology::brep::p7::copy_faces_from;
 use solidcore::topology::loopuse::notify_ref;
 use solidcore::topology::{Brep, FaceId};
-use solidcore::EntityRef;
 
-use super::{offset_sheet, MAX_DISTANCE};
+use super::{MAX_DISTANCE, offset_sheet};
 use crate::body::Body;
 use crate::error::status;
 use crate::order::{self, Order};
@@ -36,17 +36,8 @@ use crate::{Error, Result};
 /// or past [`MAX_DISTANCE`], a tolerance not finite and positive; the kernel's refusals (an
 /// offset that would fold a face, [`Error::Empty`] for one that leaves nothing); those of
 /// [`stitch`].
-pub fn offset_surface(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-    distance: f64,
-    tolerance: f64,
-) -> Result<(Body, bool)> {
-    if faces.is_empty()
-        || !(distance.is_finite() && distance.abs() <= MAX_DISTANCE)
-        || !(tolerance.is_finite() && tolerance > 0.0)
-    {
+pub fn offset_surface(body: &Body, order: &Order, faces: &[usize], distance: f64, tolerance: f64) -> Result<(Body, bool)> {
+    if faces.is_empty() || !(distance.is_finite() && distance.abs() <= MAX_DISTANCE) || !(tolerance.is_finite() && tolerance > 0.0) {
         return Err(Error::Argument);
     }
     let mut picked: Vec<FaceId> = Vec::new();
@@ -81,9 +72,7 @@ fn face_sheet(body: &Body, f: FaceId) -> Result<Body> {
                 EntityRef::Face(x) => Some(x),
                 _ => None,
             };
-            let Some([src]) = copies_of(&map, &[f], EntityRef::Face, face)
-                .and_then(|v| <[FaceId; 1]>::try_from(v).ok())
-            else {
+            let Some([src]) = copies_of(&map, &[f], EntityRef::Face, face).and_then(|v| <[FaceId; 1]>::try_from(v).ok()) else {
                 return Ok(Err(Error::Argument));
             };
             (whole, src)
@@ -117,24 +106,10 @@ fn joined(sheets: &[Body]) -> Result<Body> {
 
 /// `faces` of `src` copied into `dest` through the merge, with both bodies' attributes in the
 /// copy's notifications so each copy carries what its source carries; how many faces it made.
-fn copied_into(
-    k: &mut solidcore::Kernel,
-    src: &mut Brep,
-    faces: &[FaceId],
-    dest: &mut Brep,
-) -> solidcore::Result<usize> {
+fn copied_into(k: &mut solidcore::Kernel, src: &mut Brep, faces: &[FaceId], dest: &mut Brep) -> solidcore::Result<usize> {
     let mut state = CopyNotifyState::with_attributes_of(src, dest)?;
     let this_face = |x: FaceId| notify_ref(EntityRef::Face(x));
-    let copied = copy_faces_from(
-        k,
-        src,
-        faces,
-        dest,
-        true,
-        &copy_source_ref,
-        &this_face,
-        &mut state.env(None),
-    );
+    let copied = copy_faces_from(k, src, faces, dest, true, &copy_source_ref, &this_face, &mut state.env(None));
     state.restore_attributes(src, dest)?;
     let (made, _) = copied?;
     dest.refresh_cached_topology();

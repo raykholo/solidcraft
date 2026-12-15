@@ -32,8 +32,7 @@ use crate::nurbs::math::gamma;
 use crate::query::api_queries::{face_bounding_box, face_classify_uv, face_closest_point_in_shape};
 use crate::query::brep::{BrepQuery, LiveBrepObjects};
 use crate::query::distance_bound::{
-    face_distance_lower_bound, measurable, plane_distance_lower_bound,
-    plane_side_distance_lower_bound, sphere_distance_lower_bound, BezierPatches,
+    BezierPatches, face_distance_lower_bound, measurable, plane_distance_lower_bound, plane_side_distance_lower_bound, sphere_distance_lower_bound,
 };
 use crate::surface::implicit::AnalyticSupport;
 use crate::surface::surface::SurfaceKind;
@@ -97,11 +96,7 @@ impl Margin {
     /// wall; the direct step goes the whole of it, so it lands past that by half of it.
     fn resolution(wall: f64, tol: f64) -> Self {
         let half = 0.5 * RESOLUTION * tol;
-        Self {
-            step: wall + 2.0 * half,
-            found: wall + half,
-            claim: wall + half,
-        }
+        Self { step: wall + 2.0 * half, found: wall + half, claim: wall + half }
     }
 
     /// Whether a feature is one the wall fills ([`feature_wall_room`]): the margin the room
@@ -110,11 +105,7 @@ impl Margin {
     /// micrometres wider than two walls stays one the wall fills, as it was.
     fn wall_fraction(wall: f64, tol: f64) -> Self {
         let step = wall + (RESOLUTION * tol).max(1e-3 * wall);
-        Self {
-            step,
-            found: step,
-            claim: wall,
-        }
+        Self { step, found: step, claim: wall }
     }
 }
 
@@ -129,11 +120,7 @@ struct FaceSet {
 
 impl FaceSet {
     const fn new() -> Self {
-        Self {
-            faces: Vec::new(),
-            boxes: Vec::new(),
-            shapes: Vec::new(),
-        }
+        Self { faces: Vec::new(), boxes: Vec::new(), shapes: Vec::new() }
     }
 
     /// `add`: `false` when the face's box or shape cannot be made (an operation failure,
@@ -158,12 +145,7 @@ impl FaceSet {
     /// `nearest`: the distance from `p` to the nearest face, with the nearest point; infinite
     /// when none answers (a face whose solve ends in an operation failure is skipped). A face
     /// whose box is farther than the nearest face so far is skipped.
-    fn nearest(
-        &self,
-        k: &Kernel,
-        live: &LiveBrepObjects<'_, '_>,
-        p: Point3,
-    ) -> Result<(f64, Option<Point3>)> {
+    fn nearest(&self, k: &Kernel, live: &LiveBrepObjects<'_, '_>, p: Point3) -> Result<(f64, Option<Point3>)> {
         let (mut best, mut at) = (f64::INFINITY, None);
         for ((&f, bx), shape) in self.faces.iter().zip(&self.boxes).zip(&self.shapes) {
             if box_distance(bx, p) >= best {
@@ -189,29 +171,11 @@ impl FaceSet {
     /// it) before the rest, then nearest box first, and the first one found under `h` ends it.
     /// Where none of them answers, `nearest` is asked in full (a far face's answer decides
     /// whether any face answers). The same verdict as `nearest`'s, whatever the order.
-    fn clear_of(
-        &self,
-        k: &Kernel,
-        live: &LiveBrepObjects<'_, '_>,
-        p: Point3,
-        h: f64,
-        first: usize,
-    ) -> Result<bool> {
-        let mut near: Vec<(f64, usize)> = self
-            .boxes
-            .iter()
-            .enumerate()
-            .map(|(i, bx)| (box_distance(bx, p), i))
-            .filter(|&(d, _)| d < h)
-            .collect();
+    fn clear_of(&self, k: &Kernel, live: &LiveBrepObjects<'_, '_>, p: Point3, h: f64, first: usize) -> Result<bool> {
+        let mut near: Vec<(f64, usize)> = self.boxes.iter().enumerate().map(|(i, bx)| (box_distance(bx, p), i)).filter(|&(d, _)| d < h).collect();
         // (many boxes can hold `p`, all at box distance 0: the face the step left from is the
         // likeliest under `h`, and nearest-box order could solve every other one first)
-        near.sort_by(|a, b| {
-            (a.1 != first)
-                .cmp(&(b.1 != first))
-                .then(a.0.total_cmp(&b.0))
-                .then(a.1.cmp(&b.1))
-        });
+        near.sort_by(|a, b| (a.1 != first).cmp(&(b.1 != first)).then(a.0.total_cmp(&b.0)).then(a.1.cmp(&b.1)));
         let mut answered = false;
         for (_, i) in near {
             let (Some(&f), Some(shape)) = (self.faces.get(i), self.shapes.get(i)) else {
@@ -240,10 +204,7 @@ impl FaceSet {
 /// The distance from `p` to the box `(lo, hi)`: 0 inside it.
 fn box_distance((lo, hi): &(Point3, Point3), p: Point3) -> f64 {
     let mut bx = 0.0;
-    for (l, (h, x)) in [lo.x, lo.y, lo.z]
-        .into_iter()
-        .zip([hi.x, hi.y, hi.z].into_iter().zip([p.x, p.y, p.z]))
-    {
+    for (l, (h, x)) in [lo.x, lo.y, lo.z].into_iter().zip([hi.x, hi.y, hi.z].into_iter().zip([p.x, p.y, p.z])) {
         let out = (l - x).max((x - h).max(0.0));
         bx += out * out;
     }
@@ -331,12 +292,7 @@ pub enum WallRoom {
 /// solid, or one that is not a valid solid facing out ([`is_outward_solid`]: a body with every
 /// face flipped is refused by the validity check's pointer check); the other errors of the
 /// face boxes, shapes, classifications, evaluations, closest-point solves and distance bounds.
-pub fn shell_wall_room(
-    k: &mut Kernel,
-    b: &mut Brep,
-    open: &[FaceId],
-    wall: f64,
-) -> Result<WallRoom> {
+pub fn shell_wall_room(k: &mut Kernel, b: &mut Brep, open: &[FaceId], wall: f64) -> Result<WallRoom> {
     wall_room(k, b, open, wall, false, None, Margin::resolution)
 }
 
@@ -349,12 +305,7 @@ pub fn shell_wall_room(
 ///
 /// # Errors
 /// As [`shell_wall_room`].
-pub(crate) fn feature_wall_room(
-    k: &mut Kernel,
-    b: &mut Brep,
-    open: &[FaceId],
-    wall: f64,
-) -> Result<WallRoom> {
+pub(crate) fn feature_wall_room(k: &mut Kernel, b: &mut Brep, open: &[FaceId], wall: f64) -> Result<WallRoom> {
     wall_room(k, b, open, wall, false, None, Margin::wall_fraction)
 }
 
@@ -365,12 +316,7 @@ pub(crate) fn feature_wall_room(
 ///
 /// # Errors
 /// As [`shell_wall_room`], but for the solid test's.
-pub fn shell_wall_room_of_proved(
-    k: &mut Kernel,
-    b: &mut Brep,
-    open: &[FaceId],
-    wall: f64,
-) -> Result<WallRoom> {
+pub fn shell_wall_room_of_proved(k: &mut Kernel, b: &mut Brep, open: &[FaceId], wall: f64) -> Result<WallRoom> {
     wall_room(k, b, open, wall, true, None, Margin::resolution)
 }
 
@@ -382,36 +328,13 @@ pub fn shell_wall_room_of_proved(
 ///
 /// # Errors
 /// As [`shell_wall_room_of_proved`].
-pub fn face_offset_room_of_proved(
-    k: &mut Kernel,
-    b: &mut Brep,
-    picked: &[FaceId],
-    wall: f64,
-) -> Result<WallRoom> {
-    let open: Vec<_> = b
-        .face_list()
-        .iter()
-        .copied()
-        .filter(|f| !picked.contains(f))
-        .collect();
+pub fn face_offset_room_of_proved(k: &mut Kernel, b: &mut Brep, picked: &[FaceId], wall: f64) -> Result<WallRoom> {
+    let open: Vec<_> = b.face_list().iter().copied().filter(|f| !picked.contains(f)).collect();
     let planar_face_offset = match picked {
-        [face] => b
-            .face(*face)?
-            .surface
-            .as_ref()
-            .is_some_and(|surface| matches!(surface.kind(), SurfaceKind::Plane(_)))
-            .then_some(*face),
+        [face] => b.face(*face)?.surface.as_ref().is_some_and(|surface| matches!(surface.kind(), SurfaceKind::Plane(_))).then_some(*face),
         _ => None,
     };
-    wall_room(
-        k,
-        b,
-        &open,
-        wall,
-        true,
-        planar_face_offset,
-        Margin::resolution,
-    )
+    wall_room(k, b, &open, wall, true, planar_face_offset, Margin::resolution)
 }
 
 /// [`shell_wall_room`]; `proved`: the caller has proved `b` a valid solid facing out;
@@ -427,16 +350,10 @@ fn wall_room(
     margin: fn(f64, f64) -> Margin,
 ) -> Result<WallRoom> {
     if !(wall.is_finite() && wall > 0.0) {
-        return Err(SolidError::invalid_input(
-            OP,
-            "a wall is finite and positive",
-        ));
+        return Err(SolidError::invalid_input(OP, "a wall is finite and positive"));
     }
     if !is_manifold_solid(b)? {
-        return Err(SolidError::invalid_input(
-            OP,
-            "a wall is offset inside a closed solid",
-        ));
+        return Err(SolidError::invalid_input(OP, "a wall is offset inside a closed solid"));
     }
     let list = brep_p1::faces(b, None)?;
     for &f in &list {
@@ -453,26 +370,16 @@ fn wall_room(
     // is still manifold, and its volume still positive: the validity check's pointer check
     // is what refuses it)
     if !proved && !is_outward_solid(k, b)? {
-        return Err(SolidError::invalid_input(
-            OP,
-            "a valid closed solid facing out",
-        ));
+        return Err(SolidError::invalid_input(OP, "a valid closed solid facing out"));
     }
     let tol = b.tolerance();
     let m = margin(wall, tol);
     let min_seed = m.step - wall;
     let initial_seed = min_seed.max(1e3 * tol);
     if !m.step.is_finite() || !initial_seed.is_finite() {
-        return Err(SolidError::invalid_input(
-            OP,
-            "the room search step must be finite",
-        ));
+        return Err(SolidError::invalid_input(OP, "the room search step must be finite"));
     }
-    let not_shown = |deepest: Option<f64>, unproved: bool| WallRoom::NotShown {
-        needs: m.found,
-        deepest,
-        unproved,
-    };
+    let not_shown = |deepest: Option<f64>, unproved: bool| WallRoom::NotShown { needs: m.found, deepest, unproved };
     let (mut all, mut walls) = (FaceSet::new(), FaceSet::new());
     for &f in &list {
         if !all.add(k, b, f)? {
@@ -493,11 +400,7 @@ fn wall_room(
         let Some(fu) = outer_faceuse(b, f)? else {
             continue;
         };
-        let inward = if b.faceuse(fu)?.orientation == OrientType::Same {
-            -1.0
-        } else {
-            1.0
-        };
+        let inward = if b.faceuse(fu)?.orientation == OrientType::Same { -1.0 } else { 1.0 };
         let dom = b.face(f)?.uv_domain;
         let first = samples.len();
         sample_wall(k, b, f, dom, inward, own, &mut samples)?;
@@ -514,9 +417,7 @@ fn wall_room(
     let ball = |s: Point3, n: Vec3, h: f64| -> Result<Option<(Point3, f64, Point3)>> {
         let c = s + n * h;
         let (r, nearest) = all.nearest(k, &objects, c)?;
-        Ok(nearest
-            .filter(|_| r.is_finite() && r >= h * (1.0 - 1e-9))
-            .map(|at| (c, r, at)))
+        Ok(nearest.filter(|_| r.is_finite() && r >= h * (1.0 - 1e-9)).map(|at| (c, r, at)))
     };
     // A point certified, or the note that one deep enough was found and not proved.
     let mut unproved = false;
@@ -524,21 +425,14 @@ fn wall_room(
     let mut certify = |s: Point3, chain: &[Point3]| -> Result<Option<WallRoom>> {
         let room = objects.with_brep(|b| {
             if let Some(face) = planar_face_offset {
-                let Some(SurfaceKind::Plane(plane)) = b
-                    .face(face)?
-                    .surface
-                    .as_ref()
-                    .map(crate::surface::surface::Surface::kind)
-                else {
+                let Some(SurfaceKind::Plane(plane)) = b.face(face)?.surface.as_ref().map(crate::surface::surface::Surface::kind) else {
                     return Ok(None);
                 };
                 let Some(fu) = outer_faceuse(b, face)? else {
                     return Ok(None);
                 };
                 let reverse = b.faceuse(fu)?.orientation == OrientType::Same;
-                let depth = chain
-                    .last()
-                    .and_then(|&p| plane_side_distance_lower_bound(plane, p, reverse));
+                let depth = chain.last().and_then(|&p| plane_side_distance_lower_bound(plane, p, reverse));
                 if depth.is_none_or(|d| d <= m.claim) {
                     return Ok(None);
                 }
@@ -602,11 +496,7 @@ fn wall_room(
             continue;
         };
         let depth_at = |p: Point3| {
-            if planar_face_offset.is_some() {
-                Ok(((p - s).dot(n), None))
-            } else {
-                walls.nearest(k, &objects, p)
-            }
+            if planar_face_offset.is_some() { Ok(((p - s).dot(n), None)) } else { walls.nearest(k, &objects, p) }
         };
         let mut chain = vec![c];
         let (mut d, mut q) = depth_at(c)?;
@@ -675,9 +565,7 @@ fn planar_climb_direction(inward: Vec3, away: Vec3, remaining: f64) -> Vec3 {
     if -inward.dot(gradient) * remaining <= clearance {
         return inward;
     }
-    (inward + gradient)
-        .length_and_unit()
-        .map_or(inward, |(_, dir)| dir)
+    (inward + gradient).length_and_unit().map_or(inward, |(_, dir)| dir)
 }
 
 /// Sample the grid on one wall, refining it when no point lands inside the trim.
@@ -699,10 +587,7 @@ fn sample_wall(
                 if samples.len() >= MAX_SAMPLES {
                     return Ok(());
                 }
-                let uv = domain.evaluate(
-                    (i as f64 + 0.5) / side as f64,
-                    (j as f64 + 0.5) / side as f64,
-                );
+                let uv = domain.evaluate((i as f64 + 0.5) / side as f64, (j as f64 + 0.5) / side as f64);
                 match face_classify_uv(k, b, f, uv) {
                     Ok(PointClassType::Face) => {}
                     Ok(_) => continue,
@@ -749,9 +634,7 @@ fn sample_planar_trim(
     if native_failure(create_uv_trim_curves(k, &mut probe, f))?.is_none() {
         return Ok(());
     }
-    let domain = native_failure(certified_uv_trim_domain(k, &probe, f))?
-        .flatten()
-        .and_then(|trim| dom.intersect(&trim).ok());
+    let domain = native_failure(certified_uv_trim_domain(k, &probe, f))?.flatten().and_then(|trim| dom.intersect(&trim).ok());
     let Some(domain) = domain else {
         return Ok(());
     };
@@ -761,9 +644,7 @@ fn sample_planar_trim(
         return Ok(());
     };
     // The normal of a plane is constant over its chart.
-    let Some(normal) =
-        native_failure(surf.evaluate_normal(k, domain.evaluate(0.5, 0.5), Side::Left, Side::Left))?
-    else {
+    let Some(normal) = native_failure(surf.evaluate_normal(k, domain.evaluate(0.5, 0.5), Side::Left, Side::Left))? else {
         return Ok(());
     };
     let len = normal.length();
@@ -773,12 +654,7 @@ fn sample_planar_trim(
     if let Some(points) = native_failure(interior_line_samples(k, &mut probe, f, 0.5))? {
         let direction = normal * (inward / len);
         let available = MAX_SAMPLES.saturating_sub(samples.len());
-        samples.extend(
-            points
-                .into_iter()
-                .take(available)
-                .map(|p| (p, direction, own)),
-        );
+        samples.extend(points.into_iter().take(available).map(|p| (p, direction, own)));
     }
     Ok(())
 }
@@ -793,14 +669,7 @@ fn gap_of(step: f64, lower: f64) -> f64 {
 
 /// The certified lower bound of the distance from `p` to the nearest of `faces`, asked to
 /// reach `want`.
-fn least(
-    k: &Kernel,
-    b: &Brep,
-    patches: &mut Patches,
-    faces: &[FaceId],
-    p: Point3,
-    want: f64,
-) -> Result<f64> {
+fn least(k: &Kernel, b: &Brep, patches: &mut Patches, faces: &[FaceId], p: Point3, want: f64) -> Result<f64> {
     let mut best = f64::INFINITY;
     for &f in faces {
         best = best.min(face_least(k, b, patches, f, p, want)?);
@@ -839,20 +708,11 @@ impl Patches {
 /// ([`face_distance_lower_bound`], which from a ball's centre closes in only to about a
 /// thousandth of its radius, and on a plane only to about a billionth of the part's size, so
 /// short of the tolerance on a part 25 m across, solidcraft#27213).
-fn face_least(
-    k: &Kernel,
-    b: &Brep,
-    patches: &mut Patches,
-    f: FaceId,
-    p: Point3,
-    want: f64,
-) -> Result<f64> {
+fn face_least(k: &Kernel, b: &Brep, patches: &mut Patches, f: FaceId, p: Point3, want: f64) -> Result<f64> {
     let exact = match b.face(f)?.surface.as_ref() {
         Some(s) => match (s.kind(), AnalyticSupport::of(s)) {
             (SurfaceKind::Plane(plane), _) => plane_distance_lower_bound(plane, p),
-            (_, Some(AnalyticSupport::Sphere { placement, radius })) => {
-                sphere_distance_lower_bound(placement.origin(), radius, p)
-            }
+            (_, Some(AnalyticSupport::Sphere { placement, radius })) => sphere_distance_lower_bound(placement.origin(), radius, p),
             _ => None,
         },
         None => None,
@@ -883,10 +743,7 @@ fn certified(
         return Ok(None);
     };
     let step = (first - s).length();
-    let gap = gap_of(
-        step,
-        least(k, b, patches, all, first, step * (1.0 + gamma(4)))?,
-    );
+    let gap = gap_of(step, least(k, b, patches, all, first, step * (1.0 + gamma(4)))?);
     for (a, z) in chain.iter().zip(chain.iter().skip(1)) {
         // the step's length within gamma_4 of exact: rounded up, as the first one
         let step = (*z - *a).length() * (1.0 + gamma(4));
@@ -895,11 +752,7 @@ fn certified(
         }
     }
     let clearance = least(k, b, patches, walls, last, m.found)?;
-    Ok((clearance > m.claim).then_some(WallRoom::Room {
-        centre: last,
-        clearance,
-        gap,
-    }))
+    Ok((clearance > m.claim).then_some(WallRoom::Room { centre: last, clearance, gap }))
 }
 
 #[cfg(test)]
@@ -907,7 +760,7 @@ mod tests {
     use super::*;
     use crate::primitive::api_primitives::{create_box, create_sphere};
     use crate::query::api_queries::face_bounding_box;
-    use crate::query::exact::{distance2, le, Exact, Samples};
+    use crate::query::exact::{Exact, Samples, distance2, le};
 
     /// When `lower` equals the computed length, or is adjacent to its inflated value,
     /// `gap + lower >= |z-a|` exactly, including positive gaps lost by cancellation.
@@ -921,10 +774,7 @@ mod tests {
             for lower in [step, inflated.next_down(), inflated, inflated.next_up()] {
                 let gap = gap_of(step, lower);
                 assert!(gap >= 0.0);
-                le(
-                    &distance2(a, z),
-                    &Exact::of(gap).add(&Exact::of(lower)).square(),
-                );
+                le(&distance2(a, z), &Exact::of(gap).add(&Exact::of(lower)).square());
             }
         }
     }
@@ -940,10 +790,7 @@ mod tests {
             let step = rng.mantissa();
             let lower = rng.mantissa() * 0.125;
             let inflated = step * (1.0 + gamma(4));
-            le(
-                &Exact::of(inflated).sub(&Exact::of(lower)),
-                &Exact::of(gap_of(step, lower)),
-            );
+            le(&Exact::of(inflated).sub(&Exact::of(lower)), &Exact::of(gap_of(step, lower)));
         }
     }
 
@@ -965,19 +812,12 @@ mod tests {
         let mut b = create_box(&mut k, Point3::ZERO, 20.0, 20.0, 20.0).unwrap();
         let picked = top(&k, &b);
         b.set_tolerance(1e306);
-        assert!(matches!(
-            face_offset_room_of_proved(&mut k, &mut b, &[picked], 0.02),
-            Err(SolidError::InvalidInput { .. })
-        ));
+        assert!(matches!(face_offset_room_of_proved(&mut k, &mut b, &[picked], 0.02), Err(SolidError::InvalidInput { .. })));
     }
 
     fn room(r: WallRoom) -> (Point3, f64) {
         match r {
-            WallRoom::Room {
-                centre,
-                clearance,
-                gap,
-            } => {
+            WallRoom::Room { centre, clearance, gap } => {
                 // the path's unproved part is the first ball's rounding at its sample
                 assert!((0.0..=1e-9).contains(&gap), "{gap}");
                 (centre, clearance)
@@ -997,9 +837,7 @@ mod tests {
         let (c, clearance) = room(shell_wall_room(&mut k, &mut b, &open, wall).unwrap());
         assert!(clearance > wall, "{clearance}");
         // the clearance is a lower bound of the closed form: the nearest of the five walls
-        let exact = [c.x, 20.0 - c.x, c.y, 20.0 - c.y, c.z]
-            .into_iter()
-            .fold(f64::INFINITY, f64::min);
+        let exact = [c.x, 20.0 - c.x, c.y, 20.0 - c.y, c.z].into_iter().fold(f64::INFINITY, f64::min);
         assert!(clearance <= exact + 1e-12, "{clearance} {exact}");
         let r = shell_wall_room(&mut k, &mut b, &open, 10.5).unwrap();
         assert!(matches!(r, WallRoom::NotShown { .. }), "{r:?}");
@@ -1010,11 +848,7 @@ mod tests {
     /// nothing deep enough was found and left unproved.
     fn short(r: WallRoom) -> (f64, f64) {
         match r {
-            WallRoom::NotShown {
-                needs,
-                deepest: Some(deepest),
-                unproved: false,
-            } => (needs, deepest),
+            WallRoom::NotShown { needs, deepest: Some(deepest), unproved: false } => (needs, deepest),
             other => panic!("room, no search or unproved: {other:?}"),
         }
     }
@@ -1023,11 +857,7 @@ mod tests {
     /// rounding at the sample, which grows with the part).
     fn room_of(r: WallRoom, wall: f64) -> (Point3, f64) {
         match r {
-            WallRoom::Room {
-                centre,
-                clearance,
-                gap,
-            } => {
+            WallRoom::Room { centre, clearance, gap } => {
                 assert!((0.0..1e-6 * wall).contains(&gap), "{wall}: {gap}");
                 (centre, clearance)
             }
@@ -1051,23 +881,14 @@ mod tests {
             let tol = body.tolerance();
             let half = 0.5 * c;
             let wall = half - 6.0 * tol;
-            let (centre, clearance) =
-                room_of(shell_wall_room(&mut k, &mut body, &[], wall).unwrap(), wall);
+            let (centre, clearance) = room_of(shell_wall_room(&mut k, &mut body, &[], wall).unwrap(), wall);
             assert!(clearance > wall + 5.0 * tol, "{scale}: {clearance}");
-            let exact = [centre.z, c - centre.z]
-                .into_iter()
-                .fold(f64::INFINITY, f64::min);
-            assert!(
-                clearance <= exact + 1e-12 * c,
-                "{scale}: {clearance} {exact}"
-            );
+            let exact = [centre.z, c - centre.z].into_iter().fold(f64::INFINITY, f64::min);
+            assert!(clearance <= exact + 1e-12 * c, "{scale}: {clearance} {exact}");
             let wall = half - 4.0 * tol;
             let (needs, deepest) = short(shell_wall_room(&mut k, &mut body, &[], wall).unwrap());
             assert_eq!(needs, wall + 5.0 * tol, "{scale}");
-            assert!(
-                deepest <= half * (1.0 + 1e-15) && deepest > half - tol,
-                "{scale}: {deepest}"
-            );
+            assert!(deepest <= half * (1.0 + 1e-15) && deepest > half - tol, "{scale}: {deepest}");
         }
     }
 
@@ -1088,10 +909,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         let mut wider = create_box(&mut k, Point3::ZERO, 5.006, 20.0, 20.0).unwrap();
-        let (_, clearance) = room_of(
-            feature_wall_room(&mut k, &mut wider, &[], 2.5).unwrap(),
-            2.5,
-        );
+        let (_, clearance) = room_of(feature_wall_room(&mut k, &mut wider, &[], 2.5).unwrap(), 2.5);
         assert!(clearance > 2.5 && clearance <= 2.503 + 1e-12, "{clearance}");
     }
 
@@ -1105,29 +923,15 @@ mod tests {
     fn a_block_has_room_down_to_its_tolerance_whatever_its_size() {
         let mut k = Kernel::default();
         for (scale, wall) in [(1.0, 12.49), (100.0, 1249.0), (0.01, 0.124)] {
-            let mut b = create_box(
-                &mut k,
-                Point3::ZERO,
-                60.0 * scale,
-                40.0 * scale,
-                25.0 * scale,
-            )
-            .unwrap();
-            let WallRoom::Room {
-                centre: c,
-                clearance,
-                gap,
-            } = shell_wall_room(&mut k, &mut b, &[], wall).unwrap()
-            else {
+            let mut b = create_box(&mut k, Point3::ZERO, 60.0 * scale, 40.0 * scale, 25.0 * scale).unwrap();
+            let WallRoom::Room { centre: c, clearance, gap } = shell_wall_room(&mut k, &mut b, &[], wall).unwrap() else {
                 panic!("{scale}: no room shown");
             };
             // the unproved part of the path is the bound's rounding at the sample, which grows
             // with the part
             assert!((0.0..1e-6 * wall).contains(&gap), "{scale}: {gap}");
             assert!(clearance > wall, "{scale}: {clearance}");
-            let exact = [c.z, 25.0 * scale - c.z]
-                .into_iter()
-                .fold(f64::INFINITY, f64::min);
+            let exact = [c.z, 25.0 * scale - c.z].into_iter().fold(f64::INFINITY, f64::min);
             assert!(clearance <= exact + 1e-12, "{scale}: {clearance} {exact}");
         }
         let mut b = create_box(&mut k, Point3::ZERO, 60.0, 40.0, 25.0).unwrap();
@@ -1136,10 +940,7 @@ mod tests {
         for wall in [12.5, 12.5 - 4.0 * tol] {
             let (needs, deepest) = short(shell_wall_room(&mut k, &mut b, &[], wall).unwrap());
             assert_eq!(needs, wall + 5.0 * tol, "{wall}");
-            assert!(
-                deepest <= 12.5 + 1e-12 && deepest > 12.5 - 1e-3,
-                "{wall}: {deepest}"
-            );
+            assert!(deepest <= 12.5 + 1e-12 && deepest > 12.5 - 1e-3, "{wall}: {deepest}");
         }
     }
 
@@ -1148,10 +949,7 @@ mod tests {
         let mut k = Kernel::default();
         let mut b = create_sphere(&mut k, Point3::ZERO, 10.0).unwrap();
         let (c, clearance) = room(shell_wall_room(&mut k, &mut b, &[], 9.0).unwrap());
-        assert!(
-            clearance > 9.0 && clearance <= 10.0 - c.length() + 1e-12,
-            "{clearance}"
-        );
+        assert!(clearance > 9.0 && clearance <= 10.0 - c.length() + 1e-12, "{clearance}");
         let r = shell_wall_room(&mut k, &mut b, &[], 10.5).unwrap();
         assert!(matches!(r, WallRoom::NotShown { .. }), "{r:?}");
     }
@@ -1167,32 +965,15 @@ mod tests {
         let mut b = create_sphere(&mut k, Point3::ZERO, 10.0).unwrap();
         let (needs, deepest) = short(shell_wall_room(&mut k, &mut b, &[], 10.0 - 4e-5).unwrap());
         assert_eq!(needs, 10.0 - 4e-5 + 5.0 * b.tolerance());
-        assert!(
-            deepest <= 10.0 + 1e-12 && deepest > 10.0 - 1e-5,
-            "{deepest}"
-        );
-        for (radius, wall) in [
-            (10.0, 9.97),
-            (1000.0, 999.0),
-            (0.1, 0.099),
-            (10.0, 10.0 - 2e-4),
-            (10.0, 10.0 - 6e-5),
-        ] {
+        assert!(deepest <= 10.0 + 1e-12 && deepest > 10.0 - 1e-5, "{deepest}");
+        for (radius, wall) in [(10.0, 9.97), (1000.0, 999.0), (0.1, 0.099), (10.0, 10.0 - 2e-4), (10.0, 10.0 - 6e-5)] {
             let mut b = create_sphere(&mut k, Point3::ZERO, radius).unwrap();
             let r = shell_wall_room(&mut k, &mut b, &[], wall).unwrap();
-            let WallRoom::Room {
-                centre: c,
-                clearance,
-                gap,
-            } = r
-            else {
+            let WallRoom::Room { centre: c, clearance, gap } = r else {
                 panic!("{radius}: no room shown: {r:?}");
             };
             assert!((0.0..1e-6 * wall).contains(&gap), "{radius}: {gap}");
-            assert!(
-                clearance > wall && clearance <= radius - c.length() + 1e-9 * radius,
-                "{radius}: {clearance}"
-            );
+            assert!(clearance > wall && clearance <= radius - c.length() + 1e-9 * radius, "{radius}: {clearance}");
         }
     }
 
@@ -1201,10 +982,7 @@ mod tests {
         let mut k = Kernel::default();
         let mut b = create_box(&mut k, Point3::ZERO, 20.0, 20.0, 20.0).unwrap();
         let all = brep_p1::faces(&b, None).unwrap();
-        assert_eq!(
-            shell_wall_room(&mut k, &mut b, &all, 50.0).unwrap(),
-            WallRoom::NoWalls
-        );
+        assert_eq!(shell_wall_room(&mut k, &mut b, &all, 50.0).unwrap(), WallRoom::NoWalls);
     }
 
     /// A wall that is not finite and positive, and a body that is no closed solid, are refused
@@ -1215,21 +993,10 @@ mod tests {
         let mut b = create_box(&mut k, Point3::ZERO, 20.0, 20.0, 20.0).unwrap();
         let open = [top(&k, &b)];
         for wall in [-1.0, 0.0, f64::NAN, f64::INFINITY] {
-            assert!(
-                matches!(
-                    shell_wall_room(&mut k, &mut b, &open, wall),
-                    Err(SolidError::InvalidInput { .. })
-                ),
-                "{wall}"
-            );
+            assert!(matches!(shell_wall_room(&mut k, &mut b, &open, wall), Err(SolidError::InvalidInput { .. })), "{wall}");
         }
-        let mut sheet =
-            crate::primitive::api_primitives::create_plane(&mut k, Point3::ZERO, 10.0, 10.0)
-                .unwrap();
-        assert!(matches!(
-            shell_wall_room(&mut k, &mut sheet, &[], 1.0),
-            Err(SolidError::InvalidInput { .. })
-        ));
+        let mut sheet = crate::primitive::api_primitives::create_plane(&mut k, Point3::ZERO, 10.0, 10.0).unwrap();
+        assert!(matches!(shell_wall_room(&mut k, &mut sheet, &[], 1.0), Err(SolidError::InvalidInput { .. })));
     }
 
     /// A face on an offset surface (no NURBS form to bound): refused naming it, before the
@@ -1240,22 +1007,14 @@ mod tests {
         let mut b = create_box(&mut k, Point3::ZERO, 20.0, 20.0, 20.0).unwrap();
         let f = top(&k, &b);
         let base = b.face(f).unwrap().surface.clone().unwrap();
-        let off =
-            crate::surface::offset_surface::OffsetSurface::new(&k, 0.0, base, true, 0).unwrap();
+        let off = crate::surface::offset_surface::OffsetSurface::new(&k, 0.0, base, true, 0).unwrap();
         b.face_mut(f).unwrap().surface = Some(crate::surface::surface::Surface::from(off));
-        assert_eq!(
-            shell_wall_room(&mut k, &mut b, &[], 5.0).unwrap(),
-            WallRoom::Unmeasurable { face: f }
-        );
+        assert_eq!(shell_wall_room(&mut k, &mut b, &[], 5.0).unwrap(), WallRoom::Unmeasurable { face: f });
     }
 
     /// A margin claiming `wall`, searched for at `need`.
     fn asked(wall: f64, need: f64) -> Margin {
-        Margin {
-            step: need,
-            found: need,
-            claim: wall,
-        }
+        Margin { step: need, found: need, claim: wall }
     }
 
     /// A witness whose path leaves a ball (its step longer than the ball is proved free) does
@@ -1271,64 +1030,16 @@ mod tests {
         let c0 = Point3::new(10.0, 10.0, 1.0);
         // a step of 15 from a ball 1 from the bottom
         let far = Point3::new(10.0, 10.0, 16.0);
-        assert_eq!(
-            certified(
-                &k,
-                &b,
-                &mut Patches::default(),
-                &all,
-                &all,
-                s,
-                &[c0, far],
-                asked(2.0, 2.1)
-            )
-            .unwrap(),
-            None
-        );
+        assert_eq!(certified(&k, &b, &mut Patches::default(), &all, &all, s, &[c0, far], asked(2.0, 2.1)).unwrap(), None);
         // in the middle, 10 from every face, but asked for a wall of 10
         let mid = Point3::new(10.0, 10.0, 10.0);
         // a ball 7 from the bottom, the step of 3 to the middle inside it
         let up = Point3::new(10.0, 10.0, 7.0);
-        assert_eq!(
-            certified(
-                &k,
-                &b,
-                &mut Patches::default(),
-                &all,
-                &all,
-                s,
-                &[up, mid],
-                asked(10.0, 10.01)
-            )
-            .unwrap(),
-            None
-        );
+        assert_eq!(certified(&k, &b, &mut Patches::default(), &all, &all, s, &[up, mid], asked(10.0, 10.01)).unwrap(), None);
         // and a good one
-        assert!(certified(
-            &k,
-            &b,
-            &mut Patches::default(),
-            &all,
-            &all,
-            s,
-            &[up, mid],
-            asked(9.0, 9.01)
-        )
-        .unwrap()
-        .is_some());
+        assert!(certified(&k, &b, &mut Patches::default(), &all, &all, s, &[up, mid], asked(9.0, 9.01)).unwrap().is_some());
         let tol = b.tolerance();
-        let shell = |wall| {
-            certified(
-                &k,
-                &b,
-                &mut Patches::default(),
-                &all,
-                &all,
-                s,
-                &[up, mid],
-                Margin::resolution(wall, tol),
-            )
-        };
+        let shell = |wall| certified(&k, &b, &mut Patches::default(), &all, &all, s, &[up, mid], Margin::resolution(wall, tol));
         assert_eq!(shell(10.0 - 0.5 * tol).unwrap(), None);
         let Some(WallRoom::Room { clearance, .. }) = shell(10.0 - 6.0 * tol).unwrap() else {
             panic!("the middle certifies for a wall 6 tolerances short of it");
@@ -1363,10 +1074,7 @@ mod tests {
         }
         let vol = crate::mass::integrator::properties::brep_volume_default(&k, &mut b, 1e-3);
         let r = shell_wall_room(&mut k, &mut b, &[], 15.0);
-        assert!(
-            matches!(r, Err(SolidError::InvalidInput { .. })),
-            "{r:?} {vol:?}"
-        );
+        assert!(matches!(r, Err(SolidError::InvalidInput { .. })), "{r:?} {vol:?}");
     }
 
     /// A first ball exactly as far from the sample's face as its step: the computed gap is
@@ -1378,17 +1086,7 @@ mod tests {
         let all = brep_p1::faces(&b, None).unwrap();
         let s = Point3::new(10.0, 10.0, 0.0);
         let c0 = Point3::new(10.0, 10.0, 8.0);
-        let Some(WallRoom::Room { gap, .. }) = certified(
-            &k,
-            &b,
-            &mut Patches::default(),
-            &all,
-            &all,
-            s,
-            &[c0],
-            asked(7.0, 7.5),
-        )
-        .unwrap() else {
+        let Some(WallRoom::Room { gap, .. }) = certified(&k, &b, &mut Patches::default(), &all, &all, s, &[c0], asked(7.0, 7.5)).unwrap() else {
             panic!("the witness certifies");
         };
         // (above 0 though the plane is exact: the bound carries its form's rounding)

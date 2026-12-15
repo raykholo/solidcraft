@@ -155,57 +155,46 @@
 use crate::curve::curve::p1::GlobalPointSolveOptions;
 use crate::curve::curve::p2::BSPLINE_CURVE_TYPE;
 use crate::curve::curve::p2::{Curve, CurveKind};
+use crate::error::EntityRef;
 use crate::error::boolean::BooleanFailure;
 use crate::error::topology::TopologyFailure;
-use crate::error::EntityRef;
 use crate::error::{Result, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::solution_array::{ObjectKind, SolutionObject};
-use crate::geom::tol::{xsect_tol3d, zone_tol3d, ScaledZero};
+use crate::geom::tol::{ScaledZero, xsect_tol3d, zone_tol3d};
 use crate::intersect::curve_class::p3::curve_runs_along;
 use crate::intersect::curve_class::p6::MergeContext;
 use crate::intersect::curve_class::{CurveClassification, CurveInterval};
-use crate::intersect::point_class::{
-    object_zone_tol_3d, ClassObject, ClassObjectKind, MergeOutputs, PointClassType,
-    PointClassification,
-};
+use crate::intersect::point_class::{ClassObject, ClassObjectKind, MergeOutputs, PointClassType, PointClassification, object_zone_tol_3d};
 use crate::kernel::Kernel;
-use crate::math::{max2, max3, max4, min2, Point2, Point3, Vec3, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point2, Point3, Vec3, max2, max3, max4, min2};
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::math::gamma;
 use crate::surface::surface::exact_pieces::{common_trim_interval, trim_unsnapped};
 use crate::surface::surface::p2::SurfaceKind;
-use crate::topology::brep::p5::{make_edge_in_face_in, EdgeInFace};
 use crate::topology::VertexId;
+use crate::topology::brep::p5::{EdgeInFace, make_edge_in_face_in};
 
 mod imprint_ends;
 
-use super::p1::proto::{
-    are_connected, can_imprint, find_position_from_pcs, topo_dimension, ED_TOL_FACTOR,
-};
+use super::p1::proto::{ED_TOL_FACTOR, are_connected, can_imprint, find_position_from_pcs, topo_dimension};
 use super::p1::{
-    EdgeDefId, EdgeDefinition, ProtoEdgeId, ProtoGeometry, ProtoTopology, ProtoTopologyManager,
-    ProtoVertex, ProtoVertexId, SeamStraddle, VertexDefId, VertexDefinition,
+    EdgeDefId, EdgeDefinition, ProtoEdgeId, ProtoGeometry, ProtoTopology, ProtoTopologyManager, ProtoVertex, ProtoVertexId, SeamStraddle,
+    VertexDefId, VertexDefinition,
 };
 
 const OP: &str = "topology::proto_topology::p2";
-const OP_IMPRINT_VD: &str =
-    "topology::proto_topology::p2::ProtoTopologyManager::imprint_vertex_definition";
-const OP_IMPRINT_ED: &str =
-    "topology::proto_topology::p2::ProtoTopologyManager::imprint_edge_definition";
-const OP_ADD_VD: &str =
-    "topology::proto_topology::p2::ProtoTopologyManager::add_vertex_definition_from_pcs";
+const OP_IMPRINT_VD: &str = "topology::proto_topology::p2::ProtoTopologyManager::imprint_vertex_definition";
+const OP_IMPRINT_ED: &str = "topology::proto_topology::p2::ProtoTopologyManager::imprint_edge_definition";
+const OP_ADD_VD: &str = "topology::proto_topology::p2::ProtoTopologyManager::add_vertex_definition_from_pcs";
 const OP_CREATE_PE: &str = "topology::proto_topology::p2::ProtoTopologyManager::create_proto_edge";
 const OP_UPDATE_EDGES: &str = "topology::proto_topology::p2::ProtoTopologyManager::update_edges";
-const OP_COMBINE_VD: &str =
-    "topology::proto_topology::p2::ProtoTopologyManager::can_combine_vertex_definitions";
-const OP_RESOLVE_PE: &str =
-    "topology::proto_topology::p2::ProtoTopologyManager::resolve_proto_edge";
-const OP_RESOLVE_PV: &str =
-    "topology::proto_topology::p2::ProtoTopologyManager::resolve_proto_vertex";
+const OP_COMBINE_VD: &str = "topology::proto_topology::p2::ProtoTopologyManager::can_combine_vertex_definitions";
+const OP_RESOLVE_PE: &str = "topology::proto_topology::p2::ProtoTopologyManager::resolve_proto_edge";
+const OP_RESOLVE_PV: &str = "topology::proto_topology::p2::ProtoTopologyManager::resolve_proto_vertex";
 
 /// `sdTolFactor` of `CanCombineVertexDefinitions`: the distance allowed between two
 /// combinable vertex definitions, in units of their summed tolerances. Upstream's, kept
@@ -248,13 +237,7 @@ pub trait ProtoBrep<O>: ProtoGeometry<O> + ProtoTopology<O> {
     /// # Errors
     ///
     /// Invalid or stale owning-face handles and genuine unported callees.
-    fn face_point_classify_uv(
-        &mut self,
-        k: &Kernel,
-        face: O,
-        uv: Point2,
-        source_tolerance: f64,
-    ) -> Result<PointClassType>;
+    fn face_point_classify_uv(&mut self, k: &Kernel, face: O, uv: Point2, source_tolerance: f64) -> Result<PointClassType>;
     /// `SmFace::SetUVDomain`.
     fn set_face_uv_domain(&mut self, face: O, domain: Extent2d) -> Option<()>;
     /// `SmFace::GetSurface`: the handle of the face's surface (`Some(None)` for none).
@@ -325,10 +308,7 @@ pub trait ProtoBrep<O>: ProtoGeometry<O> + ProtoTopology<O> {
         _interval: Extent1d,
         _tolerance: f64,
     ) -> Result<Option<(O, f64)>> {
-        Err(SolidError::unported(
-            "SmTools::FindCoincidentEdge (no B-rep behind the handles)",
-            "harness:proto-brep-coincident-edge",
-        ))
+        Err(SolidError::unported("SmTools::FindCoincidentEdge (no B-rep behind the handles)", "harness:proto-brep-coincident-edge"))
     }
     /// Not upstream (WR-580, #1519): `SmEdge::SetTolerance(dTol, bUpdateOnlyIfLarger =
     /// TRUE, bCascadeToBndries = TRUE)` on `edge`, read when an imprint takes an edge the face
@@ -341,10 +321,7 @@ pub trait ProtoBrep<O>: ProtoGeometry<O> + ProtoTopology<O> {
     /// Those of the setter; an owner with no B-rep behind its handles (the default body)
     /// returns [`SolidError::Unported`] under a `harness:` label.
     fn raise_edge_tolerance(&mut self, _k: &Kernel, _edge: O, _tolerance: f64) -> Result<()> {
-        Err(SolidError::unported(
-            "SmEdge::SetTolerance (no B-rep behind the handles)",
-            "harness:proto-brep-edge-tolerance",
-        ))
+        Err(SolidError::unported("SmEdge::SetTolerance (no B-rep behind the handles)", "harness:proto-brep-edge-tolerance"))
     }
     /// `SmBrep::SqueezeEdge(pEdge, pSurvivingVertex)` on the B-rep `brep` (called by
     /// `topology.proto_topology_p3` on `GetWhichBrep`): the owner of a real B-rep
@@ -363,24 +340,12 @@ pub trait ProtoBrep<O>: ProtoGeometry<O> + ProtoTopology<O> {
     /// # Errors
     ///
     /// Those of `curve_on_classify`.
-    fn face_curve_on_classify(
-        &self,
-        k: &Kernel,
-        face: O,
-        do_point_classify: bool,
-        cc: &mut CurveClassification<O>,
-    ) -> Result<bool>;
+    fn face_curve_on_classify(&self, k: &Kernel, face: O, do_point_classify: bool, cc: &mut CurveClassification<O>) -> Result<bool>;
     /// Mutable owning-query successor. Legacy providers retain their read-only behavior;
     /// actual providers can retain lazy UV/gap updates on both success and failure.
     /// # Errors
     /// The original face classification error.
-    fn face_curve_on_classify_mut(
-        &mut self,
-        k: &Kernel,
-        face: O,
-        do_point_classify: bool,
-        cc: &mut CurveClassification<O>,
-    ) -> Result<bool> {
+    fn face_curve_on_classify_mut(&mut self, k: &Kernel, face: O, do_point_classify: bool, cc: &mut CurveClassification<O>) -> Result<bool> {
         self.face_curve_on_classify(k, face, do_point_classify, cc)
     }
 
@@ -394,12 +359,7 @@ pub trait ProtoBrep<O>: ProtoGeometry<O> + ProtoTopology<O> {
     /// # Errors
     ///
     /// Those of [`CurveClassification::set_point_class_parameters`].
-    fn set_point_class_parameters_mut(
-        &mut self,
-        k: &Kernel,
-        cc: &mut CurveClassification<O>,
-        set_mids: bool,
-    ) -> Result<()>
+    fn set_point_class_parameters_mut(&mut self, k: &Kernel, cc: &mut CurveClassification<O>, set_mids: bool) -> Result<()>
     where
         Self: Sized,
         O: ClassObject,
@@ -478,12 +438,7 @@ pub trait ProtoBrep<O>: ProtoGeometry<O> + ProtoTopology<O> {
     /// # Errors
     ///
     /// Those of the merge.
-    fn merge_point_class_into_brep(
-        &mut self,
-        k: &mut Kernel,
-        pc: &mut PointClassification<O>,
-        src_point: Point3,
-    ) -> Result<MergeOutputs<O>>
+    fn merge_point_class_into_brep(&mut self, k: &mut Kernel, pc: &mut PointClassification<O>, src_point: Point3) -> Result<MergeOutputs<O>>
     where
         O: ClassObject,
     {
@@ -509,10 +464,7 @@ impl SolutionObject for CurveHandle {
 /// A dereference of a null pointer or a deleted object upstream, or a read of an
 /// uninitialised value (undefined behaviour).
 const fn dangling(reason: &'static str) -> SolidError {
-    SolidError::InvalidInput {
-        operation: OP,
-        reason,
-    }
+    SolidError::InvalidInput { operation: OP, reason }
 }
 
 /// A status upstream ignores, except the errors that cannot be ignored here: unported
@@ -562,11 +514,7 @@ fn finite_point(p: Point3) -> bool {
 fn within_tolerance_of_segment(x: Point3, a: Point3, b: Point3, tol: f64) -> bool {
     let ab = b - a;
     let len2 = ab.dot(ab);
-    let t = if len2 > 0.0 {
-        ((x - a).dot(ab) / len2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let t = if len2 > 0.0 { ((x - a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
     let d = x.distance(a + t * ab);
     let bound = tol + gamma(32) * (x.length() + a.length() + b.length());
     bound.is_finite() && d <= bound
@@ -590,14 +538,7 @@ fn within_tolerance_of_segment(x: Point3, a: Point3, b: Point3, tol: f64) -> boo
 /// distance of at least `√MAX·(1 - γ_4)` (the squares' sum overflowed, or a difference
 /// did): clear of a smaller reach, possibly reached by a larger one. A NaN distance or
 /// bound reaches nothing.
-fn grown_into(
-    before: Point3,
-    old_tol: f64,
-    centre: Point3,
-    grown: f64,
-    at: Point3,
-    tol: f64,
-) -> bool {
+fn grown_into(before: Point3, old_tol: f64, centre: Point3, grown: f64, at: Point3, tol: f64) -> bool {
     let margin = 1.0 + gamma(8);
     let overflowed = f64::MAX.sqrt() * (1.0 - gamma(4));
     let at_least = |d: f64| if d == f64::INFINITY { overflowed } else { d };
@@ -633,20 +574,10 @@ fn as_kind<O: ClassObject>(o: Option<O>, kind: ClassObjectKind) -> Option<O> {
 
 /// `SmTol::GetZoneTol3d(const SmObject*)`: a vertex's, edge's or face's own tolerance,
 /// otherwise [`object_zone_tol_3d`].
-fn zone_tol_of<O: ClassObject>(
-    k: &Kernel,
-    brep: &impl ProtoBrep<O>,
-    object: Option<O>,
-) -> Result<f64> {
+fn zone_tol_of<O: ClassObject>(k: &Kernel, brep: &impl ProtoBrep<O>, object: Option<O>) -> Result<f64> {
     match object {
-        Some(o)
-            if matches!(
-                o.class_kind(),
-                ClassObjectKind::Vertex | ClassObjectKind::Edge | ClassObjectKind::Face
-            ) =>
-        {
-            brep.topology_tolerance(o)
-                .ok_or(dangling("topology handle is unknown"))
+        Some(o) if matches!(o.class_kind(), ClassObjectKind::Vertex | ClassObjectKind::Edge | ClassObjectKind::Face) => {
+            brep.topology_tolerance(o).ok_or(dangling("topology handle is unknown"))
         }
         _ => object_zone_tol_3d(k, brep, object),
     }
@@ -654,12 +585,7 @@ fn zone_tol_of<O: ClassObject>(
 
 /// `SmTol::GetXSectTol3d(const SmObject*, const SmObject*)`: the sum of the two zone
 /// tolerances.
-fn xsect_tol_of<O: ClassObject>(
-    k: &Kernel,
-    brep: &impl ProtoBrep<O>,
-    obj1: Option<O>,
-    obj2: Option<O>,
-) -> Result<f64> {
+fn xsect_tol_of<O: ClassObject>(k: &Kernel, brep: &impl ProtoBrep<O>, obj1: Option<O>, obj2: Option<O>) -> Result<f64> {
     let t1 = zone_tol_of(k, brep, obj1)?;
     let t2 = zone_tol_of(k, brep, obj2)?;
     Ok(xsect_tol3d(k, t1 + t2))
@@ -685,13 +611,7 @@ fn xsect_tol_of<O: ClassObject>(
 /// # Errors
 ///
 /// Those of the end evaluations.
-pub(super) fn speck_on_vertex(
-    k: &Kernel,
-    curve: &Curve,
-    interval: Extent1d,
-    vertex: Point3,
-    tol: f64,
-) -> Result<Option<(f64, Point3, Point3)>> {
+pub(super) fn speck_on_vertex(k: &Kernel, curve: &Curve, interval: Extent1d, vertex: Point3, tol: f64) -> Result<Option<(f64, Point3, Point3)>> {
     let Some(hull) = curve.piece_hull_points(&interval) else {
         return Ok(None);
     };
@@ -711,8 +631,7 @@ pub(super) fn speck_on_vertex(
 
 /// The curve behind `o` (a `NULL` dereference upstream for none).
 fn curve_of<O: Copy>(brep: &impl ProtoBrep<O>, o: Option<O>) -> Result<&Curve> {
-    o.and_then(|o| brep.curve(o))
-        .ok_or(dangling("curve handle is null or unknown"))
+    o.and_then(|o| brep.curve(o)).ok_or(dangling("curve handle is null or unknown"))
 }
 
 /// Not upstream: whether two parameter points of one face lie more than half the face's
@@ -721,8 +640,7 @@ fn curve_of<O: Copy>(brep: &impl ProtoBrep<O>, o: Option<O>) -> Result<&Curve> {
 /// face's seam, where the parameters jump a whole period. A NaN is not across.
 #[must_use]
 pub fn params_across_seam(a: Point2, b: Point2, domain: &Extent2d) -> bool {
-    (a.x - b.x).abs() * 2.0 > domain.u_max() - domain.u_min()
-        || (a.y - b.y).abs() * 2.0 > domain.v_max() - domain.v_min()
+    (a.x - b.x).abs() * 2.0 > domain.u_max() - domain.u_min() || (a.y - b.y).abs() * 2.0 > domain.v_max() - domain.v_min()
 }
 
 /// Not upstream: whether every point a definition takes from the topology object `o` is a
@@ -734,39 +652,24 @@ pub(crate) fn exactly_placed<O: ClassObject>(brep: &impl ProtoBrep<O>, o: Option
     };
     match o.class_kind() {
         ClassObjectKind::Vertex => true,
-        ClassObjectKind::Edge => brep
-            .edge_curve(o)
-            .flatten()
-            .and_then(|c| brep.curve(c))
-            .is_some_and(|c| matches!(c.kind(), CurveKind::Line(_))),
-        ClassObjectKind::Face => brep
-            .face_surface(o)
-            .flatten()
-            .and_then(|s| brep.surface(s))
-            .is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_))),
+        ClassObjectKind::Edge => brep.edge_curve(o).flatten().and_then(|c| brep.curve(c)).is_some_and(|c| matches!(c.kind(), CurveKind::Line(_))),
+        ClassObjectKind::Face => {
+            brep.face_surface(o).flatten().and_then(|s| brep.surface(s)).is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)))
+        }
         _ => false,
     }
 }
 
 /// `pEdge->GetCurve()` dereferenced.
 fn edge_curve_of<O: Copy>(brep: &impl ProtoBrep<O>, edge: O) -> Result<O> {
-    brep.edge_curve(edge)
-        .ok_or(dangling("edge handle is unknown"))?
-        .ok_or(dangling("edge has no curve"))
+    brep.edge_curve(edge).ok_or(dangling("edge handle is unknown"))?.ok_or(dangling("edge has no curve"))
 }
 
 /// `SmCurve::Trim(rDomain)` (`domain` may be snapped); its status, which upstream
 /// ignores, is passed on as the fork does (bcc6f01).
-fn trim_curve<O: Copy>(
-    k: &Kernel,
-    brep: &mut impl ProtoBrep<O>,
-    curve: Option<O>,
-    domain: &mut Extent1d,
-) -> Result<()> {
+fn trim_curve<O: Copy>(k: &Kernel, brep: &mut impl ProtoBrep<O>, curve: Option<O>, domain: &mut Extent1d) -> Result<()> {
     if let Some(c) = curve {
-        let crv = brep
-            .curve_mut(c)
-            .ok_or(dangling("curve handle is unknown"))?;
+        let crv = brep.curve_mut(c).ok_or(dangling("curve handle is unknown"))?;
         // fork bcc6f01 (`UpdateEdges`, `SER(..->Trim(sDomain))`): passed on
         crv.trim(k, domain, TrimMode::Notify)?;
     }
@@ -774,16 +677,8 @@ fn trim_curve<O: Copy>(
 }
 
 /// `SmTol::GetZoneTol3d_ForXSectResult(cpObj1, cpObj2)`: the larger zone tolerance.
-fn zone_tol_for_xsect_result<O: ClassObject>(
-    k: &Kernel,
-    brep: &impl ProtoBrep<O>,
-    obj1: O,
-    obj2: O,
-) -> Result<f64> {
-    Ok(max2(
-        zone_tol_of(k, brep, Some(obj1))?,
-        zone_tol_of(k, brep, Some(obj2))?,
-    ))
+fn zone_tol_for_xsect_result<O: ClassObject>(k: &Kernel, brep: &impl ProtoBrep<O>, obj1: O, obj2: O) -> Result<f64> {
+    Ok(max2(zone_tol_of(k, brep, Some(obj1))?, zone_tol_of(k, brep, Some(obj2))?))
 }
 
 /// `GlobalPointSolve(crIvl, SM_SO_INTERSECT, crPt, dTol, &dTol, NULL, SM_SR_SINGLE,
@@ -803,20 +698,8 @@ fn edge_point_solve<O: ClassObject>(
         handle: Some(CurveHandle(crv.natural_interval())),
         ..GlobalPointSolveOptions::default()
     };
-    let sols = ignore_soft(crv.global_point_solve(
-        k,
-        interval,
-        SolverOperation::Intersect,
-        point,
-        tol,
-        SolutionRequested::Single,
-        &opts,
-    ))?;
-    Ok(sols.map(|s| {
-        (0..s.len())
-            .filter_map(|i| s.get(i).map(|x| x.start.solution_value))
-            .collect()
-    }))
+    let sols = ignore_soft(crv.global_point_solve(k, interval, SolverOperation::Intersect, point, tol, SolutionRequested::Single, &opts))?;
+    Ok(sols.map(|s| (0..s.len()).filter_map(|i| s.get(i).map(|x| x.start.solution_value)).collect()))
 }
 
 // ---- callees in units not ported yet -------------------------------------------------------
@@ -827,9 +710,7 @@ fn bspline_uv_curve<O: Copy>(brep: &impl ProtoBrep<O>, uv: Option<O>) -> Result<
     match uv {
         None => Ok(None),
         Some(o) => {
-            let c = brep
-                .curve(o)
-                .ok_or(dangling("UV curve handle is unknown"))?;
+            let c = brep.curve(o).ok_or(dangling("UV curve handle is unknown"))?;
             Ok(c.is_kind_of(BSPLINE_CURVE_TYPE).then(|| c.clone()))
         }
     }
@@ -858,10 +739,7 @@ pub fn make_edge_in_face_in_context<O>(
 ) -> Result<(Option<O>, Option<O>, Option<O>)> {
     let mut ctx = ctx;
     let EntityRef::Face(face) = ctx.target else {
-        return Err(SolidError::invalid_input(
-            OP,
-            "MakeEdgeInFace target is not a face",
-        ));
+        return Err(SolidError::invalid_input(OP, "MakeEdgeInFace target is not a face"));
     };
     let mut out = EdgeInFace::default();
     make_edge_in_face_in(
@@ -905,11 +783,7 @@ fn classify_param_on_faces<O: ClassObject>(
     if !in_face1 && in_face2 {
         return Ok(2);
     }
-    let tolerance = if zone_tol_3d > EFF_ZERO {
-        zone_tol_3d
-    } else {
-        zone_tol_for_xsect_result(k, brep, face1, face2)?
-    };
+    let tolerance = if zone_tol_3d > EFF_ZERO { zone_tol_3d } else { zone_tol_for_xsect_result(k, brep, face1, face2)? };
     k.work_counters.add_split_face_classification();
     if brep.face_point_classify_uv(k, face1, uv, tolerance)? == PointClassType::Face {
         return Ok(1);
@@ -922,15 +796,8 @@ fn classify_param_on_faces<O: ClassObject>(
 
 /// `SmSurface::DropPoint(pt, GetNaturalUVDomain(), NULL, .., SM_SO_NORMALIZE)`: the
 /// drop point when it succeeded.
-fn surface_drop_point<O: Copy>(
-    k: &Kernel,
-    brep: &impl ProtoBrep<O>,
-    surface: Option<O>,
-    point: Point3,
-) -> Result<Option<Point2>> {
-    let srf = surface
-        .and_then(|o| brep.surface(o))
-        .ok_or(dangling("surface handle is null or unknown"))?;
+fn surface_drop_point<O: Copy>(k: &Kernel, brep: &impl ProtoBrep<O>, surface: Option<O>, point: Point3) -> Result<Option<Point2>> {
+    let srf = surface.and_then(|o| brep.surface(o)).ok_or(dangling("surface handle is null or unknown"))?;
     let domain = srf.natural_uv_domain_with_nurb(k)?;
     let opts = crate::surface::surface::p5::DropPointOptions {
         operation: SolverOperation::Normalize, // Don't want off-boundary drops.
@@ -942,42 +809,33 @@ fn surface_drop_point<O: Copy>(
 
 impl<O: ClassObject> ProtoTopologyManager<O> {
     fn vd_ref(&self, vd: VertexDefId) -> Result<&VertexDefinition<O>> {
-        self.vertex_def(vd)
-            .ok_or(dangling("vertex definition is deleted"))
+        self.vertex_def(vd).ok_or(dangling("vertex definition is deleted"))
     }
 
     fn vd_mut(&mut self, vd: VertexDefId) -> Result<&mut VertexDefinition<O>> {
-        self.vertex_def_mut(vd)
-            .ok_or(dangling("vertex definition is deleted"))
+        self.vertex_def_mut(vd).ok_or(dangling("vertex definition is deleted"))
     }
 
     fn ed_ref(&self, ed: EdgeDefId) -> Result<&EdgeDefinition<O>> {
-        self.edge_def(ed)
-            .ok_or(dangling("edge definition is deleted"))
+        self.edge_def(ed).ok_or(dangling("edge definition is deleted"))
     }
 
     fn ed_mut(&mut self, ed: EdgeDefId) -> Result<&mut EdgeDefinition<O>> {
-        self.edge_def_mut(ed)
-            .ok_or(dangling("edge definition is deleted"))
+        self.edge_def_mut(ed).ok_or(dangling("edge definition is deleted"))
     }
 
     fn pv_live(&self, pv: Option<ProtoVertexId>) -> Result<ProtoVertexId> {
-        pv.filter(|&pv| self.proto_vertex(pv).is_some())
-            .ok_or(dangling("proto vertex is null or deleted"))
+        pv.filter(|&pv| self.proto_vertex(pv).is_some()).ok_or(dangling("proto vertex is null or deleted"))
     }
 
     fn pe_live(&self, pe: Option<ProtoEdgeId>) -> Result<ProtoEdgeId> {
-        pe.filter(|&pe| self.proto_edge(pe).is_some())
-            .ok_or(dangling("proto edge is null or deleted"))
+        pe.filter(|&pe| self.proto_edge(pe).is_some()).ok_or(dangling("proto edge is null or deleted"))
     }
 
     /// Deletes the edge definition `ed` after `Destruct` (`pED->Destruct(); delete
     /// pED;`): the curves deleted.
     fn destruct_and_delete(&mut self, ed: EdgeDefId) -> Vec<O> {
-        let mut deleted = self
-            .edge_def_mut(ed)
-            .map(EdgeDefinition::destruct)
-            .unwrap_or_default();
+        let mut deleted = self.edge_def_mut(ed).map(EdgeDefinition::destruct).unwrap_or_default();
         deleted.extend(self.delete_edge_definition(ed));
         deleted
     }
@@ -996,12 +854,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// made no single vertex and the classification is not on a vertex; those of
     /// [`ProtoTopologyManager::update_edges`]; [`SolidError::InvalidInput`] for a
     /// definition without a proto vertex (upstream reaches the manager through it).
-    pub fn imprint_vertex_definition(
-        &mut self,
-        k: &mut Kernel,
-        brep: &mut impl ProtoBrep<O>,
-        vd: VertexDefId,
-    ) -> Result<()> {
+    pub fn imprint_vertex_definition(&mut self, k: &mut Kernel, brep: &mut impl ProtoBrep<O>, vd: VertexDefId) -> Result<()> {
         for which in [1, 2] {
             // If we're on an Edge, save that Edge for checking splits, after merge.
             let v = self.vd_ref(vd)?;
@@ -1014,8 +867,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             let position = v.position();
 
             let v = self.vd_mut(vd)?;
-            let outputs =
-                brep.merge_point_class_into_brep(k, v.brep_point_classif_mut(which), position)?;
+            let outputs = brep.merge_point_class_into_brep(k, v.brep_point_classif_mut(which), position)?;
 
             if outputs.new_vertices.len() == 1 {
                 v.set_final_vertex(which, outputs.new_vertices.first().copied());
@@ -1023,18 +875,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 let vertex = v.brep_point_classif(which).vertex_object();
                 v.set_final_vertex(which, vertex);
             } else {
-                return Err(SolidError::topology(
-                    OP_IMPRINT_VD,
-                    TopologyFailure::MergeGaveNoVertex {
-                        new_vertices: outputs.new_vertices.len(),
-                    },
-                ));
+                return Err(SolidError::topology(OP_IMPRINT_VD, TopologyFailure::MergeGaveNoVertex { new_vertices: outputs.new_vertices.len() }));
             }
 
             if which == 1 {
                 // Restore the PointClass' original object.
-                v.brep_point_classif_mut(which)
-                    .set_class_object(pc_type, pc_object);
+                v.brep_point_classif_mut(which).set_class_object(pc_type, pc_object);
             }
 
             // the manager is reached through the proto vertex
@@ -1045,9 +891,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
 
             if which == 2 {
                 // Restore the PointClass' original object.
-                self.vd_mut(vd)?
-                    .brep_point_classif_mut(which)
-                    .set_class_object(pc_type, pc_object);
+                self.vd_mut(vd)?.brep_point_classif_mut(which).set_class_object(pc_type, pc_object);
             }
         }
         Ok(())
@@ -1072,12 +916,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ///
     /// Those of [`ProtoTopologyManager::can_combine_vertex_definitions`];
     /// [`SolidError::InvalidInput`] for a deleted definition or proto vertex.
-    pub fn combine_with_imprinted(
-        &mut self,
-        k: &Kernel,
-        brep: &impl ProtoBrep<O>,
-        vd: VertexDefId,
-    ) -> Result<bool> {
+    pub fn combine_with_imprinted(&mut self, k: &Kernel, brep: &impl ProtoBrep<O>, vd: VertexDefId) -> Result<bool> {
         let v = self.vd_ref(vd)?;
         if v.final_vertex(1).is_some() || v.final_vertex(2).is_some() {
             return Ok(false);
@@ -1085,10 +924,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let position = v.position();
         let on = [v.src_topo(1), v.src_topo(2)];
         let pv = self.pv_live(v.proto_vertex())?;
-        let siblings = self
-            .proto_vertex(pv)
-            .map(|p| p.vertex_definitions().to_vec())
-            .unwrap_or_default();
+        let siblings = self.proto_vertex(pv).map(|p| p.vertex_definitions().to_vec()).unwrap_or_default();
         let mut nearest: Option<(f64, [O; 2])> = None;
         for other in siblings {
             if other == vd {
@@ -1113,10 +949,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             }
             let factor = self.vertex_combine_factor(brep, vd, other)?;
             let pair_tol = factor * (v.tolerance(k) + o.tolerance(k));
-            if dist > pair_tol
-                && crate::geom::tol::vertex_tol_covering_gap(dist, o.position())
-                    >= self.wide_vertex_limit()
-            {
+            if dist > pair_tol && crate::geom::tol::vertex_tol_covering_gap(dist, o.position()) >= self.wide_vertex_limit() {
                 continue;
             }
             let [on1, on2] = on;
@@ -1132,26 +965,20 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 if are_connected(brep, a, b)? {
                     return Ok(true);
                 }
-                let both_edges = a.is_some_and(|x| x.class_kind() == ClassObjectKind::Edge)
-                    && b.is_some_and(|x| x.class_kind() == ClassObjectKind::Edge);
-                Ok(both_edges
-                    && are_connected(brep, a, Some(v))?
-                    && are_connected(brep, b, Some(v))?)
+                let both_edges =
+                    a.is_some_and(|x| x.class_kind() == ClassObjectKind::Edge) && b.is_some_and(|x| x.class_kind() == ClassObjectKind::Edge);
+                Ok(both_edges && are_connected(brep, a, Some(v))? && are_connected(brep, b, Some(v))?)
             };
             let split_sibling_match = dist <= pair_tol
                 && (on1 == Some(v1)
                     || on2 == Some(v2)
                     || (on1.is_some_and(|x| x.class_kind() == ClassObjectKind::Edge)
-                        && o.src_topo(1)
-                            .is_some_and(|x| x.class_kind() == ClassObjectKind::Edge))
+                        && o.src_topo(1).is_some_and(|x| x.class_kind() == ClassObjectKind::Edge))
                     || (on2.is_some_and(|x| x.class_kind() == ClassObjectKind::Edge)
-                        && o.src_topo(2)
-                            .is_some_and(|x| x.class_kind() == ClassObjectKind::Edge)))
+                        && o.src_topo(2).is_some_and(|x| x.class_kind() == ClassObjectKind::Edge)))
                 && side_related(on1, o.src_topo(1), v1)?
                 && side_related(on2, o.src_topo(2), v2)?;
-            if !split_sibling_match
-                && self.can_combine_vertex_definitions_within(k, brep, vd, other, factor)? == 0
-            {
+            if !split_sibling_match && self.can_combine_vertex_definitions_within(k, brep, vd, other, factor)? == 0 {
                 continue;
             }
             // the edge definitions split at `vd` find their end vertex among the proto
@@ -1185,12 +1012,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// those of [`ProtoBrep::brep_make_edge_in_face`] for a face source;
     /// [`SolidError::InvalidInput`] for a definition without a proto edge, or a proto
     /// edge without both proto vertices.
-    pub fn imprint_edge_definition(
-        &mut self,
-        k: &Kernel,
-        brep: &mut impl ProtoBrep<O>,
-        ed: EdgeDefId,
-    ) -> Result<()> {
+    pub fn imprint_edge_definition(&mut self, k: &Kernel, brep: &mut impl ProtoBrep<O>, ed: EdgeDefId) -> Result<()> {
         self.imprint_edge_definition_reporting_edits(k, brep, ed).0
     }
 
@@ -1201,12 +1023,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// ([`crate::topology::brep::p5::is_no_vertex_sector`]): they precede every edit of
     /// its B-rep, and an edge the first `MakeEdgeInFace` already made in Brep1 is whole,
     /// so upstream's continuation is defined and the port goes on with it.
-    pub fn imprint_edge_definition_reporting_edits(
-        &mut self,
-        k: &Kernel,
-        brep: &mut impl ProtoBrep<O>,
-        ed: EdgeDefId,
-    ) -> (Result<()>, bool) {
+    pub fn imprint_edge_definition_reporting_edits(&mut self, k: &Kernel, brep: &mut impl ProtoBrep<O>, ed: EdgeDefId) -> (Result<()>, bool) {
         let mut edited = false;
         let result = self.imprint_edge_definition_inner(k, brep, ed, &mut edited);
         (result, edited)
@@ -1245,15 +1062,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let mut gaps = [0.0_f64; 2];
         let mut ends = (Point3::ZERO, Point3::ZERO);
         for (slot, v) in gaps.iter_mut().zip([start1, start2]) {
-            let (Some(point), Some(tol)) = (
-                brep.classification_vertex_point(v),
-                brep.topology_tolerance(v),
-            ) else {
+            let (Some(point), Some(tol)) = (brep.classification_vertex_point(v), brep.topology_tolerance(v)) else {
                 return Ok(None);
             };
-            let Some((gap, p0, p1)) =
-                speck_on_vertex(k, curve, interval, point, min2(tol, def.raw_tolerance()))?
-            else {
+            let Some((gap, p0, p1)) = speck_on_vertex(k, curve, interval, point, min2(tol, def.raw_tolerance()))? else {
                 return Ok(None);
             };
             *slot = gap;
@@ -1262,11 +1074,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let Some(pe) = def.proto_edge() else {
             return Ok(None);
         };
-        let siblings = self
-            .proto_edge(pe)
-            .ok_or(dangling("proto edge is deleted"))?
-            .edge_definitions()
-            .to_vec();
+        let siblings = self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?.edge_definitions().to_vec();
         for other in siblings.into_iter().filter(|&o| o != ed) {
             let start_pv = self.pv_live(self.edge_def_start_proto_vertex(other)?)?;
             let end_pv = self.pv_live(self.edge_def_end_proto_vertex(other)?)?;
@@ -1294,33 +1102,18 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// # Errors
     ///
     /// Those of the search; [`SolidError::InvalidInput`] for an unknown face handle.
-    fn face_edge_proved_to_be(
-        &self,
-        k: &Kernel,
-        brep: &impl ProtoBrep<O>,
-        ed: EdgeDefId,
-        which: i32,
-        start: O,
-        end: O,
-    ) -> Result<Option<O>> {
+    fn face_edge_proved_to_be(&self, k: &Kernel, brep: &impl ProtoBrep<O>, ed: EdgeDefId, which: i32, start: O, end: O) -> Result<Option<O>> {
         let d = self.ed_ref(ed)?;
         if d.src_topo_type(which) != PointClassType::Face || start == end {
             return Ok(None);
         }
-        let (Some(curve), Some(face)) = (
-            d.xsect_curve_3d(),
-            as_kind(d.src_topo(which), ClassObjectKind::Face),
-        ) else {
+        let (Some(curve), Some(face)) = (d.xsect_curve_3d(), as_kind(d.src_topo(which), ClassObjectKind::Face)) else {
             return Ok(None);
         };
-        let face_tol = brep
-            .topology_tolerance(face)
-            .ok_or(dangling("face handle is unknown"))?;
+        let face_tol = brep.topology_tolerance(face).ok_or(dangling("face handle is unknown"))?;
         // the face whose surface cuts this one in the curve, when the other side is a face
         let other = 3 - which;
-        let crossing = (d.src_topo_type(other) == PointClassType::Face)
-            .then(|| as_kind(d.src_topo(other), ClassObjectKind::Face))
-            .flatten();
+        let crossing = (d.src_topo_type(other) == PointClassType::Face).then(|| as_kind(d.src_topo(other), ClassObjectKind::Face)).flatten();
         brep.face_edge_proved_along(
             k,
             face,
@@ -1341,31 +1134,19 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ///
     /// Those of the curve evaluations; [`SolidError::InvalidInput`] for a non-finite
     /// tolerance.
-    fn is_unbounded_edge_stretch(
-        &self,
-        k: &Kernel,
-        brep: &impl ProtoBrep<O>,
-        ed: EdgeDefId,
-        vertices: [(O, O); 2],
-    ) -> Result<bool> {
+    fn is_unbounded_edge_stretch(&self, k: &Kernel, brep: &impl ProtoBrep<O>, ed: EdgeDefId, vertices: [(O, O); 2]) -> Result<bool> {
         let [(start1, end1), (start2, end2)] = vertices;
         if start1 != end1 || start2 != end2 {
             return Ok(false);
         }
         let d = self.ed_ref(ed)?;
-        if d.src_topo_type(1) != PointClassType::Edge || d.src_topo_type(2) != PointClassType::Edge
-        {
+        if d.src_topo_type(1) != PointClassType::Edge || d.src_topo_type(2) != PointClassType::Edge {
             return Ok(false);
         }
-        let (Some(tol1), Some(tol2)) = (
-            brep.topology_tolerance(start1),
-            brep.topology_tolerance(start2),
-        ) else {
+        let (Some(tol1), Some(tol2)) = (brep.topology_tolerance(start1), brep.topology_tolerance(start2)) else {
             return Ok(false);
         };
-        let gap = d
-            .end_position(k, brep, true)?
-            .distance(d.end_position(k, brep, false)?);
+        let gap = d.end_position(k, brep, true)?.distance(d.end_position(k, brep, false)?);
         ends_are_a_stretch(gap, d.raw_tolerance(), [tol1, tol2])
     }
 
@@ -1385,34 +1166,22 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// # Errors
     ///
     /// Those of the topology walks and of the bound's evaluations; a dangling handle.
-    fn along_face_edge(
-        &self,
-        k: &Kernel,
-        brep: &impl ProtoBrep<O>,
-        ed: EdgeDefId,
-        start: O,
-        end: O,
-    ) -> Result<Option<(O, f64)>> {
+    fn along_face_edge(&self, k: &Kernel, brep: &impl ProtoBrep<O>, ed: EdgeDefId, start: O, end: O) -> Result<Option<(O, f64)>> {
         let d = self.ed_ref(ed)?;
         let Some(curve) = d.xsect_curve_3d() else {
             return Ok(None);
         };
         let curve = curve_of(brep, Some(curve))?;
         let interval = d.xsect_interval();
-        let face = as_kind(d.src_topo(2), ClassObjectKind::Face)
-            .ok_or(dangling("the definition's second source is not a face"))?;
-        let face_tol = brep
-            .topology_tolerance(face)
-            .ok_or(dangling("face handle is unknown"))?;
+        let face = as_kind(d.src_topo(2), ClassObjectKind::Face).ok_or(dangling("the definition's second source is not a face"))?;
+        let face_tol = brep.topology_tolerance(face).ok_or(dangling("face handle is unknown"))?;
         let tol = max2(face_tol, d.raw_tolerance());
         for edge in brep.vertex_common_edges(start, end)? {
             if !brep.edge_is_connected_to_face(edge, face)? {
                 continue;
             }
             let edge_curve = curve_of(brep, Some(edge_curve_of(brep, edge)?))?;
-            let edge_interval = brep
-                .edge_interval(edge)
-                .ok_or(dangling("edge handle is unknown"))?;
+            let edge_interval = brep.edge_interval(edge).ok_or(dangling("edge handle is unknown"))?;
             if curve_runs_along(k, curve, &interval, edge_curve, &edge_interval, tol)? {
                 return Ok(Some((edge, tol)));
             }
@@ -1458,10 +1227,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         if start == end {
             return Ok(None);
         }
-        let ends = (
-            self.pv_live(self.edge_def_start_proto_vertex(ed)?)?,
-            self.pv_live(self.edge_def_end_proto_vertex(ed)?)?,
-        );
+        let ends = (self.pv_live(self.edge_def_start_proto_vertex(ed)?)?, self.pv_live(self.edge_def_end_proto_vertex(ed)?)?);
         let d = self.ed_ref(ed)?;
         // this definition's source in the other B-rep, which must be an edge
         let across = 3 - which;
@@ -1473,22 +1239,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         };
         let curve = curve_of(brep, d.xsect_curve_3d())?;
         let interval = d.xsect_interval();
-        let proto_edges = self
-            .proto_vertex(ends.0)
-            .ok_or(dangling("proto vertex is deleted"))?
-            .proto_edges()
-            .to_vec();
+        let proto_edges = self.proto_vertex(ends.0).ok_or(dangling("proto vertex is deleted"))?.proto_edges().to_vec();
         for pe in proto_edges {
-            let siblings = self
-                .proto_edge(pe)
-                .ok_or(dangling("proto edge is deleted"))?
-                .edge_definitions()
-                .to_vec();
+            let siblings = self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?.edge_definitions().to_vec();
             for other in siblings.into_iter().filter(|&o| o != ed) {
                 let o = self.ed_ref(other)?;
-                if o.src_topo_type(which) != PointClassType::Edge
-                    || o.src_topo_type(across) != PointClassType::Face
-                {
+                if o.src_topo_type(which) != PointClassType::Edge || o.src_topo_type(across) != PointClassType::Face {
                     continue;
                 }
                 let Some(other_face) = as_kind(o.src_topo(across), ClassObjectKind::Face) else {
@@ -1497,40 +1253,21 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 let Some(edge) = as_kind(o.src_topo(which), ClassObjectKind::Edge) else {
                     continue;
                 };
-                let other_ends = (
-                    self.pv_live(self.edge_def_start_proto_vertex(other)?)?,
-                    self.pv_live(self.edge_def_end_proto_vertex(other)?)?,
-                );
+                let other_ends = (self.pv_live(self.edge_def_start_proto_vertex(other)?)?, self.pv_live(self.edge_def_end_proto_vertex(other)?)?);
                 if other_ends != ends && other_ends != (ends.1, ends.0) {
                     continue;
                 }
                 let s = brep.edge_start_vertex(edge)?;
                 let e = brep.edge_other_vertex(edge, s)?;
-                let between =
-                    (s, e) == (Some(start), Some(end)) || (s, e) == (Some(end), Some(start));
-                if !between
-                    || !brep.edge_is_connected_to_face(edge, face)?
-                    || !brep.edge_is_connected_to_face(own_edge, other_face)?
-                {
+                let between = (s, e) == (Some(start), Some(end)) || (s, e) == (Some(end), Some(start));
+                if !between || !brep.edge_is_connected_to_face(edge, face)? || !brep.edge_is_connected_to_face(own_edge, other_face)? {
                     continue;
                 }
-                let edge_curve = brep
-                    .edge_curve(edge)
-                    .ok_or(dangling("edge handle is unknown"))?;
+                let edge_curve = brep.edge_curve(edge).ok_or(dangling("edge handle is unknown"))?;
                 let edge_curve = curve_of(brep, edge_curve)?;
-                let edge_interval = brep
-                    .edge_interval(edge)
-                    .ok_or(dangling("edge handle is unknown"))?;
-                let edge_tol = brep
-                    .topology_tolerance(edge)
-                    .ok_or(dangling("edge handle is unknown"))?;
-                if curve.proved_within(
-                    k,
-                    &interval,
-                    edge_curve,
-                    &edge_interval,
-                    along_tol + edge_tol,
-                )? {
+                let edge_interval = brep.edge_interval(edge).ok_or(dangling("edge handle is unknown"))?;
+                let edge_tol = brep.topology_tolerance(edge).ok_or(dangling("edge handle is unknown"))?;
+                if curve.proved_within(k, &interval, edge_curve, &edge_interval, along_tol + edge_tol)? {
                     return Ok(Some(edge));
                 }
             }
@@ -1540,13 +1277,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
 
     /// The body of [`ProtoTopologyManager::imprint_edge_definition`]; `edited` is set
     /// before the first B-rep edit.
-    fn imprint_edge_definition_inner(
-        &mut self,
-        k: &Kernel,
-        brep: &mut impl ProtoBrep<O>,
-        ed: EdgeDefId,
-        edited: &mut bool,
-    ) -> Result<()> {
+    fn imprint_edge_definition_inner(&mut self, k: &Kernel, brep: &mut impl ProtoBrep<O>, ed: EdgeDefId, edited: &mut bool) -> Result<()> {
         // Make sure both SmVertices are in place before proceeding.
         let start_pv = self.edge_def_start_proto_vertex(ed)?;
         let end_pv = self.edge_def_end_proto_vertex(ed)?;
@@ -1554,18 +1285,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let end_pv = self.pv_live(end_pv)?;
 
         let null = || SolidError::topology(OP_IMPRINT_ED, TopologyFailure::NoFinalVertexAtEnd);
-        let start_vtx1 = self
-            .proto_vertex_final_vertex(k, brep, start_pv, 1, ed, true)?
-            .ok_or_else(null)?;
-        let end_vtx1 = self
-            .proto_vertex_final_vertex(k, brep, end_pv, 1, ed, false)?
-            .ok_or_else(null)?;
-        let start_vtx2 = self
-            .proto_vertex_final_vertex(k, brep, start_pv, 2, ed, true)?
-            .ok_or_else(null)?;
-        let end_vtx2 = self
-            .proto_vertex_final_vertex(k, brep, end_pv, 2, ed, false)?
-            .ok_or_else(null)?;
+        let start_vtx1 = self.proto_vertex_final_vertex(k, brep, start_pv, 1, ed, true)?.ok_or_else(null)?;
+        let end_vtx1 = self.proto_vertex_final_vertex(k, brep, end_pv, 1, ed, false)?.ok_or_else(null)?;
+        let start_vtx2 = self.proto_vertex_final_vertex(k, brep, start_pv, 2, ed, true)?.ok_or_else(null)?;
+        let end_vtx2 = self.proto_vertex_final_vertex(k, brep, end_pv, 2, ed, false)?.ok_or_else(null)?;
         let brep1 = self.which_brep(1);
         let brep2 = self.which_brep(2);
 
@@ -1573,13 +1296,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // edge on one vertex in each B-rep along a speck within that vertex's tolerance and its
         // own, beside a sibling definition imprinted between distinct vertices, makes no edge;
         // each vertex's tolerance covers the skipped speck's span in `ImprintIntersections`.
-        if let Some(([gap1, gap2], p0, p1)) = self.collapsed_beside_sibling(
-            k,
-            &*brep,
-            ed,
-            (start_pv, end_pv),
-            [(start_vtx1, end_vtx1), (start_vtx2, end_vtx2)],
-        )? {
+        if let Some(([gap1, gap2], p0, p1)) =
+            self.collapsed_beside_sibling(k, &*brep, ed, (start_pv, end_pv), [(start_vtx1, end_vtx1), (start_vtx2, end_vtx2)])?
+        {
             self.note_skipped_speck_vertex(start_vtx1, gap1, p0, p1);
             self.note_skipped_speck_vertex(start_vtx2, gap2, p0, p1);
             return Ok(());
@@ -1594,24 +1313,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // otherwise be related whole to each other and to the edges the crossing already
         // related. Such a definition is not imprinted: its edges keep the mates their own
         // definitions give them, so one relation holds per entity.
-        if self.is_unbounded_edge_stretch(
-            k,
-            &*brep,
-            ed,
-            [(start_vtx1, end_vtx1), (start_vtx2, end_vtx2)],
-        )? {
+        if self.is_unbounded_edge_stretch(k, &*brep, ed, [(start_vtx1, end_vtx1), (start_vtx2, end_vtx2)])? {
             return Ok(());
         }
 
         // not upstream (WR-452, WR-453, #435, #410): fit the ends to the proto vertices
-        self.fit_edge_def_ends_to_proto_vertices(
-            k,
-            brep,
-            ed,
-            start_pv,
-            end_pv,
-            [(start_vtx1, start_vtx2), (end_vtx1, end_vtx2)],
-        )?;
+        self.fit_edge_def_ends_to_proto_vertices(k, brep, ed, start_pv, end_pv, [(start_vtx1, start_vtx2), (end_vtx1, end_vtx2)])?;
 
         let d = self.ed_ref(ed)?;
         let type1 = d.src_topo_type(1);
@@ -1625,8 +1332,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
 
         // Not upstream (docs/booleans.md, "One edge or two"): an edge Brep1's face already
         // has between the two vertices that is proved to be the curve is this edge there.
-        let mut along_edge1 =
-            self.face_edge_proved_to_be(k, &*brep, ed, 1, start_vtx1, end_vtx1)?;
+        let mut along_edge1 = self.face_edge_proved_to_be(k, &*brep, ed, 1, start_vtx1, end_vtx1)?;
 
         // Not upstream (#17098): a face that already has this curve as the edge another
         // definition between the same proto vertices is sourced on keeps that edge, when the
@@ -1634,19 +1340,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         if along_edge1.is_none() && type1 == PointClassType::Face {
             let d = self.ed_ref(ed)?;
             if let Some(face) = as_kind(d.src_topo(1), ClassObjectKind::Face) {
-                let face_tol = brep
-                    .topology_tolerance(face)
-                    .ok_or(dangling("face handle is unknown"))?;
+                let face_tol = brep.topology_tolerance(face).ok_or(dangling("face handle is unknown"))?;
                 let along_tol = max2(face_tol, d.raw_tolerance());
-                along_edge1 = self.sibling_edge_in_face(
-                    k,
-                    &*brep,
-                    ed,
-                    1,
-                    face,
-                    (start_vtx1, end_vtx1),
-                    along_tol,
-                )?;
+                along_edge1 = self.sibling_edge_in_face(k, &*brep, ed, 1, face, (start_vtx1, end_vtx1), along_tol)?;
             }
         }
         let d = self.ed_ref(ed)?;
@@ -1656,9 +1352,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         } else if type1 == PointClassType::Face {
             old_f1 = as_kind(d.src_topo(1), ClassObjectKind::Face);
             let face = old_f1.ok_or_else(null)?;
-            let face_tol = brep
-                .topology_tolerance(face)
-                .ok_or(dangling("face handle is unknown"))?;
+            let face_tol = brep.topology_tolerance(face).ok_or(dangling("face handle is unknown"))?;
             let this_tol = max2(face_tol, d.raw_tolerance());
             let temp_uv = bspline_uv_curve(brep, d.xsect_uv_curve(1))?;
             let curve = curve_of(brep, d.xsect_curve_3d())?.clone();
@@ -1666,18 +1360,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
 
             // Note, input curves are consumed:
             *edited = true;
-            match brep.brep_make_edge_in_face(
-                k,
-                brep1,
-                face,
-                start_vtx1,
-                end_vtx1,
-                curve,
-                temp_uv,
-                interval,
-                OrientType::Same,
-                this_tol,
-            ) {
+            match brep.brep_make_edge_in_face(k, brep1, face, start_vtx1, end_vtx1, curve, temp_uv, interval, OrientType::Same, this_tol) {
                 Ok((e, _l, f)) => {
                     new_e1 = e;
                     new_f1 = f;
@@ -1719,13 +1402,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // control-point bound (`along_face_edge`), whose edge then carries the bound it
         // proved, as the edge it stands for would have (`this_tol` below): relating it to
         // Brep1's edge only raises both to the larger of their own tolerances.
-        let mut along_edge2 = self
-            .face_edge_proved_to_be(k, &*brep, ed, 2, start_vtx2, end_vtx2)?
-            .map(|edge| (edge, None));
+        let mut along_edge2 = self.face_edge_proved_to_be(k, &*brep, ed, 2, start_vtx2, end_vtx2)?.map(|edge| (edge, None));
         if along_edge2.is_none() && type2 == PointClassType::Face && start_vtx2 != end_vtx2 {
-            along_edge2 = self
-                .along_face_edge(k, brep, ed, start_vtx2, end_vtx2)?
-                .map(|(edge, bound)| (edge, Some(bound)));
+            along_edge2 = self.along_face_edge(k, brep, ed, start_vtx2, end_vtx2)?.map(|(edge, bound)| (edge, Some(bound)));
         }
 
         // Not upstream (#17098): as in Brep1, the edge another definition between the same
@@ -1733,21 +1412,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         if along_edge2.is_none() && type2 == PointClassType::Face {
             let d = self.ed_ref(ed)?;
             if let Some(face2) = as_kind(d.src_topo(2), ClassObjectKind::Face) {
-                let face_tol = brep
-                    .topology_tolerance(face2)
-                    .ok_or(dangling("face handle is unknown"))?;
+                let face_tol = brep.topology_tolerance(face2).ok_or(dangling("face handle is unknown"))?;
                 let along_tol = max2(face_tol, d.raw_tolerance());
-                along_edge2 = self
-                    .sibling_edge_in_face(
-                        k,
-                        &*brep,
-                        ed,
-                        2,
-                        face2,
-                        (start_vtx2, end_vtx2),
-                        along_tol,
-                    )?
-                    .map(|edge| (edge, None));
+                along_edge2 = self.sibling_edge_in_face(k, &*brep, ed, 2, face2, (start_vtx2, end_vtx2), along_tol)?.map(|edge| (edge, None));
             }
         }
 
@@ -1765,9 +1432,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             let copy = ignore_soft(curve_of(brep, d.xsect_curve_3d())?.copy(k))?;
 
             let old_f2 = as_kind(d.src_topo(2), ClassObjectKind::Face).ok_or_else(null)?;
-            let face_tol = brep
-                .topology_tolerance(old_f2)
-                .ok_or(dangling("face handle is unknown"))?;
+            let face_tol = brep.topology_tolerance(old_f2).ok_or(dangling("face handle is unknown"))?;
             let this_tol = max2(face_tol, d.raw_tolerance());
 
             let temp_uv = bspline_uv_curve(brep, d.xsect_uv_curve(2))?;
@@ -1775,18 +1440,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             // a failed copy is a null curve, dereferenced in MakeEdgeInFace
             let copy = copy.ok_or(dangling("copy of the 3D curve failed"))?;
             *edited = true;
-            let made = brep.brep_make_edge_in_face(
-                k,
-                brep2,
-                old_f2,
-                start_vtx2,
-                end_vtx2,
-                copy,
-                temp_uv,
-                interval,
-                OrientType::Same,
-                this_tol,
-            );
+            let made = brep.brep_make_edge_in_face(k, brep2, old_f2, start_vtx2, end_vtx2, copy, temp_uv, interval, OrientType::Same, this_tol);
             let (new_e2, new_f2) = match made {
                 Ok((e, _l, f)) => (e, f),
                 Err(e) => {
@@ -1832,12 +1486,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             let opposite_side = 3 - which;
             // Metadata cannot turn an otherwise successful edit into an error.
             if let Ok(d) = self.ed_ref(ed) {
-                if d.final_edge(which) == Some(target)
-                    && d.src_topo_type(opposite_side) == PointClassType::Edge
-                {
-                    if let Some(opposite) =
-                        as_kind(d.final_edge(opposite_side), ClassObjectKind::Edge)
-                    {
+                if d.final_edge(which) == Some(target) && d.src_topo_type(opposite_side) == PointClassType::Edge {
+                    if let Some(opposite) = as_kind(d.final_edge(opposite_side), ClassObjectKind::Edge) {
                         if d.src_topo(opposite_side) == Some(opposite) {
                             brep.report_constructed_edge_dependency(target, opposite);
                         }
@@ -1865,17 +1515,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// the definitions' resolution and comparisons; [`SolidError::Failed`] when a hull
     /// point lies at no finite distance from the definition taking it over; the refusal
     /// of a growth into another vertex definition.
-    pub fn resolve_proto_vertex(
-        &mut self,
-        k: &Kernel,
-        brep: &impl ProtoBrep<O>,
-        pv: ProtoVertexId,
-    ) -> Result<()> {
+    pub fn resolve_proto_vertex(&mut self, k: &Kernel, brep: &impl ProtoBrep<O>, pv: ProtoVertexId) -> Result<()> {
         let pv = self.pv_live(Some(pv))?;
-        let mut vds: Vec<Option<VertexDefId>> = self
-            .proto_vertex(pv)
-            .map(|v| v.vertex_definitions().iter().copied().map(Some).collect())
-            .unwrap_or_default();
+        let mut vds: Vec<Option<VertexDefId>> =
+            self.proto_vertex(pv).map(|v| v.vertex_definitions().iter().copied().map(Some).collect()).unwrap_or_default();
 
         // `SER( pVD1->Resolve(..) )` and `SER( CanCombineVertexDefinitions(..) )` (fork
         // bcc6f01; upstream ignores both statuses); the definitions deleted so far are
@@ -1933,8 +1576,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 let combined = self
                     .vertex_combine_factor(brep, vd1, vd2)
                     .and_then(|factor| {
-                        let which = self
-                            .can_combine_vertex_definitions_within(k, brep, vd1, vd2, factor)?;
+                        let which = self.can_combine_vertex_definitions_within(k, brep, vd1, vd2, factor)?;
                         if which == 0 {
                             return Ok(0);
                         }
@@ -1978,15 +1620,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                         // Not upstream (#16637): on every error path, the points of those
                         // combined away so far stay covered where `pv` is
                         if absorbed_any {
-                            let (ends, _, ends_bounded) =
-                                self.attached_curve_ends(k, brep, pv, &absorbed, &absorbed_defs);
+                            let (ends, _, ends_bounded) = self.attached_curve_ends(k, brep, pv, &absorbed, &absorbed_defs);
                             absorbed.extend(ends);
-                            self.cover_in_place(
-                                k,
-                                pv,
-                                &absorbed,
-                                absorbed_bounded && ends_bounded,
-                            )?;
+                            self.cover_in_place(k, pv, &absorbed, absorbed_bounded && ends_bounded)?;
                         }
                         listed?;
                         return Err(e);
@@ -2028,17 +1664,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         vds.retain(Option::is_some);
         self.write_vertex_definitions(pv, &vds)?;
         if absorbed_any {
-            let (ends, survivor_ends, ends_bounded) =
-                self.attached_curve_ends(k, brep, pv, &absorbed, &absorbed_defs);
+            let (ends, survivor_ends, ends_bounded) = self.attached_curve_ends(k, brep, pv, &absorbed, &absorbed_defs);
             absorbed.extend(ends);
-            self.place_at_survivors(
-                k,
-                brep,
-                pv,
-                &absorbed,
-                &survivor_ends,
-                absorbed_bounded && ends_bounded,
-            )?;
+            self.place_at_survivors(k, brep, pv, &absorbed, &survivor_ends, absorbed_bounded && ends_bounded)?;
         }
         Ok(())
     }
@@ -2081,12 +1709,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// completes; without them the vertex stays where upstream puts it. Point
     /// evaluation never polls the cancel token, so [`SolidError::Cancelled`] does not
     /// arise here; the resolution's callers poll it.
-    fn absorbed_points_of(
-        &self,
-        k: &Kernel,
-        brep: &impl ProtoBrep<O>,
-        vd: VertexDefId,
-    ) -> (Vec<Point3>, bool) {
+    fn absorbed_points_of(&self, k: &Kernel, brep: &impl ProtoBrep<O>, vd: VertexDefId) -> (Vec<Point3>, bool) {
         let Ok(d) = self.vd_ref(vd) else {
             return (Vec::new(), false);
         };
@@ -2101,10 +1724,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let mut objs = Vec::new();
         for which in [1, 2] {
             let pc = d.brep_point_classif(which);
-            if matches!(
-                pc.point_class(),
-                PointClassType::Unknown | PointClassType::Nothing | PointClassType::Region
-            ) {
+            if matches!(pc.point_class(), PointClassType::Unknown | PointClassType::Nothing | PointClassType::Region) {
                 continue;
             }
             match pc.find_obj_point_3d(k, brep) {
@@ -2155,11 +1775,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let Some(v) = self.proto_vertex(pv) else {
             return (Vec::new(), Vec::new(), false);
         };
-        let within = |end: Point3, points: &[Point3], tol: f64| {
-            points
-                .iter()
-                .any(|&h| h.distance(end) * (1.0 + gamma(4)) <= tol)
-        };
+        let within = |end: Point3, points: &[Point3], tol: f64| points.iter().any(|&h| h.distance(end) * (1.0 + gamma(4)) <= tol);
         let mut survivors = Vec::new();
         for &vd in v.vertex_definitions() {
             let tol = self.vd_ref(vd).map_or(f64::NAN, |d| d.tolerance(k));
@@ -2200,11 +1816,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             continue;
                         }
                     };
-                    if absorbed_defs.iter().any(|(tol, r)| {
-                        absorbed
-                            .get(r.clone())
-                            .is_some_and(|h| within(end, h, *tol))
-                    }) {
+                    if absorbed_defs.iter().any(|(tol, r)| absorbed.get(r.clone()).is_some_and(|h| within(end, h, *tol))) {
                         points.push(end);
                     } else if survivors.iter().any(|(tol, h)| within(end, h, *tol)) {
                         survivor_ends.push(end);
@@ -2221,17 +1833,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// away, `absorbed_points_of`) at `pv` and covers every point it has absorbed where it
     /// is, without moving it ([`ProtoVertex::cover_absorbed`]), unless that grows it into
     /// another vertex definition (#18312, [`Self::set_grown_proto_vertex`]).
-    fn cover_in_place(
-        &mut self,
-        k: &Kernel,
-        pv: ProtoVertexId,
-        absorbed: &[Point3],
-        bounded: bool,
-    ) -> Result<()> {
-        let mut grown = self
-            .proto_vertex(pv)
-            .ok_or(dangling("proto vertex is deleted"))?
-            .clone();
+    fn cover_in_place(&mut self, k: &Kernel, pv: ProtoVertexId, absorbed: &[Point3], bounded: bool) -> Result<()> {
+        let mut grown = self.proto_vertex(pv).ok_or(dangling("proto vertex is deleted"))?.clone();
         grown.absorb(absorbed, bounded);
         grown.cover_absorbed();
         self.set_grown_proto_vertex(k, pv, grown)
@@ -2249,29 +1852,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// [`SolidError::InvalidInput`] when `pv` is deleted; the refusal
     /// ([`Self::refuse_growth_overlap`]) of a growth into another definition, with `pv`
     /// unchanged.
-    fn set_grown_proto_vertex(
-        &mut self,
-        k: &Kernel,
-        pv: ProtoVertexId,
-        grown: ProtoVertex,
-    ) -> Result<()> {
-        let v = self
-            .proto_vertex(pv)
-            .ok_or(dangling("proto vertex is deleted"))?;
-        if self.growth_reaches_another(
-            k,
-            v.position(),
-            v.tolerance(k),
-            grown.position(),
-            grown.tolerance(k),
-            None,
-            v.vertex_definitions(),
-        )? {
+    fn set_grown_proto_vertex(&mut self, k: &Kernel, pv: ProtoVertexId, grown: ProtoVertex) -> Result<()> {
+        let v = self.proto_vertex(pv).ok_or(dangling("proto vertex is deleted"))?;
+        if self.growth_reaches_another(k, v.position(), v.tolerance(k), grown.position(), grown.tolerance(k), None, v.vertex_definitions())? {
             return Err(self.refuse_growth_overlap(grown.tolerance(k)));
         }
-        *self
-            .proto_vertex_mut(pv)
-            .ok_or(dangling("proto vertex is deleted"))? = grown;
+        *self.proto_vertex_mut(pv).ok_or(dangling("proto vertex is deleted"))? = grown;
         Ok(())
     }
 
@@ -2305,10 +1891,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         survivor_ends: &[Point3],
         bounded: bool,
     ) -> Result<()> {
-        let mut v = self
-            .proto_vertex(pv)
-            .ok_or(dangling("proto vertex is deleted"))?
-            .clone();
+        let mut v = self.proto_vertex(pv).ok_or(dangling("proto vertex is deleted"))?.clone();
         v.absorb(absorbed, bounded);
         let unbounded = v.absorbed_unbounded();
         let live = v.vertex_definitions().to_vec();
@@ -2358,13 +1941,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let ceiling = crate::topology::brep::validation::GROWTH_PAST_RATIO * limit;
         let (keep_pos, keep_tol, keep_pv, mut pc1, mut pc2) = {
             let d = self.vd_ref(keep)?;
-            (
-                d.position(),
-                d.tolerance(k),
-                d.proto_vertex(),
-                *d.brep_point_classif(1),
-                *d.brep_point_classif(2),
-            )
+            (d.position(), d.tolerance(k), d.proto_vertex(), *d.brep_point_classif(1), *d.brep_point_classif(2))
         };
         let Some(pv) = keep_pv else {
             return Ok(false);
@@ -2412,26 +1989,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 Err(_) => None,
             };
             if let Some(found) = found {
-                let reach = found
-                    .position
-                    .distance(keep_pos)
-                    .max(found.position.distance(drop_pos));
+                let reach = found.position.distance(keep_pos).max(found.position.distance(drop_pos));
                 let pv_after = projected_pv_pos(found.position).unwrap_or(found.position);
                 let ok_pos = finite_point(found.position)
                     && reach.is_finite()
                     && crate::geom::tol::vertex_tol_covering_gap(reach, found.position) < ceiling
                     && self.attached_ends_fit_within_limit(k, brep, pv, pv_after, limit)?;
-                if ok_pos
-                    && !self.growth_reaches_another(
-                        k,
-                        keep_pos,
-                        keep_tol,
-                        found.position,
-                        reach.max(keep_tol),
-                        keep_pv,
-                        &[keep, drop],
-                    )?
-                {
+                if ok_pos && !self.growth_reaches_another(k, keep_pos, keep_tol, found.position, reach.max(keep_tol), keep_pv, &[keep, drop])? {
                     let d = self.vd_mut(keep)?;
                     *d.brep_point_classif_mut(1) = pc1;
                     *d.brep_point_classif_mut(2) = pc2;
@@ -2441,10 +2005,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             }
         }
         let pv_after = projected_pv_pos(keep_pos).unwrap_or(keep_pos);
-        Ok(
-            crate::geom::tol::vertex_tol_covering_gap(dist, keep_pos) < ceiling
-                && self.attached_ends_fit_within_limit(k, brep, pv, pv_after, limit)?,
-        )
+        Ok(crate::geom::tol::vertex_tol_covering_gap(dist, keep_pos) < ceiling
+            && self.attached_ends_fit_within_limit(k, brep, pv, pv_after, limit)?)
     }
 
     /// Not upstream (WR-306): the hull points the definition `from`, about to be combined
@@ -2484,14 +2046,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     }
 
     /// Sets the vertex definitions listed at `pv`.
-    fn write_vertex_definitions(
-        &mut self,
-        pv: ProtoVertexId,
-        vds: &[Option<VertexDefId>],
-    ) -> Result<()> {
-        let v = self
-            .proto_vertex_mut(pv)
-            .ok_or(dangling("proto vertex is deleted"))?;
+    fn write_vertex_definitions(&mut self, pv: ProtoVertexId, vds: &[Option<VertexDefId>]) -> Result<()> {
+        let v = self.proto_vertex_mut(pv).ok_or(dangling("proto vertex is deleted"))?;
         *v.vertex_definitions_mut() = vds.iter().flatten().copied().collect();
         Ok(())
     }
@@ -2500,47 +2056,26 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// tolerances: [`EXACT_TOL_FACTOR`] when both are exactly placed (each source object a
     /// vertex, an edge on a line or a face on a plane), upstream's `VD_TOL_FACTOR`
     /// otherwise.
-    fn vertex_combine_factor(
-        &self,
-        brep: &impl ProtoBrep<O>,
-        vd1: VertexDefId,
-        vd2: VertexDefId,
-    ) -> Result<f64> {
+    fn vertex_combine_factor(&self, brep: &impl ProtoBrep<O>, vd1: VertexDefId, vd2: VertexDefId) -> Result<f64> {
         let exact = |vd: VertexDefId| -> Result<bool> {
             let d = self.vd_ref(vd)?;
             Ok(exactly_placed(brep, d.src_topo(1)) && exactly_placed(brep, d.src_topo(2)))
         };
-        Ok(if exact(vd1)? && exact(vd2)? {
-            EXACT_TOL_FACTOR
-        } else {
-            VD_TOL_FACTOR
-        })
+        Ok(if exact(vd1)? && exact(vd2)? { EXACT_TOL_FACTOR } else { VD_TOL_FACTOR })
     }
 
     /// Not upstream: the combine radius of two edge definitions of one proto edge in units
     /// of their summed tolerances: [`EXACT_TOL_FACTOR`] when both are exactly placed (each
     /// source object a vertex, an edge on a line or a face on a plane, and the 3D curve a
     /// line), upstream's factor 5 otherwise.
-    fn edge_combine_factor(
-        &self,
-        brep: &impl ProtoBrep<O>,
-        ed1: EdgeDefId,
-        ed2: EdgeDefId,
-    ) -> Result<f64> {
+    fn edge_combine_factor(&self, brep: &impl ProtoBrep<O>, ed1: EdgeDefId, ed2: EdgeDefId) -> Result<f64> {
         let exact = |ed: EdgeDefId| -> Result<bool> {
             let d = self.ed_ref(ed)?;
             Ok(exactly_placed(brep, d.src_topo(1))
                 && exactly_placed(brep, d.src_topo(2))
-                && matches!(
-                    curve_of(brep, d.xsect_curve_3d())?.kind(),
-                    CurveKind::Line(_)
-                ))
+                && matches!(curve_of(brep, d.xsect_curve_3d())?.kind(), CurveKind::Line(_)))
         };
-        Ok(if exact(ed1)? && exact(ed2)? {
-            EXACT_TOL_FACTOR
-        } else {
-            ED_TOL_FACTOR
-        })
+        Ok(if exact(ed1)? && exact(ed2)? { EXACT_TOL_FACTOR } else { ED_TOL_FACTOR })
     }
 
     /// Not upstream: notes ([`ProtoTopologyManager::note_seam_straddle`]) the point of
@@ -2578,12 +2113,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             };
             if params_across_seam(new.uv_param(), old.uv_param(), &domain) {
                 let point = find_position_from_pcs(k, brep, pc1, pc2)?.position;
-                self.note_seam_straddle(SeamStraddle {
-                    pv,
-                    vd,
-                    side,
-                    point,
-                });
+                self.note_seam_straddle(SeamStraddle { pv, vd, side, point });
                 return Ok(());
             }
         }
@@ -2626,9 +2156,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
 
         // add VertexDef to ProtoVertex list
         self.vd_mut(vd)?.set_proto_vertex(Some(pv));
-        let this = self
-            .proto_vertex_mut(pv)
-            .ok_or(dangling("proto vertex is deleted"))?;
+        let this = self.proto_vertex_mut(pv).ok_or(dangling("proto vertex is deleted"))?;
         this.vertex_definitions_mut().push(vd);
 
         // ProtoVertex position = Avg(VertexDef positions)
@@ -2642,9 +2170,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // ProtoVertex ZoneTol3d
         let tol1 = zone_tol_of(k, brep, pc1.object())?;
         let tol2 = zone_tol_of(k, brep, pc2.object())?;
-        let this = self
-            .proto_vertex_mut(pv)
-            .ok_or(dangling("proto vertex is deleted"))?;
+        let this = self.proto_vertex_mut(pv).ok_or(dangling("proto vertex is deleted"))?;
         // (also covers the points of definitions combined away here earlier, #16637)
         this.set_position(position);
         let tol = max3(this.raw_tolerance(), tol1, tol2);
@@ -2673,17 +2199,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         ci1: &CurveInterval<O>,
         ci2: &CurveInterval<O>,
     ) -> Result<Option<EdgeDefId>> {
-        let e = self
-            .proto_edge(pe)
-            .ok_or(dangling("proto edge is deleted"))?;
+        let e = self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?;
         let xsect_crv = cc1.curve();
         let ivl = ci1.interval;
         let (start, end) = (e.start_proto_vertex(), e.end_proto_vertex());
 
         for &this_ed in e.edge_definitions() {
-            let (same, identical) = self.is_same_edge_definition(
-                k, brep, this_ed, start, end, &ci1.mid, &ci2.mid, xsect_crv, &ivl,
-            )?;
+            let (same, identical) = self.is_same_edge_definition(k, brep, this_ed, start, end, &ci1.mid, &ci2.mid, xsect_crv, &ivl)?;
             if same && identical {
                 return Ok(Some(this_ed));
             }
@@ -2701,39 +2223,22 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// [`SolidError::InvalidInput`] for deleted objects or a failing mid evaluation
     /// (upstream then reads an uninitialised tangent); [`SolidError::Unported`] from
     /// the evaluations and the reparameterisation.
-    pub fn add_edge_definition(
-        &mut self,
-        k: &Kernel,
-        brep: &mut impl ProtoBrep<O>,
-        pe: ProtoEdgeId,
-        ed: EdgeDefId,
-    ) -> Result<()> {
+    pub fn add_edge_definition(&mut self, k: &Kernel, brep: &mut impl ProtoBrep<O>, pe: ProtoEdgeId, ed: EdgeDefId) -> Result<()> {
         let pe = self.pe_live(Some(pe))?;
         let d = self.ed_ref(ed)?;
         let ivl = d.xsect_interval();
         let owning_pe = d.proto_edge();
-        let e = self
-            .proto_edge(pe)
-            .ok_or(dangling("proto edge is deleted"))?;
+        let e = self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?;
 
         if e.num_edge_definitions() == 0 {
             // set ProtoEdge->Interval = EdgeDefinition->Interval
-            self.proto_edge_mut(pe)
-                .ok_or(dangling("proto edge is deleted"))?
-                .set_xsect_interval(ivl);
+            self.proto_edge_mut(pe).ok_or(dangling("proto edge is deleted"))?.set_xsect_interval(ivl);
         } else {
             let pe_ivl = e.xsect_interval();
             let uninit = || dangling("mid tangent is uninitialised (evaluation failed)");
             // statuses passed on as the fork does (bcc6f01)
-            let pe_tan = self
-                .proto_edge_evaluate_mid(k, brep, pe, false, true)?
-                .1
-                .ok_or_else(uninit)?;
-            let ed_tan = self
-                .ed_ref(ed)?
-                .evaluate_mid(k, brep, false, true)?
-                .1
-                .ok_or_else(uninit)?;
+            let pe_tan = self.proto_edge_evaluate_mid(k, brep, pe, false, true)?.1.ok_or_else(uninit)?;
+            let ed_tan = self.ed_ref(ed)?.evaluate_mid(k, brep, false, true)?.1.ok_or_else(uninit)?;
 
             // remember when ProtoEdge->Tan is opposite to EdgeDef->Tan
             let reverse = pe_tan.dot(ed_tan) < 0.0;
@@ -2747,18 +2252,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // EdgeDef->Owner is not ProtoEdge - remove EdgeDef from its owner.
         if let Some(owner) = owning_pe {
             if owner != pe {
-                let o = self
-                    .proto_edge_mut(owner)
-                    .ok_or(dangling("owning proto edge is deleted"))?;
+                let o = self.proto_edge_mut(owner).ok_or(dangling("owning proto edge is deleted"))?;
                 o.remove_edge_definition(ed)?;
             }
         }
 
         // add EdgeDef to this ProtoEdge
-        self.proto_edge_mut(pe)
-            .ok_or(dangling("proto edge is deleted"))?
-            .edge_definitions_mut()
-            .push(ed);
+        self.proto_edge_mut(pe).ok_or(dangling("proto edge is deleted"))?.edge_definitions_mut().push(ed);
         self.ed_mut(ed)?.set_proto_edge(Some(pe));
         Ok(())
     }
@@ -2786,10 +2286,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         ci2: &CurveInterval<O>,
     ) -> Result<()> {
         // no work - identical EdgeDefinition already exists
-        if self
-            .find_matching_edge_definition(k, brep, pe, cc1, ci1, ci2)?
-            .is_some()
-        {
+        if self.find_matching_edge_definition(k, brep, pe, cc1, ci1, ci2)?.is_some() {
             return Ok(());
         }
 
@@ -2806,19 +2303,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // the new definition reads both objects' types
         let topo1 = topo1.ok_or(dangling("source object is not topology"))?;
         let topo2 = topo2.ok_or(dangling("source object is not topology"))?;
-        let c3 = brep
-            .insert_curve(copy)
-            .ok_or(dangling("curve store is full"))?;
-        let new_ed = self.insert_edge_definition(EdgeDefinition::new(
-            Some(c3),
-            ivl,
-            topo1,
-            topo2,
-            tol,
-            None,
-            None,
-            Some(pe),
-        ))?;
+        let c3 = brep.insert_curve(copy).ok_or(dangling("curve store is full"))?;
+        let new_ed = self.insert_edge_definition(EdgeDefinition::new(Some(c3), ivl, topo1, topo2, tol, None, None, Some(pe)))?;
         // status ignored upstream; passed on as the fork does (bcc6f01)
         self.add_edge_definition(k, brep, pe, new_ed)?;
         Ok(())
@@ -2836,13 +2322,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ///
     /// [`SolidError::InvalidInput`] for deleted or null objects that are dereferenced;
     /// those of [`ProtoTopologyManager::add_edge_definition`] that cannot be ignored.
-    pub fn combine_proto_edge(
-        &mut self,
-        k: &Kernel,
-        brep: &mut impl ProtoBrep<O>,
-        pe: ProtoEdgeId,
-        other: ProtoEdgeId,
-    ) -> Result<()> {
+    pub fn combine_proto_edge(&mut self, k: &Kernel, brep: &mut impl ProtoBrep<O>, pe: ProtoEdgeId, other: ProtoEdgeId) -> Result<()> {
         // If they're the same, do nothing.
         if other == pe {
             return Ok(());
@@ -2850,13 +2330,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // fork bcc6f01 (`CombineProtoEdge` returns the status of its edits)
         let pe = self.pe_live(Some(pe))?;
         let other = self.pe_live(Some(other))?;
-        let o = self
-            .proto_edge(other)
-            .ok_or(dangling("proto edge is deleted"))?
-            .clone();
-        let this = self
-            .proto_edge_mut(pe)
-            .ok_or(dangling("proto edge is deleted"))?;
+        let o = self.proto_edge(other).ok_or(dangling("proto edge is deleted"))?.clone();
+        let this = self.proto_edge_mut(pe).ok_or(dangling("proto edge is deleted"))?;
         this.set_raw_tolerance(max2(this.raw_tolerance(), o.raw_tolerance()));
         this.append_overlapping_pes(o.overlapping_pes());
 
@@ -2864,80 +2339,46 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let (other_start, other_end) = (o.start_proto_vertex(), o.end_proto_vertex());
         // not upstream: running the other way between `pe`'s two proto vertices, `other`
         // keeps its ends, where it is listed, and `pe` is not listed there again
-        let backwards = other_start.is_some()
-            && other_end.is_some()
-            && other_start == this_end
-            && other_end == this_start;
+        let backwards = other_start.is_some() && other_end.is_some() && other_start == this_end && other_end == this_start;
         if other_start != this_start && !backwards {
-            self.proto_edge_mut(other)
-                .ok_or(dangling("proto edge is deleted"))?
-                .set_start_proto_vertex(this_start);
+            self.proto_edge_mut(other).ok_or(dangling("proto edge is deleted"))?.set_start_proto_vertex(this_start);
             let os = self.pv_live(other_start)?;
-            let removed = self
-                .proto_vertex_mut(os)
-                .ok_or(dangling("proto vertex is deleted"))?
-                .remove_proto_edge(other);
+            let removed = self.proto_vertex_mut(os).ok_or(dangling("proto vertex is deleted"))?.remove_proto_edge(other);
             removed?;
             let ts = self.pv_live(this_start)?;
-            self.proto_vertex_mut(ts)
-                .ok_or(dangling("proto vertex is deleted"))?
-                .add_proto_edge(pe);
+            self.proto_vertex_mut(ts).ok_or(dangling("proto vertex is deleted"))?.add_proto_edge(pe);
         }
 
         if other_end != this_end && !backwards {
-            self.proto_edge_mut(other)
-                .ok_or(dangling("proto edge is deleted"))?
-                .set_end_proto_vertex(this_end);
+            self.proto_edge_mut(other).ok_or(dangling("proto edge is deleted"))?.set_end_proto_vertex(this_end);
             let oe = self.pv_live(other_end)?;
-            let removed = self
-                .proto_vertex_mut(oe)
-                .ok_or(dangling("proto vertex is deleted"))?
-                .remove_proto_edge(other);
+            let removed = self.proto_vertex_mut(oe).ok_or(dangling("proto vertex is deleted"))?.remove_proto_edge(other);
             removed?;
             let te = self.pv_live(this_end)?;
-            self.proto_vertex_mut(te)
-                .ok_or(dangling("proto vertex is deleted"))?
-                .add_proto_edge(pe);
+            self.proto_vertex_mut(te).ok_or(dangling("proto vertex is deleted"))?.add_proto_edge(pe);
         }
 
         // Add in other PE's EdgeDefinitions, and remove them from pOtherPE.
         // AddEdgeDefinition already removes the definition from its previous owner, so
         // walk a copy of the list.
-        let other_eds = self
-            .proto_edge(other)
-            .ok_or(dangling("proto edge is deleted"))?
-            .edge_definitions()
-            .to_vec();
+        let other_eds = self.proto_edge(other).ok_or(dangling("proto edge is deleted"))?.edge_definitions().to_vec();
         for ed in other_eds {
             self.add_edge_definition(k, brep, pe, ed)?;
-            let _ = self
-                .proto_edge_mut(other)
-                .ok_or(dangling("proto edge is deleted"))?
-                .remove_edge_definition(ed);
+            let _ = self.proto_edge_mut(other).ok_or(dangling("proto edge is deleted"))?.remove_edge_definition(ed);
         }
 
         // Take over pOtherPE's coincident ProtoFaces. The caller deletes pOtherPE right
         // after this call, and RemoveProtoEdge does not update ProtoFaces, so a
         // ProtoFace would otherwise keep pOtherPE in its coincident proto edges.
-        let other_pfs = self
-            .proto_edge(other)
-            .ok_or(dangling("proto edge is deleted"))?
-            .coinc_proto_faces()
-            .to_vec();
+        let other_pfs = self.proto_edge(other).ok_or(dangling("proto edge is deleted"))?.coinc_proto_faces().to_vec();
         for pf in other_pfs {
-            let pf_edges = self
-                .proto_face_mut(pf)
-                .ok_or(dangling("proto face is deleted"))?
-                .coinc_proto_edges_mut();
+            let pf_edges = self.proto_face_mut(pf).ok_or(dangling("proto face is deleted"))?.coinc_proto_edges_mut();
             if let Some(idx) = pf_edges.iter().position(|&x| x == other) {
                 pf_edges.remove(idx);
             }
             self.relate_coincident_pf(pe, pf)?;
         }
-        self.proto_edge_mut(other)
-            .ok_or(dangling("proto edge is deleted"))?
-            .coinc_proto_faces_mut()
-            .clear();
+        self.proto_edge_mut(other).ok_or(dangling("proto edge is deleted"))?.coinc_proto_faces_mut().clear();
         Ok(())
     }
 
@@ -3017,19 +2458,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         pe_tol: f64,
     ) -> Result<Option<Vec<(Point3, f64)>>> {
         let v0 = self.vd_ref(vd0)?;
-        let on_face = v0.src_topo_type(1) == PointClassType::Face
-            || v0.src_topo_type(2) == PointClassType::Face;
+        let on_face = v0.src_topo_type(1) == PointClassType::Face || v0.src_topo_type(2) == PointClassType::Face;
         if !on_face {
             return Ok(None);
         }
-        let mut other_pes: Vec<ProtoEdgeId> = self
-            .proto_vertex(pv)
-            .ok_or(dangling("proto vertex is deleted"))?
-            .proto_edges()
-            .iter()
-            .copied()
-            .filter(|&other| other != pe)
-            .collect();
+        let mut other_pes: Vec<ProtoEdgeId> =
+            self.proto_vertex(pv).ok_or(dangling("proto vertex is deleted"))?.proto_edges().iter().copied().filter(|&other| other != pe).collect();
         other_pes.sort_unstable();
         other_pes.dedup();
         if other_pes.len() > 1 {
@@ -3056,12 +2490,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 let r = centre.distance(hp) + err;
                 let from_ends = max2(pt0.distance(hp), pt1.distance(hp)) + err;
                 let needed = hp.distance(centre) * (1.0 + gamma(8)) + 2.0 * err;
-                if !r.is_finite()
-                    || !from_ends.is_finite()
-                    || !needed.is_finite()
-                    || r > span_bound
-                    || from_ends > chord_bound
-                {
+                if !r.is_finite() || !from_ends.is_finite() || !needed.is_finite() || r > span_bound || from_ends > chord_bound {
                     return Ok(None);
                 }
                 max_cover = max2(max_cover, needed);
@@ -3088,10 +2517,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// to no finite distance from it: `needed` is `None`), kept
     /// for the Boolean to return as the other self-loop refusals are.
     fn refuse_moving_absorbed(&mut self, needed: Option<f64>) -> SolidError {
-        let refusal = SolidError::boolean(
-            OP_RESOLVE_PE,
-            BooleanFailure::SelfLoopSplitReachesVertex { needed },
-        );
+        let refusal = SolidError::boolean(OP_RESOLVE_PE, BooleanFailure::SelfLoopSplitReachesVertex { needed });
         self.note_self_loop_refusal(refusal.clone());
         refusal
     }
@@ -3102,10 +2528,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// ([`Self::growth_reaches_another`]), kept for the Boolean to return as the self-loop
     /// refusals are.
     pub(crate) fn refuse_growth_overlap(&mut self, needed: f64) -> SolidError {
-        let refusal = SolidError::boolean(
-            OP_RESOLVE_PV,
-            BooleanFailure::AbsorbedCoverReachesVertex { needed },
-        );
+        let refusal = SolidError::boolean(OP_RESOLVE_PV, BooleanFailure::AbsorbedCoverReachesVertex { needed });
         self.note_self_loop_refusal(refusal.clone());
         refusal
     }
@@ -3132,8 +2555,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ) -> Result<bool> {
         let mut pvs = Vec::new();
         if let Some(own) = own {
-            self.proto_vertex(own)
-                .ok_or(dangling("proto vertex is deleted"))?;
+            self.proto_vertex(own).ok_or(dangling("proto vertex is deleted"))?;
             pvs.push(own);
         }
         pvs.extend(self.proto_vertices().iter().filter(|&&pv| Some(pv) != own));
@@ -3171,17 +2593,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// [`SolidError::InvalidInput`] for deleted or null objects that are dereferenced;
     /// those of [`ProtoTopologyManager::create_vertex_definition`] and of the curve
     /// length and ends; [`SolidError::Unported`] from the comparisons.
-    pub fn resolve_proto_edge(
-        &mut self,
-        k: &Kernel,
-        brep: &mut impl ProtoBrep<O>,
-        pe: ProtoEdgeId,
-    ) -> Result<Vec<O>> {
+    pub fn resolve_proto_edge(&mut self, k: &Kernel, brep: &mut impl ProtoBrep<O>, pe: ProtoEdgeId) -> Result<Vec<O>> {
         let pe = self.pe_live(Some(pe))?;
         let mut deleted = Vec::new();
-        let e = self
-            .proto_edge(pe)
-            .ok_or(dangling("proto edge is deleted"))?;
+        let e = self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?;
         let eds = e.edge_definitions().to_vec();
         if eds.is_empty() {
             return Ok(deleted);
@@ -3214,17 +2629,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     // split moves it.
                     self.vd_mut(vd0)?.absorb_hull(hull);
                     let start = self.pv_live(start)?;
-                    self.proto_vertex_mut(start)
-                        .ok_or(dangling("proto vertex is deleted"))?
-                        .set_absorbed_proto_edge();
+                    self.proto_vertex_mut(start).ok_or(dangling("proto vertex is deleted"))?.set_absorbed_proto_edge();
                 }
                 // remove all of our EdgeDefinitions
                 for &ed in &eds {
                     deleted.extend(self.destruct_and_delete(ed));
                 }
-                self.proto_edge_mut(pe)
-                    .ok_or(dangling("proto edge is deleted"))?
-                    .clear_edge_definitions();
+                self.proto_edge_mut(pe).ok_or(dangling("proto edge is deleted"))?.clear_edge_definitions();
             } else {
                 // Our IntCurve is longer than tolerance. Check start & end points.
                 let ends = int_curve.ends(k)?;
@@ -3241,22 +2652,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 };
                 let dist = pt0.distance(pt1);
                 if let Some((start, vd0, vd1)) = joins_two {
-                    self.split_at_captured_vertex_definitions(
-                        k,
-                        brep,
-                        pe,
-                        start,
-                        (pt0, pt1),
-                        [vd0, vd1],
-                    )?;
+                    self.split_at_captured_vertex_definitions(k, brep, pe, start, (pt0, pt1), [vd0, vd1])?;
                 } else if dist > 2.0 * pe_tol {
                     // Check whether there are two VertexDefs, one for each end.
                     let start = self.pv_live(start)?;
                     let mut add_vtx_def = false;
                     let vd0 = self.closest_vertex_definition(start, pt0)?;
-                    let num_vds = self
-                        .proto_vertex(start)
-                        .map_or(0, ProtoVertex::num_vertex_definitions);
+                    let num_vds = self.proto_vertex(start).map_or(0, ProtoVertex::num_vertex_definitions);
                     if num_vds < 2 {
                         add_vtx_def = true;
                     } else {
@@ -3278,8 +2680,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     let on_vertex = match vd0 {
                         Some(vd0) => {
                             let v0 = self.vd_ref(vd0)?;
-                            v0.src_topo_type(1) == PointClassType::Vertex
-                                || v0.src_topo_type(2) == PointClassType::Vertex
+                            v0.src_topo_type(1) == PointClassType::Vertex || v0.src_topo_type(2) == PointClassType::Vertex
                         }
                         None => false,
                     };
@@ -3295,23 +2696,15 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             let d = self.ed_ref(ed)?;
                             let ivl = d.xsect_interval();
                             let curve = curve_of(brep, d.xsect_curve_3d())?;
-                            let ends = [
-                                curve.evaluate_point(k, ivl.min())?,
-                                curve.evaluate_point(k, ivl.max())?,
-                            ];
-                            let reach = max2(centre.distance(ends[0]), centre.distance(ends[1]))
-                                + vd_tol
-                                + pe_tol;
+                            let ends = [curve.evaluate_point(k, ivl.min())?, curve.evaluate_point(k, ivl.max())?];
+                            let reach = max2(centre.distance(ends[0]), centre.distance(ends[1])) + vd_tol + pe_tol;
                             if !curve_piece_within(curve, &ivl, centre, reach) {
                                 left = Some(reach);
                                 break;
                             }
                         }
                         if let Some(reach) = left {
-                            let refusal = SolidError::boolean(
-                                OP_RESOLVE_PE,
-                                BooleanFailure::SelfLoopLeavesReach { reach },
-                            );
+                            let refusal = SolidError::boolean(OP_RESOLVE_PE, BooleanFailure::SelfLoopLeavesReach { reach });
                             // The Boolean's resolution only warns on a proto edge's error:
                             // the manager keeps the refusal for the Boolean to return.
                             self.note_self_loop_refusal(refusal.clone());
@@ -3320,27 +2713,19 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                         for &ed in &eds {
                             deleted.extend(self.destruct_and_delete(ed));
                         }
-                        self.proto_edge_mut(pe)
-                            .ok_or(dangling("proto edge is deleted"))?
-                            .clear_edge_definitions();
+                        self.proto_edge_mut(pe).ok_or(dangling("proto edge is deleted"))?.clear_edge_definitions();
                     } else if add_vtx_def {
                         let vd0 = vd0.ok_or(dangling("proto vertex has no vertex definition"))?;
-                        if let Some(hull) = self.grazing_self_loop_absorbable(
-                            k, &*brep, start, pe, vd0, &eds, pt0, pt1, pe_tol,
-                        )? {
+                        if let Some(hull) = self.grazing_self_loop_absorbable(k, &*brep, start, pe, vd0, &eds, pt0, pt1, pe_tol)? {
                             let v0 = self.vd_mut(vd0)?;
                             v0.absorb_hull(hull);
                             let pos = v0.position();
                             v0.set_position(k, pos)?;
-                            self.proto_vertex_mut(start)
-                                .ok_or(dangling("proto vertex is deleted"))?
-                                .set_absorbed_proto_edge();
+                            self.proto_vertex_mut(start).ok_or(dangling("proto vertex is deleted"))?.set_absorbed_proto_edge();
                             for &ed in &eds {
                                 deleted.extend(self.destruct_and_delete(ed));
                             }
-                            self.proto_edge_mut(pe)
-                                .ok_or(dangling("proto edge is deleted"))?
-                                .clear_edge_definitions();
+                            self.proto_edge_mut(pe).ok_or(dangling("proto edge is deleted"))?.clear_edge_definitions();
                         } else {
                             // Create a new VtxDef, and set pVD0 to sPt0, and NewVD to sPt1.
                             // Not upstream (WR-306): vd0 may hold a curve it absorbed earlier,
@@ -3353,8 +2738,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             let v0 = self.vd_ref(vd0)?;
                             let mut pc1 = *v0.brep_point_classif(1);
                             let mut pc2 = *v0.brep_point_classif(2);
-                            let created =
-                                self.create_vertex_definition(k, brep, &mut pc1, &mut pc2);
+                            let created = self.create_vertex_definition(k, brep, &mut pc1, &mut pc2);
                             // the classifications are vd0's own (passed by reference)
                             let v0 = self.vd_mut(vd0)?;
                             *v0.brep_point_classif_mut(1) = pc1;
@@ -3371,15 +2755,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                             let old_tol = self.vd_ref(vd0)?.tolerance(k);
                             let new_tol = self.vd_ref(new_vd)?.tolerance(k);
                             if grown_into(pt0, old_tol, pt0, cover, pt1, new_tol)
-                                || self.growth_reaches_another(
-                                    k,
-                                    pt0,
-                                    old_tol,
-                                    pt0,
-                                    cover,
-                                    Some(start),
-                                    &[vd0],
-                                )?
+                                || self.growth_reaches_another(k, pt0, old_tol, pt0, cover, Some(start), &[vd0])?
                             {
                                 self.delete_vertex_definition(new_vd);
                                 return Err(self.refuse_moving_absorbed(Some(cover)));
@@ -3401,10 +2777,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         }
 
         // Now check EdgeDefs.
-        let num = self
-            .proto_edge(pe)
-            .ok_or(dangling("proto edge is deleted"))?
-            .num_edge_definitions();
+        let num = self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?.num_edge_definitions();
         if num < 2 {
             return Ok(deleted);
         }
@@ -3430,19 +2803,14 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 // statuses passed on as the fork does
                 // (bcc6f01)
                 let factor = self.edge_combine_factor(&*brep, ed1, ed2)?;
-                let delete_which =
-                    self.can_combine_edge_definitions_within(k, brep, ed1, ed2, factor)?;
+                let delete_which = self.can_combine_edge_definitions_within(k, brep, ed1, ed2, factor)?;
                 if delete_which == 1 {
-                    self.proto_edge_mut(pe)
-                        .ok_or(dangling("proto edge is deleted"))?
-                        .remove_edge_definition(ed1)?;
+                    self.proto_edge_mut(pe).ok_or(dangling("proto edge is deleted"))?.remove_edge_definition(ed1)?;
                     deleted.extend(self.destruct_and_delete(ed1));
                     ii = ii.wrapping_sub(1);
                     break;
                 } else if delete_which == 2 {
-                    self.proto_edge_mut(pe)
-                        .ok_or(dangling("proto edge is deleted"))?
-                        .remove_edge_definition(ed2)?;
+                    self.proto_edge_mut(pe).ok_or(dangling("proto edge is deleted"))?.remove_edge_definition(ed2)?;
                     deleted.extend(self.destruct_and_delete(ed2));
                     jj -= 1;
                 }
@@ -3481,21 +2849,12 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         ends: (Point3, Point3),
         joined: [Option<VertexDefId>; 2],
     ) -> Result<()> {
-        let e = self
-            .proto_edge(pe)
-            .ok_or(dangling("proto edge is deleted"))?;
+        let e = self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?;
         let ivl = e.xsect_interval();
         let pe_tol = e.raw_tolerance();
-        let first = *e
-            .edge_definitions()
-            .first()
-            .ok_or(dangling("no edge definition"))?;
+        let first = *e.edge_definitions().first().ok_or(dangling("no edge definition"))?;
         let curve = self.ed_ref(first)?.xsect_curve_3d();
-        let vds = self
-            .proto_vertex(start)
-            .ok_or(dangling("proto vertex is deleted"))?
-            .vertex_definitions()
-            .to_vec();
+        let vds = self.proto_vertex(start).ok_or(dangling("proto vertex is deleted"))?.vertex_definitions().to_vec();
 
         let mut splits = Vec::new();
         let int_curve = curve_of(brep, curve)?;
@@ -3509,19 +2868,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             if pos.distance(ends.0) <= 2.0 * on_tol || pos.distance(ends.1) <= 2.0 * on_tol {
                 continue;
             }
-            let dropped = int_curve.drop_point(
-                k,
-                &ivl,
-                pos,
-                None,
-                on_tol,
-                None,
-                SolverOperation::Minimize,
-            )?;
-            if dropped.success
-                && dropped.distance <= on_tol
-                && ivl.contains_value(dropped.parameter, -EFF_ZERO)
-            {
+            let dropped = int_curve.drop_point(k, &ivl, pos, None, on_tol, None, SolverOperation::Minimize)?;
+            if dropped.success && dropped.distance <= on_tol && ivl.contains_value(dropped.parameter, -EFF_ZERO) {
                 splits.push(dropped.parameter);
             }
         }
@@ -3541,19 +2889,11 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     }
 
     fn pe_eds_len(&self, pe: ProtoEdgeId) -> Result<usize> {
-        Ok(self
-            .proto_edge(pe)
-            .ok_or(dangling("proto edge is deleted"))?
-            .num_edge_definitions())
+        Ok(self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?.num_edge_definitions())
     }
 
     fn pe_ed_at(&self, pe: ProtoEdgeId, i: usize) -> Result<Option<EdgeDefId>> {
-        Ok(self
-            .proto_edge(pe)
-            .ok_or(dangling("proto edge is deleted"))?
-            .edge_definitions()
-            .get(i)
-            .copied())
+        Ok(self.proto_edge(pe).ok_or(dangling("proto edge is deleted"))?.edge_definitions().get(i).copied())
     }
 
     // ---- SmProtoTopologyManager ------------------------------------------------------
@@ -3653,13 +2993,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// # Errors
     ///
     /// Those of [`ProtoTopologyManager::find_proto_vertex_within`].
-    pub fn find_or_create_proto_vertex(
-        &mut self,
-        k: &Kernel,
-        position: Point3,
-    ) -> Result<(ProtoVertexId, bool)> {
-        let found =
-            self.find_proto_vertex_within(k, position, zone_tol3d(k, self.raw_tolerance()), None)?;
+    pub fn find_or_create_proto_vertex(&mut self, k: &Kernel, position: Point3) -> Result<(ProtoVertexId, bool)> {
+        let found = self.find_proto_vertex_within(k, position, zone_tol3d(k, self.raw_tolerance()), None)?;
         if let Some(pv) = found {
             return Ok((pv, false));
         }
@@ -3692,27 +3027,15 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let (Some(s), Some(e)) = (start, end) else {
             return Ok((None, false));
         };
-        let pv1_edges = self
-            .proto_vertex(s)
-            .ok_or(dangling("proto vertex is deleted"))?
-            .proto_edges();
-        let pv2_edges = self
-            .proto_vertex(e)
-            .ok_or(dangling("proto vertex is deleted"))?
-            .proto_edges();
+        let pv1_edges = self.proto_vertex(s).ok_or(dangling("proto vertex is deleted"))?.proto_edges();
+        let pv2_edges = self.proto_vertex(e).ok_or(dangling("proto vertex is deleted"))?.proto_edges();
 
         // find all existing PEs between the start and end PVs.
-        let common: Vec<ProtoEdgeId> = pv2_edges
-            .iter()
-            .copied()
-            .filter(|x| pv1_edges.contains(x))
-            .collect();
+        let common: Vec<ProtoEdgeId> = pv2_edges.iter().copied().filter(|x| pv1_edges.contains(x)).collect();
 
         let mut identical = false;
         for pe in common {
-            let (same, ident) = self.is_same_proto_edge(
-                k, brep, pe, start, end, mid_pc1, mid_pc2, tgt_curve, tgt_domain,
-            )?;
+            let (same, ident) = self.is_same_proto_edge(k, brep, pe, start, end, mid_pc1, mid_pc2, tgt_curve, tgt_domain)?;
             identical = ident;
             if same {
                 return Ok((Some(pe), identical));
@@ -3772,9 +3095,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             let mut probe = ci1.interval;
             u.copy(k)?.trim(k, &mut probe, TrimMode::IntervalOnly)?;
         }
-        let joined: Vec<&Curve> = std::iter::once(&copy)
-            .chain([&uv1, &uv2].into_iter().flatten())
-            .collect();
+        let joined: Vec<&Curve> = std::iter::once(&copy).chain([&uv1, &uv2].into_iter().flatten()).collect();
         let domain = common_trim_interval(k, &joined, ci1.interval, OP_CREATE_PE)?;
         // Not upstream: a joined curve the common interval cannot hold refuses the edge. Its own
         // trim snaps an end further than 100 scaled zeros from `domain`, or it would have to be
@@ -3808,24 +3129,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         // Create it.
         let new_pe = self.new_proto_edge(k, start, end, domain)?;
         let tol = self.raw_tolerance();
-        let new_ed = self.insert_edge_definition(EdgeDefinition::new(
-            Some(c3),
-            domain,
-            topo1,
-            topo2,
-            tol,
-            u1,
-            u2,
-            Some(new_pe),
-        ))?;
+        let new_ed = self.insert_edge_definition(EdgeDefinition::new(Some(c3), domain, topo1, topo2, tol, u1, u2, Some(new_pe)))?;
 
         // Hook up pointers (status ignored upstream, passed on as the fork does).
         self.add_edge_definition(k, brep, new_pe, new_ed)?;
         self.add_proto_edge(new_pe);
         for pv in [start_pv, end_pv] {
-            self.proto_vertex_mut(pv)
-                .ok_or(dangling("proto vertex is deleted"))?
-                .add_proto_edge(new_pe);
+            self.proto_vertex_mut(pv).ok_or(dangling("proto vertex is deleted"))?.add_proto_edge(new_pe);
         }
         Ok(new_pe)
     }
@@ -3838,17 +3148,11 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ///
     /// [`SolidError::InvalidInput`] for deleted objects or no proto edge; the removals'
     /// `SM_ERR` (passed on as the fork does, bcc6f01).
-    pub fn remove_edge_definition(
-        &mut self,
-        ed: EdgeDefId,
-        remove_owner_if_empty: bool,
-    ) -> Result<()> {
+    pub fn remove_edge_definition(&mut self, ed: EdgeDefId, remove_owner_if_empty: bool) -> Result<()> {
         let owner = self.pe_live(self.ed_ref(ed)?.proto_edge())?;
 
         // status ignored upstream (passed on as the fork does)
-        let o = self
-            .proto_edge_mut(owner)
-            .ok_or(dangling("proto edge is deleted"))?;
+        let o = self.proto_edge_mut(owner).ok_or(dangling("proto edge is deleted"))?;
         o.remove_edge_definition(ed)?;
 
         if remove_owner_if_empty && o.num_edge_definitions() < 1 {
@@ -3898,10 +3202,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         } else if e1 == old_edge {
             e0
         } else {
-            return Err(SolidError::topology(
-                OP_UPDATE_EDGES,
-                TopologyFailure::OldEdgeNotAmongSplit,
-            ));
+            return Err(SolidError::topology(OP_UPDATE_EDGES, TopologyFailure::OldEdgeNotAmongSplit));
         };
         let unknown = || dangling("edge handle is unknown");
         let old_ivl = brep.edge_interval(old_edge).ok_or_else(unknown)?;
@@ -3933,8 +3234,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             // when pVD is only on the new Edge - change its srcTopo to the new Edge
             if on_new_edge && !on_old_edge {
                 // passed on as the fork does (bcc6f01)
-                self.vd_mut(vd)?
-                    .set_src_topo(which, PointClassType::Edge, Some(new_edge))?;
+                self.vd_mut(vd)?.set_src_topo(which, PointClassType::Edge, Some(new_edge))?;
             }
         }
 
@@ -3942,11 +3242,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let eds = self.all_edge_definitions()?;
 
         // Get the split point: It's one end of pOldEdge.
-        let end_param = if old_ivl.mid() < new_ivl.mid() {
-            old_ivl.max()
-        } else {
-            old_ivl.min()
-        };
+        let end_param = if old_ivl.mid() < new_ivl.mid() { old_ivl.max() } else { old_ivl.min() };
         let old_curve = edge_curve_of(brep, old_edge)?;
         let split_pt = curve_of(brep, Some(old_curve))?.evaluate_point(k, end_param)?;
 
@@ -3962,9 +3258,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             next += 1;
             let d = self.ed_ref(ed)?;
             let this_pe = self.pe_live(d.proto_edge())?;
-            let pe = self
-                .proto_edge(this_pe)
-                .ok_or(dangling("proto edge is deleted"))?;
+            let pe = self.proto_edge(this_pe).ok_or(dangling("proto edge is deleted"))?;
             let (pe_start, pe_end) = (pe.start_proto_vertex(), pe.end_proto_vertex());
 
             for at_start in [true, false] {
@@ -3978,8 +3272,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
 
                 // Split pt is inside the pED - trim pED
                 let d = self.ed_ref(ed)?;
-                let (mut do_trim, split_param) =
-                    d.is_interior_point(k, brep, split_pt, tol_3d, at_start)?;
+                let (mut do_trim, split_param) = d.is_interior_point(k, brep, split_pt, tol_3d, at_start)?;
                 if !do_trim {
                     continue;
                 }
@@ -3994,13 +3287,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
 
                 // trim instead of split
                 let domain = d.xsect_interval();
-                let (min, max) = if at_start {
-                    (split_param, domain.max())
-                } else {
-                    (domain.min(), split_param)
-                };
-                self.ed_mut(ed)?
-                    .set_xsect_interval_min_max(k, brep, min, max)?;
+                let (min, max) = if at_start { (split_param, domain.max()) } else { (domain.min(), split_param) };
+                self.ed_mut(ed)?.set_xsect_interval_min_max(k, brep, min, max)?;
 
                 // Also have to trim the curves: we want these to be in sync.
                 let d = self.ed_ref(ed)?;
@@ -4036,34 +3324,17 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             let ed_start = d.end_position(k, &*brep, true)?;
             let ed_end = d.end_position(k, &*brep, false)?;
             if split_pt.distance(ed_start) > tol_3d && split_pt.distance(ed_end) > tol_3d {
-                let dropped = curve_of(brep, d.xsect_curve_3d())?.drop_point(
-                    k,
-                    &ed_ivl,
-                    split_pt,
-                    None,
-                    tol_3d,
-                    Some(ed_ivl.mid()),
-                    SolverOperation::Minimize,
-                );
+                let dropped =
+                    curve_of(brep, d.xsect_curve_3d())?.drop_point(k, &ed_ivl, split_pt, None, tol_3d, Some(ed_ivl.mid()), SolverOperation::Minimize);
                 let at = match dropped {
-                    Ok(drop)
-                        if drop.success
-                            && drop.distance <= tol_3d
-                            && ed_ivl.contains_value(drop.parameter, -EFF_ZERO) =>
-                    {
-                        Some(drop.parameter)
-                    }
+                    Ok(drop) if drop.success && drop.distance <= tol_3d && ed_ivl.contains_value(drop.parameter, -EFF_ZERO) => Some(drop.parameter),
                     Err(e) if e.is_unported_or_cancelled() => return Err(e),
                     _ => None,
                 };
                 if let Some(at) = at {
                     let (_, new_pe) = self.proto_edge_split(k, brep, this_pe, at)?;
                     if let Some(new_pe) = new_pe {
-                        let upper = self
-                            .proto_edge(new_pe)
-                            .ok_or(dangling("proto edge is deleted"))?
-                            .edge_definitions()
-                            .to_vec();
+                        let upper = self.proto_edge(new_pe).ok_or(dangling("proto edge is deleted"))?.edge_definitions().to_vec();
                         for part in upper {
                             if !eds.contains(&part) {
                                 eds.push(part);
@@ -4077,10 +3348,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             // Found a ProtoEdge on the edge that was split: drop the midpoint of the
             // definition to both edges' curves.
             // (status ignored upstream; passed on as the fork does, bcc6f01)
-            let mid_pt = d
-                .evaluate_mid(k, brep, true, false)?
-                .0
-                .unwrap_or(Vec3::UNDEF);
+            let mid_pt = d.evaluate_mid(k, brep, true, false)?.0.unwrap_or(Vec3::UNDEF);
 
             let old_tol = brep.topology_tolerance(old_edge).ok_or_else(unknown)?;
             let this_tol = max2(10.0 * tol, 4.0 * old_tol);
@@ -4097,16 +3365,14 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 match (old_value, new_value) {
                     // Drop to Old failed (and to New succeeded).
                     (None, _) => {
-                        self.ed_mut(ed)?
-                            .set_src_topo(which, PointClassType::Edge, new_edge);
+                        self.ed_mut(ed)?.set_src_topo(which, PointClassType::Edge, new_edge);
                     }
                     // Drop to New failed (and to Old succeeded).
                     (_, None) => {}
                     // both drops worked: pick the closer one.
                     (Some(o), Some(n)) => {
                         if n < o {
-                            self.ed_mut(ed)?
-                                .set_src_topo(which, PointClassType::Edge, new_edge);
+                            self.ed_mut(ed)?.set_src_topo(which, PointClassType::Edge, new_edge);
                         }
                     }
                 }
@@ -4146,21 +3412,11 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let old_domain = brep.face_trim_uv_domain(k, old_face)?;
         let new_domain = brep.face_trim_uv_domain(k, new_face)?;
 
-        if !brep
-            .face_uv_domain(old_face)
-            .ok_or_else(unknown)?
-            .is_contained_by(&old_domain, 0.0)
-        {
-            brep.set_face_uv_domain(old_face, old_domain)
-                .ok_or_else(unknown)?;
+        if !brep.face_uv_domain(old_face).ok_or_else(unknown)?.is_contained_by(&old_domain, 0.0) {
+            brep.set_face_uv_domain(old_face, old_domain).ok_or_else(unknown)?;
         }
-        if !brep
-            .face_uv_domain(new_face)
-            .ok_or_else(unknown)?
-            .is_contained_by(&new_domain, 0.0)
-        {
-            brep.set_face_uv_domain(new_face, new_domain)
-                .ok_or_else(unknown)?;
+        if !brep.face_uv_domain(new_face).ok_or_else(unknown)?.is_contained_by(&new_domain, 0.0) {
+            brep.set_face_uv_domain(new_face, new_domain).ok_or_else(unknown)?;
         }
 
         // move VertexDefinitions between split Child1 (pOldFace) and Child2 (pNewFace)
@@ -4176,27 +3432,16 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
 
             let uv = v.brep_uv_param(which);
             let zone_tol = zone_tol_for_xsect_result(k, brep, old_face, new_face)?;
-            let mut which_face = classify_param_on_faces(
-                k,
-                brep,
-                uv,
-                zone_tol,
-                old_face,
-                &old_domain,
-                new_face,
-                &new_domain,
-            )?;
+            let mut which_face = classify_param_on_faces(k, brep, uv, zone_tol, old_face, &old_domain, new_face, &new_domain)?;
             // Not upstream (tangency-labs/solidcore#3700): on no child's interior, the child
             // its imprinted vertex is on (`final_vertices_child`).
             if which_face == 0 {
-                which_face =
-                    self.final_vertices_child(brep, which, &[&[vd]], old_face, new_face)?;
+                which_face = self.final_vertices_child(brep, which, &[&[vd]], old_face, new_face)?;
             }
             if which_face == 2 {
                 // move the VertexDefinition (passed on as the
                 // fork does, bcc6f01)
-                self.vd_mut(vd)?
-                    .set_src_topo(which, PointClassType::Face, Some(new_face))?;
+                self.vd_mut(vd)?.set_src_topo(which, PointClassType::Face, Some(new_face))?;
             }
         }
 
@@ -4215,9 +3460,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             let uv_curve = d.xsect_uv_curve(which);
             let mid_param = d.xsect_interval().mid();
             if uv_curve.is_some() {
-                if let Some(p) =
-                    ignore_soft(curve_of(brep, uv_curve)?.evaluate_point(k, mid_param))?
-                {
+                if let Some(p) = ignore_soft(curve_of(brep, uv_curve)?.evaluate_point(k, mid_param))? {
                     face_uv = Some(Point2::new(p.x, p.y));
                 }
             }
@@ -4225,43 +3468,24 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 // drop a 3d MidPoint to the surface.
                 let surface = brep.face_surface(old_face).ok_or_else(unknown)?;
                 // (status ignored upstream; passed on as the fork does, bcc6f01)
-                let mid_pt = d
-                    .evaluate_mid(k, brep, true, false)?
-                    .0
-                    .unwrap_or(Vec3::UNDEF);
+                let mid_pt = d.evaluate_mid(k, brep, true, false)?.0.unwrap_or(Vec3::UNDEF);
                 face_uv = ignore_soft(surface_drop_point(k, brep, surface, mid_pt))?.flatten();
             }
             let Some(face_uv) = face_uv else { continue };
 
             let zone_tol = zone_tol_for_xsect_result(k, brep, old_face, new_face)?;
-            let mut which_face = classify_param_on_faces(
-                k,
-                brep,
-                face_uv,
-                zone_tol,
-                old_face,
-                &old_domain,
-                new_face,
-                &new_domain,
-            )?;
+            let mut which_face = classify_param_on_faces(k, brep, face_uv, zone_tol, old_face, &old_domain, new_face, &new_domain)?;
             // Not upstream (tangency-labs/solidcore#3700): on no child's interior, the child
             // the imprinted vertices at its ends are on (`final_vertices_child`).
             if which_face == 0 && self.ed_ref(ed)?.proto_edge().is_some() {
-                let ends = [
-                    self.edge_def_start_proto_vertex(ed)?,
-                    self.edge_def_end_proto_vertex(ed)?,
-                ];
-                if let [Some(start), Some(end)] =
-                    ends.map(|pv| pv.and_then(|pv| self.proto_vertex(pv)))
-                {
+                let ends = [self.edge_def_start_proto_vertex(ed)?, self.edge_def_end_proto_vertex(ed)?];
+                if let [Some(start), Some(end)] = ends.map(|pv| pv.and_then(|pv| self.proto_vertex(pv))) {
                     let ends = [start.vertex_definitions(), end.vertex_definitions()];
-                    which_face =
-                        self.final_vertices_child(brep, which, &ends, old_face, new_face)?;
+                    which_face = self.final_vertices_child(brep, which, &ends, old_face, new_face)?;
                 }
             }
             if which_face == 2 && in_face == Some(old_face) {
-                self.ed_mut(ed)?
-                    .set_src_topo(which, PointClassType::Face, new_face);
+                self.ed_mut(ed)?.set_src_topo(which, PointClassType::Face, new_face);
             }
         }
 
@@ -4293,14 +3517,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// faceted body's facet made a 7e-7 crossing from a vertex imprinted inside the face to
     /// one 7e-7 away on the edge that split the face: the vertex went to the new child, the
     /// crossing stayed on the old one, and its imprint found no vertex connected to it.
-    fn final_vertices_child(
-        &self,
-        brep: &impl ProtoBrep<O>,
-        which: i32,
-        ends: &[&[VertexDefId]],
-        old_face: O,
-        new_face: O,
-    ) -> Result<i32> {
+    fn final_vertices_child(&self, brep: &impl ProtoBrep<O>, which: i32, ends: &[&[VertexDefId]], old_face: O, new_face: O) -> Result<i32> {
         let (mut old_only, mut new_only) = (false, false);
         for &vds in ends {
             let mut end_on_new = false;
@@ -4309,10 +3526,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     continue;
                 };
                 let faces = brep.vertex_use_faces(vtx)?;
-                let (old, new) = (
-                    faces.contains(&Some(old_face)),
-                    faces.contains(&Some(new_face)),
-                );
+                let (old, new) = (faces.contains(&Some(old_face)), faces.contains(&Some(new_face)));
                 old_only |= old && !new;
                 new_only |= new && !old;
                 end_on_new |= new;
@@ -4336,13 +3550,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     /// `SM_ERR_NULL_POINTER` for a definition without a topology source object; those
     /// of the `topology` walks of [`are_connected`]; [`SolidError::InvalidInput`] for
     /// deleted definitions.
-    pub fn can_combine_vertex_definitions(
-        &self,
-        k: &Kernel,
-        topology: &impl ProtoTopology<O>,
-        vd1: VertexDefId,
-        vd2: VertexDefId,
-    ) -> Result<u64> {
+    pub fn can_combine_vertex_definitions(&self, k: &Kernel, topology: &impl ProtoTopology<O>, vd1: VertexDefId, vd2: VertexDefId) -> Result<u64> {
         self.can_combine_vertex_definitions_within(k, topology, vd1, vd2, VD_TOL_FACTOR)
     }
 
@@ -4359,12 +3567,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
     ) -> Result<u64> {
         let v1 = self.vd_ref(vd1)?;
         let v2 = self.vd_ref(vd2)?;
-        let null = || {
-            SolidError::topology(
-                OP_COMBINE_VD,
-                TopologyFailure::DefinitionWithoutSourceTopology,
-            )
-        };
+        let null = || SolidError::topology(OP_COMBINE_VD, TopologyFailure::DefinitionWithoutSourceTopology);
         let t11 = v1.src_topo(1).ok_or_else(null)?;
         let t12 = v1.src_topo(2).ok_or_else(null)?;
         let t21 = v2.src_topo(1).ok_or_else(null)?;
@@ -4406,21 +3609,11 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let mut tol = v1.tolerance(k) + v2.tolerance(k);
         tol *= factor;
         if dist > tol {
-            let on_face = t11.class_kind() == ClassObjectKind::Face
-                || t12.class_kind() == ClassObjectKind::Face;
+            let on_face = t11.class_kind() == ClassObjectKind::Face || t12.class_kind() == ClassObjectKind::Face;
             let same_contact = if on_face && t11 == t21 && t12 == t22 {
                 match (v1.proto_vertex(), v2.proto_vertex()) {
-                    (Some(pv1), Some(pv2))
-                        if pv1 == pv2 && !self.proto_vertex_has_self_loop(pv1) =>
-                    {
-                        self.points_not_proved_apart_at(
-                            k,
-                            pv1,
-                            v1.position(),
-                            v1.tolerance(k),
-                            v2.position(),
-                            v2.tolerance(k),
-                        )
+                    (Some(pv1), Some(pv2)) if pv1 == pv2 && !self.proto_vertex_has_self_loop(pv1) => {
+                        self.points_not_proved_apart_at(k, pv1, v1.position(), v1.tolerance(k), v2.position(), v2.tolerance(k))
                     }
                     _ => false,
                 }
@@ -4494,10 +3687,7 @@ type AbsorbedCurve = (VertexDefId, Vec<(Point3, f64)>);
 fn ends_are_a_stretch(gap: f64, edge_tol: f64, vertex_tols: [f64; 2]) -> Result<bool> {
     let usable = |t: f64| t.is_finite() && t >= 0.0;
     if !gap.is_finite() || !usable(edge_tol) || !vertex_tols.into_iter().all(usable) {
-        return Err(SolidError::invalid_input(
-            OP_IMPRINT_ED,
-            "a definition's end gap and tolerances must be finite and not negative",
-        ));
+        return Err(SolidError::invalid_input(OP_IMPRINT_ED, "a definition's end gap and tolerances must be finite and not negative"));
     }
     let vertex_tol = vertex_tols[0].max(vertex_tols[1]);
     Ok(gap > 2.0 * (edge_tol + vertex_tol))
@@ -4569,9 +3759,7 @@ mod tests {
 
     impl ClassGeometry<H> for Geo {
         fn curve(&self, o: H) -> Option<&Curve> {
-            (o.1 == ClassObjectKind::Curve)
-                .then(|| self.curves.get(o.0))
-                .flatten()
+            (o.1 == ClassObjectKind::Curve).then(|| self.curves.get(o.0)).flatten()
         }
         fn surface(&self, _o: H) -> Option<&Surface> {
             None
@@ -4580,28 +3768,19 @@ mod tests {
             None
         }
         fn point(&self, o: H) -> Option<Point3> {
-            (o.1 == ClassObjectKind::Point)
-                .then(|| self.points.get(o.0))
-                .flatten()
-                .copied()
+            (o.1 == ClassObjectKind::Point).then(|| self.points.get(o.0)).flatten().copied()
         }
         fn classification_vertex_point(&self, vertex: H) -> Option<Point3> {
-            (vertex.1 == ClassObjectKind::Vertex)
-                .then(|| self.points.get(vertex.0))
-                .flatten()
-                .copied()
+            (vertex.1 == ClassObjectKind::Vertex).then(|| self.points.get(vertex.0)).flatten().copied()
         }
         fn topology_zone_tol_3d(&self, object: H) -> Option<f64> {
-            self.vertex_tol
-                .filter(|_| object.1 == ClassObjectKind::Vertex)
+            self.vertex_tol.filter(|_| object.1 == ClassObjectKind::Vertex)
         }
     }
 
     impl ProtoGeometry<H> for Geo {
         fn curve_mut(&mut self, o: H) -> Option<&mut Curve> {
-            (o.1 == ClassObjectKind::Curve)
-                .then(|| self.curves.get_mut(o.0))
-                .flatten()
+            (o.1 == ClassObjectKind::Curve).then(|| self.curves.get_mut(o.0)).flatten()
         }
     }
 
@@ -4625,28 +3804,16 @@ mod tests {
                 .collect())
         }
         fn edge_start_vertex(&self, edge: H) -> Result<Option<H>> {
-            if let Some(&(_, s, _)) = self
-                .edge_verts
-                .iter()
-                .find(|&&(e, _, _)| edge.1 == ClassObjectKind::Edge && e == edge.0)
-            {
+            if let Some(&(_, s, _)) = self.edge_verts.iter().find(|&&(e, _, _)| edge.1 == ClassObjectKind::Edge && e == edge.0) {
                 return Ok(Some(H(s, ClassObjectKind::Vertex)));
             }
             Err(SolidError::invalid_input("test", "no primary edge use"))
         }
         fn edge_other_vertex(&self, edge: H, vertex: Option<H>) -> Result<Option<H>> {
-            if let Some(&(_, s, e)) = self
-                .edge_verts
-                .iter()
-                .find(|&&(id, _, _)| edge.1 == ClassObjectKind::Edge && id == edge.0)
-            {
+            if let Some(&(_, s, e)) = self.edge_verts.iter().find(|&&(id, _, _)| edge.1 == ClassObjectKind::Edge && id == edge.0) {
                 return Ok(match vertex {
-                    Some(v) if v == H(s, ClassObjectKind::Vertex) => {
-                        Some(H(e, ClassObjectKind::Vertex))
-                    }
-                    Some(v) if v == H(e, ClassObjectKind::Vertex) => {
-                        Some(H(s, ClassObjectKind::Vertex))
-                    }
+                    Some(v) if v == H(s, ClassObjectKind::Vertex) => Some(H(e, ClassObjectKind::Vertex)),
+                    Some(v) if v == H(e, ClassObjectKind::Vertex) => Some(H(s, ClassObjectKind::Vertex)),
                     _ => None,
                 });
             }
@@ -4677,39 +3844,22 @@ mod tests {
             _o: OrientType,
             _tol: f64,
         ) -> Result<(Option<H>, Option<H>, Option<H>)> {
-            Err(SolidError::unported(
-                "SmBrep::MakeEdgeInFace (no B-rep behind the test handles)",
-                "harness:proto-test-brep-edit",
-            ))
+            Err(SolidError::unported("SmBrep::MakeEdgeInFace (no B-rep behind the test handles)", "harness:proto-test-brep-edit"))
         }
         fn edgeuse_evaluate_binormal(&mut self, _k: &Kernel, _eu: H, _t: f64) -> Result<Vec3> {
-            Err(SolidError::unported(
-                "SmEdgeuse::EvaluateBinormal (no B-rep behind the test handles)",
-                "harness:proto-test-brep-edit",
-            ))
+            Err(SolidError::unported("SmEdgeuse::EvaluateBinormal (no B-rep behind the test handles)", "harness:proto-test-brep-edit"))
         }
         fn brep_squeeze_edge(&mut self, _k: &mut Kernel, _b: H, _e: H, _v: H) -> Result<()> {
-            Err(SolidError::unported(
-                "SmBrep::SqueezeEdge (no B-rep behind the test handles)",
-                "harness:proto-test-brep-edit",
-            ))
+            Err(SolidError::unported("SmBrep::SqueezeEdge (no B-rep behind the test handles)", "harness:proto-test-brep-edit"))
         }
         fn edge_interval(&self, edge: H) -> Option<Extent1d> {
             self.edge_ivl.iter().find(|e| e.0 == edge.0).map(|e| e.1)
         }
         fn edge_curve(&self, edge: H) -> Option<Option<H>> {
-            self.edge_ivl
-                .iter()
-                .find(|e| e.0 == edge.0)
-                .map(|e| Some(H(e.3, ClassObjectKind::Curve)))
+            self.edge_ivl.iter().find(|e| e.0 == edge.0).map(|e| Some(H(e.3, ClassObjectKind::Curve)))
         }
         fn topology_tolerance(&self, topo: H) -> Option<f64> {
-            Some(
-                self.edge_ivl
-                    .iter()
-                    .find(|e| e.0 == topo.0)
-                    .map_or(0.0, |e| e.2),
-            )
+            Some(self.edge_ivl.iter().find(|e| e.0 == topo.0).map_or(0.0, |e| e.2))
         }
         fn face_uv_domain(&self, _face: H) -> Option<Extent2d> {
             None
@@ -4717,13 +3867,7 @@ mod tests {
         fn face_trim_uv_domain(&mut self, _k: &Kernel, _face: H) -> Result<Extent2d> {
             Err(dangling("test handle has no owning face"))
         }
-        fn face_point_classify_uv(
-            &mut self,
-            _k: &Kernel,
-            _face: H,
-            _uv: Point2,
-            _tolerance: f64,
-        ) -> Result<PointClassType> {
+        fn face_point_classify_uv(&mut self, _k: &Kernel, _face: H, _uv: Point2, _tolerance: f64) -> Result<PointClassType> {
             Err(dangling("test handle has no owning face"))
         }
         fn set_face_uv_domain(&mut self, _face: H, _domain: Extent2d) -> Option<()> {
@@ -4745,13 +3889,7 @@ mod tests {
         fn vertex_common_edges(&self, _v1: H, _v2: H) -> Result<Vec<H>> {
             Ok(Vec::new())
         }
-        fn face_curve_on_classify(
-            &self,
-            _k: &Kernel,
-            _face: H,
-            _do_point_classify: bool,
-            _cc: &mut CurveClassification<H>,
-        ) -> Result<bool> {
+        fn face_curve_on_classify(&self, _k: &Kernel, _face: H, _do_point_classify: bool, _cc: &mut CurveClassification<H>) -> Result<bool> {
             Ok(false)
         }
         fn brep_point_3d_classify(
@@ -4775,9 +3913,7 @@ mod tests {
     }
 
     fn line(p: [f64; 3], q: [f64; 3]) -> Curve {
-        Curve::from(
-            Line::create_line_segment(3, Vec3::from_array(p), Vec3::from_array(q), None).unwrap(),
-        )
+        Curve::from(Line::create_line_segment(3, Vec3::from_array(p), Vec3::from_array(q), None).unwrap())
     }
 
     const R0: H = H(10, ClassObjectKind::Region);
@@ -4787,8 +3923,7 @@ mod tests {
     fn manager() -> ProtoTopologyManager<H> {
         let b = H(100, ClassObjectKind::Other);
         let e = Brep::new();
-        ProtoTopologyManager::new(&Kernel::default(), (b, &e), (b, &e), b, 1e-5, 1e-3, -1.0)
-            .unwrap()
+        ProtoTopologyManager::new(&Kernel::default(), (b, &e), (b, &e), b, 1e-5, 1e-3, -1.0).unwrap()
     }
 
     /// fork bcc6f01 (`SmProtoEdge::CombineProtoEdge` returns `SmStatus`,
@@ -4798,24 +3933,13 @@ mod tests {
     #[test]
     fn combine_proto_edge_passes_on_a_failed_removal() {
         let k = Kernel::default();
-        let mut geo = Geo {
-            curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
-            ..Geo::default()
-        };
+        let mut geo = Geo { curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])], ..Geo::default() };
         let mut m = manager();
         let ivl = geo.curves[0].natural_interval();
-        let v0 = m
-            .new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5)
-            .unwrap();
-        let v1 = m
-            .new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5)
-            .unwrap();
-        let v2 = m
-            .new_proto_vertex(Point3::new(0.0, 1.0, 0.0), 1e-5)
-            .unwrap();
-        let v3 = m
-            .new_proto_vertex(Point3::new(1.0, 1.0, 0.0), 1e-5)
-            .unwrap();
+        let v0 = m.new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5).unwrap();
+        let v1 = m.new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5).unwrap();
+        let v2 = m.new_proto_vertex(Point3::new(0.0, 1.0, 0.0), 1e-5).unwrap();
+        let v3 = m.new_proto_vertex(Point3::new(1.0, 1.0, 0.0), 1e-5).unwrap();
         let pe = m.new_proto_edge(&k, Some(v0), Some(v1), ivl).unwrap();
         // `other` is not listed at v2 or v3: its removal there fails
         let other = m.new_proto_edge(&k, Some(v2), Some(v3), ivl).unwrap();
@@ -4836,21 +3960,12 @@ mod tests {
     fn a_proto_edge_combined_into_one_running_either_way_is_removed() {
         for way in ["same", "backwards", "elsewhere"] {
             let k = Kernel::default();
-            let mut geo = Geo {
-                curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
-                ..Geo::default()
-            };
+            let mut geo = Geo { curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])], ..Geo::default() };
             let mut m = manager();
             let ivl = geo.curves[0].natural_interval();
-            let v0 = m
-                .new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5)
-                .unwrap();
-            let v1 = m
-                .new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5)
-                .unwrap();
-            let v2 = m
-                .new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5)
-                .unwrap();
+            let v0 = m.new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5).unwrap();
+            let v1 = m.new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5).unwrap();
+            let v2 = m.new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5).unwrap();
             let (s, e) = match way {
                 "same" => (v0, v1),
                 "backwards" => (v1, v0),
@@ -4902,28 +4017,18 @@ mod tests {
     #[test]
     fn manager_removals_pass_on_unlisted_entries() {
         let k = Kernel::default();
-        let geo = Geo {
-            curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
-            ..Geo::default()
-        };
+        let geo = Geo { curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])], ..Geo::default() };
         let mut m = manager();
         let ivl = geo.curves[0].natural_interval();
         let p = Point3::new(0.0, 0.0, 0.0);
         let v0 = m.new_proto_vertex(p, 1e-5).unwrap();
-        let v1 = m
-            .new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let v1 = m.new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5).unwrap();
 
         // a vertex definition owned by v0 that v0 no longer lists
-        let vd =
-            VertexDefinition::new(&k, &geo, &region_pc(R0), &region_pc(R1), p, 1e-5, 0.0, None)
-                .unwrap();
+        let vd = VertexDefinition::new(&k, &geo, &region_pc(R0), &region_pc(R1), p, 1e-5, 0.0, None).unwrap();
         let vd = m.insert_vertex_definition(vd).unwrap();
         m.add_vertex_definition(v0, vd).unwrap();
-        m.proto_vertex_mut(v0)
-            .unwrap()
-            .vertex_definitions_mut()
-            .clear();
+        m.proto_vertex_mut(v0).unwrap().vertex_definitions_mut().clear();
         let r = m.remove_vertex_definition(vd, false);
         assert!(r.is_err(), "{r:?}");
 
@@ -4935,18 +4040,7 @@ mod tests {
 
         // an edge definition owned by a proto edge that does not list it
         let pe = m.new_proto_edge(&k, Some(v0), Some(v1), ivl).unwrap();
-        let ed = m
-            .insert_edge_definition(EdgeDefinition::new(
-                Some(H(0, ClassObjectKind::Curve)),
-                ivl,
-                R0,
-                R1,
-                1e-5,
-                None,
-                None,
-                Some(pe),
-            ))
-            .unwrap();
+        let ed = m.insert_edge_definition(EdgeDefinition::new(Some(H(0, ClassObjectKind::Curve)), ivl, R0, R1, 1e-5, None, None, Some(pe))).unwrap();
         let r = m.remove_edge_definition(ed, false);
         assert!(r.is_err(), "{r:?}");
     }
@@ -4958,32 +4052,15 @@ mod tests {
     #[test]
     fn add_edge_definition_passes_on_a_failed_removal_from_its_owner() {
         let k = Kernel::default();
-        let mut geo = Geo {
-            curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
-            ..Geo::default()
-        };
+        let mut geo = Geo { curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])], ..Geo::default() };
         let mut m = manager();
         let ivl = geo.curves[0].natural_interval();
-        let v0 = m
-            .new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5)
-            .unwrap();
-        let v1 = m
-            .new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let v0 = m.new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5).unwrap();
+        let v1 = m.new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5).unwrap();
         let owner = m.new_proto_edge(&k, Some(v0), Some(v1), ivl).unwrap();
         let target = m.new_proto_edge(&k, Some(v0), Some(v1), ivl).unwrap();
-        let ed = m
-            .insert_edge_definition(EdgeDefinition::new(
-                Some(H(0, ClassObjectKind::Curve)),
-                ivl,
-                R0,
-                R1,
-                1e-5,
-                None,
-                None,
-                Some(owner),
-            ))
-            .unwrap();
+        let ed =
+            m.insert_edge_definition(EdgeDefinition::new(Some(H(0, ClassObjectKind::Curve)), ivl, R0, R1, 1e-5, None, None, Some(owner))).unwrap();
         let r = m.add_edge_definition(&k, &mut geo, target, ed);
         assert!(r.is_err(), "{r:?}");
     }
@@ -4995,21 +4072,9 @@ mod tests {
     #[test]
     fn end_position_of_an_unevaluable_curve_is_passed_on() {
         let k = Kernel::default();
-        let geo = Geo {
-            curves: vec![Curve::from(crate::curve::offset_curve::OffsetCurve::empty())],
-            ..Geo::default()
-        };
+        let geo = Geo { curves: vec![Curve::from(crate::curve::offset_curve::OffsetCurve::empty())], ..Geo::default() };
         let ivl = Extent1d::from_min_max(0.0, 1.0);
-        let d = EdgeDefinition::new(
-            Some(H(0, ClassObjectKind::Curve)),
-            ivl,
-            R0,
-            R1,
-            1e-5,
-            None,
-            None,
-            None,
-        );
+        let d = EdgeDefinition::new(Some(H(0, ClassObjectKind::Curve)), ivl, R0, R1, 1e-5, None, None, None);
         let r = d.end_position(&k, &geo, true);
         assert!(r.is_err(), "{r:?}");
     }
@@ -5027,9 +4092,7 @@ mod tests {
         let mut m = manager();
         let p = Point3::new(1.0, 2.0, 3.0);
         let mk = |m: &mut ProtoTopologyManager<H>, a: H, b: H, gap: f64| {
-            let vd =
-                VertexDefinition::new(&k, &geo, &region_pc(a), &region_pc(b), p, 1e-5, gap, None)
-                    .unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &region_pc(a), &region_pc(b), p, 1e-5, gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         let a = mk(&mut m, R0, R1, 2e-6);
@@ -5067,10 +4130,7 @@ mod tests {
         let e1 = H(31, ClassObjectKind::Edge);
         let geo = Geo {
             curves: vec![line([-1.0, -8.0, 16.0], [1.0, -8.0, 16.0])],
-            edge_ivl: vec![
-                (e0.0, Extent1d::from_min_max(0.0, 1.0), 1e-5, 0),
-                (e1.0, Extent1d::from_min_max(0.0, 1.0), 1e-5, 0),
-            ],
+            edge_ivl: vec![(e0.0, Extent1d::from_min_max(0.0, 1.0), 1e-5, 0), (e1.0, Extent1d::from_min_max(0.0, 1.0), 1e-5, 0)],
             ..Geo::default()
         };
         let p1 = Point3::new(-0.0066, -8.0, 16.0);
@@ -5081,115 +4141,55 @@ mod tests {
             pc.set_t_param(0.5, false);
             pc
         };
-        let mk_pair = |m: &mut ProtoTopologyManager<H>,
-                       pc1: PointClassification<H>,
-                       pc2: PointClassification<H>| {
+        let mk_pair = |m: &mut ProtoTopologyManager<H>, pc1: PointClassification<H>, pc2: PointClassification<H>| {
             let d1 = VertexDefinition::new(&k, &geo, &pc1, &pc2, p1, 1e-5, 1e-6, None).unwrap();
             let d2 = VertexDefinition::new(&k, &geo, &pc1, &pc2, p2, 1e-5, 2e-6, None).unwrap();
             let a = m.insert_vertex_definition(d1).unwrap();
             let b = m.insert_vertex_definition(d2).unwrap();
-            let pv = m
-                .new_proto_vertex(Point3::new(0.0, -8.0, 16.0), 1e-5)
-                .unwrap();
+            let pv = m.new_proto_vertex(Point3::new(0.0, -8.0, 16.0), 1e-5).unwrap();
             m.add_proto_vertex(pv);
             m.add_vertex_definition(pv, a).unwrap();
             m.add_vertex_definition(pv, b).unwrap();
             (pv, a, b)
         };
         let note_overlapping = |m: &mut ProtoTopologyManager<H>, pv: ProtoVertexId| {
-            m.note_region(
-                pv,
-                DeclaredContact {
-                    a: Point3::new(-0.0166, -8.0, 16.0),
-                    b: Point3::new(0.0034, -8.0, 16.0),
-                    radius: 1e-5,
-                },
-            );
-            m.note_region(
-                pv,
-                DeclaredContact {
-                    a: Point3::new(-0.0034, -8.0, 16.0),
-                    b: Point3::new(0.0166, -8.0, 16.0),
-                    radius: 1e-5,
-                },
-            );
+            m.note_region(pv, DeclaredContact { a: Point3::new(-0.0166, -8.0, 16.0), b: Point3::new(0.0034, -8.0, 16.0), radius: 1e-5 });
+            m.note_region(pv, DeclaredContact { a: Point3::new(-0.0034, -8.0, 16.0), b: Point3::new(0.0166, -8.0, 16.0), radius: 1e-5 });
         };
 
         // Without noted uncertainty regions: 0.0132 > 5 * 2e-5 stays uncombined.
         let mut m0 = manager();
         let (_, a0, b0) = mk_pair(&mut m0, face_pc(F0), edge_pc(e0));
-        assert_eq!(
-            m0.can_combine_vertex_definitions(&k, &geo, a0, b0).unwrap(),
-            0
-        );
+        assert_eq!(m0.can_combine_vertex_definitions(&k, &geo, a0, b0).unwrap(), 0);
 
         // With disjoint regions: still stays uncombined.
         let mut m1 = manager();
         let (pv1, a1, b1) = mk_pair(&mut m1, face_pc(F0), edge_pc(e0));
-        m1.note_region(
-            pv1,
-            DeclaredContact {
-                a: Point3::new(-0.008, -8.0, 16.0),
-                b: Point3::new(-0.005, -8.0, 16.0),
-                radius: 1e-5,
-            },
-        );
-        m1.note_region(
-            pv1,
-            DeclaredContact {
-                a: Point3::new(0.005, -8.0, 16.0),
-                b: Point3::new(0.008, -8.0, 16.0),
-                radius: 1e-5,
-            },
-        );
-        assert_eq!(
-            m1.can_combine_vertex_definitions(&k, &geo, a1, b1).unwrap(),
-            0
-        );
+        m1.note_region(pv1, DeclaredContact { a: Point3::new(-0.008, -8.0, 16.0), b: Point3::new(-0.005, -8.0, 16.0), radius: 1e-5 });
+        m1.note_region(pv1, DeclaredContact { a: Point3::new(0.005, -8.0, 16.0), b: Point3::new(0.008, -8.0, 16.0), radius: 1e-5 });
+        assert_eq!(m1.can_combine_vertex_definitions(&k, &geo, a1, b1).unwrap(), 0);
 
         // `(Edge, Edge)` pairs stay separate so existing edges / lens strips keep both ends.
         let mut m_ee = manager();
         let (pv_ee, a_ee, b_ee) = mk_pair(&mut m_ee, edge_pc(e0), edge_pc(e1));
         note_overlapping(&mut m_ee, pv_ee);
-        assert_eq!(
-            m_ee.can_combine_vertex_definitions(&k, &geo, a_ee, b_ee)
-                .unwrap(),
-            0
-        );
+        assert_eq!(m_ee.can_combine_vertex_definitions(&k, &geo, a_ee, b_ee).unwrap(), 0);
 
         // `(Face, Edge)` with a self-loop proto edge stays separate for `resolve_proto_edge`.
         let mut m_loop = manager();
         let (pv_loop, a_loop, b_loop) = mk_pair(&mut m_loop, face_pc(F0), edge_pc(e0));
         note_overlapping(&mut m_loop, pv_loop);
-        let self_pe = m_loop
-            .new_proto_edge(
-                &k,
-                Some(pv_loop),
-                Some(pv_loop),
-                Extent1d::from_min_max(0.0, 1.0),
-            )
-            .unwrap();
+        let self_pe = m_loop.new_proto_edge(&k, Some(pv_loop), Some(pv_loop), Extent1d::from_min_max(0.0, 1.0)).unwrap();
         m_loop.add_proto_edge(self_pe);
-        m_loop
-            .proto_vertex_mut(pv_loop)
-            .unwrap()
-            .add_proto_edge(self_pe);
-        assert_eq!(
-            m_loop
-                .can_combine_vertex_definitions(&k, &geo, a_loop, b_loop)
-                .unwrap(),
-            0
-        );
+        m_loop.proto_vertex_mut(pv_loop).unwrap().add_proto_edge(self_pe);
+        assert_eq!(m_loop.can_combine_vertex_definitions(&k, &geo, a_loop, b_loop).unwrap(), 0);
 
         // `(Face, Edge)` with overlapping grazing-crossing regions and no self-loop: combines
         // into one definition (keeping the tighter-gap definition `a2`).
         let mut m2 = manager();
         let (pv2, a2, b2) = mk_pair(&mut m2, face_pc(F0), edge_pc(e0));
         note_overlapping(&mut m2, pv2);
-        assert_eq!(
-            m2.can_combine_vertex_definitions(&k, &geo, a2, b2).unwrap(),
-            2
-        );
+        assert_eq!(m2.can_combine_vertex_definitions(&k, &geo, a2, b2).unwrap(), 2);
     }
 
     /// solidcraft#29332: a self-loop proto edge at a proto vertex whose single vertex
@@ -5216,54 +4216,24 @@ mod tests {
             pc
         };
 
-        let run_case = |pc1: PointClassification<H>,
-                        pc2: PointClassification<H>,
-                        other_edges: usize,
-                        with_grazing: bool|
-         -> (bool, usize, bool) {
+        let run_case = |pc1: PointClassification<H>, pc2: PointClassification<H>, other_edges: usize, with_grazing: bool| -> (bool, usize, bool) {
             let mut geo = Geo {
                 curves: vec![line([p0.x, p0.y, p0.z], [p1.x, p1.y, p1.z])],
-                edge_ivl: vec![
-                    (e0.0, Extent1d::from_min_max(0.0, 1.0), 1e-5, 0),
-                    (e1.0, Extent1d::from_min_max(0.0, 1.0), 1e-5, 0),
-                ],
+                edge_ivl: vec![(e0.0, Extent1d::from_min_max(0.0, 1.0), 1e-5, 0), (e1.0, Extent1d::from_min_max(0.0, 1.0), 1e-5, 0)],
                 ..Geo::default()
             };
             let mut m = manager();
-            let pv = m
-                .new_proto_vertex(Point3::new(0.0, 16.1, 12.5), 1e-5)
-                .unwrap();
+            let pv = m.new_proto_vertex(Point3::new(0.0, 16.1, 12.5), 1e-5).unwrap();
             m.add_proto_vertex(pv);
             let vd = m
-                .insert_vertex_definition(
-                    VertexDefinition::new(
-                        &k,
-                        &geo,
-                        &pc1,
-                        &pc2,
-                        Point3::new(0.0, 16.1, 12.5),
-                        1e-5,
-                        1e-6,
-                        None,
-                    )
-                    .unwrap(),
-                )
+                .insert_vertex_definition(VertexDefinition::new(&k, &geo, &pc1, &pc2, Point3::new(0.0, 16.1, 12.5), 1e-5, 1e-6, None).unwrap())
                 .unwrap();
             m.add_vertex_definition(pv, vd).unwrap();
             if with_grazing {
-                m.note_region(
-                    pv,
-                    DeclaredContact {
-                        a: Point3::new(-0.005, 16.1, 12.5),
-                        b: Point3::new(0.005, 16.1, 12.5),
-                        radius: 1e-5,
-                    },
-                );
+                m.note_region(pv, DeclaredContact { a: Point3::new(-0.005, 16.1, 12.5), b: Point3::new(0.005, 16.1, 12.5), radius: 1e-5 });
             }
             for i in 0..other_edges {
-                let far = m
-                    .new_proto_vertex(Point3::new(0.0, 16.1, 20.0 + i as f64), 1e-5)
-                    .unwrap();
+                let far = m.new_proto_vertex(Point3::new(0.0, 16.1, 20.0 + i as f64), 1e-5).unwrap();
                 m.add_proto_vertex(far);
                 let other_pe = m.new_proto_edge(&k, Some(pv), Some(far), ivl).unwrap();
                 m.add_proto_edge(other_pe);
@@ -5272,24 +4242,11 @@ mod tests {
             let pe = m.new_proto_edge(&k, Some(pv), Some(pv), ivl).unwrap();
             m.add_proto_edge(pe);
             m.proto_vertex_mut(pv).unwrap().add_proto_edge(pe);
-            let ed = m
-                .insert_edge_definition(EdgeDefinition::new(
-                    Some(H(0, ClassObjectKind::Curve)),
-                    ivl,
-                    R0,
-                    R1,
-                    1e-5,
-                    None,
-                    None,
-                    Some(pe),
-                ))
-                .unwrap();
+            let ed =
+                m.insert_edge_definition(EdgeDefinition::new(Some(H(0, ClassObjectKind::Curve)), ivl, R0, R1, 1e-5, None, None, Some(pe))).unwrap();
             m.add_edge_definition(&k, &mut geo, pe, ed).unwrap();
 
-            let absorbable = m
-                .grazing_self_loop_absorbable(&k, &geo, pv, pe, vd, &[ed], p0, p1, 1e-5)
-                .unwrap()
-                .is_some();
+            let absorbable = m.grazing_self_loop_absorbable(&k, &geo, pv, pe, vd, &[ed], p0, p1, 1e-5).unwrap().is_some();
             let res = m.resolve_proto_edge(&k, &mut geo, pe);
             if absorbable {
                 res.unwrap();
@@ -5297,52 +4254,26 @@ mod tests {
                 // `Geo` has no face surfaces or edge curves, so `CreateVertexDefinition`
                 // stops at `SmFace::GetSurface` or `SmEdge::GetCurve` when the split branch runs.
                 let msg = err.to_string();
-                assert!(
-                    msg.contains("SmFace::GetSurface") || msg.contains("SmEdge::GetCurve"),
-                    "unexpected error on split branch: {msg}"
-                );
+                assert!(msg.contains("SmFace::GetSurface") || msg.contains("SmEdge::GetCurve"), "unexpected error on split branch: {msg}");
             }
             let pv_ref = m.proto_vertex(pv).unwrap();
             let pe_ref = m.proto_edge(pe).unwrap();
             if absorbable {
                 let tol = m.vertex_def(vd).unwrap().tolerance(&k);
                 let half_span = p0.distance(Point3::new(0.0, 16.1, 12.5));
-                assert!(
-                    tol >= half_span,
-                    "absorbed grazing hull must be covered by vertex tolerance: tol={tol} half_span={half_span}"
-                );
+                assert!(tol >= half_span, "absorbed grazing hull must be covered by vertex tolerance: tol={tol} half_span={half_span}");
             }
-            (
-                absorbable,
-                pe_ref.num_edge_definitions(),
-                pv_ref.absorbed_proto_edge(),
-            )
+            (absorbable, pe_ref.num_edge_definitions(), pv_ref.absorbed_proto_edge())
         };
 
         // (Face, Edge) + 1 other proto edge + grazing uncertainty region: absorbed.
-        assert_eq!(
-            run_case(face_pc(F0), edge_pc(e0), 1, true),
-            (true, 0, true),
-            "grazing face self-loop with one other proto edge must absorb"
-        );
+        assert_eq!(run_case(face_pc(F0), edge_pc(e0), 1, true), (true, 0, true), "grazing face self-loop with one other proto edge must absorb");
         // (Face, Edge) + 2 other proto edges: stays split so a closed loop keeps both ends.
-        assert_eq!(
-            run_case(face_pc(F0), edge_pc(e0), 2, true),
-            (false, 1, false),
-            "vertex with two other proto edges must keep both ends"
-        );
+        assert_eq!(run_case(face_pc(F0), edge_pc(e0), 2, true), (false, 1, false), "vertex with two other proto edges must keep both ends");
         // (Face, Edge) without grazing uncertainty region: stays split.
-        assert_eq!(
-            run_case(face_pc(F0), edge_pc(e0), 1, false),
-            (false, 1, false),
-            "unmarked sharp crossing must keep both ends"
-        );
+        assert_eq!(run_case(face_pc(F0), edge_pc(e0), 1, false), (false, 1, false), "unmarked sharp crossing must keep both ends");
         // (Edge, Edge) pair even with grazing uncertainty region: stays split.
-        assert_eq!(
-            run_case(edge_pc(e0), edge_pc(e1), 1, true),
-            (false, 1, false),
-            "(Edge, Edge) self-loop must keep both ends"
-        );
+        assert_eq!(run_case(edge_pc(e0), edge_pc(e1), 1, true), (false, 1, false), "(Edge, Edge) self-loop must keep both ends");
     }
 
     /// #16637 review: a proto vertex that combines a definition away moves to the average
@@ -5357,9 +4288,7 @@ mod tests {
         let mut m = manager();
         let p = Point3::new(1.0, 2.0, 3.0);
         let mk = |m: &mut ProtoTopologyManager<H>, at: Point3, a: H, b: H, gap: f64| {
-            let vd =
-                VertexDefinition::new(&k, &geo, &region_pc(a), &region_pc(b), at, 1e-5, gap, None)
-                    .unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &region_pc(a), &region_pc(b), at, 1e-5, gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         let far = p + Vec3::new(3e-5, 0.0, 0.0);
@@ -5376,11 +4305,7 @@ mod tests {
         assert_eq!(v.vertex_definitions(), &[b, c]);
         assert_eq!(v.position(), p);
         let reach = far.distance(p) * (1.0 + gamma(4));
-        assert_eq!(
-            v.raw_tolerance(),
-            reach,
-            "the measured distance, no estimate added"
-        );
+        assert_eq!(v.raw_tolerance(), reach, "the measured distance, no estimate added");
 
         // `d` takes `b`'s place (the smaller gap), and the survivors' average moves 1e-5.
         let d = mk(&mut m, p + Vec3::new(0.0, 2e-5, 0.0), R0, R1, 5e-7);
@@ -5407,10 +4332,7 @@ mod tests {
     const R_AT: Point3 = Point3::new(1.0, 2.0 - 8e-5, 3.0);
 
     fn absorb_geo() -> Geo {
-        Geo {
-            points: vec![Q, Q, R_AT, R_AT],
-            ..Geo::default()
-        }
+        Geo { points: vec![Q, Q, R_AT, R_AT], ..Geo::default() }
     }
 
     /// A vertex classification of `H(i, Vertex)` (its point `absorb_geo().points[i]`)
@@ -5436,25 +4358,10 @@ mod tests {
         far_tol: f64,
         far_vd_gap: f64,
         far_pc_gap: f64,
-    ) -> (
-        ProtoTopologyManager<H>,
-        ProtoVertexId,
-        VertexDefId,
-        VertexDefId,
-    ) {
+    ) -> (ProtoTopologyManager<H>, ProtoVertexId, VertexDefId, VertexDefId) {
         let mut m = manager();
         let mut mk = |at: Point3, tol: f64, vd_gap: f64, pc_gap: f64| {
-            let vd = VertexDefinition::new(
-                k,
-                geo,
-                &vertex_pc_at(0, pc_gap),
-                &vertex_pc_at(1, pc_gap),
-                at,
-                tol,
-                vd_gap,
-                None,
-            )
-            .unwrap();
+            let vd = VertexDefinition::new(k, geo, &vertex_pc_at(0, pc_gap), &vertex_pc_at(1, pc_gap), at, tol, vd_gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         let a = mk(FAR, far_tol, far_vd_gap, far_pc_gap);
@@ -5500,11 +4407,7 @@ mod tests {
         // no move and its points are not recorded (#17839 review r2)
         assert_eq!(v.absorbed_points(), &[FAR, Q, Q]);
         assert!(!v.absorbed_unbounded());
-        assert_eq!(
-            v.raw_tolerance(),
-            P.distance(Q) * (1.0 + gamma(4)),
-            "the computed distance to the object point, no stored gap added"
-        );
+        assert_eq!(v.raw_tolerance(), P.distance(Q) * (1.0 + gamma(4)), "the computed distance to the object point, no stored gap added");
     }
 
     /// #16638 review: a classification whose stored gap is NaN still has its object point
@@ -5516,8 +4419,7 @@ mod tests {
         // listed second: `b`'s gap is not greater than NaN, so the NaN one goes. Its
         // tolerance (6e-5) holds its object point `Q` (5e-5 from `FAR`), so the definition
         // is consistent (#17839 review r2: an object point outside it would not be covered).
-        let (mut m, pv, a, b) =
-            vertex_defs_on_one_vertex(&k, &geo, false, 1e-4, 6e-5, f64::NAN, f64::NAN);
+        let (mut m, pv, a, b) = vertex_defs_on_one_vertex(&k, &geo, false, 1e-4, 6e-5, f64::NAN, f64::NAN);
         m.resolve_proto_vertex(&k, &geo, pv).unwrap();
         assert!(m.vertex_def(a).is_none());
         let v = m.proto_vertex(pv).unwrap();
@@ -5536,10 +4438,7 @@ mod tests {
         let k = Kernel::default();
         let geo = absorb_geo();
         let (mut m, pv, a, b) = vertex_defs_on_one_vertex(&k, &geo, true, 1e-4, 1e-4, 2e-6, 0.0);
-        m.vertex_def_mut(a)
-            .unwrap()
-            .brep_point_classif_mut(1)
-            .unset_parameters();
+        m.vertex_def_mut(a).unwrap().brep_point_classif_mut(1).unset_parameters();
         let start = P + Vec3::new(0.0, 1e-5, 0.0);
         m.proto_vertex_mut(pv).unwrap().set_position(start);
         m.resolve_proto_vertex(&k, &geo, pv).unwrap();
@@ -5574,8 +4473,7 @@ mod tests {
         let geo = absorb_geo();
         let mut m = manager();
         let mut mk = |pc2: PointClassification<H>, at: Point3, tol: f64, gap: f64| {
-            let vd =
-                VertexDefinition::new(&k, &geo, &region_pc(R0), &pc2, at, tol, gap, None).unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &region_pc(R0), &pc2, at, tol, gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         let a = mk(region_pc(R1), FAR, 1e-5, 2e-6);
@@ -5592,11 +4490,7 @@ mod tests {
         assert_eq!(v.vertex_definitions(), &[b, c]);
         assert_eq!(v.position(), P);
         assert!(!v.absorbed_points().contains(&R_AT));
-        assert_eq!(
-            v.raw_tolerance(),
-            P.distance(FAR) * (1.0 + gamma(4)),
-            "only the absorbed position is reached, not the inconsistent object point"
-        );
+        assert_eq!(v.raw_tolerance(), P.distance(FAR) * (1.0 + gamma(4)), "only the absorbed position is reached, not the inconsistent object point");
     }
 
     /// #17839 review r2: a distance between finite points that overflows (x = -1e300 to
@@ -5605,9 +4499,7 @@ mod tests {
     #[test]
     fn an_overflowing_absorbed_distance_marks_the_vertex_unbounded() {
         let mut m = manager();
-        let pv = m
-            .new_proto_vertex(Point3::new(-1e300, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let pv = m.new_proto_vertex(Point3::new(-1e300, 0.0, 0.0), 1e-5).unwrap();
         let v = m.proto_vertex_mut(pv).unwrap();
         v.absorb(&[Point3::new(1e300, 0.0, 0.0)], true);
         assert!(!v.absorbed_unbounded());
@@ -5626,17 +4518,7 @@ mod tests {
         let geo = absorb_geo();
         let mut m = manager();
         let mut mk = |at: Point3, vd_gap: f64| {
-            let vd = VertexDefinition::new(
-                &k,
-                &geo,
-                &vertex_pc_at(0, 0.0),
-                &vertex_pc_at(1, 0.0),
-                at,
-                1e-4,
-                vd_gap,
-                None,
-            )
-            .unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &vertex_pc_at(0, 0.0), &vertex_pc_at(1, 0.0), at, 1e-4, vd_gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         // both at an infinite x: their distance is NaN, which passes the distance check,
@@ -5654,17 +4536,8 @@ mod tests {
         let v = m.proto_vertex(pv).unwrap();
         assert_eq!(v.vertex_definitions(), &[b]);
         assert!(v.absorbed_unbounded(), "the infinite position has no bound");
-        assert!(
-            v.absorbed_points().iter().all(|p| finite_point(*p)),
-            "only finite points are recorded: {:?}",
-            v.absorbed_points()
-        );
-        assert!(
-            v.raw_tolerance().is_finite(),
-            "tolerance {:e} at {:?}",
-            v.raw_tolerance(),
-            v.position()
-        );
+        assert!(v.absorbed_points().iter().all(|p| finite_point(*p)), "only finite points are recorded: {:?}", v.absorbed_points());
+        assert!(v.raw_tolerance().is_finite(), "tolerance {:e} at {:?}", v.raw_tolerance(), v.position());
     }
 
     /// #16638 review: a proto vertex that absorbed definitions and is then combined with
@@ -5677,17 +4550,7 @@ mod tests {
         m.resolve_proto_vertex(&k, &geo, pv).unwrap();
         assert_covers(&m, pv, &[FAR, Q]); // before the combine
         let other_at = P + Vec3::new(0.0, -6e-5, 0.0);
-        let e = VertexDefinition::new(
-            &k,
-            &geo,
-            &region_pc(R0),
-            &region_pc(L0),
-            other_at,
-            1e-5,
-            1e-6,
-            None,
-        )
-        .unwrap();
+        let e = VertexDefinition::new(&k, &geo, &region_pc(R0), &region_pc(L0), other_at, 1e-5, 1e-6, None).unwrap();
         let e = m.insert_vertex_definition(e).unwrap();
         let other = m.new_proto_vertex(other_at, 1e-5).unwrap();
         m.add_proto_vertex(other);
@@ -5698,11 +4561,7 @@ mod tests {
         assert!(v.position().distance(moved) < 1e-15);
         assert_covers(&m, pv, &[FAR, Q]);
         let reach = v.position().distance(Q) * (1.0 + gamma(4));
-        assert_eq!(
-            v.raw_tolerance(),
-            reach,
-            "the computed distance, no estimate"
-        );
+        assert_eq!(v.raw_tolerance(), reach, "the computed distance, no estimate");
     }
 
     /// #16638 review: a definition added after a resolution (`AddVertexDefinition` from two
@@ -5714,15 +4573,7 @@ mod tests {
         let (mut m, pv, _, b) = vertex_defs_on_one_vertex(&k, &geo, true, 1e-4, 1e-4, 2e-6, 0.0);
         m.resolve_proto_vertex(&k, &geo, pv).unwrap();
         assert_covers(&m, pv, &[FAR, Q]); // before the add
-        let (vd, created) = m
-            .add_vertex_definition_from_pcs(
-                &k,
-                &geo,
-                pv,
-                &mut vertex_pc_at(2, 0.0),
-                &mut vertex_pc_at(3, 0.0),
-            )
-            .unwrap();
+        let (vd, created) = m.add_vertex_definition_from_pcs(&k, &geo, pv, &mut vertex_pc_at(2, 0.0), &mut vertex_pc_at(3, 0.0)).unwrap();
         assert!(created);
         let v = m.proto_vertex(pv).unwrap();
         assert_eq!(v.vertex_definitions(), &[b, vd]);
@@ -5737,18 +4588,14 @@ mod tests {
     #[test]
     fn a_crossing_after_resolution_keeps_absorbed_points_covered() {
         let k = Kernel::default();
-        let geo = Geo {
-            vertex_tol: Some(1e-4),
-            ..absorb_geo()
-        };
+        let geo = Geo { vertex_tol: Some(1e-4), ..absorb_geo() };
         let (mut m, pv, _, _) = vertex_defs_on_one_vertex(&k, &geo, true, 1e-6, 1e-4, 2e-6, 0.0);
         m.resolve_proto_vertex(&k, &geo, pv).unwrap();
         assert_covers(&m, pv, &[FAR, Q]); // before the crossing
-                                          // the first crossing records its sine; the second, closer one places `b` again
+        // the first crossing records its sine; the second, closer one places `b` again
         for sine in [0.5, 1.0] {
             let (pc1, pc2) = (vertex_pc_at(0, 0.0), vertex_pc_at(1, 0.0));
-            m.add_crossing(&k, &geo, pv, &pc1, &pc2, sine, None)
-                .unwrap();
+            m.add_crossing(&k, &geo, pv, &pc1, &pc2, sine, None).unwrap();
         }
         let v = m.proto_vertex(pv).unwrap();
         assert!(v.position().distance(P) > 1e-6, "the crossing moved it");
@@ -5763,11 +4610,7 @@ mod tests {
     /// A classification on the face (or region) `f`, its parameters set.
     fn face_pc(f: H) -> PointClassification<H> {
         let mut pc = PointClassification::new(1e-5);
-        let class = if f.1 == ClassObjectKind::Region {
-            PointClassType::Region
-        } else {
-            PointClassType::Face
-        };
+        let class = if f.1 == ClassObjectKind::Region { PointClassType::Region } else { PointClassType::Face };
         pc.set_class_object(class, Some(f));
         pc.set_uv_param(Point2::new(0.0, 0.0));
         pc
@@ -5776,10 +4619,7 @@ mod tests {
     /// The vertices `V0`, `V2`, `V4` are used in the face `F0` (B-rep 1) and `V1`, `V3`, `V5`
     /// in `F1` (B-rep 2); `V6` and `V7` in neither.
     fn late_geo() -> Geo {
-        Geo {
-            vertex_faces: vec![(0, 20), (2, 20), (4, 20), (1, 21), (3, 21), (5, 21)],
-            ..Geo::default()
-        }
+        Geo { vertex_faces: vec![(0, 20), (2, 20), (4, 20), (1, 21), (3, 21), (5, 21)], ..Geo::default() }
     }
 
     /// A sibling of the late definition: its offset from `P` along x, its source objects
@@ -5789,20 +4629,14 @@ mod tests {
     /// A proto vertex at `P` listing `siblings` (in that order) and then the late definition
     /// on the faces `F0`, `F1` at `P`, with no final vertices. Returns the manager, the late
     /// definition and the siblings.
-    fn late_definition_after(
-        k: &Kernel,
-        geo: &Geo,
-        siblings: &[Sibling],
-    ) -> (ProtoTopologyManager<H>, VertexDefId, Vec<VertexDefId>) {
+    fn late_definition_after(k: &Kernel, geo: &Geo, siblings: &[Sibling]) -> (ProtoTopologyManager<H>, VertexDefId, Vec<VertexDefId>) {
         let mut m = manager();
         let pv = m.new_proto_vertex(P, 1e-5).unwrap();
         m.add_proto_vertex(pv);
         let mut ids = Vec::new();
         for &(dx, [t1, t2], finals) in siblings {
             let at = P + Vec3::new(dx, 0.0, 0.0);
-            let mut vd =
-                VertexDefinition::new(k, geo, &face_pc(t1), &face_pc(t2), at, 1e-5, 1e-6, None)
-                    .unwrap();
+            let mut vd = VertexDefinition::new(k, geo, &face_pc(t1), &face_pc(t2), at, 1e-5, 1e-6, None).unwrap();
             if let Some([v1, v2]) = finals {
                 vd.set_final_vertex(1, Some(H(v1, ClassObjectKind::Vertex)));
                 vd.set_final_vertex(2, Some(H(v2, ClassObjectKind::Vertex)));
@@ -5811,8 +4645,7 @@ mod tests {
             m.add_vertex_definition(pv, id).unwrap();
             ids.push(id);
         }
-        let vd =
-            VertexDefinition::new(k, geo, &face_pc(F0), &face_pc(F1), P, 1e-5, 1e-6, None).unwrap();
+        let vd = VertexDefinition::new(k, geo, &face_pc(F0), &face_pc(F1), P, 1e-5, 1e-6, None).unwrap();
         let vd = m.insert_vertex_definition(vd).unwrap();
         m.add_vertex_definition(pv, vd).unwrap();
         (m, vd, ids)
@@ -5842,10 +4675,7 @@ mod tests {
         assert_eq!([v.src_topo(1), v.src_topo(2)], [Some(F0), Some(F1)]);
         let pv = v.proto_vertex().unwrap();
         let sibling = ids.first().copied().unwrap();
-        assert_eq!(
-            m.proto_vertex(pv).unwrap().vertex_definitions(),
-            &[sibling, vd]
-        );
+        assert_eq!(m.proto_vertex(pv).unwrap().vertex_definitions(), &[sibling, vd]);
         assert_eq!(finals(&m, sibling), [Some(vertex(0)), Some(vertex(1))]);
         assert!(!m.combine_with_imprinted(&k, &geo, vd).unwrap());
         assert_eq!(finals(&m, vd), [Some(vertex(0)), Some(vertex(1))]);
@@ -5869,18 +4699,13 @@ mod tests {
         ];
         for siblings in cases {
             let (mut m, vd, _) = late_definition_after(&k, &geo, siblings);
-            assert!(
-                !m.combine_with_imprinted(&k, &geo, vd).unwrap(),
-                "{siblings:?}"
-            );
+            assert!(!m.combine_with_imprinted(&k, &geo, vd).unwrap(), "{siblings:?}");
             assert_eq!(finals(&m, vd), [None, None], "{siblings:?}");
         }
         // imprinted in B-rep 1 only
         let (mut m, vd, ids) = late_definition_after(&k, &geo, &[(1e-6, [F0, F1], None)]);
         let sibling = ids.first().copied().unwrap();
-        m.vertex_def_mut(sibling)
-            .unwrap()
-            .set_final_vertex(1, Some(vertex(0)));
+        m.vertex_def_mut(sibling).unwrap().set_final_vertex(1, Some(vertex(0)));
         assert!(!m.combine_with_imprinted(&k, &geo, vd).unwrap());
         assert_eq!(finals(&m, vd), [None, None]);
     }
@@ -5904,11 +4729,7 @@ mod tests {
         for order in [siblings, reversed] {
             let (mut m, vd, _) = late_definition_after(&k, &geo, &order);
             assert!(m.combine_with_imprinted(&k, &geo, vd).unwrap(), "{order:?}");
-            assert_eq!(
-                finals(&m, vd),
-                [Some(vertex(0)), Some(vertex(1))],
-                "{order:?}"
-            );
+            assert_eq!(finals(&m, vd), [Some(vertex(0)), Some(vertex(1))], "{order:?}");
         }
     }
 
@@ -5918,9 +4739,7 @@ mod tests {
         let far_end = end + Vec3::new(1e-3, 0.0, 0.0);
         geo.curves.push(line(end.to_array(), far_end.to_array()));
         let (mut m, pv, _, _) = vertex_defs_on_one_vertex(&k, &geo, true, 1e-4, 1e-4, 2e-6, 0.0);
-        m.proto_vertex_mut(pv)
-            .unwrap()
-            .set_position(P + Vec3::new(0.0, 1e-5, 0.0));
+        m.proto_vertex_mut(pv).unwrap().set_position(P + Vec3::new(0.0, 1e-5, 0.0));
         let other = m.new_proto_vertex(far_end, 1e-5).unwrap();
         m.add_proto_vertex(other);
         let mut cc = CurveClassification::new(&k);
@@ -5930,8 +4749,7 @@ mod tests {
         ci1.mid = region_pc(R0);
         let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
         ci2.mid = region_pc(R1);
-        m.create_proto_edge(&k, &mut geo, Some(pv), Some(other), &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        m.create_proto_edge(&k, &mut geo, Some(pv), Some(other), &cc, &ci1, &cc, &ci2).unwrap();
         m.resolve_proto_vertex(&k, &geo, pv).unwrap();
         (m, pv)
     }
@@ -5976,30 +4794,10 @@ mod tests {
         let far_end = end + Vec3::new(1e-3, 0.0, 0.0);
         geo.curves.push(line(end.to_array(), far_end.to_array()));
         let mut m = manager();
-        let s1 = VertexDefinition::new(
-            &k,
-            &geo,
-            &vertex_pc_at(2, 0.0),
-            &vertex_pc_at(3, 0.0),
-            P,
-            1e-4,
-            1e-6,
-            None,
-        )
-        .unwrap();
+        let s1 = VertexDefinition::new(&k, &geo, &vertex_pc_at(2, 0.0), &vertex_pc_at(3, 0.0), P, 1e-4, 1e-6, None).unwrap();
         let s1 = m.insert_vertex_definition(s1).unwrap();
         let mut region_vd = |at: Point3, gap: f64| {
-            let vd = VertexDefinition::new(
-                &k,
-                &geo,
-                &region_pc(R0),
-                &region_pc(R1),
-                at,
-                1e-5,
-                gap,
-                None,
-            )
-            .unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &region_pc(R0), &region_pc(R1), at, 1e-5, gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         let s2_at = P + Vec3::new(0.0, 8e-5, 0.0);
@@ -6020,8 +4818,7 @@ mod tests {
         ci1.mid = region_pc(R0);
         let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
         ci2.mid = region_pc(R1);
-        m.create_proto_edge(&k, &mut geo, Some(pv), Some(other), &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        m.create_proto_edge(&k, &mut geo, Some(pv), Some(other), &cc, &ci1, &cc, &ci2).unwrap();
         m.resolve_proto_vertex(&k, &geo, pv).unwrap();
         assert!(m.vertex_def(a).is_none());
         let v = m.proto_vertex(pv).unwrap();
@@ -6043,30 +4840,10 @@ mod tests {
         let k = Kernel::default();
         let geo = absorb_geo();
         let mut m = manager();
-        let s1 = VertexDefinition::new(
-            &k,
-            &geo,
-            &vertex_pc_at(2, 0.0),
-            &vertex_pc_at(3, 0.0),
-            P,
-            1e-4,
-            1e-6,
-            None,
-        )
-        .unwrap();
+        let s1 = VertexDefinition::new(&k, &geo, &vertex_pc_at(2, 0.0), &vertex_pc_at(3, 0.0), P, 1e-4, 1e-6, None).unwrap();
         let s1 = m.insert_vertex_definition(s1).unwrap();
         let mut region_vd = |at: Point3, gap: f64| {
-            let vd = VertexDefinition::new(
-                &k,
-                &geo,
-                &region_pc(R0),
-                &region_pc(R1),
-                at,
-                1e-5,
-                gap,
-                None,
-            )
-            .unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &region_pc(R0), &region_pc(R1), at, 1e-5, gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         let s2_at = P + Vec3::new(0.0, 8e-5, 0.0);
@@ -6085,10 +4862,7 @@ mod tests {
         let moved = P + Vec3::new(0.0, 4e-5, 0.0);
         assert!(v.position().distance(moved) < 1e-15);
         assert_covers(&m, pv, &[a_at, P, s2_at, R_AT]);
-        assert_eq!(
-            v.raw_tolerance(),
-            v.position().distance(R_AT) * (1.0 + gamma(4))
-        );
+        assert_eq!(v.raw_tolerance(), v.position().distance(R_AT) * (1.0 + gamma(4)));
     }
 
     /// #17839 review r3: an absorbed definition at `FAR` whose object points (both `Q`)
@@ -6125,30 +4899,10 @@ mod tests {
         let k = Kernel::default();
         let geo = absorb_geo();
         let mut m = manager();
-        let s1 = VertexDefinition::new(
-            &k,
-            &geo,
-            &vertex_pc_at(2, 0.0),
-            &vertex_pc_at(3, 0.0),
-            P,
-            1e-5,
-            1e-6,
-            None,
-        )
-        .unwrap();
+        let s1 = VertexDefinition::new(&k, &geo, &vertex_pc_at(2, 0.0), &vertex_pc_at(3, 0.0), P, 1e-5, 1e-6, None).unwrap();
         let s1 = m.insert_vertex_definition(s1).unwrap();
         let mut region_vd = |at: Point3, gap: f64| {
-            let vd = VertexDefinition::new(
-                &k,
-                &geo,
-                &region_pc(R0),
-                &region_pc(R1),
-                at,
-                1e-5,
-                gap,
-                None,
-            )
-            .unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &region_pc(R0), &region_pc(R1), at, 1e-5, gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         let s2_at = P + Vec3::new(0.0, 8e-5, 0.0);
@@ -6181,23 +4935,10 @@ mod tests {
         let k = Kernel::default();
         let half = Vec3::new(0.0, 0.0, 5e-5);
         let (top, bottom) = (P + half, P - half);
-        let geo = Geo {
-            points: vec![top, bottom],
-            ..Geo::default()
-        };
+        let geo = Geo { points: vec![top, bottom], ..Geo::default() };
         let mut m = manager();
         let mut mk = |vd_gap: f64| {
-            let vd = VertexDefinition::new(
-                &k,
-                &geo,
-                &vertex_pc_at(0, 0.0),
-                &vertex_pc_at(1, 0.0),
-                P,
-                1e-5,
-                vd_gap,
-                None,
-            )
-            .unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &vertex_pc_at(0, 0.0), &vertex_pc_at(1, 0.0), P, 1e-5, vd_gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         let a = mk(2e-4);
@@ -6216,10 +4957,7 @@ mod tests {
         assert_eq!(v.position(), P, "moved to the survivor");
         assert!(v.absorbed_points().contains(&top) && v.absorbed_points().contains(&bottom));
         assert_covers(&m, pv, &[top, bottom]);
-        assert_eq!(
-            v.raw_tolerance(),
-            max2(P.distance(top), P.distance(bottom)) * (1.0 + gamma(4))
-        );
+        assert_eq!(v.raw_tolerance(), max2(P.distance(top), P.distance(bottom)) * (1.0 + gamma(4)));
     }
 
     /// A proto edge from a proto vertex back to itself along an open curve 5e-5 long
@@ -6229,12 +4967,7 @@ mod tests {
     fn resolve_self_loop(
         pc1: &PointClassification<H>,
         pc2: &PointClassification<H>,
-    ) -> (
-        ProtoTopologyManager<H>,
-        ProtoVertexId,
-        ProtoEdgeId,
-        Result<Vec<H>>,
-    ) {
+    ) -> (ProtoTopologyManager<H>, ProtoVertexId, ProtoEdgeId, Result<Vec<H>>) {
         resolve_self_loop_along(line([0.0, 0.0, 0.0], [5e-5, 0.0, 0.0]), pc1, pc2)
     }
 
@@ -6243,12 +4976,7 @@ mod tests {
         curve: Curve,
         pc1: &PointClassification<H>,
         pc2: &PointClassification<H>,
-    ) -> (
-        ProtoTopologyManager<H>,
-        ProtoVertexId,
-        ProtoEdgeId,
-        Result<Vec<H>>,
-    ) {
+    ) -> (ProtoTopologyManager<H>, ProtoVertexId, ProtoEdgeId, Result<Vec<H>>) {
         let k = Kernel::default();
         let mut geo = Geo::default();
         geo.curves.push(curve);
@@ -6268,9 +4996,7 @@ mod tests {
         ci1.mid = region_pc(R0);
         let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
         ci2.mid = region_pc(R1);
-        let pe = m
-            .create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        let pe = m.create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2).unwrap();
         assert_eq!(m.proto_edge(pe).unwrap().num_edge_definitions(), 1);
         let deleted = m.resolve_proto_edge(&k, &mut geo, pe);
         (m, pv, pe, deleted)
@@ -6292,11 +5018,7 @@ mod tests {
         let msg = err.to_string();
         // `sm_FindPositionFromPCs`'s status, passed on (bcc6f01), where main refused with
         // an internal "no position found"
-        assert!(
-            msg.contains("neither point classification has its parameters set")
-                || msg.contains("SmVertex::GetPoint"),
-            "{msg}"
-        );
+        assert!(msg.contains("neither point classification has its parameters set") || msg.contains("SmVertex::GetPoint"), "{msg}");
         assert_eq!(m.proto_edge(pe).unwrap().num_edge_definitions(), 1);
         assert_eq!(m.proto_vertex(pv).unwrap().vertex_definitions().len(), 1);
     }
@@ -6312,11 +5034,7 @@ mod tests {
         // split (both ends would be that vertex there); the proto edge is dropped
         for (pc1, pc2) in [(vertex_pc(), region_pc(R1)), (region_pc(R0), vertex_pc())] {
             let (m, pv, pe, deleted) = resolve_self_loop(&pc1, &pc2);
-            assert_eq!(
-                deleted.unwrap().len(),
-                1,
-                "the definition's curve copy is deleted"
-            );
+            assert_eq!(deleted.unwrap().len(), 1, "the definition's curve copy is deleted");
             assert_eq!(m.proto_edge(pe).unwrap().num_edge_definitions(), 0);
             assert_eq!(m.proto_vertex(pv).unwrap().vertex_definitions().len(), 1);
         }
@@ -6333,11 +5051,7 @@ mod tests {
         let bulge = || {
             Curve::from(BSplineCurve::from_nurb(
                 NlCurve::new(
-                    vec![
-                        CPoint::new(0.0, 0.0, 0.0, NOW),
-                        CPoint::new(1e-3, 1e-3, 0.0, NOW),
-                        CPoint::new(5e-5, 0.0, 0.0, NOW),
-                    ],
+                    vec![CPoint::new(0.0, 0.0, 0.0, NOW), CPoint::new(1e-3, 1e-3, 0.0, NOW), CPoint::new(5e-5, 0.0, 0.0, NOW)],
                     2,
                     vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
                 )
@@ -6354,9 +5068,7 @@ mod tests {
             assert_eq!(err.kind(), crate::error::ErrorKind::Failed, "{err}");
             assert!(!err.is_defect(), "{err}");
             let reach = match err.failure().map(|f| &f.reason) {
-                Some(crate::error::Reason::Boolean(BooleanFailure::SelfLoopLeavesReach {
-                    reach,
-                })) => *reach,
+                Some(crate::error::Reason::Boolean(BooleanFailure::SelfLoopLeavesReach { reach })) => *reach,
                 other => panic!("{other:?}"),
             };
             // the reach covers the far end (5e-5 away), and the bulge, 1e-3 out, leaves it
@@ -6380,12 +5092,9 @@ mod tests {
         // test (twice the proto edge's tolerance) the 1e-6 line is dropped either way, and
         // the vertex is marked only when the line lies within the definition's tolerance
         // (1e-4, not 1e-7).
-        for (length, vd_tol, dropped, marked) in [
-            (5e-5, 1e-4, true, true),
-            (5e-4, 1e-4, false, false),
-            (1e-6, 1e-4, true, true),
-            (1e-6, 1e-7, true, false),
-        ] {
+        for (length, vd_tol, dropped, marked) in
+            [(5e-5, 1e-4, true, true), (5e-4, 1e-4, false, false), (1e-6, 1e-4, true, true), (1e-6, 1e-7, true, false)]
+        {
             let k = Kernel::default();
             let mut geo = Geo::default();
             geo.curves.push(line([0.0, 0.0, 0.0], [length, 0.0, 0.0]));
@@ -6407,23 +5116,13 @@ mod tests {
             ci1.mid = region_pc(R0);
             let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
             ci2.mid = region_pc(R1);
-            let pe = m
-                .create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2)
-                .unwrap();
+            let pe = m.create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2).unwrap();
             let pe_tol = m.proto_edge(pe).unwrap().raw_tolerance();
-            assert_eq!(
-                length >= 2.0 * pe_tol,
-                length > 1e-6,
-                "{length:e} against upstream's short test ({pe_tol:e})"
-            );
+            assert_eq!(length >= 2.0 * pe_tol, length > 1e-6, "{length:e} against upstream's short test ({pe_tol:e})");
             let result = m.resolve_proto_edge(&k, &mut geo, pe);
             assert_eq!(m.proto_vertex(pv).unwrap().absorbed_proto_edge(), marked);
             if dropped {
-                assert_eq!(
-                    result.unwrap().len(),
-                    1,
-                    "the definition's curve copy is deleted"
-                );
+                assert_eq!(result.unwrap().len(), 1, "the definition's curve copy is deleted");
                 assert_eq!(m.proto_edge(pe).unwrap().num_edge_definitions(), 0);
             } else {
                 // the split branch ran (see `assert_split_attempted`)
@@ -6467,8 +5166,7 @@ mod tests {
         // a point classification in B-rep 1 gives the split's new definition a position
         let mut pc1 = PointClassification::new(1e-5);
         pc1.set_class_object(PointClassType::Point, Some(H(0, ClassObjectKind::Point)));
-        let vd =
-            VertexDefinition::new(&k, &geo, &pc1, &region_pc(R1), p, 1e-4, 1e-9, None).unwrap();
+        let vd = VertexDefinition::new(&k, &geo, &pc1, &region_pc(R1), p, 1e-4, 1e-9, None).unwrap();
         let vd = m.insert_vertex_definition(vd).unwrap();
         m.add_vertex_definition(pv, vd).unwrap();
 
@@ -6480,19 +5178,13 @@ mod tests {
             ci1.mid = region_pc(R0);
             let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
             ci2.mid = region_pc(R1);
-            let pe = m
-                .create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2)
-                .unwrap();
+            let pe = m.create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2).unwrap();
             let deleted = m.resolve_proto_edge(&k, &mut geo, pe);
             (pe, deleted)
         };
 
         let (absorbed, deleted) = self_loop(&mut m, 0);
-        assert_eq!(
-            deleted.unwrap().len(),
-            1,
-            "the absorbed curve's copy is deleted"
-        );
+        assert_eq!(deleted.unwrap().len(), 1, "the absorbed curve's copy is deleted");
         assert_eq!(m.proto_edge(absorbed).unwrap().num_edge_definitions(), 0);
         assert!(m.proto_vertex(pv).unwrap().absorbed_proto_edge());
         assert!(!m.vertex_def(vd).unwrap().absorbed_hull().is_empty());
@@ -6502,11 +5194,7 @@ mod tests {
         assert_eq!(m.proto_edge(split).unwrap().num_edge_definitions(), 1);
         assert_eq!(m.proto_vertex(pv).unwrap().vertex_definitions().len(), 2);
         let def = m.vertex_def(vd).unwrap();
-        assert_eq!(
-            def.position(),
-            Point3::new(2e-4, 0.0, 0.0),
-            "the split moved it"
-        );
+        assert_eq!(def.position(), Point3::new(2e-4, 0.0, 0.0), "the split moved it");
         let absorbed_line = &geo.curves[0];
         let ivl = absorbed_line.natural_interval();
         assert!(
@@ -6518,23 +5206,13 @@ mod tests {
 
         let mut moved = def.clone();
         let before = moved.clone();
-        let e = moved
-            .set_position(&k, Point3::new(f64::NAN, 0.0, 0.0))
-            .unwrap_err();
-        assert_eq!(
-            e.topology_failure(),
-            Some(&TopologyFailure::AbsorbedCurveAtNoFiniteDistance)
-        );
+        let e = moved.set_position(&k, Point3::new(f64::NAN, 0.0, 0.0)).unwrap_err();
+        assert_eq!(e.topology_failure(), Some(&TopologyFailure::AbsorbedCurveAtNoFiniteDistance));
         assert_eq!(e.upstream_status(), Some(crate::error::SM_ERR));
         assert_eq!(moved, before, "a refused move changes nothing");
         // a B-rep other than 1 and 2 is the caller's argument, and changes nothing
-        let e = moved
-            .set_src_topo(3, PointClassType::Vertex, None)
-            .unwrap_err();
-        assert_eq!(
-            e.topology_failure(),
-            Some(&TopologyFailure::BrepSideNotOneOrTwo { which: 3 })
-        );
+        let e = moved.set_src_topo(3, PointClassType::Vertex, None).unwrap_err();
+        assert_eq!(e.topology_failure(), Some(&TopologyFailure::BrepSideNotOneOrTwo { which: 3 }));
         assert_eq!(e.upstream_status(), Some(crate::error::SM_ERR));
         assert_eq!(moved, before);
     }
@@ -6559,8 +5237,7 @@ mod tests {
         m.add_proto_vertex(pv);
         let mut pc1 = PointClassification::new(1e-5);
         pc1.set_class_object(PointClassType::Point, Some(H(0, ClassObjectKind::Point)));
-        let vd =
-            VertexDefinition::new(&k, &geo, &pc1, &region_pc(R1), p, 1e-4, 1e-9, None).unwrap();
+        let vd = VertexDefinition::new(&k, &geo, &pc1, &region_pc(R1), p, 1e-4, 1e-9, None).unwrap();
         let vd = m.insert_vertex_definition(vd).unwrap();
         m.add_vertex_definition(pv, vd).unwrap();
         let mut self_loop = |m: &mut ProtoTopologyManager<H>, c: usize| {
@@ -6571,9 +5248,7 @@ mod tests {
             ci1.mid = region_pc(R0);
             let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
             ci2.mid = region_pc(R1);
-            let pe = m
-                .create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2)
-                .unwrap();
+            let pe = m.create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2).unwrap();
             m.resolve_proto_edge(&k, &mut geo, pe)
         };
         self_loop(&mut m, 0).unwrap();
@@ -6587,9 +5262,7 @@ mod tests {
         assert_eq!(err.kind(), crate::error::ErrorKind::Failed, "{err}");
         assert!(!err.is_defect(), "{err}");
         let needed = match err.failure().map(|f| &f.reason) {
-            Some(crate::error::Reason::Boolean(BooleanFailure::SelfLoopSplitReachesVertex {
-                needed: Some(needed),
-            })) => *needed,
+            Some(crate::error::Reason::Boolean(BooleanFailure::SelfLoopSplitReachesVertex { needed: Some(needed) })) => *needed,
             other => panic!("{other:?}"),
         };
         // the tolerance that covers the line at the origin from the loop's start
@@ -6607,8 +5280,7 @@ mod tests {
         let k = Kernel::default();
         let mut geo = Geo::default();
         geo.curves.push(line([0.0, 0.0, 0.0], [5e-5, 0.0, 0.0]));
-        geo.curves
-            .push(line([1.01e-4, 0.0, 0.0], [1.01e-4, 5e-5, 0.0]));
+        geo.curves.push(line([1.01e-4, 0.0, 0.0], [1.01e-4, 5e-5, 0.0]));
         geo.points.push(Point3::new(0.0, 0.0, 0.0));
         let mut m = manager();
         m.set_capture_distance(0.01);
@@ -6617,8 +5289,7 @@ mod tests {
         m.add_proto_vertex(pv);
         let mut pc1 = PointClassification::new(1e-5);
         pc1.set_class_object(PointClassType::Point, Some(H(0, ClassObjectKind::Point)));
-        let vd =
-            VertexDefinition::new(&k, &geo, &pc1, &region_pc(R1), p, 1e-4, 1e-9, None).unwrap();
+        let vd = VertexDefinition::new(&k, &geo, &pc1, &region_pc(R1), p, 1e-4, 1e-9, None).unwrap();
         let vd = m.insert_vertex_definition(vd).unwrap();
         m.add_vertex_definition(pv, vd).unwrap();
         let mut self_loop = |m: &mut ProtoTopologyManager<H>, c: usize| {
@@ -6629,9 +5300,7 @@ mod tests {
             ci1.mid = region_pc(R0);
             let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
             ci2.mid = region_pc(R1);
-            let pe = m
-                .create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2)
-                .unwrap();
+            let pe = m.create_proto_edge(&k, &mut geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2).unwrap();
             m.resolve_proto_edge(&k, &mut geo, pe)
         };
         self_loop(&mut m, 0).unwrap();
@@ -6651,13 +5320,7 @@ mod tests {
     }
 
     /// Makes the self-loop proto edge on `pv` along `geo.curves[c]` and resolves it.
-    fn resolve_loop_at(
-        k: &Kernel,
-        m: &mut ProtoTopologyManager<H>,
-        geo: &mut Geo,
-        pv: ProtoVertexId,
-        c: usize,
-    ) -> Result<Vec<H>> {
+    fn resolve_loop_at(k: &Kernel, m: &mut ProtoTopologyManager<H>, geo: &mut Geo, pv: ProtoVertexId, c: usize) -> Result<Vec<H>> {
         let mut cc = CurveClassification::new(k);
         cc.set_curve(Some(H(c, ClassObjectKind::Curve)), false);
         let ivl = geo.curves[c].natural_interval();
@@ -6665,9 +5328,7 @@ mod tests {
         ci1.mid = region_pc(R0);
         let mut ci2 = CurveInterval::with_interval(k, &ivl, Some(&cc));
         ci2.mid = region_pc(R1);
-        let pe = m
-            .create_proto_edge(k, geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        let pe = m.create_proto_edge(k, geo, Some(pv), Some(pv), &cc, &ci1, &cc, &ci2).unwrap();
         m.resolve_proto_edge(k, geo, pe)
     }
 
@@ -6694,8 +5355,7 @@ mod tests {
             pc.set_gap_3d(1e-5);
             pc
         };
-        let vd = VertexDefinition::new(&k, &geo, &point_pc(0), &point_pc(1), p, 1e-4, 1e-9, None)
-            .unwrap();
+        let vd = VertexDefinition::new(&k, &geo, &point_pc(0), &point_pc(1), p, 1e-4, 1e-9, None).unwrap();
         let vd = m.insert_vertex_definition(vd).unwrap();
         m.add_vertex_definition(pv, vd).unwrap();
 
@@ -6705,11 +5365,7 @@ mod tests {
 
         m.resolve_proto_vertex(&k, &geo, pv).unwrap();
         let def = m.vertex_def(vd).unwrap();
-        assert_eq!(
-            def.position(),
-            Point3::new(1.5e-4, 0.0, 0.0),
-            "resolved halfway"
-        );
+        assert_eq!(def.position(), Point3::new(1.5e-4, 0.0, 0.0), "resolved halfway");
         let absorbed_line = &geo.curves[0];
         let ivl = absorbed_line.natural_interval();
         assert!(
@@ -6736,9 +5392,7 @@ mod tests {
         let pv = m.new_proto_vertex(p, 1e-5).unwrap();
         m.add_proto_vertex(pv);
         let mk = |m: &mut ProtoTopologyManager<H>, geo: &Geo, at: Point3, gap: f64| {
-            let vd =
-                VertexDefinition::new(&k, geo, &region_pc(R0), &region_pc(R1), at, 1e-4, gap, None)
-                    .unwrap();
+            let vd = VertexDefinition::new(&k, geo, &region_pc(R0), &region_pc(R1), at, 1e-4, gap, None).unwrap();
             m.insert_vertex_definition(vd).unwrap()
         };
         let a = mk(&mut m, &geo, p, 2e-6);
@@ -6789,25 +5443,14 @@ mod tests {
             m.add_proto_vertex(pv);
             let mut pc1 = PointClassification::new(1e-5);
             pc1.set_class_object(PointClassType::Point, Some(H(0, ClassObjectKind::Point)));
-            let vd =
-                VertexDefinition::new(&k, &geo, &pc1, &region_pc(R1), p, 1e-4, 1e-9, None).unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &pc1, &region_pc(R1), p, 1e-4, 1e-9, None).unwrap();
             let vd = m.insert_vertex_definition(vd).unwrap();
             m.add_vertex_definition(pv, vd).unwrap();
 
             let q = Point3::new(x, 0.0, 0.0);
             let pv2 = m.new_proto_vertex(q, 1e-5).unwrap();
             m.add_proto_vertex(pv2);
-            let other = VertexDefinition::new(
-                &k,
-                &geo,
-                &region_pc(R0),
-                &region_pc(R1),
-                q,
-                1e-4,
-                1e-9,
-                None,
-            )
-            .unwrap();
+            let other = VertexDefinition::new(&k, &geo, &region_pc(R0), &region_pc(R1), q, 1e-4, 1e-9, None).unwrap();
             let other = m.insert_vertex_definition(other).unwrap();
             m.add_vertex_definition(pv2, other).unwrap();
 
@@ -6837,17 +5480,10 @@ mod tests {
 
     /// A proto vertex at `at` (tolerance 1e-5) holding one definition there with tolerance
     /// `tol`, listed at `m`: a vertex the growth tests below may reach.
-    fn another_vertex_at(
-        k: &Kernel,
-        m: &mut ProtoTopologyManager<H>,
-        geo: &Geo,
-        at: Point3,
-        tol: f64,
-    ) -> (ProtoVertexId, VertexDefId) {
+    fn another_vertex_at(k: &Kernel, m: &mut ProtoTopologyManager<H>, geo: &Geo, at: Point3, tol: f64) -> (ProtoVertexId, VertexDefId) {
         let pv = m.new_proto_vertex(at, 1e-5).unwrap();
         m.add_proto_vertex(pv);
-        let vd = VertexDefinition::new(k, geo, &region_pc(R0), &region_pc(R1), at, tol, 1e-9, None)
-            .unwrap();
+        let vd = VertexDefinition::new(k, geo, &region_pc(R0), &region_pc(R1), at, tol, 1e-9, None).unwrap();
         let vd = m.insert_vertex_definition(vd).unwrap();
         m.add_vertex_definition(pv, vd).unwrap();
         (pv, vd)
@@ -6882,9 +5518,7 @@ mod tests {
                 pc.set_gap_3d(1e-5);
                 pc
             };
-            let vd =
-                VertexDefinition::new(&k, &geo, &point_pc(0), &point_pc(1), p, 1e-4, 1e-9, None)
-                    .unwrap();
+            let vd = VertexDefinition::new(&k, &geo, &point_pc(0), &point_pc(1), p, 1e-4, 1e-9, None).unwrap();
             let vd = m.insert_vertex_definition(vd).unwrap();
             m.add_vertex_definition(pv, vd).unwrap();
             let (pv2, other) = another_vertex_at(&k, &mut m, &geo, Point3::new(x, 0.0, 0.0), 1e-4);
@@ -6893,11 +5527,7 @@ mod tests {
             assert!(!m.vertex_def(vd).unwrap().absorbed_hull().is_empty());
             assert_eq!(m.vertex_def(vd).unwrap().tolerance(&k), 1e-4);
             let moved = Point3::new(1.5e-4, 0.0, 0.0);
-            let cover = m
-                .vertex_def(vd)
-                .unwrap()
-                .covering_tolerance(&k, moved)
-                .unwrap();
+            let cover = m.vertex_def(vd).unwrap().covering_tolerance(&k, moved).unwrap();
             assert!(cover > 1.5e-4 && cover < 1.5001e-4);
 
             let result = m.resolve_proto_vertex(&k, &geo, pv);
@@ -6911,9 +5541,7 @@ mod tests {
                 assert!(!err.is_defect(), "{err}");
                 assert_eq!(
                     err.failure().map(|f| &f.reason),
-                    Some(&crate::error::Reason::Boolean(
-                        BooleanFailure::AbsorbedCoverReachesVertex { needed: cover }
-                    )),
+                    Some(&crate::error::Reason::Boolean(BooleanFailure::AbsorbedCoverReachesVertex { needed: cover })),
                     "{err}"
                 );
                 assert_eq!(result.unwrap_err(), err);
@@ -6950,17 +5578,7 @@ mod tests {
             let pv = m.new_proto_vertex(p, 1e-5).unwrap();
             m.add_proto_vertex(pv);
             let mk = |m: &mut ProtoTopologyManager<H>, geo: &Geo, at: Point3, gap: f64| {
-                let vd = VertexDefinition::new(
-                    &k,
-                    geo,
-                    &region_pc(R0),
-                    &region_pc(R1),
-                    at,
-                    1e-4,
-                    gap,
-                    None,
-                )
-                .unwrap();
+                let vd = VertexDefinition::new(&k, geo, &region_pc(R0), &region_pc(R1), at, 1e-4, gap, None).unwrap();
                 m.insert_vertex_definition(vd).unwrap()
             };
             let a = mk(&mut m, &geo, p, 2e-6);
@@ -7018,17 +5636,7 @@ mod tests {
             let mut m = manager();
             let p = Point3::new(1.0, 2.0, 3.0);
             let mk = |m: &mut ProtoTopologyManager<H>, at: Point3, a: H, b: H, gap: f64| {
-                let vd = VertexDefinition::new(
-                    &k,
-                    &geo,
-                    &region_pc(a),
-                    &region_pc(b),
-                    at,
-                    1e-5,
-                    gap,
-                    None,
-                )
-                .unwrap();
+                let vd = VertexDefinition::new(&k, &geo, &region_pc(a), &region_pc(b), at, 1e-5, gap, None).unwrap();
                 m.insert_vertex_definition(vd).unwrap()
             };
             let far = p + Vec3::new(3e-5, 0.0, 0.0);
@@ -7040,8 +5648,7 @@ mod tests {
             for vd in [a, b, c] {
                 m.add_vertex_definition(pv, vd).unwrap();
             }
-            let (pv2, other) =
-                another_vertex_at(&k, &mut m, &geo, p - Vec3::new(dx, 0.0, 0.0), 1e-5);
+            let (pv2, other) = another_vertex_at(&k, &mut m, &geo, p - Vec3::new(dx, 0.0, 0.0), 1e-5);
 
             let result = m.resolve_proto_vertex(&k, &geo, pv);
             let refusal = m.take_self_loop_refusal();
@@ -7085,12 +5692,8 @@ mod tests {
         geo.curves.push(line([0.0, 0.0, 0.0], [2.0, 0.0, 0.0]));
         let c0 = H(0, ClassObjectKind::Curve);
         let mut m = manager();
-        let v0 = m
-            .new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5)
-            .unwrap();
-        let v1 = m
-            .new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let v0 = m.new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5).unwrap();
+        let v1 = m.new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5).unwrap();
         m.add_proto_vertex(v0);
         m.add_proto_vertex(v1);
 
@@ -7102,9 +5705,7 @@ mod tests {
         let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
         ci2.mid = region_pc(R1);
 
-        let pe = m
-            .create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        let pe = m.create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2).unwrap();
         assert_eq!(m.proto_edges(), &[pe]);
         assert_eq!(m.proto_vertex(v0).unwrap().proto_edges(), &[pe]);
         assert_eq!(geo.curves.len(), 2);
@@ -7112,39 +5713,20 @@ mod tests {
         assert_eq!(eds.len(), 1);
 
         // the same interval pair matches; adding it again changes nothing
-        assert_eq!(
-            m.find_matching_edge_definition(&k, &geo, pe, &cc, &ci1, &ci2)
-                .unwrap(),
-            Some(eds[0])
-        );
-        m.add_edge_definition_from_intervals(&k, &mut geo, pe, &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        assert_eq!(m.find_matching_edge_definition(&k, &geo, pe, &cc, &ci1, &ci2).unwrap(), Some(eds[0]));
+        m.add_edge_definition_from_intervals(&k, &mut geo, pe, &cc, &ci1, &cc, &ci2).unwrap();
         assert_eq!(m.proto_edge(pe).unwrap().num_edge_definitions(), 1);
 
         // another source pair adds a definition; resolving keeps both (not connected)
         let mut ci3 = ci2;
         ci3.mid = region_pc(L0);
-        m.add_edge_definition_from_intervals(&k, &mut geo, pe, &cc, &ci1, &cc, &ci3)
-            .unwrap();
+        m.add_edge_definition_from_intervals(&k, &mut geo, pe, &cc, &ci1, &cc, &ci3).unwrap();
         assert_eq!(m.proto_edge(pe).unwrap().num_edge_definitions(), 2);
         assert!(m.resolve_proto_edge(&k, &mut geo, pe).unwrap().is_empty());
 
         // a second proto edge between the same vertices is found and combined
-        let pe2 = m
-            .create_proto_edge(&k, &mut geo, Some(v1), Some(v0), &cc, &ci1, &cc, &ci2)
-            .unwrap();
-        let (found, identical) = m
-            .find_proto_edge(
-                &k,
-                &geo,
-                Some(v0),
-                Some(v1),
-                &ci1.mid,
-                &ci2.mid,
-                Some(c0),
-                &ivl,
-            )
-            .unwrap();
+        let pe2 = m.create_proto_edge(&k, &mut geo, Some(v1), Some(v0), &cc, &ci1, &cc, &ci2).unwrap();
+        let (found, identical) = m.find_proto_edge(&k, &geo, Some(v0), Some(v1), &ci1.mid, &ci2.mid, Some(c0), &ivl).unwrap();
         assert_eq!(found, Some(pe));
         assert!(identical);
         // the other proto edge's coincident proto face moves to pe
@@ -7179,39 +5761,24 @@ mod tests {
         let k = Kernel::default();
         let geo = Geo::default();
         let mut m = manager();
-        let (pv, created) = m
-            .find_or_create_proto_vertex(&k, Point3::new(1.0, 0.0, 0.0))
-            .unwrap();
+        let (pv, created) = m.find_or_create_proto_vertex(&k, Point3::new(1.0, 0.0, 0.0)).unwrap();
         assert!(created);
         assert_eq!(m.proto_vertices(), &[pv]);
         // the same position finds the existing proto vertex
-        assert_eq!(
-            m.find_or_create_proto_vertex(&k, Point3::new(1.0, 0.0, 0.0))
-                .unwrap(),
-            (pv, false)
-        );
+        assert_eq!(m.find_or_create_proto_vertex(&k, Point3::new(1.0, 0.0, 0.0)).unwrap(), (pv, false));
         assert_eq!(m.proto_vertices(), &[pv]);
 
         // curves cannot be imprinted
         let mut pc1 = PointClassification::new(1e-5);
         pc1.set_class_object(PointClassType::Curve, Some(H(0, ClassObjectKind::Curve)));
         let mut pc2 = region_pc(R0);
-        assert_eq!(
-            m.create_proto_vertex(&k, &geo, &mut pc1, &mut pc2).unwrap(),
-            None
-        );
+        assert_eq!(m.create_proto_vertex(&k, &geo, &mut pc1, &mut pc2).unwrap(), None);
         // regions have no object point: undefined upstream; `sm_FindPositionFromPCs`'s
         // status, passed on (bcc6f01), names it (main refused with an internal
         // "no position found")
         let mut pc1 = region_pc(R1);
-        let e = m
-            .create_proto_vertex(&k, &geo, &mut pc1, &mut pc2)
-            .unwrap_err();
-        assert_eq!(
-            e.topology_failure(),
-            Some(&TopologyFailure::ClassificationParametersUnset),
-            "{e}"
-        );
+        let e = m.create_proto_vertex(&k, &geo, &mut pc1, &mut pc2).unwrap_err();
+        assert_eq!(e.topology_failure(), Some(&TopologyFailure::ClassificationParametersUnset), "{e}");
     }
 
     #[test]
@@ -7224,10 +5791,8 @@ mod tests {
         let mid = ivl.mid();
         let e_old = H(20, ClassObjectKind::Edge);
         let e_new = H(21, ClassObjectKind::Edge);
-        geo.edge_ivl
-            .push((20, Extent1d::from_min_max(a, mid), 1e-6, 0));
-        geo.edge_ivl
-            .push((21, Extent1d::from_min_max(mid, b), 1e-6, 0));
+        geo.edge_ivl.push((20, Extent1d::from_min_max(a, mid), 1e-6, 0));
+        geo.edge_ivl.push((21, Extent1d::from_min_max(mid, b), 1e-6, 0));
 
         let mut m = manager();
         let mut pc = PointClassification::new(1e-5);
@@ -7235,55 +5800,24 @@ mod tests {
         pc.set_t_param(ivl.evaluate(0.75), false);
         let calling = m
             .insert_vertex_definition(
-                VertexDefinition::new(
-                    &k,
-                    &geo,
-                    &region_pc(R0),
-                    &region_pc(R1),
-                    Point3::new(1.0, 0.0, 0.0),
-                    1e-5,
-                    1e-6,
-                    None,
-                )
-                .unwrap(),
+                VertexDefinition::new(&k, &geo, &region_pc(R0), &region_pc(R1), Point3::new(1.0, 0.0, 0.0), 1e-5, 1e-6, None).unwrap(),
             )
             .unwrap();
         let moved = m
-            .insert_vertex_definition(
-                VertexDefinition::new(
-                    &k,
-                    &geo,
-                    &pc,
-                    &region_pc(R1),
-                    Point3::new(1.5, 0.0, 0.0),
-                    1e-5,
-                    1e-6,
-                    None,
-                )
-                .unwrap(),
-            )
+            .insert_vertex_definition(VertexDefinition::new(&k, &geo, &pc, &region_pc(R1), Point3::new(1.5, 0.0, 0.0), 1e-5, 1e-6, None).unwrap())
             .unwrap();
-        let pv = m
-            .new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let pv = m.new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5).unwrap();
         m.add_proto_vertex(pv);
         m.add_vertex_definition(pv, calling).unwrap();
         m.add_vertex_definition(pv, moved).unwrap();
 
         // nothing to do without a split
-        m.update_edges(&k, &mut geo, 1, Some(e_old), &[e_old], Some(calling))
-            .unwrap();
-        let e = m
-            .update_edges(&k, &mut geo, 1, Some(e_old), &[e_new, e_new], Some(calling))
-            .unwrap_err();
+        m.update_edges(&k, &mut geo, 1, Some(e_old), &[e_old], Some(calling)).unwrap();
+        let e = m.update_edges(&k, &mut geo, 1, Some(e_old), &[e_new, e_new], Some(calling)).unwrap_err();
         assert_eq!(e.upstream_status(), Some(crate::error::SM_ERR_NULL_POINTER));
         assert_eq!(e.kind(), crate::error::ErrorKind::InvalidInput, "{e}");
-        assert_eq!(
-            e.topology_failure(),
-            Some(&TopologyFailure::OldEdgeNotAmongSplit)
-        );
-        m.update_edges(&k, &mut geo, 1, Some(e_old), &[e_old, e_new], Some(calling))
-            .unwrap();
+        assert_eq!(e.topology_failure(), Some(&TopologyFailure::OldEdgeNotAmongSplit));
+        m.update_edges(&k, &mut geo, 1, Some(e_old), &[e_old, e_new], Some(calling)).unwrap();
         assert_eq!(m.vertex_def(moved).unwrap().src_topo(1), Some(e_new));
     }
 
@@ -7297,12 +5831,8 @@ mod tests {
         geo.curves.push(line([0.0, 0.0, 0.0], [2.0, 0.0, 0.0]));
         let c0 = H(0, ClassObjectKind::Curve);
         let mut m = manager();
-        let v0 = m
-            .new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5)
-            .unwrap();
-        let v1 = m
-            .new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let v0 = m.new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5).unwrap();
+        let v1 = m.new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5).unwrap();
         m.add_proto_vertex(v0);
         m.add_proto_vertex(v1);
 
@@ -7314,9 +5844,7 @@ mod tests {
         let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
         ci2.mid = region_pc(R1);
 
-        let pe = m
-            .create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        let pe = m.create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2).unwrap();
         assert_eq!(m.proto_edge(pe).unwrap().num_edge_definitions(), 1);
 
         // Split the proto edge at its midpoint parameter
@@ -7352,27 +5880,19 @@ mod tests {
         ci1.mid = region_pc(R0);
         let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
         ci2.mid = region_pc(R1);
-        let pe = m
-            .create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        let pe = m.create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2).unwrap();
         let ed = m.proto_edge(pe).unwrap().edge_definitions()[0];
         let before = m.edge_def(ed).unwrap().clone();
 
         geo.classify_fails = true;
-        let e = m
-            .edge_definition_split(&k, &mut geo, ed, ivl.mid(), Some(v_mid), None)
-            .unwrap_err();
+        let e = m.edge_definition_split(&k, &mut geo, ed, ivl.mid(), Some(v_mid), None).unwrap_err();
         // the classification's own error (main read the unclassified point and refused
         // with `SplitDefinitionNotAdded`, caused by `ClassificationOffTopology`)
         assert_eq!(e.operation(), "classify", "{e}");
         assert_eq!(e.upstream_status(), Some(crate::error::SM_ERR), "{e}");
         assert!(!e.is_defect(), "{e}");
         assert_eq!(m.edge_def(ed).unwrap(), &before);
-        assert!(m
-            .proto_vertex(v_mid)
-            .unwrap()
-            .vertex_definitions()
-            .is_empty());
+        assert!(m.proto_vertex(v_mid).unwrap().vertex_definitions().is_empty());
     }
 
     /// `SmEdgeDefinition::Split` hangs the new upper definition on the upper proto edge
@@ -7404,8 +5924,7 @@ mod tests {
             ci1.mid = region_pc(R0);
             let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
             ci2.mid = region_pc(R1);
-            m.create_proto_edge(&k, &mut geo, Some(from), Some(to), &cc, &ci1, &cc, &ci2)
-                .unwrap()
+            m.create_proto_edge(&k, &mut geo, Some(from), Some(to), &cc, &ci1, &cc, &ci2).unwrap()
         };
         // the whole line over [0, 1], and the upper proto edge over [0, 1] on its own
         // line from the split point: the split's upper part, [0.25, 1], is not its interval
@@ -7422,8 +5941,7 @@ mod tests {
             assert!(nat.min() <= ivl.min() + 1e-12 && ivl.max() <= nat.max() + 1e-12);
             [ivl.min(), ivl.max()].map(|t| c.evaluate_point(&k, t).unwrap().x)
         };
-        let near =
-            |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12;
+        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12;
         assert!(near(ends(ed), [0.0, 0.5]), "{:?}", ends(ed));
         // upstream mapped the whole untrimmed line onto the upper proto edge: [0, 2]
         assert!(near(ends(new_ed), [0.5, 2.0]), "{:?}", ends(new_ed));
@@ -7444,12 +5962,8 @@ mod tests {
         geo.curves.push(line([0.0, 0.0, 0.0], [2.0, 0.0, 0.0]));
         let c0 = H(0, ClassObjectKind::Curve);
         let mut m = manager();
-        let v0 = m
-            .new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5)
-            .unwrap();
-        let v1 = m
-            .new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let v0 = m.new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5).unwrap();
+        let v1 = m.new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5).unwrap();
         m.add_proto_vertex(v0);
         m.add_proto_vertex(v1);
 
@@ -7462,27 +5976,19 @@ mod tests {
         let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
         ci2.mid = region_pc(R1);
 
-        let pe = m
-            .create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        let pe = m.create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2).unwrap();
         let tol = m.proto_edge(pe).unwrap().raw_tolerance();
 
         // the two refusal guards: at the ends and within the tolerance of them
         for at in [old_min, old_min + tol / 4.0, old_max - tol / 4.0, old_max] {
-            assert!(matches!(
-                m.proto_edge_split(&k, &mut geo, pe, at),
-                Ok((None, None))
-            ));
+            assert!(matches!(m.proto_edge_split(&k, &mut geo, pe, at), Ok((None, None))));
         }
 
         // Near the end, within 10*tol, the edge definition refuses to split (upstream's
         // `cbiFudge`), so the proto edge does not split either: it would leave an upper
         // child with no definitions.
         let near_end = old_max - 2.0 * tol;
-        assert!(matches!(
-            m.proto_edge_split(&k, &mut geo, pe, near_end),
-            Ok((None, None))
-        ));
+        assert!(matches!(m.proto_edge_split(&k, &mut geo, pe, near_end), Ok((None, None))));
         assert_eq!(m.proto_edges(), [pe]);
         let whole = m.proto_edge(pe).unwrap().xsect_interval();
         assert_eq!((whole.min(), whole.max()), (old_min, old_max));
@@ -7490,18 +5996,7 @@ mod tests {
         // A second definition, of ten times the tolerance, refuses within 1e-3 of the end.
         geo.curves.push(line([0.0, 0.0, 0.0], [2.0, 0.0, 0.0]));
         let c1 = H(geo.curves.len() - 1, ClassObjectKind::Curve);
-        let wide = m
-            .insert_edge_definition(EdgeDefinition::new(
-                Some(c1),
-                ivl,
-                R0,
-                R1,
-                10.0 * tol,
-                None,
-                None,
-                None,
-            ))
-            .unwrap();
+        let wide = m.insert_edge_definition(EdgeDefinition::new(Some(c1), ivl, R0, R1, 10.0 * tol, None, None, None)).unwrap();
         m.add_edge_definition(&k, &mut geo, pe, wide).unwrap();
 
         // 2e-4 from the end the first definition splits and the wide one refuses.
@@ -7510,11 +6005,7 @@ mod tests {
         let new_pe = new_pe.expect("proto edge was split");
         assert!(new_pv.is_some());
         assert_eq!(m.proto_edge(new_pe).unwrap().num_edge_definitions(), 1);
-        assert!(!m
-            .proto_edge(new_pe)
-            .unwrap()
-            .edge_definitions()
-            .contains(&wide));
+        assert!(!m.proto_edge(new_pe).unwrap().edge_definitions().contains(&wide));
         assert_eq!(m.proto_edge(pe).unwrap().num_edge_definitions(), 2);
 
         let lower = m.proto_edge(pe).unwrap().xsect_interval();
@@ -7537,18 +6028,12 @@ mod tests {
         let (a, b, mid) = (ivl.min(), ivl.max(), ivl.mid());
         let e_old = H(20, ClassObjectKind::Edge);
         let e_new = H(21, ClassObjectKind::Edge);
-        geo.edge_ivl
-            .push((20, Extent1d::from_min_max(a, mid), 1e-6, 0));
-        geo.edge_ivl
-            .push((21, Extent1d::from_min_max(mid, b), 1e-6, 0));
+        geo.edge_ivl.push((20, Extent1d::from_min_max(a, mid), 1e-6, 0));
+        geo.edge_ivl.push((21, Extent1d::from_min_max(mid, b), 1e-6, 0));
 
         let mut m = manager();
-        let v0 = m
-            .new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5)
-            .unwrap();
-        let v1 = m
-            .new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let v0 = m.new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5).unwrap();
+        let v1 = m.new_proto_vertex(Point3::new(2.0, 0.0, 0.0), 1e-5).unwrap();
         m.add_proto_vertex(v0);
         m.add_proto_vertex(v1);
 
@@ -7562,42 +6047,22 @@ mod tests {
         ci1.mid = on_edge;
         let mut ci2 = CurveInterval::with_interval(&k, &ivl, Some(&cc));
         ci2.mid = region_pc(R1);
-        let pe = m
-            .create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2)
-            .unwrap();
+        let pe = m.create_proto_edge(&k, &mut geo, Some(v0), Some(v1), &cc, &ci1, &cc, &ci2).unwrap();
         let ed = m.proto_edge(pe).unwrap().edge_definitions()[0];
         assert_eq!(m.edge_def(ed).unwrap().src_topo(1), Some(e_old));
 
         // the vertex definition that split the edge at (1, 0, 0)
         let calling = m
             .insert_vertex_definition(
-                VertexDefinition::new(
-                    &k,
-                    &geo,
-                    &region_pc(R0),
-                    &region_pc(R1),
-                    Point3::new(1.0, 0.0, 0.0),
-                    1e-5,
-                    1e-6,
-                    None,
-                )
-                .unwrap(),
+                VertexDefinition::new(&k, &geo, &region_pc(R0), &region_pc(R1), Point3::new(1.0, 0.0, 0.0), 1e-5, 1e-6, None).unwrap(),
             )
             .unwrap();
-        let pv = m
-            .new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let pv = m.new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5).unwrap();
         m.add_proto_vertex(pv);
         m.add_vertex_definition(pv, calling).unwrap();
 
-        m.update_edges(&k, &mut geo, 1, Some(e_old), &[e_old, e_new], Some(calling))
-            .unwrap();
-        let mut on: Vec<Option<H>> = m
-            .all_edge_definitions()
-            .unwrap()
-            .into_iter()
-            .map(|d| m.edge_def(d).unwrap().src_topo(1))
-            .collect();
+        m.update_edges(&k, &mut geo, 1, Some(e_old), &[e_old, e_new], Some(calling)).unwrap();
+        let mut on: Vec<Option<H>> = m.all_edge_definitions().unwrap().into_iter().map(|d| m.edge_def(d).unwrap().src_topo(1)).collect();
         on.sort_by_key(|h| h.map(|h| h.0));
         assert_eq!(on, [Some(e_old), Some(e_new)]);
     }
@@ -7609,92 +6074,38 @@ mod tests {
     fn wr95_combine_proto_edge_moves_all_definitions() {
         let k = Kernel::default();
         let mut geo = Geo {
-            curves: vec![
-                line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-                line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-                line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-            ],
+            curves: vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])],
             ..Geo::default()
         };
         let mut m = manager();
         let ivl = geo.curves[0].natural_interval();
-        let v0 = m
-            .new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5)
-            .unwrap();
-        let v1 = m
-            .new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5)
-            .unwrap();
+        let v0 = m.new_proto_vertex(Point3::new(0.0, 0.0, 0.0), 1e-5).unwrap();
+        let v1 = m.new_proto_vertex(Point3::new(1.0, 0.0, 0.0), 1e-5).unwrap();
         let pe1 = m.new_proto_edge(&k, Some(v0), Some(v1), ivl).unwrap();
         let pe2 = m.new_proto_edge(&k, Some(v0), Some(v1), ivl).unwrap();
 
-        let ed0 = m
-            .insert_edge_definition(EdgeDefinition::new(
-                Some(H(0, ClassObjectKind::Curve)),
-                ivl,
-                R0,
-                R1,
-                1e-5,
-                None,
-                None,
-                Some(pe2),
-            ))
-            .unwrap();
-        let ed1 = m
-            .insert_edge_definition(EdgeDefinition::new(
-                Some(H(1, ClassObjectKind::Curve)),
-                ivl,
-                R0,
-                R1,
-                1e-5,
-                None,
-                None,
-                Some(pe2),
-            ))
-            .unwrap();
-        let ed2 = m
-            .insert_edge_definition(EdgeDefinition::new(
-                Some(H(2, ClassObjectKind::Curve)),
-                ivl,
-                R0,
-                R1,
-                1e-5,
-                None,
-                None,
-                Some(pe2),
-            ))
-            .unwrap();
+        let ed0 =
+            m.insert_edge_definition(EdgeDefinition::new(Some(H(0, ClassObjectKind::Curve)), ivl, R0, R1, 1e-5, None, None, Some(pe2))).unwrap();
+        let ed1 =
+            m.insert_edge_definition(EdgeDefinition::new(Some(H(1, ClassObjectKind::Curve)), ivl, R0, R1, 1e-5, None, None, Some(pe2))).unwrap();
+        let ed2 =
+            m.insert_edge_definition(EdgeDefinition::new(Some(H(2, ClassObjectKind::Curve)), ivl, R0, R1, 1e-5, None, None, Some(pe2))).unwrap();
 
-        m.proto_edge_mut(pe2)
-            .unwrap()
-            .edge_definitions_mut()
-            .push(ed0);
-        m.proto_edge_mut(pe2)
-            .unwrap()
-            .edge_definitions_mut()
-            .push(ed1);
-        m.proto_edge_mut(pe2)
-            .unwrap()
-            .edge_definitions_mut()
-            .push(ed2);
+        m.proto_edge_mut(pe2).unwrap().edge_definitions_mut().push(ed0);
+        m.proto_edge_mut(pe2).unwrap().edge_definitions_mut().push(ed1);
+        m.proto_edge_mut(pe2).unwrap().edge_definitions_mut().push(ed2);
 
         m.combine_proto_edge(&k, &mut geo, pe1, pe2).unwrap();
 
-        assert_eq!(
-            m.proto_edge(pe1).unwrap().edge_definitions(),
-            &[ed0, ed1, ed2]
-        );
+        assert_eq!(m.proto_edge(pe1).unwrap().edge_definitions(), &[ed0, ed1, ed2]);
         assert_eq!(m.proto_edge(pe2).unwrap().edge_definitions(), &[]);
     }
 
     /// A degree-1 B-spline over `[0, 1]` with 17 control points at uniform knots: the even
     /// ones (the points at `t = i / 8`) are `vertex`, the odd ones `vertex + bump`.
     fn zigzag(vertex: Point3, bump: Vec3) -> Curve {
-        use crate::nurbs::b_spline_curve::{
-            BSplineCurve, BSplineCurveForm, CanonicalData, KnotType,
-        };
-        let points: Vec<Point3> = (0..17)
-            .map(|i| if i % 2 == 0 { vertex } else { vertex + bump })
-            .collect();
+        use crate::nurbs::b_spline_curve::{BSplineCurve, BSplineCurveForm, CanonicalData, KnotType};
+        let points: Vec<Point3> = (0..17).map(|i| if i % 2 == 0 { vertex } else { vertex + bump }).collect();
         let knots: Vec<f64> = (0..17).map(|i| f64::from(i) / 16.0).collect();
         let mut mults = vec![1; 17];
         mults[0] = 2;
@@ -7743,9 +6154,7 @@ mod tests {
         let tol = 1e-5;
         let curve = zigzag(vertex, Vec3::new(0.0, 0.5 * tol, 0.0));
         let ivl = Extent1d::from_min_max(0.0, 1.0);
-        let (gap, p0, p1) = speck_on_vertex(&k, &curve, ivl, vertex, tol)
-            .unwrap()
-            .unwrap();
+        let (gap, p0, p1) = speck_on_vertex(&k, &curve, ivl, vertex, tol).unwrap().unwrap();
         // the bump is 0.5 tol, give or take the rounding of `vertex + bump`
         assert!(gap >= 0.499 * tol && gap <= 0.51 * tol, "gap {gap}");
         assert!(p0.distance(vertex) <= tol && p1.distance(vertex) <= tol);
@@ -7759,16 +6168,9 @@ mod tests {
     /// millimetres away) is still proved a speck via `Curve::piece_hull_points`.
     #[test]
     fn a_speck_on_a_short_subinterval_of_a_long_bspline_is_proved() {
-        use crate::nurbs::b_spline_curve::{
-            BSplineCurve, BSplineCurveForm, CanonicalData, KnotType,
-        };
+        use crate::nurbs::b_spline_curve::{BSplineCurve, BSplineCurveForm, CanonicalData, KnotType};
         let k = Kernel::default();
-        let pts = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(3.0, 1.0, 0.0),
-            Point3::new(6.0, -1.0, 0.0),
-            Point3::new(10.0, 0.0, 0.0),
-        ];
+        let pts = [Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 1.0, 0.0), Point3::new(6.0, -1.0, 0.0), Point3::new(10.0, 0.0, 0.0)];
         let curve = Curve::from(
             BSplineCurve::create_canonical(&CanonicalData {
                 dim: 3,
@@ -7786,9 +6188,7 @@ mod tests {
         let ivl = Extent1d::from_min_max(0.5 - 5e-7, 0.5 + 5e-7);
         let mid = curve.evaluate_point(&k, 0.5).unwrap();
         let tol = 1.5e-5;
-        let (gap, p0, p1) = speck_on_vertex(&k, &curve, ivl, mid, tol)
-            .unwrap()
-            .expect("trimmed sub-curve hull must stay within tol");
+        let (gap, p0, p1) = speck_on_vertex(&k, &curve, ivl, mid, tol).unwrap().expect("trimmed sub-curve hull must stay within tol");
         assert!(gap <= tol, "gap {gap}");
         assert!(p0.distance(mid) <= tol && p1.distance(mid) <= tol);
     }
@@ -7829,8 +6229,7 @@ mod tests {
             m.add_proto_vertex(pv);
             let p1 = make_pc(e1);
             let p2 = make_pc(e2_old);
-            let mut sib_vd =
-                VertexDefinition::new(&k, &geo, &p1, &p2, P, 1e-5, 1e-6, None).unwrap();
+            let mut sib_vd = VertexDefinition::new(&k, &geo, &p1, &p2, P, 1e-5, 1e-6, None).unwrap();
             sib_vd.set_final_vertex(1, Some(v1));
             sib_vd.set_final_vertex(2, Some(v2));
             let sib = m.insert_vertex_definition(sib_vd).unwrap();
@@ -7843,10 +6242,7 @@ mod tests {
             let late = m.insert_vertex_definition(late_vd).unwrap();
             m.add_vertex_definition(pv, late).unwrap();
 
-            assert!(
-                m.combine_with_imprinted(&k, &geo, late).unwrap(),
-                "late_b2={late_b2:?}"
-            );
+            assert!(m.combine_with_imprinted(&k, &geo, late).unwrap(), "late_b2={late_b2:?}");
             assert_eq!(finals(&m, late), [Some(v1), Some(v2)]);
         }
     }

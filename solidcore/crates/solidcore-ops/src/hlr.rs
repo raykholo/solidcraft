@@ -14,8 +14,8 @@ use solidcore_record::brep::{Brep, Curve, Loop, Surface};
 use solidcore_record::{Seg2, Vec3};
 
 pub use k::{
-    EdgeKind, HlrError, Options, PrepareReport, Prepared, Serial, Source, Stats, Unsupported,
-    Visibility, Workers, MAX_COORDINATE, MAX_ITEMS, MAX_THREADS, MAX_TRIM_SAMPLES,
+    EdgeKind, HlrError, MAX_COORDINATE, MAX_ITEMS, MAX_THREADS, MAX_TRIM_SAMPLES, Options, PrepareReport, Prepared, Serial, Source, Stats,
+    Unsupported, Visibility, Workers,
 };
 
 /// How exactly a drawn curve stands for its source: the record's data type
@@ -32,28 +32,16 @@ pub fn scaled(accuracy: CurveAccuracy, factor: f64) -> CurveAccuracy {
 fn kernel_accuracy(a: CurveAccuracy) -> k::CurveAccuracy {
     match a {
         CurveAccuracy::Analytic => k::CurveAccuracy::Analytic,
-        CurveAccuracy::Bounded { max_deviation_mm } => {
-            k::CurveAccuracy::Bounded { max_deviation_mm }
-        }
-        CurveAccuracy::Sampled {
-            max_sample_deviation_mm,
-        } => k::CurveAccuracy::Sampled {
-            max_sample_deviation_mm,
-        },
+        CurveAccuracy::Bounded { max_deviation_mm } => k::CurveAccuracy::Bounded { max_deviation_mm },
+        CurveAccuracy::Sampled { max_sample_deviation_mm } => k::CurveAccuracy::Sampled { max_sample_deviation_mm },
     }
 }
 
 fn accuracy(a: k::CurveAccuracy) -> CurveAccuracy {
     match a {
         k::CurveAccuracy::Analytic => CurveAccuracy::Analytic,
-        k::CurveAccuracy::Bounded { max_deviation_mm } => {
-            CurveAccuracy::Bounded { max_deviation_mm }
-        }
-        k::CurveAccuracy::Sampled {
-            max_sample_deviation_mm,
-        } => CurveAccuracy::Sampled {
-            max_sample_deviation_mm,
-        },
+        k::CurveAccuracy::Bounded { max_deviation_mm } => CurveAccuracy::Bounded { max_deviation_mm },
+        k::CurveAccuracy::Sampled { max_sample_deviation_mm } => CurveAccuracy::Sampled { max_sample_deviation_mm },
     }
 }
 
@@ -84,19 +72,11 @@ impl View {
 }
 
 fn kernel_view(v: &View) -> k::View {
-    k::View {
-        x: vec3(v.x),
-        y: vec3(v.y),
-        d: vec3(v.d),
-    }
+    k::View { x: vec3(v.x), y: vec3(v.y), d: vec3(v.d) }
 }
 
 fn view_back(v: k::View) -> View {
-    View {
-        x: record_vec3(v.x),
-        y: record_vec3(v.y),
-        d: record_vec3(v.d),
-    }
+    View { x: record_vec3(v.x), y: record_vec3(v.y), d: record_vec3(v.d) }
 }
 
 /// A coplanar strip in which a straight silhouette is suppressed.
@@ -107,13 +87,7 @@ impl SilhouetteClip {
     /// The strip spans from `start` to `end` along its base and across sorted disjoint
     /// `heights` along `up`. The two directions must be perpendicular.
     #[must_use]
-    pub fn new(
-        start: Vec3,
-        end: Vec3,
-        up: Vec3,
-        heights: Vec<[f64; 2]>,
-        tolerance: f64,
-    ) -> Option<Self> {
+    pub fn new(start: Vec3, end: Vec3, up: Vec3, heights: Vec<[f64; 2]>, tolerance: f64) -> Option<Self> {
         k::SilhouetteClip::new(vec3(start), vec3(end), vec3(up), heights, tolerance).map(Self)
     }
 
@@ -142,11 +116,7 @@ pub struct Placement {
 }
 
 fn kernel_placement(p: &Placement) -> k::Placement {
-    k::Placement {
-        body: p.body,
-        rotation: p.rotation.map(vec3),
-        translation: vec3(p.translation),
-    }
+    k::Placement { body: p.body, rotation: p.rotation.map(vec3), translation: vec3(p.translation) }
 }
 
 /// A piece of a drawn line between the points where its visibility can change.
@@ -229,16 +199,10 @@ fn face_bound(b: &Brep, face: usize) -> Result<f64, HlrError> {
             crate::face_surface::Exact::Blend { bound } => *bound,
             _ => 0.,
         }),
-        Err(crate::Error::DefinitionNotCertified { .. }) => Err(HlrError::Invalid(
-            "a blend face whose net its definition does not certify",
-        )),
+        Err(crate::Error::DefinitionNotCertified { .. }) => Err(HlrError::Invalid("a blend face whose net its definition does not certify")),
         Err(crate::Error::Cancelled) => Err(HlrError::Cancelled),
-        Err(crate::Error::Reentered | crate::Error::Internal(_)) => {
-            Err(HlrError::Internal("a blend face's definition"))
-        }
-        Err(_) => Err(HlrError::Invalid(
-            "a blend face whose definition the kernel does not rebuild",
-        )),
+        Err(crate::Error::Reentered | crate::Error::Internal(_)) => Err(HlrError::Internal("a blend face's definition")),
+        Err(_) => Err(HlrError::Invalid("a blend face whose definition the kernel does not rebuild")),
     }
 }
 
@@ -247,24 +211,14 @@ fn face_bound(b: &Brep, face: usize) -> Result<f64, HlrError> {
 fn kernel_body(b: &Brep, cancel: &dyn Fn() -> bool) -> Result<k::body::Brep, HlrError> {
     let curve = |c| solidcore_convert::curve(c).map_err(|_| HlrError::Unsupported("edge curve"));
     let surface = |s: &Surface| match s {
-        Surface::Blend { .. } => Err(HlrError::Unsupported(
-            "a blend's label (draw its NURBS form)",
-        )),
-        Surface::Sweep { .. } => Err(HlrError::Unsupported(
-            "a sweep's label (draw its NURBS form)",
-        )),
+        Surface::Blend { .. } => Err(HlrError::Unsupported("a blend's label (draw its NURBS form)")),
+        Surface::Sweep { .. } => Err(HlrError::Unsupported("a sweep's label (draw its NURBS form)")),
         s => solidcore_convert::surface(s).map_err(|_| HlrError::Unsupported("face surface")),
     };
     let edges = b
         .edges
         .iter()
-        .map(|e| {
-            Ok(k::body::Edge {
-                curve: curve(&e.curve)?,
-                nurbs: e.nurbs.as_ref().map(curve).transpose()?,
-                interval: e.interval,
-            })
-        })
+        .map(|e| Ok(k::body::Edge { curve: curve(&e.curve)?, nurbs: e.nurbs.as_ref().map(curve).transpose()?, interval: e.interval }))
         .collect::<Result<_, HlrError>>()?;
     let faces = b
         .faces
@@ -288,15 +242,9 @@ fn kernel_body(b: &Brep, cancel: &dyn Fn() -> bool) -> Result<k::body::Brep, Hlr
                     .loops
                     .iter()
                     .map(|l| match l {
-                        Loop::Edges { edges } => k::body::Loop::Edges {
-                            edges: edges
-                                .iter()
-                                .map(|u| k::body::OrientedEdge {
-                                    edge: u.edge,
-                                    forward: u.forward,
-                                })
-                                .collect(),
-                        },
+                        Loop::Edges { edges } => {
+                            k::body::Loop::Edges { edges: edges.iter().map(|u| k::body::OrientedEdge { edge: u.edge, forward: u.forward }).collect() }
+                        }
                         Loop::Vertex { vertex } => k::body::Loop::Vertex { vertex: *vertex },
                     })
                     .collect(),
@@ -304,16 +252,8 @@ fn kernel_body(b: &Brep, cancel: &dyn Fn() -> bool) -> Result<k::body::Brep, Hlr
             })
         })
         .collect::<Result<_, HlrError>>()?;
-    let vertices = b
-        .vertices
-        .iter()
-        .map(|v| k::body::Vertex { point: v.point })
-        .collect();
-    Ok(k::body::Brep {
-        vertices,
-        edges,
-        faces,
-    })
+    let vertices = b.vertices.iter().map(|v| k::body::Vertex { point: v.point }).collect();
+    Ok(k::body::Brep { vertices, edges, faces })
 }
 
 /// The body `b` prepared for drawing ([`prepare_cancellable`], never cancelled).
@@ -329,11 +269,7 @@ pub fn prepare(b: &Brep, opts: &Options) -> Result<Prepared, HlrError> {
 ///
 /// # Errors
 /// An invalid record, a curve or surface the kernel's kinds don't hold, or the kernel's refusal.
-pub fn prepare_cancellable(
-    b: &Brep,
-    opts: &Options,
-    cancel: &dyn Fn() -> bool,
-) -> Result<Prepared, HlrError> {
+pub fn prepare_cancellable(b: &Brep, opts: &Options, cancel: &dyn Fn() -> bool) -> Result<Prepared, HlrError> {
     crate::record_check::validate(b).map_err(|_| HlrError::Invalid("portable B-rep"))?;
     k::prepare_cancellable(&kernel_body(b, cancel)?, opts, cancel)
 }
@@ -343,11 +279,7 @@ pub fn prepare_cancellable(
 ///
 /// # Errors
 /// As [`prepare_cancellable`].
-pub fn prepare_unless_freeform(
-    b: &Brep,
-    opts: &Options,
-    cancel: &dyn Fn() -> bool,
-) -> Result<Option<Prepared>, HlrError> {
+pub fn prepare_unless_freeform(b: &Brep, opts: &Options, cancel: &dyn Fn() -> bool) -> Result<Option<Prepared>, HlrError> {
     crate::record_check::validate(b).map_err(|_| HlrError::Invalid("portable B-rep"))?;
     k::prepare_unless_freeform(&kernel_body(b, cancel)?, opts, cancel)
 }
@@ -411,12 +343,7 @@ pub fn hidden_lines_on(
 ///
 /// # Errors
 /// The kernel's refusal: an invalid placement or view, a budget exceeded.
-pub fn silhouettes(
-    def: &Prepared,
-    p: &Placement,
-    view: &View,
-    opts: &Options,
-) -> Result<Vec<Silhouette>, HlrError> {
+pub fn silhouettes(def: &Prepared, p: &Placement, view: &View, opts: &Options) -> Result<Vec<Silhouette>, HlrError> {
     silhouettes_on(def, p, view, opts, &Serial)
 }
 
@@ -424,39 +351,25 @@ pub fn silhouettes(
 ///
 /// # Errors
 /// As [`silhouettes`].
-pub fn silhouettes_on(
-    def: &Prepared,
-    p: &Placement,
-    view: &View,
-    opts: &Options,
-    workers: &dyn Workers,
-) -> Result<Vec<Silhouette>, HlrError> {
-    Ok(
-        k::silhouettes_on(def, &kernel_placement(p), &kernel_view(view), opts, workers)?
-            .into_iter()
-            .map(|s| Silhouette {
-                face: s.face,
-                geometry: s.geometry.iter().map(record_seg2).collect(),
-                accuracy: accuracy(s.accuracy),
-                points: s.points,
-                exact: s.spline.map(|sp| {
-                    let polynomial = sp.homogeneous.iter().all(|h| h[3] == 1.);
-                    let curve = if polynomial {
-                        Curve::Spline {
-                            knots: sp.knots,
-                            points: sp.homogeneous.iter().map(|h| [h[0], h[1], h[2]]).collect(),
-                        }
-                    } else {
-                        Curve::RationalSpline {
-                            knots: sp.knots,
-                            homogeneous: sp.homogeneous,
-                        }
-                    };
-                    (curve, sp.range, sp.ends.map(Vec3::from))
-                }),
-            })
-            .collect(),
-    )
+pub fn silhouettes_on(def: &Prepared, p: &Placement, view: &View, opts: &Options, workers: &dyn Workers) -> Result<Vec<Silhouette>, HlrError> {
+    Ok(k::silhouettes_on(def, &kernel_placement(p), &kernel_view(view), opts, workers)?
+        .into_iter()
+        .map(|s| Silhouette {
+            face: s.face,
+            geometry: s.geometry.iter().map(record_seg2).collect(),
+            accuracy: accuracy(s.accuracy),
+            points: s.points,
+            exact: s.spline.map(|sp| {
+                let polynomial = sp.homogeneous.iter().all(|h| h[3] == 1.);
+                let curve = if polynomial {
+                    Curve::Spline { knots: sp.knots, points: sp.homogeneous.iter().map(|h| [h[0], h[1], h[2]]).collect() }
+                } else {
+                    Curve::RationalSpline { knots: sp.knots, homogeneous: sp.homogeneous }
+                };
+                (curve, sp.range, sp.ends.map(Vec3::from))
+            }),
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -470,78 +383,30 @@ mod tests {
         let o = Options::default();
         // A cylinder side stored as a placed revolution of its seam line, under a placement
         // that is not rigid.
-        let (mut placed, _) = crate::body::make_cylinder([0.; 3], 4., 10.)
-            .unwrap()
-            .to_record()
-            .unwrap();
-        let side = placed
-            .faces
-            .iter_mut()
-            .find(|f| matches!(f.surface, Surface::Cylinder { .. }))
-            .unwrap();
-        let profile = Box::new(Curve::Line {
-            start: [2., 0., 0.],
-            end: [2., 0., 10.],
-        });
-        let matrix = [
-            [2., 0., 0., 0.],
-            [0., 2., 0., 0.],
-            [0., 0., 1., 0.],
-            [0., 0., 0., 1.],
-        ];
-        side.surface = Surface::PlacedRevolution {
-            profile,
-            origin: [0.; 3],
-            axis: [0., 0., 1.],
-            matrix,
-            forward: true,
-        };
-        assert!(matches!(
-            prepare(&placed, &o),
-            Err(HlrError::Unsupported("placed revolution surface"))
-        ));
+        let (mut placed, _) = crate::body::make_cylinder([0.; 3], 4., 10.).unwrap().to_record().unwrap();
+        let side = placed.faces.iter_mut().find(|f| matches!(f.surface, Surface::Cylinder { .. })).unwrap();
+        let profile = Box::new(Curve::Line { start: [2., 0., 0.], end: [2., 0., 10.] });
+        let matrix = [[2., 0., 0., 0.], [0., 2., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
+        side.surface = Surface::PlacedRevolution { profile, origin: [0.; 3], axis: [0., 0., 1.], matrix, forward: true };
+        assert!(matches!(prepare(&placed, &o), Err(HlrError::Unsupported("placed revolution surface"))));
         // A box edge stored as the meeting of the planes y = 0 and z = 0, traced from a leader.
-        let (mut traced, _) = crate::body::make_box([0.; 3], [1.; 3])
-            .unwrap()
-            .to_record()
-            .unwrap();
+        let (mut traced, _) = crate::body::make_box([0.; 3], [1.; 3]).unwrap().to_record().unwrap();
         let on_x = |p: &[f64; 3]| p[1] == 0. && p[2] == 0.;
-        let edge = traced
-            .edges
-            .iter_mut()
-            .find(|e| matches!(&e.curve, Curve::Line { start, end } if on_x(start) && on_x(end)))
-            .unwrap();
-        let y0 = Box::new(Surface::Plane {
-            origin: [0.; 3],
-            u_axis: [1., 0., 0.],
-            v_axis: [0., 0., 1.],
-        });
-        let z0 = Box::new(Surface::Plane {
-            origin: [0.; 3],
-            u_axis: [1., 0., 0.],
-            v_axis: [0., 1., 0.],
-        });
-        let leader = Box::new(Curve::Polyline {
-            points: vec![[0.; 3], [1., 0., 0.]],
-        });
-        edge.curve = Curve::SurfaceIntersection {
-            surfaces: [y0, z0],
-            leader,
-            tolerance: 1e-6,
-        };
+        let edge = traced.edges.iter_mut().find(|e| matches!(&e.curve, Curve::Line { start, end } if on_x(start) && on_x(end))).unwrap();
+        let y0 = Box::new(Surface::Plane { origin: [0.; 3], u_axis: [1., 0., 0.], v_axis: [0., 0., 1.] });
+        let z0 = Box::new(Surface::Plane { origin: [0.; 3], u_axis: [1., 0., 0.], v_axis: [0., 1., 0.] });
+        let leader = Box::new(Curve::Polyline { points: vec![[0.; 3], [1., 0., 0.]] });
+        edge.curve = Curve::SurfaceIntersection { surfaces: [y0, z0], leader, tolerance: 1e-6 };
         // No NURBS form to follow: a traced edge is drawn from its leader.
         edge.nurbs = None;
-        assert!(matches!(
-            prepare(&traced, &o),
-            Err(HlrError::Unsupported("surface intersection curve"))
-        ));
+        assert!(matches!(prepare(&traced, &o), Err(HlrError::Unsupported("surface intersection curve"))));
     }
 
     /// A box of edge `size` with all twelve edges rounded at `r`, drawn along (-1, -2, -3) with
     /// tangent edges off, against its outline in closed form.
     #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
     fn rounded_box_outline(size: f64, r: f64) {
-        use crate::blend::{blend, Blend, Corners};
+        use crate::blend::{Blend, Corners, blend};
         use solidcore_record::Vec2;
         use std::f64::consts::PI;
 
@@ -551,24 +416,12 @@ mod tests {
         let all: Vec<usize> = (0..12).collect();
         blend(&b, Blend::Round, &all, &[r; 12], &[], Corners::Filled).unwrap();
         let (rec, _) = b.to_record().unwrap();
-        let balls = rec
-            .faces
-            .iter()
-            .filter(|f| matches!(f.surface, Surface::BallPatch { .. }))
-            .count();
+        let balls = rec.faces.iter().filter(|f| matches!(f.surface, Surface::BallPatch { .. })).count();
         assert_eq!((rec.faces.len(), rec.edges.len(), balls), (26, 48, 8));
 
-        let opts = Options {
-            tangent_edges: false,
-            ..Options::default()
-        };
+        let opts = Options { tangent_edges: false, ..Options::default() };
         let def = prepare(&rec, &opts).unwrap();
-        let surfaces: Vec<(&str, usize)> = def
-            .report
-            .surfaces
-            .iter()
-            .map(|(k, n)| (k.as_str(), *n))
-            .collect();
+        let surfaces: Vec<(&str, usize)> = def.report.surfaces.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(surfaces, [("cylinder", 12), ("plane", 6), ("sphere", 8)]);
         assert!(def.report.freeform_faces.is_empty());
         assert_eq!(def.report.tangent_edges, 48);
@@ -586,11 +439,7 @@ mod tests {
         let view = View::new(Vec3::new(-1., -2., -3.), Vec3::new(0., 0., 1.)).unwrap();
         let scene = [Placement {
             body: 0,
-            rotation: [
-                Vec3::new(1., 0., 0.),
-                Vec3::new(0., 1., 0.),
-                Vec3::new(0., 0., 1.),
-            ],
+            rotation: [Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.), Vec3::new(0., 0., 1.)],
             translation: Vec3::new(0., 0., 0.),
         }];
         let d = hidden_lines(&[def], &scene, &view, &opts, &|| false).unwrap();
@@ -611,22 +460,10 @@ mod tests {
         let to_segment = |p: Vec2, a: Vec2, b: Vec2| {
             let (ux, uy) = (b.x - a.x, b.y - a.y);
             let t = (((p.x - a.x) * ux + (p.y - a.y) * uy) / (ux * ux + uy * uy)).clamp(0., 1.);
-            dist(
-                p,
-                Vec2 {
-                    x: a.x + t * ux,
-                    y: a.y + t * uy,
-                },
-            )
+            dist(p, Vec2 { x: a.x + t * ux, y: a.y + t * uy })
         };
         let on_a_side = |p: Vec2, q: Vec2| {
-            corners.iter().any(|a| {
-                corners.iter().any(|b| {
-                    dist(*a, *b) > 0.
-                        && near(to_segment(p, *a, *b), r)
-                        && near(to_segment(q, *a, *b), r)
-                })
-            })
+            corners.iter().any(|a| corners.iter().any(|b| dist(*a, *b) > 0. && near(to_segment(p, *a, *b), r) && near(to_segment(q, *a, *b), r)))
         };
         let mut centres: Vec<usize> = Vec::new();
         let mut centre = |o: Vec2| {
@@ -638,11 +475,7 @@ mod tests {
         // The outline lines' length with the undecided pieces at their ends (covered, below).
         let mut whole_lines = 0.;
         for l in &d.lines {
-            assert!(
-                matches!(l.source, Source::Silhouette { .. }),
-                "{:?}",
-                l.source
-            );
+            assert!(matches!(l.source, Source::Silhouette { .. }), "{:?}", l.source);
             for p in &l.pieces {
                 for seg in &p.geometry {
                     if let Seg2::Line { a, b } = *seg {
@@ -659,12 +492,7 @@ mod tests {
                             assert!(on_a_side(a, b), "{seg:?} on no side of the hexagon");
                             lines += dist(a, b);
                         }
-                        Seg2::Arc {
-                            center,
-                            radius,
-                            sweep,
-                            ..
-                        } => {
+                        Seg2::Arc { center, radius, sweep, .. } => {
                             assert!(near(radius, r), "arc radius {radius}");
                             centre(center);
                             arcs += radius * sweep.abs();
@@ -685,15 +513,9 @@ mod tests {
                             let radius = leg / det::tan(half);
                             assert!(near(dist(a, b), 2. * radius * det::sin(half)), "{seg:?}");
                             assert!(near(radius, r), "conic radius {radius}");
-                            let m = Vec2 {
-                                x: 0.5 * (a.x + b.x),
-                                y: 0.5 * (a.y + b.y),
-                            };
+                            let m = Vec2 { x: 0.5 * (a.x + b.x), y: 0.5 * (a.y + b.y) };
                             let k = det::hypot(radius, leg) / dist(m, apex);
-                            centre(Vec2 {
-                                x: apex.x + k * (m.x - apex.x),
-                                y: apex.y + k * (m.y - apex.y),
-                            });
+                            centre(Vec2 { x: apex.x + k * (m.x - apex.x), y: apex.y + k * (m.y - apex.y) });
                             arcs += 2. * half * radius;
                         }
                         ref other => panic!("outline piece {other:?}"),
@@ -711,10 +533,7 @@ mod tests {
         // The rounds' outline lines run the hexagon's sides whole: with the pieces at their ends
         // (MEASURED at size 1000: 1.1e-11 short with rounds built in closed form, exact
         // cylinders; 4.1e-8 short with the fillet sessions' rounds).
-        assert!(
-            near(whole_lines, hexagon),
-            "lines {whole_lines} with their ends, hexagon {hexagon}"
-        );
+        assert!(near(whole_lines, hexagon), "lines {whole_lines} with their ends, hexagon {hexagon}");
         // Each of the six lines ends on a ball corner tangent to its round, and where a ray
         // along the view from the line hits that corner's face within its boundary band (twice
         // its trims' sag plus 1e-7 of its box's diagonal, r sqrt 3: `hlr`'s classify) the
@@ -723,10 +542,7 @@ mod tests {
         // the 12 ends may leave out up to that much (MEASURED: 7e-8 to 3e-7 per end at size
         // 1000, r 1).
         let ends = 12. * (2. * chord + 1e-7 * 3f64.sqrt() * r);
-        assert!(
-            lines <= hexagon + 1e-6 && lines >= hexagon - ends - 1e-6,
-            "lines {lines}, hexagon {hexagon}, ends up to {ends}"
-        );
+        assert!(lines <= hexagon + 1e-6 && lines >= hexagon - ends - 1e-6, "lines {lines}, hexagon {hexagon}, ends up to {ends}");
         // A face is closed to its trim's chords: a silhouette runs on to within twice their sag
         // (plus 1e-9 of the face's size, at most 4r) of them, and they lie within one sag of the
         // boundary. The rounds' outlines end exactly, at the ends of their charts; a corner's
@@ -737,10 +553,7 @@ mod tests {
         let slack = 3. * chord + 1e-9 * (1. + 4. * r);
         let past = 4. * slack * sines.iter().map(|s| 1. / s).sum::<f64>();
         let circle = 2. * PI * r;
-        assert!(
-            arcs >= circle - 1e-6 && arcs <= circle + past + 1e-6,
-            "arcs {arcs}, circle {circle}, past it at most {past}"
-        );
+        assert!(arcs >= circle - 1e-6 && arcs <= circle + past + 1e-6, "arcs {arcs}, circle {circle}, past it at most {past}");
     }
 
     #[test]
@@ -761,27 +574,15 @@ mod tests {
         let k = solidcore::kernel::Kernel::default();
         let body = b.lock();
         let (p, q) = (Point3::new(p[0], p[1], p[2]), Point3::new(q[0], q[1], q[2]));
-        let edge = body
-            .edge_list()
-            .iter()
-            .position(|&e| {
-                edge_closest_point(&k, &body, e, p).is_ok_and(|c| c.closest.distance < 1e-9)
-            })
-            .unwrap();
-        let vertex = body
-            .vertex_list()
-            .iter()
-            .position(|&v| vertex_get_point(&body, v).is_ok_and(|x| x.distance(q) < 1e-9))
-            .unwrap_or(usize::MAX);
+        let edge = body.edge_list().iter().position(|&e| edge_closest_point(&k, &body, e, p).is_ok_and(|c| c.closest.distance < 1e-9)).unwrap();
+        let vertex = body.vertex_list().iter().position(|&v| vertex_get_point(&body, v).is_ok_and(|x| x.distance(q) < 1e-9)).unwrap_or(usize::MAX);
         (edge, vertex)
     }
 
     /// `b`'s record and its one blend face.
     fn one_blend(b: &crate::Body) -> (Brep, usize) {
         let (rec, _) = b.to_record().unwrap();
-        let faces: Vec<usize> = (0..rec.faces.len())
-            .filter(|&i| matches!(rec.faces[i].surface, Surface::Blend { .. }))
-            .collect();
+        let faces: Vec<usize> = (0..rec.faces.len()).filter(|&i| matches!(rec.faces[i].surface, Surface::Blend { .. })).collect();
         assert_eq!(faces.len(), 1, "one round");
         (rec, faces[0])
     }
@@ -789,8 +590,7 @@ mod tests {
     /// The 10 x 20 x 30 block at the origin with its edge x = 10, z = 30 rounded from radius 2 at
     /// y = 0 to 5 at y = 20 (`tests/blend.rs`): a procedural blend.
     fn variable_round() -> (Brep, usize) {
-        crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
-            .unwrap();
+        crate::session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
         let b = crate::body::make_box([0.; 3], [10., 20., 30.]).unwrap();
         let (edge, start) = edge_and_vertex(&b, [10., 10., 30.], [10., 0., 30.]);
         crate::blend::fillet_variable(&b, edge, start, 1, &[0., 0., 1., 1.], &[2., 5.]).unwrap();
@@ -801,11 +601,7 @@ mod tests {
     /// and certifies it; it is the bound the record states.
     fn certified_bound(rec: &Brep, face: usize) -> f64 {
         use solidcore_record::brep::blend::BlendDefinition;
-        let crate::face_surface::Exact::Blend { bound } =
-            *crate::face_surface::FaceSurface::of(rec, face)
-                .unwrap()
-                .exact()
-        else {
+        let crate::face_surface::Exact::Blend { bound } = *crate::face_surface::FaceSurface::of(rec, face).unwrap().exact() else {
             panic!("face {face} is not a procedural blend");
         };
         let Surface::Blend { definition } = &rec.faces[face].surface else {
@@ -814,10 +610,7 @@ mod tests {
         let BlendDefinition::Procedural(d) = definition.as_ref() else {
             panic!("face {face} is not a procedural blend");
         };
-        assert_eq!(
-            bound, d.bound,
-            "the bound certified again is the one stated"
-        );
+        assert_eq!(bound, d.bound, "the bound certified again is the one stated");
         bound
     }
 
@@ -837,31 +630,17 @@ mod tests {
         let view = View::new(Vec3::new(1., 0.2, -1.), Vec3::new(0., 0., 1.)).unwrap();
         let p = Placement {
             body: 0,
-            rotation: [
-                Vec3::new(1., 0., 0.),
-                Vec3::new(0., 1., 0.),
-                Vec3::new(0., 0., 1.),
-            ],
+            rotation: [Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.), Vec3::new(0., 0., 1.)],
             translation: Vec3::new(0., 0., 0.),
         };
-        let bounded = CurveAccuracy::Bounded {
-            max_deviation_mm: eps,
-        };
-        let alone: Vec<CurveAccuracy> = silhouettes(&def, &p, &view, &opts)
-            .unwrap()
-            .into_iter()
-            .filter(|s| s.face == face)
-            .map(|s| s.accuracy)
-            .collect();
+        let bounded = CurveAccuracy::Bounded { max_deviation_mm: eps };
+        let alone: Vec<CurveAccuracy> =
+            silhouettes(&def, &p, &view, &opts).unwrap().into_iter().filter(|s| s.face == face).map(|s| s.accuracy).collect();
         assert!(!alone.is_empty(), "the round has an outline in this view");
         assert!(alone.iter().all(|a| *a == bounded), "{alone:?}");
         let d = hidden_lines(&[def], &[p], &view, &opts, &|| false).unwrap();
-        let drawn: Vec<CurveAccuracy> = d
-            .lines
-            .iter()
-            .filter(|l| l.source == Source::Silhouette { face })
-            .flat_map(|l| l.pieces.iter().map(|p| p.accuracy))
-            .collect();
+        let drawn: Vec<CurveAccuracy> =
+            d.lines.iter().filter(|l| l.source == Source::Silhouette { face }).flat_map(|l| l.pieces.iter().map(|p| p.accuracy)).collect();
         assert!(!drawn.is_empty(), "the round's outline is drawn");
         assert!(drawn.iter().all(|a| *a == bounded), "{drawn:?}");
     }
@@ -887,16 +666,8 @@ mod tests {
             }
             other => panic!("a blend's net is a NURBS surface: {other:?}"),
         }
-        assert!(matches!(
-            crate::face_surface::FaceSurface::of(&rec, face),
-            Err(crate::Error::DefinitionNotCertified { .. })
-        ));
-        assert!(matches!(
-            prepare(&rec, &Options::default()),
-            Err(HlrError::Invalid(
-                "a blend face whose net its definition does not certify"
-            ))
-        ));
+        assert!(matches!(crate::face_surface::FaceSurface::of(&rec, face), Err(crate::Error::DefinitionNotCertified { .. })));
+        assert!(matches!(prepare(&rec, &Options::default()), Err(HlrError::Invalid("a blend face whose net its definition does not certify"))));
     }
 
     /// A blend whose definition names a support side of 0.5, which the record's structure
@@ -915,12 +686,7 @@ mod tests {
         d.sides[0] = 0.5;
         crate::record_check::validate(&rec).unwrap();
         assert!(crate::face_surface::FaceSurface::of(&rec, face).is_err());
-        assert!(matches!(
-            prepare(&rec, &Options::default()),
-            Err(HlrError::Invalid(
-                "a blend face whose definition the kernel does not rebuild"
-            ))
-        ));
+        assert!(matches!(prepare(&rec, &Options::default()), Err(HlrError::Invalid("a blend face whose definition the kernel does not rebuild"))));
     }
 
     /// Preparing polls the caller's cancel before it rebuilds any blend's definition.
@@ -932,10 +698,7 @@ mod tests {
             calls.set(calls.get() + 1);
             true
         };
-        assert!(matches!(
-            prepare_cancellable(&rec, &Options::default(), &cancel),
-            Err(HlrError::Cancelled)
-        ));
+        assert!(matches!(prepare_cancellable(&rec, &Options::default(), &cancel), Err(HlrError::Cancelled)));
         assert_eq!(calls.get(), 1);
     }
 
@@ -953,26 +716,11 @@ mod tests {
 
         let plate = crate::body::make_box([0.; 3], [30., 30., 10.]).unwrap();
         let bore = crate::body::make_cylinder([15., 15., 0.], 5., 10.).unwrap();
-        let b = crate::boolean::boolean(plate, bore, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(plate, bore, crate::BooleanOp::Subtract).unwrap().unwrap();
         let (rim, _) = edge_and_vertex(&b, [20., 15., 10.], [0.; 3]);
-        crate::blend::blend(
-            &b,
-            crate::blend::Blend::Round,
-            &[rim],
-            &[0.3],
-            &[],
-            crate::blend::Corners::Filled,
-        )
-        .unwrap();
+        crate::blend::blend(&b, crate::blend::Blend::Round, &[rim], &[0.3], &[], crate::blend::Corners::Filled).unwrap();
         let (rec, face) = one_blend(&b);
-        assert!(matches!(
-            crate::face_surface::FaceSurface::of(&rec, face)
-                .unwrap()
-                .exact(),
-            crate::face_surface::Exact::Torus { .. }
-        ));
+        assert!(matches!(crate::face_surface::FaceSurface::of(&rec, face).unwrap().exact(), crate::face_surface::Exact::Torus { .. }));
         let body = kernel_body(&rec, &|| false).unwrap();
         assert!(body.faces.iter().all(|f| f.bound == 0.));
     }
@@ -981,42 +729,9 @@ mod tests {
     /// stays sampled.
     #[test]
     fn accuracy_scales_with_the_curve() {
-        assert_eq!(
-            scaled(CurveAccuracy::Analytic, 0.5),
-            CurveAccuracy::Analytic
-        );
-        assert_eq!(
-            scaled(
-                CurveAccuracy::Sampled {
-                    max_sample_deviation_mm: 0.01
-                },
-                3.0
-            ),
-            CurveAccuracy::Sampled {
-                max_sample_deviation_mm: 0.03
-            }
-        );
-        assert_eq!(
-            scaled(
-                CurveAccuracy::Bounded {
-                    max_deviation_mm: 0.01
-                },
-                2.0
-            ),
-            CurveAccuracy::Bounded {
-                max_deviation_mm: 0.02
-            }
-        );
-        assert_eq!(
-            scaled(
-                CurveAccuracy::Sampled {
-                    max_sample_deviation_mm: 0.0
-                },
-                5.0
-            ),
-            CurveAccuracy::Sampled {
-                max_sample_deviation_mm: 0.0
-            }
-        );
+        assert_eq!(scaled(CurveAccuracy::Analytic, 0.5), CurveAccuracy::Analytic);
+        assert_eq!(scaled(CurveAccuracy::Sampled { max_sample_deviation_mm: 0.01 }, 3.0), CurveAccuracy::Sampled { max_sample_deviation_mm: 0.03 });
+        assert_eq!(scaled(CurveAccuracy::Bounded { max_deviation_mm: 0.01 }, 2.0), CurveAccuracy::Bounded { max_deviation_mm: 0.02 });
+        assert_eq!(scaled(CurveAccuracy::Sampled { max_sample_deviation_mm: 0.0 }, 5.0), CurveAccuracy::Sampled { max_sample_deviation_mm: 0.0 });
     }
 }

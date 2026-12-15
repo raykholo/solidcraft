@@ -144,28 +144,17 @@ impl core::fmt::Display for DatumFailure {
             Self::NotCircular => f.write_str("the curve is not circular"),
             Self::NoAxis => f.write_str("the surface is not a cylinder, cone or torus"),
             Self::NoCentre => f.write_str("the surface is not a sphere or torus"),
-            Self::NotAnalytic => {
-                f.write_str("the surface is not a plane, cylinder, cone, sphere or torus")
-            }
-            Self::PastEnd { fraction } => write!(
-                f,
-                "the fraction {fraction} is outside 0 (the start) to 1 (the end)"
-            ),
-            Self::ReferenceAlongAxis => {
-                f.write_str("the reference direction is parallel to the axis")
-            }
+            Self::NotAnalytic => f.write_str("the surface is not a plane, cylinder, cone, sphere or torus"),
+            Self::PastEnd { fraction } => write!(f, "the fraction {fraction} is outside 0 (the start) to 1 (the end)"),
+            Self::ReferenceAlongAxis => f.write_str("the reference direction is parallel to the axis"),
             Self::BehindApex => f.write_str("the point is behind the cone's apex"),
             Self::ArcLengthNotSolved => f.write_str("the arc-length solve did not converge"),
-            Self::LengthBelowFloor { asked, floor } => write!(
-                f,
-                "the tolerance needs the length to {asked}, but it is certified no closer than {floor}"
-            ),
+            Self::LengthBelowFloor { asked, floor } => {
+                write!(f, "the tolerance needs the length to {asked}, but it is certified no closer than {floor}")
+            }
             Self::NoDirection => f.write_str("the direction has no length"),
             Self::NoPoints => f.write_str("there are no points to choose from"),
-            Self::ChainNotConnected { after } => write!(
-                f,
-                "the curve {after} of the chain does not end where the next one starts"
-            ),
+            Self::ChainNotConnected { after } => write!(f, "the curve {after} of the chain does not end where the next one starts"),
         }
     }
 }
@@ -203,19 +192,12 @@ mod tests {
         assert_eq!(e.kind(), ErrorKind::Degenerate);
         let past = SolidError::datum("geom::datum::test", DatumFailure::PastEnd { fraction: 1.5 });
         assert_eq!(past.kind(), ErrorKind::OutsideDomain);
-        assert_eq!(
-            SolidError::datum("geom::datum::test", DatumFailure::NotStraight).kind(),
-            ErrorKind::InvalidInput
-        );
+        assert_eq!(SolidError::datum("geom::datum::test", DatumFailure::NotStraight).kind(), ErrorKind::InvalidInput);
     }
 
     #[test]
     fn a_reference_along_the_axis_a_point_behind_the_apex_and_an_unsolved_length_are_degenerate() {
-        for failure in [
-            DatumFailure::ReferenceAlongAxis,
-            DatumFailure::BehindApex,
-            DatumFailure::ArcLengthNotSolved,
-        ] {
+        for failure in [DatumFailure::ReferenceAlongAxis, DatumFailure::BehindApex, DatumFailure::ArcLengthNotSolved] {
             let e = SolidError::datum("geom::datum::test", failure);
             assert_eq!(e.datum_failure(), Some(&failure));
             assert_eq!(e.kind(), ErrorKind::Degenerate);

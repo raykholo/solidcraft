@@ -488,10 +488,7 @@ pub enum BaseSolverMethod {
 impl SolverFailure {
     /// The failure's class ([`ErrorKind`]): see each variant.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn class(&self) -> ErrorKind {
         match self {
             Self::AnalyticShapeDoesNotApply { .. } => ErrorKind::Unsupported,
@@ -578,10 +575,7 @@ impl SolverFailure {
     }
 
     /// The status the C++ reports unless the site says otherwise (a comparison detail).
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub(crate) const fn comparison_status(&self) -> i32 {
         match self {
             Self::AnalyticShapeDoesNotApply { .. } => SM_ERR,
@@ -683,95 +677,49 @@ impl core::fmt::Display for SolverFailure {
                 "offset surface {side}'s base (or, for an offset base, its base) is a {kind} \
                  surface, not of a B-spline class"
             ),
-            Self::CenterLineNotBSpline { fillet_geom } => write!(
-                f,
-                "the centre line of fillet geometry {} has no B-spline form",
-                fillet_geom.0
-            ),
-            Self::ClassificationEdgePointNotOnEdge => {
-                f.write_str("the classification put a point on an object that is not an edge")
-            }
+            Self::CenterLineNotBSpline { fillet_geom } => write!(f, "the centre line of fillet geometry {} has no B-spline form", fillet_geom.0),
+            Self::ClassificationEdgePointNotOnEdge => f.write_str("the classification put a point on an object that is not an edge"),
             Self::CliffCornerOnLastPiece => f.write_str(
                 "the last piece of the roll-over runs over a corner, with no split vertex to \
                  start the corner's support edge",
             ),
-            Self::ClippedIsoMissesSurface { radius } => write!(
-                f,
-                "at radius {radius} the iso curve does not meet the other offset surface"
-            ),
+            Self::ClippedIsoMissesSurface { radius } => write!(f, "at radius {radius} the iso curve does not meet the other offset surface"),
             Self::ClosedBlendDoesNotMeetItself { corner_type } => write!(
                 f,
                 "the corner of the closed roll-over ({corner_type:?}) is not one blend meeting \
                  itself"
             ),
-            Self::CornerDoesNotDropOnSideCurve => {
-                f.write_str("the corner point does not drop onto the side edge's curve")
-            }
-            Self::CornerVertexNotConverged => {
-                f.write_str("the solve of the roll-over's corner vertex did not converge")
-            }
-            Self::CrossSectionMissesSideSurface => {
-                f.write_str("the corner's cross section does not meet the extended side surface")
-            }
-            Self::CrossSectionNotFound => {
-                f.write_str("no cross section of the fillet was found on the plane")
-            }
-            Self::CrossSectionPointFailed { t } => write!(
-                f,
-                "the solve for the fillet's cross-section point on the plane at t = {t} failed"
-            ),
-            Self::CrossSectionPointNotFound { t } => write!(
-                f,
-                "no cross-section point of the fillet was found on the plane at t = {t}"
-            ),
-            Self::CrossingDoesNotDropOnEndSection => {
-                f.write_str("the rail's crossing does not drop onto the end section")
-            }
+            Self::CornerDoesNotDropOnSideCurve => f.write_str("the corner point does not drop onto the side edge's curve"),
+            Self::CornerVertexNotConverged => f.write_str("the solve of the roll-over's corner vertex did not converge"),
+            Self::CrossSectionMissesSideSurface => f.write_str("the corner's cross section does not meet the extended side surface"),
+            Self::CrossSectionNotFound => f.write_str("no cross section of the fillet was found on the plane"),
+            Self::CrossSectionPointFailed { t } => write!(f, "the solve for the fillet's cross-section point on the plane at t = {t} failed"),
+            Self::CrossSectionPointNotFound { t } => write!(f, "no cross-section point of the fillet was found on the plane at t = {t}"),
+            Self::CrossingDoesNotDropOnEndSection => f.write_str("the rail's crossing does not drop onto the end section"),
             Self::CrossingOffEndSection { distance, limit } => write!(
                 f,
                 "the rail's crossing drops onto the end section {distance} away, farther than \
                  {limit}"
             ),
-            Self::EdgeBoundsNoMaterial { edge } => write!(
-                f,
-                "edge {} bounds no material, so it is neither concave nor convex",
-                edge.index()
-            ),
-            Self::EdgeCurveCacheNotBuilt { edge } => write!(
-                f,
-                "the cache of the curve of edge {} could not be built",
-                edge.index()
-            ),
-            Self::EdgeCurveNotBSpline { edge, kind } => write!(
-                f,
-                "the {kind} curve of edge {edge:?} to fillet is not of a B-spline class"
-            ),
+            Self::EdgeBoundsNoMaterial { edge } => write!(f, "edge {} bounds no material, so it is neither concave nor convex", edge.index()),
+            Self::EdgeCurveCacheNotBuilt { edge } => write!(f, "the cache of the curve of edge {} could not be built", edge.index()),
+            Self::EdgeCurveNotBSpline { edge, kind } => write!(f, "the {kind} curve of edge {edge:?} to fillet is not of a B-spline class"),
             Self::EdgeEndOnAxis { side } => {
-                write!(
-                    f,
-                    "an end of the filleted edge lies on cylinder {side}'s axis"
-                )
+                write!(f, "an end of the filleted edge lies on cylinder {side}'s axis")
             }
-            Self::EdgeMiddleDoesNotDropOnRail => {
-                f.write_str("the filleted edge's middle does not drop onto the rail")
-            }
+            Self::EdgeMiddleDoesNotDropOnRail => f.write_str("the filleted edge's middle does not drop onto the rail"),
             Self::EdgeUseWithoutFace => f.write_str("an edge use of the body has no face"),
             Self::EdgeUseWithoutMate => f.write_str("an edge use of the body has no mate"),
             Self::EdgeWithoutVertex { edge } => {
                 write!(f, "edge {} of the body lacks a vertex", edge.index())
             }
             Self::EndCapNotPlane => f.write_str("the corner's end cap is not a plane"),
-            Self::ExtensionCornerMissing => {
-                f.write_str("the extension flags need a vertex's corner and no corners were given")
-            }
+            Self::ExtensionCornerMissing => f.write_str("the extension flags need a vertex's corner and no corners were given"),
             Self::FilletGeomWithoutCenterLine { fillet_geom } => {
                 write!(f, "fillet geometry {fillet_geom:?} has no centre line")
             }
             Self::FilletGeomWithoutRail { fillet_geom, side } => {
-                write!(
-                    f,
-                    "fillet geometry {fillet_geom:?} has no rail on side {side}"
-                )
+                write!(f, "fillet geometry {fillet_geom:?} has no rail on side {side}")
             }
             Self::FilletGeomWithoutSolver { fillet_geom } => {
                 write!(f, "fillet geometry {fillet_geom:?} names no fillet solver")
@@ -782,186 +730,88 @@ impl core::fmt::Display for SolverFailure {
             Self::FootNotFound { side } => {
                 write!(f, "the ball's centre has no foot on face {side}'s quadric")
             }
-            Self::GeneratorBuildsNoSurface => {
-                f.write_str("the base surface generator builds no surface")
+            Self::GeneratorBuildsNoSurface => f.write_str("the base surface generator builds no surface"),
+            Self::GnSideInputMissing { side, uv_curve } => {
+                write!(f, "the G^n section generator was given no {} for rail side {side}", if *uv_curve { "uv curve" } else { "surface" })
             }
-            Self::GnSideInputMissing { side, uv_curve } => write!(
-                f,
-                "the G^n section generator was given no {} for rail side {side}",
-                if *uv_curve { "uv curve" } else { "surface" }
-            ),
-            Self::GuessDoesNotDropOnSideEdge => {
-                f.write_str("the guess point does not drop onto the side edge")
-            }
+            Self::GuessDoesNotDropOnSideEdge => f.write_str("the guess point does not drop onto the side edge"),
             Self::IntersectionPointBeforeCurve { parameter } => write!(
                 f,
                 "a point the intersection traced has curve parameter {parameter}, before the \
                  curve's start"
             ),
             Self::JacobianNotLoaded => f.write_str("the solver's equations could not be loaded"),
-            Self::LeavePointDoesNotDropOnEdge => f.write_str(
-                "the point where the rail leaves its face does not drop onto the filleted edge",
-            ),
-            Self::NeighbourPointsNotFound => {
-                f.write_str("the intersection point has no stepped neighbour on either side")
-            }
-            Self::NoCenterLineTraced => {
-                f.write_str("the trace stepped no part of the fillet's centre line")
-            }
-            Self::NoSingleCurveFoot { count } => write!(
-                f,
-                "the nearest-point search on the curve found {count} points where one is needed"
-            ),
+            Self::LeavePointDoesNotDropOnEdge => f.write_str("the point where the rail leaves its face does not drop onto the filleted edge"),
+            Self::NeighbourPointsNotFound => f.write_str("the intersection point has no stepped neighbour on either side"),
+            Self::NoCenterLineTraced => f.write_str("the trace stepped no part of the fillet's centre line"),
+            Self::NoSingleCurveFoot { count } => write!(f, "the nearest-point search on the curve found {count} points where one is needed"),
             Self::NoTracePoints => f.write_str("the trace left no cross-section points"),
-            Self::OffsetNormalVanishes { side, u, v } => write!(
-                f,
-                "offset surface {side} has no normal at (u, v) = ({u}, {v})"
-            ),
-            Self::OffsetNormalsParallel => {
-                f.write_str("the offset surfaces' normals are parallel where the curve is to start")
-            }
-            Self::OffsetSurfaceMissing => {
-                f.write_str("the solver has not got both offset surfaces set")
-            }
-            Self::PiecesTooFarApart { distance, limit } => write!(
-                f,
-                "the pieces to blend are {distance} apart, farther than {limit}"
-            ),
+            Self::OffsetNormalVanishes { side, u, v } => write!(f, "offset surface {side} has no normal at (u, v) = ({u}, {v})"),
+            Self::OffsetNormalsParallel => f.write_str("the offset surfaces' normals are parallel where the curve is to start"),
+            Self::OffsetSurfaceMissing => f.write_str("the solver has not got both offset surfaces set"),
+            Self::PiecesTooFarApart { distance, limit } => write!(f, "the pieces to blend are {distance} apart, farther than {limit}"),
             Self::PointDoesNotDropOnSurface { side } => {
                 write!(f, "the point does not drop onto offset surface {side}")
             }
             Self::PointDropsOnNoFaceEdge => f.write_str("the point drops onto no edge of the face"),
-            Self::RadiusNotConstant { start, end } => write!(
-                f,
-                "the fillet's radius is {start} at its start and {end} at its end, not constant"
-            ),
+            Self::RadiusNotConstant { start, end } => write!(f, "the fillet's radius is {start} at its start and {end} at its end, not constant"),
             Self::RadiusVanishes { radius } => {
-                write!(
-                    f,
-                    "the fillet's radius {radius} is below the zero tolerance"
-                )
+                write!(f, "the fillet's radius {radius} is below the zero tolerance")
             }
-            Self::RailEdgeUseCount {
-                fillet_geom,
-                side,
-                count,
-            } => write!(
-                f,
-                "rail {side} of fillet geometry {fillet_geom:?} has {count} edge uses, not two"
-            ),
-            Self::RailEdgeUseMissing { rail } => write!(
-                f,
-                "rail {} of the fillet geometry lacks its primary edge use or that use's mate",
-                rail.index()
-            ),
+            Self::RailEdgeUseCount { fillet_geom, side, count } => {
+                write!(f, "rail {side} of fillet geometry {fillet_geom:?} has {count} edge uses, not two")
+            }
+            Self::RailEdgeUseMissing { rail } => {
+                write!(f, "rail {} of the fillet geometry lacks its primary edge use or that use's mate", rail.index())
+            }
             Self::RailMateWithoutUvCurve { fillet_geom, side } => write!(
                 f,
                 "the mate edge use of rail {side} of fillet geometry {fillet_geom:?} has no uv \
                  trim curve"
             ),
             Self::RailMissesSideEdge => f.write_str("the rail does not cross the side edge"),
-            Self::RailNotBSpline {
-                fillet_geom,
-                side,
-                kind,
-            } => write!(
+            Self::RailNotBSpline { fillet_geom, side, kind } => write!(
                 f,
                 "rail {side} of fillet geometry {fillet_geom:?} has a {kind} curve, not of a \
                  B-spline class"
             ),
             Self::RailNotClassified { which } => {
-                write!(
-                    f,
-                    "rail {which} of the roll-over has no curve classification"
-                )
+                write!(f, "rail {which} of the roll-over has no curve classification")
             }
             Self::RailTangentZero { t } => {
                 write!(f, "the rail's tangent has no length at t = {t}")
             }
-            Self::RailWithoutFace { rail } => write!(
-                f,
-                "rail {} of the fillet geometry records no original face",
-                rail.index()
-            ),
-            Self::RailWithoutUvCurve { rail } => write!(
-                f,
-                "rail {} of the fillet geometry has no uv curve on its face",
-                rail.index()
-            ),
-            Self::RolloverCornerMissing => {
-                f.write_str("the closed roll-over's start vertex has no corner")
+            Self::RailWithoutFace { rail } => write!(f, "rail {} of the fillet geometry records no original face", rail.index()),
+            Self::RailWithoutUvCurve { rail } => write!(f, "rail {} of the fillet geometry has no uv curve on its face", rail.index()),
+            Self::RolloverCornerMissing => f.write_str("the closed roll-over's start vertex has no corner"),
+            Self::RolloverHasNoFaceBeyond { edge } => write!(f, "side edge {} has no face beyond the rail's face to roll onto", edge.index()),
+            Self::RolloverIntervalNotAtEdge { index } => {
+                write!(f, "interval {index} of the roll-over rail's classification is not bounded by an edge")
             }
-            Self::RolloverHasNoFaceBeyond { edge } => write!(
-                f,
-                "side edge {} has no face beyond the rail's face to roll onto",
-                edge.index()
-            ),
-            Self::RolloverIntervalNotAtEdge { index } => write!(
-                f,
-                "interval {index} of the roll-over rail's classification is not bounded by an edge"
-            ),
-            Self::ShortIntervalsNotRemoved { count } => write!(
-                f,
-                "{count} short intervals of the rail's classification could not be removed"
-            ),
-            Self::SideEdgeNotOnRailFace => {
-                f.write_str("the side edge has no edge use on the rail's face")
-            }
-            Self::SideSurfaceMissesEndPlane => f.write_str(
-                "the side surface and the plane through the side curve's end do not meet",
-            ),
+            Self::ShortIntervalsNotRemoved { count } => write!(f, "{count} short intervals of the rail's classification could not be removed"),
+            Self::SideEdgeNotOnRailFace => f.write_str("the side edge has no edge use on the rail's face"),
+            Self::SideSurfaceMissesEndPlane => f.write_str("the side surface and the plane through the side curve's end do not meet"),
             Self::SolverEdgeUseMissing { index } => {
-                write!(
-                    f,
-                    "the solver has no edge use {index} of the edge to fillet"
-                )
+                write!(f, "the solver has no edge use {index} of the edge to fillet")
             }
-            Self::SpineStationNotFound => {
-                f.write_str("the circular spine has no station in the point's half-plane")
-            }
-            Self::SplitPointDoesNotDropOnRail { tol } => write!(
-                f,
-                "the split point does not drop onto the rail at 1, 10 or 20 times {tol}"
-            ),
-            Self::SupportCurveMissesSurface => {
-                f.write_str("the support edge's curve does not meet the fillet surface ending it")
-            }
-            Self::SupportEndOffCurve { at_end } => write!(
-                f,
-                "the support edge's {} does not drop onto its curve",
-                end(*at_end)
-            ),
-            Self::SupportIntersectionFailed => {
-                f.write_str("the intersection of the support edge's fillet surfaces failed")
-            }
-            Self::SupportSurfacesDoNotMeet => {
-                f.write_str("the support edge's fillet surfaces do not meet")
-            }
+            Self::SpineStationNotFound => f.write_str("the circular spine has no station in the point's half-plane"),
+            Self::SplitPointDoesNotDropOnRail { tol } => write!(f, "the split point does not drop onto the rail at 1, 10 or 20 times {tol}"),
+            Self::SupportCurveMissesSurface => f.write_str("the support edge's curve does not meet the fillet surface ending it"),
+            Self::SupportEndOffCurve { at_end } => write!(f, "the support edge's {} does not drop onto its curve", end(*at_end)),
+            Self::SupportIntersectionFailed => f.write_str("the intersection of the support edge's fillet surfaces failed"),
+            Self::SupportSurfacesDoNotMeet => f.write_str("the support edge's fillet surfaces do not meet"),
             Self::SurfaceCacheNotBuilt => f.write_str("the surface's cache could not be built"),
-            Self::SweepAngleNearHalfTurn { angle } => write!(
-                f,
-                "the fillet's section turns through {angle} radians, about half a turn or more"
-            ),
+            Self::SweepAngleNearHalfTurn { angle } => write!(f, "the fillet's section turns through {angle} radians, about half a turn or more"),
             Self::SweepAngleTooSmall { angle } => {
                 write!(f, "the fillet's section turns through only {angle} radians")
             }
-            Self::TangentRolloverUnhandled => {
-                f.write_str("a side edge rolls over tangentially, which is not handled")
-            }
-            Self::TooManySolverValues { limit } => write!(
-                f,
-                "the solver solves for more further values than a fillet point holds ({limit})"
-            ),
-            Self::TraceEndOffBall { deviation, tol } => write!(
-                f,
-                "an end of the trace lies {deviation} off the ball, farther than {tol}"
-            ),
+            Self::TangentRolloverUnhandled => f.write_str("a side edge rolls over tangentially, which is not handled"),
+            Self::TooManySolverValues { limit } => write!(f, "the solver solves for more further values than a fillet point holds ({limit})"),
+            Self::TraceEndOffBall { deviation, tol } => write!(f, "an end of the trace lies {deviation} off the ball, farther than {tol}"),
             Self::TraceLoopLimit { limit } => {
                 write!(f, "the trace did not finish within {limit} passes")
             }
-            Self::TraceTouchesBoundaryAgain => {
-                f.write_str("the trace touched a base surface's boundary a second time")
-            }
+            Self::TraceTouchesBoundaryAgain => f.write_str("the trace touched a base surface's boundary a second time"),
             Self::VertexUseWithoutVertex => f.write_str("a vertex use of the body has no vertex"),
         }
     }

@@ -10,6 +10,7 @@
 //! its loop. Which face or hole a pick means is the application's. Ops sequences the kernel's
 //! calls and compares what they return; it computes nothing.
 
+use solidcore::EntityRef;
 use solidcore::curve::curve::Curve;
 use solidcore::geom::extent1d::Extent1d;
 use solidcore::geom::tol::USE_DEFAULT;
@@ -17,11 +18,9 @@ use solidcore::geom::vector3d::Point3;
 use solidcore::kernel::Kernel;
 use solidcore::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use solidcore::surface::surface::SurfaceKind;
-use solidcore::topology::brep::p2::{copy_source_ref, CopyNotifyState};
-use solidcore::topology::brep::p3::{
-    brep_copy_mapped, delete_face, new_brep, with_kernel_callbacks, DeleteFaceOptions,
-};
-use solidcore::topology::brep::p5::{make_edge_in_face, EdgeInFace};
+use solidcore::topology::brep::p2::{CopyNotifyState, copy_source_ref};
+use solidcore::topology::brep::p3::{DeleteFaceOptions, brep_copy_mapped, delete_face, new_brep, with_kernel_callbacks};
+use solidcore::topology::brep::p5::{EdgeInFace, make_edge_in_face};
 use solidcore::topology::brep::p7::copy_faces_from;
 use solidcore::topology::brep::p9::make_vertex_loop;
 use solidcore::topology::brep::sheet::face_on;
@@ -29,11 +28,10 @@ use solidcore::topology::edgeuse::p1 as eu_p1;
 use solidcore::topology::face::{p1 as face_p1, p2 as face_p2};
 use solidcore::topology::loopuse::{loop_edges, loop_loopuses, loop_uv_span, notify_ref};
 use solidcore::topology::topology_traverser::Marks;
-use solidcore::topology::{edge, Brep, EdgeId, FaceId, LoopId};
-use solidcore::EntityRef;
+use solidcore::topology::{Brep, EdgeId, FaceId, LoopId, edge};
 use solidcore_convert::brep::Order;
 
-use crate::body::{copy_attributes, copy_attributes_within, upward, Body};
+use crate::body::{Body, copy_attributes, copy_attributes_within, upward};
 use crate::error::status;
 use crate::session::run_on;
 use crate::split::copies_of;
@@ -82,18 +80,7 @@ fn pieces_of(b: &Brep, l: LoopId) -> solidcore::Result<Option<Vec<Piece>>> {
         let same = eu_p1::orientation(b, eu)? == OrientType::Same;
         let (p0, p1) = (b.vertex(v0)?.point, b.vertex(v1)?.point);
         let (from, to) = if same { (p0, p1) } else { (p1, p0) };
-        out.push(Piece {
-            edge: e,
-            orient: if same {
-                OrientType::Same
-            } else {
-                OrientType::Opposite
-            },
-            from,
-            to,
-            curve,
-            interval: ed.interval,
-        });
+        out.push(Piece { edge: e, orient: if same { OrientType::Same } else { OrientType::Opposite }, from, to, curve, interval: ed.interval });
     }
     Ok((!out.is_empty()).then_some(out))
 }
@@ -111,13 +98,7 @@ fn is_disc(b: &Brep, f: FaceId, made: &[EdgeId]) -> solidcore::Result<bool> {
 /// The hole `pieces` (edges of `src`, or of `r` itself for `None`) rebuilt in `face` of `r`:
 /// vertices and edges made in the face, the face the closed loop splits off inside it deleted.
 /// `face` becomes the face that keeps the rest.
-fn rebuild_hole(
-    k: &mut Kernel,
-    src: Option<&Brep>,
-    r: &mut Brep,
-    face: &mut FaceId,
-    pieces: &[Piece],
-) -> solidcore::Result<Result<()>> {
+fn rebuild_hole(k: &mut Kernel, src: Option<&Brep>, r: &mut Brep, face: &mut FaceId, pieces: &[Piece]) -> solidcore::Result<Result<()>> {
     let Some(first_piece) = pieces.first() else {
         return Ok(Err(hole_refused()));
     };
@@ -126,9 +107,7 @@ fn rebuild_hole(
     let tol = r.tolerance();
     // each edit notifies through the kernel's callbacks with the body's own attributes
     let vertex_loop = |k: &mut Kernel, r: &mut Brep, face: FaceId, at: Point3| {
-        with_kernel_callbacks(k, r, |_, r, env| {
-            make_vertex_loop(r, face, at, OrientType::Opposite, env)
-        })
+        with_kernel_callbacks(k, r, |_, r, env| make_vertex_loop(r, face, at, OrientType::Opposite, env))
     };
     let done = (|| -> solidcore::Result<Result<()>> {
         let (_, first) = match vertex_loop(k, r, *face, first_piece.from) {
@@ -150,21 +129,7 @@ fn rebuild_hole(
             };
             let curve = p.curve.copy(k)?;
             let mut out = EdgeInFace::default();
-            if let Err(e) = make_edge_in_face(
-                k,
-                r,
-                true,
-                Some(*face),
-                Some(at),
-                Some(next),
-                curve,
-                None,
-                p.interval,
-                p.orient,
-                tol,
-                &mut out,
-                None,
-            ) {
+            if let Err(e) = make_edge_in_face(k, r, true, Some(*face), Some(at), Some(next), curve, None, p.interval, p.orient, tol, &mut out, None) {
                 return Ok(Err(status(e)));
             }
             let Some(e) = out.edge else {
@@ -197,10 +162,7 @@ fn rebuild_hole(
         let rest = if disc == split { *face } else { split };
         let deleted = with_kernel_callbacks(k, r, |k, r, env| {
             let mut marks = Marks::default();
-            let options = DeleteFaceOptions {
-                delete_edges_vertices: false,
-                ..DeleteFaceOptions::default()
-            };
+            let options = DeleteFaceOptions { delete_edges_vertices: false, ..DeleteFaceOptions::default() };
             delete_face(k, r, env, &mut marks, disc, options)
         });
         if let Err(e) = deleted {
@@ -229,14 +191,7 @@ fn rebuild_hole(
 /// - [`Error::Empty`]: the face not copied out as one face;
 /// - [`Error::Exception`]: a kept hole that does not close round one disc when rebuilt;
 /// - the kernel's errors.
-pub fn untrim_face(
-    body: &Body,
-    order: &Order,
-    face: usize,
-    holes: Holes<'_>,
-    outer: bool,
-    in_place: bool,
-) -> Result<Body> {
+pub fn untrim_face(body: &Body, order: &Order, face: usize, holes: Holes<'_>, outer: bool, in_place: bool) -> Result<Body> {
     let src = *order.faces.get(face).ok_or(Error::Argument)?;
     let along: Option<Vec<EdgeId>> = match holes {
         Holes::All => None,
@@ -268,9 +223,7 @@ pub fn untrim_face(
                 EntityRef::Edge(x) => Some(x),
                 _ => None,
             };
-            let Some([src]) = copies_of(&map, &[src], EntityRef::Face, face)
-                .and_then(|v| <[FaceId; 1]>::try_from(v).ok())
-            else {
+            let Some([src]) = copies_of(&map, &[src], EntityRef::Face, face).and_then(|v| <[FaceId; 1]>::try_from(v).ok()) else {
                 return Ok(Err(Error::Argument));
             };
             let along = match &along {
@@ -284,12 +237,8 @@ pub fn untrim_face(
         };
         // the holes taken away, as places among the face's inner loops (a copy out of the body
         // keeps its loops' order): all of them, or the one each edge lies on
-        let inner_of = |b: &Brep, f: FaceId| -> solidcore::Result<Vec<LoopId>> {
-            Ok(face_p2::loops(b, f, false, None)?
-                .into_iter()
-                .skip(1)
-                .collect())
-        };
+        let inner_of =
+            |b: &Brep, f: FaceId| -> solidcore::Result<Vec<LoopId>> { Ok(face_p2::loops(b, f, false, None)?.into_iter().skip(1).collect()) };
         let source_inner = inner_of(&whole, src)?;
         let mut removed_at: Vec<usize> = Vec::new();
         match &along {
@@ -323,16 +272,7 @@ pub fn untrim_face(
             let copied = {
                 let mut state = CopyNotifyState::with_attributes_of(&mut whole, &mut w)?;
                 let this_face = |f: FaceId| notify_ref(EntityRef::Face(f));
-                let copied = copy_faces_from(
-                    k,
-                    &mut whole,
-                    &[src],
-                    &mut w,
-                    true,
-                    &copy_source_ref,
-                    &this_face,
-                    &mut state.env(None),
-                );
+                let copied = copy_faces_from(k, &mut whole, &[src], &mut w, true, &copy_source_ref, &this_face, &mut state.env(None));
                 state.restore_attributes(&mut whole, &mut w)?;
                 copied
             };
@@ -353,10 +293,7 @@ pub fn untrim_face(
         if inner.len() != source_inner.len() {
             return Ok(Err(Error::Empty));
         }
-        let removed: Vec<LoopId> = removed_at
-            .iter()
-            .filter_map(|&i| inner.get(i).copied())
-            .collect();
+        let removed: Vec<LoopId> = removed_at.iter().filter_map(|&i| inner.get(i).copied()).collect();
         if !outer {
             for &l in &removed {
                 // a hole whose edges another face of the body uses is no hole of a sheet
@@ -435,10 +372,7 @@ pub fn untrim_face(
         w.set_editing_enabled(true);
         let deleted = with_kernel_callbacks(k, &mut w, |k, w, env| {
             let mut marks = Marks::default();
-            let options = DeleteFaceOptions {
-                delete_edges_vertices: true,
-                ..DeleteFaceOptions::default()
-            };
+            let options = DeleteFaceOptions { delete_edges_vertices: true, ..DeleteFaceOptions::default() };
             delete_face(k, w, env, &mut marks, f, options)
         });
         w.set_editing_enabled(editing);

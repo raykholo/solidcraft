@@ -33,9 +33,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use solidcore::query::edge_turn::{convex_at, crease_closings, turn_at};
-use solidcore::query::tangent_edge::{tangent_all_along, Tangency};
-use solidcore::topology::edgeuse::{p1 as eu1, p3 as eu3};
+use solidcore::query::tangent_edge::{Tangency, tangent_all_along};
 use solidcore::topology::VertexId;
+use solidcore::topology::edgeuse::{p1 as eu1, p3 as eu3};
 use solidcore::topology::{edge, face, vertex};
 use solidcore::{Brep, EdgeId, FaceId, Kernel, SolidError};
 
@@ -76,11 +76,7 @@ impl ChainAngles {
     /// [`crate::blend::tangent_chain`].
     #[must_use]
     pub const fn one(angle: f64) -> Self {
-        Self {
-            join: angle,
-            smooth: angle,
-            stop_where_creases_close: false,
-        }
+        Self { join: angle, smooth: angle, stop_where_creases_close: false }
     }
 }
 
@@ -90,13 +86,7 @@ struct Smooth {
 }
 
 impl Smooth {
-    fn of(
-        &mut self,
-        k: &Kernel,
-        b: &mut Brep,
-        e: EdgeId,
-        angle: f64,
-    ) -> solidcore::Result<Option<Tangency>> {
+    fn of(&mut self, k: &Kernel, b: &mut Brep, e: EdgeId, angle: f64) -> solidcore::Result<Option<Tangency>> {
         if let Some(t) = self.known.get(&e) {
             return Ok(*t);
         }
@@ -147,9 +137,7 @@ fn between_curved(b: &Brep, e: EdgeId) -> solidcore::Result<bool> {
         return Ok(false);
     };
     let curved = |f: FaceId| -> solidcore::Result<bool> {
-        Ok(face::p2::surface(b, f)?.is_some_and(|s| {
-            !matches!(s.kind(), solidcore::surface::surface::SurfaceKind::Plane(_))
-        }))
+        Ok(face::p2::surface(b, f)?.is_some_and(|s| !matches!(s.kind(), solidcore::surface::surface::SurfaceKind::Plane(_))))
     };
     Ok(curved(a)? && curved(c)?)
 }
@@ -197,9 +185,7 @@ pub(crate) fn edge_walk(
     }
     // each edge's record index, for the candidates' order
     let index: BTreeMap<EdgeId, usize> = list.iter().enumerate().map(|(i, &e)| (e, i)).collect();
-    let mut smooth = Smooth {
-        known: BTreeMap::new(),
-    };
+    let mut smooth = Smooth { known: BTreeMap::new() };
     let mut undecided: Vec<EdgeId> = Vec::new();
     // the vertices where a crease closes, found the first time a walk asks
     let mut closings: Option<Vec<VertexId>> = None;
@@ -222,8 +208,7 @@ pub(crate) fn edge_walk(
                     continue;
                 }
                 // the same two faces past a point where they touch: the crease closes there
-                if angles.stop_where_creases_close && same_faces(b, e, f)? && between_curved(b, e)?
-                {
+                if angles.stop_where_creases_close && same_faces(b, e, f)? && between_curved(b, e)? {
                     if closings.is_none() {
                         closings = Some(crease_closings(k, b, angles.smooth)?);
                     }
@@ -252,8 +237,7 @@ pub(crate) fn edge_walk(
             }
         }
     }
-    let indices =
-        |of: &[EdgeId]| -> Option<Vec<usize>> { of.iter().map(|&e| index_of(list, e)).collect() };
+    let indices = |of: &[EdgeId]| -> Option<Vec<usize>> { of.iter().map(|&e| index_of(list, e)).collect() };
     Ok(match (indices(&chain), indices(&undecided)) {
         (Some(members), Some(undecided)) => Ok(Chain { members, undecided }),
         _ => Err(Error::Exception),
@@ -294,10 +278,7 @@ pub(crate) fn turned_over(
     // each picked edge's two ends (one for a closed edge, none for a ring)
     let mut ends: Vec<Vec<VertexId>> = Vec::with_capacity(picked.len());
     for &e in &picked {
-        let mut at: Vec<VertexId> = [edge::start_vertex(b, e)?, edge::end_vertex(b, e)?]
-            .into_iter()
-            .flatten()
-            .collect();
+        let mut at: Vec<VertexId> = [edge::start_vertex(b, e)?, edge::end_vertex(b, e)?].into_iter().flatten().collect();
         at.dedup();
         ends.push(at);
     }
@@ -305,15 +286,13 @@ pub(crate) fn turned_over(
     // `folded`), `e` convex there and `f` concave, when `pair` is true;
     // running on from it (within the angle), both concave there, when it is false
     let meets = |b: &mut Brep, e: EdgeId, f: EdgeId, v: VertexId, pair: bool| {
-        let tangent =
-            turn_at(k, b, e, f, v)?.is_some_and(|t| if pair { t > folded } else { t < angle });
+        let tangent = turn_at(k, b, e, f, v)?.is_some_and(|t| if pair { t > folded } else { t < angle });
         if e == f || !tangent {
             return Ok::<_, SolidError>(false);
         }
         give_trims(k, b, e)?;
         give_trims(k, b, f)?;
-        Ok(convex_at(k, b, e, v, angle)? == Some(pair)
-            && convex_at(k, b, f, v, angle)? == Some(false))
+        Ok(convex_at(k, b, e, v, angle)? == Some(pair) && convex_at(k, b, f, v, angle)? == Some(false))
     };
     let mut second = vec![false; picked.len()];
     for (a, (&e, at)) in picked.iter().zip(&ends).enumerate() {
@@ -364,12 +343,7 @@ pub(crate) fn turned_over(
 /// [`Error::Argument`] for no edges, an angle as for [`crate::blend::tangent_chain`], or an
 /// index past the order or naming an edge the body does not have; the kernel's refusals (an
 /// edge's curve that cannot be evaluated).
-pub fn curve_chain_ordered(
-    body: &Body,
-    order: &Order,
-    edges: &[usize],
-    angle: f64,
-) -> Result<Chain> {
+pub fn curve_chain_ordered(body: &Body, order: &Order, edges: &[usize], angle: f64) -> Result<Chain> {
     if edges.is_empty() || !angle_ok(angle) {
         return Err(Error::Argument);
     }
@@ -387,8 +361,7 @@ pub fn curve_chain_ordered(
                 _ => return Ok(Err(Error::Argument)),
             }
         }
-        let index: BTreeMap<EdgeId, usize> =
-            list.iter().enumerate().map(|(i, &e)| (e, i)).collect();
+        let index: BTreeMap<EdgeId, usize> = list.iter().enumerate().map(|(i, &e)| (e, i)).collect();
         let mut next = 0;
         while let Some(&e) = chain.get(next) {
             next += 1;
@@ -416,10 +389,7 @@ pub fn curve_chain_ordered(
         }
         let members: Option<Vec<usize>> = chain.iter().map(|&e| index_of(&list, e)).collect();
         Ok(match members {
-            Some(members) => Ok(Chain {
-                members,
-                undecided: Vec::new(),
-            }),
+            Some(members) => Ok(Chain { members, undecided: Vec::new() }),
             None => Err(Error::Exception),
         })
     })?
@@ -434,12 +404,7 @@ pub fn curve_chain_ordered(
 /// # Errors
 /// [`Error::Argument`] for an angle as for [`crate::blend::tangent_chain`] or an index past the
 /// order; the kernel's refusals as for [`crate::blend::tangent_chain`].
-pub fn edges_smooth_ordered(
-    body: &Body,
-    order: &Order,
-    edges: &[usize],
-    angle: f64,
-) -> Result<Vec<Option<bool>>> {
+pub fn edges_smooth_ordered(body: &Body, order: &Order, edges: &[usize], angle: f64) -> Result<Vec<Option<bool>>> {
     if !angle_ok(angle) {
         return Err(Error::Argument);
     }
@@ -448,9 +413,7 @@ pub fn edges_smooth_ordered(
     }
     let (copy, mapped) = body.copy_with_order(order)?;
     with_body("edges_smooth_ordered", &copy, |k, b| {
-        let mut smooth = Smooth {
-            known: BTreeMap::new(),
-        };
+        let mut smooth = Smooth { known: BTreeMap::new() };
         let mut out = Vec::with_capacity(edges.len());
         for &i in edges {
             let Some(&e) = mapped.edges.get(i) else {
@@ -476,11 +439,7 @@ pub fn edges_smooth_ordered(
 /// # Errors
 /// [`Error::Argument`] for an index past the order; the kernel's refusals as for
 /// [`crate::blend::tangent_chain`].
-pub fn blend_finds_smooth_ordered(
-    body: &Body,
-    order: &Order,
-    edges: &[usize],
-) -> Result<Vec<bool>> {
+pub fn blend_finds_smooth_ordered(body: &Body, order: &Order, edges: &[usize]) -> Result<Vec<bool>> {
     if edges.is_empty() {
         return Ok(Vec::new());
     }
@@ -505,12 +464,7 @@ pub fn blend_finds_smooth_ordered(
 /// [`Error::Argument`] for no faces, an angle as for [`crate::blend::tangent_chain`], or an
 /// index past the order or naming a face the body does not have; the kernel's refusals as for
 /// [`crate::blend::tangent_chain`].
-pub fn tangent_face_chain_ordered(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-    angle: f64,
-) -> Result<Chain> {
+pub fn tangent_face_chain_ordered(body: &Body, order: &Order, faces: &[usize], angle: f64) -> Result<Chain> {
     if faces.is_empty() || !angle_ok(angle) {
         return Err(Error::Argument);
     }
@@ -529,11 +483,8 @@ pub fn tangent_face_chain_ordered(
                 _ => return Ok(Err(Error::Argument)),
             }
         }
-        let index: BTreeMap<EdgeId, usize> =
-            edge_list.iter().enumerate().map(|(i, &e)| (e, i)).collect();
-        let mut smooth = Smooth {
-            known: BTreeMap::new(),
-        };
+        let index: BTreeMap<EdgeId, usize> = edge_list.iter().enumerate().map(|(i, &e)| (e, i)).collect();
+        let mut smooth = Smooth { known: BTreeMap::new() };
         let mut undecided: Vec<EdgeId> = Vec::new();
         let mut next = 0;
         while let Some(&f) = chain.get(next) {
@@ -567,8 +518,7 @@ pub fn tangent_face_chain_ordered(
             }
         }
         let members: Option<Vec<usize>> = chain.iter().map(|&f| index_of(&face_list, f)).collect();
-        let undecided: Option<Vec<usize>> =
-            undecided.iter().map(|&e| index_of(&edge_list, e)).collect();
+        let undecided: Option<Vec<usize>> = undecided.iter().map(|&e| index_of(&edge_list, e)).collect();
         Ok(match (members, undecided) {
             (Some(members), Some(undecided)) => Ok(Chain { members, undecided }),
             _ => Err(Error::Exception),
@@ -582,7 +532,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::tangent_face_chain_ordered;
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
 
     thread_local! {
         /// Edges [`super::Smooth::of`] decided on this thread (not those it already knew).
@@ -599,10 +549,7 @@ mod tests {
     fn a_face_walk_decides_only_the_edges_that_can_join_a_face() {
         let half_turn = std::f64::consts::FRAC_PI_2;
         let profile = [
-            Curve::Line {
-                start: [0.0, 0.0, 0.0],
-                end: [20.0, 0.0, 0.0],
-            },
+            Curve::Line { start: [0.0, 0.0, 0.0], end: [20.0, 0.0, 0.0] },
             Curve::Arc {
                 center: [20.0, 5.0, 0.0],
                 axis: [0.0, 0.0, 1.0],
@@ -611,10 +558,7 @@ mod tests {
                 start: -half_turn,
                 end: half_turn,
             },
-            Curve::Line {
-                start: [20.0, 10.0, 0.0],
-                end: [0.0, 10.0, 0.0],
-            },
+            Curve::Line { start: [20.0, 10.0, 0.0], end: [0.0, 10.0, 0.0] },
             Curve::Arc {
                 center: [0.0, 5.0, 0.0],
                 axis: [0.0, 0.0, 1.0],
@@ -624,15 +568,7 @@ mod tests {
                 end: 3.0 * half_turn,
             },
         ];
-        let sheet = extrude(
-            &profile,
-            [0.0, 0.0, 1.0],
-            4.0,
-            0.0,
-            DraftCorner::default(),
-            false,
-        )
-        .unwrap();
+        let sheet = extrude(&profile, [0.0, 0.0, 1.0], 4.0, 0.0, DraftCorner::default(), false).unwrap();
         let (record, order) = sheet.to_record().unwrap();
         assert_eq!(record.faces.len(), 4);
         // SolidCraft's smooth-edge angle: half a degree

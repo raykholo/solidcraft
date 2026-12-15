@@ -10,16 +10,16 @@
 
 use crate::blend::fillet_section::interval::Ivl;
 use crate::error::surface::SurfaceFailure;
-use crate::error::{Failure, Result, SolidError, SM_ERR};
-use crate::geom::axis2_placement::{axes_are_orthonormal, Axis2Placement};
+use crate::error::{Failure, Result, SM_ERR, SolidError};
+use crate::geom::axis2_placement::{Axis2Placement, axes_are_orthonormal};
 use crate::geom::extent2d::Extent2d;
 use crate::kernel::{CancelToken, Kernel};
 use crate::math::det;
-use crate::math::{Vec2, Vec3, PI};
+use crate::math::{PI, Vec2, Vec3};
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface::BSplineSurface;
 use crate::nurbs::knots::MAX_DEGREE;
-use crate::nurbs::math::{gamma, NOW, NOZ};
+use crate::nurbs::math::{NOW, NOZ, gamma};
 use crate::nurbs::srf_tool::p1::decompose_to_bez;
 use crate::surface::cone::Cone;
 use crate::surface::plane::Plane;
@@ -87,22 +87,12 @@ impl Implicit {
         };
         match *self {
             Self::Plane { origin, normal } => (x - origin).dot(normal).abs(),
-            Self::Cone {
-                origin,
-                axis,
-                radius,
-                tan_angle,
-            } => {
+            Self::Cone { origin, axis, radius, tan_angle } => {
                 let (h, rho) = about(origin, axis);
                 (rho - (radius + tan_angle * h)).abs() / (1.0 + tan_angle * tan_angle).sqrt()
             }
             Self::Sphere { centre, radius } => ((x - centre).length() - radius).abs(),
-            Self::Torus {
-                centre,
-                axis,
-                major,
-                minor,
-            } => {
+            Self::Torus { centre, axis, major, minor } => {
                 let (h, rho) = about(centre, axis);
                 let (a, b) = (rho - major, h);
                 ((a * a + b * b).sqrt() - minor).abs()
@@ -143,8 +133,7 @@ impl BPoly {
             for j in 0..=self.q {
                 for k in 0..=o.p {
                     for l in 0..=o.q {
-                        let f = binom(self.p, i) * binom(o.p, k) / binom(p, i + k)
-                            * (binom(self.q, j) * binom(o.q, l) / binom(q, j + l));
+                        let f = binom(self.p, i) * binom(o.p, k) / binom(p, i + k) * (binom(self.q, j) * binom(o.q, l) / binom(q, j + l));
                         if let Some(x) = c.get_mut((i + k) * (q + 1) + j + l) {
                             *x += f * self.at(i, j) * o.at(k, l);
                         }
@@ -157,16 +146,7 @@ impl BPoly {
 
     /// `a self + b o`, of the same degrees.
     fn combine(&self, a: f64, o: &Self, b: f64) -> Self {
-        Self {
-            p: self.p,
-            q: self.q,
-            c: self
-                .c
-                .iter()
-                .zip(&o.c)
-                .map(|(x, y)| a * x + b * y)
-                .collect(),
-        }
+        Self { p: self.p, q: self.q, c: self.c.iter().zip(&o.c).map(|(x, y)| a * x + b * y).collect() }
     }
 
     fn max_abs(&self) -> f64 {
@@ -175,20 +155,12 @@ impl BPoly {
 
     /// Each coefficient's absolute value.
     fn abs(&self) -> Self {
-        Self {
-            p: self.p,
-            q: self.q,
-            c: self.c.iter().map(|x| x.abs()).collect(),
-        }
+        Self { p: self.p, q: self.q, c: self.c.iter().map(|x| x.abs()).collect() }
     }
 
     /// Each coefficient times `s`.
     fn scaled(&self, s: f64) -> Self {
-        Self {
-            p: self.p,
-            q: self.q,
-            c: self.c.iter().map(|x| x * s).collect(),
-        }
+        Self { p: self.p, q: self.q, c: self.c.iter().map(|x| x * s).collect() }
     }
 }
 
@@ -232,26 +204,10 @@ pub fn lies_on_conic(form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
     // not normal) is `Ok(false)`.
     let finite3 = |v: Vec3| v.x.is_finite() && v.y.is_finite() && v.z.is_finite();
     let (origin, weight, forms_finite) = match *c {
-        ConicSection::Sweep {
-            origin,
-            weight,
-            forms,
-            offsets,
-        } => (
-            origin,
-            weight,
-            forms.into_iter().all(finite3) && offsets.iter().all(|o| o.is_finite()),
-        ),
-        ConicSection::Turn {
-            origin,
-            axis,
-            weight,
-            forms,
-        } => (
-            origin,
-            weight,
-            finite3(axis) && forms.iter().flatten().all(|f| f.is_finite()),
-        ),
+        ConicSection::Sweep { origin, weight, forms, offsets } => {
+            (origin, weight, forms.into_iter().all(finite3) && offsets.iter().all(|o| o.is_finite()))
+        }
+        ConicSection::Turn { origin, axis, weight, forms } => (origin, weight, finite3(axis) && forms.iter().flatten().all(|f| f.is_finite())),
     };
     let weight_of = |c: &crate::nurbs::math::CPoint| if c.w == NOW { 1.0 } else { c.w };
     let finite_control = |c: &crate::nurbs::math::CPoint| {
@@ -259,18 +215,11 @@ pub fn lies_on_conic(form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
         c.x.is_finite() && c.y.is_finite() && z.is_finite() && weight_of(c).is_finite()
     };
     if let Some(nurb) = form.gw_nurb() {
-        let finite = finite3(origin)
-            && weight.is_finite()
-            && forms_finite
-            && nurb.rows().flatten().all(finite_control);
+        let finite = finite3(origin) && weight.is_finite() && forms_finite && nurb.rows().flatten().all(finite_control);
         if !finite {
-            return Err(SolidError::invalid_input(
-                OP_CONIC,
-                "a section or control point value that is not a number",
-            ));
+            return Err(SolidError::invalid_input(OP_CONIC, "a section or control point value that is not a number"));
         }
-        let checkable = (4.0 * weight * weight).is_normal()
-            && nurb.rows().flatten().all(|c| weight_of(c) > 0.0);
+        let checkable = (4.0 * weight * weight).is_normal() && nurb.rows().flatten().all(|c| weight_of(c) > 0.0);
         if !checkable {
             return Ok(false);
         }
@@ -283,11 +232,7 @@ pub fn lies_on_conic(form: &BSplineSurface, c: &ConicSection) -> Result<bool> {
         // `WEIGHT_MAX`], but a net built with `from_nurb` is not checked there. The Bézier
         // patches' weights are convex combinations of the net's, so none is smaller, and a
         // product of two of them stays 2^52 above the least normal.
-        let least = nurb
-            .rows()
-            .flatten()
-            .map(weight_of)
-            .fold(f64::INFINITY, f64::min);
+        let least = nurb.rows().flatten().map(weight_of).fold(f64::INFINITY, f64::min);
         if !(least * least * f64::EPSILON).is_normal() {
             return Ok(false);
         }
@@ -350,21 +295,11 @@ const CONIC_DEGREE_MAX: usize = 4;
 /// An equation a Bézier patch's points are checked against: its residual on a patch of degrees
 /// `p`, `q` with control points `points` (row by row, homogeneous where rational).
 trait PatchEquation {
-    fn residual<'a>(
-        &self,
-        p: usize,
-        q: usize,
-        points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
-    ) -> Residual;
+    fn residual<'a>(&self, p: usize, q: usize, points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>) -> Residual;
 }
 
 impl PatchEquation for Implicit {
-    fn residual<'a>(
-        &self,
-        p: usize,
-        q: usize,
-        points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
-    ) -> Residual {
+    fn residual<'a>(&self, p: usize, q: usize, points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>) -> Residual {
         bezier_residual(p, q, points, self)
     }
 }
@@ -372,11 +307,7 @@ impl PatchEquation for Implicit {
 /// [`lies_on`] and [`lies_on_conic`]: every Bézier patch of `form`'s residual of `e` within its
 /// rounding.
 fn every_patch_on(form: &BSplineSurface, e: &impl PatchEquation, op: &'static str) -> Result<bool> {
-    let nurb = form.gw_nurb().ok_or_else(|| {
-        Failure::new(op, SurfaceFailure::NoNurb)
-            .with_status(SM_ERR)
-            .into_error()
-    })?;
+    let nurb = form.gw_nurb().ok_or_else(|| Failure::new(op, SurfaceFailure::NoNurb).with_status(SM_ERR).into_error())?;
     for row in decompose_to_bez(nurb)? {
         for patch in row {
             let (p, q) = patch.degrees();
@@ -454,11 +385,7 @@ impl ConicSection {
         let m = power_of_two_near(1.0 / self.largest_form());
         let ok = |v: f64| v == 0.0 || (m * v).is_normal();
         match *self {
-            Self::Sweep { forms, offsets, .. } => forms
-                .iter()
-                .flat_map(|v| [v.x, v.y, v.z])
-                .chain(offsets)
-                .all(ok),
+            Self::Sweep { forms, offsets, .. } => forms.iter().flat_map(|v| [v.x, v.y, v.z]).chain(offsets).all(ok),
             Self::Turn { forms, .. } => forms.iter().flatten().copied().all(ok),
         }
     }
@@ -481,11 +408,7 @@ impl ConicSection {
     /// The largest magnitude among the section's forms and offsets.
     fn largest_form(&self) -> f64 {
         match *self {
-            Self::Sweep { forms, offsets, .. } => forms
-                .iter()
-                .flat_map(|v| [v.x, v.y, v.z])
-                .chain(offsets)
-                .fold(0.0_f64, |a, v| a.max(v.abs())),
+            Self::Sweep { forms, offsets, .. } => forms.iter().flat_map(|v| [v.x, v.y, v.z]).chain(offsets).fold(0.0_f64, |a, v| a.max(v.abs())),
             Self::Turn { forms, .. } => forms.iter().flatten().fold(0.0_f64, |a, v| a.max(v.abs())),
         }
     }
@@ -499,30 +422,17 @@ impl ConicSection {
         let sv = scale.unwrap_or(1.0);
         let wide = |v: Vec3| [Wide::of(v.x), Wide::of(v.y), Wide::of(v.z)];
         let d = match *self {
-            Self::Sweep {
-                origin,
-                forms,
-                offsets,
-                weight,
-            } => {
+            Self::Sweep { origin, forms, offsets, weight } => {
                 let v = x * sv - origin * sv;
                 // each affine value kept with its own exponent: `B y` of 2^-1200 is no zero
                 let t = |f: Vec3, o: f64| {
                     let ([fx, fy, fz], [vx, vy, vz]) = (wide(f), wide(v));
-                    fx.mul(vx)
-                        .add(fy.mul(vy))
-                        .add(fz.mul(vz))
-                        .add(Wide::of(o).mul(Wide::of(sv)))
+                    fx.mul(vx).add(fy.mul(vy)).add(fz.mul(vz)).add(Wide::of(o).mul(Wide::of(sv)))
                 };
                 let ([f0, f1, f2], [o0, o1, o2]) = (forms, offsets);
                 first_order([t(f0, o0), t(f1, o1), t(f2, o2)], forms.map(wide), weight)
             }
-            Self::Turn {
-                origin,
-                axis,
-                forms,
-                weight,
-            } => {
+            Self::Turn { origin, axis, forms, weight } => {
                 let v = x * sv - origin * sv;
                 let z = v.dot(axis);
                 // the radius as the length of `v x axis`, not of `v - axis z`: far along the
@@ -536,17 +446,9 @@ impl ConicSection {
                 }
                 let rho = across.length_and_unit().map_or(0.0, |(length, _)| length);
                 let at = |r: f64| {
-                    let term = |a: f64, b: f64, c: f64| {
-                        Wide::of(a)
-                            .mul(Wide::of(r))
-                            .add(Wide::of(b).mul(Wide::of(z)))
-                            .add(Wide::of(c).mul(Wide::of(sv)))
-                    };
-                    first_order(
-                        forms.map(|[a, b, c]| term(a, b, c)),
-                        forms.map(|[a, b, _]| [Wide::of(a), Wide::of(b), Wide::of(0.0)]),
-                        weight,
-                    )
+                    let term =
+                        |a: f64, b: f64, c: f64| Wide::of(a).mul(Wide::of(r)).add(Wide::of(b).mul(Wide::of(z))).add(Wide::of(c).mul(Wide::of(sv)));
+                    first_order(forms.map(|[a, b, c]| term(a, b, c)), forms.map(|[a, b, _]| [Wide::of(a), Wide::of(b), Wide::of(0.0)]), weight)
                 };
                 at(rho).min(at(-rho))
             }
@@ -579,11 +481,7 @@ fn first_order(t: [Wide; 3], g: [[Wide; 3]; 3], weight: f64) -> f64 {
     let (two_t1, k_t2, k_t0) = (Wide::of(2.0).mul(t1), k.mul(t2), k.mul(t0));
     let component = |a: Wide, b: Wide, c: Wide| b.mul(two_t1).sub(a.mul(k_t2)).sub(c.mul(k_t0));
     let ([x0, y0, z0], [x1, y1, z1], [x2, y2, z2]) = (g0, g1, g2);
-    let grad = wide_length([
-        component(x0, x1, x2),
-        component(y0, y1, y2),
-        component(z0, z1, z2),
-    ]);
+    let grad = wide_length([component(x0, x1, x2), component(y0, y1, y2), component(z0, z1, z2)]);
     if grad.m == 0.0 {
         // no gradient: `F` itself
         return f.value();
@@ -631,10 +529,7 @@ impl Wide {
         if w.m == 0.0 {
             return Self { m: 0.0, e: 0 };
         }
-        Self {
-            m: w.m,
-            e: w.e.saturating_add(e),
-        }
+        Self { m: w.m, e: w.e.saturating_add(e) }
     }
 
     fn mul(self, o: Self) -> Self {
@@ -647,17 +542,11 @@ impl Wide {
     }
 
     fn neg(self) -> Self {
-        Self {
-            m: -self.m,
-            e: self.e,
-        }
+        Self { m: -self.m, e: self.e }
     }
 
     fn abs(self) -> Self {
-        Self {
-            m: self.m.abs(),
-            e: self.e,
-        }
+        Self { m: self.m.abs(), e: self.e }
     }
 
     /// `self - o`, both brought to the larger exponent first: the smaller loses only what
@@ -670,10 +559,7 @@ impl Wide {
             return o.neg();
         }
         let top = self.e.max(o.e);
-        Self::normal(
-            ldexp(self.m, self.e.saturating_sub(top)) - ldexp(o.m, o.e.saturating_sub(top)),
-            top,
-        )
+        Self::normal(ldexp(self.m, self.e.saturating_sub(top)) - ldexp(o.m, o.e.saturating_sub(top)), top)
     }
 
     fn add(self, o: Self) -> Self {
@@ -735,12 +621,7 @@ impl PatchEquation for ConicSection {
     /// each known to a few ulps, through every product and sum, so no size of the terms is
     /// derived by hand. Coordinates and forms are first scaled by powers of two, exactly, so no
     /// product overflows (#30689 review).
-    fn residual<'a>(
-        &self,
-        p: usize,
-        q: usize,
-        points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
-    ) -> Residual {
+    fn residual<'a>(&self, p: usize, q: usize, points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>) -> Residual {
         let points: Vec<&crate::nurbs::math::CPoint> = points.collect();
         // A turn's section far along its axis from `origin` is checked from a point of the
         // axis level with the patch: `t_i = a_i rho + b_i z + c_i` loses the cancellation of
@@ -752,67 +633,37 @@ impl PatchEquation for ConicSection {
             Self::Turn { origin, axis, .. } => match level_with(&points, origin, axis) {
                 Some(z0) => {
                     let along = axis * z0;
-                    let shift = [
-                        (origin.x, along.x),
-                        (origin.y, along.y),
-                        (origin.z, along.z),
-                    ]
-                    .map(|(o, a)| gamma(3) * (o.abs() + a.abs()));
+                    let shift = [(origin.x, along.x), (origin.y, along.y), (origin.z, along.z)].map(|(o, a)| gamma(3) * (o.abs() + a.abs()));
                     (origin + along, z0, shift)
                 }
                 None => (origin, 0.0, [0.0; 3]),
             },
         };
-        let Moved {
-            xs,
-            ws,
-            size,
-            absolute,
-            absolutes,
-            wmax,
-            ..
-        } = moved(p, q, points.into_iter(), origin);
+        let Moved { xs, ws, size, absolute, absolutes, wmax, .. } = moved(p, q, points.into_iter(), origin);
         // the axes the equation reads: a sweep reads only those its forms have a component
         // along; a turn reads all three (its rho)
         let read: [bool; 3] = match *self {
-            Self::Sweep { forms, .. } => {
-                [0, 1, 2].map(|c| forms.iter().any(|v| [v.x, v.y, v.z].get(c) != Some(&0.0)))
-            }
+            Self::Sweep { forms, .. } => [0, 1, 2].map(|c| forms.iter().any(|v| [v.x, v.y, v.z].get(c) != Some(&0.0))),
             Self::Turn { .. } => [true; 3],
         };
         // the homogeneous coordinates scaled by one power of two: the equation is homogeneous
         // in them, so its zero set is the same. The scale comes from the coordinates it reads:
         // an axis it does not read (a sweep's long extrusion) must not shrink the others until
         // their products underflow to a zero coefficient with a zero radius (#30695 review)
-        let used = xs
-            .iter()
-            .zip(read)
-            .filter(|(_, r)| *r)
-            .fold(0.0_f64, |a, (x, _)| a.max(x.max_abs()));
+        let used = xs.iter().zip(read).filter(|(_, r)| *r).fold(0.0_f64, |a, (x, _)| a.max(x.max_abs()));
         // the forms, each scaled by `m` (a power of two) to a largest term of about 1; a
         // turn's constant terms are `c_i + b_i z0` from the level of the patch
         // (a sweep has none: zeros, unread)
         let turn_forms = match *self {
             Self::Sweep { .. } => [[Scalar::exact(0.0); 3]; 3],
-            Self::Turn { forms, .. } => forms.map(|[a, b, c]| {
-                [
-                    Scalar::near(a),
-                    Scalar::near(b),
-                    Scalar::near(c).add(Scalar::near(b).mul(Scalar::exact(z0))),
-                ]
-            }),
+            Self::Turn { forms, .. } => {
+                forms.map(|[a, b, c]| [Scalar::near(a), Scalar::near(b), Scalar::near(c).add(Scalar::near(b).mul(Scalar::exact(z0)))])
+            }
         };
         let m = power_of_two_near(
             1.0 / match *self {
-                Self::Sweep { forms, offsets, .. } => forms
-                    .iter()
-                    .flat_map(|v| [v.x, v.y, v.z])
-                    .chain(offsets)
-                    .fold(0.0_f64, |a, v| a.max(v.abs())),
-                Self::Turn { .. } => turn_forms
-                    .iter()
-                    .flatten()
-                    .fold(0.0_f64, |a, v| a.max(v.v.abs())),
+                Self::Sweep { forms, offsets, .. } => forms.iter().flat_map(|v| [v.x, v.y, v.z]).chain(offsets).fold(0.0_f64, |a, v| a.max(v.abs())),
+                Self::Turn { .. } => turn_forms.iter().flatten().fold(0.0_f64, |a, v| a.max(v.v.abs())),
             },
         );
         // One scale for the coordinates, from the size of the barycentric terms they make, not
@@ -825,34 +676,18 @@ impl PatchEquation for ConicSection {
                 forms
                     .iter()
                     .zip(offsets)
-                    .map(|(f, o)| {
-                        [f.x, f.y, f.z]
-                            .iter()
-                            .zip(&xs)
-                            .map(|(c, x)| (m * c).abs() * x.max_abs())
-                            .sum::<f64>()
-                            + (m * o).abs() * wmax
-                    })
+                    .map(|(f, o)| [f.x, f.y, f.z].iter().zip(&xs).map(|(c, x)| (m * c).abs() * x.max_abs()).sum::<f64>() + (m * o).abs() * wmax)
                     .fold(0.0_f64, f64::max),
                 det::powi(2.0, 1000),
             ),
             // |rho| and |z| are at most sqrt 3 `used`, under 2 `used`
             Self::Turn { .. } => (
-                turn_forms
-                    .iter()
-                    .map(|[a, b, c]| {
-                        ((m * a.v).abs() + (m * b.v).abs()) * 2.0 * used + (m * c.v).abs() * wmax
-                    })
-                    .fold(0.0_f64, f64::max),
+                turn_forms.iter().map(|[a, b, c]| ((m * a.v).abs() + (m * b.v).abs()) * 2.0 * used + (m * c.v).abs() * wmax).fold(0.0_f64, f64::max),
                 det::powi(2.0, 500),
             ),
         };
         let by_coordinates = power_of_two_near(1.0 / used.max(wmax));
-        let s = if terms.is_finite() && terms > 0.0 {
-            power_of_two_near(1.0 / terms).min(by_coordinates * cap)
-        } else {
-            by_coordinates
-        };
+        let s = if terms.is_finite() && terms > 0.0 { power_of_two_near(1.0 / terms).min(by_coordinates * cap) } else { by_coordinates };
         // Every nonzero term `form x coordinate`, at its largest on the patch and scaled, must
         // keep its square times `4 w^2` and the double's epsilon a normal double: a term whose
         // square underflows adds nothing the coefficients resolve, and where it is all the
@@ -863,31 +698,16 @@ impl PatchEquation for ConicSection {
             let weight = match *self {
                 Self::Sweep { weight, .. } | Self::Turn { weight, .. } => weight,
             };
-            let k = Wide::of(4.0)
-                .mul(Wide::of(weight))
-                .mul(Wide::of(weight))
-                .mul(Wide::of(f64::EPSILON));
-            let term = |form: f64, reach: f64| {
-                Wide::of(m)
-                    .mul(Wide::of(form))
-                    .mul(Wide::of(reach))
-                    .mul(Wide::of(s))
-            };
+            let k = Wide::of(4.0).mul(Wide::of(weight)).mul(Wide::of(weight)).mul(Wide::of(f64::EPSILON));
+            let term = |form: f64, reach: f64| Wide::of(m).mul(Wide::of(form)).mul(Wide::of(reach)).mul(Wide::of(s));
             let lost = |t: Wide| t.m != 0.0 && !k.mul(t).mul(t).value().is_normal();
             match *self {
                 Self::Sweep { forms, offsets, .. } => forms.iter().zip(offsets).any(|(f, o)| {
-                    [f.x, f.y, f.z]
-                        .iter()
-                        .zip(&xs)
-                        .zip(read)
-                        .any(|((c, x), r)| r && lost(term(*c, x.max_abs())))
-                        || lost(term(o, wmax))
+                    [f.x, f.y, f.z].iter().zip(&xs).zip(read).any(|((c, x), r)| r && lost(term(*c, x.max_abs()))) || lost(term(o, wmax))
                 }),
-                Self::Turn { .. } => turn_forms.iter().any(|[a, b, c]| {
-                    lost(term(a.v, 2.0 * used))
-                        || lost(term(b.v, 2.0 * used))
-                        || lost(term(c.v, wmax))
-                }),
+                Self::Turn { .. } => {
+                    turn_forms.iter().any(|[a, b, c]| lost(term(a.v, 2.0 * used)) || lost(term(b.v, 2.0 * used)) || lost(term(c.v, wmax)))
+                }
             }
         };
         let xb: [Bounded; 3] = [0, 1, 2].map(|c| {
@@ -918,25 +738,20 @@ impl PatchEquation for ConicSection {
             Self::Sweep { forms, offsets, .. } => {
                 let t = |v: Vec3, o: f64| {
                     let [x, y, z] = &xb;
-                    x.combine(Scalar::near(m * v.x), y, Scalar::near(m * v.y))
-                        .combine(Scalar::exact(1.0), z, Scalar::near(m * v.z))
-                        .combine(Scalar::exact(1.0), &wb, Scalar::near(m * o))
+                    x.combine(Scalar::near(m * v.x), y, Scalar::near(m * v.y)).combine(Scalar::exact(1.0), z, Scalar::near(m * v.z)).combine(
+                        Scalar::exact(1.0),
+                        &wb,
+                        Scalar::near(m * o),
+                    )
                 };
                 let [f0, f1, f2] = forms;
                 let [o0, o1, o2] = offsets;
                 let (t0, t1, t2) = (t(f0, o0), t(f1, o1), t(f2, o2));
-                (
-                    t1.mul(&t1)
-                        .combine(Scalar::exact(1.0), &t0.mul(&t2), k.neg()),
-                    0.0,
-                    2,
-                )
+                (t1.mul(&t1).combine(Scalar::exact(1.0), &t0.mul(&t2), k.neg()), 0.0, 2)
             }
             Self::Turn { axis, .. } => {
                 let [x, y, z] = &xb;
-                let along = x
-                    .combine(Scalar::near(axis.x), y, Scalar::near(axis.y))
-                    .combine(Scalar::exact(1.0), z, Scalar::near(axis.z));
+                let along = x.combine(Scalar::near(axis.x), y, Scalar::near(axis.y)).combine(Scalar::exact(1.0), z, Scalar::near(axis.z));
                 let one = Scalar::exact(1.0);
                 // rho^2 from the components square to the axis, never |x|^2 - along^2: there the
                 // radial part is the small difference of two large squares, and their rounding
@@ -944,62 +759,33 @@ impl PatchEquation for ConicSection {
                 // #30695 review). On an axis along a coordinate axis, `along` drops out of two of them.
                 let perp = |c: &Bounded, a: f64| c.combine(one, &along, Scalar::near(a).neg());
                 let (px, py, pz) = (perp(x, axis.x), perp(y, axis.y), perp(z, axis.z));
-                let rho2 =
-                    px.mul(&px)
-                        .combine(one, &py.mul(&py), one)
-                        .combine(one, &pz.mul(&pz), one);
-                let [[a0, b0, c0], [a1, b1, c1], [a2, b2, c2]] =
-                    turn_forms.map(|f| f.map(|v| Scalar::exact(m).mul(v)));
+                let rho2 = px.mul(&px).combine(one, &py.mul(&py), one).combine(one, &pz.mul(&pz), one);
+                let [[a0, b0, c0], [a1, b1, c1], [a2, b2, c2]] = turn_forms.map(|f| f.map(|v| Scalar::exact(m).mul(v)));
                 // t_i = a_i rho + M_i, M_i = b_i z + c_i W
                 let mi = |b: Scalar, c: Scalar| along.combine(b, &wb, c);
                 let (m0, m1, m2) = (mi(b0, c0), mi(b1, c1), mi(b2, c2));
-                let g = rho2
-                    .combine(a1.mul(a1).sub(k.mul(a0).mul(a2)), &m1.mul(&m1), one)
-                    .combine(one, &m0.mul(&m2), k.neg());
-                let h = m1
-                    .combine(a1.mul(Scalar::exact(2.0)), &m2, k.mul(a0).neg())
-                    .combine(one, &m0, k.mul(a2).neg());
+                let g = rho2.combine(a1.mul(a1).sub(k.mul(a0).mul(a2)), &m1.mul(&m1), one).combine(one, &m0.mul(&m2), k.neg());
+                let h = m1.combine(a1.mul(Scalar::exact(2.0)), &m2, k.mul(a0).neg()).combine(one, &m0, k.mul(a2).neg());
                 // H = hz z + hw W. Where both vanish within their bounds (a section whose turn
                 // is even in rho, as a circle about a centre on the axis: a sphere), the section
                 // is G + rho H = 0 with rho H within `slack`, so G itself is checked: squared, a
                 // patch 1e-7 off would pass (G^2 ~ 1e-14 under the quartic's rounding).
-                let hz = a1
-                    .mul(b1)
-                    .mul(Scalar::exact(2.0))
-                    .sub(k.mul(a0.mul(b2).add(a2.mul(b0))));
-                let hw = a1
-                    .mul(c1)
-                    .mul(Scalar::exact(2.0))
-                    .sub(k.mul(a0.mul(c2).add(a2.mul(c0))));
+                let hz = a1.mul(b1).mul(Scalar::exact(2.0)).sub(k.mul(a0.mul(b2).add(a2.mul(b0))));
+                let hw = a1.mul(c1).mul(Scalar::exact(2.0)).sub(k.mul(a0.mul(c2).add(a2.mul(c0))));
                 if hz.vanishes() && hw.vanishes() {
                     // |rho| <= √3 size and |z| <= √3 size, both under 2 size (scaled by `s`)
                     let ss = s * size;
                     let slack = 2.0 * ss * (2.0 * ss * hz.magnitude() + s * wmax * hw.magnitude());
                     (g, slack * (1.0 + gamma(8)), 2)
                 } else {
-                    (
-                        g.mul(&g).combine(one, &rho2.mul(&h.mul(&h)), one.neg()),
-                        0.0,
-                        4,
-                    )
+                    (g.mul(&g).combine(one, &rho2.mul(&h.mul(&h)), one.neg()), 0.0, 4)
                 }
             }
         };
         // an unresolved term bounds nothing: every coefficient's rounding is infinite
-        let radii: Vec<f64> =
-            f.r.iter()
-                .map(|r| if unresolved { f64::INFINITY } else { r + slack })
-                .collect();
+        let radii: Vec<f64> = f.r.iter().map(|r| if unresolved { f64::INFINITY } else { r + slack }).collect();
         let tol = radii.iter().copied().fold(0.0_f64, f64::max);
-        Residual {
-            degree,
-            coefficients: f.v.c,
-            radii,
-            tol,
-            absolute,
-            wmax,
-            least_weight,
-        }
+        Residual { degree, coefficients: f.v.c, radii, tol, absolute, wmax, least_weight }
     }
 }
 
@@ -1058,35 +844,24 @@ impl Scalar {
 
     /// A value computed elsewhere, known to a few ulps.
     fn near(v: f64) -> Self {
-        Self {
-            v,
-            r: gamma(4) * v.abs(),
-        }
+        Self { v, r: gamma(4) * v.abs() }
     }
 
     fn neg(self) -> Self {
-        Self {
-            v: -self.v,
-            r: self.r,
-        }
+        Self { v: -self.v, r: self.r }
     }
 
     fn mul(self, o: Self) -> Self {
         let v = self.v * o.v;
         // a product that underflows is off by up to half the least subnormal, which no
         // relative bound holds (#30695 review): [`UNDERFLOW`] per product
-        let r = (self.v.abs() * o.r + self.r * o.v.abs() + self.r * o.r + gamma(1) * v.abs())
-            * (1.0 + gamma(4))
-            + 4.0 * UNDERFLOW;
+        let r = (self.v.abs() * o.r + self.r * o.v.abs() + self.r * o.r + gamma(1) * v.abs()) * (1.0 + gamma(4)) + 4.0 * UNDERFLOW;
         Self { v, r }
     }
 
     fn add(self, o: Self) -> Self {
         let v = self.v + o.v;
-        Self {
-            v,
-            r: (self.r + o.r + gamma(1) * v.abs()) * (1.0 + gamma(4)),
-        }
+        Self { v, r: (self.r + o.r + gamma(1) * v.abs()) * (1.0 + gamma(4)) }
     }
 
     fn sub(self, o: Self) -> Self {
@@ -1123,11 +898,7 @@ impl Bounded {
     }
 
     fn radii(&self) -> BPoly {
-        BPoly {
-            p: self.v.p,
-            q: self.v.q,
-            c: self.r.clone(),
-        }
+        BPoly { p: self.v.p, q: self.v.q, c: self.r.clone() }
     }
 
     /// The product: `|a| r_b + r_a |b| + r_a r_b` carried, plus the product's own rounding (a
@@ -1136,10 +907,7 @@ impl Bounded {
         let v = self.v.mul(&o.v);
         let (a, b) = (self.v.abs(), o.v.abs());
         let (ra, rb) = (self.radii(), o.radii());
-        let carried = a
-            .mul(&rb)
-            .combine(1.0, &ra.mul(&b), 1.0)
-            .combine(1.0, &ra.mul(&rb), 1.0);
+        let carried = a.mul(&rb).combine(1.0, &ra.mul(&b), 1.0).combine(1.0, &ra.mul(&rb), 1.0);
         let size = a.mul(&b);
         let n = (self.v.p + 1) * (self.v.q + 1) * (o.v.p + 1) * (o.v.q + 1) + 64;
         let g = gamma(n);
@@ -1147,12 +915,7 @@ impl Bounded {
         // underflow, off by up to [`UNDERFLOW`] each, which no relative bound holds: a residual
         // whose products all underflow read 0 within 0, though it was not 0 (#30695 review)
         let eta = 4.0 * UNDERFLOW * f64::from(u32::try_from(n).unwrap_or(u32::MAX));
-        let r = carried
-            .c
-            .iter()
-            .zip(&size.c)
-            .map(|(c, m)| (c + g * m) * (1.0 + g) + eta)
-            .collect();
+        let r = carried.c.iter().zip(&size.c).map(|(c, m)| (c + g * m) * (1.0 + g) + eta).collect();
         Self { v, r }
     }
 
@@ -1167,8 +930,7 @@ impl Bounded {
             .zip(o.v.c.iter().zip(&o.r))
             .map(|((x, rx), (y, ry))| {
                 let size = (a.v * x).abs() + (b.v * y).abs();
-                let carried =
-                    a.v.abs() * rx + a.r * (x.abs() + rx) + b.v.abs() * ry + b.r * (y.abs() + ry);
+                let carried = a.v.abs() * rx + a.r * (x.abs() + rx) + b.v.abs() * ry + b.r * (y.abs() + ry);
                 (carried + gamma(3) * size) * (1.0 + gamma(4)) + 8.0 * UNDERFLOW
             })
             .collect();
@@ -1191,10 +953,7 @@ impl Bounded {
 ///
 /// `SM_ERR` without NURB data; those of the Bézier decomposition.
 pub fn curve_lies_on(curve: &BSplineCurve, a: &Implicit) -> Result<bool> {
-    let nurb = curve
-        .nurb
-        .as_ref()
-        .ok_or_else(|| SolidError::surface(OP, SurfaceFailure::CurveWithoutNurb))?;
+    let nurb = curve.nurb.as_ref().ok_or_else(|| SolidError::surface(OP, SurfaceFailure::CurveWithoutNurb))?;
     for seg in nurb.decompose_bez()? {
         if !bezier_on(seg.degree(), 0, seg.cpts().iter(), a) {
             return Ok(false);
@@ -1253,12 +1012,7 @@ struct Moved {
     wmax: f64,
 }
 
-fn moved<'a>(
-    p: usize,
-    q: usize,
-    points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
-    origin: Vec3,
-) -> Moved {
+fn moved<'a>(p: usize, q: usize, points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>, origin: Vec3) -> Moved {
     let mut x = [Vec::new(), Vec::new(), Vec::new()];
     let mut w = Vec::new();
     // the largest absolute homogeneous term of the move to O, `|H| + |O| W`: the
@@ -1275,11 +1029,7 @@ fn moved<'a>(
         let cz = if c.z == NOZ { 0.0 } else { c.z };
         let hm = c.x.abs().max(c.y.abs()).max(cz.abs());
         absolute = absolute.max(hm + om * wi.abs());
-        for (a, (h, o)) in
-            absolutes
-                .iter_mut()
-                .zip([(c.x, origin.x), (c.y, origin.y), (cz, origin.z)])
-        {
+        for (a, (h, o)) in absolutes.iter_mut().zip([(c.x, origin.x), (c.y, origin.y), (cz, origin.z)]) {
             *a = a.max(h.abs() + o.abs() * wi.abs());
         }
         // X W = H - O W
@@ -1299,57 +1049,26 @@ fn moved<'a>(
         *a = a.max(s);
     }
     let wmax = ws.max_abs();
-    Moved {
-        xs,
-        ws,
-        size,
-        absolute,
-        absolutes,
-        wmax,
-    }
+    Moved { xs, ws, size, absolute, absolutes, wmax }
 }
 
 /// The [`Residual`] of `a`'s equation over the Bézier patch of degrees `(p, q)` with
 /// homogeneous points `points` (row by row).
-fn bezier_residual<'a>(
-    p: usize,
-    q: usize,
-    points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
-    a: &Implicit,
-) -> Residual {
+fn bezier_residual<'a>(p: usize, q: usize, points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>, a: &Implicit) -> Residual {
     let origin = match *a {
         Implicit::Plane { origin, .. } | Implicit::Cone { origin, .. } => origin,
         Implicit::Sphere { centre, .. } | Implicit::Torus { centre, .. } => centre,
     };
-    let Moved {
-        xs,
-        ws,
-        size,
-        absolute,
-        wmax,
-        ..
-    } = moved(p, q, points, origin);
+    let Moved { xs, ws, size, absolute, wmax, .. } = moved(p, q, points, origin);
     let dot = |v: Vec3| xs[0].combine(v.x, &xs[1], v.y).combine(1.0, &xs[2], v.z);
-    let norm2 = || {
-        xs[0]
-            .mul(&xs[0])
-            .combine(1.0, &xs[1].mul(&xs[1]), 1.0)
-            .combine(1.0, &xs[2].mul(&xs[2]), 1.0)
-    };
+    let norm2 = || xs[0].mul(&xs[0]).combine(1.0, &xs[1].mul(&xs[1]), 1.0).combine(1.0, &xs[2].mul(&xs[2]), 1.0);
     let w2 = ws.mul(&ws);
     let (f, scale, degree) = match *a {
         Implicit::Plane { normal, .. } => (dot(normal), absolute, 1),
-        Implicit::Cone {
-            axis,
-            radius,
-            tan_angle,
-            ..
-        } => {
+        Implicit::Cone { axis, radius, tan_angle, .. } => {
             let along = dot(axis);
             let r = ws.combine(radius, &along, tan_angle);
-            let f = norm2()
-                .combine(1.0, &along.mul(&along), -1.0)
-                .combine(1.0, &r.mul(&r), -1.0);
+            let f = norm2().combine(1.0, &along.mul(&along), -1.0).combine(1.0, &r.mul(&r), -1.0);
             let s = size + (radius + tan_angle.abs() * size) * wmax;
             let sa = absolute + (radius + tan_angle.abs() * absolute) * wmax;
             (f, s * sa, 2)
@@ -1359,42 +1078,25 @@ fn bezier_residual<'a>(
             let s = size + radius * wmax;
             (f, s * (absolute + radius * wmax), 2)
         }
-        Implicit::Torus {
-            axis, major, minor, ..
-        } => {
+        Implicit::Torus { axis, major, minor, .. } => {
             let n2 = norm2();
             let along = dot(axis);
             let g = n2.combine(1.0, &w2, major * major - minor * minor);
             let radial = n2.combine(1.0, &along.mul(&along), -1.0);
-            let f = g
-                .mul(&g)
-                .combine(1.0, &radial.mul(&w2), -4.0 * major * major);
+            let f = g.mul(&g).combine(1.0, &radial.mul(&w2), -4.0 * major * major);
             let s = size + (major + minor) * wmax;
             (f, s * s * s * (absolute + (major + minor) * wmax), 4)
         }
     };
     let tol = gamma(4 * degree * (p + 1) * (q + 1) + 16) * scale;
     let least_weight = ws.c.iter().copied().fold(f64::INFINITY, f64::min);
-    Residual {
-        coefficients: f.c,
-        radii: Vec::new(),
-        tol,
-        degree,
-        absolute,
-        wmax,
-        least_weight,
-    }
+    Residual { coefficients: f.c, radii: Vec::new(), tol, degree, absolute, wmax, least_weight }
 }
 
 /// Whether the Bézier patch of degrees `(p, q)` with homogeneous points `points` (row by
 /// row) lies on `a` ([`lies_on`]): every coefficient of its [`Residual`] within the
 /// rounding of computing it.
-fn bezier_on<'a>(
-    p: usize,
-    q: usize,
-    points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>,
-    a: &Implicit,
-) -> bool {
+fn bezier_on<'a>(p: usize, q: usize, points: impl Iterator<Item = &'a crate::nurbs::math::CPoint>, a: &Implicit) -> bool {
     bezier_residual(p, q, points, a).within()
 }
 
@@ -1449,11 +1151,7 @@ pub fn distance_bound(form: &BSplineSurface, a: &Implicit, delta: [f64; 2]) -> R
         [lo, hi] if lo <= hi => (-lo).max(0.0),
         _ => return Ok(None),
     };
-    let nurb = form.gw_nurb().ok_or_else(|| {
-        Failure::new(OP, SurfaceFailure::NoNurb)
-            .with_status(SM_ERR)
-            .into_error()
-    })?;
+    let nurb = form.gw_nurb().ok_or_else(|| Failure::new(OP, SurfaceFailure::NoNurb).with_status(SM_ERR).into_error())?;
     let mut bound = 0.0_f64;
     for row in decompose_to_bez(nurb)? {
         for patch in row {
@@ -1480,11 +1178,7 @@ pub fn distance_bound(form: &BSplineSurface, a: &Implicit, delta: [f64; 2]) -> R
 /// # Errors
 ///
 /// `SM_ERR` without NURB data; those of the Bézier decomposition.
-pub fn curve_distance_bound(
-    curve: &BSplineCurve,
-    a: &Implicit,
-    delta: [f64; 2],
-) -> Result<Option<f64>> {
+pub fn curve_distance_bound(curve: &BSplineCurve, a: &Implicit, delta: [f64; 2]) -> Result<Option<f64>> {
     if matches!(a, Implicit::Torus { .. }) {
         return Ok(None);
     }
@@ -1492,15 +1186,11 @@ pub fn curve_distance_bound(
         [lo, hi] if lo <= hi => (-lo).max(0.0),
         _ => return Ok(None),
     };
-    let nurb = curve
-        .nurb
-        .as_ref()
-        .ok_or_else(|| SolidError::surface(OP, SurfaceFailure::CurveWithoutNurb))?;
+    let nurb = curve.nurb.as_ref().ok_or_else(|| SolidError::surface(OP, SurfaceFailure::CurveWithoutNurb))?;
     let mut bound = 0.0_f64;
     for seg in nurb.decompose_bez()? {
         let points: Vec<_> = seg.cpts().iter().collect();
-        let Some(seg_bound) = segment_distance_bound(seg.degree(), 0, &points, a, below, true)
-        else {
+        let Some(seg_bound) = segment_distance_bound(seg.degree(), 0, &points, a, below, true) else {
             return Ok(None);
         };
         bound = bound.max(seg_bound);
@@ -1513,36 +1203,14 @@ pub fn curve_distance_bound(
 /// points `points` (row by row), `below` the most negative a cone's `δ` may be, on a cone
 /// with `radial` the smaller of `√|F|` and `|F|` over [`radius_floor`] ([`curve_distance_bound`]);
 /// `None` where it has none.
-fn segment_distance_bound(
-    p: usize,
-    q: usize,
-    points: &[&crate::nurbs::math::CPoint],
-    a: &Implicit,
-    below: f64,
-    radial: bool,
-) -> Option<f64> {
+fn segment_distance_bound(p: usize, q: usize, points: &[&crate::nurbs::math::CPoint], a: &Implicit, below: f64, radial: bool) -> Option<f64> {
     let r = bezier_residual(p, q, points.iter().copied(), a);
     let w0 = r.least_weight;
     if !(r.within() && w0 > 0.0 && w0.is_finite()) {
         return None;
     }
-    if let Implicit::Cone {
-        origin,
-        axis,
-        radius,
-        tan_angle,
-    } = *a
-    {
-        if below > 0.0
-            && !clear_of_apex(
-                points.iter().copied(),
-                origin,
-                axis,
-                radius,
-                tan_angle,
-                below,
-            )
-        {
+    if let Implicit::Cone { origin, axis, radius, tan_angle } = *a {
+        if below > 0.0 && !clear_of_apex(points.iter().copied(), origin, axis, radius, tan_angle, below) {
             return None;
         }
     }
@@ -1562,20 +1230,8 @@ fn segment_distance_bound(
     let off = match *a {
         // the normal's length, a few roundings from 1
         Implicit::Plane { normal, .. } => residual / (normal.length() * (1.0 - 4.0 * f64::EPSILON)),
-        Implicit::Cone {
-            origin,
-            axis,
-            radius,
-            tan_angle,
-        } if radial => {
-            let floor = radius_floor(
-                points.iter().copied(),
-                origin,
-                axis,
-                radius,
-                tan_angle,
-                below,
-            );
+        Implicit::Cone { origin, axis, radius, tan_angle } if radial => {
+            let floor = radius_floor(points.iter().copied(), origin, axis, radius, tan_angle, below);
             // (`|F| / ρ_P` rounded up; `min` keeps `√|F|` where there is no floor)
             let over = floor.map_or(f64::INFINITY, |f| residual / f * (1.0 + 2.0 * f64::EPSILON));
             residual.sqrt().min(over)
@@ -1681,11 +1337,7 @@ fn segment_distance_bound(
 /// # Errors
 ///
 /// `SM_ERR` without NURB data; those of the Bézier decomposition.
-pub fn off_surface_bound(
-    form: &BSplineSurface,
-    a: &Implicit,
-    source: &BSplineSurface,
-) -> Result<Option<f64>> {
+pub fn off_surface_bound(form: &BSplineSurface, a: &Implicit, source: &BSplineSurface) -> Result<Option<f64>> {
     let below = match *a {
         Implicit::Plane { .. } => 0.0,
         Implicit::Cone { axis, .. } => {
@@ -1698,11 +1350,7 @@ pub fn off_surface_bound(
         }
         Implicit::Sphere { .. } | Implicit::Torus { .. } => return Ok(None),
     };
-    let nurb = form.gw_nurb().ok_or_else(|| {
-        Failure::new(OP, SurfaceFailure::NoNurb)
-            .with_status(SM_ERR)
-            .into_error()
-    })?;
+    let nurb = form.gw_nurb().ok_or_else(|| Failure::new(OP, SurfaceFailure::NoNurb).with_status(SM_ERR).into_error())?;
     let origin = match *a {
         Implicit::Plane { origin, .. } | Implicit::Cone { origin, .. } => origin,
         Implicit::Sphere { centre, .. } | Implicit::Torus { centre, .. } => centre,
@@ -1744,23 +1392,9 @@ pub fn off_surface_bound(
             let f = (Ivl::from(top) + Ivl::from(r.tol)) / power;
             let off = match *a {
                 // the normal's length, a few roundings from its computed value
-                Implicit::Plane { normal, .. } => {
-                    (f / Ivl::from(normal.length() * (1.0 - 4.0 * f64::EPSILON))).hi
-                }
-                Implicit::Cone {
-                    origin,
-                    axis,
-                    radius,
-                    tan_angle,
-                } => {
-                    let Some(floor) = radius_floor(
-                        patch.rows().flatten(),
-                        origin,
-                        axis,
-                        radius,
-                        tan_angle,
-                        below,
-                    ) else {
+                Implicit::Plane { normal, .. } => (f / Ivl::from(normal.length() * (1.0 - 4.0 * f64::EPSILON))).hi,
+                Implicit::Cone { origin, axis, radius, tan_angle } => {
+                    let Some(floor) = radius_floor(patch.rows().flatten(), origin, axis, radius, tan_angle, below) else {
                         return Ok(None);
                     };
                     (f / Ivl::from(floor)).hi
@@ -1866,10 +1500,7 @@ fn exact_binom(n: usize, k: usize) -> Option<f64> {
 
 impl IPoly {
     fn at(&self, i: usize, j: usize) -> Ivl {
-        self.c
-            .get(i * (self.q + 1) + j)
-            .copied()
-            .unwrap_or_else(Ivl::whole)
+        self.c.get(i * (self.q + 1) + j).copied().unwrap_or_else(Ivl::whole)
     }
 
     /// The product, of degrees `(p + p', q + q')`; `None` past the exact binomials.
@@ -1884,8 +1515,7 @@ impl IPoly {
                             * Ivl::from(exact_binom(o.p, k)?)
                             * Ivl::from(exact_binom(self.q, j)?)
                             * Ivl::from(exact_binom(o.q, l)?);
-                        let den =
-                            Ivl::from(exact_binom(p, i + k)?) * Ivl::from(exact_binom(q, j + l)?);
+                        let den = Ivl::from(exact_binom(p, i + k)?) * Ivl::from(exact_binom(q, j + l)?);
                         let slot = c.get_mut((i + k) * (q + 1) + j + l)?;
                         *slot = *slot + num / den * self.at(i, j) * o.at(k, l);
                     }
@@ -1897,27 +1527,12 @@ impl IPoly {
 
     /// `a self + b o`, of the same degrees.
     fn combine(&self, a: Ivl, o: &Self, b: Ivl) -> Self {
-        Self {
-            p: self.p,
-            q: self.q,
-            c: self
-                .c
-                .iter()
-                .zip(&o.c)
-                .map(|(&x, &y)| a * x + b * y)
-                .collect(),
-        }
+        Self { p: self.p, q: self.q, c: self.c.iter().zip(&o.c).map(|(&x, &y)| a * x + b * y).collect() }
     }
 
     /// The largest magnitude of a coefficient, rounded up (not a number: the whole line's).
     fn mag(&self) -> f64 {
-        self.c.iter().fold(0.0_f64, |m, x| {
-            if x.is_finite() {
-                m.max(x.mag())
-            } else {
-                f64::INFINITY
-            }
-        })
+        self.c.iter().fold(0.0_f64, |m, x| if x.is_finite() { m.max(x.mag()) } else { f64::INFINITY })
     }
 }
 
@@ -1953,16 +1568,10 @@ impl IPoly {
 ///
 /// A cancel ([`SolidError::Cancelled`], or [`SolidError::OutOfFuel`] for a fuel budget),
 /// never a missing bound.
-pub(crate) fn side_bounds(
-    net: &crate::nurbs::srf_basic::Surface,
-    rev: &Revolution,
-    cancel: Option<&CancelToken>,
-) -> Result<Vec<SideBound>> {
+pub(crate) fn side_bounds(net: &crate::nurbs::srf_basic::Surface, rev: &Revolution, cancel: Option<&CancelToken>) -> Result<Vec<SideBound>> {
     let (origin, frame) = match *rev {
         Revolution::Sphere { centre, .. } => (centre, None),
-        Revolution::Cone { origin, frame, .. } | Revolution::Torus { origin, frame, .. } => {
-            (origin, Some(frame))
-        }
+        Revolution::Cone { origin, frame, .. } | Revolution::Torus { origin, frame, .. } => (origin, Some(frame)),
     };
     // (the work of reading the net and decomposing it bounded before it starts: past it, no
     // patch has a bound)
@@ -1995,10 +1604,7 @@ pub(crate) fn side_bounds(
                 return Ok(Vec::new());
             };
             let residual = patch_residual(&patch, rev, (origin, frame), net_size);
-            out.push(SideBound {
-                span: [su, sv],
-                residual,
-            });
+            out.push(SideBound { span: [su, sv], residual });
         }
     }
     Ok(out)
@@ -2041,15 +1647,8 @@ fn side_points_reading(net: &crate::nurbs::srf_basic::Surface, reads: &mut usize
         // (past the limit already: no knot is read)
         return Some(held);
     }
-    let long_as_asked = |knots: &[f64], points: usize, d: usize| {
-        points
-            .checked_add(d)?
-            .checked_add(1)
-            .map(|len| knots.len() == len)
-    };
-    if long_as_asked(net.u_knots(), rows, p) != Some(true)
-        || long_as_asked(net.v_knots(), cols, q) != Some(true)
-    {
+    let long_as_asked = |knots: &[f64], points: usize, d: usize| points.checked_add(d)?.checked_add(1).map(|len| knots.len() == len);
+    if long_as_asked(net.u_knots(), rows, p) != Some(true) || long_as_asked(net.v_knots(), cols, q) != Some(true) {
         return None;
     }
     Some(held.max(bezier_points(net, reads)?))
@@ -2065,15 +1664,12 @@ fn bezier_points(net: &crate::nurbs::srf_basic::Surface, reads: &mut usize) -> O
         let end = knots.len().checked_sub(1)?.checked_sub(d)?;
         knots.get(d..=end).map(|w| {
             *reads = reads.saturating_add(w.len());
-            w.windows(2)
-                .filter(|pair| matches!(pair, [a, b] if a != b))
-                .count()
+            w.windows(2).filter(|pair| matches!(pair, [a, b] if a != b)).count()
         })
     };
     let su = spans(net.u_knots(), p)?;
     let sv = spans(net.v_knots(), q)?;
-    su.checked_mul(sv)?
-        .checked_mul(p.checked_add(1)?.checked_mul(q.checked_add(1)?)?)
+    su.checked_mul(sv)?.checked_mul(p.checked_add(1)?.checked_mul(q.checked_add(1)?)?)
 }
 
 /// [`side_bounds`] on one Bézier patch: `None` where it shows none.
@@ -2088,10 +1684,7 @@ fn patch_residual(
     let g = gamma(rounding_index(p, q));
     let absolute = net_absolute.max(own.0);
     let wmax = net_wmax.max(own.1);
-    let (spread, wspread) = (
-        Ivl::new(-g * absolute, g * absolute),
-        Ivl::new(-g * wmax, g * wmax),
-    );
+    let (spread, wspread) = (Ivl::new(-g * absolute, g * absolute), Ivl::new(-g * wmax, g * wmax));
     if !(spread.is_finite() && wspread.is_finite()) {
         return None;
     }
@@ -2104,11 +1697,8 @@ fn patch_residual(
         let cz = if c.z == NOZ { 0.0 } else { c.z };
         let w = Ivl::from(wi) + wspread;
         let [o0, o1, o2] = o;
-        let moved = [
-            Ivl::from(c.x) - o0 * Ivl::from(wi) + spread,
-            Ivl::from(c.y) - o1 * Ivl::from(wi) + spread,
-            Ivl::from(cz) - o2 * Ivl::from(wi) + spread,
-        ];
+        let moved =
+            [Ivl::from(c.x) - o0 * Ivl::from(wi) + spread, Ivl::from(c.y) - o1 * Ivl::from(wi) + spread, Ivl::from(cz) - o2 * Ivl::from(wi) + spread];
         let x = match frame {
             None => moved,
             Some(rows) => rows.map(|a| {
@@ -2133,9 +1723,7 @@ fn patch_residual(
     let (f, degree) = match *rev {
         Revolution::Sphere { radius, .. } => {
             let r2 = Ivl::from(radius) * Ivl::from(radius);
-            let n2 = sq(&a)?
-                .combine(one, &sq(&b)?, one)
-                .combine(one, &sq(&h)?, one);
+            let n2 = sq(&a)?.combine(one, &sq(&b)?, one).combine(one, &sq(&h)?, one);
             (n2.combine(one, &sq(&w)?, Ivl::from(0.0) - r2), 2)
         }
         Revolution::Cone { radius, slope, .. } => {
@@ -2150,10 +1738,7 @@ fn patch_residual(
             let n2 = rho2.combine(one, &sq(&h)?, one);
             let gw = n2.combine(one, &w2, big * big - small * small);
             let four = Ivl::from(4.0) * big * big;
-            (
-                sq(&gw)?.combine(one, &rho2.mul(&w2)?, Ivl::from(0.0) - four),
-                4,
-            )
+            (sq(&gw)?.combine(one, &rho2.mul(&w2)?, Ivl::from(0.0) - four), 4)
         }
     };
     let top = f.mag();
@@ -2176,10 +1761,7 @@ fn patch_residual(
 /// extraction's two ends and the decomposition's saved points; derived there) and `L_v`
 /// alike in `q`. Saturates (a degree that large has no net to decompose).
 fn insertion_levels(p: usize, q: usize) -> usize {
-    let per = |d: usize| {
-        d.saturating_mul(2)
-            .saturating_add(d.saturating_mul(d.saturating_sub(1)) / 2)
-    };
+    let per = |d: usize| d.saturating_mul(2).saturating_add(d.saturating_mul(d.saturating_sub(1)) / 2);
     per(p).saturating_add(per(q))
 }
 
@@ -2239,8 +1821,7 @@ fn radius_floor<'a>(
     } else {
         return None;
     };
-    let floor2 = Ivl::from(r_min) * Ivl::from(r_min)
-        - Ivl::from(below) * Ivl::from(s_max) * Ivl::from(s_max);
+    let floor2 = Ivl::from(r_min) * Ivl::from(r_min) - Ivl::from(below) * Ivl::from(s_max) * Ivl::from(s_max);
     let floor = floor2.sqrt().lo;
     (floor > 0.0 && floor.is_finite()).then_some(floor)
 }
@@ -2278,19 +1859,13 @@ fn radius_at_height_ends<'a>(
     }
     // (a point moved by `moved` moves its height along the unit axis, of length within a
     // few ε of 1, by at most that)
-    let spread =
-        32.0 * f64::EPSILON * (size + origin.x.abs().max(origin.y.abs()).max(origin.z.abs()))
-            + moved * (1.0 + 4.0 * f64::EPSILON);
+    let spread = 32.0 * f64::EPSILON * (size + origin.x.abs().max(origin.y.abs()).max(origin.z.abs())) + moved * (1.0 + 4.0 * f64::EPSILON);
     let (lo, hi) = (lo - spread, hi + spread);
     if !(lo <= hi && spread.is_finite()) {
         return None;
     }
     // `R = r + t |a| s` at the ends, enclosed (the unit axis's length rounds within a few ε)
-    let slope = Ivl::from(tan_angle)
-        * Ivl::new(
-            length * (1.0 - 4.0 * f64::EPSILON),
-            length * (1.0 + 4.0 * f64::EPSILON),
-        );
+    let slope = Ivl::from(tan_angle) * Ivl::new(length * (1.0 - 4.0 * f64::EPSILON), length * (1.0 + 4.0 * f64::EPSILON));
     let r_at = |s: f64| Ivl::from(radius) + slope * Ivl::from(s);
     Some((r_at(lo), r_at(hi), lo.abs().max(hi.abs())))
 }
@@ -2314,25 +1889,11 @@ fn radius_at_height_ends<'a>(
 /// # Errors
 ///
 /// `SM_ERR` without NURB data.
-pub fn cone_radius_floor(
-    form: &BSplineSurface,
-    a: &Implicit,
-    source: &BSplineSurface,
-) -> Result<Option<f64>> {
-    let Implicit::Cone {
-        origin,
-        axis,
-        radius,
-        tan_angle,
-    } = *a
-    else {
+pub fn cone_radius_floor(form: &BSplineSurface, a: &Implicit, source: &BSplineSurface) -> Result<Option<f64>> {
+    let Implicit::Cone { origin, axis, radius, tan_angle } = *a else {
         return Ok(None);
     };
-    let nurb = form.gw_nurb().ok_or_else(|| {
-        Failure::new(OP, SurfaceFailure::NoNurb)
-            .with_status(SM_ERR)
-            .into_error()
-    })?;
+    let nurb = form.gw_nurb().ok_or_else(|| Failure::new(OP, SurfaceFailure::NoNurb).with_status(SM_ERR).into_error())?;
     let Some(net) = source.gw_nurb() else {
         return Ok(None);
     };
@@ -2357,14 +1918,7 @@ pub fn cone_radius_floor(
         return Ok(None);
     }
     let slack = 2.0 * g * absolute * (1.0 / w0 + (1.0 + g) * wmax / (w0 * low));
-    let Some((r_lo, r_hi, _)) = radius_at_height_ends(
-        nurb.rows().flatten(),
-        origin,
-        axis,
-        radius,
-        tan_angle,
-        slack,
-    ) else {
+    let Some((r_lo, r_hi, _)) = radius_at_height_ends(nurb.rows().flatten(), origin, axis, radius, tan_angle, slack) else {
         return Ok(None);
     };
     let least = r_lo.lo.min(r_hi.lo);
@@ -2405,8 +1959,7 @@ fn clear_of_apex<'a>(
     }
     // each height's rounding: the division, the move to the origin, the unit axis and the
     // dot product, a few roundings of the coordinates' size each
-    let spread =
-        32.0 * f64::EPSILON * (size + origin.x.abs().max(origin.y.abs()).max(origin.z.abs()));
+    let spread = 32.0 * f64::EPSILON * (size + origin.x.abs().max(origin.y.abs()).max(origin.z.abs()));
     let (lo, hi) = (lo - spread, hi + spread);
     if !(lo <= hi && spread.is_finite()) {
         return false;
@@ -2416,8 +1969,7 @@ fn clear_of_apex<'a>(
     // `R`'s own rounding at a height
     let r_err = |s: f64| 4.0 * f64::EPSILON * (radius.abs() + (slope * s).abs());
     let (r_lo, r_hi) = (r_of(lo), r_of(hi));
-    let same_sign = (r_lo - r_err(lo) > 0.0 && r_hi - r_err(hi) > 0.0)
-        || (r_lo + r_err(lo) < 0.0 && r_hi + r_err(hi) < 0.0);
+    let same_sign = (r_lo - r_err(lo) > 0.0 && r_hi - r_err(hi) > 0.0) || (r_lo + r_err(lo) < 0.0 && r_hi + r_err(hi) < 0.0);
     if !same_sign {
         return false;
     }
@@ -2449,22 +2001,12 @@ impl Residual {
     /// Every coefficient within its rounding (not a number is not). A rounding that overflowed
     /// bounds nothing, so an infinite one, or an infinite coefficient, is not within.
     fn within(&self) -> bool {
-        let within = |v: f64, tol: f64| {
-            tol.is_finite()
-                && matches!(
-                    v.abs().partial_cmp(&tol),
-                    Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal)
-                )
-        };
+        let within =
+            |v: f64, tol: f64| tol.is_finite() && matches!(v.abs().partial_cmp(&tol), Some(core::cmp::Ordering::Less | core::cmp::Ordering::Equal));
         if self.radii.is_empty() {
             self.coefficients.iter().all(|v| within(*v, self.tol))
         } else {
-            self.radii.len() == self.coefficients.len()
-                && self
-                    .coefficients
-                    .iter()
-                    .zip(&self.radii)
-                    .all(|(v, r)| within(*v, *r))
+            self.radii.len() == self.coefficients.len() && self.coefficients.iter().zip(&self.radii).all(|(v, r)| within(*v, *r))
         }
     }
 }
@@ -2522,45 +2064,25 @@ pub struct ExactNetCheck {
 /// those of making the net's NURBS form and of [`lies_on`].
 pub fn check_exact_net(k: &Kernel, net: &Surface, check: &ExactNetCheck) -> Result<()> {
     if check.reclassified != Some(check.class) {
-        return Err(SolidError::invalid_input(
-            OP_EXACT,
-            "the supports classified again are not of the class the definition names",
-        ));
+        return Err(SolidError::invalid_input(OP_EXACT, "the supports classified again are not of the class the definition names"));
     }
     let Some(surface) = &check.surface else {
-        return Err(SolidError::invalid_input(
-            OP_EXACT,
-            "the supports give the class no surface",
-        ));
+        return Err(SolidError::invalid_input(OP_EXACT, "the supports give the class no surface"));
     };
     let Some(form) = crate::blend::fillet_section::station::as_b_spline(k, net)? else {
-        return Err(SolidError::invalid_input(
-            OP_EXACT,
-            "the net has no NURBS form to check",
-        ));
+        return Err(SolidError::invalid_input(OP_EXACT, "the net has no NURBS form to check"));
     };
     let on = match surface {
         ClassSurface::Implicit(a) => lies_on(&form, a)?,
-        ClassSurface::Canal {
-            spine,
-            map,
-            offsets,
-            radius,
-        } => {
+        ClassSurface::Canal { spine, map, offsets, radius } => {
             if !spine_on_offsets(spine, offsets, [0.0; 2])? {
-                return Err(SolidError::invalid_input(
-                    OP_EXACT,
-                    "the spine is off the faces' offsets",
-                ));
+                return Err(SolidError::invalid_input(OP_EXACT, "the spine is off the faces' offsets"));
             }
             lies_on_canal(&form, spine, map, *radius)?
         }
     };
     if !on {
-        return Err(SolidError::invalid_input(
-            OP_EXACT,
-            "the net is off the surface of its class",
-        ));
+        return Err(SolidError::invalid_input(OP_EXACT, "the net is off the surface of its class"));
     }
     Ok(())
 }
@@ -2571,10 +2093,7 @@ type CurveSegment = ([BPoly; 3], BPoly);
 
 /// A rational curve's Bezier segments ([`CurveSegment`]), `O` the curve's first point.
 fn curve_segments(curve: &BSplineCurve) -> Result<(Vec<CurveSegment>, Vec3)> {
-    let nurb = curve
-        .nurb
-        .as_ref()
-        .ok_or_else(|| SolidError::surface(OP_EXACT, SurfaceFailure::CurveWithoutNurb))?;
+    let nurb = curve.nurb.as_ref().ok_or_else(|| SolidError::surface(OP_EXACT, SurfaceFailure::CurveWithoutNurb))?;
     let w_of = |w: f64| if w == NOW { 1.0 } else { w };
     let origin = nurb
         .cpts()
@@ -2612,11 +2131,7 @@ fn curve_segments(curve: &BSplineCurve) -> Result<(Vec<CurveSegment>, Vec3)> {
 /// # Errors
 ///
 /// `SM_ERR` without NURB data; those of the Bezier decomposition.
-fn spine_on_offsets(
-    spine: &BSplineCurve,
-    offsets: &[QuadricEquation; 2],
-    constants: [f64; 2],
-) -> Result<bool> {
+fn spine_on_offsets(spine: &BSplineCurve, offsets: &[QuadricEquation; 2], constants: [f64; 2]) -> Result<bool> {
     let (segs, o) = curve_segments(spine)?;
     let oa = [o.x, o.y, o.z];
     let dot3 = |x: &[f64; 3], y: &[f64; 3]| x.iter().zip(y).map(|(p, q)| p * q).sum::<f64>();
@@ -2659,11 +2174,7 @@ fn spine_on_offsets(
 /// the check's arithmetic line for line; the answer is the check's own, and the copy's
 /// pass/fail is asserted equal to it on every spine it measures.
 #[cfg(test)]
-pub(crate) fn spine_offsets_rounding(
-    spine: &BSplineCurve,
-    offsets: &[QuadricEquation; 2],
-    constants: [f64; 2],
-) -> Result<(bool, f64)> {
+pub(crate) fn spine_offsets_rounding(spine: &BSplineCurve, offsets: &[QuadricEquation; 2], constants: [f64; 2]) -> Result<(bool, f64)> {
     let on = spine_on_offsets(spine, offsets, constants)?;
     let mut within = true;
     let mut used = 0.0_f64;
@@ -2698,10 +2209,7 @@ pub(crate) fn spine_offsets_rounding(
             }
         }
     }
-    assert_eq!(
-        within, on,
-        "the measuring copy disagrees with spine_on_offsets"
-    );
+    assert_eq!(within, on, "the measuring copy disagrees with spine_on_offsets");
     Ok((on, used))
 }
 
@@ -2723,11 +2231,7 @@ pub fn curve_on_quadrics(curve: &BSplineCurve, q: &[QuadricEquation; 2]) -> Resu
 /// # Errors
 ///
 /// `SM_ERR` without NURB data; those of the Bezier decomposition.
-pub fn curve_on_quadrics_with_constants(
-    curve: &BSplineCurve,
-    q: &[QuadricEquation; 2],
-    constants: [f64; 2],
-) -> Result<bool> {
+pub fn curve_on_quadrics_with_constants(curve: &BSplineCurve, q: &[QuadricEquation; 2], constants: [f64; 2]) -> Result<bool> {
     spine_on_offsets(curve, q, constants)
 }
 
@@ -2756,14 +2260,7 @@ const TURN_DEPTH: usize = 24;
 /// # Errors
 ///
 /// `SM_ERR` without NURB data; those of the Bézier decomposition.
-pub fn conic_turn(
-    curve: &BSplineCurve,
-    o: Vec3,
-    x: Vec3,
-    y: Vec3,
-    rx: f64,
-    ry: f64,
-) -> Result<Option<f64>> {
+pub fn conic_turn(curve: &BSplineCurve, o: Vec3, x: Vec3, y: Vec3, rx: f64, ry: f64) -> Result<Option<f64>> {
     let (segs, first) = curve_segments(curve)?;
     // the move from the curve's first point to the conic's centre, and its size
     let shift = first - o;
@@ -2804,30 +2301,10 @@ fn derivative(c: &[f64], a: &[f64]) -> (BPoly, BPoly) {
     #[allow(clippy::cast_precision_loss)]
     let pf = p as f64;
     let step = |v: &[f64], absolute: bool| -> Vec<f64> {
-        v.iter()
-            .zip(v.iter().skip(1))
-            .map(|(l, r)| {
-                if absolute {
-                    pf * (l.abs() + r.abs())
-                } else {
-                    pf * (r - l)
-                }
-            })
-            .collect()
+        v.iter().zip(v.iter().skip(1)).map(|(l, r)| if absolute { pf * (l.abs() + r.abs()) } else { pf * (r - l) }).collect()
     };
     let q = p.saturating_sub(1);
-    (
-        BPoly {
-            p: q,
-            q: 0,
-            c: step(c, false),
-        },
-        BPoly {
-            p: q,
-            q: 0,
-            c: step(a, true),
-        },
-    )
+    (BPoly { p: q, q: 0, c: step(c, false) }, BPoly { p: q, q: 0, c: step(a, true) })
 }
 
 /// [`conic_turn`] on one Bézier piece `(Y, W)` (about the curve's first point, `shift` from
@@ -2842,11 +2319,8 @@ fn piece_turn(piece: &CurveSegment, shift: Vec3, x: Vec3, y: Vec3, rx: f64, ry: 
     let at = |axis: Vec3, r: f64, absolute: bool| -> Vec<f64> {
         (0..n)
             .map(|i| {
-                let yi = Vec3::new(
-                    ys[0].c.get(i).copied().unwrap_or(0.0),
-                    ys[1].c.get(i).copied().unwrap_or(0.0),
-                    ys[2].c.get(i).copied().unwrap_or(0.0),
-                );
+                let yi =
+                    Vec3::new(ys[0].c.get(i).copied().unwrap_or(0.0), ys[1].c.get(i).copied().unwrap_or(0.0), ys[2].c.get(i).copied().unwrap_or(0.0));
                 let wi = w.c.get(i).copied().unwrap_or(0.0);
                 if absolute {
                     let a = Vec3::new(axis.x.abs(), axis.y.abs(), axis.z.abs());
@@ -2865,12 +2339,8 @@ fn piece_turn(piece: &CurveSegment, shift: Vec3, x: Vec3, y: Vec3, rx: f64, ry: 
     let poly = |c: Vec<f64>| BPoly { p, q: 0, c };
     let (dx, dxa) = derivative(&xh, &xa);
     let (dy, dya) = derivative(&yh, &ya);
-    let num = poly(xh.clone())
-        .mul(&dy)
-        .combine(1.0, &poly(yh.clone()).mul(&dx), -1.0);
-    let size = poly(xa.clone())
-        .mul(&dya)
-        .combine(1.0, &poly(ya.clone()).mul(&dxa), 1.0);
+    let num = poly(xh.clone()).mul(&dy).combine(1.0, &poly(yh.clone()).mul(&dx), -1.0);
+    let size = poly(xa.clone()).mul(&dya).combine(1.0, &poly(ya.clone()).mul(&dxa), 1.0);
     let k = 16 * (2 * p + 2) + 32;
     let bound = |i: usize| gamma(k) * size.c.get(i).copied().unwrap_or(0.0);
     let last = num.c.len().saturating_sub(1);
@@ -2894,18 +2364,13 @@ fn piece_turn(piece: &CurveSegment, shift: Vec3, x: Vec3, y: Vec3, rx: f64, ry: 
     let (Some(&w0), Some(&w1)) = (w.c.first(), w.c.last()) else {
         return Turn::Undecided;
     };
-    let (Some(&x0), Some(&y0), Some(&x1), Some(&y1)) =
-        (xh.first(), yh.first(), xh.last(), yh.last())
-    else {
+    let (Some(&x0), Some(&y0), Some(&x1), Some(&y1)) = (xh.first(), yh.first(), xh.last(), yh.last()) else {
         return Turn::Undecided;
     };
     let (sx, sy, ex, ey) = (x0 / w0, y0 / w0, x1 / w1, y1 / w1);
     let (mx, my) = (sx + ex, sy + ey);
-    let inside = xh
-        .iter()
-        .zip(&yh)
-        .zip(xa.iter().zip(&ya))
-        .all(|((cx, cy), (ax, ay))| mx * cx + my * cy > gamma(k) * (mx.abs() * ax + my.abs() * ay));
+    let inside =
+        xh.iter().zip(&yh).zip(xa.iter().zip(&ya)).all(|((cx, cy), (ax, ay))| mx * cx + my * cy > gamma(k) * (mx.abs() * ax + my.abs() * ay));
     if !inside {
         return Turn::Undecided;
     }
@@ -2927,11 +2392,7 @@ pub struct LeaderMap {
 
 impl Default for LeaderMap {
     fn default() -> Self {
-        Self {
-            a: 0.0,
-            b: 1.0,
-            along_v: false,
-        }
+        Self { a: 0.0, b: 1.0, along_v: false }
     }
 }
 
@@ -2954,11 +2415,7 @@ impl LeaderMap {
 /// Casteljau at `hi`, then the left part at `lo / hi`), reversed when `lo > hi`.
 fn sub_segment(seg: &CurveSegment, lo: f64, hi: f64) -> CurveSegment {
     let (y, v) = seg;
-    let rows: Vec<Vec<f64>> = y
-        .iter()
-        .map(|c| c.c.clone())
-        .chain(core::iter::once(v.c.clone()))
-        .collect();
+    let rows: Vec<Vec<f64>> = y.iter().map(|c| c.c.clone()).chain(core::iter::once(v.c.clone())).collect();
     let split = |rows: &[Vec<f64>], tau: f64, left: bool| -> Vec<Vec<f64>> {
         rows.iter()
             .map(|c| {
@@ -2977,24 +2434,12 @@ fn sub_segment(seg: &CurveSegment, lo: f64, hi: f64) -> CurveSegment {
                         .collect();
                 }
                 r.reverse();
-                if left {
-                    l
-                } else {
-                    r
-                }
+                if left { l } else { r }
             })
             .collect()
     };
-    let (from, to, reversed) = if lo <= hi {
-        (lo, hi, false)
-    } else {
-        (hi, lo, true)
-    };
-    let mut cut = if to < 1.0 {
-        split(&rows, to, true)
-    } else {
-        rows
-    };
+    let (from, to, reversed) = if lo <= hi { (lo, hi, false) } else { (hi, lo, true) };
+    let mut cut = if to < 1.0 { split(&rows, to, true) } else { rows };
     if from > 0.0 && to > 0.0 {
         cut = split(&cut, from / to, false);
     }
@@ -3026,13 +2471,7 @@ fn breaks(knots: &[f64]) -> Vec<f64> {
 /// spine's segments `segs` (between its breakpoints `spine_breaks`) that holds it and oriented
 /// as the net runs. `None` for a span that runs over a joint of the spine's segments, or off
 /// the spine.
-fn spine_piece(
-    segs: &[CurveSegment],
-    spine_breaks: &[f64],
-    map: &LeaderMap,
-    w0: f64,
-    w1: f64,
-) -> Option<CurveSegment> {
+fn spine_piece(segs: &[CurveSegment], spine_breaks: &[f64], map: &LeaderMap, w0: f64, w1: f64) -> Option<CurveSegment> {
     // the rounding of placing a span on the spine: of a + b w and of the spine's knots
     let span_tol = |s: f64| 8.0 * f64::EPSILON * (map.a.abs() + (map.b * s).abs() + s.abs());
     let (s0, s1) = (map.a + map.b * w0, map.a + map.b * w1);
@@ -3048,11 +2487,7 @@ fn spine_piece(
         (t >= -slack && t <= 1.0 + slack).then(|| t.clamp(0.0, 1.0))
     };
     let (t0, t1) = (local(s0)?, local(s1)?);
-    Some(if t0 == 0.0 && t1 == 1.0 {
-        seg.clone()
-    } else {
-        sub_segment(seg, t0, t1)
-    })
+    Some(if t0 == 0.0 && t1 == 1.0 { seg.clone() } else { sub_segment(seg, t0, t1) })
 }
 
 /// Whether `form` lies on the canal surface of `spine` of radius `radius`: on each of the
@@ -3066,23 +2501,11 @@ fn spine_piece(
 /// # Errors
 ///
 /// `SM_ERR` without NURB data; those of the Bezier decompositions.
-fn lies_on_canal(
-    form: &BSplineSurface,
-    spine: &BSplineCurve,
-    map: &LeaderMap,
-    radius: f64,
-) -> Result<bool> {
-    let nurb = form.gw_nurb().ok_or_else(|| {
-        Failure::new(OP_EXACT, SurfaceFailure::NoNurb)
-            .with_status(SM_ERR)
-            .into_error()
-    })?;
+fn lies_on_canal(form: &BSplineSurface, spine: &BSplineCurve, map: &LeaderMap, radius: f64) -> Result<bool> {
+    let nurb = form.gw_nurb().ok_or_else(|| Failure::new(OP_EXACT, SurfaceFailure::NoNurb).with_status(SM_ERR).into_error())?;
     let (segs, o) = curve_segments(spine)?;
     // `curve_segments` above has returned `CurveWithoutNurb` for a spine without its NURB
-    let spine_breaks = spine
-        .nurb
-        .as_ref()
-        .map_or_else(Vec::new, |n| breaks(n.knots()));
+    let spine_breaks = spine.nurb.as_ref().map_or_else(Vec::new, |n| breaks(n.knots()));
     let (ub, vb) = (breaks(nurb.u_knots()), breaks(nurb.v_knots()));
     let along = if map.along_v { &vb } else { &ub };
     let patches = decompose_to_bez(nurb)?;
@@ -3096,11 +2519,7 @@ fn lies_on_canal(
                 return Ok(false);
             };
             let (y, v) = if map.along_v {
-                let turn = |c: &BPoly| BPoly {
-                    p: 0,
-                    q: c.p,
-                    c: c.c.clone(),
-                };
+                let turn = |c: &BPoly| BPoly { p: 0, q: c.p, c: c.c.clone() };
                 let (ys, vs) = &piece;
                 ([turn(&ys[0]), turn(&ys[1]), turn(&ys[2])], turn(vs))
             } else {
@@ -3182,24 +2601,14 @@ pub fn canal_of_radius(
 ) -> Result<Option<crate::nurbs::srf_basic::Surface>> {
     use crate::nurbs::crv_basic::Curve as NurbCurve;
     use crate::nurbs::math::CPoint;
-    let nurb = form.gw_nurb().ok_or_else(|| {
-        Failure::new(OP_EXACT, SurfaceFailure::NoNurb)
-            .with_status(SM_ERR)
-            .into_error()
-    })?;
+    let nurb = form.gw_nurb().ok_or_else(|| Failure::new(OP_EXACT, SurfaceFailure::NoNurb).with_status(SM_ERR).into_error())?;
     let (segs, o) = curve_segments(spine)?;
     // `curve_segments` above has returned `CurveWithoutNurb` for a spine without its NURB
-    let spine_breaks = spine
-        .nurb
-        .as_ref()
-        .map_or_else(Vec::new, |n| breaks(n.knots()));
+    let spine_breaks = spine.nurb.as_ref().map_or_else(Vec::new, |n| breaks(n.knots()));
     let (p, q) = nurb.degrees();
     // along the spine: the net's v (its rows are the lines) or its u (its columns are)
-    let (degree, knots, lines, points) = if map.along_v {
-        (q, nurb.v_knots(), nurb.n() + 1, nurb.m() + 1)
-    } else {
-        (p, nurb.u_knots(), nurb.m() + 1, nurb.n() + 1)
-    };
+    let (degree, knots, lines, points) =
+        if map.along_v { (q, nurb.v_knots(), nurb.n() + 1, nurb.m() + 1) } else { (p, nurb.u_knots(), nurb.m() + 1, nurb.n() + 1) };
     let along = breaks(knots);
     // the spine's piece over each of the net's spans
     let mut pieces: Vec<CurveSegment> = Vec::new();
@@ -3226,11 +2635,7 @@ pub fn canal_of_radius(
     for line in 0..lines {
         let mut cpts = Vec::new();
         for at in 0..points {
-            cpts.push(if map.along_v {
-                nurb.cpt(line, at)?
-            } else {
-                nurb.cpt(at, line)?
-            });
+            cpts.push(if map.along_v { nurb.cpt(line, at)? } else { nurb.cpt(at, line)? });
         }
         let beziers = NurbCurve::new(cpts, degree, knots.to_vec())?.decompose_bez()?;
         if beziers.len() != pieces.len() {
@@ -3252,23 +2657,13 @@ pub fn canal_of_radius(
             let wv = ws.mul(v);
             let [x0, x1, x2] = x.map(poly);
             let [y0, y1, y2] = y;
-            let along_radius =
-                |xi: &BPoly, yi: &BPoly| xi.mul(v).combine(lambda, &ws.mul(yi), 1.0 - lambda);
-            let xs = [
-                along_radius(&x0, y0),
-                along_radius(&x1, y1),
-                along_radius(&x2, y2),
-            ];
+            let along_radius = |xi: &BPoly, yi: &BPoly| xi.mul(v).combine(lambda, &ws.mul(yi), 1.0 - lambda);
+            let xs = [along_radius(&x0, y0), along_radius(&x1, y1), along_radius(&x2, y2)];
             // a segment's first point is the last of the segment before it
             let first = usize::from(!moved_line.is_empty());
             for i in first..=raised {
                 let wi = wv.at(i, 0);
-                moved_line.push(CPoint::new(
-                    xs[0].at(i, 0) + o.x * wi,
-                    xs[1].at(i, 0) + o.y * wi,
-                    xs[2].at(i, 0) + o.z * wi,
-                    wi,
-                ));
+                moved_line.push(CPoint::new(xs[0].at(i, 0) + o.x * wi, xs[1].at(i, 0) + o.y * wi, xs[2].at(i, 0) + o.z * wi, wi));
             }
         }
         moved_lines.push(moved_line);
@@ -3279,13 +2674,7 @@ pub fn canal_of_radius(
         raised_knots.extend(core::iter::repeat_n(b, raised + usize::from(ends)));
     }
     if map.along_v {
-        return Ok(Some(crate::nurbs::srf_basic::Surface::new(
-            moved_lines,
-            p,
-            raised,
-            nurb.u_knots().to_vec(),
-            raised_knots,
-        )?));
+        return Ok(Some(crate::nurbs::srf_basic::Surface::new(moved_lines, p, raised, nurb.u_knots().to_vec(), raised_knots)?));
     }
     // the lines are the net's columns: its rows are their points in turn
     let rows = moved_lines.first().map_or(0, Vec::len);
@@ -3300,13 +2689,7 @@ pub fn canal_of_radius(
         }
         net.push(row);
     }
-    Ok(Some(crate::nurbs::srf_basic::Surface::new(
-        net,
-        raised,
-        q,
-        raised_knots,
-        nurb.v_knots().to_vec(),
-    )?))
+    Ok(Some(crate::nurbs::srf_basic::Surface::new(net, raised, q, raised_knots, nurb.v_knots().to_vec())?))
 }
 
 const OP_BUILD: &str = "surface::implicit::AnalyticSupport::build";
@@ -3364,29 +2747,11 @@ impl AnalyticSupport {
     #[must_use]
     pub fn of(s: &Surface) -> Option<Self> {
         Some(match s.kind() {
-            SurfaceKind::Plane(p) => Self::Plane {
-                placement: *p.position(),
-                uv_scale: p.uv_scale(),
-                domain: p.step_uv_domain(),
-            },
-            SurfaceKind::Cone(c) if c.cylinder => Self::Cylinder {
-                placement: c.rev.position,
-                radius: c.base_radius,
-            },
-            SurfaceKind::Cone(c) => Self::Cone {
-                placement: c.rev.position,
-                base_radius: c.base_radius,
-                semi_angle_deg: c.semi_angle_deg,
-            },
-            SurfaceKind::Sphere(sp) => Self::Sphere {
-                placement: sp.base.position,
-                radius: sp.radius,
-            },
-            SurfaceKind::Torus(t) => Self::Torus {
-                placement: t.base.position,
-                major_radius: t.major_radius,
-                minor_radius: t.minor_radius,
-            },
+            SurfaceKind::Plane(p) => Self::Plane { placement: *p.position(), uv_scale: p.uv_scale(), domain: p.step_uv_domain() },
+            SurfaceKind::Cone(c) if c.cylinder => Self::Cylinder { placement: c.rev.position, radius: c.base_radius },
+            SurfaceKind::Cone(c) => Self::Cone { placement: c.rev.position, base_radius: c.base_radius, semi_angle_deg: c.semi_angle_deg },
+            SurfaceKind::Sphere(sp) => Self::Sphere { placement: sp.base.position, radius: sp.radius },
+            SurfaceKind::Torus(t) => Self::Torus { placement: t.base.position, major_radius: t.major_radius, minor_radius: t.minor_radius },
             _ => return None,
         })
     }
@@ -3396,40 +2761,20 @@ impl AnalyticSupport {
     pub fn implicit(&self) -> Implicit {
         let axis = |p: &Axis2Placement| p.x_axis().cross(p.y_axis());
         match self {
-            Self::Plane { placement, .. } => Implicit::Plane {
-                origin: placement.origin(),
-                normal: axis(placement),
-            },
-            Self::Cylinder { placement, radius } => Implicit::Cone {
-                origin: placement.origin(),
-                axis: axis(placement),
-                radius: *radius,
-                tan_angle: 0.0,
-            },
-            Self::Cone {
-                placement,
-                base_radius,
-                semi_angle_deg,
-            } => Implicit::Cone {
+            Self::Plane { placement, .. } => Implicit::Plane { origin: placement.origin(), normal: axis(placement) },
+            Self::Cylinder { placement, radius } => {
+                Implicit::Cone { origin: placement.origin(), axis: axis(placement), radius: *radius, tan_angle: 0.0 }
+            }
+            Self::Cone { placement, base_radius, semi_angle_deg } => Implicit::Cone {
                 origin: placement.origin(),
                 axis: axis(placement),
                 radius: *base_radius,
                 tan_angle: det::tan(semi_angle_deg * PI / 180.0),
             },
-            Self::Sphere { placement, radius } => Implicit::Sphere {
-                centre: placement.origin(),
-                radius: *radius,
-            },
-            Self::Torus {
-                placement,
-                major_radius,
-                minor_radius,
-            } => Implicit::Torus {
-                centre: placement.origin(),
-                axis: axis(placement),
-                major: *major_radius,
-                minor: *minor_radius,
-            },
+            Self::Sphere { placement, radius } => Implicit::Sphere { centre: placement.origin(), radius: *radius },
+            Self::Torus { placement, major_radius, minor_radius } => {
+                Implicit::Torus { centre: placement.origin(), axis: axis(placement), major: *major_radius, minor: *minor_radius }
+            }
         }
     }
 
@@ -3443,16 +2788,11 @@ impl AnalyticSupport {
     /// `InvalidInput` for a surface of no analytic kind, without a NURBS form, or whose
     /// form is off its kind; those of making the form and of [`lies_on`].
     pub fn check(k: &Kernel, s: &Surface) -> Result<Self> {
-        let a = Self::of(s).ok_or_else(|| {
-            SolidError::invalid_input(OP_CHECK, "the surface has no analytic kind")
-        })?;
+        let a = Self::of(s).ok_or_else(|| SolidError::invalid_input(OP_CHECK, "the surface has no analytic kind"))?;
         let form = crate::blend::fillet_section::station::as_b_spline(k, s)?
             .ok_or_else(|| SolidError::invalid_input(OP_CHECK, "the surface has no NURBS form"))?;
         if !lies_on(&form, &a.implicit())? {
-            return Err(SolidError::invalid_input(
-                OP_CHECK,
-                "the surface's NURBS form is off its analytic kind",
-            ));
+            return Err(SolidError::invalid_input(OP_CHECK, "the surface's NURBS form is off its analytic kind"));
         }
         Ok(a)
     }
@@ -3512,27 +2852,14 @@ impl AnalyticSupport {
     /// parametrisation; those of the recognisers, the evaluations and [`lies_on`].
     pub fn build(&self, k: &Kernel, form: BSplineSurface) -> Result<Surface> {
         if !self.placement_is_square() {
-            return Err(SolidError::invalid_input(
-                OP_BUILD,
-                "a support's placement is not orthonormal",
-            ));
+            return Err(SolidError::invalid_input(OP_BUILD, "a support's placement is not orthonormal"));
         }
         let implicit_ok = lies_on(&form, &self.implicit())?;
-        if let Self::Plane {
-            placement,
-            uv_scale,
-            domain,
-        } = *self
-        {
+        if let Self::Plane { placement, uv_scale, domain } = *self {
             if !implicit_ok {
-                return Err(SolidError::invalid_input(
-                    OP_BUILD,
-                    "a support's analytic kind disagrees with its NURBS form",
-                ));
+                return Err(SolidError::invalid_input(OP_BUILD, "a support's analytic kind disagrees with its NURBS form"));
             }
-            return Ok(Surface::from(Plane::from_stored(
-                placement, uv_scale, domain, form,
-            )));
+            return Ok(Surface::from(Plane::from_stored(placement, uv_scale, domain, form)));
         }
         // a surface of revolution: the one the kernel recognises in the form (a torus: the one
         // the form is about the support's axis), which must be this one, take the form as its
@@ -3554,10 +2881,7 @@ impl AnalyticSupport {
         }
         surface?;
         if !implicit_ok {
-            return Err(SolidError::invalid_input(
-                OP_BUILD,
-                "a support's analytic kind disagrees with its NURBS form",
-            ));
+            return Err(SolidError::invalid_input(OP_BUILD, "a support's analytic kind disagrees with its NURBS form"));
         }
         Err(not_form())
     }
@@ -3574,47 +2898,24 @@ impl AnalyticSupport {
     /// its parametrisation disagrees with `form`, or the kernel recognises no cone in `form`;
     /// those of the recogniser, [`lies_on`] and [`evaluates_as`].
     pub(crate) fn place_on(&self, k: &Kernel, form: &BSplineSurface) -> Result<Surface> {
-        if !matches!(
-            self,
-            Self::Plane { .. } | Self::Cylinder { .. } | Self::Cone { .. }
-        ) {
+        if !matches!(self, Self::Plane { .. } | Self::Cylinder { .. } | Self::Cone { .. }) {
             return Err(not_form());
         }
         if !self.placement_is_square() {
-            return Err(SolidError::invalid_input(
-                OP_BUILD,
-                "a support's placement is not orthonormal",
-            ));
+            return Err(SolidError::invalid_input(OP_BUILD, "a support's placement is not orthonormal"));
         }
         if !lies_on(form, &self.implicit())? {
-            return Err(SolidError::invalid_input(
-                OP_BUILD,
-                "a support's analytic kind disagrees with its NURBS form",
-            ));
+            return Err(SolidError::invalid_input(OP_BUILD, "a support's analytic kind disagrees with its NURBS form"));
         }
-        if let Self::Plane {
-            placement,
-            uv_scale,
-            domain,
-        } = *self
-        {
-            if !(uv_scale.x.is_finite()
-                && uv_scale.y.is_finite()
-                && uv_scale.x != 0.0
-                && uv_scale.y != 0.0)
-            {
+        if let Self::Plane { placement, uv_scale, domain } = *self {
+            if !(uv_scale.x.is_finite() && uv_scale.y.is_finite() && uv_scale.x != 0.0 && uv_scale.y != 0.0) {
                 return Err(not_form());
             }
             let (net, p, q) = euclidean_net(form)?;
             if !plane_matches_form(form, &net, p, q, &placement, uv_scale)? {
                 return Err(not_form());
             }
-            return Ok(Surface::from(Plane::from_stored(
-                placement,
-                uv_scale,
-                domain,
-                form.copy(),
-            )));
+            return Ok(Surface::from(Plane::from_stored(placement, uv_scale, domain, form.copy())));
         }
         // Check that the recognised parametrisation actually evaluates as `form`; if recognition
         // chose a different x-axis or sweep convention than `self`'s placement (or failed on a
@@ -3651,10 +2952,7 @@ impl AnalyticSupport {
     /// form about its own axis where the recognised one does not prove it: a cylinder, a cone or
     /// a sphere.
     const fn reads_about_axis(&self) -> bool {
-        matches!(
-            self,
-            Self::Cylinder { .. } | Self::Cone { .. } | Self::Sphere { .. }
-        )
+        matches!(self, Self::Cylinder { .. } | Self::Cone { .. } | Self::Sphere { .. })
     }
 
     /// The placement's axes as stored: unit and square to rounding (8 ulps).
@@ -3701,12 +2999,7 @@ impl AnalyticSupport {
     /// Those of [`Self::proved_on`]. From the proof of the label only an unported path or a
     /// cancellation ([`SolidError::is_unported_or_cancelled`]): a label its form does not prove
     /// is no surface, as it is none for the record's reader.
-    pub fn build_unless_found_stands(
-        &self,
-        k: &Kernel,
-        form: &BSplineSurface,
-        found: Option<&Surface>,
-    ) -> Result<Option<Surface>> {
+    pub fn build_unless_found_stands(&self, k: &Kernel, form: &BSplineSurface, found: Option<&Surface>) -> Result<Option<Surface>> {
         if let Some(found) = found {
             if Self::proved_on(k, found, form)? {
                 return Ok(None);
@@ -3739,10 +3032,7 @@ impl AnalyticSupport {
             Err(e) if e.is_unported_or_cancelled() => return Err(e),
             Err(_) => return Ok(None),
         };
-        match (
-            evaluation_margin(k, &own, form)?,
-            evaluation_margin(k, found, form)?,
-        ) {
+        match (evaluation_margin(k, &own, form)?, evaluation_margin(k, found, form)?) {
             (Some(label), Some(fitted)) if label < fitted => Ok(Some(own)),
             _ => Ok(None),
         }
@@ -3754,11 +3044,7 @@ impl AnalyticSupport {
     fn turned_onto(&self, k: &Kernel, form: &BSplineSurface) -> Result<Option<Self>> {
         let (placement, major, minor) = match *self {
             Self::Sphere { placement, radius } => (placement, 0.0, radius),
-            Self::Torus {
-                placement,
-                major_radius,
-                minor_radius,
-            } => (placement, major_radius, minor_radius),
+            Self::Torus { placement, major_radius, minor_radius } => (placement, major_radius, minor_radius),
             _ => return Ok(None),
         };
         let Some(read) = Torus::conventions_on(k, &placement, major, minor, form)? else {
@@ -3789,9 +3075,7 @@ impl AnalyticSupport {
         if matches!(self, Self::Plane { .. }) {
             return Ok(None);
         }
-        let recognised = self
-            .on_form(k, form, Reading::Recognised)
-            .and_then(|surface| evaluation_margin(k, &surface, form));
+        let recognised = self.on_form(k, form, Reading::Recognised).and_then(|surface| evaluation_margin(k, &surface, form));
         if !self.reads_about_axis() || matches!(recognised, Ok(Some(m)) if m <= 1.0) {
             return recognised;
         }
@@ -3821,28 +3105,16 @@ impl AnalyticSupport {
         // off the form about that axis and nothing is fitted. Recognition fits a circle to
         // each meridian, which a tube that shows a short arc does not fix: it finds no torus
         // there, and would leave a support that is right to the last bit nothing to stand on.
-        if let Self::Torus {
-            placement,
-            major_radius,
-            minor_radius,
-        } = *self
-        {
-            return Torus::of_support(k, placement, major_radius, minor_radius, &form)?
-                .map(Surface::from)
-                .ok_or_else(not_form);
+        if let Self::Torus { placement, major_radius, minor_radius } = *self {
+            return Torus::of_support(k, placement, major_radius, minor_radius, &form)?.map(Surface::from).ok_or_else(not_form);
         }
         // a sphere's support says where its centre is: read about it, nothing is fitted either
         // (a patch that shows a degree or two does not fix its circles, #31382)
         if let (Reading::AboutAxis, Self::Sphere { placement, radius }) = (reading, *self) {
-            return Sphere::of_support(k, placement, radius, &form)?
-                .map(Surface::from)
-                .ok_or_else(not_form);
+            return Sphere::of_support(k, placement, radius, &form)?.map(Surface::from).ok_or_else(not_form);
         }
         let about = match (reading, *self) {
-            (
-                Reading::AboutAxis,
-                Self::Cylinder { placement, .. } | Self::Cone { placement, .. },
-            ) => Some(placement),
+            (Reading::AboutAxis, Self::Cylinder { placement, .. } | Self::Cone { placement, .. }) => Some(placement),
             _ => None,
         };
         let mut surface = match about {
@@ -3855,17 +3127,8 @@ impl AnalyticSupport {
         let axial_anchors = match (self, surface.kind()) {
             (Self::Cylinder { .. } | Self::Cone { .. }, SurfaceKind::Cone(c)) => {
                 let d = form.natural_uv_domain();
-                let end = if c.rev.swap_uv {
-                    Vec2::new(d.u_max(), d.v_min())
-                } else {
-                    Vec2::new(d.u_min(), d.v_max())
-                };
-                let anchor = |uv| -> Result<(Vec3, f64)> {
-                    Ok((
-                        form.evaluate_point(uv)?,
-                        surface.convert_uv_from_nurbs_to_step(k, uv)?.y,
-                    ))
-                };
+                let end = if c.rev.swap_uv { Vec2::new(d.u_max(), d.v_min()) } else { Vec2::new(d.u_min(), d.v_max()) };
+                let anchor = |uv| -> Result<(Vec3, f64)> { Ok((form.evaluate_point(uv)?, surface.convert_uv_from_nurbs_to_step(k, uv)?.y)) };
                 Some([anchor(d.min())?, anchor(end)?])
             }
             _ => None,
@@ -3887,12 +3150,7 @@ impl AnalyticSupport {
         // (#29944, solidcraft#32347); the line keeps its point at the middle of the heights,
         // and `evaluates_as` proves the result.
         let set_gen_line_scale = |c: &mut Cone, speed: f64| {
-            if let Some(crate::curve::curve::CurveKind::Line(line)) = c
-                .rev
-                .gen_curve
-                .as_mut()
-                .map(crate::curve::curve::Curve::kind_mut)
-            {
+            if let Some(crate::curve::curve::CurveKind::Line(line)) = c.rev.gen_curve.as_mut().map(crate::curve::curve::Curve::kind_mut) {
                 let tol = crate::math::EFF_ZERO * (1.0 + line.line_scale());
                 if !crate::geom::tol::are_same_to_tol(line.line_scale(), speed, tol) {
                     line.set_line_scale_about_middle(speed);
@@ -3901,13 +3159,7 @@ impl AnalyticSupport {
         };
         match (surface.kind_mut(), *self) {
             (SurfaceKind::Cone(c), Self::Cylinder { placement, radius }) => {
-                on_axis_from(
-                    k,
-                    &mut c.rev,
-                    placement,
-                    about.is_some().then_some(&form),
-                    axial_anchors.ok_or_else(not_form)?,
-                )?;
+                on_axis_from(k, &mut c.rev, placement, about.is_some().then_some(&form), axial_anchors.ok_or_else(not_form)?)?;
                 c.base_radius = radius;
                 c.semi_angle_deg = 0.0;
                 c.cylinder = true;
@@ -3919,21 +3171,8 @@ impl AnalyticSupport {
                     exact_form_converter(c, &form)?;
                 }
             }
-            (
-                SurfaceKind::Cone(c),
-                Self::Cone {
-                    placement,
-                    base_radius,
-                    semi_angle_deg,
-                },
-            ) => {
-                on_axis_from(
-                    k,
-                    &mut c.rev,
-                    placement,
-                    about.is_some().then_some(&form),
-                    axial_anchors.ok_or_else(not_form)?,
-                )?;
+            (SurfaceKind::Cone(c), Self::Cone { placement, base_radius, semi_angle_deg }) => {
+                on_axis_from(k, &mut c.rev, placement, about.is_some().then_some(&form), axial_anchors.ok_or_else(not_form)?)?;
                 c.base_radius = base_radius;
                 c.semi_angle_deg = semi_angle_deg;
                 set_gen_line_scale(c, 1.0 / det::cos(semi_angle_deg * PI / 180.0));
@@ -3967,10 +3206,7 @@ enum Reading {
 
 /// [`AnalyticSupport::build`]'s refusal of a surface that is not its form's parametrisation.
 fn not_form() -> SolidError {
-    SolidError::invalid_input(
-        OP_BUILD,
-        "a support's analytic surface is not its NURBS form's parametrisation",
-    )
+    SolidError::invalid_input(OP_BUILD, "a support's analytic surface is not its NURBS form's parametrisation")
 }
 
 /// Carry the recognised generator's conventions onto the support's own axis. Its
@@ -3999,11 +3235,7 @@ fn on_axis_from(
     use crate::geom::extent1d::Extent1d;
     let [(p0, h0), (p1, h1)] = anchors;
     let project = |p: Vec3| (p - placement.origin()).dot(placement.z_axis());
-    let (lo, hi) = if h0 < h1 {
-        (project(p0), project(p1))
-    } else {
-        (project(p1), project(p0))
-    };
+    let (lo, hi) = if h0 < h1 { (project(p0), project(p1)) } else { (project(p1), project(p0)) };
     let d = rev.anal_uv_domain;
     let old_length = d.v_max() - d.v_min();
     let new_length = hi - lo;
@@ -4025,11 +3257,7 @@ fn on_axis_from(
     // A sweep measured about the stored axis can cross +360 degrees. Use
     // the equivalent interval one turn earlier, preserving its span and
     // meridians. Keep u0 for the generator's quarter-turn correction below.
-    let (sweep_lo, sweep_hi) = if about_axis.is_some() && u1 > 360.0 {
-        (u0 - 360.0, u1 - 360.0)
-    } else {
-        (u0, u1)
-    };
+    let (sweep_lo, sweep_hi) = if about_axis.is_some() && u1 > 360.0 { (u0 - 360.0, u1 - 360.0) } else { (u0, u1) };
     rev.anal_uv_domain = Extent2d::from_bounds(sweep_lo, lo, sweep_hi, hi);
     rev.position = placement;
     // the generator stood on the first meridian: `cone_conventions_on` reads its cone with x
@@ -4041,11 +3269,7 @@ fn on_axis_from(
         let quarters = ((u0 - d.u_min()) / 90.0).round();
         rev.gen_curve = Some(rev.create_generator_from_angle(k, -90.0 * quarters)?);
     }
-    match rev
-        .gen_curve
-        .as_mut()
-        .map(crate::curve::curve::Curve::kind_mut)
-    {
+    match rev.gen_curve.as_mut().map(crate::curve::curve::Curve::kind_mut) {
         Some(CurveKind::Line(line)) => {
             let line_scale = line.line_scale() / scale;
             if !line_scale.is_finite() || line_scale == 0.0 {
@@ -4056,10 +3280,7 @@ fn on_axis_from(
             line.set_analytic_domain(Extent1d::from_min_max(lo, hi));
             Ok(())
         }
-        _ => Err(SolidError::invalid_input(
-            OP_BUILD,
-            "a recognised cylinder or cone has no generator line",
-        )),
+        _ => Err(SolidError::invalid_input(OP_BUILD, "a recognised cylinder or cone has no generator line")),
     }
 }
 
@@ -4113,38 +3334,21 @@ fn exact_form_converter(c: &mut Cone, form: &BSplineSurface) -> Result<bool> {
     {
         return Ok(false);
     }
-    let sweep_param = if c.rev.swap_uv {
-        SurfParamType::V
-    } else {
-        SurfParamType::U
-    };
+    let sweep_param = if c.rev.swap_uv { SurfParamType::V } else { SurfParamType::U };
     let (knots, mults) = form.knots(sweep_param, None)?;
     if knots.len() != c.rev.polar.natural_knots.len()
         || knots == c.rev.polar.natural_knots
         || mults.first().copied() != Some(3)
         || mults.last().copied() != Some(3)
-        || !mults
-            .iter()
-            .take(mults.len().saturating_sub(1))
-            .skip(1)
-            .all(|&m| m == 2)
+        || !mults.iter().take(mults.len().saturating_sub(1)).skip(1).all(|&m| m == 2)
     {
         return Ok(false);
     }
     let Some(form_nurb) = form.gw_nurb() else {
         return Ok(false);
     };
-    let form_full_knots = if c.rev.swap_uv {
-        form_nurb.v_knots()
-    } else {
-        form_nurb.u_knots()
-    };
-    let Some(CurveKind::Ellipse(circle)) = c
-        .rev
-        .polar_curve
-        .as_mut()
-        .map(crate::curve::curve::Curve::kind_mut)
-    else {
+    let form_full_knots = if c.rev.swap_uv { form_nurb.v_knots() } else { form_nurb.u_knots() };
+    let Some(CurveKind::Ellipse(circle)) = c.rev.polar_curve.as_mut().map(crate::curve::curve::Curve::kind_mut) else {
         return Ok(false);
     };
     let Some(polar_nurb) = circle.base.nurb.as_ref() else {
@@ -4155,9 +3359,7 @@ fn exact_form_converter(c: &mut Cone, form: &BSplineSurface) -> Result<bool> {
     }
     let reknotted = NurbCurve::new(polar_nurb.cpts().to_vec(), 2, form_full_knots.to_vec())?;
     circle.base.nurb = Some(reknotted);
-    if circle.polar.is_polar_conversion_possible()
-        && circle.polar.natural_knots.len() == knots.len()
-    {
+    if circle.polar.is_polar_conversion_possible() && circle.polar.natural_knots.len() == knots.len() {
         circle.polar.natural_knots.clone_from(&knots);
     }
     c.rev.polar.natural_knots = knots;
@@ -4185,22 +3387,13 @@ fn exact_form_converter(c: &mut Cone, form: &BSplineSurface) -> Result<bool> {
 /// # Errors
 ///
 /// Those of the form's control net.
-fn sweep_about(
-    placement: &Axis2Placement,
-    swap_uv: bool,
-    form: &BSplineSurface,
-) -> Result<Option<(f64, f64)>> {
+fn sweep_about(placement: &Axis2Placement, swap_uv: bool, form: &BSplineSurface) -> Result<Option<(f64, f64)>> {
     use crate::math::EFF_ZERO_SQRT;
     if form.gw_nurb().is_none() {
         return Ok(None);
     }
     let (net, _, _) = euclidean_net(form)?;
-    let (origin, x, y, z) = (
-        placement.origin(),
-        placement.x_axis(),
-        placement.y_axis(),
-        placement.z_axis(),
-    );
+    let (origin, x, y, z) = (placement.origin(), placement.x_axis(), placement.y_axis(), placement.z_axis());
     // a meridian's angle about the axis, at its control point farthest from it, in degrees
     let angle = |column: &mut dyn Iterator<Item = Vec3>| -> Option<f64> {
         let r = column
@@ -4213,13 +3406,7 @@ fn sweep_about(
     };
     let meridian = |end: bool| -> Option<f64> {
         if swap_uv {
-            angle(&mut net.iter().filter_map(|row| {
-                if end {
-                    row.last().copied()
-                } else {
-                    row.first().copied()
-                }
-            }))
+            angle(&mut net.iter().filter_map(|row| if end { row.last().copied() } else { row.first().copied() }))
         } else {
             let column = if end { net.last() } else { net.first() }?;
             angle(&mut column.iter().copied())
@@ -4271,16 +3458,10 @@ fn sweep_about(
 ///
 /// Those of the form's control net; from reparameterising the cone onto the form's domain
 /// only an unported path or a cancellation (any other failure is `None`).
-fn cone_conventions_on(
-    k: &Kernel,
-    placement: &Axis2Placement,
-    form: &BSplineSurface,
-) -> Result<Option<Surface>> {
+fn cone_conventions_on(k: &Kernel, placement: &Axis2Placement, form: &BSplineSurface) -> Result<Option<Surface>> {
     use crate::math::EFF_ZERO_SQRT;
-    let (deg_u, deg_v) = (
-        form.degree(crate::nurbs::b_spline_surface::SurfParamType::U),
-        form.degree(crate::nurbs::b_spline_surface::SurfParamType::V),
-    );
+    let (deg_u, deg_v) =
+        (form.degree(crate::nurbs::b_spline_surface::SurfParamType::U), form.degree(crate::nurbs::b_spline_surface::SurfParamType::V));
     if deg_u + deg_v != 3 || deg_u.min(deg_v) != 1 || !form.is_rational() {
         return Ok(None);
     }
@@ -4291,13 +3472,7 @@ fn cone_conventions_on(
         net
     } else {
         let width = net.first().map_or(0, Vec::len);
-        (0..width)
-            .map(|j| {
-                net.iter()
-                    .filter_map(|column| column.get(j).copied())
-                    .collect()
-            })
-            .collect()
+        (0..width).map(|j| net.iter().filter_map(|column| column.get(j).copied()).collect()).collect()
     };
     let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
         return Ok(None);
@@ -4308,9 +3483,7 @@ fn cone_conventions_on(
         let s = p - o;
         s - z * s.dot(z)
     };
-    let (Some(&f0), Some(&f1), Some(&l0), Some(&l1)) =
-        (first.first(), first.get(1), last.first(), last.get(1))
-    else {
+    let (Some(&f0), Some(&f1), Some(&l0), Some(&l1)) = (first.first(), first.get(1), last.first(), last.get(1)) else {
         return Ok(None);
     };
     let (h_first, h_last) = (height_of(f0), height_of(l0));
@@ -4320,11 +3493,7 @@ fn cone_conventions_on(
     }
     let along = if h_last > h_first { 1.0 } else { -1.0 };
     // on the end row farther from the axis: a cone's apex row lies on it (a drill point)
-    let turn = if radial(f0).length() >= radial(l0).length() {
-        radial(f0).cross(radial(f1)).dot(z)
-    } else {
-        radial(l0).cross(radial(l1)).dot(z)
-    };
+    let turn = if radial(f0).length() >= radial(l0).length() { radial(f0).cross(radial(f1)).dot(z) } else { radial(l0).cross(radial(l1)).dot(z) };
     if turn == 0.0 || !turn.is_finite() {
         return Ok(None);
     }
@@ -4352,14 +3521,8 @@ fn cone_conventions_on(
     }
     let centre = |h: f64| o + z * h;
     let (r_first, r_last) = (radial(f0).length(), radial(l0).length());
-    let (origin, bot, top) = if inside_out {
-        (centre(h_last), r_last, r_first)
-    } else {
-        (centre(h_first), r_first, r_last)
-    };
-    let mut cone = Cone::new_bounded(
-        origin, x, y, bot, top, 0.0, sweep, height, swap_uv, inside_out, false,
-    );
+    let (origin, bot, top) = if inside_out { (centre(h_last), r_last, r_first) } else { (centre(h_first), r_first, r_last) };
+    let mut cone = Cone::new_bounded(origin, x, y, bot, top, 0.0, sweep, height, swap_uv, inside_out, false);
     match cone.reparameterize(k, &form.natural_uv_domain()) {
         Ok(()) => Ok(Some(Surface::from(cone))),
         Err(e) if e.is_unported_or_cancelled() => Err(e),
@@ -4379,32 +3542,22 @@ fn cone_conventions_on(
 /// [`SolidError::Unported`] and cancellation from the recognisers.
 fn recognise(k: &Kernel, kind: SupportKind, form: &BSplineSurface) -> Result<Option<Surface>> {
     let none_on_status = |r: Result<Option<Surface>>| match r {
-        Err(
-            e @ (SolidError::Unported { .. }
-            | SolidError::Cancelled { .. }
-            | SolidError::OutOfFuel { .. }),
-        ) => Err(e),
+        Err(e @ (SolidError::Unported { .. } | SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => Err(e),
         Err(_) => Ok(None),
         Ok(s) => Ok(s),
     };
     match kind {
         SupportKind::Plane => Ok(None),
-        SupportKind::Cylinder | SupportKind::Cone => {
-            none_on_status(Cone::is_nurb_surface_cone(k, form, 1.0).map(|c| {
-                c.map(|mut c| {
-                    if kind == SupportKind::Cylinder && c.semi_angle_deg == 0.0 {
-                        c.cylinder = true;
-                    }
-                    Surface::from(c)
-                })
-            }))
-        }
-        SupportKind::Sphere => none_on_status(
-            Sphere::is_nurb_surface_sphere(k, form, 1.0).map(|s| s.map(Surface::from)),
-        ),
-        SupportKind::Torus => {
-            none_on_status(Torus::is_nurb_surface_torus(k, form, 1.0).map(|t| t.map(Surface::from)))
-        }
+        SupportKind::Cylinder | SupportKind::Cone => none_on_status(Cone::is_nurb_surface_cone(k, form, 1.0).map(|c| {
+            c.map(|mut c| {
+                if kind == SupportKind::Cylinder && c.semi_angle_deg == 0.0 {
+                    c.cylinder = true;
+                }
+                Surface::from(c)
+            })
+        })),
+        SupportKind::Sphere => none_on_status(Sphere::is_nurb_surface_sphere(k, form, 1.0).map(|s| s.map(Surface::from))),
+        SupportKind::Torus => none_on_status(Torus::is_nurb_surface_torus(k, form, 1.0).map(|t| t.map(Surface::from))),
     }
 }
 
@@ -4482,13 +3635,7 @@ fn evaluates_as(k: &Kernel, surface: &Surface, form: &BSplineSurface) -> Result<
 /// # Errors
 ///
 /// Those of the STEP evaluation and of the form's net.
-pub fn evaluation_ratio_of(
-    k: &Kernel,
-    surface: &Surface,
-    form: &BSplineSurface,
-    step_uv: Vec2,
-    f: Vec3,
-) -> Result<Option<f64>> {
+pub fn evaluation_ratio_of(k: &Kernel, surface: &Surface, form: &BSplineSurface, step_uv: Vec2, f: Vec3) -> Result<Option<f64>> {
     let (net, p, q) = euclidean_net(form)?;
     let size = net.iter().flatten().fold(0.0_f64, |a, x| a.max(x.length()));
     let Some(r) = Rounding::of(surface, form.is_rational(), p, q, size, &net)? else {
@@ -4515,11 +3662,7 @@ fn evaluation_margin(k: &Kernel, surface: &Surface, form: &BSplineSurface) -> Re
             let s = surface.evaluate_step_point(k, step_uv)?;
             let f = form.evaluate_point(uv)?;
             let ratio = (s - f).length() / r.at(step_uv, s, f);
-            worst = if ratio.is_nan() {
-                f64::INFINITY
-            } else {
-                worst.max(ratio)
-            };
+            worst = if ratio.is_nan() { f64::INFINITY } else { worst.max(ratio) };
         }
     }
     Ok(Some(worst))
@@ -4533,13 +3676,7 @@ enum Generator {
     /// `r cos v`, `r sin v` about the circle of centre `c`.
     Sphere { radius: f64, c: f64 },
     /// `r0 + v t`, `v` (the half angle `a` in radians), its STEP `v` over `[v0, v1]`.
-    Cone {
-        r0: f64,
-        t: f64,
-        a: f64,
-        v0: f64,
-        v1: f64,
-    },
+    Cone { r0: f64, t: f64, a: f64, v0: f64, v1: f64 },
     /// A B-spline generator, its own evaluation's bound.
     Spline { e_gen: f64 },
 }
@@ -4565,78 +3702,40 @@ fn max_coord(v: Vec3) -> f64 {
 /// size `size` ([`evaluates_as`] item 1).
 fn eval_bound(rational: bool, n: usize, size: f64) -> f64 {
     let g = gamma(7 * n + 4);
-    if rational {
-        (2.0 * g + crate::nurbs::math::UNIT) * size
-    } else {
-        g * size
-    }
+    if rational { (2.0 * g + crate::nurbs::math::UNIT) * size } else { g * size }
 }
 
 impl Rounding {
     /// The bound's data for `surface` (a cone, sphere, torus or surface of revolution with a
     /// B-spline generator) on its form of degrees `(p, q)`, net `net`; `None` for any other.
-    fn of(
-        surface: &Surface,
-        rational: bool,
-        p: usize,
-        q: usize,
-        size: f64,
-        net: &[Vec<Vec3>],
-    ) -> Result<Option<Self>> {
+    fn of(surface: &Surface, rational: bool, p: usize, q: usize, size: f64, net: &[Vec<Vec3>]) -> Result<Option<Self>> {
         use crate::curve::curve::CurveKind;
         let e_form = eval_bound(rational, p + q, size);
-        let circle_centre = |rev: &crate::surface::surf_of_revolution::SurfOfRevolution| match rev
-            .gen_curve
-            .as_ref()
-            .map(crate::curve::curve::Curve::kind)
-        {
-            Some(CurveKind::Ellipse(e)) => Some(e.position.origin().length()),
-            _ => None,
-        };
+        let circle_centre =
+            |rev: &crate::surface::surf_of_revolution::SurfOfRevolution| match rev.gen_curve.as_ref().map(crate::curve::curve::Curve::kind) {
+                Some(CurveKind::Ellipse(e)) => Some(e.position.origin().length()),
+                _ => None,
+            };
         let (rev, generator) = match surface.kind() {
             SurfaceKind::Torus(t) => {
                 let Some(c) = circle_centre(&t.base) else {
                     return Ok(None);
                 };
-                (
-                    &t.base,
-                    Generator::Torus {
-                        major: t.major_radius,
-                        minor: t.minor_radius,
-                        c,
-                    },
-                )
+                (&t.base, Generator::Torus { major: t.major_radius, minor: t.minor_radius, c })
             }
             SurfaceKind::Sphere(sp) => {
                 let Some(c) = circle_centre(&sp.base) else {
                     return Ok(None);
                 };
-                (
-                    &sp.base,
-                    Generator::Sphere {
-                        radius: sp.radius,
-                        c,
-                    },
-                )
+                (&sp.base, Generator::Sphere { radius: sp.radius, c })
             }
             SurfaceKind::Cone(c) => {
                 let a = c.semi_angle_deg * PI / 180.0;
                 let d = c.rev.anal_uv_domain;
-                (
-                    &c.rev,
-                    Generator::Cone {
-                        r0: c.base_radius,
-                        t: c.tan_semi_angle(),
-                        a,
-                        v0: d.v_min(),
-                        v1: d.v_max(),
-                    },
-                )
+                (&c.rev, Generator::Cone { r0: c.base_radius, t: c.tan_semi_angle(), a, v0: d.v_min(), v1: d.v_max() })
             }
             SurfaceKind::SurfOfRevolution(rev) => {
-                let Some(CurveKind::BSpline(g)) =
-                    rev.gen_curve.as_ref().map(crate::curve::curve::Curve::kind)
-                else {
+                let Some(CurveKind::BSpline(g)) = rev.gen_curve.as_ref().map(crate::curve::curve::Curve::kind) else {
                     return Ok(None);
                 };
                 let pts = g.control_points()?;
@@ -4645,12 +3744,7 @@ impl Rounding {
                     m.max((Vec3::new(c.x, c.y, c.z) * (1.0 / w)).length())
                 });
                 let rational = pts.iter().any(|c| c.w != NOW);
-                (
-                    &**rev,
-                    Generator::Spline {
-                        e_gen: eval_bound(rational, g.degree()?, gsize),
-                    },
-                )
+                (&**rev, Generator::Spline { e_gen: eval_bound(rational, g.degree()?, gsize) })
             }
             _ => return Ok(None),
         };
@@ -4666,22 +3760,13 @@ impl Rounding {
             eval_bound(pts.iter().any(|c| c.w != NOW), pc.base().degree()?, psize)
         };
         let origin = rev.position.origin();
-        let reach = net
-            .iter()
-            .flatten()
-            .fold(0.0_f64, |m, x| m.max((*x - origin).length()));
+        let reach = net.iter().flatten().fold(0.0_f64, |m, x| m.max((*x - origin).length()));
         Ok(Some(Self {
             e_form,
             origin,
             reach,
             generator,
-            polar: (
-                pc.position.origin(),
-                pc.position.x_axis(),
-                pc.position.y_axis(),
-                pc.radius_x,
-                e_polar,
-            ),
+            polar: (pc.position.origin(), pc.position.x_axis(), pc.position.y_axis(), pc.radius_x, e_polar),
         }))
     }
 
@@ -4707,9 +3792,7 @@ impl Rounding {
             Generator::Sphere { radius, c } => {
                 let dm = gamma(1) * radius + 2.0 * radius * dc(step.y);
                 (
-                    gamma(3) * (o + 2.0 * radius)
-                        + radius * (gamma(2) + 2.0 * dc(step.x))
-                        + 2.0 * dm,
+                    gamma(3) * (o + 2.0 * radius) + radius * (gamma(2) + 2.0 * dc(step.x)) + 2.0 * dm,
                     self.e_form + gamma(4) * (size_f + c) + gamma(4) * radius * rad(step.y).abs(),
                 )
             }
@@ -4718,15 +3801,9 @@ impl Rounding {
                 let m = r0.abs() + (v * t).abs();
                 let dt = (1.0 + t * t) * gamma(3) * a.abs() + 2.0 * u * t.abs();
                 let dm = gamma(2) * m + v.abs() * dt;
-                (
-                    gamma(3) * (o + m + v.abs()) + m * (gamma(2) + 2.0 * dc(step.x)) + dm,
-                    gamma(6) * 2.0 * (v0.abs() + v1.abs()) * (1.0 + t.abs()),
-                )
+                (gamma(3) * (o + m + v.abs()) + m * (gamma(2) + 2.0 * dc(step.x)) + dm, gamma(6) * 2.0 * (v0.abs() + v1.abs()) * (1.0 + t.abs()))
             }
-            Generator::Spline { e_gen } => (
-                gamma(8) * (o + 3.0 * self.reach) + 2.0 * self.reach * dc(step.x) + e_gen,
-                0.0,
-            ),
+            Generator::Spline { e_gen } => (gamma(8) * (o + 3.0 * self.reach) + 2.0 * self.reach * dc(step.x) + e_gen, 0.0),
         };
         let e_step = 3.0_f64.sqrt() * coord;
         // item 4: the polar converter's inversion of its own circle's point
@@ -4735,10 +3812,7 @@ impl Rounding {
         let along = |v: Vec3| v - z * v.dot(z);
         let lever = along(s - c).length();
         let sweep = if rc > 0.0 {
-            lever
-                * ((e_polar + gamma(4) * (rc + 2.0 * c.length())) / rc
-                    + gamma(4) * rad(step.x).abs()
-                    + gamma(1) * 2.0 * PI)
+            lever * ((e_polar + gamma(4) * (rc + 2.0 * c.length())) / rc + gamma(4) * rad(step.x).abs() + gamma(1) * 2.0 * PI)
         } else {
             // a circle of no radius has no angle: any, at the STEP point's lever
             lever * PI
@@ -4787,11 +3861,7 @@ fn euclidean_net(form: &BSplineSurface) -> Result<(Vec<Vec<Vec3>>, usize, usize)
             row.push(Vec3::new(c.x, c.y, z) * (1.0 / w));
         }
     }
-    Ok((
-        net,
-        form.degree(SurfParamType::U),
-        form.degree(SurfParamType::V),
-    ))
+    Ok((net, form.degree(SurfParamType::U), form.degree(SurfParamType::V)))
 }
 
 /// The circle of a rational quadratic arc from its control triangle `p0`, `p1`, `p2` (its
@@ -4807,12 +3877,7 @@ fn control_circle(p0: Vec3, p1: Vec3, p2: Vec3) -> Option<(Vec3, f64, Vec3, f64)
     let normal = leg.cross(chord).unitize().ok()?;
     let radius = leg.length() * tangent.dot(across) / tangent.cross(across).length();
     let centre = p0 + normal.cross(tangent) * radius;
-    (radius.is_finite() && radius > 0.0).then_some((
-        centre,
-        radius,
-        normal,
-        leg.cross(chord).length(),
-    ))
+    (radius.is_finite() && radius > 0.0).then_some((centre, radius, normal, leg.cross(chord).length()))
 }
 
 /// The centre, CCW sweep axis and doubled control-triangle area of a rational quadratic
@@ -4823,11 +3888,7 @@ fn control_circle(p0: Vec3, p1: Vec3, p2: Vec3) -> Option<(Vec3, f64, Vec3, f64)
 /// which stays exact under arbitrary knot insertion or weight scaling. The axis follows the
 /// arc's traversal from `p0` to `p2` (reversing `leg × chord` when `w1` opposes `w0`, a
 /// complementary span past 180°). `None` for a degenerate triangle or non-finite numbers.
-fn bezier_arc_circle(
-    (p0, w0): (Vec3, f64),
-    (p1, w1): (Vec3, f64),
-    (p2, w2): (Vec3, f64),
-) -> Option<(Vec3, Vec3, f64)> {
+fn bezier_arc_circle((p0, w0): (Vec3, f64), (p1, w1): (Vec3, f64), (p2, w2): (Vec3, f64)) -> Option<(Vec3, Vec3, f64)> {
     if !(w0 * w2 > 0.0 && w1.is_finite() && w1 != 0.0) {
         return None;
     }
@@ -4856,9 +3917,7 @@ fn bezier_arc_circle(
         let centre = mid + bisector * (radius * cos_half.abs());
         (centre, radius)
     };
-    let finite = [centre, normal]
-        .iter()
-        .all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
+    let finite = [centre, normal].iter().all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
     if !finite || !radius.is_finite() || radius <= 0.0 || !area.is_finite() || area <= 0.0 {
         return None;
     }
@@ -4870,11 +3929,7 @@ fn bezier_arc_circle(
 /// point's average of its `degree` inner knots.
 fn greville(form: &BSplineSurface, along_u: bool) -> Result<Vec<f64>> {
     use crate::nurbs::b_spline_surface::SurfParamType;
-    let dir = if along_u {
-        SurfParamType::U
-    } else {
-        SurfParamType::V
-    };
+    let dir = if along_u { SurfParamType::U } else { SurfParamType::V };
     let p = form.degree(dir);
     let (knots, mults) = form.knots(dir, None)?;
     let mut full = Vec::new();
@@ -4884,22 +3939,13 @@ fn greville(form: &BSplineSurface, along_u: bool) -> Result<Vec<f64>> {
     let n = full.len().saturating_sub(p + 1);
     #[allow(clippy::cast_precision_loss)]
     let pf = p as f64;
-    Ok((0..n)
-        .map(|i| full.iter().skip(i + 1).take(p).sum::<f64>() / pf)
-        .collect())
+    Ok((0..n).map(|i| full.iter().skip(i + 1).take(p).sum::<f64>() / pf).collect())
 }
 
 /// Whether `form` reproduces the affine plane parametrisation `(placement, uv_scale)`:
 /// equal weights (or none), and each control point matching `origin + x * (u * su) + y * (v * sv)`
 /// at its Greville parameters within rounding at the net's coordinate scale.
-fn plane_matches_form(
-    form: &BSplineSurface,
-    net: &[Vec<Vec3>],
-    p: usize,
-    q: usize,
-    placement: &Axis2Placement,
-    uv_scale: Vec2,
-) -> Result<bool> {
+fn plane_matches_form(form: &BSplineSurface, net: &[Vec<Vec3>], p: usize, q: usize, placement: &Axis2Placement, uv_scale: Vec2) -> Result<bool> {
     let (_, _, cps) = form.control_points()?;
     let w0 = cps.first().map_or(NOW, |c| c.w);
     if cps.iter().any(|c| c.w != w0) {
@@ -4908,11 +3954,7 @@ fn plane_matches_form(
     let (gu, gv) = (greville(form, true)?, greville(form, false)?);
     let (origin, x, y) = (placement.origin(), placement.x_axis(), placement.y_axis());
     let (su, sv) = (uv_scale.x, uv_scale.y);
-    let size = net
-        .iter()
-        .flatten()
-        .fold(0.0_f64, |a, pt| a.max(pt.length()))
-        .max(origin.length());
+    let size = net.iter().flatten().fold(0.0_f64, |a, pt| a.max(pt.length())).max(origin.length());
     let tol = gamma(8 + p + q) * size;
     if !tol.is_finite() {
         return Ok(false);
@@ -4947,18 +3989,14 @@ impl AnalyticSupport {
     /// `InvalidInput` where the form is not of that kind (a degenerate corner, no surface
     /// of the kind recognised in it); those of the control net and the recognisers.
     pub fn derive(k: &Kernel, kind: SupportKind, form: &BSplineSurface) -> Result<Self> {
-        let not_kind =
-            || SolidError::invalid_input(OP_DERIVE, "a support's NURBS form is not of its kind");
+        let not_kind = || SolidError::invalid_input(OP_DERIVE, "a support's NURBS form is not of its kind");
         let (net, p, q) = euclidean_net(form)?;
         let (nu, nv) = (net.len(), net.first().map_or(0, Vec::len));
         let corner = |i: usize, j: usize| net.get(i).and_then(|r| r.get(j)).copied();
         if kind == SupportKind::Plane {
-            let (Some(p00), Some(pu), Some(pv), Some(puv)) = (
-                corner(0, 0),
-                corner(nu.saturating_sub(1), 0),
-                corner(0, nv.saturating_sub(1)),
-                corner(nu.saturating_sub(1), nv.saturating_sub(1)),
-            ) else {
+            let (Some(p00), Some(pu), Some(pv), Some(puv)) =
+                (corner(0, 0), corner(nu.saturating_sub(1), 0), corner(0, nv.saturating_sub(1)), corner(nu.saturating_sub(1), nv.saturating_sub(1)))
+            else {
                 return Err(not_kind());
             };
             let d = form.natural_uv_domain();
@@ -4973,11 +4011,7 @@ impl AnalyticSupport {
             let u_mid = 0.5 * (d.min().x + d.max().x);
             let v_mid = 0.5 * (d.min().y + d.max().y);
             let origin = p_mid - x * (u_mid * su) - y * (v_mid * sv);
-            let ok = [x, y, origin]
-                .iter()
-                .all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite())
-                && su.is_finite()
-                && sv.is_finite();
+            let ok = [x, y, origin].iter().all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite()) && su.is_finite() && sv.is_finite();
             if !ok {
                 return Err(not_kind());
             }
@@ -4986,19 +4020,12 @@ impl AnalyticSupport {
             if !plane_matches_form(form, &net, p, q, &placement, uv_scale)? {
                 return Err(not_kind());
             }
-            return Ok(Self::Plane {
-                placement,
-                uv_scale,
-                domain: d,
-            });
+            return Ok(Self::Plane { placement, uv_scale, domain: d });
         }
         // a surface of revolution: the analytic surface the kernel recognises in the form
         // (on the form's own frame, sweep and generator ranges and swap), of the label's
         // kind; `build` checks it evaluates as the form
-        let recognised = recognise(k, kind, form)?
-            .as_ref()
-            .and_then(Self::of)
-            .ok_or_else(not_kind)?;
+        let recognised = recognise(k, kind, form)?.as_ref().and_then(Self::of).ok_or_else(not_kind)?;
         match (kind, recognised) {
             // a cylinder's or cone's numbers read off the form's control structure, on the
             // recogniser's conventions; a cylinder the recogniser reads as a cone of an angle
@@ -5006,17 +4033,12 @@ impl AnalyticSupport {
             (SupportKind::Cylinder, Self::Cylinder { .. } | Self::Cone { .. }) => {
                 Self::revolved_from_rows(recognised, true, &net, form).ok_or_else(not_kind)
             }
-            (SupportKind::Cone, Self::Cone { .. }) => {
-                Self::revolved_from_rows(recognised, false, &net, form).ok_or_else(not_kind)
-            }
+            (SupportKind::Cone, Self::Cone { .. }) => Self::revolved_from_rows(recognised, false, &net, form).ok_or_else(not_kind),
             (SupportKind::Torus, Self::Torus { placement, .. }) => {
                 // Use a Bezier patch: after knot insertion the first three controls of
                 // the whole net need not be an arc's endpoints and tangent intersection.
                 let patches = decompose_to_bez(form.gw_nurb().ok_or_else(not_kind)?)?;
-                let patch = patches
-                    .first()
-                    .and_then(|row| row.first())
-                    .ok_or_else(not_kind)?;
+                let patch = patches.first().and_then(|row| row.first()).ok_or_else(not_kind)?;
                 let net: Vec<Vec<Vec3>> = patch
                     .rows()
                     .map(|row| {
@@ -5042,20 +4064,11 @@ impl AnalyticSupport {
         let at = |i: usize, j: usize| net.get(i).and_then(|r| r.get(j)).copied();
         let circle = control_circle;
         let boundary = |along_u: bool, fixed: usize| {
-            if along_u {
-                circle(at(0, fixed)?, at(1, fixed)?, at(2, fixed)?)
-            } else {
-                circle(at(fixed, 0)?, at(fixed, 1)?, at(fixed, 2)?)
-            }
+            if along_u { circle(at(0, fixed)?, at(1, fixed)?, at(2, fixed)?) } else { circle(at(fixed, 0)?, at(fixed, 1)?, at(fixed, 2)?) }
         };
         // Either boundary sweep can collapse on the axis. Use the boundary with
         // the larger control triangle to recover each direction's plane robustly.
-        let strongest = |along_u| {
-            [0, 2]
-                .into_iter()
-                .filter_map(|fixed| boundary(along_u, fixed))
-                .max_by(|a, b| a.3.total_cmp(&b.3))
-        };
+        let strongest = |along_u| [0, 2].into_iter().filter_map(|fixed| boundary(along_u, fixed)).max_by(|a, b| a.3.total_cmp(&b.3));
         let a = strongest(true)?;
         let b = strongest(false)?;
         let sweep_along_u = a.2.dot(placement.z_axis()).abs() >= b.2.dot(placement.z_axis()).abs();
@@ -5071,11 +4084,7 @@ impl AnalyticSupport {
         let radial = tube.0 - origin;
         let major_radius = radial.length();
         let x = radial.unitize().ok()?;
-        Some(Self::Torus {
-            placement: Axis2Placement::from_stored(origin, x, axis.cross(x)),
-            major_radius,
-            minor_radius: tube.1,
-        })
+        Some(Self::Torus { placement: Axis2Placement::from_stored(origin, x, axis.cross(x)), major_radius, minor_radius: tube.1 })
     }
 
     /// A cylinder's or cone's numbers read straight off its NURBS form's control structure
@@ -5095,19 +4104,10 @@ impl AnalyticSupport {
     /// conventions, not numbers. A row collapsed to one point (a cone's apex) is the axis's
     /// point of radius 0. `None` where the form gives no such rows (fewer than two circles,
     /// or a degenerate tangent and chord).
-    fn revolved_from_rows(
-        recognised: Self,
-        cylinder: bool,
-        net: &[Vec<Vec3>],
-        form: &BSplineSurface,
-    ) -> Option<Self> {
+    fn revolved_from_rows(recognised: Self, cylinder: bool, net: &[Vec<Vec3>], form: &BSplineSurface) -> Option<Self> {
         let (placement_r, semi_r) = match recognised {
             Self::Cylinder { placement, .. } => (placement, 0.0),
-            Self::Cone {
-                placement,
-                semi_angle_deg,
-                ..
-            } => (placement, semi_angle_deg),
+            Self::Cone { placement, semi_angle_deg, .. } => (placement, semi_angle_deg),
             _ => return None,
         };
         let axis_r = placement_r.z_axis();
@@ -5139,11 +4139,8 @@ impl AnalyticSupport {
         // 1.06 times the rounding `build` allows. There the middle weight w1/√(w0 w2) is
         // cos α, the radius is the chord over 2 sin α, and the centre lies r |cos α| from
         // the chord's midpoint. That puts the 12° rib 2.7×10⁻¹⁴ mm off.
-        let degree = form.degree(if along_v {
-            crate::nurbs::b_spline_surface::SurfParamType::V
-        } else {
-            crate::nurbs::b_spline_surface::SurfParamType::U
-        });
+        let degree =
+            form.degree(if along_v { crate::nurbs::b_spline_surface::SurfParamType::V } else { crate::nurbs::b_spline_surface::SurfParamType::U });
         if degree != 2 || len < 3 {
             return None;
         }
@@ -5155,12 +4152,8 @@ impl AnalyticSupport {
             // 0. Its control points are one stored point, apart only by the rounding of
             // dividing each homogeneous point by its weight (`euclidean_net`: within
             // `gamma_4` of its size)
-            let size = (0..len)
-                .filter_map(point)
-                .fold(0.0_f64, |a, q| a.max(q.length()));
-            let collapsed = (0..len)
-                .filter_map(point)
-                .all(|q| (q - p0).length() <= gamma(4) * size);
+            let size = (0..len).filter_map(point).fold(0.0_f64, |a, q| a.max(q.length()));
+            let collapsed = (0..len).filter_map(point).all(|q| (q - p0).length() <= gamma(4) * size);
             if collapsed {
                 return Some((p0, 0.0, Vec3::ZERO));
             }
@@ -5188,11 +4181,7 @@ impl AnalyticSupport {
                     cps.get(index)
                 };
                 let weight_of = |c: &crate::nurbs::math::CPoint| if c.w == NOW { 1.0 } else { c.w };
-                let (w0, w1, w2) = (
-                    weight_of(at_cp(0)?),
-                    weight_of(at_cp(1)?),
-                    weight_of(at_cp(2)?),
-                );
+                let (w0, w1, w2) = (weight_of(at_cp(0)?), weight_of(at_cp(1)?), weight_of(at_cp(2)?));
                 // The end weights share a sign and the middle one is not zero. cos α is
                 // w1/√(w0 w2), negative for a span past 180° and for a row whose weights
                 // are all negated. Both are the same circle. The control triangle's normal
@@ -5209,8 +4198,7 @@ impl AnalyticSupport {
                 let centre = p0 + chord * 0.5 + plane.cross(across) * (radius * cos_half.abs());
                 (centre, radius)
             };
-            (centre.x.is_finite() && centre.y.is_finite() && centre.z.is_finite() && radius > 0.0)
-                .then_some((centre, radius, normal))
+            (centre.x.is_finite() && centre.y.is_finite() && centre.z.is_finite() && radius > 0.0).then_some((centre, radius, normal))
         };
         let circles: Vec<(Vec3, f64, Vec3)> = (0..rows).filter_map(circle).collect();
         if circles.len() < 2 {
@@ -5228,14 +4216,9 @@ impl AnalyticSupport {
         let axis_vector = if cylinder {
             let point = |r: usize, c: usize| if along_v { at(r, c) } else { at(c, r) };
             let last = rows.checked_sub(1)?;
-            (0..len).try_fold(Vec3::new(0.0, 0.0, 0.0), |g, c| {
-                Some(g + (point(last, c)? - point(0, c)?))
-            })?
+            (0..len).try_fold(Vec3::new(0.0, 0.0, 0.0), |g, c| Some(g + (point(last, c)? - point(0, c)?)))?
         } else {
-            circles
-                .iter()
-                .map(|&(_, _, normal)| normal)
-                .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))?
+            circles.iter().map(|&(_, _, normal)| normal).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))?
         };
         let length = axis_vector.length();
         if length.partial_cmp(&0.0) != Some(core::cmp::Ordering::Greater) {
@@ -5251,9 +4234,7 @@ impl AnalyticSupport {
         let x = x * (1.0 / x.length());
         let y = axis.cross(x);
         let placement = Axis2Placement::from_stored(origin, x, y);
-        let finite = [origin, x, y]
-            .iter()
-            .all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
+        let finite = [origin, x, y].iter().all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
         if !finite {
             return None;
         }
@@ -5261,10 +4242,7 @@ impl AnalyticSupport {
             // Keep the first row's centre and radius together. On a shallow arc their
             // rounding is correlated: averaging radii from other rows while retaining c0
             // moves the cylinder off its own endpoints, even with joint circle recovery.
-            return Some(Self::Cylinder {
-                placement,
-                radius: r0,
-            });
+            return Some(Self::Cylinder { placement, radius: r0 });
         }
         // the radius changes by tan(angle) per unit along the axis
         let tan = (r1 - r0) / along.dot(axis);
@@ -5273,11 +4251,7 @@ impl AnalyticSupport {
             return None;
         }
         let base_radius = r0 + tan * (origin - c0).dot(axis);
-        Some(Self::Cone {
-            placement,
-            base_radius,
-            semi_angle_deg,
-        })
+        Some(Self::Cone { placement, base_radius, semi_angle_deg })
     }
 
     /// Not a support's kind (#2485): the surface of revolution a NURBS form is, its numbers
@@ -5295,36 +4269,20 @@ impl AnalyticSupport {
     /// evaluations.
     pub fn derive_revolution(k: &Kernel, form: &BSplineSurface) -> Result<Surface> {
         use crate::nurbs::b_spline_surface::SurfParamType;
-        let not_kind = || {
-            SolidError::invalid_input(
-                OP_DERIVE,
-                "an exact net's NURBS form is not a surface of revolution's parametrisation",
-            )
-        };
+        let not_kind = || SolidError::invalid_input(OP_DERIVE, "an exact net's NURBS form is not a surface of revolution's parametrisation");
         if !form.is_rational() {
             return Err(not_kind());
         }
-        let candidates = [
-            (form.degree(SurfParamType::U) == 2).then_some(true),
-            (form.degree(SurfParamType::V) == 2).then_some(false),
-        ];
+        let candidates = [(form.degree(SurfParamType::U) == 2).then_some(true), (form.degree(SurfParamType::V) == 2).then_some(false)];
         for sweep_along_u in candidates.into_iter().flatten() {
             let candidate = match Self::revolution_from_rows(k, form, sweep_along_u) {
                 Ok(Some(surface)) => surface,
-                Err(
-                    e @ (SolidError::Unported { .. }
-                    | SolidError::Cancelled { .. }
-                    | SolidError::OutOfFuel { .. }),
-                ) => return Err(e),
+                Err(e @ (SolidError::Unported { .. } | SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => return Err(e),
                 Ok(None) | Err(_) => continue,
             };
             match evaluates_as(k, &candidate, form) {
                 Ok(true) => return Ok(candidate),
-                Err(
-                    e @ (SolidError::Unported { .. }
-                    | SolidError::Cancelled { .. }
-                    | SolidError::OutOfFuel { .. }),
-                ) => return Err(e),
+                Err(e @ (SolidError::Unported { .. } | SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => return Err(e),
                 Ok(false) | Err(_) => {}
             }
         }
@@ -5356,11 +4314,7 @@ impl AnalyticSupport {
     /// curves and their evaluations,
     /// [`SurfOfRevolution::new`](crate::surface::surf_of_revolution::SurfOfRevolution::new),
     /// and rebuilding the polar converter.
-    fn revolution_from_rows(
-        k: &Kernel,
-        form: &BSplineSurface,
-        sweep_along_u: bool,
-    ) -> Result<Option<Surface>> {
+    fn revolution_from_rows(k: &Kernel, form: &BSplineSurface, sweep_along_u: bool) -> Result<Option<Surface>> {
         use crate::curve::curve::Curve;
         use crate::math::EFF_ZERO;
         use crate::nurbs::b_spline_surface::{IsoCurveOptions, SurfParamType};
@@ -5375,41 +4329,15 @@ impl AnalyticSupport {
         };
         let patches: Vec<Vec<WeightedPatch>> = decompose_to_bez(nurb)?
             .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|patch| {
-                        patch
-                            .rows()
-                            .map(|r| r.iter().map(point_weight).collect())
-                            .collect()
-                    })
-                    .collect()
-            })
+            .map(|row| row.iter().map(|patch| patch.rows().map(|r| r.iter().map(point_weight).collect()).collect()).collect())
             .collect();
-        let sweep_spans = if sweep_along_u {
-            patches.len()
-        } else {
-            patches.first().map_or(0, Vec::len)
-        };
-        let generator_spans = if sweep_along_u {
-            patches.first().map_or(0, Vec::len)
-        } else {
-            patches.len()
-        };
-        let patch = |s: usize, g: usize| -> Option<&Vec<Vec<(Vec3, f64)>>> {
-            if sweep_along_u {
-                patches.get(s)?.get(g)
-            } else {
-                patches.get(g)?.get(s)
-            }
-        };
+        let sweep_spans = if sweep_along_u { patches.len() } else { patches.first().map_or(0, Vec::len) };
+        let generator_spans = if sweep_along_u { patches.first().map_or(0, Vec::len) } else { patches.len() };
+        let patch =
+            |s: usize, g: usize| -> Option<&Vec<Vec<(Vec3, f64)>>> { if sweep_along_u { patches.get(s)?.get(g) } else { patches.get(g)?.get(s) } };
         // a patch's control point `j` along the sweep of its generator row `r`
         let at = |net: &Vec<Vec<(Vec3, f64)>>, r: usize, j: usize| -> Option<(Vec3, f64)> {
-            if sweep_along_u {
-                net.get(j)?.get(r).copied()
-            } else {
-                net.get(r)?.get(j).copied()
-            }
+            if sweep_along_u { net.get(j)?.get(r).copied() } else { net.get(r)?.get(j).copied() }
         };
         let mut best: Option<(f64, Vec3, Vec3)> = None;
         for s in 0..sweep_spans {
@@ -5417,15 +4345,9 @@ impl AnalyticSupport {
                 let Some(net) = patch(s, g) else {
                     return Ok(None);
                 };
-                let rows = if sweep_along_u {
-                    net.first().map_or(0, Vec::len)
-                } else {
-                    net.len()
-                };
+                let rows = if sweep_along_u { net.first().map_or(0, Vec::len) } else { net.len() };
                 for r in 0..rows {
-                    let (Some(c0), Some(c1), Some(c2)) =
-                        (at(net, r, 0), at(net, r, 1), at(net, r, 2))
-                    else {
+                    let (Some(c0), Some(c1), Some(c2)) = (at(net, r, 0), at(net, r, 1), at(net, r, 2)) else {
                         return Ok(None);
                     };
                     let Some((centre, axis, area)) = bezier_arc_circle(c0, c1, c2) else {
@@ -5446,14 +4368,8 @@ impl AnalyticSupport {
         let uv = form.natural_uv_domain();
         let sweep_iso = |fraction: f64| -> Result<BSplineCurve> {
             let at = uv.evaluate(fraction, fraction);
-            let (param, value) = if sweep_along_u {
-                (SurfParamType::V, at.y)
-            } else {
-                (SurfParamType::U, at.x)
-            };
-            Ok(form
-                .create_iso_parametric_curve(k, param, value, IsoCurveOptions::default())?
-                .curve)
+            let (param, value) = if sweep_along_u { (SurfParamType::V, at.y) } else { (SurfParamType::U, at.x) };
+            Ok(form.create_iso_parametric_curve(k, param, value, IsoCurveOptions::default())?.curve)
         };
         let mut circle = sweep_iso(0.0)?;
         if circle.is_degenerate(k, EFF_ZERO, None)? {
@@ -5463,10 +4379,7 @@ impl AnalyticSupport {
             }
         }
         let ends = circle.natural_interval();
-        let (start, stop) = (
-            circle.evaluate_point(ends.min())?,
-            circle.evaluate_point(ends.max())?,
-        );
+        let (start, stop) = (circle.evaluate_point(ends.min())?, circle.evaluate_point(ends.max())?);
         let radial = |p: Vec3| {
             let d = p - centre;
             d - axis * d.dot(axis)
@@ -5495,11 +4408,7 @@ impl AnalyticSupport {
             let Ok(c) = radial(circle.evaluate_point(t1)?).unitize() else {
                 return Ok(None);
             };
-            let turn = |u: Vec3, v: Vec3| {
-                det::atan2(v.dot(axis.cross(u)), v.dot(u))
-                    .to_degrees()
-                    .max(0.0)
-            };
+            let turn = |u: Vec3, v: Vec3| det::atan2(v.dot(axis.cross(u)), v.dot(u)).to_degrees().max(0.0);
             approx_sweep += turn(a, b) + turn(b, c);
         }
         let end = radial(stop);
@@ -5508,20 +4417,12 @@ impl AnalyticSupport {
         if (approx_sweep - 360.0).abs() < 1e-6 && sweep > 360.0 && sweep <= 360.0 + 1e-9 {
             sweep = 360.0;
         }
-        let finite = [centre, x, y]
-            .iter()
-            .all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
+        let finite = [centre, x, y].iter().all(|v| v.x.is_finite() && v.y.is_finite() && v.z.is_finite());
         if !finite || !sweep.is_finite() || sweep <= 0.0 {
             return Ok(None);
         }
-        let (gen_dir, gen_param) = if sweep_along_u {
-            (SurfParamType::U, uv.min().x)
-        } else {
-            (SurfParamType::V, uv.min().y)
-        };
-        let generator = form
-            .create_iso_parametric_curve(k, gen_dir, gen_param, IsoCurveOptions::default())?
-            .curve;
+        let (gen_dir, gen_param) = if sweep_along_u { (SurfParamType::U, uv.min().x) } else { (SurfParamType::V, uv.min().y) };
+        let generator = form.create_iso_parametric_curve(k, gen_dir, gen_param, IsoCurveOptions::default())?.curve;
         if generator.is_degenerate(k, EFF_ZERO, None)? {
             return Ok(None);
         }
@@ -5538,9 +4439,7 @@ impl AnalyticSupport {
         // Install `form` before rebuilding the polar converter so trimmed or non-uniform
         // sweep knots keep `form`'s own parametrisation (as `Torus::on_support` does).
         rev.base = form.copy();
-        crate::error::ignore_status(
-            rev.rebuild_polar_converter(k, &SurfOfRevolution::own_sweep_iso),
-        )?;
+        crate::error::ignore_status(rev.rebuild_polar_converter(k, &SurfOfRevolution::own_sweep_iso))?;
         Ok(Some(Surface::from(rev)))
     }
 
@@ -5567,13 +4466,8 @@ mod tests {
 
     /// The NURBS form of an analytic surface, and its implicit equation.
     fn form_and_equation(k: &Kernel, s: &Surface) -> (BSplineSurface, Implicit) {
-        let form = crate::blend::fillet_section::station::as_b_spline(k, s)
-            .unwrap()
-            .unwrap();
-        (
-            form.into_owned(),
-            AnalyticSupport::of(s).unwrap().implicit(),
-        )
+        let form = crate::blend::fillet_section::station::as_b_spline(k, s).unwrap().unwrap();
+        (form.into_owned(), AnalyticSupport::of(s).unwrap().implicit())
     }
 
     /// The side bounds' reading and decomposition are bounded before they start. A net of
@@ -5589,27 +4483,14 @@ mod tests {
         use crate::nurbs::math::{CPoint, NOW};
         let grid = |p: usize, q: usize, u: Vec<f64>, v: Vec<f64>| {
             let (n, m) = (u.len() - p - 1, v.len() - q - 1);
-            let rows = (0..n)
-                .map(|i| {
-                    (0..m)
-                        .map(|j| CPoint::new(i as f64, j as f64, 0.0, NOW))
-                        .collect()
-                })
-                .collect();
+            let rows = (0..n).map(|i| (0..m).map(|j| CPoint::new(i as f64, j as f64, 0.0, NOW)).collect()).collect();
             crate::nurbs::srf_basic::Surface::new(rows, p, q, u, v).unwrap()
         };
         let quadratic = |spans: u32| {
-            let knots: Vec<f64> = [0.0, 0.0]
-                .into_iter()
-                .chain((0..=spans).map(f64::from))
-                .chain([f64::from(spans); 2])
-                .collect();
+            let knots: Vec<f64> = [0.0, 0.0].into_iter().chain((0..=spans).map(f64::from)).chain([f64::from(spans); 2]).collect();
             grid(2, 2, knots.clone(), knots)
         };
-        let sphere = Revolution::Sphere {
-            centre: Vec3::new(0.0, 0.0, 0.0),
-            radius: 5.0,
-        };
+        let sphere = Revolution::Sphere { centre: Vec3::new(0.0, 0.0, 0.0), radius: 5.0 };
         let small = quadratic(10);
         assert_eq!(bezier_points(&small, &mut 0), Some(900));
         assert_eq!(side_points(&small), Some(900));
@@ -5619,11 +4500,7 @@ mod tests {
         assert!(side_points(&large).is_some_and(|n| n > MAX_SIDE_POINTS));
         assert!(side_bounds(&large, &sphere, None).unwrap().is_empty());
         // (0, 0, 1, 1, 1, 2, 2, 2, …, 100, 100, 100, 101, 101)
-        let tripled: Vec<f64> = [0.0, 0.0]
-            .into_iter()
-            .chain((1..=100).flat_map(|k| [f64::from(k); 3]))
-            .chain([101.0, 101.0])
-            .collect();
+        let tripled: Vec<f64> = [0.0, 0.0].into_iter().chain((1..=100).flat_map(|k| [f64::from(k); 3])).chain([101.0, 101.0]).collect();
         let dense = grid(1, 1, tripled.clone(), tripled);
         assert_eq!(bezier_points(&dense, &mut 0), Some(40_804));
         assert_eq!(side_points(&dense), Some(91_204));
@@ -5643,11 +4520,7 @@ mod tests {
         let mut reads = 0;
         assert_eq!(side_points_reading(&dense, &mut reads), Some(91_204));
         assert_eq!(reads, 0);
-        let knots: Vec<f64> = [0.0, 0.0]
-            .into_iter()
-            .chain((0..=10).map(f64::from))
-            .chain([10.0; 2])
-            .collect();
+        let knots: Vec<f64> = [0.0, 0.0].into_iter().chain((0..=10).map(f64::from)).chain([10.0; 2]).collect();
         let long: Vec<f64> = knots.iter().copied().chain([10.0; 1000]).collect();
         let rows = small.cpts();
         let padded = crate::nurbs::srf_basic::Surface::new(rows, 2, 2, long, knots).unwrap();
@@ -5659,29 +4532,16 @@ mod tests {
 
     /// The cone about Z through the origin, radius `radius` there.
     fn cone(radius: f64, tan_angle: f64) -> Implicit {
-        Implicit::Cone {
-            origin: Vec3::ZERO,
-            axis: Vec3::Z,
-            radius,
-            tan_angle,
-        }
+        Implicit::Cone { origin: Vec3::ZERO, axis: Vec3::Z, radius, tan_angle }
     }
 
     /// The barycentric coordinates' `[a, b, c]` (`t = a x + b y + c`) of the triangle `p0`,
     /// `p1`, `p2` in a plane, derived here on their own from the areas, for the conic tests.
     fn barycentric(p0: [f64; 2], p1: [f64; 2], p2: [f64; 2]) -> [[f64; 3]; 3] {
-        let area = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
-            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-        };
+        let area = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
         let whole = area(p0, p1, p2);
         // t_i is the area of the triangle with p_i replaced by the point, over the whole
-        let form = |b: [f64; 2], c: [f64; 2]| {
-            [
-                (b[1] - c[1]) / whole,
-                (c[0] - b[0]) / whole,
-                (b[0] * c[1] - c[0] * b[1]) / whole,
-            ]
-        };
+        let form = |b: [f64; 2], c: [f64; 2]| [(b[1] - c[1]) / whole, (c[0] - b[0]) / whole, (b[0] * c[1] - c[0] * b[1]) / whole];
         [form(p1, p2), form(p2, p0), form(p0, p1)]
     }
 
@@ -5699,10 +4559,7 @@ mod tests {
             let f0 = [3.0, 0.0];
             let f2 = [2.0 * det::cos(wedge), 2.0 * det::sin(wedge)];
             let at = |p: [f64; 2], z: f64| Point3::new(p[0] + shift.x, p[1] + shift.y, z + shift.z);
-            let points: Vec<Point3> = [f0, [0.0, 0.0], f2]
-                .iter()
-                .flat_map(|&p| [at(p, 0.0), at(p, 5.0)])
-                .collect();
+            let points: Vec<Point3> = [f0, [0.0, 0.0], f2].iter().flat_map(|&p| [at(p, 0.0), at(p, 5.0)]).collect();
             let net = BSplineSurface::create_canonical(&CanonicalSurfaceData {
                 u_degree: 2,
                 v_degree: 1,
@@ -5726,18 +4583,9 @@ mod tests {
                     weight,
                 }
             };
-            assert!(
-                lies_on_conic(&net, &sweep(f0, w)).unwrap(),
-                "shift {shift:?}"
-            );
-            assert!(
-                !lies_on_conic(&net, &sweep(f0, w * 1.01)).unwrap(),
-                "shift {shift:?}: weight 1 % off"
-            );
-            assert!(
-                !lies_on_conic(&net, &sweep([3.0 + 1e-6, 0.0], w)).unwrap(),
-                "shift {shift:?}: foot 1e-6 off"
-            );
+            assert!(lies_on_conic(&net, &sweep(f0, w)).unwrap(), "shift {shift:?}");
+            assert!(!lies_on_conic(&net, &sweep(f0, w * 1.01)).unwrap(), "shift {shift:?}: weight 1 % off");
+            assert!(!lies_on_conic(&net, &sweep([3.0 + 1e-6, 0.0], w)).unwrap(), "shift {shift:?}: foot 1e-6 off");
             // #30695 review: the forms do not read Z, but an origin that is not a number
             // refuses before Z is set aside
             let mut nan_origin = sweep(f0, w);
@@ -5745,11 +4593,7 @@ mod tests {
                 origin.z = f64::NAN;
             }
             let e = lies_on_conic(&net, &nan_origin).unwrap_err();
-            assert_eq!(
-                e.kind(),
-                crate::error::ErrorKind::InvalidInput,
-                "shift {shift:?}: NaN origin is an invalid input, not a mismatch"
-            );
+            assert_eq!(e.kind(), crate::error::ErrorKind::InvalidInput, "shift {shift:?}: NaN origin is an invalid input, not a mismatch");
             // a surface with no NURBS data reports that, whatever the section
             let e = lies_on_conic(&BSplineSurface::new(), &nan_origin).unwrap_err();
             assert_eq!(e.surface_failure(), Some(&SurfaceFailure::NoNurb));
@@ -5773,15 +4617,9 @@ mod tests {
                 })
                 .unwrap()
             };
-            let long: Vec<Point3> = [f0, [0.0, 0.0], f2]
-                .iter()
-                .flat_map(|&p| [at(p, 0.0), at(p, -f64::MAX)])
-                .collect();
+            let long: Vec<Point3> = [f0, [0.0, 0.0], f2].iter().flat_map(|&p| [at(p, 0.0), at(p, -f64::MAX)]).collect();
             let long = canonical(&long, &[1.0, 1.0, w, w, 1.0, 1.0]);
-            assert!(
-                lies_on_conic(&long, &sweep(f0, w)).unwrap(),
-                "shift {shift:?}: extruded to f64::MAX"
-            );
+            assert!(lies_on_conic(&long, &sweep(f0, w)).unwrap(), "shift {shift:?}: extruded to f64::MAX");
         }
     }
 
@@ -5793,12 +4631,7 @@ mod tests {
     #[test]
     fn a_conic_whose_weight_squared_underflows_is_refused() {
         let d = 1e-170;
-        let points = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(0.0, 0.0, 1.0),
-            Point3::new(0.5, 0.0, 0.0),
-            Point3::new(0.5, 0.0, 1.0),
-        ];
+        let points = [Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 1.0), Point3::new(0.5, 0.0, 0.0), Point3::new(0.5, 0.0, 1.0)];
         let net = BSplineSurface::create_canonical(&CanonicalSurfaceData {
             u_degree: 1,
             v_degree: 1,
@@ -5815,11 +4648,7 @@ mod tests {
         .unwrap();
         let section = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(-0.5, -0.5 * d, 0.0),
-                Vec3::new(0.0, d, 0.0),
-                Vec3::new(0.5, -0.5 * d, 0.0),
-            ],
+            forms: [Vec3::new(-0.5, -0.5 * d, 0.0), Vec3::new(0.0, d, 0.0), Vec3::new(0.5, -0.5 * d, 0.0)],
             offsets: [0.5, 0.0, 0.5],
             weight: d,
         };
@@ -5844,11 +4673,7 @@ mod tests {
             let mut weights = Vec::new();
             for &([rho, z], ws) in &section {
                 for &([cx, cy], wc) in &quarter {
-                    points.push(Point3::new(
-                        centre.x + rho * cx,
-                        centre.y + rho * cy,
-                        centre.z + z,
-                    ));
+                    points.push(Point3::new(centre.x + rho * cx, centre.y + rho * cy, centre.z + z));
                     weights.push(ws * wc);
                 }
             }
@@ -5866,17 +4691,9 @@ mod tests {
                 uv_domain: None,
             })
             .unwrap();
-            let turn = |weight: f64| ConicSection::Turn {
-                origin: centre,
-                axis: Vec3::Z,
-                forms: barycentric(feet[0], corner, feet[1]),
-                weight,
-            };
+            let turn = |weight: f64| ConicSection::Turn { origin: centre, axis: Vec3::Z, forms: barycentric(feet[0], corner, feet[1]), weight };
             assert!(lies_on_conic(&net, &turn(w)).unwrap(), "centre {centre:?}");
-            assert!(
-                !lies_on_conic(&net, &turn(w * 1.01)).unwrap(),
-                "centre {centre:?}: weight 1 % off"
-            );
+            assert!(!lies_on_conic(&net, &turn(w * 1.01)).unwrap(), "centre {centre:?}: weight 1 % off");
         }
     }
 
@@ -5909,18 +4726,11 @@ mod tests {
     #[test]
     fn a_conic_check_holds_to_rounding_on_a_sphere_and_with_huge_forms() {
         let w = std::f64::consts::FRAC_1_SQRT_2;
-        let sphere = ConicSection::Turn {
-            origin: Vec3::ZERO,
-            axis: Vec3::Z,
-            forms: [[0.0, -1.0, 1.0], [1.0, 1.0, -1.0], [-1.0, 0.0, 1.0]],
-            weight: w,
-        };
+        let sphere =
+            ConicSection::Turn { origin: Vec3::ZERO, axis: Vec3::Z, forms: [[0.0, -1.0, 1.0], [1.0, 1.0, -1.0], [-1.0, 0.0, 1.0]], weight: w };
         let (e, top) = (1e-7, 1.0 + 1e-7);
         let off = bilinear([[0.0, 0.0, top], [e, 0.0, top], [0.0, e, top], [e, e, top]]);
-        assert!(
-            !lies_on_conic(&off, &sphere).unwrap(),
-            "a patch 1e-7 off the sphere"
-        );
+        assert!(!lies_on_conic(&off, &sphere).unwrap(), "a patch 1e-7 off the sphere");
         let quarter = [([1.0, 0.0], 1.0), ([1.0, 1.0], w), ([0.0, 1.0], 1.0)];
         let mut points = Vec::new();
         let mut weights = Vec::new();
@@ -5944,26 +4754,14 @@ mod tests {
             uv_domain: None,
         })
         .unwrap();
-        assert!(
-            lies_on_conic(&octant, &sphere).unwrap(),
-            "the sphere's own octant"
-        );
+        assert!(lies_on_conic(&octant, &sphere).unwrap(), "the sphere's own octant");
         let sweep = |a: f64| ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(a, 0.0, 0.0),
-                Vec3::new(-a, -a, 0.0),
-                Vec3::new(0.0, a, 0.0),
-            ],
+            forms: [Vec3::new(a, 0.0, 0.0), Vec3::new(-a, -a, 0.0), Vec3::new(0.0, a, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: w,
         };
-        let strip = bilinear([
-            [0.9, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.9, 0.001, 0.0],
-            [1.0, 0.001, 0.0],
-        ]);
+        let strip = bilinear([[0.9, 0.0, 0.0], [1.0, 0.0, 0.0], [0.9, 0.001, 0.0], [1.0, 0.001, 0.0]]);
         for a in [1e150, 1e154] {
             assert!(!lies_on_conic(&strip, &sweep(a)).unwrap(), "forms of {a:e}");
         }
@@ -5979,25 +4777,13 @@ mod tests {
     fn a_sweep_s_check_is_not_shrunk_by_a_long_extent_it_does_not_read() {
         let sweep = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(-1.0, -1.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ],
+            forms: [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: std::f64::consts::FRAC_1_SQRT_2,
         };
         for length in [1.0, 1e200] {
-            let patch = bilinear([
-                [1.0, 1.0, 0.0],
-                [2.0, 1.0, 0.0],
-                [1.0, 1.0, length],
-                [2.0, 1.0, length],
-            ]);
-            assert!(
-                !lies_on_conic(&patch, &sweep).unwrap(),
-                "a patch {length:e} long, off the section"
-            );
+            let patch = bilinear([[1.0, 1.0, 0.0], [2.0, 1.0, 0.0], [1.0, 1.0, length], [2.0, 1.0, length]]);
+            assert!(!lies_on_conic(&patch, &sweep).unwrap(), "a patch {length:e} long, off the section");
         }
     }
 
@@ -6031,19 +4817,12 @@ mod tests {
         for a in [1e70, 1e80] {
             let sweep = ConicSection::Sweep {
                 origin: Vec3::ZERO,
-                forms: [
-                    Vec3::new(a, 0.0, 0.0),
-                    Vec3::new(-a, -a, 0.0),
-                    Vec3::new(0.0, a, 0.0),
-                ],
+                forms: [Vec3::new(a, 0.0, 0.0), Vec3::new(-a, -a, 0.0), Vec3::new(0.0, a, 0.0)],
                 offsets: [0.0, 1.0, 0.0],
                 weight: std::f64::consts::FRAC_1_SQRT_2,
             };
             let d = sweep.distance(Vec3::new(1.0, 1.0, 0.0));
-            assert!(
-                (d - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6,
-                "forms of {a:e}: {d}"
-            );
+            assert!((d - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6, "forms of {a:e}: {d}");
         }
     }
 
@@ -6058,11 +4837,7 @@ mod tests {
     fn a_sweep_s_distance_at_an_ordinary_size() {
         let sweep = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(-1.0, -1.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ],
+            forms: [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: std::f64::consts::FRAC_1_SQRT_2,
         };
@@ -6080,11 +4855,7 @@ mod tests {
         let a = 1e250;
         let sweep = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(a, 0.0, 0.0),
-                Vec3::new(-a, -a, 0.0),
-                Vec3::new(0.0, a, 0.0),
-            ],
+            forms: [Vec3::new(a, 0.0, 0.0), Vec3::new(-a, -a, 0.0), Vec3::new(0.0, a, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: std::f64::consts::FRAC_1_SQRT_2,
         };
@@ -6097,19 +4868,12 @@ mod tests {
         for a in [1e154, 1e200] {
             let sweep = ConicSection::Sweep {
                 origin: Vec3::ZERO,
-                forms: [
-                    Vec3::new(a, 0.0, 0.0),
-                    Vec3::new(-a, -a, 0.0),
-                    Vec3::new(0.0, a, 0.0),
-                ],
+                forms: [Vec3::new(a, 0.0, 0.0), Vec3::new(-a, -a, 0.0), Vec3::new(0.0, a, 0.0)],
                 offsets: [0.0, 1.0, 0.0],
                 weight: std::f64::consts::FRAC_1_SQRT_2,
             };
             let d = sweep.distance(Vec3::new(1.0, 1.0, 0.0));
-            assert!(
-                d.is_finite() && (d - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6,
-                "forms of {a:e}: {d}"
-            );
+            assert!(d.is_finite() && (d - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6, "forms of {a:e}: {d}");
         }
     }
 
@@ -6123,20 +4887,13 @@ mod tests {
         for weight in [1e-170, 1e170] {
             let sweep = ConicSection::Sweep {
                 origin: Vec3::ZERO,
-                forms: [
-                    Vec3::new(1.0, 0.0, 0.0),
-                    Vec3::new(-1.0, -1.0, 0.0),
-                    Vec3::new(0.0, 1.0, 0.0),
-                ],
+                forms: [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
                 offsets: [0.0, 1.0, 0.0],
                 weight,
             };
             let d = sweep.distance(Vec3::new(0.5, 0.5, 0.0));
             let want = std::f64::consts::SQRT_2 / 4.0;
-            assert!(
-                (d - want).abs() < 1e-12,
-                "weight {weight:e}: {d} against {want}"
-            );
+            assert!((d - want).abs() < 1e-12, "weight {weight:e}: {d} against {want}");
         }
     }
 
@@ -6149,20 +4906,13 @@ mod tests {
         for weight in [1e-310, f64::MIN_POSITIVE] {
             let sweep = ConicSection::Sweep {
                 origin: Vec3::ZERO,
-                forms: [
-                    Vec3::new(1.0, 0.0, 0.0),
-                    Vec3::new(-1.0, -1.0, 0.0),
-                    Vec3::new(0.0, 1.0, 0.0),
-                ],
+                forms: [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
                 offsets: [0.0, 1.0, 0.0],
                 weight,
             };
             let d = sweep.distance(Vec3::new(0.5, 0.5, 0.0));
             let want = std::f64::consts::SQRT_2 / 4.0;
-            assert!(
-                (d - want).abs() < 1e-12,
-                "weight {weight:e}: {d} against {want}"
-            );
+            assert!((d - want).abs() < 1e-12, "weight {weight:e}: {d} against {want}");
         }
     }
 
@@ -6177,37 +4927,23 @@ mod tests {
     fn a_sweep_s_distance_holds_beside_inactive_forms_of_any_size() {
         let tiny = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(8.0, 0.0, 0.0),
-                Vec3::new(-8.0, -8.0, 0.0),
-                Vec3::new(0.0, 8.0, 0.0),
-            ],
+            forms: [Vec3::new(8.0, 0.0, 0.0), Vec3::new(-8.0, -8.0, 0.0), Vec3::new(0.0, 8.0, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: f64::MIN_POSITIVE,
         };
         let d = tiny.distance(Vec3::ZERO);
         let want = 1.0 / (16.0 * std::f64::consts::SQRT_2);
-        assert!(
-            (d - want).abs() < 1e-15,
-            "weight MIN_POSITIVE: {d} against {want}"
-        );
+        assert!((d - want).abs() < 1e-15, "weight MIN_POSITIVE: {d} against {want}");
 
         let (big, small) = (det::powi(2.0, 1020), det::powi(2.0, -10));
         let wide = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(big, 0.0, 0.0),
-                Vec3::new(0.0, small, 0.0),
-                Vec3::new(-big, -small, 0.0),
-            ],
+            forms: [Vec3::new(big, 0.0, 0.0), Vec3::new(0.0, small, 0.0), Vec3::new(-big, -small, 0.0)],
             offsets: [0.0, 0.0, 1.0],
             weight: 0.5,
         };
         let d = wide.distance(Vec3::new(0.0, 1024.0, 0.0));
-        assert!(
-            (d - 512.0).abs() < 1e-9,
-            "forms of 2^1020 beside 2^-10: {d}"
-        );
+        assert!((d - 512.0).abs() < 1e-9, "forms of 2^1020 beside 2^-10: {d}");
     }
 
     /// #30695 review: a product that underflows is off by up to half the least subnormal,
@@ -6234,11 +4970,7 @@ mod tests {
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let section = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(-1.0, -1.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ],
+            forms: [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: w,
         };
@@ -6277,14 +5009,8 @@ mod tests {
             (c.x, c.y, c.z, c.w) = (-c.x, -c.y, -c.z, -cw);
         }
         let mixed = BSplineSurface::from_nurb(nurb, false);
-        assert!(
-            !lies_on_conic(&mixed, &section).unwrap(),
-            "a net whose W vanishes halfway"
-        );
-        assert!(
-            !lies_on_conic(&swept(6), &section).unwrap(),
-            "a degree-5 net is not certified"
-        );
+        assert!(!lies_on_conic(&mixed, &section).unwrap(), "a net whose W vanishes halfway");
+        assert!(!lies_on_conic(&swept(6), &section).unwrap(), "a degree-5 net is not certified");
     }
 
     /// #30695 review: the least-weight guard through `from_nurb`, which checks no weight. The
@@ -6295,32 +5021,15 @@ mod tests {
     #[test]
     fn a_net_whose_weights_underflow_when_multiplied_is_refused() {
         let d = 1e-170;
-        let mut nurb = bilinear([
-            [1.0, 0.0, 0.0],
-            [1.0, 0.0, 1.0],
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-        ])
-        .gw_nurb()
-        .unwrap()
-        .clone();
-        for (i, j, c) in [
-            (0, 0, [d, 0.0, 0.0, d]),
-            (0, 1, [d, 0.0, d, d]),
-            (1, 0, [0.0, 0.0, 0.0, 1.0]),
-            (1, 1, [0.0, 0.0, 1.0, 1.0]),
-        ] {
+        let mut nurb = bilinear([[1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]).gw_nurb().unwrap().clone();
+        for (i, j, c) in [(0, 0, [d, 0.0, 0.0, d]), (0, 1, [d, 0.0, d, d]), (1, 0, [0.0, 0.0, 0.0, 1.0]), (1, 1, [0.0, 0.0, 1.0, 1.0])] {
             let p = nurb.cpt_mut(i, j).unwrap();
             [p.x, p.y, p.z, p.w] = c;
         }
         let strip = BSplineSurface::from_nurb(nurb, false);
         let section = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(-1.0, -1.0, 0.0),
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ],
+            forms: [Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
             offsets: [1.0, 0.0, 0.0],
             weight: 0.5,
         };
@@ -6334,18 +5043,8 @@ mod tests {
     #[test]
     fn a_turn_whose_radial_forms_cannot_be_resolved_is_refused() {
         let e = det::powi(2.0, -600);
-        let turn = ConicSection::Turn {
-            origin: Vec3::ZERO,
-            axis: Vec3::Z,
-            forms: [[e, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
-            weight: 0.5,
-        };
-        let off = bilinear([
-            [1.0, 0.0, 0.0],
-            [1.0, 0.0, 1.0],
-            [2.0, 0.0, 0.0],
-            [2.0, 0.0, 1.0],
-        ]);
+        let turn = ConicSection::Turn { origin: Vec3::ZERO, axis: Vec3::Z, forms: [[e, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]], weight: 0.5 };
+        let off = bilinear([[1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [2.0, 0.0, 0.0], [2.0, 0.0, 1.0]]);
         assert!(!lies_on_conic(&off, &turn).unwrap());
     }
 
@@ -6358,11 +5057,7 @@ mod tests {
         let b = det::powi(2.0, -600);
         let sweep = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(0.0, b, 0.0),
-                Vec3::new(-1.0, -b, 0.0),
-            ],
+            forms: [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, b, 0.0), Vec3::new(-1.0, -b, 0.0)],
             offsets: [0.0, 0.0, 1.0],
             weight: det::powi(2.0, -1000),
         };
@@ -6380,11 +5075,7 @@ mod tests {
         let (a, b) = (det::powi(2.0, 1000), det::powi(2.0, -100));
         let sweep = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(a, 0.0, 0.0),
-                Vec3::new(0.0, b, 0.0),
-                Vec3::new(-a, -b, 0.0),
-            ],
+            forms: [Vec3::new(a, 0.0, 0.0), Vec3::new(0.0, b, 0.0), Vec3::new(-a, -b, 0.0)],
             offsets: [0.0, 0.0, 1.0],
             weight: 0.5,
         };
@@ -6406,19 +5097,10 @@ mod tests {
         let turn = ConicSection::Turn {
             origin: Vec3::ZERO,
             axis: Vec3::Z,
-            forms: [
-                [-0.5 / d, 0.25 / d, 0.25],
-                [0.0, -0.5 / d, 0.5],
-                [0.5 / d, 0.25 / d, 0.25],
-            ],
+            forms: [[-0.5 / d, 0.25 / d, 0.25], [0.0, -0.5 / d, 0.5], [0.5 / d, 0.25 / d, 0.25]],
             weight: 1.0,
         };
-        let off = bilinear([
-            [2.0 * d, 0.0, 0.0],
-            [3.0 * d, 0.0, 0.0],
-            [2.0 * d, d, 0.0],
-            [3.0 * d, d, 0.0],
-        ]);
+        let off = bilinear([[2.0 * d, 0.0, 0.0], [3.0 * d, 0.0, 0.0], [2.0 * d, d, 0.0], [3.0 * d, d, 0.0]]);
         assert!(!lies_on_conic(&off, &turn).unwrap());
     }
 
@@ -6432,15 +5114,7 @@ mod tests {
     #[test]
     fn a_net_with_one_end_of_underflowing_weight_is_refused() {
         let d = 1e-170;
-        let mut nurb = bilinear([
-            [0.0, 2.0, 0.0],
-            [0.0, 2.0, 1.0],
-            [0.4, 0.4, 0.0],
-            [0.4, 0.4, 1.0],
-        ])
-        .gw_nurb()
-        .unwrap()
-        .clone();
+        let mut nurb = bilinear([[0.0, 2.0, 0.0], [0.0, 2.0, 1.0], [0.4, 0.4, 0.0], [0.4, 0.4, 1.0]]).gw_nurb().unwrap().clone();
         for (j, z) in [(0, 0.0), (1, 1.0)] {
             let c = nurb.cpt_mut(0, j).unwrap();
             [c.x, c.y, c.z, c.w] = [0.0, 2.0 * d, z * d, d];
@@ -6452,11 +5126,7 @@ mod tests {
         let strip = BSplineSurface::from_nurb(nurb, false);
         let section = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(-1.0, -1.0, 0.0),
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ],
+            forms: [Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
             offsets: [1.0, 0.0, 0.0],
             weight: std::f64::consts::FRAC_1_SQRT_2,
         };
@@ -6472,15 +5142,7 @@ mod tests {
     #[test]
     fn a_net_whose_weights_differ_by_a_large_ratio_is_refused() {
         for d in [1e-20, 1e-5] {
-            let mut nurb = bilinear([
-                [0.0, 2.0, 0.0],
-                [0.0, 2.0, 1.0],
-                [0.4, 0.4, 0.0],
-                [0.4, 0.4, 1.0],
-            ])
-            .gw_nurb()
-            .unwrap()
-            .clone();
+            let mut nurb = bilinear([[0.0, 2.0, 0.0], [0.0, 2.0, 1.0], [0.4, 0.4, 0.0], [0.4, 0.4, 1.0]]).gw_nurb().unwrap().clone();
             for (j, z) in [(0, 0.0), (1, 1.0)] {
                 let c = nurb.cpt_mut(0, j).unwrap();
                 [c.x, c.y, c.z, c.w] = [0.0, 2.0 * d, z * d, d];
@@ -6492,11 +5154,7 @@ mod tests {
             let strip = BSplineSurface::from_nurb(nurb, false);
             let section = ConicSection::Sweep {
                 origin: Vec3::ZERO,
-                forms: [
-                    Vec3::new(-1.0, -1.0, 0.0),
-                    Vec3::new(1.0, 0.0, 0.0),
-                    Vec3::new(0.0, 1.0, 0.0),
-                ],
+                forms: [Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
                 offsets: [1.0, 0.0, 0.0],
                 weight: std::f64::consts::FRAC_1_SQRT_2,
             };
@@ -6538,11 +5196,7 @@ mod tests {
         // the unit quarter x, 1 - x - y, y swept 1 along z, its row weights (1/t, w, t)
         let sweep = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(-1.0, -1.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ],
+            forms: [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: w,
         };
@@ -6559,17 +5213,10 @@ mod tests {
         };
         assert!(lies_on_conic(&swept(1.0), &sweep).unwrap(), "swept, t = 1");
         assert!(lies_on_conic(&swept(8.0), &sweep).unwrap(), "swept, t = 8");
-        assert!(
-            !lies_on_conic(&swept(16.0), &sweep).unwrap(),
-            "swept, t = 16"
-        );
+        assert!(!lies_on_conic(&swept(16.0), &sweep).unwrap(), "swept, t = 16");
         // the unit sphere's octant, its section reparametrised
-        let sphere = ConicSection::Turn {
-            origin: Vec3::ZERO,
-            axis: Vec3::Z,
-            forms: [[0.0, -1.0, 1.0], [1.0, 1.0, -1.0], [-1.0, 0.0, 1.0]],
-            weight: w,
-        };
+        let sphere =
+            ConicSection::Turn { origin: Vec3::ZERO, axis: Vec3::Z, forms: [[0.0, -1.0, 1.0], [1.0, 1.0, -1.0], [-1.0, 0.0, 1.0]], weight: w };
         let octant = |t: f64| {
             let quarter = [([1.0, 0.0], 1.0), ([1.0, 1.0], w), ([0.0, 1.0], 1.0)];
             let section = [([1.0, 0.0], 1.0 / t), ([1.0, 1.0], w), ([0.0, 1.0], t)];
@@ -6583,25 +5230,11 @@ mod tests {
             }
             net(&points, &weights, (2, 2))
         };
-        assert!(
-            lies_on_conic(&octant(2.0), &sphere).unwrap(),
-            "octant, t = 2"
-        );
-        assert!(
-            !lies_on_conic(&octant(4.0), &sphere).unwrap(),
-            "octant, t = 4"
-        );
+        assert!(lies_on_conic(&octant(2.0), &sphere).unwrap(), "octant, t = 2");
+        assert!(!lies_on_conic(&octant(4.0), &sphere).unwrap(), "octant, t = 4");
         // below the cap, off the section: refused by the residual
         let d = 1.0 / 64.0;
-        let mut nurb = bilinear([
-            [0.0, 2.0, 0.0],
-            [0.0, 2.0, 1.0],
-            [0.4, 0.4, 0.0],
-            [0.4, 0.4, 1.0],
-        ])
-        .gw_nurb()
-        .unwrap()
-        .clone();
+        let mut nurb = bilinear([[0.0, 2.0, 0.0], [0.0, 2.0, 1.0], [0.4, 0.4, 0.0], [0.4, 0.4, 1.0]]).gw_nurb().unwrap().clone();
         for (j, z) in [(0, 0.0), (1, 1.0)] {
             let c = nurb.cpt_mut(0, j).unwrap();
             [c.x, c.y, c.z, c.w] = [0.0, 2.0 * d, z * d, d];
@@ -6613,18 +5246,11 @@ mod tests {
         let strip = BSplineSurface::from_nurb(nurb, false);
         let section = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(-1.0, -1.0, 0.0),
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ],
+            forms: [Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
             offsets: [1.0, 0.0, 0.0],
             weight: w,
         };
-        assert!(
-            !lies_on_conic(&strip, &section).unwrap(),
-            "off, light end 1/64"
-        );
+        assert!(!lies_on_conic(&strip, &section).unwrap(), "off, light end 1/64");
     }
 
     /// #30695 review: a unit-weight bilinear strip at x in [2, 3], y = 0, z in [-D/2, D/2] is off
@@ -6643,16 +5269,8 @@ mod tests {
                 weight: w,
             };
             let (lo, hi) = (-d / 2.0, d / 2.0);
-            let strip = bilinear([
-                [2.0, 0.0, lo],
-                [2.0, 0.0, hi],
-                [3.0, 0.0, lo],
-                [3.0, 0.0, hi],
-            ]);
-            assert!(
-                !lies_on_conic(&strip, &turn).unwrap(),
-                "strip off the turn, D = {d:e}"
-            );
+            let strip = bilinear([[2.0, 0.0, lo], [2.0, 0.0, hi], [3.0, 0.0, lo], [3.0, 0.0, hi]]);
+            assert!(!lies_on_conic(&strip, &turn).unwrap(), "strip off the turn, D = {d:e}");
         }
     }
 
@@ -6666,19 +5284,12 @@ mod tests {
         for a in [1e250, 1e308] {
             let sweep = ConicSection::Sweep {
                 origin: Vec3::ZERO,
-                forms: [
-                    Vec3::new(a, 0.0, 0.0),
-                    Vec3::new(-a, -a, 0.0),
-                    Vec3::new(0.0, a, 0.0),
-                ],
+                forms: [Vec3::new(a, 0.0, 0.0), Vec3::new(-a, -a, 0.0), Vec3::new(0.0, a, 0.0)],
                 offsets: [0.0, 1.0, 0.0],
                 weight: std::f64::consts::FRAC_1_SQRT_2,
             };
             let d = sweep.distance(Vec3::new(1e-170, 1e-170, 0.0));
-            assert!(
-                d.is_finite() && (d / 7.07e-171 - 1.0).abs() < 1e-2,
-                "forms of {a:e}: {d:e}"
-            );
+            assert!(d.is_finite() && (d / 7.07e-171 - 1.0).abs() < 1e-2, "forms of {a:e}: {d:e}");
         }
     }
 
@@ -6690,20 +5301,13 @@ mod tests {
         for weight in [0.5, 1e170, 1e308] {
             let sweep = ConicSection::Sweep {
                 origin: Vec3::ZERO,
-                forms: [
-                    Vec3::new(1.0, 0.0, 0.0),
-                    Vec3::new(-1.0, -1.0, 0.0),
-                    Vec3::new(0.0, 1.0, 0.0),
-                ],
+                forms: [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
                 offsets: [0.0, 1.0, 0.0],
                 weight,
             };
             let d = sweep.distance(Vec3::ZERO);
             let want = 1.0 / (2.0 * std::f64::consts::SQRT_2);
-            assert!(
-                (d - want).abs() < 1e-12,
-                "weight {weight:e}: {d} against {want}"
-            );
+            assert!((d - want).abs() < 1e-12, "weight {weight:e}: {d} against {want}");
         }
     }
 
@@ -6724,10 +5328,7 @@ mod tests {
         let (big, down) = (1.3e308, det::powi(2.0, -1000));
         let d = turn.distance(Vec3::new(big, -big, 0.0));
         let want = turn.distance(Vec3::new(big * down, -big * down, 0.0)) / down;
-        assert!(
-            d.is_finite() && want > 0.0 && (d / want - 1.0).abs() < 1e-9,
-            "{d:e} against {want:e}"
-        );
+        assert!(d.is_finite() && want > 0.0 && (d / want - 1.0).abs() < 1e-9, "{d:e} against {want:e}");
     }
 
     /// #30695 review: a bilinear strip at y = 1e-200, x in [5e199, 1e200], z in [0, 1], against
@@ -6739,20 +5340,12 @@ mod tests {
     fn a_conic_check_refuses_forms_that_scaling_would_erase() {
         let section = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(1e-200, 0.0, 0.0),
-                Vec3::new(-1e-200, -1e200, 0.0),
-                Vec3::new(0.0, 1e200, 0.0),
-            ],
+            forms: [Vec3::new(1e-200, 0.0, 0.0), Vec3::new(-1e-200, -1e200, 0.0), Vec3::new(0.0, 1e200, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: std::f64::consts::FRAC_1_SQRT_2,
         };
-        let points = [
-            Point3::new(5e199, 1e-200, 0.0),
-            Point3::new(5e199, 1e-200, 1.0),
-            Point3::new(1e200, 1e-200, 0.0),
-            Point3::new(1e200, 1e-200, 1.0),
-        ];
+        let points =
+            [Point3::new(5e199, 1e-200, 0.0), Point3::new(5e199, 1e-200, 1.0), Point3::new(1e200, 1e-200, 0.0), Point3::new(1e200, 1e-200, 1.0)];
         let strip = BSplineSurface::create_canonical(&CanonicalSurfaceData {
             u_degree: 1,
             v_degree: 1,
@@ -6767,10 +5360,7 @@ mod tests {
             uv_domain: None,
         })
         .unwrap();
-        assert!(
-            !lies_on_conic(&strip, &section).unwrap(),
-            "a strip off the conic"
-        );
+        assert!(!lies_on_conic(&strip, &section).unwrap(), "a strip off the conic");
     }
 
     /// #30695 review: forms of 1e308 overflow `f1 . v` itself at (1, 1, 0), before
@@ -6781,19 +5371,12 @@ mod tests {
         let a = 1e308;
         let sweep = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(a, 0.0, 0.0),
-                Vec3::new(-a, -a, 0.0),
-                Vec3::new(0.0, a, 0.0),
-            ],
+            forms: [Vec3::new(a, 0.0, 0.0), Vec3::new(-a, -a, 0.0), Vec3::new(0.0, a, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: std::f64::consts::FRAC_1_SQRT_2,
         };
         let d = sweep.distance(Vec3::new(1.0, 1.0, 0.0));
-        assert!(
-            d.is_finite() && (d - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6,
-            "{d}"
-        );
+        assert!(d.is_finite() && (d - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-6, "{d}");
     }
 
     /// #30695 review: the unit sphere's turn with its radial and axial coefficients divided
@@ -6805,20 +5388,13 @@ mod tests {
         let turn = |scale: f64| ConicSection::Turn {
             origin: Vec3::ZERO,
             axis: Vec3::Z,
-            forms: [
-                [0.0, -1.0 / scale, 1.0],
-                [1.0 / scale, 1.0 / scale, -1.0],
-                [-1.0 / scale, 0.0, 1.0],
-            ],
+            forms: [[0.0, -1.0 / scale, 1.0], [1.0 / scale, 1.0 / scale, -1.0], [-1.0 / scale, 0.0, 1.0]],
             weight: std::f64::consts::FRAC_1_SQRT_2,
         };
         let (big, down) = (1.3e308, det::powi(2.0, -1000));
         let d = turn(det::powi(2.0, 1022)).distance(Vec3::new(big, big, 0.0));
         let want = turn(det::powi(2.0, 22)).distance(Vec3::new(big * down, big * down, 0.0)) / down;
-        assert!(
-            d.is_finite() && want.is_finite() && (d / want - 1.0).abs() < 1e-9,
-            "{d:e} against {want:e}"
-        );
+        assert!(d.is_finite() && want.is_finite() && (d / want - 1.0).abs() < 1e-9, "{d:e} against {want:e}");
     }
 
     /// #30695 review: a turn about (1, 1, 0) / sqrt 2 of the meridian triangle (6, 0),
@@ -6849,24 +5425,12 @@ mod tests {
         let (big, w) = (1e200, std::f64::consts::FRAC_1_SQRT_2);
         let section = ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(1.0 / big, 0.0, 0.0),
-                Vec3::new(-1.0 / big, -1.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ],
+            forms: [Vec3::new(1.0 / big, 0.0, 0.0), Vec3::new(-1.0 / big, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight: w,
         };
-        let off = bilinear([
-            [big / 2.0, 1.0, 0.0],
-            [big, 1.0, 0.0],
-            [big / 2.0, 1.0, 1.0],
-            [big, 1.0, 1.0],
-        ]);
-        assert!(
-            !lies_on_conic(&off, &section).unwrap(),
-            "a patch off the conic at 1e200"
-        );
+        let off = bilinear([[big / 2.0, 1.0, 0.0], [big, 1.0, 0.0], [big / 2.0, 1.0, 1.0], [big, 1.0, 1.0]]);
+        assert!(!lies_on_conic(&off, &section).unwrap(), "a patch off the conic at 1e200");
         let mut points = Vec::new();
         let mut weights = Vec::new();
         for &([x, y], ws) in &[([big, 0.0], 1.0), ([0.0, 0.0], w), ([0.0, 1.0], 1.0)] {
@@ -6889,10 +5453,7 @@ mod tests {
             uv_domain: None,
         })
         .unwrap();
-        assert!(
-            lies_on_conic(&net, &section).unwrap(),
-            "the section's own sweep at 1e200"
-        );
+        assert!(lies_on_conic(&net, &section).unwrap(), "the section's own sweep at 1e200");
     }
 
     /// #30695 review: the unit sphere's turn moved D = 2^30 along its axis (forms
@@ -6911,10 +5472,7 @@ mod tests {
             weight: w,
         };
         let off = bilinear([[2.0, 0.0, d], [3.0, 0.0, d], [2.0, 1.0, d], [3.0, 1.0, d]]);
-        assert!(
-            !lies_on_conic(&off, &sphere).unwrap(),
-            "a patch off the moved sphere"
-        );
+        assert!(!lies_on_conic(&off, &sphere).unwrap(), "a patch off the moved sphere");
         let quarter = [([1.0, 0.0], 1.0), ([1.0, 1.0], w), ([0.0, 1.0], 1.0)];
         let mut points = Vec::new();
         let mut weights = Vec::new();
@@ -6938,10 +5496,7 @@ mod tests {
             uv_domain: None,
         })
         .unwrap();
-        assert!(
-            lies_on_conic(&octant, &sphere).unwrap(),
-            "the sphere's octant moved by D"
-        );
+        assert!(lies_on_conic(&octant, &sphere).unwrap(), "the sphere's octant moved by D");
     }
 
     /// #30689 review: the quarter conic `x`, `1 - x - y`, `y` of weight `w = sqrt(1/2)`
@@ -6955,11 +5510,7 @@ mod tests {
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let section = |weight: f64| ConicSection::Sweep {
             origin: Vec3::ZERO,
-            forms: [
-                Vec3::new(1.0, 0.0, 0.0),
-                Vec3::new(-1.0, -1.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-            ],
+            forms: [Vec3::new(1.0, 0.0, 0.0), Vec3::new(-1.0, -1.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
             offsets: [0.0, 1.0, 0.0],
             weight,
         };
@@ -6986,14 +5537,8 @@ mod tests {
                 uv_domain: None,
             })
             .unwrap();
-            assert!(
-                lies_on_conic(&swept, &section(w)).unwrap(),
-                "its own section, length {length:e}"
-            );
-            assert!(
-                !lies_on_conic(&swept, &section(1.01 * w)).unwrap(),
-                "weight 1.01 w, length {length:e}"
-            );
+            assert!(lies_on_conic(&swept, &section(w)).unwrap(), "its own section, length {length:e}");
+            assert!(!lies_on_conic(&swept, &section(1.01 * w)).unwrap(), "weight 1.01 w, length {length:e}");
         }
     }
 
@@ -7010,12 +5555,7 @@ mod tests {
         let patch = BSplineSurface::create_canonical(&CanonicalSurfaceData {
             u_degree: 1,
             v_degree: 1,
-            control_points: &[
-                Point3::new(2.0, 0.0, 0.0),
-                Point3::new(2.0, 1.0, 0.0),
-                Point3::new(2.0, 0.0, 1.0),
-                Point3::new(2.0, 1.0, 1.0),
-            ],
+            control_points: &[Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 1.0, 0.0), Point3::new(2.0, 0.0, 1.0), Point3::new(2.0, 1.0, 1.0)],
             form: BSplineSurfaceForm::Unspecified,
             u_multiplicities: &[2, 2],
             v_multiplicities: &[2, 2],
@@ -7026,27 +5566,15 @@ mod tests {
             uv_domain: None,
         })
         .unwrap();
-        let plane = |x: f64| Implicit::Plane {
-            origin: Vec3::new(x, 0.0, 0.0),
-            normal: Vec3::X,
-        };
-        let off = off_surface_bound(&patch, &plane(1.5), &patch)
-            .unwrap()
-            .unwrap();
+        let plane = |x: f64| Implicit::Plane { origin: Vec3::new(x, 0.0, 0.0), normal: Vec3::X };
+        let off = off_surface_bound(&patch, &plane(1.5), &patch).unwrap().unwrap();
         assert!((0.5..=0.5 * (1.0 + 1e-12)).contains(&off), "{off:e}");
-        let on = off_surface_bound(&patch, &plane(2.0), &patch)
-            .unwrap()
-            .unwrap();
+        let on = off_surface_bound(&patch, &plane(2.0), &patch).unwrap().unwrap();
         assert!((0.0..=2e-13).contains(&on), "{on:e}");
         let large = BSplineSurface::create_canonical(&CanonicalSurfaceData {
             u_degree: 1,
             v_degree: 1,
-            control_points: &[
-                Point3::new(2e6, 0.0, 0.0),
-                Point3::new(2e6, 1.0, 0.0),
-                Point3::new(2e6, 0.0, 1.0),
-                Point3::new(2e6, 1.0, 1.0),
-            ],
+            control_points: &[Point3::new(2e6, 0.0, 0.0), Point3::new(2e6, 1.0, 0.0), Point3::new(2e6, 0.0, 1.0), Point3::new(2e6, 1.0, 1.0)],
             form: BSplineSurfaceForm::Unspecified,
             u_multiplicities: &[2, 2],
             v_multiplicities: &[2, 2],
@@ -7057,29 +5585,16 @@ mod tests {
             uv_domain: None,
         })
         .unwrap();
-        let from_large = off_surface_bound(&patch, &plane(2.0), &large)
-            .unwrap()
-            .unwrap();
+        let from_large = off_surface_bound(&patch, &plane(2.0), &large).unwrap().unwrap();
         assert!(from_large >= 2.0 * gamma(48) * 2e6 * 2.0, "{from_large:e}");
         // (not a number in the equation, or in a control point)
-        let nan_plane = Implicit::Plane {
-            origin: Vec3::new(f64::NAN, 0.0, 0.0),
-            normal: Vec3::X,
-        };
+        let nan_plane = Implicit::Plane { origin: Vec3::new(f64::NAN, 0.0, 0.0), normal: Vec3::X };
         assert_eq!(off_surface_bound(&patch, &nan_plane, &patch).unwrap(), None);
-        assert_eq!(
-            off_surface_bound(&patch, &cone(1.0, f64::NAN), &patch).unwrap(),
-            None
-        );
+        assert_eq!(off_surface_bound(&patch, &cone(1.0, f64::NAN), &patch).unwrap(), None);
         let nan_patch = BSplineSurface::create_canonical(&CanonicalSurfaceData {
             u_degree: 1,
             v_degree: 1,
-            control_points: &[
-                Point3::new(2.0, 0.0, 0.0),
-                Point3::new(f64::NAN, 1.0, 0.0),
-                Point3::new(2.0, 0.0, 1.0),
-                Point3::new(2.0, 1.0, 1.0),
-            ],
+            control_points: &[Point3::new(2.0, 0.0, 0.0), Point3::new(f64::NAN, 1.0, 0.0), Point3::new(2.0, 0.0, 1.0), Point3::new(2.0, 1.0, 1.0)],
             form: BSplineSurfaceForm::Unspecified,
             u_multiplicities: &[2, 2],
             v_multiplicities: &[2, 2],
@@ -7110,26 +5625,17 @@ mod tests {
             uv_domain: None,
         })
         .unwrap();
-        let tiny_plane = Implicit::Plane {
-            origin: Vec3::new(1.5e-300, 0.0, 0.0),
-            normal: Vec3::X,
-        };
+        let tiny_plane = Implicit::Plane { origin: Vec3::new(1.5e-300, 0.0, 0.0), normal: Vec3::X };
         assert_eq!(off_surface_bound(&tiny, &tiny_plane, &tiny).unwrap(), None);
         // (not a number in one coordinate of a source point outside the patch, the others
         // finite: `max` would hide it, and the source's size would not be a number)
         let mut source = patch.gw_nurb().unwrap().clone();
         source.cpt_mut(0, 1).unwrap().x = f64::NAN;
         let source = BSplineSurface::from_nurb(source, true);
-        assert_eq!(
-            off_surface_bound(&patch, &plane(1.5), &source).unwrap(),
-            None
-        );
+        assert_eq!(off_surface_bound(&patch, &plane(1.5), &source).unwrap(), None);
         // (a surface that cannot be made from it is refused earlier, as well)
         if let Ok(nan_patch) = nan_patch {
-            assert_eq!(
-                off_surface_bound(&nan_patch, &plane(2.0), &nan_patch).unwrap_or(None),
-                None
-            );
+            assert_eq!(off_surface_bound(&nan_patch, &plane(2.0), &nan_patch).unwrap_or(None), None);
         }
     }
 
@@ -7148,9 +5654,7 @@ mod tests {
         let on = off_surface_bound(&form, &own, &form).unwrap().unwrap();
         assert!((0.0..=1e-9).contains(&on), "{on:e}");
         for r in [50.0 - 1e-3, 50.0 + 1e-3] {
-            let off = off_surface_bound(&form, &cone(r, 0.0), &form)
-                .unwrap()
-                .unwrap();
+            let off = off_surface_bound(&form, &cone(r, 0.0), &form).unwrap().unwrap();
             assert!((1e-3..=5e-3).contains(&off), "{r} {off:e}");
         }
     }
@@ -7166,33 +5670,18 @@ mod tests {
     #[test]
     fn a_cone_is_bounded_by_its_distance_from_a_shifted_cone() {
         let k = Kernel::default();
-        let s =
-            Surface::from(ap::create_cone_surface(&k, Point3::ZERO, 50.0, 30.0, 100.0).unwrap());
+        let s = Surface::from(ap::create_cone_surface(&k, Point3::ZERO, 50.0, 30.0, 100.0).unwrap());
         let (form, own) = form_and_equation(&k, &s);
         let on = off_surface_bound(&form, &own, &form).unwrap().unwrap();
         assert!((0.0..=1e-9).contains(&on), "{on:e}");
-        let Implicit::Cone {
-            origin,
-            axis,
-            radius,
-            tan_angle,
-        } = own
-        else {
+        let Implicit::Cone { origin, axis, radius, tan_angle } = own else {
             panic!("{own:?}");
         };
-        let shifted = Implicit::Cone {
-            origin,
-            axis,
-            radius: radius + 1e-3,
-            tan_angle,
-        };
+        let shifted = Implicit::Cone { origin, axis, radius: radius + 1e-3, tan_angle };
         let d = 1e-3 / (1.0 + tan_angle * tan_angle).sqrt();
         let off = off_surface_bound(&form, &shifted, &form).unwrap().unwrap();
         assert!(d <= off && off <= 8.0 * d, "{d:e} {off:e}");
-        let sphere = Implicit::Sphere {
-            centre: Vec3::ZERO,
-            radius: 50.0,
-        };
+        let sphere = Implicit::Sphere { centre: Vec3::ZERO, radius: 50.0 };
         assert_eq!(off_surface_bound(&form, &sphere, &form).unwrap(), None);
     }
 
@@ -7209,8 +5698,7 @@ mod tests {
     fn a_cone_radius_floor_is_the_least_radius_over_the_net() {
         use crate::boolean::topology_intersector::curved_strip::net_cut;
         let k = Kernel::default();
-        let s =
-            Surface::from(ap::create_cone_surface(&k, Point3::ZERO, 50.0, 30.0, 100.0).unwrap());
+        let s = Surface::from(ap::create_cone_surface(&k, Point3::ZERO, 50.0, 30.0, 100.0).unwrap());
         let (form, own) = form_and_equation(&k, &s);
         let near = |got: f64, want: f64| want - 1e-9 <= got && got <= want;
         let whole = cone_radius_floor(&form, &own, &form).unwrap().unwrap();
@@ -7220,18 +5708,8 @@ mod tests {
         let dom = form.natural_uv_domain();
         let halves = [(0.0, 0.5), (0.5, 1.0)].map(|(a, b)| {
             [
-                Extent2d::from_bounds(
-                    dom.min().x,
-                    dom.v_interval().evaluate(a),
-                    dom.max().x,
-                    dom.v_interval().evaluate(b),
-                ),
-                Extent2d::from_bounds(
-                    dom.u_interval().evaluate(a),
-                    dom.min().y,
-                    dom.u_interval().evaluate(b),
-                    dom.max().y,
-                ),
+                Extent2d::from_bounds(dom.min().x, dom.v_interval().evaluate(a), dom.max().x, dom.v_interval().evaluate(b)),
+                Extent2d::from_bounds(dom.u_interval().evaluate(a), dom.min().y, dom.u_interval().evaluate(b), dom.max().y),
             ]
         });
         let floors = |i: usize| {
@@ -7242,34 +5720,17 @@ mod tests {
             got.sort_by(f64::total_cmp);
             got
         };
-        let [low, high] = [floors(0), floors(1)]
-            .into_iter()
-            .find(|f| f[1] > 35.0)
-            .unwrap();
+        let [low, high] = [floors(0), floors(1)].into_iter().find(|f| f[1] > 35.0).unwrap();
         // (the cut half reaches past the middle by the widening, where the radius is lower)
         let past = |got: f64, want: f64| want - 1e-6 <= got && got <= want;
         assert!(near(low, 30.0) && past(high, 40.0), "{low} {high}");
-        let Implicit::Cone {
-            origin,
-            axis,
-            radius,
-            tan_angle,
-        } = own
-        else {
+        let Implicit::Cone { origin, axis, radius, tan_angle } = own else {
             panic!("{own:?}");
         };
-        let narrowed = Implicit::Cone {
-            origin,
-            axis,
-            radius: radius - 40.0,
-            tan_angle,
-        };
+        let narrowed = Implicit::Cone { origin, axis, radius: radius - 40.0, tan_angle };
         let through = cone_radius_floor(&form, &narrowed, &form).unwrap().unwrap();
         assert!(near(through, -10.0), "{through}");
-        let sphere = Implicit::Sphere {
-            centre: Vec3::ZERO,
-            radius: 50.0,
-        };
+        let sphere = Implicit::Sphere { centre: Vec3::ZERO, radius: 50.0 };
         assert_eq!(cone_radius_floor(&form, &sphere, &form).unwrap(), None);
     }
 
@@ -7278,10 +5739,7 @@ mod tests {
     type Tracked = (crate::nurbs::math::CPoint, usize);
 
     fn mix(a: f64, x: Tracked, b: f64, y: Tracked) -> Tracked {
-        (
-            crate::nurbs::math::CPoint::combine2(a, x.0, b, y.0),
-            x.1.max(y.1) + 1,
-        )
+        (crate::nurbs::math::CPoint::combine2(a, x.0, b, y.0), x.1.max(y.1) + 1)
     }
 
     /// One column (or row) of `extract_patch` over `[a, b]`, its loops as written there
@@ -7291,13 +5749,7 @@ mod tests {
         let kv = KnotVector::from_slice(u).unwrap();
         let (span_l, mul) = kv.find_span_and_mult(p, a, Side::Left).unwrap();
         let (span_r, mur) = kv.find_span_and_mult(p, b, Side::Left).unwrap();
-        let (p, span_l, mul, span_r, mur) = (
-            p as isize,
-            span_l as isize,
-            mul as isize,
-            span_r as isize,
-            mur as isize,
-        );
+        let (p, span_l, mul, span_r, mur) = (p as isize, span_l as isize, mul as isize, span_r as isize, mur as isize);
         let at = |i: isize| u[i as usize];
         let (is, ie) = (span_l - p, span_r - mur);
         let n = ie - is;
@@ -7375,14 +5827,7 @@ mod tests {
 
     /// The deepest chain over the Bézier patches of `net` (rows u, columns v), decomposed
     /// as [`decompose_to_bez`] does, each point checked bit-equal to `real`'s.
-    fn deepest(
-        net: &[Vec<Tracked>],
-        p: usize,
-        q: usize,
-        u: &[f64],
-        v: &[f64],
-        real: &[Vec<crate::nurbs::srf_basic::Surface>],
-    ) -> usize {
+    fn deepest(net: &[Vec<Tracked>], p: usize, q: usize, u: &[f64], v: &[f64], real: &[Vec<crate::nurbs::srf_basic::Surface>]) -> usize {
         let cols: Vec<Vec<Vec<Tracked>>> = (0..net[0].len())
             .map(|l| {
                 let col: Vec<Tracked> = net.iter().map(|row| row[l]).collect();
@@ -7450,55 +5895,33 @@ mod tests {
                                 .map(|j| {
                                     let (x, y) = (i as f64, j as f64);
                                     let w = 1.0 + 0.25 * det::sin(1.3 * x + 0.7 * y).abs();
-                                    CPoint::new(
-                                        w * (x + 0.1 * det::sin(y)),
-                                        w * (y + 0.1 * det::cos(x)),
-                                        w * det::sin(0.3 * x * y),
-                                        w,
-                                    )
+                                    CPoint::new(w * (x + 0.1 * det::sin(y)), w * (y + 0.1 * det::cos(x)), w * det::sin(0.3 * x * y), w)
                                 })
                                 .collect()
                         })
                         .collect();
-                    let tracked: Vec<Vec<Tracked>> = net
-                        .iter()
-                        .map(|row| row.iter().map(|&c| (c, 0)).collect())
-                        .collect();
+                    let tracked: Vec<Vec<Tracked>> = net.iter().map(|row| row.iter().map(|&c| (c, 0)).collect()).collect();
                     let source = Net::new(net, p, q, u.clone(), v.clone()).unwrap();
                     // the net decomposed as it is
                     let own = deepest(&tracked, p, q, &u, &v, &decompose_to_bez(&source).unwrap());
                     // patches cut from it, each from inside a span to inside a later one
                     // (or the same), the same choice in u and v: the extraction's chains
                     // feed the decomposition's
-                    let spans = |k: &[f64], d: usize| -> Vec<usize> {
-                        (d..k.len() - d - 1).filter(|&i| k[i] < k[i + 1]).collect()
-                    };
+                    let spans = |k: &[f64], d: usize| -> Vec<usize> { (d..k.len() - d - 1).filter(|&i| k[i] < k[i + 1]).collect() };
                     let (su, sv) = (spans(&u, p), spans(&v, q));
                     let inside = |k: &[f64], i: usize, f: f64| k[i] + f * (k[i + 1] - k[i]);
                     let mut from_cut = 0;
                     for a in 0..su.len().max(sv.len()) {
                         for b in a..su.len().max(sv.len()) {
                             let pick = |s: &[usize], i: usize| s[i.min(s.len() - 1)];
-                            let (ul, ur) = (
-                                inside(&u, pick(&su, a), 0.37),
-                                inside(&u, pick(&su, b), 0.61),
-                            );
-                            let (vl, vr) = (
-                                inside(&v, pick(&sv, a), 0.41),
-                                inside(&v, pick(&sv, b), 0.58),
-                            );
-                            let rect = crate::nurbs::geom::Rectangle {
-                                ul,
-                                ur,
-                                vb: vl,
-                                vt: vr,
-                            };
+                            let (ul, ur) = (inside(&u, pick(&su, a), 0.37), inside(&u, pick(&su, b), 0.61));
+                            let (vl, vr) = (inside(&v, pick(&sv, a), 0.41), inside(&v, pick(&sv, b), 0.58));
+                            let rect = crate::nurbs::geom::Rectangle { ul, ur, vb: vl, vt: vr };
                             let cut = extract_patch(&source, rect).unwrap();
                             let (_, _, cr, cs) = cut.array_sizes();
                             let aw: Vec<Vec<Tracked>> = (0..cols)
                                 .map(|l| {
-                                    let col: Vec<Tracked> =
-                                        tracked.iter().map(|row| row[l]).collect();
+                                    let col: Vec<Tracked> = tracked.iter().map(|row| row[l]).collect();
                                     extract_line(&col, p, &u, ul, ur)
                                 })
                                 .collect();
@@ -7508,35 +5931,17 @@ mod tests {
                                     extract_line(&row, q, &v, vl, vr)
                                 })
                                 .collect();
-                            let real: Vec<Vec<CPoint>> =
-                                cut.rows().map(<[CPoint]>::to_vec).collect();
-                            let mirror: Vec<Vec<CPoint>> = cut_net
-                                .iter()
-                                .map(|row| row.iter().map(|t| t.0).collect())
-                                .collect();
+                            let real: Vec<Vec<CPoint>> = cut.rows().map(<[CPoint]>::to_vec).collect();
+                            let mirror: Vec<Vec<CPoint>> = cut_net.iter().map(|row| row.iter().map(|t| t.0).collect()).collect();
                             assert_eq!(real, mirror, "p {p} q {q} box {a} {b}: the extraction");
-                            from_cut = from_cut.max(deepest(
-                                &cut_net,
-                                p,
-                                q,
-                                &cut.u_knots()[..=cr],
-                                &cut.v_knots()[..=cs],
-                                &decompose_to_bez(&cut).unwrap(),
-                            ));
+                            from_cut =
+                                from_cut.max(deepest(&cut_net, p, q, &cut.u_knots()[..=cr], &cut.v_knots()[..=cs], &decompose_to_bez(&cut).unwrap()));
                         }
                     }
                     let chain = own.max(from_cut);
                     worst = worst.max(chain);
-                    assert!(
-                        chain <= insertion_levels(p, q),
-                        "p {p} q {q}: {chain} levels, {} counted",
-                        insertion_levels(p, q)
-                    );
-                    assert!(
-                        rounding_index(p, q) >= 8 * chain + 9,
-                        "p {p} q {q}: γ index {} below 8 · {chain} + 9",
-                        rounding_index(p, q)
-                    );
+                    assert!(chain <= insertion_levels(p, q), "p {p} q {q}: {chain} levels, {} counted", insertion_levels(p, q));
+                    assert!(rounding_index(p, q) >= 8 * chain + 9, "p {p} q {q}: γ index {} below 8 · {chain} + 9", rounding_index(p, q));
                     // (simple knots: the decomposition alone reaches its count)
                     if mu.iter().all(|&m| m == 1) && mv.iter().all(|&m| m == 1) {
                         assert_eq!(own, p * (p - 1) / 2 + q * (q - 1) / 2, "p {p} q {q}");
@@ -7556,40 +5961,15 @@ mod tests {
         let height = 8.0_f64;
         let angle_deg = -1.0_f64;
         let slope = det::tan(angle_deg.to_radians());
-        let support = AnalyticSupport::Cone {
-            placement,
-            base_radius: radius,
-            semi_angle_deg: angle_deg,
-        };
+        let support = AnalyticSupport::Cone { placement, base_radius: radius, semi_angle_deg: angle_deg };
 
-        for (start, span, expected_min, expected_max) in [
-            (0.0_f64, 270.0, 0.0, 270.0),
-            (90.0, 270.0, 90.0, 360.0),
-            (90.0, 315.0, -270.0, 45.0),
-        ] {
-            let (x, y) = if start == 0.0 {
-                (placement.x_axis(), placement.y_axis())
-            } else {
-                (placement.y_axis(), -placement.x_axis())
-            };
-            let mut cylinder = Cone::new_cylinder_bounded(
-                placement.origin(),
-                x,
-                y,
-                radius,
-                0.0,
-                span,
-                height,
-                false,
-                false,
-                false,
-            );
+        for (start, span, expected_min, expected_max) in [(0.0_f64, 270.0, 0.0, 270.0), (90.0, 270.0, 90.0, 360.0), (90.0, 315.0, -270.0, 45.0)] {
+            let (x, y) = if start == 0.0 { (placement.x_axis(), placement.y_axis()) } else { (placement.y_axis(), -placement.x_axis()) };
+            let mut cylinder = Cone::new_cylinder_bounded(placement.origin(), x, y, radius, 0.0, span, height, false, false, false);
             cylinder.make_nurb(&k).unwrap();
             let drafted = cylinder.lean_cylinder(&k, slope, 0.0).unwrap();
             let form = drafted.rev.base().copy();
-            let (raw_min, raw_max) = sweep_about(&placement, drafted.rev.swap_uv, &form)
-                .unwrap()
-                .expect("recover cone meridians");
+            let (raw_min, raw_max) = sweep_about(&placement, drafted.rev.swap_uv, &form).unwrap().expect("recover cone meridians");
             assert!((raw_min - start).abs() < 1e-8);
             assert!((raw_max - (start + span)).abs() < 1e-8);
             let placed = support.place_on(&k, &form).expect("place drafted cone");
@@ -7599,8 +5979,7 @@ mod tests {
             };
             let angles = cone.rev.anal_uv_domain;
             assert!(
-                (angles.u_min() - expected_min).abs() < 1e-8
-                    && (angles.u_max() - expected_max).abs() < 1e-8,
+                (angles.u_min() - expected_min).abs() < 1e-8 && (angles.u_max() - expected_max).abs() < 1e-8,
                 "CONE DOMAIN: {start} + {span} returned {angles:?}"
             );
             let domain = form.natural_uv_domain();
@@ -7649,11 +6028,7 @@ mod tests {
             cyl.make_nurb(&k).unwrap();
             let leaned = cyl.lean_cylinder(&k, slope, 0.0).unwrap();
             let form = leaned.rev.base().copy();
-            let support = AnalyticSupport::Cone {
-                placement,
-                base_radius: radius,
-                semi_angle_deg: -1.0,
-            };
+            let support = AnalyticSupport::Cone { placement, base_radius: radius, semi_angle_deg: -1.0 };
             let built = support.build(&k, form.copy()).unwrap();
             assert_eq!(AnalyticSupport::of(&built), Some(support));
             // Check interior evaluation at both spans.
@@ -7664,10 +6039,7 @@ mod tests {
                     let got = built.evaluate_point(&k, uv).unwrap();
                     let want = form.evaluate_point(uv).unwrap();
                     let off = (got - want).length();
-                    assert!(
-                        off <= 64.0 * f64::EPSILON * 10.0,
-                        "eps={eps:e}: off={off:e}"
-                    );
+                    assert!(off <= 64.0 * f64::EPSILON * 10.0, "eps={eps:e}: off={off:e}");
                 }
             }
             // Turning the support frame by 1e-6 rad about its axis must still be refused (#2588).
@@ -7681,41 +6053,19 @@ mod tests {
                 base_radius: radius,
                 semi_angle_deg: -1.0,
             };
-            assert!(
-                turned_support.build(&k, form).is_err(),
-                "eps={eps:e}: turned support frame must be refused"
-            );
+            assert!(turned_support.build(&k, form).is_err(), "eps={eps:e}: turned support frame must be refused");
         }
 
         // A Moebius reparametrisation of the sweep span must still be refused.
         for c in [2.0_f64, 1.0 + 1e-6] {
             let w = core::f64::consts::FRAC_1_SQRT_2 * c;
             let arc = [(2.0, 0.0, 1.0), (2.0, 2.0, w), (0.0, 2.0, c * c)];
-            let rows: Vec<Vec<CPoint>> = [0.0, 5.0]
-                .iter()
-                .map(|&z| {
-                    arc.iter()
-                        .map(|&(x, y, wt)| CPoint::new(x * wt, y * wt, z * wt, wt))
-                        .collect()
-                })
-                .collect();
-            let nurb = crate::nurbs::srf_basic::Surface::new(
-                rows,
-                1,
-                2,
-                vec![0.0, 0.0, 1.0, 1.0],
-                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            )
-            .unwrap();
+            let rows: Vec<Vec<CPoint>> =
+                [0.0, 5.0].iter().map(|&z| arc.iter().map(|&(x, y, wt)| CPoint::new(x * wt, y * wt, z * wt, wt)).collect()).collect();
+            let nurb = crate::nurbs::srf_basic::Surface::new(rows, 1, 2, vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
             let moved = BSplineSurface::from_nurb(nurb, true);
-            let support = AnalyticSupport::Cylinder {
-                placement,
-                radius: 2.0,
-            };
-            assert!(
-                support.build(&k, moved).is_err(),
-                "Moebius reparametrisation c={c} must be refused"
-            );
+            let support = AnalyticSupport::Cylinder { placement, radius: 2.0 };
+            assert!(support.build(&k, moved).is_err(), "Moebius reparametrisation c={c} must be refused");
         }
     }
 
@@ -7739,15 +6089,10 @@ mod tests {
         // Sweep from 90° to 270° in `(x0, y0)`: the form's first meridian lies along `y0`,
         // 90° from `placement.x_axis()` (`x0`), matching the cylinder support in SolidCraft #26082.
         for &(start_deg, end_deg) in &[(90.0_f64, 270.0_f64), (180.0, 360.0), (270.0, 360.0)] {
-            let mut cyl = Cone::new_cylinder_bounded(
-                origin, x0, y0, radius, start_deg, end_deg, height, false, false, false,
-            );
+            let mut cyl = Cone::new_cylinder_bounded(origin, x0, y0, radius, start_deg, end_deg, height, false, false, false);
             cyl.make_nurb(&k).unwrap();
             let form = cyl.rev.base().copy();
-            let support = AnalyticSupport::Cylinder {
-                placement: cyl.rev.position,
-                radius,
-            };
+            let support = AnalyticSupport::Cylinder { placement: cyl.rev.position, radius };
             let placed = support.place_on(&k, &form).unwrap();
             assert_eq!(AnalyticSupport::of(&placed), Some(support));
             let dom = form.natural_uv_domain();
@@ -7756,34 +6101,18 @@ mod tests {
                     let uv = dom.evaluate(fu, fv);
                     let got_p = placed.evaluate_point(&k, uv).unwrap();
                     let want_p = form.evaluate_point(uv).unwrap();
-                    assert!(
-                        (got_p - want_p).length() < 1e-11,
-                        "sweep ({start_deg}, {end_deg}) point mismatch: {}",
-                        (got_p - want_p).length()
-                    );
-                    let got_n = placed
-                        .evaluate_normal(&k, uv, Side::Right, Side::Right)
-                        .unwrap();
+                    assert!((got_p - want_p).length() < 1e-11, "sweep ({start_deg}, {end_deg}) point mismatch: {}", (got_p - want_p).length());
+                    let got_n = placed.evaluate_normal(&k, uv, Side::Right, Side::Right).unwrap();
                     let radial = (got_p - origin) - axis_z * (got_p - origin).dot(axis_z);
                     let want_n = radial / radial.length();
-                    assert!(
-                        got_n.dot(want_n).abs() > 0.999_999,
-                        "sweep ({start_deg}, {end_deg}) normal dot {} (expected ~1)",
-                        got_n.dot(want_n)
-                    );
+                    assert!(got_n.dot(want_n).abs() > 0.999_999, "sweep ({start_deg}, {end_deg}) normal dot {} (expected ~1)", got_n.dot(want_n));
                 }
             }
 
             // A non-quarter frame rotation must be refused by `place_on`.
             let (ct, st) = (det::cos(0.1_f64), det::sin(0.1_f64));
-            let turned = AnalyticSupport::Cylinder {
-                placement: Axis2Placement::new(origin, x0 * ct + y0 * st, -x0 * st + y0 * ct),
-                radius,
-            };
-            assert!(
-                turned.place_on(&k, &form).is_err(),
-                "sweep ({start_deg}, {end_deg}): turned frame must be refused by place_on"
-            );
+            let turned = AnalyticSupport::Cylinder { placement: Axis2Placement::new(origin, x0 * ct + y0 * st, -x0 * st + y0 * ct), radius };
+            assert!(turned.place_on(&k, &form).is_err(), "sweep ({start_deg}, {end_deg}): turned frame must be refused by place_on");
         }
     }
 
@@ -7793,22 +6122,10 @@ mod tests {
         let origin = Point3::new(4.0, -3.0, 2.0);
         let x = Vec3::new(1.0, 0.0, 0.0);
         let y = Vec3::new(0.0, 1.0, 0.0);
-        let support = AnalyticSupport::Cylinder {
-            placement: Axis2Placement::new(origin, x, y),
-            radius: 10.0,
-        };
-        for (x0, y0, span) in [
-            (x, y, 360.0),
-            (y, -x, 360.0),
-            (-x, -y, 360.0),
-            (-x, -y, 270.0),
-            (-x, -y, 180.0),
-            (-y, x, 360.0),
-        ] {
+        let support = AnalyticSupport::Cylinder { placement: Axis2Placement::new(origin, x, y), radius: 10.0 };
+        for (x0, y0, span) in [(x, y, 360.0), (y, -x, 360.0), (-x, -y, 360.0), (-x, -y, 270.0), (-x, -y, 180.0), (-y, x, 360.0)] {
             for swap in [false, true] {
-                let mut cylinder = Cone::new_cylinder_bounded(
-                    origin, x0, y0, 10.0, 0.0, span, 15.0, swap, false, false,
-                );
+                let mut cylinder = Cone::new_cylinder_bounded(origin, x0, y0, 10.0, 0.0, span, 15.0, swap, false, false);
                 cylinder.make_nurb(&k).unwrap();
                 let form = cylinder.rev.base().copy();
                 let placed = support.place_on(&k, &form).unwrap();
@@ -7845,30 +6162,14 @@ mod tests {
         let (rho, h) = (1e-3, 1000.0);
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let out = 1.0 + 5e-4;
-        let pw = vec![
-            CPoint::new(rho, 0.0, h, 1.0),
-            CPoint::new(rho * out * w, rho * out * w, h * w, w),
-            CPoint::new(0.0, rho, h, 1.0),
-        ];
+        let pw = vec![CPoint::new(rho, 0.0, h, 1.0), CPoint::new(rho * out * w, rho * out * w, h * w, w), CPoint::new(0.0, rho, h, 1.0)];
         let nurb = NurbCurve::new(pw, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
         let curve = BSplineCurve::from_nurb(nurb, 3, false);
-        let cylinder = Implicit::Cone {
-            origin: Vec3::new(0.0, 0.0, 0.0),
-            axis: Vec3::Z,
-            radius: rho,
-            tan_angle: 0.0,
-        };
-        let plane = Implicit::Plane {
-            origin: Vec3::new(0.0, 0.0, h),
-            normal: Vec3::Z,
-        };
+        let cylinder = Implicit::Cone { origin: Vec3::new(0.0, 0.0, 0.0), axis: Vec3::Z, radius: rho, tan_angle: 0.0 };
+        let plane = Implicit::Plane { origin: Vec3::new(0.0, 0.0, h), normal: Vec3::Z };
         assert!(curve_lies_on(&curve, &cylinder).unwrap());
-        let radial = curve_distance_bound(&curve, &cylinder, [0.0, 0.0])
-            .unwrap()
-            .unwrap();
-        let height = curve_distance_bound(&curve, &plane, [0.0, 0.0])
-            .unwrap()
-            .unwrap();
+        let radial = curve_distance_bound(&curve, &cylinder, [0.0, 0.0]).unwrap().unwrap();
+        let height = curve_distance_bound(&curve, &plane, [0.0, 0.0]).unwrap().unwrap();
         let mut off = 0.0_f64;
         for i in 0..=256 {
             let t = f64::from(i) / 256.0;
@@ -7884,20 +6185,9 @@ mod tests {
         // every point is at height 1000 (its weights cancel), the plane's bound small
         assert!(height < 1e-9, "{height}");
         // a move outside the coefficients' rounding is refused
-        let far = vec![
-            CPoint::new(rho, 0.0, h, 1.0),
-            CPoint::new(rho * 1.1 * w, rho * 1.1 * w, h * w, w),
-            CPoint::new(0.0, rho, h, 1.0),
-        ];
-        let far = BSplineCurve::from_nurb(
-            NurbCurve::new(far, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap(),
-            3,
-            false,
-        );
-        assert_eq!(
-            curve_distance_bound(&far, &cylinder, [0.0, 0.0]).unwrap(),
-            None
-        );
+        let far = vec![CPoint::new(rho, 0.0, h, 1.0), CPoint::new(rho * 1.1 * w, rho * 1.1 * w, h * w, w), CPoint::new(0.0, rho, h, 1.0)];
+        let far = BSplineCurve::from_nurb(NurbCurve::new(far, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap(), 3, false);
+        assert_eq!(curve_distance_bound(&far, &cylinder, [0.0, 0.0]).unwrap(), None);
     }
 
     /// SolidCraft #32347: rebuilding a small-radius cylinder far from the origin via
@@ -7917,9 +6207,7 @@ mod tests {
         let radius = 0.14_f64;
         let height = 0.24_f64;
 
-        let mut cyl = Cone::new_cylinder_bounded(
-            origin, x, y, radius, 0.0, 360.0, height, false, false, false,
-        );
+        let mut cyl = Cone::new_cylinder_bounded(origin, x, y, radius, 0.0, 360.0, height, false, false, false);
         cyl.make_nurb(&k).unwrap();
         let nurb = cyl.rev.base().gw_nurb().unwrap();
         let (u_deg, v_deg) = nurb.degrees();
@@ -7932,54 +6220,27 @@ mod tests {
         for idx in [5, 6] {
             u_knots[idx] += 1.5e-11;
         }
-        let drifted = NurbSurface::new(
-            nurb.cpts().clone(),
-            u_deg,
-            v_deg,
-            u_knots,
-            nurb.v_knots().to_vec(),
-        )
-        .unwrap();
+        let drifted = NurbSurface::new(nurb.cpts().clone(), u_deg, v_deg, u_knots, nurb.v_knots().to_vec()).unwrap();
         let form = BSplineSurface::from_nurb(drifted, false);
 
-        let support = AnalyticSupport::Cylinder {
-            placement: Axis2Placement::new(origin, x, y),
-            radius,
-        };
+        let support = AnalyticSupport::Cylinder { placement: Axis2Placement::new(origin, x, y), radius };
         let built = support.build(&k, form.copy()).unwrap();
         assert_eq!(AnalyticSupport::of(&built), Some(support));
 
         let mut report = AssertArray::new();
-        let valid = built
-            .assert_valid(&k, Some(&mut report), 2, ObjectKey(1))
-            .unwrap();
-        assert!(
-            valid,
-            "rebuilt far small cylinder failed assert_valid: {report:?}"
-        );
+        let valid = built.assert_valid(&k, Some(&mut report), 2, ObjectKey(1)).unwrap();
+        assert!(valid, "rebuilt far small cylinder failed assert_valid: {report:?}");
 
         let SurfaceKind::Cone(c) = built.kind() else {
             panic!("expected a cylindrical surface");
         };
         let polar_curve = c.rev.polar_curve().unwrap();
-        let current = polar_curve
-            .polar_converter()
-            .is_current(&k, polar_curve, None, ObjectKey(2))
-            .unwrap();
-        assert!(
-            current,
-            "polar curve converter must stay current after knot sync"
-        );
+        let current = polar_curve.polar_converter().is_current(&k, polar_curve, None, ObjectKey(2)).unwrap();
+        assert!(current, "polar curve converter must stay current after knot sync");
 
         // A turned support frame must still be refused.
         let (ct, st) = (det::cos(1e-3_f64), det::sin(1e-3_f64));
-        let turned = AnalyticSupport::Cylinder {
-            placement: Axis2Placement::new(origin, x * ct + y * st, -x * st + y * ct),
-            radius,
-        };
-        assert!(
-            turned.build(&k, form).is_err(),
-            "turned frame must still be refused"
-        );
+        let turned = AnalyticSupport::Cylinder { placement: Axis2Placement::new(origin, x * ct + y * st, -x * st + y * ct), radius };
+        assert!(turned.build(&k, form).is_err(), "turned frame must still be refused");
     }
 }

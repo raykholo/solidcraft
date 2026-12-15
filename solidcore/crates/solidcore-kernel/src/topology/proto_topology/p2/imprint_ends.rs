@@ -33,7 +33,7 @@
 
 #![allow(clippy::neg_cmp_op_on_partial_ord)] // the fork's NaN-safe tests
 
-use super::{curve_of, dangling, ignore_soft, EdgeDefId, ProtoBrep, ProtoTopologyManager};
+use super::{EdgeDefId, ProtoBrep, ProtoTopologyManager, curve_of, dangling, ignore_soft};
 use super::{ProtoVertexId, Result};
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::error::{Failure, Reason, SolidError};
@@ -44,9 +44,9 @@ use crate::geom::tol::are_same;
 use crate::intersect::point_class::{ClassObject, ClassObjectKind, PointClassType};
 use crate::kernel::Kernel;
 use crate::math::det;
-use crate::math::{Point2, Point3, Vec3, EFF_ZERO};
-use crate::nurbs::b_spline_curve::p1::{BSplineCurveForm, CanonicalData, KnotType};
+use crate::math::{EFF_ZERO, Point2, Point3, Vec3};
 use crate::nurbs::b_spline_curve::BSplineCurve;
+use crate::nurbs::b_spline_curve::p1::{BSplineCurveForm, CanonicalData, KnotType};
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::surface::surface::p4::NoObject;
 
@@ -82,27 +82,15 @@ struct Quadric {
 /// radially.
 enum QuadricKind {
     Plane,
-    Sphere {
-        radius: f64,
-    },
-    Cone {
-        axis: Vec3,
-        radius: f64,
-        tan_angle: f64,
-    },
+    Sphere { radius: f64 },
+    Cone { axis: Vec3, radius: f64, tan_angle: f64 },
 }
 
 /// The quadric of a plane, cylinder, cone or sphere; `None` for any other surface.
 fn quadric_of(surface: &crate::surface::surface::Surface) -> Option<Quadric> {
     use crate::surface::implicit::{AnalyticSupport, Implicit};
     Some(match AnalyticSupport::of(surface)?.implicit() {
-        Implicit::Plane { origin, normal } => Quadric {
-            o: origin,
-            m: [[0.0; 3]; 3],
-            lin: normal * 0.5,
-            c: 0.0,
-            kind: QuadricKind::Plane,
-        },
+        Implicit::Plane { origin, normal } => Quadric { o: origin, m: [[0.0; 3]; 3], lin: normal * 0.5, c: 0.0, kind: QuadricKind::Plane },
         Implicit::Sphere { centre, radius } => Quadric {
             o: centre,
             m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
@@ -111,12 +99,7 @@ fn quadric_of(surface: &crate::surface::surface::Surface) -> Option<Quadric> {
             kind: QuadricKind::Sphere { radius },
         },
         // |y|^2 - (y.a)^2 - (r + t y.a)^2
-        Implicit::Cone {
-            origin,
-            axis,
-            radius,
-            tan_angle,
-        } => {
+        Implicit::Cone { origin, axis, radius, tan_angle } => {
             let a = [axis.x, axis.y, axis.z];
             let s = 1.0 + tan_angle * tan_angle;
             let mut m = [[0.0; 3]; 3];
@@ -130,17 +113,7 @@ fn quadric_of(surface: &crate::surface::surface::Surface) -> Option<Quadric> {
                     *x += 1.0;
                 }
             }
-            Quadric {
-                o: origin,
-                m,
-                lin: axis * (-radius * tan_angle),
-                c: -radius * radius,
-                kind: QuadricKind::Cone {
-                    axis,
-                    radius,
-                    tan_angle,
-                },
-            }
+            Quadric { o: origin, m, lin: axis * (-radius * tan_angle), c: -radius * radius, kind: QuadricKind::Cone { axis, radius, tan_angle } }
         }
         Implicit::Torus { .. } => return None,
     })
@@ -189,12 +162,7 @@ fn de_casteljau(pts: &[[f64; 4]], u: f64, upper: bool) -> Vec<[f64; 4]> {
             .map(|w| {
                 let p = w.first().copied().unwrap_or_default();
                 let q = w.get(1).copied().unwrap_or_default();
-                [
-                    p[0] + u * (q[0] - p[0]),
-                    p[1] + u * (q[1] - p[1]),
-                    p[2] + u * (q[2] - p[2]),
-                    p[3] + u * (q[3] - p[3]),
-                ]
+                [p[0] + u * (q[0] - p[0]), p[1] + u * (q[1] - p[1]), p[2] + u * (q[2] - p[2]), p[3] + u * (q[3] - p[3])]
             })
             .collect();
     }
@@ -227,11 +195,7 @@ fn radial_off(f_over: f64, r_min: f64) -> (f64, bool) {
     let disc = r2 - f_over;
     let below = disc - gamma(4) * (r2 + disc.abs());
     let raise = 1.0 + gamma(6);
-    if below > 0.0 {
-        (f_over / (r_min + below.sqrt()) * raise, true)
-    } else {
-        (f_over / r_min * raise, false)
-    }
+    if below > 0.0 { (f_over / (r_min + below.sqrt()) * raise, true) } else { (f_over / r_min * raise, false) }
 }
 
 /// Not upstream (#3062): a certified bound of how far `curve` over `[from, to]` (inside one
@@ -243,12 +207,7 @@ fn radial_off(f_over: f64, r_min: f64) -> (f64, bool) {
 /// coefficient squared, and the distance follows ([`QuadricKind`]). `None` where a surface
 /// is of another kind, the curve is no B-spline, a weight coefficient is not positive, or a
 /// cone's radius along the span is not bounded away from zero.
-fn span_off_surfaces(
-    curve: &Curve,
-    from: f64,
-    to: f64,
-    surfaces: [&crate::surface::surface::Surface; 2],
-) -> Option<f64> {
+fn span_off_surfaces(curve: &Curve, from: f64, to: f64, surfaces: [&crate::surface::surface::Surface; 2]) -> Option<f64> {
     let CurveKind::BSpline(bs) = curve.kind() else {
         return None;
     };
@@ -256,34 +215,17 @@ fn span_off_surfaces(
     let segments = bs.gw_nurb()?.decompose_bez().ok()?;
     let segment = segments.iter().find(|seg| {
         let kn = seg.knots();
-        kn.first()
-            .is_some_and(|a| *a <= lo + EFF_ZERO * (1.0 + lo.abs()))
-            && kn
-                .last()
-                .is_some_and(|b| *b >= hi - EFF_ZERO * (1.0 + hi.abs()))
+        kn.first().is_some_and(|a| *a <= lo + EFF_ZERO * (1.0 + lo.abs())) && kn.last().is_some_and(|b| *b >= hi - EFF_ZERO * (1.0 + hi.abs()))
     })?;
     let (a, b) = (*segment.knots().first()?, *segment.knots().last()?);
     if !(b > a) {
         return None;
     }
-    let mut pts: Vec<[f64; 4]> = segment
-        .cpts()
-        .iter()
-        .map(|c| {
-            if c.w == crate::nurbs::math::NOW {
-                [c.x, c.y, c.z, 1.0]
-            } else {
-                [c.x, c.y, c.z, c.w]
-            }
-        })
-        .collect();
+    let mut pts: Vec<[f64; 4]> =
+        segment.cpts().iter().map(|c| if c.w == crate::nurbs::math::NOW { [c.x, c.y, c.z, 1.0] } else { [c.x, c.y, c.z, c.w] }).collect();
     let (u0, u1) = ((lo - a) / (b - a), (hi - a) / (b - a));
     pts = de_casteljau(&pts, u0.clamp(0.0, 1.0), true);
-    let u = if u0 < 1.0 {
-        ((u1 - u0) / (1.0 - u0)).clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
+    let u = if u0 < 1.0 { ((u1 - u0) / (1.0 - u0)).clamp(0.0, 1.0) } else { 1.0 };
     pts = de_casteljau(&pts, u, false);
     let w: Vec<f64> = pts.iter().map(|p| p[3]).collect();
     let w_min = w.iter().copied().fold(f64::INFINITY, f64::min);
@@ -294,18 +236,8 @@ fn span_off_surfaces(
     let mut worst = 0.0_f64;
     for surface in surfaces {
         let q = quadric_of(surface)?;
-        let y: Vec<[f64; 3]> = pts
-            .iter()
-            .map(|p| {
-                [
-                    p[0] - q.o.x * p[3],
-                    p[1] - q.o.y * p[3],
-                    p[2] - q.o.z * p[3],
-                ]
-            })
-            .collect();
-        let comp =
-            |i: usize| -> Vec<f64> { y.iter().map(|v| v.get(i).copied().unwrap_or(0.0)).collect() };
+        let y: Vec<[f64; 3]> = pts.iter().map(|p| [p[0] - q.o.x * p[3], p[1] - q.o.y * p[3], p[2] - q.o.z * p[3]]).collect();
+        let comp = |i: usize| -> Vec<f64> { y.iter().map(|v| v.get(i).copied().unwrap_or(0.0)).collect() };
         let mut f = vec![0.0; 2 * n + 1];
         let mut f_abs = vec![0.0; 2 * n + 1];
         let mut add = |terms: Vec<f64>, factor: f64| {
@@ -329,22 +261,16 @@ fn span_off_surfaces(
         if q.c != 0.0 {
             add(bernstein_product(&w, &w), q.c);
         }
-        let rounding =
-            crate::nurbs::math::gamma(8 * (n + 1) + 16) * f_abs.iter().copied().fold(0.0, f64::max);
+        let rounding = crate::nurbs::math::gamma(8 * (n + 1) + 16) * f_abs.iter().copied().fold(0.0, f64::max);
         let f_bound = f.iter().fold(0.0_f64, |m, x| m.max(x.abs())) + rounding;
         let f_over = f_bound / (w_min * w_min);
         let off = match q.kind {
             QuadricKind::Plane => f_over,
             QuadricKind::Sphere { radius } => radial_off(f_over, radius).0,
-            QuadricKind::Cone {
-                axis,
-                radius,
-                tan_angle,
-            } => {
+            QuadricKind::Cone { axis, radius, tan_angle } => {
                 // the radius along the span, `r + t (x - o).a`, at least its least over the
                 // Euclidean control points (the span is their convex combination)
-                let along =
-                    |v: &[f64; 3], wi: f64| (v[0] * axis.x + v[1] * axis.y + v[2] * axis.z) / wi;
+                let along = |v: &[f64; 3], wi: f64| (v[0] * axis.x + v[1] * axis.y + v[2] * axis.z) / wi;
                 let mut h_lo = f64::INFINITY;
                 let mut h_hi = f64::NEG_INFINITY;
                 for (v, wi) in y.iter().zip(&w) {
@@ -404,18 +330,14 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         }
         for (at_end, (vtx1, vtx2)) in [false, true].into_iter().zip(final_vertices) {
             let pv = if at_end { end_pv } else { start_pv };
-            let proto = self
-                .proto_vertex(pv)
-                .ok_or(dangling("proto vertex is deleted"))?;
+            let proto = self.proto_vertex(pv).ok_or(dangling("proto vertex is deleted"))?;
             let mut one_vertex = true;
             for &vd in proto.vertex_definitions() {
                 if !one_vertex {
                     break;
                 }
                 // A deleted definition is no vertex (the fork reads a live pointer).
-                one_vertex = self.vertex_def(vd).is_some_and(|v| {
-                    v.final_vertex(1) == Some(vtx1) && v.final_vertex(2) == Some(vtx2)
-                });
+                one_vertex = self.vertex_def(vd).is_some_and(|v| v.final_vertex(1) == Some(vtx1) && v.final_vertex(2) == Some(vtx2));
             }
             let pv_tol = proto.raw_tolerance();
             let pv_pos = if one_vertex {
@@ -430,14 +352,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             };
             let d = self.ed_ref(ed)?;
             let interval = d.xsect_interval();
-            let end_param = if at_end {
-                interval.max()
-            } else {
-                interval.min()
-            };
-            let Some(end_pt) =
-                ignore_soft(curve_of(&*brep, d.xsect_curve_3d())?.evaluate_point(k, end_param))?
-            else {
+            let end_param = if at_end { interval.max() } else { interval.min() };
+            let Some(end_pt) = ignore_soft(curve_of(&*brep, d.xsect_curve_3d())?.evaluate_point(k, end_param))? else {
                 continue;
             };
             let gap = end_pt.distance(pv_pos);
@@ -493,17 +409,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         }
         let d = self.ed_ref(ed)?;
         let interval = d.xsect_interval();
-        let end_param = if at_end {
-            interval.max()
-        } else {
-            interval.min()
-        };
+        let end_param = if at_end { interval.max() } else { interval.min() };
         let curve = curve_of(&*brep, d.xsect_curve_3d())?;
         let natural = curve.natural_interval();
-        if !are_same(
-            end_param,
-            if at_end { natural.max() } else { natural.min() },
-        ) {
+        if !are_same(end_param, if at_end { natural.max() } else { natural.min() }) {
             return Ok(false);
         }
         let Some(new_3d) = curve_with_end_point_tapered(curve, at_end, pv_pos) else {
@@ -520,39 +429,23 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
             // The UV curve's end control point is its point at `end_param` only where its
             // natural interval ends there too.
             let uv_natural = uv_curve.natural_interval();
-            if !are_same(
-                end_param,
-                if at_end {
-                    uv_natural.max()
-                } else {
-                    uv_natural.min()
-                },
-            ) {
+            if !are_same(end_param, if at_end { uv_natural.max() } else { uv_natural.min() }) {
                 return Ok(false);
             }
-            let face = d
-                .src_topo(which)
-                .filter(|_| d.src_topo_type(which) == PointClassType::Face)
-                .filter(|o| o.class_kind() == ClassObjectKind::Face);
-            let Some(surface) = face
-                .and_then(|f| brep.face_surface(f))
-                .flatten()
-                .and_then(|s| brep.surface(s))
-            else {
+            let face =
+                d.src_topo(which).filter(|_| d.src_topo_type(which) == PointClassType::Face).filter(|o| o.class_kind() == ClassObjectKind::Face);
+            let Some(surface) = face.and_then(|f| brep.face_surface(f)).flatten().and_then(|s| brep.surface(s)) else {
                 return Ok(false);
             };
             let raw_tol = d.raw_tolerance();
-            let edge_tol = face
-                .and_then(|f| brep.topology_tolerance(f))
-                .map_or(raw_tol, |ft| raw_tol.max(ft));
+            let edge_tol = face.and_then(|f| brep.topology_tolerance(f)).map_or(raw_tol, |ft| raw_tol.max(ft));
             let Some(e) = ignore_soft(uv_curve.evaluate_point(k, end_param))? else {
                 return Ok(false);
             };
             let Some(dom) = ignore_soft(surface.natural_uv_domain_with_nurb(k))? else {
                 return Ok(false);
             };
-            let sides =
-                ignore_soft(surface.get_singularities(k, false, false))?.map_or(0, |r| r.singular);
+            let sides = ignore_soft(surface.get_singularities(k, false, false))?.map_or(0, |r| r.singular);
             // the end on each pole side of this surface
             let mut target = None;
             for (bit, uv) in [
@@ -575,13 +468,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 on_pole = true;
                 (Some(bit), uv)
             } else {
-                let solved = ignore_soft(surface.local_point_solve::<NoObject>(
-                    k,
-                    &dom,
-                    SolverOperation::Minimize,
-                    pv_pos,
-                    Point2::new(e.x, e.y),
-                ))?;
+                let solved = ignore_soft(surface.local_point_solve::<NoObject>(k, &dom, SolverOperation::Minimize, pv_pos, Point2::new(e.x, e.y)))?;
                 let Some(r) = solved.filter(|r| r.found) else {
                     return Ok(false);
                 };
@@ -597,18 +484,8 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 }
                 (None, uv)
             };
-            let Some(c) = uv_curve_with_end_point(
-                k,
-                surface,
-                &dom,
-                &new_3d,
-                interval,
-                uv_curve,
-                at_end,
-                Vec3::new(uv.x, uv.y, 0.0),
-                pole_bit,
-                edge_tol,
-            )?
+            let Some(c) =
+                uv_curve_with_end_point(k, surface, &dom, &new_3d, interval, uv_curve, at_end, Vec3::new(uv.x, uv.y, 0.0), pole_bit, edge_tol)?
             else {
                 return Ok(false);
             };
@@ -637,38 +514,17 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let d = self.ed_ref(ed)?;
         let interval = d.xsect_interval();
         let tol = d.raw_tolerance();
-        let end_param = if at_end {
-            interval.max()
-        } else {
-            interval.min()
-        };
+        let end_param = if at_end { interval.max() } else { interval.min() };
         let curve = curve_of(&*brep, d.xsect_curve_3d())?;
-        let Some(dropped) = ignore_soft(curve.drop_point(
-            k,
-            &interval,
-            pv_pos,
-            None,
-            tol,
-            Some(end_param),
-            SolverOperation::Minimize,
-        ))?
-        else {
+        let Some(dropped) = ignore_soft(curve.drop_point(k, &interval, pv_pos, None, tol, Some(end_param), SolverOperation::Minimize))? else {
             return Ok(());
         };
-        if !dropped.success
-            || !(dropped.distance < gap)
-            || !(dropped.distance <= tol)
-            || !interval.contains_value(dropped.parameter, -EFF_ZERO)
-        {
+        if !dropped.success || !(dropped.distance < gap) || !(dropped.distance <= tol) || !interval.contains_value(dropped.parameter, -EFF_ZERO) {
             return Ok(());
         }
         let param = dropped.parameter;
         let mut trimmed = interval;
-        let moved = if at_end {
-            trimmed.set_max(param)
-        } else {
-            trimmed.set_min(param)
-        };
+        let moved = if at_end { trimmed.set_max(param) } else { trimmed.set_min(param) };
         // fork bcc6f01: `SER( sTrimmed.SetMin/SetMax(dParam) )` (upstream ignores it)
         moved?;
         if !(trimmed.length() > EFF_ZERO * (1.0 + param.abs())) {
@@ -727,11 +583,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     if !attached {
                         continue;
                     }
-                    let end_param = if is_end {
-                        interval.max()
-                    } else {
-                        interval.min()
-                    };
+                    let end_param = if is_end { interval.max() } else { interval.min() };
                     let Some(end_pt) = ignore_soft(curve.evaluate_point(k, end_param))? else {
                         return Ok(false);
                     };
@@ -742,9 +594,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     if crate::geom::tol::vertex_tol_covering_gap(gap, at) < limit {
                         continue;
                     }
-                    let can_extend = match self
-                        .plan_extend_end_to_proto_vertex(k, brep, ed, is_end, at, end_pt, gap)
-                    {
+                    let can_extend = match self.plan_extend_end_to_proto_vertex(k, brep, ed, is_end, at, end_pt, gap) {
                         Ok(Some(_)) => true,
                         Err(e) if e.is_unported_or_cancelled() => return Err(e),
                         Ok(None) | Err(_) => false,
@@ -752,21 +602,13 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                     if can_extend {
                         continue;
                     }
-                    let can_trim = ignore_soft(curve.drop_point(
-                        k,
-                        &interval,
-                        at,
-                        None,
-                        tol,
-                        Some(end_param),
-                        SolverOperation::Minimize,
-                    ))?
-                    .is_some_and(|dropped| {
-                        dropped.success
-                            && dropped.distance < gap
-                            && dropped.distance <= tol
-                            && interval.contains_value(dropped.parameter, -EFF_ZERO)
-                    });
+                    let can_trim = ignore_soft(curve.drop_point(k, &interval, at, None, tol, Some(end_param), SolverOperation::Minimize))?
+                        .is_some_and(|dropped| {
+                            dropped.success
+                                && dropped.distance < gap
+                                && dropped.distance <= tol
+                                && interval.contains_value(dropped.parameter, -EFF_ZERO)
+                        });
                     if !can_trim {
                         return Ok(false);
                     }
@@ -795,18 +637,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         end_pt: Point3,
         gap: f64,
     ) -> Result<bool> {
-        let Some(planned) =
-            self.plan_extend_end_to_proto_vertex(k, &*brep, ed, at_end, pv_pos, end_pt, gap)?
-        else {
+        let Some(planned) = self.plan_extend_end_to_proto_vertex(k, &*brep, ed, at_end, pv_pos, end_pt, gap)? else {
             return Ok(false);
         };
-        self.install_end_fit(
-            brep,
-            ed,
-            Some(planned.curve_3d),
-            planned.uv_curves,
-            planned.interval,
-        )?;
+        self.install_end_fit(brep, ed, Some(planned.curve_3d), planned.uv_curves, planned.interval)?;
         Ok(true)
     }
 
@@ -826,11 +660,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let d = self.ed_ref(ed)?;
         let interval = d.xsect_interval();
         let tol = d.raw_tolerance();
-        let end_param = if at_end {
-            interval.max()
-        } else {
-            interval.min()
-        };
+        let end_param = if at_end { interval.max() } else { interval.min() };
         let curve = curve_of(brep, d.xsect_curve_3d())?;
         let natural_end = |c: &Curve| {
             let n = c.natural_interval();
@@ -847,9 +677,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         }
 
         // The vertex must be ahead of the end along the tangent.
-        let Some(tangent) = ignore_soft(curve.evaluate(k, end_param, 1, at_end, false))?
-            .and_then(|v| v.get(1).copied())
-        else {
+        let Some(tangent) = ignore_soft(curve.evaluate(k, end_param, 1, at_end, false))?.and_then(|v| v.get(1).copied()) else {
             return Ok(None);
         };
         let speed2 = tangent.length_squared();
@@ -860,54 +688,28 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         if !at_end {
             ahead = -ahead;
         }
-        if !(ahead > EFF_ZERO * (1.0 + end_param.abs()))
-            || !(ahead <= MAX_EXTENSION_FRACTION * interval.length())
-        {
+        if !(ahead > EFF_ZERO * (1.0 + end_param.abs())) || !(ahead <= MAX_EXTENSION_FRACTION * interval.length()) {
             return Ok(None);
         }
 
         // The 3d curve continued twice as far, and the parameter on it nearest the vertex.
-        let far = if at_end {
-            end_param + 2.0 * ahead
-        } else {
-            end_param - 2.0 * ahead
-        };
+        let far = if at_end { end_param + 2.0 * ahead } else { end_param - 2.0 * ahead };
         let Some(far_curve) = extended_curve(k, curve, at_end, far) else {
             return Ok(None);
         };
         let mut far_interval = Extent1d::new();
-        if far_interval
-            .set_min_max(end_param.min(far), end_param.max(far))
-            .is_err()
-        {
+        if far_interval.set_min_max(end_param.min(far), end_param.max(far)).is_err() {
             return Ok(None);
         }
-        let guess = if at_end {
-            end_param + ahead
-        } else {
-            end_param - ahead
-        };
-        let Some(dropped) = ignore_soft(far_curve.drop_point(
-            k,
-            &far_interval,
-            pv_pos,
-            None,
-            tol,
-            Some(guess),
-            SolverOperation::Minimize,
-        ))?
-        else {
+        let guess = if at_end { end_param + ahead } else { end_param - ahead };
+        let Some(dropped) = ignore_soft(far_curve.drop_point(k, &far_interval, pv_pos, None, tol, Some(guess), SolverOperation::Minimize))? else {
             return Ok(None);
         };
         let new_param = dropped.parameter;
         if !dropped.success
             || !(dropped.distance < gap)
             || !(dropped.distance <= tol)
-            || !(if at_end {
-                new_param > end_param
-            } else {
-                new_param < end_param
-            })
+            || !(if at_end { new_param > end_param } else { new_param < end_param })
         {
             return Ok(None);
         }
@@ -931,22 +733,15 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         };
         for (uv, which) in new_uv.iter().zip([1, 2]) {
             let Some(uv) = uv else { continue };
-            let face = d
-                .src_topo(which)
-                .filter(|_| d.src_topo_type(which) == PointClassType::Face)
-                .filter(|o| o.class_kind() == ClassObjectKind::Face);
-            let Some(surface) = face
-                .and_then(|f| brep.face_surface(f))
-                .flatten()
-                .and_then(|s| brep.surface(s))
-            else {
+            let face =
+                d.src_topo(which).filter(|_| d.src_topo_type(which) == PointClassType::Face).filter(|o| o.class_kind() == ClassObjectKind::Face);
+            let Some(surface) = face.and_then(|f| brep.face_surface(f)).flatten().and_then(|s| brep.surface(s)) else {
                 return Ok(None);
             };
             let Some(p) = ignore_soft(uv.evaluate_point(k, new_param))? else {
                 return Ok(None);
             };
-            let Some(on_face) = ignore_soft(surface.evaluate_point(k, Point2::new(p.x, p.y)))?
-            else {
+            let Some(on_face) = ignore_soft(surface.evaluate_point(k, Point2::new(p.x, p.y)))? else {
                 return Ok(None);
             };
             if !(on_face.distance(new_end_pt) <= tol) {
@@ -963,8 +758,7 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 return Ok(None);
             };
             let uv_zero = EFF_ZERO * (1.0 + dom.max_dimension());
-            let sides =
-                ignore_soft(surface.get_singularities(k, false, false))?.map_or(0, |r| r.singular);
+            let sides = ignore_soft(surface.get_singularities(k, false, false))?.map_or(0, |r| r.singular);
             let past = [
                 (SS_UMIN, p.x < dom.min().x - uv_zero),
                 (SS_UMAX, p.x > dom.max().x + uv_zero),
@@ -993,32 +787,17 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         if let [s1, s2] = surfaces[..] {
             if let Some(bound) = span_off_surfaces(&new_3d, end_param, new_param, [s1, s2]) {
                 if bound.is_nan() || bound > tol {
-                    return Err(SolidError::Failed(Box::new(Failure::new(
-                        OP,
-                        Reason::EdgeOffItsFaces {
-                            gap,
-                            bound,
-                            tolerance: tol,
-                        },
-                    ))));
+                    return Err(SolidError::Failed(Box::new(Failure::new(OP, Reason::EdgeOffItsFaces { gap, bound, tolerance: tol }))));
                 }
             }
         }
 
         let mut ivl = interval;
-        let set = if at_end {
-            ivl.set_max(new_param)
-        } else {
-            ivl.set_min(new_param)
-        };
+        let set = if at_end { ivl.set_max(new_param) } else { ivl.set_min(new_param) };
         if set.is_err() {
             return Ok(None);
         }
-        Ok(Some(PlannedExtension {
-            curve_3d: new_3d,
-            uv_curves: new_uv,
-            interval: ivl,
-        }))
+        Ok(Some(PlannedExtension { curve_3d: new_3d, uv_curves: new_uv, interval: ivl }))
     }
 
     /// Replaces the definition's 3d curve (when given), its UV curves (those given) and
@@ -1032,14 +811,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         interval: Extent1d,
     ) -> Result<()> {
         let null = || dangling("curve store is full");
-        let h3 = new_3d
-            .map(|c| brep.insert_curve(c).ok_or_else(null))
-            .transpose()?;
+        let h3 = new_3d.map(|c| brep.insert_curve(c).ok_or_else(null)).transpose()?;
         let mut huv = [None, None];
         for (slot, c) in huv.iter_mut().zip(new_uv) {
-            *slot = c
-                .map(|c| brep.insert_curve(c).ok_or_else(null))
-                .transpose()?;
+            *slot = c.map(|c| brep.insert_curve(c).ok_or_else(null)).transpose()?;
         }
         let d = self.ed_mut(ed)?;
         if let Some(h) = h3 {
@@ -1074,12 +849,7 @@ fn curve_with_end_point_tapered(curve: &Curve, at_end: bool, point: Vec3) -> Opt
     };
     let degree = src.degree().ok()?;
     let (knots, mults) = src.knots(None).ok()?;
-    if degree < 1
-        || knots.len() < 2
-        || mults.len() != knots.len()
-        || mults.first() != Some(&(degree + 1))
-        || mults.last() != Some(&(degree + 1))
-    {
+    if degree < 1 || knots.len() < 2 || mults.len() != knots.len() || mults.first() != Some(&(degree + 1)) || mults.last() != Some(&(degree + 1)) {
         return None;
     }
     let (mut pts, wts) = src.control_polygon().ok()?;
@@ -1172,12 +942,7 @@ fn uv_curve_with_end_point(
     let Ok((knots, mults)) = src.knots(None) else {
         return Ok(None);
     };
-    if degree < 1
-        || knots.len() < 2
-        || mults.len() != knots.len()
-        || mults.first() != Some(&(degree + 1))
-        || mults.last() != Some(&(degree + 1))
-    {
+    if degree < 1 || knots.len() < 2 || mults.len() != knots.len() || mults.first() != Some(&(degree + 1)) || mults.last() != Some(&(degree + 1)) {
         return Ok(None);
     }
     let Ok((mut pts, wts)) = src.control_polygon() else {
@@ -1210,24 +975,10 @@ fn uv_curve_with_end_point(
     };
 
     if let Some(bit) = pole_bit {
-        if edge_tol.is_finite()
-            && edge_tol > 0.0
-            && n >= 4
-            && ignore_soft(src.is_intersector_approx())?.unwrap_or(false)
-        {
+        if edge_tol.is_finite() && edge_tol > 0.0 && n >= 4 && ignore_soft(src.is_intersector_approx())?.unwrap_or(false) {
             let base = if at_end { n - 4 } else { 0 };
-            if let (Some(&c0), Some(&c1), Some(&c2), Some(&c3)) = (
-                pts.get(base),
-                pts.get(base + 1),
-                pts.get(base + 2),
-                pts.get(base + 3),
-            ) {
-                let (p1, p2, p3, p4) = (
-                    Point2::new(c0.x, c0.y),
-                    Point2::new(c1.x, c1.y),
-                    Point2::new(c2.x, c2.y),
-                    Point2::new(c3.x, c3.y),
-                );
+            if let (Some(&c0), Some(&c1), Some(&c2), Some(&c3)) = (pts.get(base), pts.get(base + 1), pts.get(base + 2), pts.get(base + 3)) {
+                let (p1, p2, p3, p4) = (Point2::new(c0.x, c0.y), Point2::new(c1.x, c1.y), Point2::new(c2.x, c2.y), Point2::new(c3.x, c3.y));
                 if crate::geom::geom_utility::p1::is_dog_leg(p1, p2, p3, p4, 35.0, 45.0) {
                     // On a V-pole (`SS_VMIN`/`SS_VMAX`), U is the degenerate coordinate;
                     // on a U-pole (`SS_UMIN`/`SS_UMAX`), V is the degenerate coordinate.
@@ -1236,16 +987,8 @@ fn uv_curve_with_end_point(
                     } else {
                         crate::nurbs::b_spline_surface::p1::SurfParamType::V
                     };
-                    let [s0, s1, s2, s3] = crate::intersect::surface_drop_lib::p2::straighten_pole(
-                        [p1, p2, p3, p4],
-                        !at_end,
-                        direction,
-                    );
-                    let (end_i, adj_i, new_end, new_adj) = if at_end {
-                        (base + 3, base + 2, s3, s2)
-                    } else {
-                        (base, base + 1, s0, s1)
-                    };
+                    let [s0, s1, s2, s3] = crate::intersect::surface_drop_lib::p2::straighten_pole([p1, p2, p3, p4], !at_end, direction);
+                    let (end_i, adj_i, new_end, new_adj) = if at_end { (base + 3, base + 2, s3, s2) } else { (base, base + 1, s0, s1) };
                     if dom.contains_point(new_end, 0.0) && dom.contains_point(new_adj, 0.0) {
                         let mut cand_pts = pts.clone();
                         if let Some(slot_end) = cand_pts.get_mut(end_i) {
@@ -1256,18 +999,17 @@ fn uv_curve_with_end_point(
                         }
                         if let Some(candidate) = build_uv(&cand_pts) {
                             let floor = (1e-3 * edge_tol).max(1e-12);
-                            let span_ok =
-                                crate::query::curve_surface_gap::trim_same_parameter_gap_bound_within(
-                                    k,
-                                    surface,
-                                    curve_3d,
-                                    &candidate,
-                                    [interval.min(), interval.max()],
-                                    floor,
-                                    [edge_tol, edge_tol],
-                                    None,
-                                )?
-                                .is_some_and(|g| g.is_finite() && g <= edge_tol);
+                            let span_ok = crate::query::curve_surface_gap::trim_same_parameter_gap_bound_within(
+                                k,
+                                surface,
+                                curve_3d,
+                                &candidate,
+                                [interval.min(), interval.max()],
+                                floor,
+                                [edge_tol, edge_tol],
+                                None,
+                            )?
+                            .is_some_and(|g| g.is_finite() && g <= edge_tol);
                             if span_ok {
                                 return Ok(Some(candidate));
                             }
@@ -1301,11 +1043,7 @@ fn extended_curve(k: &Kernel, curve: &Curve, at_end: bool, new_end: f64) -> Opti
         _ => return None,
     };
     let natural = src.natural_interval();
-    if if at_end {
-        !(new_end > natural.max())
-    } else {
-        !(new_end < natural.min())
-    } {
+    if if at_end { !(new_end > natural.max()) } else { !(new_end < natural.min()) } {
         return None;
     }
     let mut copy = src.copy();
@@ -1342,11 +1080,7 @@ fn extended_curve(k: &Kernel, curve: &Curve, at_end: bool, new_end: f64) -> Opti
         return None;
     }
     // The segment over [a, b] in Bezier form, homogeneous; s = the new end on its [0, 1].
-    let (a, b) = if at_end {
-        (*knots.get(num - 2)?, *knots.get(num - 1)?)
-    } else {
-        (*knots.first()?, *knots.get(1)?)
-    };
+    let (a, b) = if at_end { (*knots.get(num - 2)?, *knots.get(num - 1)?) } else { (*knots.first()?, *knots.get(1)?) };
     if !(b - a > 0.0) {
         return None;
     }
@@ -1419,12 +1153,7 @@ fn extended_curve(k: &Kernel, curve: &Curve, at_end: bool, new_end: f64) -> Opti
 /// interval. The new curve takes `nurb` as its NURB, so its parameter is the continued
 /// one; it must evaluate as `nurb` does at nine points from end to end, or this is
 /// `None`, as for any other kind and an inside-out line.
-fn analytic_of_continued_nurb(
-    k: &Kernel,
-    curve: &Curve,
-    at_end: bool,
-    nurb: &BSplineCurve,
-) -> Option<Curve> {
+fn analytic_of_continued_nurb(k: &Kernel, curve: &Curve, at_end: bool, nurb: &BSplineCurve) -> Option<Curve> {
     use crate::curve::ellipse::EllipseOptions;
     let nat = nurb.natural_interval();
     let start = nurb.evaluate_point(nat.min()).ok()?;
@@ -1439,17 +1168,10 @@ fn analytic_of_continued_nurb(
             // angle's way.
             let at_max = at_end != inside_out;
             let d = (if at_end { end } else { start }) - pos.origin();
-            let ang = crate::math::rad_to_deg(det::atan2(
-                d.dot(pos.y_axis()) / e.y_radius(),
-                d.dot(pos.x_axis()) / e.x_radius(),
-            ));
+            let ang = crate::math::rad_to_deg(det::atan2(d.dot(pos.y_axis()) / e.y_radius(), d.dot(pos.x_axis()) / e.x_radius()));
             let old = if at_max { dom.max() } else { dom.min() };
             let delta = ieee_remainder(ang - old, 360.0);
-            if if at_max {
-                !(delta > 0.0)
-            } else {
-                !(delta < 0.0)
-            } {
+            if if at_max { !(delta > 0.0) } else { !(delta < 0.0) } {
                 return None;
             }
             let mut new_dom = dom;
@@ -1459,45 +1181,20 @@ fn analytic_of_continued_nurb(
                 new_dom.set_min(old + delta).ok()?;
             }
             let max_dom = e.max_analytic_domain();
-            if !(new_dom.length() <= 360.0)
-                || !(new_dom.min() >= max_dom.min())
-                || !(new_dom.max() <= max_dom.max())
-            {
+            if !(new_dom.length() <= 360.0) || !(new_dom.min() >= max_dom.min()) || !(new_dom.max() <= max_dom.max()) {
                 return None;
             }
-            let opts = EllipseOptions {
-                dim: curve.dim(),
-                nurb: Some(nurb),
-                inside_out,
-            };
+            let opts = EllipseOptions { dim: curve.dim(), nurb: Some(nurb), inside_out };
             let made = if e.is_circle_class() {
-                crate::curve::ellipse::Ellipse::new_circle(
-                    k,
-                    pos.origin(),
-                    pos.x_axis(),
-                    pos.y_axis(),
-                    new_dom,
-                    e.x_radius(),
-                    &opts,
-                )
+                crate::curve::ellipse::Ellipse::new_circle(k, pos.origin(), pos.x_axis(), pos.y_axis(), new_dom, e.x_radius(), &opts)
             } else {
-                crate::curve::ellipse::Ellipse::new(
-                    k,
-                    pos.origin(),
-                    pos.x_axis(),
-                    pos.y_axis(),
-                    new_dom,
-                    e.x_radius(),
-                    e.y_radius(),
-                    &opts,
-                )
+                crate::curve::ellipse::Ellipse::new(k, pos.origin(), pos.x_axis(), pos.y_axis(), new_dom, e.x_radius(), e.y_radius(), &opts)
             };
             Curve::from(made.ok()?)
         }
-        CurveKind::Line(line) if !line.inside_out() => Curve::from(
-            crate::curve::line::Line::create_line_segment(curve.dim(), start, end, Some(&nat))
-                .ok()?,
-        ),
+        CurveKind::Line(line) if !line.inside_out() => {
+            Curve::from(crate::curve::line::Line::create_line_segment(curve.dim(), start, end, Some(&nat)).ok()?)
+        }
         _ => return None,
     };
 
@@ -1506,9 +1203,7 @@ fn analytic_of_continued_nurb(
     if !are_same(kind_nat.min(), nat.min()) || !are_same(kind_nat.max(), nat.max()) {
         return None;
     }
-    let zero = ANALYTIC_TOL_SCALE
-        * EFF_ZERO
-        * (1.0 + crate::math::max2(start.max_dimension(), end.max_dimension()));
+    let zero = ANALYTIC_TOL_SCALE * EFF_ZERO * (1.0 + crate::math::max2(start.max_dimension(), end.max_dimension()));
     for ii in 0..=8_u32 {
         let t = nat.evaluate(f64::from(ii) / 8.0);
         let on_nurb = nurb.evaluate_point(t).ok()?;
@@ -1557,8 +1252,7 @@ mod tests {
     fn a_span_is_bounded_off_its_surfaces() {
         use crate::surface::plane::p1::Plane;
         use crate::surface::surface::Surface;
-        let plane =
-            |z: f64, n: Vec3| Surface::from(Plane::from_normal(Point3::new(0.0, 0.0, z), n));
+        let plane = |z: f64, n: Vec3| Surface::from(Plane::from_normal(Point3::new(0.0, 0.0, z), n));
         let (z, y) = (Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 1.0, 0.0));
         let end = Point3::new(4.0, 0.0, 0.0);
         let line = Curve::from(BSplineCurve::create_line_segment(3, Point3::ZERO, end).unwrap());
@@ -1599,10 +1293,7 @@ mod tests {
         let (a, b) = (ivl.evaluate(0.1), ivl.evaluate(0.12));
         let cylinder = Surface::from(Cone::create_canonical_cylinder(&k, &frame, r).unwrap());
         let sphere = Surface::from(Sphere::create_canonical(&k, &frame, r).unwrap());
-        let cone = Surface::from(
-            Cone::create_canonical_with_semi_angle(&k, &frame, r, 45.0, Some(1.0), false, false)
-                .unwrap(),
-        );
+        let cone = Surface::from(Cone::create_canonical_with_semi_angle(&k, &frame, r, 45.0, Some(1.0), false, false).unwrap());
         for (surface, off) in [(&cylinder, d), (&sphere, d), (&cone, d / 2.0_f64.sqrt())] {
             let bound = span_off_surfaces(&arc, a, b, [surface, surface]).unwrap();
             // at least the distance; above it only by the hull of the span's Bernstein
@@ -1628,10 +1319,7 @@ mod tests {
         let (bound, near) = radial_off(f, r);
         let exact = r - (r * r - f).sqrt();
         assert!(near && bound >= off, "{bound:e}");
-        assert!(
-            (bound - exact).abs() <= 1e-9 * exact,
-            "{bound:e} for {exact:e}"
-        );
+        assert!((bound - exact).abs() <= 1e-9 * exact, "{bound:e} for {exact:e}");
     }
 
     /// A clamped cubic with three spans (inner knots 1 and 2) over `[0, 3]`.
@@ -1670,19 +1358,10 @@ mod tests {
         for at_end in [true, false] {
             let (end, new_end) = if at_end { (3.0, 3.0 + h) } else { (0.0, -h) };
             let new = extended_curve(&k, &old, at_end, new_end).unwrap();
-            assert_eq!(
-                new.natural_interval().max(),
-                if at_end { new_end } else { 3.0 }
-            );
-            assert_eq!(
-                new.natural_interval().min(),
-                if at_end { 0.0 } else { new_end }
-            );
+            assert_eq!(new.natural_interval().max(), if at_end { new_end } else { 3.0 });
+            assert_eq!(new.natural_interval().min(), if at_end { 0.0 } else { new_end });
             for t in [0.0, 0.4, 1.0, 1.7, 2.5, 3.0] {
-                let (a, b) = (
-                    old.evaluate_point(&k, t).unwrap(),
-                    new.evaluate_point(&k, t).unwrap(),
-                );
+                let (a, b) = (old.evaluate_point(&k, t).unwrap(), new.evaluate_point(&k, t).unwrap());
                 assert!(a.distance(b) < 1e-12, "t = {t}: {a:?} vs {b:?}");
             }
             let d = old.evaluate(&k, end, 3, at_end, false).unwrap();
@@ -1706,10 +1385,7 @@ mod tests {
             Vec3::Y,
             Extent1d::from_min_max(from, from + 90.0),
             2.0,
-            &crate::curve::ellipse::EllipseOptions {
-                inside_out,
-                ..Default::default()
-            },
+            &crate::curve::ellipse::EllipseOptions { inside_out, ..Default::default() },
         )
         .unwrap();
         Curve::from(e)
@@ -1727,8 +1403,7 @@ mod tests {
                 let nat = old.natural_interval();
                 let h = 0.01 * nat.length();
                 let new_end = if at_end { nat.max() + h } else { nat.min() - h };
-                let new = extended_curve(&k, &old, at_end, new_end)
-                    .unwrap_or_else(|| panic!("inside_out {inside_out} at_end {at_end}"));
+                let new = extended_curve(&k, &old, at_end, new_end).unwrap_or_else(|| panic!("inside_out {inside_out} at_end {at_end}"));
                 let CurveKind::Ellipse(e) = new.kind() else {
                     panic!("not a circle: {}", new.class_string());
                 };
@@ -1746,10 +1421,7 @@ mod tests {
                     assert!(dom.max() > 100.0, "{dom:?}");
                 }
                 let new_nat = new.natural_interval();
-                assert!(are_same(
-                    if at_end { new_nat.max() } else { new_nat.min() },
-                    new_end
-                ));
+                assert!(are_same(if at_end { new_nat.max() } else { new_nat.min() }, new_end));
                 // On the circle, and the old curve over the old interval.
                 for i in 0..=10 {
                     let t = new_nat.evaluate(f64::from(i) / 10.0);
@@ -1759,10 +1431,7 @@ mod tests {
                 }
                 for i in 0..=10 {
                     let t = nat.evaluate(f64::from(i) / 10.0);
-                    let (a, b) = (
-                        old.evaluate_point(&k, t).unwrap(),
-                        new.evaluate_point(&k, t).unwrap(),
-                    );
+                    let (a, b) = (old.evaluate_point(&k, t).unwrap(), new.evaluate_point(&k, t).unwrap());
                     assert!(a.distance(b) < 1e-12, "t = {t}: {a:?} vs {b:?}");
                 }
             }
@@ -1853,20 +1522,13 @@ mod tests {
         // Chord-length-spaced knots matching an SSI curve (unit speed along y) with fine
         // spans near y = 0 followed by longer spans up to y = 10: shifting only `pts[0]`
         // perpendicular by 2e-5 bends the first leg sideways into a cusp (#29959).
-        let span_ends = [
-            0.0, 4.5e-5, 1.2e-4, 3.0e-4, 8.0e-4, 2.0e-3, 5.0e-3, 1.5e-2, 0.05, 0.2, 1.0, 3.0, 6.0,
-            10.0,
-        ];
+        let span_ends = [0.0, 4.5e-5, 1.2e-4, 3.0e-4, 8.0e-4, 2.0e-3, 5.0e-3, 1.5e-2, 0.05, 0.2, 1.0, 3.0, 6.0, 10.0];
         let degree = 3usize;
         let mut knots = Vec::with_capacity(span_ends.len());
         let mut mults = Vec::with_capacity(span_ends.len());
         for (i, &t) in span_ends.iter().enumerate() {
             knots.push(t);
-            mults.push(if i == 0 || i + 1 == span_ends.len() {
-                degree + 1
-            } else {
-                1
-            });
+            mults.push(if i == 0 || i + 1 == span_ends.len() { degree + 1 } else { 1 });
         }
         // Build the expanded knot vector to place control points at their Greville
         // abscissae so the source curve is an exact unit-speed straight line y(t) = t.
@@ -1896,11 +1558,7 @@ mod tests {
         })
         .unwrap();
         let mut src_asserts = AssertArray::new();
-        assert!(
-            src.assert_valid(&k, Some(&mut src_asserts), true, ObjectKey(0))
-                .unwrap(),
-            "source curve must start valid: {src_asserts:?}"
-        );
+        assert!(src.assert_valid(&k, Some(&mut src_asserts), true, ObjectKey(0)).unwrap(), "source curve must start valid: {src_asserts:?}");
         let curve = Curve::from(src);
         let target = Vec3::new(0.0, 0.0, 10.0);
         let gap = target.distance(pts[0]);
@@ -1919,19 +1577,14 @@ mod tests {
             let t = 10.0 * (f64::from(step) / 200.0);
             let a = curve.evaluate_point(&k, t).unwrap();
             let b = tapered.evaluate_point(&k, t).unwrap();
-            assert!(
-                a.distance(b) <= gap + 1e-15,
-                "t={t}: move {} exceeded gap {gap}",
-                a.distance(b)
-            );
+            assert!(a.distance(b) <= gap + 1e-15, "t={t}: move {} exceeded gap {gap}", a.distance(b));
         }
 
         // Tapered curve passes BSplineCurve::assert_valid (Test #14 Bad CurveCusp),
         // whereas moving only the end control point fails it.
         let mut tapered_asserts = AssertArray::new();
         assert!(
-            bs.assert_valid(&k, Some(&mut tapered_asserts), true, ObjectKey(1))
-                .unwrap(),
+            bs.assert_valid(&k, Some(&mut tapered_asserts), true, ObjectKey(1)).unwrap(),
             "tapered curve failed assert_valid: {tapered_asserts:?}"
         );
 
@@ -1951,9 +1604,7 @@ mod tests {
         .unwrap();
         let mut single_asserts = AssertArray::new();
         assert!(
-            !single
-                .assert_valid(&k, Some(&mut single_asserts), true, ObjectKey(2))
-                .unwrap(),
+            !single.assert_valid(&k, Some(&mut single_asserts), true, ObjectKey(2)).unwrap(),
             "single-point shift should fail assert_valid with Bad CurveCusp"
         );
     }
@@ -1961,13 +1612,8 @@ mod tests {
     #[test]
     fn uv_curve_with_end_point_straightens_pole_dog_leg() {
         let mut k = Kernel::default();
-        let ball =
-            crate::primitive::api_primitives::create_sphere(&mut k, Point3::ZERO, 10.0).unwrap();
-        let sphere = ball
-            .faces()
-            .ids()
-            .find_map(|f| ball.face(f).ok()?.surface.clone())
-            .unwrap();
+        let ball = crate::primitive::api_primitives::create_sphere(&mut k, Point3::ZERO, 10.0).unwrap();
+        let sphere = ball.faces().ids().find_map(|f| ball.face(f).ok()?.surface.clone()).unwrap();
         let dom = sphere.natural_uv_domain_with_nurb(&k).unwrap();
         // Exact intersector-form Hermite span with a pole dog-leg at v = 0 (#29959, g = +1e-6).
         let pts = [
@@ -2002,20 +1648,10 @@ mod tests {
                 sphere.evaluate_point(&k, Point2::new(uv.x, uv.y)).unwrap()
             })
             .collect();
-        sample_3d[0] = sphere
-            .evaluate_point(&k, Point2::new(pts[0].x, dom.min().y))
-            .unwrap();
+        sample_3d[0] = sphere.evaluate_point(&k, Point2::new(pts[0].x, dom.min().y)).unwrap();
         let curve_3d = Curve::from(
-            BSplineCurve::interpolate_points(
-                &sample_3d,
-                Some(&sample_ts),
-                3,
-                None,
-                None,
-                false,
-                crate::nurbs::crv_fit::p1::ParamMethod::ChordLength,
-            )
-            .unwrap(),
+            BSplineCurve::interpolate_points(&sample_3d, Some(&sample_ts), 3, None, None, false, crate::nurbs::crv_fit::p1::ParamMethod::ChordLength)
+                .unwrap(),
         );
         let moved = uv_curve_with_end_point(
             &k,
@@ -2107,10 +1743,6 @@ mod tests {
         };
         let (kept_pts, _) = kept_bs.control_polygon().unwrap();
         assert_eq!(kept_pts[0].y, dom.min().y);
-        assert!(
-            (kept_pts[1].x - 0.25).abs() < 1e-12,
-            "straightening that drifts mid-span off 3D curve must be refused; got u1={}",
-            kept_pts[1].x
-        );
+        assert!((kept_pts[1].x - 0.25).abs() < 1e-12, "straightening that drifts mid-span off 3D curve must be refused; got u1={}", kept_pts[1].x);
     }
 }

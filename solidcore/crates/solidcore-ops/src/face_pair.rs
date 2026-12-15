@@ -7,22 +7,19 @@
 //! ([`solidcore::surface::face_pair::drafted_planes`]), and a plane moved behind itself. Ops
 //! converts the arrays; the kernel decides.
 
+use solidcore::Vec3;
 use solidcore::surface::face_pair::{
-    drafted_contact_offset as kernel_drafted_contact_offset,
-    drafted_planes as kernel_drafted_planes, drafted_thickness as kernel_drafted_thickness,
-    drafted_thickness_gradient as kernel_drafted_thickness_gradient,
-    facing_planes as kernel_facing_planes, inset as kernel_inset, OutwardPlane as Plane,
+    OutwardPlane as Plane, drafted_contact_offset as kernel_drafted_contact_offset, drafted_planes as kernel_drafted_planes,
+    drafted_thickness as kernel_drafted_thickness, drafted_thickness_gradient as kernel_drafted_thickness_gradient,
+    facing_planes as kernel_facing_planes, inset as kernel_inset,
 };
 use solidcore::surface::face_pair_cylinder::{
-    axial_range_in as kernel_axial_range_in, facing_cylinders as kernel_facing_cylinders,
-    material_toward_axis as kernel_material_toward_axis,
-    round_directions as kernel_round_directions, wall_steps as kernel_wall_steps,
-    CylinderFace as KernelCylinder,
+    CylinderFace as KernelCylinder, axial_range_in as kernel_axial_range_in, facing_cylinders as kernel_facing_cylinders,
+    material_toward_axis as kernel_material_toward_axis, round_directions as kernel_round_directions, wall_steps as kernel_wall_steps,
 };
-use solidcore::Vec3;
 
-use crate::session::{run, Answer};
 use crate::Result;
+use crate::session::{Answer, run};
 
 /// A planar face's plane: a point on it and the face's outward normal (any nonzero length).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,10 +42,7 @@ pub struct FacingPlanes {
 }
 
 fn plane(p: &OutwardPlane) -> Plane {
-    Plane {
-        point: Vec3::new(p.point[0], p.point[1], p.point[2]),
-        outward: Vec3::new(p.outward[0], p.outward[1], p.outward[2]),
-    }
+    Plane { point: Vec3::new(p.point[0], p.point[1], p.point[2]), outward: Vec3::new(p.outward[0], p.outward[1], p.outward[2]) }
 }
 
 /// Whether `a` and `b` face each other across material, and if so across how much. `None` is an
@@ -60,13 +54,11 @@ fn plane(p: &OutwardPlane) -> Plane {
 /// ([`crate::Error::Status`]).
 pub fn facing_planes(a: &OutwardPlane, b: &OutwardPlane) -> Result<Option<FacingPlanes>> {
     run("face_pair::facing_planes", |k| {
-        Ok(
-            kernel_facing_planes(k, &plane(a), &plane(b))?.map(|f| FacingPlanes {
-                thickness: f.thickness,
-                mid_point: [f.mid_point.x, f.mid_point.y, f.mid_point.z],
-                toward_first: [f.toward_first.x, f.toward_first.y, f.toward_first.z],
-            }),
-        )
+        Ok(kernel_facing_planes(k, &plane(a), &plane(b))?.map(|f| FacingPlanes {
+            thickness: f.thickness,
+            mid_point: [f.mid_point.x, f.mid_point.y, f.mid_point.z],
+            toward_first: [f.toward_first.x, f.toward_first.y, f.toward_first.z],
+        }))
     })
 }
 
@@ -98,21 +90,15 @@ impl Answer for OutwardPlane {}
 /// normal of zero length.
 pub fn drafted_planes(a: &OutwardPlane, b: &OutwardPlane) -> Result<Option<DraftedPlanes>> {
     run("face_pair::drafted_planes", |k| {
-        Ok(
-            kernel_drafted_planes(k, &plane(a), &plane(b))?.map(|d| DraftedPlanes {
-                draft_degrees: d.draft_degrees,
-                bisector: OutwardPlane {
-                    point: [d.bisector.point.x, d.bisector.point.y, d.bisector.point.z],
-                    outward: [
-                        d.bisector.outward.x,
-                        d.bisector.outward.y,
-                        d.bisector.outward.z,
-                    ],
-                },
-                x: [d.x.x, d.x.y, d.x.z],
-                y: [d.y.x, d.y.y, d.y.z],
-            }),
-        )
+        Ok(kernel_drafted_planes(k, &plane(a), &plane(b))?.map(|d| DraftedPlanes {
+            draft_degrees: d.draft_degrees,
+            bisector: OutwardPlane {
+                point: [d.bisector.point.x, d.bisector.point.y, d.bisector.point.z],
+                outward: [d.bisector.outward.x, d.bisector.outward.y, d.bisector.outward.z],
+            },
+            x: [d.x.x, d.x.y, d.x.z],
+            y: [d.y.x, d.y.y, d.y.z],
+        }))
     })
 }
 
@@ -124,19 +110,13 @@ pub fn drafted_planes(a: &OutwardPlane, b: &OutwardPlane) -> Result<Option<Draft
 /// [`crate::Error::Argument`] for more points than the kernel takes, checked before they are
 /// converted; the kernel's refusal ([`crate::Error::Status`]) of a plane or point that is not
 /// finite, a normal of zero length, or planes that are not drafted.
-pub fn drafted_thickness(
-    a: &OutwardPlane,
-    b: &OutwardPlane,
-    points: &[[f64; 3]],
-) -> Result<Vec<f64>> {
+pub fn drafted_thickness(a: &OutwardPlane, b: &OutwardPlane, points: &[[f64; 3]]) -> Result<Vec<f64>> {
     // Refused before the conversion: a batch past the kernel's limit is not copied first.
     if points.len() > solidcore::surface::mid_sheet::MAX_POINTS {
         return Err(crate::Error::Argument);
     }
     let points: Vec<Vec3> = points.iter().copied().map(vec).collect();
-    run("face_pair::drafted_thickness", |k| {
-        kernel_drafted_thickness(k, &plane(a), &plane(b), &points)
-    })
+    run("face_pair::drafted_thickness", |k| kernel_drafted_thickness(k, &plane(a), &plane(b), &points))
 }
 
 /// How the drafted wall's thickness between `a` and `b` changes across its bisector, mm per mm
@@ -161,9 +141,7 @@ pub fn drafted_thickness_gradient(a: &OutwardPlane, b: &OutwardPlane) -> Result<
 /// The kernel's refusal ([`crate::Error::Status`]) of a thickness or draft that is not finite or
 /// is negative.
 pub fn drafted_contact_offset(thickest: f64, draft_degrees: f64) -> Result<f64> {
-    run("face_pair::drafted_contact_offset", |_| {
-        kernel_drafted_contact_offset(thickest, draft_degrees)
-    })
+    run("face_pair::drafted_contact_offset", |_| kernel_drafted_contact_offset(thickest, draft_degrees))
 }
 
 /// `p` moved `by` behind itself, against its outward normal (which comes back unit length).
@@ -174,10 +152,7 @@ pub fn drafted_contact_offset(thickest: f64, draft_degrees: f64) -> Result<f64> 
 pub fn inset(p: &OutwardPlane, by: f64) -> Result<OutwardPlane> {
     run("face_pair::inset", |_| {
         let moved = kernel_inset(&plane(p), by)?;
-        Ok(OutwardPlane {
-            point: [moved.point.x, moved.point.y, moved.point.z],
-            outward: [moved.outward.x, moved.outward.y, moved.outward.z],
-        })
+        Ok(OutwardPlane { point: [moved.point.x, moved.point.y, moved.point.z], outward: [moved.outward.x, moved.outward.y, moved.outward.z] })
     })
 }
 
@@ -226,14 +201,12 @@ fn cylinder(c: &CylinderFace) -> KernelCylinder {
 /// a radius that is not positive, or an axis of zero length.
 pub fn facing_cylinders(a: &CylinderFace, b: &CylinderFace) -> Result<Option<FacingCylinders>> {
     run("face_pair::facing_cylinders", |k| {
-        Ok(
-            kernel_facing_cylinders(k, &cylinder(a), &cylinder(b))?.map(|f| FacingCylinders {
-                thickness: f.thickness,
-                mid_radius: f.mid_radius,
-                axis_point: [f.axis_point.x, f.axis_point.y, f.axis_point.z],
-                axis: [f.axis.x, f.axis.y, f.axis.z],
-            }),
-        )
+        Ok(kernel_facing_cylinders(k, &cylinder(a), &cylinder(b))?.map(|f| FacingCylinders {
+            thickness: f.thickness,
+            mid_radius: f.mid_radius,
+            axis_point: [f.axis_point.x, f.axis_point.y, f.axis_point.z],
+            axis: [f.axis.x, f.axis.y, f.axis.z],
+        }))
     })
 }
 
@@ -248,15 +221,8 @@ fn vec(a: [f64; 3]) -> Vec3 {
 /// # Errors
 /// The kernel's refusal ([`crate::Error::Status`]) of a point or vector that is not finite, an
 /// axis or normal of zero length, or a point on the axis.
-pub fn material_toward_axis(
-    axis_point: [f64; 3],
-    axis: [f64; 3],
-    point: [f64; 3],
-    outward: [f64; 3],
-) -> Result<bool> {
-    run("face_pair::material_toward_axis", |_| {
-        kernel_material_toward_axis(vec(axis_point), vec(axis), vec(point), vec(outward))
-    })
+pub fn material_toward_axis(axis_point: [f64; 3], axis: [f64; 3], point: [f64; 3], outward: [f64; 3]) -> Result<bool> {
+    run("face_pair::material_toward_axis", |_| kernel_material_toward_axis(vec(axis_point), vec(axis), vec(point), vec(outward)))
 }
 
 /// The unit directions that stay on a cylindrical face from one of its points, where a curve runs
@@ -267,12 +233,7 @@ pub fn material_toward_axis(
 /// The kernel's refusal ([`crate::Error::Status`]) of a vector that is not finite, or an axis of
 /// zero length.
 pub fn round_directions(axis: [f64; 3], along: [f64; 3]) -> Result<Vec<[f64; 3]>> {
-    run("face_pair::round_directions", |_| {
-        Ok(kernel_round_directions(vec(axis), vec(along))?
-            .into_iter()
-            .map(|d| [d.x, d.y, d.z])
-            .collect())
-    })
+    run("face_pair::round_directions", |_| Ok(kernel_round_directions(vec(axis), vec(along))?.into_iter().map(|d| [d.x, d.y, d.z]).collect()))
 }
 
 /// The unit directions that stay inside a round wall from one of its points, where `across` points
@@ -283,12 +244,7 @@ pub fn round_directions(axis: [f64; 3], along: [f64; 3]) -> Result<Vec<[f64; 3]>
 /// The kernel's refusal ([`crate::Error::Status`]) of a vector that is not finite, an axis of
 /// zero length, or an `across` that runs along the axis.
 pub fn wall_steps(axis: [f64; 3], across: [f64; 3]) -> Result<Vec<[f64; 3]>> {
-    run("face_pair::wall_steps", |_| {
-        Ok(kernel_wall_steps(vec(axis), vec(across))?
-            .into_iter()
-            .map(|d| [d.x, d.y, d.z])
-            .collect())
-    })
+    run("face_pair::wall_steps", |_| Ok(kernel_wall_steps(vec(axis), vec(across))?.into_iter().map(|d| [d.x, d.y, d.z]).collect()))
 }
 
 /// Cylinder `b`'s axial range `range` read in cylinder `a`'s axial coordinates, low end first
@@ -298,9 +254,7 @@ pub fn wall_steps(axis: [f64; 3], across: [f64; 3]) -> Result<Vec<[f64; 3]>> {
 /// The kernel's refusal ([`crate::Error::Status`]) of an axis point, axis or range end that is not
 /// finite, or an axis of zero length.
 pub fn axial_range_in(a: &CylinderFace, b: &CylinderFace, range: [f64; 2]) -> Result<[f64; 2]> {
-    run("face_pair::axial_range_in", |_| {
-        kernel_axial_range_in(&cylinder(a), &cylinder(b), range)
-    })
+    run("face_pair::axial_range_in", |_| kernel_axial_range_in(&cylinder(a), &cylinder(b), range))
 }
 
 #[cfg(test)]
@@ -318,79 +272,34 @@ mod tests {
         // plane there is spanned by z and y (both at right angles to the radial +x).
         assert_eq!(
             round_directions([0.0, 0.0, 2.0], [0.0, 3.0, 0.0]).unwrap(),
-            vec![
-                [0.0, 0.0, 1.0],
-                [0.0, 0.0, -1.0],
-                [0.0, 1.0, 0.0],
-                [0.0, -1.0, 0.0]
-            ]
+            vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]]
         );
         assert!(round_directions([0.0; 3], [0.0, 1.0, 0.0]).is_err());
         // From (9, 0, 5) inside the wall of radii 8 and 10 about z, across +x to the outside:
         // round the axis is z × x = +y.
-        assert_eq!(
-            wall_steps([0.0, 0.0, 2.0], [1.0, 0.0, 0.0]).unwrap(),
-            vec![
-                [0.0, 0.0, 1.0],
-                [0.0, 0.0, -1.0],
-                [0.0, 1.0, 0.0],
-                [0.0, -1.0, 0.0]
-            ]
-        );
+        assert_eq!(wall_steps([0.0, 0.0, 2.0], [1.0, 0.0, 0.0]).unwrap(), vec![[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]]);
         assert!(wall_steps([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]).is_err());
         // b from z = 50 downward: its 10..30 is a's 20..40.
-        let a = CylinderFace {
-            axis_point: o,
-            axis: z,
-            radius: 10.0,
-            material_toward_axis: true,
-        };
-        let b = CylinderFace {
-            axis_point: [0.0, 0.0, 50.0],
-            axis: [0.0, 0.0, -1.0],
-            radius: 8.0,
-            material_toward_axis: false,
-        };
+        let a = CylinderFace { axis_point: o, axis: z, radius: 10.0, material_toward_axis: true };
+        let b = CylinderFace { axis_point: [0.0, 0.0, 50.0], axis: [0.0, 0.0, -1.0], radius: 8.0, material_toward_axis: false };
         assert_eq!(axial_range_in(&a, &b, [10.0, 30.0]).unwrap(), [20.0, 40.0]);
         assert!(axial_range_in(&a, &b, [f64::NAN, 30.0]).is_err());
     }
 
     #[test]
     fn a_tube_wall_pairs_through_ops() {
-        let outer = CylinderFace {
-            axis_point: [0.0, 0.0, 0.0],
-            axis: [0.0, 0.0, 1.0],
-            radius: 10.0,
-            material_toward_axis: true,
-        };
-        let bore = CylinderFace {
-            axis_point: [0.0, 0.0, 9.0],
-            axis: [0.0, 0.0, 2.0],
-            radius: 8.0,
-            material_toward_axis: false,
-        };
+        let outer = CylinderFace { axis_point: [0.0, 0.0, 0.0], axis: [0.0, 0.0, 1.0], radius: 10.0, material_toward_axis: true };
+        let bore = CylinderFace { axis_point: [0.0, 0.0, 9.0], axis: [0.0, 0.0, 2.0], radius: 8.0, material_toward_axis: false };
         let pair = facing_cylinders(&outer, &bore).unwrap().unwrap();
-        assert!(
-            (pair.thickness - 2.0).abs() < 1e-12 && (pair.mid_radius - 9.0).abs() < 1e-12,
-            "{pair:?}"
-        );
-        let air = CylinderFace {
-            radius: 12.0,
-            ..bore
-        };
+        assert!((pair.thickness - 2.0).abs() < 1e-12 && (pair.mid_radius - 9.0).abs() < 1e-12, "{pair:?}");
+        let air = CylinderFace { radius: 12.0, ..bore };
         assert_eq!(facing_cylinders(&outer, &air).unwrap(), None);
-        let bad = CylinderFace {
-            radius: f64::NAN,
-            ..bore
-        };
+        let bad = CylinderFace { radius: f64::NAN, ..bore };
         assert!(facing_cylinders(&outer, &bad).is_err());
     }
 
     fn at(p: [f64; 3], n: [f64; 3]) -> OutwardPlane {
-        OutwardPlane {
-            point: p,
-            outward: n,
-        }
+        OutwardPlane { point: p, outward: n }
     }
 
     #[test]
@@ -429,10 +338,7 @@ mod tests {
         assert!(drafted_thickness(&top, &bottom, &[[f64::NAN, 0.0, 0.0]]).is_err());
         // Past the kernel's limit, refused before the batch is converted.
         let over = vec![[0.0, 0.0, 1.0]; solidcore::surface::mid_sheet::MAX_POINTS + 1];
-        assert_eq!(
-            drafted_thickness(&top, &bottom, &over),
-            Err(crate::Error::Argument)
-        );
+        assert_eq!(drafted_thickness(&top, &bottom, &over), Err(crate::Error::Argument));
         // Parallel: no draft, and no thickness to read.
         let flat_top = at([0.0, 0.0, 2.0], [0.0, 0.0, 1.0]);
         assert_eq!(drafted_planes(&flat_top, &bottom).unwrap(), None);
@@ -443,20 +349,13 @@ mod tests {
         // which the planes meet; moving that way from the origin's bisector point adds as much.
         let g = drafted_thickness_gradient(&top, &bottom).unwrap();
         let len = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).abs();
-        assert!(
-            (len - 0.069_841_6_f64 * 0.069_841_6).abs() < 1e-8 && g[1].abs() < 1e-15,
-            "{g:?}"
-        );
-        let along =
-            drafted_thickness(&top, &bottom, &[[0.0, 0.0, 1.0], [g[0], g[1], 1.0 + g[2]]]).unwrap();
+        assert!((len - 0.069_841_6_f64 * 0.069_841_6).abs() < 1e-8 && g[1].abs() < 1e-15, "{g:?}");
+        let along = drafted_thickness(&top, &bottom, &[[0.0, 0.0, 1.0], [g[0], g[1], 1.0 + g[2]]]).unwrap();
         assert!((along[1] - along[0] - len).abs() < 1e-9, "{along:?} {len}");
         assert!(drafted_thickness_gradient(&flat_top, &bottom).is_err());
         // The contact offset: 3 mm at 6 degrees (0.104719755 rad) over 2.
         let off = drafted_contact_offset(3.0, 6.0).unwrap();
-        assert!(
-            (off - 3.0 * 0.104_719_755_119_66 * 0.5).abs() < 1e-12,
-            "{off}"
-        );
+        assert!((off - 3.0 * 0.104_719_755_119_66 * 0.5).abs() < 1e-12, "{off}");
         assert!(drafted_contact_offset(f64::NAN, 1.0).is_err());
     }
 }

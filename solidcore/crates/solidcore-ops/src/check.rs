@@ -4,22 +4,19 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use solidcore::geom::assert_array::{obj_type_string, AssertArray, AssertReport, ObjectKey};
+use solidcore::geom::assert_array::{AssertArray, AssertReport, ObjectKey, obj_type_string};
 use solidcore::geom::tol::ANG_TOL_DEG;
-use solidcore::topology::brep::validation::{
-    check_brep_local, check_brep_scoped, edge_of_report_key, BrepCheck,
-    CheckLevel as KernelCheckLevel,
-};
+use solidcore::topology::brep::validation::{BrepCheck, CheckLevel as KernelCheckLevel, check_brep_local, check_brep_scoped, edge_of_report_key};
 
+use solidcore::EntityRef;
+use solidcore::SolidError;
+use solidcore::topology::Brep;
+use solidcore::topology::NamingScheme;
 /// What a check holds the tolerance pass to: [`ValidityScope::Stitched`] for a body a stitch produced.
 pub use solidcore::topology::brep::validation::ValidityScope;
 use solidcore::topology::edgeuse::p1::blend_gap_samples;
 use solidcore::topology::proto_topology::p1::CopyBrepMap;
-use solidcore::topology::Brep;
-use solidcore::topology::NamingScheme;
 use solidcore::topology::{EdgeId, FaceId};
-use solidcore::EntityRef;
-use solidcore::SolidError;
 
 use crate::body::Body;
 use crate::order::Order;
@@ -73,11 +70,7 @@ impl CheckReport {
 
 impl std::fmt::Display for CheckReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.is_valid() {
-            f.write_str("valid")
-        } else {
-            write!(f, "{} failed tests:\n{}", self.failures, self.text)
-        }
+        if self.is_valid() { f.write_str("valid") } else { write!(f, "{} failed tests:\n{}", self.failures, self.text) }
     }
 }
 
@@ -198,13 +191,7 @@ impl Body {
     /// # Errors
     /// [`Error::Argument`] for an index past the record's faces or edges, or naming one the body
     /// does not have; those of [`Body::check`].
-    pub fn check_local(
-        &self,
-        order: &Order,
-        faces: &[usize],
-        edges: &[usize],
-        level: CheckLevel,
-    ) -> Result<CheckReport> {
+    pub fn check_local(&self, order: &Order, faces: &[usize], edges: &[usize], level: CheckLevel) -> Result<CheckReport> {
         let lv = kernel_level(level);
         let (picked_faces, picked_edges) = {
             let b = self.lock();
@@ -276,16 +263,11 @@ impl Body {
             fs
         };
         let crossing = measure_body_mapped("faces with crossing loop", self, |k, b, map| {
-            let Some(copies) =
-                crate::split::copies_of(map, &picked, EntityRef::Face, |e| match e {
-                    EntityRef::Face(f) => Some(f),
-                    _ => None,
-                })
-            else {
-                return Err(SolidError::InvalidInput {
-                    operation: "faces_with_crossing_loop",
-                    reason: "a face has no copy",
-                });
+            let Some(copies) = crate::split::copies_of(map, &picked, EntityRef::Face, |e| match e {
+                EntityRef::Face(f) => Some(f),
+                _ => None,
+            }) else {
+                return Err(SolidError::InvalidInput { operation: "faces_with_crossing_loop", reason: "a face has no copy" });
             };
             let mut found = Vec::new();
             for (at, f) in copies.into_iter().enumerate() {
@@ -295,10 +277,7 @@ impl Body {
             }
             Ok(found)
         })?;
-        Ok(crossing
-            .into_iter()
-            .filter_map(|at| faces.get(at).copied())
-            .collect())
+        Ok(crossing.into_iter().filter_map(|at| faces.get(at).copied()).collect())
     }
 
     /// The flat corners of record face `face`'s surface (`order`): the corners of its natural
@@ -353,12 +332,7 @@ const fn kernel_level(level: CheckLevel) -> KernelCheckLevel {
 ///
 /// Nothing here can change the check: a sample that fails to be taken is left to the check,
 /// which takes it as before (and meets the same failure).
-fn take_blend_gaps_side_by_side(
-    k: &mut solidcore::Kernel,
-    b: &Brep,
-    level: KernelCheckLevel,
-    scope: ValidityScope,
-) {
+fn take_blend_gaps_side_by_side(k: &mut solidcore::Kernel, b: &Brep, level: KernelCheckLevel, scope: ValidityScope) {
     let stitched = scope == ValidityScope::Stitched;
     let Ok(samples) = blend_gap_samples(k, b, level.code(), stitched) else {
         return;
@@ -380,20 +354,14 @@ fn take_blend_gaps_side_by_side(
 
 /// The kernel's check `run`, or why it cannot run: a body whose naming is `unknown`, or a test
 /// not ported.
-fn answer(
-    unknown: bool,
-    run: impl FnOnce() -> solidcore::Result<BrepCheck>,
-) -> solidcore::Result<std::result::Result<BrepCheck, Refusal>> {
+fn answer(unknown: bool, run: impl FnOnce() -> solidcore::Result<BrepCheck>) -> solidcore::Result<std::result::Result<BrepCheck, Refusal>> {
     if unknown {
         return Ok(Err(Refusal::Naming));
     }
     match run() {
         Err(e @ SolidError::Unported { upstream, .. }) => {
             // the refusal keeps the kernel's code ([`crate::session::noted`])
-            drop(crate::session::noted(
-                &e,
-                Refusal::Unported(upstream).error(),
-            ));
+            drop(crate::session::noted(&e, Refusal::Unported(upstream).error()));
             Ok(Err(Refusal::Unported(upstream)))
         }
         r => r.map(Ok),
@@ -411,9 +379,7 @@ impl EdgeOwners {
     fn of(b: &Brep, map: &CopyBrepMap<EntityRef>, originals: &[EdgeId], check: &BrepCheck) -> Self {
         let mut index_of = BTreeMap::new();
         for &original in originals {
-            let Some(EntityRef::Edge(copy)) =
-                map.get_at(Some(EntityRef::Edge(original))).ok().flatten()
-            else {
+            let Some(EntityRef::Edge(copy)) = map.get_at(Some(EntityRef::Edge(original))).ok().flatten() else {
                 continue;
             };
             index_of.insert(copy, original.index());
@@ -421,10 +387,7 @@ impl EdgeOwners {
         let mut owners = BTreeMap::new();
         for r in check.failures() {
             for key in [r.owner, r.other, r.reporter].into_iter().flatten() {
-                let Some(index) = edge_of_report_key(b, key)
-                    .and_then(|e| index_of.get(&e))
-                    .copied()
-                else {
+                let Some(index) = edge_of_report_key(b, key).and_then(|e| index_of.get(&e)).copied() else {
                     continue;
                 };
                 owners.insert(key, index);
@@ -435,10 +398,7 @@ impl EdgeOwners {
 
     /// The edge `r` is about: the first of its owner, other and reporter object that is one.
     fn of_report(&self, r: &AssertReport) -> Option<u32> {
-        [r.owner, r.other, r.reporter]
-            .into_iter()
-            .flatten()
-            .find_map(|key| self.0.get(&key).copied())
+        [r.owner, r.other, r.reporter].into_iter().flatten().find_map(|key| self.0.get(&key).copied())
     }
 }
 
@@ -476,24 +436,14 @@ fn report(c: std::result::Result<BrepCheck, Refusal>, owners: &EdgeOwners) -> Re
 
 /// The capi's `text()`: an empty string reads as `?`.
 fn text(s: &str) -> &str {
-    if s.is_empty() {
-        "?"
-    } else {
-        s
-    }
+    if s.is_empty() { "?" } else { s }
 }
 
 /// The capi's `line()`: `<reporting type>::Test #<n> <name>: <message> [owner <type>]`, the owner
 /// tag only when the report names the owner's type.
 fn report_line(r: &AssertReport, owners: &EdgeOwners) -> String {
     let msg = r.format_log_message();
-    let mut s = format!(
-        "{}::Test #{} {}: {}",
-        text(obj_type_string(r.reporting_type)),
-        r.test_index,
-        text(r.name),
-        text(&msg)
-    );
+    let mut s = format!("{}::Test #{} {}: {}", text(obj_type_string(r.reporting_type)), r.test_index, text(r.name), text(&msg));
     if let Some(owner) = r.owner_type_string.filter(|o| !o.is_empty()) {
         s.push_str(" [owner ");
         s.push_str(owner);

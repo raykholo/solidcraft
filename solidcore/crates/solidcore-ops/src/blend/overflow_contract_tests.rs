@@ -4,19 +4,13 @@
 //! radius 10. Its two surviving long cylinder/plane seams have outward-normal dot
 //! product -1/2 (120 degrees), not the nonexistent original supports' G1 contact.
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    clippy::disallowed_methods
-)] // Independent closed-form oracle and corpus test data, not ops geometry.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::disallowed_methods)] // Independent closed-form oracle and corpus test data, not ops geometry.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::blend::{blend, Blend, Corners};
-use crate::{session, Body};
+use crate::blend::{Blend, Corners, blend};
+use crate::{Body, session};
 use serde_json::Value;
 use solidcore_record::brep::Brep;
 
@@ -29,10 +23,7 @@ fn corpus() -> PathBuf {
 
 /// The operation and operand record for the oversized-round case.
 fn entry() -> Value {
-    serde_json::from_str(
-        &std::fs::read_to_string(corpus().join(format!("fillets/{CASE}.json"))).unwrap(),
-    )
-    .unwrap()
+    serde_json::from_str(&std::fs::read_to_string(corpus().join(format!("fillets/{CASE}.json"))).unwrap()).unwrap()
 }
 
 /// The rig grades the result's geometry; this checks the two remaining contracts.
@@ -41,13 +32,9 @@ fn the_oversized_round_keeps_its_operand_and_definition() {
     let root = corpus();
     session::set_fixes(crate::test_corpus::solidcraft_fixes::solidcraft_fix_names()).unwrap();
     let entry = entry();
-    let path = root
-        .join("fillets")
-        .join(entry["records"].as_str().unwrap());
+    let path = root.join("fillets").join(entry["records"].as_str().unwrap());
     let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
-        .read_to_string(&mut text)
-        .unwrap();
+    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap()).read_to_string(&mut text).unwrap();
     let records: Value = serde_json::from_str(&text).unwrap();
     let record: Brep = serde_json::from_value(records["b2"].clone()).unwrap();
     let (input, order) = Body::from_record(&record, true).unwrap();
@@ -67,9 +54,6 @@ fn the_oversized_round_keeps_its_operand_and_definition() {
             assert!(surface.procedural_blend().is_some(), "the round is bare");
         }
     }
-    assert_eq!(
-        curved, 1,
-        "exactly one round face must carry its definition"
-    );
+    assert_eq!(curved, 1, "exactly one round face must carry its definition");
     assert_eq!(input.to_record().unwrap().0, before, "operand changed");
 }

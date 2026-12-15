@@ -14,8 +14,8 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 
 use crate::pcurve;
 use solidcore::eval::form;
-use solidcore_record::brep::*;
 use solidcore_record::Vec3;
+use solidcore_record::brep::*;
 
 use super::*;
 use solidcore::math::det;
@@ -26,17 +26,10 @@ fn len(v: Vec3) -> f64 {
 }
 
 fn segment(a: f64, b: f64) -> Curve2 {
-    Curve2::Spline {
-        knots: vec![a, a, b, b],
-        points: vec![[a, 0.], [b, 1.]],
-    }
+    Curve2::Spline { knots: vec![a, a, b, b], points: vec![[a, 0.], [b, 1.]] }
 }
 fn a_frame() -> Frame {
-    Frame {
-        origin: [1., 2., 3.],
-        x_axis: [1., 0., 0.],
-        y_axis: [0., 1., 0.],
-    }
+    Frame { origin: [1., 2., 3.], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] }
 }
 
 /// Every edge's uses as the canonical walk meets them (faces are all forward here).
@@ -48,12 +41,7 @@ fn list_uses(b: &mut Brep) {
         for (li, l) in f.loops.iter().enumerate() {
             if let Loop::Edges { edges } = l {
                 for (p, u) in edges.iter().enumerate() {
-                    let at = EdgeUseRef {
-                        face: fi as u32,
-                        r#loop: li as u32,
-                        position: p as u32,
-                        upper: !u.forward,
-                    };
+                    let at = EdgeUseRef { face: fi as u32, r#loop: li as u32, position: p as u32, upper: !u.forward };
                     b.edges[u.edge as usize].uses.push(at);
                 }
             }
@@ -65,12 +53,8 @@ fn list_uses(b: &mut Brep) {
 /// over its stated domain, a circle about a face's axis labelled on its frame (`form::edge`).
 fn on_forms(b: &mut Brep) {
     let surface = |s: &Surface| solidcore_convert::surface(s).unwrap();
-    let frames: Vec<solidcore::eval::Frame> = b
-        .faces
-        .iter()
-        .filter(|f| f.nurbs.is_none())
-        .filter_map(|f| form::frame_of(&surface(&f.surface)))
-        .collect();
+    let frames: Vec<solidcore::eval::Frame> =
+        b.faces.iter().filter(|f| f.nurbs.is_none()).filter_map(|f| form::frame_of(&surface(&f.surface))).collect();
     for f in &mut b.faces {
         if f.nurbs.is_some() {
             continue;
@@ -83,17 +67,8 @@ fn on_forms(b: &mut Brep) {
         if e.nurbs.is_some() {
             continue;
         }
-        if let Some((label, _, Some((n, iv)))) = form::edge(
-            &solidcore_convert::curve(&e.curve).unwrap(),
-            e.interval,
-            &frames,
-            b.tolerance,
-        ) {
-            (e.curve, e.nurbs, e.interval) = (
-                solidcore_convert::record_curve(label).unwrap(),
-                Some(solidcore_convert::record_curve(n).unwrap()),
-                iv,
-            );
+        if let Some((label, _, Some((n, iv)))) = form::edge(&solidcore_convert::curve(&e.curve).unwrap(), e.interval, &frames, b.tolerance) {
+            (e.curve, e.nurbs, e.interval) = (solidcore_convert::record_curve(label).unwrap(), Some(solidcore_convert::record_curve(n).unwrap()), iv);
         }
     }
 }
@@ -136,22 +111,11 @@ fn fit_pcurves(b: &mut Brep) {
 /// Planar faces, one per vertex cycle, grouped into shells; edges and vertices numbered in
 /// canonical order as the cycles first meet them.
 fn faceted(points: &[[f64; 3]], shells: &[&[&[usize]]], regions: Vec<Region>) -> Brep {
-    let mut b = Brep {
-        version: VERSION,
-        tolerance: 1e-7,
-        regions,
-        shells: Vec::new(),
-        faces: Vec::new(),
-        edges: Vec::new(),
-        vertices: Vec::new(),
-    };
+    let mut b = Brep { version: VERSION, tolerance: 1e-7, regions, shells: Vec::new(), faces: Vec::new(), edges: Vec::new(), vertices: Vec::new() };
     let mut vertex_of = vec![None; points.len()];
     let mut vertex = |b: &mut Brep, p: usize| -> u32 {
         *vertex_of[p].get_or_insert_with(|| {
-            b.vertices.push(Vertex {
-                point: points[p],
-                tolerance: 1e-7,
-            });
+            b.vertices.push(Vertex { point: points[p], tolerance: 1e-7 });
             b.vertices.len() as u32 - 1
         })
     };
@@ -168,10 +132,7 @@ fn faceted(points: &[[f64; 3]], shells: &[&[&[usize]]], regions: Vec<Region>) ->
                         let vs = [vertex(&mut b, a), vertex(&mut b, z)];
                         b.edges.push(Edge {
                             nurbs: None,
-                            curve: Curve::Line {
-                                start: points[a],
-                                end: points[z],
-                            },
+                            curve: Curve::Line { start: points[a], end: points[z] },
                             interval: [0., 1.],
                             vertices: vs,
                             tolerance: 1e-7,
@@ -182,35 +143,16 @@ fn faceted(points: &[[f64; 3]], shells: &[&[&[usize]]], regions: Vec<Region>) ->
                         (e, true)
                     }
                 };
-                loop_.push(OrientedEdge {
-                    edge,
-                    forward,
-                    pcurve: segment(0., 1.),
-                });
+                loop_.push(OrientedEdge { edge, forward, pcurve: segment(0., 1.) });
             }
-            uses.push(OrientedFace {
-                face: b.faces.len() as u32,
-                forward: true,
-            });
+            uses.push(OrientedFace { face: b.faces.len() as u32, forward: true });
             // The plane through the cycle's first three points: its natural normal is the cycle's.
             let [o, p, q] = [0, 1, 2].map(|k| points[cycle[k]]);
             let axis = |a: [f64; 3]| [a[0] - o[0], a[1] - o[1], a[2] - o[2]];
-            let surface = Surface::Plane {
-                origin: o,
-                u_axis: axis(p),
-                v_axis: axis(q),
-            };
-            b.faces.push(Face {
-                nurbs: None,
-                surface,
-                domain: [[-10., 10.], [-10., 10.]],
-                loops: vec![Loop::Edges { edges: loop_ }],
-            });
+            let surface = Surface::Plane { origin: o, u_axis: axis(p), v_axis: axis(q) };
+            b.faces.push(Face { nurbs: None, surface, domain: [[-10., 10.], [-10., 10.]], loops: vec![Loop::Edges { edges: loop_ }] });
         }
-        b.shells.push(Shell::Faces {
-            faces: uses,
-            wires: vec![],
-        });
+        b.shells.push(Shell::Faces { faces: uses, wires: vec![] });
     }
     list_uses(&mut b);
     fit_pcurves(&mut b);
@@ -218,109 +160,42 @@ fn faceted(points: &[[f64; 3]], shells: &[&[&[usize]]], regions: Vec<Region>) ->
 }
 
 fn infinite(shells: Vec<u32>) -> Region {
-    Region {
-        shells,
-        void: false,
-    }
+    Region { shells, void: false }
 }
 const TETRA: [[f64; 3]; 4] = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
 const TETRA_FACES: [&[usize]; 4] = [&[0, 2, 1], &[0, 1, 3], &[1, 2, 3], &[0, 3, 2]];
 fn tetra() -> Brep {
-    faceted(
-        &TETRA,
-        &[&TETRA_FACES],
-        vec![
-            infinite(vec![0]),
-            Region {
-                shells: vec![0],
-                void: false,
-            },
-        ],
-    )
+    faceted(&TETRA, &[&TETRA_FACES], vec![infinite(vec![0]), Region { shells: vec![0], void: false }])
 }
 /// The side of a cylinder: one face bounded by two circles and a seam edge used twice.
 fn tube() -> Brep {
     let f = a_frame();
-    let circle = |z: f64| Curve::Circle {
-        frame: Frame {
-            origin: [1., 2., 3. + z],
-            ..f.clone()
-        },
-        radius: 2.,
-    };
-    let edge = |curve, interval, vertices| Edge {
-        nurbs: None,
-        curve,
-        interval,
-        vertices,
-        tolerance: 1e-7,
-        uses: vec![],
-    };
+    let circle = |z: f64| Curve::Circle { frame: Frame { origin: [1., 2., 3. + z], ..f.clone() }, radius: 2. };
+    let edge = |curve, interval, vertices| Edge { nurbs: None, curve, interval, vertices, tolerance: 1e-7, uses: vec![] };
     let mut b = Brep {
         version: VERSION,
         tolerance: 1e-7,
         regions: vec![infinite(vec![0])],
-        shells: vec![Shell::Faces {
-            faces: vec![OrientedFace {
-                face: 0,
-                forward: true,
-            }],
-            wires: vec![],
-        }],
+        shells: vec![Shell::Faces { faces: vec![OrientedFace { face: 0, forward: true }], wires: vec![] }],
         faces: vec![Face {
             nurbs: None,
-            surface: Surface::Cylinder {
-                frame: f.clone(),
-                radius: 2.,
-            },
+            surface: Surface::Cylinder { frame: f.clone(), radius: 2. },
             domain: [[0., TAU], [0., 5.]],
             loops: vec![Loop::Edges {
                 edges: vec![
-                    OrientedEdge {
-                        edge: 0,
-                        forward: true,
-                        pcurve: segment(0., TAU),
-                    },
-                    OrientedEdge {
-                        edge: 1,
-                        forward: true,
-                        pcurve: segment(0., 1.),
-                    },
-                    OrientedEdge {
-                        edge: 2,
-                        forward: false,
-                        pcurve: segment(0., TAU),
-                    },
-                    OrientedEdge {
-                        edge: 1,
-                        forward: false,
-                        pcurve: segment(0., 1.),
-                    },
+                    OrientedEdge { edge: 0, forward: true, pcurve: segment(0., TAU) },
+                    OrientedEdge { edge: 1, forward: true, pcurve: segment(0., 1.) },
+                    OrientedEdge { edge: 2, forward: false, pcurve: segment(0., TAU) },
+                    OrientedEdge { edge: 1, forward: false, pcurve: segment(0., 1.) },
                 ],
             }],
         }],
         edges: vec![
             edge(circle(0.), [0., TAU], [0, 0]),
-            edge(
-                Curve::Line {
-                    start: [3., 2., 3.],
-                    end: [3., 2., 8.],
-                },
-                [0., 1.],
-                [0, 1],
-            ),
+            edge(Curve::Line { start: [3., 2., 3.], end: [3., 2., 8.] }, [0., 1.], [0, 1]),
             edge(circle(5.), [0., TAU], [1, 1]),
         ],
-        vertices: vec![
-            Vertex {
-                point: [3., 2., 3.],
-                tolerance: 1e-7,
-            },
-            Vertex {
-                point: [3., 2., 8.],
-                tolerance: 1e-7,
-            },
-        ],
+        vertices: vec![Vertex { point: [3., 2., 3.], tolerance: 1e-7 }, Vertex { point: [3., 2., 8.], tolerance: 1e-7 }],
     };
     list_uses(&mut b);
     on_forms(&mut b);
@@ -329,57 +204,23 @@ fn tube() -> Brep {
 }
 /// One face on `surface` bounded by one loop of `uses` (edge index, forward), each edge's
 /// pcurves fitted, as an open sheet.
-fn one_face(
-    surface: Surface,
-    domain: [[f64; 2]; 2],
-    edges: Vec<(Curve, [f64; 2], [u32; 2])>,
-    vertices: &[[f64; 3]],
-    uses: &[(u32, bool)],
-) -> Brep {
+fn one_face(surface: Surface, domain: [[f64; 2]; 2], edges: Vec<(Curve, [f64; 2], [u32; 2])>, vertices: &[[f64; 3]], uses: &[(u32, bool)]) -> Brep {
     let mut b = Brep {
         version: VERSION,
         tolerance: 1e-7,
         regions: vec![infinite(vec![0])],
-        shells: vec![Shell::Faces {
-            faces: vec![OrientedFace {
-                face: 0,
-                forward: true,
-            }],
-            wires: vec![],
-        }],
+        shells: vec![Shell::Faces { faces: vec![OrientedFace { face: 0, forward: true }], wires: vec![] }],
         faces: vec![Face {
             nurbs: None,
             surface,
             domain,
-            loops: vec![Loop::Edges {
-                edges: uses
-                    .iter()
-                    .map(|&(edge, forward)| OrientedEdge {
-                        edge,
-                        forward,
-                        pcurve: segment(0., 1.),
-                    })
-                    .collect(),
-            }],
+            loops: vec![Loop::Edges { edges: uses.iter().map(|&(edge, forward)| OrientedEdge { edge, forward, pcurve: segment(0., 1.) }).collect() }],
         }],
         edges: edges
             .into_iter()
-            .map(|(curve, interval, vertices)| Edge {
-                nurbs: None,
-                curve,
-                interval,
-                vertices,
-                tolerance: 1e-7,
-                uses: vec![],
-            })
+            .map(|(curve, interval, vertices)| Edge { nurbs: None, curve, interval, vertices, tolerance: 1e-7, uses: vec![] })
             .collect(),
-        vertices: vertices
-            .iter()
-            .map(|&point| Vertex {
-                point,
-                tolerance: 1e-7,
-            })
-            .collect(),
+        vertices: vertices.iter().map(|&point| Vertex { point, tolerance: 1e-7 }).collect(),
     };
     list_uses(&mut b);
     on_forms(&mut b);
@@ -392,49 +233,20 @@ fn one_face(
 fn closed_band() -> Brep {
     let (big, small) = (5., 1.);
     let torus = Surface::Torus {
-        frame: Frame {
-            origin: [0., 0., 0.],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 1., 0.],
-        },
+        frame: Frame { origin: [0., 0., 0.], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] },
         major_radius: big,
         minor_radius: small,
         tube_start: 0.0,
     };
-    let about = |z: f64| Frame {
-        origin: [0., 0., z],
-        x_axis: [1., 0., 0.],
-        y_axis: [0., 1., 0.],
-    };
-    let quarter = Curve::Circle {
-        frame: Frame {
-            origin: [big, 0., 0.],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 0., 1.],
-        },
-        radius: small,
-    };
+    let about = |z: f64| Frame { origin: [0., 0., z], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] };
+    let quarter = Curve::Circle { frame: Frame { origin: [big, 0., 0.], x_axis: [1., 0., 0.], y_axis: [0., 0., 1.] }, radius: small };
     one_face(
         torus,
         [[0., TAU], [0., FRAC_PI_2]],
         vec![
-            (
-                Curve::Circle {
-                    frame: about(0.),
-                    radius: big + small,
-                },
-                [0., TAU],
-                [0, 0],
-            ),
+            (Curve::Circle { frame: about(0.), radius: big + small }, [0., TAU], [0, 0]),
             (quarter, [0., FRAC_PI_2], [0, 1]),
-            (
-                Curve::Circle {
-                    frame: about(small),
-                    radius: big,
-                },
-                [0., TAU],
-                [1, 1],
-            ),
+            (Curve::Circle { frame: about(small), radius: big }, [0., TAU], [1, 1]),
         ],
         &[[big + small, 0., 0.], [big, 0., small]],
         &[(0, true), (1, true), (2, false), (1, false)],
@@ -448,12 +260,7 @@ fn queries_find_a_tetrahedrons_faces_from_its_record() {
     let b = tetra();
     let q = Query::new(&b);
     let third = 1.0 / 3.0;
-    let middles = [
-        [third, third, 0.],
-        [third, 0., third],
-        [third, third, third],
-        [0., third, third],
-    ];
+    let middles = [[third, third, 0.], [third, 0., third], [third, third, third], [0., third, third]];
     for (f, m) in middles.iter().enumerate() {
         let p = Vec3::new(m[0], m[1], m[2]);
         assert!(q.face_contains(f, p, 1e-9), "face {f} at {p:?}");
@@ -462,28 +269,15 @@ fn queries_find_a_tetrahedrons_faces_from_its_record() {
     // Off a face's outline, in its plane: not on it.
     assert!(!q.face_contains(0, Vec3::new(0.9, 0.9, 0.), 1e-9));
     // The floor's normal points down, out of the solid.
-    let uv = q
-        .face_uv(0, Vec3::new(0.2, 0.2, 0.), 1e-9)
-        .unwrap_or_default();
+    let uv = q.face_uv(0, Vec3::new(0.2, 0.2, 0.), 1e-9).unwrap_or_default();
     let n = q.face_normal(0, uv).unwrap_or_default();
     assert!(len(Vec3::new(n.x, n.y, n.z + 1.)) < 1e-12, "{n:?}");
     // From inside: down to the floor 0.1 away, and along x to the slanted face x + y + z = 1.
     let o = Vec3::new(0.1, 0.1, 0.1);
-    let down = q
-        .ray(o, Vec3::new(0., 0., -1.), 1e-9, f64::INFINITY)
-        .unwrap();
-    assert!(
-        down.first()
-            .is_some_and(|h| h.1 == 0 && (h.0 - 0.1).abs() < 1e-12),
-        "{down:?}"
-    );
+    let down = q.ray(o, Vec3::new(0., 0., -1.), 1e-9, f64::INFINITY).unwrap();
+    assert!(down.first().is_some_and(|h| h.1 == 0 && (h.0 - 0.1).abs() < 1e-12), "{down:?}");
     let along = q.ray(o, Vec3::X, 1e-9, f64::INFINITY).unwrap();
-    assert!(
-        along
-            .first()
-            .is_some_and(|h| h.1 == 2 && (h.0 - 0.7).abs() < 1e-12),
-        "{along:?}"
-    );
+    assert!(along.first().is_some_and(|h| h.1 == 2 && (h.0 - 0.7).abs() < 1e-12), "{along:?}");
 }
 
 /// Which of a tetrahedron's faces face against a curve along its edge from the origin along x,
@@ -497,24 +291,12 @@ fn faces_facing_against_a_curve_along_an_edge() {
     let p = Vec3::new(0.5, 0., 0.);
     let wall = q.faces_at(p, 1e-9);
     assert_eq!(wall.len(), 2, "{wall:?}");
-    assert_eq!(
-        q.faces_against(Vec3::Z, &[(p, Vec3::X)], 1e-9),
-        Vec::<usize>::new()
-    );
-    assert_eq!(
-        q.faces_against(Vec3::Z, &[(p, Vec3::X * -1.0)], 1e-9),
-        vec![1]
-    );
+    assert_eq!(q.faces_against(Vec3::Z, &[(p, Vec3::X)], 1e-9), Vec::<usize>::new());
+    assert_eq!(q.faces_against(Vec3::Z, &[(p, Vec3::X * -1.0)], 1e-9), vec![1]);
     let off = Vec3::new(5., 5., 5.);
-    assert_eq!(
-        q.faces_against(Vec3::Z, &[(off, Vec3::X * -1.0)], 1e-9),
-        Vec::<usize>::new()
-    );
+    assert_eq!(q.faces_against(Vec3::Z, &[(off, Vec3::X * -1.0)], 1e-9), Vec::<usize>::new());
     // along the normal: no side meant
-    assert_eq!(
-        q.faces_against(Vec3::Z, &[(p, Vec3::Z)], 1e-9),
-        Vec::<usize>::new()
-    );
+    assert_eq!(q.faces_against(Vec3::Z, &[(p, Vec3::Z)], 1e-9), Vec::<usize>::new());
 }
 
 /// A tube's side on its NURBS form, as SMLib holds it: its circles drawn within the sag asked
@@ -527,36 +309,15 @@ fn queries_read_a_tube_side_on_its_form() {
     let axis = Vec3::new(1., 2., 0.);
     let off_axis = |p: Vec3| len(Vec3::new(p.x - axis.x, p.y - axis.y, 0.));
     let circle = q.edge_points(0, 1e-4).unwrap_or_default();
-    assert!(
-        circle.len() > 20
-            && circle
-                .iter()
-                .all(|(_, p)| (off_axis(*p) - 2.0).abs() < 1e-9),
-        "{}",
-        circle.len()
-    );
+    assert!(circle.len() > 20 && circle.iter().all(|(_, p)| (off_axis(*p) - 2.0).abs() < 1e-9), "{}", circle.len());
     assert_eq!(q.edge_points(1, 1e-4).map(|v| v.len()), Some(2));
-    let d = q
-        .edge_distance(1, Vec3::new(1., 2., 5.5), 1e-4)
-        .unwrap_or(f64::NAN);
+    let d = q.edge_distance(1, Vec3::new(1., 2., 5.5), 1e-4).unwrap_or(f64::NAN);
     assert!((d - 2.0).abs() < 1e-12, "{d}");
     assert!(q.face_contains(0, Vec3::new(1., 4., 5.5), 1e-9));
-    assert!(
-        q.face_contains(0, Vec3::new(3., 2., 5.5), 1e-9),
-        "on the seam"
-    );
-    assert!(
-        !q.face_contains(0, Vec3::new(1., 4., 9.), 1e-9),
-        "past the top circle"
-    );
-    let hit = q
-        .ray(Vec3::new(1., 2., 5.5), Vec3::Y, 1e-9, f64::INFINITY)
-        .unwrap();
-    assert!(
-        hit.first()
-            .is_some_and(|h| h.1 == 0 && (h.0 - 2.0).abs() < 1e-12),
-        "{hit:?}"
-    );
+    assert!(q.face_contains(0, Vec3::new(3., 2., 5.5), 1e-9), "on the seam");
+    assert!(!q.face_contains(0, Vec3::new(1., 4., 9.), 1e-9), "past the top circle");
+    let hit = q.ray(Vec3::new(1., 2., 5.5), Vec3::Y, 1e-9, f64::INFINITY).unwrap();
+    assert!(hit.first().is_some_and(|h| h.1 == 0 && (h.0 - 2.0).abs() < 1e-12), "{hit:?}");
 }
 
 /// A face's trims are read on their pcurves, not on polygons drawn through them. A disc of radius
@@ -567,26 +328,11 @@ fn queries_read_a_tube_side_on_its_form() {
 /// points inside off the face.
 #[test]
 fn a_point_a_hair_inside_a_round_trim_is_on_its_face() {
-    let frame = Frame {
-        origin: [0.; 3],
-        x_axis: [1., 0., 0.],
-        y_axis: [0., 1., 0.],
-    };
+    let frame = Frame { origin: [0.; 3], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] };
     let b = one_face(
-        Surface::Plane {
-            origin: [0.; 3],
-            u_axis: [1., 0., 0.],
-            v_axis: [0., 1., 0.],
-        },
+        Surface::Plane { origin: [0.; 3], u_axis: [1., 0., 0.], v_axis: [0., 1., 0.] },
         [[-200., 200.], [-200., 200.]],
-        vec![(
-            Curve::Circle {
-                frame,
-                radius: 100.,
-            },
-            [0., TAU],
-            [0, 0],
-        )],
+        vec![(Curve::Circle { frame, radius: 100. }, [0., TAU], [0, 0])],
         &[[100., 0., 0.]],
         &[(0, true)],
     );
@@ -595,18 +341,9 @@ fn a_point_a_hair_inside_a_round_trim_is_on_its_face() {
     for k in 0..360 {
         let (s, c) = det::sin_cos(f64::from(k).to_radians());
         let at = |r: f64| Vec3::new(r * c, r * s, 0.);
-        assert!(
-            q.face_contains(0, at(100. - 1e-6), 1e-9),
-            "{k}°: a hair inside"
-        );
-        assert!(
-            !q.face_contains(0, at(100. + 1e-6), 1e-9),
-            "{k}°: a hair outside"
-        );
-        assert!(
-            q.face_contains(0, at(100. + 1e-6), 1e-5),
-            "{k}°: outside within the acceptance"
-        );
+        assert!(q.face_contains(0, at(100. - 1e-6), 1e-9), "{k}°: a hair inside");
+        assert!(!q.face_contains(0, at(100. + 1e-6), 1e-9), "{k}°: a hair outside");
+        assert!(q.face_contains(0, at(100. + 1e-6), 1e-5), "{k}°: outside within the acceptance");
     }
 }
 
@@ -618,52 +355,21 @@ fn a_point_a_hair_inside_a_round_trim_is_on_its_face() {
 #[test]
 fn a_faces_boundary_is_measured_in_space() {
     let corners = [[0., 0., 0.], [1000., 0., 0.], [1000., 1., 0.], [0., 1., 0.]];
-    let side = |i: usize| {
-        (
-            Curve::Line {
-                start: corners[i],
-                end: corners[(i + 1) % 4],
-            },
-            [0., 1.],
-            [i as u32, ((i + 1) % 4) as u32],
-        )
-    };
+    let side = |i: usize| (Curve::Line { start: corners[i], end: corners[(i + 1) % 4] }, [0., 1.], [i as u32, ((i + 1) % 4) as u32]);
     let b = one_face(
-        Surface::Plane {
-            origin: [0.; 3],
-            u_axis: [1000., 0., 0.],
-            v_axis: [0., 1., 0.],
-        },
+        Surface::Plane { origin: [0.; 3], u_axis: [1000., 0., 0.], v_axis: [0., 1., 0.] },
         [[-1., 2.], [-1., 2.]],
         (0..4).map(side).collect(),
         &corners,
         &[(0, true), (1, true), (2, true), (3, true)],
     );
     let q = Query::new(&b);
-    assert!(
-        q.face_contains(0, Vec3::new(500., 0.5, 0.), 1e-9),
-        "the middle"
-    );
-    assert!(
-        !q.face_contains(0, Vec3::new(1000.5, 0.5, 0.), 1e-3),
-        "0.5 mm past the far end"
-    );
-    assert!(
-        q.face_contains(0, Vec3::new(1000.0005, 0.5, 0.), 1e-3),
-        "0.0005 mm past the far end"
-    );
-    assert!(
-        !q.face_contains(0, Vec3::new(1000.0005, 0.5, 0.), 1e-4),
-        "0.0005 mm past the far end"
-    );
-    assert!(
-        q.face_contains(0, Vec3::new(500., 1.0005, 0.), 1e-3),
-        "0.0005 mm past a long edge"
-    );
-    assert!(
-        !q.face_contains(0, Vec3::new(500., 1.0005, 0.), 1e-4),
-        "0.0005 mm past a long edge"
-    );
+    assert!(q.face_contains(0, Vec3::new(500., 0.5, 0.), 1e-9), "the middle");
+    assert!(!q.face_contains(0, Vec3::new(1000.5, 0.5, 0.), 1e-3), "0.5 mm past the far end");
+    assert!(q.face_contains(0, Vec3::new(1000.0005, 0.5, 0.), 1e-3), "0.0005 mm past the far end");
+    assert!(!q.face_contains(0, Vec3::new(1000.0005, 0.5, 0.), 1e-4), "0.0005 mm past the far end");
+    assert!(q.face_contains(0, Vec3::new(500., 1.0005, 0.), 1e-3), "0.0005 mm past a long edge");
+    assert!(!q.face_contains(0, Vec3::new(500., 1.0005, 0.), 1e-4), "0.0005 mm past a long edge");
 }
 
 /// A ray is not met with a torus face exactly yet, so one that may reach it names the face instead
@@ -673,31 +379,15 @@ fn a_faces_boundary_is_measured_in_space() {
 fn a_ray_names_a_face_it_cannot_meet_exactly() {
     let b = closed_band();
     let q = Query::new(&b);
-    assert_eq!(
-        q.ray(Vec3::new(0., 0., 0.5), Vec3::X, 1e-9, f64::INFINITY),
-        Err(0)
-    );
-    assert_eq!(
-        q.ray(Vec3::new(-20., 0., 10.), Vec3::X, 1e-9, f64::INFINITY),
-        Ok(Vec::new())
-    );
-    assert_eq!(
-        q.ray(Vec3::new(-20., 0., 5.5), Vec3::X, 1e-9, f64::INFINITY),
-        Err(0)
-    );
+    assert_eq!(q.ray(Vec3::new(0., 0., 0.5), Vec3::X, 1e-9, f64::INFINITY), Err(0));
+    assert_eq!(q.ray(Vec3::new(-20., 0., 10.), Vec3::X, 1e-9, f64::INFINITY), Ok(Vec::new()));
+    assert_eq!(q.ray(Vec3::new(-20., 0., 5.5), Vec3::X, 1e-9, f64::INFINITY), Err(0));
     // Toward it, but stopping short of its sphere (which starts 14 along): answered.
-    assert_eq!(
-        q.ray(Vec3::new(-20., 0., 0.5), Vec3::X, 1e-9, 10.),
-        Ok(Vec::new())
-    );
+    assert_eq!(q.ray(Vec3::new(-20., 0., 0.5), Vec3::X, 1e-9, 10.), Ok(Vec::new()));
     // From inside its sphere, the first ray's start, with nothing past `accept` and within
     // `reach` (or a bound that is no number): no meeting can count, so none is answered.
     for (accept, reach) in [(1e-3, 0.), (1e-3, 1e-3), (1e-3, f64::NAN), (f64::NAN, 1.)] {
-        assert_eq!(
-            q.ray(Vec3::new(0., 0., 0.5), Vec3::X, accept, reach),
-            Ok(Vec::new()),
-            "{accept} {reach}"
-        );
+        assert_eq!(q.ray(Vec3::new(0., 0., 0.5), Vec3::X, accept, reach), Ok(Vec::new()), "{accept} {reach}");
     }
 }
 
@@ -709,11 +399,7 @@ fn a_tetrahedrons_outline_from_above_is_its_slanted_faces_edges() {
     let q = Query::new(&b);
     let out = q.outline_stretches(Vec3::new(0., 0., 1.), 1.0).unwrap();
     // Face 2 (corners 1, 2, 3) is the slanted one: its edges join those corners.
-    let corner = |p: Vec3| {
-        TETRA
-            .iter()
-            .position(|c| len(Vec3::new(p.x - c[0], p.y - c[1], p.z - c[2])) < 1e-12)
-    };
+    let corner = |p: Vec3| TETRA.iter().position(|c| len(Vec3::new(p.x - c[0], p.y - c[1], p.z - c[2])) < 1e-12);
     let mut ends: Vec<[usize; 2]> = out
         .iter()
         .map(|s| {
@@ -724,10 +410,7 @@ fn a_tetrahedrons_outline_from_above_is_its_slanted_faces_edges() {
                 let p = b.vertices[v as usize].point;
                 Vec3::new(p[0], p[1], p[2])
             };
-            let mut named = [
-                corner(point(edge.vertices[0])).unwrap(),
-                corner(point(edge.vertices[1])).unwrap(),
-            ];
+            let mut named = [corner(point(edge.vertices[0])).unwrap(), corner(point(edge.vertices[1])).unwrap()];
             named.sort_unstable();
             assert_eq!(s.range, edge.interval, "{s:?}");
             let mut e = [corner(s.ends[0]).unwrap(), corner(s.ends[1]).unwrap()];
@@ -741,9 +424,7 @@ fn a_tetrahedrons_outline_from_above_is_its_slanted_faces_edges() {
     // A view that is no unit vector, or not finite, is refused, not taken for one that sees
     // nothing.
     assert!(q.outline_stretches(Vec3::new(0., 0., 2.), 1.0).is_err());
-    assert!(q
-        .outline_stretches(Vec3::new(f64::NAN, 0., 1.), 1.0)
-        .is_err());
+    assert!(q.outline_stretches(Vec3::new(f64::NAN, 0., 1.), 1.0).is_err());
     assert!(q.outline_stretches(Vec3::new(0., 0., 1.), 0.0).is_err());
 }
 
@@ -762,9 +443,7 @@ fn a_tubes_outline_across_its_axis_is_its_rims_near_halves() {
         let [t0, t1] = q.edge_interval(rim).unwrap();
         // In the circle's order: from its start, round to the first edge-on point; from the
         // second edge-on point round to its end.
-        let [first, second] = mine.as_slice() else {
-            panic!("rim {rim}: {out:?}")
-        };
+        let [first, second] = mine.as_slice() else { panic!("rim {rim}: {out:?}") };
         assert!(!first.whole && !second.whole);
         assert_eq!(first.range[0], t0, "{first:?}");
         assert_eq!(second.range[1], t1, "{second:?}");
@@ -774,18 +453,12 @@ fn a_tubes_outline_across_its_axis_is_its_rims_near_halves() {
             // Edge-on: on the plane x = 1 through the axis, 2 from it. A face faces the viewer
             // from a lean of 1e-9 (`outline::FACING`), which a radius of 2 puts 2e-9 off that
             // plane.
-            assert!(
-                (p.x - 1.).abs() < 1e-8 && ((p.y - 2.).abs() - 2.).abs() < 1e-8,
-                "{p:?}"
-            );
+            assert!((p.x - 1.).abs() < 1e-8 && ((p.y - 2.).abs() - 2.).abs() < 1e-8, "{p:?}");
             // The circle's start and end, on the side facing the viewer.
             assert!((s.ends[1 - end].x - 3.).abs() < 1e-9, "{s:?}");
         }
         // The two edge-on points are the circle's two sides.
-        assert!(
-            (first.ends[1].y - second.ends[0].y).abs() > 3.9,
-            "{first:?} {second:?}"
-        );
+        assert!((first.ends[1].y - second.ends[0].y).abs() > 3.9, "{first:?} {second:?}");
     }
 }
 
@@ -796,16 +469,11 @@ fn a_tubes_outline_across_its_axis_is_its_rims_near_halves() {
 fn t_junction_shrinking_ball_reaches_exact_2_50mm() {
     let plate = crate::make_box([-15.0, -10.0, 0.0], [30.0, 20.0, 2.0]).unwrap();
     let rib = crate::make_box([-1.0, -10.0, 2.0], [2.0, 20.0, 8.0]).unwrap();
-    let body = crate::boolean::boolean(plate, rib, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(plate, rib, crate::BooleanOp::Union).unwrap().unwrap();
     let rec = body.to_record().unwrap().0;
     let q = Query::new(&rec);
     for (f, face) in rec.faces.iter().enumerate() {
-        let ok = matches!(
-            face.surface,
-            Surface::Plane { .. } | Surface::PlaneThrough { .. }
-        );
+        let ok = matches!(face.surface, Surface::Plane { .. } | Surface::PlaneThrough { .. });
         assert!(ok, "face {f} surface is not Plane: {:?}", face.surface);
     }
     let p = Vec3::new(0.0, 0.0, 0.0);
@@ -822,17 +490,11 @@ fn t_junction_shrinking_ball_reaches_exact_2_50mm() {
         (Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)),
     ] {
         let (h, u) = q.ray_known(pt, dir, accept, f64::INFINITY);
-        assert!(
-            u.is_none(),
-            "ray from {pt:?} along {dir:?}: hits={h:?} untested={u:?}"
-        );
+        assert!(u.is_none(), "ray from {pt:?} along {dir:?}: hits={h:?} untested={u:?}");
         let r0 = 0.5 * h[0].0;
         let c0 = Vec3::new(pt.x + dir.x * r0, pt.y + dir.y * r0, pt.z + dir.z * r0);
         let (b0, bu) = q.closest_in_ball_known(c0, r0, accept);
-        assert!(
-            bu.is_empty(),
-            "ball from {pt:?} r={r0}: best={b0:?} untested={bu:?}"
-        );
+        assert!(bu.is_empty(), "ball from {pt:?} r={r0}: best={b0:?} untested={bu:?}");
     }
     let shrink = |q_pt: Vec3, r: f64| -> Option<f64> {
         let (dx, dy, dz) = (q_pt.x - p.x, q_pt.y - p.y, q_pt.z - p.z);
@@ -872,8 +534,5 @@ fn cylinder_axial_extent_and_angle_in_v_read_a_tube_face() {
     assert_eq!(q.cylinder_angle_in_v(0), Some(false));
     let ext = q.cylinder_axial_extent(0, 1e-5).unwrap();
     assert!(ext.within_tolerance, "{ext:?}");
-    assert!(
-        ext.range[0].abs() < 1e-9 && (ext.range[1] - 5.0).abs() < 1e-9,
-        "{ext:?}"
-    );
+    assert!(ext.range[0].abs() < 1e-9 && (ext.range[1] - 5.0).abs() < 1e-9, "{ext:?}");
 }

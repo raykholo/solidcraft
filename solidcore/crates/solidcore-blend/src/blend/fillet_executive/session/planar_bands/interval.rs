@@ -83,10 +83,7 @@ pub(super) fn compare_ratios(a: &Ratio, b: &Ratio) -> Result<Ordering> {
     if exact::sign(&a.denominator) <= 0 || exact::sign(&b.denominator) <= 0 {
         return Err(arithmetic_range());
     }
-    Ok(ordering(exact::sign(&sub(
-        &mul(&a.numerator, &b.denominator)?,
-        &mul(&b.numerator, &a.denominator)?,
-    )?)))
+    Ok(ordering(exact::sign(&sub(&mul(&a.numerator, &b.denominator)?, &mul(&b.numerator, &a.denominator)?)?)))
 }
 
 fn ordering(sign: i32) -> Ordering {
@@ -128,10 +125,7 @@ fn two_radicals(a: &[f64], b: &[f64], d: &[f64], c: &[f64], e: &[f64]) -> Result
     if sx == sc {
         return Ok(sx);
     }
-    let constant = sub(
-        &add(&mul(a, a)?, &mul(&mul(b, b)?, d)?)?,
-        &mul(&mul(c, c)?, e)?,
-    )?;
+    let constant = sub(&add(&mul(a, a)?, &mul(&mul(b, b)?, d)?)?, &mul(&mul(c, c)?, e)?)?;
     let radical = scale(&mul(a, b)?, 2.0)?;
     Ok(sx * one_radical(&constant, &radical, d)?)
 }
@@ -199,10 +193,7 @@ impl Place {
 /// The place of the real number r where `at_or_below(t)` (t <= r) holds for every binary64 t
 /// up to r and fails past it, and `equal(t)` tells t = r. A root exactly at 0 or 1 is found
 /// before any search, so the search never probes towards a root at 0.
-fn place(
-    at_or_below: impl Fn(f64) -> Result<bool>,
-    equal: impl Fn(f64) -> Result<bool>,
-) -> Result<Place> {
+fn place(at_or_below: impl Fn(f64) -> Result<bool>, equal: impl Fn(f64) -> Result<bool>) -> Result<Place> {
     if !at_or_below(0.0)? {
         return Ok(Place::Below);
     }
@@ -210,11 +201,7 @@ fn place(
         return Ok(Place::At(0.0_f64.to_bits()));
     }
     if at_or_below(1.0)? {
-        return Ok(if equal(1.0)? {
-            Place::At(1.0_f64.to_bits())
-        } else {
-            Place::Above
-        });
+        return Ok(if equal(1.0)? { Place::At(1.0_f64.to_bits()) } else { Place::Above });
     }
     let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
     // Arithmetic bisection stays near the root. Bisecting bit keys would first probe about
@@ -224,11 +211,7 @@ fn place(
     for _ in 0..1075 {
         let mid = lo + (hi - lo) * 0.5;
         if mid == lo || mid == hi {
-            return Ok(if equal(lo)? {
-                Place::At(lo.to_bits())
-            } else {
-                Place::After(lo.to_bits())
-            });
+            return Ok(if equal(lo)? { Place::At(lo.to_bits()) } else { Place::After(lo.to_bits()) });
         }
         if at_or_below(mid)? {
             lo = mid;
@@ -273,44 +256,24 @@ impl Root {
     fn of(strip: &Strip, which: Which, discriminant: &[f64]) -> Result<Self> {
         let sb = exact::sign(strip.b);
         let (a, b, d, q) = match which {
-            Which::Lower | Which::Upper => (
-                negate(strip.b),
-                vec![if matches!(which, Which::Lower) {
-                    -1.0
-                } else {
-                    1.0
-                }],
-                discriminant.to_vec(),
-                scale(strip.a, 2.0)?,
-            ),
+            Which::Lower | Which::Upper => {
+                (negate(strip.b), vec![if matches!(which, Which::Lower) { -1.0 } else { 1.0 }], discriminant.to_vec(), scale(strip.a, 2.0)?)
+            }
             Which::Line => (
-                if sb > 0 {
-                    negate(strip.c)
-                } else {
-                    strip.c.to_vec()
-                },
+                if sb > 0 { negate(strip.c) } else { strip.c.to_vec() },
                 Vec::new(),
                 Vec::new(),
-                if sb > 0 {
-                    strip.b.to_vec()
-                } else {
-                    negate(strip.b)
-                },
+                if sb > 0 { strip.b.to_vec() } else { negate(strip.b) },
             ),
         };
         let place = match which {
-            Which::Lower => place(
-                |t| Ok(strip.sign_at(t)? >= 0 && strip.slope_at(t)? <= 0),
-                |t| Ok(strip.sign_at(t)? == 0 && strip.slope_at(t)? <= 0),
-            )?,
-            Which::Upper => place(
-                |t| Ok(strip.slope_at(t)? <= 0 || strip.sign_at(t)? <= 0),
-                |t| Ok(strip.sign_at(t)? == 0 && strip.slope_at(t)? >= 0),
-            )?,
-            Which::Line => place(
-                |t| Ok(sb * strip.sign_at(t)? <= 0),
-                |t| Ok(strip.sign_at(t)? == 0),
-            )?,
+            Which::Lower => {
+                place(|t| Ok(strip.sign_at(t)? >= 0 && strip.slope_at(t)? <= 0), |t| Ok(strip.sign_at(t)? == 0 && strip.slope_at(t)? <= 0))?
+            }
+            Which::Upper => {
+                place(|t| Ok(strip.slope_at(t)? <= 0 || strip.sign_at(t)? <= 0), |t| Ok(strip.sign_at(t)? == 0 && strip.slope_at(t)? >= 0))?
+            }
+            Which::Line => place(|t| Ok(sb * strip.sign_at(t)? <= 0), |t| Ok(strip.sign_at(t)? == 0))?,
         };
         Ok(Self { a, b, d, q, place })
     }
@@ -344,11 +307,7 @@ struct Interval {
 impl Interval {
     /// Select an interior binary64 using exactly directed endpoint rounding.
     fn parameter(&self) -> Result<Option<f64>> {
-        let lo = self
-            .lo
-            .floor_bits()?
-            .checked_add(1)
-            .ok_or_else(arithmetic_range)?;
+        let lo = self.lo.floor_bits()?.checked_add(1).ok_or_else(arithmetic_range)?;
         let floor_hi = self.hi.floor_bits()?;
         let hi = if self.hi.compare(&Root::rational(f64::from_bits(floor_hi)))? == Ordering::Equal {
             floor_hi.checked_sub(1).ok_or_else(arithmetic_range)?
@@ -377,28 +336,15 @@ pub(super) fn retained_parameter(polynomials: &[[Scalar; 3]]) -> Result<Option<f
     // A covering early polynomial must not hide malformed later input.
     for [c, b, a] in polynomials {
         if !a.iter().chain(b).chain(c).all(|x| x.is_finite()) || exact::sign(a) < 0 {
-            return Err(SolidError::invalid_input(
-                OP,
-                "invalid squared-affine strip polynomial",
-            ));
+            return Err(SolidError::invalid_input(OP, "invalid squared-affine strip polynomial"));
         }
     }
-    let mut kept = vec![Interval {
-        lo: Root::rational(0.0),
-        hi: Root::rational(1.0),
-    }];
+    let mut kept = vec![Interval { lo: Root::rational(0.0), hi: Root::rational(1.0) }];
     for [c, b, a] in polynomials {
-        let (a, b, c) = (
-            compact(a.clone())?,
-            compact(b.clone())?,
-            compact(c.clone())?,
-        );
+        let (a, b, c) = (compact(a.clone())?, compact(b.clone())?, compact(c.clone())?);
         let sa = exact::sign(&a);
         if sa < 0 {
-            return Err(SolidError::invalid_input(
-                OP,
-                "invalid squared-affine strip polynomial",
-            ));
+            return Err(SolidError::invalid_input(OP, "invalid squared-affine strip polynomial"));
         }
         let blocked = if sa == 0 {
             let sb = exact::sign(&b);
@@ -408,57 +354,28 @@ pub(super) fn retained_parameter(polynomials: &[[Scalar; 3]]) -> Result<Option<f
                 }
                 continue;
             }
-            let strip = Strip {
-                c: &c,
-                b: &b,
-                a: &a,
-            };
+            let strip = Strip { c: &c, b: &b, a: &a };
             let root = Root::of(&strip, Which::Line, &[])?;
-            if sb > 0 {
-                Interval {
-                    lo: Root::rational(0.0),
-                    hi: root,
-                }
-            } else {
-                Interval {
-                    lo: root,
-                    hi: Root::rational(1.0),
-                }
-            }
+            if sb > 0 { Interval { lo: Root::rational(0.0), hi: root } } else { Interval { lo: root, hi: Root::rational(1.0) } }
         } else {
             let discriminant = sub(&mul(&b, &b)?, &scale(&mul(&a, &c)?, 4.0)?)?;
             if exact::sign(&discriminant) < 0 {
                 continue;
             }
-            let strip = Strip {
-                c: &c,
-                b: &b,
-                a: &a,
-            };
-            Interval {
-                lo: Root::of(&strip, Which::Lower, &discriminant)?,
-                hi: Root::of(&strip, Which::Upper, &discriminant)?,
-            }
+            let strip = Strip { c: &c, b: &b, a: &a };
+            Interval { lo: Root::of(&strip, Which::Lower, &discriminant)?, hi: Root::of(&strip, Which::Upper, &discriminant)? }
         };
         let mut remainder = Vec::new();
         for interval in kept {
-            if blocked.lo.compare(&interval.hi)? != Ordering::Less
-                || blocked.hi.compare(&interval.lo)? != Ordering::Greater
-            {
+            if blocked.lo.compare(&interval.hi)? != Ordering::Less || blocked.hi.compare(&interval.lo)? != Ordering::Greater {
                 remainder.push(interval);
                 continue;
             }
             if interval.lo.compare(&blocked.lo)? == Ordering::Less {
-                remainder.push(Interval {
-                    lo: interval.lo.clone(),
-                    hi: blocked.lo.clone(),
-                });
+                remainder.push(Interval { lo: interval.lo.clone(), hi: blocked.lo.clone() });
             }
             if blocked.hi.compare(&interval.hi)? == Ordering::Less {
-                remainder.push(Interval {
-                    lo: blocked.hi.clone(),
-                    hi: interval.hi,
-                });
+                remainder.push(Interval { lo: blocked.hi.clone(), hi: interval.hi });
             }
         }
         kept = remainder;
@@ -468,9 +385,7 @@ pub(super) fn retained_parameter(polynomials: &[[Scalar; 3]]) -> Result<Option<f
     }
     let midpoint = Root::rational(0.5);
     for interval in &kept {
-        if interval.lo.compare(&midpoint)? == Ordering::Less
-            && midpoint.compare(&interval.hi)? == Ordering::Less
-        {
+        if interval.lo.compare(&midpoint)? == Ordering::Less && midpoint.compare(&interval.hi)? == Ordering::Less {
             return Ok(Some(0.5));
         }
     }
@@ -479,10 +394,7 @@ pub(super) fn retained_parameter(polynomials: &[[Scalar; 3]]) -> Result<Option<f
             return Ok(Some(parameter));
         }
     }
-    Err(SolidError::invalid_input(
-        OP,
-        "retained band interval has no representable interior parameter",
-    ))
+    Err(SolidError::invalid_input(OP, "retained band interval has no representable interior parameter"))
 }
 
 #[cfg(test)]
@@ -507,10 +419,7 @@ mod tests {
     #[test]
     fn strips_with_far_apart_components_are_ordered_on_the_lattice() {
         let tail = 1e-200;
-        let polynomials = [
-            [vec![tail, 0.1875], vec![-1.0], vec![1.0]],
-            [vec![3.0 * tail, 0.08], vec![-0.6], vec![1.0]],
-        ];
+        let polynomials = [[vec![tail, 0.1875], vec![-1.0], vec![1.0]], [vec![3.0 * tail, 0.08], vec![-0.6], vec![1.0]]];
         let t = retained_parameter(&polynomials).unwrap().unwrap();
         assert!(t > 0.0 && t < 0.2, "{t}");
         assert!(retained_at(&polynomials, t), "{t}");
@@ -535,10 +444,7 @@ mod tests {
     /// exact values decide that they are equal.
     #[test]
     fn two_strips_meeting_between_binary64_parameters_retain_nothing() {
-        let polynomials = [
-            [vec![-1.0], vec![3.0], vec![]],
-            [vec![1.0], vec![-3.0], vec![]],
-        ];
+        let polynomials = [[vec![-1.0], vec![3.0], vec![]], [vec![1.0], vec![-3.0], vec![]]];
         assert_eq!(retained_parameter(&polynomials).unwrap(), None);
     }
 
@@ -546,45 +452,17 @@ mod tests {
     #[test]
     fn roots_are_placed_on_the_binary64_lattice() {
         let (c, b, a) = (vec![-1.0], vec![3.0], Vec::new());
-        let third = Root::of(
-            &Strip {
-                c: &c,
-                b: &b,
-                a: &a,
-            },
-            Which::Line,
-            &[],
-        )
-        .unwrap();
+        let third = Root::of(&Strip { c: &c, b: &b, a: &a }, Which::Line, &[]).unwrap();
         assert_eq!(third.place, Place::After((1.0_f64 / 3.0).to_bits()));
         let (c, b) = (vec![-0.5], vec![1.0]);
-        let half = Root::of(
-            &Strip {
-                c: &c,
-                b: &b,
-                a: &a,
-            },
-            Which::Line,
-            &[],
-        )
-        .unwrap();
+        let half = Root::of(&Strip { c: &c, b: &b, a: &a }, Which::Line, &[]).unwrap();
         assert_eq!(half.place, Place::At(0.5_f64.to_bits()));
         // (t + 1)(t - 2) has its roots outside [0, 1].
         let (c, b, a) = (vec![-2.0], vec![-1.0], vec![1.0]);
-        let strip = Strip {
-            c: &c,
-            b: &b,
-            a: &a,
-        };
+        let strip = Strip { c: &c, b: &b, a: &a };
         let disc = vec![9.0];
-        assert_eq!(
-            Root::of(&strip, Which::Lower, &disc).unwrap().place,
-            Place::Below
-        );
-        assert_eq!(
-            Root::of(&strip, Which::Upper, &disc).unwrap().place,
-            Place::Above
-        );
+        assert_eq!(Root::of(&strip, Which::Lower, &disc).unwrap().place, Place::Below);
+        assert_eq!(Root::of(&strip, Which::Upper, &disc).unwrap().place, Place::Above);
         assert_eq!(third.compare(&half).unwrap(), Ordering::Less);
     }
 }

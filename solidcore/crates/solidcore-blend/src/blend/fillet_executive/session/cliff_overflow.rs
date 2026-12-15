@@ -13,19 +13,19 @@
 //!
 //! Deviations: none.
 
-use super::{invalid, FilletExecutive, FilletObject, FilletSession, SessionObjects, SolverObject};
+use super::{FilletExecutive, FilletObject, FilletSession, SessionObjects, SolverObject, invalid};
 use crate::blend::fillet_cliff_overflow::Refusal;
 use crate::blend::fillet_executive::p3::{FaceFit, NoRoomReason, SolverGeometryAccess};
 use crate::blend::fillet_geom::p1::{FilletGeomId, FilletSurfaceStorage};
 use crate::blend::fillet_solver::p1::FilletSurfaceGeneratorType;
 use crate::error::blend::{BlendFailure, OverflowInput};
-use crate::error::{EntityRef, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
+use crate::error::{EntityRef, Failure, Result, SM_ERR_NULL_POINTER, SolidError};
 use crate::kernel::Kernel;
 use crate::math::det;
-use crate::math::{Vec3, EFF_ZERO, EFF_ZERO_SQRT, PI};
+use crate::math::{EFF_ZERO, EFF_ZERO_SQRT, PI, Vec3};
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
-use crate::topology::{edge, edgeuse::p1 as eu1, FaceId};
+use crate::topology::{FaceId, edge, edgeuse::p1 as eu1};
 
 const OP: &str = "blend::fillet_executive::session::cliff_overflow";
 
@@ -33,32 +33,21 @@ const OP: &str = "blend::fillet_executive::session::cliff_overflow";
 /// status `SM_ERR_NULL_POINTER`), `why` saying why it is always there.
 #[track_caller]
 fn null_defect(why: &'static str) -> SolidError {
-    Failure::new(OP, BlendFailure::Defect { why })
-        .with_status(SM_ERR_NULL_POINTER)
-        .into_error()
+    Failure::new(OP, BlendFailure::Defect { why }).with_status(SM_ERR_NULL_POINTER).into_error()
 }
 
 /// Why a solver's rolling edge use and its edge are there.
-pub(super) const SOLVER_EDGE: &str =
-    "a solver has no edge use, or its edge use no edge: a solver rolls \
+pub(super) const SOLVER_EDGE: &str = "a solver has no edge use, or its edge use no edge: a solver rolls \
      on an edge use of the filleted edge it is made for";
 
 /// `smos_Max` of two doubles.
 fn smos_max(a: f64, b: f64) -> f64 {
-    if a > b {
-        a
-    } else {
-        b
-    }
+    if a > b { a } else { b }
 }
 
 /// `smos_Min` of two doubles.
 fn smos_min(a: f64, b: f64) -> f64 {
-    if a < b {
-        a
-    } else {
-        b
-    }
+    if a < b { a } else { b }
 }
 
 impl FilletSession<'_> {
@@ -84,11 +73,7 @@ impl FilletSession<'_> {
     ///
     /// # Errors
     /// The refusal, or `trimmed`'s; those of the sizing.
-    pub(super) fn refuse_end_overflow_not_trimmed(
-        &mut self,
-        k: &mut Kernel,
-        trimmed: Result<()>,
-    ) -> Result<()> {
+    pub(super) fn refuse_end_overflow_not_trimmed(&mut self, k: &mut Kernel, trimmed: Result<()>) -> Result<()> {
         let Err(failed) = trimmed else {
             return Ok(());
         };
@@ -104,13 +89,9 @@ impl FilletSession<'_> {
             if !self.objects.geometry_generator_is_linear(solver)? {
                 continue;
             }
-            self.executive
-                .note_open_fit(&self.objects, true, fit.size, fit.kind, solver)?;
+            self.executive.note_open_fit(&self.objects, true, fit.size, fit.kind, solver)?;
             let mut least = fit;
-            if let Some(on_faces) =
-                self.executive
-                    .note_fit_on_its_faces(k, &mut self.objects, solver)?
-            {
+            if let Some(on_faces) = self.executive.note_fit_on_its_faces(k, &mut self.objects, solver)? {
                 if on_faces.size < least.size {
                     least = on_faces;
                 }
@@ -179,9 +160,8 @@ impl SessionObjects<'_> {
             return Ok(true);
         };
         let base = object.base();
-        if base.fsg.as_ref().map(
-            crate::blend::fillet_solver::p1::FilletSurfaceGenerator::fillet_surface_generator_type,
-        ) != Some(FilletSurfaceGeneratorType::Circular)
+        if base.fsg.as_ref().map(crate::blend::fillet_solver::p1::FilletSurfaceGenerator::fillet_surface_generator_type)
+            != Some(FilletSurfaceGeneratorType::Circular)
         {
             return Ok(true);
         }
@@ -212,12 +192,7 @@ impl SessionObjects<'_> {
         let eu = base.edgeuse(0)?.ok_or_else(|| null_defect(SOLVER_EDGE))?;
         let target = &*self.target;
         let e = eu1::edge(target, eu)?.ok_or_else(|| null_defect(SOLVER_EDGE))?;
-        let curve = edge::curve(target, e)?.ok_or_else(|| {
-            SolidError::blend(
-                OP,
-                BlendFailure::OverflowInputMissing(OverflowInput::EdgeCurve),
-            )
-        })?;
+        let curve = edge::curve(target, e)?.ok_or_else(|| SolidError::blend(OP, BlendFailure::OverflowInputMissing(OverflowInput::EdgeCurve)))?;
         if !curve.is_linear(k, EFF_ZERO, false)?.linear {
             return Ok(true);
         }
@@ -247,10 +222,10 @@ impl SessionObjects<'_> {
             let [r, dr, _] = law.evaluate(t, &vr.law_interval, vr.law_orientation)?;
             let radius = r.abs();
             let slope = if r < 0.0 { -dr } else { dr }; // d|r|/dT
-                                                        // The ball's centre on the wedge's bisector, r / sin(a/2) off the edge, and the
-                                                        // touch circle's point on the bisector plane toward the edge. The planes' normals
-                                                        // are both outward (or inward), the bisector along their sum and the angle pi
-                                                        // less theirs, or one of each, the bisector along their difference.
+            // The ball's centre on the wedge's bisector, r / sin(a/2) off the edge, and the
+            // touch circle's point on the bisector plane toward the edge. The planes' normals
+            // are both outward (or inward), the bisector along their sum and the angle pi
+            // less theirs, or one of each, the bisector along their difference.
             let mut fits = false;
             let mut c = 0;
             while c < 4 && !fits {
@@ -280,15 +255,8 @@ impl SessionObjects<'_> {
                 if to_edge_len <= EFF_ZERO {
                     continue;
                 }
-                let middle = centre
-                    + along * (-radius * rate)
-                    + to_edge * (radius * (1.0 - rate * rate).sqrt() / to_edge_len);
-                let dropped = fillet.drop_point::<NoObject>(
-                    k,
-                    middle,
-                    &domain,
-                    &DropPointOptions::default(),
-                )?;
+                let middle = centre + along * (-radius * rate) + to_edge * (radius * (1.0 - rate * rate).sqrt() / to_edge_len);
+                let dropped = fillet.drop_point::<NoObject>(k, middle, &domain, &DropPointOptions::default())?;
                 fits = dropped.success && dropped.gap <= tol + 1.0e-4 * radius;
             }
             holds = fits;
@@ -298,21 +266,15 @@ impl SessionObjects<'_> {
 
     /// The face of the intermediate body each of `solver`'s fillet geometries' surfaces is
     /// on (`pFG->GetFilletSurface()->GetOwner()` in `m_pFilletBrep`), `None` for none.
-    pub(super) fn fillet_faces(
-        &self,
-        solver: FilletObject,
-    ) -> Result<Vec<(FilletGeomId, Option<FaceId>)>> {
+    pub(super) fn fillet_faces(&self, solver: FilletObject) -> Result<Vec<(FilletGeomId, Option<FaceId>)>> {
         let FilletObject::Solver(id) = solver else {
             return Err(invalid("object is not a solver"));
         };
-        let body =
-            self.intermediate_identity(EntityRef::Brep(crate::topology::BrepId::from_index(0)))?;
+        let body = self.intermediate_identity(EntityRef::Brep(crate::topology::BrepId::from_index(0)))?;
         let mut out = Vec::new();
         for &g in &self.solver(id)?.base().fillet_geoms {
             let face = match self.pseudo.geom(g)?.fillet_surface {
-                Some(FilletSurfaceStorage::ManagedFace { body: owner, face }) if owner == body => {
-                    Some(face)
-                }
+                Some(FilletSurfaceStorage::ManagedFace { body: owner, face }) if owner == body => Some(face),
                 _ => None,
             };
             out.push((g, face));

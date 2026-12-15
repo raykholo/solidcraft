@@ -13,26 +13,15 @@ fn laws_are_checked_as_their_data() {
     assert!(!law_ok(4, &[0.0; 7], &[1.0, 2.0]));
     assert!(law_pinches(1, &[0.0, 0.0, 0.5, 1.0, 1.0], &[1.0, 0.0, 1.0]));
     assert!(!law_pinches(1, &[0.0, 0.0, 1.0, 1.0], &[0.0, 1.0]));
-    assert!(!law_pinches(
-        2,
-        &[0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
-        &[1.0, 0.0, 1.0, 1.0]
-    ));
-    assert!(law_pinches(
-        2,
-        &[0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
-        &[1.0, 1.0, 0.0, 1.0, 1.0]
-    ));
+    assert!(!law_pinches(2, &[0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0], &[1.0, 0.0, 1.0, 1.0]));
+    assert!(law_pinches(2, &[0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0], &[1.0, 1.0, 0.0, 1.0, 1.0]));
 }
 
 /// The crease trim's refusal (a blend past its faces would crease the face that runs on
 /// tangentially from a face it rolls on) names why: its rail leaves the face it rolls on.
 #[test]
 fn a_crease_across_a_tangent_edge_is_a_rail_leaving_its_face() {
-    assert_eq!(
-        room_reason(NoRoomReason::CreaseAcrossTangentEdge),
-        Some(RoomReason::RailLeavesFace)
-    );
+    assert_eq!(room_reason(NoRoomReason::CreaseAcrossTangentEdge), Some(RoomReason::RailLeavesFace));
 }
 
 /// A blend certificate that ran out of its work budget (the kernel's
@@ -41,66 +30,33 @@ fn a_crease_across_a_tangent_edge_is_a_rail_leaving_its_face() {
 #[test]
 fn a_certificate_past_its_budget_is_refused_as_not_certified() {
     use solidcore::error::{Failure, Reason};
-    let e = Failure::new(
-        "blend::fillet_section::GnSectionFsg::certify",
-        Reason::Blend(BlendFailure::NotCertified {
-            halvings: 499,
-            stations: 523,
-        }),
-    )
-    .into_error();
+    let e = Failure::new("blend::fillet_section::GnSectionFsg::certify", Reason::Blend(BlendFailure::NotCertified { halvings: 499, stations: 523 }))
+        .into_error();
     assert_eq!(e.sm_status(), Some(solidcore::error::SM_ERR));
     // the same refusal for a caller that runs the kernel's blend itself (SolidCraft's)
-    assert_eq!(
-        failure(&e),
-        Some(Error::BlendNotCertified {
-            halvings: 499,
-            stations: 523
-        })
-    );
-    assert_eq!(
-        status(e),
-        Error::BlendNotCertified {
-            halvings: 499,
-            stations: 523
-        }
-    );
+    assert_eq!(failure(&e), Some(Error::BlendNotCertified { halvings: 499, stations: 523 }));
+    assert_eq!(status(e), Error::BlendNotCertified { halvings: 499, stations: 523 });
 }
 
 /// A blend failure with status `SM_ERR` whose statement is the session's generic one.
 fn not_built() -> SolidError {
     use solidcore::error::blend::BlendFailure;
-    solidcore::error::Failure::new(
-        "blend::fillet_executive::session::finish",
-        BlendFailure::Failed("the fillet body is not built"),
-    )
-    .into_error()
+    solidcore::error::Failure::new("blend::fillet_executive::session::finish", BlendFailure::Failed("the fillet body is not built")).into_error()
 }
 
 /// An error info that noted `comment` with `code`.
 fn noting(code: FilletErrorType, comment: &str) -> ErrorInfo<FilletObject> {
-    ErrorInfo {
-        code: code as i32,
-        comment: comment.into(),
-        ..ErrorInfo::default()
-    }
+    ErrorInfo { code: code as i32, comment: comment.into(), ..ErrorInfo::default() }
 }
 
 /// A session's failure says what the session noted of the step that failed: two failures the
 /// kernel states alike ("the fillet body is not built") are told apart by it.
 #[test]
 fn a_session_failure_says_what_the_session_noted() {
-    let said = |info: &ErrorInfo<FilletObject>| {
-        noted_failure(info, &not_built())
-            .expect("a blend failure")
-            .to_string()
-    };
+    let said = |info: &ErrorInfo<FilletObject>| noted_failure(info, &not_built()).expect("a blend failure").to_string();
     // a step's own note, as the kernel words it
     assert_eq!(
-        said(&noting(
-            FilletErrorType::VertexProblem,
-            "Fillet Corner Error: Corner Edge Computation Failure"
-        )),
+        said(&noting(FilletErrorType::VertexProblem, "Fillet Corner Error: Corner Edge Computation Failure")),
         "the blend failed (status 1001): the fillet body is not built: Fillet Corner Error: \
          Corner Edge Computation Failure"
     );
@@ -116,46 +72,28 @@ fn a_session_failure_says_what_the_session_noted() {
     );
     // without the prefix that says only that the note is the fillet's
     assert_eq!(
-        said(&noting(
-            FilletErrorType::NotExact,
-            "Fillet Error: a kept boss's wall continued down meets no round"
-        )),
+        said(&noting(FilletErrorType::NotExact, "Fillet Error: a kept boss's wall continued down meets no round")),
         "the blend failed (status 1001): the fillet body is not built: a kept boss's wall \
          continued down meets no round"
     );
     // a session that noted nothing, or said nothing of what it noted, adds nothing
     let plain = "the blend failed (status 1001): the fillet body is not built";
     assert_eq!(said(&ErrorInfo::default()), plain);
-    assert_eq!(
-        said(&noting(
-            FilletErrorType::Ok,
-            "Fillet Error: an earlier call's"
-        )),
-        plain
-    );
-    assert_eq!(
-        said(&noting(FilletErrorType::EdgeProblem, "<no comment>\n")),
-        plain
-    );
+    assert_eq!(said(&noting(FilletErrorType::Ok, "Fillet Error: an earlier call's")), plain);
+    assert_eq!(said(&noting(FilletErrorType::EdgeProblem, "<no comment>\n")), plain);
     assert_eq!(said(&noting(FilletErrorType::EdgeProblem, "  ")), plain);
     // the class and the status are the failure's own, whatever was noted
     let info = noting(FilletErrorType::BadInt, "why");
     assert_eq!(
         noted_failure(&info, &not_built()),
-        Some(Error::BlendFailed {
-            class: solidcore::error::ErrorKind::Failed,
-            status: 1001,
-            phrase: "the fillet body is not built: why".to_owned(),
-        })
+        Some(Error::BlendFailed { class: solidcore::error::ErrorKind::Failed, status: 1001, phrase: "the fillet body is not built: why".to_owned() })
     );
     // an error that is no blend failure is not one for the note
     let other = SolidError::invalid_input("test", "refused");
     assert_eq!(noted_failure(&info, &other), None);
     // a failure whose error info also names a location reports the failing edge point
-    let mut located = noting(
-        FilletErrorType::BadMerge,
-        "Fillet Error: a blend past its faces does not sew into the body along its creases and rails",
-    );
+    let mut located =
+        noting(FilletErrorType::BadMerge, "Fillet Error: a blend past its faces does not sew into the body along its creases and rails");
     located.location = Some(solidcore::Point3::new(-10.0, 2.5, 4.0));
     assert_eq!(
         said(&located),
@@ -169,15 +107,7 @@ fn a_session_failure_says_what_the_session_noted() {
 /// and the mitre's refusal otherwise.
 #[test]
 fn mitre_first_reports_the_larger_fit_of_two_size_refusals() {
-    let too_large = |size: f64| Error::TooLarge {
-        size,
-        kind: FitKind::Radius,
-        at: None,
-        face: None,
-        why: None,
-        builds: false,
-        below: None,
-    };
+    let too_large = |size: f64| Error::TooLarge { size, kind: FitKind::Radius, at: None, face: None, why: None, builds: false, below: None };
     assert_eq!(larger_fit(too_large(1.5), too_large(2.5)), too_large(2.5));
     assert_eq!(larger_fit(too_large(2.5), too_large(1.5)), too_large(2.5));
     assert_eq!(larger_fit(too_large(2.0), Error::NoRoom), too_large(2.0));
@@ -193,9 +123,9 @@ fn mitre_first_reports_the_larger_fit_of_two_size_refusals() {
 #[test]
 fn a_result_failing_the_validity_check_is_refused_where_the_input_passes_it() {
     use solidcore::primitive::api_primitives::{create_box, create_plane};
-    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
-    use solidcore::topology::brep::SolidTest;
     use solidcore::topology::NamingScheme;
+    use solidcore::topology::brep::SolidTest;
+    use solidcore::topology::brep::validation::{CheckLevel, check_brep};
     let boxed = |k: &mut Kernel| create_box(k, Vec3::ZERO, 10.0, 10.0, 10.0).unwrap();
     let moved = |k: &mut Kernel| {
         let mut b = boxed(k);
@@ -205,33 +135,20 @@ fn a_result_failing_the_validity_check_is_refused_where_the_input_passes_it() {
     };
     let mut k = Kernel::default();
     let mut input = boxed(&mut k);
-    assert!(check_brep(&mut k, &mut input, CheckLevel::Level2)
-        .unwrap()
-        .is_valid());
+    assert!(check_brep(&mut k, &mut input, CheckLevel::Level2).unwrap().is_valid());
     let expect = blend_expect(&mut k, &mut input, Contract::Closed).unwrap();
 
     let mut made = moved(&mut k);
-    assert!(!check_brep(&mut k, &mut made, CheckLevel::Level2)
-        .unwrap()
-        .is_valid());
-    assert_eq!(
-        done(&mut k, &mut made, expect, Contract::Closed).unwrap(),
-        Err(Error::NotSolidBecause(SolidTest::PointersInvalid))
-    );
+    assert!(!check_brep(&mut k, &mut made, CheckLevel::Level2).unwrap().is_valid());
+    assert_eq!(done(&mut k, &mut made, expect, Contract::Closed).unwrap(), Err(Error::NotSolidBecause(SolidTest::PointersInvalid)));
 
     let mut made = boxed(&mut k);
-    assert_eq!(
-        done(&mut k, &mut made, expect, Contract::Closed).unwrap(),
-        Ok(())
-    );
+    assert_eq!(done(&mut k, &mut made, expect, Contract::Closed).unwrap(), Ok(()));
 
     let mut input = moved(&mut k);
     let expect = blend_expect(&mut k, &mut input, Contract::Closed).unwrap();
     let mut made = moved(&mut k);
-    assert_eq!(
-        done(&mut k, &mut made, expect, Contract::Closed).unwrap(),
-        Ok(())
-    );
+    assert_eq!(done(&mut k, &mut made, expect, Contract::Closed).unwrap(), Ok(()));
 
     // the check cannot run on an input that records no naming scheme: the blend goes on,
     // its result held to nothing more than before
@@ -239,22 +156,14 @@ fn a_result_failing_the_validity_check_is_refused_where_the_input_passes_it() {
     input.set_naming(NamingScheme::Unknown);
     let expect = blend_expect(&mut k, &mut input, Contract::Closed).unwrap();
     let mut made = moved(&mut k);
-    assert_eq!(
-        done(&mut k, &mut made, expect, Contract::Closed).unwrap(),
-        Ok(())
-    );
+    assert_eq!(done(&mut k, &mut made, expect, Contract::Closed).unwrap(), Ok(()));
 
     // a sheet's result is not held to it
     let mut input = create_plane(&mut k, Vec3::ZERO, 10.0, 10.0).unwrap();
-    assert!(check_brep(&mut k, &mut input, CheckLevel::Level2)
-        .unwrap()
-        .is_valid());
+    assert!(check_brep(&mut k, &mut input, CheckLevel::Level2).unwrap().is_valid());
     let expect = blend_expect(&mut k, &mut input, Contract::Closed).unwrap();
     let mut made = moved(&mut k);
-    assert_eq!(
-        done(&mut k, &mut made, expect, Contract::Closed).unwrap(),
-        Ok(())
-    );
+    assert_eq!(done(&mut k, &mut made, expect, Contract::Closed).unwrap(), Ok(()));
 }
 
 /// solidcore#3370: a Roll-over's result under `Contract::Closed` is held to its input's
@@ -266,8 +175,8 @@ fn a_result_failing_the_validity_check_is_refused_where_the_input_passes_it() {
 fn a_roll_over_result_is_held_to_the_check_where_its_input_is_not_proved_outward() {
     use solidcore::primitive::api_primitives::create_box;
     use solidcore::topology::brep::p1::regions;
-    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
-    use solidcore::topology::brep::{is_outward_solid, SolidTest};
+    use solidcore::topology::brep::validation::{CheckLevel, check_brep};
+    use solidcore::topology::brep::{SolidTest, is_outward_solid};
     let boxed = |k: &mut Kernel| create_box(k, Vec3::ZERO, 10.0, 10.0, 10.0).unwrap();
     let mut k = Kernel::default();
     let mut input = boxed(&mut k);
@@ -275,9 +184,7 @@ fn a_roll_over_result_is_held_to_the_check_where_its_input_is_not_proved_outward
         let g = input.region_mut(r).unwrap();
         g.is_void = 1 - g.is_void;
     }
-    assert!(check_brep(&mut k, &mut input, CheckLevel::Level2)
-        .unwrap()
-        .is_valid());
+    assert!(check_brep(&mut k, &mut input, CheckLevel::Level2).unwrap().is_valid());
     let mut copy = brep_copy(&mut k, &input).unwrap();
     assert!(!is_outward_solid(&mut k, &mut copy).unwrap());
     let expect = blend_expect(&mut k, &mut input, Contract::Closed).unwrap();
@@ -286,10 +193,7 @@ fn a_roll_over_result_is_held_to_the_check_where_its_input_is_not_proved_outward
     let mut made = boxed(&mut k);
     let v = made.vertex_list()[0];
     made.vertex_mut(v).unwrap().point += Vec3::new(0.1, 0.1, 0.1);
-    assert_eq!(
-        finish(&mut k, made, proved).unwrap().err(),
-        Some(Error::NotSolidBecause(SolidTest::PointersInvalid))
-    );
+    assert_eq!(finish(&mut k, made, proved).unwrap().err(), Some(Error::NotSolidBecause(SolidTest::PointersInvalid)));
 
     let made = boxed(&mut k);
     assert!(finish(&mut k, made, proved).unwrap().is_ok());

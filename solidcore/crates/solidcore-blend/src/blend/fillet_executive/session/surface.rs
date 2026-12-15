@@ -35,7 +35,7 @@
 //! insertion leaves the intersector's primary and other B-reps unset and inserts only
 //! geometries with a fillet surface. No recursion.
 
-use super::{classification, invalid, FilletObject, FilletSession, SessionObjects, SolverObject};
+use super::{FilletObject, FilletSession, SessionObjects, SolverObject, classification, invalid};
 use crate::blend::fillet_classification::FilletBody;
 use crate::blend::fillet_custom_solver::SurfaceId;
 use crate::blend::fillet_executive::p2::SurfaceFilletOptions;
@@ -45,16 +45,16 @@ use crate::blend::fillet_solver::p1::{FilletSolver, FilletSurfaceGenerator};
 use crate::blend::fillet_solver::p5::RailClassificationContext;
 use crate::blend::fillet_standard_solver::p1::{BoundaryTrimmingType, SurfaceSurfaceFs};
 use crate::blend::fillet_standard_solver::surface_surface::{BaseBodies, SurfaceSurfaceContext};
-use crate::curve::curve::p8::CurveIntersectOptions;
 use crate::curve::curve::Curve;
+use crate::curve::curve::p8::CurveIntersectOptions;
 use crate::error::blend::BlendFailure;
-use crate::error::{EntityRef, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
+use crate::error::{EntityRef, Failure, Result, SM_ERR_NULL_POINTER, SolidError};
 use crate::geom::vector2d::Vec2;
 use crate::kernel::Kernel;
 use crate::math::PI;
 use crate::surface::offset_surface::{OffsetSurface, SS_UNKNOWN};
-use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::Surface;
+use crate::surface::surface::p4::NoObject;
 use crate::topology::{Brep, FaceId};
 
 const OP: &str = "blend::fillet_executive::session::surface";
@@ -84,10 +84,7 @@ fn uv(list: &[Option<Curve>], i: usize) -> Result<&Curve> {
 /// ([`BlendFailure::FaceHasNoSurface`] at the face; status `SM_ERR_NULL_POINTER`, upstream
 /// `NER` of `GetSurface()`).
 fn face_without_surface(face: FaceId) -> SolidError {
-    Failure::new(OP, BlendFailure::FaceHasNoSurface)
-        .with_status(SM_ERR_NULL_POINTER)
-        .at(EntityRef::Face(face))
-        .into_error()
+    Failure::new(OP, BlendFailure::FaceHasNoSurface).with_status(SM_ERR_NULL_POINTER).at(EntityRef::Face(face)).into_error()
 }
 
 /// The objects `SmSurfaceSurfaceFS::CalcFilletGeom` reaches in a live session.
@@ -96,24 +93,11 @@ pub(super) struct SurfaceSurfaceSession<'a> {
 }
 
 impl RailClassificationContext for SurfaceSurfaceSession<'_> {
-    fn rail_curve(
-        &self,
-        edge: crate::topology::EdgeId,
-    ) -> crate::blend::fillet_classification::FilletClassObject {
-        classification::Context {
-            corners: self.corners,
-        }
-        .rail_curve(edge)
+    fn rail_curve(&self, edge: crate::topology::EdgeId) -> crate::blend::fillet_classification::FilletClassObject {
+        classification::Context { corners: self.corners }.rail_curve(edge)
     }
-    fn rail_mate_uv_curve(
-        &self,
-        pseudo: &Brep,
-        mate: crate::topology::EdgeuseId,
-    ) -> Option<crate::blend::fillet_classification::FilletClassObject> {
-        classification::Context {
-            corners: self.corners,
-        }
-        .rail_mate_uv_curve(pseudo, mate)
+    fn rail_mate_uv_curve(&self, pseudo: &Brep, mate: crate::topology::EdgeuseId) -> Option<crate::blend::fillet_classification::FilletClassObject> {
+        classification::Context { corners: self.corners }.rail_mate_uv_curve(pseudo, mate)
     }
     fn classify(
         &mut self,
@@ -121,32 +105,15 @@ impl RailClassificationContext for SurfaceSurfaceSession<'_> {
         target: &mut Brep,
         pseudo: &Brep,
         face: FaceId,
-        class: &mut crate::intersect::curve_class::p1::CurveClassification<
-            crate::blend::fillet_classification::FilletClassObject,
-        >,
+        class: &mut crate::intersect::curve_class::p1::CurveClassification<crate::blend::fillet_classification::FilletClassObject>,
     ) -> Result<()> {
-        classification::Context {
-            corners: self.corners,
-        }
-        .classify(k, target, pseudo, face, class)
+        classification::Context { corners: self.corners }.classify(k, target, pseudo, face, class)
     }
-    fn corner_type(
-        &self,
-        corner: crate::blend::fillet_geom::p1::FilletCornerId,
-    ) -> Result<crate::blend::fillet_geom::p1::FilletCornerType> {
-        classification::Context {
-            corners: self.corners,
-        }
-        .corner_type(corner)
+    fn corner_type(&self, corner: crate::blend::fillet_geom::p1::FilletCornerId) -> Result<crate::blend::fillet_geom::p1::FilletCornerType> {
+        classification::Context { corners: self.corners }.corner_type(corner)
     }
-    fn corner_blend_tests(
-        &self,
-        corner: crate::blend::fillet_geom::p1::FilletCornerId,
-    ) -> Result<(bool, bool)> {
-        classification::Context {
-            corners: self.corners,
-        }
-        .corner_blend_tests(corner)
+    fn corner_blend_tests(&self, corner: crate::blend::fillet_geom::p1::FilletCornerId) -> Result<(bool, bool)> {
+        classification::Context { corners: self.corners }.corner_blend_tests(corner)
     }
     fn corners(&self) -> crate::blend::fillet_geom::p1::CornerLookup<'_> {
         crate::blend::fillet_geom::p1::CornerLookup::table(self.corners)
@@ -161,9 +128,7 @@ impl SurfaceSurfaceContext for SurfaceSurfaceSession<'_> {
         pseudo: &Brep,
         side: usize,
         face: FaceId,
-        cc: &mut crate::intersect::curve_class::p1::CurveClassification<
-            crate::blend::fillet_classification::FilletClassObject,
-        >,
+        cc: &mut crate::intersect::curve_class::p1::CurveClassification<crate::blend::fillet_classification::FilletClassObject>,
     ) -> Result<()> {
         let BaseBodies { target, second } = bases;
         let Some(second) = second.as_deref_mut().filter(|_| side == 1) else {
@@ -173,16 +138,8 @@ impl SurfaceSurfaceContext for SurfaceSurfaceSession<'_> {
         // there, naming that body's topology as the second base's.
         let mut cache = crate::query::face::p2::CurveOnClassifyCache::default();
         let result = {
-            let objects = classification::Objects {
-                target,
-                pseudo,
-                second: Some(second),
-                classified: FilletBody::SecondBase,
-                free: [None, None],
-            };
-            crate::query::face::p2::curve_on_classify_cached(
-                k, second, face, &objects, true, cc, true, false, true, &mut cache,
-            )
+            let objects = classification::Objects { target, pseudo, second: Some(second), classified: FilletBody::SecondBase, free: [None, None] };
+            crate::query::face::p2::curve_on_classify_cached(k, second, face, &objects, true, cc, true, false, true, &mut cache)
         };
         cache.apply_uv_trim_updates(second)?;
         result.map(|_| ())
@@ -214,10 +171,7 @@ impl SurfaceSurfaceContext for SurfaceSurfaceSession<'_> {
             trim_type,
             // CreateEndCurve's SM_BT_BLEND tangents read the edge each rail's end
             // vertex is classified on: the second rail's lies in the second base
-            [
-                bases.target,
-                bases.second.as_deref().unwrap_or(bases.target),
-            ],
+            [bases.target, bases.second.as_deref().unwrap_or(bases.target)],
         )
     }
 }
@@ -250,43 +204,19 @@ impl SessionObjects<'_> {
         trim_type: BoundaryTrimmingType,
         reverse_trim: bool,
     ) -> Result<FilletSolverId> {
-        let id = FilletSolverId(
-            u32::try_from(self.solvers.len()).map_err(|_| invalid("too many solvers"))?,
-        );
+        let id = FilletSolverId(u32::try_from(self.solvers.len()).map_err(|_| invalid("too many solvers"))?);
         let mut surfaces = Vec::with_capacity(2);
         for (side, face) in faces.into_iter().enumerate() {
-            let surface = self
-                .base_body(side)
-                .face(face)?
-                .surface
-                .clone()
-                .ok_or_else(|| face_without_surface(face))?;
+            let surface = self.base_body(side).face(face)?.surface.clone().ok_or_else(|| face_without_surface(face))?;
             surfaces.push((surface, SurfaceId::Face(face)));
         }
-        let [s1, s2]: [(Surface, SurfaceId); 2] = surfaces
-            .try_into()
-            .map_err(|_| invalid("two surfaces expected"))?;
+        let [s1, s2]: [(Surface, SurfaceId); 2] = surfaces.try_into().map_err(|_| invalid("two surfaces expected"))?;
         // Reserve the identity before construction writes a geometry pointing at it.
         self.solvers.push(None);
-        let mut solver = SurfaceSurfaceFs::new(
-            k,
-            &mut self.pseudo,
-            id,
-            tolerance,
-            ang_tol,
-            tan_tol,
-            radii,
-            [s1, s2],
-            orientations,
-            guesses,
-        )?;
+        let mut solver = SurfaceSurfaceFs::new(k, &mut self.pseudo, id, tolerance, ang_tol, tan_tol, radii, [s1, s2], orientations, guesses)?;
         solver.set_fillet_trim_type(trim_type);
         solver.base.solver.set_reverse_trim(reverse_trim);
-        *self
-            .solvers
-            .get_mut(id.0 as usize)
-            .ok_or_else(|| invalid("lost solver slot"))? =
-            Some(SolverObject::SurfaceSurface(Box::new(solver)));
+        *self.solvers.get_mut(id.0 as usize).ok_or_else(|| invalid("lost solver slot"))? = Some(SolverObject::SurfaceSurface(Box::new(solver)));
         Ok(id)
     }
 }
@@ -317,33 +247,15 @@ impl FilletSession<'_> {
         options: &SurfaceFilletOptions,
     ) -> Result<bool> {
         let surface_of = |session: &Self, side: usize, face: FaceId| -> Result<Surface> {
-            session
-                .objects
-                .base_body(side)
-                .face(face)?
-                .surface
-                .clone()
-                .ok_or_else(|| face_without_surface(face))
+            session.objects.base_body(side).face(face)?.surface.clone().ok_or_else(|| face_without_surface(face))
         };
         let [face1, face2] = faces;
         let sur1 = surface_of(self, 0, face1)?;
         let sur2 = surface_of(self, 1, face2)?;
 
         // Create temporary offset surfaces
-        let off1 = Surface::from(OffsetSurface::new(
-            k,
-            fillet_radius1,
-            sur1,
-            false,
-            SS_UNKNOWN,
-        )?);
-        let off2 = Surface::from(OffsetSurface::new(
-            k,
-            fillet_radius2,
-            sur2,
-            false,
-            SS_UNKNOWN,
-        )?);
+        let off1 = Surface::from(OffsetSurface::new(k, fillet_radius1, sur1, false, SS_UNKNOWN)?);
+        let off2 = Surface::from(OffsetSurface::new(k, fillet_radius2, sur2, false, SS_UNKNOWN)?);
 
         // Intersect the offset surfaces. We will use only the two uv curves.
         let use_surface_edges = [true, true];
@@ -374,23 +286,11 @@ impl FilletSession<'_> {
                 for jjj in ii + 1..uv_curves1.len() {
                     let uv_curve2 = uv(&uv_curves1, jjj)?;
                     let ivl2 = uv_curve2.natural_interval();
-                    let solutions = uv_curve1.global_curve_intersect(
-                        k,
-                        &ivl1,
-                        uv_curve2,
-                        &ivl2,
-                        tol,
-                        &CurveIntersectOptions::<NoObject>::default(),
-                    )?;
+                    let solutions =
+                        uv_curve1.global_curve_intersect(k, &ivl1, uv_curve2, &ivl2, tol, &CurveIntersectOptions::<NoObject>::default())?;
                     // Self-intersecting fillets are not yet handled
                     if !solutions.is_empty() {
-                        return Err(SolidError::blend(
-                            OP,
-                            BlendFailure::FilletCrossesItself {
-                                first: ii,
-                                second: jjj,
-                            },
-                        ));
+                        return Err(SolidError::blend(OP, BlendFailure::FilletCrossesItself { first: ii, second: jjj }));
                     }
                 }
             }
@@ -474,11 +374,7 @@ impl FilletSession<'_> {
     ///
     /// Those of the face construction, stitching, edge map and insertion,
     /// and those of the original-surface trimming.
-    pub fn do_surface_filleting(
-        &mut self,
-        k: &mut Kernel,
-        error_out: Option<&mut ErrorInfo<FilletObject>>,
-    ) -> Result<()> {
+    pub fn do_surface_filleting(&mut self, k: &mut Kernel, error_out: Option<&mut ErrorInfo<FilletObject>>) -> Result<()> {
         let doing_boolean = k.context.doing_boolean();
         k.context.set_doing_boolean(true);
         let result = self.do_surface_filleting_body(k, error_out);
@@ -486,20 +382,11 @@ impl FilletSession<'_> {
         result
     }
 
-    fn do_surface_filleting_body(
-        &mut self,
-        k: &mut Kernel,
-        error_out: Option<&mut ErrorInfo<FilletObject>>,
-    ) -> Result<()> {
+    fn do_surface_filleting_body(&mut self, k: &mut Kernel, error_out: Option<&mut ErrorInfo<FilletObject>>) -> Result<()> {
         // create output Fillet Brep to hold all the new Fillet Faces
         let fillet = self.objects.faces_new_brep(k)?;
         self.executive.fillet = Some(fillet);
-        let editing = self
-            .objects
-            .intermediate
-            .as_ref()
-            .ok_or_else(|| invalid("intermediate body is not allocated"))?
-            .editing_enabled();
+        let editing = self.objects.intermediate.as_ref().ok_or_else(|| invalid("intermediate body is not allocated"))?.editing_enabled();
         self.objects.faces_enable_editing(fillet)?;
         let result = self.surface_fillet_body(k, fillet, error_out);
         if let Some(body) = self.objects.intermediate.as_mut() {
@@ -508,12 +395,7 @@ impl FilletSession<'_> {
         result
     }
 
-    fn surface_fillet_body(
-        &mut self,
-        k: &mut Kernel,
-        fillet: FilletObject,
-        error_out: Option<&mut ErrorInfo<FilletObject>>,
-    ) -> Result<()> {
+    fn surface_fillet_body(&mut self, k: &mut Kernel, fillet: FilletObject, error_out: Option<&mut ErrorInfo<FilletObject>>) -> Result<()> {
         // for every FilletSolver create a FilletGeom
         let mut tol = 0.0_f64;
         let mut index = 0;
@@ -522,10 +404,7 @@ impl FilletSession<'_> {
             let FilletObject::Solver(id) = solver else {
                 return Err(invalid("object is not a solver"));
             };
-            match self
-                .objects
-                .calc_solver_geometry(k, id, &mut self.executive)
-            {
+            match self.objects.calc_solver_geometry(k, id, &mut self.executive) {
                 Err(error) if error.is_unported_or_cancelled() => return Err(error),
                 Err(_) => continue,
                 Ok(()) => {}
@@ -554,21 +433,13 @@ impl FilletSession<'_> {
                 if !self.objects.pseudo.geom(geom)?.has_fillet_surface() {
                     continue;
                 }
-                self.objects.faces_make_face(
-                    k,
-                    FilletObject::Geometry(geom),
-                    fillet,
-                    &mut self.executive,
-                )?;
+                self.objects.faces_make_face(k, FilletObject::Geometry(geom), fillet, &mut self.executive)?;
             }
         }
 
         // For every Edge in the fillet B-rep - add attribute(m_pAttributeE)
         for edge in self.objects.stitch_edges(fillet)? {
-            match self
-                .objects
-                .stitch_attribute(edge, self.executive.edge_attribute)
-            {
+            match self.objects.stitch_attribute(edge, self.executive.edge_attribute) {
                 Err(error) if error.is_unported_or_cancelled() => return Err(error),
                 _ => {}
             }
@@ -652,9 +523,7 @@ impl FilletSession<'_> {
                 Some(FilletObject::Attribute(handle)) => store.destroy(handle),
                 _ => Ok(()),
             };
-            if let Ok(store) =
-                edge_attribute.and_then(|()| super::body_attributes(&store, &body, serial))
-            {
+            if let Ok(store) = edge_attribute.and_then(|()| super::body_attributes(&store, &body, serial)) {
                 body.set_attributes(store);
             }
         }

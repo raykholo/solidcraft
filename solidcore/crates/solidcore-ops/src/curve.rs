@@ -24,7 +24,7 @@ use solidcore::curve::arc::ArcDefinition;
 use solidcore::curve::blend::{self as kblend, BlendEnd};
 use solidcore::curve::curve::Curve as KCurve;
 use solidcore::curve::ellipse::Ellipse;
-use solidcore::curve::from_parameters::{from_parameters, record_parameter, EdgeCurve};
+use solidcore::curve::from_parameters::{EdgeCurve, from_parameters, record_parameter};
 use solidcore::geom::certified::Verdict;
 use solidcore::geom::global_solver::SolverOperation;
 use solidcore::intersect::api_intersectors;
@@ -34,22 +34,21 @@ use solidcore::nurbs::b_spline_curve::BSplineCurve;
 use solidcore::nurbs::crv_adv::p1::{Continuity, CurveEnd};
 use solidcore::nurbs::crv_geom::ToleranceKind;
 use solidcore::nurbs::geom::Interval;
-use solidcore::nurbs::knots::{clamped_uniform, MAX_DEGREE};
+use solidcore::nurbs::knots::{MAX_DEGREE, clamped_uniform};
 use solidcore::nurbs::math::{MatrixType, RealMatrix};
 use solidcore::query::continuity;
 use solidcore::{Point3, SolidError, Vec3};
-use solidcore_record::brep::{check_curve, check_interval, Budget, Curve, Invalid, Natural};
+use solidcore_record::brep::{Budget, Curve, Invalid, Natural, check_curve, check_interval};
 
 use crate::body::REGULAR_RATIO;
-use crate::continuity::{tooth, CombTooth, MAX_COMB_TEETH, MIN_COMB_TEETH};
+use crate::continuity::{CombTooth, MAX_COMB_TEETH, MIN_COMB_TEETH, tooth};
 use crate::curve_knots::{net_of, nurb_of, record_of};
 use crate::session::run;
-use crate::sweep::{coord_ok, CURVE_MAX_POINTS};
+use crate::sweep::{CURVE_MAX_POINTS, coord_ok};
 use crate::{Error, Result};
 
 pub use solidcore_record::curve_query::{
-    Crossing, CubicPiece, CubicStanding, CurvePoint, CurveRayPoint, EllipseClosest, EllipseTarget,
-    PlanePart, PlaneSection,
+    Crossing, CubicPiece, CubicStanding, CurvePoint, CurveRayPoint, EllipseClosest, EllipseTarget, PlanePart, PlaneSection,
 };
 
 impl crate::session::Answer for solidcore::curve::hermite_curve::CubicStanding {}
@@ -67,10 +66,7 @@ pub fn classify_cubic(points: [[f64; 3]; 4]) -> Result<CubicStanding> {
     if !points.iter().all(|p| coord_ok(p)) {
         return Err(Error::Argument);
     }
-    run("classify_cubic", |k| {
-        solidcore::curve::hermite_curve::classify_cubic(k, points.map(point))
-    })
-    .map(solidcore_convert::record_cubic_standing)
+    run("classify_cubic", |k| solidcore::curve::hermite_curve::classify_cubic(k, points.map(point))).map(solidcore_convert::record_cubic_standing)
 }
 
 impl crate::session::Answer for Vec<CubicPiece> {}
@@ -92,10 +88,7 @@ pub fn cubic_pieces(points: [[f64; 3]; 4]) -> Result<Vec<CubicPiece>> {
         let pieces = solidcore::curve::hermite_curve::cubic_pieces(k, points.map(point))?;
         Ok(pieces
             .into_iter()
-            .map(|p| CubicPiece {
-                points: p.points.map(|q| [q.x, q.y, q.z]),
-                standing: solidcore_convert::record_cubic_standing(p.standing),
-            })
+            .map(|p| CubicPiece { points: p.points.map(|q| [q.x, q.y, q.z]), standing: solidcore_convert::record_cubic_standing(p.standing) })
             .collect())
     })
 }
@@ -119,10 +112,7 @@ pub fn cv_curve(points: &[[f64; 3]], degree: usize) -> Result<Curve> {
     }
     let degree = degree.min(points.len() - 1);
     let knots = clamped_uniform(points.len(), degree).map_err(|_| Error::Argument)?;
-    Ok(Curve::Spline {
-        knots,
-        points: points.to_vec(),
-    })
+    Ok(Curve::Spline { knots, points: points.to_vec() })
 }
 
 /// `curve` with its control point `index` at `to`: its knots, degree and every other point as
@@ -162,16 +152,11 @@ fn periodic_twin(knots: &[f64], points: &[[f64; 3]], index: usize) -> Option<usi
     if !solidcore::nurbs::knots::is_periodic(knots, degree) {
         return None;
     }
-    let repeats =
-        (0..degree).all(|i| points.get(i).is_some() && points.get(i) == points.get(i + distinct));
+    let repeats = (0..degree).all(|i| points.get(i).is_some() && points.get(i) == points.get(i + distinct));
     if !repeats {
         return None;
     }
-    if index < degree {
-        Some(index + distinct)
-    } else {
-        index.checked_sub(distinct).filter(|i| *i < degree)
-    }
+    if index < degree { Some(index + distinct) } else { index.checked_sub(distinct).filter(|i| *i < degree) }
 }
 
 /// `curve` under the affine `matrix`, as [`Body::transform`](crate::Body::transform) takes it:
@@ -204,14 +189,8 @@ pub fn transform(curve: &Curve, matrix: &[[f64; 4]; 4]) -> Result<Curve> {
     check_curve(curve, &mut Budget::input()).map_err(|_| Error::Argument)?;
     // The kernel's matrix acts on a column (`x' = r00 x + r01 y + r02 z + r03`): the record's
     // row-vector matrix, its entries moved to their transposed places.
-    let [[a00, a01, a02, a03], [a10, a11, a12, a13], [a20, a21, a22, a23], [a30, a31, a32, a33]] =
-        *matrix;
-    let rows = vec![
-        vec![a00, a10, a20, a30],
-        vec![a01, a11, a21, a31],
-        vec![a02, a12, a22, a32],
-        vec![a03, a13, a23, a33],
-    ];
+    let [[a00, a01, a02, a03], [a10, a11, a12, a13], [a20, a21, a22, a23], [a30, a31, a32, a33]] = *matrix;
+    let rows = vec![vec![a00, a10, a20, a30], vec![a01, a11, a21, a31], vec![a02, a12, a22, a32], vec![a03, a13, a23, a33]];
     run("curve::transform", |k| {
         let polygon = match curve {
             Curve::Line { start, end } => {
@@ -228,9 +207,7 @@ pub fn transform(curve: &Curve, matrix: &[[f64; 4]; 4]) -> Result<Curve> {
             _ => None,
         };
         if let Some(image) = polygon {
-            return Ok(check_curve(&image, &mut Budget::input())
-                .map(|()| image)
-                .map_err(|_| Error::Argument));
+            return Ok(check_curve(&image, &mut Budget::input()).map(|()| image).map_err(|_| Error::Argument));
         }
         let mut nurb = match curve {
             Curve::Circle { .. } | Curve::Ellipse { .. } => {
@@ -277,13 +254,12 @@ pub fn two_view(a: &Curve, a_dir: [f64; 3], b: &Curve, b_dir: [f64; 3]) -> Resul
     let (a, b) = (net_of(a)?, net_of(b)?);
     let ([ax, ay, az], [bx, by, bz]) = (a_dir, b_dir);
     run("curve::two_view", |k| {
-        let curves =
-            match curves_from_views(k, &a, Vec3::new(ax, ay, az), &b, Vec3::new(bx, by, bz)) {
-                Ok(curves) => curves,
-                Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
-                Err(e) if views_do_not_meet(&e) => return Ok(Err(Error::Empty)),
-                Err(e) => return Err(e),
-            };
+        let curves = match curves_from_views(k, &a, Vec3::new(ax, ay, az), &b, Vec3::new(bx, by, bz)) {
+            Ok(curves) => curves,
+            Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
+            Err(e) if views_do_not_meet(&e) => return Ok(Err(Error::Empty)),
+            Err(e) => return Err(e),
+        };
         let mut records = Vec::new();
         for c in &curves {
             let made = solidcore::curve::from_parameters::record_of(k, c, &c.natural_interval())?;
@@ -304,9 +280,7 @@ pub fn two_view(a: &Curve, a_dir: [f64; 3], b: &Curve, b_dir: [f64; 3]) -> Resul
 /// [`Error::Argument`] for a tooth count outside [`MIN_COMB_TEETH`]..=[`MAX_COMB_TEETH`], or a
 /// curve or interval the kernel refuses; the kernel's status otherwise.
 pub fn curve_comb(curve: &Curve, interval: [f64; 2], teeth: usize) -> Result<Vec<CombTooth>> {
-    if !(MIN_COMB_TEETH..=MAX_COMB_TEETH).contains(&teeth)
-        || !interval.iter().all(|t| t.is_finite())
-    {
+    if !(MIN_COMB_TEETH..=MAX_COMB_TEETH).contains(&teeth) || !interval.iter().all(|t| t.is_finite()) {
         return Err(Error::Argument);
     }
     let record = solidcore_convert::curve(curve).map_err(|_| Error::Argument)?;
@@ -316,16 +290,7 @@ pub fn curve_comb(curve: &Curve, interval: [f64; 2], teeth: usize) -> Result<Vec
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
-        Ok(Ok(continuity::curve_comb(
-            k,
-            &made.curve,
-            made.interval,
-            teeth,
-            false,
-        )?
-        .into_iter()
-        .map(tooth)
-        .collect()))
+        Ok(Ok(continuity::curve_comb(k, &made.curve, made.interval, teeth, false)?.into_iter().map(tooth).collect()))
     })?
 }
 
@@ -333,10 +298,7 @@ pub fn curve_comb(curve: &Curve, interval: [f64; 2], teeth: usize) -> Result<Vec
 /// parameter range) for a blend: its natural interval the record's, so that its ends are the
 /// record's ends.
 fn blend_input(k: &Kernel, curve: &Curve) -> solidcore::Result<Result<EdgeCurve>> {
-    let kinds = matches!(
-        curve,
-        Curve::Spline { .. } | Curve::RationalSpline { .. } | Curve::Polyline { .. }
-    );
+    let kinds = matches!(curve, Curve::Spline { .. } | Curve::RationalSpline { .. } | Curve::Polyline { .. });
     if !kinds || check_curve(curve, &mut Budget::input()).is_err() {
         return Ok(Err(Error::Argument));
     }
@@ -353,9 +315,7 @@ fn blend_input(k: &Kernel, curve: &Curve) -> solidcore::Result<Result<EdgeCurve>
     };
     let natural = made.curve.natural_interval();
     if natural.min() != made.interval.min() || natural.max() != made.interval.max() {
-        return Ok(Err(Error::Unsupported(
-            "a curve whose kernel form runs past its record's interval",
-        )));
+        return Ok(Err(Error::Unsupported("a curve whose kernel form runs past its record's interval")));
     }
     Ok(Ok(made))
 }
@@ -396,18 +356,8 @@ pub fn blend_curve(
             Ok(made) => made,
             Err(e) => return Ok(Err(e)),
         };
-        let from = BlendEnd {
-            curve: &ka.curve,
-            end: a_end,
-            contact: a_contact,
-            shape: a_shape,
-        };
-        let to = BlendEnd {
-            curve: &kb.curve,
-            end: b_end,
-            contact: b_contact,
-            shape: b_shape,
-        };
+        let from = BlendEnd { curve: &ka.curve, end: a_end, contact: a_contact, shape: a_shape };
+        let to = BlendEnd { curve: &kb.curve, end: b_end, contact: b_contact, shape: b_shape };
         let made = match kblend::blend_curve(k, &from, &to) {
             Ok(made) => made,
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
@@ -440,14 +390,8 @@ pub fn circle(centre: [f64; 3], normal: [f64; 3], x_dir: [f64; 3], radius: f64) 
     if !coord_ok(&centre) || !coord_ok(&normal) || !coord_ok(&x_dir) || !coord_ok(&[radius]) {
         return Err(Error::Argument);
     }
-    let definition = ArcDefinition {
-        centre: point(centre),
-        axis: point(normal),
-        reference: point(x_dir),
-        radius,
-        start: 0.0,
-        end: std::f64::consts::TAU,
-    };
+    let definition =
+        ArcDefinition { centre: point(centre), axis: point(normal), reference: point(x_dir), radius, start: 0.0, end: std::f64::consts::TAU };
     let made = run("curve::circle", |k| match Ellipse::arc(k, &definition) {
         Ok(circle) => exact_record(k, &KCurve::from(circle)),
         Err(SolidError::InvalidInput { .. }) => Ok(Err(Error::Argument)),
@@ -466,22 +410,12 @@ pub fn circle(centre: [f64; 3], normal: [f64; 3], x_dir: [f64; 3], radius: f64) 
 /// [`Error::Argument`] for a number not finite or past the coordinate bound, a `normal` of no
 /// length, or a start or end on the axis; [`Error::Record`] for an arc the record cannot hold;
 /// the kernel's status otherwise.
-pub fn arc_about(
-    centre: [f64; 3],
-    normal: [f64; 3],
-    start: [f64; 3],
-    end: [f64; 3],
-) -> Result<Curve> {
+pub fn arc_about(centre: [f64; 3], normal: [f64; 3], start: [f64; 3], end: [f64; 3]) -> Result<Curve> {
     if ![centre, normal, start, end].iter().all(|p| coord_ok(p)) {
         return Err(Error::Argument);
     }
     let made = run("curve::arc_about", |k| {
-        let definition = match ArcDefinition::from_points(
-            point(centre),
-            point(normal),
-            point(start),
-            point(end),
-        ) {
+        let definition = match ArcDefinition::from_points(point(centre), point(normal), point(start), point(end)) {
             Ok(d) => d,
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
@@ -525,16 +459,13 @@ fn through(points: [[f64; 3]; 3], closed: bool) -> Result<Curve> {
     if !points.iter().all(|p| coord_ok(p)) || a == b || b == c || c == a {
         return Err(Error::Argument);
     }
-    let made = run(
-        "curve::circle_through",
-        |k| match Ellipse::circle_from_3_points(k, point(a), point(b), point(c), 3, closed) {
-            Ok(circle) => exact_record(k, &KCurve::from(circle)),
-            // every geometry failure of the routine is its input's: points on one line (a
-            // centre solve that is singular or nearly so) or on one another
-            Err(e) if e.geom_failure().is_some() => Ok(Err(Error::Argument)),
-            Err(e) => Err(e),
-        },
-    )??;
+    let made = run("curve::circle_through", |k| match Ellipse::circle_from_3_points(k, point(a), point(b), point(c), 3, closed) {
+        Ok(circle) => exact_record(k, &KCurve::from(circle)),
+        // every geometry failure of the routine is its input's: points on one line (a
+        // centre solve that is singular or nearly so) or on one another
+        Err(e) if e.geom_failure().is_some() => Ok(Err(Error::Argument)),
+        Err(e) => Err(e),
+    })??;
     on_unit(&made)
 }
 
@@ -610,12 +541,7 @@ pub enum CurveExtension {
 /// status otherwise (a natural extension of a rational curve whose weights leave the
 /// kernel's range); [`Error::NotExact`] for a proportional extension whose length is not
 /// certified.
-pub fn extend_curve(
-    curve: &Curve,
-    at: CurveEndAt,
-    length: f64,
-    how: CurveExtension,
-) -> Result<Curve> {
+pub fn extend_curve(curve: &Curve, at: CurveEndAt, length: f64, how: CurveExtension) -> Result<Curve> {
     if !(length.is_finite() && length > 0.0) {
         return Err(Error::Argument);
     }
@@ -682,9 +608,7 @@ pub fn join_curves(a: &Curve, b: &Curve, tolerance: f64) -> Result<Curve> {
             match first.join_with(k, a_end, &mut second, b_end, Some(tolerance)) {
                 Ok(()) => {
                     let Some(joined) = first.gw_nurb() else {
-                        return Ok(Err(Error::Unsupported(
-                            "the joined curve has no NURBS form",
-                        )));
+                        return Ok(Err(Error::Unsupported("the joined curve has no NURBS form")));
                     };
                     return Ok(record_of(joined));
                 }
@@ -692,9 +616,7 @@ pub fn join_curves(a: &Curve, b: &Curve, tolerance: f64) -> Result<Curve> {
                 Err(_) => {}
             }
         }
-        Ok(Err(Error::Unsupported(
-            "no end of one curve meets an end of the other within the tolerance",
-        )))
+        Ok(Err(Error::Unsupported("no end of one curve meets an end of the other within the tolerance")))
     })?
 }
 
@@ -717,13 +639,7 @@ pub struct Deviation {
 
 fn deviation_of(d: solidcore::query::deviation::Deviation) -> Deviation {
     let a = |p: Point3| [p.x, p.y, p.z];
-    Deviation {
-        max: d.max,
-        at: a(d.at),
-        to: a(d.to),
-        comb: d.comb.into_iter().map(|(p, q)| (a(p), a(q))).collect(),
-        bound: d.bound,
-    }
+    Deviation { max: d.max, at: a(d.at), to: a(d.to), comb: d.comb.into_iter().map(|(p, q)| (a(p), a(q))).collect(), bound: d.bound }
 }
 
 /// How far curve `a` strays from curve `b`: `samples` stations at even steps of `a`'s range,
@@ -744,13 +660,11 @@ pub fn curve_deviation(a: &Curve, b: &Curve, samples: usize) -> Result<Deviation
             Ok(made) => made,
             Err(e) => return Ok(Err(e)),
         };
-        Ok(
-            match solidcore::query::deviation::curve_deviation(k, &ka.curve, &kb.curve, samples) {
-                Ok(d) => Ok(deviation_of(d)),
-                Err(SolidError::InvalidInput { .. }) => Err(Error::Argument),
-                Err(e) => return Err(e),
-            },
-        )
+        Ok(match solidcore::query::deviation::curve_deviation(k, &ka.curve, &kb.curve, samples) {
+            Ok(d) => Ok(deviation_of(d)),
+            Err(SolidError::InvalidInput { .. }) => Err(Error::Argument),
+            Err(e) => return Err(e),
+        })
     })?
 }
 
@@ -761,11 +675,7 @@ pub fn curve_deviation(a: &Curve, b: &Curve, samples: usize) -> Result<Deviation
 /// # Errors
 /// As [`curve_deviation`]; [`Error::Argument`] for a sheet that is not one face; those of
 /// [`crate::Body::from_record`].
-pub fn curve_surface_deviation(
-    c: &Curve,
-    sheet: &solidcore_record::brep::Brep,
-    samples: usize,
-) -> Result<Deviation> {
+pub fn curve_surface_deviation(c: &Curve, sheet: &solidcore_record::brep::Brep, samples: usize) -> Result<Deviation> {
     let (body, _) = crate::Body::from_record(sheet, true)?;
     crate::session::read_body("curve::curve_surface_deviation", &body, |k, b| {
         let [f] = b.face_list() else {
@@ -779,19 +689,11 @@ pub fn curve_surface_deviation(
             Ok(made) => made,
             Err(e) => return Ok(Err(e)),
         };
-        Ok(
-            match solidcore::query::deviation::curve_surface_deviation(
-                k,
-                &kc.curve,
-                surface,
-                &face.uv_domain,
-                samples,
-            ) {
-                Ok(d) => Ok(deviation_of(d)),
-                Err(SolidError::InvalidInput { .. }) => Err(Error::Argument),
-                Err(e) => return Err(e),
-            },
-        )
+        Ok(match solidcore::query::deviation::curve_surface_deviation(k, &kc.curve, surface, &face.uv_domain, samples) {
+            Ok(d) => Ok(deviation_of(d)),
+            Err(SolidError::InvalidInput { .. }) => Err(Error::Argument),
+            Err(e) => return Err(e),
+        })
     })?
 }
 
@@ -834,18 +736,11 @@ pub fn closest_point(curve: &Curve, p: [f64; 3], tolerance: f64) -> Result<Optio
 /// # Errors
 /// As [`closest_point`]; [`Error::Argument`] also for a range that is not an edge interval of
 /// the record ([`check_interval`]).
-pub fn closest_point_over(
-    curve: &Curve,
-    range: [f64; 2],
-    p: [f64; 3],
-    tolerance: f64,
-) -> Result<Option<CurvePoint>> {
+pub fn closest_point_over(curve: &Curve, range: [f64; 2], p: [f64; 3], tolerance: f64) -> Result<Option<CurvePoint>> {
     if !coord_ok(&p) || !tolerance.is_finite() || tolerance <= 0.0 {
         return Err(Error::Argument);
     }
-    if check_curve(curve, &mut Budget::input()).is_err()
-        || check_interval(&range, curve.natural()).is_err()
-    {
+    if check_curve(curve, &mut Budget::input()).is_err() || check_interval(&range, curve.natural()).is_err() {
         return Err(Error::Argument);
     }
     // A non-circular ellipse: cad-geom's certified method (Eberly's root where the range holds
@@ -853,18 +748,9 @@ pub fn closest_point_over(
     // drop solves locally on each piece of its curve cache.
     let non_circular = matches!(curve, Curve::Ellipse { radii, .. } if radii[0] != radii[1]);
     if let Some(e) = geom_ellipse(curve).filter(|_| non_circular) {
-        use cad_geom::ellipse_distance::{closest_over, Cancelled, Target};
-        return match closest_over(
-            &e,
-            range,
-            &Target::Point(p.into()),
-            &crate::cancel::is_cancelled,
-        ) {
-            Ok(Some(c)) => Ok(Some(CurvePoint {
-                parameter: c.parameter,
-                point: c.on_ellipse.into(),
-                distance: c.distance,
-            })),
+        use cad_geom::ellipse_distance::{Cancelled, Target, closest_over};
+        return match closest_over(&e, range, &Target::Point(p.into()), &crate::cancel::is_cancelled) {
+            Ok(Some(c)) => Ok(Some(CurvePoint { parameter: c.parameter, point: c.on_ellipse.into(), distance: c.distance })),
             Ok(None) => Ok(None),
             Err(Cancelled) => Err(Error::Cancelled),
         };
@@ -876,15 +762,7 @@ pub fn closest_point_over(
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
-        let dropped = match made.curve.drop_point(
-            k,
-            &made.interval,
-            point(p),
-            None,
-            tolerance,
-            None,
-            SolverOperation::Minimize,
-        ) {
+        let dropped = match made.curve.drop_point(k, &made.interval, point(p), None, tolerance, None, SolverOperation::Minimize) {
             Ok(dropped) => dropped,
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
@@ -912,13 +790,7 @@ fn geom_ellipse(curve: &Curve) -> Option<cad_geom::ellipse_distance::Ellipse> {
         Curve::Circle { frame, radius } => (frame, *radius, *radius),
         _ => return None,
     };
-    Some(cad_geom::ellipse_distance::Ellipse::from_frame(
-        frame.origin.into(),
-        frame.x_axis.into(),
-        frame.y_axis.into(),
-        a,
-        b,
-    ))
+    Some(cad_geom::ellipse_distance::Ellipse::from_frame(frame.origin.into(), frame.x_axis.into(), frame.y_axis.into(), a, b))
 }
 
 /// The closest points of `ellipse` (an ellipse or circle record) over `range` of its parameter
@@ -936,14 +808,9 @@ fn geom_ellipse(curve: &Curve) -> Option<cad_geom::ellipse_distance::Ellipse> {
 /// not an edge interval of it, or a target that is not finite or has no direction where it needs
 /// one (an arc's `angle` outside `(0, 2π]`, its `start` along its normal); [`Error::Cancelled`]
 /// once either says to stop.
-pub fn ellipse_closest(
-    ellipse: &Curve,
-    range: [f64; 2],
-    target: &EllipseTarget,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<EllipseClosest> {
-    use cad_geom::ellipse_distance::{closest_over, Cancelled, Target};
+pub fn ellipse_closest(ellipse: &Curve, range: [f64; 2], target: &EllipseTarget, cancelled: &dyn Fn() -> bool) -> Result<EllipseClosest> {
     use cad_geom::UnitVec3;
+    use cad_geom::ellipse_distance::{Cancelled, Target, closest_over};
     let e = geom_ellipse(ellipse).ok_or(Error::Argument)?;
     if check_interval(&range, Natural::Periodic).is_err() {
         return Err(Error::Argument);
@@ -952,30 +819,12 @@ pub fn ellipse_closest(
     let unit = |v: [f64; 3]| UnitVec3::from_unit(v.into()).ok_or(Error::Argument);
     let target = match target {
         EllipseTarget::Point { point } if finite(point) => Target::Point((*point).into()),
-        EllipseTarget::Segment { start, end } if finite(start) && finite(end) => {
-            Target::Segment((*start).into(), (*end).into())
+        EllipseTarget::Segment { start, end } if finite(start) && finite(end) => Target::Segment((*start).into(), (*end).into()),
+        EllipseTarget::Arc { center, normal, start, radius, angle } if finite(center) && finite(start) => {
+            Target::arc((*center).into(), unit(*normal)?, (*start).into(), *radius, *angle).ok_or(Error::Argument)?
         }
-        EllipseTarget::Arc {
-            center,
-            normal,
-            start,
-            radius,
-            angle,
-        } if finite(center) && finite(start) => Target::arc(
-            (*center).into(),
-            unit(*normal)?,
-            (*start).into(),
-            *radius,
-            *angle,
-        )
-        .ok_or(Error::Argument)?,
-        EllipseTarget::Plane { point, normal } if finite(point) => Target::Plane {
-            point: (*point).into(),
-            normal: unit(*normal)?,
-        },
-        EllipseTarget::Ellipse { curve } => {
-            Target::Ellipse(geom_ellipse(curve).ok_or(Error::Argument)?)
-        }
+        EllipseTarget::Plane { point, normal } if finite(point) => Target::Plane { point: (*point).into(), normal: unit(*normal)? },
+        EllipseTarget::Ellipse { curve } => Target::Ellipse(geom_ellipse(curve).ok_or(Error::Argument)?),
         _ => return Err(Error::Argument),
     };
     let stop = || cancelled() || crate::cancel::is_cancelled();
@@ -1033,10 +882,7 @@ pub fn arc_length(curve: &Curve, interval: Option<[f64; 2]>) -> Result<f64> {
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
-        Ok(
-            solidcore::query::api_queries::curve_arc_length(k, &made.curve, &made.interval)
-                .map_err(crate::error::status),
-        )
+        Ok(solidcore::query::api_queries::curve_arc_length(k, &made.curve, &made.interval).map_err(crate::error::status))
     })?
 }
 
@@ -1048,22 +894,9 @@ pub fn arc_length(curve: &Curve, interval: Option<[f64; 2]>) -> Result<f64> {
 /// # Errors
 /// [`Error::Argument`] for a `major_end` on `center` (no major direction), a `normal` with no
 /// length, or an ellipse [`arc_length`] refuses.
-pub fn ellipse_length_in_plane(
-    center: [f64; 3],
-    major_end: [f64; 3],
-    normal: [f64; 3],
-    minor_radius: f64,
-) -> Result<f64> {
-    let (x_axis, y_axis, major) =
-        cad_geom::frame::ellipse_axes(center, major_end, normal).ok_or(Error::Argument)?;
-    let ellipse = Curve::Ellipse {
-        frame: solidcore_record::brep::Frame {
-            origin: center,
-            x_axis,
-            y_axis,
-        },
-        radii: [major, minor_radius],
-    };
+pub fn ellipse_length_in_plane(center: [f64; 3], major_end: [f64; 3], normal: [f64; 3], minor_radius: f64) -> Result<f64> {
+    let (x_axis, y_axis, major) = cad_geom::frame::ellipse_axes(center, major_end, normal).ok_or(Error::Argument)?;
+    let ellipse = Curve::Ellipse { frame: solidcore_record::brep::Frame { origin: center, x_axis, y_axis }, radii: [major, minor_radius] };
     arc_length(&ellipse, Some([0.0, std::f64::consts::TAU]))
 }
 
@@ -1073,12 +906,7 @@ pub fn ellipse_length_in_plane(
 ///
 /// # Errors
 /// [`Error::Argument`] for invalid inputs or negative `distance`; the kernel's status otherwise.
-pub fn point_at_arc_length(
-    curve: &Curve,
-    interval: Option<[f64; 2]>,
-    from_end: bool,
-    distance: f64,
-) -> Result<CurveSample> {
+pub fn point_at_arc_length(curve: &Curve, interval: Option<[f64; 2]>, from_end: bool, distance: f64) -> Result<CurveSample> {
     if !distance.is_finite() || distance < 0.0 {
         return Err(Error::Argument);
     }
@@ -1090,13 +918,7 @@ pub fn point_at_arc_length(
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
-        let s = match solidcore::query::api_queries::curve_point_at_arc_length(
-            k,
-            &made.curve,
-            &made.interval,
-            from_end,
-            distance,
-        ) {
+        let s = match solidcore::query::api_queries::curve_point_at_arc_length(k, &made.curve, &made.interval, from_end, distance) {
             Ok(s) => s,
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
@@ -1115,11 +937,7 @@ pub fn point_at_arc_length(
 ///
 /// # Errors
 /// [`Error::Argument`] for invalid inputs or non-finite fractions; the kernel's status otherwise.
-pub fn samples_at_fractions(
-    curve: &Curve,
-    interval: Option<[f64; 2]>,
-    fractions: &[f64],
-) -> Result<(f64, Vec<CurveSample>)> {
+pub fn samples_at_fractions(curve: &Curve, interval: Option<[f64; 2]>, fractions: &[f64]) -> Result<(f64, Vec<CurveSample>)> {
     if fractions.iter().any(|f| !f.is_finite()) {
         return Err(Error::Argument);
     }
@@ -1131,12 +949,7 @@ pub fn samples_at_fractions(
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
-        let (total, samples) = match solidcore::query::api_queries::curve_samples_at_fractions(
-            k,
-            &made.curve,
-            &made.interval,
-            fractions,
-        ) {
+        let (total, samples) = match solidcore::query::api_queries::curve_samples_at_fractions(k, &made.curve, &made.interval, fractions) {
             Ok(res) => res,
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
@@ -1167,12 +980,7 @@ pub fn samples_at_fractions(
 /// [`Error::Argument`] for a direction not finite, past the coordinate bound or of no length,
 /// a tolerance not finite and positive, or a curve the record or the kernel's constructors
 /// refuse (or whose range is unbounded); the kernel's status otherwise.
-pub fn crossings(
-    a: &Curve,
-    b: &Curve,
-    along: Option<[f64; 3]>,
-    tolerance: f64,
-) -> Result<Vec<Crossing>> {
+pub fn crossings(a: &Curve, b: &Curve, along: Option<[f64; 3]>, tolerance: f64) -> Result<Vec<Crossing>> {
     if along.is_some_and(|d| !coord_ok(&d)) || !tolerance.is_finite() || tolerance <= 0.0 {
         return Err(Error::Argument);
     }
@@ -1199,15 +1007,7 @@ pub fn crossings(
             Ok(m) => m,
             Err(e) => return Ok(Err(e)),
         };
-        let found = match api_intersectors::curve_crossings(
-            k,
-            &ka.curve,
-            &ka.interval,
-            &kb.curve,
-            &kb.interval,
-            along.map(point),
-            tolerance,
-        ) {
+        let found = match api_intersectors::curve_crossings(k, &ka.curve, &ka.interval, &kb.curve, &kb.interval, along.map(point), tolerance) {
             Ok(found) => found,
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
@@ -1240,12 +1040,7 @@ pub fn crossings(
 /// [`Error::Argument`] for an origin or direction not finite or past the coordinate bound, a
 /// direction of no length, a tolerance not finite and positive, or a curve the record or the
 /// kernel's constructors refuse; the kernel's status otherwise.
-pub fn closest_to_ray(
-    curve: &Curve,
-    origin: [f64; 3],
-    direction: [f64; 3],
-    tolerance: f64,
-) -> Result<Option<CurveRayPoint>> {
+pub fn closest_to_ray(curve: &Curve, origin: [f64; 3], direction: [f64; 3], tolerance: f64) -> Result<Option<CurveRayPoint>> {
     if !coord_ok(&origin) || !coord_ok(&direction) || !tolerance.is_finite() || tolerance <= 0.0 {
         return Err(Error::Argument);
     }
@@ -1260,14 +1055,7 @@ pub fn closest_to_ray(
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
-        let found = match solidcore::query::curve::closest_point_to_ray(
-            k,
-            &made.curve,
-            &made.interval,
-            point(origin),
-            point(direction),
-            tolerance,
-        ) {
+        let found = match solidcore::query::curve::closest_point_to_ray(k, &made.curve, &made.interval, point(origin), point(direction), tolerance) {
             Ok(found) => found,
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
@@ -1287,11 +1075,7 @@ pub fn closest_to_ray(
 ///
 /// # Errors
 /// Those of [`plane_section`].
-pub fn plane_crossings(
-    curve: &Curve,
-    interval: [f64; 2],
-    plane: &solidcore_record::Plane,
-) -> Result<Vec<solidcore_record::Vec2>> {
+pub fn plane_crossings(curve: &Curve, interval: [f64; 2], plane: &solidcore_record::Plane) -> Result<Vec<solidcore_record::Vec2>> {
     Ok(match plane_section(curve, interval, plane)? {
         PlaneSection::InPlane => Vec::new(),
         PlaneSection::Meets { points, .. } => points,
@@ -1308,15 +1092,9 @@ pub fn plane_crossings(
 /// # Errors
 /// [`Error::Argument`] for invalid curve data, a nonfinite or reversed interval, or a plane
 /// that is not finite and orthonormal; the kernel's status otherwise.
-pub fn plane_section(
-    curve: &Curve,
-    interval: [f64; 2],
-    plane: &solidcore_record::Plane,
-) -> Result<PlaneSection> {
+pub fn plane_section(curve: &Curve, interval: [f64; 2], plane: &solidcore_record::Plane) -> Result<PlaneSection> {
     if !interval.iter().all(|t| t.is_finite())
-        || ![plane.origin, plane.x, plane.y]
-            .iter()
-            .all(|p| coord_ok(&<[f64; 3]>::from(*p)))
+        || ![plane.origin, plane.x, plane.y].iter().all(|p| coord_ok(&<[f64; 3]>::from(*p)))
         || check_curve(curve, &mut Budget::input()).is_err()
     {
         return Err(Error::Argument);
@@ -1329,12 +1107,11 @@ pub fn plane_section(
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
-        let found =
-            match api_intersectors::curve_plane_section(k, &made.curve, &made.interval, &frame) {
-                Ok(found) => found,
-                Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
-                Err(e) => return Err(e),
-            };
+        let found = match api_intersectors::curve_plane_section(k, &made.curve, &made.interval, &frame) {
+            Ok(found) => found,
+            Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
+            Err(e) => return Err(e),
+        };
         let (points, ranges) = match found {
             api_intersectors::PlaneSection::InPlane => return Ok(Ok(PlaneSection::InPlane)),
             api_intersectors::PlaneSection::Meets { points, in_plane } => (points, in_plane),
@@ -1342,26 +1119,14 @@ pub fn plane_section(
         let mut in_plane = Vec::with_capacity(ranges.len());
         for range in ranges {
             let (a, b) = (range.min(), range.max());
-            let (pa, pb) = (
-                made.curve.evaluate_point(k, a)?,
-                made.curve.evaluate_point(k, b)?,
-            );
+            let (pa, pb) = (made.curve.evaluate_point(k, a)?, made.curve.evaluate_point(k, b)?);
             let vec3 = |p: Point3| solidcore_record::Vec3::new(p.x, p.y, p.z);
             in_plane.push(PlanePart {
-                interval: [
-                    record_parameter(&record, interval, a, pa),
-                    record_parameter(&record, interval, b, pb),
-                ],
+                interval: [record_parameter(&record, interval, a, pa), record_parameter(&record, interval, b, pb)],
                 ends: [vec3(pa), vec3(pb)],
             });
         }
-        Ok(Ok(PlaneSection::Meets {
-            points: points
-                .into_iter()
-                .map(|p| solidcore_record::Vec2::new(p.x, p.y))
-                .collect(),
-            in_plane,
-        }))
+        Ok(Ok(PlaneSection::Meets { points: points.into_iter().map(|p| solidcore_record::Vec2::new(p.x, p.y)).collect(), in_plane }))
     })?
 }
 
@@ -1372,23 +1137,14 @@ pub fn plane_section(
 ///
 /// # Errors
 /// The errors of [`plane_crossings`] for any piece.
-pub fn piece_plane_crossings(
-    pieces: &[(&Curve, [f64; 2])],
-    plane: &solidcore_record::Plane,
-) -> Result<Vec<solidcore_record::Vec2>> {
-    let tolerance = run("curve::piece_plane_crossings_tolerance", |k| {
-        Ok(solidcore::geom::tol::zone_tol3d(
-            k,
-            solidcore::geom::tol::USE_DEFAULT,
-        ))
-    })?;
+pub fn piece_plane_crossings(pieces: &[(&Curve, [f64; 2])], plane: &solidcore_record::Plane) -> Result<Vec<solidcore_record::Vec2>> {
+    let tolerance = run("curve::piece_plane_crossings_tolerance", |k| Ok(solidcore::geom::tol::zone_tol3d(k, solidcore::geom::tol::USE_DEFAULT)))?;
     let mut points: Vec<solidcore_record::Vec2> = Vec::new();
     for (curve, interval) in pieces {
         for hit in plane_crossings(curve, *interval, plane)? {
             let mut duplicate = false;
             for point in &points {
-                let distance =
-                    crate::measure::point_distance([point.x, point.y, 0.0], [hit.x, hit.y, 0.0])?;
+                let distance = crate::measure::point_distance([point.x, point.y, 0.0], [hit.x, hit.y, 0.0])?;
                 if distance.value <= tolerance {
                     duplicate = true;
                     break;
@@ -1446,24 +1202,13 @@ pub fn stretch_cvs(
     };
     let pivot = canonical(pivot)?;
     let handle = canonical(handle)?;
-    let mut picked: Vec<usize> = picked
-        .iter()
-        .map(|&i| canonical(i))
-        .collect::<Result<_>>()?;
+    let mut picked: Vec<usize> = picked.iter().map(|&i| canonical(i)).collect::<Result<_>>()?;
     picked.sort_unstable();
     picked.dedup();
     let v = |p: [f64; 3]| Vec3::new(p[0], p[1], p[2]);
     let given: Vec<Point3> = points.iter().map(|p| v(*p)).collect();
-    let stretched = solidcore::curve::stretch::stretch_points(
-        &given,
-        &picked,
-        pivot,
-        handle,
-        v(delta),
-        how,
-        plane.map(|p| v(p.normal)),
-    )
-    .map_err(|_| Error::Argument)?;
+    let stretched = solidcore::curve::stretch::stretch_points(&given, &picked, pivot, handle, v(delta), how, plane.map(|p| v(p.normal)))
+        .map_err(|_| Error::Argument)?;
     let mut out = curve.clone();
     let (Curve::Spline { points: moved, .. } | Curve::Polyline { points: moved }) = &mut out else {
         return Err(Error::Argument);
@@ -1473,10 +1218,7 @@ pub fn stretch_cvs(
         if picked.binary_search(&i).is_err() {
             continue;
         }
-        let to = stretched
-            .get(i)
-            .map(|p| [p.x, p.y, p.z])
-            .ok_or(Error::Argument)?;
+        let to = stretched.get(i).map(|p| [p.x, p.y, p.z]).ok_or(Error::Argument)?;
         if !coord_ok(&to) {
             return Err(Error::Argument);
         }
@@ -1499,28 +1241,15 @@ mod tests {
         let (center, normal) = ([1.0, 2.0, 3.0], [0.0, 0.0, 1.0]);
         let len = ellipse_length_in_plane(center, [1.0, 9.0, 3.0], normal, 3.0).unwrap();
         let record = Curve::Ellipse {
-            frame: solidcore_record::brep::Frame {
-                origin: center,
-                x_axis: [0.0, 1.0, 0.0],
-                y_axis: [-1.0, 0.0, 0.0],
-            },
+            frame: solidcore_record::brep::Frame { origin: center, x_axis: [0.0, 1.0, 0.0], y_axis: [-1.0, 0.0, 0.0] },
             radii: [7.0, 3.0],
         };
         let want = arc_length(&record, Some([0.0, std::f64::consts::TAU])).unwrap();
         assert_eq!(len, want);
         let circle = ellipse_length_in_plane(center, [6.0, 2.0, 3.0], normal, 5.0).unwrap();
-        assert!(
-            (circle - 10.0 * std::f64::consts::PI).abs() < 1e-9,
-            "{circle}"
-        );
-        assert_eq!(
-            ellipse_length_in_plane(center, center, normal, 3.0),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            ellipse_length_in_plane(center, [6.0, 2.0, 3.0], [0.0; 3], 3.0),
-            Err(Error::Argument)
-        );
+        assert!((circle - 10.0 * std::f64::consts::PI).abs() < 1e-9, "{circle}");
+        assert_eq!(ellipse_length_in_plane(center, center, normal, 3.0), Err(Error::Argument));
+        assert_eq!(ellipse_length_in_plane(center, [6.0, 2.0, 3.0], [0.0; 3], 3.0), Err(Error::Argument));
     }
 
     /// A line and an arc lying in Z = 0 lie in it over their whole record intervals (the
@@ -1530,43 +1259,21 @@ mod tests {
     fn plane_section_tells_a_curve_in_the_plane_from_one_that_crosses_it() {
         use solidcore_record::{Plane, Vec2};
 
-        let flat = Curve::Line {
-            start: [0.0, 0.0, 0.0],
-            end: [40.0, 3.0, 0.0],
-        };
-        assert_eq!(
-            plane_section(&flat, [0.0, 1.0], &Plane::XY),
-            Ok(PlaneSection::InPlane)
-        );
-        let tilted = Curve::Line {
-            start: [0.0, 0.0, 0.0],
-            end: [40.0, 3.0, 1.0],
-        };
+        let flat = Curve::Line { start: [0.0, 0.0, 0.0], end: [40.0, 3.0, 0.0] };
+        assert_eq!(plane_section(&flat, [0.0, 1.0], &Plane::XY), Ok(PlaneSection::InPlane));
+        let tilted = Curve::Line { start: [0.0, 0.0, 0.0], end: [40.0, 3.0, 1.0] };
         assert_eq!(
             plane_section(&tilted, [0.0, 1.0], &Plane::XY),
-            Ok(PlaneSection::Meets {
-                points: vec![Vec2::new(0.0, 0.0)],
-                in_plane: Vec::new(),
-            })
+            Ok(PlaneSection::Meets { points: vec![Vec2::new(0.0, 0.0)], in_plane: Vec::new() })
         );
         let arc = |z| Curve::Circle {
-            frame: solidcore_record::brep::Frame {
-                origin: [5.0, 0.0, z],
-                x_axis: [1.0, 0.0, 0.0],
-                y_axis: [0.0, 1.0, 0.0],
-            },
+            frame: solidcore_record::brep::Frame { origin: [5.0, 0.0, z], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] },
             radius: 10.0,
         };
-        assert_eq!(
-            plane_section(&arc(0.0), [0.3, std::f64::consts::PI], &Plane::XY),
-            Ok(PlaneSection::InPlane)
-        );
+        assert_eq!(plane_section(&arc(0.0), [0.3, std::f64::consts::PI], &Plane::XY), Ok(PlaneSection::InPlane));
         assert_eq!(
             plane_section(&arc(1.0), [0.3, std::f64::consts::PI], &Plane::XY),
-            Ok(PlaneSection::Meets {
-                points: Vec::new(),
-                in_plane: Vec::new(),
-            })
+            Ok(PlaneSection::Meets { points: Vec::new(), in_plane: Vec::new() })
         );
     }
 
@@ -1580,29 +1287,17 @@ mod tests {
     fn plane_section_gives_the_parts_of_a_curve_lying_in_the_plane() {
         use solidcore_record::{Plane, Vec3};
 
-        let rises = Curve::Polyline {
-            points: vec![
-                [0.0, 0.0, 0.0],
-                [5.0, 0.0, 0.0],
-                [5.0, 0.0, 3.0],
-                [9.0, 0.0, 3.0],
-            ],
-        };
+        let rises = Curve::Polyline { points: vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [5.0, 0.0, 3.0], [9.0, 0.0, 3.0]] };
         assert_eq!(
             plane_section(&rises, [0.0, 3.0], &Plane::XY),
             Ok(PlaneSection::Meets {
                 points: Vec::new(),
-                in_plane: vec![PlanePart {
-                    interval: [0.0, 1.0],
-                    ends: [Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0)],
-                }],
+                in_plane: vec![PlanePart { interval: [0.0, 1.0], ends: [Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0)] }],
             })
         );
 
         let bump = Curve::Spline {
-            knots: vec![
-                0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.0, 6.0, 6.0,
-            ],
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.0, 6.0, 6.0],
             points: vec![
                 [0.0, 0.0, 0.0],
                 [10.0, 0.0, 0.0],
@@ -1615,21 +1310,12 @@ mod tests {
                 [80.0, 0.0, 0.0],
             ],
         };
-        let Ok(PlaneSection::Meets { points, in_plane }) =
-            plane_section(&bump, [0.0, 6.0], &Plane::XY)
-        else {
+        let Ok(PlaneSection::Meets { points, in_plane }) = plane_section(&bump, [0.0, 6.0], &Plane::XY) else {
             panic!("the bump spline does not lie in the plane everywhere");
         };
         assert!(points.is_empty(), "{points:?}");
-        let near = |a: Vec3, b: [f64; 3]| {
-            <[f64; 3]>::from(a)
-                .iter()
-                .zip(b)
-                .all(|(x, y)| (x - y).abs() < 1e-9)
-        };
-        let [first, last] = in_plane[..] else {
-            panic!("{in_plane:?}")
-        };
+        let near = |a: Vec3, b: [f64; 3]| <[f64; 3]>::from(a).iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
+        let [first, last] = in_plane[..] else { panic!("{in_plane:?}") };
         assert_eq!(first.interval, [0.0, 1.0]);
         assert_eq!(last.interval, [5.0, 6.0]);
         assert!(near(first.ends[0], [0.0, 0.0, 0.0]), "{first:?}");
@@ -1641,23 +1327,10 @@ mod tests {
     fn piece_plane_crossings_keep_shared_endpoints_once() {
         use solidcore_record::Plane;
 
-        let a = Curve::Line {
-            start: [-1.0, -1.0, 0.0],
-            end: [0.0, 0.0, 0.0],
-        };
-        let b = Curve::Line {
-            start: [0.0, 0.0, 0.0],
-            end: [1.0, 1.0, 0.0],
-        };
-        let c = Curve::Line {
-            start: [2.0, -1.0, 0.0],
-            end: [2.0, 1.0, 0.0],
-        };
-        let hits = piece_plane_crossings(
-            &[(&a, [0.0, 1.0]), (&b, [0.0, 1.0]), (&c, [0.0, 1.0])],
-            &Plane::XZ,
-        )
-        .unwrap();
+        let a = Curve::Line { start: [-1.0, -1.0, 0.0], end: [0.0, 0.0, 0.0] };
+        let b = Curve::Line { start: [0.0, 0.0, 0.0], end: [1.0, 1.0, 0.0] };
+        let c = Curve::Line { start: [2.0, -1.0, 0.0], end: [2.0, 1.0, 0.0] };
+        let hits = piece_plane_crossings(&[(&a, [0.0, 1.0]), (&b, [0.0, 1.0]), (&c, [0.0, 1.0])], &Plane::XZ).unwrap();
         assert_eq!(hits.len(), 2);
         assert!(hits[0].x.abs() < 1e-7 && hits[0].y.abs() < 1e-7);
         assert!((hits[1].x - 2.0).abs() < 1e-7 && hits[1].y.abs() < 1e-7);
@@ -1668,39 +1341,17 @@ mod tests {
     fn piece_plane_crossings_follow_the_kernel_zone_boundary() {
         use solidcore_record::Plane;
 
-        let tolerance = run("test::plane_crossing_tolerance", |k| {
-            Ok(solidcore::geom::tol::zone_tol3d(
-                k,
-                solidcore::geom::tol::USE_DEFAULT,
-            ))
-        })
-        .unwrap();
-        let a = Curve::Line {
-            start: [-1.0, -1.0, 0.0],
-            end: [0.0, 0.0, 0.0],
-        };
-        let b = Curve::Line {
-            start: [0.0, 0.0, 0.0],
-            end: [1.0, 1.0, 0.0],
-        };
+        let tolerance =
+            run("test::plane_crossing_tolerance", |k| Ok(solidcore::geom::tol::zone_tol3d(k, solidcore::geom::tol::USE_DEFAULT))).unwrap();
+        let a = Curve::Line { start: [-1.0, -1.0, 0.0], end: [0.0, 0.0, 0.0] };
+        let b = Curve::Line { start: [0.0, 0.0, 0.0], end: [1.0, 1.0, 0.0] };
         // The first two pieces share an endpoint. The third crosses at a
         // known distance below, on, or above the kernel's coincidence boundary.
         for (factor, expected) in [(0.5, 1), (1.0, 1), (1.5, 2)] {
             let offset = factor * tolerance;
-            let c = Curve::Line {
-                start: [offset, -1.0, 0.0],
-                end: [offset, 1.0, 0.0],
-            };
-            let hits = piece_plane_crossings(
-                &[(&a, [0.0, 1.0]), (&b, [0.0, 1.0]), (&c, [0.0, 1.0])],
-                &Plane::XZ,
-            )
-            .unwrap();
-            assert_eq!(
-                hits.len(),
-                expected,
-                "distance = {factor} times zone tolerance"
-            );
+            let c = Curve::Line { start: [offset, -1.0, 0.0], end: [offset, 1.0, 0.0] };
+            let hits = piece_plane_crossings(&[(&a, [0.0, 1.0]), (&b, [0.0, 1.0]), (&c, [0.0, 1.0])], &Plane::XZ).unwrap();
+            assert_eq!(hits.len(), expected, "distance = {factor} times zone tolerance");
             assert_eq!(hits[0], solidcore_record::Vec2::ZERO);
             if expected == 2 {
                 assert_eq!(hits[1], solidcore_record::Vec2::new(offset, 0.0));
@@ -1712,65 +1363,28 @@ mod tests {
     fn plane_crossings_keep_line_endpoints_and_refuse_hostile_inputs() {
         use solidcore_record::{Plane, Vec2, Vec3};
 
-        for (start, end, expected) in [
-            ([-1.0, -2.0, 0.0], [1.0, 0.0, 0.0], 1.0),
-            ([-1.0, 0.0, 0.0], [1.0, -2.0, 0.0], -1.0),
-            ([-1.0, -2.0, 0.0], [1.0, 2.0, 0.0], 0.0),
-        ] {
-            assert_eq!(
-                plane_crossings(&Curve::Line { start, end }, [0.0, 1.0], &Plane::XZ),
-                Ok(vec![Vec2::new(expected, 0.0)])
-            );
+        for (start, end, expected) in
+            [([-1.0, -2.0, 0.0], [1.0, 0.0, 0.0], 1.0), ([-1.0, 0.0, 0.0], [1.0, -2.0, 0.0], -1.0), ([-1.0, -2.0, 0.0], [1.0, 2.0, 0.0], 0.0)]
+        {
+            assert_eq!(plane_crossings(&Curve::Line { start, end }, [0.0, 1.0], &Plane::XZ), Ok(vec![Vec2::new(expected, 0.0)]));
         }
-        let line = Curve::Line {
-            start: [-1.0, -2.0, 0.0],
-            end: [1.0, 2.0, 0.0],
-        };
+        let line = Curve::Line { start: [-1.0, -2.0, 0.0], end: [1.0, 2.0, 0.0] };
         for interval in [[0.0, f64::NAN], [0.0, f64::INFINITY], [1.0, 0.0]] {
-            assert_eq!(
-                plane_crossings(&line, interval, &Plane::XZ),
-                Err(Error::Argument)
-            );
+            assert_eq!(plane_crossings(&line, interval, &Plane::XZ), Err(Error::Argument));
         }
         for plane in [
-            Plane {
-                origin: Vec3::new(f64::NAN, 0.0, 0.0),
-                ..Plane::XZ
-            },
-            Plane {
-                x: Vec3::ZERO,
-                ..Plane::XZ
-            },
-            Plane {
-                y: Vec3::X,
-                ..Plane::XZ
-            },
-            Plane {
-                x: Vec3::new(f64::INFINITY, 0.0, 0.0),
-                ..Plane::XZ
-            },
+            Plane { origin: Vec3::new(f64::NAN, 0.0, 0.0), ..Plane::XZ },
+            Plane { x: Vec3::ZERO, ..Plane::XZ },
+            Plane { y: Vec3::X, ..Plane::XZ },
+            Plane { x: Vec3::new(f64::INFINITY, 0.0, 0.0), ..Plane::XZ },
         ] {
-            assert_eq!(
-                plane_crossings(&line, [0.0, 1.0], &plane),
-                Err(Error::Argument)
-            );
+            assert_eq!(plane_crossings(&line, [0.0, 1.0], &plane), Err(Error::Argument));
         }
-        let invalid = Curve::Line {
-            start: [f64::NAN, 0.0, 0.0],
-            end: [1.0, 2.0, 0.0],
-        };
-        assert_eq!(
-            plane_crossings(&invalid, [0.0, 1.0], &Plane::XZ),
-            Err(Error::Argument)
-        );
+        let invalid = Curve::Line { start: [f64::NAN, 0.0, 0.0], end: [1.0, 2.0, 0.0] };
+        assert_eq!(plane_crossings(&invalid, [0.0, 1.0], &Plane::XZ), Err(Error::Argument));
     }
 
-    const SQUARE: [[f64; 3]; 4] = [
-        [0.0, 0.0, 0.0],
-        [10.0, 0.0, 0.0],
-        [10.0, 10.0, 0.0],
-        [0.0, 10.0, 0.0],
-    ];
+    const SQUARE: [[f64; 3]; 4] = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0], [0.0, 10.0, 0.0]];
 
     #[test]
     fn a_cubic_is_its_chord_only_within_the_zone_tolerance() {
@@ -1785,15 +1399,7 @@ mod tests {
         assert_eq!(class([[1., 2., 3.]; 4]), CubicStanding::Chord);
         // Inner control points almost on the start, 0.002 off a chord of 100: the speed
         // there falls below the check's tolerance (#16190).
-        assert_eq!(
-            class([
-                [0., 0., 0.],
-                [0.001, 0.002, 0.],
-                [0.002, 0.001, 0.],
-                [0., 100., 0.]
-            ]),
-            CubicStanding::Refused
-        );
+        assert_eq!(class([[0., 0., 0.], [0.001, 0.002, 0.], [0.002, 0.001, 0.], [0., 100., 0.]]), CubicStanding::Refused);
         assert!(classify_cubic([[f64::NAN, 0., 0.]; 4]).is_err());
         assert!(classify_cubic([[f64::INFINITY, 0., 0.]; 4]).is_err());
     }
@@ -1801,9 +1407,7 @@ mod tests {
     #[test]
     fn a_cubic_through_four_points_is_clamped_on_its_end_points() {
         let c = cv_curve(&SQUARE, 3).unwrap();
-        let Curve::Spline { knots, points } = &c else {
-            panic!("a spline")
-        };
+        let Curve::Spline { knots, points } = &c else { panic!("a spline") };
         assert_eq!(knots, &vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
         assert_eq!(points, &SQUARE.to_vec());
         // Clamped: the curve starts and ends on its first and last points (the comb's end teeth
@@ -1811,30 +1415,19 @@ mod tests {
         let ends = curve_comb(&c, [0.0, 1.0], 2).unwrap();
         assert_eq!(ends.len(), 2);
         for (tooth, cv) in ends.iter().zip([SQUARE[0], SQUARE[3]]) {
-            assert!(
-                tooth.at.iter().zip(cv).all(|(a, b)| (a - b).abs() < 1e-12),
-                "{:?}",
-                tooth.at
-            );
+            assert!(tooth.at.iter().zip(cv).all(|(a, b)| (a - b).abs() < 1e-12), "{:?}", tooth.at);
         }
         // Fewer points lower the degree: two points make a line, three a quadratic.
-        let Curve::Spline { knots, .. } = cv_curve(&SQUARE[..2], 3).unwrap() else {
-            panic!()
-        };
+        let Curve::Spline { knots, .. } = cv_curve(&SQUARE[..2], 3).unwrap() else { panic!() };
         assert_eq!(knots, vec![0.0, 0.0, 1.0, 1.0]);
-        let Curve::Spline { knots, .. } = cv_curve(&SQUARE[..3], 5).unwrap() else {
-            panic!()
-        };
+        let Curve::Spline { knots, .. } = cv_curve(&SQUARE[..3], 5).unwrap() else { panic!() };
         assert_eq!(knots, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
     }
 
     #[test]
     fn bad_control_points_are_refused() {
         assert_eq!(cv_curve(&SQUARE[..1], 3), Err(Error::Argument));
-        assert_eq!(
-            cv_curve(&[[0.0; 3], [f64::NAN, 0.0, 0.0]], 1),
-            Err(Error::Argument)
-        );
+        assert_eq!(cv_curve(&[[0.0; 3], [f64::NAN, 0.0, 0.0]], 1), Err(Error::Argument));
         assert_eq!(cv_curve(&SQUARE, 0), Err(Error::Argument));
         assert_eq!(cv_curve(&SQUARE, MAX_DEGREE + 1), Err(Error::Argument));
     }
@@ -1843,40 +1436,15 @@ mod tests {
     fn moving_a_cv_changes_only_that_point() {
         let c = cv_curve(&SQUARE, 3).unwrap();
         let moved = move_cv(&c, 2, [12.0, 14.0, 3.0]).unwrap();
-        let (
-            Curve::Spline {
-                knots: k0,
-                points: p0,
-            },
-            Curve::Spline {
-                knots: k1,
-                points: p1,
-            },
-        ) = (&c, &moved)
-        else {
-            panic!()
-        };
+        let (Curve::Spline { knots: k0, points: p0 }, Curve::Spline { knots: k1, points: p1 }) = (&c, &moved) else { panic!() };
         assert_eq!(k0, k1);
         assert_eq!(p1[2], [12.0, 14.0, 3.0]);
         for i in [0, 1, 3] {
             assert_eq!(p0[i], p1[i]);
         }
         assert_eq!(move_cv(&c, 4, [0.0; 3]), Err(Error::Argument));
-        assert_eq!(
-            move_cv(&c, 1, [f64::INFINITY, 0.0, 0.0]),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            move_cv(
-                &Curve::Line {
-                    start: [0.0; 3],
-                    end: [1.0; 3]
-                },
-                0,
-                [0.0; 3]
-            ),
-            Err(Error::Argument)
-        );
+        assert_eq!(move_cv(&c, 1, [f64::INFINITY, 0.0, 0.0]), Err(Error::Argument));
+        assert_eq!(move_cv(&Curve::Line { start: [0.0; 3], end: [1.0; 3] }, 0, [0.0; 3]), Err(Error::Argument));
     }
 
     #[test]
@@ -1885,107 +1453,55 @@ mod tests {
         // points 0, 1 and 2 are repeated as 4, 5 and 6
         for (index, copy) in [(1, 5), (5, 1), (0, 4), (6, 2)] {
             let moved = move_cv(&c, index, [5.0, -3.0, 2.0]).unwrap();
-            let Curve::Spline { points, knots } = &moved else {
-                panic!()
-            };
+            let Curve::Spline { points, knots } = &moved else { panic!() };
             assert_eq!(points[index], [5.0, -3.0, 2.0]);
             assert_eq!(points[copy], [5.0, -3.0, 2.0]);
-            let Curve::Spline { knots: k0, .. } = &c else {
-                panic!()
-            };
+            let Curve::Spline { knots: k0, .. } = &c else { panic!() };
             assert_eq!(knots, k0);
         }
         // the one point not repeated moves alone
         let moved = move_cv(&c, 3, [5.0, -3.0, 2.0]).unwrap();
-        let (Curve::Spline { points: p0, .. }, Curve::Spline { points: p1, .. }) = (&c, &moved)
-        else {
-            panic!()
-        };
+        let (Curve::Spline { points: p0, .. }, Curve::Spline { points: p1, .. }) = (&c, &moved) else { panic!() };
         for i in [0, 1, 2, 4, 5, 6] {
             assert_eq!(p0[i], p1[i]);
         }
         // repeated points on unclamped knots that are not periodic move alone
         let (a, b, c) = ([0.0; 3], [4.0, 0.0, 0.0], [4.0, 4.0, 0.0]);
-        let open = Curve::Spline {
-            knots: vec![-2.0, -1.0, 0.0, 1.0, 2.0, 4.0, 5.0, 6.0],
-            points: vec![a, b, c, a, b],
-        };
+        let open = Curve::Spline { knots: vec![-2.0, -1.0, 0.0, 1.0, 2.0, 4.0, 5.0, 6.0], points: vec![a, b, c, a, b] };
         let moved = move_cv(&open, 0, [1.0, 1.0, 1.0]).unwrap();
-        let Curve::Spline { points, .. } = &moved else {
-            panic!()
-        };
+        let Curve::Spline { points, .. } = &moved else { panic!() };
         assert_eq!((points[0], points[3]), ([1.0, 1.0, 1.0], a));
         // a clamped curve whose last point is its first is not periodic
         let mut ring = SQUARE.to_vec();
         ring.push(SQUARE[0]);
         let open = cv_curve(&ring, 3).unwrap();
         let moved = move_cv(&open, 0, [1.0, 1.0, 1.0]).unwrap();
-        let Curve::Spline { points, .. } = &moved else {
-            panic!()
-        };
+        let Curve::Spline { points, .. } = &moved else { panic!() };
         assert_eq!(points[4], SQUARE[0]);
     }
 
     /// The matrix of the reflection about the plane y = 0.
-    const MIRROR_Y: [[f64; 4]; 4] = [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, -1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
+    const MIRROR_Y: [[f64; 4]; 4] = [[1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
     #[test]
     fn a_record_line_and_polyline_follow_an_affine_map() {
         // x' = 2x + y + 10, y' = -y + 20, z' = z + 30.
-        let map = [
-            [2.0, 0.0, 0.0, 0.0],
-            [1.0, -1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [10.0, 20.0, 30.0, 1.0],
-        ];
-        let line = Curve::Line {
-            start: [1.0, 2.0, 3.0],
-            end: [4.0, 5.0, 6.0],
-        };
-        assert_eq!(
-            transform(&line, &map).unwrap(),
-            Curve::Line {
-                start: [14.0, 18.0, 33.0],
-                end: [23.0, 15.0, 36.0],
-            }
-        );
-        let polyline = Curve::Polyline {
-            points: vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [-1.0, 0.0, 2.0]],
-        };
-        assert_eq!(
-            transform(&polyline, &map).unwrap(),
-            Curve::Polyline {
-                points: vec![[14.0, 18.0, 33.0], [23.0, 15.0, 36.0], [8.0, 20.0, 32.0]],
-            }
-        );
+        let map = [[2.0, 0.0, 0.0, 0.0], [1.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [10.0, 20.0, 30.0, 1.0]];
+        let line = Curve::Line { start: [1.0, 2.0, 3.0], end: [4.0, 5.0, 6.0] };
+        assert_eq!(transform(&line, &map).unwrap(), Curve::Line { start: [14.0, 18.0, 33.0], end: [23.0, 15.0, 36.0] });
+        let polyline = Curve::Polyline { points: vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [-1.0, 0.0, 2.0]] };
+        assert_eq!(transform(&polyline, &map).unwrap(), Curve::Polyline { points: vec![[14.0, 18.0, 33.0], [23.0, 15.0, 36.0], [8.0, 20.0, 32.0]] });
     }
 
     fn assert_quadratic_conic(image: Curve, poles: [[f64; 3]; 9]) {
-        let Curve::RationalSpline { knots, homogeneous } = image else {
-            panic!("an exact rational quadratic: {image:?}")
-        };
-        assert_eq!(
-            knots,
-            vec![0.0, 0.0, 0.0, 90.0, 90.0, 180.0, 180.0, 270.0, 270.0, 360.0, 360.0, 360.0]
-        );
+        let Curve::RationalSpline { knots, homogeneous } = image else { panic!("an exact rational quadratic: {image:?}") };
+        assert_eq!(knots, vec![0.0, 0.0, 0.0, 90.0, 90.0, 180.0, 180.0, 270.0, 270.0, 360.0, 360.0, 360.0]);
         assert_eq!(homogeneous.len(), poles.len());
         for (i, (actual, expected)) in homogeneous.iter().zip(poles).enumerate() {
-            let weight = if i % 2 == 0 {
-                1.0
-            } else {
-                std::f64::consts::FRAC_1_SQRT_2
-            };
+            let weight = if i % 2 == 0 { 1.0 } else { std::f64::consts::FRAC_1_SQRT_2 };
             assert!((actual[3] - weight).abs() < 1e-14);
             for (got, point) in actual.iter().zip(expected) {
-                assert!(
-                    (got - point * weight).abs() < 1e-12,
-                    "pole {i}: {actual:?}, {expected:?}"
-                );
+                assert!((got - point * weight).abs() < 1e-12, "pole {i}: {actual:?}, {expected:?}");
             }
         }
     }
@@ -1993,19 +1509,10 @@ mod tests {
     #[test]
     fn a_record_circle_translates_as_an_exact_rational_quadratic() {
         let circle = Curve::Circle {
-            frame: solidcore_record::brep::Frame {
-                origin: [500.0, 100.0, 250.0],
-                x_axis: [1.0, 0.0, 0.0],
-                y_axis: [0.0, 0.0, 1.0],
-            },
+            frame: solidcore_record::brep::Frame { origin: [500.0, 100.0, 250.0], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 0.0, 1.0] },
             radius: 150.0,
         };
-        let up = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 100.0, 1.0],
-        ];
+        let up = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 100.0, 1.0]];
         assert_quadratic_conic(
             transform(&circle, &up).unwrap(),
             [
@@ -2025,19 +1532,10 @@ mod tests {
     #[test]
     fn a_record_ellipse_keeps_its_exact_conic_under_shear_scale_and_reflection() {
         let ellipse = Curve::Ellipse {
-            frame: solidcore_record::brep::Frame {
-                origin: [2.0, 3.0, 4.0],
-                x_axis: [1.0, 0.0, 0.0],
-                y_axis: [0.0, 1.0, 0.0],
-            },
+            frame: solidcore_record::brep::Frame { origin: [2.0, 3.0, 4.0], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] },
             radii: [3.0, 2.0],
         };
-        let map = [
-            [2.0, 0.0, 0.0, 0.0],
-            [1.0, -1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [10.0, 20.0, 30.0, 1.0],
-        ];
+        let map = [[2.0, 0.0, 0.0, 0.0], [1.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [10.0, 20.0, 30.0, 1.0]];
         assert_quadratic_conic(
             transform(&ellipse, &map).unwrap(),
             [
@@ -2056,25 +1554,10 @@ mod tests {
 
     #[test]
     fn a_cubic_reflected_about_y_0_has_its_cvs_mirrored_exactly() {
-        let wave = [
-            [0.0, 1.0, 0.5],
-            [2.0, 3.0, -1.0],
-            [4.0, -2.0, 0.25],
-            [6.0, 0.5, 2.0],
-            [8.0, 4.0, 0.0],
-        ];
+        let wave = [[0.0, 1.0, 0.5], [2.0, 3.0, -1.0], [4.0, -2.0, 0.25], [6.0, 0.5, 2.0], [8.0, 4.0, 0.0]];
         let c = cv_curve(&wave, 3).unwrap();
         let image = transform(&c, &MIRROR_Y).unwrap();
-        let (
-            Curve::Spline { knots, points },
-            Curve::Spline {
-                knots: k1,
-                points: p1,
-            },
-        ) = (&c, &image)
-        else {
-            panic!("a spline: {image:?}")
-        };
+        let (Curve::Spline { knots, points }, Curve::Spline { knots: k1, points: p1 }) = (&c, &image) else { panic!("a spline: {image:?}") };
         assert_eq!(k1, knots);
         let mirrored: Vec<[f64; 3]> = points.iter().map(|&[x, y, z]| [x, -y, z]).collect();
         assert_eq!(p1, &mirrored);
@@ -2088,31 +1571,17 @@ mod tests {
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let arc = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [10.0, 0.0, 0.0, 1.0],
-                [10.0 * w, 10.0 * w, 0.0, w],
-                [0.0, 10.0, 0.0, 1.0],
-            ],
+            homogeneous: vec![[10.0, 0.0, 0.0, 1.0], [10.0 * w, 10.0 * w, 0.0, w], [0.0, 10.0, 0.0, 1.0]],
         };
         let image = transform(&arc, &MIRROR_Y).unwrap();
-        let (
-            Curve::RationalSpline { knots, homogeneous },
-            Curve::RationalSpline {
-                knots: k1,
-                homogeneous: h1,
-            },
-        ) = (&arc, &image)
-        else {
+        let (Curve::RationalSpline { knots, homogeneous }, Curve::RationalSpline { knots: k1, homogeneous: h1 }) = (&arc, &image) else {
             panic!("a rational spline: {image:?}")
         };
         assert_eq!(k1, knots);
         for (p, q) in homogeneous.iter().zip(h1) {
             assert_eq!(q[3], p[3], "the weight");
             let mirrored = [p[0], -p[1], p[2]];
-            assert!(
-                q.iter().zip(mirrored).all(|(a, b)| (a - b).abs() < 1e-12),
-                "{q:?} against {mirrored:?}"
-            );
+            assert!(q.iter().zip(mirrored).all(|(a, b)| (a - b).abs() < 1e-12), "{q:?} against {mirrored:?}");
         }
     }
 
@@ -2120,20 +1589,10 @@ mod tests {
     fn a_motion_takes_rows_as_the_axes_images_and_row_3_as_the_move() {
         // A quarter turn about z (x to y, y to -x), then a move by (1, 2, 3): the convention of
         // `Body::transform`.
-        let turn = [
-            [0.0, 1.0, 0.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [1.0, 2.0, 3.0, 1.0],
-        ];
+        let turn = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 2.0, 3.0, 1.0]];
         let image = transform(&cv_curve(&SQUARE, 3).unwrap(), &turn).unwrap();
-        let Curve::Spline { points, .. } = &image else {
-            panic!("a spline: {image:?}")
-        };
-        let moved: Vec<[f64; 3]> = SQUARE
-            .iter()
-            .map(|&[x, y, z]| [1.0 - y, 2.0 + x, 3.0 + z])
-            .collect();
+        let Curve::Spline { points, .. } = &image else { panic!("a spline: {image:?}") };
+        let moved: Vec<[f64; 3]> = SQUARE.iter().map(|&[x, y, z]| [1.0 - y, 2.0 + x, 3.0 + z]).collect();
         assert_eq!(points, &moved);
     }
 
@@ -2141,10 +1600,7 @@ mod tests {
     fn a_closed_curve_stays_closed() {
         let c = crate::curve_fit::closed_cv_curve(&SQUARE, 3).unwrap();
         let image = transform(&c, &MIRROR_Y).unwrap();
-        let (Curve::Spline { knots, .. }, Curve::Spline { knots: k1, points }) = (&c, &image)
-        else {
-            panic!("a spline: {image:?}")
-        };
+        let (Curve::Spline { knots, .. }, Curve::Spline { knots: k1, points }) = (&c, &image) else { panic!("a spline: {image:?}") };
         assert_eq!(k1, knots);
         // points 0, 1 and 2 are repeated as 4, 5 and 6
         for (p, copy) in points.iter().zip(&points[4..]) {
@@ -2165,71 +1621,28 @@ mod tests {
         let mut nan = MIRROR_Y;
         nan[3][0] = f64::NAN;
         assert_eq!(transform(&c, &nan), Err(Error::Argument));
-        let line = Curve::Polyline {
-            points: vec![[0.0; 3], [1.0, 0.0, 0.0]],
-        };
-        let plane = solidcore_record::brep::Surface::Plane {
-            origin: [0.0; 3],
-            u_axis: [1.0, 0.0, 0.0],
-            v_axis: [0.0, 1.0, 0.0],
-        };
-        let traced = Curve::SurfaceIntersection {
-            surfaces: [Box::new(plane.clone()), Box::new(plane)],
-            leader: Box::new(line),
-            tolerance: 1e-5,
-        };
+        let line = Curve::Polyline { points: vec![[0.0; 3], [1.0, 0.0, 0.0]] };
+        let plane = solidcore_record::brep::Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
+        let traced = Curve::SurfaceIntersection { surfaces: [Box::new(plane.clone()), Box::new(plane)], leader: Box::new(line), tolerance: 1e-5 };
         check_curve(&traced, &mut Budget::input()).unwrap();
         assert_eq!(transform(&traced, &MIRROR_Y), Err(Error::Argument));
     }
 
     #[test]
     fn transformed_record_curves_reject_bad_input_and_invalid_images() {
-        let frame = solidcore_record::brep::Frame {
-            origin: [0.0; 3],
-            x_axis: [1.0, 0.0, 0.0],
-            y_axis: [0.0, 1.0, 0.0],
-        };
+        let frame = solidcore_record::brep::Frame { origin: [0.0; 3], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] };
         for curve in [
-            Curve::Line {
-                start: [f64::NAN, 0.0, 0.0],
-                end: [1.0; 3],
-            },
+            Curve::Line { start: [f64::NAN, 0.0, 0.0], end: [1.0; 3] },
             Curve::Polyline { points: vec![] },
-            Curve::Polyline {
-                points: vec![[0.0; 3]; 2],
-            },
-            Curve::Circle {
-                frame: frame.clone(),
-                radius: -1.0,
-            },
-            Curve::Circle {
-                frame: solidcore_record::brep::Frame {
-                    x_axis: [2.0, 0.0, 0.0],
-                    ..frame.clone()
-                },
-                radius: 1.0,
-            },
-            Curve::Ellipse {
-                frame: solidcore_record::brep::Frame {
-                    y_axis: [1.0, 0.0, 0.0],
-                    ..frame.clone()
-                },
-                radii: [1.0, 2.0],
-            },
+            Curve::Polyline { points: vec![[0.0; 3]; 2] },
+            Curve::Circle { frame: frame.clone(), radius: -1.0 },
+            Curve::Circle { frame: solidcore_record::brep::Frame { x_axis: [2.0, 0.0, 0.0], ..frame.clone() }, radius: 1.0 },
+            Curve::Ellipse { frame: solidcore_record::brep::Frame { y_axis: [1.0, 0.0, 0.0], ..frame.clone() }, radii: [1.0, 2.0] },
         ] {
-            assert_eq!(
-                transform(&curve, &MIRROR_Y),
-                Err(Error::Argument),
-                "{curve:?}"
-            );
+            assert_eq!(transform(&curve, &MIRROR_Y), Err(Error::Argument), "{curve:?}");
         }
-        let line = Curve::Line {
-            start: [0.0; 3],
-            end: [1e-6, 0.0, 0.0],
-        };
-        let polyline = Curve::Polyline {
-            points: vec![[0.0; 3], [1e-6, 0.0, 0.0]],
-        };
+        let line = Curve::Line { start: [0.0; 3], end: [1e-6, 0.0, 0.0] };
+        let polyline = Curve::Polyline { points: vec![[0.0; 3], [1e-6, 0.0, 0.0]] };
         let mut far = MIRROR_Y;
         far[3][0] = 1e12;
         // The matrix is regular, but translation rounds the distinct endpoints together.
@@ -2239,21 +1652,10 @@ mod tests {
         }
         far[3][0] = 2e12;
         for curve in [
-            Curve::Line {
-                start: [0.0; 3],
-                end: [1.0; 3],
-            },
-            Curve::Polyline {
-                points: vec![[0.0; 3], [1.0; 3]],
-            },
-            Curve::Circle {
-                frame: frame.clone(),
-                radius: 1.0,
-            },
-            Curve::Ellipse {
-                frame,
-                radii: [1.0, 2.0],
-            },
+            Curve::Line { start: [0.0; 3], end: [1.0; 3] },
+            Curve::Polyline { points: vec![[0.0; 3], [1.0; 3]] },
+            Curve::Circle { frame: frame.clone(), radius: 1.0 },
+            Curve::Ellipse { frame, radii: [1.0, 2.0] },
         ] {
             assert_eq!(transform(&curve, &far), Err(Error::Argument));
         }
@@ -2266,38 +1668,17 @@ mod tests {
     /// The side view, z = f(x) in the plane y = 0: a cubic Bézier curve whose control points
     /// are evenly spaced in x, so x = 9 t; its slope |dz/dx| at most 1 (its polygon's).
     fn side() -> Curve {
-        cv_curve(
-            &[
-                [0.0, 0.0, 0.0],
-                [3.0, 0.0, 2.0],
-                [6.0, 0.0, -1.0],
-                [9.0, 0.0, 1.0],
-            ],
-            3,
-        )
-        .unwrap()
+        cv_curve(&[[0.0, 0.0, 0.0], [3.0, 0.0, 2.0], [6.0, 0.0, -1.0], [9.0, 0.0, 1.0]], 3).unwrap()
     }
 
     /// The plan view, y = g(x) in the plane z = 0, x = shift - 3 + 15 t; |dy/dx| at most 0.6.
     fn plan(shift: f64) -> Curve {
-        cv_curve(
-            &[
-                [shift - 3.0, 1.0, 0.0],
-                [shift + 2.0, 4.0, 0.0],
-                [shift + 7.0, 2.0, 0.0],
-                [shift + 12.0, 5.0, 0.0],
-            ],
-            3,
-        )
-        .unwrap()
+        cv_curve(&[[shift - 3.0, 1.0, 0.0], [shift + 2.0, 4.0, 0.0], [shift + 7.0, 2.0, 0.0], [shift + 12.0, 5.0, 0.0]], 3).unwrap()
     }
 
     /// The point of the spline `c` at `t`, by the kernel's evaluator.
     fn at(c: &Curve, t: f64) -> [f64; 3] {
-        let p = net_of(c)
-            .unwrap()
-            .eval(t, solidcore::nurbs::knots::Side::Left)
-            .unwrap();
+        let p = net_of(c).unwrap().eval(t, solidcore::nurbs::knots::Side::Left).unwrap();
         [p.x, p.y, p.z]
     }
 
@@ -2308,51 +1689,31 @@ mod tests {
         assert!(!curves.is_empty());
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for c in &curves {
-            let (Curve::Spline { knots, .. } | Curve::RationalSpline { knots, .. }) = c else {
-                panic!("a spline: {c:?}")
-            };
+            let (Curve::Spline { knots, .. } | Curve::RationalSpline { knots, .. }) = c else { panic!("a spline: {c:?}") };
             let (t0, t1) = (knots[0], knots[knots.len() - 1]);
             for i in 0..=64 {
                 let x = at(c, t0 + (t1 - t0) * f64::from(i) / 64.0);
-                assert!(
-                    (-APPROX_TOL..=9.0 + APPROX_TOL).contains(&x[0]),
-                    "past the side view: {x:?}"
-                );
+                assert!((-APPROX_TOL..=9.0 + APPROX_TOL).contains(&x[0]), "past the side view: {x:?}");
                 (lo, hi) = (lo.min(x[0]), hi.max(x[0]));
                 // On the side view's extrusion along y: a gap measured along z is at most the
                 // distance times sqrt(1 + slope²), below 1 + slope, the slope at most 1.
                 let on_a = at(&a, (x[0] / 9.0).clamp(0.0, 1.0));
-                assert!(
-                    (on_a[2] - x[2]).abs() <= 2.0 * APPROX_TOL,
-                    "{x:?} against {on_a:?}"
-                );
+                assert!((on_a[2] - x[2]).abs() <= 2.0 * APPROX_TOL, "{x:?} against {on_a:?}");
                 // On the plan view's extrusion along z, the slope at most 0.6.
                 let on_b = at(&b, (x[0] + 3.0) / 15.0);
-                assert!(
-                    (on_b[1] - x[1]).abs() <= 1.6 * APPROX_TOL,
-                    "{x:?} against {on_b:?}"
-                );
+                assert!((on_b[1] - x[1]).abs() <= 1.6 * APPROX_TOL, "{x:?} against {on_b:?}");
             }
         }
         // The whole of the side view's run is seen.
-        assert!(
-            lo <= APPROX_TOL && hi >= 9.0 - APPROX_TOL,
-            "from {lo} to {hi}"
-        );
+        assert!(lo <= APPROX_TOL && hi >= 9.0 - APPROX_TOL, "from {lo} to {hi}");
     }
 
     /// A side view in y = 0 (seen along y) and a plan view in z = 0 (seen along z) at model
     /// scale, about 170 mm across: quadratic Bézier curves, both increasing in x.
-    const SIDE_Q: [[f64; 3]; 3] = [
-        [-92.06693847750134, 0.0, -39.76423812596792],
-        [0.0, 0.0, 18.451591211372346],
-        [73.55298836314594, 0.0, 15.024361734430357],
-    ];
-    const PLAN_Q: [[f64; 3]; 3] = [
-        [-16.758544054811637, -82.27159357644084, 0.0],
-        [42.459806193714414, -83.42331426400659, 0.0],
-        [76.37870944288886, -34.86770213654586, 0.0],
-    ];
+    const SIDE_Q: [[f64; 3]; 3] =
+        [[-92.06693847750134, 0.0, -39.76423812596792], [0.0, 0.0, 18.451591211372346], [73.55298836314594, 0.0, 15.024361734430357]];
+    const PLAN_Q: [[f64; 3]; 3] =
+        [[-16.758544054811637, -82.27159357644084, 0.0], [42.459806193714414, -83.42331426400659, 0.0], [76.37870944288886, -34.86770213654586, 0.0]];
 
     /// The point of the quadratic Bézier curve `q` at `t` and its derivative, in Bernstein's
     /// form (none of the kernel's evaluators).
@@ -2360,8 +1721,7 @@ mod tests {
         let (b0, b1, b2) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
         (
             [0, 1, 2].map(|i| b0 * q[0][i] + b1 * q[1][i] + b2 * q[2][i]),
-            [0, 1, 2]
-                .map(|i| 2.0 * (1.0 - t) * (q[1][i] - q[0][i]) + 2.0 * t * (q[2][i] - q[1][i])),
+            [0, 1, 2].map(|i| 2.0 * (1.0 - t) * (q[1][i] - q[0][i]) + 2.0 * t * (q[2][i] - q[1][i])),
         )
     }
 
@@ -2406,10 +1766,7 @@ mod tests {
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for c in &curves {
             let (knots, pw): (&[f64], Vec<[f64; 4]>) = match c {
-                Curve::Spline { knots, points } => (
-                    knots,
-                    points.iter().map(|&[x, y, z]| [x, y, z, 1.0]).collect(),
-                ),
+                Curve::Spline { knots, points } => (knots, points.iter().map(|&[x, y, z]| [x, y, z, 1.0]).collect()),
                 Curve::RationalSpline { knots, homogeneous } => (knots, homogeneous.clone()),
                 _ => panic!("a spline: {c:?}"),
             };
@@ -2423,24 +1780,14 @@ mod tests {
                 // checks its spans at interior samples.
                 let (q, d) = bernstein(&SIDE_Q, at_x(&SIDE_Q, x[0]));
                 let allowed = 2.0 * APPROX_TOL * (1.0 + (d[2] / d[0]).abs());
-                assert!(
-                    (q[2] - x[2]).abs() <= allowed,
-                    "off the side view: {x:?} against {q:?}"
-                );
+                assert!((q[2] - x[2]).abs() <= allowed, "off the side view: {x:?} against {q:?}");
                 let (q, d) = bernstein(&PLAN_Q, at_x(&PLAN_Q, x[0]));
                 let allowed = 2.0 * APPROX_TOL * (1.0 + (d[1] / d[0]).abs());
-                assert!(
-                    (q[1] - x[1]).abs() <= allowed,
-                    "off the plan view: {x:?} against {q:?}"
-                );
+                assert!((q[1] - x[1]).abs() <= allowed, "off the plan view: {x:?} against {q:?}");
             }
         }
         // The overlap of the two runs is seen: from the plan view's start to the side view's end.
-        assert!(
-            (lo - PLAN_Q[0][0]).abs() <= 2.0 * APPROX_TOL
-                && (hi - SIDE_Q[2][0]).abs() <= 2.0 * APPROX_TOL,
-            "from {lo} to {hi}"
-        );
+        assert!((lo - PLAN_Q[0][0]).abs() <= 2.0 * APPROX_TOL && (hi - SIDE_Q[2][0]).abs() <= 2.0 * APPROX_TOL, "from {lo} to {hi}");
     }
 
     #[test]
@@ -2449,23 +1796,11 @@ mod tests {
         let y = [0.0, 1.0, 0.0];
         assert_eq!(two_view(&a, y, &b, [0.0, -2.0, 0.0]), Err(Error::Argument));
         assert_eq!(two_view(&a, y, &b, [0.0; 3]), Err(Error::Argument));
-        assert_eq!(
-            two_view(&a, y, &b, [f64::NAN, 0.0, 1.0]),
-            Err(Error::Argument)
-        );
-        let line = Curve::Line {
-            start: [0.0; 3],
-            end: [1.0; 3],
-        };
-        assert_eq!(
-            two_view(&line, y, &b, [0.0, 0.0, 1.0]),
-            Err(Error::Argument)
-        );
+        assert_eq!(two_view(&a, y, &b, [f64::NAN, 0.0, 1.0]), Err(Error::Argument));
+        let line = Curve::Line { start: [0.0; 3], end: [1.0; 3] };
+        assert_eq!(two_view(&line, y, &b, [0.0, 0.0, 1.0]), Err(Error::Argument));
         // The plan view moved to x in [20, 35], past the side view's [0, 9].
-        assert_eq!(
-            two_view(&a, y, &plan(23.0), [0.0, 0.0, 1.0]),
-            Err(Error::Empty)
-        );
+        assert_eq!(two_view(&a, y, &plan(23.0), [0.0, 0.0, 1.0]), Err(Error::Empty));
     }
 
     #[test]
@@ -2475,11 +1810,7 @@ mod tests {
         let (cx, cy, cz) = (1.0, 2.0, 3.0);
         let arc = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [cx + 10.0, cy, cz, 1.0],
-                [(cx + 10.0) * w, (cy + 10.0) * w, cz * w, w],
-                [cx, cy + 10.0, cz, 1.0],
-            ],
+            homogeneous: vec![[cx + 10.0, cy, cz, 1.0], [(cx + 10.0) * w, (cy + 10.0) * w, cz * w, w], [cx, cy + 10.0, cz, 1.0]],
         };
         let comb = curve_comb(&arc, [0.0, 1.0], 9).unwrap();
         assert_eq!(comb.len(), 9);
@@ -2488,12 +1819,7 @@ mod tests {
             let r2 = to_centre.iter().map(|x| x * x).sum::<f64>();
             assert!((r2 - 100.0).abs() < 1e-7, "on the arc: r² = {r2}");
             for (k, d) in t.curvature.iter().zip(to_centre) {
-                assert!(
-                    (k - d / 100.0).abs() < 1e-9,
-                    "κ N = (centre - p) / r²: {:?} at {:?}",
-                    t.curvature,
-                    t.at
-                );
+                assert!((k - d / 100.0).abs() < 1e-9, "κ N = (centre - p) / r²: {:?} at {:?}", t.curvature, t.at);
             }
         }
     }
@@ -2503,36 +1829,20 @@ mod tests {
         let line = cv_curve(&[[0.0; 3], [5.0, 5.0, 0.0], [10.0, 10.0, 0.0]], 2).unwrap();
         let comb = curve_comb(&line, [0.0, 1.0], 5).unwrap();
         assert_eq!(comb.len(), 5);
-        assert!(
-            comb.iter()
-                .all(|t| t.curvature.iter().all(|k| k.abs() < 1e-12)),
-            "{comb:?}"
-        );
-        assert_eq!(
-            curve_comb(&line, [0.0, 1.0], MIN_COMB_TEETH - 1),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            curve_comb(&line, [0.0, 1.0], MAX_COMB_TEETH + 1),
-            Err(Error::Argument)
-        );
+        assert!(comb.iter().all(|t| t.curvature.iter().all(|k| k.abs() < 1e-12)), "{comb:?}");
+        assert_eq!(curve_comb(&line, [0.0, 1.0], MIN_COMB_TEETH - 1), Err(Error::Argument));
+        assert_eq!(curve_comb(&line, [0.0, 1.0], MAX_COMB_TEETH + 1), Err(Error::Argument));
         assert_eq!(curve_comb(&line, [0.0, f64::NAN], 5), Err(Error::Argument));
     }
 
     /// The distance from `a` to `b`.
     fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
-        a.iter()
-            .zip(b)
-            .map(|(x, y)| (x - y) * (x - y))
-            .sum::<f64>()
-            .sqrt()
+        a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f64>().sqrt()
     }
 
     /// `c`'s degree, control point count and knots, for a rational spline.
     fn rational(c: &Curve) -> (usize, &[[f64; 4]], &[f64]) {
-        let Curve::RationalSpline { knots, homogeneous } = c else {
-            panic!("a rational spline: {c:?}")
-        };
+        let Curve::RationalSpline { knots, homogeneous } = c else { panic!("a rational spline: {c:?}") };
         (knots.len() - homogeneous.len() - 1, homogeneous, knots)
     }
 
@@ -2542,10 +1852,7 @@ mod tests {
         for i in 0..=256 {
             let p = at(c, f64::from(i) / 256.0);
             let r = dist(p, centre);
-            assert!(
-                (r - radius).abs() <= tol,
-                "at {i}: radius {r}, not {radius}"
-            );
+            assert!((r - radius).abs() <= tol, "at {i}: radius {r}, not {radius}");
             let off: f64 = (0..3).map(|j| (p[j] - centre[j]) * normal[j]).sum();
             assert!(off.abs() <= tol, "at {i}: {off} off the plane");
         }
@@ -2559,10 +1866,7 @@ mod tests {
         assert_eq!(degree, 2);
         assert_eq!((knots[0], knots[knots.len() - 1]), (0.0, 1.0));
         let (first, last) = (cvs[0], cvs[cvs.len() - 1]);
-        assert!(
-            first.iter().zip(last).all(|(a, b)| (a - b).abs() < 1e-12),
-            "closed: {first:?} and {last:?}"
-        );
+        assert!(first.iter().zip(last).all(|(a, b)| (a - b).abs() < 1e-12), "closed: {first:?} and {last:?}");
         on_circle(&c, centre, [0.0, 0.0, 1.0], 5.0, 1e-12 * 10.0);
         // It starts on the reference and turns anticlockwise about the normal: a quarter of
         // the way round it is on y.
@@ -2592,10 +1896,7 @@ mod tests {
         assert_eq!(circle(o, z, [0.0, 0.0, -3.0], 1.0), Err(Error::Argument));
         // the reference is not projected into the plane
         assert_eq!(circle(o, z, [1.0, 0.0, 1.0], 1.0), Err(Error::Argument));
-        assert_eq!(
-            circle([f64::NAN, 0.0, 0.0], z, x, 1.0),
-            Err(Error::Argument)
-        );
+        assert_eq!(circle([f64::NAN, 0.0, 0.0], z, x, 1.0), Err(Error::Argument));
     }
 
     #[test]
@@ -2606,10 +1907,7 @@ mod tests {
         let (degree, cvs, _) = rational(&c);
         assert_eq!(degree, 2);
         let (first, last) = (cvs[0], cvs[cvs.len() - 1]);
-        assert!(
-            first.iter().zip(last).all(|(a, b)| (a - b).abs() < 1e-12),
-            "closed: {first:?} and {last:?}"
-        );
+        assert!(first.iter().zip(last).all(|(a, b)| (a - b).abs() < 1e-12), "closed: {first:?} and {last:?}");
         on_circle(&c, [5.0, 5.0, 2.0], [0.0, 0.0, 1.0], 50f64.sqrt(), 1e-11);
         assert!(dist(at(&c, 0.0), picks[0]) < 1e-11);
         assert!(dist(at(&c, 1.0), picks[0]) < 1e-11);
@@ -2618,12 +1916,7 @@ mod tests {
     #[test]
     fn an_arc_through_three_points_runs_from_the_first_through_the_second_to_the_third() {
         // A half circle over the top, and three quarters round through the top and the left.
-        let (east, north, west, south) = (
-            [10.0, 0.0, 0.0],
-            [0.0, 10.0, 0.0],
-            [-10.0, 0.0, 0.0],
-            [0.0, -10.0, 0.0],
-        );
+        let (east, north, west, south) = ([10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [-10.0, 0.0, 0.0], [0.0, -10.0, 0.0]);
         let half = arc_through([east, north, west]).unwrap();
         assert_eq!(rational(&half).0, 2);
         on_circle(&half, [0.0; 3], [0.0, 0.0, 1.0], 10.0, 1e-11);
@@ -2638,14 +1931,8 @@ mod tests {
         assert!(dist(at(&most, 0.0), east) < 1e-11);
         assert!(dist(at(&most, 1.0), south) < 1e-11);
         let samples: Vec<[f64; 3]> = (0..=256).map(|i| at(&most, f64::from(i) / 256.0)).collect();
-        assert!(
-            samples.iter().any(|p| dist(*p, west) < 0.5),
-            "through the west"
-        );
-        assert!(
-            samples.iter().all(|p| p[0] < 1e-11 || p[1] > -1e-11),
-            "not the south-east"
-        );
+        assert!(samples.iter().any(|p| dist(*p, west) < 0.5), "through the west");
+        assert!(samples.iter().all(|p| p[0] < 1e-11 || p[1] > -1e-11), "not the south-east");
     }
 
     #[test]
@@ -2661,20 +1948,11 @@ mod tests {
     }
 
     /// A cubic of six control points, two interior knots, bending both ways.
-    const WAVE: [[f64; 3]; 6] = [
-        [0.0, 0.0, 0.0],
-        [1.0, 2.0, 0.0],
-        [2.0, -1.0, 0.0],
-        [3.0, 3.0, 0.0],
-        [4.0, 0.0, 1.0],
-        [5.0, 1.0, 0.0],
-    ];
+    const WAVE: [[f64; 3]; 6] = [[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [2.0, -1.0, 0.0], [3.0, 3.0, 0.0], [4.0, 0.0, 1.0], [5.0, 1.0, 0.0]];
 
     /// The domain of a clamped spline: its first and last knot.
     fn domain(c: &Curve) -> [f64; 2] {
-        let (Curve::Spline { knots, .. } | Curve::RationalSpline { knots, .. }) = c else {
-            panic!("a spline: {c:?}")
-        };
+        let (Curve::Spline { knots, .. } | Curve::RationalSpline { knots, .. }) = c else { panic!("a spline: {c:?}") };
         [knots[0], knots[knots.len() - 1]]
     }
 
@@ -2686,9 +1964,7 @@ mod tests {
     /// The arc length of `c` from `a` to `b`, by the kernel, within [`MEASURE`] of the piece's
     /// box diagonal.
     fn length(c: &Curve, a: f64, b: f64) -> solidcore::Result<f64> {
-        net_of(c)
-            .unwrap()
-            .arc_length(a, b, MEASURE, ToleranceKind::Relative)
+        net_of(c).unwrap().arc_length(a, b, MEASURE, ToleranceKind::Relative)
     }
 
     /// The point, first and second derivative of `c` at `t`, from the side `side`.
@@ -2715,10 +1991,7 @@ mod tests {
         assert_eq!(lo, 0.0);
         assert!(hi > 1.0, "{hi}");
         let grown = length(&longer, 1.0, hi);
-        assert!(
-            matches!(grown, Ok(l) if (l - 2.0).abs() < 1e-9),
-            "{grown:?}"
-        );
+        assert!(matches!(grown, Ok(l) if (l - 2.0).abs() < 1e-9), "{grown:?}");
         // Straight on from the end along P5 - P4 = (1, 1, -1) / sqrt 3, the clamped end's tangent.
         let end = WAVE[5];
         let s = 1.0 / 3f64.sqrt();
@@ -2745,10 +2018,7 @@ mod tests {
         // the kernel's stop: within 3 % of the length asked; the measure within MEASURE of
         // the piece's diagonal, at most its length
         let grown = length(&longer, lo, 0.0);
-        assert!(
-            matches!(grown, Ok(l) if (l - 1.5).abs() <= 0.03 * 1.5 + MEASURE * 1.6),
-            "{grown:?}"
-        );
+        assert!(matches!(grown, Ok(l) if (l - 1.5).abs() <= 0.03 * 1.5 + MEASURE * 1.6), "{grown:?}");
         // The start span's polynomial carries on: the point and its first two derivatives at
         // the old start are the same from the extension's side as on the curve.
         let (was, now) = (jet(&c, 0.0, Side::Right), jet(&longer, 0.0, Side::Left));
@@ -2767,20 +2037,13 @@ mod tests {
         assert!(lo < 0.0 && hi > 1.0, "{lo} {hi}");
         for (a, b) in [(lo, 0.0), (1.0, hi)] {
             let grown = length(&longer, a, b);
-            assert!(
-                matches!(grown, Ok(l) if (l - 1.0).abs() < 1e-9),
-                "{grown:?}"
-            );
+            assert!(matches!(grown, Ok(l) if (l - 1.0).abs() < 1e-9), "{grown:?}");
         }
         // a rational arc keeps its circle under the extension
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let arc = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [10.0, 0.0, 0.0, 1.0],
-                [10.0 * w, 10.0 * w, 0.0, w],
-                [0.0, 10.0, 0.0, 1.0],
-            ],
+            homogeneous: vec![[10.0, 0.0, 0.0, 1.0], [10.0 * w, 10.0 * w, 0.0, w], [0.0, 10.0, 0.0, 1.0]],
         };
         let more = extend_curve(&arc, CurveEndAt::End, 3.0, CurveExtension::Natural).unwrap();
         assert!(matches!(more, Curve::RationalSpline { .. }));
@@ -2788,10 +2051,7 @@ mod tests {
         let [_, hi] = domain(&more);
         for i in 0..=20 {
             let p = at(&more, 1.0 + (hi - 1.0) * f64::from(i) / 20.0);
-            assert!(
-                (dist(p, [0.0; 3]) - 10.0).abs() < 1e-9,
-                "{p:?} off the circle"
-            );
+            assert!((dist(p, [0.0; 3]) - 10.0).abs() < 1e-9, "{p:?} off the circle");
         }
     }
 
@@ -2799,37 +2059,16 @@ mod tests {
     fn a_closed_curve_or_a_bad_length_is_not_extended() {
         let c = cv_curve(&WAVE, 3).unwrap();
         for l in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(
-                extend_curve(&c, CurveEndAt::End, l, CurveExtension::Linear),
-                Err(Error::Argument),
-                "{l}"
-            );
+            assert_eq!(extend_curve(&c, CurveEndAt::End, l, CurveExtension::Linear), Err(Error::Argument), "{l}");
         }
         let periodic = crate::curve_fit::closed_cv_curve(&SQUARE, 3).unwrap();
-        assert_eq!(
-            extend_curve(&periodic, CurveEndAt::End, 1.0, CurveExtension::Natural),
-            Err(Error::Argument)
-        );
+        assert_eq!(extend_curve(&periodic, CurveEndAt::End, 1.0, CurveExtension::Natural), Err(Error::Argument));
         let mut ring = SQUARE.to_vec();
         ring.push(SQUARE[0]);
         let clamped_ring = cv_curve(&ring, 3).unwrap();
-        assert_eq!(
-            extend_curve(
-                &clamped_ring,
-                CurveEndAt::Start,
-                1.0,
-                CurveExtension::Linear
-            ),
-            Err(Error::Argument)
-        );
-        let line = Curve::Line {
-            start: [0.0; 3],
-            end: [1.0; 3],
-        };
-        assert_eq!(
-            extend_curve(&line, CurveEndAt::End, 1.0, CurveExtension::Linear),
-            Err(Error::Argument)
-        );
+        assert_eq!(extend_curve(&clamped_ring, CurveEndAt::Start, 1.0, CurveExtension::Linear), Err(Error::Argument));
+        let line = Curve::Line { start: [0.0; 3], end: [1.0; 3] };
+        assert_eq!(extend_curve(&line, CurveEndAt::End, 1.0, CurveExtension::Linear), Err(Error::Argument));
     }
 }
 
@@ -2851,21 +2090,14 @@ mod tests {
 /// distance from `curve` strays past `tolerance`; [`Error::Record`] for a curve the record cannot
 /// hold; the kernel's refusals otherwise (a radius that reaches the centre of a bend: the pipe's
 /// wall would fold through itself); those of [`crate::Body::from_record`].
-pub fn tube_on_surface(
-    curve: &Curve,
-    sheet: &solidcore_record::brep::Brep,
-    radius: f64,
-    tolerance: f64,
-) -> Result<Vec<Curve>> {
+pub fn tube_on_surface(curve: &Curve, sheet: &solidcore_record::brep::Brep, radius: f64, tolerance: f64) -> Result<Vec<Curve>> {
     use solidcore::query::deviation::distance_deviation;
     use solidcore::sweep::api_brep::create_pipe_sweep;
     let positive = |x: f64| x.is_finite() && x > 0.0;
     if !positive(radius) || !coord_ok(&[radius]) || !positive(tolerance) {
         return Err(Error::Argument);
     }
-    if matches!(curve, Curve::SurfaceIntersection { .. })
-        || check_curve(curve, &mut Budget::input()).is_err()
-    {
+    if matches!(curve, Curve::SurfaceIntersection { .. }) || check_curve(curve, &mut Budget::input()).is_err() {
         return Err(Error::Argument);
     }
     let range = own_range(curve).ok_or(Error::Argument)?;
@@ -2888,9 +2120,7 @@ pub fn tube_on_surface(
         };
         let natural = made.curve.natural_interval();
         if natural.min() != made.interval.min() || natural.max() != made.interval.max() {
-            return Ok(Err(Error::Unsupported(
-                "a curve whose kernel form runs past its record's interval (a line: give it as a spline)",
-            )));
+            return Ok(Err(Error::Unsupported("a curve whose kernel form runs past its record's interval (a line: give it as a spline)")));
         }
         let path = made.curve;
         let pipe = match create_pipe_sweep(k, radius, Some(&path), false) {
@@ -2903,15 +2133,7 @@ pub fn tube_on_surface(
             let Some(wall_surface) = wall_face.surface.clone() else {
                 continue;
             };
-            let met = match wall_surface.global_surface_intersect(
-                k,
-                &wall_face.uv_domain,
-                &surface,
-                &domain,
-                [true, true],
-                Some(tolerance),
-                None,
-            ) {
+            let met = match wall_surface.global_surface_intersect(k, &wall_face.uv_domain, &surface, &domain, [true, true], Some(tolerance), None) {
                 Ok(met) => met,
                 Err(e) => return Ok(Err(crate::error::status(e))),
             };
@@ -2924,10 +2146,7 @@ pub fn tube_on_surface(
         for c in &found {
             let measured = distance_deviation(k, c, &path, radius, OFFSET_STATIONS)?;
             if measured.worst > tolerance {
-                return Ok(Err(Error::OffsetPastTolerance {
-                    tolerance,
-                    worst: measured.worst,
-                }));
+                return Ok(Err(Error::OffsetPastTolerance { tolerance, worst: measured.worst }));
             }
             let held = solidcore::curve::from_parameters::record_of(k, c, &c.natural_interval())?;
             match solidcore_convert::record_curve(held.curve) {
@@ -2983,29 +2202,18 @@ pub struct PlanarOffset {
 /// [`Error::Empty`] when no offset is left; [`Error::OffsetPastTolerance`] for an offset whose
 /// measured distance strays past `tolerance`; [`Error::Record`] for a piece the record cannot
 /// hold; the kernel's refusals otherwise.
-pub fn offset_planar(
-    curve: &Curve,
-    distance: f64,
-    side: OffsetSide,
-    tolerance: f64,
-) -> Result<PlanarOffset> {
-    use solidcore::curve::composite_curve::{
-        CompositeCurve, OffsetCornerType, OffsetDirection, OffsetParams,
-    };
+pub fn offset_planar(curve: &Curve, distance: f64, side: OffsetSide, tolerance: f64) -> Result<PlanarOffset> {
+    use solidcore::curve::composite_curve::{CompositeCurve, OffsetCornerType, OffsetDirection, OffsetParams};
     use solidcore::query::deviation::distance_deviation;
     let positive = |x: f64| x.is_finite() && x > 0.0;
     if !positive(distance) || !coord_ok(&[distance]) || !positive(tolerance) {
         return Err(Error::Argument);
     }
-    if matches!(curve, Curve::SurfaceIntersection { .. })
-        || check_curve(curve, &mut Budget::input()).is_err()
-    {
+    if matches!(curve, Curve::SurfaceIntersection { .. }) || check_curve(curve, &mut Budget::input()).is_err() {
         return Err(Error::Argument);
     }
     let Some(plane) = crate::curve_plane::plane_of(std::slice::from_ref(curve))? else {
-        return Err(Error::Unsupported(
-            "the curve lies in no one plane: a planar offset needs a curve that spans a plane",
-        ));
+        return Err(Error::Unsupported("the curve lies in no one plane: a planar offset needs a curve that spans a plane"));
     };
     let range = own_range(curve).ok_or(Error::Argument)?;
     let record = solidcore_convert::curve(curve).map_err(|_| Error::Argument)?;
@@ -3031,9 +2239,7 @@ pub fn offset_planar(
         };
         let natural = made.curve.natural_interval();
         if natural.min() != made.interval.min() || natural.max() != made.interval.max() {
-            return Ok(Err(Error::Unsupported(
-                "a curve whose kernel form runs past its record's interval",
-            )));
+            return Ok(Err(Error::Unsupported("a curve whose kernel form runs past its record's interval")));
         }
         let source = made.curve;
         let composite = CompositeCurve::with_curves(3, vec![source.clone()], false, None, None)?;
@@ -3046,11 +2252,7 @@ pub fn offset_planar(
         for piece in &pieces {
             let measured = distance_deviation(k, &piece.curve, &source, distance, OFFSET_STATIONS)?;
             worst = worst.max(measured.worst);
-            let held = solidcore::curve::from_parameters::record_of(
-                k,
-                &piece.curve,
-                &piece.curve.natural_interval(),
-            )?;
+            let held = solidcore::curve::from_parameters::record_of(k, &piece.curve, &piece.curve.natural_interval())?;
             match solidcore_convert::record_curve(held.curve) {
                 Ok(c) => curves.push(c),
                 Err(Invalid(why)) => return Ok(Err(Error::Record(why.to_owned()))),
@@ -3059,11 +2261,7 @@ pub fn offset_planar(
         if worst > tolerance {
             return Ok(Err(Error::OffsetPastTolerance { tolerance, worst }));
         }
-        Ok(Ok(PlanarOffset {
-            curves,
-            normal: plane.normal,
-            deviation: worst,
-        }))
+        Ok(Ok(PlanarOffset { curves, normal: plane.normal, deviation: worst }))
     })?
 }
 
@@ -3121,14 +2319,12 @@ pub fn offset_on_surface_over(
     side: OffsetSide,
     tolerance: f64,
 ) -> Result<SurfaceOffset> {
-    use solidcore::curve::geodesic_offset::{geodesic_offset, Side};
+    use solidcore::curve::geodesic_offset::{Side, geodesic_offset};
     let positive = |x: f64| x.is_finite() && x > 0.0;
     if !positive(distance) || !coord_ok(&[distance]) || !positive(tolerance) {
         return Err(Error::Argument);
     }
-    if matches!(curve, Curve::SurfaceIntersection { .. })
-        || check_curve(curve, &mut Budget::input()).is_err()
-    {
+    if matches!(curve, Curve::SurfaceIntersection { .. }) || check_curve(curve, &mut Budget::input()).is_err() {
         return Err(Error::Argument);
     }
     if check_interval(&range, curve.natural()).is_err() {
@@ -3153,35 +2349,16 @@ pub fn offset_on_surface_over(
             Err(SolidError::InvalidInput { .. }) => return Ok(Err(Error::Argument)),
             Err(e) => return Err(e),
         };
-        let offset = match geodesic_offset(
-            k,
-            surface,
-            &face.uv_domain,
-            &made.curve,
-            &made.interval,
-            distance,
-            side,
-            tolerance,
-        ) {
+        let offset = match geodesic_offset(k, surface, &face.uv_domain, &made.curve, &made.interval, distance, side, tolerance) {
             Ok(o) => o,
             Err(e) => return Ok(Err(crate::error::status(e))),
         };
         if offset.worst > tolerance {
-            return Ok(Err(Error::OffsetPastTolerance {
-                tolerance,
-                worst: offset.worst,
-            }));
+            return Ok(Err(Error::OffsetPastTolerance { tolerance, worst: offset.worst }));
         }
-        let held = solidcore::curve::from_parameters::record_of(
-            k,
-            &offset.curve,
-            &offset.curve.natural_interval(),
-        )?;
+        let held = solidcore::curve::from_parameters::record_of(k, &offset.curve, &offset.curve.natural_interval())?;
         Ok(match solidcore_convert::record_curve(held.curve) {
-            Ok(c) => Ok(SurfaceOffset {
-                curve: c,
-                deviation: offset.worst,
-            }),
+            Ok(c) => Ok(SurfaceOffset { curve: c, deviation: offset.worst }),
             Err(Invalid(why)) => Err(Error::Record(why.to_owned())),
         })
     })?

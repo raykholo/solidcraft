@@ -10,12 +10,7 @@ pub struct EndpointIncidence2(KernelIndex);
 impl EndpointIncidence2 {
     /// Index labelled endpoint pairs with a positive finite distance tolerance.
     pub fn new(edges: impl IntoIterator<Item = (usize, [Vec2; 2])>, tolerance: f64) -> Self {
-        Self(KernelIndex::new(
-            edges
-                .into_iter()
-                .map(|(edge, points)| (edge, points.map(vec2))),
-            tolerance,
-        ))
+        Self(KernelIndex::new(edges.into_iter().map(|(edge, points)| (edge, points.map(vec2))), tolerance))
     }
 
     /// Return exactly two distinct incident edge labels, using the kernel's

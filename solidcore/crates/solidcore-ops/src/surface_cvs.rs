@@ -6,36 +6,29 @@
 //! and so is which control points are one point and move together (a closed surface's seam, a
 //! pole). Ops checks the record and converts.
 
+use solidcore::SolidError;
+use solidcore::Vec3;
 use solidcore::nurbs::b_spline_surface::BSplineSurface;
 use solidcore::nurbs::crv_basic::Boundary;
 use solidcore::nurbs::crv_fit::p1::approx_knots;
 use solidcore::nurbs::geom::Rectangle;
-use solidcore::nurbs::knots::{clamped_uniform, is_periodic, KnotVector, Side};
+use solidcore::nurbs::knots::{KnotVector, Side, clamped_uniform, is_periodic};
 use solidcore::nurbs::math::{CPoint, NOW};
 use solidcore::nurbs::net_check::check_net;
-pub use solidcore::nurbs::net_check::{
-    CreaseRun, GapLaw, GapOutlier, GapTrend, NearPair, NetFindings, RunGap,
-};
+pub use solidcore::nurbs::net_check::{CreaseRun, GapLaw, GapOutlier, GapTrend, NearPair, NetFindings, RunGap};
 pub use solidcore::nurbs::srf_basic::Direction;
-use solidcore::nurbs::srf_basic::{
-    falloff_weight as kernel_falloff, FalloffShape, Surface as NurbSurface,
-};
+use solidcore::nurbs::srf_basic::{FalloffShape, Surface as NurbSurface, falloff_weight as kernel_falloff};
 use solidcore::nurbs::srf_deviation::certified_distance;
-use solidcore::nurbs::srf_match::{match_boundary, match_plane as kernel_match_plane};
 pub use solidcore::nurbs::srf_match::{MatchOrder, MatchRows, SeamBounds};
+use solidcore::nurbs::srf_match::{match_boundary, match_plane as kernel_match_plane};
 pub use solidcore::nurbs::srf_seam::SeamMismatch;
-use solidcore::nurbs::srf_seam::{seam_twins, Seam};
+use solidcore::nurbs::srf_seam::{Seam, seam_twins};
 use solidcore::nurbs::srf_tool::p3::remove_all_knots;
-use solidcore::SolidError;
-use solidcore::Vec3;
-use solidcore_record::brep::{
-    knot_domain, Brep, Curve, Curve2, Face, Loop, Natural, OrientedEdge, Shell, Surface,
-    MAX_SPLINE_DEGREE,
-};
+use solidcore_record::brep::{Brep, Curve, Curve2, Face, Loop, MAX_SPLINE_DEGREE, Natural, OrientedEdge, Shell, Surface, knot_domain};
 
 use std::borrow::Cow;
-use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
 use solidcore::topology::brep::sheet::editable_sheet;
 use solidcore::topology::face::p1::calculate_uv_domain_from_uv_trim_curves;
@@ -99,10 +92,7 @@ pub(crate) fn editable(sheet: &Brep) -> Result<Cow<'_, Brep>> {
     let [face] = sheet.faces.as_slice() else {
         return Ok(Cow::Borrowed(sheet));
     };
-    let spline = matches!(
-        face.surface,
-        Surface::Spline { .. } | Surface::RationalSpline { .. }
-    );
+    let spline = matches!(face.surface, Surface::Spline { .. } | Surface::RationalSpline { .. });
     if spline && face.nurbs.is_none() {
         return Ok(Cow::Borrowed(sheet));
     }
@@ -279,67 +269,28 @@ fn surface_kind(surface: &Surface) -> &'static str {
 /// # Errors
 /// [`NetRefusal`]: a face past the list, one not on a B-spline surface of its own, a net of more
 /// than `max_points` points, or a surface the kernel does not read.
-pub fn face_surface_net(
-    body: &Brep,
-    face: usize,
-    max_points: usize,
-) -> std::result::Result<FaceNet, NetRefusal> {
+pub fn face_surface_net(body: &Brep, face: usize, max_points: usize) -> std::result::Result<FaceNet, NetRefusal> {
     face_spline(body, face, max_points).map(|(read, _)| read)
 }
 
 /// The face record `face` of `body` and the knots and net of the B-spline surface of its own it
 /// lies on, refused as [`face_surface_net`] refuses.
 #[allow(clippy::type_complexity)]
-fn face_record_net(
-    body: &Brep,
-    face: usize,
-) -> std::result::Result<(&Face, &[f64], &[f64], RecordNet<'_>), NetRefusal> {
-    let f = body.faces.get(face).ok_or(NetRefusal::NoFace {
-        face,
-        faces: body.faces.len(),
-    })?;
+fn face_record_net(body: &Brep, face: usize) -> std::result::Result<(&Face, &[f64], &[f64], RecordNet<'_>), NetRefusal> {
+    let f = body.faces.get(face).ok_or(NetRefusal::NoFace { face, faces: body.faces.len() })?;
     match (&f.surface, &f.nurbs) {
-        (
-            Surface::Spline {
-                u_knots,
-                v_knots,
-                points,
-            },
-            None,
-        ) => Ok((f, u_knots, v_knots, RecordNet::Plain(points))),
-        (
-            Surface::RationalSpline {
-                u_knots,
-                v_knots,
-                homogeneous,
-            },
-            None,
-        ) => Ok((f, u_knots, v_knots, RecordNet::Rational(homogeneous))),
-        (s, _) => Err(NetRefusal::NotSpline {
-            kind: surface_kind(s),
-        }),
+        (Surface::Spline { u_knots, v_knots, points }, None) => Ok((f, u_knots, v_knots, RecordNet::Plain(points))),
+        (Surface::RationalSpline { u_knots, v_knots, homogeneous }, None) => Ok((f, u_knots, v_knots, RecordNet::Rational(homogeneous))),
+        (s, _) => Err(NetRefusal::NotSpline { kind: surface_kind(s) }),
     }
 }
 
 /// [`face_surface_net`]'s net, with the kernel's surface it was read from.
-fn face_spline(
-    body: &Brep,
-    face: usize,
-    max_points: usize,
-) -> std::result::Result<(FaceNet, NurbSurface), NetRefusal> {
+fn face_spline(body: &Brep, face: usize, max_points: usize) -> std::result::Result<(FaceNet, NurbSurface), NetRefusal> {
     let (f, u, v, net) = face_record_net(body, face)?;
-    let count = net
-        .rows()
-        .checked_mul(net.cols())
-        .ok_or(NetRefusal::TooLarge {
-            count: usize::MAX,
-            max: max_points,
-        })?;
+    let count = net.rows().checked_mul(net.cols()).ok_or(NetRefusal::TooLarge { count: usize::MAX, max: max_points })?;
     if count > max_points {
-        return Err(NetRefusal::TooLarge {
-            count,
-            max: max_points,
-        });
+        return Err(NetRefusal::TooLarge { count, max: max_points });
     }
     let rational = net.is_rational();
     let surface = kernel_surface(u, v, net).map_err(|_| NetRefusal::Unreadable)?;
@@ -350,21 +301,10 @@ fn face_spline(
         Err(_) => return Err(NetRefusal::Unreadable),
     };
     let same_sense = body.shells.iter().find_map(|s| match s {
-        Shell::Faces { faces, .. } => faces
-            .iter()
-            .find(|u| usize::try_from(u.face).is_ok_and(|i| i == face))
-            .map(|u| u.forward),
+        Shell::Faces { faces, .. } => faces.iter().find(|u| usize::try_from(u.face).is_ok_and(|i| i == face)).map(|u| u.forward),
         _ => None,
     });
-    Ok((
-        FaceNet {
-            net: read,
-            rational,
-            trimmed,
-            same_sense,
-        },
-        surface,
-    ))
+    Ok((FaceNet { net: read, rational, trimmed, same_sense }, surface))
 }
 
 /// Why a net's knots were not checked for removal ([`KnotCheck::Skipped`]).
@@ -468,14 +408,7 @@ fn knot_check(s: &NurbSurface, rational: bool, clamped: [bool; 2], tol: f64) -> 
     if bound.is_nan() || bound > tol {
         return KnotCheck::Skipped(KnotSkip::PastTolerance);
     }
-    KnotCheck::Removable {
-        removed: [
-            removed_knots(s.u_knots(), reduced.u_knots()),
-            removed_knots(s.v_knots(), reduced.v_knots()),
-        ],
-        count,
-        bound,
-    }
+    KnotCheck::Removable { removed: [removed_knots(s.u_knots(), reduced.u_knots()), removed_knots(s.v_knots(), reduced.v_knots())], count, bound }
 }
 
 /// The findings on the control net of the B-spline surface face `face` of `body` lies on, for a
@@ -487,29 +420,16 @@ fn knot_check(s: &NurbSurface, rational: bool, clamped: [bool; 2], tol: f64) -> 
 ///
 /// # Errors
 /// As [`face_surface_net`]; [`NetRefusal::Unreadable`] for a net the kernel's check refuses.
-pub fn face_net_check(
-    body: &Brep,
-    face: usize,
-    max_points: usize,
-    tol: f64,
-) -> std::result::Result<NetCheck, NetRefusal> {
+pub fn face_net_check(body: &Brep, face: usize, max_points: usize, tol: f64) -> std::result::Result<NetCheck, NetRefusal> {
     let (net, surface) = face_spline(body, face, max_points)?;
-    let findings =
-        check_net(&surface, &net.net.ties, body.tolerance).map_err(|_| NetRefusal::Unreadable)?;
+    let findings = check_net(&surface, &net.net.ties, body.tolerance).map_err(|_| NetRefusal::Unreadable)?;
     let knots = knot_check(&surface, net.rational, net.net.clamped, tol);
-    Ok(NetCheck {
-        net,
-        findings,
-        knots,
-    })
+    Ok(NetCheck { net, findings, knots })
 }
 
 /// The points tied to `p` in `ties` (its group), or `p` alone.
 fn tied(ties: &[Vec<(usize, usize)>], p: (usize, usize)) -> Vec<(usize, usize)> {
-    ties.iter()
-        .find(|g| g.contains(&p))
-        .cloned()
-        .unwrap_or_else(|| vec![p])
+    ties.iter().find(|g| g.contains(&p)).cloned().unwrap_or_else(|| vec![p])
 }
 
 /// `sheet` with the control points `moves` names moved: `((i, j), to)` puts the point of the
@@ -536,9 +456,7 @@ pub fn move_cvs(sheet: &Brep, moves: &[((usize, usize), [f64; 3])]) -> Result<Br
             *c = CPoint::weighted(Vec3::new(to[0], to[1], to[2]), c.w);
         }
     }
-    record(run("surface_cvs::move_cvs", |k| {
-        sheet_starting(k, BSplineSurface::from_gw_nurb(&surface), first)
-    }))
+    record(run("surface_cvs::move_cvs", |k| sheet_starting(k, BSplineSurface::from_gw_nurb(&surface), first)))
 }
 
 /// Face `face` of the body record `body` as a one-face sheet with a control net, as
@@ -557,18 +475,14 @@ fn face_sheet(body: &Brep, face: usize) -> Result<Brep> {
     };
     let (kb, order) = Body::from_record(body, true)?;
     let f = crate::order::face(&order, face)?;
-    let sheet = read_body("surface_cvs::face_sheet", &kb, |k, b| {
-        Ok(editable_sheet(k, b, f).map_err(status))
-    })??;
+    let sheet = read_body("surface_cvs::face_sheet", &kb, |k, b| Ok(editable_sheet(k, b, f).map_err(status)))??;
     if let Some(s) = sheet {
         return Ok(Body::new(s).to_record()?.0);
     }
     // a face on a B-spline surface: the sheet on its surface, when the face is its whole box
     let ((u, v), net) = untrimmed_face(rf)?;
     let surface = kernel_surface(u, v, net)?;
-    record(run("surface_cvs::face_sheet", |k| {
-        sheet_starting(k, BSplineSurface::from_gw_nurb(&surface), None)
-    }))
+    record(run("surface_cvs::face_sheet", |k| sheet_starting(k, BSplineSurface::from_gw_nurb(&surface), None)))
 }
 
 /// The control net of face `face` of the body record `body`, as a sheet of it has it
@@ -610,14 +524,7 @@ fn sided_loop(face: &Face) -> Result<Vec<(&OrientedEdge, Boundary)>> {
     let [Loop::Edges { edges }] = face.loops.as_slice() else {
         return Err(Error::Unsupported("a face with holes"));
     };
-    edges
-        .iter()
-        .map(|e| {
-            side_in(face.domain, &e.pcurve)
-                .map(|s| (e, s))
-                .ok_or(Error::Unsupported("a trimmed face"))
-        })
-        .collect()
+    edges.iter().map(|e| side_in(face.domain, &e.pcurve).map(|s| (e, s)).ok_or(Error::Unsupported("a trimmed face"))).collect()
 }
 
 /// The one edge loop of `face` with each use's side of the box of `sheet`, the face's one-face
@@ -639,15 +546,9 @@ fn sheet_sided_loop<'a>(face: &'a Face, sheet: &Face) -> Result<Vec<(&'a Oriente
     };
     let on_sheet = sided_loop(sheet)?;
     if on_sheet.len() != edges.len() {
-        return Err(Error::Unsupported(
-            "the moved face's sides differ from the face's",
-        ));
+        return Err(Error::Unsupported("the moved face's sides differ from the face's"));
     }
-    Ok(edges
-        .iter()
-        .zip(on_sheet)
-        .map(|(e, (_, s))| (e, s))
-        .collect())
+    Ok(edges.iter().zip(on_sheet).map(|(e, (_, s))| (e, s)).collect())
 }
 
 /// Whether control point `(i, j)` of a `rows` by `cols` net lies on the box side `side`'s
@@ -697,18 +598,12 @@ struct NetFace {
 impl NetFace {
     /// The net's rows (u indices) and columns (v indices).
     fn dims(&self) -> (usize, usize) {
-        (
-            self.surface.n().saturating_add(1),
-            self.surface.m().saturating_add(1),
-        )
+        (self.surface.n().saturating_add(1), self.surface.m().saturating_add(1))
     }
 
     /// The side of the face's box edge `edge` runs along.
     fn side(&self, edge: usize) -> Option<Boundary> {
-        self.sides
-            .iter()
-            .find(|&&(e, _)| e == edge)
-            .map(|&(_, s)| s)
+        self.sides.iter().find(|&&(e, _)| e == edge).map(|&(_, s)| s)
     }
 }
 
@@ -718,10 +613,7 @@ impl NetFace {
 /// # Errors
 /// [`Error::Argument`] for an edge index past `usize`.
 fn edge_sides(sided: Vec<(&OrientedEdge, Boundary)>) -> Result<Vec<(usize, Boundary)>> {
-    sided
-        .into_iter()
-        .map(|(u, s)| Ok((usize::try_from(u.edge).map_err(|_| Error::Argument)?, s)))
-        .collect()
+    sided.into_iter().map(|(u, s)| Ok((usize::try_from(u.edge).map_err(|_| Error::Argument)?, s))).collect()
 }
 
 /// Face `face` of `body` as a [`NetFace`] when it is on a B-spline surface and untrimmed (as
@@ -732,10 +624,7 @@ fn edge_sides(sided: Vec<(&OrientedEdge, Boundary)>) -> Result<Vec<(usize, Bound
 /// [`Error::Argument`] for a face past the record's list or knots that do not fit its net.
 fn spline_face(body: &Brep, face: usize) -> Result<Option<NetFace>> {
     let f = body.faces.get(face).ok_or(Error::Argument)?;
-    let spline = matches!(
-        f.surface,
-        Surface::Spline { .. } | Surface::RationalSpline { .. }
-    ) && f.nurbs.is_none();
+    let spline = matches!(f.surface, Surface::Spline { .. } | Surface::RationalSpline { .. }) && f.nurbs.is_none();
     if !spline {
         return Ok(None);
     }
@@ -744,10 +633,7 @@ fn spline_face(body: &Brep, face: usize) -> Result<Option<NetFace>> {
         Err(Error::Unsupported(_)) => return Ok(None),
         Err(e) => return Err(e),
     };
-    Ok(Some(NetFace {
-        surface: kernel_surface(u, v, net)?,
-        sides: edge_sides(sided_loop(f)?)?,
-    }))
+    Ok(Some(NetFace { surface: kernel_surface(u, v, net)?, sides: edge_sides(sided_loop(f)?)? }))
 }
 
 /// Every face of `body` that is a [`NetFace`], by record index.
@@ -797,11 +683,7 @@ fn seam_edges(body: &Brep, faces: &BTreeMap<usize, NetFace>) -> Result<Vec<SeamE
         };
         let tol = body.tolerance.max(e.tolerance);
         let seam = seam_twins(&na.surface, sa, &nb.surface, sb, tol).map_err(status)?;
-        seams.push(SeamEdge {
-            edge,
-            faces: [fa, fb],
-            seam,
-        });
+        seams.push(SeamEdge { edge, faces: [fa, fb], seam });
     }
     Ok(seams)
 }
@@ -828,10 +710,7 @@ pub fn tied_points(body: &Brep) -> Result<Vec<TiedEdge>> {
                 edge: s.edge,
                 faces: s.faces,
                 ties: match s.seam {
-                    Seam::Tied(pairs) => Ok(pairs
-                        .into_iter()
-                        .map(|(a, b)| [at(fa, a), at(fb, b)])
-                        .collect()),
+                    Seam::Tied(pairs) => Ok(pairs.into_iter().map(|(a, b)| [at(fa, a), at(fb, b)]).collect()),
                     Seam::Mismatched(why) => Err(why),
                 },
             }
@@ -850,11 +729,7 @@ type Moves = BTreeMap<usize, BTreeMap<(usize, usize), [f64; 3]>>;
 /// # Errors
 /// [`Error::SeamMismatch`] naming the edge for a moving point on an edge whose two faces' rows
 /// are not one curve's (decided before anything moves); the kernel's status.
-fn follow(
-    body: &Brep,
-    faces: &BTreeMap<usize, NetFace>,
-    seeds: Vec<(FacePoint, [f64; 3])>,
-) -> Result<Moves> {
+fn follow(body: &Brep, faces: &BTreeMap<usize, NetFace>, seeds: Vec<(FacePoint, [f64; 3])>) -> Result<Moves> {
     let seams = seam_edges(body, faces)?;
     let mut own: BTreeMap<usize, Vec<Vec<(usize, usize)>>> = BTreeMap::new();
     let mut moved: BTreeMap<FacePoint, [f64; 3]> = BTreeMap::new();
@@ -870,19 +745,10 @@ fn follow(
         let here = (p.row, p.column);
         let group = match own.entry(p.face) {
             Entry::Occupied(t) => tied(t.get(), here),
-            Entry::Vacant(slot) => {
-                tied(slot.insert(net_of(&nf.surface, body.tolerance)?.ties), here)
-            }
+            Entry::Vacant(slot) => tied(slot.insert(net_of(&nf.surface, body.tolerance)?.ties), here),
         };
         for (row, column) in group {
-            todo.push((
-                FacePoint {
-                    face: p.face,
-                    row,
-                    column,
-                },
-                to,
-            ));
+            todo.push((FacePoint { face: p.face, row, column }, to));
         }
         let (rows, cols) = nf.dims();
         for s in &seams {
@@ -891,20 +757,12 @@ fn follow(
             if !first && fb != p.face {
                 continue;
             }
-            if !nf
-                .side(s.edge)
-                .is_some_and(|side| on_side(side, here, rows, cols))
-            {
+            if !nf.side(s.edge).is_some_and(|side| on_side(side, here, rows, cols)) {
                 continue;
             }
             let pairs = match &s.seam {
                 Seam::Tied(pairs) => pairs,
-                Seam::Mismatched(why) => {
-                    return Err(Error::SeamMismatch {
-                        edge: s.edge,
-                        why: *why,
-                    })
-                }
+                Seam::Mismatched(why) => return Err(Error::SeamMismatch { edge: s.edge, why: *why }),
             };
             for &(a, b) in pairs {
                 let (mine, (row, column), face) = if first { (a, b, fb) } else { (b, a, fa) };
@@ -916,25 +774,17 @@ fn follow(
     }
     let mut by_face = Moves::new();
     for (p, to) in moved {
-        by_face
-            .entry(p.face)
-            .or_default()
-            .insert((p.row, p.column), to);
+        by_face.entry(p.face).or_default().insert((p.row, p.column), to);
     }
     Ok(by_face)
 }
 
 /// The sides of a `rows` by `cols` net's box whose boundary rows hold one of `points`.
 fn sides_holding(points: &[(usize, usize)], rows: usize, cols: usize) -> Vec<Boundary> {
-    [
-        Boundary::Left,
-        Boundary::Right,
-        Boundary::Bottom,
-        Boundary::Top,
-    ]
-    .into_iter()
-    .filter(|&side| points.iter().any(|&p| on_side(side, p, rows, cols)))
-    .collect()
+    [Boundary::Left, Boundary::Right, Boundary::Bottom, Boundary::Top]
+        .into_iter()
+        .filter(|&side| points.iter().any(|&p| on_side(side, p, rows, cols)))
+        .collect()
 }
 
 /// The body record `body` with face `face`'s control points `moves` moved as [`move_cvs`] moves
@@ -963,11 +813,7 @@ fn sides_holding(points: &[(usize, usize)], rows: usize, cols: usize) -> Vec<Bou
 /// face it bounds, a moved edge on a face that is not planar or a spline face with a net, or a
 /// face with holes; [`Error::EdgeLeftBehind`] for an edge a moved vertex ends that cannot follow
 /// it; [`Error::Record`] for a result the kernel refuses; the kernel's status.
-pub fn move_face_cvs(
-    body: &Brep,
-    face: usize,
-    moves: &[((usize, usize), [f64; 3])],
-) -> Result<Brep> {
+pub fn move_face_cvs(body: &Brep, face: usize, moves: &[((usize, usize), [f64; 3])]) -> Result<Brep> {
     let sheet = face_sheet(body, face)?;
     let net = control_net(&sheet)?;
     let moved = move_cvs(&sheet, moves)?;
@@ -990,13 +836,7 @@ pub fn move_face_cvs(
 ///
 /// # Errors
 /// As [`move_face_cvs`] and [`move_net`].
-pub fn move_face_net(
-    body: &Brep,
-    face: usize,
-    picks: &Picks,
-    delta: [f64; 3],
-    falloff: Option<Falloff>,
-) -> Result<Brep> {
+pub fn move_face_net(body: &Brep, face: usize, picks: &Picks, delta: [f64; 3], falloff: Option<Falloff>) -> Result<Brep> {
     let sheet = face_sheet(body, face)?;
     let net = control_net(&sheet)?;
     let weights = net_weights(net.rows, net.cols, picks, falloff)?;
@@ -1004,10 +844,7 @@ pub fn move_face_net(
     let mut picked: Vec<(usize, usize)> = Vec::new();
     for i in 0..net.rows {
         for j in 0..net.cols {
-            let w = i
-                .checked_mul(net.cols)
-                .and_then(|r| r.checked_add(j))
-                .and_then(|n| weights.get(n));
+            let w = i.checked_mul(net.cols).and_then(|r| r.checked_add(j)).and_then(|n| weights.get(n));
             if w.is_some_and(|&w| w > 0.0) {
                 picked.extend(tied(&net.ties, (i, j)));
             }
@@ -1055,21 +892,11 @@ impl Edit {
 /// [`move_face_cvs`]'s and [`move_face_net`]'s record: face `face` of `body` (whose one-face
 /// sheet is `sheet`) on the surface of `moved` (that sheet with the points `picked` moved), its
 /// spline neighbours' tied points moved with them ([`follow`]), and every moved face spliced in.
-fn follow_and_splice(
-    body: &Brep,
-    face: usize,
-    sheet: &Brep,
-    moved: Brep,
-    picked: &[(usize, usize)],
-) -> Result<Brep> {
+fn follow_and_splice(body: &Brep, face: usize, sheet: &Brep, moved: Brep, picked: &[(usize, usize)]) -> Result<Brep> {
     let after = control_net(&moved)?;
     let mut seeds = Vec::new();
     for &(row, column) in picked {
-        let to = row
-            .checked_mul(after.cols)
-            .and_then(|r| r.checked_add(column))
-            .and_then(|n| after.points.get(n))
-            .ok_or(Error::Argument)?;
+        let to = row.checked_mul(after.cols).and_then(|r| r.checked_add(column)).and_then(|n| after.points.get(n)).ok_or(Error::Argument)?;
         seeds.push((FacePoint { face, row, column }, *to));
     }
     let mut faces = net_faces(body)?;
@@ -1078,55 +905,27 @@ fn follow_and_splice(
     let [sheet_face] = sheet.faces.as_slice() else {
         return Err(Error::Argument);
     };
-    faces.insert(
-        face,
-        NetFace {
-            surface: kernel_surface(u, v, net)?,
-            sides: edge_sides(sheet_sided_loop(old_face, sheet_face)?)?,
-        },
-    );
+    faces.insert(face, NetFace { surface: kernel_surface(u, v, net)?, sides: edge_sides(sheet_sided_loop(old_face, sheet_face)?)? });
     let mut moves = follow(body, &faces, seeds)?;
     let mut edits = Vec::new();
     // the edited face first; moved again where a seam ties more of its points to the moved ones
     let mine = moves.remove(&face).unwrap_or_default();
-    let more: Vec<((usize, usize), [f64; 3])> = mine
-        .iter()
-        .filter(|(p, _)| !picked.contains(p))
-        .map(|(&p, &to)| (p, to))
-        .collect();
-    let moved = if more.is_empty() {
-        moved
-    } else {
-        move_cvs(&moved, &more)?
-    };
-    edits.push(Edit {
-        face,
-        moved,
-        points: mine.keys().copied().collect(),
-        dims: (after.rows, after.cols),
-    });
+    let more: Vec<((usize, usize), [f64; 3])> = mine.iter().filter(|(p, _)| !picked.contains(p)).map(|(&p, &to)| (p, to)).collect();
+    let moved = if more.is_empty() { moved } else { move_cvs(&moved, &more)? };
+    edits.push(Edit { face, moved, points: mine.keys().copied().collect(), dims: (after.rows, after.cols) });
     for (g, points) in moves {
         let Some(dims) = faces.get(&g).map(NetFace::dims) else {
             continue;
         };
-        let list: Vec<((usize, usize), [f64; 3])> =
-            points.iter().map(|(&p, &to)| (p, to)).collect();
-        edits.push(Edit {
-            face: g,
-            moved: move_cvs(&face_sheet(body, g)?, &list)?,
-            points: points.into_keys().collect(),
-            dims,
-        });
+        let list: Vec<((usize, usize), [f64; 3])> = points.iter().map(|(&p, &to)| (p, to)).collect();
+        edits.push(Edit { face: g, moved: move_cvs(&face_sheet(body, g)?, &list)?, points: points.into_keys().collect(), dims });
     }
     splice(body, &edits)
 }
 
 /// Whether `f` lies on a plane as the record holds it (no separate NURBS form).
 fn planar(f: &Face) -> bool {
-    matches!(
-        f.surface,
-        Surface::Plane { .. } | Surface::PlaneThrough { .. }
-    ) && f.nurbs.is_none()
+    matches!(f.surface, Surface::Plane { .. } | Surface::PlaneThrough { .. }) && f.nurbs.is_none()
 }
 
 /// [`follow_and_splice`]'s record: each edit's face of `body` on the surface of its moved
@@ -1151,13 +950,7 @@ fn splice(body: &Brep, edits: &[Edit]) -> Result<Brep> {
             if !changed.contains(side) {
                 continue;
             }
-            let (new_use, _) =
-                new_loop
-                    .iter()
-                    .find(|(_, s)| s == side)
-                    .ok_or(Error::Unsupported(
-                        "the moved face's sides differ from the face's",
-                    ))?;
+            let (new_use, _) = new_loop.iter().find(|(_, s)| s == side).ok_or(Error::Unsupported("the moved face's sides differ from the face's"))?;
             let e = usize::try_from(old_use.edge).map_err(|_| Error::Argument)?;
             if moved_edges.iter().any(|&(m, _, _)| m == e) {
                 continue;
@@ -1179,16 +972,8 @@ fn splice(body: &Brep, edits: &[Edit]) -> Result<Brep> {
             let [a, b] = dst.vertices;
             let [sa, sb] = src.vertices;
             for (v, sv) in [(a, sa), (b, sb)] {
-                let point = edit
-                    .moved
-                    .vertices
-                    .get(usize::try_from(sv).map_err(|_| Error::Argument)?)
-                    .ok_or(Error::Argument)?
-                    .point;
-                if let Some(x) = usize::try_from(v)
-                    .ok()
-                    .and_then(|v| out.vertices.get_mut(v))
-                {
+                let point = edit.moved.vertices.get(usize::try_from(sv).map_err(|_| Error::Argument)?).ok_or(Error::Argument)?.point;
+                if let Some(x) = usize::try_from(v).ok().and_then(|v| out.vertices.get_mut(v)) {
                     x.point = point;
                 }
             }
@@ -1231,12 +1016,8 @@ fn splice(body: &Brep, edits: &[Edit]) -> Result<Brep> {
         f.domain = new_face.domain;
         if let Some(Loop::Edges { edges }) = f.loops.first_mut() {
             for (p, (u, (_, side))) in edges.iter_mut().zip(&old_loop).enumerate() {
-                let given_here = moved_edges
-                    .iter()
-                    .any(|&(e, _, by)| by == x && usize::try_from(u.edge).is_ok_and(|i| i == e));
-                let same = new_loop
-                    .iter()
-                    .find(|(n, s)| given_here && s == side && n.forward == u.forward);
+                let given_here = moved_edges.iter().any(|&(e, _, by)| by == x && usize::try_from(u.edge).is_ok_and(|i| i == e));
+                let same = new_loop.iter().find(|(n, s)| given_here && s == side && n.forward == u.forward);
                 if let Some((n, _)) = same {
                     u.pcurve = n.pcurve.clone();
                     kept.push(p);
@@ -1261,10 +1042,7 @@ fn splice(body: &Brep, edits: &[Edit]) -> Result<Brep> {
             if a == b || !edit.corner_moved(*a, *b) {
                 continue;
             }
-            let e = usize::try_from(u.edge)
-                .ok()
-                .and_then(|e| body.edges.get(e))
-                .ok_or(Error::Argument)?;
+            let e = usize::try_from(u.edge).ok().and_then(|e| body.edges.get(e)).ok_or(Error::Argument)?;
             let [start, end] = e.vertices;
             shifted.push(if u.forward { end } else { start });
         }
@@ -1279,27 +1057,16 @@ fn splice(body: &Brep, edits: &[Edit]) -> Result<Brep> {
         if !was.vertices.iter().any(|v| shifted.contains(v)) {
             continue;
         }
-        let between_planes = e.uses.iter().all(|u| {
-            usize::try_from(u.face)
-                .is_ok_and(|n| !edited.contains(&n) && out.faces.get(n).is_some_and(planar))
-        });
+        let between_planes =
+            e.uses.iter().all(|u| usize::try_from(u.face).is_ok_and(|n| !edited.contains(&n) && out.faces.get(n).is_some_and(planar)));
         if !(between_planes && e.nurbs.is_none() && matches!(e.curve, Curve::Line { .. })) {
             return Err(Error::EdgeLeftBehind { edge: i });
         }
         followed.push(i);
     }
     for &i in &followed {
-        let ends = out
-            .edges
-            .get(i)
-            .map(|e| e.vertices)
-            .ok_or(Error::Argument)?;
-        let [start, end] = ends.map(|v| {
-            usize::try_from(v)
-                .ok()
-                .and_then(|v| out.vertices.get(v))
-                .map(|x| x.point)
-        });
+        let ends = out.edges.get(i).map(|e| e.vertices).ok_or(Error::Argument)?;
+        let [start, end] = ends.map(|v| usize::try_from(v).ok().and_then(|v| out.vertices.get(v)).map(|x| x.point));
         let (Some(start), Some(end)) = (start, end) else {
             return Err(Error::Argument);
         };
@@ -1314,9 +1081,7 @@ fn splice(body: &Brep, edits: &[Edit]) -> Result<Brep> {
             let n = usize::try_from(r.face).map_err(|_| Error::Argument)?;
             if !refit.contains(&n) {
                 if !out.faces.get(n).is_some_and(planar) {
-                    return Err(Error::Unsupported(
-                        "a moved edge bounds a face that is not planar, which is not rebuilt yet",
-                    ));
+                    return Err(Error::Unsupported("a moved edge bounds a face that is not planar, which is not rebuilt yet"));
                 }
                 refit.push(n);
             }
@@ -1336,11 +1101,7 @@ fn splice(body: &Brep, edits: &[Edit]) -> Result<Brep> {
         }
     }
     // each rebuilt neighbour's box around its new loops, the kernel's
-    let neighbours: Vec<usize> = refit
-        .iter()
-        .copied()
-        .filter(|n| !edited.contains(n))
-        .collect();
+    let neighbours: Vec<usize> = refit.iter().copied().filter(|n| !edited.contains(n)).collect();
     if !neighbours.is_empty() {
         let (kb, order) = Body::from_record(&out, true)?;
         for n in neighbours {
@@ -1375,14 +1136,7 @@ fn use_mut(b: &mut Brep, face: u32, l: u32, position: u32) -> Option<&mut Orient
 /// changed, only the uses of its first loop at the positions `kept` (the moved sheet's own) do,
 /// the rest made again. A moved edge that is not on the surface within `tol` is refused as
 /// leaving the face's plane.
-fn face_pcurves(
-    b: &Brep,
-    n: usize,
-    moved: &[usize],
-    tol: f64,
-    edited: bool,
-    kept: &[usize],
-) -> Result<Vec<Vec<Curve2>>> {
+fn face_pcurves(b: &Brep, n: usize, moved: &[usize], tol: f64, edited: bool, kept: &[usize]) -> Result<Vec<Vec<Curve2>>> {
     let f = b.faces.get(n).ok_or(Error::Argument)?;
     let mut loops = Vec::new();
     for (li, l) in f.loops.iter().enumerate() {
@@ -1400,11 +1154,7 @@ fn face_pcurves(
                 interval: e.interval,
                 forward: u.forward,
                 tolerance: e.tolerance,
-                given: if edited {
-                    (li == 0 && kept.contains(&p)).then_some(&u.pcurve)
-                } else {
-                    (!moved.contains(&i)).then_some(&u.pcurve)
-                },
+                given: if edited { (li == 0 && kept.contains(&p)).then_some(&u.pcurve) } else { (!moved.contains(&i)).then_some(&u.pcurve) },
             });
         }
         loops.push(uses);
@@ -1412,9 +1162,7 @@ fn face_pcurves(
     let surface = f.nurbs.as_ref().unwrap_or(&f.surface);
     let domain = edited.then_some(f.domain);
     crate::pcurve::pcurves_within(surface, &loops, tol, domain).map_err(|e| match e {
-        crate::pcurve::Error::Failed(_) if !edited => {
-            Error::Unsupported("a moved edge leaves the plane of a face it bounds")
-        }
+        crate::pcurve::Error::Failed(_) if !edited => Error::Unsupported("a moved edge leaves the plane of a face it bounds"),
         _ => Error::Unsupported("the moved face's edges have no pcurves on it"),
     })
 }
@@ -1476,16 +1224,8 @@ pub fn falloff_weight(falloff: Option<Falloff>, d: usize) -> f64 {
 /// # Errors
 /// [`Error::Argument`] for no picks, a pick past the net, or a net of no points or more than
 /// [`REBUILD_MAX_SAMPLES`].
-pub fn net_weights(
-    rows: usize,
-    cols: usize,
-    picks: &Picks,
-    falloff: Option<Falloff>,
-) -> Result<Vec<f64>> {
-    let total = rows
-        .checked_mul(cols)
-        .filter(|&n| n > 0 && n <= REBUILD_MAX_SAMPLES)
-        .ok_or(Error::Argument)?;
+pub fn net_weights(rows: usize, cols: usize, picks: &Picks, falloff: Option<Falloff>) -> Result<Vec<f64>> {
+    let total = rows.checked_mul(cols).filter(|&n| n > 0 && n <= REBUILD_MAX_SAMPLES).ok_or(Error::Argument)?;
     let (empty, inside) = match picks {
         Picks::Rows(p) => (p.is_empty(), p.iter().all(|&i| i < rows)),
         Picks::Columns(p) => (p.is_empty(), p.iter().all(|&j| j < cols)),
@@ -1498,17 +1238,12 @@ pub fn net_weights(
         let d = match picks {
             Picks::Rows(p) => p.iter().map(|&r| i.abs_diff(r)).min(),
             Picks::Columns(p) => p.iter().map(|&c| j.abs_diff(c)).min(),
-            Picks::Cvs(p) => p
-                .iter()
-                .map(|&(a, b)| i.abs_diff(a).max(j.abs_diff(b)))
-                .min(),
+            Picks::Cvs(p) => p.iter().map(|&(a, b)| i.abs_diff(a).max(j.abs_diff(b))).min(),
         };
         d.unwrap_or(usize::MAX)
     };
     let mut table = Vec::new();
-    table
-        .try_reserve_exact(total)
-        .map_err(|_| Error::Argument)?;
+    table.try_reserve_exact(total).map_err(|_| Error::Argument)?;
     for i in 0..rows {
         for j in 0..cols {
             table.push(falloff_weight(falloff, nearest(i, j)));
@@ -1527,12 +1262,7 @@ pub fn net_weights(
 /// # Errors
 /// As [`control_net`] and [`net_weights`]; [`Error::Argument`] for a `delta` not finite or
 /// past the coordinate bound, or a moved point past it; the kernel's status otherwise.
-pub fn move_net(
-    sheet: &Brep,
-    picks: &Picks,
-    delta: [f64; 3],
-    falloff: Option<Falloff>,
-) -> Result<Brep> {
+pub fn move_net(sheet: &Brep, picks: &Picks, delta: [f64; 3], falloff: Option<Falloff>) -> Result<Brep> {
     if !coord_ok(&delta) {
         return Err(Error::Argument);
     }
@@ -1544,31 +1274,20 @@ pub fn move_net(
     let mut weights = net_weights(net.rows, net.cols, picks, falloff)?;
     let place = |(i, j): (usize, usize)| i.checked_mul(net.cols).and_then(|r| r.checked_add(j));
     for group in &net.ties {
-        let most = group
-            .iter()
-            .filter_map(|&p| place(p).and_then(|n| weights.get(n)))
-            .copied()
-            .fold(0.0, f64::max);
+        let most = group.iter().filter_map(|&p| place(p).and_then(|n| weights.get(n))).copied().fold(0.0, f64::max);
         for &p in group {
             if let Some(t) = place(p).and_then(|n| weights.get_mut(n)) {
                 *t = most;
             }
         }
     }
-    let moves: Vec<((usize, usize), f64)> = (0..net.rows)
-        .flat_map(|i| (0..net.cols).map(move |j| (i, j)))
-        .zip(weights)
-        .filter(|&(_, t)| t > 0.0)
-        .collect();
+    let moves: Vec<((usize, usize), f64)> =
+        (0..net.rows).flat_map(|i| (0..net.cols).map(move |j| (i, j))).zip(weights).filter(|&(_, t)| t > 0.0).collect();
     let moved = record(run("surface_cvs::move_net", |k| {
         surface.displace_cpts(&moves, Vec3::new(delta[0], delta[1], delta[2]))?;
         sheet_starting(k, BSplineSurface::from_gw_nurb(&surface), first)
     }))?;
-    if !control_net(&moved)?
-        .points
-        .iter()
-        .all(|p| coord_ok(p.as_slice()))
-    {
+    if !control_net(&moved)?.points.iter().all(|p| coord_ok(p.as_slice())) {
         return Err(Error::Argument);
     }
     Ok(moved)
@@ -1591,38 +1310,21 @@ pub fn move_net(
 /// spans, fewer than three or more than a record's control points either way, more samples
 /// than [`REBUILD_MAX_SAMPLES`], or a `tol` not finite or negative; [`Error::PastTolerance`]
 /// with the bound when it is past `tol`; the kernel's status otherwise.
-pub fn rebuild(
-    sheet: &Brep,
-    deg_u: usize,
-    deg_v: usize,
-    spans_u: usize,
-    spans_v: usize,
-    tol: f64,
-) -> Result<(Brep, f64)> {
+pub fn rebuild(sheet: &Brep, deg_u: usize, deg_v: usize, spans_u: usize, spans_v: usize, tol: f64) -> Result<(Brep, f64)> {
     let sheet = editable(sheet)?;
     let first = first_side(&sheet)?;
     let ((u, v), points) = untrimmed(&sheet)?;
     if points.is_rational() {
-        return Err(Error::Unsupported(
-            "a rational surface: no certified bound for its refit",
-        ));
+        return Err(Error::Unsupported("a rational surface: no certified bound for its refit"));
     }
     let degrees_ok = |d: usize| (1..=MAX_SPLINE_DEGREE).contains(&d);
     if !(degrees_ok(deg_u) && degrees_ok(deg_v) && tol.is_finite() && tol >= 0.0) {
         return Err(Error::Argument);
     }
-    let count = |spans: usize, degree: usize| {
-        spans
-            .checked_add(degree)
-            .filter(|c| (3..=4096).contains(c))
-            .ok_or(Error::Argument)
-    };
+    let count = |spans: usize, degree: usize| spans.checked_add(degree).filter(|c| (3..=4096).contains(c)).ok_or(Error::Argument);
     let (nu, nv) = (count(spans_u, deg_u)?, count(spans_v, deg_v)?);
     let samples = |c: usize| c.checked_mul(4).and_then(|s| s.checked_add(1));
-    let (su, sv) = (
-        samples(nu).ok_or(Error::Argument)?,
-        samples(nv).ok_or(Error::Argument)?,
-    );
+    let (su, sv) = (samples(nu).ok_or(Error::Argument)?, samples(nv).ok_or(Error::Argument)?);
     if su.checked_mul(sv).is_none_or(|n| n > REBUILD_MAX_SAMPLES) {
         return Err(Error::Argument);
     }
@@ -1643,22 +1345,13 @@ pub fn rebuild(
     }
     let fitted = run("surface_cvs::rebuild", |_| {
         let mut unit = original.clone();
-        let square = Rectangle {
-            ul: 0.0,
-            ur: 1.0,
-            vb: 0.0,
-            vt: 1.0,
-        };
+        let square = Rectangle { ul: 0.0, ur: 1.0, vb: 0.0, vt: 1.0 };
         unit.reparam_to_interval(square, Direction::U)?;
         unit.reparam_to_interval(square, Direction::V)?;
         // the samples, row a at u = pu[a], column b at v = pv[b]
         let mut grid: Vec<Vec<Vec3>> = Vec::new();
         for &a in &pu {
-            grid.push(
-                pv.iter()
-                    .map(|&b| unit.eval(a, b, Side::Left, Side::Left))
-                    .collect::<solidcore::Result<_>>()?,
-            );
+            grid.push(pv.iter().map(|&b| unit.eval(a, b, Side::Left, Side::Left)).collect::<solidcore::Result<_>>()?);
         }
         // along u, column by column: rows[i][b] the i-th u point of column b
         let knots_u = KnotVector::from_slice(&uk)?;
@@ -1685,9 +1378,7 @@ pub fn rebuild(
     if bound > tol {
         return Err(Error::PastTolerance { bound });
     }
-    let made = record(run("surface_cvs::rebuild", |k| {
-        sheet_starting(k, BSplineSurface::from_gw_nurb(&fit), first)
-    }))?;
+    let made = record(run("surface_cvs::rebuild", |k| sheet_starting(k, BSplineSurface::from_gw_nurb(&fit), first)))?;
     Ok((made, bound))
 }
 
@@ -1716,10 +1407,7 @@ pub fn match_edge(
     rows: MatchRows,
     held: SeamBounds,
 ) -> Result<(Brep, SeamBounds)> {
-    if ![held.gap, held.angle, held.curvature]
-        .iter()
-        .all(|t| t.is_finite() && *t >= 0.0)
-    {
+    if ![held.gap, held.angle, held.curvature].iter().all(|t| t.is_finite() && *t >= 0.0) {
         return Err(Error::Argument);
     }
     let side = side_of(sheet, edge)?;
@@ -1734,13 +1422,11 @@ pub fn match_edge(
     let surface = kernel_surface(u, v, points)?;
     let target_surface = kernel_surface(tu, tv, tpoints)?;
     let matched = run("surface_cvs::match_edge", |_| {
-        Ok(
-            match match_boundary(&surface, side, &target_surface, target_side, order, rows) {
-                Ok(m) => Ok(m),
-                Err(SolidError::InvalidInput { .. }) => Err(Error::Argument),
-                Err(e) => return Err(e),
-            },
-        )
+        Ok(match match_boundary(&surface, side, &target_surface, target_side, order, rows) {
+            Ok(m) => Ok(m),
+            Err(SolidError::InvalidInput { .. }) => Err(Error::Argument),
+            Err(e) => return Err(e),
+        })
     })??;
     let (before, after) = (matched.before, matched.after);
     let worse = |now: f64, was: f64, floor: f64| now > was.max(floor);
@@ -1749,13 +1435,9 @@ pub fn match_edge(
         || (k >= 1 && worse(after.angle, before.angle, held.angle))
         || (k >= 2 && worse(after.curvature, before.curvature, held.curvature))
     {
-        return Err(Error::Unsupported(
-            "the match would leave the seam worse than it was",
-        ));
+        return Err(Error::Unsupported("the match would leave the seam worse than it was"));
     }
-    let made = record(run("surface_cvs::match_edge", |k| {
-        sheet_starting(k, BSplineSurface::from_gw_nurb(&matched.surface), first)
-    }))?;
+    let made = record(run("surface_cvs::match_edge", |k| sheet_starting(k, BSplineSurface::from_gw_nurb(&matched.surface), first)))?;
     Ok((made, after))
 }
 
@@ -1794,12 +1476,7 @@ pub fn match_plane(
     rows: MatchRows,
     held: SeamBounds,
 ) -> Result<(Brep, SeamBounds)> {
-    if ![held.gap, held.angle, held.curvature]
-        .iter()
-        .all(|t| t.is_finite() && *t >= 0.0)
-        || !coord_ok(&plane.origin)
-        || !coord_ok(&plane.normal)
-    {
+    if ![held.gap, held.angle, held.curvature].iter().all(|t| t.is_finite() && *t >= 0.0) || !coord_ok(&plane.origin) || !coord_ok(&plane.normal) {
         return Err(Error::Argument);
     }
     let side = side_of(sheet, edge)?;
@@ -1811,20 +1488,11 @@ pub fn match_plane(
     let surface = kernel_surface(u, v, points)?;
     let v3 = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
     let matched = run("surface_cvs::match_plane", |_| {
-        Ok(
-            match kernel_match_plane(
-                &surface,
-                side,
-                v3(plane.origin),
-                v3(plane.normal),
-                order,
-                rows,
-            ) {
-                Ok(m) => Ok(m),
-                Err(SolidError::InvalidInput { .. }) => Err(Error::Argument),
-                Err(e) => return Err(e),
-            },
-        )
+        Ok(match kernel_match_plane(&surface, side, v3(plane.origin), v3(plane.normal), order, rows) {
+            Ok(m) => Ok(m),
+            Err(SolidError::InvalidInput { .. }) => Err(Error::Argument),
+            Err(e) => return Err(e),
+        })
     })??;
     let (before, after) = (matched.before, matched.after);
     let worse = |now: f64, was: f64, floor: f64| now > was.max(floor);
@@ -1833,13 +1501,9 @@ pub fn match_plane(
         || (k >= 1 && worse(after.angle, before.angle, held.angle))
         || (k >= 2 && worse(after.curvature, before.curvature, held.curvature))
     {
-        return Err(Error::Unsupported(
-            "the match would leave the seam worse than it was",
-        ));
+        return Err(Error::Unsupported("the match would leave the seam worse than it was"));
     }
-    let made = record(run("surface_cvs::match_plane", |k| {
-        sheet_starting(k, BSplineSurface::from_gw_nurb(&matched.surface), first)
-    }))?;
+    let made = record(run("surface_cvs::match_plane", |k| sheet_starting(k, BSplineSurface::from_gw_nurb(&matched.surface), first)))?;
     Ok((made, after))
 }
 
@@ -1858,10 +1522,7 @@ fn side_of(sheet: &Brep, edge: usize) -> Result<Boundary> {
     let [Loop::Edges { edges }] = face.loops.as_slice() else {
         return Err(Error::Argument);
     };
-    let Some(used) = edges
-        .iter()
-        .find(|e| usize::try_from(e.edge).is_ok_and(|i| i == edge))
-    else {
+    let Some(used) = edges.iter().find(|e| usize::try_from(e.edge).is_ok_and(|i| i == edge)) else {
         return Err(Error::Argument);
     };
     let Curve2::Spline { points: uv, .. } = &used.pcurve else {
@@ -1883,8 +1544,7 @@ fn side_of(sheet: &Brep, edge: usize) -> Result<Boundary> {
 
 /// Whether the first and last `degree + 1` of `knots` are each one value.
 fn clamped(knots: &[f64], degree: usize) -> bool {
-    let flat =
-        |ends: Option<&[f64]>| ends.is_some_and(|e| e.windows(2).all(|w| w.first() == w.get(1)));
+    let flat = |ends: Option<&[f64]>| ends.is_some_and(|e| e.windows(2).all(|w| w.first() == w.get(1)));
     let last = knots.len().checked_sub(degree + 1);
     flat(knots.get(..=degree)) && flat(last.and_then(|s| knots.get(s..)))
 }
@@ -1927,22 +1587,8 @@ fn kernel_surface(u: &[f64], v: &[f64], net: RecordNet<'_>) -> Result<NurbSurfac
     let p = u.len().checked_sub(net.rows() + 1).ok_or(Error::Argument)?;
     let q = v.len().checked_sub(net.cols() + 1).ok_or(Error::Argument)?;
     let pw = match net {
-        RecordNet::Plain(n) => n
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|&[x, y, z]| CPoint::new(x, y, z, NOW))
-                    .collect()
-            })
-            .collect(),
-        RecordNet::Rational(n) => n
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|&[x, y, z, w]| CPoint::new(x, y, z, w))
-                    .collect()
-            })
-            .collect(),
+        RecordNet::Plain(n) => n.iter().map(|row| row.iter().map(|&[x, y, z]| CPoint::new(x, y, z, NOW)).collect()).collect(),
+        RecordNet::Rational(n) => n.iter().map(|row| row.iter().map(|&[x, y, z, w]| CPoint::new(x, y, z, w)).collect()).collect(),
     };
     NurbSurface::new(pw, p, q, u.to_vec(), v.to_vec()).map_err(|_| Error::Argument)
 }
@@ -1977,28 +1623,11 @@ pub(crate) fn untrimmed(sheet: &Brep) -> Result<((&[f64], &[f64]), RecordNet<'_>
 #[allow(clippy::type_complexity)]
 fn untrimmed_face(face: &Face) -> Result<((&[f64], &[f64]), RecordNet<'_>)> {
     let (u_knots, v_knots, net) = match (&face.surface, &face.nurbs) {
-        (
-            Surface::Spline {
-                u_knots,
-                v_knots,
-                points,
-            },
-            None,
-        ) => (u_knots, v_knots, RecordNet::Plain(points)),
-        (
-            Surface::RationalSpline {
-                u_knots,
-                v_knots,
-                homogeneous,
-            },
-            None,
-        ) => (u_knots, v_knots, RecordNet::Rational(homogeneous)),
+        (Surface::Spline { u_knots, v_knots, points }, None) => (u_knots, v_knots, RecordNet::Plain(points)),
+        (Surface::RationalSpline { u_knots, v_knots, homogeneous }, None) => (u_knots, v_knots, RecordNet::Rational(homogeneous)),
         _ => return Err(Error::Argument),
     };
-    let (Natural::Range(u0, u1), Natural::Range(v0, v1)) = (
-        knot_domain(u_knots, net.rows()),
-        knot_domain(v_knots, net.cols()),
-    ) else {
+    let (Natural::Range(u0, u1), Natural::Range(v0, v1)) = (knot_domain(u_knots, net.rows()), knot_domain(v_knots, net.cols())) else {
         return Err(Error::Argument);
     };
     let trimmed = Err(Error::Unsupported("a trimmed face"));
@@ -2030,21 +1659,11 @@ mod tests {
     fn sheet() -> Brep {
         let a = Curve::Spline {
             knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-            points: vec![
-                [0.0, 0.0, 0.0],
-                [3.0, 0.0, 2.0],
-                [6.0, 0.0, -1.0],
-                [9.0, 0.0, 0.0],
-            ],
+            points: vec![[0.0, 0.0, 0.0], [3.0, 0.0, 2.0], [6.0, 0.0, -1.0], [9.0, 0.0, 0.0]],
         };
         let b = Curve::Spline {
             knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-            points: vec![
-                [0.0, 8.0, 1.0],
-                [3.0, 8.0, 0.0],
-                [6.0, 8.0, 2.0],
-                [9.0, 8.0, 1.0],
-            ],
+            points: vec![[0.0, 8.0, 1.0], [3.0, 8.0, 0.0], [6.0, 8.0, 2.0], [9.0, 8.0, 1.0]],
         };
         ruled(&a, &b, false).unwrap()
     }
@@ -2066,16 +1685,8 @@ mod tests {
         let net = control_net(&sheet()).unwrap();
         assert_eq!(net.rows * net.cols, net.points.len());
         // one direction runs along the curves (4 points), the other across (2)
-        assert!(
-            (net.rows, net.cols) == (4, 2) || (net.rows, net.cols) == (2, 4),
-            "{net:?}"
-        );
-        for corner in [
-            [0.0, 0.0, 0.0],
-            [9.0, 0.0, 0.0],
-            [0.0, 8.0, 1.0],
-            [9.0, 8.0, 1.0],
-        ] {
+        assert!((net.rows, net.cols) == (4, 2) || (net.rows, net.cols) == (2, 4), "{net:?}");
+        for corner in [[0.0, 0.0, 0.0], [9.0, 0.0, 0.0], [0.0, 8.0, 1.0], [9.0, 8.0, 1.0]] {
             assert!(net.points.contains(&corner), "{corner:?} in {net:?}");
         }
     }
@@ -2083,22 +1694,14 @@ mod tests {
     /// The point of a sheet record's surface at `(u, v)`, by the kernel's evaluator.
     fn at(sheet: &Brep, u: f64, v: f64) -> [f64; 3] {
         let ((uk, vk), net) = untrimmed(sheet).unwrap();
-        let p = kernel_surface(uk, vk, net)
-            .unwrap()
-            .eval(u, v, Side::Left, Side::Left)
-            .unwrap();
+        let p = kernel_surface(uk, vk, net).unwrap().eval(u, v, Side::Left, Side::Left).unwrap();
         [p.x, p.y, p.z]
     }
 
     /// A ruled sheet between two cubics of six control points (interior knots 1/3 and 2/3).
     fn long_sheet() -> Brep {
         let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0, 1.0, 1.0, 1.0];
-        let row = |y: f64| Curve::Spline {
-            knots: knots.clone(),
-            points: (0..6)
-                .map(|i| [f64::from(i) * 2.0, y, f64::from(i % 2)])
-                .collect(),
-        };
+        let row = |y: f64| Curve::Spline { knots: knots.clone(), points: (0..6).map(|i| [f64::from(i) * 2.0, y, f64::from(i % 2)]).collect() };
         ruled(&row(0.0), &row(5.0), false).unwrap()
     }
 
@@ -2120,10 +1723,7 @@ mod tests {
                 let along = if along_u { a } else { b };
                 let (p, q) = (at(&s, a, b), at(&moved, a, b));
                 if along >= 1.0 / 3.0 {
-                    assert!(
-                        p.iter().zip(q).all(|(x, y)| (x - y).abs() < 1e-12),
-                        "moved outside its span at ({a}, {b}): {p:?} and {q:?}"
-                    );
+                    assert!(p.iter().zip(q).all(|(x, y)| (x - y).abs() < 1e-12), "moved outside its span at ({a}, {b}): {p:?} and {q:?}");
                 }
             }
         }
@@ -2131,14 +1731,8 @@ mod tests {
         let (a, b) = if along_u { (0.05, 0.0) } else { (0.0, 0.05) };
         assert_ne!(at(&s, a, b), at(&moved, a, b));
         // bad moves
-        assert_eq!(
-            move_cvs(&s, &[((net.rows, 0), [0.0; 3])]),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            move_cvs(&s, &[((0, 0), [f64::NAN, 0.0, 0.0])]),
-            Err(Error::Argument)
-        );
+        assert_eq!(move_cvs(&s, &[((net.rows, 0), [0.0; 3])]), Err(Error::Argument));
+        assert_eq!(move_cvs(&s, &[((0, 0), [f64::NAN, 0.0, 0.0])]), Err(Error::Argument));
     }
 
     #[test]
@@ -2147,13 +1741,7 @@ mod tests {
         let net = control_net(&s).unwrap();
         let delta = [0.0, 0.0, 1.0];
         let last = net.rows - 1;
-        for falloff in [
-            None,
-            Some(Falloff {
-                radius: 0,
-                shape: Shape::Smooth,
-            }),
-        ] {
+        for falloff in [None, Some(Falloff { radius: 0, shape: Shape::Smooth })] {
             let moved = move_net(&s, &Picks::Rows(vec![last]), delta, falloff).unwrap();
             let after = control_net(&moved).unwrap();
             assert_eq!((after.rows, after.cols), (net.rows, net.cols));
@@ -2185,15 +1773,9 @@ mod tests {
             let f = Some(Falloff { radius: 3, shape });
             let w: Vec<f64> = (0..8).map(|d| falloff_weight(f, d)).collect();
             assert_eq!(w[0], 1.0, "{shape:?}");
-            assert!(
-                w[1..=3].iter().all(|&x| x > 0.0 && x < 1.0),
-                "{shape:?}: {w:?}"
-            );
+            assert!(w[1..=3].iter().all(|&x| x > 0.0 && x < 1.0), "{shape:?}: {w:?}");
             assert!(w[4..].iter().all(|&x| x == 0.0), "{shape:?}: {w:?}");
-            assert!(
-                w.windows(2).all(|p| p[1] < p[0] || p[1] == 0.0),
-                "{shape:?}: {w:?}"
-            );
+            assert!(w.windows(2).all(|p| p[1] < p[0] || p[1] == 0.0), "{shape:?}: {w:?}");
             // the table: a point pick's distance is its square ring on the net
             let table = net_weights(9, 7, &Picks::Cvs(vec![(4, 3)]), f).unwrap();
             assert_eq!(table.len(), 63);
@@ -2206,84 +1788,33 @@ mod tests {
         }
         // the smooth shape is flat at the pick: it falls less over the first step
         let (linear, smooth) = (
-            falloff_weight(
-                Some(Falloff {
-                    radius: 3,
-                    shape: Shape::Linear,
-                }),
-                1,
-            ),
-            falloff_weight(
-                Some(Falloff {
-                    radius: 3,
-                    shape: Shape::Smooth,
-                }),
-                1,
-            ),
+            falloff_weight(Some(Falloff { radius: 3, shape: Shape::Linear }), 1),
+            falloff_weight(Some(Falloff { radius: 3, shape: Shape::Smooth }), 1),
         );
         assert!(smooth > linear, "{smooth} {linear}");
         // rows and columns by their one index
-        let rows = net_weights(
-            5,
-            3,
-            &Picks::Rows(vec![0]),
-            Some(Falloff {
-                radius: 1,
-                shape: Shape::Linear,
-            }),
-        )
-        .unwrap();
-        assert_eq!(
-            rows,
-            vec![1.0, 1.0, 1.0, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-        );
+        let rows = net_weights(5, 3, &Picks::Rows(vec![0]), Some(Falloff { radius: 1, shape: Shape::Linear })).unwrap();
+        assert_eq!(rows, vec![1.0, 1.0, 1.0, 0.5, 0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         // bad picks
-        assert_eq!(
-            net_weights(5, 3, &Picks::Rows(vec![]), None),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            net_weights(5, 3, &Picks::Rows(vec![5]), None),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            net_weights(5, 3, &Picks::Columns(vec![3]), None),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            net_weights(5, 3, &Picks::Cvs(vec![(0, 3)]), None),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            net_weights(0, 3, &Picks::Rows(vec![0]), None),
-            Err(Error::Argument)
-        );
+        assert_eq!(net_weights(5, 3, &Picks::Rows(vec![]), None), Err(Error::Argument));
+        assert_eq!(net_weights(5, 3, &Picks::Rows(vec![5]), None), Err(Error::Argument));
+        assert_eq!(net_weights(5, 3, &Picks::Columns(vec![3]), None), Err(Error::Argument));
+        assert_eq!(net_weights(5, 3, &Picks::Cvs(vec![(0, 3)]), None), Err(Error::Argument));
+        assert_eq!(net_weights(0, 3, &Picks::Rows(vec![0]), None), Err(Error::Argument));
     }
 
     #[test]
     fn a_soft_move_moves_each_point_by_its_weight() {
         let s = bicubic();
         let net = control_net(&s).unwrap();
-        let f = Some(Falloff {
-            radius: 1,
-            shape: Shape::Linear,
-        });
+        let f = Some(Falloff { radius: 1, shape: Shape::Linear });
         let picks = Picks::Cvs(vec![(1, 1)]);
         let moved = move_net(&s, &picks, [0.0, 0.0, 2.0], f).unwrap();
         let after = control_net(&moved).unwrap();
         let weights = net_weights(net.rows, net.cols, &picks, f).unwrap();
-        for (n, ((p, q), w)) in net
-            .points
-            .iter()
-            .zip(&after.points)
-            .zip(&weights)
-            .enumerate()
-        {
+        for (n, ((p, q), w)) in net.points.iter().zip(&after.points).zip(&weights).enumerate() {
             assert_eq!((q[0], q[1]), (p[0], p[1]), "point {n}");
-            assert!(
-                (q[2] - (p[2] + 2.0 * w)).abs() <= 1e-15 * (1.0 + p[2].abs()),
-                "point {n}: {p:?} to {q:?}, weight {w}"
-            );
+            assert!((q[2] - (p[2] + 2.0 * w)).abs() <= 1e-15 * (1.0 + p[2].abs()), "point {n}: {p:?} to {q:?}, weight {w}");
         }
         // the pick by the whole delta, its ring by half, the rest not at all
         assert_eq!(weights[5], 1.0);
@@ -2291,47 +1822,18 @@ mod tests {
         assert_eq!(weights[3 * 4 + 3], 0.0);
         assert_eq!(after.points[15], net.points[15]);
         // bad moves
-        assert_eq!(
-            move_net(&s, &picks, [f64::NAN, 0.0, 0.0], f),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            move_net(&s, &Picks::Cvs(vec![(4, 0)]), [0.0; 3], f),
-            Err(Error::Argument)
-        );
+        assert_eq!(move_net(&s, &picks, [f64::NAN, 0.0, 0.0], f), Err(Error::Argument));
+        assert_eq!(move_net(&s, &Picks::Cvs(vec![(4, 0)]), [0.0; 3], f), Err(Error::Argument));
     }
 
     /// The Coons sheet of four bent cubic Bézier sides: a bicubic Bézier patch.
     fn bicubic() -> Brep {
-        let side = |points: [[f64; 3]; 4]| Curve::Spline {
-            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-            points: points.to_vec(),
-        };
+        let side = |points: [[f64; 3]; 4]| Curve::Spline { knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], points: points.to_vec() };
         crate::surface::boundary(&[
-            side([
-                [0.0, 0.0, 0.0],
-                [3.0, 0.0, 2.0],
-                [6.0, 0.0, -1.0],
-                [9.0, 0.0, 0.0],
-            ]),
-            side([
-                [9.0, 0.0, 0.0],
-                [9.0, 3.0, 1.0],
-                [9.0, 6.0, -2.0],
-                [9.0, 9.0, 0.0],
-            ]),
-            side([
-                [9.0, 9.0, 0.0],
-                [6.0, 9.0, 2.0],
-                [3.0, 9.0, 1.0],
-                [0.0, 9.0, 0.0],
-            ]),
-            side([
-                [0.0, 9.0, 0.0],
-                [0.0, 6.0, -1.0],
-                [0.0, 3.0, 2.0],
-                [0.0, 0.0, 0.0],
-            ]),
+            side([[0.0, 0.0, 0.0], [3.0, 0.0, 2.0], [6.0, 0.0, -1.0], [9.0, 0.0, 0.0]]),
+            side([[9.0, 0.0, 0.0], [9.0, 3.0, 1.0], [9.0, 6.0, -2.0], [9.0, 9.0, 0.0]]),
+            side([[9.0, 9.0, 0.0], [6.0, 9.0, 2.0], [3.0, 9.0, 1.0], [0.0, 9.0, 0.0]]),
+            side([[0.0, 9.0, 0.0], [0.0, 6.0, -1.0], [0.0, 3.0, 2.0], [0.0, 0.0, 0.0]]),
         ])
         .unwrap()
     }
@@ -2375,9 +1877,7 @@ mod tests {
         // the bicubic's u knots made unclamped on the same domain [0, 1]: its face, box and
         // sides unchanged, so it reads as untrimmed, but its ends are no clamped ends
         let mut s = bicubic();
-        let Surface::Spline { u_knots, .. } = &mut s.faces[0].surface else {
-            panic!("a spline sheet")
-        };
+        let Surface::Spline { u_knots, .. } = &mut s.faces[0].surface else { panic!("a spline sheet") };
         *u_knots = vec![-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0];
         assert!(control_net(&s).is_ok());
         assert_eq!(rebuild(&s, 3, 3, 1, 1, 1.0), Err(Error::Argument));
@@ -2391,10 +1891,7 @@ mod tests {
         assert_eq!(control_net(&two), Err(Error::Argument));
         let mut smaller = sheet();
         smaller.faces[0].domain[0][1] *= 0.5;
-        assert_eq!(
-            control_net(&smaller),
-            Err(Error::Unsupported("a trimmed face"))
-        );
+        assert_eq!(control_net(&smaller), Err(Error::Unsupported("a trimmed face")));
     }
 
     /// A ruled sheet between two cubic Béziers reads as a 4 by 2 net (or 2 by 4: the kernel
@@ -2407,15 +1904,8 @@ mod tests {
         let read = face_surface_net(&s, 0, 1000).unwrap();
         let net = &read.net;
         let along_u = net.rows == 4;
-        assert_eq!(
-            (net.rows, net.cols),
-            if along_u { (4, 2) } else { (2, 4) },
-            "{net:?}"
-        );
-        let (cubic, linear) = (
-            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-            vec![0.0, 0.0, 1.0, 1.0],
-        );
+        assert_eq!((net.rows, net.cols), if along_u { (4, 2) } else { (2, 4) }, "{net:?}");
+        let (cubic, linear) = (vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]);
         if along_u {
             assert_eq!(net.degree, [3, 1]);
             assert_eq!(net.knots, [cubic, linear]);
@@ -2444,40 +1934,19 @@ mod tests {
         let read = face_surface_net(&smaller, 0, 1000).unwrap();
         assert!(read.trimmed);
         assert_eq!(read.edit_refusal(), Some(NetRefusal::Trimmed));
-        assert_eq!(
-            face_surface_net(&sheet(), 0, 1000).unwrap().edit_refusal(),
-            None
-        );
+        assert_eq!(face_surface_net(&sheet(), 0, 1000).unwrap().edit_refusal(), None);
         assert_eq!(read.net, face_surface_net(&sheet(), 0, 1000).unwrap().net);
-        assert_eq!(
-            face_surface_net(&sheet(), 0, 7),
-            Err(NetRefusal::TooLarge { count: 8, max: 7 })
-        );
-        assert_eq!(
-            face_surface_net(&sheet(), 1, 1000),
-            Err(NetRefusal::NoFace { face: 1, faces: 1 })
-        );
-        let cube = crate::make_box([0.0; 3], [1.0, 2.0, 3.0])
-            .unwrap()
-            .to_record()
-            .unwrap()
-            .0;
-        assert_eq!(
-            face_surface_net(&cube, 0, 1000),
-            Err(NetRefusal::NotSpline { kind: "plane" })
-        );
+        assert_eq!(face_surface_net(&sheet(), 0, 7), Err(NetRefusal::TooLarge { count: 8, max: 7 }));
+        assert_eq!(face_surface_net(&sheet(), 1, 1000), Err(NetRefusal::NoFace { face: 1, faces: 1 }));
+        let cube = crate::make_box([0.0; 3], [1.0, 2.0, 3.0]).unwrap().to_record().unwrap().0;
+        assert_eq!(face_surface_net(&cube, 0, 1000), Err(NetRefusal::NotSpline { kind: "plane" }));
         let mut unclamped = bicubic();
-        let Surface::Spline { u_knots, .. } = &mut unclamped.faces[0].surface else {
-            panic!("a spline sheet")
-        };
+        let Surface::Spline { u_knots, .. } = &mut unclamped.faces[0].surface else { panic!("a spline sheet") };
         *u_knots = vec![-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0];
         let read = face_surface_net(&unclamped, 0, 1000).unwrap();
         assert_eq!(read.edit_refusal(), Some(NetRefusal::Periodic));
         let net = read.net;
-        assert_eq!(
-            (net.clamped, net.periodic, net.domain),
-            ([false, true], [true, false], [[0.0, 1.0], [0.0, 1.0]])
-        );
+        assert_eq!((net.clamped, net.periodic, net.domain), ([false, true], [true, false], [[0.0, 1.0], [0.0, 1.0]]));
     }
 
     /// The bicubic's net with the knot 0.5 inserted once along u (Boehm's insertion into a
@@ -2485,19 +1954,8 @@ mod tests {
     /// five rows on the u knots 0, 0, 0, 0, 0.5, 1, 1, 1, 1, the same surface exactly.
     fn bicubic_refined() -> Brep {
         let mut s = bicubic();
-        let Surface::Spline {
-            u_knots, points, ..
-        } = &mut s.faces[0].surface
-        else {
-            panic!("a spline sheet")
-        };
-        let half = |a: [f64; 3], b: [f64; 3]| {
-            [
-                0.5 * (a[0] + b[0]),
-                0.5 * (a[1] + b[1]),
-                0.5 * (a[2] + b[2]),
-            ]
-        };
+        let Surface::Spline { u_knots, points, .. } = &mut s.faces[0].surface else { panic!("a spline sheet") };
+        let half = |a: [f64; 3], b: [f64; 3]| [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])];
         let p = points.clone();
         let cols = p[0].len();
         let row = |f: &dyn Fn(usize) -> [f64; 3]| (0..cols).map(f).collect::<Vec<[f64; 3]>>();
@@ -2517,10 +1975,7 @@ mod tests {
     #[test]
     fn a_smooth_bicubic_checks_clean() {
         let check = face_net_check(&bicubic(), 0, 1000, 0.2).unwrap();
-        assert!(
-            check.findings.near.is_empty() && check.findings.creases.is_empty(),
-            "{check:?}"
-        );
+        assert!(check.findings.near.is_empty() && check.findings.creases.is_empty(), "{check:?}");
         assert_eq!(check.knots, KnotCheck::NoneRemovable);
         assert!(check.findings.spacing > 0.0);
     }
@@ -2536,43 +1991,18 @@ mod tests {
         assert!(!read.trimmed, "{read:?}");
         for tol in [0.2, 0.05] {
             let check = face_net_check(&s, 0, 1000, tol).unwrap();
-            let KnotCheck::Removable {
-                removed,
-                count,
-                bound,
-            } = check.knots
-            else {
-                panic!("removable at {tol}: {check:?}")
-            };
+            let KnotCheck::Removable { removed, count, bound } = check.knots else { panic!("removable at {tol}: {check:?}") };
             assert_eq!(count, [4, 4]);
-            assert_eq!(
-                removed,
-                [
-                    vec![RemovedKnot {
-                        value: 0.5,
-                        times: 1
-                    }],
-                    vec![]
-                ]
-            );
+            assert_eq!(removed, [vec![RemovedKnot { value: 0.5, times: 1 }], vec![]]);
             assert!((0.0..1e-9).contains(&bound), "{bound}");
         }
         // a tolerance that is no positive number checks no knots, and says so
         for tol in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(
-                face_net_check(&s, 0, 1000, tol).unwrap().knots,
-                KnotCheck::Skipped(KnotSkip::Tolerance)
-            );
+            assert_eq!(face_net_check(&s, 0, 1000, tol).unwrap().knots, KnotCheck::Skipped(KnotSkip::Tolerance));
         }
         // refusals as the net's read
-        assert_eq!(
-            face_net_check(&s, 0, 19, 0.2),
-            Err(NetRefusal::TooLarge { count: 20, max: 19 })
-        );
-        assert_eq!(
-            face_net_check(&s, 3, 1000, 0.2),
-            Err(NetRefusal::NoFace { face: 3, faces: 1 })
-        );
+        assert_eq!(face_net_check(&s, 0, 19, 0.2), Err(NetRefusal::TooLarge { count: 20, max: 19 }));
+        assert_eq!(face_net_check(&s, 3, 1000, 0.2), Err(NetRefusal::NoFace { face: 3, faces: 1 }));
     }
 
     /// A knot whose removal moves the surface past the tolerance stays: the bent bicubic refined
@@ -2580,9 +2010,7 @@ mod tests {
     #[test]
     fn a_needed_knot_is_not_removable() {
         let mut s = bicubic_refined();
-        let Surface::Spline { points, .. } = &mut s.faces[0].surface else {
-            panic!("a spline sheet")
-        };
+        let Surface::Spline { points, .. } = &mut s.faces[0].surface else { panic!("a spline sheet") };
         points[2][1][2] += 1.0;
         let check = face_net_check(&s, 0, 1000, 0.05).unwrap();
         assert_eq!(check.knots, KnotCheck::NoneRemovable, "{check:?}");

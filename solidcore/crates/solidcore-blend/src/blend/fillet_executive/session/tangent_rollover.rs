@@ -36,37 +36,35 @@
 
 use super::ball_regular::{ball_section_at, set_ball_radius};
 use super::{FilletObject, FilletSession, SessionObjects, SolverObject};
-use crate::blend::edge_support::{
-    edge_support, EdgeSupport, FanParameter, CURVE_TOL, LINE_SAMPLES,
-};
+use crate::blend::edge_support::{CURVE_TOL, EdgeSupport, FanParameter, LINE_SAMPLES, edge_support};
 use crate::blend::fillet_custom_solver::{OffsetSurface, SurfaceId};
 use crate::blend::fillet_geom::p1::{FilletBrep, FilletSolverId};
 use crate::blend::fillet_solver::p1::{
-    test_manifold_tangent_rollover, FilletSolver, FilletSurfaceGenerator,
-    FilletSurfaceGeneratorType, OffsetSurfaceSlot, RolledEdge, RolloverProof, SeamDomain,
+    FilletSolver, FilletSurfaceGenerator, FilletSurfaceGeneratorType, OffsetSurfaceSlot, RolledEdge, RolloverProof, SeamDomain,
+    test_manifold_tangent_rollover,
 };
 use crate::blend::fillet_solver::p5::{edge_bounds_material, is_concave_edge};
-use crate::blend::fillet_tangent_rollover::{tangent_rollover_supports, Rollover};
+use crate::blend::fillet_tangent_rollover::{Rollover, tangent_rollover_supports};
 use crate::curve::curve::Curve;
 use crate::error::blend::BlendFailure;
-use crate::error::{EntityRef, Failure, Result, SolidError, SM_ERR, SM_ERR_NULL_POINTER};
+use crate::error::{EntityRef, Failure, Result, SM_ERR, SM_ERR_NULL_POINTER, SolidError};
 use crate::geom::extent2d::Extent2d;
 use crate::geom::tol::ANG_TOL_RAD;
 use crate::intersect::point_class::{PointClassType, PointClassification};
 use crate::intersect::surface_intersector::p1::{SrfIndex, TsectPnt};
 use crate::kernel::Kernel;
-use crate::math::{Point2, Point3, Vec3, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point2, Point3, Vec3};
 use crate::nurbs::knots::Side as KnotSide;
 use crate::query::api_queries::face_normal_at_uv;
 use crate::surface::offset_surface::SS_UNKNOWN;
+use crate::surface::surface::Surface;
 use crate::surface::surface::p2::SurfaceKind;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
-use crate::surface::surface::Surface;
 use crate::topology::edgeuse::p1 as eu1;
 use crate::topology::face::p1 as face_p1;
 use crate::topology::face::p4 as face_p4;
-use crate::topology::{edge, Brep, EdgeId, FaceId, FaceuseId, VertexId};
+use crate::topology::{Brep, EdgeId, FaceId, FaceuseId, VertexId, edge};
 
 const OP: &str = "blend::fillet_executive::session::tangent_rollover";
 
@@ -75,9 +73,7 @@ const OP: &str = "blend::fillet_executive::session::tangent_rollover";
 /// caller's line.
 #[track_caller]
 fn defect(why: &'static str, status: i32) -> SolidError {
-    Failure::new(OP, BlendFailure::Defect { why })
-        .with_status(status)
-        .into_error()
+    Failure::new(OP, BlendFailure::Defect { why }).with_status(status).into_error()
 }
 
 /// Why a constant round's solver has both offset surfaces: the solver is set up with one on
@@ -95,10 +91,7 @@ fn edge_is_curved(k: &Kernel, target: &Brep, edge: EdgeId) -> Result<bool> {
     let Some(curve) = edge::evaluation_curve(target, edge)? else {
         return Ok(false);
     };
-    if probe(curve.is_line(k, LINE_SAMPLES, CURVE_TOL))?
-        .flatten()
-        .is_some()
-    {
+    if probe(curve.is_line(k, LINE_SAMPLES, CURVE_TOL))?.flatten().is_some() {
         return Ok(false);
     }
     let ivl = edge::interval(target, edge)?;
@@ -223,23 +216,11 @@ impl FilletSession<'_> {
         // far edges that span the round's edge and takes the first it rolls over; the
         // sections take the first smooth far edge with no span test, so a far edge split into
         // pieces along the round's edge (a seam cut in two) may be decided differently.
-        let all_inputs: Vec<Option<Inputs>> = ids
-            .iter()
-            .map(|&id| self.rollover_inputs(id))
-            .collect::<Result<_>>()?;
+        let all_inputs: Vec<Option<Inputs>> = ids.iter().map(|&id| self.rollover_inputs(id)).collect::<Result<_>>()?;
         let mut own_decisions: Vec<Option<Result<Decision>>> = all_inputs
             .iter()
             .map(|own| {
-                own.as_ref().map(|own| {
-                    tangent_rollover_supports(
-                        k,
-                        &mut *self.objects.target,
-                        own.edge,
-                        own.faces,
-                        own.offsets,
-                        own.tangency,
-                    )
-                })
+                own.as_ref().map(|own| tangent_rollover_supports(k, &mut *self.objects.target, own.edge, own.faces, own.offsets, own.tangency))
             })
             .collect();
         for decision in &mut own_decisions {
@@ -265,11 +246,7 @@ impl FilletSession<'_> {
             let Some(inputs) = all_inputs.get(i).and_then(Option::as_ref) else {
                 continue;
             };
-            let apart = if lone {
-                Apart::No
-            } else {
-                self.round_apart(k, i, ends.as_deref(), inputs, &decided)?
-            };
+            let apart = if lone { Apart::No } else { self.round_apart(k, i, ends.as_deref(), inputs, &decided)? };
             let closed = if lone || apart != Apart::No {
                 match own_decisions.get_mut(i).and_then(Option::take) {
                     Some(decision) => decision?,
@@ -278,7 +255,7 @@ impl FilletSession<'_> {
                             "a round's own roll-over decision is not there: one is made for \
                              each round with inputs, and each is taken once",
                             SM_ERR,
-                        ))
+                        ));
                     }
                 }
             } else {
@@ -301,31 +278,18 @@ impl FilletSession<'_> {
                 // (a lone round's as on main)
                 let exact = rollovers.iter().flatten().all(|r| r.prismatic_beyond);
                 if lone || exact {
-                    self.objects.solver_mut(id)?.base_mut().rollover_proof =
-                        RolloverProof::ClosedForm;
+                    self.objects.solver_mut(id)?.base_mut().rollover_proof = RolloverProof::ClosedForm;
                 }
                 // the other round's band on the face this one rolls onto is compared
                 // with its rolled rail by the bands' check (#19242)
                 rollovers
-            } else if lone
-                && (self.executive.classify_only
-                    || (!sharp && !edge_is_curved(k, &*self.objects.target, inputs.edge)?))
-            {
+            } else if lone && (self.executive.classify_only || (!sharp && !edge_is_curved(k, &*self.objects.target, inputs.edge)?)) {
                 [None, None]
             } else {
                 // a round main leaves unrolled is probed on a copy: the probe's tests build edge
                 // uses' UV trims
-                let mut copy = if sharp {
-                    Some(self.objects.target.clone_standing_for_self()?)
-                } else {
-                    None
-                };
-                let Some(solver) = self
-                    .objects
-                    .solvers
-                    .get_mut(id.0 as usize)
-                    .and_then(Option::as_mut)
-                else {
+                let mut copy = if sharp { Some(self.objects.target.clone_standing_for_self()?) } else { None };
+                let Some(solver) = self.objects.solvers.get_mut(id.0 as usize).and_then(Option::as_mut) else {
                     return Err(defect(
                         "a rolling round's solver is not held by the session: it was \
                          read at the same id at the start of the step",
@@ -341,9 +305,7 @@ impl FilletSession<'_> {
                 // smooth edge onto a face that no face at an open end of its edge meets: noted
                 // with the largest radius whose rail does not
                 if !lone && !onto_edge_only {
-                    if let Some(limit) =
-                        rolled_end_unbuilt(k, on, solver, inputs, i, ends.as_deref())?
-                    {
+                    if let Some(limit) = rolled_end_unbuilt(k, on, solver, inputs, i, ends.as_deref())? {
                         self.objects.rolled_ends_unbuilt.push((id, limit));
                     }
                 }
@@ -373,23 +335,11 @@ impl FilletSession<'_> {
     ///
     /// # Errors
     /// Those of the topology queries and of the tangency test.
-    fn round_apart(
-        &mut self,
-        k: &Kernel,
-        i: usize,
-        ends: Option<&[Vec<VertexId>]>,
-        inputs: &Inputs,
-        decided: &[Decision],
-    ) -> Result<Apart> {
+    fn round_apart(&mut self, k: &Kernel, i: usize, ends: Option<&[Vec<VertexId>]>, inputs: &Inputs, decided: &[Decision]) -> Result<Apart> {
         let Some(ends) = ends else {
             return Ok(Apart::No);
         };
-        let others: Vec<VertexId> = ends
-            .iter()
-            .enumerate()
-            .filter(|&(j, _)| j != i)
-            .flat_map(|(_, own)| own.iter().copied())
-            .collect();
+        let others: Vec<VertexId> = ends.iter().enumerate().filter(|&(j, _)| j != i).flat_map(|(_, own)| own.iter().copied()).collect();
         let met = |vertices: &[VertexId]| vertices.iter().any(|v| others.contains(v));
         if ends.get(i).is_none_or(|own| met(own)) {
             return Ok(Apart::No);
@@ -402,19 +352,11 @@ impl FilletSession<'_> {
                 }
                 // a tangency test that fails (an edge with no mate, as on a sheet) finds no
                 // smooth edge, as in the sections' probe ([`sides_wholly_off`])
-                let tangent = probe(test_manifold_tangent_rollover(
-                    k,
-                    target,
-                    e,
-                    inputs.tangency,
-                ))?;
+                let tangent = probe(test_manifold_tangent_rollover(k, target, e, inputs.tangency))?;
                 if !tangent.is_some_and(|(tangent, _)| tangent) {
                     continue;
                 }
-                let t_ends: Vec<VertexId> = edge::vertices(target, e, None)?
-                    .into_iter()
-                    .flatten()
-                    .collect();
+                let t_ends: Vec<VertexId> = edge::vertices(target, e, None)?.into_iter().flatten().collect();
                 for f in edge::faces(target, e, None)? {
                     let on_face = face_vertices(target, f)?;
                     if f == face {
@@ -451,23 +393,10 @@ impl FilletSession<'_> {
         let mut ends: Vec<Vec<VertexId>> = Vec::new();
         for &id in ids {
             let base = self.objects.solver(id)?.base();
-            let Some(edge) = base
-                .edgeuses
-                .into_iter()
-                .flatten()
-                .next()
-                .map(|u| eu1::edge(target, u))
-                .transpose()?
-                .flatten()
-            else {
+            let Some(edge) = base.edgeuses.into_iter().flatten().next().map(|u| eu1::edge(target, u)).transpose()?.flatten() else {
                 return Ok(None);
             };
-            ends.push(
-                edge::vertices(target, edge, None)?
-                    .into_iter()
-                    .flatten()
-                    .collect(),
-            );
+            ends.push(edge::vertices(target, edge, None)?.into_iter().flatten().collect());
         }
         Ok(Some(ends))
     }
@@ -480,14 +409,8 @@ impl FilletSession<'_> {
         // a chamfer is the linear section between the feet of the same point, a fixed offset
         // from each face (`ChamferDefinition::offsets`), so it rolls over as a round does
         // (#3465)
-        let section = base
-            .fsg
-            .as_ref()
-            .map(FilletSurfaceGenerator::fillet_surface_generator_type);
-        let rolls = matches!(
-            section,
-            Some(FilletSurfaceGeneratorType::Circular | FilletSurfaceGeneratorType::Linear)
-        );
+        let section = base.fsg.as_ref().map(FilletSurfaceGenerator::fillet_surface_generator_type);
+        let rolls = matches!(section, Some(FilletSurfaceGeneratorType::Circular | FilletSurfaceGeneratorType::Linear));
         if !matches!(object, SolverObject::ConstantRadius(_)) || !rolls {
             return Ok(None);
         }
@@ -495,11 +418,7 @@ impl FilletSession<'_> {
         let uses = base.edgeuses;
         let mut offsets = [0.0; 2];
         for (offset, rail) in offsets.iter_mut().zip(0..2) {
-            *offset = base
-                .surface(rail)?
-                .ok_or_else(|| defect(SOLVER_OFFSETS, SM_ERR_NULL_POINTER))?
-                .surface
-                .offset_distance();
+            *offset = base.surface(rail)?.ok_or_else(|| defect(SOLVER_OFFSETS, SM_ERR_NULL_POINTER))?.surface.offset_distance();
         }
         let target = &*self.objects.target;
         let [Some(u0), Some(u1)] = uses else {
@@ -509,38 +428,22 @@ impl FilletSession<'_> {
             return Ok(None);
         };
         let face_of = |u| -> Result<FaceId> {
-            eu1::faceuse(target, u)?
-                .map(|fu| eu1::faceuse_face(target, fu))
-                .transpose()?
-                .flatten()
-                .ok_or_else(|| {
-                    defect(
-                        "an edge use a round's solver rolls on has no face: the solver is set \
+            eu1::faceuse(target, u)?.map(|fu| eu1::faceuse_face(target, fu)).transpose()?.flatten().ok_or_else(|| {
+                defect(
+                    "an edge use a round's solver rolls on has no face: the solver is set \
                          up on the edge uses of the two faces it blends",
-                        SM_ERR_NULL_POINTER,
-                    )
-                })
+                    SM_ERR_NULL_POINTER,
+                )
+            })
         };
         let faces = [face_of(u0)?, face_of(u1)?];
-        Ok(Some(Inputs {
-            edge,
-            faces,
-            offsets,
-            tangency,
-            chamfer: section == Some(FilletSurfaceGeneratorType::Linear),
-        }))
+        Ok(Some(Inputs { edge, faces, offsets, tangency, chamfer: section == Some(FilletSurfaceGeneratorType::Linear) }))
     }
 
     /// Solver `id`'s rail `rail` rolls on `rollover.face`: its offset surface there, in the
     /// solver and in its fillet geometries, of the same offset, its sign (and the solver's
     /// orientation on that side) following the faces' normals across the edge.
-    fn roll_rail_over(
-        &mut self,
-        k: &Kernel,
-        id: FilletSolverId,
-        rail: usize,
-        rollover: Rollover,
-    ) -> Result<()> {
+    fn roll_rail_over(&mut self, k: &Kernel, id: FilletSolverId, rail: usize, rollover: Rollover) -> Result<()> {
         let geoms = self.objects.solver(id)?.base().fillet_geoms();
         // a rail rolled onto an edge takes the support its trial carried, from the same inputs
         let (support, rollover, fan) = if rollover.onto_edge {
@@ -551,26 +454,15 @@ impl FilletSession<'_> {
                     SM_ERR,
                 )
             })?;
-            let (surface, fan, rolled) =
-                onto_edge_roll(k, &*self.objects.target, &inputs, rail, rollover)?.ok_or_else(
-                    || {
-                        defect(
-                            "a round rolled onto an edge has no support: its trial built one",
-                            SM_ERR,
-                        )
-                    },
-                )?;
+            let (surface, fan, rolled) = onto_edge_roll(k, &*self.objects.target, &inputs, rail, rollover)?
+                .ok_or_else(|| defect("a round rolled onto an edge has no support: its trial built one", SM_ERR))?;
             (surface, rolled, Some(fan))
         } else {
-            let face_surface =
-                crate::topology::face::p2::surface(self.objects.target, rollover.face)?
-                    .ok_or_else(|| {
-                        Failure::new(OP, BlendFailure::FaceHasNoSurface)
-                            .with_status(SM_ERR_NULL_POINTER)
-                            .at(EntityRef::Face(rollover.face))
-                            .into_error()
-                    })?
-                    .clone_for_evaluation()?;
+            let face_surface = crate::topology::face::p2::surface(self.objects.target, rollover.face)?
+                .ok_or_else(|| {
+                    Failure::new(OP, BlendFailure::FaceHasNoSurface).with_status(SM_ERR_NULL_POINTER).at(EntityRef::Face(rollover.face)).into_error()
+                })?
+                .clone_for_evaluation()?;
             (face_surface, rollover, None)
         };
         let solver = self.objects.solver_mut(id)?.base_mut();
@@ -583,17 +475,8 @@ impl FilletSession<'_> {
             let Some(own) = slot.as_ref() else {
                 continue;
             };
-            let (distance, extends) = (
-                own.surface.offset_distance() * sign,
-                own.surface.allow_extension(),
-            );
-            let mut copy = OffsetSurface::new(
-                k,
-                distance,
-                support.clone_for_evaluation()?,
-                SurfaceId::Face(rollover.face),
-                SS_UNKNOWN,
-            )?;
+            let (distance, extends) = (own.surface.offset_distance() * sign, own.surface.allow_extension());
+            let mut copy = OffsetSurface::new(k, distance, support.clone_for_evaluation()?, SurfaceId::Face(rollover.face), SS_UNKNOWN)?;
             copy.surface.set_allow_extension(extends);
             *slot = Some(copy);
         }
@@ -615,13 +498,8 @@ fn roll_solver_surface(
     fan: Option<FanParameter>,
 ) -> Result<()> {
     let sign = if rollover.opposite_normals { -1.0 } else { 1.0 };
-    let old = solver
-        .surface(rail)?
-        .ok_or_else(|| defect(SOLVER_OFFSETS, SM_ERR_NULL_POINTER))?;
-    let (distance, extends) = (
-        old.surface.offset_distance() * sign,
-        old.surface.surface.allow_extension(),
-    );
+    let old = solver.surface(rail)?.ok_or_else(|| defect(SOLVER_OFFSETS, SM_ERR_NULL_POINTER))?;
+    let (distance, extends) = (old.surface.offset_distance() * sign, old.surface.surface.allow_extension());
     let key = solver
         .surfaces
         .iter()
@@ -632,23 +510,14 @@ fn roll_solver_surface(
         .unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| SolidError::invalid_input(OP, "offset identity exhausted"))?;
-    let mut surface = OffsetSurface::new(
-        k,
-        distance,
-        support.clone_for_evaluation()?,
-        SurfaceId::Face(rollover.face),
-        SS_UNKNOWN,
-    )?;
+    let mut surface = OffsetSurface::new(k, distance, support.clone_for_evaluation()?, SurfaceId::Face(rollover.face), SS_UNKNOWN)?;
     surface.surface.set_allow_extension(extends);
     solver.set_surface(rail, Some(OffsetSurfaceSlot { key, surface }))?;
     if let Some(slot) = solver.rolled_faces.get_mut(rail) {
         *slot = Some(rollover.face);
     }
     if let Some(slot) = solver.rolled_edges.get_mut(rail) {
-        *slot = fan.map(|fan| RolledEdge {
-            edge: rollover.edge,
-            fan,
-        });
+        *slot = fan.map(|fan| RolledEdge { edge: rollover.edge, fan });
     }
     if rollover.opposite_normals {
         if let Some(o) = solver.orientations.get_mut(rail) {
@@ -681,16 +550,7 @@ fn sections(
         // across its face's edges, as one does that ends on such a face; wrapped, the sections
         // would propose rails rolled across a seam onto the rest of their surface, which the
         // recovery builds on main
-        let Some(section) = ball_section_at(
-            k,
-            target,
-            solver,
-            curve,
-            t,
-            out.last(),
-            SeamDomain::Extended,
-        )?
-        else {
+        let Some(section) = ball_section_at(k, target, solver, curve, t, out.last(), SeamDomain::Extended)? else {
             return Ok(None);
         };
         if !is_ball_at(k, target, solver, offsets, past_domain, curve, t, &section)? {
@@ -745,12 +605,7 @@ pub(super) fn is_ball_at(
         let Some(slot) = solver.base().surface(rail)? else {
             return Ok(false);
         };
-        let contact = contact_at(
-            k,
-            &slot.surface.surface,
-            uv,
-            past_domain.get(rail) == Some(&true),
-        )?;
+        let contact = contact_at(k, &slot.surface.surface, uv, past_domain.get(rail) == Some(&true))?;
         *centre = crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
         let radius = offsets.get(rail).map_or(f64::NAN, |o| o.abs());
         let miss = ((*centre - contact).length() - radius).abs();
@@ -778,12 +633,7 @@ pub(super) fn is_ball_at(
 ///
 /// # Errors
 /// Those of the domain and the evaluation.
-pub(super) fn contact_at(
-    k: &Kernel,
-    offset: &crate::surface::offset_surface::OffsetSurface,
-    uv: Point2,
-    onto_edge: bool,
-) -> Result<Point3> {
+pub(super) fn contact_at(k: &Kernel, offset: &crate::surface::offset_surface::OffsetSurface, uv: Point2, onto_edge: bool) -> Result<Point3> {
     let mut at = uv;
     if !onto_edge {
         let domain = offset.base_surface().natural_uv_domain_with_nurb(k)?;
@@ -800,13 +650,7 @@ pub(super) fn contact_at(
 
 /// How `uv` on `face`'s surface classifies against the face, within `tolerance`: in it, on its
 /// boundary, or off it (`Unknown` or `Nothing`).
-pub(super) fn classify(
-    k: &Kernel,
-    target: &mut Brep,
-    face: FaceId,
-    uv: Point2,
-    tolerance: f64,
-) -> Result<PointClassType> {
+pub(super) fn classify(k: &Kernel, target: &mut Brep, face: FaceId, uv: Point2, tolerance: f64) -> Result<PointClassType> {
     let mut class = PointClassification::<EntityRef>::new(tolerance);
     crate::query::face::p2::point_classify(
         k,
@@ -826,11 +670,7 @@ pub(super) fn classify(
 
 /// The section side of rail `rail` (0 the first).
 pub(super) fn side_of(rail: usize) -> SrfIndex {
-    if rail == 0 {
-        SrfIndex::First
-    } else {
-        SrfIndex::Second
-    }
+    if rail == 0 { SrfIndex::First } else { SrfIndex::Second }
 }
 
 /// Whether a point classified `class` lies off the face.
@@ -882,23 +722,13 @@ fn rolled_end_unbuilt(
         return Ok(None);
     }
     let mut open_ends: Vec<(VertexId, Vec<FaceId>, Vec<FaceId>)> = Vec::new();
-    for v in edge::vertices(target, inputs.edge, None)?
-        .into_iter()
-        .flatten()
-    {
-        let shared = ends
-            .iter()
-            .enumerate()
-            .any(|(j, others)| j != i && others.contains(&v));
+    for v in edge::vertices(target, inputs.edge, None)?.into_iter().flatten() {
+        let shared = ends.iter().enumerate().any(|(j, others)| j != i && others.contains(&v));
         if shared {
             continue;
         }
         let at_v = crate::topology::vertex::faces(target, v)?;
-        let end_faces: Vec<FaceId> = at_v
-            .iter()
-            .copied()
-            .filter(|f| !inputs.faces.contains(f))
-            .collect();
+        let end_faces: Vec<FaceId> = at_v.iter().copied().filter(|f| !inputs.faces.contains(f)).collect();
         if !end_faces.is_empty() {
             open_ends.push((v, at_v, end_faces));
         }
@@ -915,20 +745,10 @@ fn rolled_end_unbuilt(
             if e == inputs.edge {
                 continue;
             }
-            let Some((true, _)) = probe(test_manifold_tangent_rollover(
-                k,
-                target,
-                e,
-                inputs.tangency,
-            ))?
-            else {
+            let Some((true, _)) = probe(test_manifold_tangent_rollover(k, target, e, inputs.tangency))? else {
                 continue;
             };
-            beyond.extend(
-                edge::faces(target, e, None)?
-                    .into_iter()
-                    .filter(|&f| f != face),
-            );
+            beyond.extend(edge::faces(target, e, None)?.into_iter().filter(|&f| f != face));
         }
         if beyond.is_empty() {
             continue;
@@ -940,10 +760,7 @@ fn rolled_end_unbuilt(
             let mut meets = false;
             for &f in end_faces {
                 for e in face_p4::edges(target, f, None, false, None)? {
-                    if edge::faces(target, e, None)?
-                        .iter()
-                        .any(|g| beyond.contains(g))
-                    {
+                    if edge::faces(target, e, None)?.iter().any(|g| beyond.contains(g)) {
                         meets = true;
                     }
                 }
@@ -971,9 +788,7 @@ fn rolled_end_unbuilt(
     let Some(Some(sides)) = off? else {
         return Ok(None);
     };
-    let unbuilt = (0..2).find(|&rail| {
-        sides_unbuilt.get(rail) == Some(&true) && sides.wholly_off.get(rail) == Some(&true)
-    });
+    let unbuilt = (0..2).find(|&rail| sides_unbuilt.get(rail) == Some(&true) && sides.wholly_off.get(rail) == Some(&true));
     let Some(rail) = unbuilt else {
         return Ok(None);
     };
@@ -1052,11 +867,7 @@ fn rails_wholly_past(
             if let Some(side) = trial.get_mut(rail) {
                 *side = Some(rollover);
             }
-            let on: &mut Brep = if rollover.onto_edge {
-                copy_of(&mut copy, target)?
-            } else {
-                &mut *target
-            };
+            let on: &mut Brep = if rollover.onto_edge { copy_of(&mut copy, target)? } else { &mut *target };
             if carried(k, on, solver, inputs, &sides, trial)? {
                 *slot = Some(rollover);
                 break;
@@ -1064,11 +875,7 @@ fn rails_wholly_past(
         }
     }
     if out.iter().all(Option::is_some) {
-        let on: &mut Brep = if out.iter().flatten().any(|r| r.onto_edge) {
-            copy_of(&mut copy, target)?
-        } else {
-            &mut *target
-        };
+        let on: &mut Brep = if out.iter().flatten().any(|r| r.onto_edge) { copy_of(&mut copy, target)? } else { &mut *target };
         if !carried(k, on, solver, inputs, &sides, out)? {
             return Ok(none);
         }
@@ -1141,13 +948,7 @@ fn sharp_far_edge(k: &Kernel, target: &Brep, inputs: &Inputs) -> Result<bool> {
             if e == inputs.edge {
                 continue;
             }
-            let Some((tangent, _)) = probe(test_manifold_tangent_rollover(
-                k,
-                target,
-                e,
-                inputs.tangency,
-            ))?
-            else {
+            let Some((tangent, _)) = probe(test_manifold_tangent_rollover(k, target, e, inputs.tangency))? else {
                 continue;
             };
             let has_beyond = edge::faces(target, e, None)?.iter().any(|&f| f != face);
@@ -1165,20 +966,12 @@ fn sharp_far_edge(k: &Kernel, target: &Brep, inputs: &Inputs) -> Result<bool> {
 ///
 /// # Errors
 /// Those of the section solves, the classifications and the topology queries.
-fn sides_wholly_off(
-    k: &Kernel,
-    target: &mut Brep,
-    solver: &mut SolverObject,
-    inputs: &Inputs,
-    onto_edge_only: bool,
-) -> Result<Option<Sides>> {
+fn sides_wholly_off(k: &Kernel, target: &mut Brep, solver: &mut SolverObject, inputs: &Inputs, onto_edge_only: bool) -> Result<Option<Sides>> {
     let Some(curve) = edge::evaluation_curve(target, inputs.edge)? else {
         return Ok(None);
     };
     let ivl = edge::interval(target, inputs.edge)?;
-    let ts: Vec<f64> = (0..=SAMPLES)
-        .map(|i| ivl.evaluate(f64::from(i) / f64::from(SAMPLES)))
-        .collect();
+    let ts: Vec<f64> = (0..=SAMPLES).map(|i| ivl.evaluate(f64::from(i) / f64::from(SAMPLES))).collect();
     // the concavity tests build edge uses' UV trims: asked on a copy, made at the first
     let mut copy: Option<Brep> = None;
     let mut concave: Option<bool> = None;
@@ -1188,13 +981,7 @@ fn sides_wholly_off(
             if e == inputs.edge {
                 continue;
             }
-            let Some((tangent, opposite_normals)) = probe(test_manifold_tangent_rollover(
-                k,
-                target,
-                e,
-                inputs.tangency,
-            ))?
-            else {
+            let Some((tangent, opposite_normals)) = probe(test_manifold_tangent_rollover(k, target, e, inputs.tangency))? else {
                 continue;
             };
             let Some(&beyond) = edge::faces(target, e, None)?.iter().find(|&&f| f != face) else {
@@ -1213,22 +1000,10 @@ fn sides_wholly_off(
                 if !own || !convex_far_edge(k, copy, e)? {
                     continue;
                 }
-                found.push(Rollover {
-                    edge: e,
-                    face: beyond,
-                    opposite_normals: false,
-                    prismatic_beyond: false,
-                    onto_edge: true,
-                });
+                found.push(Rollover { edge: e, face: beyond, opposite_normals: false, prismatic_beyond: false, onto_edge: true });
                 continue;
             }
-            found.push(Rollover {
-                edge: e,
-                face: beyond,
-                opposite_normals,
-                prismatic_beyond: false,
-                onto_edge: false,
-            });
+            found.push(Rollover { edge: e, face: beyond, opposite_normals, prismatic_beyond: false, onto_edge: false });
         }
     }
     // a face with a smooth far edge rolls over it; a sharp one is rolled onto only where it has none
@@ -1245,16 +1020,10 @@ fn sides_wholly_off(
     let tolerance = target.tolerance();
     // a side rolling onto an edge is classified on the copy, and the sections too where no side
     // rolls over a smooth edge: the classifications build edge uses' UV trims
-    let onto = candidates
-        .each_ref()
-        .map(|found| found.iter().any(|r| r.onto_edge));
+    let onto = candidates.each_ref().map(|found| found.iter().any(|r| r.onto_edge));
     let over_smooth = candidates.iter().flatten().any(|r| !r.onto_edge);
     if onto_edge_only && k.fixes.fillet_trace_reaches_rails {
-        let on: &mut Brep = if over_smooth {
-            &mut *target
-        } else {
-            copy_of(&mut copy, target)?
-        };
+        let on: &mut Brep = if over_smooth { &mut *target } else { copy_of(&mut copy, target)? };
         super::trace_reach::extend_trace_to_its_rails(k, on, solver)?;
     }
     // the ball's own sections, solved one at a time while a side with candidates may still
@@ -1263,22 +1032,9 @@ fn sides_wholly_off(
     let mut previous: Option<TsectPnt> = None;
     for &t in &ts {
         k.check_cancelled(OP)?;
-        let on: &mut Brep = if over_smooth {
-            &mut *target
-        } else {
-            copy_of(&mut copy, target)?
-        };
+        let on: &mut Brep = if over_smooth { &mut *target } else { copy_of(&mut copy, target)? };
         // on the trace's domain, as in [`sections`]
-        let Some(section) = ball_section_at(
-            k,
-            on,
-            solver,
-            &curve,
-            t,
-            previous.as_ref(),
-            SeamDomain::Extended,
-        )?
-        else {
+        let Some(section) = ball_section_at(k, on, solver, &curve, t, previous.as_ref(), SeamDomain::Extended)? else {
             return Ok(None);
         };
         if !is_ball_at(k, on, solver, &inputs.offsets, onto, &curve, t, &section)? {
@@ -1286,18 +1042,8 @@ fn sides_wholly_off(
         }
         for (rail, (off_face, &face)) in wholly_off.iter_mut().zip(&inputs.faces).enumerate() {
             if *off_face {
-                let on: &mut Brep = if onto.get(rail) == Some(&true) {
-                    copy_of(&mut copy, target)?
-                } else {
-                    &mut *target
-                };
-                *off_face = off(classify(
-                    k,
-                    on,
-                    face,
-                    section.uv_pos(side_of(rail)),
-                    tolerance,
-                )?);
+                let on: &mut Brep = if onto.get(rail) == Some(&true) { copy_of(&mut copy, target)? } else { &mut *target };
+                *off_face = off(classify(k, on, face, section.uv_pos(side_of(rail)), tolerance)?);
             }
         }
         if wholly_off.iter().all(|&w| !w) {
@@ -1305,14 +1051,7 @@ fn sides_wholly_off(
         }
         previous = Some(section);
     }
-    Ok(Some(Sides {
-        curve,
-        ts,
-        candidates,
-        wholly_off,
-        onto_edge_only,
-        onto,
-    }))
+    Ok(Some(Sides { curve, ts, candidates, wholly_off, onto_edge_only, onto }))
 }
 
 /// Whether the faces beyond carry the ball rolled on them on the sides `rollovers` names, at
@@ -1347,13 +1086,7 @@ fn carried(
 ///
 /// # Errors
 /// Those of [`edge_pipe_support`].
-fn onto_edge_roll(
-    k: &Kernel,
-    target: &Brep,
-    inputs: &Inputs,
-    rail: usize,
-    rollover: Rollover,
-) -> Result<Option<(Surface, FanParameter, Rollover)>> {
+fn onto_edge_roll(k: &Kernel, target: &Brep, inputs: &Inputs, rail: usize, rollover: Rollover) -> Result<Option<(Surface, FanParameter, Rollover)>> {
     let Some(support) = edge_pipe_support(k, target, inputs, rail, rollover)? else {
         return Ok(None);
     };
@@ -1361,14 +1094,7 @@ fn onto_edge_roll(
         return Ok(None);
     };
     let opposite_normals = support.offset * offset < 0.0;
-    Ok(Some((
-        support.surface,
-        support.fan,
-        Rollover {
-            opposite_normals,
-            ..rollover
-        },
-    )))
+    Ok(Some((support.surface, support.fan, Rollover { opposite_normals, ..rollover })))
 }
 
 /// The use of `face` whose side is a void region (the side its outward normal points to).
@@ -1394,21 +1120,14 @@ fn void_faceuse(target: &Brep, face: FaceId) -> Result<Option<FaceuseId>> {
 /// The pipe about `rollover.edge` as `rail`'s support: its fan runs from the faces' outward
 /// normals at the edge's middle, the rolled-off face `inputs.faces[rail]` and `rollover.face`
 /// (`None` where a face has no surface or the drop fails), with those normals.
-fn edge_pipe_support(
-    k: &Kernel,
-    target: &Brep,
-    inputs: &Inputs,
-    rail: usize,
-    rollover: Rollover,
-) -> Result<Option<EdgeSupport>> {
+fn edge_pipe_support(k: &Kernel, target: &Brep, inputs: &Inputs, rail: usize, rollover: Rollover) -> Result<Option<EdgeSupport>> {
     let Some(curve) = edge::evaluation_curve(target, rollover.edge)? else {
         return Ok(None);
     };
     let ivl = edge::interval(target, rollover.edge)?;
     let at = ivl.evaluate(0.5);
     let middle = curve.evaluate_point(k, at)?;
-    let (Some(&offset), Some(&rolled_off)) = (inputs.offsets.get(rail), inputs.faces.get(rail))
-    else {
+    let (Some(&offset), Some(&rolled_off)) = (inputs.offsets.get(rail), inputs.faces.get(rail)) else {
         return Ok(None);
     };
     let mut normals = [Vec3::UNDEF; 2];
@@ -1417,8 +1136,7 @@ fn edge_pipe_support(
             return Ok(None);
         };
         let domain = surface.natural_uv_domain_with_nurb(k)?;
-        let dropped =
-            surface.drop_point::<NoObject>(k, middle, &domain, &DropPointOptions::default())?;
+        let dropped = surface.drop_point::<NoObject>(k, middle, &domain, &DropPointOptions::default())?;
         if !dropped.success {
             return Ok(None);
         }
@@ -1468,8 +1186,7 @@ fn carried_rolled(
             continue;
         };
         if rollover.onto_edge {
-            let Some((surface, axis, rolled)) = onto_edge_roll(k, target, inputs, rail, *rollover)?
-            else {
+            let Some((surface, axis, rolled)) = onto_edge_roll(k, target, inputs, rail, *rollover)? else {
                 return Ok(false);
             };
             *rollover = rolled;
@@ -1498,16 +1215,7 @@ fn carried_rolled(
             *past = r.onto_edge;
         }
     }
-    let Some(rolled) = sections(
-        k,
-        target,
-        solver,
-        &inputs.offsets,
-        past_domain,
-        &sides.curve,
-        &sides.ts,
-    )?
-    else {
+    let Some(rolled) = sections(k, target, solver, &inputs.offsets, past_domain, &sides.curve, &sides.ts)? else {
         return Ok(false);
     };
     let tolerance = target.tolerance();
@@ -1519,11 +1227,7 @@ fn carried_rolled(
     // which nothing else builds; there it is the kernel's angle tolerance (`SM_ANG_TOL_RAD`,
     // 0.5 degrees), as the solver's angle tests take. A ball rolled onto two edges at once keeps
     // the tangency tolerance, as before.
-    let fan_margin = if sides.onto_edge_only && rollovers.iter().flatten().count() == 1 {
-        inputs.tangency.min(ANG_TOL_RAD)
-    } else {
-        inputs.tangency
-    };
+    let fan_margin = if sides.onto_edge_only && rollovers.iter().flatten().count() == 1 { inputs.tangency.min(ANG_TOL_RAD) } else { inputs.tangency };
     for section in &rolled {
         for (rail, rollover) in rollovers.iter().enumerate() {
             let Some(rollover) = rollover else {
@@ -1533,8 +1237,7 @@ fn carried_rolled(
             if rollover.onto_edge {
                 // the ball lies in the fan: its direction from the contact is between the
                 // fan's end normals, each at least `fan_margin` from it
-                let Some((fan_surface, axis, lo, hi)) = fans.get(rail).and_then(Option::as_ref)
-                else {
+                let Some((fan_surface, axis, lo, hi)) = fans.get(rail).and_then(Option::as_ref) else {
                     return Ok(false);
                 };
                 // the fan's end directions: the support's normals at the ends of its fan
@@ -1548,16 +1251,9 @@ fn carried_rolled(
                 };
                 let pipe_dom = pipe.natural_uv_domain_with_nurb(k)?;
                 let clamp_coord = |v: f64, lo_v: f64, hi_v: f64| {
-                    if lo_v <= hi_v {
-                        v.min(hi_v).max(lo_v)
-                    } else {
-                        v
-                    }
+                    if lo_v <= hi_v { v.min(hi_v).max(lo_v) } else { v }
                 };
-                let clamped = Point2::new(
-                    clamp_coord(uv.x, pipe_dom.min.x, pipe_dom.max.x),
-                    clamp_coord(uv.y, pipe_dom.min.y, pipe_dom.max.y),
-                );
+                let clamped = Point2::new(clamp_coord(uv.x, pipe_dom.min.x, pipe_dom.max.x), clamp_coord(uv.y, pipe_dom.min.y, pipe_dom.max.y));
                 let (mut at_lo, mut at_hi) = (clamped, clamped);
                 match axis {
                     FanParameter::U => {
@@ -1575,8 +1271,7 @@ fn carried_rolled(
                     return Ok(false);
                 };
                 let contact = slot.surface.surface.base_point_extending_for_call(k, uv)?;
-                let centre =
-                    crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
+                let centre = crate::blend::fillet_solver::p2::eval_offset(k, solver.base_mut(), rail, uv)?;
                 if !in_fan(centre - contact, n0, n1, fan_margin)? {
                     return Ok(false);
                 }
@@ -1595,11 +1290,7 @@ fn carried_rolled(
         let (Some(rollover), Some(&offset)) = (rollover, inputs.offsets.get(rail)) else {
             continue;
         };
-        let offset_beyond = if rollover.opposite_normals {
-            -offset
-        } else {
-            offset
-        };
+        let offset_beyond = if rollover.opposite_normals { -offset } else { offset };
         if rollover.onto_edge {
             continue;
         }
@@ -1628,13 +1319,7 @@ const FOLD_DEPTH: u32 = 32;
 ///
 /// # Errors
 /// Those of the evaluations, the NURB and the bound; a cancellation.
-fn offset_proved_regular(
-    k: &Kernel,
-    target: &Brep,
-    face: FaceId,
-    offset: f64,
-    at: Point2,
-) -> Result<bool> {
+fn offset_proved_regular(k: &Kernel, target: &Brep, face: FaceId, offset: f64, at: Point2) -> Result<bool> {
     use crate::surface::surface::SurfaceKind;
     let Some(surface) = crate::topology::face::p2::surface(target, face)? else {
         return Ok(false);
@@ -1659,12 +1344,7 @@ fn offset_proved_regular(
         return Ok(false);
     };
     let [_, du, dv, _, _, _] = surface.evaluate_2nd_derivatives(k, at, true, true)?;
-    let n = surface.evaluate_normal(
-        k,
-        at,
-        crate::nurbs::knots::Side::Left,
-        crate::nurbs::knots::Side::Left,
-    )?;
+    let n = surface.evaluate_normal(k, at, crate::nurbs::knots::Side::Left, crate::nurbs::knots::Side::Left)?;
     let cross = du.cross(dv);
     let (facing, length) = (cross.dot(n), cross.length());
     if facing.is_nan() || length.is_nan() || facing.abs() <= 0.5 * length {
@@ -1694,36 +1374,20 @@ fn offset_proved_regular(
 ///
 /// # Errors
 /// A cancellation.
-fn nurb_offset_unfolded(
-    k: &Kernel,
-    nurb: &crate::nurbs::srf_basic::Surface,
-    d: f64,
-    uv_box: [f64; 4],
-) -> Result<bool> {
+fn nurb_offset_unfolded(k: &Kernel, nurb: &crate::nurbs::srf_basic::Surface, d: f64, uv_box: [f64; 4]) -> Result<bool> {
     if !d.is_finite() {
         return Ok(false);
     }
     // the enclosures' min and max folds drop a NaN: none may reach them
-    let finite_knots = nurb
-        .u_knots()
-        .iter()
-        .chain(nurb.v_knots())
-        .all(|x| x.is_finite());
-    let finite_net = nurb
-        .cpts()
-        .iter()
-        .flatten()
-        .all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite() && c.w.is_finite());
+    let finite_knots = nurb.u_knots().iter().chain(nurb.v_knots()).all(|x| x.is_finite());
+    let finite_net = nurb.cpts().iter().flatten().all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite() && c.w.is_finite());
     if !finite_knots || !finite_net {
         return Ok(false);
     }
     let [u0, u1, v0, v1] = uv_box;
-    let (Some(&ku0), Some(&ku1), Some(&kv0), Some(&kv1)) = (
-        nurb.u_knots().first(),
-        nurb.u_knots().last(),
-        nurb.v_knots().first(),
-        nurb.v_knots().last(),
-    ) else {
+    let (Some(&ku0), Some(&ku1), Some(&kv0), Some(&kv1)) =
+        (nurb.u_knots().first(), nurb.u_knots().last(), nurb.v_knots().first(), nurb.v_knots().last())
+    else {
         return Ok(false);
     };
     let within = ku0 <= u0 && u0 < u1 && u1 <= ku1 && kv0 <= v0 && v0 < v1 && v1 <= kv1;
@@ -1773,10 +1437,7 @@ fn nurb_offset_unfolded(
         let [a, b, c, e] = cell;
         let (mu, mv) = (0.5 * (a + b), 0.5 * (c + e));
         let mut best: Option<((f64, f64), Halving)> = None;
-        let across = [
-            ([[a, mu, c, e], [mu, b, c, e]], open.u_extent),
-            ([[a, b, c, mv], [a, b, mv, e]], open.v_extent),
-        ];
+        let across = [([[a, mu, c, e], [mu, b, c, e]], open.u_extent), ([[a, b, c, mv], [a, b, mv, e]], open.v_extent)];
         for (halves, extent) in across {
             examined += 2;
             if examined > FOLD_BOXES {
@@ -1791,9 +1452,7 @@ fn nurb_offset_unfolded(
                     Unfolded::Open(o) => least = least.min(o.score),
                 }
             }
-            let better = best.as_ref().is_none_or(|((score, longest), _)| {
-                least > *score || (least == *score && extent > *longest)
-            });
+            let better = best.as_ref().is_none_or(|((score, longest), _)| least > *score || (least == *score && extent > *longest));
             if better {
                 best = Some(((least, extent), judged));
             }
@@ -1835,33 +1494,17 @@ struct Open {
 }
 
 /// [`nurb_offset_unfolded`]'s test on the box `[ua, ub] x [va, vb]` of the net `net`.
-fn unfolded_on(
-    net: &crate::blend::fillet_section::station::Nurbs,
-    d: f64,
-    [ua, ub, va, vb]: [f64; 4],
-) -> Unfolded {
+fn unfolded_on(net: &crate::blend::fillet_section::station::Nurbs, d: f64, [ua, ub, va, vb]: [f64; 4]) -> Unfolded {
     use crate::blend::fillet_section::interval::Ivl;
     use crate::blend::fillet_section::series::V3;
     let dot = |a: V3<Ivl>, b: V3<Ivl>| a.x * b.x + a.y * b.y + a.z * b.z;
-    let Ok(p) = crate::blend::fillet_section::certificate::nurbs_partials_over_box(
-        net, ua, ub, va, vb, 2, 0,
-    ) else {
+    let Ok(p) = crate::blend::fillet_section::certificate::nurbs_partials_over_box(net, ua, ub, va, vb, 2, 0) else {
         return Unfolded::Refused;
     };
     let (su, sv) = (p.at(1, 0), p.at(0, 1));
     let size = |a: V3<Ivl>| a.x.mag().max(a.y.mag()).max(a.z.mag());
-    let open = |score: f64| {
-        Unfolded::Open(Open {
-            score,
-            u_extent: (ub - ua) * size(su),
-            v_extent: (vb - va) * size(sv),
-        })
-    };
-    let normal = V3 {
-        x: su.y * sv.z - su.z * sv.y,
-        y: su.z * sv.x - su.x * sv.z,
-        z: su.x * sv.y - su.y * sv.x,
-    };
+    let open = |score: f64| Unfolded::Open(Open { score, u_extent: (ub - ua) * size(su), v_extent: (vb - va) * size(sv) });
+    let normal = V3 { x: su.y * sv.z - su.z * sv.y, y: su.z * sv.x - su.x * sv.z, z: su.x * sv.y - su.y * sv.x };
     let x2 = dot(normal, normal);
     if !x2.is_positive() {
         return open(f64::NEG_INFINITY);
@@ -1900,21 +1543,10 @@ impl SessionObjects<'_> {
     ///
     /// # Errors
     /// [`SolidError::Unported`] and a cancellation from the proofs; those of the lookups.
-    pub(super) fn rolled_rails_on_their_faces(
-        &mut self,
-        k: &Kernel,
-        id: FilletSolverId,
-    ) -> Result<bool> {
+    pub(super) fn rolled_rails_on_their_faces(&mut self, k: &Kernel, id: FilletSolverId) -> Result<bool> {
         let (rolled, rolled_edges, proof, geoms, fit, edgeuses) = {
             let base = self.solver(id)?.base();
-            (
-                base.rolled_faces,
-                base.rolled_edges,
-                base.rollover_proof,
-                base.fillet_geoms(),
-                base.approx_tol_3d,
-                base.edgeuses,
-            )
+            (base.rolled_faces, base.rolled_edges, base.rollover_proof, base.fillet_geoms(), base.approx_tol_3d, base.edgeuses)
         };
         if proof == RolloverProof::ClosedForm || rolled.iter().all(Option::is_none) {
             return Ok(true);
@@ -1932,12 +1564,8 @@ impl SessionObjects<'_> {
                     None => None,
                 };
                 let within = match rolled_edges.get(which).copied().flatten() {
-                    Some(rolled) => {
-                        rail_on_edge(k, &*self.target, &self.pseudo, rail, rolled.edge, fit)
-                    }
-                    None => {
-                        rail_within_face(k, self.target, &self.pseudo, rail, onto, orig_face, fit)
-                    }
+                    Some(rolled) => rail_on_edge(k, &*self.target, &self.pseudo, rail, rolled.edge, fit),
+                    None => rail_within_face(k, self.target, &self.pseudo, rail, onto, orig_face, fit),
                 };
                 if probe(within)? != Some(true) {
                     return Ok(false);
@@ -1963,17 +1591,10 @@ fn rail_span(pseudo: &FilletBrep, rail: EdgeId) -> Result<Option<(Curve, f64, f6
     // trimmed rail span.
     let nat = curve.natural_interval();
     let edge_ivl = edge::interval(fillets, rail)?;
-    let (lo, hi) = if edge_ivl.min().is_finite()
-        && edge_ivl.max().is_finite()
-        && edge_ivl.min() < edge_ivl.max()
-    {
+    let (lo, hi) = if edge_ivl.min().is_finite() && edge_ivl.max().is_finite() && edge_ivl.min() < edge_ivl.max() {
         let ilo = edge_ivl.min().max(nat.min());
         let ihi = edge_ivl.max().min(nat.max());
-        if ilo < ihi {
-            (ilo, ihi)
-        } else {
-            (nat.min(), nat.max())
-        }
+        if ilo < ihi { (ilo, ihi) } else { (nat.min(), nat.max()) }
     } else {
         (nat.min(), nat.max())
     };
@@ -1990,14 +1611,7 @@ fn rail_span(pseudo: &FilletBrep, rail: EdgeId) -> Result<Option<(Curve, f64, f6
 ///
 /// # Errors
 /// Those of the lookups, the drop and the evaluations.
-fn rail_on_edge(
-    k: &Kernel,
-    target: &Brep,
-    pseudo: &FilletBrep,
-    rail: EdgeId,
-    edge_id: EdgeId,
-    fit: f64,
-) -> Result<bool> {
+fn rail_on_edge(k: &Kernel, target: &Brep, pseudo: &FilletBrep, rail: EdgeId, edge_id: EdgeId, fit: f64) -> Result<bool> {
     let Some((curve, lo, hi)) = rail_span(pseudo, rail)? else {
         return Ok(false);
     };
@@ -2015,15 +1629,8 @@ fn rail_on_edge(
     let gap = (surface_tol + 2.0 * zone) * (1.0 + crate::nurbs::math::gamma(2));
     for t in [0.5 * (lo + hi), lo, hi] {
         let p = curve.evaluate_point(k, t)?;
-        let on = edge_curve.drop_point(
-            k,
-            &edge_ivl,
-            p,
-            None,
-            crate::math::BIG_DOUBLE,
-            None,
-            crate::geom::global_solver::SolverOperation::Minimize,
-        )?;
+        let on =
+            edge_curve.drop_point(k, &edge_ivl, p, None, crate::math::BIG_DOUBLE, None, crate::geom::global_solver::SolverOperation::Minimize)?;
         if !on.success || on.parameter < edge_ivl.min() || on.parameter > edge_ivl.max() {
             return Ok(false);
         }
@@ -2077,18 +1684,7 @@ fn rail_within_face(
     let face_domain = crate::topology::face::p2::uv_domain(target, face)?;
     let domain = surface.natural_uv_domain_with_nurb(k)?;
     let middle = curve.evaluate_point(k, 0.5 * (lo + hi))?;
-    if !point_on_face(
-        k,
-        target,
-        face,
-        &surface,
-        &face_domain,
-        &domain,
-        middle,
-        surface_tol,
-        tolerance,
-        true,
-    )? {
+    if !point_on_face(k, target, face, &surface, &face_domain, &domain, middle, surface_tol, tolerance, true)? {
         return Ok(false);
     }
     let Some(pieces) = rail_pieces_with_kernel(Some(k), &curve, lo, hi)? else {
@@ -2188,8 +1784,7 @@ fn point_on_face(
     interior_only: bool,
 ) -> Result<bool> {
     for search in [face_domain, natural_domain] {
-        let dropped =
-            surface.drop_point::<NoObject>(k, point, search, &DropPointOptions::default())?;
+        let dropped = surface.drop_point::<NoObject>(k, point, search, &DropPointOptions::default())?;
         if !dropped.success {
             continue;
         }
@@ -2199,11 +1794,7 @@ fn point_on_face(
             continue;
         }
         let class = classify(k, target, face, dropped.result_uv, tolerance)?;
-        let on = if interior_only {
-            class == PointClassType::Face
-        } else {
-            !off(class)
-        };
+        let on = if interior_only { class == PointClassType::Face } else { !off(class) };
         if on {
             return Ok(true);
         }
@@ -2216,12 +1807,7 @@ fn point_on_face(
 ///
 /// # Errors
 /// Those of the topology lookups.
-fn rail_end_touches_face(
-    target: &Brep,
-    pseudo: &FilletBrep,
-    vertex: VertexId,
-    face: FaceId,
-) -> Result<bool> {
+fn rail_end_touches_face(target: &Brep, pseudo: &FilletBrep, vertex: VertexId, face: FaceId) -> Result<bool> {
     let Some(entity) = pseudo.fillet_vertex(vertex)?.point_class_object() else {
         return Ok(false);
     };
@@ -2244,13 +1830,7 @@ fn rail_end_touches_face(
 ///
 /// # Errors
 /// Those of the evaluations, distance bounds, drops and classifications.
-fn end_inset_clear_of(
-    k: &Kernel,
-    target: &mut Brep,
-    ctx: &RailEndCheck<'_>,
-    other: FaceId,
-    at_start: bool,
-) -> Result<Option<f64>> {
+fn end_inset_clear_of(k: &Kernel, target: &mut Brep, ctx: &RailEndCheck<'_>, other: FaceId, at_start: bool) -> Result<Option<f64>> {
     const FRACTIONS: [f64; 7] = [1e-5, 1e-4, 1e-3, 5e-3, 1e-2, 2.5e-2, 5e-2];
     const STUB_STEPS: [f64; 3] = [0.25, 0.5, 0.75];
     let span = ctx.hi - ctx.lo;
@@ -2261,51 +1841,19 @@ fn end_inset_clear_of(
     let bound_want = 2.0 * ctx.gap;
     for frac in FRACTIONS {
         let delta = frac * span;
-        let t_in = if at_start {
-            ctx.lo + delta
-        } else {
-            ctx.hi - delta
-        };
+        let t_in = if at_start { ctx.lo + delta } else { ctx.hi - delta };
         let q = ctx.curve.evaluate_point(k, t_in)?;
-        let lower = crate::query::distance_bound::face_distance_lower_bound(
-            k, target, other, q, bound_want,
-        )?;
+        let lower = crate::query::distance_bound::face_distance_lower_bound(k, target, other, q, bound_want)?;
         if lower.is_nan() || lower <= clear_want {
             continue;
         }
-        if !point_on_face(
-            k,
-            target,
-            ctx.face,
-            ctx.surface,
-            ctx.face_domain,
-            ctx.domain,
-            q,
-            ctx.surface_tol,
-            ctx.tolerance,
-            true,
-        )? {
+        if !point_on_face(k, target, ctx.face, ctx.surface, ctx.face_domain, ctx.domain, q, ctx.surface_tol, ctx.tolerance, true)? {
             continue;
         }
         for step in STUB_STEPS {
-            let t = if at_start {
-                ctx.lo + step * delta
-            } else {
-                ctx.hi - step * delta
-            };
+            let t = if at_start { ctx.lo + step * delta } else { ctx.hi - step * delta };
             let pt = ctx.curve.evaluate_point(k, t)?;
-            if !point_on_face(
-                k,
-                target,
-                ctx.face,
-                ctx.surface,
-                ctx.face_domain,
-                ctx.domain,
-                pt,
-                ctx.surface_tol,
-                ctx.gap,
-                false,
-            )? {
+            if !point_on_face(k, target, ctx.face, ctx.surface, ctx.face_domain, ctx.domain, pt, ctx.surface_tol, ctx.gap, false)? {
                 return Ok(None);
             }
         }
@@ -2320,31 +1868,14 @@ fn end_inset_clear_of(
 ///
 /// # Errors
 /// Those of the topology lookups, evaluations, distance bounds and curve decomposition.
-fn rail_clear_with_end_touches(
-    k: &Kernel,
-    target: &mut Brep,
-    pseudo: &FilletBrep,
-    ctx: &RailEndCheck<'_>,
-    other: FaceId,
-) -> Result<bool> {
+fn rail_clear_with_end_touches(k: &Kernel, target: &mut Brep, pseudo: &FilletBrep, ctx: &RailEndCheck<'_>, other: FaceId) -> Result<bool> {
     if ctx.orig_face == Some(other) {
         return Ok(false);
     }
     let p_lo = ctx.curve.evaluate_point(k, ctx.lo)?;
     let p_hi = ctx.curve.evaluate_point(k, ctx.hi)?;
     for pt in [p_lo, p_hi] {
-        if !point_on_face(
-            k,
-            target,
-            ctx.face,
-            ctx.surface,
-            ctx.face_domain,
-            ctx.domain,
-            pt,
-            ctx.surface_tol,
-            ctx.gap,
-            false,
-        )? {
+        if !point_on_face(k, target, ctx.face, ctx.surface, ctx.face_domain, ctx.domain, pt, ctx.surface_tol, ctx.gap, false)? {
             return Ok(false);
         }
     }
@@ -2354,22 +1885,12 @@ fn rail_clear_with_end_touches(
     let (v_lo, v_hi) = match (v_start, v_end) {
         (Some(vs), Some(ve)) => {
             let ps = crate::topology::vertex::point(fillets, vs)?;
-            if ps.distance(p_lo) <= ps.distance(p_hi) {
-                (Some(vs), Some(ve))
-            } else {
-                (Some(ve), Some(vs))
-            }
+            if ps.distance(p_lo) <= ps.distance(p_hi) { (Some(vs), Some(ve)) } else { (Some(ve), Some(vs)) }
         }
         other_pair => other_pair,
     };
     let near_other = |target: &Brep, pt: Point3| -> Result<bool> {
-        let lower = crate::query::distance_bound::face_distance_lower_bound(
-            k,
-            target,
-            other,
-            pt,
-            2.0 * ctx.gap,
-        )?;
+        let lower = crate::query::distance_bound::face_distance_lower_bound(k, target, other, pt, 2.0 * ctx.gap)?;
         Ok(lower <= 2.0 * ctx.gap)
     };
     let touch_lo = match v_lo {
@@ -2436,12 +1957,7 @@ fn rail_pieces(curve: &Curve, lo: f64, hi: f64) -> Result<Option<Vec<RailPiece>>
 ///
 /// # Errors
 /// Those of making the NURB, the extraction and the decomposition.
-fn rail_pieces_with_kernel(
-    k: Option<&Kernel>,
-    curve: &Curve,
-    lo: f64,
-    hi: f64,
-) -> Result<Option<Vec<RailPiece>>> {
+fn rail_pieces_with_kernel(k: Option<&Kernel>, curve: &Curve, lo: f64, hi: f64) -> Result<Option<Vec<RailPiece>>> {
     use crate::curve::curve::CurveKind;
     use std::borrow::Cow;
     if !lo.is_finite() || !hi.is_finite() || lo >= hi {
@@ -2454,18 +1970,11 @@ fn rail_pieces_with_kernel(
         let scale = anchor + p0.length().max(p1.length());
         let h0 = [p0.x, p0.y, p0.z, 1.0];
         let h1 = [p1.x, p1.y, p1.z, 1.0];
-        if !scale.is_finite()
-            || !h0.iter().all(|v| v.is_finite())
-            || !h1.iter().all(|v| v.is_finite())
-        {
+        if !scale.is_finite() || !h0.iter().all(|v| v.is_finite()) || !h1.iter().all(|v| v.is_finite()) {
             return Ok(None);
         }
         let err = 4.0 * crate::nurbs::math::gamma(16) * scale;
-        return Ok(Some(vec![RailPiece {
-            h: vec![h0, h1],
-            err,
-            depth: 0,
-        }]));
+        return Ok(Some(vec![RailPiece { h: vec![h0, h1], err, depth: 0 }]));
     }
     let base: Cow<'_, crate::nurbs::b_spline_curve::BSplineCurve> = match curve.kind() {
         CurveKind::BSpline(c) => Cow::Borrowed(c),
@@ -2493,17 +2002,10 @@ fn rail_pieces_with_kernel(
     if !(first <= lo && lo < hi && hi <= last) {
         return Ok(None);
     }
-    let segment = if first < lo || hi < last {
-        nurb.extract_seg(lo, hi)?
-    } else {
-        nurb.clone()
-    };
+    let segment = if first < lo || hi < last { nurb.extract_seg(lo, hi)? } else { nurb.clone() };
     // a NaN would be dropped by the folds below (`f64::max`); the `NOZ` and `NOW` markers are
     // finite
-    let finite = nurb
-        .cpts()
-        .iter()
-        .all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite() && c.w.is_finite());
+    let finite = nurb.cpts().iter().all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite() && c.w.is_finite());
     if !finite {
         return Ok(None);
     }
@@ -2511,11 +2013,7 @@ fn rail_pieces_with_kernel(
         .cpts()
         .iter()
         .flat_map(|c| {
-            let w = if c.w == crate::nurbs::math::NOW {
-                1.0
-            } else {
-                c.w
-            };
+            let w = if c.w == crate::nurbs::math::NOW { 1.0 } else { c.w };
             [c.x.abs(), c.y.abs(), c.z.abs(), w.abs()]
         })
         .fold(0.0_f64, f64::max);
@@ -2527,11 +2025,7 @@ fn rail_pieces_with_kernel(
             if c.z == crate::nurbs::math::NOZ {
                 return Ok(None);
             }
-            let w = if c.w == crate::nurbs::math::NOW {
-                1.0
-            } else {
-                c.w
-            };
+            let w = if c.w == crate::nurbs::math::NOW { 1.0 } else { c.w };
             let point = [c.x, c.y, c.z, w];
             if !point.iter().all(|v| v.is_finite()) {
                 return Ok(None);
@@ -2562,11 +2056,7 @@ impl RailPiece {
         if !crate::geom::certified::above(w_min - self.err, 0.0) {
             return None;
         }
-        let points: Vec<[f64; 3]> = self
-            .h
-            .iter()
-            .map(|c| [c[0] / c[3], c[1] / c[3], c[2] / c[3]])
-            .collect();
+        let points: Vec<[f64; 3]> = self.h.iter().map(|c| [c[0] / c[3], c[1] / c[3], c[2] / c[3]]).collect();
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         let mut size = 0.0_f64;
@@ -2579,11 +2069,7 @@ impl RailPiece {
                 }
             }
         }
-        let centre = Point3::new(
-            0.5 * (lo[0] + hi[0]),
-            0.5 * (lo[1] + hi[1]),
-            0.5 * (lo[2] + hi[2]),
-        );
+        let centre = Point3::new(0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (lo[2] + hi[2]));
         let mut far = 0.0_f64;
         for e in &points {
             let d = [e[0] - centre.x, e[1] - centre.y, e[2] - centre.z];
@@ -2601,11 +2087,7 @@ impl RailPiece {
     /// the largest (as [`crate::query::distance_bound`] counts a subdivision).
     fn halves(&self) -> (Self, Self) {
         let degree = self.h.len().saturating_sub(1);
-        let largest = self
-            .h
-            .iter()
-            .flat_map(|c| c.iter().map(|v| v.abs()))
-            .fold(0.0_f64, f64::max);
+        let largest = self.h.iter().flat_map(|c| c.iter().map(|v| v.abs())).fold(0.0_f64, f64::max);
         let err = self.err + crate::nurbs::math::gamma(2 * degree + 2) * (largest + self.err);
         let mut work = self.h.clone();
         let mut left = Vec::new();
@@ -2620,12 +2102,7 @@ impl RailPiece {
             for i in 0..=(degree - level) {
                 if let (Some(&a), Some(&b)) = (work.get(i), work.get(i + 1)) {
                     if let Some(slot) = work.get_mut(i) {
-                        *slot = [
-                            0.5 * (a[0] + b[0]),
-                            0.5 * (a[1] + b[1]),
-                            0.5 * (a[2] + b[2]),
-                            0.5 * (a[3] + b[3]),
-                        ];
+                        *slot = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2]), 0.5 * (a[3] + b[3])];
                     }
                 }
             }
@@ -2638,18 +2115,7 @@ impl RailPiece {
         }
         right.reverse();
         let depth = self.depth + 1;
-        (
-            Self {
-                h: left,
-                err,
-                depth,
-            },
-            Self {
-                h: right,
-                err,
-                depth,
-            },
-        )
+        (Self { h: left, err, depth }, Self { h: right, err, depth })
     }
 }
 
@@ -2662,13 +2128,7 @@ impl RailPiece {
 ///
 /// # Errors
 /// Those of the bound; a cancellation.
-fn rail_clear_of(
-    k: &Kernel,
-    target: &Brep,
-    face: FaceId,
-    pieces: &[RailPiece],
-    gap: f64,
-) -> Result<bool> {
+fn rail_clear_of(k: &Kernel, target: &Brep, face: FaceId, pieces: &[RailPiece], gap: f64) -> Result<bool> {
     rail_clear_of_within(k, target, face, None, pieces, gap)
 }
 
@@ -2694,19 +2154,11 @@ fn trimmed_box(k: &Kernel, target: &mut Brep, face: FaceId) -> Result<Option<Ext
         return Ok(None);
     }
     let domain = record.uv_domain;
-    let Some(found) = probe(face_p1::calculate_uv_domain_from_uv_trim_curves(
-        k, target, face, false, false, false,
-    ))?
-    else {
+    let Some(found) = probe(face_p1::calculate_uv_domain_from_uv_trim_curves(k, target, face, false, false, false))? else {
         return Ok(None);
     };
     let (lo, hi) = (found.domain.min(), found.domain.max());
-    let inside = lo.x <= hi.x
-        && lo.y <= hi.y
-        && lo.x >= domain.min().x
-        && lo.y >= domain.min().y
-        && hi.x <= domain.max().x
-        && hi.y <= domain.max().y;
+    let inside = lo.x <= hi.x && lo.y <= hi.y && lo.x >= domain.min().x && lo.y >= domain.min().y && hi.x <= domain.max().x && hi.y <= domain.max().y;
     Ok(inside.then_some(found.domain))
 }
 
@@ -2714,14 +2166,7 @@ fn trimmed_box(k: &Kernel, target: &mut Brep, face: FaceId) -> Result<Option<Ext
 ///
 /// # Errors
 /// Those of the bound; a cancellation.
-fn rail_clear_of_within(
-    k: &Kernel,
-    target: &Brep,
-    face: FaceId,
-    uv_box: Option<&Extent2d>,
-    pieces: &[RailPiece],
-    gap: f64,
-) -> Result<bool> {
+fn rail_clear_of_within(k: &Kernel, target: &Brep, face: FaceId, uv_box: Option<&Extent2d>, pieces: &[RailPiece], gap: f64) -> Result<bool> {
     use crate::nurbs::math::gamma;
     let mut stack: Vec<RailPiece> = pieces.iter().rev().cloned().collect();
     let mut bounded = 0;
@@ -2737,24 +2182,12 @@ fn rail_clear_of_within(
         let want = (radius + gap) * (1.0 + gamma(2));
         let lower = match uv_box {
             Some(uv_box) => {
-                let surface =
-                    crate::topology::face::p2::surface(target, face)?.ok_or_else(|| {
-                        Failure::new(OP, BlendFailure::FaceHasNoSurface)
-                            .with_status(SM_ERR_NULL_POINTER)
-                            .at(EntityRef::Face(face))
-                            .into_error()
-                    })?;
-                crate::query::distance_bound::surface_distance_lower_bound(
-                    k,
-                    surface,
-                    Some(uv_box),
-                    centre,
-                    want,
-                )?
+                let surface = crate::topology::face::p2::surface(target, face)?.ok_or_else(|| {
+                    Failure::new(OP, BlendFailure::FaceHasNoSurface).with_status(SM_ERR_NULL_POINTER).at(EntityRef::Face(face)).into_error()
+                })?;
+                crate::query::distance_bound::surface_distance_lower_bound(k, surface, Some(uv_box), centre, want)?
             }
-            None => crate::query::distance_bound::face_distance_lower_bound(
-                k, target, face, centre, want,
-            )?,
+            None => crate::query::distance_bound::face_distance_lower_bound(k, target, face, centre, want)?,
         };
         let clear = (lower - radius) * (1.0 - gamma(1));
         if clear > gap {
@@ -2779,13 +2212,7 @@ fn rail_clear_of_within(
 ///
 /// # Errors
 /// Those of the topology lookups.
-fn rail_clear_of_shared_edges(
-    target: &Brep,
-    face: FaceId,
-    other: FaceId,
-    curve: &Curve,
-    gap: f64,
-) -> Result<bool> {
+fn rail_clear_of_shared_edges(target: &Brep, face: FaceId, other: FaceId, curve: &Curve, gap: f64) -> Result<bool> {
     if !gap.is_finite() || gap < 0.0 {
         return Ok(false);
     }
@@ -2830,28 +2257,17 @@ impl EllipseFrame {
         }
         let pos = ellipse.position();
         let (x, y) = (pos.x_axis(), pos.y_axis());
-        if ![x.dot(x) - 1.0, y.dot(y) - 1.0, x.dot(y)]
-            .iter()
-            .all(|v| v.is_finite() && v.abs() <= gamma(4))
-        {
+        if ![x.dot(x) - 1.0, y.dot(y) - 1.0, x.dot(y)].iter().all(|v| v.is_finite() && v.abs() <= gamma(4)) {
             return None;
         }
         let axis = x.cross(y).unitize().ok()?;
         let (rx, ry) = (ellipse.x_radius().abs(), ellipse.y_radius().abs());
         let origin = pos.origin();
-        if ![origin.x, origin.y, origin.z, axis.x, axis.y, axis.z, rx, ry]
-            .iter()
-            .all(|v| v.is_finite())
-        {
+        if ![origin.x, origin.y, origin.z, axis.x, axis.y, axis.z, rx, ry].iter().all(|v| v.is_finite()) {
             return None;
         }
         let (lo, hi) = (rx.min(ry), rx.max(ry));
-        Some(Self {
-            origin,
-            axis,
-            mid_radius: 0.5 * (lo + hi),
-            half_eccentricity: 0.5 * (hi - lo),
-        })
+        Some(Self { origin, axis, mid_radius: 0.5 * (lo + hi), half_eccentricity: 0.5 * (hi - lo) })
     }
 }
 
@@ -2870,16 +2286,8 @@ fn coaxial_ellipse_distance_lower_bound(a: &Curve, b: &Curve) -> Option<f64> {
     let fa = EllipseFrame::of(a)?;
     let fb = EllipseFrame::of(b)?;
     // Tilt the smaller circle onto the larger circle's axis for the tighter perturbation bound.
-    let (primary, secondary) = if fa.mid_radius >= fb.mid_radius {
-        (fa, fb)
-    } else {
-        (fb, fa)
-    };
-    let sign = if primary.axis.dot(secondary.axis) >= 0.0 {
-        1.0
-    } else {
-        -1.0
-    };
+    let (primary, secondary) = if fa.mid_radius >= fb.mid_radius { (fa, fb) } else { (fb, fa) };
+    let sign = if primary.axis.dot(secondary.axis) >= 0.0 { 1.0 } else { -1.0 };
     let tilt = (primary.axis - secondary.axis * sign).length();
     if !tilt.is_finite() || tilt > 1.0 {
         return None;
@@ -2889,16 +2297,9 @@ fn coaxial_ellipse_distance_lower_bound(a: &Curve, b: &Curve) -> Option<f64> {
     let d_perp = (delta - primary.axis * dz).length();
     let dr = (primary.mid_radius - secondary.mid_radius).abs();
     let ideal = crate::math::det::hypot(dz, dr);
-    let scale = primary.origin.length()
-        + secondary.origin.length()
-        + primary.mid_radius
-        + secondary.mid_radius;
+    let scale = primary.origin.length() + secondary.origin.length() + primary.mid_radius + secondary.mid_radius;
     let rounding = gamma(32) * (1.0 + scale);
-    let slack = primary.half_eccentricity
-        + secondary.half_eccentricity
-        + d_perp
-        + std::f64::consts::SQRT_2 * secondary.mid_radius * tilt
-        + rounding;
+    let slack = primary.half_eccentricity + secondary.half_eccentricity + d_perp + std::f64::consts::SQRT_2 * secondary.mid_radius * tilt + rounding;
     let lower = ideal - slack;
     lower.is_finite().then_some(lower.max(0.0))
 }
@@ -2914,49 +2315,16 @@ mod tests {
     #[test]
     fn a_cylinder_s_offset_is_proved_regular_below_its_radius_only() {
         let mut k = Kernel::default();
-        let b = crate::primitive::api_primitives::create_cylinder(
-            &mut k,
-            Point3::new(0.0, 0.0, 0.0),
-            5.0,
-            10.0,
-        )
-        .unwrap();
-        let face = b
-            .faces()
-            .ids()
-            .find(|&f| {
-                matches!(
-                    crate::topology::face::p2::surface(&b, f)
-                        .unwrap()
-                        .unwrap()
-                        .kind(),
-                    SurfaceKind::Cone(_)
-                )
-            })
-            .unwrap();
+        let b = crate::primitive::api_primitives::create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), 5.0, 10.0).unwrap();
+        let face =
+            b.faces().ids().find(|&f| matches!(crate::topology::face::p2::surface(&b, f).unwrap().unwrap().kind(), SurfaceKind::Cone(_))).unwrap();
         let domain = crate::topology::face::p2::uv_domain(&b, face).unwrap();
-        let at = Point2::new(
-            0.5 * (domain.min.x + domain.max.x),
-            0.5 * (domain.min.y + domain.max.y),
-        );
-        let surface = crate::topology::face::p2::surface(&b, face)
-            .unwrap()
-            .unwrap();
+        let at = Point2::new(0.5 * (domain.min.x + domain.max.x), 0.5 * (domain.min.y + domain.max.y));
+        let surface = crate::topology::face::p2::surface(&b, face).unwrap().unwrap();
         let p = surface.evaluate_point(&k, at).unwrap();
-        let n = surface
-            .evaluate_normal(
-                &k,
-                at,
-                crate::nurbs::knots::Side::Left,
-                crate::nurbs::knots::Side::Left,
-            )
-            .unwrap();
+        let n = surface.evaluate_normal(&k, at, crate::nurbs::knots::Side::Left, crate::nurbs::knots::Side::Left).unwrap();
         // the offset along the normal that moves toward the axis
-        let inward = if p.x * n.x + p.y * n.y > 0.0 {
-            -1.0
-        } else {
-            1.0
-        };
+        let inward = if p.x * n.x + p.y * n.y > 0.0 { -1.0 } else { 1.0 };
         assert!(offset_proved_regular(&k, &b, face, 4.5 * inward, at).unwrap());
         assert!(offset_proved_regular(&k, &b, face, -20.0 * inward, at).unwrap());
         assert!(!offset_proved_regular(&k, &b, face, 5.1 * inward, at).unwrap());
@@ -2966,19 +2334,10 @@ mod tests {
     /// clear of its poles (the middle third of `v`, all of `u`), and the sign of the offset
     /// along the NURB's normal that moves toward the centre.
     fn sphere_net(k: &mut Kernel) -> (crate::nurbs::srf_basic::Surface, [f64; 4], f64) {
-        let b = crate::primitive::api_primitives::create_sphere(k, Point3::new(0.0, 0.0, 0.0), 5.0)
-            .unwrap();
-        let face = b
-            .faces()
-            .ids()
-            .find(|&f| crate::topology::face::p2::surface(&b, f).unwrap().is_some())
-            .unwrap();
-        let surface = crate::topology::face::p2::surface(&b, face)
-            .unwrap()
-            .unwrap();
-        let with = crate::topology::brep::p3::with_nurb(k, surface)
-            .unwrap()
-            .unwrap();
+        let b = crate::primitive::api_primitives::create_sphere(k, Point3::new(0.0, 0.0, 0.0), 5.0).unwrap();
+        let face = b.faces().ids().find(|&f| crate::topology::face::p2::surface(&b, f).unwrap().is_some()).unwrap();
+        let surface = crate::topology::face::p2::surface(&b, face).unwrap().unwrap();
+        let with = crate::topology::brep::p3::with_nurb(k, surface).unwrap().unwrap();
         let nurb = with.gw_nurb().unwrap().clone();
         let (u0, u1) = (nurb.u_knots()[0], *nurb.u_knots().last().unwrap());
         let (v0, v1) = (nurb.v_knots()[0], *nurb.v_knots().last().unwrap());
@@ -3014,14 +2373,7 @@ mod tests {
         let mut net = nurb.cpts();
         net[1][1].x = f64::NAN;
         let (p, q) = nurb.degrees();
-        let broken = crate::nurbs::srf_basic::Surface::new(
-            net,
-            p,
-            q,
-            nurb.u_knots().to_vec(),
-            nurb.v_knots().to_vec(),
-        )
-        .unwrap();
+        let broken = crate::nurbs::srf_basic::Surface::new(net, p, q, nurb.u_knots().to_vec(), nurb.v_knots().to_vec()).unwrap();
         assert!(!nurb_offset_unfolded(&k, &broken, 2.0 * inward, uv_box).unwrap());
     }
 
@@ -3032,28 +2384,14 @@ mod tests {
         use crate::nurbs::crv_basic::Curve as NlCurve;
         use crate::nurbs::math::{CPoint, NOW};
         let curve = |y: f64| {
-            let pw = vec![
-                CPoint::new(0.0, 0.0, 0.0, NOW),
-                CPoint::new(1.0, y, 0.0, NOW),
-                CPoint::new(2.0, 0.0, 0.0, NOW),
-            ];
+            let pw = vec![CPoint::new(0.0, 0.0, 0.0, NOW), CPoint::new(1.0, y, 0.0, NOW), CPoint::new(2.0, 0.0, 0.0, NOW)];
             let nl = NlCurve::new(pw, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
-            Curve::from(crate::nurbs::b_spline_curve::BSplineCurve::from_nurb(
-                nl, 3, false,
-            ))
+            Curve::from(crate::nurbs::b_spline_curve::BSplineCurve::from_nurb(nl, 3, false))
         };
         let pieces = rail_pieces(&curve(1.0), 0.0, 1.0).unwrap().unwrap();
         assert!(pieces.iter().all(|p| p.ball().is_some()));
         assert!(rail_pieces(&curve(f64::NAN), 0.0, 1.0).unwrap().is_none());
-        let piece = RailPiece {
-            h: vec![
-                [0.0, 0.0, 0.0, 1.0],
-                [f64::NAN, 1.0, 0.0, 1.0],
-                [2.0, 0.0, 0.0, 1.0],
-            ],
-            err: 0.0,
-            depth: 0,
-        };
+        let piece = RailPiece { h: vec![[0.0, 0.0, 0.0, 1.0], [f64::NAN, 1.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]], err: 0.0, depth: 0 };
         assert!(piece.ball().is_none());
     }
 
@@ -3068,30 +2406,17 @@ mod tests {
         let k = Kernel::default();
         let circle = |origin: Point3, x_dir: Vec3, y_dir: Vec3, radius: f64| -> Curve {
             let frame = Axis2Placement::new(origin, x_dir, y_dir);
-            Ellipse::create_canonical_circle(&k, &frame, radius, None, None)
-                .unwrap()
-                .into()
+            Ellipse::create_canonical_circle(&k, &frame, radius, None, None).unwrap().into()
         };
         let seam = circle(Point3::new(0.0, 0.0, 0.0), Vec3::X, Vec3::Y, 3.895);
-        let rail = circle(
-            Point3::new(0.0, 0.0, 9.7656e-9),
-            Vec3::X,
-            Vec3::Y,
-            3.8948125,
-        );
+        let rail = circle(Point3::new(0.0, 0.0, 9.7656e-9), Vec3::X, Vec3::Y, 3.8948125);
         let lower = coaxial_ellipse_distance_lower_bound(&rail, &seam).unwrap();
-        assert!(
-            (lower - 0.0001875).abs() < 1e-10,
-            "coaxial separation {lower}"
-        );
+        assert!((lower - 0.0001875).abs() < 1e-10, "coaxial separation {lower}");
         // Perpendicular circles are not coaxial: no bound returned.
         let perp = circle(Point3::new(0.0, 0.0, 0.0), Vec3::X, Vec3::Z, 3.8948125);
         assert!(coaxial_ellipse_distance_lower_bound(&perp, &seam).is_none());
         // A lateral centre shift larger than radial separation reduces the bound to 0.
         let shifted = circle(Point3::new(0.001, 0.0, 0.0), Vec3::X, Vec3::Y, 3.8948125);
-        assert_eq!(
-            coaxial_ellipse_distance_lower_bound(&shifted, &seam).unwrap(),
-            0.0
-        );
+        assert_eq!(coaxial_ellipse_distance_lower_bound(&shifted, &seam).unwrap(), 0.0);
     }
 }

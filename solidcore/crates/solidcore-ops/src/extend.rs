@@ -42,13 +42,13 @@
 use solidcore::geom::extent2d::Extent2d;
 use solidcore::kernel::Kernel;
 use solidcore::query::api_queries::edge_closest_point;
-use solidcore::query::edge_turn::past_corner;
 pub use solidcore::query::edge_turn::PastCorner;
+use solidcore::query::edge_turn::past_corner;
 use solidcore::surface::extend::{Continuity, ExtendRefusal, Extended};
 use solidcore::surface::side::BoxSide;
 use solidcore::surface::surface::Surface;
 use solidcore::topology::brep::p1 as brep_p1;
-use solidcore::topology::brep::sheet::{merged_faces, one_surface, sheet_of, sheet_on, Pieces};
+use solidcore::topology::brep::sheet::{Pieces, merged_faces, one_surface, sheet_of, sheet_on};
 use solidcore::topology::brep::side_extend::extended_side;
 use solidcore::topology::brep::trim_extend::corner::corner_distances;
 use solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface;
@@ -58,7 +58,7 @@ use solidcore::topology::{Brep, EdgeId, FaceId};
 use solidcore::{EntityRef, SolidError};
 use solidcore_convert::brep::Order;
 
-use crate::body::{copy_attributes, finish, upward, Body, Expect};
+use crate::body::{Body, Expect, copy_attributes, finish, upward};
 use crate::error::status;
 use crate::session::{read_body, with_body};
 use crate::{Error, Result};
@@ -78,10 +78,7 @@ pub enum Continuation {
 const SAMPLES: u32 = 9;
 
 /// The parameters `0, 1 / SAMPLES, ..., 1` along a side.
-#[allow(
-    clippy::float_arithmetic,
-    reason = "the sample parameters ops chooses, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "the sample parameters ops chooses, not a geometric quantity (docs/layers.md)")]
 fn along() -> impl Iterator<Item = f64> {
     (0..=SAMPLES).map(|i| f64::from(i) / f64::from(SAMPLES))
 }
@@ -96,35 +93,19 @@ fn edge_distance(k: &Kernel, b: &Brep, e: EdgeId, p: solidcore::geom::vector3d::
 
 /// Whether side `s` of `dom` collapses to a point within `on`: by the kernel's certified side
 /// diameter; undecided (the enclosure straddles `on`) is [`Error::Unsupported`].
-fn collapsed(
-    k: &Kernel,
-    surf: &Surface,
-    dom: &Extent2d,
-    s: BoxSide,
-    on: f64,
-) -> solidcore::Result<Result<bool>> {
+fn collapsed(k: &Kernel, surf: &Surface, dom: &Extent2d, s: BoxSide, on: f64) -> solidcore::Result<Result<bool>> {
     let d = surf.side_diameter(k, dom, s)?;
     Ok(if d.upper <= on {
         Ok(true)
     } else if d.lower > on {
         Ok(false)
     } else {
-        Err(Error::Unsupported(
-            "a side's collapse to a point is undecided",
-        ))
+        Err(Error::Unsupported("a side's collapse to a point is undecided"))
     })
 }
 
 /// Whether every sample of side `s` lies on one of `edges` within `on`.
-fn on_edges(
-    k: &Kernel,
-    b: &Brep,
-    surf: &Surface,
-    dom: &Extent2d,
-    s: BoxSide,
-    edges: &[EdgeId],
-    on: f64,
-) -> solidcore::Result<bool> {
+fn on_edges(k: &Kernel, b: &Brep, surf: &Surface, dom: &Extent2d, s: BoxSide, edges: &[EdgeId], on: f64) -> solidcore::Result<bool> {
     for t in along() {
         let p = surf.evaluate_point(k, s.point(dom, t))?;
         if !edges.iter().any(|&e| edge_distance(k, b, e, p) <= on) {
@@ -135,15 +116,7 @@ fn on_edges(
 }
 
 /// The edge of `edges` nearest side `s`'s middle, within `on`.
-fn side_edge(
-    k: &Kernel,
-    b: &Brep,
-    surf: &Surface,
-    dom: &Extent2d,
-    s: BoxSide,
-    edges: &[EdgeId],
-    on: f64,
-) -> solidcore::Result<Option<EdgeId>> {
+fn side_edge(k: &Kernel, b: &Brep, surf: &Surface, dom: &Extent2d, s: BoxSide, edges: &[EdgeId], on: f64) -> solidcore::Result<Option<EdgeId>> {
     let m = surf.evaluate_point(k, s.point(dom, 0.5))?;
     let mut best: Option<(f64, EdgeId)> = None;
     for &e in edges {
@@ -161,12 +134,7 @@ fn side_edge(
 /// not exact.
 fn refused(e: SolidError) -> Error {
     match e {
-        SolidError::ExtendRefused {
-            refusal: ExtendRefusal::NotExact,
-            distance: None,
-            ..
-        }
-        | SolidError::NotConverged { .. } => Error::NotExact,
+        SolidError::ExtendRefused { refusal: ExtendRefusal::NotExact, distance: None, .. } | SolidError::NotConverged { .. } => Error::NotExact,
         SolidError::ExtendRefused { distance, .. } => Error::TooFar { largest: distance },
         SolidError::Unsupported { reason, .. } => Error::Unsupported(reason),
         e => status(e),
@@ -174,25 +142,14 @@ fn refused(e: SolidError) -> Error {
 }
 
 /// How near a point must be to an edge to be on it: ten of the body's tolerance.
-#[allow(
-    clippy::float_arithmetic,
-    reason = "a tolerance ops chooses: ten of the body's"
-)]
+#[allow(clippy::float_arithmetic, reason = "a tolerance ops chooses: ten of the body's")]
 fn near(b: &Brep) -> f64 {
     10.0 * b.tolerance().max(1e-9)
 }
 
 /// The side of `surf`'s face box `dom` that `picked` runs along all of, each side not collapsed
 /// a side of the face (on its `edges`).
-fn grown_side(
-    k: &Kernel,
-    b: &Brep,
-    surf: &Surface,
-    dom: &Extent2d,
-    edges: &[EdgeId],
-    picked: EdgeId,
-    on: f64,
-) -> solidcore::Result<Result<BoxSide>> {
+fn grown_side(k: &Kernel, b: &Brep, surf: &Surface, dom: &Extent2d, edges: &[EdgeId], picked: EdgeId, on: f64) -> solidcore::Result<Result<BoxSide>> {
     let mut grow = None;
     for s in BoxSide::ALL {
         match collapsed(k, surf, dom, s, on)? {
@@ -238,13 +195,7 @@ struct Sides<'a> {
 
 /// Each side of `was` (not collapsed) gives its edge's attributes to the edge on the side of
 /// `now` (a face of `r`) that `mapped` says it is on.
-fn carry_sides(
-    k: &Kernel,
-    was: &Sides<'_>,
-    r: &mut Brep,
-    now: (&Surface, &Extent2d, &[EdgeId]),
-    mapped: [BoxSide; 4],
-) -> solidcore::Result<()> {
+fn carry_sides(k: &Kernel, was: &Sides<'_>, r: &mut Brep, now: (&Surface, &Extent2d, &[EdgeId]), mapped: [BoxSide; 4]) -> solidcore::Result<()> {
     let (surf, dom, made) = now;
     let new_on = near(r);
     for (s, to_s) in BoxSide::ALL.into_iter().zip(mapped) {
@@ -264,9 +215,7 @@ fn carry_sides(
 
 /// The kernel's extension as the operation's answer: the surface and where each side went, no
 /// effect, or the refusal.
-fn extension(
-    made: solidcore::Result<Option<Extended>>,
-) -> solidcore::Result<Result<(Surface, [BoxSide; 4])>> {
+fn extension(made: solidcore::Result<Option<Extended>>) -> solidcore::Result<Result<(Surface, [BoxSide; 4])>> {
     match made {
         Ok(Some(e)) => {
             let mapped = BoxSide::ALL.map(|s| e.side_of(s));
@@ -334,13 +283,7 @@ fn extension(
 ///   knot can carry is proved longer), or on a curved face trimmed within its surface not past
 ///   the body's tolerance: no extension, the sheet would be returned as it is;
 /// - the kernel's errors.
-pub fn extend_sheet(
-    sheet: &Body,
-    order: &Order,
-    edge: usize,
-    distance: f64,
-    how: Continuation,
-) -> Result<Body> {
+pub fn extend_sheet(sheet: &Body, order: &Order, edge: usize, distance: f64, how: Continuation) -> Result<Body> {
     if !(distance.is_finite() && distance > 0.0) {
         return Err(Error::Argument);
     }
@@ -365,24 +308,13 @@ pub fn extend_sheet(
         for &f in &faces {
             planes = planes && face_p2::surface(b, f)?.is_some_and(Surface::reaches_past_trims);
         }
-        if planes {
-            merged_extended(k, b, picked, how, distance)
-        } else {
-            side_extended(k, b, &faces, picked, how, distance)
-        }
+        if planes { merged_extended(k, b, picked, how, distance) } else { side_extended(k, b, &faces, picked, how, distance) }
     })
     .and_then(|r| r.map(Body::new))
 }
 
 /// [`extend_sheet`] on a sheet of one face `f`.
-fn one_face(
-    k: &mut Kernel,
-    b: &Brep,
-    f: FaceId,
-    picked: EdgeId,
-    how: Continuity,
-    distance: f64,
-) -> solidcore::Result<Result<Brep>> {
+fn one_face(k: &mut Kernel, b: &Brep, f: FaceId, picked: EdgeId, how: Continuity, distance: f64) -> solidcore::Result<Result<Brep>> {
     let Some(surf) = face_p2::surface(b, f)?.cloned() else {
         return Ok(Err(Error::Unsupported("a face with no surface")));
     };
@@ -404,9 +336,7 @@ fn one_face(
     if !holed && surf.is_whole_box(k, &dom)? {
         // a distance below the side's resolution is the answer whatever the route: there is no
         // extension that short (the trim's route would only refuse it otherwise)
-        if let r @ (Ok(_) | Err(Error::NoEffect)) =
-            surface_grown(k, b, f, &surf, &dom, holed, picked, how, distance)?
-        {
+        if let r @ (Ok(_) | Err(Error::NoEffect)) = surface_grown(k, b, f, &surf, &dom, holed, picked, how, distance)? {
             return Ok(r);
         }
     }
@@ -415,13 +345,7 @@ fn one_face(
 
 /// [`one_face`] on a plane face by its trim ([`extend_trim`]): the edge, on its outer loop,
 /// moved `distance` outward, its neighbours carried along their tangents.
-fn trim_grown(
-    k: &mut Kernel,
-    b: &Brep,
-    f: FaceId,
-    picked: EdgeId,
-    distance: f64,
-) -> solidcore::Result<Result<Brep>> {
+fn trim_grown(k: &mut Kernel, b: &Brep, f: FaceId, picked: EdgeId, distance: f64) -> solidcore::Result<Result<Brep>> {
     // the trim grows past an edge of its outer loop, not of a hole
     if !face_p4::edges(b, f, None, true, None)?.contains(&picked) {
         return Ok(Err(Error::Argument));
@@ -430,9 +354,7 @@ fn trim_grown(
         Ok(made) => made,
         Err(e) if e.is_unported() || e.is_cancelled() => return Err(e),
         Err(SolidError::NotConverged { .. }) => {
-            return Ok(Err(Error::Unsupported(
-                "the moved edge or a corner's geodesic does not settle within a tenth of the body's tolerance",
-            )))
+            return Ok(Err(Error::Unsupported("the moved edge or a corner's geodesic does not settle within a tenth of the body's tolerance")));
         }
         Err(e) => return Ok(Err(refused(e))),
     };
@@ -450,14 +372,7 @@ fn trim_grown(
 /// tangents, the surface continued as `how` says past the sides of its box the new trim crosses.
 /// An offset or geodesic not within a tenth of the tolerance is `Unsupported` with its own
 /// reason (not the box route's `NotExact`: no distance is too far for it).
-fn curved_trim_grown(
-    k: &mut Kernel,
-    b: &Brep,
-    f: FaceId,
-    picked: EdgeId,
-    how: Continuity,
-    distance: f64,
-) -> solidcore::Result<Result<Brep>> {
+fn curved_trim_grown(k: &mut Kernel, b: &Brep, f: FaceId, picked: EdgeId, how: Continuity, distance: f64) -> solidcore::Result<Result<Brep>> {
     // the trim grows past an edge of its outer loop, not of a hole
     if !face_p4::edges(b, f, None, true, None)?.contains(&picked) {
         return Ok(Err(Error::Argument));
@@ -470,9 +385,7 @@ fn curved_trim_grown(
         Ok(made) => made,
         Err(e) if e.is_unported() || e.is_cancelled() => return Err(e),
         Err(SolidError::NotConverged { .. }) => {
-            return Ok(Err(Error::Unsupported(
-                "the moved edge or a corner's geodesic does not settle within a tenth of the body's tolerance",
-            )))
+            return Ok(Err(Error::Unsupported("the moved edge or a corner's geodesic does not settle within a tenth of the body's tolerance")));
         }
         Err(e) => return Ok(Err(refused(e))),
     };
@@ -528,13 +441,7 @@ fn surface_grown(
     // the face and each side stand for the face and side they continue
     copy_attributes(b, EntityRef::Face(f), &mut r, EntityRef::Face(nf))?;
     let made = face_p4::edges(&r, nf, None, false, None)?;
-    let was = Sides {
-        b,
-        surf,
-        dom,
-        edges: &edges,
-        on,
-    };
+    let was = Sides { b, surf, dom, edges: &edges, on };
     carry_sides(k, &was, &mut r, (&grown_eval, &grown_dom, &made), mapped)?;
     // the new face faces the way the old one did
     if let (Some(was), Some(now)) = (upward(b, f)?, upward(&r, nf)?) {
@@ -546,14 +453,7 @@ fn surface_grown(
 }
 
 /// [`extend_sheet`] on a sheet whose faces are the pieces of one surface (`pieces`).
-fn pieces_extended(
-    k: &mut Kernel,
-    b: &Brep,
-    pieces: &Pieces,
-    picked: EdgeId,
-    how: Continuity,
-    distance: f64,
-) -> solidcore::Result<Result<Brep>> {
+fn pieces_extended(k: &mut Kernel, b: &Brep, pieces: &Pieces, picked: EdgeId, how: Continuity, distance: f64) -> solidcore::Result<Result<Brep>> {
     // the face the picked edge bounds, and its side the edge is all of
     let mut at = None;
     for &(f, dom) in &pieces.faces {
@@ -579,9 +479,7 @@ fn pieces_extended(
         return Ok(Err(Error::Unsupported("an edge between two faces")));
     }
     // the one surface extended once, the distance met at the picked edge's face
-    let made = pieces
-        .surface
-        .extended_by_distance_at(k, &pieces.whole, &dom, grow, how, distance);
+    let made = pieces.surface.extended_by_distance_at(k, &pieces.whole, &dom, grow, how, distance);
     let (grown, mapped) = match extension(made)? {
         Ok(made) => made,
         Err(e) => return Ok(Err(e)),
@@ -589,27 +487,16 @@ fn pieces_extended(
     // cut again where the faces were, each new face in the order of the old
     let (mut r, made) = sheet_of(k, grown, &pieces.u_cuts, &pieces.v_cuts, b.tolerance())?;
     if made.len() != pieces.faces.len() {
-        return Ok(Err(Error::Unsupported(
-            "the surface cut again is not as many faces",
-        )));
+        return Ok(Err(Error::Unsupported("the surface cut again is not as many faces")));
     }
     for (&(old, old_dom), &(new, new_dom)) in pieces.faces.iter().zip(&made) {
-        let (Some(old_surf), Some(new_surf)) = (
-            face_p2::surface(b, old)?.cloned(),
-            face_p2::surface(&r, new)?.cloned(),
-        ) else {
+        let (Some(old_surf), Some(new_surf)) = (face_p2::surface(b, old)?.cloned(), face_p2::surface(&r, new)?.cloned()) else {
             return Ok(Err(Error::Unsupported("a face with no surface")));
         };
         copy_attributes(b, EntityRef::Face(old), &mut r, EntityRef::Face(new))?;
         let old_edges = face_p4::edges(b, old, None, false, None)?;
         let new_edges = face_p4::edges(&r, new, None, false, None)?;
-        let was = Sides {
-            b,
-            surf: &old_surf,
-            dom: &old_dom,
-            edges: &old_edges,
-            on,
-        };
+        let was = Sides { b, surf: &old_surf, dom: &old_dom, edges: &old_edges, on };
         carry_sides(k, &was, &mut r, (&new_surf, &new_dom, &new_edges), mapped)?;
         // each new face faces the way the old one did
         if let (Some(was), Some(now)) = (upward(b, old)?, upward(&r, new)?) {
@@ -624,19 +511,11 @@ fn pieces_extended(
 /// [`extend_sheet`] on a sheet of plane faces: merged where they are one face
 /// ([`merged_faces`]), and the one plane face they make extended as one face is, the picked edge
 /// the one it is now part of.
-fn merged_extended(
-    k: &mut Kernel,
-    b: &Brep,
-    picked: EdgeId,
-    how: Continuity,
-    distance: f64,
-) -> solidcore::Result<Result<Brep>> {
+fn merged_extended(k: &mut Kernel, b: &Brep, picked: EdgeId, how: Continuity, distance: f64) -> solidcore::Result<Result<Brep>> {
     let merged = merged_faces(k, b)?;
     let faces = brep_p1::faces(&merged.brep, None)?;
     let [f] = faces.as_slice() else {
-        return Ok(Err(Error::Unsupported(
-            "plane faces that do not merge into one",
-        )));
+        return Ok(Err(Error::Unsupported("plane faces that do not merge into one")));
     };
     let edge = match merged.edges.iter().find(|&&(was, _)| was == picked) {
         None => return Ok(Err(Error::Argument)),
@@ -649,14 +528,7 @@ fn merged_extended(
 
 /// [`extend_sheet`] on any other sheet of `faces`: one side across a curved face and the plane
 /// faces beside it ([`extended_side`]), each new face and edge standing for the one it continues.
-fn side_extended(
-    k: &mut Kernel,
-    b: &Brep,
-    faces: &[FaceId],
-    picked: EdgeId,
-    how: Continuity,
-    distance: f64,
-) -> solidcore::Result<Result<Brep>> {
+fn side_extended(k: &mut Kernel, b: &Brep, faces: &[FaceId], picked: EdgeId, how: Continuity, distance: f64) -> solidcore::Result<Result<Brep>> {
     // the face the picked edge bounds
     let mut at = None;
     for &f in faces {
@@ -674,9 +546,7 @@ fn side_extended(
         Ok(None) => return Ok(Err(Error::NoEffect)),
         Err(e) if e.is_unported() || e.is_cancelled() => return Err(e),
         Err(SolidError::NotConverged { .. }) => {
-            return Ok(Err(Error::Unsupported(
-                "the moved edge or a corner's geodesic does not settle within a tenth of the body's tolerance",
-            )))
+            return Ok(Err(Error::Unsupported("the moved edge or a corner's geodesic does not settle within a tenth of the body's tolerance")));
         }
         Err(e) => return Ok(Err(refused(e))),
     };
@@ -706,21 +576,10 @@ fn side_extended(
 /// - [`Error::Argument`]: an index past the order;
 /// - the kernel's refusals ([`past_corner`]: a `straight` angle out of range, a vertex that is
 ///   not an end of `side`, a `side` that does not bound `face`) and its errors.
-pub fn past_corner_ordered(
-    sheet: &Body,
-    order: &Order,
-    side: usize,
-    face: usize,
-    vertex: usize,
-    straight: f64,
-) -> Result<PastCorner> {
+pub fn past_corner_ordered(sheet: &Body, order: &Order, side: usize, face: usize, vertex: usize, straight: f64) -> Result<PastCorner> {
     let (copy, mapped) = sheet.copy_with_order(order)?;
     with_body("past_corner_ordered", &copy, |k, b| {
-        let (Some(&s), Some(&f), Some(&v)) = (
-            mapped.edges.get(side),
-            mapped.faces.get(face),
-            mapped.vertices.get(vertex),
-        ) else {
+        let (Some(&s), Some(&f), Some(&v)) = (mapped.edges.get(side), mapped.faces.get(face), mapped.vertices.get(vertex)) else {
             return Ok(Err(Error::Argument));
         };
         Ok(Ok(past_corner(k, b, s, f, v, straight)?))
@@ -747,20 +606,11 @@ pub fn past_corner_ordered(
 ///   grown trim ([`extend_trim`], [`extend_trim_on_surface`]);
 /// - [`Error::NotExact`]: an offset or a corner not met to the kernel's stop;
 /// - the kernel's errors.
-pub fn extend_distances_at_corners(
-    sheet: &Body,
-    order: &Order,
-    edges: &[usize],
-    distance: f64,
-    how: Continuation,
-) -> Result<Vec<f64>> {
+pub fn extend_distances_at_corners(sheet: &Body, order: &Order, edges: &[usize], distance: f64, how: Continuation) -> Result<Vec<f64>> {
     if !(distance.is_finite() && distance > 0.0) || edges.is_empty() {
         return Err(Error::Argument);
     }
-    let picked = edges
-        .iter()
-        .map(|&e| order.edges.get(e).copied().ok_or(Error::Argument))
-        .collect::<Result<Vec<EdgeId>>>()?;
+    let picked = edges.iter().map(|&e| order.edges.get(e).copied().ok_or(Error::Argument)).collect::<Result<Vec<EdgeId>>>()?;
     let how = match how {
         Continuation::Natural => Continuity::Natural,
         Continuation::Tangent => Continuity::Tangent,
@@ -786,13 +636,11 @@ pub fn extend_distances_at_corners(
             picks.push((f, e));
             trimmed.push(grows_its_trim(k, b, f, e, how, distance)?);
         }
-        Ok(
-            match corner_distances(k, b, &picks, &trimmed, distance, how) {
-                Ok(d) => Ok(d),
-                Err(e) if e.is_unported() || e.is_cancelled() => return Err(e),
-                Err(e) => Err(refused(e)),
-            },
-        )
+        Ok(match corner_distances(k, b, &picks, &trimmed, distance, how) {
+            Ok(d) => Ok(d),
+            Err(e) if e.is_unported() || e.is_cancelled() => return Err(e),
+            Err(e) => Err(refused(e)),
+        })
     })
     .and_then(|r| r)
 }
@@ -806,14 +654,7 @@ pub fn extend_distances_at_corners(
 /// box. A plane that widens does not, nor one whose distance is below the side's resolution (no
 /// extension either way); nor a curved face whose side is undecided (as [`surface_grown`]
 /// refuses it).
-fn grows_its_trim(
-    k: &mut Kernel,
-    b: &Brep,
-    f: FaceId,
-    picked: EdgeId,
-    how: Continuity,
-    distance: f64,
-) -> solidcore::Result<bool> {
+fn grows_its_trim(k: &mut Kernel, b: &Brep, f: FaceId, picked: EdgeId, how: Continuity, distance: f64) -> solidcore::Result<bool> {
     let Some(surf) = face_p2::surface(b, f)?.cloned() else {
         return Ok(false);
     };
@@ -837,12 +678,10 @@ fn grows_its_trim(
             Err(e) if e != Error::NoEffect
         ));
     }
-    Ok(
-        match grown_side(k, b, &surf, &dom, &edges, picked, near(b))? {
-            Ok(_) => false,
-            Err(e) => trimmed_within(&e),
-        },
-    )
+    Ok(match grown_side(k, b, &surf, &dom, &edges, picked, near(b))? {
+        Ok(_) => false,
+        Err(e) => trimmed_within(&e),
+    })
 }
 
 #[cfg(test)]
@@ -856,7 +695,7 @@ mod tests {
     use solidcore::surface::surface::SurfaceKind;
 
     use crate::session;
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     use solidcore::math::det;
 
     /// The quarter cylinder sheet r 10, 20 high (the rig's `cov-extend-quarter-cylinder-along-
@@ -865,15 +704,9 @@ mod tests {
         let mut k = Kernel::default();
         let pl = Axis2Placement::new(Vec3::ZERO, Vec3::X, Vec3::Y);
         let mut c = Cone::create_canonical(&k, &pl, 10.0, 10.0, 20.0, false, false).unwrap();
-        c.adjust_step_uv_domain(&k, &Extent2d::from_bounds(0.0, 0.0, 90.0, 20.0))
-            .unwrap();
+        c.adjust_step_uv_domain(&k, &Extent2d::from_bounds(0.0, 0.0, 90.0, 20.0)).unwrap();
         let (b, _) = sheet_on(&mut k, Surface::from(c), 1e-6).unwrap();
-        let order = Order {
-            split_edges: 0,
-            faces: b.face_list().to_vec(),
-            edges: b.edge_list().to_vec(),
-            vertices: b.vertex_list().to_vec(),
-        };
+        let order = Order { split_edges: 0, faces: b.face_list().to_vec(), edges: b.edge_list().to_vec(), vertices: b.vertex_list().to_vec() };
         (Body::new(b), order)
     }
 
@@ -882,11 +715,7 @@ mod tests {
         let k = Kernel::default();
         let b = body.lock();
         let p = solidcore::geom::vector3d::Point3::new(p[0], p[1], p[2]);
-        order
-            .edges
-            .iter()
-            .position(|&e| edge_distance(&k, &b, e, p) < 1e-9)
-            .unwrap()
+        order.edges.iter().position(|&e| edge_distance(&k, &b, e, p) < 1e-9).unwrap()
     }
 
     fn step_box(body: &Body) -> (SurfaceKind, Extent2d) {
@@ -905,10 +734,7 @@ mod tests {
         let out = extend_sheet(&sheet, &order, top, 5.0, Continuation::Natural).unwrap();
         let (kind, d) = step_box(&out);
         assert!(matches!(kind, SurfaceKind::Cone(_)));
-        assert!(
-            (d.min().y - 0.0).abs() < 1e-12 && (d.max().y - 25.0).abs() < 1e-12,
-            "{d:?}"
-        );
+        assert!((d.min().y - 0.0).abs() < 1e-12 && (d.max().y - 25.0).abs() < 1e-12, "{d:?}");
         assert!((d.max().x - d.min().x - 90.0).abs() < 1e-12);
         // the input is unchanged
         assert!((step_box(&sheet).1.max().y - 20.0).abs() < 1e-12);
@@ -925,11 +751,7 @@ mod tests {
         // Extend Sheet does) it is that spline section extruded along the axis, on the same
         // parameters, not the cylinder: the mirrored arc turns about another axis
         let kind = step_box(&out).0;
-        assert!(
-            matches!(kind, SurfaceKind::SurfOfExtrusion(_)),
-            "{:?}",
-            std::mem::discriminant(&kind)
-        );
+        assert!(matches!(kind, SurfaceKind::SurfOfExtrusion(_)), "{:?}", std::mem::discriminant(&kind));
     }
 
     /// A body whose edge list is not in id order (as an importer may leave it): the record's
@@ -945,20 +767,12 @@ mod tests {
         }
         let order = {
             let b = sheet.lock();
-            Order {
-                split_edges: 0,
-                faces: b.face_list().to_vec(),
-                edges: b.edge_list().to_vec(),
-                vertices: b.vertex_list().to_vec(),
-            }
+            Order { split_edges: 0, faces: b.face_list().to_vec(), edges: b.edge_list().to_vec(), vertices: b.vertex_list().to_vec() }
         };
         let top = edge_at(&sheet, &order, [9.84807753012208, 1.7364817766693033, 20.0]);
         let out = extend_sheet(&sheet, &order, top, 5.0, Continuation::Natural).unwrap();
         let (_, d) = step_box(&out);
-        assert!(
-            (d.max().y - 25.0).abs() < 1e-12 && d.min().y.abs() < 1e-12,
-            "{d:?}"
-        );
+        assert!((d.max().y - 25.0).abs() < 1e-12 && d.min().y.abs() < 1e-12, "{d:?}");
         assert!((d.max().x - d.min().x - 90.0).abs() < 1e-12, "{d:?}");
     }
 
@@ -971,31 +785,15 @@ mod tests {
         let case = "surfaces/cov-extend-quarter-cylinder-along-its-axis";
         rig_fixes();
         let e = entry(case);
-        let call = e["calls"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|c| c["op"] == "extend_sheet")
-            .unwrap();
+        let call = e["calls"].as_array().unwrap().iter().find(|c| c["op"] == "extend_sheet").unwrap();
         let p = &call["params"];
         let edge = usize::try_from(p["edge"]["picked"][0]["index"].as_u64().unwrap()).unwrap();
         assert_eq!(p["how"], "natural");
         let (sheet, order) = operand(case, "b2");
-        let out = extend_sheet(
-            &sheet,
-            &order,
-            edge,
-            p["distance"].as_f64().unwrap(),
-            Continuation::Natural,
-        )
-        .unwrap();
+        let out = extend_sheet(&sheet, &order, edge, p["distance"].as_f64().unwrap(), Continuation::Natural).unwrap();
         valid(case, &out);
         let (a, m) = (area(&out), rig(&e));
-        println!(
-            "{case}: area {a} (rig {}), counts {:?}",
-            m.area,
-            out.counts().unwrap()
-        );
+        println!("{case}: area {a} (rig {}), counts {:?}", m.area, out.counts().unwrap());
         assert!(rel(a, m.area) < 1e-9, "area {a} vs rig {}", m.area);
         assert!(rel(a, 125.0 * std::f64::consts::PI) < 1e-9, "area {a}");
         assert_eq!(out.counts().unwrap(), raw_counts(&e));
@@ -1009,11 +807,7 @@ mod tests {
         let (sheet, order) = quarter();
         let top = edge_at(&sheet, &order, [9.84807753012208, 1.7364817766693033, 20.0]);
         for d in [3.5691962659704166e-16, f64::MIN_POSITIVE] {
-            assert_eq!(
-                extend_sheet(&sheet, &order, top, d, Continuation::Natural).err(),
-                Some(Error::NoEffect),
-                "{d:e}"
-            );
+            assert_eq!(extend_sheet(&sheet, &order, top, d, Continuation::Natural).err(), Some(Error::NoEffect), "{d:e}");
         }
     }
 
@@ -1021,15 +815,9 @@ mod tests {
     fn bad_asks_are_refused() {
         let (sheet, order) = quarter();
         for d in [0.0, -1.0, f64::NAN] {
-            assert_eq!(
-                extend_sheet(&sheet, &order, 0, d, Continuation::Natural).err(),
-                Some(Error::Argument)
-            );
+            assert_eq!(extend_sheet(&sheet, &order, 0, d, Continuation::Natural).err(), Some(Error::Argument));
         }
-        assert_eq!(
-            extend_sheet(&sheet, &order, 99, 1.0, Continuation::Natural).err(),
-            Some(Error::Argument)
-        );
+        assert_eq!(extend_sheet(&sheet, &order, 99, 1.0, Continuation::Natural).err(), Some(Error::Argument));
     }
 
     /// The issue's corner (tangency-labs/solidcraft#31078): the square 0..20 x 0..20 in z = 0,
@@ -1037,51 +825,24 @@ mod tests {
     /// y = 20 leaning `b` degrees up, 8 long, sewn into one sheet, with its order and record.
     fn corner(a: f64, b: f64) -> (Body, Order, solidcore_record::brep::Brep) {
         session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
-        let line =
-            |start: [f64; 3], end: [f64; 3]| solidcore_record::brep::Curve::Line { start, end };
+        let line = |start: [f64; 3], end: [f64; 3]| solidcore_record::brep::Curve::Line { start, end };
         let (a, b) = (a.to_radians(), b.to_radians());
-        let base = extrude(
-            &[Curve::Line {
-                start: [0.0; 3],
-                end: [20.0, 0.0, 0.0],
-            }],
-            [0.0, 1.0, 0.0],
-            20.0,
-            0.0,
-            DraftCorner::Curvature,
-            false,
-        )
-        .unwrap();
+        let base =
+            extrude(&[Curve::Line { start: [0.0; 3], end: [20.0, 0.0, 0.0] }], [0.0, 1.0, 0.0], 20.0, 0.0, DraftCorner::Curvature, false).unwrap();
         let (ax, az) = (20.0 + 5.0 * det::cos(a), 5.0 * det::sin(a));
-        let strip_a = crate::surface::ruled(
-            &line([20.0, 0.0, 0.0], [20.0, 20.0, 0.0]),
-            &line([ax, 0.0, az], [ax, 20.0, az]),
-            false,
-        )
-        .unwrap();
+        let strip_a = crate::surface::ruled(&line([20.0, 0.0, 0.0], [20.0, 20.0, 0.0]), &line([ax, 0.0, az], [ax, 20.0, az]), false).unwrap();
         let (by, bz) = (20.0 + 8.0 * det::cos(b), 8.0 * det::sin(b));
-        let strip_b = crate::surface::ruled(
-            &line([0.0, 20.0, 0.0], [20.0, 20.0, 0.0]),
-            &line([0.0, by, bz], [20.0, by, bz]),
-            false,
-        )
-        .unwrap();
+        let strip_b = crate::surface::ruled(&line([0.0, 20.0, 0.0], [20.0, 20.0, 0.0]), &line([0.0, by, bz], [20.0, by, bz]), false).unwrap();
         let (strip_a, _) = Body::from_record(&strip_a, true).unwrap();
         let (strip_b, _) = Body::from_record(&strip_b, true).unwrap();
-        let sheet = crate::stitch::sew(&[&base, &strip_a, &strip_b], 1e-6)
-            .unwrap()
-            .body;
+        let sheet = crate::stitch::sew(&[&base, &strip_a, &strip_b], 1e-6).unwrap().body;
         let (record, order) = sheet.to_record().unwrap();
         (sheet, order, record)
     }
 
     /// The record index of the vertex at `p`.
     fn vertex_at(record: &solidcore_record::brep::Brep, p: [f64; 3]) -> usize {
-        record
-            .vertices
-            .iter()
-            .position(|v| (0..3).all(|i| (v.point[i] - p[i]).abs() < 1e-9))
-            .unwrap()
+        record.vertices.iter().position(|v| (0..3).all(|i| (v.point[i] - p[i]).abs() < 1e-9)).unwrap()
     }
 
     /// The 30 degree strip's seam with the square, its face (the one its end edge at the corner
@@ -1089,11 +850,7 @@ mod tests {
     fn strip_side(body: &Body, order: &Order, record: &solidcore_record::brep::Brep) -> [usize; 3] {
         let a = 30f64.to_radians();
         let seam = edge_at(body, order, [20.0, 10.0, 0.0]);
-        let end = edge_at(
-            body,
-            order,
-            [20.0 + 2.5 * det::cos(a), 20.0, 2.5 * det::sin(a)],
-        );
+        let end = edge_at(body, order, [20.0 + 2.5 * det::cos(a), 20.0, 2.5 * det::sin(a)]);
         let face = record.edges[end].uses[0].face as usize;
         [seam, face, vertex_at(record, [20.0, 20.0, 0.0])]
     }
@@ -1108,32 +865,17 @@ mod tests {
         let half = 0.5f64.to_radians();
         let (body, order, record) = corner(30.0, 15.0);
         let [seam, face, v] = strip_side(&body, &order, &record);
-        assert_eq!(
-            past_corner_ordered(&body, &order, seam, face, v, half).unwrap(),
-            PastCorner::Leaves
-        );
-        assert_eq!(
-            past_corner_ordered(&body, &order, seam, face, v, 1f64.to_radians()).unwrap(),
-            PastCorner::Leaves
-        );
+        assert_eq!(past_corner_ordered(&body, &order, seam, face, v, half).unwrap(), PastCorner::Leaves);
+        assert_eq!(past_corner_ordered(&body, &order, seam, face, v, 1f64.to_radians()).unwrap(), PastCorner::Leaves);
         let (flat, order, record) = corner(30.0, 0.0);
         let [seam, face, v] = strip_side(&flat, &order, &record);
-        assert_eq!(
-            past_corner_ordered(&flat, &order, seam, face, v, half).unwrap(),
-            PastCorner::Along
-        );
+        assert_eq!(past_corner_ordered(&flat, &order, seam, face, v, half).unwrap(), PastCorner::Along);
         // The second strip leaning 0.4 degrees: the continuation is 0.4 degrees out of its plane,
         // within half a degree (in it, along its end edge: along) and past 0.3 (out of it).
         let (tilted, order, record) = corner(30.0, 0.4);
         let [seam, face, v] = strip_side(&tilted, &order, &record);
-        assert_eq!(
-            past_corner_ordered(&tilted, &order, seam, face, v, half).unwrap(),
-            PastCorner::Along
-        );
-        assert_eq!(
-            past_corner_ordered(&tilted, &order, seam, face, v, 0.3f64.to_radians()).unwrap(),
-            PastCorner::Leaves
-        );
+        assert_eq!(past_corner_ordered(&tilted, &order, seam, face, v, half).unwrap(), PastCorner::Along);
+        assert_eq!(past_corner_ordered(&tilted, &order, seam, face, v, 0.3f64.to_radians()).unwrap(), PastCorner::Leaves);
     }
 
     /// Refused: a straight angle out of (0, pi / 2); a side that doesn't bound the face (the
@@ -1154,18 +896,9 @@ mod tests {
         // The square's edge y = 0 from its corner (0, 0, 0): a side of the square, not of the strip.
         let free = edge_at(&body, &order, [10.0, 0.0, 0.0]);
         let origin = vertex_at(&record, [0.0, 0.0, 0.0]);
-        assert_eq!(
-            reason(past_corner_ordered(&body, &order, free, face, origin, half)),
-            "an edge that does not bound the face"
-        );
-        assert_eq!(
-            reason(past_corner_ordered(&body, &order, seam, face, origin, half)),
-            "a vertex that is not an end of the edge"
-        );
-        assert_eq!(
-            past_corner_ordered(&body, &order, 999, face, v, half).err(),
-            Some(Error::Argument)
-        );
+        assert_eq!(reason(past_corner_ordered(&body, &order, free, face, origin, half)), "an edge that does not bound the face");
+        assert_eq!(reason(past_corner_ordered(&body, &order, seam, face, origin, half)), "a vertex that is not an end of the edge");
+        assert_eq!(past_corner_ordered(&body, &order, 999, face, v, half).err(), Some(Error::Argument));
     }
 
     /// A closed side (a cylinder's rim, its one vertex at both ends) has no corner to run past:
@@ -1198,10 +931,7 @@ mod tests {
         let foreign = record.edges[top].vertices[0] as usize;
         assert_ne!(foreign, own as usize);
         let face = record.edges[rim].uses[0].face as usize;
-        assert_eq!(
-            past_corner_ordered(&sheet, &order, rim, face, own as usize, half).unwrap(),
-            PastCorner::Along
-        );
+        assert_eq!(past_corner_ordered(&sheet, &order, rim, face, own as usize, half).unwrap(), PastCorner::Along);
         match past_corner_ordered(&sheet, &order, rim, face, foreign, half) {
             Err(Error::Refused { reason, .. }) => {
                 assert_eq!(reason, "a vertex that is not an end of the edge");
@@ -1223,38 +953,17 @@ mod tests {
     fn a_corner_at_a_kink_of_its_edges_curve_is_read_inside_the_edge() {
         let half = 0.5f64.to_radians();
         let (s, c) = (det::sin(135f64.to_radians()), det::cos(135f64.to_radians()));
-        let (a, b, k) = (
-            [0.0, 0.0, 0.0],
-            [20.0, 0.0, 0.0],
-            [20.0 + 10.0 * c, 10.0 * s, 0.0],
-        );
+        let (a, b, k) = ([0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.0 + 10.0 * c, 10.0 * s, 0.0]);
         for reversed in [false, true] {
             let (first, last) = if reversed { (k, a) } else { (a, k) };
-            let spline = Curve::Nurbs {
-                degree: 1,
-                points: [first, b, last].map(|p| [p[0], p[1], p[2], 1.0]).to_vec(),
-                knots: vec![0.0, 0.0, 1.0, 2.0, 2.0],
-            };
-            let line = Curve::Line {
-                start: last,
-                end: first,
-            };
-            let prism = extrude(
-                &[spline, line],
-                [0.0, 0.0, 1.0],
-                10.0,
-                0.0,
-                DraftCorner::Curvature,
-                true,
-            )
-            .unwrap();
+            let spline =
+                Curve::Nurbs { degree: 1, points: [first, b, last].map(|p| [p[0], p[1], p[2], 1.0]).to_vec(), knots: vec![0.0, 0.0, 1.0, 2.0, 2.0] };
+            let line = Curve::Line { start: last, end: first };
+            let prism = extrude(&[spline, line], [0.0, 0.0, 1.0], 10.0, 0.0, DraftCorner::Curvature, true).unwrap();
             // The extrusion makes each span its own curve: the cap's two edges at B are put back
             // on the whole spline, over the parameters they had.
             let (mut record, _) = prism.to_record().unwrap();
-            let whole = solidcore_record::brep::Curve::Spline {
-                knots: vec![0.0, 0.0, 1.0, 2.0, 2.0],
-                points: vec![first, b, last],
-            };
+            let whole = solidcore_record::brep::Curve::Spline { knots: vec![0.0, 0.0, 1.0, 2.0, 2.0], points: vec![first, b, last] };
             let mut moved = 0;
             for e in &mut record.edges {
                 if let solidcore_record::brep::Curve::Spline { points, .. } = &e.curve {
@@ -1270,21 +979,9 @@ mod tests {
             let mid = |p: [f64; 3], q: [f64; 3]| [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.0];
             let cap_edge = edge_at(&cut, &order, mid(a, k));
             let cap: Vec<u32> = record.edges[cap_edge].uses.iter().map(|u| u.face).collect();
-            for side in [
-                edge_at(&cut, &order, mid(a, b)),
-                edge_at(&cut, &order, mid(b, k)),
-            ] {
-                let wall = record.edges[side]
-                    .uses
-                    .iter()
-                    .map(|u| u.face)
-                    .find(|f| !cap.contains(f))
-                    .unwrap() as usize;
-                assert_eq!(
-                    past_corner_ordered(&cut, &order, side, wall, v, half).unwrap(),
-                    PastCorner::Leaves,
-                    "reversed {reversed}, side {side}"
-                );
+            for side in [edge_at(&cut, &order, mid(a, b)), edge_at(&cut, &order, mid(b, k))] {
+                let wall = record.edges[side].uses.iter().map(|u| u.face).find(|f| !cap.contains(f)).unwrap() as usize;
+                assert_eq!(past_corner_ordered(&cut, &order, side, wall, v, half).unwrap(), PastCorner::Leaves, "reversed {reversed}, side {side}");
             }
         }
     }
@@ -1296,20 +993,9 @@ mod tests {
         let (sheet, order) = quarter();
         let top = edge_at(&sheet, &order, [9.84807753012208, 1.7364817766693033, 20.0]);
         for d in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(
-                extend_distances_at_corners(&sheet, &order, &[top], d, Continuation::Natural).err(),
-                Some(Error::Argument),
-                "{d}"
-            );
+            assert_eq!(extend_distances_at_corners(&sheet, &order, &[top], d, Continuation::Natural).err(), Some(Error::Argument), "{d}");
         }
-        assert_eq!(
-            extend_distances_at_corners(&sheet, &order, &[], 1.0, Continuation::Natural).err(),
-            Some(Error::Argument)
-        );
-        assert_eq!(
-            extend_distances_at_corners(&sheet, &order, &[top, 99], 1.0, Continuation::Natural)
-                .err(),
-            Some(Error::Argument)
-        );
+        assert_eq!(extend_distances_at_corners(&sheet, &order, &[], 1.0, Continuation::Natural).err(), Some(Error::Argument));
+        assert_eq!(extend_distances_at_corners(&sheet, &order, &[top, 99], 1.0, Continuation::Natural).err(), Some(Error::Argument));
     }
 }

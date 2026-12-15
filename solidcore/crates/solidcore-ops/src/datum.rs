@@ -20,7 +20,7 @@ use solidcore_record::brep::{Brep, Curve, Surface};
 
 use crate::face_surface::{Exact, FaceSurface};
 use crate::label::edge_curve_interval;
-use crate::session::{run, Answer};
+use crate::session::{Answer, run};
 use crate::{Error, Result};
 
 /// A point: its three coordinates.
@@ -158,9 +158,7 @@ impl DatumRefusalExt for DatumRefusal {
             kd::DatumFailure::ReferenceAlongAxis => Self::ReferenceAlongAxis,
             kd::DatumFailure::BehindApex => Self::BehindApex,
             kd::DatumFailure::ArcLengthNotSolved => Self::ArcLengthNotSolved,
-            kd::DatumFailure::LengthBelowFloor { asked, floor } => {
-                Self::LengthBelowFloor { asked, floor }
-            }
+            kd::DatumFailure::LengthBelowFloor { asked, floor } => Self::LengthBelowFloor { asked, floor },
             kd::DatumFailure::NoDirection => Self::NoDirection,
             kd::DatumFailure::NoPoints => Self::NoVertex,
             kd::DatumFailure::ChainNotConnected { after } => Self::ChainNotConnected { after },
@@ -212,39 +210,23 @@ impl Answer for (Point, [f64; 3]) {}
 
 /// Refuses a number that is not finite: a datum is built from finite numbers only.
 fn finite(points: &[Point]) -> Result<()> {
-    if points.iter().flatten().all(|c| c.is_finite()) {
-        Ok(())
-    } else {
-        Err(Error::Argument)
-    }
+    if points.iter().flatten().all(|c| c.is_finite()) { Ok(()) } else { Err(Error::Argument) }
 }
 
 /// Refuses a scalar that is not finite.
 fn finite_scalar(x: f64) -> Result<()> {
-    if x.is_finite() {
-        Ok(())
-    } else {
-        Err(Error::Argument)
-    }
+    if x.is_finite() { Ok(()) } else { Err(Error::Argument) }
 }
 
 /// Refuses an analytic surface with a number that is not finite.
 fn analytic_finite(a: &Analytic) -> Result<()> {
     match *a {
         Analytic::Plane { point, normal } => finite(&[point, normal]),
-        Analytic::Cylinder {
-            origin,
-            axis,
-            radius,
-        } => {
+        Analytic::Cylinder { origin, axis, radius } => {
             finite(&[origin, axis])?;
             finite_scalar(radius)
         }
-        Analytic::Cone {
-            apex,
-            axis,
-            half_angle,
-        } => {
+        Analytic::Cone { apex, axis, half_angle } => {
             finite(&[apex, axis])?;
             finite_scalar(half_angle)
         }
@@ -252,12 +234,7 @@ fn analytic_finite(a: &Analytic) -> Result<()> {
             finite(&[centre])?;
             finite_scalar(radius)
         }
-        Analytic::Torus {
-            centre,
-            axis,
-            major,
-            minor,
-        } => {
+        Analytic::Torus { centre, axis, major, minor } => {
             finite(&[centre, axis])?;
             finite_scalar(major)?;
             finite_scalar(minor)
@@ -282,131 +259,48 @@ fn kplane(p: &Plane) -> solidcore::Result<kd::Plane> {
 }
 
 fn oline(l: kd::Line) -> Line {
-    Line {
-        origin: arr(l.origin),
-        direction: arr(l.direction),
-    }
+    Line { origin: arr(l.origin), direction: arr(l.direction) }
 }
 
 fn oplane(p: kd::Plane) -> Plane {
-    Plane {
-        origin: arr(p.origin),
-        normal: arr(p.normal),
-        x: arr(p.x),
-    }
+    Plane { origin: arr(p.origin), normal: arr(p.normal), x: arr(p.x) }
 }
 
 fn ocircle(c: kd::Circle) -> Circle {
-    Circle {
-        centre: arr(c.centre),
-        axis: arr(c.axis),
-        radius: c.radius,
-    }
+    Circle { centre: arr(c.centre), axis: arr(c.axis), radius: c.radius }
 }
 
 fn oalong(a: kd::curve::Along) -> Along {
-    Along {
-        point: arr(a.point),
-        tangent: arr(a.tangent),
-        bound: a.bound,
-    }
+    Along { point: arr(a.point), tangent: arr(a.tangent), bound: a.bound }
 }
 
 /// The kernel's analytic surface, its directions unitised by the kernel.
 fn kanalytic(a: &Analytic) -> solidcore::Result<kd::Analytic> {
     let raw = match *a {
-        Analytic::Plane { point, normal } => kd::Analytic::Plane {
-            point: v(point),
-            normal: v(normal),
-        },
-        Analytic::Cylinder {
-            origin,
-            axis,
-            radius,
-        } => kd::Analytic::Cylinder {
-            origin: v(origin),
-            axis: v(axis),
-            radius,
-        },
-        Analytic::Cone {
-            apex,
-            axis,
-            half_angle,
-        } => kd::Analytic::Cone {
-            apex: v(apex),
-            axis: v(axis),
-            half_angle,
-        },
-        Analytic::Sphere { centre, radius } => kd::Analytic::Sphere {
-            centre: v(centre),
-            radius,
-        },
-        Analytic::Torus {
-            centre,
-            axis,
-            major,
-            minor,
-        } => kd::Analytic::Torus {
-            centre: v(centre),
-            axis: v(axis),
-            major,
-            minor,
-        },
+        Analytic::Plane { point, normal } => kd::Analytic::Plane { point: v(point), normal: v(normal) },
+        Analytic::Cylinder { origin, axis, radius } => kd::Analytic::Cylinder { origin: v(origin), axis: v(axis), radius },
+        Analytic::Cone { apex, axis, half_angle } => kd::Analytic::Cone { apex: v(apex), axis: v(axis), half_angle },
+        Analytic::Sphere { centre, radius } => kd::Analytic::Sphere { centre: v(centre), radius },
+        Analytic::Torus { centre, axis, major, minor } => kd::Analytic::Torus { centre: v(centre), axis: v(axis), major, minor },
     };
     kd::surface::normalised(&raw)
 }
 
 fn oanalytic(a: &kd::Analytic) -> Analytic {
     match *a {
-        kd::Analytic::Plane { point, normal } => Analytic::Plane {
-            point: arr(point),
-            normal: arr(normal),
-        },
-        kd::Analytic::Cylinder {
-            origin,
-            axis,
-            radius,
-        } => Analytic::Cylinder {
-            origin: arr(origin),
-            axis: arr(axis),
-            radius,
-        },
-        kd::Analytic::Cone {
-            apex,
-            axis,
-            half_angle,
-        } => Analytic::Cone {
-            apex: arr(apex),
-            axis: arr(axis),
-            half_angle,
-        },
-        kd::Analytic::Sphere { centre, radius } => Analytic::Sphere {
-            centre: arr(centre),
-            radius,
-        },
-        kd::Analytic::Torus {
-            centre,
-            axis,
-            major,
-            minor,
-        } => Analytic::Torus {
-            centre: arr(centre),
-            axis: arr(axis),
-            major,
-            minor,
-        },
+        kd::Analytic::Plane { point, normal } => Analytic::Plane { point: arr(point), normal: arr(normal) },
+        kd::Analytic::Cylinder { origin, axis, radius } => Analytic::Cylinder { origin: arr(origin), axis: arr(axis), radius },
+        kd::Analytic::Cone { apex, axis, half_angle } => Analytic::Cone { apex: arr(apex), axis: arr(axis), half_angle },
+        kd::Analytic::Sphere { centre, radius } => Analytic::Sphere { centre: arr(centre), radius },
+        kd::Analytic::Torus { centre, axis, major, minor } => Analytic::Torus { centre: arr(centre), axis: arr(axis), major, minor },
     }
 }
 
 /// `err` with the record edge it read set on the refusal that names an edge.
 fn at_edge(err: Error, edge: usize) -> Error {
     match err {
-        Error::Datum(DatumRefusal::NotStraight { .. }) => {
-            Error::Datum(DatumRefusal::NotStraight { edge: Some(edge) })
-        }
-        Error::Datum(DatumRefusal::NotCircular { .. }) => {
-            Error::Datum(DatumRefusal::NotCircular { edge: Some(edge) })
-        }
+        Error::Datum(DatumRefusal::NotStraight { .. }) => Error::Datum(DatumRefusal::NotStraight { edge: Some(edge) }),
+        Error::Datum(DatumRefusal::NotCircular { .. }) => Error::Datum(DatumRefusal::NotCircular { edge: Some(edge) }),
         other => other,
     }
 }
@@ -414,15 +308,9 @@ fn at_edge(err: Error, edge: usize) -> Error {
 /// `err` with the record face it read set on the refusal that names a face.
 fn at_face(err: Error, face: usize) -> Error {
     match err {
-        Error::Datum(DatumRefusal::NoAxis { .. }) => {
-            Error::Datum(DatumRefusal::NoAxis { face: Some(face) })
-        }
-        Error::Datum(DatumRefusal::NoCentre { .. }) => {
-            Error::Datum(DatumRefusal::NoCentre { face: Some(face) })
-        }
-        Error::Datum(DatumRefusal::NotAnalytic { .. }) => {
-            Error::Datum(DatumRefusal::NotAnalytic { face: Some(face) })
-        }
+        Error::Datum(DatumRefusal::NoAxis { .. }) => Error::Datum(DatumRefusal::NoAxis { face: Some(face) }),
+        Error::Datum(DatumRefusal::NoCentre { .. }) => Error::Datum(DatumRefusal::NoCentre { face: Some(face) }),
+        Error::Datum(DatumRefusal::NotAnalytic { .. }) => Error::Datum(DatumRefusal::NotAnalytic { face: Some(face) }),
         other => other,
     }
 }
@@ -447,17 +335,10 @@ pub fn planes_meet(a: &Plane, b: &Plane) -> Result<Line> {
 /// [`DatumRefusal::ParallelPlanes`] for a parallel pair; [`DatumRefusal::ParallelLines`] when the
 /// third plane is parallel to the line of the first two.
 pub fn three_planes(a: &Plane, b: &Plane, c: &Plane) -> Result<Point> {
-    finite(&[
-        a.origin, a.normal, a.x, b.origin, b.normal, b.x, c.origin, c.normal, c.x,
-    ])?;
+    finite(&[a.origin, a.normal, a.x, b.origin, b.normal, b.x, c.origin, c.normal, c.x])?;
     run("datum::three_planes", |k| {
         let tol = kd::Tolerances::of_model(k);
-        Ok(arr(kd::three_planes(
-            &kplane(a)?,
-            &kplane(b)?,
-            &kplane(c)?,
-            &tol,
-        )?))
+        Ok(arr(kd::three_planes(&kplane(a)?, &kplane(b)?, &kplane(c)?, &tol)?))
     })
 }
 
@@ -497,11 +378,7 @@ pub fn plane_through_lines(a: &Line, b: &Line) -> Result<Plane> {
     finite(&[a.origin, a.direction, b.origin, b.direction])?;
     run("datum::plane_through_lines", |k| {
         let tol = kd::Tolerances::of_model(k);
-        Ok(oplane(kd::plane_through_lines(
-            &kline(a)?,
-            &kline(b)?,
-            &tol,
-        )?))
+        Ok(oplane(kd::plane_through_lines(&kline(a)?, &kline(b)?, &tol)?))
     })
 }
 
@@ -525,11 +402,7 @@ pub fn plane_through_line_and_point(l: &Line, p: Point) -> Result<Plane> {
     finite(&[l.origin, l.direction, p])?;
     run("datum::plane_through_line_and_point", |k| {
         let tol = kd::Tolerances::of_model(k);
-        Ok(oplane(kd::plane_through_line_and_point(
-            &kline(l)?,
-            v(p),
-            &tol,
-        )?))
+        Ok(oplane(kd::plane_through_line_and_point(&kline(l)?, v(p), &tol)?))
     })
 }
 
@@ -555,11 +428,7 @@ pub fn plane_perpendicular_through_line(p: &Plane, l: &Line) -> Result<Plane> {
     finite(&[p.origin, p.normal, p.x, l.origin, l.direction])?;
     run("datum::plane_perpendicular_through_line", |k| {
         let tol = kd::Tolerances::of_model(k);
-        Ok(oplane(kd::plane_perpendicular_through_line(
-            &kplane(p)?,
-            &kline(l)?,
-            &tol,
-        )?))
+        Ok(oplane(kd::plane_perpendicular_through_line(&kplane(p)?, &kline(l)?, &tol)?))
     })
 }
 
@@ -569,9 +438,7 @@ pub fn plane_perpendicular_through_line(p: &Plane, l: &Line) -> Result<Plane> {
 /// [`DatumRefusal::NoDirection`] for a line with no direction.
 pub fn plane_square_to_line(l: &Line, at: Point) -> Result<Plane> {
     finite(&[l.origin, l.direction, at])?;
-    run("datum::plane_square_to_line", |_| {
-        Ok(oplane(kd::plane_square_to_line(&kline(l)?, v(at))?))
-    })
+    run("datum::plane_square_to_line", |_| Ok(oplane(kd::plane_square_to_line(&kline(l)?, v(at))?)))
 }
 
 /// The plane `base` moved along its normal to hold `p`, its frame kept: origin at the foot of
@@ -581,9 +448,7 @@ pub fn plane_square_to_line(l: &Line, at: Point) -> Result<Plane> {
 /// [`Error::Argument`] for a number not finite.
 pub fn plane_through_point(base: &Plane, p: Point) -> Result<Plane> {
     finite(&[base.origin, base.normal, base.x, p])?;
-    run("datum::plane_through_point", |_| {
-        Ok(oplane(kd::plane_through_point(&kplane(base)?, v(p))?))
-    })
+    run("datum::plane_through_point", |_| Ok(oplane(kd::plane_through_point(&kplane(base)?, v(p))?)))
 }
 
 /// A plane turned `angle` radians about an axis (right-hand rule).
@@ -593,13 +458,7 @@ pub fn plane_through_point(base: &Plane, p: Point) -> Result<Plane> {
 pub fn plane_at_angle(p: &Plane, axis: &Line, angle: f64) -> Result<Plane> {
     finite(&[p.origin, p.normal, p.x, axis.origin, axis.direction])?;
     finite_scalar(angle)?;
-    run("datum::plane_at_angle", |_| {
-        Ok(oplane(kd::plane_at_angle(
-            &kplane(p)?,
-            &kline(axis)?,
-            angle,
-        )?))
-    })
+    run("datum::plane_at_angle", |_| Ok(oplane(kd::plane_at_angle(&kplane(p)?, &kline(axis)?, angle)?)))
 }
 
 /// A path's unit directions at steps along it, in order, for [`plane_along_path`]
@@ -607,10 +466,7 @@ pub fn plane_at_angle(p: &Plane, axis: &Line, angle: f64) -> Result<Plane> {
 /// along it, or `None` where it has none. It runs outside a kernel call, so `direction_at` may
 /// call ops itself (a point along an edge).
 pub fn path_directions(mut direction_at: impl FnMut(f64) -> Option<Point>) -> Vec<Point> {
-    kd::path_directions(|s| direction_at(s).map(v))
-        .into_iter()
-        .map(arr)
-        .collect()
+    kd::path_directions(|s| direction_at(s).map(v)).into_iter().map(arr).collect()
 }
 
 /// The plane that lies along a path at `origin`, where the path runs along `tangent`: it holds
@@ -622,25 +478,14 @@ pub fn path_directions(mut direction_at: impl FnMut(f64) -> Option<Point>) -> Ve
 /// [`Error::Argument`] for a number of `origin`, `tangent` or `directions` not finite; the
 /// datum refusals of [`kd::plane_along_path`] (a straight path, a tangent square to the path's
 /// plane).
-pub fn plane_along_path(
-    origin: Point,
-    tangent: Point,
-    walls: &[Point],
-    directions: &[Point],
-) -> Result<Plane> {
+pub fn plane_along_path(origin: Point, tangent: Point, walls: &[Point], directions: &[Point]) -> Result<Plane> {
     finite(&[origin, tangent])?;
     finite(directions)?;
     let walls: Vec<solidcore::Vec3> = walls.iter().map(|w| v(*w)).collect();
     let directions: Vec<solidcore::Vec3> = directions.iter().map(|d| v(*d)).collect();
     run("datum::plane_along_path", |k| {
         let tol = kd::Tolerances::of_model(k);
-        Ok(oplane(kd::plane_along_path(
-            v(origin),
-            v(tangent),
-            &walls,
-            &directions,
-            &tol,
-        )?))
+        Ok(oplane(kd::plane_along_path(v(origin), v(tangent), &walls, &directions, &tol)?))
     })
 }
 
@@ -677,9 +522,7 @@ pub fn line_through_points(a: Point, b: Point) -> Result<Line> {
 /// [`DatumRefusal::NoDirection`] for an axis with no length.
 pub fn plane_from_axes(origin: Point, x: [f64; 3], y: [f64; 3]) -> Result<Plane> {
     finite(&[origin, x, y])?;
-    run("datum::plane_from_axes", |_| {
-        Ok(oplane(kd::Plane::from_axes(v(origin), v(x), v(y))?))
-    })
+    run("datum::plane_from_axes", |_| Ok(oplane(kd::Plane::from_axes(v(origin), v(x), v(y))?)))
 }
 
 /// The y axis of a plane's frame, `normal × x`.
@@ -720,13 +563,7 @@ pub fn facing_point(s: &Analytic, at: Point, towards: [f64; 3], angle: f64) -> R
     finite_scalar(angle)?;
     run("datum::facing_point", |k| {
         let tol = kd::Tolerances::of_model(k);
-        Ok(arr(kd::surface::facing_point(
-            &kanalytic(s)?,
-            v(at),
-            v(towards),
-            angle,
-            &tol,
-        )?))
+        Ok(arr(kd::surface::facing_point(&kanalytic(s)?, v(at), v(towards), angle, &tol)?))
     })
 }
 
@@ -736,9 +573,7 @@ pub fn facing_point(s: &Analytic, at: Point, towards: [f64; 3], angle: f64) -> R
 /// [`DatumRefusal::NoAxis`] for a plane or a sphere.
 pub fn surface_axis(s: &Analytic) -> Result<Line> {
     analytic_finite(s)?;
-    run("datum::surface_axis", |_| {
-        Ok(oline(kd::surface::axis_of(&kanalytic(s)?)?))
-    })
+    run("datum::surface_axis", |_| Ok(oline(kd::surface::axis_of(&kanalytic(s)?)?)))
 }
 
 /// The centre of a sphere or torus.
@@ -747,9 +582,7 @@ pub fn surface_axis(s: &Analytic) -> Result<Line> {
 /// [`DatumRefusal::NoCentre`] for another kind.
 pub fn surface_centre(s: &Analytic) -> Result<Point> {
     analytic_finite(s)?;
-    run("datum::surface_centre", |_| {
-        Ok(arr(kd::surface::centre_of(&kanalytic(s)?)?))
-    })
+    run("datum::surface_centre", |_| Ok(arr(kd::surface::centre_of(&kanalytic(s)?)?)))
 }
 
 // ---- the curves (D6) ----
@@ -768,9 +601,7 @@ pub fn point_along_curve(curve: &Curve, interval: [f64; 2], fraction: f64) -> Re
     let c = solidcore_convert::curve(curve).map_err(|_| Error::Argument)?;
     run("datum::point_along_curve", |k| {
         let tol = kd::Tolerances::of_model(k);
-        Ok(oalong(kd::curve::point_at_fraction(
-            k, &c, interval, fraction, &tol,
-        )?))
+        Ok(oalong(kd::curve::point_at_fraction(k, &c, interval, fraction, &tol)?))
     })
 }
 
@@ -796,11 +627,8 @@ pub fn point_along_curves(curves: &[(Curve, [f64; 2])], fraction: f64) -> Result
     }
     run("datum::point_along_curves", |k| {
         let tol = kd::Tolerances::of_model(k);
-        let pieces: Vec<(&solidcore::eval::Curve, [f64; 2])> =
-            converted.iter().map(|(c, i)| (c, *i)).collect();
-        Ok(oalong(kd::curve::point_at_fraction_of_chain(
-            k, &pieces, fraction, &tol,
-        )?))
+        let pieces: Vec<(&solidcore::eval::Curve, [f64; 2])> = converted.iter().map(|(c, i)| (c, *i)).collect();
+        Ok(oalong(kd::curve::point_at_fraction_of_chain(k, &pieces, fraction, &tol)?))
     })
 }
 
@@ -811,9 +639,7 @@ pub fn point_along_curves(curves: &[(Curve, [f64; 2])], fraction: f64) -> Result
 /// a curve the record refuses.
 pub fn curve_circle(curve: &Curve) -> Result<Circle> {
     let c = solidcore_convert::curve(curve).map_err(|_| Error::Argument)?;
-    run("datum::curve_circle", |_| {
-        Ok(ocircle(kd::curve::circle_of(&c)?))
-    })
+    run("datum::curve_circle", |_| Ok(ocircle(kd::curve::circle_of(&c)?)))
 }
 
 // ---- a body's edges and faces (D6) ----
@@ -852,17 +678,7 @@ fn face_kind(record: &Brep, face: usize) -> Result<Option<Analytic>> {
     let f = record.faces.get(face).ok_or(Error::Argument)?;
     match &f.surface {
         Surface::Blend { .. } => match FaceSurface::of(record, face)?.exact() {
-            Exact::Torus {
-                centre,
-                axis,
-                major,
-                minor,
-            } => Ok(Some(Analytic::Torus {
-                centre: *centre,
-                axis: *axis,
-                major: *major,
-                minor: *minor,
-            })),
+            Exact::Torus { centre, axis, major, minor } => Ok(Some(Analytic::Torus { centre: *centre, axis: *axis, major: *major, minor: *minor })),
             _ => Ok(None),
         },
         label => {
@@ -930,9 +746,7 @@ pub fn face_foot_and_normal(record: &Brep, face: usize, at: Point) -> Result<(Po
 /// As [`face_foot_and_normal`].
 pub fn tangent_plane(record: &Brep, face: usize, at: Point) -> Result<Plane> {
     let (foot, normal) = face_foot_and_normal(record, face, at)?;
-    run("datum::tangent_plane", |_| {
-        Ok(oplane(kd::Plane::from_normal(v(foot), v(normal))?))
-    })
+    run("datum::tangent_plane", |_| Ok(oplane(kd::Plane::from_normal(v(foot), v(normal))?)))
 }
 
 /// The line along a face's normal at the point of it nearest `at`.
@@ -941,9 +755,7 @@ pub fn tangent_plane(record: &Brep, face: usize, at: Point) -> Result<Plane> {
 /// As [`face_foot_and_normal`].
 pub fn normal_line(record: &Brep, face: usize, at: Point) -> Result<Line> {
     let (foot, normal) = face_foot_and_normal(record, face, at)?;
-    run("datum::normal_line", |_| {
-        Ok(oline(kd::Line::new(v(foot), v(normal))?))
-    })
+    run("datum::normal_line", |_| Ok(oline(kd::Line::new(v(foot), v(normal))?)))
 }
 
 /// The point a fraction of the way along an edge from its start (the start of its interval).
@@ -964,9 +776,7 @@ pub fn point_along_edge(record: &Brep, edge: usize, fraction: f64) -> Result<Alo
 pub fn nearest_vertex(record: &Brep, p: Point) -> Result<(usize, Point)> {
     finite(&[p])?;
     let points: Vec<solidcore::Vec3> = record.vertices.iter().map(|x| v(x.point)).collect();
-    let index = run("datum::nearest_vertex", |_| {
-        Ok(kd::nearest_point(&points, v(p))?.0)
-    })?;
+    let index = run("datum::nearest_vertex", |_| Ok(kd::nearest_point(&points, v(p))?.0))?;
     let point = record.vertices.get(index).ok_or(Error::Argument)?.point;
     Ok((index, point))
 }

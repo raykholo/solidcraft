@@ -10,7 +10,7 @@
 
 use solidcore::blend::foot_blend::{FootBlend, WELD_FIT_TOLERANCE};
 
-use crate::body::{finish, Body, Expect};
+use crate::body::{Body, Expect, finish};
 use crate::order::Order;
 use crate::session::read_body;
 use crate::{Error, Result};
@@ -26,13 +26,7 @@ use crate::{Error, Result};
 ///   sagitta that is not a number;
 /// - the kernel's refusal of an edge not between two faces meeting in an inside corner, or of
 ///   legs or a sagitta that do not build (naming a size that does, where one is proved).
-pub fn foot_blend_body(
-    body: &Body,
-    order: &Order,
-    edge: usize,
-    legs: [f64; 2],
-    sagitta: f64,
-) -> Result<Body> {
+pub fn foot_blend_body(body: &Body, order: &Order, edge: usize, legs: [f64; 2], sagitta: f64) -> Result<Body> {
     if !(legs.iter().all(|l| l.is_finite() && *l > 0.0) && sagitta.is_finite()) {
         return Err(Error::Argument);
     }
@@ -55,7 +49,7 @@ mod tests {
 
     use super::*;
     use crate::body::make_box;
-    use crate::boolean::{boolean, BooleanOp};
+    use crate::boolean::{BooleanOp, boolean};
 
     /// A wall standing on a plate, as one body, and its order (the kernel's own lists).
     fn ell() -> (Body, Order) {
@@ -64,12 +58,7 @@ mod tests {
         let body = boolean(plate, wall, BooleanOp::Union).unwrap().unwrap();
         let order = {
             let b = body.lock();
-            Order {
-                split_edges: 0,
-                faces: b.face_list().to_vec(),
-                edges: b.edge_list().to_vec(),
-                vertices: b.vertex_list().to_vec(),
-            }
+            Order { split_edges: 0, faces: b.face_list().to_vec(), edges: b.edge_list().to_vec(), vertices: b.vertex_list().to_vec() }
         };
         (body, order)
     }
@@ -79,13 +68,7 @@ mod tests {
         let k = Kernel::default();
         let b = body.lock();
         let p = Point3::new(p[0], p[1], p[2]);
-        order
-            .edges
-            .iter()
-            .position(|&e| {
-                edge_closest_point(&k, &b, e, p).is_ok_and(|c| c.closest.distance < 1e-9)
-            })
-            .unwrap()
+        order.edges.iter().position(|&e| edge_closest_point(&k, &b, e, p).is_ok_and(|c| c.closest.distance < 1e-9)).unwrap()
     }
 
     /// Along the inside corner of a wall on a plate, a foot blend with 3 mm legs and no sagitta
@@ -99,10 +82,7 @@ mod tests {
         let bead = foot_blend_body(&body, &order, corner, [3.0, 3.0], 0.0).unwrap();
         let v = bead.volume(1e-8).unwrap();
         assert!((v - 45.0).abs() < 1e-6, "{v}");
-        assert!(
-            (body.volume(1e-8).unwrap() - before).abs() < 1e-9,
-            "the body is only read"
-        );
+        assert!((body.volume(1e-8).unwrap() - before).abs() < 1e-9, "the body is only read");
     }
 
     /// Legs that are not positive numbers, a sagitta that is no number and an index past the
@@ -111,19 +91,9 @@ mod tests {
     fn foot_blend_body_refuses_bad_arguments() {
         let (body, order) = ell();
         let corner = edge_at(&body, &order, [2.0, 5.0, 2.0]);
-        for (legs, sagitta) in [
-            ([0.0, 3.0], 0.0),
-            ([3.0, f64::NAN], 0.0),
-            ([3.0, 3.0], f64::INFINITY),
-        ] {
-            assert!(matches!(
-                foot_blend_body(&body, &order, corner, legs, sagitta),
-                Err(Error::Argument)
-            ));
+        for (legs, sagitta) in [([0.0, 3.0], 0.0), ([3.0, f64::NAN], 0.0), ([3.0, 3.0], f64::INFINITY)] {
+            assert!(matches!(foot_blend_body(&body, &order, corner, legs, sagitta), Err(Error::Argument)));
         }
-        assert!(matches!(
-            foot_blend_body(&body, &order, order.edges.len(), [3.0, 3.0], 0.0),
-            Err(Error::Argument)
-        ));
+        assert!(matches!(foot_blend_body(&body, &order, order.edges.len(), [3.0, 3.0], 0.0), Err(Error::Argument)));
     }
 }

@@ -13,7 +13,7 @@ use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::geom::certified::Verdict;
 use solidcore::geom::extent2d::Extent2d;
 use solidcore::geom::object::ObjectRef;
-use solidcore::mass::integrator::properties::{brep_volume, no_unsure_region, PropertyAttributes};
+use solidcore::mass::integrator::properties::{PropertyAttributes, brep_volume, no_unsure_region};
 use solidcore::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use solidcore::primitive::api_primitives as primitives;
 use solidcore::query::api_queries::brep_is_closed_touching_solids;
@@ -21,24 +21,22 @@ use solidcore::query::brep::KeptFaceCaches;
 use solidcore::topology::brep::mirror::transform_matrix;
 use solidcore::topology::brep::p2::{create_missing_uv_trim_curves, is_manifold_solid};
 use solidcore::topology::brep::p3::{brep_copy, brep_copy_mapped};
-use solidcore::topology::brep::primitive_outward::{is_outward_primitive, Template};
+use solidcore::topology::brep::primitive_outward::{Template, is_outward_primitive};
 use solidcore::topology::brep::sheet::turn_over_sheet;
-use solidcore::topology::brep::validation::{check_brep, BrepCheck, CheckLevel};
-use solidcore::topology::brep::{is_outward_solid, valid_and_outward_failure, SolidTest};
-use solidcore::topology::brep_cache::{make_brep_cache, BrepCache, CacheObject, CacheSource};
+use solidcore::topology::brep::validation::{BrepCheck, CheckLevel, check_brep};
+use solidcore::topology::brep::{SolidTest, is_outward_solid, valid_and_outward_failure};
+use solidcore::topology::brep_cache::{BrepCache, CacheObject, CacheSource, make_brep_cache};
 use solidcore::topology::edgeuse::p1 as edgeuse_p1;
 use solidcore::topology::face::p2 as face_p2;
 use solidcore::topology::face::p4::upward_loopuses;
-use solidcore::topology::{loopuse, vertexuse};
 use solidcore::topology::{FaceId, NamingScheme};
+use solidcore::topology::{loopuse, vertexuse};
 use solidcore::{Brep, EntityRef, SolidError, Vec3};
 
 /// The faces a record's open shells use backward, which a body built from its data turns over
 /// ([`Body::turn_over_listed`]).
 pub use solidcore_convert::brep::backward_sheet_faces;
-use solidcore_convert::brep::{
-    to_kernel_unchecked, to_record, turn_to_record_side, Order, Unsupported,
-};
+use solidcore_convert::brep::{Order, Unsupported, to_kernel_unchecked, to_record, turn_to_record_side};
 use solidcore_record::brep::Brep as Record;
 
 use crate::error::status;
@@ -143,19 +141,13 @@ impl FaceInputs {
                 });
             }
         }
-        Ok(FaceInputs {
-            bits,
-            domain: face.uv_domain,
-        })
+        Ok(FaceInputs { bits, domain: face.uv_domain })
     }
 
     /// The inputs of every face of `b` now (a face whose inputs cannot be read has none, and
     /// keeps no cache across a change).
     fn of_faces(b: &Brep) -> BTreeMap<FaceId, FaceInputs> {
-        b.faces()
-            .ids()
-            .filter_map(|f| FaceInputs::of(b, f).ok().map(|inputs| (f, inputs)))
-            .collect()
+        b.faces().ids().filter_map(|f| FaceInputs::of(b, f).ok().map(|inputs| (f, inputs))).collect()
     }
 }
 
@@ -177,17 +169,8 @@ impl RayState {
         let vertices = b.vertices().iter().map(|(_, v)| v.tolerance);
         let faces = b.faces().iter().map(|(_, f)| f.tolerance);
         RayState {
-            trims: b
-                .edgeuses()
-                .iter()
-                .filter(|(_, eu)| eu.uv_trim_curve.is_some())
-                .count(),
-            tolerances: std::iter::once(b.tolerance())
-                .chain(edges)
-                .chain(vertices)
-                .chain(faces)
-                .map(f64::to_bits)
-                .collect(),
+            trims: b.edgeuses().iter().filter(|(_, eu)| eu.uv_trim_curve.is_some()).count(),
+            tolerances: std::iter::once(b.tolerance()).chain(edges).chain(vertices).chain(faces).map(f64::to_bits).collect(),
             domains: b.faces().iter().map(|(_, f)| f.uv_domain).collect(),
         }
     }
@@ -216,18 +199,8 @@ impl RayCache {
                 // a solve made trims or raised tolerances: keep the caches of the faces
                 // whose inputs it left as they were
                 let inputs = FaceInputs::of_faces(b);
-                old.faces.retain_faces(|f| {
-                    old.inputs
-                        .get(&f)
-                        .is_some_and(|i| inputs.get(&f) == Some(i))
-                });
-                RayCache {
-                    settings,
-                    state,
-                    cache: make_brep_cache(k, CacheSource::Brep(b), keys)?,
-                    faces: old.faces,
-                    inputs,
-                }
+                old.faces.retain_faces(|f| old.inputs.get(&f).is_some_and(|i| inputs.get(&f) == Some(i)));
+                RayCache { settings, state, cache: make_brep_cache(k, CacheSource::Brep(b), keys)?, faces: old.faces, inputs }
             }
             _ => RayCache {
                 settings,
@@ -253,10 +226,7 @@ pub(crate) struct Proof {
 impl Proof {
     /// The proof `outward` alone (a result's, [`finish_proved`]'s), if any.
     pub(crate) fn proved(outward: Option<Outward>) -> Proof {
-        Proof {
-            outward,
-            primitive: None,
-        }
+        Proof { outward, primitive: None }
     }
 }
 
@@ -319,15 +289,10 @@ fn prove(k: &mut Kernel, b: &mut Brep) -> solidcore::Result<Option<Outward>> {
 ///
 /// # Errors
 /// The kernel's, from the validity check and the volume's sign.
-fn prove_naming(
-    k: &mut Kernel,
-    b: &mut Brep,
-) -> solidcore::Result<std::result::Result<Outward, SolidTest>> {
+fn prove_naming(k: &mut Kernel, b: &mut Brep) -> solidcore::Result<std::result::Result<Outward, SolidTest>> {
     give_missing_trims(k, b)?;
     match valid_and_outward_failure(k, b)? {
-        None => Ok(Ok(Outward {
-            settings: Box::new(Settings::of(k)),
-        })),
+        None => Ok(Ok(Outward { settings: Box::new(Settings::of(k)) })),
         Some(test) => Ok(Err(test)),
     }
 }
@@ -385,10 +350,7 @@ impl BodyGuard<'_> {
     /// [`Body::copy_counted`]'s copy keeps it): [`Expect::of_held`] then reads it instead of
     /// proving the copy again.
     pub(crate) fn proof(&self) -> Proof {
-        Proof {
-            outward: self.0.outward.clone(),
-            primitive: self.0.primitive,
-        }
+        Proof { outward: self.0.outward.clone(), primitive: self.0.primitive }
     }
 
     /// The B-rep for a ray fire, with the slot of its kept search structure ([`RayCache`]): the
@@ -408,10 +370,7 @@ impl BodyGuard<'_> {
     pub(crate) fn take_proof(&mut self) -> (&mut Brep, Proof) {
         let held = &mut *self.0;
         held.rays = None;
-        let proof = Proof {
-            outward: held.outward.take(),
-            primitive: held.primitive.take(),
-        };
+        let proof = Proof { outward: held.outward.take(), primitive: held.primitive.take() };
         (&mut held.brep, proof)
     }
 
@@ -468,14 +427,7 @@ impl Body {
     /// A body with the proof [`finish_proved`] made on it, if any.
     #[must_use]
     pub fn held(brep: Brep, outward: Option<Outward>) -> Body {
-        Body(Mutex::new(Held {
-            brep,
-            outward,
-            primitive: None,
-            trusted_record: false,
-            rays: None,
-            edits: 0,
-        }))
+        Body(Mutex::new(Held { brep, outward, primitive: None, trusted_record: false, rays: None, edits: 0 }))
     }
 
     /// A body a kernel constructor has just built from `t`, unproved: an operation that first
@@ -483,14 +435,7 @@ impl Body {
     /// is never proved.
     #[must_use]
     pub(crate) fn primitive(brep: Brep, t: Template) -> Body {
-        Body(Mutex::new(Held {
-            brep,
-            outward: None,
-            primitive: Some(t),
-            trusted_record: false,
-            rays: None,
-            edits: 0,
-        }))
+        Body(Mutex::new(Held { brep, outward: None, primitive: Some(t), trusted_record: false, rays: None, edits: 0 }))
     }
 
     /// The kernel's body, locked. A body an earlier panic left unfinished is still handed out;
@@ -526,10 +471,7 @@ impl Body {
     /// way either leaves a body (under one lock, before anything can change the B-rep).
     pub(crate) fn take_held(&self) -> (Brep, Proof) {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let proof = Proof {
-            outward: held.outward.take(),
-            primitive: held.primitive.take(),
-        };
+        let proof = Proof { outward: held.outward.take(), primitive: held.primitive.take() };
         held.rays = None;
         held.edits = held.edits.wrapping_add(1);
         (std::mem::replace(&mut held.brep, Brep::new()), proof)
@@ -568,21 +510,13 @@ impl Body {
     /// Whether the body holds the proof that it is valid and faces out (tests only).
     #[cfg(test)]
     pub(crate) fn holds_proof(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .outward
-            .is_some()
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).outward.is_some()
     }
 
     /// Whether the body keeps the search structure a ray fire made ([`RayCache`], tests only).
     #[cfg(test)]
     pub(crate) fn keeps_rays(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .rays
-            .is_some()
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).rays.is_some()
     }
 
     /// Whether the search structure the body keeps was made from its B-rep as it is now, so
@@ -590,9 +524,7 @@ impl Body {
     #[cfg(test)]
     pub(crate) fn kept_rays_fit(&self) -> bool {
         let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        held.rays
-            .as_ref()
-            .is_some_and(|kept| kept.state == RayState::of(&held.brep))
+        held.rays.as_ref().is_some_and(|kept| kept.state == RayState::of(&held.brep))
     }
 
     /// Whether a panic interrupted an edit of this body.
@@ -605,10 +537,7 @@ impl Body {
     #[must_use]
     #[allow(dead_code)] // the families' operations take their operands out
     pub(crate) fn into_inner(self) -> Brep {
-        self.0
-            .into_inner()
-            .unwrap_or_else(PoisonError::into_inner)
-            .brep
+        self.0.into_inner().unwrap_or_else(PoisonError::into_inner).brep
     }
 
     /// A deep copy (`SmApiBrepCopy`): the same topology in the same order, with the attributes
@@ -630,25 +559,11 @@ impl Body {
     /// # Errors
     /// Those of [`Body::copy`].
     pub(crate) fn copy_counted(&self) -> Result<(Body, u64)> {
-        let (brep, outward, primitive, trusted_record, edits) =
-            read_held("SmApiBrepCopy", self, |k, held| {
-                Ok(Some((
-                    brep_copy(k, held)?,
-                    held.0.outward.clone(),
-                    held.0.primitive,
-                    held.0.trusted_record,
-                    held.0.edits,
-                )))
-            })?
-            .ok_or(Error::Exception)?;
-        let copy = Body(Mutex::new(Held {
-            brep,
-            outward,
-            primitive,
-            trusted_record,
-            rays: None,
-            edits: 0,
-        }));
+        let (brep, outward, primitive, trusted_record, edits) = read_held("SmApiBrepCopy", self, |k, held| {
+            Ok(Some((brep_copy(k, held)?, held.0.outward.clone(), held.0.primitive, held.0.trusted_record, held.0.edits)))
+        })?
+        .ok_or(Error::Exception)?;
+        let copy = Body(Mutex::new(Held { brep, outward, primitive, trusted_record, rays: None, edits: 0 }));
         Ok((copy, edits))
     }
 
@@ -659,12 +574,7 @@ impl Body {
     #[must_use]
     pub fn own_order(&self) -> Order {
         let g = self.lock();
-        Order {
-            split_edges: 0,
-            faces: g.face_list().to_vec(),
-            edges: g.edge_list().to_vec(),
-            vertices: g.vertex_list().to_vec(),
-        }
+        Order { split_edges: 0, faces: g.face_list().to_vec(), edges: g.edge_list().to_vec(), vertices: g.vertex_list().to_vec() }
     }
 
     /// A deep copy with `order` mapped to the copy's own entity IDs. The ordering of each
@@ -674,8 +584,7 @@ impl Body {
     /// # Errors
     /// Those of [`Self::copy`]; [`Error::Record`] when an entity in `order` has no copy.
     pub fn copy_with_order(&self, order: &Order) -> Result<(Body, Order)> {
-        self.copy_counted_with_order(order)
-            .map(|(copy, order, _)| (copy, order))
+        self.copy_counted_with_order(order).map(|(copy, order, _)| (copy, order))
     }
 
     /// [`Body::copy_with_order`], with how many times this body's B-rep had been open to change
@@ -691,36 +600,21 @@ impl Body {
                 EntityRef::Face(f) => Some(f),
                 _ => None,
             }) else {
-                return Ok(Err(Error::Record(
-                    "copy record order names a face without a copy".to_owned(),
-                )));
+                return Ok(Err(Error::Record("copy record order names a face without a copy".to_owned())));
             };
             let Some(edges) = copies_of(&map, &order.edges, EntityRef::Edge, |e| match e {
                 EntityRef::Edge(x) => Some(x),
                 _ => None,
             }) else {
-                return Ok(Err(Error::Record(
-                    "copy record order names an edge without a copy".to_owned(),
-                )));
+                return Ok(Err(Error::Record("copy record order names an edge without a copy".to_owned())));
             };
             let Some(vertices) = copies_of(&map, &order.vertices, EntityRef::Vertex, |e| match e {
                 EntityRef::Vertex(v) => Some(v),
                 _ => None,
             }) else {
-                return Ok(Err(Error::Record(
-                    "copy record order names a vertex without a copy".to_owned(),
-                )));
+                return Ok(Err(Error::Record("copy record order names a vertex without a copy".to_owned())));
             };
-            Ok(Ok((
-                copy,
-                Order {
-                    split_edges: 0,
-                    faces,
-                    edges,
-                    vertices,
-                },
-                held.0.edits,
-            )))
+            Ok(Ok((copy, Order { split_edges: 0, faces, edges, vertices }, held.0.edits)))
         })??;
         Ok((Body::new(copy), order, edits))
     }
@@ -741,9 +635,7 @@ impl Body {
         if map.is_regular(REGULAR_RATIO) != Verdict::Yes {
             return Err(Error::Argument);
         }
-        with_body("SmBrep::Transform", self, |k, b| {
-            Ok(transform_matrix(k, b, matrix, true).map_err(status))
-        })?
+        with_body("SmBrep::Transform", self, |k, b| Ok(transform_matrix(k, b, matrix, true).map_err(status)))?
     }
 
     /// Turns this sheet over ([`turn_over_sheet`], `SmFace::SwapUV` on each face): each face's
@@ -774,16 +666,8 @@ impl Body {
         })??;
         let (record, new_order) = self.to_record()?;
         let now = new_order.record_edges();
-        let edges = order
-            .edges
-            .iter()
-            .map(|e| now.get(e).copied().ok_or(Error::Argument))
-            .collect::<Result<Vec<u32>>>()?;
-        Ok(TurnedOver {
-            record,
-            order: new_order,
-            edges,
-        })
+        let edges = order.edges.iter().map(|e| now.get(e).copied().ok_or(Error::Argument)).collect::<Result<Vec<u32>>>()?;
+        Ok(TurnedOver { record, order: new_order, edges })
     }
 
     /// Gives the faces at `positions` of this body's face list the side a record gives them by
@@ -823,13 +707,7 @@ impl Body {
     /// # Errors
     /// Those of [`with_body`].
     pub fn counts(&self) -> Result<[usize; 3]> {
-        read_body("counts", self, |_, b| {
-            Ok([
-                b.face_list().len(),
-                b.edge_list().len(),
-                b.vertex_list().len(),
-            ])
-        })
+        read_body("counts", self, |_, b| Ok([b.face_list().len(), b.edge_list().len(), b.vertex_list().len()]))
     }
 
     /// The body's own tolerance, the kernel's: how near two of its points must be to be one
@@ -851,10 +729,7 @@ impl Body {
         measure_body("brep_volume", self, |k, b| {
             no_unsure_region(b)?;
             let store = AttributeStore::default();
-            let attrs = PropertyAttributes {
-                store: &store,
-                key_of: &|_| ObjectKey(0),
-            };
+            let attrs = PropertyAttributes { store: &store, key_of: &|_| ObjectKey(0) };
             brep_volume(k, b, relative_accuracy, &attrs)
         })
     }
@@ -866,9 +741,7 @@ impl Body {
 fn turn_faces(k: &Kernel, b: &mut Brep, faces: &[FaceId]) -> Result<()> {
     for &f in faces {
         if !sheet_face(b, f).map_err(status)? {
-            return Err(Error::Unsupported(
-                "turning over a face of a closed shell: its material gives its side",
-            ));
+            return Err(Error::Unsupported("turning over a face of a closed shell: its material gives its side"));
         }
     }
     for &f in faces {
@@ -939,24 +812,18 @@ impl Body {
     ///
     /// # Errors
     /// As [`Body::from_record`]; [`Error::Record`] for `unchecked` not sorted.
-    pub fn from_record_unchecked(
-        record: &Record,
-        trusted: bool,
-        unchecked: &[usize],
-    ) -> Result<(Body, Order)> {
+    pub fn from_record_unchecked(record: &Record, trusted: bool, unchecked: &[usize]) -> Result<(Body, Order)> {
         let mut out = None;
         let mut refusal = None;
-        let made = run("brep::to_kernel", |k| {
-            match to_kernel_unchecked(k, record, trusted, unchecked) {
-                Ok((b, order)) => {
-                    out = Some(order);
-                    Ok(Some(b))
-                }
-                Err(Unsupported::Kernel(e)) => Err(e),
-                Err(e) => {
-                    refusal = Some(refused(e));
-                    Ok(None)
-                }
+        let made = run("brep::to_kernel", |k| match to_kernel_unchecked(k, record, trusted, unchecked) {
+            Ok((b, order)) => {
+                out = Some(order);
+                Ok(Some(b))
+            }
+            Err(Unsupported::Kernel(e)) => Err(e),
+            Err(e) => {
+                refusal = Some(refused(e));
+                Ok(None)
             }
         });
         if let Some(e) = refusal {
@@ -980,30 +847,20 @@ impl Body {
     ///
     /// # Errors
     /// As [`Body::from_record`]; [`Error::Record`] for `bare` not sorted.
-    pub fn from_record_bare(
-        record: &Record,
-        trusted: bool,
-        bare: &[(u32, u32, u32)],
-    ) -> Result<(Body, Order)> {
+    pub fn from_record_bare(record: &Record, trusted: bool, bare: &[(u32, u32, u32)]) -> Result<(Body, Order)> {
         let mut out = None;
         let mut refusal = None;
-        let made =
-            run(
-                "brep::to_kernel",
-                |k| match solidcore_convert::brep::to_kernel_with_bare_uses(
-                    k, record, trusted, bare,
-                ) {
-                    Ok((b, order)) => {
-                        out = Some(order);
-                        Ok(Some(b))
-                    }
-                    Err(Unsupported::Kernel(e)) => Err(e),
-                    Err(e) => {
-                        refusal = Some(refused(e));
-                        Ok(None)
-                    }
-                },
-            );
+        let made = run("brep::to_kernel", |k| match solidcore_convert::brep::to_kernel_with_bare_uses(k, record, trusted, bare) {
+            Ok((b, order)) => {
+                out = Some(order);
+                Ok(Some(b))
+            }
+            Err(Unsupported::Kernel(e)) => Err(e),
+            Err(e) => {
+                refusal = Some(refused(e));
+                Ok(None)
+            }
+        });
         if let Some(e) = refusal {
             return Err(e);
         }
@@ -1036,11 +893,7 @@ impl Body {
     ///
     /// # Errors
     /// Those of [`Body::to_record`]; `f`'s, by its type.
-    pub(crate) fn with_record<T>(
-        &self,
-        call: &'static str,
-        f: impl FnOnce(&Brep, Record, Order) -> solidcore::Result<T>,
-    ) -> Result<T> {
+    pub(crate) fn with_record<T>(&self, call: &'static str, f: impl FnOnce(&Brep, Record, Order) -> solidcore::Result<T>) -> Result<T> {
         let mut out = None;
         let mut refusal = None;
         with_body_proof(call, self, |k, b, proof, kept| {
@@ -1125,37 +978,20 @@ impl Expect {
     ///
     /// # Errors
     /// As [`Expect::of`].
-    pub(crate) fn of_unless_held(
-        k: &mut Kernel,
-        input: &mut Brep,
-        proof: Option<&Proof>,
-    ) -> solidcore::Result<Expect> {
-        if proof
-            .and_then(|p| p.outward.as_ref())
-            .is_some_and(|o| o.holds(k))
-        {
+    pub(crate) fn of_unless_held(k: &mut Kernel, input: &mut Brep, proof: Option<&Proof>) -> solidcore::Result<Expect> {
+        if proof.and_then(|p| p.outward.as_ref()).is_some_and(|o| o.holds(k)) {
             let solid = is_manifold_solid(input)?;
             if solid {
                 give_missing_trims(k, input)?;
             }
-            return Ok(Expect {
-                solid,
-                touching: false,
-                valid: false,
-                judge: None,
-            });
+            return Ok(Expect { solid, touching: false, valid: false, judge: None });
         }
         // (the trims only for a body the solid test will check: past its topology test)
         let solid = is_manifold_solid(input)? && {
             give_missing_trims(k, input)?;
             is_outward_solid(k, input)?
         };
-        Ok(Expect {
-            solid,
-            touching: false,
-            valid: false,
-            judge: None,
-        })
+        Ok(Expect { solid, touching: false, valid: false, judge: None })
     }
 
     /// As [`Expect::of`], for an operand taken out of its body with what it held
@@ -1169,11 +1005,7 @@ impl Expect {
     ///
     /// # Errors
     /// As [`Expect::of`]; those of [`is_outward_primitive`].
-    pub(crate) fn of_held(
-        k: &mut Kernel,
-        input: &mut Brep,
-        proof: Proof,
-    ) -> solidcore::Result<Expect> {
+    pub(crate) fn of_held(k: &mut Kernel, input: &mut Brep, proof: Proof) -> solidcore::Result<Expect> {
         let solid = is_manifold_solid(input)?
             && (proof.outward.is_some_and(|o| o.holds(k))
                 || match proof.primitive {
@@ -1184,12 +1016,7 @@ impl Expect {
                     None => false,
                 }
                 || prove(k, input)?.is_some());
-        Ok(Expect {
-            solid,
-            touching: false,
-            valid: false,
-            judge: None,
-        })
+        Ok(Expect { solid, touching: false, valid: false, judge: None })
     }
 
     /// What a result of an operation on `input` must be under `contract`. [`Contract::Closed`]:
@@ -1198,19 +1025,9 @@ impl Expect {
     ///
     /// # Errors
     /// As [`Expect::of_held`].
-    pub(crate) fn under(
-        k: &mut Kernel,
-        input: &mut Brep,
-        proof: Proof,
-        contract: Contract,
-    ) -> solidcore::Result<Expect> {
+    pub(crate) fn under(k: &mut Kernel, input: &mut Brep, proof: Proof, contract: Contract) -> solidcore::Result<Expect> {
         match contract {
-            Contract::Closed => Ok(Expect {
-                solid: is_manifold_solid(input)?,
-                touching: false,
-                valid: false,
-                judge: None,
-            }),
+            Contract::Closed => Ok(Expect { solid: is_manifold_solid(input)?, touching: false, valid: false, judge: None }),
             Contract::Proved => Expect::of_held(k, input, proof),
         }
     }
@@ -1223,11 +1040,7 @@ impl Expect {
     ///
     /// # Errors
     /// As [`Expect::of`].
-    pub(crate) fn of_under(
-        k: &mut Kernel,
-        input: &mut Brep,
-        contract: Contract,
-    ) -> solidcore::Result<Expect> {
+    pub(crate) fn of_under(k: &mut Kernel, input: &mut Brep, contract: Contract) -> solidcore::Result<Expect> {
         match contract {
             Contract::Proved => Expect::of(k, input),
             Contract::Closed => {
@@ -1235,12 +1048,7 @@ impl Expect {
                 if solid {
                     give_missing_trims(k, input)?;
                 }
-                Ok(Expect {
-                    solid,
-                    touching: false,
-                    valid: false,
-                    judge: None,
-                })
+                Ok(Expect { solid, touching: false, valid: false, judge: None })
             }
         }
     }
@@ -1248,10 +1056,7 @@ impl Expect {
     /// As [`Expect::of`], a solid's result allowed to be solids touching along edges or at
     /// vertices (closed, `brep_is_closed_touching_solids`), as a boolean's may be.
     pub(crate) fn touching(self) -> Expect {
-        Expect {
-            touching: true,
-            ..self
-        }
+        Expect { touching: true, ..self }
     }
 
     /// `self`, and a blend's result held to `input`'s validity: where `input` is a solid that
@@ -1279,11 +1084,7 @@ impl Expect {
     /// asks the proof only where the input is proved ([`Expect::of`]), and an input whose
     /// volume sign is negative or undecided passes the check without it ([`finish_proved`]).
     pub(crate) fn valid_as(self, held: Expect) -> Expect {
-        Expect {
-            valid: held.valid,
-            judge: held.judge,
-            ..self
-        }
+        Expect { valid: held.valid, judge: held.judge, ..self }
     }
 
     /// `self`, its result judged by `judge` where `self` holds it to its input's validity
@@ -1293,20 +1094,10 @@ impl Expect {
     }
 
     /// A result that must be a solid (an operation whose every input is one).
-    pub const SOLID: Expect = Expect {
-        solid: true,
-        touching: false,
-        valid: false,
-        judge: None,
-    };
+    pub const SOLID: Expect = Expect { solid: true, touching: false, valid: false, judge: None };
 
     /// A result of an operation with no solid input (a primitive, a sheet's).
-    pub(crate) const FACES: Expect = Expect {
-        solid: false,
-        touching: false,
-        valid: false,
-        judge: None,
-    };
+    pub(crate) const FACES: Expect = Expect { solid: false, touching: false, valid: false, judge: None };
 
     /// Whether a result must be a solid: closed, manifold, valid and facing out.
     #[must_use]
@@ -1332,11 +1123,7 @@ pub(crate) fn finish(k: &mut Kernel, b: Brep, expect: Expect) -> solidcore::Resu
 ///
 /// # Errors
 /// The kernel's error from the topology test.
-pub(crate) fn finish_closed(
-    k: &mut Kernel,
-    b: Brep,
-    expect: Expect,
-) -> solidcore::Result<Result<Brep>> {
+pub(crate) fn finish_closed(k: &mut Kernel, b: Brep, expect: Expect) -> solidcore::Result<Result<Brep>> {
     Ok(finish_under(k, b, expect, Contract::Closed)?.map(|(b, _)| b))
 }
 
@@ -1346,11 +1133,7 @@ pub(crate) fn finish_closed(
 ///
 /// # Errors
 /// The kernel's error from the solid test.
-pub(crate) fn finish_proved(
-    k: &mut Kernel,
-    mut b: Brep,
-    expect: Expect,
-) -> solidcore::Result<Result<(Brep, Option<Outward>)>> {
+pub(crate) fn finish_proved(k: &mut Kernel, mut b: Brep, expect: Expect) -> solidcore::Result<Result<(Brep, Option<Outward>)>> {
     if b.face_list().is_empty() {
         return Ok(Err(Error::Empty));
     }
@@ -1362,11 +1145,7 @@ pub(crate) fn finish_proved(
         return Ok(Ok((b, None)));
     }
     // is_outward_touching_solids / is_outward_solid, step by step, keeping the proof
-    let closed = if expect.touching {
-        is_manifold_solid(&b)? || brep_is_closed_touching_solids(&b)?
-    } else {
-        is_manifold_solid(&b)?
-    };
+    let closed = if expect.touching { is_manifold_solid(&b)? || brep_is_closed_touching_solids(&b)? } else { is_manifold_solid(&b)? };
     let outward = if closed {
         match prove_naming(k, &mut b)? {
             Ok(outward) => outward,
@@ -1374,11 +1153,7 @@ pub(crate) fn finish_proved(
         }
     } else {
         // the topology test failed first, so it is the one named
-        return Ok(Err(Error::NotSolidBecause(if expect.touching {
-            SolidTest::NotClosedSolids
-        } else {
-            SolidTest::NotManifold
-        })));
+        return Ok(Err(Error::NotSolidBecause(if expect.touching { SolidTest::NotClosedSolids } else { SolidTest::NotManifold })));
     };
     if let Some(test) = invalid_as_held(k, &mut b, expect)? {
         return Ok(Err(Error::NotSolidBecause(test)));
@@ -1458,11 +1233,7 @@ fn judged(k: &mut Kernel, b: &Brep, judge: FinishJudge) -> solidcore::Result<Opt
         std::thread::Builder::new()
             .spawn_scoped(s, move || {
                 let run = || {
-                    crate::session::with_thread_fixes(fixes, || {
-                        crate::session::certifying(certify, || {
-                            crate::fuel::within(fuel, || (judge.0)(copy))
-                        })
-                    })
+                    crate::session::with_thread_fixes(fixes, || crate::session::certifying(certify, || crate::fuel::within(fuel, || (judge.0)(copy))))
                 };
                 match &stop {
                     Some(token) => crate::cancel::within(token, run),
@@ -1486,11 +1257,7 @@ fn judged(k: &mut Kernel, b: &Brep, judge: FinishJudge) -> solidcore::Result<Opt
 ///
 /// # Errors
 /// The kernel's, from the check and the judge's copy.
-fn invalid_as_held(
-    k: &mut Kernel,
-    b: &mut Brep,
-    expect: Expect,
-) -> solidcore::Result<Option<SolidTest>> {
+fn invalid_as_held(k: &mut Kernel, b: &mut Brep, expect: Expect) -> solidcore::Result<Option<SolidTest>> {
     if !expect.valid {
         return Ok(None);
     }
@@ -1522,22 +1289,14 @@ fn invalid_as_held(
 ///
 /// # Errors
 /// The kernel's error from the solid test and the validity check.
-pub fn finish_under(
-    k: &mut Kernel,
-    mut b: Brep,
-    expect: Expect,
-    contract: Contract,
-) -> solidcore::Result<Result<(Brep, Option<Outward>)>> {
+pub fn finish_under(k: &mut Kernel, mut b: Brep, expect: Expect, contract: Contract) -> solidcore::Result<Result<(Brep, Option<Outward>)>> {
     if contract == Contract::Proved {
         return finish_proved(k, b, expect);
     }
     if b.face_list().is_empty() {
         return Ok(Err(Error::Empty));
     }
-    if expect.solid
-        && !is_manifold_solid(&b)?
-        && !(expect.touching && brep_is_closed_touching_solids(&b)?)
-    {
+    if expect.solid && !is_manifold_solid(&b)? && !(expect.touching && brep_is_closed_touching_solids(&b)?) {
         return Ok(Err(Error::NotSolid));
     }
     if let Some(test) = invalid_as_held(k, &mut b, expect)? {
@@ -1548,10 +1307,7 @@ pub fn finish_under(
 
 /// Copies of each attribute `from` carries in `src`.
 fn attribute_copies(src: &Brep, from: EntityRef) -> Vec<solidcore::geom::attribute::Attribute> {
-    src.entity_attributes(from)
-        .into_iter()
-        .map(|(_, a)| a.make_copy())
-        .collect()
+    src.entity_attributes(from).into_iter().map(|(_, a)| a.make_copy()).collect()
 }
 
 /// `to` (in `into`) takes a copy of each attribute of `from` (in `src`): a rebuilt entity
@@ -1559,12 +1315,7 @@ fn attribute_copies(src: &Brep, from: EntityRef) -> Vec<solidcore::geom::attribu
 ///
 /// # Errors
 /// The kernel's, from adding an attribute.
-pub(crate) fn copy_attributes(
-    src: &Brep,
-    from: EntityRef,
-    into: &mut Brep,
-    to: EntityRef,
-) -> solidcore::Result<()> {
+pub(crate) fn copy_attributes(src: &Brep, from: EntityRef, into: &mut Brep, to: EntityRef) -> solidcore::Result<()> {
     for a in attribute_copies(src, from) {
         into.add_attribute(to, a)?;
     }
@@ -1575,11 +1326,7 @@ pub(crate) fn copy_attributes(
 ///
 /// # Errors
 /// The kernel's, from adding an attribute.
-pub(crate) fn copy_attributes_within(
-    b: &mut Brep,
-    from: EntityRef,
-    to: EntityRef,
-) -> solidcore::Result<()> {
+pub(crate) fn copy_attributes_within(b: &mut Brep, from: EntityRef, to: EntityRef) -> solidcore::Result<()> {
     for a in attribute_copies(b, from) {
         b.add_attribute(to, a)?;
     }
@@ -1618,8 +1365,7 @@ pub fn make_box(origin: [f64; 3], size: [f64; 3]) -> Result<Body> {
         return Err(Error::Argument);
     }
     let [x, y, z] = size;
-    run("create_box", |k| primitives::create_box(k, o, x, y, z))
-        .map(|b| Body::primitive(b, Template::Block { origin: o, size }))
+    run("create_box", |k| primitives::create_box(k, o, x, y, z)).map(|b| Body::primitive(b, Template::Block { origin: o, size }))
 }
 
 /// The wedge of the box `size` = (dx, dy, dz) from `origin`: its face at y = dy spans x in
@@ -1629,17 +1375,9 @@ pub fn make_box(origin: [f64; 3], size: [f64; 3]) -> Result<Body> {
 /// # Errors
 /// [`Error::Refused`] for a size not above zero, a span not ordered, or both spans collapsed (an
 /// apex, which is a pyramid); [`Error::Argument`] for an origin that is not finite.
-pub fn make_wedge(
-    origin: [f64; 3],
-    size: [f64; 3],
-    top_x: [f64; 2],
-    top_z: [f64; 2],
-) -> Result<Body> {
+pub fn make_wedge(origin: [f64; 3], size: [f64; 3], top_x: [f64; 2], top_z: [f64; 2]) -> Result<Body> {
     let o = point(origin)?;
-    run("create_wedge", |k| {
-        primitives::create_wedge(k, o, size, top_x, top_z)
-    })
-    .map(Body::new)
+    run("create_wedge", |k| primitives::create_wedge(k, o, size, top_x, top_z)).map(Body::new)
 }
 
 /// A cylinder about +Z from its base centre, radius and height positive (`SmApiCreateCylinder`).
@@ -1651,19 +1389,8 @@ pub fn make_cylinder(origin: [f64; 3], radius: f64, height: f64) -> Result<Body>
     if !(positive(radius) && positive(height)) {
         return Err(Error::Argument);
     }
-    run("create_cylinder", |k| {
-        primitives::create_cylinder(k, o, radius, height)
-    })
-    .map(|b| {
-        Body::primitive(
-            b,
-            Template::Cylinder {
-                origin: o,
-                radius,
-                height,
-            },
-        )
-    })
+    run("create_cylinder", |k| primitives::create_cylinder(k, o, radius, height))
+        .map(|b| Body::primitive(b, Template::Cylinder { origin: o, radius, height }))
 }
 
 /// A sphere, radius positive (`SmApiCreateSphere`).
@@ -1675,8 +1402,7 @@ pub fn make_sphere(center: [f64; 3], radius: f64) -> Result<Body> {
     if !positive(radius) {
         return Err(Error::Argument);
     }
-    run("create_sphere", |k| primitives::create_sphere(k, o, radius))
-        .map(|b| Body::primitive(b, Template::Sphere { center: o, radius }))
+    run("create_sphere", |k| primitives::create_sphere(k, o, radius)).map(|b| Body::primitive(b, Template::Sphere { center: o, radius }))
 }
 
 /// A cone or frustum about +Z (`SmApiCreateCone`): base radius and height positive, top radius
@@ -1686,18 +1412,11 @@ pub fn make_sphere(center: [f64; 3], radius: f64) -> Result<Body> {
 /// [`Error::Argument`] for a number out of range.
 pub fn make_cone(origin: [f64; 3], base_radius: f64, top_radius: f64, height: f64) -> Result<Body> {
     let o = point(origin)?;
-    let ok = positive(base_radius)
-        && positive(height)
-        && top_radius.is_finite()
-        && top_radius >= 0.0
-        && top_radius != base_radius;
+    let ok = positive(base_radius) && positive(height) && top_radius.is_finite() && top_radius >= 0.0 && top_radius != base_radius;
     if !ok {
         return Err(Error::Argument);
     }
-    run("create_cone", |k| {
-        primitives::create_cone(k, o, base_radius, top_radius, height)
-    })
-    .map(Body::new)
+    run("create_cone", |k| primitives::create_cone(k, o, base_radius, top_radius, height)).map(Body::new)
 }
 
 /// A ring torus about +Z, major radius > minor radius > 0 (`SmApiCreateTorus`).
@@ -1709,19 +1428,8 @@ pub fn make_torus(center: [f64; 3], major_radius: f64, minor_radius: f64) -> Res
     if !(positive(minor_radius) && minor_radius < major_radius && major_radius.is_finite()) {
         return Err(Error::Argument);
     }
-    run("create_torus", |k| {
-        primitives::create_torus(k, o, major_radius, minor_radius)
-    })
-    .map(|b| {
-        Body::primitive(
-            b,
-            Template::Torus {
-                center: o,
-                major: major_radius,
-                minor: minor_radius,
-            },
-        )
-    })
+    run("create_torus", |k| primitives::create_torus(k, o, major_radius, minor_radius))
+        .map(|b| Body::primitive(b, Template::Torus { center: o, major: major_radius, minor: minor_radius }))
 }
 
 #[cfg(test)]
@@ -1744,9 +1452,7 @@ mod tests {
     fn a_result_built_on_a_copy_is_installed_only_on_the_body_it_was_copied_from() {
         let mut k = Kernel::default();
         let faces = |b: &Body| b.lock().face_list().len();
-        let body = Body::from_kernel(
-            primitives::create_box(&mut k, Vec3::ZERO, 10.0, 10.0, 10.0).unwrap(),
-        );
+        let body = Body::from_kernel(primitives::create_box(&mut k, Vec3::ZERO, 10.0, 10.0, 10.0).unwrap());
         let (copy, seen) = body.copy_counted().unwrap();
         let built = Body::from_kernel(united(&mut k));
         let built_faces = faces(&built);
@@ -1760,8 +1466,7 @@ mod tests {
             let mut g = body.lock();
             let _: &mut Brep = &mut g;
         }
-        let stale =
-            Body::from_kernel(primitives::create_box(&mut k, Vec3::ZERO, 1.0, 1.0, 1.0).unwrap());
+        let stale = Body::from_kernel(primitives::create_box(&mut k, Vec3::ZERO, 1.0, 1.0, 1.0).unwrap());
         assert!(!body.take_from_unchanged(&stale, seen));
         assert_eq!(faces(&body), built_faces);
         assert_eq!(faces(&stale), 6);
@@ -1769,10 +1474,7 @@ mod tests {
 
     /// The faces of `b` without their UV trims.
     fn lacking(b: &Brep) -> usize {
-        b.face_list()
-            .iter()
-            .filter(|&&f| !face_uv_curves_present(b, f).unwrap())
-            .count()
+        b.face_list().iter().filter(|&&f| !face_uv_curves_present(b, f).unwrap()).count()
     }
 
     /// The trims `b` lacks, counted as the builds that give a copy of it its missing trims.
@@ -1786,12 +1488,7 @@ mod tests {
     /// One proof of `b` ([`prove_naming`]), which must hold, with the UV trims it built and the
     /// certified trim bounds it computed.
     fn proved(k: &mut Kernel, b: &mut Brep) -> (u64, u64) {
-        let w = |k: &Kernel| {
-            (
-                k.work_counters.uv_trim_builds(),
-                k.work_counters.trim_deviation_bounds(),
-            )
-        };
+        let w = |k: &Kernel| (k.work_counters.uv_trim_builds(), k.work_counters.trim_deviation_bounds());
         let before = w(k);
         assert_eq!(prove_naming(k, b).unwrap().err(), None);
         let after = w(k);
@@ -1808,8 +1505,7 @@ mod tests {
     fn a_proof_builds_each_missing_trim_once() {
         let mut k = Kernel::default();
         let result = united(&mut k);
-        let (record, _) =
-            to_record(&mut k, &mut result.clone_standing_for_self().unwrap()).unwrap();
+        let (record, _) = to_record(&mut k, &mut result.clone_standing_for_self().unwrap()).unwrap();
         let mut bare = Vec::new();
         for (f, face) in record.faces.iter().enumerate() {
             for (l, lp) in face.loops.iter().enumerate() {
@@ -1821,9 +1517,7 @@ mod tests {
                 }
             }
         }
-        let (read, _) =
-            solidcore_convert::brep::to_kernel_with_bare_uses(&mut k, &record, true, &bare)
-                .unwrap();
+        let (read, _) = solidcore_convert::brep::to_kernel_with_bare_uses(&mut k, &record, true, &bare).unwrap();
         for (name, mut b) in [("boolean", result), ("record", read)] {
             assert!(lacking(&b) > 0, "{name}: the body already has every trim");
             let needed = missing_builds(&k, &b);
@@ -1843,10 +1537,7 @@ mod tests {
     fn a_ray_fire_keeps_its_search_structure_until_the_body_changes() {
         let mut k = Kernel::default();
         let body = Body::new(united(&mut k));
-        assert!(
-            lacking(&body.lock()) > 0,
-            "the union already has every trim"
-        );
+        assert!(lacking(&body.lock()) > 0, "the union already has every trim");
         assert!(!body.keeps_rays());
         let order = body.own_order();
         let rays = [
@@ -1858,10 +1549,7 @@ mod tests {
         ];
         let kept = body.fire_rays(&order, &rays).unwrap();
         assert!(body.keeps_rays());
-        assert!(
-            kept.iter().filter(|r| matches!(r, Ok(Some(_)))).count() >= 4,
-            "{kept:?}"
-        );
+        assert!(kept.iter().filter(|r| matches!(r, Ok(Some(_)))).count() >= 4, "{kept:?}");
         let fresh: Vec<_> = rays
             .iter()
             .map(|&(o, d)| {
@@ -1928,11 +1616,7 @@ mod tests {
                 let now = body.lock().clone_standing_for_self().unwrap();
                 let fresh = Body::new(now);
                 let fresh_order = fresh.own_order();
-                assert_eq!(
-                    body.fire_ray(&order, o, d),
-                    fresh.fire_ray(&fresh_order, o, d),
-                    "pass {pass}, ray from {o:?}"
-                );
+                assert_eq!(body.fire_ray(&order, o, d), fresh.fire_ray(&fresh_order, o, d), "pass {pass}, ray from {o:?}");
             }
         }
         assert!(body.kept_rays_fit(), "the second pass changed the body");
@@ -1982,26 +1666,15 @@ mod tests {
         fn value(b: &Brep) -> String {
             format!("{:?}", b.snapshot().unwrap())
         }
-        fn fire(
-            k: &Kernel,
-            mut b: BrepEdit<'_>,
-            slot: &mut Option<RayCache>,
-            ray: Ray,
-        ) -> solidcore::Result<(Option<String>, bool)> {
+        fn fire(k: &Kernel, mut b: BrepEdit<'_>, slot: &mut Option<RayCache>, ray: Ray) -> solidcore::Result<(Option<String>, bool)> {
             let query = BrepQuery::of_brep(&b);
-            let (cache, faces) =
-                RayCache::kept_with_faces(slot, k, &b, query.effective_identity().keys)?;
+            let (cache, faces) = RayCache::kept_with_faces(slot, k, &b, query.effective_identity().keys)?;
             let hit = query.first_face_hit_in(k, &mut b, cache, faces, ray)?;
             Ok((hit.map(|h| format!("{h:?}")), b.wrote()))
         }
         // the whole ray fire, as `fire_ray` runs it; and whether it met a face
-        fn fire_all(
-            k: &Kernel,
-            mut b: BrepEdit<'_>,
-            slot: &mut Option<RayCache>,
-            ray: Ray,
-        ) -> solidcore::Result<(Option<String>, bool)> {
-            use solidcore::geom::tol::{brep_zone_tol_3d, SmallTopoType};
+        fn fire_all(k: &Kernel, mut b: BrepEdit<'_>, slot: &mut Option<RayCache>, ray: Ray) -> solidcore::Result<(Option<String>, bool)> {
+            use solidcore::geom::tol::{SmallTopoType, brep_zone_tol_3d};
             use solidcore::intersect::point_class::PointClassType;
             let tol = brep_zone_tol_3d(k, &b, SmallTopoType::NormalSize);
             let query = BrepQuery::of_brep(&b);
@@ -2036,22 +1709,14 @@ mod tests {
         let plate_rays: Rays = (0..7)
             .flat_map(|i| {
                 let x = 6.0 + 8.0 * f64::from(i);
-                [
-                    ([x, 10.0, 20.0], down, false),
-                    ([x + 2.0, 10.0, 20.0], down, true),
-                    ([x, 10.0, 6.0], [1.0, 0.0, 0.0], false),
-                ]
+                [([x, 10.0, 20.0], down, false), ([x + 2.0, 10.0, 20.0], down, true), ([x, 10.0, 6.0], [1.0, 0.0, 0.0], false)]
             })
             .chain([([-5.0, 10.0, 4.0], [1.0, 0.0, 0.0], false)])
             .collect();
         let bx = primitives::create_box(&mut k, Vec3::ZERO, 10.0, 10.0, 10.0).unwrap();
         let plate = holed_plate(&mut k, 7);
         let bodies: Vec<(&str, Brep, Rays)> = vec![
-            (
-                "box",
-                bx.clone_standing_for_self().unwrap(),
-                box_rays.clone(),
-            ),
+            ("box", bx.clone_standing_for_self().unwrap(), box_rays.clone()),
             (
                 "union",
                 united(&mut k),
@@ -2062,11 +1727,7 @@ mod tests {
                     ([30.0, 5.0, 5.0], [-1.0, 0.0, 0.0], false),
                 ],
             ),
-            (
-                "plate",
-                plate.clone_standing_for_self().unwrap(),
-                plate_rays.clone(),
-            ),
+            ("plate", plate.clone_standing_for_self().unwrap(), plate_rays.clone()),
             ("stripped box", stripped(bx), box_rays),
             ("stripped plate", stripped(plate), plate_rays),
         ];
@@ -2082,18 +1743,10 @@ mod tests {
                 let (mut cow_slot, mut snap_slot) = (None, None);
                 for pass in 0..2 {
                     for &(o, d, _along) in &rays {
-                        let ray =
-                            Ray::new(Vec3::new(o[0], o[1], o[2]), Vec3::new(d[0], d[1], d[2]))
-                                .unwrap();
-                        let lazy = cow
-                            .with_rollback_on_write(|b| fire(&k, b, &mut cow_slot, ray), |_| keep);
-                        let first = snap.with_rollback(
-                            |b| fire(&k, BrepEdit::new(b), &mut snap_slot, ray),
-                            |_| keep,
-                        );
-                        let at = format!(
-                            "{name}, fire_ray {all}, keep {keep}, pass {pass}, ray {o:?} {d:?}"
-                        );
+                        let ray = Ray::new(Vec3::new(o[0], o[1], o[2]), Vec3::new(d[0], d[1], d[2])).unwrap();
+                        let lazy = cow.with_rollback_on_write(|b| fire(&k, b, &mut cow_slot, ray), |_| keep);
+                        let first = snap.with_rollback(|b| fire(&k, BrepEdit::new(b), &mut snap_slot, ray), |_| keep);
+                        let at = format!("{name}, fire_ray {all}, keep {keep}, pass {pass}, ray {o:?} {d:?}");
                         let wrote = lazy.as_ref().is_ok_and(|r| r.1);
                         wrote_some |= wrote;
                         assert_eq!(
@@ -2106,26 +1759,16 @@ mod tests {
                             assert_eq!(value(&cow), start, "{at}: not put back");
                         }
                         // (a whole ray fire that meets an edge or a vertex sectors it radially)
-                        let off_face = all
-                            && lazy.as_ref().is_ok_and(|r| {
-                                r.0.as_deref().is_some_and(|h| h.ends_with("face false"))
-                            });
-                        if keep && pass == 1 && wrote && !off_face && !name.starts_with("stripped")
-                        {
+                        let off_face = all && lazy.as_ref().is_ok_and(|r| r.0.as_deref().is_some_and(|h| h.ends_with("face false")));
+                        if keep && pass == 1 && wrote && !off_face && !name.starts_with("stripped") {
                             wrote_again.push(at);
                         }
                     }
                 }
             }
         }
-        assert!(
-            wrote_again.is_empty(),
-            "kept rays wrote again: {wrote_again:#?}"
-        );
-        assert!(
-            wrote_some,
-            "no ray made a lazy edit: the write path is untested"
-        );
+        assert!(wrote_again.is_empty(), "kept rays wrote again: {wrote_again:#?}");
+        assert!(wrote_some, "no ray made a lazy edit: the write path is untested");
     }
 
     /// A ray whose solve makes trims or raises tolerances keeps the face caches of the faces
@@ -2138,7 +1781,7 @@ mod tests {
     /// edges writes nothing then.
     #[test]
     fn face_caches_kept_across_a_trim_on_other_faces_answer_as_caches_built_now() {
-        use solidcore::geom::tol::{brep_zone_tol_3d, SmallTopoType};
+        use solidcore::geom::tol::{SmallTopoType, brep_zone_tol_3d};
         use solidcore::intersect::point_class::PointClassType;
         use solidcore::query::brep::BrepQuery;
         use solidcore::topology::BrepEdit;
@@ -2152,20 +1795,11 @@ mod tests {
         // the B-rep's value: of a copy, as the fresh side is one (a copy leaves out the
         // notification identities and progress tag the B-rep has issued)
         fn value(b: &Brep) -> String {
-            format!(
-                "{:?}",
-                b.clone_standing_for_self().unwrap().snapshot().unwrap()
-            )
+            format!("{:?}", b.clone_standing_for_self().unwrap().snapshot().unwrap())
         }
         // the whole ray fire, its answer, whether it met a face, whether it wrote, and how
         // many face caches it found kept across a change of the B-rep's state
-        fn fire_all(
-            k: &Kernel,
-            b: &mut Brep,
-            slot: &mut Option<RayCache>,
-            o: [f64; 3],
-            d: [f64; 3],
-        ) -> (String, bool, bool, usize) {
+        fn fire_all(k: &Kernel, b: &mut Brep, slot: &mut Option<RayCache>, o: [f64; 3], d: [f64; 3]) -> (String, bool, bool, usize) {
             let changed = slot.as_ref().is_some_and(|c| c.state != RayState::of(b));
             let tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
             let query = BrepQuery::of_brep(b);
@@ -2187,26 +1821,15 @@ mod tests {
                 None,
             );
             let wrote = edit.wrote();
-            let on_face = fired
-                .as_ref()
-                .is_ok_and(|f| f.intersection.point_class() == PointClassType::Face);
-            (
-                format!("{:?}", fired.map_err(|e| e.to_string())),
-                on_face,
-                wrote,
-                retained,
-            )
+            let on_face = fired.as_ref().is_ok_and(|f| f.intersection.point_class() == PointClassType::Face);
+            (format!("{:?}", fired.map_err(|e| e.to_string())), on_face, wrote, retained)
         }
         let mut k = Kernel::default();
         let down = [0.0, 0.0, -1.0];
         let plate_rays: Vec<([f64; 3], [f64; 3])> = (0..7)
             .flat_map(|i| {
                 let x = 6.0 + 8.0 * f64::from(i);
-                [
-                    ([x, 10.0, 20.0], down),
-                    ([x + 2.0, 10.0, 20.0], down),
-                    ([x, 10.0, 6.0], [1.0, 0.0, 0.0]),
-                ]
+                [([x, 10.0, 20.0], down), ([x + 2.0, 10.0, 20.0], down), ([x, 10.0, 6.0], [1.0, 0.0, 0.0])]
             })
             .chain([([-5.0, 10.0, 4.0], [1.0, 0.0, 0.0])])
             .collect();
@@ -2221,16 +1844,8 @@ mod tests {
         let plate = holed_plate(&mut k, 7);
         let union = united(&mut k);
         let bodies = vec![
-            (
-                "union",
-                union.clone_standing_for_self().unwrap(),
-                &union_rays,
-            ),
-            (
-                "plate",
-                plate.clone_standing_for_self().unwrap(),
-                &plate_rays,
-            ),
+            ("union", union.clone_standing_for_self().unwrap(), &union_rays),
+            ("plate", plate.clone_standing_for_self().unwrap(), &plate_rays),
             ("stripped union", stripped(union), &union_rays),
             ("stripped plate", stripped(plate), &plate_rays),
         ];
@@ -2241,8 +1856,7 @@ mod tests {
             for pass in 0..2 {
                 for &(o, d) in rays {
                     let mut fresh = kept.clone_standing_for_self().unwrap();
-                    let (answer, on_face, wrote, kept_faces) =
-                        fire_all(&k, &mut kept, &mut slot, o, d);
+                    let (answer, on_face, wrote, kept_faces) = fire_all(&k, &mut kept, &mut slot, o, d);
                     let (fresh_answer, ..) = fire_all(&k, &mut fresh, &mut None, o, d);
                     let at = format!("{name}, pass {pass}, ray {o:?} {d:?}");
                     assert_eq!(answer, fresh_answer, "{at}");
@@ -2257,10 +1871,7 @@ mod tests {
                 assert!(retained > 0, "{name}: no face cache kept across a change");
             }
         }
-        assert!(
-            wrote_again.is_empty(),
-            "rays meeting a face wrote again: {wrote_again:#?}"
-        );
+        assert!(wrote_again.is_empty(), "rays meeting a face wrote again: {wrote_again:#?}");
     }
 
     /// The first face a ray meets over the B-rep cache the body keeps for its rays (shared
@@ -2320,17 +1931,9 @@ mod tests {
                 (0..7)
                     .flat_map(|i| {
                         let x = 6.0 + 8.0 * f64::from(i);
-                        [
-                            ([x, 10.0, 20.0], down),
-                            ([x + 2.0, 10.0, 20.0], down),
-                            ([x, 10.0, 6.0], [1.0, 0.0, 0.0]),
-                            ([x, 10.0, 3.0], [0.0, 1.0, 0.0]),
-                        ]
+                        [([x, 10.0, 20.0], down), ([x + 2.0, 10.0, 20.0], down), ([x, 10.0, 6.0], [1.0, 0.0, 0.0]), ([x, 10.0, 3.0], [0.0, 1.0, 0.0])]
                     })
-                    .chain([
-                        ([60.0, 20.0, 20.0], down),
-                        ([-5.0, 10.0, 4.0], [1.0, 0.0, 0.0]),
-                    ])
+                    .chain([([60.0, 20.0, 20.0], down), ([-5.0, 10.0, 4.0], [1.0, 0.0, 0.0])])
                     .collect(),
             ),
         ];
@@ -2346,10 +1949,7 @@ mod tests {
                     let kept = body.face_hit_by_ray(&order, o, d);
                     assert!(body.keeps_rays(), "{name}: the ray left no kept cache");
                     let made = fresh.face_hit_by_ray(&fresh_order, o, d);
-                    assert_eq!(
-                        kept, made,
-                        "{name}, pass {pass}, ray from {o:?} along {d:?}"
-                    );
+                    assert_eq!(kept, made, "{name}, pass {pass}, ray from {o:?} along {d:?}");
                     hits += usize::from(matches!(kept, Ok(Some(_))));
                 }
                 // `fire_ray` over the kept B-rep and face caches answers as over a body
@@ -2357,16 +1957,10 @@ mod tests {
                 let now = body.lock().clone_standing_for_self().unwrap();
                 let fresh = Body::new(now);
                 let fired = body.fire_rays(&order, &rays).map(|f| format!("{f:?}"));
-                let made = fresh
-                    .fire_rays(&fresh.own_order(), &rays)
-                    .map(|f| format!("{f:?}"));
+                let made = fresh.fire_rays(&fresh.own_order(), &rays).map(|f| format!("{f:?}"));
                 assert_eq!(fired, made, "{name}, pass {pass}: fire_rays");
             }
-            assert!(
-                hits >= rays.len(),
-                "{name}: {hits} hits of {} rays",
-                rays.len()
-            );
+            assert!(hits >= rays.len(), "{name}: {hits} hits of {} rays", rays.len());
         }
     }
 }

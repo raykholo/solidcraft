@@ -3,12 +3,12 @@
 
 use solidcore::eval::{Axes, EvalSurface, SurfaceEval};
 use solidcore_record::{
-    brep::{Curve, Surface},
     Vec3,
+    brep::{Curve, Surface},
 };
 
 pub use solidcore::eval::normal_section::SectionJet;
-pub use solidcore::eval::{Domain, EvalError, Starts, MAX_PARTIAL_ORDER};
+pub use solidcore::eval::{Domain, EvalError, MAX_PARTIAL_ORDER, Starts};
 pub use solidcore_convert::Table as Partials;
 
 use solidcore_convert::{record_table, record_triple, record_vec3, vec3};
@@ -97,8 +97,7 @@ impl ExactSurface {
     /// ball patch: its face evaluates its NURBS form), an unsupported degree or a malformed
     /// record is refused.
     pub fn new(surface: &Surface) -> Result<Self, EvalError> {
-        let surface =
-            solidcore_convert::surface(surface).map_err(|e| EvalError::Invalid(e.0.to_string()))?;
+        let surface = solidcore_convert::surface(surface).map_err(|e| EvalError::Invalid(e.0.to_string()))?;
         SurfaceEval::new(&surface).map(Self)
     }
 
@@ -114,56 +113,22 @@ impl ExactSurface {
 
     /// The surface's exact form in its record parameters, borrowed from the evaluator.
     pub fn form(&self) -> Form<'_> {
-        let frame = |a: &Axes| FormFrame {
-            origin: record_vec3(a.o),
-            x: record_vec3(a.x),
-            y: record_vec3(a.y),
-            z: record_vec3(a.z),
-        };
+        let frame = |a: &Axes| FormFrame { origin: record_vec3(a.o), x: record_vec3(a.x), y: record_vec3(a.y), z: record_vec3(a.z) };
         match &self.0 {
-            SurfaceEval::Eval(EvalSurface::Plane { origin, du, dv }, _) => Form::Plane {
-                origin: record_vec3(*origin),
-                du: record_vec3(*du),
-                dv: record_vec3(*dv),
-            },
+            SurfaceEval::Eval(EvalSurface::Plane { origin, du, dv }, _) => {
+                Form::Plane { origin: record_vec3(*origin), du: record_vec3(*du), dv: record_vec3(*dv) }
+            }
             SurfaceEval::Eval(EvalSurface::Nurbs(n), _) => {
                 let [ku, kv] = n.knots();
-                Form::Nurbs {
-                    degree: n.degree(),
-                    knots: [ku, kv],
-                    count: n.count(),
-                    ctrl: n.ctrl(),
-                }
+                Form::Nurbs { degree: n.degree(), knots: [ku, kv], count: n.count(), ctrl: n.ctrl() }
             }
             SurfaceEval::Eval(EvalSurface::Revolved { .. }, _) => Form::Other,
-            SurfaceEval::Cylinder { axes, radius } => Form::Cylinder {
-                frame: frame(axes),
-                radius: *radius,
-            },
-            SurfaceEval::Cone {
-                axes,
-                radius_at_origin,
-                slope,
-            } => Form::Cone {
-                frame: frame(axes),
-                radius_at_origin: *radius_at_origin,
-                slope: *slope,
-            },
-            SurfaceEval::Sphere { axes, radius } => Form::Sphere {
-                frame: frame(axes),
-                radius: *radius,
-            },
-            SurfaceEval::Torus {
-                axes,
-                major,
-                minor,
-                tube,
-            } => Form::Torus {
-                frame: frame(axes),
-                major: *major,
-                minor: *minor,
-                tube: *tube,
-            },
+            SurfaceEval::Cylinder { axes, radius } => Form::Cylinder { frame: frame(axes), radius: *radius },
+            SurfaceEval::Cone { axes, radius_at_origin, slope } => {
+                Form::Cone { frame: frame(axes), radius_at_origin: *radius_at_origin, slope: *slope }
+            }
+            SurfaceEval::Sphere { axes, radius } => Form::Sphere { frame: frame(axes), radius: *radius },
+            SurfaceEval::Torus { axes, major, minor, tube } => Form::Torus { frame: frame(axes), major: *major, minor: *minor, tube: *tube },
         }
     }
 
@@ -190,9 +155,7 @@ impl ExactSurface {
     /// The first three derivatives of the parameter line `uv + t * direction` on an open spline
     /// ([`SurfaceEval::spline_line_derivatives`]); `None` on any other surface.
     pub fn spline_line_derivatives(&self, uv: [f64; 2], direction: [f64; 2]) -> Option<[Vec3; 3]> {
-        self.0
-            .spline_line_derivatives(uv, direction)
-            .map(|d| d.map(record_vec3))
+        self.0.spline_line_derivatives(uv, direction).map(|d| d.map(record_vec3))
     }
 
     /// The parameters of `p`, a point within `accept` of the surface, from `near` when given.
@@ -202,13 +165,7 @@ impl ExactSurface {
 
     /// [`Self::project`] with the search grid of a spline or revolution kept in `starts`, which
     /// must serve this surface only.
-    pub fn project_with(
-        &self,
-        starts: &Starts,
-        p: Vec3,
-        near: Option<[f64; 2]>,
-        accept: f64,
-    ) -> Option<[f64; 2]> {
+    pub fn project_with(&self, starts: &Starts, p: Vec3, near: Option<[f64; 2]>, accept: f64) -> Option<[f64; 2]> {
         self.0.project_with(starts, vec3(p), near, accept)
     }
 
@@ -233,11 +190,7 @@ pub fn principal_curvatures(d: &Partials) -> Option<[f64; 2]> {
 /// The normal section at the point of `d` with unit normal `normal`, along the unit tangent
 /// `direction` ([`solidcore::eval::normal_section::normal_section`]).
 pub fn normal_section(d: &Partials, normal: Vec3, direction: Vec3) -> Option<SectionJet> {
-    solidcore::eval::normal_section::normal_section(
-        &solidcore_convert::table(d),
-        vec3(normal),
-        vec3(direction),
-    )
+    solidcore::eval::normal_section::normal_section(&solidcore_convert::table(d), vec3(normal), vec3(direction))
 }
 
 /// The parameter box of a face on `label` over its boundary `loops` (each edge's curve, its
@@ -245,24 +198,14 @@ pub fn normal_section(d: &Partials, normal: Vec3, direction: Vec3) -> Option<Sec
 /// collapsed there within `reach` mm (the face's tolerance): solidcore's
 /// [`solidcore::eval::form::extent`] over records. `Ok(None)` where the label or a boundary point
 /// has no parameters; a record the kernel cannot read is [`EvalError::Invalid`].
-pub fn extent(
-    label: &Surface,
-    loops: &[Vec<(&Curve, [f64; 2], bool)>],
-    reach: f64,
-) -> Result<Option<[[f64; 2]; 2]>, EvalError> {
+pub fn extent(label: &Surface, loops: &[Vec<(&Curve, [f64; 2], bool)>], reach: f64) -> Result<Option<[[f64; 2]; 2]>, EvalError> {
     let invalid = |e: solidcore_record::brep::Invalid| EvalError::Invalid(e.0.to_string());
     let label = solidcore_convert::surface(label).map_err(invalid)?;
     let curves = loops
         .iter()
-        .map(|l| {
-            l.iter()
-                .map(|(c, i, f)| Ok((solidcore_convert::curve(c).map_err(invalid)?, *i, *f)))
-                .collect::<Result<Vec<_>, EvalError>>()
-        })
+        .map(|l| l.iter().map(|(c, i, f)| Ok((solidcore_convert::curve(c).map_err(invalid)?, *i, *f))).collect::<Result<Vec<_>, EvalError>>())
         .collect::<Result<Vec<_>, EvalError>>()?;
-    let borrowed: Vec<Vec<(&solidcore::eval::Curve, [f64; 2], bool)>> = curves
-        .iter()
-        .map(|l| l.iter().map(|(c, i, f)| (c, *i, *f)).collect())
-        .collect();
+    let borrowed: Vec<Vec<(&solidcore::eval::Curve, [f64; 2], bool)>> =
+        curves.iter().map(|l| l.iter().map(|(c, i, f)| (c, *i, *f)).collect()).collect();
     solidcore::eval::form::extent(&label, &borrowed, reach)
 }

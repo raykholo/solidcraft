@@ -1,8 +1,8 @@
 //! Run the kernel's separate Ends from a complete live-session fillet.
 
 use super::{FilletBody, FilletObject, FilletSession, NetScope};
-use crate::blend::blend_corner::separate_ends::{plan, SectionKind, SeparateEndPlan};
 use crate::blend::blend_corner::TurnChoice;
+use crate::blend::blend_corner::separate_ends::{SectionKind, SeparateEndPlan, plan};
 use crate::blend::fillet_executive::p3::{FitKind, FitSize, NoRoomReason};
 use crate::blend::fillet_geom::p1::FilletErrorType;
 use crate::blend::fillet_solver::p1::{FilletSurfaceGenerator, FilletSurfaceGeneratorType};
@@ -10,8 +10,8 @@ use crate::error::blend::BlendFailure;
 use crate::error::topology::TopologyFailure;
 use crate::error::{EntityRef, Failure, Result, SolidError};
 use crate::kernel::Kernel;
-use crate::topology::brep::p5::{stitch_and_orient, StitchAndOrientOptions};
-use crate::topology::{edgeuse::p1 as eu1, Brep, EdgeId};
+use crate::topology::brep::p5::{StitchAndOrientOptions, stitch_and_orient};
+use crate::topology::{Brep, EdgeId, edgeuse::p1 as eu1};
 
 pub(crate) const OP: &str = "blend::fillet_executive::session::separate_ends";
 
@@ -34,21 +34,13 @@ impl FilletSession<'_> {
                 let at = EntityRef::Edge(edge);
                 self.executive.error.code = FilletErrorType::NoRoom as i32;
                 self.executive.error.no_room = Some(NoRoomReason::RailLeavesFace);
-                self.executive.note_fit_radius(
-                    size,
-                    Some(FilletObject::Topology(FilletBody::Target, at)),
-                    FitKind::Radius,
-                );
+                self.executive.note_fit_radius(size, Some(FilletObject::Topology(FilletBody::Target, at)), FitKind::Radius);
                 return Err(SolidError::FilletRefused {
                     operation: OP,
                     code: crate::error::SM_ERR,
                     entity: Some(at),
                     reason: self.executive.error.no_room,
-                    fit: FitSize {
-                        size,
-                        edge: Some(edge),
-                        kind: FitKind::Radius,
-                    },
+                    fit: FitSize { size, edge: Some(edge), kind: FitKind::Radius },
                 });
             }
             SeparateEndPlan::Ends(groups) => groups,
@@ -66,11 +58,7 @@ impl FilletSession<'_> {
             body_attrs.destroy(edge_mark)?;
         }
         let body_attrs = super::super::body_attributes(&body_attrs, objects.target, serial)?;
-        attrs.retain_rekeyed(&|key| {
-            crate::topology::brep::p3::topology_entity(serial, key)
-                .is_none()
-                .then_some(key)
-        })?;
+        attrs.retain_rekeyed(&|key| crate::topology::brep::p3::topology_entity(serial, key).is_none().then_some(key))?;
 
         let result = crate::blend::definition_check::keeping_blend_face_log(k, |k| {
             objects.target.with_rollback(
@@ -78,9 +66,7 @@ impl FilletSession<'_> {
                     // Return the target's attributes to it while the two ordinary
                     // sessions run. Import what survives back into this session.
                     target.set_attributes(body_attrs);
-                    groups.build(k, target, |k, b, edges, sizes| {
-                        Ok(constant_group(k, b, edges, sizes, section, keep_edges))
-                    })??;
+                    groups.build(k, target, |k, b, edges, sizes| Ok(constant_group(k, b, edges, sizes, section, keep_edges)))??;
                     super::super::seed_body_attributes(&mut attrs, target, serial)?;
                     target.take_attributes();
                     k.check_cancelled(OP)
@@ -118,10 +104,7 @@ impl FilletSession<'_> {
             || !exec.fan_split_points.is_empty()
             || objects.second_base.is_some()
             || objects.turns == TurnChoice::Swept
-            || objects
-                .edge_turns
-                .iter()
-                .any(|&(_, _, t, _)| t == TurnChoice::Swept)
+            || objects.edge_turns.iter().any(|&(_, _, t, _)| t == TurnChoice::Swept)
             || objects.roll_over_classify
             || !objects.roll_over_ends.is_empty()
             || objects.chamfer_corner.is_some()
@@ -150,14 +133,10 @@ impl FilletSession<'_> {
             };
             let base = &solver.solver;
             let kind = match base.fsg {
-                Some(FilletSurfaceGenerator::Linear) if base.chamfer.is_none() => {
-                    SectionKind::Chamfer
-                }
+                Some(FilletSurfaceGenerator::Linear) if base.chamfer.is_none() => SectionKind::Chamfer,
                 // The sweep certificate and the group runner use exact arcs.
                 // The percentage tolerance is read only for approximated arcs.
-                Some(FilletSurfaceGenerator::Circular(circle))
-                    if !circle.approximate_arcs && !circle.mirror && !circle.complement =>
-                {
+                Some(FilletSurfaceGenerator::Circular(circle)) if !circle.approximate_arcs && !circle.mirror && !circle.complement => {
                     SectionKind::Round
                 }
                 _ => return Ok(None),
@@ -187,19 +166,11 @@ impl FilletSession<'_> {
 /// other group changed its supports. The joint plan alone can name a size for
 /// the original selection. Rollback can also remove the group's reported edge.
 fn without_group_fit(error: SolidError) -> SolidError {
-    let SolidError::FilletRefused {
-        operation,
-        code,
-        reason,
-        ..
-    } = error
-    else {
+    let SolidError::FilletRefused { operation, code, reason, .. } = error else {
         return error;
     };
     let failure = reason.map_or(BlendFailure::CornerRefused, BlendFailure::NoRoom);
-    Failure::new(operation, failure)
-        .with_status(code)
-        .into_error()
+    Failure::new(operation, failure).with_status(code).into_error()
 }
 
 fn constant_group(
@@ -237,16 +208,9 @@ mod tests {
             code,
             entity: Some(EntityRef::Edge(edge)),
             reason: Some(NoRoomReason::RailLeavesFace),
-            fit: FitSize {
-                size: 3.0,
-                edge: Some(edge),
-                kind: FitKind::Radius,
-            },
+            fit: FitSize { size: 3.0, edge: Some(edge), kind: FitKind::Radius },
         });
-        assert!(matches!(
-            error.blend_failure(),
-            Some(BlendFailure::NoRoom(NoRoomReason::RailLeavesFace))
-        ));
+        assert!(matches!(error.blend_failure(), Some(BlendFailure::NoRoom(NoRoomReason::RailLeavesFace))));
         assert_eq!(error.operation(), operation);
         assert_eq!(error.sm_status(), Some(code));
         assert_eq!(error.entity(), None);

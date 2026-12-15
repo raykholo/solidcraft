@@ -23,12 +23,12 @@
 //! Deviations: moved out of `spring.rs` unchanged (the frame, `to_plane` and `partials` are
 //! the same operations in the same order); the frame is a value of its own. No recursion.
 
-use super::{bern_elevate, bern_mul, corner_step, el, Face, FaceKind, Hom};
-use crate::error::blend::CornerStep;
+use super::{Face, FaceKind, Hom, bern_elevate, bern_mul, corner_step, el};
 use crate::error::Result;
+use crate::error::blend::CornerStep;
 use crate::geom::vector3d::sqrt;
 use crate::math::det;
-use crate::math::{Point3, Vec3, EFF_ZERO, PI};
+use crate::math::{EFF_ZERO, PI, Point3, Vec3};
 
 /// A point in homogeneous plane coordinates `(x w, y w, w)`.
 pub type Hom2 = [f64; 3];
@@ -64,11 +64,7 @@ impl FacePlane {
         let o = face.point;
         // the frame: e3 the axis (a plane's normal), e1 radial halfway between P and Q (a
         // plane's: P to Q)
-        let mut e3 = if face.kind == FaceKind::Plane {
-            face.normal
-        } else {
-            face.axis
-        };
+        let mut e3 = if face.kind == FaceKind::Plane { face.normal } else { face.axis };
         e3 = e3.unitize()?;
         let mut e1 = match face.kind {
             FaceKind::Plane => q - p,
@@ -89,15 +85,7 @@ impl FacePlane {
         e1 = e1 - e3 * e1.dot(e3);
         e1 = e1.unitize()?;
         let e2 = e3.cross(e1);
-        Ok(Self {
-            kind: face.kind,
-            radius: face.radius,
-            slope: face.slope,
-            o,
-            e1,
-            e2,
-            e3,
-        })
+        Ok(Self { kind: face.kind, radius: face.radius, slope: face.slope, o, e1, e2, e3 })
     }
 
     /// The parameter-plane point and tangent of a point `x` with a tangent `t` on the face
@@ -119,13 +107,7 @@ impl FacePlane {
                 if !(den > EFF_ZERO * r) {
                     return Err(corner_step(CornerStep::SetbackSpringPointAtPole));
                 }
-                Ok((
-                    [u1 / den, u2 / den],
-                    [
-                        (d1 * den - u1 * d3) / (den * den),
-                        (d2 * den - u2 * d3) / (den * den),
-                    ],
-                ))
+                Ok(([u1 / den, u2 / den], [(d1 * den - u1 * d3) / (den * den), (d2 * den - u2 * d3) / (den * den)]))
             }
             FaceKind::Cylinder | FaceKind::Cone => {
                 let rho = sqrt(u1 * u1 + u2 * u2);
@@ -187,11 +169,7 @@ impl FacePlane {
                 } else {
                     let kk = self.slope;
                     for i in 0..5 {
-                        x1.push(
-                            e1 * (kk * (1.0 - el(&tt, i)?))
-                                + e2 * (2.0 * kk * el(&t4, i)?)
-                                + e3 * (1.0 + el(&tt, i)?),
-                        );
+                        x1.push(e1 * (kk * (1.0 - el(&tt, i)?)) + e2 * (2.0 * kk * el(&t4, i)?) + e3 * (1.0 + el(&tt, i)?));
                         w1.push(0.0);
                     }
                 }
@@ -229,25 +207,12 @@ impl FacePlane {
         let (x, y, ww): (Vec<f64>, Vec<f64>, Vec<f64>) = match self.kind {
             FaceKind::Plane => (u1, u2, w),
             FaceKind::Sphere => {
-                let den = w
-                    .iter()
-                    .zip(&u3)
-                    .map(|(&wi, &zi)| self.radius * wi + zi)
-                    .collect();
+                let den = w.iter().zip(&u3).map(|(&wi, &zi)| self.radius * wi + zi).collect();
                 (u1, u2, den)
             }
             FaceKind::Cylinder | FaceKind::Cone => {
-                let d: Vec<f64> = w
-                    .iter()
-                    .zip(&u3)
-                    .zip(&u1)
-                    .map(|((&wi, &zi), &xi)| self.radius * wi + self.slope * zi + xi)
-                    .collect();
-                (
-                    bern_mul(&u2, &w).ok()?,
-                    bern_mul(&u3, &d).ok()?,
-                    bern_mul(&d, &w).ok()?,
-                )
+                let d: Vec<f64> = w.iter().zip(&u3).zip(&u1).map(|((&wi, &zi), &xi)| self.radius * wi + self.slope * zi + xi).collect();
+                (bern_mul(&u2, &w).ok()?, bern_mul(&u3, &d).ok()?, bern_mul(&d, &w).ok()?)
             }
         };
         let mut out = Vec::new();
@@ -278,33 +243,14 @@ mod tests {
     /// point, and a rational curve on it to the curve of its points.
     #[test]
     fn the_plane_of_a_net_is_the_plane_of_its_points() {
-        let cylinder = Face {
-            kind: FaceKind::Cylinder,
-            axis: Vec3::new(0.0, 0.0, 1.0),
-            radius: 10.0,
-            ..Face::default()
-        };
-        let cone = Face {
-            kind: FaceKind::Cone,
-            axis: Vec3::new(0.0, 0.0, 1.0),
-            radius: 2.0,
-            slope: 0.5,
-            ..Face::default()
-        };
-        let sphere = Face {
-            kind: FaceKind::Sphere,
-            radius: 10.0,
-            ..Face::default()
-        };
+        let cylinder = Face { kind: FaceKind::Cylinder, axis: Vec3::new(0.0, 0.0, 1.0), radius: 10.0, ..Face::default() };
+        let cone = Face { kind: FaceKind::Cone, axis: Vec3::new(0.0, 0.0, 1.0), radius: 2.0, slope: 0.5, ..Face::default() };
+        let sphere = Face { kind: FaceKind::Sphere, radius: 10.0, ..Face::default() };
         let plane = Face::plane(Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, 1.0));
         let on = |f: &Face, a: f64, h: f64| -> Point3 {
             match f.kind {
                 FaceKind::Plane => Vec3::new(a, h, 1.0),
-                FaceKind::Sphere => Vec3::new(
-                    10.0 * det::cos(h) * det::cos(a),
-                    10.0 * det::cos(h) * det::sin(a),
-                    10.0 * det::sin(h),
-                ),
+                FaceKind::Sphere => Vec3::new(10.0 * det::cos(h) * det::cos(a), 10.0 * det::cos(h) * det::sin(a), 10.0 * det::sin(h)),
                 FaceKind::Cylinder | FaceKind::Cone => {
                     let rho = f.radius + f.slope * h;
                     Vec3::new(rho * det::cos(a), rho * det::sin(a), h)
@@ -318,19 +264,12 @@ mod tests {
                 let x = on(&f, a, h);
                 let (want, _) = fp.to_plane(x, Vec3::new(1.0, 0.0, 0.0)).unwrap();
                 let got = fp.point(x).unwrap();
-                assert!(
-                    (got[0] - want[0]).abs() <= 1e-13 && (got[1] - want[1]).abs() <= 1e-13,
-                    "{:?}: {got:?} against {want:?}",
-                    f.kind
-                );
+                assert!((got[0] - want[0]).abs() <= 1e-13 && (got[1] - want[1]).abs() <= 1e-13, "{:?}: {got:?} against {want:?}", f.kind);
             }
             // the segment between two points, as a weighted net: its plane net's points are
             // the points' planes
             let (x0, x1) = (on(&f, 0.4, 0.5), on(&f, 0.6, 0.5));
-            let seg = [
-                [x0.x, x0.y, x0.z, 1.0],
-                [x1.x * 2.0, x1.y * 2.0, x1.z * 2.0, 2.0],
-            ];
+            let seg = [[x0.x, x0.y, x0.z, 1.0], [x1.x * 2.0, x1.y * 2.0, x1.z * 2.0, 2.0]];
             let pn = fp.net(&seg).unwrap();
             let first = pn.first().unwrap();
             let last = pn.last().unwrap();

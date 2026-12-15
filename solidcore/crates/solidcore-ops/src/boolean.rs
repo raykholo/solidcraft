@@ -16,15 +16,16 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use solidcore::boolean::apart::{union_if_apart, Apart};
+use solidcore::Result as KernelResult;
+use solidcore::boolean::apart::{Apart, union_if_apart};
 use solidcore::boolean::api_brep::{self as sm, Boolean2dOutcome};
 use solidcore::boolean::merge::MergeOptions;
 use solidcore::boolean::operand_tolerances::{matched_tolerances, sized_tolerances};
+use solidcore::error::Reason;
 use solidcore::error::boolean::BooleanFailure;
 use solidcore::error::topology::TopologyFailure;
-use solidcore::error::Reason;
 use solidcore::geom::a_object::BooleanOperation;
-use solidcore::geom::tol::{brep_zone_tol_3d, zone_tol3d, SmallTopoType};
+use solidcore::geom::tol::{SmallTopoType, brep_zone_tol_3d, zone_tol3d};
 use solidcore::kernel::Kernel;
 use solidcore::primitive::primitive_creation::p1::Boolean2d;
 use solidcore::topology::api_files::rebuild_native;
@@ -32,11 +33,10 @@ use solidcore::topology::brep::p3::{brep_copy, collapse_proved_coincident_two_ed
 use solidcore::topology::brep::p4::shrink_folded_faces;
 use solidcore::topology::brep::validation::update_tolerances_after_boolean;
 use solidcore::topology::brep::validity_failure;
-use solidcore::Result as KernelResult;
 use solidcore::{Brep, SolidError};
 
-use crate::body::{finish_under, Body, Contract, Expect, Outward, Proof};
-use crate::measure::{locate_points_with_tolerances, Located};
+use crate::body::{Body, Contract, Expect, Outward, Proof, finish_under};
+use crate::measure::{Located, locate_points_with_tolerances};
 use crate::session::{read_locked, run_on, run_taking};
 use crate::{Error, Order, Result};
 
@@ -101,16 +101,9 @@ fn after_boolean(k: &mut Kernel, r: &mut Brep) -> KernelResult<()> {
 /// What the operands make a boolean's result: a solid when every operand is one under
 /// `contract` ([`Expect::under`]). Each comes with the proof its body held
 /// ([`Body::take_held`]), which [`Contract::Proved`] takes where it stands.
-fn expect_of(
-    k: &mut Kernel,
-    operands: &mut [(Brep, Proof)],
-    contract: Contract,
-) -> KernelResult<Expect> {
+fn expect_of(k: &mut Kernel, operands: &mut [(Brep, Proof)], contract: Contract) -> KernelResult<Expect> {
     if contract == Contract::Proved && operands.len() >= 2 {
-        let taken: Vec<(Brep, Proof)> = operands
-            .iter_mut()
-            .map(|(b, p)| (std::mem::take(b), std::mem::take(p)))
-            .collect();
+        let taken: Vec<(Brep, Proof)> = operands.iter_mut().map(|(b, p)| (std::mem::take(b), std::mem::take(p))).collect();
         let checked = crate::session::run_parallel(k, taken, |wk, (mut b, proof)| {
             let is_solid = Expect::under(wk, &mut b, proof, contract)? != Expect::FACES;
             Ok((b, is_solid))
@@ -133,19 +126,13 @@ fn expect_of(
 const OPERANDS: [&str; 4] = ["a", "b", "c", "d"];
 
 fn operands(bodies: &[Body]) -> Vec<(&'static str, &Body)> {
-    bodies
-        .iter()
-        .enumerate()
-        .map(|(n, b)| (OPERANDS.get(n).copied().unwrap_or("operand"), b))
-        .collect()
+    bodies.iter().enumerate().map(|(n, b)| (OPERANDS.get(n).copied().unwrap_or("operand"), b)).collect()
 }
 
 /// Fails when a panic left an operand half-edited: it is never used again.
 fn usable(call: &'static str, bodies: &[Body]) -> Result<()> {
     if bodies.iter().any(Body::is_poisoned) {
-        return Err(Error::Internal(format!(
-            "{call}: the body was left unfinished by an earlier panic"
-        )));
+        return Err(Error::Internal(format!("{call}: the body was left unfinished by an earlier panic")));
     }
     Ok(())
 }
@@ -214,9 +201,7 @@ pub fn boolean_with(a: Body, b: Body, op: BooleanOp, contract: Contract) -> Resu
 pub fn union_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
     let inputs = [("a", a), ("b", b)];
     if inputs.iter().any(|(_, body)| body.is_poisoned()) {
-        return Err(Error::Internal(
-            "SmApiBoolean: the body was left unfinished by an earlier panic".into(),
-        ));
+        return Err(Error::Internal("SmApiBoolean: the body was left unfinished by an earlier panic".into()));
     }
     let d = run_on("SmApiBoolean", &inputs, |k| {
         let ca = read_locked(a, |a| brep_copy(k, a))?;
@@ -235,12 +220,8 @@ pub fn union_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
         let cb = read_locked(b, |b| brep_copy(k, b))?;
         let ca = read_locked(a, |a| brep_copy(k, a))?;
         let reverse = union_pair(k, cb, ca, expect, Contract::Proved);
-        if matches!(
-            reverse,
-            Ok(Done::Body(..)) | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })
-        ) || reverse
-            .as_ref()
-            .is_err_and(|e| e.root_cause().is_not_certified())
+        if matches!(reverse, Ok(Done::Body(..)) | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. }))
+            || reverse.as_ref().is_err_and(|e| e.root_cause().is_not_certified())
         {
             return reverse;
         }
@@ -249,12 +230,8 @@ pub fn union_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
             let cb = read_locked(b, |b| brep_copy(k, b))?;
             union_pair_constrained(k, ca, cb, expect, Contract::Proved)
         })();
-        if matches!(
-            constrained_forward,
-            Ok(Done::Body(..)) | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })
-        ) || constrained_forward
-            .as_ref()
-            .is_err_and(|e| e.root_cause().is_not_certified())
+        if matches!(constrained_forward, Ok(Done::Body(..)) | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. }))
+            || constrained_forward.as_ref().is_err_and(|e| e.root_cause().is_not_certified())
         {
             return constrained_forward;
         }
@@ -263,12 +240,8 @@ pub fn union_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
             let ca = read_locked(a, |a| rebuild_native(k, a))?;
             union_pair_constrained(k, cb, ca, expect, Contract::Proved)
         })();
-        if matches!(
-            rebuilt_reverse,
-            Ok(Done::Body(..)) | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })
-        ) || rebuilt_reverse
-            .as_ref()
-            .is_err_and(|e| e.root_cause().is_not_certified())
+        if matches!(rebuilt_reverse, Ok(Done::Body(..)) | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. }))
+            || rebuilt_reverse.as_ref().is_err_and(|e| e.root_cause().is_not_certified())
         {
             return rebuilt_reverse;
         }
@@ -278,8 +251,7 @@ pub fn union_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
             union_pair_constrained(k, ca, cb, expect, Contract::Proved)
         })();
         match rebuilt_forward {
-            done @ (Ok(Done::Body(..))
-            | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => done,
+            done @ (Ok(Done::Body(..)) | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })) => done,
             Err(e) if e.root_cause().is_not_certified() => Err(e),
             _ => Err(original),
         }
@@ -290,26 +262,12 @@ pub fn union_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
 fn radial_sector_failure(error: &SolidError) -> bool {
     error.failure().is_some_and(|failure| {
         failure.operation == "boolean::merge::p2::make_faceuse"
-            && matches!(
-                failure.reason,
-                Reason::Boolean(BooleanFailure::NoRadialEdgeUse)
-            )
-            && error.root_cause().failure().is_some_and(|cause| {
-                matches!(
-                    cause.reason,
-                    Reason::Topology(TopologyFailure::NoRadialCandidate)
-                )
-            })
+            && matches!(failure.reason, Reason::Boolean(BooleanFailure::NoRadialEdgeUse))
+            && error.root_cause().failure().is_some_and(|cause| matches!(cause.reason, Reason::Topology(TopologyFailure::NoRadialCandidate)))
     })
 }
 
-fn union_pair(
-    k: &mut Kernel,
-    mut a: Brep,
-    mut b: Brep,
-    expect: Expect,
-    contract: Contract,
-) -> KernelResult<Done> {
+fn union_pair(k: &mut Kernel, mut a: Brep, mut b: Brep, expect: Expect, contract: Contract) -> KernelResult<Done> {
     sized_tolerances(k, &mut a, &mut b)?;
     matched_tolerances(k, &mut a, &mut b)?;
     let mut r = sm::boolean_union(k, a, b)?;
@@ -317,13 +275,7 @@ fn union_pair(
     finished(k, r, expect, contract)
 }
 
-fn union_pair_constrained(
-    k: &mut Kernel,
-    mut a: Brep,
-    mut b: Brep,
-    expect: Expect,
-    contract: Contract,
-) -> KernelResult<Done> {
+fn union_pair_constrained(k: &mut Kernel, mut a: Brep, mut b: Brep, expect: Expect, contract: Contract) -> KernelResult<Done> {
     sized_tolerances(k, &mut a, &mut b)?;
     matched_tolerances(k, &mut a, &mut b)?;
     let mut r = sm::boolean_union_constrained(k, a, b)?;
@@ -337,9 +289,7 @@ fn union_pair_constrained(
 pub fn intersect_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
     let inputs = [("a", a), ("b", b)];
     if inputs.iter().any(|(_, body)| body.is_poisoned()) {
-        return Err(Error::Internal(
-            "SmApiBoolean: the body was left unfinished by an earlier panic".into(),
-        ));
+        return Err(Error::Internal("SmApiBoolean: the body was left unfinished by an earlier panic".into()));
     }
     let d = run_on("SmApiBoolean", &inputs, |k| {
         let ca = read_locked(a, |a| brep_copy(k, a))?;
@@ -383,22 +333,11 @@ pub fn intersect_copies(a: &Body, b: &Body) -> Result<Option<Body>> {
 }
 
 fn is_settled_intersect(outcome: &KernelResult<Done>) -> bool {
-    matches!(
-        outcome,
-        Ok(Done::Body(..) | Done::Empty)
-            | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. })
-    ) || outcome
-        .as_ref()
-        .is_err_and(|e| e.root_cause().is_not_certified())
+    matches!(outcome, Ok(Done::Body(..) | Done::Empty) | Err(SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. }))
+        || outcome.as_ref().is_err_and(|e| e.root_cause().is_not_certified())
 }
 
-fn intersect_pair(
-    k: &mut Kernel,
-    mut a: Brep,
-    mut b: Brep,
-    expect: Expect,
-    contract: Contract,
-) -> KernelResult<Done> {
+fn intersect_pair(k: &mut Kernel, mut a: Brep, mut b: Brep, expect: Expect, contract: Contract) -> KernelResult<Done> {
     sized_tolerances(k, &mut a, &mut b)?;
     matched_tolerances(k, &mut a, &mut b)?;
     let witnesses = Witnesses::of(k, &a, &b, BooleanOp::Intersect, expect)?;
@@ -408,24 +347,10 @@ fn intersect_pair(
 
 /// Finishes a Boolean result, letting operand-vertex refutation (`EmptyRefuted`) keep priority
 /// both on an empty B-rep and when the kernel refused an empty result via `LoopLeftOpenAcrossCut`.
-fn finish_or_refute_empty(
-    k: &mut Kernel,
-    res: KernelResult<Brep>,
-    witnesses: Witnesses,
-    expect: Expect,
-    contract: Contract,
-) -> KernelResult<Done> {
+fn finish_or_refute_empty(k: &mut Kernel, res: KernelResult<Brep>, witnesses: Witnesses, expect: Expect, contract: Contract) -> KernelResult<Done> {
     let mut r = match res {
         Ok(r) => r,
-        Err(e)
-            if matches!(
-                e.boolean_failure(),
-                Some(BooleanFailure::LoopLeftOpenAcrossCut {
-                    result_empty: true,
-                    ..
-                })
-            ) =>
-        {
+        Err(e) if matches!(e.boolean_failure(), Some(BooleanFailure::LoopLeftOpenAcrossCut { result_empty: true, .. })) => {
             if let d @ Done::Refused(_) = witnesses.refute(k) {
                 return Ok(d);
             }
@@ -464,11 +389,7 @@ impl Witnesses {
         };
         let mut held = Vec::new();
         for &(from, against, material) in pairs {
-            held.push(WitnessCheck {
-                points: vertices(k, from)?,
-                against: brep_copy(k, against)?,
-                material,
-            });
+            held.push(WitnessCheck { points: vertices(k, from)?, against: brep_copy(k, against)?, material });
         }
         Ok(Self(held))
     }
@@ -476,13 +397,9 @@ impl Witnesses {
     fn refute(self, k: &Kernel) -> Done {
         for check in &self.0 {
             let located = locate_points_with_tolerances(k, &check.against, &check.points);
-            let on_its_side = |l: &std::result::Result<Located, _>| matches!(l, Ok(Located::InRegion { material: Some(m), .. }) if *m == check.material);
-            if let Some((&(at, _), _)) = check
-                .points
-                .iter()
-                .zip(located)
-                .find(|(_, l)| on_its_side(l))
-            {
+            let on_its_side =
+                |l: &std::result::Result<Located, _>| matches!(l, Ok(Located::InRegion { material: Some(m), .. }) if *m == check.material);
+            if let Some((&(at, _), _)) = check.points.iter().zip(located).find(|(_, l)| on_its_side(l)) {
                 return Done::Refused(Error::EmptyRefuted { at });
             }
         }
@@ -496,11 +413,7 @@ fn vertices(k: &Kernel, b: &Brep) -> KernelResult<Vec<([f64; 3], f64)>> {
         .iter()
         .map(|&v| {
             b.vertex(v).map(|v| {
-                let tol = if v.tolerance.is_finite() && v.tolerance > 0.0 {
-                    zone_tol3d(k, v.tolerance)
-                } else {
-                    body_tol
-                };
+                let tol = if v.tolerance.is_finite() && v.tolerance > 0.0 { zone_tol3d(k, v.tolerance) } else { body_tol };
                 ([v.point.x, v.point.y, v.point.z], tol.max(body_tol))
             })
         })
@@ -547,17 +460,12 @@ pub fn union_all_with(bodies: Vec<Body>, contract: Contract) -> Result<Body> {
         let breps: Vec<Brep> = held.into_iter().map(|(b, _)| b).collect();
         let booleans = AtomicBool::new(false);
         match sm::union_all_breps_with(k, breps, |kernel, pairs| {
-            crate::session::run_parallel(kernel, pairs, |wk, (a, b)| {
-                union_step(wk, a, b, &booleans)
-            })
+            crate::session::run_parallel(kernel, pairs, |wk, (a, b)| union_step(wk, a, b, &booleans))
         })? {
             Some(mut r) => {
                 // a pairwise boolean can build geometry the check refuses (#26689), which the
                 // topology tests of `Contract::Closed` let through
-                if contract == Contract::Closed
-                    && expect.solid()
-                    && booleans.load(Ordering::Relaxed)
-                {
+                if contract == Contract::Closed && expect.solid() && booleans.load(Ordering::Relaxed) {
                     if let Some(test) = validity_failure(k, &mut r)? {
                         return Ok(Done::Refused(Error::NotSolidBecause(test)));
                     }
@@ -575,12 +483,7 @@ pub fn union_all_with(bodies: Vec<Body>, contract: Contract) -> Result<Body> {
 /// `b` prefers a region of `a` that all its mated edges border), so a list unites a pair as
 /// [`boolean`] does, and `booleans` is set. Either result gets [`after_boolean`]'s update, so
 /// both routes leave the same tolerances for the next level.
-fn union_step(
-    k: &mut Kernel,
-    mut a: Brep,
-    mut b: Brep,
-    booleans: &AtomicBool,
-) -> KernelResult<Brep> {
+fn union_step(k: &mut Kernel, mut a: Brep, mut b: Brep, booleans: &AtomicBool) -> KernelResult<Brep> {
     sized_tolerances(k, &mut a, &mut b)?;
     matched_tolerances(k, &mut a, &mut b)?;
     let mut r = match union_if_apart(k, a, b)? {
@@ -665,16 +568,14 @@ fn united_faces(b: &Body) -> Result<Option<Body>> {
     if groups.iter().all(|group| group.len() < 2) {
         return Ok(None);
     }
-    united_groups(b, &order, &groups)
-        .map(Some)
-        .map_err(|e| match e {
-            Error::Cancelled | Error::OutOfFuel { .. } | Error::Internal(_) => e,
-            _ => Error::Refused {
-                operation: "boolean2d",
-                reason: "an operand's faces that touch with their boundaries apart could not be \
+    united_groups(b, &order, &groups).map(Some).map_err(|e| match e {
+        Error::Cancelled | Error::OutOfFuel { .. } | Error::Internal(_) => e,
+        _ => Error::Refused {
+            operation: "boolean2d",
+            reason: "an operand's faces that touch with their boundaries apart could not be \
                          united first",
-            },
-        })
+        },
+    })
 }
 
 /// [`united_faces`]'s union: the faces of `b` in no group of two or more as they are, then
@@ -693,25 +594,12 @@ fn united_groups(b: &Body, order: &Order, groups: &[Vec<usize>]) -> Result<Body>
                 *slot = true;
             }
         }
-        let others: Vec<usize> = (0..n)
-            .filter(|&i| !kept.get(i).copied().unwrap_or(false))
-            .collect();
+        let others: Vec<usize> = (0..n).filter(|&i| !kept.get(i).copied().unwrap_or(false)).collect();
         crate::trim::remove_faces(b, order, &others)
     };
-    let union = |x: Body, y: Body| -> Result<Body> {
-        boolean2d_as_given(x, y, BooleanOp::Union)?.ok_or(Error::Empty)
-    };
-    let alone: Vec<usize> = groups
-        .iter()
-        .filter(|group| group.len() < 2)
-        .flatten()
-        .copied()
-        .collect();
-    let mut acc = if alone.is_empty() {
-        None
-    } else {
-        Some(only(&alone)?)
-    };
+    let union = |x: Body, y: Body| -> Result<Body> { boolean2d_as_given(x, y, BooleanOp::Union)?.ok_or(Error::Empty) };
+    let alone: Vec<usize> = groups.iter().filter(|group| group.len() < 2).flatten().copied().collect();
+    let mut acc = if alone.is_empty() { None } else { Some(only(&alone)?) };
     for group in groups.iter().filter(|group| group.len() > 1) {
         let mut united: Option<Body> = None;
         for &i in group {
@@ -759,11 +647,7 @@ fn boolean2d_as_given(a: Body, b: Body, op: BooleanOp) -> Result<Option<Body>> {
 
 /// The topology counts an imprint can change: faces, edges, vertices.
 fn counts(b: &Brep) -> [usize; 3] {
-    [
-        b.face_list().len(),
-        b.edge_list().len(),
-        b.vertex_list().len(),
-    ]
+    [b.face_list().len(), b.edge_list().len(), b.vertex_list().len()]
 }
 
 /// `tool`'s edges imprinted on `body` (`SmApiBooleanWithOptions(SM_BO_IMPRINT)`: cookie cutter
@@ -843,8 +727,8 @@ mod tests {
     use std::sync::{Arc, Mutex, PoisonError};
 
     use super::*;
-    use crate::session::{self, set_failure_hook, Failure};
-    use crate::{make_box, make_cylinder, CheckLevel};
+    use crate::session::{self, Failure, set_failure_hook};
+    use crate::{CheckLevel, make_box, make_cylinder};
     use solidcore_record::brep::Brep as Record;
 
     fn all_fixes() {
@@ -901,9 +785,7 @@ mod tests {
     #[test]
     fn a_five_box_chain_union_all_measures_the_closed_form_with_the_update_per_pair() {
         all_fixes();
-        let boxes = (0..5)
-            .map(|i| make_box([f64::from(i) * 0.5, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap())
-            .collect();
+        let boxes = (0..5).map(|i| make_box([f64::from(i) * 0.5, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap()).collect();
         let u = union_all(boxes).unwrap();
         let v = u.volume(1e-8).unwrap();
         assert!((v - 3.0).abs() < 3.0 * 1e-9, "{v}");
@@ -926,11 +808,7 @@ mod tests {
     fn parallel_union_all_is_exact_and_deterministic() {
         all_fixes();
         for n in [16_u32, 17_u32] {
-            let make = || {
-                (0..n)
-                    .map(|i| make_box([f64::from(i) * 0.5, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap())
-                    .collect::<Vec<_>>()
-            };
+            let make = || (0..n).map(|i| make_box([f64::from(i) * 0.5, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap()).collect::<Vec<_>>();
             let u1 = union_all_with(make(), Contract::Proved).unwrap();
             let u2 = union_all_with(make(), Contract::Proved).unwrap();
             let want = 1.0 + f64::from(n - 1) * 0.5;
@@ -946,9 +824,7 @@ mod tests {
     #[test]
     fn parallel_union_all_respects_cancellation() {
         all_fixes();
-        let boxes: Vec<Body> = (0..12_u32)
-            .map(|i| make_box([f64::from(i) * 0.5, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap())
-            .collect();
+        let boxes: Vec<Body> = (0..12_u32).map(|i| make_box([f64::from(i) * 0.5, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap()).collect();
         let token = solidcore::kernel::CancelToken::new();
         token.cancel();
         let res = crate::cancel::within(&token, || union_all(boxes));
@@ -980,26 +856,13 @@ mod tests {
         use solidcore::kernel::WorkCounters;
         let (operands, again) = (bodies(), bodies());
         let (u, ran) = session::counted(WorkCounters::booleans, || union_all(operands).unwrap());
-        let (_, beside) =
-            session::counted(WorkCounters::apart_unions, || union_all(again).unwrap());
-        assert_eq!(
-            (ran, beside),
-            (booleans, apart),
-            "booleans, unions side by side"
-        );
+        let (_, beside) = session::counted(WorkCounters::apart_unions, || union_all(again).unwrap());
+        assert_eq!((ran, beside), (booleans, apart), "booleans, unions side by side");
         let want = paired_unions(bodies());
         let (v, w) = (u.volume(1e-10).unwrap(), want.volume(1e-10).unwrap());
         assert!((v - w).abs() <= 1e-9 * w, "volume {v}, pairwise {w}");
-        assert_eq!(
-            u.counts().unwrap(),
-            want.counts().unwrap(),
-            "faces, edges, vertices"
-        );
-        assert_eq!(
-            u.solid_count().unwrap(),
-            want.solid_count().unwrap(),
-            "pieces"
-        );
+        assert_eq!(u.counts().unwrap(), want.counts().unwrap(), "faces, edges, vertices");
+        assert_eq!(u.solid_count().unwrap(), want.solid_count().unwrap(), "pieces");
         assert_eq!(u.check(CheckLevel::All).unwrap().failures, 0);
         assert_eq!(want.check(CheckLevel::All).unwrap().failures, 0);
         v
@@ -1036,11 +899,7 @@ mod tests {
     #[test]
     fn solids_all_apart_join_without_a_boolean() {
         all_fixes();
-        let bodies = || {
-            (0..10)
-                .map(|i| make_cylinder([10.0 * f64::from(i), 0.0, 0.0], 2.0, 5.0).unwrap())
-                .collect()
-        };
+        let bodies = || (0..10).map(|i| make_cylinder([10.0 * f64::from(i), 0.0, 0.0], 2.0, 5.0).unwrap()).collect();
         let v = same_as_paired_unions(bodies, 0, 9);
         let want = 10.0 * std::f64::consts::PI * 4.0 * 5.0;
         assert!((v - want).abs() <= 1e-9 * want, "{v} {want}");
@@ -1072,11 +931,7 @@ mod tests {
     #[test]
     fn solids_touching_at_a_face_an_edge_or_a_vertex_are_united_by_a_boolean() {
         all_fixes();
-        for (touching, booleans) in [
-            ([1.0, 0.0, 0.0], 1),
-            ([1.0, 1.0, 0.0], 2),
-            ([1.0, 1.0, 1.0], 1),
-        ] {
+        for (touching, booleans) in [([1.0, 0.0, 0.0], 1), ([1.0, 1.0, 0.0], 2), ([1.0, 1.0, 1.0], 1)] {
             let bodies = || vec![cube([0.0; 3]), cube(touching), cube([5.0, 0.0, 0.0])];
             let v = same_as_paired_unions(bodies, booleans, 2 - booleans);
             assert!((v - 3.0).abs() <= 3e-9, "{touching:?}: {v}");
@@ -1088,13 +943,7 @@ mod tests {
     #[test]
     fn a_solid_inside_another_is_united_with_it_by_a_boolean() {
         all_fixes();
-        let bodies = || {
-            vec![
-                make_box([0.0; 3], [4.0, 4.0, 4.0]).unwrap(),
-                cube([1.0, 1.0, 1.0]),
-                cube([10.0, 0.0, 0.0]),
-            ]
-        };
+        let bodies = || vec![make_box([0.0; 3], [4.0, 4.0, 4.0]).unwrap(), cube([1.0, 1.0, 1.0]), cube([10.0, 0.0, 0.0])];
         let v = same_as_paired_unions(bodies, 1, 1);
         assert!((v - 65.0).abs() <= 65e-9, "{v}");
     }
@@ -1109,9 +958,7 @@ mod tests {
         for i in 0..3 {
             bodies.push(make_cylinder([10.0 * f64::from(i) + 5.0, 5.0, 8.0], 2.0, 12.0).unwrap());
         }
-        let (u, ran) = session::counted(solidcore::kernel::WorkCounters::booleans, || {
-            union_all_with(bodies, Contract::Proved).unwrap()
-        });
+        let (u, ran) = session::counted(solidcore::kernel::WorkCounters::booleans, || union_all_with(bodies, Contract::Proved).unwrap());
         assert_eq!(ran, 2);
         let want = 3000.0 + 3.0 * std::f64::consts::PI * 4.0 * 10.0;
         let v = u.volume(1e-10).unwrap();
@@ -1151,13 +998,7 @@ mod tests {
 
     fn moved(b: Body, by: [f64; 3]) -> Body {
         let [x, y, z] = by;
-        b.transform(&[
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [x, y, z, 1.0],
-        ])
-        .unwrap();
+        b.transform(&[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, y, z, 1.0]]).unwrap();
         b
     }
 
@@ -1179,15 +1020,8 @@ mod tests {
 
     /// The vertices of a record as points, sorted, with their tolerances.
     fn sorted_vertices(r: &Record) -> Vec<([f64; 3], f64)> {
-        let mut v: Vec<([f64; 3], f64)> =
-            r.vertices.iter().map(|v| (v.point, v.tolerance)).collect();
-        v.sort_by(|p, q| {
-            p.0.iter()
-                .zip(&q.0)
-                .map(|(a, b)| a.total_cmp(b))
-                .find(|o| o.is_ne())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        let mut v: Vec<([f64; 3], f64)> = r.vertices.iter().map(|v| (v.point, v.tolerance)).collect();
+        v.sort_by(|p, q| p.0.iter().zip(&q.0).map(|(a, b)| a.total_cmp(b)).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal));
         v
     }
 
@@ -1202,54 +1036,25 @@ mod tests {
     #[test]
     fn solids_apart_united_side_by_side_are_what_a_boolean_gives() {
         all_fixes();
-        let hoop = || {
-            Body::from_smb(
-                include_bytes!("../tests/data/issue_20408_hoop.smb").to_vec(),
-                false,
-            )
-            .unwrap()
-        };
+        let hoop = || Body::from_smb(include_bytes!("../tests/data/issue_20408_hoop.smb").to_vec(), false).unwrap();
         let pairs: Vec<(&str, Body, Body)> = vec![
             ("boxes", cube([0.0; 3]), cube([3.0, 0.0, 0.0])),
-            (
-                "cylinder and sphere",
-                make_cylinder([0.0; 3], 2.0, 5.0).unwrap(),
-                crate::make_sphere([10.0, 0.0, 0.0], 3.0).unwrap(),
-            ),
-            (
-                "cone and torus",
-                crate::make_cone([0.0; 3], 2.0, 1.0, 4.0).unwrap(),
-                crate::make_torus([0.0, 20.0, 0.0], 5.0, 1.0).unwrap(),
-            ),
+            ("cylinder and sphere", make_cylinder([0.0; 3], 2.0, 5.0).unwrap(), crate::make_sphere([10.0, 0.0, 0.0], 3.0).unwrap()),
+            ("cone and torus", crate::make_cone([0.0; 3], 2.0, 1.0, 4.0).unwrap(), crate::make_torus([0.0, 20.0, 0.0], 5.0, 1.0).unwrap()),
             ("swept parts", hoop(), moved(hoop(), [0.0, 0.0, 100.0])),
-            (
-                "a hollow cube and a cube",
-                hollow_cube([0.0; 3]),
-                cube([20.0, 0.0, 0.0]),
-            ),
-            (
-                "boxes far from the origin",
-                cube([5000.0, 0.0, 0.0]),
-                cube([5003.0, 0.0, 0.0]),
-            ),
+            ("a hollow cube and a cube", hollow_cube([0.0; 3]), cube([20.0, 0.0, 0.0])),
+            ("boxes far from the origin", cube([5000.0, 0.0, 0.0]), cube([5003.0, 0.0, 0.0])),
         ];
         for (name, a, b) in pairs {
             let Some([(beside, br), (merged, mr)]) = both_routes(&a, &b) else {
                 panic!("{name}: not proved apart");
             };
             assert_eq!(beside.counts().unwrap(), merged.counts().unwrap(), "{name}");
-            assert_eq!(
-                (br.regions.len(), br.shells.len()),
-                (mr.regions.len(), mr.shells.len()),
-                "{name}: regions, shells"
-            );
+            assert_eq!((br.regions.len(), br.shells.len()), (mr.regions.len(), mr.shells.len()), "{name}: regions, shells");
             let (vb, vm) = (sorted_vertices(&br), sorted_vertices(&mr));
             if name.ends_with("origin") {
                 for ((p, _), (q, _)) in vb.iter().zip(&vm) {
-                    assert!(
-                        p.iter().zip(q).all(|(x, y)| (x - y).abs() <= 1e-9),
-                        "{name}: {p:?} {q:?}"
-                    );
+                    assert!(p.iter().zip(q).all(|(x, y)| (x - y).abs() <= 1e-9), "{name}: {p:?} {q:?}");
                 }
             } else {
                 assert_eq!(vb, vm, "{name}: vertices");
@@ -1258,11 +1063,7 @@ mod tests {
             assert!((v - w).abs() <= 1e-12 * w, "{name}: volume {v} {w}");
             let (s, t) = (beside.area(1e-10).unwrap(), merged.area(1e-10).unwrap());
             assert!((s - t).abs() <= 1e-12 * t, "{name}: area {s} {t}");
-            assert_eq!(
-                beside.solid_count().unwrap(),
-                merged.solid_count().unwrap(),
-                "{name}"
-            );
+            assert_eq!(beside.solid_count().unwrap(), merged.solid_count().unwrap(), "{name}");
             assert_eq!(beside.check(CheckLevel::All).unwrap().failures, 0, "{name}");
         }
     }
@@ -1291,9 +1092,7 @@ mod tests {
         let a = cube_at_tolerance([0.0; 3], 1e-4);
         let b = cube([3.0, 0.0, 0.0]);
         assert!(both_routes(&a, &b).is_none());
-        let (u, ran) = session::counted(solidcore::kernel::WorkCounters::booleans, || {
-            union_all(vec![a, b]).unwrap()
-        });
+        let (u, ran) = session::counted(solidcore::kernel::WorkCounters::booleans, || union_all(vec![a, b]).unwrap());
         assert_eq!(ran, 1);
         assert_eq!(u.check(CheckLevel::All).unwrap().failures, 0);
     }
@@ -1304,13 +1103,7 @@ mod tests {
     #[test]
     fn a_solid_in_the_cavity_of_another_is_united_with_it_by_a_boolean() {
         all_fixes();
-        let bodies = || {
-            vec![
-                hollow_cube([0.0; 3]),
-                cube([4.5; 3]),
-                cube([30.0, 0.0, 0.0]),
-            ]
-        };
+        let bodies = || vec![hollow_cube([0.0; 3]), cube([4.5; 3]), cube([30.0, 0.0, 0.0])];
         let v = same_as_paired_unions(bodies, 1, 1);
         assert!((v - 786.0).abs() <= 786e-9, "{v}");
     }
@@ -1332,32 +1125,17 @@ mod tests {
                 .iter()
                 .map(|p| {
                     let p = Point3::new(p[0], p[1], p[2]);
-                    b.edge_list()
-                        .iter()
-                        .position(|&e| {
-                            edge_closest_point(&k, &b, e, p)
-                                .is_ok_and(|c| c.closest.distance < 1e-9)
-                        })
-                        .unwrap()
+                    b.edge_list().iter().position(|&e| edge_closest_point(&k, &b, e, p).is_ok_and(|c| c.closest.distance < 1e-9)).unwrap()
                 })
                 .collect()
         };
-        crate::blend(
-            &block,
-            crate::Blend::Round,
-            &edges,
-            &[2.0; 3],
-            &[],
-            crate::Corners::Filled,
-        )
-        .unwrap();
+        crate::blend(&block, crate::Blend::Round, &edges, &[2.0; 3], &[], crate::Corners::Filled).unwrap();
         let record = block.to_record().unwrap().0;
         assert!(
-            record.faces.iter().any(|f| matches!(
-                f.surface,
-                solidcore_record::brep::Surface::BallPatch { .. }
-                    | solidcore_record::brep::Surface::Blend { .. }
-            )),
+            record
+                .faces
+                .iter()
+                .any(|f| matches!(f.surface, solidcore_record::brep::Surface::BallPatch { .. } | solidcore_record::brep::Surface::Blend { .. })),
             "{:?}",
             record.faces.iter().map(|f| &f.surface).collect::<Vec<_>>()
         );
@@ -1372,9 +1150,7 @@ mod tests {
     #[test]
     fn a_failed_boolean_reports_its_operands_as_they_came() {
         type Seen = Vec<(&'static str, std::result::Result<Vec<u8>, String>)>;
-        let _turn = session::tests::HOOKED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _turn = session::tests::HOOKED.lock().unwrap_or_else(PoisonError::into_inner);
         all_fixes();
         let seen: Arc<Mutex<Seen>> = Arc::default();
         let s = Arc::clone(&seen);
@@ -1464,10 +1240,7 @@ mod tests {
             let a = past.lock();
             let b = tool.lock();
             let w = Witnesses::of(k, &a, &b, BooleanOp::Intersect, Expect::SOLID)?;
-            Ok(Some(matches!(
-                w.refute(k),
-                Done::Refused(Error::EmptyRefuted { .. })
-            )))
+            Ok(Some(matches!(w.refute(k), Done::Refused(Error::EmptyRefuted { .. }))))
         })
         .unwrap()
         .unwrap();
@@ -1500,25 +1273,16 @@ mod tests {
         })
         .unwrap()
         .unwrap();
-        assert!(
-            sub_ok,
-            "subtract witness within vertex tolerance must not refute empty"
-        );
+        assert!(sub_ok, "subtract witness within vertex tolerance must not refute empty");
         let sub_past = make_outer_shifted(0.005, 0.002);
         let sub_refuted = session::run("witness_sub_past", |k| {
             let a = sub_past.lock();
             let b = tool.lock();
             let w = Witnesses::of(k, &a, &b, BooleanOp::Subtract, Expect::SOLID)?;
-            Ok(Some(matches!(
-                w.refute(k),
-                Done::Refused(Error::EmptyRefuted { .. })
-            )))
+            Ok(Some(matches!(w.refute(k), Done::Refused(Error::EmptyRefuted { .. }))))
         })
         .unwrap()
         .unwrap();
-        assert!(
-            sub_refuted,
-            "subtract witness past vertex tolerance must still refute empty"
-        );
+        assert!(sub_refuted, "subtract witness past vertex tolerance must still refute empty");
     }
 }

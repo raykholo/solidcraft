@@ -163,11 +163,7 @@ impl Vec3Geom for Vec3 {
     }
     fn cross(self, o: impl Into<Vec3>) -> Vec3 {
         let o = o.into();
-        Vec3::new(
-            self.y * o.z - self.z * o.y,
-            self.z * o.x - self.x * o.z,
-            self.x * o.y - self.y * o.x,
-        )
+        Vec3::new(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
     }
     fn len(self) -> f64 {
         det::sqrt(self.len2())
@@ -198,11 +194,7 @@ impl Vec3Geom for Vec3 {
     fn dist_to_segment(self, a: Vec3, b: Vec3) -> f64 {
         let ab = b - a;
         let l2 = ab.len2();
-        let t = if l2 > 0.0 {
-            ((self - a).dot(ab) / l2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let t = if l2 > 0.0 { ((self - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
         self.dist(a + ab * t)
     }
     fn unit(self) -> Option<UnitVec3> {
@@ -242,11 +234,7 @@ const NO_DIRECTION_SQ: f64 = 1.0e-24;
 #[must_use]
 pub fn line_point_distance(line_point: Vec3, line_dir: Vec3, point: Vec3) -> f64 {
     let along = line_dir.dot(line_dir);
-    let param = if along < NO_DIRECTION_SQ {
-        0.0
-    } else {
-        (point - line_point).dot(line_dir) / along
-    };
+    let param = if along < NO_DIRECTION_SQ { 0.0 } else { (point - line_point).dot(line_dir) / along };
     let foot = line_point + line_dir * param;
     foot.distance(point)
 }
@@ -279,11 +267,7 @@ pub fn nearest_on_polylines(lines: &[Vec<Vec2>], to: Vec2) -> Option<Vec2> {
 /// `gap` extra space on all sides. The boundary itself can be drawn. An empty
 /// rectangle or one with a side too short to give a direction cuts nothing.
 #[must_use]
-pub fn polyline_outside_rect(
-    points: &[Vec2],
-    [origin, right, _, top]: [Vec2; 4],
-    gap: f64,
-) -> Vec<Vec<Vec2>> {
+pub fn polyline_outside_rect(points: &[Vec2], [origin, right, _, top]: [Vec2; 4], gap: f64) -> Vec<Vec<Vec2>> {
     let (width, height) = (right - origin, top - origin);
     let (Some(u), Some(v)) = (width.normalized(), height.normalized()) else {
         return vec![points.to_vec()];
@@ -346,11 +330,7 @@ pub fn polyline_outside_rect(
 #[must_use]
 pub fn span_along(min: Vec3, max: Vec3, origin: Vec3, direction: Vec3) -> [f64; 2] {
     let (mut low, mut high) = (0.0, 0.0);
-    for (lo, hi, o, d) in [
-        (min.x, max.x, origin.x, direction.x),
-        (min.y, max.y, origin.y, direction.y),
-        (min.z, max.z, origin.z, direction.z),
-    ] {
+    for (lo, hi, o, d) in [(min.x, max.x, origin.x, direction.x), (min.y, max.y, origin.y, direction.y), (min.z, max.z, origin.z, direction.z)] {
         let ends = [(lo - o) * d, (hi - o) * d];
         low += ends[0].min(ends[1]);
         high += ends[0].max(ends[1]);
@@ -364,13 +344,7 @@ pub fn span_along(min: Vec3, max: Vec3, origin: Vec3, direction: Vec3) -> [f64; 
 #[must_use]
 pub fn reading_way(a: Vec2, b: Vec2) -> Option<Vec2> {
     let along = (b - a).normalized()?;
-    Some(
-        if along.x < -EPS || (along.x.abs() <= EPS && along.y < 0.0) {
-            -along
-        } else {
-            along
-        },
-    )
+    Some(if along.x < -EPS || (along.x.abs() <= EPS && along.y < 0.0) { -along } else { along })
 }
 
 /// The unit directions leaving a run of points at its two ends, `(first, last)`, along its end
@@ -399,10 +373,7 @@ mod tests {
         let outside = |line: &[Vec2]| polyline_outside_rect(line, rect, 1.);
         assert_eq!(
             outside(&[p(-6., 0.), p(-5., 0.), p(5., 0.), p(6., 0.)]),
-            vec![
-                vec![p(-6., 0.), p(-5., 0.), p(-3., 0.)],
-                vec![p(3., 0.), p(5., 0.), p(6., 0.)]
-            ]
+            vec![vec![p(-6., 0.), p(-5., 0.), p(-3., 0.)], vec![p(3., 0.), p(5., 0.), p(6., 0.)]]
         );
         let along = [p(-4., 2.), p(4., 2.)];
         assert_eq!(outside(&along), vec![along.to_vec()]);
@@ -423,18 +394,9 @@ mod tests {
     fn a_point_is_as_far_from_a_line_as_its_foot() {
         let p = Vec3::new(3.0, 0.0, 7.0);
         assert_eq!(line_point_distance(Vec3::ZERO, Vec3::Z, p), 3.0);
-        assert_eq!(
-            line_point_distance(Vec3::ZERO, Vec3::new(0.0, 0.0, 5.0), p),
-            3.0
-        );
-        assert_eq!(
-            line_point_distance(Vec3::ZERO, Vec3::ZERO, p),
-            p.distance(Vec3::ZERO)
-        );
-        assert_eq!(
-            line_point_distance(Vec3::ZERO, Vec3::new(0.0, 0.0, 1e-13), p),
-            p.distance(Vec3::ZERO)
-        );
+        assert_eq!(line_point_distance(Vec3::ZERO, Vec3::new(0.0, 0.0, 5.0), p), 3.0);
+        assert_eq!(line_point_distance(Vec3::ZERO, Vec3::ZERO, p), p.distance(Vec3::ZERO));
+        assert_eq!(line_point_distance(Vec3::ZERO, Vec3::new(0.0, 0.0, 1e-13), p), p.distance(Vec3::ZERO));
         assert!(line_point_distance(Vec3::ZERO, Vec3::Z, Vec3::new(f64::NAN, 0.0, 0.0)).is_nan());
     }
 
@@ -443,18 +405,9 @@ mod tests {
     #[test]
     fn a_box_reaches_along_a_direction() {
         let (min, max) = (Vec3::new(1.0, -1.0, 0.0), Vec3::new(3.0, 1.0, 2.0));
-        assert_eq!(
-            span_along(min, max, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)),
-            [0.0, 6.0]
-        );
-        assert_eq!(
-            span_along(min, max, Vec3::ZERO, Vec3::new(-1.0, 0.0, 0.0)),
-            [-3.0, -1.0]
-        );
-        assert_eq!(
-            span_along(min, max, Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)),
-            [0.0, 2.0]
-        );
+        assert_eq!(span_along(min, max, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0)), [0.0, 6.0]);
+        assert_eq!(span_along(min, max, Vec3::ZERO, Vec3::new(-1.0, 0.0, 0.0)), [-3.0, -1.0]);
+        assert_eq!(span_along(min, max, Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)), [0.0, 2.0]);
     }
 
     /// A direction is taken from a length above the given minimum only, by dividing each component.
@@ -463,10 +416,7 @@ mod tests {
         let tiny = Vec2::new(0.0, 1e-10);
         assert_eq!(tiny.unit_above(1e-12), Some(Vec2::new(0.0, 1.0)));
         assert_eq!(tiny.unit_above(EPS), None);
-        assert_eq!(
-            Vec2::new(3.0, 4.0).unit_above(0.0),
-            Some(Vec2::new(0.6, 0.8))
-        );
+        assert_eq!(Vec2::new(3.0, 4.0).unit_above(0.0), Some(Vec2::new(0.6, 0.8)));
         assert_eq!(Vec2::new(0.0, 0.0).unit_above(0.0), None);
         assert_eq!(Vec2::new(f64::NAN, 1.0).unit_above(0.0), None);
         assert_eq!(Vec2::new(f64::INFINITY, 1.0).unit_above(0.0), None);
@@ -477,10 +427,7 @@ mod tests {
     #[test]
     fn a_reciprocal_direction_scales_by_one_over_the_length() {
         let u = Vec3::new(3.0, 4.0, 0.0).unit_by_reciprocal();
-        assert_eq!(
-            u,
-            Some(Vec3::new(3.0 * (1.0 / 5.0), 4.0 * (1.0 / 5.0), 0.0))
-        );
+        assert_eq!(u, Some(Vec3::new(3.0 * (1.0 / 5.0), 4.0 * (1.0 / 5.0), 0.0)));
         assert_ne!(u.map(|v| v.x), Some(3.0 / 5.0));
         assert_eq!(Vec3::ZERO.unit_by_reciprocal(), None);
         assert_eq!(Vec3::new(f64::NAN, 0.0, 0.0).unit_by_reciprocal(), None);
@@ -500,64 +447,26 @@ mod tests {
     /// rightwards, upwards, and a (3, 4) slant as (0.6, 0.8); a line of no length has no way.
     #[test]
     fn text_along_a_line_reads_from_below_or_from_the_right() {
-        let (o, right, up) = (
-            Vec2::new(0.0, 0.0),
-            Vec2::new(10.0, 0.0),
-            Vec2::new(0.0, 10.0),
-        );
+        let (o, right, up) = (Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(0.0, 10.0));
         assert_eq!(reading_way(o, right), Some(Vec2::new(1.0, 0.0)));
-        assert_eq!(
-            reading_way(right, o),
-            Some(Vec2::new(1.0, 0.0)),
-            "a line drawn leftwards reads left to right"
-        );
+        assert_eq!(reading_way(right, o), Some(Vec2::new(1.0, 0.0)), "a line drawn leftwards reads left to right");
         assert_eq!(reading_way(o, up), Some(Vec2::new(0.0, 1.0)));
-        assert_eq!(
-            reading_way(up, o),
-            Some(Vec2::new(0.0, 1.0)),
-            "a line drawn downwards reads upwards"
-        );
+        assert_eq!(reading_way(up, o), Some(Vec2::new(0.0, 1.0)), "a line drawn downwards reads upwards");
         let slanted = reading_way(Vec2::new(3.0, 4.0), o);
-        assert!(
-            slanted.is_some_and(|w| (w - Vec2::new(0.6, 0.8)).length() < 1e-12),
-            "{slanted:?}"
-        );
-        assert_eq!(
-            reading_way(Vec2::new(1.0, 1.0), Vec2::new(1.0, 1.0)),
-            None,
-            "no length, no direction"
-        );
+        assert!(slanted.is_some_and(|w| (w - Vec2::new(0.6, 0.8)).length() < 1e-12), "{slanted:?}");
+        assert_eq!(reading_way(Vec2::new(1.0, 1.0), Vec2::new(1.0, 1.0)), None, "no length, no direction");
     }
 
     /// The nearest point is on the nearest piece of the nearest run, an end where the point is
     /// past it; runs without length and points that are not numbers give none.
     #[test]
     fn the_nearest_point_of_runs_of_points_is_on_the_nearest_piece() {
-        let lines = [
-            vec![
-                Vec2::new(0.0, 0.0),
-                Vec2::new(10.0, 0.0),
-                Vec2::new(10.0, 5.0),
-            ],
-            vec![Vec2::new(0.0, 20.0), Vec2::new(10.0, 20.0)],
-        ];
+        let lines = [vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 5.0)], vec![Vec2::new(0.0, 20.0), Vec2::new(10.0, 20.0)]];
         let near = |x: f64, y: f64| nearest_on_polylines(&lines, Vec2::new(x, y));
         assert_eq!(near(4.0, 3.0), Some(Vec2::new(4.0, 0.0)));
-        assert_eq!(
-            near(14.0, 3.0),
-            Some(Vec2::new(10.0, 3.0)),
-            "a later piece of a run"
-        );
-        assert_eq!(
-            near(4.0, 16.0),
-            Some(Vec2::new(4.0, 20.0)),
-            "the nearer run"
-        );
-        assert_eq!(
-            near(-6.0, 1.0),
-            Some(Vec2::new(0.0, 0.0)),
-            "past an end, the end"
-        );
+        assert_eq!(near(14.0, 3.0), Some(Vec2::new(10.0, 3.0)), "a later piece of a run");
+        assert_eq!(near(4.0, 16.0), Some(Vec2::new(4.0, 20.0)), "the nearer run");
+        assert_eq!(near(-6.0, 1.0), Some(Vec2::new(0.0, 0.0)), "past an end, the end");
         assert_eq!(near(f64::NAN, 7.0), None);
         let point = Vec2::new(3.0, 3.0);
         let no_length = [vec![point, point], vec![point], Vec::new()];

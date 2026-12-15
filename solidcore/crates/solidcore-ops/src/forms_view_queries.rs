@@ -7,7 +7,7 @@ use solidcore::eval::forms_view_queries as kernel;
 use solidcore_convert::{record_vec3, vec3};
 use solidcore_record::Vec3;
 
-pub use kernel::{Projection, MAX_CURVES};
+pub use kernel::{MAX_CURVES, Projection};
 
 pub use kernel::{pixel_component, pixel_distance, pixel_segment_distance};
 
@@ -29,27 +29,16 @@ pub fn pcurve_pieces(
     if count > form_guide_curves::MAX_CONTROLS || knots.len() > form_guide_curves::MAX_CONTROLS {
         return Err("raw Form pcurve exceeds its borrowed-size budget".into());
     }
-    let degree = knots
-        .len()
-        .checked_sub(count + 1)
-        .ok_or("invalid raw Form pcurve degree")?;
+    let degree = knots.len().checked_sub(count + 1).ok_or("invalid raw Form pcurve degree")?;
     if degree == 0 || degree > form_guide_curves::MAX_DEGREE || count <= degree {
         return Err("invalid raw Form pcurve coefficient shape".into());
     }
-    *remaining = remaining
-        .checked_sub(4 * count + knots.len())
-        .ok_or(native_face::QueryError::Budget)?;
-    let domain = [
-        *knots.get(degree).ok_or("missing pcurve start knot")?,
-        *knots.get(count).ok_or("missing pcurve end knot")?,
-    ];
+    *remaining = remaining.checked_sub(4 * count + knots.len()).ok_or(native_face::QueryError::Budget)?;
+    let domain = [*knots.get(degree).ok_or("missing pcurve start knot")?, *knots.get(count).ok_or("missing pcurve end knot")?];
     let range = clamp_trim_range(range, domain).ok_or("invalid raw Form pcurve domain")?;
     let controls: Vec<_> = match curve {
         Curve2::Spline { points, .. } => points.iter().map(|&[u, v]| [u, v, 0.0, 1.0]).collect(),
-        Curve2::RationalSpline { homogeneous, .. } => homogeneous
-            .iter()
-            .map(|&[u, v, w]| [u, v, 0.0, w])
-            .collect(),
+        Curve2::RationalSpline { homogeneous, .. } => homogeneous.iter().map(|&[u, v, w]| [u, v, 0.0, w]).collect(),
     };
     kernel::native_face::restrict_trim(knots, &controls, range, remaining)
 }
@@ -68,25 +57,12 @@ pub struct BoundsIndex(kernel::BoundsIndex);
 impl BoundsIndex {
     /// Build a projected query index from the lower and upper bounds of each source.
     pub fn new(bounds: impl IntoIterator<Item = [Vec3; 2]>) -> Option<Self> {
-        let bounds = bounds
-            .into_iter()
-            .take(MAX_CURVES + 1)
-            .map(|[min, max]| kernel::Bounds {
-                min: vec3(min),
-                max: vec3(max),
-            })
-            .collect();
+        let bounds = bounds.into_iter().take(MAX_CURVES + 1).map(|[min, max]| kernel::Bounds { min: vec3(min), max: vec3(max) }).collect();
         kernel::BoundsIndex::new(bounds).map(Self)
     }
 
     /// Indices whose projected bounds lie within the pointer's pick radius.
-    pub fn candidates(
-        &self,
-        projection: Projection,
-        pixel: [f32; 2],
-        radius: f32,
-        limit: usize,
-    ) -> Option<Vec<usize>> {
+    pub fn candidates(&self, projection: Projection, pixel: [f32; 2], radius: f32, limit: usize) -> Option<Vec<usize>> {
         self.0.candidates(projection, pixel, radius, limit)
     }
 }
@@ -98,21 +74,14 @@ pub fn curve_hits(
     radius: f32,
     evaluate: impl Fn(f64) -> Option<Vec3>,
 ) -> impl Iterator<Item = (f32, f64, Vec3)> {
-    kernel::curve_hits(projection, pixel, radius, |fraction| {
-        evaluate(fraction).map(vec3)
-    })
-    .into_iter()
-    .map(|hit| (hit.distance2, hit.fraction, record_vec3(hit.point)))
+    kernel::curve_hits(projection, pixel, radius, |fraction| evaluate(fraction).map(vec3))
+        .into_iter()
+        .map(|hit| (hit.distance2, hit.fraction, record_vec3(hit.point)))
 }
 
 /// Squared screen distance and the world witness for the projected segment's nearest point.
-pub fn segment_hit(
-    projection: Projection,
-    pixel: [f32; 2],
-    segment: [Vec3; 2],
-) -> Option<(f32, Vec3)> {
-    kernel::segment_hit(projection, pixel, segment.map(vec3))
-        .map(|hit| (hit.distance2, record_vec3(hit.point)))
+pub fn segment_hit(projection: Projection, pixel: [f32; 2], segment: [Vec3; 2]) -> Option<(f32, Vec3)> {
+    kernel::segment_hit(projection, pixel, segment.map(vec3)).map(|hit| (hit.distance2, record_vec3(hit.point)))
 }
 
 /// Depth and ray geometry for occlusion of an exact source point.
@@ -126,32 +95,13 @@ impl Visibility {
 
     /// Exact-point ray and depth, used with independently displayed context bodies.
     pub fn context_ray(&self) -> (Vec3, Vec3, f64) {
-        (
-            record_vec3(self.0.origin),
-            record_vec3(self.0.direction),
-            self.0.context_depth,
-        )
+        (record_vec3(self.0.origin), record_vec3(self.0.direction), self.0.context_depth)
     }
 }
 
 /// Prepare visibility tests using the original ray and the origin of a nearby screen ray.
-pub fn visibility(
-    point: Vec3,
-    origin: Vec3,
-    direction: Vec3,
-    nearby: Vec3,
-    fit: f64,
-    perspective: bool,
-) -> Option<Visibility> {
-    kernel::visibility(
-        vec3(point),
-        vec3(origin),
-        vec3(direction),
-        vec3(nearby),
-        fit,
-        perspective,
-    )
-    .map(Visibility)
+pub fn visibility(point: Vec3, origin: Vec3, direction: Vec3, nearby: Vec3, fit: f64, perspective: bool) -> Option<Visibility> {
+    kernel::visibility(vec3(point), vec3(origin), vec3(direction), vec3(nearby), fit, perspective).map(Visibility)
 }
 
 /// Whether a context hit precedes the point by more than arithmetic roundoff.

@@ -6,7 +6,7 @@
 //! part's material within it is the ring the chamfer takes off the bore as it was before it
 //! was threaded and nothing else, and cuts it.
 
-use solidcore::blend::rim_cone::{plan, threaded_rim, RimCone};
+use solidcore::blend::rim_cone::{RimCone, plan, threaded_rim};
 use solidcore::math::{Point3, Vec3};
 use solidcore::topology::{Brep, EdgeId};
 
@@ -14,7 +14,7 @@ use super::done;
 use crate::body::{Body, Contract, Expect, Proof};
 use crate::boolean::boolean;
 use crate::session::{read_body, with_body};
-use crate::sweep::{revolve, Curve};
+use crate::sweep::{Curve, revolve};
 use crate::{BooleanOp, Error, FitKind, Result, RoomReason};
 
 /// The equal chamfer of `body`'s edges `edges` (through `order`, or the body's own edge order),
@@ -67,12 +67,7 @@ pub(super) fn chamfer_by_cone(
         let Some(rim) = threaded_rim(b, &picked)? else {
             return Ok(Ok(None));
         };
-        let on_rim: Vec<usize> = edges
-            .iter()
-            .zip(&picked)
-            .filter(|(_, e)| rim.contains(e))
-            .map(|(&i, _)| i)
-            .collect();
+        let on_rim: Vec<usize> = edges.iter().zip(&picked).filter(|(_, e)| rim.contains(e)).map(|(&i, _)| i).collect();
         Ok(Ok::<_, Error>(Some(on_rim)))
     })??;
     let Some(edges) = threaded else {
@@ -87,9 +82,7 @@ pub(super) fn chamfer_by_cone(
         (copy, None, seen)
     };
     let planned = with_body("chamfer_by_cone", &snapshot, |k, b| {
-        let edge_order = copied_order
-            .as_ref()
-            .map_or_else(|| b.edge_list().to_vec(), |o| o.edges.clone());
+        let edge_order = copied_order.as_ref().map_or_else(|| b.edge_list().to_vec(), |o| o.edges.clone());
         let Some(picked) = picked(b, &edge_order, edges) else {
             return Ok(Ok(None));
         };
@@ -104,16 +97,7 @@ pub(super) fn chamfer_by_cone(
     };
     // from here the plan applies: this is the rim's one construction, and where it does not
     // build that is the answer, refused or failed with its own reason
-    cut_by_cone(
-        body,
-        snapshot,
-        seen,
-        &cone,
-        expect,
-        contract,
-        Within::OnlyTheRing,
-    )
-    .map(Some)
+    cut_by_cone(body, snapshot, seen, &cone, expect, contract, Within::OnlyTheRing).map(Some)
 }
 
 /// The chamfer of a thread's end on `body`, the cut by its cone ([`RimCone::at_end`]): the
@@ -148,18 +132,7 @@ pub fn chamfer_end_by_cone(
     let planned = with_body("chamfer_end_by_cone", &snapshot, |k, b| {
         let [x, y, z] = centre;
         let [ax, ay, az] = axis;
-        let Some(cone) = RimCone::at_end(
-            k,
-            b,
-            Point3::new(x, y, z),
-            Vec3::new(ax, ay, az),
-            radius,
-            distance,
-            depth,
-            bore,
-            wall,
-        )?
-        else {
+        let Some(cone) = RimCone::at_end(k, b, Point3::new(x, y, z), Vec3::new(ax, ay, az), radius, distance, depth, bore, wall)? else {
             return Ok(Ok(None));
         };
         let expect = Expect::under(k, b, Proof::default(), contract)?;
@@ -168,15 +141,7 @@ pub fn chamfer_end_by_cone(
     let Some((cone, expect)) = planned else {
         return Err(Error::Argument);
     };
-    cut_by_cone(
-        body,
-        snapshot,
-        seen,
-        &cone,
-        expect,
-        contract,
-        Within::TheThreadsOwn,
-    )
+    cut_by_cone(body, snapshot, seen, &cone, expect, contract, Within::TheThreadsOwn)
 }
 
 /// What the part's material within a cone's section must be for its cut to be taken.
@@ -201,26 +166,14 @@ enum Within {
 ///
 /// # Errors
 /// As [`chamfer_by_cone`] once its plan applies.
-fn cut_by_cone(
-    body: &Body,
-    snapshot: Body,
-    seen: u64,
-    cone: &RimCone,
-    expect: Expect,
-    contract: Contract,
-    held: Within,
-) -> Result<Vec<usize>> {
+fn cut_by_cone(body: &Body, snapshot: Body, seen: u64, cone: &RimCone, expect: Expect, contract: Contract, held: Within) -> Result<Vec<usize>> {
     let cutter = tool(cone)?;
     if held == Within::OnlyTheRing {
         let Some(within) = boolean(snapshot.copy()?, cutter.copy()?, BooleanOp::Intersect)? else {
-            return Err(Error::Unsupported(
-                "the cone of a threaded rim's chamfer holds none of the part",
-            ));
+            return Err(Error::Unsupported("the cone of a threaded rim's chamfer holds none of the part"));
         };
         let alone = cone.takes_only_the_ring(within.volume(1e-8)?)
-            && read_body("chamfer_by_cone", &within, |_, b| {
-                Ok(Ok::<_, Error>(cone.holds_only_the_ring(b)?))
-            })??;
+            && read_body("chamfer_by_cone", &within, |_, b| Ok(Ok::<_, Error>(cone.holds_only_the_ring(b)?)))??;
         if !alone {
             let p = cone.at([cone.radius, 0.0]);
             return Err(Error::TooLarge {
@@ -235,9 +188,7 @@ fn cut_by_cone(
         }
     }
     let Some(out) = boolean(snapshot, cutter, BooleanOp::Subtract)? else {
-        return Err(Error::Unsupported(
-            "the cut of a threaded rim's chamfer leaves none of the part",
-        ));
+        return Err(Error::Unsupported("the cut of a threaded rim's chamfer leaves none of the part"));
     };
     let made: Vec<usize> = with_body("chamfer_by_cone", &out, |k, b| {
         if let Err(e) = done(k, b, expect, contract)? {
@@ -247,9 +198,7 @@ fn cut_by_cone(
     })??;
     // a thread's end whose cone the part's own end already clears takes nothing more
     if made.is_empty() && held == Within::OnlyTheRing {
-        return Err(Error::Unsupported(
-            "the cut of a threaded rim's chamfer made no face on its cone",
-        ));
+        return Err(Error::Unsupported("the cut of a threaded rim's chamfer made no face on its cone"));
     }
     if !body.take_from_unchanged(&out, seen) {
         return Err(Error::ChangedMeanwhile);
@@ -282,19 +231,13 @@ fn tool(cone: &RimCone) -> Result<Body> {
     });
     let line = |start: [f64; 3], end: [f64; 3]| Curve::Line { start, end };
     let (o, n) = (cone.centre, cone.axis);
-    revolve(
-        &[line(a, b), line(b, c), line(c, a)],
-        [o.x, o.y, o.z],
-        [n.x, n.y, n.z],
-        std::f64::consts::TAU,
-        true,
-    )
+    revolve(&[line(a, b), line(b, c), line(c, a)], [o.x, o.y, o.z], [n.x, n.y, n.z], std::f64::consts::TAU, true)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::blend::{blend, Blend, Corners};
+    use crate::blend::{Blend, Corners, blend};
     use crate::session;
 
     /// A rod of radius 6, 3.5 long, threaded M12 x 1.75 as in `stitch`'s
@@ -307,28 +250,9 @@ mod tests {
         let (root, out) = (5.0527847146107705, 6.0875);
         let flank = 0.5973931485540923;
         let (low, high) = (-pitch - pitch / 8.0, -pitch + pitch / 8.0);
-        let corners = [
-            [0.0, root, low],
-            [0.0, out, low - flank],
-            [0.0, out, high + flank],
-            [0.0, root, high],
-        ];
-        let groove: Vec<Curve> = (0..4)
-            .map(|i| Curve::Line {
-                start: corners[i],
-                end: corners[(i + 1) % 4],
-            })
-            .collect();
-        let tool = crate::sweep::screw_sweep(
-            &groove,
-            [0.0, 0.0, -pitch],
-            [0.0, 0.0, 1.0],
-            pitch,
-            3.5,
-            None,
-            pitch / 1e4,
-        )
-        .unwrap();
+        let corners = [[0.0, root, low], [0.0, out, low - flank], [0.0, out, high + flank], [0.0, root, high]];
+        let groove: Vec<Curve> = (0..4).map(|i| Curve::Line { start: corners[i], end: corners[(i + 1) % 4] }).collect();
+        let tool = crate::sweep::screw_sweep(&groove, [0.0, 0.0, -pitch], [0.0, 0.0, 1.0], pitch, 3.5, None, pitch / 1e4).unwrap();
         let rod = crate::make_cylinder([0.0; 3], 6.0, 2.0 * pitch).unwrap();
         boolean(rod, tool, BooleanOp::Subtract).unwrap().unwrap()
     }
@@ -344,33 +268,16 @@ mod tests {
         let rim = (0..edges)
             .find(|&i| {
                 let copy = rod.copy().unwrap();
-                matches!(
-                    chamfer_by_cone(&copy, None, &[i], &[d], Contract::Closed),
-                    Ok(Some(_))
-                )
+                matches!(chamfer_by_cone(&copy, None, &[i], &[d], Contract::Closed), Ok(Some(_)))
             })
             .expect("an edge of the rod's rim takes the cone's chamfer");
         let before = rod.volume(1e-8).unwrap();
         // the cone's helper alone takes the edge twice (the whole rim): `blend` must refuse
         // the repeat before it reaches the helper
         let helper = rod.copy().unwrap();
-        assert!(matches!(
-            chamfer_by_cone(&helper, None, &[rim, rim], &[d, d], Contract::Closed),
-            Ok(Some(_))
-        ));
+        assert!(matches!(chamfer_by_cone(&helper, None, &[rim, rim], &[d, d], Contract::Closed), Ok(Some(_))));
         let twice = rod.copy().unwrap();
-        assert_eq!(
-            blend(
-                &twice,
-                Blend::Chamfer,
-                &[rim, rim],
-                &[d],
-                &[],
-                Corners::Filled
-            )
-            .unwrap_err(),
-            Error::Argument
-        );
+        assert_eq!(blend(&twice, Blend::Chamfer, &[rim, rim], &[d], &[], Corners::Filled).unwrap_err(), Error::Argument);
         assert_eq!(twice.volume(1e-8).unwrap(), before);
         let once = rod.copy().unwrap();
         blend(&once, Blend::Chamfer, &[rim], &[d], &[], Corners::Filled).unwrap();

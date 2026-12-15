@@ -39,36 +39,32 @@
 //! (a native null dereference) is an input error. No recursion.
 
 use super::finish::FinishAccess;
-use super::{invalid, FilletObject, FilletSession};
+use super::{FilletObject, FilletSession, invalid};
 use crate::blend::fillet_executive::p3::FilletFinishAccess;
 use crate::blend::fillet_geom::p1::{FilletGeomType, FilletSurfaceStorage};
-use crate::boolean::merge::p4::{notification_key, KernelManifoldIntersector};
+use crate::boolean::merge::p4::{KernelManifoldIntersector, notification_key};
 use crate::curve::curve::Curve;
 use crate::error::blend::BlendFailure;
-use crate::error::{EntityRef, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
-use crate::geom::attribute::{ids, Attribute, AttributeValue, Behavior, ObjectKey};
-use crate::geom::context::{MarkLock, MarkType, ALL_MARKS};
+use crate::error::{EntityRef, Failure, Result, SM_ERR_NULL_POINTER, SolidError};
+use crate::geom::attribute::{Attribute, AttributeValue, Behavior, ObjectKey, ids};
+use crate::geom::context::{ALL_MARKS, MarkLock, MarkType};
 use crate::geom::object::ObjectRef;
 use crate::geom::tol::Relation;
 use crate::kernel::Kernel;
-use crate::math::{Point2, Vec3, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point2, Vec3};
 use crate::nurbs::knots::Side;
 use crate::sweep::topology_sweep::access::SweepAccess;
 use crate::sweep::topology_sweep::store::{SweepIdentities, SweepStore};
 use crate::topology::brep::p3::{seed_records, topology_ref};
 use crate::topology::brep::{p1, p2, p5};
-use crate::topology::{
-    edgeuse, face, vertex, Brep, BrepId, EdgeId, FaceId, NamingScheme, RegionId,
-};
+use crate::topology::{Brep, BrepId, EdgeId, FaceId, NamingScheme, RegionId, edgeuse, face, vertex};
 
 const OP: &str = "blend::fillet_executive::session::piecewise";
 
 /// A reviewed defect for something of the merge or of the body it built that the kernel
 /// made and should be there, `why` saying why (status `SM_ERR_NULL_POINTER`, upstream `NER`).
 fn null_defect(why: &'static str) -> SolidError {
-    Failure::new(OP, BlendFailure::Defect { why })
-        .with_status(SM_ERR_NULL_POINTER)
-        .into_error()
+    Failure::new(OP, BlendFailure::Defect { why }).with_status(SM_ERR_NULL_POINTER).into_error()
 }
 
 /// A face of the target without a surface ([`BlendFailure::FaceHasNoSurface`] at the face;
@@ -78,10 +74,7 @@ fn null_defect(why: &'static str) -> SolidError {
 /// merge moves or splits faces together with their surfaces, so a face here without one is
 /// one of the caller's faces.
 fn face_without_surface(face: FaceId) -> SolidError {
-    Failure::new(OP, BlendFailure::FaceHasNoSurface)
-        .with_status(SM_ERR_NULL_POINTER)
-        .at(EntityRef::Face(face))
-        .into_error()
+    Failure::new(OP, BlendFailure::FaceHasNoSurface).with_status(SM_ERR_NULL_POINTER).at(EntityRef::Face(face)).into_error()
 }
 
 /// Why a face use of the merged body has its mate and shell: a face is made with a pair of
@@ -115,10 +108,7 @@ impl PiecewiseIdentities {
     /// store allocated (the target's and intermediate body's curves all carry their
     /// actual identities before adoption).
     fn face_brep_curve(brep: BrepId, edge: EdgeId, type_code: i64) -> ObjectRef {
-        ObjectRef {
-            type_code,
-            key: notification_key(brep.index().saturating_add(1), true, EntityRef::Edge(edge)).key,
-        }
+        ObjectRef { type_code, key: notification_key(brep.index().saturating_add(1), true, EntityRef::Edge(edge)).key }
     }
 }
 
@@ -127,11 +117,7 @@ impl SweepIdentities for PiecewiseIdentities {
         match self.body(brep) {
             Some((serial, key)) => {
                 let identity = topology_ref(serial, entity);
-                if matches!(entity, EntityRef::Brep(_)) {
-                    ObjectRef { key, ..identity }
-                } else {
-                    identity
-                }
+                if matches!(entity, EntityRef::Brep(_)) { ObjectRef { key, ..identity } } else { identity }
             }
             None => notification_key(brep.index().saturating_add(1), false, entity),
         }
@@ -158,30 +144,19 @@ impl SweepIdentities for PiecewiseIdentities {
     }
     fn curve(&self, brep: BrepId, edge: EdgeId, curve: &Curve) -> ObjectRef {
         // the actual Curve identity (issued before adoption, or at construction)
-        curve.notify_key().map_or_else(
-            || Self::face_brep_curve(brep, edge, curve.type_code()),
-            |key| ObjectRef {
-                key,
-                type_code: curve.type_code(),
-            },
-        )
+        curve.notify_key().map_or_else(|| Self::face_brep_curve(brep, edge, curve.type_code()), |key| ObjectRef { key, type_code: curve.type_code() })
     }
     fn new_curve(&self, _brep: BrepId, _edge: EdgeId, _type_code: i64) -> Result<ObjectRef> {
         // A split curve takes its actual identity when it is constructed
         // (`actual_curve_identities`); no edge slot names a curve object.
-        Err(invalid(
-            "a new piecewise merge curve takes its actual identity at construction",
-        ))
+        Err(invalid("a new piecewise merge curve takes its actual identity at construction"))
     }
     fn actual_curve_identities(&self) -> bool {
         true
     }
     fn source_lists(&self, brep: BrepId, region: RegionId) -> Result<[ObjectRef; 2]> {
         let namespace = u64::from(brep.index().saturating_add(1));
-        Ok([13_u64, 14].map(|kind| ObjectRef {
-            type_code: 0,
-            key: ObjectKey((namespace << 37) | (kind << 32) | u64::from(region.index())),
-        }))
+        Ok([13_u64, 14].map(|kind| ObjectRef { type_code: 0, key: ObjectKey((namespace << 37) | (kind << 32) | u64::from(region.index())) }))
     }
 }
 
@@ -190,10 +165,7 @@ impl SweepIdentities for PiecewiseIdentities {
 /// is adopted by the merge's store. Owners, geometry and naming are untouched: the
 /// native operands enter `PiecewiseMerge` as they are, and the store names each
 /// existing curve by this identity ([`PiecewiseIdentities::curve`]).
-fn issue_actual_curve_identities(
-    context: &mut crate::geom::context::Context,
-    b: &mut Brep,
-) -> Result<()> {
+fn issue_actual_curve_identities(context: &mut crate::geom::context::Context, b: &mut Brep) -> Result<()> {
     let edges: Vec<EdgeId> = b.edges().ids().collect();
     for edge in edges {
         crate::topology::brep::p3::edge_curve_identity(context, b, edge)?;
@@ -205,21 +177,13 @@ fn issue_actual_curve_identities(
 /// (their UV trim curves) and faces under their session identity (`session`) is rebound to the same entity's
 /// identity in `b`'s naming (`to`): the owner is the same edge or face, only its
 /// key's namespace changes. Geometry owned under any other identity is untouched.
-pub(super) fn normalize_session_owners(
-    b: &mut Brep,
-    session: impl Fn(EntityRef) -> ObjectRef,
-    to: impl Fn(EntityRef) -> ObjectRef,
-) -> Result<()> {
+pub(super) fn normalize_session_owners(b: &mut Brep, session: impl Fn(EntityRef) -> ObjectRef, to: impl Fn(EntityRef) -> ObjectRef) -> Result<()> {
     crate::topology::brep::p3::rebind_geometry_owners(b, session, to)
 }
 
 /// The identity a B-rep of naming `naming` that records `recorded` for `e` owns `e`'s
 /// geometry under ([`Brep::owner_identity`]), `None` for an unknown scheme.
-pub(super) fn naming_owner(
-    naming: NamingScheme,
-    recorded: Option<ObjectRef>,
-    e: EntityRef,
-) -> Option<ObjectRef> {
+pub(super) fn naming_owner(naming: NamingScheme, recorded: Option<ObjectRef>, e: EntityRef) -> Option<ObjectRef> {
     match naming {
         NamingScheme::Unknown => None,
         naming => Some(crate::topology::owner_identity_of(naming, recorded, e)),
@@ -247,10 +211,7 @@ fn edgeuse_region_is_void(brep: &Brep, eu: Option<crate::topology::EdgeuseId>) -
         )
     })?;
     // pShell->GetRegion()->IsVoid() dereferences the region unchecked.
-    let region = brep
-        .shell(shell)?
-        .region
-        .ok_or_else(|| invalid("fillet edge use shell has no region"))?;
+    let region = brep.shell(shell)?.region.ok_or_else(|| invalid("fillet edge use shell has no region"))?;
     Ok(brep.region(region)?.is_void())
 }
 
@@ -280,13 +241,7 @@ fn target_surface(b: &Brep, serial: u64, face: FaceId) -> Result<Option<ObjectRe
     };
     let e = EntityRef::Face(face);
     let session = topology_ref(serial, e);
-    Ok(Some(
-        if surface == session || own_identities(b, e).contains(&surface) {
-            session
-        } else {
-            surface
-        },
-    ))
+    Ok(Some(if surface == session || own_identities(b, e).contains(&surface) { session } else { surface }))
 }
 
 impl FilletSession<'_> {
@@ -311,14 +266,8 @@ impl FilletSession<'_> {
         let region_key = |region| topology_ref(target_serial, EntityRef::Region(region)).key;
         for region in p1::regions(self.objects.target, None)? {
             let is_void = self.objects.target.region(region)?.is_void();
-            let h = self.objects.attributes.insert(Attribute::long(
-                ids::FILLET_REGIONMAP,
-                i64::from(is_void),
-                Behavior::Reference,
-            ))?;
-            self.objects
-                .attributes
-                .add_attribute(region_key(region), h)?;
+            let h = self.objects.attributes.insert(Attribute::long(ids::FILLET_REGIONMAP, i64::from(is_void), Behavior::Reference))?;
+            self.objects.attributes.add_attribute(region_key(region), h)?;
         }
 
         // Non-intersecting surface pairs (fillet surface, original surface).
@@ -328,13 +277,7 @@ impl FilletSession<'_> {
             let FilletObject::Solver(id) = solver else {
                 return Err(invalid("piecewise solver is not retained"));
             };
-            let solver = self
-                .objects
-                .solvers
-                .get(id.0 as usize)
-                .and_then(Option::as_ref)
-                .ok_or_else(|| invalid("piecewise solver absent"))?
-                .base();
+            let solver = self.objects.solvers.get(id.0 as usize).and_then(Option::as_ref).ok_or_else(|| invalid("piecewise solver absent"))?.base();
             let geoms = solver.fillet_geoms.clone();
             let first_edgeuse = solver.edgeuses.first().copied().flatten();
             for geom in geoms {
@@ -357,28 +300,14 @@ impl FilletSession<'_> {
                         )
                     })?;
                     let original = self.objects.pseudo.fillet_edge(rail)?.original_face();
-                    let original_surface = original
-                        .map(|face| target_surface(self.objects.target, target_serial, face))
-                        .transpose()?
-                        .flatten();
-                    let fillet_surface = fillet_face
-                        .map(|face| self.intermediate_surface(face))
-                        .transpose()?
-                        .flatten();
+                    let original_surface = original.map(|face| target_surface(self.objects.target, target_serial, face)).transpose()?.flatten();
+                    let fillet_surface = fillet_face.map(|face| self.intermediate_surface(face)).transpose()?.flatten();
                     // skip rails without original faces or surfaces
-                    let (Some(original_surface), Some(fillet_surface)) =
-                        (original_surface, fillet_surface)
-                    else {
+                    let (Some(original_surface), Some(fillet_surface)) = (original_surface, fillet_surface) else {
                         continue;
                     };
-                    let h = self.objects.attributes.insert(Attribute::long(
-                        ids::FILLET_EDGEMAP,
-                        i64::from(inside_fillet),
-                        Behavior::Reference,
-                    ))?;
-                    self.objects
-                        .attributes
-                        .add_attribute(fillet_surface.key, h)?;
+                    let h = self.objects.attributes.insert(Attribute::long(ids::FILLET_EDGEMAP, i64::from(inside_fillet), Behavior::Reference))?;
+                    self.objects.attributes.add_attribute(fillet_surface.key, h)?;
                     no_ssi.relate_pair(fillet_surface, original_surface)?;
                 }
             }
@@ -390,40 +319,21 @@ impl FilletSession<'_> {
                 return Err(invalid("piecewise corner is not retained"));
             };
             self.insert_corner_topology(k, corner)?;
-            let record = self
-                .objects
-                .corners
-                .get(id.0 as usize)
-                .ok_or_else(|| invalid("piecewise corner absent"))?;
+            let record = self.objects.corners.get(id.0 as usize).ok_or_else(|| invalid("piecewise corner absent"))?;
             let mut corner_surfaces = Vec::new();
             for index in 0..record.surfaces.len() {
-                corner_surfaces.push(
-                    record
-                        .surface_faces
-                        .get(index)
-                        .map(|&face| self.intermediate_surface(face))
-                        .transpose()?
-                        .flatten(),
-                );
+                corner_surfaces.push(record.surface_faces.get(index).map(|&face| self.intermediate_surface(face)).transpose()?.flatten());
             }
             if record.blending {
-                let vertex = record
-                    .vertex
-                    .ok_or_else(|| invalid("blending corner has no vertex"))?;
+                let vertex = record.vertex.ok_or_else(|| invalid("blending corner has no vertex"))?;
                 for face in vertex::faces(self.objects.target, vertex)? {
                     // skip fillet vertices not on an original face
-                    let Some(original_surface) =
-                        target_surface(self.objects.target, target_serial, face)?
-                    else {
+                    let Some(original_surface) = target_surface(self.objects.target, target_serial, face)? else {
                         continue;
                     };
                     for surface in corner_surfaces.iter().copied().flatten() {
                         no_ssi.relate_pair(surface, original_surface)?;
-                        let h = self.objects.attributes.insert(Attribute::long(
-                            ids::FILLET_VERTMAP,
-                            0,
-                            Behavior::Reference,
-                        ))?;
+                        let h = self.objects.attributes.insert(Attribute::long(ids::FILLET_VERTMAP, 0, Behavior::Reference))?;
                         self.objects.attributes.add_attribute(surface.key, h)?;
                     }
                 }
@@ -433,9 +343,7 @@ impl FilletSession<'_> {
                 let Some(face) = self.objects.pseudo.fillet_edge(edge)?.original_face() else {
                     continue;
                 };
-                let Some(original_surface) =
-                    target_surface(self.objects.target, target_serial, face)?
-                else {
+                let Some(original_surface) = target_surface(self.objects.target, target_serial, face)? else {
                     continue;
                 };
                 for surface in corner_surfaces.iter().copied().flatten() {
@@ -444,15 +352,8 @@ impl FilletSession<'_> {
             }
         }
 
-        let other_tolerance = self
-            .objects
-            .intermediate
-            .as_ref()
-            .ok_or_else(|| invalid("intermediate body is not allocated"))?
-            .tolerance();
-        self.executive
-            .intersector
-            .set_this_approx_tol_3d(other_tolerance);
+        let other_tolerance = self.objects.intermediate.as_ref().ok_or_else(|| invalid("intermediate body is not allocated"))?.tolerance();
+        self.executive.intersector.set_this_approx_tol_3d(other_tolerance);
         self.piecewise_merge(k, &no_ssi)?;
 
         // increment and lock an unlocked mark, held until the function returns
@@ -465,20 +366,14 @@ impl FilletSession<'_> {
             let target = &mut *self.objects.target;
             let mut keep = Vec::new();
             for region in p1::regions(target, None)? {
-                if target.region(region)?.is_void() == 0 && target.infinite_region() != Some(region)
-                {
+                if target.region(region)?.is_void() == 0 && target.infinite_region() != Some(region) {
                     keep.push(region);
                 }
             }
             if !keep.is_empty() || !manifold_solid {
                 p5::make_manifold(k, target, Some(&keep), false)?;
                 // remove any new topological edges and vertices
-                p5::remove_topological_edges_and_vertices(
-                    k,
-                    target,
-                    Some(&original_edges),
-                    Some(&original_vertices),
-                )?;
+                p5::remove_topological_edges_and_vertices(k, target, Some(&original_edges), Some(&original_vertices))?;
             }
             // clean up: delete m_pFilletBrep
             FinishAccess(&mut self.objects).finish_delete_brep(k, FilletObject::IntermediateBrep)
@@ -490,26 +385,15 @@ impl FilletSession<'_> {
 
     /// The surface identity of an intermediate face.
     fn intermediate_surface(&self, face: FaceId) -> Result<Option<ObjectRef>> {
-        let body = self
-            .objects
-            .intermediate
-            .as_ref()
-            .ok_or_else(|| invalid("intermediate body is not allocated"))?;
+        let body = self.objects.intermediate.as_ref().ok_or_else(|| invalid("intermediate body is not allocated"))?;
         surface_of(body, face)
     }
 
     /// `PiecewiseMerge(&no_ssi, TRUE, TRUE, pResult)` on the executive's merge, with
     /// the target as `m_vTI.m_pBrep` and the intermediate body as `m_vTI.m_pOther`.
-    fn piecewise_merge(
-        &mut self,
-        k: &mut Kernel,
-        no_ssi: &Relation<ObjectRef, ObjectRef>,
-    ) -> Result<()> {
+    fn piecewise_merge(&mut self, k: &mut Kernel, no_ssi: &Relation<ObjectRef, ObjectRef>) -> Result<()> {
         // The first surface query of m_pOther has no effect (it is overwritten).
-        self.with_insertion_geometry(k, |k, ti, geometry| {
-            ti.intersect_insert_relate(k, geometry, FilletObject::Intersector)
-                .map(|_| ())
-        })?;
+        self.with_insertion_geometry(k, |k, ti, geometry| ti.intersect_insert_relate(k, geometry, FilletObject::Intersector).map(|_| ()))?;
         let tolerance = self.executive.intersector.this_approx_tol_3d();
         let angle = self.executive.intersector.this_ang_tol_rad();
         let ignore_tangency = self.executive.intersector.ignore_tangency;
@@ -521,11 +405,7 @@ impl FilletSession<'_> {
             .ok_or_else(|| invalid("intermediate body is not allocated"))?
             .notify_serial()
             .ok_or_else(|| invalid("intermediate body has no kernel identity"))?;
-        let mut intermediate = self
-            .objects
-            .intermediate
-            .take()
-            .ok_or_else(|| invalid("intermediate body is not allocated"))?;
+        let mut intermediate = self.objects.intermediate.take().ok_or_else(|| invalid("intermediate body is not allocated"))?;
         let mut target = std::mem::take(&mut *self.objects.target);
         // Both operands enter the store as they are, with their actual curve
         // identities issued; the store's Boolean binds the geometry it creates to
@@ -538,56 +418,33 @@ impl FilletSession<'_> {
         let session_owner = |e| topology_ref(target_serial, e);
         let issued = issue_actual_curve_identities(&mut k.context, &mut target)
             .and_then(|()| issue_actual_curve_identities(&mut k.context, &mut intermediate));
-        let identities = PiecewiseIdentities {
-            target: (self.objects.target_serial, target.key()),
-            intermediate: (intermediate_serial, intermediate.key()),
-        };
+        let identities =
+            PiecewiseIdentities { target: (self.objects.target_serial, target.key()), intermediate: (intermediate_serial, intermediate.key()) };
         let mut next_handle = 0;
-        let mut store = SweepStore::new(
-            &identities,
-            &mut self.objects.notification_records,
-            &mut self.objects.attributes,
-            &mut next_handle,
-        );
+        let mut store = SweepStore::new(&identities, &mut self.objects.notification_records, &mut self.objects.attributes, &mut next_handle);
         let mut bodies = (Some(target), Some(std::mem::take(&mut intermediate)));
         let context = store.register_kernel(k);
         let result = (|| {
             issued?;
             let context = context?;
-            let target = bodies.0.take().ok_or_else(|| {
-                null_defect(
-                    "the target body moved into the merge's store is gone: it is moved there once",
-                )
-            })?;
+            let target =
+                bodies.0.take().ok_or_else(|| null_defect("the target body moved into the merge's store is gone: it is moved there once"))?;
             let id = store.adopt_brep(context, target)?;
             if id != TARGET {
                 return Err(invalid("target store handle"));
             }
-            let other = bodies
-                .1
-                .take()
-                .ok_or_else(|| {
-                    null_defect(
-                        "the intermediate body moved into the merge's store is gone: it is moved there once",
-                    )
-                })?;
+            let other =
+                bodies.1.take().ok_or_else(|| null_defect("the intermediate body moved into the merge's store is gone: it is moved there once"))?;
             let id = store.adopt_brep(context, other)?;
             if id != INTERMEDIATE {
                 return Err(invalid("intermediate store handle"));
             }
-            store.with_merge(
-                TARGET,
-                TARGET,
-                INTERMEDIATE,
-                tolerance,
-                angle,
-                |s, merge| {
-                    let intersector = s.merge_intersector_mut(merge)?;
-                    intersector.set_ignore_tangency(ignore_tangency);
-                    intersector.set_doing_fillets(doing_fillets);
-                    s.piecewise_merge_related_skipping(merge, Some(no_ssi), true, true)
-                },
-            )
+            store.with_merge(TARGET, TARGET, INTERMEDIATE, tolerance, angle, |s, merge| {
+                let intersector = s.merge_intersector_mut(merge)?;
+                intersector.set_ignore_tangency(ignore_tangency);
+                intersector.set_doing_fillets(doing_fillets);
+                s.piecewise_merge_related_skipping(merge, Some(no_ssi), true, true)
+            })
         })();
         // Both bodies return to the session, also after an error.
         let target = store.take_brep(TARGET).ok().or(bodies.0);
@@ -610,12 +467,7 @@ impl FilletSession<'_> {
 
     /// The void flags of the regions the merged fillet faces bound (2802-2856), then
     /// the removal of the fillet map attributes from the target's surfaces.
-    fn set_fillet_region_void_flags(
-        &mut self,
-        k: &Kernel,
-        mark: MarkType,
-        region_key: impl Fn(RegionId) -> ObjectKey,
-    ) -> Result<()> {
+    fn set_fillet_region_void_flags(&mut self, k: &Kernel, mark: MarkType, region_key: impl Fn(RegionId) -> ObjectKey) -> Result<()> {
         let serial = self.objects.target_serial;
         let target = &mut *self.objects.target;
         let attributes = &mut self.objects.attributes;
@@ -627,19 +479,12 @@ impl FilletSession<'_> {
             let Some(surface_key) = target_surface(target, serial, f)?.map(|s| s.key) else {
                 return Err(face_without_surface(f));
             };
-            if attributes
-                .find_attribute(surface_key, ids::FILLET_EDGEMAP)
-                .is_none()
-            {
+            if attributes.find_attribute(surface_key, ids::FILLET_EDGEMAP).is_none() {
                 continue;
             }
             let domain = face::p2::uv_domain(target, f)?;
             let uv: Point2 = domain.evaluate(0.5, 0.5);
-            let surface = target
-                .face(f)?
-                .surface
-                .as_ref()
-                .ok_or_else(|| face_without_surface(f))?;
+            let surface = target.face(f)?.surface.as_ref().ok_or_else(|| face_without_surface(f))?;
             let normal: Vec3 = surface.evaluate_normal(k, uv, Side::Left, Side::Left)?;
             let [_, _, _, _, _, dvv] = surface.evaluate_2nd_derivatives(k, uv, true, true)?;
             let mut faceuse = face::p2::upward_faceuse(target, f)?.ok_or_else(|| {
@@ -653,31 +498,19 @@ impl FilletSession<'_> {
                 continue;
             }
             if normal.dot(dvv) > 0.0 {
-                faceuse = target
-                    .faceuse(faceuse)?
-                    .mate
-                    .ok_or_else(|| null_defect(FACEUSE_LINKS))?;
+                faceuse = target.faceuse(faceuse)?.mate.ok_or_else(|| null_defect(FACEUSE_LINKS))?;
             }
             let region_of = |fu| -> Result<Option<RegionId>> {
-                let shell = target
-                    .faceuse(fu)?
-                    .shell
-                    .ok_or_else(|| null_defect(FACEUSE_LINKS))?;
+                let shell = target.faceuse(fu)?.shell.ok_or_else(|| null_defect(FACEUSE_LINKS))?;
                 Ok(target.shell(shell)?.region)
             };
             let region = region_of(faceuse)?;
-            let mate = target
-                .faceuse(faceuse)?
-                .mate
-                .ok_or_else(|| null_defect(FACEUSE_LINKS))?;
+            let mate = target.faceuse(faceuse)?.mate.ok_or_else(|| null_defect(FACEUSE_LINKS))?;
             if region_of(mate)? == region {
                 continue;
             }
             let region = region.ok_or_else(|| invalid("fillet faceuse shell has no region"))?;
-            if records
-                .get(&region_key(region))
-                .is_some_and(|record| record.is_marked(&k.context, mark))
-            {
+            if records.get(&region_key(region)).is_some_and(|record| record.is_marked(&k.context, mark)) {
                 continue;
             }
             let h = attributes
@@ -688,12 +521,8 @@ impl FilletSession<'_> {
                 _ => return Err(invalid("region-map attribute is not a long")),
             };
             let inside_fillet = is_void == 0;
-            records
-                .or_default(region_key(region))
-                .mark(Some(&k.context), mark);
-            target
-                .region_mut(region)?
-                .set_is_void(i32::from(inside_fillet));
+            records.or_default(region_key(region)).mark(Some(&k.context), mark);
+            target.region_mut(region)?.set_is_void(i32::from(inside_fillet));
         }
         // Now clean up attributes
         for &f in &faces {
@@ -718,20 +547,11 @@ mod tests {
     #[test]
     fn piecewise_merge_fillets_one_box_edge() {
         let mut k = Kernel::default();
-        let mut target = crate::primitive::api_primitives::create_box(
-            &mut k,
-            Point3::new(0.0, 0.0, 0.0),
-            10.0,
-            20.0,
-            30.0,
-        )
-        .unwrap();
+        let mut target = crate::primitive::api_primitives::create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 10.0, 20.0, 30.0).unwrap();
         let edges = p1::edges(&target, None).unwrap();
         {
             let mut session = FilletSession::new(&mut k, &mut target).unwrap();
-            session
-                .prepare_constant_radius_edges(&mut k, &edges[..1], 0.5, 1, 1, 1.0)
-                .unwrap();
+            session.prepare_constant_radius_edges(&mut k, &edges[..1], 0.5, 1, 1, 1.0).unwrap();
             session.set_do_piecewise_merge(true);
             session.do_fillet(&mut k).unwrap();
         }
@@ -745,16 +565,12 @@ mod tests {
     #[test]
     fn piecewise_void_flags_claim_and_release_a_real_mark() {
         let mut k = Kernel::default();
-        let mut target =
-            crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 10.0, 20.0, 30.0)
-                .unwrap();
+        let mut target = crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 10.0, 20.0, 30.0).unwrap();
         let edges = p1::edges(&target, None).unwrap();
         let before = k.context.current_mark(MarkType::Mark);
         {
             let mut session = FilletSession::new(&mut k, &mut target).unwrap();
-            session
-                .prepare_constant_radius_edges(&mut k, &edges[..1], 0.5, 1, 1, 1.0)
-                .unwrap();
+            session.prepare_constant_radius_edges(&mut k, &edges[..1], 0.5, 1, 1, 1.0).unwrap();
             session.set_do_piecewise_merge(true);
             session.do_fillet(&mut k).unwrap();
             assert!(session.objects.intermediate.is_none());
@@ -771,42 +587,19 @@ mod tests {
     #[test]
     fn piecewise_registration_preserves_original_issued_curve_owner() {
         let mut k = Kernel::default();
-        let mut target =
-            crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 10.0, 20.0, 30.0)
-                .unwrap();
+        let mut target = crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 10.0, 20.0, 30.0).unwrap();
         let session = FilletSession::new(&mut k, &mut target).unwrap();
         let serial = session.objects.target_serial;
         let edge = p1::edges(session.objects.target, None)
             .unwrap()
             .into_iter()
             .find(|&edge| {
-                let owner = session
-                    .objects
-                    .target
-                    .edge(edge)
-                    .unwrap()
-                    .curve
-                    .as_ref()
-                    .unwrap()
-                    .owner();
+                let owner = session.objects.target.edge(edge).unwrap().curve.as_ref().unwrap().owner();
                 owner.is_some() && owner != Some(topology_ref(serial, EntityRef::Edge(edge)))
             })
             .expect("the real primitive retains its producer owner before merge registration");
-        let original_identity = crate::topology::brep::p3::edge_curve_identity(
-            &mut k.context,
-            session.objects.target,
-            edge,
-        )
-        .unwrap()
-        .unwrap();
-        let original_curve = session
-            .objects
-            .target
-            .edge(edge)
-            .unwrap()
-            .curve
-            .as_ref()
-            .unwrap();
+        let original_identity = crate::topology::brep::p3::edge_curve_identity(&mut k.context, session.objects.target, edge).unwrap().unwrap();
+        let original_curve = session.objects.target.edge(edge).unwrap().curve.as_ref().unwrap();
         let original_owner = original_curve.owner();
         let parameter = original_curve.natural_interval().evaluate(0.5);
         let original_point = original_curve.evaluate_point(&k, parameter).unwrap();
@@ -816,23 +609,12 @@ mod tests {
         // Exact production call at piecewise_merge's pre-adoption boundary.
         issue_actual_curve_identities(&mut k.context, session.objects.target).unwrap();
 
-        let current_curve = session
-            .objects
-            .target
-            .edge(edge)
-            .unwrap()
-            .curve
-            .as_ref()
-            .unwrap();
+        let current_curve = session.objects.target.edge(edge).unwrap().curve.as_ref().unwrap();
         assert_eq!(current_curve.notify_key(), Some(original_identity.key));
-        assert_eq!(
-            current_curve.evaluate_point(&k, parameter).unwrap(),
-            original_point
-        );
+        assert_eq!(current_curve.evaluate_point(&k, parameter).unwrap(), original_point);
         assert_eq!(session.objects.target.key(), original_body_key);
         assert_eq!(session.objects.target.naming(), original_naming);
         eprintln!("actual_curve={original_identity:?} original_owner={original_owner:?} registration_owner={:?}", current_curve.owner());
-        assert_eq!(current_curve.owner(), original_owner,
-            "registering the existing target must not rewrite the same actual curve's producer owner");
+        assert_eq!(current_curve.owner(), original_owner, "registering the existing target must not rewrite the same actual curve's producer owner");
     }
 }

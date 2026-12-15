@@ -94,9 +94,7 @@ pub mod uv {
 mod tests {
     use super::basis::{Side, basis_derivatives, binomial, local_basis, local_basis_array};
     use super::partials::{MAX_PARTIAL_ORDER, orders, tabulate, trig_derivative};
-    use super::uv::{
-        Starts, closed, closed_curve, collapsed, domain, project, project_with, unwrap,
-    };
+    use super::uv::{Starts, closed, closed_curve, collapsed, domain, project, project_with, unwrap};
     use super::{MAX_EVAL_KNOTS, MAX_EVAL_POINTS, MAX_SPLINE_DEGREE, Vec3, basis_ders, span_of};
     use crate::{EvalCurve, EvalSurface};
 
@@ -107,11 +105,7 @@ mod tests {
     #[test]
     fn the_basis_is_the_kernels() {
         assert_eq!(MAX_SPLINE_DEGREE, solidcore_record::brep::MAX_SPLINE_DEGREE);
-        let line = EvalCurve {
-            degree: 1,
-            knots: vec![0.0, 0.0, 1.0, 1.0],
-            ctrl: vec![[0.0; 4]; 2],
-        };
+        let line = EvalCurve { degree: 1, knots: vec![0.0, 0.0, 1.0, 1.0], ctrl: vec![[0.0; 4]; 2] };
         assert!(line.knots.len() <= MAX_EVAL_KNOTS && line.ctrl.len() <= MAX_EVAL_POINTS);
         assert_eq!(span_of(&KNOTS, 2, 5, 1.5), 3);
         let d = basis_ders(&KNOTS, 3, 2, 1.5).unwrap();
@@ -119,10 +113,7 @@ mod tests {
         let (first, ders) = basis_derivatives(&KNOTS, 2, 5, 1.5, 1).unwrap();
         assert_eq!(first, 1);
         assert!((ders.iter().map(|d| d[0]).sum::<f64>() - 1.0).abs() < 1e-15);
-        assert_eq!(
-            local_basis(&[0.0, 1.0, 2.0], 0.5, Side::Right, 1),
-            vec![0.5, 1.0]
-        );
+        assert_eq!(local_basis(&[0.0, 1.0, 2.0], 0.5, Side::Right, 1), vec![0.5, 1.0]);
         assert_eq!(local_basis_array(&[0.0, 1.0], 1.0, Side::Left, 0)[0], 1.0);
         assert_eq!(binomial(5, 2), 10.0);
     }
@@ -134,32 +125,20 @@ mod tests {
         assert_eq!(MAX_PARTIAL_ORDER, 4);
         assert!(tabulate(|_, _| Some(Vec3::ZERO)).is_some());
         assert_eq!(trig_derivative(0.0, 1), (-0.0, 1.0));
-        let ctrl = vec![
-            [0.0, 0.0, 0.0, 1.0],
-            [1.0, 0.0, 0.0, 1.0],
-            [0.0, 1.0, 0.0, 1.0],
-            [1.0, 1.0, 1.0, 1.0],
-        ];
+        let ctrl = vec![[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0]];
         let unit = || vec![0.0, 0.0, 1.0, 1.0];
         let s = EvalSurface::nurbs([1, 1], [unit(), unit()], [2, 2], ctrl.clone());
         let d = s.partials(0.25, 0.5).unwrap();
         assert!(solidcore::Vec3::from(d[1][1] - Vec3::new(0.0, 0.0, 1.0)).length() < 1e-15);
         let dom = domain(&s);
-        assert_eq!(
-            closed([1, 1], &[unit(), unit()], [2, 2], &ctrl),
-            [false, false]
-        );
+        assert_eq!(closed([1, 1], &[unit(), unit()], [2, 2], &ctrl), [false, false]);
         let p = Vec3::new(0.3, 0.7, 0.21);
         let [u, v] = project(&s, &dom, p, None, 1e-9).unwrap();
         assert!((u - 0.3).abs() < 1e-7 && (v - 0.7).abs() < 1e-7);
         assert!(project_with(&s, &dom, &Starts::default(), p, None, 1e-9).is_some());
         assert_eq!(unwrap(7.0, 0.0, None), 7.0);
         assert_eq!(collapsed([1.0, 1.0], &dom, 1e-6), [false, false]);
-        let line = EvalCurve {
-            degree: 1,
-            knots: unit(),
-            ctrl: vec![[0.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]],
-        };
+        let line = EvalCurve { degree: 1, knots: unit(), ctrl: vec![[0.0, 0.0, 0.0, 1.0], [2.0, 0.0, 0.0, 1.0]] };
         assert!(!closed_curve(&line));
     }
 }

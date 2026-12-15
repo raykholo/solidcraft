@@ -74,9 +74,8 @@
 //! too replaced one.
 
 use super::{
-    EntityRef, ErrorKind, Failure, Reason, SM_ERR, SM_ERR_ASSERT_FAILURE, SM_ERR_BAD_INTERSECTIONS,
-    SM_ERR_INVALID_INPUT, SM_ERR_NULL_POINTER, SM_ERR_OFFSET_EDGE_VANISHES,
-    SM_ERR_OFFSET_WALLS_TOUCH,
+    EntityRef, ErrorKind, Failure, Reason, SM_ERR, SM_ERR_ASSERT_FAILURE, SM_ERR_BAD_INTERSECTIONS, SM_ERR_INVALID_INPUT, SM_ERR_NULL_POINTER,
+    SM_ERR_OFFSET_EDGE_VANISHES, SM_ERR_OFFSET_WALLS_TOUCH,
 };
 use crate::topology::{EdgeId, EdgeuseId, FaceId, FaceuseId, ShellId, VertexId};
 
@@ -940,9 +939,7 @@ impl OffsetFailure {
             | Self::WallsMeetAcross { face, .. }
             | Self::BossInsetsPart { face, .. }
             | Self::SeamOpened { face }
-            | Self::SectionOrderLost {
-                faces: [face, _], ..
-            }
+            | Self::SectionOrderLost { faces: [face, _], .. }
             | Self::FacesApart { face }
             | Self::PastSide { face, .. }
             | Self::SideMissesFace { face, .. }
@@ -962,21 +959,17 @@ impl OffsetFailure {
             | Self::LoopGapPassLimit { face, .. }
             | Self::LoopGapEndsAmbiguous { face, .. }
             | Self::SplitAtEdgeEnd { face, .. } => face.map(EntityRef::Face),
-            Self::EdgeVanishes { edge, face } => edge
-                .map(EntityRef::Edge)
-                .or_else(|| face.map(EntityRef::Face)),
+            Self::EdgeVanishes { edge, face } => edge.map(EntityRef::Edge).or_else(|| face.map(EntityRef::Face)),
             Self::LooseTangentEdge { edge, .. }
             | Self::ExtendedCurveOffDomain { edge, .. }
             | Self::EdgeHasNoCurve { edge }
             | Self::CurveKindUnsupported { edge, .. }
             | Self::EdgeuseHasNoUvTrim { edge } => edge.map(EntityRef::Edge),
-            Self::TubeFolds { edge, .. } | Self::TubeNotCertified { edge, .. } => {
-                Some(EntityRef::Edge(edge))
-            }
+            Self::TubeFolds { edge, .. } | Self::TubeNotCertified { edge, .. } => Some(EntityRef::Edge(edge)),
             Self::Unsound { what } => what.entity(),
-            Self::FaceuseHasNoFace { faceuse }
-            | Self::FaceuseHasNoShell { faceuse }
-            | Self::FaceuseHasNoMate { faceuse } => Some(EntityRef::Faceuse(faceuse)),
+            Self::FaceuseHasNoFace { faceuse } | Self::FaceuseHasNoShell { faceuse } | Self::FaceuseHasNoMate { faceuse } => {
+                Some(EntityRef::Faceuse(faceuse))
+            }
             Self::ShellHasNoRegion { shell } => Some(EntityRef::Shell(shell)),
             Self::EdgeuseHasNoEdge { edgeuse }
             | Self::EdgeuseHasNoMate { edgeuse }
@@ -1215,9 +1208,7 @@ impl OffsetFailure {
             | Self::WallsMeetAcross { .. }
             | Self::BossInsetsPart { .. }
             | Self::WallsTouch { .. } => false,
-            Self::Failed(_) | Self::Missing(_) | Self::InvalidValue(_) | Self::Inconsistent(_) => {
-                true
-            }
+            Self::Failed(_) | Self::Missing(_) | Self::InvalidValue(_) | Self::Inconsistent(_) => true,
         }
     }
 
@@ -1404,9 +1395,7 @@ impl OffsetFailure {
             | Self::VertexCurveNotArc
             | Self::WallsMeetAcross { .. }
             | Self::BossInsetsPart { .. } => SM_ERR,
-            Self::DistanceUnresolved { .. } | Self::ToleranceUnresolved { .. } => {
-                SM_ERR_INVALID_INPUT
-            }
+            Self::DistanceUnresolved { .. } | Self::ToleranceUnresolved { .. } => SM_ERR_INVALID_INPUT,
             Self::EdgeVanishes { .. } => SM_ERR_OFFSET_EDGE_VANISHES,
             Self::FaceMoveEmpty { .. }
             | Self::FaceMoveSurfacesUnmatched { .. }
@@ -1511,10 +1500,7 @@ impl OffsetFailure {
             | Self::GapCornerBlendNotMade { .. }
             | Self::Inconsistent(_)
             | Self::VertexArcsNotOneSphere => ErrorKind::Failed,
-            Self::Folds { .. }
-            | Self::NotCertified { .. }
-            | Self::TubeFolds { .. }
-            | Self::TubeNotCertified { .. } => ErrorKind::OffsetFolds,
+            Self::Folds { .. } | Self::NotCertified { .. } | Self::TubeFolds { .. } | Self::TubeNotCertified { .. } => ErrorKind::OffsetFolds,
             Self::LoopsCross { .. } => ErrorKind::OffsetLoopsCross,
             Self::Missing(_) => ErrorKind::Missing,
             Self::SectionOrderLost { .. } | Self::WallsTouch { .. } => ErrorKind::OffsetWallsTouch,
@@ -1526,27 +1512,9 @@ impl OffsetFailure {
     #[must_use]
     pub const fn on_face(self, face: FaceId) -> Self {
         match self {
-            Self::EdgeVanishes {
-                edge: None,
-                face: None,
-            } => Self::EdgeVanishes {
-                edge: None,
-                face: Some(face),
-            },
-            Self::LoopsCross {
-                face: None,
-                crossing,
-            } => Self::LoopsCross {
-                face: Some(face),
-                crossing,
-            },
-            Self::WallsTouch {
-                face: None,
-                contact,
-            } => Self::WallsTouch {
-                face: Some(face),
-                contact,
-            },
+            Self::EdgeVanishes { edge: None, face: None } => Self::EdgeVanishes { edge: None, face: Some(face) },
+            Self::LoopsCross { face: None, crossing } => Self::LoopsCross { face: Some(face), crossing },
+            Self::WallsTouch { face: None, contact } => Self::WallsTouch { face: Some(face), contact },
             other => other,
         }
     }
@@ -1554,18 +1522,13 @@ impl OffsetFailure {
 
 /// "the offset of face 3" or "an offset face".
 fn offset_of(face: Option<FaceId>) -> String {
-    face.map_or_else(
-        || "an offset face".to_owned(),
-        |f| format!("the offset of face {}", f.index()),
-    )
+    face.map_or_else(|| "an offset face".to_owned(), |f| format!("the offset of face {}", f.index()))
 }
 
 impl core::fmt::Display for LoopCrossing {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
-            LoopCrossing::ArriveMoreThanOneWay => {
-                "the loops arrive at a crossing more than one way"
-            }
+            LoopCrossing::ArriveMoreThanOneWay => "the loops arrive at a crossing more than one way",
             LoopCrossing::AtLoopVertex => "they cross at a loop vertex",
             LoopCrossing::ComesApartAroundHole => "the face comes apart around a hole",
             LoopCrossing::LeaveMoreThanOneWay => "the loops leave a crossing more than one way",
@@ -1573,9 +1536,7 @@ impl core::fmt::Display for LoopCrossing {
             LoopCrossing::MeetAtLoopVertex => "they meet at a loop vertex",
             LoopCrossing::RunAlong => "they run along one another",
             LoopCrossing::SharesEdge => "the face shares an edge with another face",
-            LoopCrossing::StretchUnclassified => {
-                "a stretch of a loop is neither inside nor outside another loop"
-            }
+            LoopCrossing::StretchUnclassified => "a stretch of a loop is neither inside nor outside another loop",
             LoopCrossing::ThreeAtOnePoint => "three loops cross at one point",
             LoopCrossing::Unmerged => {
                 "the results are not merged, so the walls the loops come from are not cut where \
@@ -1604,12 +1565,8 @@ impl core::fmt::Display for Unsoundness {
                 "the local operation's body fails its pointer check, so its geometry cannot \
                  be checked",
             ),
-            Unsoundness::NotManifoldSolid => {
-                f.write_str("the body built is not a manifold solid, as its input was")
-            }
-            Unsoundness::VolumeNotPositive => f.write_str(
-                "the local operation's body is a manifold solid whose volume is not positive",
-            ),
+            Unsoundness::NotManifoldSolid => f.write_str("the body built is not a manifold solid, as its input was"),
+            Unsoundness::VolumeNotPositive => f.write_str("the local operation's body is a manifold solid whose volume is not positive"),
             Unsoundness::VolumeUndecided => f.write_str(
                 "the local operation's body is a manifold solid whose volume's sign could \
                  not be proved",
@@ -1622,19 +1579,12 @@ impl core::fmt::Display for Unsoundness {
                 "a gap in a loop of the body built cannot be closed within the tolerances its \
                  certificates allow",
             ),
-            Unsoundness::ToleranceBeyondBound {
-                entity,
-                tolerance,
-                bound,
-            } => {
+            Unsoundness::ToleranceBeyondBound { entity, tolerance, bound } => {
                 match entity {
                     Some(e) => write!(f, "the tolerance at {e} of the input")?,
                     None => f.write_str("the tolerance of an edge or vertex")?,
                 }
-                write!(
-                    f,
-                    " grew to {tolerance:e}, past the {bound:e} its certificate allows"
-                )
+                write!(f, " grew to {tolerance:e}, past the {bound:e} its certificate allows")
             }
         }
     }
@@ -1643,12 +1593,7 @@ impl core::fmt::Display for Unsoundness {
 impl core::fmt::Display for OffsetFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match *self {
-            Self::Folds {
-                face,
-                distance,
-                largest,
-                ..
-            } => write!(
+            Self::Folds { face, distance, largest, .. } => write!(
                 f,
                 "the offset of face {} by {distance} folds: the wall is thicker than a \
                  radius of curvature of the face on that side (the largest wall that works \
@@ -1661,11 +1606,7 @@ impl core::fmt::Display for OffsetFailure {
                  fold, so no size is named",
                 face.index()
             ),
-            Self::TubeFolds {
-                edge,
-                distance,
-                largest,
-            } => {
+            Self::TubeFolds { edge, distance, largest } => {
                 write!(
                     f,
                     "the rounded offset's tube about edge {} by {distance} folds over itself: \
@@ -1687,11 +1628,7 @@ impl core::fmt::Display for OffsetFailure {
                  nor proved to fold, so no size is named",
                 edge.index()
             ),
-            Self::Collapses {
-                face,
-                distance,
-                radius,
-            } => write!(
+            Self::Collapses { face, distance, radius } => write!(
                 f,
                 "the offset of face {} by {distance} collapses: the face has a radius of \
                  curvature {radius} on that side, which the offset reaches (a round offset by \
@@ -1699,21 +1636,13 @@ impl core::fmt::Display for OffsetFailure {
                  across it, which the offset does not build)",
                 face.index()
             ),
-            Self::WallsMeetAcross {
-                face,
-                distance,
-                largest,
-            } => write!(
+            Self::WallsMeetAcross { face, distance, largest } => write!(
                 f,
                 "the offset of face {} by {distance} vanishes: the wall reaches half the width \
                  between two opposite faces (the largest wall that fits is {largest})",
                 face.index()
             ),
-            Self::BossInsetsPart {
-                face,
-                distance,
-                below,
-            } => write!(
+            Self::BossInsetsPart { face, distance, below } => write!(
                 f,
                 "the offset of face {} by {distance} leaves no edge where two bosses' sides \
                  cross: their insets part there (a wall must be thinner than {below})",
@@ -1724,17 +1653,9 @@ impl core::fmt::Display for OffsetFailure {
                     WallContact::RunAlong => "run along one another",
                     WallContact::Touch => "touch without crossing",
                 };
-                write!(
-                    f,
-                    "the loops of {} {how}, so the offset walls would meet there",
-                    offset_of(face)
-                )
+                write!(f, "the loops of {} {how}, so the offset walls would meet there", offset_of(face))
             }
-            Self::LoopsCross { face, crossing } => write!(
-                f,
-                "the loops of {} cross in a way the offset cannot resolve: {crossing}",
-                offset_of(face)
-            ),
+            Self::LoopsCross { face, crossing } => write!(f, "the loops of {} cross in a way the offset cannot resolve: {crossing}", offset_of(face)),
             Self::EdgeVanishes { edge, face } => {
                 let which = match (edge, face) {
                     (Some(e), _) => format!("edge {}", e.index()),
@@ -1747,10 +1668,7 @@ impl core::fmt::Display for OffsetFailure {
                      the edge would vanish, a change of topology the offset does not make"
                 )
             }
-            Self::DistanceUnresolved {
-                distance,
-                resolution,
-            } => write!(
+            Self::DistanceUnresolved { distance, resolution } => write!(
                 f,
                 "invalid input: offset distance {distance:e} is not a finite length of at \
                  least {resolution:e}, the B-rep tolerance (the smallest distance the model \
@@ -1763,11 +1681,7 @@ impl core::fmt::Display for OffsetFailure {
                  its seam one period apart): the seam would have no edge",
                 face.index()
             ),
-            Self::SectionOrderLost {
-                faces: [a, b],
-                distance,
-                limit: [lo, hi],
-            } => write!(
+            Self::SectionOrderLost { faces: [a, b], distance, limit: [lo, hi] } => write!(
                 f,
                 "thread faces {} and {} lose their section ordering at offset magnitude {distance}: \
                  the largest offset preserving their ordered lands is bounded by [{lo}, {hi}] \
@@ -1781,22 +1695,14 @@ impl core::fmt::Display for OffsetFailure {
                  edge: no extension makes them meet there",
                 face.index()
             ),
-            Self::PastSide {
-                face,
-                side,
-                largest,
-            } => write!(
+            Self::PastSide { face, side, largest } => write!(
                 f,
                 "face {} moves past where the surface of face {} beside it ends: it meets \
                  that side only while it moves less than {largest}",
                 face.index(),
                 side.index()
             ),
-            Self::FaceCloses {
-                face,
-                beside,
-                largest,
-            } => write!(
+            Self::FaceCloses { face, beside, largest } => write!(
                 f,
                 "face {} between faces {} and {} closes to nothing as the faces move: its \
                  edges pass over each other once they move more than {largest}",
@@ -1804,11 +1710,7 @@ impl core::fmt::Display for OffsetFailure {
                 beside[0].index(),
                 beside[1].index()
             ),
-            Self::DraftClosesWall {
-                face,
-                wall,
-                largest,
-            } => write!(
+            Self::DraftClosesWall { face, wall, largest } => write!(
                 f,
                 "drafted, face {} reaches face {} of another shell of the body, closing the \
                  wall between them: the largest draft angle that keeps a wall is {largest} \
@@ -1817,12 +1719,7 @@ impl core::fmt::Display for OffsetFailure {
                 wall.index(),
                 largest.to_degrees()
             ),
-            Self::SideMissesFace {
-                face,
-                side,
-                vertex,
-                clear,
-            } => write!(
+            Self::SideMissesFace { face, side, vertex, clear } => write!(
                 f,
                 "the new surface of face {} and face {} beside it meet nowhere within {clear} of \
                  vertex {}, where their edge ends: no extension of face {} reaches the moved \
@@ -1861,18 +1758,9 @@ impl core::fmt::Display for OffsetFailure {
                 "more than one surface-surface intersection branch claims the same periodic \
                  boundary event, so the branch through that event is ambiguous",
             ),
-            Self::PeriodicSeamIncidence {
-                face,
-                seam,
-                ends,
-                rims,
-            } => {
+            Self::PeriodicSeamIncidence { face, seam, ends, rims } => {
                 let plural = |n: usize, one: &'static str, many: &'static str| {
-                    if n == 1 {
-                        one
-                    } else {
-                        many
-                    }
+                    if n == 1 { one } else { many }
                 };
                 write!(
                     f,
@@ -1892,11 +1780,7 @@ impl core::fmt::Display for OffsetFailure {
                  so the edge is not extended",
                 edge.map_or_else(|| "an edge".to_owned(), |e| format!("edge {}", e.index()))
             ),
-            Self::LooseTangentEdge {
-                edge,
-                max_drop_to_surf,
-                meet_tol,
-            } => write!(
+            Self::LooseTangentEdge { edge, max_drop_to_surf, meet_tol } => write!(
                 f,
                 "in a local operation, the new faces beside {} that was tangent no longer \
                  meet along it: one moved off the other ({max_drop_to_surf:e} apart, limit {meet_tol:e}), and \
@@ -1925,21 +1809,14 @@ impl core::fmt::Display for OffsetFailure {
                  reached its limit of {limit} passes before a pass found no gap",
                 ErrorKind::StageFailed
             ),
-            Self::LoopGapEndsAmbiguous {
-                end_distance,
-                start_distance,
-                tolerance,
-                ..
-            } => write!(
+            Self::LoopGapEndsAmbiguous { end_distance, start_distance, tolerance, .. } => write!(
                 f,
                 "{}: a gap in an offset face's loop has no one end at the vertex its edges \
                  share: its ends are {end_distance:e} and {start_distance:e} from it, against \
                  {tolerance:e}",
                 ErrorKind::StageFailed
             ),
-            Self::SplitAtEdgeEnd {
-                vertex_tolerance, ..
-            } => write!(
+            Self::SplitAtEdgeEnd { vertex_tolerance, .. } => write!(
                 f,
                 "{}: an offset edge could not be split where a loop gap or a step corner \
                  needs it: the split takes the point for an end of the edge (its end \
@@ -1948,11 +1825,7 @@ impl core::fmt::Display for OffsetFailure {
             ),
             // (the ones with an entity name it through the failure's entity, said after the
             // text)
-            Self::FacesMoveRefused { refusal } => write!(
-                f,
-                "the face move is refused: {}",
-                faces_move_refusal_says(refusal)
-            ),
+            Self::FacesMoveRefused { refusal } => write!(f, "the face move is refused: {}", faces_move_refusal_says(refusal)),
             Self::BlendRailWithoutSupport { .. } => f.write_str(
                 "a rail of a blend that follows a moved face has no face across it from the \
                  blend, so the blend cannot be taken off and put back",
@@ -1961,14 +1834,10 @@ impl core::fmt::Display for OffsetFailure {
                 "the section of a blend that follows a moved face is not found: a rail's point \
                  drops onto neither the other rail nor the blend's surface",
             ),
-            Self::FollowedBlendIncomplete => f.write_str(
-                "invalid input: a followed blend not taken off has no blend face or rail",
-            ),
+            Self::FollowedBlendIncomplete => f.write_str("invalid input: a followed blend not taken off has no blend face or rail"),
             Self::EdgeHasNoCurve { .. } => f.write_str("invalid input: the edge has no curve"),
             Self::FaceHasNoSurface { .. } => f.write_str("invalid input: the face has no surface"),
-            Self::FaceHasNoOuterFaceuse { .. } => {
-                f.write_str("invalid input: the face has no face use on the outside of its body")
-            }
+            Self::FaceHasNoOuterFaceuse { .. } => f.write_str("invalid input: the face has no face use on the outside of its body"),
             Self::MoveCollapses { distance, .. } => write!(
                 f,
                 "the surface of a face moved by {distance} collapses onto its spine: there is no \
@@ -2027,11 +1896,9 @@ impl core::fmt::Display for OffsetFailure {
                 "an edge use has no UV trim curve, which the cap between the edge's offsets is \
                  made from and the matching of offset edge uses drops onto",
             ),
-            Self::RailIntervalsDiffer { first, second } => write!(
-                f,
-                "the rails of an edge's cap run over different intervals ([{}, {}] and [{}, {}])",
-                first[0], first[1], second[0], second[1]
-            ),
+            Self::RailIntervalsDiffer { first, second } => {
+                write!(f, "the rails of an edge's cap run over different intervals ([{}, {}] and [{}, {}])", first[0], first[1], second[0], second[1])
+            }
             Self::ShellTangentCurveUncertified => f.write_str(
                 "across a shell's tangent gap, the curve between an offset edge's settled \
                  vertices is not certified within their tolerances",
@@ -2051,12 +1918,8 @@ impl core::fmt::Display for OffsetFailure {
                  decided",
             ),
             Self::UnnamedFaceHasNoSurface => f.write_str("invalid input: a face has no surface"),
-            Self::VertexArcsNotOneSphere => f.write_str(
-                "the sphere through the three arcs bounding a vertex could not be made",
-            ),
-            Self::LocalFaceNotListed => f.write_str(
-                "invalid input: the face is not among the faces the local operation was given",
-            ),
+            Self::VertexArcsNotOneSphere => f.write_str("the sphere through the three arcs bounding a vertex could not be made"),
+            Self::LocalFaceNotListed => f.write_str("invalid input: the face is not among the faces the local operation was given"),
             Self::OffsetBaseKindUnsupported { surface_type } => write!(
                 f,
                 "the base of an offset surface (type {surface_type}) has no B-spline form, which \
@@ -2070,29 +1933,20 @@ impl core::fmt::Display for OffsetFailure {
                 "a gap between an edge's offsets ends at a vertex with no edge, so no corner \
                  blend closes it",
             ),
-            Self::GapCornerBlendNotMade { .. } => f.write_str(
-                "the corner blend that closes a gap between an edge's offsets could not be made",
-            ),
-            Self::FaceuseNotGiven => {
-                f.write_str("invalid input: the face-use offset was given no face use")
-            }
+            Self::GapCornerBlendNotMade { .. } => f.write_str("the corner blend that closes a gap between an edge's offsets could not be made"),
+            Self::FaceuseNotGiven => f.write_str("invalid input: the face-use offset was given no face use"),
             Self::SelfIntersectionWithoutUvCurve { .. } => f.write_str(
                 "a curve where the offset surface meets itself has no UV curve on one side, \
                  so the offset face is not cut along it",
             ),
-            Self::FaceuseHasNoFace { .. } => {
-                f.write_str("invalid input: a face use of the body has no face")
-            }
+            Self::FaceuseHasNoFace { .. } => f.write_str("invalid input: a face use of the body has no face"),
             Self::BrepNotGiven => f.write_str("invalid input: the operation was given no B-rep"),
             Self::ShellLeavesNoCavity { distance } => write!(
                 f,
                 "an inward shell by {distance} leaves no offset of the solid: the wall is as \
                  thick as the solid or thicker, so there is no cavity"
             ),
-            Self::ShellVoidsTouch {
-                face,
-                at: [x, y, z],
-            } => write!(
+            Self::ShellVoidsTouch { face, at: [x, y, z] } => write!(
                 f,
                 "the wall is exactly half the radius of the dome of face {}: its inset ball, kept                  as a void of its own above that wall, would touch the main cavity at one point                  ({x}, {y}, {z}), where the two voids meet and the body is no manifold solid, so                  it is not built",
                 face.index()
@@ -2123,30 +1977,14 @@ impl core::fmt::Display for OffsetFailure {
                 "an extended offset face's trim reaches past both its offset surface's domain \
                  and the extension's",
             ),
-            Self::FaceHasNoFaceuse { .. } => {
-                f.write_str("invalid input: a face of the body has no face use")
-            }
-            Self::FaceuseHasNoShell { .. } => {
-                f.write_str("invalid input: a face use of the body is in no shell")
-            }
-            Self::ShellHasNoRegion { .. } => {
-                f.write_str("invalid input: a shell of the body is in no region")
-            }
-            Self::FaceuseHasNoMate { .. } => {
-                f.write_str("invalid input: a face use of the body has no mate")
-            }
-            Self::EdgeuseHasNoEdge { .. } => {
-                f.write_str("invalid input: an edge use of the body has no edge")
-            }
-            Self::EdgeuseHasNoMate { .. } => {
-                f.write_str("invalid input: an edge use of the body has no mate")
-            }
-            Self::EdgeuseHasNoRadial { .. } => {
-                f.write_str("invalid input: an edge use of the body has no radial")
-            }
-            Self::EdgeuseHasNoFaceuse { .. } => {
-                f.write_str("invalid input: an edge use of the body has no face use")
-            }
+            Self::FaceHasNoFaceuse { .. } => f.write_str("invalid input: a face of the body has no face use"),
+            Self::FaceuseHasNoShell { .. } => f.write_str("invalid input: a face use of the body is in no shell"),
+            Self::ShellHasNoRegion { .. } => f.write_str("invalid input: a shell of the body is in no region"),
+            Self::FaceuseHasNoMate { .. } => f.write_str("invalid input: a face use of the body has no mate"),
+            Self::EdgeuseHasNoEdge { .. } => f.write_str("invalid input: an edge use of the body has no edge"),
+            Self::EdgeuseHasNoMate { .. } => f.write_str("invalid input: an edge use of the body has no mate"),
+            Self::EdgeuseHasNoRadial { .. } => f.write_str("invalid input: an edge use of the body has no radial"),
+            Self::EdgeuseHasNoFaceuse { .. } => f.write_str("invalid input: an edge use of the body has no face use"),
         }
     }
 }
@@ -2156,16 +1994,10 @@ const fn faces_move_refusal_says(refusal: OffsetFacesRefusal) -> &'static str {
     match refusal {
         OffsetFacesRefusal::None => "not refused",
         OffsetFacesRefusal::NoRoom => "a blend that follows a moved face no longer fits",
-        OffsetFacesRefusal::Unsupported => {
-            "a blend on a moved face cannot be taken off and put back as it was"
-        }
-        OffsetFacesRefusal::NotExact => {
-            "following a blend needs a face continued that cannot be continued exactly"
-        }
+        OffsetFacesRefusal::Unsupported => "a blend on a moved face cannot be taken off and put back as it was",
+        OffsetFacesRefusal::NotExact => "following a blend needs a face continued that cannot be continued exactly",
         OffsetFacesRefusal::NoEffect => "the local operation moved no face onto its new surface",
-        OffsetFacesRefusal::NotPutBack => {
-            "the blends that follow the moved faces were not put back"
-        }
+        OffsetFacesRefusal::NotPutBack => "the blends that follow the moved faces were not put back",
     }
 }
 
@@ -2186,9 +2018,7 @@ impl crate::SolidError {
     #[must_use]
     #[track_caller]
     pub(crate) fn offset_stage_failed(operation: &'static str, status: i32) -> Self {
-        Failure::new(operation, OffsetFailure::StageFailed)
-            .with_status(status)
-            .into_error()
+        Failure::new(operation, OffsetFailure::StageFailed).with_status(status).into_error()
     }
 
     /// The offset failure behind this error, for a [`crate::SolidError::Failed`] with a
@@ -2259,71 +2089,30 @@ mod tests {
         let defect = OffsetFailure::Defect { why: "x" };
         // (the operation, the failure, the status kept, its class)
         let samples = [
-            (
-                "offset::offset_executive::crossing_loops::resolve_crossing_loops",
-                defect,
-                Some(SM_ERR_ASSERT_FAILURE),
-                ErrorKind::StageFailed,
-            ),
-            (
-                "offset::offset_executive::cavity::is_cavity_region",
-                defect,
-                Some(SM_ERR_NULL_POINTER),
-                ErrorKind::StageFailed,
-            ),
+            ("offset::offset_executive::crossing_loops::resolve_crossing_loops", defect, Some(SM_ERR_ASSERT_FAILURE), ErrorKind::StageFailed),
+            ("offset::offset_executive::cavity::is_cavity_region", defect, Some(SM_ERR_NULL_POINTER), ErrorKind::StageFailed),
             (
                 "offset::offset_executive::crossing_loops::resolve_crossing_loops",
                 OffsetFailure::FaceHasNoSurface { face },
                 None,
                 ErrorKind::InvalidInput,
             ),
-            (
-                "offset::draft",
-                OffsetFailure::FaceHasNoSurface { face },
-                Some(SM_ERR_INVALID_INPUT),
-                ErrorKind::InvalidInput,
-            ),
-            (
-                "offset::draft",
-                OffsetFailure::FaceHasNoOuterFaceuse { face },
-                Some(SM_ERR_INVALID_INPUT),
-                ErrorKind::InvalidInput,
-            ),
+            ("offset::draft", OffsetFailure::FaceHasNoSurface { face }, Some(SM_ERR_INVALID_INPUT), ErrorKind::InvalidInput),
+            ("offset::draft", OffsetFailure::FaceHasNoOuterFaceuse { face }, Some(SM_ERR_INVALID_INPUT), ErrorKind::InvalidInput),
+            ("offset::offset_executive::step_gaps", OffsetFailure::LoopGapPassLimit { face: Some(face), limit: 64 }, None, ErrorKind::StageFailed),
             (
                 "offset::offset_executive::step_gaps",
-                OffsetFailure::LoopGapPassLimit {
-                    face: Some(face),
-                    limit: 64,
-                },
+                OffsetFailure::LoopGapEndsAmbiguous { face: None, end_distance: 1e-4, start_distance: 2e-4, tolerance: 1e-3 },
                 None,
                 ErrorKind::StageFailed,
             ),
             (
                 "offset::offset_executive::step_gaps",
-                OffsetFailure::LoopGapEndsAmbiguous {
-                    face: None,
-                    end_distance: 1e-4,
-                    start_distance: 2e-4,
-                    tolerance: 1e-3,
-                },
+                OffsetFailure::SplitAtEdgeEnd { face: None, vertex_tolerance: 1e-3 },
                 None,
                 ErrorKind::StageFailed,
             ),
-            (
-                "offset::offset_executive::step_gaps",
-                OffsetFailure::SplitAtEdgeEnd {
-                    face: None,
-                    vertex_tolerance: 1e-3,
-                },
-                None,
-                ErrorKind::StageFailed,
-            ),
-            (
-                "offset::op",
-                OffsetFailure::Failed("x"),
-                None,
-                ErrorKind::Failed,
-            ),
+            ("offset::op", OffsetFailure::Failed("x"), None, ErrorKind::Failed),
         ];
         let statuses = [
             SM_ERR_ASSERT_FAILURE,
@@ -2343,11 +2132,7 @@ mod tests {
                 None => Failure::new(operation, failure),
             }
             .into_error();
-            let before = SolidError::Upstream {
-                operation,
-                code,
-                entity: failure.entity(),
-            };
+            let before = SolidError::Upstream { operation, code, entity: failure.entity() };
             assert_eq!(typed.sm_status(), before.sm_status(), "{typed:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{typed:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -2356,42 +2141,21 @@ mod tests {
             assert_eq!(typed.entity(), before.entity(), "{typed:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled()
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
             assert_eq!(typed.offset_failure(), Some(&failure));
         }
         // the face is said once, after the text, as the bare status's entity was
         assert_eq!(
-            Failure::new("offset::draft", OffsetFailure::FaceHasNoSurface { face })
-                .with_status(SM_ERR_INVALID_INPUT)
-                .into_error()
-                .to_string(),
+            Failure::new("offset::draft", OffsetFailure::FaceHasNoSurface { face }).with_status(SM_ERR_INVALID_INPUT).into_error().to_string(),
             "offset::draft: invalid input: the face has no surface (face 3)"
         );
         assert_eq!(
-            SolidError::offset(
-                "offset::op",
-                OffsetFailure::LoopGapPassLimit {
-                    face: Some(face),
-                    limit: 64,
-                },
-            )
-            .to_string(),
+            SolidError::offset("offset::op", OffsetFailure::LoopGapPassLimit { face: Some(face), limit: 64 },).to_string(),
             "offset::op: stage_failed: the gap search of an offset face's loops closes one gap \
              per pass and reached its limit of 64 passes before a pass found no gap (face 3)"
         );
         // a refusal replaced no status and does not answer as one
-        let folds = SolidError::offset(
-            "offset::op",
-            OffsetFailure::Folds {
-                face: FaceId::from_index(1),
-                distance: 2.0,
-                largest: 1.0,
-                at: None,
-            },
-        );
+        let folds = SolidError::offset("offset::op", OffsetFailure::Folds { face: FaceId::from_index(1), distance: 2.0, largest: 1.0, at: None });
         assert_eq!(folds.upstream_status(), None);
         assert_eq!(SolidError::sm_err("offset::op").offset_failure(), None);
     }
@@ -2409,734 +2173,112 @@ mod tests {
         // (the failure, its class, a phrase, a defect, whether it replaces an upstream status),
         // in name order
         let pinned = [
-            (
-                O::BlendRailWithoutSupport {
-                    edge: EdgeId::from_index(2),
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::BlendSectionNotFound { face },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::BossInsetsPart {
-                    face,
-                    distance: 2.0,
-                    below: 1.0,
-                },
-                ErrorKind::OffsetCollapses,
-                false,
-                false,
-                false,
-            ),
+            (O::BlendRailWithoutSupport { edge: EdgeId::from_index(2) }, ErrorKind::Unsupported, false, false, true),
+            (O::BlendSectionNotFound { face }, ErrorKind::Unsupported, false, false, true),
+            (O::BossInsetsPart { face, distance: 2.0, below: 1.0 }, ErrorKind::OffsetCollapses, false, false, false),
             (O::BrepNotGiven, ErrorKind::InvalidInput, false, false, true),
-            (
-                O::Collapses {
-                    face,
-                    distance: -5.0,
-                    radius: 5.0,
-                },
-                ErrorKind::OffsetCollapses,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::CrossingUndecided,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::CurveKindUnsupported {
-                    edge: None,
-                    curve_type: 0,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
+            (O::Collapses { face, distance: -5.0, radius: 5.0 }, ErrorKind::OffsetCollapses, false, false, false),
+            (O::CrossingUndecided, ErrorKind::Unsupported, false, false, true),
+            (O::CurveKindUnsupported { edge: None, curve_type: 0 }, ErrorKind::Unsupported, false, false, true),
             // a failure reviewed as the kernel's fault, with its reason
-            (
-                O::Defect { why: "x" },
-                ErrorKind::StageFailed,
-                false,
-                true,
-                true,
-            ),
-            (
-                O::DistanceUnresolved {
-                    distance: 1e-9,
-                    resolution: 1e-6,
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::DraftClosesWall {
-                    face,
-                    wall: face,
-                    largest: 0.04,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::EdgeHasNoCurve { edge: None },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::EdgeOffsetsUnpaired {
-                    edge: EdgeId::from_index(4),
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::EdgeVanishes {
-                    edge: None,
-                    face: None,
-                },
-                ErrorKind::OffsetEdgeVanishes,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::EdgeuseHasNoEdge {
-                    edgeuse: EdgeuseId::from_index(3),
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::EdgeuseHasNoFaceuse {
-                    edgeuse: EdgeuseId::from_index(3),
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::EdgeuseHasNoMate {
-                    edgeuse: EdgeuseId::from_index(3),
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::EdgeuseHasNoRadial {
-                    edgeuse: EdgeuseId::from_index(3),
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::EdgeuseHasNoUvTrim { edge: None },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::EdgeuseNotGiven,
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ExactCurveUncut,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::ExtendedCurveOffDomain {
-                    edge: None,
-                    outside: 12.5,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::ExtendedEdgeUntrimmed,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ExtendedFaceCollapses {
-                    face,
-                    distance: 0.5,
-                },
-                ErrorKind::OffsetCollapses,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FaceCloses {
-                    face,
-                    beside: [face, face],
-                    largest: 0.5,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
+            (O::Defect { why: "x" }, ErrorKind::StageFailed, false, true, true),
+            (O::DistanceUnresolved { distance: 1e-9, resolution: 1e-6 }, ErrorKind::InvalidInput, false, false, false),
+            (O::DraftClosesWall { face, wall: face, largest: 0.04 }, ErrorKind::Unsupported, false, false, false),
+            (O::EdgeHasNoCurve { edge: None }, ErrorKind::InvalidInput, false, false, true),
+            (O::EdgeOffsetsUnpaired { edge: EdgeId::from_index(4) }, ErrorKind::Unsupported, false, false, true),
+            (O::EdgeVanishes { edge: None, face: None }, ErrorKind::OffsetEdgeVanishes, false, false, false),
+            (O::EdgeuseHasNoEdge { edgeuse: EdgeuseId::from_index(3) }, ErrorKind::InvalidInput, false, false, true),
+            (O::EdgeuseHasNoFaceuse { edgeuse: EdgeuseId::from_index(3) }, ErrorKind::InvalidInput, false, false, true),
+            (O::EdgeuseHasNoMate { edgeuse: EdgeuseId::from_index(3) }, ErrorKind::InvalidInput, false, false, true),
+            (O::EdgeuseHasNoRadial { edgeuse: EdgeuseId::from_index(3) }, ErrorKind::InvalidInput, false, false, true),
+            (O::EdgeuseHasNoUvTrim { edge: None }, ErrorKind::Unsupported, false, false, true),
+            (O::EdgeuseNotGiven, ErrorKind::InvalidInput, false, false, true),
+            (O::ExactCurveUncut, ErrorKind::Unsupported, false, false, false),
+            (O::ExtendedCurveOffDomain { edge: None, outside: 12.5 }, ErrorKind::Unsupported, false, false, false),
+            (O::ExtendedEdgeUntrimmed, ErrorKind::Unsupported, false, false, true),
+            (O::ExtendedFaceCollapses { face, distance: 0.5 }, ErrorKind::OffsetCollapses, false, false, true),
+            (O::FaceCloses { face, beside: [face, face], largest: 0.5 }, ErrorKind::Unsupported, false, false, false),
             // its class is its cause's
-            (
-                O::FaceDomainUnresolved,
-                ErrorKind::Failed,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FaceHasNoFaceuse { face },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FaceHasNoOuterFaceuse { face },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FaceHasNoSurface { face },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FaceMoveEmpty {
-                    faces: 0,
-                    distance: 1.0,
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FacesApart { face },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::FacesMoveRefused {
-                    refusal: OffsetFacesRefusal::NoRoom,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FaceuseHasNoFace {
-                    faceuse: FaceuseId::from_index(2),
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FaceuseHasNoMate {
-                    faceuse: FaceuseId::from_index(2),
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FaceuseHasNoShell {
-                    faceuse: FaceuseId::from_index(2),
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::FaceuseNotGiven,
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
+            (O::FaceDomainUnresolved, ErrorKind::Failed, false, false, true),
+            (O::FaceHasNoFaceuse { face }, ErrorKind::InvalidInput, false, false, true),
+            (O::FaceHasNoOuterFaceuse { face }, ErrorKind::InvalidInput, false, false, true),
+            (O::FaceHasNoSurface { face }, ErrorKind::InvalidInput, false, false, true),
+            (O::FaceMoveEmpty { faces: 0, distance: 1.0 }, ErrorKind::InvalidInput, false, false, true),
+            (O::FacesApart { face }, ErrorKind::Unsupported, false, false, false),
+            (O::FacesMoveRefused { refusal: OffsetFacesRefusal::NoRoom }, ErrorKind::Unsupported, false, false, true),
+            (O::FaceuseHasNoFace { faceuse: FaceuseId::from_index(2) }, ErrorKind::InvalidInput, false, false, true),
+            (O::FaceuseHasNoMate { faceuse: FaceuseId::from_index(2) }, ErrorKind::InvalidInput, false, false, true),
+            (O::FaceuseHasNoShell { faceuse: FaceuseId::from_index(2) }, ErrorKind::InvalidInput, false, false, true),
+            (O::FaceuseNotGiven, ErrorKind::InvalidInput, false, false, true),
             (O::Failed("x"), ErrorKind::Failed, true, false, true),
-            (
-                O::Folds {
-                    face,
-                    distance: 2.0,
-                    largest: 1.0,
-                    at: None,
-                },
-                ErrorKind::OffsetFolds,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::FollowedBlendIncomplete,
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
+            (O::Folds { face, distance: 2.0, largest: 1.0, at: None }, ErrorKind::OffsetFolds, false, false, false),
+            (O::FollowedBlendIncomplete, ErrorKind::InvalidInput, false, false, true),
             // its cause decides
-            (
-                O::GapCornerBlendNotMade {
-                    edge: EdgeId::from_index(4),
-                },
-                ErrorKind::Failed,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::GapEndWithoutEdge {
-                    edge: EdgeId::from_index(4),
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
+            (O::GapCornerBlendNotMade { edge: EdgeId::from_index(4) }, ErrorKind::Failed, false, false, true),
+            (O::GapEndWithoutEdge { edge: EdgeId::from_index(4) }, ErrorKind::Unsupported, false, false, true),
             // a consistency check of the kernel's own data that did not hold: its fault
             (O::Inconsistent("x"), ErrorKind::Failed, true, true, true),
+            (O::InvalidValue("x"), ErrorKind::InvalidInput, true, false, true),
+            (O::LaminaEdgeOtherSide, ErrorKind::Unsupported, false, false, true),
+            (O::LocalFaceNotListed, ErrorKind::InvalidInput, false, false, true),
             (
-                O::InvalidValue("x"),
-                ErrorKind::InvalidInput,
-                true,
-                false,
-                true,
-            ),
-            (
-                O::LaminaEdgeOtherSide,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::LocalFaceNotListed,
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::LoopGapEndsAmbiguous {
-                    face: None,
-                    end_distance: 1e-4,
-                    start_distance: 2e-4,
-                    tolerance: 1e-3,
-                },
+                O::LoopGapEndsAmbiguous { face: None, end_distance: 1e-4, start_distance: 2e-4, tolerance: 1e-3 },
                 ErrorKind::StageFailed,
                 false,
                 true,
                 true,
             ),
-            (
-                O::LoopGapPassLimit {
-                    face: None,
-                    limit: 64,
-                },
-                ErrorKind::StageFailed,
-                false,
-                true,
-                true,
-            ),
-            (
-                O::LoopGapUncertified { face: None },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::LoopsCross {
-                    face: None,
-                    crossing: LoopCrossing::SharesEdge,
-                },
-                ErrorKind::OffsetLoopsCross,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::LooseTangentEdge {
-                    edge: None,
-                    max_drop_to_surf: 0.5,
-                    meet_tol: 1e-4,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
+            (O::LoopGapPassLimit { face: None, limit: 64 }, ErrorKind::StageFailed, false, true, true),
+            (O::LoopGapUncertified { face: None }, ErrorKind::Unsupported, false, false, false),
+            (O::LoopsCross { face: None, crossing: LoopCrossing::SharesEdge }, ErrorKind::OffsetLoopsCross, false, false, false),
+            (O::LooseTangentEdge { edge: None, max_drop_to_surf: 0.5, meet_tol: 1e-4 }, ErrorKind::Unsupported, false, false, false),
             (O::Missing("x"), ErrorKind::Missing, true, false, true),
+            (O::MoveCollapses { face, distance: -1.0 }, ErrorKind::OffsetCollapses, false, false, true),
+            (O::NotCertified { face, distance: 2.0 }, ErrorKind::OffsetFolds, false, false, false),
+            (O::OffsetBaseKindUnsupported { surface_type: 7 }, ErrorKind::Unsupported, false, false, true),
+            (O::PastSide { face, side: face, largest: 480.0 }, ErrorKind::Unsupported, false, false, false),
+            (O::PeriodicBranchAmbiguous, ErrorKind::Unsupported, false, false, false),
             (
-                O::MoveCollapses {
-                    face,
-                    distance: -1.0,
-                },
-                ErrorKind::OffsetCollapses,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::NotCertified {
-                    face,
-                    distance: 2.0,
-                },
-                ErrorKind::OffsetFolds,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::OffsetBaseKindUnsupported { surface_type: 7 },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::PastSide {
-                    face,
-                    side: face,
-                    largest: 480.0,
-                },
+                O::PeriodicSeamIncidence { face: FaceId::from_index(1), seam: EdgeId::from_index(2), ends: 4, rims: 1 },
                 ErrorKind::Unsupported,
                 false,
                 false,
                 false,
             ),
-            (
-                O::PeriodicBranchAmbiguous,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::PeriodicSeamIncidence {
-                    face: FaceId::from_index(1),
-                    seam: EdgeId::from_index(2),
-                    ends: 4,
-                    rims: 1,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::RailIntervalsDiffer {
-                    first: [0.0, 1.0],
-                    second: [0.0, 2.0],
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ReachUncertified { face },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::SeamOpened { face },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::SelfIntersectionWithoutUvCurve { face },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ShellFaceNotOfBody { index: 1 },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ShellFeatureOverhangsRound {
-                    at: [1.0, 2.0, 3.0],
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ShellHasNoRegion {
-                    shell: ShellId::from_index(1),
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ShellLeavesNoCavity { distance: -5.0 },
-                ErrorKind::OffsetCollapses,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ShellTangentCurveUncertified,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ShellTangentUvUnmatched,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ShellTangentVertexMoveTooFar {
-                    moved: 1e-3,
-                    bound: 1e-5,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ShellVoidsTouch {
-                    face: FaceId::from_index(1),
-                    at: [1.0, 2.0, 3.0],
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ShellWallUnresolved {
-                    wall: 0.1,
-                    smallest: 0.25,
-                },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::SideMissesFace {
-                    face,
-                    side: face,
-                    vertex: VertexId::from_index(4),
-                    clear: 4.5,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::SplitAtEdgeEnd {
-                    face: None,
-                    vertex_tolerance: 1e-3,
-                },
-                ErrorKind::StageFailed,
-                false,
-                true,
-                true,
-            ),
+            (O::RailIntervalsDiffer { first: [0.0, 1.0], second: [0.0, 2.0] }, ErrorKind::Unsupported, false, false, true),
+            (O::ReachUncertified { face }, ErrorKind::Unsupported, false, false, false),
+            (O::SeamOpened { face }, ErrorKind::Unsupported, false, false, false),
+            (O::SelfIntersectionWithoutUvCurve { face }, ErrorKind::Unsupported, false, false, true),
+            (O::ShellFaceNotOfBody { index: 1 }, ErrorKind::InvalidInput, false, false, true),
+            (O::ShellFeatureOverhangsRound { at: [1.0, 2.0, 3.0] }, ErrorKind::Unsupported, false, false, true),
+            (O::ShellHasNoRegion { shell: ShellId::from_index(1) }, ErrorKind::InvalidInput, false, false, true),
+            (O::ShellLeavesNoCavity { distance: -5.0 }, ErrorKind::OffsetCollapses, false, false, true),
+            (O::ShellTangentCurveUncertified, ErrorKind::Unsupported, false, false, true),
+            (O::ShellTangentUvUnmatched, ErrorKind::Unsupported, false, false, true),
+            (O::ShellTangentVertexMoveTooFar { moved: 1e-3, bound: 1e-5 }, ErrorKind::Unsupported, false, false, true),
+            (O::ShellVoidsTouch { face: FaceId::from_index(1), at: [1.0, 2.0, 3.0] }, ErrorKind::Unsupported, false, false, true),
+            (O::ShellWallUnresolved { wall: 0.1, smallest: 0.25 }, ErrorKind::InvalidInput, false, false, true),
+            (O::SideMissesFace { face, side: face, vertex: VertexId::from_index(4), clear: 4.5 }, ErrorKind::Unsupported, false, false, false),
+            (O::SplitAtEdgeEnd { face: None, vertex_tolerance: 1e-3 }, ErrorKind::StageFailed, false, true, true),
             // a stage that failed with no reason the kernel names: its fault, in its class
             (O::StageFailed, ErrorKind::StageFailed, false, true, true),
-            (
-                O::TangentBranchUncertified,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::TangentEndOffCurve,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::TangentGapsAtConcaveEdge,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::ToleranceUnresolved { tolerance: 1e-13 },
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::TrimPastExtension,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::TubeFolds {
-                    edge: EdgeId::from_index(2),
-                    distance: 1.2,
-                    largest: Some(1.0),
-                },
-                ErrorKind::OffsetFolds,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::TubeNotCertified {
-                    edge: EdgeId::from_index(2),
-                    distance: 1.2,
-                },
-                ErrorKind::OffsetFolds,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::UnnamedFaceHasNoSurface,
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::Unsound {
-                    what: Unsoundness::NotManifoldSolid,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::VertexArcInPlane,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::VertexArcMissesPlane {
-                    distance: 30.0,
-                    radius: 1.0,
-                },
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
+            (O::TangentBranchUncertified, ErrorKind::Unsupported, false, false, false),
+            (O::TangentEndOffCurve, ErrorKind::Unsupported, false, false, false),
+            (O::TangentGapsAtConcaveEdge, ErrorKind::Unsupported, false, false, true),
+            (O::ToleranceUnresolved { tolerance: 1e-13 }, ErrorKind::InvalidInput, false, false, false),
+            (O::TrimPastExtension, ErrorKind::Unsupported, false, false, true),
+            (O::TubeFolds { edge: EdgeId::from_index(2), distance: 1.2, largest: Some(1.0) }, ErrorKind::OffsetFolds, false, false, false),
+            (O::TubeNotCertified { edge: EdgeId::from_index(2), distance: 1.2 }, ErrorKind::OffsetFolds, false, false, false),
+            (O::UnnamedFaceHasNoSurface, ErrorKind::InvalidInput, false, false, true),
+            (O::Unsound { what: Unsoundness::NotManifoldSolid }, ErrorKind::Unsupported, false, false, false),
+            (O::VertexArcInPlane, ErrorKind::Unsupported, false, false, true),
+            (O::VertexArcMissesPlane { distance: 30.0, radius: 1.0 }, ErrorKind::Unsupported, false, false, true),
             // its cause decides
-            (
-                O::VertexArcsNotOneSphere,
-                ErrorKind::Failed,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::VertexCurveNotArc,
-                ErrorKind::Unsupported,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::VertexNotGiven,
-                ErrorKind::InvalidInput,
-                false,
-                false,
-                true,
-            ),
-            (
-                O::WallsMeetAcross {
-                    face,
-                    distance: 1.0,
-                    largest: 1.0,
-                },
-                ErrorKind::OffsetCollapses,
-                false,
-                false,
-                false,
-            ),
-            (
-                O::WallsTouch {
-                    face: None,
-                    contact: WallContact::Touch,
-                },
-                ErrorKind::OffsetWallsTouch,
-                false,
-                false,
-                false,
-            ),
+            (O::VertexArcsNotOneSphere, ErrorKind::Failed, false, false, true),
+            (O::VertexCurveNotArc, ErrorKind::Unsupported, false, false, true),
+            (O::VertexNotGiven, ErrorKind::InvalidInput, false, false, true),
+            (O::WallsMeetAcross { face, distance: 1.0, largest: 1.0 }, ErrorKind::OffsetCollapses, false, false, false),
+            (O::WallsTouch { face: None, contact: WallContact::Touch }, ErrorKind::OffsetWallsTouch, false, false, false),
         ];
         let name = |o: &O| -> &'static str {
             match o {
@@ -3233,10 +2375,7 @@ mod tests {
             }
         };
         let names: Vec<&str> = pinned.iter().map(|(o, ..)| name(o)).collect();
-        assert!(
-            names.windows(2).all(|w| w[0] < w[1]),
-            "each failure is listed once, in name order: {names:?}"
-        );
+        assert!(names.windows(2).all(|w| w[0] < w[1]), "each failure is listed once, in name order: {names:?}");
         for (o, class, phrase, defect, replaces) in &pinned {
             assert_eq!(o.kind(), *class, "{o:?}");
             assert_eq!(o.is_phrase(), *phrase, "{o:?}");
@@ -3261,13 +2400,10 @@ mod tests {
     /// A reviewed defect is of class 127 with the stage failure's status, and says why.
     #[test]
     fn a_reviewed_defect_is_class_127_with_its_reason() {
-        let why =
-            "the offset edge use just built has no mate, which the offset's own pairing gives it";
+        let why = "the offset edge use just built has no mate, which the offset's own pairing gives it";
         let defect = OffsetFailure::Defect { why };
         for status in [SM_ERR, SM_ERR_NULL_POINTER] {
-            let e = Failure::new("offset::op", defect)
-                .with_status(status)
-                .into_error();
+            let e = Failure::new("offset::op", defect).with_status(status).into_error();
             super::super::tests::assert_defect(
                 &e,
                 &SolidError::offset_stage_failed("offset::op", status),
@@ -3278,10 +2414,7 @@ mod tests {
             assert_eq!(e.offset_failure(), Some(&defect));
             assert_eq!(e.entity(), None);
         }
-        assert_eq!(
-            SolidError::offset("offset::op", defect).sm_status(),
-            Some(SM_ERR)
-        );
+        assert_eq!(SolidError::offset("offset::op", defect).sm_status(), Some(SM_ERR));
     }
 
     /// The causes named at the bare and stage sites of `offset_faces` and
@@ -3292,189 +2425,67 @@ mod tests {
         let edge = EdgeId::from_index(4);
         let face = FaceId::from_index(3);
         let samples = [
-            (
-                OffsetFailure::FacesMoveRefused {
-                    refusal: OffsetFacesRefusal::NoEffect,
-                },
-                SM_ERR,
-                None,
-            ),
-            (
-                OffsetFailure::BlendRailWithoutSupport { edge },
-                SM_ERR_NULL_POINTER,
-                Some(EntityRef::Edge(edge)),
-            ),
-            (
-                OffsetFailure::EdgeHasNoCurve { edge: Some(edge) },
-                SM_ERR_NULL_POINTER,
-                Some(EntityRef::Edge(edge)),
-            ),
-            (
-                OffsetFailure::FaceHasNoSurface { face },
-                SM_ERR_NULL_POINTER,
-                Some(EntityRef::Face(face)),
-            ),
-            (
-                OffsetFailure::MoveCollapses {
-                    face,
-                    distance: -2.0,
-                },
-                SM_ERR,
-                Some(EntityRef::Face(face)),
-            ),
-            (
-                OffsetFailure::FaceMoveEmpty {
-                    faces: 0,
-                    distance: 1.0,
-                },
-                SM_ERR_INVALID_INPUT,
-                None,
-            ),
-            (
-                OffsetFailure::CurveKindUnsupported {
-                    edge: None,
-                    curve_type: 7,
-                },
-                SM_ERR_NULL_POINTER,
-                None,
-            ),
+            (OffsetFailure::FacesMoveRefused { refusal: OffsetFacesRefusal::NoEffect }, SM_ERR, None),
+            (OffsetFailure::BlendRailWithoutSupport { edge }, SM_ERR_NULL_POINTER, Some(EntityRef::Edge(edge))),
+            (OffsetFailure::EdgeHasNoCurve { edge: Some(edge) }, SM_ERR_NULL_POINTER, Some(EntityRef::Edge(edge))),
+            (OffsetFailure::FaceHasNoSurface { face }, SM_ERR_NULL_POINTER, Some(EntityRef::Face(face))),
+            (OffsetFailure::MoveCollapses { face, distance: -2.0 }, SM_ERR, Some(EntityRef::Face(face))),
+            (OffsetFailure::FaceMoveEmpty { faces: 0, distance: 1.0 }, SM_ERR_INVALID_INPUT, None),
+            (OffsetFailure::CurveKindUnsupported { edge: None, curve_type: 7 }, SM_ERR_NULL_POINTER, None),
             (OffsetFailure::ExtendedEdgeUntrimmed, SM_ERR, None),
             (OffsetFailure::LocalFaceNotListed, SM_ERR, None),
             (OffsetFailure::VertexArcsNotOneSphere, SM_ERR, None),
-            (
-                OffsetFailure::UnnamedFaceHasNoSurface,
-                SM_ERR_NULL_POINTER,
-                None,
-            ),
+            (OffsetFailure::UnnamedFaceHasNoSurface, SM_ERR_NULL_POINTER, None),
             // and those of `offset_executive::p1` (TE-O-18)
-            (
-                OffsetFailure::OffsetBaseKindUnsupported { surface_type: 7 },
-                SM_ERR,
-                None,
-            ),
-            (
-                OffsetFailure::EdgeOffsetsUnpaired { edge },
-                SM_ERR_NULL_POINTER,
-                Some(EntityRef::Edge(edge)),
-            ),
-            (
-                OffsetFailure::GapEndWithoutEdge { edge },
-                SM_ERR_NULL_POINTER,
-                Some(EntityRef::Edge(edge)),
-            ),
-            (
-                OffsetFailure::GapCornerBlendNotMade { edge },
-                SM_ERR,
-                Some(EntityRef::Edge(edge)),
-            ),
+            (OffsetFailure::OffsetBaseKindUnsupported { surface_type: 7 }, SM_ERR, None),
+            (OffsetFailure::EdgeOffsetsUnpaired { edge }, SM_ERR_NULL_POINTER, Some(EntityRef::Edge(edge))),
+            (OffsetFailure::GapEndWithoutEdge { edge }, SM_ERR_NULL_POINTER, Some(EntityRef::Edge(edge))),
+            (OffsetFailure::GapCornerBlendNotMade { edge }, SM_ERR, Some(EntityRef::Edge(edge))),
             (OffsetFailure::FaceuseNotGiven, SM_ERR_NULL_POINTER, None),
+            (OffsetFailure::SelfIntersectionWithoutUvCurve { face }, SM_ERR_NULL_POINTER, Some(EntityRef::Face(face))),
             (
-                OffsetFailure::SelfIntersectionWithoutUvCurve { face },
-                SM_ERR_NULL_POINTER,
-                Some(EntityRef::Face(face)),
-            ),
-            (
-                OffsetFailure::FaceuseHasNoFace {
-                    faceuse: FaceuseId::from_index(2),
-                },
+                OffsetFailure::FaceuseHasNoFace { faceuse: FaceuseId::from_index(2) },
                 SM_ERR_NULL_POINTER,
                 Some(EntityRef::Faceuse(FaceuseId::from_index(2))),
             ),
             // and those of `offset_executive::p2` (TE-O-18)
             (OffsetFailure::BrepNotGiven, SM_ERR_NULL_POINTER, None),
-            (
-                OffsetFailure::ShellLeavesNoCavity { distance: -5.0 },
-                SM_ERR_INVALID_INPUT,
-                None,
-            ),
-            (
-                OffsetFailure::ShellWallUnresolved {
-                    wall: 0.1,
-                    smallest: 0.25,
-                },
-                SM_ERR_INVALID_INPUT,
-                None,
-            ),
-            (
-                OffsetFailure::ShellFeatureOverhangsRound {
-                    at: [1.0, 2.0, 3.0],
-                },
-                SM_ERR_INVALID_INPUT,
-                None,
-            ),
-            (
-                OffsetFailure::ShellVoidsTouch {
-                    face,
-                    at: [1.0, 2.0, 3.0],
-                },
-                SM_ERR_INVALID_INPUT,
-                None,
-            ),
-            (
-                OffsetFailure::ShellFaceNotOfBody { index: 1 },
-                SM_ERR_INVALID_INPUT,
-                None,
-            ),
-            (
-                OffsetFailure::ExtendedFaceCollapses {
-                    face,
-                    distance: 0.5,
-                },
-                SM_ERR,
-                Some(EntityRef::Face(face)),
-            ),
+            (OffsetFailure::ShellLeavesNoCavity { distance: -5.0 }, SM_ERR_INVALID_INPUT, None),
+            (OffsetFailure::ShellWallUnresolved { wall: 0.1, smallest: 0.25 }, SM_ERR_INVALID_INPUT, None),
+            (OffsetFailure::ShellFeatureOverhangsRound { at: [1.0, 2.0, 3.0] }, SM_ERR_INVALID_INPUT, None),
+            (OffsetFailure::ShellVoidsTouch { face, at: [1.0, 2.0, 3.0] }, SM_ERR_INVALID_INPUT, None),
+            (OffsetFailure::ShellFaceNotOfBody { index: 1 }, SM_ERR_INVALID_INPUT, None),
+            (OffsetFailure::ExtendedFaceCollapses { face, distance: 0.5 }, SM_ERR, Some(EntityRef::Face(face))),
             (OffsetFailure::TrimPastExtension, SM_ERR, None),
+            (OffsetFailure::FaceHasNoFaceuse { face }, SM_ERR_NULL_POINTER, Some(EntityRef::Face(face))),
             (
-                OffsetFailure::FaceHasNoFaceuse { face },
+                OffsetFailure::FaceuseHasNoShell { faceuse: FaceuseId::from_index(2) },
                 SM_ERR_NULL_POINTER,
-                Some(EntityRef::Face(face)),
+                Some(EntityRef::Faceuse(FaceuseId::from_index(2))),
             ),
+            (OffsetFailure::ShellHasNoRegion { shell: ShellId::from_index(1) }, SM_ERR_NULL_POINTER, Some(EntityRef::Shell(ShellId::from_index(1)))),
             (
-                OffsetFailure::FaceuseHasNoShell {
-                    faceuse: FaceuseId::from_index(2),
-                },
+                OffsetFailure::FaceuseHasNoMate { faceuse: FaceuseId::from_index(2) },
                 SM_ERR_NULL_POINTER,
                 Some(EntityRef::Faceuse(FaceuseId::from_index(2))),
             ),
             (
-                OffsetFailure::ShellHasNoRegion {
-                    shell: ShellId::from_index(1),
-                },
-                SM_ERR_NULL_POINTER,
-                Some(EntityRef::Shell(ShellId::from_index(1))),
-            ),
-            (
-                OffsetFailure::FaceuseHasNoMate {
-                    faceuse: FaceuseId::from_index(2),
-                },
-                SM_ERR_NULL_POINTER,
-                Some(EntityRef::Faceuse(FaceuseId::from_index(2))),
-            ),
-            (
-                OffsetFailure::EdgeuseHasNoEdge {
-                    edgeuse: EdgeuseId::from_index(3),
-                },
+                OffsetFailure::EdgeuseHasNoEdge { edgeuse: EdgeuseId::from_index(3) },
                 SM_ERR_NULL_POINTER,
                 Some(EntityRef::Edgeuse(EdgeuseId::from_index(3))),
             ),
             (
-                OffsetFailure::EdgeuseHasNoMate {
-                    edgeuse: EdgeuseId::from_index(3),
-                },
+                OffsetFailure::EdgeuseHasNoMate { edgeuse: EdgeuseId::from_index(3) },
                 SM_ERR_NULL_POINTER,
                 Some(EntityRef::Edgeuse(EdgeuseId::from_index(3))),
             ),
             (
-                OffsetFailure::EdgeuseHasNoRadial {
-                    edgeuse: EdgeuseId::from_index(3),
-                },
+                OffsetFailure::EdgeuseHasNoRadial { edgeuse: EdgeuseId::from_index(3) },
                 SM_ERR_NULL_POINTER,
                 Some(EntityRef::Edgeuse(EdgeuseId::from_index(3))),
             ),
             (
-                OffsetFailure::EdgeuseHasNoFaceuse {
-                    edgeuse: EdgeuseId::from_index(3),
-                },
+                OffsetFailure::EdgeuseHasNoFaceuse { edgeuse: EdgeuseId::from_index(3) },
                 SM_ERR_NULL_POINTER,
                 Some(EntityRef::Edgeuse(EdgeuseId::from_index(3))),
             ),
@@ -3491,10 +2502,7 @@ mod tests {
         }
         // a solidcore-native refusal (#21743) replaced no status: it is not an upstream
         // status, but reports `SM_ERR` to the comparison and names its edge
-        let cause = OffsetFailure::ExtendedCurveOffDomain {
-            edge: Some(edge),
-            outside: 12.5,
-        };
+        let cause = OffsetFailure::ExtendedCurveOffDomain { edge: Some(edge), outside: 12.5 };
         assert!(!cause.replaces_upstream_status(), "{cause:?}");
         assert!(!cause.is_phrase() && !cause.is_defect(), "{cause:?}");
         let e = SolidError::offset("offset::op", cause);
@@ -3503,9 +2511,7 @@ mod tests {
         assert_eq!(e.entity(), Some(EntityRef::Edge(edge)), "{cause:?}");
         assert_eq!(e.kind(), ErrorKind::Unsupported, "{cause:?}");
         // a site that kept another status keeps it through `with_status`
-        let e = Failure::new("offset::op", OffsetFailure::FaceHasNoOuterFaceuse { face })
-            .with_status(SM_ERR_INVALID_INPUT)
-            .into_error();
+        let e = Failure::new("offset::op", OffsetFailure::FaceHasNoOuterFaceuse { face }).with_status(SM_ERR_INVALID_INPUT).into_error();
         assert_eq!(e.upstream_status(), Some(SM_ERR_INVALID_INPUT));
         assert_eq!(
             e.to_string(),
@@ -3514,40 +2520,18 @@ mod tests {
         );
         // a contextual cause's kept cause decides its class: a defect, a refusal, or
         // neither (an invalid input), whose own class the cause keeps
-        for cause in [
-            OffsetFailure::FaceDomainUnresolved,
-            OffsetFailure::VertexArcsNotOneSphere,
-            OffsetFailure::GapCornerBlendNotMade { edge },
-        ] {
-            let around = |inner: SolidError| {
-                Failure::new("offset::op", cause)
-                    .caused_by(inner)
-                    .into_error()
-            };
+        for cause in [OffsetFailure::FaceDomainUnresolved, OffsetFailure::VertexArcsNotOneSphere, OffsetFailure::GapCornerBlendNotMade { edge }] {
+            let around = |inner: SolidError| Failure::new("offset::op", cause).caused_by(inner).into_error();
             let defect = around(SolidError::offset_stage_failed("offset::inner", SM_ERR));
             assert!(defect.is_defect() && !defect.is_refusal(), "{cause:?}");
             assert_eq!(defect.upstream_status(), Some(SM_ERR));
-            let refusal = around(SolidError::offset(
-                "offset::inner",
-                OffsetFailure::Folds {
-                    face,
-                    distance: 2.0,
-                    largest: 1.0,
-                    at: None,
-                },
-            ));
+            let refusal = around(SolidError::offset("offset::inner", OffsetFailure::Folds { face, distance: 2.0, largest: 1.0, at: None }));
             assert!(refusal.is_refusal() && !refusal.is_defect(), "{cause:?}");
             assert_eq!(refusal.upstream_status(), Some(SM_ERR));
-            let input = around(SolidError::invalid_input(
-                "geom::extent2d::Extent2d::intersect",
-                "disjoint",
-            ));
+            let input = around(SolidError::invalid_input("geom::extent2d::Extent2d::intersect", "disjoint"));
             assert!(!input.is_refusal() && !input.is_defect(), "{cause:?}");
             assert_eq!(input.kind(), ErrorKind::Failed);
-            assert_eq!(
-                input.cause().map(SolidError::kind),
-                Some(ErrorKind::InvalidInput)
-            );
+            assert_eq!(input.cause().map(SolidError::kind), Some(ErrorKind::InvalidInput));
             assert_eq!(input.upstream_status(), Some(SM_ERR));
         }
     }
@@ -3558,13 +2542,7 @@ mod tests {
     #[test]
     fn an_unsound_body_names_the_entity_its_check_names() {
         let edge = EntityRef::Edge(EdgeId::from_index(4));
-        let grown = |entity| OffsetFailure::Unsound {
-            what: Unsoundness::ToleranceBeyondBound {
-                entity,
-                tolerance: 2e-4,
-                bound: 1e-5,
-            },
-        };
+        let grown = |entity| OffsetFailure::Unsound { what: Unsoundness::ToleranceBeyondBound { entity, tolerance: 2e-4, bound: 1e-5 } };
         assert_eq!(grown(Some(edge)).entity(), Some(edge));
         assert_eq!(grown(Some(edge)).kind(), ErrorKind::Unsupported);
         assert_eq!(
@@ -3594,10 +2572,7 @@ mod tests {
             let o = OffsetFailure::Unsound { what };
             assert_eq!(what.entity(), None);
             assert_eq!(o.entity(), None);
-            assert_eq!(
-                o.to_string(),
-                format!("{says}: refused, the input unchanged")
-            );
+            assert_eq!(o.to_string(), format!("{says}: refused, the input unchanged"));
         }
     }
 
@@ -3640,7 +2615,7 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_offset_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("OffsetFailure", "Failed"),

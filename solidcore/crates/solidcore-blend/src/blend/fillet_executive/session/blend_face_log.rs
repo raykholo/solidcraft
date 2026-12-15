@@ -15,12 +15,12 @@
 //!
 //! Deviations: none (not upstream). No recursion.
 
-use super::{invalid, FilletSession};
+use super::{FilletSession, invalid};
 use crate::blend::definition_check::{BlendFaceKind, CornerKind, MadeBlendFace};
 use crate::blend::fillet_geom::p1::{FilletGeom, FilletSurfaceStorage};
 use crate::blend::fillet_solver::p1::FilletSurfaceGeneratorType;
 use crate::error::{EntityRef, Result};
-use crate::geom::attribute::{ids, Attribute, AttributeValue, Behavior, TagData};
+use crate::geom::attribute::{Attribute, AttributeValue, Behavior, TagData, ids};
 use crate::kernel::Kernel;
 use crate::topology::brep::p1;
 use crate::topology::{Brep, FaceId};
@@ -29,14 +29,15 @@ impl FilletSession<'_> {
     /// The kind of the intermediate body's face on `geom`'s surface.
     fn solver_face_kind(&self, geom: &FilletGeom) -> Result<BlendFaceKind> {
         let linear = match geom.solver {
-            Some(id) => self
-                .objects
-                .solver(id)?
-                .base()
-                .fsg
-                .as_ref()
-                .map(crate::blend::fillet_solver::p1::FilletSurfaceGenerator::fillet_surface_generator_type)
-                == Some(FilletSurfaceGeneratorType::Linear),
+            Some(id) => {
+                self.objects
+                    .solver(id)?
+                    .base()
+                    .fsg
+                    .as_ref()
+                    .map(crate::blend::fillet_solver::p1::FilletSurfaceGenerator::fillet_surface_generator_type)
+                    == Some(FilletSurfaceGeneratorType::Linear)
+            }
             None => false,
         };
         Ok(if linear {
@@ -51,14 +52,8 @@ impl FilletSession<'_> {
     /// The intermediate body's faces with what made each: the corners' faces first, then
     /// the solver geometries'; a face is listed once, with its first maker.
     fn made_intermediate_faces(&self) -> Result<Vec<(FaceId, BlendFaceKind)>> {
-        let body = self
-            .objects
-            .intermediate
-            .as_ref()
-            .ok_or_else(|| invalid("intermediate body is not allocated"))?;
-        let identity = self
-            .objects
-            .intermediate_identity(EntityRef::Brep(crate::topology::BrepId::from_index(0)))?;
+        let body = self.objects.intermediate.as_ref().ok_or_else(|| invalid("intermediate body is not allocated"))?;
+        let identity = self.objects.intermediate_identity(EntityRef::Brep(crate::topology::BrepId::from_index(0)))?;
         let mut out: Vec<(FaceId, BlendFaceKind)> = Vec::new();
         let mut add = |face: FaceId, kind: BlendFaceKind| {
             if body.face(face).is_ok() && !out.iter().any(|&(f, _)| f == face) {
@@ -72,8 +67,7 @@ impl FilletSession<'_> {
             }
         }
         for geom in self.objects.pseudo.geoms() {
-            let Some(FilletSurfaceStorage::ManagedFace { body: owner, face }) = geom.fillet_surface
-            else {
+            let Some(FilletSurfaceStorage::ManagedFace { body: owner, face }) = geom.fillet_surface else {
                 continue;
             };
             if owner.key != identity.key {
@@ -91,19 +85,9 @@ impl FilletSession<'_> {
             return Ok(());
         }
         for (face, kind) in self.made_intermediate_faces()? {
-            let mark = Attribute::tag(
-                ids::FILLET_BLEND_FACE,
-                TagData {
-                    primary_id: kind.code(),
-                    ..TagData::default()
-                },
-                Behavior::Copy,
-            );
+            let mark = Attribute::tag(ids::FILLET_BLEND_FACE, TagData { primary_id: kind.code(), ..TagData::default() }, Behavior::Copy);
             let handle = self.objects.attributes.insert(mark)?;
-            let key = self
-                .objects
-                .intermediate_identity(EntityRef::Face(face))?
-                .key;
+            let key = self.objects.intermediate_identity(EntityRef::Face(face))?.key;
             self.objects.attributes.add_attribute(key, handle)?;
             self.objects.blend_face_marks.push(handle);
         }
@@ -113,12 +97,7 @@ impl FilletSession<'_> {
     /// Each strip made by dividing a marked intermediate face has the same
     /// blend kind. The edits on the detached sheet use its own attributes;
     /// the session's temporary marks must follow those faces separately.
-    pub(super) fn copy_divided_blend_face_mark(
-        &mut self,
-        sheet: &Brep,
-        from: FaceId,
-        copies: &[FaceId],
-    ) -> Result<()> {
+    pub(super) fn copy_divided_blend_face_mark(&mut self, sheet: &Brep, from: FaceId, copies: &[FaceId]) -> Result<()> {
         let Some(serial) = sheet.notify_serial() else {
             return Ok(());
         };
@@ -144,33 +123,19 @@ impl FilletSession<'_> {
     /// # Errors
     ///
     /// A mark that is not live, not a tag or names no kind.
-    pub(super) fn target_blend_face_kind(
-        &self,
-        k: &Kernel,
-        face: FaceId,
-    ) -> Result<Option<BlendFaceKind>> {
+    pub(super) fn target_blend_face_kind(&self, k: &Kernel, face: FaceId) -> Result<Option<BlendFaceKind>> {
         if k.blend_face_log.is_none() {
             return Ok(None);
         }
         let key = self.target_identity(EntityRef::Face(face)).key;
-        let Some(handle) = self
-            .objects
-            .attributes
-            .find_attribute(key, ids::FILLET_BLEND_FACE)
-        else {
+        let Some(handle) = self.objects.attributes.find_attribute(key, ids::FILLET_BLEND_FACE) else {
             return Ok(None);
         };
-        let attribute = self
-            .objects
-            .attributes
-            .get(handle)
-            .ok_or_else(|| invalid("blend face mark is not live"))?;
+        let attribute = self.objects.attributes.get(handle).ok_or_else(|| invalid("blend face mark is not live"))?;
         let AttributeValue::Tag(tag) = attribute.value() else {
             return Err(invalid("blend face mark is not a tag attribute"));
         };
-        BlendFaceKind::from_code(tag.primary_id)
-            .map(Some)
-            .ok_or_else(|| invalid("blend face mark names no kind"))
+        BlendFaceKind::from_code(tag.primary_id).map(Some).ok_or_else(|| invalid("blend face mark names no kind"))
     }
 
     /// With the log on, marks face `face` of the target with `kind` in place of any mark it
@@ -180,31 +145,15 @@ impl FilletSession<'_> {
     /// # Errors
     ///
     /// Those of the attribute store.
-    pub(super) fn mark_target_blend_face(
-        &mut self,
-        k: &Kernel,
-        face: FaceId,
-        kind: BlendFaceKind,
-    ) -> Result<()> {
+    pub(super) fn mark_target_blend_face(&mut self, k: &Kernel, face: FaceId, kind: BlendFaceKind) -> Result<()> {
         if k.blend_face_log.is_none() {
             return Ok(());
         }
         let key = self.target_identity(EntityRef::Face(face)).key;
-        if let Some(old) = self
-            .objects
-            .attributes
-            .find_attribute(key, ids::FILLET_BLEND_FACE)
-        {
+        if let Some(old) = self.objects.attributes.find_attribute(key, ids::FILLET_BLEND_FACE) {
             self.objects.attributes.destroy(old)?;
         }
-        let mark = Attribute::tag(
-            ids::FILLET_BLEND_FACE,
-            TagData {
-                primary_id: kind.code(),
-                ..TagData::default()
-            },
-            Behavior::Copy,
-        );
+        let mark = Attribute::tag(ids::FILLET_BLEND_FACE, TagData { primary_id: kind.code(), ..TagData::default() }, Behavior::Copy);
         let handle = self.objects.attributes.insert(mark)?;
         self.objects.attributes.add_attribute(key, handle)?;
         self.objects.blend_face_marks.push(handle);
@@ -222,30 +171,18 @@ impl FilletSession<'_> {
         let mut found = Vec::new();
         for face in p1::faces(self.objects.target, None)? {
             let key = self.target_identity(EntityRef::Face(face)).key;
-            let Some(handle) = self
-                .objects
-                .attributes
-                .find_attribute(key, ids::FILLET_BLEND_FACE)
-            else {
+            let Some(handle) = self.objects.attributes.find_attribute(key, ids::FILLET_BLEND_FACE) else {
                 continue;
             };
-            let attribute = self
-                .objects
-                .attributes
-                .get(handle)
-                .ok_or_else(|| invalid("blend face mark is not live"))?;
+            let attribute = self.objects.attributes.get(handle).ok_or_else(|| invalid("blend face mark is not live"))?;
             let AttributeValue::Tag(tag) = attribute.value() else {
                 return Err(invalid("blend face mark is not a tag attribute"));
             };
-            let kind = BlendFaceKind::from_code(tag.primary_id)
-                .ok_or_else(|| invalid("blend face mark names no kind"))?;
+            let kind = BlendFaceKind::from_code(tag.primary_id).ok_or_else(|| invalid("blend face mark names no kind"))?;
             made.push(MadeBlendFace { face, kind });
             found.push(handle);
         }
-        for handle in found
-            .into_iter()
-            .chain(std::mem::take(&mut self.objects.blend_face_marks))
-        {
+        for handle in found.into_iter().chain(std::mem::take(&mut self.objects.blend_face_marks)) {
             if self.objects.attributes.get(handle).is_some() {
                 self.objects.attributes.destroy(handle)?;
             }

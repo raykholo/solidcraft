@@ -1,8 +1,8 @@
 //! The shared endpoint of a thread wall and a rounded cylindrical land.
 
 use super::{
-    curve_of, surface_of, ClassObject, OffsetBrep, OffsetExecutive, OffsetGeometryCreation,
-    SolutionObject, SolutionRequested, SolutionType, SolverOperation,
+    ClassObject, OffsetBrep, OffsetExecutive, OffsetGeometryCreation, SolutionObject, SolutionRequested, SolutionType, SolverOperation, curve_of,
+    surface_of,
 };
 use crate::curve::curve::CurveKind;
 use crate::curve::ellipse::Ellipse;
@@ -12,13 +12,11 @@ use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
 use crate::surface::cone::Cone;
 use crate::surface::procedural_blend::exact::circle_round_torus;
-use crate::surface::procedural_sweep::section_order::{
-    parallel_cylinder_band, slab_cylinder_band, thread_cap_corner,
-};
 use crate::surface::procedural_sweep::ScrewMotion;
+use crate::surface::procedural_sweep::section_order::{parallel_cylinder_band, slab_cylinder_band, thread_cap_corner};
 use crate::surface::surface::{Surface, SurfaceKind};
-use solidcore_kernel::blend::fillet_section::interval::box3::{boxed, dot, norm};
 use solidcore_kernel::blend::fillet_section::interval::Ivl;
+use solidcore_kernel::blend::fillet_section::interval::box3::{boxed, dot, norm};
 
 /// A shifted tangent circle is trimmed at the intersections with the screw
 /// flanks. Reserve half the quarter-zone endpoint budget for locating those
@@ -42,30 +40,19 @@ struct RoundRail<'a> {
 }
 
 fn round_rail(surfaces: [&Surface; 3], tolerance: f64) -> Result<Option<RoundRail<'_>>> {
-    let Some(motion) = surfaces
-        .into_iter()
-        .find_map(|surface| surface.kept_sweep().and_then(|wall| wall.screw()))
-    else {
+    let Some(motion) = surfaces.into_iter().find_map(|surface| surface.kept_sweep().and_then(|wall| wall.screw())) else {
         return Ok(None);
     };
-    let Some(cylinder) = surfaces
-        .into_iter()
-        .find_map(|surface| match surface.kind() {
-            SurfaceKind::Cone(cone) if cone.is_cylinder() => Some(cone),
-            _ => None,
-        })
-    else {
+    let Some(cylinder) = surfaces.into_iter().find_map(|surface| match surface.kind() {
+        SurfaceKind::Cone(cone) if cone.is_cylinder() => Some(cone),
+        _ => None,
+    }) else {
         return Ok(None);
     };
     for surface in surfaces {
         if let Some(circle) = tangent_circle(surface, cylinder, tolerance)? {
             if circle.axis.cross(motion.axis()) == Vec3::ZERO {
-                return Ok(Some(RoundRail {
-                    center: circle.center,
-                    radius: circle.radius.mid(),
-                    motion,
-                    cylinder,
-                }));
+                return Ok(Some(RoundRail { center: circle.center, radius: circle.radius.mid(), motion, cylinder }));
             }
         }
     }
@@ -92,36 +79,20 @@ fn tangent_circle(round: &Surface, land: &Cone, tolerance: f64) -> Result<Option
     }
     let land_axis = frame.origin.z_axis();
     let parallel = round_axis.cross(land_axis) == Vec3::ZERO && round_axis.dot(land_axis) != 0.0;
-    let band = if parallel {
-        parallel_cylinder_band(land, center, land_axis, tolerance / 128.0)?
-    } else {
-        None
-    };
+    let band = if parallel { parallel_cylinder_band(land, center, land_axis, tolerance / 128.0)? } else { None };
     let (axis, land_radius) = if let Some(band) = band {
         (land_axis, band.radius)
     } else {
         // At the round's axial centre its tangent circle has this exact
         // meridian. Enclose the land on those same rays instead of assuming
         // its reconstructed axis is parallel to the round.
-        let Some(band) = slab_cylinder_band(
-            &frame.origin,
-            center,
-            round_axis,
-            Ivl::from(0.0),
-            Ivl::from(frame.radius),
-        ) else {
+        let Some(band) = slab_cylinder_band(&frame.origin, center, round_axis, Ivl::from(0.0), Ivl::from(frame.radius)) else {
             return Ok(None);
         };
         (round_axis, band.radius)
     };
     let radius = Ivl::from(major) + Ivl::from(minor);
-    Ok(
-        ((land_radius - radius).mag() <= tolerance / 64.0).then_some(TangentCircle {
-            center,
-            axis,
-            radius,
-        }),
-    )
+    Ok(((land_radius - radius).mag() <= tolerance / 64.0).then_some(TangentCircle { center, axis, radius }))
 }
 
 impl TangentCircle {
@@ -146,28 +117,15 @@ impl TangentCircle {
             && (self.radius - Ivl::from(arc.radius_y)).mag() <= tolerance / 64.0
     }
     /// A generator fixes the angular coordinate of its point on either circle.
-    fn moved_generator_end(
-        &self,
-        moved: &Self,
-        point: Point3,
-        direction: Vec3,
-        tolerance: f64,
-    ) -> Option<Point3> {
-        if direction == Vec3::ZERO
-            || direction.cross(self.axis) != Vec3::ZERO
-            || self.axis.cross(moved.axis) != Vec3::ZERO
-        {
+    fn moved_generator_end(&self, moved: &Self, point: Point3, direction: Vec3, tolerance: f64) -> Option<Point3> {
+        if direction == Vec3::ZERO || direction.cross(self.axis) != Vec3::ZERO || self.axis.cross(moved.axis) != Vec3::ZERO {
             return None;
         }
         let q = point - self.center;
         let height = q.dot(self.axis);
         let radial = q - self.axis * height;
         let length = radial.length();
-        if !length.is_finite()
-            || length <= tolerance
-            || height.abs() > tolerance / 4.0
-            || (self.radius - Ivl::from(length)).mag() > tolerance / 4.0
-        {
+        if !length.is_finite() || length <= tolerance || height.abs() > tolerance / 4.0 || (self.radius - Ivl::from(length)).mag() > tolerance / 4.0 {
             return None;
         }
         Some(moved.center + radial * (moved.radius.mid() / length))
@@ -183,17 +141,12 @@ fn two_distinct_faces<F: Copy + PartialEq>(faces: &[F]) -> Option<[F; 2]> {
 
 /// The two contacts must come from different rounds whose own common edge
 /// meets the generator at this vertex. Both circles must give the same point.
-fn common_round_contact<F: Copy + PartialEq>(
-    rails: [Option<(F, Point3)>; 2],
-    rounds: Option<[F; 2]>,
-    tolerance: f64,
-) -> Option<Point3> {
+fn common_round_contact<F: Copy + PartialEq>(rails: [Option<(F, Point3)>; 2], rounds: Option<[F; 2]>, tolerance: f64) -> Option<Point3> {
     let [Some((a, p)), Some((b, q))] = rails else {
         return None;
     };
     let rounds = rounds?;
-    (a != b && rounds.contains(&a) && rounds.contains(&b) && p.distance(q) <= tolerance / 4.0)
-        .then_some(p)
+    (a != b && rounds.contains(&a) && rounds.contains(&b) && p.distance(q) <= tolerance / 4.0).then_some(p)
 }
 
 impl OffsetGeometryCreation {
@@ -207,10 +160,7 @@ impl OffsetGeometryCreation {
         [edgeuse, radial]: [O; 2],
         [offset, radial_offset]: [Option<O>; 2],
     ) -> Result<Option<bool>> {
-        Ok(
-            Self::shifted_thread_rail(brep, edge, [edgeuse, radial], [offset, radial_offset])?
-                .map(|(radial, _, _)| radial),
-        )
+        Ok(Self::shifted_thread_rail(brep, edge, [edgeuse, radial], [offset, radial_offset])?.map(|(radial, _, _)| radial))
     }
 
     fn shifted_thread_rail<O: ClassObject>(
@@ -219,9 +169,7 @@ impl OffsetGeometryCreation {
         [edgeuse, radial]: [O; 2],
         [offset, radial_offset]: [Option<O>; 2],
     ) -> Result<Option<(bool, TangentCircle, TangentCircle)>> {
-        let (Some(offset), Some(radial_offset), Some(curve)) =
-            (offset, radial_offset, brep.edge_curve(edge)?)
-        else {
+        let (Some(offset), Some(radial_offset), Some(curve)) = (offset, radial_offset, brep.edge_curve(edge)?) else {
             return Ok(None);
         };
         let CurveKind::Ellipse(arc) = curve_of(brep, curve)?.kind() else {
@@ -231,32 +179,18 @@ impl OffsetGeometryCreation {
             let Some(face) = brep.edgeuse_face(edgeuse)? else {
                 return Ok(None);
             };
-            brep.face_surface(face)?
-                .map(|s| surface_of(brep, s))
-                .transpose()
+            brep.face_surface(face)?.map(|s| surface_of(brep, s)).transpose()
         };
-        let (Some(a), Some(b), Some(moved_a), Some(moved_b)) = (
-            surface(edgeuse)?,
-            surface(radial)?,
-            surface(offset)?,
-            surface(radial_offset)?,
-        ) else {
+        let (Some(a), Some(b), Some(moved_a), Some(moved_b)) = (surface(edgeuse)?, surface(radial)?, surface(offset)?, surface(radial_offset)?)
+        else {
             return Ok(None);
         };
         let tolerance = brep.edge_tolerance(edge)?;
-        for (use_radial, [round, land], [moved_round, moved_land]) in [
-            (false, [a, b], [moved_a, moved_b]),
-            (true, [b, a], [moved_b, moved_a]),
-        ] {
-            let (SurfaceKind::Cone(land), SurfaceKind::Cone(moved_land)) =
-                (land.kind(), moved_land.kind())
-            else {
+        for (use_radial, [round, land], [moved_round, moved_land]) in [(false, [a, b], [moved_a, moved_b]), (true, [b, a], [moved_b, moved_a])] {
+            let (SurfaceKind::Cone(land), SurfaceKind::Cone(moved_land)) = (land.kind(), moved_land.kind()) else {
                 continue;
             };
-            if let (Some(old), Some(moved)) = (
-                tangent_circle(round, land, tolerance)?,
-                tangent_circle(moved_round, moved_land, tolerance)?,
-            ) {
+            if let (Some(old), Some(moved)) = (tangent_circle(round, land, tolerance)?, tangent_circle(moved_round, moved_land, tolerance)?) {
                 if old.supplies_shifted_rail(&moved, arc, tolerance) {
                     return Ok(Some((use_radial, old, moved)));
                 }
@@ -291,8 +225,7 @@ impl OffsetGeometryCreation {
             let Some(surface) = brep.face_surface(face)? else {
                 return Ok(None);
             };
-            if !matches!(surface_of(brep, surface)?.kind(), SurfaceKind::Cone(land) if land.is_cylinder())
-            {
+            if !matches!(surface_of(brep, surface)?.kind(), SurfaceKind::Cone(land) if land.is_cylinder()) {
                 return Ok(None);
             }
         }
@@ -330,12 +263,7 @@ impl OffsetGeometryCreation {
                 if brep.edgeuse_face(radial)? != Some(round) {
                     continue;
                 }
-                let Some((true, old, new)) = Self::shifted_thread_rail(
-                    brep,
-                    edge,
-                    [eu, radial],
-                    [Some(off), executive.offset_edgeuse(radial)],
-                )?
+                let Some((true, old, new)) = Self::shifted_thread_rail(brep, edge, [eu, radial], [Some(off), executive.offset_edgeuse(radial)])?
                 else {
                     continue;
                 };
@@ -345,11 +273,7 @@ impl OffsetGeometryCreation {
             let Some(point) = matched else {
                 return Ok(None);
             };
-            let slot = if land == lands[0] {
-                &mut rails[0]
-            } else {
-                &mut rails[1]
-            };
+            let slot = if land == lands[0] { &mut rails[0] } else { &mut rails[1] };
             if slot.replace((round, point)).is_some() {
                 return Ok(None);
             }
@@ -372,9 +296,7 @@ impl OffsetGeometryCreation {
         curve: O,
         tolerance: f64,
     ) -> Result<ThreadCornerEnd> {
-        if let Some(root) =
-            Self::terminal_meridian_end(k, brep, executive, base_edge, vertex, curve, tolerance)?
-        {
+        if let Some(root) = Self::terminal_meridian_end(k, brep, executive, base_edge, vertex, curve, tolerance)? {
             return Ok(ThreadCornerEnd::Parameter(root));
         }
         let mut faces = Vec::new();
@@ -397,19 +319,10 @@ impl OffsetGeometryCreation {
         let [(a, Some(x)), (b, Some(y)), (c, Some(z))] = faces.as_slice() else {
             return Ok(ThreadCornerEnd::Ordinary);
         };
-        let surface = |face| -> Result<_> {
-            brep.face_surface(face)?
-                .map(|s| surface_of(brep, s))
-                .transpose()
-        };
-        let (Some(a), Some(b), Some(c), Some(x), Some(y), Some(z)) = (
-            surface(*a)?,
-            surface(*b)?,
-            surface(*c)?,
-            surface(*x)?,
-            surface(*y)?,
-            surface(*z)?,
-        ) else {
+        let surface = |face| -> Result<_> { brep.face_surface(face)?.map(|s| surface_of(brep, s)).transpose() };
+        let (Some(a), Some(b), Some(c), Some(x), Some(y), Some(z)) =
+            (surface(*a)?, surface(*b)?, surface(*c)?, surface(*x)?, surface(*y)?, surface(*z)?)
+        else {
             return Ok(ThreadCornerEnd::Ordinary);
         };
         let Some(old) = round_rail([a, b, c], tolerance)? else {
@@ -422,43 +335,24 @@ impl OffsetGeometryCreation {
         let base = brep.vertex_point(vertex)?;
         let q = base - old.center;
         let height = q.dot(axis);
-        if old.motion != new.motion
-            || height.abs() > tolerance
-            || ((q - axis * height).length() - old.radius).abs() > tolerance
-        {
+        if old.motion != new.motion || height.abs() > tolerance || ((q - axis * height).length() - old.radius).abs() > tolerance {
             return Ok(ThreadCornerEnd::Ordinary);
         }
-        let Some(wall) = [x, y, z].into_iter().find_map(|surface| {
-            surface
-                .kept_sweep()
-                .filter(|wall| wall.normal_offset_source().is_some())
-        }) else {
+        let Some(wall) = [x, y, z].into_iter().find_map(|surface| surface.kept_sweep().filter(|wall| wall.normal_offset_source().is_some())) else {
             return Ok(ThreadCornerEnd::Ordinary);
         };
         let radial = if axis.x == 0.0 { Vec3::X } else { Vec3::Y };
         let plane = Axis2Placement::new(new.center, radial, axis.cross(radial));
-        let Some(corner) = super::ignore_soft(thread_cap_corner(
-            k,
-            wall,
-            new.cylinder,
-            &plane,
-            tolerance / 16.0,
-        ))?
-        .flatten() else {
+        let Some(corner) = super::ignore_soft(thread_cap_corner(k, wall, new.cylinder, &plane, tolerance / 16.0))?.flatten() else {
             return Ok(ThreadCornerEnd::Ordinary);
         };
         let offset = corner - new.center;
         let radial = offset - axis * offset.dot(axis);
-        if (corner - base).dot(axis).abs() >= old.motion.pitch().abs() * 0.5 || radial.dot(q) <= 0.0
-        {
+        if (corner - base).dot(axis).abs() >= old.motion.pitch().abs() * 0.5 || radial.dot(q) <= 0.0 {
             return Ok(ThreadCornerEnd::Ordinary);
         }
-        let root =
-            Self::project_thread_endpoint(k, brep, curve, corner, tolerance, tolerance / 4.0)?;
-        Ok(root.map_or(
-            ThreadCornerEnd::BranchMissesCorner,
-            ThreadCornerEnd::Parameter,
-        ))
+        let root = Self::project_thread_endpoint(k, brep, curve, corner, tolerance, tolerance / 4.0)?;
+        Ok(root.map_or(ThreadCornerEnd::BranchMissesCorner, ThreadCornerEnd::Parameter))
     }
 
     /// The constructed point must have one passage on the actual intersection
@@ -471,16 +365,7 @@ impl OffsetGeometryCreation {
         tolerance: f64,
         distance_limit: f64,
     ) -> Result<Option<f64>> {
-        let roots = Self::point_solve(
-            k,
-            brep,
-            curve,
-            SolverOperation::Minimize,
-            point,
-            tolerance,
-            None,
-            SolutionRequested::All,
-        )?;
+        let roots = Self::point_solve(k, brep, curve, SolverOperation::Minimize, point, tolerance, None, SolutionRequested::All)?;
         unique_thread_projection(k, curve_of(brep, curve)?, &roots, point, distance_limit)
     }
 }
@@ -523,15 +408,9 @@ mod tests {
     fn only_a_shifted_tangent_circle_reserves_half_the_endpoint_zone() {
         let zone = 1.0 / 1024.0;
         let edge_at: f64 = 3.0 * zone / 8.0;
-        assert_eq!(
-            rail_lift_tolerance(edge_at.next_down(), Some(zone)),
-            edge_at.next_down() / 3.0
-        );
+        assert_eq!(rail_lift_tolerance(edge_at.next_down(), Some(zone)), edge_at.next_down() / 3.0);
         assert_eq!(rail_lift_tolerance(edge_at, Some(zone)), zone / 8.0);
-        assert_eq!(
-            rail_lift_tolerance(edge_at.next_up(), Some(zone)),
-            zone / 8.0
-        );
+        assert_eq!(rail_lift_tolerance(edge_at.next_up(), Some(zone)), zone / 8.0);
     }
 
     #[test]
@@ -560,43 +439,24 @@ mod tests {
         assert_eq!(common_round_contact([None, b], both, 2e-5), None);
         assert_eq!(common_round_contact([a, a], both, 2e-5), None);
         assert_eq!(common_round_contact([a, b], Some([10, 30]), 2e-5), None);
-        assert_eq!(
-            common_round_contact([a, Some((20, p + Vec3::Y * 0.001))], both, 2e-5),
-            None
-        );
+        assert_eq!(common_round_contact([a, Some((20, p + Vec3::Y * 0.001))], both, 2e-5), None);
     }
 
     #[test]
     fn the_source_generator_end_must_be_inside_the_quarter_zone() {
         // Binary-exact coordinates distinguish contact and either adjacent float.
-        let old = TangentCircle {
-            center: Vec3::ZERO,
-            axis: Vec3::Y,
-            radius: Ivl::from(4.),
-        };
-        let new = TangentCircle {
-            center: Vec3::Y * 0.25,
-            axis: Vec3::Y,
-            radius: Ivl::from(5.),
-        };
+        let old = TangentCircle { center: Vec3::ZERO, axis: Vec3::Y, radius: Ivl::from(4.) };
+        let new = TangentCircle { center: Vec3::Y * 0.25, axis: Vec3::Y, radius: Ivl::from(5.) };
         let tolerance = 1.0 / 1024.0;
         let h: f64 = tolerance / 4.;
         for (height, allowed) in [(h.next_down(), true), (h, true), (h.next_up(), false)] {
-            assert_eq!(
-                old.moved_generator_end(&new, Vec3::new(4., height, 0.), Vec3::Y, tolerance)
-                    .is_some(),
-                allowed
-            );
+            assert_eq!(old.moved_generator_end(&new, Vec3::new(4., height, 0.), Vec3::Y, tolerance).is_some(), allowed);
         }
         // The radius check encloses floating point subtraction. Exactly on the
         // zone boundary its outward-rounded interval can reach beyond it.
         let at = 4.0 + h;
         for (radius, allowed) in [(at.next_down(), true), (at, false), (at.next_up(), false)] {
-            assert_eq!(
-                old.moved_generator_end(&new, Vec3::X * radius, Vec3::Y, tolerance)
-                    .is_some(),
-                allowed
-            );
+            assert_eq!(old.moved_generator_end(&new, Vec3::X * radius, Vec3::Y, tolerance).is_some(), allowed);
         }
     }
 
@@ -608,11 +468,8 @@ mod tests {
         use crate::surface::surface::p4::NoObject;
         let k = Kernel::default();
         // Two diagonal segments pass through the origin at different parameters.
-        let points =
-            [(-1., -1.), (1., 1.), (-1., 1.), (1., -1.)].map(|(x, y)| CPoint::new(x, y, 0., NOW));
-        let curve = super::super::Curve::from(
-            BSplineCurve::from_data(3, 3, 5, 1, &points, &[0., 0., 1., 2., 3., 3.]).unwrap(),
-        );
+        let points = [(-1., -1.), (1., 1.), (-1., 1.), (1., -1.)].map(|(x, y)| CPoint::new(x, y, 0., NOW));
+        let curve = super::super::Curve::from(BSplineCurve::from_data(3, 3, 5, 1, &points, &[0., 0., 1., 2., 3., 3.]).unwrap());
         let measure = |point| {
             let roots: super::super::SolutionArray<NoObject> = curve
                 .global_point_solve(
@@ -629,8 +486,7 @@ mod tests {
                 let matches = |expected: f64| {
                     roots.as_slice().iter().any(|root| {
                         let t = root.start.param(0).unwrap();
-                        (t - expected).abs() <= 1e-8
-                            && curve.evaluate_point(&k, t).unwrap().distance(point) <= 1e-7
+                        (t - expected).abs() <= 1e-8 && curve.evaluate_point(&k, t).unwrap().distance(point) <= 1e-7
                     })
                 };
                 assert!(matches(0.5) && matches(2.5));
@@ -644,55 +500,24 @@ mod tests {
 
     #[test]
     fn a_split_generator_uses_the_shifted_tangent_circle_on_its_own_meridian() {
-        let old = TangentCircle {
-            center: Vec3::new(1.0, 33.0, -50.0),
-            axis: Vec3::Y,
-            radius: Ivl::from(5.0),
-        };
-        let moved = TangentCircle {
-            center: Vec3::new(1.0, 32.95, -50.0),
-            axis: -Vec3::Y,
-            radius: Ivl::from(5.05),
-        };
+        let old = TangentCircle { center: Vec3::new(1.0, 33.0, -50.0), axis: Vec3::Y, radius: Ivl::from(5.0) };
+        let moved = TangentCircle { center: Vec3::new(1.0, 32.95, -50.0), axis: -Vec3::Y, radius: Ivl::from(5.05) };
         let point = Vec3::new(1.0, 33.0, -55.0);
         let expected = Vec3::new(1.0, 32.95, -55.05);
-        assert_eq!(
-            old.moved_generator_end(&moved, point, Vec3::Y, 2e-5),
-            Some(expected)
-        );
-        assert_eq!(
-            old.moved_generator_end(&moved, point, -Vec3::Y, 2e-5),
-            Some(expected)
-        );
-        assert_eq!(
-            old.moved_generator_end(&moved, point + Vec3::Y * 0.005, Vec3::Y, 2e-5),
-            None
-        );
-        assert_eq!(
-            old.moved_generator_end(&moved, point + Vec3::Z * 0.005, Vec3::Y, 2e-5),
-            None
-        );
+        assert_eq!(old.moved_generator_end(&moved, point, Vec3::Y, 2e-5), Some(expected));
+        assert_eq!(old.moved_generator_end(&moved, point, -Vec3::Y, 2e-5), Some(expected));
+        assert_eq!(old.moved_generator_end(&moved, point + Vec3::Y * 0.005, Vec3::Y, 2e-5), None);
+        assert_eq!(old.moved_generator_end(&moved, point + Vec3::Z * 0.005, Vec3::Y, 2e-5), None);
         assert_eq!(old.moved_generator_end(&moved, point, Vec3::Z, 2e-5), None);
-        assert_eq!(
-            old.moved_generator_end(&moved, point, Vec3::ZERO, 2e-5),
-            None
-        );
+        assert_eq!(old.moved_generator_end(&moved, point, Vec3::ZERO, 2e-5), None);
     }
 
     #[test]
     fn only_a_common_circle_translated_along_the_axis_uses_the_round_trim() {
         let k = Kernel::default();
         let tolerance = 2e-5;
-        let original = TangentCircle {
-            center: Vec3::ZERO,
-            axis: Vec3::Z,
-            radius: Ivl::from(5.0),
-        };
-        let moved = TangentCircle {
-            center: Vec3::Z * 0.2,
-            axis: Vec3::Z,
-            radius: Ivl::from(4.8),
-        };
+        let original = TangentCircle { center: Vec3::ZERO, axis: Vec3::Z, radius: Ivl::from(5.0) };
+        let moved = TangentCircle { center: Vec3::Z * 0.2, axis: Vec3::Z, radius: Ivl::from(4.8) };
         let circle = |center, radius| {
             let frame = Axis2Placement::new(center, Vec3::X, Vec3::Y);
             Ellipse::create_canonical_circle(&k, &frame, radius, None, None).unwrap()
@@ -702,10 +527,7 @@ mod tests {
         assert!(!original.supplies_shifted_rail(&original, &arc, tolerance));
         assert!(!original.supplies_shifted_rail(&moved, &circle(Vec3::ZERO, 4.9), tolerance));
         assert!(!original.supplies_shifted_rail(&moved, &circle(Vec3::Z * 0.1, 5.0), tolerance));
-        let transverse = TangentCircle {
-            center: Vec3::new(0.1, 0.0, 0.2),
-            ..moved
-        };
+        let transverse = TangentCircle { center: Vec3::new(0.1, 0.0, 0.2), ..moved };
         assert!(!original.supplies_shifted_rail(&transverse, &arc, tolerance));
     }
 }

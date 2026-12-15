@@ -87,10 +87,7 @@ pub enum RemovalRefusal {
 /// [`ErrorKind::NotARemovableFillet`] (131) where the face and its neighbours are not a fillet
 /// the removal recognises. Both are refusals no size decides.
 #[must_use]
-#[allow(
-    clippy::match_same_arms,
-    reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-)]
+#[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
 pub const fn removal_class(reason: RemovalRefusal) -> ErrorKind {
     use RemovalRefusal as R;
     match reason {
@@ -167,18 +164,14 @@ impl RemovalInput {
             Self::EdgeUseFace => "an edge use the fillet removal reads has no face",
             Self::EdgeUseLoopUse => "an edge use the fillet removal relinks has no loop use",
             Self::EdgeUseMate => "an edge use the fillet removal reads has no mate",
-            Self::EdgeUseNeighbour => {
-                "an edge use the fillet removal relinks has no neighbour in its loop"
-            }
+            Self::EdgeUseNeighbour => "an edge use the fillet removal relinks has no neighbour in its loop",
             Self::EdgeUseOnFace => "an edge the fillet removal reads has no edge use on its face",
             Self::EdgeUseRadial => "an edge use the fillet removal relinks has no radial edge use",
             Self::EdgeUseVertexUse => "an edge use the fillet removal reads has no vertex use",
             Self::FaceToDelete => "the ring fillet removal has no face left to delete",
             Self::PrimaryEdgeUse => "a rail of the ring fillet has no primary edge use",
             Self::ShellRegion => "a shell the ring fillet removal joins has no region",
-            Self::SideEdge => {
-                "a corner of three edges has no side edge beside its end and tangent edges"
-            }
+            Self::SideEdge => "a corner of three edges has no side edge beside its end and tangent edges",
             Self::VertexUseOnFace => "a corner vertex has no vertex use on a face around it",
         }
     }
@@ -291,10 +284,7 @@ pub enum RemovalStop {
 impl RemovalStop {
     /// The kind of the stop.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn class(self) -> ErrorKind {
         match self {
             Self::CornerNotSolved => ErrorKind::NotFound,
@@ -335,10 +325,7 @@ impl RemovalStop {
     /// The upstream status the stop keeps: `SM_ERR_NULL_POINTER` where upstream's `NER`
     /// returns it, else `SM_ERR`.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn status(self) -> i32 {
         match self {
             Self::CurveNotExtended => SM_ERR_NULL_POINTER,
@@ -352,73 +339,35 @@ impl RemovalStop {
 
     pub(super) const fn what(self) -> &'static str {
         match self {
-            Self::CornerNotSolved => {
-                "the end and tangent surfaces' intersection finds no new corner"
-            }
-            Self::CornerSurfacesApart => {
-                "the three surfaces at a new corner are farther apart than the tolerance"
-            }
+            Self::CornerNotSolved => "the end and tangent surfaces' intersection finds no new corner",
+            Self::CornerSurfacesApart => "the three surfaces at a new corner are farther apart than the tolerance",
             Self::CurveNotExtended => "a curve continued to its far parameter has no length",
             Self::EdgeNotOnFace => "the edge given has no edge use on the face given",
             Self::EdgeToDeleteNotLamina => "the edge to glue away is not a lamina edge",
-            Self::ExtendedSupportNotRecognised => {
-                "the extended net of a sphere or torus is not recognised as that surface"
-            }
-            Self::ExtensionDeviates => {
-                "the extended net of a sphere or torus deviates by more than the tolerance"
-            }
-            Self::FarVertexDropFailed => {
-                "the drop of a side edge's far vertex onto its curve failed"
-            }
-            Self::FarVertexDropStopped => {
-                "the drop of a side edge's far vertex onto its curve stopped"
-            }
-            Self::FarVertexOffSideEdge => {
-                "a side edge's far vertex lies off its joined curve by more than the tolerance"
-            }
-            Self::GrownSurfaceNotBSpline => {
-                "the extended net of a sphere or torus is not a B-spline net"
-            }
+            Self::ExtendedSupportNotRecognised => "the extended net of a sphere or torus is not recognised as that surface",
+            Self::ExtensionDeviates => "the extended net of a sphere or torus deviates by more than the tolerance",
+            Self::FarVertexDropFailed => "the drop of a side edge's far vertex onto its curve failed",
+            Self::FarVertexDropStopped => "the drop of a side edge's far vertex onto its curve stopped",
+            Self::FarVertexOffSideEdge => "a side edge's far vertex lies off its joined curve by more than the tolerance",
+            Self::GrownSurfaceNotBSpline => "the extended net of a sphere or torus is not a B-spline net",
             Self::NoCertifiedBox => "a curve has no certified bounding box",
-            Self::NoSameUseOnFace => {
-                "the edge given has no edge use oriented with it on the face given"
-            }
+            Self::NoSameUseOnFace => "the edge given has no edge use oriented with it on the face given",
             Self::RailDropStopped => "the drop of a rail's sample onto the other rail stopped",
-            Self::RunOnDropFailed => {
-                "the drop of the new corner onto a side edge's run-on line failed"
-            }
-            Self::RunOnDropStopped => {
-                "the drop of the new corner onto a side edge's run-on line stopped"
-            }
+            Self::RunOnDropFailed => "the drop of the new corner onto a side edge's run-on line failed",
+            Self::RunOnDropStopped => "the drop of the new corner onto a side edge's run-on line stopped",
             Self::RunOnEndHasNoSpeed => "the end of a straight edge to run on has no speed",
-            Self::SeamContinuationNotFound => {
-                "a curved seam has no crossing with the sharp edge and no proved continuation"
-            }
-            Self::SeamCrossingNotFound => {
-                "the sharp edge and a continued seam have no crossing found"
-            }
+            Self::SeamContinuationNotFound => "a curved seam has no crossing with the sharp edge and no proved continuation",
+            Self::SeamCrossingNotFound => "the sharp edge and a continued seam have no crossing found",
             Self::SeamDropStopped => "the drop of the new vertex onto a seam's circle stopped",
-            Self::SeamParameterNotFinite => {
-                "the ends of a seam's circle map to edge parameters that are not finite"
-            }
-            Self::SharpCurveNotDecided => {
-                "a drop onto a candidate sharp curve stopped, so no candidate is decided"
-            }
+            Self::SeamParameterNotFinite => "the ends of a seam's circle map to edge parameters that are not finite",
+            Self::SharpCurveNotDecided => "a drop onto a candidate sharp curve stopped, so no candidate is decided",
             Self::SharpDropStopped => "the drop of a rail onto the sharp curve stopped",
-            Self::SharpEdgeDropStopped => {
-                "the drop of the sharp edge onto a tangent face's surface stopped or ended off it"
-            }
-            Self::SharpEdgeOffItsFaces => {
-                "the sharp edge lies farther from its faces than the tolerance"
-            }
+            Self::SharpEdgeDropStopped => "the drop of the sharp edge onto a tangent face's surface stopped or ended off it",
+            Self::SharpEdgeOffItsFaces => "the sharp edge lies farther from its faces than the tolerance",
             Self::SideEdgeDropFailed => "the drop of the new corner onto a side edge failed",
             Self::SideEdgeDropStopped => "the drop of the new corner onto a side edge stopped",
-            Self::SideExtensionNotFound => {
-                "the end and tangent faces' intersection to the new corner finds no curve"
-            }
-            Self::TangentIntersectionNotFound => {
-                "the tangent faces' intersection through the new corners finds no curve"
-            }
+            Self::SideExtensionNotFound => "the end and tangent faces' intersection to the new corner finds no curve",
+            Self::TangentIntersectionNotFound => "the tangent faces' intersection through the new corners finds no curve",
             Self::UvTrimNotMade => "an edge use's UV trim curve is not made",
             Self::VertexNotGiven => "the vertex at which to join shells is not given",
             Self::VertexNotOnEdge => "the vertex to move is neither end of the edge given",

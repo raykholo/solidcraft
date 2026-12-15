@@ -63,78 +63,22 @@ pub enum Carried {
 }
 
 fn vec(a: [f64; 3]) -> Vec3 {
-    Vec3 {
-        x: a[0],
-        y: a[1],
-        z: a[2],
-    }
+    Vec3 { x: a[0], y: a[1], z: a[2] }
 }
 
 /// The levels along the unit normal of the plane through `plane_origin` spanned by `plane_x`
 /// and `plane_y` where the line through each of `points` along it meets `surface` carried on
 /// without end (the kernel's [`k::extended_levels`]). `None` for axes that span no plane.
 #[must_use]
-pub fn extended_levels(
-    surface: &Carried,
-    plane_origin: [f64; 3],
-    plane_x: [f64; 3],
-    plane_y: [f64; 3],
-    points: &[[f64; 3]],
-) -> Option<Vec<f64>> {
+pub fn extended_levels(surface: &Carried, plane_origin: [f64; 3], plane_x: [f64; 3], plane_y: [f64; 3], points: &[[f64; 3]]) -> Option<Vec<f64>> {
     let surface = match *surface {
-        Carried::Plane { point, normal } => KCarried::Plane {
-            point: vec(point),
-            normal: vec(normal),
-        },
-        Carried::Cylinder {
-            origin,
-            axis,
-            radius,
-        } => KCarried::Cylinder {
-            origin: vec(origin),
-            axis: vec(axis),
-            radius,
-        },
-        Carried::Cone {
-            apex,
-            axis,
-            half_angle,
-        } => KCarried::Cone {
-            apex: vec(apex),
-            axis: vec(axis),
-            half_angle,
-        },
-        Carried::Sphere { center, radius } => KCarried::Sphere {
-            center: vec(center),
-            radius,
-        },
-        Carried::Torus {
-            center,
-            major,
-            minor,
-        } => KCarried::Torus {
-            center: vec(center),
-            major,
-            minor,
-        },
-        Carried::TorusAbout {
-            center,
-            axis,
-            major,
-            minor,
-        } => KCarried::TorusAbout {
-            center: vec(center),
-            axis: vec(axis),
-            major,
-            minor,
-        },
+        Carried::Plane { point, normal } => KCarried::Plane { point: vec(point), normal: vec(normal) },
+        Carried::Cylinder { origin, axis, radius } => KCarried::Cylinder { origin: vec(origin), axis: vec(axis), radius },
+        Carried::Cone { apex, axis, half_angle } => KCarried::Cone { apex: vec(apex), axis: vec(axis), half_angle },
+        Carried::Sphere { center, radius } => KCarried::Sphere { center: vec(center), radius },
+        Carried::Torus { center, major, minor } => KCarried::Torus { center: vec(center), major, minor },
+        Carried::TorusAbout { center, axis, major, minor } => KCarried::TorusAbout { center: vec(center), axis: vec(axis), major, minor },
     };
     let points: Vec<Vec3> = points.iter().map(|p| vec(*p)).collect();
-    k::extended_levels(
-        &surface,
-        vec(plane_origin),
-        vec(plane_x),
-        vec(plane_y),
-        &points,
-    )
+    k::extended_levels(&surface, vec(plane_origin), vec(plane_x), vec(plane_y), &points)
 }

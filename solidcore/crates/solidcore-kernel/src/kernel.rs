@@ -242,9 +242,7 @@ impl Caches {
             refit_loose_trims: Cell::new(self.refit_loose_trims.get()),
             cover_across_sweeps: Cell::new(self.cover_across_sweeps.get()),
             cover_spline_by_analytic: Cell::new(self.cover_spline_by_analytic.get()),
-            close_trim_proofs_at_largest_gap: Cell::new(
-                self.close_trim_proofs_at_largest_gap.get(),
-            ),
+            close_trim_proofs_at_largest_gap: Cell::new(self.close_trim_proofs_at_largest_gap.get()),
             ..Self::default()
         };
     }
@@ -1110,57 +1108,48 @@ impl WorkCounters {
 
     /// Counts one solve of an edge curve's tight box.
     pub(crate) fn add_edge_tight_box_solve(&self) {
-        self.edge_tight_box_solves
-            .set(self.edge_tight_box_solves.get().saturating_add(1));
+        self.edge_tight_box_solves.set(self.edge_tight_box_solves.get().saturating_add(1));
     }
 
     /// Counts one trim a rigid move proved covered again.
     pub(crate) fn add_moved_trim_proved(&self) {
-        self.moved_trims_proved
-            .set(self.moved_trims_proved.get().saturating_add(1));
+        self.moved_trims_proved.set(self.moved_trims_proved.get().saturating_add(1));
     }
 
     /// Counts `pieces` bisection pieces evaluated while certifying a moved trim's gap.
     pub(crate) fn add_move_trim_bisection_pieces(&self, pieces: u64) {
-        self.move_trim_bisection_pieces
-            .set(self.move_trim_bisection_pieces.get().saturating_add(pieces));
+        self.move_trim_bisection_pieces.set(self.move_trim_bisection_pieces.get().saturating_add(pieces));
     }
 
     /// Counts `pieces` bisection pieces evaluated while bounding a trim's distance from its
     /// edge.
     pub(crate) fn add_trim_bisection_pieces(&self, pieces: u64) {
-        self.trim_bisection_pieces
-            .set(self.trim_bisection_pieces.get().saturating_add(pieces));
+        self.trim_bisection_pieces.set(self.trim_bisection_pieces.get().saturating_add(pieces));
     }
 
     /// Counts one ball section solved square to a blended edge.
     pub fn add_ball_section(&self) {
-        self.ball_sections
-            .set(self.ball_sections.get().saturating_add(1));
+        self.ball_sections.set(self.ball_sections.get().saturating_add(1));
     }
 
     /// Counts one uncached edge/face gap calculation inside `fit_tolerance`.
     pub(crate) fn add_fit_gap_calc(&self) {
-        self.fit_gap_calcs
-            .set(self.fit_gap_calcs.get().saturating_add(1));
+        self.fit_gap_calcs.set(self.fit_gap_calcs.get().saturating_add(1));
     }
 
     /// Counts one intersection of a blend's section with a face.
     pub fn add_band_face_solve(&self) {
-        self.band_face_solves
-            .set(self.band_face_solves.get().saturating_add(1));
+        self.band_face_solves.set(self.band_face_solves.get().saturating_add(1));
     }
 
     /// Counts one intersection of an edge with a station's plane.
     pub fn add_band_edge_solve(&self) {
-        self.band_edge_solves
-            .set(self.band_edge_solves.get().saturating_add(1));
+        self.band_edge_solves.set(self.band_edge_solves.get().saturating_add(1));
     }
 
     /// Counts one pair of rails the band check samples.
     pub fn add_band_pair_sampled(&self) {
-        self.band_pairs_sampled
-            .set(self.band_pairs_sampled.get().saturating_add(1));
+        self.band_pairs_sampled.set(self.band_pairs_sampled.get().saturating_add(1));
     }
 
     /// Counts one shell of a whole body.
@@ -1175,8 +1164,7 @@ impl WorkCounters {
 
     /// Counts one cylinder wall moved by a ring and committed.
     pub fn add_cylinder_ring(&self) {
-        self.cylinder_rings
-            .set(self.cylinder_rings.get().saturating_add(1));
+        self.cylinder_rings.set(self.cylinder_rings.get().saturating_add(1));
     }
 
     /// Puts the count of [`WorkCounters::cylinder_rings`] back to `n`, taken before a call
@@ -1187,90 +1175,73 @@ impl WorkCounters {
 
     /// Counts one union of two solids made side by side.
     pub(crate) fn add_apart_union(&self) {
-        self.apart_unions
-            .set(self.apart_unions.get().saturating_add(1));
+        self.apart_unions.set(self.apart_unions.get().saturating_add(1));
     }
 
     /// Counts one sign of a closed body's volume decided.
     pub(crate) fn add_volume_sign_decision(&self) {
-        self.volume_sign_decisions
-            .set(self.volume_sign_decisions.get().saturating_add(1));
+        self.volume_sign_decisions.set(self.volume_sign_decisions.get().saturating_add(1));
     }
 
     /// Counts one support knot-line check in the blend's crossing-station walk.
     pub(crate) fn add_blend_knot_line_check(&self) {
-        self.blend_knot_line_checks
-            .set(self.blend_knot_line_checks.get().saturating_add(1));
+        self.blend_knot_line_checks.set(self.blend_knot_line_checks.get().saturating_add(1));
     }
 
     /// Counts one UV trim curve built.
     pub(crate) fn add_uv_trim_build(&self) {
-        self.uv_trim_builds
-            .set(self.uv_trim_builds.get().saturating_add(1));
+        self.uv_trim_builds.set(self.uv_trim_builds.get().saturating_add(1));
     }
 
     /// Counts one moved edge taken on its measured gaps alone.
     pub(crate) fn add_moved_edge_unproved(&self) {
-        self.moved_edges_unproved
-            .set(self.moved_edges_unproved.get().saturating_add(1));
+        self.moved_edges_unproved.set(self.moved_edges_unproved.get().saturating_add(1));
     }
 
     /// Counts one certified bound on a trim's distance from its edge.
     pub(crate) fn add_trim_deviation_bound(&self) {
-        self.trim_deviation_bounds
-            .set(self.trim_deviation_bounds.get().saturating_add(1));
+        self.trim_deviation_bounds.set(self.trim_deviation_bounds.get().saturating_add(1));
     }
 
     /// Counts one point classified on the two faces a face was split into.
     pub(crate) fn add_split_face_classification(&self) {
-        self.split_face_classifications
-            .set(self.split_face_classifications.get().saturating_add(1));
+        self.split_face_classifications.set(self.split_face_classifications.get().saturating_add(1));
     }
 
     /// Counts one point a fillet's split-face update classifies on the two faces a
     /// target face was split into.
     pub fn add_fillet_split_face_classification(&self) {
-        self.fillet_split_face_classifications.set(
-            self.fillet_split_face_classifications
-                .get()
-                .saturating_add(1),
-        );
+        self.fillet_split_face_classifications.set(self.fillet_split_face_classifications.get().saturating_add(1));
     }
 
     /// Counts one pair of faces intersected.
     pub(crate) fn add_face_intersection(&self) {
-        self.face_intersections
-            .set(self.face_intersections.get().saturating_add(1));
+        self.face_intersections.set(self.face_intersections.get().saturating_add(1));
     }
 
     /// Counts one same-parameter bound that runs its bisection.
     pub(crate) fn add_same_parameter_bisection(&self) {
-        self.same_parameter_bisections
-            .set(self.same_parameter_bisections.get().saturating_add(1));
+        self.same_parameter_bisections.set(self.same_parameter_bisections.get().saturating_add(1));
     }
 
     /// Counts one trim bound as sets that runs its bisection.
     pub(crate) fn add_fitted_trim_bisection(&self) {
-        self.fitted_trim_bisections
-            .set(self.fitted_trim_bisections.get().saturating_add(1));
+        self.fitted_trim_bisections.set(self.fitted_trim_bisections.get().saturating_add(1));
     }
 
     /// Counts one enclosure of a cone's net against the cone that runs its sweep.
     pub(crate) fn add_cone_net_residual(&self) {
-        self.cone_net_residuals
-            .set(self.cone_net_residuals.get().saturating_add(1));
+        self.cone_net_residuals.set(self.cone_net_residuals.get().saturating_add(1));
     }
 
     /// Counts one piece of a cone net's sweep partition bisected.
     pub(crate) fn add_cone_residual_piece(&self) {
-        self.cone_residual_pieces
-            .set(self.cone_residual_pieces.get().saturating_add(1));
+        self.cone_residual_pieces.set(self.cone_residual_pieces.get().saturating_add(1));
     }
 
     /// Counts one piece bound taken in a cone net's bisection.
     pub(crate) fn add_cone_residual_evaluation(&self) {
-        self.cone_residual_evaluations
-            .set(self.cone_residual_evaluations.get().saturating_add(1));
+        self.cone_residual_evaluations.set(self.cone_residual_evaluations.get().saturating_add(1));
     }
 
     /// Counts one edge or vertex asked whether it is a seam or a pole of a face.
@@ -1280,14 +1251,12 @@ impl WorkCounters {
 
     /// Counts one stretch certified for a contact's move to a curve end.
     pub(crate) fn add_contact_stretch_certification(&self) {
-        self.contact_stretch_certifications
-            .set(self.contact_stretch_certifications.get().saturating_add(1));
+        self.contact_stretch_certifications.set(self.contact_stretch_certifications.get().saturating_add(1));
     }
 
     /// Counts one vertex a classified curve is solved against.
     pub(crate) fn add_vertex_drop(&self) {
-        self.vertex_drops
-            .set(self.vertex_drops.get().saturating_add(1));
+        self.vertex_drops.set(self.vertex_drops.get().saturating_add(1));
     }
 
     /// Counts one face pair examined for intersection.
@@ -1297,132 +1266,105 @@ impl WorkCounters {
 
     /// Counts one leaf pair proved apart.
     pub(crate) fn add_ssi_leaf_pair_apart(&self) {
-        self.ssi_leaf_pairs_apart
-            .set(self.ssi_leaf_pairs_apart.get().saturating_add(1));
+        self.ssi_leaf_pairs_apart.set(self.ssi_leaf_pairs_apart.get().saturating_add(1));
     }
 
     /// Counts `n` pieces measured by the leaf pair hull test.
     pub(crate) fn add_ssi_apart_pieces(&self, n: u64) {
-        self.ssi_apart_pieces
-            .set(self.ssi_apart_pieces.get().saturating_add(n));
+        self.ssi_apart_pieces.set(self.ssi_apart_pieces.get().saturating_add(n));
     }
 
     /// Counts `n` start points not solved.
     pub(crate) fn add_ssi_starts_skipped(&self, n: u64) {
-        self.ssi_starts_skipped
-            .set(self.ssi_starts_skipped.get().saturating_add(n));
+        self.ssi_starts_skipped.set(self.ssi_starts_skipped.get().saturating_add(n));
     }
 
     /// Counts `n` start points solved.
     pub(crate) fn add_ssi_starts_solved(&self, n: u64) {
-        self.ssi_starts_solved
-            .set(self.ssi_starts_solved.get().saturating_add(n));
+        self.ssi_starts_solved.set(self.ssi_starts_solved.get().saturating_add(n));
     }
 
     /// Counts one inner loop classified against a new face.
     pub(crate) fn add_loop_classified(&self) {
-        self.loops_classified
-            .set(self.loops_classified.get().saturating_add(1));
+        self.loops_classified.set(self.loops_classified.get().saturating_add(1));
     }
 
     /// Counts one copy of a body keep features reads feature walls from.
     pub fn add_wall_body_copy(&self) {
-        self.wall_body_copies
-            .set(self.wall_body_copies.get().saturating_add(1));
+        self.wall_body_copies.set(self.wall_body_copies.get().saturating_add(1));
     }
 
     /// Counts one crease keep features computes between a sheet face and a wall.
     pub fn add_keep_feature_crease(&self) {
-        self.keep_feature_creases
-            .set(self.keep_feature_creases.get().saturating_add(1));
+        self.keep_feature_creases.set(self.keep_feature_creases.get().saturating_add(1));
     }
 
     /// Counts one curve intersection of two proto edges.
     pub(crate) fn add_proto_edge_intersection(&self) {
-        self.proto_edge_intersections
-            .set(self.proto_edge_intersections.get().saturating_add(1));
+        self.proto_edge_intersections.set(self.proto_edge_intersections.get().saturating_add(1));
     }
 
     /// Counts one face marked by a shell traversal.
     pub(crate) fn add_shell_traversal_face(&self) {
-        self.shell_traversal_faces
-            .set(self.shell_traversal_faces.get().saturating_add(1));
+        self.shell_traversal_faces.set(self.shell_traversal_faces.get().saturating_add(1));
     }
 
     /// Counts one point solve of a proto vertex against a proto edge.
     pub(crate) fn add_proto_vertex_point_solve(&self) {
-        self.proto_vertex_point_solves
-            .set(self.proto_vertex_point_solves.get().saturating_add(1));
+        self.proto_vertex_point_solves.set(self.proto_vertex_point_solves.get().saturating_add(1));
     }
 
     /// Counts `visits` entities an edit's geometry owner rebind asked.
     pub(crate) fn add_geometry_owner_visits(&self, visits: u64) {
-        self.geometry_owner_visits
-            .set(self.geometry_owner_visits.get().saturating_add(visits));
+        self.geometry_owner_visits.set(self.geometry_owner_visits.get().saturating_add(visits));
     }
 
     pub(crate) fn add_surface_control_net_weight_pass(&self) {
-        self.surface_control_net_weight_passes.set(
-            self.surface_control_net_weight_passes
-                .get()
-                .saturating_add(1),
-        );
+        self.surface_control_net_weight_passes.set(self.surface_control_net_weight_passes.get().saturating_add(1));
     }
 
     pub(crate) fn add_rational_surface_approximation_round(&self) {
-        self.rational_surface_approximation_rounds.set(
-            self.rational_surface_approximation_rounds
-                .get()
-                .saturating_add(1),
-        );
+        self.rational_surface_approximation_rounds.set(self.rational_surface_approximation_rounds.get().saturating_add(1));
     }
 
     /// Counts one whole copy of a surface cache made for a boundary start-point solve.
     pub(crate) fn add_boundary_solve_cache_copy(&self) {
-        self.boundary_solve_cache_copies
-            .set(self.boundary_solve_cache_copies.get().saturating_add(1));
+        self.boundary_solve_cache_copies.set(self.boundary_solve_cache_copies.get().saturating_add(1));
     }
 
     /// Counts one build of the surface decomposition a trimmed surface cache starts from.
     pub(crate) fn add_derived_cache_tree_build(&self) {
-        self.derived_cache_tree_builds
-            .set(self.derived_cache_tree_builds.get().saturating_add(1));
+        self.derived_cache_tree_builds.set(self.derived_cache_tree_builds.get().saturating_add(1));
     }
 
     /// Counts `visits` slots and keys visited for a list operand merge's records.
     pub(crate) fn add_merge_record_visits(&self, visits: u64) {
-        self.merge_record_visits
-            .set(self.merge_record_visits.get().saturating_add(visits));
+        self.merge_record_visits.set(self.merge_record_visits.get().saturating_add(visits));
     }
 
     /// Counts one search for a B-rep's infinite region.
     pub(crate) fn add_infinite_region_search(&self) {
-        self.infinite_region_searches
-            .set(self.infinite_region_searches.get().saturating_add(1));
+        self.infinite_region_searches.set(self.infinite_region_searches.get().saturating_add(1));
     }
 
     /// Counts the control points of the net one trimmed-face extreme solve ran on.
     pub(crate) fn add_face_extreme_control_points(&self, n: u64) {
-        self.face_extreme_control_points
-            .set(self.face_extreme_control_points.get().saturating_add(n));
+        self.face_extreme_control_points.set(self.face_extreme_control_points.get().saturating_add(n));
     }
 
     /// Counts one face trim domain worked out for a split's classifications.
     pub fn add_face_trim_domain(&self) {
-        self.face_trim_domains
-            .set(self.face_trim_domains.get().saturating_add(1));
+        self.face_trim_domains.set(self.face_trim_domains.get().saturating_add(1));
     }
 
     /// Counts one evaluation of a mass-property iso-curve integrand.
     pub(crate) fn add_mass_iso_evaluation(&self) {
-        self.mass_iso_evaluations
-            .set(self.mass_iso_evaluations.get().saturating_add(1));
+        self.mass_iso_evaluations.set(self.mass_iso_evaluations.get().saturating_add(1));
     }
 
     /// Counts one evaluation of a mass-property closure strip's integrand.
     pub(crate) fn add_mass_closure_evaluation(&self) {
-        self.mass_closure_evaluations
-            .set(self.mass_closure_evaluations.get().saturating_add(1));
+        self.mass_closure_evaluations.set(self.mass_closure_evaluations.get().saturating_add(1));
     }
 
     /// Every counter, in the order the struct declares them ([`Counted`] names them by it).
@@ -1623,20 +1565,17 @@ impl WorkCounters {
 
     /// Counts `n` series coefficients a feet Taylor model computed.
     pub(crate) fn add_feet_tm_coefficients(&self, n: u64) {
-        self.feet_tm_coefficients
-            .set(self.feet_tm_coefficients.get().saturating_add(n));
+        self.feet_tm_coefficients.set(self.feet_tm_coefficients.get().saturating_add(n));
     }
 
     /// Counts one edge curve of coincident faces classified on both.
     pub(crate) fn add_coincident_curve_classified(&self) {
-        self.coincident_curves_classified
-            .set(self.coincident_curves_classified.get().saturating_add(1));
+        self.coincident_curves_classified.set(self.coincident_curves_classified.get().saturating_add(1));
     }
 
     /// Counts one drop of a containment test's point onto an edge curve.
     pub(crate) fn add_containment_edge_drop(&self) {
-        self.containment_edge_drops
-            .set(self.containment_edge_drops.get().saturating_add(1));
+        self.containment_edge_drops.set(self.containment_edge_drops.get().saturating_add(1));
     }
 
     /// Counts one walk of a loop around a point.
@@ -1646,47 +1585,35 @@ impl WorkCounters {
 
     /// Counts one edge use a loop walk steps along.
     pub(crate) fn add_loop_walk_edge_use(&self) {
-        self.loop_walk_edge_uses
-            .set(self.loop_walk_edge_uses.get().saturating_add(1));
+        self.loop_walk_edge_uses.set(self.loop_walk_edge_uses.get().saturating_add(1));
     }
 
     /// Counts one seeding of a fillet session's records over its whole target.
     pub fn add_target_record_seeding(&self) {
-        self.target_record_seedings
-            .set(self.target_record_seedings.get().saturating_add(1));
+        self.target_record_seedings.set(self.target_record_seedings.get().saturating_add(1));
     }
 
     /// Counts one copy of a B-rep made for a curve-on-face classification.
     pub(crate) fn add_classification_snapshot(&self) {
-        self.classification_snapshots
-            .set(self.classification_snapshots.get().saturating_add(1));
+        self.classification_snapshots.set(self.classification_snapshots.get().saturating_add(1));
     }
 
     /// Counts one whole-B-rep box computed for orienting its faces.
     pub(crate) fn add_orient_box(&self) {
-        self.orient_boxes
-            .set(self.orient_boxes.get().saturating_add(1));
+        self.orient_boxes.set(self.orient_boxes.get().saturating_add(1));
     }
 
     /// Counts one ball corner's certified root.
     pub fn add_ball_certified_root(&self) {
-        self.ball_certified_roots
-            .set(self.ball_certified_roots.get().saturating_add(1));
+        self.ball_certified_roots.set(self.ball_certified_roots.get().saturating_add(1));
     }
 
     /// Counts one leaf's certified line pass: the boxes it enclosed, the roots it left
     /// unreported, and how it ended.
-    pub(crate) fn add_line_pass(
-        &self,
-        boxes: u64,
-        unshown: u64,
-        stop: crate::surface::surface::certified_line::Stop,
-    ) {
+    pub(crate) fn add_line_pass(&self, boxes: u64, unshown: u64, stop: crate::surface::surface::certified_line::Stop) {
         use crate::surface::surface::certified_line::Stop;
-        self.line_scratch_boxes
-            .set(self.line_scratch_boxes.get().saturating_add(boxes));
-        self.line_roots_unshown
-            .set(self.line_roots_unshown.get().saturating_add(unshown));
+        self.line_scratch_boxes.set(self.line_scratch_boxes.get().saturating_add(boxes));
+        self.line_roots_unshown.set(self.line_roots_unshown.get().saturating_add(unshown));
         let leaves = match stop {
             Stop::NotRun => &self.line_leaves_not_run,
             Stop::Finished => &self.line_leaves_finished,
@@ -1698,93 +1625,64 @@ impl WorkCounters {
     /// Counts one leaf's exclusion phase: the enclosures it made, and whether it stopped
     /// at its budget.
     pub(crate) fn add_line_exclusion(&self, boxes: u64, out_of_budget: bool) {
-        self.line_exclusion_boxes
-            .set(self.line_exclusion_boxes.get().saturating_add(boxes));
+        self.line_exclusion_boxes.set(self.line_exclusion_boxes.get().saturating_add(boxes));
         if out_of_budget {
-            self.line_exclusions_out_of_budget
-                .set(self.line_exclusions_out_of_budget.get().saturating_add(1));
+            self.line_exclusions_out_of_budget.set(self.line_exclusions_out_of_budget.get().saturating_add(1));
         }
     }
 
     /// Counts one culled strip: the enclosures it made, and whether it ran out of its
     /// budget.
-    pub(crate) fn add_line_strip(
-        &self,
-        boxes: u64,
-        stop: crate::surface::surface::certified_line::Stop,
-    ) {
+    pub(crate) fn add_line_strip(&self, boxes: u64, stop: crate::surface::surface::certified_line::Stop) {
         use crate::surface::surface::certified_line::Stop;
-        self.line_strips
-            .set(self.line_strips.get().saturating_add(1));
-        self.line_strip_boxes
-            .set(self.line_strip_boxes.get().saturating_add(boxes));
+        self.line_strips.set(self.line_strips.get().saturating_add(1));
+        self.line_strip_boxes.set(self.line_strip_boxes.get().saturating_add(boxes));
         if stop == Stop::AtLimit {
-            self.line_strips_at_limit
-                .set(self.line_strips_at_limit.get().saturating_add(1));
+            self.line_strips_at_limit.set(self.line_strips_at_limit.get().saturating_add(1));
         }
     }
 
     /// Counts one solve's drop: its side enclosures and the boxes it dropped.
     pub(crate) fn add_line_drops(&self, drops: &crate::surface::surface::certified_line::Drops) {
         let n = |x: usize| u64::try_from(x).unwrap_or(u64::MAX);
-        self.line_drop_enclosures.set(
-            self.line_drop_enclosures
-                .get()
-                .saturating_add(n(drops.enclosures)),
-        );
-        self.line_boxes_dropped.set(
-            self.line_boxes_dropped
-                .get()
-                .saturating_add(n(drops.no_root.saturating_add(drops.edge))),
-        );
-        self.line_boxes_dropped_across.set(
-            self.line_boxes_dropped_across
-                .get()
-                .saturating_add(n(drops.across)),
-        );
+        self.line_drop_enclosures.set(self.line_drop_enclosures.get().saturating_add(n(drops.enclosures)));
+        self.line_boxes_dropped.set(self.line_boxes_dropped.get().saturating_add(n(drops.no_root.saturating_add(drops.edge))));
+        self.line_boxes_dropped_across.set(self.line_boxes_dropped_across.get().saturating_add(n(drops.across)));
     }
 
     /// Counts one solve the certified line pass searched: its components, and whether a
     /// leaf of it stopped at its bound.
     pub(crate) fn add_line_solve(&self, components: u64, at_limit: bool) {
-        self.line_solves
-            .set(self.line_solves.get().saturating_add(1));
-        self.line_components
-            .set(self.line_components.get().saturating_add(components));
+        self.line_solves.set(self.line_solves.get().saturating_add(1));
+        self.line_components.set(self.line_components.get().saturating_add(components));
         if at_limit {
-            self.line_solves_at_limit
-                .set(self.line_solves_at_limit.get().saturating_add(1));
+            self.line_solves_at_limit.set(self.line_solves_at_limit.get().saturating_add(1));
         }
     }
 
     /// Counts one solve that took a kept search of the certified line pass.
     pub(crate) fn add_line_search_reused(&self) {
-        self.line_searches_reused
-            .set(self.line_searches_reused.get().saturating_add(1));
+        self.line_searches_reused.set(self.line_searches_reused.get().saturating_add(1));
     }
 
     /// Counts one source curve cache an edge loop of a curve classification built.
     pub(crate) fn add_edge_source_cache_built(&self) {
-        self.edge_source_caches_built
-            .set(self.edge_source_caches_built.get().saturating_add(1));
+        self.edge_source_caches_built.set(self.edge_source_caches_built.get().saturating_add(1));
     }
 
     /// Counts one crossing the certified line pass added.
     pub(crate) fn add_line_root(&self) {
-        self.line_roots_added
-            .set(self.line_roots_added.get().saturating_add(1));
+        self.line_roots_added.set(self.line_roots_added.get().saturating_add(1));
     }
 
     /// Counts one curved piece certified to run along a face edge.
     pub(crate) fn add_curved_edge_run(&self) {
-        self.curved_edge_runs
-            .set(self.curved_edge_runs.get().saturating_add(1));
+        self.curved_edge_runs.set(self.curved_edge_runs.get().saturating_add(1));
     }
 
     /// Counts one procedural blend recertified as its record's face got it back.
     pub(crate) fn add_blend_recertified(&self) {
-        self.blends_recertified
-            .set(self.blends_recertified.get().saturating_add(1));
+        self.blends_recertified.set(self.blends_recertified.get().saturating_add(1));
     }
 }
 
@@ -1886,10 +1784,7 @@ pub struct KernelOptions {
 
 impl Default for KernelOptions {
     fn default() -> Self {
-        Self {
-            tolerances: Tolerances::default(),
-            seed: Rng::DEFAULT_SEED,
-        }
+        Self { tolerances: Tolerances::default(), seed: Rng::DEFAULT_SEED }
     }
 }
 
@@ -1898,11 +1793,7 @@ impl Default for KernelOptions {
 #[inline(never)]
 fn stopped_error(token: &CancelToken, operation: &'static str) -> SolidError {
     match token.out_of_fuel() {
-        Some((spent, limit)) if !token.flagged() => SolidError::OutOfFuel {
-            operation,
-            spent,
-            limit,
-        },
+        Some((spent, limit)) if !token.flagged() => SolidError::OutOfFuel { operation, spent, limit },
         _ => SolidError::cancelled(operation),
     }
 }
@@ -1989,14 +1880,7 @@ impl CancelToken {
     /// token's; `after_polls(u64::MAX)` only counts. Clones share the count.
     #[must_use]
     pub fn after_polls(n: u64) -> Self {
-        Self {
-            polls: Some(Arc::new(PollCount {
-                from: n,
-                made: AtomicU64::new(0),
-                fuel: false,
-            })),
-            ..Self::default()
-        }
+        Self { polls: Some(Arc::new(PollCount { from: n, made: AtomicU64::new(0), fuel: false })), ..Self::default() }
     }
 
     /// Not upstream: an uncancelled token with `limit` units of fuel. Each poll spends one;
@@ -2005,14 +1889,7 @@ impl CancelToken {
     /// at once, as [`SolidError::Cancelled`]. Clones share the tank; [`Self::reset`] fills it.
     #[must_use]
     pub fn with_fuel(limit: u64) -> Self {
-        Self {
-            polls: Some(Arc::new(PollCount {
-                from: limit.saturating_add(1),
-                made: AtomicU64::new(0),
-                fuel: true,
-            })),
-            ..Self::default()
-        }
+        Self { polls: Some(Arc::new(PollCount { from: limit.saturating_add(1), made: AtomicU64::new(0), fuel: true })), ..Self::default() }
     }
 
     /// Not upstream: `(spent, limit)` when the fuel of this token, or of a token it was
@@ -2032,9 +1909,7 @@ impl CancelToken {
     /// it was joined with: work polled on several threads at once would count its polls in
     /// another order, so such work runs on one thread.
     pub(crate) fn counts_polls(&self) -> bool {
-        self.polls.is_some()
-            || self.proof_observer.is_some()
-            || self.also.as_deref().is_some_and(CancelToken::counts_polls)
+        self.polls.is_some() || self.proof_observer.is_some() || self.also.as_deref().is_some_and(CancelToken::counts_polls)
     }
 
     /// Not upstream: how many times this token has been polled since it was made or last
@@ -2044,19 +1919,14 @@ impl CancelToken {
     /// was joined with, and is counted by each of them that counts.
     #[must_use]
     pub fn polls(&self) -> Option<u64> {
-        self.polls
-            .as_deref()
-            .map(|p| p.made.load(Ordering::Relaxed))
+        self.polls.as_deref().map(|p| p.made.load(Ordering::Relaxed))
     }
 
     /// Whether a skipped geometric query could conceal a pending stop or
     /// change a counted work budget, including either component of a token.
     pub(crate) fn requires_work_polls(&self) -> bool {
-        std::iter::successors(Some(self), |token| token.also.as_deref()).any(|token| {
-            token.flag.load(Ordering::Relaxed)
-                || token.polls.is_some()
-                || token.proof_observer.is_some()
-        })
+        std::iter::successors(Some(self), |token| token.also.as_deref())
+            .any(|token| token.flag.load(Ordering::Relaxed) || token.polls.is_some() || token.proof_observer.is_some())
     }
 
     /// Not upstream: a token that is cancelled when `self` or `other` is. Cancelling it
@@ -2082,12 +1952,7 @@ impl CancelToken {
         if !work.charge(Some(64)) {
             return None;
         }
-        Some(Self {
-            flag: Arc::clone(&self.flag),
-            also: self.also.clone(),
-            polls: self.polls.clone(),
-            proof_observer: Some(work.clone()),
-        })
+        Some(Self { flag: Arc::clone(&self.flag), also: self.also.clone(), polls: self.polls.clone(), proof_observer: Some(work.clone()) })
     }
 
     // Visit the original flat chain without incrementing any PollCount. Real
@@ -2103,11 +1968,7 @@ impl CancelToken {
             }
             if !work.charge(Some(1)) {
                 // Real stop signals remain observable after optional analysis stops.
-                return Some(if current.flagged() {
-                    SolidError::Cancelled { operation }
-                } else {
-                    work.stopped(operation)
-                });
+                return Some(if current.flagged() { SolidError::Cancelled { operation } } else { work.stopped(operation) });
             }
             if let Some(polls) = &current.polls {
                 let made = polls.made.load(Ordering::Relaxed);
@@ -2122,11 +1983,7 @@ impl CancelToken {
             token = current.also.as_deref();
         }
         match fuel {
-            Some((spent, limit)) => Some(SolidError::OutOfFuel {
-                operation,
-                spent,
-                limit,
-            }),
+            Some((spent, limit)) => Some(SolidError::OutOfFuel { operation, spent, limit }),
             None if counted_stop => Some(SolidError::Cancelled { operation }),
             None => None,
         }
@@ -2265,10 +2122,7 @@ pub struct Kernel {
     /// on an empty map instead, and every edit resets it to a default record for every
     /// object of its B-rep, so it never carries state between edits.
     #[doc(hidden)]
-    pub arena_notify_records: (
-        std::sync::Weak<()>,
-        crate::topology::topology::NotifyRecords,
-    ),
+    pub arena_notify_records: (std::sync::Weak<()>, crate::topology::topology::NotifyRecords),
     /// Not upstream: the fork's `thread_local` memo of equal area thumbweights
     /// (`t_sWMemo`, b8ec238, smlib#109;
     /// [`crate::blend::fillet_section::section::ThumbweightMemo`]). A [`RefCell`]: the
@@ -2325,8 +2179,7 @@ pub struct Kernel {
     /// No library code reads it. `None` (the default)
     /// keeps nothing; it changes no result. A [`RefCell`] so the corner blend can append
     /// through the `&Kernel` it takes (the kernel stays `Send`).
-    pub coons_tangency_log:
-        RefCell<Option<Vec<crate::nurbs::b_spline_surface_n_lib::p2::CoonsTangencyLog>>>,
+    pub coons_tangency_log: RefCell<Option<Vec<crate::nurbs::b_spline_surface_n_lib::p2::CoonsTangencyLog>>>,
     /// Not upstream: the profiler of the operations run on this kernel (feature
     /// `profile`; [`crate::profile`]). It only observes: no result reads it. Shared with
     /// the kernel copies an operation makes for its caches, which record into the same
@@ -2473,9 +2326,7 @@ impl Kernel {
                 prove_lazy_trim_raise: k.caches.prove_lazy_trim_raise,
                 // (a boolean's workers build trims as the boolean does)
                 refit_loose_trims: Cell::new(k.caches.refit_loose_trims.get()),
-                close_trim_proofs_at_largest_gap: Cell::new(
-                    k.caches.close_trim_proofs_at_largest_gap.get(),
-                ),
+                close_trim_proofs_at_largest_gap: Cell::new(k.caches.close_trim_proofs_at_largest_gap.get()),
                 ..Caches::default()
             },
             context: context.metadata_copy(),
@@ -2491,25 +2342,18 @@ impl Kernel {
             blend_station_memo: RefCell::default(),
             // (a cache of the surfaces' own data: a copy starts empty)
             station_nurbs: RefCell::default(),
-            arena_notify_records: (
-                std::sync::Weak::new(),
-                crate::topology::topology::NotifyRecords::new(),
-            ),
+            arena_notify_records: (std::sync::Weak::new(), crate::topology::topology::NotifyRecords::new()),
             blend_w_memo: RefCell::default(),
             // (shared with the parent, as the recertify memo below: a hit returns what
             // certifying the loop again, or testing the clean neighbourhood again, returns)
             loop_area_memo: RefCell::new(k.loop_area_memo.borrow().shared()),
-            check_memo: RefCell::new(crate::geom::check_memo::CheckMemo::sharing(
-                &k.check_memo.borrow().clean_digests(),
-            )),
+            check_memo: RefCell::new(crate::geom::check_memo::CheckMemo::sharing(&k.check_memo.borrow().clean_digests())),
             memo_key_text: MemoKeyText::default(),
             // (shared with the parent: a hit returns what recertifying the same blend again
             // returns, so the certificates the parent finished serve the copy's workers too)
             certificates: Arc::clone(&k.certificates),
             // (inside the caller's operation: a scope opened on the copy keeps its memo)
-            blend_operation_scopes: Arc::new(core::sync::atomic::AtomicU32::new(
-                k.blend_operation_scopes.load(Ordering::Relaxed),
-            )),
+            blend_operation_scopes: Arc::new(core::sync::atomic::AtomicU32::new(k.blend_operation_scopes.load(Ordering::Relaxed))),
             // (building cache trees does none of the counted work)
             work_counters: WorkCounters::default(),
             // (building cache trees makes no blend faces)
@@ -2526,10 +2370,7 @@ impl Kernel {
     }
 
     /// A metered query snapshot observes cancellation without spending geometry fuel.
-    pub(crate) fn optional_proof_view(
-        &self,
-        work: &crate::geom::context::ProofWork,
-    ) -> Option<Self> {
+    pub(crate) fn optional_proof_view(&self, work: &crate::geom::context::ProofWork) -> Option<Self> {
         // A fixed canonical envelope for this existing snapshot's initialized
         // records and local Arc allocations; no input-sized cache is copied.
         if !work.charge(Some(4096)) {
@@ -2554,10 +2395,7 @@ impl Kernel {
     /// [`Beside`] unjoined also stops it at its next poll, and it finishes unread. Callers
     /// keep their results the same whichever thread runs what, and run the work themselves
     /// where [`Beside::join`] has none.
-    pub fn spawn_beside<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&Kernel) -> T + Send + 'static,
-    ) -> Beside<T> {
+    pub fn spawn_beside<T: Send + 'static>(&self, work: impl FnOnce(&Kernel) -> T + Send + 'static) -> Beside<T> {
         /// The worker's stack, as the setback search's.
         const STACK: usize = 16 << 20;
         let stop = CancelToken::new();
@@ -2566,10 +2404,7 @@ impl Kernel {
             Some(token) => token.either(&stop),
             None => stop.clone(),
         });
-        let worker = std::thread::Builder::new()
-            .stack_size(STACK)
-            .spawn(move || work(&view))
-            .ok();
+        let worker = std::thread::Builder::new().stack_size(STACK).spawn(move || work(&view)).ok();
         Beside { worker, stop }
     }
 }
@@ -2622,14 +2457,9 @@ impl Kernel {
             notify_records: crate::topology::topology::NotifyRecords::new(),
             blend_net_tolerance: Cell::new(0.0),
             blend_counts: Cell::new(crate::surface::procedural_blend::BlendCounts::default()),
-            blend_station_memo: RefCell::new(
-                crate::blend::fillet_section::definition::StationMemo::default(),
-            ),
+            blend_station_memo: RefCell::new(crate::blend::fillet_section::definition::StationMemo::default()),
             station_nurbs: RefCell::default(),
-            arena_notify_records: (
-                std::sync::Weak::new(),
-                crate::topology::topology::NotifyRecords::new(),
-            ),
+            arena_notify_records: (std::sync::Weak::new(), crate::topology::topology::NotifyRecords::new()),
             blend_w_memo: RefCell::default(),
             loop_area_memo: RefCell::default(),
             check_memo: RefCell::default(),
@@ -2682,10 +2512,7 @@ impl Kernel {
     /// Runs `f` with each new UV trim's distance proof closing its pieces at the largest gap
     /// it has evaluated ([`Caches::close_trim_proofs_at_largest_gap`]), then restores the
     /// previous mode, whether `f` returns a value or an error (T349).
-    pub(crate) fn with_trim_proofs_closed_at_largest_gap<T>(
-        &mut self,
-        f: impl FnOnce(&mut Kernel) -> T,
-    ) -> T {
+    pub(crate) fn with_trim_proofs_closed_at_largest_gap<T>(&mut self, f: impl FnOnce(&mut Kernel) -> T) -> T {
         let held = self.caches.close_trim_proofs_at_largest_gap.replace(true);
         let out = f(self);
         self.caches.close_trim_proofs_at_largest_gap.set(held);
@@ -2807,10 +2634,7 @@ mod tests {
     fn all_turns_every_flag_on_and_default_none() {
         assert!(UpstreamFixes::all().flags().all(|(_, on)| on));
         assert!(UpstreamFixes::default().flags().all(|(_, on)| !on));
-        assert_eq!(
-            UpstreamFixes::all().flags().count(),
-            UpstreamFixes::NAMES.len()
-        );
+        assert_eq!(UpstreamFixes::all().flags().count(), UpstreamFixes::NAMES.len());
     }
 
     #[test]
@@ -2843,14 +2667,7 @@ mod tests {
         assert_eq!(t.out_of_fuel(), None);
         assert_eq!(t.check("kernel::a"), Ok(()));
         assert_eq!(t.check("kernel::b"), Ok(()));
-        assert_eq!(
-            t.check("kernel::c"),
-            Err(SolidError::OutOfFuel {
-                operation: "kernel::c",
-                spent: 3,
-                limit: 2,
-            })
-        );
+        assert_eq!(t.check("kernel::c"), Err(SolidError::OutOfFuel { operation: "kernel::c", spent: 3, limit: 2 }));
         assert!(t.is_cancelled() && t.check("kernel::d").is_err_and(|e| e.is_out_of_fuel()));
         assert_eq!(t.out_of_fuel(), Some((5, 2)), "reading spends nothing");
         // sub-kernels share the tank through clones and joined tokens
@@ -2861,29 +2678,16 @@ mod tests {
         k.set_cancel_token(joined.clone());
         assert_eq!(k.check_cancelled("kernel::e"), Ok(()));
         assert!(!k.is_cancelled());
-        assert!(k
-            .check_cancelled("kernel::f")
-            .is_err_and(|e| e.is_out_of_fuel() && e.is_cancelled()));
+        assert!(k.check_cancelled("kernel::f").is_err_and(|e| e.is_out_of_fuel() && e.is_cancelled()));
         assert_eq!(joined.out_of_fuel(), Some((3, 2)));
         // the application's cancel is a cancel, even with the tank empty
         app.cancel();
-        assert_eq!(
-            k.check_cancelled("kernel::g"),
-            Err(SolidError::cancelled("kernel::g"))
-        );
+        assert_eq!(k.check_cancelled("kernel::g"), Err(SolidError::cancelled("kernel::g")));
         // an after_polls token is no fuel: its stop stays a cancel
         let p = CancelToken::after_polls(1);
         assert_eq!(p.out_of_fuel(), None);
-        assert_eq!(
-            p.check("kernel::h"),
-            Err(SolidError::cancelled("kernel::h"))
-        );
-        assert_eq!(
-            CancelToken::with_fuel(0)
-                .check("kernel::i")
-                .map_err(|e| e.kind()),
-            Err(crate::error::ErrorKind::OutOfFuel)
-        );
+        assert_eq!(p.check("kernel::h"), Err(SolidError::cancelled("kernel::h")));
+        assert_eq!(CancelToken::with_fuel(0).check("kernel::i").map_err(|e| e.kind()), Err(crate::error::ErrorKind::OutOfFuel));
     }
 
     #[test]
@@ -2893,10 +2697,7 @@ mod tests {
         assert_eq!(t.polls(), Some(0));
         assert!(!t.is_cancelled());
         assert_eq!(t.check("kernel::test"), Ok(()));
-        assert_eq!(
-            t.check("kernel::test"),
-            Err(SolidError::cancelled("kernel::test"))
-        );
+        assert_eq!(t.check("kernel::test"), Err(SolidError::cancelled("kernel::test")));
         // cancelled from the third poll on, and every poll counted
         assert!(t.is_cancelled());
         assert_eq!(t.polls(), Some(4));
@@ -2921,17 +2722,11 @@ mod tests {
 
     #[test]
     fn either_counts_a_poll_on_each_counting_token_of_its_chain() {
-        let (a, b) = (
-            CancelToken::after_polls(u64::MAX),
-            CancelToken::after_polls(2),
-        );
+        let (a, b) = (CancelToken::after_polls(u64::MAX), CancelToken::after_polls(2));
         let ab = a.either(&b);
         assert!(!ab.is_cancelled());
         // the joined token counts as a, and its poll is one of a and one of b
-        assert_eq!(
-            (ab.polls(), a.polls(), b.polls()),
-            (Some(1), Some(1), Some(1))
-        );
+        assert_eq!((ab.polls(), a.polls(), b.polls()), (Some(1), Some(1), Some(1)));
         // b's second poll cancels b and the joined token, not a
         assert!(ab.is_cancelled());
         assert!(b.is_cancelled() && !a.is_cancelled());
@@ -2941,10 +2736,7 @@ mod tests {
         assert!(plain.is_cancelled());
         assert_eq!((plain.polls(), b.polls()), (None, Some(4)));
         // a's countdown is the joined token's too, and an earlier cancel skips no count
-        let (c, d) = (
-            CancelToken::after_polls(1),
-            CancelToken::after_polls(u64::MAX),
-        );
+        let (c, d) = (CancelToken::after_polls(1), CancelToken::after_polls(u64::MAX));
         let cd = c.either(&d);
         assert!(cd.is_cancelled() && cd.is_cancelled());
         assert_eq!((c.polls(), d.polls()), (Some(2), Some(2)));
@@ -2974,8 +2766,7 @@ mod tests {
         });
         ready.recv().unwrap();
         drop(beside);
-        done.recv_timeout(std::time::Duration::from_secs(30))
-            .unwrap();
+        done.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
         assert!(!k.is_cancelled());
     }
 
@@ -2997,10 +2788,7 @@ mod tests {
         token.cancel();
         assert!(k.is_cancelled());
         assert!(format!("{token:?}").contains("true"));
-        assert_eq!(
-            k.check_cancelled("kernel::test"),
-            Err(SolidError::cancelled("kernel::test"))
-        );
+        assert_eq!(k.check_cancelled("kernel::test"), Err(SolidError::cancelled("kernel::test")));
 
         token.reset();
         assert!(!k.is_cancelled());
@@ -3091,10 +2879,7 @@ mod tests {
     /// and drawn from before; another seed gives another sequence.
     #[test]
     fn every_seeded_rng_starts_at_the_kernels_seed() {
-        let k = Kernel::new(&KernelOptions {
-            seed: 12_345,
-            ..KernelOptions::default()
-        });
+        let k = Kernel::new(&KernelOptions { seed: 12_345, ..KernelOptions::default() });
         assert_eq!(k.seed, 12_345);
         let mut first = k.seeded_rng();
         let drawn: Vec<u64> = (0..5).map(|_| first.next_u64()).collect();
@@ -3119,9 +2904,7 @@ mod tests {
         assert!(query.check("query").is_ok());
         assert_eq!(original.polls(), Some(1));
         original.cancel();
-        assert!(query
-            .check("query")
-            .is_err_and(|e| matches!(e, SolidError::Cancelled { .. })));
+        assert!(query.check("query").is_err_and(|e| matches!(e, SolidError::Cancelled { .. })));
         assert_eq!(original.polls(), Some(1));
     }
 
@@ -3137,18 +2920,9 @@ mod tests {
         assert_eq!(other.polls(), Some(0));
         assert!(fuel.check("geometry").is_ok());
         assert!(fuel.check("geometry").is_err_and(|e| e.is_out_of_fuel()));
-        assert!(matches!(
-            query.check("query"),
-            Err(SolidError::OutOfFuel {
-                spent: 2,
-                limit: 1,
-                ..
-            })
-        ));
+        assert!(matches!(query.check("query"), Err(SolidError::OutOfFuel { spent: 2, limit: 1, .. })));
         other.cancel();
-        assert!(query
-            .check("query")
-            .is_err_and(|e| matches!(e, SolidError::Cancelled { .. })));
+        assert!(query.check("query").is_err_and(|e| matches!(e, SolidError::Cancelled { .. })));
         assert_eq!(fuel.polls(), Some(2));
         assert_eq!(other.polls(), Some(0));
     }
@@ -3159,9 +2933,7 @@ mod tests {
         let work = crate::geom::context::ProofWork::new(crate::prism::sheet::READ_WORK);
         let query = original.observation_only(&work).unwrap();
         assert!(!work.charge(None));
-        assert!(query
-            .check("optional proof")
-            .is_err_and(|e| e.is_out_of_fuel()));
+        assert!(query.check("optional proof").is_err_and(|e| e.is_out_of_fuel()));
         assert_eq!(original.polls(), Some(0));
         assert_eq!(original.out_of_fuel(), None);
         assert!(original.check("geometry").is_ok());
@@ -3181,9 +2953,7 @@ mod tests {
         }
         assert_eq!(token.polls(), Some(0));
         token.cancel();
-        assert!(view
-            .check_cancelled("query")
-            .is_err_and(|e| matches!(e, SolidError::Cancelled { .. })));
+        assert!(view.check_cancelled("query").is_err_and(|e| matches!(e, SolidError::Cancelled { .. })));
         assert_eq!(token.polls(), Some(0));
     }
 

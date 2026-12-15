@@ -39,9 +39,7 @@
 //! these yet. `local_solve_nd` reads the singular system of
 //! `Matrix::solve_linear_system` by its `SM_ERR` status.
 
-use super::{
-    ErrorKind, Failure, Reason, SM_ERR, SM_ERR_INVALID_INPUT, SM_ERR_NULL_POINTER, SM_ERR_WARNING,
-};
+use super::{ErrorKind, Failure, Reason, SM_ERR, SM_ERR_INVALID_INPUT, SM_ERR_NULL_POINTER, SM_ERR_WARNING};
 
 /// Why a geometry utility fails.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -335,10 +333,7 @@ impl GeomFailure {
             | Self::ToleranceTooSmall { .. }
             | Self::TooFewRows { .. }
             | Self::VoxelArrayTooLarge { .. } => ErrorKind::InvalidInput,
-            Self::BrentDidNotConverge { .. }
-            | Self::Defect { .. }
-            | Self::JacobiDidNotConverge { .. }
-            | Self::StageFailed => ErrorKind::StageFailed,
+            Self::BrentDidNotConverge { .. } | Self::Defect { .. } | Self::JacobiDidNotConverge { .. } | Self::StageFailed => ErrorKind::StageFailed,
             Self::CallFailed { class } => *class,
             Self::CoincidentPoints
             | Self::Disjoint { .. }
@@ -365,26 +360,15 @@ impl GeomFailure {
 impl core::fmt::Display for GeomFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::AttributeLineUnterminated {
-                bytes,
-                end_of_input: true,
-            } => write!(
-                f,
-                "the input ends {bytes} bytes into an attribute line, before its line end"
-            ),
-            Self::AttributeLineUnterminated {
-                bytes,
-                end_of_input: false,
-            } => write!(f, "an attribute line has no line end within {bytes} bytes"),
+            Self::AttributeLineUnterminated { bytes, end_of_input: true } => {
+                write!(f, "the input ends {bytes} bytes into an attribute line, before its line end")
+            }
+            Self::AttributeLineUnterminated { bytes, end_of_input: false } => write!(f, "an attribute line has no line end within {bytes} bytes"),
             Self::BadDimension { dimension } => {
                 write!(f, "the dimension {dimension} is neither 2 nor 3")
             }
             Self::BoxNotSetUp => f.write_str("the box is not set up"),
-            Self::BrentDidNotConverge {
-                iterations,
-                at,
-                bracket,
-            } => write!(
+            Self::BrentDidNotConverge { iterations, at, bracket } => write!(
                 f,
                 "{}: the Brent solve did not converge after {iterations} iterations (at {at}, bracket [{}, {}])",
                 ErrorKind::StageFailed,
@@ -397,113 +381,54 @@ impl core::fmt::Display for GeomFailure {
                 write!(f, "the points are collinear (measure {measure:e})")
             }
             Self::Defect { why } => write!(f, "{}: {why}", ErrorKind::StageFailed),
-            Self::Disjoint { a, b } => write!(
-                f,
-                "the intervals [{}, {}] and [{}, {}] are disjoint",
-                a[0], a[1], b[0], b[1]
-            ),
+            Self::Disjoint { a, b } => write!(f, "the intervals [{}, {}] and [{}, {}] are disjoint", a[0], a[1], b[0], b[1]),
             Self::EdgeWithoutCurve => f.write_str("the edge has no curve"),
             Self::ElementWithoutSurface => f.write_str("the grid element has no surface"),
             Self::Failed(what) => f.write_str(what),
             Self::IndexOutOfRange { index, len } => {
                 write!(f, "the index {index} is not below the {len} entries")
             }
-            Self::JacobiDidNotConverge {
-                sweeps,
-                off_diagonal,
-            } => write!(
-                f,
-                "{}: the Jacobi sweeps did not converge after {sweeps} sweeps (off-diagonal sum {off_diagonal:e})",
-                ErrorKind::StageFailed
-            ),
-            Self::Missing(what) => write!(f, "{what} is missing"),
-            Self::NearlySingular => {
-                f.write_str("the points lie (nearly) on one line: the system is nearly singular")
+            Self::JacobiDidNotConverge { sweeps, off_diagonal } => {
+                write!(f, "{}: the Jacobi sweeps did not converge after {sweeps} sweeps (off-diagonal sum {off_diagonal:e})", ErrorKind::StageFailed)
             }
-            Self::NoNodeToSubdivide { trees } => write!(
-                f,
-                "none of the branch's {trees} trees has a node left to subdivide"
-            ),
+            Self::Missing(what) => write!(f, "{what} is missing"),
+            Self::NearlySingular => f.write_str("the points lie (nearly) on one line: the system is nearly singular"),
+            Self::NoNodeToSubdivide { trees } => write!(f, "none of the branch's {trees} trees has a node left to subdivide"),
             Self::NoPerpendicular => f.write_str("no perpendicular vector found"),
             Self::NodeWithoutOwner => f.write_str("the tree node has no owner object"),
-            Self::NormalNotUnit { length_squared } => write!(
-                f,
-                "the plane normal is not a unit vector (its squared length is {length_squared:e})"
-            ),
+            Self::NormalNotUnit { length_squared } => write!(f, "the plane normal is not a unit vector (its squared length is {length_squared:e})"),
             Self::NotSquare { rows, cols } => {
                 write!(f, "the {rows}x{cols} matrix is not square")
             }
             Self::NotSymmetric => f.write_str("the matrix is not symmetric"),
-            Self::PairBreaksCardinality => {
-                f.write_str("relating the pair would break the relation's cardinality")
-            }
+            Self::PairBreaksCardinality => f.write_str("relating the pair would break the relation's cardinality"),
             Self::PairNotRelated => f.write_str("the pair is not related"),
-            Self::Parallel { measure } => write!(
-                f,
-                "the directions are parallel (their crossing measures {measure:e})"
-            ),
+            Self::Parallel { measure } => write!(f, "the directions are parallel (their crossing measures {measure:e})"),
             Self::PointOutsideExtent { u, v } => {
                 write!(f, "the point ({u}, {v}) lies outside the extent")
             }
-            Self::PointSetFull { points } => write!(
-                f,
-                "the point set already holds {points} points, and it holds at most two"
-            ),
-            Self::ShortChord { discriminant } => write!(
-                f,
-                "the line meets the sphere along a chord too short to resolve (discriminant {discriminant:e})"
-            ),
-            Self::Singular { measure } => write!(
-                f,
-                "the system is singular (its pivot or determinant is {measure:e})"
-            ),
-            Self::SpanOutsideNet {
-                in_v,
-                span,
-                first,
-                last,
-            } => write!(
-                f,
-                "a span index outside the net's spans: the span {span} in {} is not in {first} ..= {last}",
-                if *in_v { "v" } else { "u" }
-            ),
-            Self::SpanOutsidePeriod { from, to, period } => write!(
-                f,
-                "the span from {from} to {to} does not lie in the period [0, {period}]"
-            ),
+            Self::PointSetFull { points } => write!(f, "the point set already holds {points} points, and it holds at most two"),
+            Self::ShortChord { discriminant } => {
+                write!(f, "the line meets the sphere along a chord too short to resolve (discriminant {discriminant:e})")
+            }
+            Self::Singular { measure } => write!(f, "the system is singular (its pivot or determinant is {measure:e})"),
+            Self::SpanOutsideNet { in_v, span, first, last } => {
+                write!(f, "a span index outside the net's spans: the span {span} in {} is not in {first} ..= {last}", if *in_v { "v" } else { "u" })
+            }
+            Self::SpanOutsidePeriod { from, to, period } => write!(f, "the span from {from} to {to} does not lie in the period [0, {period}]"),
             Self::StageFailed => write!(f, "{}", ErrorKind::StageFailed),
-            Self::ToleranceGrowthPastBound { needed, bound } => write!(
-                f,
-                "the measured gap needs the tolerance {needed:e}, past the {bound:e} the inputs certify"
-            ),
-            Self::ToleranceTooSmall { tolerance } => write!(
-                f,
-                "the tolerance {tolerance} is too small to tell apart from zero"
-            ),
-            Self::TooFarApart { distance, limit } => write!(
-                f,
-                "the lines are {distance:e} apart, farther than {limit:e}"
-            ),
-            Self::TooFewRows { rows, cols } => write!(
-                f,
-                "the {rows}x{cols} matrix is empty or has fewer rows than columns"
-            ),
-            Self::UnsupportedTargetType { target_type } => write!(
-                f,
-                "the object type {target_type} is neither a B-rep nor a poly B-rep"
-            ),
-            Self::VoxelArrayTooLarge { voxels, limit } => write!(
-                f,
-                "the grid's {voxels} voxels cannot be allocated (the kernel allocates at most {limit})"
-            ),
-            Self::ZeroDerivative { order, length } => write!(
-                f,
-                "the curve's derivative of order {order} has zero length ({length:e})"
-            ),
-            Self::ZeroDifferenceStep { parameter, at } => write!(
-                f,
-                "the difference step of parameter {parameter} at {at} is zero"
-            ),
+            Self::ToleranceGrowthPastBound { needed, bound } => {
+                write!(f, "the measured gap needs the tolerance {needed:e}, past the {bound:e} the inputs certify")
+            }
+            Self::ToleranceTooSmall { tolerance } => write!(f, "the tolerance {tolerance} is too small to tell apart from zero"),
+            Self::TooFarApart { distance, limit } => write!(f, "the lines are {distance:e} apart, farther than {limit:e}"),
+            Self::TooFewRows { rows, cols } => write!(f, "the {rows}x{cols} matrix is empty or has fewer rows than columns"),
+            Self::UnsupportedTargetType { target_type } => write!(f, "the object type {target_type} is neither a B-rep nor a poly B-rep"),
+            Self::VoxelArrayTooLarge { voxels, limit } => {
+                write!(f, "the grid's {voxels} voxels cannot be allocated (the kernel allocates at most {limit})")
+            }
+            Self::ZeroDerivative { order, length } => write!(f, "the curve's derivative of order {order} has zero length ({length:e})"),
+            Self::ZeroDifferenceStep { parameter, at } => write!(f, "the difference step of parameter {parameter} at {at} is zero"),
             Self::ZeroDirection { length } => {
                 write!(f, "the direction has no length ({length:e})")
             }
@@ -527,13 +452,8 @@ impl crate::SolidError {
     /// through unchanged, as in `nurbs_routine`.
     pub(crate) fn geom_call(operation: &'static str) -> impl Fn(Self) -> Self {
         move |e| match e {
-            Self::Unported { .. }
-            | Self::Cancelled { .. }
-            | Self::OutOfFuel { .. }
-            | Self::PreparationRequired { .. } => e,
-            _ => Failure::new(operation, GeomFailure::CallFailed { class: e.kind() })
-                .caused_by(e)
-                .into_error(),
+            Self::Unported { .. } | Self::Cancelled { .. } | Self::OutOfFuel { .. } | Self::PreparationRequired { .. } => e,
+            _ => Failure::new(operation, GeomFailure::CallFailed { class: e.kind() }).caused_by(e).into_error(),
         }
     }
 
@@ -541,14 +461,8 @@ impl crate::SolidError {
     /// upstream site reports `status` (`SM_ERR_NULL_POINTER` for a `NER`).
     #[must_use]
     #[track_caller]
-    pub(crate) fn geom_defect_with_status(
-        operation: &'static str,
-        why: &'static str,
-        status: i32,
-    ) -> Self {
-        Failure::new(operation, GeomFailure::Defect { why })
-            .with_status(status)
-            .into_error()
+    pub(crate) fn geom_defect_with_status(operation: &'static str, why: &'static str, status: i32) -> Self {
+        Failure::new(operation, GeomFailure::Defect { why }).with_status(status).into_error()
     }
 
     /// The geometry-utility failure behind this error, for a
@@ -579,10 +493,7 @@ mod tests {
             (GeomFailure::Failed("x"), ErrorKind::Failed),
             (GeomFailure::Missing("x"), ErrorKind::Missing),
             (GeomFailure::NearlySingular, ErrorKind::Failed),
-            (
-                GeomFailure::NoNodeToSubdivide { trees: 2 },
-                ErrorKind::Failed,
-            ),
+            (GeomFailure::NoNodeToSubdivide { trees: 2 }, ErrorKind::Failed),
         ]);
     }
 
@@ -593,18 +504,11 @@ mod tests {
             (GeomFailure::Missing("x"), SM_ERR_NULL_POINTER),
             (GeomFailure::NearlySingular, SM_ERR_WARNING),
             (GeomFailure::CoincidentPoints, 0),
-            (
-                GeomFailure::ToleranceTooSmall { tolerance: 0.0 },
-                SM_ERR_INVALID_INPUT,
-            ),
+            (GeomFailure::ToleranceTooSmall { tolerance: 0.0 }, SM_ERR_INVALID_INPUT),
         ];
         for (failure, code) in cases {
             let typed = SolidError::geom("geom::op", failure);
-            let before = SolidError::Upstream {
-                operation: "geom::op",
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: "geom::op", code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -613,44 +517,21 @@ mod tests {
             assert_eq!(typed.entity(), before.entity(), "{failure:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled()
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
             assert_eq!(typed.geom_failure(), Some(&failure));
         }
-        assert_eq!(
-            SolidError::geom("geom::op", GeomFailure::Missing("the edge's curve")).to_string(),
-            "geom::op: the edge's curve is missing"
-        );
-        assert_eq!(
-            SolidError::geom(
-                "geom::op",
-                GeomFailure::ToleranceTooSmall { tolerance: 0.0 }
-            )
-            .kind(),
-            ErrorKind::InvalidInput
-        );
+        assert_eq!(SolidError::geom("geom::op", GeomFailure::Missing("the edge's curve")).to_string(), "geom::op: the edge's curve is missing");
+        assert_eq!(SolidError::geom("geom::op", GeomFailure::ToleranceTooSmall { tolerance: 0.0 }).kind(), ErrorKind::InvalidInput);
         assert_eq!(SolidError::sm_err("geom::op").geom_failure(), None);
     }
 
     #[test]
     fn a_stage_failure_is_a_defect_and_a_typed_cause_keeps_its_status() {
-        super::super::tests::assert_stage_failure(
-            &SolidError::geom("geom::op", GeomFailure::StageFailed),
-            "geom::op",
-            SM_ERR,
-        );
+        super::super::tests::assert_stage_failure(&SolidError::geom("geom::op", GeomFailure::StageFailed), "geom::op", SM_ERR);
         for cause in [
-            GeomFailure::Disjoint {
-                a: [0.0, 1.0],
-                b: [2.0, 3.0],
-            },
+            GeomFailure::Disjoint { a: [0.0, 1.0], b: [2.0, 3.0] },
             GeomFailure::PointOutsideExtent { u: 2.0, v: 0.5 },
-            GeomFailure::ZeroDifferenceStep {
-                parameter: 0,
-                at: 0.5,
-            },
+            GeomFailure::ZeroDifferenceStep { parameter: 0, at: 0.5 },
         ] {
             let e = SolidError::geom("geom::op", cause);
             assert_eq!(e.upstream_status(), Some(SM_ERR), "{cause:?}");
@@ -658,14 +539,7 @@ mod tests {
             assert!(!e.is_defect(), "{cause:?}");
         }
         assert_eq!(
-            SolidError::geom(
-                "geom::op",
-                GeomFailure::Disjoint {
-                    a: [0.0, 1.0],
-                    b: [2.0, 3.0]
-                }
-            )
-            .to_string(),
+            SolidError::geom("geom::op", GeomFailure::Disjoint { a: [0.0, 1.0], b: [2.0, 3.0] }).to_string(),
             "geom::op: the intervals [0, 1] and [2, 3] are disjoint"
         );
     }
@@ -682,33 +556,17 @@ mod tests {
             SM_ERR,
             &format!("geom::op: stage_failed: {why}"),
         );
-        assert_eq!(
-            SolidError::geom("geom::op", defect).geom_failure(),
-            Some(&defect)
-        );
+        assert_eq!(SolidError::geom("geom::op", defect).geom_failure(), Some(&defect));
     }
 
     /// The geometry utilities describe their failures: their library code builds no bare
     /// `Upstream` status.
     #[test]
     fn the_geom_routines_build_no_bare_statuses() {
-        assert_eq!(
-            super::super::query::tests::bare_statuses_in("geom", 30),
-            Vec::<(String, usize)>::new()
-        );
+        assert_eq!(super::super::query::tests::bare_statuses_in("geom", 30), Vec::<(String, usize)>::new());
         // the Forms maths, cut out of `geom` into `solidcore-forms`
-        for area in [
-            "form_cage",
-            "form_curves",
-            "form_match",
-            "form_pipe",
-            "form_subdivision",
-            "form_symmetry",
-        ] {
-            assert_eq!(
-                super::super::query::tests::bare_statuses_in(area, 1),
-                Vec::<(String, usize)>::new()
-            );
+        for area in ["form_cage", "form_curves", "form_match", "form_pipe", "form_subdivision", "form_symmetry"] {
+            assert_eq!(super::super::query::tests::bare_statuses_in(area, 1), Vec::<(String, usize)>::new());
         }
     }
 
@@ -719,7 +577,7 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_geom_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("GeomFailure", "Failed"),
@@ -731,10 +589,6 @@ mod tests {
         };
         #[rustfmt::skip] // one file per line, so conversions in parallel merge cleanly
         const PINNED: &[(&str, usize)] = &[];
-        assert_pinned(
-            "geometry-utility phrase-cause sites",
-            &crate_sites(&PHRASES),
-            PINNED,
-        );
+        assert_pinned("geometry-utility phrase-cause sites", &crate_sites(&PHRASES), PINNED);
     }
 }

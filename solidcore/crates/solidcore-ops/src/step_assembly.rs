@@ -12,14 +12,9 @@
 
 use std::collections::BTreeSet;
 
-use solidcore::geom::step_matrix::{
-    concat, frame_matrix, inverse, operator_matrix, Matrix4, IDENTITY,
-};
+use solidcore::geom::step_matrix::{IDENTITY, Matrix4, concat, frame_matrix, inverse, operator_matrix};
 use solidcore_record::step::geom::Placement;
-use solidcore_record::step::product::{
-    Frame, ItemKind, Link, Occurrence, ProductStructure, Transformation, MAX_ASSEMBLY_DEPTH,
-    MAX_VISITS,
-};
+use solidcore_record::step::product::{Frame, ItemKind, Link, MAX_ASSEMBLY_DEPTH, MAX_VISITS, Occurrence, ProductStructure, Transformation};
 
 /// One body as it appears in the expanded product structure.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,17 +51,8 @@ pub fn placed_bodies(structure: &ProductStructure) -> Result<Vec<PlacedBody>, St
             list.push(index);
         }
     }
-    let closure = (0..structure.definitions.len())
-        .map(|definition| representation_closure(structure, definition))
-        .collect();
-    let mut walk = Walk {
-        structure,
-        closure,
-        children,
-        path: Vec::new(),
-        visits: 0,
-        out: Vec::new(),
-    };
+    let closure = (0..structure.definitions.len()).map(|definition| representation_closure(structure, definition)).collect();
+    let mut walk = Walk { structure, closure, children, path: Vec::new(), visits: 0, out: Vec::new() };
     for &root in &structure.roots {
         walk.definition(root, IDENTITY, 0)?;
     }
@@ -100,12 +86,7 @@ fn representation_closure(structure: &ProductStructure, definition: usize) -> Ve
 }
 
 impl Walk<'_> {
-    fn definition(
-        &mut self,
-        definition: usize,
-        world: Matrix4,
-        depth: usize,
-    ) -> Result<(), String> {
+    fn definition(&mut self, definition: usize, world: Matrix4, depth: usize) -> Result<(), String> {
         if depth > MAX_ASSEMBLY_DEPTH {
             return Err("assembly nested too deeply".into());
         }
@@ -122,17 +103,12 @@ impl Walk<'_> {
         for representation in reps {
             self.representation(representation, world, &mut walked, depth)?;
         }
-        let child_definitions: Vec<usize> =
-            self.children.get(definition).cloned().unwrap_or_default();
+        let child_definitions: Vec<usize> = self.children.get(definition).cloned().unwrap_or_default();
         for occurrence_index in child_definitions {
             let Some(occurrence) = self.structure.occurrences.get(occurrence_index) else {
                 continue;
             };
-            let child_reps = self
-                .closure
-                .get(occurrence.child)
-                .cloned()
-                .unwrap_or_default();
+            let child_reps = self.closure.get(occurrence.child).cloned().unwrap_or_default();
             let local = occurrence_matrix(self.structure, occurrence, &child_reps)?;
             self.definition(occurrence.child, concat(&local, &world), depth + 1)?;
         }
@@ -140,13 +116,7 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn representation(
-        &mut self,
-        representation: usize,
-        world: Matrix4,
-        walked: &mut BTreeSet<usize>,
-        depth: usize,
-    ) -> Result<(), String> {
+    fn representation(&mut self, representation: usize, world: Matrix4, walked: &mut BTreeSet<usize>, depth: usize) -> Result<(), String> {
         if depth > MAX_ASSEMBLY_DEPTH {
             return Err("mapped items nested too deeply".into());
         }
@@ -158,18 +128,14 @@ impl Walk<'_> {
         };
         for item in &rep.items {
             match &item.kind {
-                ItemKind::Body(_) => self.out.push(PlacedBody {
-                    entity: item.entity,
-                    transform: world,
-                }),
+                ItemKind::Body(_) => self.out.push(PlacedBody { entity: item.entity, transform: world }),
                 ItemKind::Mapped { map, target } => {
                     let Some(map) = self.structure.maps.get(*map) else {
                         return Err(format!("missing representation map #{}", item.entity));
                     };
                     let target = frame(target)?;
                     let origin = frame(&map.origin)?;
-                    let origin_inverse = inverse(&origin)
-                        .ok_or_else(|| format!("singular map origin #{}", map.entity))?;
+                    let origin_inverse = inverse(&origin).ok_or_else(|| format!("singular map origin #{}", map.entity))?;
                     let local = concat(&origin_inverse, &target);
                     let placed = concat(&local, &world);
                     let mapped = map.representation;
@@ -198,11 +164,7 @@ impl Walk<'_> {
     }
 }
 
-fn occurrence_matrix(
-    structure: &ProductStructure,
-    occurrence: &Occurrence,
-    child_reps: &[usize],
-) -> Result<Matrix4, String> {
+fn occurrence_matrix(structure: &ProductStructure, occurrence: &Occurrence, child_reps: &[usize]) -> Result<Matrix4, String> {
     let Some(&link_index) = occurrence.placements.first() else {
         return Ok(IDENTITY);
     };
@@ -221,18 +183,12 @@ fn link_matrix(link: &Link, child_reps: &[usize]) -> Result<Matrix4, String> {
         Transformation::Items { item_1, item_2, .. } => {
             let first = frame(item_1)?;
             let second = frame(item_2)?;
-            let child_is_first =
-                child_reps.contains(&link.rep_1) || !child_reps.contains(&link.rep_2);
+            let child_is_first = child_reps.contains(&link.rep_1) || !child_reps.contains(&link.rep_2);
             // The reader keeps `item_1` with `rep_1`, whichever way the file lists them.
             // Row-vector convention: a child in rep_1 is placed by
             // `item_1⁻¹ · item_2`; a child in rep_2 by `item_2⁻¹ · item_1`.
-            let (from, to) = if child_is_first {
-                (&first, &second)
-            } else {
-                (&second, &first)
-            };
-            let inverse_from = inverse(from)
-                .ok_or_else(|| format!("singular occurrence placement #{}", link.entity))?;
+            let (from, to) = if child_is_first { (&first, &second) } else { (&second, &first) };
+            let inverse_from = inverse(from).ok_or_else(|| format!("singular occurrence placement #{}", link.entity))?;
             Ok(concat(&inverse_from, to))
         }
     }
@@ -240,22 +196,13 @@ fn link_matrix(link: &Link, child_reps: &[usize]) -> Result<Matrix4, String> {
 
 fn frame(value: &Frame) -> Result<Matrix4, String> {
     match value {
-        Frame::Placement(Placement {
-            origin,
-            axis,
-            ref_direction,
-        }) => frame_matrix(*origin, *axis, *ref_direction)
-            .ok_or_else(|| "degenerate placement".to_string()),
-        Frame::Operator(operator) => operator_matrix(
-            operator.axis1,
-            operator.axis2,
-            operator.axis3,
-            operator.origin,
-            operator.scale,
-            operator.scale2,
-            operator.scale3,
-        )
-        .ok_or_else(|| "degenerate transformation operator".to_string()),
+        Frame::Placement(Placement { origin, axis, ref_direction }) => {
+            frame_matrix(*origin, *axis, *ref_direction).ok_or_else(|| "degenerate placement".to_string())
+        }
+        Frame::Operator(operator) => {
+            operator_matrix(operator.axis1, operator.axis2, operator.axis3, operator.origin, operator.scale, operator.scale2, operator.scale3)
+                .ok_or_else(|| "degenerate transformation operator".to_string())
+        }
     }
 }
 
@@ -263,25 +210,15 @@ fn frame(value: &Frame) -> Result<Matrix4, String> {
 mod tests {
     use super::*;
     use solidcore_record::step::geom::Placement;
-    use solidcore_record::step::product::{
-        BodyKind, Definition, Item, OccurrenceKind, Representation,
-    };
+    use solidcore_record::step::product::{BodyKind, Definition, Item, OccurrenceKind, Representation};
     use solidcore_record::step::units::{Context, Units};
 
     fn translation(x: f64, y: f64, z: f64) -> Frame {
-        Frame::Placement(Placement {
-            origin: [x, y, z],
-            axis: None,
-            ref_direction: None,
-        })
+        Frame::Placement(Placement { origin: [x, y, z], axis: None, ref_direction: None })
     }
 
     fn body(entity: u64) -> Item {
-        Item {
-            entity,
-            name: String::new(),
-            kind: ItemKind::Body(BodyKind::ManifoldSolidBrep),
-        }
+        Item { entity, name: String::new(), kind: ItemKind::Body(BodyKind::ManifoldSolidBrep) }
     }
 
     fn representation(entity: u64, items: Vec<Item>) -> Representation {
@@ -291,32 +228,19 @@ mod tests {
             name: String::new(),
             items,
             context: None,
-            units: Context {
-                units: Units { len: 1.0, ang: 1.0 },
-                uncertainty: None,
-            },
+            units: Context { units: Units { len: 1.0, ang: 1.0 }, uncertainty: None },
         }
     }
 
     fn definition(entity: u64, shape: usize) -> Definition {
-        Definition {
-            entity,
-            id: format!("def{entity}"),
-            description: String::new(),
-            formation: 0,
-            product: 0,
-            shapes: vec![shape],
-        }
+        Definition { entity, id: format!("def{entity}"), description: String::new(), formation: 0, product: 0, shapes: vec![shape] }
     }
 
     fn structure() -> ProductStructure {
         ProductStructure {
             products: Vec::new(),
             definitions: vec![definition(1, 0), definition(2, 1)],
-            representations: vec![
-                representation(10, Vec::new()),
-                representation(20, vec![body(200)]),
-            ],
+            representations: vec![representation(10, Vec::new()), representation(20, vec![body(200)])],
             maps: Vec::new(),
             links: Vec::new(),
             occurrences: Vec::new(),
@@ -344,24 +268,12 @@ mod tests {
             entity: 40,
             rep_1: 1,
             rep_2: 0,
-            transformation: Some(Transformation::Items {
-                entity: 41,
-                item_1: translation(0.0, 0.0, 0.0),
-                item_2: translation(2.0, 3.0, 0.0),
-            }),
+            transformation: Some(Transformation::Items { entity: 41, item_1: translation(0.0, 0.0, 0.0), item_2: translation(2.0, 3.0, 0.0) }),
         });
         let placed = placed_bodies(&structure).unwrap();
         assert_eq!(placed.len(), 1);
         assert_eq!(placed[0].entity, 200);
-        assert_eq!(
-            placed[0].transform,
-            [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [2.0, 3.0, 0.0, 1.0],
-            ]
-        );
+        assert_eq!(placed[0].transform, [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [2.0, 3.0, 0.0, 1.0],]);
     }
 
     #[test]
@@ -371,18 +283,9 @@ mod tests {
         structure.representations[0].items.push(Item {
             entity: 100,
             name: String::new(),
-            kind: ItemKind::Mapped {
-                map: 0,
-                target: translation(5.0, 0.0, 0.0),
-            },
+            kind: ItemKind::Mapped { map: 0, target: translation(5.0, 0.0, 0.0) },
         });
-        structure
-            .maps
-            .push(solidcore_record::step::product::RepresentationMap {
-                entity: 50,
-                origin: translation(1.0, 0.0, 0.0),
-                representation: 1,
-            });
+        structure.maps.push(solidcore_record::step::product::RepresentationMap { entity: 50, origin: translation(1.0, 0.0, 0.0), representation: 1 });
         let placed = placed_bodies(&structure).unwrap();
         assert_eq!(placed.len(), 1);
         assert_eq!(placed[0].transform[3], [4.0, 0.0, 0.0, 1.0]);
@@ -392,9 +295,7 @@ mod tests {
     fn nested_occurrence_placements_compose() {
         let mut structure = structure();
         structure.definitions.push(definition(3, 2));
-        structure
-            .representations
-            .push(representation(30, vec![body(300)]));
+        structure.representations.push(representation(30, vec![body(300)]));
         structure.occurrences.extend([
             Occurrence {
                 entity: 31,
@@ -424,28 +325,17 @@ mod tests {
                 entity: 40,
                 rep_1: 1,
                 rep_2: 0,
-                transformation: Some(Transformation::Items {
-                    entity: 41,
-                    item_1: translation(0.0, 0.0, 0.0),
-                    item_2: translation(1.0, 0.0, 0.0),
-                }),
+                transformation: Some(Transformation::Items { entity: 41, item_1: translation(0.0, 0.0, 0.0), item_2: translation(1.0, 0.0, 0.0) }),
             },
             Link {
                 entity: 42,
                 rep_1: 2,
                 rep_2: 1,
-                transformation: Some(Transformation::Items {
-                    entity: 43,
-                    item_1: translation(0.0, 0.0, 0.0),
-                    item_2: translation(0.0, 2.0, 0.0),
-                }),
+                transformation: Some(Transformation::Items { entity: 43, item_1: translation(0.0, 0.0, 0.0), item_2: translation(0.0, 2.0, 0.0) }),
             },
         ]);
         let placed = placed_bodies(&structure).unwrap();
-        let grandchild = placed
-            .iter()
-            .find(|body| body.entity == 300)
-            .expect("grandchild body");
+        let grandchild = placed.iter().find(|body| body.entity == 300).expect("grandchild body");
         assert_eq!(grandchild.transform[3], [1.0, 2.0, 0.0, 1.0]);
     }
 
@@ -473,10 +363,9 @@ mod tests {
 
         use solidcore_record::step::{p21, product};
 
-        use super::super::{placed_bodies, PlacedBody};
+        use super::super::{PlacedBody, placed_bodies};
 
-        const HEADER: &str =
-            "ISO-10303-21;\nHEADER;FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;\nDATA;\n\
+        const HEADER: &str = "ISO-10303-21;\nHEADER;FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;\nDATA;\n\
 #8=PRODUCT_DEFINITION_CONTEXT('part definition',#9,'design');\n\
 #9=APPLICATION_CONTEXT('');\n#100=CLOSED_SHELL('',());\n";
 
@@ -546,12 +435,7 @@ mod tests {
         /// An occurrence #n of definition `child` in `parent`, placed by the transformation
         /// with items `(item_1, item_2)` between representations `(rep_1, rep_2)`: PDS #n+1,
         /// transformation #n+2, relationship #n+3, CDSR #n+4.
-        pub fn occurrence(
-            n: u64,
-            (parent, child): (u64, u64),
-            (rep_1, rep_2): (u64, u64),
-            (item_1, item_2): (u64, u64),
-        ) -> String {
+        pub fn occurrence(n: u64, (parent, child): (u64, u64), (rep_1, rep_2): (u64, u64), (item_1, item_2): (u64, u64)) -> String {
             let mut t = String::new();
             let _ = write!(
                 t,
@@ -578,29 +462,17 @@ REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{})SHAPE_REPRESENTATION_RELATIO
     fn assert_matrix(got: Matrix4, want: Matrix4) {
         for (row, (got, want)) in got.iter().zip(&want).enumerate() {
             for (column, (got, want)) in got.iter().zip(want).enumerate() {
-                assert!(
-                    (got - want).abs() < TOLERANCE,
-                    "entry [{row}][{column}]: got {got}, want {want}\ngot {got:?}\nwant {want:?}"
-                );
+                assert!((got - want).abs() < TOLERANCE, "entry [{row}][{column}]: got {got}, want {want}\ngot {got:?}\nwant {want:?}");
             }
         }
     }
 
     fn translated(x: f64, y: f64, z: f64) -> Matrix4 {
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [x, y, z, 1.0],
-        ]
+        [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, y, z, 1.0]]
     }
 
     fn body_transform(placed: &[PlacedBody], entity: u64) -> Matrix4 {
-        placed
-            .iter()
-            .find(|body| body.entity == entity)
-            .unwrap_or_else(|| panic!("no body #{entity} in {placed:?}"))
-            .transform
+        placed.iter().find(|body| body.entity == entity).unwrap_or_else(|| panic!("no body #{entity} in {placed:?}")).transform
     }
 
     /// A two-part assembly: the root (definition #10, representation #1000, one placement)
@@ -610,16 +482,8 @@ REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{})SHAPE_REPRESENTATION_RELATIO
     fn two_parts(rep_1_is_child: bool, item_1_in_parent: bool) -> Vec<PlacedBody> {
         use fixtures::{at, occurrence, part, placed, solid};
         // Placements: #300 in the root (at 754), #400 in the child (at the origin).
-        let items = if item_1_in_parent {
-            (300, 400)
-        } else {
-            (400, 300)
-        };
-        let reps = if rep_1_is_child {
-            (2000, 1000)
-        } else {
-            (1000, 2000)
-        };
+        let items = if item_1_in_parent { (300, 400) } else { (400, 300) };
+        let reps = if rep_1_is_child { (2000, 1000) } else { (1000, 2000) };
         let data = [
             solid(101),
             at(300, [754.0, 0.0, 0.0]),
@@ -665,11 +529,7 @@ REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{})SHAPE_REPRESENTATION_RELATIO
     /// The two-part assembly of [`two_parts`] with `rep_1` the child, its transformation's items
     /// `items`, and the root and the child listing `root_items` and `child_items` (beside body
     /// #101). #300 is the root's placement at 754, #400 the origin.
-    fn two_parts_listing(
-        items: (u64, u64),
-        root_items: &str,
-        child_items: &str,
-    ) -> Vec<PlacedBody> {
+    fn two_parts_listing(items: (u64, u64), root_items: &str, child_items: &str) -> Vec<PlacedBody> {
         use fixtures::{at, occurrence, part, placed, solid};
         let data = [
             solid(101),
@@ -755,12 +615,7 @@ REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{})SHAPE_REPRESENTATION_RELATIO
         .concat();
         let placed = placed(&data);
         assert_eq!(placed.len(), 2);
-        let turn = [
-            [0.0, 1.0, 0.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
+        let turn = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
         assert_matrix(body_transform(&placed, 101), turn);
         let mut want = turn;
         want[3] = [0.0, 10.0, 0.0, 1.0];
@@ -787,14 +642,6 @@ REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#{})SHAPE_REPRESENTATION_RELATIO
         .concat();
         let placed = placed(&data);
         assert_eq!(placed.len(), 1);
-        assert_matrix(
-            body_transform(&placed, 101),
-            [
-                [0.0, 1.0, 0.0, 0.0],
-                [-1.0, 0.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [5.0, -1.0, 0.0, 1.0],
-            ],
-        );
+        assert_matrix(body_transform(&placed, 101), [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [5.0, -1.0, 0.0, 1.0]]);
     }
 }

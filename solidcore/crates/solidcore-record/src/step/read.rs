@@ -48,9 +48,8 @@ use std::f64::consts::FRAC_PI_2;
 use std::sync::Arc;
 
 use super::geom::{
-    Associated, Axis1, BSplineCurve, BSplineSurface, Curve, CurveForm, KnotSpec, Logical, P3,
-    Pcurve, Placement, PreferredRep, Surface, SurfaceCurveKind, SurfaceForm, Trim, TrimPreference,
-    Vector,
+    Associated, Axis1, BSplineCurve, BSplineSurface, Curve, CurveForm, KnotSpec, Logical, P3, Pcurve, Placement, PreferredRep, Surface,
+    SurfaceCurveKind, SurfaceForm, Trim, TrimPreference, Vector,
 };
 use super::p21::{Entity, Exchange, Param};
 use super::units::Units;
@@ -96,19 +95,11 @@ struct Space {
 impl Space {
     /// Model space in the length unit `l`.
     fn model(l: f64, dim: usize) -> Self {
-        Space {
-            pts: [l, l, l],
-            dirs: [1.0; 3],
-            dim,
-        }
+        Space { pts: [l, l, l], dirs: [1.0; 3], dim }
     }
     /// A surface's parameter space whose parameters have the factors `s`.
     fn parameters(s: [f64; 3]) -> Self {
-        Space {
-            pts: s,
-            dirs: s,
-            dim: 2,
-        }
+        Space { pts: s, dirs: s, dim: 2 }
     }
 }
 
@@ -126,29 +117,18 @@ fn entity(ex: &Exchange, id: u64) -> R<&Entity> {
 }
 
 fn reference(p: Option<&Param>, what: &str) -> R<u64> {
-    p.and_then(Param::as_ref_id)
-        .ok_or_else(|| format!("{what}: expected a reference"))
+    p.and_then(Param::as_ref_id).ok_or_else(|| format!("{what}: expected a reference"))
 }
 
 fn num(p: Option<&Param>, what: &str) -> R<f64> {
-    let x = p
-        .and_then(Param::as_f64)
-        .ok_or_else(|| format!("{what}: expected a number"))?;
-    if x.is_finite() && x.abs() < MAX_COORD {
-        Ok(x)
-    } else {
-        Err(format!("{what}: {x} out of range"))
-    }
+    let x = p.and_then(Param::as_f64).ok_or_else(|| format!("{what}: expected a number"))?;
+    if x.is_finite() && x.abs() < MAX_COORD { Ok(x) } else { Err(format!("{what}: {x} out of range")) }
 }
 
 /// Convert to model or parameter units, refusing overflow rather than storing infinity.
 fn scaled(x: f64, factor: f64, what: &str) -> R<f64> {
     let converted = x * factor;
-    if converted.is_finite() {
-        Ok(converted)
-    } else {
-        Err(format!("{what}: non-finite after unit conversion"))
-    }
+    if converted.is_finite() { Ok(converted) } else { Err(format!("{what}: non-finite after unit conversion")) }
 }
 
 fn logical(p: Option<&Param>, what: &str) -> R<Logical> {
@@ -161,16 +141,11 @@ fn logical(p: Option<&Param>, what: &str) -> R<Logical> {
 }
 
 fn boolean(p: Option<&Param>, what: &str) -> R<bool> {
-    p.and_then(Param::as_bool)
-        .ok_or_else(|| format!("{what}: expected a boolean"))
+    p.and_then(Param::as_bool).ok_or_else(|| format!("{what}: expected a boolean"))
 }
 
 fn positive(x: f64, what: &str) -> R<f64> {
-    if x > 0.0 {
-        Ok(x)
-    } else {
-        Err(format!("{what} must be positive"))
-    }
+    if x > 0.0 { Ok(x) } else { Err(format!("{what} must be positive")) }
 }
 
 fn curve_form(p: Option<&Param>) -> CurveForm {
@@ -211,29 +186,14 @@ fn knot_spec(p: Option<&Param>) -> KnotSpec {
 
 /// Distinct knots and multiplicities, checked against `n_ctrl` points of `degree` before
 /// anything is expanded (a file can claim multiplicities that would need gigabytes).
-fn knots(
-    mults: Option<&Param>,
-    values: Option<&Param>,
-    n_ctrl: usize,
-    degree: usize,
-) -> R<(Vec<f64>, Vec<usize>)> {
+fn knots(mults: Option<&Param>, values: Option<&Param>, n_ctrl: usize, degree: usize) -> R<(Vec<f64>, Vec<usize>)> {
     let m: Vec<usize> = mults
         .and_then(Param::as_list)
         .ok_or("B-spline without knot multiplicities")?
         .iter()
-        .map(|x| {
-            x.as_i64()
-                .filter(|v| *v >= 1 && *v as usize <= degree + 1)
-                .map(|v| v as usize)
-                .ok_or_else(|| "bad knot multiplicity".to_string())
-        })
+        .map(|x| x.as_i64().filter(|v| *v >= 1 && *v as usize <= degree + 1).map(|v| v as usize).ok_or_else(|| "bad knot multiplicity".to_string()))
         .collect::<R<_>>()?;
-    let raw: Vec<f64> = values
-        .and_then(Param::as_list)
-        .ok_or("B-spline without knots")?
-        .iter()
-        .map(|x| num(Some(x), "knot"))
-        .collect::<R<_>>()?;
+    let raw: Vec<f64> = values.and_then(Param::as_list).ok_or("B-spline without knots")?.iter().map(|x| num(Some(x), "knot")).collect::<R<_>>()?;
     if m.len() != raw.len() || raw.windows(2).any(|w| w.first() > w.get(1)) {
         return Err("knots must not decrease, one multiplicity each".into());
     }
@@ -309,28 +269,13 @@ fn weights(p: Option<&Param>, n: usize) -> R<Vec<f64>> {
         .and_then(Param::as_list)
         .ok_or("rational B-spline without weights")?
         .iter()
-        .map(|w| {
-            num(Some(w), "weight").and_then(|w| {
-                if w > 0.0 {
-                    Ok(w)
-                } else {
-                    Err("non-positive weight".into())
-                }
-            })
-        })
+        .map(|w| num(Some(w), "weight").and_then(|w| if w > 0.0 { Ok(w) } else { Err("non-positive weight".into()) }))
         .collect::<R<_>>()?;
-    if w.len() == n {
-        Ok(w)
-    } else {
-        Err("weights do not match the control points".into())
-    }
+    if w.len() == n { Ok(w) } else { Err("weights do not match the control points".into()) }
 }
 
 fn degree(p: Option<&Param>) -> R<usize> {
-    p.and_then(Param::as_i64)
-        .filter(|d| (1..=MAX_DEGREE as i64).contains(d))
-        .map(|d| d as usize)
-        .ok_or_else(|| "bad B-spline degree".into())
+    p.and_then(Param::as_i64).filter(|d| (1..=MAX_DEGREE as i64).contains(d)).map(|d| d as usize).ok_or_else(|| "bad B-spline degree".into())
 }
 
 /// The knot type a B-spline entity's (sub)type implies when it lists no knots.
@@ -349,17 +294,14 @@ fn spec_of_type(e: &Entity) -> KnotSpec {
 /// the name first, then the `B_SPLINE_*` attributes, then the `*_WITH_KNOTS` ones.
 fn bspline_params(e: &Entity, base: &str, with_knots: &str) -> R<(Vec<Param>, Option<Vec<Param>>)> {
     if e.is_complex() {
-        let b = e
-            .record(base)
-            .ok_or_else(|| format!("complex entity without {base}"))?;
+        let b = e.record(base).ok_or_else(|| format!("complex entity without {base}"))?;
         let mut p = vec![Param::Str(String::new())];
         p.extend(b.iter().cloned());
         Ok((p, e.record(with_knots).map(<[Param]>::to_vec)))
     } else {
         let p = e.params();
         let n = if base == "B_SPLINE_CURVE" { 6 } else { 8 };
-        let k =
-            (e.name() == with_knots).then(|| p.get(n..).map(<[Param]>::to_vec).unwrap_or_default());
+        let k = (e.name() == with_knots).then(|| p.get(n..).map(<[Param]>::to_vec).unwrap_or_default());
         Ok((p.to_vec(), k))
     }
 }
@@ -367,13 +309,7 @@ fn bspline_params(e: &Entity, base: &str, with_knots: &str) -> R<(Vec<Param>, Op
 impl<'a> Reader<'a> {
     /// A reader of `ex` whose lengths and angles are in `units`.
     pub fn new(ex: &'a Exchange, units: Units) -> Self {
-        Reader {
-            ex,
-            units,
-            curves: BTreeMap::new(),
-            curves_2d: BTreeMap::new(),
-            surfaces: BTreeMap::new(),
-        }
+        Reader { ex, units, curves: BTreeMap::new(), curves_2d: BTreeMap::new(), surfaces: BTreeMap::new() }
     }
 
     /// The units the reader converts from.
@@ -393,36 +329,15 @@ impl<'a> Reader<'a> {
     fn point_in(&self, id: u64, sp: Space) -> R<P3> {
         let e = entity(self.ex, id)?;
         if e.name() != "CARTESIAN_POINT" {
-            return Err(format!(
-                "#{id}: expected CARTESIAN_POINT, found {}",
-                e.name()
-            ));
+            return Err(format!("#{id}: expected CARTESIAN_POINT, found {}", e.name()));
         }
-        let c = e
-            .params()
-            .get(1)
-            .and_then(Param::as_list)
-            .ok_or("CARTESIAN_POINT without coordinates")?;
+        let c = e.params().get(1).and_then(Param::as_list).ok_or("CARTESIAN_POINT without coordinates")?;
         if c.is_empty() || c.len() > sp.dim {
             return Err(format!("#{id}: point with {} coordinates", c.len()));
         }
-        let g = |i: usize| -> R<f64> {
-            if i < c.len() {
-                num(c.get(i), "coordinate")
-            } else {
-                Ok(0.0)
-            }
-        };
+        let g = |i: usize| -> R<f64> { if i < c.len() { num(c.get(i), "coordinate") } else { Ok(0.0) } };
         let [sx, sy, sz] = sp.pts;
-        Ok([
-            scaled(g(0)?, sx, "coordinate")?,
-            scaled(g(1)?, sy, "coordinate")?,
-            if sp.dim == 3 {
-                scaled(g(2)?, sz, "coordinate")?
-            } else {
-                0.0
-            },
-        ])
+        Ok([scaled(g(0)?, sx, "coordinate")?, scaled(g(1)?, sy, "coordinate")?, if sp.dim == 3 { scaled(g(2)?, sz, "coordinate")? } else { 0.0 }])
     }
 
     /// A `CARTESIAN_POINT` in millimetres.
@@ -437,30 +352,16 @@ impl<'a> Reader<'a> {
         if e.name() != "DIRECTION" {
             return Err(format!("#{id}: expected DIRECTION, found {}", e.name()));
         }
-        let c = e
-            .params()
-            .get(1)
-            .and_then(Param::as_list)
-            .ok_or("DIRECTION without ratios")?;
+        let c = e.params().get(1).and_then(Param::as_list).ok_or("DIRECTION without ratios")?;
         if c.is_empty() || c.len() > dim {
             return Err(format!("#{id}: direction with {} ratios", c.len()));
         }
-        let g = |i: usize| -> R<f64> {
-            if i < c.len() {
-                num(c.get(i), "direction ratio")
-            } else {
-                Ok(0.0)
-            }
-        };
+        let g = |i: usize| -> R<f64> { if i < c.len() { num(c.get(i), "direction ratio") } else { Ok(0.0) } };
         let [sx, sy, sz] = s;
         let d = [
             scaled(g(0)?, sx, "direction ratio")?,
             scaled(g(1)?, sy, "direction ratio")?,
-            if dim == 3 {
-                scaled(g(2)?, sz, "direction ratio")?
-            } else {
-                0.0
-            },
+            if dim == 3 { scaled(g(2)?, sz, "direction ratio")? } else { 0.0 },
         ];
         if d == [0.0; 3] {
             return Err(format!("#{id}: zero direction"));
@@ -493,11 +394,7 @@ impl<'a> Reader<'a> {
             Some(d) => Some(self.ratios(d, sp.dirs, sp.dim)?),
             None => None,
         };
-        Ok(Placement {
-            origin,
-            axis,
-            ref_direction,
-        })
+        Ok(Placement { origin, axis, ref_direction })
     }
 
     /// An `AXIS2_PLACEMENT_3D` in millimetres.
@@ -508,11 +405,7 @@ impl<'a> Reader<'a> {
     /// A placement in 3D space (an assembly's or a mapped item's): `AXIS2_PLACEMENT_3D`, or an
     /// `AXIS2_PLACEMENT_2D` as the placement in the XY plane it describes.
     pub fn frame(&self, id: u64) -> R<Placement> {
-        let dim = if entity(self.ex, id)?.name() == "AXIS2_PLACEMENT_2D" {
-            2
-        } else {
-            3
-        };
+        let dim = if entity(self.ex, id)?.name() == "AXIS2_PLACEMENT_2D" { 2 } else { 3 };
         self.placement_in(id, Space::model(self.units.len, dim))
     }
 
@@ -520,10 +413,7 @@ impl<'a> Reader<'a> {
     pub fn axis1(&self, id: u64) -> R<Axis1> {
         let e = entity(self.ex, id)?;
         if e.name() != "AXIS1_PLACEMENT" {
-            return Err(format!(
-                "#{id}: expected AXIS1_PLACEMENT, found {}",
-                e.name()
-            ));
+            return Err(format!("#{id}: expected AXIS1_PLACEMENT, found {}", e.name()));
         }
         let p = e.params();
         let origin = self.point(reference(p.get(1), "axis location")?)?;
@@ -542,8 +432,7 @@ impl<'a> Reader<'a> {
             return Err(format!("#{id}: expected VECTOR, found {}", e.name()));
         }
         let p = e.params();
-        let orientation =
-            self.ratios(reference(p.get(1), "vector orientation")?, [1.0; 3], sp.dim)?;
+        let orientation = self.ratios(reference(p.get(1), "vector orientation")?, [1.0; 3], sp.dim)?;
         let magnitude = num(p.get(2), "vector magnitude")?;
         if magnitude < 0.0 {
             return Err("negative vector magnitude".into());
@@ -551,11 +440,7 @@ impl<'a> Reader<'a> {
         if magnitude == 0.0 {
             return Err("zero vector".into());
         }
-        Ok(Vector {
-            orientation,
-            magnitude,
-            scale: sp.pts,
-        })
+        Ok(Vector { orientation, magnitude, scale: sp.pts })
     }
 
     /// A 3D curve entity.
@@ -621,47 +506,24 @@ impl<'a> Reader<'a> {
             "CIRCLE" => {
                 let k = Self::conic_scale(sp)?;
                 let position = self.placement_in(reference(p.get(1), "circle placement")?, sp)?;
-                Ok(Curve::Circle {
-                    position,
-                    radius: positive(
-                        scaled(num(p.get(2), "radius")?, k, "radius")?,
-                        "circle radius",
-                    )?,
-                })
+                Ok(Curve::Circle { position, radius: positive(scaled(num(p.get(2), "radius")?, k, "radius")?, "circle radius")? })
             }
             "ELLIPSE" => {
                 let k = Self::conic_scale(sp)?;
                 let position = self.placement_in(reference(p.get(1), "ellipse placement")?, sp)?;
                 Ok(Curve::Ellipse {
                     position,
-                    semi_axis_1: positive(
-                        scaled(num(p.get(2), "semi axis")?, k, "semi axis")?,
-                        "ellipse axis",
-                    )?,
-                    semi_axis_2: positive(
-                        scaled(num(p.get(3), "semi axis")?, k, "semi axis")?,
-                        "ellipse axis",
-                    )?,
+                    semi_axis_1: positive(scaled(num(p.get(2), "semi axis")?, k, "semi axis")?, "ellipse axis")?,
+                    semi_axis_2: positive(scaled(num(p.get(3), "semi axis")?, k, "semi axis")?, "ellipse axis")?,
                 })
             }
             "HYPERBOLA" => {
                 let k = Self::conic_scale(sp)?;
-                let position =
-                    self.placement_in(reference(p.get(1), "hyperbola placement")?, sp)?;
+                let position = self.placement_in(reference(p.get(1), "hyperbola placement")?, sp)?;
                 Ok(Curve::Hyperbola {
                     position,
-                    semi_axis: positive(
-                        scaled(num(p.get(2), "semi axis")?, k, "semi axis")?,
-                        "hyperbola axis",
-                    )?,
-                    semi_imag_axis: positive(
-                        scaled(
-                            num(p.get(3), "semi imaginary axis")?,
-                            k,
-                            "semi imaginary axis",
-                        )?,
-                        "hyperbola axis",
-                    )?,
+                    semi_axis: positive(scaled(num(p.get(2), "semi axis")?, k, "semi axis")?, "hyperbola axis")?,
+                    semi_imag_axis: positive(scaled(num(p.get(3), "semi imaginary axis")?, k, "semi imaginary axis")?, "hyperbola axis")?,
                 })
             }
             "PARABOLA" => {
@@ -671,36 +533,20 @@ impl<'a> Reader<'a> {
                 if focal_dist == 0.0 {
                     return Err("parabola focal distance must not be zero".into());
                 }
-                Ok(Curve::Parabola {
-                    position,
-                    focal_dist,
-                })
+                Ok(Curve::Parabola { position, focal_dist })
             }
-            "B_SPLINE_CURVE_WITH_KNOTS"
-            | "BEZIER_CURVE"
-            | "UNIFORM_CURVE"
-            | "QUASI_UNIFORM_CURVE" => self.bspline_curve(e, sp),
+            "B_SPLINE_CURVE_WITH_KNOTS" | "BEZIER_CURVE" | "UNIFORM_CURVE" | "QUASI_UNIFORM_CURVE" => self.bspline_curve(e, sp),
             "POLYLINE" => {
-                let ids = p
-                    .get(1)
-                    .and_then(Param::as_list)
-                    .ok_or("POLYLINE without points")?;
+                let ids = p.get(1).and_then(Param::as_list).ok_or("POLYLINE without points")?;
                 if ids.len() < 2 || ids.len() > MAX_CTRL {
                     return Err("polyline point count".into());
                 }
-                let pts = ids
-                    .iter()
-                    .map(|c| self.point_in(reference(Some(c), "polyline point")?, sp))
-                    .collect::<R<_>>()?;
+                let pts = ids.iter().map(|c| self.point_in(reference(Some(c), "polyline point")?, sp)).collect::<R<_>>()?;
                 Ok(Curve::Polyline(pts))
             }
             "TRIMMED_CURVE" => {
                 let b = reference(p.get(1), "trimmed curve basis")?;
-                let basis = if sp.dim == 3 {
-                    self.curve_in(b, depth + 1)?
-                } else {
-                    Arc::new(self.read_curve(b, sp, depth + 1)?)
-                };
+                let basis = if sp.dim == 3 { self.curve_in(b, depth + 1)? } else { Arc::new(self.read_curve(b, sp, depth + 1)?) };
                 // A trimmed curve's parameters are its basis's: angles on a conic, also through
                 // an offset, trimmed or surface curve of one; plain numbers otherwise.
                 let kind = Self::curve_param_kind(&basis);
@@ -712,78 +558,44 @@ impl<'a> Reader<'a> {
                     Some("PARAMETER") => TrimPreference::Parameter,
                     _ => TrimPreference::Unspecified,
                 };
-                Ok(Curve::Trimmed {
-                    basis,
-                    trim_1,
-                    trim_2,
-                    sense,
-                    preference,
-                })
+                Ok(Curve::Trimmed { basis, trim_1, trim_2, sense, preference })
             }
-            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE" | "BOUNDED_SURFACE_CURVE"
-                if sp.dim == 3 =>
-            {
+            "SURFACE_CURVE" | "SEAM_CURVE" | "INTERSECTION_CURVE" | "BOUNDED_SURFACE_CURVE" if sp.dim == 3 => {
                 let kind = match e.name() {
                     "SEAM_CURVE" => SurfaceCurveKind::Seam,
                     "INTERSECTION_CURVE" => SurfaceCurveKind::Intersection,
                     "BOUNDED_SURFACE_CURVE" => SurfaceCurveKind::BoundedSurface,
                     _ => SurfaceCurveKind::Surface,
                 };
-                let curve_3d =
-                    self.curve_in(reference(p.get(1), "surface curve 3D curve")?, depth + 1)?;
-                let items = p
-                    .get(2)
-                    .and_then(Param::as_list)
-                    .ok_or("surface curve without associated geometry")?;
+                let curve_3d = self.curve_in(reference(p.get(1), "surface curve 3D curve")?, depth + 1)?;
+                let items = p.get(2).and_then(Param::as_list).ok_or("surface curve without associated geometry")?;
                 if items.len() > 2 {
                     return Err("surface curve with more than two associated items".into());
                 }
                 let mut associated = Vec::new();
                 for item in items {
-                    associated.push(
-                        self.associated(reference(Some(item), "associated geometry")?, depth + 1)?,
-                    );
+                    associated.push(self.associated(reference(Some(item), "associated geometry")?, depth + 1)?);
                 }
                 let master = match p.get(3).and_then(Param::as_enum) {
                     Some("PCURVE_S1") => PreferredRep::PcurveS1,
                     Some("PCURVE_S2") => PreferredRep::PcurveS2,
                     _ => PreferredRep::Curve3d,
                 };
-                Ok(Curve::SurfaceCurve {
-                    kind,
-                    curve_3d,
-                    associated,
-                    master,
-                })
+                Ok(Curve::SurfaceCurve { kind, curve_3d, associated, master })
             }
             "OFFSET_CURVE_3D" if sp.dim == 3 => {
                 let basis = self.curve_in(reference(p.get(1), "offset curve basis")?, depth + 1)?;
                 let distance = self.length(p.get(2), "offset distance")?;
                 let self_intersect = logical(p.get(3), "offset curve self_intersect")?;
-                let ref_direction =
-                    self.direction(reference(p.get(4), "offset curve direction")?)?;
-                Ok(Curve::OffsetCurve3d {
-                    basis,
-                    distance,
-                    self_intersect,
-                    ref_direction,
-                })
+                let ref_direction = self.direction(reference(p.get(4), "offset curve direction")?)?;
+                Ok(Curve::OffsetCurve3d { basis, distance, self_intersect, ref_direction })
             }
-            n => Err(format!(
-                "not supported yet: curve {n}{}",
-                if sp.dim == 2 {
-                    " in parameter space"
-                } else {
-                    ""
-                }
-            )),
+            n => Err(format!("not supported yet: curve {n}{}", if sp.dim == 2 { " in parameter space" } else { "" })),
         }
     }
 
     fn trims(&self, p: Option<&Param>, kind: ParamKind, sp: Space) -> R<Vec<Trim>> {
-        let items = p
-            .and_then(Param::as_list)
-            .ok_or("trimmed curve without trims")?;
+        let items = p.and_then(Param::as_list).ok_or("trimmed curve without trims")?;
         if items.is_empty() || items.len() > 2 {
             return Err("trimmed curve trim count".into());
         }
@@ -791,16 +603,10 @@ impl<'a> Reader<'a> {
             .iter()
             .map(|t| match t {
                 Param::Ref(r) => Ok(Trim::Point(self.point_in(*r, sp)?)),
-                Param::Typed(name, v) if name == "PARAMETER_VALUE" => Ok(Trim::Parameter(scaled(
-                    num(v.first(), "trim parameter")?,
-                    self.factor(kind),
-                    "trim parameter",
-                )?)),
-                Param::Real(_) | Param::Int(_) => Ok(Trim::Parameter(scaled(
-                    num(Some(t), "trim parameter")?,
-                    self.factor(kind),
-                    "trim parameter",
-                )?)),
+                Param::Typed(name, v) if name == "PARAMETER_VALUE" => {
+                    Ok(Trim::Parameter(scaled(num(v.first(), "trim parameter")?, self.factor(kind), "trim parameter")?))
+                }
+                Param::Real(_) | Param::Int(_) => Ok(Trim::Parameter(scaled(num(Some(t), "trim parameter")?, self.factor(kind), "trim parameter")?)),
                 _ => Err("bad trim".into()),
             })
             .collect()
@@ -823,11 +629,7 @@ impl<'a> Reader<'a> {
         if rep.name() != "DEFINITIONAL_REPRESENTATION" {
             return Err(format!("pcurve representation is {}", rep.name()));
         }
-        let items = rep
-            .params()
-            .get(1)
-            .and_then(Param::as_list)
-            .ok_or("pcurve representation without items")?;
+        let items = rep.params().get(1).and_then(Param::as_list).ok_or("pcurve representation without items")?;
         let [item] = items else {
             return Err("pcurve representation must hold one curve".into());
         };
@@ -851,15 +653,11 @@ impl<'a> Reader<'a> {
         match s {
             Surface::Plane { .. } => (Length, Length),
             Surface::Cylinder { .. } | Surface::Cone { .. } => (Angle, Length),
-            Surface::Sphere { .. } | Surface::Torus { .. } | Surface::DegenerateTorus { .. } => {
-                (Angle, Angle)
-            }
+            Surface::Sphere { .. } | Surface::Torus { .. } | Surface::DegenerateTorus { .. } => (Angle, Angle),
             Surface::Revolution { profile, .. } => (Angle, Self::curve_param_kind(profile)),
             Surface::Extrusion { profile, .. } => (Self::curve_param_kind(profile), Plain),
             Surface::BSpline(_) => (Plain, Plain),
-            Surface::Offset { basis, .. } | Surface::RectangularTrimmed { basis, .. } => {
-                Self::param_kinds(basis)
-            }
+            Surface::Offset { basis, .. } | Surface::RectangularTrimmed { basis, .. } => Self::param_kinds(basis),
         }
     }
 
@@ -867,9 +665,7 @@ impl<'a> Reader<'a> {
     fn curve_param_kind(c: &Curve) -> ParamKind {
         match c {
             Curve::Circle { .. } | Curve::Ellipse { .. } => ParamKind::Angle,
-            Curve::Trimmed { basis, .. } | Curve::OffsetCurve3d { basis, .. } => {
-                Self::curve_param_kind(basis)
-            }
+            Curve::Trimmed { basis, .. } | Curve::OffsetCurve3d { basis, .. } => Self::curve_param_kind(basis),
             Curve::SurfaceCurve { curve_3d, .. } => Self::curve_param_kind(curve_3d),
             _ => ParamKind::Plain,
         }
@@ -878,17 +674,11 @@ impl<'a> Reader<'a> {
     fn bspline_curve(&mut self, e: &Entity, sp: Space) -> R<Curve> {
         let (base, with_knots) = bspline_params(e, "B_SPLINE_CURVE", "B_SPLINE_CURVE_WITH_KNOTS")?;
         let degree = degree(base.get(1))?;
-        let ids = base
-            .get(2)
-            .and_then(Param::as_list)
-            .ok_or("B-spline without control points")?;
+        let ids = base.get(2).and_then(Param::as_list).ok_or("B-spline without control points")?;
         if ids.len() > MAX_CTRL {
             return Err("B-spline with too many control points".into());
         }
-        let points: Vec<P3> = ids
-            .iter()
-            .map(|c| self.point_in(reference(Some(c), "control point")?, sp))
-            .collect::<R<_>>()?;
+        let points: Vec<P3> = ids.iter().map(|c| self.point_in(reference(Some(c), "control point")?, sp)).collect::<R<_>>()?;
         let (knots, multiplicities, knot_spec) = if let Some(k) = &with_knots {
             let (kv, m) = knots(k.first(), k.get(1), points.len(), degree)?;
             (kv, m, knot_spec(k.get(2)))
@@ -909,8 +699,7 @@ impl<'a> Reader<'a> {
             multiplicities,
             form: curve_form(base.get(3)),
             closed: logical(base.get(4), "B-spline closed_curve").unwrap_or(Logical::Unknown),
-            self_intersect: logical(base.get(5), "B-spline self_intersect")
-                .unwrap_or(Logical::Unknown),
+            self_intersect: logical(base.get(5), "B-spline self_intersect").unwrap_or(Logical::Unknown),
             knot_spec,
         })))
     }
@@ -940,37 +729,24 @@ impl<'a> Reader<'a> {
         let p = e.params();
         let position = |r: &Self| r.placement(reference(p.get(1), "surface placement")?);
         match e.name() {
-            "PLANE" => Ok(Surface::Plane {
-                position: position(self)?,
-            }),
-            "CYLINDRICAL_SURFACE" => Ok(Surface::Cylinder {
-                position: position(self)?,
-                radius: positive(self.length(p.get(2), "radius")?, "cylinder radius")?,
-            }),
+            "PLANE" => Ok(Surface::Plane { position: position(self)? }),
+            "CYLINDRICAL_SURFACE" => {
+                Ok(Surface::Cylinder { position: position(self)?, radius: positive(self.length(p.get(2), "radius")?, "cylinder radius")? })
+            }
             "CONICAL_SURFACE" => {
                 let radius = self.length(p.get(2), "radius")?;
                 let semi_angle = self.angle(p.get(3), "semi angle")?;
-                if radius < 0.0
-                    || !(semi_angle.abs() > MIN_SEMI_ANGLE && semi_angle.abs() < MAX_SEMI_ANGLE)
-                {
-                    return Err(
-                        "cone with a negative radius or a semi angle outside (0, 90°)".into(),
-                    );
+                if radius < 0.0 || !(semi_angle.abs() > MIN_SEMI_ANGLE && semi_angle.abs() < MAX_SEMI_ANGLE) {
+                    return Err("cone with a negative radius or a semi angle outside (0, 90°)".into());
                 }
-                Ok(Surface::Cone {
-                    position: position(self)?,
-                    radius,
-                    semi_angle,
-                })
+                Ok(Surface::Cone { position: position(self)?, radius, semi_angle })
             }
-            "SPHERICAL_SURFACE" => Ok(Surface::Sphere {
-                position: position(self)?,
-                radius: positive(self.length(p.get(2), "radius")?, "sphere radius")?,
-            }),
+            "SPHERICAL_SURFACE" => {
+                Ok(Surface::Sphere { position: position(self)?, radius: positive(self.length(p.get(2), "radius")?, "sphere radius")? })
+            }
             "TOROIDAL_SURFACE" | "DEGENERATE_TOROIDAL_SURFACE" => {
                 let major_radius = self.length(p.get(2), "major radius")?;
-                let minor_radius =
-                    positive(self.length(p.get(3), "minor radius")?, "torus minor radius")?;
+                let minor_radius = positive(self.length(p.get(3), "minor radius")?, "torus minor radius")?;
                 // A negative major radius (outside the schema, which some writers use for a
                 // spindle torus) is the same formula: its tube on the other side of the axis.
                 if !major_radius.is_finite() {
@@ -979,52 +755,30 @@ impl<'a> Reader<'a> {
                 let position = position(self)?;
                 if e.name() == "DEGENERATE_TOROIDAL_SURFACE" {
                     let select_outer = boolean(p.get(4), "degenerate torus select_outer")?;
-                    Ok(Surface::DegenerateTorus {
-                        position,
-                        major_radius,
-                        minor_radius,
-                        select_outer,
-                    })
+                    Ok(Surface::DegenerateTorus { position, major_radius, minor_radius, select_outer })
                 } else {
-                    Ok(Surface::Torus {
-                        position,
-                        major_radius,
-                        minor_radius,
-                    })
+                    Ok(Surface::Torus { position, major_radius, minor_radius })
                 }
             }
-            "B_SPLINE_SURFACE_WITH_KNOTS"
-            | "BEZIER_SURFACE"
-            | "UNIFORM_SURFACE"
-            | "QUASI_UNIFORM_SURFACE" => self.bspline_surface(e),
+            "B_SPLINE_SURFACE_WITH_KNOTS" | "BEZIER_SURFACE" | "UNIFORM_SURFACE" | "QUASI_UNIFORM_SURFACE" => self.bspline_surface(e),
             "SURFACE_OF_REVOLUTION" => {
-                let profile =
-                    self.curve_in(reference(p.get(1), "revolution profile")?, depth + 1)?;
+                let profile = self.curve_in(reference(p.get(1), "revolution profile")?, depth + 1)?;
                 let axis = self.axis1(reference(p.get(2), "revolution axis")?)?;
                 Ok(Surface::Revolution { profile, axis })
             }
             "SURFACE_OF_LINEAR_EXTRUSION" => {
-                let profile =
-                    self.curve_in(reference(p.get(1), "extrusion profile")?, depth + 1)?;
-                let vector = self.vector_in(
-                    reference(p.get(2), "extrusion vector")?,
-                    Space::model(self.units.len, 3),
-                )?;
+                let profile = self.curve_in(reference(p.get(1), "extrusion profile")?, depth + 1)?;
+                let vector = self.vector_in(reference(p.get(2), "extrusion vector")?, Space::model(self.units.len, 3))?;
                 Ok(Surface::Extrusion { profile, vector })
             }
             "OFFSET_SURFACE" => {
                 let basis = self.surface_in(reference(p.get(1), "offset basis")?, depth + 1)?;
                 let distance = self.length(p.get(2), "offset distance")?;
                 let self_intersect = logical(p.get(3), "offset self_intersect")?;
-                Ok(Surface::Offset {
-                    basis,
-                    distance,
-                    self_intersect,
-                })
+                Ok(Surface::Offset { basis, distance, self_intersect })
             }
             "RECTANGULAR_TRIMMED_SURFACE" => {
-                let basis =
-                    self.surface_in(reference(p.get(1), "trimmed surface basis")?, depth + 1)?;
+                let basis = self.surface_in(reference(p.get(1), "trimmed surface basis")?, depth + 1)?;
                 let (ku, kv) = Self::param_kinds(&basis);
                 let (fu, fv) = (self.factor(ku), self.factor(kv));
                 Ok(Surface::RectangularTrimmed {
@@ -1042,13 +796,9 @@ impl<'a> Reader<'a> {
     }
 
     fn bspline_surface(&mut self, e: &Entity) -> R<Surface> {
-        let (base, with_knots) =
-            bspline_params(e, "B_SPLINE_SURFACE", "B_SPLINE_SURFACE_WITH_KNOTS")?;
+        let (base, with_knots) = bspline_params(e, "B_SPLINE_SURFACE", "B_SPLINE_SURFACE_WITH_KNOTS")?;
         let (u_degree, v_degree) = (degree(base.get(1))?, degree(base.get(2))?);
-        let rows = base
-            .get(3)
-            .and_then(Param::as_list)
-            .ok_or("B-spline surface without control points")?;
+        let rows = base.get(3).and_then(Param::as_list).ok_or("B-spline surface without control points")?;
         let mut points: Vec<Vec<P3>> = Vec::new();
         let mut total = 0usize;
         for r in rows {
@@ -1057,46 +807,26 @@ impl<'a> Reader<'a> {
             if total > MAX_CTRL {
                 return Err("B-spline surface with too many control points".into());
             }
-            points.push(
-                r.iter()
-                    .map(|c| self.point(reference(Some(c), "control point")?))
-                    .collect::<R<_>>()?,
-            );
+            points.push(r.iter().map(|c| self.point(reference(Some(c), "control point")?)).collect::<R<_>>()?);
         }
         let nu = points.len();
         let nv = points.first().map_or(0, Vec::len);
         if nu == 0 || nv == 0 || points.iter().any(|r| r.len() != nv) {
             return Err("ragged B-spline control net".into());
         }
-        let ((u_knots, u_multiplicities), (v_knots, v_multiplicities), knot_spec) =
-            if let Some(k) = &with_knots {
-                (
-                    knots(k.first(), k.get(2), nu, u_degree)?,
-                    knots(k.get(1), k.get(3), nv, v_degree)?,
-                    knot_spec(k.get(4)),
-                )
-            } else {
-                let spec = spec_of_type(e);
-                (
-                    implied_knots(spec, nu, u_degree)?,
-                    implied_knots(spec, nv, v_degree)?,
-                    spec,
-                )
-            };
+        let ((u_knots, u_multiplicities), (v_knots, v_multiplicities), knot_spec) = if let Some(k) = &with_knots {
+            (knots(k.first(), k.get(2), nu, u_degree)?, knots(k.get(1), k.get(3), nv, v_degree)?, knot_spec(k.get(4)))
+        } else {
+            let spec = spec_of_type(e);
+            (implied_knots(spec, nu, u_degree)?, implied_knots(spec, nv, v_degree)?, spec)
+        };
         let weights = match e.record("RATIONAL_B_SPLINE_SURFACE") {
             Some(r) => {
-                let w = r
-                    .first()
-                    .and_then(Param::as_list)
-                    .ok_or("rational surface without weights")?;
+                let w = r.first().and_then(Param::as_list).ok_or("rational surface without weights")?;
                 if w.len() != nu {
                     return Err("weights do not match the control net".into());
                 }
-                Some(
-                    w.iter()
-                        .map(|row| weights(Some(row), nv))
-                        .collect::<R<_>>()?,
-                )
+                Some(w.iter().map(|row| weights(Some(row), nv)).collect::<R<_>>()?)
             }
             None => None,
         };

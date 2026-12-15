@@ -44,22 +44,21 @@
 //!   reading, on the station invariant (`on_the_held_pieces`).
 
 use super::certificate::{
-    every_crossing_face_held, feet_cross_a_knot, gn_enclose_on_held_pieces, gn_enclose_over_using,
-    is_foot_past_domain_end, knot_cuts, no_part_of_the_box, partials_hull, Enclosure,
-    EndContinuation, NurbsCurve, SpanAt,
+    Enclosure, EndContinuation, NurbsCurve, SpanAt, every_crossing_face_held, feet_cross_a_knot, gn_enclose_on_held_pieces, gn_enclose_over_using,
+    is_foot_past_domain_end, knot_cuts, no_part_of_the_box, partials_hull,
 };
-use super::definition::{t2_pow, tv_dot, T2Of, TvOf};
+use super::definition::{T2Of, TvOf, t2_pow, tv_dot};
 use super::feet_tm::Ft;
-use super::form::{gn_form, GnSectionForm};
-use super::interval::{cmax, cmin, Ivl};
+use super::form::{GnSectionForm, gn_form};
+use super::interval::{Ivl, cmax, cmin};
 use super::section::{GN_MAX_ORDER, GN_THUMBWEIGHT_EQUAL_AREA};
-use super::series::{Trunc, MAX_S, V3};
-use super::station::{as_b_spline, gn_solve_station, smax, Nurbs, Partials};
+use super::series::{MAX_S, Trunc, V3};
+use super::station::{Nurbs, Partials, as_b_spline, gn_solve_station, smax};
 use crate::error::blend::{BlendFailure, SectionLimit, SectionProof};
 use crate::error::{Failure, Result, SolidError};
 use crate::kernel::Kernel;
 use crate::nurbs::b_spline_surface::BSplineSurface;
-use crate::surface::procedural_blend::{ProceduralBlend, PROCEDURAL_BLEND_TYPE};
+use crate::surface::procedural_blend::{PROCEDURAL_BLEND_TYPE, ProceduralBlend};
 use crate::surface::surface::{Surface, SurfaceKind};
 use std::sync::Arc;
 
@@ -86,11 +85,7 @@ pub struct DefPiece {
 
 impl DefPiece {
     /// Not solved yet.
-    const NONE: Self = Self {
-        state: 0,
-        s: 0.0,
-        ax: [[0.0; 4]; 3],
-    };
+    const NONE: Self = Self { state: 0, s: 0.0, ax: [[0.0; 4]; 3] };
 }
 
 /// `sm_GnDefFace`: a face that is a blend by its definition, for the certificate of a
@@ -190,17 +185,11 @@ pub fn section_enclosable(surface: &Surface) -> bool {
         return false;
     }
     let form = gn_form(order, w);
-    let finite = form
-        .w
-        .iter()
-        .chain(form.g.iter().flatten().flatten())
-        .all(|x| x.is_finite());
+    let finite = form.w.iter().chain(form.g.iter().flatten().flatten()).all(|x| x.is_finite());
     finite
         && (0..2).all(|i| {
-            d.support(i).is_some_and(|sup| {
-                sup.is_kind_of(BSplineSurface::TYPE).unwrap_or(false)
-                    && !sup.is_kind_of(PROCEDURAL_BLEND_TYPE).unwrap_or(true)
-            })
+            d.support(i)
+                .is_some_and(|sup| sup.is_kind_of(BSplineSurface::TYPE).unwrap_or(false) && !sup.is_kind_of(PROCEDURAL_BLEND_TYPE).unwrap_or(true))
         })
 }
 
@@ -270,14 +259,8 @@ fn def_face<'a>(k: &Kernel, def: &'a ProceduralBlend) -> Result<GnDefFace<'a>> {
         sup: [s0, s1],
         sup_n,
         leader: NurbsCurve::of(def.leader())?,
-        r: [
-            def.offset(0).unwrap_or(f64::NAN),
-            def.offset(1).unwrap_or(f64::NAN),
-        ],
-        side: [
-            def.side(0).unwrap_or(f64::NAN),
-            def.side(1).unwrap_or(f64::NAN),
-        ],
+        r: [def.offset(0).unwrap_or(f64::NAN), def.offset(1).unwrap_or(f64::NAN)],
+        side: [def.side(0).unwrap_or(f64::NAN), def.side(1).unwrap_or(f64::NAN)],
         a,
         b,
         swapped,
@@ -386,11 +369,7 @@ pub fn def_piece_at(k: &Kernel, d: &mut GnDefFace<'_>, net: &Nurbs, kk: usize) -
 /// evaluation fails with its own error now, and later as the cause of an `SM_ERR` defect of
 /// this operation (`SM_ERR` there before); the station's solve fails as
 /// `StationDidNotConverge` with the solve's error its cause, the same now and later.
-fn solve_piece(
-    k: &Kernel,
-    d: &GnDefFace<'_>,
-    s: f64,
-) -> std::result::Result<[[f64; 4]; 3], Box<(SolidError, SolidError)>> {
+fn solve_piece(k: &Kernel, d: &GnDefFace<'_>, s: f64) -> std::result::Result<[[f64; 4]; 3], Box<(SolidError, SolidError)>> {
     let def = d.def;
     let set_up = || -> Result<([f64; 4], Trunc, f64)> {
         let mut seed = [0.0_f64; 4];
@@ -443,26 +422,11 @@ fn solve_piece(
         Err(e) => {
             // the solve's error is the cause, and its numbers are kept where it reports them
             let (residual, step, iterations) = match e.blend_failure() {
-                Some(&BlendFailure::StationDidNotConverge {
-                    residual,
-                    step,
-                    iterations,
-                    ..
-                }) => (residual, step, iterations),
+                Some(&BlendFailure::StationDidNotConverge { residual, step, iterations, .. }) => (residual, step, iterations),
                 _ => (None, None, None),
             };
-            let failed = Failure::new(
-                OP,
-                BlendFailure::StationDidNotConverge {
-                    s,
-                    residual,
-                    tolerance: tol,
-                    step,
-                    iterations,
-                },
-            )
-            .caused_by(e)
-            .into_error();
+            let failed =
+                Failure::new(OP, BlendFailure::StationDidNotConverge { s, residual, tolerance: tol, step, iterations }).caused_by(e).into_error();
             Err(Box::new((failed.clone(), failed)))
         }
     }
@@ -522,19 +486,12 @@ pub fn bern_taylor_ivl_over(b: &[Ivl], t: Ivl, lj: usize) -> Vec<Ivl> {
 
 /// The box `[ua, ub] x [va, vb]` of the definition's `(u, v)` in its `(s, t)`.
 fn box_st(d: &GnDefFace<'_>, ua: f64, ub: f64, va: f64, vb: f64) -> Result<(Ivl, Ivl)> {
-    let (ps, pt) = if d.swapped {
-        (Ivl::new(va, vb), Ivl::new(ua, ub))
-    } else {
-        (Ivl::new(ua, ub), Ivl::new(va, vb))
-    };
+    let (ps, pt) = if d.swapped { (Ivl::new(va, vb), Ivl::new(ua, ub)) } else { (Ivl::new(ua, ub), Ivl::new(va, vb)) };
     let s = Ivl::from(d.a[0]) + Ivl::from(d.b[0]) * ps;
     let t = Ivl::from(d.a[1]) + Ivl::from(d.b[1]) * pt;
     let finite = s.lo.is_finite() && s.hi.is_finite() && t.lo.is_finite() && t.hi.is_finite();
     if !finite {
-        return Err(SolidError::blend(
-            OP,
-            BlendFailure::SectionNotProved(SectionProof::BoundFinite),
-        ));
+        return Err(SolidError::blend(OP, BlendFailure::SectionNotProved(SectionProof::BoundFinite)));
     }
     Ok((s, t))
 }
@@ -544,10 +501,7 @@ fn box_st(d: &GnDefFace<'_>, ua: f64, ub: f64, va: f64, vb: f64) -> Result<(Ivl,
 /// that of one polynomial piece of the leader, exact (#2570).
 fn leader_parts(d: &GnDefFace<'_>, s: Ivl) -> Result<Vec<(Ivl, usize)>> {
     let l = &d.leader;
-    Ok(knot_cuts(&l.u, l.p, l.n, s.lo, s.hi, 0)?
-        .into_iter()
-        .map(|(a, b, k)| (Ivl::new(a, b), k))
-        .collect())
+    Ok(knot_cuts(&l.u, l.p, l.n, s.lo, s.hi, 0)?.into_iter().map(|(a, b, k)| (Ivl::new(a, b), k)).collect())
 }
 
 /// `sm_DefinitionPartialsNaive`: the definition's partials over the box
@@ -629,13 +583,7 @@ fn partials_on(
     use_lk: usize,
 ) -> Result<(Partials<Ivl>, bool, bool)> {
     if lk > MAX_S {
-        return Err(SolidError::blend(
-            OP,
-            BlendFailure::SectionUnsupported(SectionLimit::OrderPastSeries {
-                order: lk,
-                most: MAX_S,
-            }),
-        ));
+        return Err(SolidError::blend(OP, BlendFailure::SectionUnsupported(SectionLimit::OrderPastSeries { order: lk, most: MAX_S })));
     }
     // the net's piece that holds the part: the caller names the piece its own box's middle is
     // in, and a box across a knot of the net puts a part of it on the next piece
@@ -643,43 +591,18 @@ fn partials_on(
     let piece = def_piece_at(k, d, net, kk)?;
     // the feet over s, guessed at its ends from the piece's middle
     let [x0, x1, x2] = piece.ax;
-    let mut at = SpanAt {
-        s,
-        xa: [0.0; 4],
-        xb: [0.0; 4],
-        ku: [0; 2],
-        kv: [0; 2],
-        leader: Some(leader),
-        piecewise: true,
-    };
+    let mut at = SpanAt { s, xa: [0.0; 4], xb: [0.0; 4], ku: [0; 2], kv: [0; 2], leader: Some(leader), piecewise: true };
 
     let da = s.lo - piece.s;
     let db = s.hi - piece.s;
     for (q, (xa, xb)) in at.xa.iter_mut().zip(at.xb.iter_mut()).enumerate() {
-        let (c0, c1, c2) = (
-            x0.get(q).copied().unwrap_or(f64::NAN),
-            x1.get(q).copied().unwrap_or(f64::NAN),
-            x2.get(q).copied().unwrap_or(f64::NAN),
-        );
+        let (c0, c1, c2) = (x0.get(q).copied().unwrap_or(f64::NAN), x1.get(q).copied().unwrap_or(f64::NAN), x2.get(q).copied().unwrap_or(f64::NAN));
         *xa = c0 + da * (c1 + da * c2);
         *xb = c0 + db * (c1 + db * c2);
     }
     let [n0, n1] = &d.sup_n;
     let mut on_piece: Option<[bool; 2]> = None;
-    let e = match gn_enclose_over_using(
-        k,
-        [n0, n1],
-        &d.leader,
-        &at,
-        d.r,
-        d.side,
-        d.n,
-        lk,
-        None,
-        None,
-        d.ends,
-        use_lk,
-    ) {
+    let e = match gn_enclose_over_using(k, [n0, n1], &d.leader, &at, d.r, d.side, d.n, lk, None, None, d.ends, use_lk) {
         Ok(Some(e)) => e,
         // a foot past its support's domain end, refused by name (#14284)
         Err(e) if is_foot_past_domain_end(&e) => return Err(e),
@@ -697,22 +620,11 @@ fn partials_on(
                     on_piece = p;
                     e
                 }
-                None => {
-                    return Err(SolidError::blend(
-                        OP,
-                        BlendFailure::SectionNotProved(SectionProof::Enclosure),
-                    ))
-                }
+                None => return Err(SolidError::blend(OP, BlendFailure::SectionNotProved(SectionProof::Enclosure))),
             },
         },
         // any other failure of the enclosure, kept as the cause
-        Err(e) => {
-            return Err(
-                Failure::new(OP, BlendFailure::SectionNotProved(SectionProof::Enclosure))
-                    .caused_by(e)
-                    .into_error(),
-            )
-        }
+        Err(e) => return Err(Failure::new(OP, BlendFailure::SectionNotProved(SectionProof::Enclosure)).caused_by(e).into_error()),
     };
     let crossed = feet_cross_a_knot([n0, n1], &e).iter().any(|&c| c);
     // held only where every face whose feet cross a knot line is on its held piece: a face
@@ -746,15 +658,7 @@ fn partials_on(
                 scale = scale * Ivl::from(d.b[1]);
             }
             let [sx, sy, sz] = &sum.a;
-            out.set(
-                a,
-                b,
-                V3 {
-                    x: sx.at(i, j) * scale,
-                    y: sy.at(i, j) * scale,
-                    z: sz.at(i, j) * scale,
-                },
-            );
+            out.set(a, b, V3 { x: sx.at(i, j) * scale, y: sy.at(i, j) * scale, z: sz.at(i, j) * scale });
         }
     }
     Ok((out, crossed, held))
@@ -776,12 +680,8 @@ fn arc_over(e: &Enclosure, t: Ivl, lk: usize) -> Result<Tv> {
     let [f0, f1] = &e.f;
     for c in 0..3 {
         for i in 0..=lk {
-            let get = |v: &super::series::VSer<Ivl>| {
-                v.a.get(c).map_or_else(|| Ivl::from(0.0), |x| x.at(i, 0))
-            };
-            if let (Some(r1), Some(r2), Some(mc)) =
-                (rho1.a.get_mut(c), rho2.a.get_mut(c), m.a.get_mut(c))
-            {
+            let get = |v: &super::series::VSer<Ivl>| v.a.get(c).map_or_else(|| Ivl::from(0.0), |x| x.at(i, 0));
+            if let (Some(r1), Some(r2), Some(mc)) = (rho1.a.get_mut(c), rho2.a.get_mut(c), m.a.get_mut(c)) {
                 r1.set(i, 0, get(f0));
                 r2.set(i, 0, get(f1));
                 mc.set(i, 0, get(&e.v));
@@ -793,11 +693,7 @@ fn arc_over(e: &Enclosure, t: Ivl, lk: usize) -> Result<Tv> {
     let i1 = t2_pow(&tv_dot(&b1, &b1), -0.5)?;
     let i2 = t2_pow(&tv_dot(&b2, &b2), -0.5)?;
     // cos^2(theta / 2)
-    let half = tv_dot(&b1, &b2)
-        .mul(&i1)
-        .mul(&i2)
-        .add(&T2::with_order(lk, lk, one, lk))
-        .scale(Ivl::from(0.5));
+    let half = tv_dot(&b1, &b2).mul(&i1).mul(&i2).add(&T2::with_order(lk, lk, one, lk)).scale(Ivl::from(0.5));
     let w = t2_pow(&half, 0.5)?;
     let inv_w2 = t2_pow(&half, -1.0)?;
     let p1 = m.add(&rho1.add(&rho2).scale(Ivl::from(0.5)).sub(&m).times(&inv_w2));
@@ -815,11 +711,7 @@ fn arc_over(e: &Enclosure, t: Ivl, lk: usize) -> Result<Tv> {
     let [bs0, bs1, bs2] = &basis;
     let wb1 = w.mul(bs1);
     let inv_den = t2_pow(&bs0.add(&wb1).add(bs2), -1.0)?;
-    Ok(rho1
-        .times(bs0)
-        .add(&p1.times(&wb1))
-        .add(&rho2.times(bs2))
-        .times(&inv_den))
+    Ok(rho1.times(bs0).add(&p1.times(&wb1)).add(&rho2.times(bs2)).times(&inv_den))
 }
 
 /// Not the fork's (#13644): a G^n section of the fixed form `form` over `s x t` from the
@@ -933,27 +825,12 @@ fn reseeded(
     at.xa = xa;
     at.xb = xb;
     let [n0, n1] = &d.sup_n;
-    match gn_enclose_over_using(
-        k,
-        [n0, n1],
-        &d.leader,
-        &at,
-        d.r,
-        d.side,
-        d.n,
-        lk,
-        None,
-        None,
-        d.ends,
-        use_lk,
-    ) {
+    match gn_enclose_over_using(k, [n0, n1], &d.leader, &at, d.r, d.side, d.n, lk, None, None, d.ends, use_lk) {
         Ok(Some(e)) => Ok(Some((e, None))),
         Err(e) if is_foot_past_domain_end(&e) => Err(e),
         Err(e @ SolidError::Unsupported { .. }) => Err(e),
         Err(e) if stop_in(&e).is_some() => Err(e),
-        Ok(None) | Err(_) => {
-            Ok(on_the_held_pieces(k, d, net, kk, piece, &at, lk)?.map(|(e, p)| (e, Some(p))))
-        }
+        Ok(None) | Err(_) => Ok(on_the_held_pieces(k, d, net, kk, piece, &at, lk)?.map(|(e, p)| (e, Some(p)))),
     }
 }
 
@@ -1016,18 +893,7 @@ fn on_the_held_pieces(
     let [x0, _, _] = piece.ax;
     let [u0, v0, u1, v1] = x0;
     let [n0, n1] = &d.sup_n;
-    gn_enclose_on_held_pieces(
-        k,
-        [n0, n1],
-        &d.leader,
-        at,
-        d.r,
-        d.side,
-        d.n,
-        lk,
-        d.ends,
-        [[u0, v0], [u1, v1]],
-    )
+    gn_enclose_on_held_pieces(k, [n0, n1], &d.leader, at, d.r, d.side, d.n, lk, d.ends, [[u0, v0], [u1, v1]])
 }
 
 /// Smooth centred-form data returned alongside [`definition_partials_over_box_centred`]
@@ -1087,10 +953,7 @@ pub(crate) fn definition_partials_over_box_centred(
 ) -> Result<(Partials<Ivl>, Option<CentredPartials>)> {
     crate::profile::profile_scope!(k, "blend::certificate::definition_partials_over_box");
     if !(lk < MAX_S && (ub > ua || vb > va)) {
-        return Ok((
-            definition_partials_naive(k, d, net, ku, kv, ua, ub, va, vb, lk)?,
-            None,
-        ));
+        return Ok((definition_partials_naive(k, d, net, ku, kv, ua, ub, va, vb, lk)?, None));
     }
     let kk = if d.swapped { kv } else { ku };
     let (s, t) = box_st(d, ua, ub, va, vb)?;
@@ -1148,37 +1011,17 @@ const TM_DEPTH: usize = super::feet_tm::FEET_TM_N;
 /// `SM_ERR` where an enclosure is not proved, the box is refused (above), or `lk` is past
 /// `SM_GN_MAXS`.
 #[allow(clippy::too_many_arguments)]
-pub fn definition_partials_tm(
-    k: &Kernel,
-    d: &mut GnDefFace<'_>,
-    net: &Nurbs,
-    ku: usize,
-    kv: usize,
-    u: Ft,
-    v: Ft,
-    lk: usize,
-) -> Result<Partials<Ft>> {
+pub fn definition_partials_tm(k: &Kernel, d: &mut GnDefFace<'_>, net: &Nurbs, ku: usize, kv: usize, u: Ft, v: Ft, lk: usize) -> Result<Partials<Ft>> {
     let refused = || SolidError::blend(OP, BlendFailure::SectionNotProved(SectionProof::Enclosure));
     if lk > MAX_S {
-        return Err(SolidError::blend(
-            OP,
-            BlendFailure::SectionUnsupported(SectionLimit::OrderPastSeries {
-                order: lk,
-                most: MAX_S,
-            }),
-        ));
+        return Err(SolidError::blend(OP, BlendFailure::SectionUnsupported(SectionLimit::OrderPastSeries { order: lk, most: MAX_S })));
     }
     let um = u.c.first().map_or(f64::NAN, |c| c.mid());
     let vm = v.c.first().map_or(f64::NAN, |c| c.mid());
     let (ur, vr) = (u.range(), v.range());
-    let finite = [um, vm, ur.lo, ur.hi, vr.lo, vr.hi]
-        .iter()
-        .all(|x| x.is_finite());
+    let finite = [um, vm, ur.lo, ur.hi, vr.lo, vr.hi].iter().all(|x| x.is_finite());
     if !finite {
-        return Err(SolidError::blend(
-            OP,
-            BlendFailure::SectionNotProved(SectionProof::BoundFinite),
-        ));
+        return Err(SolidError::blend(OP, BlendFailure::SectionNotProved(SectionProof::BoundFinite)));
     }
     // the box holds the models' ranges and the expansion point
     let (ua, ub) = (cmin(ur.lo, um), cmax(ur.hi, um));
@@ -1280,11 +1123,7 @@ fn centred_on_with(
         return Ok((wide, None));
     }
     let (s_mid, t_mid, du, dv, kept_uv) = if let Some((u_mid, v_mid)) = exact_uv_mid {
-        let (pm, qm) = if d.swapped {
-            (Ivl::from(v_mid), Ivl::from(u_mid))
-        } else {
-            (Ivl::from(u_mid), Ivl::from(v_mid))
-        };
+        let (pm, qm) = if d.swapped { (Ivl::from(v_mid), Ivl::from(u_mid)) } else { (Ivl::from(u_mid), Ivl::from(v_mid)) };
         let sm = Ivl::from(d.a[0]) + Ivl::from(d.b[0]) * pm;
         let tm = Ivl::from(d.a[1]) + Ivl::from(d.b[1]) * qm;
         // Exact offsets in (u, v) from (u_mid, v_mid); use box_st's s, t mapped back if
@@ -1304,17 +1143,8 @@ fn centred_on_with(
     let mut out = Partials::default();
     for a in 0..=lk {
         for b in 0..=(lk - a) {
-            let (cm, cu, cv, cw) = (
-                mid.at(a, b),
-                wide.at(a + 1, b),
-                wide.at(a, b + 1),
-                wide.at(a, b),
-            );
-            let comps = [
-                (cm.x, cu.x, cv.x, cw.x),
-                (cm.y, cu.y, cv.y, cw.y),
-                (cm.z, cu.z, cv.z, cw.z),
-            ];
+            let (cm, cu, cv, cw) = (mid.at(a, b), wide.at(a + 1, b), wide.at(a, b + 1), wide.at(a, b));
+            let comps = [(cm.x, cu.x, cv.x, cw.x), (cm.y, cu.y, cv.y, cw.y), (cm.z, cu.z, cv.z, cw.z)];
             let mut got = [Ivl::from(0.0); 3];
             for (g, (m, u, v, w)) in got.iter_mut().zip(comps) {
                 let c = m + u * du + v * dv;
@@ -1336,12 +1166,7 @@ fn centred_on_with(
             out.set(a, b, V3 { x, y, z });
         }
     }
-    let extra = kept_uv.map(|(u_mid, v_mid)| CentredPartials {
-        mid,
-        wide,
-        u_mid,
-        v_mid,
-    });
+    let extra = kept_uv.map(|(u_mid, v_mid)| CentredPartials { mid, wide, u_mid, v_mid });
     Ok((out, extra))
 }
 
@@ -1357,18 +1182,9 @@ mod tests {
     #[test]
     fn a_stop_is_found_in_a_failures_causes_and_nothing_else_is() {
         let cancel = SolidError::cancelled("blend::station");
-        let spent = SolidError::OutOfFuel {
-            operation: "blend::station",
-            spent: 10,
-            limit: 10,
-        };
+        let spent = SolidError::OutOfFuel { operation: "blend::station", spent: 10, limit: 10 };
         let failed = |cause: Option<SolidError>| {
-            let f = Failure::new(
-                "blend::fillet_section::definition_box",
-                BlendFailure::Defect {
-                    why: "the station did not solve",
-                },
-            );
+            let f = Failure::new("blend::fillet_section::definition_box", BlendFailure::Defect { why: "the station did not solve" });
             match cause {
                 Some(c) => f.caused_by(c).into_error(),
                 None => f.into_error(),

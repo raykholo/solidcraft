@@ -26,9 +26,7 @@ pub const TAY: usize = 4;
 pub const AREA_N: i32 = 2048;
 
 /// The ring `Z` of the fork's templates: `double`, `sm_Ivl` and series over either.
-pub trait Ring:
-    Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Div<Output = Self>
-{
+pub trait Ring: Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Div<Output = Self> {
     /// `Z(double)`.
     fn lift(d: f64) -> Self;
 }
@@ -60,21 +58,13 @@ pub trait TayScalar: Ring {
 /// `smos_Min(a, b)`: `(a < b) ? a : b`.
 #[inline]
 fn smin(a: f64, b: f64) -> f64 {
-    if a < b {
-        a
-    } else {
-        b
-    }
+    if a < b { a } else { b }
 }
 
 /// `smos_Max(a, b)`: `(a > b) ? a : b`.
 #[inline]
 fn smax(a: f64, b: f64) -> f64 {
-    if a > b {
-        a
-    } else {
-        b
-    }
+    if a > b { a } else { b }
 }
 
 /// `sm_Acos(double)`: the arc cosine of x clamped to [-1, 1].
@@ -102,10 +92,7 @@ pub fn wide(a: f64, b: f64) -> Ivl {
     if a.is_nan() || b.is_nan() {
         return Ivl::whole();
     }
-    Ivl::new(
-        a - (a.abs() * 1.0e-15 + 1.0e-300),
-        b + (b.abs() * 1.0e-15 + 1.0e-300),
-    )
+    Ivl::new(a - (a.abs() * 1.0e-15 + 1.0e-300), b + (b.abs() * 1.0e-15 + 1.0e-300))
 }
 
 impl TayScalar for Ivl {
@@ -126,10 +113,7 @@ impl TayScalar for Ivl {
         if !inside {
             return (Ivl::whole(), Ivl::whole());
         }
-        (
-            wide(det::sin(self.lo), det::sin(self.hi)),
-            wide(det::cos(self.hi), det::cos(self.lo)),
-        )
+        (wide(det::sin(self.lo), det::sin(self.hi)), wide(det::cos(self.hi), det::cos(self.lo)))
     }
 }
 
@@ -144,9 +128,7 @@ impl<S: Ring, const N: usize> TayN<S, N> {
     /// `sm_Tay()`: zero.
     #[must_use]
     pub fn zero() -> Self {
-        Self {
-            c: [S::lift(0.0); N],
-        }
+        Self { c: [S::lift(0.0); N] }
     }
 
     /// `sm_TayOf(x0, x1)`: `x0 + x1 x`.
@@ -299,8 +281,7 @@ pub fn gn_area_integrand<Z: Ring>(n: usize, t: f64, w: Z) -> Z {
     let d1 = one - w + w * t;
     let d2 = one - w * t;
     let v = one - w;
-    let num =
-        v * v * tn * un * (Z::lift((n + 2) as f64) * d1 * d2 + t * u * w * (Z::lift(2.0) - w));
+    let num = v * v * tn * un * (Z::lift((n + 2) as f64) * d1 * d2 + t * u * w * (Z::lift(2.0) - w));
     num / (d * d * d1 * d1 * d2 * d2)
 }
 
@@ -327,12 +308,7 @@ pub fn gn_area_sum<Z: Ring>(n: usize, w: Z) -> Z {
 /// `x = (F1 - V).(F2 - V) / (r1 r2)`, as a series in s from the feet's and V's
 /// s-coefficients to `order` (their eps order 0).
 #[must_use]
-pub fn gn_wedge_cos<S: Ring + GnScalar>(
-    f: &[VSer<S>; 2],
-    v: &VSer<S>,
-    rr: f64,
-    order: usize,
-) -> Tay<S> {
+pub fn gn_wedge_cos<S: Ring + GnScalar>(f: &[VSer<S>; 2], v: &VSer<S>, rr: f64, order: usize) -> Tay<S> {
     let mut x = Tay::zero();
     for c in 0..3 {
         let mut a = [Tay::<S>::zero(); 2];
@@ -438,25 +414,15 @@ struct AreaMemo {
 
 /// The enclosures a store holds: the cells' series (each or none) and those off the grid
 /// and at points, by their keys.
-type AreaValues = (
-    Vec<Option<Tay<Ivl>>>,
-    BTreeMap<(u64, u64), Tay<Ivl>>,
-    BTreeMap<u64, Ivl>,
-);
+type AreaValues = (Vec<Option<Tay<Ivl>>>, BTreeMap<(u64, u64), Tay<Ivl>>, BTreeMap<u64, Ivl>);
 
 impl AreaMemo {
     /// The enclosures worked out so far.
     fn values(&self) -> AreaValues {
         (
             self.series.iter().map(|s| s.get().copied()).collect(),
-            self.off
-                .iter()
-                .filter_map(|(key, s)| s.get().map(|v| (*key, *v)))
-                .collect(),
-            self.at
-                .iter()
-                .filter_map(|(key, s)| s.get().map(|v| (*key, *v)))
-                .collect(),
+            self.off.iter().filter_map(|(key, s)| s.get().map(|v| (*key, *v))).collect(),
+            self.at.iter().filter_map(|(key, s)| s.get().map(|v| (*key, *v))).collect(),
         )
     }
 }
@@ -489,13 +455,9 @@ impl GnAreaCells {
         self.order = n;
         self.ends.clear();
         for k in 0..=cells {
-            self.ends
-                .push(lo + (hi - lo) * f64::from(k) / f64::from(cells));
+            self.ends.push(lo + (hi - lo) * f64::from(k) / f64::from(cells));
         }
-        self.memo = Arc::new(Mutex::new(AreaMemo {
-            series: (0..cells).map(|_| Slot::default()).collect(),
-            ..AreaMemo::default()
-        }));
+        self.memo = Arc::new(Mutex::new(AreaMemo { series: (0..cells).map(|_| Slot::default()).collect(), ..AreaMemo::default() }));
     }
 
     /// Takes in the enclosures `other`, cells on the same grid, worked out and this one has
@@ -503,10 +465,7 @@ impl GnAreaCells {
     /// its interval or its point alone, so either one's is the other's: what this one holds
     /// afterwards only saves work. Another grid's are left out. Not upstream.
     pub fn absorb(&mut self, other: &GnAreaCells) {
-        if Arc::ptr_eq(&self.memo, &other.memo)
-            || self.order != other.order
-            || self.ends != other.ends
-        {
+        if Arc::ptr_eq(&self.memo, &other.memo) || self.order != other.order || self.ends != other.ends {
             return;
         }
         let (series, off, at) = other.memo().values();
@@ -548,11 +507,7 @@ impl GnAreaCells {
     fn off_grid(&mut self, k: &Kernel, w: Ivl) -> (Tay<Ivl>, Ivl) {
         let order = self.order;
         let wide = snap_out(w);
-        let w = if wide.hi >= 1.0 && w.hi < 1.0 {
-            w
-        } else {
-            wide
-        };
+        let w = if wide.hi >= 1.0 && w.hi < 1.0 { w } else { wide };
         let key = (w.lo.to_bits(), w.hi.to_bits());
         let slot = Arc::clone(self.memo().off.entry(key).or_default());
         let series = *slot.get_or_init(|| {
@@ -593,9 +548,7 @@ impl GnAreaCells {
             let Some(slot) = self.memo().series.get(k).map(Arc::clone) else {
                 continue;
             };
-            let sk = *slot.get_or_init(|| {
-                gn_area_sum(order, Tay::of_terms(Ivl::new(e0, e1), Ivl::from(1.0)))
-            });
+            let sk = *slot.get_or_init(|| gn_area_sum(order, Tay::of_terms(Ivl::new(e0, e1), Ivl::from(1.0))));
             for (rm, &sm) in r.c.iter_mut().zip(&sk.c) {
                 *rm = if k == k0 { sm } else { rm.hull(sm) };
             }
@@ -631,11 +584,7 @@ fn snap_out(w: Ivl) -> Ivl {
     }
     let lo = (w.lo / step).floor() * step;
     let hi = (w.hi / step).ceil() * step;
-    if lo <= w.lo && hi >= w.hi && lo.is_finite() && hi.is_finite() {
-        Ivl::new(lo, hi)
-    } else {
-        w
-    }
+    if lo <= w.lo && hi >= w.hi && lo.is_finite() && hi.is_finite() { Ivl::new(lo, hi) } else { w }
 }
 
 #[cfg(test)]
@@ -800,40 +749,20 @@ mod tests {
     /// intervals of about the same width widen to the same one.
     #[test]
     fn snap_out_holds_the_interval_and_shares_nearby_ones() {
-        let cases = [
-            (0.6, 0.7),
-            (-0.5252124045875581, -0.5252124045875555),
-            (-1.0e-300, 1.0e-300),
-            (1.0e10, 1.0e10 + 3.0),
-            (-0.3, -0.2999999),
-        ];
+        let cases = [(0.6, 0.7), (-0.5252124045875581, -0.5252124045875555), (-1.0e-300, 1.0e-300), (1.0e10, 1.0e10 + 3.0), (-0.3, -0.2999999)];
         for (lo, hi) in cases {
             let s = snap_out(Ivl::new(lo, hi));
-            assert!(
-                s.lo <= lo && s.hi >= hi,
-                "[{lo}, {hi}] -> [{}, {}]",
-                s.lo,
-                s.hi
-            );
-            assert!(
-                (s.hi - s.lo) <= 1.5 * (hi - lo),
-                "[{lo}, {hi}] grew past half"
-            );
+            assert!(s.lo <= lo && s.hi >= hi, "[{lo}, {hi}] -> [{}, {}]", s.lo, s.hi);
+            assert!((s.hi - s.lo) <= 1.5 * (hi - lo), "[{lo}, {hi}] grew past half");
         }
         for (lo, hi) in [(0.5, 0.5), (0.0, f64::INFINITY), (f64::NEG_INFINITY, 0.0)] {
             let s = snap_out(Ivl::new(lo, hi));
-            assert_eq!(
-                (s.lo.to_bits(), s.hi.to_bits()),
-                (lo.to_bits(), hi.to_bits())
-            );
+            assert_eq!((s.lo.to_bits(), s.hi.to_bits()), (lo.to_bits(), hi.to_bits()));
         }
         // a few ulps apart, the same width's grid: one interval
         let a = snap_out(Ivl::new(0.25 + 1.0e-9, 0.25 + 9.0e-9));
         let b = snap_out(Ivl::new(0.25 + 1.0e-9 + 2.0e-16, 0.25 + 9.0e-9 - 3.0e-16));
-        assert_eq!(
-            (a.lo.to_bits(), a.hi.to_bits()),
-            (b.lo.to_bits(), b.hi.to_bits())
-        );
+        assert_eq!((a.lo.to_bits(), a.hi.to_bits()), (b.lo.to_bits(), b.hi.to_bits()));
     }
 
     /// #13383: the cases [`snap_out`]'s proof turns on. Kept as they are: a NaN end, a
@@ -845,13 +774,7 @@ mod tests {
     fn snap_out_keeps_what_it_cannot_widen_and_nests() {
         let same = |lo: f64, hi: f64| {
             let s = snap_out(Ivl::new(lo, hi));
-            assert_eq!(
-                (s.lo.to_bits(), s.hi.to_bits()),
-                (lo.to_bits(), hi.to_bits()),
-                "[{lo}, {hi}] -> [{}, {}]",
-                s.lo,
-                s.hi
-            );
+            assert_eq!((s.lo.to_bits(), s.hi.to_bits()), (lo.to_bits(), hi.to_bits()), "[{lo}, {hi}] -> [{}, {}]", s.lo, s.hi);
         };
         same(f64::NAN, 0.5);
         same(0.5, f64::NAN);
@@ -870,21 +793,11 @@ mod tests {
             ((0.6, 0.7), (0.61, 0.69)),
             ((0.6, 0.7), (0.6, 0.6000001)),
             ((-0.53, -0.52), (-0.5252124045875581, -0.5252124045875555)),
-            (
-                (0.25 + 1.0e-9, 0.25 + 9.0e-9),
-                (0.25 + 2.0e-9, 0.25 + 3.0e-9),
-            ),
+            ((0.25 + 1.0e-9, 0.25 + 9.0e-9), (0.25 + 2.0e-9, 0.25 + 3.0e-9)),
         ];
         for ((olo, ohi), (ilo, ihi)) in nested {
             let (o, i) = (snap_out(Ivl::new(olo, ohi)), snap_out(Ivl::new(ilo, ihi)));
-            assert!(
-                o.lo <= i.lo && i.hi <= o.hi,
-                "[{ilo}, {ihi}] -> [{}, {}] not in [{}, {}]",
-                i.lo,
-                i.hi,
-                o.lo,
-                o.hi
-            );
+            assert!(o.lo <= i.lo && i.hi <= o.hi, "[{ilo}, {ihi}] -> [{}, {}] not in [{}, {}]", i.lo, i.hi, o.lo, o.hi);
         }
     }
 
@@ -901,13 +814,7 @@ mod tests {
         assert_eq!(snap_out(w).hi, 1.0);
         let (series, held) = cells.over_held(&k, w);
         assert_eq!((held.lo, held.hi), (0.82, 0.98));
-        assert!(
-            series
-                .c
-                .iter()
-                .all(|c| c.lo.is_finite() && c.hi.is_finite()),
-            "{series:?}"
-        );
+        assert!(series.c.iter().all(|c| c.lo.is_finite() && c.hi.is_finite()), "{series:?}");
         let (_, held) = cells.over_held(&k, Ivl::new(0.6, 0.7));
         assert_eq!((held.lo, held.hi), (38.0 / 64.0, 45.0 / 64.0));
         // on the grid: the interval asked

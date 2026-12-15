@@ -48,17 +48,15 @@ use super::trim_at_creases::with_target_env_of;
 use super::{FilletSession, SolverObject};
 use crate::blend::definition_check::{BlendFaceKind, CornerKind};
 use crate::blend::fillet_corner::p1::nurbs_curve;
-use crate::blend::law_corners::{
-    curve_between, find_law_corner_pieces, sphere_zone, LawCornerKind, LawCornerPieces,
-};
+use crate::blend::law_corners::{LawCornerKind, LawCornerPieces, curve_between, find_law_corner_pieces, sphere_zone};
 use crate::curve::curve::{Curve, CurveKind};
 use crate::error::blend::{BlendFailure, LawCornerSearch};
-use crate::error::{EntityRef, Failure, Result, SolidError, SM_ERR, SM_ERR_NULL_POINTER};
+use crate::error::{EntityRef, Failure, Result, SM_ERR, SM_ERR_NULL_POINTER, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::object::ObjectRef;
 use crate::kernel::Kernel;
-use crate::math::{Point3, EFF_ZERO_SQRT};
+use crate::math::{EFF_ZERO_SQRT, Point3};
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface::SurfParamType;
@@ -69,7 +67,7 @@ use crate::topology::brep::p1::faces as brep_faces;
 use crate::topology::brep::p2::OldSurface;
 use crate::topology::brep::p3::{self, orient_trimmed_surfaces};
 use crate::topology::brep::p4::stitch_faces;
-use crate::topology::brep::p7::{make_face_with_curves, unstitch, FaceCurvesInput};
+use crate::topology::brep::p7::{FaceCurvesInput, make_face_with_curves, unstitch};
 use crate::topology::edge::{self, NotificationStores};
 use crate::topology::face::p1::{calculate_uv_domain_from_uv_trim_curves, shrink_geometry};
 use crate::topology::topology_traverser::Marks;
@@ -81,9 +79,7 @@ const OP: &str = "blend::fillet_executive::session::law_corners";
 /// A reviewed defect of the law corners' split or exact round, `why` saying why, with the
 /// status the fork returns there (`SM_ERR`, or `SM_ERR_NULL_POINTER` for its `NER`).
 fn defect(why: &'static str, status: i32) -> SolidError {
-    Failure::new(OP, BlendFailure::Defect { why })
-        .with_status(status)
-        .into_error()
+    Failure::new(OP, BlendFailure::Defect { why }).with_status(status).into_error()
 }
 
 /// The exact round's search for `what` at law corner `corner` found nothing
@@ -154,9 +150,7 @@ impl FilletSession<'_> {
                         )
                     })?
                     .base_mut();
-                let Some(kept) = find_law_corner_pieces(k, &mut base.law_corner_pieces, &copy)?
-                    .and_then(|i| base.law_corner_pieces.get(i))
-                else {
+                let Some(kept) = find_law_corner_pieces(k, &mut base.law_corner_pieces, &copy)?.and_then(|i| base.law_corner_pieces.get(i)) else {
                     // (skinned whole: no corner inside it)
                     continue;
                 };
@@ -189,12 +183,7 @@ impl FilletSession<'_> {
                 if creases.0.is_empty() && creases.1.is_empty() {
                     continue;
                 }
-                noted.push(RadiusCornerSurface {
-                    surface: surface.clone(),
-                    pieces: None,
-                    knots: creases,
-                    chord_creases: true,
-                });
+                noted.push(RadiusCornerSurface { surface: surface.clone(), pieces: None, knots: creases, chord_creases: true });
             }
         }
         self.objects.radius_corner_surfaces.extend(noted);
@@ -227,11 +216,9 @@ impl FilletSession<'_> {
         let naming = self.objects.target.naming();
         let serial = self.objects.target_serial;
         let session_owner = |e| p3::topology_ref(serial, e);
-        let restored =
-            super::piecewise::normalize_session_owners(self.objects.target, session_owner, |e| {
-                super::piecewise::naming_owner(naming, recorded.get(&e).copied(), e)
-                    .unwrap_or_else(|| session_owner(e))
-            });
+        let restored = super::piecewise::normalize_session_owners(self.objects.target, session_owner, |e| {
+            super::piecewise::naming_owner(naming, recorded.get(&e).copied(), e).unwrap_or_else(|| session_owner(e))
+        });
         result.and(restored)
     }
 
@@ -246,17 +233,14 @@ impl FilletSession<'_> {
                 continue;
             }
             // the merge gives the target an exact copy of each fillet surface
-            let Some(surface) = crate::topology::face::p2::surface(self.objects.target, face)?
-            else {
+            let Some(surface) = crate::topology::face::p2::surface(self.objects.target, face)? else {
                 continue;
             };
             let mut fillet = None;
             for (index, entry) in noted.iter().enumerate() {
                 // (a chamfer noted at its creases, #16651, by its net and definition: only
                 // those, a round by its definition is matched as before)
-                if entry.surface.approx_eq(k, surface)?
-                    || (entry.chord_creases && same_procedural_blend(k, &entry.surface, surface)?)
-                {
+                if entry.surface.approx_eq(k, surface)? || (entry.chord_creases && same_procedural_blend(k, &entry.surface, surface)?) {
                     fillet = Some(index);
                     break;
                 }
@@ -273,13 +257,8 @@ impl FilletSession<'_> {
             let (u_knots, v_knots) = &entry.knots;
             let mut pieces = with_target_env_of(&mut self.objects, k, |k, b, env, _| {
                 let key_of = env.key_of;
-                let curve_ref = |e: EdgeId, kind: i64| ObjectRef {
-                    key: key_of(EntityRef::Edge(e)).key,
-                    type_code: kind,
-                };
-                crate::topology::brep::p10::subdivide_face_at_knots(
-                    k, b, env, &curve_ref, face, u_knots, v_knots,
-                )
+                let curve_ref = |e: EdgeId, kind: i64| ObjectRef { key: key_of(EntityRef::Edge(e)).key, type_code: kind };
+                crate::topology::brep::p10::subdivide_face_at_knots(k, b, env, &curve_ref, face, u_knots, v_knots)
             })?;
             if !pieces.contains(&face) {
                 pieces.push(face);
@@ -289,12 +268,9 @@ impl FilletSession<'_> {
             // of the turn).
             let target = &mut *self.objects.target;
             for &piece in &pieces {
-                let bx =
-                    calculate_uv_domain_from_uv_trim_curves(k, target, piece, true, false, false)?
-                        .domain;
+                let bx = calculate_uv_domain_from_uv_trim_curves(k, target, piece, true, false, false)?.domain;
                 let mid = bx.mid();
-                let surface = crate::topology::face::p2::surface(target, piece)?
-                    .ok_or_else(|| defect(SPLIT_FACE_SURFACE, SM_ERR_NULL_POINTER))?;
+                let surface = crate::topology::face::p2::surface(target, piece)?.ok_or_else(|| defect(SPLIT_FACE_SURFACE, SM_ERR_NULL_POINTER))?;
                 let domain = surface.natural_uv_domain_with_nurb(k)?;
                 let (mut lo, mut hi) = (domain.min(), domain.max());
                 for &knot in u_knots {
@@ -339,17 +315,8 @@ impl FilletSession<'_> {
                     }
                 }
             }
-            let super::SessionObjects {
-                target,
-                notification_records,
-                attributes,
-                ..
-            } = &mut self.objects;
-            let mut stores = NotificationStores {
-                records: notification_records,
-                attributes,
-                key_of: &key_of,
-            };
+            let super::SessionObjects { target, notification_records, attributes, .. } = &mut self.objects;
+            let mut stores = NotificationStores { records: notification_records, attributes, key_of: &key_of };
             for e in edges {
                 replace_iso_crv_on_surf(k, target, &mut stores, e)?;
             }
@@ -399,12 +366,7 @@ impl FilletSession<'_> {
     /// no crossing between them, or a corner curve that does not run between its edge's
     /// ends; those of the steps. After the unstitch, an error leaves the round's faces
     /// unstitched, as the fork's does.
-    fn build_law_corners(
-        &mut self,
-        k: &mut Kernel,
-        faces: &[FaceId],
-        kept: &LawCornerPieces,
-    ) -> Result<()> {
+    fn build_law_corners(&mut self, k: &mut Kernel, faces: &[FaceId], kept: &LawCornerPieces) -> Result<()> {
         let count = kept.pieces.len();
         if count < 2 || kept.corners.len() + 1 != count || kept.joined_ends.len() != count {
             return Err(defect(
@@ -460,22 +422,13 @@ impl FilletSession<'_> {
 
         // unstitch the round's faces: they are deleted and come back as new faces, which may
         // take the old ones' ids, so the new ones are those not among the faces that stayed
-        let stayed: Vec<FaceId> = brep_faces(target, None)?
-            .into_iter()
-            .filter(|f| !of.contains(f))
-            .collect();
+        let stayed: Vec<FaceId> = brep_faces(target, None)?.into_iter().filter(|f| !of.contains(f)).collect();
         // (not the fork's, #2489: with the blend face log on, each new face keeps its old
         // face's mark, which the session's store holds by the old face)
-        let kinds = of
-            .iter()
-            .map(|&f| self.target_blend_face_kind(k, f))
-            .collect::<Result<Vec<_>>>()?;
+        let kinds = of.iter().map(|&f| self.target_blend_face_kind(k, f)).collect::<Result<Vec<_>>>()?;
         let target = &mut *self.objects.target;
         unstitch(k, target, Some(&of))?;
-        let after: Vec<FaceId> = brep_faces(target, None)?
-            .into_iter()
-            .filter(|f| !stayed.contains(f))
-            .collect();
+        let after: Vec<FaceId> = brep_faces(target, None)?.into_iter().filter(|f| !stayed.contains(f)).collect();
         let of = faces_of_pieces(k, target, after.into_iter(), kept)?;
         for (&f, kind) in of.iter().zip(kinds) {
             if let Some(kind) = kind {
@@ -489,13 +442,8 @@ impl FilletSession<'_> {
         // (a face and a piece on either side of each corner, as above)
         let sides = of.iter().zip(of.iter().skip(1));
         let side_pieces = kept.pieces.iter().zip(kept.pieces.iter().skip(1));
-        for (i, (((corner, &(start, end)), (&before, &after)), (first, second))) in kept
-            .corners
-            .iter()
-            .zip(&rails)
-            .zip(sides)
-            .zip(side_pieces)
-            .enumerate()
+        for (i, (((corner, &(start, end)), (&before, &after)), (first, second))) in
+            kept.corners.iter().zip(&rails).zip(sides).zip(side_pieces).enumerate()
         {
             if corner.kind == LawCornerKind::Matching {
                 continue;
@@ -512,14 +460,8 @@ impl FilletSession<'_> {
                 // each side's touch circle: its piece's end section at the corner
                 let section = |piece: &Surface, before: bool| -> Result<Curve> {
                     let domain = piece.natural_uv_domain_with_nurb(k)?;
-                    let u = if before {
-                        domain.max().x
-                    } else {
-                        domain.min().x
-                    };
-                    Ok(piece
-                        .create_iso_parametric_curve(k, SurfParamType::U, u, 0.0, None, false)?
-                        .curve)
+                    let u = if before { domain.max().x } else { domain.min().x };
+                    Ok(piece.create_iso_parametric_curve(k, SurfParamType::U, u, 0.0, None, false)?.curve)
                 };
                 [section(first, true)?, section(second, false)?]
             } else {
@@ -547,21 +489,11 @@ impl FilletSession<'_> {
 
             // each runs from its edge's start vertex to its end vertex
             {
-                let super::SessionObjects {
-                    target,
-                    notification_records,
-                    attributes,
-                    ..
-                } = &mut self.objects;
-                let mut stores = NotificationStores {
-                    records: notification_records,
-                    attributes,
-                    key_of: &key_of,
-                };
+                let super::SessionObjects { target, notification_records, attributes, .. } = &mut self.objects;
+                let mut stores = NotificationStores { records: notification_records, attributes, key_of: &key_of };
                 for (&e, curve) in edges.iter().zip(&curves) {
                     let (from, to) = edge_ends(target, e)?;
-                    let oriented = curve_between(k, curve, from, to, tol)?
-                        .ok_or_else(|| not_found(i, LawCornerSearch::CurveBetweenEnds))?;
+                    let oriented = curve_between(k, curve, from, to, tol)?.ok_or_else(|| not_found(i, LawCornerSearch::CurveBetweenEnds))?;
                     crate::topology::brep::p2::replace_curve(k, target, e, oriented, &mut stores)?;
                 }
             }
@@ -602,70 +534,33 @@ impl FilletSession<'_> {
             let ivl = first.natural_interval();
             let two = on_ball(first.evaluate_point(k, ivl.min())?)?;
             let one = on_ball(first.evaluate_point(k, ivl.max())?)?;
-            let mut zone = Surface::from(sphere_zone(
-                corner.centre,
-                corner.radius,
-                one,
-                two,
-                middle(first)?,
-                middle(second)?,
-            )?);
+            let mut zone = Surface::from(sphere_zone(corner.centre, corner.radius, one, two, middle(first)?, middle(second)?)?);
             // outer loop, counterclockwise in (u, v): up the second circle (u = 1), down the
             // first
             let mut curves_3d = Vec::new();
             let mut uv_curves = Vec::new();
             let mut orientations = Vec::new();
             for (j, u) in [1.0, 0.0].into_iter().enumerate() {
-                let iso = zone
-                    .create_iso_parametric_curve(k, SurfParamType::U, u, 0.0, None, false)?
-                    .curve;
+                let iso = zone.create_iso_parametric_curve(k, SurfParamType::U, u, 0.0, None, false)?.curve;
                 let ivl = iso.natural_interval();
-                let line = BSplineCurve::create_line_segment(
-                    2,
-                    Point3::new(u, ivl.min(), 0.0),
-                    Point3::new(u, ivl.max(), 0.0),
-                )?;
+                let line = BSplineCurve::create_line_segment(2, Point3::new(u, ivl.min(), 0.0), Point3::new(u, ivl.max(), 0.0))?;
                 curves_3d.push(Some(iso));
                 uv_curves.push(Curve::from(line));
-                orientations.push(if j == 0 {
-                    OrientType::Same
-                } else {
-                    OrientType::Opposite
-                });
+                orientations.push(if j == 0 { OrientType::Same } else { OrientType::Opposite });
             }
             // the zone keeps its corner definition (#2357), as every corner ball's patch does:
             // the ball's sphere and the zone's own loop, certified on it
-            let boundary = curves_3d
-                .iter()
-                .flatten()
-                .map(|c| nurbs_curve(c).cloned())
-                .collect::<Result<Vec<_>>>()?;
+            let boundary = curves_3d.iter().flatten().map(|c| nurbs_curve(c).cloned()).collect::<Result<Vec<_>>>()?;
             let definition = CornerDefinition::ball(corner.centre, corner.radius, boundary)?;
             definition.recertify(k, &zone)?;
             zone.set_corner_definition(definition);
-            let input = FaceCurvesInput {
-                loops: vec![2],
-                curves_3d: Some(curves_3d),
-                uv_curves: Some(uv_curves),
-                orientations,
-                loop_points: Vec::new(),
-            };
+            let input =
+                FaceCurvesInput { loops: vec![2], curves_3d: Some(curves_3d), uv_curves: Some(uv_curves), orientations, loop_points: Vec::new() };
             let domain = zone.natural_uv_domain_with_nurb(k)?;
             let made = with_target_env_of(&mut self.objects, k, |k, b, env, _| {
                 let key_of = env.key_of;
                 let face_ref = |f| key_of(EntityRef::Face(f));
-                make_face_with_curves(
-                    k,
-                    b,
-                    None,
-                    input,
-                    zone,
-                    &domain,
-                    OrientType::Same,
-                    None,
-                    &face_ref,
-                    env,
-                )
+                make_face_with_curves(k, b, None, input, zone, &domain, OrientType::Same, None, &face_ref, env)
             })?;
             let zone_face = made.face.ok_or_else(|| {
                 defect(
@@ -686,16 +581,7 @@ impl FilletSession<'_> {
         for (piece, &f) in kept.pieces.iter().zip(&of) {
             with_target_env_of(&mut self.objects, k, |k, b, env, _| {
                 let face_ref = (env.key_of)(EntityRef::Face(f));
-                crate::topology::brep::p2::replace_surface(
-                    k,
-                    b,
-                    env,
-                    f,
-                    piece.clone(),
-                    face_ref,
-                    OldSurface::Delete,
-                    true,
-                )
+                crate::topology::brep::p2::replace_surface(k, b, env, f, piece.clone(), face_ref, OldSurface::Delete, true)
             })?;
             shrink_geometry(k, self.objects.target, f, &key_of)?;
         }
@@ -711,22 +597,17 @@ impl FilletSession<'_> {
                 SM_ERR,
             ));
         }
-        with_target_env_of(&mut self.objects, k, |k, b, env, _| {
-            orient_trimmed_surfaces(k, b, env, &mut Marks::default(), true, false, None)
-        })?;
+        with_target_env_of(&mut self.objects, k, |k, b, env, _| orient_trimmed_surfaces(k, b, env, &mut Marks::default(), true, false, None))?;
 
         // the corners' edges, and their ends, are as near their faces as the pieces'
         // sections are to the balls' circles (the zone itself is exact, a crossing is traced
         // within a quarter of that)
         let target = &mut *self.objects.target;
-        for (i, ((corner, &(start, end)), &before)) in
-            kept.corners.iter().zip(&rails).zip(&of).enumerate()
-        {
+        for (i, ((corner, &(start, end)), &before)) in kept.corners.iter().zip(&rails).zip(&of).enumerate() {
             if corner.kind != LawCornerKind::Peak {
                 continue;
             }
-            let crossing = edge_between(target, before, start, end, tol)?
-                .ok_or_else(|| not_found(i, LawCornerSearch::CornerEdge))?;
+            let crossing = edge_between(target, before, start, end, tol)?.ok_or_else(|| not_found(i, LawCornerSearch::CornerEdge))?;
             edge::set_tolerance(target, crossing, tol, true, true)?;
         }
         for &zone in &zones {
@@ -746,12 +627,7 @@ impl FilletSession<'_> {
 ///
 /// A [`BlendFailure::Defect`]: `SM_ERR` for a face past every piece or a piece with two
 /// faces, `SM_ERR_NULL_POINTER` for a piece without a face; those of the uv box.
-fn faces_of_pieces(
-    k: &Kernel,
-    b: &mut Brep,
-    faces: impl Iterator<Item = FaceId>,
-    kept: &LawCornerPieces,
-) -> Result<Vec<FaceId>> {
+fn faces_of_pieces(k: &Kernel, b: &mut Brep, faces: impl Iterator<Item = FaceId>, kept: &LawCornerPieces) -> Result<Vec<FaceId>> {
     let mut of: Vec<Option<FaceId>> = kept.pieces.iter().map(|_| None).collect();
     for f in faces {
         let bx = calculate_uv_domain_from_uv_trim_curves(k, b, f, true, false, false)?.domain;
@@ -764,7 +640,7 @@ fn faces_of_pieces(
                     "a face of a round split at its law corners lies on no free piece: the \
                      round is split at the pieces' joined ends, a face per piece",
                     SM_ERR,
-                ))
+                ));
             }
         }
     }
@@ -787,8 +663,7 @@ fn faces_of_pieces(
 ///
 /// Those of [`crate::surface::procedural_blend::ProceduralBlend::same_definition`].
 fn same_procedural_blend(k: &Kernel, a: &Surface, b: &Surface) -> Result<bool> {
-    let (SurfaceKind::ProceduralBlend(a), SurfaceKind::ProceduralBlend(b)) = (a.kind(), b.kind())
-    else {
+    let (SurfaceKind::ProceduralBlend(a), SurfaceKind::ProceduralBlend(b)) = (a.kind(), b.kind()) else {
         return Ok(false);
     };
     Ok(a.net().approx_eq(b.net()) && a.same_definition(k, b)?)
@@ -823,14 +698,11 @@ fn edge_ends(b: &Brep, e: EdgeId) -> Result<(Point3, Point3)> {
 /// both vertices are passed over.
 fn edge_between(brep: &Brep, f: FaceId, a: Point3, b: Point3, tol: f64) -> Result<Option<EdgeId>> {
     for e in face_edges(brep, f)? {
-        let (Some(start), Some(end)) = (edge::start_vertex(brep, e)?, edge::end_vertex(brep, e)?)
-        else {
+        let (Some(start), Some(end)) = (edge::start_vertex(brep, e)?, edge::end_vertex(brep, e)?) else {
             continue;
         };
         let (s, t) = (vertex::point(brep, start)?, vertex::point(brep, end)?);
-        if (s.closer_than(tol, a) && t.closer_than(tol, b))
-            || (s.closer_than(tol, b) && t.closer_than(tol, a))
-        {
+        if (s.closer_than(tol, a) && t.closer_than(tol, b)) || (s.closer_than(tol, b) && t.closer_than(tol, a)) {
             return Ok(Some(e));
         }
     }
@@ -846,12 +718,7 @@ fn edge_between(brep: &Brep, f: FaceId, a: Point3, b: Point3, tol: f64) -> Resul
 ///
 /// Those of the evaluations, the iso curve, its trim and reversal, and
 /// [`crate::topology::brep::p2::replace_curve`].
-fn replace_iso_crv_on_surf(
-    k: &mut Kernel,
-    b: &mut Brep,
-    stores: &mut NotificationStores<'_>,
-    e: EdgeId,
-) -> Result<()> {
+fn replace_iso_crv_on_surf(k: &mut Kernel, b: &mut Brep, stores: &mut NotificationStores<'_>, e: EdgeId) -> Result<()> {
     let Some(curve) = edge::curve(b, e)? else {
         return Ok(());
     };
@@ -875,16 +742,11 @@ fn replace_iso_crv_on_surf(
     if (to - from).abs() <= tol {
         return Ok(());
     }
-    let mut iso_curve: Curve = surface
-        .create_iso_parametric_curve(k, param, iso, 0.0, None, false)?
-        .curve;
+    let mut iso_curve: Curve = surface.create_iso_parametric_curve(k, param, iso, 0.0, None, false)?.curve;
 
     // the iso curve runs along the other parameter: keep the edge's part, its way round
     let natural = iso_curve.natural_interval();
-    let mut part = Extent1d::from_min_max(
-        natural.min().max(from.min(to)),
-        natural.max().min(from.max(to)),
-    );
+    let mut part = Extent1d::from_min_max(natural.min().max(from.min(to)), natural.max().min(from.max(to)));
     if part.length() <= tol {
         return Ok(());
     }

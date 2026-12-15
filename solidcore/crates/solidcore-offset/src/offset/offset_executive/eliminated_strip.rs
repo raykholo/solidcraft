@@ -79,15 +79,15 @@
 //! M. T. Goodrich, A. Vaxman, "Straight skeletons of three-dimensional polyhedra",
 //! Proc. ESA 2008, LNCS 5193, 148–160.
 
-use super::consumed::{plane, Plane};
+use super::consumed::{Plane, plane};
 use crate::error::Result;
 use crate::kernel::Kernel;
-use crate::math::{det, Point3, Vec3};
+use crate::math::{Point3, Vec3, det};
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use crate::nurbs::knots::Side;
 use crate::nurbs::math::gamma;
-use crate::surface::implicit::{lies_on, off_surface_bound, AnalyticSupport, Implicit};
-use crate::topology::brep::local_operation::{band_axis, Meridian};
+use crate::surface::implicit::{AnalyticSupport, Implicit, lies_on, off_surface_bound};
+use crate::topology::brep::local_operation::{Meridian, band_axis};
 use crate::topology::edge;
 use crate::topology::edgeuse::{p1 as eu, p2 as eu2};
 use crate::topology::face::{p2 as face2, p4 as face4};
@@ -126,8 +126,7 @@ fn ridge_outside(p: Plane, n1: Plane, n2: Plane, d: f64) -> Option<f64> {
     if a.is_nan() || b.is_nan() || a <= 0.0 || b <= 0.0 {
         return None;
     }
-    let value = a * n1.normal.dot(n1.origin - p.origin) + b * n2.normal.dot(n2.origin - p.origin)
-        - d * (a + b - 1.0);
+    let value = a * n1.normal.dot(n1.origin - p.origin) + b * n2.normal.dot(n2.origin - p.origin) - d * (a + b - 1.0);
     value.is_finite().then_some(value)
 }
 
@@ -169,14 +168,7 @@ pub(super) enum Eliminated {
 /// # Errors
 ///
 /// Those of the topology queries and the tangency test.
-pub(super) fn rails(
-    k: &Kernel,
-    b: &mut Brep,
-    p: FaceId,
-    d: f64,
-    tan_tol_deg: f64,
-    unmoved: &[FaceId],
-) -> Result<Option<Eliminated>> {
+pub(super) fn rails(k: &Kernel, b: &mut Brep, p: FaceId, d: f64, tan_tol_deg: f64, unmoved: &[FaceId]) -> Result<Option<Eliminated>> {
     // the face is on the body's outside: `plane` gives its normal out of the material
     let Some(fu) = face2::outer_faceuse(b, p)? else {
         return Ok(None);
@@ -225,21 +217,13 @@ pub(super) fn rails(
             continue;
         };
         // the three planes are parallel to one direction, and N1' and N2' meet
-        if strip.normal.dot(n1.normal.cross(n2.normal)).abs() > gamma(64)
-            || n1.normal.cross(n2.normal).length() <= parallel
-        {
+        if strip.normal.dot(n1.normal.cross(n2.normal)).abs() > gamma(64) || n1.normal.cross(n2.normal).length() <= parallel {
             continue;
         }
-        if eu2::is_tangent_sector(k, b, ua, tan_tol_deg, false, true)?
-            || eu2::is_tangent_sector(k, b, ub, tan_tol_deg, false, true)?
-        {
+        if eu2::is_tangent_sector(k, b, ua, tan_tol_deg, false, true)? || eu2::is_tangent_sector(k, b, ub, tan_tol_deg, false, true)? {
             continue;
         }
-        let (Some(rail_1), Some(rail_2), Some(ridge)) = (
-            rail_from(strip, n1, n2),
-            rail_from(strip, n2, n1),
-            ridge_outside(strip, n1, n2, d),
-        ) else {
+        let (Some(rail_1), Some(rail_2), Some(ridge)) = (rail_from(strip, n1, n2), rail_from(strip, n2, n1), ridge_outside(strip, n1, n2, d)) else {
             continue;
         };
         // both rails convex, and the neighbours' ridge on the strip's inset or inside it
@@ -255,14 +239,7 @@ pub(super) fn rails(
 /// zero) with its normal out of the material; `None` for a face that is no plane, cylinder
 /// or cone about that axis ([`Meridian`]), or whose surface at the middle of its parameters
 /// is not on that line at a positive distance from the axis (a cone's other nappe).
-fn meridian_plane(
-    k: &Kernel,
-    b: &Brep,
-    f: FaceId,
-    origin: Point3,
-    axis: Vec3,
-    ang_tol: f64,
-) -> Result<Option<Plane>> {
+fn meridian_plane(k: &Kernel, b: &Brep, f: FaceId, origin: Point3, axis: Vec3, ang_tol: f64) -> Result<Option<Plane>> {
     let Some(surface) = face2::surface(b, f)? else {
         return Ok(None);
     };
@@ -279,11 +256,7 @@ fn meridian_plane(
         Err(e) if e.is_unported_or_cancelled() => return Err(e),
         Err(_) => return Ok(None),
     };
-    let sense = if b.faceuse(fu)?.orientation == OrientType::Same {
-        1.0
-    } else {
-        -1.0
-    };
+    let sense = if b.faceuse(fu)?.orientation == OrientType::Same { 1.0 } else { -1.0 };
     let from = at - origin;
     let height = from.dot(axis);
     let radial = from - axis * height;
@@ -299,10 +272,7 @@ fn meridian_plane(
         return Ok(None);
     }
     let sign = out.signum();
-    Ok(Some(Plane {
-        origin: Point3::new(line.n.0 * line.c, 0.0, line.n.1 * line.c),
-        normal: Vec3::new(sign * line.n.0, 0.0, sign * line.n.1),
-    }))
+    Ok(Some(Plane { origin: Point3::new(line.n.0 * line.c, 0.0, line.n.1 * line.c), normal: Vec3::new(sign * line.n.0, 0.0, sign * line.n.1) }))
 }
 
 /// The distance from the axis of the point where the insets by `d` of the meridian lines
@@ -333,11 +303,7 @@ impl MeridianCurve {
     fn signed_distance(self, (r, z): (f64, f64), d: f64) -> Option<f64> {
         let value = match self {
             Self::Line(p) => p.normal.x * r + p.normal.z * z - (p.normal.dot(p.origin) - d),
-            Self::Circle {
-                z_c,
-                radius,
-                outward,
-            } => {
+            Self::Circle { z_c, radius, outward } => {
                 let r_d = radius - outward * d;
                 if !r_d.is_finite() || r_d <= 0.0 {
                     return None;
@@ -384,14 +350,7 @@ fn wedge_contains(strip_n: Vec3, n1: Vec3, n2: Vec3, parallel: f64) -> bool {
 
 /// A face's meridian curve about `(origin, axis)`: a straight meridian line (plane, cylinder
 /// or cone) or a circle centred on the axis (a coaxial sphere).
-fn meridian_curve(
-    k: &Kernel,
-    b: &Brep,
-    f: FaceId,
-    origin: Point3,
-    axis: Vec3,
-    ang_tol: f64,
-) -> Result<Option<MeridianCurve>> {
+fn meridian_curve(k: &Kernel, b: &Brep, f: FaceId, origin: Point3, axis: Vec3, ang_tol: f64) -> Result<Option<MeridianCurve>> {
     if let Some(line) = meridian_plane(k, b, f, origin, axis, ang_tol)? {
         return Ok(Some(MeridianCurve::Line(line)));
     }
@@ -406,11 +365,7 @@ fn meridian_curve(
     let from_origin = centre - origin;
     let z_c = from_origin.dot(axis);
     let radial_off = (from_origin - axis * z_c).length();
-    if !radial_off.is_finite()
-        || radial_off > tolerance
-        || !radius.is_finite()
-        || radius <= tolerance
-    {
+    if !radial_off.is_finite() || radial_off > tolerance || !radius.is_finite() || radius <= tolerance {
         return Ok(None);
     }
     let Some(fu) = face2::outer_faceuse(b, f)? else {
@@ -428,31 +383,16 @@ fn meridian_curve(
         Err(e) if e.is_unported_or_cancelled() => return Err(e),
         Err(_) => return Ok(None),
     };
-    let sense = if b.faceuse(fu)?.orientation == OrientType::Same {
-        1.0
-    } else {
-        -1.0
-    };
+    let sense = if b.faceuse(fu)?.orientation == OrientType::Same { 1.0 } else { -1.0 };
     let out = normal.dot(from_centre) / dist * sense;
     if !out.is_finite() || out.abs() <= 0.5 {
         return Ok(None);
     }
-    Ok(Some(MeridianCurve::Circle {
-        z_c,
-        radius,
-        outward: out.signum(),
-    }))
+    Ok(Some(MeridianCurve::Circle { z_c, radius, outward: out.signum() }))
 }
 
 /// The `(r, z)` meridian coordinates of a point on an edge shared by `p` and `other`.
-fn rail_meridian_point(
-    k: &Kernel,
-    b: &Brep,
-    p: FaceId,
-    other: FaceId,
-    origin: Point3,
-    axis: Vec3,
-) -> Result<Option<(f64, f64)>> {
+fn rail_meridian_point(k: &Kernel, b: &Brep, p: FaceId, other: FaceId, origin: Point3, axis: Vec3) -> Result<Option<(f64, f64)>> {
     for e in face4::edges(b, p, None, false, None)? {
         let across = edge::faces(b, e, None)?;
         if !across.contains(&other) {
@@ -478,15 +418,7 @@ fn rail_meridian_point(
 
 /// Intersect meridian line `line` and meridian circle `circle` at inset `d` on the signed
 /// branch `branch` (`-1.0` or `+1.0` along the line's unit tangent `(-nz, nx)`).
-fn line_circle_branch(
-    line: Plane,
-    z_c: f64,
-    radius: f64,
-    outward: f64,
-    d: f64,
-    branch: f64,
-    tolerance: f64,
-) -> Option<(f64, f64)> {
+fn line_circle_branch(line: Plane, z_c: f64, radius: f64, outward: f64, d: f64, branch: f64, tolerance: f64) -> Option<(f64, f64)> {
     let r_d = radius - outward * d;
     if !r_d.is_finite() || r_d <= tolerance {
         return None;
@@ -506,22 +438,11 @@ fn line_circle_branch(
 }
 
 /// Intersect two coaxial meridian circles at inset `d` in the half-plane `r > 0`.
-fn circle_circle_meet(
-    (z1, r1, out1): (f64, f64, f64),
-    (z2, r2, out2): (f64, f64, f64),
-    d: f64,
-    tolerance: f64,
-) -> Option<(f64, f64)> {
+fn circle_circle_meet((z1, r1, out1): (f64, f64, f64), (z2, r2, out2): (f64, f64, f64), d: f64, tolerance: f64) -> Option<(f64, f64)> {
     let dz = z2 - z1;
     let r1_d = r1 - out1 * d;
     let r2_d = r2 - out2 * d;
-    if !dz.is_finite()
-        || dz.abs() <= tolerance
-        || !r1_d.is_finite()
-        || !r2_d.is_finite()
-        || r1_d <= tolerance
-        || r2_d <= tolerance
-    {
+    if !dz.is_finite() || dz.abs() <= tolerance || !r1_d.is_finite() || !r2_d.is_finite() || r1_d <= tolerance || r2_d <= tolerance {
         return None;
     }
     let z = 0.5 * (z1 + z2) + (r1_d * r1_d - r2_d * r2_d) / (2.0 * dz);
@@ -584,44 +505,19 @@ fn closed_curved_section(
     if step.dot(n1_at_q1) >= -tolerance || (-step).dot(n2_at_q2) >= -tolerance {
         return None;
     }
-    if strip.normal.cross(n1_at_q1).length() <= parallel
-        || strip.normal.cross(n2_at_q2).length() <= parallel
-    {
+    if strip.normal.cross(n1_at_q1).length() <= parallel || strip.normal.cross(n2_at_q2).length() <= parallel {
         return None;
     }
     let mid = (0.5 * (q1.0 + q2.0), 0.5 * (q1.1 + q2.1));
     let eval_branch = |dist: f64, branch: f64| -> Option<(f64, f64)> {
         match (n1, n2) {
-            (
-                MeridianCurve::Line(l),
-                MeridianCurve::Circle {
-                    z_c,
-                    radius,
-                    outward,
-                },
-            )
-            | (
-                MeridianCurve::Circle {
-                    z_c,
-                    radius,
-                    outward,
-                },
-                MeridianCurve::Line(l),
-            ) => line_circle_branch(l, z_c, radius, outward, dist, branch, tolerance),
-            (
-                MeridianCurve::Circle {
-                    z_c: z1,
-                    radius: r1,
-                    outward: o1,
-                },
-                MeridianCurve::Circle {
-                    z_c: z2,
-                    radius: r2,
-                    outward: o2,
-                },
-            ) => (branch > 0.0)
-                .then(|| circle_circle_meet((z1, r1, o1), (z2, r2, o2), dist, tolerance))
-                .flatten(),
+            (MeridianCurve::Line(l), MeridianCurve::Circle { z_c, radius, outward })
+            | (MeridianCurve::Circle { z_c, radius, outward }, MeridianCurve::Line(l)) => {
+                line_circle_branch(l, z_c, radius, outward, dist, branch, tolerance)
+            }
+            (MeridianCurve::Circle { z_c: z1, radius: r1, outward: o1 }, MeridianCurve::Circle { z_c: z2, radius: r2, outward: o2 }) => {
+                (branch > 0.0).then(|| circle_circle_meet((z1, r1, o1), (z2, r2, o2), dist, tolerance)).flatten()
+            }
             (MeridianCurve::Line(_), MeridianCurve::Line(_)) => None,
         }
     };
@@ -665,8 +561,7 @@ fn closed_curved_section(
     // For a line neighbour beside a sphere, also confirm that the strip's inset crossing with
     // the line neighbour is no longer strictly inside the sphere's material side.
     match (n1, n2) {
-        (MeridianCurve::Line(l), c @ MeridianCurve::Circle { .. })
-        | (c @ MeridianCurve::Circle { .. }, MeridianCurve::Line(l)) => {
+        (MeridianCurve::Line(l), c @ MeridianCurve::Circle { .. }) | (c @ MeridianCurve::Circle { .. }, MeridianCurve::Line(l)) => {
             let p_meet_l = line_line_meet(strip, l, d)?;
             if c.signed_distance(p_meet_l, d)? < -tolerance {
                 return None;
@@ -681,15 +576,7 @@ fn closed_curved_section(
 /// stored as a surface of revolution or procedural blend) as a coaxial meridian line through
 /// its two rail points `q1` and `q2`, proved on the exact implicit cone or plane via
 /// [`lies_on`].
-fn certified_meridian_plane(
-    k: &Kernel,
-    b: &Brep,
-    f: FaceId,
-    origin: Point3,
-    axis: Vec3,
-    q1: (f64, f64),
-    q2: (f64, f64),
-) -> Result<Option<Plane>> {
+fn certified_meridian_plane(k: &Kernel, b: &Brep, f: FaceId, origin: Point3, axis: Vec3, q1: (f64, f64), q2: (f64, f64)) -> Result<Option<Plane>> {
     let tolerance = b.tolerance();
     let (dr, dz) = (q2.0 - q1.0, q2.1 - q1.1);
     let len = det::hypot(dr, dz);
@@ -699,17 +586,9 @@ fn certified_meridian_plane(
     let (nx, nz) = (-dz / len, dr / len);
     let c = nx * q1.0 + nz * q1.1;
     let implicit = if dz.abs() <= crate::math::EFF_ZERO * (1.0 + len) {
-        Implicit::Plane {
-            origin: origin + axis * q1.1,
-            normal: axis,
-        }
+        Implicit::Plane { origin: origin + axis * q1.1, normal: axis }
     } else {
-        Implicit::Cone {
-            origin: origin + axis * q1.1,
-            axis,
-            radius: q1.0,
-            tan_angle: dr / dz,
-        }
+        Implicit::Cone { origin: origin + axis * q1.1, axis, radius: q1.0, tan_angle: dr / dz }
     };
     let Some(surface) = face2::surface(b, f)? else {
         return Ok(None);
@@ -722,8 +601,7 @@ fn certified_meridian_plane(
     if !extra.is_finite() || extra < 0.0 || extra > tolerance {
         return Ok(None);
     }
-    let on = lies_on(&form, &implicit)?
-        || off_surface_bound(&form, &implicit, &form)?.is_some_and(|bound| bound <= tolerance);
+    let on = lies_on(&form, &implicit)? || off_surface_bound(&form, &implicit, &form)?.is_some_and(|bound| bound <= tolerance);
     if !on {
         return Ok(None);
     }
@@ -737,11 +615,7 @@ fn certified_meridian_plane(
         Err(e) if e.is_unported_or_cancelled() => return Err(e),
         Err(_) => return Ok(None),
     };
-    let sense = if b.faceuse(fu)?.orientation == OrientType::Same {
-        1.0
-    } else {
-        -1.0
-    };
+    let sense = if b.faceuse(fu)?.orientation == OrientType::Same { 1.0 } else { -1.0 };
     let from = at - origin;
     let height = from.dot(axis);
     let radial = from - axis * height;
@@ -756,10 +630,7 @@ fn certified_meridian_plane(
         return Ok(None);
     }
     let sign = out.signum();
-    Ok(Some(Plane {
-        origin: Point3::new(nx * c, 0.0, nz * c),
-        normal: Vec3::new(sign * nx, 0.0, sign * nz),
-    }))
+    Ok(Some(Plane { origin: Point3::new(nx * c, 0.0, nz * c), normal: Vec3::new(sign * nx, 0.0, sign * nz) }))
 }
 
 /// Where the first of `faces` is a surface of revolution between the other two, all three
@@ -771,22 +642,13 @@ fn certified_meridian_plane(
 /// # Errors
 ///
 /// Those of the topology queries and the surface evaluations.
-fn closed_section(
-    k: &Kernel,
-    b: &Brep,
-    faces: [FaceId; 3],
-    d: f64,
-    tan_tol_deg: f64,
-) -> Result<Option<f64>> {
+fn closed_section(k: &Kernel, b: &Brep, faces: [FaceId; 3], d: f64, tan_tol_deg: f64) -> Result<Option<f64>> {
     let [p, f1, f2] = faces;
     let Some((origin, axis)) = band_axis(b, faces)? else {
         return Ok(None);
     };
     let ang_tol = Meridian::axis_tol(b, &faces, origin, b.tolerance())?;
-    let (Some(c1), Some(c2)) = (
-        meridian_curve(k, b, f1, origin, axis, ang_tol)?,
-        meridian_curve(k, b, f2, origin, axis, ang_tol)?,
-    ) else {
+    let (Some(c1), Some(c2)) = (meridian_curve(k, b, f1, origin, axis, ang_tol)?, meridian_curve(k, b, f2, origin, axis, ang_tol)?) else {
         return Ok(None);
     };
     let parallel = det::sin(tan_tol_deg.to_radians());
@@ -795,10 +657,7 @@ fn closed_section(
     let strip = if let Some(line) = meridian_plane(k, b, p, origin, axis, ang_tol)? {
         line
     } else {
-        let (Some(q1), Some(q2)) = (
-            rail_meridian_point(k, b, p, f1, origin, axis)?,
-            rail_meridian_point(k, b, p, f2, origin, axis)?,
-        ) else {
+        let (Some(q1), Some(q2)) = (rail_meridian_point(k, b, p, f1, origin, axis)?, rail_meridian_point(k, b, p, f2, origin, axis)?) else {
             return Ok(None);
         };
         let Some(line) = certified_meridian_plane(k, b, p, origin, axis, q1, q2)? else {
@@ -811,17 +670,12 @@ fn closed_section(
         let (q1, q2) = if let Some(cached) = rails_cache {
             cached
         } else {
-            let (Some(q1), Some(q2)) = (
-                rail_meridian_point(k, b, p, f1, origin, axis)?,
-                rail_meridian_point(k, b, p, f2, origin, axis)?,
-            ) else {
+            let (Some(q1), Some(q2)) = (rail_meridian_point(k, b, p, f1, origin, axis)?, rail_meridian_point(k, b, p, f2, origin, axis)?) else {
                 return Ok(None);
             };
             (q1, q2)
         };
-        return Ok(closed_curved_section(
-            strip, c1, c2, q1, q2, d, parallel, tolerance,
-        ));
+        return Ok(closed_curved_section(strip, c1, c2, q1, q2, d, parallel, tolerance));
     };
     // N1' and N2' meet, and neither meets the band within the tangency tolerance
     if [(n1, n2), (strip, n1), (strip, n2)].iter().any(|(a, b)| {
@@ -831,21 +685,13 @@ fn closed_section(
         return Ok(None);
     }
     // the face's two circles, and the neighbours' ridge before the inset, lie off the axis
-    let off_axis = [
-        crossing_radius(strip, n1, 0.0),
-        crossing_radius(strip, n2, 0.0),
-        crossing_radius(n1, n2, 0.0),
-    ]
-    .iter()
-    .all(|r| r.is_some_and(|r| r > tolerance));
+    let off_axis = [crossing_radius(strip, n1, 0.0), crossing_radius(strip, n2, 0.0), crossing_radius(n1, n2, 0.0)]
+        .iter()
+        .all(|r| r.is_some_and(|r| r > tolerance));
     if !off_axis {
         return Ok(None);
     }
-    let (Some(rail_1), Some(rail_2), Some(ridge)) = (
-        rail_from(strip, n1, n2),
-        rail_from(strip, n2, n1),
-        ridge_outside(strip, n1, n2, d),
-    ) else {
+    let (Some(rail_1), Some(rail_2), Some(ridge)) = (rail_from(strip, n1, n2), rail_from(strip, n2, n1), ridge_outside(strip, n1, n2, d)) else {
         return Ok(None);
     };
     // both circles convex, and the neighbours' ridge on the face's inset or inside it
@@ -863,14 +709,7 @@ fn closed_section(
 /// # Errors
 ///
 /// Those of the topology queries and the surface evaluations.
-pub(super) fn band(
-    k: &Kernel,
-    b: &Brep,
-    p: FaceId,
-    d: f64,
-    tan_tol_deg: f64,
-    unmoved: &[FaceId],
-) -> Result<Option<[FaceId; 2]>> {
+pub(super) fn band(k: &Kernel, b: &Brep, p: FaceId, d: f64, tan_tol_deg: f64, unmoved: &[FaceId]) -> Result<Option<[FaceId; 2]>> {
     // the face is on the body's outside, as a strip is
     let Some(fu) = face2::outer_faceuse(b, p)? else {
         return Ok(None);
@@ -914,8 +753,8 @@ pub(super) fn band(
 
 #[cfg(test)]
 mod tests {
-    use super::{crossing_radius, rail_from, ridge_outside, Plane};
-    use crate::math::{det, Point3, Vec3};
+    use super::{Plane, crossing_radius, rail_from, ridge_outside};
+    use crate::math::{Point3, Vec3, det};
 
     /// A 0.5 chamfer between the wall x = 0 (material at x > 0) and the top z = 0
     /// (material below): its plane through (0, 0, -0.5) and (0.5, 0, 0). Each rail is 0.5
@@ -926,18 +765,9 @@ mod tests {
     #[test]
     fn a_chamfers_ridge_reaches_its_inset_where_the_strip_closes() {
         let s = std::f64::consts::FRAC_1_SQRT_2;
-        let strip = Plane {
-            origin: Point3::new(0.25, 3.0, -0.25),
-            normal: Vec3::new(-s, 0.0, s),
-        };
-        let wall = Plane {
-            origin: Point3::new(0.0, 1.0, -4.0),
-            normal: Vec3::new(-1.0, 0.0, 0.0),
-        };
-        let top = Plane {
-            origin: Point3::new(7.0, -2.0, 0.0),
-            normal: Vec3::new(0.0, 0.0, 1.0),
-        };
+        let strip = Plane { origin: Point3::new(0.25, 3.0, -0.25), normal: Vec3::new(-s, 0.0, s) };
+        let wall = Plane { origin: Point3::new(0.0, 1.0, -4.0), normal: Vec3::new(-1.0, 0.0, 0.0) };
+        let top = Plane { origin: Point3::new(7.0, -2.0, 0.0), normal: Vec3::new(0.0, 0.0, 1.0) };
         for (near, far) in [(wall, top), (top, wall)] {
             let got = rail_from(strip, near, far).unwrap();
             assert!((got + 0.5).abs() < 1e-14, "{got}");
@@ -963,18 +793,9 @@ mod tests {
     #[test]
     fn a_ridge_far_outside_a_strip_between_nearly_parallel_faces_is_measured_as_such() {
         let (c, s) = (9999.0 / 10001.0, 200.0 / 10001.0);
-        let strip = Plane {
-            origin: Point3::new(0.0, 0.0, 0.0),
-            normal: Vec3::new(0.0, 0.0, 1.0),
-        };
-        let left = Plane {
-            origin: Point3::new(-1.0, 0.0, 0.0),
-            normal: Vec3::new(-c, 0.0, s),
-        };
-        let right = Plane {
-            origin: Point3::new(1.0, 0.0, 0.0),
-            normal: Vec3::new(c, 0.0, s),
-        };
+        let strip = Plane { origin: Point3::new(0.0, 0.0, 0.0), normal: Vec3::new(0.0, 0.0, 1.0) };
+        let left = Plane { origin: Point3::new(-1.0, 0.0, 0.0), normal: Vec3::new(-c, 0.0, s) };
+        let right = Plane { origin: Point3::new(1.0, 0.0, 0.0), normal: Vec3::new(c, 0.0, s) };
         let tau = 1e-6;
         let d = (c - tau / 4.0) / (1.0 - s);
         let got = ridge_outside(strip, left, right, d).unwrap();
@@ -994,18 +815,9 @@ mod tests {
     #[test]
     fn a_base_between_flanks_leaning_together_is_no_strip_of_their_wedge() {
         let r = 181f64.sqrt();
-        let base = Plane {
-            origin: Point3::new(0.0, 0.0, 15.0),
-            normal: Vec3::new(0.0, -1.0, 0.0),
-        };
-        let left = Plane {
-            origin: Point3::new(-10.0, 0.0, 0.0),
-            normal: Vec3::new(-10.0 / r, 9.0 / r, 0.0),
-        };
-        let right = Plane {
-            origin: Point3::new(10.0, 0.0, 0.0),
-            normal: Vec3::new(10.0 / r, 9.0 / r, 0.0),
-        };
+        let base = Plane { origin: Point3::new(0.0, 0.0, 15.0), normal: Vec3::new(0.0, -1.0, 0.0) };
+        let left = Plane { origin: Point3::new(-10.0, 0.0, 0.0), normal: Vec3::new(-10.0 / r, 9.0 / r, 0.0) };
+        let right = Plane { origin: Point3::new(10.0, 0.0, 0.0), normal: Vec3::new(10.0 / r, 9.0 / r, 0.0) };
         for d in [0.0, 1.5, 3.0, 50.0] {
             assert!(ridge_outside(base, left, right, d).is_none(), "{d}");
             assert!(ridge_outside(base, right, left, d).is_none(), "{d}");
@@ -1023,18 +835,9 @@ mod tests {
     /// are one, of radius 14.
     #[test]
     fn a_rim_chamfers_ridge_reaches_its_inset_where_its_circles_are_one() {
-        let cone = Plane {
-            origin: Point3::new(17.0, 0.0, 30.0),
-            normal: Vec3::new(0.8, 0.0, 0.6),
-        };
-        let top = Plane {
-            origin: Point3::new(0.0, 0.0, 30.0),
-            normal: Vec3::new(0.0, 0.0, 1.0),
-        };
-        let side = Plane {
-            origin: Point3::new(20.0, 0.0, 0.0),
-            normal: Vec3::new(1.0, 0.0, 0.0),
-        };
+        let cone = Plane { origin: Point3::new(17.0, 0.0, 30.0), normal: Vec3::new(0.8, 0.0, 0.6) };
+        let top = Plane { origin: Point3::new(0.0, 0.0, 30.0), normal: Vec3::new(0.0, 0.0, 1.0) };
+        let side = Plane { origin: Point3::new(20.0, 0.0, 0.0), normal: Vec3::new(1.0, 0.0, 0.0) };
         for d in [0.0, 5.9, 6.0, 6.5, 10.0] {
             for (n1, n2) in [(top, side), (side, top)] {
                 let got = ridge_outside(cone, n1, n2, d).unwrap();
@@ -1061,7 +864,7 @@ mod tests {
     /// inset; at `d = 1.0, 1.5, 2.0, 3.0` the chamfer has closed and returns `r_ridge`.
     #[test]
     fn closed_curved_section_eliminates_ball_pocket_rim_chamfer_past_collapse() {
-        use super::{closed_curved_section, MeridianCurve};
+        use super::{MeridianCurve, closed_curved_section};
 
         let r = 6.0_f64;
         let q1 = (6.5_f64, 0.0_f64);
@@ -1070,27 +873,16 @@ mod tests {
         let (dr, dz) = (q1.0 - q2.0, q1.1 - q2.1);
         let len = det::hypot(dr, dz);
         // Outward normal points up and into the pocket (`(-dz, dr) / len`).
-        let strip = Plane {
-            origin: Point3::new(q1.0, 0.0, q1.1),
-            normal: Vec3::new(-dz / len, 0.0, dr / len),
-        };
-        let top = MeridianCurve::Line(Plane {
-            origin: Point3::new(0.0, 0.0, 0.0),
-            normal: Vec3::new(0.0, 0.0, 1.0),
-        });
-        let pocket = MeridianCurve::Circle {
-            z_c: 0.0,
-            radius: r,
-            outward: -1.0,
-        };
+        let strip = Plane { origin: Point3::new(q1.0, 0.0, q1.1), normal: Vec3::new(-dz / len, 0.0, dr / len) };
+        let top = MeridianCurve::Line(Plane { origin: Point3::new(0.0, 0.0, 0.0), normal: Vec3::new(0.0, 0.0, 1.0) });
+        let pocket = MeridianCurve::Circle { z_c: 0.0, radius: r, outward: -1.0 };
         let parallel = det::sin(0.5_f64.to_radians());
         let tol = 1e-6;
 
         assert!(closed_curved_section(strip, top, pocket, q1, q2, 0.9, parallel, tol).is_none());
         for d in [1.0, 1.5, 2.0, 3.0] {
             let want = (r * r + 2.0 * r * d).sqrt();
-            let got = closed_curved_section(strip, top, pocket, q1, q2, d, parallel, tol)
-                .unwrap_or_else(|| panic!("expected collapse at d={d}"));
+            let got = closed_curved_section(strip, top, pocket, q1, q2, d, parallel, tol).unwrap_or_else(|| panic!("expected collapse at d={d}"));
             assert!((got - want).abs() < 1e-12, "d={d}: got={got} want={want}");
             // Neighbour order symmetry.
             let got_rev = closed_curved_section(strip, pocket, top, q2, q1, d, parallel, tol)
@@ -1103,7 +895,7 @@ mod tests {
     /// rim at `r = 8, z = 0`) with a convex rim chamfer, plus concave and collapsed controls.
     #[test]
     fn closed_curved_section_handles_convex_ball_cap_and_rejects_invalid_cases() {
-        use super::{closed_curved_section, MeridianCurve};
+        use super::{MeridianCurve, closed_curved_section};
 
         let z_c = -6.0_f64;
         let r = 10.0_f64;
@@ -1116,19 +908,9 @@ mod tests {
         let (dr, dz) = (q2.0 - q1.0, q2.1 - q1.1);
         let len = det::hypot(dr, dz);
         // Outward normal points up and right (`(-dz, dr) / len`).
-        let strip = Plane {
-            origin: Point3::new(q1.0, 0.0, q1.1),
-            normal: Vec3::new(-dz / len, 0.0, dr / len),
-        };
-        let top = MeridianCurve::Line(Plane {
-            origin: Point3::new(0.0, 0.0, 0.0),
-            normal: Vec3::new(0.0, 0.0, 1.0),
-        });
-        let ball = MeridianCurve::Circle {
-            z_c,
-            radius: r,
-            outward: 1.0,
-        };
+        let strip = Plane { origin: Point3::new(q1.0, 0.0, q1.1), normal: Vec3::new(-dz / len, 0.0, dr / len) };
+        let top = MeridianCurve::Line(Plane { origin: Point3::new(0.0, 0.0, 0.0), normal: Vec3::new(0.0, 0.0, 1.0) });
+        let ball = MeridianCurve::Circle { z_c, radius: r, outward: 1.0 };
         let parallel = det::sin(0.5_f64.to_radians());
         let tol = 1e-6;
 
@@ -1142,14 +924,8 @@ mod tests {
         // still meets; `d = 10` collapses the ball completely) is refused.
         assert!(closed_curved_section(strip, top, ball, q1, q2, 10.0, parallel, tol).is_none());
         // Flipping `outward` to `-1` makes q1/q2 non-convex -> refused.
-        let wrong_side = MeridianCurve::Circle {
-            z_c,
-            radius: r,
-            outward: -1.0,
-        };
-        assert!(
-            closed_curved_section(strip, top, wrong_side, q1, q2, 2.0, parallel, tol).is_none()
-        );
+        let wrong_side = MeridianCurve::Circle { z_c, radius: r, outward: -1.0 };
+        assert!(closed_curved_section(strip, top, wrong_side, q1, q2, 2.0, parallel, tol).is_none());
 
         // Concave sphere rail whose rail points still pass the position tests: top plane
         // `z = 0` (material below), cavity sphere `R = 10` centred at `z_c = -6`, strip
@@ -1159,39 +935,18 @@ mod tests {
         let c_q2 = (6.0_f64, -14.0_f64);
         let (cdr, cdz) = (c_q1.0 - c_q2.0, c_q1.1 - c_q2.1);
         let clen = det::hypot(cdr, cdz);
-        let concave_strip = Plane {
-            origin: Point3::new(c_q1.0, 0.0, c_q1.1),
-            normal: Vec3::new(-cdz / clen, 0.0, cdr / clen),
-        };
-        assert!(closed_curved_section(
-            concave_strip,
-            top,
-            wrong_side,
-            c_q1,
-            c_q2,
-            2.0,
-            parallel,
-            tol
-        )
-        .is_none());
+        let concave_strip = Plane { origin: Point3::new(c_q1.0, 0.0, c_q1.1), normal: Vec3::new(-cdz / clen, 0.0, cdr / clen) };
+        assert!(closed_curved_section(concave_strip, top, wrong_side, c_q1, c_q2, 2.0, parallel, tol).is_none());
     }
 
     /// Two coaxial solid spheres (`z_c = 0` and `z_c = 12`, both `R = 10`, meeting at
     /// `q0 = (8, 6)`) with a convex waist chamfer eliminated once inset consumes it.
     #[test]
     fn closed_curved_section_handles_two_coaxial_spheres() {
-        use super::{closed_curved_section, MeridianCurve};
+        use super::{MeridianCurve, closed_curved_section};
 
-        let s1 = MeridianCurve::Circle {
-            z_c: 0.0,
-            radius: 10.0,
-            outward: 1.0,
-        };
-        let s2 = MeridianCurve::Circle {
-            z_c: 12.0,
-            radius: 10.0,
-            outward: 1.0,
-        };
+        let s1 = MeridianCurve::Circle { z_c: 0.0, radius: 10.0, outward: 1.0 };
+        let s2 = MeridianCurve::Circle { z_c: 12.0, radius: 10.0, outward: 1.0 };
         // Symmetrical chamfer across their convex rim q0 = (8, 6): rails at z = 5.5 and z = 6.5
         // (wait: for two overlapping balls, material is their intersection, so the rim at (8, 6)
         // is convex!).
@@ -1201,10 +956,7 @@ mod tests {
         let z2 = 6.5_f64;
         let q2 = ((100.0_f64 - z2 * z2).sqrt(), z2);
         // Strip is vertical cylinder at r = q1.0 = q2.0 = sqrt(57.75), outward normal (+1, 0).
-        let strip = Plane {
-            origin: Point3::new(q1.0, 0.0, 6.0),
-            normal: Vec3::new(1.0, 0.0, 0.0),
-        };
+        let strip = Plane { origin: Point3::new(q1.0, 0.0, 6.0), normal: Vec3::new(1.0, 0.0, 0.0) };
         let parallel = det::sin(0.5_f64.to_radians());
         let tol = 1e-6;
 

@@ -53,9 +53,7 @@ use crate::nurbs::geom::Rectangle;
 use crate::nurbs::srf_basic::{Direction, Surface as Nurb};
 use crate::nurbs::srf_tool::p1::{extract_patch, insert_knots};
 use crate::offset::construction::sheets::certified_offset;
-use crate::surface::bspline_coincide::{
-    certify_nurbs_full_coincidence_map, certify_nurbs_within_tolerance,
-};
+use crate::surface::bspline_coincide::{certify_nurbs_full_coincidence_map, certify_nurbs_within_tolerance};
 use crate::surface::face_evaluation as fe;
 use crate::surface::face_surface::FaceSurface;
 use crate::surface::implicit::{AnalyticSupport, Implicit};
@@ -139,15 +137,7 @@ fn touches_square(c: Point3, contact: Point3, n: Vec3) -> bool {
 /// [`SolidError::InvalidInput`] for a `reach` or `slack` that is not finite and positive, or a
 /// side whose `outward` is not `1` or `-1`; `NotConverged` past [`MAX_BALL_STEPS`]; those of the
 /// evaluations and of the nearest-point searches.
-pub fn medial_ball(
-    k: &Kernel,
-    a: &Side<'_>,
-    uv: [f64; 2],
-    b: &Side<'_>,
-    guess: [f64; 2],
-    reach: f64,
-    slack: f64,
-) -> Result<Option<Ball>> {
+pub fn medial_ball(k: &Kernel, a: &Side<'_>, uv: [f64; 2], b: &Side<'_>, guess: [f64; 2], reach: f64, slack: f64) -> Result<Option<Ball>> {
     let bad = |reason| SolidError::invalid_input(OP_BALL, reason);
     if !(reach.is_finite() && reach > 0.0 && slack.is_finite() && slack > 0.0) {
         return Err(bad("a reach and a slack that are finite and positive"));
@@ -197,26 +187,11 @@ pub fn medial_ball(
         }
         // g' = e . inward - 1, e the unit vector from the foot to the centre (the centre moves
         // along `inward`, and the distance grows at the rate it moves away from the foot)
-        let slope = if foot.distance > 0.0 {
-            ((c - foot.point) * (1.0 / foot.distance)).dot(inward) - 1.0
-        } else {
-            -1.0
-        };
-        let newton = if slope < -f64::EPSILON {
-            r - g / slope
-        } else {
-            f64::NAN
-        };
-        r = if newton > lo && newton < hi {
-            newton
-        } else {
-            0.5 * (lo + hi)
-        };
+        let slope = if foot.distance > 0.0 { ((c - foot.point) * (1.0 / foot.distance)).dot(inward) - 1.0 } else { -1.0 };
+        let newton = if slope < -f64::EPSILON { r - g / slope } else { f64::NAN };
+        r = if newton > lo && newton < hi { newton } else { 0.5 * (lo + hi) };
     }
-    Err(SolidError::NotConverged {
-        operation: OP_BALL,
-        iterations: MAX_BALL_STEPS,
-    })
+    Err(SolidError::NotConverged { operation: OP_BALL, iterations: MAX_BALL_STEPS })
 }
 
 /// How a wall's two faces relate ([`offset_relation`]).
@@ -250,9 +225,7 @@ impl Relation {
     #[must_use]
     pub const fn thickness(&self) -> Option<(f64, f64)> {
         match *self {
-            Self::Exact { thickness, bound } | Self::Certified { thickness, bound } => {
-                Some((thickness, bound))
-            }
+            Self::Exact { thickness, bound } | Self::Certified { thickness, bound } => Some((thickness, bound)),
             Self::Unproved => None,
         }
     }
@@ -276,80 +249,34 @@ pub fn analytic_thickness(k: &Kernel, a: &Surface, b: &Surface) -> Option<f64> {
 /// radii differ), `slope` the sine of the angle between the normals or axes (and the cones'
 /// tangents' difference). Both are 0 for surfaces aligned exactly.
 fn analytic_wall(k: &Kernel, a: &Surface, b: &Surface) -> Option<(f64, [f64; 2])> {
-    let (ia, ib) = (
-        AnalyticSupport::of(a)?.implicit(),
-        AnalyticSupport::of(b)?.implicit(),
-    );
+    let (ia, ib) = (AnalyticSupport::of(a)?.implicit(), AnalyticSupport::of(b)?.implicit());
     let tol = k.tolerances;
     let sin_tol = det::sin(tol.ang_tol_rad());
     let zone = tol.zone_tol_3d;
     let parallel = |x: Vec3, y: Vec3| x.cross(y).length() <= sin_tol;
     let thickness: (f64, [f64; 2]) = match (ia, ib) {
-        (
-            Implicit::Plane {
-                origin: oa,
-                normal: na,
-            },
-            Implicit::Plane {
-                normal: nb,
-                origin: ob,
-            },
-        ) if parallel(na, nb) => ((ob - oa).dot(na).abs(), [0.0, na.cross(nb).length()]),
-        (
-            Implicit::Cone {
-                origin: oa,
-                axis: aa,
-                radius: ra,
-                tan_angle: ta,
-            },
-            Implicit::Cone {
-                origin: ob,
-                axis: ab,
-                radius: rb,
-                tan_angle: tb,
-            },
-        ) if parallel(aa, ab) && (ob - oa).cross(aa).length() <= zone => {
+        (Implicit::Plane { origin: oa, normal: na }, Implicit::Plane { normal: nb, origin: ob }) if parallel(na, nb) => {
+            ((ob - oa).dot(na).abs(), [0.0, na.cross(nb).length()])
+        }
+        (Implicit::Cone { origin: oa, axis: aa, radius: ra, tan_angle: ta }, Implicit::Cone { origin: ob, axis: ab, radius: rb, tan_angle: tb })
+            if parallel(aa, ab) && (ob - oa).cross(aa).length() <= zone =>
+        {
             // b's radius along a's axis, measured from a's origin: rb + tb ((oa - ob) . ab) + s tb h
             let s = if aa.dot(ab) < 0.0 { -1.0 } else { 1.0 };
             if (s * tb - ta).abs() > sin_tol {
                 return None;
             }
             let rb_at_oa = rb + tb * (oa - ob).dot(ab);
-            (
-                (rb_at_oa - ra).abs() / (1.0 + ta * ta).sqrt(),
-                [
-                    (ob - oa).cross(aa).length(),
-                    aa.cross(ab).length() + (s * tb - ta).abs(),
-                ],
-            )
+            ((rb_at_oa - ra).abs() / (1.0 + ta * ta).sqrt(), [(ob - oa).cross(aa).length(), aa.cross(ab).length() + (s * tb - ta).abs()])
         }
-        (
-            Implicit::Sphere {
-                centre: ca,
-                radius: ra,
-            },
-            Implicit::Sphere {
-                centre: cb,
-                radius: rb,
-            },
-        ) if (ca - cb).length() <= zone => ((ra - rb).abs(), [(ca - cb).length(), 0.0]),
-        (
-            Implicit::Torus {
-                centre: ca,
-                axis: aa,
-                major: ma,
-                minor: na,
-            },
-            Implicit::Torus {
-                centre: cb,
-                axis: ab,
-                major: mb,
-                minor: nb,
-            },
-        ) if (ca - cb).length() <= zone && parallel(aa, ab) && (ma - mb).abs() <= zone => (
-            (na - nb).abs(),
-            [(ca - cb).length() + (ma - mb).abs(), aa.cross(ab).length()],
-        ),
+        (Implicit::Sphere { centre: ca, radius: ra }, Implicit::Sphere { centre: cb, radius: rb }) if (ca - cb).length() <= zone => {
+            ((ra - rb).abs(), [(ca - cb).length(), 0.0])
+        }
+        (Implicit::Torus { centre: ca, axis: aa, major: ma, minor: na }, Implicit::Torus { centre: cb, axis: ab, major: mb, minor: nb })
+            if (ca - cb).length() <= zone && parallel(aa, ab) && (ma - mb).abs() <= zone =>
+        {
+            ((na - nb).abs(), [(ca - cb).length() + (ma - mb).abs(), aa.cross(ab).length()])
+        }
         _ => return None,
     };
     let (t, terms) = thickness;
@@ -423,22 +350,10 @@ pub fn mid_revolution(surface: &Implicit, mid: Point3, along: [f64; 2]) -> Optio
             (radius > 0.0 && radius.is_finite()).then_some(Revolution {
                 origin: centre,
                 axis: Vec3::Z,
-                profile: Profile::Arc {
-                    centre,
-                    normal: Vec3::X,
-                    reference: Vec3::Z,
-                    radius,
-                    start: 0.0,
-                    end: PI,
-                },
+                profile: Profile::Arc { centre, normal: Vec3::X, reference: Vec3::Z, radius, start: 0.0, end: PI },
             })
         }
-        Implicit::Cone {
-            origin,
-            axis,
-            tan_angle,
-            ..
-        } => {
+        Implicit::Cone { origin, axis, tan_angle, .. } => {
             let d = mid - origin;
             let s = d.dot(axis);
             let (rho, out) = (d - axis * s).length_and_unit()?;
@@ -454,21 +369,9 @@ pub fn mid_revolution(surface: &Implicit, mid: Point3, along: [f64; 2]) -> Optio
                 return None;
             }
             let at = |x: f64| origin + axis * x + out * (r0 + tan_angle * x).max(0.0);
-            Some(Revolution {
-                origin,
-                axis,
-                profile: Profile::Line {
-                    start: at(x0),
-                    end: at(x1),
-                },
-            })
+            Some(Revolution { origin, axis, profile: Profile::Line { start: at(x0), end: at(x1) } })
         }
-        Implicit::Torus {
-            centre,
-            axis,
-            major,
-            ..
-        } => {
+        Implicit::Torus { centre, axis, major, .. } => {
             let d = mid - centre;
             let h = d.dot(axis);
             let (rho, out) = (d - axis * h).length_and_unit()?;
@@ -476,14 +379,7 @@ pub fn mid_revolution(surface: &Implicit, mid: Point3, along: [f64; 2]) -> Optio
             (minor > 0.0 && minor < major).then_some(Revolution {
                 origin: centre,
                 axis,
-                profile: Profile::Arc {
-                    centre: centre + out * major,
-                    normal: out.cross(axis),
-                    reference: out,
-                    radius: minor,
-                    start: 0.0,
-                    end: TAU,
-                },
+                profile: Profile::Arc { centre: centre + out * major, normal: out.cross(axis), reference: out, radius: minor, start: 0.0, end: TAU },
             })
         }
         Implicit::Plane { .. } => None,
@@ -493,13 +389,7 @@ pub fn mid_revolution(surface: &Implicit, mid: Point3, along: [f64; 2]) -> Optio
 /// The diagonal of the box that holds both sides' surfaces over their parameter boxes (certified
 /// boxes): a span no two points of the wall lie farther apart than. `None` where a box is refused.
 fn span(k: &Kernel, a: &Side<'_>, b: &Side<'_>) -> Option<f64> {
-    let boxed = |s: &Side<'_>| {
-        s.face
-            .surface
-            .certified_bounding_box(k, &s.face.uv_domain)
-            .ok()
-            .flatten()
-    };
+    let boxed = |s: &Side<'_>| s.face.surface.certified_bounding_box(k, &s.face.uv_domain).ok().flatten();
     let both = boxed(a)?.union(&boxed(b)?);
     let d = (both.max - both.min).length();
     d.is_finite().then_some(d)
@@ -526,25 +416,14 @@ fn patch(k: &Kernel, s: &Surface, box_: &Extent2d) -> Option<Nurb> {
         }
     }
     let nurb = form.gw_nurb()?;
-    extract_patch(
-        nurb,
-        Rectangle {
-            ul: box_.u_min(),
-            ur: box_.u_max(),
-            vb: box_.v_min(),
-            vt: box_.v_max(),
-        },
-    )
-    .ok()
+    extract_patch(nurb, Rectangle { ul: box_.u_min(), ur: box_.u_max(), vb: box_.v_min(), vt: box_.v_max() }).ok()
 }
 
 /// The distinct knots strictly inside `knots` (a clamped knot vector), carried by the affine map
 /// of its ends onto `to`, that `to` (another clamped vector) does not already have: what refines
 /// `to`'s surface to break wherever `knots`' does.
 fn knots_to_add(knots: &[f64], to: &[f64]) -> Vec<f64> {
-    let (Some(&a0), Some(&a1), Some(&b0), Some(&b1)) =
-        (knots.first(), knots.last(), to.first(), to.last())
-    else {
+    let (Some(&a0), Some(&a1), Some(&b0), Some(&b1)) = (knots.first(), knots.last(), to.first(), to.last()) else {
         return Vec::new();
     };
     if !(a1 > a0 && b1 > b0) {
@@ -603,11 +482,7 @@ fn aligned(g: &Nurb, b: &Nurb) -> Option<Nurb> {
             let Some(at) = corners(&c) else {
                 continue;
             };
-            let gap: f64 = target
-                .iter()
-                .zip(&at)
-                .map(|(x, y)| (*x - *y).length())
-                .sum();
+            let gap: f64 = target.iter().zip(&at).map(|(x, y)| (*x - *y).length()).sum();
             if best.as_ref().is_none_or(|(least, _)| gap < *least) {
                 best = Some((gap, c));
             }
@@ -628,10 +503,7 @@ const MAX_REFINED_POINTS: usize = 1 << 18;
 /// refined net would hold more than `cap` control points (checked before anything is made), or an
 /// insertion is refused.
 fn with_knots_of(s: &Nurb, other: &Nurb, cap: usize) -> Option<Nurb> {
-    let (u, v) = (
-        knots_to_add(other.u_knots(), s.u_knots()),
-        knots_to_add(other.v_knots(), s.v_knots()),
-    );
+    let (u, v) = (knots_to_add(other.u_knots(), s.u_knots()), knots_to_add(other.v_knots(), s.v_knots()));
     let points = (s.n() + 1 + u.len()).checked_mul(s.m() + 1 + v.len())?;
     if points > cap {
         return None;
@@ -664,13 +536,9 @@ fn one_surface_sense(k: &Kernel, x: &Surface, y: &Surface) -> Option<f64> {
 /// never proved: neither may enter a wall's bound as proved.
 #[must_use]
 pub fn kept_bound_proved(s: &Surface) -> bool {
-    !s.offset_definition()
-        .is_some_and(OffsetDefinition::is_uncertified)
+    !s.offset_definition().is_some_and(OffsetDefinition::is_uncertified)
         && !matches!(s.procedural_blend(), Some(BlendRef::Procedural(pb)) if pb.is_uncertified())
-        && !s
-            .procedural_blend()
-            .and_then(|b| b.foot_blend())
-            .is_some_and(crate::blend::foot_blend::FootBlendDefinition::is_uncertified)
+        && !s.procedural_blend().and_then(|b| b.foot_blend()).is_some_and(crate::blend::foot_blend::FootBlendDefinition::is_uncertified)
 }
 
 /// Proves `s`'s kept bound where it was built with "Certify geometry" off (an offset sheet's or a
@@ -689,9 +557,7 @@ pub fn prove_kept_bound(k: &Kernel, s: &mut Surface) -> Result<bool> {
     let proved = match s.prove_offset_in_place(k) {
         Ok(Some(_)) => Ok(()),
         Ok(None) => match s.kind_mut() {
-            SurfaceKind::ProceduralBlend(pb) if pb.is_uncertified() => {
-                pb.prove_in_place(k).map(|_| ())
-            }
+            SurfaceKind::ProceduralBlend(pb) if pb.is_uncertified() => pb.prove_in_place(k).map(|_| ()),
             _ => Ok(()),
         },
         Err(e) => Err(e),
@@ -719,13 +585,7 @@ fn definition(s: &Surface) -> Option<&OffsetDefinition> {
 /// lie within `budget` and the bounds of `estimate` (the balls' reading), so a relation never
 /// names a wall other than the one the balls found. `None` otherwise, and where no definition
 /// relates the faces: the pair then goes to the proof.
-fn defined_thickness(
-    k: &Kernel,
-    x: &Surface,
-    y: &Surface,
-    estimate: f64,
-    budget: f64,
-) -> Option<(f64, f64)> {
+fn defined_thickness(k: &Kernel, x: &Surface, y: &Surface, estimate: f64, budget: f64) -> Option<(f64, f64)> {
     let bounds = x.certified_bound() + y.certified_bound();
     let mut values: Vec<f64> = Vec::new();
     if let Some(d) = definition(y) {
@@ -751,9 +611,7 @@ fn defined_thickness(
 /// `estimate`. `None` with no values or any other.
 fn agreed(values: &[f64], estimate: f64, budget: f64, bounds: f64) -> Option<f64> {
     let first = *values.first()?;
-    let sound = values
-        .iter()
-        .all(|t| t.is_finite() && *t > 0.0 && (t - first).abs() <= bounds);
+    let sound = values.iter().all(|t| t.is_finite() && *t > 0.0 && (t - first).abs() <= bounds);
     (sound && (first - estimate).abs() <= budget + bounds).then_some(first)
 }
 
@@ -772,33 +630,17 @@ fn agreed(values: &[f64], estimate: f64, budget: f64, bounds: f64) -> Option<f64
 /// # Errors
 /// [`SolidError::InvalidInput`] for a `thickness` or `budget` that is not finite and positive;
 /// the kernel's cancellation.
-pub fn offset_relation(
-    k: &Kernel,
-    a: &Side<'_>,
-    b: &Side<'_>,
-    thickness: f64,
-    budget: f64,
-) -> Result<Relation> {
+pub fn offset_relation(k: &Kernel, a: &Side<'_>, b: &Side<'_>, thickness: f64, budget: f64) -> Result<Relation> {
     if !(thickness.is_finite() && thickness > 0.0 && budget.is_finite() && budget > 0.0) {
-        return Err(SolidError::invalid_input(
-            OP_RELATION,
-            "a thickness and a budget that are finite and positive",
-        ));
+        return Err(SolidError::invalid_input(OP_RELATION, "a thickness and a budget that are finite and positive"));
     }
     k.check_cancelled(OP_RELATION)?;
     let (sa, sb) = (&a.face.surface, &b.face.surface);
     if let Some((t, [offset, slope])) = analytic_wall(k, sa, sb) {
         // exactly aligned: bound 0; aligned within the tolerances: their effect over the wall
-        let bound = if slope == 0.0 {
-            Some(offset)
-        } else {
-            span(k, a, b).map(|d| offset + slope * d)
-        };
+        let bound = if slope == 0.0 { Some(offset) } else { span(k, a, b).map(|d| offset + slope * d) };
         return Ok(match bound {
-            Some(bound) if (t - thickness).abs() <= budget && bound <= budget => Relation::Exact {
-                thickness: t,
-                bound,
-            },
+            Some(bound) if (t - thickness).abs() <= budget && bound <= budget => Relation::Exact { thickness: t, bound },
             _ => Relation::Unproved,
         });
     }
@@ -808,23 +650,12 @@ pub fn offset_relation(
     }
     if let Some((t, bound)) = defined_thickness(k, sa, sb, thickness, budget) {
         // the definitions' bounds are the relation's: within the budget, or nothing is proved
-        return Ok(if bound <= budget {
-            Relation::Exact {
-                thickness: t,
-                bound,
-            }
-        } else {
-            Relation::Unproved
-        });
+        return Ok(if bound <= budget { Relation::Exact { thickness: t, bound } } else { Relation::Unproved });
     }
     // The proof offsets one face: the one without a kept definition where only one has one (its
     // net is its geometry). Either is sound: the proof bounds distances, and a face's distance
     // from a point moves by at most its own bound when its net stands for its definition.
-    let (a, b) = if sa.procedural_definition().is_some() && sb.procedural_definition().is_none() {
-        (b, a)
-    } else {
-        (a, b)
-    };
+    let (a, b) = if sa.procedural_definition().is_some() && sb.procedural_definition().is_none() { (b, a) } else { (a, b) };
     Ok(match offset_bound(k, a, b.face, thickness, budget)? {
         Some(bound) => Relation::Certified { thickness, bound },
         None => Relation::Unproved,
@@ -844,18 +675,9 @@ pub fn offset_relation(
 /// # Errors
 /// [`SolidError::InvalidInput`] for a `depth` or `budget` that is not finite and positive; the
 /// kernel's cancellation.
-pub fn offset_bound(
-    k: &Kernel,
-    a: &Side<'_>,
-    b: &FaceSurface,
-    depth: f64,
-    budget: f64,
-) -> Result<Option<f64>> {
+pub fn offset_bound(k: &Kernel, a: &Side<'_>, b: &FaceSurface, depth: f64, budget: f64) -> Result<Option<f64>> {
     if !(depth.is_finite() && depth > 0.0 && budget.is_finite() && budget > 0.0) {
-        return Err(SolidError::invalid_input(
-            OP_RELATION,
-            "a depth and a budget that are finite and positive",
-        ));
+        return Err(SolidError::invalid_input(OP_RELATION, "a depth and a budget that are finite and positive"));
     }
     k.check_cancelled(OP_RELATION)?;
     let (sa, sb) = (&a.face.surface, &b.surface);
@@ -883,14 +705,8 @@ pub fn offset_bound(
         return Ok(None);
     };
     // refined to each other's pieces where that stays within the cap; as they are otherwise
-    let refined = with_knots_of(&g.surface, &pb, MAX_REFINED_POINTS).zip(with_knots_of(
-        &pb,
-        &g.surface,
-        MAX_REFINED_POINTS,
-    ));
-    let (rg, rb) = refined
-        .as_ref()
-        .map_or((&g.surface, &pb), |(rg, rb)| (rg, rb));
+    let refined = with_knots_of(&g.surface, &pb, MAX_REFINED_POINTS).zip(with_knots_of(&pb, &g.surface, MAX_REFINED_POINTS));
+    let (rg, rb) = refined.as_ref().map_or((&g.surface, &pb), |(rg, rb)| (rg, rb));
     k.check_cancelled(OP_RELATION)?;
     Ok(certify_nurbs_within_tolerance(rg, rb, left, true).map(|e| g.bound + e + own))
 }

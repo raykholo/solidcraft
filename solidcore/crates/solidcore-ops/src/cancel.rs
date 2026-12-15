@@ -80,10 +80,7 @@ mod tests {
                 inner.cancel();
                 assert!(is_cancelled());
             });
-            assert!(
-                !is_cancelled(),
-                "the inner token does not stop the outer scope"
-            );
+            assert!(!is_cancelled(), "the inner token does not stop the outer scope");
         });
         assert!(current().is_none());
     }
@@ -93,10 +90,7 @@ mod tests {
         let token = CancelToken::new();
         token.cancel();
         within(&token, || {
-            assert!(matches!(
-                crate::reduce_mesh(&[], &[], None, 0),
-                Err(crate::Error::Cancelled)
-            ));
+            assert!(matches!(crate::reduce_mesh(&[], &[], None, 0), Err(crate::Error::Cancelled)));
         });
         assert!(crate::reduce_mesh(&[], &[], None, 0).is_ok());
     }

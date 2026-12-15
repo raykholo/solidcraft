@@ -9,13 +9,12 @@
 
 use core::cmp::Ordering;
 
-use cad_geom::interval::{next_down, next_up, norm3_upper, Ivl};
+use cad_geom::interval::{Ivl, next_down, next_up, norm3_upper};
 
 use super::exact_rat::ExactRat;
 use super::{
-    cross3, eval_bez_cell, norm3, scale3, try_vec, AffineMap, BezCell, CellVerdict,
-    CertifiedCoincidence, ExactBoundarySegment, ExactSpanCurve, SurfaceNet, MAX_GRID_CELLS,
-    MAX_PATCH_DEGREE,
+    AffineMap, BezCell, CellVerdict, CertifiedCoincidence, ExactBoundarySegment, ExactSpanCurve, MAX_GRID_CELLS, MAX_PATCH_DEGREE, SurfaceNet,
+    cross3, eval_bez_cell, norm3, scale3, try_vec,
 };
 
 /// Exact control-pole input representation prior to exact `ExactRat` Boehm decomposition.
@@ -25,10 +24,7 @@ pub(super) enum RawPoles {
     Homogeneous(Vec<[f64; 4]>),
     /// Exact Cartesian poles `[x, y, z]` and optional weights `w > 0`, converted to homogeneous
     /// `[x*w, y*w, z*w, w]` inside `ExactRat` with zero floating-point rounding.
-    Cartesian {
-        poles: Vec<[f64; 3]>,
-        weights: Option<Vec<f64>>,
-    },
+    Cartesian { poles: Vec<[f64; 3]>, weights: Option<Vec<f64>> },
 }
 
 impl RawPoles {
@@ -63,19 +59,9 @@ impl RawPoles {
     fn bit_eq_at(&self, i: usize, other: &Self, j: usize) -> bool {
         match (self, other) {
             (Self::Homogeneous(a), Self::Homogeneous(b)) => a.get(i) == b.get(j),
-            (
-                Self::Cartesian {
-                    poles: pa,
-                    weights: wa,
-                },
-                Self::Cartesian {
-                    poles: pb,
-                    weights: wb,
-                },
-            ) => {
+            (Self::Cartesian { poles: pa, weights: wa }, Self::Cartesian { poles: pb, weights: wb }) => {
                 pa.get(i) == pb.get(j)
-                    && wa.as_ref().and_then(|v| v.get(i)).copied().unwrap_or(1.0)
-                        == wb.as_ref().and_then(|v| v.get(j)).copied().unwrap_or(1.0)
+                    && wa.as_ref().and_then(|v| v.get(i)).copied().unwrap_or(1.0) == wb.as_ref().and_then(|v| v.get(j)).copied().unwrap_or(1.0)
             }
             _ => false,
         }
@@ -125,13 +111,7 @@ pub(super) struct ExactAffineMap {
 
 impl ExactAffineMap {
     pub(super) fn identity(swap_uv: bool) -> Self {
-        Self {
-            swap_uv,
-            au: ExactRat::one(),
-            bu: ExactRat::zero(),
-            av: ExactRat::one(),
-            bv: ExactRat::zero(),
-        }
+        Self { swap_uv, au: ExactRat::one(), bu: ExactRat::zero(), av: ExactRat::one(), bv: ExactRat::zero() }
     }
 
     pub(super) fn from_f64_map(map: &AffineMap) -> Option<Self> {
@@ -142,13 +122,7 @@ impl ExactAffineMap {
         if au.is_zero() || av.is_zero() {
             return None;
         }
-        Some(Self {
-            swap_uv: map.swap_uv,
-            au,
-            bu,
-            av,
-            bv,
-        })
+        Some(Self { swap_uv: map.swap_uv, au, bu, av, bv })
     }
 
     /// Untrusted continued-fraction rationalization of a Gauss-Newton proposed `AffineMap`
@@ -162,42 +136,19 @@ impl ExactAffineMap {
         if au.is_zero() || av.is_zero() {
             return None;
         }
-        Some(Self {
-            swap_uv: map.swap_uv,
-            au,
-            bu,
-            av,
-            bv,
-        })
+        Some(Self { swap_uv: map.swap_uv, au, bu, av, bv })
     }
 
-    pub(super) fn dihedral_domain(
-        dom_a: &[ExactRat; 4],
-        dom_b: &[ExactRat; 4],
-        swap_uv: bool,
-        flip_u: bool,
-        flip_v: bool,
-    ) -> Option<Self> {
+    pub(super) fn dihedral_domain(dom_a: &[ExactRat; 4], dom_b: &[ExactRat; 4], swap_uv: bool, flip_u: bool, flip_v: bool) -> Option<Self> {
         let du_a = dom_a[1].sub(&dom_a[0])?;
         let dv_a = dom_a[3].sub(&dom_a[2])?;
         if du_a.signum() <= 0 || dv_a.signum() <= 0 {
             return None;
         }
-        let (target_u, target_v) = if swap_uv {
-            ((&dom_b[2], &dom_b[3]), (&dom_b[0], &dom_b[1]))
-        } else {
-            ((&dom_b[0], &dom_b[1]), (&dom_b[2], &dom_b[3]))
-        };
-        let (tu0, tu1) = if flip_u {
-            (target_u.1, target_u.0)
-        } else {
-            (target_u.0, target_u.1)
-        };
-        let (tv0, tv1) = if flip_v {
-            (target_v.1, target_v.0)
-        } else {
-            (target_v.0, target_v.1)
-        };
+        let (target_u, target_v) =
+            if swap_uv { ((&dom_b[2], &dom_b[3]), (&dom_b[0], &dom_b[1])) } else { ((&dom_b[0], &dom_b[1]), (&dom_b[2], &dom_b[3])) };
+        let (tu0, tu1) = if flip_u { (target_u.1, target_u.0) } else { (target_u.0, target_u.1) };
+        let (tv0, tv1) = if flip_v { (target_v.1, target_v.0) } else { (target_v.0, target_v.1) };
         let au = tu1.sub(tu0)?.div(&du_a)?;
         let bu = tu0.sub(&au.mul(&dom_a[0])?)?;
         let av = tv1.sub(tv0)?.div(&dv_a)?;
@@ -205,13 +156,7 @@ impl ExactAffineMap {
         if au.is_zero() || av.is_zero() {
             return None;
         }
-        Some(Self {
-            swap_uv,
-            au,
-            bu,
-            av,
-            bv,
-        })
+        Some(Self { swap_uv, au, bu, av, bv })
     }
 
     pub(super) fn to_f64_map(&self) -> Option<AffineMap> {
@@ -219,22 +164,10 @@ impl ExactAffineMap {
         let bu = self.bu.to_f64_approx();
         let av = self.av.to_f64_approx();
         let bv = self.bv.to_f64_approx();
-        if !(au.is_finite()
-            && bu.is_finite()
-            && av.is_finite()
-            && bv.is_finite()
-            && au != 0.0
-            && av != 0.0)
-        {
+        if !(au.is_finite() && bu.is_finite() && av.is_finite() && bv.is_finite() && au != 0.0 && av != 0.0) {
             return None;
         }
-        Some(AffineMap {
-            swap_uv: self.swap_uv,
-            au,
-            bu,
-            av,
-            bv,
-        })
+        Some(AffineMap { swap_uv: self.swap_uv, au, bu, av, bv })
     }
 
     fn apply_u(&self, u: &ExactRat) -> Option<ExactRat> {
@@ -254,25 +187,14 @@ impl ExactAffineMap {
     }
 
     fn pullback_rect(&self, dom_b: &[ExactRat; 4]) -> Option<[ExactRat; 4]> {
-        let (bu_range, bv_range) = if self.swap_uv {
-            ((&dom_b[2], &dom_b[3]), (&dom_b[0], &dom_b[1]))
-        } else {
-            ((&dom_b[0], &dom_b[1]), (&dom_b[2], &dom_b[3]))
-        };
+        let (bu_range, bv_range) =
+            if self.swap_uv { ((&dom_b[2], &dom_b[3]), (&dom_b[0], &dom_b[1])) } else { ((&dom_b[0], &dom_b[1]), (&dom_b[2], &dom_b[3])) };
         let ua = self.inv_u(bu_range.0)?;
         let ub = self.inv_u(bu_range.1)?;
         let va = self.inv_v(bv_range.0)?;
         let vb = self.inv_v(bv_range.1)?;
-        let (u0, u1) = if ua.cmp_val(&ub)? == Ordering::Greater {
-            (ub, ua)
-        } else {
-            (ua, ub)
-        };
-        let (v0, v1) = if va.cmp_val(&vb)? == Ordering::Greater {
-            (vb, va)
-        } else {
-            (va, vb)
-        };
+        let (u0, u1) = if ua.cmp_val(&ub)? == Ordering::Greater { (ub, ua) } else { (ua, ub) };
+        let (v0, v1) = if va.cmp_val(&vb)? == Ordering::Greater { (vb, va) } else { (va, vb) };
         if u0.cmp_val(&u1)? != Ordering::Less || v0.cmp_val(&v1)? != Ordering::Less {
             return None;
         }
@@ -287,11 +209,7 @@ impl ExactAffineMap {
 
     fn remap_piece_b(&self, b: &ExactBezCell) -> Option<ExactBezCell> {
         let rect = self.pullback_rect(&[b.u0.clone(), b.u1.clone(), b.v0.clone(), b.v1.clone()])?;
-        let (du, dv) = if self.swap_uv {
-            (b.dv, b.du)
-        } else {
-            (b.du, b.dv)
-        };
+        let (du, dv) = if self.swap_uv { (b.dv, b.du) } else { (b.du, b.dv) };
         let flip_u = self.au.signum() < 0;
         let flip_v = self.av.signum() < 0;
         let mut c = try_vec(b.c.len())?;
@@ -299,23 +217,11 @@ impl ExactAffineMap {
             let si = if flip_u { du - i } else { i };
             for j in 0..=dv {
                 let sj = if flip_v { dv - j } else { j };
-                let src = if self.swap_uv {
-                    sj * (b.dv + 1) + si
-                } else {
-                    si * (b.dv + 1) + sj
-                };
+                let src = if self.swap_uv { sj * (b.dv + 1) + si } else { si * (b.dv + 1) + sj };
                 c.push(b.c.get(src)?.clone());
             }
         }
-        Some(ExactBezCell {
-            u0: rect[0].clone(),
-            u1: rect[1].clone(),
-            v0: rect[2].clone(),
-            v1: rect[3].clone(),
-            du,
-            dv,
-            c,
-        })
+        Some(ExactBezCell { u0: rect[0].clone(), u1: rect[1].clone(), v0: rect[2].clone(), v1: rect[3].clone(), du, dv, c })
     }
 }
 
@@ -355,22 +261,14 @@ fn pole_to_exact(h: &[f64; 4]) -> Option<[ExactRat; 4]> {
     if w.signum() <= 0 {
         return None;
     }
-    Some([
-        ExactRat::from_f64(h[0])?,
-        ExactRat::from_f64(h[1])?,
-        ExactRat::from_f64(h[2])?,
-        w,
-    ])
+    Some([ExactRat::from_f64(h[0])?, ExactRat::from_f64(h[1])?, ExactRat::from_f64(h[2])?, w])
 }
 
 /// Stage 0 fast exact structural check directly on raw B-spline control nets (zero Boehm
 /// decomposition): checks all 8 dihedral orientations for exact knot affine equivalence and exact
 /// projective control-pole equality `X_A * w_B == X_B * w_A` (handling arbitrary positive weight
 /// gauges including `2^+-600`).
-pub(super) fn exact_structural_full_coincidence(
-    a: &RawBSplineNet,
-    b: &RawBSplineNet,
-) -> Option<CertifiedCoincidence> {
+pub(super) fn exact_structural_full_coincidence(a: &RawBSplineNet, b: &RawBSplineNet) -> Option<CertifiedCoincidence> {
     if a.clip_domain.is_some() || b.clip_domain.is_some() {
         return None;
     }
@@ -378,38 +276,21 @@ pub(super) fn exact_structural_full_coincidence(
     let va_k = f64_slice_to_exact(&a.v_knots)?;
     let ub_k = f64_slice_to_exact(&b.u_knots)?;
     let vb_k = f64_slice_to_exact(&b.v_knots)?;
-    let dom_a = [
-        ua_k.get(a.u_degree)?.clone(),
-        ua_k.get(a.u_count)?.clone(),
-        va_k.get(a.v_degree)?.clone(),
-        va_k.get(a.v_count)?.clone(),
-    ];
-    let dom_b = [
-        ub_k.get(b.u_degree)?.clone(),
-        ub_k.get(b.u_count)?.clone(),
-        vb_k.get(b.v_degree)?.clone(),
-        vb_k.get(b.v_count)?.clone(),
-    ];
+    let dom_a = [ua_k.get(a.u_degree)?.clone(), ua_k.get(a.u_count)?.clone(), va_k.get(a.v_degree)?.clone(), va_k.get(a.v_count)?.clone()];
+    let dom_b = [ub_k.get(b.u_degree)?.clone(), ub_k.get(b.u_count)?.clone(), vb_k.get(b.v_degree)?.clone(), vb_k.get(b.v_count)?.clone()];
     for swap_uv in [false, true] {
         let (b_du, b_dv, b_nu, b_nv, b_uk, b_vk) = if swap_uv {
             (b.v_degree, b.u_degree, b.v_count, b.u_count, &vb_k, &ub_k)
         } else {
             (b.u_degree, b.v_degree, b.u_count, b.v_count, &ub_k, &vb_k)
         };
-        if a.u_degree != b_du
-            || a.v_degree != b_dv
-            || a.u_count != b_nu
-            || a.v_count != b_nv
-            || ua_k.len() != b_uk.len()
-            || va_k.len() != b_vk.len()
+        if a.u_degree != b_du || a.v_degree != b_dv || a.u_count != b_nu || a.v_count != b_nv || ua_k.len() != b_uk.len() || va_k.len() != b_vk.len()
         {
             continue;
         }
         for flip_u in [false, true] {
             for flip_v in [false, true] {
-                let Some(map) =
-                    ExactAffineMap::dihedral_domain(&dom_a, &dom_b, swap_uv, flip_u, flip_v)
-                else {
+                let Some(map) = ExactAffineMap::dihedral_domain(&dom_a, &dom_b, swap_uv, flip_u, flip_v) else {
                     continue;
                 };
                 // Verify every knot of A maps EXACTLY to the corresponding knot of B.
@@ -452,23 +333,15 @@ pub(super) fn exact_structural_full_coincidence(
                     for j in 0..a.v_count {
                         let sj = if flip_v { a.v_count - 1 - j } else { j };
                         let idx_a = i * a.v_count + j;
-                        let idx_b = if swap_uv {
-                            sj * b.v_count + si
-                        } else {
-                            si * b.v_count + sj
-                        };
+                        let idx_b = if swap_uv { sj * b.v_count + si } else { si * b.v_count + sj };
                         // Bit-identical shortcut when poles and weights are identical.
-                        if a.poles.bit_eq_at(idx_a, &b.poles, idx_b)
-                            && gauge.as_ref().is_none_or(|g| *g == ExactRat::one())
-                        {
+                        if a.poles.bit_eq_at(idx_a, &b.poles, idx_b) && gauge.as_ref().is_none_or(|g| *g == ExactRat::one()) {
                             if gauge.is_none() {
                                 gauge = Some(ExactRat::one());
                             }
                             continue;
                         }
-                        let (Some(pa), Some(pb)) =
-                            (a.poles.exact_at(idx_a), b.poles.exact_at(idx_b))
-                        else {
+                        let (Some(pa), Some(pb)) = (a.poles.exact_at(idx_a), b.poles.exact_at(idx_b)) else {
                             poles_match = false;
                             break 'poles;
                         };
@@ -485,8 +358,7 @@ pub(super) fn exact_structural_full_coincidence(
                             }
                         }
                         for (a_coord, b_coord) in pa.iter().take(3).zip(pb.iter().take(3)) {
-                            let (Some(lhs), Some(rhs)) = (a_coord.mul(&pb[3]), b_coord.mul(&pa[3]))
-                            else {
+                            let (Some(lhs), Some(rhs)) = (a_coord.mul(&pb[3]), b_coord.mul(&pa[3])) else {
                                 poles_match = false;
                                 break 'poles;
                             };
@@ -527,11 +399,7 @@ pub(super) fn exact_structural_full_coincidence(
     None
 }
 
-fn exact_distinct_breaks(
-    knots: &[ExactRat],
-    lo: &ExactRat,
-    hi: &ExactRat,
-) -> Option<Vec<ExactRat>> {
+fn exact_distinct_breaks(knots: &[ExactRat], lo: &ExactRat, hi: &ExactRat) -> Option<Vec<ExactRat>> {
     let mut out = vec![lo.clone(), hi.clone()];
     for k in knots {
         if k.cmp_val(lo)? == Ordering::Greater && k.cmp_val(hi)? == Ordering::Less {
@@ -560,15 +428,8 @@ impl ExactNet {
         {
             return None;
         }
-        let domain = [
-            u_knots.get(p)?.clone(),
-            u_knots.get(raw.u_count)?.clone(),
-            v_knots.get(q)?.clone(),
-            v_knots.get(raw.v_count)?.clone(),
-        ];
-        if domain[0].cmp_val(&domain[1])? != Ordering::Less
-            || domain[2].cmp_val(&domain[3])? != Ordering::Less
-        {
+        let domain = [u_knots.get(p)?.clone(), u_knots.get(raw.u_count)?.clone(), v_knots.get(q)?.clone(), v_knots.get(raw.v_count)?.clone()];
+        if domain[0].cmp_val(&domain[1])? != Ordering::Less || domain[2].cmp_val(&domain[3])? != Ordering::Less {
             return None;
         }
         let mut rows_h: Vec<Vec<[ExactRat; 4]>> = try_vec(raw.u_count)?;
@@ -634,26 +495,10 @@ impl ExactNet {
             }
             let mut clipped = Vec::new();
             for pc in &pieces {
-                let ou0 = if pc.u0.cmp_val(&cu0)? == Ordering::Less {
-                    &cu0
-                } else {
-                    &pc.u0
-                };
-                let ou1 = if pc.u1.cmp_val(&cu1)? == Ordering::Greater {
-                    &cu1
-                } else {
-                    &pc.u1
-                };
-                let ov0 = if pc.v0.cmp_val(&cv0)? == Ordering::Less {
-                    &cv0
-                } else {
-                    &pc.v0
-                };
-                let ov1 = if pc.v1.cmp_val(&cv1)? == Ordering::Greater {
-                    &cv1
-                } else {
-                    &pc.v1
-                };
+                let ou0 = if pc.u0.cmp_val(&cu0)? == Ordering::Less { &cu0 } else { &pc.u0 };
+                let ou1 = if pc.u1.cmp_val(&cu1)? == Ordering::Greater { &cu1 } else { &pc.u1 };
+                let ov0 = if pc.v0.cmp_val(&cv0)? == Ordering::Less { &cv0 } else { &pc.v0 };
+                let ov1 = if pc.v1.cmp_val(&cv1)? == Ordering::Greater { &cv1 } else { &pc.v1 };
                 if ou0.cmp_val(ou1)? == Ordering::Less && ov0.cmp_val(ov1)? == Ordering::Less {
                     clipped.push(exact_restrict_cell(pc, ou0, ou1, ov0, ov1)?);
                 }
@@ -665,14 +510,7 @@ impl ExactNet {
         } else {
             (domain, pieces)
         };
-        Some(Self {
-            u_degree: p,
-            v_degree: q,
-            u_knots,
-            v_knots,
-            domain,
-            pieces,
-        })
+        Some(Self { u_degree: p, v_degree: q, u_knots, v_knots, domain, pieces })
     }
 
     /// Fallback exact construction from already-decomposed Bézier pieces when raw net is absent.
@@ -701,14 +539,7 @@ impl ExactNet {
                 c,
             });
         }
-        Some(Self {
-            u_degree: net.u_degree,
-            v_degree: net.v_degree,
-            u_knots,
-            v_knots,
-            domain,
-            pieces,
-        })
+        Some(Self { u_degree: net.u_degree, v_degree: net.v_degree, u_knots, v_knots, domain, pieces })
     }
 }
 
@@ -733,12 +564,7 @@ fn span_of_exact(knots: &[ExactRat], p: usize, n: usize, t: &ExactRat) -> Option
     Some(k)
 }
 
-fn insert_knot_exact(
-    knots: &[ExactRat],
-    p: usize,
-    points: &[[ExactRat; 4]],
-    t: &ExactRat,
-) -> Option<(Vec<ExactRat>, Vec<[ExactRat; 4]>)> {
+fn insert_knot_exact(knots: &[ExactRat], p: usize, points: &[[ExactRat; 4]], t: &ExactRat) -> Option<(Vec<ExactRat>, Vec<[ExactRat; 4]>)> {
     let n = points.len().checked_sub(1)?;
     let k = span_of_exact(knots, p, n, t)?;
     let mut out = try_vec(points.len().checked_add(1)?)?;
@@ -780,11 +606,7 @@ fn insert_knot_exact(
     Some((grown, out))
 }
 
-fn decompose_curve_exact(
-    knots_in: &[ExactRat],
-    p: usize,
-    points_in: Vec<[ExactRat; 4]>,
-) -> Option<Vec<ExactCurveSpan>> {
+fn decompose_curve_exact(knots_in: &[ExactRat], p: usize, points_in: Vec<[ExactRat; 4]>) -> Option<Vec<ExactCurveSpan>> {
     let mut knots = knots_in.to_vec();
     let mut points = points_in;
     let n0 = points.len().checked_sub(1)?;
@@ -810,16 +632,9 @@ fn decompose_curve_exact(
     let mut spans = Vec::new();
     for (k, pair) in knots.windows(2).enumerate().take(points.len()).skip(p) {
         if let [t0, t1] = pair {
-            if t0.cmp_val(t1)? == Ordering::Less
-                && t0.cmp_val(&start)? != Ordering::Less
-                && t1.cmp_val(&end)? != Ordering::Greater
-            {
+            if t0.cmp_val(t1)? == Ordering::Less && t0.cmp_val(&start)? != Ordering::Less && t1.cmp_val(&end)? != Ordering::Greater {
                 let seg = points.get((k - p)..=k)?.to_vec();
-                spans.push(ExactCurveSpan {
-                    t0: t0.clone(),
-                    t1: t1.clone(),
-                    points: seg,
-                });
+                spans.push(ExactCurveSpan { t0: t0.clone(), t1: t1.clone(), points: seg });
             }
         }
     }
@@ -827,13 +642,7 @@ fn decompose_curve_exact(
 }
 
 /// Exact de Casteljau restriction of `cell` to `[cu0, cu1] x [cv0, cv1]` with ZERO snapping.
-fn exact_restrict_cell(
-    cell: &ExactBezCell,
-    cu0: &ExactRat,
-    cu1: &ExactRat,
-    cv0: &ExactRat,
-    cv1: &ExactRat,
-) -> Option<ExactBezCell> {
+fn exact_restrict_cell(cell: &ExactBezCell, cu0: &ExactRat, cu1: &ExactRat, cv0: &ExactRat, cv1: &ExactRat) -> Option<ExactBezCell> {
     let du_span = cell.u1.sub(&cell.u0)?;
     let dv_span = cell.v1.sub(&cell.v0)?;
     if du_span.signum() <= 0 || dv_span.signum() <= 0 {
@@ -868,22 +677,13 @@ fn exact_restrict_cell(
     Some(out)
 }
 
-fn exact_restrict_dir(
-    cell: &ExactBezCell,
-    dir: usize,
-    lo: &ExactRat,
-    hi: &ExactRat,
-) -> Option<ExactBezCell> {
+fn exact_restrict_dir(cell: &ExactBezCell, dir: usize, lo: &ExactRat, hi: &ExactRat) -> Option<ExactBezCell> {
     let zero = ExactRat::zero();
     let one = ExactRat::one();
     if *lo == zero && *hi == one {
         return Some(cell.clone());
     }
-    let left = if *hi == one {
-        cell.clone()
-    } else {
-        exact_split_dir(cell, dir, hi)?.0
-    };
+    let left = if *hi == one { cell.clone() } else { exact_split_dir(cell, dir, hi)?.0 };
     if *lo == zero {
         return Some(left);
     }
@@ -891,26 +691,13 @@ fn exact_restrict_dir(
     Some(exact_split_dir(&left, dir, &x)?.1)
 }
 
-fn exact_split_dir(
-    cell: &ExactBezCell,
-    dir: usize,
-    x: &ExactRat,
-) -> Option<(ExactBezCell, ExactBezCell)> {
+fn exact_split_dir(cell: &ExactBezCell, dir: usize, x: &ExactRat) -> Option<(ExactBezCell, ExactBezCell)> {
     let (du, dv) = (cell.du, cell.dv);
     let (n, m) = if dir == 0 { (du, dv) } else { (dv, du) };
     let idx = |i: usize, j: usize| {
-        if dir == 0 {
-            i * (dv + 1) + j
-        } else {
-            j * (dv + 1) + i
-        }
+        if dir == 0 { i * (dv + 1) + j } else { j * (dv + 1) + i }
     };
-    let z4 = [
-        ExactRat::zero(),
-        ExactRat::zero(),
-        ExactRat::zero(),
-        ExactRat::zero(),
-    ];
+    let z4 = [ExactRat::zero(), ExactRat::zero(), ExactRat::zero(), ExactRat::zero()];
     let mut left = vec![z4.clone(); cell.c.len()];
     let mut right = vec![z4.clone(); cell.c.len()];
     let mut work = vec![z4; n + 1];
@@ -933,24 +720,8 @@ fn exact_split_dir(
         }
     }
     Some((
-        ExactBezCell {
-            u0: cell.u0.clone(),
-            u1: cell.u1.clone(),
-            v0: cell.v0.clone(),
-            v1: cell.v1.clone(),
-            du,
-            dv,
-            c: left,
-        },
-        ExactBezCell {
-            u0: cell.u0.clone(),
-            u1: cell.u1.clone(),
-            v0: cell.v0.clone(),
-            v1: cell.v1.clone(),
-            du,
-            dv,
-            c: right,
-        },
+        ExactBezCell { u0: cell.u0.clone(), u1: cell.u1.clone(), v0: cell.v0.clone(), v1: cell.v1.clone(), du, dv, c: left },
+        ExactBezCell { u0: cell.u0.clone(), u1: cell.u1.clone(), v0: cell.v0.clone(), v1: cell.v1.clone(), du, dv, c: right },
     ))
 }
 
@@ -963,9 +734,7 @@ struct ExactCrossDiff {
 
 impl ExactCrossDiff {
     fn all_zero(&self) -> bool {
-        self.comp
-            .iter()
-            .all(|vec| vec.iter().all(ExactRat::is_zero))
+        self.comp.iter().all(|vec| vec.iter().all(ExactRat::is_zero))
     }
 }
 
@@ -993,11 +762,7 @@ fn exact_pascal_ratios(p1: usize, p2: usize) -> Option<Vec<ExactRat>> {
 }
 
 fn exact_cross_product_diff(a: &ExactBezCell, b: &ExactBezCell) -> Option<ExactCrossDiff> {
-    if a.du > MAX_PATCH_DEGREE
-        || a.dv > MAX_PATCH_DEGREE
-        || b.du > MAX_PATCH_DEGREE
-        || b.dv > MAX_PATCH_DEGREE
-    {
+    if a.du > MAX_PATCH_DEGREE || a.dv > MAX_PATCH_DEGREE || b.du > MAX_PATCH_DEGREE || b.dv > MAX_PATCH_DEGREE {
         return None;
     }
     let wa0 = &a.c.first()?[3];
@@ -1011,20 +776,12 @@ fn exact_cross_product_diff(a: &ExactBezCell, b: &ExactBezCell) -> Option<ExactC
         let len = a.c.len();
         let mut comp = [try_vec(len)?, try_vec(len)?, try_vec(len)?];
         for (ha, hb) in a.c.iter().zip(&b.c) {
-            for ((slot, av), bv) in comp
-                .iter_mut()
-                .zip(ha.iter().take(3))
-                .zip(hb.iter().take(3))
-            {
+            for ((slot, av), bv) in comp.iter_mut().zip(ha.iter().take(3)).zip(hb.iter().take(3)) {
                 let d = av.mul(wb0)?.sub(&bv.mul(wa0)?)?;
                 slot.push(d);
             }
         }
-        return Some(ExactCrossDiff {
-            du: a.du,
-            dv: a.dv,
-            comp,
-        });
+        return Some(ExactCrossDiff { du: a.du, dv: a.dv, comp });
     }
 
     let du = a.du + b.du;
@@ -1032,11 +789,7 @@ fn exact_cross_product_diff(a: &ExactBezCell, b: &ExactBezCell) -> Option<ExactC
     let out_len = (du + 1).checked_mul(dv + 1)?;
     let ru = exact_pascal_ratios(a.du, b.du)?;
     let rv = exact_pascal_ratios(a.dv, b.dv)?;
-    let mut comp = [
-        vec![ExactRat::zero(); out_len],
-        vec![ExactRat::zero(); out_len],
-        vec![ExactRat::zero(); out_len],
-    ];
+    let mut comp = [vec![ExactRat::zero(); out_len], vec![ExactRat::zero(); out_len], vec![ExactRat::zero(); out_len]];
     for i in 0..=a.du {
         for m in 0..=b.du {
             let fac_u = ru.get(i * (b.du + 1) + m)?;
@@ -1047,11 +800,7 @@ fn exact_cross_product_diff(a: &ExactBezCell, b: &ExactBezCell) -> Option<ExactC
                     let hb = b.c.get(m * (b.dv + 1) + n)?;
                     let fac = fac_u.mul(rv.get(j * (b.dv + 1) + n)?)?;
                     let out_idx = out_i * (dv + 1) + (j + n);
-                    for ((c_vec, av), bv) in comp
-                        .iter_mut()
-                        .zip(ha.iter().take(3))
-                        .zip(hb.iter().take(3))
-                    {
+                    for ((c_vec, av), bv) in comp.iter_mut().zip(ha.iter().take(3)).zip(hb.iter().take(3)) {
                         let term = av.mul(&hb[3])?.sub(&bv.mul(&ha[3])?)?;
                         if !term.is_zero() {
                             let prod = fac.mul(&term)?;
@@ -1079,15 +828,7 @@ fn exact_cell_poles(cell: &BezCell) -> Option<Vec<[ExactRat; 4]>> {
 pub(super) fn exact_bezier_identical_exact(a: &BezCell, b: &BezCell) -> bool {
     let to_exact = |cell: &BezCell| -> Option<ExactBezCell> {
         let c = exact_cell_poles(cell)?;
-        Some(ExactBezCell {
-            u0: ExactRat::zero(),
-            u1: ExactRat::one(),
-            v0: ExactRat::zero(),
-            v1: ExactRat::one(),
-            du: cell.du,
-            dv: cell.dv,
-            c,
-        })
+        Some(ExactBezCell { u0: ExactRat::zero(), u1: ExactRat::one(), v0: ExactRat::zero(), v1: ExactRat::one(), du: cell.du, dv: cell.dv, c })
     };
     let (Some(ea), Some(eb)) = (to_exact(a), to_exact(b)) else {
         return false;
@@ -1116,13 +857,7 @@ fn sort_and_dedup_exact(vals: &mut Vec<ExactRat>) -> Option<()> {
     Some(())
 }
 
-fn build_exact_common_grid(
-    lo: &ExactRat,
-    hi: &ExactRat,
-    pieces_a: &[ExactBezCell],
-    pieces_b: &[ExactBezCell],
-    is_u: bool,
-) -> Option<Vec<ExactRat>> {
+fn build_exact_common_grid(lo: &ExactRat, hi: &ExactRat, pieces_a: &[ExactBezCell], pieces_b: &[ExactBezCell], is_u: bool) -> Option<Vec<ExactRat>> {
     let mut out = vec![lo.clone(), hi.clone()];
     for p in pieces_a.iter().chain(pieces_b.iter()) {
         let (p0, p1) = if is_u { (&p.u0, &p.u1) } else { (&p.v0, &p.v1) };
@@ -1144,19 +879,11 @@ const MAX_RAW_WITNESS_DEGREE: usize = 8;
 /// Positive-weight raw tensor de Boor evaluation using one-ULP outward IEEE
 /// operations. Not finding a single strict span (including at a knot or near
 /// overflow) means the probe is unavailable, not equal.
-fn raw_interval_curve(
-    knots: &[f64],
-    degree: usize,
-    count: usize,
-    t: Ivl,
-    mut pole: impl FnMut(usize) -> Option<[Ivl; 4]>,
-) -> Option<[Ivl; 4]> {
+fn raw_interval_curve(knots: &[f64], degree: usize, count: usize, t: Ivl, mut pole: impl FnMut(usize) -> Option<[Ivl; 4]>) -> Option<[Ivl; 4]> {
     if !t.is_finite() || degree > MAX_RAW_WITNESS_DEGREE {
         return None;
     }
-    let span = (degree..count).find(|&i| {
-        knots.get(i).is_some_and(|&k| k < t.lo) && knots.get(i + 1).is_some_and(|&k| t.hi < k)
-    })?;
+    let span = (degree..count).find(|&i| knots.get(i).is_some_and(|&k| k < t.lo) && knots.get(i + 1).is_some_and(|&k| t.hi < k))?;
     let first = span.checked_sub(degree)?;
     let mut d = [[Ivl::from(0.0); 4]; MAX_RAW_WITNESS_DEGREE + 1];
     for (j, slot) in d.iter_mut().take(degree + 1).enumerate() {
@@ -1214,10 +941,7 @@ fn eval_raw_interval_point(net: &RawBSplineNet, u: Ivl, v: Ivl) -> Option<[Ivl; 
 /// At an exactly clamped natural corner the one-sided tensor basis tends to the
 /// corresponding corner control point. Enclose those four limits once for all eight
 /// full-domain dihedral maps. The span immediately inside each end must be nonempty.
-pub(super) fn clamped_corner_intervals(
-    net: &RawBSplineNet,
-    domain: [f64; 4],
-) -> Option<[[Ivl; 3]; 4]> {
+pub(super) fn clamped_corner_intervals(net: &RawBSplineNet, domain: [f64; 4]) -> Option<[[Ivl; 3]; 4]> {
     if net.clip_domain.is_some() {
         return None;
     }
@@ -1243,21 +967,14 @@ pub(super) fn clamped_corner_intervals(
     let last_u = net.u_count.checked_sub(1)?.checked_mul(net.v_count)?;
     let last_v = net.v_count.checked_sub(1)?;
     let mut corners = [[Ivl::from(0.0); 3]; 4];
-    for (slot, i) in corners
-        .iter_mut()
-        .zip([0, last_v, last_u, last_u.checked_add(last_v)?])
-    {
+    for (slot, i) in corners.iter_mut().zip([0, last_v, last_u, last_u.checked_add(last_v)?]) {
         let [x, y, z, w] = *poles.get(i)?;
         if !w.is_finite() || w <= 0.0 || ![x, y, z].iter().all(|v| v.is_finite()) {
             return None;
         }
         *slot = [x, y, z].map(|v| {
             let v = Ivl::from(v);
-            if w == 1.0 {
-                v
-            } else {
-                v.div_ulp(Ivl::from(w))
-            }
+            if w == 1.0 { v } else { v.div_ulp(Ivl::from(w)) }
         });
         if !slot.iter().all(|value| value.is_finite()) {
             return None;
@@ -1269,24 +986,12 @@ pub(super) fn clamped_corner_intervals(
 /// If two one-sided corner limits differ under the map, the surfaces cannot
 /// agree on the adjacent open cells. Agreement or overlapping enclosures
 /// proves nothing; a mismatch also does not rule out partial coincidence.
-pub(super) fn dihedral_corner_mismatch(
-    a: &[[Ivl; 3]; 4],
-    b: &[[Ivl; 3]; 4],
-    swap: bool,
-    flip_u: bool,
-    flip_v: bool,
-) -> bool {
+pub(super) fn dihedral_corner_mismatch(a: &[[Ivl; 3]; 4], b: &[[Ivl; 3]; 4], swap: bool, flip_u: bool, flip_v: bool) -> bool {
     a.iter().enumerate().any(|(i, source)| {
         let u = (i >= 2) ^ flip_u;
         let v = (i & 1 != 0) ^ flip_v;
         let (u, v) = if swap { (v, u) } else { (u, v) };
-        b.get(2 * usize::from(u) + usize::from(v))
-            .is_some_and(|target| {
-                source
-                    .iter()
-                    .zip(target)
-                    .any(|(x, y)| x.hi < y.lo || y.hi < x.lo)
-            })
+        b.get(2 * usize::from(u) + usize::from(v)).is_some_and(|target| source.iter().zip(target).any(|(x, y)| x.hi < y.lo || y.hi < x.lo))
     })
 }
 
@@ -1295,13 +1000,7 @@ pub(super) fn dihedral_corner_mismatch(
 /// inverse. Every elementary operation encloses its real result by one ULP;
 /// we reject only if one Cartesian coordinate interval is strictly disjoint.
 /// Unknowns, agreement, and non-dihedral maps keep the existing verifier.
-pub(super) fn raw_dihedral_fp_mismatch(
-    a: &RawBSplineNet,
-    b: &RawBSplineNet,
-    swap: bool,
-    flip_u: bool,
-    flip_v: bool,
-) -> bool {
+pub(super) fn raw_dihedral_fp_mismatch(a: &RawBSplineNet, b: &RawBSplineNet, swap: bool, flip_u: bool, flip_v: bool) -> bool {
     if [a, b].into_iter().any(|r| {
         r.clip_domain.is_some()
             || r.u_degree.max(r.v_degree) > MAX_RAW_WITNESS_DEGREE
@@ -1315,13 +1014,8 @@ pub(super) fn raw_dihedral_fp_mismatch(
         };
         Ivl::from(lo).add_ulp(Ivl::from(hi).sub_ulp(Ivl::from(lo)).mul_ulp(Ivl::from(f)))
     };
-    let at = |r: &RawBSplineNet, u, v| {
-        eval_raw_interval_point(
-            r,
-            lerp(&r.u_knots, r.u_degree, r.u_count, u),
-            lerp(&r.v_knots, r.v_degree, r.v_count, v),
-        )
-    };
+    let at =
+        |r: &RawBSplineNet, u, v| eval_raw_interval_point(r, lerp(&r.u_knots, r.u_degree, r.u_count, u), lerp(&r.v_knots, r.v_degree, r.v_count, v));
     for (u, v) in [(0.5, 0.5), (0.25, 0.75), (0.75, 0.25), (0.125, 0.375)] {
         let ub = if flip_u { 1.0 - u } else { u };
         let vb = if flip_v { 1.0 - v } else { v };
@@ -1338,17 +1032,10 @@ pub(super) fn raw_dihedral_fp_mismatch(
 /// Exact nonvanishing Cox basis values at a point strictly within its knot span.
 /// The first value is for control index `span - degree`. All divided knot
 /// differences include the strict positive containing span.
-fn raw_basis_at(
-    knots: &[ExactRat],
-    degree: usize,
-    count: usize,
-    t: &ExactRat,
-) -> Option<(usize, Vec<ExactRat>)> {
+fn raw_basis_at(knots: &[ExactRat], degree: usize, count: usize, t: &ExactRat) -> Option<(usize, Vec<ExactRat>)> {
     let mut span = None;
     for k in degree..count {
-        if t.cmp_val(knots.get(k)?)? == Ordering::Greater
-            && t.cmp_val(knots.get(k + 1)?)? == Ordering::Less
-        {
+        if t.cmp_val(knots.get(k)?)? == Ordering::Greater && t.cmp_val(knots.get(k + 1)?)? == Ordering::Less {
             span = Some(k);
             break;
         }
@@ -1371,13 +1058,7 @@ fn raw_basis_at(
     Some((span.checked_sub(degree)?, basis))
 }
 
-fn eval_raw_homogeneous(
-    net: &RawBSplineNet,
-    ku: &[ExactRat],
-    kv: &[ExactRat],
-    u: &ExactRat,
-    v: &ExactRat,
-) -> Option<[ExactRat; 4]> {
+fn eval_raw_homogeneous(net: &RawBSplineNet, ku: &[ExactRat], kv: &[ExactRat], u: &ExactRat, v: &ExactRat) -> Option<[ExactRat; 4]> {
     let (iu, nu) = raw_basis_at(ku, net.u_degree, net.u_count, u)?;
     let (iv, nv) = raw_basis_at(kv, net.v_degree, net.v_count, v)?;
     let mut out = core::array::from_fn(|_| ExactRat::zero());
@@ -1406,40 +1087,25 @@ pub(super) fn raw_map_has_point_mismatch(
 ) -> Option<bool> {
     if a.clip_domain.is_some()
         || b.clip_domain.is_some()
-        || [a, b].into_iter().any(|r| {
-            r.u_degree.max(r.v_degree) > MAX_RAW_WITNESS_DEGREE
-                || r.u_knots.len().saturating_add(r.v_knots.len()) > MAX_RAW_WITNESS_KNOTS
-        })
+        || [a, b]
+            .into_iter()
+            .any(|r| r.u_degree.max(r.v_degree) > MAX_RAW_WITNESS_DEGREE || r.u_knots.len().saturating_add(r.v_knots.len()) > MAX_RAW_WITNESS_KNOTS)
     {
         return None;
     }
     let pa = map.pullback_rect(db)?;
     let overlap_axis = |a0: usize, a1: usize| -> Option<(&ExactRat, &ExactRat)> {
         let (da0, da1, pa0, pa1) = (da.get(a0)?, da.get(a1)?, pa.get(a0)?, pa.get(a1)?);
-        let lo = if da0.cmp_val(pa0)? == Ordering::Less {
-            pa0
-        } else {
-            da0
-        };
-        let hi = if da1.cmp_val(pa1)? == Ordering::Greater {
-            pa1
-        } else {
-            da1
-        };
+        let lo = if da0.cmp_val(pa0)? == Ordering::Less { pa0 } else { da0 };
+        let hi = if da1.cmp_val(pa1)? == Ordering::Greater { pa1 } else { da1 };
         (lo.cmp_val(hi)? == Ordering::Less).then_some((lo, hi))
     };
     let (u0, u1) = overlap_axis(0, 1)?;
     let (v0, v1) = overlap_axis(2, 3)?;
     let du = u1.sub(u0)?;
     let dv = v1.sub(v0)?;
-    let (au, av) = (
-        f64_slice_to_exact(&a.u_knots)?,
-        f64_slice_to_exact(&a.v_knots)?,
-    );
-    let (bu, bv) = (
-        f64_slice_to_exact(&b.u_knots)?,
-        f64_slice_to_exact(&b.v_knots)?,
-    );
+    let (au, av) = (f64_slice_to_exact(&a.u_knots)?, f64_slice_to_exact(&a.v_knots)?);
+    let (bu, bv) = (f64_slice_to_exact(&b.u_knots)?, f64_slice_to_exact(&b.v_knots)?);
     let mut compared = false;
     let probes = [(0.5, 0.5), (0.25, 0.75), (0.75, 0.25), (0.125, 0.375)];
     for (i, (fu, fv)) in probes.into_iter().enumerate() {
@@ -1451,10 +1117,7 @@ pub(super) fn raw_map_has_point_mismatch(
         let u = u0.add(&du.mul(&ExactRat::from_f64(fu)?)?)?;
         let v = v0.add(&dv.mul(&ExactRat::from_f64(fv)?)?)?;
         let (s, t) = map.apply_pair(&u, &v)?;
-        let (Some(pa), Some(pb)) = (
-            eval_raw_homogeneous(a, &au, &av, &u, &v),
-            eval_raw_homogeneous(b, &bu, &bv, &s, &t),
-        ) else {
+        let (Some(pa), Some(pb)) = (eval_raw_homogeneous(a, &au, &av, &u, &v), eval_raw_homogeneous(b, &bu, &bv, &s, &t)) else {
             continue;
         };
         if !exact_rat_hom_eq(&pa, &pb)? {
@@ -1465,13 +1128,7 @@ pub(super) fn raw_map_has_point_mismatch(
     compared.then_some(false)
 }
 
-fn find_exact_piece_covering<'a>(
-    pieces: &'a [ExactBezCell],
-    u0: &ExactRat,
-    u1: &ExactRat,
-    v0: &ExactRat,
-    v1: &ExactRat,
-) -> Option<&'a ExactBezCell> {
+fn find_exact_piece_covering<'a>(pieces: &'a [ExactBezCell], u0: &ExactRat, u1: &ExactRat, v0: &ExactRat, v1: &ExactRat) -> Option<&'a ExactBezCell> {
     for p in pieces {
         if p.u0.cmp_val(u0)? != Ordering::Greater
             && p.u1.cmp_val(u1)? != Ordering::Less
@@ -1484,12 +1141,7 @@ fn find_exact_piece_covering<'a>(
     None
 }
 
-fn is_c0_continuous_exact(
-    knots: &[ExactRat],
-    deg: usize,
-    lo: &ExactRat,
-    hi: &ExactRat,
-) -> Option<bool> {
+fn is_c0_continuous_exact(knots: &[ExactRat], deg: usize, lo: &ExactRat, hi: &ExactRat) -> Option<bool> {
     let mut i = 0;
     while i < knots.len() {
         let k = knots.get(i)?;
@@ -1521,20 +1173,11 @@ fn cell_peel_orders_exact(
     i: usize,
     j: usize,
 ) -> Option<[usize; 4]> {
-    let is_id = |ii: usize, jj: usize| {
-        verdicts
-            .get(ii)
-            .and_then(|r| r.get(jj))
-            .is_some_and(|&v| v == CellVerdict::Identical)
-    };
+    let is_id = |ii: usize, jj: usize| verdicts.get(ii).and_then(|r| r.get(jj)).is_some_and(|&v| v == CellVerdict::Identical);
     let cont_u = |u_val: &ExactRat| -> Option<usize> {
         let ma = knot_multiplicity_exact(&a.u_knots, u_val);
         let b_val = map.apply_u(u_val)?;
-        let (b_deg, b_knots) = if map.swap_uv {
-            (b.v_degree, &b.v_knots)
-        } else {
-            (b.u_degree, &b.u_knots)
-        };
+        let (b_deg, b_knots) = if map.swap_uv { (b.v_degree, &b.v_knots) } else { (b.u_degree, &b.u_knots) };
         let mb = knot_multiplicity_exact(b_knots, &b_val);
         if ma > a.u_degree || mb > b_deg {
             return Some(0);
@@ -1544,38 +1187,18 @@ fn cell_peel_orders_exact(
     let cont_v = |v_val: &ExactRat| -> Option<usize> {
         let ma = knot_multiplicity_exact(&a.v_knots, v_val);
         let b_val = map.apply_v(v_val)?;
-        let (b_deg, b_knots) = if map.swap_uv {
-            (b.u_degree, &b.u_knots)
-        } else {
-            (b.v_degree, &b.v_knots)
-        };
+        let (b_deg, b_knots) = if map.swap_uv { (b.u_degree, &b.u_knots) } else { (b.v_degree, &b.v_knots) };
         let mb = knot_multiplicity_exact(b_knots, &b_val);
         if ma > a.v_degree || mb > b_deg {
             return Some(0);
         }
         Some((a.v_degree - ma).min(b_deg - mb) + 1)
     };
-    let m_left = if i > 0 && is_id(i - 1, j) {
-        cont_u(u_grid.get(i)?)?
-    } else {
-        0
-    };
-    let m_right = if i + 1 < verdicts.len() && is_id(i + 1, j) {
-        cont_u(u_grid.get(i + 1)?)?
-    } else {
-        0
-    };
+    let m_left = if i > 0 && is_id(i - 1, j) { cont_u(u_grid.get(i)?)? } else { 0 };
+    let m_right = if i + 1 < verdicts.len() && is_id(i + 1, j) { cont_u(u_grid.get(i + 1)?)? } else { 0 };
     let nv = verdicts.first().map_or(0, Vec::len);
-    let m_bot = if j > 0 && is_id(i, j - 1) {
-        cont_v(v_grid.get(j)?)?
-    } else {
-        0
-    };
-    let m_top = if j + 1 < nv && is_id(i, j + 1) {
-        cont_v(v_grid.get(j + 1)?)?
-    } else {
-        0
-    };
+    let m_bot = if j > 0 && is_id(i, j - 1) { cont_v(v_grid.get(j)?)? } else { 0 };
+    let m_top = if j + 1 < nv && is_id(i, j + 1) { cont_v(v_grid.get(j + 1)?)? } else { 0 };
     Some([m_left, m_right, m_bot, m_top])
 }
 
@@ -1586,10 +1209,7 @@ fn diff_collinear_exact(diff: &ExactCrossDiff, dir: &[ExactRat; 3]) -> Option<bo
         let dx = diff.comp[0].get(idx)?;
         let dy = diff.comp[1].get(idx)?;
         let dz = diff.comp[2].get(idx)?;
-        if dx.mul(&dir[1])? != dy.mul(&dir[0])?
-            || dx.mul(&dir[2])? != dz.mul(&dir[0])?
-            || dy.mul(&dir[2])? != dz.mul(&dir[1])?
-        {
+        if dx.mul(&dir[1])? != dy.mul(&dir[0])? || dx.mul(&dir[2])? != dz.mul(&dir[0])? || dy.mul(&dir[2])? != dz.mul(&dir[1])? {
             return Some(false);
         }
     }
@@ -1611,10 +1231,7 @@ fn cell_peel_apart_exact(diff: &ExactCrossDiff, dom_k: usize, peel_orders: [usiz
             let Some(val) = g.get(i * (diff.dv + 1) + j) else {
                 return false;
             };
-            let on_peel_strip = (i < m_left)
-                || (diff.du.saturating_sub(i) < m_right)
-                || (j < m_bot)
-                || (diff.dv.saturating_sub(j) < m_top);
+            let on_peel_strip = (i < m_left) || (diff.du.saturating_sub(i) < m_right) || (j < m_bot) || (diff.dv.saturating_sub(j) < m_top);
             if on_peel_strip {
                 if !val.is_zero() {
                     return false;
@@ -1714,34 +1331,15 @@ fn outward_derivative_hull_exact(cell: &ExactBezCell, dir: usize) -> Option<Vec<
         let sx = h[0].div(w0)?.sub(&origin[0].mul(&wn)?)?;
         let sy = h[1].div(w0)?.sub(&origin[1].mul(&wn)?)?;
         let sz = h[2].div(w0)?.sub(&origin[2].mul(&wn)?)?;
-        shifted.push([
-            exact_to_ivl(&sx)?,
-            exact_to_ivl(&sy)?,
-            exact_to_ivl(&sz)?,
-            exact_to_ivl(&wn)?,
-        ]);
+        shifted.push([exact_to_ivl(&sx)?, exact_to_ivl(&sy)?, exact_to_ivl(&sz)?, exact_to_ivl(&wn)?]);
     }
-    let (n_du, n_dv) = if dir == 0 {
-        (cell.du.checked_sub(1)?, cell.dv)
-    } else {
-        (cell.du, cell.dv.checked_sub(1)?)
-    };
-    let mut dh: Vec<[(f64, f64); 4]> =
-        try_vec(n_du.checked_add(1)?.checked_mul(n_dv.checked_add(1)?)?)?;
+    let (n_du, n_dv) = if dir == 0 { (cell.du.checked_sub(1)?, cell.dv) } else { (cell.du, cell.dv.checked_sub(1)?) };
+    let mut dh: Vec<[(f64, f64); 4]> = try_vec(n_du.checked_add(1)?.checked_mul(n_dv.checked_add(1)?)?)?;
     for i in 0..=n_du {
         for j in 0..=n_dv {
             let a = shifted.get(i * (cell.dv + 1) + j)?;
-            let b = if dir == 0 {
-                shifted.get((i + 1) * (cell.dv + 1) + j)?
-            } else {
-                shifted.get(i * (cell.dv + 1) + j + 1)?
-            };
-            dh.push([
-                ivl_sub(b[0], a[0]),
-                ivl_sub(b[1], a[1]),
-                ivl_sub(b[2], a[2]),
-                ivl_sub(b[3], a[3]),
-            ]);
+            let b = if dir == 0 { shifted.get((i + 1) * (cell.dv + 1) + j)? } else { shifted.get(i * (cell.dv + 1) + j + 1)? };
+            dh.push([ivl_sub(b[0], a[0]), ivl_sub(b[1], a[1]), ivl_sub(b[2], a[2]), ivl_sub(b[3], a[3])]);
         }
     }
     let ru = super::bern_product_ratios(cell.du, n_du)?;
@@ -1761,9 +1359,7 @@ fn outward_derivative_hull_exact(cell: &ExactBezCell, dir: usize) -> Option<Vec<
                     let fac = (fac.lo, fac.hi);
                     let idx = (i + m) * (out_dv + 1) + (j + n);
                     let slot = acc.get_mut(idx)?;
-                    for ((s, &dv), &hv) in
-                        slot.iter_mut().zip(d.iter().take(3)).zip(h.iter().take(3))
-                    {
+                    for ((s, &dv), &hv) in slot.iter_mut().zip(d.iter().take(3)).zip(h.iter().take(3)) {
                         let term = ivl_sub(ivl_mul(h[3], dv), ivl_mul(d[3], hv));
                         *s = ivl_add(*s, ivl_mul(fac, term));
                     }
@@ -1777,22 +1373,13 @@ fn outward_derivative_hull_exact(cell: &ExactBezCell, dir: usize) -> Option<Vec<
 /// Checks rigorous outward global univalence of exact projection
 /// `pi(v) = (dir[k] * v[a] - dir[a] * v[k], dir[k] * v[b] - dir[b] * v[k])`
 /// across all exact pieces of `A` and remapped `B`.
-fn pieces_univalent_exact_proj(
-    pieces_a: &[ExactBezCell],
-    pieces_b: &[ExactBezCell],
-    dir: &[ExactRat; 3],
-    dom_k: usize,
-) -> bool {
+fn pieces_univalent_exact_proj(pieces_a: &[ExactBezCell], pieces_b: &[ExactBezCell], dir: &[ExactRat; 3], dom_k: usize) -> bool {
     let (dir_k, dir_a, dir_b) = match dom_k {
         0 => (&dir[0], &dir[1], &dir[2]),
         1 => (&dir[1], &dir[0], &dir[2]),
         _ => (&dir[2], &dir[0], &dir[1]),
     };
-    let (Some(dk), Some(da), Some(db)) = (
-        exact_to_ivl(dir_k),
-        exact_to_ivl(dir_a),
-        exact_to_ivl(dir_b),
-    ) else {
+    let (Some(dk), Some(da), Some(db)) = (exact_to_ivl(dir_k), exact_to_ivl(dir_a), exact_to_ivl(dir_b)) else {
         return false;
     };
     let proj = |v: [(f64, f64); 3]| -> [(f64, f64); 2] {
@@ -1801,18 +1388,12 @@ fn pieces_univalent_exact_proj(
             1 => (v[1], v[0], v[2]),
             _ => (v[2], v[0], v[1]),
         };
-        [
-            ivl_sub(ivl_mul(dk, va), ivl_mul(da, vk)),
-            ivl_sub(ivl_mul(dk, vb), ivl_mul(db, vk)),
-        ]
+        [ivl_sub(ivl_mul(dk, va), ivl_mul(da, vk)), ivl_sub(ivl_mul(dk, vb), ivl_mul(db, vk))]
     };
     let mut u_vecs: Vec<[(f64, f64); 2]> = Vec::new();
     let mut v_vecs: Vec<[(f64, f64); 2]> = Vec::new();
     for piece in pieces_a.iter().chain(pieces_b.iter()) {
-        let (Some(gu), Some(gv)) = (
-            outward_derivative_hull_exact(piece, 0),
-            outward_derivative_hull_exact(piece, 1),
-        ) else {
+        let (Some(gu), Some(gv)) = (outward_derivative_hull_exact(piece, 0), outward_derivative_hull_exact(piece, 1)) else {
             return false;
         };
         for v in gu {
@@ -1850,36 +1431,11 @@ fn pieces_univalent_exact_proj(
     sign != 0
 }
 
-fn union_univalent_default_normal(
-    a_ex: &ExactNet,
-    b_ex: &ExactNet,
-    pieces_a_fp: &[BezCell],
-    pieces_b_ex: &[ExactBezCell],
-) -> bool {
-    if is_c0_continuous_exact(
-        &a_ex.u_knots,
-        a_ex.u_degree,
-        &a_ex.domain[0],
-        &a_ex.domain[1],
-    ) != Some(true)
-        || is_c0_continuous_exact(
-            &a_ex.v_knots,
-            a_ex.v_degree,
-            &a_ex.domain[2],
-            &a_ex.domain[3],
-        ) != Some(true)
-        || is_c0_continuous_exact(
-            &b_ex.u_knots,
-            b_ex.u_degree,
-            &b_ex.domain[0],
-            &b_ex.domain[1],
-        ) != Some(true)
-        || is_c0_continuous_exact(
-            &b_ex.v_knots,
-            b_ex.v_degree,
-            &b_ex.domain[2],
-            &b_ex.domain[3],
-        ) != Some(true)
+fn union_univalent_default_normal(a_ex: &ExactNet, b_ex: &ExactNet, pieces_a_fp: &[BezCell], pieces_b_ex: &[ExactBezCell]) -> bool {
+    if is_c0_continuous_exact(&a_ex.u_knots, a_ex.u_degree, &a_ex.domain[0], &a_ex.domain[1]) != Some(true)
+        || is_c0_continuous_exact(&a_ex.v_knots, a_ex.v_degree, &a_ex.domain[2], &a_ex.domain[3]) != Some(true)
+        || is_c0_continuous_exact(&b_ex.u_knots, b_ex.u_degree, &b_ex.domain[0], &b_ex.domain[1]) != Some(true)
+        || is_c0_continuous_exact(&b_ex.v_knots, b_ex.v_degree, &b_ex.domain[2], &b_ex.domain[3]) != Some(true)
     {
         return false;
     }
@@ -1890,11 +1446,7 @@ fn union_univalent_default_normal(
             return false;
         }
         let d = scale3(raw, 1.0 / len);
-        let (Some(dx), Some(dy), Some(dz)) = (
-            ExactRat::from_f64(d[0]),
-            ExactRat::from_f64(d[1]),
-            ExactRat::from_f64(d[2]),
-        ) else {
+        let (Some(dx), Some(dy), Some(dz)) = (ExactRat::from_f64(d[0]), ExactRat::from_f64(d[1]), ExactRat::from_f64(d[2])) else {
             return false;
         };
         let dom_k = if d[0].abs() >= d[1].abs() && d[0].abs() >= d[2].abs() {
@@ -2010,9 +1562,7 @@ fn exact_cell_bounds_ivl(cell: &ExactBezCell) -> Option<[(f64, f64); 3]> {
             slot.1 = slot.1.max(hi);
         }
     }
-    bnd.iter()
-        .all(|&(lo, hi)| lo.is_finite() && hi.is_finite() && lo <= hi)
-        .then_some(bnd)
+    bnd.iter().all(|&(lo, hi)| lo.is_finite() && hi.is_finite() && lo <= hi).then_some(bnd)
 }
 
 fn ivl_boxes_strictly_disjoint(a: &[(f64, f64); 3], b: &[(f64, f64); 3]) -> bool {
@@ -2023,11 +1573,7 @@ fn ivl_boxes_strictly_disjoint(a: &[(f64, f64); 3], b: &[(f64, f64); 3]) -> bool
 /// disjoint outward 3D bounding box from EVERY exact piece of `B` (including `Identical` cells!),
 /// and symmetrically every overhanging exact piece of `B` is strictly disjoint from EVERY exact
 /// piece of `A`.
-fn overhangs_disjoint_from_all_exact(
-    pieces_a: &[ExactBezCell],
-    pieces_b: &[ExactBezCell],
-    overlap: &[ExactRat; 4],
-) -> bool {
+fn overhangs_disjoint_from_all_exact(pieces_a: &[ExactBezCell], pieces_b: &[ExactBezCell], overlap: &[ExactRat; 4]) -> bool {
     let strictly_inside = |p: &ExactBezCell| -> Option<bool> {
         Some(
             p.u0.cmp_val(&overlap[0])? != Ordering::Less
@@ -2092,33 +1638,12 @@ fn exact_corners_agree(a: &ExactBezCell, b: &ExactBezCell) -> Option<bool> {
     Some(true)
 }
 
-pub(super) fn exact_certify_with_map(
-    a_fp: &SurfaceNet,
-    a_ex: &ExactNet,
-    b_ex: &ExactNet,
-    map: &ExactAffineMap,
-) -> Option<CertifiedCoincidence> {
+pub(super) fn exact_certify_with_map(a_fp: &SurfaceNet, a_ex: &ExactNet, b_ex: &ExactNet, map: &ExactAffineMap) -> Option<CertifiedCoincidence> {
     let rect_b_in_a = map.pullback_rect(&b_ex.domain)?;
-    let u0 = if a_ex.domain[0].cmp_val(&rect_b_in_a[0])? == Ordering::Less {
-        rect_b_in_a[0].clone()
-    } else {
-        a_ex.domain[0].clone()
-    };
-    let u1 = if a_ex.domain[1].cmp_val(&rect_b_in_a[1])? == Ordering::Greater {
-        rect_b_in_a[1].clone()
-    } else {
-        a_ex.domain[1].clone()
-    };
-    let v0 = if a_ex.domain[2].cmp_val(&rect_b_in_a[2])? == Ordering::Less {
-        rect_b_in_a[2].clone()
-    } else {
-        a_ex.domain[2].clone()
-    };
-    let v1 = if a_ex.domain[3].cmp_val(&rect_b_in_a[3])? == Ordering::Greater {
-        rect_b_in_a[3].clone()
-    } else {
-        a_ex.domain[3].clone()
-    };
+    let u0 = if a_ex.domain[0].cmp_val(&rect_b_in_a[0])? == Ordering::Less { rect_b_in_a[0].clone() } else { a_ex.domain[0].clone() };
+    let u1 = if a_ex.domain[1].cmp_val(&rect_b_in_a[1])? == Ordering::Greater { rect_b_in_a[1].clone() } else { a_ex.domain[1].clone() };
+    let v0 = if a_ex.domain[2].cmp_val(&rect_b_in_a[2])? == Ordering::Less { rect_b_in_a[2].clone() } else { a_ex.domain[2].clone() };
+    let v1 = if a_ex.domain[3].cmp_val(&rect_b_in_a[3])? == Ordering::Greater { rect_b_in_a[3].clone() } else { a_ex.domain[3].clone() };
     if u0.cmp_val(&u1)? != Ordering::Less || v0.cmp_val(&v1)? != Ordering::Less {
         return None;
     }
@@ -2140,30 +1665,10 @@ pub(super) fn exact_certify_with_map(
     // full-multiplicity jump knot `[0, 0, 1/2, 1/2, 1, 1]` on degree 1) unconditionally,
     // including on the all-identical path so interior grid boundaries never cancel across
     // a 3D jump discontinuity.
-    let c0_all = is_c0_continuous_exact(
-        &a_ex.u_knots,
-        a_ex.u_degree,
-        &a_ex.domain[0],
-        &a_ex.domain[1],
-    ) == Some(true)
-        && is_c0_continuous_exact(
-            &a_ex.v_knots,
-            a_ex.v_degree,
-            &a_ex.domain[2],
-            &a_ex.domain[3],
-        ) == Some(true)
-        && is_c0_continuous_exact(
-            &b_ex.u_knots,
-            b_ex.u_degree,
-            &b_ex.domain[0],
-            &b_ex.domain[1],
-        ) == Some(true)
-        && is_c0_continuous_exact(
-            &b_ex.v_knots,
-            b_ex.v_degree,
-            &b_ex.domain[2],
-            &b_ex.domain[3],
-        ) == Some(true);
+    let c0_all = is_c0_continuous_exact(&a_ex.u_knots, a_ex.u_degree, &a_ex.domain[0], &a_ex.domain[1]) == Some(true)
+        && is_c0_continuous_exact(&a_ex.v_knots, a_ex.v_degree, &a_ex.domain[2], &a_ex.domain[3]) == Some(true)
+        && is_c0_continuous_exact(&b_ex.u_knots, b_ex.u_degree, &b_ex.domain[0], &b_ex.domain[1]) == Some(true)
+        && is_c0_continuous_exact(&b_ex.v_knots, b_ex.v_degree, &b_ex.domain[2], &b_ex.domain[3]) == Some(true);
     if !c0_all {
         return None;
     }
@@ -2189,11 +1694,7 @@ pub(super) fn exact_certify_with_map(
             // Do not build a full rational cross-product just to reject a span
             // whose exact corresponding corner already disagrees. The product
             // is needed later only if another span gives a coincidence to peel.
-            let diff = if exact_corners_agree(&ra, &rb) == Some(false) {
-                None
-            } else {
-                Some(exact_cross_product_diff(&ra, &rb)?)
-            };
+            let diff = if exact_corners_agree(&ra, &rb) == Some(false) { None } else { Some(exact_cross_product_diff(&ra, &rb)?) };
             cells_a.push(ra);
             if diff.as_ref().is_some_and(ExactCrossDiff::all_zero) {
                 any_identical = true;
@@ -2213,14 +1714,8 @@ pub(super) fn exact_certify_with_map(
         return None;
     }
 
-    let covers_all_a = u0 == a_ex.domain[0]
-        && u1 == a_ex.domain[1]
-        && v0 == a_ex.domain[2]
-        && v1 == a_ex.domain[3];
-    let covers_all_b = u0 == rect_b_in_a[0]
-        && u1 == rect_b_in_a[1]
-        && v0 == rect_b_in_a[2]
-        && v1 == rect_b_in_a[3];
+    let covers_all_a = u0 == a_ex.domain[0] && u1 == a_ex.domain[1] && v0 == a_ex.domain[2] && v1 == a_ex.domain[3];
+    let covers_all_b = u0 == rect_b_in_a[0] && u1 == rect_b_in_a[1] && v0 == rect_b_in_a[2] && v1 == rect_b_in_a[3];
 
     let f64_map = map.to_f64_map()?;
 
@@ -2250,11 +1745,7 @@ pub(super) fn exact_certify_with_map(
         'find_dir: for row in &diffs {
             for cell_diff in row.iter().flatten() {
                 for idx in 0..cell_diff.comp[0].len() {
-                    let (Some(dx), Some(dy), Some(dz)) = (
-                        cell_diff.comp[0].get(idx),
-                        cell_diff.comp[1].get(idx),
-                        cell_diff.comp[2].get(idx),
-                    ) else {
+                    let (Some(dx), Some(dy), Some(dz)) = (cell_diff.comp[0].get(idx), cell_diff.comp[1].get(idx), cell_diff.comp[2].get(idx)) else {
                         break 'find_dir;
                     };
                     if !dx.is_zero() || !dy.is_zero() || !dz.is_zero() {
@@ -2265,11 +1756,7 @@ pub(super) fn exact_certify_with_map(
             }
         }
         if let Some(dir_ex) = dir_opt {
-            let dom_k = if dir_ex[2].is_zero() {
-                usize::from(!dir_ex[1].is_zero())
-            } else {
-                2
-            };
+            let dom_k = if dir_ex[2].is_zero() { usize::from(!dir_ex[1].is_zero()) } else { 2 };
             // Verify EXACT collinearity `D x dir_ex == 0` across ALL non-identical overlap cells,
             // plus rigorous outward global univalence of `pi_{dir_ex}` on exact `A U B_remapped`.
             let mut all_collinear = true;
@@ -2281,9 +1768,7 @@ pub(super) fn exact_certify_with_map(
                     }
                 }
             }
-            if all_collinear
-                && pieces_univalent_exact_proj(&a_ex.pieces, &b_remapped_ex, &dir_ex, dom_k)
-            {
+            if all_collinear && pieces_univalent_exact_proj(&a_ex.pieces, &b_remapped_ex, &dir_ex, dom_k) {
                 has_global_projection = true;
                 for i in 0..mu {
                     for j in 0..nv {
@@ -2294,9 +1779,7 @@ pub(super) fn exact_certify_with_map(
                         let Some(Some(cell_diff)) = diffs.get(i).and_then(|r| r.get(j)) else {
                             continue;
                         };
-                        let Some(peel_orders) = cell_peel_orders_exact(
-                            a_ex, b_ex, map, &u_grid_ex, &v_grid_ex, &verdicts, i, j,
-                        ) else {
+                        let Some(peel_orders) = cell_peel_orders_exact(a_ex, b_ex, map, &u_grid_ex, &v_grid_ex, &verdicts, i, j) else {
                             continue;
                         };
                         if cell_peel_apart_exact(cell_diff, dom_k, peel_orders) {
@@ -2310,17 +1793,13 @@ pub(super) fn exact_certify_with_map(
         }
     }
 
-    let all_overlap_resolved = verdicts
-        .iter()
-        .all(|row| row.iter().all(|&v| v != CellVerdict::Unresolved));
+    let all_overlap_resolved = verdicts.iter().all(|row| row.iter().all(|&v| v != CellVerdict::Unresolved));
 
     // Step 3: Rigorous overhang disjointness directly on exact `ExactBezCell`s (NEVER assuming
     // non-self-intersection without proof, zero floating-point Boehm error).
     let u_grid_f64: Vec<f64> = u_grid_ex.iter().map(ExactRat::to_f64_approx).collect();
     let v_grid_f64: Vec<f64> = v_grid_ex.iter().map(ExactRat::to_f64_approx).collect();
-    if !u_grid_f64.windows(2).all(|w| matches!(w, [a, b] if a < b))
-        || !v_grid_f64.windows(2).all(|w| matches!(w, [a, b] if a < b))
-    {
+    if !u_grid_f64.windows(2).all(|w| matches!(w, [a, b] if a < b)) || !v_grid_f64.windows(2).all(|w| matches!(w, [a, b] if a < b)) {
         return None;
     }
     let overlap_ex = [u0, u1, v0, v1];
@@ -2430,11 +1909,7 @@ fn exact_cell_edge_collapsed(cell: &ExactBezCell, side: usize) -> Option<(bool, 
 /// Extracts the exact homogeneous rational Bézier boundary curve of `cell` along `side`,
 /// ordered in the increasing coordinate direction (`u0 -> u1` for sides 0/2, `v0 -> v1` for
 /// sides 1/3) when `forward == true`, or reversed when `forward == false`.
-fn exact_cell_edge_hom(
-    cell: &ExactBezCell,
-    side: usize,
-    forward: bool,
-) -> Option<Vec<[ExactRat; 4]>> {
+fn exact_cell_edge_hom(cell: &ExactBezCell, side: usize, forward: bool) -> Option<Vec<[ExactRat; 4]>> {
     let idx = |i: usize, j: usize| i * (cell.dv + 1) + j;
     let mut pts = match side {
         0 => {
@@ -2480,11 +1955,7 @@ fn bump_up_f64(x: f64) -> f64 {
         0.0
     } else {
         let up = x * (1.0 + 8.0 * f64::EPSILON);
-        if up > x {
-            up
-        } else {
-            x + f64::MIN_POSITIVE
-        }
+        if up > x { up } else { x + f64::MIN_POSITIVE }
     }
 }
 
@@ -2509,19 +1980,11 @@ fn exact_edge_to_span_curve(edge: &[[ExactRat; 4]]) -> Option<ExactSpanCurve> {
         }
     }
     let p0_ex = [h0[0].div(&h0[3])?, h0[1].div(&h0[3])?, h0[2].div(&h0[3])?];
-    let origin = [
-        p0_ex[0].to_f64_approx(),
-        p0_ex[1].to_f64_approx(),
-        p0_ex[2].to_f64_approx(),
-    ];
+    let origin = [p0_ex[0].to_f64_approx(), p0_ex[1].to_f64_approx(), p0_ex[2].to_f64_approx()];
     if !origin.iter().all(|x| x.is_finite()) {
         return None;
     }
-    let origin_r = [
-        ExactRat::from_f64(origin[0])?,
-        ExactRat::from_f64(origin[1])?,
-        ExactRat::from_f64(origin[2])?,
-    ];
+    let origin_r = [ExactRat::from_f64(origin[0])?, ExactRat::from_f64(origin[1])?, ExactRat::from_f64(origin[2])?];
 
     let mut rel_curve = try_vec(edge.len())?;
     let mut max_pole_err = 0.0_f64;
@@ -2578,9 +2041,7 @@ fn exact_edge_to_span_curve(edge: &[[ExactRat; 4]]) -> Option<ExactSpanCurve> {
     let w_shift = if max_rel_w_err.is_zero() || max_rel_rad_l1_ex.is_zero() {
         0.0
     } else {
-        let w_fac_ex = two
-            .mul(&max_rel_w_err)?
-            .div(&ExactRat::one().sub(&max_rel_w_err)?)?;
+        let w_fac_ex = two.mul(&max_rel_w_err)?.div(&ExactRat::one().sub(&max_rel_w_err)?)?;
         let w_shift_ex = w_fac_ex.mul(&max_rel_rad_l1_ex)?;
         w_shift_ex.to_f64_upper_mag()?
     };
@@ -2588,11 +2049,7 @@ fn exact_edge_to_span_curve(edge: &[[ExactRat; 4]]) -> Option<ExactSpanCurve> {
     if !conv_err.is_finite() {
         return None;
     }
-    Some(ExactSpanCurve {
-        origin,
-        rel_curve,
-        conv_err,
-    })
+    Some(ExactSpanCurve { origin, rel_curve, conv_err })
 }
 
 /// Evaluates the degree-`deg` Bernstein basis `B_i^deg(t) = C(deg, i) * t^i * (1 - t)^(deg - i)`
@@ -2611,9 +2068,7 @@ fn bernstein_basis_exact(deg: usize, t: &ExactRat) -> Option<Vec<ExactRat>> {
     let mut binom: u128 = 1;
     for i in 0..=deg {
         if i > 0 {
-            binom = binom
-                .checked_mul((deg - i + 1) as u128)?
-                .checked_div(i as u128)?;
+            binom = binom.checked_mul((deg - i + 1) as u128)?.checked_div(i as u128)?;
         }
         let c = ExactRat::from_u128(binom);
         let term = c.mul(t_pow.get(i)?)?.mul(omt_pow.get(deg - i)?)?;
@@ -2624,11 +2079,7 @@ fn bernstein_basis_exact(deg: usize, t: &ExactRat) -> Option<Vec<ExactRat>> {
 
 /// Evaluates untouched exact `ExactBezCell` pieces at `(u, v)` ONLY when a piece strictly
 /// contains `(u, v)` inside `[u0, u1] × [v0, v1]` in `ExactRat`. Never clamps.
-fn eval_exact_pieces_strict(
-    pieces: &[ExactBezCell],
-    u: &ExactRat,
-    v: &ExactRat,
-) -> Option<[ExactRat; 3]> {
+fn eval_exact_pieces_strict(pieces: &[ExactBezCell], u: &ExactRat, v: &ExactRat) -> Option<[ExactRat; 3]> {
     let mut owning: Option<&ExactBezCell> = None;
     for pc in pieces {
         if u.cmp_val(&pc.u0)? != Ordering::Less
@@ -2650,12 +2101,7 @@ fn eval_exact_pieces_strict(
     let t = v.sub(&pc.v0)?.div(&dv)?;
     let bu = bernstein_basis_exact(pc.du, &s)?;
     let bv = bernstein_basis_exact(pc.dv, &t)?;
-    let mut acc = [
-        ExactRat::zero(),
-        ExactRat::zero(),
-        ExactRat::zero(),
-        ExactRat::zero(),
-    ];
+    let mut acc = [ExactRat::zero(), ExactRat::zero(), ExactRat::zero(), ExactRat::zero()];
     for (i, bi) in bu.iter().enumerate() {
         for (j, bj) in bv.iter().enumerate() {
             let w_ij = bi.mul(bj)?;
@@ -2669,43 +2115,26 @@ fn eval_exact_pieces_strict(
     if acc[3].signum() <= 0 {
         return None;
     }
-    Some([
-        acc[0].div(&acc[3])?,
-        acc[1].div(&acc[3])?,
-        acc[2].div(&acc[3])?,
-    ])
+    Some([acc[0].div(&acc[3])?, acc[1].div(&acc[3])?, acc[2].div(&acc[3])?])
 }
 
 /// Proves exact one-sided rational Bézier edge agreement `X_1(t) W_2(t) - X_2(t) W_1(t) == 0`
 /// identically over `ℚ` between `c1`'s `side1` and `c2`'s `side2` (both parameterized in
 /// the increasing coordinate direction). Used before canceling ANY interior grid edge or
 /// identified periodic seam so discontinuous jumps can never be canceled.
-fn exact_cell_edges_agree(
-    c1: &ExactBezCell,
-    side1: usize,
-    c2: &ExactBezCell,
-    side2: usize,
-) -> Option<bool> {
+fn exact_cell_edges_agree(c1: &ExactBezCell, side1: usize, c2: &ExactBezCell, side2: usize) -> Option<bool> {
     let e1 = exact_cell_edge_hom(c1, side1, true)?;
     let e2 = exact_cell_edge_hom(c2, side2, true)?;
     let d1 = e1.len().checked_sub(1)?;
     let d2 = e2.len().checked_sub(1)?;
     let out_len = d1 + d2 + 1;
     let ratios = exact_pascal_ratios(d1, d2)?;
-    let mut diff = [
-        vec![ExactRat::zero(); out_len],
-        vec![ExactRat::zero(); out_len],
-        vec![ExactRat::zero(); out_len],
-    ];
+    let mut diff = [vec![ExactRat::zero(); out_len], vec![ExactRat::zero(); out_len], vec![ExactRat::zero(); out_len]];
     for (i, h1) in e1.iter().enumerate() {
         for (m, h2) in e2.iter().enumerate() {
             let fac = ratios.get(i * (d2 + 1) + m)?;
             let out_idx = i + m;
-            for ((comp_diff, a_k), b_k) in diff
-                .iter_mut()
-                .zip(h1.iter().take(3))
-                .zip(h2.iter().take(3))
-            {
+            for ((comp_diff, a_k), b_k) in diff.iter_mut().zip(h1.iter().take(3)).zip(h2.iter().take(3)) {
                 let term = a_k.mul(&h2[3])?.sub(&b_k.mul(&h1[3])?)?.mul(fac)?;
                 let slot = comp_diff.get_mut(out_idx)?;
                 *slot = slot.add(&term)?;
@@ -2719,62 +2148,35 @@ impl ExactCertData {
     /// Checks that EVERY exact `ExactRat` break of `A`'s grid maps via exact `ExactAffineMap`
     /// to strictly monotone, finite `f64` breaks inside `B`'s exact domain (no collapsed `B` spans).
     pub(super) fn b_grid_f64_strictly_ordered(&self) -> bool {
-        let check_axis = |vals: &[ExactRat],
-                          apply: &dyn Fn(&ExactRat) -> Option<ExactRat>,
-                          slope_pos: bool,
-                          lo_b: &ExactRat,
-                          hi_b: &ExactRat|
-         -> bool {
-            let mut mapped_f64 = Vec::new();
-            for v in vals {
-                let Some(mv) = apply(v) else {
-                    return false;
-                };
-                if mv.cmp_val(lo_b) == Some(Ordering::Less)
-                    || mv.cmp_val(hi_b) == Some(Ordering::Greater)
-                {
-                    return false;
+        let check_axis =
+            |vals: &[ExactRat], apply: &dyn Fn(&ExactRat) -> Option<ExactRat>, slope_pos: bool, lo_b: &ExactRat, hi_b: &ExactRat| -> bool {
+                let mut mapped_f64 = Vec::new();
+                for v in vals {
+                    let Some(mv) = apply(v) else {
+                        return false;
+                    };
+                    if mv.cmp_val(lo_b) == Some(Ordering::Less) || mv.cmp_val(hi_b) == Some(Ordering::Greater) {
+                        return false;
+                    }
+                    let f = mv.to_f64_approx();
+                    if !f.is_finite() {
+                        return false;
+                    }
+                    mapped_f64.push(f);
                 }
-                let f = mv.to_f64_approx();
-                if !f.is_finite() {
-                    return false;
+                if slope_pos {
+                    mapped_f64.windows(2).all(|w| matches!(w, [a, b] if a < b))
+                } else {
+                    mapped_f64.windows(2).all(|w| matches!(w, [a, b] if a > b))
                 }
-                mapped_f64.push(f);
-            }
-            if slope_pos {
-                mapped_f64.windows(2).all(|w| matches!(w, [a, b] if a < b))
-            } else {
-                mapped_f64.windows(2).all(|w| matches!(w, [a, b] if a > b))
-            }
-        };
+            };
         let (b_u_lo, b_u_hi, b_v_lo, b_v_hi) = if self.map.swap_uv {
-            (
-                &self.dom_b[2],
-                &self.dom_b[3],
-                &self.dom_b[0],
-                &self.dom_b[1],
-            )
+            (&self.dom_b[2], &self.dom_b[3], &self.dom_b[0], &self.dom_b[1])
         } else {
-            (
-                &self.dom_b[0],
-                &self.dom_b[1],
-                &self.dom_b[2],
-                &self.dom_b[3],
-            )
+            (&self.dom_b[0], &self.dom_b[1], &self.dom_b[2], &self.dom_b[3])
         };
-        check_axis(
-            &self.u_grid_a,
-            &|u| self.map.apply_u(u),
-            self.map.au.signum() > 0,
-            b_u_lo,
-            b_u_hi,
-        ) && check_axis(
-            &self.v_grid_a,
-            &|v| self.map.apply_v(v),
-            self.map.av.signum() > 0,
-            b_v_lo,
-            b_v_hi,
-        )
+        check_axis(&self.u_grid_a, &|u| self.map.apply_u(u), self.map.au.signum() > 0, b_u_lo, b_u_hi)
+            && check_axis(&self.v_grid_a, &|v| self.map.apply_v(v), self.map.av.signum() > 0, b_v_lo, b_v_hi)
     }
 
     /// Emits counterclockwise boundary segments of the `Identical` region with exact `ExactRat`-computed
@@ -2783,22 +2185,13 @@ impl ExactCertData {
     ///
     /// Proves exact one-sided rational edge agreement (`exact_cell_edges_agree`) before canceling any
     /// interior grid interface or identified periodic seam (`closed_a`).
-    pub(super) fn exact_boundary_segments(
-        &self,
-        verdicts: &[Vec<CellVerdict>],
-        closed_a: [bool; 2],
-    ) -> Option<Vec<ExactBoundarySegment>> {
+    pub(super) fn exact_boundary_segments(&self, verdicts: &[Vec<CellVerdict>], closed_a: [bool; 2]) -> Option<Vec<ExactBoundarySegment>> {
         let mu = self.u_grid_a.len().checked_sub(1)?;
         let nv = self.v_grid_a.len().checked_sub(1)?;
         if verdicts.len() != mu || self.cells_a.len() != mu.checked_mul(nv)? {
             return None;
         }
-        let is_id = |i: usize, j: usize| {
-            verdicts
-                .get(i)
-                .and_then(|r| r.get(j))
-                .is_some_and(|&v| v == CellVerdict::Identical)
-        };
+        let is_id = |i: usize, j: usize| verdicts.get(i).and_then(|r| r.get(j)).is_some_and(|&v| v == CellVerdict::Identical);
         let to_f64_pair = |ua: &ExactRat, va: &ExactRat| -> Option<((f64, f64), (f64, f64))> {
             let (ub, vb) = self.map.apply_pair(ua, va)?;
             let pa = (ua.to_f64_approx(), va.to_f64_approx());
@@ -2815,10 +2208,8 @@ impl ExactCertData {
         // rational weight factors such as `W = 1` vs `W = 1 + 2v`!) AND the overlap spans the
         // full periodic axis, verify exact one-sided edge agreement across each seam span
         // before canceling opposite seam edges.
-        let full_u_span = self.u_grid_a.first() == Some(&self.dom_a[0])
-            && self.u_grid_a.last() == Some(&self.dom_a[1]);
-        let full_v_span = self.v_grid_a.first() == Some(&self.dom_a[2])
-            && self.v_grid_a.last() == Some(&self.dom_a[3]);
+        let full_u_span = self.u_grid_a.first() == Some(&self.dom_a[0]) && self.u_grid_a.last() == Some(&self.dom_a[1]);
+        let full_v_span = self.v_grid_a.first() == Some(&self.dom_a[2]) && self.v_grid_a.last() == Some(&self.dom_a[3]);
         let all_u_seam_exact = full_u_span && mu >= 1 && {
             let mut ok = true;
             for j in 0..nv {
@@ -2898,12 +2289,10 @@ impl ExactCertData {
         let norm_vtx = |iu: usize, iv: usize| -> (usize, usize) {
             let u_merged = periodic_u
                 && iu == mu
-                && ((iv < nv && seam_u_cancel.get(iv).copied().unwrap_or(false))
-                    || (iv > 0 && seam_u_cancel.get(iv - 1).copied().unwrap_or(false)));
+                && ((iv < nv && seam_u_cancel.get(iv).copied().unwrap_or(false)) || (iv > 0 && seam_u_cancel.get(iv - 1).copied().unwrap_or(false)));
             let v_merged = periodic_v
                 && iv == nv
-                && ((iu < mu && seam_v_cancel.get(iu).copied().unwrap_or(false))
-                    || (iu > 0 && seam_v_cancel.get(iu - 1).copied().unwrap_or(false)));
+                && ((iu < mu && seam_v_cancel.get(iu).copied().unwrap_or(false)) || (iu > 0 && seam_v_cancel.get(iu - 1).copied().unwrap_or(false)));
             (if u_merged { 0 } else { iu }, if v_merged { 0 } else { iv })
         };
 
@@ -2915,39 +2304,19 @@ impl ExactCertData {
             let vj = self.v_grid_a.get(j)?;
             let mut i = 0;
             while i < mu {
-                let above = if j < nv {
-                    is_id(i, j)
-                } else {
-                    seam_v_cancel.get(i).copied().unwrap_or(false)
-                };
-                let below = if j > 0 {
-                    is_id(i, j - 1)
-                } else {
-                    seam_v_cancel.get(i).copied().unwrap_or(false)
-                };
+                let above = if j < nv { is_id(i, j) } else { seam_v_cancel.get(i).copied().unwrap_or(false) };
+                let below = if j > 0 { is_id(i, j - 1) } else { seam_v_cancel.get(i).copied().unwrap_or(false) };
                 if above == below {
                     i += 1;
                     continue;
                 }
-                let (cell_j, side, forward) = if above {
-                    (j, 0usize, true)
-                } else {
-                    (j - 1, 2usize, false)
-                };
+                let (cell_j, side, forward) = if above { (j, 0usize, true) } else { (j - 1, 2usize, false) };
                 let first_cell = self.cells_a.get(i * nv + cell_j)?;
                 let (collapsed0, ref_pt) = exact_cell_edge_collapsed(first_cell, side)?;
                 let mut i_end = i + 1;
                 while i_end < mu {
-                    let a_next = if j < nv {
-                        is_id(i_end, j)
-                    } else {
-                        seam_v_cancel.get(i_end).copied().unwrap_or(false)
-                    };
-                    let b_next = if j > 0 {
-                        is_id(i_end, j - 1)
-                    } else {
-                        seam_v_cancel.get(i_end).copied().unwrap_or(false)
-                    };
+                    let a_next = if j < nv { is_id(i_end, j) } else { seam_v_cancel.get(i_end).copied().unwrap_or(false) };
+                    let b_next = if j > 0 { is_id(i_end, j - 1) } else { seam_v_cancel.get(i_end).copied().unwrap_or(false) };
                     if a_next != above || b_next != below {
                         break;
                     }
@@ -3013,39 +2382,19 @@ impl ExactCertData {
             let ui = self.u_grid_a.get(i)?;
             let mut j = 0;
             while j < nv {
-                let right = if i < mu {
-                    is_id(i, j)
-                } else {
-                    seam_u_cancel.get(j).copied().unwrap_or(false)
-                };
-                let left = if i > 0 {
-                    is_id(i - 1, j)
-                } else {
-                    seam_u_cancel.get(j).copied().unwrap_or(false)
-                };
+                let right = if i < mu { is_id(i, j) } else { seam_u_cancel.get(j).copied().unwrap_or(false) };
+                let left = if i > 0 { is_id(i - 1, j) } else { seam_u_cancel.get(j).copied().unwrap_or(false) };
                 if right == left {
                     j += 1;
                     continue;
                 }
-                let (cell_i, side, upward) = if left {
-                    (i - 1, 1usize, true)
-                } else {
-                    (i, 3usize, false)
-                };
+                let (cell_i, side, upward) = if left { (i - 1, 1usize, true) } else { (i, 3usize, false) };
                 let first_cell = self.cells_a.get(cell_i * nv + j)?;
                 let (collapsed0, ref_pt) = exact_cell_edge_collapsed(first_cell, side)?;
                 let mut j_end = j + 1;
                 while j_end < nv {
-                    let r_next = if i < mu {
-                        is_id(i, j_end)
-                    } else {
-                        seam_u_cancel.get(j_end).copied().unwrap_or(false)
-                    };
-                    let l_next = if i > 0 {
-                        is_id(i - 1, j_end)
-                    } else {
-                        seam_u_cancel.get(j_end).copied().unwrap_or(false)
-                    };
+                    let r_next = if i < mu { is_id(i, j_end) } else { seam_u_cancel.get(j_end).copied().unwrap_or(false) };
+                    let l_next = if i > 0 { is_id(i - 1, j_end) } else { seam_u_cancel.get(j_end).copied().unwrap_or(false) };
                     if r_next != right || l_next != left {
                         break;
                     }
@@ -3112,16 +2461,7 @@ impl ExactCertData {
     /// strictly inside exact pieces and BOTH evaluate within `axis_tol[k]` per axis and
     /// `max_l2_err` in L2 norm of `p_out`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn verify_exact_uv_point(
-        &self,
-        p_out: [f64; 3],
-        ua: f64,
-        va: f64,
-        ub: f64,
-        vb: f64,
-        axis_tol: [f64; 3],
-        max_l2_err: f64,
-    ) -> bool {
+    pub(super) fn verify_exact_uv_point(&self, p_out: [f64; 3], ua: f64, va: f64, ub: f64, vb: f64, axis_tol: [f64; 3], max_l2_err: f64) -> bool {
         let check = || -> Option<bool> {
             if !(p_out.iter().all(|x| x.is_finite())
                 && axis_tol.iter().all(|&x| x.is_finite() && x >= 0.0)
@@ -3130,16 +2470,8 @@ impl ExactCertData {
             {
                 return Some(false);
             }
-            let p_r = [
-                ExactRat::from_f64(p_out[0])?,
-                ExactRat::from_f64(p_out[1])?,
-                ExactRat::from_f64(p_out[2])?,
-            ];
-            let tol_r = [
-                ExactRat::from_f64(axis_tol[0])?,
-                ExactRat::from_f64(axis_tol[1])?,
-                ExactRat::from_f64(axis_tol[2])?,
-            ];
+            let p_r = [ExactRat::from_f64(p_out[0])?, ExactRat::from_f64(p_out[1])?, ExactRat::from_f64(p_out[2])?];
+            let tol_r = [ExactRat::from_f64(axis_tol[0])?, ExactRat::from_f64(axis_tol[1])?, ExactRat::from_f64(axis_tol[2])?];
             let l2_r = ExactRat::from_f64(max_l2_err)?;
             let l2_sq_r = l2_r.mul(&l2_r)?;
             let ua_r = ExactRat::from_f64(ua)?;
@@ -3179,27 +2511,13 @@ mod tests {
             v_count: 2,
             u_knots: knots.to_vec(),
             v_knots: vec![0.0, 0.0, 1.0, 1.0],
-            poles: RawPoles::Homogeneous(
-                rows.iter()
-                    .flat_map(|&(x, z)| {
-                        [0.0, 1.0]
-                            .into_iter()
-                            .map(move |y| [x * w, y * w, z * w, w])
-                    })
-                    .collect(),
-            ),
+            poles: RawPoles::Homogeneous(rows.iter().flat_map(|&(x, z)| [0.0, 1.0].into_iter().map(move |y| [x * w, y * w, z * w, w])).collect()),
             clip_domain: None,
         }
     }
 
     fn raw_probe_domain(r: &RawBSplineNet) -> [ExactRat; 4] {
-        [
-            r.u_knots[r.u_degree],
-            r.u_knots[r.u_count],
-            r.v_knots[r.v_degree],
-            r.v_knots[r.v_count],
-        ]
-        .map(|x| ExactRat::from_f64(x).unwrap())
+        [r.u_knots[r.u_degree], r.u_knots[r.u_count], r.v_knots[r.v_degree], r.v_knots[r.v_count]].map(|x| ExactRat::from_f64(x).unwrap())
     }
 
     fn raw_probe(a: &RawBSplineNet, b: &RawBSplineNet, map: &ExactAffineMap) -> Option<bool> {
@@ -3216,12 +2534,7 @@ mod tests {
         assert_eq!(raw_probe(&a, &b, &id), Some(true));
         assert_eq!(raw_probe(&a, &a, &id), Some(false));
         let a = raw_probe_graph(1, &[0.0, 0.0, 1.0, 1.0], &[(0.0, 1.0), (1.0, 1.0)], 1.0);
-        let b = raw_probe_graph(
-            1,
-            &[0.0, 0.0, 0.5, 1.0, 1.0],
-            &[(0.0, 1.0), (0.5, 1.0), (1.0, 2.0)],
-            1.0,
-        );
+        let b = raw_probe_graph(1, &[0.0, 0.0, 0.5, 1.0, 1.0], &[(0.0, 1.0), (0.5, 1.0), (1.0, 2.0)], 1.0);
         // This says the map cannot qualify as full. It does not deny the
         // genuine identical left half, which a deferred exact replay keeps.
         assert_eq!(raw_probe(&a, &b, &id), Some(true));
@@ -3232,12 +2545,7 @@ mod tests {
         let k = [0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0];
         let xs = [0.0, 0.25, 0.5, 0.75, 1.0];
         let a = raw_probe_graph(1, &k, &xs.map(|x| (x, 1.0)), 1.0);
-        let b = raw_probe_graph(
-            1,
-            &k,
-            &xs.map(|x| (x, if x == 0.0 { 2.0 } else { 1.0 })),
-            2.0,
-        );
+        let b = raw_probe_graph(1, &k, &xs.map(|x| (x, if x == 0.0 { 2.0 } else { 1.0 })), 2.0);
         let map = ExactAffineMap::identity(false);
         let knots = f64_slice_to_exact(&k).unwrap();
         for u in [0.25, 0.5, 0.75] {
@@ -3289,12 +2597,7 @@ mod tests {
             }
         }
         assert!(clamped_corner_intervals(&a, [0.125, 1.0, 0.0, 1.0]).is_none());
-        let zero_end_span = raw_probe_graph(
-            1,
-            &[0.0, 0.0, 0.0, 1.0, 1.0],
-            &[(0.0, 0.0), (0.0, 1.0), (1.0, 2.0)],
-            1.0,
-        );
+        let zero_end_span = raw_probe_graph(1, &[0.0, 0.0, 0.0, 1.0, 1.0], &[(0.0, 0.0), (0.0, 1.0), (1.0, 2.0)], 1.0);
         assert!(clamped_corner_intervals(&zero_end_span, domain).is_none());
     }
 
@@ -3303,12 +2606,7 @@ mod tests {
         let k = [0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0];
         let xs = [0.0, 0.25, 0.5, 0.75, 1.0];
         let a = raw_probe_graph(1, &k, &xs.map(|x| (x, 1.0)), 1.0);
-        let b = raw_probe_graph(
-            1,
-            &k,
-            &xs.map(|x| (x, if x == 0.0 { 2.0 } else { 1.0 })),
-            2.0,
-        );
+        let b = raw_probe_graph(1, &k, &xs.map(|x| (x, if x == 0.0 { 2.0 } else { 1.0 })), 2.0);
         assert!(raw_dihedral_fp_mismatch(&a, &b, false, false, false));
         let same = raw_probe_graph(1, &k, &xs.map(|x| (x, 1.0)), 1.0e-200);
         assert!(!raw_dihedral_fp_mismatch(&a, &same, false, false, false));
@@ -3322,43 +2620,22 @@ mod tests {
     fn raw_p8_witness_nonuniform_rational_point_has_independent_exact_value() {
         let mut a = raw_probe_graph(1, &[0.0, 0.0, 1.0, 1.0], &[(0.0, 1.0), (1.0, 2.0)], 1.0);
         // Euclidean u=0 row has w=1; u=1 row has w=2.
-        a.poles = RawPoles::Homogeneous(vec![
-            [0.0, 0.0, 1.0, 1.0],
-            [0.0, 1.0, 1.0, 1.0],
-            [2.0, 0.0, 4.0, 2.0],
-            [2.0, 2.0, 4.0, 2.0],
-        ]);
+        a.poles = RawPoles::Homogeneous(vec![[0.0, 0.0, 1.0, 1.0], [0.0, 1.0, 1.0, 1.0], [2.0, 0.0, 4.0, 2.0], [2.0, 2.0, 4.0, 2.0]]);
         let mut b = a.clone();
         b.u_knots = vec![2.0, 2.0, 5.0, 5.0];
         b.v_knots = vec![3.0, 3.0, 7.0, 7.0];
-        let map = ExactAffineMap::dihedral_domain(
-            &raw_probe_domain(&a),
-            &raw_probe_domain(&b),
-            false,
-            false,
-            false,
-        )
-        .unwrap();
+        let map = ExactAffineMap::dihedral_domain(&raw_probe_domain(&a), &raw_probe_domain(&b), false, false, false).unwrap();
         assert_eq!(raw_probe(&a, &b, &map), Some(false));
         let half = ExactRat::from_f64(0.5).unwrap();
         let (s, t) = map.apply_pair(&half, &half).unwrap();
-        assert_eq!(
-            (s.clone(), t.clone()),
-            (
-                ExactRat::from_f64(3.5).unwrap(),
-                ExactRat::from_f64(5.0).unwrap()
-            )
-        );
+        assert_eq!((s.clone(), t.clone()), (ExactRat::from_f64(3.5).unwrap(), ExactRat::from_f64(5.0).unwrap()));
         // At the tensor midpoint H is simply the average of the four listed
         // homogeneous poles: Cartesian x=2/3, y=1/2, z=5/3.
         let expected = [1.0, 0.75, 2.5, 1.5].map(|x| ExactRat::from_f64(x).unwrap());
         for (net, u, v) in [(&a, &half, &half), (&b, &s, &t)] {
             let ku = f64_slice_to_exact(&net.u_knots).unwrap();
             let kv = f64_slice_to_exact(&net.v_knots).unwrap();
-            assert_eq!(
-                eval_raw_homogeneous(net, &ku, &kv, u, v),
-                Some(expected.clone())
-            );
+            assert_eq!(eval_raw_homogeneous(net, &ku, &kv, u, v), Some(expected.clone()));
         }
     }
 
@@ -3375,15 +2652,7 @@ mod tests {
         let w = half.add(&eps_w).unwrap();
         let r = ExactRat::from_f64(f64::from_bits(1u64 << 34)).unwrap(); // 2^-1040 (subnormal)
         let wr = w.mul(&r).unwrap();
-        let edge = [
-            [
-                ExactRat::zero(),
-                ExactRat::zero(),
-                ExactRat::zero(),
-                ExactRat::one(),
-            ],
-            [wr, ExactRat::zero(), ExactRat::zero(), w],
-        ];
+        let edge = [[ExactRat::zero(), ExactRat::zero(), ExactRat::zero(), ExactRat::one()], [wr, ExactRat::zero(), ExactRat::zero(), w]];
         let span = exact_edge_to_span_curve(&edge).expect("span curve conversion must succeed");
         assert!(
             span.conv_err > 0.0 && span.conv_err.is_finite(),

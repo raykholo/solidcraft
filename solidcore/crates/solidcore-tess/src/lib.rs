@@ -119,10 +119,7 @@ pub enum TessError {
     Internal(String),
     /// A mesh with more vertices than a `u32` index names ([`TessPlan::welded`]): `vertices`
     /// is the count it had reached when the next one could not be numbered, past `u32::MAX`.
-    #[error(
-        "the mesh has more than {} vertices, more than a 32-bit index can name (reached {vertices})",
-        u32::MAX
-    )]
+    #[error("the mesh has more than {} vertices, more than a 32-bit index can name (reached {vertices})", u32::MAX)]
     TooManyVertices {
         /// The vertices numbered or asked for so far (more than `u32::MAX`).
         vertices: usize,
@@ -144,45 +141,29 @@ pub type PlanarFill = (Vec<[f64; 2]>, Vec<[u32; 3]>);
 pub fn triangulate_planar(loops: &[Vec<[f64; 2]>]) -> Result<PlanarFill> {
     par::guard("planar triangulation", || {
         if loops.is_empty() {
-            return Err(TessError::Invalid(
-                "a planar region needs an outer boundary".into(),
-            ));
+            return Err(TessError::Invalid("a planar region needs an outer boundary".into()));
         }
         let mut points = Vec::new();
         let mut ranges = Vec::new();
         for boundary in loops {
             let boundary = if boundary.first() == boundary.last() && boundary.len() > 1 {
-                boundary
-                    .get(..boundary.len() - 1)
-                    .ok_or_else(|| TessError::Invalid("invalid planar boundary".into()))?
+                boundary.get(..boundary.len() - 1).ok_or_else(|| TessError::Invalid("invalid planar boundary".into()))?
             } else {
                 boundary.as_slice()
             };
             if boundary.len() < 3 || boundary.iter().flatten().any(|value| !value.is_finite()) {
-                return Err(TessError::Invalid(
-                    "a planar boundary needs at least three finite points".into(),
-                ));
+                return Err(TessError::Invalid("a planar boundary needs at least three finite points".into()));
             }
             let start = points.len();
             if boundary.len() > 500_000 - start {
-                return Err(TessError::Invalid(
-                    "planar boundary exceeds the point limit".into(),
-                ));
+                return Err(TessError::Invalid("planar boundary exceeds the point limit".into()));
             }
             points.extend_from_slice(boundary);
             ranges.push(start..points.len());
         }
-        let fill = mesher::cdt::Fill {
-            seeds: &[],
-            refine: None,
-            shape: false,
-            lenient: false,
-            flat: None,
-        };
+        let fill = mesher::cdt::Fill { seeds: &[], refine: None, shape: false, lenient: false, flat: None };
         let (extra, triangles) = mesher::cdt::triangulate_clipped(&points, &ranges, fill)
-            .ok_or_else(|| {
-                TessError::Invalid("planar boundaries could not be triangulated".into())
-            })?;
+            .ok_or_else(|| TessError::Invalid("planar boundaries could not be triangulated".into()))?;
         points.extend(extra);
         Ok((points, triangles))
     })
@@ -198,9 +179,7 @@ pub fn triangulate_planar(loops: &[Vec<[f64; 2]>]) -> Result<PlanarFill> {
 pub fn triangulate_union(regions: &[Vec<Vec<[f64; 2]>>]) -> Result<PlanarFill> {
     par::guard("planar union", || {
         if regions.is_empty() {
-            return Err(TessError::Invalid(
-                "a planar union needs at least one region".into(),
-            ));
+            return Err(TessError::Invalid("a planar union needs at least one region".into()));
         }
         let mut points: Vec<[f64; 2]> = Vec::new();
         let mut loops: Vec<std::ops::Range<usize>> = Vec::new();
@@ -209,22 +188,16 @@ pub fn triangulate_union(regions: &[Vec<Vec<[f64; 2]>>]) -> Result<PlanarFill> {
             let mut named = 0usize;
             for boundary in region {
                 let boundary = if boundary.first() == boundary.last() && boundary.len() > 1 {
-                    boundary
-                        .get(..boundary.len() - 1)
-                        .ok_or_else(|| TessError::Invalid("invalid planar boundary".into()))?
+                    boundary.get(..boundary.len() - 1).ok_or_else(|| TessError::Invalid("invalid planar boundary".into()))?
                 } else {
                     boundary.as_slice()
                 };
                 if boundary.len() < 3 || boundary.iter().flatten().any(|value| !value.is_finite()) {
-                    return Err(TessError::Invalid(
-                        "a planar boundary needs at least three finite points".into(),
-                    ));
+                    return Err(TessError::Invalid("a planar boundary needs at least three finite points".into()));
                 }
                 let start = points.len();
                 if boundary.len() > 500_000 - start {
-                    return Err(TessError::Invalid(
-                        "planar boundary exceeds the point limit".into(),
-                    ));
+                    return Err(TessError::Invalid("planar boundary exceeds the point limit".into()));
                 }
                 points.extend_from_slice(boundary);
                 loops.push(start..points.len());
@@ -232,15 +205,11 @@ pub fn triangulate_union(regions: &[Vec<Vec<[f64; 2]>>]) -> Result<PlanarFill> {
                 named += 1;
             }
             if named == 0 {
-                return Err(TessError::Invalid(
-                    "a planar region needs an outline".into(),
-                ));
+                return Err(TessError::Invalid("a planar region needs an outline".into()));
             }
         }
         let (extra, triangles) = mesher::cdt::triangulate_union(&points, &loops, &region_of)
-            .ok_or_else(|| {
-                TessError::Invalid("planar boundaries could not be triangulated".into())
-            })?;
+            .ok_or_else(|| TessError::Invalid("planar boundaries could not be triangulated".into()))?;
         points.extend(extra);
         Ok((points, triangles))
     })
@@ -264,10 +233,7 @@ mod reexport_tests {
 
     #[test]
     fn planar_region_triangulation_keeps_holes() {
-        let loops = vec![
-            vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            vec![[3.0, 3.0], [3.0, 7.0], [7.0, 7.0], [7.0, 3.0]],
-        ];
+        let loops = vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], vec![[3.0, 3.0], [3.0, 7.0], [7.0, 7.0], [7.0, 3.0]]];
         let (points, triangles) = crate::triangulate_planar(&loops).unwrap();
         let area: f64 = triangles
             .iter()
@@ -304,19 +270,10 @@ mod reexport_tests {
 
     #[test]
     fn a_plans_surfaces_are_built_and_read_through_this_crate() {
-        let plane = crate::EvalSurface::Plane {
-            origin: Vec3::new(1.0, 2.0, 3.0),
-            du: Vec3::new(1.0, 0.0, 0.0),
-            dv: Vec3::new(0.0, 1.0, 0.0),
-        };
-        let crate::EvalSurface::Plane { origin, .. } = &plane else {
-            panic!("{plane:?}")
-        };
+        let plane = crate::EvalSurface::Plane { origin: Vec3::new(1.0, 2.0, 3.0), du: Vec3::new(1.0, 0.0, 0.0), dv: Vec3::new(0.0, 1.0, 0.0) };
+        let crate::EvalSurface::Plane { origin, .. } = &plane else { panic!("{plane:?}") };
         assert_eq!(*origin, Vec3::new(1.0, 2.0, 3.0));
-        let plan = crate::TessPlan {
-            surfaces: vec![plane.clone()],
-            ..Default::default()
-        };
+        let plan = crate::TessPlan { surfaces: vec![plane.clone()], ..Default::default() };
         assert_eq!(surfaces(&plan), [plane]);
     }
 }

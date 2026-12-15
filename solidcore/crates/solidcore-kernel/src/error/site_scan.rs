@@ -75,13 +75,7 @@ impl Builder {
     fn helper_in(self, file: &str) -> Option<(&'static str, Option<usize>)> {
         match self {
             Self::Helper(name, phrase) | Self::Method(name, phrase) => Some((name, phrase)),
-            Self::Shared(path, name, phrase)
-                if file
-                    .strip_prefix(path)
-                    .is_some_and(|r| r == ".rs" || r.starts_with('/')) =>
-            {
-                Some((name, phrase))
-            }
+            Self::Shared(path, name, phrase) if file.strip_prefix(path).is_some_and(|r| r == ".rs" || r.starts_with('/')) => Some((name, phrase)),
             _ => None,
         }
     }
@@ -171,10 +165,7 @@ fn words(code: &str, word: &str) -> Vec<usize> {
     let s = code.as_bytes();
     code.match_indices(word)
         .map(|(i, _)| i)
-        .filter(|&i| {
-            (i == 0 || !s.get(i - 1).is_some_and(|&b| is_ident(b)))
-                && !s.get(i + word.len()).is_some_and(|&b| is_ident(b))
-        })
+        .filter(|&i| (i == 0 || !s.get(i - 1).is_some_and(|&b| is_ident(b))) && !s.get(i + word.len()).is_some_and(|&b| is_ident(b)))
         .collect()
 }
 
@@ -223,10 +214,7 @@ fn param_names(pieces: &[String]) -> Vec<String> {
         .filter_map(|p| {
             let p = p.strip_prefix("mut ").map_or(p.as_str(), str::trim_start);
             let receiver = p.trim_start_matches(['&', ' ']);
-            let receiver = receiver
-                .strip_prefix("mut ")
-                .unwrap_or(receiver)
-                .trim_start();
+            let receiver = receiver.strip_prefix("mut ").unwrap_or(receiver).trim_start();
             if receiver.starts_with("self") && ident_end(receiver.as_bytes(), 0) == 4 {
                 return None;
             }
@@ -324,9 +312,7 @@ fn is_thin(code: &str, body: Range<usize>) -> bool {
             _ => {}
         }
     }
-    ["let", "if", "match", "loop", "while", "for", "return"]
-        .iter()
-        .all(|w| words(text, w).is_empty())
+    ["let", "if", "match", "loop", "while", "for", "return"].iter().all(|w| words(text, w).is_empty())
 }
 
 /// The `fn`s, `let` closures and `macro_rules!` of `code` that may wrap a constructor.
@@ -401,10 +387,7 @@ fn definitions(code: &str) -> Vec<Def> {
         let Some(close) = code[j + 1..].find('|').map(|k| j + 1 + k) else {
             continue;
         };
-        let split: Vec<String> = code[j + 1..close]
-            .split(',')
-            .map(|p| p.trim().to_owned())
-            .collect();
+        let split: Vec<String> = code[j + 1..close].split(',').map(|p| p.trim().to_owned()).collect();
         let end = statement_end(s, close + 1);
         let name = &code[i..ne];
         defs.push(Def {
@@ -438,16 +421,7 @@ fn definitions(code: &str) -> Vec<Def> {
                 params.push(code[start..end].to_owned());
             }
         }
-        defs.push(Def {
-            kind: Kind::Macro,
-            name: code[i..ne].to_owned(),
-            params,
-            scope: body.end..s.len(),
-            body,
-            public: false,
-            at: i,
-            thin: true,
-        });
+        defs.push(Def { kind: Kind::Macro, name: code[i..ne].to_owned(), params, scope: body.end..s.len(), body, public: false, at: i, thin: true });
     }
     defs
 }
@@ -467,9 +441,7 @@ fn matches_patterns(code: &str) -> Vec<Range<usize>> {
             let comma = top_level(s, open + 1..close, |k| s.get(k) == Some(&b','))?;
             // the pattern ends at a guard: a variant in the guard is a value
             let guard = top_level(s, comma + 1..close, |k| {
-                code[k..].starts_with("if")
-                    && !s.get(k.wrapping_sub(1)).is_some_and(|&b| is_ident(b))
-                    && !s.get(k + 2).is_some_and(|&b| is_ident(b))
+                code[k..].starts_with("if") && !s.get(k.wrapping_sub(1)).is_some_and(|&b| is_ident(b)) && !s.get(k + 2).is_some_and(|&b| is_ident(b))
             });
             Some(comma..guard.unwrap_or(close))
         })
@@ -492,9 +464,7 @@ fn rebound(code: &str, name: &str, from: usize, at: usize) -> bool {
 
 /// Whether `at` lies in a `use` declaration.
 fn in_use(code: &str, at: usize) -> bool {
-    words(&code[..at], "use")
-        .last()
-        .is_some_and(|&u| !code[u..at].contains(';'))
+    words(&code[..at], "use").last().is_some_and(|&u| !code[u..at].contains(';'))
 }
 
 /// The 1-based line of `at`.
@@ -574,18 +544,13 @@ fn base_occurrences(scan: &Scan, code: &str, file: &str) -> Vec<Occurrence> {
                 for at in words(code, enum_name) {
                     let after = skip_ws(s, at + enum_name.len());
                     let renamed = words(&code[after..], "as").first() == Some(&0);
-                    let glob = code[after..].starts_with("::")
-                        && code[skip_ws(s, after + 2)..].starts_with('*');
+                    let glob = code[after..].starts_with("::") && code[skip_ws(s, after + 2)..].starts_with('*');
                     assert!(
                         !(in_use(code, at) && (renamed || glob)),
                         "{file}:{}: a `use` imports `{enum_name}` {}; the site scan matches \
                          `{enum_name}::<variant>` paths only, so name it in full",
                         line_of(code, at),
-                        if renamed {
-                            "under another name"
-                        } else {
-                            "with a glob"
-                        },
+                        if renamed { "under another name" } else { "with a glob" },
                     );
                 }
                 let needle = format!("{enum_name}::{variant}");
@@ -617,9 +582,7 @@ fn base_occurrences(scan: &Scan, code: &str, file: &str) -> Vec<Occurrence> {
                             let fields = pieces(code, open);
                             let phrase = fields
                                 .iter()
-                                .filter(|f| {
-                                    f.starts_with("what") && ident_end(f.as_bytes(), 0) == 4
-                                })
+                                .filter(|f| f.starts_with("what") && ident_end(f.as_bytes(), 0) == 4)
                                 .flat_map(|f| field_values(std::slice::from_ref(f)))
                                 .collect();
                             (field_values(&fields), phrase, match_close(s, open))
@@ -629,13 +592,7 @@ fn base_occurrences(scan: &Scan, code: &str, file: &str) -> Vec<Occurrence> {
                     if args.iter().any(|a| a == "_" || a == "..") || is_pattern_tail(s, tail) {
                         continue;
                     }
-                    out.push(Occurrence {
-                        at,
-                        phrase,
-                        via: needle.clone(),
-                        wrapped: false,
-                        pattern: false,
-                    });
+                    out.push(Occurrence { at, phrase, via: needle.clone(), wrapped: false, pattern: false });
                 }
             }
             Builder::Helper(..) | Builder::Method(..) | Builder::Shared(..) => {
@@ -644,27 +601,15 @@ fn base_occurrences(scan: &Scan, code: &str, file: &str) -> Vec<Occurrence> {
                 };
                 let qualified = matches!(builder, Builder::Method(..));
                 for at in words(code, helper) {
-                    if ident_before(code, at) == "fn"
-                        || (qualified
-                            && !(code[..at].ends_with("SolidError::")
-                                || code[..at].ends_with("Self::")))
-                    {
+                    if ident_before(code, at) == "fn" || (qualified && !(code[..at].ends_with("SolidError::") || code[..at].ends_with("Self::"))) {
                         continue;
                     }
                     let open = skip_ws(s, at + helper.len());
                     let phrase = match phrase_at {
-                        Some(k) if s.get(open) == Some(&b'(') => {
-                            pieces(code, open).into_iter().skip(k).take(1).collect()
-                        }
+                        Some(k) if s.get(open) == Some(&b'(') => pieces(code, open).into_iter().skip(k).take(1).collect(),
                         _ => Vec::new(),
                     };
-                    out.push(Occurrence {
-                        at,
-                        phrase,
-                        via: helper.to_owned(),
-                        wrapped: false,
-                        pattern: false,
-                    });
+                    out.push(Occurrence { at, phrase, via: helper.to_owned(), wrapped: false, pattern: false });
                 }
             }
             Builder::Text(text) => {
@@ -673,17 +618,9 @@ fn base_occurrences(scan: &Scan, code: &str, file: &str) -> Vec<Occurrence> {
                     let group = matches!(s.get(open), Some(b'(' | b'{'));
                     let pattern = in_matches.iter().any(|r| r.contains(&at))
                         || (group
-                            && (pieces(code, open)
-                                .iter()
-                                .any(|a| a == "_" || a == ".." || a.ends_with(".."))
+                            && (pieces(code, open).iter().any(|a| a == "_" || a == ".." || a.ends_with(".."))
                                 || is_pattern_tail(s, match_close(s, open))));
-                    out.push(Occurrence {
-                        at,
-                        phrase: Vec::new(),
-                        via: text.trim_end_matches(['(', '{', ' ']).to_owned(),
-                        wrapped: false,
-                        pattern,
-                    });
+                    out.push(Occurrence { at, phrase: Vec::new(), via: text.trim_end_matches(['(', '{', ' ']).to_owned(), wrapped: false, pattern });
                 }
             }
         }
@@ -694,13 +631,7 @@ fn base_occurrences(scan: &Scan, code: &str, file: &str) -> Vec<Occurrence> {
 /// The calls of the wrapper `def` in its scope, and with `values` the uses of its name as a
 /// value; `param` is the parameter it passes on as the phrase (`None` for a macro: every
 /// argument).
-fn wrapper_calls(
-    code: &str,
-    def: &Def,
-    param: Option<usize>,
-    wraps: &str,
-    values: bool,
-) -> Vec<Occurrence> {
+fn wrapper_calls(code: &str, def: &Def, param: Option<usize>, wraps: &str, values: bool) -> Vec<Occurrence> {
     let s = code.as_bytes();
     let via = format!("{} (wraps {wraps})", def.name);
     words(code, &def.name)
@@ -717,18 +648,13 @@ fn wrapper_calls(
                 }
                 Kind::Fn => {
                     // a `let` of the same name hides the `fn` for the rest of its block
-                    if code[..at].ends_with("SolidError::")
-                        || ident_before(code, at) == "fn"
-                        || rebound(code, &def.name, 0, at)
-                    {
+                    if code[..at].ends_with("SolidError::") || ident_before(code, at) == "fn" || rebound(code, &def.name, 0, at) {
                         return None;
                     }
                     skip_ws(s, after)
                 }
                 Kind::Closure => {
-                    if matches!(s.get(at.wrapping_sub(1)), Some(b'.' | b':'))
-                        || rebound(code, &def.name, def.scope.start, at)
-                    {
+                    if matches!(s.get(at.wrapping_sub(1)), Some(b'.' | b':')) || rebound(code, &def.name, def.scope.start, at) {
                         return None;
                     }
                     skip_ws(s, after)
@@ -748,15 +674,13 @@ fn wrapper_calls(
                 });
             }
             // the name passed as a value (`ok_or_else(fail)`): each such use is a site too
-            (values && def.kind != Kind::Macro && is_value_use(code, at, def.name.len())).then(
-                || Occurrence {
-                    at,
-                    phrase: Vec::new(),
-                    via: via.clone(),
-                    wrapped: true,
-                    pattern: false,
-                },
-            )
+            (values && def.kind != Kind::Macro && is_value_use(code, at, def.name.len())).then(|| Occurrence {
+                at,
+                phrase: Vec::new(),
+                via: via.clone(),
+                wrapped: true,
+                pattern: false,
+            })
         })
         .collect()
 }
@@ -771,63 +695,35 @@ fn is_value_use(code: &str, at: usize, len: usize) -> bool {
     !before.ends_with('.')
         && !before.ends_with("::")
         && !before.ends_with('|')
-        && !matches!(
-            ident_before(code, at),
-            "fn" | "let"
-                | "mut"
-                | "struct"
-                | "enum"
-                | "const"
-                | "static"
-                | "type"
-                | "use"
-                | "as"
-                | "ref"
-        )
+        && !matches!(ident_before(code, at), "fn" | "let" | "mut" | "struct" | "enum" | "const" | "static" | "type" | "use" | "as" | "ref")
         && matches!(s.get(next), Some(b')' | b',' | b';'))
 }
 
 /// The wrapper `occ` is built in, if any: the definition, and the parameter it passes on as
 /// the phrase (`None` for a macro, or for a [`Wrappers::Thin`] wrapper).
 fn forwards_to(scan: &Scan, defs: &[Def], occ: &Occurrence) -> Option<(usize, Option<usize>)> {
-    let mut enclosing: Vec<usize> = (0..defs.len())
-        .filter(|&d| defs[d].body.contains(&occ.at))
-        .collect();
+    let mut enclosing: Vec<usize> = (0..defs.len()).filter(|&d| defs[d].body.contains(&occ.at)).collect();
     enclosing.sort_by_key(|&d| std::cmp::Reverse(defs[d].body.start));
     match scan.wrappers {
         // the innermost enclosing definition that has the phrase as a parameter
         Wrappers::Phrase => enclosing.into_iter().find_map(|d| {
             let def = &defs[d];
             occ.phrase.iter().find_map(|a| match def.kind {
-                Kind::Macro => a
-                    .strip_prefix('$')
-                    .is_some_and(|p| def.params.iter().any(|q| q == p))
-                    .then_some((d, None)),
-                Kind::Fn | Kind::Closure => {
-                    def.params.iter().position(|q| q == a).map(|k| (d, Some(k)))
-                }
+                Kind::Macro => a.strip_prefix('$').is_some_and(|p| def.params.iter().any(|q| q == p)).then_some((d, None)),
+                Kind::Fn | Kind::Closure => def.params.iter().position(|q| q == a).map(|k| (d, Some(k))),
             })
         }),
         // the innermost enclosing definition, when it is thin and builds it directly
         Wrappers::Thin => enclosing
             .first()
-            .filter(|&&d| {
-                defs[d].thin
-                    && !defs[d].public
-                    && !occ.pattern
-                    && (!occ.wrapped || defs[d].kind == Kind::Macro)
-            })
+            .filter(|&&d| defs[d].thin && !defs[d].public && !occ.pattern && (!occ.wrapped || defs[d].kind == Kind::Macro))
             .map(|&d| (d, None)),
     }
 }
 
 /// Whether the definition `def` (in `file`'s `code`) is one of the scan's helpers.
 fn is_helper_def(scan: &Scan, file: &str, code: &str, def: &Def) -> bool {
-    def.kind == Kind::Fn
-        && scan.builders.iter().any(|b| {
-            b.helper_in(file)
-                .is_some_and(|(name, _)| name == def.name && b.defines(code, def.at))
-        })
+    def.kind == Kind::Fn && scan.builders.iter().any(|b| b.helper_in(file).is_some_and(|(name, _)| name == def.name && b.defines(code, def.at)))
 }
 
 /// The sites in a file's library code (from [`library_code`]) that `scan` counts, sorted
@@ -840,9 +736,7 @@ pub(in crate::error) fn sites_in(scan: &Scan, code: &str, file: &str) -> Vec<Sit
     let mut sites = Vec::new();
     let is_helper = |d: usize| is_helper_def(scan, file, code, &defs[d]);
     while let Some(occ) = queue.pop() {
-        let innermost = (0..defs.len())
-            .filter(|&d| defs[d].body.contains(&occ.at))
-            .max_by_key(|&d| defs[d].body.start);
+        let innermost = (0..defs.len()).filter(|&d| defs[d].body.contains(&occ.at)).max_by_key(|&d| defs[d].body.start);
         // what a helper's own body builds is the helper, not a site
         if scan.wrappers == Wrappers::Thin && innermost.is_some_and(is_helper) {
             continue;
@@ -851,10 +745,7 @@ pub(in crate::error) fn sites_in(scan: &Scan, code: &str, file: &str) -> Vec<Sit
             Some((d, _)) if is_helper(d) => {}
             // a thin wrapper never called is counted at its body, as dead code still builds
             Some((d, _)) if scan.wrappers == Wrappers::Thin && wrapped[d] == Some(false) => {
-                sites.push(Site {
-                    line: 1 + code[..occ.at].matches('\n').count(),
-                    via: occ.via,
-                });
+                sites.push(Site { line: 1 + code[..occ.at].matches('\n').count(), via: occ.via });
             }
             Some((d, param)) => {
                 if wrapped[d].is_none() {
@@ -874,18 +765,12 @@ pub(in crate::error) fn sites_in(scan: &Scan, code: &str, file: &str) -> Vec<Sit
                     let calls = wrapper_calls(code, &defs[d], param, &occ.via, values);
                     wrapped[d] = Some(!calls.is_empty());
                     if calls.is_empty() && scan.wrappers == Wrappers::Thin {
-                        sites.push(Site {
-                            line: 1 + code[..occ.at].matches('\n').count(),
-                            via: occ.via,
-                        });
+                        sites.push(Site { line: 1 + code[..occ.at].matches('\n').count(), via: occ.via });
                     }
                     queue.extend(calls);
                 }
             }
-            None => sites.push(Site {
-                line: 1 + code[..occ.at].matches('\n').count(),
-                via: occ.via,
-            }),
+            None => sites.push(Site { line: 1 + code[..occ.at].matches('\n').count(), via: occ.via }),
         }
     }
     sites.sort_by(|a, b| (a.line, &a.via).cmp(&(b.line, &b.via)));
@@ -949,11 +834,7 @@ pub(in crate::error) fn crate_sites(scan: &Scan) -> Vec<(String, Vec<Site>)> {
 
 /// What differs between the files with a site (sites, by path) and the `pinned` counts
 /// (path, count), as a report naming `what` is counted, or `None` when they agree.
-fn pin_report(
-    what: &str,
-    found: &[(String, Vec<Site>)],
-    pinned: &[(&str, usize)],
-) -> Option<String> {
+fn pin_report(what: &str, found: &[(String, Vec<Site>)], pinned: &[(&str, usize)]) -> Option<String> {
     use std::fmt::Write as _;
     let counts: Vec<(&str, usize)> = found.iter().map(|(f, s)| (f.as_str(), s.len())).collect();
     if counts == pinned {
@@ -964,21 +845,14 @@ fn pin_report(
     let found_total: usize = counts.iter().map(|(_, n)| n).sum();
     writeln!(report, "{what}: pinned {pinned_total}, found {found_total}").unwrap();
     if pinned_total == found_total {
-        writeln!(
-            report,
-            "the total is unchanged: if code moved between files, update both pins"
-        )
-        .unwrap();
+        writeln!(report, "the total is unchanged: if code moved between files, update both pins").unwrap();
     }
     let mut files: Vec<&str> = pinned.iter().map(|(f, _)| *f).collect();
     files.extend(counts.iter().map(|(f, _)| *f));
     files.sort_unstable();
     files.dedup();
     for file in files {
-        let pin = pinned
-            .iter()
-            .find(|(f, _)| *f == file)
-            .map_or(0, |(_, n)| *n);
+        let pin = pinned.iter().find(|(f, _)| *f == file).map_or(0, |(_, n)| *n);
         let sites = found.iter().find(|(f, _)| f == file).map(|(_, s)| s);
         let n = sites.map_or(0, Vec::len);
         if pin != n {
@@ -994,11 +868,7 @@ fn pin_report(
 /// Panics, with a report of what changed, unless the files with a site `scan` counts
 /// (sites, by path) are exactly `pinned` (path, count; sorted by path, one file per line,
 /// every count above 0). `what` names the count in the report.
-pub(in crate::error) fn assert_pinned(
-    what: &str,
-    found: &[(String, Vec<Site>)],
-    pinned: &[(&str, usize)],
-) {
+pub(in crate::error) fn assert_pinned(what: &str, found: &[(String, Vec<Site>)], pinned: &[(&str, usize)]) {
     use std::fmt::Write as _;
     if let Some(mut report) = pin_report(what, found, pinned) {
         writeln!(report, "the pinned list, as found:").unwrap();
@@ -1010,10 +880,7 @@ pub(in crate::error) fn assert_pinned(
     for (file, n) in pinned {
         assert!(*n > 0, "{file} has no {what}: remove its line");
     }
-    assert!(
-        pinned.windows(2).all(|w| w[0].0 < w[1].0),
-        "the {what} list is sorted by path, one file per line"
-    );
+    assert!(pinned.windows(2).all(|w| w[0].0 < w[1].0), "the {what} list is sorted by path, one file per line");
 }
 
 /// The pins in the folder `src/error/pins/<kind>/` of this crate, as (path, count) sorted
@@ -1024,9 +891,7 @@ pub(in crate::error) fn assert_pinned(
 /// A missing `pins/<kind>/` folder means no pins (git drops the folder with its last pin).
 /// Panics on any other file in the folder, or a pin that is not a number above 0.
 pub(in crate::error) fn pins(kind: &str) -> Vec<(String, usize)> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/error/pins")
-        .join(kind);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/error/pins").join(kind);
     let mut pins = Vec::new();
     // git keeps no empty folder: a kind whose last pin went has no folder, and no sites
     if !root.exists() {
@@ -1040,11 +905,7 @@ pub(in crate::error) fn pins(kind: &str) -> Vec<(String, usize)> {
                 dirs.push(path);
                 continue;
             }
-            let relative = path
-                .strip_prefix(&root)
-                .expect("under the pins dir")
-                .to_string_lossy()
-                .replace('\\', "/");
+            let relative = path.strip_prefix(&root).expect("under the pins dir").to_string_lossy().replace('\\', "/");
             let Some(file) = relative.strip_suffix(".pin") else {
                 panic!("{}: a pin is named `<path>.pin`", path.display());
             };
@@ -1073,11 +934,7 @@ pub(in crate::error) fn assert_pins(what: &str, found: &[(String, Vec<Site>)], k
     let pins = pins(kind);
     let pinned: Vec<(&str, usize)> = pins.iter().map(|(f, n)| (f.as_str(), *n)).collect();
     if let Some(mut report) = pin_report(what, found, &pinned) {
-        writeln!(
-            report,
-            "the pins to change, in solidcore/crates/solidcore/src/error/pins/{kind}/:"
-        )
-        .unwrap();
+        writeln!(report, "the pins to change, in solidcore/crates/solidcore/src/error/pins/{kind}/:").unwrap();
         for (file, pin) in &pinned {
             if !found.iter().any(|(f, _)| f == file) {
                 writeln!(report, "    delete {file}.pin (was {pin})").unwrap();
@@ -1099,24 +956,13 @@ pub(in crate::error) fn assert_pins(what: &str, found: &[(String, Vec<Site>)], k
 mod tests {
     use super::*;
 
-    const STAGE: Scan = Scan {
-        builders: &[
-            Builder::Variant("CurveFailure", "StageFailed"),
-            Builder::Method("curve_stage_failed", None),
-        ],
-        wrappers: Wrappers::Thin,
-    };
+    const STAGE: Scan =
+        Scan { builders: &[Builder::Variant("CurveFailure", "StageFailed"), Builder::Method("curve_stage_failed", None)], wrappers: Wrappers::Thin };
 
-    const GENERIC: Scan = Scan {
-        builders: &[Builder::Variant("Reason", "Failed")],
-        wrappers: Wrappers::Phrase,
-    };
+    const GENERIC: Scan = Scan { builders: &[Builder::Variant("Reason", "Failed")], wrappers: Wrappers::Phrase };
 
     fn lines(scan: &Scan, code: &str) -> Vec<(usize, String)> {
-        sites_in(scan, &library_code(code), "fixture")
-            .into_iter()
-            .map(|s| (s.line, s.via))
-            .collect()
+        sites_in(scan, &library_code(code), "fixture").into_iter().map(|s| (s.line, s.via)).collect()
     }
 
     /// A `matches!` pattern is no construction with any delimiter, up to its guard; a variant
@@ -1128,10 +974,7 @@ fn a(e: &F) -> bool { matches! { e, CurveFailure::StageFailed } }
 fn b(e: &F) -> bool { matches![e, CurveFailure::StageFailed] || matches!(e, CurveFailure::StageFailed) }
 fn c(e: &F) -> bool { matches!(e, Some(_) if accepts(CurveFailure::StageFailed)) }
 ";
-        assert_eq!(
-            lines(&STAGE, fixture),
-            vec![(4, "CurveFailure::StageFailed".to_owned())]
-        );
+        assert_eq!(lines(&STAGE, fixture), vec![(4, "CurveFailure::StageFailed".to_owned())]);
     }
 
     /// A closure's calls stop where a `let` binds its name again, within that `let`'s block.
@@ -1152,10 +995,7 @@ fn c() {
 ";
         assert_eq!(
             lines(&STAGE, fixture),
-            vec![
-                (4, "err (wraps CurveFailure::StageFailed)".to_owned()),
-                (9, "err (wraps CurveFailure::StageFailed)".to_owned()),
-            ]
+            vec![(4, "err (wraps CurveFailure::StageFailed)".to_owned()), (9, "err (wraps CurveFailure::StageFailed)".to_owned()),]
         );
     }
 
@@ -1175,10 +1015,7 @@ fn a(x: Option<u8>, y: Option<u8>) -> Result<u8> {
 ";
         let lines = lines(&STAGE, fixture);
         let wraps = |name: &str| format!("{name} (wraps CurveFailure::StageFailed)");
-        assert_eq!(
-            lines,
-            vec![(5, wraps("fail")), (6, wraps("stage")), (8, wraps("stage"))]
-        );
+        assert_eq!(lines, vec![(5, wraps("fail")), (6, wraps("stage")), (8, wraps("stage"))]);
     }
 
     /// A `let` of a wrapper `fn`'s name hides the `fn` for the rest of its block.
@@ -1194,10 +1031,7 @@ fn a() -> Result<()> {
     Err(missing())
 }
 ";
-        assert_eq!(
-            lines(&STAGE, fixture),
-            vec![(8, "missing (wraps CurveFailure::StageFailed)".to_owned())]
-        );
+        assert_eq!(lines(&STAGE, fixture), vec![(8, "missing (wraps CurveFailure::StageFailed)".to_owned())]);
     }
 
     /// A free `fn` named as a `SolidError` method is a local wrapper, counted at its calls;
@@ -1215,14 +1049,7 @@ impl crate::SolidError {
 fn h() { let _ = SolidError::curve_stage_failed(OP, 1); }
 ";
         let wraps = "curve_stage_failed (wraps CurveFailure::StageFailed)".to_owned();
-        assert_eq!(
-            lines(&STAGE, fixture),
-            vec![
-                (3, wraps.clone()),
-                (3, wraps),
-                (9, "curve_stage_failed".to_owned()),
-            ]
-        );
+        assert_eq!(lines(&STAGE, fixture), vec![(3, wraps.clone()), (3, wraps), (9, "curve_stage_failed".to_owned()),]);
     }
 
     /// A counted enum imported under another name would hide its constructions: the scan
@@ -1230,10 +1057,7 @@ fn h() { let _ = SolidError::curve_stage_failed(OP, 1); }
     #[test]
     #[should_panic(expected = "under another name")]
     fn an_enum_imported_under_another_name_fails_the_scan() {
-        let _ = lines(
-            &GENERIC,
-            "use crate::error::Reason as R;\nfn x() -> E { Failure::new(OP, R::Failed(\"x\")).into_error() }\n",
-        );
+        let _ = lines(&GENERIC, "use crate::error::Reason as R;\nfn x() -> E { Failure::new(OP, R::Failed(\"x\")).into_error() }\n");
     }
 
     /// A glob import of a counted enum's variants fails the scan too.
@@ -1248,10 +1072,7 @@ fn h() { let _ = SolidError::curve_stage_failed(OP, 1); }
     #[test]
     #[should_panic(expected = "a `use` imports `CurveFailure::StageFailed`")]
     fn a_variant_import_fails_the_scan() {
-        let _ = lines(
-            &STAGE,
-            "use crate::error::curve::CurveFailure::StageFailed;\nfn x(e: F) -> bool { e == StageFailed }\n",
-        );
+        let _ = lines(&STAGE, "use crate::error::curve::CurveFailure::StageFailed;\nfn x(e: F) -> bool { e == StageFailed }\n");
     }
 
     /// An enum imported under its own name is neither a site nor refused.
@@ -1262,9 +1083,6 @@ use crate::error::{curve::CurveFailure, Reason};
 fn x() -> E { Failure::new(OP, Reason::Failed(\"x\")).into_error() }
 ";
         assert_eq!(lines(&STAGE, fixture), Vec::new());
-        assert_eq!(
-            lines(&GENERIC, fixture),
-            vec![(3, "Reason::Failed".to_owned())]
-        );
+        assert_eq!(lines(&GENERIC, fixture), vec![(3, "Reason::Failed".to_owned())]);
     }
 }

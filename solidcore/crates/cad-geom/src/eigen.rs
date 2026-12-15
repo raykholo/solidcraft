@@ -33,13 +33,9 @@ impl std::fmt::Display for EigenRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotSymmetric => f.write_str("the matrix is not symmetric"),
-            Self::NotConverged {
-                sweeps,
-                off_diagonal,
-            } => write!(
-                f,
-                "the Jacobi sweeps did not converge after {sweeps} sweeps (off-diagonal sum {off_diagonal:e})"
-            ),
+            Self::NotConverged { sweeps, off_diagonal } => {
+                write!(f, "the Jacobi sweeps did not converge after {sweeps} sweeps (off-diagonal sum {off_diagonal:e})")
+            }
         }
     }
 }
@@ -124,18 +120,10 @@ pub fn symmetric3(mut a: [[f64; 3]; 3]) -> Result<Eigen3, EigenRefused> {
         // normal exit relying on quadratic convergence
         if sm < EFF_ZERO {
             sort(&mut d, &mut v);
-            return Ok(Eigen3 {
-                values: d,
-                vectors: v,
-                rotations,
-            });
+            return Ok(Eigen3 { values: d, vectors: v, rotations });
         }
 
-        let tresh = if i < 3 {
-            0.2 * sm / ((N * N) as f64)
-        } else {
-            0.0
-        };
+        let tresh = if i < 3 { 0.2 * sm / ((N * N) as f64) } else { 0.0 };
 
         for ip in 0..N {
             for iq in ip + 1..N {
@@ -145,10 +133,7 @@ pub fn symmetric3(mut a: [[f64; 3]; 3]) -> Result<Eigen3, EigenRefused> {
                 let d_q = d[iq];
 
                 // after four sweeps, skip the rotation if the off-diagonal element is small
-                if i >= 3
-                    && is_zero((d_p.abs() + g) - d_p.abs())
-                    && is_zero((d_q.abs() + g) - d_q.abs())
-                {
+                if i >= 3 && is_zero((d_p.abs() + g) - d_p.abs()) && is_zero((d_q.abs() + g) - d_q.abs()) {
                     a[ip][iq] = 0.0;
                 } else if a_pq.abs() > tresh {
                     let mut h = d_q - d_p;
@@ -197,10 +182,7 @@ pub fn symmetric3(mut a: [[f64; 3]; 3]) -> Result<Eigen3, EigenRefused> {
         }
     }
 
-    Err(EigenRefused::NotConverged {
-        sweeps: JACOBI_MAX_SWEEPS,
-        off_diagonal,
-    })
+    Err(EigenRefused::NotConverged { sweeps: JACOBI_MAX_SWEEPS, off_diagonal })
 }
 
 #[cfg(test)]
@@ -212,10 +194,7 @@ mod tests {
     fn a_diagonal_matrix_sorts_its_values_and_columns() {
         let e = symmetric3([[3.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]]).unwrap();
         assert_eq!(e.values, [1.0, 2.0, 3.0]);
-        assert_eq!(
-            e.vectors,
-            [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
-        );
+        assert_eq!(e.vectors, [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         assert_eq!(e.rotations, 0);
     }
 
@@ -224,13 +203,7 @@ mod tests {
         let e = symmetric3([[2.0, 1.0, 0.0], [1.0, 2.0, 0.0], [0.0, 0.0, 5.0]]).unwrap();
         assert!((e.values[0] - 1.0).abs() < 1e-14 && (e.values[1] - 3.0).abs() < 1e-14);
         assert_eq!(e.values[2], 5.0);
-        assert_eq!(
-            symmetric3([[1.0, 2.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
-            Err(EigenRefused::NotSymmetric)
-        );
-        assert_eq!(
-            symmetric3([[1.0, f64::NAN, 0.0], [f64::NAN, 1.0, 0.0], [0.0, 0.0, 1.0]]),
-            Err(EigenRefused::NotSymmetric)
-        );
+        assert_eq!(symmetric3([[1.0, 2.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]), Err(EigenRefused::NotSymmetric));
+        assert_eq!(symmetric3([[1.0, f64::NAN, 0.0], [f64::NAN, 1.0, 0.0], [0.0, 0.0, 1.0]]), Err(EigenRefused::NotSymmetric));
     }
 }

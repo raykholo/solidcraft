@@ -1,6 +1,6 @@
 //! Ordered source-curve controls and rim tests in portable record coordinates.
 use crate::affine::Matrix;
-use solidcore::{form_curves as kernel, Transform};
+use solidcore::{Transform, form_curves as kernel};
 use solidcore_convert::{record_list, record_vec3, vec3};
 use solidcore_record::{Plane, Vec3};
 
@@ -23,12 +23,7 @@ pub fn transverse_sine(a: Vec3, b: Vec3) -> Option<f64> {
 
 /// Carry an offset between the original and reattached guide frames.
 pub fn transport_detail(origin: Vec3, delta: Vec3, before: [Vec3; 3], after: [Vec3; 3]) -> Vec3 {
-    record_vec3(kernel::transport_detail(
-        vec3(origin),
-        vec3(delta),
-        before.map(vec3),
-        after.map(vec3),
-    ))
+    record_vec3(kernel::transport_detail(vec3(origin), vec3(delta), before.map(vec3), after.map(vec3)))
 }
 
 /// Material frame of a guide grid.
@@ -38,11 +33,7 @@ pub fn guide_frame(tangent: Vec3, across: Vec3) -> Option<[Vec3; 3]> {
 
 /// Orient the normal of a certified boundary plane to its stations.
 pub fn winding_normal(origin: Vec3, normal: Vec3, stations: impl Iterator<Item = Vec3>) -> Vec3 {
-    record_vec3(kernel::winding_normal(
-        vec3(origin),
-        vec3(normal),
-        stations.map(vec3),
-    ))
+    record_vec3(kernel::winding_normal(vec3(origin), vec3(normal), stations.map(vec3)))
 }
 
 /// Fraction and distance of a point's closest station on a boundary segment.
@@ -72,11 +63,7 @@ pub fn selection_frame(du: Vec3, dv: Vec3, direction: [f64; 2]) -> Option<[Vec3;
 
 /// Transfer a coefficient between ordinary and continued stencils.
 pub fn continued_control(point: Vec3, ordinary: Vec3, continued: Vec3) -> Vec3 {
-    record_vec3(kernel::continued_control(
-        vec3(point),
-        vec3(ordinary),
-        vec3(continued),
-    ))
+    record_vec3(kernel::continued_control(vec3(point), vec3(ordinary), vec3(continued)))
 }
 
 /// Compare evaluated chart stations.
@@ -94,16 +81,7 @@ pub fn fitted_station<C>(
     placement: &Matrix,
     components: impl Fn(&C) -> [f64; 4],
 ) -> Option<Vec3> {
-    kernel::fitted_station(
-        degree,
-        knots,
-        count,
-        controls,
-        uv,
-        &Transform { m: *placement },
-        components,
-    )
-    .map(record_vec3)
+    kernel::fitted_station(degree, knots, count, controls, uv, &Transform { m: *placement }, components).map(record_vec3)
 }
 
 /// Find a common normal for a set of oriented planes.
@@ -113,8 +91,7 @@ pub fn coplanar_normal(planes: impl Iterator<Item = Plane>) -> Option<Vec3> {
 
 /// Offsets for both wall caps and the native sewing tolerance.
 pub fn wall_offsets(normal: Vec3, thickness: f64, symmetric: bool) -> Option<([Vec3; 2], f64)> {
-    kernel::wall_offsets(vec3(normal), thickness, symmetric)
-        .map(|(offsets, tolerance)| (offsets.map(record_vec3), tolerance))
+    kernel::wall_offsets(vec3(normal), thickness, symmetric).map(|(offsets, tolerance)| (offsets.map(record_vec3), tolerance))
 }
 
 /// A tensor strip between two translated copies of the exact trimmed boundary.
@@ -129,16 +106,8 @@ pub fn swept_controls(
     kernel::swept_controls(degree, knots, controls, range, offsets.map(vec3), work)
 }
 /// Sample a positive-weight spline with a conservative chord bound.
-pub fn chord_samples(
-    degree: usize,
-    knots: &[f64],
-    controls: &[[f64; 4]],
-    range: [f64; 2],
-    tolerance: f64,
-    limit: usize,
-) -> Option<Vec<Vec3>> {
-    kernel::chord_samples(degree, knots, controls, range, tolerance, limit)
-        .map(|path| record_list(&path))
+pub fn chord_samples(degree: usize, knots: &[f64], controls: &[[f64; 4]], range: [f64; 2], tolerance: f64, limit: usize) -> Option<Vec<Vec3>> {
+    kernel::chord_samples(degree, knots, controls, range, tolerance, limit).map(|path| record_list(&path))
 }
 
 /// Match a directed edge's endpoints in either orientation.
@@ -151,27 +120,19 @@ pub fn reversed_rim_phase(first: &[[Vec3; 2]], second: &[[Vec3; 2]], tolerance: 
     if first.len() != second.len() || first.len() > 256 {
         return RimPhase::Missing;
     }
-    let converted =
-        |edges: &[[Vec3; 2]]| edges.iter().map(|edge| edge.map(vec3)).collect::<Vec<_>>();
+    let converted = |edges: &[[Vec3; 2]]| edges.iter().map(|edge| edge.map(vec3)).collect::<Vec<_>>();
     kernel::reversed_rim_phase(&converted(first), &converted(second), tolerance)
 }
 
 /// Express rational controls in the support's definition frame.
-pub fn rational_controls_in_frame(
-    controls: &[[f64; 4]],
-    inverse: &Matrix,
-) -> Option<(Vec<Vec3>, Vec<f64>)> {
-    let (points, weights) =
-        kernel::rational_controls_in_frame(controls, &Transform { m: *inverse })?;
+pub fn rational_controls_in_frame(controls: &[[f64; 4]], inverse: &Matrix) -> Option<(Vec<Vec3>, Vec<f64>)> {
+    let (points, weights) = kernel::rational_controls_in_frame(controls, &Transform { m: *inverse })?;
     Some((record_list(&points), weights))
 }
 
 /// Compare the ordered points after accounting for translation and positive uniform scale.
 pub fn controls_follow(saved: &[Vec3], current: &[Vec3]) -> bool {
-    kernel::controls_follow(
-        saved.iter().copied().map(vec3),
-        current.iter().copied().map(vec3),
-    )
+    kernel::controls_follow(saved.iter().copied().map(vec3), current.iter().copied().map(vec3))
 }
 
 /// Whether one continued subdivision coefficient agrees to roundoff.

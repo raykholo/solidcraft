@@ -25,11 +25,7 @@ pub struct GapCone {
 
 impl GapCone {
     fn kernel(&self) -> k::GapCone {
-        k::GapCone {
-            apex: vec(self.apex),
-            axis: vec(self.axis),
-            half: self.half,
-        }
+        k::GapCone { apex: vec(self.apex), axis: vec(self.axis), half: self.half }
     }
 
     /// Height of `p` along the axis, from the apex ([`k::GapCone::height`]).
@@ -59,34 +55,20 @@ impl GapCone {
     /// Where the line `p0 + t u` meets the cone's nappe ([`k::GapCone::line_hits`]).
     #[must_use]
     pub fn line_hits(&self, p0: [f64; 3], u: [f64; 3], tol: f64) -> Vec<[f64; 3]> {
-        self.kernel()
-            .line_hits(vec(p0), vec(u), tol)
-            .into_iter()
-            .map(arr)
-            .collect()
+        self.kernel().line_hits(vec(p0), vec(u), tol).into_iter().map(arr).collect()
     }
 
     /// The centre and outward side of an edge round the cone ([`k::GapCone::round_side`]).
     #[must_use]
-    pub fn round_side(
-        &self,
-        pts: &[[f64; 3]],
-        a: [f64; 3],
-        b: [f64; 3],
-        tol: f64,
-    ) -> Option<([f64; 3], [f64; 3])> {
+    pub fn round_side(&self, pts: &[[f64; 3]], a: [f64; 3], b: [f64; 3], tol: f64) -> Option<([f64; 3], [f64; 3])> {
         let pts: Vec<Vec3> = pts.iter().map(|p| vec(*p)).collect();
-        self.kernel()
-            .round_side(&pts, vec(a), vec(b), tol)
-            .map(|(c, out)| (arr(c), arr(out)))
+        self.kernel().round_side(&pts, vec(a), vec(b), tol).map(|(c, out)| (arr(c), arr(out)))
     }
 
     /// The plane `(n, d)` where this cone meets `other` ([`k::GapCone::meeting`]).
     #[must_use]
     pub fn meeting(&self, other: &GapCone, tol: f64) -> Option<([f64; 3], f64)> {
-        self.kernel()
-            .meeting(&other.kernel(), tol)
-            .map(|(n, d)| (arr(n), d))
+        self.kernel().meeting(&other.kernel(), tol).map(|(n, d)| (arr(n), d))
     }
 
     /// The plane with normal `n`'s section of the cone from `a` to `b`, as a rational quadratic
@@ -95,10 +77,7 @@ impl GapCone {
     pub fn section(&self, n: [f64; 3], a: [f64; 3], b: [f64; 3], tol: f64) -> Option<Curve> {
         self.kernel()
             .section(vec(n), vec(a), vec(b), tol)
-            .map(|homogeneous| Curve::RationalSpline {
-                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                homogeneous: homogeneous.to_vec(),
-            })
+            .map(|homogeneous| Curve::RationalSpline { knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], homogeneous: homogeneous.to_vec() })
     }
 }
 
@@ -108,10 +87,7 @@ impl GapCone {
 pub fn corners_ahead(p: [f64; 3], corners: &[[f64; 3]], deleted: &[[f64; 3]]) -> Vec<[f64; 3]> {
     let corners: Vec<Vec3> = corners.iter().map(|c| vec(*c)).collect();
     let deleted: Vec<Vec3> = deleted.iter().map(|c| vec(*c)).collect();
-    k::corners_ahead(vec(p), &corners, &deleted)
-        .into_iter()
-        .map(arr)
-        .collect()
+    k::corners_ahead(vec(p), &corners, &deleted).into_iter().map(arr).collect()
 }
 
 /// Whether two parametrisations of a surface at a point have their natural normals on the same
@@ -129,9 +105,6 @@ pub type PcurveSample = ([f64; 2], [f64; 3], [f64; 3], [f64; 3]);
 /// each `(uv, su, sv, dp)` ([`k::hermite_pcurve`]).
 #[must_use]
 pub fn hermite_pcurve(samples: &[PcurveSample], t0: f64, t1: f64) -> Option<Curve2> {
-    let samples: Vec<([f64; 2], Vec3, Vec3, Vec3)> = samples
-        .iter()
-        .map(|(uv, su, sv, dp)| (*uv, vec(*su), vec(*sv), vec(*dp)))
-        .collect();
+    let samples: Vec<([f64; 2], Vec3, Vec3, Vec3)> = samples.iter().map(|(uv, su, sv, dp)| (*uv, vec(*su), vec(*sv), vec(*dp))).collect();
     k::hermite_pcurve(&samples, t0, t1).map(|(knots, points)| Curve2::Spline { knots, points })
 }

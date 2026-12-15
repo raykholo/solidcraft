@@ -4,17 +4,10 @@ use super::*;
 /// points (the same position repeated where triangles meet).
 fn sphere(r: f64, n: u32) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     let at = |i: u32, j: u32| {
-        let (t, p) = (
-            std::f64::consts::PI * f64::from(i) / f64::from(n),
-            std::f64::consts::TAU * f64::from(j) / f64::from(2 * n),
-        );
+        let (t, p) = (std::f64::consts::PI * f64::from(i) / f64::from(n), std::f64::consts::TAU * f64::from(j) / f64::from(2 * n));
         let (st, ct, sp, cp) = (det::sin(t), det::cos(t), det::sin(p), det::cos(p));
         // The poles exactly, and the seam the same as the start, so corners weld.
-        let (st, sp, cp) = (
-            if i == 0 || i == n { 0.0 } else { st },
-            if j == 2 * n { 0.0 } else { sp },
-            if j == 2 * n { 1.0 } else { cp },
-        );
+        let (st, sp, cp) = (if i == 0 || i == n { 0.0 } else { st }, if j == 2 * n { 0.0 } else { sp }, if j == 2 * n { 1.0 } else { cp });
         Vec3::new(r * st * cp, r * st * sp, r * ct)
     };
     let (mut pos, mut tris) = (Vec::new(), Vec::new());
@@ -49,18 +42,11 @@ fn volume(l: &Level) -> f64 {
 
 /// Each side of a closed surface is shared by exactly two triangles, once each way.
 fn closed(l: &Level) -> bool {
-    let mut sides: Vec<(u32, u32)> = l
-        .triangles
-        .iter()
-        .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
-        .collect();
+    let mut sides: Vec<(u32, u32)> = l.triangles.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).collect();
     sides.sort_unstable();
     let n = sides.len();
     sides.dedup();
-    sides.len() == n
-        && sides
-            .iter()
-            .all(|(a, b)| sides.binary_search(&(*b, *a)).is_ok())
+    sides.len() == n && sides.iter().all(|(a, b)| sides.binary_search(&(*b, *a)).is_ok())
 }
 
 /// A finely meshed sphere comes down to each target, closed, with its volume and shape kept
@@ -74,40 +60,23 @@ fn a_sphere_comes_down_to_each_target_within_its_error() {
     let exact = 4.0 / 3.0 * std::f64::consts::PI * det::powi(50.0f64, 3);
     let mut last = 0.0;
     for (l, target) in made.iter().zip([full / 4, full / 16, full / 64]) {
-        assert!(
-            l.triangles.len() <= target,
-            "{} > {target}",
-            l.triangles.len()
-        );
+        assert!(l.triangles.len() <= target, "{} > {target}", l.triangles.len());
         assert!(closed(l), "closed and consistently wound");
         assert!(l.error >= last, "the error grows: {} after {last}", l.error);
         last = l.error;
         // Each point within the error of the sphere (its faces' planes lie within their sag of it).
         let sag = 50.0 * (1.0 - det::cos(std::f64::consts::PI / 100.0));
         for p in &l.positions {
-            assert!(
-                (p.len() - 50.0).abs() <= l.error + sag + 1e-9,
-                "{} from the centre, error {}",
-                p.len(),
-                l.error
-            );
+            assert!((p.len() - 50.0).abs() <= l.error + sag + 1e-9, "{} from the centre, error {}", p.len(), l.error);
         }
-        assert!(
-            (volume(l) - exact).abs() < exact * 0.02,
-            "volume {} vs {exact}",
-            volume(l)
-        );
+        assert!((volume(l) - exact).abs() < exact * 0.02, "volume {} vs {exact}", volume(l));
         // A 600-triangle sphere of radius 50 bows in by about 0.4 at its triangles' centres at
         // best; finer levels a fraction of that.
         assert!(l.error < 1.0, "error {}", l.error);
     }
     // The same mesh simplifies the same way.
     let again = levels(&pos, &tris, &[full / 4, full / 16, full / 64]);
-    assert!(
-        made.iter()
-            .zip(&again)
-            .all(|(a, b)| a.triangles == b.triangles && a.positions == b.positions)
-    );
+    assert!(made.iter().zip(&again).all(|(a, b)| a.triangles == b.triangles && a.positions == b.positions));
 }
 
 /// A flat sheet comes down to a few triangles with no error, and its open outline stays put.
@@ -118,10 +87,7 @@ fn a_flat_sheet_keeps_its_outline() {
     let (mut pos, mut tris) = (Vec::new(), Vec::new());
     for i in 0..n {
         for j in 0..n {
-            for t in [
-                [at(i, j), at(i + 1, j), at(i + 1, j + 1)],
-                [at(i, j), at(i + 1, j + 1), at(i, j + 1)],
-            ] {
+            for t in [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]] {
                 let k = pos.len() as u32;
                 pos.extend(t);
                 tris.push([k, k + 1, k + 2]);
@@ -137,10 +103,7 @@ fn a_flat_sheet_keeps_its_outline() {
         b.add(*p);
         b
     });
-    assert!(
-        b.min.dist(Vec3::ZERO) < 1e-9 && b.max.dist(Vec3::new(40.0, 20.0, 0.0)) < 1e-9,
-        "{b:?}"
-    );
+    assert!(b.min.dist(Vec3::ZERO) < 1e-9 && b.max.dist(Vec3::new(40.0, 20.0, 0.0)) < 1e-9, "{b:?}");
     let area: f64 = l
         .triangles
         .iter()
@@ -149,10 +112,7 @@ fn a_flat_sheet_keeps_its_outline() {
             (b - a).cross(c - a).len() / 2.0
         })
         .sum();
-    assert!(
-        (area - 800.0).abs() < 1e-6,
-        "the sheet is still whole: {area}"
-    );
+    assert!((area - 800.0).abs() < 1e-6, "the sheet is still whole: {area}");
 }
 
 /// Input from a file is hostile: points that are not finite, indices out of range, triangles
@@ -162,32 +122,13 @@ fn hostile_meshes_never_panic() {
     let p = |x: f64, y: f64| Vec3::new(x, y, 0.0);
     assert!(levels(&[], &[], &[1]).is_empty());
     assert!(levels(&[p(0.0, 0.0)], &[[0, 0, 0]], &[1]).is_empty());
-    assert!(
-        levels(
-            &[p(f64::NAN, 0.0), p(1.0, 0.0), p(0.0, 1.0)],
-            &[[0, 1, 2]],
-            &[0]
-        )
-        .is_empty()
-    );
-    assert!(
-        levels(
-            &[p(0.0, 0.0), p(1.0, 0.0), p(0.0, 1.0)],
-            &[[0, 1, 99]],
-            &[0]
-        )
-        .is_empty()
-    );
+    assert!(levels(&[p(f64::NAN, 0.0), p(1.0, 0.0), p(0.0, 1.0)], &[[0, 1, 2]], &[0]).is_empty());
+    assert!(levels(&[p(0.0, 0.0), p(1.0, 0.0), p(0.0, 1.0)], &[[0, 1, 99]], &[0]).is_empty());
     let (pos, mut tris) = sphere(5.0, 12);
     tris.push([0, 1, u32::MAX]);
     tris.push([2, 2, 3]);
     let made = levels(&pos, &tris, &[usize::MAX, 100, 0]);
-    assert!(made.iter().all(|l| {
-        l.triangles
-            .iter()
-            .flatten()
-            .all(|i| (*i as usize) < l.positions.len())
-    }));
+    assert!(made.iter().all(|l| { l.triangles.iter().flatten().all(|i| (*i as usize) < l.positions.len()) }));
 }
 
 #[test]
@@ -219,13 +160,7 @@ fn unused_welded_vertices_need_no_collapse_state() {
     assert_eq!(clean.len(), 1);
     assert_eq!(sparse.len(), 1);
     assert_eq!(clean[0].triangles, sparse[0].triangles);
-    let bits = |level: &Level| {
-        level
-            .positions
-            .iter()
-            .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
-            .collect::<Vec<_>>()
-    };
+    let bits = |level: &Level| level.positions.iter().map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]).collect::<Vec<_>>();
     assert_eq!(bits(&clean[0]), bits(&sparse[0]));
     assert_eq!(clean[0].error.to_bits(), sparse[0].error.to_bits());
 }
@@ -263,11 +198,7 @@ fn indexed_facets_weld_in_corner_order() {
         positions[6],
         positions[5],
     ];
-    let reference = levels(
-        &expanded,
-        &[[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]],
-        &[1],
-    );
+    let reference = levels(&expanded, &[[0, 1, 2], [3, 4, 5], [6, 7, 8], [9, 10, 11]], &[1]);
     let indexed = levels_from_indexed_facets(&positions, &triangles, &[1]);
     assert_eq!(indexed.len(), 1);
     assert_eq!(indexed[0].triangles, reference[0].triangles);
@@ -291,40 +222,26 @@ fn simplify_timing() {
         let o = 84 + t * 50 + 12;
         let k = pos.len() as u32;
         for v in 0..3 {
-            pos.push(Vec3::new(
-                f(o + v * 12),
-                f(o + v * 12 + 4),
-                f(o + v * 12 + 8),
-            ));
+            pos.push(Vec3::new(f(o + v * 12), f(o + v * 12 + 4), f(o + v * 12 + 8)));
         }
         tris.push([k, k + 1, k + 2]);
     }
     let started = std::time::Instant::now();
     let made = levels(&pos, &tris, &[n / 4, n / 16, n / 64]);
-    eprintln!(
-        "{n} triangles: levels in {:.2} s",
-        started.elapsed().as_secs_f64()
-    );
+    eprintln!("{n} triangles: levels in {:.2} s", started.elapsed().as_secs_f64());
     for l in &made {
         eprintln!("  {} triangles, error {:.3} mm", l.triangles.len(), l.error);
     }
 }
 
 fn level(positions: Vec<Vec3>, triangles: Vec<[u32; 3]>) -> Level {
-    Level {
-        positions,
-        triangles,
-        error: 0.0,
-    }
+    Level { positions, triangles, error: 0.0 }
 }
 
 /// The normal of the corner of triangle `t` of `mesh` that stands at `at`.
 fn normal_at(mesh: &cad_mesh::Mesh, t: usize, at: Vec3) -> Vec3 {
     let tri = mesh.triangles[t];
-    let k = tri
-        .iter()
-        .position(|&i| mesh.positions[i as usize] == at)
-        .expect("the triangle has a corner there");
+    let k = tri.iter().position(|&i| mesh.positions[i as usize] == at).expect("the triangle has a corner there");
     mesh.normals[tri[k] as usize]
 }
 
@@ -348,10 +265,7 @@ fn a_fan_of_gently_turning_triangles_has_one_normal_at_its_centre() {
     let first = normal_at(&mesh, 0, o);
     for t in 1..4 {
         let n = normal_at(&mesh, t, o);
-        assert!(
-            n.dot(first) > 1.0 - 1e-12,
-            "triangle {t}: {n:?} vs {first:?}"
-        );
+        assert!(n.dot(first) > 1.0 - 1e-12, "triangle {t}: {n:?} vs {first:?}");
     }
     // Along a shared edge the two triangles agree at both ends.
     for (t, shared) in [(0, rim[1]), (1, rim[2]), (2, rim[3])] {
@@ -363,14 +277,7 @@ fn a_fan_of_gently_turning_triangles_has_one_normal_at_its_centre() {
 /// A triangle with a real but tiny area (legs of 10 µm: twice its area is 1e-10) is kept.
 #[test]
 fn a_small_triangle_with_an_area_is_kept_when_smoothed() {
-    let level = level(
-        vec![
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(1e-5, 0.0, 0.0),
-            Vec3::new(0.0, 1e-5, 0.0),
-        ],
-        vec![[0, 1, 2]],
-    );
+    let level = level(vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(1e-5, 0.0, 0.0), Vec3::new(0.0, 1e-5, 0.0)], vec![[0, 1, 2]]);
     let mesh = level.smoothed();
     assert_eq!(mesh.triangles.len(), 1);
     assert!(mesh.normals.iter().all(|n| n.z > 0.999_999));
@@ -381,22 +288,10 @@ fn a_small_triangle_with_an_area_is_kept_when_smoothed() {
 #[test]
 fn a_crease_stays_sharp_when_smoothed() {
     let (a, b) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0));
-    let level = level(
-        vec![
-            a,
-            b,
-            Vec3::new(0.0, 1.0, 0.0),
-            Vec3::new(0.0, 0.0, 1.0),
-            Vec3::new(2.0, 2.0, 2.0),
-        ],
-        vec![[0, 1, 2], [1, 0, 3], [4, 4, 4]],
-    );
+    let level =
+        level(vec![a, b, Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0), Vec3::new(2.0, 2.0, 2.0)], vec![[0, 1, 2], [1, 0, 3], [4, 4, 4]]);
     let mesh = level.smoothed();
-    assert_eq!(
-        mesh.triangles.len(),
-        2,
-        "the triangle with no area is left out"
-    );
+    assert_eq!(mesh.triangles.len(), 2, "the triangle with no area is left out");
     let (n0, n1) = (normal_at(&mesh, 0, a), normal_at(&mesh, 1, a));
     assert!(n0.dot(n1).abs() < 1e-9, "{n0:?} vs {n1:?}");
 }
@@ -405,11 +300,7 @@ fn a_crease_stays_sharp_when_smoothed() {
 #[test]
 fn flat_facets_are_flat_whatever_the_sign_of_a_zero_normal() {
     let mut mesh = cad_mesh::Mesh {
-        positions: vec![
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-        ],
+        positions: vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0)],
         normals: vec![Vec3::new(0.0, 0.0, 1.0); 3],
         triangles: vec![[0, 1, 2]],
         ..Default::default()
@@ -425,12 +316,7 @@ fn flat_facets_are_flat_whatever_the_sign_of_a_zero_normal() {
 /// every triangle of it shades alike (the studio lighting turns any leftover into a direction).
 #[test]
 fn a_flat_top_with_rounding_noise_is_lit_exactly_along_its_axis() {
-    let positions = vec![
-        Vec3::new(0.0, 0.0, 10.0),
-        Vec3::new(8.0, 0.0, 10.0 + 2e-15),
-        Vec3::new(8.0, 3.0, 10.0),
-        Vec3::new(0.0, 5.0, 10.0 - 2e-15),
-    ];
+    let positions = vec![Vec3::new(0.0, 0.0, 10.0), Vec3::new(8.0, 0.0, 10.0 + 2e-15), Vec3::new(8.0, 3.0, 10.0), Vec3::new(0.0, 5.0, 10.0 - 2e-15)];
     let mesh = level(positions, vec![[0, 1, 2], [0, 2, 3]]).smoothed();
     assert_eq!(mesh.normals.len(), 6);
     for n in &mesh.normals {

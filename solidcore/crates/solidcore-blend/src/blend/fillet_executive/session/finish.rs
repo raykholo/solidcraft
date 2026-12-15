@@ -40,16 +40,14 @@
 //! No recursion.
 
 use super::original_trim::OriginalSurfaceDeletion;
-use super::{invalid, FilletBody, FilletObject, FilletSession, SessionObjects};
+use super::{FilletBody, FilletObject, FilletSession, SessionObjects, invalid};
 use crate::blend::fillet_cliff_overflow::Refusal;
 use crate::blend::fillet_corner::p1::keeping_cause;
-use crate::blend::fillet_executive::p3::{
-    caught, ErrorInfo, FilletExecutive, FilletFinishAccess, StitchAttempt, StitchSettings,
-};
+use crate::blend::fillet_executive::p3::{ErrorInfo, FilletExecutive, FilletFinishAccess, StitchAttempt, StitchSettings, caught};
 use crate::blend::fillet_geom::p1::FilletErrorType;
 use crate::error::blend::BlendFailure;
 use crate::error::{EntityRef, Result, SolidError};
-use crate::geom::attribute::{ids, Attribute, Behavior, TagData};
+use crate::geom::attribute::{Attribute, Behavior, TagData, ids};
 use crate::geom::object::NotifyOperation;
 use crate::geom::tol::approx_tol3d;
 use crate::kernel::Kernel;
@@ -69,9 +67,7 @@ const OP: &str = "blend::fillet_executive::session::finish";
 /// an [`SolidError::Upstream`] is refused alike (#13790). Failures that stand for no
 /// upstream status are passed on as they are.
 fn refusable(error: &SolidError) -> Option<(&'static str, i32, Option<EntityRef>)> {
-    error
-        .upstream_status()
-        .map(|code| (error.operation(), code, error.entity()))
+    error.upstream_status().map(|code| (error.operation(), code, error.entity()))
 }
 
 /// Whether `error` is the failure a missing corner produces in the live session: a solver
@@ -83,10 +79,7 @@ fn refusable(error: &SolidError) -> Option<(&'static str, i32, Option<EntityRef>
 pub(super) fn is_missing_corner(error: &SolidError) -> bool {
     error.cause().is_none()
         && error.operation() == "blend::fillet_executive::session"
-        && matches!(
-            error.blend_failure(),
-            Some(BlendFailure::FilletVertexWithoutCorner)
-        )
+        && matches!(error.blend_failure(), Some(BlendFailure::FilletVertexWithoutCorner))
 }
 
 /// `error` with `cause`, the error of the classification that left a vertex without a
@@ -159,9 +152,7 @@ fn target_edge(object: FilletObject) -> Result<EdgeId> {
 /// The topology entity of an intersector mate (an intermediate or target object).
 const fn mate_entity(object: FilletObject) -> Option<EntityRef> {
     match object {
-        FilletObject::Topology(_, entity) | FilletObject::IntermediateTopology(entity) => {
-            Some(entity)
-        }
+        FilletObject::Topology(_, entity) | FilletObject::IntermediateTopology(entity) => Some(entity),
         _ => None,
     }
 }
@@ -188,11 +179,7 @@ pub(crate) struct OpenInput {
 type InputEdge = (Vec<Option<crate::topology::VertexId>>, usize);
 
 /// A lamina edge's curve, the interval between its vertices and its tolerance.
-type BoundaryPiece = (
-    crate::curve::curve::Curve,
-    crate::geom::extent1d::Extent1d,
-    f64,
-);
+type BoundaryPiece = (crate::curve::curve::Curve, crate::geom::extent1d::Extent1d, f64);
 
 /// The lamina edges of `b` with a curve, as [`BoundaryPiece`]s, and whether every lamina
 /// edge has one.
@@ -207,14 +194,7 @@ fn boundary_of(b: &Brep) -> Result<(Vec<(EdgeId, BoundaryPiece)>, bool)> {
             all = false;
             continue;
         };
-        pieces.push((
-            edge,
-            (
-                curve.clone(),
-                crate::topology::edge::interval(b, edge)?,
-                crate::topology::edge::tolerance(b, edge)?,
-            ),
-        ));
+        pieces.push((edge, (curve.clone(), crate::topology::edge::interval(b, edge)?, crate::topology::edge::tolerance(b, edge)?)));
     }
     Ok((pieces, all))
 }
@@ -232,18 +212,8 @@ fn on_one_of<'a>(
 ) -> Result<bool> {
     for (curve, interval, piece_tolerance) in pieces {
         let within = piece_tolerance.max(tolerance);
-        let measured = match curve.drop_point(
-            k,
-            interval,
-            point,
-            None,
-            within,
-            None,
-            crate::geom::global_solver::SolverOperation::Minimize,
-        ) {
-            Ok(dropped) if dropped.success && !dropped.distance.is_nan() => {
-                Some(dropped.distance <= within)
-            }
+        let measured = match curve.drop_point(k, interval, point, None, within, None, crate::geom::global_solver::SolverOperation::Minimize) {
+            Ok(dropped) if dropped.success && !dropped.distance.is_nan() => Some(dropped.distance <= within),
             Err(error) if error.is_unported_or_cancelled() => return Err(error),
             Ok(_) | Err(_) => None,
         };
@@ -271,9 +241,7 @@ fn same_spline_within(
     let (Ok(a), Ok(b)) = (a.nurb_ref(), b.nurb_ref()) else {
         return false;
     };
-    a == b
-        && piece_interval.contains_value(interval.min(), 0.0)
-        && piece_interval.contains_value(interval.max(), 0.0)
+    a == b && piece_interval.contains_value(interval.min(), 0.0) && piece_interval.contains_value(interval.max(), 0.0)
 }
 
 /// Whether the curve `curve` over `interval` runs along one of `pieces`, certified (no
@@ -294,10 +262,7 @@ fn runs_along_one_of<'a>(
     tolerance: f64,
 ) -> Result<bool> {
     let ends = [interval.min(), interval.max()];
-    let points = [
-        curve.evaluate_point(k, ends[0])?,
-        curve.evaluate_point(k, ends[1])?,
-    ];
+    let points = [curve.evaluate_point(k, ends[0])?, curve.evaluate_point(k, ends[1])?];
     for (piece, piece_interval, piece_tolerance) in pieces {
         if same_spline_within(curve, piece, interval, piece_interval) {
             return Ok(true);
@@ -306,15 +271,7 @@ fn runs_along_one_of<'a>(
         let mut on_piece = [0.0; 2];
         let mut dropped_both = true;
         for (at, point) in on_piece.iter_mut().zip(points) {
-            match piece.drop_point(
-                k,
-                piece_interval,
-                point,
-                None,
-                within,
-                None,
-                crate::geom::global_solver::SolverOperation::Minimize,
-            ) {
+            match piece.drop_point(k, piece_interval, point, None, within, None, crate::geom::global_solver::SolverOperation::Minimize) {
                 Ok(dropped) if dropped.success && dropped.distance <= within => {
                     *at = dropped.parameter;
                 }
@@ -325,14 +282,7 @@ fn runs_along_one_of<'a>(
         if !dropped_both {
             continue;
         }
-        match crate::curve::curve::p8::curves_stay_within(
-            k,
-            curve,
-            piece,
-            [ends[0], on_piece[0]],
-            [ends[1], on_piece[1]],
-            within,
-        ) {
+        match crate::curve::curve::p8::curves_stay_within(k, curve, piece, [ends[0], on_piece[0]], [ends[1], on_piece[1]], within) {
             Ok(true) => return Ok(true),
             Err(error) if error.is_unported_or_cancelled() => return Err(error),
             Ok(false) | Err(_) => {}
@@ -354,20 +304,10 @@ impl OpenInput {
         let mut edges = pieces
             .iter()
             .enumerate()
-            .map(|(at, (edge, _))| {
-                Ok((
-                    *edge,
-                    (crate::topology::edge::vertices(target, *edge, None)?, at),
-                ))
-            })
+            .map(|(at, (edge, _))| Ok((*edge, (crate::topology::edge::vertices(target, *edge, None)?, at))))
             .collect::<Result<Vec<_>>>()?;
         edges.sort_unstable_by_key(|(edge, _)| *edge);
-        Ok(Self {
-            boundary: pieces.into_iter().map(|(_, piece)| piece).collect(),
-            edges,
-            faces,
-            kept: None,
-        })
+        Ok(Self { boundary: pieces.into_iter().map(|(_, piece)| piece).collect(), edges, faces, kept: None })
     }
 
     /// WR-661: a body kept open in place of the orientation's failure must pass the
@@ -381,16 +321,8 @@ impl OpenInput {
         let Some(error) = self.kept.take() else {
             return Ok(());
         };
-        let check = crate::topology::brep::validation::check_brep(
-            k,
-            result,
-            crate::topology::brep::validation::CheckLevel::Level2,
-        )?;
-        if check.lines().is_empty() {
-            Ok(())
-        } else {
-            Err(error)
-        }
+        let check = crate::topology::brep::validation::check_brep(k, result, crate::topology::brep::validation::CheckLevel::Level2)?;
+        if check.lines().is_empty() { Ok(()) } else { Err(error) }
     }
 
     /// WR-661: whether `result`, which the stitch left open, is kept. All of these must hold:
@@ -436,14 +368,12 @@ impl OpenInput {
                 .ok()
                 .and_then(|at| self.edges.get(at))
                 .and_then(|(_, (before, piece))| Some((before, self.boundary.get(*piece)?)))
-                .is_some_and(
-                    |(before, (before_curve, before_interval, before_tolerance))| {
-                        *before == vertices
-                            && before_interval == interval
-                            && edge_tolerance <= before_tolerance
-                            && matches!(curve.approx_eq(k, before_curve), Ok(true))
-                    },
-                );
+                .is_some_and(|(before, (before_curve, before_interval, before_tolerance))| {
+                    *before == vertices
+                        && before_interval == interval
+                        && edge_tolerance <= before_tolerance
+                        && matches!(curve.approx_eq(k, before_curve), Ok(true))
+                });
             let ends = if unchanged { Vec::new() } else { vertices };
             for vertex in ends {
                 let Some(vertex) = vertex else {
@@ -454,20 +384,12 @@ impl OpenInput {
                     return Ok(false);
                 }
             }
-            let on_input_face = crate::topology::edge::faces(result, *edge, None)?
-                .iter()
-                .any(|face| self.faces.binary_search(face).is_ok());
-            if on_input_face
-                && !unchanged
-                && !runs_along_one_of(k, &self.boundary, curve, interval, tolerance)?
-            {
+            let on_input_face = crate::topology::edge::faces(result, *edge, None)?.iter().any(|face| self.faces.binary_search(face).is_ok());
+            if on_input_face && !unchanged && !runs_along_one_of(k, &self.boundary, curve, interval, tolerance)? {
                 return Ok(false);
             }
             let middle = curve.evaluate_point(k, interval.mid())?;
-            let others = lamina
-                .iter()
-                .filter(|(other, _)| other != edge)
-                .map(|(_, piece)| piece);
+            let others = lamina.iter().filter(|(other, _)| other != edge).map(|(_, piece)| piece);
             if on_one_of(k, others, middle, tolerance, true)? {
                 return Ok(false);
             }
@@ -480,11 +402,7 @@ pub(super) struct FinishAccess<'a, 'target>(pub(super) &'a mut SessionObjects<'t
 
 impl FinishAccess<'_, '_> {
     fn require_target(brep: FilletObject) -> Result<()> {
-        if brep == FilletObject::Body(FilletBody::Target) {
-            Ok(())
-        } else {
-            Err(invalid("finish body is not the actual target"))
-        }
+        if brep == FilletObject::Body(FilletBody::Target) { Ok(()) } else { Err(invalid("finish body is not the actual target")) }
     }
 
     /// `body` on the target with a notification environment over the session's records
@@ -492,29 +410,15 @@ impl FinishAccess<'_, '_> {
     fn with_target_env<T>(
         &mut self,
         k: &mut Kernel,
-        body: impl FnOnce(
-            &mut Kernel,
-            &mut Brep,
-            &mut crate::topology::edge::NotifyEnv<'_>,
-        ) -> Result<T>,
+        body: impl FnOnce(&mut Kernel, &mut Brep, &mut crate::topology::edge::NotifyEnv<'_>) -> Result<T>,
     ) -> Result<T> {
         let serial = self.0.target_serial;
         let key_of = |entity| p3::topology_ref(serial, entity);
-        let SessionObjects {
-            target,
-            notification_records,
-            attributes,
-            ..
-        } = &mut *self.0;
+        let SessionObjects { target, notification_records, attributes, .. } = &mut *self.0;
         k.work_counters.add_target_record_seeding();
         p3::seed_records(notification_records, target, &key_of);
         crate::geom::context::Context::with_notification_context(k, |k, context| {
-            let mut env = crate::topology::edge::NotifyEnv {
-                records: notification_records,
-                attributes,
-                context: Some(context),
-                key_of: &key_of,
-            };
+            let mut env = crate::topology::edge::NotifyEnv { records: notification_records, attributes, context: Some(context), key_of: &key_of };
             body(k, target, &mut env)
         })
         .and_then(|result| result)
@@ -538,14 +442,8 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
         if brep != FilletObject::IntermediateBrep {
             return Err(invalid("deleted body is not the actual intermediate body"));
         }
-        let mut body = self
-            .0
-            .intermediate
-            .take()
-            .ok_or_else(|| invalid("intermediate body is not allocated"))?;
-        let serial = body
-            .notify_serial()
-            .ok_or_else(|| invalid("intermediate body has no kernel identity"))?;
+        let mut body = self.0.intermediate.take().ok_or_else(|| invalid("intermediate body is not allocated"))?;
+        let serial = body.notify_serial().ok_or_else(|| invalid("intermediate body has no kernel identity"))?;
         // ~SmAObject: every remaining object leaves its attributes' user lists.
         let mut entities = Vec::new();
         entities.extend(body.faces().iter().map(|(x, _)| EntityRef::Face(x)));
@@ -553,11 +451,7 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
         entities.extend(body.edges().iter().map(|(x, _)| EntityRef::Edge(x)));
         entities.extend(body.edgeuses().iter().map(|(x, _)| EntityRef::Edgeuse(x)));
         entities.extend(body.vertices().iter().map(|(x, _)| EntityRef::Vertex(x)));
-        entities.extend(
-            body.vertexuses()
-                .iter()
-                .map(|(x, _)| EntityRef::Vertexuse(x)),
-        );
+        entities.extend(body.vertexuses().iter().map(|(x, _)| EntityRef::Vertexuse(x)));
         for entity in entities {
             let key = p3::topology_ref(serial, entity).key;
             self.0.attributes.clear_attributes(key)?;
@@ -569,66 +463,36 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
         Self::require_target(brep)?;
         Ok(self.0.target.tolerance())
     }
-    fn finish_do_stitching(
-        &mut self,
-        k: &mut Kernel,
-        brep: FilletObject,
-        tolerance: f64,
-        settings: StitchSettings,
-    ) -> Result<StitchAttempt> {
+    fn finish_do_stitching(&mut self, k: &mut Kernel, brep: FilletObject, tolerance: f64, settings: StitchSettings) -> Result<StitchAttempt> {
         Self::require_target(brep)?;
         let serial = self.0.target_serial;
         let key_of = |entity| p3::topology_ref(serial, entity);
         let keys = |object| match object {
-            crate::topology::brep_cache::CacheObject::Brep => {
-                key_of(EntityRef::Brep(BrepId::from_index(0)))
-            }
+            crate::topology::brep_cache::CacheObject::Brep => key_of(EntityRef::Brep(BrepId::from_index(0))),
             crate::topology::brep_cache::CacheObject::Other(owner) => owner,
             object => crate::topology::brep::p2::caller_cache_key(&key_of, object),
         };
         let owner_of = |_| None;
         let identity = crate::query::brep::BrepIdentity {
-            brep_id: BrepId::from_index(
-                u32::try_from(serial)
-                    .map_err(|_| invalid("target body identity exceeds query domain"))?,
-            ),
+            brep_id: BrepId::from_index(u32::try_from(serial).map_err(|_| invalid("target body identity exceeds query domain"))?),
             keys: &keys,
             owner_of: &owner_of,
         };
-        let SessionObjects {
-            target,
-            notification_records,
-            attributes,
-            ..
-        } = &mut *self.0;
+        let SessionObjects { target, notification_records, attributes, .. } = &mut *self.0;
         if k.context.issued_brep_serial(target.notify_identity_slot()) != Some(serial) {
-            return Err(invalid(
-                "stitch body belongs to another notification context",
-            ));
+            return Err(invalid("stitch body belongs to another notification context"));
         }
         let result = crate::geom::context::Context::with_notification_context(k, |k, context| {
             k.work_counters.add_target_record_seeding();
             p3::seed_records(notification_records, target, &key_of);
-            let mut env = crate::topology::edge::NotifyEnv {
-                records: notification_records,
-                attributes,
-                context: Some(context),
-                key_of: &key_of,
-            };
+            let mut env = crate::topology::edge::NotifyEnv { records: notification_records, attributes, context: Some(context), key_of: &key_of };
             let mut edits = crate::heal::stitch::p1::BorrowedStitchEdits {
                 env: &mut env,
-                curve_identity: crate::topology::brep::p9::CurveIdentity::Actual(
-                    &crate::topology::brep::p9::issue_curve_identity,
-                ),
+                curve_identity: crate::topology::brep::p9::CurveIdentity::Actual(&crate::topology::brep::p9::issue_curve_identity),
             };
             // SmStitch sStitch(sCallBack, dStitchTol3d): base callback, default flags.
             let mut callback = crate::heal::stitch::p1::DefaultStitchCallback::new();
-            let mut stitch = crate::heal::stitch::p1::Stitch::new(
-                &mut callback,
-                tolerance,
-                settings.do_region_nesting,
-                settings.validate_result,
-            );
+            let mut stitch = crate::heal::stitch::p1::Stitch::new(&mut callback, tolerance, settings.do_region_nesting, settings.validate_result);
             stitch.query_identity = Some(identity);
             stitch.edits = Some(&mut edits);
             stitch.ignore_problems = settings.ignore_problems;
@@ -637,13 +501,7 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
             stitch.split_edges_with_vertices = settings.split_edges_with_vertices;
             stitch.making_manifold_solid = settings.making_manifold_solid;
             stitch.remove_laminar_slivers = settings.remove_laminar_slivers;
-            stitch.do_stitching(
-                k,
-                target,
-                None,
-                None,
-                crate::heal::stitch::p2::MinGapRequest::default(),
-            )
+            stitch.do_stitching(k, target, None, None, crate::heal::stitch::p2::MinGapRequest::default())
         })?;
         match result {
             Ok(done) => Ok(StitchAttempt {
@@ -654,13 +512,7 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
                 max_edge_gap: done.max_edge_gap,
             }),
             Err(error) if error.is_unported_or_cancelled() => Err(error),
-            Err(error) => Ok(StitchAttempt {
-                status: Some(error),
-                stitched: 0,
-                lamina: 0,
-                max_vertex_gap: 0.0,
-                max_edge_gap: 0.0,
-            }),
+            Err(error) => Ok(StitchAttempt { status: Some(error), stitched: 0, lamina: 0, max_vertex_gap: 0.0, max_edge_gap: 0.0 }),
         }
     }
     fn finish_attribute_users(&self, attribute: FilletObject) -> Result<Vec<FilletObject>> {
@@ -682,45 +534,24 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
             })
             .collect()
     }
-    fn finish_remove_topo_edges(
-        &mut self,
-        k: &mut Kernel,
-        executive: &mut FilletExecutive<FilletObject>,
-    ) -> Result<()> {
-        let edges = executive
-            .topo_edges
-            .iter()
-            .map(|edge| edge.map(target_edge).transpose())
-            .collect::<Result<Vec<_>>>()?;
+    fn finish_remove_topo_edges(&mut self, k: &mut Kernel, executive: &mut FilletExecutive<FilletObject>) -> Result<()> {
+        let edges = executive.topo_edges.iter().map(|edge| edge.map(target_edge).transpose()).collect::<Result<Vec<_>>>()?;
         let before = p1::edges(self.0.target, None)?;
         // As the cleanup below: the merges notify through the session's store.
         let result = self.with_target_env(k, |k, target, env| {
-            crate::blend::fillet_executive::p1::remove_topo_edges_with_notifications(
-                k,
-                target,
-                &edges,
-                Some(env),
-            )
+            crate::blend::fillet_executive::p1::remove_topo_edges_with_notifications(k, target, &edges, Some(env))
         });
         let cleared = self.clear_deleted_edges(&before);
         result.and(cleared)
     }
-    fn finish_boolean_post_process(
-        &mut self,
-        k: &mut Kernel,
-        executive: &mut FilletExecutive<FilletObject>,
-        check_all_edges: bool,
-    ) -> Result<()> {
+    fn finish_boolean_post_process(&mut self, k: &mut Kernel, executive: &mut FilletExecutive<FilletObject>, check_all_edges: bool) -> Result<()> {
         let mut relations = crate::boolean::merge::p1::CleanupRelations::default();
         for edge in executive.intersection_edges.iter().flatten() {
             relations.edges.push(target_edge(*edge)?);
         }
         for vertex in executive.intersection_vertices.iter().flatten() {
-            let FilletObject::Topology(FilletBody::Target, EntityRef::Vertex(vertex)) = *vertex
-            else {
-                return Err(invalid(
-                    "intersection vertex is not an actual target vertex",
-                ));
+            let FilletObject::Topology(FilletBody::Target, EntityRef::Vertex(vertex)) = *vertex else {
+                return Err(invalid("intersection vertex is not an actual target vertex"));
             };
             relations.vertices.push(vertex);
         }
@@ -729,21 +560,13 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
         // each mate is recorded under its own operand-local id.
         for edge in p1::edges(self.0.target, None)? {
             let key = FilletObject::Topology(FilletBody::Target, EntityRef::Edge(edge));
-            if let Some(EntityRef::Edge(other)) = executive
-                .intersector
-                .other_mate(Some(key))
-                .and_then(mate_entity)
-            {
+            if let Some(EntityRef::Edge(other)) = executive.intersector.other_mate(Some(key)).and_then(mate_entity) {
                 relations.mates.edges.record(edge, other)?;
             }
         }
         for vertex in p1::vertices(self.0.target, None)? {
             let key = FilletObject::Topology(FilletBody::Target, EntityRef::Vertex(vertex));
-            if let Some(EntityRef::Vertex(other)) = executive
-                .intersector
-                .other_mate(Some(key))
-                .and_then(mate_entity)
-            {
+            if let Some(EntityRef::Vertex(other)) = executive.intersector.other_mate(Some(key)).and_then(mate_entity) {
                 relations.mates.vertices.record(vertex, other)?;
             }
         }
@@ -754,9 +577,7 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
             // pieces (#15768). Its pieces stay where they lie between two input faces.
             let live: BTreeSet<EdgeId> = p1::edges(self.0.target, None)?.into_iter().collect();
             for (&edge, ends) in edges {
-                if live.contains(&edge)
-                    && crate::topology::edge::vertices(self.0.target, edge, None)? == *ends
-                {
+                if live.contains(&edge) && crate::topology::edge::vertices(self.0.target, edge, None)? == *ends {
                     relations.kept_edges.insert(edge);
                 }
             }
@@ -765,12 +586,7 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
             // id (by its id alone, a round and its mirror image kept different faces).
             for face in p1::faces(self.0.target, None)? {
                 let key = p3::topology_ref(self.0.target_serial, EntityRef::Face(face)).key;
-                if self
-                    .0
-                    .attributes
-                    .find_attribute(key, ids::FILLET_TARGET_FACE)
-                    .is_some()
-                {
+                if self.0.attributes.find_attribute(key, ids::FILLET_TARGET_FACE).is_some() {
                     relations.kept_faces.insert(face);
                 }
             }
@@ -780,22 +596,13 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
         // The cleanup's face and edge merges notify through the session's store, so the
         // survivors keep the attributes of the objects merged into them.
         let result = self.with_target_env(k, |k, target, env| {
-            crate::boolean::merge::p1::boolean_post_process_with_notifications(
-                k,
-                target,
-                &relations,
-                check_all_edges,
-                Some(&mut *env),
-            )?;
+            crate::boolean::merge::p1::boolean_post_process_with_notifications(k, target, &relations, check_all_edges, Some(&mut *env))?;
             // As the boolean's merge places its own after its cleanup (#3090): a vertex the
             // fillet made on a target edge stands on that edge's curve, which may lie up to the
             // edge's tolerance off one of its faces, past the B-rep's intersection tolerance that
             // every vertex/face gap must stay under. The fillet's vertices (those the target did
             // not have) go to the corner their faces define, under the boolean's guards.
-            let vertices: Vec<_> = p1::vertices(target, None)?
-                .into_iter()
-                .filter(|v| !vertices_before.contains(v))
-                .collect();
+            let vertices: Vec<_> = p1::vertices(target, None)?.into_iter().filter(|v| !vertices_before.contains(v)).collect();
             crate::boolean::merge::p1::place_vertices_on_face_corners(k, target, &vertices, env)
         });
         let cleared = self.clear_deleted_edges(&before);
@@ -803,10 +610,7 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
     }
     fn finish_faces(&self, brep: FilletObject) -> Result<Vec<FilletObject>> {
         Self::require_target(brep)?;
-        Ok(p1::faces(self.0.target, None)?
-            .into_iter()
-            .map(|face| FilletObject::Topology(FilletBody::Target, EntityRef::Face(face)))
-            .collect())
+        Ok(p1::faces(self.0.target, None)?.into_iter().map(|face| FilletObject::Topology(FilletBody::Target, EntityRef::Face(face))).collect())
     }
     fn finish_notify_face(
         &mut self,
@@ -822,32 +626,19 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
         };
         let serial = self.0.target_serial;
         let key_of = |entity| p3::topology_ref(serial, entity);
-        let data =
-            |object: Option<FilletObject>| -> Result<Option<crate::geom::object::ObjectRef>> {
-                match object {
-                    None => Ok(None),
-                    Some(FilletObject::Topology(FilletBody::Target, entity)) => {
-                        Ok(Some(key_of(entity)))
-                    }
-                    Some(_) => Err(invalid("notification datum is not actual target topology")),
-                }
-            };
+        let data = |object: Option<FilletObject>| -> Result<Option<crate::geom::object::ObjectRef>> {
+            match object {
+                None => Ok(None),
+                Some(FilletObject::Topology(FilletBody::Target, entity)) => Ok(Some(key_of(entity))),
+                Some(_) => Err(invalid("notification datum is not actual target topology")),
+            }
+        };
         let data = [data(data1)?, data(data2)?, data(data3)?];
-        let SessionObjects {
-            target,
-            notification_records,
-            attributes,
-            ..
-        } = &mut *self.0;
+        let SessionObjects { target, notification_records, attributes, .. } = &mut *self.0;
         k.work_counters.add_target_record_seeding();
         p3::seed_records(notification_records, target, &key_of);
         crate::geom::context::Context::with_notification_context(k, |_, context| {
-            let mut env = crate::topology::edge::NotifyEnv {
-                records: notification_records,
-                attributes,
-                context: Some(context),
-                key_of: &key_of,
-            };
+            let mut env = crate::topology::edge::NotifyEnv { records: notification_records, attributes, context: Some(context), key_of: &key_of };
             crate::topology::face::p3::notify(target, id, &mut env, None, operation, data)
         })?
     }
@@ -860,12 +651,7 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
         Self::require_target(brep)?;
         let serial = self.0.target_serial;
         let key_of = |entity| p3::topology_ref(serial, entity);
-        let SessionObjects {
-            target,
-            notification_records,
-            attributes,
-            ..
-        } = &mut *self.0;
+        let SessionObjects { target, notification_records, attributes, .. } = &mut *self.0;
         let faces = p1::faces(target, None)?;
         k.work_counters.add_target_record_seeding();
         p3::seed_records(notification_records, target, &key_of);
@@ -880,14 +666,7 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
                         context: Some(context),
                         key_of: &key_of,
                     };
-                    crate::topology::face::p3::notify(
-                        target,
-                        id,
-                        &mut env,
-                        None,
-                        NotifyOperation::PreEdit,
-                        [Some(this), None, None],
-                    )
+                    crate::topology::face::p3::notify(target, id, &mut env, None, NotifyOperation::PreEdit, [Some(this), None, None])
                 })
                 .and_then(|notified| notified),
             )?;
@@ -905,40 +684,20 @@ impl FilletFinishAccess<FilletObject> for FinishAccess<'_, '_> {
         Self::require_target(brep)?;
         let serial = self.0.target_serial;
         let key_of = |entity| p3::topology_ref(serial, entity);
-        let SessionObjects {
-            target,
-            notification_records,
-            attributes,
-            ..
-        } = &mut *self.0;
+        let SessionObjects { target, notification_records, attributes, .. } = &mut *self.0;
         k.work_counters.add_target_record_seeding();
         p3::seed_records(notification_records, target, &key_of);
-        let oriented =
-            crate::geom::context::Context::with_notification_context(k, |k, context| {
-                let mut env = crate::topology::edge::NotifyEnv {
-                    records: notification_records,
-                    attributes,
-                    context: Some(context),
-                    key_of: &key_of,
-                };
-                let mut marks = crate::topology::topology_traverser::Marks::default();
-                p3::orient_trimmed_surfaces(
-                    k, target, &mut env, &mut marks, outward, just_unify, None,
-                )
-            })??;
+        let oriented = crate::geom::context::Context::with_notification_context(k, |k, context| {
+            let mut env = crate::topology::edge::NotifyEnv { records: notification_records, attributes, context: Some(context), key_of: &key_of };
+            let mut marks = crate::topology::topology_traverser::Marks::default();
+            p3::orient_trimmed_surfaces(k, target, &mut env, &mut marks, outward, just_unify, None)
+        })??;
         *maybe_not_solid = oriented.maybe_not_closed_solid;
         Ok(())
     }
-    fn finish_keeps_open_result(
-        &mut self,
-        k: &mut Kernel,
-        brep: FilletObject,
-        error: &SolidError,
-    ) -> Result<bool> {
+    fn finish_keeps_open_result(&mut self, k: &mut Kernel, brep: FilletObject, error: &SolidError) -> Result<bool> {
         Self::require_target(brep)?;
-        let SessionObjects {
-            target, open_input, ..
-        } = &mut *self.0;
+        let SessionObjects { target, open_input, .. } = &mut *self.0;
         let keeps = open_input.keeps_open_result(k, target)?;
         if keeps {
             open_input.kept = Some(error.clone());
@@ -1001,15 +760,10 @@ impl FilletSession<'_> {
         // status. A note left from before this call is not this call's, and a later
         // no-room refusal keeps its own record (its reason and the size that fits are
         // read from it below and by the callers).
-        let missing_corner_note = (self.executive.error.code
-            == FilletErrorType::CornerUnsupported as i32
-            && self.executive.error != noted_before)
+        let missing_corner_note = (self.executive.error.code == FilletErrorType::CornerUnsupported as i32 && self.executive.error != noted_before)
             .then(|| self.executive.error.clone());
         let (mut result, split_and_logged) = self.filleting_split_and_logged(k, None);
-        if result.is_err()
-            && self.executive.error.code != FilletErrorType::NoRoom as i32
-            && self.executive.error.no_room == noted_before.no_room
-        {
+        if result.is_err() && self.executive.error.code != FilletErrorType::NoRoom as i32 && self.executive.error.no_room == noted_before.no_room {
             if let Some(note) = missing_corner_note {
                 // (not upstream, #19803) where the later failure's root is a solver finding
                 // a vertex's corner missing, the error of the classification that left the
@@ -1024,13 +778,7 @@ impl FilletSession<'_> {
         // its status unchanged.
         if let Some((operation, code, entity)) = result.as_ref().err().and_then(refusable) {
             if let Some(fit) = self.fit_size() {
-                return Err(SolidError::FilletRefused {
-                    operation,
-                    code,
-                    entity,
-                    reason: self.executive.error.no_room,
-                    fit,
-                });
+                return Err(SolidError::FilletRefused { operation, code, entity, reason: self.executive.error.no_room, fit });
             }
         }
         result?;
@@ -1057,11 +805,7 @@ impl FilletSession<'_> {
     /// law's corners as [`Self::do_fillet`] does. It runs in [`Self::do_fillet`]'s
     /// [`NetScope`] too, so a session filleted step by step reads a round kept as its
     /// definition through its certified net as [`Self::do_fillet`] does.
-    pub fn do_filleting(
-        &mut self,
-        k: &mut Kernel,
-        error_out: Option<&mut ErrorInfo<FilletObject>>,
-    ) -> Result<()> {
+    pub fn do_filleting(&mut self, k: &mut Kernel, error_out: Option<&mut ErrorInfo<FilletObject>>) -> Result<()> {
         let tolerance = self.net_tolerance(k);
         NetScope::within_mut(k, tolerance, |k| {
             let (status, split_and_logged) = self.filleting_split_and_logged(k, error_out);
@@ -1072,27 +816,17 @@ impl FilletSession<'_> {
     /// The filleting's status, then the split at the radius law's corners and the blend
     /// face log read after it: the filleting's own error is kept apart for
     /// [`Self::do_fillet`].
-    fn filleting_split_and_logged(
-        &mut self,
-        k: &mut Kernel,
-        error_out: Option<&mut ErrorInfo<FilletObject>>,
-    ) -> (Result<()>, Result<()>) {
+    fn filleting_split_and_logged(&mut self, k: &mut Kernel, error_out: Option<&mut ErrorInfo<FilletObject>>) -> (Result<()>, Result<()>) {
         let status = self.do_filleting_unlogged(k, error_out);
         // The fork's SplitFilletFacesAtRadiusCorners (6eecf04): a fillet surface turns where
         // its radius has a corner; the face is split there into faces that are smooth, with
         // an edge along the turn (and rebuilt where the law dips or peaks, 7babe17).
-        let split = if status.is_ok() {
-            self.split_fillet_faces_at_radius_corners(k)
-        } else {
-            Ok(())
-        };
+        let split = if status.is_ok() { self.split_fillet_faces_at_radius_corners(k) } else { Ok(()) };
         // (not upstream, WR-661) an open result kept in place of the orientation's
         // failure must be valid once finished
         let status = match (status, &split) {
             (Ok(()), Ok(())) => {
-                let SessionObjects {
-                    target, open_input, ..
-                } = &mut self.objects;
+                let SessionObjects { target, open_input, .. } = &mut self.objects;
                 open_input.check_kept(k, target)
             }
             (status, _) => status,
@@ -1136,11 +870,7 @@ impl FilletSession<'_> {
         let mut found = Vec::new();
         for face in p1::faces(self.objects.target, None)? {
             let key = self.target_identity(EntityRef::Face(face)).key;
-            if let Some(handle) = self
-                .objects
-                .attributes
-                .find_attribute(key, ids::FILLET_TARGET_FACE)
-            {
+            if let Some(handle) = self.objects.attributes.find_attribute(key, ids::FILLET_TARGET_FACE) {
                 found.push(handle);
             }
         }
@@ -1155,11 +885,7 @@ impl FilletSession<'_> {
 
     /// [`Self::do_filleting`]'s filleting, without the split at the radius law's corners
     /// or reading the blend face log.
-    fn do_filleting_unlogged(
-        &mut self,
-        k: &mut Kernel,
-        error_out: Option<&mut ErrorInfo<FilletObject>>,
-    ) -> Result<()> {
+    fn do_filleting_unlogged(&mut self, k: &mut Kernel, error_out: Option<&mut ErrorInfo<FilletObject>>) -> Result<()> {
         let status = self.do_filleting_steps(k, error_out);
         // a refusal on an edge or a corner, as data
         let status = self.typed_filleting(k, status);
@@ -1179,8 +905,7 @@ impl FilletSession<'_> {
             return Ok(());
         }
         let target = &mut *self.objects.target;
-        let mut vertices: Vec<Option<_>> =
-            p1::vertices(target, None)?.into_iter().map(Some).collect();
+        let mut vertices: Vec<Option<_>> = p1::vertices(target, None)?.into_iter().map(Some).collect();
         let points = self.executive.fan_split_points.clone();
         for at in points {
             let mut first = None;
@@ -1217,11 +942,7 @@ impl FilletSession<'_> {
 
     /// `DoFilletingSteps` (the fork's name for upstream's `DoFilleting` body): see
     /// [`Self::do_filleting`].
-    fn do_filleting_steps(
-        &mut self,
-        k: &mut Kernel,
-        mut error_out: Option<&mut ErrorInfo<FilletObject>>,
-    ) -> Result<()> {
+    fn do_filleting_steps(&mut self, k: &mut Kernel, mut error_out: Option<&mut ErrorInfo<FilletObject>>) -> Result<()> {
         crate::profile::profile_scope!(k, "blend::session::filleting");
         self.sync_self_intersection_handler();
         // solidcore-native (WR-697 addendum; the fork refuses this only in its capi): a
@@ -1233,12 +954,7 @@ impl FilletSession<'_> {
         // that is the Setback already builds the setback set on it (#16408); one beside a
         // curved face asked an ease, which its G1 fill cannot take, is refused rather than
         // built without the ask. Both refusals end in the one failure below.
-        let not_built = if self
-            .objects
-            .corners
-            .iter()
-            .any(crate::blend::blend_corner::setback::asked_setback_not_built)
-        {
+        let not_built = if self.objects.corners.iter().any(crate::blend::blend_corner::setback::asked_setback_not_built) {
             Some(crate::blend::blend_corner::setback::SETBACK_NOT_BUILT)
         } else if self.set_back_marked_corners(k)?.is_some() {
             Some(crate::blend::blend_corner::setback::SETBACK_EASE_NOT_BUILT)
@@ -1246,37 +962,20 @@ impl FilletSession<'_> {
             None
         };
         if let Some(comment) = not_built {
-            self.note_refusal(Refusal {
-                code: FilletErrorType::CornerUnsupported,
-                reason: None,
-                comment,
-            });
+            self.note_refusal(Refusal { code: FilletErrorType::CornerUnsupported, reason: None, comment });
             // the refusal noted just above holds why: a corner refused at its vertex
             // (`FILEXEC_ERR`, `SM_ERR`, as the phrase it replaces had)
             return Err(SolidError::blend(OP, BlendFailure::CornerRefused));
         }
         // not the fork's (#3145): setbacks that overlap on an edge, before the trace
-        if let Some((vertex, refusal)) = crate::blend::blend_corner::setback::overlapping_setbacks(
-            k,
-            &*self.objects.target,
-            &self.objects.corners,
-            &self.objects.set_back_fills,
-        )? {
-            super::note_setback_refusal(
-                &mut self.executive,
-                &*self.objects.target,
-                Some(vertex),
-                &refusal,
-            );
+        if let Some((vertex, refusal)) =
+            crate::blend::blend_corner::setback::overlapping_setbacks(k, &*self.objects.target, &self.objects.corners, &self.objects.set_back_fills)?
+        {
+            super::note_setback_refusal(&mut self.executive, &*self.objects.target, Some(vertex), &refusal);
             self.objects.setback_refusal = refusal.refusal;
-            return Err(super::setback_refused(
-                "blend::fillet_executive::session::overlapping_setbacks",
-                &refusal,
-            ));
+            return Err(super::setback_refused("blend::fillet_executive::session::overlapping_setbacks", &refusal));
         }
-        self.objects.vertices_before = p1::vertices(self.objects.target, None)?
-            .into_iter()
-            .collect();
+        self.objects.vertices_before = p1::vertices(self.objects.target, None)?.into_iter().collect();
         // WR-459: the clean-up after filleting leaves the target's own edges and faces.
         let mut edges = std::collections::BTreeMap::new();
         for edge in p1::edges(self.objects.target, None)? {
@@ -1302,16 +1001,9 @@ impl FilletSession<'_> {
                 }
                 return Err(keeping_cause(step_failed_in(&stage), stage));
             }
-            let faces = session
-                .objects
-                .intermediate
-                .as_ref()
-                .map(|body| p1::faces(body, None))
-                .transpose()?
-                .map_or(0, |faces| faces.len());
+            let faces = session.objects.intermediate.as_ref().map(|body| p1::faces(body, None)).transpose()?.map_or(0, |faces| faces.len());
             if faces < 1 {
-                session
-                    .note_unnoted("Fillet Surface Computation Failure: no fillet faces were made");
+                session.note_unnoted("Fillet Surface Computation Failure: no fillet faces were made");
                 if let Some(output) = error_out {
                     output.assign(&session.executive.error);
                 }
@@ -1333,10 +1025,7 @@ impl FilletSession<'_> {
             // the round is trimmed round it in place and sewn in instead of merged.
             // (not with an open G1 setback corner: the fork's ef57570)
             let open_setback = session.has_open_setback();
-            if !session.executive.cliff_overflow
-                && !session.executive.open_ends.iter().any(|end| end.section)
-                && !open_setback
-            {
+            if !session.executive.cliff_overflow && !session.executive.open_ends.iter().any(|end| end.section) && !open_setback {
                 let kept = session.keep_features_in_bands(k);
                 if !matches!(kept, Ok(false)) {
                     session.objects.target.set_editing_enabled(editing);
@@ -1377,12 +1066,8 @@ impl FilletSession<'_> {
 
     fn merge_fillet(&mut self, k: &mut Kernel) -> Result<()> {
         crate::profile::profile_scope!(k, "blend::session::merge");
-        self.executive
-            .intersector
-            .set_primary_brep(Some(FilletObject::Body(FilletBody::Target)));
-        self.executive
-            .intersector
-            .set_other_brep(Some(FilletObject::IntermediateBrep));
+        self.executive.intersector.set_primary_brep(Some(FilletObject::Body(FilletBody::Target)));
+        self.executive.intersector.set_other_brep(Some(FilletObject::IntermediateBrep));
         if self.executive.options.piecewise_merge {
             // DoPiecewiseMerge deletes m_pFilletBrep inside its mark scope
             return self.do_piecewise_merge(k);
@@ -1400,11 +1085,9 @@ impl FilletSession<'_> {
         let naming = self.objects.target.naming();
         let serial = self.objects.target_serial;
         let session_owner = |e| p3::topology_ref(serial, e);
-        let restored =
-            super::piecewise::normalize_session_owners(self.objects.target, session_owner, |e| {
-                super::piecewise::naming_owner(naming, recorded.get(&e).copied(), e)
-                    .unwrap_or_else(|| session_owner(e))
-            });
+        let restored = super::piecewise::normalize_session_owners(self.objects.target, session_owner, |e| {
+            super::piecewise::naming_owner(naming, recorded.get(&e).copied(), e).unwrap_or_else(|| session_owner(e))
+        });
         result.and(restored)
     }
 
@@ -1416,16 +1099,9 @@ impl FilletSession<'_> {
         if self.executive.options.global_merge {
             // SmTol::GetApproxTol3d(m_pTargetBrep), then m_vTI.IntersectInsertRelate()
             // between the target and the intermediate body.
-            let tolerance = crate::geom::tol::brep_approx_tol_3d(
-                k,
-                &*self.objects.target,
-                crate::geom::tol::SmallTopoType::NormalSize,
-            );
+            let tolerance = crate::geom::tol::brep_approx_tol_3d(k, &*self.objects.target, crate::geom::tol::SmallTopoType::NormalSize);
             self.executive.intersector.set_this_approx_tol_3d(tolerance);
-            self.with_insertion_geometry(k, |k, ti, geometry| {
-                ti.intersect_insert_relate(k, geometry, FilletObject::Intersector)
-                    .map(|_| ())
-            })?;
+            self.with_insertion_geometry(k, |k, ti, geometry| ti.intersect_insert_relate(k, geometry, FilletObject::Intersector).map(|_| ()))?;
         }
         if self.executive.options.trimming {
             self.with_original_trim_marks(k, |session, k, locks, serial| {
@@ -1442,16 +1118,8 @@ impl FilletSession<'_> {
     /// The post-merge tail on the live bodies, then the destruction of the temporary
     /// tags (upstream `SmObjsDelete`, on every result).
     fn finish_merge(&mut self, k: &mut Kernel) -> Result<()> {
-        let handles = self
-            .objects
-            .merge_attributes
-            .take()
-            .ok_or_else(|| invalid("fillet faces have not been merged"))?;
-        let tags: Vec<_> = handles
-            .iter()
-            .copied()
-            .map(FilletObject::Attribute)
-            .collect();
+        let handles = self.objects.merge_attributes.take().ok_or_else(|| invalid("fillet faces have not been merged"))?;
+        let tags: Vec<_> = handles.iter().copied().map(FilletObject::Attribute).collect();
         let result = self.executive.finish_merged_fillet(
             k,
             &mut FinishAccess(&mut self.objects),
@@ -1473,44 +1141,22 @@ mod stitch_identity_tests {
     #[test]
     fn both_stitch_sites_reject_a_foreign_notification_domain() {
         let mut owner = Kernel::default();
-        let mut target = crate::primitive::api_primitives::create_box(
-            &mut owner,
-            Point3::ZERO,
-            10.0,
-            20.0,
-            30.0,
-        )
-        .unwrap();
+        let mut target = crate::primitive::api_primitives::create_box(&mut owner, Point3::ZERO, 10.0, 20.0, 30.0).unwrap();
         let mut session = FilletSession::new(&mut owner, &mut target).unwrap();
         session.objects.faces_new_brep(&mut owner).unwrap();
         let before_records = session.objects.notification_records.len();
         let before_key = session.objects.target.key();
         let mut foreign = Kernel::default();
-        let other =
-            crate::primitive::api_primitives::create_box(&mut foreign, Point3::ZERO, 1.0, 2.0, 3.0)
-                .unwrap();
-        assert_eq!(
-            other.notify_serial(),
-            session.objects.target.notify_serial()
-        );
+        let other = crate::primitive::api_primitives::create_box(&mut foreign, Point3::ZERO, 1.0, 2.0, 3.0).unwrap();
+        assert_eq!(other.notify_serial(), session.objects.target.notify_serial());
         let tolerance = session.objects.target.tolerance();
         let target = FilletObject::Body(FilletBody::Target);
-        assert!(FinishAccess(&mut session.objects)
-            .finish_do_stitching(&mut foreign, target, tolerance, StitchSettings::default(),)
-            .is_err());
-        assert!(session
-            .objects
-            .stitch_body(&mut foreign, FilletObject::IntermediateBrep, tolerance,)
-            .is_err());
+        assert!(FinishAccess(&mut session.objects).finish_do_stitching(&mut foreign, target, tolerance, StitchSettings::default(),).is_err());
+        assert!(session.objects.stitch_body(&mut foreign, FilletObject::IntermediateBrep, tolerance,).is_err());
         assert_eq!(session.objects.notification_records.len(), before_records);
         assert_eq!(session.objects.target.key(), before_key);
         assert!(session.objects.intermediate.is_some());
-        assert_eq!(
-            owner
-                .context
-                .issued_brep_serial(session.objects.target.notify_identity_slot()),
-            Some(session.objects.target_serial)
-        );
+        assert_eq!(owner.context.issued_brep_serial(session.objects.target.notify_identity_slot()), Some(session.objects.target_serial));
     }
 }
 
@@ -1535,13 +1181,7 @@ mod open_input_tests {
         p1::faces(b, None)
             .unwrap()
             .into_iter()
-            .find(|&f| {
-                f != face
-                    && crate::topology::face::p4::edges(b, f, None, false, None)
-                        .unwrap()
-                        .iter()
-                        .all(|e| !edges.contains(e))
-            })
+            .find(|&f| f != face && crate::topology::face::p4::edges(b, f, None, false, None).unwrap().iter().all(|e| !edges.contains(e)))
             .unwrap()
     }
 
@@ -1572,13 +1212,8 @@ mod open_input_tests {
         open(&mut k, &mut b, top);
         let input = OpenInput::capture(&b).unwrap();
         assert_eq!(input.boundary.len(), 4);
-        let lines = crate::topology::brep::validation::check_brep(
-            &mut k,
-            &mut b,
-            crate::topology::brep::validation::CheckLevel::Level2,
-        )
-        .unwrap()
-        .lines();
+        let lines =
+            crate::topology::brep::validation::check_brep(&mut k, &mut b, crate::topology::brep::validation::CheckLevel::Level2).unwrap().lines();
         assert!(lines.is_empty(), "{lines:?}");
         assert!(input.keeps_open_result(&mut k, &mut b).unwrap());
         // the opposite face's edges become boundary, and their ends lie nowhere on the
@@ -1588,13 +1223,8 @@ mod open_input_tests {
         let mut input = input;
         input.faces.clear();
         open(&mut k, &mut b, bottom);
-        let lines = crate::topology::brep::validation::check_brep(
-            &mut k,
-            &mut b,
-            crate::topology::brep::validation::CheckLevel::Level2,
-        )
-        .unwrap()
-        .lines();
+        let lines =
+            crate::topology::brep::validation::check_brep(&mut k, &mut b, crate::topology::brep::validation::CheckLevel::Level2).unwrap().lines();
         assert!(lines.is_empty(), "{lines:?}");
         assert!(!input.keeps_open_result(&mut k, &mut b).unwrap());
     }
@@ -1626,13 +1256,8 @@ mod open_input_tests {
         crate::topology::brep::p7::unstitch(&mut k, &mut b, Some(&[side])).unwrap();
         let (lamina, _) = boundary_of(&b).unwrap();
         assert_eq!(lamina.len(), 12, "the rims and both sides of the two seams");
-        let lines = crate::topology::brep::validation::check_brep(
-            &mut k,
-            &mut b,
-            crate::topology::brep::validation::CheckLevel::Level2,
-        )
-        .unwrap()
-        .lines();
+        let lines =
+            crate::topology::brep::validation::check_brep(&mut k, &mut b, crate::topology::brep::validation::CheckLevel::Level2).unwrap().lines();
         assert!(lines.is_empty(), "{lines:?}");
         assert!(!input.keeps_open_result(&mut k, &mut b).unwrap());
     }
@@ -1654,13 +1279,8 @@ mod open_input_tests {
         let (lamina, _) = boundary_of(&b).unwrap();
         assert_eq!(lamina.len(), 8, "six rim edges and the two side edges");
         assert_eq!(p1::faces(&b, None).unwrap().len(), 3);
-        let lines = crate::topology::brep::validation::check_brep(
-            &mut k,
-            &mut b,
-            crate::topology::brep::validation::CheckLevel::Level2,
-        )
-        .unwrap()
-        .lines();
+        let lines =
+            crate::topology::brep::validation::check_brep(&mut k, &mut b, crate::topology::brep::validation::CheckLevel::Level2).unwrap().lines();
         assert!(lines.is_empty(), "{lines:?}");
         assert!(!input.keeps_open_result(&mut k, &mut b).unwrap());
         input.faces.clear();
@@ -1669,17 +1289,11 @@ mod open_input_tests {
 
     /// An open cylinder: its two rims are closed edges, both ends at one vertex.
     fn a_round_tube(k: &mut Kernel) -> Brep {
-        let mut b =
-            crate::primitive::api_primitives::create_cylinder(k, Point3::ZERO, 15.0, 10.0).unwrap();
+        let mut b = crate::primitive::api_primitives::create_cylinder(k, Point3::ZERO, 15.0, 10.0).unwrap();
         let cap = p1::faces(&b, None)
             .unwrap()
             .into_iter()
-            .find(|&f| {
-                crate::topology::face::p4::edges(&b, f, None, false, None)
-                    .unwrap()
-                    .len()
-                    == 1
-            })
+            .find(|&f| crate::topology::face::p4::edges(&b, f, None, false, None).unwrap().len() == 1)
             .unwrap();
         let other = opposite(&b, cap);
         open(k, &mut b, cap);
@@ -1727,12 +1341,7 @@ mod open_input_tests {
                     crate::nurbs::math::CPoint::from_point(Point3::new(x, y, 0.0))
                 })
                 .collect();
-            let nurb = crate::nurbs::crv_basic::Curve::new(
-                points,
-                3,
-                vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-            )
-            .unwrap();
+            let nurb = crate::nurbs::crv_basic::Curve::new(points, 3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]).unwrap();
             Curve::from(BSplineCurve::from_nurb(nurb, 3, false))
         };
         let unit = Extent1d::from_min_max(0.0, 1.0);
@@ -1766,9 +1375,7 @@ mod pre_edit_tests {
     #[test]
     fn the_pre_edit_tail_seeds_the_records_once_and_notifies_every_face() {
         let mut k = Kernel::default();
-        let mut target =
-            crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 10.0, 20.0, 30.0)
-                .unwrap();
+        let mut target = crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 10.0, 20.0, 30.0).unwrap();
         let faces = p1::faces(&target, None).unwrap();
         assert_eq!(faces.len(), 6);
         for &f in &faces {
@@ -1776,21 +1383,13 @@ mod pre_edit_tests {
         }
         let mut session = FilletSession::new(&mut k, &mut target).unwrap();
         k.work_counters.reset();
-        FinishAccess(&mut session.objects)
-            .finish_pre_edit_faces(&mut k, FilletObject::Body(FilletBody::Target))
-            .unwrap();
+        FinishAccess(&mut session.objects).finish_pre_edit_faces(&mut k, FilletObject::Body(FilletBody::Target)).unwrap();
         assert_eq!(k.work_counters.target_record_seedings(), 1);
         for &f in &faces {
-            assert_eq!(
-                session.objects.target.face(f).unwrap().rectangular_trim,
-                crate::topology::brep_data::UNSURE,
-                "{f:?}"
-            );
+            assert_eq!(session.objects.target.face(f).unwrap().rectangular_trim, crate::topology::brep_data::UNSURE, "{f:?}");
         }
         // Not the target: refused, as each face's notification refused it.
-        assert!(FinishAccess(&mut session.objects)
-            .finish_pre_edit_faces(&mut k, FilletObject::IntermediateBrep)
-            .is_err());
+        assert!(FinishAccess(&mut session.objects).finish_pre_edit_faces(&mut k, FilletObject::IntermediateBrep).is_err());
     }
 }
 
@@ -1811,7 +1410,7 @@ mod ball_fit_tests {
     use crate::error::blend::BlendFailure;
     use crate::geom::global_solver::SolverOperation;
     use crate::math::Point3;
-    use crate::topology::{edge, Brep};
+    use crate::topology::{Brep, edge};
 
     const NO_ROOM: i32 = FilletErrorType::NoRoom as i32;
 
@@ -1823,17 +1422,7 @@ mod ball_fit_tests {
                 continue;
             };
             let interval = edge::interval(b, id).unwrap();
-            let d = curve
-                .drop_point(
-                    k,
-                    &interval,
-                    point,
-                    None,
-                    1e-6,
-                    None,
-                    SolverOperation::Minimize,
-                )
-                .unwrap();
+            let d = curve.drop_point(k, &interval, point, None, 1e-6, None, SolverOperation::Minimize).unwrap();
             if d.success && d.distance < nearest.0 {
                 nearest = (d.distance, Some(id));
             }
@@ -1843,12 +1432,9 @@ mod ball_fit_tests {
     }
 
     fn r3_box(k: &mut Kernel) -> Brep {
-        let mut body =
-            crate::primitive::api_primitives::create_box(k, Point3::ZERO, 60.0, 40.0, 20.0)
-                .unwrap();
+        let mut body = crate::primitive::api_primitives::create_box(k, Point3::ZERO, 60.0, 40.0, 20.0).unwrap();
         let e = edge_near(k, &body, [60.0, 20.0, 20.0]);
-        crate::blend::fillet_executive::api::fillet_edges(k, &mut body, &[e], 3.0, 1, 1, 1.0)
-            .unwrap();
+        crate::blend::fillet_executive::api::fillet_edges(k, &mut body, &[e], 3.0, 1, 1, 1.0).unwrap();
         body
     }
 
@@ -1860,9 +1446,7 @@ mod ball_fit_tests {
         let h = 3.0 * core::f64::consts::FRAC_1_SQRT_2;
         let arc = edge_near(&k, &body, [57.0 + h, 40.0, 17.0 + h]);
         let mut session = FilletSession::new(&mut k, &mut body).unwrap();
-        session
-            .prepare_constant_radius_edges(&mut k, &[arc], radius, 1, 1, 1.0)
-            .unwrap();
+        session.prepare_constant_radius_edges(&mut k, &[arc], radius, 1, 1, 1.0).unwrap();
         let result = session.do_fillet(&mut k);
         (session.executive.error.code, result)
     }
@@ -1874,18 +1458,10 @@ mod ball_fit_tests {
         let mut body = r3_box(&mut k);
         // the r3 round's end arc on y = 40 (about (57, 40, 17)) and the edges tangent to it
         let h = 3.0 * core::f64::consts::FRAC_1_SQRT_2;
-        let edges: Vec<_> = [
-            [57.0 + h, 40.0, 17.0 + h],
-            [30.0, 40.0, 20.0],
-            [60.0, 40.0, 8.0],
-        ]
-        .into_iter()
-        .map(|p| edge_near(&k, &body, p))
-        .collect();
+        let edges: Vec<_> =
+            [[57.0 + h, 40.0, 17.0 + h], [30.0, 40.0, 20.0], [60.0, 40.0, 8.0]].into_iter().map(|p| edge_near(&k, &body, p)).collect();
         let mut session = FilletSession::new(&mut k, &mut body).unwrap();
-        session
-            .prepare_constant_radius_edges(&mut k, &edges, radius, 1, 1, 1.0)
-            .unwrap();
+        session.prepare_constant_radius_edges(&mut k, &edges, radius, 1, 1, 1.0).unwrap();
         let result = session.do_fillet(&mut k);
         let code = session.executive.error.code;
         drop(session);
@@ -1905,11 +1481,7 @@ mod ball_fit_tests {
             let Err(SolidError::FilletRefused { reason, fit, .. }) = result else {
                 panic!("r{radius}: {result:?}");
             };
-            assert_eq!(
-                reason,
-                Some(crate::blend::fillet_executive::NoRoomReason::BallDoesNotFit),
-                "r{radius}"
-            );
+            assert_eq!(reason, Some(crate::blend::fillet_executive::NoRoomReason::BallDoesNotFit), "r{radius}");
             assert!(fit.size > 0.0 && fit.size <= 3.0, "r{radius}: {}", fit.size);
             assert_eq!(code, NO_ROOM, "r{radius}: NoRoom");
         }
@@ -1918,36 +1490,23 @@ mod ball_fit_tests {
     #[test]
     fn end_round_chain_past_r3_builds_exact_tight_corner() {
         use crate::geom::attribute::{AttributeStore, ObjectKey};
-        use crate::mass::integrator::properties::{brep_volume, PropertyAttributes};
+        use crate::mass::integrator::properties::{PropertyAttributes, brep_volume};
         use crate::topology::brep::p2::is_manifold_solid;
-        use crate::topology::brep::validation::{check_brep, CheckLevel};
+        use crate::topology::brep::validation::{CheckLevel, check_brep};
         use core::f64::consts::PI;
 
         let vol_before = 60.0 * 40.0 * 20.0 - 40.0 * (1.0 - 0.25 * PI) * 9.0;
         let store = AttributeStore::default();
-        let attrs = PropertyAttributes {
-            store: &store,
-            key_of: &|_| ObjectKey(0),
-        };
+        let attrs = PropertyAttributes { store: &store, key_of: &|_| ObjectKey(0) };
         for radius in [3.1, 7.0] {
             let (code, result, mut k, mut body) = end_round_body(radius);
             result.unwrap_or_else(|e| panic!("r{radius}: {e:?}"));
             assert_ne!(code, NO_ROOM, "r{radius}");
-            assert!(
-                check_brep(&mut k, &mut body, CheckLevel::Level2)
-                    .unwrap()
-                    .lines()
-                    .is_empty(),
-                "r{radius}: check_brep failed"
-            );
+            assert!(check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap().lines().is_empty(), "r{radius}: check_brep failed");
             assert!(is_manifold_solid(&body).unwrap(), "r{radius}: not manifold");
             let removed = vol_before - brep_volume(&k, &mut body, 1e-10, &attrs).unwrap();
-            let want = (80.0 - 2.0 * radius) * (1.0 - 0.25 * PI) * radius * radius
-                + (radius / 3.0) * (radius * radius - 9.0 * (1.0 - 0.25 * PI));
-            assert!(
-                (removed - want).abs() <= 1e-9 * want,
-                "r{radius}: removed {removed:.12} want {want:.12}"
-            );
+            let want = (80.0 - 2.0 * radius) * (1.0 - 0.25 * PI) * radius * radius + (radius / 3.0) * (radius * radius - 9.0 * (1.0 - 0.25 * PI));
+            assert!((removed - want).abs() <= 1e-9 * want, "r{radius}: removed {removed:.12} want {want:.12}");
         }
     }
 
@@ -1978,19 +1537,8 @@ mod ball_fit_tests {
     #[test]
     fn a_corner_whose_edges_are_not_computed_keeps_its_kind() {
         use crate::error::ErrorKind;
-        let corner = || {
-            SolidError::blend(
-                "blend::fillet_executive::p3",
-                BlendFailure::CornerEdgesNotComputed,
-            )
-        };
-        let passed_on = keeping_cause(
-            SolidError::blend(
-                "blend::fillet_executive::p3",
-                BlendFailure::ExecutiveStepFailed,
-            ),
-            corner(),
-        );
+        let corner = || SolidError::blend("blend::fillet_executive::p3", BlendFailure::CornerEdgesNotComputed);
+        let passed_on = keeping_cause(SolidError::blend("blend::fillet_executive::p3", BlendFailure::ExecutiveStepFailed), corner());
         for stage in [corner(), passed_on] {
             let e = keeping_cause(step_failed_in(&stage), stage);
             assert_eq!(e.kind(), ErrorKind::CornerEdgesNotComputed, "{e:?}");
@@ -1998,14 +1546,8 @@ mod ball_fit_tests {
             assert_eq!(refusable(&e), Some((OP, 1001, None)));
             assert!(!e.is_defect() && !e.is_refusal(), "{e:?}");
         }
-        let other = SolidError::blend(
-            "blend::fillet_executive::p3",
-            BlendFailure::ExecutiveStepFailed,
-        );
-        assert_eq!(
-            step_failed_in(&other).blend_failure(),
-            Some(&BlendFailure::ExecutiveStepFailed)
-        );
+        let other = SolidError::blend("blend::fillet_executive::p3", BlendFailure::ExecutiveStepFailed);
+        assert_eq!(step_failed_in(&other).blend_failure(), Some(&BlendFailure::ExecutiveStepFailed));
     }
 
     /// A fillet body whose building failed at a stage is not built, as before (the same
@@ -2016,9 +1558,7 @@ mod ball_fit_tests {
     fn a_fillet_body_not_built_keeps_the_executives_failure() {
         let mut k = Kernel::default();
         k.fixes.fillet_trace_reaches_rails = false;
-        let mut body =
-            crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 13.0, 2.0)
-                .unwrap();
+        let mut body = crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 13.0, 2.0).unwrap();
         let rim = p1::edges(&body, None)
             .unwrap()
             .into_iter()
@@ -2026,17 +1566,13 @@ mod ball_fit_tests {
                 let interval = edge::interval(&body, e).unwrap();
                 let curve = edge::curve(&body, e).unwrap().unwrap();
                 (0..=8).all(|i| {
-                    let p = curve
-                        .evaluate_point(&k, interval.evaluate(f64::from(i) / 8.0))
-                        .unwrap();
+                    let p = curve.evaluate_point(&k, interval.evaluate(f64::from(i) / 8.0)).unwrap();
                     (p.z - 2.0).abs() < 1e-9
                 })
             })
             .unwrap();
         let mut session = FilletSession::new(&mut k, &mut body).unwrap();
-        session
-            .prepare_constant_radius_edges(&mut k, &[rim], 2.5, 1, 1, 1.0)
-            .unwrap();
+        session.prepare_constant_radius_edges(&mut k, &[rim], 2.5, 1, 1, 1.0).unwrap();
         let e = session.do_fillet(&mut k).unwrap_err();
         let info = session.error_info().clone();
         // as before: the session's failure, its status and the corner's note
@@ -2046,29 +1582,15 @@ mod ball_fit_tests {
         assert_eq!(e.sm_status(), Some(1001), "{e:?}");
         assert_eq!(refusable(&e), refusable(&bare), "{e:?}");
         assert_eq!(info.code, 3);
-        assert_eq!(
-            info.comment,
-            "Fillet Corner Error: Unable to Compute Geometry"
-        );
+        assert_eq!(info.comment, "Fillet Corner Error: Unable to Compute Geometry");
         // now keeping the executive's failure, which keeps the corner's error
         let executive = e.cause().expect("the executive's failure is kept");
-        assert_eq!(
-            executive.operation(),
-            "blend::fillet_executive::p3",
-            "{e:?}"
-        );
-        assert_eq!(
-            executive.blend_failure(),
-            Some(&BlendFailure::ExecutiveStepFailed)
-        );
+        assert_eq!(executive.operation(), "blend::fillet_executive::p3", "{e:?}");
+        assert_eq!(executive.blend_failure(), Some(&BlendFailure::ExecutiveStepFailed));
         assert_eq!(executive.sm_status(), Some(1001));
         let stage = executive.cause().expect("the stage's error is kept");
         assert!(!stage.is_unported_or_cancelled(), "{stage:?}");
-        assert_eq!(
-            e.to_string(),
-            format!("{bare}; caused by {executive}"),
-            "{e:?}"
-        );
+        assert_eq!(e.to_string(), format!("{bare}; caused by {executive}"), "{e:?}");
     }
 
     /// #13790: the executive's decision on a bare `Upstream` (the WR-696 refusal with a fit
@@ -2080,11 +1602,7 @@ mod ball_fit_tests {
         use crate::topology::EdgeId;
         let edge = Some(EntityRef::Edge(EdgeId::from_index(3)));
         // the refusal with a fit size
-        let upstream = SolidError::Upstream {
-            operation: "intersect::x",
-            code: 1001,
-            entity: edge,
-        };
+        let upstream = SolidError::Upstream { operation: "intersect::x", code: 1001, entity: edge };
         assert_eq!(refusable(&upstream), Some(("intersect::x", 1001, edge)));
         for typed in replaced_upstream("intersect::x", 1001, edge) {
             assert_eq!(refusable(&typed), refusable(&upstream), "{typed:?}");
@@ -2098,21 +1616,12 @@ mod ball_fit_tests {
     /// fillet body not built, the executive's step, the missing corner (as the pyramid's
     /// unsupported apex gives it in `session.rs`), over `root`.
     fn later_failure_over(root: SolidError) -> SolidError {
-        let step = keeping_cause(
-            SolidError::blend(
-                "blend::fillet_executive::p3",
-                BlendFailure::ExecutiveStepFailed,
-            ),
-            root,
-        );
+        let step = keeping_cause(SolidError::blend("blend::fillet_executive::p3", BlendFailure::ExecutiveStepFailed), root);
         keeping_cause(step_failed(), step)
     }
 
     fn a_classification_failure() -> SolidError {
-        SolidError::InvalidInput {
-            operation: "topology::edgeuse::p3",
-            reason: "EvaluateBinormal: face without surface",
-        }
+        SolidError::InvalidInput { operation: "topology::edgeuse::p3", reason: "EvaluateBinormal: face without surface" }
     }
 
     /// #19803: the error of a corner's failed classification goes to the root of the later
@@ -2121,55 +1630,29 @@ mod ball_fit_tests {
     /// classification's error at its end.
     #[test]
     fn a_classification_error_goes_to_the_root_of_the_later_failure() {
-        let missing = SolidError::blend(
-            "blend::fillet_executive::session",
-            BlendFailure::FilletVertexWithoutCorner,
-        );
+        let missing = SolidError::blend("blend::fillet_executive::session", BlendFailure::FilletVertexWithoutCorner);
         assert!(is_missing_corner(&missing));
         let before = later_failure_over(missing);
         let classification = a_classification_failure();
         let after = rooted_in(before.clone(), classification.clone());
-        for (was, now) in std::iter::successors(Some(&before), |e| e.cause())
-            .zip(std::iter::successors(Some(&after), |e| e.cause()))
-        {
+        for (was, now) in std::iter::successors(Some(&before), |e| e.cause()).zip(std::iter::successors(Some(&after), |e| e.cause())) {
             assert_eq!(now.operation(), was.operation());
             assert_eq!(now.blend_failure(), was.blend_failure());
             assert_eq!(now.sm_status(), was.sm_status());
         }
         assert_eq!(after.root_cause(), &classification);
-        assert_eq!(
-            after
-                .cause()
-                .and_then(SolidError::cause)
-                .and_then(SolidError::cause),
-            Some(&classification)
-        );
-        assert_eq!(
-            after.to_string(),
-            format!("{before}; caused by {classification}")
-        );
+        assert_eq!(after.cause().and_then(SolidError::cause).and_then(SolidError::cause), Some(&classification));
+        assert_eq!(after.to_string(), format!("{before}; caused by {classification}"));
     }
 
     /// #19803: a chain whose root is no record that keeps a cause is returned as it is.
     #[test]
     fn a_classification_error_is_not_kept_under_a_root_that_keeps_none() {
-        let root = SolidError::InvalidInput {
-            operation: "topology::edgeuse::p3",
-            reason: "EvaluateBinormal: face without surface",
-        };
+        let root = SolidError::InvalidInput { operation: "topology::edgeuse::p3", reason: "EvaluateBinormal: face without surface" };
         let before = keeping_cause(step_failed(), root);
-        let after = rooted_in(
-            before.clone(),
-            SolidError::blend_missing("blend::blend_corner::setback", "z"),
-        );
+        let after = rooted_in(before.clone(), SolidError::blend_missing("blend::blend_corner::setback", "z"));
         assert_eq!(after, before);
-        assert_eq!(
-            rooted_in(
-                SolidError::sm_err("op"),
-                SolidError::blend(OP, BlendFailure::CornerRefused)
-            ),
-            SolidError::sm_err("op")
-        );
+        assert_eq!(rooted_in(SolidError::sm_err("op"), SolidError::blend(OP, BlendFailure::CornerRefused)), SolidError::sm_err("op"));
     }
 
     /// #19803: a later failure whose root is a record that could keep a cause, but is not
@@ -2181,37 +1664,15 @@ mod ball_fit_tests {
         let unrelated = [
             SolidError::blend_failed("blend::fillet_geom::p2::srf_srf_intersection", "w"),
             SolidError::blend_missing("blend::fillet_executive::session", "the corner"),
-            SolidError::blend_missing(
-                "blend::fillet_solver::p1::set_extension_flags",
-                "the vertex's corner",
-            ),
-            keeping_cause(
-                SolidError::blend_missing(
-                    "blend::fillet_executive::session",
-                    "the vertex's corner",
-                ),
-                SolidError::sm_err("op"),
-            ),
+            SolidError::blend_missing("blend::fillet_solver::p1::set_extension_flags", "the vertex's corner"),
+            keeping_cause(SolidError::blend_missing("blend::fillet_executive::session", "the vertex's corner"), SolidError::sm_err("op")),
             // the same with the cause the session's missing corner now has
-            SolidError::blend(
-                "blend::fillet_solver::p1::set_extension_flags",
-                BlendFailure::FilletVertexWithoutCorner,
-            ),
-            keeping_cause(
-                SolidError::blend(
-                    "blend::fillet_executive::session",
-                    BlendFailure::FilletVertexWithoutCorner,
-                ),
-                SolidError::sm_err("op"),
-            ),
+            SolidError::blend("blend::fillet_solver::p1::set_extension_flags", BlendFailure::FilletVertexWithoutCorner),
+            keeping_cause(SolidError::blend("blend::fillet_executive::session", BlendFailure::FilletVertexWithoutCorner), SolidError::sm_err("op")),
         ];
         for root in unrelated {
             let before = later_failure_over(root.clone());
-            assert_eq!(
-                rooted_in(before.clone(), a_classification_failure()),
-                before,
-                "{root:?}"
-            );
+            assert_eq!(rooted_in(before.clone(), a_classification_failure()), before, "{root:?}");
             assert_eq!(rooted_in(root.clone(), a_classification_failure()), root);
         }
     }

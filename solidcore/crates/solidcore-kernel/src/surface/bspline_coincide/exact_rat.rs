@@ -34,13 +34,7 @@ impl BigUint {
         }
         let lo = (v & 0xffff_ffff) as u32;
         let hi = (v >> 32) as u32;
-        if hi == 0 {
-            Self { limbs: vec![lo] }
-        } else {
-            Self {
-                limbs: vec![lo, hi],
-            }
-        }
+        if hi == 0 { Self { limbs: vec![lo] } } else { Self { limbs: vec![lo, hi] } }
     }
 
     fn from_u128(mut v: u128) -> Self {
@@ -57,12 +51,7 @@ impl BigUint {
         if self.limbs.len() > 4 {
             return None;
         }
-        Some(
-            self.limbs
-                .iter()
-                .rev()
-                .fold(0, |v, &limb| (v << 32) | u128::from(limb)),
-        )
+        Some(self.limbs.iter().rev().fold(0, |v, &limb| (v << 32) | u128::from(limb)))
     }
 
     fn trim(&mut self) {
@@ -119,11 +108,7 @@ impl BigUint {
         }
         let word_shift = bits / 32;
         let bit_shift = bits % 32;
-        let out_len = self
-            .limbs
-            .len()
-            .checked_add(word_shift)?
-            .checked_add(usize::from(bit_shift > 0))?;
+        let out_len = self.limbs.len().checked_add(word_shift)?.checked_add(usize::from(bit_shift > 0))?;
         if out_len > MAX_LIMBS {
             return None;
         }
@@ -295,11 +280,7 @@ impl BigUint {
             return Some(self.clone());
         }
         if let (Some(a), Some(b)) = (self.as_u128(), divisor.as_u128()) {
-            return if a.checked_rem(b)? == 0 {
-                Some(Self::from_u128(a.checked_div(b)?))
-            } else {
-                None
-            };
+            return if a.checked_rem(b)? == 0 { Some(Self::from_u128(a.checked_div(b)?)) } else { None };
         }
         let max_steps = self.bit_len() + 2;
         let mut rem = self.clone();
@@ -403,21 +384,11 @@ pub(super) struct ExactRat {
 
 impl ExactRat {
     pub(super) fn zero() -> Self {
-        Self {
-            neg: false,
-            num: BigUint::zero(),
-            den: BigUint::one(),
-            exp2: 0,
-        }
+        Self { neg: false, num: BigUint::zero(), den: BigUint::one(), exp2: 0 }
     }
 
     pub(super) fn one() -> Self {
-        Self {
-            neg: false,
-            num: BigUint::one(),
-            den: BigUint::one(),
-            exp2: 0,
-        }
+        Self { neg: false, num: BigUint::one(), den: BigUint::one(), exp2: 0 }
     }
 
     pub(super) fn from_u128(v: u128) -> Self {
@@ -426,12 +397,7 @@ impl ExactRat {
         }
         let tz = v.trailing_zeros();
         let odd = v >> tz;
-        Self {
-            neg: false,
-            num: BigUint::from_u128(odd),
-            den: BigUint::one(),
-            exp2: tz as i32,
-        }
+        Self { neg: false, num: BigUint::from_u128(odd), den: BigUint::one(), exp2: tz as i32 }
     }
 
     /// Exact lossless conversion from any finite IEEE-754 `f64` (including subnormals and
@@ -447,20 +413,11 @@ impl ExactRat {
         let neg = (bits >> 63) != 0;
         let biased = ((bits >> 52) & 0x7ff) as i32;
         let frac = bits & 0x000f_ffff_ffff_ffff;
-        let (mut sig, mut exp2) = if biased == 0 {
-            (frac, -1074_i32)
-        } else {
-            ((1u64 << 52) | frac, biased - 1075_i32)
-        };
+        let (mut sig, mut exp2) = if biased == 0 { (frac, -1074_i32) } else { ((1u64 << 52) | frac, biased - 1075_i32) };
         let tz = sig.trailing_zeros();
         sig >>= tz;
         exp2 += tz as i32;
-        Some(Self {
-            neg,
-            num: BigUint::from_u64(sig),
-            den: BigUint::one(),
-            exp2,
-        })
+        Some(Self { neg, num: BigUint::from_u64(sig), den: BigUint::one(), exp2 })
     }
 
     pub(super) fn is_zero(&self) -> bool {
@@ -478,24 +435,11 @@ impl ExactRat {
     }
 
     pub(super) fn neg(&self) -> Self {
-        if self.is_zero() {
-            Self::zero()
-        } else {
-            Self {
-                neg: !self.neg,
-                num: self.num.clone(),
-                den: self.den.clone(),
-                exp2: self.exp2,
-            }
-        }
+        if self.is_zero() { Self::zero() } else { Self { neg: !self.neg, num: self.num.clone(), den: self.den.clone(), exp2: self.exp2 } }
     }
 
     pub(super) fn abs(&self) -> Self {
-        if self.neg {
-            self.neg()
-        } else {
-            self.clone()
-        }
+        if self.neg { self.neg() } else { self.clone() }
     }
 
     fn canonicalize(neg: bool, mut num: BigUint, mut den: BigUint, mut exp2: i32) -> Option<Self> {
@@ -520,12 +464,7 @@ impl ExactRat {
             num = num.div_exact(&g)?;
             den = den.div_exact(&g)?;
         }
-        Some(Self {
-            neg,
-            num,
-            den,
-            exp2,
-        })
+        Some(Self { neg, num, den, exp2 })
     }
 
     pub(super) fn mul(&self, other: &Self) -> Option<Self> {
@@ -535,51 +474,20 @@ impl ExactRat {
         let neg = self.neg ^ other.neg;
         let exp2 = self.exp2.checked_add(other.exp2)?;
         if self.num.is_one() && self.den.is_one() {
-            return Some(Self {
-                neg,
-                num: other.num.clone(),
-                den: other.den.clone(),
-                exp2,
-            });
+            return Some(Self { neg, num: other.num.clone(), den: other.den.clone(), exp2 });
         }
         if other.num.is_one() && other.den.is_one() {
-            return Some(Self {
-                neg,
-                num: self.num.clone(),
-                den: self.den.clone(),
-                exp2,
-            });
+            return Some(Self { neg, num: self.num.clone(), den: self.den.clone(), exp2 });
         }
         let g1 = BigUint::gcd_odd(&self.num, &other.den)?;
         let g2 = BigUint::gcd_odd(&other.num, &self.den)?;
-        let n1 = if g1.is_one() {
-            self.num.clone()
-        } else {
-            self.num.div_exact(&g1)?
-        };
-        let d2 = if g1.is_one() {
-            other.den.clone()
-        } else {
-            other.den.div_exact(&g1)?
-        };
-        let n2 = if g2.is_one() {
-            other.num.clone()
-        } else {
-            other.num.div_exact(&g2)?
-        };
-        let d1 = if g2.is_one() {
-            self.den.clone()
-        } else {
-            self.den.div_exact(&g2)?
-        };
+        let n1 = if g1.is_one() { self.num.clone() } else { self.num.div_exact(&g1)? };
+        let d2 = if g1.is_one() { other.den.clone() } else { other.den.div_exact(&g1)? };
+        let n2 = if g2.is_one() { other.num.clone() } else { other.num.div_exact(&g2)? };
+        let d1 = if g2.is_one() { self.den.clone() } else { self.den.div_exact(&g2)? };
         let num = n1.mul(&n2)?;
         let den = d1.mul(&d2)?;
-        Some(Self {
-            neg,
-            num,
-            den,
-            exp2,
-        })
+        Some(Self { neg, num, den, exp2 })
     }
 
     pub(super) fn div(&self, other: &Self) -> Option<Self> {
@@ -589,12 +497,7 @@ impl ExactRat {
         if self.is_zero() {
             return Some(Self::zero());
         }
-        let recip = Self {
-            neg: other.neg,
-            num: other.den.clone(),
-            den: other.num.clone(),
-            exp2: other.exp2.checked_neg()?,
-        };
+        let recip = Self { neg: other.neg, num: other.den.clone(), den: other.num.clone(), exp2: other.exp2.checked_neg()? };
         self.mul(&recip)
     }
 
@@ -609,16 +512,8 @@ impl ExactRat {
         let shift_a = usize::try_from(i64::from(self.exp2) - i64::from(min_exp)).ok()?;
         let shift_b = usize::try_from(i64::from(other.exp2) - i64::from(min_exp)).ok()?;
         let g_den = BigUint::gcd_odd(&self.den, &other.den)?;
-        let d1_red = if g_den.is_one() {
-            self.den.clone()
-        } else {
-            self.den.div_exact(&g_den)?
-        };
-        let d2_red = if g_den.is_one() {
-            other.den.clone()
-        } else {
-            other.den.div_exact(&g_den)?
-        };
+        let d1_red = if g_den.is_one() { self.den.clone() } else { self.den.div_exact(&g_den)? };
+        let d2_red = if g_den.is_one() { other.den.clone() } else { other.den.div_exact(&g_den)? };
         let t1 = self.num.mul(&d2_red)?.shl_bits(shift_a)?;
         let t2 = other.num.mul(&d1_red)?.shl_bits(shift_b)?;
         let common_den = self.den.mul(&d2_red)?;
@@ -674,11 +569,7 @@ impl ExactRat {
         let ratio = nf / df;
         let total_exp = i64::from(self.exp2) + i64::from(ns) - i64::from(ds);
         let scaled = scale_by_pow2(ratio, total_exp);
-        if self.neg {
-            -scaled
-        } else {
-            scaled
-        }
+        if self.neg { -scaled } else { scaled }
     }
 
     /// Rigorous finite `f64` upper bound `u >= |self|` verified directly inside `ExactRat`
@@ -692,11 +583,7 @@ impl ExactRat {
         if !approx.is_finite() {
             return None;
         }
-        let mut cand = if approx == 0.0 {
-            f64::MIN_POSITIVE
-        } else {
-            approx
-        };
+        let mut cand = if approx == 0.0 { f64::MIN_POSITIVE } else { approx };
         for _ in 0..8 {
             if !cand.is_finite() {
                 return None;
@@ -709,11 +596,7 @@ impl ExactRat {
                 f64::MIN_POSITIVE
             } else {
                 let bumped = cand * (1.0 + 4.0 * f64::EPSILON);
-                if bumped > cand {
-                    bumped
-                } else {
-                    cand + f64::MIN_POSITIVE
-                }
+                if bumped > cand { bumped } else { cand + f64::MIN_POSITIVE }
             };
         }
         None
@@ -765,18 +648,7 @@ mod tests {
 
     #[test]
     fn exact_rat_matches_i128_arithmetic() {
-        let vals = [
-            0.0,
-            1.0,
-            -1.0,
-            0.5,
-            -0.375,
-            16384.0,
-            1e-10,
-            1e10,
-            0.3,
-            1.0 / 3.0,
-        ];
+        let vals = [0.0, 1.0, -1.0, 0.5, -0.375, 16384.0, 1e-10, 1e10, 0.3, 1.0 / 3.0];
         for &a in &vals {
             let ra = ExactRat::from_f64(a).unwrap();
             assert!((ra.to_f64_approx() - a).abs() <= 1e-15 * a.abs().max(1.0));

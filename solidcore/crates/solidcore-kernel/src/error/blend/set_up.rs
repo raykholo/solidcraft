@@ -98,62 +98,32 @@ impl FilletSetUp {
     /// What is wrong, as a clause.
     pub(super) const fn what(self) -> &'static str {
         match self {
-            Self::BoundaryUvCurve => {
-                "a gap in the fillet face's boundary loop has no UV curve on one side to cap from"
-            }
-            Self::CopySourceCentreLine => {
-                "the fillet geometry copied from has no B-spline centre line"
-            }
-            Self::CopySourceSolver => {
-                "the fillet geometry copied from has another fillet solver than the copy"
-            }
-            Self::CopySourceSurface => {
-                "the fillet geometry copied from has no B-spline fillet surface"
-            }
-            Self::CornerExtendedSurface => {
-                "the fillet corner has no extended surface of the side face"
-            }
+            Self::BoundaryUvCurve => "a gap in the fillet face's boundary loop has no UV curve on one side to cap from",
+            Self::CopySourceCentreLine => "the fillet geometry copied from has no B-spline centre line",
+            Self::CopySourceSolver => "the fillet geometry copied from has another fillet solver than the copy",
+            Self::CopySourceSurface => "the fillet geometry copied from has no B-spline fillet surface",
+            Self::CornerExtendedSurface => "the fillet corner has no extended surface of the side face",
             Self::CornerVertex => "the fillet corner records no body vertex it rounds",
             Self::CrossSectionGeom => "a cross-section's primary edge use spans no fillet geometry",
-            Self::EdgeUseGeom => {
-                "an edge use of a fillet edge other than a cross-section spans no fillet geometry"
-            }
+            Self::EdgeUseGeom => "an edge use of a fillet edge other than a cross-section spans no fillet geometry",
             Self::EdgeUseVertexUse => "an edge use of the body starts at no vertex use",
             Self::EdgeVertices => "a fillet edge does not join two fillet vertices",
-            Self::InterpolationEdgeAtCorner => {
-                "the rail/rail interpolation edge is not one of its corner's fillet edges"
-            }
-            Self::InterpolationEndRail => {
-                "an end of the rail/rail interpolation edge is no rail's end"
-            }
+            Self::InterpolationEdgeAtCorner => "the rail/rail interpolation edge is not one of its corner's fillet edges",
+            Self::InterpolationEndRail => "an end of the rail/rail interpolation edge is no rail's end",
             Self::Mate => "a Join's fillet vertex has no mate",
             Self::MateMainVertex => "a mate vertex has no main vertex",
-            Self::OppositeCrossSection => {
-                "the fillet edge opposite the rail/rail interpolation edge is not a cross-section"
-            }
+            Self::OppositeCrossSection => "the fillet edge opposite the rail/rail interpolation edge is not a cross-section",
             Self::OriginalFace => "a fillet edge records no original face",
-            Self::PointClassEdgeUse => {
-                "a fillet vertex on a side edge is not classified to that edge's edge use"
-            }
+            Self::PointClassEdgeUse => "a fillet vertex on a side edge is not classified to that edge's edge use",
             Self::PointClassFace => "a fillet vertex is not classified to a face",
             Self::PrimaryEdgeUse => "a fillet edge has no primary edge use",
             Self::PrimaryEdgeUseMate => "a fillet edge's primary edge use has no mate",
             Self::RadialEdgeUse => "an edge use of a side edge has no radial edge use",
-            Self::RailCurve => {
-                "a rail edge lacks its 3D curve or the UV trim curve the 2D path reads"
-            }
-            Self::RailEndOffRail => {
-                "the fillet vertex at the rail's end does not lie on the rail's curve"
-            }
-            Self::RailEndVertexUse => {
-                "a fillet vertex at a rail's end has no vertex use of the rail's edge"
-            }
-            Self::RailOffsetSurface => {
-                "a rail of a fillet geometry has no offset surface, of its own or its solver's"
-            }
-            Self::ReferenceCurve => {
-                "the variable-radius solver's recalculation is given no reference curve"
-            }
+            Self::RailCurve => "a rail edge lacks its 3D curve or the UV trim curve the 2D path reads",
+            Self::RailEndOffRail => "the fillet vertex at the rail's end does not lie on the rail's curve",
+            Self::RailEndVertexUse => "a fillet vertex at a rail's end has no vertex use of the rail's edge",
+            Self::RailOffsetSurface => "a rail of a fillet geometry has no offset surface, of its own or its solver's",
+            Self::ReferenceCurve => "the variable-radius solver's recalculation is given no reference curve",
             Self::SolverExecutive => "a fillet solver has no fillet executive",
             Self::SolverOffsetSurface => "a fillet solver lacks one of its two offset surfaces",
             Self::SolverOriginalCurve => "a curve-based fillet solver has no original curve",
@@ -161,9 +131,7 @@ impl FilletSetUp {
             Self::UvTrimCurve => "the rail's edge use has no B-spline UV trim curve",
             Self::VertexCrossSection => "a fillet vertex has no cross-section edge",
             Self::VertexEndRib => "a fillet vertex at a fillet's end has no end rib",
-            Self::VertexFilletFilletEdges => {
-                "a fillet vertex where three fillets meet lacks its two fillet/fillet edges"
-            }
+            Self::VertexFilletFilletEdges => "a fillet vertex where three fillets meet lacks its two fillet/fillet edges",
             Self::VertexGeoms => "a fillet vertex lacks the fillet geometries its kind joins",
             Self::VertexRail => "a fillet vertex at a fillet's end has no rail",
             Self::VertexUseFaceUse => "a vertex use of a face's loop is in no face use",

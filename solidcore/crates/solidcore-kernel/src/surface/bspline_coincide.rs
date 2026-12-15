@@ -28,7 +28,7 @@
 mod exact_rat;
 mod exact_verify;
 
-use cad_geom::interval::{next_down, next_up, norm3_upper, Ivl};
+use cad_geom::interval::{Ivl, next_down, next_up, norm3_upper};
 
 use crate::nurbs::math::NOW;
 use crate::nurbs::srf_basic::Surface as NurbSurface;
@@ -38,9 +38,8 @@ use crate::surface::surface::Surface;
 
 use exact_rat::ExactRat;
 use exact_verify::{
-    clamped_corner_intervals, dihedral_corner_mismatch, exact_bezier_identical_exact,
-    exact_certify_with_map, exact_structural_full_coincidence, raw_dihedral_fp_mismatch,
-    raw_map_has_point_mismatch, ExactAffineMap, ExactCertData, ExactNet, RawBSplineNet, RawPoles,
+    ExactAffineMap, ExactCertData, ExactNet, RawBSplineNet, RawPoles, clamped_corner_intervals, dihedral_corner_mismatch,
+    exact_bezier_identical_exact, exact_certify_with_map, exact_structural_full_coincidence, raw_dihedral_fp_mismatch, raw_map_has_point_mismatch,
 };
 
 /// Fallible preallocation for exact and enclosure builders. An invalid or unallocatable
@@ -56,9 +55,7 @@ fn try_vec<T>(capacity: usize) -> Option<Vec<T>> {
 #[must_use]
 pub fn is_exact_bspline_definition(surface: &Surface) -> bool {
     !surface.net_is_fitted()
-        && !surface
-            .offset_definition()
-            .is_some_and(OffsetDefinition::is_uncertified)
+        && !surface.offset_definition().is_some_and(OffsetDefinition::is_uncertified)
         && !matches!(
             surface.procedural_blend(),
             Some(BlendRef::Procedural(pb)) if pb.is_uncertified()
@@ -269,11 +266,7 @@ impl CertifiedCoincidence {
         if !self.all_overlap_identical {
             return false;
         }
-        if whole_surface {
-            self.covers_all_a && self.covers_all_b
-        } else {
-            self.overhangs_disjoint
-        }
+        if whole_surface { self.covers_all_a && self.covers_all_b } else { self.overhangs_disjoint }
     }
 
     /// Extracts maximal counterclockwise rectilinear boundary segments of the union of
@@ -291,10 +284,7 @@ impl CertifiedCoincidence {
     pub fn exact_grids_f64_strictly_ordered(&self) -> bool {
         self.u_grid.windows(2).all(|w| matches!(w, [a, b] if a < b))
             && self.v_grid.windows(2).all(|w| matches!(w, [a, b] if a < b))
-            && self
-                .exact_data
-                .as_deref()
-                .is_some_and(ExactCertData::b_grid_f64_strictly_ordered)
+            && self.exact_data.as_deref().is_some_and(ExactCertData::b_grid_f64_strictly_ordered)
     }
 
     /// Emits exact counterclockwise boundary segments of the `Identical` region with exact
@@ -309,13 +299,8 @@ impl CertifiedCoincidence {
     /// along axes flagged in `closed_a` ONLY after proving exact one-sided edge agreement in
     /// `ExactRat` across the seam.
     #[must_use]
-    pub fn exact_boundary_segments_with_closed(
-        &self,
-        closed_a: [bool; 2],
-    ) -> Option<Vec<ExactBoundarySegment>> {
-        self.exact_data
-            .as_deref()?
-            .exact_boundary_segments(&self.cells, closed_a)
+    pub fn exact_boundary_segments_with_closed(&self, closed_a: [bool; 2]) -> Option<Vec<ExactBoundarySegment>> {
+        self.exact_data.as_deref()?.exact_boundary_segments(&self.cells, closed_a)
     }
 
     /// Independently verifies inside `ExactRat` on the untouched original control nets of BOTH
@@ -325,19 +310,8 @@ impl CertifiedCoincidence {
     /// norm. Never relies on floating-point `Piece` copies.
     #[must_use]
     #[allow(clippy::too_many_arguments)]
-    pub fn verify_exact_uv_point(
-        &self,
-        p_out: [f64; 3],
-        ua: f64,
-        va: f64,
-        ub: f64,
-        vb: f64,
-        axis_tol: [f64; 3],
-        max_l2_err: f64,
-    ) -> bool {
-        self.exact_data
-            .as_deref()
-            .is_some_and(|ed| ed.verify_exact_uv_point(p_out, ua, va, ub, vb, axis_tol, max_l2_err))
+    pub fn verify_exact_uv_point(&self, p_out: [f64; 3], ua: f64, va: f64, ub: f64, vb: f64, axis_tol: [f64; 3], max_l2_err: f64) -> bool {
+        self.exact_data.as_deref().is_some_and(|ed| ed.verify_exact_uv_point(p_out, ua, va, ub, vb, axis_tol, max_l2_err))
     }
 }
 
@@ -354,21 +328,14 @@ impl AffineMap {
     /// Applies `phi(u, v) -> (s, t)` in `B`'s parameter space.
     #[must_use]
     pub fn apply(&self, u: f64, v: f64) -> (f64, f64) {
-        if self.swap_uv {
-            (self.av * v + self.bv, self.au * u + self.bu)
-        } else {
-            (self.au * u + self.bu, self.av * v + self.bv)
-        }
+        if self.swap_uv { (self.av * v + self.bv, self.au * u + self.bu) } else { (self.au * u + self.bu, self.av * v + self.bv) }
     }
 
     /// Applies `phi(u, v)` and clamps tiny floating-point endpoint drift into `dom_b`.
     #[must_use]
     pub fn apply_clamped(&self, u: f64, v: f64, dom_b: [f64; 4]) -> (f64, f64) {
         let (s, t) = self.apply(u, v);
-        (
-            clamp_bounds(s, dom_b[0], dom_b[1]),
-            clamp_bounds(t, dom_b[2], dom_b[3]),
-        )
+        (clamp_bounds(s, dom_b[0], dom_b[1]), clamp_bounds(t, dom_b[2], dom_b[3]))
     }
 
     /// Pulls back `B`'s parameter coordinate corresponding to `A`'s `u`.
@@ -386,31 +353,16 @@ impl AffineMap {
     /// Pulls back `B`'s parameter rectangle `[ub0, ub1, vb0, vb1]` into `A`'s `(u, v)` coordinates.
     #[must_use]
     pub fn pullback_rect(&self, dom_b: [f64; 4]) -> Option<[f64; 4]> {
-        if !(self.au.is_finite()
-            && self.bu.is_finite()
-            && self.av.is_finite()
-            && self.bv.is_finite()
-            && self.au != 0.0
-            && self.av != 0.0)
-        {
+        if !(self.au.is_finite() && self.bu.is_finite() && self.av.is_finite() && self.bv.is_finite() && self.au != 0.0 && self.av != 0.0) {
             return None;
         }
-        let (bu_range, bv_range) = if self.swap_uv {
-            ((dom_b[2], dom_b[3]), (dom_b[0], dom_b[1]))
-        } else {
-            ((dom_b[0], dom_b[1]), (dom_b[2], dom_b[3]))
-        };
+        let (bu_range, bv_range) =
+            if self.swap_uv { ((dom_b[2], dom_b[3]), (dom_b[0], dom_b[1])) } else { ((dom_b[0], dom_b[1]), (dom_b[2], dom_b[3])) };
         let (ua, ub) = (self.inv_u(bu_range.0), self.inv_u(bu_range.1));
         let (va, vb) = (self.inv_v(bv_range.0), self.inv_v(bv_range.1));
         let (u0, u1) = if ua <= ub { (ua, ub) } else { (ub, ua) };
         let (v0, v1) = if va <= vb { (va, vb) } else { (vb, va) };
-        if !(u0.is_finite()
-            && u1.is_finite()
-            && v0.is_finite()
-            && v1.is_finite()
-            && u0 < u1
-            && v0 < v1)
-        {
+        if !(u0.is_finite() && u1.is_finite() && v0.is_finite() && v1.is_finite() && u0 < u1 && v0 < v1) {
             return None;
         }
         Some([u0, u1, v0, v1])
@@ -422,11 +374,7 @@ impl AffineMap {
     #[must_use]
     pub fn remap_piece_b(&self, b: &BezCell) -> Option<BezCell> {
         let rect = self.pullback_rect([b.u0, b.u1, b.v0, b.v1])?;
-        let (du, dv) = if self.swap_uv {
-            (b.dv, b.du)
-        } else {
-            (b.du, b.dv)
-        };
+        let (du, dv) = if self.swap_uv { (b.dv, b.du) } else { (b.du, b.dv) };
         let flip_u = self.au < 0.0;
         let flip_v = self.av < 0.0;
         let mut c = Vec::new();
@@ -434,77 +382,33 @@ impl AffineMap {
             let si = if flip_u { du - i } else { i };
             for j in 0..=dv {
                 let sj = if flip_v { dv - j } else { j };
-                let src = if self.swap_uv {
-                    sj * (b.dv + 1) + si
-                } else {
-                    si * (b.dv + 1) + sj
-                };
+                let src = if self.swap_uv { sj * (b.dv + 1) + si } else { si * (b.dv + 1) + sj };
                 c.push(*b.c.get(src)?);
             }
         }
-        Some(BezCell {
-            u0: rect[0],
-            u1: rect[1],
-            v0: rect[2],
-            v1: rect[3],
-            du,
-            dv,
-            c,
-            err_xyz: b.err_xyz,
-            err_w: b.err_w,
-        })
+        Some(BezCell { u0: rect[0], u1: rect[1], v0: rect[2], v1: rect[3], du, dv, c, err_xyz: b.err_xyz, err_w: b.err_w })
     }
 
     /// Builds the exact affine map mapping `[u0, u1] x [v0, v1]` bijectively onto `dom_b` under
     /// one of the 8 dihedral orientations.
     #[must_use]
-    fn dihedral_domain(
-        dom_a: [f64; 4],
-        dom_b: [f64; 4],
-        swap_uv: bool,
-        flip_u: bool,
-        flip_v: bool,
-    ) -> Option<Self> {
+    fn dihedral_domain(dom_a: [f64; 4], dom_b: [f64; 4], swap_uv: bool, flip_u: bool, flip_v: bool) -> Option<Self> {
         let (ua0, ua1, va0, va1) = (dom_a[0], dom_a[1], dom_a[2], dom_a[3]);
         let (du_a, dv_a) = (ua1 - ua0, va1 - va0);
         if !(du_a > 0.0 && dv_a > 0.0) {
             return None;
         }
-        let (target_u, target_v) = if swap_uv {
-            ((dom_b[2], dom_b[3]), (dom_b[0], dom_b[1]))
-        } else {
-            ((dom_b[0], dom_b[1]), (dom_b[2], dom_b[3]))
-        };
-        let (tu0, tu1) = if flip_u {
-            (target_u.1, target_u.0)
-        } else {
-            (target_u.0, target_u.1)
-        };
-        let (tv0, tv1) = if flip_v {
-            (target_v.1, target_v.0)
-        } else {
-            (target_v.0, target_v.1)
-        };
+        let (target_u, target_v) = if swap_uv { ((dom_b[2], dom_b[3]), (dom_b[0], dom_b[1])) } else { ((dom_b[0], dom_b[1]), (dom_b[2], dom_b[3])) };
+        let (tu0, tu1) = if flip_u { (target_u.1, target_u.0) } else { (target_u.0, target_u.1) };
+        let (tv0, tv1) = if flip_v { (target_v.1, target_v.0) } else { (target_v.0, target_v.1) };
         let au = (tu1 - tu0) / du_a;
         let bu = tu0 - au * ua0;
         let av = (tv1 - tv0) / dv_a;
         let bv = tv0 - av * va0;
-        if !(au.is_finite()
-            && bu.is_finite()
-            && av.is_finite()
-            && bv.is_finite()
-            && au != 0.0
-            && av != 0.0)
-        {
+        if !(au.is_finite() && bu.is_finite() && av.is_finite() && bv.is_finite() && au != 0.0 && av != 0.0) {
             return None;
         }
-        Some(Self {
-            swap_uv,
-            au,
-            bu,
-            av,
-            bv,
-        })
+        Some(Self { swap_uv, au, bu, av, bv })
     }
 }
 
@@ -523,11 +427,7 @@ impl SurfaceNet {
         let v_count = sur.m().checked_add(1)?;
         let u_knots = sur.u_knots();
         let v_knots = sur.v_knots();
-        if u_count <= p
-            || v_count <= q
-            || u_knots.len() != u_count.checked_add(p + 1)?
-            || v_knots.len() != v_count.checked_add(q + 1)?
-        {
+        if u_count <= p || v_count <= q || u_knots.len() != u_count.checked_add(p + 1)? || v_knots.len() != v_count.checked_add(q + 1)? {
             return None;
         }
         let rational = sur.is_rational();
@@ -540,12 +440,7 @@ impl SurfaceNet {
             let mut hrow = Vec::new();
             for c in row {
                 let w = if rational && c.w != NOW { c.w } else { 1.0 };
-                if !(w.is_finite()
-                    && w > 0.0
-                    && c.x.is_finite()
-                    && c.y.is_finite()
-                    && c.z.is_finite())
-                {
+                if !(w.is_finite() && w > 0.0 && c.x.is_finite() && c.y.is_finite() && c.z.is_finite()) {
                     return None;
                 }
                 let h = [c.x, c.y, c.z, w];
@@ -557,12 +452,7 @@ impl SurfaceNet {
         if rows_h.len() != u_count {
             return None;
         }
-        let domain = [
-            *u_knots.get(p)?,
-            *u_knots.get(u_count)?,
-            *v_knots.get(q)?,
-            *v_knots.get(v_count)?,
-        ];
+        let domain = [*u_knots.get(p)?, *u_knots.get(u_count)?, *v_knots.get(q)?, *v_knots.get(v_count)?];
         if !(domain[0] < domain[1] && domain[2] < domain[3]) {
             return None;
         }
@@ -609,17 +499,7 @@ impl SurfaceNet {
                         err_w = err_w.max(span.err_w);
                     }
                 }
-                pieces.push(BezCell {
-                    u0: u_span.t0,
-                    u1: u_span.t1,
-                    v0: v_span.t0,
-                    v1: v_span.t1,
-                    du: p,
-                    dv: q,
-                    c,
-                    err_xyz,
-                    err_w,
-                });
+                pieces.push(BezCell { u0: u_span.t0, u1: u_span.t1, v0: v_span.t0, v1: v_span.t1, du: p, dv: q, c, err_xyz, err_w });
             }
         }
         Some(Self {
@@ -677,13 +557,7 @@ impl SurfaceNet {
             || raw_poles.len() != u_count.checked_mul(v_count)?
             || !u_knots.iter().all(|k| k.is_finite())
             || !v_knots.iter().all(|k| k.is_finite())
-            || !raw_poles.iter().all(|h| {
-                h[0].is_finite()
-                    && h[1].is_finite()
-                    && h[2].is_finite()
-                    && h[3].is_finite()
-                    && h[3] > 0.0
-            })
+            || !raw_poles.iter().all(|h| h[0].is_finite() && h[1].is_finite() && h[2].is_finite() && h[3].is_finite() && h[3] > 0.0)
         {
             return None;
         }
@@ -743,9 +617,7 @@ impl SurfaceNet {
             || poles.len() != expected_len
             || !u_knots.iter().all(|k| k.is_finite())
             || !v_knots.iter().all(|k| k.is_finite())
-            || !poles
-                .iter()
-                .all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
+            || !poles.iter().all(|p| p[0].is_finite() && p[1].is_finite() && p[2].is_finite())
         {
             return None;
         }
@@ -789,9 +661,7 @@ impl SurfaceNet {
         domain: [f64; 4],
         pieces: Vec<BezCell>,
     ) -> Option<Self> {
-        Self::from_exact_homogeneous_restricted(
-            u_degree, v_degree, u_count, v_count, u_knots, v_knots, raw_poles, None, domain, pieces,
-        )
+        Self::from_exact_homogeneous_restricted(u_degree, v_degree, u_count, v_count, u_knots, v_knots, raw_poles, None, domain, pieces)
     }
 
     /// Builds a `SurfaceNet` from pre-decomposed rational Bézier pieces.
@@ -815,15 +685,7 @@ impl SurfaceNet {
         {
             return None;
         }
-        Some(Self {
-            u_degree,
-            v_degree,
-            u_knots,
-            v_knots,
-            domain,
-            pieces,
-            raw_net: None,
-        })
+        Some(Self { u_degree, v_degree, u_knots, v_knots, domain, pieces, raw_net: None })
     }
 
     /// Restricts this `SurfaceNet` to a sub-rectangle `dom = [u0, u1, v0, v1]` (clamped to
@@ -843,13 +705,7 @@ impl SurfaceNet {
         let u1 = dom[1].min(self.domain[1]);
         let v0 = dom[2].max(self.domain[2]);
         let v1 = dom[3].min(self.domain[3]);
-        if !(u0.is_finite()
-            && u1.is_finite()
-            && v0.is_finite()
-            && v1.is_finite()
-            && u0 < u1
-            && v0 < v1)
-        {
+        if !(u0.is_finite() && u1.is_finite() && v0.is_finite() && v1.is_finite() && u0 < u1 && v0 < v1) {
             return None;
         }
         let mut pieces = Vec::new();
@@ -860,11 +716,8 @@ impl SurfaceNet {
             let cv1 = p.v1.min(v1);
             // Strictly cover EVERY positive-width overlap (never drop narrow slivers!).
             if cu1 > cu0 && cv1 > cv0 {
-                let restricted = if outward_source {
-                    restrict_cell_outward(p, cu0, cu1, cv0, cv1)?
-                } else {
-                    restrict_cell_inward(p, cu0, cu1, cv0, cv1)?
-                };
+                let restricted =
+                    if outward_source { restrict_cell_outward(p, cu0, cu1, cv0, cv1)? } else { restrict_cell_inward(p, cu0, cu1, cv0, cv1)? };
                 pieces.push(restricted);
             }
         }
@@ -877,10 +730,7 @@ impl SurfaceNet {
             // The floating-point pieces are enclosures, not the control net of
             // the original surface restricted at the requested endpoints.
             // Keep the definition and repeat this clip in exact arithmetic.
-            if raw
-                .clip_domain
-                .is_some_and(|clip| u0 < clip[0] || u1 > clip[1] || v0 < clip[2] || v1 > clip[3])
-            {
+            if raw.clip_domain.is_some_and(|clip| u0 < clip[0] || u1 > clip[1] || v0 < clip[2] || v1 > clip[3]) {
                 return None;
             }
             raw.clip_domain = Some(domain);
@@ -926,27 +776,15 @@ pub fn certify_bspline_coincidence(a: &SurfaceNet, b: &SurfaceNet) -> Option<Cer
 /// segments, exact projective edge-collapse proofs, and exact unresolved cell restrictions (used
 /// by `solidcore-ssi`).
 #[must_use]
-pub fn certify_bspline_coincidence_exact(
-    a: &SurfaceNet,
-    b: &SurfaceNet,
-) -> Option<CertifiedCoincidence> {
+pub fn certify_bspline_coincidence_exact(a: &SurfaceNet, b: &SurfaceNet) -> Option<CertifiedCoincidence> {
     certify_bspline_coincidence_inner(a, b, false, None)
 }
 
 /// A deferred map cannot qualify as full, but it can be an earlier partial
 /// match. Preserve the original first-match result before releasing a later
 /// full positive. For a later negative the public P8 boolean is unchanged.
-fn p8_restore_prefix<M, T>(
-    candidate: T,
-    qualifies: bool,
-    deferred: &[M],
-    exact: impl FnMut(&M) -> Option<T>,
-) -> T {
-    if qualifies {
-        deferred.iter().find_map(exact).unwrap_or(candidate)
-    } else {
-        candidate
-    }
+fn p8_restore_prefix<M, T>(candidate: T, qualifies: bool, deferred: &[M], exact: impl FnMut(&M) -> Option<T>) -> T {
+    if qualifies { deferred.iter().find_map(exact).unwrap_or(candidate) } else { candidate }
 }
 
 fn certify_bspline_coincidence_inner(
@@ -994,18 +832,10 @@ fn certify_bspline_coincidence_inner(
         (1.0, 0.0)
     };
 
-    let dom_a_ex = [
-        ExactRat::from_f64(a.domain[0])?,
-        ExactRat::from_f64(a.domain[1])?,
-        ExactRat::from_f64(a.domain[2])?,
-        ExactRat::from_f64(a.domain[3])?,
-    ];
-    let dom_b_ex = [
-        ExactRat::from_f64(b.domain[0])?,
-        ExactRat::from_f64(b.domain[1])?,
-        ExactRat::from_f64(b.domain[2])?,
-        ExactRat::from_f64(b.domain[3])?,
-    ];
+    let dom_a_ex =
+        [ExactRat::from_f64(a.domain[0])?, ExactRat::from_f64(a.domain[1])?, ExactRat::from_f64(a.domain[2])?, ExactRat::from_f64(a.domain[3])?];
+    let dom_b_ex =
+        [ExactRat::from_f64(b.domain[0])?, ExactRat::from_f64(b.domain[1])?, ExactRat::from_f64(b.domain[2])?, ExactRat::from_f64(b.domain[3])?];
 
     // Lazily constructed exact `ExactNet`s (only built if at least one candidate survives the fast
     // floating-point disprove filter).
@@ -1019,24 +849,14 @@ fn certify_bspline_coincidence_inner(
         let (ex_a, ex_b) = exact_pair.as_ref()?;
         exact_certify_with_map(a, ex_a, ex_b, cand)
     };
-    let fp_grid_disproves = |cand: &ExactAffineMap| {
-        fp_boxes.is_some()
-            && cand
-                .to_f64_map()
-                .is_some_and(|m| fp_map_definitely_not_identical(a, b, m, pad))
-    };
+    let fp_grid_disproves =
+        |cand: &ExactAffineMap| fp_boxes.is_some() && cand.to_f64_map().is_some_and(|m| fp_map_definitely_not_identical(a, b, m, pad));
     let raw_p8_pair = p8_whole_surface.and_then(|_| a.raw_net.as_ref().zip(b.raw_net.as_ref()));
-    let corner_intervals = raw_p8_pair.and_then(|(ra, rb)| {
-        clamped_corner_intervals(ra, a.domain).zip(clamped_corner_intervals(rb, b.domain))
-    });
+    let corner_intervals = raw_p8_pair.and_then(|(ra, rb)| clamped_corner_intervals(ra, a.domain).zip(clamped_corner_intervals(rb, b.domain)));
     let mut deferred = Vec::new();
-    let mut try_exact = |cand: &ExactAffineMap,
-                         direct: Option<(bool, bool, bool)>|
-     -> Option<CertifiedCoincidence> {
+    let mut try_exact = |cand: &ExactAffineMap, direct: Option<(bool, bool, bool)>| -> Option<CertifiedCoincidence> {
         if let (Some((ra, rb)), Some((swap, fu, fv))) = (raw_p8_pair, direct) {
-            if corner_intervals
-                .as_ref()
-                .is_some_and(|(a, b)| dihedral_corner_mismatch(a, b, swap, fu, fv))
+            if corner_intervals.as_ref().is_some_and(|(a, b)| dihedral_corner_mismatch(a, b, swap, fu, fv))
                 || raw_dihedral_fp_mismatch(ra, rb, swap, fu, fv)
             {
                 // This point excludes full identity, but not partial identity.
@@ -1048,27 +868,20 @@ fn certify_bspline_coincidence_inner(
         if fp_grid_disproves(cand) {
             return None;
         }
-        if raw_p8_pair.is_some_and(|(ra, rb)| {
-            raw_map_has_point_mismatch(ra, rb, cand, &dom_a_ex, &dom_b_ex) == Some(true)
-        }) {
+        if raw_p8_pair.is_some_and(|(ra, rb)| raw_map_has_point_mismatch(ra, rb, cand, &dom_a_ex, &dom_b_ex) == Some(true)) {
             deferred.push((cand.clone(), false));
             return None;
         }
         let cert = exact(cand)?;
         let full = p8_whole_surface.is_some_and(|whole| cert.qualifies_as_full_coincidence(whole));
-        Some(p8_restore_prefix(
-            cert,
-            full,
-            &deferred,
-            |(previous, grid_not_checked)| {
-                // Restore the original order and the original floating prefilter
-                // if a later full match would otherwise hide an earlier partial one.
-                if *grid_not_checked && fp_grid_disproves(previous) {
-                    return None;
-                }
-                exact(previous)
-            },
-        ))
+        Some(p8_restore_prefix(cert, full, &deferred, |(previous, grid_not_checked)| {
+            // Restore the original order and the original floating prefilter
+            // if a later full match would otherwise hide an earlier partial one.
+            if *grid_not_checked && fp_grid_disproves(previous) {
+                return None;
+            }
+            exact(previous)
+        }))
     };
 
     // Stage 1: Direct exact affine candidates in `ExactRat` (zero numerical inversion).
@@ -1076,9 +889,7 @@ fn certify_bspline_coincidence_inner(
     for swap_uv in [false, true] {
         for flip_u in [false, true] {
             for flip_v in [false, true] {
-                if let Some(m) =
-                    ExactAffineMap::dihedral_domain(&dom_a_ex, &dom_b_ex, swap_uv, flip_u, flip_v)
-                {
+                if let Some(m) = ExactAffineMap::dihedral_domain(&dom_a_ex, &dom_b_ex, swap_uv, flip_u, flip_v) {
                     if !seen_exact.contains(&m) {
                         seen_exact.push(m.clone());
                         if let Some(cert) = try_exact(&m, Some((swap_uv, flip_u, flip_v))) {
@@ -1105,13 +916,7 @@ fn certify_bspline_coincidence_inner(
     if fp_boxes.is_some() {
         let proposed = propose_subpatch_maps(a, b, mag, pad, [box_a.as_deref(), box_b.as_deref()]);
         for map_fp in proposed {
-            for m_ex in [
-                ExactAffineMap::rationalize_f64_map(&map_fp),
-                ExactAffineMap::from_f64_map(&map_fp),
-            ]
-            .into_iter()
-            .flatten()
-            {
+            for m_ex in [ExactAffineMap::rationalize_f64_map(&map_fp), ExactAffineMap::from_f64_map(&map_fp)].into_iter().flatten() {
                 if !seen_exact.contains(&m_ex) {
                     seen_exact.push(m_ex.clone());
                     if let Some(cert) = try_exact(&m_ex, None) {
@@ -1128,12 +933,7 @@ fn certify_bspline_coincidence_inner(
 /// Fast floating-point disprove-only filter: returns `true` ONLY when every overlapping cell is
 /// provably nonzero (outside a conservative outward tolerance) so exact `ExactRat` verification
 /// can be skipped on clearly non-coincident pairs. Never certifies identity!
-fn fp_map_definitely_not_identical(
-    a: &SurfaceNet,
-    b: &SurfaceNet,
-    map: AffineMap,
-    pad: f64,
-) -> bool {
+fn fp_map_definitely_not_identical(a: &SurfaceNet, b: &SurfaceNet, map: AffineMap, pad: f64) -> bool {
     let Some(rect_b) = map.pullback_rect(b.domain) else {
         return true;
     };
@@ -1151,8 +951,7 @@ fn fp_map_definitely_not_identical(
     let u_eps = knot_merge_eps(u0, u1);
     let v_eps = knot_merge_eps(v0, v1);
     let (u_grid, u_merged) = build_common_grid_checked(u0, u1, &a.pieces, &b_remapped, true, u_eps);
-    let (v_grid, v_merged) =
-        build_common_grid_checked(v0, v1, &a.pieces, &b_remapped, false, v_eps);
+    let (v_grid, v_merged) = build_common_grid_checked(v0, v1, &a.pieces, &b_remapped, false, v_eps);
     // If the floating knot grid dropped or merged ANY distinct breakpoint (e.g. a narrow
     // `2^-48` exact strip), treat the floating prefilter as inconclusive so `ExactRat`
     // inspects the unmerged exact grid instead of falsely erasing a genuine exact strip.
@@ -1175,10 +974,7 @@ fn fp_map_definitely_not_identical(
                 return false;
             };
             let vm = 0.5 * (cv0 + cv1);
-            let (Some(pa), Some(pb)) = (
-                find_piece_at(&a.pieces, um, vm),
-                find_piece_at(&b_remapped, um, vm),
-            ) else {
+            let (Some(pa), Some(pb)) = (find_piece_at(&a.pieces, um, vm), find_piece_at(&b_remapped, um, vm)) else {
                 return false;
             };
             let (Some((ba, ma)), Some((bb, mb))) = (cell_bounds(pa), cell_bounds(pb)) else {
@@ -1189,8 +985,7 @@ fn fp_map_definitely_not_identical(
             }
             // Probe cell midpoint; if distance clearly exceeds a conservative floating tolerance,
             // this cell cannot be exact `Identical`.
-            let (Some(qa), Some(qb)) = (eval_cell_at_uv(pa, um, vm), eval_cell_at_uv(pb, um, vm))
-            else {
+            let (Some(qa), Some(qb)) = (eval_cell_at_uv(pa, um, vm), eval_cell_at_uv(pb, um, vm)) else {
                 return false;
             };
             let tol = 1e-6 * ma.max(mb).max(1.0) + pad;
@@ -1208,27 +1003,18 @@ fn fp_map_definitely_not_identical(
 /// [`CertifiedCoincidence::qualifies_as_full_coincidence`]). Returns `None` otherwise so callers
 /// never confuse partial coincidence or tolerance proximity with exact whole-overlap identity.
 #[must_use]
-pub fn certify_nurbs_full_coincidence(
-    a: &NurbSurface,
-    b: &NurbSurface,
-    whole_surface: bool,
-) -> Option<bool> {
+pub fn certify_nurbs_full_coincidence(a: &NurbSurface, b: &NurbSurface, whole_surface: bool) -> Option<bool> {
     certify_nurbs_full_coincidence_map(a, b, whole_surface).map(|_| true)
 }
 
 /// [`certify_nurbs_full_coincidence`] with its proof's parameter map `phi: A -> B`
 /// (`A = B o phi`): `Some` ONLY when certified wholly coincident, `None` otherwise.
 #[must_use]
-pub fn certify_nurbs_full_coincidence_map(
-    a: &NurbSurface,
-    b: &NurbSurface,
-    whole_surface: bool,
-) -> Option<AffineMap> {
+pub fn certify_nurbs_full_coincidence_map(a: &NurbSurface, b: &NurbSurface, whole_surface: bool) -> Option<AffineMap> {
     let net_a = SurfaceNet::from_nurb(a)?;
     let net_b = SurfaceNet::from_nurb(b)?;
     let cert = certify_bspline_coincidence_inner(&net_a, &net_b, true, Some(whole_surface))?;
-    cert.qualifies_as_full_coincidence(whole_surface)
-        .then_some(cert.map)
+    cert.qualifies_as_full_coincidence(whole_surface).then_some(cert.map)
 }
 
 /// Maximum number of adaptive sub-cells explored by [`certify_nurbs_within_tolerance`].
@@ -1256,12 +1042,7 @@ const MAX_PROX_DEPTH: usize = 10;
 /// Returns `Some(certified_upper_bound)` (`<= tol_3d`) ONLY on a complete proof; returns `None`
 /// otherwise.
 #[must_use]
-pub fn certify_nurbs_within_tolerance(
-    a: &NurbSurface,
-    b: &NurbSurface,
-    tol_3d: f64,
-    whole_surface: bool,
-) -> Option<f64> {
+pub fn certify_nurbs_within_tolerance(a: &NurbSurface, b: &NurbSurface, tol_3d: f64, whole_surface: bool) -> Option<f64> {
     if !(tol_3d.is_finite() && tol_3d > 0.0) {
         return None;
     }
@@ -1272,12 +1053,7 @@ pub fn certify_nurbs_within_tolerance(
 
 /// Core implementation of [`certify_nurbs_within_tolerance`] on prepared [`SurfaceNet`]s.
 #[must_use]
-pub fn certify_nets_within_tolerance(
-    a: &SurfaceNet,
-    b: &SurfaceNet,
-    tol_3d: f64,
-    whole_surface: bool,
-) -> Option<f64> {
+pub fn certify_nets_within_tolerance(a: &SurfaceNet, b: &SurfaceNet, tol_3d: f64, whole_surface: bool) -> Option<f64> {
     if !(tol_3d.is_finite() && tol_3d > 0.0) {
         return None;
     }
@@ -1296,31 +1072,22 @@ pub fn certify_nets_within_tolerance(
     for swap_uv in [false, true] {
         for flip_u in [false, true] {
             for flip_v in [false, true] {
-                if !corners_match_dihedral(&corners_a, &corners_b, swap_uv, flip_u, flip_v, tol_3d)
-                {
+                if !corners_match_dihedral(&corners_a, &corners_b, swap_uv, flip_u, flip_v, tol_3d) {
                     continue;
                 }
-                let Some(map_ab) =
-                    AffineMap::dihedral_domain(a.domain, b.domain, swap_uv, flip_u, flip_v)
-                else {
+                let Some(map_ab) = AffineMap::dihedral_domain(a.domain, b.domain, swap_uv, flip_u, flip_v) else {
                     continue;
                 };
-                let Some(bound_ab) =
-                    certify_directed_proximity(a, b, map_ab, swap_uv, flip_u, flip_v, tol_3d, pad)
-                else {
+                let Some(bound_ab) = certify_directed_proximity(a, b, map_ab, swap_uv, flip_u, flip_v, tol_3d, pad) else {
                     continue;
                 };
                 // Bidirectional check (`B -> A`) guarantees full mutual coverage over both domains.
                 let inv_flip_u = if swap_uv { flip_v } else { flip_u };
                 let inv_flip_v = if swap_uv { flip_u } else { flip_v };
-                let Some(map_ba) =
-                    AffineMap::dihedral_domain(b.domain, a.domain, swap_uv, inv_flip_u, inv_flip_v)
-                else {
+                let Some(map_ba) = AffineMap::dihedral_domain(b.domain, a.domain, swap_uv, inv_flip_u, inv_flip_v) else {
                     continue;
                 };
-                if let Some(bound_ba) = certify_directed_proximity(
-                    b, a, map_ba, swap_uv, inv_flip_u, inv_flip_v, tol_3d, pad,
-                ) {
+                if let Some(bound_ba) = certify_directed_proximity(b, a, map_ba, swap_uv, inv_flip_u, inv_flip_v, tol_3d, pad) {
                     return Some(bound_ab.max(bound_ba));
                 }
             }
@@ -1331,53 +1098,27 @@ pub fn certify_nets_within_tolerance(
     // sub-region of the other: first try inverting the four corners directly (handles trimmed face
     // domains inside a larger surface), then Stage-2 Jacobian-proposed affine seeds.
     if !whole_surface {
-        if let Some((map_ab, swap_uv, flip_u, flip_v)) =
-            seed_map_from_four_corners(a, &corners_a, b, tol_3d, pad)
-        {
-            if let Some(bound_ab) =
-                certify_directed_proximity(a, b, map_ab, swap_uv, flip_u, flip_v, tol_3d, pad)
-            {
+        if let Some((map_ab, swap_uv, flip_u, flip_v)) = seed_map_from_four_corners(a, &corners_a, b, tol_3d, pad) {
+            if let Some(bound_ab) = certify_directed_proximity(a, b, map_ab, swap_uv, flip_u, flip_v, tol_3d, pad) {
                 return Some(bound_ab);
             }
         }
-        if let Some((map_ba, swap_uv, flip_u, flip_v)) =
-            seed_map_from_four_corners(b, &corners_b, a, tol_3d, pad)
-        {
-            if let Some(bound_ba) =
-                certify_directed_proximity(b, a, map_ba, swap_uv, flip_u, flip_v, tol_3d, pad)
-            {
+        if let Some((map_ba, swap_uv, flip_u, flip_v)) = seed_map_from_four_corners(b, &corners_b, a, tol_3d, pad) {
+            if let Some(bound_ba) = certify_directed_proximity(b, a, map_ba, swap_uv, flip_u, flip_v, tol_3d, pad) {
                 return Some(bound_ba);
             }
         }
         for map_ab in propose_subpatch_maps(a, b, mag, pad, [None; 2]) {
             let flip_u = map_ab.au < 0.0;
             let flip_v = map_ab.av < 0.0;
-            if let Some(bound_ab) = certify_directed_proximity(
-                a,
-                b,
-                map_ab,
-                map_ab.swap_uv,
-                flip_u,
-                flip_v,
-                tol_3d,
-                pad,
-            ) {
+            if let Some(bound_ab) = certify_directed_proximity(a, b, map_ab, map_ab.swap_uv, flip_u, flip_v, tol_3d, pad) {
                 return Some(bound_ab);
             }
         }
         for map_ba in propose_subpatch_maps(b, a, mag, pad, [None; 2]) {
             let flip_u = map_ba.au < 0.0;
             let flip_v = map_ba.av < 0.0;
-            if let Some(bound_ba) = certify_directed_proximity(
-                b,
-                a,
-                map_ba,
-                map_ba.swap_uv,
-                flip_u,
-                flip_v,
-                tol_3d,
-                pad,
-            ) {
+            if let Some(bound_ba) = certify_directed_proximity(b, a, map_ba, map_ba.swap_uv, flip_u, flip_v, tol_3d, pad) {
                 return Some(bound_ba);
             }
         }
@@ -1405,28 +1146,17 @@ fn seed_map_from_four_corners(
     let du_t = 0.5 * ((f10.1 - f00.1) + (f11.1 - f01.1));
     let dv_s = 0.5 * ((f01.0 - f00.0) + (f11.0 - f10.0));
     let dv_t = 0.5 * ((f01.1 - f00.1) + (f11.1 - f10.1));
-    let (swap_uv, flip_u, flip_v) =
-        if du_s.abs() > 4.0 * du_t.abs() && dv_t.abs() > 4.0 * dv_s.abs() {
-            (false, du_s < 0.0, dv_t < 0.0)
-        } else if du_t.abs() > 4.0 * du_s.abs() && dv_s.abs() > 4.0 * dv_t.abs() {
-            (true, du_t < 0.0, dv_s < 0.0)
-        } else {
-            return None;
-        };
-    let (bu0, bu1, bv0, bv1) = if swap_uv {
-        (
-            0.5 * (f00.1 + f01.1),
-            0.5 * (f10.1 + f11.1),
-            0.5 * (f00.0 + f10.0),
-            0.5 * (f01.0 + f11.0),
-        )
+    let (swap_uv, flip_u, flip_v) = if du_s.abs() > 4.0 * du_t.abs() && dv_t.abs() > 4.0 * dv_s.abs() {
+        (false, du_s < 0.0, dv_t < 0.0)
+    } else if du_t.abs() > 4.0 * du_s.abs() && dv_s.abs() > 4.0 * dv_t.abs() {
+        (true, du_t < 0.0, dv_s < 0.0)
     } else {
-        (
-            0.5 * (f00.0 + f01.0),
-            0.5 * (f10.0 + f11.0),
-            0.5 * (f00.1 + f10.1),
-            0.5 * (f01.1 + f11.1),
-        )
+        return None;
+    };
+    let (bu0, bu1, bv0, bv1) = if swap_uv {
+        (0.5 * (f00.1 + f01.1), 0.5 * (f10.1 + f11.1), 0.5 * (f00.0 + f10.0), 0.5 * (f01.0 + f11.0))
+    } else {
+        (0.5 * (f00.0 + f01.0), 0.5 * (f10.0 + f11.0), 0.5 * (f00.1 + f10.1), 0.5 * (f01.1 + f11.1))
     };
     let du_a = a.domain[1] - a.domain[0];
     let dv_a = a.domain[3] - a.domain[2];
@@ -1437,27 +1167,10 @@ fn seed_map_from_four_corners(
     let bu = bu0 - au * a.domain[0];
     let av = (bv1 - bv0) / dv_a;
     let bv = bv0 - av * a.domain[2];
-    if !(au.is_finite()
-        && bu.is_finite()
-        && av.is_finite()
-        && bv.is_finite()
-        && au != 0.0
-        && av != 0.0)
-    {
+    if !(au.is_finite() && bu.is_finite() && av.is_finite() && bv.is_finite() && au != 0.0 && av != 0.0) {
         return None;
     }
-    Some((
-        AffineMap {
-            swap_uv,
-            au,
-            bu,
-            av,
-            bv,
-        },
-        swap_uv,
-        flip_u,
-        flip_v,
-    ))
+    Some((AffineMap { swap_uv, au, bu, av, bv }, swap_uv, flip_u, flip_v))
 }
 
 /// Finds a foot `(u, v)` on `net` within `tol_3d` of `p` by checking only pieces whose padded
@@ -1467,13 +1180,7 @@ fn find_foot_on_net(net: &SurfaceNet, p: [f64; 3], tol_3d: f64, pad: f64) -> Opt
         let Some((b, _)) = cell_bounds(piece) else {
             continue;
         };
-        if p[0] < b[0] - pad
-            || p[0] > b[3] + pad
-            || p[1] < b[1] - pad
-            || p[1] > b[4] + pad
-            || p[2] < b[2] - pad
-            || p[2] > b[5] + pad
-        {
+        if p[0] < b[0] - pad || p[0] > b[3] + pad || p[1] < b[1] - pad || p[1] > b[4] + pad || p[2] < b[2] - pad || p[2] > b[5] + pad {
             continue;
         }
         if let Some(uv) = newton_on_piece(piece, p, tol_3d) {
@@ -1492,14 +1199,7 @@ fn domain_corners(net: &SurfaceNet) -> Option<[[f64; 3]; 4]> {
     Some([p00, p10, p01, p11])
 }
 
-fn corners_match_dihedral(
-    ca: &[[f64; 3]; 4],
-    cb: &[[f64; 3]; 4],
-    swap_uv: bool,
-    flip_u: bool,
-    flip_v: bool,
-    tol_3d: f64,
-) -> bool {
+fn corners_match_dihedral(ca: &[[f64; 3]; 4], cb: &[[f64; 3]; 4], swap_uv: bool, flip_u: bool, flip_v: bool, tol_3d: f64) -> bool {
     // Corner index encoding: 0=(0,0), 1=(1,0), 2=(0,1), 3=(1,1).
     for iu in 0..2 {
         for iv in 0..2 {
@@ -1588,31 +1288,12 @@ fn certify_directed_proximity(
         // 2. Extract the axis-aligned affine target rectangle on `B` along A's u and v axes.
         let coord_u = |f: (f64, f64)| if swap_uv { f.1 } else { f.0 };
         let coord_v = |f: (f64, f64)| if swap_uv { f.0 } else { f.1 };
-        let (b_u_dom, b_v_dom) = if swap_uv {
-            ((b.domain[2], b.domain[3]), (b.domain[0], b.domain[1]))
-        } else {
-            ((b.domain[0], b.domain[1]), (b.domain[2], b.domain[3]))
-        };
-        let bu0 = clamp_bounds(
-            0.5 * (coord_u(feet[0]) + coord_u(feet[2])),
-            b_u_dom.0,
-            b_u_dom.1,
-        );
-        let bu1 = clamp_bounds(
-            0.5 * (coord_u(feet[1]) + coord_u(feet[3])),
-            b_u_dom.0,
-            b_u_dom.1,
-        );
-        let bv0 = clamp_bounds(
-            0.5 * (coord_v(feet[0]) + coord_v(feet[1])),
-            b_v_dom.0,
-            b_v_dom.1,
-        );
-        let bv1 = clamp_bounds(
-            0.5 * (coord_v(feet[2]) + coord_v(feet[3])),
-            b_v_dom.0,
-            b_v_dom.1,
-        );
+        let (b_u_dom, b_v_dom) =
+            if swap_uv { ((b.domain[2], b.domain[3]), (b.domain[0], b.domain[1])) } else { ((b.domain[0], b.domain[1]), (b.domain[2], b.domain[3])) };
+        let bu0 = clamp_bounds(0.5 * (coord_u(feet[0]) + coord_u(feet[2])), b_u_dom.0, b_u_dom.1);
+        let bu1 = clamp_bounds(0.5 * (coord_u(feet[1]) + coord_u(feet[3])), b_u_dom.0, b_u_dom.1);
+        let bv0 = clamp_bounds(0.5 * (coord_v(feet[0]) + coord_v(feet[1])), b_v_dom.0, b_v_dom.1);
+        let bv1 = clamp_bounds(0.5 * (coord_v(feet[2]) + coord_v(feet[3])), b_v_dom.0, b_v_dom.1);
 
         let sign_u_ok = if flip_u { bu0 > bu1 } else { bu1 > bu0 };
         let sign_v_ok = if flip_v { bv0 > bv1 } else { bv1 > bv0 };
@@ -1626,29 +1307,18 @@ fn certify_directed_proximity(
         // Snap ONLY when the actual 3D displacement of snapping to `kb` is <= 0.05 * tol_3d;
         // otherwise split `A`'s cell at the exact Newton preimage of `kb` so both children align
         // cleanly with `kb` in a single split.
-        let (knots_u, eps_u, knots_v, eps_v) = if swap_uv {
-            (&b_v_knots, b_v_eps, &b_u_knots, b_u_eps)
-        } else {
-            (&b_u_knots, b_u_eps, &b_v_knots, b_v_eps)
-        };
+        let (knots_u, eps_u, knots_v, eps_v) =
+            if swap_uv { (&b_v_knots, b_v_eps, &b_u_knots, b_u_eps) } else { (&b_u_knots, b_u_eps, &b_v_knots, b_v_eps) };
         let snap_dist_3d = 0.05 * tol_3d;
         if let Some(kb) = first_interior_break(knots_u, bu_lo, bu_hi, eps_u) {
             let bm_v = 0.5 * (bv_lo + bv_hi);
             let eval_bu = |bu_val: f64| -> Option<[f64; 3]> {
-                let (s, t) = if swap_uv {
-                    (bm_v, bu_val)
-                } else {
-                    (bu_val, bm_v)
-                };
+                let (s, t) = if swap_uv { (bm_v, bu_val) } else { (bu_val, bm_v) };
                 Some(b.eval_with_derivs(s, t)?.0)
             };
             let p_kb = eval_bu(kb);
-            let d_lo = p_kb
-                .zip(eval_bu(bu_lo))
-                .map_or(f64::INFINITY, |(x, y)| norm3(sub3(x, y)));
-            let d_hi = p_kb
-                .zip(eval_bu(bu_hi))
-                .map_or(f64::INFINITY, |(x, y)| norm3(sub3(x, y)));
+            let d_lo = p_kb.zip(eval_bu(bu_lo)).map_or(f64::INFINITY, |(x, y)| norm3(sub3(x, y)));
+            let d_hi = p_kb.zip(eval_bu(bu_hi)).map_or(f64::INFINITY, |(x, y)| norm3(sub3(x, y)));
             if d_lo <= snap_dist_3d && kb < bu_hi - eps_u {
                 bu_lo = kb;
             } else if d_hi <= snap_dist_3d && kb > bu_lo + eps_u {
@@ -1660,13 +1330,7 @@ fn certify_directed_proximity(
                 let u_cut = p_kb
                     .and_then(|p_cut| {
                         let frac0 = clamp_bounds((kb - bu0) / (bu1 - bu0), 1e-6, 1.0 - 1e-6);
-                        newton_on_piece_from(
-                            pa,
-                            p_cut,
-                            u0 + frac0 * (u1 - u0),
-                            0.5 * (v0 + v1),
-                            tol_3d.max(1e-6),
-                        )
+                        newton_on_piece_from(pa, p_cut, u0 + frac0 * (u1 - u0), 0.5 * (v0 + v1), tol_3d.max(1e-6))
                     })
                     .map(|(u_found, _)| u_found)
                     .filter(|&uf| uf > u0 + 1e-11 * (u1 - u0) && uf < u1 - 1e-11 * (u1 - u0))
@@ -1680,18 +1344,8 @@ fn certify_directed_proximity(
                 let frac = clamp_bounds((u_cut - u0) / (u1 - u0), 0.0, 1.0);
                 let hb = lerp2(feet[0], feet[1], frac);
                 let ht = lerp2(feet[2], feet[3], frac);
-                stack.push((
-                    pa_idx,
-                    [u_cut, u1, v0, v1],
-                    [hb, feet[1], ht, feet[3]],
-                    depth + 1,
-                ));
-                stack.push((
-                    pa_idx,
-                    [u0, u_cut, v0, v1],
-                    [feet[0], hb, feet[2], ht],
-                    depth + 1,
-                ));
+                stack.push((pa_idx, [u_cut, u1, v0, v1], [hb, feet[1], ht, feet[3]], depth + 1));
+                stack.push((pa_idx, [u0, u_cut, v0, v1], [feet[0], hb, feet[2], ht], depth + 1));
                 continue;
             }
         }
@@ -1707,37 +1361,19 @@ fn certify_directed_proximity(
             }
             let hb = lerp2(feet[0], feet[1], frac);
             let ht = lerp2(feet[2], feet[3], frac);
-            stack.push((
-                pa_idx,
-                [um, u1, v0, v1],
-                [hb, feet[1], ht, feet[3]],
-                depth + 1,
-            ));
-            stack.push((
-                pa_idx,
-                [u0, um, v0, v1],
-                [feet[0], hb, feet[2], ht],
-                depth + 1,
-            ));
+            stack.push((pa_idx, [um, u1, v0, v1], [hb, feet[1], ht, feet[3]], depth + 1));
+            stack.push((pa_idx, [u0, um, v0, v1], [feet[0], hb, feet[2], ht], depth + 1));
             continue;
         }
         if let Some(kb) = first_interior_break(knots_v, bv_lo, bv_hi, eps_v) {
             let bm_u = 0.5 * (bu_lo + bu_hi);
             let eval_bv = |bv_val: f64| -> Option<[f64; 3]> {
-                let (s, t) = if swap_uv {
-                    (bv_val, bm_u)
-                } else {
-                    (bm_u, bv_val)
-                };
+                let (s, t) = if swap_uv { (bv_val, bm_u) } else { (bm_u, bv_val) };
                 Some(b.eval_with_derivs(s, t)?.0)
             };
             let p_kb = eval_bv(kb);
-            let d_lo = p_kb
-                .zip(eval_bv(bv_lo))
-                .map_or(f64::INFINITY, |(x, y)| norm3(sub3(x, y)));
-            let d_hi = p_kb
-                .zip(eval_bv(bv_hi))
-                .map_or(f64::INFINITY, |(x, y)| norm3(sub3(x, y)));
+            let d_lo = p_kb.zip(eval_bv(bv_lo)).map_or(f64::INFINITY, |(x, y)| norm3(sub3(x, y)));
+            let d_hi = p_kb.zip(eval_bv(bv_hi)).map_or(f64::INFINITY, |(x, y)| norm3(sub3(x, y)));
             if d_lo <= snap_dist_3d && kb < bv_hi - eps_v {
                 bv_lo = kb;
             } else if d_hi <= snap_dist_3d && kb > bv_lo + eps_v {
@@ -1749,13 +1385,7 @@ fn certify_directed_proximity(
                 let v_cut = p_kb
                     .and_then(|p_cut| {
                         let frac0 = clamp_bounds((kb - bv0) / (bv1 - bv0), 1e-6, 1.0 - 1e-6);
-                        newton_on_piece_from(
-                            pa,
-                            p_cut,
-                            0.5 * (u0 + u1),
-                            v0 + frac0 * (v1 - v0),
-                            tol_3d.max(1e-6),
-                        )
+                        newton_on_piece_from(pa, p_cut, 0.5 * (u0 + u1), v0 + frac0 * (v1 - v0), tol_3d.max(1e-6))
                     })
                     .map(|(_, v_found)| v_found)
                     .filter(|&vf| vf > v0 + 1e-11 * (v1 - v0) && vf < v1 - 1e-11 * (v1 - v0))
@@ -1769,18 +1399,8 @@ fn certify_directed_proximity(
                 let frac = clamp_bounds((v_cut - v0) / (v1 - v0), 0.0, 1.0);
                 let hl = lerp2(feet[0], feet[2], frac);
                 let hr = lerp2(feet[1], feet[3], frac);
-                stack.push((
-                    pa_idx,
-                    [u0, u1, v_cut, v1],
-                    [hl, hr, feet[2], feet[3]],
-                    depth + 1,
-                ));
-                stack.push((
-                    pa_idx,
-                    [u0, u1, v0, v_cut],
-                    [feet[0], feet[1], hl, hr],
-                    depth + 1,
-                ));
+                stack.push((pa_idx, [u0, u1, v_cut, v1], [hl, hr, feet[2], feet[3]], depth + 1));
+                stack.push((pa_idx, [u0, u1, v0, v_cut], [feet[0], feet[1], hl, hr], depth + 1));
                 continue;
             }
         }
@@ -1795,33 +1415,15 @@ fn certify_directed_proximity(
             }
             let hl = lerp2(feet[0], feet[2], frac);
             let hr = lerp2(feet[1], feet[3], frac);
-            stack.push((
-                pa_idx,
-                [u0, u1, vm, v1],
-                [hl, hr, feet[2], feet[3]],
-                depth + 1,
-            ));
-            stack.push((
-                pa_idx,
-                [u0, u1, v0, vm],
-                [feet[0], feet[1], hl, hr],
-                depth + 1,
-            ));
+            stack.push((pa_idx, [u0, u1, vm, v1], [hl, hr, feet[2], feet[3]], depth + 1));
+            stack.push((pa_idx, [u0, u1, v0, vm], [feet[0], feet[1], hl, hr], depth + 1));
             continue;
         }
 
         // 4. Target rectangle lies strictly inside ONE Bézier piece `pb` of `B`.
-        let (sb_lo, sb_hi, tb_lo, tb_hi) = if swap_uv {
-            (bv_lo, bv_hi, bu_lo, bu_hi)
-        } else {
-            (bu_lo, bu_hi, bv_lo, bv_hi)
-        };
+        let (sb_lo, sb_hi, tb_lo, tb_hi) = if swap_uv { (bv_lo, bv_hi, bu_lo, bu_hi) } else { (bu_lo, bu_hi, bv_lo, bv_hi) };
         let pb = find_piece_at(&b.pieces, 0.5 * (sb_lo + sb_hi), 0.5 * (tb_lo + tb_hi))?;
-        if pb.u0 > sb_lo + b_u_eps
-            || pb.u1 < sb_hi - b_u_eps
-            || pb.v0 > tb_lo + b_v_eps
-            || pb.v1 < tb_hi - b_v_eps
-        {
+        if pb.u0 > sb_lo + b_u_eps || pb.u1 < sb_hi - b_u_eps || pb.v0 > tb_lo + b_v_eps || pb.v1 < tb_hi - b_v_eps {
             return None;
         }
 
@@ -1847,10 +1449,7 @@ fn certify_directed_proximity(
         let um = 0.5 * (u0 + u1);
         let vm = 0.5 * (v0 + v1);
         let p_mid = eval_cell_at_uv(pa, um, vm)?;
-        let mid_hint = (
-            0.25 * (feet[0].0 + feet[1].0 + feet[2].0 + feet[3].0),
-            0.25 * (feet[0].1 + feet[1].1 + feet[2].1 + feet[3].1),
-        );
+        let mid_hint = (0.25 * (feet[0].0 + feet[1].0 + feet[2].0 + feet[3].0), 0.25 * (feet[0].1 + feet[1].1 + feet[2].1 + feet[3].1));
         let _ = invert_onto_net(b, p_mid, mid_hint, tol_3d, pad)?;
 
         if depth >= MAX_PROX_DEPTH {
@@ -1859,52 +1458,20 @@ fn certify_directed_proximity(
 
         // 7. Split along whichever parameter direction shows larger midpoint discrepancy between
         // `ra` and `rb` (avoids splitting along a direction whose knots already match).
-        let err_u = norm3(sub3(
-            eval_bez_cell(&ra, 0.5, 0.0)?.0,
-            eval_bez_cell(&rb, 0.5, 0.0)?.0,
-        ))
-        .max(norm3(sub3(
-            eval_bez_cell(&ra, 0.5, 1.0)?.0,
-            eval_bez_cell(&rb, 0.5, 1.0)?.0,
-        )));
-        let err_v = norm3(sub3(
-            eval_bez_cell(&ra, 0.0, 0.5)?.0,
-            eval_bez_cell(&rb, 0.0, 0.5)?.0,
-        ))
-        .max(norm3(sub3(
-            eval_bez_cell(&ra, 1.0, 0.5)?.0,
-            eval_bez_cell(&rb, 1.0, 0.5)?.0,
-        )));
+        let err_u = norm3(sub3(eval_bez_cell(&ra, 0.5, 0.0)?.0, eval_bez_cell(&rb, 0.5, 0.0)?.0))
+            .max(norm3(sub3(eval_bez_cell(&ra, 0.5, 1.0)?.0, eval_bez_cell(&rb, 0.5, 1.0)?.0)));
+        let err_v = norm3(sub3(eval_bez_cell(&ra, 0.0, 0.5)?.0, eval_bez_cell(&rb, 0.0, 0.5)?.0))
+            .max(norm3(sub3(eval_bez_cell(&ra, 1.0, 0.5)?.0, eval_bez_cell(&rb, 1.0, 0.5)?.0)));
         if err_u >= err_v {
             let hb = lerp2(feet[0], feet[1], 0.5);
             let ht = lerp2(feet[2], feet[3], 0.5);
-            stack.push((
-                pa_idx,
-                [um, u1, v0, v1],
-                [hb, feet[1], ht, feet[3]],
-                depth + 1,
-            ));
-            stack.push((
-                pa_idx,
-                [u0, um, v0, v1],
-                [feet[0], hb, feet[2], ht],
-                depth + 1,
-            ));
+            stack.push((pa_idx, [um, u1, v0, v1], [hb, feet[1], ht, feet[3]], depth + 1));
+            stack.push((pa_idx, [u0, um, v0, v1], [feet[0], hb, feet[2], ht], depth + 1));
         } else {
             let hl = lerp2(feet[0], feet[2], 0.5);
             let hr = lerp2(feet[1], feet[3], 0.5);
-            stack.push((
-                pa_idx,
-                [u0, u1, vm, v1],
-                [hl, hr, feet[2], feet[3]],
-                depth + 1,
-            ));
-            stack.push((
-                pa_idx,
-                [u0, u1, v0, vm],
-                [feet[0], feet[1], hl, hr],
-                depth + 1,
-            ));
+            stack.push((pa_idx, [u0, u1, vm, v1], [hl, hr, feet[2], feet[3]], depth + 1));
+            stack.push((pa_idx, [u0, u1, v0, vm], [feet[0], feet[1], hl, hr], depth + 1));
         }
     }
 
@@ -1947,12 +1514,7 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
     let mut min_wa = f64::INFINITY;
     let mut min_wb = f64::INFINITY;
     for h in &ra.c {
-        if !(h[0].is_finite()
-            && h[1].is_finite()
-            && h[2].is_finite()
-            && h[3].is_finite()
-            && h[3] > 0.0)
-        {
+        if !(h[0].is_finite() && h[1].is_finite() && h[2].is_finite() && h[3].is_finite() && h[3] > 0.0) {
             return None;
         }
         if h[3] != wa0 {
@@ -1961,12 +1523,7 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
         min_wa = min_wa.min(h[3]);
     }
     for h in &rb.c {
-        if !(h[0].is_finite()
-            && h[1].is_finite()
-            && h[2].is_finite()
-            && h[3].is_finite()
-            && h[3] > 0.0)
-        {
+        if !(h[0].is_finite() && h[1].is_finite() && h[2].is_finite() && h[3].is_finite() && h[3] > 0.0) {
             return None;
         }
         if h[3] != wb0 {
@@ -1980,10 +1537,7 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
         let mut max_d = 0.0_f64;
         for (ha, hb) in ra.c.iter().zip(&rb.c) {
             let mut comps = [0.0_f64; 3];
-            for (slot, (&av, &bv)) in comps
-                .iter_mut()
-                .zip(ha.iter().take(3).zip(hb.iter().take(3)))
-            {
+            for (slot, (&av, &bv)) in comps.iter_mut().zip(ha.iter().take(3).zip(hb.iter().take(3))) {
                 let pa = av / wa0;
                 let pb = bv / wb0;
                 if !(pa.is_finite() && pb.is_finite()) {
@@ -1992,27 +1546,15 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
                 // Single IEEE-754 division rounding error <= 0.5 ulp(pa) <= next_up(|pa|) - |pa|
                 // (exact `0.0` when `av == 0.0` or `wa0 == 1.0`; even on underflow `av != 0, pa == 0`,
                 // `next_up(0.0) - 0.0 = 2^-1074 > 0.5 * 2^-1074`).
-                let div_err_a = if av == 0.0 || wa0 == 1.0 {
-                    0.0
-                } else {
-                    next_up(pa.abs()) - pa.abs()
-                };
-                let div_err_b = if bv == 0.0 || wb0 == 1.0 {
-                    0.0
-                } else {
-                    next_up(pb.abs()) - pb.abs()
-                };
+                let div_err_a = if av == 0.0 || wa0 == 1.0 { 0.0 } else { next_up(pa.abs()) - pa.abs() };
+                let div_err_b = if bv == 0.0 || wb0 == 1.0 { 0.0 } else { next_up(pb.abs()) - pb.abs() };
                 let err_pa = add_bound(div_bound(ra.err_xyz, wa0)?, div_err_a)?;
                 let err_pb = add_bound(div_bound(rb.err_xyz, wb0)?, div_err_b)?;
                 let diff_raw = (pa - pb).abs();
                 if !diff_raw.is_finite() {
                     return None;
                 }
-                let sub_err = if pa == pb {
-                    0.0
-                } else {
-                    next_up(diff_raw) - diff_raw
-                };
+                let sub_err = if pa == pb { 0.0 } else { next_up(diff_raw) - diff_raw };
                 *slot = add_bound(add_bound(diff_raw, sub_err)?, add_bound(err_pa, err_pb)?)?;
             }
             let d = finite_norm3_upper(comps)?;
@@ -2023,11 +1565,7 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
 
     // General rational / unequal-degree path: downward-rounded positive denominator and
     // per-term propagated input error `|a| e_b + |b| e_a + e_a e_b` + local summation roundoff.
-    if ra.du > MAX_PATCH_DEGREE
-        || ra.dv > MAX_PATCH_DEGREE
-        || rb.du > MAX_PATCH_DEGREE
-        || rb.dv > MAX_PATCH_DEGREE
-    {
+    if ra.du > MAX_PATCH_DEGREE || ra.dv > MAX_PATCH_DEGREE || rb.du > MAX_PATCH_DEGREE || rb.dv > MAX_PATCH_DEGREE {
         return None;
     }
     let min_wa_lo = next_down(min_wa - ra.err_w);
@@ -2052,17 +1590,11 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
             let mut sh = [0.0_f64; 4];
             let mut er = [0.0_f64; 3];
             sh[3] = w;
-            for (((&ok, &hk), sk), ek) in origin
-                .iter()
-                .zip(h.iter().take(3))
-                .zip(sh.iter_mut().take(3))
-                .zip(er.iter_mut())
-            {
+            for (((&ok, &hk), sk), ek) in origin.iter().zip(h.iter().take(3)).zip(sh.iter_mut().take(3)).zip(er.iter_mut()) {
                 let ow = ok * w;
                 let s = hk - ow;
                 let e_shift = next_up(
-                    next_up(cell.err_xyz + next_up(ok.abs() * cell.err_w))
-                        + next_up(4.0 * f64::EPSILON * (hk.abs() + ow.abs()) + f64::MIN_POSITIVE),
+                    next_up(cell.err_xyz + next_up(ok.abs() * cell.err_w)) + next_up(4.0 * f64::EPSILON * (hk.abs() + ow.abs()) + f64::MIN_POSITIVE),
                 );
                 if !(s.is_finite() && e_shift.is_finite()) {
                     return None;
@@ -2083,16 +1615,8 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
     let out_len = (du + 1).checked_mul(dv + 1)?;
     let ru = bern_product_ratios(ra.du, rb.du)?;
     let rv = bern_product_ratios(ra.dv, rb.dv)?;
-    let mut comp = [
-        vec![0.0_f64; out_len],
-        vec![0.0_f64; out_len],
-        vec![0.0_f64; out_len],
-    ];
-    let mut comp_err = [
-        vec![0.0_f64; out_len],
-        vec![0.0_f64; out_len],
-        vec![0.0_f64; out_len],
-    ];
+    let mut comp = [vec![0.0_f64; out_len], vec![0.0_f64; out_len], vec![0.0_f64; out_len]];
+    let mut comp_err = [vec![0.0_f64; out_len], vec![0.0_f64; out_len], vec![0.0_f64; out_len]];
     for i in 0..=ra.du {
         for m in 0..=rb.du {
             let fac_u = *ru.get(i * (rb.du + 1) + m)?;
@@ -2112,11 +1636,8 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
                         return None;
                     }
                     let out_idx = out_i * (dv + 1) + (j + n);
-                    for (((c_vec, e_vec), (&hak, &ehak)), (&hbk, &ehbk)) in comp
-                        .iter_mut()
-                        .zip(comp_err.iter_mut())
-                        .zip(ha.iter().take(3).zip(eha.iter()))
-                        .zip(hb.iter().take(3).zip(ehb.iter()))
+                    for (((c_vec, e_vec), (&hak, &ehak)), (&hbk, &ehbk)) in
+                        comp.iter_mut().zip(comp_err.iter_mut()).zip(ha.iter().take(3).zip(eha.iter())).zip(hb.iter().take(3).zip(ehb.iter()))
                     {
                         let p1 = hak * hb[3];
                         let p2 = hbk * ha[3];
@@ -2124,35 +1645,20 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
                         let term = fac * diff;
                         // Propagate input errors `|a| e_b + |b| e_a + e_a e_b` + local roundoff.
                         let e_p1 = next_up(
-                            next_up(
-                                next_up(
-                                    next_up(hak.abs() * rb.err_w) + next_up(hb[3].abs() * ehak),
-                                ) + next_up(ehak * rb.err_w),
-                            ) + next_up(2.0 * f64::EPSILON * p1.abs() + f64::MIN_POSITIVE),
+                            next_up(next_up(next_up(hak.abs() * rb.err_w) + next_up(hb[3].abs() * ehak)) + next_up(ehak * rb.err_w))
+                                + next_up(2.0 * f64::EPSILON * p1.abs() + f64::MIN_POSITIVE),
                         );
                         let e_p2 = next_up(
-                            next_up(
-                                next_up(
-                                    next_up(hbk.abs() * ra.err_w) + next_up(ha[3].abs() * ehbk),
-                                ) + next_up(ehbk * ra.err_w),
-                            ) + next_up(2.0 * f64::EPSILON * p2.abs() + f64::MIN_POSITIVE),
+                            next_up(next_up(next_up(hbk.abs() * ra.err_w) + next_up(ha[3].abs() * ehbk)) + next_up(ehbk * ra.err_w))
+                                + next_up(2.0 * f64::EPSILON * p2.abs() + f64::MIN_POSITIVE),
                         );
-                        let e_diff = next_up(
-                            next_up(e_p1 + e_p2)
-                                + next_up(2.0 * f64::EPSILON * diff.abs() + f64::MIN_POSITIVE),
-                        );
-                        let e_term = next_up(
-                            next_up(fac_hi * e_diff)
-                                + next_up(6.0 * f64::EPSILON * term.abs() + f64::MIN_POSITIVE),
-                        );
+                        let e_diff = next_up(next_up(e_p1 + e_p2) + next_up(2.0 * f64::EPSILON * diff.abs() + f64::MIN_POSITIVE));
+                        let e_term = next_up(next_up(fac_hi * e_diff) + next_up(6.0 * f64::EPSILON * term.abs() + f64::MIN_POSITIVE));
                         let slot = c_vec.get_mut(out_idx)?;
                         let next = *slot + term;
                         *slot = next;
                         let eslot = e_vec.get_mut(out_idx)?;
-                        *eslot = next_up(
-                            next_up(*eslot + e_term)
-                                + next_up(2.0 * f64::EPSILON * next.abs() + f64::MIN_POSITIVE),
-                        );
+                        *eslot = next_up(next_up(*eslot + e_term) + next_up(2.0 * f64::EPSILON * next.abs() + f64::MIN_POSITIVE));
                     }
                 }
             }
@@ -2175,35 +1681,17 @@ fn bezier_distance_upper_bound(ra: &BezCell, rb: &BezCell) -> Option<f64> {
 
 /// Reorients a Bézier cell's control net `(swap_uv, flip_u, flip_v)` with zero arithmetic.
 fn orient_cell(cell: &BezCell, swap_uv: bool, flip_u: bool, flip_v: bool) -> Option<BezCell> {
-    let (du, dv) = if swap_uv {
-        (cell.dv, cell.du)
-    } else {
-        (cell.du, cell.dv)
-    };
+    let (du, dv) = if swap_uv { (cell.dv, cell.du) } else { (cell.du, cell.dv) };
     let mut c = Vec::new();
     for i in 0..=du {
         let si = if flip_u { du - i } else { i };
         for j in 0..=dv {
             let sj = if flip_v { dv - j } else { j };
-            let src = if swap_uv {
-                sj * (cell.dv + 1) + si
-            } else {
-                si * (cell.dv + 1) + sj
-            };
+            let src = if swap_uv { sj * (cell.dv + 1) + si } else { si * (cell.dv + 1) + sj };
             c.push(*cell.c.get(src)?);
         }
     }
-    Some(BezCell {
-        u0: cell.u0,
-        u1: cell.u1,
-        v0: cell.v0,
-        v1: cell.v1,
-        du,
-        dv,
-        c,
-        err_xyz: cell.err_xyz,
-        err_w: cell.err_w,
-    })
+    Some(BezCell { u0: cell.u0, u1: cell.u1, v0: cell.v0, v1: cell.v1, du, dv, c, err_xyz: cell.err_xyz, err_w: cell.err_w })
 }
 
 fn eval_cell_at_uv(cell: &BezCell, u: f64, v: f64) -> Option<[f64; 3]> {
@@ -2233,10 +1721,7 @@ fn collect_piece_breaks(pieces: &[BezCell], is_u: bool) -> Vec<f64> {
 }
 
 fn first_interior_break(knots: &[f64], lo: f64, hi: f64, eps: f64) -> Option<f64> {
-    knots
-        .iter()
-        .copied()
-        .find(|&k| k > lo + eps && k < hi - eps)
+    knots.iter().copied().find(|&k| k > lo + eps && k < hi - eps)
 }
 
 fn lerp2(a: (f64, f64), b: (f64, f64), t: f64) -> (f64, f64) {
@@ -2246,17 +1731,8 @@ fn lerp2(a: (f64, f64), b: (f64, f64), t: f64) -> (f64, f64) {
 /// Multi-piece Gauss-Newton foot of `p` on `net`, starting from `hint` (switching pieces if
 /// Newton crosses a knot line, and falling back to any piece whose padded box contains `p`).
 /// Returns `Some((u, v))` in `net.domain` ONLY when `||net(u, v) - p|| <= tol_3d`.
-fn invert_onto_net(
-    net: &SurfaceNet,
-    p: [f64; 3],
-    hint: (f64, f64),
-    tol_3d: f64,
-    pad: f64,
-) -> Option<(f64, f64)> {
-    let mut cur = (
-        clamp_bounds(hint.0, net.domain[0], net.domain[1]),
-        clamp_bounds(hint.1, net.domain[2], net.domain[3]),
-    );
+fn invert_onto_net(net: &SurfaceNet, p: [f64; 3], hint: (f64, f64), tol_3d: f64, pad: f64) -> Option<(f64, f64)> {
+    let mut cur = (clamp_bounds(hint.0, net.domain[0], net.domain[1]), clamp_bounds(hint.1, net.domain[2], net.domain[3]));
     for _ in 0..6 {
         let piece = find_piece_at(&net.pieces, cur.0, cur.1)?;
         let (du, dv) = (piece.u1 - piece.u0, piece.v1 - piece.v0);
@@ -2325,13 +1801,7 @@ fn invert_onto_net(
         let Some((b, _)) = cell_bounds(piece) else {
             continue;
         };
-        if p[0] < b[0] - pad
-            || p[0] > b[3] + pad
-            || p[1] < b[1] - pad
-            || p[1] > b[4] + pad
-            || p[2] < b[2] - pad
-            || p[2] > b[5] + pad
-        {
+        if p[0] < b[0] - pad || p[0] > b[3] + pad || p[1] < b[1] - pad || p[1] > b[4] + pad || p[2] < b[2] - pad || p[2] > b[5] + pad {
             continue;
         }
         if let Some(uv) = newton_on_piece(piece, p, tol_3d) {
@@ -2376,19 +1846,12 @@ fn bern_product_ratios(p1: usize, p2: usize) -> Option<Vec<BernRatio>> {
             #[allow(clippy::cast_precision_loss)]
             let to_f64 = |n: u128| {
                 let f = n as f64;
-                let bound = if n <= 1 << 53 {
-                    Ivl::from(f)
-                } else {
-                    Ivl::outward_ulp(f, f)
-                };
+                let bound = if n <= 1 << 53 { Ivl::from(f) } else { Ivl::outward_ulp(f, f) };
                 (f, bound)
             };
             let (numerator, num_bound) = to_f64(num);
             let (denominator, den_bound) = to_f64(ct);
-            out.push(BernRatio {
-                nearest: numerator / denominator,
-                bound: num_bound.div_ulp(den_bound),
-            });
+            out.push(BernRatio { nearest: numerator / denominator, bound: num_bound.div_ulp(den_bound) });
         }
     }
     Some(out)
@@ -2428,11 +1891,7 @@ fn derivative_hull_vectors(cell: &BezCell, dir: usize) -> Option<Vec<[f64; 3]>> 
                 for j in 0..=cell.dv {
                     let a = cell.c.get(i * (cell.dv + 1) + j)?;
                     let b = cell.c.get((i + 1) * (cell.dv + 1) + j)?;
-                    out.push([
-                        (b[0] - a[0]) * inv_w,
-                        (b[1] - a[1]) * inv_w,
-                        (b[2] - a[2]) * inv_w,
-                    ]);
+                    out.push([(b[0] - a[0]) * inv_w, (b[1] - a[1]) * inv_w, (b[2] - a[2]) * inv_w]);
                 }
             }
         } else {
@@ -2440,11 +1899,7 @@ fn derivative_hull_vectors(cell: &BezCell, dir: usize) -> Option<Vec<[f64; 3]>> 
                 for j in 0..cell.dv {
                     let a = cell.c.get(i * (cell.dv + 1) + j)?;
                     let b = cell.c.get(i * (cell.dv + 1) + j + 1)?;
-                    out.push([
-                        (b[0] - a[0]) * inv_w,
-                        (b[1] - a[1]) * inv_w,
-                        (b[2] - a[2]) * inv_w,
-                    ]);
+                    out.push([(b[0] - a[0]) * inv_w, (b[1] - a[1]) * inv_w, (b[2] - a[2]) * inv_w]);
                 }
             }
         }
@@ -2454,32 +1909,13 @@ fn derivative_hull_vectors(cell: &BezCell, dir: usize) -> Option<Vec<[f64; 3]>> 
     // Rational numerator `W * dH' - dW * H'` with origin shift `H' = H - O * W`.
     let first = cell.c.first()?;
     let origin = [first[0] / w0, first[1] / w0, first[2] / w0];
-    let shifted: Vec<[f64; 4]> = cell
-        .c
-        .iter()
-        .map(|h| {
-            [
-                h[0] - origin[0] * h[3],
-                h[1] - origin[1] * h[3],
-                h[2] - origin[2] * h[3],
-                h[3],
-            ]
-        })
-        .collect();
-    let (n_du, n_dv) = if dir == 0 {
-        (cell.du.checked_sub(1)?, cell.dv)
-    } else {
-        (cell.du, cell.dv.checked_sub(1)?)
-    };
+    let shifted: Vec<[f64; 4]> = cell.c.iter().map(|h| [h[0] - origin[0] * h[3], h[1] - origin[1] * h[3], h[2] - origin[2] * h[3], h[3]]).collect();
+    let (n_du, n_dv) = if dir == 0 { (cell.du.checked_sub(1)?, cell.dv) } else { (cell.du, cell.dv.checked_sub(1)?) };
     let mut dh: Vec<[f64; 4]> = Vec::new();
     for i in 0..=n_du {
         for j in 0..=n_dv {
             let a = shifted.get(i * (cell.dv + 1) + j)?;
-            let b = if dir == 0 {
-                shifted.get((i + 1) * (cell.dv + 1) + j)?
-            } else {
-                shifted.get(i * (cell.dv + 1) + j + 1)?
-            };
+            let b = if dir == 0 { shifted.get((i + 1) * (cell.dv + 1) + j)? } else { shifted.get(i * (cell.dv + 1) + j + 1)? };
             dh.push([b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]]);
         }
     }
@@ -2515,19 +1951,10 @@ fn derivative_hull_vectors(cell: &BezCell, dir: usize) -> Option<Vec<[f64; 3]>> 
 /// Extracts maximal counterclockwise axis-aligned boundary segments of the union of `Identical`
 /// cells in `cells[i][j]`.
 #[must_use]
-pub fn extract_coincident_boundary_segments(
-    u_grid: &[f64],
-    v_grid: &[f64],
-    cells: &[Vec<CellVerdict>],
-) -> Vec<GridSegment> {
+pub fn extract_coincident_boundary_segments(u_grid: &[f64], v_grid: &[f64], cells: &[Vec<CellVerdict>]) -> Vec<GridSegment> {
     let mu = u_grid.len().saturating_sub(1);
     let nv = v_grid.len().saturating_sub(1);
-    let is_id = |i: usize, j: usize| {
-        cells
-            .get(i)
-            .and_then(|r| r.get(j))
-            .is_some_and(|&v| v == CellVerdict::Identical)
-    };
+    let is_id = |i: usize, j: usize| cells.get(i).and_then(|r| r.get(j)).is_some_and(|&v| v == CellVerdict::Identical);
     let mut segs = Vec::new();
 
     // Bottom horizontal edges along v = v_grid[j], directed +u: cell (i, j) is Identical and
@@ -2546,10 +1973,7 @@ pub fn extract_coincident_boundary_segments(
                 i += 1;
             }
             if let (Some(&u_s), Some(&u_e)) = (u_grid.get(start_i), u_grid.get(i)) {
-                segs.push(GridSegment {
-                    start: (u_s, vj),
-                    end: (u_e, vj),
-                });
+                segs.push(GridSegment { start: (u_s, vj), end: (u_e, vj) });
             }
         }
     }
@@ -2572,10 +1996,7 @@ pub fn extract_coincident_boundary_segments(
                 j += 1;
             }
             if let (Some(&v_s), Some(&v_e)) = (v_grid.get(start_j), v_grid.get(j)) {
-                segs.push(GridSegment {
-                    start: (ui1, v_s),
-                    end: (ui1, v_e),
-                });
+                segs.push(GridSegment { start: (ui1, v_s), end: (ui1, v_e) });
             }
         }
     }
@@ -2598,10 +2019,7 @@ pub fn extract_coincident_boundary_segments(
                 i += 1;
             }
             if let (Some(&u_s), Some(&u_e)) = (u_grid.get(start_i), u_grid.get(i)) {
-                segs.push(GridSegment {
-                    start: (u_e, vj1),
-                    end: (u_s, vj1),
-                });
+                segs.push(GridSegment { start: (u_e, vj1), end: (u_s, vj1) });
             }
         }
     }
@@ -2622,10 +2040,7 @@ pub fn extract_coincident_boundary_segments(
                 j += 1;
             }
             if let (Some(&v_s), Some(&v_e)) = (v_grid.get(start_j), v_grid.get(j)) {
-                segs.push(GridSegment {
-                    start: (ui, v_e),
-                    end: (ui, v_s),
-                });
+                segs.push(GridSegment { start: (ui, v_e), end: (ui, v_s) });
             }
         }
     }
@@ -2639,25 +2054,9 @@ pub fn extract_coincident_boundary_segments(
 /// Proposes candidate axis-aligned affine sub-patch maps `A -> B` using deterministic probe
 /// points, bounding-box + normal-cone filtering, local Gauss-Newton, and 2x2 Jacobian
 /// factorization. Every proposed map MUST pass exact Bernstein certification in `certify_with_map`.
-fn propose_subpatch_maps(
-    a: &SurfaceNet,
-    b: &SurfaceNet,
-    mag: f64,
-    pad: f64,
-    [box_a, box_b]: [Option<&[[f64; 6]]>; 2],
-) -> Vec<AffineMap> {
+fn propose_subpatch_maps(a: &SurfaceNet, b: &SurfaceNet, mag: f64, pad: f64, [box_a, box_b]: [Option<&[[f64; 6]]>; 2]) -> Vec<AffineMap> {
     let mut out = Vec::new();
-    let probes = [
-        (0.5, 0.5),
-        (0.25, 0.25),
-        (0.75, 0.25),
-        (0.25, 0.75),
-        (0.75, 0.75),
-        (0.05, 0.5),
-        (0.95, 0.5),
-        (0.5, 0.05),
-        (0.5, 0.95),
-    ];
+    let probes = [(0.5, 0.5), (0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75), (0.05, 0.5), (0.95, 0.5), (0.5, 0.05), (0.5, 0.95)];
     let pt_tol = 1e-8 * mag.max(1.0);
 
     // Direction 1: probe points of B inverted onto A (handles B subset of A and overlaps).
@@ -2690,12 +2089,7 @@ fn propose_subpatch_maps(
             let Some((_, au_vec, av_vec)) = a.eval_with_derivs(u_star, v_star) else {
                 continue;
             };
-            if let Some(m) = map_from_jacobians(
-                (u_star, v_star),
-                (s_star, t_star),
-                (au_vec, av_vec),
-                (bs, bt),
-            ) {
+            if let Some(m) = map_from_jacobians((u_star, v_star), (s_star, t_star), (au_vec, av_vec), (bs, bt)) {
                 let refined = refine_and_snap_map(a, b, m, pt_tol);
                 push_unique_map(&mut out, refined);
             }
@@ -2732,12 +2126,7 @@ fn propose_subpatch_maps(
             let Some((_, bs, bt)) = b.eval_with_derivs(s_star, t_star) else {
                 continue;
             };
-            if let Some(m) = map_from_jacobians(
-                (u_star, v_star),
-                (s_star, t_star),
-                (au_vec, av_vec),
-                (bs, bt),
-            ) {
+            if let Some(m) = map_from_jacobians((u_star, v_star), (s_star, t_star), (au_vec, av_vec), (bs, bt)) {
                 let refined = refine_and_snap_map(a, b, m, pt_tol);
                 push_unique_map(&mut out, refined);
             }
@@ -2766,10 +2155,7 @@ fn map_from_jacobians(
     let solve_col = |rhs: [f64; 3]| -> (f64, f64) {
         let r0 = dot3(bs, rhs);
         let r1 = dot3(bt, rhs);
-        (
-            (g11 * r0 - g01 * r1) * inv_det,
-            (-g01 * r0 + g00 * r1) * inv_det,
-        )
+        ((g11 * r0 - g01 * r1) * inv_det, (-g01 * r0 + g00 * r1) * inv_det)
     };
     // Column 0 of M = d(s, t)/du; Column 1 of M = d(s, t)/dv.
     let (m00, m10) = solve_col(au_vec);
@@ -2791,26 +2177,14 @@ fn map_from_jacobians(
         let av = m11;
         let bu = s_star - au * u_star;
         let bv = t_star - av * v_star;
-        return Some(AffineMap {
-            swap_uv: false,
-            au,
-            bu,
-            av,
-            bv,
-        });
+        return Some(AffineMap { swap_uv: false, au, bu, av, bv });
     }
     if diag <= 1e-4 * anti && m01.abs() > 1e-12 && m10.abs() > 1e-12 {
         let av = m01;
         let au = m10;
         let bv = s_star - av * v_star;
         let bu = t_star - au * u_star;
-        return Some(AffineMap {
-            swap_uv: true,
-            au,
-            bu,
-            av,
-            bv,
-        });
+        return Some(AffineMap { swap_uv: true, au, bu, av, bv });
     }
     None
 }
@@ -2818,12 +2192,7 @@ fn map_from_jacobians(
 /// Refines a Jacobian-proposed affine map by snapping mapped domain endpoints to exact knots of
 /// `A` or `B` when they agree within `1e-10` of the domain width (eliminating 1e-13 drift from
 /// Jacobian estimation before exact Bernstein certification).
-fn refine_and_snap_map(
-    a: &SurfaceNet,
-    b: &SurfaceNet,
-    mut map: AffineMap,
-    pt_tol: f64,
-) -> AffineMap {
+fn refine_and_snap_map(a: &SurfaceNet, b: &SurfaceNet, mut map: AffineMap, pt_tol: f64) -> AffineMap {
     // First refine slopes/offsets via two interior points on the overlap if possible.
     if let Some(rect_b) = map.pullback_rect(b.domain) {
         let u0 = a.domain[0].max(rect_b[0]);
@@ -2844,9 +2213,7 @@ fn refine_and_snap_map(
                 let pa = find_piece_at(&a.pieces, u_guess, v_guess)?;
                 newton_on_piece_from(pa, p, u_guess, v_guess, pt_tol)
             };
-            if let (Some((ul_a, _)), Some((ur_a, _))) =
-                (invert_a_at_b(u_l, vm), invert_a_at_b(u_r, vm))
-            {
+            if let (Some((ul_a, _)), Some((ur_a, _))) = (invert_a_at_b(u_l, vm), invert_a_at_b(u_r, vm)) {
                 let du_a = ur_a - ul_a;
                 if du_a.abs() > 1e-12 * (u1 - u0) {
                     let (sl, tl) = orig.apply(u_l, vm);
@@ -2860,9 +2227,7 @@ fn refine_and_snap_map(
                     }
                 }
             }
-            if let (Some((_, vb_a)), Some((_, vt_a))) =
-                (invert_a_at_b(um, v_b), invert_a_at_b(um, v_t))
-            {
+            if let (Some((_, vb_a)), Some((_, vt_a))) = (invert_a_at_b(um, v_b), invert_a_at_b(um, v_t)) {
                 let dv_a = vt_a - vb_a;
                 if dv_a.abs() > 1e-12 * (v1 - v0) {
                     let (sb, tb) = orig.apply(um, v_b);
@@ -2880,13 +2245,7 @@ fn refine_and_snap_map(
     }
 
     // Snap pulled-back B domain endpoints onto exact knots of A when within 1e-10 relative.
-    let snap_axis = |b_lo: f64,
-                     b_hi: f64,
-                     a_knots: &[f64],
-                     a_span: f64,
-                     slope: f64,
-                     offset: f64|
-     -> (f64, f64) {
+    let snap_axis = |b_lo: f64, b_hi: f64, a_knots: &[f64], a_span: f64, slope: f64, offset: f64| -> (f64, f64) {
         let p0 = (b_lo - offset) / slope;
         let p1 = (b_hi - offset) / slope;
         let tol = 1e-10 * a_span.max(1.0);
@@ -2901,34 +2260,11 @@ fn refine_and_snap_map(
         }
         (slope, offset)
     };
-    let (bu_range, bv_range) = if map.swap_uv {
-        ((b.domain[2], b.domain[3]), (b.domain[0], b.domain[1]))
-    } else {
-        ((b.domain[0], b.domain[1]), (b.domain[2], b.domain[3]))
-    };
-    let (au, bu) = snap_axis(
-        bu_range.0,
-        bu_range.1,
-        &a.u_knots,
-        a.domain[1] - a.domain[0],
-        map.au,
-        map.bu,
-    );
-    let (av, bv) = snap_axis(
-        bv_range.0,
-        bv_range.1,
-        &a.v_knots,
-        a.domain[3] - a.domain[2],
-        map.av,
-        map.bv,
-    );
-    AffineMap {
-        swap_uv: map.swap_uv,
-        au,
-        bu,
-        av,
-        bv,
-    }
+    let (bu_range, bv_range) =
+        if map.swap_uv { ((b.domain[2], b.domain[3]), (b.domain[0], b.domain[1])) } else { ((b.domain[0], b.domain[1]), (b.domain[2], b.domain[3])) };
+    let (au, bu) = snap_axis(bu_range.0, bu_range.1, &a.u_knots, a.domain[1] - a.domain[0], map.au, map.bu);
+    let (av, bv) = snap_axis(bv_range.0, bv_range.1, &a.v_knots, a.domain[3] - a.domain[2], map.av, map.bv);
+    AffineMap { swap_uv: map.swap_uv, au, bu, av, bv }
 }
 
 fn snap_to_knot(x: f64, knots: &[f64], tol: f64) -> f64 {
@@ -2959,32 +2295,14 @@ fn push_unique_map(list: &mut Vec<AffineMap>, cand: AffineMap) {
 
 /// Checks whether `p` lies inside `piece`'s padded bounding box AND `±n_unit` is compatible with
 /// `piece`'s control-net normal cone (fast filter before running local Gauss-Newton).
-fn point_in_piece_box_and_normal(
-    piece: &BezCell,
-    cached_box: Option<&[f64; 6]>,
-    p: [f64; 3],
-    n_unit: [f64; 3],
-    pad: f64,
-) -> bool {
-    let Some(b) = cached_box
-        .copied()
-        .or_else(|| cell_bounds(piece).map(|(b, _)| b))
-    else {
+fn point_in_piece_box_and_normal(piece: &BezCell, cached_box: Option<&[f64; 6]>, p: [f64; 3], n_unit: [f64; 3], pad: f64) -> bool {
+    let Some(b) = cached_box.copied().or_else(|| cell_bounds(piece).map(|(b, _)| b)) else {
         return false;
     };
-    if p[0] < b[0] - pad
-        || p[0] > b[3] + pad
-        || p[1] < b[1] - pad
-        || p[1] > b[4] + pad
-        || p[2] < b[2] - pad
-        || p[2] > b[5] + pad
-    {
+    if p[0] < b[0] - pad || p[0] > b[3] + pad || p[1] < b[1] - pad || p[1] > b[4] + pad || p[2] < b[2] - pad || p[2] > b[5] + pad {
         return false;
     }
-    let (Some(gu), Some(gv)) = (
-        derivative_hull_vectors(piece, 0),
-        derivative_hull_vectors(piece, 1),
-    ) else {
+    let (Some(gu), Some(gv)) = (derivative_hull_vectors(piece, 0), derivative_hull_vectors(piece, 1)) else {
         return true;
     };
     // Build normal cone of cross products `a x b`; if all cross products lie in an open cone
@@ -3031,13 +2349,7 @@ fn newton_on_piece(piece: &BezCell, p: [f64; 3], pt_tol: f64) -> Option<(f64, f6
 }
 
 /// Local Gauss-Newton inversion of `p` onto `piece` starting from `(u_init, v_init)`.
-fn newton_on_piece_from(
-    piece: &BezCell,
-    p: [f64; 3],
-    u_init: f64,
-    v_init: f64,
-    pt_tol: f64,
-) -> Option<(f64, f64)> {
+fn newton_on_piece_from(piece: &BezCell, p: [f64; 3], u_init: f64, v_init: f64, pt_tol: f64) -> Option<(f64, f64)> {
     let (du, dv) = (piece.u1 - piece.u0, piece.v1 - piece.v0);
     if !(du > 0.0 && dv > 0.0) {
         return None;
@@ -3063,11 +2375,7 @@ fn newton_on_piece_from(
         let step_t = (-g01 * r0 + a00 * r1) / det;
         s += step_s;
         t += step_t;
-        if !(s.is_finite()
-            && t.is_finite()
-            && (-0.05..=1.05).contains(&s)
-            && (-0.05..=1.05).contains(&t))
-        {
+        if !(s.is_finite() && t.is_finite() && (-0.05..=1.05).contains(&s) && (-0.05..=1.05).contains(&t)) {
             return None;
         }
         if step_s.abs().max(step_t.abs()) < 1e-15 {
@@ -3080,11 +2388,7 @@ fn newton_on_piece_from(
     let s = clamp_bounds(s, 0.0, 1.0);
     let t = clamp_bounds(t, 0.0, 1.0);
     let (q, _, _) = eval_bez_cell(piece, s, t)?;
-    if norm3(sub3(q, p)) <= pt_tol {
-        Some((piece.u0 + s * du, piece.v0 + t * dv))
-    } else {
-        None
-    }
+    if norm3(sub3(q, p)) <= pt_tol { Some((piece.u0 + s * du, piece.v0 + t * dv)) } else { None }
 }
 
 // ---------------------------------------------------------------------------
@@ -3107,9 +2411,7 @@ fn eval_bez_cell(cell: &BezCell, s: f64, t: f64) -> Option<([f64; 3], [f64; 3], 
             let w0 = bi * bj;
             let ws = dbi * bj;
             let wt = bi * dbj;
-            for ((hc, (hsc, htc)), &cc) in
-                h.iter_mut().zip(hs.iter_mut().zip(ht.iter_mut())).zip(&c)
-            {
+            for ((hc, (hsc, htc)), &cc) in h.iter_mut().zip(hs.iter_mut().zip(ht.iter_mut())).zip(&c) {
                 *hc += w0 * cc;
                 *hsc += ws * cc;
                 *htc += wt * cc;
@@ -3121,16 +2423,8 @@ fn eval_bez_cell(cell: &BezCell, s: f64, t: f64) -> Option<([f64; 3], [f64; 3], 
     }
     let inv_w = 1.0 / h[3];
     let p = [h[0] * inv_w, h[1] * inv_w, h[2] * inv_w];
-    let ds = [
-        (hs[0] - p[0] * hs[3]) * inv_w,
-        (hs[1] - p[1] * hs[3]) * inv_w,
-        (hs[2] - p[2] * hs[3]) * inv_w,
-    ];
-    let dt = [
-        (ht[0] - p[0] * ht[3]) * inv_w,
-        (ht[1] - p[1] * ht[3]) * inv_w,
-        (ht[2] - p[2] * ht[3]) * inv_w,
-    ];
+    let ds = [(hs[0] - p[0] * hs[3]) * inv_w, (hs[1] - p[1] * hs[3]) * inv_w, (hs[2] - p[2] * hs[3]) * inv_w];
+    let dt = [(ht[0] - p[0] * ht[3]) * inv_w, (ht[1] - p[1] * ht[3]) * inv_w, (ht[2] - p[2] * ht[3]) * inv_w];
     Some((p, ds, dt))
 }
 
@@ -3144,11 +2438,7 @@ fn bernstein_and_deriv(n: usize, t: f64) -> Option<(Vec<f64>, Vec<f64>)> {
         if k == n {
             let mut left = 0.0;
             for (i, d) in db.iter_mut().enumerate() {
-                let right = if i < n {
-                    b.get(i).copied().unwrap_or(0.0)
-                } else {
-                    0.0
-                };
+                let right = if i < n { b.get(i).copied().unwrap_or(0.0) } else { 0.0 };
                 #[allow(clippy::cast_precision_loss)]
                 {
                     *d = (n as f64) * (left - right);
@@ -3175,13 +2465,7 @@ pub fn restrict_cell(cell: &BezCell, cu0: f64, cu1: f64, cv0: f64, cv1: f64) -> 
 
 /// Outward de Casteljau restriction for a Tier-2 source cell: rounds low endpoints downward and
 /// high endpoints upward so the returned cell covers a superset of `[cu0, cu1] x [cv0, cv1]`.
-fn restrict_cell_outward(
-    cell: &BezCell,
-    cu0: f64,
-    cu1: f64,
-    cv0: f64,
-    cv1: f64,
-) -> Option<BezCell> {
+fn restrict_cell_outward(cell: &BezCell, cu0: f64, cu1: f64, cv0: f64, cv1: f64) -> Option<BezCell> {
     restrict_cell_mode(cell, cu0, cu1, cv0, cv1, 1)
 }
 
@@ -3192,14 +2476,7 @@ fn restrict_cell_inward(cell: &BezCell, cu0: f64, cu1: f64, cv0: f64, cv1: f64) 
 }
 
 /// Mode: `0` = nearest, `+1` = outward (superset), `-1` = inward (subset). Zero `1e-13` snapping.
-fn restrict_cell_mode(
-    cell: &BezCell,
-    cu0: f64,
-    cu1: f64,
-    cv0: f64,
-    cv1: f64,
-    mode: i8,
-) -> Option<BezCell> {
+fn restrict_cell_mode(cell: &BezCell, cu0: f64, cu1: f64, cv0: f64, cv1: f64, mode: i8) -> Option<BezCell> {
     let (du_span, dv_span) = (cell.u1 - cell.u0, cell.v1 - cell.v0);
     if !(du_span > 0.0 && dv_span > 0.0 && cu0 < cu1 && cv0 < cv1) {
         return None;
@@ -3237,9 +2514,7 @@ fn restrict_cell_mode(
     }
     // An actual subinterval can round to the entire normalized axis. Do not
     // relabel the original control net with new endpoints and zero error.
-    if (s0 == 0.0 && s1 == 1.0 && (cu0 != cell.u0 || cu1 != cell.u1))
-        || (t0 == 0.0 && t1 == 1.0 && (cv0 != cell.v0 || cv1 != cell.v1))
-    {
+    if (s0 == 0.0 && s1 == 1.0 && (cu0 != cell.u0 || cu1 != cell.u1)) || (t0 == 0.0 && t1 == 1.0 && (cv0 != cell.v0 || cv1 != cell.v1)) {
         return None;
     }
     let mut out = cell.clone();
@@ -3270,11 +2545,7 @@ fn restrict_cell_dir(cell: &BezCell, dir: usize, lo: f64, hi: f64) -> Option<Bez
         let x = clamp_bounds((hi - lo) / (1.0 - lo), 0.0, 1.0);
         Some(split_cell_dir(&right, dir, x)?.0)
     } else {
-        let left = if hi < 1.0 {
-            split_cell_dir(cell, dir, hi)?.0
-        } else {
-            cell.clone()
-        };
+        let left = if hi < 1.0 { split_cell_dir(cell, dir, hi)?.0 } else { cell.clone() };
         if lo <= 0.0 {
             return Some(left);
         }
@@ -3288,13 +2559,7 @@ fn restrict_cell_dir(cell: &BezCell, dir: usize, lo: f64, hi: f64) -> Option<Bez
 fn split_cell_dir(cell: &BezCell, dir: usize, x: f64) -> Option<(BezCell, BezCell)> {
     let (du, dv) = (cell.du, cell.dv);
     let (n, m) = if dir == 0 { (du, dv) } else { (dv, du) };
-    let idx = |i: usize, j: usize| -> usize {
-        if dir == 0 {
-            i * (dv + 1) + j
-        } else {
-            j * (dv + 1) + i
-        }
-    };
+    let idx = |i: usize, j: usize| -> usize { if dir == 0 { i * (dv + 1) + j } else { j * (dv + 1) + i } };
     let unit_w = cell.err_w == 0.0 && cell.c.iter().all(|h| h[3] == 1.0);
     let mut left = vec![[0.0_f64; 4]; cell.c.len()];
     let mut right = vec![[0.0_f64; 4]; cell.c.len()];
@@ -3325,12 +2590,7 @@ fn split_cell_dir(cell: &BezCell, dir: usize, x: f64) -> Option<(BezCell, BezCel
                 let a = *work.get(i)?;
                 let b = *work.get(i + 1)?;
                 let slot = work.get_mut(i)?;
-                for ((s, &av), &bv) in slot
-                    .iter_mut()
-                    .take(3)
-                    .zip(a.iter().take(3))
-                    .zip(b.iter().take(3))
-                {
+                for ((s, &av), &bv) in slot.iter_mut().take(3).zip(a.iter().take(3)).zip(b.iter().take(3)) {
                     *s = ox * av + x * bv;
                 }
                 slot[3] = if unit_w { 1.0 } else { ox * a[3] + x * b[3] };
@@ -3338,28 +2598,8 @@ fn split_cell_dir(cell: &BezCell, dir: usize, x: f64) -> Option<(BezCell, BezCel
         }
     }
     Some((
-        BezCell {
-            u0: cell.u0,
-            u1: cell.u1,
-            v0: cell.v0,
-            v1: cell.v1,
-            du,
-            dv,
-            c: left,
-            err_xyz,
-            err_w,
-        },
-        BezCell {
-            u0: cell.u0,
-            u1: cell.u1,
-            v0: cell.v0,
-            v1: cell.v1,
-            du,
-            dv,
-            c: right,
-            err_xyz,
-            err_w,
-        },
+        BezCell { u0: cell.u0, u1: cell.u1, v0: cell.v0, v1: cell.v1, du, dv, c: left, err_xyz, err_w },
+        BezCell { u0: cell.u0, u1: cell.u1, v0: cell.v0, v1: cell.v1, du, dv, c: right, err_xyz, err_w },
     ))
 }
 
@@ -3405,11 +2645,7 @@ impl AxisExtraction {
         if !(start.is_finite() && end.is_finite()) || start >= end {
             return None;
         }
-        let mut values: Vec<_> = knots
-            .iter()
-            .copied()
-            .filter(|&t| t >= start && t <= end)
-            .collect();
+        let mut values: Vec<_> = knots.iter().copied().filter(|&t| t >= start && t <= end).collect();
         values.sort_by(f64::total_cmp);
         values.dedup();
         let mut insertions = Vec::new();
@@ -3445,20 +2681,10 @@ impl AxisExtraction {
                 }
             }
         }
-        Some(Self {
-            input_count,
-            insertions,
-            spans,
-        })
+        Some(Self { input_count, insertions, spans })
     }
 
-    fn apply(
-        &self,
-        input: Vec<[f64; 4]>,
-        init_xyz: f64,
-        init_w: f64,
-        unit: bool,
-    ) -> Option<Vec<CurveSpan>> {
+    fn apply(&self, input: Vec<[f64; 4]>, init_xyz: f64, init_w: f64, unit: bool) -> Option<Vec<CurveSpan>> {
         if input.len() != self.input_count {
             return None;
         }
@@ -3466,13 +2692,7 @@ impl AxisExtraction {
         // Already in Bézier form: no arithmetic, no error arrays, no knot insertion.
         if self.insertions.is_empty() {
             for &(lo, hi, t0, t1) in &self.spans {
-                spans.push(CurveSpan {
-                    t0,
-                    t1,
-                    points: input.get(lo..hi)?.to_vec(),
-                    err_xyz: init_xyz,
-                    err_w: init_w,
-                });
+                spans.push(CurveSpan { t0, t1, points: input.get(lo..hi)?.to_vec(), err_xyz: init_xyz, err_w: init_w });
             }
             return Some(spans);
         }
@@ -3495,24 +2715,10 @@ impl AxisExtraction {
                     *hk = (1.0 - alpha) * ak + alpha * bk;
                     mag = mag.max(ak.abs() + bk.abs());
                 }
-                h[3] = if unit {
-                    1.0
-                } else {
-                    (1.0 - alpha) * a[3] + alpha * b[3]
-                };
-                let ex = next_up(
-                    ea_x.max(eb_x) + next_up(12.0 * f64::EPSILON * mag + f64::MIN_POSITIVE),
-                );
-                let ew = if unit {
-                    0.0
-                } else {
-                    next_up(
-                        ea_w.max(eb_w)
-                            + next_up(
-                                12.0 * f64::EPSILON * (a[3].abs() + b[3].abs()) + f64::MIN_POSITIVE,
-                            ),
-                    )
-                };
+                h[3] = if unit { 1.0 } else { (1.0 - alpha) * a[3] + alpha * b[3] };
+                let ex = next_up(ea_x.max(eb_x) + next_up(12.0 * f64::EPSILON * mag + f64::MIN_POSITIVE));
+                let ew =
+                    if unit { 0.0 } else { next_up(ea_w.max(eb_w) + next_up(12.0 * f64::EPSILON * (a[3].abs() + b[3].abs()) + f64::MIN_POSITIVE)) };
                 *work.get_mut(i)? = (h, ex, ew);
             }
         }
@@ -3525,13 +2731,7 @@ impl AxisExtraction {
                 err_xyz = err_xyz.max(ex);
                 err_w = err_w.max(ew);
             }
-            spans.push(CurveSpan {
-                t0,
-                t1,
-                points,
-                err_xyz,
-                err_w,
-            });
+            spans.push(CurveSpan { t0, t1, points, err_xyz, err_w });
         }
         Some(spans)
     }
@@ -3545,14 +2745,7 @@ fn knot_merge_eps(lo: f64, hi: f64) -> f64 {
     64.0 * f64::EPSILON * scale
 }
 
-fn build_common_grid_checked(
-    lo: f64,
-    hi: f64,
-    pieces_a: &[BezCell],
-    pieces_b: &[BezCell],
-    is_u: bool,
-    eps: f64,
-) -> (Vec<f64>, bool) {
+fn build_common_grid_checked(lo: f64, hi: f64, pieces_a: &[BezCell], pieces_b: &[BezCell], is_u: bool, eps: f64) -> (Vec<f64>, bool) {
     let mut raw = vec![lo, hi];
     let mut dropped_or_merged = false;
     for p in pieces_a.iter().chain(pieces_b.iter()) {
@@ -3598,10 +2791,7 @@ fn build_common_grid_checked(
 }
 
 fn find_piece_at(pieces: &[BezCell], u: f64, v: f64) -> Option<&BezCell> {
-    if let Some(p) = pieces
-        .iter()
-        .find(|p| p.u0 <= u && u <= p.u1 && p.v0 <= v && v <= p.v1)
-    {
+    if let Some(p) = pieces.iter().find(|p| p.u0 <= u && u <= p.u1 && p.v0 <= v && v <= p.v1) {
         return Some(p);
     }
     // Nearest piece fallback for 1-ulp boundary drift.
@@ -3644,21 +2834,14 @@ fn net_bounds(pieces: &[BezCell]) -> Option<([f64; 6], f64)> {
     net_bounds_with(pieces, |_| {})
 }
 
-fn net_bounds_with(
-    pieces: &[BezCell],
-    mut seen_piece: impl FnMut([f64; 6]),
-) -> Option<([f64; 6], f64)> {
+fn net_bounds_with(pieces: &[BezCell], mut seen_piece: impl FnMut([f64; 6])) -> Option<([f64; 6], f64)> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     let mut mag = 0.0_f64;
     for p in pieces {
         let (b, m) = cell_bounds(p)?;
         seen_piece(b);
-        for ((l, u), (&bl, &bh)) in lo
-            .iter_mut()
-            .zip(hi.iter_mut())
-            .zip(b.iter().take(3).zip(b.iter().skip(3)))
-        {
+        for ((l, u), (&bl, &bh)) in lo.iter_mut().zip(hi.iter_mut()).zip(b.iter().take(3).zip(b.iter().skip(3))) {
             *l = l.min(bl);
             *u = u.max(bh);
         }
@@ -3671,12 +2854,7 @@ fn net_bounds_with(
 }
 
 fn boxes_disjoint(a: &[f64; 6], b: &[f64; 6], pad: f64) -> bool {
-    a[3] + pad < b[0]
-        || b[3] + pad < a[0]
-        || a[4] + pad < b[1]
-        || b[4] + pad < a[1]
-        || a[5] + pad < b[2]
-        || b[5] + pad < a[2]
+    a[3] + pad < b[0] || b[3] + pad < a[0] || a[4] + pad < b[1] || b[4] + pad < a[1] || a[5] + pad < b[2] || b[5] + pad < a[2]
 }
 
 fn clamp_bounds(x: f64, lo: f64, hi: f64) -> f64 {
@@ -3706,11 +2884,7 @@ fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 fn norm3(a: [f64; 3]) -> f64 {
@@ -3746,10 +2920,7 @@ mod tests {
         let pad = 1024.0 * f64::EPSILON * mag;
         let original = propose_subpatch_maps(&a, &b, mag, pad, [None; 2]);
         let cached = propose_subpatch_maps(&a, &b, mag, pad, [Some(&box_a), Some(&box_b)]);
-        assert!(
-            !original.is_empty(),
-            "the fixture must propose a subpatch map"
-        );
+        assert!(!original.is_empty(), "the fixture must propose a subpatch map");
         assert_eq!(original, cached);
     }
 
@@ -3759,12 +2930,7 @@ mod tests {
         // P1 and P2 into the shared tip of both spans at exactly 1/2.
         let k = [0., 0., 0., 0.5, 1., 1., 1.];
         let plan = AxisExtraction::new(&k, 2, 4).unwrap();
-        let poles = vec![
-            [0., 1., 0., 1.],
-            [2., 2., 0., 2.],
-            [6., 4., 0., 4.],
-            [8., 8., 0., 8.],
-        ];
+        let poles = vec![[0., 1., 0., 1.], [2., 2., 0., 2.], [6., 4., 0., 4.], [8., 8., 0., 8.]];
         let a = plan.apply(poles.clone(), 0., 0., false).unwrap();
         let b = plan.apply(poles, 2., 3., false).unwrap();
         for row in [&a, &b] {
@@ -3786,11 +2952,7 @@ mod tests {
             let outcomes = [code % 3, code / 3 % 3, code / 9 % 3, code / 27 % 3];
             let original = outcomes.into_iter().find(|&v| v != 0) == Some(2);
             for mask in 0usize..16 {
-                if outcomes
-                    .iter()
-                    .enumerate()
-                    .any(|(i, &v)| v == 2 && (mask & (1 << i)) != 0)
-                {
+                if outcomes.iter().enumerate().any(|(i, &v)| v == 2 && (mask & (1 << i)) != 0) {
                     continue;
                 }
                 let mut deferred = Vec::new();
@@ -3799,9 +2961,7 @@ mod tests {
                     if (mask & (1 << i)) != 0 {
                         deferred.push(v);
                     } else if v != 0 {
-                        result = Some(p8_restore_prefix(v, v == 2, &deferred, |&v| {
-                            (v != 0).then_some(v)
-                        }));
+                        result = Some(p8_restore_prefix(v, v == 2, &deferred, |&v| (v != 0).then_some(v)));
                         break;
                     }
                 }
@@ -3811,47 +2971,17 @@ mod tests {
     }
 
     /// Builds a non-rational clamped B-spline surface from grid `pts[i][j]` (`nu x nv`).
-    fn make_nurb(
-        p: usize,
-        q: usize,
-        u_knots: Vec<f64>,
-        v_knots: Vec<f64>,
-        pts: Vec<Vec<[f64; 3]>>,
-    ) -> NurbSurface {
-        let net: Vec<Vec<CPoint>> = pts
-            .into_iter()
-            .map(|row| {
-                row.into_iter()
-                    .map(|[x, y, z]| CPoint { x, y, z, w: NOW })
-                    .collect()
-            })
-            .collect();
+    fn make_nurb(p: usize, q: usize, u_knots: Vec<f64>, v_knots: Vec<f64>, pts: Vec<Vec<[f64; 3]>>) -> NurbSurface {
+        let net: Vec<Vec<CPoint>> = pts.into_iter().map(|row| row.into_iter().map(|[x, y, z]| CPoint { x, y, z, w: NOW }).collect()).collect();
         NurbSurface::new(net, p, q, u_knots, v_knots).unwrap()
     }
 
     /// Builds a rational clamped B-spline surface from Cartesian poles and positive weights.
-    fn make_rat_nurb(
-        p: usize,
-        q: usize,
-        u_knots: Vec<f64>,
-        v_knots: Vec<f64>,
-        pts: Vec<Vec<[f64; 3]>>,
-        weights: Vec<Vec<f64>>,
-    ) -> NurbSurface {
+    fn make_rat_nurb(p: usize, q: usize, u_knots: Vec<f64>, v_knots: Vec<f64>, pts: Vec<Vec<[f64; 3]>>, weights: Vec<Vec<f64>>) -> NurbSurface {
         let net: Vec<Vec<CPoint>> = pts
             .into_iter()
             .zip(weights)
-            .map(|(prow, wrow)| {
-                prow.into_iter()
-                    .zip(wrow)
-                    .map(|([x, y, z], w)| CPoint {
-                        x: x * w,
-                        y: y * w,
-                        z: z * w,
-                        w,
-                    })
-                    .collect()
-            })
+            .map(|(prow, wrow)| prow.into_iter().zip(wrow).map(|([x, y, z], w)| CPoint { x: x * w, y: y * w, z: z * w, w }).collect())
             .collect();
         NurbSurface::new(net, p, q, u_knots, v_knots).unwrap()
     }
@@ -3865,10 +2995,7 @@ mod tests {
             let x = -10.0 + 4.0 * f64::from(i);
             for j in 0..5 {
                 let y = -8.0 + 4.0 * f64::from(j);
-                let z = 3.0
-                    + 1.5 * det::sin(0.25 * x + 0.1 * y)
-                    + 0.7 * det::cos(0.3 * y - 0.15 * x)
-                    + 0.02 * x * y;
+                let z = 3.0 + 1.5 * det::sin(0.25 * x + 0.1 * y) + 0.7 * det::cos(0.3 * y - 0.15 * x) + 0.02 * x * y;
                 row.push([x, y, z]);
             }
             pts.push(row);
@@ -3925,8 +3052,7 @@ mod tests {
         for swap_uv in [false, true] {
             for flip_u in [false, true] {
                 for flip_v in [false, true] {
-                    let b =
-                        transform_nurb_dihedral(&a, swap_uv, flip_u, flip_v, 2.5, 3.0, 0.5, -7.0);
+                    let b = transform_nurb_dihedral(&a, swap_uv, flip_u, flip_v, 2.5, 3.0, 0.5, -7.0);
                     assert_eq!(
                         certify_nurbs_full_coincidence(&a, &b, true),
                         Some(true),
@@ -3962,31 +3088,13 @@ mod tests {
             pts.push(prow);
             ws.push(wrow);
         }
-        let a = make_rat_nurb(
-            3,
-            3,
-            u_knots.clone(),
-            v_knots.clone(),
-            pts.clone(),
-            ws.clone(),
-        );
+        let a = make_rat_nurb(3, 3, u_knots.clone(), v_knots.clone(), pts.clone(), ws.clone());
         // Scale all weights by exact dyadic 3.5, elevate u-degree 3->4, swap u<->v, flip u, remap knots.
-        let ws_scaled: Vec<Vec<f64>> = ws
-            .iter()
-            .map(|r| r.iter().map(|&w| 3.5 * w).collect())
-            .collect();
+        let ws_scaled: Vec<Vec<f64>> = ws.iter().map(|r| r.iter().map(|&w| 3.5 * w).collect()).collect();
         let b_scaled = make_rat_nurb(3, 3, u_knots, v_knots, pts, ws_scaled);
-        let b_elev = crate::nurbs::srf_tool::p2::elevate_degree(
-            &b_scaled,
-            1,
-            crate::nurbs::srf_basic::Direction::U,
-        )
-        .unwrap();
+        let b_elev = crate::nurbs::srf_tool::p2::elevate_degree(&b_scaled, 1, crate::nurbs::srf_basic::Direction::U).unwrap();
         let b_swapped = transform_nurb_dihedral(&b_elev, true, true, false, 3.0, -2.0, 0.5, 4.0);
-        assert_eq!(
-            certify_nurbs_full_coincidence(&a, &b_swapped, true),
-            Some(true)
-        );
+        assert_eq!(certify_nurbs_full_coincidence(&a, &b_swapped, true), Some(true));
     }
 
     #[test]
@@ -4008,21 +3116,9 @@ mod tests {
             pts.push(row);
         }
         let a = make_nurb(3, 3, u_knots, v_knots, pts);
-        let sub = crate::nurbs::srf_tool::p1::extract_patch(
-            &a,
-            crate::nurbs::geom::Rectangle {
-                ul: 0.0,
-                ur: 0.5,
-                vb: 1.0,
-                vt: 1.5,
-            },
-        )
-        .unwrap();
+        let sub = crate::nurbs::srf_tool::p1::extract_patch(&a, crate::nurbs::geom::Rectangle { ul: 0.0, ur: 0.5, vb: 1.0, vt: 1.5 }).unwrap();
         let sub_reparam = transform_nurb_dihedral(&sub, true, true, false, 1.0, 5.0, 2.0, -3.0);
-        assert_eq!(
-            certify_nurbs_full_coincidence(&a, &sub_reparam, false),
-            Some(true)
-        );
+        assert_eq!(certify_nurbs_full_coincidence(&a, &sub_reparam, false), Some(true));
         // A proper sub-patch must NOT certify as `whole_surface == true`.
         assert_eq!(certify_nurbs_full_coincidence(&a, &sub_reparam, true), None);
 
@@ -4043,22 +3139,10 @@ mod tests {
             pts_nd.push(row);
         }
         let a_nd = make_nurb(3, 3, u_nd, v_nd, pts_nd);
-        let sub_nd = crate::nurbs::srf_tool::p1::extract_patch(
-            &a_nd,
-            crate::nurbs::geom::Rectangle {
-                ul: 0.25,
-                ur: 0.75,
-                vb: 1.25,
-                vt: 1.75,
-            },
-        )
-        .unwrap();
-        let sub_nd_reparam =
-            transform_nurb_dihedral(&sub_nd, true, true, false, 1.0, 5.0, 2.0, -3.0);
-        assert_eq!(
-            certify_nurbs_full_coincidence(&a_nd, &sub_nd_reparam, false),
-            None
-        );
+        let sub_nd =
+            crate::nurbs::srf_tool::p1::extract_patch(&a_nd, crate::nurbs::geom::Rectangle { ul: 0.25, ur: 0.75, vb: 1.25, vt: 1.75 }).unwrap();
+        let sub_nd_reparam = transform_nurb_dihedral(&sub_nd, true, true, false, 1.0, 5.0, 2.0, -3.0);
+        assert_eq!(certify_nurbs_full_coincidence(&a_nd, &sub_nd_reparam, false), None);
         let bound = certify_nurbs_within_tolerance(&a_nd, &sub_nd_reparam, 1e-12, false).unwrap();
         assert!(bound <= 1e-12, "expected tight Tier-2 bound, got {bound:e}");
     }
@@ -4112,10 +3196,7 @@ mod tests {
         assert_eq!(segs.len(), 4);
         // Must contain the exact peel line u = 0.5 running from (0.5, 0.0) to (0.5, 1.0).
         assert!(segs.iter().any(|s| {
-            (s.start.0 - 0.5).abs() < 1e-12
-                && (s.end.0 - 0.5).abs() < 1e-12
-                && (s.start.1 - 0.0).abs() < 1e-12
-                && (s.end.1 - 1.0).abs() < 1e-12
+            (s.start.0 - 0.5).abs() < 1e-12 && (s.end.0 - 0.5).abs() < 1e-12 && (s.start.1 - 0.0).abs() < 1e-12 && (s.end.1 - 1.0).abs() < 1e-12
         }));
     }
 
@@ -4128,25 +3209,14 @@ mod tests {
         let uk = vec![0.0, 0.0, 0.25, 0.75, 1.0, 1.0];
         let vk = vec![0.0, 0.0, 1.0, 1.0];
         let make = |z: [f64; 4]| {
-            let rows = u
-                .into_iter()
-                .zip(z)
-                .map(|(x, h)| vec![[x, 0.0, h], [x, 1.0, h]])
-                .collect();
+            let rows = u.into_iter().zip(z).map(|(x, h)| vec![[x, 0.0, h], [x, 1.0, h]]).collect();
             make_nurb(1, 1, uk.clone(), vk.clone(), rows)
         };
         let a = SurfaceNet::from_nurb(&make([0.0; 4])).unwrap();
         let b = SurfaceNet::from_nurb(&make([1.0, 0.0, 0.0, 1.0])).unwrap();
         let cert = certify_bspline_coincidence_exact(&a, &b).unwrap();
         assert!(cert.fully_resolved());
-        assert_eq!(
-            cert.cells,
-            [
-                vec![CellVerdict::GraphPeelApart],
-                vec![CellVerdict::Identical],
-                vec![CellVerdict::GraphPeelApart],
-            ]
-        );
+        assert_eq!(cert.cells, [vec![CellVerdict::GraphPeelApart], vec![CellVerdict::Identical], vec![CellVerdict::GraphPeelApart],]);
     }
 
     #[test]
@@ -4209,10 +3279,7 @@ mod tests {
         // Separate tolerance-proximity certifier accepts at tol = 1e-5 (true sup = 5e-6) and
         // rejects at tol = 4e-6 (< 5e-6)!
         let bound = certify_nurbs_within_tolerance(&qa, &qb, 1e-5, true).unwrap();
-        assert!(
-            (0.49e-5..=1e-5).contains(&bound),
-            "expected tight upper bound in [5e-6, 1e-5], got {bound:e}"
-        );
+        assert!((0.49e-5..=1e-5).contains(&bound), "expected tight upper bound in [5e-6, 1e-5], got {bound:e}");
         assert!(certify_nurbs_within_tolerance(&qa, &qb, 4e-6, true).is_none());
     }
 
@@ -4243,34 +3310,8 @@ mod tests {
         let uk = vec![0.0, 0.0, 1.0, 1.0];
         let vk = vec![0.0, 0.0, 1.0, 1.0];
         let net_bad = vec![
-            vec![
-                CPoint {
-                    x: 0.0,
-                    y: 0.0,
-                    z: 0.0,
-                    w: 1.0,
-                },
-                CPoint {
-                    x: 0.0,
-                    y: 1.0,
-                    z: 0.0,
-                    w: -0.5,
-                },
-            ],
-            vec![
-                CPoint {
-                    x: 1.0,
-                    y: 0.0,
-                    z: 0.0,
-                    w: 1.0,
-                },
-                CPoint {
-                    x: 1.0,
-                    y: 1.0,
-                    z: 0.0,
-                    w: 1.0,
-                },
-            ],
+            vec![CPoint { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, CPoint { x: 0.0, y: 1.0, z: 0.0, w: -0.5 }],
+            vec![CPoint { x: 1.0, y: 0.0, z: 0.0, w: 1.0 }, CPoint { x: 1.0, y: 1.0, z: 0.0, w: 1.0 }],
         ];
         if let Ok(bad_nurb) = NurbSurface::new(net_bad, 1, 1, uk, vk) {
             assert!(SurfaceNet::from_nurb(&bad_nurb).is_none());
@@ -4302,10 +3343,7 @@ mod tests {
     fn p0_tier1_exact_identity_and_extreme_gauges() {
         let k1 = vec![0.0, 0.0, 1.0, 1.0];
         let shift_38 = det::powi(2.0, -38);
-        let pts_a1 = vec![
-            vec![[1000.0, 0.0, 0.0], [1000.0, 1.0, 0.0]],
-            vec![[1001.0, 0.0, 0.0], [1001.0, 1.0, 0.0]],
-        ];
+        let pts_a1 = vec![vec![[1000.0, 0.0, 0.0], [1000.0, 1.0, 0.0]], vec![[1001.0, 0.0, 0.0], [1001.0, 1.0, 0.0]]];
         let pts_b1 = vec![
             vec![[1000.0 + shift_38, 0.0, 0.0], [1000.0 + shift_38, 1.0, 0.0]],
             vec![[1001.0 + shift_38, 0.0, 0.0], [1001.0 + shift_38, 1.0, 0.0]],
@@ -4322,19 +3360,10 @@ mod tests {
             1,
             k1.clone(),
             k1.clone(),
-            vec![
-                vec![[16384.0, 0.0, 0.0], [16384.0, 3.0, 0.0]],
-                vec![[16387.0, 0.0, 0.0], [16387.0, 3.0, 0.0]],
-            ],
+            vec![vec![[16384.0, 0.0, 0.0], [16384.0, 3.0, 0.0]], vec![[16387.0, 0.0, 0.0], [16387.0, 3.0, 0.0]]],
         );
         let k3 = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
-        let pts_b2: Vec<Vec<[f64; 3]>> = (0..4)
-            .map(|i| {
-                (0..4)
-                    .map(|j| [16384.0 + f64::from(i) + shift_30, f64::from(j), 0.0])
-                    .collect()
-            })
-            .collect();
+        let pts_b2: Vec<Vec<[f64; 3]>> = (0..4).map(|i| (0..4).map(|j| [16384.0 + f64::from(i) + shift_30, f64::from(j), 0.0]).collect()).collect();
         let b2 = make_nurb(3, 3, k3.clone(), k3, pts_b2);
         assert_eq!(certify_nurbs_full_coincidence(&a2, &b2, true), None);
         assert_eq!(certify_nurbs_full_coincidence(&a2, &b2, false), None);
@@ -4342,10 +3371,7 @@ mod tests {
         // Extreme homogeneous gauges 2^600 and 2^-600 on identical bilinear patches.
         for exp in [600_i32, -600_i32] {
             let g = det::powi(2.0, exp);
-            let pts = vec![
-                vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-                vec![[2.0, 0.0, 0.0], [2.0, 1.0, 0.0]],
-            ];
+            let pts = vec![vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]], vec![[2.0, 0.0, 0.0], [2.0, 1.0, 0.0]]];
             let ws = vec![vec![g, g], vec![g, g]];
             let sa = make_rat_nurb(1, 1, k1.clone(), k1.clone(), pts.clone(), ws.clone());
             let sb = make_rat_nurb(1, 1, k1.clone(), k1.clone(), pts, ws);
@@ -4383,10 +3409,7 @@ mod tests {
         let sb = make_nurb(3, 1, uk, vk.clone(), pts_b);
         let na = SurfaceNet::from_nurb(&sa).unwrap();
         let nb = SurfaceNet::from_nurb(&sb).unwrap();
-        assert!(
-            certify_bspline_coincidence(&na, &nb).is_none(),
-            "offset C^2 peel with crossing at u=1/16 must NEVER certify exact coincidence"
-        );
+        assert!(certify_bspline_coincidence(&na, &nb).is_none(), "offset C^2 peel with crossing at u=1/16 must NEVER certify exact coincidence");
 
         // 2. Overhang fixture.
         let d_oh = det::powi(2.0, -38);
@@ -4403,14 +3426,8 @@ mod tests {
             vec![[1024.5 - d_oh, 0.0, 0.0], [1024.5 - d_oh, 1.0, 0.0]],
             vec![[1024.75 - d_oh, 0.0, 0.0], [1024.75 - d_oh, 1.0, 0.0]],
             vec![[1025.0 - d_oh, 0.0, 0.0], [1025.0 - d_oh, 1.0, 0.0]],
-            vec![
-                [1025.25 - d_oh, 0.0, -0.125 * d_oh],
-                [1025.25 - d_oh, 1.0, -0.125 * d_oh],
-            ],
-            vec![
-                [1025.5 - d_oh, 0.0, 0.25 * (1.0 - d_oh)],
-                [1025.5 - d_oh, 1.0, 0.25 * (1.0 - d_oh)],
-            ],
+            vec![[1025.25 - d_oh, 0.0, -0.125 * d_oh], [1025.25 - d_oh, 1.0, -0.125 * d_oh]],
+            vec![[1025.5 - d_oh, 0.0, 0.25 * (1.0 - d_oh)], [1025.5 - d_oh, 1.0, 0.25 * (1.0 - d_oh)]],
         ];
         let oa = make_nurb(2, 1, ka, vk.clone(), pa);
         let ob = make_nurb(2, 1, kb, vk.clone(), pb);
@@ -4426,10 +3443,7 @@ mod tests {
                 "crossing cell [1 - d_oh, 1] must remain Unresolved, never resolved!"
             );
             assert!(
-                cert.cells
-                    .iter()
-                    .flatten()
-                    .any(|&v| v == CellVerdict::Unresolved),
+                cert.cells.iter().flatten().any(|&v| v == CellVerdict::Unresolved),
                 "must explicitly report the Unresolved cell containing u_B = 1 + delta/2"
             );
         }
@@ -4438,11 +3452,7 @@ mod tests {
         //    (`x = 1 - (u - 1)^2`, `z = (u - 1)(u - 1.5)`), crossing A at `(0.75, v, 0)`.
         //    Overhangs are NOT disjoint and projection is NOT univalent -> must NEVER resolve!
         let kf_a = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-        let pf_a = vec![
-            vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            vec![[0.5, 0.0, 0.0], [0.5, 1.0, 0.0]],
-            vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-        ];
+        let pf_a = vec![vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]], vec![[0.5, 0.0, 0.0], [0.5, 1.0, 0.0]], vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]];
         let kf_b = vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0];
         let pf_b = vec![
             vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
@@ -4472,10 +3482,7 @@ mod tests {
                 1,
                 knots.clone(),
                 knots.clone(),
-                vec![
-                    vec![[0.0, 0.0, 1.0], [0.0, 1.0, 1.0]],
-                    vec![[1.0, 0.0, 1.0 + tilt], [1.0, 1.0, 1.0 + tilt]],
-                ],
+                vec![vec![[0.0, 0.0, 1.0], [0.0, 1.0, 1.0]], vec![[1.0, 0.0, 1.0 + tilt], [1.0, 1.0, 1.0 + tilt]]],
             )
         };
         let a = SurfaceNet::from_nurb(&plane(0.0)).unwrap();
@@ -4497,17 +3504,7 @@ mod tests {
         let mut clean_cell = exact.pieces[0].clone();
         clean_cell.err_xyz = 0.0;
         clean_cell.err_w = 0.0;
-        let as_net = |cell: BezCell| {
-            SurfaceNet::from_pieces(
-                1,
-                1,
-                knots.clone(),
-                knots.clone(),
-                [0.0, 1.0, 0.0, 1.0],
-                vec![cell],
-            )
-            .unwrap()
-        };
+        let as_net = |cell: BezCell| SurfaceNet::from_pieces(1, 1, knots.clone(), knots.clone(), [0.0, 1.0, 0.0, 1.0], vec![cell]).unwrap();
         // With no de Casteljau split, a proper clipped range must not just
         // relabel the unchanged poles as exact at the new endpoints.
         let mut relabeled = clean_cell.clone();
@@ -4551,41 +3548,17 @@ mod tests {
         let nurb_a = make_nurb(1, 1, uk_a, vk.clone(), pts_a);
         // Outward restriction MUST retain the positive-width sliver piece `[1, 1 + delta]`,
         // and Tier 2 proximity MUST reject!
-        let nurb_b_unit = make_nurb(
-            1,
-            1,
-            vk.clone(),
-            vk.clone(),
-            vec![
-                vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            ],
-        );
-        let src_a = SurfaceNet::from_nurb(&nurb_a)
-            .unwrap()
-            .restrict_to_domain_directed([0.0, 1.0 + delta, 0.0, 1.0], true)
-            .unwrap();
-        assert_eq!(
-            src_a.pieces.len(),
-            2,
-            "narrow sliver [1, 1 + 2^-48] MUST be preserved as a piece"
-        );
+        let nurb_b_unit =
+            make_nurb(1, 1, vk.clone(), vk.clone(), vec![vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]], vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]]);
+        let src_a = SurfaceNet::from_nurb(&nurb_a).unwrap().restrict_to_domain_directed([0.0, 1.0 + delta, 0.0, 1.0], true).unwrap();
+        assert_eq!(src_a.pieces.len(), 2, "narrow sliver [1, 1 + 2^-48] MUST be preserved as a piece");
         let tgt_b = SurfaceNet::from_nurb(&nurb_b_unit).unwrap();
         assert!(
             certify_nets_within_tolerance(&src_a, &tgt_b, 1e-5, true).is_none(),
             "proximity A <-> B MUST reject when sliver [1, 1 + 2^-48] sits 0.5 away"
         );
         let uk_b = vec![-0.1, -0.1, 1.0, 1.0];
-        let nurb_b = make_nurb(
-            1,
-            1,
-            uk_b,
-            vk,
-            vec![
-                vec![[-0.1, 0.0, 0.0], [-0.1, 1.0, 0.0]],
-                vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            ],
-        );
+        let nurb_b = make_nurb(1, 1, uk_b, vk, vec![vec![[-0.1, 0.0, 0.0], [-0.1, 1.0, 0.0]], vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]]);
         let tgt_b_ext = SurfaceNet::from_nurb(&nurb_b).unwrap();
         assert!(
             certify_nets_within_tolerance(&src_a, &tgt_b_ext, 1e-5, false).is_none(),
@@ -4601,37 +3574,13 @@ mod tests {
         let tol = 0.5 * s;
         let k1 = vec![0.0, 0.0, 1.0, 1.0];
         // 1. Constant-weight `A(u, v) = (s*u, s*v, 0)` vs `B(u, v) = (s*u, s*v, s)`.
-        let a_tiny = make_nurb(
-            1,
-            1,
-            k1.clone(),
-            k1.clone(),
-            vec![
-                vec![[0.0, 0.0, 0.0], [0.0, s, 0.0]],
-                vec![[s, 0.0, 0.0], [s, s, 0.0]],
-            ],
-        );
-        let b_tiny = make_nurb(
-            1,
-            1,
-            k1.clone(),
-            k1.clone(),
-            vec![
-                vec![[0.0, 0.0, s], [0.0, s, s]],
-                vec![[s, 0.0, s], [s, s, s]],
-            ],
-        );
+        let a_tiny = make_nurb(1, 1, k1.clone(), k1.clone(), vec![vec![[0.0, 0.0, 0.0], [0.0, s, 0.0]], vec![[s, 0.0, 0.0], [s, s, 0.0]]]);
+        let b_tiny = make_nurb(1, 1, k1.clone(), k1.clone(), vec![vec![[0.0, 0.0, s], [0.0, s, s]], vec![[s, 0.0, s], [s, s, s]]]);
         let na = SurfaceNet::from_nurb(&a_tiny).unwrap();
         let nb = SurfaceNet::from_nurb(&b_tiny).unwrap();
         let bnd = bezier_distance_upper_bound(&na.pieces[0], &nb.pieces[0]).unwrap();
-        assert!(
-            bnd >= s,
-            "constant-weight bound at s=2^-600 must be >= s ({s:e}), got {bnd:e}"
-        );
-        assert!(
-            certify_nurbs_within_tolerance(&a_tiny, &b_tiny, tol, true).is_none(),
-            "A=(su,sv,0) vs B=(su,sv,s) at tol=s/2 must NOT certify"
-        );
+        assert!(bnd >= s, "constant-weight bound at s=2^-600 must be >= s ({s:e}), got {bnd:e}");
+        assert!(certify_nurbs_within_tolerance(&a_tiny, &b_tiny, tol, true).is_none(), "A=(su,sv,0) vs B=(su,sv,s) at tol=s/2 must NOT certify");
 
         // 2. General rational unequal-degree path at `s = 2^-600`.
         let k2 = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
@@ -4645,50 +3594,19 @@ mod tests {
                 vec![[0.5 * s, 0.0, s], [0.5 * s, 0.5 * s, s], [0.5 * s, s, s]],
                 vec![[s, 0.0, s], [s, 0.5 * s, s], [s, s, s]],
             ],
-            vec![
-                vec![1.0, 1.5, 1.0],
-                vec![1.5, 2.0, 1.5],
-                vec![1.0, 1.5, 1.0],
-            ],
+            vec![vec![1.0, 1.5, 1.0], vec![1.5, 2.0, 1.5], vec![1.0, 1.5, 1.0]],
         );
         let nb_rat = SurfaceNet::from_nurb(&b_rat).unwrap();
         let bnd_rat = bezier_distance_upper_bound(&na.pieces[0], &nb_rat.pieces[0]).unwrap();
-        assert!(
-            bnd_rat >= s,
-            "rational bound at s=2^-600 must be >= s ({s:e}), got {bnd_rat:e}"
-        );
+        assert!(bnd_rat >= s, "rational bound at s=2^-600 must be >= s ({s:e}), got {bnd_rat:e}");
 
         // 3. Unit-tangent sheets offset by `s = 2^-600` (so Newton converges and reaches
         //    `bezier_distance_upper_bound` inside `certify_nurbs_within_tolerance`).
-        let a_unit = make_nurb(
-            1,
-            1,
-            k1.clone(),
-            k1.clone(),
-            vec![
-                vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            ],
-        );
-        let b_unit = make_nurb(
-            1,
-            1,
-            k1.clone(),
-            k1,
-            vec![
-                vec![[0.0, 0.0, s], [0.0, 1.0, s]],
-                vec![[1.0, 0.0, s], [1.0, 1.0, s]],
-            ],
-        );
-        assert!(
-            certify_nurbs_within_tolerance(&a_unit, &b_unit, tol, true).is_none(),
-            "unit sheets offset by 2^-600 at tol=s/2 must NOT certify"
-        );
+        let a_unit = make_nurb(1, 1, k1.clone(), k1.clone(), vec![vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]], vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]]);
+        let b_unit = make_nurb(1, 1, k1.clone(), k1, vec![vec![[0.0, 0.0, s], [0.0, 1.0, s]], vec![[1.0, 0.0, s], [1.0, 1.0, s]]]);
+        assert!(certify_nurbs_within_tolerance(&a_unit, &b_unit, tol, true).is_none(), "unit sheets offset by 2^-600 at tol=s/2 must NOT certify");
         let ok_bnd = certify_nurbs_within_tolerance(&a_unit, &b_unit, 2.0 * s, true).unwrap();
-        assert!(
-            ok_bnd >= s && ok_bnd <= 2.0 * s,
-            "unit sheets offset by 2^-600 at tol=2s must certify in [s, 2s], got {ok_bnd:e}"
-        );
+        assert!(ok_bnd >= s && ok_bnd <= 2.0 * s, "unit sheets offset by 2^-600 at tol=2s must certify in [s, 2s], got {ok_bnd:e}");
     }
 
     /// Doot Round 7d #3: identical degree-`(1, 1)` patches with full-multiplicity interior
@@ -4714,12 +3632,7 @@ mod tests {
                 v1: 1.0,
                 du: 1,
                 dv: 1,
-                c: vec![
-                    [0.0, 0.0, 0.0, 1.0],
-                    [0.0, 1.0, 0.0, 1.0],
-                    [1.0, 0.0, 0.0, 1.0],
-                    [1.0, 1.0, 0.0, 1.0],
-                ],
+                c: vec![[0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0], [1.0, 1.0, 0.0, 1.0]],
                 err_xyz: 0.0,
                 err_w: 0.0,
             },
@@ -4730,12 +3643,7 @@ mod tests {
                 v1: 1.0,
                 du: 1,
                 dv: 1,
-                c: vec![
-                    [10.0, 0.0, 0.0, 1.0],
-                    [10.0, 1.0, 0.0, 1.0],
-                    [11.0, 0.0, 0.0, 1.0],
-                    [11.0, 1.0, 0.0, 1.0],
-                ],
+                c: vec![[10.0, 0.0, 0.0, 1.0], [10.0, 1.0, 0.0, 1.0], [11.0, 0.0, 0.0, 1.0], [11.0, 1.0, 0.0, 1.0]],
                 err_xyz: 0.0,
                 err_w: 0.0,
             },
@@ -4755,19 +3663,7 @@ mod tests {
             pieces.clone(),
         )
         .unwrap();
-        let net_b = SurfaceNet::from_cartesian_patch_and_pieces(
-            1,
-            1,
-            4,
-            2,
-            u_knots,
-            v_knots,
-            poles,
-            None,
-            [0.0, 1.0, 0.0, 1.0],
-            pieces,
-        )
-        .unwrap();
+        let net_b = SurfaceNet::from_cartesian_patch_and_pieces(1, 1, 4, 2, u_knots, v_knots, poles, None, [0.0, 1.0, 0.0, 1.0], pieces).unwrap();
         assert!(
             certify_bspline_coincidence_exact(&net_a, &net_b).is_none(),
             "discontinuous full-multiplicity knot `[0, 0, 1/2, 1/2, 1, 1]` must be refused"
@@ -4786,26 +3682,18 @@ mod tests {
             1,
             vec![0.0, 0.0, 1.0, 1.0],
             vec![0.0, 0.0, 1.0, 1.0],
-            vec![
-                vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-            ],
+            vec![vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]], vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]],
         );
         let b = make_nurb(
             1,
             1,
             vec![0.0, 0.0, w, 1.0, 1.0],
             vec![0.0, 0.0, 1.0, 1.0],
-            vec![
-                vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-                vec![[w, 0.0, 0.0], [w, 1.0, 0.0]],
-                vec![[1.0, 0.0, 1.0], [1.0, 1.0, 1.0]],
-            ],
+            vec![vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]], vec![[w, 0.0, 0.0], [w, 1.0, 0.0]], vec![[1.0, 0.0, 1.0], [1.0, 1.0, 1.0]]],
         );
         let na = SurfaceNet::from_nurb(&a).unwrap();
         let nb = SurfaceNet::from_nurb(&b).unwrap();
-        let cert = certify_bspline_coincidence_exact(&na, &nb)
-            .expect("exact `[0, 2^-48]` coincident strip must NOT be erased by floating prefilter");
+        let cert = certify_bspline_coincidence_exact(&na, &nb).expect("exact `[0, 2^-48]` coincident strip must NOT be erased by floating prefilter");
         assert_eq!(cert.u_grid.len(), 3);
         assert_eq!(cert.u_grid[1], w);
         assert_eq!(cert.cells[0][0], CellVerdict::Identical);

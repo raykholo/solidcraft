@@ -12,15 +12,10 @@ use std::io::Read as _;
 
 use serde_json::Value;
 use solidcore::topology::vertex::corner;
-use solidcore_ops::boolean::{
-    boolean, imprint, imprint_edges, union_all, union_all_with, union_copies,
-};
+use solidcore_ops::boolean::{boolean, imprint, imprint_edges, union_all, union_all_with, union_copies};
 use solidcore_ops::prism::extrude_planar_regions;
-use solidcore_ops::sweep::{extrude, join_arcs, revolve, zone_tolerance, Curve, DraftCorner, Join};
-use solidcore_ops::{
-    blend, make_box, make_cone, make_sphere, session, Blend, Body, BooleanOp, CheckLevel, Contract,
-    Corners, Error, PointClass,
-};
+use solidcore_ops::sweep::{Curve, DraftCorner, Join, extrude, join_arcs, revolve, zone_tolerance};
+use solidcore_ops::{Blend, Body, BooleanOp, CheckLevel, Contract, Corners, Error, PointClass, blend, make_box, make_cone, make_sphere, session};
 use solidcore_record::brep::{Brep as Record, Surface};
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
 
@@ -39,9 +34,7 @@ fn near(a: f64, b: f64) -> bool {
 /// The body in a gzipped `.smb` file.
 fn smb_gz(gz: &[u8]) -> Body {
     let mut smb = Vec::new();
-    flate2::read::GzDecoder::new(gz)
-        .read_to_end(&mut smb)
-        .unwrap();
+    flate2::read::GzDecoder::new(gz).read_to_end(&mut smb).unwrap();
     Body::from_smb(smb, false).unwrap()
 }
 
@@ -69,10 +62,7 @@ fn a_union_keeps_a_carried_edge_within_the_results_tolerance_limit() {
     all_fixes();
     let fine = make_box([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]).unwrap();
     let fine_tolerance = fine.to_record().unwrap().0.tolerance;
-    let (mut coarse, _) = make_box([1.0, 1.0, 1.0], [2.0, 2.0, 2.0])
-        .unwrap()
-        .to_record()
-        .unwrap();
+    let (mut coarse, _) = make_box([1.0, 1.0, 1.0], [2.0, 2.0, 2.0]).unwrap().to_record().unwrap();
     coarse.tolerance = 4.0 * fine_tolerance;
     for edge in &mut coarse.edges {
         edge.tolerance = coarse.tolerance;
@@ -81,15 +71,7 @@ fn a_union_keeps_a_carried_edge_within_the_results_tolerance_limit() {
         vertex.tolerance = coarse.tolerance;
     }
     let wide = 2.0 * LARGE_SMALL_SIZE_RATIO * fine_tolerance;
-    let edge = coarse
-        .edges
-        .iter_mut()
-        .find(|edge| {
-            edge.vertices
-                .iter()
-                .all(|&v| coarse.vertices[v as usize].point[0] == 3.0)
-        })
-        .unwrap();
+    let edge = coarse.edges.iter_mut().find(|edge| edge.vertices.iter().all(|&v| coarse.vertices[v as usize].point[0] == 3.0)).unwrap();
     edge.tolerance = wide;
     for v in edge.vertices {
         coarse.vertices[v as usize].tolerance = wide;
@@ -105,9 +87,7 @@ fn a_union_keeps_a_carried_edge_within_the_results_tolerance_limit() {
         let (operand, _) = Body::from_record(&operand, true).unwrap();
         assert!(operand.check(CheckLevel::All).unwrap().is_valid());
 
-        let joined = boolean(fine.copy().unwrap(), operand, BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let joined = boolean(fine.copy().unwrap(), operand, BooleanOp::Union).unwrap().unwrap();
         // The overlap is a unit cube. Both boxes keep all six faces. Two original
         // corners are interior and six vertices lie on the intersection, so V = 20.
         // The boundary has one shell of genus zero, so E = V + F - 2 = 30.
@@ -151,10 +131,7 @@ fn a_union_of_overlapping_collars_keeps_both_input_bodies() {
     // The outside of the surviving collar at x=4.75 + 1.3 is 0.1 mm from the probe.
     let (_, order) = joined.to_record().unwrap();
     let faces: Vec<usize> = (0..25).collect();
-    let closest = joined
-        .closest_to_point(&order, &faces, &[], [6.15, 15.25, 18.375])
-        .unwrap()
-        .unwrap();
+    let closest = joined.closest_to_point(&order, &faces, &[], [6.15, 15.25, 18.375]).unwrap().unwrap();
     assert!(near(closest.distance, 0.1));
     assert!(near(volume(&a), before[0]));
     assert!(near(volume(&b), before[1]));
@@ -171,9 +148,7 @@ fn apart_boxes_intersect_in_nothing() {
 #[test]
 fn a_list_unions_level_by_level() {
     all_fixes();
-    let boxes = (0..5)
-        .map(|i| make_box([f64::from(i), 0.0, 0.0], [1.5, 1.0, 1.0]).unwrap())
-        .collect();
+    let boxes = (0..5).map(|i| make_box([f64::from(i), 0.0, 0.0], [1.5, 1.0, 1.0]).unwrap()).collect();
     let u = union_all(boxes).unwrap();
     assert!(near(volume(&u), 5.5), "{}", volume(&u));
     assert_eq!(union_all(Vec::new()).unwrap_err(), Error::Argument);
@@ -188,12 +163,7 @@ fn a_list_unions_level_by_level() {
 #[test]
 fn union_all_unites_two_crossing_coil_stacks_as_boolean_does() {
     all_fixes();
-    let pair = || {
-        [
-            smb_gz(include_bytes!("data/issue_26689_coils_a.smb.gz")),
-            smb_gz(include_bytes!("data/issue_26689_coils_b.smb.gz")),
-        ]
-    };
+    let pair = || [smb_gz(include_bytes!("data/issue_26689_coils_a.smb.gz")), smb_gz(include_bytes!("data/issue_26689_coils_b.smb.gz"))];
     let [a, b] = pair();
     let (va, vb) = (volume(&a), volume(&b));
     let by_boolean = boolean(a, b, BooleanOp::Union).unwrap().unwrap();
@@ -249,11 +219,7 @@ fn a_torus_cut_a_hair_beside_its_axis_keeps_the_half_less_the_slab() {
     let (big, small, off) = (300.0, 80.0, 1e-5);
     let reach = 1.15 * (big + small);
     let torus = solidcore_ops::make_torus([0.0; 3], big, small).unwrap();
-    let tool = make_box(
-        [-reach, -off, -reach],
-        [2.0 * reach, reach + off, 2.0 * reach],
-    )
-    .unwrap();
+    let tool = make_box([-reach, -off, -reach], [2.0 * reach, reach + off, 2.0 * reach]).unwrap();
     let cut = boolean(torus, tool, BooleanOp::Subtract).unwrap().unwrap();
     let want = PI * PI * big * small * small - 2.0 * PI * small * small * off;
     one_valid_solid_of_volume(&cut, [3, 3, 2], want, 1e-9);
@@ -275,21 +241,10 @@ fn wedges_of_a_grooved_ring_unite_and_wedges_apart_pair_no_faces() {
     let step = 2f64.to_radians();
     let p = |x: f64, z: f64| [x, 0.0, z];
     let line = |a: [f64; 3], b: [f64; 3]| Curve::Line { start: a, end: b };
-    let section = [
-        line(p(4.0, 0.0), p(10.0, 0.0)),
-        line(p(10.0, 0.0), p(10.0, 4.0)),
-        line(p(10.0, 4.0), p(4.0, 4.0)),
-        line(p(4.0, 4.0), p(4.0, 0.0)),
-    ];
+    let section =
+        [line(p(4.0, 0.0), p(10.0, 0.0)), line(p(10.0, 0.0), p(10.0, 4.0)), line(p(10.0, 4.0), p(4.0, 4.0)), line(p(4.0, 4.0), p(4.0, 0.0))];
     let wedge = revolve(&section, [0.0; 3], [0.0, 0.0, 1.0], step, true).unwrap();
-    let tube = [Curve::Arc {
-        center: [7.0, 0.0, 4.0],
-        axis: [0.0, -1.0, 0.0],
-        reference: [1.0, 0.0, 0.0],
-        radius: 1.0,
-        start: 0.0,
-        end: TAU,
-    }];
+    let tube = [Curve::Arc { center: [7.0, 0.0, 4.0], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: 1.0, start: 0.0, end: TAU }];
     let torus = revolve(&tube, [0.0; 3], [0.0, 0.0, 1.0], TAU, true).unwrap();
     let a = boolean(wedge, torus, BooleanOp::Subtract).unwrap().unwrap();
     let b = a.copy().unwrap();
@@ -305,19 +260,10 @@ fn wedges_of_a_grooved_ring_unite_and_wedges_apart_pair_no_faces() {
     .unwrap();
     // the first wedge a quarter turn on, apart from the first: no face of one meets the other
     let far = a.copy().unwrap();
-    far.transform(&[
-        [0.0, 1.0, 0.0, 0.0],
-        [-1.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
-    .unwrap();
+    far.transform(&[[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
     let (ra, rb) = (a.to_record().unwrap().0, b.to_record().unwrap().0);
 
-    let mut k = solidcore::Kernel {
-        fixes: solidcore::kernel::UpstreamFixes::all(),
-        ..solidcore::Kernel::default()
-    };
+    let mut k = solidcore::Kernel { fixes: solidcore::kernel::UpstreamFixes::all(), ..solidcore::Kernel::default() };
     let mut pairs_of = |x: &Record, y: &Record| {
         let (kx, _) = solidcore_convert::brep::to_kernel(&mut k, x, true).unwrap();
         let (ky, _) = solidcore_convert::brep::to_kernel(&mut k, y, true).unwrap();
@@ -326,10 +272,7 @@ fn wedges_of_a_grooved_ring_unite_and_wedges_apart_pair_no_faces() {
         k.work_counters.face_pairs() - before
     };
     let apart = pairs_of(&ra, &far.to_record().unwrap().0);
-    assert_eq!(
-        apart, 0,
-        "the wedges a quarter turn apart paired {apart} faces"
-    );
+    assert_eq!(apart, 0, "the wedges a quarter turn apart paired {apart} faces");
 
     let (ua, _) = Body::from_record(&ra, true).unwrap();
     let (ub, _) = Body::from_record(&rb, true).unwrap();
@@ -347,12 +290,7 @@ fn wedges_of_a_grooved_ring_unite_and_wedges_apart_pair_no_faces() {
 fn pocketed_plate(x0: f64) -> Body {
     let v = |x: f64, y: f64| Vec2::new(x0 + x, y);
     let (r, a, b) = (4.0, 0.5, 41.5);
-    let arc = |c: Vec2, start: f64| Seg2::Arc {
-        center: c,
-        radius: r,
-        start,
-        sweep: PI / 2.0,
-    };
+    let arc = |c: Vec2, start: f64| Seg2::Arc { center: c, radius: r, start, sweep: PI / 2.0 };
     let line = |p: Vec2, q: Vec2| Seg2::Line { a: p, b: q };
     let pocket = Loop2 {
         segs: vec![
@@ -366,10 +304,7 @@ fn pocketed_plate(x0: f64) -> Body {
             arc(v(a + r, a + r), PI),
         ],
     };
-    let region = Region2 {
-        outer: pocket,
-        holes: vec![],
-    };
+    let region = Region2 { outer: pocket, holes: vec![] };
     let tool = extrude_planar_regions(&Plane::XY, &[region], 3.0, 5.0).unwrap();
     let plate = make_box([x0, 0.0, 0.0], [42.0, 42.0, 5.0]).unwrap();
     boolean(plate, tool, BooleanOp::Subtract).unwrap().unwrap()
@@ -411,32 +346,23 @@ fn pocketed_plate(x0: f64) -> Body {
 #[test]
 #[allow(clippy::disallowed_methods)] // the test's check of its trims, not ops computing geometry
 fn a_join_of_pocketed_plates_proves_its_carried_trims_without_bisecting_them() {
+    use solidcore::Point2;
     use solidcore::curve::curve::CurveKind;
-    use solidcore::query::curve_surface_gap::{
-        line_evaluation_slack, trim_same_parameter_gap_bound_within,
-    };
+    use solidcore::query::curve_surface_gap::{line_evaluation_slack, trim_same_parameter_gap_bound_within};
     use solidcore::surface::surface::SurfaceKind;
     use solidcore::topology::edgeuse;
-    use solidcore::Point2;
 
     all_fixes();
-    let plates: Vec<Body> = (0..4)
-        .map(|i| pocketed_plate(42.0 * f64::from(i)))
-        .collect();
+    let plates: Vec<Body> = (0..4).map(|i| pocketed_plate(42.0 * f64::from(i))).collect();
     let one = 5586.0 - 32.0 * PI;
     assert!(near(volume(&plates[0]), one), "{}", volume(&plates[0]));
 
-    let mut k = solidcore::Kernel {
-        fixes: solidcore::kernel::UpstreamFixes::all(),
-        ..solidcore::Kernel::default()
-    };
+    let mut k = solidcore::Kernel { fixes: solidcore::kernel::UpstreamFixes::all(), ..solidcore::Kernel::default() };
     let mut held: Vec<_> = plates
         .iter()
         .map(|p| {
             let record = p.to_record().unwrap().0;
-            solidcore_convert::brep::to_kernel(&mut k, &record, true)
-                .unwrap()
-                .0
+            solidcore_convert::brep::to_kernel(&mut k, &record, true).unwrap().0
         })
         .collect();
     k.work_counters.reset();
@@ -449,27 +375,12 @@ fn a_join_of_pocketed_plates_proves_its_carried_trims_without_bisecting_them() {
         }
         held = next;
     }
-    assert!(
-        k.work_counters.trim_deviation_bounds() > 0,
-        "no carried trim was gated"
-    );
-    assert_eq!(
-        k.work_counters.same_parameter_bisections(),
-        0,
-        "of {} carried trims gated",
-        k.work_counters.trim_deviation_bounds()
-    );
+    assert!(k.work_counters.trim_deviation_bounds() > 0, "no carried trim was gated");
+    assert_eq!(k.work_counters.same_parameter_bisections(), 0, "of {} carried trims gated", k.work_counters.trim_deviation_bounds());
 
     // the join's counts, as derived above
     let joined = &held[0];
-    assert_eq!(
-        [
-            joined.face_list().len(),
-            joined.edge_list().len(),
-            joined.vertex_list().len()
-        ],
-        [42, 108, 72]
-    );
+    assert_eq!([joined.face_list().len(), joined.edge_list().len(), joined.vertex_list().len()], [42, 108, 72]);
     // every trim of the join within its edge's tolerance of the edge curve at equal parameters
     // (each trim once: an edge use without its own reads its mate's)
     let mut held_by = Vec::new();
@@ -489,17 +400,7 @@ fn a_join_of_pocketed_plates_proves_its_carried_trims_without_bisecting_them() {
             held_by.push(holder);
             let f = edgeuse::p1::face(joined, holder).unwrap().unwrap();
             let surface = joined.face(f).unwrap().surface.as_ref().unwrap();
-            let gap = trim_same_parameter_gap_bound_within(
-                &k,
-                surface,
-                curve,
-                trim,
-                range,
-                1e-3 * tol,
-                [tol, tol],
-                None,
-            )
-            .unwrap();
+            let gap = trim_same_parameter_gap_bound_within(&k, surface, curve, trim, range, 1e-3 * tol, [tol, tol], None).unwrap();
             // A UV line on a plane, under a line edge: the bound has no exact data for a UV
             // line at equal parameters (its rounding moves its parameters). The plane is
             // affine in (u, v) and both lines are affine in t, so C(t) − S(W(t)) is affine in
@@ -508,10 +409,7 @@ fn a_join_of_pocketed_plates_proves_its_carried_trims_without_bisecting_them() {
             let gap = if let Some(g) = gap {
                 g
             } else {
-                assert!(
-                    matches!(surface.kind(), SurfaceKind::Plane(_)),
-                    "edge {e:?}: an unbounded trim off a plane"
-                );
+                assert!(matches!(surface.kind(), SurfaceKind::Plane(_)), "edge {e:?}: an unbounded trim off a plane");
                 let (CurveKind::Line(c), CurveKind::Line(w)) = (curve.kind(), trim.kind()) else {
                     panic!("edge {e:?}: an unbounded trim that is not a line under a line");
                 };
@@ -521,23 +419,14 @@ fn a_join_of_pocketed_plates_proves_its_carried_trims_without_bisecting_them() {
                     let on = surface.evaluate_point(&k, Point2::new(uv.x, uv.y)).unwrap();
                     (curve.evaluate_point(&k, t).unwrap() - on).length()
                 };
-                end_gap(range[0]).max(end_gap(range[1]))
-                    + line_evaluation_slack(c, false).unwrap()
-                    + line_evaluation_slack(w, true).unwrap()
+                end_gap(range[0]).max(end_gap(range[1])) + line_evaluation_slack(c, false).unwrap() + line_evaluation_slack(w, true).unwrap()
             };
-            assert!(
-                gap <= tol,
-                "edge {e:?}: a trim {gap} from its curve at tolerance {tol}"
-            );
+            assert!(gap <= tol, "edge {e:?}: a trim {gap} from its curve at tolerance {tol}");
         }
     }
     // (the join holds a trim where an operation made or carried one; the others are built
     // when read)
-    assert!(
-        ends_only < held_by.len(),
-        "{} trims, {ends_only} lines bounded by their ends",
-        held_by.len()
-    );
+    assert!(ends_only < held_by.len(), "{} trims, {ends_only} lines bounded by their ends", held_by.len());
 
     let u = union_all(plates).unwrap();
     let report = u.check(CheckLevel::All).unwrap();
@@ -594,40 +483,19 @@ fn a_slat_joined_with_a_cylinder_along_its_top_proves_the_split_circles_trims_wi
             start: 0.6131,
             end: 0.6131 + TAU,
         }];
-        extrude(
-            &circle,
-            [0.0, 1.0, 0.0],
-            200.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
+        extrude(&circle, [0.0, 1.0, 0.0], 200.0, 0.0, DraftCorner::Curvature, true).unwrap()
     };
 
-    let mut k = solidcore::Kernel {
-        fixes: solidcore::kernel::UpstreamFixes::all(),
-        ..solidcore::Kernel::default()
-    };
+    let mut k = solidcore::Kernel { fixes: solidcore::kernel::UpstreamFixes::all(), ..solidcore::Kernel::default() };
     let mut held = |b: Body| {
         let record = b.to_record().unwrap().0;
-        solidcore_convert::brep::to_kernel(&mut k, &record, true)
-            .unwrap()
-            .0
+        solidcore_convert::brep::to_kernel(&mut k, &record, true).unwrap().0
     };
     let (a, b) = (held(slat()), held(knuckle()));
     k.work_counters.reset();
     let joined = solidcore::boolean::api_brep::boolean_union(&mut k, a, b).unwrap();
-    assert!(
-        k.work_counters.trim_deviation_bounds() > 0,
-        "no carried trim was gated"
-    );
-    assert_eq!(
-        k.work_counters.same_parameter_bisections(),
-        0,
-        "of {} carried trims gated",
-        k.work_counters.trim_deviation_bounds()
-    );
+    assert!(k.work_counters.trim_deviation_bounds() > 0, "no carried trim was gated");
+    assert_eq!(k.work_counters.same_parameter_bisections(), 0, "of {} carried trims gated", k.work_counters.trim_deviation_bounds());
 
     // (the four split arcs' trims on the cylinder's side, each bounded on its own)
     let (mut arcs, mut held_by) = (0, Vec::new());
@@ -653,8 +521,7 @@ fn a_slat_joined_with_a_cylinder_along_its_top_proves_the_split_circles_trims_wi
                 continue;
             }
             // (each trim once: an edge use without its own reads its mate's)
-            let (Some(trim), Some(holder)) = edgeuse::p1::uv_trim_curve(&joined, eu).unwrap()
-            else {
+            let (Some(trim), Some(holder)) = edgeuse::p1::uv_trim_curve(&joined, eu).unwrap() else {
                 continue;
             };
             if held_by.contains(&holder) {
@@ -662,34 +529,15 @@ fn a_slat_joined_with_a_cylinder_along_its_top_proves_the_split_circles_trims_wi
             }
             held_by.push(holder);
             let before = k.work_counters.same_parameter_bisections();
-            let gap = trim_same_parameter_gap_bound_within(
-                &k,
-                surface,
-                curve,
-                trim,
-                range,
-                1e-3 * tol,
-                [tol, tol],
-                None,
-            )
-            .unwrap();
-            assert_eq!(
-                k.work_counters.same_parameter_bisections(),
-                before,
-                "edge {e:?}: the split arc's trim was bisected"
-            );
-            assert!(
-                gap.is_some_and(|g| g <= tol),
-                "edge {e:?}: {gap:?} at tolerance {tol}"
-            );
+            let gap = trim_same_parameter_gap_bound_within(&k, surface, curve, trim, range, 1e-3 * tol, [tol, tol], None).unwrap();
+            assert_eq!(k.work_counters.same_parameter_bisections(), before, "edge {e:?}: the split arc's trim was bisected");
+            assert!(gap.is_some_and(|g| g <= tol), "edge {e:?}: {gap:?} at tolerance {tol}");
             arcs += 1;
         }
     }
     assert_eq!(arcs, 4, "the split arcs' trims on the cylinder's side");
 
-    let u = boolean(slat(), knuckle(), BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let u = boolean(slat(), knuckle(), BooleanOp::Union).unwrap().unwrap();
     let report = u.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(u.solid_count().unwrap(), 1);
@@ -709,48 +557,17 @@ fn a_slat_joined_with_a_cylinder_along_its_top_proves_the_split_circles_trims_wi
 fn the_box_a_face_is_paired_by_holds_the_face() {
     all_fixes();
     let ring = || {
-        let tube = [Curve::Arc {
-            center: [7.0, 0.0, 0.0],
-            axis: [0.0, -1.0, 0.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: 1.0,
-            start: 0.0,
-            end: TAU,
-        }];
+        let tube = [Curve::Arc { center: [7.0, 0.0, 0.0], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: 1.0, start: 0.0, end: TAU }];
         revolve(&tube, [0.0; 3], [0.0, 0.0, 1.0], TAU, true).unwrap()
     };
     let ball = || make_sphere([0.0; 3], 5.0).unwrap();
     let rod = || solidcore_ops::make_cylinder([0.0, 0.0, -8.0], 1.5, 16.0).unwrap();
-    let pierced = boolean(ball(), rod(), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
-    let capped = boolean(
-        ball(),
-        make_box([-6.0, -6.0, 3.0], [12.0, 12.0, 4.0]).unwrap(),
-        BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
-    let grooved = boolean(
-        solidcore_ops::make_cylinder([0.0, 0.0, -4.0], 10.0, 4.0).unwrap(),
-        ring(),
-        BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
-    let mut k = solidcore::Kernel {
-        fixes: solidcore::kernel::UpstreamFixes::all(),
-        ..solidcore::Kernel::default()
-    };
+    let pierced = boolean(ball(), rod(), BooleanOp::Subtract).unwrap().unwrap();
+    let capped = boolean(ball(), make_box([-6.0, -6.0, 3.0], [12.0, 12.0, 4.0]).unwrap(), BooleanOp::Subtract).unwrap().unwrap();
+    let grooved = boolean(solidcore_ops::make_cylinder([0.0, 0.0, -4.0], 10.0, 4.0).unwrap(), ring(), BooleanOp::Subtract).unwrap().unwrap();
+    let mut k = solidcore::Kernel { fixes: solidcore::kernel::UpstreamFixes::all(), ..solidcore::Kernel::default() };
     let mut proved = 0;
-    for (name, body) in [
-        ("ball", ball()),
-        ("ring", ring()),
-        ("rod", rod()),
-        ("pierced", pierced),
-        ("capped", capped),
-        ("grooved", grooved),
-    ] {
+    for (name, body) in [("ball", ball()), ("ring", ring()), ("rod", rod()), ("pierced", pierced), ("capped", capped), ("grooved", grooved)] {
         let record = body.to_record().unwrap().0;
         let (mut b, _) = solidcore_convert::brep::to_kernel(&mut k, &record, true).unwrap();
         let faces: Vec<_> = solidcore::topology::brep::p1::faces(&b, None).unwrap();
@@ -758,31 +575,19 @@ fn the_box_a_face_is_paired_by_holds_the_face() {
             // every trim made, so that the narrowing to the trims is what is checked
             for lu in solidcore::topology::face::p4::upward_loopuses(&b, f, false, None).unwrap() {
                 for eu in solidcore::topology::edgeuse::p1::loopuse_edgeuses(&b, lu).unwrap() {
-                    let _ = solidcore::topology::edgeuse::p3::get_or_create_uv_trim_curve(
-                        &k, &mut b, eu, false, false, true,
-                    );
+                    let _ = solidcore::topology::edgeuse::p3::get_or_create_uv_trim_curve(&k, &mut b, eu, false, false, true);
                 }
             }
-            let Some(bx) =
-                solidcore::query::face::p1::proved_bounding_box(&k, &b, f, &mut None).unwrap()
-            else {
+            let Some(bx) = solidcore::query::face::p1::proved_bounding_box(&k, &b, f, &mut None).unwrap() else {
                 continue;
             };
             proved += 1;
-            let tight =
-                solidcore::query::face::p3::calculate_tight_bounding_box(&k, &b, f).unwrap();
+            let tight = solidcore::query::face::p3::calculate_tight_bounding_box(&k, &b, f).unwrap();
             let slack = 1e-7;
-            let inside = |p: solidcore::math::Point3| {
-                [p.x, p.y, p.z]
-                    .iter()
-                    .enumerate()
-                    .all(|(i, &x)| x >= bx.min_at(i) - slack && x <= bx.max_at(i) + slack)
-            };
+            let inside =
+                |p: solidcore::math::Point3| [p.x, p.y, p.z].iter().enumerate().all(|(i, &x)| x >= bx.min_at(i) - slack && x <= bx.max_at(i) + slack);
             for c in tight.corners() {
-                assert!(
-                    inside(c),
-                    "{name} face {f:?}: tight box {tight:?} leaves {bx:?}"
-                );
+                assert!(inside(c), "{name} face {f:?}: tight box {tight:?} leaves {bx:?}");
             }
             for v in solidcore::query::face::p2::face_vertices(&b, f, false, None).unwrap() {
                 let p = solidcore::topology::vertex::point(&b, v).unwrap();
@@ -805,11 +610,7 @@ fn boxes_touching_along_an_edge_union_to_a_closed_body() {
 
 /// A 20 mm box with a closed void at its middle: a 10 mm cube void, or a sphere void of radius 5.
 fn box_with_void(cube: bool) -> Body {
-    let tool = if cube {
-        make_box([5.0, 5.0, 5.0], [10.0, 10.0, 10.0]).unwrap()
-    } else {
-        make_sphere([10.0, 10.0, 10.0], 5.0).unwrap()
-    };
+    let tool = if cube { make_box([5.0, 5.0, 5.0], [10.0, 10.0, 10.0]).unwrap() } else { make_sphere([10.0, 10.0, 10.0], 5.0).unwrap() };
     let b = make_box([0.0, 0.0, 0.0], [20.0, 20.0, 20.0]).unwrap();
     boolean(b, tool, BooleanOp::Subtract).unwrap().unwrap()
 }
@@ -825,15 +626,10 @@ fn a_union_that_fills_a_void_is_the_whole_box() {
         (true, make_box([5.0, 4.0, 4.0], [12.0, 12.0, 12.0]).unwrap()),
         (false, make_sphere([10.0, 10.0, 10.0], 5.0).unwrap()),
         (false, make_sphere([10.0, 10.0, 10.0], 6.0).unwrap()),
-        (
-            false,
-            make_box([5.0, 5.0, 5.0], [10.0, 10.0, 10.0]).unwrap(),
-        ),
+        (false, make_box([5.0, 5.0, 5.0], [10.0, 10.0, 10.0]).unwrap()),
     ];
     for (n, (cube, filler)) in fillers.into_iter().enumerate() {
-        let u = boolean(box_with_void(cube), filler, BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let u = boolean(box_with_void(cube), filler, BooleanOp::Union).unwrap().unwrap();
         assert!(near(volume(&u), 8000.0), "filler {n}: {}", volume(&u));
         assert_eq!(u.counts().unwrap(), [6, 12, 8], "filler {n}");
         assert!(u.is_manifold_solid().unwrap(), "filler {n}");
@@ -841,9 +637,7 @@ fn a_union_that_fills_a_void_is_the_whole_box() {
     }
     // A filler that leaves part of the void keeps that part: 20³ − 10 · 10 · 1.
     let part = make_box([6.0, 5.0, 5.0], [10.0, 10.0, 10.0]).unwrap();
-    let u = boolean(box_with_void(true), part, BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let u = boolean(box_with_void(true), part, BooleanOp::Union).unwrap().unwrap();
     assert!(near(volume(&u), 7900.0), "{}", volume(&u));
 }
 
@@ -864,18 +658,10 @@ fn a_cavity_touching_the_outside_along_a_line_is_one_solid_with_a_void() {
             let cavity = solidcore_ops::make_cylinder(base, 2.5, 10.0).unwrap();
             let d = boolean(b, cavity, BooleanOp::Subtract).unwrap().unwrap();
             let expected = 20.0 * 30.0 * 22.5 - PI * 2.5 * 2.5 * 10.0;
-            assert!(
-                near(volume(&d), expected),
-                "{base:?} fixes {fixes}: {}",
-                volume(&d)
-            );
+            assert!(near(volume(&d), expected), "{base:?} fixes {fixes}: {}", volume(&d));
             assert_eq!(d.solid_count().unwrap(), 1, "{base:?} fixes {fixes}");
             let (record, _) = d.to_record().unwrap();
-            assert_eq!(
-                (record.regions.len(), record.shells.len()),
-                (3, 2),
-                "{base:?} fixes {fixes}"
-            );
+            assert_eq!((record.regions.len(), record.shells.len()), (3, 2), "{base:?} fixes {fixes}");
         }
     }
 }
@@ -886,14 +672,10 @@ fn a_cube_on_a_void_is_kept_out_by_a_difference_and_shares_nothing_with_it() {
     let cube = || make_box([5.0, 5.0, 5.0], [10.0, 10.0, 10.0]).unwrap();
     // The faces bound material on opposite sides: a difference keeps them, so the box is
     // unchanged, and an intersection deletes them and leaves nothing.
-    let d = boolean(box_with_void(true), cube(), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let d = boolean(box_with_void(true), cube(), BooleanOp::Subtract).unwrap().unwrap();
     assert!(near(volume(&d), 7000.0), "{}", volume(&d));
     assert_eq!(d.counts().unwrap(), [12, 24, 16]);
-    assert!(boolean(box_with_void(true), cube(), BooleanOp::Intersect)
-        .unwrap()
-        .is_none());
+    assert!(boolean(box_with_void(true), cube(), BooleanOp::Intersect).unwrap().is_none());
 }
 
 /// A cylinder lying along a box's edge, tangent there to the box's face. The two faces leave the
@@ -906,8 +688,7 @@ fn a_cube_on_a_void_is_kept_out_by_a_difference_and_shares_nothing_with_it() {
 fn a_large_cylinder_resting_on_a_box_edge_unions() {
     all_fixes();
     for k in [1.0, 10.0, 40.0, 100.0, 1000.0] {
-        let cylinder =
-            || solidcore_ops::make_cylinder([0.0, 15.0 * k, 2.5 * k], 7.5 * k, 25.0 * k).unwrap();
+        let cylinder = || solidcore_ops::make_cylinder([0.0, 15.0 * k, 2.5 * k], 7.5 * k, 25.0 * k).unwrap();
         let block = || make_box([0.0, 0.0, 0.0], [5.0 * k, 7.5 * k, 5.0 * k]).unwrap();
         let want = (PI * 7.5 * 7.5 * 25.0 + 5.0 * 7.5 * 5.0) * (k * k * k);
         for (a, b) in [(cylinder(), block()), (block(), cylinder())] {
@@ -915,11 +696,7 @@ fn a_large_cylinder_resting_on_a_box_edge_unions() {
             let report = u.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{k}: {}", report.text);
             assert_eq!(u.solid_count().unwrap(), 2, "{k}");
-            assert!(
-                near(volume(&u), want),
-                "{k}: {}, closed form {want}",
-                volume(&u)
-            );
+            assert!(near(volume(&u), want), "{k}: {}, closed form {want}", volume(&u));
             u.to_record().unwrap();
         }
     }
@@ -945,21 +722,9 @@ fn a_cylinder_sunk_a_hair_into_a_flat_face_joins_it() {
             let b = make_box([-20.0, -20.0, -10.0], [40.0, 40.0, 10.0]).unwrap();
             let c = solidcore_ops::make_cylinder([0.0; 3], r, len).unwrap();
             // rows: the images of x, y, z; row 3 the translation (p' = p·A + t)
-            c.transform(&[
-                [0.0, 0.0, -1.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0, 0.0],
-                [-15.0, 0.0, r - d, 1.0],
-            ])
-            .unwrap();
-            let u = boolean(b, c, BooleanOp::Union)
-                .unwrap_or_else(|e| panic!("d {d} fixes {fixes}: {e:?}"))
-                .unwrap();
-            assert!(
-                (volume(&u) - whole).abs() <= 1e-8 * whole,
-                "d {d} fixes {fixes}: {}",
-                volume(&u)
-            );
+            c.transform(&[[0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [-15.0, 0.0, r - d, 1.0]]).unwrap();
+            let u = boolean(b, c, BooleanOp::Union).unwrap_or_else(|e| panic!("d {d} fixes {fixes}: {e:?}")).unwrap();
+            assert!((volume(&u) - whole).abs() <= 1e-8 * whole, "d {d} fixes {fixes}: {}", volume(&u));
             assert_eq!(u.solid_count().unwrap(), solids, "d {d} fixes {fixes}");
             assert!(u.to_record().is_ok(), "d {d} fixes {fixes}");
         }
@@ -976,22 +741,10 @@ fn a_cylinder_sunk_a_hair_into_a_flat_face_joins_it() {
 /// cuts off is 3e-6 of it at most).
 #[test]
 fn a_box_edge_grazing_a_tiny_sphere_across_its_seam_gives_valid_solids() {
-    let c = [
-        0.000_620_018_136_026_583_4,
-        -0.000_460_304_429_701_722_37,
-        0.000_076_983_630_377_661_13,
-    ];
+    let c = [0.000_620_018_136_026_583_4, -0.000_460_304_429_701_722_37, 0.000_076_983_630_377_661_13];
     let r = 0.000_681_902_795_490_716_8_f64;
-    let o = [
-        0.000_510_378_840_547_897,
-        -0.000_598_367_716_621_174,
-        0.000_197_124_463_185_099_34,
-    ];
-    let d = [
-        0.000_776_710_634_559_774_7,
-        0.000_535_188_654_593_634_2,
-        0.000_719_601_710_449_030_5,
-    ];
+    let o = [0.000_510_378_840_547_897, -0.000_598_367_716_621_174, 0.000_197_124_463_185_099_34];
+    let d = [0.000_776_710_634_559_774_7, 0.000_535_188_654_593_634_2, 0.000_719_601_710_449_030_5];
     let sphere = 4.0 / 3.0 * PI * r * r * r;
     let block = d[0] * d[1] * d[2];
     for fixes in [false, true] {
@@ -1001,23 +754,15 @@ fn a_box_edge_grazing_a_tiny_sphere_across_its_seam_gives_valid_solids() {
         let run = |op: BooleanOp| {
             let a = make_sphere(c, r).unwrap();
             let b = make_box(o, d).unwrap();
-            let body = boolean(a, b, op)
-                .unwrap_or_else(|e| panic!("{op:?} fixes {fixes}: {e:?}"))
-                .unwrap();
-            assert!(
-                body.is_manifold_solid().unwrap(),
-                "{op:?} fixes {fixes}: not a manifold solid"
-            );
+            let body = boolean(a, b, op).unwrap_or_else(|e| panic!("{op:?} fixes {fixes}: {e:?}")).unwrap();
+            assert!(body.is_manifold_solid().unwrap(), "{op:?} fixes {fixes}: not a manifold solid");
             assert_eq!(body.solid_count().unwrap(), 1, "{op:?} fixes {fixes}");
             body.volume(1e-9).unwrap()
         };
         let union = run(BooleanOp::Union);
         let common = run(BooleanOp::Intersect);
         let difference = run(BooleanOp::Subtract);
-        let off = [
-            union + common - sphere - block,
-            difference + common - sphere,
-        ];
+        let off = [union + common - sphere - block, difference + common - sphere];
         // Written to accept: a NaN volume fails.
         assert!(
             off.iter().all(|v| v.abs() <= 1e-6 * sphere),
@@ -1036,26 +781,16 @@ fn two_large_cylinders_touching_along_a_line_union() {
     all_fixes();
     for k in [1.0, 100.0, 1000.0] {
         let left = || solidcore_ops::make_cylinder([0.0; 3], 7.5 * k, 25.0 * k).unwrap();
-        let right =
-            || solidcore_ops::make_cylinder([15.0 * k, 0.0, 2.5 * k], 7.5 * k, 25.0 * k).unwrap();
+        let right = || solidcore_ops::make_cylinder([15.0 * k, 0.0, 2.5 * k], 7.5 * k, 25.0 * k).unwrap();
         let want = 2.0 * PI * 7.5 * 7.5 * 25.0 * (k * k * k);
         for (a, b) in [(left(), right()), (right(), left())] {
             let u = boolean(a, b, BooleanOp::Union).unwrap().unwrap();
             let report = u.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{k}: {}", report.text);
             assert_eq!(u.solid_count().unwrap(), 2, "{k}");
-            assert!(
-                near(volume(&u), want),
-                "{k}: {}, closed form {want}",
-                volume(&u)
-            );
+            assert!(near(volume(&u), want), "{k}: {}, closed form {want}", volume(&u));
         }
-        assert!(
-            boolean(left(), right(), BooleanOp::Intersect)
-                .unwrap()
-                .is_none(),
-            "{k}"
-        );
+        assert!(boolean(left(), right(), BooleanOp::Intersect).unwrap().is_none(), "{k}");
     }
 }
 
@@ -1074,33 +809,20 @@ fn two_large_cylinders_touching_along_a_line_union() {
 fn two_far_nearly_parallel_cylinders_cut_each_other() {
     all_fixes();
     let (r, d, len) = (5.0, 7.0, 20.0);
-    let lens =
-        len * (2.0 * r * r * det::acos(d / (2.0 * r)) - 0.5 * d * det::sqrt(4.0 * r * r - d * d));
+    let lens = len * (2.0 * r * r * det::acos(d / (2.0 * r)) - 0.5 * d * det::sqrt(4.0 * r * r - d * d));
     let one = PI * r * r * len;
-    for (base, t) in [
-        ([100_000.0, 0.0, 0.0], 1e-10),
-        ([30_000.0, 0.0, 30_000.0], 1.5e-12),
-        ([30_000.0, 0.0, 30_000.0], 1e-8),
-        ([0.0, 0.0, 0.0], 1e-10),
-    ] {
-        for (op, want) in [
-            (BooleanOp::Union, 2.0 * one - lens),
-            (BooleanOp::Intersect, lens),
-            (BooleanOp::Subtract, one - lens),
-        ] {
+    for (base, t) in
+        [([100_000.0, 0.0, 0.0], 1e-10), ([30_000.0, 0.0, 30_000.0], 1.5e-12), ([30_000.0, 0.0, 30_000.0], 1e-8), ([0.0, 0.0, 0.0], 1e-10)]
+    {
+        for (op, want) in [(BooleanOp::Union, 2.0 * one - lens), (BooleanOp::Intersect, lens), (BooleanOp::Subtract, one - lens)] {
             let a = solidcore_ops::make_cylinder(base, r, len).unwrap();
             let at = [base[0] + d, base[1], base[2]];
             let b = solidcore_ops::make_cylinder(at, r, len).unwrap();
-            b.transform(&solidcore_ops::affine::rotation(at, [0.0, 1.0, 0.0], t).unwrap())
-                .unwrap();
+            b.transform(&solidcore_ops::affine::rotation(at, [0.0, 1.0, 0.0], t).unwrap()).unwrap();
             let out = boolean(a, b, op).unwrap().unwrap();
             let report = out.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{base:?} {t:e} {op:?}: {}", report.text);
-            assert!(
-                near(volume(&out), want),
-                "{base:?} {t:e} {op:?}: {}, closed form {want}",
-                volume(&out)
-            );
+            assert!(near(volume(&out), want), "{base:?} {t:e} {op:?}: {}, closed form {want}", volume(&out));
         }
     }
 }
@@ -1123,14 +845,7 @@ fn two_small_crossing_cylinders_with_close_seams_close_their_loop() {
     let (s, c) = det::sin_cos(0.6131_f64);
     // a cylinder along `axis` from `base`, its seam at `seam` (a unit vector normal to the axis)
     let cylinder = |base: [f64; 3], axis: [f64; 3], seam: [f64; 3], radius: f64| {
-        let circle = [Curve::Arc {
-            center: base,
-            axis,
-            reference: seam,
-            radius,
-            start: 0.0,
-            end: TAU,
-        }];
+        let circle = [Curve::Arc { center: base, axis, reference: seam, radius, start: 0.0, end: TAU }];
         let body = extrude(&circle, axis, 0.3, 0.0, DraftCorner::Curvature, true).unwrap();
         round_tripped(&body)
     };
@@ -1139,33 +854,17 @@ fn two_small_crossing_cylinders_with_close_seams_close_their_loop() {
         let a = || cylinder([-0.15, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, c, s], r1);
         let b = || cylinder([0.0, -0.15, 0.0], [0.0, 1.0, 0.0], [-c, 0.0, s], r2);
         let mut got = [0.0; 2];
-        for (slot, op) in [BooleanOp::Intersect, BooleanOp::Subtract]
-            .into_iter()
-            .enumerate()
-        {
-            let out = boolean(a(), b(), op)
-                .unwrap_or_else(|e| panic!("{r2} {op:?}: {e}"))
-                .unwrap();
+        for (slot, op) in [BooleanOp::Intersect, BooleanOp::Subtract].into_iter().enumerate() {
+            let out = boolean(a(), b(), op).unwrap_or_else(|e| panic!("{r2} {op:?}: {e}")).unwrap();
             let report = out.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{r2} {op:?}: {}", report.text);
             got[slot] = out.volume(1e-12).unwrap();
         }
         let (lo, hi) = if r2 > r1 { (r1, r2) } else { (r2, r1) };
         let steinmetz = |r: f64| 16.0 * r * r * r / 3.0;
-        assert!(
-            steinmetz(lo) <= got[0] && got[0] <= steinmetz(hi),
-            "{r2}: intersection {} outside [{}, {}]",
-            got[0],
-            steinmetz(lo),
-            steinmetz(hi)
-        );
+        assert!(steinmetz(lo) <= got[0] && got[0] <= steinmetz(hi), "{r2}: intersection {} outside [{}, {}]", got[0], steinmetz(lo), steinmetz(hi));
         let first = PI * r1 * r1 * 0.3;
-        assert!(
-            (got[0] + got[1] - first).abs() <= 1e-9 * first,
-            "{r2}: intersection {} + difference {} against {first}",
-            got[0],
-            got[1]
-        );
+        assert!((got[0] + got[1] - first).abs() <= 1e-9 * first, "{r2}: intersection {} + difference {} against {first}", got[0], got[1]);
     }
 }
 
@@ -1187,14 +886,7 @@ fn two_large_crossing_cylinders_keep_what_they_share() {
         let x = [-axis[1], axis[0], 0.0];
         let seam = [c * x[0], c * x[1], s];
         let base = [-6.0 * r * axis[0], -6.0 * r * axis[1], 0.0];
-        let circle = [Curve::Arc {
-            center: base,
-            axis,
-            reference: seam,
-            radius: r,
-            start: 0.0,
-            end: TAU,
-        }];
+        let circle = [Curve::Arc { center: base, axis, reference: seam, radius: r, start: 0.0, end: TAU }];
         let body = extrude(&circle, axis, 12.0 * r, 0.0, DraftCorner::Curvature, true).unwrap();
         round_tripped(&body)
     };
@@ -1210,21 +902,13 @@ fn two_large_crossing_cylinders_keep_what_they_share() {
         (5000.0, [half, half, 0.0]),
     ];
     for (r, axis) in rows {
-        let out = boolean(
-            cylinder([1.0, 0.0, 0.0], r),
-            cylinder(axis, r),
-            BooleanOp::Intersect,
-        )
-        .unwrap_or_else(|e| panic!("{r} {axis:?}: {e}"))
-        .unwrap();
+        let out =
+            boolean(cylinder([1.0, 0.0, 0.0], r), cylinder(axis, r), BooleanOp::Intersect).unwrap_or_else(|e| panic!("{r} {axis:?}: {e}")).unwrap();
         let report = out.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{r} {axis:?}: {}", report.text);
         let hand = 16.0 * r * r * r / (3.0 * axis[1]);
         let got = out.volume(1e-12).unwrap();
-        assert!(
-            (got - hand).abs() <= 1e-9 * hand,
-            "{r} {axis:?}: {got} against {hand}"
-        );
+        assert!((got - hand).abs() <= 1e-9 * hand, "{r} {axis:?}: {got} against {hand}");
     }
 }
 
@@ -1249,25 +933,15 @@ fn two_cylinders_overlapping_by_up_to_the_tolerance_unite_as_touching() {
                 solidcore_ops::make_cylinder([36.0 - eps, 0.0, -30.0], 5.0, 60.0).unwrap(),
                 [7, 8, 4],
             ),
-            (
-                round_tripped(&rod([26.0, 0.0, -30.0], 5.0, 60.0)),
-                round_tripped(&rod([36.0 - eps, 0.0, -30.0], 5.0, 60.0)),
-                [6, 10, 6],
-            ),
+            (round_tripped(&rod([26.0, 0.0, -30.0], 5.0, 60.0)), round_tripped(&rod([36.0 - eps, 0.0, -30.0], 5.0, 60.0)), [6, 10, 6]),
         ];
         for (a, b, counts) in pairs {
-            let u = boolean(a, b, BooleanOp::Union)
-                .unwrap_or_else(|e| panic!("{eps}: {e:?}"))
-                .unwrap();
+            let u = boolean(a, b, BooleanOp::Union).unwrap_or_else(|e| panic!("{eps}: {e:?}")).unwrap();
             let report = u.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{eps}: {}", report.text);
             assert_eq!(u.solid_count().unwrap(), 2, "{eps}");
             assert_eq!(u.counts().unwrap(), counts, "{eps}");
-            assert!(
-                near(volume(&u), want),
-                "{eps}: {}, closed form {want}",
-                volume(&u)
-            );
+            assert!(near(volume(&u), want), "{eps}: {}, closed form {want}", volume(&u));
         }
     }
 }
@@ -1290,36 +964,16 @@ fn a_hole_whose_axis_misses_an_equal_crossing_holes_by_a_hair_cuts() {
     for d in [0.0, -1e-7, -1e-6, -5e-6, -1e-5, -2e-5, 1e-5, -1e-4, 1e-3] {
         let block = make_box([0.0, -10.45, 0.0], [25.0, 20.9, 4.5]).unwrap();
         let along_z = solidcore_ops::make_cylinder([12.5, 0.0, -1.0], r, 6.5).unwrap();
-        let first = boolean(block, along_z, BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
-        let rim = [Curve::Arc {
-            center: [12.5 + d, -11.45, 2.25],
-            axis: [0.0, 1.0, 0.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start: 0.0,
-            end: TAU,
-        }];
-        let along_y = extrude(
-            &rim,
-            [0.0, 1.0, 0.0],
-            22.9,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+        let first = boolean(block, along_z, BooleanOp::Subtract).unwrap().unwrap();
+        let rim =
+            [Curve::Arc { center: [12.5 + d, -11.45, 2.25], axis: [0.0, 1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: r, start: 0.0, end: TAU }];
+        let along_y = extrude(&rim, [0.0, 1.0, 0.0], 22.9, 0.0, DraftCorner::Curvature, true).unwrap();
         let cut = boolean(first, along_y, BooleanOp::Subtract);
         let cut = cut.unwrap_or_else(|e| panic!("{d}: {e:?}")).unwrap();
         let report = cut.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{d}: {}", report.text);
         assert_eq!(cut.solid_count().unwrap(), 1, "{d}");
-        assert!(
-            near(volume(&cut), want),
-            "{d}: {}, closed form {want}",
-            volume(&cut)
-        );
+        assert!(near(volume(&cut), want), "{d}: {}, closed form {want}", volume(&cut));
     }
 }
 
@@ -1337,22 +991,10 @@ fn drill(x: f64, z: f64, depth: f64) -> Body {
     let tip = r / det::tan(59f64.to_radians());
     let p = |u: f64, y: f64| [x, y, z + u];
     let profile = [
-        Curve::Line {
-            start: p(0.0, top),
-            end: p(r, top),
-        },
-        Curve::Line {
-            start: p(r, top),
-            end: p(r, depth),
-        },
-        Curve::Line {
-            start: p(r, depth),
-            end: p(0.0, depth + tip),
-        },
-        Curve::Line {
-            start: p(0.0, depth + tip),
-            end: p(0.0, top),
-        },
+        Curve::Line { start: p(0.0, top), end: p(r, top) },
+        Curve::Line { start: p(r, top), end: p(r, depth) },
+        Curve::Line { start: p(r, depth), end: p(0.0, depth + tip) },
+        Curve::Line { start: p(0.0, depth + tip), end: p(0.0, top) },
     ];
     revolve(&profile, [x, 0.0, z], [0.0, 1.0, 0.0], TAU, true).unwrap()
 }
@@ -1388,22 +1030,14 @@ fn parallel_holes_a_hair_less_than_tangent_cut_as_touching() {
     let (r, depth) = (2.5, 5.0);
     let tip = r / det::tan(59f64.to_radians());
     let lens = |eps: f64| {
-        if eps > 0.0 {
-            lens_area(r, 5.0 - eps)
-        } else {
-            0.0
-        }
+        if eps > 0.0 { lens_area(r, 5.0 - eps) } else { 0.0 }
     };
     // either order: the holes at a and b, or at b and a
     let orders = |a: f64, b: f64| [(a, b), (b, a)];
     for eps in [-1e-9, 1e-9, 2.3e-9, 1e-8, 1e-7, 3e-6, 9.9e-6, 2.5e-5] {
         let through = 4000.0 - (2.0 * PI * r * r - lens(eps)) * 10.0;
         // touching along one line, or past the intersection tolerance crossing in two
-        let counts = if eps < 1e-5 {
-            [8, 22, 14]
-        } else {
-            [10, 24, 16]
-        };
+        let counts = if eps < 1e-5 { [8, 22, 14] } else { [10, 24, 16] };
         for (y1, y2) in orders(10.0, 5.0 + eps) {
             let c = cut_twice(cylinder(y1), cylinder(y2));
             one_valid_solid(&c, counts, through);
@@ -1412,35 +1046,23 @@ fn parallel_holes_a_hair_less_than_tangent_cut_as_touching() {
     let eps = 1.5e-5;
     let through = 4000.0 - (2.0 * PI * r * r - lens(eps)) * 10.0;
     for (y1, y2) in orders(10.0, 5.0 + eps) {
-        let first = boolean(plate(), cylinder(y1), BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let first = boolean(plate(), cylinder(y1), BooleanOp::Subtract).unwrap().unwrap();
         // a refusal is allowed here; an empty result is not
         if let Ok(c) = boolean(first, cylinder(y2), BooleanOp::Subtract) {
             let c = c.unwrap();
             let report = c.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{eps}: {}", report.text);
-            assert!(
-                near(volume(&c), through),
-                "{eps}: {}, closed form {through}",
-                volume(&c)
-            );
+            assert!(near(volume(&c), through), "{eps}: {}, closed form {through}", volume(&c));
         }
     }
     for eps in [-1e-9, 1e-9, 2.3e-9, 1e-8, 1e-7] {
-        let u = boolean(cylinder(10.0), cylinder(5.0 + eps), BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let u = boolean(cylinder(10.0), cylinder(5.0 + eps), BooleanOp::Union).unwrap().unwrap();
         let report = u.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{eps}: {}", report.text);
         assert_eq!(u.solid_count().unwrap(), 2, "{eps}");
         assert_eq!(u.counts().unwrap(), [6, 10, 6], "{eps}");
         let want = (2.0 * PI * r * r - lens(eps)) * 12.0;
-        assert!(
-            near(volume(&u), want),
-            "{eps}: {}, closed form {want}",
-            volume(&u)
-        );
+        assert!(near(volume(&u), want), "{eps}: {}, closed form {want}", volume(&u));
     }
     for eps in [-1e-9, 1e-9, 2.3e-9, 1e-8, 1e-7] {
         let drilled = 4000.0 - 2.0 * PI * r * r * (depth + tip / 3.0) + lens(eps) * depth;
@@ -1453,11 +1075,7 @@ fn parallel_holes_a_hair_less_than_tangent_cut_as_touching() {
                 let report = c.check(CheckLevel::All).unwrap();
                 assert!(report.is_valid(), "{eps}: {}", report.text);
                 assert_eq!(c.solid_count().unwrap(), 1, "{eps}");
-                assert!(
-                    near(volume(&c), drilled),
-                    "{eps}: {}, closed form {drilled}",
-                    volume(&c)
-                );
+                assert!(near(volume(&c), drilled), "{eps}: {}, closed form {drilled}", volume(&c));
             }
         }
     }
@@ -1468,14 +1086,7 @@ fn parallel_holes_a_hair_less_than_tangent_cut_as_touching() {
 /// The arc of radius `radius` about the x-parallel axis through `center`, from angle `start`
 /// to `end` measured from +y towards +z.
 fn cusp_arc_x(center: [f64; 3], radius: f64, start: f64, end: f64) -> Curve {
-    Curve::Arc {
-        center,
-        axis: [1.0, 0.0, 0.0],
-        reference: [0.0, 1.0, 0.0],
-        radius,
-        start,
-        end,
-    }
+    Curve::Arc { center, axis: [1.0, 0.0, 0.0], reference: [0.0, 1.0, 0.0], radius, start, end }
 }
 
 /// The block of #15049's shape, cut twice, and the frame of its third cut's sketch.
@@ -1501,11 +1112,7 @@ struct CuspBlock {
 impl CuspBlock {
     fn sketch_point(&self, (a, b): (f64, f64)) -> [f64; 3] {
         let (o, u, v) = (self.origin, self.u, self.v);
-        [
-            o[0] + u[0] * a + v[0] * b,
-            o[1] + u[1] * a + v[1] * b,
-            o[2] + u[2] * a + v[2] * b,
-        ]
+        [o[0] + u[0] * a + v[0] * b, o[1] + u[1] * a + v[1] * b, o[2] + u[2] * a + v[2] * b]
     }
 }
 
@@ -1516,7 +1123,7 @@ const CUSP_R2: f64 = 18.0;
 
 #[allow(clippy::disallowed_methods)] // the test's operands, not ops computing geometry
 fn cusp_block() -> CuspBlock {
-    use solidcore_ops::sweep::{sweep_placed, SweepFrame};
+    use solidcore_ops::sweep::{SweepFrame, sweep_placed};
     let (w, r0, c, r2) = (CUSP_W, CUSP_R0, CUSP_C, CUSP_R2);
     let rb = r0 + c;
     let q = (det::powi(rb - r2, 2) - c * c).sqrt();
@@ -1526,44 +1133,19 @@ fn cusp_block() -> CuspBlock {
         cusp_arc_x([-w, 0.0, 0.0], r0, 0.0, PI / 2.0),
         cusp_arc_x([-w, 0.0, -c], rb, PI / 2.0, phi_t),
         cusp_arc_x([-w, -q, 0.0], r2, phi_t, PI),
-        Curve::Line {
-            start: [-w, -q - r2, 0.0],
-            end: [-w, r0, 0.0],
-        },
+        Curve::Line { start: [-w, -q - r2, 0.0], end: [-w, r0, 0.0] },
     ];
     let mut body = extrude(&profile, x, 2.0 * w, 0.0, DraftCorner::Curvature, true).unwrap();
     // cut 1: the front rounded to a ball
     let h = r0 + 15.0;
     let ya = |x: f64| (r0 * r0 - x * x).sqrt();
     let tool1 = [
-        Curve::Arc {
-            center: [0.0; 3],
-            axis: [0.0, 0.0, 1.0],
-            reference: x,
-            radius: r0,
-            start: det::atan2(ya(w), w),
-            end: det::atan2(ya(w), -w),
-        },
-        Curve::Line {
-            start: [-w, ya(w), 0.0],
-            end: [-w, h, 0.0],
-        },
-        Curve::Line {
-            start: [-w, h, 0.0],
-            end: [w + 0.2, h, 0.0],
-        },
-        Curve::Line {
-            start: [w + 0.2, h, 0.0],
-            end: [w, ya(w), 0.0],
-        },
+        Curve::Arc { center: [0.0; 3], axis: [0.0, 0.0, 1.0], reference: x, radius: r0, start: det::atan2(ya(w), w), end: det::atan2(ya(w), -w) },
+        Curve::Line { start: [-w, ya(w), 0.0], end: [-w, h, 0.0] },
+        Curve::Line { start: [-w, h, 0.0], end: [w + 0.2, h, 0.0] },
+        Curve::Line { start: [w + 0.2, h, 0.0], end: [w, ya(w), 0.0] },
     ];
-    let (s1, _, _) = sweep_placed(
-        &tool1,
-        &[cusp_arc_x([0.0; 3], r0, 0.0, PI / 2.0)],
-        SweepFrame::Follow,
-        true,
-    )
-    .unwrap();
+    let (s1, _, _) = sweep_placed(&tool1, &[cusp_arc_x([0.0; 3], r0, 0.0, PI / 2.0)], SweepFrame::Follow, true).unwrap();
     body = boolean(body, s1, BooleanOp::Subtract).unwrap().unwrap();
     // cut 2: two curved triangles touching at their cusps, swept along the top arc
     let path2 = [cusp_arc_x([0.0, 0.0, -c], rb, PI / 2.0, phi_t)];
@@ -1571,26 +1153,11 @@ fn cusp_block() -> CuspBlock {
         let za = ya(s * w);
         let (a, b, cc) = ([s * w, 0.0, za], [0.0, 0.0, r0], [s * w, 0.0, r0]);
         let ta = det::atan2(za, s * w);
-        let arc = |start: f64, end: f64| Curve::Arc {
-            center: [0.0; 3],
-            axis: [0.0, -1.0, 0.0],
-            reference: x,
-            radius: r0,
-            start,
-            end,
-        };
+        let arc = |start: f64, end: f64| Curve::Arc { center: [0.0; 3], axis: [0.0, -1.0, 0.0], reference: x, radius: r0, start, end };
         let tri = if s > 0.0 {
-            [
-                arc(ta, PI / 2.0),
-                Curve::Line { start: b, end: cc },
-                Curve::Line { start: cc, end: a },
-            ]
+            [arc(ta, PI / 2.0), Curve::Line { start: b, end: cc }, Curve::Line { start: cc, end: a }]
         } else {
-            [
-                arc(PI / 2.0, ta),
-                Curve::Line { start: a, end: cc },
-                Curve::Line { start: cc, end: b },
-            ]
+            [arc(PI / 2.0, ta), Curve::Line { start: a, end: cc }, Curve::Line { start: cc, end: b }]
         };
         let (s2, _, _) = sweep_placed(&tri, &path2, SweepFrame::Follow, true).unwrap();
         body = boolean(body, s2, BooleanOp::Subtract).unwrap().unwrap();
@@ -1600,19 +1167,8 @@ fn cusp_block() -> CuspBlock {
     let alpha = phi_t - PI / 2.0;
     let v = [0.0, -det::sin(alpha), det::cos(alpha)];
     let u = [-1.0, 0.0, 0.0];
-    let normal = [
-        u[1] * v[2] - u[2] * v[1],
-        u[2] * v[0] - u[0] * v[2],
-        u[0] * v[1] - u[1] * v[0],
-    ];
-    CuspBlock {
-        body,
-        origin: [0.0, 0.0, -c],
-        u,
-        v,
-        normal,
-        back: (-q, r2, phi_t),
-    }
+    let normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    CuspBlock { body, origin: [0.0, 0.0, -c], u, v, normal, back: (-q, r2, phi_t) }
 }
 
 /// Cut 3's two tools: the end face's triangles as a sketch on that face reads them back,
@@ -1620,7 +1176,7 @@ fn cusp_block() -> CuspBlock {
 /// arc's radius taken from its start point, swept along the back arc to the floor.
 #[allow(clippy::disallowed_methods)] // the test's operands, not ops computing geometry
 fn cusp_tools(block: &CuspBlock, seed: u32, noise: f64) -> Vec<Body> {
-    use solidcore_ops::sweep::{sweep_placed, SweepFrame};
+    use solidcore_ops::sweep::{SweepFrame, sweep_placed};
     let (w, r0, c) = (CUSP_W, CUSP_R0, CUSP_C);
     let rnd = |j: u32| {
         let t = det::sin(f64::from(seed) * 12.9898 + f64::from(j) * 78.233) * 43758.5453;
@@ -1650,23 +1206,13 @@ fn cusp_tools(block: &CuspBlock, seed: u32, noise: f64) -> Vec<Body> {
             end: start + sweep,
         }
     };
-    let line = |a, b| Curve::Line {
-        start: block.sketch_point(a),
-        end: block.sketch_point(b),
-    };
+    let line = |a, b| Curve::Line { start: block.sketch_point(a), end: block.sketch_point(b) };
     let (yc, r2, phi_t) = block.back;
     let path = [cusp_arc_x([0.0, yc, 0.0], r2, phi_t, PI)];
-    [
-        vec![line(p1, p2), arc(p3, p1, p4), line(p2, p4)],
-        vec![arc(p3, p4, p5), line(p4, p6), line(p5, p6)],
-    ]
-    .iter()
-    .map(|region| {
-        sweep_placed(region, &path, SweepFrame::Follow, true)
-            .unwrap()
-            .0
-    })
-    .collect()
+    [vec![line(p1, p2), arc(p3, p1, p4), line(p2, p4)], vec![arc(p3, p4, p5), line(p4, p6), line(p5, p6)]]
+        .iter()
+        .map(|region| sweep_placed(region, &path, SweepFrame::Follow, true).unwrap().0)
+        .collect()
 }
 
 /// #15049: a sweep cut whose profile has a cusp, an arc running tangentially into a line,
@@ -1688,20 +1234,9 @@ fn cusp_tools(block: &CuspBlock, seed: u32, noise: f64) -> Vec<Body> {
 fn a_cusp_swept_onto_a_coaxial_cylinder_cuts_whatever_the_sketch_rounding() {
     all_fixes();
     let block = cusp_block();
-    for (seed, noise) in [
-        (0, 0.0),
-        (7, 5e-10),
-        (12, 5e-10),
-        (22, 5e-10),
-        (8, 1e-9),
-        (28, 1e-9),
-        (33, 1e-9),
-        (2, 5e-10),
-        (32, 5e-10),
-        (3, 1e-9),
-        (4, 3e-9),
-        (14, 3e-9),
-    ] {
+    for (seed, noise) in
+        [(0, 0.0), (7, 5e-10), (12, 5e-10), (22, 5e-10), (8, 1e-9), (28, 1e-9), (33, 1e-9), (2, 5e-10), (32, 5e-10), (3, 1e-9), (4, 3e-9), (14, 3e-9)]
+    {
         let tools = cusp_tools(&block, seed, noise);
         // the tools lie inside the block, touching its back face and each other: the cut
         // removes their volumes, no more and no less
@@ -1716,23 +1251,14 @@ fn a_cusp_swept_onto_a_coaxial_cylinder_cuts_whatever_the_sketch_rounding() {
         let swept = |(a, b): (f64, f64)| {
             let p = block.sketch_point((a, b));
             let (y, z) = (p[1] - yc, p[2]);
-            [
-                p[0],
-                yc + y * det::cos(beta) - z * det::sin(beta),
-                y * det::sin(beta) + z * det::cos(beta),
-            ]
+            [p[0], yc + y * det::cos(beta) - z * det::sin(beta), y * det::sin(beta) + z * det::cos(beta)]
         };
         let (w, r0, c) = (CUSP_W, CUSP_R0, CUSP_C);
         let top = c + r0;
         let mid_arc = det::atan2((r0 * r0 - w * w).sqrt(), w) / 2.0 + PI / 4.0;
-        let on_faces: Vec<[f64; 3]> = [1.0, -1.0]
-            .iter()
-            .map(|&sgn: &f64| swept((sgn * r0 * det::cos(mid_arc), c + r0 * det::sin(mid_arc))))
-            .collect();
-        let removed_points: Vec<[f64; 3]> = [1.0, -1.0]
-            .iter()
-            .map(|&sgn: &f64| swept((sgn * 12.0, top - 0.3)))
-            .collect();
+        let on_faces: Vec<[f64; 3]> =
+            [1.0, -1.0].iter().map(|&sgn: &f64| swept((sgn * r0 * det::cos(mid_arc), c + r0 * det::sin(mid_arc)))).collect();
+        let removed_points: Vec<[f64; 3]> = [1.0, -1.0].iter().map(|&sgn: &f64| swept((sgn * 12.0, top - 0.3))).collect();
         for order in [[1usize, 0], [0, 1]] {
             let mut body = block.body.copy().unwrap();
             for k in order {
@@ -1740,44 +1266,22 @@ fn a_cusp_swept_onto_a_coaxial_cylinder_cuts_whatever_the_sketch_rounding() {
                     .unwrap_or_else(|e| panic!("seed {seed}, tools {order:?}: {e:?}"))
                     .unwrap_or_else(|| panic!("seed {seed}, tools {order:?}: empty"));
             }
-            assert_eq!(
-                body.counts().unwrap(),
-                [8, 17, 11],
-                "seed {seed}, tools {order:?}"
-            );
+            assert_eq!(body.counts().unwrap(), [8, 17, 11], "seed {seed}, tools {order:?}");
             let report = body.check(CheckLevel::All).unwrap();
-            assert!(
-                report.is_valid(),
-                "seed {seed}, tools {order:?}: {}",
-                report.text
-            );
+            assert!(report.is_valid(), "seed {seed}, tools {order:?}: {}", report.text);
             let (_, faces_order) = body.to_record().unwrap();
             let faces: Vec<usize> = (0..8).collect();
             for &at in &on_faces {
-                let closest = body
-                    .closest_to_point(&faces_order, &faces, &[], at)
-                    .unwrap()
-                    .unwrap();
+                let closest = body.closest_to_point(&faces_order, &faces, &[], at).unwrap().unwrap();
                 // written to accept: a NaN distance fails
-                assert!(
-                    closest.distance <= 1e-6,
-                    "seed {seed}, tools {order:?}: {at:?} is {} off the result",
-                    closest.distance
-                );
+                assert!(closest.distance <= 1e-6, "seed {seed}, tools {order:?}: {at:?} is {} off the result", closest.distance);
             }
             for &at in &removed_points {
-                assert_eq!(
-                    body.classify_point(at).unwrap(),
-                    PointClass::Outside,
-                    "seed {seed}, tools {order:?}: {at:?} is not cut away"
-                );
+                assert_eq!(body.classify_point(at).unwrap(), PointClass::Outside, "seed {seed}, tools {order:?}: {at:?} is not cut away");
             }
             // written to accept: a NaN volume fails
             let v = volume(&body);
-            assert!(
-                (v - expected).abs() <= 1e-6 * expected,
-                "seed {seed}, tools {order:?}: volume {v} against {expected} ({removed} removed)"
-            );
+            assert!((v - expected).abs() <= 1e-6 * expected, "seed {seed}, tools {order:?}: volume {v} against {expected} ({removed} removed)");
         }
     }
 }
@@ -1823,11 +1327,7 @@ fn c1_spline(fit: &[[f64; 2]], at: impl Fn([f64; 2]) -> [f64; 3]) -> Curve {
         knots.extend([(i + 1) as f64; 3]);
     }
     knots.push((n - 1) as f64);
-    Curve::Nurbs {
-        degree: 3,
-        points,
-        knots,
-    }
+    Curve::Nurbs { degree: 3, points, knots }
 }
 
 /// One face over a whole spline of three spans (a roof: the spline on the XZ plane from x = -2
@@ -1841,39 +1341,14 @@ fn c1_spline(fit: &[[f64; 2]], at: impl Fn([f64; 2]) -> [f64; 3]) -> Curve {
 fn an_imprint_that_places_an_edge_inside_a_face_cuts_none_but_places_it() {
     all_fixes();
     let roof = || {
-        let side = c1_spline(
-            &[[-2.0, 15.0], [15.0, 3.0], [35.0, 17.0], [55.0, 5.0]],
-            |q| [q[0], -30.0, q[1]],
-        );
-        extrude(
-            &[side],
-            [0.0, 1.0, 0.0],
-            60.0,
-            0.0,
-            DraftCorner::default(),
-            false,
-        )
-        .unwrap()
+        let side = c1_spline(&[[-2.0, 15.0], [15.0, 3.0], [35.0, 17.0], [55.0, 5.0]], |q| [q[0], -30.0, q[1]]);
+        extrude(&[side], [0.0, 1.0, 0.0], 60.0, 0.0, DraftCorner::default(), false).unwrap()
     };
     let wall = || {
-        let top = c1_spline(&[[0.0, 0.0], [9.5, 12.0], [30.5, 7.0], [52.0, 15.0]], |q| {
-            [q[0], q[1], -1.0]
-        });
-        extrude(
-            &[top],
-            [0.0, 0.0, 1.0],
-            21.0,
-            0.0,
-            DraftCorner::default(),
-            false,
-        )
-        .unwrap()
+        let top = c1_spline(&[[0.0, 0.0], [9.5, 12.0], [30.5, 7.0], [52.0, 15.0]], |q| [q[0], q[1], -1.0]);
+        extrude(&[top], [0.0, 0.0, 1.0], 21.0, 0.0, DraftCorner::default(), false).unwrap()
     };
-    assert_eq!(
-        roof().counts().unwrap(),
-        [1, 4, 4],
-        "one face over the three spans"
-    );
+    assert_eq!(roof().counts().unwrap(), [1, 4, 4], "one face over the three spans");
     let (r, cut) = imprint(roof(), wall()).unwrap();
     assert!(!cut, "no face is cut");
     assert_eq!(r.counts().unwrap(), [1, 5, 6]);
@@ -1883,10 +1358,7 @@ fn an_imprint_that_places_an_edge_inside_a_face_cuts_none_but_places_it() {
     let (record, _) = r.to_record().unwrap();
     for end in [[0.0, 0.0], [52.0, 15.0]] {
         assert!(
-            record
-                .vertices
-                .iter()
-                .any(|v| (v.point[0] - end[0]).abs() < 1e-6 && (v.point[1] - end[1]).abs() < 1e-6),
+            record.vertices.iter().any(|v| (v.point[0] - end[0]).abs() < 1e-6 && (v.point[1] - end[1]).abs() < 1e-6),
             "a vertex above {end:?}: {:?}",
             record.vertices.iter().map(|v| v.point).collect::<Vec<_>>()
         );
@@ -1900,27 +1372,17 @@ fn an_imprint_that_places_an_edge_inside_a_face_cuts_none_but_places_it() {
 /// The kernel rig's case `booleans/<case>`: its entry, and its operand bodies by name, read
 /// under the corpus's fix set.
 fn corpus_case(case: &str) -> (Value, impl Fn(&str) -> Body) {
-    let corpus = format!(
-        "{}/../solidcore/tests/kernel_cases",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let corpus = format!("{}/../solidcore/tests/kernel_cases", env!("CARGO_MANIFEST_DIR"));
     session::set_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
-    let entry: Value = serde_json::from_str(
-        &std::fs::read_to_string(format!("{corpus}/booleans/{case}.json")).unwrap(),
-    )
-    .unwrap();
+    let entry: Value = serde_json::from_str(&std::fs::read_to_string(format!("{corpus}/booleans/{case}.json")).unwrap()).unwrap();
     let gz = std::fs::File::open(format!("{corpus}/booleans/{case}.bodies.json.gz")).unwrap();
     let mut text = String::new();
-    flate2::read::GzDecoder::new(gz)
-        .read_to_string(&mut text)
-        .unwrap();
+    flate2::read::GzDecoder::new(gz).read_to_string(&mut text).unwrap();
     let records: Value = serde_json::from_str(&text).unwrap();
     let trusted = entry["bodies"].clone();
     let body = move |name: &str| {
         let record: Record = serde_json::from_value(records[name].clone()).unwrap();
-        Body::from_record(&record, trusted[name]["trusted"].as_bool().unwrap())
-            .unwrap()
-            .0
+        Body::from_record(&record, trusted[name]["trusted"].as_bool().unwrap()).unwrap().0
     };
     (entry, body)
 }
@@ -1943,10 +1405,7 @@ fn counter_wound_sweeps() -> (impl Fn(&str) -> Body, impl Fn(&str, &Body)) {
         assert!(report.is_valid(), "cut {how}: {}", report.text);
         assert_eq!(r.solid_count().unwrap(), 1, "cut {how}");
         let v = r.volume(1e-7).unwrap();
-        assert!(
-            (v - want).abs() <= rel * want,
-            "cut {how}: volume {v}, closed form {want}"
-        );
+        assert!((v - want).abs() <= rel * want, "cut {how}: volume {v}, closed form {want}");
     };
     (body, graded)
 }
@@ -1957,9 +1416,7 @@ fn counter_wound_sweeps() -> (impl Fn(&str) -> Body, impl Fn(&str, &Body)) {
 #[test]
 fn a_rod_cut_by_two_counter_wound_channel_sweeps_is_valid() {
     let (body, graded) = counter_wound_sweeps();
-    let r = boolean(body("b14"), body("b5"), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let r = boolean(body("b14"), body("b5"), BooleanOp::Subtract).unwrap().unwrap();
     graded("in turn", &r);
 }
 
@@ -1971,9 +1428,7 @@ fn a_rod_cut_by_two_counter_wound_channel_sweeps_is_valid() {
 fn a_rod_cut_by_the_union_of_two_counter_wound_channel_sweeps_is_valid() {
     let (body, graded) = counter_wound_sweeps();
     let both = union_all(vec![body("b4"), body("b5")]).unwrap();
-    let r = boolean(body("b6"), both, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let r = boolean(body("b6"), both, BooleanOp::Subtract).unwrap().unwrap();
     graded("by the union", &r);
 }
 
@@ -1992,14 +1447,8 @@ fn rounded_dome() -> Body {
             start: 1.013_287_798_059_198_8e-9,
             end: 1.570_796_325_781_608_9,
         },
-        Curve::Line {
-            start: [0.0, r, 0.0],
-            end: [0.0; 3],
-        },
-        Curve::Line {
-            start: [0.0; 3],
-            end: [r, 1.013_287_799_085_951e-8, 0.0],
-        },
+        Curve::Line { start: [0.0, r, 0.0], end: [0.0; 3] },
+        Curve::Line { start: [0.0; 3], end: [r, 1.013_287_799_085_951e-8, 0.0] },
     ];
     revolve(&profile, [0.0; 3], [0.0, -1.0, 0.0], TAU, true).unwrap()
 }
@@ -2021,26 +1470,9 @@ fn one_valid_solid(r: &Body, counts: [usize; 3], want: f64) {
 #[test]
 fn a_dome_1e_8_off_its_circle_joins_flat_to_a_cylinder() {
     all_fixes();
-    let circle = [Curve::Arc {
-        center: [0.0, -15.0, 0.0],
-        axis: [0.0, 1.0, 0.0],
-        reference: [1.0, 0.0, 0.0],
-        radius: 10.0,
-        start: 0.0,
-        end: TAU,
-    }];
-    let cylinder = extrude(
-        &circle,
-        [0.0, 1.0, 0.0],
-        15.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
-    let r = boolean(cylinder, rounded_dome(), BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let circle = [Curve::Arc { center: [0.0, -15.0, 0.0], axis: [0.0, 1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: 10.0, start: 0.0, end: TAU }];
+    let cylinder = extrude(&circle, [0.0, 1.0, 0.0], 15.0, 0.0, DraftCorner::Curvature, true).unwrap();
+    let r = boolean(cylinder, rounded_dome(), BooleanOp::Union).unwrap().unwrap();
     one_valid_solid(&r, [3, 4, 3], 2.0 / 3.0 * PI * 1e3 + PI * 1e2 * 15.0);
 }
 
@@ -2050,17 +1482,8 @@ fn a_dome_1e_8_off_its_circle_joins_flat_to_a_cylinder() {
 fn a_dome_1e_8_off_its_circle_joins_to_its_mirror() {
     all_fixes();
     let mirror = rounded_dome();
-    mirror
-        .transform(&[
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, -1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ])
-        .unwrap();
-    let r = boolean(rounded_dome(), mirror, BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    mirror.transform(&[[1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
+    let r = boolean(rounded_dome(), mirror, BooleanOp::Union).unwrap().unwrap();
     one_valid_solid(&r, [2, 3, 3], 4.0 / 3.0 * PI * 1e3);
 }
 
@@ -2078,32 +1501,13 @@ fn a_dome_1e_8_off_its_circle_joins_to_its_mirror() {
 /// moved cut has no neighbourhood in common with it, so its check is as whole as the first.)
 #[test]
 fn the_check_of_a_long_coil_cut_stops_on_cancel() {
-    use solidcore_ops::cancel::{within, CancelToken};
-    use solidcore_ops::sweep::{screw_sweep, Curve};
+    use solidcore_ops::cancel::{CancelToken, within};
+    use solidcore_ops::sweep::{Curve, screw_sweep};
     // (the cut, moved up by `dz`)
     let cut_at = |dz: f64| {
-        let corners = [
-            [19.0, 0.0, 12.0 + dz],
-            [32.0, 0.0, 12.0 + dz],
-            [32.0, 0.0, 25.0 + dz],
-            [19.0, 0.0, 25.0 + dz],
-        ];
-        let square: Vec<Curve> = (0..4)
-            .map(|i| Curve::Line {
-                start: corners[i],
-                end: corners[(i + 1) % 4],
-            })
-            .collect();
-        let coil = screw_sweep(
-            &square,
-            [0.0, 0.0, dz],
-            [0.0, 0.0, 1.0],
-            15.24,
-            20.0,
-            None,
-            15.24e-4,
-        )
-        .unwrap();
+        let corners = [[19.0, 0.0, 12.0 + dz], [32.0, 0.0, 12.0 + dz], [32.0, 0.0, 25.0 + dz], [19.0, 0.0, 25.0 + dz]];
+        let square: Vec<Curve> = (0..4).map(|i| Curve::Line { start: corners[i], end: corners[(i + 1) % 4] }).collect();
+        let coil = screw_sweep(&square, [0.0, 0.0, dz], [0.0, 0.0, 1.0], 15.24, 20.0, None, 15.24e-4).unwrap();
         let stock = solidcore_ops::make_cylinder([0.0, 0.0, dz], 20.0, 304.5).unwrap();
         boolean(stock, coil, BooleanOp::Subtract).unwrap().unwrap()
     };
@@ -2117,10 +1521,7 @@ fn the_check_of_a_long_coil_cut_stops_on_cancel() {
     let moved = cut_at(1.0);
     let token = CancelToken::after_polls(n);
     let r = within(&token, || moved.check(CheckLevel::All));
-    eprintln!(
-        "the check polls {whole} times; cancelled at {n}, polled {:?}",
-        token.polls()
-    );
+    eprintln!("the check polls {whole} times; cancelled at {n}, polled {:?}", token.polls());
     assert_eq!(r.map(|_| ()), Err(Error::Cancelled));
     assert_eq!(token.polls(), Some(n + 1));
 }
@@ -2166,33 +1567,18 @@ fn a_right_handed_coil_cut_on_a_rod_builds_like_its_twin() {
     // (x, z) to (x, 0, z); `flip` turns it half a turn about the line x = 36 along z, which
     // leaves the rod as it is (its polygon is its own image, to the last bits as sketched)
     let at = |[x, z]: [f64; 2], flip: bool| {
-        if flip {
-            [72.0 - x, 0.0, z]
-        } else {
-            [x, 0.0, z]
-        }
+        if flip { [72.0 - x, 0.0, z] } else { [x, 0.0, z] }
     };
     let (pitch, turns, tolerance) = (1.25, 21.25, 1.25e-4);
     let exact = 3_430.968_886_633_128;
     let cut = |flip: bool| {
         let n = rod.len();
-        let profile: Vec<Curve> = (0..n)
-            .map(|i| Curve::Line {
-                start: at(rod[i], false),
-                end: at(rod[(i + 1) % n], false),
-            })
-            .collect();
+        let profile: Vec<Curve> = (0..n).map(|i| Curve::Line { start: at(rod[i], false), end: at(rod[(i + 1) % n], false) }).collect();
         let stock = revolve(&profile, [0.0; 3], [1.0, 0.0, 0.0], TAU, true).unwrap();
         // the V: its root an arc of radius 0.1 about (-1.25, 3.475), its flanks up to radius 4
         let root = (-1.250_000_000_000_000_2, 3.474_999_999_999_999_6);
-        let (a, b) = (
-            [-1.336_602_540_378_443_4, 3.425],
-            [-1.163_397_459_621_557, 3.425],
-        );
-        let (c, d) = (
-            [-0.831_421_054_837_520_5, 4.0],
-            [-1.668_578_945_162_48, 4.0],
-        );
+        let (a, b) = ([-1.336_602_540_378_443_4, 3.425], [-1.163_397_459_621_557, 3.425]);
+        let (c, d) = ([-0.831_421_054_837_520_5, 4.0], [-1.668_578_945_162_48, 4.0]);
         // the arc counter-clockwise about -y from a to b, angle 0 along +x (both turned too)
         let s = if flip { -1.0 } else { 1.0 };
         let section = vec![
@@ -2204,46 +1590,22 @@ fn a_right_handed_coil_cut_on_a_rod_builds_like_its_twin() {
                 start: -2.617_993_877_991_492_6,
                 end: -0.523_598_775_598_300_9,
             },
-            Curve::Line {
-                start: at(b, flip),
-                end: at(c, flip),
-            },
-            Curve::Line {
-                start: at(c, flip),
-                end: at(d, flip),
-            },
-            Curve::Line {
-                start: at(d, flip),
-                end: at(a, flip),
-            },
+            Curve::Line { start: at(b, flip), end: at(c, flip) },
+            Curve::Line { start: at(c, flip), end: at(d, flip) },
+            Curve::Line { start: at(d, flip), end: at(a, flip) },
         ];
         let origin = at([root.0, 0.0], flip);
-        let swept = screw_sweep(
-            &section,
-            origin,
-            [s, 0.0, 0.0],
-            pitch,
-            turns,
-            None,
-            tolerance,
-        );
+        let swept = screw_sweep(&section, origin, [s, 0.0, 0.0], pitch, turns, None, tolerance);
         // as SolidCraft hands it to the cut: through its record, its walls their nets alone
-        let coil = Body::from_record(&swept.unwrap().to_record().unwrap().0, true)
-            .unwrap()
-            .0;
+        let coil = Body::from_record(&swept.unwrap().to_record().unwrap().0, true).unwrap().0;
         // only the coil's walls stray from their surfaces, by the tolerance at most, and the
         // cut keeps no more of them than the coil has
         let bound = coil.area(1e-8).unwrap() * tolerance;
-        let r = boolean(stock, coil, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("flip {flip}: {e:?}"))
-            .unwrap();
+        let r = boolean(stock, coil, BooleanOp::Subtract).unwrap_or_else(|e| panic!("flip {flip}: {e:?}")).unwrap();
         let report = r.check(CheckLevel::All).unwrap();
         let v = volume(&r);
         let counts = r.counts().unwrap();
-        eprintln!(
-            "flip {flip}: volume {v} bound {bound} counts {counts:?} {}",
-            report.text
-        );
+        eprintln!("flip {flip}: volume {v} bound {bound} counts {counts:?} {}", report.text);
         assert!(report.is_valid(), "flip {flip}: {}", report.text);
         assert_eq!(r.solid_count().unwrap(), 1, "flip {flip}");
         assert!((v - exact).abs() <= bound, "flip {flip}: {v} vs {exact}");
@@ -2252,9 +1614,7 @@ fn a_right_handed_coil_cut_on_a_rod_builds_like_its_twin() {
         let (record, order) = r.to_record().unwrap();
         let discs: Vec<(f64, f64)> = (0..record.faces.len())
             .filter_map(|i| match &record.faces[i].surface {
-                Surface::Plane { origin, .. } | Surface::PlaneThrough { origin, .. } => {
-                    Some((origin[0], r.face_area(&order, i, 1e-10).unwrap()))
-                }
+                Surface::Plane { origin, .. } | Surface::PlaneThrough { origin, .. } => Some((origin[0], r.face_area(&order, i, 1e-10).unwrap())),
                 _ => None,
             })
             .collect();
@@ -2307,20 +1667,12 @@ fn a_coil_cut_from_a_circle_on_a_shafts_end_face_builds_like_its_mirror_image() 
     let (pitch, turns) = (3.0, 6.0);
     // SolidCraft's coil tolerance: a ten-thousandth of the pitch
     let tolerance = pitch * 1e-4;
-    let lens = r * r * det::acos((d * d + r * r - big * big) / (2.0 * d * r))
-        + big * big * det::acos((d * d + big * big - r * r) / (2.0 * d * big))
+    let lens = r * r * det::acos((d * d + r * r - big * big) / (2.0 * d * r)) + big * big * det::acos((d * d + big * big - r * r) / (2.0 * d * big))
         - ((-d + r + big) * (d + r - big) * (d - r + big) * (d + r + big)).sqrt() / 2.0;
     let exact = PI * big * big * height - pitch * turns * lens;
     let cut = |s: f64| {
         let stock = extrude(
-            &[Curve::Arc {
-                center: [0.0; 3],
-                axis: [0.0, 0.0, 1.0],
-                reference: [1.0, 0.0, 0.0],
-                radius: big,
-                start: 0.0,
-                end: TAU,
-            }],
+            &[Curve::Arc { center: [0.0; 3], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: big, start: 0.0, end: TAU }],
             [0.0, 0.0, 1.0],
             height,
             0.0,
@@ -2328,38 +1680,16 @@ fn a_coil_cut_from_a_circle_on_a_shafts_end_face_builds_like_its_mirror_image() 
             true,
         )
         .unwrap();
-        let circle = Curve::Arc {
-            center: [d, 0.0, height],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start: 0.0,
-            end: TAU,
-        };
-        let swept = screw_sweep(
-            &[circle],
-            [0.0, 0.0, height],
-            [0.0, 0.0, s],
-            -s * pitch,
-            turns,
-            None,
-            tolerance,
-        );
+        let circle = Curve::Arc { center: [d, 0.0, height], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: r, start: 0.0, end: TAU };
+        let swept = screw_sweep(&[circle], [0.0, 0.0, height], [0.0, 0.0, s], -s * pitch, turns, None, tolerance);
         // as SolidCraft hands it to the cut: through its record, its wall its net alone
-        let coil = Body::from_record(&swept.unwrap().to_record().unwrap().0, true)
-            .unwrap()
-            .0;
+        let coil = Body::from_record(&swept.unwrap().to_record().unwrap().0, true).unwrap().0;
         let bound = coil.area(1e-8).unwrap() * tolerance;
-        let c = boolean(stock, coil, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("s {s}: {e:?}"))
-            .unwrap();
+        let c = boolean(stock, coil, BooleanOp::Subtract).unwrap_or_else(|e| panic!("s {s}: {e:?}")).unwrap();
         let report = c.check(CheckLevel::All).unwrap();
         let v = volume(&c);
         let counts = c.counts().unwrap();
-        eprintln!(
-            "s {s}: volume {v} exact {exact} bound {bound} counts {counts:?} {}",
-            report.text
-        );
+        eprintln!("s {s}: volume {v} exact {exact} bound {bound} counts {counts:?} {}", report.text);
         assert!(report.is_valid(), "s {s}: {}", report.text);
         assert_eq!(c.solid_count().unwrap(), 1, "s {s}");
         assert!((v - exact).abs() <= bound, "s {s}: {v} vs {exact}");
@@ -2414,61 +1744,24 @@ fn a_frustum_screwed_across_a_ring_sector_cuts_its_groove() {
     let half = a.sin() * cos_p / up_len;
     let corner_at = |side: f64, z: f64| {
         let b = (z - apex_z) * up_len / a.cos();
-        [
-            10.0 + side * half * b,
-            b * up[1] / up_len,
-            apex_z + b * up[2] / up_len,
-        ]
+        [10.0 + side * half * b, b * up[1] / up_len, apex_z + b * up[2] / up_len]
     };
-    let polygon = |p: &[[f64; 3]]| -> Vec<Curve> {
-        (0..p.len())
-            .map(|i| Curve::Line {
-                start: p[i],
-                end: p[(i + 1) % p.len()],
-            })
-            .collect()
-    };
-    let trapezoid = polygon(&[
-        corner_at(-1.0, low),
-        corner_at(1.0, low),
-        corner_at(1.0, high),
-        corner_at(-1.0, high),
-    ]);
+    let polygon = |p: &[[f64; 3]]| -> Vec<Curve> { (0..p.len()).map(|i| Curve::Line { start: p[i], end: p[(i + 1) % p.len()] }).collect() };
+    let trapezoid = polygon(&[corner_at(-1.0, low), corner_at(1.0, low), corner_at(1.0, high), corner_at(-1.0, high)]);
     let disc = |z: f64, r: f64| {
-        vec![Curve::Arc {
-            center: [10.0, 0.0, z],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start: 0.0,
-            end: TAU,
-        }]
+        vec![Curve::Arc { center: [10.0, 0.0, z], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: r, start: 0.0, end: TAU }]
     };
     // swept from where it is drawn, then carried back to the screw's turn of `start`
     let screwed = |profile: &[Curve]| {
         let z = [0.0, 0.0, 1.0];
         let turns = (stop - start) / 360.0;
         let b = screw_sweep(profile, [0.0; 3], z, lead, turns, None, tolerance).unwrap();
-        b.transform(&solidcore_ops::affine::rotation([0.0; 3], z, start.to_radians()).unwrap())
-            .unwrap();
-        b.transform(&solidcore_ops::affine::translation([0.0, 0.0, lead * start / 360.0]).unwrap())
-            .unwrap();
+        b.transform(&solidcore_ops::affine::rotation([0.0; 3], z, start.to_radians()).unwrap()).unwrap();
+        b.transform(&solidcore_ops::affine::translation([0.0, 0.0, lead * start / 360.0]).unwrap()).unwrap();
         b
     };
-    let section = polygon(&[
-        [8.0, 0.0, -1.0],
-        [12.0, 0.0, -1.0],
-        [12.0, 0.0, 1.0],
-        [8.0, 0.0, 1.0],
-    ]);
-    let mut block = revolve(
-        &section,
-        [0.0; 3],
-        [0.0, 0.0, 1.0],
-        60f64.to_radians(),
-        true,
-    )
-    .unwrap();
+    let section = polygon(&[[8.0, 0.0, -1.0], [12.0, 0.0, -1.0], [12.0, 0.0, 1.0], [8.0, 0.0, 1.0]]);
+    let mut block = revolve(&section, [0.0; 3], [0.0, 0.0, 1.0], 60f64.to_radians(), true).unwrap();
     let mut bound = 0.0;
     for profile in [trapezoid, disc(high, r_high), disc(low, r_low)] {
         let tool = screwed(&profile);
@@ -2480,10 +1773,7 @@ fn a_frustum_screwed_across_a_ring_sector_cuts_its_groove() {
     assert_eq!(block.solid_count().unwrap(), 1);
     let v = volume(&block);
     eprintln!("volume {v} reference {reference} bound {bound}");
-    assert!(
-        (v - reference).abs() <= bound,
-        "{v} vs {reference} within {bound}"
-    );
+    assert!((v - reference).abs() <= bound, "{v} vs {reference} within {bound}");
 }
 
 /// #31191: a tilted box pushed aslant wholly through a plate (the benchmark case
@@ -2507,10 +1797,9 @@ fn a_frustum_screwed_across_a_ring_sector_cuts_its_groove() {
 #[allow(clippy::disallowed_methods)] // the test's closed forms, not ops computing geometry
 fn a_tilted_box_pushed_aslant_through_a_plate_cuts_a_hexagonal_hole_of_planes() {
     use solidcore::surface::surface::SurfaceKind;
-    use solidcore_ops::sweep::{sweep_placed, SweepFrame};
+    use solidcore_ops::sweep::{SweepFrame, sweep_placed};
     all_fixes();
-    let add =
-        |a: [f64; 3], b: [f64; 3], s: f64| [a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2]];
+    let add = |a: [f64; 3], b: [f64; 3], s: f64| [a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2]];
     let e1 = [2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0];
     let e2 = [-2.0 / 3.0, 2.0 / 3.0, 1.0 / 3.0];
     // e1 x e2 = -e3
@@ -2521,48 +1810,24 @@ fn a_tilted_box_pushed_aslant_through_a_plate_cuts_a_hexagonal_hole_of_planes() 
     let rect = |origin: [f64; 3], x: [f64; 3], u: f64, y: [f64; 3], v: f64| -> Vec<Curve> {
         let at = |a: f64, b: f64| add(add(origin, x, a), y, b);
         let p = [at(-u, -v), at(u, -v), at(u, v), at(-u, v)];
-        (0..4)
-            .map(|i| Curve::Line {
-                start: p[i],
-                end: p[(i + 1) % 4],
-            })
-            .collect()
+        (0..4).map(|i| Curve::Line { start: p[i], end: p[(i + 1) % 4] }).collect()
     };
     let planes_only = |b: &Body, what: &str| {
         let native = b.kernel();
         for &f in native.face_list() {
-            let plane = native
-                .face(f)
-                .unwrap()
-                .surface
-                .as_ref()
-                .is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)));
+            let plane = native.face(f).unwrap().surface.as_ref().is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)));
             assert!(plane, "{what}: a face is no plane");
         }
     };
-    let mut swept = extrude(
-        &rect(add(centre, f3, -1.0), e1, 2.0, e2, 1.5),
-        f3,
-        2.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
-    let leading = [
-        rect(add(centre, e1, 2.0), e2, 1.5, f3, 1.0),
-        rect(add(centre, e2, 1.5), f3, 1.0, e1, 2.0),
-        rect(add(centre, f3, 1.0), e1, 2.0, e2, 1.5),
-    ];
+    let mut swept = extrude(&rect(add(centre, f3, -1.0), e1, 2.0, e2, 1.5), f3, 2.0, 0.0, DraftCorner::Curvature, true).unwrap();
+    let leading =
+        [rect(add(centre, e1, 2.0), e2, 1.5, f3, 1.0), rect(add(centre, e2, 1.5), f3, 1.0, e1, 2.0), rect(add(centre, f3, 1.0), e1, 2.0, e2, 1.5)];
     for face in &leading {
         let start = match &face[0] {
             Curve::Line { start, .. } => *start,
             _ => unreachable!(),
         };
-        let path = [Curve::Line {
-            start,
-            end: add(start, slide, 1.0),
-        }];
+        let path = [Curve::Line { start, end: add(start, slide, 1.0) }];
         let (prism, _, _) = sweep_placed(face, &path, SweepFrame::Follow, true).unwrap();
         assert_eq!(prism.counts().unwrap(), [6, 12, 8]);
         planes_only(&prism, "a slanted prism");
@@ -2574,25 +1839,15 @@ fn a_tilted_box_pushed_aslant_through_a_plate_cuts_a_hexagonal_hole_of_planes() 
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(cut.solid_count().unwrap(), 1);
     planes_only(&cut, "the plate with its hole");
-    assert_eq!(
-        cut.kernel().face_list().len(),
-        12,
-        "the plate's six faces and the hole's six"
-    );
+    assert_eq!(cut.kernel().face_list().len(), 12, "the plate's six faces and the hole's six");
 
     let shadow = 362.0 / 27.0;
     let want_volume = 3600.0 - 4.0 * shadow;
     let walls = 56.0 * 5.0_f64.sqrt() / 3.0 + 10.0 * 29.0_f64.sqrt() + 68.0 * 2.0_f64.sqrt() / 3.0;
     let want_area = 2280.0 - 2.0 * shadow + 4.0 / 9.0 * walls;
     let (v, a) = (volume(&cut), cut.area(1e-8).unwrap());
-    assert!(
-        (v - want_volume).abs() <= 1e-6 * want_volume,
-        "volume {v} vs {want_volume}"
-    );
-    assert!(
-        (a - want_area).abs() <= 1e-6 * want_area,
-        "area {a} vs {want_area}"
-    );
+    assert!((v - want_volume).abs() <= 1e-6 * want_volume, "volume {v} vs {want_volume}");
+    assert!((a - want_area).abs() <= 1e-6 * want_area, "area {a} vs {want_area}");
 }
 
 /// #13295: a bar of L section (100 long; its step's top edge along x at y 12.527, z 19.567)
@@ -2616,90 +1871,29 @@ fn a_tilted_box_pushed_aslant_through_a_plate_cuts_a_hexagonal_hole_of_planes() 
 #[test]
 fn a_cut_whose_seam_edge_ends_within_tolerance_across_the_seam_is_valid() {
     all_fixes();
-    let (y0, z1, yc, z2) = (
-        16.423877938511588,
-        13.06859205815335,
-        12.527075811882755,
-        19.566787029154483,
-    );
-    let p = [
-        [0.0, 0.0, 0.0],
-        [0.0, y0, 0.0],
-        [0.0, y0, z1],
-        [0.0, yc, z1],
-        [0.0, yc, z2],
-        [0.0, 0.0, z2],
-    ];
-    let profile: Vec<Curve> = (0..6)
-        .map(|i| Curve::Line {
-            start: p[i],
-            end: p[(i + 1) % 6],
-        })
-        .collect();
+    let (y0, z1, yc, z2) = (16.423877938511588, 13.06859205815335, 12.527075811882755, 19.566787029154483);
+    let p = [[0.0, 0.0, 0.0], [0.0, y0, 0.0], [0.0, y0, z1], [0.0, yc, z1], [0.0, yc, z2], [0.0, 0.0, z2]];
+    let profile: Vec<Curve> = (0..6).map(|i| Curve::Line { start: p[i], end: p[(i + 1) % 6] }).collect();
     let s = std::f64::consts::FRAC_1_SQRT_2;
     let radius = 4.716_990_566_008_734;
     let cut = |d: f64| {
-        let bar = extrude(
-            &profile,
-            [1.0, 0.0, 0.0],
-            100.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+        let bar = extrude(&profile, [1.0, 0.0, 0.0], 100.0, 0.0, DraftCorner::Curvature, true).unwrap();
         // the circle's centre `d` off the edge, in the sketch plane (normal (0, 1, 1) / sqrt 2)
         let centre = [20.4216146277246, yc + d * s, z2 - d * s];
-        let circle = [Curve::Arc {
-            center: centre,
-            axis: [0.0, s, s],
-            reference: [1.0, 0.0, 0.0],
-            radius,
-            start: 0.0,
-            end: TAU,
-        }];
-        let tool = extrude(
-            &circle,
-            [0.0, -s, -s],
-            60.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
-        boolean(bar, tool, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("d {d}: {e:?}"))
-            .unwrap()
+        let circle = [Curve::Arc { center: centre, axis: [0.0, s, s], reference: [1.0, 0.0, 0.0], radius, start: 0.0, end: TAU }];
+        let tool = extrude(&circle, [0.0, -s, -s], 60.0, 0.0, DraftCorner::Curvature, true).unwrap();
+        boolean(bar, tool, BooleanOp::Subtract).unwrap_or_else(|e| panic!("d {d}: {e:?}")).unwrap()
     };
     let exact = volume(&cut(0.0));
     // (1e-6 off, the cut is no solid, before this change too: #14840)
-    for d in [
-        1e-9,
-        1e-7,
-        3e-7,
-        2e-6,
-        7.868_858_162e-6,
-        1e-5,
-        1.1e-5,
-        1.3e-5,
-        1.5e-5,
-        2e-5,
-        2.2e-5,
-        2.4e-5,
-        3e-5,
-        1e-4,
-    ] {
+    for d in [1e-9, 1e-7, 3e-7, 2e-6, 7.868_858_162e-6, 1e-5, 1.1e-5, 1.3e-5, 1.5e-5, 2e-5, 2.2e-5, 2.4e-5, 3e-5, 1e-4] {
         let r = cut(d);
         let report = r.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "d {d}: {}", report.text);
         assert_eq!(r.solid_count().unwrap(), 1, "d {d}");
         // the wall moves by d: the volume by at most its perimeter times its length times d
         let bound = TAU * radius * 60.0 * d + 1e-7 * exact;
-        assert!(
-            (volume(&r) - exact).abs() <= bound,
-            "d {d}: {} vs {exact}",
-            volume(&r)
-        );
+        assert!((volume(&r) - exact).abs() <= bound, "d {d}: {} vs {exact}", volume(&r));
     }
 }
 
@@ -2711,10 +1905,7 @@ fn a_cut_whose_seam_edge_ends_within_tolerance_across_the_seam_is_valid() {
 fn sector_of_rounded_sketch(turn: f64) -> Body {
     let (x, y) = (74.0452, 42.75);
     let profile = [
-        Curve::Line {
-            start: [0.0; 3],
-            end: [x, y, 0.0],
-        },
+        Curve::Line { start: [0.0; 3], end: [x, y, 0.0] },
         Curve::Arc {
             center: [0.0; 3],
             axis: [0.0, 0.0, 1.0],
@@ -2723,28 +1914,11 @@ fn sector_of_rounded_sketch(turn: f64) -> Body {
             start: det::atan2(y, x),
             end: det::atan2(y, -x),
         },
-        Curve::Line {
-            start: [-x, y, 0.0],
-            end: [0.0; 3],
-        },
+        Curve::Line { start: [-x, y, 0.0], end: [0.0; 3] },
     ];
-    let b = extrude(
-        &profile,
-        [0.0, 0.0, 1.0],
-        119.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let b = extrude(&profile, [0.0, 0.0, 1.0], 119.0, 0.0, DraftCorner::Curvature, true).unwrap();
     let (s, c) = det::sin_cos(turn.to_radians());
-    b.transform(&[
-        [c, -s, 0.0, 0.0],
-        [s, c, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
-    .unwrap();
+    b.transform(&[[c, -s, 0.0, 0.0], [s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
     b
 }
 
@@ -2767,13 +1941,7 @@ fn sectors_of_a_rounded_sketch_turned_120_degrees_union() {
     let d = 30_f64.to_radians() - det::atan2(42.75_f64, 74.0452);
     let alpha = 2.0 * PI / 3.0 + 2.0 * d;
     let want = (2.0 * alpha - 2.0 * d) / 2.0 * r * r * 119.0;
-    let u = boolean(
-        sector_of_rounded_sketch(0.0),
-        sector_of_rounded_sketch(120.0),
-        BooleanOp::Union,
-    )
-    .unwrap()
-    .unwrap();
+    let u = boolean(sector_of_rounded_sketch(0.0), sector_of_rounded_sketch(120.0), BooleanOp::Union).unwrap().unwrap();
     let report = u.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(u.solid_count().unwrap(), 1);
@@ -2790,18 +1958,12 @@ fn sectors_of_a_rounded_sketch_turned_120_degrees_union() {
 #[allow(clippy::disallowed_methods)] // the test's operand geometry, not ops computing it
 fn sector(widen: f64, rho: f64, c: f64, turn: f64) -> Body {
     let half = PI / 3.0 + widen;
-    let p0 = [
-        rho * det::cos(PI / 2.0 - half),
-        rho * det::sin(PI / 2.0 - half),
-    ];
+    let p0 = [rho * det::cos(PI / 2.0 - half), rho * det::sin(PI / 2.0 - half)];
     let p1 = [-p0[0], p0[1]];
     let (ct, st) = (det::cos(turn), det::sin(turn));
     let at = |p: [f64; 2]| [ct * p[0] - st * p[1], st * p[0] + ct * p[1], 0.0];
     let profile = [
-        Curve::Line {
-            start: [0.0; 3],
-            end: at(p0),
-        },
+        Curve::Line { start: [0.0; 3], end: at(p0) },
         Curve::Arc {
             center: at([0.0, c]),
             axis: [0.0, 0.0, 1.0],
@@ -2810,20 +1972,9 @@ fn sector(widen: f64, rho: f64, c: f64, turn: f64) -> Body {
             start: det::atan2(p0[1] - c, p0[0]),
             end: det::atan2(p1[1] - c, p1[0]),
         },
-        Curve::Line {
-            start: at(p1),
-            end: [0.0; 3],
-        },
+        Curve::Line { start: at(p1), end: [0.0; 3] },
     ];
-    extrude(
-        &profile,
-        [0.0, 0.0, 1.0],
-        119.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap()
+    extrude(&profile, [0.0, 0.0, 1.0], 119.0, 0.0, DraftCorner::Curvature, true).unwrap()
 }
 
 /// Two pie slices side by side, the second turned by 120° + `apart` about the apex: their
@@ -2857,10 +2008,7 @@ fn pie_slices_whose_walls_part_beyond_tolerance_join_along_the_apex() {
             assert_eq!(u.counts().unwrap(), [6, 12, 8], "{apart}");
             let want = 2.0 * slice + r * r / 2.0 * apart.min(0.0) * h;
             let err = (v - want).abs();
-            assert!(
-                !(err.is_nan() || err > wedge + 1e-7 * want),
-                "{apart}: {v}, closed form {want}"
-            );
+            assert!(!(err.is_nan() || err > wedge + 1e-7 * want), "{apart}: {v}, closed form {want}");
         }
     }
 }
@@ -2876,49 +2024,18 @@ fn half_roll(frame: u32) -> Body {
         2 => ([0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], -PI, 0.0),
         _ => ([0.0, 0.0, -1.0], [1.0, 0.0, 0.0], -PI, 0.0),
     };
-    let arc = |radius| Curve::Arc {
-        center: [0.0; 3],
-        axis,
-        reference,
-        radius,
-        start,
-        end,
-    };
+    let arc = |radius| Curve::Arc { center: [0.0; 3], axis, reference, radius, start, end };
     let profile = [
         arc(50.0),
-        Curve::Line {
-            start: [-50.0, 0.0, 0.0],
-            end: [-48.0, 0.0, 0.0],
-        },
+        Curve::Line { start: [-50.0, 0.0, 0.0], end: [-48.0, 0.0, 0.0] },
         arc(48.0),
-        Curve::Line {
-            start: [48.0, 0.0, 0.0],
-            end: [50.0, 0.0, 0.0],
-        },
+        Curve::Line { start: [48.0, 0.0, 0.0], end: [50.0, 0.0, 0.0] },
     ];
-    let b = extrude(
-        &profile,
-        [0.0, 0.0, 1.0],
-        40.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let b = extrude(&profile, [0.0, 0.0, 1.0], 40.0, 0.0, DraftCorner::Curvature, true).unwrap();
     let sx = if frame & 4 == 0 { 1.0 } else { -1.0 };
-    let (sz, tz) = if frame & 8 == 0 {
-        (1.0, 0.0)
-    } else {
-        (-1.0, 40.0)
-    };
+    let (sz, tz) = if frame & 8 == 0 { (1.0, 0.0) } else { (-1.0, 40.0) };
     if frame >= 4 {
-        b.transform(&[
-            [sx, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, sz, 0.0],
-            [0.0, 0.0, tz, 1.0],
-        ])
-        .unwrap();
+        b.transform(&[[sx, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, sz, 0.0], [0.0, 0.0, tz, 1.0]]).unwrap();
     }
     b
 }
@@ -2935,9 +2052,7 @@ fn lens(r: f64, rho: f64, c: f64) -> f64 {
     }
     let a1 = det::acos(((c * c + r * r - rho * rho) / (2.0 * c * r)).clamp(-1.0, 1.0));
     let a2 = det::acos(((c * c + rho * rho - r * r) / (2.0 * c * rho)).clamp(-1.0, 1.0));
-    let k = ((-c + r + rho) * (c + r - rho) * (c - r + rho) * (c + r + rho))
-        .max(0.0)
-        .sqrt();
+    let k = ((-c + r + rho) * (c + r - rho) * (c - r + rho) * (c + r + rho)).max(0.0).sqrt();
     r * r * a1 + rho * rho * a2 - 0.5 * k
 }
 
@@ -2950,10 +2065,7 @@ fn tanh_sinh(f: impl Fn(f64) -> f64, a: f64, b: f64, h: f64) -> f64 {
     for k in 0..10_000 {
         let t = f64::from(k) * h;
         let u = PI / 2.0 * det::sinh(t);
-        let (x, w) = (
-            det::tanh(u),
-            PI / 2.0 * det::cosh(t) / det::powi(det::cosh(u), 2),
-        );
+        let (x, w) = (det::tanh(u), PI / 2.0 * det::cosh(t) / det::powi(det::cosh(u), 2));
         if w < 1e-300 || 1.0 - x < 1e-17 {
             break;
         }
@@ -2971,13 +2083,7 @@ fn ball(center: [f64; 3], turn: f64) -> Body {
     let b = make_sphere([0.0; 3], 6.0).unwrap();
     let (s, c) = det::sin_cos(turn);
     let [x, y, z] = center;
-    b.transform(&[
-        [c, s, 0.0, 0.0],
-        [-s, c, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [x, y, z, 1.0],
-    ])
-    .unwrap();
+    b.transform(&[[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, y, z, 1.0]]).unwrap();
     b
 }
 
@@ -2993,10 +2099,7 @@ fn ball_inside(radius: impl Fn(f64) -> f64, c: f64) -> f64 {
     let mut cuts = vec![14.0];
     let n = 1200;
     for i in 0..n {
-        let (mut a, mut b) = (
-            14.0 + 12.0 * f64::from(i) / f64::from(n),
-            14.0 + 12.0 * f64::from(i + 1) / f64::from(n),
-        );
+        let (mut a, mut b) = (14.0 + 12.0 * f64::from(i) / f64::from(n), 14.0 + 12.0 * f64::from(i + 1) / f64::from(n));
         if (kink(a) > 0.0) != (kink(b) > 0.0) {
             for _ in 0..200 {
                 let m = (a + b) / 2.0;
@@ -3010,16 +2113,9 @@ fn ball_inside(radius: impl Fn(f64) -> f64, c: f64) -> f64 {
         }
     }
     cuts.push(26.0);
-    let v = |h: f64| {
-        cuts.windows(2)
-            .map(|w| tanh_sinh(|z| lens(radius(z), section(z), c), w[0], w[1], h))
-            .sum::<f64>()
-    };
+    let v = |h: f64| cuts.windows(2).map(|w| tanh_sinh(|z| lens(radius(z), section(z), c), w[0], w[1], h)).sum::<f64>();
     let (coarse, fine) = (v(1.0 / 32.0), v(1.0 / 64.0));
-    assert!(
-        (coarse - fine).abs() <= 1e-13 * fine.abs().max(1.0),
-        "{coarse} {fine}"
-    );
+    assert!((coarse - fine).abs() <= 1e-13 * fine.abs().max(1.0), "{coarse} {fine}");
     fine
 }
 
@@ -3100,23 +2196,8 @@ fn a_ball_with_its_poles_on_a_cylinders_seam_or_on_a_faces_edge_is_cut() {
     let between = inside_50 - ball_inside(|_| 48.0, 50.0);
     let mut failed = Vec::new();
     for turn in [0.0, PI / 2.0] {
-        let circle = [Curve::Arc {
-            center: [0.0; 3],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: 50.0,
-            start: 0.0,
-            end: TAU,
-        }];
-        let cylinder = extrude(
-            &circle,
-            [0.0, 0.0, 1.0],
-            40.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+        let circle = [Curve::Arc { center: [0.0; 3], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: 50.0, start: 0.0, end: TAU }];
+        let cylinder = extrude(&circle, [0.0, 0.0, 1.0], 40.0, 0.0, DraftCorner::Curvature, true).unwrap();
         failed.extend(cut_is_valid_solid(
             cylinder,
             ball([50.0, 0.0, 20.0], turn),
@@ -3187,44 +2268,18 @@ fn a_ball_with_its_poles_on_a_plane_or_a_cone_is_cut() {
 fn a_round_notch_overlapping_a_cones_seam_backwards_is_cut() {
     all_fixes();
     let (r_base, r_top, height, r, depth) = (3.0, 0.5, 1000.0_f64, 0.06, 0.5);
-    let section = [
-        [0.0, 0.0, 0.0],
-        [r_base, 0.0, 0.0],
-        [r_top, 0.0, height],
-        [0.0, 0.0, height],
-    ];
-    let profile: Vec<Curve> = (0..4)
-        .map(|i| Curve::Line {
-            start: section[i],
-            end: section[(i + 1) % 4],
-        })
-        .collect();
+    let section = [[0.0, 0.0, 0.0], [r_base, 0.0, 0.0], [r_top, 0.0, height], [0.0, 0.0, height]];
+    let profile: Vec<Curve> = (0..4).map(|i| Curve::Line { start: section[i], end: section[(i + 1) % 4] }).collect();
     let cone = || revolve(&profile, [0.0; 3], [0.0, 0.0, 1.0], TAU, true).unwrap();
     let notch = |c: [f64; 2]| {
-        let circle = [Curve::Arc {
-            center: [c[0], c[1], height - depth],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start: 0.0,
-            end: TAU,
-        }];
-        extrude(
-            &circle,
-            [0.0, 0.0, 1.0],
-            depth,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
+        let circle =
+            [Curve::Arc { center: [c[0], c[1], height - depth], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: r, start: 0.0, end: TAU }];
+        extrude(&circle, [0.0, 0.0, 1.0], depth, 0.0, DraftCorner::Curvature, true).unwrap()
     };
     let c: [f64; 2] = [0.496_405_514_95, 0.059_846_175_546_1];
     let removed = notch_in_the_seam_cones_rim(c);
     let frustum = PI * height / 3.0 * (r_base * r_base + r_base * r_top + r_top * r_top);
-    let cut = boolean(cone(), notch(c), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let cut = boolean(cone(), notch(c), BooleanOp::Subtract).unwrap().unwrap();
     one_valid_solid_of_volume(&cut, [5, 10, 7], frustum - removed, 1e-9);
 }
 
@@ -3290,24 +2345,10 @@ fn a_round_notch_a_tolerance_over_a_revolved_cones_seam_is_cut() {
     for turn in [0.0, 1e-5_f64] {
         let notch = read(include_bytes!("data/issue_22813_notch.smb"));
         let (s, co) = det::sin_cos(turn);
-        notch
-            .transform(&[
-                [co, s, 0.0, 0.0],
-                [-s, co, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ])
-            .unwrap();
+        notch.transform(&[[co, s, 0.0, 0.0], [-s, co, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
         let at = [c[0] * co - c[1] * s, c[0] * s + c[1] * co];
-        let cut = boolean(read(cone), notch, BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
-        one_valid_solid_of_volume(
-            &cut,
-            [5, 10, 7],
-            frustum - notch_in_the_seam_cones_rim(at),
-            1e-9,
-        );
+        let cut = boolean(read(cone), notch, BooleanOp::Subtract).unwrap().unwrap();
+        one_valid_solid_of_volume(&cut, [5, 10, 7], frustum - notch_in_the_seam_cones_rim(at), 1e-9);
     }
 }
 
@@ -3351,8 +2392,7 @@ fn a_round_notch_beside_a_rounded_cone_rims_seam_is_cut() {
     // the integral over t = z - zc of π (rc + sqrt(round² - t²))²
     let torus = |t: f64| {
         let root = (round * round - t * t).max(0.0).sqrt();
-        (rc * rc + round * round) * t - t * t * t / 3.0
-            + rc * (t * root + round * round * det::asin(t / round))
+        (rc * rc + round * round) * t - t * t * t / 3.0 + rc * (t * root + round * round * det::asin(t / round))
     };
     let rounded = frustum + PI * (torus(round) - torus(zt - zc));
     let c = [0.496_401_923_285_664_5, 0.059_875_959_769_286_58];
@@ -3382,33 +2422,15 @@ fn a_round_notch_beside_a_rounded_cone_rims_seam_is_cut() {
             / 3.0
     };
     let on_cone = simpson(&|z| lens(cone_at(z)), height - 0.5, zt);
-    let on_round = simpson(
-        &|th| lens(rc + round * det::cos(th)) * round * det::cos(th),
-        det::asin((zt - zc) / round),
-        PI / 2.0,
-    );
+    let on_round = simpson(&|th| lens(rc + round * det::cos(th)) * round * det::cos(th), det::asin((zt - zc) / round), PI / 2.0);
     let want = rounded - on_cone - on_round;
     let cone = include_bytes!("data/issue_22814_rounded_cone.smb");
-    for (d, counts) in [
-        (2e-5, [7, 15, 10]),
-        (1e-5, [7, 15, 10]),
-        (0.0, [7, 15, 10]),
-        (-1e-5_f64, [7, 14, 9]),
-    ] {
+    for (d, counts) in [(2e-5, [7, 15, 10]), (1e-5, [7, 15, 10]), (0.0, [7, 15, 10]), (-1e-5_f64, [7, 14, 9])] {
         let notch = read(include_bytes!("data/issue_22814_notch.smb"));
         // the turn about +z that takes the notch's centre from d = 2e-5 to d (`p' = p·A`)
         let (s, co) = det::sin_cos((d - 2e-5) / r_top);
-        notch
-            .transform(&[
-                [co, s, 0.0, 0.0],
-                [-s, co, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ])
-            .unwrap();
-        let cut = boolean(read(cone), notch, BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        notch.transform(&[[co, s, 0.0, 0.0], [-s, co, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
+        let cut = boolean(read(cone), notch, BooleanOp::Subtract).unwrap().unwrap();
         one_valid_solid_of_volume(&cut, counts, want, 1e-9);
         // the notch's wall (centre `at`, radius r) meets the seam's plane on the round at `x`,
         // where the round's torus is at height `top[2]`; the cut runs there from the round's foot
@@ -3419,27 +2441,20 @@ fn a_round_notch_beside_a_rounded_cone_rims_seam_is_cut() {
         let (record, order) = cut.to_record().unwrap();
         let fractions: Vec<f64> = (0..=8).map(|i| f64::from(i) / 8.0).collect();
         let samples = cut.edge_samples(&order, &fractions).unwrap();
-        let apart = |p: [f64; 3], q: [f64; 3]| {
-            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
-        };
+        let apart = |p: [f64; 3], q: [f64; 3]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
         let cuts = record
             .edges
             .iter()
             .zip(&samples)
             .filter(|(edge, points)| {
-                let on_wall = points
-                    .iter()
-                    .all(|p| (det::hypot(p[0] - at[0], p[1] - at[1]) - r).abs() <= edge.tolerance);
+                let on_wall = points.iter().all(|p| (det::hypot(p[0] - at[0], p[1] - at[1]) - r).abs() <= edge.tolerance);
                 let tol = |end: usize| record.vertices[edge.vertices[end] as usize].tolerance;
                 let ends = [points[0], points[points.len() - 1]];
                 let joins = |a, b| apart(ends[0], a) <= tol(0) && apart(ends[1], b) <= tol(1);
                 on_wall && (joins(foot, top) || joins(top, foot))
             })
             .count();
-        assert_eq!(
-            cuts, 1,
-            "d {d}: edges on the notch's wall from the round's foot to its seam"
-        );
+        assert_eq!(cuts, 1, "d {d}: edges on the notch's wall from the round's foot to its seam");
     }
 }
 
@@ -3463,12 +2478,7 @@ fn a_ball_with_its_poles_within_tolerance_of_a_rolls_face_is_cut() {
         let want = 3920.0 * PI - (ball_inside(|_| 50.0, d) - ball_inside(|_| 48.0, d));
         for frame in [2, 5, 8, 14] {
             let what = format!("δ {delta:e}, frame {frame}");
-            failed.extend(cut_is_valid_solid(
-                half_roll(frame),
-                ball([0.0, d, 20.0], 0.0),
-                want,
-                &what,
-            ));
+            failed.extend(cut_is_valid_solid(half_roll(frame), ball([0.0, d, 20.0], 0.0), want, &what));
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
@@ -3493,27 +2503,14 @@ fn a_ball_with_its_poles_within_tolerance_and_its_seam_turned_off_the_line_is_cu
     all_fixes();
     let d = 50.0 - 1e-6;
     let want = 3920.0 * PI - (ball_inside(|_| 50.0, d) - ball_inside(|_| 48.0, d));
-    let counts = |frame, turn: f64| {
-        boolean(
-            half_roll(frame),
-            ball([0.0, d, 20.0], turn),
-            BooleanOp::Subtract,
-        )
-        .ok()
-        .flatten()
-        .and_then(|r| r.counts().ok())
-    };
+    let counts =
+        |frame, turn: f64| boolean(half_roll(frame), ball([0.0, d, 20.0], turn), BooleanOp::Subtract).ok().flatten().and_then(|r| r.counts().ok());
     let mut failed = Vec::new();
     for frame in [2, 5, 8, 14] {
         let control = counts(frame, 0.1);
         for turn in [0.01, 0.02, 0.03] {
             let what = format!("turned {turn}, frame {frame}");
-            failed.extend(cut_is_valid_solid(
-                half_roll(frame),
-                ball([0.0, d, 20.0], turn),
-                want,
-                &what,
-            ));
+            failed.extend(cut_is_valid_solid(half_roll(frame), ball([0.0, d, 20.0], turn), want, &what));
             let got = counts(frame, turn);
             if got.is_none() || got != control {
                 failed.push(format!("{what}: counts {got:?}, turned 0.1 {control:?}"));
@@ -3532,21 +2529,13 @@ fn a_ball_with_its_poles_within_tolerance_and_its_seam_turned_off_the_line_is_cu
 fn a_ball_with_its_poles_within_tolerance_and_its_seam_turned_is_cut_in_the_controls() {
     all_fixes();
     let mut failed = Vec::new();
-    for (delta, turns) in [
-        (-1e-6, &[-1e-3, 1e-3, -0.1, 0.1][..]),
-        (1e-6, &[0.01, 0.02, 0.03, -1e-3, 1e-3, -0.1, 0.1][..]),
-    ] {
+    for (delta, turns) in [(-1e-6, &[-1e-3, 1e-3, -0.1, 0.1][..]), (1e-6, &[0.01, 0.02, 0.03, -1e-3, 1e-3, -0.1, 0.1][..])] {
         let d = 50.0 + delta;
         let want = 3920.0 * PI - (ball_inside(|_| 50.0, d) - ball_inside(|_| 48.0, d));
         for &turn in turns {
             for frame in [2, 5, 8, 14] {
                 let what = format!("δ {delta:e}, turned {turn}, frame {frame}");
-                failed.extend(cut_is_valid_solid(
-                    half_roll(frame),
-                    ball([0.0, d, 20.0], turn),
-                    want,
-                    &what,
-                ));
+                failed.extend(cut_is_valid_solid(half_roll(frame), ball([0.0, d, 20.0], turn), want, &what));
             }
         }
     }
@@ -3565,12 +2554,7 @@ fn a_ball_with_its_poles_past_tolerance_of_a_rolls_face_is_cut() {
         let want = 3920.0 * PI - (ball_inside(|_| 50.0, d) - ball_inside(|_| 48.0, d));
         for frame in [2, 5, 8, 14] {
             let what = format!("δ {delta:e}, frame {frame}");
-            failed.extend(cut_is_valid_solid(
-                half_roll(frame),
-                ball([0.0, d, 20.0], 0.0),
-                want,
-                &what,
-            ));
+            failed.extend(cut_is_valid_solid(half_roll(frame), ball([0.0, d, 20.0], 0.0), want, &what));
         }
     }
     assert!(failed.is_empty(), "{failed:#?}");
@@ -3585,10 +2569,7 @@ fn a_ball_with_its_poles_past_tolerance_of_a_rolls_face_is_cut() {
 #[test]
 fn a_box_mirrored_into_an_opening_of_a_spline_loft_stays_clear_of_it() {
     all_fixes();
-    let record: Record = serde_json::from_str(include_str!(
-        "data/issue_15862_spline_loft_with_openings.record.json"
-    ))
-    .unwrap();
+    let record: Record = serde_json::from_str(include_str!("data/issue_15862_spline_loft_with_openings.record.json")).unwrap();
     let loft = || Body::from_record(&record, true).unwrap().0;
     let lofted = volume(&loft());
     // the box as SolidCraft makes it: its rectangle extruded, read back from its record
@@ -3597,31 +2578,12 @@ fn a_box_mirrored_into_an_opening_of_a_spline_loft_stays_clear_of_it() {
         let rectangle: Vec<Curve> = (0..4)
             .map(|i| {
                 let ([x0, y0], [x1, y1]) = (corners[i], corners[(i + 1) % 4]);
-                Curve::Line {
-                    start: [x0, y0, 16.2],
-                    end: [x1, y1, 16.2],
-                }
+                Curve::Line { start: [x0, y0, 16.2], end: [x1, y1, 16.2] }
             })
             .collect();
-        let made = extrude(
-            &rectangle,
-            [0.0, 0.0, 1.0],
-            7.6,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
-        let b = Body::from_record(&made.to_record().unwrap().0, true)
-            .unwrap()
-            .0;
-        b.transform(&[
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ])
-        .unwrap();
+        let made = extrude(&rectangle, [0.0, 0.0, 1.0], 7.6, 0.0, DraftCorner::Curvature, true).unwrap();
+        let b = Body::from_record(&made.to_record().unwrap().0, true).unwrap().0;
+        b.transform(&[[-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
         b
     };
     let boxed = 14.6 * 13.0 * 7.6;
@@ -3632,46 +2594,25 @@ fn a_box_mirrored_into_an_opening_of_a_spline_loft_stays_clear_of_it() {
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(cut.solid_count().unwrap(), 1);
     assert_eq!(cut.counts().unwrap(), [13, 27, 18]);
-    assert!(
-        near(volume(&cut), lofted),
-        "{}, the loft {lofted}",
-        volume(&cut)
-    );
+    assert!(near(volume(&cut), lofted), "{}, the loft {lofted}", volume(&cut));
 
     for (a, b) in [(loft(), mirrored()), (mirrored(), loft())] {
         let common = boolean(a, b, BooleanOp::Intersect).unwrap();
-        assert!(
-            common.is_none(),
-            "the loft and the box share {:?} mm3",
-            common.map(|c| volume(&c))
-        );
+        assert!(common.is_none(), "the loft and the box share {:?} mm3", common.map(|c| volume(&c)));
     }
 
     let u = boolean(loft(), mirrored(), BooleanOp::Union);
-    assert!(
-        matches!(u, Ok(Some(_))),
-        "{:?}",
-        u.as_ref().map(Option::is_some)
-    );
+    assert!(matches!(u, Ok(Some(_))), "{:?}", u.as_ref().map(Option::is_some));
     let u = u.unwrap().unwrap();
     let report = u.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(u.solid_count().unwrap(), 2);
     assert_eq!(u.counts().unwrap(), [19, 39, 26]);
-    assert!(
-        near(volume(&u), lofted + boxed),
-        "{}, the loft and the box {}",
-        volume(&u),
-        lofted + boxed
-    );
+    assert!(near(volume(&u), lofted + boxed), "{}, the loft and the box {}", volume(&u), lofted + boxed);
 
     let (mirrored_record, _) = mirrored().to_record().unwrap();
     for e in &mirrored_record.edges {
-        assert!(
-            matches!(e.curve, solidcore_record::brep::Curve::Line { .. }),
-            "{:?}",
-            e.curve
-        );
+        assert!(matches!(e.curve, solidcore_record::brep::Curve::Line { .. }), "{:?}", e.curve);
     }
     assert!(near(volume(&mirrored()), boxed), "{}", volume(&mirrored()));
 }
@@ -3705,8 +2646,8 @@ fn round_tripped(body: &Body) -> Body {
 mod pocket_with_hole_at_its_corner {
     use std::f64::consts::TAU;
 
-    use solidcore_ops::boolean::{boolean, BooleanOp};
-    use solidcore_ops::sweep::{extrude, Curve, DraftCorner};
+    use solidcore_ops::boolean::{BooleanOp, boolean};
+    use solidcore_ops::sweep::{Curve, DraftCorner, extrude};
     use solidcore_ops::{Body, CheckLevel};
 
     use super::{round_tripped, with_fixes};
@@ -3723,17 +2664,8 @@ mod pocket_with_hole_at_its_corner {
     /// (the reporter's sketch: the corner at (R, 0), the next at (R/2, R sqrt(3)/2)).
     fn hexagon() -> Vec<Curve> {
         const H: f64 = 5.515_282_784_001_197;
-        let corners = [
-            [R, 0.0, 0.0],
-            [R / 2.0, H, 0.0],
-            [-R / 2.0, H, 0.0],
-            [-R, 0.0, 0.0],
-            [-R / 2.0, -H, 0.0],
-            [R / 2.0, -H, 0.0],
-        ];
-        (0..6)
-            .map(|i| line(corners[i], corners[(i + 1) % 6]))
-            .collect()
+        let corners = [[R, 0.0, 0.0], [R / 2.0, H, 0.0], [-R / 2.0, H, 0.0], [-R, 0.0, 0.0], [-R / 2.0, -H, 0.0], [R / 2.0, -H, 0.0]];
+        (0..6).map(|i| line(corners[i], corners[(i + 1) % 6])).collect()
     }
 
     /// The block 100.29 x 32 x 10.
@@ -3763,18 +2695,9 @@ mod pocket_with_hole_at_its_corner {
     /// The block with the pocket through it and the hole: 2.5 mm across, along -X from the
     /// end face x = 50.145, 43.7765 deep, so it ends at the pocket's corner (R, 0).
     fn target() -> Body {
-        let pocketed = boolean(block(), tool(), BooleanOp::Subtract)
-            .unwrap()
-            .expect("the pocketed block");
+        let pocketed = boolean(block(), tool(), BooleanOp::Subtract).unwrap().expect("the pocketed block");
         let hole = extrude(
-            &[Curve::Arc {
-                center: [50.145, 0.0, 5.0],
-                axis: [-1.0, 0.0, 0.0],
-                reference: [0.0, 1.0, 0.0],
-                radius: 1.25,
-                start: 0.0,
-                end: TAU,
-            }],
+            &[Curve::Arc { center: [50.145, 0.0, 5.0], axis: [-1.0, 0.0, 0.0], reference: [0.0, 1.0, 0.0], radius: 1.25, start: 0.0, end: TAU }],
             [-1.0, 0.0, 0.0],
             50.145 - R,
             0.0,
@@ -3782,9 +2705,7 @@ mod pocket_with_hole_at_its_corner {
             true,
         )
         .unwrap();
-        boolean(pocketed, hole, BooleanOp::Subtract)
-            .unwrap()
-            .expect("the drilled block")
+        boolean(pocketed, hole, BooleanOp::Subtract).unwrap().expect("the drilled block")
     }
 
     /// Joins `target` and the hexagon, checks the result and compares its volume with the
@@ -3799,10 +2720,7 @@ mod pocket_with_hole_at_its_corner {
         let report = b.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{what}:\n{}", report.text);
         let got = b.volume(1e-9).unwrap();
-        assert!(
-            (got - want).abs() <= 1e-6 * want,
-            "{what}: volume {got} vs {want}"
-        );
+        assert!((got - want).abs() <= 1e-6 * want, "{what}: volume {got} vs {want}");
     }
 
     /// The cut's own body: the corner segment is one edge of four faces, and the join works.
@@ -3829,9 +2747,7 @@ mod pocket_with_hole_at_its_corner {
     /// The control: without the hole the same join works, round trip or not.
     #[test]
     fn filling_a_pocket_without_the_hole_joins() {
-        let pocketed = boolean(block(), tool(), BooleanOp::Subtract)
-            .unwrap()
-            .expect("the pocketed block");
+        let pocketed = boolean(block(), tool(), BooleanOp::Subtract).unwrap().expect("the pocketed block");
         join_fills(round_tripped(&pocketed), "the pocketed block");
     }
 }
@@ -3853,35 +2769,15 @@ fn two_solids_touching_along_an_edge_survive_a_round_trip_and_booleans() {
             round_tripped(&boolean(a, b, BooleanOp::Union).unwrap().unwrap())
         };
         let cases = [
-            (
-                BooleanOp::Subtract,
-                make_box([0.5, 0.5, 0.0], [1.0, 1.0, 0.5]).unwrap(),
-                1.75,
-            ),
-            (
-                BooleanOp::Intersect,
-                make_box([0.5, 0.5, 0.0], [1.0, 1.0, 1.0]).unwrap(),
-                0.5,
-            ),
-            (
-                BooleanOp::Union,
-                make_box([5.0, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap(),
-                3.0,
-            ),
+            (BooleanOp::Subtract, make_box([0.5, 0.5, 0.0], [1.0, 1.0, 0.5]).unwrap(), 1.75),
+            (BooleanOp::Intersect, make_box([0.5, 0.5, 0.0], [1.0, 1.0, 1.0]).unwrap(), 0.5),
+            (BooleanOp::Union, make_box([5.0, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap(), 3.0),
         ];
         for (op, tool, want) in cases {
             let r = boolean(touching(), tool, op).unwrap().unwrap();
             let report = r.check(CheckLevel::All).unwrap();
-            assert!(
-                report.is_valid(),
-                "all fixes {all}, {op:?}:\n{}",
-                report.text
-            );
-            assert!(
-                near(volume(&r), want),
-                "all fixes {all}, {op:?}: {} vs {want}",
-                volume(&r)
-            );
+            assert!(report.is_valid(), "all fixes {all}, {op:?}:\n{}", report.text);
+            assert!(near(volume(&r), want), "all fixes {all}, {op:?}: {} vs {want}", volume(&r));
         }
     }
 }
@@ -3902,29 +2798,13 @@ fn block_less_stadium(bottom: f64) -> Body {
     };
     let profile = [
         arc(21.0, PI / 2.0),
-        Curve::Line {
-            start: [21.0, 5.0, low],
-            end: [59.0, 5.0, low],
-        },
+        Curve::Line { start: [21.0, 5.0, low], end: [59.0, 5.0, low] },
         arc(59.0, -PI / 2.0),
-        Curve::Line {
-            start: [59.0, 5.0, high],
-            end: [21.0, 5.0, high],
-        },
+        Curve::Line { start: [59.0, 5.0, high], end: [21.0, 5.0, high] },
     ];
-    let stadium = extrude(
-        &profile,
-        [0.0, -1.0, 0.0],
-        85.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let stadium = extrude(&profile, [0.0, -1.0, 0.0], 85.0, 0.0, DraftCorner::Curvature, true).unwrap();
     let block = make_box([0.0, -75.0, 0.0], [80.0, 75.0, 48.0]).unwrap();
-    boolean(block, stadium, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    boolean(block, stadium, BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// The stadium's area, 38 x 32 + pi 16^2.
@@ -3950,10 +2830,7 @@ fn one_valid_solid_of_volume(r: &Body, counts: [usize; 3], want: f64, rel: f64) 
     assert_eq!(r.solid_count().unwrap(), 1);
     assert_eq!(r.counts().unwrap(), counts);
     let v = r.volume(1e-11).unwrap();
-    assert!(
-        (v - want).abs() <= rel * want,
-        "volume {v}, closed form {want}"
-    );
+    assert!((v - want).abs() <= rel * want, "volume {v}, closed form {want}");
 }
 
 /// A box cut from z = 12 up, its bottom face on the stadium's flat bottom, which lies 3.756e-11
@@ -3971,14 +2848,10 @@ fn a_cut_whose_bottom_is_a_hair_above_a_stadium_holes_flat_side_removes_the_rest
     let h = 3.756e-11;
     let want = block_less_stadium_and_cut(h);
     let flush = make_box([0.0, -65.0, 12.0], [80.0, 65.0, 36.0]).unwrap();
-    let r = boolean(block_less_stadium(12.0 - h), flush, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let r = boolean(block_less_stadium(12.0 - h), flush, BooleanOp::Subtract).unwrap().unwrap();
     one_valid_solid_of_volume(&r, [11, 30, 20], want, 1e-9);
     let past = make_box([-5.0, -65.0, 12.0], [90.0, 70.0, 40.0]).unwrap();
-    let r = boolean(block_less_stadium(12.0 - h), past, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let r = boolean(block_less_stadium(12.0 - h), past, BooleanOp::Subtract).unwrap().unwrap();
     one_valid_solid_of_volume(&r, [11, 30, 20], want, 1e-9);
 }
 
@@ -3992,26 +2865,10 @@ fn a_cylinder_in_a_stadium_hole_tangent_at_its_vertex_cuts_nothing() {
     let h = 3.756e-11;
     let want = 80.0 * 75.0 * 48.0 - 75.0 * stadium_area();
     for r in [15.0, 15.9, 15.99] {
-        let circle = [Curve::Arc {
-            center: [59.0, 0.0, 12.0 - h + r],
-            axis: [0.0, -1.0, 0.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start: 0.0,
-            end: TAU,
-        }];
-        let cylinder = extrude(
-            &circle,
-            [0.0, -1.0, 0.0],
-            65.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
-        let cut = boolean(block_less_stadium(12.0 - h), cylinder, BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let circle =
+            [Curve::Arc { center: [59.0, 0.0, 12.0 - h + r], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: r, start: 0.0, end: TAU }];
+        let cylinder = extrude(&circle, [0.0, -1.0, 0.0], 65.0, 0.0, DraftCorner::Curvature, true).unwrap();
+        let cut = boolean(block_less_stadium(12.0 - h), cylinder, BooleanOp::Subtract).unwrap().unwrap();
         one_valid_solid_of_volume(&cut, [10, 24, 16], want, 1e-9);
     }
 }
@@ -4019,14 +2876,9 @@ fn a_cylinder_in_a_stadium_hole_tangent_at_its_vertex_cuts_nothing() {
 /// The operand records of one of SolidCraft's failing cuts (`data/<name>.bodies.json.gz`), by
 /// name.
 fn traced_operands(name: &str) -> impl Fn(&str) -> Body {
-    let path = format!(
-        "{}/tests/data/{name}.bodies.json.gz",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = format!("{}/tests/data/{name}.bodies.json.gz", env!("CARGO_MANIFEST_DIR"));
     let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
-        .read_to_string(&mut text)
-        .unwrap();
+    flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap()).read_to_string(&mut text).unwrap();
     let records: Value = serde_json::from_str(&text).unwrap();
     move |key: &str| {
         let record: Record = serde_json::from_value(records[key].clone()).unwrap();
@@ -4074,10 +2926,7 @@ fn a_bead_whose_edges_weave_about_a_cylinder_joins_to_it() {
     let report = joined.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     let v = volume(&joined);
-    assert!(
-        v > core_volume + 0.1 * bead_volume && v < core_volume + 0.9 * bead_volume,
-        "volume {v}, cylinder {core_volume}, bead {bead_volume}"
-    );
+    assert!(v > core_volume + 0.1 * bead_volume && v < core_volume + 0.9 * bead_volume, "volume {v}, cylinder {core_volume}, bead {bead_volume}");
 }
 
 /// #16237's cut as SolidCraft passed it: the block less a stadium sketched with its bottom
@@ -4087,15 +2936,8 @@ fn a_bead_whose_edges_weave_about_a_cylinder_joins_to_it() {
 fn a_traced_cut_flush_with_an_earlier_stadium_cut_is_its_closed_form() {
     all_fixes();
     let body = traced_operands("issue_16237_cut_flush_with_earlier_cut");
-    let r = boolean(body("target"), body("tool"), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
-    one_valid_solid_of_volume(
-        &r,
-        [11, 30, 20],
-        block_less_stadium_and_cut(3.756e-11),
-        1e-9,
-    );
+    let r = boolean(body("target"), body("tool"), BooleanOp::Subtract).unwrap().unwrap();
+    one_valid_solid_of_volume(&r, [11, 30, 20], block_less_stadium_and_cut(3.756e-11), 1e-9);
 }
 
 /// #15700's operands from the reporter's files: `cavity` (folds over itself at its nose),
@@ -4134,10 +2976,7 @@ fn an_intersection_answered_empty_while_a_vertex_lies_in_the_other_operand_is_re
             let (v, vt) = (volume(&r), volume(&tool));
             assert!(v > 0.0 && v <= vt, "{v} of at most {vt}");
         }
-        other => panic!(
-            "the front of the cavity and the tool: {:?}",
-            other.map(|r| r.is_some())
-        ),
+        other => panic!("the front of the cavity and the tool: {:?}", other.map(|r| r.is_some())),
     }
 }
 
@@ -4147,13 +2986,7 @@ fn an_intersection_answered_empty_while_a_vertex_lies_in_the_other_operand_is_re
 fn cylinder_with_seam(base: [f64; 3], r: f64, h: f64, seam_deg: f64) -> Body {
     let c = solidcore_ops::make_cylinder([0.0, 0.0, 0.0], r, h).unwrap();
     let (s, co) = det::sin_cos(seam_deg.to_radians());
-    c.transform(&[
-        [co, s, 0.0, 0.0],
-        [-s, co, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [base[0], base[1], base[2], 1.0],
-    ])
-    .unwrap();
+    c.transform(&[[co, s, 0.0, 0.0], [-s, co, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [base[0], base[1], base[2], 1.0]]).unwrap();
     c
 }
 
@@ -4167,11 +3000,7 @@ fn a_point_in_a_cylinder_cap_plane_whose_ray_grazes_the_rim_is_outside() {
     let mut wrong = Vec::new();
     // the issue's scales: 0.05 and 1 failed, 40 did not
     for scale in [0.05, 1.0, 40.0] {
-        let ([cx, cy, z0], r, h) = (
-            [10.0 * scale, 22.5 * scale, 30.0 * scale],
-            2.5 * scale,
-            5.0 * scale,
-        );
+        let ([cx, cy, z0], r, h) = ([10.0 * scale, 22.5 * scale, 30.0 * scale], 2.5 * scale, 5.0 * scale);
         let mut points = Vec::new();
         for z in [z0, z0 + h] {
             for a in [0.5 * scale, 1.5 * scale, 3.0 * scale] {
@@ -4187,11 +3016,8 @@ fn a_point_in_a_cylinder_cap_plane_whose_ray_grazes_the_rim_is_outside() {
             }
         }
         // every 5 degrees at scale 1; at the other scales, the seams that failed at scale 1
-        let seams: Vec<u16> = if scale == 1.0 {
-            (0..3600).step_by(50).chain([175, 200, 351, 425]).collect()
-        } else {
-            vec![0, 175, 200, 351, 425, 900]
-        };
+        let seams: Vec<u16> =
+            if scale == 1.0 { (0..3600).step_by(50).chain([175, 200, 351, 425]).collect() } else { vec![0, 175, 200, 351, 425, 900] };
         for tenth in seams {
             let seam = f64::from(tenth) / 10.0;
             let c = cylinder_with_seam([cx, cy, z0], r, h, seam);
@@ -4215,28 +3041,11 @@ fn a_box_and_a_cylinder_touching_at_a_rim_point_intersect_to_nothing() {
     all_fixes();
     for scale in [0.05, 1.0, 40.0] {
         for seam in [0.0, 35.13, 90.0, 215.13] {
-            let a = || {
-                make_box(
-                    [7.5 * scale, 25.0 * scale, 10.0 * scale],
-                    [5.0 * scale, 5.0 * scale, 20.0 * scale],
-                )
-                .unwrap()
-            };
-            let b = || {
-                cylinder_with_seam(
-                    [10.0 * scale, 22.5 * scale, 30.0 * scale],
-                    2.5 * scale,
-                    5.0 * scale,
-                    seam,
-                )
-            };
+            let a = || make_box([7.5 * scale, 25.0 * scale, 10.0 * scale], [5.0 * scale, 5.0 * scale, 20.0 * scale]).unwrap();
+            let b = || cylinder_with_seam([10.0 * scale, 22.5 * scale, 30.0 * scale], 2.5 * scale, 5.0 * scale, seam);
             for (x, y) in [(a(), b()), (b(), a())] {
                 let r = boolean(x, y, BooleanOp::Intersect);
-                assert!(
-                    matches!(r, Ok(None)),
-                    "scale {scale}, seam {seam}: {:?}",
-                    r.map(|r| r.is_some())
-                );
+                assert!(matches!(r, Ok(None)), "scale {scale}, seam {seam}: {:?}", r.map(|r| r.is_some()));
             }
         }
     }
@@ -4249,14 +3058,8 @@ fn a_refused_empty_cut_names_a_vertex_of_the_body_outside_the_tool() {
     let (vc, vt) = (volume(&body("cavity")), volume(&body("tool")));
     match boolean(body("cavity"), body("tool"), BooleanOp::Subtract) {
         Err(Error::EmptyRefuted { at }) => {
-            assert_eq!(
-                body("cavity").classify_point(at).unwrap(),
-                PointClass::OnBoundary
-            );
-            assert_eq!(
-                body("tool").classify_point(at).unwrap(),
-                PointClass::Outside
-            );
+            assert_eq!(body("cavity").classify_point(at).unwrap(), PointClass::OnBoundary);
+            assert_eq!(body("tool").classify_point(at).unwrap(), PointClass::Outside);
         }
         Ok(Some(r)) => {
             let v = volume(&r);
@@ -4272,12 +3075,8 @@ fn truly_empty_differences_and_intersections_are_not_refuted() {
     let inner = || make_box([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]).unwrap();
     let outer = || make_box([0.0, 0.0, 0.0], [3.0, 3.0, 3.0]).unwrap();
     let apart = || make_box([5.0, 0.0, 0.0], [1.0, 1.0, 1.0]).unwrap();
-    assert!(boolean(inner(), outer(), BooleanOp::Subtract)
-        .unwrap()
-        .is_none());
-    assert!(boolean(inner(), apart(), BooleanOp::Intersect)
-        .unwrap()
-        .is_none());
+    assert!(boolean(inner(), outer(), BooleanOp::Subtract).unwrap().is_none());
+    assert!(boolean(inner(), apart(), BooleanOp::Intersect).unwrap().is_none());
 }
 
 /// #15247's second cut as SolidCraft passed it: a plate already cut by one half of a 0.8 mm
@@ -4288,9 +3087,7 @@ fn a_traced_cut_meeting_an_earlier_cut_removes_its_tool() {
     all_fixes();
     let body = traced_operands("issue_15247_cut_arrow_outline");
     let want = body("target").volume(1e-11).unwrap() - body("tool").volume(1e-11).unwrap();
-    let r = boolean(body("target"), body("tool"), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let r = boolean(body("target"), body("tool"), BooleanOp::Subtract).unwrap().unwrap();
     one_valid_solid_of_volume(&r, [46, 132, 88], want, 1e-9);
 }
 
@@ -4305,21 +3102,14 @@ fn a_traced_cut_whose_round_is_tangent_to_a_thin_ribs_side_removes_its_tool() {
     all_fixes();
     let body = traced_operands("issue_14599_cut_flush_with_a_thin_rib");
     let want = body("target").volume(1e-11).unwrap() - body("tool").volume(1e-11).unwrap();
-    let r = boolean(body("target"), body("tool"), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let r = boolean(body("target"), body("tool"), BooleanOp::Subtract).unwrap().unwrap();
     one_valid_solid_of_volume(&r, [6, 12, 8], want, 1e-9);
     // the vertices are the rib's bottom corners, its top corners on the far side and the
     // round's tangent points at z = 2.5, none at the second crossing 1.1e-4 above them
     let (_, brep) = common::kernel_copy(&r);
     for &v in brep.vertex_list() {
-        let z = solidcore::query::api_queries::vertex_get_point(&brep, v)
-            .unwrap()
-            .z;
-        assert!(
-            [0.0, 2.5, 5.0].iter().any(|h| (z - h).abs() < 1e-6),
-            "a vertex at z = {z}"
-        );
+        let z = solidcore::query::api_queries::vertex_get_point(&brep, v).unwrap().z;
+        assert!([0.0, 2.5, 5.0].iter().any(|h| (z - h).abs() < 1e-6), "a vertex at z = {z}");
     }
 }
 
@@ -4349,19 +3139,14 @@ fn a_traced_intersect_keeps_every_5_mm_round_beside_the_grooves_1_mm_rounds() {
     let sharp_tool = 10.0 * base + 6.0 / 3.0 * (base + top + (base * top).sqrt());
     let wedges = sharp_tool - body("tool").volume(1e-11).unwrap();
     let want = body("target").volume(1e-11).unwrap() - wedges;
-    let r = boolean(body("target"), body("tool"), BooleanOp::Intersect)
-        .unwrap()
-        .unwrap();
+    let r = boolean(body("target"), body("tool"), BooleanOp::Intersect).unwrap().unwrap();
     let report = r.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(r.solid_count().unwrap(), 1);
     // the target's 92 faces and the ten rounds
     assert_eq!(r.counts().unwrap(), [102, 320, 220]);
     let v = r.volume(1e-11).unwrap();
-    assert!(
-        v >= want && v <= want + 1e-3,
-        "volume {v}, target less the wedges {want}"
-    );
+    assert!(v >= want && v <= want + 1e-3, "volume {v}, target less the wedges {want}");
 }
 
 /// #14477's join as SolidCraft passed it: a 14 x 20 x 35 block with a 3.2 mm hole whose rim on
@@ -4374,9 +3159,7 @@ fn a_traced_join_onto_a_chamfered_holes_face_is_their_sum() {
     // the block less the 1.6 hole and the chamfer's ring (Pappus), the slab less its 2.1 hole
     let block = 14.0 * 20.0 * 35.0 - PI * 1.6 * 1.6 * 20.0 - TAU * (1.6 + 0.5 / 3.0) * 0.125;
     let slab = 14.0 * 10.0 * 35.0 - PI * 2.1 * 2.1 * 10.0;
-    let r = boolean(body("target"), body("tool"), BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let r = boolean(body("target"), body("tool"), BooleanOp::Union).unwrap().unwrap();
     one_valid_solid_of_volume(&r, [9, 19, 12], block + slab, 1e-9);
 }
 
@@ -4399,19 +3182,14 @@ fn a_traced_cut_by_a_wedge_grazing_the_grooves_1_mm_rounds_removes_the_wedge() {
     all_fixes();
     let body = traced_operands("issue_17118_wedge_cut_over_groove_rounds");
     let want = body("target").volume(1e-11).unwrap() - body("tool").volume(1e-11).unwrap();
-    let r = boolean(body("target"), body("tool"), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let r = boolean(body("target"), body("tool"), BooleanOp::Subtract).unwrap().unwrap();
     let report = r.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(r.solid_count().unwrap(), 1);
     // the target's 92 faces and the wedge's cylinder
     assert_eq!(r.counts().unwrap(), [93, 266, 175]);
     let v = r.volume(1e-11).unwrap();
-    assert!(
-        v >= want && v <= want + 1e-4,
-        "volume {v}, target less the wedge {want}"
-    );
+    assert!(v >= want && v <= want + 1e-4, "volume {v}, target less the wedge {want}");
 }
 
 /// #17118's cut repeated with all ten wedges, one at a time in the order SolidCraft cut them
@@ -4440,10 +3218,7 @@ fn a_traced_cut_by_each_of_ten_wedges_in_turn_is_the_target_less_the_wedges() {
     // the target's 92 faces and the ten cylinders, as the intersect gives
     assert_eq!(r.counts().unwrap(), [102, 320, 220]);
     let v = r.volume(1e-11).unwrap();
-    assert!(
-        v >= want && v <= want + 1e-3,
-        "volume {v}, target less the wedges {want}"
-    );
+    assert!(v >= want && v <= want + 1e-3, "volume {v}, target less the wedges {want}");
 }
 
 /// The ten wedges of the test above joined to the target one at a time. Each wedge reaches out
@@ -4472,18 +3247,11 @@ fn a_traced_join_of_each_of_ten_wedges_in_turn_adds_what_lies_outside_the_target
     let target = body("target").volume(1e-11).unwrap();
     // what the first wedge leaves when it is cut from the target: the part outside it
     let wedge = body("wedge0");
-    let inside = target
-        - boolean(body("target"), body("wedge0"), BooleanOp::Subtract)
-            .unwrap()
-            .unwrap()
-            .volume(1e-11)
-            .unwrap();
+    let inside = target - boolean(body("target"), body("wedge0"), BooleanOp::Subtract).unwrap().unwrap().volume(1e-11).unwrap();
     let outside = wedge.volume(1e-11).unwrap() - inside;
     let mut r = body("target");
     for i in 0..10 {
-        r = boolean(r, body(&format!("wedge{i}")), BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        r = boolean(r, body(&format!("wedge{i}")), BooleanOp::Union).unwrap().unwrap();
         let report = r.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "after wedge {i}: {}", report.text);
         assert_eq!(r.solid_count().unwrap(), 1, "after wedge {i}");
@@ -4491,10 +3259,7 @@ fn a_traced_join_of_each_of_ten_wedges_in_turn_adds_what_lies_outside_the_target
     // the target's 92 faces and two faces of each wedge, its cylinder and its plane's piece
     assert_eq!(r.counts().unwrap()[0], 112);
     let added = r.volume(1e-11).unwrap() - target;
-    assert!(
-        (added - 10.0 * outside).abs() <= 10.0 * 3e-5,
-        "added {added}, ten times the part of a wedge outside the target {outside}"
-    );
+    assert!((added - 10.0 * outside).abs() <= 10.0 * 3e-5, "added {added}, ten times the part of a wedge outside the target {outside}");
 }
 
 /// The ten wedges of the test above, each joined alone to the target. The wedges and the target
@@ -4515,9 +3280,7 @@ fn a_traced_join_of_each_wedge_alone_is_the_first_join_turned_into_place() {
     let joined = |i: usize| {
         let wedge = body(&format!("wedge{i}"));
         let turn = angle(&wedge);
-        let r = boolean(body("target"), wedge, BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let r = boolean(body("target"), wedge, BooleanOp::Union).unwrap().unwrap();
         let report = r.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "wedge {i}: {}", report.text);
         assert_eq!(r.solid_count().unwrap(), 1, "wedge {i}");
@@ -4536,12 +3299,7 @@ fn a_traced_join_of_each_wedge_alone_is_the_first_join_turned_into_place() {
             .collect()
     };
     let nearest = |p: &[f64; 3], set: &[[f64; 3]]| {
-        set.iter()
-            .map(|q| {
-                (det::powi(p[0] - q[0], 2) + det::powi(p[1] - q[1], 2) + det::powi(p[2] - q[2], 2))
-                    .sqrt()
-            })
-            .fold(f64::INFINITY, f64::min)
+        set.iter().map(|q| (det::powi(p[0] - q[0], 2) + det::powi(p[1] - q[1], 2) + det::powi(p[2] - q[2], 2)).sqrt()).fold(f64::INFINITY, f64::min)
     };
     let (first, first_turn) = joined(0);
     let counts = first.counts().unwrap();
@@ -4552,16 +3310,10 @@ fn a_traced_join_of_each_wedge_alone_is_the_first_join_turned_into_place() {
         // the wedge's whole number of tenths of a turn from the first
         let steps = ((turn - first_turn) / (TAU / 10.0)).round();
         let got = vertices(&r, -steps * TAU / 10.0);
-        for (a, b, which) in [
-            (&got, &want, "of this join"),
-            (&want, &got, "of the first join"),
-        ] {
+        for (a, b, which) in [(&got, &want, "of this join"), (&want, &got, "of the first join")] {
             for p in a {
                 let d = nearest(p, b);
-                assert!(
-                    d <= 1e-6,
-                    "wedge {i}: a vertex {which} at {p:?} is {d} from the other"
-                );
+                assert!(d <= 1e-6, "wedge {i}: a vertex {which} at {p:?} is {d} from the other");
             }
         }
     }
@@ -4594,39 +3346,23 @@ fn a_traced_join_of_the_ten_wedges_in_turn_has_the_vertices_and_edges_of_each_jo
             .ids()
             .filter_map(|e| {
                 let edge = brep.edge(e).unwrap();
-                let p = edge
-                    .curve
-                    .as_ref()?
-                    .evaluate_point(&k, edge.interval.evaluate(0.5))
-                    .unwrap();
+                let p = edge.curve.as_ref()?.evaluate_point(&k, edge.interval.evaluate(0.5)).unwrap();
                 Some([p.x, p.y, p.z])
             })
             .collect();
         [vertices, midpoints]
     };
     let near = |p: &[f64; 3], set: &[[f64; 3]]| {
-        set.iter().any(|q| {
-            (det::powi(p[0] - q[0], 2) + det::powi(p[1] - q[1], 2) + det::powi(p[2] - q[2], 2))
-                .sqrt()
-                <= 1e-6
-        })
+        set.iter().any(|q| (det::powi(p[0] - q[0], 2) + det::powi(p[1] - q[1], 2) + det::powi(p[2] - q[2], 2)).sqrt() <= 1e-6)
     };
     let target = points(&body("target"));
     let mut want = target.clone();
     let mut r = body("target");
     for i in 0..10 {
         let wedge = || body(&format!("wedge{i}"));
-        let alone = points(
-            &boolean(body("target"), wedge(), BooleanOp::Union)
-                .unwrap()
-                .unwrap(),
-        );
+        let alone = points(&boolean(body("target"), wedge(), BooleanOp::Union).unwrap().unwrap());
         for kind in 0..2 {
-            let removed: Vec<_> = target[kind]
-                .iter()
-                .filter(|p| !near(p, &alone[kind]))
-                .copied()
-                .collect();
+            let removed: Vec<_> = target[kind].iter().filter(|p| !near(p, &alone[kind])).copied().collect();
             want[kind].retain(|p| !near(p, &removed));
             want[kind].extend(alone[kind].iter().filter(|p| !near(p, &target[kind])));
         }
@@ -4637,10 +3373,8 @@ fn a_traced_join_of_the_ten_wedges_in_turn_has_the_vertices_and_edges_of_each_jo
     let got = points(&r);
     for (kind, name) in [(0, "vertex"), (1, "edge midpoint")] {
         assert_eq!(got[kind].len(), want[kind].len(), "{name}s");
-        for (a, b, which) in [
-            (&got[kind], &want[kind], "of the result is not expected"),
-            (&want[kind], &got[kind], "expected is not in the result"),
-        ] {
+        for (a, b, which) in [(&got[kind], &want[kind], "of the result is not expected"), (&want[kind], &got[kind], "expected is not in the result")]
+        {
             for p in a {
                 assert!(near(p, b), "a {name} {which}: {p:?}");
             }
@@ -4669,9 +3403,7 @@ fn a_traced_join_of_the_ten_wedges_in_turn_lies_on_its_operands_and_inside_none(
         .collect();
     let mut r = body("target");
     for i in 0..10 {
-        r = boolean(r, body(&format!("wedge{i}")), BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        r = boolean(r, body(&format!("wedge{i}")), BooleanOp::Union).unwrap().unwrap();
     }
     let report = r.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
@@ -4685,9 +3417,7 @@ fn a_traced_join_of_the_ten_wedges_in_turn_lies_on_its_operands_and_inside_none(
             continue;
         };
         for j in 1..10 {
-            let p = curve
-                .evaluate_point(&k, edge.interval.evaluate(f64::from(j) / 10.0))
-                .unwrap();
+            let p = curve.evaluate_point(&k, edge.interval.evaluate(f64::from(j) / 10.0)).unwrap();
             points.push(([p.x, p.y, p.z], format!("edge {e:?} at {j}/10")));
         }
     }
@@ -4695,37 +3425,19 @@ fn a_traced_join_of_the_ten_wedges_in_turn_lies_on_its_operands_and_inside_none(
     let (record, order) = r.to_record().unwrap();
     for f in 0..record.faces.len() {
         let c = r.face_centroid(&order, f, 1e-6).unwrap().centroid;
-        let on = r
-            .closest_to_point(&order, &[f], &[], c)
-            .unwrap()
-            .unwrap()
-            .to;
+        let on = r.closest_to_point(&order, &[f], &[], c).unwrap().unwrap().to;
         points.push((on, format!("face {f}")));
     }
     assert!(points.len() > 1000, "{} points", points.len());
 
     let classes: Vec<Vec<PointClass>> = operands
         .iter()
-        .map(|(_, b)| {
-            b.classify_points(&points.iter().map(|(p, _)| *p).collect::<Vec<_>>())
-                .unwrap()
-                .into_iter()
-                .map(Result::unwrap)
-                .collect()
-        })
+        .map(|(_, b)| b.classify_points(&points.iter().map(|(p, _)| *p).collect::<Vec<_>>()).unwrap().into_iter().map(Result::unwrap).collect())
         .collect();
     for (n, (p, from)) in points.iter().enumerate() {
-        let inside: Vec<_> = operands
-            .iter()
-            .zip(&classes)
-            .filter(|(_, c)| c[n] == PointClass::Inside)
-            .map(|((name, _), _)| name.as_str())
-            .collect();
+        let inside: Vec<_> = operands.iter().zip(&classes).filter(|(_, c)| c[n] == PointClass::Inside).map(|((name, _), _)| name.as_str()).collect();
         assert!(inside.is_empty(), "{from} at {p:?} is inside {inside:?}");
-        assert!(
-            classes.iter().any(|c| c[n] == PointClass::OnBoundary),
-            "{from} at {p:?} is on no operand's boundary"
-        );
+        assert!(classes.iter().any(|c| c[n] == PointClass::OnBoundary), "{from} at {p:?} is on no operand's boundary");
     }
 }
 
@@ -4752,24 +3464,15 @@ fn each_traced_wedge_less_the_grooved_target_leaves_the_part_of_the_wedge_outsid
     let body = traced_operands("issue_17118_wedge_cut_over_groove_rounds");
     for i in 0..10 {
         let w = format!("wedge{i}");
-        let inside = boolean(body("target"), body(&w), BooleanOp::Intersect)
-            .unwrap()
-            .unwrap()
-            .volume(1e-11)
-            .unwrap();
+        let inside = boolean(body("target"), body(&w), BooleanOp::Intersect).unwrap().unwrap().volume(1e-11).unwrap();
         let want = body(&w).volume(1e-11).unwrap() - inside;
-        let r = boolean(body(&w), body("target"), BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let r = boolean(body(&w), body("target"), BooleanOp::Subtract).unwrap().unwrap();
         let report = r.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{w}: {}", report.text);
         assert_eq!(r.solid_count().unwrap(), 2, "{w}");
         assert_eq!(r.counts().unwrap(), [10, 18, 12], "{w}");
         let v = r.volume(1e-11).unwrap();
-        assert!(
-            (v - want).abs() <= 1e-10,
-            "{w}: volume {v}, the wedge less its part inside the target {want}"
-        );
+        assert!((v - want).abs() <= 1e-10, "{w}: volume {v}, the wedge less its part inside the target {want}");
     }
 }
 
@@ -4785,21 +3488,14 @@ fn each_traced_wedge_intersected_with_the_grooved_target_is_the_intersect_either
     let body = traced_operands("issue_17118_wedge_cut_over_groove_rounds");
     for i in 0..10 {
         let w = format!("wedge{i}");
-        let want = boolean(body("target"), body(&w), BooleanOp::Intersect)
-            .unwrap()
-            .unwrap();
-        let r = boolean(body(&w), body("target"), BooleanOp::Intersect)
-            .unwrap()
-            .unwrap();
+        let want = boolean(body("target"), body(&w), BooleanOp::Intersect).unwrap().unwrap();
+        let r = boolean(body(&w), body("target"), BooleanOp::Intersect).unwrap().unwrap();
         let report = r.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{w}: {}", report.text);
         assert_eq!(r.solid_count().unwrap(), 1, "{w}");
         assert_eq!(r.counts().unwrap(), want.counts().unwrap(), "{w}");
         let (v, u) = (r.volume(1e-11).unwrap(), want.volume(1e-11).unwrap());
-        assert!(
-            (v - u).abs() <= 1e-10,
-            "{w}: volume {v}, the other way round {u}"
-        );
+        assert!((v - u).abs() <= 1e-10, "{w}: volume {v}, the other way round {u}");
     }
 }
 
@@ -4896,10 +3592,7 @@ fn rectangle_at(z: f64, size: [f64; 2]) -> Vec<Curve> {
     (0..4)
         .map(|i| {
             let (a, b) = (corners[i], corners[(i + 1) % 4]);
-            Curve::Line {
-                start: [a[0], a[1], z],
-                end: [b[0], b[1], z],
-            }
+            Curve::Line { start: [a[0], a[1], z], end: [b[0], b[1], z] }
         })
         .collect()
 }
@@ -4915,14 +3608,7 @@ fn rectangle_at(z: f64, size: [f64; 2]) -> Vec<Curve> {
 /// 30 x 16 block less the hole, its bores one face: 7 faces, 15 edges, 10 vertices.
 fn join_on_a_holed_plate(split: f64) -> Body {
     let hole = extrude(
-        &[Curve::Arc {
-            center: [10.0, 10.0, 0.0],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: 2.0,
-            start: 0.0,
-            end: TAU,
-        }],
+        &[Curve::Arc { center: [10.0, 10.0, 0.0], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: 2.0, start: 0.0, end: TAU }],
         [0.0, 0.0, 1.0],
         6.0,
         0.0,
@@ -4930,15 +3616,7 @@ fn join_on_a_holed_plate(split: f64) -> Body {
         true,
     )
     .unwrap();
-    let plate = extrude(
-        &rectangle_at(0.0, [40.0, 30.0]),
-        [0.0, 0.0, 1.0],
-        6.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let plate = extrude(&rectangle_at(0.0, [40.0, 30.0]), [0.0, 0.0, 1.0], 6.0, 0.0, DraftCorner::Curvature, true).unwrap();
     let holed = boolean(plate, hole, BooleanOp::Subtract).unwrap().unwrap();
     let a = split * PI / 180.0;
     let half = |start: f64| Curve::Arc {
@@ -4949,23 +3627,10 @@ fn join_on_a_holed_plate(split: f64) -> Body {
         start,
         end: start + PI,
     };
-    let circle = join_arcs(
-        &[half(-a), half(-a - PI)],
-        Join::ClosedAtFrameStart,
-        zone_tolerance().unwrap(),
-    )
-    .unwrap();
+    let circle = join_arcs(&[half(-a), half(-a - PI)], Join::ClosedAtFrameStart, zone_tolerance().unwrap()).unwrap();
     let mut outline = rectangle_at(6.0, [40.0, 30.0]);
     outline.push(circle);
-    let top = extrude(
-        &outline,
-        [0.0, 0.0, 1.0],
-        10.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let top = extrude(&outline, [0.0, 0.0, 1.0], 10.0, 0.0, DraftCorner::Curvature, true).unwrap();
     boolean(holed, top, BooleanOp::Union).unwrap().unwrap()
 }
 
@@ -4986,34 +3651,17 @@ fn arc_through(a: Vec2, b: Vec2, c: Vec2) -> Seg2 {
     while end <= start {
         end += TAU;
     }
-    Seg2::Arc {
-        center: c,
-        radius: (det::powi(a.x - c.x, 2) + det::powi(a.y - c.y, 2)).sqrt(),
-        start,
-        sweep: end - start,
-    }
+    Seg2::Arc { center: c, radius: (det::powi(a.x - c.x, 2) + det::powi(a.y - c.y, 2)).sqrt(), start, sweep: end - start }
 }
 
 /// `l` run the other way round.
 fn reversed(l: Loop2) -> Loop2 {
     let segs = l.segs.into_iter().rev().map(|s| match s {
         Seg2::Line { a, b } => Seg2::Line { a: b, b: a },
-        Seg2::Arc {
-            center,
-            radius,
-            start,
-            sweep,
-        } => Seg2::Arc {
-            center,
-            radius,
-            start: start + sweep,
-            sweep: -sweep,
-        },
+        Seg2::Arc { center, radius, start, sweep } => Seg2::Arc { center, radius, start: start + sweep, sweep: -sweep },
         s => s,
     });
-    Loop2 {
-        segs: segs.collect(),
-    }
+    Loop2 { segs: segs.collect() }
 }
 
 /// The two bodies of tangency-labs/solidcraft#11749. A half pipe along x from -40 to 40: the
@@ -5024,30 +3672,17 @@ fn reversed(l: Loop2) -> Loop2 {
 fn half_pipe_and_ring(h: f64) -> (Body, Body) {
     let v = Vec2::new;
     let dz = -0.005_000_000_000_023_874;
-    let inner = reversed(Loop2 {
-        segs: vec![arc_through(v(23.0, 0.0), v(-23.0, 0.0), v(0.0, 0.0))],
-    });
+    let inner = reversed(Loop2 { segs: vec![arc_through(v(23.0, 0.0), v(-23.0, 0.0), v(0.0, 0.0))] });
     let pipe = Loop2 {
         segs: [
-            vec![
-                arc_through(v(25.0, 0.0), v(-25.0, 0.0), v(0.0, 0.0)),
-                arc_through(v(-25.0, 0.0), v(-23.0, 0.0), v(-24.0, dz)),
-            ],
+            vec![arc_through(v(25.0, 0.0), v(-25.0, 0.0), v(0.0, 0.0)), arc_through(v(-25.0, 0.0), v(-23.0, 0.0), v(-24.0, dz))],
             inner.segs,
             vec![arc_through(v(23.0, 0.0), v(25.0, 0.0), v(24.0, dz))],
         ]
         .concat(),
     };
-    let pipe = Region2 {
-        outer: pipe,
-        holes: vec![],
-    };
-    let arc = |c: Vec2, start: f64| Seg2::Arc {
-        center: c,
-        radius: 24.0,
-        start,
-        sweep: PI / 2.0,
-    };
+    let pipe = Region2 { outer: pipe, holes: vec![] };
+    let arc = |c: Vec2, start: f64| Seg2::Arc { center: c, radius: 24.0, start, sweep: PI / 2.0 };
     let line = |a: Vec2, b: Vec2| Seg2::Line { a, b };
     let hole = Loop2 {
         segs: vec![
@@ -5061,19 +3696,8 @@ fn half_pipe_and_ring(h: f64) -> (Body, Body) {
             arc(v(-16.0, -1.0), PI),
         ],
     };
-    let ring = Region2 {
-        outer: Loop2::polygon(&[
-            v(-42.0, -27.0),
-            v(42.0, -27.0),
-            v(42.0, 27.0),
-            v(-42.0, 27.0),
-        ]),
-        holes: vec![reversed(hole)],
-    };
-    (
-        extrude_planar_regions(&Plane::YZ, &[pipe], -40.0, 40.0).unwrap(),
-        extrude_planar_regions(&Plane::XY, &[ring], -h, h).unwrap(),
-    )
+    let ring = Region2 { outer: Loop2::polygon(&[v(-42.0, -27.0), v(42.0, -27.0), v(42.0, 27.0), v(-42.0, 27.0)]), holes: vec![reversed(hole)] };
+    (extrude_planar_regions(&Plane::YZ, &[pipe], -40.0, 40.0).unwrap(), extrude_planar_regions(&Plane::XY, &[ring], -h, h).unwrap())
 }
 
 /// A symmetric cut through the half pipe gives the same body for every length past the pipe
@@ -5092,11 +3716,7 @@ fn a_symmetric_cut_through_a_half_pipe_is_the_same_for_every_length_past_it() {
         assert!(report.is_valid(), "h {h}: {}", report.text);
         assert_eq!(cut.solid_count().unwrap(), 1, "h {h}");
         assert_eq!(cut.counts().unwrap(), [10, 28, 20], "h {h}");
-        assert!(
-            near(volume(&cut), 10_015.883_451_427),
-            "h {h}: {}",
-            volume(&cut)
-        );
+        assert!(near(volume(&cut), 10_015.883_451_427), "h {h}: {}", volume(&cut));
     }
 }
 
@@ -5108,62 +3728,27 @@ fn slab_on_the_join_wall(from: f64, to: f64, shift: f64, z0: f64) -> Body {
     let end = [-137.110_634_991_806_45, 129.968_476_014_191_62];
     let inward = [0.866_025_403_784_438_6, -0.5];
     let at = |along: f64, deep: f64| {
-        [
-            start[0] + along / 120.0 * (end[0] - start[0]) + deep * inward[0],
-            start[1] + along / 120.0 * (end[1] - start[1]) + deep * inward[1],
-            z0,
-        ]
+        [start[0] + along / 120.0 * (end[0] - start[0]) + deep * inward[0], start[1] + along / 120.0 * (end[1] - start[1]) + deep * inward[1], z0]
     };
-    let corners = [
-        at(from, shift),
-        at(to, shift),
-        at(to, shift + 6.0),
-        at(from, shift + 6.0),
-    ];
-    let profile: Vec<Curve> = (0..4)
-        .map(|i| Curve::Line {
-            start: corners[i],
-            end: corners[(i + 1) % 4],
-        })
-        .collect();
-    extrude(
-        &profile,
-        [0.0, 0.0, 1.0],
-        11.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap()
+    let corners = [at(from, shift), at(to, shift), at(to, shift + 6.0), at(from, shift + 6.0)];
+    let profile: Vec<Curve> = (0..4).map(|i| Curve::Line { start: corners[i], end: corners[(i + 1) % 4] }).collect();
+    extrude(&profile, [0.0, 0.0, 1.0], 11.0, 0.0, DraftCorner::Curvature, true).unwrap()
 }
 
 /// The union of `corner` and `slab` (and of `slab` and `corner` with `either_order`) is one
 /// valid solid of `counts`, on the default kernel and with every fix on, whose volume is the
 /// two less what they share (as the default kernel intersects them), within `rel`.
-fn joins_as_both_less_the_shared(
-    corner: &dyn Fn() -> Body,
-    slab: &dyn Fn() -> Body,
-    either_order: bool,
-    counts: [usize; 3],
-    rel: f64,
-) {
+fn joins_as_both_less_the_shared(corner: &dyn Fn() -> Body, slab: &dyn Fn() -> Body, either_order: bool, counts: [usize; 3], rel: f64) {
     let no_fixes: &[&str] = &[];
     session::set_thread_fixes(no_fixes.iter().copied()).unwrap();
-    let shared = boolean(corner(), slab(), BooleanOp::Intersect)
-        .unwrap()
-        .unwrap();
-    let both = corner().volume(1e-11).unwrap() + slab().volume(1e-11).unwrap()
-        - shared.volume(1e-11).unwrap();
+    let shared = boolean(corner(), slab(), BooleanOp::Intersect).unwrap().unwrap();
+    let both = corner().volume(1e-11).unwrap() + slab().volume(1e-11).unwrap() - shared.volume(1e-11).unwrap();
     for fixes in [no_fixes, solidcore::kernel::UpstreamFixes::NAMES] {
         session::set_thread_fixes(fixes.iter().copied()).unwrap();
-        let joined = boolean(corner(), slab(), BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let joined = boolean(corner(), slab(), BooleanOp::Union).unwrap().unwrap();
         one_valid_solid_of_volume(&joined, counts, both, rel);
         if either_order {
-            let joined = boolean(slab(), corner(), BooleanOp::Union)
-                .unwrap()
-                .unwrap();
+            let joined = boolean(slab(), corner(), BooleanOp::Union).unwrap().unwrap();
             one_valid_solid_of_volume(&joined, counts, both, rel);
         }
     }
@@ -5189,29 +3774,13 @@ fn joins_as_both_less_the_shared(
 /// the slab holds the corner and the union is the slab, 12 x 6 x 11.
 #[test]
 fn a_join_whose_wall_crosses_a_loose_spline_edge_at_a_shallow_angle_keeps_the_tool() {
-    let corner = || {
-        Body::from_smb(
-            include_bytes!("data/issue_17595_imported_corner.smb").to_vec(),
-            false,
-        )
-        .unwrap()
-    };
+    let corner = || Body::from_smb(include_bytes!("data/issue_17595_imported_corner.smb").to_vec(), false).unwrap();
     assert_eq!(corner().counts().unwrap(), [9, 20, 13]);
-    for (shift, either_order, counts) in [
-        (0.0, false, [10, 21, 14]),
-        (-0.05, false, [10, 21, 14]),
-        (1.0, true, [15, 35, 23]),
-    ] {
+    for (shift, either_order, counts) in [(0.0, false, [10, 21, 14]), (-0.05, false, [10, 21, 14]), (1.0, true, [15, 35, 23])] {
         let slab = || slab_on_the_join_wall(80.35, 92.35, shift, -46.0);
         joins_as_both_less_the_shared(&corner, &slab, either_order, counts, 1e-4);
     }
-    let slab = boolean(
-        corner(),
-        slab_on_the_join_wall(80.35, 92.35, -1.0, -46.0),
-        BooleanOp::Union,
-    )
-    .unwrap()
-    .unwrap();
+    let slab = boolean(corner(), slab_on_the_join_wall(80.35, 92.35, -1.0, -46.0), BooleanOp::Union).unwrap().unwrap();
     one_valid_solid_of_volume(&slab, [6, 12, 8], 12.0 * 6.0 * 11.0, 1e-8);
 }
 
@@ -5228,10 +3797,7 @@ fn a_join_whose_wall_crosses_a_loose_spline_edge_at_a_shallow_angle_keeps_the_to
 /// of the volume, as above; measured 0.0098 of 799).
 #[test]
 fn a_join_past_an_imported_edge_that_lies_off_its_face_keeps_the_tool() {
-    let record: Record = serde_json::from_str(include_str!(
-        "data/issue_17595_imported_edge_off_its_face.record.json"
-    ))
-    .unwrap();
+    let record: Record = serde_json::from_str(include_str!("data/issue_17595_imported_edge_off_its_face.record.json")).unwrap();
     let corner = || Body::from_record(&record, true).unwrap().0;
     let slab = || slab_on_the_join_wall(49.8, 61.8, 0.0, -50.0);
     assert_eq!(corner().counts().unwrap(), [7, 15, 10]);
@@ -5240,9 +3806,7 @@ fn a_join_past_an_imported_edge_that_lies_off_its_face_keeps_the_tool() {
 
 /// `b` written to a record and read back, as the app hands its operands to the kernel.
 fn through_record(b: &Body) -> Body {
-    Body::from_record(&b.to_record().unwrap().0, true)
-        .unwrap()
-        .0
+    Body::from_record(&b.to_record().unwrap().0, true).unwrap().0
 }
 
 /// #17596: a block with a bore of radius 149 up to z = 100 and one of radius 143 on through the
@@ -5262,24 +3826,10 @@ fn a_cylinder_cut_flush_with_a_rounded_bore_ceiling_is_one_valid_solid() {
     let upper = solidcore_ops::make_cylinder([0.0, 0.0, 99.0], 143.0, 10.0).unwrap();
     let block = boolean(block, upper, BooleanOp::Subtract).unwrap().unwrap();
     let ceiling = common::edge_at(&block, [0.0, 149.0, 100.0]);
-    blend(
-        &block,
-        Blend::Round,
-        &[ceiling],
-        &[2.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&block, Blend::Round, &[ceiling], &[2.0], &[], Corners::Filled).unwrap();
     assert!(block.check(CheckLevel::All).unwrap().is_valid());
     let tool = solidcore_ops::make_cylinder([0.0, 0.0, -11.0], 155.0, 111.0).unwrap();
-    let r = boolean(
-        through_record(&block),
-        through_record(&tool),
-        BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
+    let r = boolean(through_record(&block), through_record(&tool), BooleanOp::Subtract).unwrap().unwrap();
     let want = 400.0 * 400.0 * 108.0 - PI * (155.0 * 155.0 * 100.0 + 143.0 * 143.0 * 8.0);
     one_valid_solid_of_volume(&r, [9, 18, 12], want, 1e-9);
 }
@@ -5309,20 +3859,10 @@ fn a_drum_cut_on_its_void_ceiling_with_a_hole_through_both_is_two_valid_solids()
     let below = make_box([-200.0, -200.0, -10.0], [400.0, 400.0, 89.0]).unwrap();
     let above = make_box([-200.0, -200.0, 79.0], [400.0, 400.0, 20.0]).unwrap();
     for (tool, counts, want) in [
-        (
-            below,
-            [6, 9, 6],
-            PI * (105.5 * 105.5 * 79.0 - 102.5 * 102.5 * 76.0 - 9.0 * 9.0 * 3.0),
-        ),
+        (below, [6, 9, 6], PI * (105.5 * 105.5 * 79.0 - 102.5 * 102.5 * 76.0 - 9.0 * 9.0 * 3.0)),
         (above, [4, 6, 4], PI * (105.5 * 105.5 - 9.0 * 9.0) * 3.0),
     ] {
-        let r = boolean(
-            through_record(&drum_with_a_hole()),
-            through_record(&tool),
-            BooleanOp::Intersect,
-        )
-        .unwrap()
-        .unwrap();
+        let r = boolean(through_record(&drum_with_a_hole()), through_record(&tool), BooleanOp::Intersect).unwrap().unwrap();
         one_valid_solid_of_volume(&r, counts, want, 1e-9);
     }
 }
@@ -5332,10 +3872,7 @@ fn a_drum_cut_on_its_void_ceiling_with_a_hole_through_both_is_two_valid_solids()
 /// (164, 4) and (164, 248).
 fn pocketed_bin() -> Body {
     let (x0, x1, y0, y1, r, z) = (2.85, 165.15, 2.85, 249.15, 1.15, 7.0);
-    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
-        start: [a[0], a[1], z],
-        end: [b[0], b[1], z],
-    };
+    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line { start: [a[0], a[1], z], end: [b[0], b[1], z] };
     let round = |c: [f64; 2], start: f64| Curve::Arc {
         center: [c[0], c[1], z],
         axis: [0.0, 0.0, 1.0],
@@ -5354,19 +3891,9 @@ fn pocketed_bin() -> Body {
         line([x0, y1 - r], [x0, y0 + r]),
         round([x0 + r, y0 + r], PI),
     ];
-    let pocket = extrude(
-        &outline,
-        [0.0, 0.0, 1.0],
-        35.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let pocket = extrude(&outline, [0.0, 0.0, 1.0], 35.0, 0.0, DraftCorner::Curvature, true).unwrap();
     let block = make_box([0.0, 0.0, 0.0], [168.0, 252.0, 35.0]).unwrap();
-    boolean(block, pocket, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    boolean(block, pocket, BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// The top of #18064's insert: the quadratic spline from (y, z) = (2.85, 28) through the
@@ -5399,21 +3926,10 @@ fn insert_flush_with_a_wall(ym: f64) -> Body {
     let section: Vec<Curve> = (0..4)
         .map(|i| {
             let (a, b) = (q[i], q[(i + 1) % 4]);
-            Curve::Line {
-                start: [a[0], 2.85, a[1]],
-                end: [b[0], 2.85, b[1]],
-            }
+            Curve::Line { start: [a[0], 2.85, a[1]], end: [b[0], 2.85, b[1]] }
         })
         .collect();
-    let prism = extrude(
-        &section,
-        [0.0, 1.0, 0.0],
-        246.3,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let prism = extrude(&section, [0.0, 1.0, 0.0], 246.3, 0.0, DraftCorner::Curvature, true).unwrap();
     let x = -5.0;
     let above = [
         Curve::Nurbs {
@@ -5421,33 +3937,17 @@ fn insert_flush_with_a_wall(ym: f64) -> Body {
             points: vec![[x, 2.85, top, 1.0], [x, ym, f, 1.0], [x, 249.15, f, 1.0]],
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
         },
-        Curve::Line {
-            start: [x, 249.15, f],
-            end: [x, 249.15, top],
-        },
-        Curve::Line {
-            start: [x, 249.15, top],
-            end: [x, 2.85, top],
-        },
+        Curve::Line { start: [x, 249.15, f], end: [x, 249.15, top] },
+        Curve::Line { start: [x, 249.15, top], end: [x, 2.85, top] },
     ];
-    let cut = extrude(
-        &above,
-        [1.0, 0.0, 0.0],
-        200.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let cut = extrude(&above, [1.0, 0.0, 0.0], 200.0, 0.0, DraftCorner::Curvature, true).unwrap();
     boolean(prism, cut, BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// `f` integrated over [a, b] by Simpson's rule on `n` (even) intervals.
 fn simpson(f: impl Fn(f64) -> f64, a: f64, b: f64, n: u32) -> f64 {
     let h = (b - a) / f64::from(n);
-    let inner: f64 = (1..n)
-        .map(|i| f(a + f64::from(i) * h) * if i % 2 == 1 { 4.0 } else { 2.0 })
-        .sum();
+    let inner: f64 = (1..n).map(|i| f(a + f64::from(i) * h) * if i % 2 == 1 { 4.0 } else { 2.0 }).sum();
     (f(a) + f(b) + inner) * h / 3.0
 }
 
@@ -5519,14 +4019,7 @@ fn insert_with_its_top_tangent_to_the_floor_joins_its_bin(ym: f64) {
 /// the seam meridian lies in the xz plane on +x and ends at (2.4, 0, 0) on the flat face's
 /// outer edge, which is the profile circle's own seam.
 fn half_torus() -> Body {
-    let profile = [Curve::Arc {
-        center: [1.8, 0.0, 0.0],
-        axis: [0.0, -1.0, 0.0],
-        reference: [1.0, 0.0, 0.0],
-        radius: 0.6,
-        start: 0.0,
-        end: TAU,
-    }];
+    let profile = [Curve::Arc { center: [1.8, 0.0, 0.0], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: 0.6, start: 0.0, end: TAU }];
     let torus = revolve(&profile, [0.0; 3], [0.0, 0.0, 1.0], TAU, true).unwrap();
     let below = make_box([-3.4, -3.4, -1.6], [6.8, 6.8, 1.6]).unwrap();
     boolean(torus, below, BooleanOp::Subtract).unwrap().unwrap()
@@ -5540,21 +4033,10 @@ fn half_torus_of_radii(major: f64, tube: f64) -> Body {
 }
 
 fn torus_above(major: f64, tube: f64, bottom: f64) -> Body {
-    let profile = [Curve::Arc {
-        center: [major, 0.0, 0.0],
-        axis: [0.0, -1.0, 0.0],
-        reference: [1.0, 0.0, 0.0],
-        radius: tube,
-        start: 0.0,
-        end: TAU,
-    }];
+    let profile = [Curve::Arc { center: [major, 0.0, 0.0], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: tube, start: 0.0, end: TAU }];
     let torus = revolve(&profile, [0.0; 3], [0.0, 0.0, 1.0], TAU, true).unwrap();
     let outside = major + tube + 1.0;
-    let below = make_box(
-        [-outside, -outside, -tube - 1.0],
-        [2.0 * outside, 2.0 * outside, tube + 1.0 + bottom],
-    )
-    .unwrap();
+    let below = make_box([-outside, -outside, -tube - 1.0], [2.0 * outside, 2.0 * outside, tube + 1.0 + bottom]).unwrap();
     boolean(torus, below, BooleanOp::Subtract).unwrap().unwrap()
 }
 
@@ -5563,23 +4045,8 @@ fn torus_above(major: f64, tube: f64, bottom: f64) -> Body {
 #[allow(clippy::disallowed_methods)] // the test's operand, not ops computing geometry
 fn rod(base: [f64; 3], radius: f64, height: f64) -> Body {
     let (s, c) = det::sin_cos(0.6131_f64);
-    let circle = [Curve::Arc {
-        center: base,
-        axis: [0.0, 0.0, 1.0],
-        reference: [c, s, 0.0],
-        radius,
-        start: 0.0,
-        end: TAU,
-    }];
-    extrude(
-        &circle,
-        [0.0, 0.0, 1.0],
-        height,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap()
+    let circle = [Curve::Arc { center: base, axis: [0.0, 0.0, 1.0], reference: [c, s, 0.0], radius, start: 0.0, end: TAU }];
+    extrude(&circle, [0.0, 0.0, 1.0], height, 0.0, DraftCorner::Curvature, true).unwrap()
 }
 
 /// The record's vertex nearest `corner`, its distance from the seam (`off_seam` of its
@@ -5588,11 +4055,7 @@ fn rod(base: [f64; 3], radius: f64, height: f64) -> Body {
 fn seam_vertex_gap(r: &Body, corner: [f64; 3], off_seam: impl Fn([f64; 3]) -> f64) -> (f64, f64) {
     let (rec, _) = r.to_record().unwrap();
     let dist = |p: [f64; 3]| (0..3).map(|i| det::powi(p[i] - corner[i], 2)).sum::<f64>();
-    let v = rec
-        .vertices
-        .iter()
-        .min_by(|a, b| dist(a.point).total_cmp(&dist(b.point)))
-        .unwrap();
+    let v = rec.vertices.iter().min_by(|a, b| dist(a.point).total_cmp(&dist(b.point))).unwrap();
     (off_seam(v.point), rec.tolerance)
 }
 
@@ -5620,18 +4083,14 @@ fn a_boss_overhanging_a_half_torus_flat_face_by_a_tolerance_at_its_seam_joins() 
     let want = PI * PI * 1.8 * 0.36 + PI * 0.07 * 0.07 * 0.14;
     for d in [1e-7, 1e-6, 3e-6, 5e-6, 7e-6, 9e-6, 1e-5, 1.5e-5, 2e-5] {
         let boss = round_tripped(&rod([2.33 + d, 0.0, -0.14], 0.07, 0.14));
-        let r = boolean(round_tripped(&half_torus()), boss, BooleanOp::Union)
-            .unwrap_or_else(|e| panic!("d {d}: {e:?}"))
-            .unwrap();
+        let r = boolean(round_tripped(&half_torus()), boss, BooleanOp::Union).unwrap_or_else(|e| panic!("d {d}: {e:?}")).unwrap();
         let report = r.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "d {d}: {}", report.text);
         assert_eq!(r.solid_count().unwrap(), 1, "d {d}");
         // the torus, its flat face, the boss's side and bottom
         assert_eq!(r.counts().unwrap(), [4, 7, 4], "d {d}");
         // the seam meridian: radius 0.6 about (1.8, 0, 0) in the xz plane
-        let (gap, tol) = seam_vertex_gap(&r, [2.4, 0.0, 0.0], |[x, y, z]| {
-            det::hypot(y, det::hypot(x - 1.8, z) - 0.6)
-        });
+        let (gap, tol) = seam_vertex_gap(&r, [2.4, 0.0, 0.0], |[x, y, z]| det::hypot(y, det::hypot(x - 1.8, z) - 0.6));
         assert!(gap <= tol, "d {d}: the seam's vertex is {gap} off the seam");
         let v = volume(&r);
         assert!((v - want).abs() <= 1e-8 * want, "d {d}: {v} vs {want}");
@@ -5657,18 +4116,12 @@ fn two_pins_overlapping_by_the_tolerance_join_under_a_half_torus() {
         let first = round_tripped(&rod([36.4, -0.95 + eps / 2.0, -1.9], 0.95, 1.9));
         let one = boolean(torus, first, BooleanOp::Union).unwrap().unwrap();
         let second = round_tripped(&rod([36.4, 0.95 - eps / 2.0, -1.9], 0.95, 1.9));
-        let two = boolean(round_tripped(&one), second, BooleanOp::Union)
-            .unwrap_or_else(|e| panic!("{eps}: {e:?}"))
-            .unwrap();
+        let two = boolean(round_tripped(&one), second, BooleanOp::Union).unwrap_or_else(|e| panic!("{eps}: {e:?}")).unwrap();
         let report = two.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{eps}: {}", report.text);
         assert_eq!(two.solid_count().unwrap(), 1, "{eps}");
         assert_eq!(two.counts().unwrap(), [6, 13, 8], "{eps}");
-        assert!(
-            near(volume(&two), want),
-            "{eps}: {}, closed form {want}",
-            volume(&two)
-        );
+        assert!(near(volume(&two), want), "{eps}: {}, closed form {want}", volume(&two));
     }
 }
 
@@ -5694,10 +4147,7 @@ fn two_cylinders_overlapping_a_hair_past_the_contact_tolerance_join_as_one_solid
         let want = 60.0 * (2.0 * PI * 25.0 - lens_area(5.0, 10.0 - eps));
         let a = round_tripped(&rod([26.0, 0.0, -30.0], 5.0, 60.0));
         let b = round_tripped(&rod([36.0 - eps, 0.0, -30.0], 5.0, 60.0));
-        let mut cases = vec![
-            ("x = 26 first", a.copy().unwrap(), b.copy().unwrap()),
-            ("x = 36 - eps first", b, a),
-        ];
+        let mut cases = vec![("x = 26 first", a.copy().unwrap(), b.copy().unwrap()), ("x = 36 - eps first", b, a)];
         if eps <= 1.2e-5 {
             cases.push((
                 "solidcore's seam, x = 26 first",
@@ -5706,17 +4156,11 @@ fn two_cylinders_overlapping_a_hair_past_the_contact_tolerance_join_as_one_solid
             ));
         }
         for (first, a, b) in cases {
-            let u = boolean(a, b, BooleanOp::Union)
-                .unwrap_or_else(|e| panic!("{eps}, {first}: {e:?}"))
-                .unwrap();
+            let u = boolean(a, b, BooleanOp::Union).unwrap_or_else(|e| panic!("{eps}, {first}: {e:?}")).unwrap();
             let report = u.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{eps}, {first}: {}", report.text);
             assert_eq!(u.solid_count().unwrap(), 1, "{eps}, {first}");
-            assert!(
-                (volume(&u) - want).abs() <= 1e-9 * want,
-                "{eps}, {first}: {}, closed form {want}",
-                volume(&u)
-            );
+            assert!((volume(&u) - want).abs() <= 1e-9 * want, "{eps}, {first}: {}, closed form {want}", volume(&u));
         }
     }
 }
@@ -5738,40 +4182,24 @@ fn a_ball_a_hair_past_touching_the_wall_round_it_cuts_the_body_in_two() {
     all_fixes();
     let mut wrong = Vec::new();
     for (scale, slope) in [(1.0, 0.75), (1e-3, 0.75), (1.0, 0.0), (1e-3, 0.0)] {
-        let (base, height, up, touch) = (
-            if slope > 0.0 { 30000.0 } else { 12000.0 } * scale,
-            40000.0 * scale,
-            20000.0 * scale,
-            12000.0 * scale,
-        );
+        let (base, height, up, touch) = (if slope > 0.0 { 30000.0 } else { 12000.0 } * scale, 40000.0 * scale, 20000.0 * scale, 12000.0 * scale);
         let body = || {
-            if slope > 0.0 {
-                make_cone([0.0; 3], base, 0.0, height).unwrap()
-            } else {
-                solidcore_ops::make_cylinder([0.0; 3], base, height).unwrap()
-            }
+            if slope > 0.0 { make_cone([0.0; 3], base, 0.0, height).unwrap() } else { solidcore_ops::make_cylinder([0.0; 3], base, height).unwrap() }
         };
         // the sine and cosine of the wall's angle to the axis
         let (sin, cos) = if slope > 0.0 { (0.6, 0.8) } else { (0.0, 1.0) };
         // the volume of the body above a height
         let above = |z: f64| {
             let rest = height - z;
-            if slope > 0.0 {
-                PI * slope * slope * rest * rest * rest / 3.0
-            } else {
-                PI * base * base * rest
-            }
+            if slope > 0.0 { PI * slope * slope * rest * rest * rest / 3.0 } else { PI * base * base * rest }
         };
-        for eps in [
-            -2e-5, 5e-6, 1e-5, 1.1e-5, 1.5e-5, 1.9e-5, 2e-5, 2.1e-5, 2.5e-5, 3e-5, 1e-4, 1e-3,
-        ] {
+        for eps in [-2e-5, 5e-6, 1e-5, 1.1e-5, 1.5e-5, 1.9e-5, 2e-5, 2.1e-5, 2.5e-5, 3e-5, 1e-4, 1e-3] {
             let r = touch + eps;
             let middle = up + touch * sin;
             let half = (eps.max(0.0) * (r + touch)).sqrt() * cos;
             let cap = up + r - (middle + half);
             let upper = above(middle + half) - PI * cap * cap * (3.0 * r - cap) / 3.0;
-            let outside =
-                PI * (1.0 + slope * slope) * (2.0 * half) * (2.0 * half) * (2.0 * half) / 6.0;
+            let outside = PI * (1.0 + slope * slope) * (2.0 * half) * (2.0 * half) * (2.0 * half) / 6.0;
             let ball = 4.0 / 3.0 * PI * r * r * r;
             let mut judge = |what: &str, got: Result<Option<Body>, Error>, solids, want: f64| {
                 let got = match got {
@@ -5786,29 +4214,16 @@ fn a_ball_a_hair_past_touching_the_wall_round_it_cuts_the_body_in_two() {
                 // the cone's cut at 1e-4 fails edge test 2 (an edge's interval not within its
                 // curve's), with the bands' rule and without it: its own defect
                 let checked = (scale, slope, eps, what) != (1.0, 0.75, 1e-4, "cut");
-                if (checked && !report.is_valid()) || n != solids || (v - want).abs() > 1e-10 * want
-                {
-                    wrong.push(format!(
-                        "{scale} {slope} {eps} {what}: {n} solids of {v}, closed form {want}: {}",
-                        report.text
-                    ));
+                if (checked && !report.is_valid()) || n != solids || (v - want).abs() > 1e-10 * want {
+                    wrong.push(format!("{scale} {slope} {eps} {what}: {n} solids of {v}, closed form {want}: {}", report.text));
                 }
                 Some(got)
             };
             let sphere = || make_sphere([0.0, 0.0, up], r).unwrap();
-            let cut = judge(
-                "cut",
-                boolean(body(), sphere(), BooleanOp::Subtract),
-                if eps > 0.0 { 2 } else { 1 },
-                above(0.0) - ball + outside,
-            );
+            let cut = judge("cut", boolean(body(), sphere(), BooleanOp::Subtract), if eps > 0.0 { 2 } else { 1 }, above(0.0) - ball + outside);
             if let (Some(cut), true) = (cut, eps > 0.0) {
                 let side = 4.0 * base;
-                let below = make_box(
-                    [-0.5 * side, -0.5 * side, -base],
-                    [side, side, middle + base],
-                )
-                .unwrap();
+                let below = make_box([-0.5 * side, -0.5 * side, -base], [side, side, middle + base]).unwrap();
                 judge("upper", boolean(cut, below, BooleanOp::Subtract), 1, upper);
             }
             if eps > 0.0 {
@@ -5832,26 +4247,18 @@ fn a_ball_a_hair_past_touching_the_wall_round_it_cuts_the_body_in_two() {
 fn two_pins_overlapping_a_hair_past_the_tolerance_join_under_a_half_torus() {
     all_fixes();
     for eps in [1.01e-5, 1.2e-5, 1.5e-5, 1.8e-5, 1.99e-5] {
-        let want =
-            PI * PI * 30.0 * 64.0 + 2.0 * PI * 0.95 * 0.95 * 1.9 - 1.9 * lens_area(0.95, 1.9 - eps);
-        let pin =
-            |side: f64| round_tripped(&rod([36.4, side * (0.95 - eps / 2.0), -1.9], 0.95, 1.9));
+        let want = PI * PI * 30.0 * 64.0 + 2.0 * PI * 0.95 * 0.95 * 1.9 - 1.9 * lens_area(0.95, 1.9 - eps);
+        let pin = |side: f64| round_tripped(&rod([36.4, side * (0.95 - eps / 2.0), -1.9], 0.95, 1.9));
         for (first, second) in [(-1.0, 1.0), (1.0, -1.0)] {
             let torus = round_tripped(&torus_above(30.0, 8.0, 0.0));
-            let one = boolean(torus, pin(first), BooleanOp::Union)
-                .unwrap()
-                .unwrap();
+            let one = boolean(torus, pin(first), BooleanOp::Union).unwrap().unwrap();
             let two = boolean(round_tripped(&one), pin(second), BooleanOp::Union)
                 .unwrap_or_else(|e| panic!("{eps}, the pin at y {first} first: {e:?}"))
                 .unwrap();
             let report = two.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{eps}, {first}: {}", report.text);
             assert_eq!(two.solid_count().unwrap(), 1, "{eps}, {first}");
-            assert!(
-                (volume(&two) - want).abs() <= 1e-10 * want,
-                "{eps}, {first}: {}, closed form {want}",
-                volume(&two)
-            );
+            assert!((volume(&two) - want).abs() <= 1e-10 * want, "{eps}, {first}: {}, closed form {want}", volume(&two));
         }
     }
 }
@@ -5874,18 +4281,12 @@ fn a_boss_overhanging_a_frustums_rim_by_exactly_the_tolerance_joins() {
     all_fixes();
     let frustum = round_tripped(&make_cone([0.0; 3], 2.0, 1.0, 3.0).unwrap());
     let boss = round_tripped(&rod([0.88001, 0.0, 3.0], 0.12, 0.24));
-    let joined = boolean(frustum, boss, BooleanOp::Union)
-        .unwrap_or_else(|e| panic!("{e:?}"))
-        .unwrap();
+    let joined = boolean(frustum, boss, BooleanOp::Union).unwrap_or_else(|e| panic!("{e:?}")).unwrap();
     let report = joined.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(joined.solid_count().unwrap(), 1);
     let want = PI * 3.0 * (4.0 + 2.0 + 1.0) / 3.0 + PI * 0.12 * 0.12 * 0.24;
-    assert!(
-        near(volume(&joined), want),
-        "{}, closed form {want}",
-        volume(&joined)
-    );
+    assert!(near(volume(&joined), want), "{}, closed form {want}", volume(&joined));
 }
 
 /// #22816 (stress corpus S7573): a frustum of the same radii with its top rim rounded by a variable
@@ -5917,18 +4318,8 @@ fn a_hole_through_a_variable_round_on_a_frustums_rim_cuts_on_either_side() {
     ];
     let rounded = || {
         let b = round_tripped(&revolve(&section, [0.0; 3], [0.0, 0.0, -1.0], TAU, true).unwrap());
-        let rim = solidcore_ops::pick::edges(&b, &[[0.0, -1.0, 3.0]], 1e-6)
-            .unwrap()
-            .unwrap();
-        solidcore_ops::fillet_variable_from(
-            &b,
-            rim[0],
-            [1.0, 0.0, 3.0],
-            1,
-            &[0.0, 0.0, 0.5, 1.0, 1.0],
-            &[0.14, 0.28, 0.14],
-        )
-        .unwrap();
+        let rim = solidcore_ops::pick::edges(&b, &[[0.0, -1.0, 3.0]], 1e-6).unwrap().unwrap();
+        solidcore_ops::fillet_variable_from(&b, rim[0], [1.0, 0.0, 3.0], 1, &[0.0, 0.0, 0.5, 1.0, 1.0], &[0.14, 0.28, 0.14]).unwrap();
         round_tripped(&b)
     };
     // the round removed from the rim (1, 3) at radius r, turned about z at its centroid
@@ -5958,40 +4349,25 @@ fn a_hole_through_a_variable_round_on_a_frustums_rim_cuts_on_either_side() {
             moment += (p[0] + q[0]) * cross / 6.0;
         }
         let closed = r * r * (1.0 / (alpha / 2.0).tan() - (PI - alpha) / 2.0);
-        assert!(
-            (area.abs() - closed).abs() <= 1e-6 * closed,
-            "{area} {closed}"
-        );
+        assert!((area.abs() - closed).abs() <= 1e-6 * closed, "{area} {closed}");
         TAU * moment.abs()
     };
     let column = |h: f64| PI * 0.1 * 0.1 * h;
     let frustum = 7.0 * PI;
-    let (low, high) = (
-        frustum - removed(0.28) - column(0.8),
-        frustum - removed(0.14) - column(0.52),
-    );
+    let (low, high) = (frustum - removed(0.28) - column(0.8), frustum - removed(0.14) - column(0.52));
     for [x, y] in [[0.0, 0.85], [-0.8, 0.3]] {
         let mut volumes = Vec::new();
         for side in [-1.0, 1.0] {
             let hole = round_tripped(&rod([x, side * y, 2.2], 0.1, 0.8));
-            let cut = boolean(rounded(), hole, BooleanOp::Subtract)
-                .unwrap_or_else(|e| panic!("({x}, {}): {e:?}", side * y))
-                .unwrap();
+            let cut = boolean(rounded(), hole, BooleanOp::Subtract).unwrap_or_else(|e| panic!("({x}, {}): {e:?}", side * y)).unwrap();
             let report = cut.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "({x}, {}): {}", side * y, report.text);
             assert_eq!(cut.solid_count().unwrap(), 1, "({x}, {})", side * y);
             let v = volume(&cut);
-            assert!(
-                low < v && v < high,
-                "({x}, {}): {v} not in {low}..{high}",
-                side * y
-            );
+            assert!(low < v && v < high, "({x}, {}): {v} not in {low}..{high}", side * y);
             volumes.push(v);
         }
-        assert!(
-            near(volumes[0], volumes[1]),
-            "({x}, ±{y}): {volumes:?} differ by more than the mirror allows"
-        );
+        assert!(near(volumes[0], volumes[1]), "({x}, ±{y}): {volumes:?} differ by more than the mirror allows");
     }
 }
 
@@ -6013,36 +4389,23 @@ fn a_notch_passing_within_a_tolerance_outside_a_balls_seam_corner_cuts_it() {
     let h = big - cap;
     let capped = 4.0 / 3.0 * PI * det::powi(big, 3) - PI * h * h * (3.0 * big - h) / 3.0;
     let height = |rho: f64| (big * big - rho * rho).max(0.0).sqrt().min(cap) - bottom;
-    let arc = |rho: f64| {
-        2.0 * rho
-            * det::acos(((rho * rho + edge * edge - r * r) / (2.0 * rho * edge)).clamp(-1.0, 1.0))
-    };
+    let arc = |rho: f64| 2.0 * rho * det::acos(((rho * rho + edge * edge - r * r) / (2.0 * rho * edge)).clamp(-1.0, 1.0));
     // (split at ρ = 1.6, where the height turns from the cap's to the ball's)
-    let share = |step: f64| {
-        tanh_sinh(|rho| height(rho) * arc(rho), edge - r, edge, step)
-            + tanh_sinh(|rho| height(rho) * arc(rho), edge, edge + r, step)
-    };
+    let share =
+        |step: f64| tanh_sinh(|rho| height(rho) * arc(rho), edge - r, edge, step) + tanh_sinh(|rho| height(rho) * arc(rho), edge, edge + r, step);
     let (coarse, fine) = (share(1.0 / 32.0), share(1.0 / 64.0));
     assert!((coarse - fine).abs() <= 1e-13 * fine, "{coarse} {fine}");
     let want = capped - fine;
     for d in [5e-6, 1e-5, 2e-5] {
         // the centre on the cap's edge at the angle that puts the corner r + d from it
         let angle = 2.0 * det::asin((r + d) / (2.0 * edge));
-        let notch = rod(
-            [edge * det::cos(angle), edge * det::sin(angle), bottom],
-            r,
-            cap - bottom,
-        );
+        let notch = rod([edge * det::cos(angle), edge * det::sin(angle), bottom], r, cap - bottom);
         let ball = make_sphere([0.0; 3], big).unwrap();
         let top = make_box([-3.0, -3.0, cap], [6.0, 6.0, 2.0]).unwrap();
         let capped_ball = boolean(ball, top, BooleanOp::Subtract).unwrap().unwrap();
-        let res = boolean(
-            round_tripped(&capped_ball),
-            round_tripped(&notch),
-            BooleanOp::Subtract,
-        )
-        .unwrap_or_else(|e| panic!("d {d}: {e:?}"))
-        .unwrap_or_else(|| panic!("d {d}: the cut removed everything"));
+        let res = boolean(round_tripped(&capped_ball), round_tripped(&notch), BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("d {d}: {e:?}"))
+            .unwrap_or_else(|| panic!("d {d}: the cut removed everything"));
         let report = res.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "d {d}: {}", report.text);
         assert_eq!(res.solid_count().unwrap(), 1, "d {d}");
@@ -6060,9 +4423,7 @@ fn a_notch_passing_within_a_tolerance_outside_a_balls_seam_corner_cuts_it() {
         let counts: [usize; 3] = if d < 2e-5 { [4, 8, 6] } else { [4, 9, 7] };
         assert_eq!(res.counts().unwrap(), counts, "d {d}");
         // the seam meridian: radius 2 about the origin in the xz plane, on +x
-        let (gap, tol) = seam_vertex_gap(&res, [edge, 0.0, cap], |[x, y, z]| {
-            det::hypot(y, det::hypot(x, z) - big)
-        });
+        let (gap, tol) = seam_vertex_gap(&res, [edge, 0.0, cap], |[x, y, z]| det::hypot(y, det::hypot(x, z) - big));
         assert!(gap <= tol, "d {d}: the seam's corner is {gap} off the seam");
         let v = volume(&res);
         assert!((v - want).abs() <= 1e-8 * want, "d {d}: {v} vs {want}");
@@ -6088,31 +4449,15 @@ fn a_ring_turned_about_an_axis_within_tolerance_of_a_balls_centre_joins_it() {
     let (rim, corner) = ([0.0, -6.0 * det::cos(end), -2.0], [0.0, -6.0, -2.0]);
     let profile = [
         // from (0, -6, 0) down the ball to the rim at z -2
-        Curve::Arc {
-            center: [0.0; 3],
-            axis: [1.0, 0.0, 0.0],
-            reference: [0.0, -1.0, 0.0],
-            radius: 6.0,
-            start: 0.0,
-            end,
-        },
-        Curve::Line {
-            start: rim,
-            end: corner,
-        },
-        Curve::Line {
-            start: corner,
-            end: [0.0, -6.0, 0.0],
-        },
+        Curve::Arc { center: [0.0; 3], axis: [1.0, 0.0, 0.0], reference: [0.0, -1.0, 0.0], radius: 6.0, start: 0.0, end },
+        Curve::Line { start: rim, end: corner },
+        Curve::Line { start: corner, end: [0.0, -6.0, 0.0] },
     ];
     let mut about_the_centre = None;
     for off in [0.0, 3e-9, 1e-8, 1e-7, 1e-6] {
         let ball = make_sphere([0.0; 3], 6.0).unwrap();
-        let ring = revolve(&profile, [0.0, off, 0.0], [0.0, 0.0, 1.0], TAU, true)
-            .unwrap_or_else(|e| panic!("off {off}: {e:?}"));
-        let r = boolean(round_tripped(&ball), round_tripped(&ring), BooleanOp::Union)
-            .unwrap_or_else(|e| panic!("off {off}: {e:?}"))
-            .unwrap();
+        let ring = revolve(&profile, [0.0, off, 0.0], [0.0, 0.0, 1.0], TAU, true).unwrap_or_else(|e| panic!("off {off}: {e:?}"));
+        let r = boolean(round_tripped(&ball), round_tripped(&ring), BooleanOp::Union).unwrap_or_else(|e| panic!("off {off}: {e:?}")).unwrap();
         let report = r.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "off {off}: {}", report.text);
         assert_eq!(r.solid_count().unwrap(), 1, "off {off}");
@@ -6163,31 +4508,12 @@ fn read_at(b: &Body, tolerance: f64) -> Body {
 #[test]
 fn a_short_edge_joined_onto_a_body_read_coarser_is_kept() {
     let v = |x: f64, y: f64| Vec2 { x, y };
-    let corners = [
-        v(5.0, 5.0),
-        v(15.0, 5.0),
-        v(15.0, 12.0),
-        v(10.0015, 15.0),
-        v(9.9985, 15.0),
-        v(5.0, 12.0),
-    ];
-    let region = Region2 {
-        outer: Loop2::polygon(&corners),
-        holes: vec![],
-    };
-    let letter = read_at(
-        &extrude_planar_regions(&Plane::XY, &[region], 5.0, 10.0).unwrap(),
-        0.25 * 0.003,
-    );
+    let corners = [v(5.0, 5.0), v(15.0, 5.0), v(15.0, 12.0), v(10.0015, 15.0), v(9.9985, 15.0), v(5.0, 12.0)];
+    let region = Region2 { outer: Loop2::polygon(&corners), holes: vec![] };
+    let letter = read_at(&extrude_planar_regions(&Plane::XY, &[region], 5.0, 10.0).unwrap(), 0.25 * 0.003);
     for plate_tolerance in [0.01, 0.0001] {
-        let plate = read_at(
-            &make_box([0.0, 0.0, 0.0], [20.0, 20.0, 5.0]).unwrap(),
-            plate_tolerance,
-        );
-        for (a, b) in [
-            (letter.copy().unwrap(), plate.copy().unwrap()),
-            (plate.copy().unwrap(), letter.copy().unwrap()),
-        ] {
+        let plate = read_at(&make_box([0.0, 0.0, 0.0], [20.0, 20.0, 5.0]).unwrap(), plate_tolerance);
+        for (a, b) in [(letter.copy().unwrap(), plate.copy().unwrap()), (plate.copy().unwrap(), letter.copy().unwrap())] {
             let r = boolean(a, b, BooleanOp::Union).unwrap().unwrap();
             let report = r.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{plate_tolerance}: {}", report.text);
@@ -6199,10 +4525,7 @@ fn a_short_edge_joined_onto_a_body_read_coarser_is_kept() {
                 .iter()
                 .filter(|e| {
                     let [p, q] = e.vertices;
-                    let (p, q) = (
-                        rec.vertices[p as usize].point,
-                        rec.vertices[q as usize].point,
-                    );
+                    let (p, q) = (rec.vertices[p as usize].point, rec.vertices[q as usize].point);
                     (at(p, 9.9985) && at(q, 10.0015)) || (at(p, 10.0015) && at(q, 9.9985))
                 })
                 .count();
@@ -6227,29 +4550,15 @@ fn polyhedron(
     corner_tolerances: &[(usize, f64)],
     curve_ends: &[(usize, usize, [f64; 3])],
 ) -> Record {
-    use solidcore_record::brep::{
-        Curve as Curve3, Curve2, Edge, EdgeUseRef, Face, Loop, OrientedEdge, OrientedFace, Region,
-        Shell, Vertex, VERSION,
-    };
+    use solidcore_record::brep::{Curve as Curve3, Curve2, Edge, EdgeUseRef, Face, Loop, OrientedEdge, OrientedFace, Region, Shell, VERSION, Vertex};
     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let unit = |a: [f64; 3]| {
         let n = det::sqrt(dot(a, a));
         [a[0] / n, a[1] / n, a[2] / n]
     };
-    let end_at = |c: usize, other: usize| {
-        curve_ends
-            .iter()
-            .find(|&&(a, b, _)| (a, b) == (c, other))
-            .map_or(corners[c], |&(_, _, p)| p)
-    };
+    let end_at = |c: usize, other: usize| curve_ends.iter().find(|&&(a, b, _)| (a, b) == (c, other)).map_or(corners[c], |&(_, _, p)| p);
     let mut ends: Vec<(usize, usize)> = Vec::new();
     let mut uses: Vec<Vec<EdgeUseRef>> = Vec::new();
     let mut faces = Vec::new();
@@ -6270,12 +4579,7 @@ fn polyhedron(
                 uses.push(Vec::new());
                 (ends.len() - 1, true)
             };
-            uses[e].push(EdgeUseRef {
-                face: fi as u32,
-                r#loop: 0,
-                position: k as u32,
-                upper: !forward,
-            });
+            uses[e].push(EdgeUseRef { face: fi as u32, r#loop: 0, position: k as u32, upper: !forward });
             let (s, t) = ends[e];
             let (ps, pt) = (uv(end_at(s, t)), uv(end_at(t, s)));
             for p in [ps, pt] {
@@ -6284,33 +4588,17 @@ fn polyhedron(
                     hi[i] = hi[i].max(p[i]);
                 }
             }
-            edges.push(OrientedEdge {
-                edge: e as u32,
-                forward,
-                pcurve: Curve2::Spline {
-                    knots: vec![0.0, 0.0, 1.0, 1.0],
-                    points: vec![ps, pt],
-                },
-            });
+            edges.push(OrientedEdge { edge: e as u32, forward, pcurve: Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![ps, pt] } });
         }
         faces.push(Face {
             nurbs: None,
-            surface: Surface::Plane {
-                origin: o,
-                u_axis: x,
-                v_axis: y,
-            },
+            surface: Surface::Plane { origin: o, u_axis: x, v_axis: y },
             domain: [[lo[0], hi[0]], [lo[1], hi[1]]],
             loops: vec![Loop::Edges { edges }],
         });
     }
     // the vertices in the order the edges first reach them (the record's canonical order)
-    let corner_tolerance = |c: usize| {
-        corner_tolerances
-            .iter()
-            .find(|&&(i, _)| i == c)
-            .map(|&(_, t)| t)
-    };
+    let corner_tolerance = |c: usize| corner_tolerances.iter().find(|&&(i, _)| i == c).map(|&(_, t)| t);
     let mut order: Vec<usize> = Vec::new();
     let mut number = |c: usize| {
         if let Some(i) = order.iter().position(|&o| o == c) {
@@ -6325,45 +4613,19 @@ fn polyhedron(
         .zip(uses)
         .map(|(&(s, t), uses)| Edge {
             nurbs: None,
-            curve: Curve3::Line {
-                start: end_at(s, t),
-                end: end_at(t, s),
-            },
+            curve: Curve3::Line { start: end_at(s, t), end: end_at(t, s) },
             interval: [0.0, 1.0],
             vertices: [number(s), number(t)],
             tolerance,
             uses,
         })
         .collect();
-    let vertices = order
-        .iter()
-        .map(|&c| Vertex {
-            point: corners[c],
-            tolerance: corner_tolerance(c).unwrap_or(tolerance),
-        })
-        .collect();
+    let vertices = order.iter().map(|&c| Vertex { point: corners[c], tolerance: corner_tolerance(c).unwrap_or(tolerance) }).collect();
     Record {
         version: VERSION,
         tolerance,
-        regions: vec![
-            Region {
-                shells: vec![0],
-                void: false,
-            },
-            Region {
-                shells: vec![0],
-                void: false,
-            },
-        ],
-        shells: vec![Shell::Faces {
-            faces: (0..cycles.len() as u32)
-                .map(|face| OrientedFace {
-                    face,
-                    forward: true,
-                })
-                .collect(),
-            wires: vec![],
-        }],
+        regions: vec![Region { shells: vec![0], void: false }, Region { shells: vec![0], void: false }],
+        shells: vec![Shell::Faces { faces: (0..cycles.len() as u32).map(|face| OrientedFace { face, forward: true }).collect(), wires: vec![] }],
         faces,
         edges,
         vertices,
@@ -6394,11 +4656,7 @@ fn a_part_less_itself_with_a_short_edge_inside_its_corners_tolerance_is_empty() 
     let t = 1.06e-5;
     let z2 = 10.0 / (1.0 + t);
     let (p, q) = ([10.0 - 10.0 * t, 9.0, 10.0], [10.0 - t * z2, 19.0 - z2, z2]);
-    let mid = [
-        0.5 * (p[0] + q[0]),
-        0.5 * (p[1] + q[1]),
-        0.5 * (p[2] + q[2]),
-    ];
+    let mid = [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.5 * (p[2] + q[2])];
     let corners = |p: [f64; 3], q: [f64; 3]| {
         [
             [0.0, 0.0, 0.0],
@@ -6434,16 +4692,7 @@ fn a_part_less_itself_with_a_short_edge_inside_its_corners_tolerance_is_empty() 
     // the same faces with p and q one corner (7), each face's plane through corners left as built
     let one_corner = polyhedron(
         &corners(mid, mid),
-        &[
-            &[0, 4, 3, 2, 1],
-            &[5, 6, 7, 8],
-            &[0, 1, 6, 5],
-            &[0, 5, 8, 10, 4],
-            &[4, 10, 9, 3],
-            &[10, 8, 7, 9],
-            &[3, 9, 7, 2],
-            &[1, 2, 7, 6],
-        ],
+        &[&[0, 4, 3, 2, 1], &[5, 6, 7, 8], &[0, 1, 6, 5], &[0, 5, 8, 10, 4], &[4, 10, 9, 3], &[10, 8, 7, 9], &[3, 9, 7, 2], &[1, 2, 7, 6]],
         2e-5,
         &[(7, 4e-4)],
         &[(7, 6, p), (7, 8, p), (7, 9, q), (7, 2, q)],
@@ -6473,16 +4722,11 @@ fn a_bore_starting_at_a_clipped_spheres_rim_opens_the_bottom() {
 
     let sphere = make_sphere([0.0; 3], 10.0).unwrap();
     let above = make_box([-11.0, -11.0, 7.0], [22.0, 22.0, 11.0]).unwrap();
-    let upper = boolean(sphere, above, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let upper = boolean(sphere, above, BooleanOp::Subtract).unwrap().unwrap();
     check_clipped_sphere_bores(
         &upper,
         -6.0,
-        &[
-            -1e-5, -1e-4, -2e-5, -1.5e-5, -1.25e-5, -5e-6, 0.0, 1.01e-5, 1.1e-5, 1.25e-5, 1.5e-5,
-            2e-5,
-        ],
+        &[-1e-5, -1e-4, -2e-5, -1.5e-5, -1.25e-5, -5e-6, 0.0, 1.01e-5, 1.1e-5, 1.25e-5, 1.5e-5, 2e-5],
         [1.0, 0.0, 0.0],
     );
     // Rotating the seam rotates the rational tangent hull outside the face box.
@@ -6497,83 +4741,43 @@ fn a_bore_starting_at_a_clipped_spheres_rim_opens_the_bottom() {
 fn check_clipped_sphere_bores(upper: &Body, base_z: f64, offsets: &[f64], reference: [f64; 3]) {
     let z = [0.0, 0.0, 1.0];
     let below = make_box([-11.0, -11.0, base_z - 11.0], [22.0, 22.0, 11.0]).unwrap();
-    let target = boolean(upper.copy().unwrap(), below, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let target = boolean(upper.copy().unwrap(), below, BooleanOp::Subtract).unwrap().unwrap();
     let target_volume = volume(&target);
     let rim = (100.0 - base_z * base_z).sqrt();
     for &offset in offsets {
         let radius = rim + offset;
-        let circle = Curve::Arc {
-            center: [0.0, 0.0, base_z],
-            axis: z,
-            reference,
-            radius,
-            start: 0.0,
-            end: TAU,
-        };
+        let circle = Curve::Arc { center: [0.0, 0.0, base_z], axis: z, reference, radius, start: 0.0, end: TAU };
         let bore = extrude(&[circle], z, -base_z, 0.0, DraftCorner::default(), true).unwrap();
-        let cut = boolean(target.copy().unwrap(), bore, BooleanOp::Subtract)
-            .map_err(|error| (base_z, offset, error))
-            .unwrap()
-            .unwrap();
-        let (record, order) = cut
-            .to_record()
-            .map_err(|error| (base_z, offset, error))
-            .unwrap();
+        let cut = boolean(target.copy().unwrap(), bore, BooleanOp::Subtract).map_err(|error| (base_z, offset, error)).unwrap().unwrap();
+        let (record, order) = cut.to_record().map_err(|error| (base_z, offset, error)).unwrap();
         if offset.abs() > 1e-5 {
             let bottom: Vec<_> = record
                 .faces
                 .iter()
                 .enumerate()
                 .filter(|(_, face)| match &face.surface {
-                    Surface::Plane { origin, .. } | Surface::PlaneThrough { origin, .. } => {
-                        (origin[2] - base_z).abs() < 1e-8
-                    }
+                    Surface::Plane { origin, .. } | Surface::PlaneThrough { origin, .. } => (origin[2] - base_z).abs() < 1e-8,
                     _ => false,
                 })
                 .map(|(i, _)| i)
                 .collect();
             if offset < 0.0 {
-                let area: f64 = bottom
-                    .iter()
-                    .map(|&face| cut.face_area(&order, face, 1e-10).unwrap())
-                    .sum();
+                let area: f64 = bottom.iter().map(|&face| cut.face_area(&order, face, 1e-10).unwrap()).sum();
                 let want = PI * (rim * rim - radius * radius);
-                assert!(
-                    (area - want).abs() < 1e-8,
-                    "z={base_z}, offset {offset}: bottom area {area}, expected {want}"
-                );
+                assert!((area - want).abs() < 1e-8, "z={base_z}, offset {offset}: bottom area {area}, expected {want}");
             } else {
-                assert!(
-                    bottom.is_empty(),
-                    "z={base_z}, offset {offset}: bottom faces {bottom:?}"
-                );
-                let lowest = record
-                    .vertices
-                    .iter()
-                    .map(|v| v.point[2])
-                    .fold(f64::INFINITY, f64::min);
+                assert!(bottom.is_empty(), "z={base_z}, offset {offset}: bottom faces {bottom:?}");
+                let lowest = record.vertices.iter().map(|v| v.point[2]).fold(f64::INFINITY, f64::min);
                 let height = -(100.0 - radius * radius).sqrt();
-                assert!(
-                    (lowest - height).abs() < 1e-8,
-                    "z={base_z}, offset {offset}: lowest vertex {lowest}, expected {height}"
-                );
+                assert!((lowest - height).abs() < 1e-8, "z={base_z}, offset {offset}: lowest vertex {lowest}, expected {height}");
             }
         }
         // Both rays see the ceiling except where the wider inset leaves material at the rim.
         let near_rim = rim - 5e-5;
         let rim_hit_z = if near_rim > radius { base_z } else { 0.0 };
         for (x, height) in [(0.0, 0.0), (near_rim, rim_hit_z)] {
-            let hit = cut
-                .face_hit_by_ray(&order, [x, 0.0, base_z - 1.0], z)
-                .unwrap()
-                .unwrap();
-            assert!(
-                (hit.point[2] - height).abs() < 1e-8,
-                "z={base_z}, offset {offset}, x {x}: {:?}",
-                hit.point
-            );
+            let hit = cut.face_hit_by_ray(&order, [x, 0.0, base_z - 1.0], z).unwrap().unwrap();
+            assert!((hit.point[2] - height).abs() < 1e-8, "z={base_z}, offset {offset}, x {x}: {:?}", hit.point);
         }
         assert_eq!(record.shells.len(), 1, "z={base_z}, offset {offset}");
         // Beyond the rim the tool includes a thin slice outside the sphere.
@@ -6582,11 +4786,7 @@ fn check_clipped_sphere_bores(upper: &Body, base_z: f64, offsets: &[f64], refere
         let want = target_volume + PI * radius * radius * base_z + PI * h * h * (z0 + h / 3.0);
         assert!(near(volume(&cut), want), "z={base_z}, offset {offset}");
         let check = cut.check(CheckLevel::All).unwrap();
-        assert!(
-            check.is_valid(),
-            "z={base_z}, offset {offset}: {}",
-            check.text
-        );
+        assert!(check.is_valid(), "z={base_z}, offset {offset}: {}", check.text);
     }
 }
 
@@ -6650,11 +4850,8 @@ fn a_drill_grazing_the_seam_vertex_of_a_cut_balls_rim_cuts_it() {
         let ball = make_sphere([0.0; 3], big).unwrap();
         let block = make_box([-3.0, -3.0, flat], [6.0, 6.0, 2.0]).unwrap();
         let cut = boolean(ball, block, BooleanOp::Subtract).unwrap().unwrap();
-        let drill =
-            solidcore_ops::make_cylinder([axis[0], axis[1], bottom], r, flat - bottom).unwrap();
-        let got = boolean(cut, drill, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("d {d}: {e:?}"))
-            .unwrap_or_else(|| panic!("d {d}: empty"));
+        let drill = solidcore_ops::make_cylinder([axis[0], axis[1], bottom], r, flat - bottom).unwrap();
+        let got = boolean(cut, drill, BooleanOp::Subtract).unwrap_or_else(|e| panic!("d {d}: {e:?}")).unwrap_or_else(|| panic!("d {d}: empty"));
         let report = got.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "d {d}: {}", report.text);
         assert_eq!(got.solid_count().unwrap(), 1, "d {d}");
@@ -6680,16 +4877,8 @@ fn a_traced_revolved_counterbore_a_hair_off_the_holes_axis_cuts_the_part() {
     let body = traced_operands("issue_17527_revolve_cut_round_edge");
     let cut = |dy: f64| {
         let tool = body("tool");
-        tool.transform(&[
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, dy, 0.0, 1.0],
-        ])
-        .unwrap();
-        boolean(body("target"), tool, BooleanOp::Subtract)
-            .unwrap()
-            .unwrap()
+        tool.transform(&[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, dy, 0.0, 1.0]]).unwrap();
+        boolean(body("target"), tool, BooleanOp::Subtract).unwrap().unwrap()
     };
     // the tool moved by the offset of its axis from the hole's: no rim off the wall
     let want = cut(1.1866e-5).volume(1e-9).unwrap();
@@ -6700,10 +4889,7 @@ fn a_traced_revolved_counterbore_a_hair_off_the_holes_axis_cuts_the_part() {
     // the part's 41 faces (the hole's wall now ends at the rim), the bore and the cone
     assert_eq!(r.counts().unwrap(), [43, 104, 65]);
     let v = r.volume(1e-9).unwrap();
-    assert!(
-        (v - want).abs() < 1e-3,
-        "volume {v}, on the hole's axis {want}"
-    );
+    assert!((v - want).abs() < 1e-3, "volume {v}, on the hole's axis {want}");
 }
 
 /// #23204: the part and the tool a 360° revolve cut is handed, after the profile's corner
@@ -6716,9 +4902,7 @@ fn a_traced_revolved_counterbore_a_hair_off_the_holes_axis_cuts_the_part() {
 fn a_revolve_cut_with_its_profiles_arc_ends_rounded_is_valid() {
     all_fixes();
     let body = traced_operands("issue_23204_rounded_revolve_cut");
-    let cut = boolean(body("part"), body("tool"), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let cut = boolean(body("part"), body("tool"), BooleanOp::Subtract).unwrap().unwrap();
     let report = cut.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(cut.solid_count().unwrap(), 1);
@@ -6744,39 +4928,15 @@ fn a_revolve_cut_with_its_profiles_arc_ends_rounded_is_valid() {
 fn curved_pockets_touching_along_a_vertical_spline_edge_cut_after_round_trip() {
     all_fixes();
     let z = 3.0;
-    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
-        start: [a[0], a[1], z],
-        end: [b[0], b[1], z],
-    };
+    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line { start: [a[0], a[1], z], end: [b[0], b[1], z] };
     let quad = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| Curve::Nurbs {
         degree: 2,
-        points: vec![
-            [a[0], a[1], z, 1.0],
-            [b[0], b[1], z, 1.0],
-            [c[0], c[1], z, 1.0],
-        ],
+        points: vec![[a[0], a[1], z, 1.0], [b[0], b[1], z, 1.0], [c[0], c[1], z, 1.0]],
         knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
     };
-    let tool = |curves: &[Curve]| {
-        extrude(
-            curves,
-            [0.0, 0.0, 1.0],
-            1.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
-    };
-    let region_l = tool(&[
-        line([3.0, 8.0], [3.0, 2.0]),
-        quad([3.0, 2.0], [3.5, 4.0], [4.0, 5.0]),
-        quad([4.0, 5.0], [3.5, 6.0], [3.0, 8.0]),
-    ]);
-    let region_m = tool(&[
-        quad([4.0, 5.0], [5.0, 3.0], [6.0, 5.0]),
-        quad([6.0, 5.0], [5.0, 7.0], [4.0, 5.0]),
-    ]);
+    let tool = |curves: &[Curve]| extrude(curves, [0.0, 0.0, 1.0], 1.0, 0.0, DraftCorner::Curvature, true).unwrap();
+    let region_l = tool(&[line([3.0, 8.0], [3.0, 2.0]), quad([3.0, 2.0], [3.5, 4.0], [4.0, 5.0]), quad([4.0, 5.0], [3.5, 6.0], [3.0, 8.0])]);
+    let region_m = tool(&[quad([4.0, 5.0], [5.0, 3.0], [6.0, 5.0]), quad([6.0, 5.0], [5.0, 7.0], [4.0, 5.0])]);
     let region_n = tool(&[
         quad([3.0, 8.0], [3.5, 6.0], [4.0, 5.0]),
         quad([4.0, 5.0], [4.5, 6.0], [5.0, 6.0]),
@@ -6785,14 +4945,8 @@ fn curved_pockets_touching_along_a_vertical_spline_edge_cut_after_round_trip() {
     ]);
 
     let block = make_box([0.0, 0.0, 0.0], [10.0, 10.0, 4.0]).unwrap();
-    let after_l = round_tripped(
-        &boolean(block, region_l, BooleanOp::Subtract)
-            .unwrap()
-            .unwrap(),
-    );
-    let after_m_raw = boolean(after_l, region_m, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let after_l = round_tripped(&boolean(block, region_l, BooleanOp::Subtract).unwrap().unwrap());
+    let after_m_raw = boolean(after_l, region_m, BooleanOp::Subtract).unwrap().unwrap();
     // Verify the exported record actually has the two duplicate vertical `Spline` edges at (4, 5).
     let (rec, _) = after_m_raw.to_record().unwrap();
     let at_pinch = |p: [f64; 3]| (p[0] - 4.0).abs() < 1e-9 && (p[1] - 5.0).abs() < 1e-9;
@@ -6806,15 +4960,10 @@ fn curved_pockets_touching_along_a_vertical_spline_edge_cut_after_round_trip() {
                 && matches!(e.curve, solidcore_record::brep::Curve::Spline { .. })
         })
         .count();
-    assert_eq!(
-        pinch_splines, 2,
-        "expected 2 duplicate vertical Spline pinch edges at (4, 5)"
-    );
+    assert_eq!(pinch_splines, 2, "expected 2 duplicate vertical Spline pinch edges at (4, 5)");
 
     let after_m = Body::from_record(&rec, true).unwrap().0;
-    let r = boolean(after_m, region_n, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let r = boolean(after_m, region_n, BooleanOp::Subtract).unwrap().unwrap();
     let report = r.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(r.solid_count().unwrap(), 1);
@@ -6832,38 +4981,12 @@ fn bracket_and_rib(corners: &[[f64; 2]]) -> (Body, Body, f64) {
         (0..corners.len())
             .map(|i| {
                 let [a, b] = [corners[i], corners[(i + 1) % corners.len()]];
-                Curve::Line {
-                    start: [a[0], y, a[1]],
-                    end: [b[0], y, b[1]],
-                }
+                Curve::Line { start: [a[0], y, a[1]], end: [b[0], y, b[1]] }
             })
             .collect()
     };
-    let solid = |curves: &[Curve], length: f64| {
-        extrude(
-            curves,
-            [0.0, 1.0, 0.0],
-            length,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
-    };
-    let bracket = solid(
-        &section(
-            0.0,
-            &[
-                [0.0, 0.0],
-                [86.0, 0.0],
-                [86.0, 10.0],
-                [10.0, 10.0],
-                [10.0, 45.0],
-                [0.0, 45.0],
-            ],
-        ),
-        69.0,
-    );
+    let solid = |curves: &[Curve], length: f64| extrude(curves, [0.0, 1.0, 0.0], length, 0.0, DraftCorner::Curvature, true).unwrap();
+    let bracket = solid(&section(0.0, &[[0.0, 0.0], [86.0, 0.0], [86.0, 10.0], [10.0, 10.0], [10.0, 45.0], [0.0, 45.0]]), 69.0);
     let rib = solid(&section(45.0, corners), 10.0);
     let area = (0..corners.len())
         .map(|i| {
@@ -6872,11 +4995,7 @@ fn bracket_and_rib(corners: &[[f64; 2]]) -> (Body, Body, f64) {
         })
         .sum::<f64>()
         / 2.0;
-    assert!(
-        near(volume(&bracket), 1210.0 * 69.0),
-        "{}",
-        volume(&bracket)
-    );
+    assert!(near(volume(&bracket), 1210.0 * 69.0), "{}", volume(&bracket));
     assert!(near(volume(&rib), 10.0 * area.abs()), "{}", volume(&rib));
     (bracket, rib, 10.0 * area.abs())
 }
@@ -6910,15 +5029,7 @@ fn bracket_rib_boolean(corners: &[[f64; 2]], op: BooleanOp, want: impl Fn(f64) -
 fn a_rib_whose_sketch_notch_ends_on_the_bracket_wall_joins_it() {
     all_fixes();
     let d = NOTCH;
-    let rib = [
-        [7.5, 10.0],
-        [86.0, 10.0],
-        [86.0, 20.0 - d],
-        [10.0, 20.0 - d],
-        [35.0, 20.0],
-        [10.0, 45.0],
-        [7.5, 45.0],
-    ];
+    let rib = [[7.5, 10.0], [86.0, 10.0], [86.0, 20.0 - d], [10.0, 20.0 - d], [35.0, 20.0], [10.0, 45.0], [7.5, 45.0]];
     let r = bracket_rib_boolean(&rib, BooleanOp::Union, |v| {
         assert!(near(v, 10.0 * (1160.0 - 63.5 * d)), "{v}");
         1210.0 * 69.0 + v - 875.0
@@ -6937,15 +5048,7 @@ fn a_rib_whose_sketch_notch_ends_on_the_bracket_wall_joins_it() {
 fn a_tall_rib_whose_sketch_notch_ends_on_the_bracket_wall_joins_it() {
     all_fixes();
     let d = NOTCH;
-    let rib = [
-        [7.5, 10.0],
-        [86.0, 10.0],
-        [86.0, 20.0 - d],
-        [10.0, 20.0 - d],
-        [35.0, 20.0],
-        [10.0, 60.0],
-        [7.5, 60.0],
-    ];
+    let rib = [[7.5, 10.0], [86.0, 10.0], [86.0, 20.0 - d], [10.0, 20.0 - d], [35.0, 20.0], [10.0, 60.0], [7.5, 60.0]];
     let r = bracket_rib_boolean(&rib, BooleanOp::Union, |v| {
         assert!(near(v, 10.0 * (1385.0 - 63.5 * d)), "{v}");
         1210.0 * 69.0 + v - 875.0
@@ -7013,9 +5116,7 @@ fn a_join_filling_a_notch_beside_a_self_touch_line_with_split_ends_is_one_solid(
         .iter()
         .filter(|e| {
             let [a, b] = e.vertices;
-            a != b
-                && on_line(rec.vertices[a as usize].point)
-                && on_line(rec.vertices[b as usize].point)
+            a != b && on_line(rec.vertices[a as usize].point) && on_line(rec.vertices[b as usize].point)
         })
         .count();
     assert_eq!(copies, 2);
@@ -7046,11 +5147,7 @@ fn coincident_vertices_of_bodies_touching_at_a_point_are_not_glued() {
     let b = make_box([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]).unwrap();
     let pair = boolean(a, b, BooleanOp::Union).unwrap().unwrap();
     let (rec, _) = pair.to_record().unwrap();
-    let corner = rec
-        .vertices
-        .iter()
-        .filter(|v| v.point == [1.0, 1.0, 1.0])
-        .count();
+    let corner = rec.vertices.iter().filter(|v| v.point == [1.0, 1.0, 1.0]).count();
     assert_eq!(corner, 2, "the round trip writes the touching corner twice");
     let pair = Body::from_record(&rec, true).unwrap().0;
     let under = make_box([0.0, 0.0, -1.0], [1.0, 1.0, 1.0]).unwrap();
@@ -7063,10 +5160,7 @@ fn coincident_vertices_of_bodies_touching_at_a_point_are_not_glued() {
 
 #[test]
 fn union_all_mixed_touching_and_apart_preserves_volume_solids_and_validity() {
-    let mut bodies = vec![
-        make_box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap(),
-        make_box([5.0, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap(),
-    ];
+    let mut bodies = vec![make_box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap(), make_box([5.0, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap()];
     for i in 0..20_u32 {
         let x = 50.0 + f64::from(i) * 20.0;
         bodies.push(make_box([x, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap());
@@ -7086,10 +5180,7 @@ fn union_all_shuffled_chain_and_hub_spokes_preserve_volume_and_validity() {
     // Shuffled overlapping box chain
     let n = 16_u32;
     let order: [u32; 16] = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
-    let chain: Vec<Body> = order
-        .iter()
-        .map(|&i| make_box([f64::from(i) * 5.0, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap())
-        .collect();
+    let chain: Vec<Body> = order.iter().map(|&i| make_box([f64::from(i) * 5.0, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap()).collect();
     let u = union_all_with(chain, Contract::Proved).unwrap();
     let report = u.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
@@ -7102,13 +5193,7 @@ fn union_all_shuffled_chain_and_hub_spokes_preserve_volume_and_validity() {
     let mut hub_spokes = vec![make_box([0.0, 0.0, 0.0], [100.0, 100.0, 5.0]).unwrap()];
     for r in 0..4_u32 {
         for c in 0..4_u32 {
-            hub_spokes.push(
-                make_box(
-                    [10.0 + f64::from(c) * 20.0, 10.0 + f64::from(r) * 20.0, 5.0],
-                    [6.0, 6.0, 8.0],
-                )
-                .unwrap(),
-            );
+            hub_spokes.push(make_box([10.0 + f64::from(c) * 20.0, 10.0 + f64::from(r) * 20.0, 5.0], [6.0, 6.0, 8.0]).unwrap());
         }
     }
     let u = union_all_with(hub_spokes, Contract::Proved).unwrap();
@@ -7122,20 +5207,14 @@ fn union_all_shuffled_chain_and_hub_spokes_preserve_volume_and_validity() {
     // Nested cube inside a hollow box's cavity: overlapping AABBs must NOT take disjoint path.
     let outer = make_box([0.0, 0.0, 0.0], [20.0, 20.0, 20.0]).unwrap();
     let cavity = make_box([5.0, 5.0, 5.0], [10.0, 10.0, 10.0]).unwrap();
-    let hollow = boolean(outer, cavity, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let hollow = boolean(outer, cavity, BooleanOp::Subtract).unwrap().unwrap();
     let inner = make_box([7.0, 7.0, 7.0], [6.0, 6.0, 6.0]).unwrap();
     let nested = union_all_with(vec![hollow, inner], Contract::Proved).unwrap();
     let report = nested.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert_eq!(nested.counts().unwrap(), [18, 36, 24]);
     let want = (8000.0 - 1000.0) + 216.0;
-    assert!(
-        near(volume(&nested), want),
-        "nested {} vs {want}",
-        volume(&nested)
-    );
+    assert!(near(volume(&nested), want), "nested {} vs {want}", volume(&nested));
 }
 
 /// acid-10's near miss: a 50 mm block, joined (or not) by a Ø20 cylinder along x lying 2e-5
@@ -7160,48 +5239,26 @@ fn a_ball_dipped_twice_the_tolerance_into_a_block_face_joins_it() {
     all_fixes();
     let (d, rb, rc): (f64, f64, f64) = (2e-5, 15.0, 10.0);
     let cap = PI * d * d * (3.0 * rb - d) / 3.0;
-    let segment =
-        (rc * rc * det::acos((rc - d) / rc) - (rc - d) * (2.0 * rc * d - d * d).sqrt()) * 50.0;
+    let segment = (rc * rc * det::acos((rc - d) / rc) - (rc - d) * (2.0 * rc * d - d * d).sqrt()) * 50.0;
     for with_cylinder in [false, true] {
         let mut part = make_box([0.0; 3], [50.0; 3]).unwrap();
         let mut want = 125_000.0 + 4.0 / 3.0 * PI * det::powi(rb, 3) - cap;
         if with_cylinder {
             let v = solidcore_record::Vec3::new;
-            let plane = Plane {
-                origin: v(0.0, 25.0, 60.0 - d),
-                x: v(0.0, 1.0, 0.0),
-                y: v(0.0, 0.0, 1.0),
-            };
-            let region = Region2 {
-                outer: Loop2::circle_from(Vec2::new(0.0, 0.0), rc, 0.6131),
-                holes: vec![],
-            };
+            let plane = Plane { origin: v(0.0, 25.0, 60.0 - d), x: v(0.0, 1.0, 0.0), y: v(0.0, 0.0, 1.0) };
+            let region = Region2 { outer: Loop2::circle_from(Vec2::new(0.0, 0.0), rc, 0.6131), holes: vec![] };
             let cylinder = extrude_planar_regions(&plane, &[region], 0.0, 50.0).unwrap();
             part = boolean(part, cylinder, BooleanOp::Union).unwrap().unwrap();
             want += PI * rc * rc * 50.0 - segment;
         }
         let ball = make_sphere([65.0 - d, 25.0, 25.0], rb).unwrap();
-        let u = boolean(part, ball, BooleanOp::Union)
-            .unwrap_or_else(|e| panic!("cylinder {with_cylinder}: {e:?}"))
-            .unwrap();
+        let u = boolean(part, ball, BooleanOp::Union).unwrap_or_else(|e| panic!("cylinder {with_cylinder}: {e:?}")).unwrap();
         assert_eq!(u.solid_count().unwrap(), 1, "cylinder {with_cylinder}");
         assert!(u.is_manifold_solid().unwrap(), "cylinder {with_cylinder}");
-        assert!(
-            near(volume(&u), want),
-            "cylinder {with_cylinder}: {} vs {want}",
-            volume(&u)
-        );
+        assert!(near(volume(&u), want), "cylinder {with_cylinder}: {} vs {want}", volume(&u));
         // In the ball beyond the block face, at its middle and where the ball dips in.
-        for p in [
-            [79.0, 25.0, 25.0],
-            [50.000_005, 25.0, 25.0],
-            [49.999_99, 25.0, 25.0],
-        ] {
-            assert_eq!(
-                u.classify_point(p).unwrap(),
-                PointClass::Inside,
-                "cylinder {with_cylinder}: {p:?}"
-            );
+        for p in [[79.0, 25.0, 25.0], [50.000_005, 25.0, 25.0], [49.999_99, 25.0, 25.0]] {
+            assert_eq!(u.classify_point(p).unwrap(), PointClass::Inside, "cylinder {with_cylinder}: {p:?}");
         }
     }
 }
@@ -7216,27 +5273,9 @@ fn a_ball_dipped_twice_the_tolerance_into_a_block_face_joins_it() {
 fn a_ball_dipped_twice_the_tolerance_into_a_swept_block_face_joins_it() {
     all_fixes();
     let (d, rb): (f64, f64) = (2e-5, 15.0);
-    let corners = [
-        [0.0, 0.0, 0.0],
-        [50.0, 0.0, 0.0],
-        [50.0, 50.0, 0.0],
-        [0.0, 50.0, 0.0],
-    ];
-    let square: Vec<Curve> = (0..4)
-        .map(|i| Curve::Line {
-            start: corners[i],
-            end: corners[(i + 1) % 4],
-        })
-        .collect();
-    let block = extrude(
-        &square,
-        [0.0, 0.0, 1.0],
-        50.0,
-        0.0,
-        DraftCorner::default(),
-        true,
-    )
-    .unwrap();
+    let corners = [[0.0, 0.0, 0.0], [50.0, 0.0, 0.0], [50.0, 50.0, 0.0], [0.0, 50.0, 0.0]];
+    let square: Vec<Curve> = (0..4).map(|i| Curve::Line { start: corners[i], end: corners[(i + 1) % 4] }).collect();
+    let block = extrude(&square, [0.0, 0.0, 1.0], 50.0, 0.0, DraftCorner::default(), true).unwrap();
     let ball = make_sphere([64.999_98, 25.0, 25.0], rb).unwrap();
     let u = boolean(block, ball, BooleanOp::Union).unwrap().unwrap();
     let report = u.check(CheckLevel::All).unwrap();
@@ -7246,11 +5285,7 @@ fn a_ball_dipped_twice_the_tolerance_into_a_swept_block_face_joins_it() {
     let want = 125_000.0 + 4.0 / 3.0 * PI * det::powi(rb, 3) - PI * d * d * (3.0 * rb - d) / 3.0;
     assert!(near(volume(&u), want), "{} vs {want}", volume(&u));
     // In the ball beyond the block face, at its middle and where the ball dips in.
-    for p in [
-        [79.0, 25.0, 25.0],
-        [50.000_005, 25.0, 25.0],
-        [49.999_99, 25.0, 25.0],
-    ] {
+    for p in [[79.0, 25.0, 25.0], [50.000_005, 25.0, 25.0], [49.999_99, 25.0, 25.0]] {
         assert_eq!(u.classify_point(p).unwrap(), PointClass::Inside, "{p:?}");
     }
 }
@@ -7292,17 +5327,8 @@ fn a_cylinder_sunk_just_past_the_tolerance_into_a_box_face_joins_and_cuts_it() {
                 let block = make_box([0.0; 3], [40.0, 30.0, 10.0]).unwrap();
                 // Its seam (the local x axis) at `seam` from straight down, its axis along x.
                 let cylinder = solidcore_ops::make_cylinder([0.0; 3], r, 50.0).unwrap();
-                cylinder
-                    .transform(&[
-                        [0.0, sin, -cos, 0.0],
-                        [0.0, cos, sin, 0.0],
-                        [1.0, 0.0, 0.0, 0.0],
-                        [-5.0, 15.0, 15.0 - d, 1.0],
-                    ])
-                    .unwrap();
-                let got = boolean(block, cylinder, op)
-                    .unwrap_or_else(|e| panic!("{case}: {e:?}"))
-                    .unwrap();
+                cylinder.transform(&[[0.0, sin, -cos, 0.0], [0.0, cos, sin, 0.0], [1.0, 0.0, 0.0, 0.0], [-5.0, 15.0, 15.0 - d, 1.0]]).unwrap();
+                let got = boolean(block, cylinder, op).unwrap_or_else(|e| panic!("{case}: {e:?}")).unwrap();
                 assert_eq!(got.solid_count().unwrap(), 1, "{case}");
                 assert!(got.is_manifold_solid().unwrap(), "{case}");
                 assert!(got.check(CheckLevel::All).unwrap().is_valid(), "{case}");
@@ -7310,43 +5336,20 @@ fn a_cylinder_sunk_just_past_the_tolerance_into_a_box_face_joins_and_cuts_it() {
                     BooleanOp::Union => 12_000.0 + PI * r * r * 50.0 - groove,
                     _ => 12_000.0 - groove,
                 };
-                assert!(
-                    near(volume(&got), want),
-                    "{case}: {} vs {want}",
-                    volume(&got)
-                );
+                assert!(near(volume(&got), want), "{case}: {} vs {want}", volume(&got));
                 let (record, order) = got.to_record().unwrap();
                 let area_on = |on: &dyn Fn(&Surface) -> bool| -> f64 {
-                    (0..record.faces.len())
-                        .filter(|&f| on(&record.faces[f].surface))
-                        .map(|f| got.face_area(&order, f, 1e-10).unwrap())
-                        .sum()
+                    (0..record.faces.len()).filter(|&f| on(&record.faces[f].surface)).map(|f| got.face_area(&order, f, 1e-10).unwrap()).sum()
                 };
                 let on_top = area_on(&|s| match s {
-                    Surface::Plane {
-                        origin,
-                        u_axis,
-                        v_axis,
-                    } => (origin[2] - 10.0).abs() < 1e-12 && u_axis[2] == 0.0 && v_axis[2] == 0.0,
-                    Surface::PlaneThrough {
-                        origin,
-                        u_point,
-                        v_point,
-                    } => [origin, u_point, v_point]
-                        .iter()
-                        .all(|p| (p[2] - 10.0).abs() < 1e-12),
+                    Surface::Plane { origin, u_axis, v_axis } => (origin[2] - 10.0).abs() < 1e-12 && u_axis[2] == 0.0 && v_axis[2] == 0.0,
+                    Surface::PlaneThrough { origin, u_point, v_point } => [origin, u_point, v_point].iter().all(|p| (p[2] - 10.0).abs() < 1e-12),
                     _ => false,
                 });
-                assert!(
-                    (on_top - top).abs() <= slack,
-                    "{case}: top {on_top} vs {top}"
-                );
+                assert!((on_top - top).abs() <= slack, "{case}: top {on_top} vs {top}");
                 if op == BooleanOp::Subtract {
                     let on_cylinder = area_on(&|s| matches!(s, Surface::Cylinder { .. }));
-                    assert!(
-                        (on_cylinder - floor).abs() <= slack,
-                        "{case}: floor {on_cylinder} vs {floor}"
-                    );
+                    assert!((on_cylinder - floor).abs() <= slack, "{case}: floor {on_cylinder} vs {floor}");
                 }
             }
         }
@@ -7362,13 +5365,7 @@ fn drilled_cube_chord(x: f64, z: f64) -> f64 {
     if x * x + z * z < 81.0 {
         return 0.0;
     }
-    let mut taken = [
-        (0.0, 81.0 - z * z),
-        (0.0, 81.0 - x * x),
-        (-10.0, 16.0 - z * z),
-        (10.0, 16.0 - z * z),
-    ]
-    .map(|(centre, r2): (f64, f64)| {
+    let mut taken = [(0.0, 81.0 - z * z), (0.0, 81.0 - x * x), (-10.0, 16.0 - z * z), (10.0, 16.0 - z * z)].map(|(centre, r2): (f64, f64)| {
         let h = r2.max(0.0).sqrt();
         ((centre - h).max(-20.0), (centre + h).min(20.0))
     });
@@ -7411,23 +5408,11 @@ fn a_hole_crossing_equal_holes_a_hair_off_their_axes_cuts_a_drilled_cube() {
     let seam = 0.6131;
     let hole = |origin: [f64; 3], x: [f64; 3], y: [f64; 3], r: f64| {
         let v = |p: [f64; 3]| solidcore_record::Vec3::new(p[0], p[1], p[2]);
-        let plane = Plane {
-            origin: v(origin),
-            x: v(x),
-            y: v(y),
-        };
-        let region = Region2 {
-            outer: Loop2::circle_from(Vec2::new(0.0, 0.0), r, seam),
-            holes: vec![],
-        };
+        let plane = Plane { origin: v(origin), x: v(x), y: v(y) };
+        let region = Region2 { outer: Loop2::circle_from(Vec2::new(0.0, 0.0), r, seam), holes: vec![] };
         extrude_planar_regions(&plane, &[region], 0.0, 42.0).unwrap()
     };
-    let (ex, ey, ez, mx) = (
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [-1.0, 0.0, 0.0],
-    );
+    let (ex, ey, ez, mx) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]);
     let mut part = make_box([-20.0; 3], [40.0; 3]).unwrap();
     for tool in [
         hole([-21.0, 0.0, 0.0], ey, ez, 9.0),
@@ -7439,13 +5424,7 @@ fn a_hole_crossing_equal_holes_a_hair_off_their_axes_cuts_a_drilled_cube() {
         part = boolean(part, tool, BooleanOp::Subtract).unwrap().unwrap();
     }
     let before = volume(&part);
-    let cut = boolean(
-        part,
-        hole([-10.0, -21.0, 1e-5], mx, ez, 4.0),
-        BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
+    let cut = boolean(part, hole([-10.0, -21.0, 1e-5], mx, ez, 4.0), BooleanOp::Subtract).unwrap().unwrap();
     assert!(cut.is_manifold_solid().unwrap());
     assert_eq!(cut.solid_count().unwrap(), 1);
     let (rings, cells) = (2000_u32, 8000_u32);
@@ -7459,24 +5438,12 @@ fn a_hole_crossing_equal_holes_a_hair_off_their_axes_cuts_a_drilled_cube() {
     }
     want *= (4.0 / f64::from(rings)) * (TAU / f64::from(cells));
     let removed = before - volume(&cut);
-    assert!(
-        (removed - want).abs() <= 0.01,
-        "removed {removed}, the integral gives {want}"
-    );
+    assert!((removed - want).abs() <= 0.01, "removed {removed}, the integral gives {want}");
     // Inside the new hole, where it crosses the x hole at y = 10 and where it runs through
     // material on its own; material beside it.
-    assert_eq!(
-        cut.classify_point([-10.0, 10.0, 3.0]).unwrap(),
-        PointClass::Outside
-    );
-    assert_eq!(
-        cut.classify_point([-10.0, 16.0, 0.0]).unwrap(),
-        PointClass::Outside
-    );
-    assert_eq!(
-        cut.classify_point([-15.0, 16.0, 0.0]).unwrap(),
-        PointClass::Inside
-    );
+    assert_eq!(cut.classify_point([-10.0, 10.0, 3.0]).unwrap(), PointClass::Outside);
+    assert_eq!(cut.classify_point([-10.0, 16.0, 0.0]).unwrap(), PointClass::Outside);
+    assert_eq!(cut.classify_point([-15.0, 16.0, 0.0]).unwrap(), PointClass::Inside);
 }
 
 /// #21801's insert: a prism over the quadrilateral (2.85, 7), (26.868841, 7), (9.247749, 28),
@@ -7490,21 +5457,10 @@ fn fitted_loft_insert(ym: f64) -> Body {
     let section: Vec<Curve> = (0..4)
         .map(|i| {
             let (a, b) = (q[i], q[(i + 1) % 4]);
-            Curve::Line {
-                start: [a[0], 2.85, a[1]],
-                end: [b[0], 2.85, b[1]],
-            }
+            Curve::Line { start: [a[0], 2.85, a[1]], end: [b[0], 2.85, b[1]] }
         })
         .collect();
-    let prism = extrude(
-        &section,
-        [0.0, 1.0, 0.0],
-        246.3,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let prism = extrude(&section, [0.0, 1.0, 0.0], 246.3, 0.0, DraftCorner::Curvature, true).unwrap();
     let above = |x: f64, ym: f64| {
         vec![
             Curve::Nurbs {
@@ -7512,22 +5468,11 @@ fn fitted_loft_insert(ym: f64) -> Body {
                 points: vec![[x, 2.85, top, 1.0], [x, ym, f, 1.0], [x, 249.15, f, 1.0]],
                 knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             },
-            Curve::Line {
-                start: [x, 249.15, f],
-                end: [x, 249.15, top],
-            },
-            Curve::Line {
-                start: [x, 249.15, top],
-                end: [x, 2.85, top],
-            },
+            Curve::Line { start: [x, 249.15, f], end: [x, 249.15, top] },
+            Curve::Line { start: [x, 249.15, top], end: [x, 2.85, top] },
         ]
     };
-    let cut = solidcore_ops::sweep::loft(
-        &[above(-5.0, ym), above(95.0, ym - 50.0), above(195.0, ym)],
-        2,
-        true,
-    )
-    .unwrap();
+    let cut = solidcore_ops::sweep::loft(&[above(-5.0, ym), above(95.0, ym - 50.0), above(195.0, ym)], 2, true).unwrap();
     boolean(prism, cut, BooleanOp::Subtract).unwrap().unwrap()
 }
 
@@ -7552,18 +5497,9 @@ fn a_fitted_loft_insert_with_a_knife_on_the_floor_joins_the_bin() {
     let share = 2.0 * 1.15 * 1.15 * (1.0 - PI / 4.0) * 21.0;
     for bin_first in [true, false] {
         let (bin, insert) = (pocketed_bin(), fitted_loft_insert(200.0));
-        let (a, b) = if bin_first {
-            (bin, insert)
-        } else {
-            (insert, bin)
-        };
+        let (a, b) = if bin_first { (bin, insert) } else { (insert, bin) };
         let joined = boolean(a, b, BooleanOp::Union)
-            .unwrap_or_else(|error| {
-                panic!(
-                    "bin first {bin_first}: {error:?}: {:?}",
-                    session::take_failure_detail()
-                )
-            })
+            .unwrap_or_else(|error| panic!("bin first {bin_first}: {error:?}: {:?}", session::take_failure_detail()))
             .expect("the bin and insert meet along the pocket floor");
         let report = joined.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "bin first {bin_first}: {}", report.text);
@@ -7572,16 +5508,8 @@ fn a_fitted_loft_insert_with_a_knife_on_the_floor_joins_the_bin() {
 
         // Both points are above the loft and within the unrounded pocket rectangle.
         // Their squared distances from (4, 248) are 2 and 1.2325, on opposite sides of 1.15².
-        assert_eq!(
-            joined.classify_point([3.0, 249.0, 8.0]).unwrap(),
-            PointClass::Inside,
-            "bin first {bin_first}"
-        );
-        assert_eq!(
-            joined.classify_point([3.85, 249.1, 8.0]).unwrap(),
-            PointClass::Outside,
-            "bin first {bin_first}"
-        );
+        assert_eq!(joined.classify_point([3.0, 249.0, 8.0]).unwrap(), PointClass::Inside, "bin first {bin_first}");
+        assert_eq!(joined.classify_point([3.85, 249.1, 8.0]).unwrap(), PointClass::Outside, "bin first {bin_first}");
         let got = volume(&joined);
         // `volume` requests 1e-8 relative accuracy on each operand and the result.
         let slack = 1e-8 * (vb + vi + got);
@@ -7608,32 +5536,12 @@ fn coplanar_pocket_with_narrow_gap_cuts_cleanly_across_record_roundtrip() {
     // preserved by the setup cut, then scale by 0.1 so the two parallel edges on z = 0 are
     // separated by d = 1.3169768e-5 (in (1e-5, 2e-5]).
     let s = 10.0;
-    let b2_outer = make_box(
-        [-14.625 * s, -45.375 * s, -100.5 * s],
-        [29.25 * s, 90.75 * s, 100.5 * s],
-    )
-    .unwrap();
-    let notch = make_box(
-        [-20.0 * s, 37.875 * s, -101.0 * s],
-        [(34.625 - d) * s, 2.0 * s, 102.0 * s],
-    )
-    .unwrap();
-    let b2 = boolean(b2_outer, notch, BooleanOp::Subtract)
-        .unwrap()
-        .expect("non-empty pocket");
+    let b2_outer = make_box([-14.625 * s, -45.375 * s, -100.5 * s], [29.25 * s, 90.75 * s, 100.5 * s]).unwrap();
+    let notch = make_box([-20.0 * s, 37.875 * s, -101.0 * s], [(34.625 - d) * s, 2.0 * s, 102.0 * s]).unwrap();
+    let b2 = boolean(b2_outer, notch, BooleanOp::Subtract).unwrap().expect("non-empty pocket");
     let inv = 1.0 / s;
-    b2.transform(&[
-        [inv, 0.0, 0.0, 0.0],
-        [0.0, inv, 0.0, 0.0],
-        [0.0, 0.0, inv, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
-    .unwrap();
-    assert_eq!(
-        b2.counts().unwrap(),
-        [10, 24, 16],
-        "pocket must keep its narrow wall"
-    );
+    b2.transform(&[[inv, 0.0, 0.0, 0.0], [0.0, inv, 0.0, 0.0], [0.0, 0.0, inv, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
+    assert_eq!(b2.counts().unwrap(), [10, 24, 16], "pocket must keep its narrow wall");
     // Closed-form volume: b1 (33 * 95 * 102.25) - (b2_outer (29.25 * 90.75 * 100.5) - notch
     // ((29.25 - d) * 2 * 100.5)) = 59662.03125 - 201 * d. The narrow wall's volume is
     // 201 * d ~= 2.65e-3, so a 1e-4 bound catches wall loss.
@@ -7648,26 +5556,14 @@ fn coplanar_pocket_with_narrow_gap_cuts_cleanly_across_record_roundtrip() {
         ("native_rt", b1.copy().unwrap(), b2_rt.copy().unwrap()),
         ("rt_rt", b1_rt, b2_rt),
     ] {
-        let r = boolean(a, b, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("{name}: {e:?}"))
-            .expect("non-empty cut");
+        let r = boolean(a, b, BooleanOp::Subtract).unwrap_or_else(|e| panic!("{name}: {e:?}")).expect("non-empty cut");
         let rep = r.check(CheckLevel::All).unwrap();
         assert!(rep.is_valid(), "{name}: {}", rep.text);
         assert!(r.is_manifold_solid().unwrap(), "{name}: not manifold solid");
         let vol = volume(&r);
-        assert!(
-            (vol - expected_vol).abs() < 1e-4,
-            "{name}: got {vol}, want {expected_vol} (b2_counts={:?}, r_counts={:?})",
-            b2.counts(),
-            r.counts()
-        );
+        assert!((vol - expected_vol).abs() < 1e-4, "{name}: got {vol}, want {expected_vol} (b2_counts={:?}, r_counts={:?})", b2.counts(), r.counts());
         // 6 outer faces + 1 pocket floor + 8 C-shaped pocket walls = 15 faces, 36 edges, 24 verts.
-        assert_eq!(
-            r.counts().unwrap(),
-            [15, 36, 24],
-            "{name}: unexpected counts (b2_counts={:?})",
-            b2.counts()
-        );
+        assert_eq!(r.counts().unwrap(), [15, 36, 24], "{name}: unexpected counts (b2_counts={:?})", b2.counts());
     }
 }
 
@@ -7718,8 +5614,7 @@ fn make_other_faces_handles_many_disjoint_touching_and_nested_solids() {
 #[allow(clippy::disallowed_methods)] // test fixture construction, not ops computing geometry
 fn faceted_uv_sphere(nlat: usize, radius: f64) -> Body {
     use solidcore_record::brep::{
-        Brep, Curve, Curve2, Edge, EdgeUseRef, Face, Loop, OrientedEdge, OrientedFace, Region,
-        Shell, Surface, Vertex, VERSION,
+        Brep, Curve, Curve2, Edge, EdgeUseRef, Face, Loop, OrientedEdge, OrientedFace, Region, Shell, Surface, VERSION, Vertex,
     };
     let nlon = 2 * nlat;
     let off = PI / nlon as f64;
@@ -7732,11 +5627,7 @@ fn faceted_uv_sphere(nlat: usize, radius: f64) -> Body {
         let ct = det::cos(theta);
         for j in 0..nlon {
             let phi = 2.0 * PI * j as f64 / nlon as f64 + off;
-            pts.push([
-                radius * st * det::cos(phi),
-                radius * st * det::sin(phi),
-                radius * ct,
-            ]);
+            pts.push([radius * st * det::cos(phi), radius * st * det::sin(phi), radius * ct]);
         }
     }
     let south = pts.len() as u32;
@@ -7750,12 +5641,7 @@ fn faceted_uv_sphere(nlat: usize, radius: f64) -> Body {
     }
     for i in 1..nlat - 1 {
         for j in 0..nlon {
-            polys.push(vec![
-                ring(i, j),
-                ring(i + 1, j),
-                ring(i + 1, j + 1),
-                ring(i, j + 1),
-            ]);
+            polys.push(vec![ring(i, j), ring(i + 1, j), ring(i + 1, j + 1), ring(i, j + 1)]);
         }
     }
     for j in 0..nlon {
@@ -7764,21 +5650,14 @@ fn faceted_uv_sphere(nlat: usize, radius: f64) -> Body {
 
     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: [f64; 3], b: [f64; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let norm = |a: [f64; 3]| {
         let l = dot(a, a).sqrt();
         [a[0] / l, a[1] / l, a[2] / l]
     };
 
     let tol = 1e-6;
-    let mut edge_map: std::collections::BTreeMap<(u32, u32), u32> =
-        std::collections::BTreeMap::new();
+    let mut edge_map: std::collections::BTreeMap<(u32, u32), u32> = std::collections::BTreeMap::new();
     let mut edges: Vec<Edge> = Vec::new();
     let mut faces: Vec<Face> = Vec::with_capacity(polys.len());
 
@@ -7793,12 +5672,7 @@ fn faceted_uv_sphere(nlat: usize, radius: f64) -> Body {
             let d = sub(p, p0);
             [dot(d, u_axis), dot(d, v_axis)]
         };
-        let (mut umin, mut umax, mut vmin, mut vmax) = (
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-        );
+        let (mut umin, mut umax, mut vmin, mut vmax) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
         for &vi in poly {
             let [u, v] = uv(pts[vi as usize]);
             umin = umin.min(u);
@@ -7814,10 +5688,7 @@ fn faceted_uv_sphere(nlat: usize, radius: f64) -> Body {
             let ei = *edge_map.entry((lo, hi)).or_insert_with(|| {
                 let idx = edges.len() as u32;
                 edges.push(Edge {
-                    curve: Curve::Line {
-                        start: pts[lo as usize],
-                        end: pts[hi as usize],
-                    },
+                    curve: Curve::Line { start: pts[lo as usize], end: pts[hi as usize] },
                     nurbs: None,
                     interval: [0.0, 1.0],
                     vertices: [lo, hi],
@@ -7826,63 +5697,28 @@ fn faceted_uv_sphere(nlat: usize, radius: f64) -> Body {
                 });
                 idx
             });
-            edges[ei as usize].uses.push(EdgeUseRef {
-                face: fi as u32,
-                r#loop: 0,
-                position: pos as u32,
-                upper: !forward,
-            });
+            edges[ei as usize].uses.push(EdgeUseRef { face: fi as u32, r#loop: 0, position: pos as u32, upper: !forward });
             oedges.push(OrientedEdge {
                 edge: ei,
                 forward,
-                pcurve: Curve2::Spline {
-                    knots: vec![0.0, 0.0, 1.0, 1.0],
-                    points: vec![uv(pts[lo as usize]), uv(pts[hi as usize])],
-                },
+                pcurve: Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![uv(pts[lo as usize]), uv(pts[hi as usize])] },
             });
         }
         faces.push(Face {
-            surface: Surface::Plane {
-                origin: p0,
-                u_axis,
-                v_axis,
-            },
+            surface: Surface::Plane { origin: p0, u_axis, v_axis },
             nurbs: None,
             domain: [[umin - pad, umax + pad], [vmin - pad, vmax + pad]],
             loops: vec![Loop::Edges { edges: oedges }],
         });
     }
 
-    let oriented_faces = (0..faces.len() as u32)
-        .map(|face| OrientedFace {
-            face,
-            forward: true,
-        })
-        .collect();
-    let vertices = pts
-        .into_iter()
-        .map(|point| Vertex {
-            point,
-            tolerance: tol,
-        })
-        .collect();
+    let oriented_faces = (0..faces.len() as u32).map(|face| OrientedFace { face, forward: true }).collect();
+    let vertices = pts.into_iter().map(|point| Vertex { point, tolerance: tol }).collect();
     let record = Brep {
         version: VERSION,
         tolerance: tol,
-        regions: vec![
-            Region {
-                shells: vec![0],
-                void: false,
-            },
-            Region {
-                shells: vec![0],
-                void: false,
-            },
-        ],
-        shells: vec![Shell::Faces {
-            faces: oriented_faces,
-            wires: Vec::new(),
-        }],
+        regions: vec![Region { shells: vec![0], void: false }, Region { shells: vec![0], void: false }],
+        shells: vec![Shell::Faces { faces: oriented_faces, wires: Vec::new() }],
         faces,
         edges,
         vertices,
@@ -7903,26 +5739,15 @@ fn faceted_sphere_plane_split_produces_both_halves() {
     let pos_box = make_box([-60.0, 0.0, -60.0], [120.0, 60.0, 120.0]).unwrap();
     let neg_box = make_box([-60.0, -60.0, -60.0], [120.0, 60.0, 120.0]).unwrap();
 
-    let pos_half = boolean(sphere_a, pos_box, BooleanOp::Intersect)
-        .unwrap()
-        .unwrap();
-    let neg_half = boolean(sphere_b, neg_box, BooleanOp::Intersect)
-        .unwrap()
-        .unwrap();
+    let pos_half = boolean(sphere_a, pos_box, BooleanOp::Intersect).unwrap().unwrap();
+    let neg_half = boolean(sphere_b, neg_box, BooleanOp::Intersect).unwrap().unwrap();
 
     assert_eq!(pos_half.counts().unwrap(), [273, 543, 272]);
     assert_eq!(neg_half.counts().unwrap(), [273, 543, 272]);
     let pos_vol = volume(&pos_half);
     let neg_vol = volume(&neg_half);
-    assert!(
-        (pos_vol - neg_vol).abs() < 1e-6,
-        "halves differ: {pos_vol} vs {neg_vol}"
-    );
-    assert!(
-        (pos_vol + neg_vol - full_vol).abs() < 1e-6,
-        "sum {} != full {full_vol}",
-        pos_vol + neg_vol
-    );
+    assert!((pos_vol - neg_vol).abs() < 1e-6, "halves differ: {pos_vol} vs {neg_vol}");
+    assert!((pos_vol + neg_vol - full_vol).abs() < 1e-6, "sum {} != full {full_vol}", pos_vol + neg_vol);
 }
 
 /// Two 9 mm-diameter circular tubes meeting end-to-end across a shared planar cut at z = 0:
@@ -7933,30 +5758,15 @@ fn faceted_sphere_plane_split_produces_both_halves() {
 fn coincident_tubes_on_shared_cut_plane_join_cleanly() {
     all_fixes();
     let radius = 4.5;
-    for (tilt_deg, s, c) in [
-        (0.0_f64, 0.0_f64, 1.0_f64),
-        (
-            1.0_f64,
-            0.017_452_406_437_283_51_f64,
-            0.999_847_695_156_391_3_f64,
-        ),
-    ] {
+    for (tilt_deg, s, c) in [(0.0_f64, 0.0_f64, 1.0_f64), (1.0_f64, 0.017_452_406_437_283_51_f64, 0.999_847_695_156_391_3_f64)] {
         let make_pair = || {
             let tube_a = if tilt_deg == 0.0 {
                 solidcore_ops::make_cylinder([0.0, 0.0, -20.0], radius, 20.0).unwrap()
             } else {
                 let raw = solidcore_ops::make_cylinder([0.0, 0.0, -25.0], radius, 30.0).unwrap();
-                raw.transform(&[
-                    [c, 0.0, -s, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [s, 0.0, c, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ])
-                .unwrap();
+                raw.transform(&[[c, 0.0, -s, 0.0], [0.0, 1.0, 0.0, 0.0], [s, 0.0, c, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
                 let cut_halfspace = make_box([-20.0, -20.0, 0.0], [40.0, 40.0, 20.0]).unwrap();
-                boolean(raw, cut_halfspace, BooleanOp::Subtract)
-                    .unwrap()
-                    .unwrap()
+                boolean(raw, cut_halfspace, BooleanOp::Subtract).unwrap().unwrap()
             };
             let tube_b = solidcore_ops::make_cylinder([0.0, 0.0, 0.0], radius, 20.0).unwrap();
             (tube_a, tube_b)
@@ -7965,14 +5775,9 @@ fn coincident_tubes_on_shared_cut_plane_join_cleanly() {
         let (a0, b0) = make_pair();
         let expected_vol = volume(&a0) + volume(&b0);
 
-        let via_copies = union_copies(&a0, &b0)
-            .unwrap_or_else(|e| panic!("tilt {tilt_deg} deg union_copies: {e:?}"))
-            .unwrap();
+        let via_copies = union_copies(&a0, &b0).unwrap_or_else(|e| panic!("tilt {tilt_deg} deg union_copies: {e:?}")).unwrap();
         assert_eq!(via_copies.solid_count().unwrap(), 1, "tilt {tilt_deg} deg");
-        assert!(
-            via_copies.check(CheckLevel::All).unwrap().is_valid(),
-            "tilt {tilt_deg} deg union_copies check"
-        );
+        assert!(via_copies.check(CheckLevel::All).unwrap().is_valid(), "tilt {tilt_deg} deg union_copies check");
         assert!(
             (volume(&via_copies) - expected_vol).abs() <= 1e-5 * expected_vol,
             "tilt {tilt_deg} deg union_copies: {} vs {expected_vol}",
@@ -7980,14 +5785,9 @@ fn coincident_tubes_on_shared_cut_plane_join_cleanly() {
         );
 
         let (a1, b1) = make_pair();
-        let via_boolean = boolean(a1, b1, BooleanOp::Union)
-            .unwrap_or_else(|e| panic!("tilt {tilt_deg} deg boolean: {e:?}"))
-            .unwrap();
+        let via_boolean = boolean(a1, b1, BooleanOp::Union).unwrap_or_else(|e| panic!("tilt {tilt_deg} deg boolean: {e:?}")).unwrap();
         assert_eq!(via_boolean.solid_count().unwrap(), 1, "tilt {tilt_deg} deg");
-        assert!(
-            via_boolean.check(CheckLevel::All).unwrap().is_valid(),
-            "tilt {tilt_deg} deg boolean check"
-        );
+        assert!(via_boolean.check(CheckLevel::All).unwrap().is_valid(), "tilt {tilt_deg} deg boolean check");
         assert!(
             (volume(&via_boolean) - expected_vol).abs() <= 1e-5 * expected_vol,
             "tilt {tilt_deg} deg boolean: {} vs {expected_vol}",
@@ -7995,13 +5795,9 @@ fn coincident_tubes_on_shared_cut_plane_join_cleanly() {
         );
 
         let (a2, b2) = make_pair();
-        let via_all = union_all(vec![a2, b2])
-            .unwrap_or_else(|e| panic!("tilt {tilt_deg} deg union_all: {e:?}"));
+        let via_all = union_all(vec![a2, b2]).unwrap_or_else(|e| panic!("tilt {tilt_deg} deg union_all: {e:?}"));
         assert_eq!(via_all.solid_count().unwrap(), 1, "tilt {tilt_deg} deg");
-        assert!(
-            via_all.check(CheckLevel::All).unwrap().is_valid(),
-            "tilt {tilt_deg} deg union_all check"
-        );
+        assert!(via_all.check(CheckLevel::All).unwrap().is_valid(), "tilt {tilt_deg} deg union_all check");
         assert!(
             (volume(&via_all) - expected_vol).abs() <= 1e-5 * expected_vol,
             "tilt {tilt_deg} deg union_all: {} vs {expected_vol}",
@@ -8016,12 +5812,7 @@ fn coincident_tubes_on_shared_cut_plane_join_cleanly() {
 #[test]
 fn mirrored_tabs_join_opposite_curved_wall_of_hollow_cylinder() {
     all_fixes();
-    let mirror_yz = [
-        [-1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
+    let mirror_yz = [[-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
     let make_tab = |y0: f64| {
         let outer = solidcore_ops::make_cylinder([0.0, 0.0, 4.0], 25.0, 12.0).unwrap();
         let inner = solidcore_ops::make_cylinder([0.0, 0.0, 3.0], 20.0, 14.0).unwrap();
@@ -8051,11 +5842,7 @@ fn mirrored_tabs_join_opposite_curved_wall_of_hollow_cylinder() {
     let via_copies = union_copies(&step1, &m2_0).unwrap().unwrap();
     assert_eq!(via_copies.solid_count().unwrap(), 1);
     assert!(via_copies.check(CheckLevel::All).unwrap().is_valid());
-    assert!(
-        (volume(&via_copies) - expected_vol).abs() <= 1e-5 * expected_vol,
-        "union_copies: {} vs {expected_vol}",
-        volume(&via_copies)
-    );
+    assert!((volume(&via_copies) - expected_vol).abs() <= 1e-5 * expected_vol, "union_copies: {} vs {expected_vol}", volume(&via_copies));
 
     // 2. Sequential `boolean`
     let (base1, m1_1, m2_1) = make_inputs();
@@ -8063,22 +5850,14 @@ fn mirrored_tabs_join_opposite_curved_wall_of_hollow_cylinder() {
     let via_boolean = boolean(step1, m2_1, BooleanOp::Union).unwrap().unwrap();
     assert_eq!(via_boolean.solid_count().unwrap(), 1);
     assert!(via_boolean.check(CheckLevel::All).unwrap().is_valid());
-    assert!(
-        (volume(&via_boolean) - expected_vol).abs() <= 1e-5 * expected_vol,
-        "boolean: {} vs {expected_vol}",
-        volume(&via_boolean)
-    );
+    assert!((volume(&via_boolean) - expected_vol).abs() <= 1e-5 * expected_vol, "boolean: {} vs {expected_vol}", volume(&via_boolean));
 
     // 3. Batched `union_all`
     let (base2, m1_2, m2_2) = make_inputs();
     let via_all = union_all(vec![base2, m1_2, m2_2]).unwrap();
     assert_eq!(via_all.solid_count().unwrap(), 1);
     assert!(via_all.check(CheckLevel::All).unwrap().is_valid());
-    assert!(
-        (volume(&via_all) - expected_vol).abs() <= 1e-5 * expected_vol,
-        "union_all: {} vs {expected_vol}",
-        volume(&via_all)
-    );
+    assert!((volume(&via_all) - expected_vol).abs() <= 1e-5 * expected_vol, "union_all: {} vs {expected_vol}", volume(&via_all));
 }
 
 /// tangency-labs/solidcore#3432: a box joined flush onto a bar that already carries a
@@ -8103,15 +5882,7 @@ fn flush_box_join_keeps_a_separate_extruded_cylinder_solid() {
             start: 0.6131,
             end: 0.6131 + TAU,
         }];
-        extrude(
-            &circle,
-            [0.0, 0.0, 1.0],
-            5.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
+        extrude(&circle, [0.0, 0.0, 1.0], 5.0, 0.0, DraftCorner::Curvature, true).unwrap()
     };
     let primitive = || solidcore_ops::make_cylinder([-80.0, -25.0, 120.0], 6.0, 5.0).unwrap();
     let expected = 180.0 * 24.0 * 7.0 + PI * 36.0 * 5.0 + 12.0 * 24.0 * 2.0;
@@ -8121,11 +5892,7 @@ fn flush_box_join_keeps_a_separate_extruded_cylinder_solid() {
         let joined = boolean(two, cap(), BooleanOp::Union).unwrap().unwrap();
         assert_eq!(joined.solid_count().unwrap(), 2, "{name}");
         assert!(joined.check(CheckLevel::All).unwrap().is_valid(), "{name}");
-        assert!(
-            (volume(&joined) - expected).abs() <= 1e-6 * expected,
-            "{name}: {} vs {expected}",
-            volume(&joined)
-        );
+        assert!((volume(&joined) - expected).abs() <= 1e-6 * expected, "{name}: {} vs {expected}", volume(&joined));
     }
 }
 
@@ -8149,30 +5916,15 @@ fn flush_box_join_keeps_a_separate_extruded_cylinder_solid() {
 fn a_cylinder_just_inside_a_ball_at_its_seam_is_cut_from_it() {
     all_fixes();
     let ball = 4.0 / 3.0 * PI * det::powi(1080.0_f64, 3);
-    for (c, cut) in [
-        (844.9999, 154_977_876.043_378_75),
-        (844.9998, 154_977_899.225_839_3),
-    ] {
+    for (c, cut) in [(844.9999, 154_977_876.043_378_75), (844.9998, 154_977_899.225_839_3)] {
         let sphere = make_sphere([0.0; 3], 1080.0).unwrap();
         let hole = solidcore_ops::make_cylinder([0.0; 3], 235.0, 960.0).unwrap();
         // the cylinder's seam turned 0.6131 rad about its axis, as SolidCraft's are
         let (s, k) = det::sin_cos(0.6131_f64);
-        hole.transform(&[
-            [k, s, 0.0, 0.0],
-            [-s, k, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [c, 0.0, -360.0, 1.0],
-        ])
-        .unwrap();
-        let d = boolean(sphere, hole, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("{c}: {e}"))
-            .unwrap();
+        hole.transform(&[[k, s, 0.0, 0.0], [-s, k, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [c, 0.0, -360.0, 1.0]]).unwrap();
+        let d = boolean(sphere, hole, BooleanOp::Subtract).unwrap_or_else(|e| panic!("{c}: {e}")).unwrap();
         let want = ball - cut;
-        assert!(
-            (volume(&d) - want).abs() <= 1e-9 * want,
-            "{c}: {} {want}",
-            volume(&d)
-        );
+        assert!((volume(&d) - want).abs() <= 1e-9 * want, "{c}: {} {want}", volume(&d));
         assert!(d.is_manifold_solid().unwrap(), "{c}");
         assert_eq!(d.check(CheckLevel::All).unwrap().failures, 0, "{c}");
     }
@@ -8200,31 +5952,16 @@ fn a_torus_cut_a_hair_inside_its_seams_tangency_keeps_its_half() {
     let torus = solidcore_ops::make_torus([0.0; 3], 20000.0, 12000.00002).unwrap();
     let tool = solidcore_ops::make_cylinder([0.0; 3], 40000.0, 40000.0).unwrap();
     // Z onto the axis (0.6, 0, 0.8): a turn about Y with sine 0.6 and cosine 0.8
-    tool.transform(&[
-        [0.8, 0.0, -0.6, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.6, 0.0, 0.8, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
-    .unwrap();
-    let d = boolean(torus, tool, BooleanOp::Subtract)
-        .unwrap_or_else(|e| panic!("{e}"))
-        .unwrap();
+    tool.transform(&[[0.8, 0.0, -0.6, 0.0], [0.0, 1.0, 0.0, 0.0], [0.6, 0.0, 0.8, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
+    let d = boolean(torus, tool, BooleanOp::Subtract).unwrap_or_else(|e| panic!("{e}")).unwrap();
     let want = 28_424_460_769_885.555;
-    assert!(
-        (volume(&d) - want).abs() <= 1e-9 * want,
-        "{} {want}",
-        volume(&d)
-    );
+    assert!((volume(&d) - want).abs() <= 1e-9 * want, "{} {want}", volume(&d));
     assert!(d.is_manifold_solid().unwrap());
     assert_eq!(d.check(CheckLevel::All).unwrap().failures, 0);
     // a vertex at each crossing of the seam: (12800, 0, -9600) -+ h (0.8, 0, -0.6), h =
     // sqrt(12000.00002^2 - 12000^2) = sqrt(0.4800000004) = 0.69282032331622605
     let (_, brep) = common::kernel_copy(&d);
-    for p in [
-        [12_799.445_743_741_347, 0.0, -9_599.584_307_806_01],
-        [12_800.554_256_258_653, 0.0, -9_600.415_692_193_99],
-    ] {
+    for p in [[12_799.445_743_741_347, 0.0, -9_599.584_307_806_01], [12_800.554_256_258_653, 0.0, -9_600.415_692_193_99]] {
         let nearest_sq = brep
             .vertices()
             .ids()
@@ -8234,10 +5971,7 @@ fn a_torus_cut_a_hair_inside_its_seams_tangency_keeps_its_half() {
                 dx * dx + dy * dy + dz * dz
             })
             .fold(f64::INFINITY, f64::min);
-        assert!(
-            nearest_sq <= 1e-10,
-            "{p:?}: nearest vertex, squared {nearest_sq}"
-        );
+        assert!(nearest_sq <= 1e-10, "{p:?}: nearest vertex, squared {nearest_sq}");
     }
 }
 
@@ -8246,18 +5980,8 @@ fn a_torus_cut_a_hair_inside_its_seams_tangency_keeps_its_half() {
 /// profiles pass it: the Bézier pieces joined end to end, each span as long as keeps the joint C1.
 #[allow(clippy::disallowed_methods)] // the test's own construction and closed form
 fn issue_19680_outline() -> (Vec<[Vec2; 4]>, Curve) {
-    let p = [
-        (2.0, 0.0),
-        (1.51, 1.14),
-        (0.0, 1.35),
-        (-1.51, 1.14),
-        (-2.0, 0.0),
-        (-1.31, -0.986),
-        (0.0, -1.65),
-        (1.31, -0.986),
-        (2.0, 0.0),
-    ]
-    .map(|(x, y)| Vec2 { x, y });
+    let p = [(2.0, 0.0), (1.51, 1.14), (0.0, 1.35), (-1.51, 1.14), (-2.0, 0.0), (-1.31, -0.986), (0.0, -1.65), (1.31, -0.986), (2.0, 0.0)]
+        .map(|(x, y)| Vec2 { x, y });
     let pieces = solidcore_ops::fit_projection::fit_beziers(&p, true).unwrap();
     let (mut points, mut knots) = (Vec::<[f64; 4]>::new(), vec![0.0; 4]);
     let (mut at, mut span) = (0.0, 1.0);
@@ -8276,11 +6000,7 @@ fn issue_19680_outline() -> (Vec<[Vec2; 4]>, Curve) {
         knots.extend([at; 3]);
     }
     knots.extend([at + span; 4]);
-    let curve = Curve::Nurbs {
-        degree: 3,
-        points,
-        knots,
-    };
+    let curve = Curve::Nurbs { degree: 3, points, knots };
     (pieces, curve)
 }
 
@@ -8295,12 +6015,7 @@ fn bezier_loop_area(pieces: &[[Vec2; 4]]) -> f64 {
 fn bezier_at(b: &[Vec2; 4], t: f64) -> ([f64; 2], [f64; 2]) {
     let s = 1.0 - t;
     let w = [s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t];
-    let dw = [
-        -3.0 * s * s,
-        3.0 * s * (s - 2.0 * t),
-        3.0 * t * (2.0 * s - t),
-        3.0 * t * t,
-    ];
+    let dw = [-3.0 * s * s, 3.0 * s * (s - 2.0 * t), 3.0 * t * (2.0 * s - t), 3.0 * t * t];
     let mut p = [0.0; 2];
     let mut d = [0.0; 2];
     for i in 0..4 {
@@ -8393,11 +6108,7 @@ fn a_hole_whose_wall_passes_a_hair_from_an_extruded_splines_seam_leaves_one_vali
         // at 1.5e-5 the cut is still refused, by name (the intersection loop left open across
         // the cut), never a body with a sliver
         if d > 1.2e-5 {
-            assert!(
-                matches!(cut, Err(Error::LoopLeftOpen(_))),
-                "{d}: {:?}",
-                cut.map(|_| ())
-            );
+            assert!(matches!(cut, Err(Error::LoopLeftOpen(_))), "{d}: {:?}", cut.map(|_| ()));
             continue;
         }
         let cut = cut.unwrap_or_else(|e| panic!("{d}: {e}")).unwrap();
@@ -8405,10 +6116,7 @@ fn a_hole_whose_wall_passes_a_hair_from_an_extruded_splines_seam_leaves_one_vali
         assert!(report.is_valid(), "{d}: {}", report.text);
         assert_eq!(cut.solid_count().unwrap(), 1, "{d}");
         let v = cut.volume(1e-11).unwrap();
-        assert!(
-            (v - want).abs() <= wall,
-            "{d}: volume {v}, closed form {want}, wall {wall}"
-        );
+        assert!((v - want).abs() <= wall, "{d}: volume {v}, closed form {want}, wall {wall}");
     }
 }
 
@@ -8436,21 +6144,10 @@ fn issue_19680_first_hole(d: f64) -> (Body, Body, f64, f64) {
     let (phi1, phi2) = (angle(t1), angle(t2));
     // the curve from t1 to t2, then the arc from phi2 back to phi1
     let along_curve = bezier_green(last, t1, t2);
-    let along_arc = 0.5
-        * (r * r * (phi1 - phi2)
-            + r * (c[0] * (det::sin(phi1) - det::sin(phi2))
-                - c[1] * (det::cos(phi1) - det::cos(phi2))));
+    let along_arc = 0.5 * (r * r * (phi1 - phi2) + r * (c[0] * (det::sin(phi1) - det::sin(phi2)) - c[1] * (det::cos(phi1) - det::cos(phi2))));
     let lens = (along_curve + along_arc).abs();
     let want = 2.0 * area - (PI * r * r - lens);
-    let part = extrude(
-        std::slice::from_ref(&outline),
-        [0.0, 0.0, 1.0],
-        2.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let part = extrude(std::slice::from_ref(&outline), [0.0, 0.0, 1.0], 2.0, 0.0, DraftCorner::Curvature, true).unwrap();
     let hole = cylinder_with_seam([c[0], 0.0, 1.0], r, 1.0, 0.6131_f64.to_degrees());
     // the thin wall: d thick at most, from the seam (2, 0) to L1, 1 mm high
     let (l1, _) = bezier_at(last, t2);
@@ -8476,36 +6173,21 @@ fn issue_19680s_second_hole_is_cut_beside_the_first_holes_thin_wall() {
         if (d - 1e-5).abs() < 1e-12 {
             assert!((want - 18.645731922).abs() < 1e-8, "{want}");
         }
-        let cut = boolean(part, hole, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("{d}: {e}"))
-            .unwrap();
+        let cut = boolean(part, hole, BooleanOp::Subtract).unwrap_or_else(|e| panic!("{d}: {e}")).unwrap();
         let second = cylinder_with_seam([0.0, 0.0, 1.2], 0.12, 0.8, 0.0);
-        let cut = boolean(cut, second, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("{d}, the second hole: {e}"))
-            .unwrap();
+        let cut = boolean(cut, second, BooleanOp::Subtract).unwrap_or_else(|e| panic!("{d}, the second hole: {e}")).unwrap();
         let report = cut.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{d}: {}", report.text);
         assert_eq!(cut.solid_count().unwrap(), 1, "{d}");
         let v = cut.volume(1e-11).unwrap();
-        assert!(
-            (v - want).abs() <= wall,
-            "{d}: volume {v}, closed form {want}, wall {wall}"
-        );
+        assert!((v - want).abs() <= wall, "{d}: volume {v}, closed form {want}, wall {wall}");
     }
 }
 
 /// The prism of `profile` 1 high along z, at B-rep tolerance `brep_tol` and its edges and
 /// vertices at `tol`.
 fn prism_at_tolerances(profile: &[Curve], brep_tol: f64, tol: f64) -> Body {
-    let body = extrude(
-        profile,
-        [0.0, 0.0, 1.0],
-        1.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let body = extrude(profile, [0.0, 0.0, 1.0], 1.0, 0.0, DraftCorner::Curvature, true).unwrap();
     let (mut record, _) = body.to_record().unwrap();
     record.tolerance = brep_tol;
     for edge in &mut record.edges {
@@ -8538,27 +6220,13 @@ fn prisms_on_a_plane_whose_arcs_lie_within_their_tolerances_sum_unite() {
     let c = r / 2.0_f64.sqrt();
     let sides = |z: f64| {
         vec![
-            Curve::Line {
-                start: [-c, c, z],
-                end: [-c, -1.0, z],
-            },
-            Curve::Line {
-                start: [-c, -1.0, z],
-                end: [c, -1.0, z],
-            },
-            Curve::Line {
-                start: [c, -1.0, z],
-                end: [c, c, z],
-            },
+            Curve::Line { start: [-c, c, z], end: [-c, -1.0, z] },
+            Curve::Line { start: [-c, -1.0, z], end: [c, -1.0, z] },
+            Curve::Line { start: [c, -1.0, z], end: [c, c, z] },
         ]
     };
     // (edge tolerance, gap, faces left on z = 1)
-    for (tol, gap, lenses) in [
-        (4e-5, 5e-5, 0),
-        (8e-5, 6e-5, 0),
-        (8e-5, 8e-5, 0),
-        (4e-5, 2e-4, 1),
-    ] {
+    for (tol, gap, lenses) in [(4e-5, 5e-5, 0), (8e-5, 6e-5, 0), (8e-5, 8e-5, 0), (4e-5, 2e-4, 1)] {
         // the ellipse x^2/a^2 + y^2/b^2 = 1 through (±c, c), its top b = r - gap
         let b = r - gap;
         let a = c / (1.0 - c * c / (b * b)).sqrt();
@@ -8586,21 +6254,12 @@ fn prisms_on_a_plane_whose_arcs_lie_within_their_tolerances_sum_unite() {
         let ellipse_cap = a * b / 2.0 * (span - det::sin(span));
         let want = 2.0 * square + circle_cap + ellipse_cap;
 
-        let joined = boolean(
-            prism_at_tolerances(&lower, 2e-5, tol),
-            prism_at_tolerances(&upper, 2e-5, tol),
-            BooleanOp::Union,
-        )
-        .unwrap()
-        .unwrap();
+        let joined = boolean(prism_at_tolerances(&lower, 2e-5, tol), prism_at_tolerances(&upper, 2e-5, tol), BooleanOp::Union).unwrap().unwrap();
         let report = joined.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "tol {tol}, gap {gap}: {}", report.text);
         assert_eq!(joined.solid_count().unwrap(), 1, "tol {tol}, gap {gap}");
         let v = joined.volume(1e-11).unwrap();
-        assert!(
-            (v - want).abs() <= 1e-9 * want,
-            "tol {tol}, gap {gap}: volume {v}, closed form {want}"
-        );
+        assert!((v - want).abs() <= 1e-9 * want, "tol {tol}, gap {gap}: volume {v}, closed form {want}");
         // the upper prism covers the lower one's top but for the lens, which goes unless
         // its arcs lie farther apart than the sum of their tolerances
         let (record, _) = joined.to_record().unwrap();
@@ -8609,16 +6268,8 @@ fn prisms_on_a_plane_whose_arcs_lie_within_their_tolerances_sum_unite() {
             .faces
             .iter()
             .filter(|face| match &face.surface {
-                Surface::Plane {
-                    origin,
-                    u_axis,
-                    v_axis,
-                } => on_z1(*origin) && u_axis[2].abs() <= 1e-12 && v_axis[2].abs() <= 1e-12,
-                Surface::PlaneThrough {
-                    origin,
-                    u_point,
-                    v_point,
-                } => on_z1(*origin) && on_z1(*u_point) && on_z1(*v_point),
+                Surface::Plane { origin, u_axis, v_axis } => on_z1(*origin) && u_axis[2].abs() <= 1e-12 && v_axis[2].abs() <= 1e-12,
+                Surface::PlaneThrough { origin, u_point, v_point } => on_z1(*origin) && on_z1(*u_point) && on_z1(*v_point),
                 _ => false,
             })
             .count();
@@ -8644,16 +6295,11 @@ fn countersinks_far_from_the_origin_bisect_as_few_trims_for_each_later_hole() {
     // (the plate after the cuts, its edges' tolerances and the fitted trim bisections of each
     // hole's two cuts)
     let cut = |memoize: bool| {
-        let mut k = solidcore::Kernel {
-            fixes: solidcore::kernel::UpstreamFixes::all(),
-            memoize_curve_caches: memoize,
-            ..solidcore::Kernel::default()
-        };
+        let mut k =
+            solidcore::Kernel { fixes: solidcore::kernel::UpstreamFixes::all(), memoize_curve_caches: memoize, ..solidcore::Kernel::default() };
         let mut held = |b: Body| {
             let record = b.to_record().unwrap().0;
-            solidcore_convert::brep::to_kernel(&mut k, &record, true)
-                .unwrap()
-                .0
+            solidcore_convert::brep::to_kernel(&mut k, &record, true).unwrap().0
         };
         let mut tools = Vec::new();
         for i in 0..holes {
@@ -8669,31 +6315,19 @@ fn countersinks_far_from_the_origin_bisect_as_few_trims_for_each_later_hole() {
             let mut per_cut = [0; 2];
             for (n, tool) in per_cut.iter_mut().zip([bore, cone]) {
                 k.work_counters.reset();
-                plate =
-                    solidcore::boolean::api_brep::boolean_difference(&mut k, plate, tool).unwrap();
+                plate = solidcore::boolean::api_brep::boolean_difference(&mut k, plate, tool).unwrap();
                 *n = k.work_counters.fitted_trim_bisections();
             }
             bisections.push(per_cut);
         }
-        let tolerances: Vec<u64> = plate
-            .edges()
-            .iter()
-            .map(|(_, e)| e.tolerance.to_bits())
-            .collect();
+        let tolerances: Vec<u64> = plate.edges().iter().map(|(_, e)| e.tolerance.to_bits()).collect();
         let (record, _) = solidcore_convert::brep::to_record(&mut k, &mut plate).unwrap();
         (record, tolerances, bisections)
     };
     let (record, tolerances, bisections) = cut(true);
-    assert_eq!(
-        bisections.last(),
-        bisections.get(1),
-        "fitted trim bisections per cut, hole by hole: {bisections:?}"
-    );
+    assert_eq!(bisections.last(), bisections.get(1), "fitted trim bisections per cut, hole by hole: {bisections:?}");
     let (_, unkept, _) = cut(false);
-    assert_eq!(
-        tolerances, unkept,
-        "edge tolerances with and without kept bounds"
-    );
+    assert_eq!(tolerances, unkept, "edge tolerances with and without kept bounds");
 
     let (plate, _) = Body::from_record(&record, false).unwrap();
     let hole = PI * 3.5 * 3.5 * 9.0 + 50.0 * PI / 3.0;
@@ -8758,17 +6392,10 @@ fn bits_of(k: &solidcore::Kernel, b: &solidcore::topology::Brep) -> Bits {
     let xyz = |p: solidcore::Point3| [p.x, p.y, p.z];
     // (each face's UV points: its uses' trims evaluated at their edges' even parameters, for
     // [`sampled`] of a surface without a digest)
-    let mut face_uv: std::collections::BTreeMap<String, Vec<solidcore::Point2>> =
-        std::collections::BTreeMap::new();
+    let mut face_uv: std::collections::BTreeMap<String, Vec<solidcore::Point2>> = std::collections::BTreeMap::new();
     for (id, v) in b.vertices().iter() {
         let p = v.point;
-        out.vertices.insert(
-            format!("{id:?}"),
-            (
-                [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()],
-                v.tolerance.to_bits(),
-            ),
-        );
+        out.vertices.insert(format!("{id:?}"), ([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()], v.tolerance.to_bits()));
         out.points.insert(format!("{id:?}"), [p.x, p.y, p.z]);
     }
     for (id, e) in b.edges().iter() {
@@ -8776,9 +6403,7 @@ fn bits_of(k: &solidcore::Kernel, b: &solidcore::topology::Brep) -> Bits {
         let mut digest = |c: &KCurve| {
             c.content_id().or_else(|| {
                 out.sampled += 1;
-                let points: Vec<[f64; 3]> = even_params(lo, hi, 16)
-                    .map(|t| xyz(c.evaluate_point(k, t).unwrap()))
-                    .collect();
+                let points: Vec<[f64; 3]> = even_params(lo, hi, 16).map(|t| xyz(c.evaluate_point(k, t).unwrap())).collect();
                 Some(sampled(&points))
             })
         };
@@ -8786,47 +6411,24 @@ fn bits_of(k: &solidcore::Kernel, b: &solidcore::topology::Brep) -> Bits {
         for &eu in &e.edgeuses {
             let trim = b.edgeuse(eu).unwrap().uv_trim_curve.as_ref();
             trims.push(trim.and_then(&mut digest));
-            if let (Some(trim), Some(f)) =
-                (trim, solidcore::topology::edgeuse::p1::face(b, eu).unwrap())
-            {
-                face_uv
-                    .entry(format!("{f:?}"))
-                    .or_default()
-                    .extend(even_params(lo, hi, 16).map(|t| {
-                        let uv = trim.evaluate_point(k, t).unwrap();
-                        solidcore::Point2::new(uv.x, uv.y)
-                    }));
+            if let (Some(trim), Some(f)) = (trim, solidcore::topology::edgeuse::p1::face(b, eu).unwrap()) {
+                face_uv.entry(format!("{f:?}")).or_default().extend(even_params(lo, hi, 16).map(|t| {
+                    let uv = trim.evaluate_point(k, t).unwrap();
+                    solidcore::Point2::new(uv.x, uv.y)
+                }));
             }
         }
         let curve = e.curve.as_ref().and_then(&mut digest);
-        out.edges.insert(
-            format!("{id:?}"),
-            (
-                e.tolerance.to_bits(),
-                [lo.to_bits(), hi.to_bits()],
-                curve,
-                trims,
-            ),
-        );
-        out.edge_ends.insert(
-            format!("{id:?}"),
-            [
-                format!("{:?}", e.vertices[0]),
-                format!("{:?}", e.vertices[1]),
-            ],
-        );
+        out.edges.insert(format!("{id:?}"), (e.tolerance.to_bits(), [lo.to_bits(), hi.to_bits()], curve, trims));
+        out.edge_ends.insert(format!("{id:?}"), [format!("{:?}", e.vertices[0]), format!("{:?}", e.vertices[1])]);
     }
     for (id, f) in b.faces().iter() {
         let id = format!("{id:?}");
         let digest = f.surface.as_ref().and_then(|s| {
             s.content_id().or_else(|| {
                 out.sampled += 1;
-                let points: Vec<[f64; 3]> = face_uv
-                    .get(&id)
-                    .map_or(&[][..], Vec::as_slice)
-                    .iter()
-                    .map(|&uv| xyz(s.evaluate_point(k, uv).unwrap()))
-                    .collect();
+                let points: Vec<[f64; 3]> =
+                    face_uv.get(&id).map_or(&[][..], Vec::as_slice).iter().map(|&uv| xyz(s.evaluate_point(k, uv).unwrap())).collect();
                 Some(sampled(&points))
             })
         });
@@ -8838,17 +6440,10 @@ fn bits_of(k: &solidcore::Kernel, b: &solidcore::topology::Brep) -> Bits {
 /// Of the entities in both `a` and `b`, how many are bit for bit the same, per kind (vertices,
 /// edges, faces).
 fn bits_kept(a: &Bits, b: &Bits) -> [usize; 3] {
-    fn kept<V: PartialEq>(
-        a: &std::collections::BTreeMap<String, V>,
-        b: &std::collections::BTreeMap<String, V>,
-    ) -> usize {
+    fn kept<V: PartialEq>(a: &std::collections::BTreeMap<String, V>, b: &std::collections::BTreeMap<String, V>) -> usize {
         a.iter().filter(|(k, v)| b.get(*k) == Some(*v)).count()
     }
-    [
-        kept(&a.vertices, &b.vertices),
-        kept(&a.edges, &b.edges),
-        kept(&a.faces, &b.faces),
-    ]
+    [kept(&a.vertices, &b.vertices), kept(&a.edges, &b.edges), kept(&a.faces, &b.faces)]
 }
 
 /// The run of [`far_cuts`]: the moved trims proved for each step's cuts, the B-rep's bits after
@@ -8862,16 +6457,10 @@ struct FarRun {
 /// `steps` cut one by one from `plate` (each step's tools in order) by `way`, with the kernel's
 /// memos off, so no bound is read back.
 fn far_cuts(plate: &Body, steps: &[Vec<Body>], way: FarWay) -> FarRun {
-    let mut k = solidcore::Kernel {
-        fixes: solidcore::kernel::UpstreamFixes::all(),
-        memoize_curve_caches: false,
-        ..solidcore::Kernel::default()
-    };
+    let mut k = solidcore::Kernel { fixes: solidcore::kernel::UpstreamFixes::all(), memoize_curve_caches: false, ..solidcore::Kernel::default() };
     let held = |k: &mut solidcore::Kernel, b: &Body| {
         let record = b.to_record().unwrap().0;
-        solidcore_convert::brep::to_kernel(k, &record, true)
-            .unwrap()
-            .0
+        solidcore_convert::brep::to_kernel(k, &record, true).unwrap().0
     };
     let mut brep = held(&mut k, plate);
     let mut proved = Vec::new();
@@ -8881,30 +6470,19 @@ fn far_cuts(plate: &Body, steps: &[Vec<Body>], way: FarWay) -> FarRun {
         for tool in step {
             let tool = held(&mut k, tool);
             brep = match way {
-                FarWay::Boolean => {
-                    solidcore::boolean::api_brep::boolean_difference(&mut k, brep, tool).unwrap()
-                }
+                FarWay::Boolean => solidcore::boolean::api_brep::boolean_difference(&mut k, brep, tool).unwrap(),
                 FarWay::ProvedMoves => {
                     let mut tool = tool;
-                    let shift = solidcore::boolean::merge::p1::temporary_brep_transform(
-                        &k, &k, &brep, &tool,
-                    )
-                    .unwrap();
+                    let shift = solidcore::boolean::merge::p1::temporary_brep_transform(&k, &k, &brep, &tool).unwrap();
                     let scope = shift
                         .apply(&mut brep, &mut tool, |b, _, p, s, st| {
-                            solidcore::topology::brep::p5::transform_with_notifications(
-                                &mut k, b, p, s, st, None,
-                            )
+                            solidcore::topology::brep::p5::transform_with_notifications(&mut k, b, p, s, st, None)
                         })
                         .unwrap();
-                    let mut cut =
-                        solidcore::boolean::api_brep::boolean_difference(&mut k, brep, tool)
-                            .unwrap();
+                    let mut cut = solidcore::boolean::api_brep::boolean_difference(&mut k, brep, tool).unwrap();
                     scope
                         .restore(Some(&mut cut), None, |b, _, p, s, st| {
-                            solidcore::topology::brep::p5::transform_with_notifications(
-                                &mut k, b, p, s, st, None,
-                            )
+                            solidcore::topology::brep::p5::transform_with_notifications(&mut k, b, p, s, st, None)
                         })
                         .unwrap();
                     cut
@@ -8915,23 +6493,12 @@ fn far_cuts(plate: &Body, steps: &[Vec<Body>], way: FarWay) -> FarRun {
         bits.push(bits_of(&k, &brep));
     }
     let (record, _) = solidcore_convert::brep::to_record(&mut k, &mut brep).unwrap();
-    FarRun {
-        proved,
-        bits,
-        plate: Body::from_record(&record, false).unwrap().0,
-    }
+    FarRun { proved, bits, plate: Body::from_record(&record, false).unwrap().0 }
 }
 
 /// The plate's edges' tolerances, sorted, bit for bit.
 fn sorted_tolerances(run: &FarRun) -> Vec<f64> {
-    let mut t: Vec<f64> = run
-        .bits
-        .last()
-        .unwrap()
-        .edges
-        .values()
-        .map(|e| f64::from_bits(e.0))
-        .collect();
+    let mut t: Vec<f64> = run.bits.last().unwrap().edges.values().map(|e| f64::from_bits(e.0)).collect();
     t.sort_by(f64::total_cmp);
     t
 }
@@ -8945,18 +6512,9 @@ fn untouched_changed(before: &Bits, after: &Bits, at: [f64; 2], clear: f64) -> (
             dx * dx + dy * dy > clear * clear
         })
     };
-    let vertices = before
-        .vertices
-        .iter()
-        .filter(|(v, bits)| away(v) && after.vertices.get(*v).is_some_and(|a| a != *bits))
-        .count();
-    let edges = before
-        .edges
-        .iter()
-        .filter(|(e, bits)| {
-            before.edge_ends[*e].iter().all(away) && after.edges.get(*e).is_some_and(|a| a != *bits)
-        })
-        .count();
+    let vertices = before.vertices.iter().filter(|(v, bits)| away(v) && after.vertices.get(*v).is_some_and(|a| a != *bits)).count();
+    let edges =
+        before.edges.iter().filter(|(e, bits)| before.edge_ends[*e].iter().all(away) && after.edges.get(*e).is_some_and(|a| a != *bits)).count();
     (vertices, edges)
 }
 
@@ -8973,26 +6531,11 @@ fn untouched_changed(before: &Bits, after: &Bits, at: [f64; 2], clear: f64) -> (
 /// - the plate has the topology of the origin's and of the proved moves' plate, the same
 ///   volume, checks valid, and its edges' tolerances are those the proved moves give, bit for
 ///   bit (the moves the boolean no longer proves change no tolerance decision).
-fn far_from_the_origin_as_at_it(
-    far: &FarRun,
-    origin: &FarRun,
-    proved: &FarRun,
-    x0: f64,
-    holes: &[[f64; 2]],
-    clear: &[f64],
-    steady: bool,
-) {
+fn far_from_the_origin_as_at_it(far: &FarRun, origin: &FarRun, proved: &FarRun, x0: f64, holes: &[[f64; 2]], clear: &[f64], steady: bool) {
     assert!(origin.proved.iter().all(|&n| n == 0), "{:?}", origin.proved);
-    eprintln!(
-        "moved trims proved per step at x = {x0}: {:?}, before #22596 {:?}",
-        far.proved, proved.proved
-    );
+    eprintln!("moved trims proved per step at x = {x0}: {:?}, before #22596 {:?}", far.proved, proved.proved);
     assert!(far.proved.iter().all(|&n| n > 0), "{:?}", far.proved);
-    assert!(
-        !steady || far.proved.iter().all(|&n| n <= far.proved[0]),
-        "moved trims proved per step: {:?}",
-        far.proved
-    );
+    assert!(!steady || far.proved.iter().all(|&n| n <= far.proved[0]), "moved trims proved per step: {:?}", far.proved);
     for (i, hole) in holes.iter().enumerate() {
         let at = [x0 + hole[0], hole[1]];
         let clear = clear[i];
@@ -9016,27 +6559,14 @@ fn far_from_the_origin_as_at_it(
     };
     assert_eq!(counts(far), counts(origin));
     assert_eq!(counts(far), counts(proved));
-    assert!(
-        near(volume(&far.plate), volume(&proved.plate)),
-        "{} {}",
-        volume(&far.plate),
-        volume(&proved.plate)
-    );
-    assert!(
-        near(volume(&far.plate), volume(&origin.plate)),
-        "{} {}",
-        volume(&far.plate),
-        volume(&origin.plate)
-    );
+    assert!(near(volume(&far.plate), volume(&proved.plate)), "{} {}", volume(&far.plate), volume(&proved.plate));
+    assert!(near(volume(&far.plate), volume(&origin.plate)), "{} {}", volume(&far.plate), volume(&origin.plate));
     for r in [far, origin, proved] {
         assert_eq!(r.plate.solid_count().unwrap(), 1);
         assert_eq!(r.plate.check(CheckLevel::All).unwrap().failures, 0);
     }
     let (t_far, t_proved) = (sorted_tolerances(far), sorted_tolerances(proved));
-    eprintln!(
-        "edge tolerances at x = {x0}: {t_far:?}, before #22596 {t_proved:?}, at the origin {:?}",
-        sorted_tolerances(origin)
-    );
+    eprintln!("edge tolerances at x = {x0}: {t_far:?}, before #22596 {t_proved:?}, at the origin {:?}", sorted_tolerances(origin));
     assert_eq!(
         t_far.iter().map(|t| t.to_bits()).collect::<Vec<_>>(),
         t_proved.iter().map(|t| t.to_bits()).collect::<Vec<_>>(),
@@ -9069,10 +6599,7 @@ fn countersinks_far_from_the_origin_prove_only_the_trims_each_cut_makes() {
         let steps: Vec<Vec<Body>> = holes
             .iter()
             .map(|&[x, y]| {
-                vec![
-                    solidcore_ops::make_cylinder([x0 + x, y, -1.0], 3.5, 11.0).unwrap(),
-                    make_cone([x0 + x, y, 4.0], 0.5, 6.5, 6.0).unwrap(),
-                ]
+                vec![solidcore_ops::make_cylinder([x0 + x, y, -1.0], 3.5, 11.0).unwrap(), make_cone([x0 + x, y, 4.0], 0.5, 6.5, 6.0).unwrap()]
             })
             .collect();
         let plate = make_box([x0, 0.0, 0.0], [150.0, 110.0, 9.0]).unwrap();
@@ -9086,11 +6613,7 @@ fn countersinks_far_from_the_origin_prove_only_the_trims_each_cut_makes() {
 
     let hole = PI * 3.5 * 3.5 * 9.0 + 50.0 * PI / 3.0;
     let want = 150.0 * 110.0 * 9.0 - 6.0 * hole;
-    assert!(
-        near(volume(&far.plate), want),
-        "{} {want}",
-        volume(&far.plate)
-    );
+    assert!(near(volume(&far.plate), want), "{} {want}", volume(&far.plate));
 }
 
 /// #22596: cuts far from the origin into a plate with a rounded corner, whose round's face
@@ -9187,56 +6710,28 @@ fn a_notch_whose_wall_passes_a_torus_s_seam_within_the_tolerance_is_cut() {
     let want = 2.0 * PI * PI * ring * tube * tube - notch_in_a_torus_s_equator(ring, tube, r);
     assert!((want - 12.789_677_1).abs() < 5e-8, "{want}");
     let torus = || {
-        let profile = [Curve::Arc {
-            center: [ring, 0.0, 0.0],
-            axis: [0.0, -1.0, 0.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: tube,
-            start: 0.0,
-            end: TAU,
-        }];
+        let profile =
+            [Curve::Arc { center: [ring, 0.0, 0.0], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: tube, start: 0.0, end: TAU }];
         revolve(&profile, [0.0; 3], [0.0, 0.0, -1.0], TAU, true).unwrap()
     };
     // the notch as SolidCraft extrudes its sketch circle: the wall's seam on +x of its axis
     let notch = |x: f64, y: f64| {
-        let circle = [Curve::Arc {
-            center: [x, y, -depth],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start: 0.0,
-            end: TAU,
-        }];
-        extrude(
-            &circle,
-            [0.0, 0.0, 1.0],
-            depth,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
+        let circle = [Curve::Arc { center: [x, y, -depth], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: r, start: 0.0, end: TAU }];
+        extrude(&circle, [0.0, 0.0, 1.0], depth, 0.0, DraftCorner::Curvature, true).unwrap()
     };
     for d in [1e-6, 5e-6, 1e-5, 2e-5, 5e-5] {
         for side in [1.0, -1.0] {
             let (sin, cos) = det::sin_cos((r + d) / rim);
             let (x, y) = (rim * cos, rim * sin);
-            let cut = boolean(
-                round_tripped(&torus()),
-                round_tripped(&notch(x, side * y)),
-                BooleanOp::Subtract,
-            )
-            .unwrap_or_else(|e| panic!("d {d} side {side}: {e:?}"))
-            .unwrap();
+            let cut = boolean(round_tripped(&torus()), round_tripped(&notch(x, side * y)), BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("d {d} side {side}: {e:?}"))
+                .unwrap();
             let report = cut.check(CheckLevel::All).unwrap();
             assert!(report.is_valid(), "d {d} side {side}: {}", report.text);
             assert_eq!(cut.solid_count().unwrap(), 1, "d {d} side {side}");
             assert_eq!(cut.counts().unwrap()[0], 3, "d {d} side {side}");
             let v = volume(&cut);
-            assert!(
-                (v - want).abs() <= 1e-8 * want,
-                "d {d} side {side}: {v} vs {want}"
-            );
+            assert!((v - want).abs() <= 1e-8 * want, "d {d} side {side}: {v} vs {want}");
         }
     }
 }
@@ -9253,23 +6748,8 @@ fn a_tilted_extrusion_cuts_the_tube_just_off_its_seam() {
     all_fixes();
     let mut failures = Vec::new();
     let x = [1.0, 0.0, 0.0];
-    let stock_rim = |radius, axis| Curve::Arc {
-        center: [-4.0, 0.0, 0.0],
-        axis,
-        reference: [0.0, 1.0, 0.0],
-        radius,
-        start: 0.0,
-        end: TAU,
-    };
-    let stock = extrude(
-        &[stock_rim(12.0, x), stock_rim(6.0, [-1.0, 0.0, 0.0])],
-        x,
-        9.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let stock_rim = |radius, axis| Curve::Arc { center: [-4.0, 0.0, 0.0], axis, reference: [0.0, 1.0, 0.0], radius, start: 0.0, end: TAU };
+    let stock = extrude(&[stock_rim(12.0, x), stock_rim(6.0, [-1.0, 0.0, 0.0])], x, 9.0, 0.0, DraftCorner::Curvature, true).unwrap();
 
     let length = (0.984_808_f64 * 0.984_808 + 0.173_648_f64 * 0.173_648).sqrt();
     let (s, c) = (0.173_648 / length, 0.984_808 / length);
@@ -9304,22 +6784,14 @@ fn a_tilted_extrusion_cuts_the_tube_just_off_its_seam() {
                 for (representation, body) in [("held", result), ("decoded", decoded)] {
                     let report = body.check(CheckLevel::All).unwrap();
                     let measured = volume(&body);
-                    if !report.is_valid()
-                        || body.solid_count().unwrap() != 1
-                        || (measured - 2_932.707_732_997).abs() > 1e-6
-                    {
-                        failures.push(format!(
-                            "{representation}, offset {offset}, seam {seam}: volume {measured}; {}",
-                            report.text
-                        ));
+                    if !report.is_valid() || body.solid_count().unwrap() != 1 || (measured - 2_932.707_732_997).abs() > 1e-6 {
+                        failures.push(format!("{representation}, offset {offset}, seam {seam}: volume {measured}; {}", report.text));
                     }
                 }
             }
             outcome => failures.push(format!(
                 "offset {offset}, seam {seam}: {}; {:?}",
-                outcome
-                    .err()
-                    .map_or_else(|| "empty cut".into(), |e| format!("{e:?}")),
+                outcome.err().map_or_else(|| "empty cut".into(), |e| format!("{e:?}")),
                 session::take_failure_detail()
             )),
         }
@@ -9348,14 +6820,7 @@ fn ball_hole_cut(d: f64) -> Result<Body, String> {
     let body = revolve(&body_profile, [0.0; 3], [0.0, 0.0, -1.0], TAU, true).unwrap();
     let zc = -(4.0 + 9.75f64.sqrt()) + d;
     let hole_profile = [
-        Curve::Arc {
-            center: [0.0, -2.5, zc],
-            axis: [1.0, 0.0, 0.0],
-            reference: [0.0, 0.0, -1.0],
-            radius: 4.0,
-            start: PI,
-            end: 1.5 * PI,
-        },
+        Curve::Arc { center: [0.0, -2.5, zc], axis: [1.0, 0.0, 0.0], reference: [0.0, 0.0, -1.0], radius: 4.0, start: PI, end: 1.5 * PI },
         line([0.0, -6.5, zc], [0.0, -6.5, -20.0]),
         line([0.0, -6.5, -20.0], [0.0, -2.5, -20.0]),
         line([0.0, -2.5, -20.0], [0.0, -2.5, zc + 4.0]),
@@ -9363,11 +6828,7 @@ fn ball_hole_cut(d: f64) -> Result<Body, String> {
     let hole = revolve(&hole_profile, [0.0, -2.5, 0.0], [0.0, 0.0, 1.0], TAU, true).unwrap();
     match boolean(body, hole, BooleanOp::Subtract) {
         Ok(Some(b)) => Ok(b),
-        other => Err(format!(
-            "{:?}; {:?}",
-            other.err(),
-            session::take_failure_detail()
-        )),
+        other => Err(format!("{:?}; {:?}", other.err(), session::take_failure_detail())),
     }
 }
 
@@ -9448,62 +6909,27 @@ fn a_hole_run_on_above_the_top_a_hair_inside_an_extruded_splines_seam_is_cut() {
         };
         let (phi1, phi2) = (angle(t1), angle(t2));
         let along_curve = bezier_green(last_piece, t1, t2);
-        let along_arc = 0.5
-            * (r * r * (phi1 - phi2)
-                + r * (c[0] * (det::sin(phi1) - det::sin(phi2))
-                    - c[1] * (det::cos(phi1) - det::cos(phi2))));
+        let along_arc = 0.5 * (r * r * (phi1 - phi2) + r * (c[0] * (det::sin(phi1) - det::sin(phi2)) - c[1] * (det::cos(phi1) - det::cos(phi2))));
         let lens = (along_curve + along_arc).abs();
         let want = 2.0 * area - (PI * r * r - lens);
-        let part = extrude(
-            std::slice::from_ref(&outline),
-            [0.0, 0.0, 1.0],
-            2.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+        let part = extrude(std::slice::from_ref(&outline), [0.0, 0.0, 1.0], 2.0, 0.0, DraftCorner::Curvature, true).unwrap();
         // the hole command's tool: its circle (seam at 0.613 rad) extruded from the hole's
         // depth to 0.1 above the top
         let (s, co) = det::sin_cos(0.613);
-        let circle = Curve::Arc {
-            center: [c[0], 0.0, 1.0],
-            axis: [0.0, 0.0, 1.0],
-            reference: [co, s, 0.0],
-            radius: r,
-            start: 0.0,
-            end: TAU,
-        };
-        let hole = extrude(
-            &[circle],
-            [0.0, 0.0, 1.0],
-            1.1,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+        let circle = Curve::Arc { center: [c[0], 0.0, 1.0], axis: [0.0, 0.0, 1.0], reference: [co, s, 0.0], radius: r, start: 0.0, end: TAU };
+        let hole = extrude(&[circle], [0.0, 0.0, 1.0], 1.1, 0.0, DraftCorner::Curvature, true).unwrap();
         // as the design keeps them: each body read back from its record (the spline wall a
         // B-spline net, linear along the extrusion)
-        let stored = |b: Body| {
-            Body::from_record(&b.to_record().unwrap().0, true)
-                .unwrap()
-                .0
-        };
+        let stored = |b: Body| Body::from_record(&b.to_record().unwrap().0, true).unwrap().0;
         let (part, hole) = (stored(part), stored(hole));
-        let cut = boolean(part, hole, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("{w}: {e}"))
-            .unwrap();
+        let cut = boolean(part, hole, BooleanOp::Subtract).unwrap_or_else(|e| panic!("{w}: {e}")).unwrap();
         let report = cut.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{w}: {}", report.text);
         assert_eq!(cut.solid_count().unwrap(), 1, "{w}");
         let (l1, _) = bezier_at(last_piece, t2);
         let wall = w * det::hypot(2.0 - l1[0], l1[1]) + 1e-9;
         let v = cut.volume(1e-11).unwrap();
-        assert!(
-            (v - want).abs() <= wall,
-            "{w}: volume {v}, closed form {want}, wall {wall}"
-        );
+        assert!((v - want).abs() <= wall, "{w}: volume {v}, closed form {want}, wall {wall}");
         // moved out, more of the bore lies past the outline: the body keeps more
         assert!(v > last || last.is_infinite(), "{w}: {v} after {last}");
         last = v;
@@ -9536,24 +6962,9 @@ fn a_part_a_thousandth_across_keeps_features_a_hundredth_of_it_apart() {
         }
         None => failures.push(format!("{what}: empty, want V {v:e}")),
     };
-    expect(
-        "cut",
-        boolean(cube(), raised(), BooleanOp::Subtract).unwrap(),
-        s * s * h,
-        2.0 * s * s + 4.0 * s * h,
-    );
-    expect(
-        "common",
-        boolean(cube(), raised(), BooleanOp::Intersect).unwrap(),
-        s * s * (s - h),
-        2.0 * s * s + 4.0 * s * (s - h),
-    );
-    expect(
-        "union",
-        boolean(cube(), raised(), BooleanOp::Union).unwrap(),
-        s * s * (s + h),
-        2.0 * s * s + 4.0 * s * (s + h),
-    );
+    expect("cut", boolean(cube(), raised(), BooleanOp::Subtract).unwrap(), s * s * h, 2.0 * s * s + 4.0 * s * h);
+    expect("common", boolean(cube(), raised(), BooleanOp::Intersect).unwrap(), s * s * (s - h), 2.0 * s * s + 4.0 * s * (s - h));
+    expect("union", boolean(cube(), raised(), BooleanOp::Union).unwrap(), s * s * (s + h), 2.0 * s * s + 4.0 * s * (s + h));
     let r = s / 2.0;
     let cylinder = |z: f64| solidcore_ops::make_cylinder([0.0, 0.0, z], r, s).unwrap();
     expect(
@@ -9571,13 +6982,7 @@ fn a_part_a_thousandth_across_keeps_features_a_hundredth_of_it_apart() {
 fn the_size_rule_leaves_a_part_of_normal_size_at_the_default_tolerance() {
     let s = 1.5;
     let h = s / 100.0;
-    let b = boolean(
-        make_box([0.0; 3], [s; 3]).unwrap(),
-        make_box([0.0, 0.0, h], [s; 3]).unwrap(),
-        BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
+    let b = boolean(make_box([0.0; 3], [s; 3]).unwrap(), make_box([0.0, 0.0, h], [s; 3]).unwrap(), BooleanOp::Subtract).unwrap().unwrap();
     let (record, _) = b.to_record().unwrap();
     assert_eq!(record.tolerance, 2e-5);
     assert!(((b.volume(1e-10).unwrap()) - s * s * h).abs() <= 1e-12);
@@ -9598,14 +7003,8 @@ fn a_turned_concave_neck_rod_joins_its_bored_ring() {
         let t = (degrees - 5.0).to_radians();
         let at = |x: f64, y: f64| {
             v(
-                (35.0 + (x - 35.0) * det::cos(t) - y * det::sin(t))
-                    .mul_add(1e6, 0.0)
-                    .round()
-                    / 1e6,
-                ((x - 35.0) * det::sin(t) + y * det::cos(t))
-                    .mul_add(1e6, 0.0)
-                    .round()
-                    / 1e6,
+                (35.0 + (x - 35.0) * det::cos(t) - y * det::sin(t)).mul_add(1e6, 0.0).round() / 1e6,
+                ((x - 35.0) * det::sin(t) + y * det::cos(t)).mul_add(1e6, 0.0).round() / 1e6,
             )
         };
         let a = at(30.954185, -4.430732);
@@ -9617,29 +7016,15 @@ fn a_turned_concave_neck_rod_joins_its_bored_ring() {
         // The arc through a, m and b, from the kernel's three-point circle.
         let arc = |a: Vec2, m: Vec2, b: Vec2| {
             let p = |q: Vec2| solidcore::geom::vector3d::Vec3::new(q.x, q.y, 0.0);
-            let circle =
-                solidcore::geom::geom_utility::p1::circle_from_3_points(p(a), p(m), p(b), 2, false)
-                    .unwrap();
+            let circle = solidcore::geom::geom_utility::p1::circle_from_3_points(p(a), p(m), p(b), 2, false).unwrap();
             let (x, y) = (circle.x_axis, circle.y_axis);
-            let turn = if x.x * y.y - x.y * y.x > 0.0 {
-                1.0
-            } else {
-                -1.0
-            };
+            let turn = if x.x * y.y - x.y * y.x > 0.0 { 1.0 } else { -1.0 };
             let center = v(circle.center.x, circle.center.y);
             let radius = circle.radius;
             let start = det::atan2(x.y, x.x);
             let sweep = turn * (circle.domain.max() - circle.domain.min()).to_radians();
             let area = (cross(center, v(b.x - a.x, b.y - a.y)) + radius * radius * sweep) / 2.0;
-            (
-                Seg2::Arc {
-                    center,
-                    radius,
-                    start,
-                    sweep,
-                },
-                area,
-            )
+            (Seg2::Arc { center, radius, start, sweep }, area)
         };
         let (ab, sab) = arc(a, at(40.977168, 0.522934), b);
         let (bc, sbc) = arc(b, at(28.373866, 2.058865), c);
@@ -9655,55 +7040,30 @@ fn a_turned_concave_neck_rod_joins_its_bored_ring() {
         let area = sab + sbc + sfa + (cross(c, d) + cross(d, e) + cross(e, f)) / 2.0;
         let center = v(35.0, 0.0);
         let rod = Region2 {
-            outer: Loop2 {
-                segs: vec![
-                    ab,
-                    bc,
-                    Seg2::Line { a: c, b: d },
-                    Seg2::Line { a: d, b: e },
-                    Seg2::Line { a: e, b: f },
-                    fa,
-                ],
-            },
+            outer: Loop2 { segs: vec![ab, bc, Seg2::Line { a: c, b: d }, Seg2::Line { a: d, b: e }, Seg2::Line { a: e, b: f }, fa] },
             holes: vec![Loop2::circle(center, 4.0)],
         };
-        let ring = Region2 {
-            outer: Loop2::circle(center, 6.0),
-            holes: vec![Loop2::circle(center, 4.0)],
-        };
+        let ring = Region2 { outer: Loop2::circle(center, 6.0), holes: vec![Loop2::circle(center, 4.0)] };
         let rod = extrude_planar_regions(&Plane::XY, &[rod], -2.5, 2.5).unwrap();
         let ring = extrude_planar_regions(&Plane::XY, &[ring], -3.175, -2.5).unwrap();
-        let joined = boolean(round_tripped(&rod), round_tripped(&ring), BooleanOp::Union)
-            .unwrap_or_else(|e| panic!("{degrees} degrees: {e:?}"))
-            .unwrap();
+        let joined =
+            boolean(round_tripped(&rod), round_tripped(&ring), BooleanOp::Union).unwrap_or_else(|e| panic!("{degrees} degrees: {e:?}")).unwrap();
         let report = joined.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{degrees} degrees: {}", report.text);
         assert!(joined.is_manifold_solid().unwrap());
         assert_eq!(joined.solid_count().unwrap(), 1);
         let want = 5.0 * (area - 16.0 * PI) + 0.675 * 20.0 * PI;
         let got = volume(&joined);
-        assert!(
-            (got - want).abs() < 1e-7 * want,
-            "{degrees} degrees: {got} vs {want}"
-        );
+        assert!((got - want).abs() < 1e-7 * want, "{degrees} degrees: {got} vs {want}");
         // Every vertex lies on the rod's top or bottom plane or the ring's bottom plane, and
         // outside the shared 4 mm bore.
         let (_, brep) = common::kernel_copy(&joined);
         for id in brep.vertices().ids() {
             let p = brep.vertex(id).unwrap().point;
-            let plane = [2.5, -2.5, -3.175]
-                .iter()
-                .map(|z| (p.z - z).abs())
-                .fold(f64::INFINITY, f64::min);
-            assert!(
-                plane < 1e-9,
-                "{degrees} degrees: vertex {p:?} is off the planes"
-            );
+            let plane = [2.5, -2.5, -3.175].iter().map(|z| (p.z - z).abs()).fold(f64::INFINITY, f64::min);
+            assert!(plane < 1e-9, "{degrees} degrees: vertex {p:?} is off the planes");
             let from_axis = det::hypot(p.x - 35.0, p.y);
-            assert!(
-                from_axis > 4.0 - 1e-9,
-                "{degrees} degrees: vertex {p:?} is inside the bore"
-            );
+            assert!(from_axis > 4.0 - 1e-9, "{degrees} degrees: vertex {p:?} is inside the bore");
         }
         // Faces (13): planes for the rod's top and bottom, the ring's bottom and the three
         // straight sides; cylinders for the two R6 neck arcs, the R6 end round above the ring,
@@ -9724,16 +7084,8 @@ fn a_turned_concave_neck_rod_joins_its_bored_ring() {
         let [faces, edges, vertices] = joined.counts().unwrap();
         assert_eq!(faces, 13, "{degrees} degrees: faces");
         assert_eq!(loops, 15, "{degrees} degrees: loops");
-        assert_eq!(
-            vertices + 2 * faces,
-            edges + loops,
-            "{degrees} degrees: V - E + 2F - L must be 0"
-        );
-        assert_eq!(
-            [edges, vertices],
-            [31, 20],
-            "{degrees} degrees: edges and vertices"
-        );
+        assert_eq!(vertices + 2 * faces, edges + loops, "{degrees} degrees: V - E + 2F - L must be 0");
+        assert_eq!([edges, vertices], [31, 20], "{degrees} degrees: edges and vertices");
         // Where the curved faces are: every cylinder is upright; the bore's two halves (r = 4),
         // the end round and the ring's two halves (r = 6) are on the bore's axis; the two R6
         // neck arcs touch the end round from outside, so their axes are 12 mm from it (the
@@ -9745,25 +7097,13 @@ fn a_turned_concave_neck_rod_joins_its_bored_ring() {
                 Surface::Cylinder { frame, radius } => {
                     let [x, y] = [frame.x_axis, frame.y_axis];
                     let axis_z = x[0] * y[1] - x[1] * y[0];
-                    assert!(
-                        (axis_z.abs() - 1.0).abs() < 1e-9,
-                        "{degrees} degrees: a cylinder is not vertical"
-                    );
+                    assert!((axis_z.abs() - 1.0).abs() < 1e-9, "{degrees} degrees: a cylinder is not vertical");
                     let from_bore = det::hypot(frame.origin[0] - 35.0, frame.origin[1]);
                     if from_bore > 1.0 {
-                        let on_a_neck = necks.iter().any(|n| {
-                            det::hypot(frame.origin[0] - n.x, frame.origin[1] - n.y) < 1e-4
-                        });
-                        assert!(
-                            on_a_neck,
-                            "{degrees} degrees: a cylinder's axis at {:?} is on neither neck arc's center",
-                            frame.origin
-                        );
+                        let on_a_neck = necks.iter().any(|n| det::hypot(frame.origin[0] - n.x, frame.origin[1] - n.y) < 1e-4);
+                        assert!(on_a_neck, "{degrees} degrees: a cylinder's axis at {:?} is on neither neck arc's center", frame.origin);
                     }
-                    cylinders.push([
-                        (radius * 1e4).round() / 1e4,
-                        (from_bore * 1e4).round() / 1e4,
-                    ]);
+                    cylinders.push([(radius * 1e4).round() / 1e4, (from_bore * 1e4).round() / 1e4]);
                 }
                 Surface::Plane { .. } | Surface::PlaneThrough { .. } => planes += 1,
                 other => panic!("{degrees} degrees: unexpected surface {other:?}"),
@@ -9772,25 +7112,14 @@ fn a_turned_concave_neck_rod_joins_its_bored_ring() {
         cylinders.sort_by(|a, b| a.partial_cmp(b).unwrap());
         assert_eq!(
             cylinders,
-            [
-                [4.0, 0.0],
-                [4.0, 0.0],
-                [6.0, 0.0],
-                [6.0, 0.0],
-                [6.0, 0.0],
-                [6.0, 12.0],
-                [6.0, 12.0],
-            ],
+            [[4.0, 0.0], [4.0, 0.0], [6.0, 0.0], [6.0, 0.0], [6.0, 0.0], [6.0, 12.0], [6.0, 12.0],],
             "{degrees} degrees: cylinders as [radius, distance of the axis from the bore's]"
         );
         assert_eq!(planes, 6, "{degrees} degrees: planes");
         counts.push([faces, edges, vertices]);
     }
     // Turning the outline about the bore's axis changes no face, edge or vertex.
-    assert_eq!(
-        counts[0], counts[1],
-        "faces, edges and vertices at 5 and 30 degrees"
-    );
+    assert_eq!(counts[0], counts[1], "faces, edges and vertices at 5 and 30 degrees");
 }
 
 /// The arc of a sketch through `p`, `m` and `q` (in that order) in the plane through `o`
@@ -9803,11 +7132,7 @@ fn arc3(o: [f64; 3], ex: [f64; 3], ey: [f64; 3], p: [f64; 2], m: [f64; 2], q: [f
     let (a2, b2, c2) = (ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy);
     let ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
     let uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
-    let n = [
-        ex[1] * ey[2] - ex[2] * ey[1],
-        ex[2] * ey[0] - ex[0] * ey[2],
-        ex[0] * ey[1] - ex[1] * ey[0],
-    ];
+    let n = [ex[1] * ey[2] - ex[2] * ey[1], ex[2] * ey[0] - ex[0] * ey[2], ex[0] * ey[1] - ex[1] * ey[0]];
     // counter-clockwise in the sketch when d > 0: about n; else about -n, angles negated
     let s = d.signum();
     let angle = |x: f64, y: f64| s * det::atan2(y - uy, x - ux);
@@ -9840,11 +7165,7 @@ fn round_corner(p: [f64; 2], q: [f64; 2], r: [f64; 2], rad: f64) -> [[f64; 2]; 3
     let b = [u[0] + v[0], u[1] + v[1]];
     let lb = det::hypot(b[0], b[1]);
     let dc = rad / det::sin(half);
-    [
-        [q[0] + b[0] / lb * dc, q[1] + b[1] / lb * dc],
-        [q[0] + u[0] * t, q[1] + u[1] * t],
-        [q[0] + v[0] * t, q[1] + v[1] * t],
-    ]
+    [[q[0] + b[0] / lb * dc, q[1] + b[1] / lb * dc], [q[0] + u[0] * t, q[1] + u[1] * t], [q[0] + v[0] * t, q[1] + v[1] * t]]
 }
 
 /// The paddle of #25966: the side profile (y, z) (0, 0), (0, 6.58), (1.6, 6.58), (3.2, 2)
@@ -9860,10 +7181,7 @@ fn crowned_paddle_blank() -> Body {
     let mut from = corners[0];
     for (i, rad) in [(1, 0.6), (2, 0.4), (3, 0.4)] {
         let [c, a, b] = round_corner(corners[i - 1], corners[i], corners[(i + 1) % 4], rad);
-        profile.push(Curve::Line {
-            start: at(from),
-            end: at(a),
-        });
+        profile.push(Curve::Line { start: at(from), end: at(a) });
         // the round's middle, on its bisector
         let (mx, my) = (corners[i][0] - c[0], corners[i][1] - c[1]);
         let l = det::hypot(mx, my);
@@ -9871,19 +7189,8 @@ fn crowned_paddle_blank() -> Body {
         profile.push(arc3(o, ex, ey, a, mid, b));
         from = b;
     }
-    profile.push(Curve::Line {
-        start: at(from),
-        end: at(corners[0]),
-    });
-    extrude(
-        &profile,
-        [1.0, 0.0, 0.0],
-        2.0 * pw,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap()
+    profile.push(Curve::Line { start: at(from), end: at(corners[0]) });
+    extrude(&profile, [1.0, 0.0, 0.0], 2.0 * pw, 0.0, DraftCorner::Curvature, true).unwrap()
 }
 
 /// The crown of #25966: a front profile (x, z) in the plane y = -0.5, a little wider than the
@@ -9894,19 +7201,10 @@ fn crown(lift: f64) -> Body {
     let (top, pw, w) = (6.58, 2.23, 2.24);
     let (o, ex, ey) = ([0.0, -0.5, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
     let at = |p: [f64; 2]| [p[0], -0.5, p[1]];
-    let half = [
-        [pw, 4.69],
-        [1.81, 5.52],
-        [1.8, 5.88],
-        [1.39, 6.24],
-        [0.78, 6.48],
-    ];
+    let half = [[pw, 4.69], [1.81, 5.52], [1.8, 5.88], [1.39, 6.24], [0.78, 6.48]];
     let mir = |p: [f64; 2]| [-p[0], p[1]];
     let pk = [0.0, top + lift];
-    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
-        start: at(a),
-        end: at(b),
-    };
+    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line { start: at(a), end: at(b) };
     let profile = vec![
         line([-w, -1.0], [w, -1.0]),
         line([w, -1.0], [w, 4.69]),
@@ -9919,15 +7217,7 @@ fn crown(lift: f64) -> Body {
         line(mir(half[0]), [-w, 4.69]),
         line([-w, 4.69], [-w, -1.0]),
     ];
-    extrude(
-        &profile,
-        [0.0, 1.0, 0.0],
-        5.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap()
+    extrude(&profile, [0.0, 1.0, 0.0], 5.0, 0.0, DraftCorner::Curvature, true).unwrap()
 }
 
 /// A paddle crowned by intersecting it with a chain of 3-point arcs whose peak lies exactly on
@@ -9944,13 +7234,7 @@ fn crown(lift: f64) -> Body {
 fn a_crown_whose_peak_touches_a_paddles_flat_top_intersects_it() {
     all_fixes();
     let (top, pw) = (6.58_f64, 2.23_f64);
-    let half = [
-        [pw, 4.69],
-        [1.81, 5.52],
-        [1.8, 5.88],
-        [1.39, 6.24],
-        [0.78, 6.48],
-    ];
+    let half = [[pw, 4.69], [1.81, 5.52], [1.8, 5.88], [1.39, 6.24], [0.78, 6.48]];
     let expected = |lift: f64| {
         // the circle (centre, radius) through three points of the sketch
         let circle = |[ax, ay]: [f64; 2], [bx, by]: [f64; 2], [cx, cy]: [f64; 2]| {
@@ -9960,11 +7244,8 @@ fn a_crown_whose_peak_touches_a_paddles_flat_top_intersects_it() {
             let uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
             (ux, uy, det::hypot(ax - ux, ay - uy))
         };
-        let arcs = [
-            circle(half[0], half[1], half[2]),
-            circle(half[2], half[3], half[4]),
-            circle(half[4], [0.0, top + lift], [-half[4][0], half[4][1]]),
-        ];
+        let arcs =
+            [circle(half[0], half[1], half[2]), circle(half[2], half[3], half[4]), circle(half[4], [0.0, top + lift], [-half[4][0], half[4][1]])];
         // the crown's half width at z: each arc's point of that height nearer the sketch's
         // previous point (the arcs are graphs over z between their ends)
         let crown_x = |z: f64| -> f64 {
@@ -9977,11 +7258,7 @@ fn a_crown_whose_peak_touches_a_paddles_flat_top_intersects_it() {
                     let s = (r * r - (z - cz) * (z - cz)).max(0.0).sqrt();
                     let near = half[2 * i][0];
                     let (a, b) = (cx + s, cx - s);
-                    return if (a - near).abs() < (b - near).abs() {
-                        a
-                    } else {
-                        b
-                    };
+                    return if (a - near).abs() < (b - near).abs() { a } else { b };
                 }
             }
             0.0
@@ -9991,15 +7268,9 @@ fn a_crown_whose_peak_touches_a_paddles_flat_top_intersects_it() {
             round_corner([0.0, top], [1.6, top], [3.2, 2.0], 0.4),
             round_corner([1.6, top], [3.2, 2.0], [0.0, 0.0], 0.6),
         ];
-        let arc_y = |c: [f64; 2], r: f64, z: f64, sign: f64| {
-            c[0] + sign * (r * r - (z - c[1]) * (z - c[1])).max(0.0).sqrt()
-        };
+        let arc_y = |c: [f64; 2], r: f64, z: f64, sign: f64| c[0] + sign * (r * r - (z - c[1]) * (z - c[1])).max(0.0).sqrt();
         let left = |z: f64| {
-            if z <= f1[0][1] {
-                0.0
-            } else {
-                arc_y(f1[0], 0.4, z, -1.0)
-            }
+            if z <= f1[0][1] { 0.0 } else { arc_y(f1[0], 0.4, z, -1.0) }
         };
         let right = |z: f64| {
             if z >= f2[2][1] {
@@ -10013,9 +7284,7 @@ fn a_crown_whose_peak_touches_a_paddles_flat_top_intersects_it() {
             }
         };
         let f = |z: f64| (right(z) - left(z)) * 2.0 * crown_x(z).min(pw);
-        let mut breaks = vec![
-            0.0, f3[2][1], f3[1][1], f2[2][1], f1[0][1], half[0][1], half[2][1], half[4][1], top,
-        ];
+        let mut breaks = vec![0.0, f3[2][1], f3[1][1], f2[2][1], f1[0][1], half[0][1], half[2][1], half[4][1], top];
         breaks.sort_by(f64::total_cmp);
         let v = |h: f64| -> f64 { breaks.windows(2).map(|w| tanh_sinh(f, w[0], w[1], h)).sum() };
         let (coarse, fine) = (v(1.0 / 32.0), v(1.0 / 64.0));
@@ -10058,11 +7327,7 @@ fn a_ring_joined_on_a_disc_overlapping_it_by_a_hair_is_one_body() {
     all_fixes();
     let circle = |r: f64, up: bool| Curve::Arc {
         center: [0.0; 3],
-        axis: if up {
-            [0.0, 0.0, 1.0]
-        } else {
-            [0.0, 0.0, -1.0]
-        },
+        axis: if up { [0.0, 0.0, 1.0] } else { [0.0, 0.0, -1.0] },
         reference: [1.0, 0.0, 0.0],
         radius: r,
         start: if up { 0.0 } else { -TAU },
@@ -10072,59 +7337,27 @@ fn a_ring_joined_on_a_disc_overlapping_it_by_a_hair_is_one_body() {
     // (the issue's Ø20 disc 8 thick with a Ø20/Ø14 ring 9 tall, and its Ø152/Ø114 pair)
     for (r, ri, h, rh) in [(10.0, 7.0, 8.0, 9.0), (76.0, 57.0, 8.0, 9.0)] {
         for overlap in [0.0, 1e-4, 1e-3, 5e-3, 1e-2, 2e-2, 0.1, 1.0] {
-            let disc = extrude(
-                &[circle(r, true)],
-                [0.0, 0.0, 1.0],
-                h,
-                0.0,
-                DraftCorner::Curvature,
-                true,
-            )
-            .unwrap();
-            let ring = extrude(
-                &[circle(r, true), circle(ri, false)],
-                [0.0, 0.0, 1.0],
-                rh,
-                0.0,
-                DraftCorner::Curvature,
-                true,
-            )
-            .unwrap();
-            ring.transform(&[
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, h - overlap, 1.0],
-            ])
-            .unwrap();
+            let disc = extrude(&[circle(r, true)], [0.0, 0.0, 1.0], h, 0.0, DraftCorner::Curvature, true).unwrap();
+            let ring = extrude(&[circle(r, true), circle(ri, false)], [0.0, 0.0, 1.0], rh, 0.0, DraftCorner::Curvature, true).unwrap();
+            ring.transform(&[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, h - overlap, 1.0]]).unwrap();
             let want = PI * r * r * h + PI * (r * r - ri * ri) * (rh - overlap);
             match boolean(disc, ring, BooleanOp::Union) {
                 Ok(Some(u)) => {
                     let report = u.check(CheckLevel::All).unwrap();
                     if !report.is_valid() {
-                        failures.push(format!(
-                            "r {r} overlap {overlap}: not valid: {}",
-                            report.text
-                        ));
+                        failures.push(format!("r {r} overlap {overlap}: not valid: {}", report.text));
                     }
                     if u.solid_count().unwrap() != 1 {
-                        failures.push(format!(
-                            "r {r} overlap {overlap}: {} solids",
-                            u.solid_count().unwrap()
-                        ));
+                        failures.push(format!("r {r} overlap {overlap}: {} solids", u.solid_count().unwrap()));
                     }
                     let b = u.to_record().unwrap().0;
                     let counts = [b.faces.len(), b.edges.len(), b.vertices.len()];
                     if counts != [5, 6, 4] {
-                        failures.push(format!(
-                            "r {r} overlap {overlap}: faces, edges, vertices {counts:?}"
-                        ));
+                        failures.push(format!("r {r} overlap {overlap}: faces, edges, vertices {counts:?}"));
                     }
                     let v = volume(&u);
                     if (v - want).abs() > 1e-6 * want {
-                        failures.push(format!(
-                            "r {r} overlap {overlap}: V {v}, closed form {want}"
-                        ));
+                        failures.push(format!("r {r} overlap {overlap}: V {v}, closed form {want}"));
                     }
                 }
                 other => failures.push(format!("r {r} overlap {overlap}: {other:?}")),
@@ -10152,15 +7385,7 @@ fn cone_cut_flat_through_its_rim() -> Body {
         l([150.0, 250.0, -10.0], [-150.0, 250.0, -10.0]),
         l([-150.0, 250.0, -10.0], [-150.0, 50.0, -10.0]),
     ];
-    let block = extrude(
-        &block,
-        [0.0, 0.0, 1.0],
-        120.0,
-        0.0,
-        DraftCorner::default(),
-        true,
-    )
-    .unwrap();
+    let block = extrude(&block, [0.0, 0.0, 1.0], 120.0, 0.0, DraftCorner::default(), true).unwrap();
     boolean(cone, block, BooleanOp::Subtract).unwrap().unwrap()
 }
 
@@ -10168,8 +7393,8 @@ fn cone_cut_flat_through_its_rim() -> Body {
 #[test]
 #[allow(clippy::disallowed_methods)] // the closed-form reference point
 fn plane_touching_a_cone_rim_keeps_its_exact_hyperbola() {
-    use solidcore::query::api_queries::edge_closest_point;
     use solidcore::Vec3;
+    use solidcore::query::api_queries::edge_closest_point;
 
     all_fixes();
     let cone = make_cone([0.0; 3], 100.0, 50.0, 100.0).unwrap();
@@ -10186,10 +7411,7 @@ fn plane_touching_a_cone_rim_keeps_its_exact_hyperbola() {
         let nearest = edge_closest_point(&k, &brep, edge, q).unwrap();
         distance = distance.min(nearest.closest.distance);
     }
-    assert!(
-        distance <= 1e-12,
-        "exact plane/cone midpoint miss: {distance:e} mm"
-    );
+    assert!(distance <= 1e-12, "exact plane/cone midpoint miss: {distance:e} mm");
 }
 
 /// The material outside a round of radius `r` in the corner between the planes `y = 50` and
@@ -10198,32 +7420,11 @@ fn plane_touching_a_cone_rim_keeps_its_exact_hyperbola() {
 fn corner_round_bar(r: f64) -> Body {
     let half = 7500.0_f64.sqrt() + r;
     let section = [
-        Curve::Line {
-            start: [-half, 50.0, 100.0],
-            end: [-half, 50.0, 100.0 - r],
-        },
-        Curve::Arc {
-            center: [-half, 50.0 - r, 100.0 - r],
-            axis: [1.0, 0.0, 0.0],
-            reference: [0.0, 1.0, 0.0],
-            radius: r,
-            start: 0.0,
-            end: PI / 2.0,
-        },
-        Curve::Line {
-            start: [-half, 50.0 - r, 100.0],
-            end: [-half, 50.0, 100.0],
-        },
+        Curve::Line { start: [-half, 50.0, 100.0], end: [-half, 50.0, 100.0 - r] },
+        Curve::Arc { center: [-half, 50.0 - r, 100.0 - r], axis: [1.0, 0.0, 0.0], reference: [0.0, 1.0, 0.0], radius: r, start: 0.0, end: PI / 2.0 },
+        Curve::Line { start: [-half, 50.0 - r, 100.0], end: [-half, 50.0, 100.0] },
     ];
-    extrude(
-        &section,
-        [1.0, 0.0, 0.0],
-        2.0 * half,
-        0.0,
-        DraftCorner::default(),
-        true,
-    )
-    .unwrap()
+    extrude(&section, [1.0, 0.0, 0.0], 2.0 * half, 0.0, DraftCorner::default(), true).unwrap()
 }
 
 /// solidcraft#26813: the bar's cylinder is tangent to the body's flat along a line that
@@ -10238,21 +7439,13 @@ fn corner_round_bar(r: f64) -> Body {
 fn a_cut_tangent_to_a_flat_at_a_point_of_its_spline_outline_makes_one_vertex_there() {
     all_fixes();
     let mut wrong = Vec::new();
-    for (r, removed) in [
-        (3.75, 65.565_344_066_228),
-        (4.0, 77.030_701_699_097),
-        (5.0, 134.464_871_349_726),
-    ] {
+    for (r, removed) in [(3.75, 65.565_344_066_228), (4.0, 77.030_701_699_097), (5.0, 134.464_871_349_726)] {
         let body = cone_cut_flat_through_its_rim();
         let before = volume(&body);
         let cut = match boolean(body, corner_round_bar(r), BooleanOp::Subtract) {
             Ok(Some(cut)) => cut,
             other => {
-                wrong.push(format!(
-                    "radius {r}: {:?} ({:?})",
-                    other.err(),
-                    session::take_failure_detail()
-                ));
+                wrong.push(format!("radius {r}: {:?} ({:?})", other.err(), session::take_failure_detail()));
                 continue;
             }
         };
@@ -10275,15 +7468,13 @@ fn a_cut_tangent_to_a_flat_at_a_point_of_its_spline_outline_makes_one_vertex_the
 #[test]
 #[allow(clippy::disallowed_methods)] // the test's operand geometry, not ops computing it
 fn exact_contact_coincident_wavy_bspline_loft_vs_overlap() {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     all_fixes();
 
-    let z_bot = |x: f64, y: f64| -> f64 {
-        48.0 + 3.0 * det::sin(x / 20.0) + 2.5 * det::cos(y / 18.0) + 1.2 * det::sin((x + y) / 25.0)
-    };
+    let z_bot = |x: f64, y: f64| -> f64 { 48.0 + 3.0 * det::sin(x / 20.0) + 2.5 * det::cos(y / 18.0) + 1.2 * det::sin((x + y) / 25.0) };
 
     let make_spline = |x: f64, z_fn: &dyn Fn(f64, f64) -> f64, reverse: bool| -> Curve {
         let mut pts: Vec<[f64; 4]> = (0..7)
@@ -10295,11 +7486,7 @@ fn exact_contact_coincident_wavy_bspline_loft_vs_overlap() {
         if reverse {
             pts.reverse();
         }
-        Curve::Nurbs {
-            degree: 3,
-            points: pts,
-            knots: vec![0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0],
-        }
+        Curve::Nurbs { degree: 3, points: pts, knots: vec![0.0, 0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0, 1.0] }
     };
 
     let build_loft = |z_lo: &dyn Fn(f64, f64) -> f64, z_hi: &dyn Fn(f64, f64) -> f64| -> Body {
@@ -10308,15 +7495,9 @@ fn exact_contact_coincident_wavy_bspline_loft_vs_overlap() {
                 let x = -45.0 + 90.0 * f64::from(k) / 18.0;
                 vec![
                     make_spline(x, z_lo, false),
-                    Curve::Line {
-                        start: [x, 45.0, z_lo(x, 45.0)],
-                        end: [x, 45.0, z_hi(x, 45.0)],
-                    },
+                    Curve::Line { start: [x, 45.0, z_lo(x, 45.0)], end: [x, 45.0, z_hi(x, 45.0)] },
                     make_spline(x, z_hi, true),
-                    Curve::Line {
-                        start: [x, -45.0, z_hi(x, -45.0)],
-                        end: [x, -45.0, z_lo(x, -45.0)],
-                    },
+                    Curve::Line { start: [x, -45.0, z_hi(x, -45.0)], end: [x, -45.0, z_lo(x, -45.0)] },
                 ]
             })
             .collect();
@@ -10325,11 +7506,7 @@ fn exact_contact_coincident_wavy_bspline_loft_vs_overlap() {
 
     let circle = |r: f64, up: bool| Curve::Arc {
         center: [0.0; 3],
-        axis: if up {
-            [0.0, 0.0, 1.0]
-        } else {
-            [0.0, 0.0, -1.0]
-        },
+        axis: if up { [0.0, 0.0, 1.0] } else { [0.0, 0.0, -1.0] },
         reference: [1.0, 0.0, 0.0],
         radius: r,
         start: if up { 0.0 } else { -TAU },
@@ -10337,15 +7514,7 @@ fn exact_contact_coincident_wavy_bspline_loft_vs_overlap() {
     };
 
     let make_collar = |r_out: f64, r_in: f64, height: f64| -> Body {
-        extrude(
-            &[circle(r_out, true), circle(r_in, false)],
-            [0.0, 0.0, 1.0],
-            height,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
+        extrude(&[circle(r_out, true), circle(r_in, false)], [0.0, 0.0, 1.0], height, 0.0, DraftCorner::Curvature, true).unwrap()
     };
 
     let run_checked = |label: &str, f: Box<dyn FnOnce() -> Result<Option<Body>, Error>>| -> f64 {
@@ -10370,17 +7539,9 @@ fn exact_contact_coincident_wavy_bspline_loft_vs_overlap() {
         let body = res
             .unwrap_or_else(|e| panic!("exact wavy loft [{label}] failed: {e:?}"))
             .unwrap_or_else(|| panic!("exact wavy loft [{label}] returned empty body"));
-        assert_eq!(
-            body.solid_count().unwrap(),
-            1,
-            "exact wavy loft [{label}] solid count"
-        );
+        assert_eq!(body.solid_count().unwrap(), 1, "exact wavy loft [{label}] solid count");
         let check = body.check(CheckLevel::All).unwrap();
-        assert!(
-            check.is_valid(),
-            "exact wavy loft [{label}] invalid body: {}",
-            check.text
-        );
+        assert!(check.is_valid(), "exact wavy loft [{label}] invalid body: {}", check.text);
         volume(&body)
     };
 
@@ -10391,64 +7552,27 @@ fn exact_contact_coincident_wavy_bspline_loft_vs_overlap() {
     // 1. Untrimmed exact-contact wavy slabs (`Delta == 0`) vs `+0.3 mm` overlap baseline.
     let lower_ov = build_loft(&z_bot, &z_mid_overlap);
     let upper_ov = build_loft(&z_mid, &z_hi);
-    let slab_ref_vol = run_checked(
-        "overlap_0_3mm/slab_join",
-        Box::new(move || boolean(lower_ov, upper_ov, BooleanOp::Union)),
-    );
+    let slab_ref_vol = run_checked("overlap_0_3mm/slab_join", Box::new(move || boolean(lower_ov, upper_ov, BooleanOp::Union)));
 
     let lower = build_loft(&z_bot, &z_mid);
     let upper = build_loft(&z_mid, &z_hi);
     let want_slab_vol = volume(&lower) + volume(&upper);
-    let slab_exact_vol = run_checked(
-        "exact_contact_0mm/slab_join",
-        Box::new(move || boolean(lower, upper, BooleanOp::Union)),
-    );
+    let slab_exact_vol = run_checked("exact_contact_0mm/slab_join", Box::new(move || boolean(lower, upper, BooleanOp::Union)));
     assert!(
-        (slab_exact_vol - want_slab_vol).abs() <= 1e-5 * want_slab_vol
-            && (slab_exact_vol - slab_ref_vol).abs() <= 1e-4 * slab_ref_vol,
+        (slab_exact_vol - want_slab_vol).abs() <= 1e-5 * want_slab_vol && (slab_exact_vol - slab_ref_vol).abs() <= 1e-4 * slab_ref_vol,
         "slab volume {slab_exact_vol} vs exact sum {want_slab_vol} / overlap ref {slab_ref_vol}"
     );
 
     // 2. Trimmed annular wavy collars meeting on the exact wavy B-spline face (`Delta == 0`)
     //    vs `+0.3 mm` overlap baseline.
-    let ring_lo_ov = boolean(
-        build_loft(&z_bot, &z_mid_overlap),
-        make_collar(40.0, 34.0, 80.0),
-        BooleanOp::Intersect,
-    )
-    .unwrap()
-    .unwrap();
-    let ring_hi_ov = boolean(
-        build_loft(&z_mid, &z_hi),
-        make_collar(40.0, 34.0, 80.0),
-        BooleanOp::Intersect,
-    )
-    .unwrap()
-    .unwrap();
-    let annular_ref_vol = run_checked(
-        "overlap_0_3mm/annular_join",
-        Box::new(move || boolean(ring_lo_ov, ring_hi_ov, BooleanOp::Union)),
-    );
+    let ring_lo_ov = boolean(build_loft(&z_bot, &z_mid_overlap), make_collar(40.0, 34.0, 80.0), BooleanOp::Intersect).unwrap().unwrap();
+    let ring_hi_ov = boolean(build_loft(&z_mid, &z_hi), make_collar(40.0, 34.0, 80.0), BooleanOp::Intersect).unwrap().unwrap();
+    let annular_ref_vol = run_checked("overlap_0_3mm/annular_join", Box::new(move || boolean(ring_lo_ov, ring_hi_ov, BooleanOp::Union)));
 
-    let ring_lo = boolean(
-        build_loft(&z_bot, &z_mid),
-        make_collar(40.0, 34.0, 80.0),
-        BooleanOp::Intersect,
-    )
-    .unwrap()
-    .unwrap();
-    let ring_hi = boolean(
-        build_loft(&z_mid, &z_hi),
-        make_collar(40.0, 34.0, 80.0),
-        BooleanOp::Intersect,
-    )
-    .unwrap()
-    .unwrap();
+    let ring_lo = boolean(build_loft(&z_bot, &z_mid), make_collar(40.0, 34.0, 80.0), BooleanOp::Intersect).unwrap().unwrap();
+    let ring_hi = boolean(build_loft(&z_mid, &z_hi), make_collar(40.0, 34.0, 80.0), BooleanOp::Intersect).unwrap().unwrap();
     let want_annular_vol = volume(&ring_lo) + volume(&ring_hi);
-    let annular_exact_vol = run_checked(
-        "exact_contact_0mm/annular_join",
-        Box::new(move || boolean(ring_lo, ring_hi, BooleanOp::Union)),
-    );
+    let annular_exact_vol = run_checked("exact_contact_0mm/annular_join", Box::new(move || boolean(ring_lo, ring_hi, BooleanOp::Union)));
     assert!(
         (annular_exact_vol - want_annular_vol).abs() <= 1e-5 * want_annular_vol
             && (annular_exact_vol - annular_ref_vol).abs() <= 1e-4 * annular_ref_vol,
@@ -10485,10 +7609,7 @@ fn cylinder_cut_end_face_tangent_to_cavity_cylinder() {
                     start: deg(297.34000000000003),
                     sweep: -deg(297.34000000000003 - 292.65999999999997),
                 },
-                line(
-                    v(2.6390940664145384, -6.321330054451896),
-                    v(2.070550139026354, -7.72741831861739),
-                ),
+                line(v(2.6390940664145384, -6.321330054451896), v(2.070550139026354, -7.72741831861739)),
                 Seg2::Arc {
                     center: v(4.410682195484292e-5, -9.999244314007482e-5),
                     radius: 7.999902733372651,
@@ -10500,10 +7621,7 @@ fn cylinder_cut_end_face_tangent_to_cavity_cylinder() {
                 line(v(-8.0, -4.93), v(8.0, -4.93)),
             ],
         };
-        let region = Region2 {
-            outer,
-            holes: vec![hole],
-        };
+        let region = Region2 { outer, holes: vec![hole] };
         extrude_planar_regions(&Plane::XY, &[region], -50.0, 50.0).unwrap()
     };
     let cut_at = |height: f64| {
@@ -10513,24 +7631,12 @@ fn cylinder_cut_end_face_tangent_to_cavity_cylinder() {
             y: solidcore_record::Vec3::new(0.0, 0.0, 1.0),
         };
         let cyl_region = Region2 {
-            outer: Loop2 {
-                segs: vec![Seg2::Arc {
-                    center: Vec2::new(0.0, 0.0),
-                    radius: 9.0,
-                    start: 0.6131,
-                    sweep: 2.0 * PI,
-                }],
-            },
+            outer: Loop2 { segs: vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 9.0, start: 0.6131, sweep: 2.0 * PI }] },
             holes: vec![],
         };
         let cyl = extrude_planar_regions(&cyl_plane, &[cyl_region], 0.0, height).unwrap();
         let out = boolean(make_target(), cyl, BooleanOp::Subtract)
-            .unwrap_or_else(|e| {
-                panic!(
-                    "height {height}: boolean failed: {e:?} detail={:?}",
-                    session::take_failure_detail()
-                )
-            })
+            .unwrap_or_else(|e| panic!("height {height}: boolean failed: {e:?} detail={:?}", session::take_failure_detail()))
             .expect("non-empty cut");
         let check = out.check(CheckLevel::All).unwrap();
         assert!(check.is_valid(), "height {height}: {}", check.text);
@@ -10556,56 +7662,31 @@ fn cylinder_cut_end_face_tangent_to_cavity_cylinder() {
             y: solidcore_record::Vec3::new(0.0, 0.0, 1.0),
         };
         let cyl_region = Region2 {
-            outer: Loop2 {
-                segs: vec![Seg2::Arc {
-                    center: Vec2::new(0.0, 0.0),
-                    radius: 9.0,
-                    start: 0.6131,
-                    sweep: 2.0 * PI,
-                }],
-            },
+            outer: Loop2 { segs: vec![Seg2::Arc { center: Vec2::new(0.0, 0.0), radius: 9.0, start: 0.6131, sweep: 2.0 * PI }] },
             holes: vec![],
         };
         let cyl = extrude_planar_regions(&cyl_plane, &[cyl_region], 0.0, height).unwrap();
         boolean(make_target(), cyl, BooleanOp::Subtract)
     };
     let mut prev_vol: Option<(f64, f64)> = None;
-    for (d, must_succeed) in [
-        (1e-6, true),
-        (2.7258e-6, true),
-        (4e-6, true),
-        (5e-6, true),
-        (6e-6, false),
-        (8e-6, true),
-        (2e-5, true),
-    ] {
+    for (d, must_succeed) in [(1e-6, true), (2.7258e-6, true), (4e-6, true), (5e-6, true), (6e-6, false), (8e-6, true), (2e-5, true)] {
         let height = 21.0 - (ymin + d);
         match try_cut_at(height) {
             Ok(Some(out)) => {
                 let check = out.check(CheckLevel::All).unwrap();
-                assert!(
-                    check.is_valid(),
-                    "d={d:e} (height {height}): {}",
-                    check.text
-                );
+                assert!(check.is_valid(), "d={d:e} (height {height}): {}", check.text);
                 assert_eq!(out.solid_count().unwrap(), 1, "d={d:e}");
                 let vol = volume(&out);
                 if let Some((prev_d, prev_v)) = prev_vol {
                     // Increasing `d` shortens `height = 21.0 - (ymin + d)`, so less material is
                     // removed and the remaining volume increases monotonically.
-                    assert!(
-                        vol > prev_v,
-                        "volume did not increase from d={prev_d:e} ({prev_v}) to d={d:e} ({vol})"
-                    );
+                    assert!(vol > prev_v, "volume did not increase from d={prev_d:e} ({prev_v}) to d={d:e} ({vol})");
                 }
                 prev_vol = Some((d, vol));
             }
             Ok(None) => panic!("d={d:e}: unexpected empty cut"),
             Err(e) => {
-                assert!(
-                    !must_succeed,
-                    "d={d:e} (height {height}): expected valid cut, got {e:?}"
-                );
+                assert!(!must_succeed, "d={d:e} (height {height}): expected valid cut, got {e:?}");
             }
         }
     }
@@ -10619,32 +7700,11 @@ fn large_near_equal_crossing_cylinders_intersect_and_cut() {
     all_fixes();
     let cyl = |base: [f64; 3], axis: [f64; 3], reference: [f64; 3], radius: f64| {
         let seam = 0.6131;
-        let circle = Curve::Arc {
-            center: base,
-            axis,
-            reference,
-            radius,
-            start: seam,
-            end: seam + TAU,
-        };
+        let circle = Curve::Arc { center: base, axis, reference, radius, start: seam, end: seam + TAU };
         extrude(&[circle], axis, 30_000.0, 0.0, DraftCorner::default(), true).unwrap()
     };
-    let a = || {
-        cyl(
-            [-15_000.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            5_000.0,
-        )
-    };
-    let b = || {
-        cyl(
-            [0.0, -15_000.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [-1.0, 0.0, 0.0],
-            4_999.999_98,
-        )
-    };
+    let a = || cyl([-15_000.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 5_000.0);
+    let b = || cyl([0.0, -15_000.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], 4_999.999_98);
 
     let r_big = 5_000.0_f64;
     let r_small = 4_999.999_98_f64;
@@ -10652,20 +7712,12 @@ fn large_near_equal_crossing_cylinders_intersect_and_cut() {
     let hi = 16.0 * (r_big * r_big * r_big) / 3.0;
 
     let inter = boolean(a(), b(), BooleanOp::Intersect)
-        .unwrap_or_else(|e| {
-            panic!(
-                "intersect failed: {e} ({:?})",
-                session::take_failure_detail()
-            )
-        })
+        .unwrap_or_else(|e| panic!("intersect failed: {e} ({:?})", session::take_failure_detail()))
         .expect("non-empty intersection");
     let check_i = inter.check(CheckLevel::All).unwrap();
     assert!(check_i.is_valid(), "intersect invalid: {check_i:?}");
     let vol_i = volume(&inter);
-    assert!(
-        vol_i >= lo - 1.0 && vol_i <= hi + 1.0,
-        "intersect vol {vol_i} outside [{lo}, {hi}]"
-    );
+    assert!(vol_i >= lo - 1.0 && vol_i <= hi + 1.0, "intersect vol {vol_i} outside [{lo}, {hi}]");
 
     let cut = boolean(a(), b(), BooleanOp::Subtract)
         .unwrap_or_else(|e| panic!("cut failed: {e} ({:?})", session::take_failure_detail()))
@@ -10675,81 +7727,36 @@ fn large_near_equal_crossing_cylinders_intersect_and_cut() {
     let vol_a = PI * r_big * r_big * 30_000.0;
     let vol_c = volume(&cut);
     let vol_tol = 1e-6 * vol_a;
-    assert!(
-        vol_c >= (vol_a - hi) - vol_tol && vol_c <= (vol_a - lo) + vol_tol,
-        "cut vol {vol_c} outside [{}, {}]",
-        vol_a - hi,
-        vol_a - lo
-    );
+    assert!(vol_c >= (vol_a - hi) - vol_tol && vol_c <= (vol_a - lo) + vol_tol, "cut vol {vol_c} outside [{}, {}]", vol_a - hi, vol_a - lo);
 
     // Also verify the same pair shifted far from the origin and turned about Z at the origin.
     let shift = [25_000.0, -30_000.0, 15_000.0];
-    let a_shifted = cyl(
-        [shift[0] - 15_000.0, shift[1], shift[2]],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        r_big,
-    );
-    let b_shifted = cyl(
-        [shift[0], shift[1] - 15_000.0, shift[2]],
-        [0.0, 1.0, 0.0],
-        [-1.0, 0.0, 0.0],
-        r_small,
-    );
+    let a_shifted = cyl([shift[0] - 15_000.0, shift[1], shift[2]], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], r_big);
+    let b_shifted = cyl([shift[0], shift[1] - 15_000.0, shift[2]], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], r_small);
     let inter_shifted = boolean(a_shifted, b_shifted, BooleanOp::Intersect)
-        .unwrap_or_else(|e| {
-            panic!(
-                "shifted intersect failed: {e} ({:?})",
-                session::take_failure_detail()
-            )
-        })
+        .unwrap_or_else(|e| panic!("shifted intersect failed: {e} ({:?})", session::take_failure_detail()))
         .expect("non-empty shifted intersection");
     let check_s = inter_shifted.check(CheckLevel::All).unwrap();
     assert!(check_s.is_valid(), "shifted intersect invalid: {check_s:?}");
     let vol_s = volume(&inter_shifted);
-    assert!(
-        vol_s >= lo - 1.0 && vol_s <= hi + 1.0,
-        "shifted intersect vol {vol_s} outside [{lo}, {hi}]"
-    );
+    assert!(vol_s >= lo - 1.0 && vol_s <= hi + 1.0, "shifted intersect vol {vol_s} outside [{lo}, {hi}]");
 
     let inv_s2 = std::f64::consts::FRAC_1_SQRT_2;
     let ax_z = [inv_s2, inv_s2, 0.0];
     let ay_z = [-inv_s2, inv_s2, 0.0];
-    let a_rot = cyl(
-        [-15_000.0 * inv_s2, -15_000.0 * inv_s2, 0.0],
-        ax_z,
-        ay_z,
-        r_big,
-    );
-    let b_rot = cyl(
-        [15_000.0 * inv_s2, -15_000.0 * inv_s2, 0.0],
-        ay_z,
-        [-ax_z[0], -ax_z[1], 0.0],
-        r_small,
-    );
+    let a_rot = cyl([-15_000.0 * inv_s2, -15_000.0 * inv_s2, 0.0], ax_z, ay_z, r_big);
+    let b_rot = cyl([15_000.0 * inv_s2, -15_000.0 * inv_s2, 0.0], ay_z, [-ax_z[0], -ax_z[1], 0.0], r_small);
     let inter_rot = boolean(a_rot, b_rot, BooleanOp::Intersect)
-        .unwrap_or_else(|e| {
-            panic!(
-                "rotated intersect failed: {e} ({:?})",
-                session::take_failure_detail()
-            )
-        })
+        .unwrap_or_else(|e| panic!("rotated intersect failed: {e} ({:?})", session::take_failure_detail()))
         .expect("non-empty rotated intersection");
     let check_r = inter_rot.check(CheckLevel::All).unwrap();
     assert!(check_r.is_valid(), "rotated intersect invalid: {check_r:?}");
     let vol_r = volume(&inter_rot);
-    assert!(
-        vol_r >= lo - 1.0 && vol_r <= hi + 1.0,
-        "rotated intersect vol {vol_r} outside [{lo}, {hi}]"
-    );
+    assert!(vol_r >= lo - 1.0 && vol_r <= hi + 1.0, "rotated intersect vol {vol_r} outside [{lo}, {hi}]");
 }
 
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 fn unit(a: [f64; 3]) -> [f64; 3] {
@@ -10778,10 +7785,7 @@ fn sin_cos_degrees(degrees: f64) -> (f64, f64) {
 fn turned_xy(axis: [f64; 3], degrees: f64) -> ([f64; 3], [f64; 3]) {
     let (s, c) = sin_cos_degrees(degrees);
     let turn = |v: [f64; 3]| {
-        let (kv, k_dot_v) = (
-            cross(axis, v),
-            axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2],
-        );
+        let (kv, k_dot_v) = (cross(axis, v), axis[0] * v[0] + axis[1] * v[1] + axis[2] * v[2]);
         [0, 1, 2].map(|i| v[i] * c + kv[i] * s + axis[i] * k_dot_v * (1.0 - c))
     };
     (turn([1.0, 0.0, 0.0]), turn([0.0, 1.0, 0.0]))
@@ -10794,11 +7798,7 @@ fn turned_xy(axis: [f64; 3], degrees: f64) -> ([f64; 3], [f64; 3]) {
 /// [`a_sweep_whose_circle_starts_at_any_angle_intersects_and_unites_with_a_pipe_to_the_body`]
 /// tests directly.
 fn pipe_reference(n: [f64; 3]) -> [f64; 3] {
-    let cand = if n[2].abs() > 0.9 {
-        [1.0, 0.0, 0.0]
-    } else {
-        cross([0.0, 0.0, 1.0], n)
-    };
+    let cand = if n[2].abs() > 0.9 { [1.0, 0.0, 0.0] } else { cross([0.0, 0.0, 1.0], n) };
     let along = cand[0] * n[0] + cand[1] * n[1] + cand[2] * n[2];
     unit([0, 1, 2].map(|i| cand[i] - n[i] * along))
 }
@@ -10810,22 +7810,12 @@ fn pipe_reference(n: [f64; 3]) -> [f64; 3] {
 /// at different angles: Pipe along [`pipe_reference`], a Sweep of a circle drawn on a sketch
 /// along that sketch's x direction.
 fn tube_14418(e1: [f64; 3], e2: [f64; 3], line: f64, reference: [f64; 3]) -> Body {
-    use solidcore_ops::sweep::{sweep_placed, SweepFrame};
-    let profile = [Curve::Arc {
-        center: [0.0; 3],
-        axis: e1,
-        reference,
-        radius: 3.0,
-        start: 0.0,
-        end: TAU,
-    }];
+    use solidcore_ops::sweep::{SweepFrame, sweep_placed};
+    let profile = [Curve::Arc { center: [0.0; 3], axis: e1, reference, radius: 3.0, start: 0.0, end: TAU }];
     let bend_start = e1.map(|x| line * x);
     let mut path = Vec::new();
     if line > 0.0 {
-        path.push(Curve::Line {
-            start: [0.0; 3],
-            end: bend_start,
-        });
+        path.push(Curve::Line { start: [0.0; 3], end: bend_start });
     }
     path.push(Curve::Arc {
         center: [0, 1, 2].map(|i| bend_start[i] + 20.0 * e2[i]),
@@ -10835,9 +7825,7 @@ fn tube_14418(e1: [f64; 3], e2: [f64; 3], line: f64, reference: [f64; 3]) -> Bod
         start: 0.0,
         end: PI / 2.0,
     });
-    sweep_placed(&profile, &path, SweepFrame::Follow, true)
-        .unwrap()
-        .0
+    sweep_placed(&profile, &path, SweepFrame::Follow, true).unwrap().0
 }
 
 /// The path planes of tangency-labs/solidcraft#14418: XY and the issue's XZ (x along x, y
@@ -10847,18 +7835,10 @@ fn planes_14418() -> Vec<(&'static str, [f64; 3], [f64; 3])> {
     let x = [1.0, 0.0, 0.0];
     let diagonal = unit([1.0, 1.0, 1.0]);
     let mut planes = vec![("XY", x, [0.0, 1.0, 0.0])];
-    planes.extend(
-        [
-            ("10 about x", x, 10.0),
-            ("35 about x", x, 35.0),
-            ("60 about x", x, 60.0),
-        ]
-        .into_iter()
-        .map(|(what, axis, degrees)| {
-            let (e1, e2) = turned_xy(axis, degrees);
-            (what, e1, e2)
-        }),
-    );
+    planes.extend([("10 about x", x, 10.0), ("35 about x", x, 35.0), ("60 about x", x, 60.0)].into_iter().map(|(what, axis, degrees)| {
+        let (e1, e2) = turned_xy(axis, degrees);
+        (what, e1, e2)
+    }));
     planes.push(("XZ", x, [0.0, 0.0, 1.0]));
     let (e1, e2) = turned_xy(diagonal, 50.0);
     planes.push(("50 about (1, 1, 1)", e1, e2));
@@ -10873,12 +7853,7 @@ fn same_body_booleans(what: &str, make: impl Fn(bool) -> Body, counts: [usize; 3
     for (first, order) in [(false, "a op b"), (true, "b op a")] {
         for op in [BooleanOp::Intersect, BooleanOp::Union] {
             let r = boolean(make(first), make(!first), op);
-            assert!(
-                r.is_ok(),
-                "{what} {order} {op:?}: {:?} ({:?})",
-                r.as_ref().err(),
-                session::take_failure_detail()
-            );
+            assert!(r.is_ok(), "{what} {order} {op:?}: {:?} ({:?})", r.as_ref().err(), session::take_failure_detail());
             let r = r.unwrap();
             assert!(r.is_some(), "{what} {order} {op:?}: empty");
             let r = r.unwrap();
@@ -10887,10 +7862,7 @@ fn same_body_booleans(what: &str, make: impl Fn(bool) -> Body, counts: [usize; 3
             assert_eq!(r.solid_count().unwrap(), 1, "{what} {order} {op:?}");
             assert_eq!(r.counts().unwrap(), counts, "{what} {order} {op:?}");
             let v = r.volume(1e-11).unwrap();
-            assert!(
-                (v - want).abs() <= 1e-6 * want,
-                "{what} {order} {op:?}: volume {v}, closed form {want}"
-            );
+            assert!((v - want).abs() <= 1e-6 * want, "{what} {order} {op:?}: volume {v}, closed form {want}");
         }
         let d = boolean(make(first), make(!first), BooleanOp::Subtract);
         assert!(d.is_ok(), "{what} {order} Subtract: {:?}", d.as_ref().err());
@@ -10916,12 +7888,7 @@ fn a_pipe_and_a_sweep_of_one_arc_off_the_xy_plane_intersect_and_unite_to_the_bod
     let want = 90.0 * PI * PI;
     for (what, e1, e2) in planes_14418() {
         let reference = |sweep: bool| if sweep { e2 } else { pipe_reference(e1) };
-        same_body_booleans(
-            &format!("pipe and sweep on {what}"),
-            |sweep| tube_14418(e1, e2, 0.0, reference(sweep)),
-            [3, 3, 2],
-            want,
-        );
+        same_body_booleans(&format!("pipe and sweep on {what}"), |sweep| tube_14418(e1, e2, 0.0, reference(sweep)), [3, 3, 2], want);
     }
     // On XY too, where the sweep's circle starts elsewhere (its sketch's x along z): the cause
     // is where each circle starts, not the plane.
@@ -10947,13 +7914,7 @@ fn a_sweep_whose_circle_starts_at_any_angle_intersects_and_unites_with_a_pipe_to
     let p = pipe_reference(e1);
     let q = cross(e1, p);
     let (s37, c37) = sin_cos_degrees(37.0);
-    for (degrees, start) in [
-        (0, p),
-        (37, [0, 1, 2].map(|i| c37 * p[i] + s37 * q[i])),
-        (90, q),
-        (180, p.map(|x| -x)),
-        (270, q.map(|x| -x)),
-    ] {
+    for (degrees, start) in [(0, p), (37, [0, 1, 2].map(|i| c37 * p[i] + s37 * q[i])), (90, q), (180, p.map(|x| -x)), (270, q.map(|x| -x))] {
         same_body_booleans(
             &format!("a sweep's circle {degrees} degrees on from the pipe's, 35 about x"),
             |sweep| tube_14418(e1, e2, 0.0, if sweep { start } else { p }),
@@ -10972,12 +7933,7 @@ fn two_pipes_or_two_sweeps_of_one_arc_intersect_and_unite_to_the_body_itself() {
     let want = 90.0 * PI * PI;
     for (what, e1, e2) in planes_14418() {
         for (kind, reference) in [("pipes", pipe_reference(e1)), ("sweeps", e2)] {
-            same_body_booleans(
-                &format!("two {kind} on {what}"),
-                |_| tube_14418(e1, e2, 0.0, reference),
-                [3, 3, 2],
-                want,
-            );
+            same_body_booleans(&format!("two {kind} on {what}"), |_| tube_14418(e1, e2, 0.0, reference), [3, 3, 2], want);
         }
     }
 }
@@ -10995,18 +7951,9 @@ fn two_pipes_or_two_sweeps_of_one_arc_intersect_and_unite_to_the_body_itself() {
 fn cylinder_cut_ending_slightly_inside_inner_arc_closes_loop() {
     all_fixes();
     let outer = vec![
-        Curve::Line {
-            start: [-19.5, 40.0, -50.0],
-            end: [20.0, -39.5, -50.0],
-        },
-        Curve::Line {
-            start: [20.0, -39.5, -50.0],
-            end: [-20.0, -39.5, -50.0],
-        },
-        Curve::Line {
-            start: [-20.0, -39.5, -50.0],
-            end: [-19.5, 40.0, -50.0],
-        },
+        Curve::Line { start: [-19.5, 40.0, -50.0], end: [20.0, -39.5, -50.0] },
+        Curve::Line { start: [20.0, -39.5, -50.0], end: [-20.0, -39.5, -50.0] },
+        Curve::Line { start: [-20.0, -39.5, -50.0], end: [-19.5, 40.0, -50.0] },
     ];
     let c = [-14.998_f64, -25.812_f64, -51.0];
     let r = 7.0_f64;
@@ -11016,100 +7963,34 @@ fn cylinder_cut_ending_slightly_inside_inner_arc_closes_loop() {
     let p0 = [c[0] + r * det::cos(a0), c[1] + r * det::sin(a0), -51.0];
     let p1 = [c[0] + r * det::cos(a1), c[1] + r * det::sin(a1), -51.0];
     let inner = vec![
-        Curve::Line {
-            start: [7.789, -15.231, -51.0],
-            end: p0,
-        },
-        Curve::Arc {
-            center: c,
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start: a0,
-            end: a1,
-        },
-        Curve::Line {
-            start: p1,
-            end: [7.789, -15.231, -51.0],
-        },
+        Curve::Line { start: [7.789, -15.231, -51.0], end: p0 },
+        Curve::Arc { center: c, axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: r, start: a0, end: a1 },
+        Curve::Line { start: p1, end: [7.789, -15.231, -51.0] },
     ];
     let make_target = || {
-        let outer_body = extrude(
-            &outer,
-            [0.0, 0.0, 1.0],
-            100.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
-        let inner_body = extrude(
-            &inner,
-            [0.0, 0.0, 1.0],
-            102.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
-        boolean(outer_body, inner_body, BooleanOp::Subtract)
-            .unwrap()
-            .unwrap()
+        let outer_body = extrude(&outer, [0.0, 0.0, 1.0], 100.0, 0.0, DraftCorner::Curvature, true).unwrap();
+        let inner_body = extrude(&inner, [0.0, 0.0, 1.0], 102.0, 0.0, DraftCorner::Curvature, true).unwrap();
+        boolean(outer_body, inner_body, BooleanOp::Subtract).unwrap().unwrap()
     };
     let mut ref_vol_29: Option<f64> = None;
-    for reference in [
-        [0.0, -1.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 0.0, -1.0],
-    ] {
+    for reference in [[0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]] {
         let make_tool = |height: f64| {
-            let rim = [Curve::Arc {
-                center: [21.0, -19.99, 25.0],
-                axis: [-1.0, 0.0, 0.0],
-                reference,
-                radius: 9.0,
-                start: 0.6131,
-                end: 0.6131 + TAU,
-            }];
-            extrude(
-                &rim,
-                [-1.0, 0.0, 0.0],
-                height,
-                0.0,
-                DraftCorner::Curvature,
-                true,
-            )
-            .unwrap()
+            let rim = [Curve::Arc { center: [21.0, -19.99, 25.0], axis: [-1.0, 0.0, 0.0], reference, radius: 9.0, start: 0.6131, end: 0.6131 + TAU }];
+            extrude(&rim, [-1.0, 0.0, 0.0], height, 0.0, DraftCorner::Curvature, true).unwrap()
         };
         let mut vols = [0.0_f64; 3];
         for (i, h) in [28.99, 29.0, 29.01].into_iter().enumerate() {
             let body = boolean(make_target(), make_tool(h), BooleanOp::Subtract)
-                .unwrap_or_else(|e| {
-                    panic!(
-                        "ref={reference:?} h={h}: failed: {e:?}, detail: {:?}",
-                        session::take_failure_detail()
-                    )
-                })
+                .unwrap_or_else(|e| panic!("ref={reference:?} h={h}: failed: {e:?}, detail: {:?}", session::take_failure_detail()))
                 .expect("non-empty cut");
             let check = body.check(CheckLevel::All).unwrap();
-            assert!(
-                check.is_valid(),
-                "ref={reference:?} h={h}: invalid {check:?}"
-            );
+            assert!(check.is_valid(), "ref={reference:?} h={h}: invalid {check:?}");
             assert_eq!(body.solid_count().unwrap(), 1, "ref={reference:?} h={h}");
             vols[i] = volume(&body);
         }
-        assert!(
-            vols[0] > vols[1] && vols[1] > vols[2],
-            "ref={reference:?}: volumes must decrease monotonically: {vols:?}"
-        );
+        assert!(vols[0] > vols[1] && vols[1] > vols[2], "ref={reference:?}: volumes must decrease monotonically: {vols:?}");
         if let Some(first_vol) = ref_vol_29 {
-            assert!(
-                (vols[1] - first_vol).abs() <= 1e-4,
-                "ref={reference:?}: h=29 volume {} differs from {first_vol}",
-                vols[1]
-            );
+            assert!((vols[1] - first_vol).abs() <= 1e-4, "ref={reference:?}: h=29 volume {} differs from {first_vol}", vols[1]);
         } else {
             ref_vol_29 = Some(vols[1]);
         }
@@ -11125,10 +8006,7 @@ fn cylinder_cut_ending_slightly_inside_inner_arc_closes_loop() {
 fn a_pipe_and_a_sweep_of_a_line_and_an_arc_off_the_xy_plane_intersect_and_unite_to_the_body() {
     all_fixes();
     let want = 90.0 * PI + 90.0 * PI * PI;
-    for (what, e1, e2) in planes_14418()
-        .into_iter()
-        .filter(|(what, _, _)| matches!(*what, "XY" | "35 about x" | "XZ"))
-    {
+    for (what, e1, e2) in planes_14418().into_iter().filter(|(what, _, _)| matches!(*what, "XY" | "35 about x" | "XZ")) {
         let reference = |sweep: bool| if sweep { e2 } else { pipe_reference(e1) };
         same_body_booleans(
             &format!("pipe and sweep along a line and an arc on {what}"),
@@ -11201,32 +8079,13 @@ fn empty_boolean_respects_coarse_vertex_tolerance() {
             let p = g.vertex(vid).unwrap().point;
             plug.classify_point([p.x, p.y, p.z]).unwrap() == PointClass::Inside
         });
-        assert!(
-            inside_plug,
-            "perturbed hole vertex should sit inside the fine plug at the plug's own tolerance"
-        );
+        assert!(inside_plug, "perturbed hole vertex should sit inside the fine plug at the plug's own tolerance");
     }
 
     // Both operand orders and intersect_copies must return Ok(None) (not EmptyRefuted).
-    assert!(boolean(
-        make_plate_with_coarse_hole(),
-        make_plug(),
-        BooleanOp::Intersect
-    )
-    .unwrap()
-    .is_none());
-    assert!(boolean(
-        make_plug(),
-        make_plate_with_coarse_hole(),
-        BooleanOp::Intersect
-    )
-    .unwrap()
-    .is_none());
-    assert!(
-        solidcore_ops::boolean::intersect_copies(&make_plate_with_coarse_hole(), &make_plug())
-            .unwrap()
-            .is_none()
-    );
+    assert!(boolean(make_plate_with_coarse_hole(), make_plug(), BooleanOp::Intersect).unwrap().is_none());
+    assert!(boolean(make_plug(), make_plate_with_coarse_hole(), BooleanOp::Intersect).unwrap().is_none());
+    assert!(solidcore_ops::boolean::intersect_copies(&make_plate_with_coarse_hole(), &make_plug()).unwrap().is_none());
 }
 
 /// tangency-labs/solidcraft#29332: cutting a cylinder whose radius equals the wall
@@ -11299,93 +8158,34 @@ fn cylinder_cut_tangent_to_shelled_spline_wall_across_seams() {
         [30.0, 0.0, 0.0],
     ];
     let make_shelled = || {
-        let curve = [Curve::Nurbs {
-            degree: 3,
-            knots: knots.clone(),
-            points: points.iter().map(|&[x, y, z]| [x, y, z, 1.0]).collect(),
-        }];
-        let body = extrude(
-            &curve,
-            [0.0, 0.0, 1.0],
-            25.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+        let curve = [Curve::Nurbs { degree: 3, knots: knots.clone(), points: points.iter().map(|&[x, y, z]| [x, y, z, 1.0]).collect() }];
+        let body = extrude(&curve, [0.0, 0.0, 1.0], 25.0, 0.0, DraftCorner::Curvature, true).unwrap();
         let order = body.to_record().unwrap().1;
         solidcore_ops::offset::shell(&body, &order, &[], -1.9).unwrap();
         round_tripped(&body)
     };
     let cut_with = |base: [f64; 3], radius: f64, reference: [f64; 3]| -> f64 {
         let target = make_shelled();
-        let rim = [Curve::Arc {
-            center: base,
-            axis: [0.0, 0.0, 1.0],
-            reference,
-            radius,
-            start: 0.0,
-            end: TAU,
-        }];
-        let tool = round_tripped(
-            &extrude(
-                &rim,
-                [0.0, 0.0, 1.0],
-                12.5,
-                0.0,
-                DraftCorner::Curvature,
-                true,
-            )
-            .unwrap(),
-        );
+        let rim = [Curve::Arc { center: base, axis: [0.0, 0.0, 1.0], reference, radius, start: 0.0, end: TAU }];
+        let tool = round_tripped(&extrude(&rim, [0.0, 0.0, 1.0], 12.5, 0.0, DraftCorner::Curvature, true).unwrap());
         let out = boolean(target, tool, BooleanOp::Subtract)
-            .unwrap_or_else(|e| {
-                panic!(
-                    "base={base:?} r={radius} ref={reference:?}: failed: {e:?} detail={:?}",
-                    session::take_failure_detail()
-                )
-            })
+            .unwrap_or_else(|e| panic!("base={base:?} r={radius} ref={reference:?}: failed: {e:?} detail={:?}", session::take_failure_detail()))
             .expect("non-empty cut");
         let check = out.check(CheckLevel::All).unwrap();
-        assert!(
-            check.is_valid(),
-            "base={base:?} r={radius} ref={reference:?}: invalid: {}",
-            check.text
-        );
-        assert_eq!(
-            out.solid_count().unwrap(),
-            1,
-            "base={base:?} r={radius} ref={reference:?}"
-        );
+        assert!(check.is_valid(), "base={base:?} r={radius} ref={reference:?}: invalid: {}", check.text);
+        assert_eq!(out.solid_count().unwrap(), 1, "base={base:?} r={radius} ref={reference:?}");
         volume(&out)
     };
 
     let before_vol = volume(&make_shelled());
     let full_cyl = PI * 1.9 * 1.9 * 12.5;
-    let seams = [
-        [1.0, 0.0, 0.0],
-        [-1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, -1.0, 0.0],
-    ];
+    let seams = [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]];
     let mut recorded = Vec::new();
     for (name, base, refs) in [
         ("top_0_18", [0.0, 18.0, 12.5], seams.as_slice()),
-        (
-            "repro_pos",
-            [30.073191071849813, 1.8963088922587372, 12.5],
-            seams.as_slice(),
-        ),
-        (
-            "repro_neg",
-            [-30.073191071849813, 1.8963088922587372, 12.5],
-            &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]][..],
-        ),
-        (
-            "start_30_0",
-            [30.0, 0.0, 12.5],
-            &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]][..],
-        ),
+        ("repro_pos", [30.073191071849813, 1.8963088922587372, 12.5], seams.as_slice()),
+        ("repro_neg", [-30.073191071849813, 1.8963088922587372, 12.5], &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]][..]),
+        ("start_30_0", [30.0, 0.0, 12.5], &[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]][..]),
     ] {
         let mut first_vol: Option<f64> = None;
         for &reference in refs {
@@ -11396,10 +8196,7 @@ fn cylinder_cut_tangent_to_shelled_spline_wall_across_seams() {
                 "{name} ref={reference:?}: removed {removed} outside plausible wall-notch range for full_cyl={full_cyl}"
             );
             if let Some(v0) = first_vol {
-                assert!(
-                    (vol - v0).abs() <= 1e-4,
-                    "{name} ref={reference:?}: vol {vol} differs from {v0}"
-                );
+                assert!((vol - v0).abs() <= 1e-4, "{name} ref={reference:?}: vol {vol} differs from {v0}");
             } else {
                 first_vol = Some(vol);
             }
@@ -11408,16 +8205,10 @@ fn cylinder_cut_tangent_to_shelled_spline_wall_across_seams() {
     }
     let vol_pos = recorded.iter().find(|&&(n, _)| n == "repro_pos").unwrap().1;
     let vol_neg = recorded.iter().find(|&&(n, _)| n == "repro_neg").unwrap().1;
-    assert!(
-        (vol_pos - vol_neg).abs() <= 1e-4,
-        "symmetric cuts repro_pos ({vol_pos}) and repro_neg ({vol_neg}) must match"
-    );
+    assert!((vol_pos - vol_neg).abs() <= 1e-4, "symmetric cuts repro_pos ({vol_pos}) and repro_neg ({vol_neg}) must match");
 
     // Monotonicity and continuity across wall-thickness tangency at `top_0_18` and `repro_pos`.
-    for (name, base) in [
-        ("top_0_18", [0.0, 18.0, 12.5]),
-        ("repro_pos", [30.073191071849813, 1.8963088922587372, 12.5]),
-    ] {
+    for (name, base) in [("top_0_18", [0.0, 18.0, 12.5]), ("repro_pos", [30.073191071849813, 1.8963088922587372, 12.5])] {
         let v_thin = cut_with(base, 1.899, [1.0, 0.0, 0.0]);
         let v_exact = cut_with(base, 1.9, [1.0, 0.0, 0.0]);
         let v_thick = cut_with(base, 1.901, [1.0, 0.0, 0.0]);
@@ -11439,25 +8230,10 @@ fn cylinder_cut_tangent_to_shelled_spline_wall_across_seams() {
 #[allow(clippy::disallowed_methods)] // the test's closed form, not ops computing geometry
 fn two_sided_revolve_cut_tangent_to_bore_matches_other_order() {
     session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
-    let pts = [
-        Vec2::new(-40.0, -40.0),
-        Vec2::new(40.0, -40.0),
-        Vec2::new(40.0, 40.0),
-        Vec2::new(-40.0, 40.0),
-    ];
-    let square = Loop2 {
-        segs: (0..4)
-            .map(|i| Seg2::Line {
-                a: pts[i],
-                b: pts[(i + 1) % 4],
-            })
-            .collect(),
-    };
+    let pts = [Vec2::new(-40.0, -40.0), Vec2::new(40.0, -40.0), Vec2::new(40.0, 40.0), Vec2::new(-40.0, 40.0)];
+    let square = Loop2 { segs: (0..4).map(|i| Seg2::Line { a: pts[i], b: pts[(i + 1) % 4] }).collect() };
     let hole = Loop2::circle_from(Vec2::ZERO, 20.0, 0.0);
-    let region = Region2 {
-        outer: square,
-        holes: vec![hole],
-    };
+    let region = Region2 { outer: square, holes: vec![hole] };
     let roundtrip = |b: Body| -> Body {
         let (rec, _) = b.to_record().unwrap();
         Body::from_record(&rec, true).unwrap().0
@@ -11486,19 +8262,10 @@ fn two_sided_revolve_cut_tangent_to_bore_matches_other_order() {
                 roundtrip(body)
             };
             let plain = roundtrip(make_box([-40.0, -40.0, 0.0], [80.0, 80.0, 80.0]).unwrap());
-            let cut_torus_first = boolean(plain, make_tool(), BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            let cut_torus_first = boolean(plain, make_tool(), BooleanOp::Subtract).unwrap().unwrap();
             let cyl = roundtrip(
                 extrude(
-                    &[Curve::Arc {
-                        center: [0.0, 0.0, 0.0],
-                        axis: [0.0, 0.0, 1.0],
-                        reference: [1.0, 0.0, 0.0],
-                        radius: 20.0,
-                        start: 0.0,
-                        end: TAU,
-                    }],
+                    &[Curve::Arc { center: [0.0, 0.0, 0.0], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: 20.0, start: 0.0, end: TAU }],
                     [0.0, 0.0, 1.0],
                     80.0,
                     0.0,
@@ -11507,23 +8274,12 @@ fn two_sided_revolve_cut_tangent_to_bore_matches_other_order() {
                 )
                 .unwrap(),
             );
-            let ref_body = boolean(cut_torus_first, cyl, BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            let ref_body = boolean(cut_torus_first, cyl, BooleanOp::Subtract).unwrap().unwrap();
             let want = volume(&ref_body);
 
-            let bored = roundtrip(
-                extrude_planar_regions(&Plane::XY, std::slice::from_ref(&region), 0.0, 80.0)
-                    .unwrap(),
-            );
+            let bored = roundtrip(extrude_planar_regions(&Plane::XY, std::slice::from_ref(&region), 0.0, 80.0).unwrap());
             let got_body = boolean(bored, make_tool(), BooleanOp::Subtract)
-                .unwrap_or_else(|e| {
-                    panic!(
-                        "{label}: {e}: {:?}, {:?}",
-                        session::take_failure_code(),
-                        session::take_failure_detail()
-                    )
-                })
+                .unwrap_or_else(|e| panic!("{label}: {e}: {:?}, {:?}", session::take_failure_code(), session::take_failure_detail()))
                 .unwrap();
             // Six box faces, one torus and one cylinder. An upward sweep under 90 degrees
             // ends inside the box and adds its cap in place of the opening on the side.
@@ -11533,10 +8289,7 @@ fn two_sided_revolve_cut_tangent_to_bore_matches_other_order() {
             // vertical seam and one extra split on each bore rim.
             let upward = if axis[1] < 0.0 { e_deg } else { s_deg };
             let cap = usize::from(upward < 90.0);
-            for (order, body, counts) in [
-                ("bore first", &got_body, [9 + cap, 24, 16]),
-                ("torus first", &ref_body, [8 + cap, 21, 14]),
-            ] {
+            for (order, body, counts) in [("bore first", &got_body, [9 + cap, 24, 16]), ("torus first", &ref_body, [8 + cap, 21, 14])] {
                 assert!(body.is_manifold_solid().unwrap(), "{label} {order}");
                 let chk = body.check(CheckLevel::All).unwrap();
                 assert!(chk.is_valid(), "{label} {order}: {}", chk.text);
@@ -11548,23 +8301,12 @@ fn two_sided_revolve_cut_tangent_to_bore_matches_other_order() {
                     let [a, b] = edge.uses.as_slice() else {
                         continue;
                     };
-                    let surfaces = (
-                        &record.faces[a.face as usize].surface,
-                        &record.faces[b.face as usize].surface,
-                    );
-                    if !matches!(
-                        surfaces,
-                        (Surface::Cylinder { .. }, Surface::Torus { .. })
-                            | (Surface::Torus { .. }, Surface::Cylinder { .. })
-                    ) {
+                    let surfaces = (&record.faces[a.face as usize].surface, &record.faces[b.face as usize].surface);
+                    if !matches!(surfaces, (Surface::Cylinder { .. }, Surface::Torus { .. }) | (Surface::Torus { .. }, Surface::Cylinder { .. })) {
                         continue;
                     }
                     arch_edges += 1;
-                    assert_eq!(
-                        points.len(),
-                        fractions.len(),
-                        "{label} {order}: arch samples"
-                    );
+                    assert_eq!(points.len(), fractions.len(), "{label} {order}: arch samples");
                     for [x, y, z] in points {
                         let bore_gap = (det::hypot(x, y) - 20.0).abs();
                         let ring = det::hypot(x + 40.0, z) - 40.0;
@@ -11574,10 +8316,7 @@ fn two_sided_revolve_cut_tangent_to_bore_matches_other_order() {
                             "{label} {order}: arch at ({x}, {y}, {z}) is {bore_gap} mm from the bore and {torus_gap} mm from the torus"
                         );
                         // The rim also lies on both surfaces, but not on the arch factor.
-                        assert!(
-                            z >= -tol && (x + z * z / 160.0).abs() <= tol,
-                            "{label} {order}: ({x}, {y}, {z}) is off the upper arch"
-                        );
+                        assert!(z >= -tol && (x + z * z / 160.0).abs() <= tol, "{label} {order}: ({x}, {y}, {z}) is off the upper arch");
                     }
                 }
                 assert_eq!(arch_edges, 2, "{label} {order}: cylinder-torus arch edges");
@@ -11615,117 +8354,35 @@ fn two_sided_revolve_cut_tangent_to_bore_matches_other_order() {
 fn small_torus_cut_by_bitangent_villarceau_plane_builds() {
     all_fixes();
     let cases = [
-        (
-            "1x touching",
-            0.2,
-            0.056,
-            [0.27999999999999997, 0.0, 0.96],
-            0.4,
-        ),
-        (
-            "1x touching reversed normal",
-            0.2,
-            0.056,
-            [-0.27999999999999997, 0.0, -0.96],
-            0.4,
-        ),
-        (
-            "1x touching rotated 90 deg",
-            0.2,
-            0.056,
-            [0.0, 0.27999999999999997, 0.96],
-            0.4,
-        ),
-        (
-            "0.5x touching",
-            0.1,
-            0.028,
-            [0.27999999999999997, 0.0, 0.96],
-            0.2,
-        ),
-        (
-            "1x 0.27",
-            0.2,
-            0.056,
-            [0.27, 0.0, (1.0_f64 - 0.27 * 0.27).sqrt()],
-            0.4,
-        ),
-        (
-            "1x 0.29",
-            0.2,
-            0.056,
-            [0.29, 0.0, (1.0_f64 - 0.29 * 0.29).sqrt()],
-            0.4,
-        ),
-        (
-            "3x touching",
-            0.6,
-            0.168,
-            [0.27999999999999997, 0.0, 0.96],
-            1.2,
-        ),
-        (
-            "10x touching",
-            2.0,
-            0.56,
-            [0.27999999999999997, 0.0, 0.96],
-            4.0,
-        ),
-        (
-            "100x touching",
-            20.0,
-            5.6,
-            [0.27999999999999997, 0.0, 0.96],
-            40.0,
-        ),
+        ("1x touching", 0.2, 0.056, [0.27999999999999997, 0.0, 0.96], 0.4),
+        ("1x touching reversed normal", 0.2, 0.056, [-0.27999999999999997, 0.0, -0.96], 0.4),
+        ("1x touching rotated 90 deg", 0.2, 0.056, [0.0, 0.27999999999999997, 0.96], 0.4),
+        ("0.5x touching", 0.1, 0.028, [0.27999999999999997, 0.0, 0.96], 0.2),
+        ("1x 0.27", 0.2, 0.056, [0.27, 0.0, (1.0_f64 - 0.27 * 0.27).sqrt()], 0.4),
+        ("1x 0.29", 0.2, 0.056, [0.29, 0.0, (1.0_f64 - 0.29 * 0.29).sqrt()], 0.4),
+        ("3x touching", 0.6, 0.168, [0.27999999999999997, 0.0, 0.96], 1.2),
+        ("10x touching", 2.0, 0.56, [0.27999999999999997, 0.0, 0.96], 4.0),
+        ("100x touching", 20.0, 5.6, [0.27999999999999997, 0.0, 0.96], 40.0),
         ("1x thick touching", 0.2, 0.12, [0.6, 0.0, 0.8], 0.4),
     ];
     for (label, major, minor, axis, cyl_r) in cases {
         let torus = round_tripped(&solidcore_ops::make_torus([0.0; 3], major, minor).unwrap());
         let ax_len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
         let n = [axis[0] / ax_len, axis[1] / ax_len, axis[2] / ax_len];
-        let reference = if n[0].abs() <= n[1].abs() {
-            [0.0, n[2], -n[1]]
-        } else {
-            [n[2], 0.0, -n[0]]
-        };
-        let ref_len = (reference[0] * reference[0]
-            + reference[1] * reference[1]
-            + reference[2] * reference[2])
-            .sqrt();
-        let reference = [
-            reference[0] / ref_len,
-            reference[1] / ref_len,
-            reference[2] / ref_len,
-        ];
-        let circle = [Curve::Arc {
-            center: [0.0; 3],
-            axis: n,
-            reference,
-            radius: cyl_r,
-            start: 0.6131,
-            end: 0.6131 + TAU,
-        }];
-        let cutter =
-            round_tripped(&extrude(&circle, n, cyl_r, 0.0, DraftCorner::Curvature, true).unwrap());
+        let reference = if n[0].abs() <= n[1].abs() { [0.0, n[2], -n[1]] } else { [n[2], 0.0, -n[0]] };
+        let ref_len = (reference[0] * reference[0] + reference[1] * reference[1] + reference[2] * reference[2]).sqrt();
+        let reference = [reference[0] / ref_len, reference[1] / ref_len, reference[2] / ref_len];
+        let circle = [Curve::Arc { center: [0.0; 3], axis: n, reference, radius: cyl_r, start: 0.6131, end: 0.6131 + TAU }];
+        let cutter = round_tripped(&extrude(&circle, n, cyl_r, 0.0, DraftCorner::Curvature, true).unwrap());
         let body = boolean(torus, cutter, BooleanOp::Subtract)
-            .unwrap_or_else(|e| {
-                panic!(
-                    "{label}: boolean failed: {e:?}; detail={:?}",
-                    session::take_failure_detail()
-                )
-            })
+            .unwrap_or_else(|e| panic!("{label}: boolean failed: {e:?}; detail={:?}", session::take_failure_detail()))
             .unwrap_or_else(|| panic!("{label}: boolean returned empty"));
         let check = body.check(CheckLevel::All).unwrap();
         assert!(check.is_valid(), "{label}: check failed: {}", check.text);
         assert_eq!(body.solid_count().unwrap(), 1, "{label}: solid_count");
         let vol = volume(&body);
         let want = PI * PI * major * minor * minor;
-        assert!(
-            (vol - want).abs() <= 1e-7 * want,
-            "{label}: vol {vol:.12} != expected {want:.12} (diff={:.3e})",
-            (vol - want).abs()
-        );
+        assert!((vol - want).abs() <= 1e-7 * want, "{label}: vol {vol:.12} != expected {want:.12} (diff={:.3e})", (vol - want).abs());
     }
 }
 
@@ -11742,74 +8399,30 @@ fn nurbs_arc_seam_self_loop_inside_absorbed_ball_booleans_validly() {
     let cy = -5.0 + r;
     let nurbs_arc = Curve::Nurbs {
         degree: 2,
-        points: vec![
-            [10.0, -5.0, 0.0, 1.0],
-            [10.0 + r, -5.0, 0.0, w],
-            [10.0 + r, cy, 0.0, 1.0],
-        ],
+        points: vec![[10.0, -5.0, 0.0, 1.0], [10.0 + r, -5.0, 0.0, w], [10.0 + r, cy, 0.0, 1.0]],
         knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
     };
     let make_wall = || {
         let profile = vec![
-            Curve::Line {
-                start: [-5.0, -5.0, 0.0],
-                end: [10.0, -5.0, 0.0],
-            },
+            Curve::Line { start: [-5.0, -5.0, 0.0], end: [10.0, -5.0, 0.0] },
             nurbs_arc.clone(),
-            Curve::Line {
-                start: [10.0 + r, cy, 0.0],
-                end: [10.0 + r, 5.0, 0.0],
-            },
-            Curve::Line {
-                start: [10.0 + r, 5.0, 0.0],
-                end: [-5.0, 5.0, 0.0],
-            },
-            Curve::Line {
-                start: [-5.0, 5.0, 0.0],
-                end: [-5.0, -5.0, 0.0],
-            },
+            Curve::Line { start: [10.0 + r, cy, 0.0], end: [10.0 + r, 5.0, 0.0] },
+            Curve::Line { start: [10.0 + r, 5.0, 0.0], end: [-5.0, 5.0, 0.0] },
+            Curve::Line { start: [-5.0, 5.0, 0.0], end: [-5.0, -5.0, 0.0] },
         ];
-        extrude(
-            &profile,
-            [0.0, 0.0, 1.0],
-            6.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
+        extrude(&profile, [0.0, 0.0, 1.0], 6.0, 0.0, DraftCorner::Curvature, true).unwrap()
     };
 
     for dy in [-1.5e-9, -5e-10, 0.0, 5e-10, 1.5e-9, 5e-9] {
         let ys = -5.0 + dy;
         let make_tongue = || {
             let profile = vec![
-                Curve::Line {
-                    start: [6.0, ys, 0.5],
-                    end: [12.4, ys, 0.5],
-                },
-                Curve::Line {
-                    start: [12.4, ys, 0.5],
-                    end: [10.0, ys, 2.4],
-                },
-                Curve::Line {
-                    start: [10.0, ys, 2.4],
-                    end: [6.0, ys, 2.4],
-                },
-                Curve::Line {
-                    start: [6.0, ys, 2.4],
-                    end: [6.0, ys, 0.5],
-                },
+                Curve::Line { start: [6.0, ys, 0.5], end: [12.4, ys, 0.5] },
+                Curve::Line { start: [12.4, ys, 0.5], end: [10.0, ys, 2.4] },
+                Curve::Line { start: [10.0, ys, 2.4], end: [6.0, ys, 2.4] },
+                Curve::Line { start: [6.0, ys, 2.4], end: [6.0, ys, 0.5] },
             ];
-            extrude(
-                &profile,
-                [0.0, 1.0, 0.0],
-                3.0,
-                0.0,
-                DraftCorner::Curvature,
-                true,
-            )
-            .unwrap()
+            extrude(&profile, [0.0, 1.0, 0.0], 3.0, 0.0, DraftCorner::Curvature, true).unwrap()
         };
 
         let va = volume(&make_wall());
@@ -11823,26 +8436,11 @@ fn nurbs_arc_seam_self_loop_inside_absorbed_ball_booleans_validly() {
             volume(&body)
         };
 
-        let vu_ab = check_valid(
-            "Union(A,B)",
-            boolean(make_wall(), make_tongue(), BooleanOp::Union).unwrap(),
-        );
-        let vu_ba = check_valid(
-            "Union(B,A)",
-            boolean(make_tongue(), make_wall(), BooleanOp::Union).unwrap(),
-        );
-        let vs_ab = check_valid(
-            "Subtract(A,B)",
-            boolean(make_wall(), make_tongue(), BooleanOp::Subtract).unwrap(),
-        );
-        let vs_ba = check_valid(
-            "Subtract(B,A)",
-            boolean(make_tongue(), make_wall(), BooleanOp::Subtract).unwrap(),
-        );
-        let vi = check_valid(
-            "Intersect(A,B)",
-            boolean(make_wall(), make_tongue(), BooleanOp::Intersect).unwrap(),
-        );
+        let vu_ab = check_valid("Union(A,B)", boolean(make_wall(), make_tongue(), BooleanOp::Union).unwrap());
+        let vu_ba = check_valid("Union(B,A)", boolean(make_tongue(), make_wall(), BooleanOp::Union).unwrap());
+        let vs_ab = check_valid("Subtract(A,B)", boolean(make_wall(), make_tongue(), BooleanOp::Subtract).unwrap());
+        let vs_ba = check_valid("Subtract(B,A)", boolean(make_tongue(), make_wall(), BooleanOp::Subtract).unwrap());
+        let vi = check_valid("Intersect(A,B)", boolean(make_wall(), make_tongue(), BooleanOp::Intersect).unwrap());
 
         assert!(near(vu_ab, vu_ba), "dy={dy:e}: {vu_ab} vs {vu_ba}");
         assert!(near(vu_ab + vi, va + vb), "dy={dy:e}: union conservation");
@@ -11874,23 +8472,14 @@ fn near_tangent_cylinder_through_sphere_builds_across_tolerance_band() {
     let v_sub_0 = r * r * r * (2.0 * PI / 3.0 + 8.0 / 9.0);
     let v_int_0 = r * r * r * (2.0 * PI / 3.0 - 8.0 / 9.0);
     let dv_dg = (4.0 / 3.0) * r * r;
-    let offsets = [
-        -1e-3, -1e-4, -2e-5, -1e-5, 0.0, 1e-6, 1e-5, 2e-5, 5e-5, 1e-4, 1e-3,
-    ];
+    let offsets = [-1e-3, -1e-4, -2e-5, -1e-5, 0.0, 1e-6, 1e-5, 2e-5, 5e-5, 1e-4, 1e-3];
     for seam_rad in [0.0_f64, 0.6131_f64] {
         for &g in &offsets {
             let make_pair = || {
                 let ball = make_sphere([0.0, 0.0, 0.0], r).unwrap();
-                let cyl =
-                    solidcore_ops::make_cylinder([0.5 * r + g, 0.0, -1.5 * r], 0.5 * r, 3.0 * r)
-                        .unwrap();
+                let cyl = solidcore_ops::make_cylinder([0.5 * r + g, 0.0, -1.5 * r], 0.5 * r, 3.0 * r).unwrap();
                 if seam_rad != 0.0 {
-                    let xfm = solidcore_ops::affine::rotation(
-                        [0.5 * r + g, 0.0, 0.0],
-                        [0.0, 0.0, 1.0],
-                        seam_rad,
-                    )
-                    .unwrap();
+                    let xfm = solidcore_ops::affine::rotation([0.5 * r + g, 0.0, 0.0], [0.0, 0.0, 1.0], seam_rad).unwrap();
                     cyl.transform(&xfm).unwrap();
                 }
                 (ball, cyl)
@@ -11901,15 +8490,8 @@ fn near_tangent_cylinder_through_sphere_builds_across_tolerance_band() {
                 .unwrap_or_else(|e| panic!("R=10 seam={seam_rad} g={g:+.1e} sub err: {e:?}"))
                 .expect("non-empty subtract");
             let chk_sub = sub.check(CheckLevel::All).unwrap();
-            assert_eq!(
-                chk_sub.failures, 0,
-                "R=10 seam={seam_rad} g={g:+.1e} sub failed check:\n{}",
-                chk_sub.text
-            );
-            assert!(
-                sub.is_manifold_solid().unwrap(),
-                "R=10 seam={seam_rad} g={g:+.1e} sub not manifold"
-            );
+            assert_eq!(chk_sub.failures, 0, "R=10 seam={seam_rad} g={g:+.1e} sub failed check:\n{}", chk_sub.text);
+            assert!(sub.is_manifold_solid().unwrap(), "R=10 seam={seam_rad} g={g:+.1e} sub not manifold");
             let v_sub = sub.volume(1e-6).unwrap();
 
             let (b_int, c_int) = make_pair();
@@ -11917,53 +8499,30 @@ fn near_tangent_cylinder_through_sphere_builds_across_tolerance_band() {
                 .unwrap_or_else(|e| panic!("R=10 seam={seam_rad} g={g:+.1e} int err: {e:?}"))
                 .expect("non-empty intersect");
             let chk_int = inter.check(CheckLevel::All).unwrap();
-            assert_eq!(
-                chk_int.failures, 0,
-                "R=10 seam={seam_rad} g={g:+.1e} int failed check:\n{}",
-                chk_int.text
-            );
-            assert!(
-                inter.is_manifold_solid().unwrap(),
-                "R=10 seam={seam_rad} g={g:+.1e} int not manifold"
-            );
+            assert_eq!(chk_int.failures, 0, "R=10 seam={seam_rad} g={g:+.1e} int failed check:\n{}", chk_int.text);
+            assert!(inter.is_manifold_solid().unwrap(), "R=10 seam={seam_rad} g={g:+.1e} int not manifold");
             let v_int = inter.volume(1e-6).unwrap();
 
-            assert!(
-                (v_sub + v_int - v_ball).abs() < 1e-2,
-                "R=10 seam={seam_rad} g={g:+.1e}: V(sub)+V(int)={} != V(ball)={v_ball}",
-                v_sub + v_int
-            );
+            assert!((v_sub + v_int - v_ball).abs() < 1e-2, "R=10 seam={seam_rad} g={g:+.1e}: V(sub)+V(int)={} != V(ball)={v_ball}", v_sub + v_int);
             let exp_sub = v_sub_0 + dv_dg * g;
             let exp_int = v_int_0 - dv_dg * g;
             let tol = if g == 0.0 { 1e-4 } else { 5e-3 };
-            assert!(
-                (v_sub - exp_sub).abs() < tol,
-                "R=10 seam={seam_rad} g={g:+.1e} sub vol {v_sub} != {exp_sub} (tol {tol})"
-            );
-            assert!(
-                (v_int - exp_int).abs() < tol,
-                "R=10 seam={seam_rad} g={g:+.1e} int vol {v_int} != {exp_int} (tol {tol})"
-            );
+            assert!((v_sub - exp_sub).abs() < tol, "R=10 seam={seam_rad} g={g:+.1e} sub vol {v_sub} != {exp_sub} (tol {tol})");
+            assert!((v_int - exp_int).abs() < tol, "R=10 seam={seam_rad} g={g:+.1e} int vol {v_int} != {exp_int} (tol {tol})");
         }
     }
 
     // 2. Rigid rotation control at R = 10 across the near-tangent band.
-    let rot = solidcore_ops::affine::rotation([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 37.0 * PI / 180.0)
-        .unwrap();
+    let rot = solidcore_ops::affine::rotation([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 37.0 * PI / 180.0).unwrap();
     for g in [-1e-5, 1e-6, 1e-5, 2e-5] {
         for op in [BooleanOp::Subtract, BooleanOp::Intersect] {
             let ball = make_sphere([0.0, 0.0, 0.0], r).unwrap();
-            let cyl = solidcore_ops::make_cylinder([0.5 * r + g, 0.0, -1.5 * r], 0.5 * r, 3.0 * r)
-                .unwrap();
+            let cyl = solidcore_ops::make_cylinder([0.5 * r + g, 0.0, -1.5 * r], 0.5 * r, 3.0 * r).unwrap();
             ball.transform(&rot).unwrap();
             cyl.transform(&rot).unwrap();
             let res = boolean(ball, cyl, op).unwrap().unwrap();
             let chk = res.check(CheckLevel::All).unwrap();
-            assert_eq!(
-                chk.failures, 0,
-                "R=10 rot37 g={g:+.1e} {op:?} failed:\n{}",
-                chk.text
-            );
+            assert_eq!(chk.failures, 0, "R=10 rot37 g={g:+.1e} {op:?} failed:\n{}", chk.text);
             assert!(res.is_manifold_solid().unwrap());
         }
     }
@@ -11975,44 +8534,24 @@ fn near_tangent_cylinder_through_sphere_builds_across_tolerance_band() {
     for g in [-2e-5, -1e-5, 0.0, 1e-6, 1e-5, 2e-5] {
         let make_big = || {
             let ball = make_sphere([0.0, 0.0, 0.0], r_big).unwrap();
-            let cyl = solidcore_ops::make_cylinder(
-                [0.5 * r_big + g, 0.0, -1.5 * r_big],
-                0.5 * r_big,
-                3.0 * r_big,
-            )
-            .unwrap();
-            let xfm = solidcore_ops::affine::rotation(
-                [0.5 * r_big + g, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                0.6131_f64,
-            )
-            .unwrap();
+            let cyl = solidcore_ops::make_cylinder([0.5 * r_big + g, 0.0, -1.5 * r_big], 0.5 * r_big, 3.0 * r_big).unwrap();
+            let xfm = solidcore_ops::affine::rotation([0.5 * r_big + g, 0.0, 0.0], [0.0, 0.0, 1.0], 0.6131_f64).unwrap();
             cyl.transform(&xfm).unwrap();
             (ball, cyl)
         };
         let (b_sub, c_sub) = make_big();
-        let sub = boolean(b_sub, c_sub, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("R=10000 g={g:+.1e} sub err: {e:?}"))
-            .expect("non-empty subtract");
+        let sub =
+            boolean(b_sub, c_sub, BooleanOp::Subtract).unwrap_or_else(|e| panic!("R=10000 g={g:+.1e} sub err: {e:?}")).expect("non-empty subtract");
         let chk_sub = sub.check(CheckLevel::All).unwrap();
-        assert_eq!(
-            chk_sub.failures, 0,
-            "R=10000 g={g:+.1e} sub failed check:\n{}",
-            chk_sub.text
-        );
+        assert_eq!(chk_sub.failures, 0, "R=10000 g={g:+.1e} sub failed check:\n{}", chk_sub.text);
         assert!(sub.is_manifold_solid().unwrap());
         let v_sub = sub.volume(1e-6).unwrap();
 
         let (b_int, c_int) = make_big();
-        let inter = boolean(b_int, c_int, BooleanOp::Intersect)
-            .unwrap_or_else(|e| panic!("R=10000 g={g:+.1e} int err: {e:?}"))
-            .expect("non-empty intersect");
+        let inter =
+            boolean(b_int, c_int, BooleanOp::Intersect).unwrap_or_else(|e| panic!("R=10000 g={g:+.1e} int err: {e:?}")).expect("non-empty intersect");
         let chk_int = inter.check(CheckLevel::All).unwrap();
-        assert_eq!(
-            chk_int.failures, 0,
-            "R=10000 g={g:+.1e} int failed check:\n{}",
-            chk_int.text
-        );
+        assert_eq!(chk_int.failures, 0, "R=10000 g={g:+.1e} int failed check:\n{}", chk_int.text);
         assert!(inter.is_manifold_solid().unwrap());
         let v_int = inter.volume(1e-6).unwrap();
 
@@ -12064,14 +8603,7 @@ fn cut_after_smb_roundtrip_preserves_valid_topology() {
         let cz = apex - radius;
         let a0 = det::atan2(shoulder - cz, half);
         vec![
-            Curve::Arc {
-                center: [(ax + bx) / 2.0, y, cz],
-                axis: [0.0, -1.0, 0.0],
-                reference: [1.0, 0.0, 0.0],
-                radius,
-                start: a0,
-                end: PI - a0,
-            },
+            Curve::Arc { center: [(ax + bx) / 2.0, y, cz], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius, start: a0, end: PI - a0 },
             line([ax, y, shoulder], [xa, y, shoulder - bev]),
             line([xa, y, shoulder - bev], [xa, y, bottom]),
             line([xa, y, bottom], [xb, y, bottom]),
@@ -12081,60 +8613,26 @@ fn cut_after_smb_roundtrip_preserves_valid_topology() {
     };
 
     // Build slab with swept B-spline round ends (without `linear_sweep_arc_is_cylinder`).
-    session::set_thread_fixes(
-        UpstreamFixes::NAMES
-            .iter()
-            .copied()
-            .filter(|&n| n != "linear_sweep_arc_is_cylinder"),
-    )
-    .unwrap();
-    let slab = extrude(
-        &side_profile,
-        [1.0, 0.0, 0.0],
-        24.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
-    let taper = loft(
-        &[section(3.55, 10.07, -1.4), section(3.36, 9.53, 9.0)],
-        1,
-        true,
-    )
-    .unwrap();
+    session::set_thread_fixes(UpstreamFixes::NAMES.iter().copied().filter(|&n| n != "linear_sweep_arc_is_cylinder")).unwrap();
+    let slab = extrude(&side_profile, [1.0, 0.0, 0.0], 24.0, 0.0, DraftCorner::Curvature, true).unwrap();
+    let taper = loft(&[section(3.55, 10.07, -1.4), section(3.36, 9.53, 9.0)], 1, true).unwrap();
     let body = boolean(slab, taper, BooleanOp::Intersect).unwrap().unwrap();
 
     all_fixes();
     let top = || make_box([-13.0, -15.0, 1.02], [26.0, 30.0, 6.0]).unwrap();
-    let orig_cut = boolean(body.copy().unwrap(), top(), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let orig_cut = boolean(body.copy().unwrap(), top(), BooleanOp::Subtract).unwrap().unwrap();
     let orig_vol = volume(&orig_cut);
     assert!(orig_cut.check(CheckLevel::All).unwrap().is_valid());
 
     for ascii in [false, true] {
         let reloaded = Body::from_smb(body.to_smb(ascii).unwrap(), ascii).unwrap();
-        let cut = boolean(reloaded, top(), BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
-        let vol = cut
-            .volume(1e-9)
-            .unwrap_or_else(|e| panic!("ascii={ascii}: volume failed: {e:?}"));
-        assert!(
-            near(vol, orig_vol),
-            "ascii={ascii}: volume {vol} != orig {orig_vol}"
-        );
-        let _ = cut
-            .copy()
-            .unwrap_or_else(|e| panic!("ascii={ascii}: copy failed: {e:?}"));
-        let chk = cut
-            .check(CheckLevel::All)
-            .unwrap_or_else(|e| panic!("ascii={ascii}: check failed: {e:?}"));
+        let cut = boolean(reloaded, top(), BooleanOp::Subtract).unwrap().unwrap();
+        let vol = cut.volume(1e-9).unwrap_or_else(|e| panic!("ascii={ascii}: volume failed: {e:?}"));
+        assert!(near(vol, orig_vol), "ascii={ascii}: volume {vol} != orig {orig_vol}");
+        let _ = cut.copy().unwrap_or_else(|e| panic!("ascii={ascii}: copy failed: {e:?}"));
+        let chk = cut.check(CheckLevel::All).unwrap_or_else(|e| panic!("ascii={ascii}: check failed: {e:?}"));
         assert!(chk.is_valid(), "ascii={ascii}: {}", chk.text);
-        let _ = cut
-            .to_record()
-            .unwrap_or_else(|e| panic!("ascii={ascii}: to_record failed: {e:?}"));
+        let _ = cut.to_record().unwrap_or_else(|e| panic!("ascii={ascii}: to_record failed: {e:?}"));
     }
 }
 
@@ -12148,83 +8646,36 @@ fn prism_cut_across_twisted_ruled_face_builds_valid_solid() {
     all_fixes();
     let section = |x: f64, yz: &[[f64; 2]]| -> Vec<Curve> {
         let n = yz.len();
-        (0..n)
-            .map(|i| Curve::Line {
-                start: [x, yz[i][0], yz[i][1]],
-                end: [x, yz[(i + 1) % n][0], yz[(i + 1) % n][1]],
-            })
-            .collect()
+        (0..n).map(|i| Curve::Line { start: [x, yz[i][0], yz[i][1]], end: [x, yz[(i + 1) % n][0], yz[(i + 1) % n][1]] }).collect()
     };
-    let ruled = |a: &[[f64; 2]], b: &[[f64; 2]], x0: f64, x1: f64| -> Body {
-        loft(&[section(x0, a), section(x1, b)], 1, true).unwrap()
-    };
+    let ruled = |a: &[[f64; 2]], b: &[[f64; 2]], x0: f64, x1: f64| -> Body { loft(&[section(x0, a), section(x1, b)], 1, true).unwrap() };
 
     let block = make_box([-100.0, -125.0, -15.0], [200.0, 250.0, 30.0]).unwrap();
-    let wedge = ruled(
-        &[[-125.0, 15.0], [-125.0, -10.0], [-31.25, 15.0]],
-        &[[-125.0, 15.0], [-125.0, 10.0], [-31.25, 15.0]],
-        -125.0,
-        -12.5,
-    );
+    let wedge = ruled(&[[-125.0, 15.0], [-125.0, -10.0], [-31.25, 15.0]], &[[-125.0, 15.0], [-125.0, 10.0], [-31.25, 15.0]], -125.0, -12.5);
     let cut = boolean(block, wedge, BooleanOp::Subtract).unwrap().unwrap();
-    let ramp_section = [
-        [-125.0, 30.0],
-        [-125.0, 5.0],
-        [-31.25, 15.0],
-        [-31.25, 30.0],
-    ];
+    let ramp_section = [[-125.0, 30.0], [-125.0, 5.0], [-31.25, 15.0], [-31.25, 30.0]];
     let ramp = ruled(&ramp_section, &ramp_section, -250.0, 250.0);
     let result = boolean(cut, ramp, BooleanOp::Subtract).unwrap().unwrap();
 
     let vol = result.volume(1e-9).unwrap();
     let want = 1_391_560.872_4;
-    assert!(
-        (vol - want).abs() <= 1e-3,
-        "volume {vol:.6} != expected {want:.6}"
-    );
+    assert!((vol - want).abs() <= 1e-3, "volume {vol:.6} != expected {want:.6}");
     let chk = result.check(CheckLevel::All).unwrap();
     assert!(chk.is_valid(), "single-wedge check failed:\n{}", chk.text);
     assert!(result.is_manifold_solid().unwrap());
 
     // Second symmetric wedge from the opposite end (x from 125 to 12.5) before the ramp.
     let block2 = make_box([-100.0, -125.0, -15.0], [200.0, 250.0, 30.0]).unwrap();
-    let wedge_l = ruled(
-        &[[-125.0, 15.0], [-125.0, -10.0], [-31.25, 15.0]],
-        &[[-125.0, 15.0], [-125.0, 10.0], [-31.25, 15.0]],
-        -125.0,
-        -12.5,
-    );
-    let wedge_r = ruled(
-        &[[-125.0, 15.0], [-125.0, 10.0], [-31.25, 15.0]],
-        &[[-125.0, 15.0], [-125.0, -10.0], [-31.25, 15.0]],
-        12.5,
-        125.0,
-    );
-    let cut_both = boolean(
-        boolean(block2, wedge_l, BooleanOp::Subtract)
-            .unwrap()
-            .unwrap(),
-        wedge_r,
-        BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
+    let wedge_l = ruled(&[[-125.0, 15.0], [-125.0, -10.0], [-31.25, 15.0]], &[[-125.0, 15.0], [-125.0, 10.0], [-31.25, 15.0]], -125.0, -12.5);
+    let wedge_r = ruled(&[[-125.0, 15.0], [-125.0, 10.0], [-31.25, 15.0]], &[[-125.0, 15.0], [-125.0, -10.0], [-31.25, 15.0]], 12.5, 125.0);
+    let cut_both = boolean(boolean(block2, wedge_l, BooleanOp::Subtract).unwrap().unwrap(), wedge_r, BooleanOp::Subtract).unwrap().unwrap();
     let ramp2 = ruled(&ramp_section, &ramp_section, -250.0, 250.0);
-    let result_both = boolean(cut_both, ramp2, BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let result_both = boolean(cut_both, ramp2, BooleanOp::Subtract).unwrap().unwrap();
     let vol_both = result_both.volume(1e-9).unwrap();
     let want_both = 1_376_871.744_8;
-    assert!(
-        (vol_both - want_both).abs() <= 1e-2,
-        "double-wedge volume {vol_both:.6} != expected {want_both:.6}"
-    );
+    assert!((vol_both - want_both).abs() <= 1e-2, "double-wedge volume {vol_both:.6} != expected {want_both:.6}");
     let chk_both = result_both.check(CheckLevel::All).unwrap();
-    assert!(
-        chk_both.is_valid(),
-        "double-wedge check failed:\n{}",
-        chk_both.text
-    );
+    assert!(chk_both.is_valid(), "double-wedge check failed:\n{}", chk_both.text);
     assert!(result_both.is_manifold_solid().unwrap());
 }
 
@@ -12272,16 +8723,8 @@ fn disk_rect_intersection_area(r: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> f6
         if hi_val <= lo_val {
             continue;
         }
-        let int_hi = if x1 < wm {
-            x1 * (b - a)
-        } else {
-            anti(b) - anti(a)
-        };
-        let int_lo = if x0 > -wm {
-            x0 * (b - a)
-        } else {
-            -(anti(b) - anti(a))
-        };
+        let int_hi = if x1 < wm { x1 * (b - a) } else { anti(b) - anti(a) };
+        let int_lo = if x0 > -wm { x0 * (b - a) } else { -(anti(b) - anti(a)) };
         area += int_hi - int_lo;
     }
     area
@@ -12313,8 +8756,8 @@ fn torus_flat_circle_tangency_with_box_edge_and_cylinder_generator() {
         |theta| {
             let c = det::cos(theta);
             let w = 2.5 * c;
-            let area = disk_rect_intersection_area(10.0 + w, -10.0, 20.0, -15.0, 5.0)
-                - disk_rect_intersection_area(10.0 - w, -10.0, 20.0, -15.0, 5.0);
+            let area =
+                disk_rect_intersection_area(10.0 + w, -10.0, 20.0, -15.0, 5.0) - disk_rect_intersection_area(10.0 - w, -10.0, 20.0, -15.0, 5.0);
             area * 2.5 * c
         },
         -0.5 * PI,
@@ -12323,102 +8766,40 @@ fn torus_flat_circle_tangency_with_box_edge_and_cylinder_generator() {
     );
 
     let rect = [
-        Curve::Line {
-            start: [0.0, 0.0, 15.0],
-            end: [30.0, 0.0, 15.0],
-        },
-        Curve::Line {
-            start: [30.0, 0.0, 15.0],
-            end: [30.0, 20.0, 15.0],
-        },
-        Curve::Line {
-            start: [30.0, 20.0, 15.0],
-            end: [0.0, 20.0, 15.0],
-        },
-        Curve::Line {
-            start: [0.0, 20.0, 15.0],
-            end: [0.0, 0.0, 15.0],
-        },
+        Curve::Line { start: [0.0, 0.0, 15.0], end: [30.0, 0.0, 15.0] },
+        Curve::Line { start: [30.0, 0.0, 15.0], end: [30.0, 20.0, 15.0] },
+        Curve::Line { start: [30.0, 20.0, 15.0], end: [0.0, 20.0, 15.0] },
+        Curve::Line { start: [0.0, 20.0, 15.0], end: [0.0, 0.0, 15.0] },
     ];
     let mk_box1 = |use_rt: bool| {
-        let b = extrude(
-            &rect,
-            [0.0, 0.0, 1.0],
-            10.0,
-            0.0,
-            DraftCorner::default(),
-            true,
-        )
-        .unwrap();
-        if use_rt {
-            rt(b)
-        } else {
-            b
-        }
+        let b = extrude(&rect, [0.0, 0.0, 1.0], 10.0, 0.0, DraftCorner::default(), true).unwrap();
+        if use_rt { rt(b) } else { b }
     };
     let mk_torus1 = |use_rt: bool| {
         let t = make_torus([10.0, 15.0, 22.5], 10.0, 2.5).unwrap();
-        if use_rt {
-            rt(t)
-        } else {
-            t
-        }
+        if use_rt { rt(t) } else { t }
     };
 
     for (tag, use_rt) in [("case1 native", false), ("case1 round-trip", true)] {
         for (op_name, op, swap, want_vol, expect_manifold) in [
-            (
-                "box U torus",
-                BooleanOp::Union,
-                false,
-                v_box + v_t1 - v_inter_1,
-                true,
-            ),
-            (
-                "box - torus",
-                BooleanOp::Subtract,
-                false,
-                v_box - v_inter_1,
-                false,
-            ),
+            ("box U torus", BooleanOp::Union, false, v_box + v_t1 - v_inter_1, true),
+            ("box - torus", BooleanOp::Subtract, false, v_box - v_inter_1, false),
             ("box ∩ torus", BooleanOp::Intersect, false, v_inter_1, true),
-            (
-                "torus U box",
-                BooleanOp::Union,
-                true,
-                v_box + v_t1 - v_inter_1,
-                true,
-            ),
-            (
-                "torus - box",
-                BooleanOp::Subtract,
-                true,
-                v_t1 - v_inter_1,
-                true,
-            ),
+            ("torus U box", BooleanOp::Union, true, v_box + v_t1 - v_inter_1, true),
+            ("torus - box", BooleanOp::Subtract, true, v_t1 - v_inter_1, true),
             ("torus ∩ box", BooleanOp::Intersect, true, v_inter_1, true),
         ] {
-            let (a, b) = if swap {
-                (mk_torus1(use_rt), mk_box1(use_rt))
-            } else {
-                (mk_box1(use_rt), mk_torus1(use_rt))
-            };
+            let (a, b) = if swap { (mk_torus1(use_rt), mk_box1(use_rt)) } else { (mk_box1(use_rt), mk_torus1(use_rt)) };
             let res = boolean(a, b, op)
                 .unwrap_or_else(|e| panic!("{tag} {op_name} failed: {e}"))
                 .unwrap_or_else(|| panic!("{tag} {op_name} returned empty"));
             let chk = res.check(CheckLevel::All).unwrap();
             assert!(chk.is_valid(), "{tag} {op_name} invalid:\n{}", chk.text);
             if expect_manifold {
-                assert!(
-                    res.is_manifold_solid().unwrap(),
-                    "{tag} {op_name} not manifold"
-                );
+                assert!(res.is_manifold_solid().unwrap(), "{tag} {op_name} not manifold");
             }
             let vol = volume(&res);
-            assert!(
-                (vol - want_vol).abs() <= 1e-4 * want_vol.max(1.0),
-                "{tag} {op_name}: vol={vol:.6} != oracle={want_vol:.6}"
-            );
+            assert!((vol - want_vol).abs() <= 1e-4 * want_vol.max(1.0), "{tag} {op_name}: vol={vol:.6} != oracle={want_vol:.6}");
         }
     }
 
@@ -12442,77 +8823,35 @@ fn torus_flat_circle_tangency_with_box_edge_and_cylinder_generator() {
         2000,
     );
 
-    let circle = Curve::Arc {
-        center: [17.5, 0.0, 20.0],
-        axis: [1.0, 0.0, 0.0],
-        reference: [0.0, 1.0, 0.0],
-        radius: 7.5,
-        start: 0.6131,
-        end: 0.6131 + TAU,
-    };
+    let circle =
+        Curve::Arc { center: [17.5, 0.0, 20.0], axis: [1.0, 0.0, 0.0], reference: [0.0, 1.0, 0.0], radius: 7.5, start: 0.6131, end: 0.6131 + TAU };
     let mk_torus2 = |use_rt: bool| {
         let t = make_torus([30.0, 12.5, 15.0], 12.5, 2.5).unwrap();
-        if use_rt {
-            rt(t)
-        } else {
-            t
-        }
+        if use_rt { rt(t) } else { t }
     };
     let mk_cyl2 = |use_rt: bool| {
-        let c = extrude(
-            std::slice::from_ref(&circle),
-            [1.0, 0.0, 0.0],
-            22.5,
-            0.0,
-            DraftCorner::default(),
-            true,
-        )
-        .unwrap();
-        if use_rt {
-            rt(c)
-        } else {
-            c
-        }
+        let c = extrude(std::slice::from_ref(&circle), [1.0, 0.0, 0.0], 22.5, 0.0, DraftCorner::default(), true).unwrap();
+        if use_rt { rt(c) } else { c }
     };
 
     for (tag, use_rt) in [("case2 native", false), ("case2 round-trip", true)] {
         for (op_name, op, swap, want_vol) in [
-            (
-                "torus U cyl",
-                BooleanOp::Union,
-                false,
-                v_t2 + v_cyl2 - v_inter_2,
-            ),
+            ("torus U cyl", BooleanOp::Union, false, v_t2 + v_cyl2 - v_inter_2),
             ("torus - cyl", BooleanOp::Subtract, false, v_t2 - v_inter_2),
             ("torus ∩ cyl", BooleanOp::Intersect, false, v_inter_2),
-            (
-                "cyl U torus",
-                BooleanOp::Union,
-                true,
-                v_t2 + v_cyl2 - v_inter_2,
-            ),
+            ("cyl U torus", BooleanOp::Union, true, v_t2 + v_cyl2 - v_inter_2),
             ("cyl - torus", BooleanOp::Subtract, true, v_cyl2 - v_inter_2),
             ("cyl ∩ torus", BooleanOp::Intersect, true, v_inter_2),
         ] {
-            let (a, b) = if swap {
-                (mk_cyl2(use_rt), mk_torus2(use_rt))
-            } else {
-                (mk_torus2(use_rt), mk_cyl2(use_rt))
-            };
+            let (a, b) = if swap { (mk_cyl2(use_rt), mk_torus2(use_rt)) } else { (mk_torus2(use_rt), mk_cyl2(use_rt)) };
             let res = boolean(a, b, op)
                 .unwrap_or_else(|e| panic!("{tag} {op_name} failed: {e}"))
                 .unwrap_or_else(|| panic!("{tag} {op_name} returned empty"));
             let chk = res.check(CheckLevel::All).unwrap();
             assert!(chk.is_valid(), "{tag} {op_name} invalid:\n{}", chk.text);
-            assert!(
-                res.is_manifold_solid().unwrap(),
-                "{tag} {op_name} not manifold"
-            );
+            assert!(res.is_manifold_solid().unwrap(), "{tag} {op_name} not manifold");
             let vol = volume(&res);
-            assert!(
-                (vol - want_vol).abs() <= 1e-4 * want_vol.max(1.0),
-                "{tag} {op_name}: vol={vol:.6} != oracle={want_vol:.6}"
-            );
+            assert!((vol - want_vol).abs() <= 1e-4 * want_vol.max(1.0), "{tag} {op_name}: vol={vol:.6} != oracle={want_vol:.6}");
         }
     }
 }
@@ -12530,7 +8869,7 @@ fn torus_flat_circle_tangency_with_box_edge_and_cylinder_generator() {
 #[test]
 #[allow(clippy::disallowed_methods)] // the test's operands and checks, not ops computing geometry
 fn a_groove_whose_tube_seam_lies_along_a_flat_ring_is_cut() {
-    use solidcore_ops::sweep::{sweep_placed, SweepFrame};
+    use solidcore_ops::sweep::{SweepFrame, sweep_placed};
     all_fixes();
     let p = |x: f64, z: f64| [x, 0.0, z];
     let line = |a: [f64; 3], b: [f64; 3]| Curve::Line { start: a, end: b };
@@ -12558,52 +8897,21 @@ fn a_groove_whose_tube_seam_lies_along_a_flat_ring_is_cut() {
         revolve(&section, [0.0; 3], [0.0, 0.0, 1.0], TAU, true).unwrap()
     };
     // the lead-in comes down along the arc's tangent at (10, 20), (0.6, 0, -0.8)
-    let path = [
-        line(p(7.0, 24.0), p(10.0, 20.0)),
-        arc(true, top, -PI / 2.0),
-        line(p(50.0, 0.0), p(66.0, 0.0)),
-    ];
-    let circle = |start: f64, end: f64| Curve::Arc {
-        center: p(7.0, 24.0),
-        axis: [0.6, 0.0, -0.8],
-        reference: [0.0, 1.0, 0.0],
-        radius: 2.0,
-        start,
-        end,
-    };
-    let tube = |profile: &[Curve]| {
-        sweep_placed(profile, &path, SweepFrame::Follow, true)
-            .unwrap()
-            .0
-    };
+    let path = [line(p(7.0, 24.0), p(10.0, 20.0)), arc(true, top, -PI / 2.0), line(p(50.0, 0.0), p(66.0, 0.0))];
+    let circle =
+        |start: f64, end: f64| Curve::Arc { center: p(7.0, 24.0), axis: [0.6, 0.0, -0.8], reference: [0.0, 1.0, 0.0], radius: 2.0, start, end };
+    let tube = |profile: &[Curve]| sweep_placed(profile, &path, SweepFrame::Follow, true).unwrap().0;
     let whole = [circle(0.0, TAU)];
     let halves = [circle(0.0, PI), circle(PI, TAU)];
-    let cut = boolean(hub(), tube(&whole), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let cut = boolean(hub(), tube(&whole), BooleanOp::Subtract).unwrap().unwrap();
     let report = cut.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
-    let split = boolean(hub(), tube(&halves), BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let split = boolean(hub(), tube(&halves), BooleanOp::Subtract).unwrap().unwrap();
     assert!(split.check(CheckLevel::All).unwrap().is_valid());
-    let common = boolean(hub(), tube(&whole), BooleanOp::Intersect)
-        .unwrap()
-        .unwrap();
-    let (v, v_split, v_common, v_hub) = (
-        volume(&cut),
-        volume(&split),
-        volume(&common),
-        volume(&hub()),
-    );
-    assert!(
-        near(v, v_split),
-        "the cut {v}, the cut by the split tube {v_split}"
-    );
-    assert!(
-        near(v + v_common, v_hub),
-        "the cut {v} and the common part {v_common}: the hub {v_hub}"
-    );
+    let common = boolean(hub(), tube(&whole), BooleanOp::Intersect).unwrap().unwrap();
+    let (v, v_split, v_common, v_hub) = (volume(&cut), volume(&split), volume(&common), volume(&hub()));
+    assert!(near(v, v_split), "the cut {v}, the cut by the split tube {v_split}");
+    assert!(near(v + v_common, v_hub), "the cut {v} and the common part {v_common}: the hub {v_hub}");
     // The hub by Pappus: 2π times the integral of x over its section. Below z = 0 a 60 × 10
     // block, 10 · 60² / 2; above it x runs to X(z) = 50 - s, with u = z - 50 from -50 to -30
     // and s = sqrt(2500 - u²), so X² = 5000 - u² - 100 s, whose integral over u is
@@ -12611,17 +8919,11 @@ fn a_groove_whose_tube_seam_lies_along_a_flat_ring_is_cut() {
     let s_int = (-30.0 * 40.0 / 2.0 + 1250.0 * det::asin(-0.6)) - 1250.0 * det::asin(-1.0);
     let x2_int = 5000.0 * 20.0 - (125_000.0 - 27_000.0) / 3.0 - 100.0 * s_int;
     let want_hub = TAU * (10.0 * 60.0 * 60.0 / 2.0 + x2_int / 2.0);
-    assert!(
-        (v_hub - want_hub).abs() <= 1e-6 * want_hub,
-        "the hub {v_hub}, by Pappus {want_hub}"
-    );
+    assert!((v_hub - want_hub).abs() <= 1e-6 * want_hub, "the hub {v_hub}, by Pappus {want_hub}");
     // The common part lies inside the tube, of volume 4π times its path's length: the lead-in
     // of 5, the arc of 50 from `top` to -π/2 and the ring's line of 16.
     let tube_volume = PI * 4.0 * (5.0 + 50.0 * (-PI / 2.0 - top) + 16.0);
-    assert!(
-        v_common > 0.0 && v_common < tube_volume,
-        "the common part {v_common}, the tube {tube_volume}"
-    );
+    assert!(v_common > 0.0 && v_common < tube_volume, "the common part {v_common}, the tube {tube_volume}");
 }
 
 /// #30924: Cylinder A (r = 5, h = 20, Z, base (0, 0, -10)) cut by Torus B (centre (5, 0, 0),
@@ -12665,53 +8967,25 @@ fn cylinder_cut_by_internally_tangent_torus_satisfies_volume_identities() {
         let make_a = || make_cylinder([0.0, 0.0, -10.0], 5.0, 20.0).unwrap();
         let make_b = || make_torus([5.0, 0.0, 0.0], 7.5, 2.5).unwrap();
 
-        let cut = boolean(make_a(), make_b(), BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
-        let inter = boolean(make_a(), make_b(), BooleanOp::Intersect)
-            .unwrap()
-            .unwrap();
-        let uni = boolean(make_a(), make_b(), BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let cut = boolean(make_a(), make_b(), BooleanOp::Subtract).unwrap().unwrap();
+        let inter = boolean(make_a(), make_b(), BooleanOp::Intersect).unwrap().unwrap();
+        let uni = boolean(make_a(), make_b(), BooleanOp::Union).unwrap().unwrap();
 
         for (label, body) in [("cut", &cut), ("intersect", &inter), ("union", &uni)] {
-            assert!(
-                body.is_manifold_solid().unwrap(),
-                "fixes={fixes_on} {label}: not a manifold solid"
-            );
+            assert!(body.is_manifold_solid().unwrap(), "fixes={fixes_on} {label}: not a manifold solid");
             let chk = body.check(CheckLevel::All).unwrap();
-            assert!(
-                chk.is_valid(),
-                "fixes={fixes_on} {label}: CheckLevel::All failed:\n{}",
-                chk.text
-            );
+            assert!(chk.is_valid(), "fixes={fixes_on} {label}: CheckLevel::All failed:\n{}", chk.text);
         }
 
         let v_cut = cut.volume(1e-6).unwrap();
         let v_inter = inter.volume(1e-6).unwrap();
         let v_uni = uni.volume(1e-6).unwrap();
 
-        assert!(
-            (v_cut - v_cut_exact).abs() < 1e-3,
-            "fixes={fixes_on}: V(A-B)={v_cut:.6} vs exact {v_cut_exact:.6}"
-        );
-        assert!(
-            (v_inter - v_inter_exact).abs() < 1e-3,
-            "fixes={fixes_on}: V(A∩B)={v_inter:.6} vs exact {v_inter_exact:.6}"
-        );
-        assert!(
-            (v_uni - v_union_exact).abs() < 1e-3,
-            "fixes={fixes_on}: V(A∪B)={v_uni:.6} vs exact {v_union_exact:.6}"
-        );
-        assert!(
-            ((v_cut + v_inter) - v_a).abs() < 1e-3,
-            "fixes={fixes_on}: V(A-B)+V(A∩B) != V(A)"
-        );
-        assert!(
-            ((v_uni + v_inter) - (v_a + v_b)).abs() < 1e-3,
-            "fixes={fixes_on}: V(A∪B)+V(A∩B) != V(A)+V(B)"
-        );
+        assert!((v_cut - v_cut_exact).abs() < 1e-3, "fixes={fixes_on}: V(A-B)={v_cut:.6} vs exact {v_cut_exact:.6}");
+        assert!((v_inter - v_inter_exact).abs() < 1e-3, "fixes={fixes_on}: V(A∩B)={v_inter:.6} vs exact {v_inter_exact:.6}");
+        assert!((v_uni - v_union_exact).abs() < 1e-3, "fixes={fixes_on}: V(A∪B)={v_uni:.6} vs exact {v_union_exact:.6}");
+        assert!(((v_cut + v_inter) - v_a).abs() < 1e-3, "fixes={fixes_on}: V(A-B)+V(A∩B) != V(A)");
+        assert!(((v_uni + v_inter) - (v_a + v_b)).abs() < 1e-3, "fixes={fixes_on}: V(A∪B)+V(A∩B) != V(A)+V(B)");
     }
 }
 
@@ -12769,8 +9043,7 @@ fn cylinder_cut_by_top_tangent_torus_satisfies_volume_identities() {
             let (r_lo, r_hi) = (10.0 - hr, 10.0 + hr);
             let w = 2.5 * ca;
             let (dx_lo, dx_hi) = (10.0 - w, 10.0 + w);
-            let slice = cap_area(r_hi, dx_lo, dx_hi, 10.0) - cap_area(r_lo, dx_lo, dx_hi, 10.0)
-                + cap_area(r_hi, dx_lo, dx_hi, 17.5)
+            let slice = cap_area(r_hi, dx_lo, dx_hi, 10.0) - cap_area(r_lo, dx_lo, dx_hi, 10.0) + cap_area(r_hi, dx_lo, dx_hi, 17.5)
                 - cap_area(r_lo, dx_lo, dx_hi, 17.5);
             slice * (2.5 * ca) * da
         })
@@ -12793,66 +9066,28 @@ fn cylinder_cut_by_top_tangent_torus_satisfies_volume_identities() {
                 start: seam,
                 end: seam + TAU,
             };
-            let make_a = || {
-                extrude(
-                    std::slice::from_ref(&circle),
-                    [0.0, 1.0, 0.0],
-                    27.5,
-                    0.0,
-                    DraftCorner::default(),
-                    true,
-                )
-                .unwrap()
-            };
+            let make_a = || extrude(std::slice::from_ref(&circle), [0.0, 1.0, 0.0], 27.5, 0.0, DraftCorner::default(), true).unwrap();
             let make_b = || make_torus([15.0, 10.0, 7.5], 10.0, 5.0).unwrap();
 
-            let cut = boolean(make_a(), make_b(), BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
-            let inter = boolean(make_a(), make_b(), BooleanOp::Intersect)
-                .unwrap()
-                .unwrap();
-            let uni = boolean(make_a(), make_b(), BooleanOp::Union)
-                .unwrap()
-                .unwrap();
+            let cut = boolean(make_a(), make_b(), BooleanOp::Subtract).unwrap().unwrap();
+            let inter = boolean(make_a(), make_b(), BooleanOp::Intersect).unwrap().unwrap();
+            let uni = boolean(make_a(), make_b(), BooleanOp::Union).unwrap().unwrap();
 
             for (label, body) in [("cut", &cut), ("intersect", &inter), ("union", &uni)] {
-                assert!(
-                    body.is_manifold_solid().unwrap(),
-                    "fixes={fixes_on} seam={seam} {label}: not a manifold solid"
-                );
+                assert!(body.is_manifold_solid().unwrap(), "fixes={fixes_on} seam={seam} {label}: not a manifold solid");
                 let chk = body.check(CheckLevel::All).unwrap();
-                assert!(
-                    chk.is_valid(),
-                    "fixes={fixes_on} seam={seam} {label}: CheckLevel::All failed:\n{}",
-                    chk.text
-                );
+                assert!(chk.is_valid(), "fixes={fixes_on} seam={seam} {label}: CheckLevel::All failed:\n{}", chk.text);
             }
 
             let v_cut = cut.volume(1e-6).unwrap();
             let v_inter = inter.volume(1e-6).unwrap();
             let v_uni = uni.volume(1e-6).unwrap();
 
-            assert!(
-                (v_cut - v_cut_exact).abs() < 1e-3,
-                "fixes={fixes_on} seam={seam}: V(A-B)={v_cut:.6} vs exact {v_cut_exact:.6}"
-            );
-            assert!(
-                (v_inter - v_inter_exact).abs() < 1e-3,
-                "fixes={fixes_on} seam={seam}: V(A∩B)={v_inter:.6} vs exact {v_inter_exact:.6}"
-            );
-            assert!(
-                (v_uni - v_union_exact).abs() < 1e-3,
-                "fixes={fixes_on} seam={seam}: V(A∪B)={v_uni:.6} vs exact {v_union_exact:.6}"
-            );
-            assert!(
-                ((v_cut + v_inter) - v_a).abs() < 1e-3,
-                "fixes={fixes_on} seam={seam}: V(A-B)+V(A∩B) != V(A)"
-            );
-            assert!(
-                ((v_uni + v_inter) - (v_a + v_b)).abs() < 1e-3,
-                "fixes={fixes_on} seam={seam}: V(A∪B)+V(A∩B) != V(A)+V(B)"
-            );
+            assert!((v_cut - v_cut_exact).abs() < 1e-3, "fixes={fixes_on} seam={seam}: V(A-B)={v_cut:.6} vs exact {v_cut_exact:.6}");
+            assert!((v_inter - v_inter_exact).abs() < 1e-3, "fixes={fixes_on} seam={seam}: V(A∩B)={v_inter:.6} vs exact {v_inter_exact:.6}");
+            assert!((v_uni - v_union_exact).abs() < 1e-3, "fixes={fixes_on} seam={seam}: V(A∪B)={v_uni:.6} vs exact {v_union_exact:.6}");
+            assert!(((v_cut + v_inter) - v_a).abs() < 1e-3, "fixes={fixes_on} seam={seam}: V(A-B)+V(A∩B) != V(A)");
+            assert!(((v_uni + v_inter) - (v_a + v_b)).abs() < 1e-3, "fixes={fixes_on} seam={seam}: V(A∪B)+V(A∩B) != V(A)+V(B)");
         }
     }
 }
@@ -12879,9 +9114,7 @@ fn cylinder_and_quarter_turn_revolve_with_tangent_rim_arch_agree_in_both_orders(
             return 0.0;
         }
         let top = h.min((r * r - a * a).max(0.0).sqrt());
-        let prim = |v: f64| {
-            0.5 * (v * (r * r - v * v).max(0.0).sqrt() + r * r * det::asin((v / r).min(1.0)))
-        };
+        let prim = |v: f64| 0.5 * (v * (r * r - v * v).max(0.0).sqrt() + r * r * det::asin((v / r).min(1.0)));
         prim(top) - prim(0.0) - a * top
     };
 
@@ -12914,12 +9147,7 @@ fn cylinder_and_quarter_turn_revolve_with_tangent_rim_arch_agree_in_both_orders(
 
     let integrate = |major: f64, wall: bool, floor: bool| -> f64 {
         let mut cuts = vec![0.0, FRAC_PI_2];
-        for cand in [
-            major / 12.0,
-            (10.0 - major) / 12.0,
-            (25.0 / major) / 12.0,
-            (major - (major * major - 100.0).max(0.0).sqrt()) / 12.0,
-        ] {
+        for cand in [major / 12.0, (10.0 - major) / 12.0, (25.0 / major) / 12.0, (major - (major * major - 100.0).max(0.0).sqrt()) / 12.0] {
             if cand > 0.0 && cand < 1.0 {
                 cuts.push(det::asin(cand));
             }
@@ -12946,22 +9174,9 @@ fn cylinder_and_quarter_turn_revolve_with_tangent_rim_arch_agree_in_both_orders(
     };
 
     let profile = vec![
-        Curve::Arc {
-            center: [20.0, 12.0, 0.0],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: 12.0,
-            start: 1.5 * PI,
-            end: 2.0 * PI,
-        },
-        Curve::Line {
-            start: [32.0, 12.0, 0.0],
-            end: [20.0, 12.0, 0.0],
-        },
-        Curve::Line {
-            start: [20.0, 12.0, 0.0],
-            end: [20.0, 0.0, 0.0],
-        },
+        Curve::Arc { center: [20.0, 12.0, 0.0], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: 12.0, start: 1.5 * PI, end: 2.0 * PI },
+        Curve::Line { start: [32.0, 12.0, 0.0], end: [20.0, 12.0, 0.0] },
+        Curve::Line { start: [20.0, 12.0, 0.0], end: [20.0, 0.0, 0.0] },
     ];
     let v_cyl = PI * 144.0 * 10.0;
     let a_probe = 80.0 * PI / 180.0;
@@ -12970,10 +9185,7 @@ fn cylinder_and_quarter_turn_revolve_with_tangent_rim_arch_agree_in_both_orders(
         let axis_x = 20.0 - major;
         let v_turn_pappus = 36.0 * PI * (major + 16.0 / PI) * FRAC_PI_2;
         let v_turn_int = integrate(major, false, false);
-        assert!(
-            (v_turn_int - v_turn_pappus).abs() < 1e-6,
-            "major={major}: oracle self-check {v_turn_int} vs Pappus {v_turn_pappus}"
-        );
+        assert!((v_turn_int - v_turn_pappus).abs() < 1e-6, "major={major}: oracle self-check {v_turn_int} vs Pappus {v_turn_pappus}");
         let v_common = integrate(major, true, true);
         let v_union = v_cyl + v_turn_pappus - v_common;
         let v_turn_minus_cyl = v_turn_pappus - v_common;
@@ -12981,85 +9193,29 @@ fn cylinder_and_quarter_turn_revolve_with_tangent_rim_arch_agree_in_both_orders(
 
         // Point inside the revolved body's sliver outside the cylinder wall.
         let r_probe = major + 0.5;
-        let probe = [
-            axis_x + r_probe * det::cos(a_probe),
-            0.25,
-            -r_probe * det::sin(a_probe),
-        ];
+        let probe = [axis_x + r_probe * det::cos(a_probe), 0.25, -r_probe * det::sin(a_probe)];
 
         for fixes_on in [false, true] {
             if fixes_on {
-                session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
-                    .unwrap();
+                session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
             } else {
                 session::set_thread_fixes(std::iter::empty::<&str>()).unwrap();
             }
 
-            let turned = revolve(
-                &profile,
-                [axis_x, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                FRAC_PI_2,
-                true,
-            )
-            .unwrap();
+            let turned = revolve(&profile, [axis_x, 0.0, 0.0], [0.0, 1.0, 0.0], FRAC_PI_2, true).unwrap();
             let cylinder = make_cylinder([20.0, 12.0, -10.0], 12.0, 10.0).unwrap();
             assert_eq!(turned.classify_point(probe).unwrap(), PointClass::Inside);
             assert_eq!(cylinder.classify_point(probe).unwrap(), PointClass::Outside);
 
-            let inter_ct = boolean(
-                cylinder.copy().unwrap(),
-                turned.copy().unwrap(),
-                BooleanOp::Intersect,
-            )
-            .unwrap()
-            .unwrap();
-            let inter_tc = boolean(
-                turned.copy().unwrap(),
-                cylinder.copy().unwrap(),
-                BooleanOp::Intersect,
-            )
-            .unwrap()
-            .unwrap();
-            let union_ct = boolean(
-                cylinder.copy().unwrap(),
-                turned.copy().unwrap(),
-                BooleanOp::Union,
-            )
-            .unwrap()
-            .unwrap();
-            let union_tc = boolean(
-                turned.copy().unwrap(),
-                cylinder.copy().unwrap(),
-                BooleanOp::Union,
-            )
-            .unwrap()
-            .unwrap();
-            let sub_tc = boolean(
-                turned.copy().unwrap(),
-                cylinder.copy().unwrap(),
-                BooleanOp::Subtract,
-            )
-            .unwrap()
-            .unwrap();
-            let sub_ct = boolean(
-                cylinder.copy().unwrap(),
-                turned.copy().unwrap(),
-                BooleanOp::Subtract,
-            )
-            .unwrap()
-            .unwrap();
+            let inter_ct = boolean(cylinder.copy().unwrap(), turned.copy().unwrap(), BooleanOp::Intersect).unwrap().unwrap();
+            let inter_tc = boolean(turned.copy().unwrap(), cylinder.copy().unwrap(), BooleanOp::Intersect).unwrap().unwrap();
+            let union_ct = boolean(cylinder.copy().unwrap(), turned.copy().unwrap(), BooleanOp::Union).unwrap().unwrap();
+            let union_tc = boolean(turned.copy().unwrap(), cylinder.copy().unwrap(), BooleanOp::Union).unwrap().unwrap();
+            let sub_tc = boolean(turned.copy().unwrap(), cylinder.copy().unwrap(), BooleanOp::Subtract).unwrap().unwrap();
+            let sub_ct = boolean(cylinder.copy().unwrap(), turned.copy().unwrap(), BooleanOp::Subtract).unwrap().unwrap();
 
-            assert_eq!(
-                inter_ct.counts().unwrap(),
-                inter_tc.counts().unwrap(),
-                "major={major} fixes={fixes_on}: Intersect counts differ by order"
-            );
-            assert_eq!(
-                union_ct.counts().unwrap(),
-                union_tc.counts().unwrap(),
-                "major={major} fixes={fixes_on}: Union counts differ by order"
-            );
+            assert_eq!(inter_ct.counts().unwrap(), inter_tc.counts().unwrap(), "major={major} fixes={fixes_on}: Intersect counts differ by order");
+            assert_eq!(union_ct.counts().unwrap(), union_tc.counts().unwrap(), "major={major} fixes={fixes_on}: Union counts differ by order");
 
             // For major = 4 the side sliver ends at z = -8 (above z = -10), so `turn - cyl`
             // has two disconnected solids; for major = 12 it connects below z = -10 into one.
@@ -13069,42 +9225,15 @@ fn cylinder_and_quarter_turn_revolve_with_tangent_rim_arch_agree_in_both_orders(
                 ("turn ∩ cyl", &inter_tc, v_common, PointClass::Outside, 1),
                 ("cyl ∪ turn", &union_ct, v_union, PointClass::Inside, 1),
                 ("turn ∪ cyl", &union_tc, v_union, PointClass::Inside, 1),
-                (
-                    "turn - cyl",
-                    &sub_tc,
-                    v_turn_minus_cyl,
-                    PointClass::Inside,
-                    sub_tc_solids,
-                ),
-                (
-                    "cyl - turn",
-                    &sub_ct,
-                    v_cyl_minus_turn,
-                    PointClass::Outside,
-                    1,
-                ),
+                ("turn - cyl", &sub_tc, v_turn_minus_cyl, PointClass::Inside, sub_tc_solids),
+                ("cyl - turn", &sub_ct, v_cyl_minus_turn, PointClass::Outside, 1),
             ] {
                 let chk = body.check(CheckLevel::All).unwrap();
-                assert!(
-                    chk.is_valid(),
-                    "major={major} fixes={fixes_on} {label}: CheckLevel::All failed:\n{}",
-                    chk.text
-                );
-                assert_eq!(
-                    body.solid_count().unwrap(),
-                    want_solids,
-                    "major={major} fixes={fixes_on} {label}: solid count"
-                );
+                assert!(chk.is_valid(), "major={major} fixes={fixes_on} {label}: CheckLevel::All failed:\n{}", chk.text);
+                assert_eq!(body.solid_count().unwrap(), want_solids, "major={major} fixes={fixes_on} {label}: solid count");
                 let vol = body.volume(1e-7).unwrap();
-                assert!(
-                    (vol - want_vol).abs() <= 1e-4,
-                    "major={major} fixes={fixes_on} {label}: vol={vol:.6} vs exact {want_vol:.6}"
-                );
-                assert_eq!(
-                    body.classify_point(probe).unwrap(),
-                    want_probe,
-                    "major={major} fixes={fixes_on} {label}: probe class"
-                );
+                assert!((vol - want_vol).abs() <= 1e-4, "major={major} fixes={fixes_on} {label}: vol={vol:.6} vs exact {want_vol:.6}");
+                assert_eq!(body.classify_point(probe).unwrap(), want_probe, "major={major} fixes={fixes_on} {label}: probe class");
             }
         }
     }
@@ -13116,7 +9245,7 @@ fn cylinder_and_quarter_turn_revolve_with_tangent_rim_arch_agree_in_both_orders(
 /// exact closed-form half-tip volume `pi * r_floor^2 * (h - z_floor) / 6`.
 #[test]
 fn issue_31718_notch_through_cone_apex_and_axis() {
-    use solidcore_ops::sweep::{extrude, revolve, Curve, DraftCorner};
+    use solidcore_ops::sweep::{Curve, DraftCorner, extrude, revolve};
 
     struct NotchCase {
         label: &'static str,
@@ -13130,18 +9259,9 @@ fn issue_31718_notch_through_cone_apex_and_axis() {
 
     let make_revolved_cone = |r: f64, h: f64, axis_z: f64| {
         let profile = [
-            Curve::Line {
-                start: [0.0, 0.0, 0.0],
-                end: [r, 0.0, 0.0],
-            },
-            Curve::Line {
-                start: [r, 0.0, 0.0],
-                end: [0.0, 0.0, h],
-            },
-            Curve::Line {
-                start: [0.0, 0.0, h],
-                end: [0.0, 0.0, 0.0],
-            },
+            Curve::Line { start: [0.0, 0.0, 0.0], end: [r, 0.0, 0.0] },
+            Curve::Line { start: [r, 0.0, 0.0], end: [0.0, 0.0, h] },
+            Curve::Line { start: [0.0, 0.0, h], end: [0.0, 0.0, 0.0] },
         ];
         revolve(&profile, [0.0, 0.0, 0.0], [0.0, 0.0, axis_z], TAU, true).unwrap()
     };
@@ -13174,51 +9294,11 @@ fn issue_31718_notch_through_cone_apex_and_axis() {
             revolved: true,
             all_ops: true,
         },
-        NotchCase {
-            label: "revolved R=5 H=25 z=5",
-            radius: 5.0,
-            height: 25.0,
-            z_floor: 5.0,
-            seam_rot_z: 0.0,
-            revolved: true,
-            all_ops: false,
-        },
-        NotchCase {
-            label: "revolved R=5 H=25 z=15",
-            radius: 5.0,
-            height: 25.0,
-            z_floor: 15.0,
-            seam_rot_z: 0.0,
-            revolved: true,
-            all_ops: false,
-        },
-        NotchCase {
-            label: "revolved R=6 H=15 z=6",
-            radius: 6.0,
-            height: 15.0,
-            z_floor: 6.0,
-            seam_rot_z: 0.0,
-            revolved: true,
-            all_ops: false,
-        },
-        NotchCase {
-            label: "revolved R=10 H=20 z=8",
-            radius: 10.0,
-            height: 20.0,
-            z_floor: 8.0,
-            seam_rot_z: 0.0,
-            revolved: true,
-            all_ops: false,
-        },
-        NotchCase {
-            label: "primitive R=5 H=25 z=10",
-            radius: 5.0,
-            height: 25.0,
-            z_floor: 10.0,
-            seam_rot_z: 0.0,
-            revolved: false,
-            all_ops: true,
-        },
+        NotchCase { label: "revolved R=5 H=25 z=5", radius: 5.0, height: 25.0, z_floor: 5.0, seam_rot_z: 0.0, revolved: true, all_ops: false },
+        NotchCase { label: "revolved R=5 H=25 z=15", radius: 5.0, height: 25.0, z_floor: 15.0, seam_rot_z: 0.0, revolved: true, all_ops: false },
+        NotchCase { label: "revolved R=6 H=15 z=6", radius: 6.0, height: 15.0, z_floor: 6.0, seam_rot_z: 0.0, revolved: true, all_ops: false },
+        NotchCase { label: "revolved R=10 H=20 z=8", radius: 10.0, height: 20.0, z_floor: 8.0, seam_rot_z: 0.0, revolved: true, all_ops: false },
+        NotchCase { label: "primitive R=5 H=25 z=10", radius: 5.0, height: 25.0, z_floor: 10.0, seam_rot_z: 0.0, revolved: false, all_ops: true },
     ];
 
     let mut failures = Vec::new();
@@ -13229,38 +9309,19 @@ fn issue_31718_notch_through_cone_apex_and_axis() {
             session::set_thread_fixes([]).unwrap();
         }
         for c in &cases {
-            let cone = if c.revolved {
-                make_revolved_cone(c.radius, c.height, -1.0)
-            } else {
-                make_cone([0.0, 0.0, 0.0], c.radius, 0.0, c.height).unwrap()
-            };
+            let cone =
+                if c.revolved { make_revolved_cone(c.radius, c.height, -1.0) } else { make_cone([0.0, 0.0, 0.0], c.radius, 0.0, c.height).unwrap() };
             if c.seam_rot_z != 0.0 {
-                cone.transform(
-                    &solidcore_ops::affine::rotation([0.0; 3], [0.0, 0.0, 1.0], c.seam_rot_z)
-                        .unwrap(),
-                )
-                .unwrap();
+                cone.transform(&solidcore_ops::affine::rotation([0.0; 3], [0.0, 0.0, 1.0], c.seam_rot_z).unwrap()).unwrap();
             }
             let bx = 20.0;
             let by = 30.0;
             let bz = c.height + 5.0;
             let rect = [
-                Curve::Line {
-                    start: [0.0, -0.5 * by, c.z_floor],
-                    end: [bx, -0.5 * by, c.z_floor],
-                },
-                Curve::Line {
-                    start: [bx, -0.5 * by, c.z_floor],
-                    end: [bx, 0.5 * by, c.z_floor],
-                },
-                Curve::Line {
-                    start: [bx, 0.5 * by, c.z_floor],
-                    end: [0.0, 0.5 * by, c.z_floor],
-                },
-                Curve::Line {
-                    start: [0.0, 0.5 * by, c.z_floor],
-                    end: [0.0, -0.5 * by, c.z_floor],
-                },
+                Curve::Line { start: [0.0, -0.5 * by, c.z_floor], end: [bx, -0.5 * by, c.z_floor] },
+                Curve::Line { start: [bx, -0.5 * by, c.z_floor], end: [bx, 0.5 * by, c.z_floor] },
+                Curve::Line { start: [bx, 0.5 * by, c.z_floor], end: [0.0, 0.5 * by, c.z_floor] },
+                Curve::Line { start: [0.0, 0.5 * by, c.z_floor], end: [0.0, -0.5 * by, c.z_floor] },
             ];
             let notch = extrude(&rect, [0.0, 0.0, 1.0], bz, 0.0, DraftCorner::Round, true).unwrap();
 
@@ -13276,72 +9337,38 @@ fn issue_31718_notch_through_cone_apex_and_axis() {
                     ("box - cone", true, BooleanOp::Subtract, v_box - v_inter),
                     ("cone & box", false, BooleanOp::Intersect, v_inter),
                     ("box & cone", true, BooleanOp::Intersect, v_inter),
-                    (
-                        "cone | box",
-                        false,
-                        BooleanOp::Union,
-                        v_cone + v_box - v_inter,
-                    ),
-                    (
-                        "box | cone",
-                        true,
-                        BooleanOp::Union,
-                        v_cone + v_box - v_inter,
-                    ),
+                    ("cone | box", false, BooleanOp::Union, v_cone + v_box - v_inter),
+                    ("box | cone", true, BooleanOp::Union, v_cone + v_box - v_inter),
                 ]
             } else {
                 &[
                     ("cone - box", false, BooleanOp::Subtract, v_cone - v_inter),
                     ("cone & box", false, BooleanOp::Intersect, v_inter),
-                    (
-                        "cone | box",
-                        false,
-                        BooleanOp::Union,
-                        v_cone + v_box - v_inter,
-                    ),
+                    ("cone | box", false, BooleanOp::Union, v_cone + v_box - v_inter),
                 ]
             };
 
             for &(op_label, swap, op, want_vol) in ops {
-                let (a, b) = if swap {
-                    (notch.copy().unwrap(), cone.copy().unwrap())
-                } else {
-                    (cone.copy().unwrap(), notch.copy().unwrap())
-                };
+                let (a, b) = if swap { (notch.copy().unwrap(), cone.copy().unwrap()) } else { (cone.copy().unwrap(), notch.copy().unwrap()) };
                 match boolean(a, b, op) {
                     Ok(Some(res)) => {
                         let chk = res.check(CheckLevel::All).unwrap();
                         if !chk.is_valid() {
-                            failures.push(format!(
-                                "{} [{op_label}] all_on={all_on}: invalid: {}",
-                                c.label, chk.text
-                            ));
+                            failures.push(format!("{} [{op_label}] all_on={all_on}: invalid: {}", c.label, chk.text));
                             continue;
                         }
                         let solids = res.solid_count().unwrap();
                         if solids != 1 {
-                            failures.push(format!(
-                                "{} [{op_label}] all_on={all_on}: expected 1 solid, got {solids}",
-                                c.label
-                            ));
+                            failures.push(format!("{} [{op_label}] all_on={all_on}: expected 1 solid, got {solids}", c.label));
                             continue;
                         }
                         let vol = res.volume(1e-7).unwrap();
                         if !vol.is_finite() || (vol - want_vol).abs() > 1e-4 {
-                            failures.push(format!(
-                                "{} [{op_label}] all_on={all_on}: vol={vol:.6}, want={want_vol:.6}",
-                                c.label
-                            ));
+                            failures.push(format!("{} [{op_label}] all_on={all_on}: vol={vol:.6}, want={want_vol:.6}", c.label));
                         }
                     }
-                    Ok(None) => failures.push(format!(
-                        "{} [{op_label}] all_on={all_on}: unexpectedly empty",
-                        c.label
-                    )),
-                    Err(e) => failures.push(format!(
-                        "{} [{op_label}] all_on={all_on}: err={e:?}",
-                        c.label
-                    )),
+                    Ok(None) => failures.push(format!("{} [{op_label}] all_on={all_on}: unexpectedly empty", c.label)),
+                    Err(e) => failures.push(format!("{} [{op_label}] all_on={all_on}: err={e:?}", c.label)),
                 }
             }
         }
@@ -13349,100 +9376,48 @@ fn issue_31718_notch_through_cone_apex_and_axis() {
         // Also test a cone standing on a cylinder (pointed pin, #31718): cylinder R=5 H=10
         // below cone R=5 H=25 (apex at z=35), notched from x=0 above z=20.
         let pin_profile = [
-            Curve::Line {
-                start: [0.0, 0.0, 0.0],
-                end: [5.0, 0.0, 0.0],
-            },
-            Curve::Line {
-                start: [5.0, 0.0, 0.0],
-                end: [5.0, 0.0, 10.0],
-            },
-            Curve::Line {
-                start: [5.0, 0.0, 10.0],
-                end: [0.0, 0.0, 35.0],
-            },
-            Curve::Line {
-                start: [0.0, 0.0, 35.0],
-                end: [0.0, 0.0, 0.0],
-            },
+            Curve::Line { start: [0.0, 0.0, 0.0], end: [5.0, 0.0, 0.0] },
+            Curve::Line { start: [5.0, 0.0, 0.0], end: [5.0, 0.0, 10.0] },
+            Curve::Line { start: [5.0, 0.0, 10.0], end: [0.0, 0.0, 35.0] },
+            Curve::Line { start: [0.0, 0.0, 35.0], end: [0.0, 0.0, 0.0] },
         ];
         let pin = revolve(&pin_profile, [0.0, 0.0, 0.0], [0.0, 0.0, -1.0], TAU, true).unwrap();
         let pin_rect = [
-            Curve::Line {
-                start: [0.0, -15.0, 20.0],
-                end: [20.0, -15.0, 20.0],
-            },
-            Curve::Line {
-                start: [20.0, -15.0, 20.0],
-                end: [20.0, 15.0, 20.0],
-            },
-            Curve::Line {
-                start: [20.0, 15.0, 20.0],
-                end: [0.0, 15.0, 20.0],
-            },
-            Curve::Line {
-                start: [0.0, 15.0, 20.0],
-                end: [0.0, -15.0, 20.0],
-            },
+            Curve::Line { start: [0.0, -15.0, 20.0], end: [20.0, -15.0, 20.0] },
+            Curve::Line { start: [20.0, -15.0, 20.0], end: [20.0, 15.0, 20.0] },
+            Curve::Line { start: [20.0, 15.0, 20.0], end: [0.0, 15.0, 20.0] },
+            Curve::Line { start: [0.0, 15.0, 20.0], end: [0.0, -15.0, 20.0] },
         ];
-        let pin_notch = extrude(
-            &pin_rect,
-            [0.0, 0.0, 1.0],
-            30.0,
-            0.0,
-            DraftCorner::Round,
-            true,
-        )
-        .unwrap();
+        let pin_notch = extrude(&pin_rect, [0.0, 0.0, 1.0], 30.0, 0.0, DraftCorner::Round, true).unwrap();
         let v_pin = PI * 25.0 * 10.0 + PI * 25.0 * 25.0 / 3.0;
         let v_pin_box = 20.0 * 30.0 * 30.0;
         let v_pin_inter = PI * 9.0 * 15.0 / 6.0;
         for (op_label, op, want_vol) in [
             ("pin - box", BooleanOp::Subtract, v_pin - v_pin_inter),
             ("pin & box", BooleanOp::Intersect, v_pin_inter),
-            (
-                "pin | box",
-                BooleanOp::Union,
-                v_pin + v_pin_box - v_pin_inter,
-            ),
+            ("pin | box", BooleanOp::Union, v_pin + v_pin_box - v_pin_inter),
         ] {
             match boolean(pin.copy().unwrap(), pin_notch.copy().unwrap(), op) {
                 Ok(Some(res)) => {
                     let chk = res.check(CheckLevel::All).unwrap();
                     if !chk.is_valid() {
-                        failures.push(format!(
-                            "pointed pin [{op_label}] all_on={all_on}: invalid: {}",
-                            chk.text
-                        ));
+                        failures.push(format!("pointed pin [{op_label}] all_on={all_on}: invalid: {}", chk.text));
                     } else if res.solid_count().unwrap() != 1 {
-                        failures.push(format!(
-                            "pointed pin [{op_label}] all_on={all_on}: expected 1 solid"
-                        ));
+                        failures.push(format!("pointed pin [{op_label}] all_on={all_on}: expected 1 solid"));
                     } else {
                         let vol = res.volume(1e-7).unwrap();
                         if !vol.is_finite() || (vol - want_vol).abs() > 1e-4 {
-                            failures.push(format!(
-                                "pointed pin [{op_label}] all_on={all_on}: vol={vol:.6}, want={want_vol:.6}"
-                            ));
+                            failures.push(format!("pointed pin [{op_label}] all_on={all_on}: vol={vol:.6}, want={want_vol:.6}"));
                         }
                     }
                 }
-                Ok(None) => failures.push(format!(
-                    "pointed pin [{op_label}] all_on={all_on}: unexpectedly empty"
-                )),
-                Err(e) => failures.push(format!(
-                    "pointed pin [{op_label}] all_on={all_on}: err={e:?}"
-                )),
+                Ok(None) => failures.push(format!("pointed pin [{op_label}] all_on={all_on}: unexpectedly empty")),
+                Err(e) => failures.push(format!("pointed pin [{op_label}] all_on={all_on}: err={e:?}")),
             }
         }
     }
     all_fixes();
-    assert!(
-        failures.is_empty(),
-        "issue #31718 failed {} case(s):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "issue #31718 failed {} case(s):\n{}", failures.len(), failures.join("\n"));
 }
 
 /// #31833: two orthogonal crossing cylinders far from the origin whose intersection curve meets
@@ -13454,14 +9429,7 @@ fn issue_31718_notch_through_cone_apex_and_axis() {
 fn issue_31833_crossing_cylinders_far_from_origin_seam_test_36() {
     const SEAM_ANGLE: f64 = 0.6131;
     let cyl_extruded = |base: [f64; 3], axis: [f64; 3], reference: [f64; 3], r: f64, len: f64| {
-        let arc = Curve::Arc {
-            center: base,
-            axis,
-            reference,
-            radius: r,
-            start: SEAM_ANGLE,
-            end: SEAM_ANGLE + TAU,
-        };
+        let arc = Curve::Arc { center: base, axis, reference, radius: r, start: SEAM_ANGLE, end: SEAM_ANGLE + TAU };
         extrude(&[arc], axis, len, 0.0, DraftCorner::default(), true).unwrap()
     };
 
@@ -13502,57 +9470,20 @@ fn issue_31833_crossing_cylinders_far_from_origin_seam_test_36() {
 
     // All 7 far-from-origin corpus cases from #31833 (plus origin control).
     let cases: &[(&str, [f64; 3], f64, f64, BooleanOp)] = &[
-        (
-            "origin dr=-2e-5 intersect",
-            [0.0, 0.0, 0.0],
-            -2e-5,
-            0.0,
-            BooleanOp::Intersect,
-        ),
-        (
-            "far dr=-2e-5 intersect",
-            far,
-            -2e-5,
-            0.0,
-            BooleanOp::Intersect,
-        ),
-        (
-            "far dr=+2e-5 intersect",
-            far,
-            2e-5,
-            0.0,
-            BooleanOp::Intersect,
-        ),
-        (
-            "far dr=-1e-5 intersect",
-            far,
-            -1e-5,
-            0.0,
-            BooleanOp::Intersect,
-        ),
-        (
-            "far dr=+1e-5 intersect",
-            far,
-            1e-5,
-            0.0,
-            BooleanOp::Intersect,
-        ),
+        ("origin dr=-2e-5 intersect", [0.0, 0.0, 0.0], -2e-5, 0.0, BooleanOp::Intersect),
+        ("far dr=-2e-5 intersect", far, -2e-5, 0.0, BooleanOp::Intersect),
+        ("far dr=+2e-5 intersect", far, 2e-5, 0.0, BooleanOp::Intersect),
+        ("far dr=-1e-5 intersect", far, -1e-5, 0.0, BooleanOp::Intersect),
+        ("far dr=+1e-5 intersect", far, 1e-5, 0.0, BooleanOp::Intersect),
         ("far dr=-2e-5 cut", far, -2e-5, 0.0, BooleanOp::Subtract),
         ("far dr=+1e-5 cut", far, 1e-5, 0.0, BooleanOp::Subtract),
-        (
-            "far dz=+1e-5 intersect",
-            far,
-            0.0,
-            1e-5,
-            BooleanOp::Intersect,
-        ),
+        ("far dz=+1e-5 intersect", far, 0.0, 1e-5, BooleanOp::Intersect),
     ];
 
     let mut failures = Vec::new();
     for all_on in [true, false] {
         if all_on {
-            session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
-                .unwrap();
+            session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
         } else {
             session::set_thread_fixes(std::iter::empty::<&str>()).unwrap();
         }
@@ -13584,16 +9515,12 @@ fn issue_31833_crossing_cylinders_far_from_origin_seam_test_36() {
                     };
                     let solids = res.solid_count().unwrap();
                     if solids != want_solids {
-                        failures.push(format!(
-                            "{label} all_on={all_on}: expected {want_solids} solid(s), got {solids}"
-                        ));
+                        failures.push(format!("{label} all_on={all_on}: expected {want_solids} solid(s), got {solids}"));
                         continue;
                     }
                     let vol = res.volume(1e-7).unwrap();
                     if !vol.is_finite() || (vol - want_vol).abs() > 1e-3 {
-                        failures.push(format!(
-                            "{label} all_on={all_on}: vol={vol:.6}, want={want_vol:.6}"
-                        ));
+                        failures.push(format!("{label} all_on={all_on}: vol={vol:.6}, want={want_vol:.6}"));
                     }
                 }
                 Ok(None) => failures.push(format!("{label} all_on={all_on}: empty result")),
@@ -13601,12 +9528,7 @@ fn issue_31833_crossing_cylinders_far_from_origin_seam_test_36() {
             }
         }
     }
-    assert!(
-        failures.is_empty(),
-        "#31833 failures ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "#31833 failures ({}):\n{}", failures.len(), failures.join("\n"));
 }
 
 /// #31839: a cone of base radius 30000 and height 40000 intersected with a sphere of radius
@@ -13628,33 +9550,20 @@ fn issue_31839_sphere_nearly_tangent_to_cone_base_circle_step_nurb() {
     let want_vol = v_sector - v_cap;
 
     // Rigid transforms: identity, oblique rotation, and oblique rotation + far translation.
-    let rot: [[f64; 3]; 3] = [
-        [1.0 / 3.0, 2.0 / 3.0, -2.0 / 3.0],
-        [2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0],
-        [2.0 / 3.0, -2.0 / 3.0, -1.0 / 3.0],
-    ];
+    let rot: [[f64; 3]; 3] = [[1.0 / 3.0, 2.0 / 3.0, -2.0 / 3.0], [2.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0], [2.0 / 3.0, -2.0 / 3.0, -1.0 / 3.0]];
     let make_xform = |r: [[f64; 3]; 3], t: [f64; 3]| -> [[f64; 4]; 4] {
-        [
-            [r[0][0], r[0][1], r[0][2], 0.0],
-            [r[1][0], r[1][1], r[1][2], 0.0],
-            [r[2][0], r[2][1], r[2][2], 0.0],
-            [t[0], t[1], t[2], 1.0],
-        ]
+        [[r[0][0], r[0][1], r[0][2], 0.0], [r[1][0], r[1][1], r[1][2], 0.0], [r[2][0], r[2][1], r[2][2], 0.0], [t[0], t[1], t[2], 1.0]]
     };
     let poses: &[(&str, Option<[[f64; 4]; 4]>)] = &[
         ("origin", None),
         ("turned", Some(make_xform(rot, [0.0, 0.0, 0.0]))),
-        (
-            "turned+far",
-            Some(make_xform(rot, [100_000.0, -200_000.0, 50_000.0])),
-        ),
+        ("turned+far", Some(make_xform(rot, [100_000.0, -200_000.0, 50_000.0]))),
     ];
 
     let mut failures = Vec::new();
     for all_on in [true, false] {
         if all_on {
-            session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied())
-                .unwrap();
+            session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
         } else {
             session::set_thread_fixes(std::iter::empty::<&str>()).unwrap();
         }
@@ -13662,11 +9571,7 @@ fn issue_31839_sphere_nearly_tangent_to_cone_base_circle_step_nurb() {
             let cone = make_cone([0.0, 0.0, 0.0], r_cone, 0.0, h_cone).unwrap();
             let apex = if let Some(m) = xform {
                 cone.transform(&m).unwrap();
-                [
-                    h_cone * m[2][0] + m[3][0],
-                    h_cone * m[2][1] + m[3][1],
-                    h_cone * m[2][2] + m[3][2],
-                ]
+                [h_cone * m[2][0] + m[3][0], h_cone * m[2][1] + m[3][1], h_cone * m[2][2] + m[3][2]]
             } else {
                 [0.0, 0.0, h_cone]
             };
@@ -13680,16 +9585,12 @@ fn issue_31839_sphere_nearly_tangent_to_cone_base_circle_step_nurb() {
                     }
                     let solids = res.solid_count().unwrap();
                     if solids != 1 {
-                        failures.push(format!(
-                            "{label} all_on={all_on}: expected 1 solid, got {solids}"
-                        ));
+                        failures.push(format!("{label} all_on={all_on}: expected 1 solid, got {solids}"));
                         continue;
                     }
                     let vol = res.volume(1e-7).unwrap();
                     if !vol.is_finite() || (vol - want_vol).abs() > want_vol * 1e-9 {
-                        failures.push(format!(
-                            "{label} all_on={all_on}: vol={vol:.6}, want={want_vol:.6}"
-                        ));
+                        failures.push(format!("{label} all_on={all_on}: vol={vol:.6}, want={want_vol:.6}"));
                     }
                 }
                 Ok(None) => failures.push(format!("{label} all_on={all_on}: empty result")),
@@ -13697,12 +9598,7 @@ fn issue_31839_sphere_nearly_tangent_to_cone_base_circle_step_nurb() {
             }
         }
     }
-    assert!(
-        failures.is_empty(),
-        "#31839 failures ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "#31839 failures ({}):\n{}", failures.len(), failures.join("\n"));
 }
 
 /// #32157: intersecting a block holding a spherical void of radius `r` with a concentric ball
@@ -13721,13 +9617,7 @@ fn issue_32157_thin_spherical_shell_passes_inner_shell_check() {
     let cases: &[(&str, f64, f64, f64, [f64; 3])] = &[
         // Exact #32157 repro: 40000 cube, void R=10000, ball R=10000.00002 at [20000; 3].
         ("scale 1000 origin", 40_000.0, 10_000.0, 0.00002, [0.0; 3]),
-        (
-            "scale 1000 far",
-            40_000.0,
-            10_000.0,
-            0.00002,
-            [100_000.0, -200_000.0, 50_000.0],
-        ),
+        ("scale 1000 far", 40_000.0, 10_000.0, 0.00002, [100_000.0, -200_000.0, 50_000.0]),
         ("scale 1 origin", 40.0, 10.0, 0.00002, [0.0; 3]),
         ("scale 0.01 origin", 0.4, 0.1, 0.00002, [0.0; 3]),
     ];
@@ -13737,15 +9627,10 @@ fn issue_32157_thin_spherical_shell_passes_inner_shell_check() {
         if all_on {
             all_fixes();
         } else {
-            session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names().iter().copied())
-                .unwrap();
+            session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names().iter().copied()).unwrap();
         }
         for &(label, side, r, dr, shift) in cases {
-            let center = [
-                shift[0] + 0.5 * side,
-                shift[1] + 0.5 * side,
-                shift[2] + 0.5 * side,
-            ];
+            let center = [shift[0] + 0.5 * side, shift[1] + 0.5 * side, shift[2] + 0.5 * side];
             let block = make_box(shift, [side, side, side]).unwrap();
             let void = make_sphere(center, r).unwrap();
             let hollow = boolean(block, void, BooleanOp::Subtract).unwrap().unwrap();
@@ -13764,9 +9649,7 @@ fn issue_32157_thin_spherical_shell_passes_inner_shell_check() {
                     let want = shell_volume(r, dr);
                     let got = res.volume(1e-7).unwrap();
                     if !got.is_finite() || (got - want).abs() > 1e-3 * want.max(1e-6) {
-                        failures.push(format!(
-                            "{label} all_on={all_on}: vol={got:.6} vs want={want:.6}"
-                        ));
+                        failures.push(format!("{label} all_on={all_on}: vol={got:.6} vs want={want:.6}"));
                     }
                 }
                 Ok(None) => failures.push(format!("{label} all_on={all_on}: empty result")),
@@ -13783,19 +9666,12 @@ fn issue_32157_thin_spherical_shell_passes_inner_shell_check() {
         if let Ok(Some(res)) = boolean(hollow, too_close_ball, BooleanOp::Intersect) {
             let chk = res.check(CheckLevel::All).unwrap();
             if chk.is_valid() {
-                failures.push(format!(
-                    "dr=0.000005 all_on={all_on}: expected invalid/refused shell, got valid body"
-                ));
+                failures.push(format!("dr=0.000005 all_on={all_on}: expected invalid/refused shell, got valid body"));
             }
         }
     }
     all_fixes();
-    assert!(
-        failures.is_empty(),
-        "#32157 failures ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "#32157 failures ({}):\n{}", failures.len(), failures.join("\n"));
 }
 
 /// #31831: cutting a Viviani cylinder from a sphere when the cylinder breaks out past the
@@ -13814,9 +9690,7 @@ fn issue_31831_viviani_cylinder_breakout_near_sphere_pole() {
     fn sphere_minus_cyl_volume(r_sph: f64, r_cyl: f64, g: f64) -> f64 {
         let d = r_cyl + g;
         let x_star = (r_sph * r_sph - r_cyl * r_cyl + d * d) / (2.0 * d);
-        let cap = PI
-            * ((r_sph * r_sph * r_sph * (2.0 / 3.0))
-                - (r_sph * r_sph * x_star - x_star * x_star * x_star / 3.0));
+        let cap = PI * ((r_sph * r_sph * r_sph * (2.0 / 3.0)) - (r_sph * r_sph * x_star - x_star * x_star * x_star / 3.0));
         let integrand = |t: f64| -> f64 {
             let s = t.sin();
             let c = t.cos();
@@ -13844,36 +9718,20 @@ fn issue_31831_viviani_cylinder_breakout_near_sphere_pole() {
     // pole axis.
     let apply_pose = |body: &Body, turned: bool, shift: [f64; 3]| {
         if turned {
-            body.transform(
-                &solidcore_ops::affine::rotation([0.0; 3], [1.0, 2.0, 2.0], 0.7).unwrap(),
-            )
-            .unwrap();
+            body.transform(&solidcore_ops::affine::rotation([0.0; 3], [1.0, 2.0, 2.0], 0.7).unwrap()).unwrap();
         }
         if shift != [0.0; 3] {
-            body.transform(&solidcore_ops::affine::translation(shift).unwrap())
-                .unwrap();
+            body.transform(&solidcore_ops::affine::translation(shift).unwrap()).unwrap();
         }
     };
 
     let cases: &[(&str, f64, f64, bool, [f64; 3])] = &[
         ("R10 g=2e-5 origin", 10.0, 0.00002, false, [0.0; 3]),
         ("R10 g=2e-5 turned", 10.0, 0.00002, true, [0.0; 3]),
-        (
-            "R10 g=2e-5 turned+far",
-            10.0,
-            0.00002,
-            true,
-            [100.0, -200.0, 50.0],
-        ),
+        ("R10 g=2e-5 turned+far", 10.0, 0.00002, true, [100.0, -200.0, 50.0]),
         ("R10000 g=2e-5 origin", 10_000.0, 0.00002, false, [0.0; 3]),
         ("R10000 g=1e-4 origin", 10_000.0, 0.0001, false, [0.0; 3]),
-        (
-            "R10000 g=2e-5 turned+far",
-            10_000.0,
-            0.00002,
-            true,
-            [100_000.0, -200_000.0, 50_000.0],
-        ),
+        ("R10000 g=2e-5 turned+far", 10_000.0, 0.00002, true, [100_000.0, -200_000.0, 50_000.0]),
     ];
 
     let mut failures = Vec::new();
@@ -13881,8 +9739,7 @@ fn issue_31831_viviani_cylinder_breakout_near_sphere_pole() {
         if all_on {
             all_fixes();
         } else {
-            session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names().iter().copied())
-                .unwrap();
+            session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names().iter().copied()).unwrap();
         }
         for &(label, r_sph, g, turned, shift) in cases {
             let r_cyl = r_sph * 0.5;
@@ -13898,15 +9755,7 @@ fn issue_31831_viviani_cylinder_breakout_near_sphere_pole() {
                 start: seam,
                 end: seam + TAU,
             };
-            let b = extrude(
-                &[circle],
-                [0.0, 0.0, 1.0],
-                3.0 * r_sph,
-                0.0,
-                DraftCorner::Round,
-                true,
-            )
-            .unwrap();
+            let b = extrude(&[circle], [0.0, 0.0, 1.0], 3.0 * r_sph, 0.0, DraftCorner::Round, true).unwrap();
             apply_pose(&a, turned, shift);
             apply_pose(&b, turned, shift);
             let (ra, _) = a.to_record().unwrap();
@@ -13932,10 +9781,7 @@ fn issue_31831_viviani_cylinder_breakout_near_sphere_pole() {
                             let check_vtx = |vi: u32, pole_on_cyl: &mut bool| {
                                 let pt = rrec.vertices[vi as usize].point;
                                 for &pole in &poles {
-                                    let d = ((pt[0] - pole[0]).powi(2)
-                                        + (pt[1] - pole[1]).powi(2)
-                                        + (pt[2] - pole[2]).powi(2))
-                                    .sqrt();
+                                    let d = ((pt[0] - pole[0]).powi(2) + (pt[1] - pole[1]).powi(2) + (pt[2] - pole[2]).powi(2)).sqrt();
                                     if d < 0.25 * g {
                                         *pole_on_cyl = true;
                                     }
@@ -13958,27 +9804,17 @@ fn issue_31831_viviani_cylinder_breakout_near_sphere_pole() {
                     if !chk.is_valid() {
                         failures.push(format!("{label} all_on={all_on}: invalid: {}", chk.text));
                     } else if !chk_raw.is_valid() {
-                        failures.push(format!(
-                            "{label} all_on={all_on}: raw invalid: {}",
-                            chk_raw.text
-                        ));
+                        failures.push(format!("{label} all_on={all_on}: raw invalid: {}", chk_raw.text));
                     } else if pole_on_cyl {
-                        failures.push(format!(
-                            "{label} all_on={all_on}: cylinder face absorbed a sphere pole vertex"
-                        ));
+                        failures.push(format!("{label} all_on={all_on}: cylinder face absorbed a sphere pole vertex"));
                     } else if res.solid_count().unwrap() != 1 {
-                        failures.push(format!(
-                            "{label} all_on={all_on}: expected 1 solid, got {}",
-                            res.solid_count().unwrap()
-                        ));
+                        failures.push(format!("{label} all_on={all_on}: expected 1 solid, got {}", res.solid_count().unwrap()));
                     } else {
                         match res.volume(1e-7) {
                             Ok(vol) => {
                                 let tol = want_vol * 1e-6;
                                 if !vol.is_finite() || (vol - want_vol).abs() > tol {
-                                    failures.push(format!(
-                                        "{label} all_on={all_on}: vol={vol:.6}, want={want_vol:.6}"
-                                    ));
+                                    failures.push(format!("{label} all_on={all_on}: vol={vol:.6}, want={want_vol:.6}"));
                                 }
                             }
                             Err(e) => {
@@ -13993,12 +9829,7 @@ fn issue_31831_viviani_cylinder_breakout_near_sphere_pole() {
         }
     }
     all_fixes();
-    assert!(
-        failures.is_empty(),
-        "issue #31831 failed {} case(s):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "issue #31831 failed {} case(s):\n{}", failures.len(), failures.join("\n"));
 }
 
 /// A circular loft with its tangent tip just off centre cuts a blind pocket into a box.
@@ -14013,14 +9844,7 @@ fn a_loft_cut_to_a_nearly_centred_tangent_tip_keeps_the_pole() {
         let block = make_box([x - 3.0, 0.0, z - 3.0], [6.0, 4.0, 6.0]).unwrap();
         let tip = [x + dx, 1.0, z + dz];
         let loft = solidcore_ops::sweep::loft_to_point_tangent(
-            &[Curve::Arc {
-                center: [x, 0.0, z],
-                axis: [0.0, -1.0, 0.0],
-                reference: [1.0, 0.0, 0.0],
-                radius: 1.0,
-                start: 0.0,
-                end: TAU,
-            }],
+            &[Curve::Arc { center: [x, 0.0, z], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: 1.0, start: 0.0, end: TAU }],
             tip,
         )
         .unwrap();
@@ -14033,18 +9857,11 @@ fn a_loft_cut_to_a_nearly_centred_tangent_tip_keeps_the_pole() {
         let record = cut.to_record().unwrap().0;
         assert_eq!(record.shells.len(), 1);
         assert_eq!(
-            record
-                .faces
-                .iter()
-                .filter(|f| matches!(f.surface, Surface::RationalSpline { .. }))
-                .count(),
+            record.faces.iter().filter(|f| matches!(f.surface, Surface::RationalSpline { .. })).count(),
             1,
             "the wall keeps its rational spline at {tip:?}"
         );
-        assert!(
-            record.vertices.iter().any(|v| v.point == tip),
-            "the cut keeps the exact pole at {tip:?}"
-        );
+        assert!(record.vertices.iter().any(|v| v.point == tip), "the cut keeps the exact pole at {tip:?}");
     }
 }
 
@@ -14057,40 +9874,20 @@ fn a_loft_cut_to_a_nearly_centred_tangent_tip_keeps_the_pole() {
 fn issue_32155_linked_tori_touching_along_two_circles_intersect_empty() {
     use solidcore::math::det::DetMath;
     use solidcore_ops::make_torus;
-    use solidcore_ops::sweep::{revolve, Curve};
+    use solidcore_ops::sweep::{Curve, revolve};
 
     let turn_xf = |shift: [f64; 3], turned: bool| -> [[f64; 4]; 4] {
         if !turned {
-            return [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [shift[0], shift[1], shift[2], 1.0],
-            ];
+            return [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [shift[0], shift[1], shift[2], 1.0]];
         }
         // Rigid rotation about (1, 2, 2)/3 by 0.7 rad, followed by translation `shift`.
         let (ux, uy, uz) = (1.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0);
         let (c, s) = (0.7_f64.det_cos(), 0.7_f64.det_sin());
         let t = 1.0 - c;
         [
-            [
-                t * ux * ux + c,
-                t * ux * uy + s * uz,
-                t * ux * uz - s * uy,
-                0.0,
-            ],
-            [
-                t * uy * ux - s * uz,
-                t * uy * uy + c,
-                t * uy * uz + s * ux,
-                0.0,
-            ],
-            [
-                t * uz * ux + s * uy,
-                t * uz * uy - s * ux,
-                t * uz * uz + c,
-                0.0,
-            ],
+            [t * ux * ux + c, t * ux * uy + s * uz, t * ux * uz - s * uy, 0.0],
+            [t * uy * ux - s * uz, t * uy * uy + c, t * uy * uz + s * ux, 0.0],
+            [t * uz * ux + s * uy, t * uz * uy - s * ux, t * uz * uz + c, 0.0],
             [shift[0], shift[1], shift[2], 1.0],
         ]
     };
@@ -14116,8 +9913,7 @@ fn issue_32155_linked_tori_touching_along_two_circles_intersect_empty() {
         if all_on {
             all_fixes();
         } else {
-            session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names().iter().copied())
-                .unwrap();
+            session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names().iter().copied()).unwrap();
         }
         for &(label, s, turned, shift) in cases {
             let a = make_torus([0.0; 3], 30.0 * s, 15.0 * s).unwrap();
@@ -14145,21 +9941,14 @@ fn issue_32155_linked_tori_touching_along_two_circles_intersect_empty() {
                 Ok(None) => {}
                 Ok(Some(res)) => {
                     let vol = res.volume(1e-7).unwrap_or(f64::NAN);
-                    failures.push(format!(
-                        "{label} all_on={all_on}: expected empty intersection, got body vol={vol}"
-                    ));
+                    failures.push(format!("{label} all_on={all_on}: expected empty intersection, got body vol={vol}"));
                 }
                 Err(e) => failures.push(format!("{label} all_on={all_on}: err={e:?}")),
             }
         }
     }
     all_fixes();
-    assert!(
-        failures.is_empty(),
-        "#32155 failures ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "#32155 failures ({}):\n{}", failures.len(), failures.join("\n"));
 }
 
 /// solidcraft#32310: uniting a trimmed `SurfOfExtrusion` (`anal_uv_domain.v = [0, 20]`,
@@ -14184,10 +9973,7 @@ fn issue_32310_trimmed_surf_of_extrusion_union_within_boundary_tol() {
                     ],
                     knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
                 },
-                Curve::Line {
-                    start: [x + width, y, z],
-                    end: [x, y, z],
-                },
+                Curve::Line { start: [x + width, y, z], end: [x, y, z] },
             ],
             [0.0, 0.0, 1.0],
             depth,
@@ -14207,22 +9993,10 @@ fn issue_32310_trimmed_surf_of_extrusion_union_within_boundary_tol() {
     let box_at = |z0: f64| -> Body {
         extrude(
             &[
-                Curve::Line {
-                    start: [5.0, -2.0, z0],
-                    end: [25.0, -2.0, z0],
-                },
-                Curve::Line {
-                    start: [25.0, -2.0, z0],
-                    end: [25.0, 10.0, z0],
-                },
-                Curve::Line {
-                    start: [25.0, 10.0, z0],
-                    end: [5.0, 10.0, z0],
-                },
-                Curve::Line {
-                    start: [5.0, 10.0, z0],
-                    end: [5.0, -2.0, z0],
-                },
+                Curve::Line { start: [5.0, -2.0, z0], end: [25.0, -2.0, z0] },
+                Curve::Line { start: [25.0, -2.0, z0], end: [25.0, 10.0, z0] },
+                Curve::Line { start: [25.0, 10.0, z0], end: [5.0, 10.0, z0] },
+                Curve::Line { start: [5.0, 10.0, z0], end: [5.0, -2.0, z0] },
             ],
             [0.0, 0.0, 1.0],
             10.0,
@@ -14243,16 +10017,10 @@ fn issue_32310_trimmed_surf_of_extrusion_union_within_boundary_tol() {
     };
 
     // Control 1: strictly interior bottom plane z = 8.0.
-    let interior = boolean(trimmed_arch(), box_at(8.0), BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let interior = boolean(trimmed_arch(), box_at(8.0), BooleanOp::Union).unwrap().unwrap();
     assert!(interior.check(CheckLevel::All).unwrap().is_valid());
     let v_int = interior.volume(1e-8).unwrap();
-    assert!(
-        (v_int - exact_box_union_vol(8.0)).abs() < 1e-4,
-        "interior vol={v_int} vs {}",
-        exact_box_union_vol(8.0)
-    );
+    assert!((v_int - exact_box_union_vol(8.0)).abs() < 1e-4, "interior vol={v_int} vs {}", exact_box_union_vol(8.0));
 
     // Control 2: record round-trip at z = 5 - 1e-6.
     let (ra, _) = trimmed_arch().to_record().unwrap();
@@ -14262,11 +10030,7 @@ fn issue_32310_trimmed_surf_of_extrusion_union_within_boundary_tol() {
     let rec = boolean(ba, bb, BooleanOp::Union).unwrap().unwrap();
     assert!(rec.check(CheckLevel::All).unwrap().is_valid());
     let v_rec = rec.volume(1e-8).unwrap();
-    assert!(
-        (v_rec - exact_box_union_vol(5.0 - 1e-6)).abs() < 1e-4,
-        "record vol={v_rec} vs {}",
-        exact_box_union_vol(5.0 - 1e-6)
-    );
+    assert!((v_rec - exact_box_union_vol(5.0 - 1e-6)).abs() < 1e-4, "record vol={v_rec} vs {}", exact_box_union_vol(5.0 - 1e-6));
 
     // Direct unions near the trimmed boundary (just outside, at, and just inside uv_domain.v = [5, 20]).
     for z0 in [5.0 - 1e-6, 5.0, 5.0 + 1e-6] {
@@ -14277,33 +10041,24 @@ fn issue_32310_trimmed_surf_of_extrusion_union_within_boundary_tol() {
         assert!(rep.is_valid(), "direct arch+box z0={z0}: {}", rep.text);
         let got = res.volume(1e-8).unwrap();
         let want = exact_box_union_vol(z0);
-        assert!(
-            (got - want).abs() < 1e-4,
-            "direct arch+box z0={z0}: vol={got} vs want={want}"
-        );
+        assert!((got - want).abs() < 1e-4, "direct arch+box z0={z0}: vol={got} vs want={want}");
     }
 
     // Two spline arches meeting at z = 5 - 1e-6.
     let second_arch = arch([5.0, 0.0, 5.0 - 1e-6], 20.0, 10.0, 10.0);
-    let two_arches = boolean(trimmed_arch(), second_arch, BooleanOp::Union)
-        .unwrap_or_else(|e| panic!("direct arch+arch union failed: {e:?}"))
-        .unwrap();
+    let two_arches =
+        boolean(trimmed_arch(), second_arch, BooleanOp::Union).unwrap_or_else(|e| panic!("direct arch+arch union failed: {e:?}")).unwrap();
     let rep = two_arches.check(CheckLevel::All).unwrap();
     assert!(rep.is_valid(), "direct arch+arch: {}", rep.text);
     // Compare directly against record-round-tripped control for the two-arch union.
     let (ra2, _) = trimmed_arch().to_record().unwrap();
-    let (rb2, _) = arch([5.0, 0.0, 5.0 - 1e-6], 20.0, 10.0, 10.0)
-        .to_record()
-        .unwrap();
+    let (rb2, _) = arch([5.0, 0.0, 5.0 - 1e-6], 20.0, 10.0, 10.0).to_record().unwrap();
     let (ba2, _) = Body::from_record(&ra2, true).unwrap();
     let (bb2, _) = Body::from_record(&rb2, true).unwrap();
     let rec2 = boolean(ba2, bb2, BooleanOp::Union).unwrap().unwrap();
     let v_direct2 = two_arches.volume(1e-8).unwrap();
     let v_rec2 = rec2.volume(1e-8).unwrap();
-    assert!(
-        (v_direct2 - v_rec2).abs() < 1e-4,
-        "arch+arch vol={v_direct2} vs record={v_rec2}"
-    );
+    assert!((v_direct2 - v_rec2).abs() < 1e-4, "arch+arch vol={v_direct2} vs record={v_rec2}");
 }
 
 /// SolidCraft #32272: cutting a scale-1000 torus (`R = 30000, r = 8000`) with a plane a
@@ -14321,9 +10076,7 @@ fn issue_32272_torus_cut_near_seam_meridian_at_scale_1000() {
     // Exact volume of the torus `(R, r)` on the half-space `y <= g` for `|g| << R - r`:
     // half-torus `pi^2 R r^2` plus the two near-meridian slices `2 pi r^2 g` (quadratic
     // correction is `O(g^2 / (R - r)^2) < 1e-13`).
-    let exact_vol = |big_r: f64, small_r: f64, g: f64| -> f64 {
-        PI * PI * big_r * small_r * small_r + 2.0 * PI * small_r * small_r * g
-    };
+    let exact_vol = |big_r: f64, small_r: f64, g: f64| -> f64 { PI * PI * big_r * small_r * small_r + 2.0 * PI * small_r * small_r * g };
 
     let apply_pt = |m: &[[f64; 4]; 4], p: [f64; 3]| -> [f64; 3] {
         [
@@ -14344,60 +10097,44 @@ fn issue_32272_torus_cut_near_seam_meridian_at_scale_1000() {
     // both planar cut faces and all of their loop vertices must sit on `y_local = g` within
     // `1e-6`, with vertex tolerances staying at normal intersection tolerance (`<= 2.5e-5`,
     // not bloated onto the seam vertex).
-    let check_cut_plane =
-        |res: &Body, origin: [f64; 3], y_axis: [f64; 3], g: f64| -> Result<(), String> {
-            use solidcore_record::brep::{Loop, Surface};
-            let (rec, _) = res.to_record().unwrap();
-            let y_local = |p: [f64; 3]| -> f64 {
-                (p[0] - origin[0]) * y_axis[0]
-                    + (p[1] - origin[1]) * y_axis[1]
-                    + (p[2] - origin[2]) * y_axis[2]
+    let check_cut_plane = |res: &Body, origin: [f64; 3], y_axis: [f64; 3], g: f64| -> Result<(), String> {
+        use solidcore_record::brep::{Loop, Surface};
+        let (rec, _) = res.to_record().unwrap();
+        let y_local = |p: [f64; 3]| -> f64 { (p[0] - origin[0]) * y_axis[0] + (p[1] - origin[1]) * y_axis[1] + (p[2] - origin[2]) * y_axis[2] };
+        let mut planar_faces = 0usize;
+        for face in &rec.faces {
+            let (Surface::Plane { origin: plane_origin, .. } | Surface::PlaneThrough { origin: plane_origin, .. }) = face.surface else {
+                continue;
             };
-            let mut planar_faces = 0usize;
-            for face in &rec.faces {
-                let (Surface::Plane {
-                    origin: plane_origin,
-                    ..
-                }
-                | Surface::PlaneThrough {
-                    origin: plane_origin,
-                    ..
-                }) = face.surface
-                else {
+            planar_faces += 1;
+            let py = y_local(plane_origin);
+            if (py - g).abs() > 1e-6 {
+                return Err(format!("planar cut face at y_local={py:.9} vs g={g}"));
+            }
+            for lp in &face.loops {
+                let Loop::Edges { edges } = lp else {
                     continue;
                 };
-                planar_faces += 1;
-                let py = y_local(plane_origin);
-                if (py - g).abs() > 1e-6 {
-                    return Err(format!("planar cut face at y_local={py:.9} vs g={g}"));
-                }
-                for lp in &face.loops {
-                    let Loop::Edges { edges } = lp else {
-                        continue;
-                    };
-                    for oe in edges {
-                        let edge = &rec.edges[oe.edge as usize];
-                        for &vi in &edge.vertices {
-                            let v = &rec.vertices[vi as usize];
-                            let vy = y_local(v.point);
-                            if (vy - g).abs() > 1e-6 {
-                                return Err(format!("cut vertex {vi} at y_local={vy:.9} vs g={g}"));
-                            }
-                            if v.tolerance > 2.5e-5 {
-                                return Err(format!(
-                                    "cut vertex {vi} tolerance bloated to {:e}",
-                                    v.tolerance
-                                ));
-                            }
+                for oe in edges {
+                    let edge = &rec.edges[oe.edge as usize];
+                    for &vi in &edge.vertices {
+                        let v = &rec.vertices[vi as usize];
+                        let vy = y_local(v.point);
+                        if (vy - g).abs() > 1e-6 {
+                            return Err(format!("cut vertex {vi} at y_local={vy:.9} vs g={g}"));
+                        }
+                        if v.tolerance > 2.5e-5 {
+                            return Err(format!("cut vertex {vi} tolerance bloated to {:e}", v.tolerance));
                         }
                     }
                 }
             }
-            if planar_faces != 2 {
-                return Err(format!("expected 2 planar cut faces, got {planar_faces}"));
-            }
-            Ok(())
-        };
+        }
+        if planar_faces != 2 {
+            return Err(format!("expected 2 planar cut faces, got {planar_faces}"));
+        }
+        Ok(())
+    };
 
     let mut failures = Vec::new();
     let big_r = 30_000.0_f64;
@@ -14405,17 +10142,7 @@ fn issue_32272_torus_cut_near_seam_meridian_at_scale_1000() {
     let half = 46_000.0_f64;
 
     // Origin pose: all failing offsets from #32272 plus neighbouring controls.
-    for &g in &[
-        -0.0001_f64,
-        -0.00002,
-        0.0,
-        0.00002,
-        0.0001,
-        0.0002,
-        0.0005,
-        0.001,
-        0.003,
-    ] {
+    for &g in &[-0.0001_f64, -0.00002, 0.0, 0.00002, 0.0001, 0.0002, 0.0005, 0.001, 0.003] {
         let torus = make_torus([0.0, 0.0, 0.0], big_r, small_r).unwrap();
         let cutter = make_box([-half, g, -half], [2.0 * half, half - g, 2.0 * half]).unwrap();
         match boolean(torus, cutter, BooleanOp::Subtract) {
@@ -14444,11 +10171,7 @@ fn issue_32272_torus_cut_near_seam_meridian_at_scale_1000() {
     let rot_a = solidcore_ops::affine::rotation([0.0, 0.0, 0.0], [1.0, 2.0, 3.0], 0.7).unwrap();
     let rot_b = solidcore_ops::affine::rotation([0.0, 0.0, 0.0], [-2.0, 1.0, 0.5], 1.1).unwrap();
     let shift = solidcore_ops::affine::translation([100_000.0, -200_000.0, 50_000.0]).unwrap();
-    for &(pose, do_turn, do_shift) in &[
-        ("turned", true, false),
-        ("far", false, true),
-        ("turned+far", true, true),
-    ] {
+    for &(pose, do_turn, do_shift) in &[("turned", true, false), ("far", false, true), ("turned+far", true, true)] {
         let mut pose_origin = [0.0_f64; 3];
         let mut pose_y = [0.0_f64, 1.0, 0.0];
         if do_turn {
@@ -14502,30 +10225,17 @@ fn issue_32272_torus_cut_near_seam_meridian_at_scale_1000() {
         for &g in &[-0.00002_f64, 0.00002, 0.0001] {
             let torus = make_torus([0.0, 0.0, 0.0], sr_big, sr_small).unwrap();
             let cutter = make_box([-sh, g, -sh], [2.0 * sh, sh - g, 2.0 * sh]).unwrap();
-            let res = boolean(torus, cutter, BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            let res = boolean(torus, cutter, BooleanOp::Subtract).unwrap().unwrap();
             let res = rt(&res);
-            assert!(
-                res.check(CheckLevel::All).unwrap().is_valid(),
-                "{scale_name} g={g} invalid"
-            );
+            assert!(res.check(CheckLevel::All).unwrap().is_valid(), "{scale_name} g={g} invalid");
             let got = res.volume(1e-7).unwrap();
             let want = exact_vol(sr_big, sr_small, g);
-            assert!(
-                (got - want).abs() <= 1e-7 * want,
-                "{scale_name} g={g}: vol={got} vs want={want}"
-            );
+            assert!((got - want).abs() <= 1e-7 * want, "{scale_name} g={g}: vol={got} vs want={want}");
             if let Err(msg) = check_cut_plane(&res, [0.0; 3], [0.0, 1.0, 0.0], g) {
                 failures.push(format!("{scale_name} g={g}: {msg}"));
             }
         }
     }
 
-    assert!(
-        failures.is_empty(),
-        "#32272 failures ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "#32272 failures ({}):\n{}", failures.len(), failures.join("\n"));
 }

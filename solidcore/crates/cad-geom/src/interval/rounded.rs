@@ -141,11 +141,7 @@ fn grid_rounded(p: f64, e: f64) -> f64 {
     // 2^52: adding it rounds a number in [0, 2^52) to an integer, ties to even
     const INTEGER: f64 = 4_503_599_627_370_496.0;
     let n = (p + INTEGER) - INTEGER;
-    if e != 0.0 && (p - n).abs() == 0.5 {
-        if e > 0.0 { p + 0.5 } else { p - 0.5 }
-    } else {
-        n
-    }
+    if e != 0.0 && (p - n).abs() == 0.5 { if e > 0.0 { p + 0.5 } else { p - 0.5 } } else { n }
 }
 
 /// [`product`] where it may be subnormal, for normal `a`, `b` with `969 < ea + eb < 1024`;
@@ -217,11 +213,7 @@ impl Ivl {
     #[must_use]
     #[inline]
     pub fn checked(a: f64, b: f64) -> Self {
-        if a.is_nan() || b.is_nan() {
-            Self::whole()
-        } else {
-            Self::new(round_down(a), round_up(b))
-        }
+        if a.is_nan() || b.is_nan() { Self::whole() } else { Self::new(round_down(a), round_up(b)) }
     }
 
     /// `self * Ivl::from(s)`, returning exact `[0.0, 0.0]` when `s == 0.0` and `self` is
@@ -255,10 +247,7 @@ impl Ivl {
         if !has_non_negative {
             return Self::whole();
         }
-        Self::checked(
-            crate::vector::non_negative_sqrt(cmax(self.lo, 0.0)),
-            crate::vector::non_negative_sqrt(self.hi),
-        )
+        Self::checked(crate::vector::non_negative_sqrt(cmax(self.lo, 0.0)), crate::vector::non_negative_sqrt(self.hi))
     }
 
     /// The range of the square, with zero as its lower bound where the interval spans zero.
@@ -325,11 +314,7 @@ impl Ivl {
     /// close at an exactly attained bound use the `*_ulp` operations built on it.
     #[must_use]
     pub fn outward_ulp(lo: f64, hi: f64) -> Self {
-        if lo.is_finite() && hi.is_finite() && lo <= hi {
-            Self::new(-next_up(-lo), next_up(hi))
-        } else {
-            Self::whole()
-        }
+        if lo.is_finite() && hi.is_finite() && lo <= hi { Self::new(-next_up(-lo), next_up(hi)) } else { Self::whole() }
     }
 
     /// Square roots of the non-negative part, one ulp outward, without the absolute
@@ -342,10 +327,7 @@ impl Ivl {
         if self.hi == 0.0 {
             return Self::from(0.0);
         }
-        let root = Self::outward_ulp(
-            crate::vector::non_negative_sqrt(self.lo),
-            crate::vector::non_negative_sqrt(self.hi),
-        );
+        let root = Self::outward_ulp(crate::vector::non_negative_sqrt(self.lo), crate::vector::non_negative_sqrt(self.hi));
         Self::new(root.lo.max(0.0), root.hi)
     }
 
@@ -397,16 +379,8 @@ impl Ivl {
             return self;
         }
         // Finite operands: a product overflows to infinity but is never NaN.
-        let products = [
-            self.lo * b.lo,
-            self.lo * b.hi,
-            self.hi * b.lo,
-            self.hi * b.hi,
-        ];
-        Self::outward_ulp(
-            products.into_iter().fold(f64::INFINITY, f64::min),
-            products.into_iter().fold(f64::NEG_INFINITY, f64::max),
-        )
+        let products = [self.lo * b.lo, self.lo * b.hi, self.hi * b.lo, self.hi * b.hi];
+        Self::outward_ulp(products.into_iter().fold(f64::INFINITY, f64::min), products.into_iter().fold(f64::NEG_INFINITY, f64::max))
     }
 
     /// `self / b` rounded one ulp outward, for a divisor that excludes 0 (otherwise the
@@ -424,16 +398,8 @@ impl Ivl {
         if self.lo == self.hi && self == b {
             return Self::from(1.0);
         }
-        let quotients = [
-            self.lo / b.lo,
-            self.lo / b.hi,
-            self.hi / b.lo,
-            self.hi / b.hi,
-        ];
-        Self::outward_ulp(
-            quotients.into_iter().fold(f64::INFINITY, f64::min),
-            quotients.into_iter().fold(f64::NEG_INFINITY, f64::max),
-        )
+        let quotients = [self.lo / b.lo, self.lo / b.hi, self.hi / b.lo, self.hi / b.hi];
+        Self::outward_ulp(quotients.into_iter().fold(f64::INFINITY, f64::min), quotients.into_iter().fold(f64::NEG_INFINITY, f64::max))
     }
 }
 
@@ -454,12 +420,7 @@ pub fn norm3_upper(v: [f64; 3]) -> f64 {
         let t = Ivl::from(x.abs()).div_ulp(scale);
         t.mul_ulp(t)
     };
-    squared(v[0])
-        .add_ulp(squared(v[1]))
-        .add_ulp(squared(v[2]))
-        .sqrt_ulp()
-        .mul_ulp(scale)
-        .hi
+    squared(v[0]).add_ulp(squared(v[1])).add_ulp(squared(v[2])).sqrt_ulp().mul_ulp(scale).hi
 }
 
 impl Add for Ivl {
@@ -516,11 +477,7 @@ impl Mul for Ivl {
             }
         }
         let p0 = product(self.lo, b.lo);
-        let rest = [
-            product(self.lo, b.hi),
-            product(self.hi, b.lo),
-            product(self.hi, b.hi),
-        ];
+        let rest = [product(self.lo, b.hi), product(self.hi, b.lo), product(self.hi, b.hi)];
         let mut lo = p0;
         let mut hi = p0;
         for pi in rest {
@@ -558,10 +515,7 @@ fn taylor_steps() -> [[Ivl; 20]; 2] {
     };
     // index i is the step n = i + 1
     let n = |i: usize| u32::try_from(i + 1).unwrap_or(u32::MAX);
-    [
-        std::array::from_fn(|i| step(2 * n(i) * (2 * n(i) + 1))),
-        std::array::from_fn(|i| step((2 * n(i) - 1) * 2 * n(i))),
-    ]
+    [std::array::from_fn(|i| step(2 * n(i) * (2 * n(i) + 1))), std::array::from_fn(|i| step((2 * n(i) - 1) * 2 * n(i)))]
 }
 
 /// Rigorous sine/cosine intervals from Taylor's alternating remainder on |x|<=1.5.
@@ -657,11 +611,7 @@ mod tests {
     /// shortcut: the reference the shortcut must match bit for bit.
     fn four_products(a: Ivl, b: Ivl) -> Ivl {
         let p0 = product(a.lo, b.lo);
-        let rest = [
-            product(a.lo, b.hi),
-            product(a.hi, b.lo),
-            product(a.hi, b.hi),
-        ];
+        let rest = [product(a.lo, b.hi), product(a.hi, b.lo), product(a.hi, b.hi)];
         let (mut lo, mut hi) = (p0, p0);
         for pi in rest {
             if pi.is_nan() {
@@ -684,20 +634,7 @@ mod tests {
             seed ^= seed << 17;
             seed
         };
-        let specials = [
-            0.0,
-            -0.0,
-            1.0,
-            -1.0,
-            1e-300,
-            -1e-300,
-            2e-8,
-            f64::MIN_POSITIVE,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NAN,
-            1e300,
-        ];
+        let specials = [0.0, -0.0, 1.0, -1.0, 1e-300, -1e-300, 2e-8, f64::MIN_POSITIVE, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, 1e300];
         let mut values: Vec<f64> = specials.to_vec();
         for _ in 0..400 {
             let x = f64::from_bits(next());
@@ -705,8 +642,7 @@ mod tests {
                 values.push(x);
             }
         }
-        let same =
-            |x: Ivl, y: Ivl| x.lo.to_bits() == y.lo.to_bits() && x.hi.to_bits() == y.hi.to_bits();
+        let same = |x: Ivl, y: Ivl| x.lo.to_bits() == y.lo.to_bits() && x.hi.to_bits() == y.hi.to_bits();
         for &p in &values {
             let point = Ivl::from(p);
             for &a in &values {
@@ -728,10 +664,7 @@ mod tests {
     fn the_product_is_the_floating_one_bit_for_bit() {
         let same = |a: f64, b: f64| {
             let (p, e) = (product(a, b), a * b);
-            assert!(
-                p.to_bits() == e.to_bits() || (p.is_nan() && e.is_nan()),
-                "{a:e} * {b:e}: {p:e} against {e:e}"
-            );
+            assert!(p.to_bits() == e.to_bits() || (p.is_nan() && e.is_nan()), "{a:e} * {b:e}: {p:e} against {e:e}");
         };
         let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
         let mut next = move || {
@@ -752,14 +685,8 @@ mod tests {
                 }
                 // exact powers of two and all-ones significands: the ties and the edges
                 same(f64::from_bits(ea << 52), f64::from_bits(eb << 52));
-                same(
-                    f64::from_bits((ea << 52) | ((1 << 52) - 1)),
-                    f64::from_bits((eb << 52) | ((1 << 52) - 1)),
-                );
-                same(
-                    f64::from_bits((ea << 52) | (1 << 51)),
-                    f64::from_bits((eb << 52) | 1),
-                );
+                same(f64::from_bits((ea << 52) | ((1 << 52) - 1)), f64::from_bits((eb << 52) | ((1 << 52) - 1)));
+                same(f64::from_bits((ea << 52) | (1 << 51)), f64::from_bits((eb << 52) | 1));
             }
         }
         for (a, b) in [
@@ -786,10 +713,7 @@ mod tests {
         let expr = |x: f64| x.abs() * WIDEN_REL + WIDEN_ABS;
         let same = |x: f64| {
             let (w, e) = (widening(x), expr(x));
-            assert!(
-                w.to_bits() == e.to_bits() || (w.is_nan() && e.is_nan()),
-                "{x:e}: {w:e} against {e:e}"
-            );
+            assert!(w.to_bits() == e.to_bits() || (w.is_nan() && e.is_nan()), "{x:e}: {w:e} against {e:e}");
         };
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         // biased exponents 1 (the least normal binade) to 60 (about 1e-290)
@@ -866,10 +790,7 @@ mod tests {
         // first rounding: a ma mc 2^(ea + ec - 1076) units, a tie where the last
         // sh = 1076 - ea - ec bits of ma mc are 1 then 0s (ma below 2^53 reaches sh <= 52)
         for ea in 1_u64..60 {
-            let Some(sh) = 1076_u64
-                .checked_sub(ea + ec)
-                .filter(|&s| s > u64::from(twos) + 1 && s <= 52)
-            else {
+            let Some(sh) = 1076_u64.checked_sub(ea + ec).filter(|&s| s > u64::from(twos) + 1 && s <= 52) else {
                 continue;
             };
             let sh_odd = sh - u64::from(twos);
@@ -902,11 +823,7 @@ mod tests {
                 // a with a WIDEN_REL closest to n units, worked out on scaled numbers
                 #[allow(clippy::cast_precision_loss)]
                 let a = (n as f64 * pow2(-474) / WIDEN_REL) * pow2(-600);
-                for a in [
-                    a,
-                    f64::from_bits(a.to_bits() + 1),
-                    f64::from_bits(a.to_bits() - 1),
-                ] {
+                for a in [a, f64::from_bits(a.to_bits() + 1), f64::from_bits(a.to_bits() - 1)] {
                     if (a * WIDEN_REL).to_bits() & ((1 << sh2) - 1) == 1 << (sh2 - 1) {
                         met += 1;
                     }
@@ -947,18 +864,10 @@ mod tests {
                     let ea = 1 + xorshift(&mut seed) % (sum - 1);
                     let eb = sum - ea;
                     for signs in 0..4_u64 {
-                        let a = f64::from_bits(
-                            ((signs & 1) << 63) | (ea << 52) | (ma & ((1 << 52) - 1)),
-                        );
-                        let b = f64::from_bits(
-                            ((signs >> 1) << 63) | (eb << 52) | (mb & ((1 << 52) - 1)),
-                        );
+                        let a = f64::from_bits(((signs & 1) << 63) | (ea << 52) | (ma & ((1 << 52) - 1)));
+                        let b = f64::from_bits(((signs >> 1) << 63) | (eb << 52) | (mb & ((1 << 52) - 1)));
                         let (p, e) = (product(a, b), a * b);
-                        assert_eq!(
-                            p.to_bits(),
-                            e.to_bits(),
-                            "{a:e} * {b:e}: {p:e} against {e:e}"
-                        );
+                        assert_eq!(p.to_bits(), e.to_bits(), "{a:e} * {b:e}: {p:e} against {e:e}");
                     }
                 }
             }
@@ -1019,10 +928,7 @@ mod tests {
         assert!(d.lo < 0.3 - 0.7 && d.hi > 0.7 - 0.3);
         // not finite: the whole line, even times an exact 0
         assert_eq!(Ivl::whole().mul_ulp(Ivl::from(0.0)), Ivl::whole());
-        assert_eq!(
-            Ivl::from(f64::MAX).add_ulp(Ivl::from(f64::MAX)),
-            Ivl::whole()
-        );
+        assert_eq!(Ivl::from(f64::MAX).add_ulp(Ivl::from(f64::MAX)), Ivl::whole());
         assert_eq!(next_up(-0.0), f64::from_bits(1));
         assert_eq!(next_up(-f64::from_bits(1)), -0.0);
         assert_eq!(next_up(f64::MAX), f64::INFINITY);
@@ -1065,10 +971,7 @@ mod tests {
         assert!(r.lo < 0.0 && r.lo > -1e-299 && r.hi > 2.0 && r.hi < 2.0 + 1e-15);
         assert_eq!(Ivl::new(-3.0, 2.0).mag(), 3.0);
         assert_eq!(Ivl::new(-3.0, 2.0).mid(), -0.5);
-        assert_eq!(
-            Ivl::new(0.0, 1.0).hull(Ivl::new(-1.0, 0.5)),
-            Ivl::new(-1.0, 1.0)
-        );
+        assert_eq!(Ivl::new(0.0, 1.0).hull(Ivl::new(-1.0, 0.5)), Ivl::new(-1.0, 1.0));
     }
 
     /// The Taylor steps by kept reciprocals are the steps by division, bit for bit, at
@@ -1103,10 +1006,7 @@ mod tests {
             }
         }
         for x in [0.0, -0.0, 1.0e-300, -1.0e-200, 1.5, -1.5] {
-            assert_eq!(
-                bits(sin_cos_local(Ivl::from(x))),
-                bits(divided(Ivl::from(x)))
-            );
+            assert_eq!(bits(sin_cos_local(Ivl::from(x))), bits(divided(Ivl::from(x))));
         }
     }
 }

@@ -9,20 +9,20 @@
 use std::collections::HashMap;
 
 use solidcore::eval::{EvalSurface, SurfaceEval};
-use solidcore::geom::tol::{brep_zone_tol_3d, size_estimate_to_zone_tol_3d, SmallTopoType};
+use solidcore::geom::tol::{SmallTopoType, brep_zone_tol_3d, size_estimate_to_zone_tol_3d};
 use solidcore::geom::vector3d::Point3;
 use solidcore::kernel::Kernel;
 use solidcore::mass::integrator::properties::region_material;
-use solidcore::query::brep::{face_hits, BrepClassifier, Ray};
+use solidcore::query::brep::{BrepClassifier, Ray, face_hits};
 use solidcore::query::face::p1 as face_p1;
 use solidcore::surface::surface::SurfaceKind;
 use solidcore::topology::{Brep, FaceId};
 use solidcore_record::brep::Surface;
 
+use crate::Result;
 use crate::body::Body;
 use crate::order::Order;
 use crate::session::with_body;
-use crate::Result;
 
 /// The kernel's zone tolerance (mm) for a model whose size is about `size` (mm): how far apart
 /// two of its points may be and still be one (`SmTol` from a size estimate).
@@ -76,21 +76,10 @@ impl Probe<'_> {
         let ray = Ray::new(p3(origin), p3(direction)).ok()?;
         let hits = face_hits(self.k, self.b, ray).ok()?;
         let order = self.order;
-        let index = self.index.get_or_insert_with(|| {
-            order
-                .faces
-                .iter()
-                .enumerate()
-                .map(|(i, &f)| (f, i))
-                .collect()
-        });
+        let index = self.index.get_or_insert_with(|| order.faces.iter().enumerate().map(|(i, &f)| (f, i)).collect());
         Some(
             hits.into_iter()
-                .map(|h| ProbeHit {
-                    face: index.get(&h.face).copied(),
-                    point: [h.point.x, h.point.y, h.point.z],
-                    distance: h.distance,
-                })
+                .map(|h| ProbeHit { face: index.get(&h.face).copied(), point: [h.point.x, h.point.y, h.point.z], distance: h.distance })
                 .collect(),
         )
     }
@@ -102,10 +91,7 @@ impl Probe<'_> {
     pub fn outward_normal(&mut self, face: usize, p: [f64; 3]) -> Option<[f64; 3]> {
         let f = self.face(face)?;
         let tol = brep_zone_tol_3d(self.k, self.b, SmallTopoType::NormalSize);
-        crate::measure::face_normal_in_body(self.k, self.b, f, p3(p), tol)
-            .ok()
-            .flatten()
-            .map(|n| n.value)
+        crate::measure::face_normal_in_body(self.k, self.b, f, p3(p), tol).ok().flatten().map(|n| n.value)
     }
 
     /// Whether `p` lies on record face `face` itself within `tolerance`: on its trimmed area,
@@ -115,10 +101,7 @@ impl Probe<'_> {
         let Some(f) = self.face(face) else {
             return false;
         };
-        matches!(
-            face_p1::point_on_face(self.k, self.b, f, p3(p), tolerance),
-            Ok(Some(_))
-        )
+        matches!(face_p1::point_on_face(self.k, self.b, f, p3(p), tolerance), Ok(Some(_)))
     }
 
     /// Whether `p`, within `tolerance` of record face `face`'s surface, lies inside the face's
@@ -127,9 +110,7 @@ impl Probe<'_> {
     /// `None` for a face past the record's or a query that fails.
     pub fn within_outline(&mut self, face: usize, p: [f64; 3], tolerance: f64) -> Option<bool> {
         let f = self.face(face)?;
-        face_p1::point_within_face_outline(self.k, self.b, f, p3(p), tolerance)
-            .ok()
-            .map(|n| n.is_some())
+        face_p1::point_within_face_outline(self.k, self.b, f, p3(p), tolerance).ok().map(|n| n.is_some())
     }
 
     /// Whether record face `face` lies on a plane: its surface is the kernel's plane. `false`
@@ -173,24 +154,14 @@ impl Probe<'_> {
     pub fn principal_curvatures(&mut self, face: usize, p: [f64; 3]) -> Option<(f64, f64)> {
         let f = self.face(face)?;
         let outer = crate::measure::outer_faceuse(self.b, f).ok()?.ok()?;
-        let pr = solidcore::query::continuity::principal_curvatures_on_use(
-            self.k,
-            self.b,
-            f,
-            outer,
-            p3(p),
-        )
-        .ok()??;
+        let pr = solidcore::query::continuity::principal_curvatures_on_use(self.k, self.b, f, outer, p3(p)).ok()??;
         Some((pr.k1, pr.k2))
     }
 
     /// The body's point classifier ([`Classifier`]); while it lives, the probe asks nothing
     /// else.
     pub fn classifier(&mut self) -> Classifier<'_> {
-        Classifier {
-            k: self.k,
-            c: BrepClassifier::of_brep(self.b),
-        }
+        Classifier { k: self.k, c: BrepClassifier::of_brep(self.b) }
     }
 }
 
@@ -206,10 +177,7 @@ impl Classifier<'_> {
     /// (`Some(false)`), classified within `tolerance`; `None` for a point on a face, an edge or
     /// a vertex, or a classification that fails.
     pub fn material_at(&mut self, p: [f64; 3], tolerance: f64) -> Option<bool> {
-        let pc = self
-            .c
-            .point_3d_classify(self.k, p3(p), tolerance, true)
-            .ok()?;
+        let pc = self.c.point_3d_classify(self.k, p3(p), tolerance, true).ok()?;
         let Some(solidcore::error::EntityRef::Region(region)) = pc.object() else {
             return None;
         };
@@ -225,21 +193,10 @@ impl Body {
     /// # Errors
     /// Those of [`with_body`]: a body the kernel cannot take, or one an earlier failure left
     /// unfinished.
-    pub fn probe<T>(
-        &self,
-        order: &Order,
-        call: &'static str,
-        f: impl FnOnce(&mut Probe<'_>) -> T,
-    ) -> Result<T> {
+    pub fn probe<T>(&self, order: &Order, call: &'static str, f: impl FnOnce(&mut Probe<'_>) -> T) -> Result<T> {
         let mut out = None;
         with_body(call, self, |k, b| {
-            out = Some(f(&mut Probe {
-                k,
-                b,
-                order,
-                index: None,
-                rays: 0,
-            }));
+            out = Some(f(&mut Probe { k, b, order, index: None, rays: 0 }));
             Ok(())
         })?;
         out.ok_or(crate::Error::Exception)
@@ -291,11 +248,6 @@ impl SurfaceEvaluator {
         let SurfaceEval::Eval(EvalSurface::Nurbs(n), _) = &self.0 else {
             return None;
         };
-        Some(SplineNet {
-            degree: n.degree(),
-            count: n.count(),
-            knots: n.knots().clone(),
-            ctrl: n.ctrl().to_vec(),
-        })
+        Some(SplineNet { degree: n.degree(), count: n.count(), knots: n.knots().clone(), ctrl: n.ctrl().to_vec() })
     }
 }

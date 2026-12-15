@@ -21,7 +21,7 @@
 //! the whole file test code. Blanking keeps every byte offset and line break, so the
 //! braces of what is left still balance.
 
-use super::site_scan::{sites_in, Builder, Scan, Wrappers};
+use super::site_scan::{Builder, Scan, Wrappers, sites_in};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -73,9 +73,7 @@ fn literal_ranges(text: &str) -> Vec<Range<usize>> {
         } else if (c == b'r' || c == b'b') && !after_ident && raw_string_open(t, i).is_some() {
             let (open, hashes) = raw_string_open(t, i).unwrap_or((i, 0));
             let close = format!("\"{}", "#".repeat(hashes));
-            let end = text[open..]
-                .find(&close)
-                .map_or(n, |k| open + k + close.len());
+            let end = text[open..].find(&close).map_or(n, |k| open + k + close.len());
             out.push(open..end.saturating_sub(close.len()).max(open));
             i = end;
         } else if c == b'"' || (c == b'b' && at(i + 1) == b'"' && !after_ident) {
@@ -212,12 +210,7 @@ fn test_cfg_at(s: &[u8], i: usize) -> Option<(usize, bool)> {
         return None;
     }
     let end = match_close(s, open);
-    let condensed: String = s
-        .get(open + 1..end.saturating_sub(1))?
-        .iter()
-        .filter(|b| !b.is_ascii_whitespace())
-        .map(|&b| char::from(b))
-        .collect();
+    let condensed: String = s.get(open + 1..end.saturating_sub(1))?.iter().filter(|b| !b.is_ascii_whitespace()).map(|&b| char::from(b)).collect();
     let test = condensed == "cfg(test)"
         || condensed == "cfg(all(test))"
         || condensed.starts_with("cfg(all(test,")
@@ -262,10 +255,7 @@ fn split(code: &str) -> Split {
         let at = pos + k;
         match test_cfg_at(s, at) {
             Some((_, true)) => {
-                return Split {
-                    tests: std::iter::once(0..s.len()).collect(),
-                    test_mods,
-                };
+                return Split { tests: std::iter::once(0..s.len()).collect(), test_mods };
             }
             Some((attr_end, false)) => {
                 let end = item_end(s, attr_end);
@@ -316,12 +306,7 @@ pub(in crate::error) fn bare_sites(code: &str) -> usize {
 pub(in crate::error) fn library_files(area: &str, least: usize) -> Vec<(String, String)> {
     let kernel = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut roots = vec![kernel];
-    roots.extend(LAYER_CRATES.iter().map(|c| {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join(c)
-            .join("src")
-    }));
+    roots.extend(LAYER_CRATES.iter().map(|c| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(c).join("src")));
     let mut found = 0;
     let mut files = Vec::new();
     for root in roots {
@@ -336,31 +321,19 @@ pub(in crate::error) fn library_files(area: &str, least: usize) -> Vec<(String, 
         found += paths.len();
         files.extend(library_files_at(&root, &paths, 0));
     }
-    assert!(
-        found >= least,
-        "{found} files of {area}, at least {least} expected"
-    );
+    assert!(found >= least, "{found} files of {area}, at least {least} expected");
     files.sort();
     files
 }
 
 /// The kernel's layer crates, which hold the areas cut out of `solidcore-kernel`.
-const LAYER_CRATES: [&str; 5] = [
-    "solidcore-blend",
-    "solidcore-forms",
-    "solidcore-meshfit",
-    "solidcore-offset",
-    "solidcore-sweep",
-];
+const LAYER_CRATES: [&str; 5] = ["solidcore-blend", "solidcore-forms", "solidcore-meshfit", "solidcore-offset", "solidcore-sweep"];
 
 /// The library files of a whole crate, everything under `<crate_dir>/src`, as
 /// (path relative to `src` with `/` separators, text with LF line ends), sorted by path,
 /// with the same files skipped as [`library_files`]. At least `least` `.rs` files must be
 /// found.
-pub(in crate::error) fn crate_library_files(
-    crate_dir: &Path,
-    least: usize,
-) -> Vec<(String, String)> {
+pub(in crate::error) fn crate_library_files(crate_dir: &Path, least: usize) -> Vec<(String, String)> {
     let root = crate_dir.join("src");
     let mut paths = Vec::new();
     rust_files_under(&root, &mut paths);
@@ -389,14 +362,8 @@ fn library_files_at(root: &Path, paths: &[PathBuf], least: usize) -> Vec<(String
     let mut files: Vec<(String, String)> = paths
         .iter()
         .map(|path| {
-            let relative = path
-                .strip_prefix(root)
-                .expect("under src")
-                .to_string_lossy()
-                .replace('\\', "/");
-            let text = std::fs::read_to_string(path)
-                .expect("read")
-                .replace("\r\n", "\n");
+            let relative = path.strip_prefix(root).expect("under src").to_string_lossy().replace('\\', "/");
+            let text = std::fs::read_to_string(path).expect("read").replace("\r\n", "\n");
             (relative, text)
         })
         .collect();
@@ -424,9 +391,7 @@ fn library_files_at(root: &Path, paths: &[PathBuf], least: usize) -> Vec<(String
         !(relative.ends_with("/tests.rs")
             || relative.ends_with("_tests.rs")
             || relative.contains("/tests/")
-            || test_only
-                .iter()
-                .any(|m| stem == m || stem.starts_with(&format!("{m}/"))))
+            || test_only.iter().any(|m| stem == m || stem.starts_with(&format!("{m}/"))))
     });
     files
 }
@@ -446,22 +411,12 @@ pub(in crate::error) fn bare_statuses_in(area: &str, least: usize) -> Vec<(Strin
 /// Asserts that an area's library files build exactly the bare statuses listed
 /// (path, count; sorted by path, every count above 0) and none elsewhere.
 pub(in crate::error) fn assert_waiting(area: &str, least: usize, waiting: &[(&str, usize)]) {
-    let expected: Vec<(String, usize)> = waiting
-        .iter()
-        .map(|(file, n)| ((*file).to_owned(), *n))
-        .collect();
-    assert_eq!(
-        bare_statuses_in(area, least),
-        expected,
-        "bare statuses per {area} file"
-    );
+    let expected: Vec<(String, usize)> = waiting.iter().map(|(file, n)| ((*file).to_owned(), *n)).collect();
+    assert_eq!(bare_statuses_in(area, least), expected, "bare statuses per {area} file");
     for (file, n) in waiting {
         assert!(*n > 0, "{file} holds no bare status: remove its line");
     }
-    assert!(
-        waiting.windows(2).all(|w| w[0].0 < w[1].0),
-        "the {area} waiting list is sorted by path, one file per line"
-    );
+    assert!(waiting.windows(2).all(|w| w[0].0 < w[1].0), "the {area} waiting list is sorted by path, one file per line");
 }
 
 #[cfg(test)]
@@ -565,10 +520,7 @@ fn a() -> Result<()> {
 pub(crate) fn shared(x: f64) -> SolidError { let _ = x; SolidError::sm_err(OP) }
 ";
         let code = library_code(fixture);
-        let lines: Vec<(usize, String)> = sites_in(&BARE, &code, "fixture")
-            .into_iter()
-            .map(|s| (s.line, s.via))
-            .collect();
+        let lines: Vec<(usize, String)> = sites_in(&BARE, &code, "fixture").into_iter().map(|s| (s.line, s.via)).collect();
         let wraps = |name: &str, what: &str| format!("{name} (wraps SolidError::{what})");
         assert_eq!(
             lines,
@@ -617,10 +569,6 @@ pub(crate) fn shared(x: f64) -> SolidError { let _ = x; SolidError::sm_err(OP) }
         );
         let code = library_code(&fixture);
         assert_eq!(bare_sites(&code), 1, "{code}");
-        assert_eq!(
-            code.matches('{').count(),
-            code.matches('}').count(),
-            "{code}"
-        );
+        assert_eq!(code.matches('{').count(), code.matches('}').count(), "{code}");
     }
 }

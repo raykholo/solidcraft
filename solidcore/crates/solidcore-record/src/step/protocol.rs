@@ -104,10 +104,7 @@ pub fn declared(schemas: &[String]) -> Declared {
         let named = |names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(name));
         if name.eq_ignore_ascii_case(AP242) {
             Some(match identifier {
-                None => warned(
-                    Protocol::Ap242(None),
-                    "the file declares AP242 without its edition; it is read as AP242".into(),
-                ),
+                None => warned(Protocol::Ap242(None), "the file declares AP242 without its edition; it is read as AP242".into()),
                 Some((id, closed)) => match edition(id).filter(|_| closed) {
                     Some(edition) => known(Protocol::Ap242(Some(edition))),
                     None => warned(
@@ -129,10 +126,7 @@ pub fn declared(schemas: &[String]) -> Declared {
     });
     known.unwrap_or_else(|| {
         let warning = match schemas.first().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-            Some(first) => format!(
-                "the file's schema {} is not AP203, AP214 or AP242; it is read as far as it goes",
-                shown(first)
-            ),
+            Some(first) => format!("the file's schema {} is not AP203, AP214 or AP242; it is read as far as it goes", shown(first)),
             None => "the file declares no schema; it is read as far as it goes".into(),
         };
         warned(Protocol::Unknown, warning)
@@ -140,17 +134,11 @@ pub fn declared(schemas: &[String]) -> Declared {
 }
 
 fn known(protocol: Protocol) -> Declared {
-    Declared {
-        protocol,
-        warning: None,
-    }
+    Declared { protocol, warning: None }
 }
 
 fn warned(protocol: Protocol, warning: String) -> Declared {
-    Declared {
-        protocol,
-        warning: Some(warning),
-    }
+    Declared { protocol, warning: Some(warning) }
 }
 
 /// A schema's name and its identifier, both trimmed: the text inside the braces, and whether its
@@ -170,11 +158,7 @@ fn split(schema: &str) -> (&str, Option<(&str, bool)>) {
 
 /// The AP242 edition an identifier's arcs name, if it names one.
 fn edition(identifier: &str) -> Option<Ap242Edition> {
-    let arcs: Option<Vec<u32>> = identifier
-        .split_ascii_whitespace()
-        .take(MAX_ARCS + 1)
-        .map(|arc| arc.parse().ok())
-        .collect();
+    let arcs: Option<Vec<u32>> = identifier.split_ascii_whitespace().take(MAX_ARCS + 1).map(|arc| arc.parse().ok()).collect();
     match arcs?.as_slice() {
         [1, 0, 10303, 442, 1, 1, 4] => Some(Ap242Edition::First),
         [1, 0, 10303, 442, 3, 1, 4] => Some(Ap242Edition::Second),
@@ -218,10 +202,7 @@ mod tests {
             let d = of(&[&ap242(id)]);
             assert_eq!(d, known(Protocol::Ap242(Some(edition))), "{id}");
         }
-        assert_eq!(
-            Protocol::Ap242(Some(Ap242Edition::Fourth)).to_string(),
-            "AP242 edition 4"
-        );
+        assert_eq!(Protocol::Ap242(Some(Ap242Edition::Fourth)).to_string(), "AP242 edition 4");
     }
 
     #[test]
@@ -271,20 +252,13 @@ mod tests {
         ] {
             let d = of(&[&schema]);
             assert_eq!(d.protocol, Protocol::Ap242(None), "{schema}");
-            assert!(
-                d.warning.is_some_and(|w| w.contains("names no edition")),
-                "{schema}"
-            );
+            assert!(d.warning.is_some_and(|w| w.contains("names no edition")), "{schema}");
         }
     }
 
     #[test]
     fn unknown_or_missing_schema_is_read_with_a_warning() {
-        for (schemas, says) in [
-            (&[][..], "declares no schema"),
-            (&[""][..], "declares no schema"),
-            (&["X_DESIGN"][..], "X_DESIGN is not AP203"),
-        ] {
+        for (schemas, says) in [(&[][..], "declares no schema"), (&[""][..], "declares no schema"), (&["X_DESIGN"][..], "X_DESIGN is not AP203")] {
             let d = of(schemas);
             assert_eq!(d.protocol, Protocol::Unknown, "{schemas:?}");
             assert!(d.warning.is_some_and(|w| w.contains(says)), "{schemas:?}");
@@ -294,10 +268,7 @@ mod tests {
     #[test]
     fn the_first_known_schema_decides() {
         assert_eq!(of(&["X", "AUTOMOTIVE_DESIGN"]), known(Protocol::Ap214));
-        let both = [
-            "AUTOMOTIVE_DESIGN".to_string(),
-            ap242("1 0 10303 442 4 1 4"),
-        ];
+        let both = ["AUTOMOTIVE_DESIGN".to_string(), ap242("1 0 10303 442 4 1 4")];
         assert_eq!(declared(&both), known(Protocol::Ap214));
         // A name past the first MAX_SCHEMAS is not looked at.
         let mut late = vec!["X".to_string(); MAX_SCHEMAS];
@@ -310,28 +281,14 @@ mod tests {
 
     impl Lcg {
         fn below(&mut self, n: usize) -> usize {
-            self.0 = self
-                .0
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             ((self.0 >> 33) as usize) % n.max(1)
         }
     }
 
     #[test]
     fn hostile_names_never_panic() {
-        let names = [
-            AP242,
-            "ap242_managed_model_based_3d_engineering_mim_lf",
-            "AUTOMOTIVE_DESIGN",
-            "",
-            " ",
-            "{",
-            "}",
-            "}{",
-            "{{}}",
-            "é漢字🙂",
-        ];
+        let names = [AP242, "ap242_managed_model_based_3d_engineering_mim_lf", "AUTOMOTIVE_DESIGN", "", " ", "{", "}", "}{", "{{}}", "é漢字🙂"];
         let many_arcs = "1 ".repeat(10_000);
         let ids = [
             "1 0 10303 442 4 1 4",
@@ -366,11 +323,7 @@ mod tests {
             }
             let d = declared(&schemas);
             if let Some(w) = &d.warning {
-                assert!(
-                    w.chars().count() <= longest,
-                    "{} characters",
-                    w.chars().count()
-                );
+                assert!(w.chars().count() <= longest, "{} characters", w.chars().count());
             }
             // The first schema decides when it is AP242 with a known identifier.
             if let Some(first) = schemas.first()

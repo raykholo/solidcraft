@@ -32,14 +32,14 @@
 
 #![allow(clippy::neg_cmp_op_on_partial_ord)] // the fork's NaN-safe tests
 
-use super::{live_solver_ops, SessionObjects};
-use crate::blend::blend_setback::{ease_surface_of, interval_in, uv_at, EaseRamp};
+use super::{SessionObjects, live_solver_ops};
+use crate::blend::blend_setback::{EaseRamp, ease_surface_of, interval_in, uv_at};
 use crate::blend::fillet_geom::p1::{FilletGeomId, FilletVertexType, SurfaceHandle};
 use crate::blend::fillet_section::section::{GnFaces, GnSectionFsg};
 use crate::blend::fillet_solver::p1::{FilletSolverOps, FilletSurfaceGeneratorType};
 use crate::curve::curve::{Curve, CurveKind};
 use crate::error::blend::{BlendFailure, EaseGeometry, EaseInput, EaseStop};
-use crate::error::{EntityRef, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
+use crate::error::{EntityRef, Failure, Result, SM_ERR_NULL_POINTER, SolidError};
 use crate::geom::extent2d::Extent2d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::tol::{approx_tol3d, zone_tol3d};
@@ -49,11 +49,11 @@ use crate::kernel::Kernel;
 use crate::math::EFF_ZERO;
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface::SurfParamType;
-use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::Surface;
+use crate::surface::surface::p4::NoObject;
 use crate::topology::edgeuse::p1 as eu;
 use crate::topology::face::p2 as face2;
-use crate::topology::{edge, EdgeId, VertexId};
+use crate::topology::{EdgeId, VertexId, edge};
 
 use super::FilletObject;
 
@@ -90,9 +90,7 @@ fn defect(why: &'static str) -> SolidError {
 /// A missing thing the executive built ([`BlendFailure::Defect`] keeping the upstream `NER`
 /// status `SM_ERR_NULL_POINTER`), `why` saying why it is always there.
 fn null_defect(why: &'static str) -> SolidError {
-    Failure::new(OP, BlendFailure::Defect { why })
-        .with_status(SM_ERR_NULL_POINTER)
-        .into_error()
+    Failure::new(OP, BlendFailure::Defect { why }).with_status(SM_ERR_NULL_POINTER).into_error()
 }
 
 /// Why a round solver's edge uses and their edges are there.
@@ -118,27 +116,13 @@ fn bspline_curve(curve: &Curve) -> Option<&BSplineCurve> {
 
 /// `FindParameterAtArcLength` under `SER` (`SM_ERR_NOT_CONVERGING` is an error), with the
 /// edge's tolerance as the curve owner's.
-fn arc_length_param(
-    k: &Kernel,
-    curve: &Curve,
-    start: f64,
-    length: f64,
-    owner_zone_tol_3d: Option<f64>,
-) -> Result<f64> {
-    let r =
-        curve.find_parameter_at_arc_length_with_zone_tol(k, start, length, owner_zone_tol_3d)?;
+fn arc_length_param(k: &Kernel, curve: &Curve, start: f64, length: f64, owner_zone_tol_3d: Option<f64>) -> Result<f64> {
+    let r = curve.find_parameter_at_arc_length_with_zone_tol(k, start, length, owner_zone_tol_3d)?;
     if r.converged {
         Ok(r.end_param)
     } else {
         // the cause's status is `r.status()` of an unconverged search, `SM_ERR_NOT_CONVERGING`
-        Err(SolidError::blend(
-            OP,
-            BlendFailure::ArcLengthNotConverged {
-                start,
-                length,
-                stopped_at: r.end_param,
-            },
-        ))
+        Err(SolidError::blend(OP, BlendFailure::ArcLengthNotConverged { start, length, stopped_at: r.end_param }))
     }
 }
 
@@ -160,11 +144,7 @@ impl SessionObjects<'_> {
     /// [`BlendFailure::EaseGeometryNotBSpline`] or a [`BlendFailure::Defect`]; those of the
     /// solves, drops and surface constructions.
     #[allow(clippy::too_many_lines)] // one fork routine
-    pub(super) fn ease_set_back_sections(
-        &mut self,
-        k: &mut Kernel,
-        corners: &[FilletObject],
-    ) -> Result<()> {
+    pub(super) fn ease_set_back_sections(&mut self, k: &mut Kernel, corners: &[FilletObject]) -> Result<()> {
         let k: &Kernel = k;
         let mut geoms: Vec<FilletGeomId> = Vec::new();
         let mut ramps: Vec<Vec<EaseRamp>> = Vec::new();
@@ -172,16 +152,11 @@ impl SessionObjects<'_> {
             let FilletObject::Corner(id) = object else {
                 return Err(super::invalid("executive corner is not a session corner"));
             };
-            let corner = self
-                .corners
-                .get(id.0 as usize)
-                .ok_or_else(|| super::invalid("corner is not live in this session"))?;
+            let corner = self.corners.get(id.0 as usize).ok_or_else(|| super::invalid("corner is not live in this session"))?;
             if !(corner.set_back_dist() > 0.0) || !(corner.ease_dist() > 0.0) {
                 continue;
             }
-            let cp_vertex: VertexId = corner
-                .filleted_vertex()
-                .ok_or_else(|| missing(EaseInput::CornerVertex))?;
+            let cp_vertex: VertexId = corner.filleted_vertex().ok_or_else(|| missing(EaseInput::CornerVertex))?;
             // the corner's setback along each of its edges (GetSetBackDistAlong), read while
             // the surfaces change
             let ease_dist = corner.ease_dist();
@@ -207,16 +182,9 @@ impl SessionObjects<'_> {
                 let &[fg] = fv_geoms.as_slice() else {
                     return Err(stop(EaseStop::SetbackNotOnOneRound));
                 };
-                let solver_id = self
-                    .pseudo
-                    .geom(fg)?
-                    .solver
-                    .ok_or_else(|| missing(EaseInput::RoundSolver))?;
+                let solver_id = self.pseudo.geom(fg)?.solver.ok_or_else(|| missing(EaseInput::RoundSolver))?;
                 let base = self.solver(solver_id)?.base();
-                let fsg_type = base
-                    .fillet_surface_generator()
-                    .ok_or_else(|| missing(EaseInput::SurfaceGenerator))?
-                    .fillet_surface_generator_type();
+                let fsg_type = base.fillet_surface_generator().ok_or_else(|| missing(EaseInput::SurfaceGenerator))?.fillet_surface_generator_type();
                 if fsg_type == FilletSurfaceGeneratorType::BlendCurve {
                     continue; // its sections are curvature-continuous already
                 }
@@ -231,27 +199,13 @@ impl SessionObjects<'_> {
                 if rail_index > 1 {
                     return Err(stop(EaseStop::SetbackFaceCarriesNoRail));
                 }
-                let rail = self
-                    .pseudo
-                    .geom(fg)?
-                    .rail(rail_index)
-                    .ok_or_else(|| missing(EaseInput::RoundRail))?;
-                let rail_curve = edge::curve(self.pseudo.brep(), rail)?
-                    .ok_or_else(|| missing(EaseInput::EdgeCurve))?
-                    .clone();
+                let rail = self.pseudo.geom(fg)?.rail(rail_index).ok_or_else(|| missing(EaseInput::RoundRail))?;
+                let rail_curve = edge::curve(self.pseudo.brep(), rail)?.ok_or_else(|| missing(EaseInput::EdgeCurve))?.clone();
                 let tol = base.this_approx_tol_3d();
                 let rail_ivl = rail_curve.natural_interval();
 
                 // w = 1 where the setback's section meets the rail
-                let dropped = rail_curve.drop_point(
-                    k,
-                    &rail_ivl,
-                    self.pseudo.vertex_point(fv)?,
-                    None,
-                    tol,
-                    None,
-                    SolverOperation::Minimize,
-                )?;
+                let dropped = rail_curve.drop_point(k, &rail_ivl, self.pseudo.vertex_point(fv)?, None, tol, None, SolverOperation::Minimize)?;
                 if !dropped.success {
                     return Err(stop(EaseStop::SetbackVertexOffRail));
                 }
@@ -263,23 +217,14 @@ impl SessionObjects<'_> {
                 let edgeuse = base.edgeuse(0)?.ok_or_else(|| null_defect(SOLVER_EDGES))?;
                 let e = eu::edge(self.target, edgeuse)?.ok_or_else(|| null_defect(SOLVER_EDGES))?;
                 // each edge's own setback (the fork's 61547af, GetSetBackDistAlong)
-                let dist_at = along_edge
-                    .iter()
-                    .find(|(edge, _)| *edge == e)
-                    .map_or(set_back_dist, |&(_, d)| d)
-                    + ease_dist;
-                let edge_curve = edge::curve(self.target, e)?
-                    .ok_or_else(|| missing_at(EaseInput::EdgeCurve, EntityRef::Edge(e)))?;
+                let dist_at = along_edge.iter().find(|(edge, _)| *edge == e).map_or(set_back_dist, |&(_, d)| d) + ease_dist;
+                let edge_curve = edge::curve(self.target, e)?.ok_or_else(|| missing_at(EaseInput::EdgeCurve, EntityRef::Edge(e)))?;
                 let edge_ivl = edge::interval(self.target, e)?;
                 let from_start = edge::start_vertex(self.target, e)? == Some(cp_vertex);
                 let edge_param = arc_length_param(
                     k,
                     edge_curve,
-                    if from_start {
-                        edge_ivl.min()
-                    } else {
-                        edge_ivl.max()
-                    },
+                    if from_start { edge_ivl.min() } else { edge_ivl.max() },
                     if from_start { dist_at } else { -dist_at },
                     Some(edge::tolerance(self.target, e)?),
                 )?;
@@ -289,16 +234,10 @@ impl SessionObjects<'_> {
                 let pv = edge_curve.evaluate(k, edge_param, 1, true, true)?;
                 let plane_orig = pv.first().copied().ok_or_else(|| defect(EVALUATED))?;
                 let plane_normal = pv.get(1).copied().ok_or_else(|| defect(EVALUATED))?;
-                let surf1 = Surface::from(
-                    base.surface(0)?
-                        .map(|slot| slot.surface.surface.clone())
-                        .ok_or_else(|| missing(EaseInput::SolverSurface))?,
-                );
-                let surf2 = Surface::from(
-                    base.surface(1)?
-                        .map(|slot| slot.surface.surface.clone())
-                        .ok_or_else(|| missing(EaseInput::SolverSurface))?,
-                );
+                let surf1 =
+                    Surface::from(base.surface(0)?.map(|slot| slot.surface.surface.clone()).ok_or_else(|| missing(EaseInput::SolverSurface))?);
+                let surf2 =
+                    Surface::from(base.surface(1)?.map(|slot| slot.surface.surface.clone()).ok_or_else(|| missing(EaseInput::SolverSurface))?);
                 let domain1 = surf1.natural_uv_domain_with_nurb(k)?;
                 let domain2 = surf2.natural_uv_domain_with_nurb(k)?;
                 let closest = |surf: &Surface, domain: &Extent2d| -> Result<Point2> {
@@ -336,23 +275,11 @@ impl SessionObjects<'_> {
                 if !found {
                     return Err(stop(EaseStop::NoSectionInPlane));
                 }
-                let srf = if rail_index == 0 {
-                    SrfIndex::First
-                } else {
-                    SrfIndex::Second
-                };
+                let srf = if rail_index == 0 { SrfIndex::First } else { SrfIndex::Second };
                 let start = face2::surface(self.target, face)?
                     .ok_or_else(|| missing_at(EaseInput::FaceSurface, EntityRef::Face(face)))?
                     .evaluate_point(k, tsect.uv_pos(srf))?;
-                let dropped = rail_curve.drop_point(
-                    k,
-                    &rail_ivl,
-                    start,
-                    None,
-                    tol,
-                    None,
-                    SolverOperation::Minimize,
-                )?;
+                let dropped = rail_curve.drop_point(k, &rail_ivl, start, None, tol, None, SolverOperation::Minimize)?;
                 let from = dropped.parameter;
                 if !dropped.success {
                     return Err(stop(EaseStop::EaseStartOffRail));
@@ -363,9 +290,7 @@ impl SessionObjects<'_> {
 
                 // the round's ramps, a new list for a round not yet eased
                 let ramp = EaseRamp { from, to };
-                if let Some((_, round_ramps)) =
-                    geoms.iter().zip(ramps.iter_mut()).find(|&(&g, _)| g == fg)
-                {
+                if let Some((_, round_ramps)) = geoms.iter().zip(ramps.iter_mut()).find(|&(&g, _)| g == fg) {
                     round_ramps.push(ramp);
                 } else {
                     geoms.push(fg);
@@ -375,55 +300,30 @@ impl SessionObjects<'_> {
         }
 
         for (&fg, geom_ramps) in geoms.iter().zip(&ramps) {
-            let solver_id = self
-                .pseudo
-                .geom(fg)?
-                .solver
-                .ok_or_else(|| missing(EaseInput::RoundSolver))?;
-            let surface = self
-                .fillet_surface(fg)?
-                .ok_or_else(|| missing(EaseInput::RoundSurface))?;
+            let solver_id = self.pseudo.geom(fg)?.solver.ok_or_else(|| missing(EaseInput::RoundSolver))?;
+            let surface = self.fillet_surface(fg)?.ok_or_else(|| missing(EaseInput::RoundSurface))?;
             let own_surface = surface.clone();
-            let own = crate::topology::brep::p3::with_nurb(k, surface)?
-                .ok_or_else(|| not_bspline(EaseGeometry::RoundSurface))?
-                .into_owned();
-            let center = self
-                .pseudo
-                .geom(fg)?
-                .center_line_curve()
-                .ok_or_else(|| missing(EaseInput::CentreLine))?
-                .clone();
+            let own = crate::topology::brep::p3::with_nurb(k, surface)?.ok_or_else(|| not_bspline(EaseGeometry::RoundSurface))?.into_owned();
+            let center = self.pseudo.geom(fg)?.center_line_curve().ok_or_else(|| missing(EaseInput::CentreLine))?.clone();
             let base = self.solver(solver_id)?.base();
             let tol = base.this_approx_tol_3d();
             // each rail (0, then 1): its curve, that curve's B-spline part (for the blend's
             // construction, which changes its knots), its UV curve on the face it rolls on,
             // and that face's surface
             let rail_parts = |r: usize| -> Result<(Curve, BSplineCurve, BSplineCurve, Surface)> {
-                let rail_edge = self
-                    .pseudo
-                    .geom(fg)?
-                    .rail(r)
-                    .ok_or_else(|| missing(EaseInput::RoundRail))?;
-                let rail = edge::curve(self.pseudo.brep(), rail_edge)?
-                    .ok_or_else(|| missing(EaseInput::EdgeCurve))?
-                    .clone();
-                let rail_bspline = bspline_curve(&rail)
-                    .ok_or_else(|| not_bspline(EaseGeometry::RailCurve))?
-                    .clone();
+                let rail_edge = self.pseudo.geom(fg)?.rail(r).ok_or_else(|| missing(EaseInput::RoundRail))?;
+                let rail = edge::curve(self.pseudo.brep(), rail_edge)?.ok_or_else(|| missing(EaseInput::EdgeCurve))?.clone();
+                let rail_bspline = bspline_curve(&rail).ok_or_else(|| not_bspline(EaseGeometry::RailCurve))?.clone();
                 // the face the rail rolls on (the solver's surface r is its offset)
                 let edgeuse = base.edgeuse(r)?.ok_or_else(|| null_defect(SOLVER_EDGES))?;
-                let rail_face = eu::face(self.target, edgeuse)?
-                    .ok_or_else(|| missing(EaseInput::EdgeUseFace))?;
-                let face_surf = face2::surface(self.target, rail_face)?
-                    .ok_or_else(|| missing_at(EaseInput::FaceSurface, EntityRef::Face(rail_face)))?
-                    .clone();
+                let rail_face = eu::face(self.target, edgeuse)?.ok_or_else(|| missing(EaseInput::EdgeUseFace))?;
+                let face_surf =
+                    face2::surface(self.target, rail_face)?.ok_or_else(|| missing_at(EaseInput::FaceSurface, EntityRef::Face(rail_face)))?.clone();
                 // the rail on that face's surface: as the trace left it, or (an analytic
                 // round, whose rails are lines) the rail dropped onto it, over the rail's
                 // own parameter
                 let uv = if let Some(curve) = self.pseudo.original_uv_curve(rail_edge)? {
-                    bspline_curve(curve)
-                        .ok_or_else(|| not_bspline(EaseGeometry::TracedUvCurve))?
-                        .clone()
+                    bspline_curve(curve).ok_or_else(|| not_bspline(EaseGeometry::TracedUvCurve))?.clone()
                 } else {
                     let uv_curves = face_surf
                         .drop_curve::<NoObject>(
@@ -440,9 +340,7 @@ impl SessionObjects<'_> {
                     let [first] = uv_curves.as_slice() else {
                         return Err(stop(EaseStop::RailNotOneUvCurve));
                     };
-                    bspline_curve(first)
-                        .ok_or_else(|| not_bspline(EaseGeometry::DroppedUvCurve))?
-                        .clone()
+                    bspline_curve(first).ok_or_else(|| not_bspline(EaseGeometry::DroppedUvCurve))?.clone()
                 };
                 let uv_ivl = uv.natural_interval();
                 let rail_ivl = rail.natural_interval();
@@ -466,16 +364,10 @@ impl SessionObjects<'_> {
                 if along != SurfParamType::Unknown {
                     break;
                 }
-                let other = if dir == SurfParamType::U {
-                    SurfParamType::V
-                } else {
-                    SurfParamType::U
-                };
+                let other = if dir == SurfParamType::U { SurfParamType::V } else { SurfParamType::U };
                 let along_ivl = interval_in(&domain, dir);
                 let across_ivl = interval_in(&domain, other);
-                if (along_ivl.min() - rail_ivl.min()).abs() > param_tol
-                    || (along_ivl.max() - rail_ivl.max()).abs() > param_tol
-                {
+                if (along_ivl.min() - rail_ivl.min()).abs() > param_tol || (along_ivl.max() - rail_ivl.max()).abs() > param_tol {
                     continue;
                 }
                 let t = geom_ramps
@@ -511,18 +403,13 @@ impl SessionObjects<'_> {
                 &c0,
                 [&mut c1, &mut c2],
                 tol,
-                GnFaces {
-                    surfaces: [&surf0, &surf1],
-                    uv: [&uv0, &uv1],
-                },
+                GnFaces { surfaces: [&surf0, &surf1], uv: [&uv0, &uv1] },
             )?;
 
             // (the fork's EaseSurface takes the G^n target, a blend by its definition, and the
             // round's own surface as they are)
             let eased = ease_surface_of(k, &own_surface, &g2, along, geom_ramps)?;
-            self.pseudo
-                .geom_mut(fg)?
-                .set_fillet_surface(Some(Surface::from(eased)));
+            self.pseudo.geom_mut(fg)?.set_fillet_surface(Some(Surface::from(eased)));
         }
         Ok(())
     }
@@ -538,10 +425,7 @@ mod tests {
     #[test]
     fn ease_failures_name_what_failed_and_keep_their_status() {
         let missing = missing(EaseInput::CornerVertex);
-        assert_eq!(
-            missing.to_string(),
-            "blend::fillet_executive::session::ease: missing: an eased corner has no filleted vertex"
-        );
+        assert_eq!(missing.to_string(), "blend::fillet_executive::session::ease: missing: an eased corner has no filleted vertex");
         assert_eq!(missing.sm_status(), Some(SM_ERR_NULL_POINTER));
         let failed = stop(EaseStop::EasePastEdgeEnd);
         assert_eq!(

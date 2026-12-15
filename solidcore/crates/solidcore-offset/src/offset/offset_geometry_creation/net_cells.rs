@@ -2,14 +2,14 @@
 //! Strict inequalities alone remove cells. Every retained cell is passed on to the native solver.
 use crate::blend::fillet_section::interval::Ivl;
 use crate::curve::curve::p2::{Curve, CurveKind};
-use crate::error::{nurbs::NurbsFailure, Failure};
+use crate::error::{Failure, nurbs::NurbsFailure};
 use crate::geom::solution_array::{SolutionArray, SolutionObject, SolutionType};
 use crate::geom::{extent1d::Extent1d, extent2d::Extent2d};
-use crate::math::{Point2, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point2};
 use crate::nurbs::b_spline_surface::{BSplineSurface, BSplineSurfaceForm};
 use crate::nurbs::math::{CPoint, NOW, NOZ};
 use crate::surface::surface::{Surface, SurfaceKind};
-use crate::{kernel::Kernel, Result};
+use crate::{Result, kernel::Kernel};
 
 const MAX_CELLS: usize = 64;
 // This optional broad phase keeps at most one MiB of row masks before it
@@ -45,14 +45,7 @@ struct Kept {
     total: usize,
 }
 
-fn net_prune(
-    k: &Kernel,
-    s: &Surface,
-    curve: &Curve,
-    uv: Extent2d,
-    iv: Extent1d,
-    zone: f64,
-) -> Option<Result<Kept>> {
+fn net_prune(k: &Kernel, s: &Surface, curve: &Curve, uv: Extent2d, iv: Extent1d, zone: f64) -> Option<Result<Kept>> {
     let shape = match curve.certified_bounding_box(k, &iv) {
         Ok(Some(shape)) => shape,
         Err(error) if error.is_unported_or_cancelled() => return Some(Err(error)),
@@ -61,11 +54,7 @@ fn net_prune(
     let low = shape.min();
     let high = shape.max();
     let zone = Ivl::new(-zone, zone);
-    let bounds = [
-        Ivl::new(low.x, high.x) + zone,
-        Ivl::new(low.y, high.y) + zone,
-        Ivl::new(low.z, high.z) + zone,
-    ];
+    let bounds = [Ivl::new(low.x, high.x) + zone, Ivl::new(low.y, high.y) + zone, Ivl::new(low.z, high.z) + zone];
     if !bounds.iter().all(|v| v.is_finite()) {
         return None;
     }
@@ -85,13 +74,7 @@ fn valid_knots(knots: &[f64], degree: usize, points: usize) -> bool {
 /// A B-spline cell reads exactly the most recent degree+1 rows. Classify each
 /// positive homogeneous control once and recycle the oldest row as it leaves
 /// that window. Each surviving knot rectangle still goes to the existing solver.
-fn select_cells(
-    k: &Kernel,
-    surface: &BSplineSurface,
-    uv: Extent2d,
-    bounds: [Ivl; 3],
-    limit: usize,
-) -> Option<Result<Kept>> {
+fn select_cells(k: &Kernel, surface: &BSplineSurface, uv: Extent2d, bounds: [Ivl; 3], limit: usize) -> Option<Result<Kept>> {
     if surface.form() == BSplineSurfaceForm::Polynomial {
         return None;
     }
@@ -105,13 +88,7 @@ fn select_cells(
         return None;
     }
     let (lo, hi) = (uv.min(), uv.max());
-    if !(*uk.get(p)? <= lo.x
-        && lo.x < hi.x
-        && hi.x <= *uk.get(rows)?
-        && *vk.get(q)? <= lo.y
-        && lo.y < hi.y
-        && hi.y <= *vk.get(cols)?)
-    {
+    if !(*uk.get(p)? <= lo.x && lo.x < hi.x && hi.x <= *uk.get(rows)? && *vk.get(q)? <= lo.y && lo.y < hi.y && hi.y <= *vk.get(cols)?) {
         return None;
     }
     let height = p.checked_add(1)?;
@@ -124,26 +101,14 @@ fn select_cells(
         return Some(Err(Failure::new(OP, NurbsFailure::Memory).into_error()));
     }
     buffer.resize(length, 0u8);
-    let mut kept = Kept {
-        cells: Vec::new(),
-        total: 0,
-    };
+    let mut kept = Kept { cells: Vec::new(), total: 0 };
     let mut visited = 0;
-    for (i, (row, (&left, &right))) in net
-        .rows()
-        .take(rows)
-        .zip(uk.iter().zip(uk.iter().skip(1)))
-        .enumerate()
-    {
+    for (i, (row, (&left, &right))) in net.rows().take(rows).zip(uk.iter().zip(uk.iter().skip(1))).enumerate() {
         if let Err(error) = k.check_cancelled(OP) {
             return Some(Err(error));
         }
         let start = i.checked_rem(height)?.checked_mul(cols)?;
-        for (result, &point) in buffer
-            .get_mut(start..start + cols)?
-            .iter_mut()
-            .zip(row.get(..cols)?)
-        {
+        for (result, &point) in buffer.get_mut(start..start + cols)?.iter_mut().zip(row.get(..cols)?) {
             *result = separating_sides(point, bounds)?;
         }
         visited += 1;
@@ -155,13 +120,7 @@ fn select_cells(
         if u1 <= u0 {
             continue;
         }
-        for (j, (&bottom, &top)) in vk
-            .iter()
-            .zip(vk.iter().skip(1))
-            .take(cols)
-            .enumerate()
-            .skip(q)
-        {
+        for (j, (&bottom, &top)) in vk.iter().zip(vk.iter().skip(1)).take(cols).enumerate().skip(q) {
             let v0 = bottom.max(lo.y);
             let v1 = top.min(hi.y);
             if v1 <= v0 {
@@ -198,11 +157,7 @@ fn select_cells(
 /// A single Bézier cell in the original coordinates and its actual homogeneous
 /// controls. Interior knots of multiplicity at least the degree need no knot
 /// insertion. Reject any changed knot in the native B-spline constructor.
-fn exact_bezier_piece(
-    surface: &BSplineSurface,
-    i: usize,
-    j: usize,
-) -> Result<Option<BSplineSurface>> {
+fn exact_bezier_piece(surface: &BSplineSurface, i: usize, j: usize) -> Result<Option<BSplineSurface>> {
     exact_knot_patch(surface, [(i, i), (j, j)])
 }
 
@@ -248,8 +203,7 @@ pub(super) fn solve<O: SolutionObject>(
     if kept.cells.is_empty() {
         return Ok(Some(SolutionArray::new()));
     }
-    let separated = kept.cells.len() == 1
-        || (0..3).any(|axis| separated_footprints(s, &kept.cells, axis, zone));
+    let separated = kept.cells.len() == 1 || (0..3).any(|axis| separated_footprints(s, &kept.cells, axis, zone));
     if separated {
         let result = solve_separated_cells(k, s, c, iv, tol, handles, &kept.cells)?;
         if result.is_some() {
@@ -257,16 +211,7 @@ pub(super) fn solve<O: SolutionObject>(
         }
     }
     if matches!(c.kind(), CurveKind::BSpline(_)) && s.kept_sweep().is_some() {
-        return Ok(crate::error::ignored(solve_angular_windows(
-            k,
-            s,
-            c,
-            iv,
-            tol,
-            handles,
-            &mut kept.cells,
-        ))?
-        .flatten());
+        return Ok(crate::error::ignored(solve_angular_windows(k, s, c, iv, tol, handles, &mut kept.cells))?.flatten());
     }
     Ok(None)
 }
@@ -328,10 +273,7 @@ fn solve_separated_cells<O: SolutionObject>(
             return Ok(None);
         }
         let pos = c.evaluate_point(k, t)?;
-        let actual = match sweep
-            .definition()
-            .evaluate_definition_point(Point2::new(u, v))
-        {
+        let actual = match sweep.definition().evaluate_definition_point(Point2::new(u, v)) {
             Ok(point) => point,
             Err(error) if error.is_unported_or_cancelled() => return Err(error),
             Err(_) => return Ok(None),
@@ -342,9 +284,7 @@ fn solve_separated_cells<O: SolutionObject>(
         }
         result.add(sol);
     }
-    result
-        .as_mut_slice()
-        .sort_unstable_by(|a, b| a.start.parameters[0].total_cmp(&b.start.parameters[0]));
+    result.as_mut_slice().sort_unstable_by(|a, b| a.start.parameters[0].total_cmp(&b.start.parameters[0]));
     for pair in result.as_slice().windows(2) {
         let [a, b] = pair else { return Ok(None) };
         let p = c.evaluate_point(k, a.start.parameters[0])?;
@@ -370,17 +310,11 @@ impl<'a> PatchAxis<'a> {
         let left = knots.get(first_control.checked_add(1)?..=first)?;
         let right = knots.get(last.checked_add(1)?..=last.checked_add(degree)?)?;
         let (low, high) = (*left.first()?, *right.first()?);
-        if last < first
-            || !(low < high && left.iter().all(|&x| x == low) && right.iter().all(|&x| x == high))
-        {
+        if last < first || !(low < high && left.iter().all(|&x| x == low) && right.iter().all(|&x| x == high)) {
             return None;
         }
         let interior = knots.get(first_control.checked_add(1)?..=last.checked_add(degree)?)?;
-        Some(Self {
-            interior,
-            first_control,
-            last_control: last.checked_sub(first_control)?,
-        })
+        Some(Self { interior, first_control, last_control: last.checked_sub(first_control)? })
     }
 
     fn write_knots(&self, out: &mut [f64]) -> Option<()> {
@@ -404,33 +338,22 @@ impl<'a> PatchAxis<'a> {
         let Some((last, interior)) = rest.split_last() else {
             return false;
         };
-        Some(first) == self.interior.first()
-            && Some(last) == self.interior.last()
-            && interior == self.interior
+        Some(first) == self.interior.first() && Some(last) == self.interior.last() && interior == self.interior
     }
 }
 
 /// A knot-aligned patch with the source surface's original control points.
-fn exact_knot_patch(
-    surface: &BSplineSurface,
-    [(u_first, u_last), (v_first, v_last)]: [(usize, usize); 2],
-) -> Result<Option<BSplineSurface>> {
+fn exact_knot_patch(surface: &BSplineSurface, [(u_first, u_last), (v_first, v_last)]: [(usize, usize); 2]) -> Result<Option<BSplineSurface>> {
     use crate::nurbs::nurbs_srf::allocate_nurb_surface;
     let Some(net) = surface.gw_nurb() else {
         return Ok(None);
     };
     let (p, q) = net.degrees();
-    let (Some(u), Some(v)) = (
-        PatchAxis::new(net.u_knots(), p, u_first, u_last),
-        PatchAxis::new(net.v_knots(), q, v_first, v_last),
-    ) else {
+    let (Some(u), Some(v)) = (PatchAxis::new(net.u_knots(), p, u_first, u_last), PatchAxis::new(net.v_knots(), q, v_first, v_last)) else {
         return Ok(None);
     };
     let (n, m) = (u.last_control, v.last_control);
-    let (Some(ur), Some(vr)) = (
-        u.interior.len().checked_add(1),
-        v.interior.len().checked_add(1),
-    ) else {
+    let (Some(ur), Some(vr)) = (u.interior.len().checked_add(1), v.interior.len().checked_add(1)) else {
         return Ok(None);
     };
     let mut raw = allocate_nurb_surface(n, m, p, q, ur, vr)?;
@@ -474,9 +397,7 @@ fn solve_angular_windows<O: SolutionObject>(
     let end = |&[.., u, v]: &[f64; 4]| if swapped { u } else { v };
     cells.sort_by(|(a, _), (b, _)| start(a).total_cmp(&start(b)));
     let mut windows: Vec<AngularWindow> = Vec::new();
-    windows
-        .try_reserve_exact(cells.len())
-        .map_err(|_| Failure::new(OP, NurbsFailure::Memory).into_error())?;
+    windows.try_reserve_exact(cells.len()).map_err(|_| Failure::new(OP, NurbsFailure::Memory).into_error())?;
     for &(bounds, [u, v]) in cells.iter() {
         if let Some((prior, indices)) = windows.last_mut() {
             if start(&bounds) <= end(prior) {
@@ -501,10 +422,7 @@ fn solve_angular_windows<O: SolutionObject>(
     for ([u0, v0, u1, v1], indices) in windows {
         k.check_cancelled(OP)?;
         let [(i0, i1), (j0, j1)] = indices;
-        if (i1 - i0 + 1)
-            .checked_mul(j1 - j0 + 1)
-            .is_none_or(|n| n > MAX_CELLS)
-        {
+        if (i1 - i0 + 1).checked_mul(j1 - j0 + 1).is_none_or(|n| n > MAX_CELLS) {
             return Ok(None);
         }
         let Some(patch) = exact_knot_patch(parent, indices)? else {
@@ -517,9 +435,7 @@ fn solve_angular_windows<O: SolutionObject>(
         if cell.net_is_fitted() != surface.net_is_fitted() {
             return Ok(None);
         }
-        let roots = match cell
-            .global_curve_intersect_in(k, handles, None, &domain, curve, &iv, tolerance)
-        {
+        let roots = match cell.global_curve_intersect_in(k, handles, None, &domain, curve, &iv, tolerance) {
             Ok(roots) => roots,
             Err(error) if error.is_unported_or_cancelled() => return Err(error),
             Err(_) => return Ok(None),
@@ -545,8 +461,7 @@ fn solve_angular_windows<O: SolutionObject>(
         }
         all.add(root);
     }
-    all.as_mut_slice()
-        .sort_unstable_by(|a, b| a.start.parameters[0].total_cmp(&b.start.parameters[0]));
+    all.as_mut_slice().sort_unstable_by(|a, b| a.start.parameters[0].total_cmp(&b.start.parameters[0]));
     for pair in all.as_slice().windows(2) {
         let [a, b] = pair else { return Ok(None) };
         let p = curve.evaluate_point(k, a.start.parameters[0])?;
@@ -558,12 +473,7 @@ fn solve_angular_windows<O: SolutionObject>(
     Ok(Some(all))
 }
 
-fn separated_footprints(
-    s: &Surface,
-    cells: &[([f64; 4], [usize; 2])],
-    dim: usize,
-    tol: f64,
-) -> bool {
+fn separated_footprints(s: &Surface, cells: &[([f64; 4], [usize; 2])], dim: usize, tol: f64) -> bool {
     let SurfaceKind::BSpline(base) = s.kind() else {
         return false;
     };
@@ -601,10 +511,7 @@ fn separated_footprints(
         *dest = range + Ivl::new(-tol, tol);
     }
     ranges.sort_unstable_by(|x, y| x.lo.total_cmp(&y.lo));
-    ranges
-        .iter()
-        .zip(ranges.iter().skip(1))
-        .all(|(a, b)| a.hi < b.lo)
+    ranges.iter().zip(ranges.iter().skip(1)).all(|(a, b)| a.hi < b.lo)
 }
 
 #[cfg(test)]
@@ -622,12 +529,7 @@ mod tests {
                 (0..=3)
                     .map(|v| {
                         let w = 1.0 + f64::from(u + v);
-                        CPoint {
-                            x: f64::from(u) * w,
-                            y: f64::from(v) * w,
-                            z: 0.0,
-                            w,
-                        }
+                        CPoint { x: f64::from(u) * w, y: f64::from(v) * w, z: 0.0, w }
                     })
                     .collect::<Vec<_>>()
             })
@@ -636,14 +538,7 @@ mod tests {
         let vk = [0., 0., 1., 2., 3., 3.];
         S::from_data(4, 3, 1, 1, 6, 5, &rows, &uk, &vk).unwrap()
     }
-    fn query(
-        s: &S,
-        uv: Extent2d,
-        x: Ivl,
-        y: Ivl,
-        z: Ivl,
-        budget: usize,
-    ) -> Option<Vec<[usize; 2]>> {
+    fn query(s: &S, uv: Extent2d, x: Ivl, y: Ivl, z: Ivl, budget: usize) -> Option<Vec<[usize; 2]>> {
         select_cells(&Kernel::default(), s, uv, [x, y, z], budget)
             .map(|result| result.expect("finite synthetic query"))
             .map(|hits| hits.cells.into_iter().map(|(_, ij)| ij).collect())
@@ -658,9 +553,7 @@ mod tests {
         let z = Ivl::from(0.);
         assert_eq!(query(&sheet, full, x, y, z, 1), Some(vec![[2, 2]]));
         let source = Surface::from(sheet);
-        let SurfaceKind::BSpline(base) = source.kind() else {
-            panic!()
-        };
+        let SurfaceKind::BSpline(base) = source.kind() else { panic!() };
         let cell = Surface::from(exact_bezier_piece(base, 2, 2).unwrap().unwrap());
         assert!(exact_bezier_piece(base, 0, 0).unwrap().is_none());
         let k = Kernel::default();
@@ -669,24 +562,17 @@ mod tests {
             let local = cell.evaluate_point(&k, uv).unwrap();
             assert!((from - local).length() < 8. * f64::EPSILON);
         }
-        let SurfaceKind::BSpline(base) = source.kind() else {
-            panic!()
-        };
+        let SurfaceKind::BSpline(base) = source.kind() else { panic!() };
         assert!(query(base, full, x, y, z, 0).is_none());
     }
     #[test]
     fn contact_on_internal_knots_checks_each_closed_neighbor() {
         let s = sheet();
         let full = Extent2d::from_bounds(0., 0., 4., 3.);
-        for (x, y, expected) in [
-            (1. - 1e-10, 1. - 1e-10, vec![[1, 1]]),
-            (1., 1., vec![[1, 1], [1, 2], [2, 1], [2, 2]]),
-            (1. + 1e-10, 1. + 1e-10, vec![[2, 2]]),
-        ] {
-            assert_eq!(
-                query(&s, full, x.into(), y.into(), 0.0.into(), 10),
-                Some(expected)
-            );
+        for (x, y, expected) in
+            [(1. - 1e-10, 1. - 1e-10, vec![[1, 1]]), (1., 1., vec![[1, 1], [1, 2], [2, 1], [2, 2]]), (1. + 1e-10, 1. + 1e-10, vec![[2, 2]])]
+        {
+            assert_eq!(query(&s, full, x.into(), y.into(), 0.0.into(), 10), Some(expected));
         }
     }
     #[test]
@@ -701,19 +587,8 @@ mod tests {
         let bound = 0.10;
         let zone = (Ivl::from(tolerance) + Ivl::from(bound)).hi;
         let candidates = |distance, margin| {
-            let line = Curve::from(
-                Line::create_line_segment(
-                    3,
-                    Point3::new(1.25, 1.25, distance),
-                    Point3::new(1.75, 1.75, distance),
-                    None,
-                )
-                .unwrap(),
-            );
-            net_prune(&k, &surface, &line, uv, line.natural_interval(), margin)
-                .unwrap()
-                .unwrap()
-                .cells
+            let line = Curve::from(Line::create_line_segment(3, Point3::new(1.25, 1.25, distance), Point3::new(1.75, 1.75, distance), None).unwrap());
+            net_prune(&k, &surface, &line, uv, line.natural_interval(), margin).unwrap().unwrap().cells
         };
         assert!(candidates(0.05, tolerance).is_empty());
         assert!(!candidates(0.05, zone).is_empty());
@@ -728,10 +603,7 @@ mod tests {
         let z = Ivl::from(0.);
         let narrower = Extent2d::from_bounds(2.2, 0.2, 3.8, 1.8);
         assert_eq!(query(&s, narrower, 0.5.into(), y, z, 10), Some(vec![]));
-        assert_eq!(
-            query(&s, narrower, 2.4.into(), y, z, 10),
-            Some(vec![[3, 1]])
-        );
+        assert_eq!(query(&s, narrower, 2.4.into(), y, z, 10), Some(vec![[3, 1]]));
         let outside = Extent2d::from_bounds(-1e-12, 0., 4., 3.);
         assert!(query(&s, outside, 2.4.into(), y, z, 10).is_none());
     }
@@ -739,68 +611,18 @@ mod tests {
     fn degenerate_form_invalid_weights_and_nonfinite_components_fall_back() {
         let mut s = sheet();
         s.set_b_spline_surface_form(BSplineSurfaceForm::Polynomial);
-        assert!(query(
-            &s,
-            Extent2d::from_bounds(0., 0., 4., 3.),
-            0.5.into(),
-            0.5.into(),
-            0.0.into(),
-            10
-        )
-        .is_none());
+        assert!(query(&s, Extent2d::from_bounds(0., 0., 4., 3.), 0.5.into(), 0.5.into(), 0.0.into(), 10).is_none());
         let box_ = [Ivl::new(-1., 1.); 3];
         for point in [
-            CPoint {
-                x: 0.,
-                y: 0.,
-                z: 0.,
-                w: 0.,
-            },
-            CPoint {
-                x: 0.,
-                y: 0.,
-                z: 0.,
-                w: -2.,
-            },
-            CPoint {
-                x: 0.,
-                y: 0.,
-                z: NOZ,
-                w: 1.,
-            },
-            CPoint {
-                x: f64::INFINITY,
-                y: 0.,
-                z: 0.,
-                w: 1.,
-            },
+            CPoint { x: 0., y: 0., z: 0., w: 0. },
+            CPoint { x: 0., y: 0., z: 0., w: -2. },
+            CPoint { x: 0., y: 0., z: NOZ, w: 1. },
+            CPoint { x: f64::INFINITY, y: 0., z: 0., w: 1. },
         ] {
             assert!(separating_sides(point, box_).is_none());
         }
-        assert_eq!(
-            separating_sides(
-                CPoint {
-                    x: 2.,
-                    y: 0.,
-                    z: 0.,
-                    w: NOW
-                },
-                box_
-            ),
-            Some(2)
-        );
-        assert_eq!(
-            separating_sides(
-                CPoint {
-                    x: 2.,
-                    y: 0.,
-                    z: 0.,
-                    w: 2.
-                },
-                box_
-            ),
-            Some(0)
-        );
+        assert_eq!(separating_sides(CPoint { x: 2., y: 0., z: 0., w: NOW }, box_), Some(2));
+        assert_eq!(separating_sides(CPoint { x: 2., y: 0., z: 0., w: 2. }, box_), Some(0));
     }
 
     #[test]

@@ -3,9 +3,7 @@
 //! (#17496, #17498, #17499, #17500). Ops converts.
 
 pub use solidcore::geom::axial_section::AxisSpread;
-use solidcore::geom::axial_section::{
-    self as k, AxialPiece as KPiece, CommonAxis as KCommonAxis, Revolved as KRevolved,
-};
+use solidcore::geom::axial_section::{self as k, AxialPiece as KPiece, CommonAxis as KCommonAxis, Revolved as KRevolved};
 use solidcore::geom::vector3d::Vec3;
 use solidcore_record::brep::Surface;
 
@@ -91,61 +89,19 @@ fn vec([x, y, z]: [f64; 3]) -> Vec3 {
 
 fn surface(s: &Revolved) -> KRevolved {
     match *s {
-        Revolved::Cylinder {
-            origin,
-            axis,
-            radius,
-        } => KRevolved::Cylinder {
-            origin: vec(origin),
-            axis: vec(axis),
-            radius,
-        },
-        Revolved::Cone {
-            apex,
-            axis,
-            half_angle,
-        } => KRevolved::Cone {
-            apex: vec(apex),
-            axis: vec(axis),
-            half_angle,
-        },
-        Revolved::Sphere { centre, radius } => KRevolved::Sphere {
-            centre: vec(centre),
-            radius,
-        },
-        Revolved::Plane { point, normal } => KRevolved::Plane {
-            point: vec(point),
-            normal: vec(normal),
-        },
-        Revolved::Torus {
-            centre,
-            axis,
-            major,
-            minor,
-        } => KRevolved::Torus {
-            centre: vec(centre),
-            axis: vec(axis),
-            major,
-            minor,
-        },
+        Revolved::Cylinder { origin, axis, radius } => KRevolved::Cylinder { origin: vec(origin), axis: vec(axis), radius },
+        Revolved::Cone { apex, axis, half_angle } => KRevolved::Cone { apex: vec(apex), axis: vec(axis), half_angle },
+        Revolved::Sphere { centre, radius } => KRevolved::Sphere { centre: vec(centre), radius },
+        Revolved::Plane { point, normal } => KRevolved::Plane { point: vec(point), normal: vec(normal) },
+        Revolved::Torus { centre, axis, major, minor } => KRevolved::Torus { centre: vec(centre), axis: vec(axis), major, minor },
     }
 }
 
 fn piece(p: KPiece) -> AxialPiece {
     match p {
-        KPiece::Line { start, end } => AxialPiece::Line {
-            start: start.to_array(),
-            end: end.to_array(),
-        },
-        KPiece::Arc { centre, start, end } => AxialPiece::Arc {
-            centre: centre.to_array(),
-            start: start.to_array(),
-            end: end.to_array(),
-        },
-        KPiece::Circle { centre, radius } => AxialPiece::Circle {
-            centre: centre.to_array(),
-            radius,
-        },
+        KPiece::Line { start, end } => AxialPiece::Line { start: start.to_array(), end: end.to_array() },
+        KPiece::Arc { centre, start, end } => AxialPiece::Arc { centre: centre.to_array(), start: start.to_array(), end: end.to_array() },
+        KPiece::Circle { centre, radius } => AxialPiece::Circle { centre: centre.to_array(), radius },
     }
 }
 
@@ -161,13 +117,7 @@ pub fn line_plane_deviation(
     line_point: [f64; 3],
     line_dir: [f64; 3],
 ) -> Option<(f64, f64)> {
-    k::line_plane_deviation(
-        vec(plane_origin),
-        vec(plane_x),
-        vec(plane_y),
-        vec(line_point),
-        vec(line_dir),
-    )
+    k::line_plane_deviation(vec(plane_origin), vec(plane_x), vec(plane_y), vec(line_point), vec(line_dir))
 }
 
 /// Gives the ends of section `pieces` within `gap` of each other one shared point, in place
@@ -185,19 +135,9 @@ pub fn weld_piece_ends(pieces: &mut [AxialPiece], gap: f64) {
 /// A section piece in the kernel's numbers.
 fn kpiece(p: AxialPiece) -> KPiece {
     match p {
-        AxialPiece::Line { start, end } => KPiece::Line {
-            start: vec(start),
-            end: vec(end),
-        },
-        AxialPiece::Arc { centre, start, end } => KPiece::Arc {
-            centre: vec(centre),
-            start: vec(start),
-            end: vec(end),
-        },
-        AxialPiece::Circle { centre, radius } => KPiece::Circle {
-            centre: vec(centre),
-            radius,
-        },
+        AxialPiece::Line { start, end } => KPiece::Line { start: vec(start), end: vec(end) },
+        AxialPiece::Arc { centre, start, end } => KPiece::Arc { centre: vec(centre), start: vec(start), end: vec(end) },
+        AxialPiece::Circle { centre, radius } => KPiece::Circle { centre: vec(centre), radius },
     }
 }
 
@@ -217,14 +157,7 @@ pub fn screw_speed_range(
     points: &[[f64; 3]],
 ) -> Option<(f64, f64)> {
     let points: Vec<Vec3> = points.iter().map(|&p| vec(p)).collect();
-    k::screw_speed_range(
-        vec(plane_x),
-        vec(plane_y),
-        vec(axis_point),
-        vec(axis_dir),
-        pitch,
-        &points,
-    )
+    k::screw_speed_range(vec(plane_x), vec(plane_y), vec(axis_point), vec(axis_dir), pitch, &points)
 }
 
 /// How `points` lie about the line through `axis_point` along `axis_dir`, with `normals` of the
@@ -232,12 +165,7 @@ pub fn screw_speed_range(
 /// distance from it, the widest turn about it with none of them in it, and the most a normal
 /// leans along it. `None` for a number that is not finite, a direction of no length or no points.
 #[must_use]
-pub fn spread_about_axis(
-    axis_point: [f64; 3],
-    axis_dir: [f64; 3],
-    points: &[[f64; 3]],
-    normals: &[[f64; 3]],
-) -> Option<AxisSpread> {
+pub fn spread_about_axis(axis_point: [f64; 3], axis_dir: [f64; 3], points: &[[f64; 3]], normals: &[[f64; 3]]) -> Option<AxisSpread> {
     let points: Vec<Vec3> = points.iter().map(|&p| vec(p)).collect();
     let normals: Vec<Vec3> = normals.iter().map(|&n| vec(n)).collect();
     k::spread_about_axis(vec(axis_point), vec(axis_dir), &points, &normals)
@@ -247,13 +175,7 @@ pub fn spread_about_axis(
 /// it, evenly round it (the kernel's [`k::points_round_axis`]). `None` for a number that is not
 /// finite or a direction of no length.
 #[must_use]
-pub fn points_round_axis(
-    axis_point: [f64; 3],
-    axis_dir: [f64; 3],
-    level: f64,
-    radius: f64,
-    count: usize,
-) -> Option<Vec<[f64; 3]>> {
+pub fn points_round_axis(axis_point: [f64; 3], axis_dir: [f64; 3], level: f64, radius: f64, count: usize) -> Option<Vec<[f64; 3]>> {
     let points = k::points_round_axis(vec(axis_point), vec(axis_dir), level, radius, count)?;
     Some(points.into_iter().map(|p| [p.x, p.y, p.z]).collect())
 }
@@ -263,21 +185,9 @@ pub fn points_round_axis(
 /// a sphere's centre (the kernel's [`k::holds_axis`]): whether [`axial_section`] sections the
 /// face there.
 #[must_use]
-pub fn holds_axis(
-    on: &Revolved,
-    plane_point: [f64; 3],
-    plane_normal: [f64; 3],
-    extent: &[[f64; 3]],
-    tol: f64,
-) -> bool {
+pub fn holds_axis(on: &Revolved, plane_point: [f64; 3], plane_normal: [f64; 3], extent: &[[f64; 3]], tol: f64) -> bool {
     let extent: Vec<Vec3> = extent.iter().map(|p| vec(*p)).collect();
-    k::holds_axis(
-        &surface(on),
-        vec(plane_point),
-        vec(plane_normal),
-        &extent,
-        tol,
-    )
+    k::holds_axis(&surface(on), vec(plane_point), vec(plane_normal), &extent, tol)
 }
 
 /// Whether the record surface `surface` is one of revolution about the line through `origin`
@@ -287,16 +197,8 @@ pub fn holds_axis(
 /// [`solidcore::eval::surface::turns_about`]). `false` for any other surface, one the kernel
 /// does not take, and an axis of no length.
 #[must_use]
-pub fn turns_about(
-    surface: &Surface,
-    origin: [f64; 3],
-    axis: [f64; 3],
-    tol: f64,
-    reach: f64,
-) -> bool {
-    solidcore_convert::surface(surface).is_ok_and(|surface| {
-        solidcore::eval::surface::turns_about(&surface, vec(origin), vec(axis), tol, reach)
-    })
+pub fn turns_about(surface: &Surface, origin: [f64; 3], axis: [f64; 3], tol: f64, reach: f64) -> bool {
+    solidcore_convert::surface(surface).is_ok_and(|surface| solidcore::eval::surface::turns_about(&surface, vec(origin), vec(axis), tol, reach))
 }
 
 /// The section of a face on `surface` by the plane through `plane_point` square to
@@ -320,15 +222,7 @@ pub fn axial_section<E>(
 ) -> Result<Option<Vec<AxialPiece>>, E> {
     let cuts: Vec<Vec3> = cuts.iter().map(|p| vec(*p)).collect();
     let extent: Vec<Vec3> = extent.iter().map(|p| vec(*p)).collect();
-    let made = k::axial_section(
-        &surface(on),
-        vec(plane_point),
-        vec(plane_normal),
-        &extent,
-        tol,
-        &cuts,
-        |p| on_face(p.to_array()),
-    )?;
+    let made = k::axial_section(&surface(on), vec(plane_point), vec(plane_normal), &extent, tol, &cuts, |p| on_face(p.to_array()))?;
     Ok(made.map(|pieces| pieces.into_iter().map(piece).collect()))
 }
 
@@ -374,11 +268,7 @@ pub fn common_axis(faces: &[(Option<Revolved>, Vec<[f64; 3]>)], tol: f64) -> Com
         surfaces.push((surface(on), extent.iter().map(|p| vec(*p)).collect()));
     }
     match k::common_axis(&surfaces, tol) {
-        KCommonAxis::About { origin, axis, by } => CommonAxis::About {
-            origin: origin.to_array(),
-            axis: axis.to_array(),
-            by,
-        },
+        KCommonAxis::About { origin, axis, by } => CommonAxis::About { origin: origin.to_array(), axis: axis.to_array(), by },
         KCommonAxis::Undetermined => CommonAxis::Undetermined,
         KCommonAxis::NotAbout { surface } => CommonAxis::NotAbout { face: surface },
     }
@@ -393,25 +283,19 @@ pub fn common_axis(faces: &[(Option<Revolved>, Vec<[f64; 3]>)], tol: f64) -> Com
 /// face is no surface about the axis), for an open sheet (it can stop short of a whole turn), and
 /// for a body none of whose faces gives an axis.
 #[must_use]
-pub fn whole_revolution(
-    faces: &[(Option<Revolved>, Vec<[f64; 3]>)],
-    closed: bool,
-    tol: f64,
-) -> Option<([f64; 3], [f64; 3])> {
+pub fn whole_revolution(faces: &[(Option<Revolved>, Vec<[f64; 3]>)], closed: bool, tol: f64) -> Option<([f64; 3], [f64; 3])> {
     if !closed || faces.is_empty() {
         return None;
     }
     match common_axis(faces, tol) {
         CommonAxis::About { origin, axis, .. } => Some((origin, axis)),
-        CommonAxis::Undetermined | CommonAxis::NotAbout { .. } | CommonAxis::Unproved { .. } => {
-            None
-        }
+        CommonAxis::Undetermined | CommonAxis::NotAbout { .. } | CommonAxis::Unproved { .. } => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{whole_revolution, Revolved};
+    use super::{Revolved, whole_revolution};
 
     /// The corners of the box 40 x 40 x 20 round a cylinder of radius 20 about Z.
     fn corners() -> Vec<[f64; 3]> {
@@ -434,24 +318,12 @@ mod tests {
     /// an open tube, one with a spline face and planes alone are not.
     #[test]
     fn only_a_closed_body_turned_all_round_is_whole() {
-        let ends = vec![
-            (Some(plane([0.0, 0.0, 0.0], [0.0, 0.0, -1.0])), corners()),
-            (Some(plane([0.0, 0.0, 20.0], [0.0, 0.0, 1.0])), corners()),
-        ];
-        let side = Revolved::Cylinder {
-            origin: [0.0, 0.0, 0.0],
-            axis: [0.0, 0.0, 1.0],
-            radius: 20.0,
-        };
+        let ends = vec![(Some(plane([0.0, 0.0, 0.0], [0.0, 0.0, -1.0])), corners()), (Some(plane([0.0, 0.0, 20.0], [0.0, 0.0, 1.0])), corners())];
+        let side = Revolved::Cylinder { origin: [0.0, 0.0, 0.0], axis: [0.0, 0.0, 1.0], radius: 20.0 };
         let mut whole = vec![(Some(side), corners())];
         whole.extend(ends.iter().cloned());
         let found = whole_revolution(&whole, true, 1e-6);
-        assert!(
-            found.is_some_and(|(on, axis)| on[0].abs() < 1e-12
-                && on[1].abs() < 1e-12
-                && (axis[2].abs() - 1.0).abs() < 1e-12),
-            "{found:?}"
-        );
+        assert!(found.is_some_and(|(on, axis)| on[0].abs() < 1e-12 && on[1].abs() < 1e-12 && (axis[2].abs() - 1.0).abs() < 1e-12), "{found:?}");
         assert_eq!(whole_revolution(&whole, false, 1e-6), None, "an open tube");
 
         let mut half = whole.clone();

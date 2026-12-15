@@ -64,10 +64,7 @@ impl CornerShape {
     /// The status the site the shape replaces returned: `SM_ERR_NULL_POINTER` where the C++
     /// dereferences the face or edge use it did not find (`NER`), else `SM_ERR`.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn upstream_status(self) -> i32 {
         match self {
             Self::BevelNotOfThreeEdges => SM_ERR,
@@ -215,10 +212,7 @@ impl CornerInput {
     /// find (`NER`). A site that reports the condition otherwise overrides it (see
     /// [`CornerInput`]).
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn upstream_status(self) -> i32 {
         match self {
             Self::EdgeEndNotSet => SM_ERR_NULL_POINTER,
@@ -474,10 +468,7 @@ impl CornerStep {
     /// rounding without a result (neither a defect nor a refusal),
     /// [`ErrorKind::Unsupported`] for geometry the construction does not build.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn class(self) -> ErrorKind {
         match self {
             Self::BallCentreLineMissesOffset => ErrorKind::NotWithinTolerance,
@@ -563,14 +554,30 @@ impl CornerStep {
             Self::ChamferSurfaceOffEdgeLine => "a chamfer's surface does not hold a corner edge's exact line within the corner's tolerance",
             Self::CommonFaceNotPlanar => "the Mixed corner's common face is not planar to the corner's tolerance",
             Self::EndCentreOffOtherFace => "a centre of the End's sizing ball does not drop onto the fillet's other face",
-            Self::EndFaceMitreCreaseEndNotFound => "where the crease of two rounds mitred at a vertex of four edges ends was not found: the solve for the common point of the two rounds' surfaces and the face between their other faces, started from the vertex, found none (this says nothing of the rounds' sizes)",
-            Self::EndFaceMitreCreaseEndOffEndFace => "the two rounds mitred at a vertex of four edges and the face between their other faces have the common point found for them not inside that face, on the edge of a round's surface, or not on the vertex's side of the rails' crossing (from the crossing, it is not towards the vertex): it is not taken as the end of the rounds' crease on that face, and no other was looked for (no size is named: none was solved for)",
-            Self::EndFaceMitreCreaseLeavesRound => "at a vertex of four edges, a round's rail on its other face crosses the surface of the round beside it, at their crossing nearest the vertex, inside that other face and so short of the face between the two rounds' other faces: the rounds' crease leaves that round before it reaches that face, and the rounds are not mitred onto it (no size is named: the limit depends on both rounds' sizes and their faces' angles together)",
-            Self::EndFaceMitreEdgesTurnBack => "rounds on two edges that leave a vertex of four edges along one tangent, within the blend's tangency tolerance (the face they share closes to a point there): their rails on that face do not cross beside the vertex ahead of it along both edges, so there is no mitre (no size is named: the rails of exactly tangent edges run side by side or coincide at every size)",
-            Self::EndFaceMitreRailMissesSideEdge => "a round mitred with the round beside it at a vertex of four edges has a rail whose end was not found on the edge between its other face and the face between the rounds' other faces, within that edge's own span from the vertex: no crossing of the rail with that edge was found, or the one found lies past the edge's end or on a further piece of the edge between those two faces, which this mitre does not build yet (no size is named: the rail's reach along the edge was not solved for)",
-            Self::EndFaceMitreRailsDoNotCrossAhead => "the rails of two rounds at a vertex of four edges do not cross on the face the rounds share beside the vertex, ahead of it along both rounded edges (each rail taken as its edge's circle of curvature at the vertex, moved in by its round): there is no crossing there to mitre the rounds on (no size is named: whether other sizes would cross there is not decided)",
-            Self::EndFaceMitreRailsRunOn => "two rounds side by side round a vertex of four edges would meet in a step there, a corner that is not built yet; round only one of the two edges",
-            Self::EndFaceMitreSideEdgeOtherConvexity => "two rounds sharing a face at a vertex of four edges where a side edge is not of the rounds' convexity (it is of the other, or smooth): the mitre that ends on the face between the side edges is built only where the four edges are of one convexity (at any size)",
+            Self::EndFaceMitreCreaseEndNotFound => {
+                "where the crease of two rounds mitred at a vertex of four edges ends was not found: the solve for the common point of the two rounds' surfaces and the face between their other faces, started from the vertex, found none (this says nothing of the rounds' sizes)"
+            }
+            Self::EndFaceMitreCreaseEndOffEndFace => {
+                "the two rounds mitred at a vertex of four edges and the face between their other faces have the common point found for them not inside that face, on the edge of a round's surface, or not on the vertex's side of the rails' crossing (from the crossing, it is not towards the vertex): it is not taken as the end of the rounds' crease on that face, and no other was looked for (no size is named: none was solved for)"
+            }
+            Self::EndFaceMitreCreaseLeavesRound => {
+                "at a vertex of four edges, a round's rail on its other face crosses the surface of the round beside it, at their crossing nearest the vertex, inside that other face and so short of the face between the two rounds' other faces: the rounds' crease leaves that round before it reaches that face, and the rounds are not mitred onto it (no size is named: the limit depends on both rounds' sizes and their faces' angles together)"
+            }
+            Self::EndFaceMitreEdgesTurnBack => {
+                "rounds on two edges that leave a vertex of four edges along one tangent, within the blend's tangency tolerance (the face they share closes to a point there): their rails on that face do not cross beside the vertex ahead of it along both edges, so there is no mitre (no size is named: the rails of exactly tangent edges run side by side or coincide at every size)"
+            }
+            Self::EndFaceMitreRailMissesSideEdge => {
+                "a round mitred with the round beside it at a vertex of four edges has a rail whose end was not found on the edge between its other face and the face between the rounds' other faces, within that edge's own span from the vertex: no crossing of the rail with that edge was found, or the one found lies past the edge's end or on a further piece of the edge between those two faces, which this mitre does not build yet (no size is named: the rail's reach along the edge was not solved for)"
+            }
+            Self::EndFaceMitreRailsDoNotCrossAhead => {
+                "the rails of two rounds at a vertex of four edges do not cross on the face the rounds share beside the vertex, ahead of it along both rounded edges (each rail taken as its edge's circle of curvature at the vertex, moved in by its round): there is no crossing there to mitre the rounds on (no size is named: whether other sizes would cross there is not decided)"
+            }
+            Self::EndFaceMitreRailsRunOn => {
+                "two rounds side by side round a vertex of four edges would meet in a step there, a corner that is not built yet; round only one of the two edges"
+            }
+            Self::EndFaceMitreSideEdgeOtherConvexity => {
+                "two rounds sharing a face at a vertex of four edges where a side edge is not of the rounds' convexity (it is of the other, or smooth): the mitre that ends on the face between the side edges is built only where the four edges are of one convexity (at any size)"
+            }
             Self::EndPointOffBaseSurface => "the side edge's far end does not drop onto the fillet's base surface on the side face",
             Self::EndRailNotPastSideEdge => "the End's rail at the round's radius does not run past its side edge's far end",
             Self::EndSideEdgeChainBroken => "the End's side edge chain has no continuation towards the corner's vertex",
@@ -602,7 +609,9 @@ impl CornerStep {
             Self::SideEdgeOffSolverFaces => "no fillet surface lies on the face of the side edge the ball is sized on",
             Self::SweptArcNotFound => "the Swept turn's torus has no boundary curve for the corner's arc edge",
             Self::SweptBallRadiiDiffer => "the Swept turn's two balls have radii farther apart than the tolerance",
-            Self::SweptCentreAxisDistancesDiffer => "the Swept turn's ball centres are at distances from the side edge's axis farther apart than the tolerance",
+            Self::SweptCentreAxisDistancesDiffer => {
+                "the Swept turn's ball centres are at distances from the side edge's axis farther apart than the tolerance"
+            }
             Self::SweptCentreOnAxis => "a Swept turn's ball centre is within the tolerance of the side edge's axis",
             Self::SweptFeetApart => "the feet of the Swept turn's ball centres on the side edge's axis are farther apart than the tolerance",
             Self::SweptLoopNotThreeCurves => "the Swept turn's trimmed torus does not have three boundary curves",
@@ -677,10 +686,7 @@ impl MixedStep {
     /// [`ErrorKind::Degenerate`] for a degenerate shape, [`ErrorKind::Unsupported`] for a
     /// shape the construction does not build.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn class(self) -> ErrorKind {
         match self {
             Self::BlendSurfaceNotBSpline => ErrorKind::Unsupported,
@@ -882,10 +888,7 @@ impl CornerPatchMiss {
     /// [`ErrorKind::Degenerate`] for a vanished direction, [`ErrorKind::Failed`] for a step
     /// that failed, else [`ErrorKind::Unsupported`] (a corner the step does not make).
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn class(self) -> ErrorKind {
         match self {
             Self::CentreLineFootNotUnique => ErrorKind::NotFound,
@@ -940,10 +943,7 @@ impl CornerPatchMiss {
     /// `SM_ERR_NULL_POINTER` for a centre line the C++ does not find (`NER`),
     /// `SM_ERR_INVALID_INPUT` for a vanished direction (`SER(v.Unitize())`), else `SM_ERR`.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn upstream_status(self) -> i32 {
         match self {
             Self::CentreLineFootNotUnique => SM_ERR,

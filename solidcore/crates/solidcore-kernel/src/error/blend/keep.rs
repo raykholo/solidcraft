@@ -36,10 +36,7 @@ pub enum KeepStop {
 impl KeepStop {
     /// The kind of the failure.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn class(self) -> ErrorKind {
         match self {
             Self::BossOnCurvedFace => ErrorKind::Unsupported,
@@ -53,16 +50,12 @@ impl KeepStop {
 
     pub(super) const fn what(self) -> &'static str {
         match self {
-            Self::BossOnCurvedFace => {
-                "a round reaches a kept boss standing on a curved face, whose walls are not continued down a curved face"
-            }
+            Self::BossOnCurvedFace => "a round reaches a kept boss standing on a curved face, whose walls are not continued down a curved face",
             Self::RoundNotClosed => "a round kept round a feature does not close on the body",
             Self::RoundNotSewn => "a round kept round a feature does not sew into the body",
             Self::WallMeetsNoRound => "a kept boss's wall continued down meets no round",
             Self::WallsNotAllCopied => "not every face of a kept boss's walls continued is copied",
-            Self::WallsNotUpright => {
-                "a kept boss's walls are not upright to the planar face it stands on"
-            }
+            Self::WallsNotUpright => "a kept boss's walls are not upright to the planar face it stands on",
         }
     }
 }

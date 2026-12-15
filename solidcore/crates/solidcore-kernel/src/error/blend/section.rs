@@ -79,13 +79,9 @@ impl SectionDegeneracy {
             Self::CentresStandStill => "the balls' centres stand still",
             Self::NoLength => "the rails or the round's stations have no length",
             Self::NoSpanCoversInterval => "no span of the curve covers the parameter",
-            Self::NormalsAgree => {
-                "the blend's system is singular at a station (its faces' normals agree there)"
-            }
+            Self::NormalsAgree => "the blend's system is singular at a station (its faces' normals agree there)",
             Self::SpanCannotSplit => "a span has no midpoint inside it to be split at",
-            Self::VectorVanishes => {
-                "a vector the section normalises vanishes (a face's normal at a foot, or the leader's tangent)"
-            }
+            Self::VectorVanishes => "a vector the section normalises vanishes (a face's normal at a foot, or the leader's tangent)",
             Self::WeightOrLengthZero => "a weight or a length of the section is zero",
         }
     }

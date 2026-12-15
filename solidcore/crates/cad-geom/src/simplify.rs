@@ -65,11 +65,7 @@ pub fn levels(positions: &[Vec3], triangles: &[[u32; 3]], targets: &[usize]) -> 
 /// Simplify indexed facets as if their positions were stored once per corner in facet order.
 /// Weld each referenced source position once, keeping the facet order's vertex IDs so equally
 /// costly collapses give the same result as on expanded facets.
-pub fn levels_from_indexed_facets(
-    positions: &[Vec3],
-    triangles: &[[u32; 3]],
-    targets: &[usize],
-) -> Vec<Level> {
+pub fn levels_from_indexed_facets(positions: &[Vec3], triangles: &[[u32; 3]], targets: &[usize]) -> Vec<Level> {
     make_levels(positions, triangles, targets, WeldOrder::Facets)
 }
 
@@ -79,12 +75,7 @@ enum WeldOrder {
     Facets,
 }
 
-fn make_levels(
-    positions: &[Vec3],
-    triangles: &[[u32; 3]],
-    targets: &[usize],
-    order: WeldOrder,
-) -> Vec<Level> {
+fn make_levels(positions: &[Vec3], triangles: &[[u32; 3]], targets: &[usize], order: WeldOrder) -> Vec<Level> {
     if triangles.is_empty() || triangles.len() > MAX_TRIANGLES {
         return Vec::new();
     }
@@ -107,9 +98,7 @@ fn make_levels(
         previous = m.live_triangles;
         let (mut level, seeds) = m.level();
         // Never less than a coarser level's own error.
-        level.error = original
-            .deviation(&level, &seeds)
-            .max(out.last().map_or(0.0, |l| l.error));
+        level.error = original.deviation(&level, &seeds).max(out.last().map_or(0.0, |l| l.error));
         out.push(level);
     }
     out
@@ -129,11 +118,7 @@ impl<'a> Surface<'a> {
         let mut tris = with_room(welded.len())?;
         let mut boxes = with_room(welded.len())?;
         for &[a, b, c] in welded {
-            let tri = [
-                *source_vertices.get(a as usize)?,
-                *source_vertices.get(b as usize)?,
-                *source_vertices.get(c as usize)?,
-            ];
+            let tri = [*source_vertices.get(a as usize)?, *source_vertices.get(b as usize)?, *source_vertices.get(c as usize)?];
             let mut bounds = Aabb3::EMPTY;
             for i in tri {
                 bounds.add(*positions.get(i as usize)?);
@@ -142,11 +127,7 @@ impl<'a> Surface<'a> {
             boxes.push(bounds);
         }
         drop(source_vertices);
-        Some(Self {
-            bvh: Bvh::new(&boxes),
-            positions,
-            tris,
-        })
+        Some(Self { bvh: Bvh::new(&boxes), positions, tris })
     }
 
     fn to_triangle(&self, p: Vec3, t: u32) -> f64 {
@@ -167,39 +148,23 @@ impl<'a> Surface<'a> {
         let best = std::cell::Cell::new(self.to_triangle(p, near));
         let gap = |b: &Aabb3| {
             let d = |v: f64, lo: f64, hi: f64| (lo - v).max(v - hi).max(0.0);
-            Vec3::new(
-                d(p.x, b.min.x, b.max.x),
-                d(p.y, b.min.y, b.max.y),
-                d(p.z, b.min.z, b.max.z),
-            )
-            .len()
+            Vec3::new(d(p.x, b.min.x, b.max.x), d(p.y, b.min.y, b.max.y), d(p.z, b.min.z, b.max.z)).len()
         };
-        self.bvh.visit(
-            |b| best.get() > beyond && gap(b) < best.get(),
-            |t| best.set(best.get().min(self.to_triangle(p, t))),
-        );
+        self.bvh.visit(|b| best.get() > beyond && gap(b) < best.get(), |t| best.set(best.get().min(self.to_triangle(p, t))));
         best.get()
     }
 
     /// How far `level`'s vertices and triangle centres lie from the surface, at most (`seeds`:
     /// an original triangle each vertex came from).
     fn deviation(&self, level: &Level, seeds: &[u32]) -> f64 {
-        let at = |i: u32| {
-            level
-                .positions
-                .get(i as usize)
-                .copied()
-                .unwrap_or(Vec3::ZERO)
-        };
+        let at = |i: u32| level.positions.get(i as usize).copied().unwrap_or(Vec3::ZERO);
         let seed = |i: u32| seeds.get(i as usize).copied().unwrap_or(0);
         let vertices = level.positions.iter().copied().zip(seeds.iter().copied());
         let centres = level.triangles.iter().map(|t| {
             let [a, b, c] = t.map(at);
             ((a + b + c) * (1.0 / 3.0), seed(t[0]))
         });
-        let worst = vertices.chain(centres).fold(0.0, |worst: f64, (p, near)| {
-            worst.max(self.distance_beyond(p, worst, near))
-        });
+        let worst = vertices.chain(centres).fold(0.0, |worst: f64, (p, near)| worst.max(self.distance_beyond(p, worst, near)));
         if worst.is_finite() { worst } else { 0.0 }
     }
 }
@@ -212,18 +177,7 @@ impl Quadric {
     /// The squared distance to the plane n · p + d = 0 (`n` unit), times `w`.
     fn plane(n: [f64; 3], d: f64, w: f64) -> Quadric {
         let [a, b, c] = n;
-        Quadric([
-            a * a * w,
-            a * b * w,
-            a * c * w,
-            a * d * w,
-            b * b * w,
-            b * c * w,
-            b * d * w,
-            c * c * w,
-            c * d * w,
-            d * d * w,
-        ])
+        Quadric([a * a * w, a * b * w, a * c * w, a * d * w, b * b * w, b * c * w, b * d * w, c * c * w, c * d * w, d * d * w])
     }
 
     fn add(&mut self, o: &Quadric) {
@@ -264,12 +218,9 @@ impl Quadric {
             return None;
         }
         let (r0, r1, r2) = (-ad, -bd, -cd);
-        let x =
-            (r0 * (bb * cc - bc * bc) - ab * (r1 * cc - bc * r2) + ac * (r1 * bc - bb * r2)) / det;
-        let y =
-            (aa * (r1 * cc - bc * r2) - r0 * (ab * cc - bc * ac) + ac * (ab * r2 - r1 * ac)) / det;
-        let z =
-            (aa * (bb * r2 - r1 * bc) - ab * (ab * r2 - r1 * ac) + r0 * (ab * bc - bb * ac)) / det;
+        let x = (r0 * (bb * cc - bc * bc) - ab * (r1 * cc - bc * r2) + ac * (r1 * bc - bb * r2)) / det;
+        let y = (aa * (r1 * cc - bc * r2) - r0 * (ab * cc - bc * ac) + ac * (ab * r2 - r1 * ac)) / det;
+        let z = (aa * (bb * r2 - r1 * bc) - ab * (ab * r2 - r1 * ac) + r0 * (ab * bc - bb * ac)) / det;
         [x, y, z].iter().all(|v| v.is_finite()).then_some([x, y, z])
     }
 }
@@ -279,11 +230,7 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -320,9 +267,7 @@ impl Ord for Candidate {
     /// The cheapest first (the heap pops the greatest), ties by the ends, so the result never
     /// depends on the heap's order.
     fn cmp(&self, o: &Self) -> Ordering {
-        o.cost
-            .total_cmp(&self.cost)
-            .then_with(|| (o.u, o.v).cmp(&(self.u, self.v)))
+        o.cost.total_cmp(&self.cost).then_with(|| (o.u, o.v).cmp(&(self.u, self.v)))
     }
 }
 
@@ -338,13 +283,7 @@ struct Scratch {
 
 impl Scratch {
     fn clear(&mut self) {
-        for l in [
-            &mut self.at_u,
-            &mut self.at_v,
-            &mut self.shared,
-            &mut self.nu,
-            &mut self.nv,
-        ] {
+        for l in [&mut self.at_u, &mut self.at_v, &mut self.shared, &mut self.nu, &mut self.nv] {
             l.clear();
         }
     }
@@ -368,18 +307,12 @@ struct Collapser {
 }
 
 impl Collapser {
-    fn new(
-        positions: &[Vec3],
-        triangles: &[[u32; 3]],
-        order: WeldOrder,
-    ) -> Option<(Collapser, Vec<u32>)> {
+    fn new(positions: &[Vec3], triangles: &[[u32; 3]], order: WeldOrder) -> Option<(Collapser, Vec<u32>)> {
         // Weld corners at the same position.
         let mut index = BitsMap::default();
         // Estimate unique corners from the faces: a closed triangular surface typically has
         // about one vertex per two faces, even if the source stores every corner separately.
-        index
-            .try_reserve(positions.len().min(triangles.len().div_ceil(2)))
-            .ok()?;
+        index.try_reserve(positions.len().min(triangles.len().div_ceil(2))).ok()?;
         let mut remap = with_room(positions.len())?;
         let mut source_vertices = Vec::new();
         let mut weld = |source: u32, p: &Vec3| {
@@ -387,11 +320,7 @@ impl Collapser {
                 return None;
             }
             let next = u32::try_from(source_vertices.len()).ok()?;
-            let key = [
-                (p.x + 0.0).to_bits(),
-                (p.y + 0.0).to_bits(),
-                (p.z + 0.0).to_bits(),
-            ];
+            let key = [(p.x + 0.0).to_bits(), (p.y + 0.0).to_bits(), (p.z + 0.0).to_bits()];
             Some(*index.entry(key).or_insert_with(|| {
                 source_vertices.push(source);
                 next
@@ -493,11 +422,7 @@ impl Collapser {
         sides.sort_unstable();
         for run in sides.chunk_by(|x, y| x.0 == y.0 && x.1 == y.1) {
             if let &[(a, b, t)] = run
-                && let (Some(pa), Some(pb), Some(tri)) = (
-                    pos.get(a as usize),
-                    pos.get(b as usize),
-                    tris.get(t as usize),
-                )
+                && let (Some(pa), Some(pb), Some(tri)) = (pos.get(a as usize), pos.get(b as usize), tris.get(t as usize))
             {
                 let [p0, p1, p2] = tri.map(|i| pos.get(i as usize).copied().unwrap_or_default());
                 let face = cross(sub(p1, p0), sub(p2, p0));
@@ -512,10 +437,7 @@ impl Collapser {
             }
         }
         let live_triangles = tris.len();
-        let seed: Vec<u32> = around
-            .iter()
-            .map(|list| list.first().copied().unwrap_or(0))
-            .collect();
+        let seed: Vec<u32> = around.iter().map(|list| list.first().copied().unwrap_or(0)).collect();
         let mut m = Collapser {
             alive: vec![true; n],
             stamp: vec![0; n],
@@ -545,30 +467,18 @@ impl Collapser {
         let (qu, qv) = (self.quadric.get(u as usize)?, self.quadric.get(v as usize)?);
         let q = qu.sum(qv);
         let (pu, pv) = (*self.pos.get(u as usize)?, *self.pos.get(v as usize)?);
-        let mid = [
-            (pu[0] + pv[0]) * 0.5,
-            (pu[1] + pv[1]) * 0.5,
-            (pu[2] + pv[2]) * 0.5,
-        ];
+        let mid = [(pu[0] + pv[0]) * 0.5, (pu[1] + pv[1]) * 0.5, (pu[2] + pv[2]) * 0.5];
         // The best point when it lies near the edge; else the best of its ends and middle.
         let reach = dot(sub(pu, pv), sub(pu, pv)) * 4.0;
-        let best = q
-            .best()
-            .filter(|p| dot(sub(*p, mid), sub(*p, mid)) <= reach);
-        best.into_iter()
-            .chain([pu, pv, mid])
-            .map(|p| (p, q.at(p)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+        let best = q.best().filter(|p| dot(sub(*p, mid), sub(*p, mid)) <= reach);
+        best.into_iter().chain([pu, pv, mid]).map(|p| (p, q.at(p))).min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     fn offer(&mut self, u: u32, v: u32) {
         let Some((_, cost)) = self.target(u, v) else {
             return;
         };
-        let stamps = (
-            self.stamp.get(u as usize).copied().unwrap_or(0),
-            self.stamp.get(v as usize).copied().unwrap_or(0),
-        );
+        let stamps = (self.stamp.get(u as usize).copied().unwrap_or(0), self.stamp.get(v as usize).copied().unwrap_or(0));
         self.heap.push(Candidate { cost, u, v, stamps });
     }
 
@@ -610,27 +520,9 @@ impl Collapser {
         let live = |t: &u32| self.tri_alive.get(*t as usize).copied().unwrap_or(false);
         let mut s = std::mem::take(&mut self.scratch);
         s.clear();
-        s.at_v.extend(
-            self.around
-                .get(v as usize)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(live),
-        );
-        s.at_u.extend(
-            self.around
-                .get(u as usize)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(live),
-        );
-        s.shared.extend(s.at_v.iter().copied().filter(|t| {
-            self.tris
-                .get(*t as usize)
-                .is_some_and(|tri| tri.contains(&u))
-        }));
+        s.at_v.extend(self.around.get(v as usize).into_iter().flatten().copied().filter(live));
+        s.at_u.extend(self.around.get(u as usize).into_iter().flatten().copied().filter(live));
+        s.shared.extend(s.at_v.iter().copied().filter(|t| self.tris.get(*t as usize).is_some_and(|tri| tri.contains(&u))));
         let done = self.collapse_with(u, v, p, &mut s);
         self.scratch = s;
         if done {
@@ -646,37 +538,21 @@ impl Collapser {
         // Two sheets meeting only at these ends would be joined.
         self.neighbours(u, &mut s.nu);
         self.neighbours(v, &mut s.nv);
-        let common =
-            s.nu.iter()
-                .filter(|x| s.nv.binary_search(x).is_ok())
-                .count();
+        let common = s.nu.iter().filter(|x| s.nv.binary_search(x).is_ok()).count();
         if common > s.shared.len() {
             return false;
         }
         // No face folds over.
-        for &t in s
-            .at_u
-            .iter()
-            .chain(&s.at_v)
-            .filter(|t| !s.shared.contains(t))
-        {
+        for &t in s.at_u.iter().chain(&s.at_v).filter(|t| !s.shared.contains(t)) {
             let Some(tri) = self.tris.get(t as usize) else {
                 continue;
             };
             let corners = tri.map(|i| self.pos.get(i as usize).copied().unwrap_or_default());
-            let moved = tri.map(|i| {
-                if i == u || i == v {
-                    p
-                } else {
-                    self.pos.get(i as usize).copied().unwrap_or_default()
-                }
-            });
+            let moved = tri.map(|i| if i == u || i == v { p } else { self.pos.get(i as usize).copied().unwrap_or_default() });
             let before = cross(sub(corners[1], corners[0]), sub(corners[2], corners[0]));
             let after = cross(sub(moved[1], moved[0]), sub(moved[2], moved[0]));
             let (lb, la) = (dot(before, before).sqrt(), dot(after, after).sqrt());
-            if la.partial_cmp(&0.0) != Some(Ordering::Greater)
-                || (lb > 0.0 && dot(before, after) < MIN_TURN_COS * lb * la)
-            {
+            if la.partial_cmp(&0.0) != Some(Ordering::Greater) || (lb > 0.0 && dot(before, after) < MIN_TURN_COS * lb * la) {
                 return false;
             }
         }
@@ -686,11 +562,7 @@ impl Collapser {
             }
             self.live_triangles = self.live_triangles.saturating_sub(1);
         }
-        let mut list = self
-            .around
-            .get_mut(u as usize)
-            .map(std::mem::take)
-            .unwrap_or_default();
+        let mut list = self.around.get_mut(u as usize).map(std::mem::take).unwrap_or_default();
         let tri_alive = &self.tri_alive;
         list.retain(|t| tri_alive.get(*t as usize).copied().unwrap_or(false));
         for &t in s.at_v.iter().filter(|t| !s.shared.contains(t)) {
@@ -797,19 +669,14 @@ impl Level {
         // A vector's direction, however short (the general `normalized` cuts off at 1e-9).
         let unit = |v: Vec3| {
             let length = v.dot(v).sqrt();
-            (length.is_finite() && length > 0.0)
-                .then(|| Vec3::new(v.x / length, v.y / length, v.z / length))
+            (length.is_finite() && length > 0.0).then(|| Vec3::new(v.x / length, v.y / length, v.z / length))
         };
         // Each triangle's corners, its area-weighted normal (twice its area long) and direction.
         let tris: Vec<Option<([Vec3; 3], Vec3, Vec3)>> = self
             .triangles
             .iter()
             .map(|t| {
-                let [a, b, c] = [
-                    *self.positions.get(t[0] as usize)?,
-                    *self.positions.get(t[1] as usize)?,
-                    *self.positions.get(t[2] as usize)?,
-                ];
+                let [a, b, c] = [*self.positions.get(t[0] as usize)?, *self.positions.get(t[1] as usize)?, *self.positions.get(t[2] as usize)?];
                 let n = (b - a).cross(c - a);
                 Some(([a, b, c], n, unit(n)?))
             })
@@ -836,9 +703,7 @@ impl Level {
             }
             for (x, &(a, b, i)) in side.iter().enumerate() {
                 for &(_, _, j) in side.iter().skip(x + 1) {
-                    let (Some(Some((_, _, ui))), Some(Some((_, _, uj)))) =
-                        (tris.get(i), tris.get(j))
-                    else {
+                    let (Some(Some((_, _, ui))), Some(Some((_, _, uj)))) = (tris.get(i), tris.get(j)) else {
                         continue;
                     };
                     if ui.dot(*uj) < CREASE_COS {

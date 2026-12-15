@@ -49,8 +49,8 @@
 //! statuses are listed in this module's ratchet test.
 
 use super::{
-    ErrorKind, Failure, Reason, SM_ERR, SM_ERR_INVALID_INPUT, SM_ERR_NOT_WITHIN_TOLERANCE,
-    SM_ERR_NULL_POINTER, SM_ERR_OUTSIDE_OF_DOMAIN, SM_ERR_WARNING,
+    ErrorKind, Failure, Reason, SM_ERR, SM_ERR_INVALID_INPUT, SM_ERR_NOT_WITHIN_TOLERANCE, SM_ERR_NULL_POINTER, SM_ERR_OUTSIDE_OF_DOMAIN,
+    SM_ERR_WARNING,
 };
 
 /// Why a surface routine fails.
@@ -760,9 +760,7 @@ pub enum AnalyticCheck {
 impl core::fmt::Display for AnalyticCheck {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
-            Self::BottomNotSquareToAxis => {
-                "its bottom arc's plane is not perpendicular to the axis"
-            }
+            Self::BottomNotSquareToAxis => "its bottom arc's plane is not perpendicular to the axis",
             Self::DegreeAndRationality => "its degrees or rationality are not the kind's",
             Self::EndArcsTwisted => "its end arcs' angles differ by more than the tolerance",
             Self::EndsNotCircular => "its end iso curves are not circular",
@@ -773,13 +771,9 @@ impl core::fmt::Display for AnalyticCheck {
             Self::HeightDegenerate => "its height is degenerate",
             Self::IsoCirclesNotOfKind => "its iso curves are not the kind's circles",
             Self::IsoCurvesDegenerate => "every iso curve tested for a circle is degenerate",
-            Self::MeridianOnAxis => {
-                "a meridian at an end of its sweep has no control point off the axis on its side"
-            }
+            Self::MeridianOnAxis => "a meridian at an end of its sweep has no control point off the axis on its side",
             Self::NetOffCylinder => "its net is not on the cylinder it rebuilds as",
-            Self::NetRadiusNotPositive => {
-                "its net has no positive radius at a control point on the cylinder it rebuilds as"
-            }
+            Self::NetRadiusNotPositive => "its net has no positive radius at a control point on the cylinder it rebuilds as",
             Self::NoCircularDirection => "neither direction's iso curves are coaxial circles",
             Self::RadiiDiffer => "its top and bottom radii differ",
             Self::TopNotSquareToAxis => "its top arc's plane is not perpendicular to the axis",
@@ -1035,216 +1029,120 @@ impl SurfaceFailure {
 impl core::fmt::Display for SurfaceFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::AltCachesFull => {
-                f.write_str("the surface cache holds as many alternate caches as its limit")
+            Self::AltCachesFull => f.write_str("the surface cache holds as many alternate caches as its limit"),
+            Self::AngleNotMeasured => f.write_str("the angle to the plane's direction could not be measured"),
+            Self::ApproximationNotConverged { achieved, tolerance } => {
+                write!(f, "the approximation is {achieved:e} from the surface after its last pass, above the tolerance {tolerance:e}")
             }
-            Self::AngleNotMeasured => {
-                f.write_str("the angle to the plane's direction could not be measured")
-            }
-            Self::ApproximationNotConverged {
-                achieved,
-                tolerance,
-            } => write!(
-                f,
-                "the approximation is {achieved:e} from the surface after its last pass, above the tolerance {tolerance:e}"
-            ),
             Self::AsItselfNetUnexpected => f.write_str("the surface's NURB is not of the shape and degree a surface extending as itself has"),
             Self::AsItselfWeightNotPositive => f.write_str("a weight of the extension as itself is not positive"),
             Self::AtPole => f.write_str("the point is at a pole"),
-            Self::BSplineVolumeUnsupported => f.write_str(
-                "B-spline volumes are not supported (upstream's build has no volume NURBS library)",
-            ),
-            Self::BallDefinitionUnreadable => {
-                f.write_str("the ball patch's definition could not be read")
+            Self::BSplineVolumeUnsupported => f.write_str("B-spline volumes are not supported (upstream's build has no volume NURBS library)"),
+            Self::BallDefinitionUnreadable => f.write_str("the ball patch's definition could not be read"),
+            Self::BaseSurfaceNotOwned => f.write_str("the surface does not own its base surface"),
+            Self::BendBoxMalformed => {
+                f.write_str("the box has a NaN bound, a degenerate infinite v range or a negative volume, or the bend's numbers are NaN")
             }
-            Self::BaseSurfaceNotOwned => {
-                f.write_str("the surface does not own its base surface")
-            }
-            Self::BendBoxMalformed => f.write_str(
-                "the box has a NaN bound, a degenerate infinite v range or a negative volume, or the bend's numbers are NaN",
-            ),
             Self::BlendCurveNotBSpline => f.write_str("a curve of the blend's definition is not a B-spline"),
-            Self::BlendDefinitionNotFromBoundary => {
-                f.write_str("the blend definition is not from a surface boundary curve")
-            }
+            Self::BlendDefinitionNotFromBoundary => f.write_str("the blend definition is not from a surface boundary curve"),
             Self::BlendDefinitionUnreadable => f.write_str("the procedural blend's definition could not be read"),
             Self::BlendSurfaceNotMade => f.write_str("the blend surface could not be made"),
-            Self::BoxOutsideBendHalfSpace { u_max, limit } => write!(
-                f,
-                "the box's largest u, {u_max:e}, is below the bend's singularity tolerance {limit:e}"
-            ),
-            Self::BoxOutsideParamDomain => {
-                f.write_str("the parameter box is outside the parameter domain")
+            Self::BoxOutsideBendHalfSpace { u_max, limit } => {
+                write!(f, "the box's largest u, {u_max:e}, is below the bend's singularity tolerance {limit:e}")
             }
-            Self::BoxOutsideZeroPeriod { v_min, v_max } => write!(
-                f,
-                "the box's v range [{v_min:e}, {v_max:e}] misses the bend's zero period"
-            ),
-            Self::CacheWithoutSurfaceHandle => {
-                f.write_str("the surface cache has no surface handle")
-            }
+            Self::BoxOutsideParamDomain => f.write_str("the parameter box is outside the parameter domain"),
+            Self::BoxOutsideZeroPeriod { v_min, v_max } => write!(f, "the box's v range [{v_min:e}, {v_max:e}] misses the bend's zero period"),
+            Self::CacheWithoutSurfaceHandle => f.write_str("the surface cache has no surface handle"),
             Self::CallFailed => f.write_str("a routine it calls failed"),
-            Self::CentreHasNoParameters => f.write_str(
-                "the point is the centre of a sphere within the tolerance and has no parameters",
-            ),
-            Self::ClassificationWithoutIntervals => {
-                f.write_str("the classification has no intervals")
-            }
-            Self::ConeBoundaryOnAxis => {
-                f.write_str("the cone is on its axis at the middle of its boundary line")
-            }
-            Self::ConeClosesWithinSpan => {
-                f.write_str("the cone would pass its apex within the surface's span")
-            }
-            Self::CrossSectionValuesDisagree => {
-                f.write_str("the cross-section values do not agree in size or order")
-            }
+            Self::CentreHasNoParameters => f.write_str("the point is the centre of a sphere within the tolerance and has no parameters"),
+            Self::ClassificationWithoutIntervals => f.write_str("the classification has no intervals"),
+            Self::ConeBoundaryOnAxis => f.write_str("the cone is on its axis at the middle of its boundary line"),
+            Self::ConeClosesWithinSpan => f.write_str("the cone would pass its apex within the surface's span"),
+            Self::CrossSectionValuesDisagree => f.write_str("the cross-section values do not agree in size or order"),
             Self::CurveCacheNotBuilt => f.write_str("the curve's cache could not be made"),
             Self::CurveCacheTreeNotBuilt => f.write_str("the curve cache has no tree"),
             Self::CurveDimensionTooLarge => f.write_str("the curve's dimension is past what a record stores"),
-            Self::CurveInversionFailed => {
-                f.write_str("the inversion of a point onto an iso curve failed")
-            }
+            Self::CurveInversionFailed => f.write_str("the inversion of a point onto an iso curve failed"),
             Self::CurveNotBSplineKind => f.write_str("the curve is not of a B-spline kind"),
             Self::CurveWithoutControlPoints => f.write_str("the curve has no control points"),
             Self::CurveWithoutNurb => f.write_str("the B-spline curve has no NURB"),
-            Self::CurvesNotCached => {
-                f.write_str("the alternate cache holds no curves of the kind asked for")
-            }
+            Self::CurvesNotCached => f.write_str("the alternate cache holds no curves of the kind asked for"),
             Self::Defect { why } => write!(f, "{}: {why}", ErrorKind::StageFailed),
             Self::DegenerateIsoCurve => f.write_str("the iso curve has zero length"),
-            Self::DegenerateParameterNotFound => {
-                f.write_str("no degenerate parameter toward the point was found")
-            }
-            Self::DerivativeCombinationUnsupported { u, v } => write!(
-                f,
-                "derivatives up to order {u} in u and {v} in v are not supported together"
-            ),
+            Self::DegenerateParameterNotFound => f.write_str("no degenerate parameter toward the point was found"),
+            Self::DerivativeCombinationUnsupported { u, v } => write!(f, "derivatives up to order {u} in u and {v} in v are not supported together"),
             Self::DerivativeOrderTooHigh { max } => {
                 write!(f, "a derivative order above {max} was asked")
             }
-            Self::DirectrixNotFound => {
-                f.write_str("no directrix of the extrusion runs through the point")
-            }
-            Self::DisjointFaceDomain => {
-                f.write_str("the face's domain and the surface's are disjoint")
-            }
-            Self::DistanceNotEnclosed => {
-                f.write_str("a distance from the test point has no enclosure")
-            }
+            Self::DirectrixNotFound => f.write_str("no directrix of the extrusion runs through the point"),
+            Self::DisjointFaceDomain => f.write_str("the face's domain and the surface's are disjoint"),
+            Self::DistanceNotEnclosed => f.write_str("a distance from the test point has no enclosure"),
             Self::DoesNotContinueAsItself => f.write_str("only a cone, cylinder, sphere or torus continues as itself"),
             Self::DomainPastApex => f.write_str("the domain reaches past the apex"),
             Self::EdgeuseHasNoTrimCurve => f.write_str("the edge use has no UV trim curve"),
-            Self::EllipseBoundsNotCertified => {
-                f.write_str("a boundary curve has no certified bounding box")
-            }
-            Self::EllipsesNotOnOneExactPlane => {
-                f.write_str("the ellipse boundaries do not have one exact plane")
-            }
+            Self::EllipseBoundsNotCertified => f.write_str("a boundary curve has no certified bounding box"),
+            Self::EllipsesNotOnOneExactPlane => f.write_str("the ellipse boundaries do not have one exact plane"),
             Self::EmptyDomain => f.write_str("a surface has an empty domain"),
-            Self::EndPointOutsideDomain => {
-                f.write_str("an end point is outside the surface's UV domain")
-            }
+            Self::EndPointOutsideDomain => f.write_str("an end point is outside the surface's UV domain"),
             Self::EvaluationFailed => f.write_str("the evaluation at the point failed"),
-            Self::EvaluationFailedBefore => {
-                f.write_str("an earlier evaluation at the point failed")
+            Self::EvaluationFailedBefore => f.write_str("an earlier evaluation at the point failed"),
+            Self::ExtensionNotMadeInBracket => {
+                f.write_str("an extension asked inside the solve's bracket could not be made, though its upper end was made")
             }
-            Self::ExtensionNotMadeInBracket => f.write_str(
-                "an extension asked inside the solve's bracket could not be made, though its upper end was made",
-            ),
             Self::ExtensionSpanNotPositive => f.write_str("the span length of the extension is not positive"),
             Self::ExtensionSpansPastBound => f.write_str("the extension needs more spans than its bound"),
             Self::ExtensionTowardFailed => f.write_str("the G1R extension toward the point failed"),
             Self::FaceHasNoSurface => f.write_str("the face has no surface"),
-            Self::Failed(what)
-            | Self::InvalidValue(what)
-            | Self::OffSurface(what)
-            | Self::OutsideDomain(what) => f.write_str(what),
-            Self::FartherThanGuess { found, guess } => write!(
-                f,
-                "the point found is farther from the test point than the guess: at least {found}, the guess at most {guess}"
-            ),
+            Self::Failed(what) | Self::InvalidValue(what) | Self::OffSurface(what) | Self::OutsideDomain(what) => f.write_str(what),
+            Self::FartherThanGuess { found, guess } => {
+                write!(f, "the point found is farther from the test point than the guess: at least {found}, the guess at most {guess}")
+            }
             Self::GeneratorCircleUndefined => f.write_str("the generator's end orients no circle"),
             Self::GeneratorNotMade => f.write_str("the generator circle could not be made"),
-            Self::GeneratorNotPerpendicular => {
-                f.write_str("the extrusion is not perpendicular to its generator")
-            }
+            Self::GeneratorNotPerpendicular => f.write_str("the extrusion is not perpendicular to its generator"),
             Self::GeneratorNotPlanar => f.write_str("the generator is not planar"),
             Self::GeneratorOnAxis => f.write_str("the generator line lies on the axis"),
             Self::InputNotGiven { what } => write!(f, "{what} was not given"),
-            Self::InvalidDerivativeSurface => {
-                f.write_str("the derivative surface definition is not valid")
-            }
-            Self::InversionNotAnswered => {
-                f.write_str("the sphere's inversion could not answer for the point")
-            }
+            Self::InvalidDerivativeSurface => f.write_str("the derivative surface definition is not valid"),
+            Self::InversionNotAnswered => f.write_str("the sphere's inversion could not answer for the point"),
             Self::InvertedPointOffOffset => f.write_str("the inverted point is farther from the offset surface than the tolerance"),
-            Self::IsoCircleUndefined => {
-                f.write_str("the source's iso across the side orients no circle")
-            }
+            Self::IsoCircleUndefined => f.write_str("the source's iso across the side orients no circle"),
             Self::IsoCurveKindNotLiftable => f.write_str("the iso curve's kind cannot be lifted"),
-            Self::KnotsAndContinuitiesDisagree { knots, continuities } => write!(
-                f,
-                "the knots and their continuities disagree: {knots} knots, {continuities} continuities"
-            ),
-            Self::LeanNotFinite => {
-                f.write_str("the lean's slope, neutral height or radius is not finite")
+            Self::KnotsAndContinuitiesDisagree { knots, continuities } => {
+                write!(f, "the knots and their continuities disagree: {knots} knots, {continuities} continuities")
             }
-            Self::LineCrossingSingular => {
-                f.write_str("the line's crossing with the plane is singular to solve for")
-            }
+            Self::LeanNotFinite => f.write_str("the lean's slope, neutral height or radius is not finite"),
+            Self::LineCrossingSingular => f.write_str("the line's crossing with the plane is singular to solve for"),
             Self::LineDirectionZero => f.write_str("the line direction is the zero vector"),
-            Self::LineSearchNormUnsigned => {
-                f.write_str("the error norm is an absolute norm, which cannot change sign")
-            }
-            Self::LineSearchNotBracketed => {
-                f.write_str("the error norm does not change sign over the step")
-            }
+            Self::LineSearchNormUnsigned => f.write_str("the error norm is an absolute norm, which cannot change sign"),
+            Self::LineSearchNotBracketed => f.write_str("the error norm does not change sign over the step"),
             Self::MergedRangeReversed { start, end } => {
                 write!(f, "a merged solution range is reversed: from {start} to {end}")
             }
             Self::Missing(what) => write!(f, "{what} is missing"),
             Self::NetNotCertified => f.write_str("the blend face's net is not proved within its bound of its definition"),
             Self::NoBSplineForm => f.write_str("the surface is of a kind with no B-spline form"),
-            Self::NoCommonEllipsePlane => {
-                f.write_str("the boundary curves are not all ellipses with a common plane")
-            }
-            Self::NoContinuousDomain => {
-                f.write_str("a segment has no surface domain at least C1 around it")
-            }
-            Self::NoControlPoints => {
-                f.write_str("the B-spline surface's control points could not be read")
-            }
+            Self::NoCommonEllipsePlane => f.write_str("the boundary curves are not all ellipses with a common plane"),
+            Self::NoContinuousDomain => f.write_str("a segment has no surface domain at least C1 around it"),
+            Self::NoControlPoints => f.write_str("the B-spline surface's control points could not be read"),
             Self::NoInputStream => f.write_str("the database has no input stream"),
             Self::NoNonsingularStepoff => f.write_str("neither direction gives a nonsingular stepoff"),
             Self::NoNormal => f.write_str("the surface has no normal at the point"),
             Self::NoNurb => f.write_str("the surface has no NURB form"),
-            Self::NoParameterDirection => {
-                f.write_str("the direction has no direction in the surface's parameters")
-            }
-            Self::NoPolarConverter => {
-                f.write_str("the surface of revolution has no polar converter circle")
-            }
+            Self::NoParameterDirection => f.write_str("the direction has no direction in the surface's parameters"),
+            Self::NoPolarConverter => f.write_str("the surface of revolution has no polar converter circle"),
             Self::NoRoughGuess => f.write_str("no rough guess was found"),
             Self::NoSurfaceGiven => f.write_str("the evaluator has no surface"),
-            Self::NoTangentTowardDirection => {
-                f.write_str("every sample tangent points away from the direction")
-            }
+            Self::NoTangentTowardDirection => f.write_str("every sample tangent points away from the direction"),
             Self::NoVolumeInverse => f.write_str("the volume's inversion found no point"),
             Self::NodeHasChildren => f.write_str("the node already has children"),
             Self::NodeHasNoSurface => f.write_str("the node has no surface"),
             Self::NodeNotSurfaceNode => f.write_str("the node is not a surface node"),
             Self::NormalsCancel => f.write_str("the normals around the singularity sum to zero"),
-            Self::NotACylinder => {
-                f.write_str("the surface is not a cylinder with a positive radius")
-            }
+            Self::NotACylinder => f.write_str("the surface is not a cylinder with a positive radius"),
             Self::NothingLifted => f.write_str("no segment was lifted"),
-            Self::NurbAxesParallel => {
-                f.write_str("the NURB's u and v directions are parallel at its origin")
-            }
-            Self::NurbEvaluationFailed => {
-                f.write_str("the evaluation of the surface's NURB form failed")
-            }
+            Self::NurbAxesParallel => f.write_str("the NURB's u and v directions are parallel at its origin"),
+            Self::NurbEvaluationFailed => f.write_str("the evaluation of the surface's NURB form failed"),
             Self::NurbNotAnalytic { check } => {
                 write!(f, "the NURB is not of the analytic kind: {check}")
             }
@@ -1252,109 +1150,62 @@ impl core::fmt::Display for SurfaceFailure {
             Self::OffsetNestedTooDeep => f.write_str("the base of the offset surface's base is an offset surface"),
             Self::PlanarMaximumDomainInvalid => f.write_str("invalid planar UV domain"),
             Self::PlanarMaximumDistanceNotFinite => f.write_str("nonfinite planar distance"),
-            Self::OperationNotTaken => {
-                f.write_str("the solve operation is not one the routine takes")
-            }
+            Self::OperationNotTaken => f.write_str("the solve operation is not one the routine takes"),
             Self::ParallelNormals => f.write_str("the surface normals are parallel"),
-            Self::ParameterOutsideGenerator => {
-                f.write_str("the generator parameter is outside the generator's interval")
-            }
+            Self::ParameterOutsideGenerator => f.write_str("the generator parameter is outside the generator's interval"),
             Self::ParameterOutsideInterval { param } => {
                 write!(f, "the parameter {param} lies in none of the curve's segments")
             }
-            Self::PlainVolume => f.write_str(
-                "a plain volume has no code for this; only the derived volumes do",
-            ),
-            Self::PlaneCanvasNotFinite => {
-                f.write_str("the analytic plane's bounding canvas is not finite")
-            }
-            Self::PlaneOffsetDisplacementNotFinite => {
-                f.write_str("offset displacement must be finite")
-            }
-            Self::PlaneTangentUnmeasurable => {
-                f.write_str("the transformed plane's tangents are outside what the kernel resolves")
-            }
-            Self::PlanesLineNearlySingular => {
-                f.write_str("the planes' line is nearly singular to solve for")
-            }
-            Self::PointDoesNotDrop => {
-                f.write_str("the curve point does not drop onto the surface")
-            }
-            Self::PointInBendSingularity => {
-                f.write_str("the point lies within the bend's singularity")
-            }
+            Self::PlainVolume => f.write_str("a plain volume has no code for this; only the derived volumes do"),
+            Self::PlaneCanvasNotFinite => f.write_str("the analytic plane's bounding canvas is not finite"),
+            Self::PlaneOffsetDisplacementNotFinite => f.write_str("offset displacement must be finite"),
+            Self::PlaneTangentUnmeasurable => f.write_str("the transformed plane's tangents are outside what the kernel resolves"),
+            Self::PlanesLineNearlySingular => f.write_str("the planes' line is nearly singular to solve for"),
+            Self::PointDoesNotDrop => f.write_str("the curve point does not drop onto the surface"),
+            Self::PointInBendSingularity => f.write_str("the point lies within the bend's singularity"),
             Self::PointNotOnGenerator => f.write_str("the point is not on the generator curve"),
             Self::PointOffSurface => f.write_str("the point is off the surface"),
             Self::PointOnAxis => f.write_str("a point the construction turns about is on the axis"),
-            Self::PointOutsideGivenDomain { point: [x, y, z] } => write!(
-                f,
-                "the point ({x}, {y}, {z}) is outside the given parameter domain"
-            ),
+            Self::PointOutsideGivenDomain { point: [x, y, z] } => write!(f, "the point ({x}, {y}, {z}) is outside the given parameter domain"),
             Self::PointOutsideSweep => f.write_str("the point is outside the sweep"),
-            Self::PointOutsideVolumeDomain { point: [x, y, z] } => write!(
-                f,
-                "the point ({x}, {y}, {z}) is outside the volume's parameter domain"
-            ),
+            Self::PointOutsideVolumeDomain { point: [x, y, z] } => write!(f, "the point ({x}, {y}, {z}) is outside the volume's parameter domain"),
             Self::PointsDoNotTurnOneWay => f.write_str("the three points do not turn one way"),
-            Self::PolarConversionImpossible => {
-                f.write_str("the surface of revolution has no polar conversion")
-            }
-            Self::PseudoBoxOutsideDomain => {
-                f.write_str("the pseudo box maps outside the in-space domain")
-            }
+            Self::PolarConversionImpossible => f.write_str("the surface of revolution has no polar conversion"),
+            Self::PseudoBoxOutsideDomain => f.write_str("the pseudo box maps outside the in-space domain"),
             Self::RadiusNotPositive => f.write_str("the radius is not positive"),
             Self::RecordDoesNotRebuild => f.write_str("the face's procedural blend record does not rebuild"),
             Self::RecursionPastBound { bound } => {
                 write!(f, "the local intersection recursed past its depth bound {bound}")
             }
-            Self::ReferencePointOnBoundary => {
-                f.write_str("the reference curve point lies on the boundary curve")
-            }
+            Self::ReferencePointOnBoundary => f.write_str("the reference curve point lies on the boundary curve"),
             Self::RevolutionArcOutOfRange => f.write_str("an arc of the surface of revolution or its parameter length is out of range"),
             Self::RevolutionAxisDegenerate => f.write_str("the axis of the surface of revolution has no direction"),
             Self::RotationSenseUndefined => f.write_str("the end rows give no sense to turn about the axis"),
             Self::ScaleNotUniform => f.write_str("an analytic surface takes only a uniform scale"),
             // The phrase the site reported before it was named, kept word for word. The
             // bounds stay in the fields.
-            Self::SingularBoundaryNotPole { .. } => f.write_str(
-                "a point of the singular boundary is nearer the test point than the point found: the boundary is not a pole",
-            ),
-            Self::SingularPoint => {
-                f.write_str("the surface has no normal or its fundamental forms degenerate")
+            Self::SingularBoundaryNotPole { .. } => {
+                f.write_str("a point of the singular boundary is nearer the test point than the point found: the boundary is not a pole")
             }
+            Self::SingularPoint => f.write_str("the surface has no normal or its fundamental forms degenerate"),
             Self::SolveCacheNotMade => f.write_str("the solve's cache or its tree could not be made"),
-            Self::SolverSurfaceNotBSpline => {
-                f.write_str("the solver's surface is not a B-spline surface")
-            }
+            Self::SolverSurfaceNotBSpline => f.write_str("the solver's surface is not a B-spline surface"),
             Self::SolverWithout { part } => write!(f, "the solver lacks {part}"),
             Self::StepWithoutBase => f.write_str("the step surface has no base surface"),
             Self::SurfaceCacheHasNoTree => f.write_str("the surface cache given has no tree"),
             Self::SurfaceCacheNotBuilt => f.write_str("the surface's cache could not be made"),
-            Self::SurfaceCacheTreeNotBuilt => {
-                f.write_str("the surface cache's tree could not be built")
-            }
+            Self::SurfaceCacheTreeNotBuilt => f.write_str("the surface cache's tree could not be built"),
             Self::SurfaceNotBSplineKind => f.write_str("the surface is not of a B-spline kind"),
             Self::SurfaceWithoutGenerator => f.write_str("the surface has no generator curve"),
-            Self::TangentAlongNormal => {
-                f.write_str("the curve tangent is along the surface normal")
-            }
-            Self::ToleranceNotADistance => {
-                f.write_str("the on-axis tolerance is not a finite, non-negative distance")
-            }
-            Self::TooFewKnots { knots } => write!(
-                f,
-                "the knot vector has {knots} distinct knots, fewer than two"
-            ),
+            Self::TangentAlongNormal => f.write_str("the curve tangent is along the surface normal"),
+            Self::ToleranceNotADistance => f.write_str("the on-axis tolerance is not a finite, non-negative distance"),
+            Self::TooFewKnots { knots } => write!(f, "the knot vector has {knots} distinct knots, fewer than two"),
             Self::TooFewSolverVariables { needed } => {
                 write!(f, "the solver was given fewer than {needed} variables")
             }
-            Self::TooFewUniqueKnots => {
-                f.write_str("the surface has fewer than two unique knots in the other direction")
-            }
+            Self::TooFewUniqueKnots => f.write_str("the surface has fewer than two unique knots in the other direction"),
             Self::TreeNotOfSurfaceCache => f.write_str("the tree is not owned by a surface cache"),
-            Self::TrimDomainOutside => {
-                f.write_str("the trim domain is not inside the surface's natural domain")
-            }
+            Self::TrimDomainOutside => f.write_str("the trim domain is not inside the surface's natural domain"),
             Self::TrimmedCacheHasNoFace => f.write_str("the trimmed surface cache has no face"),
             Self::UnknownSurfaceType { code } => {
                 write!(f, "the surface type {code} is not one the reader knows")
@@ -1362,32 +1213,15 @@ impl core::fmt::Display for SurfaceFailure {
             Self::UnknownVolumeType { volume_type } => {
                 write!(f, "the volume type {volume_type} is unknown")
             }
-            Self::UnsupportedCacheKind => {
-                f.write_str("the surface cache's kind does not support the operation")
-            }
-            Self::UnsupportedSolverOperation => {
-                f.write_str("the solver's operation gets no help from this step")
-            }
-            Self::UnsupportedSurfaceKind => {
-                f.write_str("the surface's kind does not support the operation")
-            }
-            Self::UnsupportedTangencyType => {
-                f.write_str("the tangency type has no derivative surface")
-            }
-            Self::VectorNotDropped => {
-                f.write_str("the vector does not drop onto the tangent plane")
-            }
-            Self::WallTrimRailKnotsIncompatible => {
-                f.write_str("wall trim requires a finite space curve knot vector")
-            }
+            Self::UnsupportedCacheKind => f.write_str("the surface cache's kind does not support the operation"),
+            Self::UnsupportedSolverOperation => f.write_str("the solver's operation gets no help from this step"),
+            Self::UnsupportedSurfaceKind => f.write_str("the surface's kind does not support the operation"),
+            Self::UnsupportedTangencyType => f.write_str("the tangency type has no derivative surface"),
+            Self::VectorNotDropped => f.write_str("the vector does not drop onto the tangent plane"),
+            Self::WallTrimRailKnotsIncompatible => f.write_str("wall trim requires a finite space curve knot vector"),
             Self::ZeroLengthTangent => f.write_str("a tangent has zero length"),
-            Self::ZeroStepOutsideDomain => {
-                f.write_str("the guess is outside the domain and the step is zero")
-            }
-            Self::ZeroVolumeTangent { length_squared } => write!(
-                f,
-                "a volume tangent has zero length (its squared length is {length_squared:e})"
-            ),
+            Self::ZeroStepOutsideDomain => f.write_str("the guess is outside the domain and the step is zero"),
+            Self::ZeroVolumeTangent { length_squared } => write!(f, "a volume tangent has zero length (its squared length is {length_squared:e})"),
         }
     }
 }
@@ -1403,11 +1237,7 @@ impl crate::SolidError {
     /// is still missing after `made`, the result of the call that was to make it: its
     /// error, when it failed, is the cause.
     #[must_use]
-    pub(crate) fn surface_nurb_not_made(
-        operation: &'static str,
-        status: i32,
-        made: Result<(), Self>,
-    ) -> Self {
+    pub(crate) fn surface_nurb_not_made(operation: &'static str, status: i32, made: Result<(), Self>) -> Self {
         let failure = Failure::new(operation, SurfaceFailure::NurbNotMade).with_status(status);
         match made {
             Err(e) => failure.caused_by(e),
@@ -1433,8 +1263,8 @@ impl crate::SolidError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::EntityRef;
     use crate::SolidError;
+    use crate::error::EntityRef;
 
     /// The causes that took their class from their status have it whatever status they are
     /// recorded with (#21871).
@@ -1445,10 +1275,7 @@ mod tests {
             (SurfaceFailure::AsItselfWeightNotPositive, ErrorKind::Failed),
             (SurfaceFailure::DirectrixNotFound, ErrorKind::Failed),
             (SurfaceFailure::EllipseBoundsNotCertified, ErrorKind::Failed),
-            (
-                SurfaceFailure::EllipsesNotOnOneExactPlane,
-                ErrorKind::Failed,
-            ),
+            (SurfaceFailure::EllipsesNotOnOneExactPlane, ErrorKind::Failed),
             (SurfaceFailure::EvaluationFailedBefore, ErrorKind::Failed),
             (SurfaceFailure::ExtensionNotMadeInBracket, ErrorKind::Failed),
             (SurfaceFailure::ExtensionSpanNotPositive, ErrorKind::Failed),
@@ -1463,18 +1290,12 @@ mod tests {
             (SurfaceFailure::NetNotCertified, ErrorKind::Failed),
             (SurfaceFailure::NoCommonEllipsePlane, ErrorKind::Failed),
             (SurfaceFailure::NoNonsingularStepoff, ErrorKind::Failed),
-            (
-                SurfaceFailure::OffSurface("x"),
-                ErrorKind::NotWithinTolerance,
-            ),
+            (SurfaceFailure::OffSurface("x"), ErrorKind::NotWithinTolerance),
             (SurfaceFailure::OutsideDomain("x"), ErrorKind::OutsideDomain),
             (SurfaceFailure::PlaneCanvasNotFinite, ErrorKind::Failed),
             (SurfaceFailure::PlanesLineNearlySingular, ErrorKind::Failed),
             (SurfaceFailure::PointNotOnGenerator, ErrorKind::Failed),
-            (
-                SurfaceFailure::PointOffSurface,
-                ErrorKind::NotWithinTolerance,
-            ),
+            (SurfaceFailure::PointOffSurface, ErrorKind::NotWithinTolerance),
             (SurfaceFailure::PointOnAxis, ErrorKind::Failed),
             (SurfaceFailure::RevolutionArcOutOfRange, ErrorKind::Failed),
             (SurfaceFailure::RevolutionAxisDegenerate, ErrorKind::Failed),
@@ -1489,24 +1310,14 @@ mod tests {
             (SurfaceFailure::Failed("x"), SM_ERR),
             (SurfaceFailure::Missing("x"), SM_ERR_NULL_POINTER),
             (SurfaceFailure::InvalidValue("x"), SM_ERR_INVALID_INPUT),
-            (
-                SurfaceFailure::PlaneOffsetDisplacementNotFinite,
-                SM_ERR_INVALID_INPUT,
-            ),
-            (
-                SurfaceFailure::WallTrimRailKnotsIncompatible,
-                SM_ERR_INVALID_INPUT,
-            ),
+            (SurfaceFailure::PlaneOffsetDisplacementNotFinite, SM_ERR_INVALID_INPUT),
+            (SurfaceFailure::WallTrimRailKnotsIncompatible, SM_ERR_INVALID_INPUT),
             (SurfaceFailure::OutsideDomain("x"), SM_ERR_OUTSIDE_OF_DOMAIN),
             (SurfaceFailure::OffSurface("x"), SM_ERR_NOT_WITHIN_TOLERANCE),
         ];
         for (failure, code) in cases {
             let typed = SolidError::surface("surface::op", failure);
-            let before = SolidError::Upstream {
-                operation: "surface::op",
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: "surface::op", code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -1515,36 +1326,18 @@ mod tests {
             assert_eq!(typed.entity(), before.entity(), "{failure:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled()
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
             assert_eq!(typed.surface_failure(), Some(&failure));
         }
         assert_eq!(
-            SolidError::surface(
-                "surface::op",
-                SurfaceFailure::Missing("the surface's cache")
-            )
-            .to_string(),
+            SolidError::surface("surface::op", SurfaceFailure::Missing("the surface's cache")).to_string(),
             "surface::op: the surface's cache is missing"
         );
         assert_eq!(
-            SolidError::surface(
-                "surface::op",
-                SurfaceFailure::Failed("the generator has no NURB form")
-            )
-            .to_string(),
+            SolidError::surface("surface::op", SurfaceFailure::Failed("the generator has no NURB form")).to_string(),
             "surface::op: the generator has no NURB form"
         );
-        assert_eq!(
-            SolidError::surface(
-                "surface::op",
-                SurfaceFailure::OffSurface("the point is off")
-            )
-            .to_string(),
-            "surface::op: the point is off"
-        );
+        assert_eq!(SolidError::surface("surface::op", SurfaceFailure::OffSurface("the point is off")).to_string(), "surface::op: the point is off");
         assert_eq!(SolidError::sm_err("surface::op").surface_failure(), None);
     }
 
@@ -1554,100 +1347,31 @@ mod tests {
     fn the_surface_evaluation_causes_keep_their_status_with_their_class() {
         use ErrorKind as K;
         let cases = [
-            (
-                SurfaceFailure::DerivativeOrderTooHigh { max: 3 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (SurfaceFailure::DerivativeOrderTooHigh { max: 3 }, SM_ERR, K::InvalidInput),
             (SurfaceFailure::NoNurb, SM_ERR_NULL_POINTER, K::InvalidInput),
             (SurfaceFailure::UnsupportedCacheKind, SM_ERR, K::Unsupported),
-            (
-                SurfaceFailure::SurfaceCacheNotBuilt,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-            ),
-            (
-                SurfaceFailure::SurfaceCacheTreeNotBuilt,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-            ),
-            (
-                SurfaceFailure::SurfaceCacheHasNoTree,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::CurveCacheNotBuilt,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-            ),
-            (
-                SurfaceFailure::CurveCacheTreeNotBuilt,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-            ),
-            (
-                SurfaceFailure::ApproximationNotConverged {
-                    achieved: 2e-3,
-                    tolerance: 1e-3,
-                },
-                SM_ERR,
-                K::StageFailed,
-            ),
-            (
-                SurfaceFailure::ParameterOutsideInterval { param: 2.0 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (SurfaceFailure::SurfaceCacheNotBuilt, SM_ERR_NULL_POINTER, K::Failed),
+            (SurfaceFailure::SurfaceCacheTreeNotBuilt, SM_ERR_NULL_POINTER, K::Failed),
+            (SurfaceFailure::SurfaceCacheHasNoTree, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (SurfaceFailure::CurveCacheNotBuilt, SM_ERR_NULL_POINTER, K::Failed),
+            (SurfaceFailure::CurveCacheTreeNotBuilt, SM_ERR_NULL_POINTER, K::Failed),
+            (SurfaceFailure::ApproximationNotConverged { achieved: 2e-3, tolerance: 1e-3 }, SM_ERR, K::StageFailed),
+            (SurfaceFailure::ParameterOutsideInterval { param: 2.0 }, SM_ERR, K::InvalidInput),
             (SurfaceFailure::ZeroLengthTangent, SM_ERR, K::Degenerate),
             (SurfaceFailure::NoNormal, SM_ERR, K::Degenerate),
             (SurfaceFailure::ParallelNormals, SM_ERR, K::Degenerate),
-            (
-                SurfaceFailure::NormalsCancel,
-                SM_ERR_INVALID_INPUT,
-                K::Degenerate,
-            ),
+            (SurfaceFailure::NormalsCancel, SM_ERR_INVALID_INPUT, K::Degenerate),
             (SurfaceFailure::TangentAlongNormal, SM_ERR, K::Degenerate),
-            (
-                SurfaceFailure::TooFewSolverVariables { needed: 2 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::InputNotGiven {
-                    what: SolveInput::Plane,
-                },
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::TrimmedCacheHasNoFace,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::EndPointOutsideDomain,
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (SurfaceFailure::TooFewSolverVariables { needed: 2 }, SM_ERR, K::InvalidInput),
+            (SurfaceFailure::InputNotGiven { what: SolveInput::Plane }, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (SurfaceFailure::TrimmedCacheHasNoFace, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (SurfaceFailure::EndPointOutsideDomain, SM_ERR, K::InvalidInput),
             (SurfaceFailure::TooFewUniqueKnots, SM_ERR, K::Degenerate),
-            (
-                SurfaceFailure::UnsupportedTangencyType,
-                SM_ERR,
-                K::Unsupported,
-            ),
-            (
-                SurfaceFailure::InvalidDerivativeSurface,
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (SurfaceFailure::UnsupportedTangencyType, SM_ERR, K::Unsupported),
+            (SurfaceFailure::InvalidDerivativeSurface, SM_ERR, K::InvalidInput),
             (SurfaceFailure::PointDoesNotDrop, SM_ERR, K::Failed),
             (SurfaceFailure::NoParameterDirection, SM_ERR, K::Failed),
-            (
-                SurfaceFailure::ReferencePointOnBoundary,
-                SM_ERR,
-                K::Degenerate,
-            ),
+            (SurfaceFailure::ReferencePointOnBoundary, SM_ERR, K::Degenerate),
             (SurfaceFailure::NoTangentTowardDirection, SM_ERR, K::Failed),
             (SurfaceFailure::AtPole, SM_ERR, K::Unsupported),
         ];
@@ -1662,21 +1386,12 @@ mod tests {
             assert!(!typed.to_string().is_empty());
         }
         assert_eq!(
-            SolidError::surface(
-                "surface::op",
-                SurfaceFailure::InputNotGiven {
-                    what: SolveInput::TargetDistance
-                }
-            )
-            .to_string(),
+            SolidError::surface("surface::op", SurfaceFailure::InputNotGiven { what: SolveInput::TargetDistance }).to_string(),
             "surface::op: the target distance was not given"
         );
         // a cache failure's defect-ness follows its cause
-        let defect =
-            SolidError::surface("surface::inner", SurfaceFailure::Defect { why: "the step" });
-        let chained = Failure::new("surface::op", SurfaceFailure::SurfaceCacheNotBuilt)
-            .caused_by(defect)
-            .into_error();
+        let defect = SolidError::surface("surface::inner", SurfaceFailure::Defect { why: "the step" });
+        let chained = Failure::new("surface::op", SurfaceFailure::SurfaceCacheNotBuilt).caused_by(defect).into_error();
         assert!(chained.is_defect());
         assert_eq!(chained.sm_status(), Some(SM_ERR_NULL_POINTER));
     }
@@ -1688,49 +1403,17 @@ mod tests {
     #[test]
     fn the_extend_volume_and_blend_samples_keep_their_upstream_answers() {
         let samples = [
-            (
-                "surface::extend::analytic::analytic_extended_sides",
-                SurfaceFailure::Failed("the joint is not an interior knot"),
-                SM_ERR,
-            ),
-            (
-                "surface::extend::ball",
-                SurfaceFailure::Failed("the B-spline surface has no NURB"),
-                SM_ERR,
-            ),
-            (
-                "surface::volume::p1::Volume::copy",
-                SurfaceFailure::Failed("a plain volume cannot be copied"),
-                SM_ERR,
-            ),
-            (
-                "surface::srf_in_volume",
-                SurfaceFailure::Failed("the volume's inversion failed"),
-                SM_ERR,
-            ),
-            (
-                "surface::procedural_blend::ProceduralBlend::read_from_db",
-                SurfaceFailure::Missing("the input stream"),
-                SM_ERR_NULL_POINTER,
-            ),
-            (
-                "surface::trim_srf_cache::TrimSrfCache::build_tree_with_face",
-                SurfaceFailure::DisjointFaceDomain,
-                SM_ERR_INVALID_INPUT,
-            ),
-            (
-                "surface::side",
-                SurfaceFailure::Failed("the iso curve has no NURB"),
-                SM_ERR,
-            ),
+            ("surface::extend::analytic::analytic_extended_sides", SurfaceFailure::Failed("the joint is not an interior knot"), SM_ERR),
+            ("surface::extend::ball", SurfaceFailure::Failed("the B-spline surface has no NURB"), SM_ERR),
+            ("surface::volume::p1::Volume::copy", SurfaceFailure::Failed("a plain volume cannot be copied"), SM_ERR),
+            ("surface::srf_in_volume", SurfaceFailure::Failed("the volume's inversion failed"), SM_ERR),
+            ("surface::procedural_blend::ProceduralBlend::read_from_db", SurfaceFailure::Missing("the input stream"), SM_ERR_NULL_POINTER),
+            ("surface::trim_srf_cache::TrimSrfCache::build_tree_with_face", SurfaceFailure::DisjointFaceDomain, SM_ERR_INVALID_INPUT),
+            ("surface::side", SurfaceFailure::Failed("the iso curve has no NURB"), SM_ERR),
         ];
         for (operation, failure, code) in samples {
             let typed = SolidError::surface(operation, failure);
-            let before = SolidError::Upstream {
-                operation,
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation, code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{typed:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{typed:?}");
             assert_eq!(typed.kind(), before.kind(), "{typed:?}");
@@ -1741,17 +1424,8 @@ mod tests {
         }
         // the re-certification refusal keeps the face the bare status named
         let face = EntityRef::Face(crate::topology::FaceId::from_index(3));
-        let typed = Failure::new(
-            "surface::procedural_blend::recertify_faces",
-            SurfaceFailure::NetNotCertified,
-        )
-        .at(face)
-        .into_error();
-        let before = SolidError::Upstream {
-            operation: "surface::procedural_blend::recertify_faces",
-            code: SM_ERR,
-            entity: Some(face),
-        };
+        let typed = Failure::new("surface::procedural_blend::recertify_faces", SurfaceFailure::NetNotCertified).at(face).into_error();
+        let before = SolidError::Upstream { operation: "surface::procedural_blend::recertify_faces", code: SM_ERR, entity: Some(face) };
         assert_eq!(typed.sm_status(), before.sm_status());
         assert_eq!(typed.upstream_status(), Some(SM_ERR));
         assert_eq!(typed.kind(), before.kind());
@@ -1766,99 +1440,23 @@ mod tests {
     fn the_solver_causes_keep_their_status_and_say_their_class() {
         let op = "surface::op";
         let cases: [(SurfaceFailure, i32, ErrorKind); 17] = [
-            (
-                SurfaceFailure::SolverWithout {
-                    part: SolverPart::SurfaceCache,
-                },
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::SolveCacheNotMade,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::LineDirectionZero,
-                SM_ERR_INVALID_INPUT,
-                ErrorKind::InvalidInput,
-            ),
+            (SurfaceFailure::SolverWithout { part: SolverPart::SurfaceCache }, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SurfaceFailure::SolveCacheNotMade, SM_ERR_NULL_POINTER, ErrorKind::Failed),
+            (SurfaceFailure::LineDirectionZero, SM_ERR_INVALID_INPUT, ErrorKind::InvalidInput),
             (SurfaceFailure::EmptyDomain, SM_ERR, ErrorKind::InvalidInput),
-            (
-                SurfaceFailure::BlendDefinitionNotFromBoundary,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::BlendSurfaceNotMade,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::MergedRangeReversed {
-                    start: 1.0,
-                    end: 0.5,
-                },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::KnotsAndContinuitiesDisagree {
-                    knots: 3,
-                    continuities: 4,
-                },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::DegenerateParameterNotFound,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::DistanceNotEnclosed,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::FartherThanGuess {
-                    found: 2.0,
-                    guess: 1.0,
-                },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::SingularBoundaryNotPole {
-                    boundary: 1.0,
-                    found: 2.0,
-                },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::RecursionPastBound { bound: 16 },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::IsoCurveKindNotLiftable,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SurfaceFailure::NoContinuousDomain,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
+            (SurfaceFailure::BlendDefinitionNotFromBoundary, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::BlendSurfaceNotMade, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::MergedRangeReversed { start: 1.0, end: 0.5 }, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::KnotsAndContinuitiesDisagree { knots: 3, continuities: 4 }, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::DegenerateParameterNotFound, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::DistanceNotEnclosed, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::FartherThanGuess { found: 2.0, guess: 1.0 }, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::SingularBoundaryNotPole { boundary: 1.0, found: 2.0 }, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::RecursionPastBound { bound: 16 }, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::IsoCurveKindNotLiftable, SM_ERR, ErrorKind::Unsupported),
+            (SurfaceFailure::NoContinuousDomain, SM_ERR, ErrorKind::Failed),
             (SurfaceFailure::NothingLifted, SM_ERR, ErrorKind::Failed),
-            (
-                SurfaceFailure::SolverWithout {
-                    part: SolverPart::CurveTree,
-                },
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
+            (SurfaceFailure::SolverWithout { part: SolverPart::CurveTree }, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::surface(op, failure);
@@ -1870,16 +1468,12 @@ mod tests {
             assert!(e.to_string().starts_with(op), "{e}");
         }
         // the site's status, through `with_status`, keeps the class
-        let e = Failure::new(op, SurfaceFailure::LineDirectionZero)
-            .with_status(SM_ERR)
-            .into_error();
+        let e = Failure::new(op, SurfaceFailure::LineDirectionZero).with_status(SM_ERR).into_error();
         assert_eq!(e.upstream_status(), Some(SM_ERR));
         assert_eq!(e.kind(), ErrorKind::InvalidInput);
         // a chained cause is kept
         let stage = SolidError::invalid_input("stage::op", "bad");
-        let e = Failure::new(op, SurfaceFailure::SolveCacheNotMade)
-            .caused_by(stage.clone())
-            .into_error();
+        let e = Failure::new(op, SurfaceFailure::SolveCacheNotMade).caused_by(stage.clone()).into_error();
         assert_eq!(e.upstream_status(), Some(SM_ERR_NULL_POINTER));
         assert_eq!(e.cause(), Some(&stage));
     }
@@ -1899,46 +1493,18 @@ mod tests {
     fn the_named_offset_and_blend_causes_keep_the_status_they_replaced() {
         use crate::error::ErrorKind as K;
         let cases = [
-            (
-                SurfaceFailure::BlendCurveNotBSpline,
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::BlendDefinitionUnreadable,
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::CurveDimensionTooLarge,
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (SurfaceFailure::BlendCurveNotBSpline, SM_ERR, K::InvalidInput),
+            (SurfaceFailure::BlendDefinitionUnreadable, SM_ERR, K::InvalidInput),
+            (SurfaceFailure::CurveDimensionTooLarge, SM_ERR, K::InvalidInput),
             (SurfaceFailure::NoBSplineForm, SM_ERR, K::Unsupported),
-            (
-                SurfaceFailure::DoesNotContinueAsItself,
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (SurfaceFailure::DoesNotContinueAsItself, SM_ERR, K::InvalidInput),
             (SurfaceFailure::OffsetNestedTooDeep, SM_ERR, K::InvalidInput),
-            (
-                SurfaceFailure::DerivativeOrderTooHigh { max: 3 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (SurfaceFailure::DerivativeOrderTooHigh { max: 3 }, SM_ERR, K::InvalidInput),
             (SurfaceFailure::BaseSurfaceNotOwned, SM_ERR, K::InvalidInput),
-            (
-                SurfaceFailure::RecordDoesNotRebuild,
-                SM_ERR_INVALID_INPUT,
-                K::InvalidInput,
-            ),
+            (SurfaceFailure::RecordDoesNotRebuild, SM_ERR_INVALID_INPUT, K::InvalidInput),
             (SurfaceFailure::NetNotCertified, SM_ERR, K::Failed),
             (SurfaceFailure::NoNormal, SM_ERR, K::Degenerate),
-            (
-                SurfaceFailure::SurfaceNotBSplineKind,
-                SM_ERR_NULL_POINTER,
-                K::Unsupported,
-            ),
+            (SurfaceFailure::SurfaceNotBSplineKind, SM_ERR_NULL_POINTER, K::Unsupported),
             (SurfaceFailure::InvertedPointOffOffset, SM_ERR, K::Failed),
             (SurfaceFailure::ExtensionTowardFailed, SM_ERR, K::Failed),
             (SurfaceFailure::RevolutionArcOutOfRange, SM_ERR, K::Failed),
@@ -1987,217 +1553,61 @@ mod tests {
     fn the_analytic_and_swept_causes_keep_their_status_and_say_their_class() {
         let op = "surface::op";
         let cases = [
-            (
-                SurfaceFailure::OperationNotTaken,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::LineCrossingSingular,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SurfaceFailure::PlanesLineNearlySingular,
-                SM_ERR_WARNING,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::ScaleNotUniform,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::TrimDomainOutside,
-                SM_ERR,
-                ErrorKind::OutsideDomain,
-            ),
-            (
-                SurfaceFailure::NurbAxesParallel,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SurfaceFailure::PlaneTangentUnmeasurable,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
+            (SurfaceFailure::OperationNotTaken, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::LineCrossingSingular, SM_ERR, ErrorKind::Degenerate),
+            (SurfaceFailure::PlanesLineNearlySingular, SM_ERR_WARNING, ErrorKind::Failed),
+            (SurfaceFailure::ScaleNotUniform, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::TrimDomainOutside, SM_ERR, ErrorKind::OutsideDomain),
+            (SurfaceFailure::NurbAxesParallel, SM_ERR, ErrorKind::Degenerate),
+            (SurfaceFailure::PlaneTangentUnmeasurable, SM_ERR, ErrorKind::Degenerate),
             (SurfaceFailure::NurbNotMade, SM_ERR, ErrorKind::Failed),
-            (
-                SurfaceFailure::NurbEvaluationFailed,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::RadiusNotPositive,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::SurfaceWithoutGenerator,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::DomainPastApex,
-                SM_ERR_INVALID_INPUT,
-                ErrorKind::OutsideDomain,
-            ),
-            (
-                SurfaceFailure::DerivativeOrderTooHigh { max: 3 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::DegenerateIsoCurve,
-                SM_ERR_INVALID_INPUT,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::NoPolarConverter,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Failed,
-            ),
+            (SurfaceFailure::NurbEvaluationFailed, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::RadiusNotPositive, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::SurfaceWithoutGenerator, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SurfaceFailure::DomainPastApex, SM_ERR_INVALID_INPUT, ErrorKind::OutsideDomain),
+            (SurfaceFailure::DerivativeOrderTooHigh { max: 3 }, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::DegenerateIsoCurve, SM_ERR_INVALID_INPUT, ErrorKind::InvalidInput),
+            (SurfaceFailure::NoPolarConverter, SM_ERR_NULL_POINTER, ErrorKind::Failed),
             (SurfaceFailure::NotACylinder, SM_ERR, ErrorKind::Unsupported),
-            (
-                SurfaceFailure::ConeClosesWithinSpan,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SurfaceFailure::LeanNotFinite,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::NurbNotAnalytic {
-                    check: AnalyticCheck::EndArcsTwisted,
-                },
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SurfaceFailure::PointNotOnGenerator,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::GeneratorNotPerpendicular,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
+            (SurfaceFailure::ConeClosesWithinSpan, SM_ERR, ErrorKind::Degenerate),
+            (SurfaceFailure::LeanNotFinite, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::NurbNotAnalytic { check: AnalyticCheck::EndArcsTwisted }, SM_ERR, ErrorKind::Unsupported),
+            (SurfaceFailure::PointNotOnGenerator, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::GeneratorNotPerpendicular, SM_ERR, ErrorKind::Unsupported),
             (SurfaceFailure::DirectrixNotFound, SM_ERR, ErrorKind::Failed),
-            (
-                SurfaceFailure::ToleranceNotADistance,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::GeneratorOnAxis,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::ParameterOutsideGenerator,
-                SM_ERR,
-                ErrorKind::OutsideDomain,
-            ),
+            (SurfaceFailure::ToleranceNotADistance, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::GeneratorOnAxis, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::ParameterOutsideGenerator, SM_ERR, ErrorKind::OutsideDomain),
             (SurfaceFailure::AngleNotMeasured, SM_ERR, ErrorKind::Failed),
-            (
-                SurfaceFailure::PointOffSurface,
-                SM_ERR_NOT_WITHIN_TOLERANCE,
-                ErrorKind::NotWithinTolerance,
-            ),
-            (
-                SurfaceFailure::PointOutsideSweep,
-                SM_ERR_OUTSIDE_OF_DOMAIN,
-                ErrorKind::OutsideDomain,
-            ),
-            (
-                SurfaceFailure::PolarConversionImpossible,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SurfaceFailure::GeneratorNotPlanar,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SurfaceFailure::CurveInversionFailed,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::InversionNotAnswered,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SurfaceFailure::UnknownSurfaceType { code: 7 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::ClassificationWithoutIntervals,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::TreeNotOfSurfaceCache,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::CacheWithoutSurfaceHandle,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::EvaluationFailedBefore,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::NoSurfaceGiven,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
+            (SurfaceFailure::PointOffSurface, SM_ERR_NOT_WITHIN_TOLERANCE, ErrorKind::NotWithinTolerance),
+            (SurfaceFailure::PointOutsideSweep, SM_ERR_OUTSIDE_OF_DOMAIN, ErrorKind::OutsideDomain),
+            (SurfaceFailure::PolarConversionImpossible, SM_ERR, ErrorKind::Unsupported),
+            (SurfaceFailure::GeneratorNotPlanar, SM_ERR, ErrorKind::Unsupported),
+            (SurfaceFailure::CurveInversionFailed, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::InversionNotAnswered, SM_ERR, ErrorKind::Degenerate),
+            (SurfaceFailure::UnknownSurfaceType { code: 7 }, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::ClassificationWithoutIntervals, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::TreeNotOfSurfaceCache, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::CacheWithoutSurfaceHandle, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::EvaluationFailedBefore, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::NoSurfaceGiven, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
             (SurfaceFailure::EvaluationFailed, SM_ERR, ErrorKind::Failed),
-            (
-                SurfaceFailure::StepWithoutBase,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::CrossSectionValuesDisagree,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
+            (SurfaceFailure::StepWithoutBase, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::CrossSectionValuesDisagree, SM_ERR, ErrorKind::InvalidInput),
             (SurfaceFailure::SingularPoint, SM_ERR, ErrorKind::Degenerate),
             (SurfaceFailure::VectorNotDropped, SM_ERR, ErrorKind::Failed),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::surface(op, failure);
             assert_eq!(e.sm_status(), Some(status), "{failure:?}");
-            assert_eq!(
-                super::super::upstream_status(&e),
-                Some(status),
-                "{failure:?}"
-            );
+            assert_eq!(super::super::upstream_status(&e), Some(status), "{failure:?}");
             assert_eq!(e.kind(), kind, "{failure:?}");
             assert_eq!(e.operation(), op, "{failure:?}");
             assert_eq!(e.surface_failure(), Some(&failure));
             assert!(!e.is_defect() && !e.is_refusal(), "{failure:?}");
         }
         assert_eq!(
-            SolidError::surface(
-                op,
-                SurfaceFailure::NurbNotAnalytic {
-                    check: AnalyticCheck::HeightDegenerate
-                }
-            )
-            .to_string(),
+            SolidError::surface(op, SurfaceFailure::NurbNotAnalytic { check: AnalyticCheck::HeightDegenerate }).to_string(),
             "surface::op: the NURB is not of the analytic kind: its height is degenerate"
         );
         // a NURB not made keeps the site's status, and its make's defect decides the class
@@ -2219,44 +1629,14 @@ mod tests {
     fn the_named_extension_causes_keep_the_status_they_replaced() {
         use crate::error::ErrorKind as K;
         let cases = [
-            (
-                SurfaceFailure::ScaleNotUniform,
-                None,
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::NoNurb,
-                Some(SM_ERR),
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::CurveWithoutNurb,
-                None,
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::NoInputStream,
-                None,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                SurfaceFailure::BallDefinitionUnreadable,
-                None,
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (SurfaceFailure::ScaleNotUniform, None, SM_ERR, K::InvalidInput),
+            (SurfaceFailure::NoNurb, Some(SM_ERR), SM_ERR, K::InvalidInput),
+            (SurfaceFailure::CurveWithoutNurb, None, SM_ERR, K::InvalidInput),
+            (SurfaceFailure::NoInputStream, None, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (SurfaceFailure::BallDefinitionUnreadable, None, SM_ERR, K::InvalidInput),
             (SurfaceFailure::PointOnAxis, None, SM_ERR, K::Failed),
             (SurfaceFailure::IsoCircleUndefined, None, SM_ERR, K::Failed),
-            (
-                SurfaceFailure::ExtensionNotMadeInBracket,
-                None,
-                SM_ERR,
-                K::Failed,
-            ),
+            (SurfaceFailure::ExtensionNotMadeInBracket, None, SM_ERR, K::Failed),
         ];
         for (failure, status, code, kind) in cases {
             let mut f = Failure::new("surface::op", failure);
@@ -2271,10 +1651,7 @@ mod tests {
             assert_eq!(e.surface_failure(), Some(&failure));
             assert!(!e.is_defect(), "{failure:?}");
         }
-        assert_eq!(
-            SurfaceFailure::NoNurb.comparison_status(),
-            SM_ERR_NULL_POINTER
-        );
+        assert_eq!(SurfaceFailure::NoNurb.comparison_status(), SM_ERR_NULL_POINTER);
     }
 
     /// A reviewed defect is of class 127 with the status of the phrase cause it replaces,
@@ -2291,9 +1668,7 @@ mod tests {
             SM_ERR,
             &format!("{op}: stage_failed: {why}"),
         );
-        let missing = Failure::new(op, defect)
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error();
+        let missing = Failure::new(op, defect).with_status(SM_ERR_NULL_POINTER).into_error();
         super::super::tests::assert_defect(
             &missing,
             &SolidError::surface(op, SurfaceFailure::Missing("x")),
@@ -2312,62 +1687,26 @@ mod tests {
         use SurfaceFailure as F;
         let cases = [
             (F::UnsupportedCacheKind, SM_ERR, ErrorKind::Unsupported),
-            (
-                F::TrimmedCacheHasNoFace,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                F::SurfaceNotBSplineKind,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Unsupported,
-            ),
-            (
-                F::CurveNotBSplineKind,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Unsupported,
-            ),
+            (F::TrimmedCacheHasNoFace, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (F::SurfaceNotBSplineKind, SM_ERR_NULL_POINTER, ErrorKind::Unsupported),
+            (F::CurveNotBSplineKind, SM_ERR_NULL_POINTER, ErrorKind::Unsupported),
             (F::SolverSurfaceNotBSpline, SM_ERR, ErrorKind::Unsupported),
             (F::NoControlPoints, SM_ERR, ErrorKind::Failed),
             (F::PointsDoNotTurnOneWay, SM_ERR, ErrorKind::Degenerate),
-            (
-                F::CurvesNotCached,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
+            (F::CurvesNotCached, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
             (F::UnsupportedSurfaceKind, SM_ERR, ErrorKind::Unsupported),
-            (
-                F::FaceHasNoSurface,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                F::UnsupportedSolverOperation,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
+            (F::FaceHasNoSurface, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (F::UnsupportedSolverOperation, SM_ERR, ErrorKind::Unsupported),
             (F::NoRoughGuess, SM_ERR, ErrorKind::NotFound),
             (F::ZeroStepOutsideDomain, SM_ERR, ErrorKind::OutsideDomain),
             (F::LineSearchNormUnsigned, SM_ERR, ErrorKind::InvalidInput),
             (F::LineSearchNotBracketed, SM_ERR, ErrorKind::InvalidInput),
-            (
-                F::DisjointFaceDomain,
-                SM_ERR_INVALID_INPUT,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                F::EdgeuseHasNoTrimCurve,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
+            (F::DisjointFaceDomain, SM_ERR_INVALID_INPUT, ErrorKind::InvalidInput),
+            (F::EdgeuseHasNoTrimCurve, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
             (F::AltCachesFull, SM_ERR, ErrorKind::InvalidInput),
             (F::NodeNotSurfaceNode, SM_ERR, ErrorKind::InvalidInput),
             (F::NodeHasChildren, SM_ERR, ErrorKind::InvalidInput),
-            (
-                F::NodeHasNoSurface,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
+            (F::NodeHasNoSurface, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
         ];
         for (failure, code, kind) in cases {
             let typed = SolidError::surface("surface::op", failure);
@@ -2385,10 +1724,7 @@ mod tests {
         let caught = chained("surface::op", F::NoRoughGuess, cause);
         assert_eq!(caught.sm_status(), Some(SM_ERR));
         assert!(caught.is_status_answer());
-        assert_eq!(
-            caught.cause().and_then(SolidError::surface_failure),
-            Some(&F::NoRoughGuess)
-        );
+        assert_eq!(caught.cause().and_then(SolidError::surface_failure), Some(&F::NoRoughGuess));
         let port = SolidError::unported("x", "y");
         let kept = chained("surface::op", F::NoControlPoints, port.clone());
         assert_eq!(kept.sm_status(), Some(SM_ERR));
@@ -2404,67 +1740,19 @@ mod tests {
         let op = "surface::op";
         let analytic = |check| SurfaceFailure::NurbNotAnalytic { check };
         let cases = [
-            (
-                SurfaceFailure::ScaleNotUniform,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::NoNurb,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
+            (SurfaceFailure::ScaleNotUniform, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::NoNurb, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
             (SurfaceFailure::NurbNotMade, SM_ERR, ErrorKind::Failed),
-            (
-                SurfaceFailure::RadiusNotPositive,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::SurfaceWithoutGenerator,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SurfaceFailure::DerivativeOrderTooHigh { max: 3 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                analytic(AnalyticCheck::DegreeAndRationality),
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                analytic(AnalyticCheck::IsoCirclesNotOfKind),
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                analytic(AnalyticCheck::MeridianOnAxis),
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                analytic(AnalyticCheck::GeneratorDegenerate),
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SurfaceFailure::GeneratorNotMade,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::CentreHasNoParameters,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                SurfaceFailure::ConeBoundaryOnAxis,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
+            (SurfaceFailure::RadiusNotPositive, SM_ERR, ErrorKind::InvalidInput),
+            (SurfaceFailure::SurfaceWithoutGenerator, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SurfaceFailure::DerivativeOrderTooHigh { max: 3 }, SM_ERR, ErrorKind::InvalidInput),
+            (analytic(AnalyticCheck::DegreeAndRationality), SM_ERR, ErrorKind::Unsupported),
+            (analytic(AnalyticCheck::IsoCirclesNotOfKind), SM_ERR, ErrorKind::Unsupported),
+            (analytic(AnalyticCheck::MeridianOnAxis), SM_ERR, ErrorKind::Unsupported),
+            (analytic(AnalyticCheck::GeneratorDegenerate), SM_ERR, ErrorKind::Unsupported),
+            (SurfaceFailure::GeneratorNotMade, SM_ERR_NULL_POINTER, ErrorKind::Failed),
+            (SurfaceFailure::CentreHasNoParameters, SM_ERR, ErrorKind::Failed),
+            (SurfaceFailure::ConeBoundaryOnAxis, SM_ERR, ErrorKind::InvalidInput),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::surface(op, failure);
@@ -2493,7 +1781,7 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_surface_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("SurfaceFailure", "Failed"),
@@ -2543,11 +1831,7 @@ mod tests {
                 found.push((rel, reads));
             }
         }
-        let pinned: Vec<(String, usize)> =
-            PINNED.iter().map(|(f, n)| ((*f).to_owned(), *n)).collect();
-        assert_eq!(
-            found, pinned,
-            "status reads in the surface routines, by file"
-        );
+        let pinned: Vec<(String, usize)> = PINNED.iter().map(|(f, n)| ((*f).to_owned(), *n)).collect();
+        assert_eq!(found, pinned, "status reads in the surface routines, by file");
     }
 }

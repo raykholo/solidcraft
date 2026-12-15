@@ -67,22 +67,20 @@
 //! `3 γ(8p + 8) max |P_i|` per coordinate (ARGUED: a homogeneous de Boor sum of non-negative
 //! basis values, then one division).
 
-use super::polynomial_pieces::{
-    add_scaled, curve_taylor, inverse_factorial, magnitude, mul, range, stored_nurbs, zero, Poly,
-};
 use super::OP;
+use super::polynomial_pieces::{Poly, add_scaled, curve_taylor, inverse_factorial, magnitude, mul, range, stored_nurbs, zero};
+use crate::Result;
 use crate::blend::fillet_section::certificate::NurbsCurve;
 use crate::blend::fillet_section::interval::Ivl;
-use crate::blend::fillet_section::station::{ders_basis, knot, span, Nurbs};
+use crate::blend::fillet_section::station::{Nurbs, ders_basis, knot, span};
 use crate::curve::ellipse::Ellipse;
 use crate::geom::certificates::{self, Proof, Rigor};
 use crate::geom::content::{Content, ContentId, Digest};
-use crate::geom::tol::{context_zone_tol_3d, SmallTopoType};
+use crate::geom::tol::{SmallTopoType, context_zone_tol_3d};
 use crate::kernel::Kernel;
 use crate::math::det;
-use crate::math::{Vec3, EFF_ZERO, EFF_ZERO_DEG};
+use crate::math::{EFF_ZERO, EFF_ZERO_DEG, Vec3};
 use crate::surface::cone::Cone;
-use crate::Result;
 
 /// The deepest bisection of the sweep direction.
 const MAX_DEPTH: u32 = 60;
@@ -150,11 +148,7 @@ fn nearest(c: f64, [lo, hi]: [f64; 2]) -> f64 {
         return 0.0;
     }
     let r = (c - lo).rem_euclid(360.0);
-    let d = if r <= hi - lo {
-        0.0
-    } else {
-        (r - (hi - lo)).min(360.0 - r)
-    };
+    let d = if r <= hi - lo { 0.0 } else { (r - (hi - lo)).min(360.0 - r) };
     (d - s).max(0.0)
 }
 
@@ -204,9 +198,7 @@ impl HeightMap {
     /// The heights over `λ` in `lam`, enclosed.
     fn at(self, lam: Ivl) -> Ivl {
         match self {
-            Self::Affine { s0, n0, l, ls } => {
-                Ivl::from(s0) + (lam - Ivl::from(n0)) / Ivl::from(l) * Ivl::from(ls)
-            }
+            Self::Affine { s0, n0, l, ls } => Ivl::from(s0) + (lam - Ivl::from(n0)) / Ivl::from(l) * Ivl::from(ls),
             Self::Sign(s) => lam * Ivl::from(s),
         }
     }
@@ -261,10 +253,7 @@ enum Piece {
 /// the polar circle's knots a ulp apart cut it), whose span starts there; `None` where
 /// neither holds the piece.
 fn span_holding(n: &NurbsCurve, m: f64, [s0, s1]: [f64; 2]) -> Option<usize> {
-    [m, s0]
-        .into_iter()
-        .map(|x| span(&n.u, n.p, n.n, x))
-        .find(|&k| knot(&n.u, k as isize) <= s0 && s1 <= knot(&n.u, k as isize + 1))
+    [m, s0].into_iter().map(|x| span(&n.u, n.p, n.n, x)).find(|&k| knot(&n.u, k as isize) <= s0 && s1 <= knot(&n.u, k as isize + 1))
 }
 
 /// The data of the bound, taken once from the cone and the net.
@@ -322,23 +311,14 @@ fn formula_rounding(frame: [&[Ivl; 3]; 4], r0: f64, t: f64, big: f64, v: f64) ->
     let g3 = Ivl::from(gamma(3.0));
     let (r0, t, v) = (Ivl::from(r0.abs()), Ivl::from(t.abs()), Ivl::from(v));
     let radius = (r0 + t * v) * (Ivl::from(1.0) + g3);
-    let trig = Ivl::from(big) * pi() / Ivl::from(180.0) * Ivl::from(4.04 * U)
-        + Ivl::from(4.0 * U)
-        + Ivl::from(1.0e-300);
+    let trig = Ivl::from(big) * pi() / Ivl::from(180.0) * Ivl::from(4.04 * U) + Ivl::from(4.0 * U) + Ivl::from(1.0e-300);
     let mut sum = zero();
     for k in 0..3 {
         let get = |a: &[Ivl; 3]| Ivl::from(a.get(k).copied().unwrap_or_else(zero).mag());
         let (ok, xy, zk) = (get(o), get(x) + get(y), get(z));
-        sum = sum
-            + g8 * (ok + radius * xy + v * zk)
-            + g3 * (r0 + t * v) * xy
-            + radius * trig * xy * (Ivl::from(1.0) + g8);
+        sum = sum + g8 * (ok + radius * xy + v * zk) + g3 * (r0 + t * v) * xy + radius * trig * xy * (Ivl::from(1.0) + g8);
     }
-    if sum.is_finite() {
-        sum.hi
-    } else {
-        f64::INFINITY
-    }
+    if sum.is_finite() { sum.hi } else { f64::INFINITY }
 }
 
 /// The most degree [`cone_curve_gap_bound`] takes a Bézier piece of.
@@ -399,11 +379,8 @@ fn cone_bezier_piece_bound(ctx: &ConeCurveCtx, pts: &[[Ivl; 4]]) -> Option<f64> 
             // the control point's angle (degrees) and how far its enclosure may turn it:
             // asin(s / r) <= (π / 2) s / r, in degrees, and the atan2's and conversion's rounding
             let (mx, my) = (0.5 * (xi.lo + xi.hi), 0.5 * (yi.lo + yi.hi));
-            let r = (Ivl::from(mx) * Ivl::from(mx) + Ivl::from(my) * Ivl::from(my))
-                .sqrt()
-                .lo;
-            let spread =
-                (Ivl::from((xi.hi - xi.lo).max(0.0)) + Ivl::from((yi.hi - yi.lo).max(0.0))).hi;
+            let r = (Ivl::from(mx) * Ivl::from(mx) + Ivl::from(my) * Ivl::from(my)).sqrt().lo;
+            let spread = (Ivl::from((xi.hi - xi.lo).max(0.0)) + Ivl::from((yi.hi - yi.lo).max(0.0))).hi;
             if !(r > 0.0 && spread.is_finite() && 2.0 * spread < r) {
                 return None;
             }
@@ -450,11 +427,7 @@ fn cone_bezier_piece_bound(ctx: &ConeCurveCtx, pts: &[[Ivl; 4]]) -> Option<f64> 
         return None;
     }
     // N = c_x² + c_y² − (R0 W + t c_z)², in Bernstein form
-    let rw: Vec<Ivl> = w
-        .iter()
-        .zip(&cz)
-        .map(|(&wi, &zi)| r0v * wi + tv * zi)
-        .collect();
+    let rw: Vec<Ivl> = w.iter().zip(&cz).map(|(&wi, &zi)| r0v * wi + tv * zi).collect();
     let xx = super::bernstein_product(&cx, &cx)?;
     let yy = super::bernstein_product(&cy, &cy)?;
     let rr = super::bernstein_product(&rw, &rw)?;
@@ -468,25 +441,17 @@ fn cone_bezier_piece_bound(ctx: &ConeCurveCtx, pts: &[[Ivl; 4]]) -> Option<f64> 
             return None;
         }
         let ratio = (a + b - c) / d;
-        m = Some(m.map_or(ratio, |h: Ivl| {
-            Ivl::new(h.lo.min(ratio.lo), h.hi.max(ratio.hi))
-        }));
+        m = Some(m.map_or(ratio, |h: Ivl| Ivl::new(h.lo.min(ratio.lo), h.hi.max(ratio.hi))));
     }
     let m = m?;
     let rmin = Ivl::from(r_min);
     let below = (rmin * rmin + Ivl::from(m.lo)).lo;
-    let rho_min = if below > 0.0 {
-        Ivl::from(below).sqrt().lo
-    } else {
-        0.0
-    };
+    let rho_min = if below > 0.0 { Ivl::from(below).sqrt().lo } else { 0.0 };
     let radial = Ivl::from(m.mag()) / (rmin + Ivl::from(rho_min));
-    let clamped = Ivl::from(r_max) * Ivl::from(dx_deg) * pi() / Ivl::from(180.0)
-        + (Ivl::from(1.0) + Ivl::from(ctx.t.abs())) * Ivl::from(dv);
+    let clamped = Ivl::from(r_max) * Ivl::from(dx_deg) * pi() / Ivl::from(180.0) + (Ivl::from(1.0) + Ivl::from(ctx.t.abs())) * Ivl::from(dv);
     let v_mag = v_lo.abs().max(v_hi.abs());
     let rounding = formula_rounding([&ctx.o, ax, ay, az], ctx.r0, ctx.t, ctx.big, v_mag);
-    let bound =
-        ctx.s1g * (radial + clamped) + Ivl::from(ctx.g) * Ivl::from(d_max) + Ivl::from(rounding);
+    let bound = ctx.s1g * (radial + clamped) + Ivl::from(ctx.g) * Ivl::from(d_max) + Ivl::from(rounding);
     (bound.is_finite() && bound.hi.is_finite()).then_some(bound.hi)
 }
 
@@ -494,12 +459,7 @@ fn cone_bezier_piece_bound(ctx: &ConeCurveCtx, pts: &[[Ivl; 4]]) -> Option<f64> 
 fn cone_curve_ctx(k: &Kernel, cone: &Cone) -> Option<ConeCurveCtx> {
     let rev = &cone.rev;
     let position = &rev.position;
-    let (o, x, y, z) = (
-        ivl3(position.origin()),
-        ivl3(position.x_axis()),
-        ivl3(position.y_axis()),
-        ivl3(position.z_axis()),
-    );
+    let (o, x, y, z) = (ivl3(position.origin()), ivl3(position.x_axis()), ivl3(position.y_axis()), ivl3(position.z_axis()));
     let axes = [x, y, z];
     let mut g2 = zero();
     for (i, a) in axes.iter().enumerate() {
@@ -531,21 +491,12 @@ fn cone_curve_ctx(k: &Kernel, cone: &Cone) -> Option<ConeCurveCtx> {
         let reach = seam_reach(k, circle, &polar)?;
         let (&g0, &g1) = (table.angles.first()?, table.angles.last()?);
         let c_anal = circle.anal_domain;
-        let turn_slack = slack(
-            a0.abs() + a1.abs() + g0.abs() + g1.abs() + c_anal.min().abs() + c_anal.max().abs(),
-        );
-        let (u_lo, u_hi) = if rev.is_out_of_bounds_enabled() {
-            (c_anal.min(), c_anal.max())
-        } else {
-            (a0.max(c_anal.min()), a1.min(c_anal.max()))
-        };
+        let turn_slack = slack(a0.abs() + a1.abs() + g0.abs() + g1.abs() + c_anal.min().abs() + c_anal.max().abs());
+        let (u_lo, u_hi) = if rev.is_out_of_bounds_enabled() { (c_anal.min(), c_anal.max()) } else { (a0.max(c_anal.min()), a1.min(c_anal.max())) };
         let nat = circle.base.natural_interval();
         let nurb_domain = rev.base.natural_uv_domain();
-        let (sweep_nurb, height_nurb) = if rev.swap_uv {
-            (nurb_domain.v_interval(), nurb_domain.u_interval())
-        } else {
-            (nurb_domain.u_interval(), nurb_domain.v_interval())
-        };
+        let (sweep_nurb, height_nurb) =
+            if rev.swap_uv { (nurb_domain.v_interval(), nurb_domain.u_interval()) } else { (nurb_domain.u_interval(), nurb_domain.v_interval()) };
         if !(reach < 90.0
             && c_anal.length() >= 360.0 - turn_slack
             && u_hi - u_lo >= 360.0 - turn_slack
@@ -557,18 +508,9 @@ fn cone_curve_ctx(k: &Kernel, cone: &Cone) -> Option<ConeCurveCtx> {
         }
         // Restrict heights to the image of the NURB's linear interval when unbounded without
         // linear mapping (`HeightMap::Sign`).
-        let linear = rev.is_bounded().ok()?
-            || crate::surface::cone::p1::unbounded_maps_linearly(
-                cone.inside_out,
-                &heights,
-                &height_nurb,
-            );
+        let linear = rev.is_bounded().ok()? || crate::surface::cone::p1::unbounded_maps_linearly(cone.inside_out, &heights, &height_nurb);
         if !linear {
-            let (nh0, nh1) = if cone.inside_out {
-                (-height_nurb.max(), -height_nurb.min())
-            } else {
-                (height_nurb.min(), height_nurb.max())
-            };
+            let (nh0, nh1) = if cone.inside_out { (-height_nurb.max(), -height_nurb.min()) } else { (height_nurb.min(), height_nurb.max()) };
             h0 = h0.max(nh0);
             h1 = h1.min(nh1);
             if h0 > h1 {
@@ -580,24 +522,11 @@ fn cone_curve_ctx(k: &Kernel, cone: &Cone) -> Option<ConeCurveCtx> {
         }
         big = big.max(c_anal.min().abs().max(c_anal.max().abs()) + 721.0);
         let missing = (360.0 - (u_hi - u_lo)).max(0.0);
-        ConeAngular::WholeTurn {
-            seam_dx_deg: reach + missing + slack(a0.abs() + a1.abs() + 360.0),
-        }
+        ConeAngular::WholeTurn { seam_dx_deg: reach + missing + slack(a0.abs() + a1.abs() + 360.0) }
     } else {
         ConeAngular::Partial { a0, a1 }
     };
-    Some(ConeCurveCtx {
-        o,
-        axes,
-        g,
-        s1g,
-        r0,
-        t,
-        angular,
-        h0,
-        h1,
-        big,
-    })
+    Some(ConeCurveCtx { o, axes, g, s1g, r0, t, angular, h0, h1, big })
 }
 
 /// Proved upper bound on the distance from every point of the piecewise rational Bézier curve
@@ -634,19 +563,12 @@ fn cone_curve_ctx(k: &Kernel, cone: &Cone) -> Option<ConeCurveCtx> {
 ///
 /// [`crate::SolidError::Cancelled`] when the kernel's cancel token fires during a multi-span
 /// Bézier chain traversal.
-pub(super) fn cone_curve_gap_bound(
-    k: &Kernel,
-    cone: &Cone,
-    cn: &NurbsCurve,
-    [lo, hi]: [f64; 2],
-) -> Result<Option<f64>> {
+pub(super) fn cone_curve_gap_bound(k: &Kernel, cone: &Cone, cn: &NurbsCurve, [lo, hi]: [f64; 2]) -> Result<Option<f64>> {
     let p = cn.p;
     if !(lo.is_finite() && hi.is_finite() && lo < hi) || p == 0 || p > CURVE_MAX_DEGREE {
         return Ok(None);
     }
-    if cn.pw.len() != 4 * cn.n
-        || !crate::surface::surface::trim_row_gap::bezier_chain(&cn.u, p, cn.n)
-    {
+    if cn.pw.len() != 4 * cn.n || !crate::surface::surface::trim_row_gap::bezier_chain(&cn.u, p, cn.n) {
         return Ok(None);
     }
     let breaks = super::distinct_knots(&cn.u);
@@ -679,9 +601,7 @@ pub(super) fn cone_curve_gap_bound(
             let Some(s) = cn.pw.get(4 * idx..4 * idx + 4) else {
                 return Ok(None);
             };
-            let (Some(&px), Some(&py), Some(&pz), Some(&wi)) =
-                (s.first(), s.get(1), s.get(2), s.get(3))
-            else {
+            let (Some(&px), Some(&py), Some(&pz), Some(&wi)) = (s.first(), s.get(1), s.get(2), s.get(3)) else {
                 return Ok(None);
             };
             if !(wi.is_finite() && wi > 0.0 && px.is_finite() && py.is_finite() && pz.is_finite()) {
@@ -709,19 +629,7 @@ pub(super) fn cone_curve_gap_bound(
 /// The `j`-th basis of the span `k` (degree `p`) as a polynomial about `m`.
 fn basis_polys(knots: &[f64], k: usize, p: usize, m: f64) -> Vec<Poly> {
     let ders = ders_basis(knots, k, p, Ivl::from(m), p);
-    (0..=p)
-        .map(|i| {
-            (0..=p)
-                .map(|d| {
-                    ders.get(d)
-                        .and_then(|r| r.get(i))
-                        .copied()
-                        .unwrap_or_else(zero)
-                        * inverse_factorial(d)
-                })
-                .collect()
-        })
-        .collect()
+    (0..=p).map(|i| (0..=p).map(|d| ders.get(d).and_then(|r| r.get(i)).copied().unwrap_or_else(zero) * inverse_factorial(d)).collect()).collect()
 }
 
 /// `Σ_k e_k c_k` of three polynomials.
@@ -742,13 +650,7 @@ impl Setup<'_> {
     /// The rounding of the STEP formula at angles of size at most `big` degrees and heights
     /// of size at most `v`: `|S − E|`, rounded up.
     fn evaluation(&self, big: f64, v: f64) -> f64 {
-        formula_rounding(
-            [&self.o, &self.x, &self.y, &self.z],
-            self.r0,
-            self.t,
-            big,
-            v,
-        )
+        formula_rounding([&self.o, &self.x, &self.y, &self.z], self.r0, self.t, big, v)
     }
 
     /// The angle hull, angle error and the circle's `|a|` at a piece: `None` where the piece
@@ -803,9 +705,7 @@ impl Setup<'_> {
         let theta = (Ivl::new(base - 9.0e-16, base + 9.0e-16) + phi_ivl) * Ivl::from(180.0) / pi();
         let norm_ref = (Ivl::from(rx) * Ivl::from(rx) + Ivl::from(ry) * Ivl::from(ry)).sqrt();
         let a_lo = (dt / norm_ref).lo;
-        let a_hi = (range(&mul(&ax, &ax), rho) + range(&mul(&ay, &ay), rho))
-            .sqrt()
-            .hi;
+        let a_hi = (range(&mul(&ax, &ax), rho) + range(&mul(&ay, &ay), rho)).sqrt().hi;
         if !(a_lo > 0.0 && theta.is_finite() && a_hi.is_finite()) {
             return None;
         }
@@ -829,10 +729,7 @@ impl Setup<'_> {
             let ck = Ivl::from(self.c.get(k)?.mag());
             let size = Ivl::from(x) + eps + ck;
             let e_vec = eps + u * size;
-            let (xa, ya) = (
-                Ivl::from(self.xc.get(k)?.mag()),
-                Ivl::from(self.yc.get(k)?.mag()),
-            );
+            let (xa, ya) = (Ivl::from(self.xc.get(k)?.mag()), Ivl::from(self.yc.get(k)?.mag()));
             e_dx = e_dx + e_vec * xa + g3 * size * xa;
             e_dy = e_dy + e_vec * ya + g3 * size * ya;
             dy_size = dy_size + size * ya;
@@ -905,10 +802,7 @@ impl Setup<'_> {
         // `[a0 − z, a1 + z]`, or else as wrapped, outside the domain)
         let mut vs = Vec::new();
         representatives(psi, [-e, 360.0 + e], &mut vs);
-        let outside = [
-            a1 + EFF_ZERO_DEG - 2.0 * e,
-            a0 + 360.0 - EFF_ZERO_DEG + 2.0 * e,
-        ];
+        let outside = [a1 + EFF_ZERO_DEG - 2.0 * e, a0 + 360.0 - EFF_ZERO_DEG + 2.0 * e];
         for [lo, hi] in vs {
             let (ilo, ihi) = (lo.max(a0 - z), hi.min(a1 + z));
             if ilo <= ihi {
@@ -941,10 +835,7 @@ impl Setup<'_> {
             seam_out = Some(a0);
             let (f, n) = (farthest(a0, theta), nearest(a0, theta));
             seam = match self.seam_reach {
-                Some(r) => (
-                    f.min(circular(a0 - a1) + slack(a0.abs() + a1.abs()) + r),
-                    false,
-                ),
+                Some(r) => (f.min(circular(a0 - a1) + slack(a0.abs() + a1.abs()) + r), false),
                 None => (f, f > 2.0 * n + inversion + e),
             };
         }
@@ -987,14 +878,10 @@ impl Setup<'_> {
         if let Some(([cmin, cmax], _)) = self.clamp {
             for &[lo, hi] in &xs {
                 if lo < cmin {
-                    clamps.push(
-                        farthest(cmin, theta).min(farthest(cmin, [lo, hi.min(cmin)]) + err + e),
-                    );
+                    clamps.push(farthest(cmin, theta).min(farthest(cmin, [lo, hi.min(cmin)]) + err + e));
                 }
                 if hi > cmax {
-                    clamps.push(
-                        farthest(cmax, theta).min(farthest(cmax, [lo.max(cmax), hi]) + err + e),
-                    );
+                    clamps.push(farthest(cmax, theta).min(farthest(cmax, [lo.max(cmax), hi]) + err + e));
                 }
             }
             for &c in &exact {
@@ -1024,9 +911,7 @@ impl Setup<'_> {
     /// the polar circle) and the whole linear direction.
     fn piece(&self, [s0, s1]: [f64; 2], can_split: bool) -> Piece {
         let m = 0.5 * (s0 + s1);
-        let rho = (Ivl::from(s1) - Ivl::from(m))
-            .hi
-            .max((Ivl::from(m) - Ivl::from(s0)).hi);
+        let rho = (Ivl::from(s1) - Ivl::from(m)).hi.max((Ivl::from(m) - Ivl::from(s0)).hi);
         let [n0, n1] = self.nat;
         if !(s0 >= n0 && s1 <= n1 && rho.is_finite()) {
             return Piece::Loose;
@@ -1036,11 +921,7 @@ impl Setup<'_> {
             return Piece::Loose;
         };
         let Some((theta, a_lo, a_hi, [ax, ay], inversion)) = self.angle(kp, m, rho) else {
-            return if can_split {
-                Piece::Split
-            } else {
-                Piece::Loose
-            };
+            return if can_split { Piece::Split } else { Piece::Loose };
         };
         let (far, big, narrows) = self.events([s0, s1], theta, inversion);
         let base = inversion + self.a4;
@@ -1084,27 +965,12 @@ impl Setup<'_> {
                 None => return Piece::Loose,
             }
         }
-        if worst.is_finite() {
-            Piece::Bound(worst)
-        } else {
-            Piece::Loose
-        }
+        if worst.is_finite() { Piece::Bound(worst) } else { Piece::Loose }
     }
 
     /// One row's polynomials and bounds at a piece.
     #[allow(clippy::too_many_arguments)]
-    fn row(
-        &self,
-        row: &NurbsCurve,
-        ks: usize,
-        m: f64,
-        rho: f64,
-        ax: &[Ivl],
-        ay: &[Ivl],
-        aa: &[Ivl],
-        a_lo: f64,
-        a_hi: f64,
-    ) -> Option<Row> {
+    fn row(&self, row: &NurbsCurve, ks: usize, m: f64, rho: f64, ax: &[Ivl], ay: &[Ivl], aa: &[Ivl], a_lo: f64, a_hi: f64) -> Option<Row> {
         let tr = curve_taylor(row, ks, m);
         let [nx, ny, nz, w] = &tr;
         let d: Vec<Poly> = [nx, ny, nz]
@@ -1121,11 +987,7 @@ impl Setup<'_> {
         if !positive {
             return None;
         }
-        let (bx, by, zz) = (
-            combine(&d, &self.x),
-            combine(&d, &self.y),
-            combine(&d, &self.z),
-        );
+        let (bx, by, zz) = (combine(&d, &self.x), combine(&d, &self.y), combine(&d, &self.z));
         // across: cross(a, b_j)
         let mut cross = mul(ax, &by);
         add_scaled(&mut cross, &mul(ay, &bx), Ivl::from(-1.0));
@@ -1158,31 +1020,15 @@ impl Setup<'_> {
             })
             .sqrt();
         let to_origin = (reach / Ivl::from(w_lo)).hi;
-        (t3.is_finite() && to_origin.is_finite()).then_some(Row {
-            w: w.clone(),
-            zz,
-            w_lo,
-            t3,
-            to_origin,
-        })
+        (t3.is_finite() && to_origin.is_finite()).then_some(Row { w: w.clone(), zz, w_lo, t3, to_origin })
     }
 
     /// The bound over a sweep piece (`rows`, `rho`, the chord of its angle error and the
     /// angles' size) and the linear span `k` over `[l0, l1]`.
-    fn linear_span(
-        &self,
-        rows: &[Row],
-        k: usize,
-        [l0, l1]: [f64; 2],
-        rho: f64,
-        chord: f64,
-        big: f64,
-    ) -> Option<f64> {
+    fn linear_span(&self, rows: &[Row], k: usize, [l0, l1]: [f64; 2], rho: f64, chord: f64, big: f64) -> Option<f64> {
         let (lk, q, _) = self.lam;
         let lm = 0.5 * (l0 + l1);
-        let rl = (Ivl::from(l1) - Ivl::from(lm))
-            .hi
-            .max((Ivl::from(lm) - Ivl::from(l0)).hi);
+        let rl = (Ivl::from(l1) - Ivl::from(lm)).hi.max((Ivl::from(lm) - Ivl::from(l0)).hi);
         let basis = basis_polys(lk, k, q, lm);
         let h_mid = self.map.at(Ivl::from(lm));
         let h_poly: Poly = vec![h_mid, self.map.slope()];
@@ -1224,10 +1070,7 @@ impl Setup<'_> {
         let radius = (Ivl::from(self.r0) + Ivl::from(self.t) * v).mag();
         let (s1g, g) = self.frame;
         let total = Ivl::from(self.evaluation(big, v.mag()))
-            + Ivl::from(s1g)
-                * (Ivl::from(t3)
-                    + (Ivl::from(self.t.abs()) + Ivl::from(1.0)) * dv
-                    + Ivl::from(radius) * Ivl::from(chord))
+            + Ivl::from(s1g) * (Ivl::from(t3) + (Ivl::from(self.t.abs()) + Ivl::from(1.0)) * dv + Ivl::from(radius) * Ivl::from(chord))
             + Ivl::from(g) * Ivl::from(to_origin);
         total.is_finite().then_some(total.hi)
     }
@@ -1266,12 +1109,7 @@ pub(super) fn cone_net_residual(k: &Kernel, cone: &Cone, net: &Nurbs) -> Result<
 /// hole before them again (#21609, #27064). The sweep reads nothing else (of the kernel, only
 /// its cancelled status), so a kept bound is the one the sweep gives. `None` and a cancelled
 /// sweep are not kept.
-pub(super) fn cone_net_residual_within(
-    k: &Kernel,
-    cone: &Cone,
-    net: &Nurbs,
-    window: Option<[[f64; 2]; 2]>,
-) -> Result<Option<f64>> {
+pub(super) fn cone_net_residual_within(k: &Kernel, cone: &Cone, net: &Nurbs, window: Option<[[f64; 2]; 2]>) -> Result<Option<f64>> {
     let base = residual_base(k, cone, net);
     let key = base.map(|base| residual_key(base, cone, window));
     if let Some(key) = key {
@@ -1302,15 +1140,7 @@ fn residual_base(k: &Kernel, cone: &Cone, net: &Nurbs) -> Option<Digest> {
     certificates::key_digest(k, Proof::ConeNetResidual, true, |d| {
         cone.content(d)?;
         d.bool(cone.rev.is_out_of_bounds_enabled());
-        let Nurbs {
-            p,
-            q,
-            nu,
-            nv,
-            u,
-            v,
-            pw,
-        } = net;
+        let Nurbs { p, q, nu, nv, u, v, pw } = net;
         for count in [*p, *q, *nu, *nv] {
             d.usize(count);
         }
@@ -1361,14 +1191,7 @@ const PIECE_CUTS: u64 = 0x5049_4543_4543_5554;
 
 /// [`cone_net_residual`]'s enclosure; `cancelled` set (and `None`) where the kernel was
 /// cancelled during the sweep.
-fn enclose(
-    k: &Kernel,
-    cone: &Cone,
-    net: &Nurbs,
-    window: Option<[[f64; 2]; 2]>,
-    base: Option<Digest>,
-    cancelled: &mut bool,
-) -> Option<f64> {
+fn enclose(k: &Kernel, cone: &Cone, net: &Nurbs, window: Option<[[f64; 2]; 2]>, base: Option<Digest>, cancelled: &mut bool) -> Option<f64> {
     let rev = &cone.rev;
     let circle = rev.polar_curve()?;
     let table = &rev.polar;
@@ -1379,12 +1202,7 @@ fn enclose(
         return None;
     }
     let position = &rev.position;
-    let (o, x, y, z) = (
-        ivl3(position.origin()),
-        ivl3(position.x_axis()),
-        ivl3(position.y_axis()),
-        ivl3(position.z_axis()),
-    );
+    let (o, x, y, z) = (ivl3(position.origin()), ivl3(position.x_axis()), ivl3(position.y_axis()), ivl3(position.z_axis()));
     // g ≥ ‖FᵀF − I‖ (Frobenius)
     let axes = [x, y, z];
     let mut g2 = zero();
@@ -1401,28 +1219,13 @@ fn enclose(
     let step_ivl = rev.anal_uv_domain.v_interval();
     let nurb_domain = rev.base.natural_uv_domain();
     let swap = rev.swap_uv;
-    let nurb_ivl = if swap {
-        nurb_domain.u_interval()
-    } else {
-        nurb_domain.v_interval()
-    };
-    let linear = rev.is_bounded().ok()?
-        || crate::surface::cone::p1::unbounded_maps_linearly(inside_out, &step_ivl, &nurb_ivl);
+    let nurb_ivl = if swap { nurb_domain.u_interval() } else { nurb_domain.v_interval() };
+    let linear = rev.is_bounded().ok()? || crate::surface::cone::p1::unbounded_maps_linearly(inside_out, &step_ivl, &nurb_ivl);
     let map = if linear {
         if inside_out {
-            HeightMap::Affine {
-                s0: step_ivl.min(),
-                n0: nurb_ivl.max(),
-                l: -nurb_ivl.length(),
-                ls: step_ivl.length(),
-            }
+            HeightMap::Affine { s0: step_ivl.min(), n0: nurb_ivl.max(), l: -nurb_ivl.length(), ls: step_ivl.length() }
         } else {
-            HeightMap::Affine {
-                s0: step_ivl.min(),
-                n0: nurb_ivl.min(),
-                l: nurb_ivl.length(),
-                ls: step_ivl.length(),
-            }
+            HeightMap::Affine { s0: step_ivl.min(), n0: nurb_ivl.min(), l: nurb_ivl.length(), ls: step_ivl.length() }
         }
     } else {
         HeightMap::Sign(if inside_out { -1.0 } else { 1.0 })
@@ -1432,11 +1235,7 @@ fn enclose(
         ([u.min(), u.max()], [step_ivl.min(), step_ivl.max()])
     });
     // the rows along the sweep direction
-    let (sk, sp, sn, lk, lq, ln) = if swap {
-        (&net.v, net.q, net.nv, &net.u, net.p, net.nu)
-    } else {
-        (&net.u, net.p, net.nv, &net.v, net.q, net.nv)
-    };
+    let (sk, sp, sn, lk, lq, ln) = if swap { (&net.v, net.q, net.nv, &net.u, net.p, net.nu) } else { (&net.u, net.p, net.nv, &net.v, net.q, net.nv) };
     let sn = if swap { sn } else { net.nu };
     let mut rows = Vec::new();
     for j in 0..ln {
@@ -1445,23 +1244,14 @@ fn enclose(
             let at = if swap { j * net.nv + i } else { i * net.nv + j };
             pw.extend_from_slice(net.pw.get(4 * at..4 * at + 4)?);
         }
-        rows.push(NurbsCurve {
-            p: sp,
-            n: sn,
-            u: sk.clone(),
-            pw,
-        });
+        rows.push(NurbsCurve { p: sp, n: sn, u: sk.clone(), pw });
     }
     let polar = stored_nurbs(&circle.base)?;
     let seam_reach = seam_reach(k, circle, &polar);
     let nat = circle.base.natural_interval();
     let anal = circle.anal_domain;
     let (a0, a1) = (anal.min(), anal.max());
-    let snaps = if circle.inside_out {
-        [a1, a0]
-    } else {
-        [a0, a1]
-    };
+    let snaps = if circle.inside_out { [a1, a0] } else { [a0, a1] };
     let knots = &table.natural_knots;
     let angles = &table.angles;
     let (k0, k1) = (*knots.first()?, *knots.last()?);
@@ -1472,32 +1262,18 @@ fn enclose(
         big = big.max(cmin.abs()).max(cmax.abs());
     }
     let big = big + 721.0;
-    let a4 = (Ivl::from(4.0 * U)
-        * Ivl::from(big)
-        * (Ivl::from(4.0) + Ivl::from(big) / Ivl::from(360.0)))
-    .hi + 1.0e-12;
+    let a4 = (Ivl::from(4.0 * U) * Ivl::from(big) * (Ivl::from(4.0) + Ivl::from(big) / Ivl::from(360.0))).hi + 1.0e-12;
     // (#20643 review: a parameter that is NaN or infinite where it is taken as a number gives
     // no bound; an unbounded height or angle range is not taken as one, only checked for NaN)
-    let finite = [
-        a0,
-        a1,
-        g0,
-        g1,
-        k0,
-        k1,
-        nat.min(),
-        nat.max(),
-        circle.radius_x / circle.radius_y,
-    ]
-    .iter()
-    .chain([cone.base_radius, cone.tan_semi_angle()].iter())
-    .all(|v| v.is_finite());
+    let finite = [a0, a1, g0, g1, k0, k1, nat.min(), nat.max(), circle.radius_x / circle.radius_y]
+        .iter()
+        .chain([cone.base_radius, cone.tan_semi_angle()].iter())
+        .all(|v| v.is_finite());
     let affine = match map {
         HeightMap::Affine { s0, n0, l, ls } => [s0, n0, l, ls].iter().all(|v| v.is_finite()),
         HeightMap::Sign(_) => true,
     };
-    let clamp_ok =
-        clamp.is_none_or(|([u0, u1], [v0, v1])| ![u0, u1, v0, v1].iter().any(|v| v.is_nan()));
+    let clamp_ok = clamp.is_none_or(|([u0, u1], [v0, v1])| ![u0, u1, v0, v1].iter().any(|v| v.is_nan()));
     if !(finite && affine && clamp_ok && !step_ivl.min().is_nan() && !step_ivl.max().is_nan()) {
         return None;
     }
@@ -1525,11 +1301,7 @@ fn enclose(
         snaps,
         seam_reach,
         knot_ends: [k0, k1],
-        turns: if circle.inside_out {
-            [(k1, g0, -360.0), (k0, g1, 360.0)]
-        } else {
-            [(k0, g1, -360.0), (k1, g0, 360.0)]
-        },
+        turns: if circle.inside_out { [(k1, g0, -360.0), (k0, g1, 360.0)] } else { [(k0, g1, -360.0), (k1, g0, 360.0)] },
         scaled_zero,
         a4,
         big,
@@ -1545,10 +1317,7 @@ fn enclose(
     cuts.extend(sk.iter().copied());
     cuts.extend(setup.polar.u.iter().copied());
     cuts.extend(setup.window_cuts());
-    let mut cuts: Vec<f64> = cuts
-        .into_iter()
-        .filter(|c| c.is_finite() && *c >= d0 && *c <= d1)
-        .collect();
+    let mut cuts: Vec<f64> = cuts.into_iter().filter(|c| c.is_finite() && *c >= d0 && *c <= d1).collect();
     cuts.sort_by(f64::total_cmp);
     cuts.dedup();
     // (#20643: only the whole net's pieces that meet the sweep range of the caller's box, so
@@ -1556,10 +1325,7 @@ fn enclose(
     let sweep = window.map(|[u, v]| if swap { v } else { u });
     if let Some([w0, w1]) = sweep {
         let first = cuts.iter().rposition(|c| *c <= w0).unwrap_or(0);
-        let last = cuts
-            .iter()
-            .position(|c| *c >= w1)
-            .unwrap_or_else(|| cuts.len().saturating_sub(1));
+        let last = cuts.iter().position(|c| *c >= w1).unwrap_or_else(|| cuts.len().saturating_sub(1));
         if let Some(kept) = cuts.get(first..=last).filter(|kept| kept.len() >= 2) {
             cuts = kept.to_vec();
         }
@@ -1584,8 +1350,7 @@ fn enclose(
     // piece is halved toward the window's edge only while its halves' caps are over the
     // largest bound found so far, so with the inside's bounds found first an end piece whose
     // cap falls under them takes one bound, not one for each halving)
-    let (inside, ends): (Vec<_>, Vec<_>) =
-        partition.into_iter().rev().partition(|p| !reaches_past(*p));
+    let (inside, ends): (Vec<_>, Vec<_>) = partition.into_iter().rev().partition(|p| !reaches_past(*p));
     let mut worst = 0.0_f64;
     let mut pieces = inside.len() + ends.len();
     for piece in inside.into_iter().chain(ends) {
@@ -1599,15 +1364,11 @@ fn enclose(
         // each holding most of the turns' pieces. Its cuts are kept with it: the bisection's
         // budget counts them, so a bound is read back only where the budget let every cut of
         // it be made again, and the count goes on as if it were)
-        let keys = base
-            .filter(|_| !reaches_past(piece))
-            .map(|base| piece_keys(base, piece));
+        let keys = base.filter(|_| !reaches_past(piece)).map(|base| piece_keys(base, piece));
         if let Some([bound_key, cuts_key]) = keys {
             let kept = {
                 let mut store = certificates::lock(k);
-                store
-                    .get(bound_key, Rigor::Proved)
-                    .zip(store.get(cuts_key, Rigor::Proved))
+                store.get(bound_key, Rigor::Proved).zip(store.get(cuts_key, Rigor::Proved))
             };
             if let Some((b, cuts)) = kept {
                 let cuts = cuts as usize;
@@ -1688,11 +1449,7 @@ fn bisect(
             // (the last pushed is taken first: a half inside the range is bounded before one
             // reaching past it, so its bound can end the other's halving sooner; the answer is
             // the largest bound, whatever the order)
-            let halves = if reaches_past([m, s1]) && !reaches_past([s0, m]) {
-                [[m, s1], [s0, m]]
-            } else {
-                [[s0, m], [m, s1]]
-            };
+            let halves = if reaches_past([m, s1]) && !reaches_past([s0, m]) { [[m, s1], [s0, m]] } else { [[s0, m], [m, s1]] };
             for half in halves {
                 if meets(half) {
                     stack.push((half, depth + 1, cut_cap));
@@ -1743,9 +1500,7 @@ fn seam_reach(k: &Kernel, circle: &Ellipse, polar: &NurbsCurve) -> Option<f64> {
     let a1 = circle.anal_domain.max();
     let g4 = Ivl::from(gamma(4.0));
     let one = Ivl::from(1.0);
-    let trig = Ivl::from(a1.abs()) * pi() / Ivl::from(180.0) * Ivl::from(3.01 * U)
-        + Ivl::from(4.0 * U)
-        + Ivl::from(1.0e-300);
+    let trig = Ivl::from(a1.abs()) * pi() / Ivl::from(180.0) * Ivl::from(3.01 * U) + Ivl::from(4.0 * U) + Ivl::from(1.0e-300);
     let (rxi, ryi) = (Ivl::from(rx), Ivl::from(ry));
     let mut de = zero();
     for ((ck, xa), ya) in c.iter().zip(&xc).zip(&yc) {
@@ -1785,39 +1540,31 @@ fn loose_bound(setup: &Setup<'_>, net: &Nurbs) -> Option<f64> {
         }
         let w = Ivl::from(w);
         let p = [Ivl::from(px) / w, Ivl::from(py) / w, Ivl::from(pz) / w];
-        let d = p
-            .iter()
-            .zip(&setup.o)
-            .fold(zero(), |acc, (&a, &b)| acc + (a - b) * (a - b))
-            .sqrt()
-            .hi;
+        let d = p.iter().zip(&setup.o).fold(zero(), |acc, (&a, &b)| acc + (a - b) * (a - b)).sqrt().hi;
         if !d.is_finite() {
             return None;
         }
         reach = reach.max(d);
     }
     let (lk, q, nl) = setup.lam;
-    let h = setup
-        .map
-        .at(Ivl::new(knot(lk, q as isize), knot(lk, nl as isize)));
+    let h = setup.map.at(Ivl::new(knot(lk, q as isize), knot(lk, nl as isize)));
     let e_y = setup.map.rounding(h);
     let mut v = h + Ivl::new(-e_y, e_y);
     if let Some((_, [b0, b1])) = setup.clamp {
         v = Ivl::new(v.lo.max(b0).min(b1), v.hi.min(b1).max(b0));
     }
     let radius = (Ivl::from(setup.r0) + Ivl::from(setup.t) * v).mag();
-    let total = Ivl::from(reach)
-        + Ivl::from(setup.frame.0) * (Ivl::from(radius) + Ivl::from(v.mag()))
-        + Ivl::from(setup.evaluation(setup.big, v.mag()));
+    let total =
+        Ivl::from(reach) + Ivl::from(setup.frame.0) * (Ivl::from(radius) + Ivl::from(v.mag())) + Ivl::from(setup.evaluation(setup.big, v.mag()));
     total.is_finite().then_some(total.hi)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::{net_to_surface_bound, NetSurface};
+    use super::super::{NetSurface, net_to_surface_bound};
     use crate::kernel::Kernel;
-    use crate::math::det;
     use crate::math::Point2;
+    use crate::math::det;
     use crate::math::{Point3, Vec3};
     use crate::surface::cone::Cone;
     use crate::surface::surface::Surface;
@@ -1830,28 +1577,10 @@ mod tests {
             for (a0, a1) in [(0.0, 360.0), (0.0, 270.0), (30.0, 100.0), (-90.0, 180.0)] {
                 for swap in [false, true] {
                     for inside_out in [false, true] {
-                        let mut c = Cone::new_bounded(
-                            Point3::ZERO,
-                            Vec3::X,
-                            Vec3::Y,
-                            bot,
-                            top,
-                            a0,
-                            a1,
-                            3.0,
-                            swap,
-                            inside_out,
-                            true,
-                        );
+                        let mut c = Cone::new_bounded(Point3::ZERO, Vec3::X, Vec3::Y, bot, top, a0, a1, 3.0, swap, inside_out, true);
                         c.make_nurb(k).unwrap();
-                        let name =
-                            format!("r {bot}..{top} angles {a0}..{a1} swap {swap} io {inside_out}");
-                        out.push((
-                            name,
-                            Surface::from(c),
-                            f64::min(bot, top),
-                            f64::max(bot, top),
-                        ));
+                        let name = format!("r {bot}..{top} angles {a0}..{a1} swap {swap} io {inside_out}");
+                        out.push((name, Surface::from(c), f64::min(bot, top), f64::max(bot, top)));
                     }
                 }
             }
@@ -1883,14 +1612,9 @@ mod tests {
             for (name, s, r, _) in cones(&k) {
                 let (net, lifted) = nets(&k, &s, eps);
                 let b0 = net_to_surface_bound(&k, &s, &net).unwrap().unwrap();
-                let b = net_to_surface_bound(&k, &s, &lifted)
-                    .unwrap()
-                    .unwrap_or_else(|| panic!("{name} eps {eps:e}: no bound"));
+                let b = net_to_surface_bound(&k, &s, &lifted).unwrap().unwrap_or_else(|| panic!("{name} eps {eps:e}: no bound"));
                 let lift = eps * (r - b0) - b0;
-                assert!(
-                    b >= lift,
-                    "{name} eps {eps:e}: bound {b:e} below the lift {lift:e}"
-                );
+                assert!(b >= lift, "{name} eps {eps:e}: bound {b:e} below the lift {lift:e}");
                 // and it is no looser than needed: the lift at the farthest radius, plus
                 // the unlifted bound and the rounding (closed form: |M N − S| ≤ eps |N_xy|
                 // + |N − S|)
@@ -1909,9 +1633,7 @@ mod tests {
         for (name, s, _, _) in cones(&k) {
             let (net, lifted) = nets(&k, &s, eps);
             let b = net_to_surface_bound(&k, &s, &lifted).unwrap().unwrap();
-            let crate::surface::surface::SurfaceKind::Cone(c) = s.kind() else {
-                unreachable!()
-            };
+            let crate::surface::surface::SurfaceKind::Cone(c) = s.kind() else { unreachable!() };
             let (u, v) = (net.u.clone(), net.v.clone());
             let (u0, u1) = (u[net.p], u[net.nu]);
             let (v0, v1) = (v[net.q], v[net.nv]);
@@ -1919,10 +1641,7 @@ mod tests {
                 for t in [0.0, 1.0e-13, 5.0e-13, 9.0e-13, 2.0e-12] {
                     for end in [false, true] {
                         let along = |a: f64, b: f64| if end { b - t } else { a + t };
-                        let uv = Point2::new(
-                            if su { along(u0, u1) } else { 0.5 * (u0 + u1) },
-                            if sv { along(v0, v1) } else { 0.5 * (v0 + v1) },
-                        );
+                        let uv = Point2::new(if su { along(u0, u1) } else { 0.5 * (u0 + u1) }, if sv { along(v0, v1) } else { 0.5 * (v0 + v1) });
                         let p = s.evaluate_point(&k, uv).unwrap();
                         let n = c.rev.base.evaluate_point(uv).unwrap();
                         let m = Vec3::new(n.x * (1.0 + eps), n.y * (1.0 + eps), n.z);
@@ -1951,12 +1670,8 @@ mod tests {
         let k = Kernel::default();
         for (name, s, _, r_max) in cones(&k) {
             let (net, _) = nets(&k, &s, 0.0);
-            let b = net_to_surface_bound(&k, &s, &net)
-                .unwrap()
-                .unwrap_or_else(|| panic!("{name}: no bound"));
-            let crate::surface::surface::SurfaceKind::Cone(c) = s.kind() else {
-                unreachable!()
-            };
+            let b = net_to_surface_bound(&k, &s, &net).unwrap().unwrap_or_else(|| panic!("{name}: no bound"));
+            let crate::surface::surface::SurfaceKind::Cone(c) = s.kind() else { unreachable!() };
             let circle = c.rev.polar_curve().unwrap();
             // the stored net is the cone up to its control points' rounding: a few ulps of
             // the size (3 + radius) of its points; the end snaps output the domain's end for
@@ -1970,15 +1685,8 @@ mod tests {
             let speed = 2.0 * (circle.anal_domain.length() / nat.length()).to_radians();
             let ends = nat.min().abs().max(nat.max().abs());
             let snap = r_max * speed * 8.0 * 1.01e-12 * (1.0 + ends);
-            let seam = if circle.anal_domain.length() >= 360.0 - 1.0e-4 {
-                seam_allowance(r_max, circle.radius_x)
-            } else {
-                0.0
-            };
-            assert!(
-                b <= 1.0e-12 * (3.0 + r_max * 6.0) + snap + seam,
-                "{name}: bound {b:e}"
-            );
+            let seam = if circle.anal_domain.length() >= 360.0 - 1.0e-4 { seam_allowance(r_max, circle.radius_x) } else { 0.0 };
+            assert!(b <= 1.0e-12 * (3.0 + r_max * 6.0) + snap + seam, "{name}: bound {b:e}");
         }
     }
 
@@ -1990,19 +1698,7 @@ mod tests {
     #[test]
     fn a_full_turn_cones_seam_snap_is_inside_the_bound() {
         let k = Kernel::default();
-        let mut c = Cone::new_bounded(
-            Point3::ZERO,
-            Vec3::X,
-            Vec3::Y,
-            12.5,
-            12.5,
-            0.0,
-            360.0,
-            3.0,
-            false,
-            false,
-            true,
-        );
+        let mut c = Cone::new_bounded(Point3::ZERO, Vec3::X, Vec3::Y, 12.5, 12.5, 0.0, 360.0, 3.0, false, false, true);
         c.make_nurb(&k).unwrap();
         let s = Surface::from(c.clone());
         let net = NetSurface::of(&k, &s, &[]).unwrap().unwrap().net;
@@ -2027,9 +1723,7 @@ mod tests {
         let k = Kernel::default();
         let mut checked = 0;
         for (name, s, _, _) in cones(&k) {
-            let crate::surface::surface::SurfaceKind::Cone(c) = s.kind() else {
-                unreachable!()
-            };
+            let crate::surface::surface::SurfaceKind::Cone(c) = s.kind() else { unreachable!() };
             let net = NetSurface::of(&k, &s, &[]).unwrap().unwrap().net;
             let whole = super::cone_net_residual(&k, c, &net).unwrap().unwrap();
             let (u0, u1) = (net.u[net.p], net.u[net.nu]);
@@ -2040,15 +1734,9 @@ mod tests {
             for &e in &edges {
                 for t in [0.0, 5.0e-13, 3.6e-12] {
                     for at in [e - t, e + t] {
-                        for w in [
-                            [[at, u1], [v0, v1]],
-                            [[u0, at], [v0, v1]],
-                            [[u0, u1], [at, v1]],
-                            [[u0, u1], [v0, at]],
-                        ] {
-                            let b = super::cone_net_residual_within(&k, c, &net, Some(w))
-                                .unwrap()
-                                .unwrap_or_else(|| panic!("{name} {w:?}: no bound"));
+                        for w in [[[at, u1], [v0, v1]], [[u0, at], [v0, v1]], [[u0, u1], [at, v1]], [[u0, u1], [v0, at]]] {
+                            let b =
+                                super::cone_net_residual_within(&k, c, &net, Some(w)).unwrap().unwrap_or_else(|| panic!("{name} {w:?}: no bound"));
                             assert!(b <= whole, "{name} {w:?}: {b:e} over the whole {whole:e}");
                             checked += 1;
                         }
@@ -2068,28 +1756,14 @@ mod tests {
         // by one; the loose bound (past the radius) is taken instead of the chord's sag
         // (about 2.5e-6 here) the pieces would prove
         let k = Kernel::default();
-        let mut c = Cone::new_bounded(
-            Point3::ZERO,
-            Vec3::X,
-            Vec3::Y,
-            12.5,
-            12.5,
-            0.0,
-            360.0,
-            3.0,
-            false,
-            false,
-            true,
-        );
+        let mut c = Cone::new_bounded(Point3::ZERO, Vec3::X, Vec3::Y, 12.5, 12.5, 0.0, 360.0, 3.0, false, false, true);
         c.make_nurb(&k).unwrap();
         let s = Surface::from(c.clone());
         let d = c.rev.base.natural_uv_domain();
         let (u0, u1) = (d.u_interval().min(), d.u_interval().max());
         let (v0, v1) = (d.v_interval().min(), d.v_interval().max());
         let n = 5000;
-        let us: Vec<f64> = (0..n)
-            .map(|i| u0 + (u1 - u0) * i as f64 / (n - 1) as f64)
-            .collect();
+        let us: Vec<f64> = (0..n).map(|i| u0 + (u1 - u0) * i as f64 / (n - 1) as f64).collect();
         let mut knots = vec![u0];
         knots.extend(&us);
         knots.push(u1);
@@ -2100,15 +1774,7 @@ mod tests {
                 pw.extend_from_slice(&[p.x, p.y, p.z, 1.0]);
             }
         }
-        let net = super::Nurbs {
-            p: 1,
-            q: 1,
-            nu: n,
-            nv: 2,
-            u: knots,
-            v: vec![v0, v0, v1, v1],
-            pw,
-        };
+        let net = super::Nurbs { p: 1, q: 1, nu: n, nv: 2, u: knots, v: vec![v0, v0, v1, v1], pw };
         assert!(n > super::MAX_PIECES);
         let b = net_to_surface_bound(&k, &s, &net).unwrap().unwrap();
         assert!(b > 12.5, "{b:e}");
@@ -2140,37 +1806,14 @@ mod tests {
         use crate::nurbs::crv_basic::Curve as NurbCurve;
         use crate::nurbs::math::{CPoint, NOW};
         let k = Kernel::default();
-        let mut c = Cone::new_bounded(
-            Point3::ZERO,
-            Vec3::X,
-            Vec3::Y,
-            12.5,
-            12.5,
-            0.0,
-            360.0,
-            3.0,
-            false,
-            false,
-            true,
-        );
+        let mut c = Cone::new_bounded(Point3::ZERO, Vec3::X, Vec3::Y, 12.5, 12.5, 0.0, 360.0, 3.0, false, false, true);
         c.make_nurb(&k).unwrap();
         let s = Surface::from(c.clone());
-        let residual =
-            net_to_surface_bound(&k, &s, &NetSurface::of(&k, &s, &[]).unwrap().unwrap().net)
-                .unwrap()
-                .unwrap();
+        let residual = net_to_surface_bound(&k, &s, &NetSurface::of(&k, &s, &[]).unwrap().unwrap().net).unwrap().unwrap();
         let d = c.rev.base.natural_uv_domain();
         let (v0, v1) = (d.v_interval().min(), d.v_interval().max());
         let line = |a: Point3, b: Point3| {
-            let n = NurbCurve::new(
-                vec![
-                    CPoint::new(a.x, a.y, a.z, NOW),
-                    CPoint::new(b.x, b.y, b.z, NOW),
-                ],
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-            )
-            .unwrap();
+            let n = NurbCurve::new(vec![CPoint::new(a.x, a.y, a.z, NOW), CPoint::new(b.x, b.y, b.z, NOW)], 1, vec![0.0, 0.0, 1.0, 1.0]).unwrap();
             BSplineCurve::from_nurb(n, 3, false)
         };
         for e in [1e-2, 1e-3, 3e-4, 1e-4, 1e-5, 1e-6, 3e-7, 1.5e-7] {
@@ -2179,28 +1822,19 @@ mod tests {
             let n1 = c.rev.base.evaluate_point(Point2::new(u, v1)).unwrap();
             let curve = line(n0, n1);
             let uv = line(Point3::new(u, v0, 0.0), Point3::new(u, v1, 0.0));
-            let p = s
-                .evaluate_point(&k, Point2::new(u, 0.5 * (v0 + v1)))
-                .unwrap();
+            let p = s.evaluate_point(&k, Point2::new(u, 0.5 * (v0 + v1))).unwrap();
             let axis = (n1 - n0) * (1.0 / (n1 - n0).length());
             let off = p - n0;
             let across = (off - axis * off.dot(axis)).length();
-            let g = trim_distance_bound(&k, &curve, [0.0, 1.0], &uv, [0.0, 1.0], &s, 1.0e-14, 0.0)
-                .unwrap()
-                .unwrap();
+            let g = trim_distance_bound(&k, &curve, [0.0, 1.0], &uv, [0.0, 1.0], &s, 1.0e-14, 0.0).unwrap().unwrap();
             assert!(g >= across, "{e:e}: {g:e} under {across:e}");
             // (the trim's box's residual: the seam's tear counted only near the seam)
             let net = NetSurface::of(&k, &s, &[]).unwrap().unwrap();
-            let local = super::super::cone_net_offset(&k, &s, &net, Some(&uv))
-                .unwrap()
-                .unwrap();
+            let local = super::super::cone_net_offset(&k, &s, &net, Some(&uv)).unwrap().unwrap();
             assert!(g >= local, "{e:e}: {g:e} under the residual {local:e}");
             assert!(local <= residual, "{e:e}: {local:e} over {residual:e}");
             if e >= 1e-4 {
-                assert!(
-                    local * 100.0 < residual,
-                    "{e:e}: {local:e} not local against {residual:e}"
-                );
+                assert!(local * 100.0 < residual, "{e:e}: {local:e} not local against {residual:e}");
             }
         }
     }
@@ -2213,31 +1847,17 @@ mod tests {
         use super::super::bisection_residual;
         use crate::surface::offset_surface::OffsetSurface;
         let k = Kernel::default();
-        let mut c = Cone::new_bounded(
-            Point3::ZERO,
-            Vec3::X,
-            Vec3::Y,
-            12.5,
-            12.5,
-            0.0,
-            360.0,
-            3.0,
-            false,
-            false,
-            true,
-        );
+        let mut c = Cone::new_bounded(Point3::ZERO, Vec3::X, Vec3::Y, 12.5, 12.5, 0.0, 360.0, 3.0, false, false, true);
         c.make_nurb(&k).unwrap();
         let base = Surface::from(c.clone());
         let d = c.rev.base.natural_uv_domain();
         let v = 0.5 * (d.v_interval().min() + d.v_interval().max());
         let uv = Point2::new(d.u_interval().max() - 5.0e-8, v);
-        let tear = (base.evaluate_point(&k, uv).unwrap() - c.rev.base.evaluate_point(uv).unwrap())
-            .length();
+        let tear = (base.evaluate_point(&k, uv).unwrap() - c.rev.base.evaluate_point(uv).unwrap()).length();
         assert!(tear > 1.0e-8, "the snap tears {tear:e}");
         let s = Surface::from(OffsetSurface::new(&k, 1.5, base.clone(), true, 0).unwrap());
         // (the offset's point is the base's plus the distance along the net's normal)
-        let step =
-            (s.evaluate_point(&k, uv).unwrap() - base.evaluate_point(&k, uv).unwrap()).length();
+        let step = (s.evaluate_point(&k, uv).unwrap() - base.evaluate_point(&k, uv).unwrap()).length();
         assert!((step - 1.5).abs() < 1.0e-12, "the offset steps {step}");
         let net = NetSurface::of_exact(&k, &s, &[]).unwrap().unwrap();
         assert!(net.offset.is_some());
@@ -2248,12 +1868,7 @@ mod tests {
     /// The rational quadratic of the circle of radius `r` about the z axis at height `h` from
     /// `a` to `b` degrees (`b - a` under half a turn): the middle point on the bisector at
     /// `r / cos(θ / 2)`, of weight `cos(θ / 2)`.
-    fn arc(
-        r: f64,
-        h: f64,
-        a: f64,
-        b: f64,
-    ) -> crate::blend::fillet_section::certificate::NurbsCurve {
+    fn arc(r: f64, h: f64, a: f64, b: f64) -> crate::blend::fillet_section::certificate::NurbsCurve {
         let (a, b) = (a.to_radians(), b.to_radians());
         let half = 0.5 * (b - a);
         let m = 0.5 * (a + b);
@@ -2313,63 +1928,37 @@ mod tests {
             if a1 - a0 >= 360.0 {
                 // Whole-turn cone (#31025): bounded in closed form including the seam-snap tear.
                 let whole = arc(r, h, a0 + 10.0, a0 + 100.0);
-                let on = super::cone_curve_gap_bound(&k, c, &whole, [0.0, 1.0])
-                    .unwrap()
-                    .unwrap_or_else(|| panic!("{name}: no bound on whole-turn cone"));
+                let on =
+                    super::cone_curve_gap_bound(&k, c, &whole, [0.0, 1.0]).unwrap().unwrap_or_else(|| panic!("{name}: no bound on whole-turn cone"));
                 assert!(on <= 2e-6 * (1.0 + r / r0.max(1e-3)), "{name}: {on:e}");
                 for d in [1e-6, 1e-3, 0.1] {
-                    let off = super::cone_curve_gap_bound(
-                        &k,
-                        c,
-                        &arc(r + d, h, a0 + 10.0, a0 + 100.0),
-                        [0.0, 1.0],
-                    )
-                    .unwrap()
-                    .unwrap_or_else(|| panic!("{name}: no bound {d:e} off whole-turn cone"));
-                    assert!(
-                        off >= d * cos_alpha * (1.0 - 1e-9),
-                        "{name}: {off:e} under {d:e}"
-                    );
-                    assert!(
-                        off <= d * (1.0 + 1e-9) + on + 1e-12 * (1.0 + r),
-                        "{name}: {off:e} over {d:e}"
-                    );
+                    let off = super::cone_curve_gap_bound(&k, c, &arc(r + d, h, a0 + 10.0, a0 + 100.0), [0.0, 1.0])
+                        .unwrap()
+                        .unwrap_or_else(|| panic!("{name}: no bound {d:e} off whole-turn cone"));
+                    assert!(off >= d * cos_alpha * (1.0 - 1e-9), "{name}: {off:e} under {d:e}");
+                    assert!(off <= d * (1.0 + 1e-9) + on + 1e-12 * (1.0 + r), "{name}: {off:e} over {d:e}");
                 }
                 // Full 360-degree multi-piece NURBS circle on the whole-turn cone.
-                let full_circle =
-                    crate::nurbs::b_spline_curve::BSplineCurve::create_circle_segment(
-                        3,
-                        &crate::geom::axis2_placement::Axis2Placement::new(
-                            Point3::new(0.0, 0.0, h),
-                            Vec3::X,
-                            Vec3::Y,
-                        ),
-                        r,
-                        0.0,
-                        360.0,
-                        crate::nurbs::b_spline_curve::p1::NurbCircleParam::Quadratic,
-                    )
-                    .unwrap();
-                let full_cn =
-                    crate::blend::fillet_section::certificate::NurbsCurve::of(&full_circle)
-                        .unwrap();
+                let full_circle = crate::nurbs::b_spline_curve::BSplineCurve::create_circle_segment(
+                    3,
+                    &crate::geom::axis2_placement::Axis2Placement::new(Point3::new(0.0, 0.0, h), Vec3::X, Vec3::Y),
+                    r,
+                    0.0,
+                    360.0,
+                    crate::nurbs::b_spline_curve::p1::NurbCircleParam::Quadratic,
+                )
+                .unwrap();
+                let full_cn = crate::blend::fillet_section::certificate::NurbsCurve::of(&full_circle).unwrap();
                 let ivl = full_circle.natural_interval();
-                let full_bound =
-                    super::cone_curve_gap_bound(&k, c, &full_cn, [ivl.min(), ivl.max()])
-                        .unwrap()
-                        .unwrap_or_else(|| panic!("{name}: no bound on full circle"));
-                assert!(
-                    full_bound <= 2e-6 * (1.0 + r / r0.max(1e-3)),
-                    "{name}: full circle bound {full_bound:e}"
-                );
+                let full_bound = super::cone_curve_gap_bound(&k, c, &full_cn, [ivl.min(), ivl.max()])
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("{name}: no bound on full circle"));
+                assert!(full_bound <= 2e-6 * (1.0 + r / r0.max(1e-3)), "{name}: full circle bound {full_bound:e}");
                 // Cancellation fires mid-traversal on a multi-span Bézier chain.
                 let mut kc = Kernel::default();
                 kc.set_cancel_token(crate::kernel::CancelToken::after_polls(1));
                 let stopped = super::cone_curve_gap_bound(&kc, c, &full_cn, [ivl.min(), ivl.max()]);
-                assert!(
-                    matches!(&stopped, Err(e) if e.is_cancelled()),
-                    "{name}: expected Cancelled mid-chain, got {stopped:?}"
-                );
+                assert!(matches!(&stopped, Err(e) if e.is_cancelled()), "{name}: expected Cancelled mid-chain, got {stopped:?}");
                 let mut kc2 = Kernel::default();
                 kc2.set_cancel_token(crate::kernel::CancelToken::after_polls(2));
                 let dom = s.natural_uv_domain_with_nurb(&k).unwrap();
@@ -2383,34 +1972,20 @@ mod tests {
                     [1e-5, f64::INFINITY],
                     false,
                 );
-                assert!(
-                    matches!(&stopped_pub, Err(e) if e.is_cancelled()),
-                    "{name}: expected Cancelled through public query, got {stopped_pub:?}"
-                );
+                assert!(matches!(&stopped_pub, Err(e) if e.is_cancelled()), "{name}: expected Cancelled through public query, got {stopped_pub:?}");
                 continue;
             }
             // the arc over the whole domain where it is under half a turn, else a part of it
-            let (b0, b1) = if a1 - a0 < 179.0 {
-                (a0, a1)
-            } else {
-                (a0 + 5.0, a0 + 150.0)
-            };
-            let on = super::cone_curve_gap_bound(&k, c, &arc(r, h, b0, b1), [0.0, 1.0])
-                .unwrap()
-                .unwrap_or_else(|| panic!("{name}: no bound on the cone"));
+            let (b0, b1) = if a1 - a0 < 179.0 { (a0, a1) } else { (a0 + 5.0, a0 + 150.0) };
+            let on =
+                super::cone_curve_gap_bound(&k, c, &arc(r, h, b0, b1), [0.0, 1.0]).unwrap().unwrap_or_else(|| panic!("{name}: no bound on the cone"));
             assert!(on <= 1e-12 * (1.0 + r), "{name}: {on:e}");
             for d in [1e-9, 1e-6, 1e-3, 0.1] {
                 let off = super::cone_curve_gap_bound(&k, c, &arc(r + d, h, b0, b1), [0.0, 1.0])
                     .unwrap()
                     .unwrap_or_else(|| panic!("{name}: no bound {d:e} off"));
-                assert!(
-                    off >= d * cos_alpha * (1.0 - 1e-9),
-                    "{name}: {off:e} under {d:e}"
-                );
-                assert!(
-                    off <= d * (1.0 + 1e-9) + 1e-12 * (1.0 + r),
-                    "{name}: {off:e} over {d:e}"
-                );
+                assert!(off >= d * cos_alpha * (1.0 - 1e-9), "{name}: {off:e} under {d:e}");
+                assert!(off <= d * (1.0 + 1e-9) + 1e-12 * (1.0 + r), "{name}: {off:e} over {d:e}");
             }
             // a ruling at the middle angle, from the bottom to the top
             let m = (0.5 * (b0 + b1)).to_radians();
@@ -2425,11 +2000,7 @@ mod tests {
             // half a turn or more spans no sector
             if a1 - a0 > 200.0 {
                 let wide = arc(r, h, a0 + 1.0, a0 + 181.0);
-                assert_eq!(
-                    super::cone_curve_gap_bound(&k, c, &wide, [0.0, 1.0]).unwrap(),
-                    None,
-                    "{name}"
-                );
+                assert_eq!(super::cone_curve_gap_bound(&k, c, &wide, [0.0, 1.0]).unwrap(), None, "{name}");
             }
             checked += 1;
         }
@@ -2455,19 +2026,10 @@ mod tests {
         let a0 = c.rev.anal_uv_domain.u_interval().min();
         let r = c.base_radius + c.tan_semi_angle() * 1.5;
         let clamped = arc(r, 1.5, a0 + 5.0, a0 + 60.0);
-        assert!(
-            super::cone_curve_gap_bound(&k, c, &clamped, [0.0, 1.0])
-                .unwrap()
-                .is_some(),
-            "{name}"
-        );
+        assert!(super::cone_curve_gap_bound(&k, c, &clamped, [0.0, 1.0]).unwrap().is_some(), "{name}");
         let mut open = clamped.clone();
         open.u = vec![0.0, 0.1, 0.2, 0.8, 0.9, 1.0];
-        assert_eq!(
-            super::cone_curve_gap_bound(&k, c, &open, [0.2, 0.8]).unwrap(),
-            None,
-            "{name}"
-        );
+        assert_eq!(super::cone_curve_gap_bound(&k, c, &open, [0.2, 0.8]).unwrap(), None, "{name}");
     }
 
     /// (#21609) A residual is kept under everything its sweep reads: asked again with the same
@@ -2481,38 +2043,22 @@ mod tests {
     fn a_kept_residual_is_the_swept_one_for_its_cone_flag_net_and_window() {
         use crate::surface::surface::SurfaceKind;
         let mut k = Kernel::default();
-        let keeps_none = Kernel {
-            memoize_curve_caches: false,
-            ..Kernel::default()
-        };
+        let keeps_none = Kernel { memoize_curve_caches: false, ..Kernel::default() };
         let bits = |b: Option<f64>| b.map(f64::to_bits);
         let all = cones(&k);
         let mut checked = 0;
         for (name, s, _, _) in &all {
-            let SurfaceKind::Cone(c) = s.kind() else {
-                unreachable!()
-            };
+            let SurfaceKind::Cone(c) = s.kind() else { unreachable!() };
             let (net, lifted) = nets(&k, s, 1.0e-3);
             let (u0, u1) = (net.u[net.p], net.u[net.nu]);
             let (v0, v1) = (net.v[net.q], net.v[net.nv]);
             let mid = 0.5 * (u0 + u1);
-            let windows = [
-                None,
-                Some([[u0, mid], [v0, v1]]),
-                Some([[mid, u1], [v0, v1]]),
-            ];
+            let windows = [None, Some([[u0, mid], [v0, v1]]), Some([[mid, u1], [v0, v1]])];
             let mut flipped = c.clone();
             flipped.set_out_of_bounds_enabled(!c.rev.is_out_of_bounds_enabled());
             let scoped = c.clone();
-            scoped
-                .rev
-                .base
-                .set_out_of_bounds_enabled_in_place(!c.rev.is_out_of_bounds_enabled());
-            assert_ne!(
-                scoped.rev.is_out_of_bounds_enabled(),
-                c.rev.is_out_of_bounds_enabled(),
-                "{name}"
-            );
+            scoped.rev.base.set_out_of_bounds_enabled_in_place(!c.rev.is_out_of_bounds_enabled());
+            assert_ne!(scoped.rev.is_out_of_bounds_enabled(), c.rev.is_out_of_bounds_enabled(), "{name}");
             let mut asked = Vec::new();
             for (ci, cone) in [c, &flipped, &scoped].into_iter().enumerate() {
                 for (ni, n) in [&net, &lifted].into_iter().enumerate() {
@@ -2547,9 +2093,7 @@ mod tests {
         assert_eq!(checked, all.len() * 18);
 
         let (name, s, _, _) = &all[0];
-        let SurfaceKind::Cone(c) = s.kind() else {
-            unreachable!()
-        };
+        let SurfaceKind::Cone(c) = s.kind() else { unreachable!() };
         let (net, _) = nets(&k, s, 0.0);
         let kept = super::cone_net_residual_within(&k, c, &net, None).unwrap();
         assert!(kept.is_some(), "{name}");
@@ -2557,10 +2101,7 @@ mod tests {
         k.set_cancel_token(token.clone());
         token.cancel();
         let stopped = super::cone_net_residual_within(&k, c, &net, None);
-        assert!(
-            matches!(&stopped, Err(e) if e.is_cancelled()),
-            "{name}: {stopped:?}"
-        );
+        assert!(matches!(&stopped, Err(e) if e.is_cancelled()), "{name}: {stopped:?}");
     }
 
     /// check-once: windows that differ only along the net's linear direction (the trims of a
@@ -2572,46 +2113,29 @@ mod tests {
     fn windows_along_the_linear_direction_share_one_residual() {
         use crate::surface::surface::SurfaceKind;
         let k = Kernel::default();
-        let keeps_none = Kernel {
-            memoize_curve_caches: false,
-            ..Kernel::default()
-        };
+        let keeps_none = Kernel { memoize_curve_caches: false, ..Kernel::default() };
         let bits = |b: Option<f64>| b.map(f64::to_bits);
         let mut checked = 0;
         for (name, s, _, _) in &cones(&k) {
-            let SurfaceKind::Cone(c) = s.kind() else {
-                unreachable!()
-            };
+            let SurfaceKind::Cone(c) = s.kind() else { unreachable!() };
             let (net, _) = nets(&k, s, 1.0e-3);
             let (u0, u1) = (net.u[net.p], net.u[net.nu]);
             let (v0, v1) = (net.v[net.q], net.v[net.nv]);
             let (um, vm) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
             // the same sweep range, two ranges along the linear direction
-            let (low, high) = if c.rev.swap_uv {
-                ([[u0, um], [v0, vm]], [[um, u1], [v0, vm]])
-            } else {
-                ([[u0, um], [v0, vm]], [[u0, um], [vm, v1]])
-            };
+            let (low, high) = if c.rev.swap_uv { ([[u0, um], [v0, vm]], [[um, u1], [v0, vm]]) } else { ([[u0, um], [v0, vm]], [[u0, um], [vm, v1]]) };
             let first = super::cone_net_residual_within(&k, c, &net, Some(low)).unwrap();
             if first.is_none() {
                 continue;
             }
             let before = k.work_counters.cone_net_residuals();
             let read = super::cone_net_residual_within(&k, c, &net, Some(high)).unwrap();
-            assert_eq!(
-                k.work_counters.cone_net_residuals(),
-                before,
-                "{name}: no second sweep"
-            );
+            assert_eq!(k.work_counters.cone_net_residuals(), before, "{name}: no second sweep");
             let swept = super::cone_net_residual_within(&keeps_none, c, &net, Some(high)).unwrap();
             assert_eq!(bits(read), bits(swept), "{name}");
             assert_eq!(bits(first), bits(swept), "{name}");
             // another sweep range is swept on its own
-            let other = if c.rev.swap_uv {
-                [[u0, u1], [vm, v1]]
-            } else {
-                [[um, u1], [v0, v1]]
-            };
+            let other = if c.rev.swap_uv { [[u0, u1], [vm, v1]] } else { [[um, u1], [v0, v1]] };
             super::cone_net_residual_within(&k, c, &net, Some(other)).unwrap();
             assert_eq!(k.work_counters.cone_net_residuals(), before + 1, "{name}");
             checked += 1;
@@ -2627,16 +2151,11 @@ mod tests {
     fn a_partition_piece_is_bounded_once_for_every_window_holding_it() {
         use crate::surface::surface::SurfaceKind;
         let k = Kernel::default();
-        let keeps_none = Kernel {
-            memoize_curve_caches: false,
-            ..Kernel::default()
-        };
+        let keeps_none = Kernel { memoize_curve_caches: false, ..Kernel::default() };
         let bits = |b: Option<f64>| b.map(f64::to_bits);
         let mut checked = 0;
         for (name, s, _, _) in &cones(&k) {
-            let SurfaceKind::Cone(c) = s.kind() else {
-                unreachable!()
-            };
+            let SurfaceKind::Cone(c) = s.kind() else { unreachable!() };
             let (net, _) = nets(&k, s, 1.0e-3);
             if super::cone_net_residual(&k, c, &net).unwrap().is_none() {
                 continue;
@@ -2654,12 +2173,8 @@ mod tests {
                 let before = k.work_counters.cone_residual_pieces();
                 let read = super::cone_net_residual_within(&k, c, &net, Some(window)).unwrap();
                 let bisected = k.work_counters.cone_residual_pieces() - before;
-                assert!(
-                    bisected <= 2,
-                    "{name} {window:?}: {bisected} pieces bisected"
-                );
-                let swept =
-                    super::cone_net_residual_within(&keeps_none, c, &net, Some(window)).unwrap();
+                assert!(bisected <= 2, "{name} {window:?}: {bisected} pieces bisected");
+                let swept = super::cone_net_residual_within(&keeps_none, c, &net, Some(window)).unwrap();
                 assert_eq!(bits(read), bits(swept), "{name} {window:?}");
                 checked += 1;
             }

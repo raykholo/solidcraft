@@ -16,19 +16,17 @@
 //! first across the seam (the side sewing would orient it to: the two edge uses running
 //! opposite ways along the run, in the sense the kernel's run reports).
 
+use solidcore::Vec3;
 use solidcore::curve::proximity::Overlap;
 use solidcore::geom::object::Shape;
 use solidcore::nurbs::b_spline_surface_n_lib::p2::OrientType;
 use solidcore::query::api_queries::face_closest_point_in_shape;
 use solidcore::query::brep::{BrepQuery, LiveBrepObjects};
-use solidcore::query::continuity::{
-    continuity_along, continuity_over, edge_comb, iso_comb, ContinuityStation, CurvatureAt,
-};
-use solidcore::query::tangent_edge::{tangent_all_along, Tangency};
+use solidcore::query::continuity::{ContinuityStation, CurvatureAt, continuity_along, continuity_over, edge_comb, iso_comb};
+use solidcore::query::tangent_edge::{Tangency, tangent_all_along};
 use solidcore::topology::edgeuse::p1 as eu1;
 use solidcore::topology::face::p2 as face_p2;
-use solidcore::topology::{edge, Brep, BrepId, EdgeId, FaceId, FaceuseId};
-use solidcore::Vec3;
+use solidcore::topology::{Brep, BrepId, EdgeId, FaceId, FaceuseId, edge};
 
 use crate::body::Body;
 use crate::measure::outer_faceuse;
@@ -63,13 +61,7 @@ pub struct ContinuityTolerances {
 impl ContinuityTolerances {
     /// The tolerances in order G0 to G4.
     fn by_order(&self) -> [f64; 5] {
-        [
-            self.gap_mm,
-            self.angle_rad,
-            self.curvature_per_mm,
-            self.curvature_change_per_mm2,
-            self.curvature_change_rate_per_mm3,
-        ]
+        [self.gap_mm, self.angle_rad, self.curvature_per_mm, self.curvature_change_per_mm2, self.curvature_change_rate_per_mm3]
     }
 }
 
@@ -97,13 +89,7 @@ pub struct SeamStation {
 impl SeamStation {
     /// The five measures in order G0 to G4.
     fn by_order(&self) -> [f64; 5] {
-        [
-            self.gap_mm,
-            self.normal_angle_rad,
-            self.curvature_jump_per_mm,
-            self.curvature_change_jump_per_mm2,
-            self.curvature_change_rate_jump_per_mm3,
-        ]
+        [self.gap_mm, self.normal_angle_rad, self.curvature_jump_per_mm, self.curvature_change_jump_per_mm2, self.curvature_change_rate_jump_per_mm3]
     }
 }
 
@@ -163,10 +149,7 @@ fn array(v: Vec3) -> [f64; 3] {
 
 /// The kernel's tooth as ops gives it.
 pub(crate) fn tooth(c: CurvatureAt) -> CombTooth {
-    CombTooth {
-        at: array(c.point),
-        curvature: array(c.curvature),
-    }
+    CombTooth { at: array(c.point), curvature: array(c.curvature) }
 }
 
 /// The two faces edge `e` bounds, each once; `None` for an edge that is not a seam between
@@ -183,11 +166,7 @@ fn two_faces(b: &Brep, e: EdgeId) -> solidcore::Result<Option<[FaceId; 2]>> {
 
 /// The highest order whose value, and every lower one's, is within its tolerance.
 fn highest_met(worst: [f64; 5], tolerances: [f64; 5]) -> Option<usize> {
-    let met = worst
-        .iter()
-        .zip(tolerances)
-        .take_while(|(w, t)| **w <= *t)
-        .count();
+    let met = worst.iter().zip(tolerances).take_while(|(w, t)| **w <= *t).count();
     met.checked_sub(1)
 }
 
@@ -216,12 +195,7 @@ fn seam(
 
 /// The report of a seam from the kernel's stations along it, judged against `tolerances`;
 /// `None` where no station measured.
-fn report(
-    record_edge: usize,
-    measured: Vec<ContinuityStation>,
-    tolerances: [f64; 5],
-    g1_all_along: G1AllAlong,
-) -> Option<SeamReport> {
+fn report(record_edge: usize, measured: Vec<ContinuityStation>, tolerances: [f64; 5], g1_all_along: G1AllAlong) -> Option<SeamReport> {
     let out: Vec<SeamStation> = measured
         .into_iter()
         .map(|st| {
@@ -256,13 +230,7 @@ fn report(
             *v = x;
         }
     }
-    Some(SeamReport {
-        edge: record_edge,
-        order_at_stations: highest_met(worst_values, tolerances),
-        g1_all_along,
-        worst,
-        stations: out,
-    })
+    Some(SeamReport { edge: record_edge, order_at_stations: highest_met(worst_values, tolerances), g1_all_along, worst, stations: out })
 }
 
 impl Body {
@@ -278,17 +246,9 @@ impl Body {
     /// tolerance that is negative or not finite, an index past the edges, or an edge asked for
     /// that is not a seam between two faces; [`Error::Unsupported`] for a face with material on
     /// both sides; the kernel's error.
-    pub fn continuity_report(
-        &self,
-        order: &Order,
-        edges: &[usize],
-        stations: usize,
-        tolerances: ContinuityTolerances,
-    ) -> Result<ContinuityReport> {
+    pub fn continuity_report(&self, order: &Order, edges: &[usize], stations: usize, tolerances: ContinuityTolerances) -> Result<ContinuityReport> {
         let tol = tolerances.by_order();
-        if !(MIN_STATIONS..=MAX_STATIONS).contains(&stations)
-            || !tol.iter().all(|t| t.is_finite() && *t >= 0.0)
-        {
+        if !(MIN_STATIONS..=MAX_STATIONS).contains(&stations) || !tol.iter().all(|t| t.is_finite() && *t >= 0.0) {
             return Err(Error::Argument);
         }
         let all = edges.is_empty();
@@ -320,10 +280,9 @@ impl Body {
                     Ok(Some(Tangency::NotTangent)) => G1AllAlong::NotTangent,
                     Ok(Some(Tangency::Undecided { .. })) => G1AllAlong::Undecided,
                     Ok(None) => G1AllAlong::NotDecided("not an edge between two face uses".into()),
-                    Err(
-                        err @ (solidcore::SolidError::Unsupported { .. }
-                        | solidcore::SolidError::InvalidInput { .. }),
-                    ) => G1AllAlong::NotDecided(err.to_string()),
+                    Err(err @ (solidcore::SolidError::Unsupported { .. } | solidcore::SolidError::InvalidInput { .. })) => {
+                        G1AllAlong::NotDecided(err.to_string())
+                    }
                     Err(err) => return Err(err),
                 };
                 match seam(k, b, (i, e, faces), stations, tol, g1)? {
@@ -349,12 +308,7 @@ impl Body {
             return Err(Error::Argument);
         }
         let e = order::edge(order, edge)?;
-        read_body("edge_comb", self, |k, b| {
-            Ok(Ok(edge_comb(k, b, e, teeth)?
-                .into_iter()
-                .map(tooth)
-                .collect()))
-        })?
+        read_body("edge_comb", self, |k, b| Ok(Ok(edge_comb(k, b, e, teeth)?.into_iter().map(tooth).collect())))?
     }
 
     /// The curvature comb along an iso line of record face `face`: the line of its surface's
@@ -366,25 +320,15 @@ impl Body {
     /// # Errors
     /// [`Error::Argument`] for a tooth count outside [`MIN_COMB_TEETH`]..=[`MAX_COMB_TEETH`], an
     /// index past the faces, or a parameter that is not finite; the kernel's error.
-    pub fn iso_comb(
-        &self,
-        order: &Order,
-        face: usize,
-        along_u: bool,
-        fixed: f64,
-        span: [f64; 2],
-        teeth: usize,
-    ) -> Result<Vec<CombTooth>> {
+    pub fn iso_comb(&self, order: &Order, face: usize, along_u: bool, fixed: f64, span: [f64; 2], teeth: usize) -> Result<Vec<CombTooth>> {
         if !(MIN_COMB_TEETH..=MAX_COMB_TEETH).contains(&teeth) {
             return Err(Error::Argument);
         }
         let f = order::face(order, face)?;
-        read_body("iso_comb", self, |k, b| {
-            match iso_comb(k, b, f, along_u, fixed, span, teeth) {
-                Ok(teeth) => Ok(Ok(teeth.into_iter().map(tooth).collect())),
-                Err(solidcore::SolidError::InvalidInput { .. }) => Ok(Err(Error::Argument)),
-                Err(e) => Err(e),
-            }
+        read_body("iso_comb", self, |k, b| match iso_comb(k, b, f, along_u, fixed, span, teeth) {
+            Ok(teeth) => Ok(Ok(teeth.into_iter().map(tooth).collect())),
+            Err(solidcore::SolidError::InvalidInput { .. }) => Ok(Err(Error::Argument)),
+            Err(e) => Err(e),
         })?
     }
 }
@@ -430,8 +374,7 @@ pub struct SheetSeams {
 }
 
 /// Why a seam between separate sheets has no proved verdict on G1 all along it.
-const G1_ONE_EDGE: &str =
-    "the proof of G1 all along runs on one edge between two face uses; separate sheets meet along two edges";
+const G1_ONE_EDGE: &str = "the proof of G1 all along runs on one edge between two face uses; separate sheets meet along two edges";
 
 /// One sheet's boundary edges: the record index, the kernel edge and the upward face use of
 /// its one face.
@@ -482,17 +425,9 @@ fn runs_forward(b: &Brep, e: EdgeId, fu: FaceuseId) -> solidcore::Result<Option<
 /// positive, a station count outside [`MIN_STATIONS`]..=[`MAX_STATIONS`] or a tolerance that is
 /// negative or not finite; [`Error::Unsupported`] for a face with material on both sides;
 /// [`Error::Internal`] for a sheet an earlier panic left unfinished; the kernel's error.
-pub fn sheet_seams(
-    sheets: &[(&Body, &Order)],
-    zone_mm: f64,
-    stations: usize,
-    tolerances: ContinuityTolerances,
-) -> Result<SheetSeams> {
+pub fn sheet_seams(sheets: &[(&Body, &Order)], zone_mm: f64, stations: usize, tolerances: ContinuityTolerances) -> Result<SheetSeams> {
     let tol = tolerances.by_order();
-    let twice = sheets
-        .iter()
-        .enumerate()
-        .any(|(i, (a, _))| sheets.iter().skip(i + 1).any(|(b, _)| std::ptr::eq(*a, *b)));
+    let twice = sheets.iter().enumerate().any(|(i, (a, _))| sheets.iter().skip(i + 1).any(|(b, _)| std::ptr::eq(*a, *b)));
     if sheets.len() < 2
         || twice
         || !(zone_mm.is_finite() && zone_mm > 0.0)
@@ -502,9 +437,7 @@ pub fn sheet_seams(
         return Err(Error::Argument);
     }
     if sheets.iter().any(|(b, _)| b.is_poisoned()) {
-        return Err(Error::Internal(
-            "continuity::sheet_seams: a sheet was left unfinished by an earlier panic".into(),
-        ));
+        return Err(Error::Internal("continuity::sheet_seams: a sheet was left unfinished by an earlier panic".into()));
     }
     let inputs: Vec<(&'static str, &Body)> = sheets.iter().map(|(b, _)| ("sheet", *b)).collect();
     run_on("continuity::sheet_seams", &inputs, |k| {
@@ -517,22 +450,14 @@ pub fn sheet_seams(
                 Err(err) => return Ok(Err(err)),
             }
         }
-        let mut out = SheetSeams {
-            seams: Vec::new(),
-            unproved: Vec::new(),
-            unmeasured: Vec::new(),
-        };
+        let mut out = SheetSeams { seams: Vec::new(), unproved: Vec::new(), unmeasured: Vec::new() };
         for (i, (ba, ea)) in guards.iter().zip(&edges).enumerate() {
             for (j, (bb, eb)) in guards.iter().zip(&edges).enumerate().skip(i + 1) {
                 for &(ia, a, fa) in ea {
                     for &(ib, b, fb) in eb {
                         k.check_cancelled("continuity::sheet_seams")?;
-                        let meet = SheetMeet {
-                            sheets: [i, j],
-                            edges: [ia, ib],
-                        };
-                        let (Some(ca), Some(cb)) = (edge::curve(ba, a)?, edge::curve(bb, b)?)
-                        else {
+                        let meet = SheetMeet { sheets: [i, j], edges: [ia, ib] };
+                        let (Some(ca), Some(cb)) = (edge::curve(ba, a)?, edge::curve(bb, b)?) else {
                             continue;
                         };
                         let (va, vb) = (edge::interval(ba, a)?, edge::interval(bb, b)?);
@@ -544,9 +469,7 @@ pub fn sheet_seams(
                             }
                             Overlap::Proved(run) => run,
                         };
-                        let (Some(da), Some(db)) =
-                            (runs_forward(ba, a, fa)?, runs_forward(bb, b, fb)?)
-                        else {
+                        let (Some(da), Some(db)) = (runs_forward(ba, a, fa)?, runs_forward(bb, b, fb)?) else {
                             out.unmeasured.push(meet);
                             continue;
                         };
@@ -560,28 +483,12 @@ pub fn sheet_seams(
                                 out.unmeasured.push(meet);
                                 continue;
                             };
-                            if x == fb {
-                                y
-                            } else {
-                                x
-                            }
+                            if x == fb { y } else { x }
                         };
-                        let measured = continuity_over(
-                            k,
-                            ca,
-                            va,
-                            run.fractions[0],
-                            [(&**ba, fa), (&**bb, fb)],
-                            stations,
-                        )?;
+                        let measured = continuity_over(k, ca, va, run.fractions[0], [(&**ba, fa), (&**bb, fb)], stations)?;
                         let g1 = G1AllAlong::NotDecided(G1_ONE_EDGE.into());
                         match report(ia, measured, tol, g1) {
-                            Some(report) => out.seams.push(SheetSeam {
-                                sheets: [i, j],
-                                edges: [ia, ib],
-                                along: run.fractions,
-                                report,
-                            }),
+                            Some(report) => out.seams.push(SheetSeam { sheets: [i, j], edges: [ia, ib], along: run.fractions, report }),
                             None => out.unmeasured.push(meet),
                         }
                     }
@@ -594,9 +501,7 @@ pub fn sheet_seams(
 
 /// The face of face use `fu`.
 fn b_face(b: &Brep, fu: FaceuseId) -> solidcore::Result<FaceId> {
-    b.faceuse(fu)?.face.ok_or_else(|| {
-        solidcore::SolidError::invalid_input("continuity::sheet_seams", "a face use of no face")
-    })
+    b.faceuse(fu)?.face.ok_or_else(|| solidcore::SolidError::invalid_input("continuity::sheet_seams", "a face use of no face"))
 }
 
 /// The most points [`principal_curvatures`] takes.
@@ -629,10 +534,7 @@ pub struct Principal {
 /// # Errors
 /// [`Error::Argument`] for more than [`MAX_CURVATURE_POINTS`] points or a coordinate not finite
 /// or past the bound; those of [`Body::from_record`]; the kernel's status.
-pub fn principal_curvatures(
-    sheet: &solidcore_record::brep::Brep,
-    points: &[[f64; 3]],
-) -> Result<Vec<Option<Principal>>> {
+pub fn principal_curvatures(sheet: &solidcore_record::brep::Brep, points: &[[f64; 3]]) -> Result<Vec<Option<Principal>>> {
     if points.len() > MAX_CURVATURE_POINTS || !points.iter().all(|p| crate::sweep::coord_ok(p)) {
         return Err(Error::Argument);
     }
@@ -653,9 +555,7 @@ pub fn principal_curvatures(
             let objects = LiveBrepObjects::new(b, &identity, None)?;
             for (p, best) in points.iter().zip(&mut nearest) {
                 let p = Vec3::new(p[0], p[1], p[2]);
-                let Some(closest) =
-                    answer(face_closest_point_in_shape(k, &shape, &objects, (id, f), p))?
-                else {
+                let Some(closest) = answer(face_closest_point_in_shape(k, &shape, &objects, (id, f), p))? else {
                     continue;
                 };
                 if best.is_none_or(|(distance, _, _)| closest.distance < distance) {

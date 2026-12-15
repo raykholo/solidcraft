@@ -16,18 +16,11 @@ pub struct Volume {
 impl Volume {
     /// An empty sum about `origin`.
     pub fn new(origin: Vec3) -> Self {
-        Self {
-            origin,
-            six: 0.,
-            enclosure: None,
-        }
+        Self { origin, six: 0., enclosure: None }
     }
 
     pub(crate) fn certified(origin: Vec3) -> Self {
-        Self {
-            enclosure: Some(Ivl::from(0.)),
-            ..Self::new(origin)
-        }
+        Self { enclosure: Some(Ivl::from(0.)), ..Self::new(origin) }
     }
 
     /// Adds the triangle `a`, `b`, `c`: six times the signed volume of its tetrahedron with the origin.
@@ -138,14 +131,8 @@ fn contact([a, b, c]: [[f64; 3]; 3], q: [f64; 3]) -> Option<Contact> {
     // `q` is on the triangle when no edge has it strictly on its outer side.
     for axis in 0..3 {
         if orient2(a, b, c, axis)? != 0 {
-            let sides = [
-                orient2(a, b, q, axis)?,
-                orient2(b, c, q, axis)?,
-                orient2(c, a, q, axis)?,
-            ];
-            return Some(on(
-                sides.iter().all(|s| *s >= 0) || sides.iter().all(|s| *s <= 0)
-            ));
+            let sides = [orient2(a, b, q, axis)?, orient2(b, c, q, axis)?, orient2(c, a, q, axis)?];
+            return Some(on(sides.iter().all(|s| *s >= 0) || sides.iter().all(|s| *s <= 0)));
         }
     }
     // The triangle has no area: its corners lie on one line, or are one point. `q` is on it when
@@ -158,11 +145,6 @@ fn contact([a, b, c]: [[f64; 3]; 3], q: [f64; 3]) -> Option<Contact> {
             return Some(Contact::Beside);
         }
     }
-    let boxed = q
-        .iter()
-        .zip(a)
-        .zip(b)
-        .zip(c)
-        .all(|(((x, a), b), c)| a.min(b).min(c) <= *x && *x <= a.max(b).max(c));
+    let boxed = q.iter().zip(a).zip(b).zip(c).all(|(((x, a), b), c)| a.min(b).min(c) <= *x && *x <= a.max(b).max(c));
     Some(on(boxed))
 }

@@ -38,7 +38,7 @@ use solidcore::surface::surface::p2::TsectCurveType;
 use solidcore_record::brep::{Curve, Curve2};
 
 use crate::error::INVALID_INPUT;
-use crate::session::{run, Answer};
+use crate::session::{Answer, run};
 use crate::{Error, Result};
 
 pub use solidcore::intersect::patch::{Method, PatchSpec, TouchPoint};
@@ -66,65 +66,17 @@ fn finite(v: &[f64]) -> bool {
 /// points, a weight per point when it has weights, and `n + p + 1` knots each way.
 fn checked(spec: &PatchSpec) -> bool {
     match spec {
-        PatchSpec::Plane {
-            origin,
-            xaxis,
-            yaxis,
-            u,
-            v,
-        } => finite(origin) && finite(xaxis) && finite(yaxis) && finite(u) && finite(v),
-        PatchSpec::Cylinder {
-            origin,
-            xaxis,
-            yaxis,
-            radius,
-            angle_deg,
-            height,
-        } => {
-            finite(origin)
-                && finite(xaxis)
-                && finite(yaxis)
-                && radius.is_finite()
-                && finite(angle_deg)
-                && finite(height)
+        PatchSpec::Plane { origin, xaxis, yaxis, u, v } => finite(origin) && finite(xaxis) && finite(yaxis) && finite(u) && finite(v),
+        PatchSpec::Cylinder { origin, xaxis, yaxis, radius, angle_deg, height } => {
+            finite(origin) && finite(xaxis) && finite(yaxis) && radius.is_finite() && finite(angle_deg) && finite(height)
         }
-        PatchSpec::Cone {
-            apex,
-            xaxis,
-            yaxis,
-            half_angle_deg,
-            height,
-        } => {
-            finite(apex)
-                && finite(xaxis)
-                && finite(yaxis)
-                && half_angle_deg.is_finite()
-                && finite(height)
+        PatchSpec::Cone { apex, xaxis, yaxis, half_angle_deg, height } => {
+            finite(apex) && finite(xaxis) && finite(yaxis) && half_angle_deg.is_finite() && finite(height)
         }
-        PatchSpec::Sphere {
-            center,
-            xaxis,
-            yaxis,
-            radius,
-            lon_deg,
-            lat_deg,
-        } => {
-            finite(center)
-                && finite(xaxis)
-                && finite(yaxis)
-                && radius.is_finite()
-                && finite(lon_deg)
-                && finite(lat_deg)
+        PatchSpec::Sphere { center, xaxis, yaxis, radius, lon_deg, lat_deg } => {
+            finite(center) && finite(xaxis) && finite(yaxis) && radius.is_finite() && finite(lon_deg) && finite(lat_deg)
         }
-        PatchSpec::Torus {
-            center,
-            xaxis,
-            yaxis,
-            major_radius,
-            minor_radius,
-            major_deg,
-            minor_deg,
-        } => {
+        PatchSpec::Torus { center, xaxis, yaxis, major_radius, minor_radius, major_deg, minor_deg } => {
             finite(center)
                 && finite(xaxis)
                 && finite(yaxis)
@@ -133,15 +85,7 @@ fn checked(spec: &PatchSpec) -> bool {
                 && finite(major_deg)
                 && finite(minor_deg)
         }
-        PatchSpec::Nurbs {
-            degree: [p, q],
-            nu,
-            nv,
-            knots_u,
-            knots_v,
-            points,
-            weights,
-        } => {
+        PatchSpec::Nurbs { degree: [p, q], nu, nv, knots_u, knots_v, points, weights } => {
             *p >= 1
                 && *q >= 1
                 && nu > p
@@ -149,9 +93,7 @@ fn checked(spec: &PatchSpec) -> bool {
                 && nu.checked_mul(*nv) == Some(points.len())
                 && nu.checked_add(p + 1) == Some(knots_u.len())
                 && nv.checked_add(q + 1) == Some(knots_v.len())
-                && weights
-                    .as_ref()
-                    .is_none_or(|w| w.len() == points.len() && finite(w))
+                && weights.as_ref().is_none_or(|w| w.len() == points.len() && finite(w))
                 && finite(knots_u)
                 && finite(knots_v)
                 && points.iter().all(|c| finite(c))
@@ -172,9 +114,7 @@ impl Patch {
         if !checked(spec) {
             return Err(Error::Argument);
         }
-        let made = run("surface_intersection::Patch::new", |k| {
-            Ok(kpatch::Patch::new(k, spec)?.ok_or(Error::Status(INVALID_INPUT)))
-        })??;
+        let made = run("surface_intersection::Patch::new", |k| Ok(kpatch::Patch::new(k, spec)?.ok_or(Error::Status(INVALID_INPUT))))??;
         Ok(Patch(made))
     }
 
@@ -193,16 +133,11 @@ impl Patch {
         if !u.is_finite() || !v.is_finite() {
             return Err(Error::Argument);
         }
-        let p = run("surface_intersection::Patch::point", |k| {
-            self.0.point(k, u, v)
-        })?;
+        let p = run("surface_intersection::Patch::point", |k| self.0.point(k, u, v))?;
         if p.iter().all(|x| x.is_finite()) {
             Ok(p)
         } else {
-            Err(Error::Refused {
-                operation: "surface_intersection::Patch::point",
-                reason: POINT_NOT_FINITE,
-            })
+            Err(Error::Refused { operation: "surface_intersection::Patch::point", reason: POINT_NOT_FINITE })
         }
     }
 }
@@ -271,30 +206,18 @@ pub struct Intersection {
 /// The 3D B-spline of `c`.
 fn curve3(c: kpatch::CartesianNurbs) -> Curve {
     if c.is_polynomial() {
-        Curve::Spline {
-            points: c.points3(),
-            knots: c.knots,
-        }
+        Curve::Spline { points: c.points3(), knots: c.knots }
     } else {
-        Curve::RationalSpline {
-            homogeneous: c.homogeneous3(),
-            knots: c.knots,
-        }
+        Curve::RationalSpline { homogeneous: c.homogeneous3(), knots: c.knots }
     }
 }
 
 /// The UV B-spline of `c`, as [`curve3`].
 fn curve2(c: kpatch::CartesianNurbs) -> Curve2 {
     if c.is_polynomial() {
-        Curve2::Spline {
-            points: c.points2(),
-            knots: c.knots,
-        }
+        Curve2::Spline { points: c.points2(), knots: c.knots }
     } else {
-        Curve2::RationalSpline {
-            homogeneous: c.homogeneous2(),
-            knots: c.knots,
-        }
+        Curve2::RationalSpline { homogeneous: c.homogeneous2(), knots: c.knots }
     }
 }
 
@@ -307,12 +230,7 @@ fn curve2(c: kpatch::CartesianNurbs) -> Curve2 {
 /// [`CURVE_NOT_BSPLINE`] for a 3D curve the kernel does not hold as a B-spline; the kernel's
 /// error otherwise.
 #[allow(deprecated)] // the intersector's status is its answer
-pub fn intersect(
-    a: &Patch,
-    b: &Patch,
-    method: Method,
-    tolerance: Option<f64>,
-) -> Result<Intersection> {
+pub fn intersect(a: &Patch, b: &Patch, method: Method, tolerance: Option<f64>) -> Result<Intersection> {
     if tolerance.is_some_and(|t| !(t.is_finite() && t > 0.0)) {
         return Err(Error::Argument);
     }
@@ -324,7 +242,7 @@ pub fn intersect(
                 return match e.sm_status() {
                     Some(status) => Ok(Err(Error::Status(status))),
                     None => Err(e),
-                }
+                };
             }
         };
         Ok(kpatch::read(k, &found)?.ok_or(Error::Unsupported(CURVE_NOT_BSPLINE)))

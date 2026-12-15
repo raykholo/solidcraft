@@ -1,30 +1,22 @@
 //! Helpers the fillet test binaries share: the fix set, entity indices read back through the
 //! kernel, and bodies the kernel builds turned into ops bodies.
-#![allow(
-    dead_code,
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::panic
-)] // test helpers
+#![allow(dead_code, clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)] // test helpers
 
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::kernel::{Kernel, UpstreamFixes};
 use solidcore::query::api_queries::{edge_closest_point, vertex_get_point};
+use solidcore::topology::EdgeuseId;
 use solidcore::topology::api_files::{read_brep_from_file, write_brep_to_file};
 use solidcore::topology::brep::p10::TopologyEnv;
 use solidcore::topology::brep_data_write::FromBrepEnv;
 use solidcore::topology::loopuse;
 use solidcore::topology::topology::NotifyRecords;
-use solidcore::topology::EdgeuseId;
 use solidcore::{Brep, EdgeId, FaceId, Vec3};
-use solidcore_ops::{make_box, session, Body};
+use solidcore_ops::{Body, make_box, session};
 
 /// The body `f` builds on a kernel with every fix on, as an ops body (through its `.smb` bytes).
 pub fn built(f: impl FnOnce(&mut Kernel) -> solidcore::Result<Brep>) -> Body {
-    let mut k = Kernel {
-        fixes: UpstreamFixes::all(),
-        ..Kernel::default()
-    };
+    let mut k = Kernel { fixes: UpstreamFixes::all(), ..Kernel::default() };
     let b = f(&mut k).unwrap();
     let store = AttributeStore::default();
     let records = NotifyRecords::new();
@@ -36,11 +28,7 @@ pub fn built(f: impl FnOnce(&mut Kernel) -> solidcore::Result<Brep>) -> Body {
         uv_curve_key: &|_: EdgeuseId| ObjectKey(0),
         surface_key: &|_: FaceId| ObjectKey(0),
     };
-    Body::from_smb(
-        write_brep_to_file(&k, Some(&b), &env, false).unwrap(),
-        false,
-    )
-    .unwrap()
+    Body::from_smb(write_brep_to_file(&k, Some(&b), &env, false).unwrap(), false).unwrap()
 }
 
 pub fn all_fixes() {
@@ -66,19 +54,11 @@ pub fn volume(b: &Body) -> f64 {
 /// kernel to query it: every fix on, as [`all_fixes`] runs the session, so a round kept as
 /// its definition reads back.
 pub fn kernel_copy(b: &Body) -> (Kernel, Brep) {
-    let mut k = Kernel {
-        fixes: UpstreamFixes::all(),
-        ..Kernel::default()
-    };
+    let mut k = Kernel { fixes: UpstreamFixes::all(), ..Kernel::default() };
     let mut attributes = AttributeStore::default();
     let mut records = NotifyRecords::new();
-    let mut env = TopologyEnv {
-        all_attributes: &[],
-        attributes: &mut attributes,
-        key_of: &loopuse::notify_ref,
-        records: &mut records,
-        next_key: 1 << 50,
-    };
+    let mut env =
+        TopologyEnv { all_attributes: &[], attributes: &mut attributes, key_of: &loopuse::notify_ref, records: &mut records, next_key: 1 << 50 };
     let bytes = b.to_smb(false).unwrap();
     let brep = read_brep_from_file(&mut k, Some(bytes), false, false, &mut env).unwrap();
     (k, brep)
@@ -92,16 +72,7 @@ pub fn kernel_copy(b: &Body) -> (Kernel, Brep) {
 pub fn edge_at(b: &Body, p: [f64; 3]) -> usize {
     let (k, brep) = kernel_copy(b);
     let q = Vec3::new(p[0], p[1], p[2]);
-    let gaps: Vec<f64> = brep
-        .edge_list()
-        .iter()
-        .map(|&e| {
-            edge_closest_point(&k, &brep, e, q)
-                .unwrap()
-                .closest
-                .distance
-        })
-        .collect();
+    let gaps: Vec<f64> = brep.edge_list().iter().map(|&e| edge_closest_point(&k, &brep, e, q).unwrap().closest.distance).collect();
     gaps.iter()
         .position(|&d| d < 1e-9)
         .or_else(|| {
@@ -130,10 +101,7 @@ pub fn vertex_at(b: &Body, p: [f64; 3]) -> usize {
 /// # Panics
 ///
 /// When `e` has not two faces, as a test helper does.
-#[allow(
-    clippy::disallowed_methods,
-    reason = "a test measures the result it checks"
-)]
+#[allow(clippy::disallowed_methods, reason = "a test measures the result it checks")]
 pub fn wall_angle(k: &Kernel, b: &Brep, e: EdgeId, p: Vec3) -> f64 {
     use solidcore::math::det;
     use solidcore::nurbs::knots::Side;

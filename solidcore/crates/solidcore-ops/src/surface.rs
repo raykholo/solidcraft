@@ -6,29 +6,29 @@
 //! `create_ruled_surface`), and so is every distance compared. Ops checks the inputs, turns the
 //! curves to run end to end, sequences the kernel's calls and converts.
 
+use solidcore::SolidError;
 use solidcore::curve::curve::CurveKind;
 use solidcore::curve::from_parameters::from_parameters;
 use solidcore::geom::certified::Bounded;
-use solidcore::geom::tol::{context_zone_tol_3d, SmallTopoType, USE_DEFAULT};
+use solidcore::geom::tol::{SmallTopoType, USE_DEFAULT, context_zone_tol_3d};
 use solidcore::geom::vector3d::{Point3, Vec3};
 use solidcore::kernel::Kernel;
 use solidcore::nurbs::b_spline_curve::{BSplineCurve, Ends};
 use solidcore::nurbs::b_spline_surface::{BSplineSurface, SurfParamType};
-use solidcore::nurbs::n_sided::{n_sided as kernel_n_sided, NSidedRefusal, MAX_SIDES, MIN_SIDES};
+use solidcore::nurbs::n_sided::{MAX_SIDES, MIN_SIDES, NSidedRefusal, n_sided as kernel_n_sided};
 use solidcore::primitive::api_curve_ops::make_curves_compatible;
 use solidcore::query::api_queries::point_distance;
 use solidcore::surface::surface::Surface;
+use solidcore::topology::Brep;
 use solidcore::topology::brep::p3::new_brep;
 use solidcore::topology::brep::p4::stitch_faces;
 use solidcore::topology::brep::sheet::{coons_patch_of_loop, face_on};
-use solidcore::topology::Brep;
-use solidcore::SolidError;
 use solidcore_record::brep::{Brep as Record, Curve, Natural};
 
-use crate::body::{finish, Body, Expect};
+use crate::body::{Body, Expect, finish};
 use crate::error::status;
 use crate::session::run;
-use crate::sweep::{coord_ok, CURVE_MAX_POINTS};
+use crate::sweep::{CURVE_MAX_POINTS, coord_ok};
 use crate::{Error, Result};
 
 /// A call's own refusal, else the value: as the kernel's calls answer inside [`run`].
@@ -65,10 +65,7 @@ fn spline(k: &Kernel, curve: &Curve) -> solidcore::Result<Out<BSplineCurve>> {
             if !coord_ok(start) || !coord_ok(end) {
                 return Ok(Err(Error::Argument));
             }
-            return Ok(
-                BSplineCurve::create_line_segment(3, point(*start), point(*end))
-                    .map_err(argument_or_status),
-            );
+            return Ok(BSplineCurve::create_line_segment(3, point(*start), point(*end)).map_err(argument_or_status));
         }
         Curve::Polyline { points } | Curve::Spline { points, .. } => points.len(),
         Curve::RationalSpline { homogeneous, .. } => homogeneous.len(),
@@ -108,10 +105,7 @@ pub(crate) fn splines(k: &Kernel, curves: &[Curve]) -> solidcore::Result<Out<Vec
 /// The kernel's distance between `a` and `b`, with the bound on its rounding.
 fn apart(a: Point3, b: Point3) -> solidcore::Result<Bounded> {
     let d = point_distance(a, b)?;
-    Ok(Bounded {
-        value: d.value,
-        bound: d.bound,
-    })
+    Ok(Bounded { value: d.value, bound: d.bound })
 }
 
 /// Which end of a curve with `ends` is proved within `tol` of `p` (`false` its start, `true`
@@ -168,20 +162,14 @@ fn looped(curves: &mut [BSplineCurve], tol: f64) -> solidcore::Result<Out<()>> {
             Ok(false) => {}
             Ok(true) => reverse(c)?,
             Err(gap) => {
-                return Ok(Err(Error::BoundaryGap {
-                    join: i.saturating_sub(1),
-                    gap,
-                }));
+                return Ok(Err(Error::BoundaryGap { join: i.saturating_sub(1), gap }));
             }
         }
         end = c.ends()?.end;
     }
     let closing = apart(end, start)?;
     if !closing.at_most(tol).is_yes() {
-        return Ok(Err(Error::BoundaryGap {
-            join: curves.len().saturating_sub(1),
-            gap: closing.value,
-        }));
+        return Ok(Err(Error::BoundaryGap { join: curves.len().saturating_sub(1), gap: closing.value }));
     }
     Ok(Ok(()))
 }
@@ -287,9 +275,7 @@ pub fn n_sided(curves: &[Curve]) -> Result<(Record, f64)> {
         return Err(Error::Argument);
     }
     if curves.len() > MAX_SIDES {
-        return Err(Error::Unsupported(
-            "an n-sided patch of more than 64 curves",
-        ));
+        return Err(Error::Unsupported("an n-sided patch of more than 64 curves"));
     }
     let mut bound = None;
     let made = run("surface::n_sided", |k| {
@@ -301,9 +287,7 @@ pub fn n_sided(curves: &[Curve]) -> Result<(Record, f64)> {
                 bound = Some(fill.bound);
                 sheet_of(k, fill.patches)
             }
-            Err(NSidedRefusal::Rational) => Ok(Err(Error::Unsupported(
-                "a rational curve bounding an n-sided patch",
-            ))),
+            Err(NSidedRefusal::Rational) => Ok(Err(Error::Unsupported("a rational curve bounding an n-sided patch"))),
             Err(NSidedRefusal::PastTolerance { bound }) => Ok(Err(Error::PastTolerance { bound })),
             Err(NSidedRefusal::Joins { gap }) => Ok(Err(Error::PastTolerance { bound: gap })),
         }
@@ -387,9 +371,7 @@ mod tests {
         let surface = face.nurbs.as_ref().unwrap_or(&face.surface);
         let eval = SurfaceEval::new(&solidcore_convert::surface(surface).unwrap()).unwrap();
         let [[u0, u1], [v0, v1]] = face.domain;
-        let p = eval
-            .point([u0 + s * (u1 - u0), v0 + t * (v1 - v0)])
-            .unwrap();
+        let p = eval.point([u0 + s * (u1 - u0), v0 + t * (v1 - v0)]).unwrap();
         [p.x, p.y, p.z]
     }
 
@@ -398,68 +380,34 @@ mod tests {
     }
 
     fn lerp(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
-        [
-            a[0] + t * (b[0] - a[0]),
-            a[1] + t * (b[1] - a[1]),
-            a[2] + t * (b[2] - a[2]),
-        ]
+        [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]
     }
 
     /// A twisted quadrilateral's corners.
-    const P: [[f64; 3]; 4] = [
-        [0.0, 0.0, 0.0],
-        [10.0, 0.0, 0.0],
-        [10.0, 10.0, 5.0],
-        [0.0, 10.0, 0.0],
-    ];
+    const P: [[f64; 3]; 4] = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 5.0], [0.0, 10.0, 0.0]];
 
     #[test]
     fn four_lines_bound_the_bilinear_patch() {
         // The second line runs backwards: it is turned to run on from the first.
-        let curves = [
-            line(P[0], P[1]),
-            line(P[2], P[1]),
-            line(P[2], P[3]),
-            line(P[3], P[0]),
-        ];
+        let curves = [line(P[0], P[1]), line(P[2], P[1]), line(P[2], P[3]), line(P[3], P[0])];
         let sheet = boundary(&curves).unwrap();
         assert_eq!(sheet.faces.len(), 1);
         let face = &sheet.faces[0];
-        let corners = [
-            at(face, 0.0, 0.0),
-            at(face, 1.0, 0.0),
-            at(face, 0.0, 1.0),
-            at(face, 1.0, 1.0),
-        ];
+        let corners = [at(face, 0.0, 0.0), at(face, 1.0, 0.0), at(face, 0.0, 1.0), at(face, 1.0, 1.0)];
         // its corners are the quadrilateral's
         for p in P {
-            assert!(
-                corners.iter().any(|c| near(*c, p, 1e-9)),
-                "{p:?} in {corners:?}"
-            );
+            assert!(corners.iter().any(|c| near(*c, p, 1e-9)), "{p:?} in {corners:?}");
         }
         // the middle of each line is on it, at the middle of a side
-        let sides = [
-            at(face, 0.5, 0.0),
-            at(face, 0.5, 1.0),
-            at(face, 0.0, 0.5),
-            at(face, 1.0, 0.5),
-        ];
+        let sides = [at(face, 0.5, 0.0), at(face, 0.5, 1.0), at(face, 0.0, 0.5), at(face, 1.0, 0.5)];
         for i in 0..4 {
             let m = lerp(P[i], P[(i + 1) % 4], 0.5);
-            assert!(
-                sides.iter().any(|c| near(*c, m, 1e-9)),
-                "{m:?} in {sides:?}"
-            );
+            assert!(sides.iter().any(|c| near(*c, m, 1e-9)), "{m:?} in {sides:?}");
         }
         // and every point is the bilinear blend of its corners
         for s in [0.1, 0.25, 0.5, 0.8] {
             for t in [0.2, 0.5, 0.7] {
-                let blend = lerp(
-                    lerp(corners[0], corners[1], s),
-                    lerp(corners[2], corners[3], s),
-                    t,
-                );
+                let blend = lerp(lerp(corners[0], corners[1], s), lerp(corners[2], corners[3], s), t);
                 assert!(near(at(face, s, t), blend, 1e-9), "at ({s}, {t})");
             }
         }
@@ -469,32 +417,18 @@ mod tests {
     /// chord's middle.
     fn bulge(a: [f64; 3], b: [f64; 3], up: f64) -> Curve {
         let m = lerp(a, b, 0.5);
-        Curve::Spline {
-            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            points: vec![a, [m[0], m[1], m[2] + up], b],
-        }
+        Curve::Spline { knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], points: vec![a, [m[0], m[1], m[2] + up], b] }
     }
 
     /// The point of a quadratic Bézier spline at `s`.
     fn on(c: &Curve, s: f64) -> [f64; 3] {
-        let Curve::Spline { points, .. } = c else {
-            panic!("a spline")
-        };
-        lerp(
-            lerp(points[0], points[1], s),
-            lerp(points[1], points[2], s),
-            s,
-        )
+        let Curve::Spline { points, .. } = c else { panic!("a spline") };
+        lerp(lerp(points[0], points[1], s), lerp(points[1], points[2], s), s)
     }
 
     /// The four sides of `face`, each at the fraction `s` of its range.
     fn sides_at(face: &Face, s: f64) -> [[f64; 3]; 4] {
-        [
-            at(face, s, 0.0),
-            at(face, s, 1.0),
-            at(face, 0.0, s),
-            at(face, 1.0, s),
-        ]
+        [at(face, s, 0.0), at(face, s, 1.0), at(face, 0.0, s), at(face, 1.0, s)]
     }
 
     /// Whether the point of `c` at every sampled fraction is a side of `face` at that fraction
@@ -503,18 +437,13 @@ mod tests {
         (0..=8).all(|i| {
             let s = f64::from(i) / 8.0;
             let p = on(c, s);
-            sides_at(face, s)
-                .iter()
-                .chain(&sides_at(face, 1.0 - s))
-                .any(|q| near(*q, p, 1e-9))
+            sides_at(face, s).iter().chain(&sides_at(face, 1.0 - s)).any(|q| near(*q, p, 1e-9))
         })
     }
 
     #[test]
     fn four_splines_are_the_sides_of_their_patch() {
-        let curves: Vec<Curve> = (0..4)
-            .map(|i| bulge(P[i], P[(i + 1) % 4], 1.0 + i as f64))
-            .collect();
+        let curves: Vec<Curve> = (0..4).map(|i| bulge(P[i], P[(i + 1) % 4], 1.0 + i as f64)).collect();
         let sheet = boundary(&curves).unwrap();
         assert_eq!(sheet.faces.len(), 1);
         for c in &curves {
@@ -534,10 +463,7 @@ mod tests {
         }
         // the fourth side is the corner where the third curve meets the first
         let collapsed = [0.0, 0.25, 0.5, 1.0].map(|s| sides_at(face, s));
-        assert!(
-            (0..4).any(|k| collapsed.iter().all(|sides| near(sides[k], p[0], 1e-9))),
-            "{collapsed:?}"
-        );
+        assert!((0..4).any(|k| collapsed.iter().all(|sides| near(sides[k], p[0], 1e-9))), "{collapsed:?}");
     }
 
     #[test]
@@ -546,18 +472,10 @@ mod tests {
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let quarter = |a: [f64; 3], corner: [f64; 3], b: [f64; 3]| Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [a[0], a[1], a[2], 1.0],
-                [corner[0] * w, corner[1] * w, corner[2] * w, w],
-                [b[0], b[1], b[2], 1.0],
-            ],
+            homogeneous: vec![[a[0], a[1], a[2], 1.0], [corner[0] * w, corner[1] * w, corner[2] * w, w], [b[0], b[1], b[2], 1.0]],
         };
         let (x, y, z) = ([10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]);
-        let arcs = [
-            quarter(x, [10.0, 10.0, 0.0], y),
-            quarter(y, [0.0, 10.0, 10.0], z),
-            quarter(z, [10.0, 0.0, 10.0], x),
-        ];
+        let arcs = [quarter(x, [10.0, 10.0, 0.0], y), quarter(y, [0.0, 10.0, 10.0], z), quarter(z, [10.0, 0.0, 10.0], x)];
         let sheet = boundary(&arcs).unwrap();
         assert_eq!(sheet.faces.len(), 1);
         // every side's point is on the sphere the arcs lie on
@@ -593,12 +511,7 @@ mod tests {
 
     #[test]
     fn curves_that_do_not_meet_are_refused_with_the_gap() {
-        let curves = [
-            line(P[0], P[1]),
-            line(P[1], P[2]),
-            line(P[2], [0.0, 10.0, 1.0]),
-            line(P[3], P[0]),
-        ];
+        let curves = [line(P[0], P[1]), line(P[1], P[2]), line(P[2], [0.0, 10.0, 1.0]), line(P[3], P[0])];
         match boundary(&curves) {
             Err(Error::BoundaryGap { join, gap }) => {
                 assert_eq!(join, 2);
@@ -607,12 +520,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // the last does not come back to the first
-        let open = [
-            line(P[0], P[1]),
-            line(P[1], P[2]),
-            line(P[2], P[3]),
-            line(P[3], [0.0, 2.0, 0.0]),
-        ];
+        let open = [line(P[0], P[1]), line(P[1], P[2]), line(P[2], P[3]), line(P[3], [0.0, 2.0, 0.0])];
         match boundary(&open) {
             Err(Error::BoundaryGap { join, gap }) => {
                 assert_eq!(join, 3);
@@ -624,34 +532,13 @@ mod tests {
 
     #[test]
     fn too_few_curves_and_circles_are_refused_and_five_fill() {
-        assert_eq!(
-            boundary(&[line(P[0], P[1]), line(P[1], P[0])]),
-            Err(Error::Argument)
-        );
-        let corners = [
-            [0.0, 0.0, 0.0],
-            [10.0, 0.0, 0.0],
-            [12.0, 8.0, 0.0],
-            [5.0, 12.0, 0.0],
-            [-2.0, 8.0, 0.0],
-        ];
-        let pentagon: Vec<Curve> = (0..5)
-            .map(|i| line(corners[i], corners[(i + 1) % 5]))
-            .collect();
+        assert_eq!(boundary(&[line(P[0], P[1]), line(P[1], P[0])]), Err(Error::Argument));
+        let corners = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [12.0, 8.0, 0.0], [5.0, 12.0, 0.0], [-2.0, 8.0, 0.0]];
+        let pentagon: Vec<Curve> = (0..5).map(|i| line(corners[i], corners[(i + 1) % 5])).collect();
         // five curves: the n-sided fill, five faces
         assert_eq!(boundary(&pentagon).unwrap().faces.len(), 5);
-        let circle = Curve::Circle {
-            frame: Frame {
-                origin: [0.0; 3],
-                x_axis: [1.0, 0.0, 0.0],
-                y_axis: [0.0, 1.0, 0.0],
-            },
-            radius: 5.0,
-        };
-        assert_eq!(
-            ruled(&circle, &line(P[0], P[1]), false),
-            Err(Error::Argument)
-        );
+        let circle = Curve::Circle { frame: Frame { origin: [0.0; 3], x_axis: [1.0, 0.0, 0.0], y_axis: [0.0, 1.0, 0.0] }, radius: 5.0 };
+        assert_eq!(ruled(&circle, &line(P[0], P[1]), false), Err(Error::Argument));
     }
 
     /// The corners of a regular pentagon of radius 10 about the z axis, at height `z(x, y)`.
@@ -694,10 +581,7 @@ mod tests {
                     let (x, y) = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]));
                     [x, y, z(x, y)]
                 };
-                Curve::Spline {
-                    knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-                    points: vec![a, third(1.0 / 3.0), third(2.0 / 3.0), b],
-                }
+                Curve::Spline { knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], points: vec![a, third(1.0 / 3.0), third(2.0 / 3.0), b] }
             })
             .collect();
         let (sheet, bound) = n_sided(&sides).unwrap();
@@ -705,10 +589,7 @@ mod tests {
         assert_eq!(sheet.faces.len(), 5);
         // the corners are vertices of the sheet: its boundary runs through them
         for corner in &p {
-            assert!(
-                sheet.vertices.iter().any(|v| near(v.point, *corner, 1e-6)),
-                "{corner:?}"
-            );
+            assert!(sheet.vertices.iter().any(|v| near(v.point, *corner, 1e-6)), "{corner:?}");
         }
     }
 
@@ -725,11 +606,7 @@ mod tests {
                 let (s, m, e) = (on(a, 8.0), on(a + half, 8.0 / w), on(a + 2.0 * half, 8.0));
                 Curve::RationalSpline {
                     knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                    homogeneous: vec![
-                        [s[0], s[1], s[2], 1.0],
-                        [m[0] * w, m[1] * w, m[2] * w, w],
-                        [e[0], e[1], e[2], 1.0],
-                    ],
+                    homogeneous: vec![[s[0], s[1], s[2], 1.0], [m[0] * w, m[1] * w, m[2] * w, w], [e[0], e[1], e[2], 1.0]],
                 }
             })
             .collect();

@@ -2,9 +2,9 @@
 
 use crate::blend::fillet_section::interval::Ivl;
 use crate::blend::fillet_section::series::V3;
+use crate::blend::fillet_section::station::Nurbs;
 use crate::blend::fillet_section::station::knot;
 use crate::blend::fillet_section::station::span;
-use crate::blend::fillet_section::station::Nurbs;
 use crate::kernel::Kernel;
 use crate::mass::enclosure::*;
 use crate::math::Point3;
@@ -13,23 +13,13 @@ use crate::topology::Brep;
 /// The box 40 x 30 x 20 with its edge through (20, 30, 20) rounded at radius 3: the
 /// round's face is rational and lies 20 to 40 from the origin.
 fn rounded_box(k: &mut Kernel) -> Brep {
-    let mut b = crate::primitive::api_primitives::create_box(
-        k,
-        Point3::new(0.0, 0.0, 0.0),
-        40.0,
-        30.0,
-        20.0,
-    )
-    .unwrap();
+    let mut b = crate::primitive::api_primitives::create_box(k, Point3::new(0.0, 0.0, 0.0), 40.0, 30.0, 20.0).unwrap();
     let q = Point3::new(20.0, 30.0, 20.0);
     let e = b
         .edge_list()
         .iter()
         .copied()
-        .find(|&e| {
-            crate::query::api_queries::edge_closest_point(k, &b, e, q)
-                .is_ok_and(|c| c.closest.distance < 1e-9)
-        })
+        .find(|&e| crate::query::api_queries::edge_closest_point(k, &b, e, q).is_ok_and(|c| c.closest.distance < 1e-9))
         .unwrap();
     crate::blend::fillet_executive::api::fillet_edges(k, &mut b, &[e], 3.0, 1, 1, 1.0).unwrap();
     b
@@ -60,16 +50,9 @@ fn a_far_rational_cells_partials_are_taken_about_the_cell() {
         let along_v = (0..cn.nu).any(|i| (1..cn.nv).any(|j| weight(cn, i, j) != weight(cn, i, 0)));
         (along_u || along_v).then_some(along_u)
     };
-    let (cn, along_u) = w
-        .faces
-        .iter()
-        .find_map(|f| varies(&f.cn).map(|d| (&f.cn, d)))
-        .unwrap();
+    let (cn, along_u) = w.faces.iter().find_map(|f| varies(&f.cn).map(|d| (&f.cn, d))).unwrap();
     let mid = |k: &[f64]| 0.5 * (k.first().unwrap() + k.last().unwrap());
-    let (ku, kv) = (
-        span(&cn.u, cn.p, cn.nu, mid(&cn.u)),
-        span(&cn.v, cn.q, cn.nv, mid(&cn.v)),
-    );
+    let (ku, kv) = (span(&cn.u, cn.p, cn.nu, mid(&cn.u)), span(&cn.v, cn.q, cn.nv, mid(&cn.v)));
     // a sixteenth of the piece each way, about its middle
     let cell = |k: &[f64], s: usize| {
         let (a, b) = (knot(k, s as isize), knot(k, s as isize + 1));
@@ -84,11 +67,7 @@ fn a_far_rational_cells_partials_are_taken_about_the_cell() {
     let inside = |p: Ivl, e: Ivl| e.lo <= p.lo && p.hi <= e.hi;
     // the grid's last point is the box's end exactly (a + (b - a) may round past b)
     let grid = |a: f64, b: f64, n: i32| {
-        if n == 4 {
-            b
-        } else {
-            a + (b - a) * f64::from(n) / 4.0
-        }
+        if n == 4 { b } else { a + (b - a) * f64::from(n) / 4.0 }
     };
     for i in 0..=4 {
         for j in 0..=4 {
@@ -100,10 +79,7 @@ fn a_far_rational_cells_partials_are_taken_about_the_cell() {
                     let x = comps(at.at(a, c));
                     for (name, e) in [("about the cell", &new), ("about the origin", &old)] {
                         for (xe, ee) in x.iter().zip(comps(e.at(a, c))) {
-                            assert!(
-                                inside(*xe, ee),
-                                "{name}: P[{a}][{c}] at ({u}, {v}): {xe:?} not in {ee:?}"
-                            );
+                            assert!(inside(*xe, ee), "{name}: P[{a}][{c}] at ({u}, {v}): {xe:?} not in {ee:?}");
                         }
                     }
                 }
@@ -113,10 +89,7 @@ fn a_far_rational_cells_partials_are_taken_about_the_cell() {
     let width = |i: Ivl| i.hi - i.lo;
     let (a, c) = if along_u { (1, 0) } else { (0, 1) };
     for (n, o) in comps(new.at(a, c)).into_iter().zip(comps(old.at(a, c))) {
-        assert!(
-            NARROWER * width(n) <= width(o),
-            "P[{a}][{c}]: {n:?} against {o:?}"
-        );
+        assert!(NARROWER * width(n) <= width(o), "P[{a}][{c}]: {n:?} against {o:?}");
     }
     // a box that is one point is enclosed as before, exactly
     let (u, v) = (0.5 * (ua + ub), 0.5 * (va + vb));
@@ -174,11 +147,7 @@ fn a_rounds_enclosure_holds_the_volume_its_definition_bounds_whatever_its_net() 
     let round = |b: &Brep| {
         b.faces()
             .ids()
-            .find(|&f| {
-                face::p2::surface(b, f)
-                    .unwrap()
-                    .is_some_and(definition_enclosable)
-            })
+            .find(|&f| face::p2::surface(b, f).unwrap().is_some_and(definition_enclosable))
             .expect("the round, a definition the enclosure reads")
     };
     let (k0, mut built) = super::blend_fillet_section_definition_box::wr698_rounded();
@@ -190,28 +159,13 @@ fn a_rounds_enclosure_holds_the_volume_its_definition_bounds_whatever_its_net() 
         panic!("the round is not a procedural blend");
     };
     let net = d.net_mut();
-    let (i, j) = (
-        net.number_control_points(SurfParamType::U) / 2,
-        net.number_control_points(SurfParamType::V) / 2,
-    );
-    let (p, w) = net
-        .control_point(ControlPointForm::EuclideanRational, i, j)
-        .unwrap();
-    net.set_control_point(
-        ControlPointForm::EuclideanRational,
-        i,
-        j,
-        p + Vec3::new(0.0, 0.0, MOVE),
-        w,
-    )
-    .unwrap();
+    let (i, j) = (net.number_control_points(SurfParamType::U) / 2, net.number_control_points(SurfParamType::V) / 2);
+    let (p, w) = net.control_point(ControlPointForm::EuclideanRational, i, j).unwrap();
+    net.set_control_point(ControlPointForm::EuclideanRational, i, j, p + Vec3::new(0.0, 0.0, MOVE), w).unwrap();
     let after = enclose_volume(&k1, &mut moved, WIDTH).unwrap();
     assert_eq!(as_built.stop, EnclosureStop::Reached, "{as_built:?}");
     assert_eq!(after.stop, EnclosureStop::Reached, "{after:?}");
-    assert!(
-        as_built.lo <= after.hi && after.lo <= as_built.hi,
-        "the same definitions, enclosures apart: {as_built:?} and {after:?}"
-    );
+    assert!(as_built.lo <= after.hi && after.lo <= as_built.hi, "the same definitions, enclosures apart: {as_built:?} and {after:?}");
 }
 
 /// #13644's "Done when": a G² round's enclosure holds the volume its definition bounds. `wr698`'s
@@ -268,21 +222,9 @@ fn a_g2_rounds_enclosure_holds_the_volume_its_definition_bounds_whatever_its_net
         panic!("the round is not a procedural blend");
     };
     let net = d.net_mut();
-    let (i, j) = (
-        net.number_control_points(SurfParamType::U) / 2,
-        net.number_control_points(SurfParamType::V) / 2,
-    );
-    let (p, w) = net
-        .control_point(ControlPointForm::EuclideanRational, i, j)
-        .unwrap();
-    net.set_control_point(
-        ControlPointForm::EuclideanRational,
-        i,
-        j,
-        p + Vec3::new(0.0, 0.0, MOVE),
-        w,
-    )
-    .unwrap();
+    let (i, j) = (net.number_control_points(SurfParamType::U) / 2, net.number_control_points(SurfParamType::V) / 2);
+    let (p, w) = net.control_point(ControlPointForm::EuclideanRational, i, j).unwrap();
+    net.set_control_point(ControlPointForm::EuclideanRational, i, j, p + Vec3::new(0.0, 0.0, MOVE), w).unwrap();
     let (after, net_after) = enclose(&k1, &mut moved);
     let ends = [EnclosureStop::Reached, EnclosureStop::Floor];
     for e in [&as_built, &after] {
@@ -295,10 +237,7 @@ fn a_g2_rounds_enclosure_holds_the_volume_its_definition_bounds_whatever_its_net
         "the nets {net_built:?} and {net_after:?} apart by less than the enclosures' widths: \
          {as_built:?} and {after:?}"
     );
-    assert!(
-        as_built.lo <= after.hi && after.lo <= as_built.hi,
-        "the same definitions, enclosures apart: {as_built:?} and {after:?}"
-    );
+    assert!(as_built.lo <= after.hi && after.lo <= as_built.hi, "the same definitions, enclosures apart: {as_built:?} and {after:?}");
 }
 
 /// #31253's review: a round whose definition is not enclosed at a trim's end is read on its
@@ -331,8 +270,5 @@ fn a_round_whose_definition_is_not_enclosed_at_a_trims_end_is_read_on_its_net() 
     let refusing = sign(refusing_point_reads(|| volume_sign(&k, &mut b)).unwrap());
     assert_eq!(refusing, as_main);
     assert_eq!(as_main.counts.on_net, 0, "{as_main:?}");
-    assert!(
-        as_main.lo <= on_nets.hi && on_nets.lo <= as_main.hi,
-        "the sign's enclosure {as_main:?} meets the nets' {on_nets:?}"
-    );
+    assert!(as_main.lo <= on_nets.hi && on_nets.lo <= as_main.hi, "the sign's enclosure {as_main:?} meets the nets' {on_nets:?}");
 }

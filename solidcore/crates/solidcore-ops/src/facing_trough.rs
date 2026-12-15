@@ -71,14 +71,5 @@ pub fn facing_trough(
     box_min: [f64; 3],
     box_max: [f64; 3],
 ) -> Option<Trough> {
-    k::facing_trough(
-        vec(origin),
-        vec(axis),
-        radius,
-        vec(near),
-        vec(travel),
-        vec(box_min),
-        vec(box_max),
-    )
-    .map(trough)
+    k::facing_trough(vec(origin), vec(axis), radius, vec(near), vec(travel), vec(box_min), vec(box_max)).map(trough)
 }

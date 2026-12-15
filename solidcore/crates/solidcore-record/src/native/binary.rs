@@ -14,9 +14,7 @@ fn string(input: &mut &[u8]) -> Result<String> {
     if n > 1 << 20 {
         return Err(invalid("string budget"));
     }
-    Ok(std::str::from_utf8(bytes(input, n)?)
-        .map_err(invalid)?
-        .to_owned())
+    Ok(std::str::from_utf8(bytes(input, n)?).map_err(invalid)?.to_owned())
 }
 pub(super) fn read(input: &mut &[u8], depth: usize, budget: &mut usize) -> Result<Value> {
     if depth > 48 || *budget == 0 {
@@ -33,8 +31,7 @@ pub(super) fn read(input: &mut &[u8], depth: usize, budget: &mut usize) -> Resul
             Value::Number(match tag {
                 3 => Number::from(i64::from_le_bytes(raw)),
                 4 => Number::from(u64::from_le_bytes(raw)),
-                _ => Number::from_f64(f64::from_le_bytes(raw))
-                    .ok_or_else(|| invalid("non-finite number"))?,
+                _ => Number::from_f64(f64::from_le_bytes(raw)).ok_or_else(|| invalid("non-finite number"))?,
             })
         }
         6 => Value::String(string(input)?),
@@ -160,12 +157,7 @@ type Written<T = ()> = std::result::Result<T, WriteError>;
 /// over 1e12 in size, more than [`MAX_VALUES`] values, more than [`MAX_BYTES`] in `out`.
 pub(super) fn write_serialized<T: Serialize + ?Sized>(value: &T, out: &mut Vec<u8>) -> Result<()> {
     let mut w = Writer { out, values: 0 };
-    value
-        .serialize(Ser {
-            w: &mut w,
-            depth: 0,
-        })
-        .map_err(invalid)
+    value.serialize(Ser { w: &mut w, depth: 0 }).map_err(invalid)
 }
 
 struct Writer<'a> {
@@ -187,11 +179,7 @@ impl Writer<'_> {
         self.fits()
     }
     fn fits(&self) -> Written {
-        if self.out.len() > MAX_BYTES {
-            Err(refuse("encoding size"))
-        } else {
-            Ok(())
-        }
+        if self.out.len() > MAX_BYTES { Err(refuse("encoding size")) } else { Ok(()) }
     }
     fn number(&mut self, depth: usize, tag: u8, bits: [u8; 8]) -> Written {
         self.start(depth, tag)?;
@@ -217,11 +205,7 @@ impl Writer<'_> {
         self.number(depth, 5, v.to_le_bytes())
     }
     fn length(&mut self, n: usize) -> Written {
-        self.out.extend_from_slice(
-            &u32::try_from(n)
-                .map_err(|_| refuse("length"))?
-                .to_le_bytes(),
-        );
+        self.out.extend_from_slice(&u32::try_from(n).map_err(|_| refuse("length"))?.to_le_bytes());
         self.fits()
     }
     fn text(&mut self, s: &str) -> Written {
@@ -249,13 +233,8 @@ impl Writer<'_> {
         Ok(at)
     }
     fn count_at(&mut self, at: usize, n: usize) -> Written {
-        let n = u32::try_from(n)
-            .map_err(|_| refuse("length"))?
-            .to_le_bytes();
-        self.out
-            .get_mut(at..at + 4)
-            .ok_or_else(|| refuse("count"))?
-            .copy_from_slice(&n);
+        let n = u32::try_from(n).map_err(|_| refuse("length"))?.to_le_bytes();
+        self.out.get_mut(at..at + 4).ok_or_else(|| refuse("count"))?.copy_from_slice(&n);
         Ok(())
     }
 }
@@ -272,29 +251,15 @@ impl<'w, 'a> Ser<'w, 'a> {
         let at = self.w.open(self.depth, 8)?;
         self.w.count_at(at, 1)?;
         self.w.text(variant)?;
-        Ok(Ser {
-            w: self.w,
-            depth: self.depth + 1,
-        })
+        Ok(Ser { w: self.w, depth: self.depth + 1 })
     }
     fn array(self) -> Written<Array<'w, 'a>> {
         let at = self.w.open(self.depth, 7)?;
-        Ok(Array {
-            w: self.w,
-            depth: self.depth,
-            at,
-            items: 0,
-        })
+        Ok(Array { w: self.w, depth: self.depth, at, items: 0 })
     }
     fn object(self) -> Written<Object<'w, 'a>> {
         let at = self.w.open(self.depth, 8)?;
-        Ok(Object {
-            w: self.w,
-            depth: self.depth,
-            at,
-            entries: Vec::new(),
-            key: None,
-        })
+        Ok(Object { w: self.w, depth: self.depth, at, entries: Vec::new(), key: None })
     }
 }
 
@@ -312,10 +277,7 @@ impl Array<'_, '_> {
         if self.items > MAX_ITEMS {
             return Err(refuse("array budget"));
         }
-        value.serialize(Ser {
-            w: self.w,
-            depth: self.depth + 1,
-        })
+        value.serialize(Ser { w: self.w, depth: self.depth + 1 })
     }
     fn close(self) -> Written {
         self.w.count_at(self.at, self.items)
@@ -343,14 +305,8 @@ impl Object<'_, '_> {
         Ok(())
     }
     fn value<T: Serialize + ?Sized>(&mut self, value: &T) -> Written {
-        let key = self
-            .key
-            .take()
-            .ok_or_else(|| refuse("an object's value without its key"))?;
-        value.serialize(Ser {
-            w: self.w,
-            depth: self.depth + 1,
-        })?;
+        let key = self.key.take().ok_or_else(|| refuse("an object's value without its key"))?;
+        value.serialize(Ser { w: self.w, depth: self.depth + 1 })?;
         self.entries.push((key, self.w.out.len()));
         Ok(())
     }
@@ -376,11 +332,7 @@ impl Object<'_, '_> {
             }
             let written = w.out.split_off(first);
             for (_, start, end) in spans {
-                w.out.extend_from_slice(
-                    written
-                        .get(start - first..end - first)
-                        .ok_or_else(|| refuse("object"))?,
-                );
+                w.out.extend_from_slice(written.get(start - first..end - first).ok_or_else(|| refuse("object"))?);
             }
         }
         w.count_at(at, entries.len())
@@ -461,28 +413,13 @@ impl serde::Serializer for Key {
     fn serialize_unit_struct(self, _: &'static str) -> Written<String> {
         Err(refuse("a map key must be a string"))
     }
-    fn serialize_unit_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        variant: &'static str,
-    ) -> Written<String> {
+    fn serialize_unit_variant(self, _: &'static str, _: u32, variant: &'static str) -> Written<String> {
         Ok(variant.to_owned())
     }
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        value: &T,
-    ) -> Written<String> {
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _: &'static str, value: &T) -> Written<String> {
         value.serialize(self)
     }
-    fn serialize_newtype_variant<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: &T,
-    ) -> Written<String> {
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(self, _: &'static str, _: u32, _: &'static str, _: &T) -> Written<String> {
         Err(refuse("a map key must be a string"))
     }
     fn serialize_seq(self, _: Option<usize>) -> Written<Self::SerializeSeq> {
@@ -491,20 +428,10 @@ impl serde::Serializer for Key {
     fn serialize_tuple(self, _: usize) -> Written<Self::SerializeTuple> {
         Err(refuse("a map key must be a string"))
     }
-    fn serialize_tuple_struct(
-        self,
-        _: &'static str,
-        _: usize,
-    ) -> Written<Self::SerializeTupleStruct> {
+    fn serialize_tuple_struct(self, _: &'static str, _: usize) -> Written<Self::SerializeTupleStruct> {
         Err(refuse("a map key must be a string"))
     }
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Written<Self::SerializeTupleVariant> {
+    fn serialize_tuple_variant(self, _: &'static str, _: u32, _: &'static str, _: usize) -> Written<Self::SerializeTupleVariant> {
         Err(refuse("a map key must be a string"))
     }
     fn serialize_map(self, _: Option<usize>) -> Written<Self::SerializeMap> {
@@ -513,13 +440,7 @@ impl serde::Serializer for Key {
     fn serialize_struct(self, _: &'static str, _: usize) -> Written<Self::SerializeStruct> {
         Err(refuse("a map key must be a string"))
     }
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        _: &'static str,
-        _: usize,
-    ) -> Written<Self::SerializeStructVariant> {
+    fn serialize_struct_variant(self, _: &'static str, _: u32, _: &'static str, _: usize) -> Written<Self::SerializeStructVariant> {
         Err(refuse("a map key must be a string"))
     }
 }
@@ -570,10 +491,7 @@ impl<'w, 'a> serde::Serializer for Ser<'w, 'a> {
         self.w.unsigned(self.depth, v)
     }
     fn serialize_u128(self, v: u128) -> Written {
-        self.w.unsigned(
-            self.depth,
-            u64::try_from(v).map_err(|_| refuse("number out of range"))?,
-        )
+        self.w.unsigned(self.depth, u64::try_from(v).map_err(|_| refuse("number out of range"))?)
     }
     fn serialize_f32(self, v: f32) -> Written {
         self.w.float(self.depth, v.into())
@@ -609,20 +527,10 @@ impl<'w, 'a> serde::Serializer for Ser<'w, 'a> {
     fn serialize_unit_variant(self, _: &'static str, _: u32, variant: &'static str) -> Written {
         self.w.string(self.depth, variant)
     }
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        value: &T,
-    ) -> Written {
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _: &'static str, value: &T) -> Written {
         value.serialize(self)
     }
-    fn serialize_newtype_variant<T: Serialize + ?Sized>(
-        self,
-        _: &'static str,
-        _: u32,
-        variant: &'static str,
-        value: &T,
-    ) -> Written {
+    fn serialize_newtype_variant<T: Serialize + ?Sized>(self, _: &'static str, _: u32, variant: &'static str, value: &T) -> Written {
         value.serialize(self.variant(variant)?)
     }
     fn serialize_seq(self, _: Option<usize>) -> Written<Array<'w, 'a>> {
@@ -634,13 +542,7 @@ impl<'w, 'a> serde::Serializer for Ser<'w, 'a> {
     fn serialize_tuple_struct(self, _: &'static str, _: usize) -> Written<Array<'w, 'a>> {
         self.array()
     }
-    fn serialize_tuple_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        variant: &'static str,
-        _: usize,
-    ) -> Written<Array<'w, 'a>> {
+    fn serialize_tuple_variant(self, _: &'static str, _: u32, variant: &'static str, _: usize) -> Written<Array<'w, 'a>> {
         self.variant(variant)?.array()
     }
     fn serialize_map(self, _: Option<usize>) -> Written<Object<'w, 'a>> {
@@ -649,13 +551,7 @@ impl<'w, 'a> serde::Serializer for Ser<'w, 'a> {
     fn serialize_struct(self, _: &'static str, _: usize) -> Written<Object<'w, 'a>> {
         self.object()
     }
-    fn serialize_struct_variant(
-        self,
-        _: &'static str,
-        _: u32,
-        variant: &'static str,
-        _: usize,
-    ) -> Written<Object<'w, 'a>> {
+    fn serialize_struct_variant(self, _: &'static str, _: u32, variant: &'static str, _: usize) -> Written<Object<'w, 'a>> {
         self.variant(variant)?.object()
     }
 }

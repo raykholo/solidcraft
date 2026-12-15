@@ -35,11 +35,7 @@ pub fn edge_curve_interval(edge: &Edge) -> Option<[f64; 2]> {
 /// An edge's interval on its `curve`, given by its parts: its `curve`, its NURBS form and its
 /// interval on that form ([`solidcore::eval::label::curve_interval`]).
 #[must_use]
-pub fn curve_interval(
-    curve: &Curve,
-    nurbs: Option<&Curve>,
-    interval: [f64; 2],
-) -> Option<[f64; 2]> {
+pub fn curve_interval(curve: &Curve, nurbs: Option<&Curve>, interval: [f64; 2]) -> Option<[f64; 2]> {
     let curve = solidcore_convert::curve(curve).ok()?;
     let nurbs = nurbs.map(solidcore_convert::curve).transpose().ok()?;
     k::curve_interval(&curve, nurbs.as_ref(), interval)
@@ -56,11 +52,6 @@ pub fn form_turns(face: &Face) -> Option<bool> {
         return Some(false);
     }
     let surface = solidcore_convert::surface(&face.surface).ok()?;
-    let nurbs = face
-        .nurbs
-        .as_ref()
-        .map(solidcore_convert::surface)
-        .transpose()
-        .ok()?;
+    let nurbs = face.nurbs.as_ref().map(solidcore_convert::surface).transpose().ok()?;
     k::form_turns(&surface, nurbs.as_ref(), face.domain)
 }

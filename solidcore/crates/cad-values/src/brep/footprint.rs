@@ -21,27 +21,13 @@ impl Brep {
     /// and the knots, points and pcurves of its splines. The record itself (`size_of::<Brep>()`)
     /// is not included: it sits where its owner keeps it.
     pub fn heap_bytes(&self) -> usize {
-        let regions = self.regions.iter().fold(list(&self.regions), |n, r| {
-            n.saturating_add(list(&r.shells))
-        });
-        let shells = self
-            .shells
-            .iter()
-            .fold(list(&self.shells), |n, s| n.saturating_add(shell(s)));
-        let faces = self
-            .faces
-            .iter()
-            .fold(list(&self.faces), |n, f| n.saturating_add(face(f)));
+        let regions = self.regions.iter().fold(list(&self.regions), |n, r| n.saturating_add(list(&r.shells)));
+        let shells = self.shells.iter().fold(list(&self.shells), |n, s| n.saturating_add(shell(s)));
+        let faces = self.faces.iter().fold(list(&self.faces), |n, f| n.saturating_add(face(f)));
         let edges = self.edges.iter().fold(list(&self.edges), |n, e| {
-            n.saturating_add(curve(&e.curve))
-                .saturating_add(e.nurbs.as_ref().map_or(0, curve))
-                .saturating_add(list(&e.uses))
+            n.saturating_add(curve(&e.curve)).saturating_add(e.nurbs.as_ref().map_or(0, curve)).saturating_add(list(&e.uses))
         });
-        regions
-            .saturating_add(shells)
-            .saturating_add(faces)
-            .saturating_add(edges)
-            .saturating_add(list(&self.vertices))
+        regions.saturating_add(shells).saturating_add(faces).saturating_add(edges).saturating_add(list(&self.vertices))
     }
 }
 
@@ -55,22 +41,16 @@ fn shell(s: &Shell) -> usize {
 
 fn face(f: &Face) -> usize {
     let loops = f.loops.iter().fold(list(&f.loops), |n, l| match l {
-        Loop::Edges { edges } => edges.iter().fold(n.saturating_add(list(edges)), |n, e| {
-            n.saturating_add(curve2(&e.pcurve))
-        }),
+        Loop::Edges { edges } => edges.iter().fold(n.saturating_add(list(edges)), |n, e| n.saturating_add(curve2(&e.pcurve))),
         Loop::Vertex { .. } => n,
     });
-    surface(&f.surface)
-        .saturating_add(f.nurbs.as_ref().map_or(0, surface))
-        .saturating_add(loops)
+    surface(&f.surface).saturating_add(f.nurbs.as_ref().map_or(0, surface)).saturating_add(loops)
 }
 
 fn curve2(c: &Curve2) -> usize {
     match c {
         Curve2::Spline { knots, points } => list(knots).saturating_add(list(points)),
-        Curve2::RationalSpline { knots, homogeneous } => {
-            list(knots).saturating_add(list(homogeneous))
-        }
+        Curve2::RationalSpline { knots, homogeneous } => list(knots).saturating_add(list(homogeneous)),
     }
 }
 
@@ -79,17 +59,10 @@ fn curve(c: &Curve) -> usize {
         Curve::Line { .. } | Curve::Circle { .. } | Curve::Ellipse { .. } => 0,
         Curve::Polyline { points } => list(points),
         Curve::Spline { knots, points } => list(knots).saturating_add(list(points)),
-        Curve::RationalSpline { knots, homogeneous } => {
-            list(knots).saturating_add(list(homogeneous))
-        }
-        Curve::SurfaceIntersection {
-            surfaces, leader, ..
-        } => surfaces
+        Curve::RationalSpline { knots, homogeneous } => list(knots).saturating_add(list(homogeneous)),
+        Curve::SurfaceIntersection { surfaces, leader, .. } => surfaces
             .iter()
-            .fold(size_of::<Curve>().saturating_add(curve(leader)), |n, s| {
-                n.saturating_add(size_of::<Surface>())
-                    .saturating_add(surface(s))
-            }),
+            .fold(size_of::<Curve>().saturating_add(curve(leader)), |n, s| n.saturating_add(size_of::<Surface>()).saturating_add(surface(s))),
     }
 }
 
@@ -102,45 +75,21 @@ fn surface(s: &Surface) -> usize {
         | Surface::Sphere { .. }
         | Surface::Torus { .. }
         | Surface::BallPatch { .. } => 0,
-        Surface::Spline {
-            u_knots,
-            v_knots,
-            points,
-        } => points.iter().fold(
-            list(u_knots)
-                .saturating_add(list(v_knots))
-                .saturating_add(list(points)),
-            |n, row| n.saturating_add(list(row)),
-        ),
-        Surface::RationalSpline {
-            u_knots,
-            v_knots,
-            homogeneous,
-        } => homogeneous.iter().fold(
-            list(u_knots)
-                .saturating_add(list(v_knots))
-                .saturating_add(list(homogeneous)),
-            |n, row| n.saturating_add(list(row)),
-        ),
-        Surface::PlacedRevolution { profile, .. } => {
-            size_of::<Curve>().saturating_add(curve(profile))
+        Surface::Spline { u_knots, v_knots, points } => {
+            points.iter().fold(list(u_knots).saturating_add(list(v_knots)).saturating_add(list(points)), |n, row| n.saturating_add(list(row)))
         }
-        Surface::Blend { definition } => size_of::<blend::BlendDefinition>()
-            .saturating_add(definition.items().saturating_mul(size_of::<[f64; 3]>())),
-        Surface::Sweep { definition } => {
-            size_of::<SweepDefinition>().saturating_add(sweep(definition))
-        }
+        Surface::RationalSpline { u_knots, v_knots, homogeneous } => homogeneous
+            .iter()
+            .fold(list(u_knots).saturating_add(list(v_knots)).saturating_add(list(homogeneous)), |n, row| n.saturating_add(list(row))),
+        Surface::PlacedRevolution { profile, .. } => size_of::<Curve>().saturating_add(curve(profile)),
+        Surface::Blend { definition } => size_of::<blend::BlendDefinition>().saturating_add(definition.items().saturating_mul(size_of::<[f64; 3]>())),
+        Surface::Sweep { definition } => size_of::<SweepDefinition>().saturating_add(sweep(definition)),
     }
 }
 
 fn sweep(d: &SweepDefinition) -> usize {
     let law = match &d.motion {
-        SweepMotion::Screw { law, .. } => law
-            .as_ref()
-            .map_or(0, |l| list(&l.angles).saturating_add(list(&l.offsets))),
+        SweepMotion::Screw { law, .. } => law.as_ref().map_or(0, |l| list(&l.angles).saturating_add(list(&l.offsets))),
     };
-    curve(&d.profile)
-        .saturating_add(list(&d.stations))
-        .saturating_add(list(&d.half_angles))
-        .saturating_add(law)
+    curve(&d.profile).saturating_add(list(&d.stations)).saturating_add(list(&d.half_angles)).saturating_add(law)
 }

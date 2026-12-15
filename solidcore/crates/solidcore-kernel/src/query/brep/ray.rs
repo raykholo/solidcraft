@@ -19,13 +19,8 @@
 //! open mid-edit.
 
 mod live;
-pub use live::{
-    solve_mutable_brep_point, solve_mutable_brep_point_kept, solve_mutable_ray, KeptFaceCaches,
-};
-pub use live::{
-    BrepFaceServices, CurveFaceObject, CurveFaceServices, FaceCaches, LiveBrepObjects, SideObject,
-    SidedFaceServices,
-};
+pub use live::{BrepFaceServices, CurveFaceObject, CurveFaceServices, FaceCaches, LiveBrepObjects, SideObject, SidedFaceServices};
+pub use live::{KeptFaceCaches, solve_mutable_brep_point, solve_mutable_brep_point_kept, solve_mutable_ray};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,12 +31,10 @@ use crate::error::{EntityRef, Result, SolidError};
 use crate::kernel::Kernel;
 use crate::math::Point2;
 use crate::query::face::p2::BrepCacheFace;
-use crate::surface::surface::p1::{get_surface_cache_with_face, SurfaceSolveContext};
 use crate::surface::surface::Surface;
-use crate::surface::surface_cache::face_context::{
-    FaceQueries, MappedCacheFace, PreparedFaceQueries,
-};
+use crate::surface::surface::p1::{SurfaceSolveContext, get_surface_cache_with_face};
 use crate::surface::surface_cache::SurfaceCache;
+use crate::surface::surface_cache::face_context::{FaceQueries, MappedCacheFace, PreparedFaceQueries};
 use crate::topology::brep_cache::CacheObject;
 use crate::topology::edgeuse::{p1 as eu1, p3 as eu3};
 use crate::topology::loopuse::{entity_of_notify_key, notify_ref};
@@ -89,8 +82,7 @@ impl RayPreparation {
         if let Some(cache) = self.surface_caches.get(&face) {
             return cache.map_handles(Ok);
         }
-        self.pending
-            .set(Some(PreparationRequest::SurfaceCache(face)));
+        self.pending.set(Some(PreparationRequest::SurfaceCache(face)));
         Err(SolidError::PreparationRequired { operation: OP })
     }
 
@@ -106,10 +98,7 @@ impl RayPreparation {
     /// Prepares what `request` asks, once: a request already attempted is not repeated.
     pub fn prepare(&mut self, k: &Kernel, b: &mut Brep, request: PreparationRequest) -> Result<()> {
         if !self.attempted.insert(request) {
-            return Err(SolidError::invalid_input(
-                OP,
-                "ray preparation made no progress",
-            ));
+            return Err(SolidError::invalid_input(OP, "ray preparation made no progress"));
         }
         match request {
             PreparationRequest::UvTrim(eu) => {
@@ -119,8 +108,7 @@ impl RayPreparation {
                 }
             }
             PreparationRequest::SurfaceCache(face) => {
-                self.surface_caches
-                    .insert(face, prepare_surface_cache(k, b, face)?);
+                self.surface_caches.insert(face, prepare_surface_cache(k, b, face)?);
             }
         }
         Ok(())
@@ -132,15 +120,8 @@ fn cache_handle(entity: EntityRef) -> Result<CacheObject> {
         EntityRef::Face(f) => CacheObject::Face(f),
         EntityRef::Edge(e) => CacheObject::Edge(e),
         EntityRef::Vertex(v) => CacheObject::Vertex(v),
-        other @ (EntityRef::Loopuse(_) | EntityRef::Edgeuse(_) | EntityRef::Vertexuse(_)) => {
-            CacheObject::Other(notify_ref(other))
-        }
-        _ => {
-            return Err(SolidError::invalid_input(
-                OP,
-                "unsupported trim-cache entity",
-            ))
-        }
+        other @ (EntityRef::Loopuse(_) | EntityRef::Edgeuse(_) | EntityRef::Vertexuse(_)) => CacheObject::Other(notify_ref(other)),
+        _ => return Err(SolidError::invalid_input(OP, "unsupported trim-cache entity")),
     })
 }
 
@@ -157,25 +138,13 @@ fn cache_entity(handle: CacheObject) -> Result<EntityRef> {
         CacheObject::Edge(e) => Ok(EntityRef::Edge(e)),
         CacheObject::Vertex(v) => Ok(EntityRef::Vertex(v)),
         CacheObject::Other(r) => entity_of_notify_key(r.key)
-            .filter(|&entity| {
-                matches!(
-                    entity,
-                    EntityRef::Loopuse(_) | EntityRef::Edgeuse(_) | EntityRef::Vertexuse(_)
-                ) && notify_ref(entity) == r
-            })
+            .filter(|&entity| matches!(entity, EntityRef::Loopuse(_) | EntityRef::Edgeuse(_) | EntityRef::Vertexuse(_)) && notify_ref(entity) == r)
             .ok_or_else(|| SolidError::invalid_input(OP, "unknown cache topology handle")),
-        _ => Err(SolidError::invalid_input(
-            OP,
-            "unexpected cache geometry handle",
-        )),
+        _ => Err(SolidError::invalid_input(OP, "unexpected cache geometry handle")),
     }
 }
 
-fn prepare_surface_cache(
-    k: &Kernel,
-    b: &mut Brep,
-    face: FaceId,
-) -> Result<SurfaceCache<CacheObject>> {
+fn prepare_surface_cache(k: &Kernel, b: &mut Brep, face: FaceId) -> Result<SurfaceCache<CacheObject>> {
     face_surface_cache(k, b, face, true)
 }
 
@@ -224,9 +193,7 @@ impl FaceBuildMarks {
             }
             same = match (self.trims.get(at), trim) {
                 (Some((kept, None)), None) => *kept == eu,
-                (Some((kept, Some(mark))), Some(trim)) => {
-                    *kept == eu && trim.has_geometry_mark(mark)
-                }
+                (Some((kept, Some(mark))), Some(trim)) => *kept == eu && trim.has_geometry_mark(mark),
                 _ => false,
             };
             at += 1;
@@ -240,11 +207,7 @@ impl FaceBuildMarks {
 
     /// Each edge use of the face's upward loop uses, with the trim it reads and the
     /// tolerances of its edge and start vertex.
-    fn read(
-        b: &Brep,
-        face: FaceId,
-        mut each: impl FnMut(EdgeuseId, Option<&Curve>, [u64; 2]),
-    ) -> Result<()> {
+    fn read(b: &Brep, face: FaceId, mut each: impl FnMut(EdgeuseId, Option<&Curve>, [u64; 2])) -> Result<()> {
         for lu in crate::topology::face::p4::upward_loopuses(b, face, false, None)? {
             for eu in crate::topology::loopuse::edgeuses(b, lu, None, None)? {
                 let (trim, _) = eu1::uv_trim_curve(b, eu)?;
@@ -283,46 +246,27 @@ impl FaceBuildMarks {
 /// [`SolidError::FaceTrimsUnavailable`]: the untrimmed surface would give a wrong
 /// answer. So is a face whose loops are open mid-edit: it has no boundary to implant
 /// (#2624).
-fn face_surface_cache(
-    k: &Kernel,
-    b: &mut Brep,
-    face: FaceId,
-    get_tree: bool,
-) -> Result<SurfaceCache<CacheObject>> {
-    let surface = b
-        .face(face)?
-        .surface
-        .as_ref()
-        .ok_or_else(|| SolidError::query(OP, QueryFailure::FaceWithoutSurface))?
-        .clone_for_evaluation()?;
+fn face_surface_cache(k: &Kernel, b: &mut Brep, face: FaceId, get_tree: bool) -> Result<SurfaceCache<CacheObject>> {
+    let surface = b.face(face)?.surface.as_ref().ok_or_else(|| SolidError::query(OP, QueryFailure::FaceWithoutSurface))?.clone_for_evaluation()?;
     // WR-732: while editing, classify against the face's current trims; a face whose
     // loops are open has no boundary to implant, and no answer
     let editing = b.editing_enabled();
-    let unavailable = SolidError::FaceTrimsUnavailable {
-        operation: OP,
-        entity: EntityRef::Face(face),
-    };
+    let unavailable = SolidError::FaceTrimsUnavailable { operation: OP, entity: EntityRef::Face(face) };
     if editing && !loops_close(b, face)? {
         return Err(unavailable);
     }
-    let mut mapped =
-        MappedCacheFace::new(BrepCacheFace { b, f: face }, &cache_handle, &cache_entity)?;
+    let mut mapped = MappedCacheFace::new(BrepCacheFace { b, f: face }, &cache_handle, &cache_entity)?;
     if editing {
         mapped = mapped.implanting_while_editing();
     }
     // while editing, a failed implant is no trimmed answer (outside editing upstream's
     // fallbacks stay: the plain cache, the status)
     let trims_failed = |e: SolidError| match e {
-        e @ (SolidError::Unported { .. }
-        | SolidError::Cancelled { .. }
-        | SolidError::OutOfFuel { .. }
-        | SolidError::PreparationRequired { .. }) => e,
+        e @ (SolidError::Unported { .. } | SolidError::Cancelled { .. } | SolidError::OutOfFuel { .. } | SolidError::PreparationRequired { .. }) => e,
         _ if editing => unavailable.clone(),
         e => e,
     };
-    let mut cache =
-        get_surface_cache_with_face(k, &surface, Some(CacheObject::Surface(face)), &mut mapped)
-            .map_err(trims_failed)?;
+    let mut cache = get_surface_cache_with_face(k, &surface, Some(CacheObject::Surface(face)), &mut mapped).map_err(trims_failed)?;
     if editing && !cache.base().is_trimmed() {
         // the factory fell back to the plain SmSurfaceCache: no face boundary
         return Err(unavailable);
@@ -330,9 +274,7 @@ fn face_surface_cache(
     // A Boolean operation can defer the factory's tree build until GetTree. A plain
     // SmSurfaceCache (the factory's fallback) runs its own GetTree: no face boundary.
     if get_tree {
-        cache
-            .get_tree_with_face(k, &mut mapped)
-            .map_err(trims_failed)?;
+        cache.get_tree_with_face(k, &mut mapped).map_err(trims_failed)?;
     }
     Ok(cache.into_base())
 }
@@ -424,14 +366,7 @@ impl core::fmt::Debug for RaySurfaceContext<'_> {
 }
 
 impl RaySurfaceContext<'_> {
-    fn classify(
-        &self,
-        k: &Kernel,
-        face: CacheObject,
-        uv: Point2,
-        src_tol: f64,
-        fast_drop: bool,
-    ) -> Result<(i32, Option<CacheObject>)> {
+    fn classify(&self, k: &Kernel, face: CacheObject, uv: Point2, src_tol: f64, fast_drop: bool) -> Result<(i32, Option<CacheObject>)> {
         let CacheObject::Face(face) = face else {
             return Err(SolidError::invalid_input(OP, "expected face"));
         };
@@ -450,30 +385,16 @@ impl RaySurfaceContext<'_> {
             },
             self.preparation,
         )?;
-        Ok((
-            pc.point_class().code(),
-            pc.object().map(cache_handle).transpose()?,
-        ))
+        Ok((pc.point_class().code(), pc.object().map(cache_handle).transpose()?))
     }
 }
 
 impl SurfaceSolveContext<CacheObject> for RaySurfaceContext<'_> {
-    fn build_surface_cache(
-        &mut self,
-        _: &Kernel,
-        surface: &Surface,
-        handle: Option<CacheObject>,
-    ) -> Result<SurfaceCache<CacheObject>> {
+    fn build_surface_cache(&mut self, _: &Kernel, surface: &Surface, handle: Option<CacheObject>) -> Result<SurfaceCache<CacheObject>> {
         let Some(CacheObject::Surface(face)) = handle else {
             return Err(SolidError::invalid_input(OP, "expected face surface"));
         };
-        let owner = self
-            .brep
-            .face(face)?
-            .surface
-            .as_ref()
-            .ok_or_else(|| SolidError::query(OP, QueryFailure::FaceWithoutSurface))?
-            .face()?;
+        let owner = self.brep.face(face)?.surface.as_ref().ok_or_else(|| SolidError::query(OP, QueryFailure::FaceWithoutSurface))?.face()?;
         if surface.face()? != owner {
             return Err(SolidError::invalid_input(OP, "surface owner mismatch"));
         }
@@ -500,23 +421,11 @@ impl FaceQueries<CacheObject> for RaySurfaceContext<'_> {
         crate::topology::face::p4::has_loopuses(self.brep, id)
     }
 
-    fn face_point_classify(
-        &self,
-        k: &Kernel,
-        face: CacheObject,
-        uv: Point2,
-        src_tol: f64,
-    ) -> Result<(i32, Option<CacheObject>)> {
+    fn face_point_classify(&self, k: &Kernel, face: CacheObject, uv: Point2, src_tol: f64) -> Result<(i32, Option<CacheObject>)> {
         self.classify(k, face, uv, src_tol, false)
     }
 
-    fn face_point_classify_fast_drop(
-        &self,
-        k: &Kernel,
-        face: CacheObject,
-        uv: Point2,
-        src_tol: f64,
-    ) -> Result<(i32, Option<CacheObject>)> {
+    fn face_point_classify_fast_drop(&self, k: &Kernel, face: CacheObject, uv: Point2, src_tol: f64) -> Result<(i32, Option<CacheObject>)> {
         self.classify(k, face, uv, src_tol, true)
     }
 
@@ -545,9 +454,7 @@ mod tests {
     fn face_build_marks_follow_the_trims_and_tolerances() {
         use crate::topology::face::p4 as fp4;
         let mut k = Kernel::default();
-        let mut b =
-            crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 5.0, 20.0)
-                .unwrap();
+        let mut b = crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 5.0, 20.0).unwrap();
         let face = *b.face_list().first().unwrap();
         let lu = fp4::upward_loopuses(&b, face, false, None).unwrap()[0];
         let eu = crate::topology::loopuse::edgeuses(&b, lu, None, None).unwrap()[0];
@@ -562,13 +469,7 @@ mod tests {
         assert!(marks.hold(&b, face).unwrap());
 
         // an edit of the trim's geometry
-        let _ = b
-            .edgeuse_mut(holder)
-            .unwrap()
-            .uv_trim_curve
-            .as_mut()
-            .unwrap()
-            .kind_mut();
+        let _ = b.edgeuse_mut(holder).unwrap().uv_trim_curve.as_mut().unwrap().kind_mut();
         assert!(!marks.hold(&b, face).unwrap());
         let marks = FaceBuildMarks::of(&b, face).unwrap();
         assert!(marks.hold(&b, face).unwrap());
@@ -577,10 +478,7 @@ mod tests {
         b.edgeuse_mut(holder).unwrap().uv_trim_curve = None;
         assert!(!marks.hold(&b, face).unwrap());
         let marks = FaceBuildMarks::of(&b, face).unwrap();
-        crate::topology::edgeuse::p3::get_or_create_uv_trim_curve(
-            &k, &mut b, eu, false, false, true,
-        )
-        .unwrap();
+        crate::topology::edgeuse::p3::get_or_create_uv_trim_curve(&k, &mut b, eu, false, false, true).unwrap();
         assert!(!marks.hold(&b, face).unwrap());
 
         // a raised edge tolerance
@@ -595,27 +493,14 @@ mod tests {
         use crate::geom::tree::{NodeClass, NodeData, NodeId};
         use crate::intersect::point_class::PointClassType;
         let mut k = Kernel::default();
-        let mut b = crate::primitive::api_primitives::create_torus(
-            &mut k,
-            crate::math::Vec3::ZERO,
-            5.0,
-            1.5,
-        )
-        .unwrap();
+        let mut b = crate::primitive::api_primitives::create_torus(&mut k, crate::math::Vec3::ZERO, 5.0, 1.5).unwrap();
         let face = crate::topology::brep::p1::faces(&b, None)
             .unwrap()
             .into_iter()
-            .find(|&f| {
-                matches!(
-                    b.face(f).unwrap().surface.as_ref().unwrap().kind(),
-                    crate::surface::surface::SurfaceKind::Torus(_)
-                )
-            })
+            .find(|&f| matches!(b.face(f).unwrap().surface.as_ref().unwrap().kind(), crate::surface::surface::SurfaceKind::Torus(_)))
             .unwrap();
         let mut preparation = RayPreparation::default();
-        preparation
-            .prepare(&k, &mut b, PreparationRequest::SurfaceCache(face))
-            .unwrap();
+        preparation.prepare(&k, &mut b, PreparationRequest::SurfaceCache(face)).unwrap();
         let cache = preparation.prepared_cache(face).unwrap();
         let (index, _) = cache
             .tree()
@@ -629,39 +514,17 @@ mod tests {
                 NodeData::Surface(aux) if aux.node_class == NodeClass::Inside)
             })
             .unwrap();
-        let uv = cache
-            .aux(NodeId(index))
-            .unwrap()
-            .uv_domain
-            .evaluate(0.5, 0.5);
+        let uv = cache.aux(NodeId(index)).unwrap().uv_domain.evaluate(0.5, 0.5);
         // An oversized source tolerance makes the uncached fallback snap to a
         // vertex. Native cache-first classification returns the interior face.
-        let query = RaySurfaceContext {
-            brep: &b,
-            preparation: &preparation,
-        };
+        let query = RaySurfaceContext { brep: &b, preparation: &preparation };
         assert_eq!(
-            query
-                .face_point_classify(&k, CacheObject::Face(face), uv, 100.0)
-                .unwrap(),
+            query.face_point_classify(&k, CacheObject::Face(face), uv, 100.0).unwrap(),
             (PointClassType::Face.code(), Some(CacheObject::Face(face)))
         );
-        preparation
-            .surface_caches
-            .get_mut(&face)
-            .unwrap()
-            .face_was_modified = true;
-        let query = RaySurfaceContext {
-            brep: &b,
-            preparation: &preparation,
-        };
-        assert_eq!(
-            query
-                .face_point_classify(&k, CacheObject::Face(face), uv, 100.0)
-                .unwrap()
-                .0,
-            PointClassType::Vertex.code()
-        );
+        preparation.surface_caches.get_mut(&face).unwrap().face_was_modified = true;
+        let query = RaySurfaceContext { brep: &b, preparation: &preparation };
+        assert_eq!(query.face_point_classify(&k, CacheObject::Face(face), uv, 100.0).unwrap().0, PointClassType::Vertex.code());
     }
 
     /// #20179: whether `GlobalPointSolve`'s fast-drop face test runs depends only on
@@ -683,53 +546,31 @@ mod tests {
         let mut k = Kernel::default();
         // a torus whose single face has its loops unlinked
         let loopless = |k: &mut Kernel| {
-            let mut b =
-                crate::primitive::api_primitives::create_torus(k, Point3::ZERO, 10.0, 2.0).unwrap();
+            let mut b = crate::primitive::api_primitives::create_torus(k, Point3::ZERO, 10.0, 2.0).unwrap();
             let faces = crate::topology::brep::p1::faces(&b, None).unwrap();
             assert_eq!(faces.len(), 1);
             let face = faces[0];
             for l in crate::topology::face::p2::loops(&b, face, false, None).unwrap() {
                 crate::topology::face::p1::remove_loop(&mut b, face, l).unwrap();
             }
-            assert!(crate::topology::face::p2::loops(&b, face, false, None)
-                .unwrap()
-                .is_empty());
+            assert!(crate::topology::face::p2::loops(&b, face, false, None).unwrap().is_empty());
             (b, face)
         };
         let (mut b, face) = loopless(&mut k);
-        let surface = b
-            .face(face)
-            .unwrap()
-            .surface
-            .as_ref()
-            .unwrap()
-            .clone_for_evaluation()
-            .unwrap();
+        let surface = b.face(face).unwrap().surface.as_ref().unwrap().clone_for_evaluation().unwrap();
         k.context.set_doing_boolean(true);
         let handle = Some(CacheObject::Surface(face));
-        let on = |c: &SurfaceCacheState<CacheObject>| {
-            c.is_trimmed() && c.point_test_enabled && !c.face_was_modified
-        };
+        let on = |c: &SurfaceCacheState<CacheObject>| c.is_trimmed() && c.point_test_enabled && !c.face_was_modified;
 
         // the live reader, on a B-rep made the same way
         let (mut live_b, live_face) = loopless(&mut Kernel::default());
         assert_eq!(live_face, face);
         let mut live_on = None;
         let uv = Point2::new(1.0, 1.0);
-        crate::intersect::point_class::live_face_fast_drop_test(
-            &k,
-            &mut live_b,
-            face,
-            &mut live_on,
-            uv,
-            1e-6,
-        )
-        .unwrap();
+        crate::intersect::point_class::live_face_fast_drop_test(&k, &mut live_b, face, &mut live_on, uv, 1e-6).unwrap();
 
         let mut services = BrepFaceServices::new(&mut b);
-        let state = services
-            .surface_cache_without_get_tree(&k, &surface, handle)
-            .unwrap();
+        let state = services.surface_cache_without_get_tree(&k, &surface, handle).unwrap();
         let caches = services.into_caches();
         let kept = caches.get(&face).unwrap();
         assert!(kept.tree().is_none());
@@ -738,11 +579,7 @@ mod tests {
         assert!(on(&state));
         let copy = kept.map_handles(Ok).unwrap();
         let services = BrepFaceServices::with_caches(&mut b, caches);
-        assert_eq!(
-            copy.point_test_with(&k, uv, Some(1e-6), Some(&services))
-                .unwrap(),
-            (true, None)
-        );
+        assert_eq!(copy.point_test_with(&k, uv, Some(1e-6), Some(&services)).unwrap(), (true, None));
         assert_eq!(live_on, Some(false));
         drop(services);
 
@@ -752,28 +589,11 @@ mod tests {
         let mut k = Kernel::default();
         let (mut b, face) = loopless(&mut k);
         let (mut live_b, _) = loopless(&mut k);
-        let surface = b
-            .face(face)
-            .unwrap()
-            .surface
-            .as_ref()
-            .unwrap()
-            .clone_for_evaluation()
-            .unwrap();
+        let surface = b.face(face).unwrap().surface.as_ref().unwrap().clone_for_evaluation().unwrap();
         let mut live_on = None;
-        crate::intersect::point_class::live_face_fast_drop_test(
-            &k,
-            &mut live_b,
-            face,
-            &mut live_on,
-            uv,
-            1e-6,
-        )
-        .unwrap();
+        crate::intersect::point_class::live_face_fast_drop_test(&k, &mut live_b, face, &mut live_on, uv, 1e-6).unwrap();
         let mut services = BrepFaceServices::new(&mut b);
-        let state = services
-            .surface_cache_without_get_tree(&k, &surface, handle)
-            .unwrap();
+        let state = services.surface_cache_without_get_tree(&k, &surface, handle).unwrap();
         assert!(services.into_caches().get(&face).unwrap().tree().is_some());
         assert!(!state.is_trimmed());
         assert!(!on(&state));
@@ -791,37 +611,18 @@ mod tests {
         use crate::query::face::p2::{face_cache_tree, face_surface_cache};
         let answers = |editing: bool| {
             let mut k = Kernel::default();
-            let mut b = crate::primitive::api_primitives::create_box(
-                &mut k,
-                Point3::ZERO,
-                10.0,
-                10.0,
-                10.0,
-            )
-            .unwrap();
+            let mut b = crate::primitive::api_primitives::create_box(&mut k, Point3::ZERO, 10.0, 10.0, 10.0).unwrap();
             let face = crate::topology::brep::p1::faces(&b, None).unwrap()[0];
             assert!(crate::topology::face::p4::has_loopuses(&b, face).unwrap());
             let domain = b.face(face).unwrap().uv_domain;
-            let inside = Point2::new(
-                0.5 * (domain.min.x + domain.max.x),
-                0.5 * (domain.min.y + domain.max.y),
-            );
-            let outside = Point2::new(
-                domain.max.x + 10.0 * (domain.max.x - domain.min.x),
-                domain.max.y + 10.0 * (domain.max.y - domain.min.y),
-            );
+            let inside = Point2::new(0.5 * (domain.min.x + domain.max.x), 0.5 * (domain.min.y + domain.max.y));
+            let outside = Point2::new(domain.max.x + 10.0 * (domain.max.x - domain.min.x), domain.max.y + 10.0 * (domain.max.y - domain.min.y));
             b.set_editing_enabled(editing);
             let mut lease = face_surface_cache(&k, &mut b, face).unwrap();
             face_cache_tree(&k, &mut b, face, &mut lease.cache).unwrap();
             b.set_editing_enabled(false);
             assert!(lease.trimmed);
-            let mut test = |uv| {
-                lease
-                    .cache
-                    .point_test_in(&k, &mut BrepCacheFace { b: &mut b, f: face }, uv, None)
-                    .unwrap()
-                    .0
-            };
+            let mut test = |uv| lease.cache.point_test_in(&k, &mut BrepCacheFace { b: &mut b, f: face }, uv, None).unwrap().0;
             let answers = (test(inside), test(outside));
             lease.release();
             answers
@@ -838,32 +639,16 @@ mod tests {
     /// reads as the copy's, not the kept cache's own stale-binding error.
     #[test]
     fn kept_cache_state_reads_as_its_copy() {
-        let read_and_copy = |cache: &SurfaceCache<CacheObject>| {
-            (
-                cache.mapped_state(|c| c).unwrap(),
-                cache.map_handles(Ok).unwrap().state().unwrap(),
-            )
-        };
+        let read_and_copy = |cache: &SurfaceCache<CacheObject>| (cache.mapped_state(|c| c).unwrap(), cache.map_handles(Ok).unwrap().state().unwrap());
         let face_answer = |s: &SurfaceCacheState<CacheObject>| format!("{:?}", s.face());
         for doing_boolean in [true, false] {
             let mut k = Kernel::default();
-            let mut b =
-                crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 5.0, 20.0)
-                    .unwrap();
+            let mut b = crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 5.0, 20.0).unwrap();
             let face = crate::topology::brep::p1::faces(&b, None).unwrap()[0];
-            let surface = b
-                .face(face)
-                .unwrap()
-                .surface
-                .as_ref()
-                .unwrap()
-                .clone_for_evaluation()
-                .unwrap();
+            let surface = b.face(face).unwrap().surface.as_ref().unwrap().clone_for_evaluation().unwrap();
             k.context.set_doing_boolean(doing_boolean);
             let mut services = BrepFaceServices::new(&mut b);
-            let state = services
-                .surface_cache_without_get_tree(&k, &surface, Some(CacheObject::Surface(face)))
-                .unwrap();
+            let state = services.surface_cache_without_get_tree(&k, &surface, Some(CacheObject::Surface(face))).unwrap();
             let mut caches = services.into_caches();
             let cache = caches.get_mut(face).unwrap();
             assert_eq!(cache.tree().is_some(), !doing_boolean);
@@ -883,10 +668,7 @@ mod tests {
             // owned by another face: the copy's answer for that face's handle
             cache
                 .surface_mut()
-                .set_owner(Some(crate::geom::object::ObjectRef {
-                    key: crate::geom::attribute::ObjectKey(owner.key.0.wrapping_add(1)),
-                    ..owner
-                }));
+                .set_owner(Some(crate::geom::object::ObjectRef { key: crate::geom::attribute::ObjectKey(owner.key.0.wrapping_add(1)), ..owner }));
             let own = cache.state().unwrap();
             let (read, copy) = read_and_copy(cache);
             assert_eq!(read, copy);
@@ -897,20 +679,10 @@ mod tests {
 
     /// A cylinder face's kept cache (made by a first solve's `GetTree`), its surface and
     /// handle, and the B-rep holding it.
-    fn kept_cylinder_cache(
-        k: &mut Kernel,
-    ) -> (Brep, Surface, Option<CacheObject>, FaceId, FaceCaches) {
-        let mut b =
-            crate::primitive::api_primitives::create_cylinder(k, Point3::ZERO, 5.0, 20.0).unwrap();
+    fn kept_cylinder_cache(k: &mut Kernel) -> (Brep, Surface, Option<CacheObject>, FaceId, FaceCaches) {
+        let mut b = crate::primitive::api_primitives::create_cylinder(k, Point3::ZERO, 5.0, 20.0).unwrap();
         let face = crate::topology::brep::p1::faces(&b, None).unwrap()[0];
-        let surface = b
-            .face(face)
-            .unwrap()
-            .surface
-            .as_ref()
-            .unwrap()
-            .clone_for_evaluation()
-            .unwrap();
+        let surface = b.face(face).unwrap().surface.as_ref().unwrap().clone_for_evaluation().unwrap();
         let handle = Some(CacheObject::Surface(face));
         let mut services = BrepFaceServices::new(&mut b);
         services.build_surface_cache(k, &surface, handle).unwrap();
@@ -991,25 +763,11 @@ mod tests {
         use crate::surface::offset_surface::OffsetSurface;
         type Wrap = fn(&Kernel, &Surface) -> Surface;
         let k = &mut Kernel::default();
-        let offset = |k: &Kernel, s: &Surface| {
-            Surface::from(
-                OffsetSurface::new(k, 1.0, s.clone(), true, crate::geom::extent2d::SS_NONE)
-                    .unwrap(),
-            )
-        };
+        let offset = |k: &Kernel, s: &Surface| Surface::from(OffsetSurface::new(k, 1.0, s.clone(), true, crate::geom::extent2d::SS_NONE).unwrap());
         let curve_on = |k: &Kernel, s: &Surface| {
-            let uv = Curve::from(
-                BSplineCurve::create_line_segment(
-                    2,
-                    Point3::new(0.1, 0.1, 0.0),
-                    Point3::new(0.4, 0.3, 0.0),
-                )
-                .unwrap(),
-            );
+            let uv = Curve::from(BSplineCurve::create_line_segment(2, Point3::new(0.1, 0.1, 0.0), Point3::new(0.4, 0.3, 0.0)).unwrap());
             let boundary = Curve::from(CrvOnSurf::new(k, uv, s.clone(), None, 0).unwrap());
-            Surface::from(
-                CurveBoundedSurface::new(s.clone(), vec![boundary], vec![], true).unwrap(),
-            )
+            Surface::from(CurveBoundedSurface::new(s.clone(), vec![boundary], vec![], true).unwrap())
         };
         let wrappers: [Wrap; 2] = [offset, curve_on];
         for wrap in wrappers {
@@ -1020,18 +778,13 @@ mod tests {
             assert!(!caches.get(&face).unwrap().reads_leave_unchanged().unwrap());
             let mut services = BrepFaceServices::with_caches(&mut b, caches);
             for _ in 0..2 {
-                assert!(matches!(
-                    services.lend_surface_cache(k, &surface, handle).unwrap(),
-                    LentSurfaceCache::Owned(_)
-                ));
+                assert!(matches!(services.lend_surface_cache(k, &surface, handle).unwrap(), LentSurfaceCache::Owned(_)));
             }
         }
         // the cylinder's own kept cache is lent shared
         let (mut b, surface, handle, _, caches) = kept_cylinder_cache(k);
         assert!(matches!(
-            BrepFaceServices::with_caches(&mut b, caches)
-                .lend_surface_cache(k, &surface, handle)
-                .unwrap(),
+            BrepFaceServices::with_caches(&mut b, caches).lend_surface_cache(k, &surface, handle).unwrap(),
             LentSurfaceCache::Shared(_)
         ));
     }
@@ -1054,16 +807,8 @@ mod tests {
             Point3::new(1.0, 1.0, 1.0),
         )
         .unwrap();
-        let (mut b, face) =
-            crate::topology::brep::sheet::sheet_on(&mut k, Surface::from(patch), 1e-5).unwrap();
-        let surface = b
-            .face(face)
-            .unwrap()
-            .surface
-            .as_ref()
-            .unwrap()
-            .clone_for_evaluation()
-            .unwrap();
+        let (mut b, face) = crate::topology::brep::sheet::sheet_on(&mut k, Surface::from(patch), 1e-5).unwrap();
+        let surface = b.face(face).unwrap().surface.as_ref().unwrap().clone_for_evaluation().unwrap();
         let handle = Some(CacheObject::Surface(face));
         // a quadratic crossing the patch once, below it at its start and above at its end
         let mut nurb = crate::nurbs::nurbs_crv::allocate_nurb_curve(2, 2, 5).unwrap();
@@ -1074,8 +819,7 @@ mod tests {
             p.z = z;
             p.w = -f64::MAX;
         }
-        nurb.knots_mut()
-            .copy_from_slice(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        nurb.knots_mut().copy_from_slice(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
         let curve = Curve::from(BSplineCurve::from_nurb(nurb, 3, false));
 
         let mut services = BrepFaceServices::new(&mut b);
@@ -1084,16 +828,7 @@ mod tests {
         let before = format!("{lent:?}");
         let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
         let hits = surface
-            .global_curve_intersect_with_context(
-                &k,
-                [None, handle],
-                None,
-                &mut services,
-                &domain,
-                &curve,
-                &curve.natural_interval(),
-                1e-6,
-            )
+            .global_curve_intersect_with_context(&k, [None, handle], None, &mut services, &domain, &curve, &curve.natural_interval(), 1e-6)
             .unwrap();
         assert_eq!(hits.len(), 1);
         let again = lent_copy(&k, &mut services, &surface, handle);
@@ -1132,24 +867,14 @@ mod tests {
     #[test]
     fn surface_cache_requests_are_scoped_and_bounded() {
         let mut k = Kernel::default();
-        let mut b =
-            crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 5.0, 20.0)
-                .unwrap();
+        let mut b = crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 5.0, 20.0).unwrap();
         let face = crate::topology::brep::p1::faces(&b, None)
             .unwrap()
             .into_iter()
-            .find(|f| {
-                matches!(
-                    b.face(*f).unwrap().surface.as_ref().unwrap().kind(),
-                    crate::surface::surface::SurfaceKind::Cone(_)
-                )
-            })
+            .find(|f| matches!(b.face(*f).unwrap().surface.as_ref().unwrap().kind(), crate::surface::surface::SurfaceKind::Cone(_)))
             .unwrap();
         let mut preparation = RayPreparation::default();
-        assert!(matches!(
-            preparation.surface_cache(face),
-            Err(SolidError::PreparationRequired { .. })
-        ));
+        assert!(matches!(preparation.surface_cache(face), Err(SolidError::PreparationRequired { .. })));
         let request = PreparationRequest::SurfaceCache(face);
         assert_eq!(preparation.take_request(), Some(request));
         preparation.prepare(&k, &mut b, request).unwrap();
@@ -1157,10 +882,7 @@ mod tests {
         assert!(cache.tree().is_some());
         assert_eq!(cache.face().unwrap(), Some(CacheObject::Face(face)));
         assert_eq!(preparation.take_request(), None);
-        assert!(matches!(
-            preparation.prepare(&k, &mut b, request),
-            Err(SolidError::InvalidInput { .. })
-        ));
+        assert!(matches!(preparation.prepare(&k, &mut b, request), Err(SolidError::InvalidInput { .. })));
     }
 
     /// A cache handle decodes to its entity without a map of the B-rep's uses: every
@@ -1172,18 +894,13 @@ mod tests {
         use crate::geom::attribute::ObjectKey;
         use crate::geom::object::ObjectRef;
         let mut k = Kernel::default();
-        let b = crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 5.0, 20.0)
-            .unwrap();
+        let b = crate::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 5.0, 20.0).unwrap();
         let uses: BTreeMap<_, _> = b
             .loopuses()
             .iter()
             .map(|(id, _)| EntityRef::Loopuse(id))
             .chain(b.edgeuses().iter().map(|(id, _)| EntityRef::Edgeuse(id)))
-            .chain(
-                b.vertexuses()
-                    .iter()
-                    .map(|(id, _)| EntityRef::Vertexuse(id)),
-            )
+            .chain(b.vertexuses().iter().map(|(id, _)| EntityRef::Vertexuse(id)))
             .map(|entity| (notify_ref(entity), entity))
             .collect();
         assert!(uses.len() > 10);
@@ -1203,18 +920,9 @@ mod tests {
         }
         let used = *uses.keys().next().unwrap();
         for bad in [
-            ObjectRef {
-                type_code: used.type_code + 1,
-                key: used.key,
-            },
-            ObjectRef {
-                type_code: used.type_code,
-                key: ObjectKey(0),
-            },
-            ObjectRef {
-                type_code: used.type_code,
-                key: ObjectKey(1 + (11 << 32)),
-            },
+            ObjectRef { type_code: used.type_code + 1, key: used.key },
+            ObjectRef { type_code: used.type_code, key: ObjectKey(0) },
+            ObjectRef { type_code: used.type_code, key: ObjectKey(1 + (11 << 32)) },
         ] {
             assert!(cache_entity(CacheObject::Other(bad)).is_err(), "{bad:?}");
         }

@@ -39,11 +39,7 @@ fn chord_is_exact_on_face(face_idx: u32, pa: Vec3, pb: Vec3, record: &Brep) -> b
             let c2 = cx * cx + cy * cy + cz * cz;
             c2 <= 1e-12 * d2 * z2
         }
-        Surface::Cone {
-            frame,
-            radius_at_origin,
-            half_angle,
-        } => {
+        Surface::Cone { frame, radius_at_origin, half_angle } => {
             let tan_a = solidcore::math::det::tan(*half_angle);
             if !(tan_a.is_finite() && tan_a.abs() > 1e-12) {
                 return false;
@@ -85,12 +81,7 @@ fn chord_is_exact_on_face(face_idx: u32, pa: Vec3, pb: Vec3, record: &Brep) -> b
 /// preserved. Returns `None` when no exact flat/ruling edge exceeds `max_edge` or `source`
 /// already reaches `max_verts`.
 #[must_use]
-pub fn subdivide_flat_edges(
-    source: &Mesh,
-    record: &Brep,
-    max_edge: f64,
-    max_verts: usize,
-) -> Option<Mesh> {
+pub fn subdivide_flat_edges(source: &Mesh, record: &Brep, max_edge: f64, max_verts: usize) -> Option<Mesh> {
     if source.positions.len() >= max_verts || !(max_edge.is_finite() && max_edge > 0.0) {
         return None;
     }
@@ -117,41 +108,28 @@ pub fn subdivide_flat_edges(
             }
             chord_is_exact_on_face(f, pa, pb, record)
         };
-        let mut get_or_make =
-            |a: u32, b: u32, f: u32, pos: &mut Vec<Vec3>, norm: &mut Vec<Vec3>| -> Option<u32> {
-                let key = edge_key(a, b, f);
-                if let Some(&m) = midpoints.get(&key) {
-                    return Some(m);
-                }
-                if !should_split(a, b, f, pos) || pos.len() >= max_verts {
-                    return None;
-                }
-                let (Some(&pa), Some(&pb), Some(&na), Some(&nb)) = (
-                    pos.get(a as usize),
-                    pos.get(b as usize),
-                    norm.get(a as usize),
-                    norm.get(b as usize),
-                ) else {
-                    return None;
-                };
-                let mp = Vec3::new(
-                    0.5 * (pa.x + pb.x),
-                    0.5 * (pa.y + pb.y),
-                    0.5 * (pa.z + pb.z),
-                );
-                let (nx, ny, nz) = (na.x + nb.x, na.y + nb.y, na.z + nb.z);
-                let nlen = (nx * nx + ny * ny + nz * nz).sqrt();
-                let mn = if nlen > 1e-12 {
-                    Vec3::new(nx / nlen, ny / nlen, nz / nlen)
-                } else {
-                    na
-                };
-                let idx = u32::try_from(pos.len()).ok()?;
-                pos.push(mp);
-                norm.push(mn);
-                midpoints.insert(key, idx);
-                Some(idx)
+        let mut get_or_make = |a: u32, b: u32, f: u32, pos: &mut Vec<Vec3>, norm: &mut Vec<Vec3>| -> Option<u32> {
+            let key = edge_key(a, b, f);
+            if let Some(&m) = midpoints.get(&key) {
+                return Some(m);
+            }
+            if !should_split(a, b, f, pos) || pos.len() >= max_verts {
+                return None;
+            }
+            let (Some(&pa), Some(&pb), Some(&na), Some(&nb)) = (pos.get(a as usize), pos.get(b as usize), norm.get(a as usize), norm.get(b as usize))
+            else {
+                return None;
             };
+            let mp = Vec3::new(0.5 * (pa.x + pb.x), 0.5 * (pa.y + pb.y), 0.5 * (pa.z + pb.z));
+            let (nx, ny, nz) = (na.x + nb.x, na.y + nb.y, na.z + nb.z);
+            let nlen = (nx * nx + ny * ny + nz * nz).sqrt();
+            let mn = if nlen > 1e-12 { Vec3::new(nx / nlen, ny / nlen, nz / nlen) } else { na };
+            let idx = u32::try_from(pos.len()).ok()?;
+            pos.push(mp);
+            norm.push(mn);
+            midpoints.insert(key, idx);
+            Some(idx)
+        };
 
         let mut next_tris: Vec<[u32; 3]> = Vec::new();
         let mut next_face: Vec<u32> = Vec::new();
@@ -225,8 +203,5 @@ pub fn subdivide_flat_edges(
 /// triangles, no normals, edges or face ids.
 #[must_use]
 pub fn faceted(mesh: &Mesh) -> solidcore::faceted_exchange::mesh::Mesh {
-    solidcore::faceted_exchange::mesh::Mesh::new(
-        mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
-        mesh.triangles.clone(),
-    )
+    solidcore::faceted_exchange::mesh::Mesh::new(mesh.positions.iter().map(|p| [p.x, p.y, p.z]).collect(), mesh.triangles.clone())
 }

@@ -12,9 +12,7 @@
 use super::{FilletObject, FilletSession, SolverObject};
 use crate::blend::fillet_custom_solver::OffsetSurface;
 use crate::blend::fillet_outline::outline_supports;
-use crate::blend::fillet_solver::p1::{
-    FilletSurfaceGenerator, FilletSurfaceGeneratorType, OffsetSurfaceSlot,
-};
+use crate::blend::fillet_solver::p1::{FilletSurfaceGenerator, FilletSurfaceGeneratorType, OffsetSurfaceSlot};
 use crate::blend::fillet_solver::p5::is_concave_edge;
 use crate::error::{Result, SolidError};
 use crate::kernel::Kernel;
@@ -35,9 +33,7 @@ impl FilletSession<'_> {
     /// # Errors
     /// Those of the topology queries and of [`outline_supports`].
     pub(super) fn end_round_on_outline(&mut self, k: &Kernel) -> Result<()> {
-        let lone = self.executive.keep_edges
-            && k.fixes.fillet_exact_round_classes
-            && self.executive.solvers.len() == 1;
+        let lone = self.executive.keep_edges && k.fixes.fillet_exact_round_classes && self.executive.solvers.len() == 1;
         if !lone {
             return Ok(());
         }
@@ -47,11 +43,7 @@ impl FilletSession<'_> {
         // a constant round of circular section: its ball is one ball all along
         let object = self.objects.solver(id)?;
         let base = object.base();
-        let circular = base
-            .fsg
-            .as_ref()
-            .map(FilletSurfaceGenerator::fillet_surface_generator_type)
-            == Some(FilletSurfaceGeneratorType::Circular);
+        let circular = base.fsg.as_ref().map(FilletSurfaceGenerator::fillet_surface_generator_type) == Some(FilletSurfaceGeneratorType::Circular);
         if !matches!(object, SolverObject::ConstantRadius(_)) || !circular {
             return Ok(());
         }
@@ -75,9 +67,7 @@ impl FilletSession<'_> {
         };
         // a convex round of a solid, which takes material (a concave one past its wall
         // stays refused)
-        if !crate::topology::brep::p2::is_manifold_solid(target)?
-            || is_concave_edge(k, target, edge)?
-        {
+        if !crate::topology::brep::p2::is_manifold_solid(target)? || is_concave_edge(k, target, edge)? {
             return Ok(());
         }
         let mut faces = Vec::with_capacity(2);
@@ -86,20 +76,11 @@ impl FilletSession<'_> {
                 .map(|fu| eu1::faceuse_face(target, fu))
                 .transpose()?
                 .flatten()
-                .ok_or_else(|| {
-                    SolidError::blend_null_defect(
-                        OP,
-                        "an edge use of a solid's edge lies on a face use of a face",
-                    )
-                })?;
+                .ok_or_else(|| SolidError::blend_null_defect(OP, "an edge use of a solid's edge lies on a face use of a face"))?;
             faces.push(face);
         }
-        let faces = <[_; 2]>::try_from(faces).map_err(|_| {
-            SolidError::blend_null_defect(
-                OP,
-                "a round's edge has a face on each side, one for each of its two edge uses",
-            )
-        })?;
+        let faces = <[_; 2]>::try_from(faces)
+            .map_err(|_| SolidError::blend_null_defect(OP, "a round's edge has a face on each side, one for each of its two edge uses"))?;
         let Some(supports) = outline_supports(k, target, edge, faces, offsets, tangency)? else {
             return Ok(());
         };
@@ -113,11 +94,7 @@ impl FilletSession<'_> {
                 .ok_or_else(|| SolidError::blend_null_defect(OP, "a round's solver has an offset surface on each side: the solver is set up with one, and a support replaces one, never removes it"))?;
             // the same offset of the face (its distance, extension and face identity) on the
             // support, a new object: a fresh key, so a saved offset restores the face's own
-            let (distance, base_id, extends) = (
-                old.surface.offset_distance(),
-                old.surface.base_id,
-                old.surface.surface.allow_extension(),
-            );
+            let (distance, base_id, extends) = (old.surface.offset_distance(), old.surface.base_id, old.surface.surface.allow_extension());
             let key = solver
                 .surfaces
                 .iter()
@@ -128,13 +105,7 @@ impl FilletSession<'_> {
                 .unwrap_or(0)
                 .checked_add(1)
                 .ok_or_else(|| SolidError::invalid_input(OP, "offset identity exhausted"))?;
-            let mut surface = OffsetSurface::new(
-                k,
-                distance,
-                support.clone_for_evaluation()?,
-                base_id,
-                SS_UNKNOWN,
-            )?;
+            let mut surface = OffsetSurface::new(k, distance, support.clone_for_evaluation()?, base_id, SS_UNKNOWN)?;
             surface.surface.set_allow_extension(extends);
             solver.set_surface(rail, Some(OffsetSurfaceSlot { key, surface }))?;
             // each geometry's copy: its own offset and extension, on the support
@@ -145,18 +116,8 @@ impl FilletSession<'_> {
                 let Some(own) = slot.as_ref() else {
                     continue;
                 };
-                let (distance, base_id, extends) = (
-                    own.surface.offset_distance(),
-                    own.base_id,
-                    own.surface.allow_extension(),
-                );
-                let mut copy = OffsetSurface::new(
-                    k,
-                    distance,
-                    support.clone_for_evaluation()?,
-                    base_id,
-                    SS_UNKNOWN,
-                )?;
+                let (distance, base_id, extends) = (own.surface.offset_distance(), own.base_id, own.surface.allow_extension());
+                let mut copy = OffsetSurface::new(k, distance, support.clone_for_evaluation()?, base_id, SS_UNKNOWN)?;
                 copy.surface.set_allow_extension(extends);
                 *slot = Some(copy);
             }

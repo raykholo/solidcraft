@@ -45,7 +45,7 @@
 
 use crate::curve::curve::Curve;
 use crate::error::topology::TopologyFailure;
-use crate::error::{Result, SolidError, SM_ERR_INVALID_INPUT};
+use crate::error::{Result, SM_ERR_INVALID_INPUT, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
@@ -56,10 +56,10 @@ use crate::math::Point3;
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
-use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::Surface;
+use crate::surface::surface::p4::NoObject;
 
-use super::{failure, failure_with_status, OP};
+use super::{OP, failure, failure_with_status};
 
 /// The unset index of an [`IsoXSectSegment`] (upstream `9999`).
 pub const NO_INDEX: usize = 9999;
@@ -120,12 +120,7 @@ impl CurveIntersections {
     /// position in the caller's slice).
     #[must_use]
     pub fn new(iso_curve: Option<CurveKey>, srf_dir: SurfParamType, iso_param: f64) -> Self {
-        Self {
-            iso_curve,
-            solutions: SolutionArray::new(),
-            srf_dir,
-            iso_param,
-        }
+        Self { iso_curve, solutions: SolutionArray::new(), srf_dir, iso_param }
     }
 }
 
@@ -198,50 +193,30 @@ impl Default for CurveLoops {
 }
 
 fn get<T: Copy>(v: &[T], i: usize) -> Result<T> {
-    v.get(i).copied().ok_or(SolidError::invalid_input(
-        OP,
-        "curve loop index out of range",
-    ))
+    v.get(i).copied().ok_or(SolidError::invalid_input(OP, "curve loop index out of range"))
 }
 
 fn curve_of(store: &[Curve], key: CurveKey) -> Result<&Curve> {
-    store
-        .get(key.0)
-        .ok_or(SolidError::invalid_input(OP, "curve key not in the store"))
+    store.get(key.0).ok_or(SolidError::invalid_input(OP, "curve key not in the store"))
 }
 
 impl CurveLoops {
     /// `SmCurveLoops()`: empty and valid.
     #[must_use]
     pub const fn new() -> Self {
-        Self {
-            curves: Vec::new(),
-            orients: Vec::new(),
-            loop_counts: Vec::new(),
-            is_valid: true,
-        }
+        Self { curves: Vec::new(), orients: Vec::new(), loop_counts: Vec::new(), is_valid: true }
     }
 
     /// `SmCurveLoops(crCurveLoops, cpOptUVCurves, cpOpt3DCurves, crCurveOrientations)`:
     /// the UV curves when given, else the 3D curves; invalid (and without curves) when
     /// neither is given.
     #[must_use]
-    pub fn from_loops(
-        loop_counts: &[usize],
-        uv_curves: Option<&[CurveKey]>,
-        curves_3d: Option<&[CurveKey]>,
-        orients: &[OrientType],
-    ) -> Self {
+    pub fn from_loops(loop_counts: &[usize], uv_curves: Option<&[CurveKey]>, curves_3d: Option<&[CurveKey]>, orients: &[OrientType]) -> Self {
         let (curves, is_valid) = match (uv_curves, curves_3d) {
             (Some(c), _) | (None, Some(c)) => (c.to_vec(), true),
             (None, None) => (Vec::new(), false),
         };
-        Self {
-            curves,
-            orients: orients.to_vec(),
-            loop_counts: loop_counts.to_vec(),
-            is_valid,
-        }
+        Self { curves, orients: orients.to_vec(), loop_counts: loop_counts.to_vec(), is_valid }
     }
 
     /// `Reset`: empties the lists; valid.
@@ -271,16 +246,9 @@ impl CurveLoops {
     /// `SM_ERR_INVALID_INPUT` for a loop index out of range.
     pub fn loop_start_index(&self, loop_index: usize) -> Result<usize> {
         if loop_index >= self.loop_counts.len() {
-            return Err(failure(TopologyFailure::LoopIndexOutOfRange {
-                index: loop_index,
-                loops: self.loop_counts.len(),
-            }));
+            return Err(failure(TopologyFailure::LoopIndexOutOfRange { index: loop_index, loops: self.loop_counts.len() }));
         }
-        Ok(self
-            .loop_counts
-            .iter()
-            .take(loop_index)
-            .fold(0usize, |s, &c| s.wrapping_add(c)))
+        Ok(self.loop_counts.iter().take(loop_index).fold(0usize, |s, &c| s.wrapping_add(c)))
     }
 
     /// `GetLoopStartEnd` with its outputs as left on failure: the status, `rlStart` and
@@ -313,9 +281,7 @@ impl CurveLoops {
     pub fn loop_start_end(&self, curve_index: usize) -> Result<(usize, usize)> {
         match self.loop_start_end_raw(curve_index) {
             (true, s, e) => Ok((s, e)),
-            _ => Err(failure(TopologyFailure::CurveIndexOutOfRange {
-                index: curve_index,
-            })),
+            _ => Err(failure(TopologyFailure::CurveIndexOutOfRange { index: curve_index })),
         }
     }
 
@@ -327,12 +293,7 @@ impl CurveLoops {
     ///
     /// `SM_ERR` when `key` is not in the loops; [`SolidError::InvalidInput`] for a key not
     /// in `store`.
-    pub fn find_adjacent_loop_curve(
-        &self,
-        store: &[Curve],
-        key: CurveKey,
-        param: f64,
-    ) -> Result<usize> {
+    pub fn find_adjacent_loop_curve(&self, store: &[Curve], key: CurveKey, param: f64) -> Result<usize> {
         let Some(idx) = self.curves.iter().position(|&c| c == key) else {
             return Err(failure(TopologyFailure::CurveNotInLoops));
         };
@@ -343,11 +304,7 @@ impl CurveLoops {
         // start in loop order: its own end when the loop runs against it
         let forward = get(&self.orients, idx)? == OrientType::Same;
         Ok(if (param < mid) == forward {
-            if idx == start {
-                end
-            } else {
-                idx.wrapping_sub(1)
-            }
+            if idx == start { end } else { idx.wrapping_sub(1) }
         } else if idx == end {
             start
         } else {
@@ -361,11 +318,7 @@ impl CurveLoops {
     /// # Errors
     ///
     /// `SM_ERR` without loops, for curves in different loops or not consecutive.
-    pub fn find_entering_and_leaving(
-        &self,
-        index1: usize,
-        index2: usize,
-    ) -> Result<(usize, usize)> {
+    pub fn find_entering_and_leaving(&self, index1: usize, index2: usize) -> Result<(usize, usize)> {
         if self.loop_counts.is_empty() {
             return Err(failure(TopologyFailure::NoLoops));
         }
@@ -415,13 +368,7 @@ impl CurveLoops {
     ///
     /// [`SolidError::InvalidInput`] for a key or adjacent index out of range; those of the
     /// evaluations.
-    pub fn sample_nearby_points(
-        &self,
-        k: &Kernel,
-        store: &[Curve],
-        key: CurveKey,
-        param: f64,
-    ) -> Result<(Point3, Point3)> {
+    pub fn sample_nearby_points(&self, k: &Kernel, store: &[Curve], key: CurveKey, param: f64) -> Result<(Point3, Point3)> {
         let crv = curve_of(store, key)?;
         let domain = crv.natural_interval();
         let tol = domain.length() / 1000.0;
@@ -454,10 +401,7 @@ impl CurveLoops {
         };
         let before = (param < domain.mid()) == forward;
         let near_end = before == (adj_orient == OrientType::Same);
-        let p1 = crv.evaluate_point(
-            k,
-            domain.evaluate(if param < domain.mid() { 0.2 } else { 0.8 }),
-        )?;
+        let p1 = crv.evaluate_point(k, domain.evaluate(if param < domain.mid() { 0.2 } else { 0.8 }))?;
         let t = adj_domain.evaluate(if near_end { 0.8 } else { 0.2 });
         Ok((p1, adj_crv.evaluate_point(k, t)?))
     }
@@ -507,18 +451,12 @@ impl CurveLoops {
                 if sols.len() != 1 {
                     return Ok(false);
                 }
-                let s = sols
-                    .get(0)
-                    .ok_or(SolidError::invalid_input(OP, "solution"))?;
+                let s = sols.get(0).ok_or(SolidError::invalid_input(OP, "solution"))?;
                 *uv = Point3::new(s.start.parameters[0], s.start.parameters[1], 0.0);
             }
         }
 
-        let (v1, v2) = if ints.srf_dir == SurfParamType::U {
-            (uv1.x, uv2.x)
-        } else {
-            (uv1.y, uv2.y)
-        };
+        let (v1, v2) = if ints.srf_dir == SurfParamType::U { (uv1.x, uv2.x) } else { (uv1.y, uv2.y) };
         let iso = ints.iso_param;
         Ok((v1 - iso) * (v2 - iso) > 0.0)
     }
@@ -554,10 +492,7 @@ impl CurveLoops {
     /// [`SolidError::InvalidInput`] for orientations shorter than the curves.
     pub fn insert_into_loops(&mut self, new_curve: CurveKey, loop_curve: CurveKey) -> Result<()> {
         let Some(idx) = self.curves.iter().position(|&c| c == loop_curve) else {
-            return Err(failure_with_status(
-                TopologyFailure::CurveNotInLoops,
-                SM_ERR_INVALID_INPUT,
-            ));
+            return Err(failure_with_status(TopologyFailure::CurveNotInLoops, SM_ERR_INVALID_INPUT));
         };
         let o = get(&self.orients, idx)?;
         // (not upstream, solidcraft#29698) the list runs in loop order: a curve the loop
@@ -592,12 +527,7 @@ impl CurveLoops {
     ///
     /// `SM_ERR` when the junction indices are not within one loop; those of the copy and
     /// trim; [`SolidError::InvalidInput`] for indices past the curves.
-    pub fn insert_iso_xsect_segment(
-        &mut self,
-        k: &Kernel,
-        store: &mut Vec<Curve>,
-        seg: &mut IsoXSectSegment,
-    ) -> Result<()> {
+    pub fn insert_iso_xsect_segment(&mut self, k: &Kernel, store: &mut Vec<Curve>, seg: &mut IsoXSectSegment) -> Result<()> {
         // (not upstream, solidcraft#29698) a segment from one loop to another (a hole
         // crossing a crease) joins them; upstream refused it and the face was lost
         if let (Some(a), Some(b)) = (self.loop_of(seg.start_enter), self.loop_of(seg.end_enter)) {
@@ -612,9 +542,7 @@ impl CurveLoops {
         // Find which loop the iso edge will go into.
         let min_idx = seg.min_index();
         if min_idx >= self.curves.len() {
-            return Err(failure(TopologyFailure::CurveIndexOutOfRange {
-                index: min_idx,
-            }));
+            return Err(failure(TopologyFailure::CurveIndexOutOfRange { index: min_idx }));
         }
 
         let mut loop_number = self.loop_counts.len();
@@ -627,9 +555,7 @@ impl CurveLoops {
             total = total.wrapping_add(c);
         }
         if loop_number >= self.loop_counts.len() {
-            return Err(failure(TopologyFailure::CurveIndexOutOfRange {
-                index: min_idx,
-            }));
+            return Err(failure(TopologyFailure::CurveIndexOutOfRange { index: min_idx }));
         }
 
         // check state - highest index is in the same loop.
@@ -756,14 +682,7 @@ impl CurveLoops {
     ///
     /// `SM_ERR` when a junction pair is not within its loop; those of the copy and trim;
     /// [`SolidError::InvalidInput`] for indices past the curves.
-    fn join_loops_by_iso_segment(
-        &mut self,
-        k: &Kernel,
-        store: &mut Vec<Curve>,
-        seg: &mut IsoXSectSegment,
-        a: usize,
-        b: usize,
-    ) -> Result<()> {
+    fn join_loops_by_iso_segment(&mut self, k: &Kernel, store: &mut Vec<Curve>, seg: &mut IsoXSectSegment, a: usize, b: usize) -> Result<()> {
         if self.loop_of(seg.start_leave) != Some(a) || self.loop_of(seg.end_leave) != Some(b) {
             return Err(failure(TopologyFailure::CurvesNotInOneLoop));
         }
@@ -789,13 +708,7 @@ impl CurveLoops {
         let mut curves = vec![key1];
         let mut orients = vec![OrientType::Same];
         // `from` round to `to` within the loop at `start` of `count` curves
-        let walk = |curves: &mut Vec<CurveKey>,
-                    orients: &mut Vec<OrientType>,
-                    from: usize,
-                    to: usize,
-                    start: usize,
-                    count: usize|
-         -> Result<()> {
+        let walk = |curves: &mut Vec<CurveKey>, orients: &mut Vec<OrientType>, from: usize, to: usize, start: usize, count: usize| -> Result<()> {
             let mut this = from;
             for _ in 0..count {
                 curves.push(get(&self.curves, this)?);
@@ -810,24 +723,10 @@ impl CurveLoops {
             }
             Err(failure(TopologyFailure::CurvesNotInOneLoop))
         };
-        walk(
-            &mut curves,
-            &mut orients,
-            seg.end_leave,
-            seg.end_enter,
-            b_start,
-            b_count,
-        )?;
+        walk(&mut curves, &mut orients, seg.end_leave, seg.end_enter, b_start, b_count)?;
         curves.push(key2);
         orients.push(OrientType::Opposite);
-        walk(
-            &mut curves,
-            &mut orients,
-            seg.start_leave,
-            seg.start_enter,
-            a_start,
-            a_count,
-        )?;
+        walk(&mut curves, &mut orients, seg.start_leave, seg.start_enter, a_start, a_count)?;
 
         // every other loop as it was, the joined one in place of the first of `a`, `b`
         let first = a.min(b);
@@ -885,17 +784,11 @@ impl CurveLoops {
                     continue;
                 }
                 let param = sol.start.parameters[1];
-                let deriv = orig_crv
-                    .evaluate(k, param, 1, true, true)?
-                    .get(1)
-                    .copied()
-                    .ok_or(SolidError::invalid_input(OP, "derivative"))?;
+                let deriv = orig_crv.evaluate(k, param, 1, true, true)?.get(1).copied().ok_or(SolidError::invalid_input(OP, "derivative"))?;
                 let param_tol = tol::map_to_1d(zone_tol_3d, deriv, &dom_orig);
 
                 // (a parameter in neither interval: SE(SM_ERR), keep going)
-                if !dom_orig.contains_value(param, param_tol)
-                    && dom_new.contains_value(param, param_tol)
-                {
+                if !dom_orig.contains_value(param, param_tol) && dom_new.contains_value(param, param_tol) {
                     sol.objects[1] = Some(LoopObject::Curve(new));
                 }
             }
@@ -925,19 +818,11 @@ mod tests {
     fn start_index_and_start_end() {
         let l = loops(&[3, 4]);
         assert_eq!(l.loop_start_index(1).unwrap(), 3);
-        cause(
-            l.loop_start_index(2),
-            TopologyFailure::LoopIndexOutOfRange { index: 2, loops: 2 },
-            SM_ERR_INVALID_INPUT,
-        );
+        cause(l.loop_start_index(2), TopologyFailure::LoopIndexOutOfRange { index: 2, loops: 2 }, SM_ERR_INVALID_INPUT);
         assert_eq!(l.loop_start_end(1).unwrap(), (0, 2));
         // the second loop holds curves 3..=6 (upstream started it at 2, WR-96)
         assert_eq!(l.loop_start_end(4).unwrap(), (3, 6));
-        cause(
-            l.loop_start_end(7),
-            TopologyFailure::CurveIndexOutOfRange { index: 7 },
-            SM_ERR,
-        );
+        cause(l.loop_start_end(7), TopologyFailure::CurveIndexOutOfRange { index: 7 }, SM_ERR);
     }
 
     #[test]
@@ -946,21 +831,9 @@ mod tests {
         assert_eq!(l.find_entering_and_leaving(1, 2).unwrap(), (1, 2));
         assert_eq!(l.find_entering_and_leaving(2, 1).unwrap(), (1, 2));
         assert_eq!(l.find_entering_and_leaving(0, 3).unwrap(), (3, 0));
-        cause(
-            l.find_entering_and_leaving(0, 2),
-            TopologyFailure::CurvesNotAdjacent,
-            SM_ERR,
-        );
-        cause(
-            loops(&[2, 2]).find_entering_and_leaving(0, 3),
-            TopologyFailure::CurvesNotInOneLoop,
-            SM_ERR,
-        );
-        cause(
-            CurveLoops::new().find_entering_and_leaving(0, 1),
-            TopologyFailure::NoLoops,
-            SM_ERR,
-        );
+        cause(l.find_entering_and_leaving(0, 2), TopologyFailure::CurvesNotAdjacent, SM_ERR);
+        cause(loops(&[2, 2]).find_entering_and_leaving(0, 3), TopologyFailure::CurvesNotInOneLoop, SM_ERR);
+        cause(CurveLoops::new().find_entering_and_leaving(0, 1), TopologyFailure::NoLoops, SM_ERR);
     }
 
     #[test]
@@ -971,21 +844,10 @@ mod tests {
         assert_eq!(b.loop_counts, vec![3]);
         assert_eq!(b.curves, vec![CurveKey(2), CurveKey(3), CurveKey(4)]);
         b.insert_into_loops(CurveKey(9), CurveKey(3)).unwrap();
-        assert_eq!(
-            b.curves,
-            vec![CurveKey(2), CurveKey(3), CurveKey(9), CurveKey(4)]
-        );
+        assert_eq!(b.curves, vec![CurveKey(2), CurveKey(3), CurveKey(9), CurveKey(4)]);
         assert_eq!(b.loop_counts, vec![4]);
-        cause(
-            b.insert_into_loops(CurveKey(9), CurveKey(7)),
-            TopologyFailure::CurveNotInLoops,
-            SM_ERR_INVALID_INPUT,
-        );
-        cause(
-            b.append_loop(&a, 2),
-            TopologyFailure::LoopIndexOutOfRange { index: 2, loops: 2 },
-            SM_ERR_INVALID_INPUT,
-        );
+        cause(b.insert_into_loops(CurveKey(9), CurveKey(7)), TopologyFailure::CurveNotInLoops, SM_ERR_INVALID_INPUT);
+        cause(b.append_loop(&a, 2), TopologyFailure::LoopIndexOutOfRange { index: 2, loops: 2 }, SM_ERR_INVALID_INPUT);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use solidcore::geom::curve_sweep as k;
 use solidcore::geom::vector3d::Vec3;
 
-pub use k::{SweepRefusal, ALONG_FACE};
+pub use k::{ALONG_FACE, SweepRefusal};
 
 fn vec([x, y, z]: [f64; 3]) -> Vec3 {
     Vec3::new(x, y, z)
@@ -30,17 +30,9 @@ pub struct Sample {
 /// # Errors
 ///
 /// [`SweepRefusal`]: no foot on a face, no direction, or a direction along the face everywhere.
-pub fn sweep_direction(
-    samples: &[Sample],
-    given: Option<[f64; 3]>,
-) -> Result<[f64; 3], SweepRefusal> {
-    let samples: Vec<k::Sample> = samples
-        .iter()
-        .map(|s| k::Sample {
-            at: vec(s.at),
-            feet: s.feet.iter().map(|(p, n)| (vec(*p), vec(*n))).collect(),
-        })
-        .collect();
+pub fn sweep_direction(samples: &[Sample], given: Option<[f64; 3]>) -> Result<[f64; 3], SweepRefusal> {
+    let samples: Vec<k::Sample> =
+        samples.iter().map(|s| k::Sample { at: vec(s.at), feet: s.feet.iter().map(|(p, n)| (vec(*p), vec(*n))).collect() }).collect();
     k::sweep_direction(&samples, given.map(vec)).map(arr)
 }
 
@@ -62,12 +54,7 @@ pub struct Strip {
 /// or a line along `dir`.
 #[must_use]
 pub fn line_strip(a: [f64; 3], b: [f64; 3], dir: [f64; 3]) -> Option<Strip> {
-    k::line_strip(vec(a), vec(b), vec(dir)).map(|s| Strip {
-        origin: arr(s.origin),
-        u: arr(s.u),
-        v: arr(s.v),
-        length: s.length,
-    })
+    k::line_strip(vec(a), vec(b), vec(dir)).map(|s| Strip { origin: arr(s.origin), u: arr(s.u), v: arr(s.v), length: s.length })
 }
 
 /// An arc about an axis along the sweep, swept: a cylinder strip ([`k::ArcStrip`]).
@@ -90,13 +77,7 @@ pub struct ArcStrip {
 /// The arc from `start` about `center` turning `angle` about `axis`, swept along the unit `dir`,
 /// when its axis runs exactly along `dir` ([`k::arc_strip`]); any other axis is `None`.
 #[must_use]
-pub fn arc_strip(
-    start: [f64; 3],
-    center: [f64; 3],
-    axis: [f64; 3],
-    angle: f64,
-    dir: [f64; 3],
-) -> Option<ArcStrip> {
+pub fn arc_strip(start: [f64; 3], center: [f64; 3], axis: [f64; 3], angle: f64, dir: [f64; 3]) -> Option<ArcStrip> {
     k::arc_strip(vec(start), vec(center), vec(axis), angle, vec(dir)).map(|a| ArcStrip {
         origin: arr(a.origin),
         x: arr(a.x),
@@ -110,24 +91,14 @@ pub fn arc_strip(
 /// The arc from `start` about `center` turning `angle` about `axis` as homogeneous rational
 /// quadratic pieces ([`k::arc_beziers`]).
 #[must_use]
-pub fn arc_beziers(
-    start: [f64; 3],
-    center: [f64; 3],
-    axis: [f64; 3],
-    angle: f64,
-) -> Option<Vec<[[f64; 4]; 3]>> {
+pub fn arc_beziers(start: [f64; 3], center: [f64; 3], axis: [f64; 3], angle: f64) -> Option<Vec<[[f64; 4]; 3]>> {
     k::arc_beziers(vec(start), vec(center), vec(axis), angle)
 }
 
 /// A homogeneous rational Bézier translated along the unit `dir` across a box: its two control
 /// rows ([`k::extruded_rows`]).
 #[must_use]
-pub fn extruded_rows(
-    ctrl: &[[f64; 4]],
-    dir: [f64; 3],
-    box_min: [f64; 3],
-    box_max: [f64; 3],
-) -> Option<[Vec<[f64; 4]>; 2]> {
+pub fn extruded_rows(ctrl: &[[f64; 4]], dir: [f64; 3], box_min: [f64; 3], box_max: [f64; 3]) -> Option<[Vec<[f64; 4]>; 2]> {
     k::extruded_rows(ctrl, vec(dir), vec(box_min), vec(box_max))
 }
 

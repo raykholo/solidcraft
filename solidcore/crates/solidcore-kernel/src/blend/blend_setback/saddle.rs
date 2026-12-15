@@ -39,7 +39,7 @@
 use super::certify::{t_axpy, t_du, t_dv, t_make, t_mul_fast, t_nonneg, t_scale, t_split};
 use super::curved::comps;
 use super::graph::GRAPH_DEPTH;
-use super::{el_ref, first, Face, Net, Tensor};
+use super::{Face, Net, Tensor, el_ref, first};
 use crate::error::Result;
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
@@ -50,9 +50,7 @@ const OP: &str = "blend::blend_setback::saddle";
 fn cross_dot(d: Vec3, a: [&Tensor; 3], b: [&Tensor; 3]) -> Result<Tensor> {
     let [ax, ay, az] = a;
     let [bx, by, bz] = b;
-    let minus = |p: &Tensor, q: &Tensor, r: &Tensor, s: &Tensor| -> Result<Tensor> {
-        t_axpy(&t_mul_fast(p, q)?, -1.0, &t_mul_fast(r, s)?)
-    };
+    let minus = |p: &Tensor, q: &Tensor, r: &Tensor, s: &Tensor| -> Result<Tensor> { t_axpy(&t_mul_fast(p, q)?, -1.0, &t_mul_fast(r, s)?) };
     let x = minus(ay, bz, az, by)?;
     let y = minus(az, bx, ax, bz)?;
     let z = minus(ax, by, ay, bx)?;
@@ -160,14 +158,7 @@ struct Piece {
 /// # Errors
 /// [`crate::error::SolidError`] of the evaluations and the Bernstein arithmetic (a
 /// malformed net or position), and the kernel's cancellation.
-pub(super) fn clear_of_kept_face(
-    k: &Kernel,
-    nets: &[Net],
-    m: usize,
-    face: &Face,
-    vertex: Point3,
-    tol: f64,
-) -> Result<bool> {
+pub(super) fn clear_of_kept_face(k: &Kernel, nets: &[Net], m: usize, face: &Face, vertex: Point3, tol: f64) -> Result<bool> {
     let n = nets.len() / 2;
     if n < 3 || nets.len() != 2 * n || m >= n {
         return Ok(false);
@@ -217,11 +208,7 @@ pub(super) fn clear_of_kept_face(
             None => None,
         };
         let mut stack = vec![Piece {
-            lines: [
-                line_side(net, pa, ta, nrm, sa, tol),
-                line_side(net, pb, tb, nrm, sb, tol),
-                line_side(net, pc, tc, nrm, sc, tol),
-            ],
+            lines: [line_side(net, pa, ta, nrm, sa, tol), line_side(net, pb, tb, nrm, sb, tol), line_side(net, pc, tc, nrm, sc, tol)],
             cross,
             at_spring: spring.is_some(),
             at_base: i == n + m,
@@ -232,13 +219,8 @@ pub(super) fn clear_of_kept_face(
         while let Some(piece) = stack.pop() {
             k.check_cancelled(OP)?;
             let [la, lb, lc] = &piece.lines;
-            let rails = if reflex {
-                all_at_least(la, false) && all_at_least(lb, false)
-            } else {
-                all_at_least(la, false) || all_at_least(lb, false)
-            };
-            let beside =
-                piece.at_spring && piece.cross.as_ref().is_some_and(|e| all_at_least(e, true));
+            let rails = if reflex { all_at_least(la, false) && all_at_least(lb, false) } else { all_at_least(la, false) || all_at_least(lb, false) };
+            let beside = piece.at_spring && piece.cross.as_ref().is_some_and(|e| all_at_least(e, true));
             let tangent = piece.at_base && all_at_least(lc, false);
             if rails || beside || tangent {
                 continue;
@@ -266,8 +248,7 @@ pub(super) fn clear_of_kept_face(
                 }
                 for (hv, parts) in halves_v.into_iter().enumerate() {
                     let mut parts = parts.into_iter();
-                    let (Some(a), Some(b), Some(c)) = (parts.next(), parts.next(), parts.next())
-                    else {
+                    let (Some(a), Some(b), Some(c)) = (parts.next(), parts.next(), parts.next()) else {
                         return Err(super::past_table());
                     };
                     let cross = parts.next();
@@ -293,22 +274,15 @@ fn el_mut_vec(v: &mut [Vec<Tensor>; 2], i: usize) -> Result<&mut Vec<Tensor>> {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
-    use super::super::{distances, fill_hole_to, net_of, Edge, FillOrders, Round};
+    use super::super::{Edge, FillOrders, Round, distances, fill_hole_to, net_of};
     use super::*;
     use crate::nurbs::b_spline_curve::KnotType;
-    use crate::nurbs::b_spline_surface::{
-        BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData, SurfParamType,
-    };
+    use crate::nurbs::b_spline_surface::{BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData, SurfParamType};
     use crate::surface::surface::Surface;
 
     /// The order-2 section between two planes (thumbweight 0) along `t`: contact `c1(t)` on
     /// the first face, `c2(t)` on the second, the edge's point `e(t)`, over `[s, s + len]`.
-    fn round(
-        c1: impl Fn(f64) -> Point3,
-        c2: impl Fn(f64) -> Point3,
-        e: impl Fn(f64) -> Point3,
-        s: f64,
-    ) -> Surface {
+    fn round(c1: impl Fn(f64) -> Point3, c2: impl Fn(f64) -> Point3, e: impl Fn(f64) -> Point3, s: f64) -> Surface {
         let mut pts = Vec::new();
         let mut w = Vec::new();
         for t in [s, s + 10.0] {
@@ -342,57 +316,20 @@ mod tests {
         let k = Kernel::default();
         let r = 2.0;
         let o = Point3::new(0.0, 0.0, 0.0);
-        let faces = vec![
-            Face::plane(o, Vec3::new(0.0, -1.0, 0.0)),
-            Face::plane(o, Vec3::new(0.0, 0.0, 1.0)),
-            Face::plane(o, Vec3::new(1.0, 0.0, 0.0)),
-        ];
-        let edges = [
-            (Vec3::new(1.0, 0.0, 0.0), [0, 1]),
-            (Vec3::new(0.0, 1.0, 0.0), [1, 2]),
-            (Vec3::new(0.0, 0.0, 1.0), [2, 0]),
-        ]
-        .map(|(away, faces)| Edge {
-            away,
-            radius: r,
-            faces,
-        });
+        let faces =
+            vec![Face::plane(o, Vec3::new(0.0, -1.0, 0.0)), Face::plane(o, Vec3::new(0.0, 0.0, 1.0)), Face::plane(o, Vec3::new(1.0, 0.0, 0.0))];
+        let edges = [(Vec3::new(1.0, 0.0, 0.0), [0, 1]), (Vec3::new(0.0, 1.0, 0.0), [1, 2]), (Vec3::new(0.0, 0.0, 1.0), [2, 0])]
+            .map(|(away, faces)| Edge { away, radius: r, faces });
         let sb = distances(&faces, &edges).unwrap().setbacks;
         let p = Point3::new;
         let rounds = [
-            round(
-                |t| p(t, 0.0, -r),
-                |t| p(t, r, 0.0),
-                |t| p(t, 0.0, 0.0),
-                sb[0],
-            ),
-            round(
-                |t| p(r, t, 0.0),
-                |t| p(0.0, t, r),
-                |t| p(0.0, t, 0.0),
-                sb[1],
-            ),
-            round(
-                |t| p(0.0, r, t),
-                |t| p(-r, 0.0, t),
-                |t| p(0.0, 0.0, t),
-                sb[2],
-            ),
+            round(|t| p(t, 0.0, -r), |t| p(t, r, 0.0), |t| p(t, 0.0, 0.0), sb[0]),
+            round(|t| p(r, t, 0.0), |t| p(0.0, t, r), |t| p(0.0, t, 0.0), sb[1]),
+            round(|t| p(0.0, r, t), |t| p(-r, 0.0, t), |t| p(0.0, 0.0, t), sb[2]),
         ];
-        let input: Vec<Round<'_>> = rounds
-            .iter()
-            .zip(&sb)
-            .map(|(surface, &end)| Round {
-                surface,
-                along: SurfParamType::U,
-                end,
-                corner_above: false,
-            })
-            .collect();
-        let orders = FillOrders {
-            rounds: 2,
-            faces: 2,
-        };
+        let input: Vec<Round<'_>> =
+            rounds.iter().zip(&sb).map(|(surface, &end)| Round { surface, along: SurfParamType::U, end, corner_above: false }).collect();
+        let orders = FillOrders { rounds: 2, faces: 2 };
         let fill = fill_hole_to(&k, &faces, &input, orders, 1e-9).unwrap();
         let nets = fill.patches.iter().map(|p| net_of(p).unwrap()).collect();
         (faces, nets, fill.face)
@@ -405,9 +342,7 @@ mod tests {
         let k = Kernel::default();
         let (faces, nets, cycle) = step_corner();
         let o = Point3::new(0.0, 0.0, 0.0);
-        let mixed: Vec<usize> = (0..3)
-            .filter(|&m| faces[cycle[m]].normal.y == 0.0)
-            .collect();
+        let mixed: Vec<usize> = (0..3).filter(|&m| faces[cycle[m]].normal.y == 0.0).collect();
         assert_eq!(mixed.len(), 2);
         for &m in &mixed {
             assert!(clear_of_kept_face(&k, &nets, m, &faces[cycle[m]], o, 1e-9).unwrap());
@@ -436,26 +371,13 @@ mod tests {
         let corner = sum.unitize().unwrap();
         let mut sides = Vec::new();
         for (i, net) in nets.iter().enumerate() {
-            let d = if i < n {
-                (faces[cycle[i]].normal + faces[cycle[(i + 1) % n]].normal)
-                    .unitize()
-                    .unwrap()
-            } else {
-                corner
-            };
+            let d = if i < n { (faces[cycle[i]].normal + faces[cycle[(i + 1) % n]].normal).unitize().unwrap() } else { corner };
             sides.push(certified_side(net, d).unwrap());
         }
-        assert!(
-            sides.iter().all(|&s| s != 0.0 && s == sides[0]),
-            "{sides:?}"
-        );
+        assert!(sides.iter().all(|&s| s != 0.0 && s == sides[0]), "{sides:?}");
         // along its round's end section the setback patch's normal is square to the round's
         // edge: against the edge's direction it is not certified to either side
-        let edge = faces[cycle[0]]
-            .normal
-            .cross(faces[cycle[1]].normal)
-            .unitize()
-            .unwrap();
+        let edge = faces[cycle[0]].normal.cross(faces[cycle[1]].normal).unitize().unwrap();
         assert_eq!(certified_side(&nets[0], edge).unwrap(), 0.0);
     }
 }

@@ -33,22 +33,15 @@ pub fn clip_line_family(families: &[LineFamily], region: &Region2) -> Result<Vec
             dashes: family.dashes.clone(),
         })
         .collect();
-    kernel::clip(&families, &convert::region2(region))
-        .map_err(|error| Invalid(error.0))
-        .map(|marks| {
-            marks
-                .into_iter()
-                .map(|mark| match mark {
-                    kernel::Mark::Line { a, b } => Mark::Line {
-                        a: convert::record_vec2(a),
-                        b: convert::record_vec2(b),
-                    },
-                    kernel::Mark::Dot { at } => Mark::Dot {
-                        at: convert::record_vec2(at),
-                    },
-                })
-                .collect()
-        })
+    kernel::clip(&families, &convert::region2(region)).map_err(|error| Invalid(error.0)).map(|marks| {
+        marks
+            .into_iter()
+            .map(|mark| match mark {
+                kernel::Mark::Line { a, b } => Mark::Line { a: convert::record_vec2(a), b: convert::record_vec2(b) },
+                kernel::Mark::Dot { at } => Mark::Dot { at: convert::record_vec2(at) },
+            })
+            .collect()
+    })
 }
 
 // Bound every vector before fieldwise conversion allocates. Seg2's cubic/conic
@@ -56,24 +49,13 @@ pub fn clip_line_family(families: &[LineFamily], region: &Region2) -> Result<Vec
 // allocation. The kernel retains its geometry checks and their error ordering.
 fn admit_region(region: &Region2) -> Result<(), Invalid> {
     let circular = matches!(region.outer.segs.first(), Some(Seg2::Arc { .. }));
-    let holes = if circular {
-        1
-    } else {
-        kernel::MAX_INPUT_PIECES / 3
-    };
+    let holes = if circular { 1 } else { kernel::MAX_INPUT_PIECES / 3 };
     if region.holes.len() > holes {
-        return Err(Invalid(if circular {
-            "not supported yet: multiple circular hatch holes"
-        } else {
-            "too many region holes"
-        }));
+        return Err(Invalid(if circular { "not supported yet: multiple circular hatch holes" } else { "too many region holes" }));
     }
     let mut pieces = 0usize;
     for boundary in region.loops() {
-        pieces = pieces
-            .checked_add(boundary.segs.len())
-            .filter(|n| *n <= kernel::MAX_INPUT_PIECES)
-            .ok_or(Invalid("input piece budget exhausted"))?;
+        pieces = pieces.checked_add(boundary.segs.len()).filter(|n| *n <= kernel::MAX_INPUT_PIECES).ok_or(Invalid("input piece budget exhausted"))?;
     }
     Ok(())
 }
@@ -81,9 +63,7 @@ fn admit_region(region: &Region2) -> Result<(), Invalid> {
 /// A dot's filled disk, when its physical pen diameter is representable at its centre.
 #[must_use]
 pub fn dot_region(at: Vec2, width: f64) -> Option<Region2> {
-    kernel::dot_region(convert::vec2(at), width)
-        .as_ref()
-        .map(convert::record_region2)
+    kernel::dot_region(convert::vec2(at), width).as_ref().map(convert::record_region2)
 }
 
 /// A segment's homogeneous Bézier spans `(x w, y w, w)`, in the direction it runs: a line one
@@ -97,18 +77,13 @@ pub fn seg_spans(seg: &Seg2) -> Option<Vec<Vec<[f64; 3]>>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{seg_spans, Seg2, Vec2};
+    use super::{Seg2, Vec2, seg_spans};
 
     /// A whole turn's spans are four quarter-turn conics, each middle weight `cos(π/4)`, ending
     /// where the next starts.
     #[test]
     fn a_whole_arc_is_four_quarter_turn_conics() {
-        let arc = |sweep: f64| Seg2::Arc {
-            center: Vec2::new(50.0, 30.0),
-            radius: 10.0,
-            start: 0.0,
-            sweep,
-        };
+        let arc = |sweep: f64| Seg2::Arc { center: Vec2::new(50.0, 30.0), radius: 10.0, start: 0.0, sweep };
         let spans = seg_spans(&arc(std::f64::consts::TAU)).unwrap();
         assert_eq!(spans.len(), 4);
         let w = std::f64::consts::FRAC_1_SQRT_2;

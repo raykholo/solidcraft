@@ -15,20 +15,18 @@ use super::ball_regular::{ball_section_at, rolls_a_ball};
 use super::fit_size::BallSearch;
 use super::tangent_rollover::{classify, contact_at, is_ball_at, off, side_of};
 use super::{FilletBody, FilletObject, FilletSession, SolverObject};
-use crate::blend::blend_refusal::{continuation_at, law_ends_apart, round_too_small, BlendRefusal};
+use crate::blend::blend_refusal::{BlendRefusal, continuation_at, law_ends_apart, round_too_small};
+use crate::blend::fillet_executive::NoRoomReason;
 use crate::blend::fillet_executive::p1::SmoothSequenceAccess;
 use crate::blend::fillet_executive::p3::{FilletExecutive, FitKind};
-use crate::blend::fillet_executive::NoRoomReason;
 use crate::blend::fillet_geom::p1::{FilStatus, FilletErrorType};
 use crate::blend::fillet_solver::p1::{FilletSurfaceGeneratorType, SeamDomain};
 use crate::blend::fillet_standard_solver::p1::FilletLaw;
 use crate::error::blend::{BlendFailure, SolverFailure};
-use crate::error::{
-    Bound, Failure, Fit, FitMeasure, SolidError, TargetEdge, SM_ERR, SM_ERR_INVALID_INPUT,
-};
+use crate::error::{Bound, Failure, Fit, FitMeasure, SM_ERR, SM_ERR_INVALID_INPUT, SolidError, TargetEdge};
 use crate::math::Point3;
 use crate::topology::edgeuse::p1 as eu;
-use crate::topology::{edge, Brep, EdgeId, EdgeuseId, FaceId};
+use crate::topology::{Brep, EdgeId, EdgeuseId, FaceId, edge};
 use crate::{EntityRef, Kernel, Result};
 
 const OP: &str = "blend::fillet_executive::session::edge_refusals";
@@ -48,9 +46,7 @@ impl FilletSession<'_> {
     pub fn blendable_edgeuse(&mut self, k: &Kernel, edge: EdgeId) -> Result<EdgeuseId> {
         match edge::blend_edgeuse_or_why(k, self.objects.target, edge)? {
             Ok(eu) => Ok(eu),
-            Err(reason) => {
-                Err(BlendRefusal::EdgeNotBlendable { edge, reason }.error(OP, SM_ERR_INVALID_INPUT))
-            }
+            Err(reason) => Err(BlendRefusal::EdgeNotBlendable { edge, reason }.error(OP, SM_ERR_INVALID_INPUT)),
         }
     }
 
@@ -60,20 +56,14 @@ impl FilletSession<'_> {
         let Err(e) = result else {
             return result;
         };
-        if e.sm_status() != Some(SM_ERR_INVALID_INPUT)
-            || self.executive.error.code != FilletErrorType::InvalidInput as i32
-        {
+        if e.sm_status() != Some(SM_ERR_INVALID_INPUT) || self.executive.error.code != FilletErrorType::InvalidInput as i32 {
             return Err(e);
         }
-        let Some(FilletObject::Topology(FilletBody::Target, EntityRef::Edge(edge))) =
-            self.executive.error.edge
-        else {
+        let Some(FilletObject::Topology(FilletBody::Target, EntityRef::Edge(edge))) = self.executive.error.edge else {
             return Err(e);
         };
         match edge::blend_edgeuse_or_why(k, self.objects.target, edge)? {
-            Err(reason) => {
-                Err(BlendRefusal::EdgeNotBlendable { edge, reason }.error(OP, SM_ERR_INVALID_INPUT))
-            }
+            Err(reason) => Err(BlendRefusal::EdgeNotBlendable { edge, reason }.error(OP, SM_ERR_INVALID_INPUT)),
             Ok(_) => Err(e),
         }
     }
@@ -109,9 +99,7 @@ impl FilletSession<'_> {
                     let (Some(radius), Some(section)) = (radius, section) else {
                         continue; // a size list the preparation refuses
                     };
-                    if section != FilletSurfaceGeneratorType::Circular
-                        || !(radius.is_finite() && radius > 0.0)
-                    {
+                    if section != FilletSurfaceGeneratorType::Circular || !(radius.is_finite() && radius > 0.0) {
                         continue;
                     }
                     if let Some(refusal) = round_too_small(k, target, e, radius)? {
@@ -135,12 +123,7 @@ impl FilletSession<'_> {
     ///
     /// # Errors
     /// The refusal; those of [`law_ends_apart`].
-    pub(super) fn refuse_law_ends_apart(
-        &self,
-        k: &Kernel,
-        edges: &[EdgeId],
-        laws: &[FilletLaw],
-    ) -> Result<()> {
+    pub(super) fn refuse_law_ends_apart(&self, k: &Kernel, edges: &[EdgeId], laws: &[FilletLaw]) -> Result<()> {
         for (i, &e) in edges.iter().enumerate() {
             let Some(law) = laws.get(i).or_else(|| laws.first()) else {
                 continue; // no law: the preparation refuses it
@@ -169,9 +152,7 @@ impl FilletSession<'_> {
         if let (Some(refusal), Some(code)) = (noted, e.sm_status()) {
             return Err(refusal.error(OP, code));
         }
-        if self.executive.error.no_room_reason()
-            != Some(NoRoomReason::TangentContinuationEndUnsupported)
-        {
+        if self.executive.error.no_room_reason() != Some(NoRoomReason::TangentContinuationEndUnsupported) {
             return Err(e);
         }
         let Some(code) = e.sm_status() else {
@@ -183,13 +164,7 @@ impl FilletSession<'_> {
                 blended.push(edge);
             }
         }
-        let ends: Vec<_> = self
-            .executive
-            .open_ends
-            .iter()
-            .filter(|end| end.section)
-            .map(|end| (end.solver, end.vertex))
-            .collect();
+        let ends: Vec<_> = self.executive.open_ends.iter().filter(|end| end.section).map(|end| (end.solver, end.vertex)).collect();
         for (solver, vertex) in ends {
             let FilletObject::Topology(FilletBody::Target, EntityRef::Vertex(v)) = vertex else {
                 continue;
@@ -203,12 +178,7 @@ impl FilletSession<'_> {
             };
             let next = continuation_at(k, self.objects.target, edge, v, tangency, &blended)?;
             if let Some(continues_into) = next {
-                return Err(BlendRefusal::ContinuesInto {
-                    edge,
-                    vertex: v,
-                    continues_into,
-                }
-                .error(OP, code));
+                return Err(BlendRefusal::ContinuesInto { edge, vertex: v, continues_into }.error(OP, code));
             }
         }
         Err(e)
@@ -225,8 +195,7 @@ const SIDE_EDGE_STEPS: u32 = 32;
 const SIDE_EDGE_GOLDEN_STEPS: usize = 60;
 
 /// The comment noted for [`untraced_round_leaves_its_face`]'s refusal.
-const UNTRACED_LEAVES_FACE: &str =
-    "Fillet Error: the round's contact line lies off a face it rolls on all along its edge";
+const UNTRACED_LEAVES_FACE: &str = "Fillet Error: the round's contact line lies off a face it rolls on all along its edge";
 
 /// Not upstream (#18506): a round whose trace found no point to start from
 /// ([`SolverFailure::NoTracePoints`]: both its ends are Ends whose sections lie off the faces,
@@ -264,10 +233,8 @@ pub(super) fn untraced_round_leaves_its_face(
     executive: &mut FilletExecutive<FilletObject>,
     error: SolidError,
 ) -> Result<SolidError> {
-    if !matches!(
-        error.root_cause().blend_failure(),
-        Some(BlendFailure::Solver(SolverFailure::NoTracePoints))
-    ) || rolls_a_ball(solver) != (true, false)
+    if !matches!(error.root_cause().blend_failure(), Some(BlendFailure::Solver(SolverFailure::NoTracePoints)))
+        || rolls_a_ball(solver) != (true, false)
     {
         return Ok(error);
     }
@@ -276,17 +243,10 @@ pub(super) fn untraced_round_leaves_its_face(
         return Ok(error);
     };
     let offsets = match (base.surface(0)?, base.surface(1)?) {
-        (Some(a), Some(b)) => [
-            a.surface.offset_distance().abs(),
-            b.surface.offset_distance().abs(),
-        ],
+        (Some(a), Some(b)) => [a.surface.offset_distance().abs(), b.surface.offset_distance().abs()],
         _ => return Ok(error),
     };
-    let (Some(blended), Some(face0), Some(face1)) = (
-        eu::edge(target, eu0)?,
-        eu::face(target, eu0)?,
-        eu::face(target, eu1)?,
-    ) else {
+    let (Some(blended), Some(face0), Some(face1)) = (eu::edge(target, eu0)?, eu::face(target, eu0)?, eu::face(target, eu1)?) else {
         return Ok(error);
     };
     let faces = [face0, face1];
@@ -306,32 +266,12 @@ pub(super) fn untraced_round_leaves_its_face(
         for step in 1..UNTRACED_STEPS {
             k.check_cancelled(OP)?;
             let t = ivl.evaluate(f64::from(step) / f64::from(UNTRACED_STEPS));
-            let Some(section) = ball_section_at(
-                k,
-                &mut copy,
-                solver,
-                &curve,
-                t,
-                previous.as_ref(),
-                SeamDomain::Extended,
-            )?
-            else {
+            let Some(section) = ball_section_at(k, &mut copy, solver, &curve, t, previous.as_ref(), SeamDomain::Extended)? else {
                 continue;
             };
-            if is_ball_at(
-                k,
-                &copy,
-                solver,
-                &offsets,
-                [true, true],
-                &curve,
-                t,
-                &section,
-            )? {
+            if is_ball_at(k, &copy, solver, &offsets, [true, true], &curve, t, &section)? {
                 judged = true;
-                for (rail, (off_face, contact)) in
-                    wholly_off.iter_mut().zip(contacts.iter_mut()).enumerate()
-                {
+                for (rail, (off_face, contact)) in wholly_off.iter_mut().zip(contacts.iter_mut()).enumerate() {
                     let (Some(&face), true) = (faces.get(rail), *off_face) else {
                         continue;
                     };
@@ -350,10 +290,7 @@ pub(super) fn untraced_round_leaves_its_face(
         if !judged {
             return Ok(None);
         }
-        Ok(wholly_off
-            .iter()
-            .any(|&w| w)
-            .then_some((wholly_off, contacts)))
+        Ok(wholly_off.iter().any(|&w| w).then_some((wholly_off, contacts)))
     })();
     *solver.base_mut() = saved;
     let (wholly_off, contacts) = match found {
@@ -366,11 +303,7 @@ pub(super) fn untraced_round_leaves_its_face(
     let mut first_off = None;
     let mut least: Option<(f64, Point3, FaceId)> = None;
     let mut every_side_sized = true;
-    for (rail, (&w, (&face, &contact))) in wholly_off
-        .iter()
-        .zip(faces.iter().zip(contacts.iter()))
-        .enumerate()
-    {
+    for (rail, (&w, (&face, &contact))) in wholly_off.iter().zip(faces.iter().zip(contacts.iter())).enumerate() {
         if !w {
             continue;
         }
@@ -390,39 +323,23 @@ pub(super) fn untraced_round_leaves_its_face(
         return Ok(error);
     };
     let margin = 1000.0 * edge::tolerance(target, blended)?;
-    let fit = least
-        .filter(|_| every_side_sized)
-        .and_then(|(rho, at, face)| {
-            let fit = rho - margin;
-            (fit > 0.0 && fit.is_finite()).then_some((fit, at, face))
-        });
+    let fit = least.filter(|_| every_side_sized).and_then(|(rho, at, face)| {
+        let fit = rho - margin;
+        (fit > 0.0 && fit.is_finite()).then_some((fit, at, face))
+    });
     if executive.classify_only && fit.is_none() {
         return Ok(error);
     }
     let face = fit.map_or(first_face, |(_, _, face)| face);
     let edge_object = FilletObject::Topology(FilletBody::Target, EntityRef::Edge(blended));
-    executive.error.note_edge_error(
-        Some(edge_object),
-        FilStatus::Failure,
-        FilletErrorType::NoRoom,
-        Some(UNTRACED_LEAVES_FACE),
-    );
+    executive.error.note_edge_error(Some(edge_object), FilStatus::Failure, FilletErrorType::NoRoom, Some(UNTRACED_LEAVES_FACE));
     executive.error.no_room = Some(NoRoomReason::RailLeavesFace);
-    executive.error.side_face = Some(FilletObject::Topology(
-        FilletBody::Target,
-        EntityRef::Face(face),
-    ));
+    executive.error.side_face = Some(FilletObject::Topology(FilletBody::Target, EntityRef::Face(face)));
     executive.error.location = Some(fit.map_or(contact, |(_, at, _)| at));
-    let mut failure = Failure::new(OP, BlendFailure::NoRoom(NoRoomReason::RailLeavesFace))
-        .at(EntityRef::Edge(blended));
+    let mut failure = Failure::new(OP, BlendFailure::NoRoom(NoRoomReason::RailLeavesFace)).at(EntityRef::Edge(blended));
     if let Some((size, _, _)) = fit {
         executive.note_fit_radius(size, Some(edge_object), FitKind::Radius);
-        failure = failure.with_fit(Fit::closed(
-            size,
-            FitMeasure::Radius,
-            Bound::AtMost,
-            Some(TargetEdge::of_target(blended)),
-        ));
+        failure = failure.with_fit(Fit::closed(size, FitMeasure::Radius, Bound::AtMost, Some(TargetEdge::of_target(blended))));
     }
     Ok(failure.caused_by(error).into_error())
 }
@@ -466,9 +383,7 @@ fn largest_round_reaching_its_face(
         let ivl = edge::interval(target, e)?;
         let mut rho_at = |s: f64| -> Result<(f64, Point3)> {
             let q = side.evaluate_point(k, ivl.evaluate(s.clamp(0.0, 1.0)))?;
-            let rho = search
-                .ball_through(k, target, solver, rail, q, max, None)?
-                .map_or(f64::NEG_INFINITY, |(rho, _)| rho);
+            let rho = search.ball_through(k, target, solver, rail, q, max, None)?.map_or(f64::NEG_INFINITY, |(rho, _)| rho);
             Ok((rho, q))
         };
         let mut best = (f64::NEG_INFINITY, Point3::UNDEF);

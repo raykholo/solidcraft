@@ -15,35 +15,12 @@ fn to_kernel(p: Piece) -> k::Piece {
         Piece::Point(a) => k::Piece::Point(vec2(a)),
         Piece::Line(a, b) => k::Piece::Line(vec2(a), vec2(b)),
         Piece::Circle(c, r) => k::Piece::Circle(vec2(c), r),
-        Piece::Arc { c, a, b } => k::Piece::Arc {
-            c: vec2(c),
-            a: vec2(a),
-            b: vec2(b),
-        },
-        Piece::Conic { a, apex, b, rho } => k::Piece::Conic {
-            a: vec2(a),
-            apex: vec2(apex),
-            b: vec2(b),
-            rho,
-        },
-        Piece::Ellipse { c, major, minor } => k::Piece::Ellipse {
-            c: vec2(c),
-            major: vec2(major),
-            minor,
-        },
-        Piece::Spline {
-            pts,
-            control,
-            degree,
-            periodic,
-            nurbs,
-        } => k::Piece::Spline {
-            pts: pts.into_iter().map(vec2).collect(),
-            control,
-            degree,
-            periodic,
-            nurbs,
-        },
+        Piece::Arc { c, a, b } => k::Piece::Arc { c: vec2(c), a: vec2(a), b: vec2(b) },
+        Piece::Conic { a, apex, b, rho } => k::Piece::Conic { a: vec2(a), apex: vec2(apex), b: vec2(b), rho },
+        Piece::Ellipse { c, major, minor } => k::Piece::Ellipse { c: vec2(c), major: vec2(major), minor },
+        Piece::Spline { pts, control, degree, periodic, nurbs } => {
+            k::Piece::Spline { pts: pts.into_iter().map(vec2).collect(), control, degree, periodic, nurbs }
+        }
     }
 }
 
@@ -52,35 +29,12 @@ fn from_kernel(p: k::Piece) -> Piece {
         k::Piece::Point(a) => Piece::Point(record_vec2(a)),
         k::Piece::Line(a, b) => Piece::Line(record_vec2(a), record_vec2(b)),
         k::Piece::Circle(c, r) => Piece::Circle(record_vec2(c), r),
-        k::Piece::Arc { c, a, b } => Piece::Arc {
-            c: record_vec2(c),
-            a: record_vec2(a),
-            b: record_vec2(b),
-        },
-        k::Piece::Conic { a, apex, b, rho } => Piece::Conic {
-            a: record_vec2(a),
-            apex: record_vec2(apex),
-            b: record_vec2(b),
-            rho,
-        },
-        k::Piece::Ellipse { c, major, minor } => Piece::Ellipse {
-            c: record_vec2(c),
-            major: record_vec2(major),
-            minor,
-        },
-        k::Piece::Spline {
-            pts,
-            control,
-            degree,
-            periodic,
-            nurbs,
-        } => Piece::Spline {
-            pts: pts.into_iter().map(record_vec2).collect(),
-            control,
-            degree,
-            periodic,
-            nurbs,
-        },
+        k::Piece::Arc { c, a, b } => Piece::Arc { c: record_vec2(c), a: record_vec2(a), b: record_vec2(b) },
+        k::Piece::Conic { a, apex, b, rho } => Piece::Conic { a: record_vec2(a), apex: record_vec2(apex), b: record_vec2(b), rho },
+        k::Piece::Ellipse { c, major, minor } => Piece::Ellipse { c: record_vec2(c), major: record_vec2(major), minor },
+        k::Piece::Spline { pts, control, degree, periodic, nurbs } => {
+            Piece::Spline { pts: pts.into_iter().map(record_vec2).collect(), control, degree, periodic, nurbs }
+        }
     }
 }
 
@@ -98,13 +52,7 @@ fn all_from_kernel(geom: Vec<k::Piece>) -> Vec<Piece> {
 /// arcs of their circle, joined.
 #[must_use]
 pub fn tidy_stretch(geom: Vec<Piece>) -> Vec<Piece> {
-    let pieces = geom
-        .into_iter()
-        .filter(|g| !matches!(g, Piece::Point(_)))
-        .map(to_kernel)
-        .flat_map(k::conic_spans)
-        .map(k::flat_conic)
-        .collect();
+    let pieces = geom.into_iter().filter(|g| !matches!(g, Piece::Point(_))).map(to_kernel).flat_map(k::conic_spans).map(k::flat_conic).collect();
     all_from_kernel(k::round_conics(pieces))
 }
 
@@ -112,9 +60,7 @@ pub fn tidy_stretch(geom: Vec<Piece>) -> Vec<Piece> {
 /// edge-on as its line, circular conics as arcs of their circle, joined.
 #[must_use]
 pub fn tidy_silhouette(geom: Vec<Piece>) -> Vec<Piece> {
-    all_from_kernel(k::round_conics(
-        geom.into_iter().map(to_kernel).map(k::flat_conic).collect(),
-    ))
+    all_from_kernel(k::round_conics(geom.into_iter().map(to_kernel).map(k::flat_conic).collect()))
 }
 
 /// Whether `p` lies within `tol` of the piece `g` ([`k::near`]).

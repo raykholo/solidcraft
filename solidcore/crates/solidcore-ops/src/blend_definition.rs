@@ -4,13 +4,11 @@
 //! ([`adopt`]). The kernel reads and rebuilds; `solidcore-convert` copies the fields.
 
 use solidcore::kernel::Kernel;
-use solidcore::surface::procedural_blend::convert::{
-    adopt_definitions, adopt_unchecked_definitions, face_definition, offset_record_bound,
-};
+use solidcore::surface::procedural_blend::convert::{adopt_definitions, adopt_unchecked_definitions, face_definition, offset_record_bound};
 use solidcore::{Brep, SolidError};
 use solidcore_record::brep::blend::{BlendDefinition, OffsetDefinitionRecord};
 
-use crate::error::{status, Error, Result};
+use crate::error::{Error, Result, status};
 
 /// Each face's definition, in the body's face order, where its surface carries one a record keeps:
 /// a procedural blend's, or a round of an exact class's whose net has no analytic label of its own
@@ -23,9 +21,7 @@ pub fn definitions(k: &Kernel, b: &Brep) -> Result<Vec<Option<BlendDefinition>>>
     let mut out = Vec::with_capacity(b.face_list().len());
     for &f in b.face_list() {
         out.push(match b.face(f).map_err(status)?.surface.as_ref() {
-            Some(surface) => face_definition(k, surface)
-                .map_err(status)?
-                .map(solidcore_convert::blend::record_blend),
+            Some(surface) => face_definition(k, surface).map_err(status)?.map(solidcore_convert::blend::record_blend),
             None => None,
         });
     }
@@ -45,14 +41,10 @@ pub fn adopt(k: &Kernel, b: &mut Brep, faces: &[(usize, &BlendDefinition)]) -> R
     for (i, d) in faces {
         let f = *ids.get(*i).ok_or(Error::Argument)?;
         let definition = [(f, solidcore_convert::blend::blend(d))];
-        adopt_definitions(k, b, &solidcore::topology::loopuse::notify_ref, &definition).map_err(
-            |e| match e {
-                SolidError::DefinitionNotCertified { eps, .. } => {
-                    Error::DefinitionNotCertified { face: *i, eps }
-                }
-                e => status(e),
-            },
-        )?;
+        adopt_definitions(k, b, &solidcore::topology::loopuse::notify_ref, &definition).map_err(|e| match e {
+            SolidError::DefinitionNotCertified { eps, .. } => Error::DefinitionNotCertified { face: *i, eps },
+            e => status(e),
+        })?;
     }
     Ok(())
 }
@@ -67,19 +59,14 @@ pub fn adopt(k: &Kernel, b: &mut Brep, faces: &[(usize, &BlendDefinition)]) -> R
 ///
 /// [`Error::Argument`] for a net that is no spline; the kernel's refusals of the definition and
 /// of the proof, as the operation's (a cancel included).
-pub fn offset_bound(
-    definition: &OffsetDefinitionRecord,
-    net: &solidcore_record::brep::Surface,
-) -> Result<f64> {
+pub fn offset_bound(definition: &OffsetDefinitionRecord, net: &solidcore_record::brep::Surface) -> Result<f64> {
     let net = solidcore_convert::blend::net(net).ok_or(Error::Argument)?;
     let solidcore::surface::procedural_blend::record::FaceDefinition::Offset(definition) =
         solidcore_convert::blend::blend(&BlendDefinition::Offset(Box::new(definition.clone())))
     else {
         return Err(Error::Argument);
     };
-    crate::session::run("offset_bound", |k| {
-        offset_record_bound(k, &definition, &net)
-    })
+    crate::session::run("offset_bound", |k| offset_record_bound(k, &definition, &net))
 }
 
 /// [`adopt`] for faces built with "Certify geometry" off: a procedural blend is given its
@@ -89,17 +76,12 @@ pub fn offset_bound(
 /// # Errors
 ///
 /// As [`adopt`].
-pub fn adopt_unchecked(
-    k: &Kernel,
-    b: &mut Brep,
-    faces: &[(usize, &BlendDefinition)],
-) -> Result<()> {
+pub fn adopt_unchecked(k: &Kernel, b: &mut Brep, faces: &[(usize, &BlendDefinition)]) -> Result<()> {
     let ids = b.face_list().to_vec();
     for (i, d) in faces {
         let f = *ids.get(*i).ok_or(Error::Argument)?;
         let definition = [(f, solidcore_convert::blend::blend(d))];
-        adopt_unchecked_definitions(k, b, &solidcore::topology::loopuse::notify_ref, &definition)
-            .map_err(status)?;
+        adopt_unchecked_definitions(k, b, &solidcore::topology::loopuse::notify_ref, &definition).map_err(status)?;
     }
     Ok(())
 }
@@ -126,9 +108,7 @@ fn is_unchecked(b: &Brep, f: solidcore::topology::FaceId) -> solidcore::Result<b
         matches!(
             s.kind(),
             solidcore::surface::surface::SurfaceKind::ProceduralBlend(pb) if pb.is_uncertified()
-        ) || s
-            .offset_definition()
-            .is_some_and(solidcore::surface::offset_definition::OffsetDefinition::is_uncertified)
+        ) || s.offset_definition().is_some_and(solidcore::surface::offset_definition::OffsetDefinition::is_uncertified)
             || is_unproved_bead(s)
     }))
 }
@@ -136,9 +116,7 @@ fn is_unchecked(b: &Brep, f: solidcore::topology::FaceId) -> solidcore::Result<b
 /// Whether `s` is a weld bead's face in a shaped end's zone: its net sampled, its bound stated
 /// ([`solidcore::blend::foot_blend::FootBlendDefinition::is_uncertified`]).
 fn is_unproved_bead(s: &solidcore::surface::surface::Surface) -> bool {
-    s.procedural_blend()
-        .and_then(|b| b.foot_blend())
-        .is_some_and(solidcore::blend::foot_blend::FootBlendDefinition::is_uncertified)
+    s.procedural_blend().and_then(|b| b.foot_blend()).is_some_and(solidcore::blend::foot_blend::FootBlendDefinition::is_uncertified)
 }
 
 impl crate::body::Body {
@@ -192,18 +170,14 @@ impl crate::body::Body {
                 let proof = if let Some(proof) = sheet {
                     proof
                 } else {
-                    let solidcore::surface::surface::SurfaceKind::ProceduralBlend(pb) =
-                        surface.kind_mut()
-                    else {
+                    let solidcore::surface::surface::SurfaceKind::ProceduralBlend(pb) = surface.kind_mut() else {
                         continue;
                     };
                     pb.prove_in_place(k)?
                 };
                 let proof = match proof {
                     solidcore::surface::procedural_blend::Proof::Proved(_) => FaceProof::Proved,
-                    solidcore::surface::procedural_blend::Proof::Rebounded(_) => {
-                        FaceProof::Rebounded
-                    }
+                    solidcore::surface::procedural_blend::Proof::Rebounded(_) => FaceProof::Rebounded,
                     solidcore::surface::procedural_blend::Proof::NotProved => FaceProof::NotProved,
                 };
                 out.push((i, proof));

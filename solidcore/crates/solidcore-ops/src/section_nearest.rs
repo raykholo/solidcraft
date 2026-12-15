@@ -4,8 +4,8 @@
 //! ([`Body::closest_to_point`]) and outward normal ([`Body::face_normal_at_point`]). Ops picks
 //! the faces and converts the arrays; the kernel decides.
 
-use solidcore::math::{nearest_in_plane, NearestInPlane};
 use solidcore::Vec3;
+use solidcore::math::{NearestInPlane, nearest_in_plane};
 
 use crate::body::Body;
 use crate::order::Order;
@@ -50,19 +50,12 @@ pub enum SectionNearest {
 /// that is not finite and positive (all read before any face), an index past a body's faces;
 /// those of [`Body::closest_to_point`]; the kernel's refusal of a normal where the face has one
 /// in no direction (a pole, an apex: [`Error::Degenerate`]) or no side that faces out.
-pub fn faces_nearest_in_section(
-    faces: [SectionFace<'_>; 2],
-    origin: [f64; 3],
-    along: [f64; 3],
-    tol: f64,
-) -> Result<SectionNearest> {
+pub fn faces_nearest_in_section(faces: [SectionFace<'_>; 2], origin: [f64; 3], along: [f64; 3], tol: f64) -> Result<SectionNearest> {
     let [first, second] = faces;
     let face = |k: usize| if k == 0 { first } else { second };
     let nearest = |k: usize, p: Vec3| -> Result<Option<Vec3>> {
         let f = face(k);
-        let c = f
-            .body
-            .closest_to_point(f.order, &[f.face], &[], p.to_array())?;
+        let c = f.body.closest_to_point(f.order, &[f.face], &[], p.to_array())?;
         Ok(c.map(|c| Vec3::from(c.to)))
     };
     let normal = |k: usize, p: Vec3| -> Result<Option<Vec3>> {
@@ -75,19 +68,11 @@ pub fn faces_nearest_in_section(
             Err(e) => Err(e),
         }
     };
-    Ok(
-        match nearest_in_plane(Vec3::from(origin), Vec3::from(along), tol, nearest, normal)? {
-            NearestInPlane::Found {
-                points: [a, b],
-                gap,
-            } => SectionNearest::Found {
-                points: [a.to_array(), b.to_array()],
-                gap,
-            },
-            NearestInPlane::NoAnswer => SectionNearest::NoAnswer,
-            NearestInPlane::OffPlane => SectionNearest::OffSection,
-            NearestInPlane::Unsettled => SectionNearest::Unsettled,
-            NearestInPlane::Invalid => return Err(Error::Argument),
-        },
-    )
+    Ok(match nearest_in_plane(Vec3::from(origin), Vec3::from(along), tol, nearest, normal)? {
+        NearestInPlane::Found { points: [a, b], gap } => SectionNearest::Found { points: [a.to_array(), b.to_array()], gap },
+        NearestInPlane::NoAnswer => SectionNearest::NoAnswer,
+        NearestInPlane::OffPlane => SectionNearest::OffSection,
+        NearestInPlane::Unsettled => SectionNearest::Unsettled,
+        NearestInPlane::Invalid => return Err(Error::Argument),
+    })
 }

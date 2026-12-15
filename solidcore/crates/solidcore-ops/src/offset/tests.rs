@@ -9,12 +9,12 @@ use solidcore::kernel::Kernel;
 use solidcore::query::api_queries::{edge_closest_point, face_bounding_box};
 
 use super::{
-    offset_faces, offset_faces_with, offset_sheet, offset_sheet_with, offset_solid, shell,
-    shell_with, thicken, thicken_closed, transform_face, transform_face_with, Motion,
+    Motion, offset_faces, offset_faces_with, offset_sheet, offset_sheet_with, offset_solid, shell, shell_with, thicken, thicken_closed,
+    transform_face, transform_face_with,
 };
-use crate::blend::{blend, Blend, Corners};
+use crate::blend::{Blend, Corners, blend};
 use crate::session::{self, run};
-use crate::{make_box, make_cylinder, make_sphere, Body, Contract, Error, Order};
+use crate::{Body, Contract, Error, Order, make_box, make_cylinder, make_sphere};
 use solidcore::math::det;
 
 fn all_fixes() {
@@ -45,11 +45,7 @@ fn order(b: &Body) -> Order {
 fn face(b: &Body, order: &Order, pick: impl Fn(&Extent3d) -> bool) -> usize {
     let k = Kernel::default();
     let brep = b.lock();
-    order
-        .faces
-        .iter()
-        .position(|&f| pick(&face_bounding_box(&k, &brep, f, true).unwrap()))
-        .unwrap()
+    order.faces.iter().position(|&f| pick(&face_bounding_box(&k, &brep, f, true).unwrap())).unwrap()
 }
 
 /// #22792's 10 s part: a ball r 20 cut flat at z = 12 (the flat r 16), a notch r 2 from z = 0
@@ -67,49 +63,28 @@ fn a_cut_sphere_notched_beside_its_seam_names_how_the_seam_meets_its_boundary() 
     all_fixes();
     for deg in [10.742_f64, -10.742] {
         let sphere = make_sphere([0.0; 3], 20.0).unwrap();
-        let cut = crate::boolean::boolean(
-            sphere,
-            make_box([-30.0, -30.0, 12.0], [60.0, 60.0, 20.0]).unwrap(),
-            crate::BooleanOp::Subtract,
-        )
-        .unwrap()
-        .unwrap();
+        let cut = crate::boolean::boolean(sphere, make_box([-30.0, -30.0, 12.0], [60.0, 60.0, 20.0]).unwrap(), crate::BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
         let (s, c) = deg.to_radians().sin_cos();
-        let b = crate::boolean::boolean(
-            cut,
-            make_cylinder([16.0 * c, 16.0 * s, 0.0], 2.0, 12.0).unwrap(),
-            crate::BooleanOp::Subtract,
-        )
-        .unwrap()
-        .unwrap();
+        let b =
+            crate::boolean::boolean(cut, make_cylinder([16.0 * c, 16.0 * s, 0.0], 2.0, 12.0).unwrap(), crate::BooleanOp::Subtract).unwrap().unwrap();
         let o = order(&b);
-        let flat = face(&b, &o, |bx| {
-            (bx.min().z - 12.0).abs() < 1e-9 && (bx.max().z - 12.0).abs() < 1e-9
-        });
+        let flat = face(&b, &o, |bx| (bx.min().z - 12.0).abs() < 1e-9 && (bx.max().z - 12.0).abs() < 1e-9);
         let before = volume(&b);
         let e = shell(&b, &o, &[flat], -1.6).unwrap_err().to_string();
-        assert!(
-            e.contains("loses its surface's seam") && e.contains("at 1 end on 1 rim:"),
-            "{deg}: {e}"
-        );
+        assert!(e.contains("loses its surface's seam") && e.contains("at 1 end on 1 rim:"), "{deg}: {e}");
         // the kernel's own words for the refusal (ops types it): the first attempt's, then
         // the retry's
         let words = session::with_body("SmApiShellBrepFull", &b, |k, brep| {
             let open = super::faces_of(brep, &o, &[flat]).unwrap();
-            Ok(super::shell_brep_full(k, brep, -1.6, &open)
-                .err()
-                .map(|e| e.to_string()))
+            Ok(super::shell_brep_full(k, brep, -1.6, &open).err().map(|e| e.to_string()))
         })
         .unwrap()
         .unwrap_or_else(|| panic!("{deg}: the kernel's shell built"));
-        let (first, retry) = words
-            .split_once("; with the seams turned clear: ")
-            .unwrap_or_else(|| panic!("{deg}: no retry in {words}"));
+        let (first, retry) = words.split_once("; with the seams turned clear: ").unwrap_or_else(|| panic!("{deg}: no retry in {words}"));
         assert!(first.contains("at 1 end on 1 rim:"), "{deg}: {words}");
-        assert!(
-            retry.contains("leaves a gap in its loops") && retry.contains("the gap stays open"),
-            "{deg}: {words}"
-        );
+        assert!(retry.contains("leaves a gap in its loops") && retry.contains("the gap stays open"), "{deg}: {words}");
         assert!(rel(volume(&b), before) < 1e-12, "{deg}");
     }
 }
@@ -125,9 +100,7 @@ fn split_sphere(notch: (f64, f64), kept_above: bool) -> Body {
     let (base, height) = notch;
     let ball = make_sphere([0.0; 3], 1200.0).unwrap();
     let top = make_box([-1300.0, -1300.0, 720.0], [2600.0, 2600.0, 600.0]).unwrap();
-    let cut = crate::boolean::boolean(ball, top, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let cut = crate::boolean::boolean(ball, top, crate::BooleanOp::Subtract).unwrap().unwrap();
     let cut = if kept_above {
         let above = make_box([-1300.0, -1300.0, -240.0], [2600.0, 2600.0, 1600.0]).unwrap();
         crate::boolean::boolean(cut, above, crate::BooleanOp::Intersect)
@@ -137,15 +110,8 @@ fn split_sphere(notch: (f64, f64), kept_above: bool) -> Body {
     }
     .unwrap()
     .unwrap();
-    let notch = make_cylinder(
-        [953.120_200_226_940_8, 114.725_254_060_978_67, base],
-        115.0,
-        height,
-    )
-    .unwrap();
-    crate::boolean::boolean(cut, notch, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    let notch = make_cylinder([953.120_200_226_940_8, 114.725_254_060_978_67, base], 115.0, height).unwrap();
+    crate::boolean::boolean(cut, notch, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// #22792: the split sphere shelled 120 inward, closed. In the cavity both seams lie in the
@@ -171,11 +137,7 @@ fn a_split_sphere_notched_across_its_seam_shells_closed() {
     assert!(rel(volume(&b), 3_899_274_073.706_684) < 1e-9);
     let o = order(&b);
     shell(&b, &o, &[], -120.0).unwrap();
-    assert!(
-        rel(volume(&b), 1_571_977_505.580_737_1) < 1e-9,
-        "{}",
-        volume(&b)
-    );
+    assert!(rel(volume(&b), 1_571_977_505.580_737_1) < 1e-9, "{}", volume(&b));
     assert!(b.is_manifold_solid().unwrap());
     assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0);
     assert_eq!(b.solid_count().unwrap(), 1);
@@ -201,11 +163,7 @@ fn a_split_sphere_notched_across_its_seam_shells_closed_with_its_rim_in_two_arcs
     assert!(rel(volume(&b), 3_899_274_073.706_684) < 1e-9);
     let o = order(&b);
     shell(&b, &o, &[], -120.0).unwrap();
-    assert!(
-        rel(volume(&b), 1_571_977_505.580_737_1) < 1e-9,
-        "{}",
-        volume(&b)
-    );
+    assert!(rel(volume(&b), 1_571_977_505.580_737_1) < 1e-9, "{}", volume(&b));
     assert!(b.is_manifold_solid().unwrap());
     assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0);
     assert_eq!(b.solid_count().unwrap(), 1);
@@ -226,8 +184,7 @@ fn floor_rim(brep: &solidcore::Brep) -> Vec<solidcore::EdgeId> {
             v[0] != v[1]
                 && v.iter().all(|&x| {
                     let p = vertex::point(brep, x).unwrap();
-                    (p.z + 240.0).abs() < 1e-6
-                        && (p.x * p.x + p.y * p.y - radius_squared).abs() < 1e-2
+                    (p.z + 240.0).abs() < 1e-6 && (p.x * p.x + p.y * p.y - radius_squared).abs() < 1e-2
                 })
         })
         .collect()
@@ -238,10 +195,10 @@ fn floor_rim(brep: &solidcore::Brep) -> Vec<solidcore::EdgeId> {
 /// wherever along the chain that lies: the point of the rim edges, sampled 4000 times each,
 /// farthest along that direction.
 fn split_floor_rim_at(b: &Body, toward: [f64; 2]) {
+    use solidcore::EntityRef;
     use solidcore::geom::object::ObjectRef;
     use solidcore::topology::brep::{p3, p9};
     use solidcore::topology::{edge, vertex};
-    use solidcore::EntityRef;
     let [c, s] = toward;
     session::with_body("MakeVertexSplitEdge", b, |k, brep| {
         let mut best = None;
@@ -274,9 +231,7 @@ fn split_floor_rim_at(b: &Body, toward: [f64; 2]) {
         let near = brep.vertex_list().iter().any(|&v| {
             let p = vertex::point(brep, v).unwrap();
             let along = p.x * c + p.y * s;
-            (p.z + 240.0).abs() < 1e-6
-                && along > 0.0
-                && along * along > 0.999_996 * 1_382_400.0 * (c * c + s * s)
+            (p.z + 240.0).abs() < 1e-6 && along > 0.0 && along * along > 0.999_996 * 1_382_400.0 * (c * c + s * s)
         });
         assert!(near, "{toward:?}");
         Ok(())
@@ -288,9 +243,9 @@ fn split_floor_rim_at(b: &Body, toward: [f64; 2]) {
 /// Body cuts it (the edges with both ends on the rim, radius 1175.76 at `z = -240`) at the
 /// middle of their parameter intervals, so the rim becomes a closed chain of `2 + arcs` edges.
 fn split_floor_rim(b: &Body, arcs: usize) {
+    use solidcore::EntityRef;
     use solidcore::geom::object::ObjectRef;
     use solidcore::topology::brep::{p3, p9};
-    use solidcore::EntityRef;
     session::with_body("MakeVertexSplitEdge", b, |k, brep| {
         let rim = floor_rim(brep);
         assert_eq!(rim.len(), 2);
@@ -333,23 +288,11 @@ fn a_split_sphere_notched_across_its_seam_shells_closed_with_its_rim_in_three_or
         assert!(rel(volume(&b), 3_899_274_073.706_684) < 1e-9, "{arcs}");
         let o = order(&b);
         shell(&b, &o, &[], -120.0).unwrap();
-        assert!(
-            rel(volume(&b), 1_571_977_505.580_737_1) < 1e-9,
-            "{arcs}: {}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), 1_571_977_505.580_737_1) < 1e-9, "{arcs}: {}", volume(&b));
         assert!(b.is_manifold_solid().unwrap(), "{arcs}");
-        assert_eq!(
-            b.check(crate::CheckLevel::All).unwrap().failures,
-            0,
-            "{arcs}"
-        );
+        assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0, "{arcs}");
         assert_eq!(b.solid_count().unwrap(), 1, "{arcs}");
-        assert_eq!(
-            b.counts().unwrap(),
-            [8, 19 + 2 * arcs, 14 + 2 * arcs],
-            "{arcs}"
-        );
+        assert_eq!(b.counts().unwrap(), [8, 19 + 2 * arcs, 14 + 2 * arcs], "{arcs}");
     }
 }
 
@@ -375,17 +318,9 @@ fn a_split_sphere_notched_across_its_seam_shells_closed_with_a_rim_edge_wholly_c
         assert!(rel(volume(&b), 3_899_274_073.706_684) < 1e-9, "{side}");
         let o = order(&b);
         shell(&b, &o, &[], -120.0).unwrap();
-        assert!(
-            rel(volume(&b), 1_571_977_505.580_737_1) < 1e-9,
-            "{side}: {}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), 1_571_977_505.580_737_1) < 1e-9, "{side}: {}", volume(&b));
         assert!(b.is_manifold_solid().unwrap(), "{side}");
-        assert_eq!(
-            b.check(crate::CheckLevel::All).unwrap().failures,
-            0,
-            "{side}"
-        );
+        assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0, "{side}");
         assert_eq!(b.solid_count().unwrap(), 1, "{side}");
         assert_eq!(b.counts().unwrap(), [8, 20, 15], "{side}");
         let [c, s] = toward;
@@ -397,9 +332,7 @@ fn a_split_sphere_notched_across_its_seam_shells_closed_with_a_rim_edge_wholly_c
                     let p = vertex::point(brep, v).unwrap();
                     let along = p.x * c + p.y * s;
                     // cos(1 degree)^2 is 0.999695
-                    (p.z + 120.0).abs() < 1e-6
-                        && along > 0.0
-                        && along * along > 0.999_695 * 1_152_000.0 * (c * c + s * s)
+                    (p.z + 120.0).abs() < 1e-6 && along > 0.0 && along * along > 0.999_695 * 1_152_000.0 * (c * c + s * s)
                 })
                 .count())
         })
@@ -426,11 +359,7 @@ fn a_split_sphere_with_a_blind_notch_across_its_seam_shells_closed() {
     assert!(rel(volume(&b), 3_909_245_488.789_178) < 1e-9);
     let o = order(&b);
     shell(&b, &o, &[], -120.0).unwrap();
-    assert!(
-        rel(volume(&b), 1_581_948_920.663_231) < 1e-9,
-        "{}",
-        volume(&b)
-    );
+    assert!(rel(volume(&b), 1_581_948_920.663_231) < 1e-9, "{}", volume(&b));
     assert!(b.is_manifold_solid().unwrap());
     assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0);
     assert_eq!(b.solid_count().unwrap(), 1);
@@ -453,28 +382,17 @@ fn a_blind_bore_breaking_out_of_a_periodic_spline_shells_in_either_chart() {
         for (t, want) in [(0.4, 3072.997354), (1.6, 11501.435214)] {
             let (body, order) = operand(&case, id);
             let before = body.to_record().unwrap().0;
-            let outer = &before
-                .faces
-                .iter()
-                .find(|f| matches!(f.surface, Surface::Spline { .. }))
-                .unwrap()
-                .surface;
+            let outer = &before.faces.iter().find(|f| matches!(f.surface, Surface::Spline { .. })).unwrap().surface;
             shell(&body, &order, &[], -t).unwrap_or_else(|e| panic!("{place}, t={t}: {e}"));
             body.check_solid().unwrap();
             valid(&case, &body);
             assert_eq!(body.solid_count().unwrap(), 1);
             let after = body.to_record().unwrap().0;
             assert_eq!(after.shells.len(), 2);
-            assert!(
-                after.faces.iter().any(|f| &f.surface == outer),
-                "outer chart changed"
-            );
+            assert!(after.faces.iter().any(|f| &f.surface == outer), "outer chart changed");
             let vol = volume(&body);
             let budget = before.tolerance * 12.5 * (2.0 * PI) * (1.9 + 1.9 + t);
-            assert!(
-                (vol - want).abs() <= budget,
-                "{place}, t={t}: {vol} vs {want}"
-            );
+            assert!((vol - want).abs() <= budget, "{place}, t={t}: {vol} vs {want}");
 
             let samples = [
                 ([28.1, 0., 12.6], Outside),
@@ -501,9 +419,7 @@ fn a_blind_bore_breaking_out_of_a_periodic_spline_shells_in_either_chart() {
 
 /// The block's top, `z = 10`, by its record index.
 fn top(b: &Body, order: &Order) -> usize {
-    face(b, order, |bx| {
-        (bx.min().z - 10.0).abs() < 1e-9 && (bx.max().z - 10.0).abs() < 1e-9
-    })
+    face(b, order, |bx| (bx.min().z - 10.0).abs() < 1e-9 && (bx.max().z - 10.0).abs() < 1e-9)
 }
 
 #[test]
@@ -551,12 +467,8 @@ fn crossing_bosses_shell_below_where_their_insets_part_and_name_that_wall_past_i
     let on = |height: f64| {
         let block = make_box([-50.0, -50.0, 0.0], [100.0, 100.0, height]).unwrap();
         let boss = |y: f64| make_cylinder([20.0, y, height], 10.0, 20.0).unwrap();
-        let b = crate::boolean::boolean(block, boss(-9.0), crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
-        crate::boolean::boolean(b, boss(9.0), crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap()
+        let b = crate::boolean::boolean(block, boss(-9.0), crate::BooleanOp::Union).unwrap().unwrap();
+        crate::boolean::boolean(b, boss(9.0), crate::BooleanOp::Union).unwrap().unwrap()
     };
     let thin = on(1.5);
     let e = shell(&thin, &order(&thin), &[], -0.75).unwrap_err();
@@ -576,11 +488,7 @@ fn crossing_bosses_shell_below_where_their_insets_part_and_name_that_wall_past_i
     for (t, hollow) in [(0.5, 20822.85772750386), (0.999, 41120.426896531324)] {
         let b = body();
         shell(&b, &order(&b), &[], -t).unwrap_or_else(|e| panic!("{t}: {e}"));
-        assert!(
-            rel(volume(&b), hollow) < 1e-9,
-            "{t}: {} against {hollow}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), hollow) < 1e-9, "{t}: {} against {hollow}", volume(&b));
     }
     for t in [1.0, 2.0, 4.0, 5.0, 9.0] {
         let b = body();
@@ -596,25 +504,14 @@ fn crossing_bosses_shell_below_where_their_insets_part_and_name_that_wall_past_i
             "{t}: {e:?}"
         );
         let words = e.to_string();
-        assert!(
-            words.ends_with("a wall must be thinner than 1"),
-            "{t}: {words}"
-        );
+        assert!(words.ends_with("a wall must be thinner than 1"), "{t}: {words}");
         assert!(!words.contains("largest wall that fits"), "{t}: {words}");
     }
     // The touch is read within the body's tolerance, 1e-5 (`ZONE_TOL_3D`): the insets, 20 - 2t
     // across their axes 18 apart, cross by no more than it from t = 1 - 1e-5 / 2 = 0.999995.
     // At 0.999996 they cross by 8e-6, so that wall is refused as parting them; at 0.999994 by
     // 1.2e-5, so whatever the shell gives there, it is not that refusal.
-    let parted = |e: &Error| {
-        matches!(
-            e,
-            Error::OffsetRefused {
-                why: crate::OffsetRefusal::BossInsetsPart { .. },
-                ..
-            }
-        )
-    };
+    let parted = |e: &Error| matches!(e, Error::OffsetRefused { why: crate::OffsetRefusal::BossInsetsPart { .. }, .. });
     let b = body();
     let e = shell(&b, &order(&b), &[], -0.999996).unwrap_err();
     assert!(parted(&e), "{e:?}");
@@ -637,9 +534,7 @@ fn a_shell_keeps_its_rounds_as_blends_of_the_moved_radius() {
     let rim = edge_at(&body, [0.0, 20.0, -20.0]);
     blend(&body, Blend::Round, &[rim], &[10.3], &[], Corners::Filled).unwrap();
     let o = order(&body);
-    let open = face(&body, &o, |bx| {
-        (bx.min().z - 20.0).abs() < 1e-9 && (bx.max().z - 20.0).abs() < 1e-9
-    });
+    let open = face(&body, &o, |bx| (bx.min().z - 20.0).abs() < 1e-9 && (bx.max().z - 20.0).abs() < 1e-9);
     shell(&body, &o, &[open], -2.0).unwrap();
     let (record, _) = body.to_record().unwrap();
     let kinds: Vec<&str> = record
@@ -662,35 +557,20 @@ fn a_shell_keeps_its_rounds_as_blends_of_the_moved_radius() {
         };
         radii.push(match definition.as_ref() {
             solidcore_record::brep::blend::BlendDefinition::Procedural(d) => match &d.radius {
-                solidcore_record::brep::blend::RadiusRecord::Constant { offsets } => {
-                    offsets[0].abs()
-                }
+                solidcore_record::brep::blend::RadiusRecord::Constant { offsets } => offsets[0].abs(),
                 solidcore_record::brep::blend::RadiusRecord::Law(_)
                 | solidcore_record::brep::blend::RadiusRecord::Edge
                 | solidcore_record::brep::blend::RadiusRecord::EqualSetback => continue,
             },
             solidcore_record::brep::blend::BlendDefinition::ExactRound(d) => d.radius,
             // an offset sheet is no round: it has no radius
-            solidcore_record::brep::blend::BlendDefinition::Offset(_)
-            | solidcore_record::brep::blend::BlendDefinition::BlendOffset(_) => continue,
+            solidcore_record::brep::blend::BlendDefinition::Offset(_) | solidcore_record::brep::blend::BlendDefinition::BlendOffset(_) => continue,
         });
     }
     radii.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    assert_eq!(
-        radii.len(),
-        2,
-        "round faces kept as blends, radii {radii:?}; face kinds {kinds:?}"
-    );
-    assert!(
-        (radii[0] - 8.3).abs() < 1e-9,
-        "cavity round radius {} for 8.3",
-        radii[0]
-    );
-    assert!(
-        (radii[1] - 10.3).abs() < 1e-9,
-        "outer round radius {} for 10.3",
-        radii[1]
-    );
+    assert_eq!(radii.len(), 2, "round faces kept as blends, radii {radii:?}; face kinds {kinds:?}");
+    assert!((radii[0] - 8.3).abs() < 1e-9, "cavity round radius {} for 8.3", radii[0]);
+    assert!((radii[1] - 10.3).abs() < 1e-9, "outer round radius {} for 10.3", radii[1]);
 }
 
 /// A cylinder r `r` from `z = bottom` to 40, cut by the plane through `(0, 0, 25 - drop)`
@@ -702,11 +582,8 @@ fn slanted_rim_cylinder(r: f64, bottom: f64, drop: f64, round: f64) -> Body {
     let tilt = 20f64.to_radians();
     let cylinder = make_cylinder([0.0, 0.0, bottom], r, 40.0 - bottom).unwrap();
     let cap = make_box([-60.0, -60.0, 25.0 - drop], [120.0, 120.0, 60.0 + drop]).unwrap();
-    cap.transform(&crate::affine::rotation([0.0, 0.0, 25.0], [1.0, 0.0, 0.0], tilt).unwrap())
-        .unwrap();
-    let body = crate::boolean::boolean(cylinder, cap, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    cap.transform(&crate::affine::rotation([0.0, 0.0, 25.0], [1.0, 0.0, 0.0], tilt).unwrap()).unwrap();
+    let body = crate::boolean::boolean(cylinder, cap, crate::BooleanOp::Subtract).unwrap().unwrap();
     // the rim where it crosses y = 0 on the tilted plane, at x = -r: away from the
     // cylinder's seam at x = r
     let rim = edge_at(&body, [-r, 0.0, 25.0 - drop / det::cos(tilt)]);
@@ -754,21 +631,13 @@ fn a_round_on_a_slanted_rim_shells_to_its_round_of_the_moved_radius() {
     let cavity = slanted_rim_cylinder(9.0, 1.0, 1.0, 1.0);
     let (outer, inner) = (volume(&body), volume(&cavity));
     let rim = exact_round_radii(&body);
-    assert!(
-        !rim.is_empty() && rim.iter().all(|r| (r - 2.0).abs() < 1e-12),
-        "the rim's rounds before the shell: {rim:?}"
-    );
+    assert!(!rim.is_empty() && rim.iter().all(|r| (r - 2.0).abs() < 1e-12), "the rim's rounds before the shell: {rim:?}");
     shell(&body, &order(&body), &[], -1.0).unwrap();
     let rounds = exact_round_radii(&body);
     let (cavity, kept): (Vec<f64>, Vec<f64>) = rounds.iter().partition(|r| **r < 1.5);
-    assert_eq!(
-        (cavity.len(), kept.len()),
-        (rim.len(), rim.len()),
-        "a cavity round for each of the rim's: {rounds:?}"
-    );
+    assert_eq!((cavity.len(), kept.len()), (rim.len(), rim.len()), "a cavity round for each of the rim's: {rounds:?}");
     assert!(
-        cavity.iter().all(|r| (r - 1.0).abs() < 1e-12)
-            && kept.iter().all(|r| (r - 2.0).abs() < 1e-12),
+        cavity.iter().all(|r| (r - 1.0).abs() < 1e-12) && kept.iter().all(|r| (r - 2.0).abs() < 1e-12),
         "the cavity's rounds r 2 - 1 and the rim's r 2: {rounds:?}"
     );
     assert!(body.is_manifold_solid().unwrap());
@@ -778,11 +647,7 @@ fn a_round_on_a_slanted_rim_shells_to_its_round_of_the_moved_radius() {
     let measured = volume(&body);
     let area = 2.0 * PI * 10.0 * 40.0 + 2.0 * PI * 100.0 / det::cos(20f64.to_radians());
     let bound = 1e-8 * (outer + inner + measured) + body.tolerance().unwrap() * 2.0 * area;
-    assert!(
-        (measured - (outer - inner)).abs() <= bound,
-        "{measured} vs {} within {bound}",
-        outer - inner
-    );
+    assert!((measured - (outer - inner)).abs() <= bound, "{measured} vs {} within {bound}", outer - inner);
 }
 
 /// A box `2 hx` by `2 hy` about the z axis from `z = bottom` to 800, its four upright edges
@@ -792,56 +657,23 @@ fn a_round_on_a_slanted_rim_shells_to_its_round_of_the_moved_radius() {
 /// (cylinders) and four between it and an upright round (of an exact class whose net is a
 /// rational B-spline), each ending where the next begins.
 #[allow(clippy::disallowed_methods)] // the fixture's placement, not ops geometry
-fn slanted_box_with_a_rounded_rim(
-    [hx, hy]: [f64; 2],
-    corner: f64,
-    bottom: f64,
-    drop: f64,
-    round: f64,
-) -> Body {
+fn slanted_box_with_a_rounded_rim([hx, hy]: [f64; 2], corner: f64, bottom: f64, drop: f64, round: f64) -> Body {
     let tilt = 20f64.to_radians();
     let body = make_box([-hx, -hy, bottom], [2.0 * hx, 2.0 * hy, 800.0 - bottom]).unwrap();
-    let uprights: Vec<usize> = [[hx, hy], [-hx, hy], [-hx, -hy], [hx, -hy]]
-        .iter()
-        .map(|c| edge_at(&body, [c[0], c[1], 400.0]))
-        .collect();
-    blend(
-        &body,
-        Blend::Round,
-        &uprights,
-        &[corner],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
-    let cap = make_box(
-        [-1200.0, -1200.0, 500.0 - drop],
-        [2400.0, 2400.0, 1200.0 + drop],
-    )
-    .unwrap();
-    cap.transform(&crate::affine::rotation([0.0, 0.0, 500.0], [1.0, 0.0, 0.0], tilt).unwrap())
-        .unwrap();
-    let body = crate::boolean::boolean(body, cap, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let uprights: Vec<usize> = [[hx, hy], [-hx, hy], [-hx, -hy], [hx, -hy]].iter().map(|c| edge_at(&body, [c[0], c[1], 400.0])).collect();
+    blend(&body, Blend::Round, &uprights, &[corner], &[], Corners::Filled).unwrap();
+    let cap = make_box([-1200.0, -1200.0, 500.0 - drop], [2400.0, 2400.0, 1200.0 + drop]).unwrap();
+    cap.transform(&crate::affine::rotation([0.0, 0.0, 500.0], [1.0, 0.0, 0.0], tilt).unwrap()).unwrap();
+    let body = crate::boolean::boolean(body, cap, crate::BooleanOp::Subtract).unwrap().unwrap();
     // the rim's edges at their middles: the tilted plane is z = 500 - drop / cos 20° + y tan 20°,
     // and an upright round's middle is corner (1 - 1 / sqrt 2) in from the box's corner
     let z = |y: f64| 500.0 - drop / det::cos(tilt) + y * det::tan(tilt);
     let d = corner * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
     let (cx, cy) = (hx - d, hy - d);
-    let rim: Vec<usize> = [
-        [0.0, hy],
-        [0.0, -hy],
-        [hx, 0.0],
-        [-hx, 0.0],
-        [cx, cy],
-        [-cx, cy],
-        [-cx, -cy],
-        [cx, -cy],
-    ]
-    .iter()
-    .map(|p| edge_at(&body, [p[0], p[1], z(p[1])]))
-    .collect();
+    let rim: Vec<usize> = [[0.0, hy], [0.0, -hy], [hx, 0.0], [-hx, 0.0], [cx, cy], [-cx, cy], [-cx, -cy], [cx, -cy]]
+        .iter()
+        .map(|p| edge_at(&body, [p[0], p[1], z(p[1])]))
+        .collect();
     blend(&body, Blend::Round, &rim, &[round], &[], Corners::Filled).unwrap();
     body
 }
@@ -873,10 +705,7 @@ fn a_chain_of_rounds_shells_with_the_trims_along_their_ends_proved_as_any_other(
     let cavity = slanted_box_with_a_rounded_rim([298.0, 198.0], 98.0, 2.0, 2.0, 38.0);
     let (outer, inner) = (volume(&body), volume(&cavity));
     let o = order(&body);
-    let (shelled, pieces) = session::counted(
-        solidcore::kernel::WorkCounters::trim_bisection_pieces,
-        || shell(&body, &o, &[], -2.0),
-    );
+    let (shelled, pieces) = session::counted(solidcore::kernel::WorkCounters::trim_bisection_pieces, || shell(&body, &o, &[], -2.0));
     shelled.unwrap();
     assert!(body.is_manifold_solid().unwrap());
     body.check_solid().unwrap();
@@ -885,15 +714,8 @@ fn a_chain_of_rounds_shells_with_the_trims_along_their_ends_proved_as_any_other(
     let measured = volume(&body);
     let area = 2.0 * 1000.0 * 800.0 + 240_000.0 + 240_000.0 / det::cos(20f64.to_radians());
     let bound = 1e-8 * (outer + inner + measured) + body.tolerance().unwrap() * 2.0 * area;
-    assert!(
-        (measured - (outer - inner)).abs() <= bound,
-        "{measured} vs {} within {bound}",
-        outer - inner
-    );
-    assert!(
-        pieces <= 45_000,
-        "{pieces} pieces to bound the shell's trims"
-    );
+    assert!((measured - (outer - inner)).abs() <= bound, "{measured} vs {} within {bound}", outer - inner);
+    assert!(pieces <= 45_000, "{pieces} pieces to bound the shell's trims");
 }
 
 #[test]
@@ -902,9 +724,7 @@ fn a_cylinder_shells_open_at_its_top() {
     // r 5, h 10, t 1: pi r^2 h - pi (r - t)^2 (h - t)
     let c = make_cylinder([0.0; 3], 5.0, 10.0).unwrap();
     let o = order(&c);
-    let at = face(&c, &o, |bx| {
-        (bx.min().z - 10.0).abs() < 1e-9 && (bx.max().z - 10.0).abs() < 1e-9
-    });
+    let at = face(&c, &o, |bx| (bx.min().z - 10.0).abs() < 1e-9 && (bx.max().z - 10.0).abs() < 1e-9);
     shell(&c, &o, &[at], -1.0).unwrap();
     assert!(rel(volume(&c), PI * 25.0 * 10.0 - PI * 16.0 * 9.0) < 1e-9);
 }
@@ -914,9 +734,7 @@ fn a_cylinder_shells_open_at_its_top() {
 fn capsule(base: [f64; 3]) -> Body {
     let side = make_cylinder(base, 5.0, 10.0).unwrap();
     let ball = make_sphere([base[0], base[1], base[2] + 10.0], 5.0).unwrap();
-    crate::boolean::boolean(side, ball, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(side, ball, crate::BooleanOp::Union).unwrap().unwrap()
 }
 
 /// The capsule shelled `t` inward, open at its dome (#13704). The side's offset, the cylinder
@@ -945,8 +763,7 @@ fn a_capsule_shelled_open_at_its_dome_keeps_the_dome_up_to_the_inner_wall() {
         ([2.0e3, -1.0e3, 3.0e3], 1.0, 3.0),
     ] {
         let (r, cap): (f64, f64) = (5.0 - t, 5.0 - h);
-        let v =
-            1000.0 * PI / 3.0 - PI * r * r * (10.0 - t + h) - PI * cap * cap * (15.0 - cap) / 3.0;
+        let v = 1000.0 * PI / 3.0 - PI * r * r * (10.0 - t + h) - PI * cap * cap * (15.0 - cap) / 3.0;
         let a = 125.0 * PI + 10.0 * PI * h + 2.0 * PI * r * (10.0 - t + h) + PI * r * r;
         let b = capsule(base);
         assert!(rel(volume(&b), 1000.0 * PI / 3.0) < 1e-9, "{}", volume(&b));
@@ -957,29 +774,15 @@ fn a_capsule_shelled_open_at_its_dome_keeps_the_dome_up_to_the_inner_wall() {
             panic!("{base:?} {t}: {e:?}");
         }
         assert!(b.is_manifold_solid().unwrap(), "{base:?} {t}");
-        assert_eq!(
-            b.check(crate::CheckLevel::All).unwrap().failures,
-            0,
-            "{base:?} {t}"
-        );
+        assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0, "{base:?} {t}");
         // away from the origin the coordinates' rounding is 1e-12 of the body's size
         let bound = if base[0] == 0.0 { 1e-9 } else { 1e-8 };
-        assert!(
-            rel(volume(&b), v) < bound,
-            "{base:?} {t}: {} {v}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), v) < bound, "{base:?} {t}: {} {v}", volume(&b));
         let area = b.area(1e-8).unwrap();
         assert!(rel(area, a) < bound, "{base:?} {t}: {area} {a}");
         let (record, o) = b.to_record().unwrap();
-        let spheres: Vec<usize> = (0..record.faces.len())
-            .filter(|&i| {
-                matches!(
-                    record.faces[i].surface,
-                    solidcore_record::brep::Surface::Sphere { .. }
-                )
-            })
-            .collect();
+        let spheres: Vec<usize> =
+            (0..record.faces.len()).filter(|&i| matches!(record.faces[i].surface, solidcore_record::brep::Surface::Sphere { .. })).collect();
         assert_eq!(spheres.len(), 1, "{base:?} {t}: the dome's zone");
         let k = Kernel::default();
         let zone = face_bounding_box(&k, &b.lock(), o.faces[spheres[0]], true).unwrap();
@@ -1001,38 +804,16 @@ fn a_capsule_shelled_open_at_its_dome_keeps_the_dome_up_to_the_inner_wall() {
 fn halved_ball_pin(turned: bool, base: [f64; 3]) -> Body {
     let [x, y, z] = base;
     let ball = make_sphere([0.0; 3], 5.0).unwrap();
-    let (s, c) = if turned {
-        det::sin_cos(PI / 4.0)
-    } else {
-        (0.0, 1.0)
-    };
-    ball.transform(&[
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, c, s, 0.0],
-        [0.0, -s, c, 0.0],
-        [x, y, z + 10.0, 1.0],
-    ])
-    .unwrap();
-    let pin = crate::boolean::boolean(
-        make_cylinder(base, 5.0, 10.0).unwrap(),
-        ball,
-        crate::BooleanOp::Union,
-    )
-    .unwrap()
-    .unwrap();
+    let (s, c) = if turned { det::sin_cos(PI / 4.0) } else { (0.0, 1.0) };
+    ball.transform(&[[1.0, 0.0, 0.0, 0.0], [0.0, c, s, 0.0], [0.0, -s, c, 0.0], [x, y, z + 10.0, 1.0]]).unwrap();
+    let pin = crate::boolean::boolean(make_cylinder(base, 5.0, 10.0).unwrap(), ball, crate::BooleanOp::Union).unwrap().unwrap();
     let half = make_box([x - 6.0, y - 6.0, z - 1.0], [12.0, 6.0, 17.0]).unwrap();
-    crate::boolean::boolean(pin, half, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(pin, half, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// The halved pins of [`a_ball_ended_pins_dome_moves_out_and_its_flat_face_drafts`]: at the
 /// origin, poles on the cut or turned off it, and 2000 from the origin.
-const PINS: [(bool, [f64; 3]); 3] = [
-    (false, [0.0; 3]),
-    (true, [0.0; 3]),
-    (false, [2.0e3, -1.0e3, 3.0e3]),
-];
+const PINS: [(bool, [f64; 3]); 3] = [(false, [0.0; 3]), (true, [0.0; 3]), (false, [2.0e3, -1.0e3, 3.0e3])];
 
 /// How closely the volume and area integrators meet a halved pin's closed forms: its own area
 /// is 100 pi + 100, met to 1e-9 with the poles on the cut, but only to 1e-7 on the turned
@@ -1049,16 +830,9 @@ fn pin_bounds(turned: bool, base: [f64; 3]) -> (f64, f64) {
 fn check_pin(b: &Body, turned: bool, base: [f64; 3]) -> [usize; 3] {
     let (bound, area_bound) = pin_bounds(turned, base);
     let v = 500.0 * PI / 3.0;
-    assert!(
-        rel(volume(b), v) < bound,
-        "{base:?} {turned}: {}",
-        volume(b)
-    );
+    assert!(rel(volume(b), v) < bound, "{base:?} {turned}: {}", volume(b));
     let (area, input) = (b.area(1e-8).unwrap(), 100.0 * PI + 100.0);
-    assert!(
-        rel(area, input) < area_bound,
-        "{base:?} {turned}: {area} {input}"
-    );
+    assert!(rel(area, input) < area_bound, "{base:?} {turned}: {area} {input}");
     b.counts().unwrap()
 }
 
@@ -1067,21 +841,9 @@ fn check_pin(b: &Body, turned: bool, base: [f64; 3]) -> [usize; 3] {
 fn check_moved_pin(b: &Body, counts: [usize; 3], (v, a): (f64, f64), turned: bool, base: [f64; 3]) {
     let (bound, area_bound) = pin_bounds(turned, base);
     assert!(b.is_manifold_solid().unwrap(), "{base:?} {turned}");
-    assert_eq!(
-        b.check(crate::CheckLevel::All).unwrap().failures,
-        0,
-        "{base:?} {turned}"
-    );
-    assert_eq!(
-        b.counts().unwrap(),
-        counts,
-        "{base:?} {turned}: the faces, edges and vertices"
-    );
-    assert!(
-        rel(volume(b), v) < bound,
-        "{base:?} {turned}: {} {v}",
-        volume(b)
-    );
+    assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0, "{base:?} {turned}");
+    assert_eq!(b.counts().unwrap(), counts, "{base:?} {turned}: the faces, edges and vertices");
+    assert!(rel(volume(b), v) < bound, "{base:?} {turned}: {} {v}", volume(b));
     let area = b.area(1e-8).unwrap();
     assert!(rel(area, a) < area_bound, "{base:?} {turned}: {area} {a}");
 }
@@ -1115,75 +877,41 @@ fn a_ball_ended_pins_dome_moves_out_and_its_flat_face_drafts() {
         let counts = check_pin(&b, turned, base);
         let o = order(&b);
         // the dome's top is 15 high, as the flat face's is, but it runs out to 5 across the cut
-        let dome = face(&b, &o, |bx| {
-            (bx.max().z - base[2] - 15.0).abs() < 1e-6 && bx.max().y - base[1] > 1.0
-        });
+        let dome = face(&b, &o, |bx| (bx.max().z - base[2] - 15.0).abs() < 1e-6 && bx.max().y - base[1] > 1.0);
         if let Err(e) = offset_faces(&b, &o, &[dome], 0.5) {
             panic!("{base:?} {turned}: offset {e:?}");
         }
         let (r, h) = (5.5_f64, 5.25_f64.sqrt());
         let c = r - h;
         let v = (25.0 * PI * (10.0 + h) + PI * c * c * (3.0 * r - c) / 3.0) / 2.0;
-        let a = 5.0 * PI * (10.0 + h)
-            + PI * r * c
-            + 12.5 * PI
-            + 10.0 * (10.0 + h)
-            + r * r * det::acos(h / r)
-            - 5.0 * h;
+        let a = 5.0 * PI * (10.0 + h) + PI * r * c + 12.5 * PI + 10.0 * (10.0 + h) + r * r * det::acos(h / r) - 5.0 * h;
         check_moved_pin(&b, counts, (v, a), turned, base);
 
         let b = halved_ball_pin(turned, base);
         let o = order(&b);
-        let flat = face(&b, &o, |bx| {
-            (bx.min().y - base[1]).abs() < 1e-9 && (bx.max().y - base[1]).abs() < 1e-9
-        });
+        let flat = face(&b, &o, |bx| (bx.min().y - base[1]).abs() < 1e-9 && (bx.max().y - base[1]).abs() < 1e-9);
         let angle = 3.0_f64.to_radians();
         let up = [0.0, 0.0, 1.0];
         if let Err(e) = super::draft(&b, &o, &[flat], base, up, up, angle) {
             panic!("{base:?} {turned}: draft {e:?}");
         }
         assert!(b.is_manifold_solid().unwrap(), "{base:?} {turned}");
-        assert_eq!(
-            b.check(crate::CheckLevel::All).unwrap().failures,
-            0,
-            "{base:?} {turned}"
-        );
+        assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0, "{base:?} {turned}");
         // with a pole on the cut the drafted face leaves it, and the ball is placed again with
         // its poles off the rim (solidcore#3478): its seam runs from a pole now inside the
         // face to the rim, one edge more and the rim edge split, two vertices more
         let [f, e, v] = counts;
         let drafted = if turned { counts } else { [f, e + 2, v + 2] };
-        assert_eq!(
-            b.counts().unwrap(),
-            drafted,
-            "{base:?} {turned}: the faces, edges and vertices"
-        );
+        assert_eq!(b.counts().unwrap(), drafted, "{base:?} {turned}: the faces, edges and vertices");
         // the half space below the drafted plane: a box below y' = 0 in the frame turned 3
         // degrees about x through the base
         let wedge = make_box([-10.0, -10.0, -5.0], [20.0, 10.0, 30.0]).unwrap();
         let (s, c) = det::sin_cos(angle);
         let [x, y, z] = base;
-        wedge
-            .transform(&[
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, c, -s, 0.0],
-                [0.0, s, c, 0.0],
-                [x, y, z, 1.0],
-            ])
-            .unwrap();
-        let expected = crate::boolean::boolean(
-            halved_ball_pin(turned, base),
-            wedge,
-            crate::BooleanOp::Subtract,
-        )
-        .unwrap()
-        .unwrap();
+        wedge.transform(&[[1.0, 0.0, 0.0, 0.0], [0.0, c, -s, 0.0], [0.0, s, c, 0.0], [x, y, z, 1.0]]).unwrap();
+        let expected = crate::boolean::boolean(halved_ball_pin(turned, base), wedge, crate::BooleanOp::Subtract).unwrap().unwrap();
         let v = volume(&expected);
-        assert!(
-            rel(volume(&b), v) < 1e-8,
-            "{base:?} {turned}: {} {v}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), v) < 1e-8, "{base:?} {turned}: {} {v}", volume(&b));
     }
 }
 
@@ -1204,23 +932,14 @@ fn a_ball_ended_pins_side_moves_in_and_its_ball_follows() {
         let counts = check_pin(&b, turned, base);
         let o = order(&b);
         // the side runs from the base up to 10, out to 5 across the cut
-        let side = face(&b, &o, |bx| {
-            (bx.max().z - base[2] - 10.0).abs() < 1e-6
-                && (bx.min().z - base[2]).abs() < 1e-6
-                && bx.max().y - base[1] > 1.0
-        });
+        let side = face(&b, &o, |bx| (bx.max().z - base[2] - 10.0).abs() < 1e-6 && (bx.min().z - base[2]).abs() < 1e-6 && bx.max().y - base[1] > 1.0);
         if let Err(e) = offset_faces(&b, &o, &[side], -0.5) {
             panic!("{base:?} {turned}: offset {e:?}");
         }
         let k = 4.75_f64.sqrt();
         let c = 5.0 - k;
         let v = (20.25 * PI * (10.0 + k) + PI * c * c * (15.0 - c) / 3.0) / 2.0;
-        let a = 4.5 * PI * (10.0 + k)
-            + 5.0 * PI * c
-            + 10.125 * PI
-            + 9.0 * (10.0 + k)
-            + 25.0 * det::acos(k / 5.0)
-            - 4.5 * k;
+        let a = 4.5 * PI * (10.0 + k) + 5.0 * PI * c + 10.125 * PI + 9.0 * (10.0 + k) + 25.0 * det::acos(k / 5.0) - 4.5 * k;
         check_moved_pin(&b, counts, (v, a), turned, base);
     }
 }
@@ -1228,13 +947,9 @@ fn a_ball_ended_pins_side_moves_in_and_its_ball_follows() {
 fn drilled_half_torus(center: f64) -> Body {
     let torus = crate::make_torus([0.0; 3], 30.0, 8.0).unwrap();
     let upper = make_box([-40.0, -40.0, 0.0], [80.0, 80.0, 16.0]).unwrap();
-    let half = crate::boolean::boolean(torus, upper, crate::BooleanOp::Intersect)
-        .unwrap()
-        .unwrap();
+    let half = crate::boolean::boolean(torus, upper, crate::BooleanOp::Intersect).unwrap().unwrap();
     let drill = make_cylinder([center, 0.0, 0.0], 0.95, 4.0).unwrap();
-    crate::boolean::boolean(half, drill, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(half, drill, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// Stress corpus S1983: the blind hole leaves 0.00002 mm at the outer rim of a
@@ -1246,19 +961,14 @@ fn a_half_torus_with_a_blind_hole_shells_open_at_its_bottom() {
     let input_report = body.copy().unwrap().check(crate::CheckLevel::All).unwrap();
     assert!(input_report.is_valid(), "{}", input_report.text);
     let o = order(&body);
-    let bottom = face(&body, &o, |bx| {
-        bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9
-    });
+    let bottom = face(&body, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9);
     shell(&body, &o, &[bottom], -0.8).unwrap();
     let report = body.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     // Half-torus wall volume minus the original drill/torus overlap, plus the
     // expanded drill/cavity overlap; the polar integral is derived in the finding.
     let actual = volume(&body);
-    assert!(
-        rel(actual, 3_607.142_961_425_14) < 1e-9,
-        "shell volume {actual:.17}"
-    );
+    assert!(rel(actual, 3_607.142_961_425_14) < 1e-9, "shell volume {actual:.17}");
 }
 
 /// `f` integrated over `[a, b]` by 5-point Gauss-Legendre on 400 pieces, after
@@ -1270,13 +980,7 @@ fn integral(a: f64, b: f64, f: impl Fn(f64) -> f64) -> f64 {
     let outer = (5.0 + 2.0 * (10.0_f64 / 7.0).sqrt()).sqrt() / 3.0;
     let w_inner = (322.0 + 13.0 * 70.0_f64.sqrt()) / 900.0;
     let w_outer = (322.0 - 13.0 * 70.0_f64.sqrt()) / 900.0;
-    let nodes = [
-        (0.0, 128.0 / 225.0),
-        (inner, w_inner),
-        (-inner, w_inner),
-        (outer, w_outer),
-        (-outer, w_outer),
-    ];
+    let nodes = [(0.0, 128.0 / 225.0), (inner, w_inner), (-inner, w_inner), (outer, w_outer), (-outer, w_outer)];
     let pieces = 400;
     let h = 1.0 / f64::from(pieces);
     let mut sum = 0.0;
@@ -1336,9 +1040,7 @@ fn an_inset_by_the_rounds_radius_mates_across_rounds_that_meet_at_a_corner() {
     crate::test_corpus::rig_fixes();
     let block = make_box([-20.0, -19.0, 0.0], [40.0, 38.0, 100.0]).unwrap();
     let ball = make_sphere([0.0, 0.0, 50.0], 55.0).unwrap();
-    let body = crate::boolean::boolean(block, ball, crate::BooleanOp::Intersect)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(block, ball, crate::BooleanOp::Intersect).unwrap().unwrap();
     // a point of each sphere-to-side edge, on x = +-20 or y = +-19, at the bottom and the top
     let mut edges = Vec::new();
     for (sx, sy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
@@ -1348,40 +1050,20 @@ fn an_inset_by_the_rounds_radius_mates_across_rounds_that_meet_at_a_corner() {
             edges.push(edge_at(&body, [x, y, 50.0 + h]));
         }
     }
-    blend(
-        &body,
-        Blend::Round,
-        &edges,
-        &[1.0; 16],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&body, Blend::Round, &edges, &[1.0; 16], &[], Corners::Filled).unwrap();
     let before = volume(&body);
     let o = order(&body);
-    let open = face(&body, &o, |bx| {
-        (bx.min().z - 100.0).abs() < 1e-9 && (bx.max().z - 100.0).abs() < 1e-9
-    });
+    let open = face(&body, &o, |bx| (bx.min().z - 100.0).abs() < 1e-9 && (bx.max().z - 100.0).abs() < 1e-9);
     shell(&body, &o, &[open], -1.0).unwrap();
     let report = body.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
-    let section = |z: f64| {
-        rectangle_in_disc(
-            (54.0_f64 * 54.0 - (z - 50.0) * (z - 50.0)).sqrt(),
-            19.0,
-            18.0,
-        )
-    };
+    let section = |z: f64| rectangle_in_disc((54.0_f64 * 54.0 - (z - 50.0) * (z - 50.0)).sqrt(), 19.0, 18.0);
     // the circle passes the rectangle's corners, sqrt(19^2 + 18^2) out, at z = 50 -+ sqrt(54^2 - 685)
     let corners = (54.0_f64 * 54.0 - 685.0).sqrt();
-    let cavity = integral(1.0, 50.0 - corners, section)
-        + integral(50.0 - corners, 50.0 + corners, section)
-        + integral(50.0 + corners, 100.0, section);
+    let cavity =
+        integral(1.0, 50.0 - corners, section) + integral(50.0 - corners, 50.0 + corners, section) + integral(50.0 + corners, 100.0, section);
     let removed = before - volume(&body);
-    assert!(
-        rel(removed, cavity) < 1e-9,
-        "the shell took {removed:.17} away, the cavity is {cavity:.17}"
-    );
+    assert!(rel(removed, cavity) < 1e-9, "the shell took {removed:.17} away, the cavity is {cavity:.17}");
 }
 
 /// The area two discs of radii `big` and `r`, centres `d` apart, share.
@@ -1424,20 +1106,13 @@ fn a_cones_side_broken_through_by_a_hole_past_its_seam_shells_to_its_closed_form
     crate::test_corpus::rig_fixes();
     let t18 = det::tan(18.0_f64.to_radians());
     let top = 100.0 - 200.0 * t18;
-    let (c, s) = (
-        det::cos(85.0_f64.to_radians()),
-        det::sin(85.0_f64.to_radians()),
-    );
+    let (c, s) = (det::cos(85.0_f64.to_radians()), det::sin(85.0_f64.to_radians()));
     let cone = crate::make_cone([0.0; 3], 100.0, top, 200.0).unwrap();
     let hole = make_cylinder([32.0 * c, 32.0 * s, 150.0], 5.0, 51.0).unwrap();
-    let body = crate::boolean::boolean(cone, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(cone, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let before = volume(&body);
     let o = order(&body);
-    let bottom = face(&body, &o, |bx| {
-        bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9
-    });
+    let bottom = face(&body, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9);
     shell(&body, &o, &[bottom], -2.0).unwrap();
     let report = body.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
@@ -1446,13 +1121,9 @@ fn a_cones_side_broken_through_by_a_hole_past_its_seam_shells_to_its_closed_form
     let out = (100.0 - 2.0 / det::cos(18.0_f64.to_radians()) - 39.0) / t18;
     let section = |z: f64| PI * det::powi(inside(z), 2);
     let notch = |z: f64| discs_overlap(inside(z), 7.0, 32.0);
-    let cavity =
-        integral(0.0, 198.0, section) - integral(148.0, out, notch) - integral(out, 198.0, notch);
+    let cavity = integral(0.0, 198.0, section) - integral(148.0, out, notch) - integral(out, 198.0, notch);
     let removed = before - volume(&body);
-    assert!(
-        rel(removed, cavity) < 1e-9,
-        "the shell took {removed:.17} away, the cavity is {cavity:.17}"
-    );
+    assert!(rel(removed, cavity) < 1e-9, "the shell took {removed:.17} away, the cavity is {cavity:.17}");
 }
 
 /// solidcraft#31827: a pointed cone 100 high or higher could not be shelled (99.9 built). The
@@ -1464,16 +1135,7 @@ fn a_cones_side_broken_through_by_a_hole_past_its_seam_shells_to_its_closed_form
 #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
 fn a_tall_pointed_cone_shells_to_its_closed_form() {
     all_fixes();
-    for (r, h) in [
-        (50.0, 99.0),
-        (50.0, 100.0),
-        (50.0, 110.0),
-        (50.0, 150.0),
-        (50.0, 1000.0),
-        (20.0, 110.0),
-        (5.0, 300.0),
-        (100.0, 100.0),
-    ] {
+    for (r, h) in [(50.0, 99.0), (50.0, 100.0), (50.0, 110.0), (50.0, 150.0), (50.0, 1000.0), (20.0, 110.0), (5.0, 300.0), (100.0, 100.0)] {
         let whole = PI * r * r * h / 3.0;
         for t in [2.0, 10.0] {
             let lower = t * (r * r + h * h).sqrt() / r;
@@ -1504,9 +1166,7 @@ fn a_block_with_a_tall_pointed_cone_on_it_shells_to_its_closed_form() {
     for t in [2.0, 10.0] {
         let block = make_box([-200.0, -200.0, 0.0], [400.0, 400.0, 160.0]).unwrap();
         let tip = crate::make_cone([0.0, 0.0, 160.0], r, 0.0, h).unwrap();
-        let b = crate::boolean::boolean(block, tip, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(block, tip, crate::BooleanOp::Union).unwrap().unwrap();
         let height = h + t - t * (r * r + h * h).sqrt() / r;
         let cavity = (400.0 - 2.0 * t).powi(2) * (160.0 - 2.0 * t) + cone(height);
         let want = 400.0 * 400.0 * 160.0 + cone(h) - cavity;
@@ -1525,13 +1185,7 @@ fn a_block_with_a_tall_pointed_cone_on_it_shells_to_its_closed_form() {
 fn a_tall_pointed_cone_grown_is_rounded_about_its_apex() {
     all_fixes();
     let t = 2.0_f64;
-    for (r, h) in [
-        (50.0_f64, 99.0_f64),
-        (50.0, 110.0),
-        (5.0, 300.0),
-        (50.0, 500.0),
-        (50.0, 1000.0),
-    ] {
+    for (r, h) in [(50.0_f64, 99.0_f64), (50.0, 110.0), (5.0, 300.0), (50.0, 500.0), (50.0, 1000.0)] {
         let side = (r * r + h * h).sqrt();
         let (sin, cos) = (r / side, h / side);
         let sharp = PI * r * r * h / 3.0 * ((h + t + t / sin) / h).powi(3);
@@ -1553,24 +1207,13 @@ fn a_tall_pointed_cone_grown_is_rounded_about_its_apex() {
 #[allow(clippy::disallowed_methods)] // the seams' turn and the notch's place, not ops geometry
 fn notched_cylinder(at: f64, seam: f64) -> Body {
     let (s, c) = det::sin_cos(seam);
-    let turned = |x: f64, y: f64, z: f64| {
-        [
-            [c, s, 0.0, 0.0],
-            [-s, c, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [x, y, z, 1.0],
-        ]
-    };
+    let turned = |x: f64, y: f64, z: f64| [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, y, z, 1.0]];
     let (sa, ca) = det::sin_cos(at.to_radians());
     let base = make_cylinder([0.0; 3], 10.0, 50.0).unwrap();
     base.transform(&turned(0.0, 0.0, 0.0)).unwrap();
     let notch = make_cylinder([0.0; 3], 1.2, 10.0).unwrap();
-    notch
-        .transform(&turned(10.0 * ca, 10.0 * sa, 40.0))
-        .unwrap();
-    crate::boolean::boolean(base, notch, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    notch.transform(&turned(10.0 * ca, 10.0 * sa, 40.0)).unwrap();
+    crate::boolean::boolean(base, notch, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// The notched cylinder shelled 1 in, open at its top, is the same part wherever the notch
@@ -1592,13 +1235,8 @@ fn notched_cylinder(at: f64, seam: f64) -> Body {
 #[allow(clippy::disallowed_methods)] // closed-form oracle and face picks, not ops geometry
 fn a_cylinder_notched_on_its_rim_shells_alike_at_every_angle_round_its_axis() {
     crate::test_corpus::rig_fixes();
-    let want = PI * 100.0 * 50.0
-        - 10.0 * discs_overlap(10.0, 1.2, 10.0)
-        - (PI * 81.0 * 49.0 - 11.0 * discs_overlap(9.0, 2.2, 10.0));
-    assert!(
-        rel(want, 3_251.055_775_250_6) < 1e-12,
-        "the closed form {want}"
-    );
+    let want = PI * 100.0 * 50.0 - 10.0 * discs_overlap(10.0, 1.2, 10.0) - (PI * 81.0 * 49.0 - 11.0 * discs_overlap(9.0, 2.2, 10.0));
+    assert!(rel(want, 3_251.055_775_250_6) < 1e-12, "the closed form {want}");
     for (seam, at) in [
         (0.6131, 0.0),
         (0.6131, 25.0),
@@ -1614,26 +1252,13 @@ fn a_cylinder_notched_on_its_rim_shells_alike_at_every_angle_round_its_axis() {
     ] {
         let body = notched_cylinder(at, seam);
         let o = order(&body);
-        let top = face(&body, &o, |bx| {
-            (bx.min().z - 50.0).abs() < 1e-9 && (bx.max().z - 50.0).abs() < 1e-9
-        });
-        shell(&body, &o, &[top], -1.0)
-            .unwrap_or_else(|e| panic!("seam {seam}, notch at {at}: {e:?}"));
+        let top = face(&body, &o, |bx| (bx.min().z - 50.0).abs() < 1e-9 && (bx.max().z - 50.0).abs() < 1e-9);
+        shell(&body, &o, &[top], -1.0).unwrap_or_else(|e| panic!("seam {seam}, notch at {at}: {e:?}"));
         let report = body.check(crate::CheckLevel::All).unwrap();
-        assert!(
-            report.is_valid(),
-            "seam {seam}, notch at {at}: {}",
-            report.text
-        );
-        assert!(
-            body.is_manifold_solid().unwrap(),
-            "seam {seam}, notch at {at}"
-        );
+        assert!(report.is_valid(), "seam {seam}, notch at {at}: {}", report.text);
+        assert!(body.is_manifold_solid().unwrap(), "seam {seam}, notch at {at}");
         let got = volume(&body);
-        assert!(
-            rel(got, want) < 1e-9,
-            "seam {seam}, notch at {at}: {got:.13} want {want:.13}"
-        );
+        assert!(rel(got, want) < 1e-9, "seam {seam}, notch at {at}: {got:.13} want {want:.13}");
     }
 }
 
@@ -1653,12 +1278,7 @@ fn read_back_by_quarters(body: &Body) -> Body {
         let Surface::Cylinder { frame, .. } = &mut face.surface else {
             continue;
         };
-        let Some(Surface::RationalSpline {
-            u_knots,
-            homogeneous,
-            ..
-        }) = &mut face.nurbs
-        else {
+        let Some(Surface::RationalSpline { u_knots, homogeneous, .. }) = &mut face.nurbs else {
             panic!("a cylinder without its NURBS form");
         };
         // degree 2, each quarter's knot doubled: quarter `q` from knot `2 q + 2` to `2 q + 4`
@@ -1683,11 +1303,7 @@ fn read_back_by_quarters(body: &Body) -> Body {
             whole.push((i, if u[1] >= to - near { 5.0_f64 } else { -5.0 }));
         }
     }
-    assert_eq!(
-        (pieces, whole.len() < 2),
-        (2, true),
-        "the wall in two pieces"
-    );
+    assert_eq!((pieces, whole.len() < 2), (2, true), "the wall in two pieces");
     let (body, order) = Body::from_record(&record, true).unwrap();
     session::with_body("turn_seam", &body, |k, b| {
         for &(i, by) in &whole {
@@ -1727,21 +1343,11 @@ fn a_cylinder_wall_split_beside_a_flat_shells_alike_modelled_and_read_back() {
     crate::test_corpus::rig_fixes();
     let d_plate = || {
         let cut = make_box([-30.0, 15.0, -5.0], [60.0, 20.0, 20.0]).unwrap();
-        crate::boolean::boolean(
-            turned_cylinder([0.0; 3], 25.0, 10.0),
-            cut,
-            crate::BooleanOp::Subtract,
-        )
-        .unwrap()
-        .unwrap()
+        crate::boolean::boolean(turned_cylinder([0.0; 3], 25.0, 10.0), cut, crate::BooleanOp::Subtract).unwrap().unwrap()
     };
     for wall in [1.0, 1.45, 2.0, 3.0] {
-        let want =
-            disc_below(25.0, 15.0) * 10.0 - disc_below(25.0 - wall, 15.0 - wall) * (10.0 - wall);
-        for (body, what) in [
-            (d_plate(), "D plate"),
-            (read_back_by_quarters(&d_plate()), "D plate read back"),
-        ] {
+        let want = disc_below(25.0, 15.0) * 10.0 - disc_below(25.0 - wall, 15.0 - wall) * (10.0 - wall);
+        for (body, what) in [(d_plate(), "D plate"), (read_back_by_quarters(&d_plate()), "D plate read back")] {
             let open = [top(&body, &order(&body))];
             shells_to(&body, &open, wall, want, what);
         }
@@ -1751,24 +1357,13 @@ fn a_cylinder_wall_split_beside_a_flat_shells_alike_modelled_and_read_back() {
         let depth = 5.0 * det::cos((180.0 - arc / 2.0).to_radians());
         let grooved = || {
             let groove = make_cylinder([0.0; 3], 5.0, 60.0).unwrap();
-            groove
-                .transform(&[
-                    [c, 0.0, s, 0.0],
-                    [s, 0.0, -c, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, -30.0, 20.0 - depth, 1.0],
-                ])
-                .unwrap();
+            groove.transform(&[[c, 0.0, s, 0.0], [s, 0.0, -c, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, -30.0, 20.0 - depth, 1.0]]).unwrap();
             let block = make_box([-25.0, -25.0, 0.0], [50.0, 50.0, 20.0]).unwrap();
-            crate::boolean::boolean(block, groove, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap()
+            crate::boolean::boolean(block, groove, crate::BooleanOp::Subtract).unwrap().unwrap()
         };
         for wall in [0.5, 1.0, 2.0] {
             let want = (1000.0 - disc_below(5.0, depth)) * 50.0
-                - ((50.0 - 2.0 * wall) * (20.0 - 2.0 * wall)
-                    - disc_below(5.0 + wall, depth - wall))
-                    * (50.0 - 2.0 * wall);
+                - ((50.0 - 2.0 * wall) * (20.0 - 2.0 * wall) - disc_below(5.0 + wall, depth - wall)) * (50.0 - 2.0 * wall);
             let what = format!("groove of {arc} degrees");
             shells_to(&grooved(), &[], wall, want, &what);
             let what = format!("{what} read back");
@@ -1799,24 +1394,12 @@ fn radial_hole_off_seam(off: f64, quarter: bool) -> Body {
     let hole = make_cylinder([0.0; 3], 2.0, 8.0).unwrap();
     // its axis along +X from x = 6, or along +Y from y = 6 a quarter turn on
     let along = if quarter {
-        [
-            [0.0, 0.0, -1.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [-off, 6.0, 10.0, 1.0],
-        ]
+        [[0.0, 0.0, -1.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-off, 6.0, 10.0, 1.0]]
     } else {
-        [
-            [0.0, 0.0, -1.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0],
-            [6.0, off, 10.0, 1.0],
-        ]
+        [[0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [6.0, off, 10.0, 1.0]]
     };
     hole.transform(&along).unwrap();
-    crate::boolean::boolean(body, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(body, hole, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// The cylinder with a radial hole a hair off its seam, shelled 1 in and open at its top, is the
@@ -1854,14 +1437,9 @@ fn a_cylinder_with_a_radial_hole_a_hair_off_its_seam_shells_to_its_closed_form()
             let at = format!("off {off}, quarter {quarter}");
             let body = radial_hole_off_seam(off, quarter);
             let got = volume(&body);
-            assert!(
-                rel(got, before) < 1e-9,
-                "{at}: the body {got:.13} want {before:.13}"
-            );
+            assert!(rel(got, before) < 1e-9, "{at}: the body {got:.13} want {before:.13}");
             let o = order(&body);
-            let top = face(&body, &o, |bx| {
-                (bx.min().z - 20.0).abs() < 1e-9 && (bx.max().z - 20.0).abs() < 1e-9
-            });
+            let top = face(&body, &o, |bx| (bx.min().z - 20.0).abs() < 1e-9 && (bx.max().z - 20.0).abs() < 1e-9);
             let input = body.counts().unwrap();
             shell(&body, &o, &[top], -1.0).unwrap_or_else(|e| panic!("{at}: {e:?}"));
             let report = body.check(crate::CheckLevel::All).unwrap();
@@ -1875,13 +1453,9 @@ fn a_cylinder_with_a_radial_hole_a_hair_off_its_seam_shells_to_its_closed_form()
             panic!("off {off}: two shells");
         };
         if touching {
-            assert_eq!(
-                shelled, twin,
-                "off {off}: the shell's faces, edges and vertices"
-            );
+            assert_eq!(shelled, twin, "off {off}: the shell's faces, edges and vertices");
         } else {
-            let added =
-                |a: &[usize; 3], b: &[usize; 3]| [0, 1, 2].map(|i| a[i] as i64 - b[i] as i64);
+            let added = |a: &[usize; 3], b: &[usize; 3]| [0, 1, 2].map(|i| a[i] as i64 - b[i] as i64);
             // what the seam across the mouth adds to the body (none 1e-3 off the seam line),
             // which the offset of the outside keeps on the inside
             let across = added(input, twin_input);
@@ -1901,24 +1475,13 @@ fn a_cylinder_with_a_radial_hole_a_hair_off_its_seam_shells_to_its_closed_form()
 #[allow(clippy::disallowed_methods)] // the seams' turn and the notch's place, not ops geometry
 fn notched_frustum(at: f64, seam: f64) -> Body {
     let (s, c) = det::sin_cos(seam);
-    let turned = |x: f64, y: f64, z: f64| {
-        [
-            [c, s, 0.0, 0.0],
-            [-s, c, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [x, y, z, 1.0],
-        ]
-    };
+    let turned = |x: f64, y: f64, z: f64| [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, y, z, 1.0]];
     let (sa, ca) = det::sin_cos(at.to_radians());
     let base = crate::make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
     base.transform(&turned(0.0, 0.0, 0.0)).unwrap();
     let notch = make_cylinder([0.0; 3], 1.2, 10.0).unwrap();
-    notch
-        .transform(&turned(10.0 * ca, 10.0 * sa, 40.0))
-        .unwrap();
-    crate::boolean::boolean(base, notch, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    notch.transform(&turned(10.0 * ca, 10.0 * sa, 40.0)).unwrap();
+    crate::boolean::boolean(base, notch, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// The notched frustum shelled 1 in, open at its top, is the same part wherever the notch is
@@ -1959,13 +1522,9 @@ fn a_frustum_notched_on_its_rim_shells_alike_at_every_angle_round_its_axis() {
     let (r1, r50) = (inner(1.0), inner(50.0));
     let moved = PI * 49.0 / 3.0 * (r1 * r1 + r1 * r50 + r50 * r50);
     let z0 = (25.0 - across - 12.2) / 0.3;
-    let grown =
-        PI * 4.84 * (z0 - 39.0) + integral(z0, 50.0, |z| discs_overlap(inner(z), 2.2, 10.0));
+    let grown = PI * 4.84 * (z0 - 39.0) + integral(z0, 50.0, |z| discs_overlap(inner(z), 2.2, 10.0));
     let want = frustum - notch - (moved - grown);
-    assert!(
-        rel(want, 7_414.491_782_593_225) < 1e-12,
-        "the closed form {want}"
-    );
+    assert!(rel(want, 7_414.491_782_593_225) < 1e-12, "the closed form {want}");
     for (seam, at) in [
         (0.6131, 2.0),
         (0.6131, 5.0),
@@ -1990,26 +1549,13 @@ fn a_frustum_notched_on_its_rim_shells_alike_at_every_angle_round_its_axis() {
     ] {
         let body = notched_frustum(at, seam);
         let o = order(&body);
-        let top = face(&body, &o, |bx| {
-            (bx.min().z - 50.0).abs() < 1e-9 && (bx.max().z - 50.0).abs() < 1e-9
-        });
-        shell(&body, &o, &[top], -1.0)
-            .unwrap_or_else(|e| panic!("seam {seam}, notch at {at}: {e:?}"));
+        let top = face(&body, &o, |bx| (bx.min().z - 50.0).abs() < 1e-9 && (bx.max().z - 50.0).abs() < 1e-9);
+        shell(&body, &o, &[top], -1.0).unwrap_or_else(|e| panic!("seam {seam}, notch at {at}: {e:?}"));
         let report = body.check(crate::CheckLevel::All).unwrap();
-        assert!(
-            report.is_valid(),
-            "seam {seam}, notch at {at}: {}",
-            report.text
-        );
-        assert!(
-            body.is_manifold_solid().unwrap(),
-            "seam {seam}, notch at {at}"
-        );
+        assert!(report.is_valid(), "seam {seam}, notch at {at}: {}", report.text);
+        assert!(body.is_manifold_solid().unwrap(), "seam {seam}, notch at {at}");
         let got = volume(&body);
-        assert!(
-            rel(got, want) < 1e-9,
-            "seam {seam}, notch at {at}: {got:.13} want {want:.13}"
-        );
+        assert!(rel(got, want) < 1e-9, "seam {seam}, notch at {at}: {got:.13} want {want:.13}");
     }
 }
 
@@ -2034,23 +1580,12 @@ fn a_frustum_with_a_boss_touching_its_top_rim_shells_open_at_the_top() {
     let cavity = PI * 49.0 / 3.0 * (r1 * r1 + r1 * r50 + r50 * r50);
     let boss = PI * 1.44 * 2.4 - PI * 0.04 * 1.4;
     let want = PI * 16250.0 - cavity + boss;
-    assert!(
-        rel(want, 7_359.762_977_507) < 1e-12,
-        "the closed form {want}"
-    );
+    assert!(rel(want, 7_359.762_977_507) < 1e-12, "the closed form {want}");
     for at in [8.7, 8.79999, 8.8, 8.80001] {
         let frustum = crate::make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
-        let body = crate::boolean::boolean(
-            frustum,
-            turned_cylinder([at, 0.0, 50.0], 1.2, 2.4),
-            crate::BooleanOp::Union,
-        )
-        .unwrap()
-        .unwrap();
+        let body = crate::boolean::boolean(frustum, turned_cylinder([at, 0.0, 50.0], 1.2, 2.4), crate::BooleanOp::Union).unwrap().unwrap();
         let o = order(&body);
-        let top = face(&body, &o, |bx| {
-            (bx.min().z - 50.0).abs() < 1e-5 && (bx.max().z - 50.0).abs() < 1e-5 && bx.min().x < 0.0
-        });
+        let top = face(&body, &o, |bx| (bx.min().z - 50.0).abs() < 1e-5 && (bx.max().z - 50.0).abs() < 1e-5 && bx.min().x < 0.0);
         shells_to(&body, &[top], 1.0, want, &format!("boss at x = {at}"));
     }
 }
@@ -2064,9 +1599,7 @@ fn a_frustum_with_a_boss_touching_its_top_rim_shells_open_at_the_top() {
 fn slotted_frustum() -> Body {
     let frustum = crate::make_cone([0.0; 3], 10.0, 4.0, 20.0).unwrap();
     let slot = make_box([-20.0, 6.8, -1.0], [40.0, 20.0, 11.0]).unwrap();
-    crate::boolean::boolean(frustum, slot, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(frustum, slot, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// acid-1's notch ceiling where it breaks out through the torus, on a frustum: the slotted
@@ -2096,20 +1629,13 @@ fn a_lens_whose_offset_is_empty_leaves_the_shell() {
     let body_volume = core(0.0);
     for t in [1.0, 0.1] {
         let body = slotted_frustum();
-        assert!(
-            rel(volume(&body), body_volume) < 1e-9,
-            "body {}",
-            volume(&body)
-        );
+        assert!(rel(volume(&body), body_volume) < 1e-9, "body {}", volume(&body));
         shell(&body, &order(&body), &[], -t).unwrap_or_else(|e| panic!("t {t}: {e:?}"));
         let report = body.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "t {t}: {}", report.text);
         let want = body_volume - core(t);
         let actual = volume(&body);
-        assert!(
-            rel(actual, want) < 1e-9,
-            "t {t}: shell volume {actual:.17}, want {want:.17}"
-        );
+        assert!(rel(actual, want) < 1e-9, "t {t}: shell volume {actual:.17}, want {want:.17}");
     }
 }
 
@@ -2123,9 +1649,7 @@ fn ring_faces(b: &Body, minor: f64) -> Vec<usize> {
                 if (minor_radius - minor).abs() < 1e-9
         )
     };
-    let found: Vec<usize> = (0..record.faces.len())
-        .filter(|&i| on(&record.faces[i].surface))
-        .collect();
+    let found: Vec<usize> = (0..record.faces.len()).filter(|&i| on(&record.faces[i].surface)).collect();
     assert!(!found.is_empty(), "no torus face of tube radius {minor}");
     found
 }
@@ -2133,9 +1657,7 @@ fn ring_faces(b: &Body, minor: f64) -> Vec<usize> {
 /// A ring R 10 about z through the origin joined to `core`, its tube of radius `minor`.
 fn ringed(core: Body, minor: f64) -> Body {
     let ring = crate::make_torus([0.0; 3], 10.0, minor).unwrap();
-    crate::boolean::boolean(core, ring, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(core, ring, crate::BooleanOp::Union).unwrap().unwrap()
 }
 
 /// Offset Face on a ring that stands out of a pin, a ball and a cone (its tube cut by each at
@@ -2148,28 +1670,20 @@ fn a_ring_on_a_pin_a_ball_and_a_cone_offsets_to_the_part_made_with_its_new_tube(
     type Core = fn() -> Body;
     all_fixes();
     let cores: [(&str, Core); 3] = [
-        ("pin", || {
-            make_cylinder([0.0, 0.0, -10.0], 10.0, 20.0).unwrap()
-        }),
+        ("pin", || make_cylinder([0.0, 0.0, -10.0], 10.0, 20.0).unwrap()),
         ("ball", || make_sphere([0.0; 3], 10.0).unwrap()),
-        ("cone", || {
-            crate::make_cone([0.0, 0.0, -10.0], 15.0, 5.0, 20.0).unwrap()
-        }),
+        ("cone", || crate::make_cone([0.0, 0.0, -10.0], 15.0, 5.0, 20.0).unwrap()),
     ];
     for (name, core) in cores {
         for d in [0.5, -0.5, 1.0] {
             let body = ringed(core(), 3.0);
             let o = order(&body);
-            offset_faces(&body, &o, &ring_faces(&body, 3.0), d)
-                .unwrap_or_else(|e| panic!("{name}, d {d}: {e:?}"));
+            offset_faces(&body, &o, &ring_faces(&body, 3.0), d).unwrap_or_else(|e| panic!("{name}, d {d}: {e:?}"));
             let report = body.check(crate::CheckLevel::All).unwrap();
             assert!(report.is_valid(), "{name}, d {d}: {}", report.text);
             let want = volume(&ringed(core(), 3.0 + d));
             let actual = volume(&body);
-            assert!(
-                rel(actual, want) < 1e-8,
-                "{name}, d {d}: {actual:.12} against {want:.12}"
-            );
+            assert!(rel(actual, want) < 1e-8, "{name}, d {d}: {actual:.12} against {want:.12}");
         }
     }
 }
@@ -2188,16 +1702,11 @@ fn a_ring_groove_grows_beside_a_wall_and_stays_refused_where_it_would_break_thro
     all_fixes();
     let block = make_box([-22.5, -14.0, 0.0], [45.0, 28.0, 22.0]).unwrap();
     let groove = crate::make_torus([0.0, 3.7, 22.0 - 2.2 * FRAC_1_SQRT_2], 8.0, 2.0).unwrap();
-    let body = crate::boolean::boolean(block, groove, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(block, groove, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&body);
     let before = volume(&body);
     match offset_faces(&body, &o, &ring_faces(&body, 2.0), -0.5) {
-        Err(Error::OffsetRefused {
-            why: crate::OffsetRefusal::ReachUncertified,
-            ..
-        }) => {}
+        Err(Error::OffsetRefused { why: crate::OffsetRefusal::ReachUncertified, .. }) => {}
         other => panic!("{other:?}"),
     }
     assert!(rel(volume(&body), before) < 1e-12);
@@ -2217,33 +1726,19 @@ fn a_half_ball_with_no_ring_beside_it_moves_to_its_new_radius() {
     for groove in [false, true] {
         let mut body = make_box([-20.0, -20.0, -10.0], [80.0, 40.0, 10.0]).unwrap();
         let ball = make_sphere([0.0; 3], 6.0).unwrap();
-        body = crate::boolean::boolean(body, ball, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        body = crate::boolean::boolean(body, ball, crate::BooleanOp::Union).unwrap().unwrap();
         if groove {
             let ring = crate::make_torus([40.0, 0.0, 0.0], 8.0, 2.0).unwrap();
-            body = crate::boolean::boolean(body, ring, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            body = crate::boolean::boolean(body, ring, crate::BooleanOp::Subtract).unwrap().unwrap();
         }
         let (record, _) = body.to_record().unwrap();
-        let caps: Vec<usize> = (0..record.faces.len())
-            .filter(|&i| {
-                matches!(
-                    record.faces[i].surface,
-                    solidcore_record::brep::Surface::Sphere { .. }
-                )
-            })
-            .collect();
+        let caps: Vec<usize> =
+            (0..record.faces.len()).filter(|&i| matches!(record.faces[i].surface, solidcore_record::brep::Surface::Sphere { .. })).collect();
         let before = volume(&body);
         let o = order(&body);
         offset_faces(&body, &o, &caps, 0.5).unwrap();
         let grown = 2.0 / 3.0 * PI * (6.5 * 6.5 * 6.5 - 216.0);
-        assert!(
-            rel(volume(&body) - before, grown) < 1e-8,
-            "groove {groove}: {} for {grown}",
-            volume(&body) - before
-        );
+        assert!(rel(volume(&body) - before, grown) < 1e-8, "groove {groove}: {} for {grown}", volume(&body) - before);
     }
 }
 
@@ -2255,32 +1750,17 @@ fn a_half_ball_with_no_ring_beside_it_moves_to_its_new_radius() {
 #[test]
 fn a_ball_beside_a_ring_groove_stays_refused_where_it_would_grow_onto_a_face_it_did_not_touch() {
     all_fixes();
-    let cut = |a: Body, b: Body| {
-        crate::boolean::boolean(a, b, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap()
-    };
+    let cut = |a: Body, b: Body| crate::boolean::boolean(a, b, crate::BooleanOp::Subtract).unwrap().unwrap();
     let block = make_box([-20.0, -12.0, 0.0], [40.0, 24.0, 24.0]).unwrap();
-    let grooved = cut(
-        block,
-        crate::make_torus([3.0, -1.0, 23.0], 6.5, 2.5).unwrap(),
-    );
-    let drilled = cut(
-        grooved,
-        make_cylinder([3.0, -1.0, -1.0], 3.0, 40.0).unwrap(),
-    );
+    let grooved = cut(block, crate::make_torus([3.0, -1.0, 23.0], 6.5, 2.5).unwrap());
+    let drilled = cut(grooved, make_cylinder([3.0, -1.0, -1.0], 3.0, 40.0).unwrap());
     let ball = make_sphere([-2.0, -4.0, 26.0], 3.5).unwrap();
-    let body = crate::boolean::boolean(drilled, ball, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(drilled, ball, crate::BooleanOp::Union).unwrap().unwrap();
     let o = order(&body);
     let before = volume(&body);
     let top = through(&body, &o, [-2.0, -4.0, 29.5]);
     match offset_faces(&body, &o, &[top], 0.5) {
-        Err(Error::OffsetRefused {
-            why: crate::OffsetRefusal::ReachUncertified,
-            ..
-        }) => {}
+        Err(Error::OffsetRefused { why: crate::OffsetRefusal::ReachUncertified, .. }) => {}
         other => panic!("{other:?}"),
     }
     assert!(rel(volume(&body), before) < 1e-12);
@@ -2293,25 +1773,15 @@ fn a_ball_beside_a_ring_groove_stays_refused_where_it_would_grow_onto_a_face_it_
 #[test]
 fn a_ring_that_touches_a_flat_face_stays_refused_when_it_moves() {
     all_fixes();
-    let cut = |a: Body, b: Body| {
-        crate::boolean::boolean(a, b, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap()
-    };
+    let cut = |a: Body, b: Body| crate::boolean::boolean(a, b, crate::BooleanOp::Subtract).unwrap().unwrap();
     let block = make_box([-17.5, -19.0, 0.0], [35.0, 38.0, 14.0]).unwrap();
     let drilled = cut(block, make_cylinder([-2.0, 7.0, 2.0], 4.5, 40.0).unwrap());
-    let body = cut(
-        drilled,
-        crate::make_torus([-2.0, 7.0, 13.0], 4.5, 1.0).unwrap(),
-    );
+    let body = cut(drilled, crate::make_torus([-2.0, 7.0, 13.0], 4.5, 1.0).unwrap());
     let o = order(&body);
     let before = volume(&body);
     for d in [-0.5, 0.3] {
         match offset_faces(&body, &o, &ring_faces(&body, 1.0), d) {
-            Err(Error::OffsetRefused {
-                why: crate::OffsetRefusal::ReachUncertified,
-                ..
-            }) => {}
+            Err(Error::OffsetRefused { why: crate::OffsetRefusal::ReachUncertified, .. }) => {}
             other => panic!("d {d}: {other:?}"),
         }
         assert!(rel(volume(&body), before) < 1e-12, "d {d}");
@@ -2325,19 +1795,14 @@ fn a_half_torus_keeps_a_periodic_seam_when_its_offsets_still_meet() {
     crate::test_corpus::rig_fixes();
     let body = drilled_half_torus(37.0);
     let o = order(&body);
-    let bottom = face(&body, &o, |bx| {
-        bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9
-    });
+    let bottom = face(&body, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9);
     shell(&body, &o, &[bottom], -0.01).unwrap();
     let report = body.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     // The same polar integral as S1983, with a=37 and wall=0.01;
     // its hand derivation and converged values are in the construction finding.
     let actual = volume(&body);
-    assert!(
-        rel(actual, 47.498_020_998_403_7) < 1e-9,
-        "shell volume {actual:.17}"
-    );
+    assert!(rel(actual, 47.498_020_998_403_7) < 1e-9, "shell volume {actual:.17}");
     let (record, _) = body.to_record().unwrap();
     let cavity_faces: Vec<_> = record
         .faces
@@ -2363,9 +1828,7 @@ fn a_half_torus_keeps_a_periodic_seam_when_its_offsets_still_meet() {
         .filter(|(i, e)| {
             query.edge_faces(*i).contains(&cavity)
                 && e.vertices[0] != e.vertices[1]
-                && e.vertices
-                    .iter()
-                    .all(|&v| record.vertices[v as usize].point[0] > 37.0)
+                && e.vertices.iter().all(|&v| record.vertices[v as usize].point[0] > 37.0)
         })
         .map(|(i, _)| i)
         .collect();
@@ -2382,17 +1845,11 @@ fn a_half_torus_keeps_a_periodic_seam_when_its_offsets_still_meet() {
 fn dome_on_a_chamfered_base() -> Body {
     let (r, h, c, dome) = (12.7, 7.9375, 1.5875, 11.1125);
     let base = make_cylinder([0.0; 3], r, h).unwrap();
-    let base = split_by_plane(
-        &base,
-        [1.0, 1.0, h],
-        ([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
-    );
+    let base = split_by_plane(&base, [1.0, 1.0, h], ([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]));
     let arcs = [edge_at(&base, [0.0, r, h]), edge_at(&base, [0.0, -r, h])];
     blend(&base, Blend::Chamfer, &arcs, &[c, c], &[], Corners::Filled).unwrap();
     let side = make_cylinder([0.0, 0.0, h], dome, dome).unwrap();
-    let body = crate::boolean::boolean(base, side, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(base, side, crate::BooleanOp::Union).unwrap().unwrap();
     let rim = edge_at(&body, [0.0, dome, h + dome]);
     blend(&body, Blend::Round, &[rim], &[11.0], &[], Corners::Filled).unwrap();
     body
@@ -2423,35 +1880,21 @@ fn a_dome_on_a_chamfered_base_shells_open_at_its_bottom() {
     let round = |a: f64, b: f64| PI * (a * b * b + PI * a * a * b / 2.0 + 2.0 * a * a * a / 3.0);
     let (r, h, c, dome, t) = (12.7, 7.9375, 1.5875, 11.1125, 1.5875);
     let (centre, b) = (h + dome - 11.0, dome - 11.0);
-    let outer =
-        cylinder(r, h - c) + frustum(r, dome, c) + cylinder(dome, centre - h) + round(11.0, b);
+    let outer = cylinder(r, h - c) + frustum(r, dome, c) + cylinder(dome, centre - h) + round(11.0, b);
     let line = r + h - c - t * 2f64.sqrt();
     let (z1, z2) = (line - (r - t), line - (dome - t));
-    let cavity = cylinder(r - t, z1)
-        + frustum(r - t, dome - t, z2 - z1)
-        + cylinder(dome - t, centre - z2)
-        + round(11.0 - t, b);
+    let cavity = cylinder(r - t, z1) + frustum(r - t, dome - t, z2 - z1) + cylinder(dome - t, centre - z2) + round(11.0 - t, b);
     let body = dome_on_a_chamfered_base();
-    assert!(
-        rel(volume(&body), outer) < 1e-9,
-        "{} vs {outer}",
-        volume(&body)
-    );
+    assert!(rel(volume(&body), outer) < 1e-9, "{} vs {outer}", volume(&body));
     let o = order(&body);
-    let bottom = face(&body, &o, |bx| {
-        bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9
-    });
+    let bottom = face(&body, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9);
     shell(&body, &o, &[bottom], -t).unwrap();
     assert!(body.is_manifold_solid().unwrap());
     body.check_solid().unwrap();
     let report = body.check(crate::CheckLevel::All).unwrap();
     assert_eq!(report.failures, 0, "{}", report.text);
     let measured = volume(&body);
-    assert!(
-        rel(measured, outer - cavity) < 1e-9,
-        "{measured} vs {}",
-        outer - cavity
-    );
+    assert!(rel(measured, outer - cavity) < 1e-9, "{measured} vs {}", outer - cavity);
 }
 
 /// A 30 x 30 x 20 block with a conical recess from its bottom (radius 7.2 at z = 0, falling
@@ -2462,12 +1905,8 @@ fn block_with_a_post_in_a_conical_recess() -> Body {
     let block = make_box([-15.0, -15.0, 0.0], [30.0, 30.0, 20.0]).unwrap();
     let cone = crate::make_cone([0.0; 3], 7.2, 3.2, 10.0).unwrap();
     let post = make_box([-6.0, -6.0, 1.0], [12.0, 12.0, 20.0]).unwrap();
-    let recess = crate::boolean::boolean(cone, post, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
-    crate::boolean::boolean(block, recess, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    let recess = crate::boolean::boolean(cone, post, crate::BooleanOp::Subtract).unwrap().unwrap();
+    crate::boolean::boolean(block, recess, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// #19714: shelled open at the post's bottom, the cone's seam still ends on each lens's
@@ -2489,17 +1928,12 @@ fn a_post_in_a_conical_recess_shells_open_at_its_bottom() {
         let body = block_with_a_post_in_a_conical_recess();
         assert!(rel(volume(&body), whole) < 1e-9, "body {}", volume(&body));
         let o = order(&body);
-        let bottom = face(&body, &o, |bx| {
-            (bx.min().z - 1.0).abs() < 1e-9 && (bx.max().z - 1.0).abs() < 1e-9
-        });
+        let bottom = face(&body, &o, |bx| (bx.min().z - 1.0).abs() < 1e-9 && (bx.max().z - 1.0).abs() < 1e-9);
         shell(&body, &o, &[bottom], -t).unwrap_or_else(|e| panic!("t {t}: {e:?}"));
         let report = body.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "t {t}: {}", report.text);
         let actual = volume(&body);
-        assert!(
-            rel(actual, hollow) < 1e-9,
-            "t {t}: shell volume {actual:.17}"
-        );
+        assert!(rel(actual, hollow) < 1e-9, "t {t}: shell volume {actual:.17}");
     }
 }
 
@@ -2518,9 +1952,7 @@ fn a_feature_narrower_than_twice_the_wall_stays_solid() {
     all_fixes();
     let base = make_cylinder([0.0; 3], 1.5, 4.0).unwrap();
     let pin = make_cylinder([0.0, 0.0, 4.0], 0.15, 1.2).unwrap();
-    let b = crate::boolean::boolean(base, pin, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(base, pin, crate::BooleanOp::Union).unwrap().unwrap();
     shell(&b, &order(&b), &[], -0.18).unwrap();
     let want = PI * 2.25 * 4.0 + PI * 0.0225 * 1.2 - PI * det::powi(1.32_f64, 2) * 3.64;
     assert!(rel(volume(&b), want) < 1e-9, "{} {want}", volume(&b));
@@ -2528,9 +1960,7 @@ fn a_feature_narrower_than_twice_the_wall_stays_solid() {
     assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0);
 
     let boss = make_box([14.0, 9.0, 10.0], [2.0, 2.0, 3.0]).unwrap();
-    let b = crate::boolean::boolean(block(), boss, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(block(), boss, crate::BooleanOp::Union).unwrap().unwrap();
     shell(&b, &order(&b), &[], -1.2).unwrap();
     let want = ABC + 12.0 - 27.6 * 17.6 * 7.6;
     assert!(rel(volume(&b), want) < 1e-9, "{} {want}", volume(&b));
@@ -2551,13 +1981,9 @@ fn pins_as_thin_as_the_wall_come_off_together_and_stay_solid() {
     let mut b = block();
     for x in [8.0, 15.0, 22.0] {
         let pin = make_cylinder([x, 10.0, 10.0], 0.5, 2.0).unwrap();
-        b = crate::boolean::boolean(b, pin, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        b = crate::boolean::boolean(b, pin, crate::BooleanOp::Union).unwrap().unwrap();
     }
-    let (r, shells) = session::counted(solidcore::kernel::WorkCounters::shells, || {
-        shell(&b, &order(&b), &[], -0.5)
-    });
+    let (r, shells) = session::counted(solidcore::kernel::WorkCounters::shells, || shell(&b, &order(&b), &[], -0.5));
     r.unwrap();
     // the first shell, refused for the pins, and one of the block with all three off (one
     // at a time it was one more for each pin)
@@ -2582,9 +2008,7 @@ fn pins_as_thin_as_the_wall_come_off_together_and_stay_solid() {
 fn a_thin_pin_on_a_cut_balls_cap_stays_solid() {
     all_fixes();
     let pin = make_cylinder([0.0, 0.0, 30.0], 2.0, 10.0).unwrap();
-    let b = crate::boolean::boolean(cut_ball(), pin, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(cut_ball(), pin, crate::BooleanOp::Union).unwrap().unwrap();
     shell(&b, &order(&b), &[], -3.0).unwrap();
     let want = PI * 6400.0 * 70.0 / 3.0 + PI * 4.0 * 10.0 - PI * 5476.0 * 67.0 / 3.0;
     assert!(rel(volume(&b), want) < 1e-9, "{} {want}", volume(&b));
@@ -2612,22 +2036,12 @@ fn a_cut_ball_with_a_hole_just_inside_its_rim_shells_closed_to_its_closed_form()
     all_fixes();
     let ball = make_sphere([0.0; 3], 1200.0).unwrap();
     let above = make_box([-1201.0, -1201.0, 720.0], [2402.0, 2402.0, 1200.0]).unwrap();
-    let cut = crate::boolean::boolean(ball, above, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let cut = crate::boolean::boolean(ball, above, crate::BooleanOp::Subtract).unwrap().unwrap();
     let hole = make_cylinder([0.0; 3], 115.0, 960.0).unwrap();
     // the cylinder's seam turned 0.6131 rad about its axis, as SolidCraft's are
     let (s, k) = det::sin_cos(0.6131_f64);
-    hole.transform(&[
-        [k, s, 0.0, 0.0],
-        [-s, k, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [844.9999, 0.0, -240.0, 1.0],
-    ])
-    .unwrap();
-    let b = crate::boolean::boolean(cut, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    hole.transform(&[[k, s, 0.0, 0.0], [-s, k, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [844.9999, 0.0, -240.0, 1.0]]).unwrap();
+    let b = crate::boolean::boolean(cut, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     shells_to(&b, &[], 120.0, 1_989_793_649.445_961_6, "cut ball and hole");
 }
 
@@ -2649,9 +2063,7 @@ fn a_dome_inset_by_its_radius_or_more_stays_solid() {
     let made = |w: f64| {
         let blk = make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap();
         let ball = make_sphere([0.0, 0.0, 25.0], 4.0).unwrap();
-        let b = crate::boolean::boolean(blk, ball, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(blk, ball, crate::BooleanOp::Union).unwrap().unwrap();
         shell(&b, &order(&b), &[], -w).unwrap();
         assert!(b.is_manifold_solid().unwrap(), "{w}");
         assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0, "{w}");
@@ -2661,8 +2073,7 @@ fn a_dome_inset_by_its_radius_or_more_stays_solid() {
     // under half the radius, as before: the inset ball less its cap below the void's ceiling
     let (w, r) = (1.9, 2.1);
     let h = r - w;
-    let want = 60000.0 + dome - void(w) - 4.0 / 3.0 * PI * det::powi(r, 3)
-        + PI * h * h * (3.0 * r - h) / 3.0;
+    let want = 60000.0 + dome - void(w) - 4.0 / 3.0 * PI * det::powi(r, 3) + PI * h * h * (3.0 * r - h) / 3.0;
     let got = made(w);
     assert!(rel(got, want) < 1e-9, "{w}: {got} {want}");
     for w in [4.0, 5.0] {
@@ -2673,9 +2084,7 @@ fn a_dome_inset_by_its_radius_or_more_stays_solid() {
 
     let base = make_cylinder([0.0; 3], 10.0, 20.0).unwrap();
     let ball = make_sphere([0.0, 0.0, 20.0], 2.0).unwrap();
-    let b = crate::boolean::boolean(base, ball, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(base, ball, crate::BooleanOp::Union).unwrap().unwrap();
     shell(&b, &order(&b), &[], -2.5).unwrap();
     let want = PI * 100.0 * 20.0 + 2.0 / 3.0 * PI * 8.0 - PI * 56.25 * 15.0;
     assert!(rel(volume(&b), want) < 1e-9, "{} {want}", volume(&b));
@@ -2699,9 +2108,7 @@ fn a_dome_inset_by_half_its_radius_or_more_keeps_its_ball_as_a_void_of_its_own()
     let part = || {
         let blk = make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap();
         let ball = make_sphere([0.0, 0.0, 25.0], 4.0).unwrap();
-        crate::boolean::boolean(blk, ball, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap()
+        crate::boolean::boolean(blk, ball, crate::BooleanOp::Union).unwrap().unwrap()
     };
     for w in [2.4, 3.0, 3.9] {
         let b = part();
@@ -2716,11 +2123,7 @@ fn a_dome_inset_by_half_its_radius_or_more_keeps_its_ball_as_a_void_of_its_own()
     let b = part();
     let before = volume(&b);
     let e = shell(&b, &order(&b), &[], -2.0).unwrap_err();
-    assert!(
-        e.to_string()
-            .contains("would touch the main cavity at one point"),
-        "{e}"
-    );
+    assert!(e.to_string().contains("would touch the main cavity at one point"), "{e}");
     assert!(rel(volume(&b), before) < 1e-12);
 }
 
@@ -2737,9 +2140,7 @@ fn a_capsule_whose_open_dome_is_two_faces_still_shells_with_its_rim_bridged() {
     all_fixes();
     let b = split_at_height(&capsule([0.0; 3]), [0.0, 0.0, 15.0], 12.0);
     let o = order(&b);
-    let band = face(&b, &o, |bx| {
-        (bx.min().z - 10.0).abs() < 1e-6 && (bx.max().z - 12.0).abs() < 1e-6
-    });
+    let band = face(&b, &o, |bx| (bx.min().z - 10.0).abs() < 1e-6 && (bx.max().z - 12.0).abs() < 1e-6);
     let cap = face(&b, &o, |bx| (bx.max().z - 15.0).abs() < 1e-6);
     shell(&b, &o, &[band, cap], -1.0).unwrap();
     assert!(b.is_manifold_solid().unwrap());
@@ -2763,9 +2164,7 @@ fn a_slot_shelled_open_at_its_round_end_keeps_the_round_up_to_its_inner_walls() 
     all_fixes();
     let block = make_box([0.0, -5.0, 0.0], [20.0, 10.0, 10.0]).unwrap();
     let end = make_cylinder([20.0, 0.0, 0.0], 5.0, 10.0).unwrap();
-    let b = crate::boolean::boolean(block, end, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(block, end, crate::BooleanOp::Union).unwrap().unwrap();
     let solid = 10.0 * (200.0 + 12.5 * PI);
     assert!(rel(volume(&b), solid) < 1e-9, "{} {solid}", volume(&b));
     // the round end is two faces, either side of the cylinder's seam at y = 0
@@ -2802,9 +2201,7 @@ fn a_box_with_a_rounded_top_edge_open_at_its_top_keeps_its_bridged_rim() {
     let solid = 10.0 * (200.0 - 9.0 + 9.0 * PI / 4.0);
     assert!(rel(volume(&b), solid) < 1e-9, "{}", volume(&b));
     let o = order(&b);
-    let top = face(&b, &o, |bx| {
-        (bx.min().z - 10.0).abs() < 1e-9 && (bx.max().z - 10.0).abs() < 1e-9
-    });
+    let top = face(&b, &o, |bx| (bx.min().z - 10.0).abs() < 1e-9 && (bx.max().z - 10.0).abs() < 1e-9);
     shell(&b, &o, &[top], -1.0).unwrap();
     assert!(b.is_manifold_solid().unwrap());
     assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0);
@@ -2836,14 +2233,11 @@ fn a_capsule_open_at_its_dome_and_at_its_rounded_bottom_bridges_only_the_bottom(
     assert!(rel(volume(&b), solid) < 1e-9, "{} {solid}", volume(&b));
     let o = order(&b);
     let dome = face(&b, &o, |bx| (bx.max().z - 15.0).abs() < 1e-6);
-    let bottom = face(&b, &o, |bx| {
-        bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9
-    });
+    let bottom = face(&b, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9);
     shell(&b, &o, &[dome, bottom], -1.0).unwrap();
     assert!(b.is_manifold_solid().unwrap());
     assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0);
-    let cavity =
-        18.0 * PI + 2.0 * PI * (3.0 + 4.0 / (3.0 * PI)) * PI / 4.0 + 176.0 * PI + 52.0 * PI / 3.0;
+    let cavity = 18.0 * PI + 2.0 * PI * (3.0 + 4.0 / (3.0 * PI)) * PI / 4.0 + 176.0 * PI + 52.0 * PI / 3.0;
     let want = solid - cavity;
     assert!(rel(volume(&b), want) < 1e-9, "{} {want}", volume(&b));
 }
@@ -2870,12 +2264,7 @@ fn a_thin_lofted_neck_stays_solid_on_a_cylinder_as_on_a_block() {
         [x, y, z]
     };
     let neck = |z: f64| {
-        let square = (0..4)
-            .map(|i| crate::sweep::Curve::Line {
-                start: corner(i, z),
-                end: corner(i + 1, z),
-            })
-            .collect::<Vec<_>>();
+        let square = (0..4).map(|i| crate::sweep::Curve::Line { start: corner(i, z), end: corner(i + 1, z) }).collect::<Vec<_>>();
         let circle = (0..4u8)
             .map(|i| crate::sweep::Curve::Arc {
                 center: [0.0, 0.0, z + 16.0],
@@ -2892,27 +2281,12 @@ fn a_thin_lofted_neck_stays_solid_on_a_cylinder_as_on_a_block() {
     assert!(rel(volume(&neck(60.0)), neck_volume) < 1e-9);
     let (s, c) = det::sin_cos(0.6131_f64);
     let cylinder = make_cylinder([0.0; 3], 20.0, 60.0).unwrap();
-    cylinder
-        .transform(&[
-            [c, s, 0.0, 0.0],
-            [-s, c, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ])
-        .unwrap();
+    cylinder.transform(&[[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
     let block = make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap();
-    for (base, z, whole, void) in [
-        (
-            cylinder,
-            60.0,
-            PI * 400.0 * 60.0,
-            PI * det::powi(17.6_f64, 2) * 55.2,
-        ),
-        (block, 25.0, 60_000.0, 55.2 * 35.2 * 20.2),
-    ] {
-        let b = crate::boolean::boolean(base, neck(z), crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+    for (base, z, whole, void) in
+        [(cylinder, 60.0, PI * 400.0 * 60.0, PI * det::powi(17.6_f64, 2) * 55.2), (block, 25.0, 60_000.0, 55.2 * 35.2 * 20.2)]
+    {
+        let b = crate::boolean::boolean(base, neck(z), crate::BooleanOp::Union).unwrap().unwrap();
         assert!(rel(volume(&b), whole + neck_volume) < 1e-9, "{z}");
         shell(&b, &order(&b), &[], -2.4).unwrap_or_else(|e| panic!("{z}: {e:?}"));
         let want = whole + neck_volume - void;
@@ -2932,12 +2306,7 @@ fn a_lofted_neck_flaring_wider_than_twice_the_wall_on_a_cylinder_is_refused() {
     all_fixes();
     let square = |h: f64, z: f64| {
         let p = [[h, -h, z], [h, h, z], [-h, h, z], [-h, -h, z]];
-        (0..4)
-            .map(|i| crate::sweep::Curve::Line {
-                start: p[i],
-                end: p[(i + 1) % 4],
-            })
-            .collect::<Vec<_>>()
+        (0..4).map(|i| crate::sweep::Curve::Line { start: p[i], end: p[(i + 1) % 4] }).collect::<Vec<_>>()
     };
     let circle = (0..4u8)
         .map(|i| crate::sweep::Curve::Arc {
@@ -2949,12 +2318,9 @@ fn a_lofted_neck_flaring_wider_than_twice_the_wall_on_a_cylinder_is_refused() {
             end: f64::from(i + 1) * PI / 2.0 - PI / 4.0,
         })
         .collect::<Vec<_>>();
-    let neck =
-        crate::sweep::loft(&[square(2.0, 60.0), circle, square(6.0, 76.0)], 1, true).unwrap();
+    let neck = crate::sweep::loft(&[square(2.0, 60.0), circle, square(6.0, 76.0)], 1, true).unwrap();
     let base = make_cylinder([0.0; 3], 20.0, 60.0).unwrap();
-    let b = crate::boolean::boolean(base, neck, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(base, neck, crate::BooleanOp::Union).unwrap().unwrap();
     let before = volume(&b);
     match shell(&b, &order(&b), &[], -2.4) {
         Err(Error::WallFolds { .. }) => {}
@@ -2981,29 +2347,16 @@ fn a_thin_boss_touching_its_faces_rim_stays_solid_without_winding_its_footprint(
     all_fixes();
     // each circle's seam turned 0.6131 rad about its axis, as SolidCraft's cylinders have it
     let (s, c) = det::sin_cos(0.6131_f64);
-    let turned = |x: f64, z: f64| {
-        [
-            [c, s, 0.0, 0.0],
-            [-s, c, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [x, 0.0, z, 1.0],
-        ]
-    };
+    let turned = |x: f64, z: f64| [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, 0.0, z, 1.0]];
     let base = make_cylinder([0.0; 3], 600.0, 2400.0).unwrap();
     base.transform(&turned(0.0, 0.0)).unwrap();
     let boss = make_cylinder([0.0; 3], 70.0, 140.0).unwrap();
     boss.transform(&turned(530.0, 2400.0)).unwrap();
-    let b = crate::boolean::boolean(base, boss, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(base, boss, crate::BooleanOp::Union).unwrap().unwrap();
     let o = order(&b);
-    let (r, certified) = session::counted(
-        solidcore::kernel::WorkCounters::contact_stretch_certifications,
-        || shell(&b, &o, &[], -72.0),
-    );
+    let (r, certified) = session::counted(solidcore::kernel::WorkCounters::contact_stretch_certifications, || shell(&b, &o, &[], -72.0));
     r.unwrap();
-    let want =
-        PI * 360_000.0 * 2400.0 + PI * 4900.0 * 140.0 - PI * det::powi(528.0_f64, 2) * 2256.0;
+    let want = PI * 360_000.0 * 2400.0 + PI * 4900.0 * 140.0 - PI * det::powi(528.0_f64, 2) * 2256.0;
     assert!(rel(volume(&b), want) < 1e-9, "{} {want}", volume(&b));
     assert!(b.is_manifold_solid().unwrap());
     assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0);
@@ -3025,35 +2378,17 @@ fn a_basin_shells_past_its_rim_to_its_closed_form() {
     session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
     let rect = |x0: f64, y0: f64, x1: f64, y1: f64, z: f64| {
         let p = [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
-        (0..4)
-            .map(|i| crate::sweep::Curve::Line {
-                start: p[i],
-                end: p[(i + 1) % 4],
-            })
-            .collect::<Vec<_>>()
+        (0..4).map(|i| crate::sweep::Curve::Line { start: p[i], end: p[(i + 1) % 4] }).collect::<Vec<_>>()
     };
-    let pocket = crate::sweep::loft(
-        &[
-            rect(20.0, 4.0, 80.0, 50.0, 30.0),
-            rect(30.0, 20.0, 70.0, 40.0, 10.0),
-        ],
-        1,
-        true,
-    )
-    .unwrap();
+    let pocket = crate::sweep::loft(&[rect(20.0, 4.0, 80.0, 50.0, 30.0), rect(30.0, 20.0, 70.0, 40.0, 10.0)], 1, true).unwrap();
     let slab = make_box([0.0; 3], [100.0, 60.0, 30.0]).unwrap();
-    let basin = crate::boolean::boolean(slab, pocket, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let basin = crate::boolean::boolean(slab, pocket, crate::BooleanOp::Subtract).unwrap().unwrap();
     // The pocket grown by t at height z: x from 35 - z/2 - t sqrt5/2 to 65 + z/2 + t sqrt5/2, y
     // from 28 - 0.8 z - t sqrt1.64 (or y = t, where that is less) to 35 + z/2 + t sqrt5/2, for
     // z = 10 - t ... 30 - t; its sides stay inside the shrunk slab in x and at the back for t <= 6.
     let (r5, r164) = (5f64.sqrt(), 1.64f64.sqrt());
-    let integral = |c: [f64; 3], lo: f64, hi: f64| {
-        c[0] * (hi - lo)
-            + c[1] * (hi * hi - lo * lo) / 2.0
-            + c[2] * (det::powi(hi, 3) - det::powi(lo, 3)) / 3.0
-    };
+    let integral =
+        |c: [f64; 3], lo: f64, hi: f64| c[0] * (hi - lo) + c[1] * (hi * hi - lo * lo) / 2.0 + c[2] * (det::powi(hi, 3) - det::powi(lo, 3)) / 3.0;
     // (w0 + z)(h0 + h1 z) as coefficients in z.
     let product = |w0: f64, h0: f64, h1: f64| [w0 * h0, w0 * h1 + h0, h1];
     let grown = |t: f64| {
@@ -3062,28 +2397,15 @@ fn a_basin_shells_past_its_rim_to_its_closed_form() {
         let z0 = ((28.0 - r164 * t - t) / 0.8).clamp(lo, hi);
         integral(full, lo, z0) + integral(product(w0, 35.0 + (r5 / 2.0 - 1.0) * t, 0.5), z0, hi)
     };
-    let closed = |t: f64| {
-        100.0 * 60.0 * 30.0 - grown(0.0) - (100.0 - 2.0 * t) * (60.0 - 2.0 * t) * (30.0 - t)
-            + grown(t)
-    };
+    let closed = |t: f64| 100.0 * 60.0 * 30.0 - grown(0.0) - (100.0 - 2.0 * t) * (60.0 - 2.0 * t) * (30.0 - t) + grown(t);
     assert!(rel(volume(&basin), 180_000.0 - grown(0.0)) < 1e-9);
-    for (t, want) in [
-        (1.0, 17_105.624_041_5),
-        (4.0, 63_560.249_228_4),
-        (6.0, 90_113.920_210_1),
-    ] {
+    for (t, want) in [(1.0, 17_105.624_041_5), (4.0, 63_560.249_228_4), (6.0, 90_113.920_210_1)] {
         assert!(rel(closed(t), want) < 1e-12, "the closed form at {t}");
         let b = basin.copy().unwrap();
         let o = order(&b);
-        let bottom = face(&b, &o, |bx| {
-            bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9
-        });
+        let bottom = face(&b, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9);
         shell(&b, &o, &[bottom], -t).unwrap_or_else(|e| panic!("t {t}: {e:?}"));
-        assert!(
-            rel(volume(&b), want) < 1e-6,
-            "t {t}: {} vs {want}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), want) < 1e-6, "t {t}: {} vs {want}", volume(&b));
         let report = b.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "t {t}: {}", report.text);
     }
@@ -3132,19 +2454,10 @@ fn a_frustum_on_a_ledge_tangent_into_its_wall_shells_closed() {
             + PI * squared(z1, h);
         let b = body.copy().unwrap();
         let o = order(&b);
-        let end = face(&b, &o, |bx| {
-            (bx.min().y - len).abs() < 1e-9 && (bx.max().y - len).abs() < 1e-9
-        });
-        let lid = face(&b, &o, |bx| {
-            (bx.min().z - h).abs() < 1e-9 && (bx.max().z - h).abs() < 1e-9
-        });
+        let end = face(&b, &o, |bx| (bx.min().y - len).abs() < 1e-9 && (bx.max().y - len).abs() < 1e-9);
+        let lid = face(&b, &o, |bx| (bx.min().z - h).abs() < 1e-9 && (bx.max().z - h).abs() < 1e-9);
         shell(&b, &o, &[end, lid], -t).unwrap_or_else(|e| panic!("t {t}: {e:?}"));
-        assert!(
-            rel(volume(&b), whole - cavity) < 1e-9,
-            "t {t}: {} vs {}",
-            volume(&b),
-            whole - cavity
-        );
+        assert!(rel(volume(&b), whole - cavity) < 1e-9, "t {t}: {} vs {}", volume(&b), whole - cavity);
         let report = b.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "t {t}: {}", report.text);
     }
@@ -3159,12 +2472,7 @@ fn a_wall_with_no_room_is_refused_before_the_kernel() {
     let b = block();
     let o = order(&b);
     match shell(&b, &o, &[top(&b, &o)], -15.0) {
-        Err(Error::WallLeavesNoRoom {
-            wall,
-            needs,
-            deepest,
-            unproved: false,
-        }) => {
+        Err(Error::WallLeavesNoRoom { wall, needs, deepest, unproved: false }) => {
             assert_eq!(wall, 15.0);
             assert_eq!(needs, 15.0 + 5.0 * b.tolerance().unwrap());
             assert!(deepest.is_some_and(|d| d > 0.0 && d <= 10.0), "{deepest:?}");
@@ -3174,10 +2482,7 @@ fn a_wall_with_no_room_is_refused_before_the_kernel() {
     // the top moved in 10, as deep as the block: nothing behind it
     let b = block();
     let o = order(&b);
-    assert_eq!(
-        offset_faces(&b, &o, &[top(&b, &o)], -10.0),
-        Err(Error::NoRoom)
-    );
+    assert_eq!(offset_faces(&b, &o, &[top(&b, &o)], -10.0), Err(Error::NoRoom));
 }
 
 /// A plate is narrower across its thickness than the requested end-face move. Its width limits
@@ -3213,11 +2518,7 @@ fn a_planar_cut_moves_inward_along_a_thin_ring() {
     .unwrap()
     .unwrap();
     let tool = crate::split::Tool {
-        surface: solidcore_record::brep::Surface::Plane {
-            origin: [cut, 0.0, 0.0],
-            u_axis: [0.0, 1.0, 0.0],
-            v_axis: [0.0, 0.0, 1.0],
-        },
+        surface: solidcore_record::brep::Surface::Plane { origin: [cut, 0.0, 0.0], u_axis: [0.0, 1.0, 0.0], v_axis: [0.0, 0.0, 1.0] },
         domain: [[-outer, outer], [-height, 2.0 * height]],
     };
     let mid = |x: f64| 0.5 * (f64::sqrt(outer * outer - x * x) + f64::sqrt(inner * inner - x * x));
@@ -3233,18 +2534,10 @@ fn a_planar_cut_moves_inward_along_a_thin_ring() {
         assert_eq!(record.shells.len(), 1);
         assert_eq!(body.counts().unwrap(), [6, 12, 8]);
         body.check_solid().unwrap();
-        assert_offset_plane(
-            &body,
-            &o,
-            &record,
-            [moved, mid(moved), height / 2.0],
-            outward,
-        );
+        assert_offset_plane(&body, &o, &record, [moved, mid(moved), height / 2.0], outward);
         assert_offset_plane(&body, &o, &record, [cut, -mid(cut), height / 2.0], outward);
         // The two cuts each remove half of an annular circular segment.
-        let expected = height
-            * (PI * (outer * outer - inner * inner)
-                - 0.5 * (ring_segment(cut) + ring_segment(moved)));
+        let expected = height * (PI * (outer * outer - inner * inner) - 0.5 * (ring_segment(cut) + ring_segment(moved)));
         assert!(rel(volume(&body), expected) < 1e-9);
     }
 }
@@ -3254,13 +2547,7 @@ fn a_planar_face_moves_past_the_middle_of_a_block() {
     all_fixes();
     let b = block();
     // The bottom becomes the nearest boundary before the top reaches z = 2.
-    moved_to(
-        &b,
-        &[[15.0, 10.0, 10.0]],
-        -8.0,
-        30.0 * 20.0 * 2.0,
-        [6, 12, 8],
-    );
+    moved_to(&b, &[[15.0, 10.0, 10.0]], -8.0, 30.0 * 20.0 * 2.0, [6, 12, 8]);
     let (record, o) = b.to_record().unwrap();
     assert_eq!(record.shells.len(), 1);
     assert_offset_plane(&b, &o, &record, [15.0, 10.0, 2.0], [0.0, 0.0, 1.0]);
@@ -3295,9 +2582,7 @@ fn a_planar_cap_with_narrow_arms_moves_inward() {
     all_fixes();
     let block = make_box([0.0; 3], [100.0, 100.0, 10.0]).unwrap();
     let corner = make_box([1.0, 1.0, -1.0], [100.0, 100.0, 12.0]).unwrap();
-    let b = crate::boolean::boolean(block, corner, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(block, corner, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&b);
     let lid = through(&b, &o, [0.5, 50.0, 10.0]);
     offset_faces(&b, &o, &[lid], -0.02).unwrap();
@@ -3313,7 +2598,7 @@ fn a_planar_cap_with_narrow_arms_moves_inward() {
 /// A diametral cut crosses a rounded B-spline shoulder between its two tangent rails.
 #[test]
 fn a_planar_cut_across_a_rounded_cylinder_moves_inward() {
-    use crate::sweep::{revolve, Curve};
+    use crate::sweep::{Curve, revolve};
     use solidcore::surface::surface::SurfaceKind;
     use solidcore::topology::face::p2::surface;
 
@@ -3323,10 +2608,7 @@ fn a_planar_cut_across_a_rounded_cylinder_moves_inward() {
         let s = r * std::f64::consts::FRAC_1_SQRT_2;
         [s, s, z]
     };
-    let line = |[a, z]: [f64; 2], [b, w]: [f64; 2]| Curve::Line {
-        start: radial(a, z),
-        end: radial(b, w),
-    };
+    let line = |[a, z]: [f64; 2], [b, w]: [f64; 2]| Curve::Line { start: radial(a, z), end: radial(b, w) };
     let control = |r, z| {
         let [x, y, z] = radial(r, z);
         [x, y, z, 1.0]
@@ -3347,22 +2629,15 @@ fn a_planar_cut_across_a_rounded_cylinder_moves_inward() {
     // Both radial caps of the open revolution are on the side the cutter removes.
     let cylinder = revolve(&profile, [0.0; 3], [0.0, 0.0, 1.0], 1.5 * PI, true).unwrap();
     let tool = make_box([0.0, -20.0, -1.0], [20.0, 40.0, 22.0]).unwrap();
-    let body = crate::boolean::boolean(cylinder, tool, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(cylinder, tool, crate::BooleanOp::Subtract).unwrap().unwrap();
     // At t = 1/2 the meridian is at (r, z) = (9.5, 19.5).
     let rim_point = [-9.5, 0.0, 19.5];
     let rim_has_kind = |body: &Body, order: &Order, check: fn(&SurfaceKind) -> bool| {
         let rim = order.faces[through(body, order, rim_point)];
-        surface(&body.lock(), rim)
-            .unwrap()
-            .is_some_and(|s| check(s.kind()))
+        surface(&body.lock(), rim).unwrap().is_some_and(|s| check(s.kind()))
     };
     let o = order(&body);
-    assert!(rim_has_kind(&body, &o, |kind| matches!(
-        kind,
-        SurfaceKind::SurfOfRevolution(_)
-    )));
+    assert!(rim_has_kind(&body, &o, |kind| matches!(kind, SurfaceKind::SurfOfRevolution(_))));
     let cut = through(&body, &o, [0.0, 0.0, height / 2.0]);
     offset_faces(&body, &o, &[cut], -inset).unwrap();
 
@@ -3371,17 +2646,8 @@ fn a_planar_cut_across_a_rounded_cylinder_moves_inward() {
     assert_eq!(body.counts().unwrap(), [5, 9, 6]);
     assert!(body.is_manifold_solid().unwrap());
     body.check_solid().unwrap();
-    assert!(rim_has_kind(&body, &o, |kind| matches!(
-        kind,
-        SurfaceKind::BSpline(_)
-    )));
-    assert_offset_plane(
-        &body,
-        &o,
-        &record,
-        [-inset, 0.0, height / 2.0],
-        [1.0, 0.0, 0.0],
-    );
+    assert!(rim_has_kind(&body, &o, |kind| matches!(kind, SurfaceKind::BSpline(_))));
+    assert_offset_plane(&body, &o, &record, [-inset, 0.0, height / 2.0], [1.0, 0.0, 0.0]);
 
     // Over the shoulder, integrating r² z' and r z' from t=0 to t=1 gives 936/5
     // and 58/3. Below it r=10 over 18 mm. At each height the half-disk has area
@@ -3394,83 +2660,43 @@ fn a_planar_cut_across_a_rounded_cylinder_moves_inward() {
     let strip_bound = 2.0 * height * inset * inset * inset / (3.0 * 8.0);
     let measured = volume(&body);
     let volume_error = 1e-8 * half_volume;
-    assert!(
-        (expected - volume_error..=expected + strip_bound + volume_error).contains(&measured),
-        "{measured} vs {expected} + [0, {strip_bound}]"
-    );
+    assert!((expected - volume_error..=expected + strip_bound + volume_error).contains(&measured), "{measured} vs {expected} + [0, {strip_bound}]");
 }
 
 /// The reach of the cut on a kernel fillet whose exact round definition is still attached.
 #[test]
 fn a_planar_cut_across_an_exact_round_has_certified_reach() {
-    use solidcore::offset::offset_executive::reach::{local_extension_reach, EdgeBounds};
+    use solidcore::Vec3;
+    use solidcore::offset::offset_executive::reach::{EdgeBounds, local_extension_reach};
     use solidcore::surface::{plane::Plane, surface::Surface};
     use solidcore::topology::{edgeuse::p1::faceuse_region, face::p2::faceuses};
-    use solidcore::Vec3;
 
     all_fixes();
     let (height, inset) = (20.0, 0.02);
     let cylinder = make_cylinder([0.0; 3], 10.0, height).unwrap();
     let rim = edge_at(&cylinder, [0.0, 10.0, height]);
-    blend(
-        &cylinder,
-        Blend::Round,
-        &[rim],
-        &[2.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&cylinder, Blend::Round, &[rim], &[2.0], &[], Corners::Filled).unwrap();
     let tool = make_box([0.0, -20.0, -1.0], [20.0, 40.0, 22.0]).unwrap();
-    let body = crate::boolean::boolean(cylinder, tool, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(cylinder, tool, crate::BooleanOp::Subtract).unwrap().unwrap();
     assert_eq!(exact_round_radii(&body), [2.0]);
     let o = order(&body);
     let cut = o.faces[through(&body, &o, [0.0, 0.0, height / 2.0])];
     let b = body.lock();
     let (primary, mate) = faceuses(&b, cut).unwrap();
     let primary = primary.unwrap();
-    let outside = if faceuse_region(&b, primary).unwrap() == b.infinite_region() {
-        primary
-    } else {
-        mate.unwrap()
-    };
+    let outside = if faceuse_region(&b, primary).unwrap() == b.infinite_region() { primary } else { mate.unwrap() };
     let plane = Surface::from(Plane::from_normal(Point3::new(-inset, 0.0, 0.0), Vec3::X));
-    let reach = run("ExactRoundReach", |k| {
-        local_extension_reach(
-            k,
-            &b,
-            outside,
-            &[(cut, &plane)],
-            &[],
-            1e-3,
-            &mut EdgeBounds::default(),
-        )
-    })
-    .unwrap()
-    .unwrap();
+    let reach =
+        run("ExactRoundReach", |k| local_extension_reach(k, &b, outside, &[(cut, &plane)], &[], 1e-3, &mut EdgeBounds::default())).unwrap().unwrap();
     assert!(reach.apart.is_empty(), "{reach:?}");
     assert_eq!(reach.crossing.len(), 2, "{reach:?}");
     assert!(reach.reach.is_finite() && reach.reach >= inset, "{reach:?}");
-    assert!(
-        (inset..=inset + b.tolerance()).contains(&reach.shift),
-        "{reach:?}"
-    );
+    assert!((inset..=inset + b.tolerance()).contains(&reach.shift), "{reach:?}");
 }
 
-fn assert_offset_plane(
-    b: &Body,
-    o: &Order,
-    record: &solidcore_record::brep::Brep,
-    point: [f64; 3],
-    outward: [f64; 3],
-) {
+fn assert_offset_plane(b: &Body, o: &Order, record: &solidcore_record::brep::Brep, point: [f64; 3], outward: [f64; 3]) {
     let f = through(b, o, point);
-    assert!(matches!(
-        record.faces[f].surface,
-        solidcore_record::brep::Surface::Plane { .. }
-    ));
+    assert!(matches!(record.faces[f].surface, solidcore_record::brep::Surface::Plane { .. }));
     let normal = b.face_plane_normal(o, f).unwrap().unwrap();
     for (got, want) in normal.value.into_iter().zip(outward) {
         assert!((got - want).abs() <= 1e-9 + normal.bound, "{normal:?}");
@@ -3486,23 +2712,11 @@ fn shelled_closed(b: &Body, wall: f64, whole: f64, cavity: f64, label: &str) {
     shell(b, &o, &[], -wall).unwrap_or_else(|e| panic!("{label}: wall {wall}: {e:?}"));
     let v = volume(b);
     let want = whole - cavity;
-    assert!(
-        (v - want).abs() <= (1e-9 * whole).min(1e-3 * cavity).max(1e-12 * whole),
-        "{label}: wall {wall}: V {v} vs {want}"
-    );
+    assert!((v - want).abs() <= (1e-9 * whole).min(1e-3 * cavity).max(1e-12 * whole), "{label}: wall {wall}: V {v} vs {want}");
     let (rec, _) = b.to_record().unwrap();
     assert_eq!(rec.shells.len(), 2, "{label}: wall {wall}");
-    assert_eq!(
-        rec.regions.len(),
-        3,
-        "{label}: wall {wall}: {:?}",
-        rec.regions
-    );
-    assert!(
-        !rec.regions[1].void && rec.regions[2].void,
-        "{label}: wall {wall}: {:?}",
-        rec.regions
-    );
+    assert_eq!(rec.regions.len(), 3, "{label}: wall {wall}: {:?}", rec.regions);
+    assert!(!rec.regions[1].void && rec.regions[2].void, "{label}: wall {wall}: {:?}", rec.regions);
     let report = b.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{label}: wall {wall}: {}", report.text);
 }
@@ -3538,26 +2752,15 @@ fn a_block_shelled_closed_keeps_a_cavity_down_to_the_kernels_tolerance() {
     }
     // the issue's figures: 59989.479992 and 59989479992 for the walls it found refused
     assert!((60000.0 - cavity([60.0, 40.0, 25.0], 12.49) - 59989.479992).abs() < 1e-9);
-    assert_eq!(
-        6e10 - cavity([6000.0, 4000.0, 2500.0], 1249.0),
-        59_989_479_992.0
-    );
+    assert_eq!(6e10 - cavity([6000.0, 4000.0, 2500.0], 1249.0), 59_989_479_992.0);
     for t in [12.5, 12.5 - 4.0 * tol] {
         let b = make_box([0.0; 3], [60.0, 40.0, 25.0]).unwrap();
         let o = order(&b);
         match shell(&b, &o, &[], -t) {
-            Err(Error::WallLeavesNoRoom {
-                wall,
-                needs,
-                deepest,
-                unproved: false,
-            }) => {
+            Err(Error::WallLeavesNoRoom { wall, needs, deepest, unproved: false }) => {
                 assert_eq!((wall, needs), (t, t + 5.0 * tol));
                 // the middle plane, 12.5 in, found to within a micrometre, never past it
-                assert!(
-                    deepest.is_some_and(|d| d <= 12.5 + 1e-12 && d > 12.5 - 1e-3),
-                    "{t}: {deepest:?}"
-                );
+                assert!(deepest.is_some_and(|d| d <= 12.5 + 1e-12 && d > 12.5 - 1e-3), "{t}: {deepest:?}");
             }
             other => panic!("{t}: {other:?}"),
         }
@@ -3574,20 +2777,10 @@ fn a_block_shelled_closed_keeps_a_cavity_down_to_the_kernels_tolerance() {
 fn a_ball_shelled_closed_keeps_a_cavity_down_to_the_kernels_tolerance() {
     all_fixes();
     let ball = |r: f64| 4.0 / 3.0 * PI * r * r * r;
-    for (radius, walls) in [
-        (10.0, &[9.96, 9.97, 10.0 - 2e-4, 10.0 - 6e-5][..]),
-        (1000.0, &[995.0, 999.0][..]),
-        (0.1, &[0.099][..]),
-    ] {
+    for (radius, walls) in [(10.0, &[9.96, 9.97, 10.0 - 2e-4, 10.0 - 6e-5][..]), (1000.0, &[995.0, 999.0][..]), (0.1, &[0.099][..])] {
         for &t in walls {
             let b = make_sphere([0.0; 3], radius).unwrap();
-            shelled_closed(
-                &b,
-                t,
-                ball(radius),
-                ball(radius - t),
-                &format!("ball r {radius}"),
-            );
+            shelled_closed(&b, t, ball(radius), ball(radius - t), &format!("ball r {radius}"));
         }
     }
 }
@@ -3602,15 +2795,9 @@ fn a_thin_rim_moves_in() {
     shell(&b, &o, &[top(&b, &o)], -1.5).unwrap();
     let shelled = volume(&b);
     let o = order(&b);
-    offset_faces(&b, &o, &[top(&b, &o)], -0.2)
-        .unwrap_or_else(|e| panic!("rim moved in 0.2: {e:?}"));
+    offset_faces(&b, &o, &[top(&b, &o)], -0.2).unwrap_or_else(|e| panic!("rim moved in 0.2: {e:?}"));
     let rim = 30.0 * 20.0 - 27.0 * 17.0;
-    assert!(
-        rel(volume(&b), shelled - 0.2 * rim) < 1e-9,
-        "{} vs {}",
-        volume(&b),
-        shelled - 0.2 * rim
-    );
+    assert!(rel(volume(&b), shelled - 0.2 * rim) < 1e-9, "{} vs {}", volume(&b), shelled - 0.2 * rim);
 }
 
 /// The wall of a hole through the block moved 0.0175 into the material, as a modelled thread
@@ -3624,30 +2811,18 @@ fn a_hole_wall_moved_in_proves_the_block_once() {
     use solidcore::kernel::WorkCounters;
     all_fixes();
     let hole = make_cylinder([15.0, 10.0, -1.0], 2.5, 12.0).unwrap();
-    let b = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&b);
     let wall = through(&b, &o, [12.5, 10.0, 5.0]);
     // moving the hole's wall changes its radius only: the same faces, edges and vertices
     let before = b.counts().unwrap();
-    let (moved, decided) = session::counted(WorkCounters::volume_sign_decisions, || {
-        offset_faces(&b, &o, &[wall], -0.0175)
-    });
+    let (moved, decided) = session::counted(WorkCounters::volume_sign_decisions, || offset_faces(&b, &o, &[wall], -0.0175));
     moved.unwrap_or_else(|e| panic!("hole wall moved in: {e:?}"));
     assert_eq!(decided, 4, "volume signs decided");
     // the same move on a second block made alike commits the ring the fourth decision proves
     // outward (one counter is read at a time)
-    let again = crate::boolean::boolean(
-        block(),
-        make_cylinder([15.0, 10.0, -1.0], 2.5, 12.0).unwrap(),
-        crate::BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
-    let (moved, rings) = session::counted(WorkCounters::cylinder_rings, || {
-        offset_faces(&again, &o, &[wall], -0.0175)
-    });
+    let again = crate::boolean::boolean(block(), make_cylinder([15.0, 10.0, -1.0], 2.5, 12.0).unwrap(), crate::BooleanOp::Subtract).unwrap().unwrap();
+    let (moved, rings) = session::counted(WorkCounters::cylinder_rings, || offset_faces(&again, &o, &[wall], -0.0175));
     moved.unwrap_or_else(|e| panic!("second hole wall moved in: {e:?}"));
     assert_eq!(rings, 1, "rings committed");
     // the hole's radius grows from 2.5 to 2.5175 through the block's 10, the wall within
@@ -3655,10 +2830,7 @@ fn a_hole_wall_moved_in_proves_the_block_once() {
     let expected = ABC - PI * 2.5175 * 2.5175 * 10.0;
     let slack = b.tolerance().unwrap() * 2.0 * PI * 2.5175 * 10.0;
     let measured = volume(&b);
-    assert!(
-        (measured - expected).abs() <= slack + 1e-9 * expected,
-        "{measured} vs {expected} within {slack}"
-    );
+    assert!((measured - expected).abs() <= slack + 1e-9 * expected, "{measured} vs {expected} within {slack}");
     assert_eq!(b.counts().unwrap(), before);
     assert!(b.is_manifold_solid().unwrap());
     b.check_solid().unwrap();
@@ -3676,16 +2848,11 @@ fn wall_moved(b: &Body, at: [f64; 3], d: f64, expected: f64, wall_area: f64) -> 
     let o = order(b);
     let wall = through(b, &o, at);
     let before = b.counts().unwrap();
-    let (moved, rings) = session::counted(WorkCounters::cylinder_rings, || {
-        offset_faces(b, &o, &[wall], d)
-    });
+    let (moved, rings) = session::counted(WorkCounters::cylinder_rings, || offset_faces(b, &o, &[wall], d));
     moved.unwrap_or_else(|e| panic!("wall through {at:?} moved {d}: {e:?}"));
     let slack = b.tolerance().unwrap() * wall_area;
     let measured = volume(b);
-    assert!(
-        (measured - expected).abs() <= slack + 1e-9 * expected,
-        "{measured} vs {expected} within {slack}"
-    );
+    assert!((measured - expected).abs() <= slack + 1e-9 * expected, "{measured} vs {expected} within {slack}");
     assert_eq!(b.counts().unwrap(), before, "faces, edges and vertices");
     assert!(b.is_manifold_solid().unwrap());
     b.check_solid().unwrap();
@@ -3702,18 +2869,10 @@ fn wall_moved(b: &Body, at: [f64; 3], d: f64, expected: f64, wall_area: f64) -> 
 fn a_through_hole_made_smaller_is_filled_by_one_ring() {
     all_fixes();
     let hole = make_cylinder([15.0, 10.0, -1.0], 2.5, 12.0).unwrap();
-    let b = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let d = 2.5 - 2.458734;
     let r = 2.458734_f64;
-    let rings = wall_moved(
-        &b,
-        [12.5, 10.0, 5.0],
-        d,
-        ABC - PI * r * r * 10.0,
-        2.0 * PI * 2.5 * 10.0,
-    );
+    let rings = wall_moved(&b, [12.5, 10.0, 5.0], d, ABC - PI * r * r * 10.0, 2.0 * PI * 2.5 * 10.0);
     assert_eq!(rings, 1, "the ring's union");
 }
 
@@ -3723,16 +2882,8 @@ fn a_through_hole_made_smaller_is_filled_by_one_ring() {
 fn a_through_hole_made_larger_is_cut_by_one_ring() {
     all_fixes();
     let hole = make_cylinder([15.0, 10.0, -1.0], 2.5, 12.0).unwrap();
-    let b = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
-    let rings = wall_moved(
-        &b,
-        [12.5, 10.0, 5.0],
-        -0.5,
-        ABC - PI * 9.0 * 10.0,
-        2.0 * PI * 3.0 * 10.0,
-    );
+    let b = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract).unwrap().unwrap();
+    let rings = wall_moved(&b, [12.5, 10.0, 5.0], -0.5, ABC - PI * 9.0 * 10.0, 2.0 * PI * 3.0 * 10.0);
     assert_eq!(rings, 1, "the ring's difference");
 }
 
@@ -3745,27 +2896,13 @@ fn a_through_hole_made_larger_is_cut_by_one_ring() {
 fn a_blind_hole_and_a_boss_move_by_their_rings_either_way() {
     all_fixes();
     let hole = make_cylinder([15.0, 10.0, 4.0], 2.5, 7.0).unwrap();
-    let blind = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let blind = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let r = 2.3_f64;
-    let rings = wall_moved(
-        &blind,
-        [12.5, 10.0, 7.0],
-        0.2,
-        ABC - PI * r * r * 6.0,
-        2.0 * PI * 2.5 * 6.0,
-    );
+    let rings = wall_moved(&blind, [12.5, 10.0, 7.0], 0.2, ABC - PI * r * r * 6.0, 2.0 * PI * 2.5 * 6.0);
     assert_eq!(rings, 1, "the blind hole's ring");
     for (d, r) in [(0.5, 3.5_f64), (-0.5, 2.5_f64)] {
         let b = turned_boss();
-        let rings = wall_moved(
-            &b,
-            [18.0, 10.0, 15.0],
-            d,
-            ABC + PI * r * r * 10.0,
-            2.0 * PI * 3.5 * 10.0,
-        );
+        let rings = wall_moved(&b, [18.0, 10.0, 15.0], d, ABC + PI * r * r * 10.0, 2.0 * PI * 3.5 * 10.0);
         assert_eq!(rings, 1, "the boss's ring, moved {d}");
     }
 }
@@ -3777,12 +2914,8 @@ fn turned_boss() -> Body {
     let high = make_box([0.0; 3], [30.0, 20.0, 20.0]).unwrap();
     let above = make_box([-1.0, -1.0, 10.0], [32.0, 22.0, 11.0]).unwrap();
     let boss = make_cylinder([15.0, 10.0, 9.0], 3.0, 13.0).unwrap();
-    let around = crate::boolean::boolean(above, boss, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
-    crate::boolean::boolean(high, around, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    let around = crate::boolean::boolean(above, boss, crate::BooleanOp::Subtract).unwrap().unwrap();
+    crate::boolean::boolean(high, around, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// Walls the ring is not proved for move the general way, with no ring, and come out as before:
@@ -3793,37 +2926,19 @@ fn turned_boss() -> Body {
 fn walls_the_ring_is_not_proved_for_move_the_general_way() {
     all_fixes();
     let hole = make_cylinder([30.0, 10.0, -1.0], 2.5, 12.0).unwrap();
-    let b = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
-    let rings = wall_moved(
-        &b,
-        [27.5, 10.0, 5.0],
-        -0.5,
-        ABC - 0.5 * PI * 9.0 * 10.0,
-        PI * 3.0 * 10.0,
-    );
+    let b = crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract).unwrap().unwrap();
+    let rings = wall_moved(&b, [27.5, 10.0, 5.0], -0.5, ABC - 0.5 * PI * 9.0 * 10.0, PI * 3.0 * 10.0);
     assert_eq!(rings, 0, "no ring for the half hole");
     let boss = make_cylinder([15.0, 10.0, 10.0], 3.0, 10.0).unwrap();
-    let b = crate::boolean::boolean(block(), boss, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
-    let rings = wall_moved(
-        &b,
-        [18.0, 10.0, 15.0],
-        0.5,
-        ABC + PI * 3.5 * 3.5 * 10.0,
-        2.0 * PI * 3.5 * 10.0,
-    );
+    let b = crate::boolean::boolean(block(), boss, crate::BooleanOp::Union).unwrap().unwrap();
+    let rings = wall_moved(&b, [18.0, 10.0, 15.0], 0.5, ABC + PI * 3.5 * 3.5 * 10.0, 2.0 * PI * 3.5 * 10.0);
     assert_eq!(rings, 0, "no ring for the boss under a rounded cap");
 }
 
 /// The hole of the ring tests, M6's radius 2.5 through [`block`].
 fn drilled_block() -> Body {
     let hole = make_cylinder([15.0, 10.0, -1.0], 2.5, 12.0).unwrap();
-    crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(block(), hole, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// A hole moved by less than its body's tolerance (#27064, from the review of #28584): there is no
@@ -3837,13 +2952,7 @@ fn a_hole_moved_by_less_than_its_tolerance_moves_the_general_way() {
     let b = drilled_block();
     let d = b.tolerance().unwrap() / 4.0;
     let r = 2.5 - d;
-    let rings = wall_moved(
-        &b,
-        [12.5, 10.0, 5.0],
-        d,
-        ABC - PI * r * r * 10.0,
-        2.0 * PI * 2.5 * 10.0,
-    );
+    let rings = wall_moved(&b, [12.5, 10.0, 5.0], d, ABC - PI * r * r * 10.0, 2.0 * PI * 2.5 * 10.0);
     assert_eq!(rings, 0, "no ring within the tolerance");
 }
 
@@ -3859,13 +2968,7 @@ fn a_hole_whose_rim_is_split_into_arcs_moves_the_general_way() {
     let (b, cut) = crate::boolean::imprint_with(drilled_block(), lid, Contract::Proved).unwrap();
     assert!(cut, "the lid's edge splits the top face");
     let r = 2.458734_f64;
-    let rings = wall_moved(
-        &b,
-        [12.5, 10.0, 5.0],
-        2.5 - r,
-        ABC - PI * r * r * 10.0,
-        2.0 * PI * 2.5 * 10.0,
-    );
+    let rings = wall_moved(&b, [12.5, 10.0, 5.0], 2.5 - r, ABC - PI * r * r * 10.0, 2.0 * PI * 2.5 * 10.0);
     assert_eq!(rings, 0, "a rim in two arcs");
 }
 
@@ -3889,21 +2992,12 @@ fn hole_walls_moved_one_after_another_take_as_few_bounds_for_each_later_hole() {
     // (the plate's record after every hole is cut and moved, and the bisections at equal
     // parameters and cylinder nets enclosed of each hole's move)
     let holes = |memoize: bool| {
-        let mut k = Kernel {
-            fixes: solidcore::kernel::UpstreamFixes::all(),
-            memoize_curve_caches: memoize,
-            ..Kernel::default()
-        };
+        let mut k = Kernel { fixes: solidcore::kernel::UpstreamFixes::all(), memoize_curve_caches: memoize, ..Kernel::default() };
         let mut held = |b: Body| {
             let record = b.to_record().unwrap().0;
-            solidcore_convert::brep::to_kernel(&mut k, &record, true)
-                .unwrap()
-                .0
+            solidcore_convert::brep::to_kernel(&mut k, &record, true).unwrap().0
         };
-        let tools: Vec<_> = centres
-            .iter()
-            .map(|&[x, y]| held(make_cylinder([x, y, -1.0], 2.5, 7.0).unwrap()))
-            .collect();
+        let tools: Vec<_> = centres.iter().map(|&[x, y]| held(make_cylinder([x, y, -1.0], 2.5, 7.0).unwrap())).collect();
         let mut plate = held(make_box([0.0; 3], [60.0, 40.0, 5.0]).unwrap());
         let mut bisections = Vec::new();
         let mut residuals = Vec::new();
@@ -3925,8 +3019,7 @@ fn hole_walls_moved_one_after_another_take_as_few_bounds_for_each_later_hole() {
             assert_eq!(walls.len(), 1, "the wall of the hole at ({x}, {y})");
             k.work_counters.reset();
             let mut exec = OffsetFacesExecutive::new();
-            exec.offset_faces(&mut k, &mut plate, &walls, -0.0175)
-                .unwrap_or_else(|e| panic!("{e:?}: {}", exec.reason()));
+            exec.offset_faces(&mut k, &mut plate, &walls, -0.0175).unwrap_or_else(|e| panic!("{e:?}: {}", exec.reason()));
             bisections.push(k.work_counters.same_parameter_bisections());
             residuals.push(k.work_counters.cone_net_residuals());
         }
@@ -3937,22 +3030,13 @@ fn hole_walls_moved_one_after_another_take_as_few_bounds_for_each_later_hole() {
     // (#24801: the trims a move carries and their edge curves are Bézier chains on different
     // breakpoints, which the composed bound settles at once, so no move bisects, the first
     // included)
-    assert!(
-        bisections.iter().all(|&n| n == 0),
-        "bisections at equal parameters per move, hole by hole: {bisections:?}"
-    );
-    assert!(
-        residuals.first().is_some_and(|&n| n > 0),
-        "the first move encloses the cylinder nets of the trims it carries: {residuals:?}"
-    );
+    assert!(bisections.iter().all(|&n| n == 0), "bisections at equal parameters per move, hole by hole: {bisections:?}");
+    assert!(residuals.first().is_some_and(|&n| n > 0), "the first move encloses the cylinder nets of the trims it carries: {residuals:?}");
     // (the first move encloses only its own hole's nets, as no hole is before it, so no later
     // move encloses more. Not "as many": a kept residual is read by every window with the same
     // sweep range, and a hole's two rims share one only where their rounded ranges are equal
     // bit for bit)
-    assert!(
-        residuals.iter().all(|&n| n <= residuals[0]),
-        "cylinder nets enclosed per move, hole by hole: {residuals:?}"
-    );
+    assert!(residuals.iter().all(|&n| n <= residuals[0]), "cylinder nets enclosed per move, hole by hole: {residuals:?}");
     let (unkept, _, _) = holes(false);
     assert!(record == unkept, "the plate with and without kept bounds");
 
@@ -3961,10 +3045,7 @@ fn hole_walls_moved_one_after_another_take_as_few_bounds_for_each_later_hole() {
     let expected = 60.0 * 40.0 * 5.0 - 4.0 * PI * 2.5175 * 2.5175 * 5.0;
     let slack = plate.tolerance().unwrap() * 4.0 * 2.0 * PI * 2.5175 * 5.0;
     let measured = volume(&plate);
-    assert!(
-        (measured - expected).abs() <= slack + 1e-9 * expected,
-        "{measured} vs {expected} within {slack}"
-    );
+    assert!((measured - expected).abs() <= slack + 1e-9 * expected, "{measured} vs {expected} within {slack}");
     assert!(plate.is_manifold_solid().unwrap());
     let report = plate.check(crate::CheckLevel::All).unwrap();
     assert_eq!(report.failures, 0, "{}", report.text);
@@ -3990,36 +3071,19 @@ fn the_top_moves_out() {
 fn the_top_moves_out_beside_a_square_pads_corner_at_the_rim() {
     all_fixes();
     let (s, c) = det::sin_cos(PI / 4.0);
-    for (past, d) in [1e-5, 0.0, -1e-5]
-        .into_iter()
-        .flat_map(|past| [2.4, 0.1, -1.0].map(|d| (past, d)))
-    {
+    for (past, d) in [1e-5, 0.0, -1e-5].into_iter().flat_map(|past| [2.4, 0.1, -1.0].map(|d| (past, d))) {
         // the cube's centre, 2.4 * sqrt(2) inside its corner
         let x = 20.0 + past - 2.4 * 2.0_f64.sqrt();
         let b = turned_cylinder([0.0; 3], 20.0, 60.0);
         let pad = make_box([x - 2.4, -2.4, 60.0], [4.8, 4.8, 4.8]).unwrap();
-        pad.transform(&[
-            [c, s, 0.0, 0.0],
-            [-s, c, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [x - c * x, -s * x, 0.0, 1.0],
-        ])
-        .unwrap();
-        let b = crate::boolean::boolean(b, pad, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        pad.transform(&[[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x - c * x, -s * x, 0.0, 1.0]]).unwrap();
+        let b = crate::boolean::boolean(b, pad, crate::BooleanOp::Union).unwrap().unwrap();
         let o = order(&b);
-        let top = face(&b, &o, |bx| {
-            (bx.min().z - 60.0).abs() < 1e-9 && (bx.max().z - 60.0).abs() < 1e-9 && bx.min().x < 0.0
-        });
+        let top = face(&b, &o, |bx| (bx.min().z - 60.0).abs() < 1e-9 && (bx.max().z - 60.0).abs() < 1e-9 && bx.min().x < 0.0);
         offset_faces(&b, &o, &[top], d).unwrap_or_else(|e| panic!("{past}, {d}: {e}"));
         assert!(b.is_manifold_solid().unwrap(), "{past}, {d}");
         let want = PI * 400.0 * (60.0 + d) + 4.8 * 4.8 * (4.8 - d);
-        assert!(
-            rel(volume(&b), want) < 1e-9,
-            "{past}, {d}: {} vs {want}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), want) < 1e-9, "{past}, {d}: {} vs {want}", volume(&b));
     }
 }
 
@@ -4028,10 +3092,7 @@ fn the_top_moves_out_beside_a_square_pads_corner_at_the_rim() {
 /// side square to it at both ends for `a` = 10 and leaning out over it for `a` = 20. The
 /// bump's wall is one face, an extrusion of the arc.
 fn plate_with_a_bezier_bump(a: f64) -> Body {
-    let line = |a: [f64; 2], b: [f64; 2]| crate::sweep::Curve::Line {
-        start: [a[0], a[1], 0.0],
-        end: [b[0], b[1], 0.0],
-    };
+    let line = |a: [f64; 2], b: [f64; 2]| crate::sweep::Curve::Line { start: [a[0], a[1], 0.0], end: [b[0], b[1], 0.0] };
     let profile = [
         line([10.0, 0.0], [30.0, 0.0]),
         line([30.0, 0.0], [30.0, -20.0]),
@@ -4040,24 +3101,11 @@ fn plate_with_a_bezier_bump(a: f64) -> Body {
         line([-30.0, 0.0], [-10.0, 0.0]),
         crate::sweep::Curve::Nurbs {
             degree: 3,
-            points: vec![
-                [-10.0, 0.0, 0.0, 1.0],
-                [-a, 20.0, 0.0, 1.0],
-                [a, 20.0, 0.0, 1.0],
-                [10.0, 0.0, 0.0, 1.0],
-            ],
+            points: vec![[-10.0, 0.0, 0.0, 1.0], [-a, 20.0, 0.0, 1.0], [a, 20.0, 0.0, 1.0], [10.0, 0.0, 0.0, 1.0]],
             knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
         },
     ];
-    crate::sweep::extrude(
-        &profile,
-        [0.0, 0.0, 1.0],
-        5.0,
-        0.0,
-        crate::sweep::DraftCorner::default(),
-        true,
-    )
-    .unwrap()
+    crate::sweep::extrude(&profile, [0.0, 0.0, 1.0], 5.0, 0.0, crate::sweep::DraftCorner::default(), true).unwrap()
 }
 
 /// The bump's wall of `b` ([`plate_with_a_bezier_bump`]) moved `d`: a sound solid of volume
@@ -4069,19 +3117,14 @@ fn bump_moved(b: &Body, d: f64, expected: f64, area: f64, on: [f64; 3]) {
     offset_faces(b, &o, &[wall], d).unwrap_or_else(|e| panic!("moved {d}: {e:?}"));
     let slack = b.tolerance().unwrap() * area;
     let measured = volume(b);
-    assert!(
-        (measured - expected).abs() <= slack + 1e-9 * expected,
-        "moved {d}: {measured} vs {expected} within {slack}"
-    );
+    assert!((measured - expected).abs() <= slack + 1e-9 * expected, "moved {d}: {measured} vs {expected} within {slack}");
     assert_eq!(b.counts().unwrap(), [8, 18, 12], "moved {d}");
     assert!(b.is_manifold_solid().unwrap());
     b.check_solid().unwrap();
     let report = b.check(crate::CheckLevel::All).unwrap();
     assert_eq!(report.failures, 0, "moved {d}: {}", report.text);
     let o = order(b);
-    let nearest = (0..o.faces.len())
-        .filter_map(|i| b.face_distances(&o, i, &[on]).unwrap()[0])
-        .fold(f64::INFINITY, f64::min);
+    let nearest = (0..o.faces.len()).filter_map(|i| b.face_distances(&o, i, &[on]).unwrap()[0]).fold(f64::INFINITY, f64::min);
     assert!(nearest <= b.tolerance().unwrap(), "moved {d}: {nearest}");
 }
 
@@ -4140,10 +3183,7 @@ fn a_spline_wall_leaning_over_its_neighbours_moves_onto_its_parallel() {
     let h = 5.0;
     let d1 = |t: f64| {
         let s = 1.0 - t;
-        (
-            -30.0 * s * s + 240.0 * t * s - 30.0 * t * t,
-            60.0 * (1.0 - 2.0 * t),
-        )
+        (-30.0 * s * s + 240.0 * t * s - 30.0 * t * t, 60.0 * (1.0 - 2.0 * t))
     };
     let arc_y = |t: f64| 60.0 * t * (1.0 - t);
     let parallel = |d: f64| {
@@ -4201,25 +3241,16 @@ fn a_cones_top_moved_up_past_a_holes_reach_opens_the_hole_through_the_side() {
     all_fixes();
     let cone = crate::make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
     let hole = make_cylinder([6.5, 0.0, 40.0], 1.2, 10.0).unwrap();
-    let b = crate::boolean::boolean(cone, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(cone, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&b);
-    let top = face(&b, &o, |bx| {
-        (bx.min().z - 50.0).abs() < 1e-9 && (bx.max().z - 50.0).abs() < 1e-9
-    });
+    let top = face(&b, &o, |bx| (bx.min().z - 50.0).abs() < 1e-9 && (bx.max().z - 50.0).abs() < 1e-9);
     offset_faces(&b, &o, &[top], 8.0).unwrap();
     let side = |z: f64| 25.0 - 0.3 * z;
     let z0 = (25.0 - 7.7) / 0.3;
     let frustum = PI * 58.0 / 3.0 * (25.0 * 25.0 + 25.0 * 7.6 + 7.6 * 7.6);
-    let hole =
-        PI * 1.2 * 1.2 * (z0 - 40.0) + integral(z0, 58.0, |z| discs_overlap(side(z), 1.2, 6.5));
+    let hole = PI * 1.2 * 1.2 * (z0 - 40.0) + integral(z0, 58.0, |z| discs_overlap(side(z), 1.2, 6.5));
     let got = volume(&b);
-    assert!(
-        rel(got, frustum - hole) < 1e-9,
-        "{got} vs {}",
-        frustum - hole
-    );
+    assert!(rel(got, frustum - hole) < 1e-9, "{got} vs {}", frustum - hole);
     // the hole's outermost line near the top is open to the outside; its axis is void, the
     // material beside it solid
     for (point, wanted) in [
@@ -4272,11 +3303,8 @@ fn a_cones_top_moved_past_a_hole_touching_its_rim_splits_their_vertex() {
     // they cross the walls' meeting inside the other wall
     let make = |turn: f64| {
         let cone = crate::make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
-        let hole =
-            make_cylinder([x * det::cos(turn), x * det::sin(turn), 40.0], 1.2, 10.0).unwrap();
-        crate::boolean::boolean(cone, hole, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap()
+        let hole = make_cylinder([x * det::cos(turn), x * det::sin(turn), 40.0], 1.2, 10.0).unwrap();
+        crate::boolean::boolean(cone, hole, crate::BooleanOp::Subtract).unwrap().unwrap()
     };
     let turned = |turn: f64, [px, py, pz]: [f64; 3]| {
         let (c, s) = (det::cos(turn), det::sin(turn));
@@ -4284,14 +3312,9 @@ fn a_cones_top_moved_past_a_hole_touching_its_rim_splits_their_vertex() {
     };
     let side = |z: f64| 25.0 - 0.3 * z;
     let frustum = |h: f64| PI * h / 3.0 * (25.0 * 25.0 + 25.0 * side(h) + side(h) * side(h));
-    let top_of = |b: &Body, o: &Order| {
-        face(b, o, |bx| {
-            (bx.min().z - 50.0).abs() < 1e-4 && (bx.max().z - 50.0).abs() < 1e-4
-        })
-    };
+    let top_of = |b: &Body, o: &Order| face(b, o, |bx| (bx.min().z - 50.0).abs() < 1e-4 && (bx.max().z - 50.0).abs() < 1e-4);
     let z0 = (25.0 - (x + 1.2)) / 0.3;
-    let hole =
-        PI * 1.2 * 1.2 * (z0 - 40.0) + integral(z0, 58.0, |z| discs_overlap(side(z), 1.2, x));
+    let hole = PI * 1.2 * 1.2 * (z0 - 40.0) + integral(z0, 58.0, |z| discs_overlap(side(z), 1.2, x));
     let want = frustum(58.0) - hole;
     assert!(rel(want, 52946.19784613412) < 1e-12, "{want}");
     // the rims cross at x = (7.6^2 - 1.2^2 + x^2) / 2x, y = +-h, before the turn
@@ -4306,13 +3329,9 @@ fn a_cones_top_moved_past_a_hole_touching_its_rim_splits_their_vertex() {
             assert_eq!(b.counts().unwrap(), [5, 6, 3], "the rims share one vertex");
         }
         let o = order(&b);
-        offset_faces(&b, &o, &[top_of(&b, &o)], 8.0)
-            .unwrap_or_else(|e| panic!("turn {turn}: {e:?}"));
+        offset_faces(&b, &o, &[top_of(&b, &o)], 8.0).unwrap_or_else(|e| panic!("turn {turn}: {e:?}"));
         let got = volume(&b);
-        assert!(
-            (got - 52946.19784613412).abs() <= 1e-9 * 52946.19784613412 + notch,
-            "turn {turn}: {got}"
-        );
+        assert!((got - 52946.19784613412).abs() <= 1e-9 * 52946.19784613412 + notch, "turn {turn}: {got}");
         if turn == 0.0 {
             // faces: bottom, side, top, hole wall, hole floor; edges: the bottom rim, the
             // side's seam up to z0, the top's rim, the hole's rim on the top between the
@@ -4328,11 +3347,7 @@ fn a_cones_top_moved_past_a_hole_touching_its_rim_splits_their_vertex() {
             ([4.0, 0.0, 57.9], crate::PointClass::Inside),
         ] {
             let point = turned(turn, point);
-            assert_eq!(
-                b.classify_point(point).unwrap(),
-                wanted,
-                "turn {turn}: {point:?}"
-            );
+            assert_eq!(b.classify_point(point).unwrap(), wanted, "turn {turn}: {point:?}");
         }
         assert!(b.is_manifold_solid().unwrap());
         b.check_solid().unwrap();
@@ -4342,23 +3357,11 @@ fn a_cones_top_moved_past_a_hole_touching_its_rim_splits_their_vertex() {
         // hundred times the largest tolerance (the nearest two are the crossings, 2h = 9.1e-3
         // apart), and the crossings are on the moved top's rim, where the walls' meeting ends
         let record = b.to_record().unwrap().0;
-        let largest = record
-            .vertices
-            .iter()
-            .map(|v| v.tolerance)
-            .fold(0.0, f64::max);
+        let largest = record.vertices.iter().map(|v| v.tolerance).fold(0.0, f64::max);
         for (i, v) in record.vertices.iter().enumerate() {
             for w in record.vertices.iter().skip(i + 1) {
-                let d = (0..3)
-                    .map(|k| (v.point[k] - w.point[k]).powi(2))
-                    .sum::<f64>()
-                    .sqrt();
-                assert!(
-                    d > 100.0 * largest,
-                    "turn {turn}: {:?} {:?}",
-                    v.point,
-                    w.point
-                );
+                let d = (0..3).map(|k| (v.point[k] - w.point[k]).powi(2)).sum::<f64>().sqrt();
+                assert!(d > 100.0 * largest, "turn {turn}: {:?} {:?}", v.point, w.point);
             }
         }
         // (the top's vertices on the hole's rim: turned, the side's seam meets the top too)
@@ -4370,10 +3373,7 @@ fn a_cones_top_moved_past_a_hole_touching_its_rim_splits_their_vertex() {
             .collect();
         assert_eq!(crossings.len(), 2, "turn {turn}");
         for [px, py, pz] in crossings {
-            assert!(
-                (pz - 58.0).abs() < 1e-9 && (px.hypot(py) - 7.6).abs() < 1e-5,
-                "turn {turn}: {px} {py} {pz}"
-            );
+            assert!((pz - 58.0).abs() < 1e-9 && (px.hypot(py) - 7.6).abs() < 1e-5, "turn {turn}: {px} {py} {pz}");
             // (along rims 0.25 degrees apart a point within 1e-8 of both lies up to 1e-8 /
             // sin of that, 2.3e-6, along them)
             assert!((py.abs() - h).abs() < 1e-5, "turn {turn}: {px} {py} {pz}");
@@ -4384,8 +3384,7 @@ fn a_cones_top_moved_past_a_hole_touching_its_rim_splits_their_vertex() {
         // floor's
         let b = make(turn);
         let o = order(&b);
-        offset_faces(&b, &o, &[top_of(&b, &o)], -8.0)
-            .unwrap_or_else(|e| panic!("turn {turn}: {e:?}"));
+        offset_faces(&b, &o, &[top_of(&b, &o)], -8.0).unwrap_or_else(|e| panic!("turn {turn}: {e:?}"));
         let want = frustum(42.0) - PI * 1.2 * 1.2 * 2.0;
         assert!(rel(volume(&b), want) < 1e-9, "turn {turn}: {}", volume(&b));
         if turn == 0.0 {
@@ -4404,7 +3403,7 @@ const PART_SCALE_FLOOR_MM: f64 = 1e-10;
 /// followed by a 2 mm lift. The volume is base area times mean height.
 #[test]
 fn transform_face_tilt_meets_the_kept_sides() {
-    use crate::history::{recorded_if_changed, Change, FaceOrigin, Made};
+    use crate::history::{Change, FaceOrigin, Made, recorded_if_changed};
     all_fixes();
     let b = make_box([0.0; 3], [10.0; 3]).unwrap();
     let mut o = order(&b);
@@ -4412,15 +3411,7 @@ fn transform_face_tilt_meets_the_kept_sides() {
     o.faces.rotate_left(1);
     let roof = top(&b, &o);
     let history = recorded_if_changed(&b, &o, Made::Local { moved: &[roof] }, || {
-        transform_face(
-            &b,
-            &o,
-            roof,
-            [0.0, 0.0, 2.0],
-            [0.0, 0.0, 10.0],
-            [1.0, 0.0, 0.0],
-            PI / 4.0,
-        )
+        transform_face(&b, &o, roof, [0.0, 0.0, 2.0], [0.0, 0.0, 10.0], [1.0, 0.0, 0.0], PI / 4.0)
     })
     .unwrap()
     .expect("the roof changed");
@@ -4453,21 +3444,10 @@ fn transform_face_tilt_meets_the_kept_sides() {
 fn transform_face_translates_a_bore_without_resizing_it() {
     all_fixes();
     let drill = make_cylinder([10.0, 10.0, -1.0], 2.0, 12.0).unwrap();
-    let b = crate::boolean::boolean(block(), drill, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(block(), drill, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&b);
     let wall = through(&b, &o, [10.0, 12.0, 5.0]);
-    assert!(transform_face(
-        &b,
-        &o,
-        wall,
-        [1.0, 0.0, 0.0],
-        [0.0; 3],
-        [0.0, 0.0, 1.0],
-        0.0
-    )
-    .unwrap());
+    assert!(transform_face(&b, &o, wall, [1.0, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 1.0], 0.0).unwrap());
     let (record, _) = b.to_record().unwrap();
     assert_eq!(record.faces.len(), 7);
     let (frame, radius) = record
@@ -4537,33 +3517,17 @@ fn a_bores_wall_moved_through_a_side_leaves_a_slot() {
             // x as it is along -x, mirrored in x = 30 along +x
             let mx = |x: f64| 30.0 + dir * (30.0 - x);
             let drill = make_cylinder([30.0, 20.0, 0.0], 5.0, 25.0).unwrap();
-            let b = crate::boolean::boolean(
-                make_box([0.0; 3], [60.0, 40.0, 25.0]).unwrap(),
-                drill,
-                crate::BooleanOp::Subtract,
-            )
-            .unwrap()
-            .unwrap();
+            let b = crate::boolean::boolean(make_box([0.0; 3], [60.0, 40.0, 25.0]).unwrap(), drill, crate::BooleanOp::Subtract).unwrap().unwrap();
             assert_eq!(b.counts().unwrap(), [7, 15, 10]);
-            b.transform(&[
-                [c, s, 0.0, 0.0],
-                [-s, c, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [far[0], far[1], far[2], 1.0],
-            ])
-            .unwrap();
+            b.transform(&[[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [far[0], far[1], far[2], 1.0]]).unwrap();
             let o = order(&b);
             let wall = through(&b, &o, placed([35.0, 20.0, 12.5]));
             let delta = turned([mx(d) - 30.0, 0.0, 0.0]);
-            transform_face(&b, &o, wall, delta, [0.0; 3], [0.0, 0.0, 1.0], 0.0)
-                .unwrap_or_else(|e| panic!("turn {turn} g {g} dir {dir}: {e:?}"));
+            transform_face(&b, &o, wall, delta, [0.0; 3], [0.0, 0.0, 1.0], 0.0).unwrap_or_else(|e| panic!("turn {turn} g {g} dir {dir}: {e:?}"));
             let disc = 25.0 * PI - (25.0 * det::acos(d / 5.0) - d * h);
             let want = 60.0 * 40.0 * 25.0 - 25.0 * disc;
             let got = volume(&b);
-            assert!(
-                rel(got, want) < 1e-9,
-                "turn {turn} g {g} dir {dir}: {got} vs {want}"
-            );
+            assert!(rel(got, want) < 1e-9, "turn {turn} g {g} dir {dir}: {got} vs {want}");
             let counts = if dir < 0.0 { [9, 21, 14] } else { [8, 18, 12] };
             assert_eq!(b.counts().unwrap(), counts, "turn {turn} g {g} dir {dir}");
             for ([x, y, z], wanted) in [
@@ -4575,20 +3539,12 @@ fn a_bores_wall_moved_through_a_side_leaves_a_slot() {
                 ([d + 6.0, 20.0, 12.5], crate::PointClass::Inside),
             ] {
                 let point = placed([mx(x), y, z]);
-                assert_eq!(
-                    b.classify_point(point).unwrap(),
-                    wanted,
-                    "turn {turn} g {g} dir {dir}: {point:?}"
-                );
+                assert_eq!(b.classify_point(point).unwrap(), wanted, "turn {turn} g {g} dir {dir}: {point:?}");
             }
             assert!(b.is_manifold_solid().unwrap());
             b.check_solid().unwrap();
             let report = b.check(crate::CheckLevel::All).unwrap();
-            assert_eq!(
-                report.failures, 0,
-                "turn {turn} g {g} dir {dir}: {}",
-                report.text
-            );
+            assert_eq!(report.failures, 0, "turn {turn} g {g} dir {dir}: {}", report.text);
             b.to_record().unwrap();
         }
     }
@@ -4607,29 +3563,12 @@ fn transform_face_retrims_two_tangent_step_rounds() {
         .unwrap()
         .unwrap();
         for point in [[15.0, 10.0, 5.0], [15.0, 20.0, 5.0]] {
-            blend(
-                &b,
-                Blend::Round,
-                &[edge_at(&b, point)],
-                &[5.0],
-                &[],
-                Corners::Filled,
-            )
-            .unwrap();
+            blend(&b, Blend::Round, &[edge_at(&b, point)], &[5.0], &[], Corners::Filled).unwrap();
         }
         let o = order(&b);
         let diagonal = 5.0 * det::sin(PI / 4.0);
         let convex = through(&b, &o, [20.0 - diagonal, 15.0 + diagonal, 5.0]);
-        assert!(transform_face(
-            &b,
-            &o,
-            convex,
-            [-d, 0.0, 0.0],
-            [0.0; 3],
-            [0.0, 0.0, 1.0],
-            0.0,
-        )
-        .unwrap());
+        assert!(transform_face(&b, &o, convex, [-d, 0.0, 0.0], [0.0; 3], [0.0, 0.0, 1.0], 0.0,).unwrap());
 
         // The seven-sided profile keeps both arcs, with one shared ruling and two end caps.
         assert_eq!(b.counts().unwrap(), [9, 21, 14], "moved {d}");
@@ -4681,29 +3620,21 @@ fn transform_face_retrims_two_tangent_step_rounds() {
         let alpha = det::acos(h / 5.0);
         let v = 5.0 * (750.0 + 25.0 * d + 50.0 * alpha + 30.0 * h - 2.0 * h * k);
         let measured = volume(&b);
-        assert!(
-            (measured - v).abs() <= tol * 50.0 * PI,
-            "moved {d}: volume {measured} against {v}"
-        );
+        assert!((measured - v).abs() <= tol * 50.0 * PI, "moved {d}: volume {measured} against {v}");
     }
 }
 
 #[test]
 fn transform_face_on_an_invariant_plane_preserves_topology_and_origins() {
-    use crate::history::{recorded, Change, FaceOrigin, Made};
+    use crate::history::{Change, FaceOrigin, Made, recorded};
     all_fixes();
     let b = block();
     let o = order(&b);
     let f = top(&b, &o);
     let before = b.to_smb(false).unwrap();
-    for (slide, spin) in [
-        ([0.0; 3], 0.0),
-        ([2.0, -4.0, 0.0], 0.0),
-        ([0.0; 3], PI / 4.0),
-    ] {
+    for (slide, spin) in [([0.0; 3], 0.0), ([2.0, -4.0, 0.0], 0.0), ([0.0; 3], PI / 4.0)] {
         let h = recorded(&b, &o, Made::Plain, || {
-            let changed =
-                transform_face(&b, &o, f, slide, [4.0, 5.0, 10.0], [0.0, 0.0, 1.0], spin)?;
+            let changed = transform_face(&b, &o, f, slide, [4.0, 5.0, 10.0], [0.0, 0.0, 1.0], spin)?;
             assert!(!changed);
             Ok(())
         })
@@ -4723,30 +3654,20 @@ fn transform_face_on_an_invariant_plane_preserves_topology_and_origins() {
 
 #[test]
 fn transform_face_slide_along_an_oblique_plane_is_exact() {
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     all_fixes();
     let a = [1000.0, 0.0, 0.0];
     let b = [1010.0, 10.0, 0.0];
     let c = [1000.0, 10.0, 0.0];
     let profile = [(a, b), (b, c), (c, a)].map(|(start, end)| Curve::Line { start, end });
-    let prism = extrude(
-        &profile,
-        [0.0, 0.0, 1.0],
-        10.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let prism = extrude(&profile, [0.0, 0.0, 1.0], 10.0, 0.0, DraftCorner::Curvature, true).unwrap();
     let o = order(&prism);
     let diagonal = through(&prism, &o, [1005.0, 5.0, 5.0]);
     // The sweep reconstructs a segment endpoint from its direction and length.
     // Use the stored plane's tangent, not its nominal (1,1,0) direction.
     let slide = {
         let brep = prism.lock();
-        let surface = solidcore::topology::face::p2::surface(&brep, o.faces[diagonal])
-            .unwrap()
-            .unwrap();
+        let surface = solidcore::topology::face::p2::surface(&brep, o.faces[diagonal]).unwrap().unwrap();
         let solidcore::surface::surface::SurfaceKind::Plane(plane) = surface.kind() else {
             panic!("the diagonal wall must be a plane");
         };
@@ -4756,11 +3677,7 @@ fn transform_face_slide_along_an_oblique_plane_is_exact() {
         let d = u * 0.125; // exact binary scaling
         let origin = frame.origin();
         let rounded = (origin + d) - origin;
-        assert_ne!(
-            rounded.x * d.y,
-            rounded.y * d.x,
-            "rounding must break tangency"
-        );
+        assert_ne!(rounded.x * d.y, rounded.y * d.x, "rounding must break tangency");
         d.to_array()
     };
     let before = prism.to_smb(false).unwrap();
@@ -4775,17 +3692,9 @@ fn transform_face_refuses_an_inverted_box_and_restores_its_input() {
     let o = order(&b);
     let f = top(&b, &o);
     let before = b.to_smb(false).unwrap();
-    let reason =
-        transform_face(&b, &o, f, [0.0, 0.0, -11.0], [0.0; 3], [0.0, 0.0, 1.0], 0.0).unwrap_err();
+    let reason = transform_face(&b, &o, f, [0.0, 0.0, -11.0], [0.0; 3], [0.0, 0.0, 1.0], 0.0).unwrap_err();
     assert!(
-        matches!(
-            reason,
-            Error::OffsetRefused { .. }
-                | Error::NotSolidBecause(_)
-                | Error::NoRoom
-                | Error::WallsTouch
-                | Error::Refused { .. }
-        ),
+        matches!(reason, Error::OffsetRefused { .. } | Error::NotSolidBecause(_) | Error::NoRoom | Error::WallsTouch | Error::Refused { .. }),
         "inverting the top must give a geometric refusal, not {reason}"
     );
     assert_eq!(b.to_smb(false).unwrap(), before);
@@ -4808,10 +3717,7 @@ fn transform_face_checks_inputs_before_accepting_identity() {
         (f, [f64::NAN; 3], [0.0; 3], z, 0.0),
         (f, [0.0; 3], [0.0; 3], z, f64::NAN),
     ] {
-        assert_eq!(
-            transform_face(&b, &o, face, delta, origin, axis, angle),
-            Err(Error::Argument)
-        );
+        assert_eq!(transform_face(&b, &o, face, delta, origin, axis, angle), Err(Error::Argument));
     }
     let sheet = plate();
     assert!(transform_face(&sheet, &order(&sheet), 0, [0.0; 3], [0.0; 3], z, 0.0).is_err());
@@ -4830,23 +3736,13 @@ fn posts_with_rounded_tops() -> Body {
         // each post's side one face, as the reporter's extrusion makes it
         let post = make_cylinder([0.0; 3], 10.0, 10.0).unwrap();
         let (co, s) = (-sx * FRAC_1_SQRT_2, -sy * FRAC_1_SQRT_2);
-        post.transform(&[
-            [co, s, 0.0, 0.0],
-            [-s, co, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [sx * a, sy * c, 0.0, 1.0],
-        ])
-        .unwrap();
-        b = crate::boolean::boolean(b, post, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        post.transform(&[[co, s, 0.0, 0.0], [-s, co, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [sx * a, sy * c, 0.0, 1.0]]).unwrap();
+        b = crate::boolean::boolean(b, post, crate::BooleanOp::Union).unwrap().unwrap();
     }
     // each post's top edge, through its point outward on the diagonal
     let h = 10.0 * FRAC_1_SQRT_2;
-    let rims: Vec<usize> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
-        .iter()
-        .map(|&(sx, sy)| edge_at(&b, [sx * (a + h), sy * (c + h), 10.0]))
-        .collect();
+    let rims: Vec<usize> =
+        [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().map(|&(sx, sy)| edge_at(&b, [sx * (a + h), sy * (c + h), 10.0])).collect();
     blend(&b, Blend::Round, &rims, &[6.0], &[], Corners::Filled).unwrap();
     b
 }
@@ -4886,11 +3782,7 @@ fn a_box_whose_posts_have_rounded_tops_shells() {
             // each end of the round's edge along the post top's offset: the record's vertex
             // nearest the closed form, within its own tolerance of it, and the body's vertex
             // there
-            let ends = [
-                [sx * (a - t), sy * (c - along), 10.0 - t],
-                [sx * (a - along), sy * (c - t), 10.0 - t],
-            ]
-            .map(|[x, y, z]| {
+            let ends = [[sx * (a - t), sy * (c - along), 10.0 - t], [sx * (a - along), sy * (c - t), 10.0 - t]].map(|[x, y, z]| {
                 let want = Point3::new(x, y, z);
                 let (i, near) = (0..record.vertices.len())
                     .map(|i| {
@@ -4900,10 +3792,7 @@ fn a_box_whose_posts_have_rounded_tops_shells() {
                     })
                     .fold((0, f64::INFINITY), |m, x| if x.1 < m.1 { x } else { m });
                 let tol = record.vertices[i].tolerance;
-                assert!(
-                    near <= tol,
-                    "t {t}: no vertex at {want:?} ({near}, tolerance {tol})"
-                );
+                assert!(near <= tol, "t {t}: no vertex at {want:?} ({near}, tolerance {tol})");
                 let id = *brep
                     .vertex_list()
                     .iter()
@@ -4939,11 +3828,7 @@ fn a_box_whose_posts_have_rounded_tops_shells() {
             for (_, v) in ends {
                 assert!(vertex_on_edge(&k, &brep, v, arc).unwrap(), "t {t}");
             }
-            assert!(
-                on <= joined.tolerance,
-                "t {t}: no edge through {mid:?} ({on}, tolerance {})",
-                joined.tolerance
-            );
+            assert!(on <= joined.tolerance, "t {t}: no edge through {mid:?} ({on}, tolerance {})", joined.tolerance);
         }
     }
 }
@@ -4955,31 +3840,19 @@ fn split_at_height(body: &Body, at: [f64; 3], height: f64) -> Body {
 }
 
 /// `body` with its face through `at` split by the plane through `origin` along `u` and `v`.
-fn split_by_plane(
-    body: &Body,
-    at: [f64; 3],
-    (origin, u, v): ([f64; 3], [f64; 3], [f64; 3]),
-) -> Body {
+fn split_by_plane(body: &Body, at: [f64; 3], (origin, u, v): ([f64; 3], [f64; 3], [f64; 3])) -> Body {
     let o = order(body);
     let tool = crate::split::Tool {
-        surface: solidcore_record::brep::Surface::Plane {
-            origin,
-            u_axis: u,
-            v_axis: v,
-        },
+        surface: solidcore_record::brep::Surface::Plane { origin, u_axis: u, v_axis: v },
         domain: [[-200.0, 200.0], [-200.0, 200.0]],
     };
-    let (split, _) = crate::split::split_faces(body, &o, &[through(body, &o, at)], &[tool])
-        .unwrap()
-        .unwrap();
+    let (split, _) = crate::split::split_faces(body, &o, &[through(body, &o, at)], &[tool]).unwrap().unwrap();
     split
 }
 
 /// The record index (through `o`) of the one face of `b` through `p`.
 fn through(b: &Body, o: &Order, p: [f64; 3]) -> usize {
-    let hits: Vec<usize> = (0..o.faces.len())
-        .filter(|&i| b.face_distances(o, i, &[p]).unwrap()[0].is_some_and(|d| d < 1e-9))
-        .collect();
+    let hits: Vec<usize> = (0..o.faces.len()).filter(|&i| b.face_distances(o, i, &[p]).unwrap()[0].is_some_and(|d| d < 1e-9)).collect();
     assert_eq!(hits.len(), 1, "faces through {p:?}: {hits:?}");
     hits[0]
 }
@@ -5009,11 +3882,7 @@ fn moved_to(b: &Body, points: &[[f64; 3]], d: f64, expected: f64, counts: [usize
 #[test]
 fn half_a_cylinders_side_moves_out_over_a_step() {
     all_fixes();
-    let b = split_at_height(
-        &make_cylinder([0.0; 3], 50.0, 100.0).unwrap(),
-        [50.0, 0.0, 25.0],
-        50.0,
-    );
+    let b = split_at_height(&make_cylinder([0.0; 3], 50.0, 100.0).unwrap(), [50.0, 0.0, 25.0], 50.0);
     let v = PI * 2500.0 * 100.0 + PI * (54.0 * 54.0 - 2500.0) * 50.0;
     moved_to(&b, &[[50.0, 0.0, 75.0]], 4.0, v, [5, 7, 4]);
 }
@@ -5031,16 +3900,8 @@ fn half_a_cylinders_side_moves_out_over_a_step() {
 #[test]
 fn a_cylinders_whole_band_moves_out_beside_its_split_kept_halves() {
     all_fixes();
-    let halves = split_at_height(
-        &make_cylinder([0.0; 3], 50.0, 100.0).unwrap(),
-        [50.0, 0.0, 25.0],
-        50.0,
-    );
-    let b = split_by_plane(
-        &halves,
-        [-50.0, 0.0, 75.0],
-        ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
-    );
+    let halves = split_at_height(&make_cylinder([0.0; 3], 50.0, 100.0).unwrap(), [50.0, 0.0, 25.0], 50.0);
+    let b = split_by_plane(&halves, [-50.0, 0.0, 75.0], ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]));
     let v = PI * 2500.0 * 50.0 + PI * 2916.0 * 50.0;
     moved_to(&b, &[[50.0, 0.0, 25.0]], 4.0, v, [9, 17, 10]);
 }
@@ -5050,11 +3911,7 @@ fn a_cylinders_whole_band_moves_out_beside_its_split_kept_halves() {
 #[test]
 fn both_halves_of_a_cylinders_side_move_out_as_one() {
     all_fixes();
-    let b = split_at_height(
-        &make_cylinder([0.0; 3], 50.0, 100.0).unwrap(),
-        [50.0, 0.0, 25.0],
-        50.0,
-    );
+    let b = split_at_height(&make_cylinder([0.0; 3], 50.0, 100.0).unwrap(), [50.0, 0.0, 25.0], 50.0);
     let both = [[50.0, 0.0, 25.0], [50.0, 0.0, 75.0]];
     moved_to(&b, &both, 4.0, PI * 2916.0 * 100.0, [4, 5, 3]);
 }
@@ -5064,13 +3921,7 @@ fn both_halves_of_a_cylinders_side_move_out_as_one() {
 /// each, its faces at 45° between the floor and the wall).
 fn chamfered_pocket(edges: &[([f64; 3], f64)]) -> Body {
     let pocket = make_box([30.0, 30.0, 30.0], [340.0, 240.0, 200.0]).unwrap();
-    let b = crate::boolean::boolean(
-        make_box([0.0; 3], [400.0, 300.0, 150.0]).unwrap(),
-        pocket,
-        crate::BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
+    let b = crate::boolean::boolean(make_box([0.0; 3], [400.0, 300.0, 150.0]).unwrap(), pocket, crate::BooleanOp::Subtract).unwrap().unwrap();
     let picked: Vec<usize> = edges.iter().map(|&(p, _)| edge_at(&b, p)).collect();
     let sizes: Vec<f64> = edges.iter().map(|&(_, c)| c).collect();
     blend(&b, Blend::Chamfer, &picked, &sizes, &[], Corners::Filled).unwrap();
@@ -5091,19 +3942,8 @@ const RAISED_POCKET: f64 = 400.0 * 300.0 * 150.0 - 340.0 * 240.0 * 100.0;
 #[test]
 fn a_pocket_floor_raised_past_its_chamfers_consumes_them() {
     all_fixes();
-    let b = chamfered_pocket(&[
-        ([200.0, 30.0, 30.0], 10.0),
-        ([200.0, 270.0, 30.0], 10.0),
-        ([30.0, 150.0, 30.0], 10.0),
-        ([370.0, 150.0, 30.0], 10.0),
-    ]);
-    moved_to(
-        &b,
-        &[[200.0, 150.0, 30.0]],
-        20.0,
-        RAISED_POCKET,
-        [11, 24, 16],
-    );
+    let b = chamfered_pocket(&[([200.0, 30.0, 30.0], 10.0), ([200.0, 270.0, 30.0], 10.0), ([30.0, 150.0, 30.0], 10.0), ([370.0, 150.0, 30.0], 10.0)]);
+    moved_to(&b, &[[200.0, 150.0, 30.0]], 20.0, RAISED_POCKET, [11, 24, 16]);
 }
 
 /// One floor edge chamfered 10, its chamfer ending on the two upright walls beside it, and
@@ -5112,13 +3952,7 @@ fn a_pocket_floor_raised_past_its_chamfers_consumes_them() {
 fn a_pocket_floor_raised_past_one_chamfered_edge_consumes_the_chamfer() {
     all_fixes();
     let b = chamfered_pocket(&[([200.0, 30.0, 30.0], 10.0)]);
-    moved_to(
-        &b,
-        &[[200.0, 150.0, 30.0]],
-        20.0,
-        RAISED_POCKET,
-        [11, 24, 16],
-    );
+    moved_to(&b, &[[200.0, 150.0, 30.0]], 20.0, RAISED_POCKET, [11, 24, 16]);
 }
 
 /// Two opposite floor edges chamfered 5 and 10 and the floor raised 20: the chamfer of 5
@@ -5127,13 +3961,7 @@ fn a_pocket_floor_raised_past_one_chamfered_edge_consumes_the_chamfer() {
 fn a_pocket_floor_raised_past_two_chamfers_of_different_sizes_consumes_both() {
     all_fixes();
     let b = chamfered_pocket(&[([200.0, 30.0, 30.0], 5.0), ([200.0, 270.0, 30.0], 10.0)]);
-    moved_to(
-        &b,
-        &[[200.0, 150.0, 30.0]],
-        20.0,
-        RAISED_POCKET,
-        [11, 24, 16],
-    );
+    moved_to(&b, &[[200.0, 150.0, 30.0]], 20.0, RAISED_POCKET, [11, 24, 16]);
 }
 
 /// A block 30 x 20 x 20 with its four top edges chamfered 5 and its top lowered 10: the
@@ -5144,12 +3972,7 @@ fn a_pocket_floor_raised_past_two_chamfers_of_different_sizes_consumes_both() {
 fn a_block_top_lowered_past_its_chamfers_cuts_them_away() {
     all_fixes();
     let b = make_box([0.0; 3], [30.0, 20.0, 20.0]).unwrap();
-    let rims = [
-        [15.0, 0.0, 20.0],
-        [15.0, 20.0, 20.0],
-        [0.0, 10.0, 20.0],
-        [30.0, 10.0, 20.0],
-    ];
+    let rims = [[15.0, 0.0, 20.0], [15.0, 20.0, 20.0], [0.0, 10.0, 20.0], [30.0, 10.0, 20.0]];
     let picked: Vec<usize> = rims.iter().map(|&p| edge_at(&b, p)).collect();
     blend(&b, Blend::Chamfer, &picked, &[5.0; 4], &[], Corners::Filled).unwrap();
     moved_to(&b, &[[15.0, 10.0, 20.0]], -10.0, 6000.0, [6, 12, 8]);
@@ -5190,12 +4013,7 @@ fn a_step_raised_past_its_upper_top_never_carries_the_upper_top() {
 #[test]
 fn a_pocket_floor_raised_past_its_chamfers_and_its_rim_never_carries_the_top() {
     all_fixes();
-    let b = chamfered_pocket(&[
-        ([200.0, 30.0, 30.0], 10.0),
-        ([200.0, 270.0, 30.0], 10.0),
-        ([30.0, 150.0, 30.0], 10.0),
-        ([370.0, 150.0, 30.0], 10.0),
-    ]);
+    let b = chamfered_pocket(&[([200.0, 30.0, 30.0], 10.0), ([200.0, 270.0, 30.0], 10.0), ([30.0, 150.0, 30.0], 10.0), ([370.0, 150.0, 30.0], 10.0)]);
     let o = order(&b);
     let floor = through(&b, &o, [200.0, 150.0, 30.0]);
     if offset_faces(&b, &o, &[floor], 130.0).is_ok() {
@@ -5224,34 +4042,13 @@ fn a_pocket_floor_and_a_step_raised_together_never_carry_the_upper_top() {
     )
     .unwrap()
     .unwrap();
-    let b = crate::boolean::boolean(
-        stepped,
-        make_box([30.0, 30.0, 30.0], [340.0, 240.0, 200.0]).unwrap(),
-        crate::BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
-    let floor_edges = [
-        [200.0, 30.0, 30.0],
-        [200.0, 270.0, 30.0],
-        [30.0, 150.0, 30.0],
-        [370.0, 150.0, 30.0],
-    ];
+    let b =
+        crate::boolean::boolean(stepped, make_box([30.0, 30.0, 30.0], [340.0, 240.0, 200.0]).unwrap(), crate::BooleanOp::Subtract).unwrap().unwrap();
+    let floor_edges = [[200.0, 30.0, 30.0], [200.0, 270.0, 30.0], [30.0, 150.0, 30.0], [370.0, 150.0, 30.0]];
     let picked: Vec<usize> = floor_edges.iter().map(|&p| edge_at(&b, p)).collect();
-    blend(
-        &b,
-        Blend::Chamfer,
-        &picked,
-        &[10.0; 4],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&b, Blend::Chamfer, &picked, &[10.0; 4], &[], Corners::Filled).unwrap();
     let o = order(&b);
-    let mut faces = vec![
-        through(&b, &o, [200.0, 150.0, 30.0]),
-        through(&b, &o, [7.0, 150.0, 140.0]),
-    ];
+    let mut faces = vec![through(&b, &o, [200.0, 150.0, 30.0]), through(&b, &o, [7.0, 150.0, 140.0])];
     faces.sort_unstable();
     if offset_faces(&b, &o, &faces, 15.0).is_ok() {
         let measured = volume(&b);
@@ -5270,12 +4067,7 @@ fn a_pocket_floor_and_a_step_raised_together_never_carry_the_upper_top() {
 #[test]
 fn a_pocket_floor_raised_short_of_its_chamfers_keeps_them_shorter() {
     all_fixes();
-    let b = chamfered_pocket(&[
-        ([200.0, 30.0, 30.0], 10.0),
-        ([200.0, 270.0, 30.0], 10.0),
-        ([30.0, 150.0, 30.0], 10.0),
-        ([370.0, 150.0, 30.0], 10.0),
-    ]);
+    let b = chamfered_pocket(&[([200.0, 30.0, 30.0], 10.0), ([200.0, 270.0, 30.0], 10.0), ([30.0, 150.0, 30.0], 10.0), ([370.0, 150.0, 30.0], 10.0)]);
     let t = 4.0;
     let ring = t * t / 2.0 * (2.0 * (340.0 + 240.0) - 8.0 * t / 3.0);
     let v = 400.0 * 300.0 * 150.0 - 340.0 * 240.0 * 114.0 + ring;
@@ -5291,11 +4083,7 @@ fn a_pocket_floor_raised_short_of_its_chamfers_keeps_them_shorter() {
 #[test]
 fn a_spheres_cap_moves_out_over_a_step() {
     all_fixes();
-    let b = split_at_height(
-        &make_sphere([0.0; 3], 50.0).unwrap(),
-        [0.0, 0.0, 50.0],
-        20.0,
-    );
+    let b = split_at_height(&make_sphere([0.0; 3], 50.0).unwrap(), [0.0, 0.0, 50.0], 20.0);
     let v = 4.0 * PI / 3.0 * 125_000.0 + 2.0 * PI / 3.0 * (157_464.0 - 125_000.0) * 0.6;
     moved_to(&b, &[[0.0, 0.0, 50.0]], 4.0, v, [4, 8, 6]);
 }
@@ -5305,9 +4093,7 @@ fn a_spheres_cap_moves_out_over_a_step() {
 fn cut_ball() -> Body {
     let ball = make_sphere([0.0; 3], 50.0).unwrap();
     let above = make_box([-60.0, -60.0, 30.0], [120.0, 120.0, 40.0]).unwrap();
-    crate::boolean::boolean(ball, above, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(ball, above, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// The cut ball's cap moved out 10, to z = 40, still meets the sphere: the ball below
@@ -5334,10 +4120,7 @@ fn a_cut_balls_cap_moved_past_the_sphere_is_refused_with_the_room() {
     let cap = through(&b, &o, [0.0, 0.0, 30.0]);
     let before = volume(&b);
     match offset_faces(&b, &o, &[cap], 25.0) {
-        Err(Error::OffsetRefused {
-            face,
-            why: crate::OffsetRefusal::PastSide { largest },
-        }) => {
+        Err(Error::OffsetRefused { face, why: crate::OffsetRefusal::PastSide { largest } }) => {
             assert_eq!(face, Some(cap));
             assert!((largest - 20.0).abs() < 1e-9, "{largest}");
         }
@@ -5359,17 +4142,12 @@ fn a_cones_top_moved_past_its_rim_notch_is_refused_with_the_room() {
             let [x, y, z] = at;
             let cone = crate::make_cone(at, base, top, 50.0).unwrap();
             let notch = make_cylinder([x, y + top, z + 40.0], 1.2, 10.0).unwrap();
-            let b = crate::boolean::boolean(cone, notch, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            let b = crate::boolean::boolean(cone, notch, crate::BooleanOp::Subtract).unwrap().unwrap();
             let o = order(&b);
             let face = through(&b, &o, [x, y, z + 50.0]);
             for d in [4.0, 4.001, 8.0] {
                 match offset_faces(&b, &o, &[face], way * d) {
-                    Err(Error::OffsetRefused {
-                        face: named,
-                        why: crate::OffsetRefusal::PastSide { largest },
-                    }) => {
+                    Err(Error::OffsetRefused { face: named, why: crate::OffsetRefusal::PastSide { largest } }) => {
                         assert_eq!(named, Some(face));
                         assert!((largest - 4.0).abs() < 1e-9, "{largest}");
                     }
@@ -5387,18 +4165,10 @@ fn half_ball(poles_on_rim: bool) -> Body {
     let ball = make_sphere([0.0; 3], 10.0).unwrap();
     if !poles_on_rim {
         // z goes to x, x to -z: a rotation (determinant +1) about y
-        ball.transform(&[
-            [0.0, 0.0, -1.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ])
-        .unwrap();
+        ball.transform(&[[0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
     }
     let left = make_box([-11.0, -11.0, -11.0], [11.0, 22.0, 22.0]).unwrap();
-    crate::boolean::boolean(ball, left, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(ball, left, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// The half ball's flat face moved out 0.5 is the ball cut at x = -0.5, whichever way its poles
@@ -5414,8 +4184,7 @@ fn a_half_balls_flat_face_moves_out_with_its_poles_on_the_rim() {
         let o = order(&b);
         let flat = through(&b, &o, [0.0, 1.0, 1.0]);
         let [faces, ..] = b.counts().unwrap();
-        offset_faces(&b, &o, &[flat], 0.5)
-            .unwrap_or_else(|e| panic!("poles on the rim {poles_on_rim}: {e:?}"));
+        offset_faces(&b, &o, &[flat], 0.5).unwrap_or_else(|e| panic!("poles on the rim {poles_on_rim}: {e:?}"));
         // the move keeps every face, and the result is one closed surface without a handle:
         // V - E + F = 2
         let [f, e, v] = b.counts().unwrap();
@@ -5423,14 +4192,9 @@ fn a_half_balls_flat_face_moves_out_with_its_poles_on_the_rim() {
         assert_eq!(v + f, e + 2, "poles on the rim {poles_on_rim}: {f} {e} {v}");
         // the flat face is the disc at x = -0.5
         let o = order(&b);
-        face(&b, &o, |bx| {
-            (bx.min().x + 0.5).abs() < 1e-9 && (bx.max().x + 0.5).abs() < 1e-9
-        });
+        face(&b, &o, |bx| (bx.min().x + 0.5).abs() < 1e-9 && (bx.max().x + 0.5).abs() < 1e-9);
         let measured = volume(&b);
-        assert!(
-            rel(measured, expected) < 1e-9,
-            "poles on the rim {poles_on_rim}: {measured} vs {expected}"
-        );
+        assert!(rel(measured, expected) < 1e-9, "poles on the rim {poles_on_rim}: {measured} vs {expected}");
         assert!(b.is_manifold_solid().unwrap());
         b.check_solid().unwrap();
         let report = b.check(crate::CheckLevel::All).unwrap();
@@ -5448,18 +4212,9 @@ fn a_half_balls_flat_face_moves_out_with_its_poles_on_the_rim() {
 #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
 fn half_a_cones_side_moves_out_over_a_step() {
     all_fixes();
-    let b = split_at_height(
-        &crate::make_cone([0.0; 3], 50.0, 30.0, 100.0).unwrap(),
-        [45.0, 0.0, 25.0],
-        50.0,
-    );
+    let b = split_at_height(&crate::make_cone([0.0; 3], 50.0, 30.0, 100.0).unwrap(), [45.0, 0.0, 25.0], 50.0);
     let w = 1.04_f64.sqrt();
-    let region = [
-        (40.0, 50.0),
-        (40.0 + 4.0 / w, 50.0 + 0.8 / w),
-        (30.0 + 4.0 * w, 100.0),
-        (30.0, 100.0),
-    ];
+    let region = [(40.0, 50.0), (40.0 + 4.0 / w, 50.0 + 0.8 / w), (30.0 + 4.0 * w, 100.0), (30.0, 100.0)];
     // ∫∫ r dr dz over the polygon, by Green's theorem
     let moment: f64 = (0..4)
         .map(|i| {
@@ -5480,11 +4235,7 @@ fn half_a_cones_side_moves_out_over_a_step() {
 #[test]
 fn half_a_cylinders_side_split_along_its_rulings_moves_out_over_steps() {
     all_fixes();
-    let b = split_by_plane(
-        &make_cylinder([0.0; 3], 50.0, 100.0).unwrap(),
-        [0.0, 50.0, 50.0],
-        ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
-    );
+    let b = split_by_plane(&make_cylinder([0.0; 3], 50.0, 100.0).unwrap(), [0.0, 50.0, 50.0], ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]));
     let v = PI * 2500.0 * 100.0 + PI / 2.0 * (54.0 * 54.0 - 2500.0) * 100.0;
     // on either side of the side's seam, at x = 50
     let half = [[30.0, 40.0, 50.0], [30.0, -40.0, 50.0]];
@@ -5497,11 +4248,7 @@ fn half_a_cylinders_side_split_along_its_rulings_moves_out_over_steps() {
 #[test]
 fn half_a_cylinders_side_moves_in_under_a_step() {
     all_fixes();
-    let b = split_at_height(
-        &make_cylinder([0.0; 3], 50.0, 100.0).unwrap(),
-        [50.0, 0.0, 25.0],
-        50.0,
-    );
+    let b = split_at_height(&make_cylinder([0.0; 3], 50.0, 100.0).unwrap(), [50.0, 0.0, 25.0], 50.0);
     let v = PI * 2500.0 * 100.0 - PI * (2500.0 - 46.0 * 46.0) * 50.0;
     moved_to(&b, &[[50.0, 0.0, 75.0]], -4.0, v, [5, 7, 4]);
 }
@@ -5511,12 +4258,7 @@ fn half_a_cylinders_side_moves_in_under_a_step() {
 /// of the top to a corner of the sides at z = 12.
 fn block_with_four_top_rounds() -> Body {
     let b = make_box([-50.0, -30.0, 0.0], [100.0, 60.0, 40.0]).unwrap();
-    let edges = [
-        edge_at(&b, [-50.0, 0.0, 40.0]),
-        edge_at(&b, [0.0, -30.0, 40.0]),
-        edge_at(&b, [50.0, 0.0, 40.0]),
-        edge_at(&b, [0.0, 30.0, 40.0]),
-    ];
+    let edges = [edge_at(&b, [-50.0, 0.0, 40.0]), edge_at(&b, [0.0, -30.0, 40.0]), edge_at(&b, [50.0, 0.0, 40.0]), edge_at(&b, [0.0, 30.0, 40.0])];
     blend(&b, Blend::Round, &edges, &[28.0; 4], &[], Corners::Filled).unwrap();
     b
 }
@@ -5531,16 +4273,8 @@ fn block_with_four_top_rounds() -> Body {
 fn four_rounds_volume(r: f64) -> f64 {
     let section = |z: f64| {
         let s = (784.0 - (z - 12.0) * (z - 12.0)).max(0.0).sqrt();
-        let (x, yp) = if z <= 12.0 {
-            (50.0, 30.0)
-        } else {
-            (22.0 + s, 2.0 + s)
-        };
-        let ym = if z <= 40.0 - r {
-            30.0
-        } else {
-            30.0 - r + (r * r - (z - 40.0 + r) * (z - 40.0 + r)).max(0.0).sqrt()
-        };
+        let (x, yp) = if z <= 12.0 { (50.0, 30.0) } else { (22.0 + s, 2.0 + s) };
+        let ym = if z <= 40.0 - r { 30.0 } else { 30.0 - r + (r * r - (z - 40.0 + r) * (z - 40.0 + r)).max(0.0).sqrt() };
         2.0 * x * (yp + ym)
     };
     let (low, high) = (12.0_f64.min(40.0 - r), 12.0_f64.max(40.0 - r));
@@ -5597,9 +4331,7 @@ fn a_picked_round_on_a_body_read_from_its_record_changes_its_radius_the_same() {
 fn l_prism_with_a_concave_fillet() -> Body {
     let block = make_box([0.0; 3], [100.0, 60.0, 40.0]).unwrap();
     let corner = make_box([-1.0, 30.0, 20.0], [102.0, 31.0, 21.0]).unwrap();
-    let b = crate::boolean::boolean(block, corner, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(block, corner, crate::BooleanOp::Subtract).unwrap().unwrap();
     let edge = edge_at(&b, [50.0, 30.0, 20.0]);
     blend(&b, Blend::Round, &[edge], &[10.0], &[], Corners::Filled).unwrap();
     b
@@ -5633,13 +4365,7 @@ fn a_picked_concave_fillet_changes_its_radius_with_the_move_and_stays_tangent() 
     assert_eq!(b.counts().unwrap(), [9, 21, 14]);
     for (d, r) in [(2.0, 12.0), (-2.0, 8.0)] {
         let b = l_prism_with_a_concave_fillet();
-        moved_to(
-            &b,
-            &[on_the_concave_fillet()],
-            d,
-            l_prism_volume(100.0, r),
-            [9, 21, 14],
-        );
+        moved_to(&b, &[on_the_concave_fillet()], d, l_prism_volume(100.0, r), [9, 21, 14]);
     }
 }
 
@@ -5652,13 +4378,7 @@ fn a_picked_fillet_and_the_end_it_ends_on_move_together() {
     all_fixes();
     let b = l_prism_with_a_concave_fillet();
     let end = [100.0, 10.0, 10.0];
-    moved_to(
-        &b,
-        &[on_the_concave_fillet(), end],
-        2.0,
-        l_prism_volume(102.0, 12.0),
-        [9, 21, 14],
-    );
+    moved_to(&b, &[on_the_concave_fillet(), end], 2.0, l_prism_volume(102.0, 12.0), [9, 21, 14]);
 }
 
 /// A round picked with both faces it rolls on moves as a face, as an outside Shell moves
@@ -5672,13 +4392,7 @@ fn a_picked_fillet_moves_with_both_faces_it_rolls_on_about_its_own_axis() {
     all_fixes();
     let b = l_prism_with_a_concave_fillet();
     let (step, wall) = ([50.0, 50.0, 20.0], [50.0, 30.0, 35.0]);
-    moved_to(
-        &b,
-        &[on_the_concave_fillet(), step, wall],
-        2.0,
-        100.0 * (60.0 * 40.0 - 28.0 * 18.0 + (1.0 - PI / 4.0) * 8.0 * 8.0),
-        [9, 21, 14],
-    );
+    moved_to(&b, &[on_the_concave_fillet(), step, wall], 2.0, 100.0 * (60.0 * 40.0 - 28.0 * 18.0 + (1.0 - PI / 4.0) * 8.0 * 8.0), [9, 21, 14]);
 }
 
 /// A picked round whose new radius would be zero is refused as an offset that collapses,
@@ -5692,10 +4406,7 @@ fn a_picked_fillet_moved_by_its_radius_is_refused() {
     let o = order(&b);
     let f = through(&b, &o, on_the_concave_fillet());
     match offset_faces(&b, &o, &[f], -10.0) {
-        Err(Error::OffsetRefused {
-            face: Some(named),
-            why: crate::OffsetRefusal::Collapses { distance, radius },
-        }) => {
+        Err(Error::OffsetRefused { face: Some(named), why: crate::OffsetRefusal::Collapses { distance, radius } }) => {
             assert_eq!(named, f);
             assert_eq!(distance, -10.0);
             assert!((radius - 10.0).abs() < 1e-9, "{radius}");
@@ -5720,9 +4431,7 @@ fn l_prism_with_a_pad_on_its_top_round() -> Body {
     let edge = edge_at(&b, [50.0, 0.0, 40.0]);
     blend(&b, Blend::Round, &[edge], &[4.0], &[], Corners::Filled).unwrap();
     let pad = make_box([40.0, 1.0, 40.0], [20.0, 9.0, 5.0]).unwrap();
-    crate::boolean::boolean(b, pad, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(b, pad, crate::BooleanOp::Union).unwrap().unwrap()
 }
 
 /// A pick of a round beside a moved face that a pad stands on: the pad comes off before the
@@ -5737,20 +4446,12 @@ fn l_prism_with_a_pad_on_its_top_round() -> Body {
 fn a_picked_fillet_moves_with_a_top_a_pad_stands_on_over_its_round() {
     all_fixes();
     let top = [20.0, 20.0, 40.0];
-    let before =
-        100.0 * (60.0 * 40.0 - 30.0 * 20.0 + (1.0 - PI / 4.0) * (100.0 - 16.0)) + 20.0 * 9.0 * 5.0;
+    let before = 100.0 * (60.0 * 40.0 - 30.0 * 20.0 + (1.0 - PI / 4.0) * (100.0 - 16.0)) + 20.0 * 9.0 * 5.0;
     let b = l_prism_with_a_pad_on_its_top_round();
     assert!(rel(volume(&b), before) < 1e-9, "{} vs {before}", volume(&b));
     assert_eq!(b.counts().unwrap(), [16, 40, 26]);
-    let after =
-        100.0 * (60.0 * 42.0 - 30.0 * 22.0 + (1.0 - PI / 4.0) * (144.0 - 16.0)) + 20.0 * 9.0 * 3.0;
-    moved_to(
-        &b,
-        &[top, on_the_concave_fillet()],
-        2.0,
-        after,
-        [16, 40, 26],
-    );
+    let after = 100.0 * (60.0 * 42.0 - 30.0 * 22.0 + (1.0 - PI / 4.0) * (144.0 - 16.0)) + 20.0 * 9.0 * 3.0;
+    moved_to(&b, &[top, on_the_concave_fillet()], 2.0, after, [16, 40, 26]);
 }
 
 /// A picked blend that is no clean round moves as a face, as it did before rounds were
@@ -5776,13 +4477,7 @@ fn a_picked_blend_that_cannot_be_put_back_moves_as_a_face() {
     assert!(rel(volume(&b), l_prism_volume(100.0, 10.0)) < 1e-9);
     assert_eq!(b.counts().unwrap(), [10, 24, 16]);
     let section = 60.0 * 40.0 - 30.0 * 20.0 + 100.0 - 16.0 * PI;
-    moved_to(
-        &b,
-        &[on_the_concave_fillet()],
-        2.0,
-        100.0 * section,
-        [13, 32, 21],
-    );
+    moved_to(&b, &[on_the_concave_fillet()], 2.0, 100.0 * section, [13, 32, 21]);
 }
 
 /// A cylinder's side split along its rulings (a round stored as two halves, the half at
@@ -5791,11 +4486,7 @@ fn a_picked_blend_that_cannot_be_put_back_moves_as_a_face() {
 #[test]
 fn a_cylinders_side_split_along_its_rulings_moves_out_as_one() {
     all_fixes();
-    let b = split_by_plane(
-        &make_cylinder([0.0; 3], 50.0, 100.0).unwrap(),
-        [0.0, 50.0, 50.0],
-        ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
-    );
+    let b = split_by_plane(&make_cylinder([0.0; 3], 50.0, 100.0).unwrap(), [0.0, 50.0, 50.0], ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]));
     let all = [[-50.0, 0.0, 50.0], [30.0, 40.0, 50.0], [30.0, -40.0, 50.0]];
     moved_to(&b, &all, 4.0, PI * 2916.0 * 100.0, [5, 9, 6]);
 }
@@ -5815,11 +4506,7 @@ mod near_parallel {
     /// The faces of `b` through `points` (each once) given, by the kernel's local operation, the
     /// surface `given` makes for each: the body after it, or the kernel's refusal (the body then
     /// as it came in).
-    fn given_surfaces(
-        b: &Body,
-        points: &[[f64; 3]],
-        given: &dyn Fn(&mut Kernel, &solidcore::Brep, FaceId) -> Surface,
-    ) -> solidcore::Result<()> {
+    fn given_surfaces(b: &Body, points: &[[f64; 3]], given: &dyn Fn(&mut Kernel, &solidcore::Brep, FaceId) -> Surface) -> solidcore::Result<()> {
         let o = order(b);
         let mut faces: Vec<FaceId> = points.iter().map(|&p| o.faces[through(b, &o, p)]).collect();
         faces.sort_unstable();
@@ -5852,14 +4539,8 @@ mod near_parallel {
     fn support(s: &Surface) -> (Vec3, f64, f64) {
         let axis = |p: &Axis2Placement| p.x_axis().cross(p.y_axis());
         match AnalyticSupport::of(s) {
-            Some(AnalyticSupport::Cylinder { placement, radius }) => {
-                (axis(&placement), radius, 0.0)
-            }
-            Some(AnalyticSupport::Cone {
-                placement,
-                base_radius,
-                semi_angle_deg,
-            }) => (axis(&placement), base_radius, semi_angle_deg),
+            Some(AnalyticSupport::Cylinder { placement, radius }) => (axis(&placement), radius, 0.0),
+            Some(AnalyticSupport::Cone { placement, base_radius, semi_angle_deg }) => (axis(&placement), base_radius, semi_angle_deg),
             other => panic!("not a cylinder or a cone: {other:?}"),
         }
     }
@@ -5870,13 +4551,7 @@ mod near_parallel {
     /// its NURBS form with it: turned and drafted there and back, an offset computed apart from
     /// the surface it moves off, its axis or slope a few roundings off.
     #[allow(clippy::disallowed_methods)] // the test input's turn, not ops geometry
-    fn moved_out(
-        k: &Kernel,
-        b: &solidcore::Brep,
-        f: FaceId,
-        turns: &[(f64, f64)],
-        drafts: &[f64],
-    ) -> Surface {
+    fn moved_out(k: &Kernel, b: &solidcore::Brep, f: FaceId, turns: &[(f64, f64)], drafts: &[f64]) -> Surface {
         let own = b.face(f).unwrap().surface.as_ref().unwrap();
         let (axis, radius, semi) = support(own);
         let offset = |d: f64| own.create_offset_surface(k, d, 1e-9).unwrap().unwrap();
@@ -5887,11 +4562,7 @@ mod near_parallel {
         }
         for &(turn, z) in turns {
             let mut turned = Axis2Placement::IDENTITY;
-            turned.rotate_about_axis_at_point(
-                turn,
-                Vec3::new(0.0, 0.0, z),
-                Vec3::new(1.0, 2.0, 0.0),
-            );
+            turned.rotate_about_axis_at_point(turn, Vec3::new(0.0, 0.0, z), Vec3::new(1.0, 2.0, 0.0));
             moved.transform(k, &turned, None).unwrap();
         }
         for &angle in drafts {
@@ -5903,10 +4574,7 @@ mod near_parallel {
         }
         // the premise: the axis or the slope is not the kept surface's
         let (moved_axis, _, moved_semi) = support(&moved);
-        assert!(
-            moved_axis != axis || moved_semi.to_bits() != semi.to_bits(),
-            "{moved_axis:?} {moved_semi}"
-        );
+        assert!(moved_axis != axis || moved_semi.to_bits() != semi.to_bits(), "{moved_axis:?} {moved_semi}");
         moved
     }
 
@@ -5922,15 +4590,8 @@ mod near_parallel {
     #[test]
     fn half_a_cylinders_side_moves_out_on_an_axis_a_few_roundings_off() {
         all_fixes();
-        let b = split_at_height(
-            &make_cylinder([0.0; 3], 50.0, 100.0).unwrap(),
-            [50.0, 0.0, 25.0],
-            50.0,
-        );
-        given_surfaces(&b, &[[50.0, 0.0, 75.0]], &|k, brep, f| {
-            moved_out(k, brep, f, &[(3e-16, 1e5)], &[])
-        })
-        .unwrap();
+        let b = split_at_height(&make_cylinder([0.0; 3], 50.0, 100.0).unwrap(), [50.0, 0.0, 25.0], 50.0);
+        given_surfaces(&b, &[[50.0, 0.0, 75.0]], &|k, brep, f| moved_out(k, brep, f, &[(3e-16, 1e5)], &[])).unwrap();
         let v = PI * 2500.0 * 100.0 + PI * (54.0 * 54.0 - 2500.0) * 50.0;
         sound(&b, v, [5, 7, 4]);
     }
@@ -5940,12 +4601,7 @@ mod near_parallel {
     #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
     fn half_cone_moved_out_volume() -> f64 {
         let w = 1.04_f64.sqrt();
-        let region = [
-            (40.0, 50.0),
-            (40.0 + 4.0 / w, 50.0 + 0.8 / w),
-            (30.0 + 4.0 * w, 100.0),
-            (30.0, 100.0),
-        ];
+        let region = [(40.0, 50.0), (40.0 + 4.0 / w, 50.0 + 0.8 / w), (30.0 + 4.0 * w, 100.0), (30.0, 100.0)];
         // ∫∫ r dr dz over the polygon, by Green's theorem
         let moment: f64 = (0..4)
             .map(|i| {
@@ -5970,15 +4626,8 @@ mod near_parallel {
     #[test]
     fn half_a_cones_side_moves_out_on_a_slope_a_few_roundings_off() {
         all_fixes();
-        let b = split_at_height(
-            &crate::make_cone([0.0; 3], 50.0, 30.0, 100.0).unwrap(),
-            [45.0, 0.0, 25.0],
-            50.0,
-        );
-        given_surfaces(&b, &[[35.0, 0.0, 75.0]], &|k, brep, f| {
-            moved_out(k, brep, f, &[], &[0.01, -0.01])
-        })
-        .unwrap();
+        let b = split_at_height(&crate::make_cone([0.0; 3], 50.0, 30.0, 100.0).unwrap(), [45.0, 0.0, 25.0], 50.0);
+        given_surfaces(&b, &[[35.0, 0.0, 75.0]], &|k, brep, f| moved_out(k, brep, f, &[], &[0.01, -0.01])).unwrap();
         sound(&b, half_cone_moved_out_volume(), [5, 7, 4]);
     }
 
@@ -5991,16 +4640,8 @@ mod near_parallel {
     #[test]
     fn three_cylinder_faces_at_a_corner_move_out_over_a_step() {
         all_fixes();
-        let halves = split_at_height(
-            &make_cylinder([0.0; 3], 50.0, 100.0).unwrap(),
-            [50.0, 0.0, 25.0],
-            50.0,
-        );
-        let b = split_by_plane(
-            &halves,
-            [-50.0, 0.0, 75.0],
-            ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
-        );
+        let halves = split_at_height(&make_cylinder([0.0; 3], 50.0, 100.0).unwrap(), [50.0, 0.0, 25.0], 50.0);
+        let b = split_by_plane(&halves, [-50.0, 0.0, 75.0], ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]));
         let upper = [[-50.0, 0.0, 75.0], [30.0, 40.0, 75.0], [30.0, -40.0, 75.0]];
         let v = PI * 2500.0 * 100.0 + PI * (54.0 * 54.0 - 2500.0) * 50.0;
         moved_to(&b, &upper, 4.0, v, [9, 17, 10]);
@@ -6019,21 +4660,10 @@ mod near_parallel {
     #[test]
     fn three_cylinder_faces_at_a_corner_move_out_on_an_axis_a_few_roundings_off() {
         all_fixes();
-        let halves = split_at_height(
-            &make_cylinder([0.0; 3], 50.0, 100.0).unwrap(),
-            [50.0, 0.0, 25.0],
-            50.0,
-        );
-        let b = split_by_plane(
-            &halves,
-            [-50.0, 0.0, 75.0],
-            ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
-        );
+        let halves = split_at_height(&make_cylinder([0.0; 3], 50.0, 100.0).unwrap(), [50.0, 0.0, 25.0], 50.0);
+        let b = split_by_plane(&halves, [-50.0, 0.0, 75.0], ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]));
         let upper = [[-50.0, 0.0, 75.0], [30.0, 40.0, 75.0], [30.0, -40.0, 75.0]];
-        given_surfaces(&b, &upper, &|k, brep, f| {
-            moved_out(k, brep, f, &[(3e-16, 1e5)], &[])
-        })
-        .unwrap();
+        given_surfaces(&b, &upper, &|k, brep, f| moved_out(k, brep, f, &[(3e-16, 1e5)], &[])).unwrap();
         let v = PI * 2500.0 * 100.0 + PI * (54.0 * 54.0 - 2500.0) * 50.0;
         sound(&b, v, [9, 17, 10]);
     }
@@ -6050,50 +4680,19 @@ fn hostile_arguments_are_refused() {
         assert_eq!(thicken(&b, t, false), Err(Error::Argument));
         assert_eq!(offset_sheet(&b, t), Err(Error::Argument));
     }
-    assert_eq!(
-        shell(&b, &o, &[6], -1.0),
-        Err(Error::Argument),
-        "an index past the faces"
-    );
-    assert_eq!(
-        shell(&b, &o, &[1, 1], -1.0),
-        Err(Error::Argument),
-        "an index twice"
-    );
-    assert_eq!(
-        offset_faces(&b, &o, &[], 1.0),
-        Err(Error::Argument),
-        "no faces"
-    );
-    assert_eq!(
-        thicken(&b, 2.0, false),
-        Err(Error::Argument),
-        "a solid is not thickened"
-    );
-    assert_eq!(
-        volume(&b),
-        volume(&block()),
-        "refused before the kernel, the body is as it was"
-    );
+    assert_eq!(shell(&b, &o, &[6], -1.0), Err(Error::Argument), "an index past the faces");
+    assert_eq!(shell(&b, &o, &[1, 1], -1.0), Err(Error::Argument), "an index twice");
+    assert_eq!(offset_faces(&b, &o, &[], 1.0), Err(Error::Argument), "no faces");
+    assert_eq!(thicken(&b, 2.0, false), Err(Error::Argument), "a solid is not thickened");
+    assert_eq!(volume(&b), volume(&block()), "refused before the kernel, the body is as it was");
 }
 
 /// The 30 x 20 plate in z = 0 (the x axis swept along y).
 fn plate() -> Body {
     run("plate", |k| {
-        let line = solidcore::curve::line::Line::create_line_segment(
-            3,
-            solidcore::Vec3::ZERO,
-            solidcore::Vec3::new(30.0, 0.0, 0.0),
-            None,
-        )?;
+        let line = solidcore::curve::line::Line::create_line_segment(3, solidcore::Vec3::ZERO, solidcore::Vec3::new(30.0, 0.0, 0.0), None)?;
         let c = solidcore::curve::curve::Curve::from(line);
-        solidcore::sweep::api_brep::create_linear_sweep(
-            k,
-            &[Some(&c)],
-            solidcore::Vec3::new(0.0, 1.0, 0.0),
-            20.0,
-            false,
-        )
+        solidcore::sweep::api_brep::create_linear_sweep(k, &[Some(&c)], solidcore::Vec3::new(0.0, 1.0, 0.0), 20.0, false)
     })
     .map(Body::new)
     .unwrap()
@@ -6140,37 +4739,18 @@ fn ellipse_perimeter(a: f64, b: f64) -> f64 {
 fn elliptic_cylinder(a: f64, b: f64, turn: f64, shift: [f64; 2]) -> Body {
     let ends = [[a, 0.0], [0.0, b], [-a, 0.0], [0.0, -b]];
     #[allow(clippy::disallowed_methods)] // a test fixture's placement, not ops geometry
-    let placed = |x: f64, y: f64, w: f64| {
-        [
-            x * turn.cos() - y * turn.sin() + shift[0],
-            x * turn.sin() + y * turn.cos() + shift[1],
-            0.0,
-            w,
-        ]
-    };
+    let placed = |x: f64, y: f64, w: f64| [x * turn.cos() - y * turn.sin() + shift[0], x * turn.sin() + y * turn.cos() + shift[1], 0.0, w];
     let profile: Vec<_> = (0..4)
         .map(|i| {
             let (p, q) = (ends[i], ends[(i + 1) % 4]);
             crate::sweep::Curve::Nurbs {
                 degree: 2,
-                points: vec![
-                    placed(p[0], p[1], 1.0),
-                    placed(p[0] + q[0], p[1] + q[1], std::f64::consts::FRAC_1_SQRT_2),
-                    placed(q[0], q[1], 1.0),
-                ],
+                points: vec![placed(p[0], p[1], 1.0), placed(p[0] + q[0], p[1] + q[1], std::f64::consts::FRAC_1_SQRT_2), placed(q[0], q[1], 1.0)],
                 knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
             }
         })
         .collect();
-    crate::sweep::extrude(
-        &profile,
-        [0.0, 0.0, 1.0],
-        10.0,
-        0.0,
-        crate::sweep::DraftCorner::default(),
-        true,
-    )
-    .unwrap()
+    crate::sweep::extrude(&profile, [0.0, 0.0, 1.0], 10.0, 0.0, crate::sweep::DraftCorner::default(), true).unwrap()
 }
 
 /// solidcraft#26414: a quarter wall's offset and the round of the next quarter's rim meet
@@ -6194,22 +4774,15 @@ fn a_rounded_offset_of_an_elliptic_cylinder_skips_the_faces_meeting_at_its_seam_
         (1000.0, 200.0, 0.7, [70.0, -25.9], 8),
     ] {
         let body = elliptic_cylinder(a, b, turn, shift);
-        let (r, n) = session::counted(solidcore::kernel::WorkCounters::face_intersections, || {
-            offset_solid(&body, d, true)
-        });
+        let (r, n) = session::counted(solidcore::kernel::WorkCounters::face_intersections, || offset_solid(&body, d, true));
         r.unwrap();
         assert_eq!(n, pairs, "{a} {b} {turn}");
         assert!(body.is_manifold_solid().unwrap());
         assert_eq!(body.check(crate::CheckLevel::All).unwrap().failures, 0);
         let (area, p) = (PI * a * b, ellipse_perimeter(a, b));
-        let want = h * (area + p * d + PI * d * d)
-            + 2.0 * (area * d + p * PI * d * d / 4.0 + 2.0 * PI * d * d * d / 3.0);
+        let want = h * (area + p * d + PI * d * d) + 2.0 * (area * d + p * PI * d * d / 4.0 + 2.0 * PI * d * d * d / 3.0);
         let bound = body.tolerance().unwrap() * body.area(1e-8).unwrap();
-        assert!(
-            (volume(&body) - want).abs() < bound,
-            "{a} {b} {turn}: {} {want} {bound}",
-            volume(&body)
-        );
+        assert!((volume(&body) - want).abs() < bound, "{a} {b} {turn}: {} {want} {bound}", volume(&body));
     }
 }
 
@@ -6219,10 +4792,7 @@ fn a_rounded_offset_of_an_elliptic_cylinder_skips_the_faces_meeting_at_its_seam_
 /// returns to within `2 w` of the neck wall.
 fn keyhole_block(w: f64) -> Body {
     use crate::sweep::Curve;
-    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
-        start: [a[0], a[1], 0.0],
-        end: [b[0], b[1], 0.0],
-    };
+    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line { start: [a[0], a[1], 0.0], end: [b[0], b[1], 0.0] };
     let profile = [
         line([10.0, 6.0], [10.0, w]),
         line([10.0, w], [4.0, w]),
@@ -6240,24 +4810,14 @@ fn keyhole_block(w: f64) -> Body {
                 [8.0, -w, 0.0, 1.0],
                 [10.0, -w, 0.0, 1.0],
             ],
-            knots: vec![
-                0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.0, 7.0, 7.0,
-            ],
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 7.0, 7.0, 7.0],
         },
         line([10.0, -w], [10.0, -6.0]),
         line([10.0, -6.0], [-6.0, -6.0]),
         line([-6.0, -6.0], [-6.0, 6.0]),
         line([-6.0, 6.0], [10.0, 6.0]),
     ];
-    crate::sweep::extrude(
-        &profile,
-        [0.0, 0.0, 1.0],
-        10.0,
-        0.0,
-        crate::sweep::DraftCorner::default(),
-        true,
-    )
-    .unwrap()
+    crate::sweep::extrude(&profile, [0.0, 0.0, 1.0], 10.0, 0.0, crate::sweep::DraftCorner::default(), true).unwrap()
 }
 
 /// solidcraft#26414: faces related at a smooth seam's end are not intersected anywhere, so a
@@ -6274,9 +4834,7 @@ fn a_rounded_offset_with_a_wall_returning_near_its_smooth_seam_is_sound_or_refus
     for (w, d, apart) in [(1.5, 1.0, true), (0.75, 0.3, true), (0.75, 1.0, false)] {
         let body = keyhole_block(w);
         let before = volume(&body);
-        let (r, n) = session::counted(solidcore::kernel::WorkCounters::face_intersections, || {
-            offset_solid(&body, d, true)
-        });
+        let (r, n) = session::counted(solidcore::kernel::WorkCounters::face_intersections, || offset_solid(&body, d, true));
         match r {
             Ok(()) => {
                 assert_eq!(n, 59, "{w} {d}");
@@ -6289,11 +4847,7 @@ fn a_rounded_offset_with_a_wall_returning_near_its_smooth_seam_is_sound_or_refus
             }
         }
         assert!(body.is_manifold_solid().unwrap(), "{w} {d}");
-        assert_eq!(
-            body.check(crate::CheckLevel::All).unwrap().failures,
-            0,
-            "{w} {d}"
-        );
+        assert_eq!(body.check(crate::CheckLevel::All).unwrap().failures, 0, "{w} {d}");
     }
 }
 
@@ -6304,38 +4858,21 @@ fn a_block_offsets_as_a_solid_sharp_or_rounded() {
     for (d, round, v, n) in [
         (1.0, false, 32.0 * 22.0 * 12.0, [6, 12, 8]),
         (-1.0, false, 28.0 * 18.0 * 8.0, [6, 12, 8]),
-        (
-            1.0,
-            true,
-            ABC + 2.0 * (a * b + b * c + c * a) + PI * (a + b + c) + 4.0 / 3.0 * PI,
-            [26, 48, 24],
-        ),
+        (1.0, true, ABC + 2.0 * (a * b + b * c + c * a) + PI * (a + b + c) + 4.0 / 3.0 * PI, [26, 48, 24]),
     ] {
         let x = block();
         offset_solid(&x, d, round).unwrap();
-        assert!(
-            rel(volume(&x), v) < 1e-9,
-            "d {d} round {round}: {} vs {v}",
-            volume(&x)
-        );
+        assert!(rel(volume(&x), v) < 1e-9, "d {d} round {round}: {} vs {v}", volume(&x));
         assert_eq!(x.counts().unwrap(), n, "d {d} round {round}");
     }
     let x = block();
     for d in [0.0, f64::NAN, 2e6] {
         assert_eq!(offset_solid(&x, d, false), Err(Error::Argument), "{d}");
     }
-    assert_eq!(
-        volume(&x),
-        ABC,
-        "refused before the kernel, the body is as it was"
-    );
+    assert_eq!(volume(&x), ABC, "refused before the kernel, the body is as it was");
     let p = plate();
     let before = p.to_smb(false).unwrap();
-    assert_eq!(
-        offset_solid(&p, 1.0, true),
-        Err(Error::Argument),
-        "a sheet is not a solid"
-    );
+    assert_eq!(offset_solid(&p, 1.0, true), Err(Error::Argument), "a sheet is not a solid");
     assert_eq!(p.to_smb(false).unwrap(), before);
 }
 
@@ -6343,10 +4880,7 @@ fn a_block_offsets_as_a_solid_sharp_or_rounded() {
 /// `r`: four lines and two quarter circles, each tangent to the lines beside it.
 fn plate_with_round_corners(l: f64, h: f64, r: f64) -> Body {
     use crate::sweep::Curve;
-    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
-        start: [a[0], 0.0, a[1]],
-        end: [b[0], 0.0, b[1]],
-    };
+    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line { start: [a[0], 0.0, a[1]], end: [b[0], 0.0, b[1]] };
     // a quarter turn about +y from the direction `from` off the centre `c`
     let corner = |c: [f64; 2], from: [f64; 3]| Curve::Arc {
         center: [c[0], 0.0, c[1]],
@@ -6386,24 +4920,14 @@ fn a_plate_with_round_corners_thickens_to_its_prism() {
         for t in [2.0, 104.0] {
             for symmetric in [false, true] {
                 let p = plate_with_round_corners(l, h, r);
-                thicken(&p, t, symmetric)
-                    .unwrap_or_else(|e| panic!("r {r}, by {t}, symmetric {symmetric}: {e:?}"));
+                thicken(&p, t, symmetric).unwrap_or_else(|e| panic!("r {r}, by {t}, symmetric {symmetric}: {e:?}"));
                 let got = volume(&p);
-                assert!(
-                    rel(got, area * t) < 1e-9,
-                    "r {r}, by {t}, symmetric {symmetric}: {got} against {}",
-                    area * t
-                );
-                assert_eq!(
-                    p.counts().unwrap(),
-                    [8, 18, 12],
-                    "r {r}, by {t}, symmetric {symmetric}"
-                );
+                assert!(rel(got, area * t) < 1e-9, "r {r}, by {t}, symmetric {symmetric}: {got} against {}", area * t);
+                assert_eq!(p.counts().unwrap(), [8, 18, 12], "r {r}, by {t}, symmetric {symmetric}");
                 let (low, high) = p.bounds().unwrap();
                 let reach = if symmetric { 0.5 * t } else { t };
                 assert!(
-                    (high[1] - low[1] - t).abs() < 1e-9
-                        && (low[1].abs().max(high[1].abs()) - reach).abs() < 1e-9,
+                    (high[1] - low[1] - t).abs() < 1e-9 && (low[1].abs().max(high[1].abs()) - reach).abs() < 1e-9,
                     "r {r}, by {t}, symmetric {symmetric}: {low:?} {high:?}"
                 );
             }
@@ -6430,27 +4954,14 @@ fn a_ball_offsets_as_a_sheet() {
 fn a_thickened_sheet_that_is_no_solid_is_refused() {
     all_fixes();
     let o = solidcore::Vec3::ZERO;
-    let arms = [
-        solidcore::Vec3::new(10.0, 0.0, 0.0),
-        solidcore::Vec3::new(-5.0, 8.0, 0.0),
-        solidcore::Vec3::new(-5.0, -8.0, 0.0),
-    ];
+    let arms = [solidcore::Vec3::new(10.0, 0.0, 0.0), solidcore::Vec3::new(-5.0, 8.0, 0.0), solidcore::Vec3::new(-5.0, -8.0, 0.0)];
     let y = run("y", |k| {
         let cs: Vec<solidcore::curve::curve::Curve> = arms
             .iter()
-            .map(|&a| {
-                solidcore::curve::line::Line::create_line_segment(3, o, a, None)
-                    .map(solidcore::curve::curve::Curve::from)
-            })
+            .map(|&a| solidcore::curve::line::Line::create_line_segment(3, o, a, None).map(solidcore::curve::curve::Curve::from))
             .collect::<solidcore::Result<_>>()?;
         let refs: Vec<Option<&solidcore::curve::curve::Curve>> = cs.iter().map(Some).collect();
-        solidcore::sweep::api_brep::create_linear_sweep(
-            k,
-            &refs,
-            solidcore::Vec3::new(0.0, 0.0, 1.0),
-            10.0,
-            false,
-        )
+        solidcore::sweep::api_brep::create_linear_sweep(k, &refs, solidcore::Vec3::new(0.0, 0.0, 1.0), 10.0, false)
     })
     .map(Body::new)
     .unwrap();
@@ -6465,26 +4976,13 @@ fn a_thickened_sheet_that_is_no_solid_is_refused() {
 /// quarter of the cylinder of radius 2 about the line through (0, y, 2)) and a wall. The
 /// bend's two arcs are open edges of the sheet.
 fn bent_sheet() -> Body {
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     extrude(
         &[
-            Curve::Line {
-                start: [2.0, 0.0, 12.0],
-                end: [2.0, 0.0, 2.0],
-            },
+            Curve::Line { start: [2.0, 0.0, 12.0], end: [2.0, 0.0, 2.0] },
             // a quarter turn about +y from +x off the centre, down to the floor
-            Curve::Arc {
-                center: [0.0, 0.0, 2.0],
-                axis: [0.0, 1.0, 0.0],
-                reference: [1.0, 0.0, 0.0],
-                radius: 2.0,
-                start: 0.0,
-                end: PI / 2.0,
-            },
-            Curve::Line {
-                start: [0.0, 0.0, 0.0],
-                end: [-10.0, 0.0, 0.0],
-            },
+            Curve::Arc { center: [0.0, 0.0, 2.0], axis: [0.0, 1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: 2.0, start: 0.0, end: PI / 2.0 },
+            Curve::Line { start: [0.0, 0.0, 0.0], end: [-10.0, 0.0, 0.0] },
         ],
         [0.0, 1.0, 0.0],
         8.0,
@@ -6514,25 +5012,14 @@ fn a_bent_sheet_thickened_past_its_bend_is_refused_naming_the_radius() {
     let sheet = bent_sheet();
     let o = order(&sheet);
     // the bend alone spans x from 0 to 2 and z from 0 to 2
-    let bend = face(&sheet, &o, |bx| {
-        bx.min().x.abs() < 1e-9
-            && (bx.max().x - 2.0).abs() < 1e-9
-            && (bx.max().z - 2.0).abs() < 1e-9
-    });
+    let bend = face(&sheet, &o, |bx| bx.min().x.abs() < 1e-9 && (bx.max().x - 2.0).abs() < 1e-9 && (bx.max().z - 2.0).abs() < 1e-9);
     for t in [2.0, 2.5, 3.0] {
         let sheet = bent_sheet();
         let before = sheet.to_smb(false).unwrap();
         match thicken(&sheet, BENT_INSIDE * t, false) {
-            Err(Error::OffsetRefused {
-                face: Some(f),
-                why: crate::OffsetRefusal::Collapses { distance, radius },
-            }) => {
+            Err(Error::OffsetRefused { face: Some(f), why: crate::OffsetRefusal::Collapses { distance, radius } }) => {
                 assert_eq!(f, bend, "by {t}");
-                assert_eq!(
-                    distance,
-                    BENT_INSIDE * t,
-                    "by {t}: the distance as asked for"
-                );
+                assert_eq!(distance, BENT_INSIDE * t, "by {t}: the distance as asked for");
                 assert!((radius - 2.0).abs() < 1e-9, "by {t}: {radius}");
             }
             other => panic!("by {t}: {other:?}"),
@@ -6547,11 +5034,7 @@ fn a_bent_sheet_thickened_past_its_bend_is_refused_naming_the_radius() {
     ] {
         let sheet = bent_sheet();
         thicken(&sheet, t, false).unwrap_or_else(|e| panic!("by {t}: {e:?}"));
-        assert!(
-            rel(volume(&sheet), v) < 1e-9,
-            "by {t}: {} against {v}",
-            volume(&sheet)
-        );
+        assert!(rel(volume(&sheet), v) < 1e-9, "by {t}: {} against {v}", volume(&sheet));
     }
 }
 
@@ -6559,16 +5042,9 @@ fn a_bent_sheet_thickened_past_its_bend_is_refused_naming_the_radius() {
 /// once about z: the upper half of the sphere of radius 5, one face whose only edge, the
 /// equator, is open.
 fn half_sphere_sheet() -> Body {
-    use crate::sweep::{revolve, Curve};
+    use crate::sweep::{Curve, revolve};
     revolve(
-        &[Curve::Arc {
-            center: [0.0; 3],
-            axis: [0.0, -1.0, 0.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: 5.0,
-            start: 0.0,
-            end: PI / 2.0,
-        }],
+        &[Curve::Arc { center: [0.0; 3], axis: [0.0, -1.0, 0.0], reference: [1.0, 0.0, 0.0], radius: 5.0, start: 0.0, end: PI / 2.0 }],
         [0.0; 3],
         [0.0, 0.0, 1.0],
         2.0 * PI,
@@ -6590,15 +5066,8 @@ fn a_hemisphere_thickened_to_its_centre_is_refused_naming_the_radius() {
     let sheet = half_sphere_sheet();
     let before = sheet.to_smb(false).unwrap();
     match thicken(&sheet, HALF_SPHERE_INSIDE * 5.0, false) {
-        Err(Error::OffsetRefused {
-            face: Some(0),
-            why: crate::OffsetRefusal::Collapses { distance, radius },
-        }) => {
-            assert_eq!(
-                distance,
-                HALF_SPHERE_INSIDE * 5.0,
-                "the distance as asked for"
-            );
+        Err(Error::OffsetRefused { face: Some(0), why: crate::OffsetRefusal::Collapses { distance, radius } }) => {
+            assert_eq!(distance, HALF_SPHERE_INSIDE * 5.0, "the distance as asked for");
             assert!((radius - 5.0).abs() < 1e-9, "{radius}");
         }
         other => panic!("{other:?}"),
@@ -6607,11 +5076,7 @@ fn a_hemisphere_thickened_to_its_centre_is_refused_naming_the_radius() {
     let sheet = half_sphere_sheet();
     thicken(&sheet, HALF_SPHERE_INSIDE, false).unwrap();
     let v = 2.0 * PI * (125.0 - 64.0) / 3.0;
-    assert!(
-        rel(volume(&sheet), v) < 1e-9,
-        "{} against {v}",
-        volume(&sheet)
-    );
+    assert!(rel(volume(&sheet), v) < 1e-9, "{} against {v}", volume(&sheet));
 }
 
 /// A cup with a hole in its floor: the profile in the xz plane along the line from (1, 0) to
@@ -6620,25 +5085,12 @@ fn a_hemisphere_thickened_to_its_centre_is_refused_naming_the_radius() {
 /// itself round the axis, so it has no open edge: the sheet's open edges are the hole's rim,
 /// on the floor, and the cup's rim, on the wall.
 fn cup_sheet() -> Body {
-    use crate::sweep::{revolve, Curve};
+    use crate::sweep::{Curve, revolve};
     revolve(
         &[
-            Curve::Line {
-                start: [1.0, 0.0, 0.0],
-                end: [4.0, 0.0, 0.0],
-            },
-            Curve::Arc {
-                center: [4.0, 0.0, 2.0],
-                axis: [0.0, -1.0, 0.0],
-                reference: [0.0, 0.0, -1.0],
-                radius: 2.0,
-                start: 0.0,
-                end: PI / 2.0,
-            },
-            Curve::Line {
-                start: [6.0, 0.0, 2.0],
-                end: [6.0, 0.0, 10.0],
-            },
+            Curve::Line { start: [1.0, 0.0, 0.0], end: [4.0, 0.0, 0.0] },
+            Curve::Arc { center: [4.0, 0.0, 2.0], axis: [0.0, -1.0, 0.0], reference: [0.0, 0.0, -1.0], radius: 2.0, start: 0.0, end: PI / 2.0 },
+            Curve::Line { start: [6.0, 0.0, 2.0], end: [6.0, 0.0, 10.0] },
         ],
         [0.0; 3],
         [0.0, 0.0, 1.0],
@@ -6785,16 +5237,10 @@ fn a_closed_loft_cut_along_its_sections_joints_thickens_as_the_uncut_one() {
     let whole = dome();
     let o = order(&whole);
     let x0 = crate::split::Tool {
-        surface: solidcore_record::brep::Surface::Plane {
-            origin: [0.0, 0.0, 0.0],
-            u_axis: [0.0, 1.0, 0.0],
-            v_axis: [0.0, 0.0, 1.0],
-        },
+        surface: solidcore_record::brep::Surface::Plane { origin: [0.0, 0.0, 0.0], u_axis: [0.0, 1.0, 0.0], v_axis: [0.0, 0.0, 1.0] },
         domain: [[-10.0, 250.0], [-120.0, 120.0]],
     };
-    let (cut, made) = crate::split::split_faces(&whole, &o, &[0], &[x0])
-        .unwrap()
-        .unwrap();
+    let (cut, made) = crate::split::split_faces(&whole, &o, &[0], &[x0]).unwrap().unwrap();
     assert_eq!(made, [2]);
     thicken(&whole, -3.2, false).unwrap();
     thicken(&cut, -3.2, false).unwrap();
@@ -6811,16 +5257,10 @@ fn a_closed_loft_cut_along_its_sections_joints_thickens_as_the_uncut_one() {
 fn cut_dome(whole: &Body) -> Body {
     let o = order(whole);
     let x0 = crate::split::Tool {
-        surface: solidcore_record::brep::Surface::Plane {
-            origin: [0.0, 0.0, 0.0],
-            u_axis: [0.0, 1.0, 0.0],
-            v_axis: [0.0, 0.0, 1.0],
-        },
+        surface: solidcore_record::brep::Surface::Plane { origin: [0.0, 0.0, 0.0], u_axis: [0.0, 1.0, 0.0], v_axis: [0.0, 0.0, 1.0] },
         domain: [[-10.0, 250.0], [-120.0, 120.0]],
     };
-    let (cut, made) = crate::split::split_faces(whole, &o, &[0], &[x0])
-        .unwrap()
-        .unwrap();
+    let (cut, made) = crate::split::split_faces(whole, &o, &[0], &[x0]).unwrap().unwrap();
     assert_eq!(made, [2]);
     cut
 }
@@ -6867,16 +5307,10 @@ fn a_closed_loft_cut_by_two_planes_thickens_as_the_uncut_one() {
     let whole = dome();
     let once = cut_dome(&whole);
     let z10 = crate::split::Tool {
-        surface: solidcore_record::brep::Surface::Plane {
-            origin: [0.0, 0.0, 10.0],
-            u_axis: [1.0, 0.0, 0.0],
-            v_axis: [0.0, 1.0, 0.0],
-        },
+        surface: solidcore_record::brep::Surface::Plane { origin: [0.0, 0.0, 10.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] },
         domain: [[-300.0, 300.0], [-10.0, 250.0]],
     };
-    let (cut, _) = crate::split::split_faces(&once, &order(&once), &[0, 1, 2], &[z10])
-        .unwrap()
-        .unwrap();
+    let (cut, _) = crate::split::split_faces(&once, &order(&once), &[0, 1, 2], &[z10]).unwrap().unwrap();
     assert_eq!(cut.counts().unwrap()[0], 5);
     let area = whole.area(1e-8).unwrap();
     for wall in [1.0, 2.0, 3.2, 5.0] {
@@ -6886,18 +5320,11 @@ fn a_closed_loft_cut_by_two_planes_thickens_as_the_uncut_one() {
         assert_eq!(cut.counts().unwrap()[0], 20, "wall {wall}");
         assert!(cut.is_manifold_solid().unwrap(), "wall {wall}");
         let report = cut.check(crate::CheckLevel::All).unwrap();
-        assert!(
-            report.is_valid(),
-            "the cut dome, wall {wall}: {}",
-            report.text
-        );
+        assert!(report.is_valid(), "the cut dome, wall {wall}: {}", report.text);
         let (uncut, parts) = (volume(&whole), volume(&cut));
         let tolerance = largest_edge_tolerance(&whole).max(largest_edge_tolerance(&cut));
         let bound = tolerance * area;
-        assert!(
-            (parts - uncut).abs() <= bound,
-            "wall {wall}: {parts} vs {uncut}, bound {bound}"
-        );
+        assert!((parts - uncut).abs() <= bound, "wall {wall}: {parts} vs {uncut}, bound {bound}");
     }
 }
 
@@ -6922,10 +5349,7 @@ fn the_reports_cut_cover_thickens_at_3_2_as_at_3_and_3_3() {
         let report = cover.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "wall {wall}: {}", report.text);
         let v = volume(&cover);
-        assert!(
-            (v - expected).abs() < 0.05,
-            "wall {wall}: {v} vs {expected}"
-        );
+        assert!((v - expected).abs() < 0.05, "wall {wall}: {v} vs {expected}");
     }
 }
 
@@ -6934,100 +5358,47 @@ fn the_reports_cut_cover_thickens_at_3_2_as_at_3_and_3_3() {
 #[test]
 #[allow(deprecated)] // a status not typed yet stays one
 fn the_offset_refusals_are_typed() {
-    use solidcore::error::offset::OffsetFailure;
     use solidcore::error::Failure;
+    use solidcore::error::offset::OffsetFailure;
     use solidcore::error::{SM_ERR_OFFSET_EDGE_VANISHES, SM_ERR_OFFSET_WALLS_TOUCH};
     use solidcore::{FaceId, SolidError};
     let none = |_: solidcore::EntityRef| -> Option<crate::RecordEntity> { None };
-    let up = |code| SolidError::Upstream {
-        operation: "test",
-        code,
-        entity: None,
-    };
-    assert_eq!(
-        super::status(up(SM_ERR_OFFSET_WALLS_TOUCH), &none),
-        Error::WallsTouch
-    );
-    assert_eq!(
-        super::status(up(SM_ERR_OFFSET_EDGE_VANISHES), &none),
-        Error::OffsetRefused {
-            face: None,
-            why: crate::OffsetRefusal::EdgeVanishes,
-        }
-    );
+    let up = |code| SolidError::Upstream { operation: "test", code, entity: None };
+    assert_eq!(super::status(up(SM_ERR_OFFSET_WALLS_TOUCH), &none), Error::WallsTouch);
+    assert_eq!(super::status(up(SM_ERR_OFFSET_EDGE_VANISHES), &none), Error::OffsetRefused { face: None, why: crate::OffsetRefusal::EdgeVanishes });
     // the kernel's typed offset refusals (solidcore#2615)
     let refused = |o| Failure::new("test", o).into_error();
     assert_eq!(
         super::status(
-            refused(OffsetFailure::Folds {
-                face: FaceId::from_index(3),
-                distance: -11.0,
-                largest: 10.0,
-                at: Some([1.0, 2.0, 3.0]),
-            }),
+            refused(OffsetFailure::Folds { face: FaceId::from_index(3), distance: -11.0, largest: 10.0, at: Some([1.0, 2.0, 3.0]) }),
             &none,
         ),
-        Error::WallFolds {
-            largest: Some(10.0),
-            at: Some([1.0, 2.0, 3.0]),
-        }
+        Error::WallFolds { largest: Some(10.0), at: Some([1.0, 2.0, 3.0]) }
     );
     assert_eq!(
-        super::status(
-            refused(OffsetFailure::WallsTouch {
-                face: None,
-                contact: solidcore::error::offset::WallContact::Touch,
-            }),
-            &none,
-        ),
+        super::status(refused(OffsetFailure::WallsTouch { face: None, contact: solidcore::error::offset::WallContact::Touch }), &none,),
         Error::WallsTouch
     );
     assert_eq!(
-        super::status(
-            refused(OffsetFailure::EdgeVanishes {
-                edge: None,
-                face: None,
-            }),
-            &none,
-        ),
-        Error::OffsetRefused {
-            face: None,
-            why: crate::OffsetRefusal::EdgeVanishes,
-        }
+        super::status(refused(OffsetFailure::EdgeVanishes { edge: None, face: None }), &none,),
+        Error::OffsetRefused { face: None, why: crate::OffsetRefusal::EdgeVanishes }
     );
     // an unresolved crossing says how it crosses (#14783), no longer a bare status
     assert_eq!(
-        super::status(
-            refused(OffsetFailure::LoopsCross {
-                face: None,
-                crossing: solidcore::error::offset::LoopCrossing::AtLoopVertex,
-            }),
-            &none,
-        ),
-        Error::OffsetRefused {
-            face: None,
-            why: crate::OffsetRefusal::LoopsCross {
-                crossing: solidcore::error::offset::LoopCrossing::AtLoopVertex,
-            },
-        }
+        super::status(refused(OffsetFailure::LoopsCross { face: None, crossing: solidcore::error::offset::LoopCrossing::AtLoopVertex }), &none,),
+        Error::OffsetRefused { face: None, why: crate::OffsetRefusal::LoopsCross { crossing: solidcore::error::offset::LoopCrossing::AtLoopVertex } }
     );
     assert_eq!(super::status(up(1001), &none), Error::Status(1001));
     // a face's surface the offset cannot extend, by its refusal, with the longest extension
     // the kernel names (#18802), no longer a bare status
-    let not_extended = |distance| SolidError::ExtendRefused {
-        operation: "test",
-        refusal: solidcore::surface::extend::ExtendRefusal::WeightVanishes,
-        distance,
-    };
+    let not_extended =
+        |distance| SolidError::ExtendRefused { operation: "test", refusal: solidcore::surface::extend::ExtendRefusal::WeightVanishes, distance };
     for largest in [None, Some(0.25)] {
         assert_eq!(
             super::status(not_extended(largest), &none),
             Error::OffsetRefused {
                 face: None,
-                why: crate::OffsetRefusal::NotExtended {
-                    refusal: solidcore::surface::extend::ExtendRefusal::WeightVanishes,
-                    largest,
-                },
+                why: crate::OffsetRefusal::NotExtended { refusal: solidcore::surface::extend::ExtendRefusal::WeightVanishes, largest },
             }
         );
         // the refusal SolidCraft's fillets also read stays as it was
@@ -7048,182 +5419,65 @@ fn the_offset_refusals_are_typed() {
 #[test]
 fn every_other_offset_refusal_says_why_and_where() {
     use crate::{OffsetRefusal as R, RecordEntity, Unsoundness};
-    use solidcore::error::offset::{LoopCrossing, OffsetFailure as O, Unsoundness as K};
+    use solidcore::FaceId;
     use solidcore::error::ErrorKind;
     use solidcore::error::Failure;
-    use solidcore::FaceId;
+    use solidcore::error::offset::{LoopCrossing, OffsetFailure as O, Unsoundness as K};
     let named = FaceId::from_index(3);
     let other = FaceId::from_index(4);
     // the call's lookup: face 3 is record face 7, face 4 is not the body's
-    let index = |e: solidcore::EntityRef| {
-        (e == solidcore::EntityRef::Face(named)).then_some(RecordEntity::Face(7))
-    };
+    let index = |e: solidcore::EntityRef| (e == solidcore::EntityRef::Face(named)).then_some(RecordEntity::Face(7));
     let refused = |o: O| super::status(Failure::new("test", o).into_error(), &index);
     let cases = [
         // (the kernel's fold kind, but no fold: its own reason, not `WallFolds`)
-        (
-            O::NotCertified {
-                face: named,
-                distance: -2.0,
-            },
-            Some(7),
-            R::NotCertified { distance: -2.0 },
-        ),
-        (
-            O::Collapses {
-                face: named,
-                distance: -5.0,
-                radius: 5.0,
-            },
-            Some(7),
-            R::Collapses {
-                distance: -5.0,
-                radius: 5.0,
-            },
-        ),
-        (
-            O::WallsMeetAcross {
-                face: named,
-                distance: 1.0,
-                largest: 1.0,
-            },
-            Some(7),
-            R::WallsMeetAcross {
-                distance: 1.0,
-                largest: 1.0,
-            },
-        ),
-        (
-            O::LoopsCross {
-                face: Some(named),
-                crossing: LoopCrossing::SharesEdge,
-            },
-            Some(7),
-            R::LoopsCross {
-                crossing: LoopCrossing::SharesEdge,
-            },
-        ),
-        (
-            O::DistanceUnresolved {
-                distance: 1e-9,
-                resolution: 1e-6,
-            },
-            None,
-            R::DistanceUnresolved {
-                distance: 1e-9,
-                resolution: 1e-6,
-            },
-        ),
-        (
-            O::ToleranceUnresolved { tolerance: 1e-13 },
-            None,
-            R::ToleranceUnresolved { tolerance: 1e-13 },
-        ),
+        (O::NotCertified { face: named, distance: -2.0 }, Some(7), R::NotCertified { distance: -2.0 }),
+        (O::Collapses { face: named, distance: -5.0, radius: 5.0 }, Some(7), R::Collapses { distance: -5.0, radius: 5.0 }),
+        (O::WallsMeetAcross { face: named, distance: 1.0, largest: 1.0 }, Some(7), R::WallsMeetAcross { distance: 1.0, largest: 1.0 }),
+        (O::LoopsCross { face: Some(named), crossing: LoopCrossing::SharesEdge }, Some(7), R::LoopsCross { crossing: LoopCrossing::SharesEdge }),
+        (O::DistanceUnresolved { distance: 1e-9, resolution: 1e-6 }, None, R::DistanceUnresolved { distance: 1e-9, resolution: 1e-6 }),
+        (O::ToleranceUnresolved { tolerance: 1e-13 }, None, R::ToleranceUnresolved { tolerance: 1e-13 }),
         (O::SeamOpened { face: named }, Some(7), R::SeamOpened),
         (O::ExactCurveUncut, None, R::ExactCurveUncut),
         (O::FacesApart { face: other }, None, R::FacesApart),
-        (
-            O::ReachUncertified { face: named },
-            Some(7),
-            R::ReachUncertified,
-        ),
-        (
-            O::ReachUncertified { face: other },
-            None,
-            R::ReachUncertified,
-        ),
-        (
-            O::LoopGapUncertified { face: Some(named) },
-            Some(7),
-            R::LoopGapUncertified,
-        ),
-        (
-            O::LoopGapUncertified { face: None },
-            None,
-            R::LoopGapUncertified,
-        ),
+        (O::ReachUncertified { face: named }, Some(7), R::ReachUncertified),
+        (O::ReachUncertified { face: other }, None, R::ReachUncertified),
+        (O::LoopGapUncertified { face: Some(named) }, Some(7), R::LoopGapUncertified),
+        (O::LoopGapUncertified { face: None }, None, R::LoopGapUncertified),
         // (#18252) a kept face beside a moved one that it meets nowhere near their edge's end
         (
-            O::SideMissesFace {
-                face: other,
-                side: named,
-                vertex: solidcore::VertexId::from_index(2),
-                clear: 4.5,
-            },
+            O::SideMissesFace { face: other, side: named, vertex: solidcore::VertexId::from_index(2), clear: 4.5 },
             None,
-            R::SideMissesFace {
-                side: Some(7),
-                vertex: None,
-                clear: 4.5,
-            },
+            R::SideMissesFace { side: Some(7), vertex: None, clear: 4.5 },
         ),
         // (#17882) the step between an open face and a round tangent to it
+        (O::ShellTangentCurveUncertified, None, R::TangentGapUncertified),
         (
-            O::ShellTangentCurveUncertified,
+            O::Unsound { what: K::Check { failures: 2, first: Some((1, 4)) } },
             None,
-            R::TangentGapUncertified,
+            R::Unsound { what: Unsoundness::Check { failures: 2, first: Some((1, 4)) } },
         ),
-        (
-            O::Unsound {
-                what: K::Check {
-                    failures: 2,
-                    first: Some((1, 4)),
-                },
-            },
-            None,
-            R::Unsound {
-                what: Unsoundness::Check {
-                    failures: 2,
-                    first: Some((1, 4)),
-                },
-            },
-        ),
-        (
-            O::Unsound {
-                what: K::VolumeUndecided,
-            },
-            None,
-            R::Unsound {
-                what: Unsoundness::VolumeUndecided,
-            },
-        ),
+        (O::Unsound { what: K::VolumeUndecided }, None, R::Unsound { what: Unsoundness::VolumeUndecided }),
         // a routine's own failure, so far only a phrase: its class, whether it is the kernel's
         // fault, and the kernel's words, as it said them when it arrived as text
         (
             O::Failed("the face has no surface"),
             None,
-            R::Phrase {
-                class: ErrorKind::Failed,
-                defect: false,
-                phrase: "the face has no surface".to_owned(),
-            },
+            R::Phrase { class: ErrorKind::Failed, defect: false, phrase: "the face has no surface".to_owned() },
         ),
         (
             O::Missing("the face's surface"),
             None,
-            R::Phrase {
-                class: ErrorKind::Missing,
-                defect: false,
-                phrase: "the face's surface is missing".to_owned(),
-            },
+            R::Phrase { class: ErrorKind::Missing, defect: false, phrase: "the face's surface is missing".to_owned() },
         ),
         (
             O::InvalidValue("the face has no outer face use"),
             None,
-            R::Phrase {
-                class: ErrorKind::InvalidInput,
-                defect: false,
-                phrase: "invalid input: the face has no outer face use".to_owned(),
-            },
+            R::Phrase { class: ErrorKind::InvalidInput, defect: false, phrase: "invalid input: the face has no outer face use".to_owned() },
         ),
         (
             O::Inconsistent("an offset edge has no curve"),
             None,
-            R::Phrase {
-                class: ErrorKind::Failed,
-                defect: true,
-                phrase: "a consistency check failed: an offset edge has no curve".to_owned(),
-            },
+            R::Phrase { class: ErrorKind::Failed, defect: true, phrase: "a consistency check failed: an offset edge has no curve".to_owned() },
         ),
     ];
     for (o, face, why) in cases {
@@ -7237,47 +5491,26 @@ fn every_other_offset_refusal_says_why_and_where() {
         assert_eq!(matches!(why, R::Phrase { .. }), o.is_phrase(), "{o:?}");
     }
     // walls meeting across a square boss name the largest wall, not a radius of curvature
-    let across = R::WallsMeetAcross {
-        distance: 1.0,
-        largest: 1.0,
-    };
+    let across = R::WallsMeetAcross { distance: 1.0, largest: 1.0 };
     assert_eq!(
         across.to_string(),
         "the wall reaches half the width between two opposite faces of a boss; the largest wall \
          that fits is 1"
     );
     // the wall it names is read to six decimals, not to the last digit of its arithmetic
-    let across = R::WallsMeetAcross {
-        distance: 3.0,
-        largest: 2.1000000000000014,
-    };
-    assert!(
-        across.to_string().ends_with("wall that fits is 2.1"),
-        "{across}"
-    );
-    let collapses = R::Collapses {
-        distance: -2.4000000000000004,
-        radius: 2.1000000000000014,
-    };
-    assert_eq!(
-        collapses.to_string(),
-        "its offset by -2.4 collapses (a radius of curvature 2.1)"
-    );
+    let across = R::WallsMeetAcross { distance: 3.0, largest: 2.1000000000000014 };
+    assert!(across.to_string().ends_with("wall that fits is 2.1"), "{across}");
+    let collapses = R::Collapses { distance: -2.4000000000000004, radius: 2.1000000000000014 };
+    assert_eq!(collapses.to_string(), "its offset by -2.4 collapses (a radius of curvature 2.1)");
     // the face the kernel sets on a failure whose reason names none (a draft's face without a
     // surface) is the one said
     let what = "the face has no surface or no outer face use";
-    let at = Failure::new("test", O::InvalidValue(what))
-        .at(solidcore::EntityRef::Face(named))
-        .into_error();
+    let at = Failure::new("test", O::InvalidValue(what)).at(solidcore::EntityRef::Face(named)).into_error();
     assert_eq!(
         super::status(at, &index),
         Error::OffsetRefused {
             face: Some(7),
-            why: R::Phrase {
-                class: ErrorKind::InvalidInput,
-                defect: false,
-                phrase: format!("invalid input: {what}"),
-            },
+            why: R::Phrase { class: ErrorKind::InvalidInput, defect: false, phrase: format!("invalid input: {what}") },
         }
     );
 }
@@ -7291,41 +5524,19 @@ fn an_unnamed_offset_refusal_keeps_the_kernels_words() {
     use solidcore::error::offset::OffsetFailure;
     let o = OffsetFailure::ExactCurveUncut;
     let why = super::unnamed(&o);
-    assert_eq!(
-        why,
-        crate::OffsetRefusal::Phrase {
-            class: o.kind(),
-            defect: o.is_defect(),
-            phrase: o.to_string(),
-        }
-    );
+    assert_eq!(why, crate::OffsetRefusal::Phrase { class: o.kind(), defect: o.is_defect(), phrase: o.to_string() });
     assert!(!o.to_string().is_empty());
     // one whose class has an error of its own (a new reason of the walls-touch, fold or
     // vanishing-edge kind) keeps taking it, as it did before it had a reason
-    assert_eq!(
-        super::by_kind(solidcore::error::ErrorKind::OffsetWallsTouch),
-        Some(Error::WallsTouch)
-    );
-    assert_eq!(
-        super::by_kind(solidcore::error::ErrorKind::OffsetFolds),
-        Some(Error::WallFolds {
-            largest: None,
-            at: None
-        })
-    );
+    assert_eq!(super::by_kind(solidcore::error::ErrorKind::OffsetWallsTouch), Some(Error::WallsTouch));
+    assert_eq!(super::by_kind(solidcore::error::ErrorKind::OffsetFolds), Some(Error::WallFolds { largest: None, at: None }));
     assert_eq!(
         super::by_kind(solidcore::error::ErrorKind::OffsetEdgeVanishes),
-        Some(Error::OffsetRefused {
-            face: None,
-            why: crate::OffsetRefusal::EdgeVanishes,
-        })
+        Some(Error::OffsetRefused { face: None, why: crate::OffsetRefusal::EdgeVanishes })
     );
     assert_eq!(super::by_kind(o.kind()), None);
     let e = Error::OffsetRefused { face: Some(2), why };
-    assert_eq!(
-        e.to_string(),
-        format!("the offset is refused at face 2: {o}")
-    );
+    assert_eq!(e.to_string(), format!("the offset is refused at face 2: {o}"));
 }
 
 /// `refusal` is what the offset operations give for a kernel error, with any face unnamed: the
@@ -7333,82 +5544,38 @@ fn an_unnamed_offset_refusal_keeps_the_kernels_words() {
 /// typed, in words from its fields; an error with no offset reason is the kernel's status).
 #[test]
 fn a_kernel_offset_refusal_is_typed_for_a_caller_without_an_order() {
-    use solidcore::error::offset::{LoopCrossing, OffsetFailure, Unsoundness};
     use solidcore::error::Failure;
+    use solidcore::error::offset::{LoopCrossing, OffsetFailure, Unsoundness};
     let face = solidcore::FaceId::from_index(4);
     let failed = |o| Failure::new("offset::offset_executive::crossing_loops", o).into_error();
     let crossing = LoopCrossing::ThreeAtOnePoint;
-    let e = super::refusal(&failed(OffsetFailure::LoopsCross {
-        face: Some(face),
-        crossing,
-    }));
-    assert_eq!(
-        e,
-        Some(Error::OffsetRefused {
-            face: None,
-            why: crate::OffsetRefusal::LoopsCross { crossing }
-        })
-    );
+    let e = super::refusal(&failed(OffsetFailure::LoopsCross { face: Some(face), crossing }));
+    assert_eq!(e, Some(Error::OffsetRefused { face: None, why: crate::OffsetRefusal::LoopsCross { crossing } }));
     assert_eq!(
         e.map(|e| e.to_string()).as_deref(),
-        Some(
-            "the offset is refused: its offset's loops cross in a way the offset cannot resolve: three loops cross at one point"
-        )
+        Some("the offset is refused: its offset's loops cross in a way the offset cannot resolve: three loops cross at one point")
     );
     let what = Unsoundness::NotManifoldSolid;
+    assert_eq!(super::refusal(&failed(OffsetFailure::Unsound { what })).map(|e| e.to_string()), Some(format!("the offset is refused: {what}")));
+    assert_eq!(what.to_string(), "the body built is not a manifold solid, as its input was");
     assert_eq!(
-        super::refusal(&failed(OffsetFailure::Unsound { what })).map(|e| e.to_string()),
-        Some(format!("the offset is refused: {what}"))
-    );
-    assert_eq!(
-        what.to_string(),
-        "the body built is not a manifold solid, as its input was"
-    );
-    assert_eq!(
-        super::refusal(&failed(OffsetFailure::Folds {
-            face,
-            distance: 2.0,
-            largest: 1.0,
-            at: None,
-        })),
-        Some(Error::WallFolds {
-            largest: Some(1.0),
-            at: None
-        })
+        super::refusal(&failed(OffsetFailure::Folds { face, distance: 2.0, largest: 1.0, at: None })),
+        Some(Error::WallFolds { largest: Some(1.0), at: None })
     );
     assert_eq!(super::refusal(&solidcore::SolidError::sm_err("x")), None);
     // `status` and `refusal` agree: `status` is the refusal, else the kernel's status
     let errors = [
         failed(OffsetFailure::Failed("x")),
         failed(OffsetFailure::InvalidValue("x")),
-        failed(OffsetFailure::Folds {
-            face,
-            distance: 2.0,
-            largest: 1.0,
-            at: None,
-        }),
-        failed(OffsetFailure::NotCertified {
-            face,
-            distance: -1.0,
-        }),
-        failed(OffsetFailure::Collapses {
-            face,
-            distance: -2.0,
-            radius: 1.5,
-        }),
-        failed(OffsetFailure::LoopsCross {
-            face: Some(face),
-            crossing,
-        }),
+        failed(OffsetFailure::Folds { face, distance: 2.0, largest: 1.0, at: None }),
+        failed(OffsetFailure::NotCertified { face, distance: -1.0 }),
+        failed(OffsetFailure::Collapses { face, distance: -2.0, radius: 1.5 }),
+        failed(OffsetFailure::LoopsCross { face: Some(face), crossing }),
         failed(OffsetFailure::SeamOpened { face }),
         failed(OffsetFailure::Unsound { what }),
         failed(OffsetFailure::ExactCurveUncut),
         solidcore::SolidError::sm_err("x"),
-        solidcore::SolidError::Upstream {
-            operation: "offset::x",
-            code: solidcore::error::SM_ERR_OFFSET_WALLS_TOUCH,
-            entity: None,
-        },
+        solidcore::SolidError::Upstream { operation: "offset::x", code: solidcore::error::SM_ERR_OFFSET_WALLS_TOUCH, entity: None },
     ];
     for e in errors {
         let expected = super::refusal(&e).unwrap_or_else(|| crate::error::status(e.clone()));
@@ -7427,21 +5594,17 @@ fn an_offset_typing_a_kernel_error_into_a_bare_status_keeps_the_kernels_words() 
     let kernel = solidcore::SolidError::sm_err("offset::the_routine");
     let words = kernel.to_string();
     drop(session::take_failure_detail());
-    let r: crate::Result<crate::Result<()>> =
-        run("shell", move |_| Ok(Err(super::status(kernel, &|_| None))));
+    let r: crate::Result<crate::Result<()>> = run("shell", move |_| Ok(Err(super::status(kernel, &|_| None))));
     let refused = r.unwrap().unwrap_err();
     assert!(refused.is_generic_kernel_failure(), "{refused:?}");
     assert_eq!(session::take_failure_detail(), Some(words));
 
     let typed = solidcore::error::Failure::new(
         "offset::the_routine",
-        solidcore::error::offset::OffsetFailure::SeamOpened {
-            face: solidcore::FaceId::from_index(0),
-        },
+        solidcore::error::offset::OffsetFailure::SeamOpened { face: solidcore::FaceId::from_index(0) },
     )
     .into_error();
-    let r: crate::Result<crate::Result<()>> =
-        run("shell", move |_| Ok(Err(super::status(typed, &|_| None))));
+    let r: crate::Result<crate::Result<()>> = run("shell", move |_| Ok(Err(super::status(typed, &|_| None))));
     assert!(!r.unwrap().unwrap_err().is_generic_kernel_failure());
     assert_eq!(session::take_failure_detail(), None);
 }
@@ -7464,32 +5627,14 @@ fn an_unsound_body_names_its_entity_by_record_index() {
     let order = Order {
         split_edges: 0,
         faces: vec![FaceId::from_index(2), FaceId::from_index(0)],
-        edges: vec![
-            EdgeId::from_index(9),
-            EdgeId::from_index(4),
-            EdgeId::from_index(4),
-        ],
-        vertices: vec![
-            VertexId::from_index(1),
-            VertexId::from_index(6),
-            VertexId::from_index(3),
-        ],
+        edges: vec![EdgeId::from_index(9), EdgeId::from_index(4), EdgeId::from_index(4)],
+        vertices: vec![VertexId::from_index(1), VertexId::from_index(6), VertexId::from_index(3)],
     };
     let failed = |what| Failure::new("test", O::Unsound { what }).into_error();
-    let grown = |entity| K::ToleranceBeyondBound {
-        entity,
-        tolerance: 2e-4,
-        bound: 1e-5,
-    };
+    let grown = |entity| K::ToleranceBeyondBound { entity, tolerance: 2e-4, bound: 1e-5 };
     let named = |face, entity| Error::OffsetRefused {
         face,
-        why: R::Unsound {
-            what: Unsoundness::ToleranceBeyondBound {
-                entity,
-                tolerance: 2e-4,
-                bound: 1e-5,
-            },
-        },
+        why: R::Unsound { what: Unsoundness::ToleranceBeyondBound { entity, tolerance: 2e-4, bound: 1e-5 } },
     };
     let in_order = |what| super::status(failed(what), &super::in_order(&order));
     let edge = in_order(grown(Some(EntityRef::Edge(EdgeId::from_index(4)))));
@@ -7499,21 +5644,11 @@ fn an_unsound_body_names_its_entity_by_record_index() {
         "the offset is refused: the tolerance at edge 1 of the input grew to 2e-4, past the 1e-5 \
          its certificate allows"
     );
-    assert_eq!(
-        in_order(grown(Some(EntityRef::Vertex(VertexId::from_index(3))))),
-        named(None, Some(RecordEntity::Vertex(2)))
-    );
+    assert_eq!(in_order(grown(Some(EntityRef::Vertex(VertexId::from_index(3))))), named(None, Some(RecordEntity::Vertex(2))));
     // a face is also the face the refusal is at
-    assert_eq!(
-        in_order(grown(Some(EntityRef::Face(FaceId::from_index(0))))),
-        named(Some(1), Some(RecordEntity::Face(1)))
-    );
+    assert_eq!(in_order(grown(Some(EntityRef::Face(FaceId::from_index(0))))), named(Some(1), Some(RecordEntity::Face(1))));
     // none from the kernel, an edge the order does not hold, an entity no record index names
-    for entity in [
-        None,
-        Some(EntityRef::Edge(EdgeId::from_index(7))),
-        Some(EntityRef::Loop(LoopId::from_index(0))),
-    ] {
+    for entity in [None, Some(EntityRef::Edge(EdgeId::from_index(7))), Some(EntityRef::Loop(LoopId::from_index(0)))] {
         assert_eq!(in_order(grown(entity)), named(None, None), "{entity:?}");
     }
     let unnamed = named(None, None);
@@ -7524,36 +5659,18 @@ fn an_unsound_body_names_its_entity_by_record_index() {
     );
     // a caller with no body names none; one without an order names a face by its place among
     // the body's faces, and no edge or vertex
-    assert_eq!(
-        super::refusal(&failed(grown(Some(EntityRef::Edge(EdgeId::from_index(4)))))),
-        Some(unnamed.clone())
-    );
+    assert_eq!(super::refusal(&failed(grown(Some(EntityRef::Edge(EdgeId::from_index(4)))))), Some(unnamed.clone()));
     let body = make_box([0.0; 3], [30.0, 20.0, 10.0]).unwrap();
     let b = body.lock();
     let (second, first_edge) = (b.face_list()[1], b.edge_list()[0]);
     let in_list = |what| super::status(failed(what), &super::in_list(&b));
-    assert_eq!(
-        in_list(grown(Some(EntityRef::Face(second)))),
-        named(Some(1), Some(RecordEntity::Face(1)))
-    );
+    assert_eq!(in_list(grown(Some(EntityRef::Face(second)))), named(Some(1), Some(RecordEntity::Face(1))));
     assert_eq!(in_list(grown(Some(EntityRef::Edge(first_edge)))), unnamed);
     // the reasons without an entity, each as the kernel says it
     let cases = [
-        (
-            K::Check {
-                failures: 2,
-                first: Some((1, 4)),
-            },
-            Unsoundness::Check {
-                failures: 2,
-                first: Some((1, 4)),
-            },
-        ),
+        (K::Check { failures: 2, first: Some((1, 4)) }, Unsoundness::Check { failures: 2, first: Some((1, 4)) }),
         (K::GeometryUnchecked, Unsoundness::GeometryUnchecked),
-        (
-            K::LoopOrientationUndecided,
-            Unsoundness::LoopOrientationUndecided,
-        ),
+        (K::LoopOrientationUndecided, Unsoundness::LoopOrientationUndecided),
         (K::LoopGapNotClosable, Unsoundness::LoopGapNotClosable),
         (K::NotManifoldSolid, Unsoundness::NotManifoldSolid),
         (K::VolumeNotPositive, Unsoundness::VolumeNotPositive),
@@ -7561,13 +5678,7 @@ fn an_unsound_body_names_its_entity_by_record_index() {
     ];
     for (kernel, ops) in cases {
         let e = in_order(kernel);
-        assert_eq!(
-            e,
-            Error::OffsetRefused {
-                face: None,
-                why: R::Unsound { what: ops },
-            }
-        );
+        assert_eq!(e, Error::OffsetRefused { face: None, why: R::Unsound { what: ops } });
         assert_eq!(e.to_string(), format!("the offset is refused: {kernel}"));
     }
 }
@@ -7578,19 +5689,9 @@ fn an_unsound_body_names_its_entity_by_record_index() {
 fn an_unmeasurable_face_is_unsupported() {
     all_fixes();
     let r = run("unmeasurable", |k| {
-        let mut b = solidcore::primitive::api_primitives::create_box(
-            k,
-            solidcore::Vec3::ZERO,
-            20.0,
-            20.0,
-            20.0,
-        )?;
+        let mut b = solidcore::primitive::api_primitives::create_box(k, solidcore::Vec3::ZERO, 20.0, 20.0, 20.0)?;
         let f = b.face_list()[0];
-        let base = b
-            .face(f)?
-            .surface
-            .clone()
-            .ok_or(solidcore::SolidError::sm_err("test"))?;
+        let base = b.face(f)?.surface.clone().ok_or(solidcore::SolidError::sm_err("test"))?;
         let off = solidcore::surface::offset_surface::OffsetSurface::new(k, 0.0, base, true, 0)?;
         b.face_mut(f)?.surface = Some(solidcore::surface::surface::Surface::from(off));
         super::room(k, &mut b, &[], 2.0)
@@ -7615,10 +5716,7 @@ fn an_inside_out_body_is_refused() {
     let before = b.to_smb(false).unwrap();
     assert_eq!(shell(&b, &o, &[], -15.0), Err(Error::Argument));
     // the proved contract named: still refused (the plain contract takes orientation as given)
-    assert_eq!(
-        shell_with(&b, &o, &[], -15.0, Contract::Proved),
-        Err(Error::Argument)
-    );
+    assert_eq!(shell_with(&b, &o, &[], -15.0, Contract::Proved), Err(Error::Argument));
     assert_eq!(offset_faces(&b, &o, &[0], -2.0), Err(Error::Argument));
     assert_eq!(b.to_smb(false).unwrap(), before);
 }
@@ -7649,22 +5747,8 @@ fn faces_moved_under_closed_give_the_proved_body() {
     closed.check_solid().unwrap();
 
     let (proved, closed) = (block(), block());
-    let motion = Motion {
-        translate: [0.0, 0.0, 1.0],
-        origin: [15.0, 10.0, 10.0],
-        axis: [1.0, 0.0, 0.0],
-        angle: 0.1,
-    };
-    assert!(transform_face(
-        &proved,
-        &o,
-        t,
-        motion.translate,
-        motion.origin,
-        motion.axis,
-        motion.angle
-    )
-    .unwrap());
+    let motion = Motion { translate: [0.0, 0.0, 1.0], origin: [15.0, 10.0, 10.0], axis: [1.0, 0.0, 0.0], angle: 0.1 };
+    assert!(transform_face(&proved, &o, t, motion.translate, motion.origin, motion.axis, motion.angle).unwrap());
     assert!(transform_face_with(&closed, &o, t, motion, Contract::Closed).unwrap());
     same_body(&closed, &proved);
     closed.check_solid().unwrap();
@@ -7681,26 +5765,12 @@ fn faces_moved_under_closed_give_the_proved_body() {
 /// of #14062, the sections as SolidCraft traced them. The loft face's seam runs from the
 /// floor circle's one vertex, (4, 11, 0), to the side circle's.
 fn box_with_a_lofted_tunnel() -> Body {
-    let circle =
-        |center: [f64; 3], axis: [f64; 3], reference: [f64; 3], radius: f64, start: f64| {
-            vec![crate::sweep::Curve::Arc {
-                center,
-                axis,
-                reference,
-                radius,
-                start,
-                end: start + 2.0 * PI,
-            }]
-        };
+    let circle = |center: [f64; 3], axis: [f64; 3], reference: [f64; 3], radius: f64, start: f64| {
+        vec![crate::sweep::Curve::Arc { center, axis, reference, radius, start, end: start + 2.0 * PI }]
+    };
     let tunnel = crate::sweep::loft(
         &[
-            circle(
-                [4.0, -5.0, 0.0],
-                [0.0, 0.0, -1.0],
-                [1.0, 0.0, 0.0],
-                16.0,
-                -PI / 2.0,
-            ),
+            circle([4.0, -5.0, 0.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0], 16.0, -PI / 2.0),
             circle(
                 [27.538758280222268, -5.747400290549194, 22.90676338109267],
                 [-0.48358862132842667, 0.0, -0.8752954046044522],
@@ -7708,22 +5778,14 @@ fn box_with_a_lofted_tunnel() -> Body {
                 13.503737308981044,
                 -2.0 * PI,
             ),
-            circle(
-                [69.0, -4.5, 34.0],
-                [-1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                11.067971810589327,
-                -2.0 * PI,
-            ),
+            circle([69.0, -4.5, 34.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 11.067971810589327, -2.0 * PI),
         ],
         2,
         true,
     )
     .unwrap();
     let block = make_box([-21.5, -30.5, 0.0], [90.5, 52.0, 50.0]).unwrap();
-    crate::boolean::boolean(block, tunnel, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap()
+    crate::boolean::boolean(block, tunnel, crate::BooleanOp::Subtract).unwrap().unwrap()
 }
 
 /// #14062: the box with a lofted tunnel shelled t inward, open at its side x = 69. The
@@ -7738,7 +5800,7 @@ fn box_with_a_lofted_tunnel() -> Body {
 /// [`a_box_with_a_lofted_tunnel_shelled_passes_the_full_check`]'s.
 #[test]
 fn a_box_with_a_lofted_tunnel_shells_open_at_its_side() {
-    use solidcore::query::api_queries::{edge_bounding_box, edge_plane_crossings, PlaneCrossing};
+    use solidcore::query::api_queries::{PlaneCrossing, edge_bounding_box, edge_plane_crossings};
     use solidcore::{Point3, Vec3};
     all_fixes();
     for t in [0.5, 1.0, 2.0] {
@@ -7772,14 +5834,7 @@ fn a_box_with_a_lofted_tunnel_shells_open_at_its_side() {
         assert_eq!(hole.len(), 1, "t {t}: inner floor hole edges {hole:?}");
         let tol = brep.edge(hole[0]).unwrap().tolerance + brep.tolerance();
         for c in [-8.0, 4.0, 16.0] {
-            let crossings = edge_plane_crossings(
-                &k,
-                &brep,
-                hole[0],
-                Point3::new(c, 0.0, 0.0),
-                Vec3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap();
+            let crossings = edge_plane_crossings(&k, &brep, hole[0], Point3::new(c, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)).unwrap();
             assert_eq!(crossings.len(), 2, "t {t}, x = {c}: {crossings:?}");
             for crossing in crossings {
                 let PlaneCrossing::Point(at) = crossing else {
@@ -7788,10 +5843,7 @@ fn a_box_with_a_lofted_tunnel_shells_open_at_its_side() {
                 let p = [at.point.x, at.point.y, at.point.z];
                 assert!((p[2] - t).abs() <= tol, "t {t}: {p:?} off z = t");
                 let d = input.face_distances(&input_order, loft, &[p]).unwrap()[0].unwrap();
-                assert!(
-                    (d - t).abs() <= tol,
-                    "t {t}: {p:?} at {d} from the loft face"
-                );
+                assert!((d - t).abs() <= tol, "t {t}: {p:?} at {d} from the loft face");
             }
         }
     }
@@ -7827,15 +5879,7 @@ fn a_box_with_a_lofted_tunnel_shelled_passes_the_full_check() {
     let floor = [60.0, -25.0, 0.0];
     let top = [60.0, -25.0, 50.0];
     let side = [69.0, -25.0, 10.0];
-    let cases = [
-        (floor, 1.0),
-        (floor, 2.0),
-        (top, 1.0),
-        (top, 2.0),
-        (side, 0.5),
-        (side, 1.0),
-        (side, 2.0),
-    ];
+    let cases = [(floor, 1.0), (floor, 2.0), (top, 1.0), (top, 2.0), (side, 0.5), (side, 1.0), (side, 2.0)];
     let mut failed = Vec::new();
     for (open, t) in cases {
         let b = box_with_a_lofted_tunnel();
@@ -7918,11 +5962,7 @@ fn closed_spline_section(cvs: &[[f64; 2]; 16], y: f64) -> Vec<crate::sweep::Curv
         knots.extend([f64::from(i); 3]);
     }
     knots.extend([16.0; 4]);
-    vec![crate::sweep::Curve::Nurbs {
-        degree: 3,
-        points,
-        knots,
-    }]
+    vec![crate::sweep::Curve::Nurbs { degree: 3, points, knots }]
 }
 
 /// #23056: the ruled loft of [`WIDE_ELLIPSE`] at y = 0 and [`NARROW_ELLIPSE`] at y = 60, one
@@ -7930,14 +5970,7 @@ fn closed_spline_section(cvs: &[[f64; 2]; 16], y: f64) -> Vec<crate::sweep::Curv
 /// its outside. The wall is the loft face, its offset and a ruled wall at each end, each closed
 /// on itself with a seam of its own.
 fn thickened_closed_loft() -> Body {
-    let (wall, _) = crate::sweep::loft_sheet(
-        &[
-            closed_spline_section(&WIDE_ELLIPSE, 0.0),
-            closed_spline_section(&NARROW_ELLIPSE, 60.0),
-        ],
-        1,
-    )
-    .unwrap();
+    let (wall, _) = crate::sweep::loft_sheet(&[closed_spline_section(&WIDE_ELLIPSE, 0.0), closed_spline_section(&NARROW_ELLIPSE, 60.0)], 1).unwrap();
     thicken(&wall, 3.0, false).unwrap();
     wall
 }
@@ -7961,23 +5994,14 @@ fn a_box_cut_across_the_seam_of_a_thickened_closed_loft_passes_the_full_check() 
     assert!(report.is_valid(), "the wall: {}", report.text);
     let whole = volume(&wall);
     let notch = || make_box([15.0, 30.0, 0.0], [30.0, 40.0, 60.0]).unwrap();
-    let inside =
-        crate::boolean::boolean(wall.copy().unwrap(), notch(), crate::BooleanOp::Intersect)
-            .unwrap()
-            .unwrap();
-    let cut = crate::boolean::boolean(wall, notch(), crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let inside = crate::boolean::boolean(wall.copy().unwrap(), notch(), crate::BooleanOp::Intersect).unwrap().unwrap();
+    let cut = crate::boolean::boolean(wall, notch(), crate::BooleanOp::Subtract).unwrap().unwrap();
     assert!(cut.is_manifold_solid().unwrap());
     assert_eq!(cut.counts().unwrap()[0], 7);
     let report = cut.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "the notched wall: {}", report.text);
     let report = inside.check(crate::CheckLevel::All).unwrap();
-    assert!(
-        report.is_valid(),
-        "the wall inside the box: {}",
-        report.text
-    );
+    assert!(report.is_valid(), "the wall inside the box: {}", report.text);
     let parts = volume(&cut) + volume(&inside);
     assert!(rel(parts, whole) < 2e-8, "{parts} vs {whole}");
 }
@@ -7988,23 +6012,15 @@ fn a_box_cut_across_the_seam_of_a_thickened_closed_loft_passes_the_full_check() 
 /// wall: their volumes add up to its volume, within twice the volumes' accuracy (1e-8 each).
 #[test]
 fn splits_across_the_seam_of_a_thickened_closed_loft_pass_the_full_check() {
-    use crate::split::{split_body, Tool};
+    use crate::split::{Tool, split_body};
     use solidcore_record::brep::Surface as RecordSurface;
     all_fixes();
     let x38 = Tool {
-        surface: RecordSurface::Plane {
-            origin: [38.0, 0.0, 0.0],
-            u_axis: [0.0, 1.0, 0.0],
-            v_axis: [0.0, 0.0, 1.0],
-        },
+        surface: RecordSurface::Plane { origin: [38.0, 0.0, 0.0], u_axis: [0.0, 1.0, 0.0], v_axis: [0.0, 0.0, 1.0] },
         domain: [[-10.0, 70.0], [-60.0, 60.0]],
     };
     let z25 = Tool {
-        surface: RecordSurface::Plane {
-            origin: [0.0, 0.0, 25.0],
-            u_axis: [1.0, 0.0, 0.0],
-            v_axis: [0.0, 1.0, 0.0],
-        },
+        surface: RecordSurface::Plane { origin: [0.0, 0.0, 25.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] },
         domain: [[-80.0, 80.0], [-10.0, 70.0]],
     };
     for (name, plane) in [("x = 38", x38), ("z = 25", z25)] {
@@ -8027,10 +6043,7 @@ fn splits_across_the_seam_of_a_thickened_closed_loft_pass_the_full_check() {
 fn rounded_section(x0: f64, x1: f64, z0: f64, z1: f64, y: f64) -> Vec<crate::sweep::Curve> {
     use crate::sweep::Curve;
     let r = 8.0;
-    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
-        start: [a[0], y, a[1]],
-        end: [b[0], y, b[1]],
-    };
+    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line { start: [a[0], y, a[1]], end: [b[0], y, b[1]] };
     let arc = |c: [f64; 2], start: f64| Curve::Arc {
         center: [c[0], y, c[1]],
         axis: [0.0, -1.0, 0.0],
@@ -8060,33 +6073,16 @@ const FLARE: [f64; 4] = [-28.0, 100.0, 0.0, 128.0];
 fn flare() -> Body {
     let [a, b, c, d] = TUBE;
     let [e, f, g, h] = FLARE;
-    crate::sweep::loft(
-        &[
-            rounded_section(a, b, c, d, -80.0),
-            rounded_section(e, f, g, h, -150.0),
-        ],
-        1,
-        true,
-    )
-    .unwrap()
+    crate::sweep::loft(&[rounded_section(a, b, c, d, -80.0), rounded_section(e, f, g, h, -150.0)], 1, true).unwrap()
 }
 
 /// #21215: [`TUBE`]'s section extruded from y = 0 to y = -80, joined to [`flare`]: one body,
 /// the round corners of the tube and the flare meeting at the crease y = -80.
 fn tube_joined_to_a_flare() -> Body {
     let [a, b, c, d] = TUBE;
-    let tube = crate::sweep::extrude(
-        &rounded_section(a, b, c, d, 0.0),
-        [0.0, -1.0, 0.0],
-        80.0,
-        0.0,
-        crate::sweep::DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
-    crate::boolean::boolean(tube, flare(), crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap()
+    let tube =
+        crate::sweep::extrude(&rounded_section(a, b, c, d, 0.0), [0.0, -1.0, 0.0], 80.0, 0.0, crate::sweep::DraftCorner::Curvature, true).unwrap();
+    crate::boolean::boolean(tube, flare(), crate::BooleanOp::Union).unwrap().unwrap()
 }
 
 /// The volume of the part of the tube's erosion by `t` (its inset section, swept along y) past
@@ -8115,24 +6111,15 @@ fn erosion_wedge(t: f64) -> f64 {
                 (lo + hi) / 2.0
             }
         };
-        [
-            pick(cos, s[0], s[1]) + 8.0 * cos,
-            pick(sin, s[2], s[3]) + 8.0 * sin,
-        ]
+        [pick(cos, s[0], s[1]) + 8.0 * cos, pick(sin, s[2], s[3]) + 8.0 * sin]
     };
-    let angles: Vec<f64> = (0..4)
-        .flat_map(|q| (0..=STEPS).map(move |i| (q * STEPS + i) as f64 * PI / (2 * STEPS) as f64))
-        .collect();
+    let angles: Vec<f64> = (0..4).flat_map(|q| (0..=STEPS).map(move |i| (q * STEPS + i) as f64 * PI / (2 * STEPS) as f64)).collect();
     // the half-planes a x + b z <= c
     let tube: Vec<[f64; 3]> = angles
         .iter()
         .map(|&phi| {
             let p = support(TUBE, phi);
-            [
-                det::cos(phi),
-                det::sin(phi),
-                det::cos(phi) * p[0] + det::sin(phi) * p[1] - t,
-            ]
+            [det::cos(phi), det::sin(phi), det::cos(phi) * p[0] + det::sin(phi) * p[1] - t]
         })
         .collect();
     let flare_at = |y: f64| -> Vec<[f64; 3]> {
@@ -8175,13 +6162,7 @@ fn erosion_wedge(t: f64) -> f64 {
     let big = vec![[-1e3, -1e3], [1e3, -1e3], [1e3, 1e3], [-1e3, 1e3]];
     let inset = tube.iter().fold(big, |poly, &h| clip(poly, h));
     let outside = |y: f64| {
-        let both = flare_at(y).into_iter().fold(inset.clone(), |poly, h| {
-            if poly.is_empty() {
-                poly
-            } else {
-                clip(poly, h)
-            }
-        });
+        let both = flare_at(y).into_iter().fold(inset.clone(), |poly, h| if poly.is_empty() { poly } else { clip(poly, h) });
         shoelace(&inset) - shoelace(&both)
     };
     let h = 0.4 * t / SLICES as f64;
@@ -8219,40 +6200,30 @@ fn a_tube_joined_to_a_flared_loft_shells_open_at_both_ends() {
     for t in [2.0, 6.0] {
         let b = tube_joined_to_a_flare();
         let o = order(&b);
-        let ends = [
-            through(&b, &o, [50.0, 0.0, 50.0]),
-            through(&b, &o, [50.0, -150.0, 50.0]),
-        ];
+        let ends = [through(&b, &o, [50.0, 0.0, 50.0]), through(&b, &o, [50.0, -150.0, 50.0])];
         shell(&b, &o, &ends, -t).unwrap_or_else(|e| panic!("t {t}: {e:?}"));
         let report = b.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "t {t}: {}", report.text);
 
         let alone = flare();
         let fo = order(&alone);
-        let flare_ends = [
-            through(&alone, &fo, [50.0, -80.0, 50.0]),
-            through(&alone, &fo, [50.0, -150.0, 50.0]),
-        ];
+        let flare_ends = [through(&alone, &fo, [50.0, -80.0, 50.0]), through(&alone, &fo, [50.0, -150.0, 50.0])];
         shell(&alone, &fo, &flare_ends, -t).unwrap();
         let tube = 80.0 * inset(0.0) - (80.0 - t) * inset(t);
         let want = tube + volume(&alone) - t * inset(t) - erosion_wedge(t);
-        assert!(
-            rel(volume(&b), want) < 1e-7,
-            "t {t}: {} vs {want}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), want) < 1e-7, "t {t}: {} vs {want}", volume(&b));
     }
 }
 
 /// Drafts against closed forms (SolidCraft's `draft_*` cases, on record face indices), the oblique
 /// neutral plane's, and the refusals.
 mod drafts {
-    use super::{all_fixes, block, face, order, rel, top, volume, ABC};
+    use super::{ABC, all_fixes, block, face, order, rel, top, volume};
     use crate::offset::{draft, draft_with, mark_moved, moved_faces};
-    use crate::{make_box, make_cone, make_cylinder, Contract, Error, Order};
-    use solidcore::geom::attribute::{ids, Attribute, Behavior};
-    use solidcore::math::det;
+    use crate::{Contract, Error, Order, make_box, make_cone, make_cylinder};
     use solidcore::EntityRef;
+    use solidcore::geom::attribute::{Attribute, Behavior, ids};
+    use solidcore::math::det;
     use std::f64::consts::PI;
 
     const Z: [f64; 3] = [0.0, 0.0, 1.0];
@@ -8305,12 +6276,7 @@ mod drafts {
         all_fixes();
         let b = block();
         let o = order(&b);
-        let sides = [
-            side(&b, &o, 0, 0.0),
-            side(&b, &o, 0, 30.0),
-            side(&b, &o, 1, 0.0),
-            side(&b, &o, 1, 20.0),
-        ];
+        let sides = [side(&b, &o, 0, 0.0), side(&b, &o, 0, 30.0), side(&b, &o, 1, 0.0), side(&b, &o, 1, 20.0)];
         draft(&b, &o, &sides, [0.0; 3], Z, Z, five()).unwrap();
         let (a, w, h, s) = (30.0, 20.0, 10.0, TAN_FIVE);
         let v = a * w * h - (a + w) * h * h * s + 4.0 / 3.0 * h * h * h * s * s;
@@ -8351,39 +6317,24 @@ mod drafts {
             for at in [[0.0; 3], [100_000.0, -200_000.0, 50_000.0]] {
                 let (a, b, c, t) = (60.0 * k, 40.0 * k, 25.0 * k, 3.0 * k);
                 let s = (t - w) / c;
-                let section = |p: f64, q: f64| {
-                    a * b * (q - p) - (a + b) * s * (q * q - p * p)
-                        + 4.0 / 3.0 * s * s * (q * q * q - p * p * p)
-                };
+                let section = |p: f64, q: f64| a * b * (q - p) - (a + b) * s * (q * q - p * p) + 4.0 / 3.0 * s * s * (q * q * q - p * p * p);
                 let body = make_box(at, [a, b, c]).unwrap();
                 let o = order(&body);
                 let top = at[2] + c;
-                let open = face(&body, &o, |bx| {
-                    (bx.min().z - top).abs() < 1e-6 && (bx.max().z - top).abs() < 1e-6
-                });
+                let open = face(&body, &o, |bx| (bx.min().z - top).abs() < 1e-6 && (bx.max().z - top).abs() < 1e-6);
                 crate::offset::shell(&body, &o, &[open], -t).unwrap();
                 let o = order(&body);
-                let sides = [
-                    side(&body, &o, 0, at[0]),
-                    side(&body, &o, 0, at[0] + a),
-                    side(&body, &o, 1, at[1]),
-                    side(&body, &o, 1, at[1] + b),
-                ];
+                let sides = [side(&body, &o, 0, at[0]), side(&body, &o, 0, at[0] + a), side(&body, &o, 1, at[1]), side(&body, &o, 1, at[1] + b)];
                 let row = format!("scale {k}, w {w}, at {at:?}");
-                draft(&body, &o, &sides, at, Z, Z, angle)
-                    .unwrap_or_else(|e| panic!("{row}: {e:?}"));
+                draft(&body, &o, &sides, at, Z, Z, angle).unwrap_or_else(|e| panic!("{row}: {e:?}"));
                 let report = body.check(crate::CheckLevel::All).unwrap();
                 assert!(report.is_valid(), "{row}: {}", report.text);
                 assert!(body.is_manifold_solid().unwrap(), "{row}");
                 let z = (t / s).min(c);
-                let want =
-                    section(0.0, c) - (a - 2.0 * t) * (b - 2.0 * t) * (z - t) - section(z, c);
+                let want = section(0.0, c) - (a - 2.0 * t) * (b - 2.0 * t) * (z - t) - section(z, c);
                 let got = volume(&body);
                 let bound = if at[0] == 0.0 { 1e-9 } else { 1e-8 };
-                assert!(
-                    (got - want).abs() <= bound * want,
-                    "{row}: volume {got:.13}, want {want:.13}"
-                );
+                assert!((got - want).abs() <= bound * want, "{row}: volume {got:.13}, want {want:.13}");
             }
         }
     }
@@ -8404,16 +6355,13 @@ mod drafts {
             let mut b = make_box([0.0; 3], [80.0, 50.0, 8.0]).unwrap();
             if boss {
                 let post = make_cylinder([40.0, 25.0, 8.0], 9.0, 5.0).unwrap();
-                b = crate::boolean::boolean(b, post, crate::BooleanOp::Union)
-                    .unwrap()
-                    .unwrap();
+                b = crate::boolean::boolean(b, post, crate::BooleanOp::Union).unwrap().unwrap();
             }
             let o = order(&b);
             let front = side(&b, &o, 1, 0.0);
-            let ((), bisected) = crate::session::counted(
-                solidcore::kernel::WorkCounters::fitted_trim_bisections,
-                || draft(&b, &o, &[front], [0.0; 3], Z, Z, five()).unwrap(),
-            );
+            let ((), bisected) = crate::session::counted(solidcore::kernel::WorkCounters::fitted_trim_bisections, || {
+                draft(&b, &o, &[front], [0.0; 3], Z, Z, five()).unwrap()
+            });
             (b, bisected)
         };
         let (plain, alone) = drafted(false);
@@ -8451,9 +6399,7 @@ mod drafts {
         for c in [[0.0; 3], [100000.0, -200000.0, 50000.0]] {
             let block = make_box(c, [l, w, h]).unwrap();
             let hole = make_cylinder([c[0] + 50000.01, c[1] + 20000.0, c[2]], r, h).unwrap();
-            let b = crate::boolean::boolean(block, hole, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            let b = crate::boolean::boolean(block, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
             let o = order(&b);
             let wall = side(&b, &o, 0, c[0] + l);
             draft(&b, &o, &[wall], c, Z, Z, atan_fifth).unwrap();
@@ -8482,47 +6428,22 @@ mod drafts {
         let (l, w, h, r, e) = (60000.0, 40000.0, 25000.0, 5000.0, 1e-4);
         let wedge = h * h * 0.2 / 2.0 * w;
         let want = l * w * h - PI * r * r * h - wedge;
-        for (turn, far) in [
-            (0.0, [0.0; 3]),
-            (0.0, [100000.0, -200000.0, 50000.0]),
-            (PI / 6.0, [100000.0, -200000.0, 50000.0]),
-        ] {
+        for (turn, far) in [(0.0, [0.0; 3]), (0.0, [100000.0, -200000.0, 50000.0]), (PI / 6.0, [100000.0, -200000.0, 50000.0])] {
             let (c, s) = (det::cos(turn), det::sin(turn));
-            let placed =
-                |[x, y, z]: [f64; 3]| [c * x - s * y + far[0], s * x + c * y + far[1], z + far[2]];
+            let placed = |[x, y, z]: [f64; 3]| [c * x - s * y + far[0], s * x + c * y + far[1], z + far[2]];
             let block = make_box([0.0; 3], [l, w, h]).unwrap();
             let hole = make_cylinder([50000.0 + e, 20000.0, 0.0], r, h).unwrap();
-            let b = crate::boolean::boolean(block, hole, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
-            b.transform(&[
-                [c, s, 0.0, 0.0],
-                [-s, c, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [far[0], far[1], far[2], 1.0],
-            ])
-            .unwrap();
+            let b = crate::boolean::boolean(block, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
+            b.transform(&[[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [far[0], far[1], far[2], 1.0]]).unwrap();
             let o = order(&b);
             let wall = super::through(&b, &o, placed([l, 20000.0, 12500.0]));
-            draft(&b, &o, &[wall], far, Z, Z, atan_fifth)
-                .unwrap_or_else(|err| panic!("turn {turn} far {far:?} e {e}: {err:?}"));
+            draft(&b, &o, &[wall], far, Z, Z, atan_fifth).unwrap_or_else(|err| panic!("turn {turn} far {far:?} e {e}: {err:?}"));
             assert!(b.is_manifold_solid().unwrap());
             let report = b.check(crate::CheckLevel::All).unwrap();
-            assert_eq!(
-                report.failures, 0,
-                "turn {turn} far {far:?} e {e}: {}",
-                report.text
-            );
-            assert_eq!(
-                b.counts().unwrap(),
-                [7, 18, 12],
-                "turn {turn} far {far:?} e {e}"
-            );
+            assert_eq!(report.failures, 0, "turn {turn} far {far:?} e {e}: {}", report.text);
+            assert_eq!(b.counts().unwrap(), [7, 18, 12], "turn {turn} far {far:?} e {e}");
             let got = volume(&b);
-            assert!(
-                rel(got, want) < 1e-9,
-                "turn {turn} far {far:?} e {e}: {got} {want}"
-            );
+            assert!(rel(got, want) < 1e-9, "turn {turn} far {far:?} e {e}: {got} {want}");
             // the volume cannot see the sliver: the top edge of the drafted wall, x = 55000,
             // meets the hole's rim at y = 20000 +- sqrt(2 r e - e^2), within the body's
             // tolerance 1e-5
@@ -8530,13 +6451,8 @@ mod drafts {
             let (record, _) = b.to_record().unwrap();
             for y in [20000.0 - half, 20000.0 + half] {
                 let p = placed([55000.0, y, h]);
-                let gap = |q: [f64; 3]| {
-                    ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt()
-                };
-                assert!(
-                    record.vertices.iter().any(|v| gap(v.point) < 1e-5),
-                    "turn {turn} far {far:?}: no vertex at {p:?}"
-                );
+                let gap = |q: [f64; 3]| ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt();
+                assert!(record.vertices.iter().any(|v| gap(v.point) < 1e-5), "turn {turn} far {far:?}: no vertex at {p:?}");
             }
         }
     }
@@ -8548,19 +6464,11 @@ mod drafts {
     fn one_side_in_out_and_hinged_at_the_top() {
         all_fixes();
         let wedge = 30.0 * 100.0 * TAN_FIVE / 2.0;
-        for (origin, angle, v) in [
-            ([0.0; 3], five(), ABC - wedge),
-            ([0.0; 3], -five(), ABC + wedge),
-            ([0.0, 0.0, 10.0], five(), ABC + wedge),
-        ] {
+        for (origin, angle, v) in [([0.0; 3], five(), ABC - wedge), ([0.0; 3], -five(), ABC + wedge), ([0.0, 0.0, 10.0], five(), ABC + wedge)] {
             let b = block();
             let o = order(&b);
             draft(&b, &o, &[side(&b, &o, 1, 0.0)], origin, Z, Z, angle).unwrap();
-            assert!(
-                rel(volume(&b), v) < 1e-9,
-                "{origin:?} {angle}: {}",
-                volume(&b)
-            );
+            assert!(rel(volume(&b), v) < 1e-9, "{origin:?} {angle}: {}", volume(&b));
         }
     }
 
@@ -8600,40 +6508,22 @@ mod drafts {
         all_fixes();
         // (a, b, c, s, atan s in radians: the double nearest it)
         for (a, w, h, s, angle) in [
-            (
-                0.6_f64,
-                0.4_f64,
-                0.25_f64,
-                0.799_96_f64,
-                0.674_716_551_503_738_5_f64,
-            ),
+            (0.6_f64, 0.4_f64, 0.25_f64, 0.799_96_f64, 0.674_716_551_503_738_5_f64),
             (60.0, 40.0, 25.0, 0.799_999_6, 0.674_740_698_321_066_1),
-            (
-                60000.0,
-                40000.0,
-                25000.0,
-                0.799_999_999_6,
-                0.674_740_941_979_650_2,
-            ),
+            (60000.0, 40000.0, 25000.0, 0.799_999_999_6, 0.674_740_941_979_650_2),
         ] {
             let want = a * w * h - s * h * h * (a + w) + 4.0 / 3.0 * s * s * h * h * h;
             for c in [[0.0; 3], [100000.0, -200000.0, 50000.0]] {
                 let b = make_box(c, [a, w, h]).unwrap();
                 let o = order(&b);
-                let faces = [
-                    side(&b, &o, 0, c[0]),
-                    side(&b, &o, 0, c[0] + a),
-                    side(&b, &o, 1, c[1]),
-                    side(&b, &o, 1, c[1] + w),
-                ];
+                let faces = [side(&b, &o, 0, c[0]), side(&b, &o, 0, c[0] + a), side(&b, &o, 1, c[1]), side(&b, &o, 1, c[1] + w)];
                 let at = format!("{a} x {w} x {h} at {c:?}");
                 draft(&b, &o, &faces, c, Z, Z, angle).unwrap_or_else(|e| panic!("{at}: {e:?}"));
                 let report = b.check(crate::CheckLevel::All).unwrap();
                 assert!(report.is_valid(), "{at}: {}", report.text);
                 assert_eq!(b.counts().unwrap()[0], 6, "{at}");
                 assert!(rel(volume(&b), want) < 1e-9, "{at}: {} {want}", volume(&b));
-                b.to_record()
-                    .unwrap_or_else(|e| panic!("{at}: record: {e:?}"));
+                b.to_record().unwrap_or_else(|e| panic!("{at}: record: {e:?}"));
             }
         }
     }
@@ -8649,33 +6539,13 @@ mod drafts {
         all_fixes();
         let b = block();
         let o = order(&b);
-        draft(
-            &b,
-            &o,
-            &[side(&b, &o, 0, 30.0)],
-            [0.0; 3],
-            [0.0, 0.6, 0.8],
-            Z,
-            five(),
-        )
-        .unwrap();
+        draft(&b, &o, &[side(&b, &o, 0, 30.0)], [0.0; 3], [0.0, 0.6, 0.8], Z, five()).unwrap();
         let v = ABC - 2000.0 * TAN_OBLIQUE;
         assert!(rel(volume(&b), v) < 1e-9, "{} {v}", volume(&b));
         // a draft steeper than the hinge allows (sin 10 degrees > 0.141) is a typed refusal
         let b = block();
         let o = order(&b);
-        assert!(matches!(
-            draft(
-                &b,
-                &o,
-                &[side(&b, &o, 0, 30.0)],
-                [0.0; 3],
-                [0.0, 0.99, 0.141],
-                Z,
-                TEN
-            ),
-            Err(Error::Unsupported(_))
-        ));
+        assert!(matches!(draft(&b, &o, &[side(&b, &o, 0, 30.0)], [0.0; 3], [0.0, 0.99, 0.141], Z, TEN), Err(Error::Unsupported(_))));
     }
 
     /// A cylinder along the pull, R 5, h 10, drafted 0.1 about its bottom, leaning in: the
@@ -8701,16 +6571,7 @@ mod drafts {
     /// 2-1 averages, every inner knot triple), so the outline is one curve, curvature
     /// continuous, and the prism has one side face.
     fn spline_outline() -> Vec<crate::sweep::Curve> {
-        let p = [
-            [30.0, 0.0],
-            [20.0, 15.0],
-            [0.0, 20.0],
-            [-20.0, 15.0],
-            [-30.0, 0.0],
-            [-20.0, -15.0],
-            [0.0, -20.0],
-            [20.0, -15.0],
-        ];
+        let p = [[30.0, 0.0], [20.0, 15.0], [0.0, 20.0], [-20.0, 15.0], [-30.0, 0.0], [-20.0, -15.0], [0.0, -20.0], [20.0, -15.0]];
         let at = |i: usize| p[i % p.len()];
         let mut points = Vec::new();
         let mut knots = vec![0.0; 4];
@@ -8730,11 +6591,7 @@ mod drafts {
             let end = if i + 1 == p.len() { 4 } else { 3 };
             knots.extend(std::iter::repeat_n((i + 1) as f64, end));
         }
-        vec![crate::sweep::Curve::Nurbs {
-            degree: 3,
-            points,
-            knots,
-        }]
+        vec![crate::sweep::Curve::Nurbs { degree: 3, points, knots }]
     }
 
     /// #22809: the side of the outline above extruded 20 up, drafted 3 degrees about its
@@ -8750,15 +6607,7 @@ mod drafts {
         all_fixes();
         let h = 20.0;
         for sense in [1.0, -1.0] {
-            let b = crate::sweep::extrude(
-                &spline_outline(),
-                Z,
-                h,
-                0.0,
-                crate::sweep::DraftCorner::default(),
-                true,
-            )
-            .unwrap();
+            let b = crate::sweep::extrude(&spline_outline(), Z, h, 0.0, crate::sweep::DraftCorner::default(), true).unwrap();
             let a0 = volume(&b) / h;
             let l = (b.area(1e-10).unwrap() - 2.0 * a0) / h;
             let o = order(&b);
@@ -8781,22 +6630,11 @@ mod drafts {
     #[test]
     fn a_spline_side_drafted_past_its_tightest_curve_is_refused() {
         all_fixes();
-        let b = crate::sweep::extrude(
-            &spline_outline(),
-            Z,
-            20.0,
-            0.0,
-            crate::sweep::DraftCorner::default(),
-            true,
-        )
-        .unwrap();
+        let b = crate::sweep::extrude(&spline_outline(), Z, 20.0, 0.0, crate::sweep::DraftCorner::default(), true).unwrap();
         let before = volume(&b);
         let o = order(&b);
         let e = draft(&b, &o, &[curved(&b, &o)], [0.0; 3], Z, Z, FORTY).unwrap_err();
-        assert!(
-            matches!(e, Error::Unsupported(why) if why.contains("fold")),
-            "{e:?}"
-        );
+        assert!(matches!(e, Error::Unsupported(why) if why.contains("fold")), "{e:?}");
         assert_eq!(volume(&b), before);
     }
 
@@ -8859,18 +6697,9 @@ mod drafts {
         let o = order(&c);
         let before = c.to_smb(false).unwrap();
         let err = draft(&c, &o, &[curved(&c, &o)], [0.0; 3], Z, Z, SIX).unwrap_err();
-        assert_eq!(
-            err,
-            Error::OffsetRefused {
-                face: None,
-                why: crate::OffsetRefusal::DraftConeCloses,
-            }
-        );
+        assert_eq!(err, Error::OffsetRefused { face: None, why: crate::OffsetRefusal::DraftConeCloses });
         let text = err.to_string();
-        assert!(
-            text.contains("a drafted cone would close within the face"),
-            "{text}"
-        );
+        assert!(text.contains("a drafted cone would close within the face"), "{text}");
         assert!(!text.contains("not supported yet"), "{text}");
         assert_eq!(c.to_smb(false).unwrap(), before);
     }
@@ -8887,18 +6716,8 @@ mod drafts {
         let before = c.to_smb(false).unwrap();
         for at in [0.0, 10.0] {
             assert_eq!(
-                draft(
-                    &c,
-                    &o,
-                    &[curved(&c, &o)],
-                    [at, 0.0, 0.0],
-                    [1.0, 0.0, 0.0],
-                    Z,
-                    0.1
-                ),
-                Err(Error::Unsupported(
-                    "a drafted cone or cylinder's axis is parallel to the neutral plane"
-                )),
+                draft(&c, &o, &[curved(&c, &o)], [at, 0.0, 0.0], [1.0, 0.0, 0.0], Z, 0.1),
+                Err(Error::Unsupported("a drafted cone or cylinder's axis is parallel to the neutral plane")),
                 "x = {at}"
             );
         }
@@ -8930,31 +6749,13 @@ mod drafts {
             (vec![s, s], [0.0; 3], Z, Z, 0.1),
             (vec![s], [0.0; 3], [1.0, 0.0, 0.0], Z, 0.1),
         ] {
-            assert_eq!(
-                draft(&b, &o, &faces, at, n, p, angle),
-                Err(Error::Argument),
-                "{faces:?} {at:?} {n:?} {p:?} {angle}"
-            );
+            assert_eq!(draft(&b, &o, &faces, at, n, p, angle), Err(Error::Argument), "{faces:?} {at:?} {n:?} {p:?} {angle}");
         }
-        assert!(matches!(
-            draft(&b, &o, &[t], [0.0; 3], Z, Z, 0.1),
-            Err(Error::Unsupported(_))
-        ));
+        assert!(matches!(draft(&b, &o, &[t], [0.0; 3], Z, Z, 0.1), Err(Error::Unsupported(_))));
         assert_eq!(b.to_smb(false).unwrap(), before);
         // just under the largest angle passes the argument check
         let other = block();
-        assert_ne!(
-            draft(
-                &other,
-                &order(&other),
-                &[s],
-                [0.0; 3],
-                Z,
-                Z,
-                1.569_796_326_794_896
-            ),
-            Err(Error::Argument)
-        );
+        assert_ne!(draft(&other, &order(&other), &[s], [0.0; 3], Z, Z, 1.569_796_326_794_896), Err(Error::Argument));
     }
 
     /// A body facing in is no solid to draft under the proved contract: refused, as it came in.
@@ -8970,10 +6771,7 @@ mod drafts {
         }
         let o = order(&b);
         let before = b.to_smb(false).unwrap();
-        assert_eq!(
-            draft_with(&b, &o, &[0], [0.0; 3], Z, Z, 0.1, Contract::Proved),
-            Err(Error::Argument)
-        );
+        assert_eq!(draft_with(&b, &o, &[0], [0.0; 3], Z, Z, 0.1, Contract::Proved), Err(Error::Argument));
         assert_eq!(b.to_smb(false).unwrap(), before);
     }
 
@@ -9010,11 +6808,7 @@ mod drafts {
         {
             let mut br = b.lock();
             let f = o.faces[s];
-            br.add_attribute(
-                EntityRef::Face(f),
-                Attribute::long(ids::MARK, 7, Behavior::Copy),
-            )
-            .unwrap();
+            br.add_attribute(EntityRef::Face(f), Attribute::long(ids::MARK, 7, Behavior::Copy)).unwrap();
         }
         draft(&b, &o, &[s], [0.0; 3], Z, Z, five()).unwrap();
         assert_eq!(marks(&b), vec![Some(7)]);
@@ -9047,15 +6841,7 @@ mod drafts {
         ] {
             let b = make_box([0.0; 3], [40.0, 30.0, 20.0]).unwrap();
             let rim = super::edge_at(&b, [0.0, 15.0, 20.0]);
-            crate::blend::blend(
-                &b,
-                crate::blend::Blend::Round,
-                &[rim],
-                &[3.0],
-                &[],
-                crate::blend::Corners::Filled,
-            )
-            .unwrap();
+            crate::blend::blend(&b, crate::blend::Blend::Round, &[rim], &[3.0], &[], crate::blend::Corners::Filled).unwrap();
             let o = order(&b);
             let wall = side(&b, &o, 0, 0.0);
             draft(&b, &o, &[wall], [0.0, 0.0, hinge], Z, Z, angle).unwrap();
@@ -9091,31 +6877,13 @@ mod drafts {
     #[test]
     fn a_side_whose_rim_is_rounded_drafts_and_the_round_follows() {
         all_fixes();
-        for (cone, angle, want) in [
-            (false, THREE, ROUNDED_RIM_IN),
-            (false, -THREE, ROUNDED_RIM_OUT),
-            (true, THREE, ROUNDED_CONE_RIM),
-        ] {
-            let b = if cone {
-                make_cone([0.0; 3], 20.0, 10.0, 60.0).unwrap()
-            } else {
-                make_cylinder([0.0; 3], 20.0, 60.0).unwrap()
-            };
+        for (cone, angle, want) in [(false, THREE, ROUNDED_RIM_IN), (false, -THREE, ROUNDED_RIM_OUT), (true, THREE, ROUNDED_CONE_RIM)] {
+            let b = if cone { make_cone([0.0; 3], 20.0, 10.0, 60.0).unwrap() } else { make_cylinder([0.0; 3], 20.0, 60.0).unwrap() };
             let top_radius = if cone { 10.0 } else { 20.0 };
             let rim = super::edge_at(&b, [0.0, -top_radius, 60.0]);
-            crate::blend::blend(
-                &b,
-                crate::blend::Blend::Round,
-                &[rim],
-                &[2.0],
-                &[],
-                crate::blend::Corners::Filled,
-            )
-            .unwrap();
+            crate::blend::blend(&b, crate::blend::Blend::Round, &[rim], &[2.0], &[], crate::blend::Corners::Filled).unwrap();
             let o = order(&b);
-            let side = face(&b, &o, |bx| {
-                bx.min().z.abs() < 1e-9 && bx.max().z < 60.0 - 1e-6 && bx.max().z > 50.0
-            });
+            let side = face(&b, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z < 60.0 - 1e-6 && bx.max().z > 50.0);
             draft(&b, &o, &[side], [0.0; 3], Z, Z, angle).unwrap();
             let got = volume(&b);
             assert!(rel(got, want) < 1e-9, "cone {cone} {angle}: {got} {want}");
@@ -9153,48 +6921,25 @@ mod drafts {
         all_fixes();
         let boss = PI * 2.4 * 2.4 * 4.8;
         let block_sides = [[30.0, 0.0], [-30.0, 0.0], [0.0, 20.0], [0.0, -20.0]];
-        for (cylinder, at) in [
-            (false, [26.0, 0.0]),
-            (false, [27.0, 0.0]),
-            (false, [27.6, 0.0]),
-            (true, [17.0, 0.0]),
-            (true, [17.6, 0.0]),
-            (true, [0.0, 17.0]),
-        ] {
+        for (cylinder, at) in
+            [(false, [26.0, 0.0]), (false, [27.0, 0.0]), (false, [27.6, 0.0]), (true, [17.0, 0.0]), (true, [17.6, 0.0]), (true, [0.0, 17.0])]
+        {
             let (b, top) = if cylinder {
                 (make_cylinder([0.0; 3], 20.0, 60.0).unwrap(), 60.0)
             } else {
-                (
-                    make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap(),
-                    25.0,
-                )
+                (make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap(), 25.0)
             };
             let rims: Vec<usize> = if cylinder {
                 vec![super::edge_at(&b, [0.0, -20.0, 60.0])]
             } else {
-                block_sides
-                    .iter()
-                    .map(|&[x, y]| super::edge_at(&b, [x, y, 25.0]))
-                    .collect()
+                block_sides.iter().map(|&[x, y]| super::edge_at(&b, [x, y, 25.0])).collect()
             };
-            crate::blend::blend(
-                &b,
-                crate::blend::Blend::Round,
-                &rims,
-                &[2.0],
-                &[],
-                crate::blend::Corners::Filled,
-            )
-            .unwrap();
+            crate::blend::blend(&b, crate::blend::Blend::Round, &rims, &[2.0], &[], crate::blend::Corners::Filled).unwrap();
             let post = make_cylinder([at[0], at[1], top], 2.4, 4.8).unwrap();
-            let b = crate::boolean::boolean(b, post, crate::BooleanOp::Union)
-                .unwrap()
-                .unwrap();
+            let b = crate::boolean::boolean(b, post, crate::BooleanOp::Union).unwrap().unwrap();
             let o = order(&b);
             let sides: Vec<usize> = if cylinder {
-                vec![face(&b, &o, |bx| {
-                    bx.min().z.abs() < 1e-9 && bx.max().z < 60.0 - 1e-6 && bx.max().z > 50.0
-                })]
+                vec![face(&b, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z < 60.0 - 1e-6 && bx.max().z > 50.0)]
             } else {
                 block_sides
                     .iter()
@@ -9205,12 +6950,7 @@ mod drafts {
                     .collect()
             };
             draft(&b, &o, &sides, [0.0; 3], Z, Z, THREE).unwrap();
-            let want = boss
-                + if cylinder {
-                    ROUNDED_RIM_IN
-                } else {
-                    ROUNDED_DRAFTED_BLOCK
-                };
+            let want = boss + if cylinder { ROUNDED_RIM_IN } else { ROUNDED_DRAFTED_BLOCK };
             let got = volume(&b);
             assert!(rel(got, want) < 1e-9, "{cylinder} {at:?}: {got} {want}");
             assert!(b.is_manifold_solid().unwrap(), "{cylinder} {at:?}");
@@ -9226,15 +6966,8 @@ mod drafts {
     /// The cylinder r `radius` about z from `base`, `height` high, as SolidCraft builds one: a
     /// circle starting at [`APP_SEAM`] extruded along z.
     fn app_cylinder(base: [f64; 3], radius: f64, height: f64) -> crate::Body {
-        use crate::sweep::{extrude, Curve, DraftCorner};
-        let circle = Curve::Arc {
-            center: base,
-            axis: Z,
-            reference: [1.0, 0.0, 0.0],
-            radius,
-            start: APP_SEAM,
-            end: APP_SEAM + 2.0 * PI,
-        };
+        use crate::sweep::{Curve, DraftCorner, extrude};
+        let circle = Curve::Arc { center: base, axis: Z, reference: [1.0, 0.0, 0.0], radius, start: APP_SEAM, end: APP_SEAM + 2.0 * PI };
         extrude(&[circle], Z, height, 0.0, DraftCorner::default(), true).unwrap()
     }
 
@@ -9276,42 +7009,21 @@ mod drafts {
                     make_cylinder([at[0], at[1], 25.0], 2.4, 4.8).unwrap(),
                     ROUNDED_DRAFTED_BLOCK + boss,
                 ),
-                "cylinder" => (
-                    make_cylinder([0.0; 3], 20.0, 60.0).unwrap(),
-                    make_cylinder([at[0], at[1], 60.0], 2.4, 4.8).unwrap(),
-                    ROUNDED_RIM_IN + boss,
-                ),
-                _ => (
-                    app_cylinder([0.0; 3], 20.0, 60.0),
-                    app_cylinder([at[0], at[1], 60.0], 2.4, 4.8),
-                    ROUNDED_RIM_IN + boss,
-                ),
+                "cylinder" => {
+                    (make_cylinder([0.0; 3], 20.0, 60.0).unwrap(), make_cylinder([at[0], at[1], 60.0], 2.4, 4.8).unwrap(), ROUNDED_RIM_IN + boss)
+                }
+                _ => (app_cylinder([0.0; 3], 20.0, 60.0), app_cylinder([at[0], at[1], 60.0], 2.4, 4.8), ROUNDED_RIM_IN + boss),
             };
             let rims: Vec<usize> = if cylinder {
                 vec![super::edge_at(&b, [0.0, -20.0, 60.0])]
             } else {
-                block_sides
-                    .iter()
-                    .map(|&[x, y]| super::edge_at(&b, [x, y, 25.0]))
-                    .collect()
+                block_sides.iter().map(|&[x, y]| super::edge_at(&b, [x, y, 25.0])).collect()
             };
-            crate::blend::blend(
-                &b,
-                crate::blend::Blend::Round,
-                &rims,
-                &[2.0],
-                &[],
-                crate::blend::Corners::Filled,
-            )
-            .unwrap();
-            let b = crate::boolean::boolean(b, post, crate::BooleanOp::Union)
-                .unwrap()
-                .unwrap();
+            crate::blend::blend(&b, crate::blend::Blend::Round, &rims, &[2.0], &[], crate::blend::Corners::Filled).unwrap();
+            let b = crate::boolean::boolean(b, post, crate::BooleanOp::Union).unwrap().unwrap();
             let o = order(&b);
             let sides: Vec<usize> = if cylinder {
-                vec![face(&b, &o, |bx| {
-                    bx.min().z.abs() < 1e-9 && bx.max().z < 60.0 - 1e-6 && bx.max().z > 50.0
-                })]
+                vec![face(&b, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z < 60.0 - 1e-6 && bx.max().z > 50.0)]
             } else {
                 block_sides
                     .iter()
@@ -9325,19 +7037,13 @@ mod drafts {
             drop(crate::session::take_failure_detail());
             let r = draft(&b, &o, &sides, [0.0; 3], Z, Z, THREE);
             if let Err(e) = r {
-                wrong.push(format!(
-                    "{part} {at:?}: {e:?} ({:?})",
-                    crate::session::take_failure_detail()
-                ));
+                wrong.push(format!("{part} {at:?}: {e:?} ({:?})", crate::session::take_failure_detail()));
                 continue;
             }
             let got = volume(&b);
             let report = b.check(crate::CheckLevel::All).unwrap();
             if rel(got, want) >= 1e-9 || report.failures != 0 {
-                wrong.push(format!(
-                    "{part} {at:?}: volume {got}, want {want}; {}",
-                    report.text
-                ));
+                wrong.push(format!("{part} {at:?}: volume {got}, want {want}; {}", report.text));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -9359,11 +7065,7 @@ mod drafts {
         let boss = PI * 2.4 * 2.4 * 4.8;
         let block_sides = [[30.0, 0.0], [-30.0, 0.0], [0.0, 20.0], [0.0, -20.0]];
         let mut wrong = Vec::new();
-        for (part, at) in [
-            ("block", [0.0, 0.0]),
-            ("cylinder", [5.0, 0.0]),
-            ("app cylinder", [5.0, 0.0]),
-        ] {
+        for (part, at) in [("block", [0.0, 0.0]), ("cylinder", [5.0, 0.0]), ("app cylinder", [5.0, 0.0])] {
             let cylinder = part != "block";
             let (b, post, want) = match part {
                 "block" => (
@@ -9371,42 +7073,21 @@ mod drafts {
                     make_cylinder([at[0], at[1], 25.0], 2.4, 4.8).unwrap(),
                     ROUNDED_DRAFTED_BLOCK + boss,
                 ),
-                "cylinder" => (
-                    make_cylinder([0.0; 3], 20.0, 60.0).unwrap(),
-                    make_cylinder([at[0], at[1], 60.0], 2.4, 4.8).unwrap(),
-                    ROUNDED_RIM_IN + boss,
-                ),
-                _ => (
-                    app_cylinder([0.0; 3], 20.0, 60.0),
-                    app_cylinder([at[0], at[1], 60.0], 2.4, 4.8),
-                    ROUNDED_RIM_IN + boss,
-                ),
+                "cylinder" => {
+                    (make_cylinder([0.0; 3], 20.0, 60.0).unwrap(), make_cylinder([at[0], at[1], 60.0], 2.4, 4.8).unwrap(), ROUNDED_RIM_IN + boss)
+                }
+                _ => (app_cylinder([0.0; 3], 20.0, 60.0), app_cylinder([at[0], at[1], 60.0], 2.4, 4.8), ROUNDED_RIM_IN + boss),
             };
             let rims: Vec<usize> = if cylinder {
                 vec![super::edge_at(&b, [0.0, -20.0, 60.0])]
             } else {
-                block_sides
-                    .iter()
-                    .map(|&[x, y]| super::edge_at(&b, [x, y, 25.0]))
-                    .collect()
+                block_sides.iter().map(|&[x, y]| super::edge_at(&b, [x, y, 25.0])).collect()
             };
-            crate::blend::blend(
-                &b,
-                crate::blend::Blend::Round,
-                &rims,
-                &[2.0],
-                &[],
-                crate::blend::Corners::Filled,
-            )
-            .unwrap();
-            let b = crate::boolean::boolean(b, post, crate::BooleanOp::Union)
-                .unwrap()
-                .unwrap();
+            crate::blend::blend(&b, crate::blend::Blend::Round, &rims, &[2.0], &[], crate::blend::Corners::Filled).unwrap();
+            let b = crate::boolean::boolean(b, post, crate::BooleanOp::Union).unwrap().unwrap();
             let o = order(&b);
             let sides: Vec<usize> = if cylinder {
-                vec![face(&b, &o, |bx| {
-                    bx.min().z.abs() < 1e-9 && bx.max().z < 60.0 - 1e-6 && bx.max().z > 50.0
-                })]
+                vec![face(&b, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z < 60.0 - 1e-6 && bx.max().z > 50.0)]
             } else {
                 block_sides
                     .iter()
@@ -9424,10 +7105,7 @@ mod drafts {
             let got = volume(&b);
             let report = b.check(crate::CheckLevel::All).unwrap();
             if rel(got, want) >= 1e-9 || report.failures != 0 {
-                wrong.push(format!(
-                    "{part} {at:?}: volume {got}, want {want}; {}",
-                    report.text
-                ));
+                wrong.push(format!("{part} {at:?}: volume {got}, want {want}; {}", report.text));
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
@@ -9450,26 +7128,14 @@ mod drafts {
         all_fixes();
         for (label, bx, by) in [
             ("0 deg (neither seam on wall)", 8.0_f64, 0.0_f64),
-            (
-                "-36.87 deg (open boss seam crosses cone-cone edge)",
-                6.4_f64,
-                -4.8_f64,
-            ),
-            (
-                "+11.42 deg (pocket seam ends on boss notch)",
-                792.0 / 101.0,
-                160.0 / 101.0,
-            ),
+            ("-36.87 deg (open boss seam crosses cone-cone edge)", 6.4_f64, -4.8_f64),
+            ("+11.42 deg (pocket seam ends on boss notch)", 792.0 / 101.0, 160.0 / 101.0),
         ] {
             let block = make_box([-20.0, -20.0, 0.0], [40.0, 40.0, 20.0]).unwrap();
             let pocket = make_cylinder([0.0, 0.0, 0.0], 10.0, 15.0).unwrap();
-            let b = crate::boolean::boolean(block, pocket, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            let b = crate::boolean::boolean(block, pocket, crate::BooleanOp::Subtract).unwrap().unwrap();
             let boss = make_cylinder([bx, by, 5.0], 3.0, 10.0).unwrap();
-            let b = crate::boolean::boolean(b, boss, crate::BooleanOp::Union)
-                .unwrap()
-                .unwrap();
+            let b = crate::boolean::boolean(b, boss, crate::BooleanOp::Union).unwrap().unwrap();
             let o = order(&b);
             let mut sides = Vec::new();
             for &(axis, at) in &[(0, 20.0), (0, -20.0), (1, 20.0), (1, -20.0)] {
@@ -9480,12 +7146,8 @@ mod drafts {
                 let brep = b.lock();
                 for (i, &f) in o.faces.iter().enumerate() {
                     let bb = super::face_bounding_box(&k, &brep, f, true).unwrap();
-                    let is_pocket = (bb.max().z - 15.0).abs() < 1e-3
-                        && bb.min().z.abs() < 1e-3
-                        && (bb.max().y > 9.0 || bb.min().y < -9.0);
-                    let is_boss = (bb.min().z - 5.0).abs() < 1e-3
-                        && (bb.max().z - 15.0).abs() < 1e-3
-                        && (bb.max().x - bb.min().x) < 7.0;
+                    let is_pocket = (bb.max().z - 15.0).abs() < 1e-3 && bb.min().z.abs() < 1e-3 && (bb.max().y > 9.0 || bb.min().y < -9.0);
+                    let is_boss = (bb.min().z - 5.0).abs() < 1e-3 && (bb.max().z - 15.0).abs() < 1e-3 && (bb.max().x - bb.min().x) < 7.0;
                     if is_pocket || is_boss {
                         sides.push(i);
                     }
@@ -9513,31 +7175,15 @@ mod drafts {
             let hole = make_cylinder([0.0; 3], 2.0, 8.0).unwrap();
             let xf = if quarter_turn {
                 // Hole along +y from (-off, 6, 10): z -> +y, y -> -z, x -> +x (det +1).
-                [
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 0.0, -1.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [-off, 6.0, 10.0, 1.0],
-                ]
+                [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [-off, 6.0, 10.0, 1.0]]
             } else {
                 // Hole along +x from (6, off, 10): z -> +x, x -> -z, y -> +y (det +1).
-                [
-                    [0.0, 0.0, -1.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [1.0, 0.0, 0.0, 0.0],
-                    [6.0, off, 10.0, 1.0],
-                ]
+                [[0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0], [6.0, off, 10.0, 1.0]]
             };
             hole.transform(&xf).unwrap();
-            crate::boolean::boolean(cyl, hole, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap()
+            crate::boolean::boolean(cyl, hole, crate::BooleanOp::Subtract).unwrap().unwrap()
         };
-        let pick_outer = |b: &crate::Body| -> usize {
-            crate::pick::faces(b, &[[-10.0, 0.0, 10.0]], 1e-3)
-                .unwrap()
-                .unwrap()[0]
-        };
+        let pick_outer = |b: &crate::Body| -> usize { crate::pick::faces(b, &[[-10.0, 0.0, 10.0]], 1e-3).unwrap().unwrap()[0] };
         // Offset +0.5
         let hair_off = make_part(false);
         let ref_off = make_part(true);
@@ -9548,10 +7194,7 @@ mod drafts {
         assert!(hair_off.is_manifold_solid().unwrap());
         assert_eq!(hair_off.check(crate::CheckLevel::All).unwrap().failures, 0);
         let (v_hair_off, v_ref_off) = (volume(&hair_off), volume(&ref_off));
-        assert!(
-            rel(v_hair_off, v_ref_off) < 1e-9,
-            "offset: {v_hair_off} vs {v_ref_off}"
-        );
+        assert!(rel(v_hair_off, v_ref_off) < 1e-9, "offset: {v_hair_off} vs {v_ref_off}");
         // Draft 3 deg
         let hair_dr = make_part(false);
         let ref_dr = make_part(true);
@@ -9563,10 +7206,7 @@ mod drafts {
         assert!(hair_dr.is_manifold_solid().unwrap());
         assert_eq!(hair_dr.check(crate::CheckLevel::All).unwrap().failures, 0);
         let (v_hair_dr, v_ref_dr) = (volume(&hair_dr), volume(&ref_dr));
-        assert!(
-            rel(v_hair_dr, v_ref_dr) < 1e-9,
-            "draft: {v_hair_dr} vs {v_ref_dr}"
-        );
+        assert!(rel(v_hair_dr, v_ref_dr) < 1e-9, "draft: {v_hair_dr} vs {v_ref_dr}");
     }
 
     /// A boss r 10 about (20, 20), z 10 to 20, drawn as two faces: a circle extruded as two
@@ -9575,26 +7215,14 @@ mod drafts {
     fn split_boss(on_block: bool) -> crate::Body {
         use crate::prism::extrude_planar_regions;
         use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
-        let half = |start: f64| Seg2::Arc {
-            center: Vec2::new(20.0, 20.0),
-            radius: 10.0,
-            start,
-            sweep: PI,
-        };
-        let disc = Region2 {
-            outer: Loop2 {
-                segs: vec![half(0.0), half(PI)],
-            },
-            holes: vec![],
-        };
+        let half = |start: f64| Seg2::Arc { center: Vec2::new(20.0, 20.0), radius: 10.0, start, sweep: PI };
+        let disc = Region2 { outer: Loop2 { segs: vec![half(0.0), half(PI)] }, holes: vec![] };
         let boss = extrude_planar_regions(&Plane::XY, &[disc], 10.0, 20.0).unwrap();
         if !on_block {
             return boss;
         }
         let block = make_box([0.0; 3], [40.0, 40.0, 10.0]).unwrap();
-        crate::boolean::boolean(block, boss, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap()
+        crate::boolean::boolean(block, boss, crate::BooleanOp::Union).unwrap().unwrap()
     }
 
     /// The top of a split boss (alone, and standing on a 40 x 40 x 10 block) drafted 3 degrees
@@ -9615,33 +7243,20 @@ mod drafts {
         let band = 2e-5 * 315.0;
         for (split, on_block) in [(true, false), (true, true), (false, false)] {
             for (angle, sign) in [(THREE, 1.0), (-THREE, -1.0)] {
-                let b = if split {
-                    split_boss(on_block)
-                } else {
-                    make_cylinder([20.0, 20.0, 10.0], 10.0, 10.0).unwrap()
-                };
+                let b = if split { split_boss(on_block) } else { make_cylinder([20.0, 20.0, 10.0], 10.0, 10.0).unwrap() };
                 let before = volume(&b);
                 let o = order(&b);
-                let top = face(&b, &o, |bx| {
-                    (bx.min().z - 20.0).abs() < 1e-9 && (bx.max().z - 20.0).abs() < 1e-9
-                });
+                let top = face(&b, &o, |bx| (bx.min().z - 20.0).abs() < 1e-9 && (bx.max().z - 20.0).abs() < 1e-9);
                 draft(&b, &o, &[top], [25.0, 0.0, 0.0], x, x, angle).unwrap();
                 let want = before + sign * PI * 10.0 * 10.0 * 5.0 * TAN_THREE;
                 let got = volume(&b);
                 if split {
-                    assert!(
-                        (got - want).abs() < band,
-                        "{on_block} {angle}: {got} {want}"
-                    );
+                    assert!((got - want).abs() < band, "{on_block} {angle}: {got} {want}");
                 } else {
                     assert!(rel(got, want) < 1e-9, "seam {angle}: {got} {want}");
                 }
                 let report = b.check(crate::CheckLevel::All).unwrap();
-                assert_eq!(
-                    report.failures, 0,
-                    "{split} {on_block} {angle}: {}",
-                    report.text
-                );
+                assert_eq!(report.failures, 0, "{split} {on_block} {angle}: {}", report.text);
             }
         }
     }
@@ -9656,50 +7271,30 @@ mod drafts {
         let c = make_cylinder([0.0; 3], 10.0, 20.0).unwrap();
         let o = order(&c);
         let parting = crate::split::Tool {
-            surface: solidcore_record::brep::Surface::Plane {
-                origin: [0.0, 0.0, 10.0],
-                u_axis: [1.0, 0.0, 0.0],
-                v_axis: [0.0, 1.0, 0.0],
-            },
+            surface: solidcore_record::brep::Surface::Plane { origin: [0.0, 0.0, 10.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] },
             domain: [[-20.0, 20.0], [-20.0, 20.0]],
         };
-        let (parted, _) = crate::split::split_faces(&c, &o, &[curved(&c, &o)], &[parting])
-            .unwrap()
-            .unwrap();
+        let (parted, _) = crate::split::split_faces(&c, &o, &[curved(&c, &o)], &[parting]).unwrap().unwrap();
         // the record index (through `o`) of the one face of `b` through `p`
         let through = |b: &crate::Body, o: &Order, p: [f64; 3]| {
-            let hits: Vec<usize> = (0..o.faces.len())
-                .filter(|&i| b.face_distances(o, i, &[p]).unwrap()[0].is_some_and(|d| d < 1e-9))
-                .collect();
+            let hits: Vec<usize> = (0..o.faces.len()).filter(|&i| b.face_distances(o, i, &[p]).unwrap()[0].is_some_and(|d| d < 1e-9)).collect();
             assert_eq!(hits.len(), 1, "faces through {p:?}: {hits:?}");
             hits[0]
         };
         let small = 10.0 - 10.0 * TAN_THREE;
         let frustum = PI * 10.0 * (100.0 + 10.0 * small + small * small) / 3.0;
-        for (step, (at, pull)) in [([10.0, 0.0, 15.0], Z), ([10.0, 0.0, 5.0], [0.0, 0.0, -1.0])]
-            .into_iter()
-            .enumerate()
-        {
+        for (step, (at, pull)) in [([10.0, 0.0, 15.0], Z), ([10.0, 0.0, 5.0], [0.0, 0.0, -1.0])].into_iter().enumerate() {
             let o = order(&parted);
             let half = through(&parted, &o, at);
             draft(&parted, &o, &[half], [0.0, 0.0, 10.0], Z, pull, THREE).unwrap();
-            let expected = if step == 0 {
-                1000.0 * PI + frustum
-            } else {
-                2.0 * frustum
-            };
+            let expected = if step == 0 { 1000.0 * PI + frustum } else { 2.0 * frustum };
             let measured = volume(&parted);
-            assert!(
-                rel(measured, expected) < 1e-9,
-                "step {step}: {measured} vs {expected}"
-            );
+            assert!(rel(measured, expected) < 1e-9, "step {step}: {measured} vs {expected}");
             assert!(parted.is_manifold_solid().unwrap());
             parted.check_solid().unwrap();
             let report = parted.check(crate::CheckLevel::All).unwrap();
             assert_eq!(report.failures, 0, "step {step}: {}", report.text);
-            println!(
-                "parted cylinder step={step}: measured={measured:.12}, expected={expected:.12}"
-            );
+            println!("parted cylinder step={step}: measured={measured:.12}, expected={expected:.12}");
         }
     }
 
@@ -9714,9 +7309,7 @@ mod drafts {
         all_fixes();
         let cylinder = make_cylinder([0.0; 3], 1.5, 4.0).unwrap();
         let cube = make_box([1.02, -0.18, 4.0], [0.36, 0.36, 0.36]).unwrap();
-        let b = crate::boolean::boolean(cylinder, cube, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(cylinder, cube, crate::BooleanOp::Union).unwrap().unwrap();
         let o = order(&b);
         draft(&b, &o, &[curved(&b, &o)], [0.0; 3], Z, Z, THREE).unwrap();
         let (big, h) = (1.5, 4.0);
@@ -9764,10 +7357,7 @@ mod drafts {
                 continue;
             }
             match got {
-                Err(Error::OffsetRefused {
-                    face,
-                    why: crate::OffsetRefusal::DraftClosesWall { largest },
-                }) => {
+                Err(Error::OffsetRefused { face, why: crate::OffsetRefusal::DraftClosesWall { largest } }) => {
                     assert_eq!(face, Some(side));
                     assert!((largest - LARGEST).abs() < 1e-12, "{largest}");
                 }
@@ -9776,17 +7366,13 @@ mod drafts {
             assert!(rel(volume(&c), SHELLED) < 1e-9, "{}", volume(&c));
             // the cavity's side drafted with it: the cavity's undrafted vertices no longer say
             // where the walls meet, so no bound is named (the local operation's check judges it)
-            let cavity = face(&c, &o, |bx| {
-                bx.min().z > 0.11 && bx.max().z - bx.min().z > 1.0
-            });
+            let cavity = face(&c, &o, |bx| bx.min().z > 0.11 && bx.max().z - bx.min().z > 1.0);
             let k = solidcore::Kernel::default();
             let brep = c.lock();
             let check = |faces: &[usize]| {
                 let faces: Vec<_> = faces.iter().map(|&i| o.faces[i]).collect();
                 let up = solidcore::Vec3::new(0.0, 0.0, 1.0);
-                let the_draft =
-                    solidcore::offset::draft::Draft::new(solidcore::Vec3::ZERO, up, up, THREE)
-                        .unwrap();
+                let the_draft = solidcore::offset::draft::Draft::new(solidcore::Vec3::ZERO, up, up, THREE).unwrap();
                 solidcore::offset::draft::refuse_closing_wall(&k, &brep, &faces, &the_draft)
             };
             assert!(check(&[side]).is_err());
@@ -9818,9 +7404,7 @@ mod drafts {
             let mut b = make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
             if let Some(y) = centre {
                 let notch = make_cylinder([0.0, y, 40.0], 1.2, 10.0).unwrap();
-                b = crate::boolean::boolean(b, notch, crate::BooleanOp::Subtract)
-                    .unwrap()
-                    .unwrap();
+                b = crate::boolean::boolean(b, notch, crate::BooleanOp::Subtract).unwrap().unwrap();
             }
             let o = order(&b);
             let side = face(&b, &o, |bx| bx.max().x > 24.0 && bx.max().z > 49.0);
@@ -9869,14 +7453,11 @@ mod drafts {
     /// circle: V - E + F - 1 = 2.
     #[test]
     #[allow(clippy::disallowed_methods)] // closed-form oracle and face picks, not ops geometry
-    fn a_cylinders_a_blocks_and_a_frustums_sides_drafted_out_past_a_notch_in_their_rims_close_it_into_a_pocket(
-    ) {
+    fn a_cylinders_a_blocks_and_a_frustums_sides_drafted_out_past_a_notch_in_their_rims_close_it_into_a_pocket() {
         all_fixes();
         let notched = |base: crate::Body| {
             let notch = make_cylinder([0.0, 10.0, 40.0], 1.2, 10.0).unwrap();
-            crate::boolean::boolean(base, notch, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap()
+            crate::boolean::boolean(base, notch, crate::BooleanOp::Subtract).unwrap().unwrap()
         };
         let (h, a, s) = (50.0, 20.0, TAN_THREE);
         let notch = PI * 1.44 * 10.0;
@@ -9889,11 +7470,7 @@ mod drafts {
         assert!((top - 12.812012571).abs() < 1e-8, "{top}");
         let frustum = PI * h / 3.0 * (25.0 * 25.0 + 25.0 * top + top * top) - notch;
         assert!((frustum - 58045.321477400).abs() < 1e-8, "{frustum}");
-        for (part, want, counts) in [
-            ("cylinder", cylinder, [5, 6, 4]),
-            ("block", block, [8, 15, 10]),
-            ("frustum", frustum, [5, 6, 4]),
-        ] {
+        for (part, want, counts) in [("cylinder", cylinder, [5, 6, 4]), ("block", block, [8, 15, 10]), ("frustum", frustum, [5, 6, 4])] {
             let b = notched(match part {
                 "cylinder" => make_cylinder([0.0; 3], 10.0, 50.0).unwrap(),
                 "block" => make_box([-10.0, -10.0, 0.0], [20.0, 20.0, 50.0]).unwrap(),
@@ -9901,12 +7478,7 @@ mod drafts {
             });
             let o = order(&b);
             let faces = if part == "block" {
-                vec![
-                    side(&b, &o, 0, -10.0),
-                    side(&b, &o, 0, 10.0),
-                    side(&b, &o, 1, -10.0),
-                    side(&b, &o, 1, 10.0),
-                ]
+                vec![side(&b, &o, 0, -10.0), side(&b, &o, 0, 10.0), side(&b, &o, 1, -10.0), side(&b, &o, 1, 10.0)]
             } else {
                 vec![face(&b, &o, |bx| bx.max().x > 9.9 && bx.max().z > 49.0)]
             };
@@ -9938,9 +7510,7 @@ mod drafts {
         all_fixes();
         let notched = |base: crate::Body| {
             let notch = make_cylinder([0.0, 10.0, 40.0], 1.2, 10.0).unwrap();
-            crate::boolean::boolean(base, notch, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap()
+            crate::boolean::boolean(base, notch, crate::BooleanOp::Subtract).unwrap().unwrap()
         };
         let (h, a, s) = (50.0, 20.0, TAN_THREE);
         let cylinder = PI * (100.0 * h - 10.0 * s * h * h + s * s * h * h * h / 3.0);
@@ -9954,12 +7524,7 @@ mod drafts {
             });
             let o = order(&b);
             let faces = match part {
-                "block" => vec![
-                    side(&b, &o, 0, -10.0),
-                    side(&b, &o, 0, 10.0),
-                    side(&b, &o, 1, -10.0),
-                    side(&b, &o, 1, 10.0),
-                ],
+                "block" => vec![side(&b, &o, 0, -10.0), side(&b, &o, 0, 10.0), side(&b, &o, 1, -10.0), side(&b, &o, 1, 10.0)],
                 _ => vec![face(&b, &o, |bx| bx.max().x > 9.9 && bx.max().z > 49.0)],
             };
             draft(&b, &o, &faces, [0.0; 3], Z, Z, THREE).unwrap_or_else(|e| panic!("{part}: {e}"));
@@ -10012,23 +7577,15 @@ mod drafts {
             let mut b = make_box([-2.0, -1.5, 0.0], [4.0, 3.0, 2.0]).unwrap();
             for y in [-0.155, 0.155] {
                 let pin = make_cylinder([1.76, y, 2.0], 0.145, 0.29).unwrap();
-                b = crate::boolean::boolean(b, pin, crate::BooleanOp::Union)
-                    .unwrap()
-                    .unwrap();
+                b = crate::boolean::boolean(b, pin, crate::BooleanOp::Union).unwrap().unwrap();
             }
             let o = order(&b);
             let faces = if all {
-                vec![
-                    side(&b, &o, 0, -2.0),
-                    side(&b, &o, 0, 2.0),
-                    side(&b, &o, 1, -1.5),
-                    side(&b, &o, 1, 1.5),
-                ]
+                vec![side(&b, &o, 0, -2.0), side(&b, &o, 0, 2.0), side(&b, &o, 1, -1.5), side(&b, &o, 1, 1.5)]
             } else {
                 vec![side(&b, &o, 0, 2.0)]
             };
-            draft(&b, &o, &faces, [0.0; 3], Z, Z, THREE)
-                .unwrap_or_else(|e| panic!("all {all}: {e}"));
+            draft(&b, &o, &faces, [0.0; 3], Z, Z, THREE).unwrap_or_else(|e| panic!("all {all}: {e}"));
             assert!(b.is_manifold_solid().unwrap(), "all {all}");
             let got = volume(&b);
             assert!(rel(got, want) < 1e-9, "all {all}: {got} vs {want}");
@@ -10045,23 +7602,16 @@ mod drafts {
         all_fixes();
         let cylinder = make_cylinder([0.0; 3], 1.5, 4.0).unwrap();
         let boss = make_box([1.02, -0.36, 4.0], [0.36, 0.72, 0.36]).unwrap();
-        let b = crate::boolean::boolean(cylinder, boss, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(cylinder, boss, crate::BooleanOp::Union).unwrap().unwrap();
         let hole = make_cylinder([-1.4, 0.0, 3.8], 0.05, 0.2).unwrap();
-        let b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
         let o = order(&b);
-        let outer = face(&b, &o, |bx| {
-            bx.min().x < 0.0 && bx.max().x > 0.0 && bx.max().z > bx.min().z
-        });
+        let outer = face(&b, &o, |bx| bx.min().x < 0.0 && bx.max().x > 0.0 && bx.max().z > bx.min().z);
         draft(&b, &o, &[outer], [0.0; 3], Z, Z, THREE).unwrap();
         // The hole's nearest radius is 1.35, beyond r(3.8) < 1.301. None
         // survives. Above z = 4 the entire boss stays, including its overhang.
         let small = 1.5 - 4.0 * TAN_THREE;
-        let expected =
-            PI * 4.0 * (1.5 * 1.5 + 1.5 * small + small * small) / 3.0 + 0.36 * 0.72 * 0.36;
+        let expected = PI * 4.0 * (1.5 * 1.5 + 1.5 * small + small * small) / 3.0 + 0.36 * 0.72 * 0.36;
         assert!(rel(volume(&b), expected) < 1e-9);
         assert_eq!(b.counts().unwrap()[0], 9);
         b.check_solid().unwrap();
@@ -10078,18 +7628,13 @@ mod drafts {
         let cylinder = make_cylinder([0.0; 3], 1.5, 4.0).unwrap();
         let first = make_box([1.02, -0.18, 4.0], [0.36, 0.36, 0.36]).unwrap();
         let second = make_box([1.02, 0.18, 4.0], [0.36, 0.36, 0.36002]).unwrap();
-        let b = crate::boolean::boolean(cylinder, first, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
-        let b = crate::boolean::boolean(b, second, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(cylinder, first, crate::BooleanOp::Union).unwrap().unwrap();
+        let b = crate::boolean::boolean(b, second, crate::BooleanOp::Union).unwrap().unwrap();
         let o = order(&b);
         draft(&b, &o, &[curved(&b, &o)], [0.0; 3], Z, Z, THREE).unwrap();
         // The entire pads stay unchanged above z = 4. Their shared face has no volume.
         let small = 1.5 - 4.0 * TAN_THREE;
-        let expected = PI * 4.0 * (1.5 * 1.5 + 1.5 * small + small * small) / 3.0
-            + 0.36 * 0.36 * (0.36 + 0.36002);
+        let expected = PI * 4.0 * (1.5 * 1.5 + 1.5 * small + small * small) / 3.0 + 0.36 * 0.36 * (0.36 + 0.36002);
         assert!(rel(volume(&b), expected) < 1e-9);
         assert!(b.is_manifold_solid().unwrap());
         b.check_solid().unwrap();
@@ -10105,14 +7650,10 @@ mod drafts {
         let mut b = make_cylinder([0.0; 3], 600.0, 2400.0).unwrap();
         for y in [-180.0, 0.0, 180.0] {
             let hole = make_cylinder([-480.0, y, 1920.0], 60.0, 480.0).unwrap();
-            b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
         }
         let o = order(&b);
-        let outer = face(&b, &o, |bx| {
-            bx.min().x < 0.0 && bx.max().x > 0.0 && bx.max().z > bx.min().z
-        });
+        let outer = face(&b, &o, |bx| bx.min().x < 0.0 && bx.max().x > 0.0 && bx.max().z > bx.min().z);
         draft(&b, &o, &[outer], [0.0; 3], Z, Z, THREE).unwrap();
         // r(z) = 600 - z tan(3 degrees). Below the blind floors (-480, 0)
         // is material; above them each hole remains void on its inward side.
@@ -10139,29 +7680,14 @@ mod drafts {
     fn converging_prism() -> crate::Body {
         use crate::sweep::Curve;
         let p = [[-15.0, 0.0], [15.0, 0.0], [5.0, 10.0], [-5.0, 10.0]];
-        let profile: Vec<Curve> = (0..4)
-            .map(|i| Curve::Line {
-                start: [p[i][0], p[i][1], 0.0],
-                end: [p[(i + 1) % 4][0], p[(i + 1) % 4][1], 0.0],
-            })
-            .collect();
-        crate::sweep::extrude(
-            &profile,
-            Z,
-            20.0,
-            0.0,
-            crate::sweep::DraftCorner::Curvature,
-            true,
-        )
-        .unwrap()
+        let profile: Vec<Curve> =
+            (0..4).map(|i| Curve::Line { start: [p[i][0], p[i][1], 0.0], end: [p[(i + 1) % 4][0], p[(i + 1) % 4][1], 0.0] }).collect();
+        crate::sweep::extrude(&profile, Z, 20.0, 0.0, crate::sweep::DraftCorner::Curvature, true).unwrap()
     }
 
     /// Points rounded to 1e-9 and sorted, to compare vertex sets.
     fn rounded(points: impl IntoIterator<Item = [f64; 3]>) -> Vec<[i64; 3]> {
-        let mut out: Vec<[i64; 3]> = points
-            .into_iter()
-            .map(|q| q.map(|c| (c * 1e9).round() as i64))
-            .collect();
+        let mut out: Vec<[i64; 3]> = points.into_iter().map(|q| q.map(|c| (c * 1e9).round() as i64)).collect();
         out.sort_unstable();
         out
     }
@@ -10170,25 +7696,13 @@ mod drafts {
     /// (z = 20), pulled up, so that below the hinge it leans out, checked against the closed
     /// form `volume`, the face, edge and vertex `counts` and the vertices `points`, as a sound
     /// solid. The outcome, printed, and whether it is as derived.
-    fn draft_the_short_wall(
-        angle: f64,
-        volume_cf: f64,
-        counts: [usize; 3],
-        points: &[[f64; 3]],
-    ) -> bool {
+    fn draft_the_short_wall(angle: f64, volume_cf: f64, counts: [usize; 3], points: &[[f64; 3]]) -> bool {
         let b = converging_prism();
         let o = order(&b);
-        let wall = face(&b, &o, |bx| {
-            (bx.min().y - 10.0).abs() < 1e-9 && (bx.max().y - 10.0).abs() < 1e-9
-        });
+        let wall = face(&b, &o, |bx| (bx.min().y - 10.0).abs() < 1e-9 && (bx.max().y - 10.0).abs() < 1e-9);
         let got = draft(&b, &o, &[wall], [0.0, 0.0, 20.0], Z, Z, angle).and_then(|()| {
             let report = b.check(crate::CheckLevel::All)?;
-            Ok((
-                volume(&b),
-                b.counts()?,
-                b.is_manifold_solid()?,
-                report.failures,
-            ))
+            Ok((volume(&b), b.counts()?, b.is_manifold_solid()?, report.failures))
         });
         println!("#1126 angle {angle}: {got:?} (closed form {volume_cf}, {counts:?})");
         let Ok((measured, c, manifold, failures)) = got else {
@@ -10201,20 +7715,11 @@ mod drafts {
                 [q.x, q.y, q.z]
             }))
         };
-        rel(measured, volume_cf) < 1e-9
-            && c == counts
-            && manifold
-            && failures == 0
-            && corners == rounded(points.iter().copied())
+        rel(measured, volume_cf) < 1e-9 && c == counts && manifold && failures == 0 && corners == rounded(points.iter().copied())
     }
 
     /// The prism's top corners, which the draft keeps (its hinge is the top edge).
-    const CONVERGING_TOP: [[f64; 3]; 4] = [
-        [-15.0, 0.0, 20.0],
-        [15.0, 0.0, 20.0],
-        [5.0, 10.0, 20.0],
-        [-5.0, 10.0, 20.0],
-    ];
+    const CONVERGING_TOP: [[f64; 3]; 4] = [[-15.0, 0.0, 20.0], [15.0, 0.0, 20.0], [5.0, 10.0, 20.0], [-5.0, 10.0, 20.0]];
 
     /// At depth d = 20 - z the drafted wall stands at y = 10 + d t, t = tan(angle), and the
     /// section at height z is the trapezoid's slab 0 <= y <= Y = min(10 + d t, 15) between
@@ -10227,18 +7732,8 @@ mod drafts {
         const EIGHTH: f64 = 0.124_354_994_546_761_44;
         all_fixes();
         let mut points = CONVERGING_TOP.to_vec();
-        points.extend([
-            [-15.0, 0.0, 0.0],
-            [15.0, 0.0, 0.0],
-            [2.5, 12.5, 0.0],
-            [-2.5, 12.5, 0.0],
-        ]);
-        assert!(draft_the_short_wall(
-            EIGHTH,
-            12625.0 / 3.0,
-            [6, 12, 8],
-            &points
-        ));
+        points.extend([[-15.0, 0.0, 0.0], [15.0, 0.0, 0.0], [2.5, 12.5, 0.0], [-2.5, 12.5, 0.0]]);
+        assert!(draft_the_short_wall(EIGHTH, 12625.0 / 3.0, [6, 12, 8], &points));
     }
 
     /// #1126 at the critical angle atan(1/4), where the wall's foot reaches the line
@@ -10252,12 +7747,7 @@ mod drafts {
         all_fixes();
         let mut points = CONVERGING_TOP.to_vec();
         points.extend([[-15.0, 0.0, 0.0], [15.0, 0.0, 0.0], [0.0, 15.0, 0.0]]);
-        assert!(draft_the_short_wall(
-            QUARTER,
-            13000.0 / 3.0,
-            [6, 11, 7],
-            &points
-        ));
+        assert!(draft_the_short_wall(QUARTER, 13000.0 / 3.0, [6, 11, 7], &points));
     }
 
     /// #1126 past the critical angle, t = 1/2: the wall ends in a point on the line x = 0,
@@ -10272,18 +7762,8 @@ mod drafts {
         const HALF: f64 = 0.463_647_609_000_806_1;
         all_fixes();
         let mut points = CONVERGING_TOP.to_vec();
-        points.extend([
-            [-15.0, 0.0, 0.0],
-            [15.0, 0.0, 0.0],
-            [0.0, 15.0, 0.0],
-            [0.0, 15.0, 10.0],
-        ]);
-        assert!(draft_the_short_wall(
-            HALF,
-            13250.0 / 3.0,
-            [6, 12, 8],
-            &points
-        ));
+        points.extend([[-15.0, 0.0, 0.0], [15.0, 0.0, 0.0], [0.0, 15.0, 0.0], [0.0, 15.0, 10.0]]);
+        assert!(draft_the_short_wall(HALF, 13250.0 / 3.0, [6, 12, 8], &points));
     }
 
     /// #1126 further past the critical angle, t = 1: the wall ends in a point on the line
@@ -10294,18 +7774,8 @@ mod drafts {
     fn a_short_wall_drafted_at_45_degrees_past_where_its_sides_converge() {
         all_fixes();
         let mut points = CONVERGING_TOP.to_vec();
-        points.extend([
-            [-15.0, 0.0, 0.0],
-            [15.0, 0.0, 0.0],
-            [0.0, 15.0, 0.0],
-            [0.0, 15.0, 15.0],
-        ]);
-        assert!(draft_the_short_wall(
-            std::f64::consts::FRAC_PI_4,
-            13375.0 / 3.0,
-            [6, 12, 8],
-            &points
-        ));
+        points.extend([[-15.0, 0.0, 0.0], [15.0, 0.0, 0.0], [0.0, 15.0, 0.0], [0.0, 15.0, 15.0]]);
+        assert!(draft_the_short_wall(std::f64::consts::FRAC_PI_4, 13375.0 / 3.0, [6, 12, 8], &points));
     }
 
     /// #1126's flip takes plane neighbours only: with the right side an arc about
@@ -10318,10 +7788,7 @@ mod drafts {
         use crate::sweep::Curve;
         const HALF: f64 = 0.463_647_609_000_806_1;
         all_fixes();
-        let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
-            start: [a[0], a[1], 0.0],
-            end: [b[0], b[1], 0.0],
-        };
+        let line = |a: [f64; 2], b: [f64; 2]| Curve::Line { start: [a[0], a[1], 0.0], end: [b[0], b[1], 0.0] };
         let profile = vec![
             line([-15.0, 0.0], [15.0, 0.0]),
             Curve::Arc {
@@ -10336,31 +7803,12 @@ mod drafts {
             line([5.0, 10.0], [-5.0, 10.0]),
             line([-5.0, 10.0], [-15.0, 0.0]),
         ];
-        let b = crate::sweep::extrude(
-            &profile,
-            Z,
-            20.0,
-            0.0,
-            crate::sweep::DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+        let b = crate::sweep::extrude(&profile, Z, 20.0, 0.0, crate::sweep::DraftCorner::Curvature, true).unwrap();
         let o = order(&b);
-        let wall = face(&b, &o, |bx| {
-            (bx.min().y - 10.0).abs() < 1e-9 && (bx.max().y - 10.0).abs() < 1e-9
-        });
+        let wall = face(&b, &o, |bx| (bx.min().y - 10.0).abs() < 1e-9 && (bx.max().y - 10.0).abs() < 1e-9);
         let got = draft(&b, &o, &[wall], [0.0, 0.0, 20.0], Z, Z, HALF);
         println!("#1126 curved side: {got:?}");
-        assert!(
-            matches!(
-                got,
-                Err(Error::OffsetRefused {
-                    why: crate::OffsetRefusal::LoopGapUncertified,
-                    ..
-                })
-            ),
-            "{got:?}"
-        );
+        assert!(matches!(got, Err(Error::OffsetRefused { why: crate::OffsetRefusal::LoopGapUncertified, .. })), "{got:?}");
     }
 
     /// solidcraft#25963's step, as a prism 8 deep along y of the profile in x and z: a tower
@@ -10376,56 +7824,20 @@ mod drafts {
     /// Returns the outcome as measured: volume, counts, manifold, check failures.
     fn draft_the_rib_top(hinge: f64) -> crate::Result<(f64, [usize; 3], bool, usize)> {
         use crate::sweep::Curve;
-        let p = [
-            [-30.0, 0.0],
-            [0.0, 0.0],
-            [0.0, 39.0],
-            [-8.0, 39.0],
-            [-8.0, 22.0],
-            [-22.0, 22.0],
-            [-22.0, 8.0],
-            [-30.0, 8.0],
-        ];
+        let p = [[-30.0, 0.0], [0.0, 0.0], [0.0, 39.0], [-8.0, 39.0], [-8.0, 22.0], [-22.0, 22.0], [-22.0, 8.0], [-30.0, 8.0]];
         let profile: Vec<Curve> = (0..p.len())
             .map(|i| {
                 let (a, b) = (p[i], p[(i + 1) % p.len()]);
-                Curve::Line {
-                    start: [a[0], 0.0, a[1]],
-                    end: [b[0], 0.0, b[1]],
-                }
+                Curve::Line { start: [a[0], 0.0, a[1]], end: [b[0], 0.0, b[1]] }
             })
             .collect();
-        let b = crate::sweep::extrude(
-            &profile,
-            [0.0, 1.0, 0.0],
-            8.0,
-            0.0,
-            crate::sweep::DraftCorner::Curvature,
-            true,
-        )?;
+        let b = crate::sweep::extrude(&profile, [0.0, 1.0, 0.0], 8.0, 0.0, crate::sweep::DraftCorner::Curvature, true)?;
         let o = order(&b);
-        let top = face(&b, &o, |bx| {
-            (bx.min().z - 22.0).abs() < 1e-9
-                && (bx.max().z - 22.0).abs() < 1e-9
-                && bx.min().x < -21.0
-        });
+        let top = face(&b, &o, |bx| (bx.min().z - 22.0).abs() < 1e-9 && (bx.max().z - 22.0).abs() < 1e-9 && bx.min().x < -21.0);
         let pull = [-1.0, 0.0, 0.0];
-        draft(
-            &b,
-            &o,
-            &[top],
-            [hinge, 0.0, 22.0],
-            pull,
-            pull,
-            std::f64::consts::FRAC_PI_4,
-        )?;
+        draft(&b, &o, &[top], [hinge, 0.0, 22.0], pull, pull, std::f64::consts::FRAC_PI_4)?;
         let report = b.check(crate::CheckLevel::All)?;
-        Ok((
-            volume(&b),
-            b.counts()?,
-            b.is_manifold_solid()?,
-            report.failures,
-        ))
+        Ok((volume(&b), b.counts()?, b.is_manifold_solid()?, report.failures))
     }
 
     /// solidcraft#25963 at its exact hinge, x = -8: the end wall closes to nothing and is
@@ -10492,23 +7904,12 @@ mod drafts {
         all_fixes();
         let mut b = make_cone([0.0; 3], 100.0, 40.0, 200.0).unwrap();
         let s = SQRT_3;
-        for (x, y) in [
-            (32.0, 0.0),
-            (16.0, 16.0 * s),
-            (-16.0, 16.0 * s),
-            (-32.0, 0.0),
-            (-16.0, -16.0 * s),
-            (16.0, -16.0 * s),
-        ] {
+        for (x, y) in [(32.0, 0.0), (16.0, 16.0 * s), (-16.0, 16.0 * s), (-32.0, 0.0), (-16.0, -16.0 * s), (16.0, -16.0 * s)] {
             let hole = make_cylinder([x, y, 150.0], 5.0, 51.0).unwrap();
-            b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
         }
         let o = order(&b);
-        let side = face(&b, &o, |bx| {
-            bx.min().x < 0.0 && bx.max().x > 0.0 && bx.max().z > bx.min().z
-        });
+        let side = face(&b, &o, |bx| bx.min().x < 0.0 && bx.max().x > 0.0 && bx.max().z > bx.min().z);
         draft(&b, &o, &[side], [0.0; 3], Z, Z, TURN).unwrap();
         let got = volume(&b);
         assert!(rel(got, DRAFTED) < 1e-9, "{got} vs {DRAFTED}");
@@ -10546,8 +7947,7 @@ mod drafts {
             let o = order(&b);
             let flat = super::through(&b, &o, [0.0, 1.0, 1.0]);
             let [faces, ..] = b.counts().unwrap();
-            draft(&b, &o, &[flat], [0.0; 3], Z, Z, THREE_DEGREES)
-                .unwrap_or_else(|e| panic!("poles on the rim {poles_on_rim}: {e:?}"));
+            draft(&b, &o, &[flat], [0.0; 3], Z, Z, THREE_DEGREES).unwrap_or_else(|e| panic!("poles on the rim {poles_on_rim}: {e:?}"));
             // the draft keeps every face, and the result is one closed surface without a
             // handle: V - E + F = 2
             let [f, e, v] = b.counts().unwrap();
@@ -10556,21 +7956,11 @@ mod drafts {
             // leaning in as it rises (`the_sides_of_a_block`), the face is the plane
             // x = z tan 3 degrees: 0.47 at z = 9, -0.47 at z = -9; a draft the other way, or
             // none, puts these two points on the other side
-            for (point, wanted) in [
-                ([0.3, 0.0, 9.0], crate::PointClass::Outside),
-                ([-0.3, 0.0, -9.0], crate::PointClass::Inside),
-            ] {
-                assert_eq!(
-                    b.classify_point(point).unwrap(),
-                    wanted,
-                    "poles on the rim {poles_on_rim}: {point:?}"
-                );
+            for (point, wanted) in [([0.3, 0.0, 9.0], crate::PointClass::Outside), ([-0.3, 0.0, -9.0], crate::PointClass::Inside)] {
+                assert_eq!(b.classify_point(point).unwrap(), wanted, "poles on the rim {poles_on_rim}: {point:?}");
             }
             let measured = volume(&b);
-            assert!(
-                rel(measured, expected) < 1e-9,
-                "poles on the rim {poles_on_rim}: {measured} vs {expected}"
-            );
+            assert!(rel(measured, expected) < 1e-9, "poles on the rim {poles_on_rim}: {measured} vs {expected}");
             assert!(b.is_manifold_solid().unwrap());
             b.check_solid().unwrap();
             let report = b.check(crate::CheckLevel::All).unwrap();
@@ -10584,8 +7974,8 @@ mod drafts {
 #[test]
 fn offset_failures_keep_the_kernel_reason_and_class() {
     use crate::OffsetRefusal;
-    use solidcore::error::offset::OffsetFailure;
     use solidcore::error::Failure;
+    use solidcore::error::offset::OffsetFailure;
     use solidcore::{EntityRef, FaceId};
 
     for why in [
@@ -10594,20 +7984,14 @@ fn offset_failures_keep_the_kernel_reason_and_class() {
         OffsetFailure::InvalidValue("the offset distance is zero"),
         OffsetFailure::Inconsistent("the edge's mate is absent"),
     ] {
-        let error = Failure::new("offset::offset_executive::crossing_loops", why)
-            .at(EntityRef::Face(FaceId::from_index(2)))
-            .into_error();
+        let error = Failure::new("offset::offset_executive::crossing_loops", why).at(EntityRef::Face(FaceId::from_index(2))).into_error();
         let diagnostic = super::diagnostic(&error);
         assert_eq!(diagnostic.detail, error.to_string());
         assert_eq!(
             diagnostic.refusal,
             Some(Error::OffsetRefused {
                 face: None,
-                why: OffsetRefusal::Phrase {
-                    class: why.kind(),
-                    defect: why.is_defect(),
-                    phrase: error.to_string()
-                },
+                why: OffsetRefusal::Phrase { class: why.kind(), defect: why.is_defect(), phrase: error.to_string() },
             })
         );
     }
@@ -10616,54 +8000,22 @@ fn offset_failures_keep_the_kernel_reason_and_class() {
 #[test]
 fn typed_offset_refusals_keep_their_nested_kernel_cause() {
     use crate::OffsetRefusal;
+    use solidcore::error::Failure;
     use solidcore::error::intersect::IntersectFailure;
     use solidcore::error::offset::OffsetFailure;
-    use solidcore::error::Failure;
 
-    let cause = Failure::new(
-        "intersect::clip",
-        IntersectFailure::Failed("the exact trim does not cross the face boundary"),
-    )
-    .into_error();
-    let error = Failure::new("offset::trim", OffsetFailure::ExactCurveUncut)
-        .caused_by(cause)
+    let cause = Failure::new("intersect::clip", IntersectFailure::Failed("the exact trim does not cross the face boundary")).into_error();
+    let error = Failure::new("offset::trim", OffsetFailure::ExactCurveUncut).caused_by(cause).into_error();
+    let diagnostic = super::diagnostic(&error);
+    assert_eq!(diagnostic.refusal, Some(Error::OffsetRefused { face: None, why: OffsetRefusal::ExactCurveUncut }));
+    assert_eq!(diagnostic.detail, error.to_string());
+    assert!(diagnostic.detail.contains("intersect::clip: the exact trim does not cross the face boundary"), "{}", diagnostic.detail);
+
+    let error = Failure::new("offset::face", OffsetFailure::Folds { face: solidcore::FaceId::from_index(2), distance: 2.0, largest: 1.0, at: None })
+        .caused_by(error)
         .into_error();
     let diagnostic = super::diagnostic(&error);
-    assert_eq!(
-        diagnostic.refusal,
-        Some(Error::OffsetRefused {
-            face: None,
-            why: OffsetRefusal::ExactCurveUncut
-        })
-    );
-    assert_eq!(diagnostic.detail, error.to_string());
-    assert!(
-        diagnostic
-            .detail
-            .contains("intersect::clip: the exact trim does not cross the face boundary"),
-        "{}",
-        diagnostic.detail
-    );
-
-    let error = Failure::new(
-        "offset::face",
-        OffsetFailure::Folds {
-            face: solidcore::FaceId::from_index(2),
-            distance: 2.0,
-            largest: 1.0,
-            at: None,
-        },
-    )
-    .caused_by(error)
-    .into_error();
-    let diagnostic = super::diagnostic(&error);
-    assert_eq!(
-        diagnostic.refusal,
-        Some(Error::WallFolds {
-            largest: Some(1.0),
-            at: None
-        })
-    );
+    assert_eq!(diagnostic.refusal, Some(Error::WallFolds { largest: Some(1.0), at: None }));
     assert_eq!(diagnostic.detail, error.to_string());
 }
 
@@ -10675,30 +8027,13 @@ fn offset_substages_keep_their_failure_reason() {
     use solidcore::error::offset::OffsetFailure;
     use solidcore::error::{Failure, Reason};
 
-    let cause = Failure::new(
-        "intersect::surface_surface",
-        IntersectFailure::Failed("the two face trims do not cross"),
-    )
-    .into_error();
-    let offset = Failure::new("offset::offset_executive", OffsetFailure::StageFailed)
-        .caused_by(cause.clone())
-        .into_error();
-    let boolean = Failure::new(
-        "boolean::merge::p3",
-        Reason::Failed("a Boolean of the tree failed"),
-    )
-    .caused_by(cause.clone())
-    .into_error();
+    let cause = Failure::new("intersect::surface_surface", IntersectFailure::Failed("the two face trims do not cross")).into_error();
+    let offset = Failure::new("offset::offset_executive", OffsetFailure::StageFailed).caused_by(cause.clone()).into_error();
+    let boolean = Failure::new("boolean::merge::p3", Reason::Failed("a Boolean of the tree failed")).caused_by(cause.clone()).into_error();
     for error in [cause, offset, boolean] {
         let diagnostic = super::diagnostic(&error);
         assert_eq!(diagnostic.detail, error.to_string());
-        assert!(
-            diagnostic
-                .detail
-                .contains("the two face trims do not cross"),
-            "{}",
-            diagnostic.detail
-        );
+        assert!(diagnostic.detail.contains("the two face trims do not cross"), "{}", diagnostic.detail);
     }
 }
 
@@ -10707,10 +8042,7 @@ fn edge_at(body: &Body, p: [f64; 3]) -> usize {
     let k = Kernel::default();
     let b = body.lock();
     let p = Point3::new(p[0], p[1], p[2]);
-    b.edge_list()
-        .iter()
-        .position(|&e| edge_closest_point(&k, &b, e, p).is_ok_and(|c| c.closest.distance < 1e-9))
-        .unwrap()
+    b.edge_list().iter().position(|&e| edge_closest_point(&k, &b, e, p).is_ok_and(|c| c.closest.distance < 1e-9)).unwrap()
 }
 
 /// A shell over a 4 mm G2 corner names its largest wall, 0.9674 mm, rather than "not proved
@@ -10720,11 +8052,7 @@ fn shell_of_g2_corner_names_largest_wall() {
     all_fixes();
     let b = make_box([-7.5, -7.5, 0.0], [36.5, 38.5, 10.0]).unwrap();
     // the three edges meeting at the corner (29, 31, 10)
-    let edges = [
-        edge_at(&b, [10.75, 31.0, 10.0]),
-        edge_at(&b, [29.0, 11.75, 10.0]),
-        edge_at(&b, [29.0, 31.0, 5.0]),
-    ];
+    let edges = [edge_at(&b, [10.75, 31.0, 10.0]), edge_at(&b, [29.0, 11.75, 10.0]), edge_at(&b, [29.0, 31.0, 5.0])];
     blend(&b, Blend::Curvature, &edges, &[4.0], &[], Corners::Filled).unwrap();
     let (_, order) = b.to_record().unwrap();
     let counts = b.counts().unwrap();
@@ -10737,13 +8065,8 @@ fn shell_of_g2_corner_names_largest_wall() {
     }
     let (top, _) = top.expect("a top face at z = 10");
     match shell(&b, &order, &[top], -1.0) {
-        Err(Error::WallFolds {
-            largest: Some(l), ..
-        }) => {
-            assert!(
-                (l - 0.9674).abs() < 1e-3,
-                "largest wall {l}, expected 0.9674"
-            );
+        Err(Error::WallFolds { largest: Some(l), .. }) => {
+            assert!((l - 0.9674).abs() < 1e-3, "largest wall {l}, expected 0.9674");
         }
         other => panic!("expected WallFolds naming the largest wall, got {other:?}"),
     }
@@ -10784,11 +8107,7 @@ fn closed_spline_through(q: &[[f64; 2]]) -> Vec<crate::sweep::Curve> {
         let end = if i + 1 == n { 4 } else { 3 };
         knots.extend(std::iter::repeat_n((i + 1) as f64, end));
     }
-    vec![crate::sweep::Curve::Nurbs {
-        degree: 3,
-        points,
-        knots,
-    }]
+    vec![crate::sweep::Curve::Nurbs { degree: 3, points, knots }]
 }
 
 /// solidcraft#18802, stress-corpus S7550: a 25 mm extrusion of the closed spline through
@@ -10799,47 +8118,20 @@ fn closed_spline_through(q: &[[f64; 2]]) -> Vec<crate::sweep::Curve> {
 #[test]
 fn a_closed_shell_of_a_rounded_notched_spline_prism_names_its_refusal() {
     all_fixes();
-    let outline = closed_spline_through(&[
-        [30.0, 0.0],
-        [22.7, 15.1],
-        [0.0, 18.0],
-        [-22.7, 15.1],
-        [-30.0, 0.0],
-        [-19.7, -13.1],
-        [0.0, -22.0],
-        [19.7, -13.1],
-    ]);
-    let prism = crate::sweep::extrude(
-        &outline,
-        [0.0, 0.0, 1.0],
-        25.0,
-        0.0,
-        crate::sweep::DraftCorner::default(),
-        true,
-    )
-    .unwrap();
+    let outline =
+        closed_spline_through(&[[30.0, 0.0], [22.7, 15.1], [0.0, 18.0], [-22.7, 15.1], [-30.0, 0.0], [-19.7, -13.1], [0.0, -22.0], [19.7, -13.1]]);
+    let prism = crate::sweep::extrude(&outline, [0.0, 0.0, 1.0], 25.0, 0.0, crate::sweep::DraftCorner::default(), true).unwrap();
     let notch = make_box([-1.9, 16.1, 12.5], [3.8, 3.8, 12.5]).unwrap();
-    let b = crate::boolean::boolean(prism, notch, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(prism, notch, crate::BooleanOp::Subtract).unwrap().unwrap();
     // the top face's outer loop: the spline's rim and the notch's three top edges
-    let rim = [
-        edge_at(&b, [-30.0, 0.0, 25.0]),
-        edge_at(&b, [1.9, 17.0, 25.0]),
-        edge_at(&b, [-1.9, 17.0, 25.0]),
-        edge_at(&b, [0.0, 16.1, 25.0]),
-    ];
+    let rim = [edge_at(&b, [-30.0, 0.0, 25.0]), edge_at(&b, [1.9, 17.0, 25.0]), edge_at(&b, [-1.9, 17.0, 25.0]), edge_at(&b, [0.0, 16.1, 25.0])];
     blend(&b, Blend::Round, &rim, &[2.2; 4], &[], Corners::Filled).unwrap();
     let solid = volume(&b);
     let o = order(&b);
     match shell(&b, &o, &[], -1.9) {
         Ok(()) => {
             assert!(b.is_manifold_solid().unwrap());
-            assert!(
-                volume(&b) > 0.0 && volume(&b) < solid,
-                "{} {solid}",
-                volume(&b)
-            );
+            assert!(volume(&b) > 0.0 && volume(&b) < solid, "{} {solid}", volume(&b));
         }
         // a refusal by name, not a bare status, a defect or a failed check
         Err(e) => assert!(
@@ -10851,13 +8143,7 @@ fn a_closed_shell_of_a_rounded_notched_spline_prism_names_its_refusal() {
                         crate::OffsetRefusal::Phrase { defect: true, .. }
                             | crate::OffsetRefusal::Unsound { .. }
                     )
-            ) || matches!(
-                e,
-                Error::WallFolds { .. }
-                    | Error::WallsTouch
-                    | Error::NoRoom
-                    | Error::WallLeavesNoRoom { .. }
-            ),
+            ) || matches!(e, Error::WallFolds { .. } | Error::WallsTouch | Error::NoRoom | Error::WallLeavesNoRoom { .. }),
             "the refusal names no cause: {e:?}"
         ),
     }
@@ -10869,41 +8155,24 @@ fn a_closed_shell_of_a_rounded_notched_spline_prism_names_its_refusal() {
 /// flat ring 0.01 wide (0.25 mm²) is left at z = 1.5 between the cone and the well; with 4
 /// the cone meets the well.
 fn countersunk_block(base: f64) -> Body {
-    let cut = |a: Body, tool: Body| {
-        crate::boolean::boolean(a, tool, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap()
-    };
+    let cut = |a: Body, tool: Body| crate::boolean::boolean(a, tool, crate::BooleanOp::Subtract).unwrap().unwrap();
     let b = make_box([-20.0, -15.0, -3.0], [40.0, 30.0, 16.0]).unwrap();
     let b = cut(b, make_cylinder([0.0, 0.0, -5.0], 2.0, 20.0).unwrap());
     let b = cut(b, make_cylinder([0.0, 0.0, -3.0], 4.0, 4.5).unwrap());
-    cut(
-        b,
-        crate::make_cone([0.0, 0.0, 1.5], base, 2.0, 2.0).unwrap(),
-    )
+    cut(b, crate::make_cone([0.0, 0.0, 1.5], base, 2.0, 2.0).unwrap())
 }
 
 /// [`countersunk_block`] with the cone cut turned `turn` degrees about the hole's axis before
 /// it is cut: the same body, the cone's seam at another angle than the cylinders'.
 #[allow(clippy::disallowed_methods)] // the turn places the test body, not ops geometry
 fn countersunk_block_turned(base: f64, turn: f64) -> Body {
-    let cut = |a: Body, tool: Body| {
-        crate::boolean::boolean(a, tool, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap()
-    };
+    let cut = |a: Body, tool: Body| crate::boolean::boolean(a, tool, crate::BooleanOp::Subtract).unwrap().unwrap();
     let b = make_box([-20.0, -15.0, -3.0], [40.0, 30.0, 16.0]).unwrap();
     let b = cut(b, make_cylinder([0.0, 0.0, -5.0], 2.0, 20.0).unwrap());
     let b = cut(b, make_cylinder([0.0, 0.0, -3.0], 4.0, 4.5).unwrap());
     let cone = crate::make_cone([0.0, 0.0, 1.5], base, 2.0, 2.0).unwrap();
     let (s, c) = det::sin_cos(turn.to_radians());
-    cone.transform(&[
-        [c, s, 0.0, 0.0],
-        [-s, c, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ])
-    .unwrap();
+    cone.transform(&[[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]).unwrap();
     cut(b, cone)
 }
 
@@ -10932,11 +8201,7 @@ fn a_countersinks_cone_moves_into_the_material_over_the_well() {
     assert!(rel(volume(&b), countersunk_volume(4.0)) < 1e-12);
     offset_faces(&b, &o, &[cone], -2.0).unwrap();
     let expected = countersunk_volume(4.0) - 12.0 * PI * 2.0 * 2.0_f64.sqrt();
-    assert!(
-        rel(volume(&b), expected) < 1e-9,
-        "{} vs {expected}",
-        volume(&b)
-    );
+    assert!(rel(volume(&b), expected) < 1e-9, "{} vs {expected}", volume(&b));
     b.check_solid().unwrap();
 }
 
@@ -10968,11 +8233,7 @@ fn a_countersinks_cone_moves_off_the_material_past_its_apex_over_the_hole() {
         let cone = countersink_cone(&b, &o, 4.0);
         offset_faces(&b, &o, &[cone], delta).unwrap();
         let expected = countersunk_volume(4.0) + 12.0 * PI * delta * 2.0_f64.sqrt();
-        assert!(
-            rel(volume(&b), expected) < 1e-9,
-            "{delta}: {} vs {expected}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), expected) < 1e-9, "{delta}: {} vs {expected}", volume(&b));
         b.check_solid().unwrap();
     }
     // past 2√2, up to just short of the foot at 4.5 / √2 = 3.182
@@ -10982,11 +8243,7 @@ fn a_countersinks_cone_moves_off_the_material_past_its_apex_over_the_hole() {
         let cone = countersink_cone(&b, &o, 4.0);
         offset_faces(&b, &o, &[cone], delta).unwrap();
         let expected = countersunk_volume(4.0) + 12.0 * PI * delta * 2.0_f64.sqrt();
-        assert!(
-            rel(volume(&b), expected) < 1e-9,
-            "{delta}: {} vs {expected}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), expected) < 1e-9, "{delta}: {} vs {expected}", volume(&b));
         b.check_solid().unwrap();
     }
     // past the well's foot the well's wall, between the cone and the block's underside,
@@ -11000,11 +8257,7 @@ fn a_countersinks_cone_moves_off_the_material_past_its_apex_over_the_hole() {
     let r = 8.5 - delta * 2.0_f64.sqrt();
     let h = r - 2.0;
     let expected = 19200.0 - 64.0 * PI - (PI * h / 3.0 * (r * r + 2.0 * r + 4.0) - 4.0 * PI * h);
-    assert!(
-        rel(volume(&b), expected) < 1e-9,
-        "{} vs {expected}",
-        volume(&b)
-    );
+    assert!(rel(volume(&b), expected) < 1e-9, "{} vs {expected}", volume(&b));
     b.check_solid().unwrap();
     assert_eq!(order(&b).faces.len(), faces - 1);
 }
@@ -11029,16 +8282,9 @@ fn a_ringed_countersinks_cone_moved_past_its_own_closing_is_refused_naming_it() 
         let before = volume(&b);
         assert!(rel(before, countersunk_volume(3.99)) < 1e-12);
         match offset_faces(&b, &o, &[cone], distance) {
-            Err(Error::OffsetRefused {
-                face: named,
-                why: crate::OffsetRefusal::FaceCloses { largest: room },
-            }) => {
+            Err(Error::OffsetRefused { face: named, why: crate::OffsetRefusal::FaceCloses { largest: room } }) => {
                 assert_eq!(named, Some(cone), "{distance}");
-                assert!(
-                    (room - 2.0 * sin).abs() < 1e-9,
-                    "{distance}: {room} vs {}",
-                    2.0 * sin
-                );
+                assert!((room - 2.0 * sin).abs() < 1e-9, "{distance}: {room} vs {}", 2.0 * sin);
             }
             other => panic!("{distance}: {other:?}"),
         }
@@ -11072,11 +8318,7 @@ fn a_ring_beside_a_countersinks_cone_that_the_move_closes_is_left_out() {
         offset_faces(&b, &o, &[cone], -delta).unwrap();
         let z_m = 1.5 + (delta / cos - 0.01) / tan;
         let expected = 19200.0 - 64.0 * PI - 12.0 * PI * (z_m + 3.0) - 16.0 / 3.0 * PI * 2.0 / tan;
-        assert!(
-            rel(volume(&b), expected) < 1e-9,
-            "{delta}, {turn}°: {} vs {expected}",
-            volume(&b)
-        );
+        assert!(rel(volume(&b), expected) < 1e-9, "{delta}, {turn}°: {} vs {expected}", volume(&b));
         b.check_solid().unwrap();
         assert_eq!(order(&b).faces.len(), faces - 1, "{delta}, {turn}°");
     }
@@ -11100,17 +8342,10 @@ fn a_ringed_countersinks_cone_moves_within_the_ring() {
     let delta = 0.005;
     offset_faces(&b, &o, &[cone], -delta).unwrap();
     let (r, rho) = (3.99_f64, 3.99 + delta / cos);
-    let removed = 2.0
-        * PI
-        * (delta / sin * (r * r - 4.0) / 2.0
-            + (rho * (rho * rho - r * r) / 2.0 - (det::powi(rho, 3) - det::powi(r, 3)) / 3.0)
-                / tan);
+    let removed =
+        2.0 * PI * (delta / sin * (r * r - 4.0) / 2.0 + (rho * (rho * rho - r * r) / 2.0 - (det::powi(rho, 3) - det::powi(r, 3)) / 3.0) / tan);
     let expected = countersunk_volume(3.99) - removed;
-    assert!(
-        rel(volume(&b), expected) < 1e-9,
-        "{} vs {expected}",
-        volume(&b)
-    );
+    assert!(rel(volume(&b), expected) < 1e-9, "{} vs {expected}", volume(&b));
     b.check_solid().unwrap();
 }
 
@@ -11121,13 +8356,7 @@ fn turned_pad(cx: f64, cy: f64, z: f64, side: f64) -> Body {
     let half = side / 2.0;
     let pad = make_box([cx - half, cy - half, z], [side, side, side]).unwrap();
     let (s, c) = det::sin_cos(PI / 4.0);
-    pad.transform(&[
-        [c, s, 0.0, 0.0],
-        [-s, c, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [cx - c * cx + s * cy, cy - s * cx - c * cy, 0.0, 1.0],
-    ])
-    .unwrap();
+    pad.transform(&[[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [cx - c * cx + s * cy, cy - s * cx - c * cy, 0.0, 1.0]]).unwrap();
     pad
 }
 
@@ -11136,11 +8365,7 @@ fn shells_to(b: &Body, open: &[usize], t: f64, want: f64, what: &str) {
     let v = volume(b);
     assert!(rel(v, want) < 1e-9, "{what}, wall {t}: {v} {want}");
     assert!(b.is_manifold_solid().unwrap(), "{what}, wall {t}");
-    assert_eq!(
-        b.check(crate::CheckLevel::All).unwrap().failures,
-        0,
-        "{what}, wall {t}"
-    );
+    assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0, "{what}, wall {t}");
 }
 
 /// A cylinder of radius `r` and height `h` standing on `base` along z, its seam turned 0.6131 rad
@@ -11149,13 +8374,7 @@ fn shells_to(b: &Body, open: &[usize], t: f64, want: f64, what: &str) {
 fn turned_cylinder(base: [f64; 3], r: f64, h: f64) -> Body {
     let c = make_cylinder([0.0; 3], r, h).unwrap();
     let (s, k) = det::sin_cos(0.6131_f64);
-    c.transform(&[
-        [k, s, 0.0, 0.0],
-        [-s, k, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [base[0], base[1], base[2], 1.0],
-    ])
-    .unwrap();
+    c.transform(&[[k, s, 0.0, 0.0], [-s, k, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [base[0], base[1], base[2], 1.0]]).unwrap();
     c
 }
 
@@ -11173,26 +8392,16 @@ fn turned_cylinder(base: [f64; 3], r: f64, h: f64) -> Body {
 #[test]
 fn a_block_rounded_by_a_ball_shells_open_at_its_top_past_the_wall_its_sides_meet_at() {
     all_fixes();
-    let cases = [
-        (35.95, 1.0, 7036.602915),
-        (36.0, 0.5, 3588.964138),
-        (36.0, 1.0, 7040.771951),
-        (36.0, 2.0, 13536.816912),
-    ];
+    let cases = [(35.95, 1.0, 7036.602915), (36.0, 0.5, 3588.964138), (36.0, 1.0, 7040.771951), (36.0, 2.0, 13536.816912)];
     for (radius, wall, volume) in cases {
         let block = make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap();
         let ball = make_sphere([0.0, 0.0, 12.5], radius).unwrap();
-        let body = crate::boolean::boolean(block, ball, crate::BooleanOp::Intersect)
-            .unwrap()
-            .unwrap();
-        let body = Body::from_record(&body.to_record().unwrap().0, true)
-            .unwrap()
-            .0;
+        let body = crate::boolean::boolean(block, ball, crate::BooleanOp::Intersect).unwrap().unwrap();
+        let body = Body::from_record(&body.to_record().unwrap().0, true).unwrap().0;
         let o = order(&body);
         let open = face(&body, &o, |bx| (bx.min().z - 25.0).abs() < 1e-9);
         let what = format!("ball {radius}, wall {wall}");
-        shell_with(&body, &o, &[open], -wall, Contract::Closed)
-            .unwrap_or_else(|e| panic!("{what}: {e}"));
+        shell_with(&body, &o, &[open], -wall, Contract::Closed).unwrap_or_else(|e| panic!("{what}: {e}"));
         let check = body.check(crate::CheckLevel::All).unwrap();
         assert!(check.is_valid(), "{what}: {check}");
         let got = body.volume(1e-9).unwrap();
@@ -11208,13 +8417,9 @@ fn rounded_box_with_a_hole(r: f64) -> (Body, usize) {
     let edge = edge_at(&b, [5.0, 6.0, 14.0]);
     blend(&b, Blend::Round, &[edge], &[r], &[], Corners::Filled).unwrap();
     let hole = turned_cylinder([5.0, 0.0, -1.0], 2.5, 16.0);
-    let b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&b);
-    let top = face(&b, &o, |bx| {
-        (bx.min().z - 14.0).abs() < 1e-9 && (bx.max().z - 14.0).abs() < 1e-9
-    });
+    let top = face(&b, &o, |bx| (bx.min().z - 14.0).abs() < 1e-9 && (bx.max().z - 14.0).abs() < 1e-9);
     (b, top)
 }
 
@@ -11262,8 +8467,7 @@ fn a_box_rounded_to_its_hole_s_edge_shells_open_at_its_top_to_its_closed_form() 
         } else {
             0.0
         };
-        let part =
-            1680.0 - 10.0 * (1.0 - PI / 4.0) * r * r - PI * 2.5 * 2.5 * 14.0 + hole_in_corner;
+        let part = 1680.0 - 10.0 * (1.0 - PI / 4.0) * r * r - PI * 2.5 * 2.5 * 14.0 + hole_in_corner;
         let section = 130.0 - r * (r - 1.0) + PI * (r - 1.0) * (r - 1.0) / 4.0;
         let back = integral(a, 3.5, |y| {
             let chord = 2.0 * (3.5 * 3.5 - y * y).max(0.0).sqrt();
@@ -11306,51 +8510,27 @@ fn a_box_rounded_to_its_hole_s_edge_shells_open_at_its_top_to_its_closed_form() 
 #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
 fn a_boss_crossing_a_rounds_edge_on_the_open_face_shells_to_its_closed_form() {
     all_fixes();
-    for (big, r) in [
-        (3.3_f64, 3.7_f64),
-        (3.3, 3.85),
-        (3.3, 4.3),
-        (3.0, 4.0),
-        (3.0, 4.5),
-        (2.0, 5.1),
-    ] {
+    for (big, r) in [(3.3_f64, 3.7_f64), (3.3, 3.85), (3.3, 4.3), (3.0, 4.0), (3.0, 4.5), (2.0, 5.1)] {
         let b = make_box([11.2, -7.15, 0.0], [23.9, 14.3, 11.0]).unwrap();
         let edge = edge_at(&b, [23.15, 7.15, 11.0]);
         blend(&b, Blend::Round, &[edge], &[big], &[], Corners::Filled).unwrap();
         let boss = turned_cylinder([16.5, 0.0, 10.5], r, 9.3);
-        let b = crate::boolean::boolean(b, boss, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(b, boss, crate::BooleanOp::Union).unwrap().unwrap();
         let segment = |c: f64| {
-            if c >= r {
-                0.0
-            } else {
-                r * r * (c / r).acos() - c * (r * r - c * c).sqrt()
-            }
+            if c >= r { 0.0 } else { r * r * (c / r).acos() - c * (r * r - c * c).sqrt() }
         };
         let inside = integral(10.5, 11.0, |z| {
             let dz = z - (11.0 - big);
-            let y_max = if dz <= 0.0 {
-                7.15
-            } else {
-                (7.15 - big) + (big * big - dz * dz).max(0.0).sqrt()
-            };
+            let y_max = if dz <= 0.0 { 7.15 } else { (7.15 - big) + (big * big - dz * dz).max(0.0).sqrt() };
             PI * r * r - segment(y_max)
         });
-        let part =
-            23.9 * 14.3 * 11.0 - 23.9 * (1.0 - PI / 4.0) * big * big + PI * r * r * 9.3 - inside;
-        assert!(
-            rel(volume(&b), part) < 1e-9,
-            "R {big} r {r}: part {}",
-            volume(&b)
-        );
+        let part = 23.9 * 14.3 * 11.0 - 23.9 * (1.0 - PI / 4.0) * big * big + PI * r * r * 9.3 - inside;
+        assert!(rel(volume(&b), part) < 1e-9, "R {big} r {r}: part {}", volume(&b));
         let w = big - 1.1;
         let main = 21.7 * (12.1 * 9.9 - (w * big - PI / 4.0 * w * w));
         let column = PI * (r - 1.1) * (r - 1.1) * (18.7 - 11.0);
         let o = order(&b);
-        let top = face(&b, &o, |bx| {
-            (bx.min().z - 11.0).abs() < 1e-9 && (bx.max().z - 11.0).abs() < 1e-9
-        });
+        let top = face(&b, &o, |bx| (bx.min().z - 11.0).abs() < 1e-9 && (bx.max().z - 11.0).abs() < 1e-9);
         shell(&b, &o, &[top], -1.1).unwrap_or_else(|e| panic!("R {big} r {r}: {e:?}"));
         let report = b.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "R {big} r {r}: {}", report.text);
@@ -11395,8 +8575,7 @@ fn a_boss_crossing_a_rounds_edge_on_the_open_face_shells_to_its_closed_form() {
 #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
 fn a_boss_standing_on_the_open_face_over_a_round_is_refused_by_name() {
     all_fixes();
-    let part =
-        PI * 400.0 * 60.0 - 2.0 * PI * (288.0 - 64.0 * PI - 64.0 / 3.0) + PI * 2.4 * 2.4 * 4.8;
+    let part = PI * 400.0 * 60.0 - 2.0 * PI * (288.0 - 64.0 * PI - 64.0 / 3.0) + PI * 2.4 * 2.4 * 4.8;
     let main = PI * 324.0 * 58.0 - 2.0 * PI * (136.0 - 16.0 * PI - 8.0 / 3.0);
     let column = PI * 0.4 * 0.4 * 2.8;
     let shelled = part - main - column;
@@ -11416,46 +8595,27 @@ fn a_boss_standing_on_the_open_face_over_a_round_is_refused_by_name() {
         let edge = edge_at(&b, [0.0, -20.0, 60.0]);
         blend(&b, Blend::Round, &[edge], &[4.0], &[], Corners::Filled).unwrap();
         let boss = turned_cylinder([x, 0.0, 60.0], 2.4, 4.8);
-        let b = crate::boolean::boolean(b, boss, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(b, boss, crate::BooleanOp::Union).unwrap().unwrap();
         let before = volume(&b);
         let o = order(&b);
-        let top = face(&b, &o, |bx| {
-            (bx.min().z - 60.0).abs() < 1e-9
-                && (bx.max().z - 60.0).abs() < 1e-9
-                && bx.min().x < -10.0
-        });
+        let top = face(&b, &o, |bx| (bx.min().z - 60.0).abs() < 1e-9 && (bx.max().z - 60.0).abs() < 1e-9 && bx.min().x < -10.0);
         let r = shell(&b, &o, &[top], -2.0);
         if builds {
             r.unwrap_or_else(|e| panic!("boss at x = {x}: {e:?}"));
             let got = volume(&b);
-            assert!(
-                rel(got, shelled) < 1e-9,
-                "boss at x = {x}: {got} vs {shelled}"
-            );
+            assert!(rel(got, shelled) < 1e-9, "boss at x = {x}: {got} vs {shelled}");
         } else {
             let e = r.unwrap_err();
-            let Error::OffsetRefused {
-                why: crate::OffsetRefusal::FeatureOverhangsOpening { at },
-                ..
-            } = e
-            else {
+            let Error::OffsetRefused { why: crate::OffsetRefusal::FeatureOverhangsOpening { at }, .. } = e else {
                 panic!("boss at x = {x}: {e:?}");
             };
             // on the tangent circle, on the top's plane
             let radius = (at[0] * at[0] + at[1] * at[1]).sqrt();
-            assert!(
-                (radius - 16.0).abs() < 1e-6 && (at[2] - 60.0).abs() < 1e-6,
-                "{at:?}"
-            );
+            assert!((radius - 16.0).abs() < 1e-6 && (at[2] - 60.0).abs() < 1e-6, "{at:?}");
             assert!(e.to_string().contains("overhangs a round"), "{e}");
             // (one sentence, its source lines joined without their indent)
             assert!(!e.to_string().contains("  "), "{e}");
-            assert!(
-                rel(volume(&b), before) < 1e-12,
-                "boss at x = {x}: the part is left as it was"
-            );
+            assert!(rel(volume(&b), before) < 1e-12, "boss at x = {x}: the part is left as it was");
         }
     }
 }
@@ -11500,8 +8660,7 @@ fn a_notch_through_a_round_under_the_open_top_shells_to_its_closed_form() {
         let half = |x: f64| 0.5 * (x * (r * r - x * x).max(0.0).sqrt() + r * r * (x / r).asin());
         2.0 * (half(x) - c * x)
     };
-    let corner =
-        2.0 * PI * (0.3 * (1.5 * 1.5 - 1.2 * 1.2) / 2.0 - 0.027 / 3.0 - 1.2 * PI * 0.09 / 4.0);
+    let corner = 2.0 * PI * (0.3 * (1.5 * 1.5 - 1.2 * 1.2) / 2.0 - 0.027 / 3.0 - 1.2 * PI * 0.09 / 4.0);
     // the notch's side walls leave the round where r_out = |(0.18, 1.32)|, its inner wall where
     // r_out = 1.32
     let round_z = |r: f64| 3.7 + (0.09 - (r - 1.2) * (r - 1.2)).sqrt();
@@ -11512,9 +8671,7 @@ fn a_notch_through_a_round_under_the_open_top_shells_to_its_closed_form() {
         + integral(side, round_z(1.32), |z| strip(r_out(z), 1.32, 0.18));
     let part = PI * 2.25 * 4.0 - corner - notch;
     let t: f64 = 0.15;
-    let hollow = PI * 1.35 * 1.35 * 3.55
-        + PI * (1.44 * t + 0.6 * PI * t * t + 2.0 * t * t * t / 3.0)
-        + PI * 1.44 * t;
+    let hollow = PI * 1.35 * 1.35 * 3.55 + PI * (1.44 * t + 0.6 * PI * t * t + 2.0 * t * t * t / 3.0) + PI * 1.44 * t;
     // the ring's radius passes |(0.33, 1.17)| where the side walls' insets leave it
     let r_in = |z: f64| 1.2 + (t * t - (z - 3.7) * (z - 3.7)).max(0.0).sqrt();
     let ring_side = 3.7 + (t * t - ((0.33_f64 * 0.33 + 1.17 * 1.17).sqrt() - 1.2).powi(2)).sqrt();
@@ -11532,25 +8689,17 @@ fn a_notch_through_a_round_under_the_open_top_shells_to_its_closed_form() {
     let edge = edge_at(&b, [0.0, -1.5, 4.0]);
     blend(&b, Blend::Round, &[edge], &[0.3], &[], Corners::Filled).unwrap();
     let cut = make_box([-0.18, 1.32, 2.5], [0.36, 0.36, 1.5]).unwrap();
-    let b = crate::boolean::boolean(b, cut, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(b, cut, crate::BooleanOp::Subtract).unwrap().unwrap();
     assert!(rel(volume(&b), part) < 1e-9, "part {}", volume(&b));
     let o = order(&b);
-    let top = face(&b, &o, |bx| {
-        (bx.min().z - 4.0).abs() < 1e-9 && (bx.max().z - 4.0).abs() < 1e-9
-    });
+    let top = face(&b, &o, |bx| (bx.min().z - 4.0).abs() < 1e-9 && (bx.max().z - 4.0).abs() < 1e-9);
     shell(&b, &o, &[top], -t).unwrap_or_else(|e| panic!("{e:?}"));
     b.check_solid().unwrap();
     let report = b.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     let got = volume(&b);
     let slack = 1e-8 * hand;
-    assert!(
-        (got - (hand - sliver)).abs() < slack || (got - hand).abs() < slack,
-        "{got} is neither {} nor {hand}",
-        hand - sliver
-    );
+    assert!((got - (hand - sliver)).abs() < slack || (got - hand).abs() < slack, "{got} is neither {} nor {hand}", hand - sliver);
 }
 
 /// solidcraft#31610: the block |x| <= 30, |y| <= 20, 0 <= z <= 12, its upright edges rounded at
@@ -11579,8 +8728,7 @@ fn a_stepped_box_shells_where_the_ceiling_under_the_step_is_level_with_the_botto
             let end = ((r - from) / p).clamp(0.0, 1.0).asin();
             integral(0.0, end, |a| area(r - p * a.cos()) * p * a.cos())
         };
-        on_round(t, &outline) + outline(t) * (top - r)
-            - steps * (on_round(h - t, &step) + step(t) * (top - r.max(h - t)))
+        on_round(t, &outline) + outline(t) * (top - r) - steps * (on_round(h - t, &step) + step(t) * (top - r.max(h - t)))
     };
     let check = |r: f64, h: f64, steps: &[f64], t: f64, open: bool, reread: bool| {
         let what = format!("r {r}, h {h}, steps {steps:?}, t {t}, open {open}, reread {reread}");
@@ -11589,29 +8737,19 @@ fn a_stepped_box_shells_where_the_ceiling_under_the_step_is_level_with_the_botto
         let upright = around.map(|(x, y)| edge_at(&b, [30.0 * x, 20.0 * y, 6.0]));
         blend(&b, Blend::Round, &upright, &[8.0], &[], Corners::Filled).unwrap();
         let d = 8.0 * 0.5_f64.sqrt();
-        let mut rim: Vec<usize> = around
-            .map(|(x, y)| edge_at(&b, [(22.0 + d) * x, (12.0 + d) * y, 0.0]))
-            .to_vec();
+        let mut rim: Vec<usize> = around.map(|(x, y)| edge_at(&b, [(22.0 + d) * x, (12.0 + d) * y, 0.0])).to_vec();
         for p in [[0.0, -20.0], [0.0, 20.0], [-30.0, 0.0], [30.0, 0.0]] {
             rim.push(edge_at(&b, [p[0], p[1], 0.0]));
         }
         blend(&b, Blend::Round, &rim, &[r], &[], Corners::Filled).unwrap();
         let b = steps.iter().fold(b, |b, x| {
             let cut = make_box([x - 7.5, -24.0, h], [15.0, 12.0, 13.0 - h]).unwrap();
-            crate::boolean::boolean(b, cut, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap()
+            crate::boolean::boolean(b, cut, crate::BooleanOp::Subtract).unwrap().unwrap()
         });
         let n = steps.iter().map(|_| 1.0).sum();
         let part = inset(r, h, n, 0.0, 12.0);
         assert!(rel(volume(&b), part) < 1e-9, "{what}: part {}", volume(&b));
-        let b = if reread {
-            Body::from_record(&b.to_record().unwrap().0, true)
-                .unwrap()
-                .0
-        } else {
-            b
-        };
+        let b = if reread { Body::from_record(&b.to_record().unwrap().0, true).unwrap().0 } else { b };
         let o = order(&b);
         let top = face(&b, &o, |bx| (bx.min().z - 12.0).abs() < 1e-9);
         let opened: &[usize] = if open { &[top] } else { &[] };
@@ -11652,27 +8790,15 @@ fn a_box_whose_open_top_is_split_from_its_other_half_on_one_plane_is_no_overhang
     let o = order(&whole);
     let top = face(&whole, &o, |bx| (bx.min().z - 10.0).abs() < 1e-9);
     let x10 = crate::split::Tool {
-        surface: solidcore_record::brep::Surface::Plane {
-            origin: [10.0, 0.0, 0.0],
-            u_axis: [0.0, 1.0, 0.0],
-            v_axis: [0.0, 0.0, 1.0],
-        },
+        surface: solidcore_record::brep::Surface::Plane { origin: [10.0, 0.0, 0.0], u_axis: [0.0, 1.0, 0.0], v_axis: [0.0, 0.0, 1.0] },
         domain: [[-5.0, 15.0], [-5.0, 15.0]],
     };
-    let (b, made) = crate::split::split_faces(&whole, &o, &[top], &[x10])
-        .unwrap()
-        .unwrap();
+    let (b, made) = crate::split::split_faces(&whole, &o, &[top], &[x10]).unwrap().unwrap();
     assert!(!made.is_empty(), "the top is split");
     let o = order(&b);
-    let left = face(&b, &o, |bx| {
-        (bx.min().z - 10.0).abs() < 1e-9 && (bx.max().x - 10.0).abs() < 1e-9
-    });
+    let left = face(&b, &o, |bx| (bx.min().z - 10.0).abs() < 1e-9 && (bx.max().x - 10.0).abs() < 1e-9);
     let r = shell(&b, &o, &[left], -1.0);
-    if let Err(Error::OffsetRefused {
-        why: crate::OffsetRefusal::FeatureOverhangsOpening { at },
-        ..
-    }) = &r
-    {
+    if let Err(Error::OffsetRefused { why: crate::OffsetRefusal::FeatureOverhangsOpening { at }, .. }) = &r {
         panic!("refused as an overhang at {at:?}");
     }
     r.unwrap_or_else(|e| panic!("{e:?}"));
@@ -11729,25 +8855,9 @@ fn a_closed_shell_of_a_filleted_spline_extrusion_near_the_fillet_radius_builds()
         9.284299407808017,
     ];
     let mults = [4usize, 3, 3, 3, 3, 3, 3, 3, 4];
-    let knots: Vec<f64> = distinct
-        .iter()
-        .zip(mults)
-        .flat_map(|(&x, m)| std::iter::repeat_n(x, m))
-        .collect();
-    let profile = vec![crate::sweep::Curve::Nurbs {
-        degree: 3,
-        points: pts.to_vec(),
-        knots,
-    }];
-    let b = crate::sweep::extrude(
-        &profile,
-        [0.0, 0.0, 1.0],
-        1000.0,
-        0.0,
-        crate::sweep::DraftCorner::default(),
-        true,
-    )
-    .unwrap();
+    let knots: Vec<f64> = distinct.iter().zip(mults).flat_map(|(&x, m)| std::iter::repeat_n(x, m)).collect();
+    let profile = vec![crate::sweep::Curve::Nurbs { degree: 3, points: pts.to_vec(), knots }];
+    let b = crate::sweep::extrude(&profile, [0.0, 0.0, 1.0], 1000.0, 0.0, crate::sweep::DraftCorner::default(), true).unwrap();
     let edge = edge_at(&b, [0.0, -880.0, 1000.0]);
     blend(&b, Blend::Round, &[edge], &[90.0], &[], Corners::Filled).unwrap();
     let o = order(&b);
@@ -11757,10 +8867,7 @@ fn a_closed_shell_of_a_filleted_spline_extrusion_near_the_fillet_radius_builds()
     assert!(report.is_valid(), "radius=90, wall=77: {}", report.text);
     let got = volume(&b);
     let want_vol = 853_398_249.80;
-    assert!(
-        rel(got, want_vol) < 1e-5,
-        "radius=90, wall=77: got {got}, want {want_vol}"
-    );
+    assert!(rel(got, want_vol) < 1e-5, "radius=90, wall=77: got {got}, want {want_vol}");
 }
 
 /// solidcraft#29336: a sphere of radius 500 cut flat 0.00025 below its pole (leaving a flat
@@ -11786,17 +8893,11 @@ fn a_notch_on_the_rim_of_a_small_flat_on_a_sphere_shells_instead_of_refusing_as_
     ] {
         let sphere = make_sphere([0.0; 3], 500.0).unwrap();
         let cap_cut = make_box([-501.0, -501.0, 499.999_75], [1002.0, 1002.0, 500.0]).unwrap();
-        let b = crate::boolean::boolean(sphere, cap_cut, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(sphere, cap_cut, crate::BooleanOp::Subtract).unwrap().unwrap();
         let notch = turned_cylinder([cx, cy, 499.499_75], 0.06, 0.5);
-        let b = crate::boolean::boolean(b, notch, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(b, notch, crate::BooleanOp::Subtract).unwrap().unwrap();
         let o = order(&b);
-        let flat = face(&b, &o, |bx| {
-            (bx.min().z - 499.999_75).abs() < 1e-6 && (bx.max().z - 499.999_75).abs() < 1e-6
-        });
+        let flat = face(&b, &o, |bx| (bx.min().z - 499.999_75).abs() < 1e-6 && (bx.max().z - 499.999_75).abs() < 1e-6);
         shell(&b, &o, &[flat], -t).unwrap_or_else(|e| panic!("({cx}, {cy}), t={t}: {e:?}"));
         b.check_solid().unwrap();
         let report = b.check(crate::CheckLevel::All).unwrap();
@@ -11805,10 +8906,7 @@ fn a_notch_on_the_rim_of_a_small_flat_on_a_sphere_shells_instead_of_refusing_as_
         let r_in = r_out - t;
         let base = 4.0 / 3.0 * PI * (r_out * r_out * r_out - r_in * r_in * r_in) - PI * 0.25 * t;
         let got = volume(&b);
-        assert!(
-            got > base && got < base + 0.05,
-            "({cx}, {cy}), t={t}: got {got}, expected just above {base}"
-        );
+        assert!(got > base && got < base + 0.05, "({cx}, {cy}), t={t}: got {got}, expected just above {base}");
     }
 }
 
@@ -11829,16 +8927,12 @@ fn a_boss_touching_a_rounds_edge_on_the_open_face_shells_to_its_closed_form() {
     let edge = edge_at(&b, [12.0, 7.0, 11.0]);
     blend(&b, Blend::Round, &[edge], &[3.0], &[], Corners::Filled).unwrap();
     let boss = turned_cylinder([6.0, 0.0, 10.5], 4.0, 9.0);
-    let b = crate::boolean::boolean(b, boss, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(b, boss, crate::BooleanOp::Union).unwrap().unwrap();
     let part = 24.0 * 14.0 * 11.0 - 24.0 * (1.0 - PI / 4.0) * 9.0 + PI * 16.0 * 8.5;
     assert!(rel(volume(&b), part) < 1e-9, "part {}", volume(&b));
     let cavity = 22.0 * (12.0 * 10.0 - (6.0 - PI)) + PI * 9.0 * 7.5;
     let o = order(&b);
-    let top = face(&b, &o, |bx| {
-        (bx.min().z - 11.0).abs() < 1e-9 && (bx.max().z - 11.0).abs() < 1e-9
-    });
+    let top = face(&b, &o, |bx| (bx.min().z - 11.0).abs() < 1e-9 && (bx.max().z - 11.0).abs() < 1e-9);
     shells_to(&b, &[top], 1.0, part - cavity, "boss r 4 on round r 3");
 }
 
@@ -11863,10 +8957,7 @@ fn a_pads_corner_on_its_faces_edge_shells_to_its_closed_form() {
     all_fixes();
     let h = 2.4 * 2f64.sqrt();
     let cases: [(f64, &[(f64, bool)]); 4] = [
-        (
-            0.0,
-            &[(1.0, false), (1.92, false), (3.0, false), (1.0, true)],
-        ),
+        (0.0, &[(1.0, false), (1.92, false), (3.0, false), (1.0, true)]),
         (1e-5, &[(1.0, false), (1.92, false), (1.0, true)]),
         (2e-5, &[(1.0, false), (3.0, false), (1.0, true)]),
         (-1e-5, &[(1.0, false), (1.92, false), (1.0, true)]),
@@ -11875,27 +8966,13 @@ fn a_pads_corner_on_its_faces_edge_shells_to_its_closed_form() {
         for &(t, open_bottom) in walls {
             let base = make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap();
             let pad = turned_pad(30.0 - h - gap, 0.0, 25.0, 4.8);
-            let b = crate::boolean::boolean(base, pad, crate::BooleanOp::Union)
-                .unwrap()
-                .unwrap();
+            let b = crate::boolean::boolean(base, pad, crate::BooleanOp::Union).unwrap().unwrap();
             assert!(b.outline_touch().unwrap().is_some(), "gap {gap}: no pinch");
             let o = order(&b);
-            let open = if open_bottom {
-                vec![face(&b, &o, |bx| {
-                    bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9
-                })]
-            } else {
-                Vec::new()
-            };
-            let high = if open_bottom {
-                25.0 - t
-            } else {
-                25.0 - 2.0 * t
-            };
+            let open = if open_bottom { vec![face(&b, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9)] } else { Vec::new() };
+            let high = if open_bottom { 25.0 - t } else { 25.0 - 2.0 * t };
             let inner = (4.8_f64 - 2.0 * t).max(0.0);
-            let want = 60000.0 + det::powi(4.8_f64, 3)
-                - (60.0 - 2.0 * t) * (40.0 - 2.0 * t) * high
-                - inner * inner * 4.8;
+            let want = 60000.0 + det::powi(4.8_f64, 3) - (60.0 - 2.0 * t) * (40.0 - 2.0 * t) * high - inner * inner * 4.8;
             shells_to(&b, &open, t, want, &format!("pad {gap} from the edge"));
         }
     }
@@ -11914,13 +8991,9 @@ fn a_pads_corner_on_a_cylinders_rim_shells_to_its_closed_form() {
     for gap in [0.0, 1e-5] {
         let base = make_cylinder([0.0; 3], 1.5, 4.0).unwrap();
         let pad = turned_pad(1.5 - 0.18 * 2f64.sqrt() - gap, 0.0, 4.0, 0.36);
-        let b = crate::boolean::boolean(base, pad, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(base, pad, crate::BooleanOp::Union).unwrap().unwrap();
         let t = 0.05;
-        let want = PI * 2.25 * 4.0 + det::powi(0.36_f64, 3)
-            - PI * det::powi(1.45_f64, 2) * 3.9
-            - det::powi(0.26_f64, 2) * 0.36;
+        let want = PI * 2.25 * 4.0 + det::powi(0.36_f64, 3) - PI * det::powi(1.45_f64, 2) * 3.9 - det::powi(0.26_f64, 2) * 0.36;
         shells_to(&b, &[], t, want, &format!("peg pad {gap} from the rim"));
     }
 }
@@ -11938,9 +9011,7 @@ fn a_hole_by_its_faces_edge_shells_to_its_closed_form() {
     let gap = 1e-5;
     let base = make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap();
     let hole = make_cylinder([27.6 - gap, 0.0, 15.0], 2.4, 10.0).unwrap();
-    let b = crate::boolean::boolean(base, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let b = crate::boolean::boolean(base, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     assert!(b.outline_touch().unwrap().is_some());
     let cavity = 58.0 * 38.0 * 23.0 - (PI * 3.4 * 3.4 - disc_segment(3.4, 1.4 + gap)) * 10.0;
     let want = 60000.0 - PI * 2.4 * 2.4 * 10.0 - cavity;
@@ -11950,20 +9021,14 @@ fn a_hole_by_its_faces_edge_shells_to_its_closed_form() {
 /// The ball of radius 5 about the origin less the cylinder of radius 3 along z (a napkin ring),
 /// grown by `distance` with rounded convex edges and merged, as SolidCraft #23493 calls it.
 fn grown_napkin_ring(distance: f64) -> (Body, [usize; 3], crate::Result<()>) {
-    use solidcore::offset::offset_executive::p2::{offset_brep_simple, OffsetOptions};
+    use solidcore::offset::offset_executive::p2::{OffsetOptions, offset_brep_simple};
     let ball = make_sphere([0.0; 3], 5.0).unwrap();
     let hole = make_cylinder([0.0, 0.0, -6.0], 3.0, 12.0).unwrap();
-    let ring = crate::boolean::boolean(ball, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let ring = crate::boolean::boolean(ball, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let counts = ring.counts().unwrap();
     let grown = session::with_body("SmApiOffsetBrepFull", &ring, |k, b| {
         let expect = crate::body::Expect::of(k, b)?;
-        let options = OffsetOptions {
-            distance,
-            extend_convex_edges: false,
-            merge_results: true,
-        };
+        let options = OffsetOptions { distance, extend_convex_edges: false, merge_results: true };
         match offset_brep_simple(k, b, options) {
             Ok(made) => Ok(crate::body::finish(k, made, expect)?.map(|r| *b = r)),
             Err(e) => Ok(Err(super::status(e, &super::in_list(b)))),
@@ -12044,40 +9109,10 @@ fn a_napkin_ring_grows_by_its_rims_ring_tori() {
     // |z| = 4, each tube between z = 4 and 5 on its side
     let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
     let faces: [(&str, usize, f64, f64, f64); 4] = [
-        (
-            "sphere",
-            face(&grown, &o, |bx| near(bx.max().x, 6.0)),
-            2.0 * PI * 6.0 * 9.6,
-            2.0 * wide,
-            1.0 / 3.0,
-        ),
-        (
-            "cylinder",
-            face(&grown, &o, |bx| {
-                near(bx.max().x, 2.0) && near(bx.max().z, 4.0)
-            }),
-            2.0 * PI * 2.0 * 8.0,
-            2.0 * narrow,
-            0.5,
-        ),
-        (
-            "upper tube",
-            face(&grown, &o, |bx| {
-                near(bx.min().z, 4.0) && near(bx.max().z, 5.0)
-            }),
-            tube,
-            wide + narrow,
-            1.5,
-        ),
-        (
-            "lower tube",
-            face(&grown, &o, |bx| {
-                near(bx.min().z, -5.0) && near(bx.max().z, -4.0)
-            }),
-            tube,
-            wide + narrow,
-            1.5,
-        ),
+        ("sphere", face(&grown, &o, |bx| near(bx.max().x, 6.0)), 2.0 * PI * 6.0 * 9.6, 2.0 * wide, 1.0 / 3.0),
+        ("cylinder", face(&grown, &o, |bx| near(bx.max().x, 2.0) && near(bx.max().z, 4.0)), 2.0 * PI * 2.0 * 8.0, 2.0 * narrow, 0.5),
+        ("upper tube", face(&grown, &o, |bx| near(bx.min().z, 4.0) && near(bx.max().z, 5.0)), tube, wide + narrow, 1.5),
+        ("lower tube", face(&grown, &o, |bx| near(bx.min().z, -5.0) && near(bx.max().z, -4.0)), tube, wide + narrow, 1.5),
     ];
     let mut seen: Vec<usize> = faces.iter().map(|f| f.1).collect();
     seen.sort_unstable();
@@ -12087,19 +9122,13 @@ fn a_napkin_ring_grows_by_its_rims_ring_tori() {
     for (name, at, want, boundary, curved) in faces {
         let measured = grown.face_area(&o, at, 1e-8).unwrap();
         let bound = 1e-8 * want + e * (boundary + curved * want);
-        assert!(
-            (measured - want).abs() <= bound,
-            "{name}: {measured} vs {want} within {bound} (e {e})"
-        );
+        assert!((measured - want).abs() <= bound, "{name}: {measured} vs {want} within {bound} (e {e})");
         want_area += want;
     }
     let want_volume = 2.0 * PI * (332.0 / 3.0 + 3.0 * turn);
     let measured = volume(&grown);
     let bound = 1e-8 * want_volume + e * want_area;
-    assert!(
-        (measured - want_volume).abs() <= bound,
-        "volume {measured} vs {want_volume} within {bound} (e {e})"
-    );
+    assert!((measured - want_volume).abs() <= bound, "volume {measured} vs {want_volume} within {bound} (e {e})");
 }
 
 /// The certificate itself on the napkin ring's rims (#23493): the tube of radius `d` faces the
@@ -12110,14 +9139,12 @@ fn a_napkin_ring_grows_by_its_rims_ring_tori() {
 /// proved or leave it not certified).
 #[test]
 fn the_napkin_rings_rim_tubes_are_regular_short_of_its_radius_only() {
-    use solidcore::query::tangent_edge::{tube_regularity, TubeRegularity};
+    use solidcore::query::tangent_edge::{TubeRegularity, tube_regularity};
     use solidcore::topology::edgeuse::p1 as eu1;
     all_fixes();
     let ball = make_sphere([0.0; 3], 5.0).unwrap();
     let hole = make_cylinder([0.0, 0.0, -6.0], 3.0, 12.0).unwrap();
-    let ring = crate::boolean::boolean(ball, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let ring = crate::boolean::boolean(ball, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     for (d, regular) in [(2.9, true), (3.5, false)] {
         let verdicts = session::with_body("tube_regularity", &ring, |k, b| {
             let mut out = Vec::new();
@@ -12182,31 +9209,20 @@ fn a_small_hole_into_a_rim_round_off_its_seam_follows_the_top_up() {
     let (big, r, c, h) = (1.0_f64, 0.1_f64, 0.85_f64, 0.12_f64);
     let gap = integral(big - r, c + h, |rho| {
         let dip = r - (r * r - det::powi(rho - (big - r), 2)).max(0.0).sqrt();
-        let width =
-            2.0 * det::acos(((rho * rho + c * c - h * h) / (2.0 * c * rho)).clamp(-1.0, 1.0));
+        let width = 2.0 * det::acos(((rho * rho + c * c - h * h) / (2.0 * c * rho)).clamp(-1.0, 1.0));
         dip * width * rho
     });
-    let rounded = PI * big * big * 3.8
-        - 2.0
-            * PI
-            * (r * r * (big - r / 2.0) - (PI * r * r / 4.0) * (big - r + 4.0 * r / (3.0 * PI)));
+    let rounded = PI * big * big * 3.8 - 2.0 * PI * (r * r * (big - r / 2.0) - (PI * r * r / 4.0) * (big - r + 4.0 * r / (3.0 * PI)));
     let want = rounded - (PI * h * h * 1.8 - gap);
-    assert!(
-        rel(want, 11.843_512_207_825_7) < 1e-12,
-        "the closed form {want}"
-    );
+    assert!(rel(want, 11.843_512_207_825_7) < 1e-12, "the closed form {want}");
 
     let part = seamed_cylinder([0.0; 3], big, 3.0);
     let rim = edge_at(&part, [0.0, big, 3.0]);
     blend(&part, Blend::Round, &[rim], &[r], &[], Corners::Filled).unwrap();
     let hole = seamed_cylinder([c, 0.0, 2.0], h, 1.0);
-    let body = crate::boolean::boolean(part, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(part, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&body);
-    let top = face(&body, &o, |bx| {
-        (bx.min().z - 3.0).abs() < 1e-9 && (bx.max().z - 3.0).abs() < 1e-9
-    });
+    let top = face(&body, &o, |bx| (bx.min().z - 3.0).abs() < 1e-9 && (bx.max().z - 3.0).abs() < 1e-9);
     offset_faces(&body, &o, &[top], 0.8).unwrap_or_else(|e| panic!("the top moves up: {e}"));
     let report = body.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
@@ -12234,27 +9250,14 @@ fn a_hole_the_narrowing_cone_passes_through_is_drilled_up_to_the_moved_top() {
     let rc = 2.0 - zc / 3.0 - r * k;
     let zt = zc + r / (3.0 * k);
     let radius = |z: f64| {
-        if z <= zt {
-            2.0 - z / 3.0
-        } else {
-            rc + (r * r - (z - zc) * (z - zc)).max(0.0).sqrt()
-        }
+        if z <= zt { 2.0 - z / 3.0 } else { rc + (r * r - (z - zc) * (z - zc)).max(0.0).sqrt() }
     };
     // the height where the section's radius is `want`, on the cone or on the round
     let at_radius = |want: f64| {
-        if want >= radius(zt) {
-            3.0 * (2.0 - want)
-        } else {
-            zc + (r * r - (want - rc) * (want - rc)).max(0.0).sqrt()
-        }
+        if want >= radius(zt) { 3.0 * (2.0 - want) } else { zc + (r * r - (want - rc) * (want - rc)).max(0.0).sqrt() }
     };
-    let rounded = PI / 3.0 * zt * (4.0 + 2.0 * radius(zt) + radius(zt) * radius(zt))
-        + integral(zt, top, |z| PI * radius(z) * radius(z));
-    for (c, hand) in [
-        (0.85_f64, 23.824_138_550_213_3),
-        (0.8799, 23.828_159_087_458),
-        (0.50, 23.807_989_678_072),
-    ] {
+    let rounded = PI / 3.0 * zt * (4.0 + 2.0 * radius(zt) + radius(zt) * radius(zt)) + integral(zt, top, |z| PI * radius(z) * radius(z));
+    for (c, hand) in [(0.85_f64, 23.824_138_550_213_3), (0.8799, 23.828_159_087_458), (0.50, 23.807_989_678_072)] {
         let lens = |big: f64| {
             if big >= c + h {
                 return PI * h * h;
@@ -12264,8 +9267,7 @@ fn a_hole_the_narrowing_cone_passes_through_is_drilled_up_to_the_moved_top() {
             }
             let al = det::acos(((c * c + big * big - h * h) / (2.0 * c * big)).clamp(-1.0, 1.0));
             let be = det::acos(((c * c + h * h - big * big) / (2.0 * c * h)).clamp(-1.0, 1.0));
-            big * big * (al - det::sin(al) * det::cos(al))
-                + h * h * (be - det::sin(be) * det::cos(be))
+            big * big * (al - det::sin(al) * det::cos(al)) + h * h * (be - det::sin(be) * det::cos(be))
         };
         let mut cuts = vec![2.0, zt, top];
         for want in [c + h, c - h] {
@@ -12275,37 +9277,23 @@ fn a_hole_the_narrowing_cone_passes_through_is_drilled_up_to_the_moved_top() {
             }
         }
         cuts.sort_by(f64::total_cmp);
-        let hole: f64 = cuts
-            .windows(2)
-            .map(|w| integral(w[0], w[1], |z| lens(radius(z))))
-            .sum();
+        let hole: f64 = cuts.windows(2).map(|w| integral(w[0], w[1], |z| lens(radius(z)))).sum();
         let want = rounded - hole;
-        assert!(
-            rel(want, hand) < 1e-12,
-            "c {c}: the closed form {want}, by hand {hand}"
-        );
+        assert!(rel(want, hand) < 1e-12, "c {c}: the closed form {want}, by hand {hand}");
 
         let part = crate::make_cone([0.0; 3], 2.0, 1.0, 3.0).unwrap();
         let rim = edge_at(&part, [0.0, 1.0, 3.0]);
         blend(&part, Blend::Round, &[rim], &[r], &[], Corners::Filled).unwrap();
         let drill = seamed_cylinder([c, 0.0, 2.0], h, 1.0);
-        let body = crate::boolean::boolean(part, drill, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let body = crate::boolean::boolean(part, drill, crate::BooleanOp::Subtract).unwrap().unwrap();
         let o = order(&body);
-        let face_top = face(&body, &o, |bx| {
-            (bx.min().z - 3.0).abs() < 1e-9 && (bx.max().z - 3.0).abs() < 1e-9
-        });
-        offset_faces(&body, &o, &[face_top], 0.8)
-            .unwrap_or_else(|e| panic!("c {c}: the top moves up: {e}"));
+        let face_top = face(&body, &o, |bx| (bx.min().z - 3.0).abs() < 1e-9 && (bx.max().z - 3.0).abs() < 1e-9);
+        offset_faces(&body, &o, &[face_top], 0.8).unwrap_or_else(|e| panic!("c {c}: the top moves up: {e}"));
         let report = body.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "c {c}: {}", report.text);
         assert!(body.is_manifold_solid().unwrap(), "c {c}");
         let got = volume(&body);
-        assert!(
-            rel(got, want) < 1e-9,
-            "c {c}: volume {got:.13}, want {want:.13}"
-        );
+        assert!(rel(got, want) < 1e-9, "c {c}: volume {got:.13}, want {want:.13}");
     }
 }
 
@@ -12319,15 +9307,9 @@ fn a_hole_the_narrowing_cone_passes_through_is_drilled_up_to_the_moved_top() {
 #[allow(clippy::disallowed_methods)] // a face pick, not ops geometry
 fn the_apps_frustum_with_a_hole_through_its_round_moves_its_top_up() {
     all_fixes();
-    let body = Body::from_smb(
-        include_bytes!("../../tests/data/issue_24675_cone_hole_from_the_app.smb").to_vec(),
-        false,
-    )
-    .unwrap();
+    let body = Body::from_smb(include_bytes!("../../tests/data/issue_24675_cone_hole_from_the_app.smb").to_vec(), false).unwrap();
     let o = order(&body);
-    let top = face(&body, &o, |bx| {
-        (bx.min().z - 3.0).abs() < 1e-9 && (bx.max().z - 3.0).abs() < 1e-9
-    });
+    let top = face(&body, &o, |bx| (bx.min().z - 3.0).abs() < 1e-9 && (bx.max().z - 3.0).abs() < 1e-9);
     offset_faces(&body, &o, &[top], 0.8).unwrap_or_else(|e| panic!("the top moves up: {e}"));
     let report = body.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
@@ -12351,16 +9333,7 @@ fn the_apps_frustum_with_a_hole_through_its_round_moves_its_top_up() {
 #[allow(clippy::disallowed_methods)] // a face pick, not ops geometry
 fn the_apps_spline_plate_with_touching_bosses_drafts_its_side() {
     all_fixes();
-    let read = || {
-        Body::from_smb(
-            include_bytes!(
-                "../../tests/data/issue_26774_plate_with_touching_bosses_from_the_app.smb"
-            )
-            .to_vec(),
-            true,
-        )
-        .unwrap()
-    };
+    let read = || Body::from_smb(include_bytes!("../../tests/data/issue_26774_plate_with_touching_bosses_from_the_app.smb").to_vec(), true).unwrap();
     // measured and picked on a copy: the measures and the face's box read its faces' caches,
     // which make their UV trim curves face-level, the way the app's old pick did. Measured on
     // the body it drafts, this test passed without the fix in `draft_with`; on a copy, the body
@@ -12371,31 +9344,16 @@ fn the_apps_spline_plate_with_touching_bosses_drafts_its_side() {
     let a0 = (volume(&probe) - bosses) / h;
     let l = (probe.area(1e-10).unwrap() - 2.0 * a0 - 4.0 * PI * r * hb) / h;
     let o = order(&probe);
-    let side = face(&probe, &o, |bx| {
-        bx.min().z.abs() < 1e-9 && (bx.max().z - h).abs() < 1e-9 && bx.max().x > 499.0
-    });
+    let side = face(&probe, &o, |bx| bx.min().z.abs() < 1e-9 && (bx.max().z - h).abs() < 1e-9 && bx.max().x > 499.0);
     let three = PI / 60.0;
-    super::draft(
-        &body,
-        &o,
-        &[side],
-        [0.0; 3],
-        [0.0, 0.0, 1.0],
-        [0.0, 0.0, 1.0],
-        three,
-    )
-    .unwrap_or_else(|e| panic!("the side drafts: {e}"));
+    super::draft(&body, &o, &[side], [0.0; 3], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], three).unwrap_or_else(|e| panic!("the side drafts: {e}"));
     let report = body.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert!(body.is_manifold_solid().unwrap());
     let t = det::tan(three);
     let want = a0 * h - l * t * h * h / 2.0 + PI * t * t * h * h * h / 3.0 + bosses;
     assert!(rel(want, 160_507.272_948) < 1e-11, "closed form {want}");
-    assert!(
-        rel(volume(&body), want) < 1e-9,
-        "volume {}, want {want}",
-        volume(&body)
-    );
+    assert!(rel(volume(&body), want) < 1e-9, "volume {}, want {want}", volume(&body));
 }
 
 /// SolidCraft #24317: a 100 mm cube with an R30 fillet on one edge, a through-hole puncturing
@@ -12415,19 +9373,9 @@ fn cube_with_fillet_punctured_by_chamfered_hole_shells_closed_and_open() {
     for y in [40.0, 45.0] {
         let b = make_box([0.0, 0.0, 0.0], [100.0, 100.0, 100.0]).unwrap();
         let fillet_edge = edge_at(&b, [50.0, 0.0, 100.0]);
-        blend(
-            &b,
-            Blend::Round,
-            &[fillet_edge],
-            &[30.0],
-            &[],
-            Corners::Filled,
-        )
-        .unwrap();
+        blend(&b, Blend::Round, &[fillet_edge], &[30.0], &[], Corners::Filled).unwrap();
         let hole = make_cylinder([50.0, y, -5.0], hole_r, 110.0).unwrap();
-        let b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
         let hole_edges = session::with_body("hole_rim_edges", &b, |k, brep| {
             let mut out = Vec::new();
             for (i, &ed) in brep.edge_list().iter().enumerate() {
@@ -12440,10 +9388,7 @@ fn cube_with_fillet_punctured_by_chamfered_hole_shells_closed_and_open() {
                 let dx = mid.x - 50.0;
                 let dy = mid.y - y;
                 let r2 = dx * dx + dy * dy;
-                if r2 > (hole_r - 1.0) * (hole_r - 1.0)
-                    && r2 < (hole_r + 1.0) * (hole_r + 1.0)
-                    && mid.z > 60.0
-                {
+                if r2 > (hole_r - 1.0) * (hole_r - 1.0) && r2 < (hole_r + 1.0) * (hole_r + 1.0) && mid.z > 60.0 {
                     out.push(i);
                 }
             }
@@ -12453,44 +9398,25 @@ fn cube_with_fillet_punctured_by_chamfered_hole_shells_closed_and_open() {
         .unwrap();
         assert_eq!(hole_edges.len(), 3, "y={y}: expected 3 rim edges");
         let radii = vec![10.0; hole_edges.len()];
-        blend(
-            &b,
-            Blend::Chamfer,
-            &hole_edges,
-            &radii,
-            &[],
-            Corners::Filled,
-        )
-        .unwrap();
+        blend(&b, Blend::Chamfer, &hole_edges, &radii, &[], Corners::Filled).unwrap();
 
         let ord = b.own_order();
         let closed = b.copy().unwrap();
-        shell(&closed, &ord, &[], -wall)
-            .unwrap_or_else(|e| panic!("y={y}: closed shell failed: {e:?}"));
+        shell(&closed, &ord, &[], -wall).unwrap_or_else(|e| panic!("y={y}: closed shell failed: {e:?}"));
         let rep = closed.check(crate::CheckLevel::All).unwrap();
         assert!(rep.is_valid(), "y={y}: closed shell invalid: {rep}");
         assert_eq!(closed.counts().unwrap(), [22, 56, 36]);
         let v_closed = closed.volume(1e-6).unwrap();
 
-        let bottom = (0..ord.faces.len())
-            .find(|&f| {
-                b.face_plane_normal(&ord, f)
-                    .unwrap()
-                    .is_some_and(|n| n.value[2] < -0.5)
-            })
-            .unwrap();
+        let bottom = (0..ord.faces.len()).find(|&f| b.face_plane_normal(&ord, f).unwrap().is_some_and(|n| n.value[2] < -0.5)).unwrap();
         let open = b.copy().unwrap();
-        shell(&open, &ord, &[bottom], -wall)
-            .unwrap_or_else(|e| panic!("y={y}: open shell failed: {e:?}"));
+        shell(&open, &ord, &[bottom], -wall).unwrap_or_else(|e| panic!("y={y}: open shell failed: {e:?}"));
         let rep_open = open.check(crate::CheckLevel::All).unwrap();
         assert!(rep_open.is_valid(), "y={y}: open shell invalid: {rep_open}");
         assert_eq!(open.counts().unwrap(), [22, 56, 36]);
         let v_open = open.volume(1e-6).unwrap();
         let diff = v_closed - v_open;
-        assert!(
-            (diff - expected_bottom_slab).abs() < 1e-2,
-            "y={y}: removed bottom slab volume {diff} vs expected {expected_bottom_slab}"
-        );
+        assert!((diff - expected_bottom_slab).abs() < 1e-2, "y={y}: removed bottom slab volume {diff} vs expected {expected_bottom_slab}");
     }
 }
 
@@ -12513,17 +9439,10 @@ fn cube_with_fillet_punctured_by_chamfered_hole_shells_closed_and_open() {
 #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
 fn a_circle_to_rectangle_loft_shells_open_at_both_ends() {
     use solidcore_record::brep::Brep as Record;
-    session::set_thread_fixes(crate::test_corpus::solidcraft_fixes::solidcraft_fix_names())
-        .unwrap();
-    let record: Record = serde_json::from_str(include_str!(
-        "../../tests/data/issue_3495_circle_to_rectangle_loft.record.json"
-    ))
-    .unwrap();
+    session::set_thread_fixes(crate::test_corpus::solidcraft_fixes::solidcraft_fix_names()).unwrap();
+    let record: Record = serde_json::from_str(include_str!("../../tests/data/issue_3495_circle_to_rectangle_loft.record.json")).unwrap();
     let (b, o) = Body::from_record(&record, true).unwrap();
-    let ends = [
-        through(&b, &o, [0.0, 0.0, 0.0]),
-        through(&b, &o, [0.0, 0.0, 100.0]),
-    ];
+    let ends = [through(&b, &o, [0.0, 0.0, 0.0]), through(&b, &o, [0.0, 0.0, 100.0])];
     shell(&b, &o, &ends, -2.0).unwrap();
     let report = b.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
@@ -12545,10 +9464,7 @@ fn a_circle_to_rectangle_loft_shells_open_at_both_ends() {
     }
     let rows = b.face_distances_within(&o, &inside, 1e-3).unwrap();
     for (j, p) in inside.iter().enumerate() {
-        let d = rows
-            .iter()
-            .filter_map(|row| row.get(j).copied().flatten())
-            .fold(f64::INFINITY, f64::min);
+        let d = rows.iter().filter_map(|row| row.get(j).copied().flatten()).fold(f64::INFINITY, f64::min);
         assert!(d < 1e-6, "{p:?} at {d} from the shell's faces");
     }
 }
@@ -12575,12 +9491,8 @@ fn a_circle_to_rectangle_loft_shells_open_at_both_ends() {
 #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
 fn a_circle_to_long_rectangle_loft_sheet_thickens_into_a_solid() {
     use solidcore_record::brep::Brep as Record;
-    session::set_thread_fixes(crate::test_corpus::solidcraft_fixes::solidcraft_fix_names())
-        .unwrap();
-    let record: Record = serde_json::from_str(include_str!(
-        "../../tests/data/issue_29124_circle_to_long_rectangle_loft.record.json"
-    ))
-    .unwrap();
+    session::set_thread_fixes(crate::test_corpus::solidcraft_fixes::solidcraft_fix_names()).unwrap();
+    let record: Record = serde_json::from_str(include_str!("../../tests/data/issue_29124_circle_to_long_rectangle_loft.record.json")).unwrap();
     let (b, _) = Body::from_record(&record, true).unwrap();
     thicken(&b, 1.0, false).unwrap();
     let report = b.check(crate::CheckLevel::All).unwrap();
@@ -12607,10 +9519,7 @@ fn a_circle_to_long_rectangle_loft_sheet_thickens_into_a_solid() {
     let o = order(&b);
     let rows = b.face_distances_within(&o, &on_offsets, 1e-3).unwrap();
     for (j, p) in on_offsets.iter().enumerate() {
-        let d = rows
-            .iter()
-            .filter_map(|row| row.get(j).copied().flatten())
-            .fold(f64::INFINITY, f64::min);
+        let d = rows.iter().filter_map(|row| row.get(j).copied().flatten()).fold(f64::INFINITY, f64::min);
         assert!(d < 1e-6, "{p:?} at {d} from the thickened sheet's faces");
     }
 }
@@ -12637,10 +9546,7 @@ fn drafted_ellipse_shell(draft: f64, wall: f64) -> f64 {
     let t = det::tan(draft);
     // int A(t z + e) dz from z0 to z1
     let area = |z0: f64, z1: f64, e: f64| {
-        let g = |z: f64| {
-            600.0 * PI * z - length * (t * z * z / 2.0 + e * z)
-                + PI * (t * t * z * z * z / 3.0 + t * e * z * z + e * e * z)
-        };
+        let g = |z: f64| 600.0 * PI * z - length * (t * z * z / 2.0 + e * z) + PI * (t * t * z * z * z / 3.0 + t * e * z * z + e * e * z);
         g(z1) - g(z0)
     };
     area(0.0, h, 0.0) - area(wall, h - wall, wall / det::cos(draft))
@@ -12648,7 +9554,7 @@ fn drafted_ellipse_shell(draft: f64, wall: f64) -> f64 {
 
 #[test]
 fn a_drafted_spline_extrusion_shells_closed_to_its_offset_family() {
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     let r = std::f64::consts::FRAC_1_SQRT_2;
     let (a, b) = (30.0, 20.0);
     let ellipse = Curve::Nurbs {
@@ -12664,22 +9570,12 @@ fn a_drafted_spline_extrusion_shells_closed_to_its_offset_family() {
             [a, -b, 0.0, r],
             [a, 0.0, 0.0, 1.0],
         ],
-        knots: vec![
-            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
-        ],
+        knots: vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0],
     };
     let z = [0.0, 0.0, 1.0];
     // undrafted first: the same closed form at t = 0, against a body that builds today
     for (draft, wall) in [(0.0, 1.9), (3.0 * PI / 180.0, 1.9), (3.0 * PI / 180.0, 1.0)] {
-        let part = extrude(
-            std::slice::from_ref(&ellipse),
-            z,
-            25.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+        let part = extrude(std::slice::from_ref(&ellipse), z, 25.0, 0.0, DraftCorner::Curvature, true).unwrap();
         // as the issue builds it: the side (the face that is not flat in z) drafted about the
         // bottom, pulled along z
         if draft != 0.0 {
@@ -12688,14 +9584,10 @@ fn a_drafted_spline_extrusion_shells_closed_to_its_offset_family() {
             crate::offset::draft(&part, &o, &[side], [0.0; 3], z, z, draft).unwrap();
         }
         let o = part.own_order();
-        shell(&part, &o, &[], -wall)
-            .unwrap_or_else(|e| panic!("draft {draft}, wall {wall}: {e:?}"));
+        shell(&part, &o, &[], -wall).unwrap_or_else(|e| panic!("draft {draft}, wall {wall}: {e:?}"));
         let want = drafted_ellipse_shell(draft, wall);
         let got = volume(&part);
-        assert!(
-            rel(got, want) < 1e-6,
-            "draft {draft}, wall {wall}: {got} vs {want}"
-        );
+        assert!(rel(got, want) < 1e-6, "draft {draft}, wall {wall}: {got} vs {want}");
     }
 }
 
@@ -12709,7 +9601,7 @@ fn a_drafted_spline_extrusion_shells_closed_to_its_offset_family() {
 /// creases ("a crease inside the face"); 38 built.
 #[test]
 fn a_large_drafted_spline_extrusion_shells_past_its_pieces_joints() {
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     let r = std::f64::consts::FRAC_1_SQRT_2;
     let (a, b) = (1200.0, 800.0);
     let ellipse = Curve::Nurbs {
@@ -12725,21 +9617,11 @@ fn a_large_drafted_spline_extrusion_shells_past_its_pieces_joints() {
             [a, -b, 0.0, r],
             [a, 0.0, 0.0, 1.0],
         ],
-        knots: vec![
-            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
-        ],
+        knots: vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0],
     };
     let z = [0.0, 0.0, 1.0];
     let draft = 3.0 * PI / 180.0;
-    let part = extrude(
-        std::slice::from_ref(&ellipse),
-        z,
-        1000.0,
-        0.0,
-        DraftCorner::Curvature,
-        true,
-    )
-    .unwrap();
+    let part = extrude(std::slice::from_ref(&ellipse), z, 1000.0, 0.0, DraftCorner::Curvature, true).unwrap();
     let o = part.own_order();
     let side = face(&part, &o, |bx| bx.max().z - bx.min().z > 1.0);
     crate::offset::draft(&part, &o, &[side], [0.0; 3], z, z, draft).unwrap();
@@ -12757,7 +9639,7 @@ fn a_large_drafted_spline_extrusion_shells_past_its_pieces_joints() {
 /// and 1 degree at 1.9.
 #[test]
 fn a_tapered_spline_extrusion_shells_closed_to_its_offset_family() {
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     let r = std::f64::consts::FRAC_1_SQRT_2;
     let (a, b) = (30.0, 20.0);
     let ellipse = Curve::Nurbs {
@@ -12773,36 +9655,17 @@ fn a_tapered_spline_extrusion_shells_closed_to_its_offset_family() {
             [a, -b, 0.0, r],
             [a, 0.0, 0.0, 1.0],
         ],
-        knots: vec![
-            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
-        ],
+        knots: vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0],
     };
     let z = [0.0, 0.0, 1.0];
     let deg = PI / 180.0;
-    for (draft, wall) in [
-        (3.0 * deg, 1.9),
-        (3.0 * deg, 1.0),
-        (3.0 * deg, 0.5),
-        (1.0 * deg, 1.9),
-    ] {
-        let part = extrude(
-            std::slice::from_ref(&ellipse),
-            z,
-            25.0,
-            draft,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+    for (draft, wall) in [(3.0 * deg, 1.9), (3.0 * deg, 1.0), (3.0 * deg, 0.5), (1.0 * deg, 1.9)] {
+        let part = extrude(std::slice::from_ref(&ellipse), z, 25.0, draft, DraftCorner::Curvature, true).unwrap();
         let o = part.own_order();
-        shell(&part, &o, &[], -wall)
-            .unwrap_or_else(|e| panic!("draft {draft}, wall {wall}: {e:?}"));
+        shell(&part, &o, &[], -wall).unwrap_or_else(|e| panic!("draft {draft}, wall {wall}: {e:?}"));
         let want = drafted_ellipse_shell(draft, wall);
         let got = volume(&part);
-        assert!(
-            rel(got, want) < 1e-6,
-            "draft {draft}, wall {wall}: {got} vs {want}"
-        );
+        assert!(rel(got, want) < 1e-6, "draft {draft}, wall {wall}: {got} vs {want}");
     }
 }
 
@@ -12815,15 +9678,11 @@ fn a_tapered_spline_extrusion_shells_closed_to_its_offset_family() {
 #[test]
 fn a_tapered_extrusion_with_one_spline_wall_shells_open() {
     use crate::fit_projection::fit_beziers;
-    use crate::sweep::{extrude, join_profile_pieces, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude, join_profile_pieces};
     use solidcore_record::Vec2;
 
     all_fixes();
-    let fit = [
-        Vec2::new(0.0, 20.0),
-        Vec2::new(10.0, 25.0),
-        Vec2::new(20.0, 14.0),
-    ];
+    let fit = [Vec2::new(0.0, 20.0), Vec2::new(10.0, 25.0), Vec2::new(20.0, 14.0)];
     let pieces: Vec<_> = fit_beziers(&fit, false)
         .unwrap()
         .into_iter()
@@ -12841,15 +9700,7 @@ fn a_tapered_extrusion_with_one_spline_wall_shells_open() {
         line([0.0; 3], [0.0, 20.0, 0.0]),
     ];
     for wall in [2.0, 0.5] {
-        let body = extrude(
-            &profile,
-            [0.0, 0.0, 1.0],
-            30.0,
-            -3.0 * PI / 180.0,
-            DraftCorner::Tangent,
-            true,
-        )
-        .unwrap();
+        let body = extrude(&profile, [0.0, 0.0, 1.0], 30.0, -3.0 * PI / 180.0, DraftCorner::Tangent, true).unwrap();
         let label = format!("{wall} mm wall");
         assert_eq!(body.counts().unwrap(), [14, 28, 16], "{label}");
         let order = body.own_order();
@@ -12860,20 +9711,8 @@ fn a_tapered_extrusion_with_one_spline_wall_shells_open() {
         }
         let (record, result_order) = body.to_record().unwrap();
         assert_eq!(record.shells.len(), 1, "{label}");
-        assert_offset_plane(
-            &body,
-            &result_order,
-            &record,
-            [10.0, 10.0, wall],
-            [0.0, 0.0, 1.0],
-        );
-        assert_offset_plane(
-            &body,
-            &result_order,
-            &record,
-            [10.0, 10.0, 0.0],
-            [0.0, 0.0, -1.0],
-        );
+        assert_offset_plane(&body, &result_order, &record, [10.0, 10.0, wall], [0.0, 0.0, 1.0]);
+        assert_offset_plane(&body, &result_order, &record, [10.0, 10.0, 0.0], [0.0, 0.0, -1.0]);
         assert!(body.is_manifold_solid().unwrap(), "{label}");
     }
 }
@@ -12890,31 +9729,18 @@ fn a_tapered_extrusion_with_one_spline_wall_shells_open() {
 /// The shell proves its result a valid solid.
 #[test]
 fn a_slab_with_a_turned_pad_overhanging_its_edge_shells_split_or_not() {
-    use crate::boolean::{boolean, BooleanOp};
-    use crate::split::{split_body, Tool};
+    use crate::boolean::{BooleanOp, boolean};
+    use crate::split::{Tool, split_body};
     let slab = |bottom: f64, height: f64| {
         let plate = make_box([-500.0, -100.0, bottom], [1000.0, 200.0, height]).unwrap();
         let pad = make_box([499.420_598_745_030_4, -0.24, 1.0], [0.48, 0.48, 0.48]).unwrap();
         let pivot = [499.660_598_745_030_4, 0.0, 1.0];
-        let (c, s) = (
-            std::f64::consts::FRAC_1_SQRT_2,
-            std::f64::consts::FRAC_1_SQRT_2,
-        );
-        pad.transform(&[
-            [c, s, 0.0, 0.0],
-            [-s, c, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [pivot[0] - pivot[0] * c, -pivot[0] * s, 0.0, 1.0],
-        ])
-        .unwrap();
+        let (c, s) = (std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2);
+        pad.transform(&[[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [pivot[0] - pivot[0] * c, -pivot[0] * s, 0.0, 1.0]]).unwrap();
         boolean(plate, pad, BooleanOp::Union).unwrap().unwrap()
     };
     let tool = Tool {
-        surface: solidcore_record::brep::Surface::Plane {
-            origin: [0.0, 0.0, 0.5],
-            u_axis: [1.0, 0.0, 0.0],
-            v_axis: [0.0, 1.0, 0.0],
-        },
+        surface: solidcore_record::brep::Surface::Plane { origin: [0.0, 0.0, 0.5], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] },
         domain: [[-1000.0, 1000.0], [-1000.0, 1000.0]],
     };
     // the issue's: the part in front of the plane, z > 0.5
@@ -12948,48 +9774,24 @@ fn a_pipe_with_a_chord_rounded_branch_shells_inward() {
     crate::test_corpus::rig_fixes();
     let (pipe, branch, chord, wall) = (20.0_f64, 8.0_f64, 3.0_f64, 2.0_f64);
     let body = make_cylinder([0.0; 3], pipe, 240.0).unwrap();
-    body.transform(&[
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0, 0.0],
-        [-120.0, 0.0, 0.0, 1.0],
-    ])
-    .unwrap();
+    body.transform(&[[0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0], [-120.0, 0.0, 0.0, 1.0]]).unwrap();
     let up = make_cylinder([0.0; 3], branch, 75.0).unwrap();
-    let body = crate::boolean::boolean(body, up, crate::BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(body, up, crate::BooleanOp::Union).unwrap().unwrap();
     let junction = edge_at(&body, [branch, 0.0, pipe]);
-    blend(
-        &body,
-        Blend::Chord,
-        &[junction],
-        &[chord],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&body, Blend::Chord, &[junction], &[chord], &[], Corners::Filled).unwrap();
     let o = order(&body);
-    let flat_x =
-        |bx: &Extent3d, at: f64| (bx.min().x - at).abs() < 1e-9 && (bx.max().x - at).abs() < 1e-9;
+    let flat_x = |bx: &Extent3d, at: f64| (bx.min().x - at).abs() < 1e-9 && (bx.max().x - at).abs() < 1e-9;
     let open = [
         face(&body, &o, |bx| flat_x(bx, -120.0)),
         face(&body, &o, |bx| flat_x(bx, 120.0)),
-        face(&body, &o, |bx| {
-            (bx.min().z - 75.0).abs() < 1e-9 && (bx.max().z - 75.0).abs() < 1e-9
-        }),
+        face(&body, &o, |bx| (bx.min().z - 75.0).abs() < 1e-9 && (bx.max().z - 75.0).abs() < 1e-9),
     ];
     shell(&body, &o, &open, -wall).unwrap();
     let report = body.check(crate::CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
     assert!(body.is_manifold_solid().unwrap());
 
-    let above = |big: f64, r: f64| {
-        75.0 * PI * r * r
-            - integral(-r, r, |y| {
-                2.0 * (r * r - y * y).sqrt() * (big * big - y * y).sqrt()
-            })
-    };
+    let above = |big: f64, r: f64| 75.0 * PI * r * r - integral(-r, r, |y| 2.0 * (r * r - y * y).sqrt() * (big * big - y * y).sqrt());
     let tee = |big: f64, r: f64| PI * big * big * 240.0 + above(big, r);
     let sharp = tee(pipe, branch) - tee(pipe - wall, branch - wall);
     let junction_length = |big: f64, r: f64| {
@@ -13009,48 +9811,20 @@ fn a_pipe_with_a_chord_rounded_branch_shells_inward() {
         })
         .fold(0.0_f64, f64::max);
     let reach = chord / 2.0_f64.sqrt();
-    let lo = sharp
-        - inside * junction_length(pipe - wall, branch - wall) * (branch + reach) / (branch - wall);
+    let lo = sharp - inside * junction_length(pipe - wall, branch - wall) * (branch + reach) / (branch - wall);
     let hi = sharp + outside * junction_length(pipe, branch) * (branch + reach) / branch;
     let got = volume(&body);
-    assert!(
-        lo < got && got < hi,
-        "volume {got:.4} outside [{lo:.4}, {hi:.4}] (sharp tee shelled {sharp:.4})"
-    );
+    assert!(lo < got && got < hi, "volume {got:.4} outside [{lo:.4}, {hi:.4}] (sharp tee shelled {sharp:.4})");
 }
 
 /// A block `size` with a slot `width` wide cut through it from top to bottom, from `slot`
 /// (its low corner in x and y) out through the block's far side in y, and the top edge of
 /// one of the slot's walls, through `edge`, chamfered by `chamfer`.
-fn slotted_block_with_a_chamfer(
-    size: [f64; 3],
-    slot: [f64; 2],
-    width: f64,
-    edge: [f64; 3],
-    chamfer: f64,
-) -> Body {
-    let cut = make_box(
-        [slot[0], slot[1], -1.0],
-        [width, size[1] - slot[1] + 1.0, size[2] + 2.0],
-    )
-    .unwrap();
-    let b = crate::boolean::boolean(
-        make_box([0.0; 3], size).unwrap(),
-        cut,
-        crate::BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
+fn slotted_block_with_a_chamfer(size: [f64; 3], slot: [f64; 2], width: f64, edge: [f64; 3], chamfer: f64) -> Body {
+    let cut = make_box([slot[0], slot[1], -1.0], [width, size[1] - slot[1] + 1.0, size[2] + 2.0]).unwrap();
+    let b = crate::boolean::boolean(make_box([0.0; 3], size).unwrap(), cut, crate::BooleanOp::Subtract).unwrap().unwrap();
     let picked = [edge_at(&b, edge)];
-    blend(
-        &b,
-        Blend::Chamfer,
-        &picked,
-        &[chamfer],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&b, Blend::Chamfer, &picked, &[chamfer], &[], Corners::Filled).unwrap();
     b
 }
 
@@ -13078,13 +9852,7 @@ fn slotted_block_with_a_chamfer(
 fn a_shell_thicker_than_a_chamfer_drops_the_chamfer_from_its_cavity() {
     all_fixes();
     for (t, first, second) in [(2.0, 4824.875, 4598.0), (1.0, 6826.625, 6916.0)] {
-        let b = slotted_block_with_a_chamfer(
-            [37.5, 37.5, 7.5],
-            [12.5, 20.0],
-            10.0,
-            [22.5, 28.75, 7.5],
-            0.5,
-        );
+        let b = slotted_block_with_a_chamfer([37.5, 37.5, 7.5], [12.5, 20.0], 10.0, [22.5, 28.75, 7.5], 0.5);
         assert!(rel(volume(&b), 9232.1875) < 1e-12, "{}", volume(&b));
         let o = order(&b);
         let open = through(&b, &o, [17.0, 17.5, 0.0]);
@@ -13094,13 +9862,7 @@ fn a_shell_thicker_than_a_chamfer_drops_the_chamfer_from_its_cavity() {
         assert_eq!(b.counts().unwrap(), [20, 51, 34], "{t}");
         assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0, "{t}");
 
-        let b = slotted_block_with_a_chamfer(
-            [20.0, 40.0, 15.0],
-            [5.0, 20.0],
-            7.5,
-            [5.0, 30.0, 15.0],
-            0.5,
-        );
+        let b = slotted_block_with_a_chamfer([20.0, 40.0, 15.0], [5.0, 20.0], 7.5, [5.0, 30.0, 15.0], 0.5);
         assert!(rel(volume(&b), 9747.5) < 1e-12, "{}", volume(&b));
         let o = order(&b);
         let open = through(&b, &o, [20.0, 20.0, 7.5]);
@@ -13122,12 +9884,7 @@ fn a_shell_thicker_than_a_chamfer_drops_the_chamfer_from_its_cavity() {
 fn a_closed_shell_thicker_than_the_chamfers_round_a_top_has_a_plain_cavity() {
     all_fixes();
     let b = block();
-    let picked = [
-        edge_at(&b, [15.0, 0.0, 10.0]),
-        edge_at(&b, [15.0, 20.0, 10.0]),
-        edge_at(&b, [0.0, 10.0, 10.0]),
-        edge_at(&b, [30.0, 10.0, 10.0]),
-    ];
+    let picked = [edge_at(&b, [15.0, 0.0, 10.0]), edge_at(&b, [15.0, 20.0, 10.0]), edge_at(&b, [0.0, 10.0, 10.0]), edge_at(&b, [30.0, 10.0, 10.0])];
     blend(&b, Blend::Chamfer, &picked, &[0.5], &[], Corners::Filled).unwrap();
     let body = ABC - (50.0 * 0.25 - 4.0 * 0.125 / 3.0);
     assert!(rel(volume(&b), body) < 1e-12, "{}", volume(&b));
@@ -13151,10 +9908,7 @@ fn a_closed_shell_thicker_than_the_chamfers_round_a_top_has_a_plain_cavity() {
 fn a_shell_thicker_than_a_top_between_two_chamfers_ends_in_a_ridge() {
     all_fixes();
     let b = make_box([0.0; 3], [10.0, 30.0, 10.0]).unwrap();
-    let picked = [
-        edge_at(&b, [0.0, 15.0, 10.0]),
-        edge_at(&b, [10.0, 15.0, 10.0]),
-    ];
+    let picked = [edge_at(&b, [0.0, 15.0, 10.0]), edge_at(&b, [10.0, 15.0, 10.0])];
     blend(&b, Blend::Chamfer, &picked, &[4.5], &[], Corners::Filled).unwrap();
     assert!(rel(volume(&b), 2392.5) < 1e-12, "{}", volume(&b));
     shell(&b, &order(&b), &[], -2.0).unwrap();
@@ -13179,10 +9933,7 @@ fn a_base_between_two_sides_leaning_together_keeps_its_inset() {
     all_fixes();
     let b = make_box([-10.0, 0.0, 0.0], [20.0, 30.0, 10.0]).unwrap();
     let o = order(&b);
-    let sides = [
-        through(&b, &o, [-10.0, 15.0, 5.0]),
-        through(&b, &o, [10.0, 15.0, 5.0]),
-    ];
+    let sides = [through(&b, &o, [-10.0, 15.0, 5.0]), through(&b, &o, [10.0, 15.0, 5.0])];
     let z = [0.0, 0.0, 1.0];
     super::draft(&b, &o, &sides, [0.0; 3], z, z, 0.3_f64.atan()).unwrap();
     assert!(rel(volume(&b), 5100.0) < 1e-9, "{}", volume(&b));
@@ -13205,22 +9956,9 @@ fn rim_chamfered_cylinder(s: f64) -> Body {
         let k = Kernel::default();
         let brep = b.lock();
         let p = Point3::new(12.0 * s, 16.0 * s, 30.0 * s);
-        o.edges
-            .iter()
-            .position(|&e| {
-                edge_closest_point(&k, &brep, e, p).is_ok_and(|c| c.closest.distance < 1e-9 * s)
-            })
-            .unwrap()
+        o.edges.iter().position(|&e| edge_closest_point(&k, &brep, e, p).is_ok_and(|c| c.closest.distance < 1e-9 * s)).unwrap()
     };
-    crate::blend::chamfer_sides_ordered(
-        &b,
-        &o,
-        &[rim],
-        &[top],
-        3.0 * s,
-        crate::blend::ChamferSecond::Distance(4.0 * s),
-    )
-    .unwrap();
+    crate::blend::chamfer_sides_ordered(&b, &o, &[rim], &[top], 3.0 * s, crate::blend::ChamferSecond::Distance(4.0 * s)).unwrap();
     b
 }
 
@@ -13242,13 +9980,7 @@ fn rim_chamfered_cylinder(s: f64) -> Body {
 #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
 fn a_shell_thicker_than_a_rim_chamfer_drops_the_cone_from_its_cavity() {
     all_fixes();
-    let cases = [
-        (5.9, [7, 10, 6]),
-        (6.0, [6, 8, 5]),
-        (6.5, [6, 8, 5]),
-        (8.0, [6, 8, 5]),
-        (10.0, [6, 8, 5]),
-    ];
+    let cases = [(5.9, [7, 10, 6]), (6.0, [6, 8, 5]), (6.5, [6, 8, 5]), (8.0, [6, 8, 5]), (10.0, [6, 8, 5])];
     for (s, walls) in [(0.01, 6.0..=6.5), (1.0, 5.9..=10.0), (1000.0, 6.0..=6.5)] {
         let whole = 11772.0 * PI * s * s * s;
         for (t, counts) in cases.iter().copied().filter(|c| walls.contains(&c.0)) {
@@ -13285,13 +10017,7 @@ fn a_shell_thicker_than_a_rim_chamfer_drops_the_cone_from_its_cavity() {
 fn a_closed_shell_thicker_than_a_holes_rim_chamfer_has_a_plain_bore() {
     all_fixes();
     let hole = make_cylinder([30.0, 30.0, -1.0], 5.0, 22.0).unwrap();
-    let b = crate::boolean::boolean(
-        make_box([0.0; 3], [60.0, 60.0, 20.0]).unwrap(),
-        hole,
-        crate::BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
+    let b = crate::boolean::boolean(make_box([0.0; 3], [60.0, 60.0, 20.0]).unwrap(), hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let rim = [edge_at(&b, [35.0, 30.0, 20.0])];
     blend(&b, Blend::Chamfer, &rim, &[1.0], &[], Corners::Filled).unwrap();
     let whole = 72000.0 - 500.0 * PI - 16.0 * PI / 3.0;
@@ -13316,15 +10042,10 @@ fn rounded_block_with_a_chamfered_bottom(size: [f64; 3], cut: [f64; 2], r: f64, 
     } else {
         let (x, y) = (l - cut[0], w - cut[1]);
         let notch = make_box([x, y, -1.0], [cut[0] + 1.0, cut[1] + 1.0, h + 2.0]).unwrap();
-        body = crate::boolean::boolean(body, notch, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        body = crate::boolean::boolean(body, notch, crate::BooleanOp::Subtract).unwrap().unwrap();
         corners.extend([[l, y], [x, w], [x, y]]);
     }
-    let upright: Vec<usize> = corners
-        .iter()
-        .map(|&[x, y]| edge_at(&body, [x, y, h / 2.0]))
-        .collect();
+    let upright: Vec<usize> = corners.iter().map(|&[x, y]| edge_at(&body, [x, y, h / 2.0])).collect();
     blend(&body, Blend::Round, &upright, &[r], &[], Corners::Filled).unwrap();
     let bottom: Vec<usize> = {
         let brep = body.lock();
@@ -13333,13 +10054,7 @@ fn rounded_block_with_a_chamfered_bottom(size: [f64; 3], cut: [f64; 2], r: f64, 
             at.z.abs() < 1e-9
         };
         let edges = brep.edge_list();
-        let on_bottom = |&i: &usize| {
-            brep.edge(edges[i])
-                .unwrap()
-                .vertices
-                .iter()
-                .all(|&v| low(v))
-        };
+        let on_bottom = |&i: &usize| brep.edge(edges[i]).unwrap().vertices.iter().all(|&v| low(v));
         (0..edges.len()).filter(on_bottom).collect()
     };
     assert_eq!(bottom.len(), 2 * corners.len());
@@ -13369,12 +10084,7 @@ fn chamfered_bottom_volume(size: [f64; 3], cut: [f64; 2], r: f64, inner: f64, d:
 /// its top and closed, turned by `turn`, and compares the volume (the hollow is the same
 /// shape with every side moved in by `t`: outward corners of `r - t`, the notch's of `r + t`,
 /// a chamfer of `d - (2 - √2) t` or none), the counts and the check. The misses.
-fn chamfered_bottom_shell_misses(
-    size: [f64; 3],
-    cut: [f64; 2],
-    turn: Option<&crate::affine::Matrix>,
-    cases: &[(f64, f64, f64)],
-) -> Vec<String> {
+fn chamfered_bottom_shell_misses(size: [f64; 3], cut: [f64; 2], turn: Option<&crate::affine::Matrix>, cases: &[(f64, f64, f64)]) -> Vec<String> {
     let [l, w, h] = size;
     let sides = if cut == [0.0; 2] { 4 } else { 6 };
     let mut misses = Vec::new();
@@ -13403,18 +10113,10 @@ fn chamfered_bottom_shell_misses(
             // chamfer is there
             let (n, outline) = (2 * sides, sides + round);
             let rings = if kept > 0.0 { 2 } else { 1 };
-            let counts = [
-                2 * n + 2 + rings * outline + 2 - usize::from(open),
-                5 * n + (2 * rings + 1) * outline,
-                3 * n + (rings + 1) * outline,
-            ];
+            let counts = [2 * n + 2 + rings * outline + 2 - usize::from(open), 5 * n + (2 * rings + 1) * outline, 3 * n + (rings + 1) * outline];
             let report = body.check(crate::CheckLevel::All).unwrap();
             let (got, found) = (volume(&body), body.counts().unwrap());
-            if !body.is_manifold_solid().unwrap()
-                || report.failures != 0
-                || rel(got, want) >= 1e-9
-                || found != counts
-            {
+            if !body.is_manifold_solid().unwrap() || report.failures != 0 || rel(got, want) >= 1e-9 || found != counts {
                 misses.push(format!(
                     "r {r}, d {d}, wall {t}, open {open}: {got} for {want}, {found:?} for \
                      {counts:?}, {} failures",
@@ -13466,12 +10168,7 @@ fn a_shell_thicker_than_a_chamfer_round_rounded_corners_drops_it_from_its_cavity
 #[test]
 fn a_shell_thicker_than_a_chamfer_round_a_notch_drops_it_from_its_cavity() {
     all_fixes();
-    let cases = [
-        (4.0, 0.5, 0.85),
-        (4.0, 0.5, 1.0),
-        (4.0, 1.0, 2.0),
-        (4.0, 0.5, 4.5),
-    ];
+    let cases = [(4.0, 0.5, 0.85), (4.0, 0.5, 1.0), (4.0, 1.0, 2.0), (4.0, 0.5, 4.5)];
     let misses = chamfered_bottom_shell_misses([60.0, 40.0, 20.0], [25.0, 15.0], None, &cases);
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
@@ -13519,10 +10216,7 @@ fn a_closed_shell_past_a_band_between_two_rim_chamfers_ends_in_a_ridge() {
     let r2 = std::f64::consts::SQRT_2;
 
     let b = make_cylinder([0.0; 3], 20.0, 4.0).unwrap();
-    let rims = [
-        edge_at(&b, [12.0, 16.0, 4.0]),
-        edge_at(&b, [12.0, 16.0, 0.0]),
-    ];
+    let rims = [edge_at(&b, [12.0, 16.0, 4.0]), edge_at(&b, [12.0, 16.0, 0.0])];
     blend(&b, Blend::Chamfer, &rims, &[1.5; 2], &[], Corners::Filled).unwrap();
     let whole = 1512.25 * PI;
     assert!(rel(volume(&b), whole) < 1e-9, "{}", volume(&b));
@@ -13536,25 +10230,15 @@ fn a_closed_shell_past_a_band_between_two_rim_chamfers_ends_in_a_ridge() {
     assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0);
 
     let bore = make_cylinder([0.0, 0.0, -1.0], 10.0, 32.0).unwrap();
-    let b = crate::boolean::boolean(
-        make_cylinder([0.0; 3], 20.0, 30.0).unwrap(),
-        bore,
-        crate::BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
-    let rims = [
-        edge_at(&b, [12.0, 16.0, 30.0]),
-        edge_at(&b, [6.0, 8.0, 30.0]),
-    ];
+    let b = crate::boolean::boolean(make_cylinder([0.0; 3], 20.0, 30.0).unwrap(), bore, crate::BooleanOp::Subtract).unwrap().unwrap();
+    let rims = [edge_at(&b, [12.0, 16.0, 30.0]), edge_at(&b, [6.0, 8.0, 30.0])];
     blend(&b, Blend::Chamfer, &rims, &[4.0; 2], &[], Corners::Filled).unwrap();
     let whole = 8520.0 * PI;
     assert!(rel(volume(&b), whole) < 1e-9, "{}", volume(&b));
     let t = 3.0;
     shell(&b, &order(&b), &[], -t).unwrap();
     let (inner, outer, top) = (10.0 + t, 20.0 - t, 26.0 - t * (r2 - 1.0));
-    let cavity =
-        PI * (outer * outer - inner * inner) * (top - t) + 2.0 * PI * 15.0 * (5.0 - t) * (5.0 - t);
+    let cavity = PI * (outer * outer - inner * inner) * (top - t) + 2.0 * PI * 15.0 * (5.0 - t) * (5.0 - t);
     let want = whole - cavity;
     assert!(rel(volume(&b), want) < 1e-9, "{} {want}", volume(&b));
     assert_eq!(b.counts().unwrap(), [11, 19, 11]);
@@ -13566,32 +10250,16 @@ fn a_closed_shell_past_a_band_between_two_rim_chamfers_ends_in_a_ridge() {
 #[allow(clippy::disallowed_methods)] // closed-form oracle, not ops geometry
 #[test]
 fn a_round_ended_plate_shells_past_its_opening_mitre() {
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     all_fixes();
     let c: f64 = 2.8125;
     let r: f64 = 12.8125;
     let theta = det::atan2(12.5, c);
     let profile = [
-        Curve::Line {
-            start: [0.0, 0.0, 0.0],
-            end: [45.0, 0.0, 0.0],
-        },
-        Curve::Line {
-            start: [45.0, 0.0, 0.0],
-            end: [45.0, 25.0, 0.0],
-        },
-        Curve::Line {
-            start: [45.0, 25.0, 0.0],
-            end: [0.0, 25.0, 0.0],
-        },
-        Curve::Arc {
-            center: [c, 12.5, 0.0],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: r,
-            start: PI - theta,
-            end: PI + theta,
-        },
+        Curve::Line { start: [0.0, 0.0, 0.0], end: [45.0, 0.0, 0.0] },
+        Curve::Line { start: [45.0, 0.0, 0.0], end: [45.0, 25.0, 0.0] },
+        Curve::Line { start: [45.0, 25.0, 0.0], end: [0.0, 25.0, 0.0] },
+        Curve::Arc { center: [c, 12.5, 0.0], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: r, start: PI - theta, end: PI + theta },
     ];
     // sqrt(a²-y²) = a cos(asin(y/a)); all transcendental calls use det.
     let integral = |a: f64, y: f64| {
@@ -13604,44 +10272,24 @@ fn a_round_ended_plate_shells_past_its_opening_mitre() {
     // symmetric openings need the edge tube, including its two end-plane cuts.
     for opening in [0.0_f64, 25.0] {
         for t in [0.2, 0.375, 0.75, 1.5, 3.0] {
-            let body = extrude(
-                &profile,
-                [0.0, 0.0, 1.0],
-                27.5,
-                0.0,
-                DraftCorner::Curvature,
-                true,
-            )
-            .unwrap();
+            let body = extrude(&profile, [0.0, 0.0, 1.0], 27.5, 0.0, DraftCorner::Curvature, true).unwrap();
             let o = order(&body);
-            let open = face(&body, &o, |b| {
-                (b.min().y - opening).abs() < 1e-8 && (b.max().y - opening).abs() < 1e-8
-            });
-            shell(&body, &o, &[open], -t)
-                .unwrap_or_else(|error| panic!("opening {opening}, wall {t}: {error:?}"));
+            let open = face(&body, &o, |b| (b.min().y - opening).abs() < 1e-8 && (b.max().y - opening).abs() < 1e-8);
+            shell(&body, &o, &[open], -t).unwrap_or_else(|error| panic!("opening {opening}, wall {t}: {error:?}"));
             assert!(body.is_manifold_solid().unwrap());
             let report = body.check(crate::CheckLevel::All).unwrap();
-            assert!(
-                report.is_valid(),
-                "opening {opening}, wall {t}: {}",
-                report.text
-            );
+            assert!(report.is_valid(), "opening {opening}, wall {t}: {}", report.text);
             let inner_r = r - t;
             let cavity = if t < r - 12.5 {
                 (25.0 - t) * (45.0 - t - c) + integral(inner_r, 12.5 - t) - integral(inner_r, -12.5)
             } else {
                 let join_y = 12.5 * t / r;
-                (45.0 - t) * join_y - integral(t, join_y)
-                    + (25.0 - t - join_y) * (45.0 - t - c)
-                    + integral(inner_r, 12.5 - t)
+                (45.0 - t) * join_y - integral(t, join_y) + (25.0 - t - join_y) * (45.0 - t - c) + integral(inner_r, 12.5 - t)
                     - integral(inner_r, join_y - 12.5)
             };
             let expected = 27.5 * section - (27.5 - 2.0 * t) * cavity;
             let got = volume(&body);
-            assert!(
-                rel(got, expected) < 1e-8,
-                "opening {opening}, wall {t}: {got} vs {expected}"
-            );
+            assert!(rel(got, expected) < 1e-8, "opening {opening}, wall {t}: {got} vs {expected}");
         }
     }
 }
@@ -13651,23 +10299,14 @@ fn a_round_ended_plate_shells_past_its_opening_mitre() {
 #[test]
 fn a_cut_sphere_notched_beside_its_meridian_shells_like_a_rotated_notch() {
     crate::test_corpus::rig_fixes();
-    for base in [
-        [15.87516142891883, 1.9948056561399259, 0.0],
-        [14.041320990245964, 7.670808617667248, 0.0],
-    ] {
+    for base in [[15.87516142891883, 1.9948056561399259, 0.0], [14.041320990245964, 7.670808617667248, 0.0]] {
         let sphere = make_sphere([0.0; 3], 20.0).unwrap();
         let cutter = make_box([-30.0, -30.0, 12.0], [60.0, 60.0, 20.0]).unwrap();
-        let cut = crate::boolean::boolean(sphere, cutter, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let cut = crate::boolean::boolean(sphere, cutter, crate::BooleanOp::Subtract).unwrap().unwrap();
         let notch = make_cylinder(base, 2.0, 12.0).unwrap();
-        let body = crate::boolean::boolean(cut, notch, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let body = crate::boolean::boolean(cut, notch, crate::BooleanOp::Subtract).unwrap().unwrap();
         let o = order(&body);
-        let top = face(&body, &o, |bx| {
-            (bx.min().z - 12.0).abs() < 1e-9 && (bx.max().z - 12.0).abs() < 1e-9
-        });
+        let top = face(&body, &o, |bx| (bx.min().z - 12.0).abs() < 1e-9 && (bx.max().z - 12.0).abs() < 1e-9);
         shell(&body, &o, &[top], -0.8).unwrap();
         let report = body.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "{}", report.text);
@@ -13694,9 +10333,7 @@ fn box_with_corner_cylinder_lobes_shells_unfilleted_and_filleted() {
         let mut body = make_box([-15.0, -15.0, 0.0], [30.0, 30.0, 12.0]).unwrap();
         for &(cx, cy) in centers {
             let cyl = make_cylinder([cx, cy, 0.0], 5.0, 6.0).unwrap();
-            body = crate::boolean::boolean(body, cyl, crate::BooleanOp::Union)
-                .unwrap()
-                .unwrap();
+            body = crate::boolean::boolean(body, cyl, crate::BooleanOp::Union).unwrap().unwrap();
         }
         if let Some(r) = fil_r {
             let edges: Vec<usize> = {
@@ -13705,9 +10342,7 @@ fn box_with_corner_cylinder_lobes_shells_unfilleted_and_filleted() {
                     .iter()
                     .enumerate()
                     .filter_map(|(idx, &e)| {
-                        let (Some(va), Some(vb)) =
-                            solidcore::topology::edge::start_end_vertices(&b, e).ok()?
-                        else {
+                        let (Some(va), Some(vb)) = solidcore::topology::edge::start_end_vertices(&b, e).ok()? else {
                             return None;
                         };
                         let pa = b.vertex(va).ok()?.point;
@@ -13716,8 +10351,7 @@ fn box_with_corner_cylinder_lobes_shells_unfilleted_and_filleted() {
                             return None;
                         }
                         let crv = b.edge(e).ok()?.curve.as_ref()?;
-                        matches!(crv.kind(), solidcore::curve::curve::CurveKind::Ellipse(_))
-                            .then_some(idx)
+                        matches!(crv.kind(), solidcore::curve::curve::CurveKind::Ellipse(_)).then_some(idx)
                     })
                     .collect()
             };
@@ -13731,9 +10365,7 @@ fn box_with_corner_cylinder_lobes_shells_unfilleted_and_filleted() {
     for t in [1.0_f64, 2.0] {
         let body = build_lobed_box(&sym, None);
         let o = order(&body);
-        let top = face(&body, &o, |b| {
-            (b.min().z - 12.0).abs() < 1e-9 && (b.max().z - 12.0).abs() < 1e-9
-        });
+        let top = face(&body, &o, |b| (b.min().z - 12.0).abs() < 1e-9 && (b.max().z - 12.0).abs() < 1e-9);
         shell(&body, &o, &[top], -t).unwrap_or_else(|e| panic!("sym unfilleted t={t}: {e:?}"));
         assert!(body.is_manifold_solid().unwrap(), "sym unfilleted t={t}");
         let rep = body.check(crate::CheckLevel::All).unwrap();
@@ -13741,15 +10373,11 @@ fn box_with_corner_cylinder_lobes_shells_unfilleted_and_filleted() {
 
         let r = 5.0 - t;
         let v_out = 30.0 * 30.0 * 12.0 + 3.0 * PI * 25.0 * 6.0;
-        let lobe_extra =
-            0.75 * PI * r * r + t * (r * r - t * t).sqrt() + r * r * (t / r).asin() - t * t;
+        let lobe_extra = 0.75 * PI * r * r + t * (r * r - t * t).sqrt() + r * r * (t / r).asin() - t * t;
         let v_cav = (12.0 - t) * (30.0 - 2.0 * t).powi(2) + (6.0 - 2.0 * t) * 4.0 * lobe_extra;
         let expected = v_out - v_cav;
         let got = volume(&body);
-        assert!(
-            rel(got, expected) < 1e-7,
-            "sym unfilleted t={t}: got {got} vs analytic {expected}"
-        );
+        assert!(rel(got, expected) < 1e-7, "sym unfilleted t={t}: got {got} vs analytic {expected}");
     }
 
     // Filleted symmetric 4-lobe boxes (R2.0 at t=2.0, R2.4 at t=1.0, R2.5 at t=1.0 and t=1.5)
@@ -13765,9 +10393,7 @@ fn box_with_corner_cylinder_lobes_shells_unfilleted_and_filleted() {
         let body = build_lobed_box(centers, fil_r);
         let v_before = volume(&body);
         let o = order(&body);
-        let top = face(&body, &o, |b| {
-            (b.min().z - 12.0).abs() < 1e-9 && (b.max().z - 12.0).abs() < 1e-9
-        });
+        let top = face(&body, &o, |b| (b.min().z - 12.0).abs() < 1e-9 && (b.max().z - 12.0).abs() < 1e-9);
         shell(&body, &o, &[top], -t).unwrap_or_else(|e| panic!("{label}: {e:?}"));
         assert!(body.is_manifold_solid().unwrap(), "{label}: not manifold");
         let rep = body.check(crate::CheckLevel::All).unwrap();
@@ -13776,10 +10402,7 @@ fn box_with_corner_cylinder_lobes_shells_unfilleted_and_filleted() {
         // Inner cavity strictly exceeds the box cavity `(12 - t)(30 - 2t)^2` and stays strictly
         // below the full outer solid.
         let min_cav = (12.0 - t) * (30.0 - 2.0 * t).powi(2);
-        assert!(
-            v_after > 0.0 && v_after < v_before - min_cav,
-            "{label}: unexpected volume {v_after} vs v_before={v_before}, min_cav={min_cav}"
-        );
+        assert!(v_after > 0.0 && v_after < v_before - min_cav, "{label}: unexpected volume {v_after} vs v_before={v_before}, min_cav={min_cav}");
     }
 }
 
@@ -13790,37 +10413,17 @@ fn box_with_corner_cylinder_lobes_shells_unfilleted_and_filleted() {
 #[test]
 fn opposing_opening_tubes_refuse_when_their_original_rails_meet() {
     use crate::error::OffsetRefusal;
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     all_fixes();
     let angle = det::atan2(4.0, 3.0);
     let profile = [
-        Curve::Line {
-            start: [-3.0, -4.0, 0.0],
-            end: [3.0, -4.0, 0.0],
-        },
-        Curve::Arc {
-            center: [0.0; 3],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: 5.0,
-            start: -angle,
-            end: PI + angle,
-        },
+        Curve::Line { start: [-3.0, -4.0, 0.0], end: [3.0, -4.0, 0.0] },
+        Curve::Arc { center: [0.0; 3], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: 5.0, start: -angle, end: PI + angle },
     ];
     for t in [2.99, 3.0, 3.01] {
-        let body = extrude(
-            &profile,
-            [0.0, 0.0, 1.0],
-            20.0,
-            0.0,
-            DraftCorner::Curvature,
-            true,
-        )
-        .unwrap();
+        let body = extrude(&profile, [0.0, 0.0, 1.0], 20.0, 0.0, DraftCorner::Curvature, true).unwrap();
         let o = order(&body);
-        let open = face(&body, &o, |b| {
-            (b.min().y + 4.0).abs() < 1e-8 && (b.max().y + 4.0).abs() < 1e-8
-        });
+        let open = face(&body, &o, |b| (b.min().y + 4.0).abs() < 1e-8 && (b.max().y + 4.0).abs() < 1e-8);
         let result = shell(&body, &o, &[open], -t);
         if t < 3.0 {
             result.unwrap();
@@ -13829,10 +10432,7 @@ fn opposing_opening_tubes_refuse_when_their_original_rails_meet() {
             assert!(report.is_valid(), "{}", report.text);
         } else {
             match result {
-                Err(Error::OffsetRefused {
-                    face: Some(f),
-                    why: OffsetRefusal::FaceCloses { largest },
-                }) => {
+                Err(Error::OffsetRefused { face: Some(f), why: OffsetRefusal::FaceCloses { largest } }) => {
                     assert_eq!(f, open);
                     assert!((largest - 3.0).abs() < 1e-12, "{largest}");
                 }
@@ -13849,9 +10449,9 @@ fn opposing_opening_tubes_refuse_when_their_original_rails_meet() {
 /// `OffsetSurface` wall, as SolidCraft passes between features).
 #[test]
 fn revolved_spline_adapter_outside_shell_and_wall_offset() {
-    use crate::boolean::{boolean, BooleanOp};
+    use crate::boolean::{BooleanOp, boolean};
     use crate::check::CheckLevel;
-    use crate::sweep::{revolve, Curve};
+    use crate::sweep::{Curve, revolve};
     all_fixes();
 
     let p0 = [25.0_f64, 20.0];
@@ -13859,36 +10459,16 @@ fn revolved_spline_adapter_outside_shell_and_wall_offset() {
     let p2 = [15.0_f64, 44.959_314_436_428_37];
     let p3 = [15.0_f64, 60.0];
     let profile = [
-        Curve::Line {
-            start: [0.0, 0.0, 0.0],
-            end: [-p0[0], 0.0, 0.0],
-        },
-        Curve::Line {
-            start: [-p0[0], 0.0, 0.0],
-            end: [-p0[0], 0.0, p0[1]],
-        },
+        Curve::Line { start: [0.0, 0.0, 0.0], end: [-p0[0], 0.0, 0.0] },
+        Curve::Line { start: [-p0[0], 0.0, 0.0], end: [-p0[0], 0.0, p0[1]] },
         Curve::Nurbs {
             degree: 3,
-            points: vec![
-                [-p0[0], 0.0, p0[1], 1.0],
-                [-p1[0], 0.0, p1[1], 1.0],
-                [-p2[0], 0.0, p2[1], 1.0],
-                [-p3[0], 0.0, p3[1], 1.0],
-            ],
+            points: vec![[-p0[0], 0.0, p0[1], 1.0], [-p1[0], 0.0, p1[1], 1.0], [-p2[0], 0.0, p2[1], 1.0], [-p3[0], 0.0, p3[1], 1.0]],
             knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
         },
-        Curve::Line {
-            start: [-p3[0], 0.0, p3[1]],
-            end: [-p3[0], 0.0, 80.0],
-        },
-        Curve::Line {
-            start: [-p3[0], 0.0, 80.0],
-            end: [0.0, 0.0, 80.0],
-        },
-        Curve::Line {
-            start: [0.0, 0.0, 80.0],
-            end: [0.0, 0.0, 0.0],
-        },
+        Curve::Line { start: [-p3[0], 0.0, p3[1]], end: [-p3[0], 0.0, 80.0] },
+        Curve::Line { start: [-p3[0], 0.0, 80.0], end: [0.0, 0.0, 80.0] },
+        Curve::Line { start: [0.0, 0.0, 80.0], end: [0.0, 0.0, 0.0] },
     ];
 
     // Independent mathematical volume oracle: exact cylinders + fine frustum integral of the
@@ -13912,10 +10492,8 @@ fn revolved_spline_adapter_outside_shell_and_wall_offset() {
             let t2 = t * t;
             let r = u2 * u * p0[0] + 3.0 * u2 * t * p1[0] + 3.0 * u * t2 * p2[0] + t2 * t * p3[0];
             let z = u2 * u * p0[1] + 3.0 * u2 * t * p1[1] + 3.0 * u * t2 * p2[1] + t2 * t * p3[1];
-            let dr =
-                3.0 * (u2 * (p1[0] - p0[0]) + 2.0 * u * t * (p2[0] - p1[0]) + t2 * (p3[0] - p2[0]));
-            let dz =
-                3.0 * (u2 * (p1[1] - p0[1]) + 2.0 * u * t * (p2[1] - p1[1]) + t2 * (p3[1] - p2[1]));
+            let dr = 3.0 * (u2 * (p1[0] - p0[0]) + 2.0 * u * t * (p2[0] - p1[0]) + t2 * (p3[0] - p2[0]));
+            let dz = 3.0 * (u2 * (p1[1] - p0[1]) + 2.0 * u * t * (p2[1] - p1[1]) + t2 * (p3[1] - p2[1]));
             let ds = sqrt_approx(dr * dr + dz * dz);
             (r + d * (dz / ds), z - d * (dr / ds))
         };
@@ -13923,8 +10501,7 @@ fn revolved_spline_adapter_outside_shell_and_wall_offset() {
         let mut prev = eval_off(0);
         for i in 1..=steps {
             let cur = eval_off(i);
-            v_spline +=
-                (PI / 3.0) * (cur.1 - prev.1) * (prev.0 * prev.0 + prev.0 * cur.0 + cur.0 * cur.0);
+            v_spline += (PI / 3.0) * (cur.1 - prev.1) * (prev.0 * prev.0 + prev.0 * cur.0 + cur.0 * cur.0);
             prev = cur;
         }
         v_cyl + v_spline
@@ -13960,14 +10537,10 @@ fn revolved_spline_adapter_outside_shell_and_wall_offset() {
 
         let outer = body.copy().unwrap();
         let oo = order(&outer);
-        offset_faces(&outer, &oo, &walls, 3.0)
-            .unwrap_or_else(|e| panic!("{label} walls +3: {e:?}"));
+        offset_faces(&outer, &oo, &walls, 3.0).unwrap_or_else(|e| panic!("{label} walls +3: {e:?}"));
         assert!(outer.is_manifold_solid().unwrap(), "{label} outer manifold");
         let outer_vol = outer.volume(1e-8).unwrap();
-        assert!(
-            (outer_vol - want_outer).abs() < 1e-2,
-            "{label} outer vol {outer_vol} vs {want_outer}"
-        );
+        assert!((outer_vol - want_outer).abs() < 1e-2, "{label} outer vol {outer_vol} vs {want_outer}");
 
         let cavity = body.copy().unwrap();
         let oc = order(&cavity);
@@ -13976,28 +10549,18 @@ fn revolved_spline_adapter_outside_shell_and_wall_offset() {
         let shelled = boolean(outer, cavity, BooleanOp::Subtract)
             .unwrap_or_else(|e| panic!("{label} subtract: {e:?}"))
             .expect("outside shell produced empty body");
-        assert!(
-            shelled.is_manifold_solid().unwrap(),
-            "{label} shell manifold"
-        );
+        assert!(shelled.is_manifold_solid().unwrap(), "{label} shell manifold");
         let report = shelled.check(CheckLevel::All).unwrap();
         assert_eq!(report.failures, 0, "{label} check: {}", report.text);
         let shell_vol = shelled.volume(1e-8).unwrap();
-        assert!(
-            (shell_vol - want_shell).abs() < 1e-2,
-            "{label} shell vol {shell_vol} vs {want_shell}"
-        );
+        assert!((shell_vol - want_shell).abs() < 1e-2, "{label} shell vol {shell_vol} vs {want_shell}");
 
         let inner = body.copy().unwrap();
         let oi = order(&inner);
-        offset_faces(&inner, &oi, &walls, -3.0)
-            .unwrap_or_else(|e| panic!("{label} walls -3: {e:?}"));
+        offset_faces(&inner, &oi, &walls, -3.0).unwrap_or_else(|e| panic!("{label} walls -3: {e:?}"));
         assert!(inner.is_manifold_solid().unwrap(), "{label} inner manifold");
         let inner_vol = inner.volume(1e-8).unwrap();
-        assert!(
-            (inner_vol - want_inner).abs() < 1e-2,
-            "{label} inner vol {inner_vol} vs {want_inner}"
-        );
+        assert!((inner_vol - want_inner).abs() < 1e-2, "{label} inner vol {inner_vol} vs {want_inner}");
 
         let inner_cavity = inner.copy().unwrap();
         let oic = order(&inner_cavity);
@@ -14012,26 +10575,15 @@ fn revolved_spline_adapter_outside_shell_and_wall_offset() {
             }
         }
         assert_eq!(inner_caps.len(), 2, "{label} inner caps");
-        offset_faces(&inner_cavity, &oic, &inner_caps, 7.0)
-            .unwrap_or_else(|e| panic!("{label} inner caps +7: {e:?}"));
+        offset_faces(&inner_cavity, &oic, &inner_caps, 7.0).unwrap_or_else(|e| panic!("{label} inner caps +7: {e:?}"));
         let inward_shelled = boolean(body.copy().unwrap(), inner_cavity, BooleanOp::Subtract)
             .unwrap_or_else(|e| panic!("{label} inward subtract: {e:?}"))
             .expect("inward shell produced empty body");
-        assert!(
-            inward_shelled.is_manifold_solid().unwrap(),
-            "{label} inward shell manifold"
-        );
+        assert!(inward_shelled.is_manifold_solid().unwrap(), "{label} inward shell manifold");
         let inward_report = inward_shelled.check(CheckLevel::All).unwrap();
-        assert_eq!(
-            inward_report.failures, 0,
-            "{label} inward check: {}",
-            inward_report.text
-        );
+        assert_eq!(inward_report.failures, 0, "{label} inward check: {}", inward_report.text);
         let inward_vol = inward_shelled.volume(1e-8).unwrap();
-        assert!(
-            (inward_vol - want_inward_shell).abs() < 1e-2,
-            "{label} inward shell vol {inward_vol} vs {want_inward_shell}"
-        );
+        assert!((inward_vol - want_inward_shell).abs() < 1e-2, "{label} inward shell vol {inward_vol} vs {want_inward_shell}");
     }
 }
 
@@ -14045,42 +10597,17 @@ fn revolved_spline_adapter_outside_shell_and_wall_offset() {
 fn a_cavity_offsets_the_other_way() {
     all_fixes();
     let hollow = || {
-        crate::boolean::boolean(
-            make_box([-10.0; 3], [20.0; 3]).unwrap(),
-            make_sphere([0.0; 3], 5.0).unwrap(),
-            crate::BooleanOp::Subtract,
-        )
-        .unwrap()
-        .unwrap()
+        crate::boolean::boolean(make_box([-10.0; 3], [20.0; 3]).unwrap(), make_sphere([0.0; 3], 5.0).unwrap(), crate::BooleanOp::Subtract)
+            .unwrap()
+            .unwrap()
     };
     let ball = |r: f64| (4.0 / 3.0 * PI * r * r * r, 4.0 * PI * r * r);
     let s = 20.0f64;
-    let rounded = (
-        s * s * s + 6.0 * s * s + 3.0 * PI * s + 4.0 / 3.0 * PI,
-        6.0 * s * s + 6.0 * PI * s + 4.0 * PI,
-    );
+    let rounded = (s * s * s + 6.0 * s * s + 3.0 * PI * s + 4.0 / 3.0 * PI, 6.0 * s * s + 6.0 * PI * s + 4.0 * PI);
     for (d, round, (v, a)) in [
-        (
-            1.0,
-            true,
-            (rounded.0 - ball(4.0).0, rounded.1 + ball(4.0).1),
-        ),
-        (
-            -1.0,
-            true,
-            (
-                18.0 * 18.0 * 18.0 - ball(6.0).0,
-                6.0 * 18.0 * 18.0 + ball(6.0).1,
-            ),
-        ),
-        (
-            -1.0,
-            false,
-            (
-                18.0 * 18.0 * 18.0 - ball(6.0).0,
-                6.0 * 18.0 * 18.0 + ball(6.0).1,
-            ),
-        ),
+        (1.0, true, (rounded.0 - ball(4.0).0, rounded.1 + ball(4.0).1)),
+        (-1.0, true, (18.0 * 18.0 * 18.0 - ball(6.0).0, 6.0 * 18.0 * 18.0 + ball(6.0).1)),
+        (-1.0, false, (18.0 * 18.0 * 18.0 - ball(6.0).0, 6.0 * 18.0 * 18.0 + ball(6.0).1)),
     ] {
         let x = hollow();
         offset_solid(&x, d, round).unwrap();
@@ -14126,67 +10653,34 @@ fn closed_sheet_thickens_into_two_shell_hollow_solid() {
     all_fixes();
 
     let check_hollow = |b: &Body, want_v: f64, want_a: f64, label: &str| {
-        assert!(
-            b.is_manifold_solid().unwrap(),
-            "{label}: not manifold solid"
-        );
+        assert!(b.is_manifold_solid().unwrap(), "{label}: not manifold solid");
         let (rec, _) = b.to_record().unwrap();
-        assert_eq!(
-            rec.shells.len(),
-            2,
-            "{label}: expected 2 shells, got {}",
-            rec.shells.len()
-        );
-        assert_eq!(
-            rec.regions.len(),
-            3,
-            "{label}: expected infinite + solid + void"
-        );
-        assert!(
-            !rec.regions[1].void && rec.regions[2].void,
-            "{label}: {:?}",
-            rec.regions
-        );
-        assert!(
-            rel(volume(b), want_v) < 1e-9,
-            "{label}: V {} vs {want_v}",
-            volume(b)
-        );
+        assert_eq!(rec.shells.len(), 2, "{label}: expected 2 shells, got {}", rec.shells.len());
+        assert_eq!(rec.regions.len(), 3, "{label}: expected infinite + solid + void");
+        assert!(!rec.regions[1].void && rec.regions[2].void, "{label}: {:?}", rec.regions);
+        assert!(rel(volume(b), want_v) < 1e-9, "{label}: V {} vs {want_v}", volume(b));
         let area = b.area(1e-10).unwrap();
         assert!(rel(area, want_a) < 1e-9, "{label}: A {area} vs {want_a}");
-        assert!(
-            b.check(crate::CheckLevel::All).unwrap().is_valid(),
-            "{label}: check failed"
-        );
+        assert!(b.check(crate::CheckLevel::All).unwrap().is_valid(), "{label}: check failed");
     };
 
     // Sphere R = 10: outward +2, inward -2, symmetric 2 (±1).
     let sphere_v = |r: f64| (4.0 / 3.0) * PI * r * r * r;
     let sphere_a = |r: f64| 4.0 * PI * r * r;
-    for (t, sym, ro, ri, label) in [
-        (2.0, false, 12.0, 10.0, "sphere +2"),
-        (-2.0, false, 10.0, 8.0, "sphere -2"),
-        (2.0, true, 11.0, 9.0, "sphere sym 2"),
-    ] {
+    for (t, sym, ro, ri, label) in
+        [(2.0, false, 12.0, 10.0, "sphere +2"), (-2.0, false, 10.0, 8.0, "sphere -2"), (2.0, true, 11.0, 9.0, "sphere sym 2")]
+    {
         let s = make_sphere([0.0; 3], 10.0).unwrap();
         thicken_closed(&s, t, sym).unwrap();
-        check_hollow(
-            &s,
-            sphere_v(ro) - sphere_v(ri),
-            sphere_a(ro) + sphere_a(ri),
-            label,
-        );
+        check_hollow(&s, sphere_v(ro) - sphere_v(ri), sphere_a(ro) + sphere_a(ri), label);
         assert_eq!(s.counts().unwrap()[0], 2, "{label}");
     }
 
     // Cube 20x20x20: outward +2 (extended corners), inward -2, symmetric 2 (±1).
     let cube_v = |a: f64| a * a * a;
     let cube_a = |a: f64| 6.0 * a * a;
-    for (t, sym, ao, ai, label) in [
-        (2.0, false, 24.0, 20.0, "cube +2"),
-        (-2.0, false, 20.0, 16.0, "cube -2"),
-        (2.0, true, 22.0, 18.0, "cube sym 2"),
-    ] {
+    for (t, sym, ao, ai, label) in [(2.0, false, 24.0, 20.0, "cube +2"), (-2.0, false, 20.0, 16.0, "cube -2"), (2.0, true, 22.0, 18.0, "cube sym 2")]
+    {
         let c = make_box([0.0; 3], [20.0; 3]).unwrap();
         thicken_closed(&c, t, sym).unwrap();
         check_hollow(&c, cube_v(ao) - cube_v(ai), cube_a(ao) + cube_a(ai), label);
@@ -14196,19 +10690,10 @@ fn closed_sheet_thickens_into_two_shell_hollow_solid() {
     // Circular torus R = 20, r = 4: outward +1, inward -1, symmetric 2 (±1).
     let torus_v = |r: f64| 2.0 * PI * PI * 20.0 * r * r;
     let torus_a = |r: f64| 4.0 * PI * PI * 20.0 * r;
-    for (t, sym, ro, ri, label) in [
-        (1.0, false, 5.0, 4.0, "torus +1"),
-        (-1.0, false, 4.0, 3.0, "torus -1"),
-        (2.0, true, 5.0, 3.0, "torus sym 2"),
-    ] {
+    for (t, sym, ro, ri, label) in [(1.0, false, 5.0, 4.0, "torus +1"), (-1.0, false, 4.0, 3.0, "torus -1"), (2.0, true, 5.0, 3.0, "torus sym 2")] {
         let tor = crate::make_torus([0.0; 3], 20.0, 4.0).unwrap();
         thicken_closed(&tor, t, sym).unwrap();
-        check_hollow(
-            &tor,
-            torus_v(ro) - torus_v(ri),
-            torus_a(ro) + torus_a(ri),
-            label,
-        );
+        check_hollow(&tor, torus_v(ro) - torus_v(ri), torus_a(ro) + torus_a(ri), label);
         assert_eq!(tor.counts().unwrap()[0], 2, "{label}");
     }
 
@@ -14237,25 +10722,15 @@ fn closed_sheet_thickens_into_two_shell_hollow_solid() {
     // Thickness too large for curvature / room is refused clearly.
     for (t, sym) in [(-10.0, false), (-12.0, false), (20.0, true), (24.0, true)] {
         let s = make_sphere([0.0; 3], 10.0).unwrap();
-        assert!(
-            thicken_closed(&s, t, sym).is_err(),
-            "sphere R=10 t={t} sym={sym} must be refused"
-        );
+        assert!(thicken_closed(&s, t, sym).is_err(), "sphere R=10 t={t} sym={sym} must be refused");
     }
     for (t, sym) in [(-10.0, false), (-12.0, false), (22.0, true)] {
         let c = make_box([0.0; 3], [20.0; 3]).unwrap();
-        assert_eq!(
-            thicken_closed(&c, t, sym),
-            Err(Error::NoRoom),
-            "cube 20 t={t} sym={sym}"
-        );
+        assert_eq!(thicken_closed(&c, t, sym), Err(Error::NoRoom), "cube 20 t={t} sym={sym}");
     }
     for (t, sym) in [(-4.0, false), (-5.0, false), (10.0, true)] {
         let tor = crate::make_torus([0.0; 3], 20.0, 4.0).unwrap();
-        assert!(
-            thicken_closed(&tor, t, sym).is_err(),
-            "torus r=4 t={t} sym={sym} must be refused"
-        );
+        assert!(thicken_closed(&tor, t, sym).is_err(), "torus r=4 t={t} sym={sym} must be refused");
     }
 
     // Open sheet and already-hollow two-shell solid are refused as Argument by thicken_closed.
@@ -14288,26 +10763,11 @@ fn gusset_bracket_with_root_rounds_drafts_all_configurations() {
     let build_sharp = || -> Body {
         let base = make_box([-60.0, -40.0, 0.0], [120.0, 80.0, 10.0]).unwrap();
         let wall = make_box([-60.0, -40.0, 10.0], [10.0, 80.0, 80.0]).unwrap();
-        let bw = crate::boolean::boolean(base, wall, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
-        let plane = Plane {
-            origin: Vec3::ZERO,
-            x: Vec3::X,
-            y: Vec3::Z,
-        };
-        let tri = Region2 {
-            outer: Loop2::polygon(&[
-                Vec2::new(-50.0, 10.0),
-                Vec2::new(20.0, 10.0),
-                Vec2::new(-50.0, 80.0),
-            ]),
-            holes: vec![],
-        };
+        let bw = crate::boolean::boolean(base, wall, crate::BooleanOp::Union).unwrap().unwrap();
+        let plane = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+        let tri = Region2 { outer: Loop2::polygon(&[Vec2::new(-50.0, 10.0), Vec2::new(20.0, 10.0), Vec2::new(-50.0, 80.0)]), holes: vec![] };
         let gusset = crate::prism::extrude_planar_regions(&plane, &[tri], -4.0, 4.0).unwrap();
-        crate::boolean::boolean(bw, gusset, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap()
+        crate::boolean::boolean(bw, gusset, crate::BooleanOp::Union).unwrap().unwrap()
     };
 
     let draft_vertical = |body: &Body, include_wall_round: bool| {
@@ -14316,27 +10776,17 @@ fn gusset_bracket_with_root_rounds_drafts_all_configurations() {
         let k = Kernel::default();
         let mut draft_faces = Vec::new();
         for (idx, f) in rec.faces.iter().enumerate() {
-            let pick =
-                if let solidcore_record::brep::Surface::Plane { u_axis, v_axis, .. } = &f.surface {
-                    cross_z(*u_axis, *v_axis).abs() < 1e-6
-                } else {
-                    let bx = face_bounding_box(&k, &body.lock(), o.faces[idx], true).unwrap();
-                    include_wall_round && (bx.max().z - bx.min().z) > 30.0
-                };
+            let pick = if let solidcore_record::brep::Surface::Plane { u_axis, v_axis, .. } = &f.surface {
+                cross_z(*u_axis, *v_axis).abs() < 1e-6
+            } else {
+                let bx = face_bounding_box(&k, &body.lock(), o.faces[idx], true).unwrap();
+                include_wall_round && (bx.max().z - bx.min().z) > 30.0
+            };
             if pick {
                 draft_faces.push(idx);
             }
         }
-        super::draft(
-            body,
-            &o,
-            &draft_faces,
-            [0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [0.0, 0.0, 1.0],
-            angle,
-        )
-        .unwrap();
+        super::draft(body, &o, &draft_faces, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0], angle).unwrap();
     };
 
     let base_root_post = [-15.0, 4.0 - 10.0 * tan_a, 10.0];
@@ -14345,85 +10795,33 @@ fn gusset_bracket_with_root_rounds_drafts_all_configurations() {
     // 1. Base root round only -> matches sharp -> draft -> base root round
     let base_only = build_sharp();
     let e_base = edge_at(&base_only, [-15.0, 4.0, 10.0]);
-    blend(
-        &base_only,
-        Blend::Round,
-        &[e_base],
-        &[4.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&base_only, Blend::Round, &[e_base], &[4.0], &[], Corners::Filled).unwrap();
     draft_vertical(&base_only, false);
 
     let oracle_base = build_sharp();
     draft_vertical(&oracle_base, false);
     let e_base_post = edge_at(&oracle_base, base_root_post);
-    blend(
-        &oracle_base,
-        Blend::Round,
-        &[e_base_post],
-        &[4.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&oracle_base, Blend::Round, &[e_base_post], &[4.0], &[], Corners::Filled).unwrap();
 
     assert!(base_only.is_manifold_solid().unwrap());
     assert_eq!(base_only.check(crate::CheckLevel::All).unwrap().failures, 0);
-    assert_eq!(
-        base_only.to_record().unwrap().0.faces.len(),
-        oracle_base.to_record().unwrap().0.faces.len()
-    );
-    assert!(
-        rel(volume(&base_only), volume(&oracle_base)) < 1e-9,
-        "base_only: {} vs {}",
-        volume(&base_only),
-        volume(&oracle_base)
-    );
+    assert_eq!(base_only.to_record().unwrap().0.faces.len(), oracle_base.to_record().unwrap().0.faces.len());
+    assert!(rel(volume(&base_only), volume(&oracle_base)) < 1e-9, "base_only: {} vs {}", volume(&base_only), volume(&oracle_base));
 
     // 2. Both root rounds, drafting planar walls only -> matches sharp -> draft -> both rounds
     let both_planar = build_sharp();
-    let e_both = [
-        edge_at(&both_planar, [-15.0, 4.0, 10.0]),
-        edge_at(&both_planar, [-50.0, 4.0, 45.0]),
-    ];
-    blend(
-        &both_planar,
-        Blend::Round,
-        &e_both,
-        &[4.0, 4.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    let e_both = [edge_at(&both_planar, [-15.0, 4.0, 10.0]), edge_at(&both_planar, [-50.0, 4.0, 45.0])];
+    blend(&both_planar, Blend::Round, &e_both, &[4.0, 4.0], &[], Corners::Filled).unwrap();
     draft_vertical(&both_planar, false);
 
     let oracle_both_planar = build_sharp();
     draft_vertical(&oracle_both_planar, false);
-    let e_both_post = [
-        edge_at(&oracle_both_planar, base_root_post),
-        edge_at(&oracle_both_planar, wall_root_post),
-    ];
-    blend(
-        &oracle_both_planar,
-        Blend::Round,
-        &e_both_post,
-        &[4.0, 4.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    let e_both_post = [edge_at(&oracle_both_planar, base_root_post), edge_at(&oracle_both_planar, wall_root_post)];
+    blend(&oracle_both_planar, Blend::Round, &e_both_post, &[4.0, 4.0], &[], Corners::Filled).unwrap();
 
     assert!(both_planar.is_manifold_solid().unwrap());
-    assert_eq!(
-        both_planar.check(crate::CheckLevel::All).unwrap().failures,
-        0
-    );
-    assert_eq!(
-        both_planar.to_record().unwrap().0.faces.len(),
-        oracle_both_planar.to_record().unwrap().0.faces.len()
-    );
+    assert_eq!(both_planar.check(crate::CheckLevel::All).unwrap().failures, 0);
+    assert_eq!(both_planar.to_record().unwrap().0.faces.len(), oracle_both_planar.to_record().unwrap().0.faces.len());
     assert!(
         rel(volume(&both_planar), volume(&oracle_both_planar)) < 1e-9,
         "both_planar: {} vs {}",
@@ -14434,56 +10832,20 @@ fn gusset_bracket_with_root_rounds_drafts_all_configurations() {
     // 3. Both root rounds, drafting planar walls + vertical wall root round (exact #26102)
     //    -> matches wall root round -> draft (walls + wall round) -> base root round
     let both_with_wall = build_sharp();
-    let e_both = [
-        edge_at(&both_with_wall, [-15.0, 4.0, 10.0]),
-        edge_at(&both_with_wall, [-50.0, 4.0, 45.0]),
-    ];
-    blend(
-        &both_with_wall,
-        Blend::Round,
-        &e_both,
-        &[4.0, 4.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    let e_both = [edge_at(&both_with_wall, [-15.0, 4.0, 10.0]), edge_at(&both_with_wall, [-50.0, 4.0, 45.0])];
+    blend(&both_with_wall, Blend::Round, &e_both, &[4.0, 4.0], &[], Corners::Filled).unwrap();
     draft_vertical(&both_with_wall, true);
 
     let oracle_with_wall = build_sharp();
     let e_wall = edge_at(&oracle_with_wall, [-50.0, 4.0, 45.0]);
-    blend(
-        &oracle_with_wall,
-        Blend::Round,
-        &[e_wall],
-        &[4.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&oracle_with_wall, Blend::Round, &[e_wall], &[4.0], &[], Corners::Filled).unwrap();
     draft_vertical(&oracle_with_wall, true);
     let e_base_post = edge_at(&oracle_with_wall, base_root_post);
-    blend(
-        &oracle_with_wall,
-        Blend::Round,
-        &[e_base_post],
-        &[4.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&oracle_with_wall, Blend::Round, &[e_base_post], &[4.0], &[], Corners::Filled).unwrap();
 
     assert!(both_with_wall.is_manifold_solid().unwrap());
-    assert_eq!(
-        both_with_wall
-            .check(crate::CheckLevel::All)
-            .unwrap()
-            .failures,
-        0
-    );
-    assert_eq!(
-        both_with_wall.to_record().unwrap().0.faces.len(),
-        oracle_with_wall.to_record().unwrap().0.faces.len()
-    );
+    assert_eq!(both_with_wall.check(crate::CheckLevel::All).unwrap().failures, 0);
+    assert_eq!(both_with_wall.to_record().unwrap().0.faces.len(), oracle_with_wall.to_record().unwrap().0.faces.len());
     assert!(
         rel(volume(&both_with_wall), volume(&oracle_with_wall)) < 1e-9,
         "both_with_wall: {} vs {}",
@@ -14504,33 +10866,16 @@ fn trim_neighbours_batch_defeature_translates_pending_feature_ids() {
     let build_sharp = || -> Body {
         let base = make_box([-60.0, -40.0, 0.0], [120.0, 80.0, 10.0]).unwrap();
         let wall = make_box([-60.0, -40.0, 10.0], [10.0, 80.0, 80.0]).unwrap();
-        let bw = crate::boolean::boolean(base, wall, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap();
-        let plane = Plane {
-            origin: Vec3::ZERO,
-            x: Vec3::X,
-            y: Vec3::Z,
-        };
-        let tri = Region2 {
-            outer: Loop2::polygon(&[
-                Vec2::new(-50.0, 10.0),
-                Vec2::new(20.0, 10.0),
-                Vec2::new(-50.0, 80.0),
-            ]),
-            holes: vec![],
-        };
+        let bw = crate::boolean::boolean(base, wall, crate::BooleanOp::Union).unwrap().unwrap();
+        let plane = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+        let tri = Region2 { outer: Loop2::polygon(&[Vec2::new(-50.0, 10.0), Vec2::new(20.0, 10.0), Vec2::new(-50.0, 80.0)]), holes: vec![] };
         let gusset = crate::prism::extrude_planar_regions(&plane, &[tri], -4.0, 4.0).unwrap();
-        crate::boolean::boolean(bw, gusset, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap()
+        crate::boolean::boolean(bw, gusset, crate::BooleanOp::Union).unwrap().unwrap()
     };
 
     let sharp = build_sharp();
     let pocket = make_box([40.0, 20.0, -1.0], [10.0, 10.0, 5.0]).unwrap();
-    let body = crate::boolean::boolean(build_sharp(), pocket, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(build_sharp(), pocket, crate::BooleanOp::Subtract).unwrap().unwrap();
     let e_base = edge_at(&body, [-15.0, 4.0, 10.0]);
     blend(&body, Blend::Round, &[e_base], &[4.0], &[], Corners::Filled).unwrap();
 
@@ -14548,13 +10893,7 @@ fn trim_neighbours_batch_defeature_translates_pending_feature_ids() {
                 continue;
             }
             let bx = face_bounding_box(&k, &b, fid, true).unwrap();
-            if bx.min().x >= 39.5
-                && bx.max().x <= 50.5
-                && bx.min().y >= 19.5
-                && bx.max().y <= 30.5
-                && bx.min().z >= -0.1
-                && bx.max().z <= 4.5
-            {
+            if bx.min().x >= 39.5 && bx.max().x <= 50.5 && bx.min().y >= 19.5 && bx.max().y <= 30.5 && bx.min().z >= -0.1 && bx.max().z <= 4.5 {
                 pocket_faces.push(fid);
             }
         }
@@ -14565,39 +10904,17 @@ fn trim_neighbours_batch_defeature_translates_pending_feature_ids() {
     {
         let mut b = body.lock();
         let mut ex = FeatureExecutive::new(&mut k, &mut b).unwrap();
-        ex.add_feature(
-            &mut k,
-            &round_faces,
-            RebuildBrepType::ExtendSurface,
-            RebuildBrepType::FromOtherBrep,
-        )
-        .unwrap()
-        .unwrap();
-        ex.add_feature(
-            &mut k,
-            &pocket_faces,
-            RebuildBrepType::ExtendSurface,
-            RebuildBrepType::FromOtherBrep,
-        )
-        .unwrap()
-        .unwrap();
+        ex.add_feature(&mut k, &round_faces, RebuildBrepType::ExtendSurface, RebuildBrepType::FromOtherBrep).unwrap().unwrap();
+        ex.add_feature(&mut k, &pocket_faces, RebuildBrepType::ExtendSurface, RebuildBrepType::FromOtherBrep).unwrap().unwrap();
         let kept = ex.do_defeature(&mut k).unwrap();
         assert!(kept.is_empty(), "both features must be removed: {kept:?}");
         let fbreps = ex.into_feature_breps();
-        assert!(
-            fbreps[0].is_none(),
-            "whole-neighbour rebuild must not expose an uncapped feature B-rep"
-        );
+        assert!(fbreps[0].is_none(), "whole-neighbour rebuild must not expose an uncapped feature B-rep");
     }
 
     assert!(body.is_manifold_solid().unwrap());
     assert_eq!(body.check(crate::CheckLevel::All).unwrap().failures, 0);
-    assert!(
-        rel(volume(&body), volume(&sharp)) < 1e-9,
-        "batch defeature volume: {} vs {}",
-        volume(&body),
-        volume(&sharp)
-    );
+    assert!(rel(volume(&body), volume(&sharp)) < 1e-9, "batch defeature volume: {} vs {}", volume(&body), volume(&sharp));
 }
 
 /// SolidCraft #25317: a chamfered through-hole near a box corner, its chamfer face moved
@@ -14630,9 +10947,7 @@ fn offset_chamfered_hole_near_corner_past_adjacent_walls_and_corner() {
                 return full - 2.0 * seg;
             }
             let b = (r * r - a * a).sqrt();
-            let antideriv = |x: f64| -> f64 {
-                0.5 * x * (r * r - x * x).sqrt() + 0.5 * r * r * (x / r).asin() - a * x
-            };
+            let antideriv = |x: f64| -> f64 { 0.5 * x * (r * r - x * x).sqrt() + 0.5 * r * r * (x / r).asin() - a * x };
             let overlap = antideriv(b) - antideriv(a);
             full - 2.0 * seg + overlap
         };
@@ -14667,38 +10982,20 @@ fn offset_chamfered_hole_near_corner_past_adjacent_walls_and_corner() {
     let make = |use_extrude: bool| -> (Body, Vec<usize>) {
         let bx = make_box([-15.0, -15.0, 0.0], [30.0, 30.0, 10.0]).unwrap();
         let cyl = if use_extrude {
-            let plane = Plane {
-                origin: Vec3::new(0.0, 0.0, -1.0),
-                x: Vec3::X,
-                y: Vec3::Y,
-            };
-            let reg = Region2 {
-                outer: Loop2::circle(Vec2::new(10.0, 10.0), 3.0),
-                holes: vec![],
-            };
+            let plane = Plane { origin: Vec3::new(0.0, 0.0, -1.0), x: Vec3::X, y: Vec3::Y };
+            let reg = Region2 { outer: Loop2::circle(Vec2::new(10.0, 10.0), 3.0), holes: vec![] };
             crate::prism::extrude_planar_regions(&plane, &[reg], 0.0, 12.0).unwrap()
         } else {
             make_cylinder([10.0, 10.0, -1.0], 3.0, 12.0).unwrap()
         };
-        let b = crate::boolean::boolean(bx, cyl, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
-        let edges = if use_extrude {
-            vec![
-                edge_at(&b, [10.0, 13.0, 10.0]),
-                edge_at(&b, [10.0, 7.0, 10.0]),
-            ]
-        } else {
-            vec![edge_at(&b, [13.0, 10.0, 10.0])]
-        };
+        let b = crate::boolean::boolean(bx, cyl, crate::BooleanOp::Subtract).unwrap().unwrap();
+        let edges =
+            if use_extrude { vec![edge_at(&b, [10.0, 13.0, 10.0]), edge_at(&b, [10.0, 7.0, 10.0])] } else { vec![edge_at(&b, [13.0, 10.0, 10.0])] };
         let sizes = vec![1.0; edges.len()];
         blend(&b, Blend::Chamfer, &edges, &sizes, &[], Corners::Filled).unwrap();
         let o = order(&b);
         let faces = if use_extrude {
-            vec![
-                through(&b, &o, [10.0, 13.5, 9.5]),
-                through(&b, &o, [10.0, 6.5, 9.5]),
-            ]
+            vec![through(&b, &o, [10.0, 13.5, 9.5]), through(&b, &o, [10.0, 6.5, 9.5])]
         } else {
             vec![through(&b, &o, [13.5, 10.0, 9.5])]
         };
@@ -14711,21 +11008,13 @@ fn offset_chamfered_hole_near_corner_past_adjacent_walls_and_corner() {
         for d in [-1.6, -2.0, -2.5] {
             let (b, faces) = make(use_extrude);
             let o = order(&b);
-            offset_faces(&b, &o, &faces, d)
-                .unwrap_or_else(|e| panic!("use_extrude={use_extrude} d={d}: {e:?}"));
+            offset_faces(&b, &o, &faces, d).unwrap_or_else(|e| panic!("use_extrude={use_extrude} d={d}: {e:?}"));
             let expected = exact_corner_volume(d);
             let measured = volume(&b);
-            assert!(
-                rel(measured, expected) < 1e-8,
-                "use_extrude={use_extrude} d={d}: measured {measured} vs expected {expected}"
-            );
+            assert!(rel(measured, expected) < 1e-8, "use_extrude={use_extrude} d={d}: measured {measured} vs expected {expected}");
             assert!(b.is_manifold_solid().unwrap());
             let report = b.check(crate::CheckLevel::All).unwrap();
-            assert_eq!(
-                report.failures, 0,
-                "use_extrude={use_extrude} d={d}: {}",
-                report.text
-            );
+            assert_eq!(report.failures, 0, "use_extrude={use_extrude} d={d}: {}", report.text);
         }
     }
 
@@ -14735,10 +11024,7 @@ fn offset_chamfered_hole_near_corner_past_adjacent_walls_and_corner() {
         let (b, faces) = make(use_extrude);
         let o = order(&b);
         let err = offset_faces(&b, &o, &faces, -0.7071).unwrap_err();
-        assert!(
-            matches!(err, Error::WallsTouch),
-            "use_extrude={use_extrude}: expected typed WallsTouch refusal at -0.7071, got {err:?}"
-        );
+        assert!(matches!(err, Error::WallsTouch), "use_extrude={use_extrude}: expected typed WallsTouch refusal at -0.7071, got {err:?}");
     }
 }
 
@@ -14764,51 +11050,23 @@ fn chamfered_large_cylinder_off_origin_shells_without_near_seam_refusal() {
             start: 0.6131,
             end: 0.6131 + std::f64::consts::TAU,
         };
-        let b = crate::sweep::extrude(
-            &[circle],
-            [0.0, 0.0, 1.0],
-            30_000.0,
-            0.0,
-            crate::sweep::DraftCorner::default(),
-            true,
-        )
-        .unwrap();
+        let b = crate::sweep::extrude(&[circle], [0.0, 0.0, 1.0], 30_000.0, 0.0, crate::sweep::DraftCorner::default(), true).unwrap();
         let (rec, _) = b.to_record().unwrap();
         let (b, _) = Body::from_record(&rec, true).unwrap();
-        let edge = edge_at(
-            &b,
-            [base[0] + 12_000.0, base[1] + 16_000.0, base[2] + 30_000.0],
-        );
+        let edge = edge_at(&b, [base[0] + 12_000.0, base[1] + 16_000.0, base[2] + 30_000.0]);
         let o = order(&b);
-        let top = face(&b, &o, |bx| {
-            (bx.min().z - (base[2] + 30_000.0)).abs() < 1.0
-                && (bx.max().z - (base[2] + 30_000.0)).abs() < 1.0
-        });
-        crate::blend::chamfer_sides_ordered(
-            &b,
-            &o,
-            &[edge],
-            &[top],
-            3_000.0,
-            crate::blend::ChamferSecond::Distance(4_000.0),
-        )
-        .unwrap();
+        let top = face(&b, &o, |bx| (bx.min().z - (base[2] + 30_000.0)).abs() < 1.0 && (bx.max().z - (base[2] + 30_000.0)).abs() < 1.0);
+        crate::blend::chamfer_sides_ordered(&b, &o, &[edge], &[top], 3_000.0, crate::blend::ChamferSecond::Distance(4_000.0)).unwrap();
         let (rec, _) = b.to_record().unwrap();
         let (b, _) = Body::from_record(&rec, true).unwrap();
         let o = order(&b);
-        let bottom = face(&b, &o, |bx| {
-            (bx.min().z - base[2]).abs() < 1.0 && (bx.max().z - base[2]).abs() < 1.0
-        });
-        shell_with(&b, &o, &[bottom], -2_000.0, Contract::Proved)
-            .unwrap_or_else(|e| panic!("base {base:?}: {e:?}"));
+        let bottom = face(&b, &o, |bx| (bx.min().z - base[2]).abs() < 1.0 && (bx.max().z - base[2]).abs() < 1.0);
+        shell_with(&b, &o, &[bottom], -2_000.0, Contract::Proved).unwrap_or_else(|e| panic!("base {base:?}: {e:?}"));
         assert!(b.is_manifold_solid().unwrap(), "base {base:?}");
         let report = b.check(crate::CheckLevel::All).unwrap();
         assert_eq!(report.failures, 0, "base {base:?}: {}", report.text);
         let measured = volume(&b);
-        assert!(
-            rel(measured, expected_volume) < 1e-9,
-            "base {base:?}: measured {measured} vs expected {expected_volume}"
-        );
+        assert!(rel(measured, expected_volume) < 1e-9, "base {base:?}: measured {measured} vs expected {expected_volume}");
     }
 }
 
@@ -14819,18 +11077,10 @@ fn chamfered_large_cylinder_off_origin_shells_without_near_seam_refusal() {
 #[test]
 fn a_ring_that_fails_once_built_leaves_the_wall_to_the_general_move() {
     assert_eq!(super::ring_failed(Error::Cancelled), Some(Error::Cancelled));
-    let fuel = Error::OutOfFuel {
-        op: "OffsetFaces",
-        spent: 2,
-        limit: 1,
-    };
+    let fuel = Error::OutOfFuel { op: "OffsetFaces", spent: 2, limit: 1 };
     assert_eq!(super::ring_failed(fuel.clone()), Some(fuel));
     for failed in [Error::Argument, Error::Empty] {
-        assert_eq!(
-            super::ring_failed(failed.clone()),
-            None,
-            "{failed:?} moves the general way"
-        );
+        assert_eq!(super::ring_failed(failed.clone()), None, "{failed:?} moves the general way");
     }
 }
 
@@ -14840,62 +11090,26 @@ fn a_ring_that_fails_once_built_leaves_the_wall_to_the_general_move() {
 /// their ruling axis and pass `Surface::assert_valid` (`Test #10 Dist U`).
 #[test]
 fn large_tray_with_small_inner_corner_round_shells() {
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     all_fixes();
     let curves = [
-        Curve::Line {
-            start: [0.0, 0.0, 0.0],
-            end: [60000.0, 0.0, 0.0],
-        },
-        Curve::Line {
-            start: [60000.0, 0.0, 0.0],
-            end: [60000.0, 40000.0, 0.0],
-        },
-        Curve::Line {
-            start: [60000.0, 40000.0, 0.0],
-            end: [0.0, 40000.0, 0.0],
-        },
-        Curve::Line {
-            start: [0.0, 40000.0, 0.0],
-            end: [0.0, 0.0, 0.0],
-        },
+        Curve::Line { start: [0.0, 0.0, 0.0], end: [60000.0, 0.0, 0.0] },
+        Curve::Line { start: [60000.0, 0.0, 0.0], end: [60000.0, 40000.0, 0.0] },
+        Curve::Line { start: [60000.0, 40000.0, 0.0], end: [0.0, 40000.0, 0.0] },
+        Curve::Line { start: [0.0, 40000.0, 0.0], end: [0.0, 0.0, 0.0] },
     ];
-    let b0 = extrude(
-        &curves,
-        [0.0, 0.0, 1.0],
-        25000.0,
-        0.0,
-        DraftCorner::default(),
-        true,
-    )
-    .unwrap();
+    let b0 = extrude(&curves, [0.0, 0.0, 1.0], 25000.0, 0.0, DraftCorner::default(), true).unwrap();
     let (rec0, _) = b0.to_record().unwrap();
     let (b, _) = Body::from_record(&rec0, true).unwrap();
-    let edges: Vec<usize> = [
-        [0.0, 0.0, 12500.0],
-        [60000.0, 0.0, 12500.0],
-        [0.0, 40000.0, 12500.0],
-        [60000.0, 40000.0, 12500.0],
-    ]
-    .into_iter()
-    .map(|p| edge_at(&b, p))
-    .collect();
-    blend(
-        &b,
-        Blend::Round,
-        &edges,
-        &[3000.01; 4],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    let edges: Vec<usize> = [[0.0, 0.0, 12500.0], [60000.0, 0.0, 12500.0], [0.0, 40000.0, 12500.0], [60000.0, 40000.0, 12500.0]]
+        .into_iter()
+        .map(|p| edge_at(&b, p))
+        .collect();
+    blend(&b, Blend::Round, &edges, &[3000.01; 4], &[], Corners::Filled).unwrap();
     let (rec_mid, _) = b.to_record().unwrap();
     let (b_mid, _) = Body::from_record(&rec_mid, true).unwrap();
     let o_mid = order(&b_mid);
-    let top_mid = b_mid
-        .face_at(&o_mid, [30000.0, 20000.0, 25000.0], 1.0)
-        .unwrap()
-        .unwrap();
+    let top_mid = b_mid.face_at(&o_mid, [30000.0, 20000.0, 25000.0], 1.0).unwrap().unwrap();
     shell_with(&b_mid, &o_mid, &[top_mid], -3000.0, Contract::Closed).unwrap();
     assert!(b_mid.is_manifold_solid().unwrap());
     let report = b_mid.check(crate::CheckLevel::All).unwrap();
@@ -14914,17 +11128,11 @@ fn large_tray_with_small_inner_corner_round_shells() {
                     if c.base_radius() < 1.0 {
                         inner_cyls += 1;
                     }
-                    let found = Cone::is_nurb_surface_cylinder(k, c.rev().base(), 1.0)?
-                        .expect("cylinder wall recognised");
+                    let found = Cone::is_nurb_surface_cylinder(k, c.rev().base(), 1.0)?.expect("cylinder wall recognised");
                     let mut rep = AssertArray::new();
-                    let ok =
-                        Surface::from(found).assert_valid(k, Some(&mut rep), 3, ObjectKey(1))?;
+                    let ok = Surface::from(found).assert_valid(k, Some(&mut rep), 3, ObjectKey(1))?;
                     let failed: Vec<_> = rep.reports().iter().filter(|r| !r.ok).collect();
-                    assert!(
-                        ok && failed.is_empty(),
-                        "r={} failed assert_valid: {failed:?}",
-                        c.base_radius()
-                    );
+                    assert!(ok && failed.is_empty(), "r={} failed assert_valid: {failed:?}", c.base_radius());
                 }
             }
         }
@@ -14935,15 +11143,10 @@ fn large_tray_with_small_inner_corner_round_shells() {
 
     // Cut the floor hole (r = 5000, z in [0, 25000]) and check exact closed-form volume.
     let hole = make_cylinder([30000.0, 20000.0, 0.0], 5000.0, 25000.0).unwrap();
-    let final_body = crate::boolean::boolean(b_mid, hole, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let final_body = crate::boolean::boolean(b_mid, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
     let expected = 93_539_969_999_994.0 / 5.0 + 1_500_015_000_003.0 / 10.0 * PI;
     let measured = volume(&final_body);
-    assert!(
-        rel(measured, expected) < 1e-10,
-        "measured={measured} expected={expected}"
-    );
+    assert!(rel(measured, expected) < 1e-10, "measured={measured} expected={expected}");
     let report = final_body.check(crate::CheckLevel::All).unwrap();
     assert_eq!(report.failures, 0, "{}", report.text);
 }
@@ -14955,12 +11158,7 @@ fn offset_non_uniformly_scaled_sphere_stays_closed_solid() {
     all_fixes();
     let scales = [(1.0, 1.0, 2.0), (1.0, 1.5, 2.0), (2.0, 2.0, 0.5)];
     for (sx, sy, sz) in scales {
-        let scale = [
-            [sx, 0.0, 0.0, 0.0],
-            [0.0, sy, 0.0, 0.0],
-            [0.0, 0.0, sz, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
+        let scale = [[sx, 0.0, 0.0, 0.0], [0.0, sy, 0.0, 0.0], [0.0, 0.0, sz, 0.0], [0.0, 0.0, 0.0, 1.0]];
         // Analytic ellipsoid volume: (4/3) pi a b c with a = 10 sx, b = 10 sy, c = 10 sz.
         let r = 10.0;
         let expected_base_vol = (4.0 / 3.0) * PI * (r * sx) * (r * sy) * (r * sz);
@@ -14969,60 +11167,34 @@ fn offset_non_uniformly_scaled_sphere_stays_closed_solid() {
             s.transform(&scale).unwrap();
             assert!(s.is_manifold_solid().unwrap());
             let base_vol = s.volume(1e-4).unwrap();
-            assert!(
-                (base_vol - expected_base_vol).abs() < 1e-1,
-                "scale=({sx},{sy},{sz}): base vol {base_vol} vs {expected_base_vol}"
-            );
+            assert!((base_vol - expected_base_vol).abs() < 1e-1, "scale=({sx},{sy},{sz}): base vol {base_vol} vs {expected_base_vol}");
             let res = offset_solid(&s, d, round);
-            assert!(
-                res.is_ok(),
-                "offset_solid(scale=({sx},{sy},{sz}), d={d}, round={round}) failed: {res:?}"
-            );
+            assert!(res.is_ok(), "offset_solid(scale=({sx},{sy},{sz}), d={d}, round={round}) failed: {res:?}");
             assert!(s.is_manifold_solid().unwrap());
             let chk = s.check(crate::CheckLevel::All).unwrap();
-            assert_eq!(
-                chk.failures, 0,
-                "scale=({sx},{sy},{sz}), d={d}, round={round}:\n{}",
-                chk.text
-            );
+            assert_eq!(chk.failures, 0, "scale=({sx},{sy},{sz}), d={d}, round={round}:\n{}", chk.text);
             let off_vol = s.volume(1e-4).unwrap();
             if d > 0.0 {
-                assert!(
-                    off_vol > base_vol,
-                    "outward offset should grow volume: {off_vol} vs {base_vol}"
-                );
+                assert!(off_vol > base_vol, "outward offset should grow volume: {off_vol} vs {base_vol}");
             } else {
-                assert!(
-                    off_vol < base_vol && off_vol > 0.0,
-                    "inward offset should shrink volume: {off_vol} vs {base_vol}"
-                );
+                assert!(off_vol < base_vol && off_vol > 0.0, "inward offset should shrink volume: {off_vol} vs {base_vol}");
             }
         }
     }
 
     // End-to-end #30453 scenario: Combine -> Cut a disc with an offset non-uniformly scaled sphere.
-    let scale_z2 = [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 2.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
+    let scale_z2 = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 2.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
     let disc = make_cylinder([0.0, 0.0, -5.0], 25.0, 10.0).unwrap();
     let disc_vol = disc.volume(1e-4).unwrap();
     let tool = make_sphere([0.0; 3], 10.0).unwrap();
     tool.transform(&scale_z2).unwrap();
     offset_solid(&tool, 1.0, true).unwrap();
-    let cut = crate::boolean::boolean(disc, tool, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let cut = crate::boolean::boolean(disc, tool, crate::BooleanOp::Subtract).unwrap().unwrap();
     assert!(cut.is_manifold_solid().unwrap());
     let chk = cut.check(crate::CheckLevel::All).unwrap();
     assert_eq!(chk.failures, 0, "Combine Cut check:\n{}", chk.text);
     let cut_vol = cut.volume(1e-4).unwrap();
-    assert!(
-        cut_vol > 0.0 && cut_vol < disc_vol,
-        "cut volume {cut_vol} should be strictly between 0 and disc volume {disc_vol}"
-    );
+    assert!(cut_vol > 0.0 && cut_vol < disc_vol, "cut volume {cut_vol} should be strictly between 0 and disc volume {disc_vol}");
 }
 
 /// solidcraft#27457: a 34 x 20 x 12 block with a countersunk hole as Hole cuts it: a 90 degree
@@ -15030,18 +11202,12 @@ fn offset_non_uniformly_scaled_sphere_stays_closed_solid() {
 /// `bore` from z = 2 up. The cylinder's seam is `turn` radians round from the cone's.
 #[allow(clippy::disallowed_methods)] // the bore's placement, not ops geometry
 fn tapped_countersink_block(bore: f64, rim: f64, turn: f64) -> Body {
-    let cut = |b: Body, tool: Body| {
-        crate::boolean::boolean(b, tool, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap()
-    };
+    let cut = |b: Body, tool: Body| crate::boolean::boolean(b, tool, crate::BooleanOp::Subtract).unwrap().unwrap();
     let block = make_box([-17.0, -10.0, 0.0], [34.0, 20.0, 12.0]).unwrap();
     let deep = rim - 0.9 * bore;
     let cone = crate::make_cone([0.0, 0.0, 12.0 - deep], 0.9 * bore, rim, deep).unwrap();
     let drill = make_cylinder([0.0, 0.0, 2.0], bore, 14.0).unwrap();
-    drill
-        .transform(&crate::affine::rotation([0.0; 3], [0.0, 0.0, 1.0], turn).unwrap())
-        .unwrap();
+    drill.transform(&crate::affine::rotation([0.0; 3], [0.0, 0.0, 1.0], turn).unwrap()).unwrap();
     cut(cut(block, cone), drill)
 }
 
@@ -15057,12 +11223,7 @@ fn tapped_countersink_block(bore: f64, rim: f64, turn: f64) -> Body {
 #[test]
 fn a_countersunk_holes_bore_moves_to_another_radius() {
     all_fixes();
-    for (bore, rim, to, turn) in [
-        (1.25, 3.25, 1.229_367, 0.0),
-        (2.1, 5.0, 2.066_987_5, 1e-6),
-        (3.4, 7.5, 3.323_417_5, 0.0),
-        (2.1, 5.0, 0.6, 0.0),
-    ] {
+    for (bore, rim, to, turn) in [(1.25, 3.25, 1.229_367, 0.0), (2.1, 5.0, 2.066_987_5, 1e-6), (3.4, 7.5, 3.323_417_5, 0.0), (2.1, 5.0, 0.6, 0.0)] {
         let case = format!("bore {bore} to {to}, turn {turn}");
         let b = tapped_countersink_block(bore, rim, turn);
         // (the face is found on a twin: the kernel moved the bore of a body already searched by
@@ -15071,8 +11232,7 @@ fn a_countersunk_holes_bore_moves_to_another_radius() {
         let wall = through(&twin, &order(&twin), [0.0, bore, 4.0]);
         offset_faces(&b, &order(&b), &[wall], bore - to).unwrap_or_else(|e| panic!("{case}: {e}"));
         let cone = rim - to;
-        let hole =
-            PI * to * to * (10.0 - cone) + PI * cone * (rim * rim + rim * to + to * to) / 3.0;
+        let hole = PI * to * to * (10.0 - cone) + PI * cone * (rim * rim + rim * to + to * to) / 3.0;
         let (got, want) = (volume(&b), 8160.0 - hole);
         assert!(rel(got, want) < 1e-9, "{case}: {got} {want}");
         assert_eq!(b.counts().unwrap(), [9, 17, 11], "{case}");
@@ -15083,25 +11243,16 @@ fn a_countersunk_holes_bore_moves_to_another_radius() {
 
 #[test]
 fn a_sharp_outset_names_the_faces_that_separate_at_a_tangent_tip() {
-    use crate::sweep::{extrude, Curve, DraftCorner};
     use crate::OffsetRefusal;
+    use crate::sweep::{Curve, DraftCorner, extrude};
 
     all_fixes();
     // Extrude the section between a straight top and the R5 notch.
     let extruded = |top_y, top_z, arc_end| {
         let profile = [
-            Curve::Line {
-                start: [0.0, top_y, top_z],
-                end: [0.0, 8.0, top_z],
-            },
-            Curve::Line {
-                start: [0.0, 8.0, top_z],
-                end: [0.0, 8.0, 3.0],
-            },
-            Curve::Line {
-                start: [0.0, 8.0, 3.0],
-                end: [0.0, 4.0, 3.0],
-            },
+            Curve::Line { start: [0.0, top_y, top_z], end: [0.0, 8.0, top_z] },
+            Curve::Line { start: [0.0, 8.0, top_z], end: [0.0, 8.0, 3.0] },
+            Curve::Line { start: [0.0, 8.0, 3.0], end: [0.0, 4.0, 3.0] },
             Curve::Arc {
                 center: [0.0; 3],
                 axis: [1.0, 0.0, 0.0],
@@ -15111,34 +11262,18 @@ fn a_sharp_outset_names_the_faces_that_separate_at_a_tangent_tip() {
                 end: arc_end,
             },
         ];
-        extrude(
-            &profile,
-            [1.0, 0.0, 0.0],
-            8.0,
-            0.0,
-            DraftCorner::default(),
-            true,
-        )
-        .unwrap()
+        extrude(&profile, [1.0, 0.0, 0.0], 8.0, 0.0, DraftCorner::default(), true).unwrap()
     };
     // At (y, z) = (0, 5) the top and the notch have opposite outward normals.
     let tool = extruded(0.0, 5.0, PI / 2.0);
     // Eight times the section area: 8 * (22 - 12.5 * acos(0.6)).
     let expected_volume = 83.270_478_199_838_78;
     let turn = [0.342_897_807_455_451_34, 0.939_372_712_847_378_9]; // sin and cos of 0.35 rad
-    for ([sin, cos], [x, y], placement) in [
-        ([0.0, 1.0], [0.0, 0.0], "axis-aligned"),
-        (turn, [0.0, 0.0], "rotated"),
-        (turn, [10_000.0, -20_000.0], "rotated and translated"),
-    ] {
+    for ([sin, cos], [x, y], placement) in
+        [([0.0, 1.0], [0.0, 0.0], "axis-aligned"), (turn, [0.0, 0.0], "rotated"), (turn, [10_000.0, -20_000.0], "rotated and translated")]
+    {
         let tool = tool.copy().unwrap();
-        tool.transform(&[
-            [cos, -sin, 0.0, 0.0],
-            [sin, cos, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [x, y, 0.0, 1.0],
-        ])
-        .unwrap();
+        tool.transform(&[[cos, -sin, 0.0, 0.0], [sin, cos, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, y, 0.0, 1.0]]).unwrap();
         assert!(tool.is_manifold_solid().unwrap(), "{placement}");
         // The middle of the top at x = 4, y = 6, z = 5 is only on the planar face.
         let point = [x + 4.0 * cos + 6.0 * sin, y - 4.0 * sin + 6.0 * cos, 5.0];
@@ -15185,37 +11320,15 @@ fn a_sharp_outset_names_the_faces_that_separate_at_a_tangent_tip() {
 fn chamfered_tray(l: f64, w: f64, h: f64, r: f64, d: f64) -> Body {
     let (x, y) = (l / 2.0, w / 2.0);
     let body = make_box([-x, -y, 0.0], [l, w, h]).unwrap();
-    let upright =
-        [[-x, -y], [x, -y], [x, y], [-x, y]].map(|[a, b]| edge_at(&body, [a, b, h / 2.0]));
+    let upright = [[-x, -y], [x, -y], [x, y], [-x, y]].map(|[a, b]| edge_at(&body, [a, b, h / 2.0]));
     blend(&body, Blend::Round, &upright, &[r; 4], &[], Corners::Filled).unwrap();
     let brep = body.lock();
-    let on_bottom = |e: solidcore::EdgeId| {
-        brep.edge(e).unwrap().vertices.iter().all(|&v| {
-            solidcore::topology::vertex::point(&brep, v)
-                .unwrap()
-                .z
-                .abs()
-                < 1e-9
-        })
-    };
-    let bottom: Vec<usize> = brep
-        .edge_list()
-        .iter()
-        .enumerate()
-        .filter(|&(_, &e)| on_bottom(e))
-        .map(|(i, _)| i)
-        .collect();
+    let on_bottom =
+        |e: solidcore::EdgeId| brep.edge(e).unwrap().vertices.iter().all(|&v| solidcore::topology::vertex::point(&brep, v).unwrap().z.abs() < 1e-9);
+    let bottom: Vec<usize> = brep.edge_list().iter().enumerate().filter(|&(_, &e)| on_bottom(e)).map(|(i, _)| i).collect();
     drop(brep);
     assert_eq!(bottom.len(), 8, "the bottom's four lines and four arcs");
-    blend(
-        &body,
-        Blend::Chamfer,
-        &bottom,
-        &[d; 8],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&body, Blend::Chamfer, &bottom, &[d; 8], &[], Corners::Filled).unwrap();
     body
 }
 
@@ -15226,8 +11339,7 @@ fn chamfered_tray(l: f64, w: f64, h: f64, r: f64, d: f64) -> Body {
 fn chamfered_tray_volume(l: f64, w: f64, h: f64, r: f64, d: f64) -> f64 {
     let k = 4.0 - PI;
     let rim = r - r.min(d);
-    (l * w - k * r * r) * (h - d) + l * w * d - (l + w) * d * d + 4.0 / 3.0 * d * d * d
-        - k * (r * r * r - rim * rim * rim) / 3.0
+    (l * w - k * r * r) * (h - d) + l * w * d - (l + w) * d * d + 4.0 / 3.0 * d * d * d - k * (r * r * r - rim * rim * rim) / 3.0
 }
 
 /// The 60 x 40 x 20 [`chamfered_tray`] turned by `turn` about its top's middle and shelled
@@ -15236,10 +11348,7 @@ fn chamfered_tray_volume(l: f64, w: f64, h: f64, r: f64, d: f64) -> f64 {
 /// `r - t` and a chamfer of `d - (2 - √2) t`, the bottom risen by `t` and the 45° faces
 /// moved `t` along their normals.
 #[allow(clippy::disallowed_methods)] // picking the test's own top face, not ops geometry
-fn chamfered_tray_shell_misses(
-    turn: Option<&crate::affine::Matrix>,
-    cases: &[(f64, f64, f64)],
-) -> Vec<String> {
+fn chamfered_tray_shell_misses(turn: Option<&crate::affine::Matrix>, cases: &[(f64, f64, f64)]) -> Vec<String> {
     let (l, w, h) = (60.0, 40.0, 20.0);
     let mut misses = Vec::new();
     for &(r, d, t) in cases {
@@ -15251,17 +11360,9 @@ fn chamfered_tray_shell_misses(
                 body.transform(m).unwrap();
             }
             let o = order(&body);
-            let top = face(&body, &o, |bx| {
-                bx.mid().distance(Point3::new(0.0, 0.0, h)) < 1e-3
-            });
+            let top = face(&body, &o, |bx| bx.mid().distance(Point3::new(0.0, 0.0, h)) < 1e-3);
             let floor = if open { t } else { 2.0 * t };
-            let cavity = chamfered_tray_volume(
-                l - 2.0 * t,
-                w - 2.0 * t,
-                h - floor,
-                r - t,
-                d - (2.0 - std::f64::consts::SQRT_2) * t,
-            );
+            let cavity = chamfered_tray_volume(l - 2.0 * t, w - 2.0 * t, h - floor, r - t, d - (2.0 - std::f64::consts::SQRT_2) * t);
             let at = format!("r {r}, d {d}, wall {t}, open {open}");
             let opened = if open { vec![top] } else { Vec::new() };
             if let Err(e) = shell(&body, &o, &opened, -t) {
@@ -15360,13 +11461,10 @@ fn a_tray_shells_where_its_hollows_corner_ends_in_a_mitre() {
 /// corner's edges: with it the offset would keep rims of radius 4 and 1 (area 16.66).
 #[test]
 fn a_quarter_cone_sheet_offsets_past_its_small_rim_with_its_own_ends() {
-    use crate::sweep::{revolve, Curve};
+    use crate::sweep::{Curve, revolve};
     all_fixes();
     let sheet = || {
-        let line = Curve::Line {
-            start: [4.0, 0.0, 3.0],
-            end: [1.0, 0.0, 0.0],
-        };
+        let line = Curve::Line { start: [4.0, 0.0, 3.0], end: [1.0, 0.0, 0.0] };
         revolve(&[line], [0.0; 3], [0.0, 0.0, 1.0], PI / 2.0, false).unwrap()
     };
     let radii = |s: f64| {
@@ -15378,12 +11476,7 @@ fn a_quarter_cone_sheet_offsets_past_its_small_rim_with_its_own_ends() {
         let b = sheet();
         offset_sheet(&b, -t).unwrap();
         assert_eq!(b.check(crate::CheckLevel::All).unwrap().failures, 0, "{t}");
-        let area = solidcore::mass::integrator::properties::brep_area(
-            &Kernel::default(),
-            &mut b.lock(),
-            1e-9,
-        )
-        .unwrap();
+        let area = solidcore::mass::integrator::properties::brep_area(&Kernel::default(), &mut b.lock(), 1e-9).unwrap();
         let expected = PI * (big * big - small * small) / (4.0 * std::f64::consts::FRAC_1_SQRT_2);
         assert!(rel(area, expected) < 1e-7, "{t}: {area} for {expected}");
 
@@ -15407,25 +11500,14 @@ fn a_quarter_cone_sheet_offsets_past_its_small_rim_with_its_own_ends() {
 /// `π / 2 ∫ r dA` over that. It builds so or is refused.
 #[test]
 fn a_quarter_cone_on_a_ring_never_thickens_without_the_ring() {
-    use crate::sweep::{revolve, Curve};
+    use crate::sweep::{Curve, revolve};
     all_fixes();
-    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line {
-        start: [a[0], 0.0, a[1]],
-        end: [b[0], 0.0, b[1]],
-    };
+    let line = |a: [f64; 2], b: [f64; 2]| Curve::Line { start: [a[0], 0.0, a[1]], end: [b[0], 0.0, b[1]] };
     for t in [1.0, 1.5, 2.3] {
-        let (out, rise) = (
-            t / std::f64::consts::SQRT_2,
-            (std::f64::consts::SQRT_2 - 1.0) * t,
-        );
+        let (out, rise) = (t / std::f64::consts::SQRT_2, (std::f64::consts::SQRT_2 - 1.0) * t);
         // the section, once round
         let rim = 1.0 - rise;
-        let mut section = vec![
-            [4.0 + out, 3.0 - out],
-            [1.0 + rise, -t],
-            [0.5, -t],
-            [0.5, t + (0.5 - rim).max(0.0)],
-        ];
+        let mut section = vec![[4.0 + out, 3.0 - out], [1.0 + rise, -t], [0.5, -t], [0.5, t + (0.5 - rim).max(0.0)]];
         if rim > 0.5 {
             section.push([rim, t]);
         }
@@ -15438,14 +11520,7 @@ fn a_quarter_cone_on_a_ring_never_thickens_without_the_ring() {
             .sum();
         let expected = PI / 4.0 * twice.abs();
         for side in [1.0, -1.0] {
-            let b = revolve(
-                &[line([4.0, 3.0], [1.0, 0.0]), line([1.0, 0.0], [0.5, 0.0])],
-                [0.0; 3],
-                [0.0, 0.0, 1.0],
-                PI / 2.0,
-                false,
-            )
-            .unwrap();
+            let b = revolve(&[line([4.0, 3.0], [1.0, 0.0]), line([1.0, 0.0], [0.5, 0.0])], [0.0; 3], [0.0, 0.0, 1.0], PI / 2.0, false).unwrap();
             if thicken(&b, 2.0 * t * side, true).is_ok() {
                 let v = volume(&b);
                 assert!(rel(v, expected) < 1e-9, "{t}: {v} for {expected}");
@@ -15469,21 +11544,14 @@ fn one_sided_thicken_of_planar_rectangle_with_from_points_edges() {
     let rectangle = |line: fn(Point3, Point3) -> Line| -> Body {
         let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 20.0], [0.0, 20.0]];
         let point = |i: usize| Point3::new(corners[i % 4][0], corners[i % 4][1], 0.0);
-        let edges: Vec<Curve> = (0..4)
-            .map(|i| Curve::from(line(point(i), point(i + 1))))
-            .collect();
-        let (mut brep, _) = run("rectangle", |k| {
-            create_planar_faces_with_edges(k, &edges).map(Some)
-        })
-        .unwrap()
-        .unwrap();
+        let edges: Vec<Curve> = (0..4).map(|i| Curve::from(line(point(i), point(i + 1)))).collect();
+        let (mut brep, _) = run("rectangle", |k| create_planar_faces_with_edges(k, &edges).map(Some)).unwrap().unwrap();
         brep.refresh_cached_topology();
         Body::new(brep)
     };
 
     let from_points: fn(Point3, Point3) -> Line = |a, b| Line::from_points(a, b, 3);
-    let line_segment: fn(Point3, Point3) -> Line =
-        |a, b| Line::create_line_segment(3, a, b, None).unwrap();
+    let line_segment: fn(Point3, Point3) -> Line = |a, b| Line::create_line_segment(3, a, b, None).unwrap();
 
     for fixes_on in [false, true] {
         if fixes_on {
@@ -15491,44 +11559,19 @@ fn one_sided_thicken_of_planar_rectangle_with_from_points_edges() {
         } else {
             session::set_thread_fixes(std::iter::empty::<&str>()).unwrap();
         }
-        for (name, ctor) in [
-            ("Line::from_points", from_points),
-            ("Line::create_line_segment", line_segment),
-        ] {
+        for (name, ctor) in [("Line::from_points", from_points), ("Line::create_line_segment", line_segment)] {
             let sheet = rectangle(ctor);
-            assert!(
-                sheet.check(crate::CheckLevel::All).unwrap().is_valid(),
-                "{name} (fixes={fixes_on}): input sheet must be valid"
-            );
-            for (thickness, symmetric, expected_z) in [
-                (2.0, false, (0.0, 2.0)),
-                (-2.0, false, (-2.0, 0.0)),
-                (2.0, true, (-1.0, 1.0)),
-            ] {
+            assert!(sheet.check(crate::CheckLevel::All).unwrap().is_valid(), "{name} (fixes={fixes_on}): input sheet must be valid");
+            for (thickness, symmetric, expected_z) in [(2.0, false, (0.0, 2.0)), (-2.0, false, (-2.0, 0.0)), (2.0, true, (-1.0, 1.0))] {
                 let body = rectangle(ctor);
-                thicken(&body, thickness, symmetric).unwrap_or_else(|e| {
-                    panic!("{name} (fixes={fixes_on}): thicken({thickness}, {symmetric}) failed: {e:?}")
-                });
-                assert!(
-                    body.is_manifold_solid().unwrap(),
-                    "{name}: thicken({thickness}, {symmetric}) not manifold solid"
-                );
+                thicken(&body, thickness, symmetric)
+                    .unwrap_or_else(|e| panic!("{name} (fixes={fixes_on}): thicken({thickness}, {symmetric}) failed: {e:?}"));
+                assert!(body.is_manifold_solid().unwrap(), "{name}: thicken({thickness}, {symmetric}) not manifold solid");
                 let chk = body.check(crate::CheckLevel::All).unwrap();
-                assert_eq!(
-                    chk.failures, 0,
-                    "{name}: thicken({thickness}, {symmetric}) check failed:\n{}",
-                    chk.text
-                );
-                assert_eq!(
-                    body.counts().unwrap(),
-                    [6, 12, 8],
-                    "{name}: thicken({thickness}, {symmetric}) slab topology counts"
-                );
+                assert_eq!(chk.failures, 0, "{name}: thicken({thickness}, {symmetric}) check failed:\n{}", chk.text);
+                assert_eq!(body.counts().unwrap(), [6, 12, 8], "{name}: thicken({thickness}, {symmetric}) slab topology counts");
                 let vol = body.volume(1e-9).unwrap();
-                assert!(
-                    rel(vol, 400.0) < 1e-9,
-                    "{name}: thicken({thickness}, {symmetric}) volume {vol} vs 400.0"
-                );
+                assert!(rel(vol, 400.0) < 1e-9, "{name}: thicken({thickness}, {symmetric}) volume {vol} vs 400.0");
                 let (lo, hi) = body.bounds().unwrap();
                 assert!(
                     (lo[0] - 0.0).abs() < 1e-9
@@ -15546,12 +11589,9 @@ fn one_sided_thicken_of_planar_rectangle_with_from_points_edges() {
 
 /// #3639 through the app's +Z cylinder framing, rather than `make_cylinder`.
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "angle conversion in a test fixture"
-)]
+#[allow(clippy::disallowed_methods, reason = "angle conversion in a test fixture")]
 fn app_framed_cylinder_flat_drafts_past_the_lower_rim() {
-    use crate::history::{recorded, Change, FaceOrigin, Made};
+    use crate::history::{Change, FaceOrigin, Made, recorded};
 
     all_fixes();
     let pick_edge = |b: &Body, o: &Order, p: Point3| {
@@ -15561,11 +11601,7 @@ fn app_framed_cylinder_flat_drafts_past_the_lower_rim() {
             .edges
             .iter()
             .enumerate()
-            .filter_map(|(i, &e)| {
-                edge_closest_point(&k, &brep, e, p)
-                    .is_ok_and(|hit| hit.closest.distance < 1e-8)
-                    .then_some(i)
-            })
+            .filter_map(|(i, &e)| edge_closest_point(&k, &brep, e, p).is_ok_and(|hit| hit.closest.distance < 1e-8).then_some(i))
             .collect();
         let [i] = picks.as_slice() else {
             panic!("expected one edge at {p:?}; got {picks:?}");
@@ -15582,54 +11618,29 @@ fn app_framed_cylinder_flat_drafts_past_the_lower_rim() {
     ] {
         let cylinder = seamed_cylinder([0.0; 3], diameter / 2.0, 36.0);
         let cutter = make_box([-30.0, flat_y, -5.0], [60.0, 20.0, 50.0]).unwrap();
-        let b = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract).unwrap().unwrap();
         let o = order(&b);
-        let flat = face(&b, &o, |bx| {
-            (bx.min().y - flat_y).abs() < 1e-8 && (bx.max().y - flat_y).abs() < 1e-8
-        });
-        let top = [
-            Point3::new(0.0, flat_y, 36.0),
-            Point3::new(0.0, -diameter / 2.0, 36.0),
-        ];
+        let flat = face(&b, &o, |bx| (bx.min().y - flat_y).abs() < 1e-8 && (bx.max().y - flat_y).abs() < 1e-8);
+        let top = [Point3::new(0.0, flat_y, 36.0), Point3::new(0.0, -diameter / 2.0, 36.0)];
         let inputs = top.map(|p| pick_edge(&b, &o, p));
-        let h = match recorded(&b, &o, Made::Local { moved: &[flat] }, || {
-            super::draft(
-                &b,
-                &o,
-                &[flat],
-                [0.0, 0.0, 36.0],
-                z,
-                z,
-                degrees.to_radians(),
-            )
-        }) {
+        let h = match recorded(&b, &o, Made::Local { moved: &[flat] }, || super::draft(&b, &o, &[flat], [0.0, 0.0, 36.0], z, z, degrees.to_radians()))
+        {
             Ok(h) => h,
             Err(e) => {
-                failed.push(format!(
-                    "diameter {diameter}, flat {flat_y}, {degrees} degrees: {e}"
-                ));
+                failed.push(format!("diameter {diameter}, flat {flat_y}, {degrees} degrees: {e}"));
                 continue;
             }
         };
         assert!(b.is_manifold_solid().unwrap());
         assert_eq!(b.solid_count().unwrap(), 1);
-        assert!(
-            h.faces.iter().any(|f| f.change == Change::Modified
-                && f.origins.as_slice() == [FaceOrigin::Face(flat)]),
-            "{h:?}"
-        );
+        assert!(h.faces.iter().any(|f| f.change == Change::Modified && f.origins.as_slice() == [FaceOrigin::Face(flat)]), "{h:?}");
         let out = order(&b);
         for (p, input) in top.into_iter().zip(inputs) {
             let output = pick_edge(&b, &out, p);
             assert_eq!(h.edges.get(output).unwrap().as_slice(), [input], "{p:?}");
         }
         let got = volume(&b);
-        assert!(
-            (got - expected).abs() <= 0.001,
-            "{diameter}/{flat_y}: {got} vs {expected}"
-        );
+        assert!((got - expected).abs() <= 0.001, "{diameter}/{flat_y}: {got} vs {expected}");
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
@@ -15638,38 +11649,27 @@ fn app_framed_cylinder_flat_drafts_past_the_lower_rim() {
 /// The reference volumes integrate the disk clipped by y <= 11 + (36 - z) * tan(angle),
 /// splitting the integral at the height where the plane is tangent to the cylinder.
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "angle conversion in an analytic test fixture"
-)]
+#[allow(clippy::disallowed_methods, reason = "angle conversion in an analytic test fixture")]
 fn a_cylinder_flat_drafts_past_the_lower_rim() {
-    use crate::history::{recorded, Change, FaceHistory, FaceOrigin, Made};
+    use crate::history::{Change, FaceHistory, FaceOrigin, Made, recorded};
 
     all_fixes();
     let build = |bore: Option<f64>| {
         let cylinder = make_cylinder([0.0; 3], 20.5, 36.0).unwrap();
         let cutter = make_box([-30.0, 11.0, -5.0], [60.0, 20.0, 50.0]).unwrap();
-        let b = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract).unwrap().unwrap();
         if let Some(y) = bore {
             let hole = make_cylinder([0.0, y, -2.0], 2.0, 40.0).unwrap();
-            return crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract)
-                .unwrap()
-                .unwrap();
+            return crate::boolean::boolean(b, hole, crate::BooleanOp::Subtract).unwrap().unwrap();
         }
         b
     };
     let draft = |b: &Body, degrees: f64| {
         let o = order(b);
-        let flat = face(b, &o, |bx| {
-            (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8
-        });
+        let flat = face(b, &o, |bx| (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8);
         let z = [0.0, 0.0, 1.0];
-        recorded(b, &o, Made::Local { moved: &[flat] }, || {
-            super::draft(b, &o, &[flat], [0.0, 0.0, 36.0], z, z, degrees.to_radians())
-        })
-        .map(|h| (h, flat))
+        recorded(b, &o, Made::Local { moved: &[flat] }, || super::draft(b, &o, &[flat], [0.0, 0.0, 36.0], z, z, degrees.to_radians()))
+            .map(|h| (h, flat))
     };
     let mut refusals = Vec::new();
     for (degrees, plain_volume) in [
@@ -15683,11 +11683,7 @@ fn a_cylinder_flat_drafts_past_the_lower_rim() {
     ] {
         for bore in [None, Some(-6.0)] {
             let b = build(bore);
-            let bore_face = bore.map(|_| {
-                face(&b, &order(&b), |bx| {
-                    (bx.min().y + 8.0).abs() < 1e-8 && (bx.max().y + 4.0).abs() < 1e-8
-                })
-            });
+            let bore_face = bore.map(|_| face(&b, &order(&b), |bx| (bx.min().y + 8.0).abs() < 1e-8 && (bx.max().y + 4.0).abs() < 1e-8));
             let (h, flat) = match draft(&b, degrees) {
                 Ok(value) => value,
                 Err(e) => {
@@ -15698,19 +11694,9 @@ fn a_cylinder_flat_drafts_past_the_lower_rim() {
             assert!(b.is_manifold_solid().unwrap(), "{degrees} degrees");
             let expected = plain_volume - bore.map_or(0.0, |_| 144.0 * PI);
             let got = volume(&b);
-            assert!(
-                (got - expected).abs() < 1e-3,
-                "{degrees} degrees: {got} vs {expected}"
-            );
+            assert!((got - expected).abs() < 1e-3, "{degrees} degrees: {got} vs {expected}");
             assert_eq!(
-                h.faces
-                    .iter()
-                    .filter(|f| **f
-                        == FaceHistory {
-                            change: Change::Modified,
-                            origins: vec![FaceOrigin::Face(flat)],
-                        })
-                    .count(),
+                h.faces.iter().filter(|f| **f == FaceHistory { change: Change::Modified, origins: vec![FaceOrigin::Face(flat)] }).count(),
                 1,
                 "{h:?}"
             );
@@ -15718,22 +11704,14 @@ fn a_cylinder_flat_drafts_past_the_lower_rim() {
                 assert_eq!(
                     h.faces
                         .iter()
-                        .filter(|f| f.change == Change::Merged
-                            && f.origins.len() == 2
-                            && !f.origins.contains(&FaceOrigin::Face(flat)))
+                        .filter(|f| f.change == Change::Merged && f.origins.len() == 2 && !f.origins.contains(&FaceOrigin::Face(flat)))
                         .count(),
                     1,
                     "{h:?}"
                 );
             }
             if let Some(bore_face) = bore_face {
-                assert!(
-                    h.faces.contains(&FaceHistory {
-                        change: Change::Kept,
-                        origins: vec![FaceOrigin::Face(bore_face)],
-                    }),
-                    "{h:?}"
-                );
+                assert!(h.faces.contains(&FaceHistory { change: Change::Kept, origins: vec![FaceOrigin::Face(bore_face)] }), "{h:?}");
             }
         }
     }
@@ -15741,103 +11719,57 @@ fn a_cylinder_flat_drafts_past_the_lower_rim() {
     let breakout = build(Some(10.2));
     let before = serde_json::to_vec(&breakout.to_record().unwrap().0).unwrap();
     assert!(draft(&breakout, 20.0).is_err());
-    assert_eq!(
-        before,
-        serde_json::to_vec(&breakout.to_record().unwrap().0).unwrap()
-    );
+    assert_eq!(before, serde_json::to_vec(&breakout.to_record().unwrap().0).unwrap());
 }
 
 /// Reference volumes use the same clipped-disk integral as the 41 mm sweep.
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "angle conversion in an analytic test fixture"
-)]
+#[allow(clippy::disallowed_methods, reason = "angle conversion in an analytic test fixture")]
 fn both_40_mm_cylinder_flats_draft_past_the_lower_rim() {
     all_fixes();
     for (flat_y, expected) in [(11.5, 43_378.508_967), (13.0, 44_083.693_718)] {
         let cylinder = make_cylinder([0.0; 3], 20.0, 36.0).unwrap();
         let cutter = make_box([-30.0, flat_y, -5.0], [60.0, 20.0, 50.0]).unwrap();
-        let b = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract).unwrap().unwrap();
         let o = order(&b);
-        let flat = face(&b, &o, |bx| {
-            (bx.min().y - flat_y).abs() < 1e-8 && (bx.max().y - flat_y).abs() < 1e-8
-        });
+        let flat = face(&b, &o, |bx| (bx.min().y - flat_y).abs() < 1e-8 && (bx.max().y - flat_y).abs() < 1e-8);
         let z = [0.0, 0.0, 1.0];
-        super::draft(
-            &b,
-            &o,
-            &[flat],
-            [0.0, 0.0, 36.0],
-            z,
-            z,
-            20.0_f64.to_radians(),
-        )
-        .unwrap_or_else(|e| panic!("flat at {flat_y} mm: {e}"));
+        super::draft(&b, &o, &[flat], [0.0, 0.0, 36.0], z, z, 20.0_f64.to_radians()).unwrap_or_else(|e| panic!("flat at {flat_y} mm: {e}"));
         assert!(b.is_manifold_solid().unwrap(), "flat at {flat_y} mm");
         assert_eq!(b.solid_count().unwrap(), 1, "flat at {flat_y} mm");
         let got = volume(&b);
-        assert!(
-            (got - expected).abs() < 1e-3,
-            "flat at {flat_y} mm: {got} vs {expected}"
-        );
+        assert!((got - expected).abs() < 1e-3, "flat at {flat_y} mm: {got} vs {expected}");
     }
 }
 
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "fixed angle conversion for Draft test"
-)]
+#[allow(clippy::disallowed_methods, reason = "fixed angle conversion for Draft test")]
 fn a_split_cylinder_flat_keeps_both_wall_origins() {
-    use crate::history::{recorded, Change, FaceHistory, FaceOrigin, Made};
+    use crate::history::{Change, FaceHistory, FaceOrigin, Made, recorded};
 
     all_fixes();
-    let record: solidcore_record::brep::Brep = serde_json::from_str(include_str!(
-        "../../tests/data/issue_3639_split_cylinder.record.json"
-    ))
-    .unwrap();
+    let record: solidcore_record::brep::Brep = serde_json::from_str(include_str!("../../tests/data/issue_3639_split_cylinder.record.json")).unwrap();
     let mut jittered = record.clone();
-    let mut cylinders = jittered.faces.iter_mut().filter_map(|face| {
-        if let solidcore_record::brep::Surface::Cylinder { radius, .. } = &mut face.surface {
-            Some(radius)
-        } else {
-            None
-        }
-    });
+    let mut cylinders = jittered
+        .faces
+        .iter_mut()
+        .filter_map(|face| if let solidcore_record::brep::Surface::Cylinder { radius, .. } = &mut face.surface { Some(radius) } else { None });
     assert!(cylinders.next().is_some());
     let radius = cylinders.next().unwrap();
     // Two ULPs (about 7e-15 mm) preserve the surface within body tolerance,
     // but used to prevent the split wall from taking the rim route.
     *radius = radius.next_up().next_up();
     for record in [&record, &jittered] {
-        for (degrees, expected) in [
-            (14.78_f64, 44_113.655_202),
-            (14.79, 44_116.070_287),
-            (20.0, 45_053.297_035),
-        ] {
+        for (degrees, expected) in [(14.78_f64, 44_113.655_202), (14.79, 44_116.070_287), (20.0, 45_053.297_035)] {
             let (b, o) = Body::from_record(record, true).unwrap();
             assert!(b.is_manifold_solid().unwrap());
             assert_eq!(o.faces.len(), 5);
             assert!((volume(&b) - 39_183.764_006).abs() < 1e-3);
-            let flat = face(&b, &o, |bx| {
-                (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8
-            });
+            let flat = face(&b, &o, |bx| (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8);
             let z = [0.0, 0.0, 1.0];
-            let history = recorded(&b, &o, Made::Local { moved: &[flat] }, || {
-                super::draft(
-                    &b,
-                    &o,
-                    &[flat],
-                    [0.0, 0.0, 36.0],
-                    z,
-                    z,
-                    degrees.to_radians(),
-                )
-            })
-            .unwrap_or_else(|e| panic!("{degrees} degrees: {e}"));
+            let history =
+                recorded(&b, &o, Made::Local { moved: &[flat] }, || super::draft(&b, &o, &[flat], [0.0, 0.0, 36.0], z, z, degrees.to_radians()))
+                    .unwrap_or_else(|e| panic!("{degrees} degrees: {e}"));
             assert!(b.is_manifold_solid().unwrap(), "{degrees} degrees");
             let got = volume(&b);
             assert!((got - expected).abs() < 1e-3, "{degrees} degrees: {got}");
@@ -15846,19 +11778,8 @@ fn a_split_cylinder_flat_keeps_both_wall_origins() {
                 // cylindrical piece was lost, duplicated, or merged into the other.
                 assert_eq!(history.faces.len(), o.faces.len(), "{history:?}");
                 for i in 0..o.faces.len() {
-                    let wanted = FaceHistory {
-                        change: if i == flat {
-                            Change::Modified
-                        } else {
-                            Change::Kept
-                        },
-                        origins: vec![FaceOrigin::Face(i)],
-                    };
-                    assert_eq!(
-                        history.faces.iter().filter(|&f| *f == wanted).count(),
-                        1,
-                        "{history:?}"
-                    );
+                    let wanted = FaceHistory { change: if i == flat { Change::Modified } else { Change::Kept }, origins: vec![FaceOrigin::Face(i)] };
+                    assert_eq!(history.faces.iter().filter(|&f| *f == wanted).count(), 1, "{history:?}");
                 }
             }
         }
@@ -15868,13 +11789,10 @@ fn a_split_cylinder_flat_keeps_both_wall_origins() {
 /// The old top rim stays at the neutral plane. A later fillet must be able
 /// to follow its original edge, not just find a fresh edge at the same point.
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "fixed Draft angles for a regression fixture"
-)]
+#[allow(clippy::disallowed_methods, reason = "fixed Draft angles for a regression fixture")]
 fn a_drafted_cylinder_flat_keeps_the_top_edge_for_a_later_fillet() {
-    use crate::blend::{blend_ordered, BlendOptions};
-    use crate::history::{recorded, Made};
+    use crate::blend::{BlendOptions, blend_ordered};
+    use crate::history::{Made, recorded};
 
     all_fixes();
     let pick = |b: &Body, o: &Order, point: [f64; 3]| {
@@ -15886,9 +11804,7 @@ fn a_drafted_cylinder_flat_keeps_the_top_edge_for_a_later_fillet() {
             .edges
             .iter()
             .enumerate()
-            .filter(|&(_, &e)| {
-                edge_closest_point(&k, &brep, e, point).is_ok_and(|c| c.closest.distance < 1e-8)
-            })
+            .filter(|&(_, &e)| edge_closest_point(&k, &brep, e, point).is_ok_and(|c| c.closest.distance < 1e-8))
             .map(|(i, _)| i)
             .collect();
         let [index] = candidates.as_slice() else {
@@ -15901,29 +11817,14 @@ fn a_drafted_cylinder_flat_keeps_the_top_edge_for_a_later_fillet() {
     for degrees in [14.78_f64, 14.79, 20.0] {
         let c = make_cylinder([0.0; 3], 20.5, 36.0).unwrap();
         let cut = make_box([-30.0, 11.0, -5.0], [60.0, 20.0, 50.0]).unwrap();
-        let b = crate::boolean::boolean(c, cut, crate::BooleanOp::Subtract)
-            .unwrap()
-            .unwrap();
+        let b = crate::boolean::boolean(c, cut, crate::BooleanOp::Subtract).unwrap().unwrap();
         let before = order(&b);
-        let flat = face(&b, &before, |bb| {
-            (bb.min().y - 11.0).abs() < 1e-8 && (bb.max().y - 11.0).abs() < 1e-8
-        });
-        let rim = [
-            ("top chord", [0.0, 11.0, 36.0]),
-            ("top arc", [12.3, -16.4, 36.0]),
-        ];
+        let flat = face(&b, &before, |bb| (bb.min().y - 11.0).abs() < 1e-8 && (bb.max().y - 11.0).abs() < 1e-8);
+        let rim = [("top chord", [0.0, 11.0, 36.0]), ("top arc", [12.3, -16.4, 36.0])];
         let originals = rim.map(|(_, p)| pick(&b, &before, p));
         let z = [0.0, 0.0, 1.0];
         let history = recorded(&b, &before, Made::Local { moved: &[flat] }, || {
-            super::draft(
-                &b,
-                &before,
-                &[flat],
-                [0.0, 0.0, 36.0],
-                z,
-                z,
-                degrees.to_radians(),
-            )
+            super::draft(&b, &before, &[flat], [0.0, 0.0, 36.0], z, z, degrees.to_radians())
         })
         .unwrap_or_else(|e| panic!("Draft {degrees}°: {e}"));
         assert!(b.is_manifold_solid().unwrap());
@@ -15933,113 +11834,54 @@ fn a_drafted_cylinder_flat_keeps_the_top_edge_for_a_later_fillet() {
             let (reopened, reopened_order) = Body::from_record(&record, true).unwrap();
             let output = pick(&reopened, &reopened_order, p);
             let origins = history.edges.get(output).unwrap();
-            let mapped: Vec<_> = history
-                .edges
-                .iter()
-                .enumerate()
-                .filter_map(|(i, origins)| origins.contains(&input).then_some(i))
-                .collect();
+            let mapped: Vec<_> = history.edges.iter().enumerate().filter_map(|(i, origins)| origins.contains(&input).then_some(i)).collect();
             if mapped.as_slice() != [output] || origins.as_slice() != [input] {
-                missing.push(format!(
-                    "{degrees}° {label}: input {input}, physical output {output}, origins {origins:?}, mapped {mapped:?}"
-                ));
+                missing.push(format!("{degrees}° {label}: input {input}, physical output {output}, origins {origins:?}, mapped {mapped:?}"));
             }
-            blend_ordered(
-                &reopened,
-                &reopened_order,
-                Blend::Round,
-                &[output],
-                &[0.25],
-                &[],
-                Corners::Filled,
-                BlendOptions::default(),
-            )
-            .unwrap_or_else(|e| panic!("{degrees}° {label}: saved edge would not fillet: {e}"));
+            blend_ordered(&reopened, &reopened_order, Blend::Round, &[output], &[0.25], &[], Corners::Filled, BlendOptions::default())
+                .unwrap_or_else(|e| panic!("{degrees}° {label}: saved edge would not fillet: {e}"));
         }
     }
-    assert!(
-        missing.is_empty(),
-        "lost top-edge history:\n{}",
-        missing.join("\n")
-    );
+    assert!(missing.is_empty(), "lost top-edge history:\n{}", missing.join("\n"));
 }
 
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "analytic angles in fixed Draft fixtures"
-)]
+#[allow(clippy::disallowed_methods, reason = "analytic angles in fixed Draft fixtures")]
 fn a_cylinder_flat_can_draft_past_the_upper_rim() {
     all_fixes();
     let cylinder = make_cylinder([0.0; 3], 20.5, 36.0).unwrap();
     let cutter = make_box([-30.0, 11.0, -5.0], [60.0, 20.0, 50.0]).unwrap();
-    let body = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&body);
-    let flat = face(&body, &o, |bx| {
-        (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8
-    });
+    let flat = face(&body, &o, |bx| (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8);
     let down = [0.0, 0.0, -1.0];
-    super::draft(
-        &body,
-        &o,
-        &[flat],
-        [0.0; 3],
-        down,
-        down,
-        20.0_f64.to_radians(),
-    )
-    .unwrap();
+    super::draft(&body, &o, &[flat], [0.0; 3], down, down, 20.0_f64.to_radians()).unwrap();
     assert!(body.is_manifold_solid().unwrap());
     assert!((volume(&body) - 45_053.297_035).abs() < 1e-3);
 }
 
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "analytic angle in a fixed Draft fixture"
-)]
+#[allow(clippy::disallowed_methods, reason = "analytic angle in a fixed Draft fixture")]
 fn a_double_d_shaft_keeps_its_opposite_flat_when_drafted() {
-    use crate::history::{recorded, Change, FaceHistory, FaceOrigin, Made};
+    use crate::history::{Change, FaceHistory, FaceOrigin, Made, recorded};
 
     all_fixes();
     let cylinder = make_cylinder([0.0; 3], 20.5, 36.0).unwrap();
     let cutter = make_box([-30.0, 11.0, -5.0], [60.0, 20.0, 50.0]).unwrap();
-    let first = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let first = crate::boolean::boolean(cylinder, cutter, crate::BooleanOp::Subtract).unwrap().unwrap();
     let cutter = make_box([-30.0, -30.0, -5.0], [60.0, 19.0, 50.0]).unwrap();
-    let body = crate::boolean::boolean(first, cutter, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(first, cutter, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&body);
-    let find_flat = |y: f64| {
-        face(&body, &o, |bx| {
-            (bx.min().y - y).abs() < 1e-8 && (bx.max().y - y).abs() < 1e-8
-        })
-    };
+    let find_flat = |y: f64| face(&body, &o, |bx| (bx.min().y - y).abs() < 1e-8 && (bx.max().y - y).abs() < 1e-8);
     let (flat, opposite) = (find_flat(11.0), find_flat(-11.0));
     let z = [0.0, 0.0, 1.0];
     let prior_volume = volume(&body);
-    let history = recorded(&body, &o, Made::Local { moved: &[flat] }, || {
-        super::draft(
-            &body,
-            &o,
-            &[flat],
-            [0.0, 0.0, 36.0],
-            z,
-            z,
-            5.0_f64.to_radians(),
-        )
-    })
-    .unwrap();
+    let history =
+        recorded(&body, &o, Made::Local { moved: &[flat] }, || super::draft(&body, &o, &[flat], [0.0, 0.0, 36.0], z, z, 5.0_f64.to_radians()))
+            .unwrap();
     assert!(body.is_manifold_solid().unwrap());
     assert!(volume(&body) > prior_volume);
-    assert!(history.faces.contains(&FaceHistory {
-        change: Change::Kept,
-        origins: vec![FaceOrigin::Face(opposite)],
-    }));
+    assert!(history.faces.contains(&FaceHistory { change: Change::Kept, origins: vec![FaceOrigin::Face(opposite)] }));
 }
 
 /// A cylinder of radius `r` from `base` for `h` along +x (`along_y` false) or +y (true), framed as
@@ -16050,20 +11892,11 @@ fn a_double_d_shaft_keeps_its_opposite_flat_when_drafted() {
 fn lying_cylinder(base: [f64; 3], r: f64, h: f64, along_y: bool) -> Body {
     let c = make_cylinder([0.0; 3], r, h).unwrap();
     let (s, k) = det::sin_cos(0.6131_f64);
-    let (ex, ey, n) = if along_y {
-        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0])
-    } else {
-        ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
-    };
+    let (ex, ey, n) =
+        if along_y { ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]) } else { ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]) };
     let row = |a: f64, b: f64| [0, 1, 2].map(|i| a * ex[i] + b * ey[i]);
     let (x, y) = (row(k, s), row(-s, k));
-    c.transform(&[
-        [x[0], x[1], x[2], 0.0],
-        [y[0], y[1], y[2], 0.0],
-        [n[0], n[1], n[2], 0.0],
-        [base[0], base[1], base[2], 1.0],
-    ])
-    .unwrap();
+    c.transform(&[[x[0], x[1], x[2], 0.0], [y[0], y[1], y[2], 0.0], [n[0], n[1], n[2], 0.0], [base[0], base[1], base[2], 1.0]]).unwrap();
     c
 }
 
@@ -16074,25 +11907,13 @@ fn lying_cylinder(base: [f64; 3], r: f64, h: f64, along_y: bool) -> Body {
 /// y in [0, 17.5] joined across the box's end wall and the notch, 6.25 below the bottom. With
 /// its record order and the bottom face (z = 0) by its record index.
 fn crossed_cut_and_join_cylinders() -> (Body, Order, usize) {
-    let unite = |a, b| {
-        crate::boolean::boolean(a, b, crate::BooleanOp::Union)
-            .unwrap()
-            .unwrap()
-    };
+    let unite = |a, b| crate::boolean::boolean(a, b, crate::BooleanOp::Union).unwrap().unwrap();
     let b = make_box([0.0; 3], [27.5, 57.5, 10.0]).unwrap();
-    let b = crate::boolean::boolean(
-        b,
-        lying_cylinder([25.0, 0.0, -2.5], 5.0, 17.5, false),
-        crate::BooleanOp::Subtract,
-    )
-    .unwrap()
-    .unwrap();
+    let b = crate::boolean::boolean(b, lying_cylinder([25.0, 0.0, -2.5], 5.0, 17.5, false), crate::BooleanOp::Subtract).unwrap().unwrap();
     let b = unite(b, make_box([12.5, 25.0, 0.0], [7.5, 22.5, 25.0]).unwrap());
     let b = unite(b, lying_cylinder([27.5, 0.0, -2.5], 3.75, 17.5, true));
     let o = order(&b);
-    let bottom = face(&b, &o, |bx| {
-        bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9
-    });
+    let bottom = face(&b, &o, |bx| bx.min().z.abs() < 1e-9 && bx.max().z.abs() < 1e-9);
     (b, o, bottom)
 }
 
@@ -16105,11 +11926,7 @@ fn crossed_cut_and_join_cylinders() -> (Body, Order, usize) {
 fn crossed_cylinders_cavity(t: f64) -> Body {
     let boolean = |a, b, op| crate::boolean::boolean(a, b, op).unwrap().unwrap();
     let inside = make_box([t, t, 0.0], [27.5 - 2.0 * t, 57.5 - 2.0 * t, 10.0 - t]).unwrap();
-    let tower = make_box(
-        [12.5 + t, 25.0 + t, 1.0],
-        [7.5 - 2.0 * t, 22.5 - 2.0 * t, 24.0 - t],
-    )
-    .unwrap();
+    let tower = make_box([12.5 + t, 25.0 + t, 1.0], [7.5 - 2.0 * t, 22.5 - 2.0 * t, 24.0 - t]).unwrap();
     let q = boolean(inside, tower, crate::BooleanOp::Union);
     let cut = lying_cylinder([25.0 - t, 0.0, -2.5], 5.0 + t, 20.0, false);
     let q = boolean(q, cut, crate::BooleanOp::Subtract);
@@ -16155,11 +11972,7 @@ fn crossed_cylinders_shell_past_the_wall_where_their_edge_dips_below_the_open_fa
         assert!(report.is_valid(), "wall {t}: {}", report.text);
         let v = volume(&body);
         assert!(rel(v, expected) < 1e-9, "wall {t}: {v} against {expected}");
-        assert_eq!(
-            body.counts().unwrap(),
-            counts,
-            "wall {t}: faces, edges, vertices"
-        );
+        assert_eq!(body.counts().unwrap(), counts, "wall {t}: faces, edges, vertices");
         // one shell: the outer wall and the cavity's meet at the opening
         assert_eq!(body.to_record().unwrap().0.shells.len(), 1, "wall {t}");
     }
@@ -16169,22 +11982,15 @@ fn crossed_cylinders_shell_past_the_wall_where_their_edge_dips_below_the_open_fa
 /// At 20 degrees the angled plane misses the lower rim. Its clipped-disk
 /// integral is the same as for the box-cut shape in the existing sweep.
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "fixed angle conversion for Draft test"
-)]
+#[allow(clippy::disallowed_methods, reason = "fixed angle conversion for Draft test")]
 fn extruded_d_drafts_past_the_lower_rim() {
-    use crate::history::{recorded, Change, FaceOrigin, Made};
+    use crate::history::{Change, FaceOrigin, Made, recorded};
 
     all_fixes();
-    let record: solidcore_record::brep::Brep = serde_json::from_str(include_str!(
-        "../../tests/data/issue_3639_extruded_d_trace.record.json"
-    ))
-    .unwrap();
+    let record: solidcore_record::brep::Brep =
+        serde_json::from_str(include_str!("../../tests/data/issue_3639_extruded_d_trace.record.json")).unwrap();
     let (b, o) = Body::from_record(&record, true).unwrap();
-    let flat = face(&b, &o, |bx| {
-        (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8
-    });
+    let flat = face(&b, &o, |bx| (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8);
     let rim = [Point3::new(0.0, 11.0, 36.0), Point3::new(12.3, -16.4, 36.0)];
     let pick = |b: &Body, o: &Order, p: Point3| {
         let k = Kernel::default();
@@ -16193,96 +11999,50 @@ fn extruded_d_drafts_past_the_lower_rim() {
             .edges
             .iter()
             .enumerate()
-            .filter(|&(_, &e)| {
-                edge_closest_point(&k, &brep, e, p).is_ok_and(|hit| hit.closest.distance < 1e-8)
-            })
+            .filter(|&(_, &e)| edge_closest_point(&k, &brep, e, p).is_ok_and(|hit| hit.closest.distance < 1e-8))
             .map(|(i, _)| i)
             .collect();
-        let [i] = picks.as_slice() else {
-            panic!("expected one edge at {p:?}; got {picks:?}")
-        };
+        let [i] = picks.as_slice() else { panic!("expected one edge at {p:?}; got {picks:?}") };
         *i
     };
     let inputs = rim.map(|p| pick(&b, &o, p));
     let z = [0.0, 0.0, 1.0];
-    let history = recorded(&b, &o, Made::Local { moved: &[flat] }, || {
-        super::draft(
-            &b,
-            &o,
-            &[flat],
-            [0.0, 0.0, 36.0],
-            z,
-            z,
-            20.0_f64.to_radians(),
-        )
-    })
-    .unwrap();
+    let history =
+        recorded(&b, &o, Made::Local { moved: &[flat] }, || super::draft(&b, &o, &[flat], [0.0, 0.0, 36.0], z, z, 20.0_f64.to_radians())).unwrap();
     assert!(b.is_manifold_solid().unwrap());
     assert_eq!(b.solid_count().unwrap(), 1);
     assert!((volume(&b) - 45_053.297_035).abs() < 1e-3);
-    assert!(
-        history
-            .faces
-            .iter()
-            .any(|f| f.change == Change::Modified
-                && f.origins.as_slice() == [FaceOrigin::Face(flat)]),
-        "{history:?}"
-    );
+    assert!(history.faces.iter().any(|f| f.change == Change::Modified && f.origins.as_slice() == [FaceOrigin::Face(flat)]), "{history:?}");
     let out = order(&b);
     for (p, input) in rim.into_iter().zip(inputs) {
         let output = pick(&b, &out, p);
-        assert_eq!(
-            history.edges.get(output).unwrap().as_slice(),
-            [input],
-            "{p:?}"
-        );
+        assert_eq!(history.edges.get(output).unwrap().as_slice(), [input], "{p:?}");
     }
 }
 
 /// The certified plain-cylinder closure does not apply to a sketch extrusion
 /// with a bore. Keep the specific closure refusal and leave its solid intact.
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "fixed angle conversion for Draft test"
-)]
+#[allow(clippy::disallowed_methods, reason = "fixed angle conversion for Draft test")]
 fn extruded_d_with_bore_reports_opening_and_rolls_back() {
     all_fixes();
-    let record: solidcore_record::brep::Brep = serde_json::from_str(include_str!(
-        "../../tests/data/issue_3639_extruded_d_trace.record.json"
-    ))
-    .unwrap();
+    let record: solidcore_record::brep::Brep =
+        serde_json::from_str(include_str!("../../tests/data/issue_3639_extruded_d_trace.record.json")).unwrap();
     let (stock, _) = Body::from_record(&record, true).unwrap();
     let tool = make_cylinder([0.0, -6.0, -1.0], 2.0, 38.0).unwrap();
-    let body = crate::boolean::boolean(stock, tool, crate::BooleanOp::Subtract)
-        .unwrap()
-        .unwrap();
+    let body = crate::boolean::boolean(stock, tool, crate::BooleanOp::Subtract).unwrap().unwrap();
     let o = order(&body);
-    let flat = face(&body, &o, |bx| {
-        (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8
-    });
+    let flat = face(&body, &o, |bx| (bx.min().y - 11.0).abs() < 1e-8 && (bx.max().y - 11.0).abs() < 1e-8);
     let z = [0.0, 0.0, 1.0];
     let before = serde_json::to_vec(&body.to_record().unwrap().0).unwrap();
-    let err = super::draft(
-        &body,
-        &o,
-        &[flat],
-        [0.0, 0.0, 36.0],
-        z,
-        z,
-        20.0_f64.to_radians(),
-    )
-    .unwrap_err();
+    let err = super::draft(&body, &o, &[flat], [0.0, 0.0, 36.0], z, z, 20.0_f64.to_radians()).unwrap_err();
     assert!(
         matches!(err, Error::Refused { operation: "draft", reason }
             if reason.contains("could not be extended to close the opening")),
         "{err:?}"
     );
     assert!(body.is_manifold_solid().unwrap());
-    assert_eq!(
-        serde_json::to_vec(&body.to_record().unwrap().0).unwrap(),
-        before
-    );
+    assert_eq!(serde_json::to_vec(&body.to_record().unwrap().0).unwrap(), before);
 }
 
 /// Issue #32126: shelling an open box whose cavity is narrow relative to the box size
@@ -16293,54 +12053,14 @@ fn extruded_d_with_bore_reports_opening_and_rolls_back() {
 fn issue_32126_shell_open_narrow_cavity_on_large_block() {
     all_fixes();
     let cases = [
-        (
-            "60k far cavity 0.02",
-            [100_000.0, -200_000.0, 50_000.0],
-            [60_000.0, 40_000.0, 25_000.0],
-            0.02,
-        ),
-        (
-            "60k origin cavity 0.02",
-            [0.0, 0.0, 0.0],
-            [60_000.0, 40_000.0, 25_000.0],
-            0.02,
-        ),
-        (
-            "60k far cavity 0.03",
-            [100_000.0, -200_000.0, 50_000.0],
-            [60_000.0, 40_000.0, 25_000.0],
-            0.03,
-        ),
-        (
-            "60k origin cavity 0.03",
-            [0.0, 0.0, 0.0],
-            [60_000.0, 40_000.0, 25_000.0],
-            0.03,
-        ),
-        (
-            "60k far cavity 0.04",
-            [100_000.0, -200_000.0, 50_000.0],
-            [60_000.0, 40_000.0, 25_000.0],
-            0.04,
-        ),
-        (
-            "60k origin cavity 0.04",
-            [0.0, 0.0, 0.0],
-            [60_000.0, 40_000.0, 25_000.0],
-            0.04,
-        ),
-        (
-            "60k origin cavity 0.05",
-            [0.0, 0.0, 0.0],
-            [60_000.0, 40_000.0, 25_000.0],
-            0.05,
-        ),
-        (
-            "4k origin cavity 0.003",
-            [0.0, 0.0, 0.0],
-            [6_000.0, 4_000.0, 2_500.0],
-            0.003,
-        ),
+        ("60k far cavity 0.02", [100_000.0, -200_000.0, 50_000.0], [60_000.0, 40_000.0, 25_000.0], 0.02),
+        ("60k origin cavity 0.02", [0.0, 0.0, 0.0], [60_000.0, 40_000.0, 25_000.0], 0.02),
+        ("60k far cavity 0.03", [100_000.0, -200_000.0, 50_000.0], [60_000.0, 40_000.0, 25_000.0], 0.03),
+        ("60k origin cavity 0.03", [0.0, 0.0, 0.0], [60_000.0, 40_000.0, 25_000.0], 0.03),
+        ("60k far cavity 0.04", [100_000.0, -200_000.0, 50_000.0], [60_000.0, 40_000.0, 25_000.0], 0.04),
+        ("60k origin cavity 0.04", [0.0, 0.0, 0.0], [60_000.0, 40_000.0, 25_000.0], 0.04),
+        ("60k origin cavity 0.05", [0.0, 0.0, 0.0], [60_000.0, 40_000.0, 25_000.0], 0.05),
+        ("4k origin cavity 0.003", [0.0, 0.0, 0.0], [6_000.0, 4_000.0, 2_500.0], 0.003),
     ];
     let mut failures = Vec::new();
     for (label, corner, size, cavity) in cases {
@@ -16349,9 +12069,7 @@ fn issue_32126_shell_open_narrow_cavity_on_large_block() {
         let blk = make_box(corner, size).unwrap();
         let o = order(&blk);
         let top_z = corner[2] + c;
-        let top = face(&blk, &o, |bx| {
-            (bx.min().z - top_z).abs() < 1e-6 && (bx.max().z - top_z).abs() < 1e-6
-        });
+        let top = face(&blk, &o, |bx| (bx.min().z - top_z).abs() < 1e-6 && (bx.max().z - top_z).abs() < 1e-6);
         if let Err(e) = shell(&blk, &o, &[top], -t) {
             failures.push(format!("{label}: shell failed: {e}"));
             continue;
@@ -16370,19 +12088,10 @@ fn issue_32126_shell_open_narrow_cavity_on_large_block() {
         let got = volume(&blk);
         let got_cavity = full_vol - got;
         let tol = 1e-6 * want_cavity;
-        assert!(
-            want_cavity > tol,
-            "{label}: tolerance {tol} exceeds cavity {want_cavity}"
-        );
+        assert!(want_cavity > tol, "{label}: tolerance {tol} exceeds cavity {want_cavity}");
         if !got.is_finite() || (got_cavity - want_cavity).abs() > tol {
-            failures.push(format!(
-                "{label}: cavity {got_cavity} != {want_cavity} (tol {tol})"
-            ));
+            failures.push(format!("{label}: cavity {got_cavity} != {want_cavity} (tol {tol})"));
         }
     }
-    assert!(
-        failures.is_empty(),
-        "#32126 failures:\n{}",
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "#32126 failures:\n{}", failures.join("\n"));
 }

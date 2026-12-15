@@ -106,11 +106,7 @@ pub struct SweepMap {
 
 impl Default for SweepMap {
     fn default() -> Self {
-        Self {
-            a: [0.0, 0.0],
-            b: [1.0, 1.0],
-            swapped: false,
-        }
+        Self { a: [0.0, 0.0], b: [1.0, 1.0], swapped: false }
     }
 }
 
@@ -141,10 +137,7 @@ impl SweepDefinition {
                 knots(k, points.len(), budget)?;
                 super::points(points, budget)?;
             }
-            Curve::RationalSpline {
-                knots: k,
-                homogeneous,
-            } => {
+            Curve::RationalSpline { knots: k, homogeneous } => {
                 knots(k, homogeneous.len(), budget)?;
                 super::points(homogeneous, budget)?;
                 weights(homogeneous)?;
@@ -152,12 +145,7 @@ impl SweepDefinition {
             _ => return Err(Invalid("a sweep's profile is a spline")),
         }
         match &self.motion {
-            SweepMotion::Screw {
-                origin,
-                axis,
-                pitch,
-                law,
-            } => {
+            SweepMotion::Screw { origin, axis, pitch, law } => {
                 super::points(&[*origin, *axis], budget)?;
                 numbers([*pitch])?;
                 require(unit(*axis), "a sweep's axis is a unit vector")?;
@@ -172,18 +160,13 @@ impl SweepDefinition {
                 }
                 if let Some(l) = law {
                     require(
-                        !l.angles.is_empty()
-                            && l.angles.len() <= MAX_LAW
-                            && l.angles.len() == l.offsets.len(),
+                        !l.angles.is_empty() && l.angles.len() <= MAX_LAW && l.angles.len() == l.offsets.len(),
                         "a radial law has an offset at each of its angles",
                     )?;
                     budget.add(l.angles.len() + l.offsets.len())?;
                     super::points(&[l.direction], budget)?;
                     numbers(l.angles.iter().chain(&l.offsets).copied())?;
-                    require(
-                        l.angles.windows(2).all(|w| w.first() < w.get(1)),
-                        "a radial law's angles ascend strictly",
-                    )?;
+                    require(l.angles.windows(2).all(|w| w.first() < w.get(1)), "a radial law's angles ascend strictly")?;
                     require(
                         unit(l.direction) && dot(l.direction, *axis).abs() <= 1e-9,
                         "a radial law's direction is a unit vector square to the axis",
@@ -192,35 +175,18 @@ impl SweepDefinition {
             }
         }
         let n = self.stations.len();
-        require(
-            (2..=MAX_STATIONS).contains(&n),
-            "a sweep has two to MAX_STATIONS stations",
-        )?;
-        require(
-            self.half_angles.len() + 1 == n,
-            "a sweep has one half angle per span",
-        )?;
+        require((2..=MAX_STATIONS).contains(&n), "a sweep has two to MAX_STATIONS stations")?;
+        require(self.half_angles.len() + 1 == n, "a sweep has one half angle per span")?;
         budget.add(n + self.half_angles.len())?;
         numbers(self.stations.iter().copied())?;
+        require(self.stations.windows(2).all(|w| w.first() < w.get(1)), "a sweep's stations ascend strictly")?;
         require(
-            self.stations.windows(2).all(|w| w.first() < w.get(1)),
-            "a sweep's stations ascend strictly",
-        )?;
-        require(
-            self.half_angles
-                .iter()
-                .all(|&h| h > 0.0 && h <= MAX_HALF_ANGLE),
+            self.half_angles.iter().all(|&h| h > 0.0 && h <= MAX_HALF_ANGLE),
             "a sweep's spans turn more than nothing and at most an eighth of a turn",
         )?;
-        require(
-            self.bound.is_finite() && (0.0..=1e3).contains(&self.bound),
-            "a sweep's bound",
-        )?;
+        require(self.bound.is_finite() && (0.0..=1e3).contains(&self.bound), "a sweep's bound")?;
         let SweepMap { a, b, .. } = self.map;
         numbers(a.into_iter().chain(b))?;
-        require(
-            b.iter().all(|&x| x != 0.0),
-            "a sweep's map has non-zero scales",
-        )
+        require(b.iter().all(|&x| x != 0.0), "a sweep's map has non-zero scales")
     }
 }

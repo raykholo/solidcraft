@@ -30,12 +30,8 @@ pub fn blends_kept_apart(old: &[Aabb3], new: &[Aabb3], copies: &[Vec<Vec3>], tol
     // The copy each group lies near: one at most, and at least one.
     let mut owner: BTreeMap<usize, Option<usize>> = BTreeMap::new();
     for (b, group) in changed.iter().zip(groups.iter()) {
-        let near: BTreeSet<usize> = copies
-            .iter()
-            .enumerate()
-            .filter(|(_, picks)| picks.iter().any(|p| b.distance_to(*p) <= tol))
-            .map(|(c, _)| c)
-            .collect();
+        let near: BTreeSet<usize> =
+            copies.iter().enumerate().filter(|(_, picks)| picks.iter().any(|p| b.distance_to(*p) <= tol)).map(|(c, _)| c).collect();
         let slot = owner.entry(*group).or_insert(None);
         for c in near {
             match *slot {
@@ -127,10 +123,7 @@ mod tests {
     use super::*;
 
     fn cube(x: f64, y: f64, z: f64, size: f64) -> Aabb3 {
-        Aabb3 {
-            min: Vec3::new(x, y, z),
-            max: Vec3::new(x + size, y + size, z + size),
-        }
+        Aabb3 { min: Vec3::new(x, y, z), max: Vec3::new(x + size, y + size, z + size) }
     }
 
     /// The plate's top, unchanged, and two copies' rounds (two faces each), each about its own
@@ -139,28 +132,12 @@ mod tests {
     #[test]
     fn blends_about_their_own_picks_are_apart_and_meeting_ones_are_not() {
         let tol = 1e-6;
-        let top = Aabb3 {
-            min: Vec3::new(0.0, 0.0, 10.0),
-            max: Vec3::new(60.0, 20.0, 10.0),
-        };
+        let top = Aabb3 { min: Vec3::new(0.0, 0.0, 10.0), max: Vec3::new(60.0, 20.0, 10.0) };
         let old = [top];
-        let copies = vec![
-            vec![Vec3::new(11.0, 10.0, 10.0)],
-            vec![Vec3::new(23.0, 10.0, 10.0)],
-        ];
-        let apart = [
-            top,
-            cube(10.0, 9.0, 9.0, 2.0),
-            cube(10.5, 9.5, 9.0, 1.0),
-            cube(22.0, 9.0, 9.0, 2.0),
-        ];
+        let copies = vec![vec![Vec3::new(11.0, 10.0, 10.0)], vec![Vec3::new(23.0, 10.0, 10.0)]];
+        let apart = [top, cube(10.0, 9.0, 9.0, 2.0), cube(10.5, 9.5, 9.0, 1.0), cube(22.0, 9.0, 9.0, 2.0)];
         assert!(blends_kept_apart(&old, &apart, &copies, tol));
-        let meeting = [
-            top,
-            cube(10.0, 9.0, 9.0, 2.0),
-            cube(11.5, 9.0, 9.0, 11.0),
-            cube(22.0, 9.0, 9.0, 2.0),
-        ];
+        let meeting = [top, cube(10.0, 9.0, 9.0, 2.0), cube(11.5, 9.0, 9.0, 11.0), cube(22.0, 9.0, 9.0, 2.0)];
         assert!(!blends_kept_apart(&old, &meeting, &copies, tol));
     }
 

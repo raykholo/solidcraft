@@ -42,24 +42,22 @@ use solidcore::geom::a_object::BooleanOperation;
 use solidcore::geom::tol::are_same_to_tol;
 use solidcore::kernel::Kernel;
 use solidcore::query::api_queries::face_internal_point;
-use solidcore::topology::brep::p10::merge_curves_on_surface;
 use solidcore::topology::brep::p2::{is_manifold_solid, is_sheets};
-use solidcore::topology::brep::p3::{
-    brep_copy, brep_copy_mapped, edit_brep, with_kernel_callbacks,
-};
+use solidcore::topology::brep::p3::{brep_copy, brep_copy_mapped, edit_brep, with_kernel_callbacks};
 use solidcore::topology::brep::p5::remove_faces_notified;
+use solidcore::topology::brep::p10::merge_curves_on_surface;
 use solidcore::topology::face::p4 as face_p4;
 use solidcore::topology::proto_topology::p1::CopyBrepMap;
-use solidcore::topology::{edge, vertex, Brep, EdgeId, FaceId, NamingScheme, VertexId};
+use solidcore::topology::{Brep, EdgeId, FaceId, NamingScheme, VertexId, edge, vertex};
 use solidcore::{EntityRef, SolidError};
 
-use crate::body::{finish, finish_proved, Body, Expect};
+use crate::body::{Body, Expect, finish, finish_proved};
 use crate::error::status;
 use crate::history::{self, History, Made};
 use crate::order::{self, Order};
 use crate::session::{read_body, run_on, run_taking, with_body};
-use crate::split::{copies_of, curve_ref, MAX_FACES};
-use crate::sweep::{dropped_on, kernel_curves, tolerance_ok, Curve};
+use crate::split::{MAX_FACES, copies_of, curve_ref};
+use crate::sweep::{Curve, dropped_on, kernel_curves, tolerance_ok};
 use crate::{Error, Result};
 
 /// The most curves one cut takes.
@@ -79,8 +77,7 @@ const CURVE_LANDS_NOWHERE: &str = "a curve drops onto no face of the body";
 pub const SHEET_PICK_ON_A_CUT: &str = "a point to keep is on the cut between regions";
 
 /// Why [`trim_by_dropped_curves`] refuses a point that picks no one region.
-const PICK_ON_A_CUT: &str =
-    "a point to keep is as near one region as another (it lies on a cut line): pick inside the region to keep";
+const PICK_ON_A_CUT: &str = "a point to keep is as near one region as another (it lies on a cut line): pick inside the region to keep";
 
 /// A region a face was cut into: its face, as an index into the cut body's record (the
 /// [`Order`] [`Body::to_record`] gives), and a point inside it, on the face.
@@ -131,17 +128,9 @@ type Merged = (Vec<FaceId>, Vec<EdgeId>);
 /// `f` of `a`, a body being edited: [`Merged`], or [`Error::CurveDoesNotCut`] when they split
 /// nothing off the face or leave a curve hanging in it (`a` is then partly edited: the caller
 /// drops it or puts it back).
-fn merge_on(
-    k: &mut Kernel,
-    a: &mut Brep,
-    f: FaceId,
-    curves: &[KCurve],
-    tolerance: f64,
-) -> solidcore::Result<Result<Merged>> {
+fn merge_on(k: &mut Kernel, a: &mut Brep, f: FaceId, curves: &[KCurve], tolerance: f64) -> solidcore::Result<Result<Merged>> {
     // the face's own vertices: any other is one the curves made
-    let before: HashSet<VertexId> = face_p4::vertices(a, f, None, false, None)?
-        .into_iter()
-        .collect();
+    let before: HashSet<VertexId> = face_p4::vertices(a, f, None, false, None)?.into_iter().collect();
     // the merge's tolerance: the body's, the face's or the curves', whichever is largest (as
     // the kernel's project and trim takes it)
     let mut tol = a.tolerance();
@@ -158,9 +147,7 @@ fn merge_on(
     k.context.set_doing_boolean(true);
     // the edits notify through the kernel's callbacks with the body's own attributes, so what
     // an application attached to the face follows each piece
-    let merged = with_kernel_callbacks(k, a, |k, a, env| {
-        merge_curves_on_surface(k, a, env, &curve_ref, f, tol, curves, None, false)
-    });
+    let merged = with_kernel_callbacks(k, a, |k, a, env| merge_curves_on_surface(k, a, env, &curve_ref, f, tol, curves, None, false));
     a.set_editing_enabled(editing);
     k.context.set_doing_boolean(doing);
     a.refresh_cached_topology();
@@ -185,13 +172,7 @@ type Cut = (Brep, Vec<(FaceId, [f64; 3])>);
 
 /// The face cut along `curves` in a copy of the body ([`Cut`]), the face first, then those split
 /// off it in the order the merge made them.
-fn cut(
-    k: &mut Kernel,
-    body: &Body,
-    src: FaceId,
-    curves: &[Curve],
-    tolerance: f64,
-) -> solidcore::Result<Result<Cut>> {
+fn cut(k: &mut Kernel, body: &Body, src: FaceId, curves: &[Curve], tolerance: f64) -> solidcore::Result<Result<Cut>> {
     let curves = match kernel_curves(k, curves) {
         Ok(c) => c,
         Err(e) => return Ok(Err(e)),
@@ -204,8 +185,7 @@ fn cut(
             return Ok(Err(Error::Argument));
         }
         let (a, map) = brep_copy_mapped(k, &g)?;
-        let Some([f]) = face_copies(&map, &[src]).and_then(|v| <[FaceId; 1]>::try_from(v).ok())
-        else {
+        let Some([f]) = face_copies(&map, &[src]).and_then(|v| <[FaceId; 1]>::try_from(v).ok()) else {
             return Ok(Err(Error::Argument));
         };
         (a, f)
@@ -240,20 +220,12 @@ fn cut(
 ///   reaches neither the face's boundary nor another curve), or curves that split nothing;
 /// - [`Error::Exception`]: a region the cut body's record does not list;
 /// - the kernel's errors, and those of [`Body::to_record`].
-pub fn split_face_by_curves(
-    body: &Body,
-    order: &Order,
-    face: usize,
-    curves: &[Curve],
-    tolerance: f64,
-) -> Result<(Body, Vec<Region>)> {
+pub fn split_face_by_curves(body: &Body, order: &Order, face: usize, curves: &[Curve], tolerance: f64) -> Result<(Body, Vec<Region>)> {
     if curves.is_empty() || curves.len() > MAX_CURVES || !tolerance_ok(tolerance) {
         return Err(Error::Argument);
     }
     let src = order::face(order, face)?;
-    let (b, inside) = run_on("split_face_by_curves", &[("brep", body)], |k| {
-        cut(k, body, src, curves, tolerance)
-    })??;
+    let (b, inside) = run_on("split_face_by_curves", &[("brep", body)], |k| cut(k, body, src, curves, tolerance))??;
     let b = Body::new(b);
     // the regions by their record indices, as the application names faces
     let (_, named) = b.to_record()?;
@@ -280,12 +252,7 @@ pub fn split_face_by_curves(
 /// [`Error::Argument`] for the same operand twice or an operand that is not one or more sheets
 /// (nor, with `closed`, a closed manifold body); [`Error::CurveDoesNotCut`] when no common edge
 /// separates two regions; the kernel's errors.
-fn sheet_regions(
-    name: &'static str,
-    body: &Body,
-    sheet: &Body,
-    closed: bool,
-) -> Result<(Body, Order, Vec<usize>, f64)> {
+fn sheet_regions(name: &'static str, body: &Body, sheet: &Body, closed: bool) -> Result<(Body, Order, Vec<usize>, f64)> {
     fn root(region: &[usize], mut i: usize) -> Result<usize> {
         for _ in 0..=region.len() {
             let next = *region.get(i).ok_or(Error::Exception)?;
@@ -340,9 +307,7 @@ fn sheet_regions(
             *region.get_mut(a.max(b)).ok_or(Error::Exception)? = a.min(b);
         }
     }
-    let region = (0..region.len())
-        .map(|i| root(&region, i))
-        .collect::<Result<Vec<_>>>()?;
+    let region = (0..region.len()).map(|i| root(&region, i)).collect::<Result<Vec<_>>>()?;
     let mut separated = false;
     for (edge, id) in record.edges.iter().zip(&order.edges) {
         if !common.contains(id) {
@@ -350,11 +315,7 @@ fn sheet_regions(
         }
         if let Some(first) = edge.uses.first() {
             let first = region.get(first.face as usize).ok_or(Error::Exception)?;
-            separated |= edge
-                .uses
-                .iter()
-                .skip(1)
-                .any(|u| region.get(u.face as usize) != Some(first));
+            separated |= edge.uses.iter().skip(1).any(|u| region.get(u.face as usize) != Some(first));
         }
     }
     if !separated {
@@ -376,10 +337,7 @@ fn sheet_regions(
 /// intersection does not separate the target; [`Error::Unsupported`] for an ambiguous pick;
 /// the kernel's errors.
 pub fn trim_sheet(body: &Body, sheet: &Body, points: &[[f64; 3]]) -> Result<Body> {
-    if points.is_empty()
-        || points.len() > MAX_REGION_PICKS
-        || points.iter().flatten().any(|x| !x.is_finite())
-    {
+    if points.is_empty() || points.len() > MAX_REGION_PICKS || points.iter().flatten().any(|x| !x.is_finite()) {
         return Err(Error::Argument);
     }
     let (cut, order, region, tolerance) = sheet_regions("trim_sheet", body, sheet, false)?;
@@ -391,13 +349,8 @@ pub fn trim_sheet(body: &Body, sheet: &Body, points: &[[f64; 3]]) -> Result<Body
     // Thus storage is bounded by the picks, not the product of picks and regions.
     let mut distances: Vec<Vec<(usize, f64)>> = points.iter().map(|_| Vec::new()).collect();
     for (face, &r) in region.iter().enumerate() {
-        for (row, distance) in distances
-            .iter_mut()
-            .zip(cut.face_distances(&order, face, points)?)
-        {
-            let distance = distance.ok_or(Error::Unsupported(
-                "a trim region has no exact nearest point",
-            ))?;
+        for (row, distance) in distances.iter_mut().zip(cut.face_distances(&order, face, points)?) {
+            let distance = distance.ok_or(Error::Unsupported("a trim region has no exact nearest point"))?;
             if !distance.is_finite() {
                 return Err(Error::Unsupported("a trim region's distance is not finite"));
             }
@@ -413,24 +366,13 @@ pub fn trim_sheet(body: &Body, sheet: &Body, points: &[[f64; 3]]) -> Result<Body
     let mut kept = Vec::new();
     for row in distances {
         let &(r, nearest) = row.first().ok_or(Error::Argument)?;
-        if row
-            .get(1)
-            .is_some_and(|(_, second)| are_same_to_tol(*second, nearest, tolerance))
-        {
+        if row.get(1).is_some_and(|(_, second)| are_same_to_tol(*second, nearest, tolerance)) {
             return Err(Error::Unsupported(SHEET_PICK_ON_A_CUT));
         }
         kept.push(r);
     }
-    let dropped: Vec<usize> = region
-        .iter()
-        .enumerate()
-        .filter_map(|(f, r)| (!kept.contains(r)).then_some(f))
-        .collect();
-    if dropped.is_empty() {
-        Ok(cut)
-    } else {
-        remove_faces(&cut, &order, &dropped)
-    }
+    let dropped: Vec<usize> = region.iter().enumerate().filter_map(|(f, r)| (!kept.contains(r)).then_some(f)).collect();
+    if dropped.is_empty() { Ok(cut) } else { remove_faces(&cut, &order, &dropped) }
 }
 
 /// Sheet `body` split by the complete bounded cutting `sheet` into its connected regions, each
@@ -455,11 +397,7 @@ pub fn split_sheet(body: &Body, sheet: &Body) -> Result<Vec<Body>> {
     roots
         .iter()
         .map(|r| {
-            let others: Vec<usize> = region
-                .iter()
-                .enumerate()
-                .filter_map(|(f, x)| (x != r).then_some(f))
-                .collect();
+            let others: Vec<usize> = region.iter().enumerate().filter_map(|(f, x)| (x != r).then_some(f)).collect();
             remove_faces(&cut, &order, &others)
         })
         .collect()
@@ -495,16 +433,8 @@ type DroppedCut = (Brep, Vec<EdgeId>, f64);
 ///   round), a point as near one region as another (on a cut line), or one whose distance to a
 ///   face the kernel does not answer;
 /// - the kernel's errors, and those of [`Body::to_record`] and [`remove_faces`].
-pub fn trim_by_dropped_curves(
-    body: &Body,
-    chains: &[Vec<Curve>],
-    points: &[[f64; 3]],
-    tolerance: f64,
-) -> Result<Body> {
-    let curves = chains
-        .iter()
-        .map(Vec::len)
-        .fold(0usize, usize::saturating_add);
+pub fn trim_by_dropped_curves(body: &Body, chains: &[Vec<Curve>], points: &[[f64; 3]], tolerance: f64) -> Result<Body> {
+    let curves = chains.iter().map(Vec::len).fold(0usize, usize::saturating_add);
     if chains.is_empty()
         || chains.iter().any(Vec::is_empty)
         || curves > MAX_CURVES
@@ -515,9 +445,7 @@ pub fn trim_by_dropped_curves(
     {
         return Err(Error::Argument);
     }
-    let (cut, lines, pick_tolerance) = run_on("trim_by_dropped_curves", &[("brep", body)], |k| {
-        cut_dropped(k, body, chains, tolerance)
-    })??;
+    let (cut, lines, pick_tolerance) = run_on("trim_by_dropped_curves", &[("brep", body)], |k| cut_dropped(k, body, chains, tolerance))??;
     let lines: HashSet<EdgeId> = lines.into_iter().collect();
     keep_picked(Body::new(cut), &lines, points, pick_tolerance)
 }
@@ -526,12 +454,7 @@ pub fn trim_by_dropped_curves(
 /// each chain dropped onto it, a face (or a piece of one) a chain bounds nothing on put back as
 /// it was. The copy's own edges are tagged first ([`history::tag_edges`]); the cut lines are
 /// the edges without the tag once every chain is merged, and the tags are then removed.
-fn cut_dropped(
-    k: &mut Kernel,
-    body: &Body,
-    chains: &[Vec<Curve>],
-    tolerance: f64,
-) -> solidcore::Result<Result<DroppedCut>> {
+fn cut_dropped(k: &mut Kernel, body: &Body, chains: &[Vec<Curve>], tolerance: f64) -> solidcore::Result<Result<DroppedCut>> {
     let mut given = Vec::new();
     for chain in chains {
         match kernel_curves(k, chain) {
@@ -567,9 +490,7 @@ fn cut_dropped(
         }
         // the face and the pieces cut off it so far; the chains still to cut it
         let mut pieces = vec![f];
-        let mut waiting: Vec<usize> = (0..drops.len())
-            .filter(|&c| drops.get(c).is_some_and(|d| !d.is_empty()))
-            .collect();
+        let mut waiting: Vec<usize> = (0..drops.len()).filter(|&c| drops.get(c).is_some_and(|d| !d.is_empty())).collect();
         // A chain that ends on another chain's line cuts only after that chain: the chains
         // that cut nothing are tried again while a pass still cuts with one of them.
         loop {
@@ -580,10 +501,7 @@ fn cut_dropped(
                 };
                 let mut cut_here = false;
                 for g in pieces.clone() {
-                    let merged = a.with_rollback(
-                        |a| merge_on(k, a, g, dropped, tolerance),
-                        |r| matches!(r, Ok(Ok(_))),
-                    )?;
+                    let merged = a.with_rollback(|a| merge_on(k, a, g, dropped, tolerance), |r| matches!(r, Ok(Ok(_))))?;
                     match merged {
                         Ok((made, _)) => {
                             pieces.extend(made);
@@ -640,12 +558,7 @@ fn region_of(joined: &[usize], mut i: usize) -> usize {
 /// not in `lines` (the cut lines) are in one region; a point picks the region of the face
 /// nearest it. A point whose two nearest regions are the same distance away within `tolerance`
 /// picks neither: refused.
-fn keep_picked(
-    cut: Body,
-    lines: &HashSet<EdgeId>,
-    points: &[[f64; 3]],
-    tolerance: f64,
-) -> Result<Body> {
+fn keep_picked(cut: Body, lines: &HashSet<EdgeId>, points: &[[f64; 3]], tolerance: f64) -> Result<Body> {
     let (record, order) = cut.to_record()?;
     let mut joined: Vec<usize> = (0..record.faces.len()).collect();
     for (e, id) in record.edges.iter().zip(&order.edges) {
@@ -670,9 +583,7 @@ fn keep_picked(
         let distances = cut.face_distances(&order, face, points)?;
         for (row, d) in nearest.iter_mut().zip(distances) {
             let Some(d) = d.filter(|d| d.is_finite()) else {
-                return Err(Error::Unsupported(
-                    "the distance from a point to keep to a face of the cut body has no answer",
-                ));
+                return Err(Error::Unsupported("the distance from a point to keep to a face of the cut body has no answer"));
             };
             let least = row.entry(region).or_insert(d);
             if d < *least {
@@ -687,19 +598,12 @@ fn keep_picked(
         let Some(&(least, region)) = by_distance.first() else {
             return Err(Error::Exception);
         };
-        if by_distance
-            .get(1)
-            .is_some_and(|(next, _)| are_same_to_tol(*next, least, tolerance))
-        {
+        if by_distance.get(1).is_some_and(|(next, _)| are_same_to_tol(*next, least, tolerance)) {
             return Err(Error::Unsupported(PICK_ON_A_CUT));
         }
         kept.insert(region);
     }
-    let dropped: Vec<usize> = regions
-        .iter()
-        .enumerate()
-        .filter_map(|(face, region)| (!kept.contains(region)).then_some(face))
-        .collect();
+    let dropped: Vec<usize> = regions.iter().enumerate().filter_map(|(face, region)| (!kept.contains(region)).then_some(face)).collect();
     if dropped.is_empty() {
         // every region is picked: the cut body as it is
         return Ok(cut);
@@ -713,11 +617,7 @@ fn keep_picked(
 ///
 /// # Errors
 /// Invalid face indices, a refused extension or a result that is not a closed solid.
-pub fn remove_feature_with_crossing_patches(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-) -> Result<Option<(Body, History)>> {
+pub fn remove_feature_with_crossing_patches(body: &Body, order: &Order, faces: &[usize]) -> Result<Option<(Body, History)>> {
     remove_extended_feature(body, order, faces, true, None)
 }
 
@@ -730,11 +630,7 @@ pub fn remove_feature_with_crossing_patches(
 ///
 /// # Errors
 /// As [`remove_feature_with_crossing_patches`].
-pub fn remove_extending_neighbours(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-) -> Result<Option<(Body, History)>> {
+pub fn remove_extending_neighbours(body: &Body, order: &Order, faces: &[usize]) -> Result<Option<(Body, History)>> {
     remove_extended_feature(body, order, faces, false, None)
 }
 
@@ -747,12 +643,7 @@ pub fn remove_extending_neighbours(
 /// # Errors
 /// [`Error::Argument`] for a distance not finite and positive; as
 /// [`remove_extending_neighbours`] otherwise.
-pub fn remove_extending_neighbours_by(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-    distance: f64,
-) -> Result<Option<(Body, History)>> {
+pub fn remove_extending_neighbours_by(body: &Body, order: &Order, faces: &[usize], distance: f64) -> Result<Option<(Body, History)>> {
     if !(distance.is_finite() && distance > 0.0) {
         return Err(Error::Argument);
     }
@@ -798,11 +689,7 @@ pub fn remove_extending_neighbours_capping_round_ends(
 ///
 /// # Errors
 /// [`Error::Cancelled`] when the work is cancelled; the error of the body's box.
-pub fn remove_extending_neighbours_retrying(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-) -> Result<Option<(Body, History)>> {
+pub fn remove_extending_neighbours_retrying(body: &Body, order: &Order, faces: &[usize]) -> Result<Option<(Body, History)>> {
     let passed_over = |e: Error| match e {
         Error::Cancelled => Err(e),
         _ if crate::cancel::is_cancelled() => Err(Error::Cancelled),
@@ -811,13 +698,9 @@ pub fn remove_extending_neighbours_retrying(
     if let Some(removed) = remove_extending_neighbours(body, order, faces).or_else(passed_over)? {
         return Ok(Some(removed));
     }
-    let shorter = read_body("remove_extending_neighbours_retrying", body, |k, b| {
-        solidcore::blend::feature_executive::shorter_ext_dists(k, b)
-    })?;
+    let shorter = read_body("remove_extending_neighbours_retrying", body, |k, b| solidcore::blend::feature_executive::shorter_ext_dists(k, b))?;
     for d in shorter {
-        if let Some(removed) =
-            remove_extending_neighbours_by(body, order, faces, d).or_else(passed_over)?
-        {
+        if let Some(removed) = remove_extending_neighbours_by(body, order, faces, d).or_else(passed_over)? {
             return Ok(Some(removed));
         }
     }
@@ -860,42 +743,22 @@ fn remove_extended_feature_capped(
     let caps = caps
         .iter()
         .map(|c| {
-            let i = order
-                .faces
-                .iter()
-                .position(|&f| f == c.face)
-                .ok_or(Error::Argument)?;
-            Ok(EndCap {
-                face: order::face(&mapped, i)?,
-                ..*c
-            })
+            let i = order.faces.iter().position(|&f| f == c.face).ok_or(Error::Argument)?;
+            Ok(EndCap { face: order::face(&mapped, i)?, ..*c })
         })
         .collect::<Result<Vec<_>>>()?;
-    let picked = faces
-        .iter()
-        .map(|&i| order::face(&mapped, i))
-        .collect::<Result<Vec<_>>>()?;
+    let picked = faces.iter().map(|&i| order::face(&mapped, i)).collect::<Result<Vec<_>>>()?;
     let selection: HashSet<_> = picked.iter().copied().collect();
     if selection.len() != picked.len() {
         return Err(Error::Argument);
     }
-    let operation = if crossing_pair {
-        "remove_feature_with_crossing_patches"
-    } else {
-        "remove_extending_neighbours"
-    };
+    let operation = if crossing_pair { "remove_feature_with_crossing_patches" } else { "remove_extending_neighbours" };
     let boundary_count = if crossing_pair { 2 } else { 1 };
     let mut trimmed = false;
     let history = history::recorded(&result, &mapped, Made::Plain, || {
         trimmed = with_body(operation, &result, |k, b| {
             let mut executive = FeatureExecutive::new(k, b)?;
-            let Some(i) = executive.add_feature(
-                k,
-                &picked,
-                RebuildBrepType::ExtendSurface,
-                RebuildBrepType::FromOtherBrep,
-            )?
-            else {
+            let Some(i) = executive.add_feature(k, &picked, RebuildBrepType::ExtendSurface, RebuildBrepType::FromOtherBrep)? else {
                 return Ok(false);
             };
             // add_feature starts at the first face. A second disconnected selection
@@ -916,21 +779,13 @@ fn remove_extended_feature_capped(
                 return Ok(false);
             }
             if crossing_pair {
-                return Ok(executive
-                    .features()
-                    .get(i)
-                    .is_some_and(|feature| feature.trimmed_crossing_base_patches));
+                return Ok(executive.features().get(i).is_some_and(|feature| feature.trimmed_crossing_base_patches));
             }
             drop(executive);
             // The extensions can leave their attachment edges as seams on the
             // original supports. Remove only joins between a patch and an old face.
             let original: HashSet<_> = mapped.faces.iter().copied().collect();
-            let patches: Vec<_> = b
-                .face_list()
-                .iter()
-                .copied()
-                .filter(|face| !original.contains(face))
-                .collect();
+            let patches: Vec<_> = b.face_list().iter().copied().filter(|face| !original.contains(face)).collect();
             solidcore::blend::feature_executive::remove_patch_rims(k, b, &mapped.faces, &patches)?;
             Ok(true)
         })?;
@@ -940,9 +795,7 @@ fn remove_extended_feature_capped(
         return Ok(None);
     }
     // Recording materializes UV trims. Check the solid the caller will receive.
-    let (solid, proof) = run_taking("finish_crossing_patches", &[("brep", &result)], |k| {
-        finish_proved(k, result.take_held().0, Expect::SOLID)
-    })??;
+    let (solid, proof) = run_taking("finish_crossing_patches", &[("brep", &result)], |k| finish_proved(k, result.take_held().0, Expect::SOLID))??;
     Ok(Some((Body::held(solid, proof), history)))
 }
 
@@ -957,10 +810,7 @@ fn remove_extended_feature_capped(
 /// - the kernel's errors.
 pub fn remove_faces(body: &Body, order: &Order, faces: &[usize]) -> Result<Body> {
     validate_face_indices(order, faces)?;
-    let picked = faces
-        .iter()
-        .map(|&i| order::face(order, i))
-        .collect::<Result<Vec<_>>>()?;
+    let picked = faces.iter().map(|&i| order::face(order, i)).collect::<Result<Vec<_>>>()?;
     let left = run_on("remove_faces", &[("brep", body)], |k| {
         // the record's faces are the body's own: looked up in it, then mapped to their copies
         let (mut a, picked) = {
@@ -992,10 +842,7 @@ fn validate_face_indices(order: &Order, faces: &[usize]) -> Result<()> {
         return Err(Error::Argument);
     }
     let mut seen = HashSet::new();
-    if faces
-        .iter()
-        .any(|&i| i >= order.faces.len() || !seen.insert(i))
-    {
+    if faces.iter().any(|&i| i >= order.faces.len() || !seen.insert(i)) {
         return Err(Error::Argument);
     }
     Ok(())
@@ -1009,30 +856,19 @@ fn validate_face_indices(order: &Order, faces: &[usize]) -> Result<()> {
 /// # Errors
 /// Invalid face indices or repeated picks, the kernel's construction errors, or a result
 /// that is not a valid outward solid.
-pub fn remove_ring_groove(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-) -> Result<Option<(Body, History)>> {
+pub fn remove_ring_groove(body: &Body, order: &Order, faces: &[usize]) -> Result<Option<(Body, History)>> {
     validate_face_indices(order, faces)?;
     let (result, mapped) = body.copy_with_order(order)?;
-    let picked = faces
-        .iter()
-        .map(|&i| order::face(&mapped, i))
-        .collect::<Result<Vec<_>>>()?;
+    let picked = faces.iter().map(|&i| order::face(&mapped, i)).collect::<Result<Vec<_>>>()?;
     let history = history::recorded_if_changed(&result, &mapped, Made::Plain, || {
-        with_body("remove_ring_groove", &result, |k, b| {
-            remove_selected_ring(k, b, &picked)
-        })
+        with_body("remove_ring_groove", &result, |k, b| remove_selected_ring(k, b, &picked))
     })?;
     let Some(history) = history else {
         return Ok(None);
     };
     // Recording materializes missing UV trims and clears the history tags.
     // Prove the resulting B-rep after those edits and return it with that proof.
-    let (solid, proof) = run_taking("finish_ring_groove", &[("brep", &result)], |k| {
-        finish_proved(k, result.take_held().0, Expect::SOLID)
-    })??;
+    let (solid, proof) = run_taking("finish_ring_groove", &[("brep", &result)], |k| finish_proved(k, result.take_held().0, Expect::SOLID))??;
     Ok(Some((Body::held(solid, proof), history)))
 }
 
@@ -1050,49 +886,26 @@ const MAX_EDGE_CUTS: usize = 4096;
 /// # Errors
 /// [`Error::Argument`] for no cuts, more than [`MAX_EDGE_CUTS`], an edge index past the edges
 /// or a point that is not finite; the kernel's edit, or a result that is not a valid solid.
-pub fn split_edges_at(
-    body: &Body,
-    order: &Order,
-    cuts: &[(usize, [f64; 3])],
-) -> Result<Option<(Body, History)>> {
-    if cuts.is_empty()
-        || cuts.len() > MAX_EDGE_CUTS
-        || cuts
-            .iter()
-            .any(|(i, p)| *i >= order.edges.len() || p.iter().any(|x| !x.is_finite()))
-    {
+pub fn split_edges_at(body: &Body, order: &Order, cuts: &[(usize, [f64; 3])]) -> Result<Option<(Body, History)>> {
+    if cuts.is_empty() || cuts.len() > MAX_EDGE_CUTS || cuts.iter().any(|(i, p)| *i >= order.edges.len() || p.iter().any(|x| !x.is_finite())) {
         return Err(Error::Argument);
     }
     let (result, mapped) = body.copy_with_order(order)?;
-    let picked = cuts
-        .iter()
-        .map(|&(i, [x, y, z])| {
-            Ok((
-                order::edge(&mapped, i)?,
-                solidcore::math::Point3::new(x, y, z),
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let history = history::recorded_if_changed(&result, &mapped, Made::Plain, || {
-        with_body("split_edges_at", &result, |k, b| cut_edges(k, b, &picked))
-    })?;
+    let picked =
+        cuts.iter().map(|&(i, [x, y, z])| Ok((order::edge(&mapped, i)?, solidcore::math::Point3::new(x, y, z)))).collect::<Result<Vec<_>>>()?;
+    let history =
+        history::recorded_if_changed(&result, &mapped, Made::Plain, || with_body("split_edges_at", &result, |k, b| cut_edges(k, b, &picked)))?;
     let Some(history) = history else {
         return Ok(None);
     };
-    let (solid, proof) = run_taking("finish_split_edges", &[("brep", &result)], |k| {
-        finish_proved(k, result.take_held().0, Expect::SOLID)
-    })??;
+    let (solid, proof) = run_taking("finish_split_edges", &[("brep", &result)], |k| finish_proved(k, result.take_held().0, Expect::SOLID))??;
     Ok(Some((Body::held(solid, proof), history)))
 }
 
 /// [`split_edges_at`]'s edit: each edge of `cuts` cut at its point, on the piece of it the point
 /// lies on, strictly inside that piece (its ends' points more than the piece's tolerance away).
 /// Whether any cut was made.
-fn cut_edges(
-    k: &mut Kernel,
-    b: &mut Brep,
-    cuts: &[(EdgeId, solidcore::math::Point3)],
-) -> solidcore::Result<bool> {
+fn cut_edges(k: &mut Kernel, b: &mut Brep, cuts: &[(EdgeId, solidcore::math::Point3)]) -> solidcore::Result<bool> {
     // each edge given and the pieces the cuts so far made of it
     let mut pieces: BTreeMap<EdgeId, Vec<EdgeId>> = BTreeMap::new();
     let mut made = false;
@@ -1110,13 +923,7 @@ fn cut_edges(
                 let (s, z) = edge::start_end_vertices(b, x)?;
                 let mut off_ends = true;
                 for v in [s, z].into_iter().flatten() {
-                    off_ends &= solidcore::query::vertex_meet::points_meet(
-                        vertex::point(b, v)?,
-                        tol,
-                        p,
-                        0.0,
-                    )
-                    .is_none();
+                    off_ends &= solidcore::query::vertex_meet::points_meet(vertex::point(b, v)?, tol, p, 0.0).is_none();
                 }
                 if c.distance <= tol && off_ends && best.is_none_or(|(_, _, d)| c.distance < d) {
                     best = Some((x, c.parameter, c.distance));
@@ -1125,9 +932,7 @@ fn cut_edges(
             let Some((x, t, _)) = best else {
                 continue;
             };
-            let out = with_kernel_callbacks(k, b, |k, b, env| {
-                solidcore::topology::brep::p9::make_vertex_split_edge(k, b, x, t, env, &curve_ref)
-            })?;
+            let out = with_kernel_callbacks(k, b, |k, b, env| solidcore::topology::brep::p9::make_vertex_split_edge(k, b, x, t, env, &curve_ref))?;
             b.refresh_cached_topology();
             if let (true, Some(two)) = (out.split, out.edges) {
                 if let Some(list) = pieces.get_mut(&e) {
@@ -1148,45 +953,25 @@ fn cut_edges(
 }
 
 /// Try an annular closure on the selected faces of the copy.
-pub(crate) fn remove_selected_ring(
-    k: &mut Kernel,
-    b: &mut Brep,
-    picked: &[FaceId],
-) -> solidcore::Result<bool> {
+pub(crate) fn remove_selected_ring(k: &mut Kernel, b: &mut Brep, picked: &[FaceId]) -> solidcore::Result<bool> {
     match recognize_ring_groove(k, b, picked) {
         Ok(Some(mut groove)) => Ok(groove.do_defeature(k)?.is_empty()),
-        Err(e)
-            if e.is_unported_or_cancelled()
-                || matches!(e, SolidError::PreparationRequired { .. }) =>
-        {
-            Err(e)
-        }
+        Err(e) if e.is_unported_or_cancelled() || matches!(e, SolidError::PreparationRequired { .. }) => Err(e),
         // A failed probe says nothing about whether an ordinary fillet chain can come off.
         Ok(None) | Err(_) => Ok(false),
     }
 }
 
-fn recognize_ring_groove<'a>(
-    k: &mut Kernel,
-    b: &'a mut Brep,
-    picked: &[FaceId],
-) -> solidcore::Result<Option<FeatureExecutive<'a>>> {
+fn recognize_ring_groove<'a>(k: &mut Kernel, b: &'a mut Brep, picked: &[FaceId]) -> solidcore::Result<Option<FeatureExecutive<'a>>> {
     let mut feature = FeatureExecutive::new(k, b)?;
-    let Some(i) = feature.add_feature(
-        k,
-        picked,
-        RebuildBrepType::ExtendSurface,
-        RebuildBrepType::FromOtherBrep,
-    )?
-    else {
+    let Some(i) = feature.add_feature(k, picked, RebuildBrepType::ExtendSurface, RebuildBrepType::FromOtherBrep)? else {
         return Ok(None);
     };
     let selection: HashSet<_> = picked.iter().copied().collect();
     // add_feature partitions from the first selected face. Never accept a subset
     // of a disconnected selection as the requested groove.
-    if !feature.features().get(i).is_some_and(|f| {
-        f.faces.len() == selection.len() && f.faces.iter().all(|face| selection.contains(face))
-    }) || feature.annular_supports(k, i)?.is_none()
+    if !feature.features().get(i).is_some_and(|f| f.faces.len() == selection.len() && f.faces.iter().all(|face| selection.contains(face)))
+        || feature.annular_supports(k, i)?.is_none()
     {
         return Ok(None);
     }

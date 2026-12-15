@@ -5,7 +5,7 @@ use solidcore_convert::{record_vec3, vec3};
 use solidcore_record::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use kernel::{WeightError, MAX_WEIGHT_POINTS};
+pub use kernel::{MAX_WEIGHT_POINTS, WeightError};
 
 /// Translate a Form point by a weighted displacement.
 pub fn translate(point: Vec3, delta: Vec3, weight: f64) -> Vec3 {
@@ -19,35 +19,12 @@ pub fn rotate(point: Vec3, pivot: Vec3, axis: Vec3, angle: f64, weight: f64) -> 
 
 /// Scale a Form point in its orthonormal frame.
 pub fn scale(point: Vec3, pivot: Vec3, basis: [Vec3; 3], factors: [f64; 3], weight: f64) -> Vec3 {
-    record_vec3(kernel::scale(
-        vec3(point),
-        vec3(pivot),
-        basis.map(vec3),
-        factors,
-        weight,
-    ))
+    record_vec3(kernel::scale(vec3(point), vec3(pivot), basis.map(vec3), factors, weight))
 }
 
 /// Apply the numeric Form transform in a single frame.
-pub fn numeric(
-    point: Vec3,
-    pivot: Vec3,
-    basis: [Vec3; 3],
-    lengths: [f64; 3],
-    angles: [f64; 3],
-    factors: [f64; 3],
-    weight: f64,
-) -> Option<Vec3> {
-    kernel::numeric(
-        vec3(point),
-        vec3(pivot),
-        basis.map(vec3),
-        lengths,
-        angles,
-        factors,
-        weight,
-    )
-    .map(record_vec3)
+pub fn numeric(point: Vec3, pivot: Vec3, basis: [Vec3; 3], lengths: [f64; 3], angles: [f64; 3], factors: [f64; 3], weight: f64) -> Option<Vec3> {
+    kernel::numeric(vec3(point), vec3(pivot), basis.map(vec3), lengths, angles, factors, weight).map(record_vec3)
 }
 
 /// Use the same oriented scale factors for the transform and its feedback.

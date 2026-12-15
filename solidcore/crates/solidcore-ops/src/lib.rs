@@ -168,6 +168,33 @@ pub mod wall_scan;
 #[cfg(test)]
 mod wall_scan_tests;
 
+pub use blend::BandRoom;
+pub use blend::Blend;
+pub use blend::BlendOptions;
+pub use blend::Blended;
+pub use blend::Carried;
+pub use blend::CarriedFace;
+pub use blend::CarriedLoop;
+pub use blend::CarryOnBool;
+pub use blend::CarryOnOps;
+pub use blend::ChamferCorner;
+pub use blend::ChamferSecond;
+pub use blend::Corners;
+pub use blend::EdgeOverflow;
+pub use blend::EdgeTurn;
+pub use blend::EndRoom;
+pub use blend::FIT_CANDIDATES;
+pub use blend::FillPastRim;
+pub use blend::FitRefusal;
+pub use blend::FitSearch;
+pub use blend::Hole;
+pub use blend::HoleEdge;
+pub use blend::RimBound;
+pub use blend::Room;
+pub use blend::SetBack;
+pub use blend::StepCause;
+pub use blend::StepFailure;
+pub use blend::Turn;
 pub use blend::band_room;
 pub use blend::blend;
 pub use blend::blend_ordered;
@@ -206,33 +233,9 @@ pub use blend::rolled_off_other_face;
 pub use blend::tangent_chain;
 pub use blend::tangent_chain_with;
 pub use blend::with_estimated_sizes;
-pub use blend::BandRoom;
-pub use blend::Blend;
-pub use blend::BlendOptions;
-pub use blend::Blended;
-pub use blend::Carried;
-pub use blend::CarriedFace;
-pub use blend::CarriedLoop;
-pub use blend::CarryOnBool;
-pub use blend::CarryOnOps;
-pub use blend::ChamferCorner;
-pub use blend::ChamferSecond;
-pub use blend::Corners;
-pub use blend::EdgeOverflow;
-pub use blend::EdgeTurn;
-pub use blend::EndRoom;
-pub use blend::FillPastRim;
-pub use blend::FitRefusal;
-pub use blend::FitSearch;
-pub use blend::Hole;
-pub use blend::HoleEdge;
-pub use blend::RimBound;
-pub use blend::Room;
-pub use blend::SetBack;
-pub use blend::StepCause;
-pub use blend::StepFailure;
-pub use blend::Turn;
-pub use blend::FIT_CANDIDATES;
+pub use body::Body;
+pub use body::Contract;
+pub use body::TurnedOver;
 pub use body::backward_sheet_faces;
 pub use body::make_box;
 pub use body::make_cone;
@@ -240,14 +243,11 @@ pub use body::make_cylinder;
 pub use body::make_sphere;
 pub use body::make_torus;
 pub use body::make_wedge;
-pub use body::Body;
-pub use body::Contract;
-pub use body::TurnedOver;
 pub use boolean::BooleanOp;
 pub use check::CheckLevel;
 pub use check::CheckReport;
-pub use contact::flush_contact_points;
 pub use contact::Gap;
+pub use contact::flush_contact_points;
 pub use error::Error;
 pub use error::ErrorClass;
 pub use error::FailureCode;
@@ -262,16 +262,9 @@ pub use error::Unblendable;
 pub use error::Unsoundness;
 pub use faceted::faceted_volume;
 pub use foot_blend::foot_blend_body;
-pub use measure::centroid_and_mean_radius;
-pub use measure::distance_across_surface;
-pub use measure::nearer_line_meeting;
-pub use measure::point_along_line;
-pub use measure::point_displacement;
-pub use measure::point_distance;
-pub use measure::points_meet;
-pub use measure::unit_direction;
 pub use measure::ClassifiedPoint;
 pub use measure::Distance;
+pub use measure::EDGE_POINTS_MAX;
 pub use measure::EdgeCurve;
 pub use measure::EdgePoint;
 pub use measure::EdgeRayPoint;
@@ -290,7 +283,14 @@ pub use measure::RayEntity;
 pub use measure::RayHit;
 pub use measure::RimCircle;
 pub use measure::SquareFaceLevel;
-pub use measure::EDGE_POINTS_MAX;
+pub use measure::centroid_and_mean_radius;
+pub use measure::distance_across_surface;
+pub use measure::nearer_line_meeting;
+pub use measure::point_along_line;
+pub use measure::point_displacement;
+pub use measure::point_distance;
+pub use measure::points_meet;
+pub use measure::unit_direction;
 pub use offset::draft;
 pub use offset::offset_faces;
 pub use offset::offset_sheet;
@@ -300,25 +300,14 @@ pub use offset::thicken;
 pub use offset::thicken_closed;
 pub use order::Order;
 pub use solidcore::mesh_reduce::ReducedMesh;
-pub use step_assembly::placed_bodies;
 pub use step_assembly::PlacedBody;
+pub use step_assembly::placed_bodies;
 pub use tangent::ChainAngles;
 
 /// Reduce a mesh under the current cooperative cancellation context.
-pub fn reduce_mesh(
-    positions: &[[f64; 3]],
-    indices: &[u32],
-    corner_normals: Option<&[[f64; 3]]>,
-    target_triangles: usize,
-) -> Result<ReducedMesh> {
-    solidcore::mesh_reduce::reduce_mesh_normalized_outward_with_cancel(
-        positions,
-        indices,
-        corner_normals,
-        target_triangles,
-        cancel::is_cancelled,
-    )
-    .map_err(error::status)
+pub fn reduce_mesh(positions: &[[f64; 3]], indices: &[u32], corner_normals: Option<&[[f64; 3]]>, target_triangles: usize) -> Result<ReducedMesh> {
+    solidcore::mesh_reduce::reduce_mesh_normalized_outward_with_cancel(positions, indices, corner_normals, target_triangles, cancel::is_cancelled)
+        .map_err(error::status)
 }
 
 #[cfg(test)]

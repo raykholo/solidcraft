@@ -231,10 +231,9 @@
 //! [`TopologyFailure::SheetReoriented`], for a caller that stops on it.
 
 use super::{
-    EntityRef, ErrorKind, Failure, Reason, SM_ERR, SM_ERR_ASSERT_FAILURE,
-    SM_ERR_BAD_FIND_DEGEN_PARAM, SM_ERR_DEGENERATE_SURFACE, SM_ERR_INVALID_INPUT,
-    SM_ERR_NOT_WITHIN_TOLERANCE, SM_ERR_NULL_POINTER, SM_ERR_OUTSIDE_OF_DOMAIN,
-    SM_ERR_OUT_OF_MEMORY, SM_ERR_UNKNOWN, SM_SUCCESS,
+    EntityRef, ErrorKind, Failure, Reason, SM_ERR, SM_ERR_ASSERT_FAILURE, SM_ERR_BAD_FIND_DEGEN_PARAM, SM_ERR_DEGENERATE_SURFACE,
+    SM_ERR_INVALID_INPUT, SM_ERR_NOT_WITHIN_TOLERANCE, SM_ERR_NULL_POINTER, SM_ERR_OUT_OF_MEMORY, SM_ERR_OUTSIDE_OF_DOMAIN, SM_ERR_UNKNOWN,
+    SM_SUCCESS,
 };
 
 /// Why a topology routine fails.
@@ -1060,9 +1059,7 @@ impl core::fmt::Display for SideOpen {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::OnCurve => "the point is on the curve",
-            Self::TangentAlongProjection => {
-                "the curve tangent is zero or along the projection direction"
-            }
+            Self::TangentAlongProjection => "the curve tangent is zero or along the projection direction",
             Self::AlongTangent => "the point lies along the curve tangent",
             Self::NotProjectedOnce => "the point does not project onto the curve exactly once",
             Self::BeyondEnd => "the point lies beyond the end of the curve",
@@ -1133,9 +1130,7 @@ impl DropStop {
         match self {
             Self::OutsideDomain => ErrorKind::OutsideDomain,
             Self::NotWithinTolerance => ErrorKind::NotWithinTolerance,
-            Self::DegenerateSurface | Self::NoDegenerateParameter | Self::Unrecorded => {
-                ErrorKind::Failed
-            }
+            Self::DegenerateSurface | Self::NoDegenerateParameter | Self::Unrecorded => ErrorKind::Failed,
             Self::Step(status) => super::kind_of_status(status),
         }
     }
@@ -1342,12 +1337,8 @@ impl TopologyFailure {
             | Self::VerticesNotJoinable
             | Self::ZeroLengthVector => SM_ERR_INVALID_INPUT,
             Self::DropFailed { stop } => stop.status(),
-            Self::Inconsistent(_) | Self::GatheredBothSides | Self::EdgesOnDifferentBreps => {
-                SM_ERR_ASSERT_FAILURE
-            }
-            Self::OutOfMemory(_) | Self::TooManyOutputSlots { .. } | Self::AllocationFailed => {
-                SM_ERR_OUT_OF_MEMORY
-            }
+            Self::Inconsistent(_) | Self::GatheredBothSides | Self::EdgesOnDifferentBreps => SM_ERR_ASSERT_FAILURE,
+            Self::OutOfMemory(_) | Self::TooManyOutputSlots { .. } | Self::AllocationFailed => SM_ERR_OUT_OF_MEMORY,
             // upstream's `TRUE`: the repair's note, not an error status
             Self::SheetReoriented => 1,
         }
@@ -1561,16 +1552,9 @@ impl TopologyFailure {
             | Self::WireEndSqueezed => ErrorKind::Unsupported,
             Self::Defect { .. } => ErrorKind::StageFailed,
             Self::DropFailed { stop } => stop.kind(),
-            Self::EdgeEndOffVertex { .. } | Self::TrimCurveOffEnd { .. } => {
-                ErrorKind::NotWithinTolerance
-            }
-            Self::FaceNotMade { class }
-            | Self::MatrixNotDecomposed { class }
-            | Self::NoPlaneThroughCurves { class } => *class,
-            Self::Missing(_)
-            | Self::RadialFaceWithoutSurface
-            | Self::RadialRimWithoutEdge
-            | Self::UvTrimCurveNotMade => ErrorKind::Missing,
+            Self::EdgeEndOffVertex { .. } | Self::TrimCurveOffEnd { .. } => ErrorKind::NotWithinTolerance,
+            Self::FaceNotMade { class } | Self::MatrixNotDecomposed { class } | Self::NoPlaneThroughCurves { class } => *class,
+            Self::Missing(_) | Self::RadialFaceWithoutSurface | Self::RadialRimWithoutEdge | Self::UvTrimCurveNotMade => ErrorKind::Missing,
         }
     }
 }
@@ -1583,9 +1567,7 @@ impl core::fmt::Display for TopologyFailure {
                  finite distance from it",
             ),
             Self::AllocationFailed => f.write_str("memory for the output could not be allocated"),
-            Self::AttributeSlotEmpty => {
-                f.write_str("the file names an attribute whose table slot is empty")
-            }
+            Self::AttributeSlotEmpty => f.write_str("the file names an attribute whose table slot is empty"),
             Self::BinormalStaysZero => f.write_str("the binormal stays zero after every step-off"),
             Self::BlendRecordNotProved => f.write_str(
                 "a procedural blend read from the file is not proved within its bound of its \
@@ -1594,26 +1576,14 @@ impl core::fmt::Display for TopologyFailure {
             Self::BrepSideNotOneOrTwo { which } => {
                 write!(f, "there is no B-rep {which}, only 1 and 2")
             }
-            Self::CacheTargetNotBrep => {
-                f.write_str("a B-rep cache is only for a B-rep or a poly B-rep")
-            }
-            Self::ClassificationOffTopology => {
-                f.write_str("the classification is not on a topology object")
-            }
-            Self::ClassificationParametersUnset => {
-                f.write_str("neither point classification has its parameters set")
-            }
+            Self::CacheTargetNotBrep => f.write_str("a B-rep cache is only for a B-rep or a poly B-rep"),
+            Self::ClassificationOffTopology => f.write_str("the classification is not on a topology object"),
+            Self::ClassificationParametersUnset => f.write_str("neither point classification has its parameters set"),
             Self::ClosedEdge => f.write_str("the edge starts and ends at one vertex"),
-            Self::CoincidenceUndecided => {
-                f.write_str("a coincident interval could not be resolved")
+            Self::CoincidenceUndecided => f.write_str("a coincident interval could not be resolved"),
+            Self::ConstructorNotOpen { call, part: ConstructorPart::EdgeCurve } => {
+                write!(f, "the B-rep constructor's {call}: the edge has no curve yet")
             }
-            Self::ConstructorNotOpen {
-                call,
-                part: ConstructorPart::EdgeCurve,
-            } => write!(
-                f,
-                "the B-rep constructor's {call}: the edge has no curve yet"
-            ),
             Self::ConstructorNotOpen { call, part } => {
                 write!(f, "the B-rep constructor's {call}: no {part} is open")
             }
@@ -1625,58 +1595,33 @@ impl core::fmt::Display for TopologyFailure {
                 write!(f, "curve index {index} lies in no loop")
             }
             Self::CurveLoopsInvalid => f.write_str("the curve loops are not valid"),
-            Self::CurveNotApproximated => {
-                f.write_str("the edge's curve could not be made a B-spline")
-            }
+            Self::CurveNotApproximated => f.write_str("the edge's curve could not be made a B-spline"),
             Self::CurveNotBSpline { entity: None } => f.write_str("a curve has no B-spline form"),
             Self::CurveNotBSpline { entity: Some(e) } => {
                 write!(f, "a curve has no B-spline form ({e})")
             }
             Self::CurveNotInLoops => f.write_str("the curve is not in the loops"),
             Self::CurveNotOwnedByEdge => f.write_str("the edge's curve is not owned by the edge"),
-            Self::CurveOwnerUnresolved => {
-                f.write_str("the edge's curve resolves to no owning edge")
-            }
+            Self::CurveOwnerUnresolved => f.write_str("the edge's curve resolves to no owning edge"),
             Self::CurveSlotEmpty => f.write_str("a curve of a loop is missing"),
             Self::CurveStoreFull => f.write_str("the B-rep's curve store is full"),
             Self::CurvesNotAdjacent => f.write_str("the two curves are not adjacent in their loop"),
             Self::CurvesNotInOneLoop => f.write_str("the curves are not in one loop"),
             Self::CurvesNotJoined => f.write_str("the edges' curves could not be joined"),
-            Self::CurvesNotOneCurve => {
-                f.write_str("the edges' curves do not run on as one curve through the vertex")
-            }
+            Self::CurvesNotOneCurve => f.write_str("the edges' curves do not run on as one curve through the vertex"),
             Self::Defect { why } => write!(f, "{}: {why}", ErrorKind::StageFailed),
-            Self::DefinitionWithoutSourceTopology => {
-                f.write_str("the definition has no source topology")
-            }
+            Self::DefinitionWithoutSourceTopology => f.write_str("the definition has no source topology"),
             Self::DegenerateEdgeInterval => f.write_str("the edge's interval is a single point"),
             Self::DegenerateUvDomain => f.write_str("the face's UV domain is degenerate"),
-            Self::DropFailed { .. } => {
-                f.write_str("the edge use's curve could not be dropped onto its face")
-            }
+            Self::DropFailed { .. } => f.write_str("the edge use's curve could not be dropped onto its face"),
             Self::EdgeCurveAlreadySet => f.write_str("the edge already has its curve"),
-            Self::EdgeCurveNotJoinable { entity: None } => {
-                f.write_str("an edge's curve has no exact B-spline form to join")
-            }
+            Self::EdgeCurveNotJoinable { entity: None } => f.write_str("an edge's curve has no exact B-spline form to join"),
             Self::EdgeCurveNotJoinable { entity: Some(e) } => {
-                write!(
-                    f,
-                    "an edge's curve has no exact B-spline form to join ({e})"
-                )
+                write!(f, "an edge's curve has no exact B-spline form to join ({e})")
             }
-            Self::EdgeEndOffVertex {
-                distance,
-                tolerance,
-            } => write!(
-                f,
-                "an end of the edge's curve is {distance} from its vertex, past {tolerance}"
-            ),
-            Self::EdgeNotDeletable => {
-                f.write_str("only a wire, lamina or manifold edge can be deleted")
-            }
-            Self::EdgeNotManifold => {
-                f.write_str("a loop to delete has a wire, lamina or non-manifold edge")
-            }
+            Self::EdgeEndOffVertex { distance, tolerance } => write!(f, "an end of the edge's curve is {distance} from its vertex, past {tolerance}"),
+            Self::EdgeNotDeletable => f.write_str("only a wire, lamina or manifold edge can be deleted"),
+            Self::EdgeNotManifold => f.write_str("a loop to delete has a wire, lamina or non-manifold edge"),
             Self::EdgeNotOnVertex => f.write_str("the edge to delete is not on the vertex"),
             Self::EdgeNotSplit => f.write_str("the edge could not be split"),
             Self::EdgeUseNotClassified => f.write_str("an edge use could not be classified"),
@@ -1685,17 +1630,10 @@ impl core::fmt::Display for TopologyFailure {
             Self::EdgeUseNotOnLoopUse => f.write_str("the edge use is not on this edge loop use"),
             Self::EdgeWithoutCurve => f.write_str("the edge has no curve"),
             Self::EdgeWithoutEdgeuses => f.write_str("the edge has no edge use"),
-            Self::EdgesNotChained { index } => write!(
-                f,
-                "edge {index} of the sequence does not continue from the edge before it"
-            ),
-            Self::EdgesNotSharingVertices => {
-                f.write_str("the edges to glue do not share both vertices")
-            }
+            Self::EdgesNotChained { index } => write!(f, "edge {index} of the sequence does not continue from the edge before it"),
+            Self::EdgesNotSharingVertices => f.write_str("the edges to glue do not share both vertices"),
             Self::EdgesOnDifferentBreps => f.write_str("the edges are on different B-reps"),
-            Self::EdgeuseChainGap => {
-                f.write_str("the corner blend's edge uses do not join end to end")
-            }
+            Self::EdgeuseChainGap => f.write_str("the corner blend's edge uses do not join end to end"),
             Self::EdgeuseWithoutEdge => f.write_str("an edge use has no edge"),
             Self::EditingDisabled => f.write_str("editing is not enabled on the B-rep"),
             Self::FaceListedTwice => f.write_str("a face to copy is listed twice"),
@@ -1707,17 +1645,10 @@ impl core::fmt::Display for TopologyFailure {
             Self::FaceWithoutLoops => f.write_str("the face has no loops"),
             Self::FaceWithoutSurface => f.write_str("the face has no surface"),
             Self::FaceWithoutUses => f.write_str("the face has no face use"),
-            Self::FacesNotCopiedOnce => {
-                f.write_str("a requested face has no copy, or more than one")
-            }
+            Self::FacesNotCopiedOnce => f.write_str("a requested face has no copy, or more than one"),
             Self::Failed(what) | Self::InvalidValue(what) => f.write_str(what),
-            Self::GatheredBothSides => {
-                f.write_str("more face uses are connected than faces remain to be oriented")
-            }
-            Self::HitAtRayStart {
-                distance,
-                tolerance,
-            } => {
+            Self::GatheredBothSides => f.write_str("more face uses are connected than faces remain to be oriented"),
+            Self::HitAtRayStart { distance, tolerance } => {
                 write!(
                     f,
                     "the nearest hit is at the ray's start ({distance} along it, below \
@@ -1726,37 +1657,23 @@ impl core::fmt::Display for TopologyFailure {
             }
             Self::HitNotOnBoundary => f.write_str("the hit names no face, edge or vertex"),
             Self::Inconsistent(what) => write!(f, "a consistency check failed: {what}"),
-            Self::InfiniteRegionNotFirst => {
-                f.write_str("the infinite region is not first on the B-rep's region list")
-            }
+            Self::InfiniteRegionNotFirst => f.write_str("the infinite region is not first on the B-rep's region list"),
             Self::InfiniteRegionNotFound => f.write_str("no infinite region was found"),
-            Self::InnerLoopsOnBothSides => {
-                f.write_str("both sides of the edge are inner loops of different faces")
-            }
-            Self::IntersectingProtoEdgeEmpty => {
-                f.write_str("a proto edge of the intersecting pair has no edge definitions")
-            }
+            Self::InnerLoopsOnBothSides => f.write_str("both sides of the edge are inner loops of different faces"),
+            Self::IntersectingProtoEdgeEmpty => f.write_str("a proto edge of the intersecting pair has no edge definitions"),
             Self::IsoLineNotMade => f.write_str("the iso-parameter UV line could not be made"),
-            Self::JoinedVertexReaches {
-                needed,
-                fits_below: Some(fits),
-            } => write!(
+            Self::JoinedVertexReaches { needed, fits_below: Some(fits) } => write!(
                 f,
                 "a joined edge's vertex needs tolerance {needed} to cover the join's gap, which \
                  reaches the far vertex of one of its edges; a tolerance below {fits} fits"
             ),
-            Self::JoinedVertexReaches {
-                needed,
-                fits_below: None,
-            } => write!(
+            Self::JoinedVertexReaches { needed, fits_below: None } => write!(
                 f,
                 "a joined edge's vertex needs tolerance {needed} to cover the join's gap, which \
                  reaches the far vertex of one of its edges; no tolerance fits"
             ),
             Self::LaminaEdgeIsStrut => f.write_str("the lamina edge to delete is a strut"),
-            Self::LaminaNeighbourBound => {
-                f.write_str("a neighbour of the lamina edge is neither lamina nor a seam")
-            }
+            Self::LaminaNeighbourBound => f.write_str("a neighbour of the lamina edge is neither lamina nor a seam"),
             Self::LoopEdgeNotLamina => f.write_str("an edge of the loop is not a lamina edge"),
             Self::LoopIndexOutOfRange { index, loops } => {
                 write!(f, "loop index {index} is past the last of {loops} loops")
@@ -1771,9 +1688,7 @@ impl core::fmt::Display for TopologyFailure {
                  neighbour",
             ),
             Self::LoopNotOnFace => f.write_str("the loop is not one of the face's loops"),
-            Self::LoopOrientationUndecided => {
-                f.write_str("a loop's orientation on the face is undecided")
-            }
+            Self::LoopOrientationUndecided => f.write_str("a loop's orientation on the face is undecided"),
             Self::LoopPointOffSurface { at: [x, y, z], gap } => write!(
                 f,
                 "the vertex loop's point ({x}, {y}, {z}) lies on no piece of the creased surface \
@@ -1784,36 +1699,24 @@ impl core::fmt::Display for TopologyFailure {
             Self::LoopSplitNoFace => f.write_str("the closed loop split off no new face"),
             Self::LoopTooLong { limit } => write!(f, "the loop has more than {limit} edge uses"),
             Self::LoopWithoutNormal => f.write_str("a loop's sample points give no normal"),
-            Self::LoopsMisoriented => {
-                f.write_str("the first loop is not outer, or a later loop is not inner")
-            }
+            Self::LoopsMisoriented => f.write_str("the first loop is not outer, or a later loop is not inner"),
             Self::LoopsNotClosedOrPlanar { closed, on_plane } => write!(
                 f,
                 "the curves do not form closed loops in one plane \
                  (closed: {closed}, on the plane: {on_plane})"
             ),
-            Self::MatrixNotDecomposed { .. } => {
-                f.write_str("the transform matrix could not be decomposed")
-            }
+            Self::MatrixNotDecomposed { .. } => f.write_str("the transform matrix could not be decomposed"),
             Self::MergeGaveNoVertex { new_vertices } => write!(
                 f,
                 "merging the point made {new_vertices} vertices, not one, and it is not on a \
                  vertex"
             ),
-            Self::MergedGroupNotOneFace => {
-                f.write_str("merged faces that do not leave exactly one face")
-            }
+            Self::MergedGroupNotOneFace => f.write_str("merged faces that do not leave exactly one face"),
             Self::Missing(what) => write!(f, "{what} is missing"),
-            Self::NearSingularTrialInvalid => {
-                f.write_str("near-singular transform would produce an invalid body")
-            }
-            Self::NewPrimaryNotOnEdge => {
-                f.write_str("the new primary edge use is not one of the edge's")
-            }
+            Self::NearSingularTrialInvalid => f.write_str("near-singular transform would produce an invalid body"),
+            Self::NewPrimaryNotOnEdge => f.write_str("the new primary edge use is not one of the edge's"),
             Self::NoBrepGiven => f.write_str("no B-rep was given"),
-            Self::NoClassifiablePoint => {
-                f.write_str("no point stepped off the face use could be classified")
-            }
+            Self::NoClassifiablePoint => f.write_str("no point stepped off the face use could be classified"),
             Self::NoCurveGiven => f.write_str("no curve was given"),
             Self::NoCurvesAskedFor => f.write_str("neither 3D nor UV curves are asked for"),
             Self::NoDataGiven => f.write_str("no file contents were given"),
@@ -1821,124 +1724,65 @@ impl core::fmt::Display for TopologyFailure {
             Self::NoEdgeuseGiven => f.write_str("no edge use was given"),
             Self::NoFaceGiven => f.write_str("no face was given"),
             Self::NoFaceUses => f.write_str("there are no face uses"),
-            Self::NoFinalVertexAtEnd => f.write_str(
-                "no vertex imprinted at the proto vertex is connected to the edge definition",
-            ),
+            Self::NoFinalVertexAtEnd => f.write_str("no vertex imprinted at the proto vertex is connected to the edge definition"),
             Self::NoFiniteRegion => f.write_str("the B-rep has no finite region to keep"),
-            Self::NoFootOnCurve => {
-                f.write_str("the limit point does not drop onto the edge's curve")
-            }
-            Self::NoFootOnSeam => {
-                f.write_str("the vertex definition's position drops onto no point of its seam")
-            }
-            Self::NoFootOnSurface => {
-                f.write_str("the point does not project onto the face's surface")
-            }
+            Self::NoFootOnCurve => f.write_str("the limit point does not drop onto the edge's curve"),
+            Self::NoFootOnSeam => f.write_str("the vertex definition's position drops onto no point of its seam"),
+            Self::NoFootOnSurface => f.write_str("the point does not project onto the face's surface"),
             Self::NoInfiniteRegion => f.write_str("the B-rep has no infinite region"),
             Self::NoInputStream => f.write_str("the database has no input stream"),
             Self::NoInteriorPoint => f.write_str("no line interval classifies into the face"),
             Self::NoIsoLineCrossesFace => f.write_str("no iso-parameter line crosses the face"),
             Self::NoLoops => f.write_str("there are no loops"),
-            Self::NoMatingCurve => {
-                f.write_str("no intersection curve meets both neighbouring edges")
-            }
+            Self::NoMatingCurve => f.write_str("no intersection curve meets both neighbouring edges"),
             Self::NoPlaneProjection => f.write_str("the curve kind has no plane projection"),
-            Self::NoPlaneThroughCurves { .. } => {
-                f.write_str("the plane through the curves could not be made")
-            }
-            Self::NoProjectedCurves => {
-                f.write_str("the curve's projection onto the B-rep gives no curves")
-            }
+            Self::NoPlaneThroughCurves { .. } => f.write_str("the plane through the curves could not be made"),
+            Self::NoProjectedCurves => f.write_str("the curve's projection onto the B-rep gives no curves"),
             Self::NoRadialCandidate => f.write_str("no radial edge use is left after culling"),
             Self::NoRadialSector => f.write_str("the curve's radial sector has no edge use"),
             Self::NoRadialSectorBetween => f.write_str("no radial sector lies between the faces"),
             Self::NoRegionGiven => f.write_str("no region was given"),
             Self::NoRegionsToKeepGiven => f.write_str("no regions to keep were given"),
-            Self::NoSampleOnSurface => {
-                f.write_str("no sample point of the curve drops onto the surface")
-            }
-            Self::NoSectorForNewEdgeuse => {
-                f.write_str("no radial sector of the edge takes the new edge use")
-            }
+            Self::NoSampleOnSurface => f.write_str("no sample point of the curve drops onto the surface"),
+            Self::NoSectorForNewEdgeuse => f.write_str("no radial sector of the edge takes the new edge use"),
             Self::NoStartEdgeUse => f.write_str("no edge use to start the loop from was given"),
-            Self::NoStepInsideInterval => {
-                f.write_str("no step from the parameter stays inside the edge's interval")
-            }
+            Self::NoStepInsideInterval => f.write_str("no step from the parameter stays inside the edge's interval"),
             Self::NoSurfaceGiven => f.write_str("no surface was given"),
-            Self::NoTrimmedBSpline => {
-                f.write_str("an edge gave no B-spline of its curve trimmed to its interval")
-            }
+            Self::NoTrimmedBSpline => f.write_str("an edge gave no B-spline of its curve trimmed to its interval"),
             Self::NoVertexGiven => f.write_str("no vertex was given"),
-            Self::NoVertexSector { at_end: false } => {
-                f.write_str("no sector of the vertex at the curve's start takes the curve")
-            }
-            Self::NoVertexSector { at_end: true } => {
-                f.write_str("no sector of the vertex at the curve's end takes the curve")
-            }
+            Self::NoVertexSector { at_end: false } => f.write_str("no sector of the vertex at the curve's start takes the curve"),
+            Self::NoVertexSector { at_end: true } => f.write_str("no sector of the vertex at the curve's end takes the curve"),
             Self::NotAMatedPair => f.write_str("the two are not a mated pair"),
             Self::NotASheet => f.write_str("the B-rep is not a sheet"),
-            Self::NotAnEdgeVertexUse => {
-                f.write_str("only an edge vertex use has a curve parameter")
-            }
-            Self::NotFourEdgeUses { found } => write!(
-                f,
-                "the edge has {found} edge uses, not the four of a manifold edge"
-            ),
+            Self::NotAnEdgeVertexUse => f.write_str("only an edge vertex use has a curve parameter"),
+            Self::NotFourEdgeUses { found } => write!(f, "the edge has {found} edge uses, not the four of a manifold edge"),
             Self::NotInBrep => f.write_str("the entity given is not one of the B-rep's"),
             Self::NotLamina => f.write_str("the edge is not a lamina edge"),
             Self::NotOnOwnerList => f.write_str("the object is not on this list"),
             Self::NothingToLink => f.write_str("an object to link is missing"),
-            Self::OldEdgeNotAmongSplit => {
-                f.write_str("neither new edge of the split is the old edge")
-            }
+            Self::OldEdgeNotAmongSplit => f.write_str("neither new edge of the split is the old edge"),
             Self::OutOfMemory(what) => write!(f, "out of memory for {what}"),
-            Self::OverlapBelowSplitResolution => {
-                f.write_str("two proto edges overlap along less than their definitions can split")
-            }
-            Self::OwnerListBroken => {
-                f.write_str("the owner's list of members is not a closed ring")
-            }
+            Self::OverlapBelowSplitResolution => f.write_str("two proto edges overlap along less than their definitions can split"),
+            Self::OwnerListBroken => f.write_str("the owner's list of members is not a closed ring"),
             Self::OwnerListOverCount { list_size } => {
-                write!(
-                    f,
-                    "the owner's list holds more than its {list_size} members"
-                )
+                write!(f, "the owner's list holds more than its {list_size} members")
             }
             Self::PartNotEmpty => f.write_str("the part to read into is not empty"),
-            Self::ProtoEdgeWithoutDefinitions => {
-                f.write_str("the proto edge has no edge definitions")
-            }
-            Self::ProtoVertexNotAnEnd => {
-                f.write_str("the proto vertex is neither end of the proto edge")
-            }
+            Self::ProtoEdgeWithoutDefinitions => f.write_str("the proto edge has no edge definitions"),
+            Self::ProtoVertexNotAnEnd => f.write_str("the proto vertex is neither end of the proto edge"),
             Self::RadialCapWithoutPlane => f.write_str("the radial cap has no plane"),
             Self::RadialFaceWithoutSurface => f.write_str("the drafted face has no surface"),
             Self::RadialRimWithoutEdge => f.write_str("a rim edge use has no edge"),
-            Self::RadialRimsNotAnnulus => {
-                f.write_str("the radial rims do not define a concentric annulus")
-            }
+            Self::RadialRimsNotAnnulus => f.write_str("the radial rims do not define a concentric annulus"),
             Self::RadialRimsNotEllipses => f.write_str("the radial rims are not ellipses"),
-            Self::RadialRimsOffEndPlane => {
-                f.write_str("the radial circles leave the exact end plane")
-            }
-            Self::RadialSweepNeedsCones => {
-                f.write_str("the radial sweep requires two conical supports")
-            }
+            Self::RadialRimsOffEndPlane => f.write_str("the radial circles leave the exact end plane"),
+            Self::RadialSweepNeedsCones => f.write_str("the radial sweep requires two conical supports"),
             Self::RadialSweepNotOutward => f.write_str("the radial sweep is not an outward solid"),
             Self::RayFoundNoRegion => f.write_str("no ray toward the edges found the region"),
-            Self::RecipientIsVertexShell => {
-                f.write_str("the recipient is a vertex shell and the source is not empty")
-            }
-            Self::RecordTypeUnknown { type_code } => write!(
-                f,
-                "the file holds a record of type {type_code}, which the read does not take"
-            ),
-            Self::SeamSplitFailed => {
-                f.write_str("the surface could not be split at the new seam parameter")
-            }
-            Self::SectionPlaneNotMade => {
-                f.write_str("the corners around the box's section make no plane")
-            }
+            Self::RecipientIsVertexShell => f.write_str("the recipient is a vertex shell and the source is not empty"),
+            Self::RecordTypeUnknown { type_code } => write!(f, "the file holds a record of type {type_code}, which the read does not take"),
+            Self::SeamSplitFailed => f.write_str("the surface could not be split at the new seam parameter"),
+            Self::SectionPlaneNotMade => f.write_str("the corners around the box's section make no plane"),
             Self::SheetReoriented => f.write_str("the sheet's faces were turned to agree"),
             Self::ShellHasNoFaceUses => f.write_str("the outer shell has no face uses"),
             Self::ShellSideUndecided { forward, backward } => write!(
@@ -1947,96 +1791,51 @@ impl core::fmt::Display for TopologyFailure {
                  {backward} backward)"
             ),
             Self::SideUndecided { why } => write!(f, "{why}"),
-            Self::SolveViewWithoutCache => {
-                f.write_str("the solve needs the B-rep's cache, and the view has none")
-            }
+            Self::SolveViewWithoutCache => f.write_str("the solve needs the B-rep's cache, and the view has none"),
             Self::SourceIsVertexShell => f.write_str("the source is a vertex shell"),
-            Self::SplitDefinitionNotAdded => {
-                f.write_str("the vertex definition at the split could not be added")
-            }
+            Self::SplitDefinitionNotAdded => f.write_str("the vertex definition at the split could not be added"),
             Self::SteppedOffFace => f.write_str("the stepped-off point does not lie on the face"),
-            Self::SteppedOutsideUvDomain => {
-                f.write_str("the stepped-off point is outside the face's UV domain")
-            }
-            Self::SurfaceCacheNotMade => {
-                f.write_str("the cache of the face's surface could not be made")
-            }
+            Self::SteppedOutsideUvDomain => f.write_str("the stepped-off point is outside the face's UV domain"),
+            Self::SurfaceCacheNotMade => f.write_str("the cache of the face's surface could not be made"),
             Self::SurfaceDiscontinuous => f.write_str("the surface is discontinuous"),
-            Self::SurfaceNotTransformable { entity: None } => {
-                f.write_str("a face's surface could not be transformed")
-            }
+            Self::SurfaceNotTransformable { entity: None } => f.write_str("a face's surface could not be transformed"),
             Self::SurfaceNotTransformable { entity: Some(e) } => {
                 write!(f, "a face's surface could not be transformed ({e})")
             }
-            Self::SurfaceWithoutGenerator => {
-                f.write_str("the swept surface has no generator curve")
-            }
-            Self::SurfaceWithoutNurbs { entity: None } => {
-                f.write_str("a surface has no NURBS form")
-            }
+            Self::SurfaceWithoutGenerator => f.write_str("the swept surface has no generator curve"),
+            Self::SurfaceWithoutNurbs { entity: None } => f.write_str("a surface has no NURBS form"),
             Self::SurfaceWithoutNurbs { entity: Some(e) } => {
                 write!(f, "a surface has no NURBS form ({e})")
             }
             Self::SurfaceWithoutOwningFace => f.write_str("the face's surface has no owning face"),
-            Self::TestVectorZero => f.write_str(
-                "the test point is on the face's surface, or the test direction is zero",
-            ),
+            Self::TestVectorZero => f.write_str("the test point is on the face's surface, or the test direction is zero"),
             Self::TooFewEdgeuses { given } => {
-                write!(
-                    f,
-                    "a corner blend needs two edge uses or more; {given} given"
-                )
+                write!(f, "a corner blend needs two edge uses or more; {given} given")
             }
             Self::TooFewSurfaces { faces, surfaces } => {
                 write!(f, "{surfaces} surfaces were given for {faces} faces")
             }
-            Self::TooManyOutputSlots { asked, fits_below } => write!(
-                f,
-                "{asked} curve output slots were asked for; fewer than {fits_below} fit"
-            ),
-            Self::TouchPointNotClassified => {
-                f.write_str("the section's touch point could not be classified on its face")
-            }
-            Self::TrimBoundaryNotBuilt => {
-                f.write_str("the face's trim boundary could not be built")
-            }
-            Self::TrimCurveOffEnd {
-                at_end,
-                to_vertex,
-                distance,
-                tolerance,
-            } => write!(
+            Self::TooManyOutputSlots { asked, fits_below } => write!(f, "{asked} curve output slots were asked for; fewer than {fits_below} fit"),
+            Self::TouchPointNotClassified => f.write_str("the section's touch point could not be classified on its face"),
+            Self::TrimBoundaryNotBuilt => f.write_str("the face's trim boundary could not be built"),
+            Self::TrimCurveOffEnd { at_end, to_vertex, distance, tolerance } => write!(
                 f,
                 "the UV trim curve's {} lies {distance} from {}, past the tolerance {tolerance}",
                 if *at_end { "end" } else { "start" },
-                if *to_vertex {
-                    "its vertex"
-                } else {
-                    "the edge curve's end"
-                }
+                if *to_vertex { "its vertex" } else { "the edge curve's end" }
             ),
             Self::UnknownShellType { shell_type } => {
                 write!(f, "a shell record has the unknown type {shell_type}")
             }
-            Self::UnorientedLoopsOnNonG1Surface => {
-                f.write_str("the surface is not G1 and the loops are not oriented")
-            }
-            Self::UvDomainOutsideSurface => {
-                f.write_str("the UV domain is not inside the surface's natural domain")
-            }
-            Self::UvTrimCurveNotMade => {
-                f.write_str("the edge use's UV trim curve could not be made")
-            }
+            Self::UnorientedLoopsOnNonG1Surface => f.write_str("the surface is not G1 and the loops are not oriented"),
+            Self::UvDomainOutsideSurface => f.write_str("the UV domain is not inside the surface's natural domain"),
+            Self::UvTrimCurveNotMade => f.write_str("the edge use's UV trim curve could not be made"),
             Self::UvTrimCurvesNotMade => f.write_str("the face's UV trim curves could not be made"),
             Self::VertexHasEdges => f.write_str("the vertex still has edges"),
-            Self::VertexLoopInSharedFace => f.write_str(
-                "the vertices share a face in which the surviving vertex is a vertex loop",
-            ),
-            Self::VertexNotInRegion { at_end } => write!(
-                f,
-                "the {} vertex given has no shell in the region given",
-                if *at_end { "end" } else { "start" }
-            ),
+            Self::VertexLoopInSharedFace => f.write_str("the vertices share a face in which the surviving vertex is a vertex loop"),
+            Self::VertexNotInRegion { at_end } => {
+                write!(f, "the {} vertex given has no shell in the region given", if *at_end { "end" } else { "start" })
+            }
             Self::VertexNotOnEdge => f.write_str("the surviving vertex is not on the edge"),
             Self::VertexNotOnTwoEdges { edges } => {
                 write!(f, "the vertex is on {edges} edges, not two")
@@ -2045,19 +1844,13 @@ impl core::fmt::Display for TopologyFailure {
             Self::VertexWithoutUses => f.write_str("a vertex of a vertex loop has no vertex use"),
             Self::VertexuseWithoutVertex => f.write_str("an edge use's vertex use has no vertex"),
             Self::VertexusesNotGiven => f.write_str("both vertex uses are needed"),
-            Self::VertexusesOnDifferentFaces => {
-                f.write_str("the vertex uses are on different face uses")
-            }
-            Self::VerticesNotJoinable => {
-                f.write_str("the vertices are the same, apart, not in the B-rep or share an edge")
-            }
+            Self::VertexusesOnDifferentFaces => f.write_str("the vertex uses are on different face uses"),
+            Self::VerticesNotJoinable => f.write_str("the vertices are the same, apart, not in the B-rep or share an edge"),
             Self::VerticesShareNoRegion => f.write_str("the vertices share no region"),
-            Self::VoidOwnerUndecided => f.write_str(
-                "a cavity touches more than one solid, and the nesting tests do not decide which                  solid it belongs to",
-            ),
-            Self::WireEndSqueezed => {
-                f.write_str("the edge to squeeze ends its wire at the vertex to delete")
+            Self::VoidOwnerUndecided => {
+                f.write_str("a cavity touches more than one solid, and the nesting tests do not decide which                  solid it belongs to")
             }
+            Self::WireEndSqueezed => f.write_str("the edge to squeeze ends its wire at the vertex to delete"),
             Self::ZeroLengthVector => f.write_str("a vector of zero length has no direction"),
             Self::ZeroSurfaceTangent => f.write_str("the surface has a zero-length tangent"),
         }
@@ -2074,11 +1867,7 @@ impl crate::SolidError {
     /// [`crate::SolidError::Failed`] for a topology routine that fails with `failure`
     /// about `entity`.
     #[must_use]
-    pub(crate) fn topology_at(
-        operation: &'static str,
-        failure: TopologyFailure,
-        entity: EntityRef,
-    ) -> Self {
+    pub(crate) fn topology_at(operation: &'static str, failure: TopologyFailure, entity: EntityRef) -> Self {
         Failure::new(operation, failure).at(entity).into_error()
     }
 
@@ -2099,9 +1888,9 @@ impl crate::SolidError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SolidError;
     use crate::error::SM_ERR_OUTSIDE_OF_DOMAIN;
     use crate::topology::VertexuseId;
-    use crate::SolidError;
 
     /// The causes that took their class from their status have it whatever status they are
     /// recorded with (#21871).
@@ -2118,13 +1907,7 @@ mod tests {
             (TopologyFailure::Inconsistent("x"), ErrorKind::Failed),
             (TopologyFailure::InvalidValue("x"), ErrorKind::InvalidInput),
             (TopologyFailure::IsoLineNotMade, ErrorKind::Failed),
-            (
-                TopologyFailure::JoinedVertexReaches {
-                    needed: 1e-3,
-                    fits_below: Some(1e-4),
-                },
-                ErrorKind::Failed,
-            ),
+            (TopologyFailure::JoinedVertexReaches { needed: 1e-3, fits_below: Some(1e-4) }, ErrorKind::Failed),
             (TopologyFailure::LoopSplitFaceEarly, ErrorKind::Failed),
             (TopologyFailure::LoopSplitNoFace, ErrorKind::Failed),
             (TopologyFailure::MergedGroupNotOneFace, ErrorKind::Failed),
@@ -2142,10 +1925,7 @@ mod tests {
             (TopologyFailure::NoStepInsideInterval, ErrorKind::Failed),
             (TopologyFailure::OutOfMemory("x"), ErrorKind::Failed),
             (TopologyFailure::RadialCapWithoutPlane, ErrorKind::Failed),
-            (
-                TopologyFailure::RadialFaceWithoutSurface,
-                ErrorKind::Missing,
-            ),
+            (TopologyFailure::RadialFaceWithoutSurface, ErrorKind::Missing),
             (TopologyFailure::RadialRimWithoutEdge, ErrorKind::Missing),
             (TopologyFailure::RadialRimsNotAnnulus, ErrorKind::Failed),
             (TopologyFailure::RadialRimsNotEllipses, ErrorKind::Failed),
@@ -2175,12 +1955,7 @@ mod tests {
             (TopologyFailure::InvalidValue("x"), SM_ERR_INVALID_INPUT),
             (TopologyFailure::Inconsistent("x"), SM_ERR_ASSERT_FAILURE),
             (TopologyFailure::OutOfMemory("x"), SM_ERR_OUT_OF_MEMORY),
-            (
-                TopologyFailure::DropFailed {
-                    stop: DropStop::OutsideDomain,
-                },
-                SM_ERR_OUTSIDE_OF_DOMAIN,
-            ),
+            (TopologyFailure::DropFailed { stop: DropStop::OutsideDomain }, SM_ERR_OUTSIDE_OF_DOMAIN),
         ];
         for (failure, code) in cases {
             for entity in [None, vu] {
@@ -2188,11 +1963,7 @@ mod tests {
                     Some(e) => SolidError::topology_at("topology::op", failure, e),
                     None => SolidError::topology("topology::op", failure),
                 };
-                let before = SolidError::Upstream {
-                    operation: "topology::op",
-                    code,
-                    entity,
-                };
+                let before = SolidError::Upstream { operation: "topology::op", code, entity };
                 assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
                 assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
                 assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -2201,16 +1972,12 @@ mod tests {
                 assert_eq!(typed.entity(), before.entity(), "{failure:?}");
                 assert_eq!(typed.is_port_failure(), before.is_port_failure());
                 assert_eq!(typed.is_status_answer(), before.is_status_answer());
-                assert_eq!(
-                    typed.is_unported_or_cancelled(),
-                    before.is_unported_or_cancelled()
-                );
+                assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
                 assert_eq!(typed.topology_failure(), Some(&failure));
             }
         }
         assert_eq!(
-            SolidError::topology("topology::op", TopologyFailure::Missing("the edge's curve"))
-                .to_string(),
+            SolidError::topology("topology::op", TopologyFailure::Missing("the edge's curve")).to_string(),
             "topology::op: the edge's curve is missing"
         );
         assert_eq!(
@@ -2220,15 +1987,9 @@ mod tests {
                 EntityRef::Vertexuse(VertexuseId::from_index(3)),
             )
             .to_string(),
-            format!(
-                "topology::op: the vertex use has no point ({})",
-                EntityRef::Vertexuse(VertexuseId::from_index(3))
-            )
+            format!("topology::op: the vertex use has no point ({})", EntityRef::Vertexuse(VertexuseId::from_index(3)))
         );
-        assert_eq!(
-            SolidError::topology("topology::op", TopologyFailure::Failed("x")).kind(),
-            ErrorKind::Failed
-        );
+        assert_eq!(SolidError::topology("topology::op", TopologyFailure::Failed("x")).kind(), ErrorKind::Failed);
         assert_eq!(SolidError::sm_err("topology::op").topology_failure(), None);
     }
 
@@ -2237,54 +1998,18 @@ mod tests {
     #[test]
     fn the_brep_edit_and_face_samples_keep_their_upstream_answers() {
         let samples = [
-            (
-                "topology::brep::p1",
-                TopologyFailure::NoRegionGiven,
-                SM_ERR_INVALID_INPUT,
-            ),
-            (
-                "topology::brep::p5",
-                TopologyFailure::Failed("editing is not enabled"),
-                SM_ERR,
-            ),
-            (
-                crate::topology::brep::p5::NO_VERTEX_SECTOR_OP,
-                TopologyFailure::Missing("a vertex sector at the curve's start"),
-                SM_ERR_NULL_POINTER,
-            ),
-            (
-                "topology::brep::p6",
-                TopologyFailure::Missing("the face's upward face use"),
-                SM_ERR_NULL_POINTER,
-            ),
-            (
-                "topology::brep::p7::unstitch",
-                TopologyFailure::Failed("not every face could be copied"),
-                SM_ERR,
-            ),
-            (
-                "topology::brep::p8",
-                TopologyFailure::InvalidValue("the curve loops are not valid"),
-                SM_ERR_INVALID_INPUT,
-            ),
-            (
-                "topology::brep::p9",
-                TopologyFailure::Missing("the face use's mate"),
-                SM_ERR_NULL_POINTER,
-            ),
-            (
-                "topology::face::trim_curve_breaks",
-                TopologyFailure::Failed("the trim curve has fewer than two knots"),
-                SM_ERR,
-            ),
+            ("topology::brep::p1", TopologyFailure::NoRegionGiven, SM_ERR_INVALID_INPUT),
+            ("topology::brep::p5", TopologyFailure::Failed("editing is not enabled"), SM_ERR),
+            (crate::topology::brep::p5::NO_VERTEX_SECTOR_OP, TopologyFailure::Missing("a vertex sector at the curve's start"), SM_ERR_NULL_POINTER),
+            ("topology::brep::p6", TopologyFailure::Missing("the face's upward face use"), SM_ERR_NULL_POINTER),
+            ("topology::brep::p7::unstitch", TopologyFailure::Failed("not every face could be copied"), SM_ERR),
+            ("topology::brep::p8", TopologyFailure::InvalidValue("the curve loops are not valid"), SM_ERR_INVALID_INPUT),
+            ("topology::brep::p9", TopologyFailure::Missing("the face use's mate"), SM_ERR_NULL_POINTER),
+            ("topology::face::trim_curve_breaks", TopologyFailure::Failed("the trim curve has fewer than two knots"), SM_ERR),
         ];
         for (operation, failure, code) in samples {
             let typed = SolidError::topology(operation, failure);
-            let before = SolidError::Upstream {
-                operation,
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation, code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{typed:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{typed:?}");
             assert_eq!(typed.kind(), before.kind(), "{typed:?}");
@@ -2303,126 +2028,40 @@ mod tests {
         let op = "topology::op";
         let cases = [
             (TopologyFailure::EditingDisabled, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::NoBrepGiven,
-                SM_ERR_INVALID_INPUT,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::NoRegionGiven,
-                SM_ERR_INVALID_INPUT,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::NoEdgeuseGiven,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::NoBrepGiven, SM_ERR_INVALID_INPUT, K::InvalidInput),
+            (TopologyFailure::NoRegionGiven, SM_ERR_INVALID_INPUT, K::InvalidInput),
+            (TopologyFailure::NoEdgeuseGiven, SM_ERR_NULL_POINTER, K::InvalidInput),
             (TopologyFailure::NotInBrep, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::VertexNotInRegion { at_end: true },
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::InfiniteRegionNotFirst,
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::VertexNotInRegion { at_end: true }, SM_ERR, K::InvalidInput),
+            (TopologyFailure::InfiniteRegionNotFirst, SM_ERR, K::InvalidInput),
             (TopologyFailure::VertexNotOnEdge, SM_ERR, K::InvalidInput),
             (TopologyFailure::ClosedEdge, SM_ERR, K::InvalidInput),
             (TopologyFailure::NotLamina, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::LaminaNeighbourBound,
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::TooFewEdgeuses { given: 1 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::LaminaNeighbourBound, SM_ERR, K::InvalidInput),
+            (TopologyFailure::TooFewEdgeuses { given: 1 }, SM_ERR, K::InvalidInput),
             (TopologyFailure::EdgeuseChainGap, SM_ERR, K::InvalidInput),
             (TopologyFailure::HitNotOnBoundary, SM_ERR, K::InvalidInput),
             (TopologyFailure::EdgeNotManifold, SM_ERR, K::Unsupported),
-            (
-                TopologyFailure::CurveNotBSpline { entity: None },
-                SM_ERR_NULL_POINTER,
-                K::Unsupported,
-            ),
-            (
-                TopologyFailure::SurfaceWithoutNurbs { entity: None },
-                SM_ERR_NULL_POINTER,
-                K::Unsupported,
-            ),
+            (TopologyFailure::CurveNotBSpline { entity: None }, SM_ERR_NULL_POINTER, K::Unsupported),
+            (TopologyFailure::SurfaceWithoutNurbs { entity: None }, SM_ERR_NULL_POINTER, K::Unsupported),
             (TopologyFailure::FaceWithoutEdges, SM_ERR, K::Unsupported),
             (TopologyFailure::VoidOwnerUndecided, SM_ERR, K::Unsupported),
             (TopologyFailure::WireEndSqueezed, SM_ERR, K::Unsupported),
-            (
-                TopologyFailure::TrimCurveOffEnd {
-                    at_end: true,
-                    to_vertex: false,
-                    distance: 1.0,
-                    tolerance: 0.5,
-                },
-                SM_ERR,
-                K::NotWithinTolerance,
-            ),
-            (
-                TopologyFailure::SideUndecided {
-                    why: SideOpen::NotProjectedOnce,
-                },
-                SM_ERR,
-                K::Failed,
-            ),
+            (TopologyFailure::TrimCurveOffEnd { at_end: true, to_vertex: false, distance: 1.0, tolerance: 0.5 }, SM_ERR, K::NotWithinTolerance),
+            (TopologyFailure::SideUndecided { why: SideOpen::NotProjectedOnce }, SM_ERR, K::Failed),
             (TopologyFailure::NoFootOnSurface, SM_ERR, K::Failed),
             (TopologyFailure::TestVectorZero, SM_ERR, K::Failed),
-            (
-                TopologyFailure::SurfaceCacheNotMade,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-            ),
+            (TopologyFailure::SurfaceCacheNotMade, SM_ERR_NULL_POINTER, K::Failed),
             (TopologyFailure::NoRadialSector, SM_ERR, K::Failed),
-            (
-                TopologyFailure::HitAtRayStart {
-                    distance: 0.0,
-                    tolerance: 1e-12,
-                },
-                SM_ERR,
-                K::Failed,
-            ),
+            (TopologyFailure::HitAtRayStart { distance: 0.0, tolerance: 1e-12 }, SM_ERR, K::Failed),
             (TopologyFailure::CoincidenceUndecided, SM_ERR, K::Failed),
             (TopologyFailure::NoMatingCurve, SM_ERR, K::Failed),
-            (
-                TopologyFailure::CurveNotApproximated,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-            ),
-            (
-                TopologyFailure::EdgeuseWithoutEdge,
-                SM_ERR_INVALID_INPUT,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::GatheredBothSides,
-                SM_ERR_ASSERT_FAILURE,
-                K::Failed,
-            ),
-            (
-                TopologyFailure::RadialFaceWithoutSurface,
-                SM_ERR_NULL_POINTER,
-                K::Missing,
-            ),
-            (
-                TopologyFailure::RadialRimWithoutEdge,
-                SM_ERR_NULL_POINTER,
-                K::Missing,
-            ),
-            (
-                TopologyFailure::RadialSweepNeedsCones,
-                SM_ERR,
-                K::Unsupported,
-            ),
+            (TopologyFailure::CurveNotApproximated, SM_ERR_NULL_POINTER, K::Failed),
+            (TopologyFailure::EdgeuseWithoutEdge, SM_ERR_INVALID_INPUT, K::InvalidInput),
+            (TopologyFailure::GatheredBothSides, SM_ERR_ASSERT_FAILURE, K::Failed),
+            (TopologyFailure::RadialFaceWithoutSurface, SM_ERR_NULL_POINTER, K::Missing),
+            (TopologyFailure::RadialRimWithoutEdge, SM_ERR_NULL_POINTER, K::Missing),
+            (TopologyFailure::RadialSweepNeedsCones, SM_ERR, K::Unsupported),
             (TopologyFailure::RadialRimsNotEllipses, SM_ERR, K::Failed),
             (TopologyFailure::RadialRimsNotAnnulus, SM_ERR, K::Failed),
             (TopologyFailure::RadialCapWithoutPlane, SM_ERR, K::Failed),
@@ -2436,20 +2075,12 @@ mod tests {
             assert_eq!(e.topology_failure(), Some(&failure));
             assert!(!e.is_defect() && !e.is_refusal(), "{failure:?}");
         }
-        assert_eq!(
-            SolidError::topology(op, TopologyFailure::RadialFaceWithoutSurface).to_string(),
-            "topology::op: the drafted face has no surface"
-        );
-        assert_eq!(
-            SolidError::topology(op, TopologyFailure::RadialRimWithoutEdge).to_string(),
-            "topology::op: a rim edge use has no edge"
-        );
+        assert_eq!(SolidError::topology(op, TopologyFailure::RadialFaceWithoutSurface).to_string(), "topology::op: the drafted face has no surface");
+        assert_eq!(SolidError::topology(op, TopologyFailure::RadialRimWithoutEdge).to_string(), "topology::op: a rim edge use has no edge");
         // the approximation's failure stays its cause, and decides defect or refusal
         let why = "a step the kernel got wrong";
         let cause = SolidError::topology(op, TopologyFailure::Defect { why });
-        let e = Failure::new(op, TopologyFailure::CurveNotApproximated)
-            .caused_by(cause.clone())
-            .into_error();
+        let e = Failure::new(op, TopologyFailure::CurveNotApproximated).caused_by(cause.clone()).into_error();
         assert_eq!(e.cause(), Some(&cause));
         assert!(e.is_defect());
         assert_eq!(e.upstream_status(), Some(SM_ERR_NULL_POINTER));
@@ -2462,11 +2093,7 @@ mod tests {
         use ErrorKind as K;
         let cases = [
             (TopologyFailure::EdgeNotDeletable, SM_ERR, K::Unsupported),
-            (
-                TopologyFailure::InnerLoopsOnBothSides,
-                SM_ERR,
-                K::Unsupported,
-            ),
+            (TopologyFailure::InnerLoopsOnBothSides, SM_ERR, K::Unsupported),
             (TopologyFailure::LaminaEdgeIsStrut, SM_ERR, K::Unsupported),
             (TopologyFailure::VertexHasEdges, SM_ERR, K::InvalidInput),
         ];
@@ -2490,36 +2117,16 @@ mod tests {
         let cases = [
             (T::NoFootOnSeam, SM_ERR, K::Failed),
             (T::ClassificationParametersUnset, SM_ERR, K::InvalidInput),
-            (
-                T::EdgesOnDifferentBreps,
-                SM_ERR_ASSERT_FAILURE,
-                K::InvalidInput,
-            ),
+            (T::EdgesOnDifferentBreps, SM_ERR_ASSERT_FAILURE, K::InvalidInput),
             (T::AbsorbedCurveAtNoFiniteDistance, SM_ERR, K::Failed),
             (T::BrepSideNotOneOrTwo { which: 3 }, SM_ERR, K::InvalidInput),
             (T::ProtoVertexNotAnEnd, SM_ERR, K::InvalidInput),
-            (
-                T::ProtoEdgeWithoutDefinitions,
-                SM_ERR_INVALID_INPUT,
-                K::InvalidInput,
-            ),
-            (
-                T::DefinitionWithoutSourceTopology,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (T::ProtoEdgeWithoutDefinitions, SM_ERR_INVALID_INPUT, K::InvalidInput),
+            (T::DefinitionWithoutSourceTopology, SM_ERR_NULL_POINTER, K::InvalidInput),
             (T::MergeGaveNoVertex { new_vertices: 0 }, SM_ERR, K::Failed),
             (T::NoFinalVertexAtEnd, SM_ERR_NULL_POINTER, K::Failed),
-            (
-                T::ClassificationOffTopology,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                T::OldEdgeNotAmongSplit,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (T::ClassificationOffTopology, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (T::OldEdgeNotAmongSplit, SM_ERR_NULL_POINTER, K::InvalidInput),
             (T::SplitDefinitionNotAdded, SM_ERR_NULL_POINTER, K::Failed),
             (T::CurveStoreFull, SM_ERR_NULL_POINTER, K::Unsupported),
             (T::OverlapBelowSplitResolution, SM_ERR, K::Failed),
@@ -2538,16 +2145,12 @@ mod tests {
         // which decides defect or not
         let why = "a step the kernel got wrong";
         let cause = SolidError::topology(op, T::Defect { why });
-        let e = Failure::new(op, T::SplitDefinitionNotAdded)
-            .caused_by(cause.clone())
-            .into_error();
+        let e = Failure::new(op, T::SplitDefinitionNotAdded).caused_by(cause.clone()).into_error();
         assert_eq!(e.cause(), Some(&cause));
         assert!(e.is_defect());
         assert_eq!(e.upstream_status(), Some(SM_ERR_NULL_POINTER));
         let cause = SolidError::topology(op, T::ClassificationOffTopology);
-        let e = Failure::new(op, T::SplitDefinitionNotAdded)
-            .caused_by(cause.clone())
-            .into_error();
+        let e = Failure::new(op, T::SplitDefinitionNotAdded).caused_by(cause.clone()).into_error();
         assert!(!e.is_defect(), "{e:?}");
         assert_eq!(e.kind(), K::Failed);
     }
@@ -2560,18 +2163,9 @@ mod tests {
         use ErrorKind as K;
         use TopologyFailure as T;
         let op = "topology::op";
-        let slots = T::TooManyOutputSlots {
-            asked: 9,
-            fits_below: 3,
-        };
-        let not_open = T::ConstructorNotOpen {
-            call: "EndShell",
-            part: P::Shell,
-        };
-        let still_open = T::ConstructorStillOpen {
-            call: "EndShell",
-            part: P::Face,
-        };
+        let slots = T::TooManyOutputSlots { asked: 9, fits_below: 3 };
+        let not_open = T::ConstructorNotOpen { call: "EndShell", part: P::Shell };
+        let still_open = T::ConstructorStillOpen { call: "EndShell", part: P::Face };
         let cases = [
             (T::NoDataGiven, SM_ERR_INVALID_INPUT, K::InvalidInput),
             (T::NoCurveGiven, SM_ERR_INVALID_INPUT, K::InvalidInput),
@@ -2587,11 +2181,7 @@ mod tests {
             (T::NoFootOnCurve, SM_ERR, K::Failed),
             (T::LoopMatesDisagree, SM_ERR, K::InvalidInput),
             (T::OwnerListBroken, SM_ERR, K::InvalidInput),
-            (
-                T::OwnerListOverCount { list_size: 2 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (T::OwnerListOverCount { list_size: 2 }, SM_ERR, K::InvalidInput),
             (T::NothingToLink, SM_ERR, K::InvalidInput),
             (T::NotOnOwnerList, SM_ERR, K::InvalidInput),
         ];
@@ -2603,22 +2193,10 @@ mod tests {
             assert_eq!(e.topology_failure(), Some(&failure));
             assert!(!e.is_defect() && !e.is_refusal(), "{failure:?}");
         }
-        assert_eq!(
-            SolidError::topology(op, not_open).to_string(),
-            "topology::op: the B-rep constructor's EndShell: no shell is open"
-        );
-        assert_eq!(
-            SolidError::topology(op, still_open).to_string(),
-            "topology::op: the B-rep constructor's EndShell: a face is still open"
-        );
-        let curve = T::ConstructorNotOpen {
-            call: "SetLimits",
-            part: P::EdgeCurve,
-        };
-        assert_eq!(
-            SolidError::topology(op, curve).to_string(),
-            "topology::op: the B-rep constructor's SetLimits: the edge has no curve yet"
-        );
+        assert_eq!(SolidError::topology(op, not_open).to_string(), "topology::op: the B-rep constructor's EndShell: no shell is open");
+        assert_eq!(SolidError::topology(op, still_open).to_string(), "topology::op: the B-rep constructor's EndShell: a face is still open");
+        let curve = T::ConstructorNotOpen { call: "SetLimits", part: P::EdgeCurve };
+        assert_eq!(SolidError::topology(op, curve).to_string(), "topology::op: the B-rep constructor's SetLimits: the edge has no curve yet");
     }
 
     /// The named causes of the B-rep edits of `brep/p5` keep the status of the phrase each
@@ -2631,67 +2209,23 @@ mod tests {
         let edge = Some(EntityRef::Edge(EdgeId::from_index(2)));
         let face = Some(EntityRef::Face(FaceId::from_index(1)));
         let cases = [
-            (
-                TopologyFailure::NoVertexGiven,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::NoFaceGiven,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::NoVertexGiven, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (TopologyFailure::NoFaceGiven, SM_ERR_NULL_POINTER, K::InvalidInput),
             (TopologyFailure::NoInfiniteRegion, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::VertexLoopInSharedFace,
-                SM_ERR,
-                K::Unsupported,
-            ),
-            (
-                TopologyFailure::VertexNotOnTwoEdges { edges: 3 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::VertexLoopInSharedFace, SM_ERR, K::Unsupported),
+            (TopologyFailure::VertexNotOnTwoEdges { edges: 3 }, SM_ERR, K::InvalidInput),
             (TopologyFailure::EdgeNotOnVertex, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::EdgeCurveNotJoinable { entity: edge },
-                SM_ERR,
-                K::Unsupported,
-            ),
+            (TopologyFailure::EdgeCurveNotJoinable { entity: edge }, SM_ERR, K::Unsupported),
             (TopologyFailure::CurvesNotJoined, SM_ERR, K::Failed),
             (TopologyFailure::CurvesNotOneCurve, SM_ERR, K::Unsupported),
-            (
-                TopologyFailure::EdgeWithoutCurve,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::InfiniteRegionNotFound,
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-            ),
-            (
-                TopologyFailure::VerticesShareNoRegion,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::NoVertexSector { at_end: true },
-                SM_ERR_NULL_POINTER,
-                K::Failed,
-            ),
-            (
-                TopologyFailure::NoRegionsToKeepGiven,
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::EdgeWithoutCurve, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (TopologyFailure::InfiniteRegionNotFound, SM_ERR_NULL_POINTER, K::Failed),
+            (TopologyFailure::VerticesShareNoRegion, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (TopologyFailure::NoVertexSector { at_end: true }, SM_ERR_NULL_POINTER, K::Failed),
+            (TopologyFailure::NoRegionsToKeepGiven, SM_ERR, K::InvalidInput),
             (TopologyFailure::NoFiniteRegion, SM_ERR, K::InvalidInput),
             (TopologyFailure::FaceStitchFailed, SM_ERR, K::Failed),
-            (
-                TopologyFailure::SurfaceNotTransformable { entity: face },
-                SM_ERR,
-                K::Unsupported,
-            ),
+            (TopologyFailure::SurfaceNotTransformable { entity: face }, SM_ERR, K::Unsupported),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::topology(op, failure);
@@ -2704,15 +2238,11 @@ mod tests {
         // the entity a cause carries is in its message, not the failure's entity
         let e = SolidError::topology(op, TopologyFailure::EdgeCurveNotJoinable { entity: edge });
         assert_eq!(e.entity(), None);
-        assert!(e
-            .to_string()
-            .contains(&EntityRef::Edge(EdgeId::from_index(2)).to_string()));
+        assert!(e.to_string().contains(&EntityRef::Edge(EdgeId::from_index(2)).to_string()));
         // the ignored step's failure stays the cause, and decides defect or refusal
         let why = "a step the kernel got wrong";
         let step = SolidError::topology(op, TopologyFailure::Defect { why });
-        let e = Failure::new(op, TopologyFailure::FaceStitchFailed)
-            .caused_by(step.clone())
-            .into_error();
+        let e = Failure::new(op, TopologyFailure::FaceStitchFailed).caused_by(step.clone()).into_error();
         assert_eq!(e.cause(), Some(&step));
         assert!(e.is_defect());
         assert_eq!(e.upstream_status(), Some(SM_ERR));
@@ -2726,34 +2256,14 @@ mod tests {
         use TopologyFailure as T;
         let op = "topology::op";
         let cases = [
-            (
-                T::SurfaceWithoutGenerator,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (T::SurfaceWithoutGenerator, SM_ERR_NULL_POINTER, K::InvalidInput),
             (T::EdgeWithoutEdgeuses, SM_ERR_NULL_POINTER, K::InvalidInput),
-            (
-                T::CurveOwnerUnresolved,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                T::SurfaceWithoutOwningFace,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                T::SolveViewWithoutCache,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (T::CurveOwnerUnresolved, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (T::SurfaceWithoutOwningFace, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (T::SolveViewWithoutCache, SM_ERR_NULL_POINTER, K::InvalidInput),
             (T::CacheTargetNotBrep, SM_ERR, K::InvalidInput),
             (T::NoInputStream, SM_ERR_NULL_POINTER, K::InvalidInput),
-            (
-                T::RecordTypeUnknown { type_code: 7 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (T::RecordTypeUnknown { type_code: 7 }, SM_ERR, K::InvalidInput),
             (T::AttributeSlotEmpty, SM_ERR_NULL_POINTER, K::InvalidInput),
             (T::BlendRecordNotProved, SM_ERR, K::Failed),
         ];
@@ -2768,17 +2278,13 @@ mod tests {
         // the blend proof's failure stays the cause, and decides defect or refusal
         let why = "a step the kernel got wrong";
         let cause = SolidError::topology(op, T::Defect { why });
-        let e = Failure::new(op, T::BlendRecordNotProved)
-            .caused_by(cause.clone())
-            .into_error();
+        let e = Failure::new(op, T::BlendRecordNotProved).caused_by(cause.clone()).into_error();
         assert_eq!(e.cause(), Some(&cause));
         assert!(e.is_defect());
         assert_eq!(e.upstream_status(), Some(SM_ERR));
         // a net the proof refuses as input (`recertify`'s `InvalidInput`) reads as no defect
         let cause = SolidError::invalid_input(op, "the net is not within its bound");
-        let e = Failure::new(op, T::BlendRecordNotProved)
-            .caused_by(cause.clone())
-            .into_error();
+        let e = Failure::new(op, T::BlendRecordNotProved).caused_by(cause.clone()).into_error();
         assert_eq!(e.cause(), Some(&cause));
         assert!(!e.is_defect(), "{e:?}");
         assert_eq!(e.kind(), K::Failed);
@@ -2806,9 +2312,7 @@ mod tests {
             SM_ERR,
             &format!("{op}: stage_failed: {why}"),
         );
-        let missing = Failure::new(op, defect)
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error();
+        let missing = Failure::new(op, defect).with_status(SM_ERR_NULL_POINTER).into_error();
         super::super::tests::assert_defect(
             &missing,
             &SolidError::topology(op, TopologyFailure::Missing("x")),
@@ -2826,208 +2330,53 @@ mod tests {
     fn the_topology_entity_causes_keep_their_statuses() {
         let op = "topology::op";
         let cases = [
-            (
-                TopologyFailure::FaceWithoutSurface,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::EdgeWithoutCurve,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::NoStartEdgeUse,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::NotAnEdgeVertexUse,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::EdgeUseNotInLoop,
-                SM_ERR_INVALID_INPUT,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::NewPrimaryNotOnEdge,
-                SM_ERR_INVALID_INPUT,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::NotFourEdgeUses { found: 5 },
-                SM_ERR_INVALID_INPUT,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::ZeroLengthVector,
-                SM_ERR_INVALID_INPUT,
-                ErrorKind::InvalidInput,
-            ),
+            (TopologyFailure::FaceWithoutSurface, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (TopologyFailure::EdgeWithoutCurve, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (TopologyFailure::NoStartEdgeUse, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (TopologyFailure::NotAnEdgeVertexUse, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::EdgeUseNotInLoop, SM_ERR_INVALID_INPUT, ErrorKind::InvalidInput),
+            (TopologyFailure::NewPrimaryNotOnEdge, SM_ERR_INVALID_INPUT, ErrorKind::InvalidInput),
+            (TopologyFailure::NotFourEdgeUses { found: 5 }, SM_ERR_INVALID_INPUT, ErrorKind::InvalidInput),
+            (TopologyFailure::ZeroLengthVector, SM_ERR_INVALID_INPUT, ErrorKind::InvalidInput),
             (TopologyFailure::NoFaceUses, SM_ERR, ErrorKind::InvalidInput),
-            (
-                TopologyFailure::NoCurvesAskedFor,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::LoopIsOuter,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::LoopNotOnFace,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::LoopEdgeNotLamina,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::FaceUseNotInShell,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::RecipientIsVertexShell,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::SourceIsVertexShell,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::EdgeUseNotOnLoopUse,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::EdgesNotChained { index: 5 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::DegenerateEdgeInterval,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::DegenerateUvDomain,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::LoopTooLong { limit: 5 },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                TopologyFailure::NoRadialCandidate,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                TopologyFailure::NoRadialSectorBetween,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                TopologyFailure::EdgeUseNotClassified,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                TopologyFailure::ShellSideUndecided {
-                    forward: 5,
-                    backward: 5,
-                },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
+            (TopologyFailure::NoCurvesAskedFor, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::LoopIsOuter, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::LoopNotOnFace, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::LoopEdgeNotLamina, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::FaceUseNotInShell, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::RecipientIsVertexShell, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::SourceIsVertexShell, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::EdgeUseNotOnLoopUse, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::EdgesNotChained { index: 5 }, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::DegenerateEdgeInterval, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::DegenerateUvDomain, SM_ERR, ErrorKind::InvalidInput),
+            (TopologyFailure::LoopTooLong { limit: 5 }, SM_ERR, ErrorKind::Failed),
+            (TopologyFailure::NoRadialCandidate, SM_ERR, ErrorKind::Failed),
+            (TopologyFailure::NoRadialSectorBetween, SM_ERR, ErrorKind::Failed),
+            (TopologyFailure::EdgeUseNotClassified, SM_ERR, ErrorKind::Failed),
+            (TopologyFailure::ShellSideUndecided { forward: 5, backward: 5 }, SM_ERR, ErrorKind::Failed),
             (TopologyFailure::NoInteriorPoint, SM_ERR, ErrorKind::Failed),
-            (
-                TopologyFailure::NoIsoLineCrossesFace,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
+            (TopologyFailure::NoIsoLineCrossesFace, SM_ERR, ErrorKind::Failed),
             (TopologyFailure::IsoLineNotMade, SM_ERR, ErrorKind::Failed),
-            (
-                TopologyFailure::NoSampleOnSurface,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
+            (TopologyFailure::NoSampleOnSurface, SM_ERR, ErrorKind::Failed),
             (TopologyFailure::SteppedOffFace, SM_ERR, ErrorKind::Failed),
-            (
-                TopologyFailure::SteppedOutsideUvDomain,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                TopologyFailure::NoStepInsideInterval,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                TopologyFailure::BinormalStaysZero,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                TopologyFailure::ZeroSurfaceTangent,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                TopologyFailure::TrimBoundaryNotBuilt,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                TopologyFailure::TouchPointNotClassified,
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
+            (TopologyFailure::SteppedOutsideUvDomain, SM_ERR, ErrorKind::Failed),
+            (TopologyFailure::NoStepInsideInterval, SM_ERR, ErrorKind::Failed),
+            (TopologyFailure::BinormalStaysZero, SM_ERR, ErrorKind::Failed),
+            (TopologyFailure::ZeroSurfaceTangent, SM_ERR, ErrorKind::Failed),
+            (TopologyFailure::TrimBoundaryNotBuilt, SM_ERR, ErrorKind::Failed),
+            (TopologyFailure::TouchPointNotClassified, SM_ERR, ErrorKind::Failed),
             (TopologyFailure::SeamSplitFailed, SM_ERR, ErrorKind::Failed),
-            (
-                TopologyFailure::VertexUseNotOnFace,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::EdgeUseNotOnFace,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::FaceUseWithoutShell,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::ShellHasNoFaceUses,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                TopologyFailure::UvTrimCurveNotMade,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Missing,
-            ),
+            (TopologyFailure::VertexUseNotOnFace, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (TopologyFailure::EdgeUseNotOnFace, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (TopologyFailure::FaceUseWithoutShell, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (TopologyFailure::ShellHasNoFaceUses, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (TopologyFailure::UvTrimCurveNotMade, SM_ERR_NULL_POINTER, ErrorKind::Missing),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::topology(op, failure);
             assert_eq!(e.sm_status(), Some(status), "{failure:?}");
-            assert_eq!(
-                super::super::upstream_status(&e),
-                Some(status),
-                "{failure:?}"
-            );
+            assert_eq!(super::super::upstream_status(&e), Some(status), "{failure:?}");
             assert_eq!(e.kind(), kind, "{failure:?}");
             assert_eq!(e.operation(), op, "{failure:?}");
             assert_eq!(e.topology_failure(), Some(&failure));
@@ -3036,16 +2385,12 @@ mod tests {
             assert!(e.to_string().starts_with("topology::op: "), "{failure:?}");
         }
         // A site whose phrase cause had another status than the named cause's keeps it.
-        let at_site = Failure::new(op, TopologyFailure::FaceWithoutSurface)
-            .with_status(SM_ERR)
-            .into_error();
+        let at_site = Failure::new(op, TopologyFailure::FaceWithoutSurface).with_status(SM_ERR).into_error();
         assert_eq!(at_site.sm_status(), Some(SM_ERR));
         assert_eq!(super::super::upstream_status(&at_site), Some(SM_ERR));
         assert_eq!(at_site.kind(), ErrorKind::InvalidInput);
         // A reviewed consistency defect keeps the assertion status of the check it replaced.
-        let asserted = Failure::new(op, TopologyFailure::Defect { why: "x" })
-            .with_status(SM_ERR_ASSERT_FAILURE)
-            .into_error();
+        let asserted = Failure::new(op, TopologyFailure::Defect { why: "x" }).with_status(SM_ERR_ASSERT_FAILURE).into_error();
         assert_eq!(asserted.sm_status(), Some(SM_ERR_ASSERT_FAILURE));
         assert_eq!(asserted.kind(), ErrorKind::StageFailed);
         assert!(asserted.is_defect());
@@ -3058,170 +2403,55 @@ mod tests {
         use ErrorKind as K;
         let op = "topology::op";
         let cases = [
-            (
-                TopologyFailure::NoTrimmedBSpline,
-                SM_ERR_INVALID_INPUT,
-                K::Failed,
-            ),
+            (TopologyFailure::NoTrimmedBSpline, SM_ERR_INVALID_INPUT, K::Failed),
             (TopologyFailure::FaceListedTwice, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::EdgesNotSharingVertices,
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::EdgesNotSharingVertices, SM_ERR, K::InvalidInput),
             (TopologyFailure::NoSectorForNewEdgeuse, SM_ERR, K::Failed),
             (TopologyFailure::NoClassifiablePoint, SM_ERR, K::Failed),
             (TopologyFailure::UvTrimCurvesNotMade, SM_ERR, K::Failed),
             (TopologyFailure::FacesNotCopiedOnce, SM_ERR, K::Failed),
-            (
-                TopologyFailure::NoRegionGiven,
-                SM_ERR_INVALID_INPUT,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::UnorientedLoopsOnNonG1Surface,
-                SM_ERR,
-                K::Unsupported,
-            ),
+            (TopologyFailure::NoRegionGiven, SM_ERR_INVALID_INPUT, K::InvalidInput),
+            (TopologyFailure::UnorientedLoopsOnNonG1Surface, SM_ERR, K::Unsupported),
             (TopologyFailure::FaceWithoutLoops, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::LoopsNotClosedOrPlanar {
-                    closed: false,
-                    on_plane: true,
-                },
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::CurveEndWithoutTangent,
-                SM_ERR,
-                K::Unsupported,
-            ),
+            (TopologyFailure::LoopsNotClosedOrPlanar { closed: false, on_plane: true }, SM_ERR, K::InvalidInput),
+            (TopologyFailure::CurveEndWithoutTangent, SM_ERR, K::Unsupported),
             (TopologyFailure::LoopWithoutNormal, SM_ERR, K::InvalidInput),
             (TopologyFailure::LoopOrientationUndecided, SM_ERR, K::Failed),
             (TopologyFailure::LoopsMisoriented, SM_ERR, K::InvalidInput),
             (TopologyFailure::LoopJumpsInUv, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::SurfaceDiscontinuous,
-                SM_ERR,
-                K::Unsupported,
-            ),
-            (
-                TopologyFailure::LoopIndexOutOfRange { index: 2, loops: 2 },
-                SM_ERR_INVALID_INPUT,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::CurveIndexOutOfRange { index: 7 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::SurfaceDiscontinuous, SM_ERR, K::Unsupported),
+            (TopologyFailure::LoopIndexOutOfRange { index: 2, loops: 2 }, SM_ERR_INVALID_INPUT, K::InvalidInput),
+            (TopologyFailure::CurveIndexOutOfRange { index: 7 }, SM_ERR, K::InvalidInput),
             (TopologyFailure::CurveNotInLoops, SM_ERR, K::InvalidInput),
             (TopologyFailure::NoLoops, SM_ERR, K::InvalidInput),
             (TopologyFailure::CurvesNotInOneLoop, SM_ERR, K::InvalidInput),
             (TopologyFailure::CurvesNotAdjacent, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::CurveSlotEmpty,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::UvDomainOutsideSurface,
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::CurveLoopsInvalid,
-                SM_ERR_INVALID_INPUT,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::CurveSlotEmpty, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (TopologyFailure::UvDomainOutsideSurface, SM_ERR, K::InvalidInput),
+            (TopologyFailure::CurveLoopsInvalid, SM_ERR_INVALID_INPUT, K::InvalidInput),
             (TopologyFailure::NotASheet, SM_ERR, K::InvalidInput),
             (TopologyFailure::VertexusesNotGiven, SM_ERR, K::InvalidInput),
-            (
-                TopologyFailure::VertexusesOnDifferentFaces,
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::UnknownShellType { shell_type: 9 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::VertexWithoutUses,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::FaceWithoutUses,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::LoopRecordWithoutEdgeuse,
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::VertexusesOnDifferentFaces, SM_ERR, K::InvalidInput),
+            (TopologyFailure::UnknownShellType { shell_type: 9 }, SM_ERR, K::InvalidInput),
+            (TopologyFailure::VertexWithoutUses, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (TopologyFailure::FaceWithoutUses, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (TopologyFailure::LoopRecordWithoutEdgeuse, SM_ERR, K::InvalidInput),
             (TopologyFailure::NoEdgeToAimAt, SM_ERR, K::Unsupported),
             (TopologyFailure::RayFoundNoRegion, SM_ERR, K::Failed),
             // the class is the cause's
-            (
-                TopologyFailure::NoPlaneThroughCurves {
-                    class: K::Unsupported,
-                },
-                SM_ERR,
-                K::Unsupported,
-            ),
-            (
-                TopologyFailure::FaceNotMade {
-                    class: K::InvalidInput,
-                },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::NoPlaneThroughCurves { class: K::Unsupported }, SM_ERR, K::Unsupported),
+            (TopologyFailure::FaceNotMade { class: K::InvalidInput }, SM_ERR, K::InvalidInput),
             (TopologyFailure::LoopSplitNoFace, SM_ERR, K::Failed),
             (TopologyFailure::LoopSplitFaceEarly, SM_ERR, K::Failed),
             (TopologyFailure::EdgeNotSplit, SM_ERR, K::Failed),
             (TopologyFailure::SheetReoriented, 1, K::Failed),
-            (
-                TopologyFailure::TooFewSurfaces {
-                    faces: 3,
-                    surfaces: 2,
-                },
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::VerticesNotJoinable,
-                SM_ERR_INVALID_INPUT,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::VertexuseWithoutVertex,
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::CurveNotOwnedByEdge,
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                TopologyFailure::EdgeEndOffVertex {
-                    distance: 0.1,
-                    tolerance: 0.01,
-                },
-                SM_ERR,
-                K::NotWithinTolerance,
-            ),
+            (TopologyFailure::TooFewSurfaces { faces: 3, surfaces: 2 }, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (TopologyFailure::VerticesNotJoinable, SM_ERR_INVALID_INPUT, K::InvalidInput),
+            (TopologyFailure::VertexuseWithoutVertex, SM_ERR, K::InvalidInput),
+            (TopologyFailure::CurveNotOwnedByEdge, SM_ERR, K::InvalidInput),
+            (TopologyFailure::EdgeEndOffVertex { distance: 0.1, tolerance: 0.01 }, SM_ERR, K::NotWithinTolerance),
             // the class is the cause's
-            (
-                TopologyFailure::MatrixNotDecomposed {
-                    class: K::InvalidInput,
-                },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (TopologyFailure::MatrixNotDecomposed { class: K::InvalidInput }, SM_ERR, K::InvalidInput),
             (TopologyFailure::MergedGroupNotOneFace, SM_ERR, K::Failed),
             (TopologyFailure::SectionPlaneNotMade, SM_ERR, K::Failed),
         ];
@@ -3235,9 +2465,7 @@ mod tests {
         // the trim curves' failure stays their cause, and decides defect or refusal
         let why = "a step the kernel got wrong";
         let cause = SolidError::topology(op, TopologyFailure::Defect { why });
-        let e = Failure::new(op, TopologyFailure::UvTrimCurvesNotMade)
-            .caused_by(cause.clone())
-            .into_error();
+        let e = Failure::new(op, TopologyFailure::UvTrimCurvesNotMade).caused_by(cause.clone()).into_error();
         assert_eq!(e.cause(), Some(&cause));
         assert!(e.is_defect());
         assert_eq!(e.upstream_status(), Some(SM_ERR));
@@ -3250,7 +2478,7 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_topology_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("TopologyFailure", "Failed"),
@@ -3265,11 +2493,7 @@ mod tests {
         };
         #[rustfmt::skip] // one file per line, so conversions in parallel merge cleanly
         const PINNED: &[(&str, usize)] = &[];
-        assert_pinned(
-            "topology phrase-cause sites",
-            &crate_sites(&PHRASES),
-            PINNED,
-        );
+        assert_pinned("topology phrase-cause sites", &crate_sites(&PHRASES), PINNED);
     }
 
     /// The topology and healing routines that skip a failed call decide on the error's
@@ -3281,26 +2505,15 @@ mod tests {
     #[test]
     fn the_topology_and_heal_skips_read_no_status() {
         use super::super::bare_scan::{library_code, library_files};
-        const ASKS: [&str; 4] = [
-            ".upstream_status().is_some()",
-            ".upstream_status().is_none()",
-            ".sm_status().is_some()",
-            ".sm_status().is_none()",
-        ];
+        const ASKS: [&str; 4] = [".upstream_status().is_some()", ".upstream_status().is_none()", ".sm_status().is_some()", ".sm_status().is_none()"];
         #[rustfmt::skip] // one file per line, so conversions in parallel merge cleanly
         const PINNED: &[(&str, usize)] = &[
             ("topology/brep/p6.rs", 1),
         ];
         let mut found = Vec::new();
-        for (rel, text) in library_files("topology", 80)
-            .into_iter()
-            .chain(library_files("heal", 10))
-        {
+        for (rel, text) in library_files("topology", 80).into_iter().chain(library_files("heal", 10)) {
             // rustfmt may break a chain over lines
-            let code: String = library_code(&text)
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .collect();
+            let code: String = library_code(&text).chars().filter(|c| !c.is_whitespace()).collect();
             let n: usize = ASKS.iter().map(|ask| code.matches(ask).count()).sum();
             if n > 0 {
                 found.push((rel, n));
@@ -3325,11 +2538,7 @@ mod tests {
             assert_eq!(stop.status(), status, "{stop:?}");
             let failure = TopologyFailure::DropFailed { stop };
             assert_eq!(failure.comparison_status(), status, "{stop:?}");
-            assert_eq!(
-                failure.kind(),
-                crate::error::kind_of_status(status),
-                "{stop:?}"
-            );
+            assert_eq!(failure.kind(), crate::error::kind_of_status(status), "{stop:?}");
         }
         for (status, stop) in [
             (SM_ERR_DEGENERATE_SURFACE, DropStop::DegenerateSurface),

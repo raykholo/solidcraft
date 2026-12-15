@@ -9,10 +9,5 @@ use solidcore::math::Point3;
 /// are apart or a number is not finite.
 #[must_use]
 pub fn points_meet(a: [f64; 3], a_tol: f64, b: [f64; 3], b_tol: f64) -> Option<f64> {
-    solidcore::query::vertex_meet::points_meet(
-        Point3::from_array(a),
-        a_tol,
-        Point3::from_array(b),
-        b_tol,
-    )
+    solidcore::query::vertex_meet::points_meet(Point3::from_array(a), a_tol, Point3::from_array(b), b_tol)
 }

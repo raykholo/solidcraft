@@ -4,17 +4,17 @@
 
 use solidcore::geom::attribute::{AttributeStore, ObjectKey};
 use solidcore::kernel::Kernel;
+use solidcore::topology::EdgeuseId;
 use solidcore::topology::api_files::{read_brep_from_file, write_brep_to_file};
 use solidcore::topology::brep::p10::TopologyEnv;
 use solidcore::topology::brep_data_write::FromBrepEnv;
 use solidcore::topology::loopuse::notify_ref as key_of;
 use solidcore::topology::topology::NotifyRecords;
-use solidcore::topology::EdgeuseId;
 use solidcore::{Brep, EdgeId, FaceId};
 
+use crate::Result;
 use crate::body::Body;
 use crate::session::{read_body, run};
-use crate::Result;
 
 /// Where the keys of a file's curves and surfaces start, clear of the entity keys (`notify_ref`).
 const FILE_KEYS: u64 = 1 << 50;
@@ -47,13 +47,8 @@ impl Body {
         run("SmApiReadBrepFromFile", |k| {
             let mut attributes = AttributeStore::default();
             let mut records = NotifyRecords::new();
-            let mut env = TopologyEnv {
-                all_attributes: &[],
-                attributes: &mut attributes,
-                key_of: &key_of,
-                records: &mut records,
-                next_key: FILE_KEYS,
-            };
+            let mut env =
+                TopologyEnv { all_attributes: &[], attributes: &mut attributes, key_of: &key_of, records: &mut records, next_key: FILE_KEYS };
             let mut b = read_brep_from_file(k, Some(data), ascii, false, &mut env)?;
             b.refresh_cached_topology();
             Ok(b)

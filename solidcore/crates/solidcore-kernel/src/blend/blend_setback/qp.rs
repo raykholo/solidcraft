@@ -110,35 +110,14 @@ fn dual_start(gm: &[f64], g: &[f64], n: usize) -> Result<Option<DualState>> {
             }
         }
     }
-    Ok(Some(DualState {
-        jm,
-        y,
-        active: Vec::new(),
-        u: Vec::new(),
-        rm: vec![0.0; n * n],
-    }))
+    Ok(Some(DualState { jm, y, active: Vec::new(), u: Vec::new(), rm: vec![0.0; n * n] }))
 }
 
 /// `sm_SbDualQP`'s steps from `st`, over the rows `C y >= b` (`C` `m x n`, row-major); `rounding`
 /// takes a row as violated only past its own rounding bound ([`violation`]).
 #[allow(clippy::too_many_lines, clippy::many_single_char_names)] // the fork's one function
-fn dual_run(
-    st: &mut DualState,
-    cm: &[f64],
-    b: &[f64],
-    n: usize,
-    m: usize,
-    tol: f64,
-    rounding: bool,
-    steps: &mut usize,
-) -> Result<QpOutcome> {
-    let DualState {
-        jm,
-        y,
-        active,
-        u,
-        rm,
-    } = st;
+fn dual_run(st: &mut DualState, cm: &[f64], b: &[f64], n: usize, m: usize, tol: f64, rounding: bool, steps: &mut usize) -> Result<QpOutcome> {
+    let DualState { jm, y, active, u, rm } = st;
     let mut d = vec![0.0; n];
     let mut z = vec![0.0; n];
     let mut r = vec![0.0; n];
@@ -220,11 +199,7 @@ fn dual_run(
             for (k, &zk) in z.iter().enumerate() {
                 zn += zk * at(cm, p * n + k)?;
             }
-            let t2 = if dz > 1.0e-14 && zn > 0.0 {
-                -slack(y, p)? / zn
-            } else {
-                f64::INFINITY
-            };
+            let t2 = if dz > 1.0e-14 && zn > 0.0 { -slack(y, p)? / zn } else { f64::INFINITY };
             let t = smin(t1, t2);
             if t == f64::INFINITY {
                 // no step: n_p = N_A r (z = 0) with every r_k <= 0. For any feasible y,
@@ -323,16 +298,7 @@ fn dual_run(
 /// most violated constraint each step and dropping those whose multipliers would turn
 /// negative): `G` `n x n`, `C` `m x n`, row-major.
 #[cfg(test)]
-pub(super) fn dual_qp(
-    gm: &[f64],
-    g: &[f64],
-    cm: &[f64],
-    b: &[f64],
-    n: usize,
-    m: usize,
-    tol: f64,
-    rounding: bool,
-) -> Result<QpOutcome> {
+pub(super) fn dual_qp(gm: &[f64], g: &[f64], cm: &[f64], b: &[f64], n: usize, m: usize, tol: f64, rounding: bool) -> Result<QpOutcome> {
     let Some(mut st) = dual_start(gm, g, n)? else {
         return Ok(QpOutcome::NotDefinite);
     };
@@ -346,15 +312,7 @@ const LANES: usize = 4;
 /// `rounding`, else the slack `C_i y - b_i`, each row summed in the same order with the same
 /// operations as those compute it. Only the rows' sums are interleaved, so the processor
 /// overlaps four dependent chains of additions instead of waiting on one.
-fn scan_rows(
-    cm: &[f64],
-    b: &[f64],
-    y: &[f64],
-    i: usize,
-    lanes: usize,
-    n: usize,
-    rounding: bool,
-) -> Result<[f64; LANES]> {
+fn scan_rows(cm: &[f64], b: &[f64], y: &[f64], i: usize, lanes: usize, n: usize, rounding: bool) -> Result<[f64; LANES]> {
     let mut out = [0.0; LANES];
     if lanes != LANES {
         for (j, o) in out.iter_mut().enumerate().take(lanes) {
@@ -371,12 +329,7 @@ fn scan_rows(
         }
         return Ok(out);
     }
-    let (r0, r1, r2, r3) = (
-        row_of(cm, i, n)?,
-        row_of(cm, i + 1, n)?,
-        row_of(cm, i + 2, n)?,
-        row_of(cm, i + 3, n)?,
-    );
+    let (r0, r1, r2, r3) = (row_of(cm, i, n)?, row_of(cm, i + 1, n)?, row_of(cm, i + 2, n)?, row_of(cm, i + 3, n)?);
     let bs = [at(b, i)?, at(b, i + 1)?, at(b, i + 2)?, at(b, i + 3)?];
     let mut s = bs.map(|v| -v);
     let rows = r0.iter().zip(r1).zip(r2).zip(r3).zip(y);
@@ -442,13 +395,7 @@ pub(super) trait QpRows {
     /// Find unselected violated rows, retaining their stable slot identities.
     /// Providers may omit exact construction only when a bound proves a row satisfied.
     /// `native` adds the curved fill's dot-product rounding bound to the slack.
-    fn violated(
-        &self,
-        y: &[f64],
-        tol: f64,
-        taken: &[bool],
-        native: bool,
-    ) -> Result<Vec<(f64, usize)>> {
+    fn violated(&self, y: &[f64], tol: f64, taken: &[bool], native: bool) -> Result<Vec<(f64, usize)>> {
         let mut out = Vec::new();
         let mut row = Vec::new();
         for slot in 0..self.slot_count() {
@@ -524,16 +471,7 @@ impl QpRows for DenseRows<'_> {
 /// fork's (solidcore#3574). `native` (the curved fill's, #2343; not the fork): a row counts as
 /// violated only past its own rounding bound ([`violation`]), and the continued state answers.
 #[cfg(test)]
-pub(super) fn dual_qp_rows(
-    gm: &[f64],
-    g: &[f64],
-    cm: &[f64],
-    b: &[f64],
-    n: usize,
-    m: usize,
-    tol: f64,
-    native: bool,
-) -> Result<QpOutcome> {
+pub(super) fn dual_qp_rows(gm: &[f64], g: &[f64], cm: &[f64], b: &[f64], n: usize, m: usize, tol: f64, native: bool) -> Result<QpOutcome> {
     dual_qp_rows_with_stats(gm, g, cm, b, n, m, tol, native, &mut QpStats::default())
 }
 
@@ -549,52 +487,20 @@ pub(super) fn dual_qp_rows_with_stats(
     native: bool,
     stats: &mut QpStats,
 ) -> Result<QpOutcome> {
-    dual_qp_source(
-        gm,
-        g,
-        &DenseRows {
-            c: cm,
-            b,
-            n,
-            m,
-            builds: Cell::new(0),
-        },
-        n,
-        tol,
-        native,
-        stats,
-    )
+    dual_qp_source(gm, g, &DenseRows { c: cm, b, n, m, builds: Cell::new(0) }, n, tol, native, stats)
 }
 
 /// Solve a programme while holding only selected constraint rows. Stable source slots
 /// preserve the dense programme's violation ordering even when some slots are skipped.
 /// The curved fill retains its rounding-aware scan and continued dual state.
-pub(super) fn dual_qp_source(
-    gm: &[f64],
-    g: &[f64],
-    rows: &impl QpRows,
-    n: usize,
-    tol: f64,
-    native: bool,
-    stats: &mut QpStats,
-) -> Result<QpOutcome> {
+pub(super) fn dual_qp_source(gm: &[f64], g: &[f64], rows: &impl QpRows, n: usize, tol: f64, native: bool, stats: &mut QpStats) -> Result<QpOutcome> {
     let before = rows.rows_built();
     let result = dual_qp_source_inner(gm, g, rows, n, tol, native, stats);
-    stats.rows_built = stats
-        .rows_built
-        .saturating_add(rows.rows_built().saturating_sub(before));
+    stats.rows_built = stats.rows_built.saturating_add(rows.rows_built().saturating_sub(before));
     result
 }
 
-fn dual_qp_source_inner(
-    gm: &[f64],
-    g: &[f64],
-    rows: &impl QpRows,
-    n: usize,
-    tol: f64,
-    native: bool,
-    stats: &mut QpStats,
-) -> Result<QpOutcome> {
+fn dual_qp_source_inner(gm: &[f64], g: &[f64], rows: &impl QpRows, n: usize, tol: f64, native: bool, stats: &mut QpStats) -> Result<QpOutcome> {
     const BLOCK: usize = 2000;
     let mut taken = vec![false; rows.slot_count()];
     let mut set: Vec<usize> = Vec::new();
@@ -649,16 +555,7 @@ fn dual_qp_source_inner(
         stats.peak_rows_held = stats.peak_rows_held.max(set.len());
         // the dual state continued over the grown row set (each block's rows appended, so the
         // active indices stay valid)
-        let outcome = dual_run(
-            &mut state,
-            &sc,
-            &sb,
-            n,
-            set.len(),
-            tol,
-            native,
-            &mut stats.steps,
-        )?;
+        let outcome = dual_run(&mut state, &sc, &sb, n, set.len(), tol, native, &mut stats.steps)?;
         // the first block's run, from the start, is a fresh start's on its rows
         fresh = set.len() == take;
         match outcome {
@@ -732,79 +629,43 @@ mod tests {
         let c: Vec<f64> = rows.dense.iter().flat_map(|(c, _)| c.clone()).collect();
         let b: Vec<f64> = rows.dense.iter().map(|(_, b)| *b).collect();
         let expected = dual_qp(gm, g, &c, &b, g.len(), b.len(), 1.0e-13, native).unwrap();
-        let streamed = dual_qp_source(
-            gm,
-            g,
-            rows,
-            g.len(),
-            1.0e-13,
-            native,
-            &mut QpStats::default(),
-        )
-        .unwrap();
+        let streamed = dual_qp_source(gm, g, rows, g.len(), 1.0e-13, native, &mut QpStats::default()).unwrap();
         assert_eq!(streamed, expected);
-        assert_eq!(
-            streamed,
-            dual_qp_rows(gm, g, &c, &b, g.len(), b.len(), 1.0e-13, native).unwrap()
-        );
+        assert_eq!(streamed, dual_qp_rows(gm, g, &c, &b, g.len(), b.len(), 1.0e-13, native).unwrap());
         streamed
     }
 
     #[test]
     fn generated_rows_preserve_skips_ties_and_selection() {
-        let rows = SparseRows {
-            dense: vec![(vec![1.0], 1.0); 4],
-        };
+        let rows = SparseRows { dense: vec![(vec![1.0], 1.0); 4] };
         let mut taken = vec![false; rows.slot_count()];
-        assert_eq!(
-            rows.violated(&[0.0], 1.0e-13, &taken, false).unwrap(),
-            vec![(-1.0, 0), (-1.0, 2), (-1.0, 4), (-1.0, 6)]
-        );
+        assert_eq!(rows.violated(&[0.0], 1.0e-13, &taken, false).unwrap(), vec![(-1.0, 0), (-1.0, 2), (-1.0, 4), (-1.0, 6)]);
         taken[0] = true;
-        assert_eq!(
-            rows.violated(&[0.0], 1.0e-13, &taken, false).unwrap(),
-            vec![(-1.0, 2), (-1.0, 4), (-1.0, 6)]
-        );
+        assert_eq!(rows.violated(&[0.0], 1.0e-13, &taken, false).unwrap(), vec![(-1.0, 2), (-1.0, 4), (-1.0, 6)]);
         for native in [false, true] {
-            assert_eq!(
-                compare(&[1.0], &[0.0], &rows, native),
-                QpOutcome::Solved(vec![1.0])
-            );
+            assert_eq!(compare(&[1.0], &[0.0], &rows, native), QpOutcome::Solved(vec![1.0]));
         }
     }
 
     #[test]
     fn generated_rows_preserve_infeasibility_and_nondefinite_status() {
-        let rows = SparseRows {
-            dense: vec![(vec![1.0], 1.0), (vec![-1.0], 0.0)],
-        };
+        let rows = SparseRows { dense: vec![(vec![1.0], 1.0), (vec![-1.0], 0.0)] };
         for native in [false, true] {
-            assert_eq!(
-                compare(&[1.0], &[0.0], &rows, native),
-                QpOutcome::Infeasible { proven: true }
-            );
-            assert_eq!(
-                compare(&[0.0], &[0.0], &rows, native),
-                QpOutcome::NotDefinite
-            );
+            assert_eq!(compare(&[1.0], &[0.0], &rows, native), QpOutcome::Infeasible { proven: true });
+            assert_eq!(compare(&[0.0], &[0.0], &rows, native), QpOutcome::NotDefinite);
         }
     }
 
     #[test]
     fn native_scan_uses_the_existing_dot_product_rounding_bound() {
         let b = f64::from_bits(1.0_f64.to_bits() + 1);
-        let rows = SparseRows {
-            dense: vec![(vec![1.0], b)],
-        };
+        let rows = SparseRows { dense: vec![(vec![1.0], b)] };
         let taken = vec![false; rows.slot_count()];
         let raw = rows.violated(&[1.0], 0.0, &taken, false).unwrap();
         assert_eq!(raw, vec![(1.0 - b, 0)]);
         assert!(rows.violated(&[1.0], 0.0, &taken, true).unwrap().is_empty());
         let y = [0.5];
-        assert_eq!(
-            rows.violated(&y, 0.0, &taken, true).unwrap(),
-            vec![(violation(&[1.0], &[b], &y, 0, 1).unwrap(), 0)]
-        );
+        assert_eq!(rows.violated(&y, 0.0, &taken, true).unwrap(), vec![(violation(&[1.0], &[b], &y, 0, 1).unwrap(), 0)]);
     }
 
     /// Records the selected stable slots at each scan. Rows of the first family all
@@ -832,36 +693,16 @@ mod tests {
             }
         }
 
-        fn violated(
-            &self,
-            y: &[f64],
-            tol: f64,
-            taken: &[bool],
-            native: bool,
-        ) -> Result<Vec<(f64, usize)>> {
-            self.scans.borrow_mut().push(
-                taken
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, &v)| v.then_some(i))
-                    .collect(),
-            );
+        fn violated(&self, y: &[f64], tol: f64, taken: &[bool], native: bool) -> Result<Vec<(f64, usize)>> {
+            self.scans.borrow_mut().push(taken.iter().enumerate().filter_map(|(i, &v)| v.then_some(i)).collect());
             // Independent dense scan retains the source slot identity.
             let mut out = Vec::new();
             for (slot, &selected) in taken.iter().enumerate() {
                 if selected || slot & 1 == 1 {
                     continue;
                 }
-                let (c, b) = if slot < 4002 {
-                    ([1.0, 0.0], 1.0)
-                } else {
-                    ([-1.0, 1.0], 0.0)
-                };
-                let s = if native {
-                    violation(&c, &[b], y, 0, 2)?
-                } else {
-                    -b + c[0] * y[0] + c[1] * y[1]
-                };
+                let (c, b) = if slot < 4002 { ([1.0, 0.0], 1.0) } else { ([-1.0, 1.0], 0.0) };
+                let s = if native { violation(&c, &[b], y, 0, 2)? } else { -b + c[0] * y[0] + c[1] * y[1] };
                 if s < -tol {
                     out.push((s, slot));
                 }
@@ -873,31 +714,10 @@ mod tests {
     #[test]
     fn generated_working_set_preserves_two_thousand_row_blocks_and_warm_starts() {
         for native in [false, true] {
-            let rows = BlockRows {
-                scans: RefCell::new(Vec::new()),
-            };
+            let rows = BlockRows { scans: RefCell::new(Vec::new()) };
             let mut stats = QpStats::default();
-            let result = dual_qp_source(
-                &[1.0, 0.0, 0.0, 1.0],
-                &[0.0, 0.0],
-                &rows,
-                2,
-                1.0e-13,
-                native,
-                &mut stats,
-            )
-            .unwrap();
-            let reference = dual_qp(
-                &[1.0, 0.0, 0.0, 1.0],
-                &[0.0, 0.0],
-                &[1.0, 0.0, -1.0, 1.0],
-                &[1.0, 0.0],
-                2,
-                2,
-                1.0e-13,
-                native,
-            )
-            .unwrap();
+            let result = dual_qp_source(&[1.0, 0.0, 0.0, 1.0], &[0.0, 0.0], &rows, 2, 1.0e-13, native, &mut stats).unwrap();
+            let reference = dual_qp(&[1.0, 0.0, 0.0, 1.0], &[0.0, 0.0], &[1.0, 0.0, -1.0, 1.0], &[1.0, 0.0], 2, 2, 1.0e-13, native).unwrap();
             assert_eq!(result, reference);
             let QpOutcome::Solved(y) = result else {
                 panic!("feasible two-row programme");
@@ -911,10 +731,7 @@ mod tests {
             assert_eq!(scans[1], (0..4000).step_by(2).collect::<Vec<_>>());
             assert_eq!(scans[2].len(), 4000);
             assert!(!scans[2].contains(&4000));
-            assert_eq!(
-                &scans[2][2000..],
-                &(4002..8002).step_by(2).collect::<Vec<_>>()
-            );
+            assert_eq!(&scans[2][2000..], &(4002..8002).step_by(2).collect::<Vec<_>>());
         }
     }
 }

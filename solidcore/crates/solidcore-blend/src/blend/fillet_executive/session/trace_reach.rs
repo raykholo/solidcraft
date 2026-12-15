@@ -25,51 +25,38 @@ use crate::blend::fillet_executive::session::SolverObject;
 use crate::blend::round_room::RoundRefusal;
 use crate::curve::curve::{Curve, CurveKind};
 use crate::error::blend::BlendFailure;
-use crate::error::{EntityRef, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
+use crate::error::{EntityRef, Failure, Result, SM_ERR_NULL_POINTER, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::vector2d::Point2;
 use crate::kernel::Kernel;
 use crate::math::det;
-use crate::math::{Point3, Vec3, EFF_ZERO_RAD, EFF_ZERO_SQRT, PI};
+use crate::math::{EFF_ZERO_RAD, EFF_ZERO_SQRT, PI, Point3, Vec3};
 use crate::nurbs::knots::Side;
-use crate::nurbs::math::{gamma, NOW};
+use crate::nurbs::math::{NOW, gamma};
+use crate::surface::surface::Surface;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
-use crate::surface::surface::Surface;
 use crate::topology::brep::trim_extend::is_straight;
 use crate::topology::edgeuse::p1 as eu;
 use crate::topology::edgeuse::p3::get_or_create_uv_trim_curve;
-use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
+use crate::topology::{Brep, EdgeId, FaceId, VertexId, edge, vertex};
 
 const OP: &str = "blend::fillet_executive::session::trace_reach::extend_trace_to_its_rails";
 
 /// `smos_Max` of two doubles.
 fn smos_max(a: f64, b: f64) -> f64 {
-    if a > b {
-        a
-    } else {
-        b
-    }
+    if a > b { a } else { b }
 }
 
 /// `smos_Min` of two doubles.
 fn smos_min(a: f64, b: f64) -> f64 {
-    if a < b {
-        a
-    } else {
-        b
-    }
+    if a < b { a } else { b }
 }
 
 /// Unit tangent of `edge_id` leaving `vertex_id`, or `None` when `edge_id` is not
 /// incident on `vertex_id` or its end tangent cannot be evaluated or unitized.
-fn leaving_tangent(
-    k: &Kernel,
-    target: &Brep,
-    edge_id: EdgeId,
-    vertex_id: VertexId,
-) -> Result<Option<Vec3>> {
+fn leaving_tangent(k: &Kernel, target: &Brep, edge_id: EdgeId, vertex_id: VertexId) -> Result<Option<Vec3>> {
     let (start_v, end_v) = edge::start_end_vertices(target, edge_id)?;
     let at_start = if start_v == Some(vertex_id) {
         true
@@ -100,10 +87,7 @@ fn straight_side(curve: &Curve, chord: f64) -> bool {
             let Ok(points) = spline.control_points() else {
                 return false;
             };
-            if !points
-                .iter()
-                .all(|p| p.w == NOW || (p.w.is_finite() && p.w > 0.0))
-            {
+            if !points.iter().all(|p| p.w == NOW || (p.w.is_finite() && p.w > 0.0)) {
                 return false;
             }
             // The hull check uses differences from its first point. Allow roundoff
@@ -118,14 +102,7 @@ fn straight_side(curve: &Curve, chord: f64) -> bool {
 /// side edge of one of `edge_id`'s faces leaves that vertex obliquely backward
 /// (past the end of `edge_id` at an obtuse interior corner). Returns `0.0` when
 /// neither end has such a side edge, or when the filleted edge is closed.
-fn oblique_end_reach(
-    k: &Kernel,
-    target: &Brep,
-    edge_id: EdgeId,
-    edge_faces: [Option<FaceId>; 2],
-    d_rail: f64,
-    radius: f64,
-) -> Result<f64> {
+fn oblique_end_reach(k: &Kernel, target: &Brep, edge_id: EdgeId, edge_faces: [Option<FaceId>; 2], d_rail: f64, radius: f64) -> Result<f64> {
     // Side edges collinear with the reversed filleted-edge tangent (within `EFF_ZERO_RAD`,
     // 1e-4 deg) are tangent continuations handled by smooth/tangent propagation rather than
     // oblique corner intersections; cap `cot(theta)` for near-collinear numerical jitter so
@@ -151,8 +128,7 @@ fn oblique_end_reach(
             if side == edge_id || edge::is_closed(target, side)? {
                 continue;
             }
-            let shares_face = edge::is_connected_to_face(target, side, face0)?
-                || edge::is_connected_to_face(target, side, face1)?;
+            let shares_face = edge::is_connected_to_face(target, side, face0)? || edge::is_connected_to_face(target, side, face1)?;
             if !shares_face {
                 continue;
             }
@@ -182,11 +158,7 @@ fn oblique_end_reach(
             }
         }
     }
-    Ok(if max_along > 0.0 {
-        2.0 * max_along + radius
-    } else {
-        0.0
-    })
+    Ok(if max_along > 0.0 { 2.0 * max_along + radius } else { 0.0 })
 }
 
 /// `sm_ExtendTraceToItsRails(pFS)` (fork, WR-609/WR-610): sets the solver's trace reach
@@ -207,22 +179,14 @@ fn oblique_end_reach(
 /// A [`BlendFailure::Defect`] (`SM_ERR_NULL_POINTER`) for a solver without its first edge
 /// use or its edge, [`BlendFailure::EdgeWithoutCurve`] for an edge without its curve; those
 /// of the curve and surface evaluations and the drops.
-pub(crate) fn extend_trace_to_its_rails(
-    k: &Kernel,
-    target: &mut Brep,
-    solver: &mut SolverObject,
-) -> Result<()> {
+pub(crate) fn extend_trace_to_its_rails(k: &Kernel, target: &mut Brep, solver: &mut SolverObject) -> Result<()> {
     let base = solver.base();
     let (Some(first), Some(second)) = (base.surface(0)?, base.surface(1)?) else {
         return Ok(());
     };
     let offsets = [first.surface.clone(), second.surface.clone()];
     let bases: [&Surface; 2] = [offsets[0].base_surface(), offsets[1].base_surface()];
-    let null_defect = |why| {
-        Failure::new(OP, BlendFailure::Defect { why })
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error()
-    };
+    let null_defect = |why| Failure::new(OP, BlendFailure::Defect { why }).with_status(SM_ERR_NULL_POINTER).into_error();
     let edgeuse = base.edgeuse(0)?.ok_or_else(|| {
         null_defect(
             "a round's solver with both offset surfaces has no first edge use: the solver is \
@@ -235,11 +199,8 @@ pub(crate) fn extend_trace_to_its_rails(
              use of the filleted edge",
         )
     })?;
-    let curve = edge::curve(target, edge_id)?
-        .ok_or_else(|| {
-            SolidError::blend_at(OP, BlendFailure::EdgeWithoutCurve, EntityRef::Edge(edge_id))
-        })?
-        .clone();
+    let curve =
+        edge::curve(target, edge_id)?.ok_or_else(|| SolidError::blend_at(OP, BlendFailure::EdgeWithoutCurve, EntityRef::Edge(edge_id)))?.clone();
     let interval = edge::interval(target, edge_id)?;
 
     // the smallest angle between the faces' planes along the edge
@@ -253,8 +214,7 @@ pub(crate) fn extend_trace_to_its_rails(
                 break;
             }
             let domain = surface.natural_uv_domain_with_nurb(k)?;
-            let drop =
-                surface.drop_point::<NoObject>(k, pnt, &domain, &DropPointOptions::default())?;
+            let drop = surface.drop_point::<NoObject>(k, pnt, &domain, &DropPointOptions::default())?;
             both = drop.success;
             if drop.success {
                 *normal = surface.evaluate_normal(k, drop.result_uv, Side::Left, Side::Left)?;
@@ -271,10 +231,7 @@ pub(crate) fn extend_trace_to_its_rails(
 
     // the largest radius over the trace's length: the edge, and for a variable round (its
     // law growing on) as far past the ends as SmVariableRadiusFS::LoadInitialValues lets it run
-    let mut radius = smos_max(
-        offsets[0].offset_distance().abs(),
-        offsets[1].offset_distance().abs(),
-    );
+    let mut radius = smos_max(offsets[0].offset_distance().abs(), offsets[1].offset_distance().abs());
     let factor = base.extension_factor();
     let edgeuses = [base.edgeuse(0)?, base.edgeuse(1)?];
     if let SolverObject::VariableRadius(vr) = &mut *solver {
@@ -289,10 +246,7 @@ pub(crate) fn extend_trace_to_its_rails(
                 Ok(values) => values.first().copied().unwrap_or(0.0),
                 // a station past the law's ends where its continuation gives no usable
                 // radius (#2706): the trace does not run there, so it sets no reach
-                Err(SolidError::RoundRefused {
-                    refusal: RoundRefusal::LawRadiusUnusable { .. },
-                    ..
-                }) => continue,
+                Err(SolidError::RoundRefused { refusal: RoundRefusal::LawRadiusUnusable { .. }, .. }) => continue,
                 Err(e) => return Err(e),
             };
             radius = smos_max(radius, r.abs());
@@ -315,26 +269,14 @@ pub(crate) fn extend_trace_to_its_rails(
             None => None,
         },
     ];
-    let along_reach = oblique_end_reach(
-        k,
-        target,
-        edge_id,
-        edge_faces,
-        radius / det::tan(angle / 2.0),
-        radius,
-    )?;
+    let along_reach = oblique_end_reach(k, target, edge_id, edge_faces, radius / det::tan(angle / 2.0), radius)?;
 
     // Each base surface's parameter directions that run across or along the edge (by the
     // edge's direction on it in 3D proportions), and whether the default reaches.
     let mut across = [[true, true], [true, true]];
     let mut along_dirs = [[true, true], [true, true]];
     let mut short = false;
-    for (((surface, row), along_row), edgeuse) in bases
-        .into_iter()
-        .zip(across.iter_mut())
-        .zip(along_dirs.iter_mut())
-        .zip(edgeuses)
-    {
+    for (((surface, row), along_row), edgeuse) in bases.into_iter().zip(across.iter_mut()).zip(along_dirs.iter_mut()).zip(edgeuses) {
         let domain: Extent2d = surface.natural_uv_domain_with_nurb(k)?;
         let mid = domain.mid();
         let ends: [Point3; 4] = [
@@ -371,10 +313,7 @@ pub(crate) fn extend_trace_to_its_rails(
             continue;
         };
         let scale = |size: f64, d: f64| if size > 0.0 { d / size } else { 0.0 };
-        let along = [
-            tangent.x * scale(uv_size.x, d3d[0]),
-            tangent.y * scale(uv_size.y, d3d[1]),
-        ];
+        let along = [tangent.x * scale(uv_size.x, d3d[0]), tangent.y * scale(uv_size.y, d3d[1])];
         let len = (along[0] * along[0] + along[1] * along[1]).sqrt();
         if len > 0.0 {
             for ((flag, along_flag), a) in row.iter_mut().zip(along_row.iter_mut()).zip(along) {
@@ -391,9 +330,7 @@ pub(crate) fn extend_trace_to_its_rails(
     // UV spans already cover it (`reaching_extension` takes `max`), the fillet cylinder's
     // centre-line span and side-edge run-on still depend on `trace_reach_along`.
     if along_reach > 0.0 {
-        solver
-            .base_mut()
-            .set_trace_reach_along(along_reach, along_dirs);
+        solver.base_mut().set_trace_reach_along(along_reach, along_dirs);
     }
     Ok(())
 }
@@ -416,11 +353,7 @@ mod tests {
             BSplineCurve::create_canonical(&CanonicalData {
                 dim: 3,
                 degree: 2,
-                control_points: &[
-                    Point3::new(far, 0.0, 0.0),
-                    Point3::new(far + 0.5, 0.5, 0.0),
-                    Point3::new(far + 1.0, 1.0, 0.0),
-                ],
+                control_points: &[Point3::new(far, 0.0, 0.0), Point3::new(far + 0.5, 0.5, 0.0), Point3::new(far + 1.0, 1.0, 0.0)],
                 form: BSplineCurveForm::Unspecified,
                 knot_multiplicities: &[3, 3],
                 knots: &[0.0, 1.0],
@@ -437,13 +370,7 @@ mod tests {
             BSplineCurve::create_canonical(&CanonicalData {
                 dim: 3,
                 degree: 1,
-                control_points: &[
-                    Point3::ZERO,
-                    Point3::new(0.12, 0.0, 0.0),
-                    Point3::new(0.16, 0.01, 0.0),
-                    Point3::new(0.20, 0.0, 0.0),
-                    Point3::X,
-                ],
+                control_points: &[Point3::ZERO, Point3::new(0.12, 0.0, 0.0), Point3::new(0.16, 0.01, 0.0), Point3::new(0.20, 0.0, 0.0), Point3::X],
                 form: BSplineCurveForm::Unspecified,
                 knot_multiplicities: &[2, 1, 1, 1, 2],
                 knots: &[0.0, 0.12, 0.16, 0.20, 1.0],
@@ -480,16 +407,7 @@ mod tests {
             })
             .unwrap();
         let mut session = FilletSession::new(&mut k, &mut b).unwrap();
-        session
-            .prepare_variable_radius_edges(
-                &mut k,
-                &[e],
-                2.0,
-                FilletLaw::linear(2.0, 10.0, None),
-                1,
-                1,
-            )
-            .unwrap();
+        session.prepare_variable_radius_edges(&mut k, &[e], 2.0, FilletLaw::linear(2.0, 10.0, None), 1, 1).unwrap();
         let Some(&FilletObject::Solver(id)) = session.executive().solvers.first() else {
             panic!("no solver");
         };
@@ -501,13 +419,7 @@ mod tests {
         // a base law has no value anywhere (LawHasNoValue, SM_ERR = 1001)
         vr.law = FilletLaw::new(FilletLawKind::Base);
         let result = extend_trace_to_its_rails(&k, objects.target, solver);
-        assert!(
-            matches!(
-                result.as_ref().map_err(SolidError::blend_failure),
-                Err(Some(BlendFailure::LawHasNoValue))
-            ),
-            "{result:?}"
-        );
+        assert!(matches!(result.as_ref().map_err(SolidError::blend_failure), Err(Some(BlendFailure::LawHasNoValue))), "{result:?}");
         assert_eq!(solver.base().trace_reach, 0.0);
     }
 
@@ -533,9 +445,7 @@ mod tests {
             })
             .unwrap();
         let mut box_session = FilletSession::new(&mut k, &mut bx).unwrap();
-        box_session
-            .prepare_constant_radius_edges(&mut k, &[box_edge], 1.0, 1, 1, 1.0)
-            .unwrap();
+        box_session.prepare_constant_radius_edges(&mut k, &[box_edge], 1.0, 1, 1, 1.0).unwrap();
         let Some(&FilletObject::Solver(box_sid)) = box_session.executive().solvers.first() else {
             panic!("no solver");
         };
@@ -553,16 +463,10 @@ mod tests {
             Point3::new(45.0, 0.0, 0.0),
             Point3::new(45.0, 40.0, 0.0),
         ];
-        let segs: Vec<Curve> = (0..pts.len())
-            .map(|i| {
-                Curve::from(
-                    BSplineCurve::create_line_segment(3, pts[i], pts[(i + 1) % pts.len()]).unwrap(),
-                )
-            })
-            .collect();
+        let segs: Vec<Curve> =
+            (0..pts.len()).map(|i| Curve::from(BSplineCurve::create_line_segment(3, pts[i], pts[(i + 1) % pts.len()]).unwrap())).collect();
         let refs: Vec<Option<&Curve>> = segs.iter().map(Some).collect();
-        let mut bar =
-            create_linear_sweep(&mut k, &refs, Vec3::new(0.0, 0.0, 1.0), 50.0, true).unwrap();
+        let mut bar = create_linear_sweep(&mut k, &refs, Vec3::new(0.0, 0.0, 1.0), 50.0, true).unwrap();
         let chamfer_top = bar
             .edges()
             .ids()
@@ -570,24 +474,17 @@ mod tests {
                 let ivl = edge::interval(&bar, e).unwrap();
                 let c = edge::curve(&bar, e).unwrap().unwrap();
                 let mid = c.evaluate_point(&k, ivl.evaluate(0.5)).unwrap();
-                (mid.x - 1.5).abs() < 1e-4
-                    && (mid.y - 1.5).abs() < 1e-4
-                    && (mid.z - 50.0).abs() < 1e-4
+                (mid.x - 1.5).abs() < 1e-4 && (mid.y - 1.5).abs() < 1e-4 && (mid.z - 50.0).abs() < 1e-4
             })
             .unwrap();
         let cancelled = CancelToken::new();
         cancelled.cancel();
         k.set_cancel_token(cancelled);
-        assert!(matches!(
-            oblique_end_reach(&k, &bar, chamfer_top, [None, None], 1.0, 1.0),
-            Err(SolidError::Cancelled { .. })
-        ));
+        assert!(matches!(oblique_end_reach(&k, &bar, chamfer_top, [None, None], 1.0, 1.0), Err(SolidError::Cancelled { .. })));
         k.clear_cancel_token();
 
         let mut session = FilletSession::new(&mut k, &mut bar).unwrap();
-        session
-            .prepare_constant_radius_edges(&mut k, &[chamfer_top], 1.0, 1, 1, 1.0)
-            .unwrap();
+        session.prepare_constant_radius_edges(&mut k, &[chamfer_top], 1.0, 1, 1, 1.0).unwrap();
         let Some(&FilletObject::Solver(sid)) = session.executive().solvers.first() else {
             panic!("no solver");
         };
@@ -600,11 +497,7 @@ mod tests {
             "trace_reach_along = {}, expected >= {expected_min}",
             solver.base().trace_reach_along
         );
-        assert!(
-            solver.base().trace_along.iter().flatten().any(|&flag| flag),
-            "trace_along = {:?}",
-            solver.base().trace_along
-        );
+        assert!(solver.base().trace_along.iter().flatten().any(|&flag| flag), "trace_along = {:?}", solver.base().trace_along);
     }
 
     #[test]
@@ -612,14 +505,8 @@ mod tests {
         use crate::sweep::api_brep::create_linear_sweep;
 
         let sweep_poly = |k: &mut Kernel, pts: &[Point3]| -> Brep {
-            let segs: Vec<Curve> = (0..pts.len())
-                .map(|i| {
-                    Curve::from(
-                        BSplineCurve::create_line_segment(3, pts[i], pts[(i + 1) % pts.len()])
-                            .unwrap(),
-                    )
-                })
-                .collect();
+            let segs: Vec<Curve> =
+                (0..pts.len()).map(|i| Curve::from(BSplineCurve::create_line_segment(3, pts[i], pts[(i + 1) % pts.len()]).unwrap())).collect();
             let refs: Vec<Option<&Curve>> = segs.iter().map(Some).collect();
             create_linear_sweep(k, &refs, Vec3::new(0.0, 0.0, 1.0), 50.0, true).unwrap()
         };
@@ -635,9 +522,7 @@ mod tests {
                 })
                 .unwrap();
             let mut session = FilletSession::new(k, &mut b).unwrap();
-            session
-                .prepare_constant_radius_edges(k, &[e], r, 1, 1, 1.0)
-                .unwrap();
+            session.prepare_constant_radius_edges(k, &[e], r, 1, 1, 1.0).unwrap();
             let Some(&FilletObject::Solver(sid)) = session.executive().solvers.first() else {
                 panic!("no solver");
             };
@@ -662,10 +547,7 @@ mod tests {
         let bar = sweep_poly(&mut k, &bar_pts);
         let reach_small_r = eval_along_reach(&mut k, bar, Point3::new(1.5, 1.5, 50.0), 0.2);
         let want_small_r = 2.0 * 0.2 * (61.0 / 13.0) + 0.2;
-        assert!(
-            (reach_small_r - want_small_r).abs() < 1e-6,
-            "got {reach_small_r}, want {want_small_r}"
-        );
+        assert!((reach_small_r - want_small_r).abs() < 1e-6, "got {reach_small_r}, want {want_small_r}");
 
         // 2. Shallow 0.5° oblique corner (below 1°, above `EFF_ZERO_RAD`): computes a finite
         //    positive `trace_reach_along`.
@@ -680,10 +562,7 @@ mod tests {
         let shallow = sweep_poly(&mut k, &shallow_pts);
         let reach_shallow = eval_along_reach(&mut k, shallow, Point3::new(2.0, 0.0, 50.0), 1.0);
         let want_shallow = 2.0 / det::tan(half_deg) + 1.0;
-        assert!(
-            reach_shallow.is_finite() && (reach_shallow - want_shallow).abs() < 1e-3,
-            "got {reach_shallow}, want {want_shallow}"
-        );
+        assert!(reach_shallow.is_finite() && (reach_shallow - want_shallow).abs() < 1e-3, "got {reach_shallow}, want {want_shallow}");
 
         // 3. Truly collinear continuation (0°, within `EFF_ZERO_RAD`): excluded (`0.0`).
         let collinear_pts = [

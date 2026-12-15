@@ -11,7 +11,7 @@
 //! (`CalcMateGeom` through `FilletBrep::calc_mate_geom_with`, bounded by
 //! `MAX_MATE_DEPTH`).
 
-use super::{invalid, FilletBody, FilletObject, SessionObjects, SolverObject};
+use super::{FilletBody, FilletObject, SessionObjects, SolverObject, invalid};
 use crate::blend::fillet_corner::topology::NxNTopologyEnv;
 use crate::blend::fillet_executive::p3::FilletExecutive;
 use crate::blend::fillet_geom::p1::FilletCornerId;
@@ -27,20 +27,14 @@ impl SessionObjects<'_> {
         executive: &mut FilletExecutive<FilletObject>,
     ) -> Result<()> {
         const NATIVE: &str = "SmFilletConcaveNxNCorner::MakeCornerTopology";
-        let corner = self
-            .corners
-            .get(id.0 as usize)
-            .ok_or_else(|| invalid("corner is not live"))?;
+        let corner = self.corners.get(id.0 as usize).ok_or_else(|| invalid("corner is not live"))?;
         // Determine if this is a setback corner (kept, where the fork's dc757a6 drops it:
         // `asked_setback_not_built`)
         if corner.set_back_dist > corner.approx_tol_3d * 100.0 {
             // Let SmFilletConvexNxNCorner handle setbacks
             return self.make_convex_nxn_corner_topology(k, id, executive);
         }
-        let edgeuses = corner
-            .all_eus
-            .as_deref()
-            .ok_or_else(|| invalid("corner has no outward edge uses"))?;
+        let edgeuses = corner.all_eus.as_deref().ok_or_else(|| invalid("corner has no outward edge uses"))?;
         let mut solver_ids = Vec::new();
         for &eu in edgeuses {
             let object = FilletObject::Topology(FilletBody::Target, EntityRef::Edgeuse(eu));
@@ -56,37 +50,19 @@ impl SessionObjects<'_> {
                         },
                     )
                     .with_status(SM_ERR_NULL_POINTER)
-                    .into_error())
+                    .into_error());
                 }
                 Some(_) => return Err(invalid("edge use does not name an actual solver")),
             }
         }
-        let SessionObjects {
-            target,
-            pseudo,
-            solvers,
-            corners,
-            ..
-        } = self;
+        let SessionObjects { target, pseudo, solvers, corners, .. } = self;
         let solvers = solver_ids
             .into_iter()
             .map(|solver| {
-                solvers
-                    .get(solver.0 as usize)
-                    .and_then(Option::as_ref)
-                    .map(SolverObject::base)
-                    .ok_or_else(|| invalid("corner solver is not live"))
+                solvers.get(solver.0 as usize).and_then(Option::as_ref).map(SolverObject::base).ok_or_else(|| invalid("corner solver is not live"))
             })
             .collect::<Result<Vec<_>>>()?;
-        let corner = corners
-            .get_mut(id.0 as usize)
-            .ok_or_else(|| invalid("corner is not live"))?;
-        corner.make_concave_nxn_corner_topology(NxNTopologyEnv {
-            k,
-            target,
-            pseudo,
-            corner: id,
-            solvers,
-        })
+        let corner = corners.get_mut(id.0 as usize).ok_or_else(|| invalid("corner is not live"))?;
+        corner.make_concave_nxn_corner_topology(NxNTopologyEnv { k, target, pseudo, corner: id, solvers })
     }
 }

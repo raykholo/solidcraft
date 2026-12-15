@@ -43,15 +43,15 @@
 
 use std::cell::Cell;
 use std::num::NonZeroUsize;
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use solidcore::EntityRef;
 use solidcore::blend::fillet_section::definition::StationMemo;
 use solidcore::kernel::{CancelToken, Kernel, KernelOptions, UpstreamFixes};
+use solidcore::topology::BrepEdit;
 use solidcore::topology::brep::p3::{brep_copy, brep_copy_mapped};
 use solidcore::topology::proto_topology::p1::CopyBrepMap;
-use solidcore::topology::BrepEdit;
-use solidcore::EntityRef;
 use solidcore::{Brep, SolidError};
 
 use crate::body::Body;
@@ -130,17 +130,13 @@ impl std::fmt::Display for FixesRefused {
 impl std::error::Error for FixesRefused {}
 
 /// The fix set `on` names.
-fn named<'a>(
-    on: impl IntoIterator<Item = &'a str>,
-) -> std::result::Result<UpstreamFixes, FixesRefused> {
+fn named<'a>(on: impl IntoIterator<Item = &'a str>) -> std::result::Result<UpstreamFixes, FixesRefused> {
     if in_call() {
         return Err(FixesRefused::Reentered);
     }
     let mut fixes = UpstreamFixes::default();
     for name in on {
-        *fixes
-            .flag_mut(name)
-            .ok_or_else(|| FixesRefused::Unknown(name.to_owned()))? = true;
+        *fixes.flag_mut(name).ok_or_else(|| FixesRefused::Unknown(name.to_owned()))? = true;
     }
     Ok(fixes)
 }
@@ -151,9 +147,7 @@ fn named<'a>(
 /// # Errors
 /// [`FixesRefused::Unknown`] naming the first name `UpstreamFixes` does not have;
 /// [`FixesRefused::Reentered`] from inside a kernel call.
-pub fn set_fixes<'a>(
-    on: impl IntoIterator<Item = &'a str>,
-) -> std::result::Result<(), FixesRefused> {
+pub fn set_fixes<'a>(on: impl IntoIterator<Item = &'a str>) -> std::result::Result<(), FixesRefused> {
     let fixes = named(on)?;
     *FIXES.lock().unwrap_or_else(PoisonError::into_inner) = Some(fixes);
     Ok(())
@@ -171,9 +165,7 @@ pub fn set_fixes<'a>(
 /// # Errors
 /// As [`set_fixes`].
 #[doc(hidden)]
-pub fn set_thread_fixes<'a>(
-    on: impl IntoIterator<Item = &'a str>,
-) -> std::result::Result<(), FixesRefused> {
+pub fn set_thread_fixes<'a>(on: impl IntoIterator<Item = &'a str>) -> std::result::Result<(), FixesRefused> {
     let fixes = named(on)?;
     THREAD_FIXES.with(|f| f.set(Some(fixes)));
     Ok(())
@@ -223,21 +215,14 @@ pub fn certifies() -> bool {
 /// The names of the fixes the kernel runs with now.
 #[must_use]
 pub fn fixes() -> Vec<&'static str> {
-    current_fixes()
-        .flags()
-        .filter(|(_, on)| *on)
-        .map(|(name, _)| name)
-        .collect()
+    current_fixes().flags().filter(|(_, on)| *on).map(|(name, _)| name).collect()
 }
 
 fn current_fixes() -> UpstreamFixes {
     if let Some(fixes) = THREAD_FIXES.with(Cell::get) {
         return fixes;
     }
-    FIXES
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .unwrap_or_default()
+    FIXES.lock().unwrap_or_else(PoisonError::into_inner).unwrap_or_default()
 }
 
 /// Installs the failure callback (`None` removes it). It runs with no lock held; a call to ops
@@ -265,11 +250,7 @@ pub(crate) fn counted<T>(counter: Counter, f: impl FnOnce() -> T) -> (T, u64) {
 fn fresh() -> Kernel {
     let mut k = Kernel::new(&KernelOptions::default());
     k.fixes = current_fixes();
-    if let Some(m) = SHARED_MEMOS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-    {
+    if let Some(m) = SHARED_MEMOS.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
         k.share_memos(m);
     }
     k
@@ -289,18 +270,11 @@ fn most_idle() -> usize {
 /// next ones, whichever pooled kernel each ran on, and other threads' calls add nothing to them.
 /// `None` when the application named memos: those are every kernel's already ([`fresh`]).
 fn thread_memos() -> Option<SharedMemos> {
-    let named = SHARED_MEMOS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_some();
+    let named = SHARED_MEMOS.lock().unwrap_or_else(PoisonError::into_inner).is_some();
     if named {
         return None;
     }
-    Some(THREAD_MEMOS.with(|m| {
-        m.borrow_mut()
-            .get_or_insert_with(SharedMemos::default)
-            .clone()
-    }))
+    Some(THREAD_MEMOS.with(|m| m.borrow_mut().get_or_insert_with(SharedMemos::default).clone()))
 }
 
 /// A kernel for a call: the idle one given back last, or a fresh one when none is idle.
@@ -344,11 +318,7 @@ fn give_back(k: Kernel) {
 /// `memoize_curve_caches` flag as `k`, and is returned to the idle pool only if it finishes
 /// without cancellation or panic. On error, unstarted items are skipped and the first error in
 /// deterministic input order is returned once in-flight workers complete.
-pub(crate) fn run_parallel<T, R, F>(
-    k: &mut Kernel,
-    items: Vec<T>,
-    work: F,
-) -> solidcore::Result<Vec<R>>
+pub(crate) fn run_parallel<T, R, F>(k: &mut Kernel, items: Vec<T>, work: F) -> solidcore::Result<Vec<R>>
 where
     T: Send,
     R: Send,
@@ -376,17 +346,12 @@ where
         let force_serial = PROFILES.with(|p| p.borrow().is_some());
         #[cfg(not(feature = "profile"))]
         let force_serial = false;
-        let counting_polls = TANK.with(|t| t.borrow().is_some())
-            || k.cancel.as_ref().is_some_and(|c| c.polls().is_some());
+        let counting_polls = TANK.with(|t| t.borrow().is_some()) || k.cancel.as_ref().is_some_and(|c| c.polls().is_some());
         if workers <= 1 || force_serial || counting_polls {
             return items.into_iter().map(|item| work(k, item)).collect();
         }
-        let inputs: Vec<Mutex<Option<T>>> = items
-            .into_iter()
-            .map(|item| Mutex::new(Some(item)))
-            .collect();
-        let outputs: Vec<Mutex<Option<solidcore::Result<R>>>> =
-            (0..n).map(|_| Mutex::new(None)).collect();
+        let inputs: Vec<Mutex<Option<T>>> = items.into_iter().map(|item| Mutex::new(Some(item))).collect();
+        let outputs: Vec<Mutex<Option<solidcore::Result<R>>>> = (0..n).map(|_| Mutex::new(None)).collect();
         let next = AtomicUsize::new(0);
         let stop = AtomicBool::new(false);
         let fixes = k.fixes;
@@ -447,8 +412,7 @@ where
                         (Some(counter), Some(s)) => counter(&wk.work_counters).saturating_sub(s),
                         _ => 0,
                     };
-                    let unfit = stop.load(Ordering::Acquire)
-                        || wk.cancel.as_ref().is_some_and(CancelToken::is_cancelled);
+                    let unfit = stop.load(Ordering::Acquire) || wk.cancel.as_ref().is_some_and(CancelToken::is_cancelled);
                     wk.cancel = None;
                     if !unfit {
                         give_back(wk);
@@ -496,16 +460,11 @@ where
             return Err(e);
         }
         if results.len() != n {
-            return Err(
-                if k.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
-                    SolidError::cancelled("solidcore_ops::session::run_parallel")
-                } else {
-                    SolidError::invalid_input(
-                        "solidcore_ops::session::run_parallel",
-                        "parallel worker stopped without producing a result",
-                    )
-                },
-            );
+            return Err(if k.cancel.as_ref().is_some_and(CancelToken::is_cancelled) {
+                SolidError::cancelled("solidcore_ops::session::run_parallel")
+            } else {
+                SolidError::invalid_input("solidcore_ops::session::run_parallel", "parallel worker stopped without producing a result")
+            });
         }
         Ok(results)
     }
@@ -562,29 +521,18 @@ thread_local! {
 pub(crate) fn keep_words(e: &SolidError) {
     if in_call() {
         // (a thread being torn down keeps nothing)
-        let _ =
-            WORDS.try_with(|w| w.replace(Some((e.kind().code(), e.operation(), e.to_string()))));
+        let _ = WORDS.try_with(|w| w.replace(Some((e.kind().code(), e.operation(), e.to_string()))));
     }
 }
 
 /// The words [`keep_words`] kept, for a call that refused with `failed`: only where `failed` is a
 /// bare status and the last kernel error the call noted ([`noted`]) is the one the words are of,
 /// typed into that status.
-fn kept_words(
-    failed: Option<&Error>,
-    noted: Note,
-    words: Option<(u16, &'static str, String)>,
-) -> Option<String> {
-    let (Some(e), Some((kind, operation, _, typed)), Some((of_kind, of_operation, words))) =
-        (failed, noted, words)
-    else {
+fn kept_words(failed: Option<&Error>, noted: Note, words: Option<(u16, &'static str, String)>) -> Option<String> {
+    let (Some(e), Some((kind, operation, _, typed)), Some((of_kind, of_operation, words))) = (failed, noted, words) else {
         return None;
     };
-    (e.is_generic_kernel_failure()
-        && typed == e.name()
-        && kind == of_kind
-        && operation == of_operation)
-        .then_some(words)
+    (e.is_generic_kernel_failure() && typed == e.name() && kind == of_kind && operation == of_operation).then_some(words)
 }
 
 /// `r`, the kernel's error `e` as ops types it, noted for the call running on this thread: when
@@ -692,11 +640,7 @@ pub fn in_call() -> bool {
 /// own thread's. Takes no lock; `None` too on a thread being torn down.
 #[must_use]
 pub fn current_call() -> Option<String> {
-    CURRENT
-        .try_with(Cell::get)
-        .ok()
-        .flatten()
-        .map(str::to_owned)
+    CURRENT.try_with(Cell::get).ok().flatten().map(str::to_owned)
 }
 
 /// The kernel's own statement of why the last call on this thread failed with a kernel error:
@@ -750,18 +694,7 @@ impl<T> Answer for Result<T> {
 macro_rules! plain {
     ($($t:ty),* $(,)?) => { $(impl Answer for $t {})* };
 }
-plain!(
-    (),
-    bool,
-    f64,
-    usize,
-    [usize; 3],
-    Vec<u8>,
-    Vec<usize>,
-    Vec<solidcore::query::brep::FaceHit>,
-    Vec<Vec<[f64; 3]>>,
-    Brep,
-);
+plain!((), bool, f64, usize, [usize; 3], Vec<u8>, Vec<usize>, Vec<solidcore::query::brep::FaceHit>, Vec<Vec<[f64; 3]>>, Brep,);
 
 impl<T> Answer for Option<T> {}
 
@@ -769,10 +702,7 @@ impl<T> Answer for Option<T> {}
 ///
 /// # Errors
 /// As [`run_on`].
-pub fn run<T: Answer>(
-    call: &'static str,
-    f: impl FnOnce(&mut Kernel) -> solidcore::Result<T>,
-) -> Result<T> {
+pub fn run<T: Answer>(call: &'static str, f: impl FnOnce(&mut Kernel) -> solidcore::Result<T>) -> Result<T> {
     run_on(call, &[], f)
 }
 
@@ -784,10 +714,7 @@ struct Declining<T, R> {
 
 impl<T, R: std::fmt::Display> Answer for Declining<T, R> {
     fn refusal(&self) -> Option<Error> {
-        self.answer.as_ref().err().map(|r| Error::Declined {
-            kind: self.kind,
-            words: r.to_string(),
-        })
+        self.answer.as_ref().err().map(|r| Error::Declined { kind: self.kind, words: r.to_string() })
     }
 }
 
@@ -808,10 +735,7 @@ pub fn run_declining<T, R: std::fmt::Display>(
 
 /// The panic's message.
 fn message(p: &(dyn std::any::Any + Send)) -> String {
-    p.downcast_ref::<&str>()
-        .map(|s| (*s).to_owned())
-        .or_else(|| p.downcast_ref::<String>().cloned())
-        .unwrap_or_default()
+    p.downcast_ref::<&str>().map(|s| (*s).to_owned()).or_else(|| p.downcast_ref::<String>().cloned()).unwrap_or_default()
 }
 
 /// Runs `f` on a kernel of its own ([`take`]), for a call that reads the bodies `inputs`. Should
@@ -821,11 +745,7 @@ fn message(p: &(dyn std::any::Any + Send)) -> String {
 /// # Errors
 /// [`Error::Reentered`] from inside a kernel call or the failure callback; the kernel's error
 /// as [`status`] types it; [`Error::Internal`] for a panic.
-pub fn run_on<T: Answer>(
-    call: &'static str,
-    inputs: Inputs<'_>,
-    f: impl FnOnce(&mut Kernel) -> solidcore::Result<T>,
-) -> Result<T> {
+pub fn run_on<T: Answer>(call: &'static str, inputs: Inputs<'_>, f: impl FnOnce(&mut Kernel) -> solidcore::Result<T>) -> Result<T> {
     run_with(call, inputs, false, f)
 }
 
@@ -835,20 +755,11 @@ pub fn run_on<T: Answer>(
 ///
 /// # Errors
 /// As [`run_on`].
-pub(crate) fn run_taking<T: Answer>(
-    call: &'static str,
-    inputs: Inputs<'_>,
-    f: impl FnOnce(&mut Kernel) -> solidcore::Result<T>,
-) -> Result<T> {
+pub(crate) fn run_taking<T: Answer>(call: &'static str, inputs: Inputs<'_>, f: impl FnOnce(&mut Kernel) -> solidcore::Result<T>) -> Result<T> {
     run_with(call, inputs, true, f)
 }
 
-fn run_with<T: Answer>(
-    call: &'static str,
-    inputs: Inputs<'_>,
-    before: bool,
-    f: impl FnOnce(&mut Kernel) -> solidcore::Result<T>,
-) -> Result<T> {
+fn run_with<T: Answer>(call: &'static str, inputs: Inputs<'_>, before: bool, f: impl FnOnce(&mut Kernel) -> solidcore::Result<T>) -> Result<T> {
     /// The call ends on this thread, by its return or a panic.
     struct Depth;
     impl Drop for Depth {
@@ -907,9 +818,7 @@ fn run_with<T: Answer>(
         let _ = k.take_profile();
     }
     #[cfg(test)]
-    let counting = COUNTED
-        .with(Cell::get)
-        .map(|(counter, _)| counter(&k.work_counters));
+    let counting = COUNTED.with(Cell::get).map(|(counter, _)| counter(&k.work_counters));
     let caught = catch_unwind(AssertUnwindSafe(|| {
         #[cfg(feature = "profile")]
         let _scope = profiling.then(|| k.profiler.scope(call));
@@ -930,12 +839,8 @@ fn run_with<T: Answer>(
         let grew = counter(&k.work_counters).saturating_sub(start);
         COUNTED.with(|c| c.set(Some((counter, n.saturating_add(grew)))));
     }
-    let stopped = STOPPED
-        .with(Cell::take)
-        .unwrap_or_else(|| token.as_ref().is_some_and(CancelToken::is_cancelled));
-    let empty = EMPTY
-        .with(Cell::take)
-        .map_or_else(|| tank.as_ref().and_then(CancelToken::out_of_fuel), |e| e.0);
+    let stopped = STOPPED.with(Cell::take).unwrap_or_else(|| token.as_ref().is_some_and(CancelToken::is_cancelled));
+    let empty = EMPTY.with(Cell::take).map_or_else(|| tank.as_ref().and_then(CancelToken::out_of_fuel), |e| e.0);
     TANK.with(|t| t.replace(None));
     let noted = NOTED.with(Cell::take);
     let words = WORDS.with(std::cell::RefCell::take);
@@ -952,18 +857,9 @@ fn run_with<T: Answer>(
                 Err(e) if e.is_out_of_fuel() => e.operation(),
                 _ => "OutOfFuel",
             };
-            let e = Error::OutOfFuel {
-                op: call,
-                spent,
-                limit,
-            };
+            let e = Error::OutOfFuel { op: call, spent, limit };
             DETAIL.with(|d| d.replace(Some(e.to_string())));
-            kernel_code = Some(FailureCode {
-                call,
-                kind: solidcore::error::ErrorKind::OutOfFuel.code(),
-                operation,
-                class: ErrorClass::Unclassed,
-            });
+            kernel_code = Some(FailureCode { call, kind: solidcore::error::ErrorKind::OutOfFuel.code(), operation, class: ErrorClass::Unclassed });
             (Err(e), false)
         }
         Ok(Ok(v)) => (Ok(v), true),
@@ -972,10 +868,7 @@ fn run_with<T: Answer>(
             kernel_code = Some(e.failure_code(call));
             (Err(status(e)), true)
         }
-        Err(p) => (
-            Err(Error::Internal(format!("{call}: {}", message(p.as_ref())))),
-            false,
-        ),
+        Err(p) => (Err(Error::Internal(format!("{call}: {}", message(p.as_ref())))), false),
     };
     // the kernel a panic or a cancel may have left half-updated is dropped: another writes the
     // report and goes back to the pool in its place
@@ -999,12 +892,7 @@ fn run_with<T: Answer>(
     let why = failed.map(|e| {
         // the kernel's error the call failed with, or the one its refusal is as ops typed it
         let code = kernel_code.unwrap_or_else(|| match noted {
-            Some((kind, operation, class, typed)) if typed == e.name() => FailureCode {
-                call,
-                kind,
-                operation,
-                class,
-            },
+            Some((kind, operation, class, typed)) if typed == e.name() => FailureCode { call, kind, operation, class },
             _ => e.failure_code(call),
         });
         CODE.with(|c| c.set(Some(code)));
@@ -1026,12 +914,7 @@ fn run_with<T: Answer>(
         IN_HOOK.with(|h| h.set(true));
         // A panicking callback loses nothing of the call's result.
         let _ = catch_unwind(AssertUnwindSafe(|| {
-            hook(&Failure {
-                call,
-                why: &why,
-                code,
-                inputs,
-            });
+            hook(&Failure { call, why: &why, code, inputs });
         }));
         IN_HOOK.with(|h| h.set(false));
     }
@@ -1041,21 +924,16 @@ fn run_with<T: Answer>(
 /// The failed call's inputs as `.smb` bytes, each from a consistent body: one a panic left
 /// half-edited is not written, nor one still held (by the call, its caller or another call),
 /// which is never waited for.
-fn written(
-    k: &Kernel,
-    inputs: Inputs<'_>,
-) -> Vec<(&'static str, std::result::Result<Vec<u8>, String>)> {
+fn written(k: &Kernel, inputs: Inputs<'_>) -> Vec<(&'static str, std::result::Result<Vec<u8>, String>)> {
     inputs
         .iter()
         .map(|&(what, body)| {
             let bytes = match body.try_read() {
                 Err(why) => Err(why.to_owned()),
-                Ok(b) => {
-                    match catch_unwind(AssertUnwindSafe(|| crate::file::bytes(k, &b, false))) {
-                        Ok(r) => r.map_err(|e| status(e).to_string()),
-                        Err(p) => Err(format!("writing it panicked: {}", message(p.as_ref()))),
-                    }
-                }
+                Ok(b) => match catch_unwind(AssertUnwindSafe(|| crate::file::bytes(k, &b, false))) {
+                    Ok(r) => r.map_err(|e| status(e).to_string()),
+                    Err(p) => Err(format!("writing it panicked: {}", message(p.as_ref()))),
+                },
             };
             (what, bytes)
         })
@@ -1096,11 +974,7 @@ pub(crate) fn answer<T>(r: solidcore::Result<T>) -> solidcore::Result<Option<T>>
 /// [`Error::Unsupported`] up front, the body untouched, for a body the kernel cannot snapshot
 /// (its refusal, [`Brep::with_rollback`]); [`Error::Internal`] for a body an earlier panic left
 /// unfinished; those of [`run_on`].
-pub fn with_body<T: Answer>(
-    call: &'static str,
-    body: &Body,
-    f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>,
-) -> Result<T> {
+pub fn with_body<T: Answer>(call: &'static str, body: &Body, f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>) -> Result<T> {
     if body.is_poisoned() {
         return Err(unfinished(call));
     }
@@ -1142,12 +1016,7 @@ pub fn with_body<T: Answer>(
 pub(crate) fn with_body_proof<T: Answer>(
     call: &'static str,
     body: &Body,
-    f: impl FnOnce(
-        &mut Kernel,
-        &mut Brep,
-        crate::body::Proof,
-        &mut crate::body::Proof,
-    ) -> solidcore::Result<T>,
+    f: impl FnOnce(&mut Kernel, &mut Brep, crate::body::Proof, &mut crate::body::Proof) -> solidcore::Result<T>,
 ) -> Result<T> {
     if body.is_poisoned() {
         return Err(unfinished(call));
@@ -1194,11 +1063,7 @@ pub(crate) fn with_body_proof<T: Answer>(
 pub(crate) fn with_body_rays<T: Answer>(
     call: &'static str,
     body: &Body,
-    f: impl FnOnce(
-        &mut Kernel,
-        BrepEdit<'_>,
-        &mut Option<crate::body::RayCache>,
-    ) -> solidcore::Result<T>,
+    f: impl FnOnce(&mut Kernel, BrepEdit<'_>, &mut Option<crate::body::RayCache>) -> solidcore::Result<T>,
 ) -> Result<T> {
     if body.is_poisoned() {
         return Err(unfinished(call));
@@ -1271,11 +1136,7 @@ pub(crate) fn read_else_edit<T: Answer>(
 ///
 /// # Errors
 /// As [`with_body`].
-pub(crate) fn read_body<T: Answer>(
-    call: &'static str,
-    body: &Body,
-    f: impl FnOnce(&mut Kernel, &Brep) -> solidcore::Result<T>,
-) -> Result<T> {
+pub(crate) fn read_body<T: Answer>(call: &'static str, body: &Body, f: impl FnOnce(&mut Kernel, &Brep) -> solidcore::Result<T>) -> Result<T> {
     read_held(call, body, |k, held| f(k, held))
 }
 
@@ -1309,11 +1170,7 @@ pub(crate) fn read_locked<T>(body: &Body, f: impl FnOnce(&crate::body::BodyGuard
 ///
 /// # Errors
 /// As [`with_body`]; those of the kernel's copy.
-pub fn measure_body<T: Answer>(
-    call: &'static str,
-    body: &Body,
-    f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>,
-) -> Result<T> {
+pub fn measure_body<T: Answer>(call: &'static str, body: &Body, f: impl FnOnce(&mut Kernel, &mut Brep) -> solidcore::Result<T>) -> Result<T> {
     if body.is_poisoned() {
         return Err(unfinished(call));
     }
@@ -1349,9 +1206,7 @@ pub(crate) fn measure_body_mapped<T: Answer>(
 }
 
 fn unfinished(call: &'static str) -> Error {
-    Error::Internal(format!(
-        "{call}: the body was left unfinished by an earlier panic"
-    ))
+    Error::Internal(format!("{call}: the body was left unfinished by an earlier panic"))
 }
 
 /// A deliberate panic inside a kernel call, which the session catches as it catches any

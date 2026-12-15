@@ -70,54 +70,33 @@ fn sub(a: Point, b: Point) -> Point {
 
 fn assert_close(a: Point, b: Point, tol: f64) {
     for i in 0..3 {
-        assert!(
-            (a[i] - b[i]).abs() <= tol,
-            "{a:?} is not {b:?} within {tol}"
-        );
+        assert!((a[i] - b[i]).abs() <= tol, "{a:?} is not {b:?} within {tol}");
     }
 }
 
 /// Whether `d` is `±axis` to `tol` (both unit).
 fn assert_along(d: Point, axis: Point, tol: f64) {
-    assert!(
-        (dot(d, axis).abs() - 1.0).abs() <= tol,
-        "{d:?} is not along {axis:?}"
-    );
+    assert!((dot(d, axis).abs() - 1.0).abs() <= tol, "{d:?} is not along {axis:?}");
 }
 
 /// The distance of `p` from the line `l` (its direction unit).
 fn off_line(p: Point, l: &Line) -> f64 {
     let d = sub(p, l.origin);
     let t = dot(d, l.direction);
-    let r = sub(
-        d,
-        [t * l.direction[0], t * l.direction[1], t * l.direction[2]],
-    );
+    let r = sub(d, [t * l.direction[0], t * l.direction[1], t * l.direction[2]]);
     dot(r, r).sqrt()
 }
 
 fn box_record() -> Brep {
-    make_box([0.0, 0.0, 0.0], [40.0, 30.0, 20.0])
-        .unwrap()
-        .to_record()
-        .unwrap()
-        .0
+    make_box([0.0, 0.0, 0.0], [40.0, 30.0, 20.0]).unwrap().to_record().unwrap().0
 }
 
 fn cylinder_record() -> Brep {
-    make_cylinder([60.0, 0.0, 0.0], 5.0, 10.0)
-        .unwrap()
-        .to_record()
-        .unwrap()
-        .0
+    make_cylinder([60.0, 0.0, 0.0], 5.0, 10.0).unwrap().to_record().unwrap().0
 }
 
 fn sphere_record() -> Brep {
-    make_sphere([0.0, 0.0, 60.0], 5.0)
-        .unwrap()
-        .to_record()
-        .unwrap()
-        .0
+    make_sphere([0.0, 0.0, 60.0], 5.0).unwrap().to_record().unwrap().0
 }
 
 /// The first edge whose label satisfies `pred`.
@@ -152,10 +131,7 @@ fn two_slanted_planes_meet_in_their_line() {
 fn parallel_planes_refuse() {
     let xy = plane(ORIGIN, Z, X);
     let top = plane([0.0, 0.0, 20.0], Z, X);
-    assert_eq!(
-        planes_meet(&xy, &top),
-        Err(Error::Datum(DatumRefusal::ParallelPlanes))
-    );
+    assert_eq!(planes_meet(&xy, &top), Err(Error::Datum(DatumRefusal::ParallelPlanes)));
 }
 
 #[test]
@@ -168,10 +144,7 @@ fn planes_a_little_apart_still_meet() {
     assert_along(l.direction, X, 1e-12);
     // A turn of 1e-8 rad is within the linear tolerance over the model's reach: parallel.
     let nearly = plane(ORIGIN, [0.0, -1e-8, 1.0], X);
-    assert_eq!(
-        planes_meet(&xy, &nearly),
-        Err(Error::Datum(DatumRefusal::ParallelPlanes))
-    );
+    assert_eq!(planes_meet(&xy, &nearly), Err(Error::Datum(DatumRefusal::ParallelPlanes)));
 }
 
 #[test]
@@ -187,10 +160,7 @@ fn three_planes_through_one_line_refuse() {
     let xz = plane(ORIGIN, Y, X);
     let yz = plane(ORIGIN, X, Y);
     let diagonal = plane(ORIGIN, [1.0, -1.0, 0.0], Z);
-    assert_eq!(
-        three_planes(&xz, &yz, &diagonal),
-        Err(Error::Datum(DatumRefusal::ParallelLines))
-    );
+    assert_eq!(three_planes(&xz, &yz, &diagonal), Err(Error::Datum(DatumRefusal::ParallelLines)));
 }
 
 #[test]
@@ -198,10 +168,7 @@ fn three_planes_two_parallel_refuse() {
     let xy = plane(ORIGIN, Z, X);
     let z5 = plane([0.0, 0.0, 5.0], Z, X);
     let yz = plane(ORIGIN, X, Y);
-    assert_eq!(
-        three_planes(&xy, &z5, &yz),
-        Err(Error::Datum(DatumRefusal::ParallelPlanes))
-    );
+    assert_eq!(three_planes(&xy, &z5, &yz), Err(Error::Datum(DatumRefusal::ParallelPlanes)));
 }
 
 #[test]
@@ -215,10 +182,7 @@ fn a_line_meets_a_plane() {
 fn a_line_parallel_to_a_plane_refuses() {
     let x_axis = line(ORIGIN, X);
     let y10 = plane([0.0, 10.0, 0.0], Y, X);
-    assert_eq!(
-        line_meets_plane(&x_axis, &y10),
-        Err(Error::Datum(DatumRefusal::LineParallelToPlane))
-    );
+    assert_eq!(line_meets_plane(&x_axis, &y10), Err(Error::Datum(DatumRefusal::LineParallelToPlane)));
 }
 
 #[test]
@@ -234,20 +198,14 @@ fn skew_lines_give_their_midpoint_and_gap() {
 fn parallel_lines_refuse() {
     let a = line(ORIGIN, X);
     let b = line([0.0, 30.0, 0.0], X);
-    assert_eq!(
-        lines_closest(&a, &b),
-        Err(Error::Datum(DatumRefusal::ParallelLines))
-    );
+    assert_eq!(lines_closest(&a, &b), Err(Error::Datum(DatumRefusal::ParallelLines)));
 }
 
 #[test]
 fn skew_edges_span_no_plane() {
     let a = line(ORIGIN, X);
     let b = line([40.0, 0.0, 20.0], Y);
-    assert_eq!(
-        plane_through_lines(&a, &b),
-        Err(Error::Datum(DatumRefusal::NotCoplanar))
-    );
+    assert_eq!(plane_through_lines(&a, &b), Err(Error::Datum(DatumRefusal::NotCoplanar)));
 }
 
 #[test]
@@ -270,23 +228,14 @@ fn three_box_corners_give_their_plane() {
 
 #[test]
 fn collinear_and_coincident_points_refuse() {
-    assert_eq!(
-        plane_through_points(ORIGIN, [10.0, 10.0, 10.0], [20.0, 20.0, 20.0]),
-        Err(Error::Datum(DatumRefusal::CollinearPoints))
-    );
-    assert_eq!(
-        plane_through_points([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], ORIGIN),
-        Err(Error::Datum(DatumRefusal::CoincidentPoints))
-    );
+    assert_eq!(plane_through_points(ORIGIN, [10.0, 10.0, 10.0], [20.0, 20.0, 20.0]), Err(Error::Datum(DatumRefusal::CollinearPoints)));
+    assert_eq!(plane_through_points([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], ORIGIN), Err(Error::Datum(DatumRefusal::CoincidentPoints)));
 }
 
 #[test]
 fn a_point_on_the_axis_refuses() {
     let axis = line(ORIGIN, Z);
-    assert_eq!(
-        plane_through_line_and_point(&axis, [0.0, 0.0, 50.0]),
-        Err(Error::Datum(DatumRefusal::PointOnAxis))
-    );
+    assert_eq!(plane_through_line_and_point(&axis, [0.0, 0.0, 50.0]), Err(Error::Datum(DatumRefusal::PointOnAxis)));
     let p = plane_through_line_and_point(&axis, [5.0, 0.0, 0.0]).unwrap();
     assert_along(p.normal, Y, 1e-12);
 }
@@ -332,10 +281,7 @@ fn a_perpendicular_plane_through_a_diagonal() {
 fn a_line_square_to_the_plane_refuses() {
     let xy = plane(ORIGIN, Z, X);
     let axis = line(ORIGIN, Z);
-    assert_eq!(
-        plane_perpendicular_through_line(&xy, &axis),
-        Err(Error::Datum(DatumRefusal::LineSquareToPlane))
-    );
+    assert_eq!(plane_perpendicular_through_line(&xy, &axis), Err(Error::Datum(DatumRefusal::LineSquareToPlane)));
 }
 
 #[test]
@@ -388,19 +334,12 @@ fn a_square_to_a_line_is_its_plane() {
 fn a_line_through_two_points_is_their_direction() {
     let l = line_through_points([0.0, 0.0, 0.0], [0.0, 0.0, 4.0]).unwrap();
     assert_along(l.direction, Z, 1e-12);
-    assert_eq!(
-        line_through_points(ORIGIN, ORIGIN),
-        Err(Error::Datum(DatumRefusal::CoincidentPoints))
-    );
+    assert_eq!(line_through_points(ORIGIN, ORIGIN), Err(Error::Datum(DatumRefusal::CoincidentPoints)));
 }
 
 #[test]
 fn centroid_of_two_points_and_the_refusal_of_one() {
-    assert_close(
-        centroid(&[ORIGIN, [2.0, 4.0, 6.0]]).unwrap(),
-        [1.0, 2.0, 3.0],
-        1e-12,
-    );
+    assert_close(centroid(&[ORIGIN, [2.0, 4.0, 6.0]]).unwrap(), [1.0, 2.0, 3.0], 1e-12);
     assert_eq!(centroid(&[ORIGIN]), Err(Error::Argument));
 }
 
@@ -409,18 +348,12 @@ fn a_coordinate_not_finite_is_an_argument_error() {
     let xy = plane(ORIGIN, Z, X);
     let nan = plane([f64::NAN, 0.0, 0.0], Z, X);
     assert_eq!(planes_meet(&xy, &nan), Err(Error::Argument));
-    assert_eq!(
-        centroid(&[ORIGIN, [f64::INFINITY, 0.0, 0.0]]),
-        Err(Error::Argument)
-    );
+    assert_eq!(centroid(&[ORIGIN, [f64::INFINITY, 0.0, 0.0]]), Err(Error::Argument));
 }
 
 #[test]
 fn the_tangent_of_a_sphere_at_a_point() {
-    let sphere = Analytic::Sphere {
-        centre: [0.0, 0.0, 60.0],
-        radius: 5.0,
-    };
+    let sphere = Analytic::Sphere { centre: [0.0, 0.0, 60.0], radius: 5.0 };
     let (foot, normal) = surface_foot_and_normal(&sphere, [0.0, 3.0, 64.0]).unwrap();
     assert_close(foot, [0.0, 3.0, 64.0], 1e-9);
     assert_close(normal, [0.0, 0.6, 0.8], 1e-12);
@@ -429,63 +362,30 @@ fn the_tangent_of_a_sphere_at_a_point() {
 
 #[test]
 fn a_cylinder_has_its_axis_and_a_plane_none() {
-    let cylinder = Analytic::Cylinder {
-        origin: [60.0, 0.0, 0.0],
-        axis: Z,
-        radius: 5.0,
-    };
+    let cylinder = Analytic::Cylinder { origin: [60.0, 0.0, 0.0], axis: Z, radius: 5.0 };
     let axis = surface_axis(&cylinder).unwrap();
     assert_along(axis.direction, Z, 1e-12);
     assert!(off_line([60.0, 0.0, 0.0], &axis) <= 1e-12);
-    let top = Analytic::Plane {
-        point: [0.0, 0.0, 20.0],
-        normal: Z,
-    };
-    assert_eq!(
-        surface_axis(&top),
-        Err(Error::Datum(DatumRefusal::NoAxis { face: None }))
-    );
+    let top = Analytic::Plane { point: [0.0, 0.0, 20.0], normal: Z };
+    assert_eq!(surface_axis(&top), Err(Error::Datum(DatumRefusal::NoAxis { face: None })));
 }
 
 #[test]
 fn a_sketch_arc_is_its_circle() {
-    let arc = Curve::Circle {
-        frame: Frame {
-            origin: ORIGIN,
-            x_axis: X,
-            y_axis: Y,
-        },
-        radius: 10.0,
-    };
+    let arc = Curve::Circle { frame: Frame { origin: ORIGIN, x_axis: X, y_axis: Y }, radius: 10.0 };
     let c = curve_circle(&arc).unwrap();
     assert_close(c.centre, ORIGIN, 1e-9);
     assert_along(c.axis, Z, 1e-12);
     assert!((c.radius - 10.0).abs() <= 1e-9);
-    assert_eq!(
-        curve_circle(&Curve::Line {
-            start: ORIGIN,
-            end: [40.0, 0.0, 0.0]
-        }),
-        Err(Error::Datum(DatumRefusal::NotCircular { edge: None }))
-    );
+    assert_eq!(curve_circle(&Curve::Line { start: ORIGIN, end: [40.0, 0.0, 0.0] }), Err(Error::Datum(DatumRefusal::NotCircular { edge: None })));
 }
 
 #[test]
 fn point_along_curve_on_an_arc_is_its_third() {
-    let arc = Curve::Circle {
-        frame: Frame {
-            origin: ORIGIN,
-            x_axis: X,
-            y_axis: Y,
-        },
-        radius: 10.0,
-    };
+    let arc = Curve::Circle { frame: Frame { origin: ORIGIN, x_axis: X, y_axis: Y }, radius: 10.0 };
     let along = point_along_curve(&arc, [0.0, FRAC_PI_2], 1.0 / 3.0).unwrap();
     assert_close(along.point, [8.660254037844386, 5.0, 0.0], 1e-9);
-    assert_eq!(
-        point_along_curve(&arc, [0.0, FRAC_PI_2], 1.5),
-        Err(Error::Datum(DatumRefusal::PastEnd { fraction: 1.5 }))
-    );
+    assert_eq!(point_along_curve(&arc, [0.0, FRAC_PI_2], 1.5), Err(Error::Datum(DatumRefusal::PastEnd { fraction: 1.5 })));
 }
 
 /// A plane along a path whose directions are read through ops itself, as a design's edge path
@@ -493,20 +393,9 @@ fn point_along_curve_on_an_arc_is_its_third() {
 /// the way round a circle of radius 10 in XY, anticlockwise, the plane faces out of the circle.
 #[test]
 fn a_plane_along_a_circle_read_through_ops_faces_out() {
-    let circle = Curve::Circle {
-        frame: Frame {
-            origin: ORIGIN,
-            x_axis: X,
-            y_axis: Y,
-        },
-        radius: 10.0,
-    };
+    let circle = Curve::Circle { frame: Frame { origin: ORIGIN, x_axis: X, y_axis: Y }, radius: 10.0 };
     let interval = [0.0, std::f64::consts::TAU];
-    let directions = path_directions(|s| {
-        point_along_curve(&circle, interval, s)
-            .ok()
-            .map(|a| a.tangent)
-    });
+    let directions = path_directions(|s| point_along_curve(&circle, interval, s).ok().map(|a| a.tangent));
     assert!(directions.len() > 16, "{directions:?}");
     let at = point_along_curve(&circle, interval, 0.25).unwrap();
     let p = plane_along_path(at.point, at.tangent, &[], &directions).unwrap();
@@ -527,14 +416,8 @@ fn the_box_edge_is_a_line_through_its_corner() {
 fn a_box_face_has_no_axis_and_no_centre() {
     let record = box_record();
     let top = face_where(&record, |s| matches!(s, Surface::Plane { .. }));
-    assert_eq!(
-        face_axis(&record, top),
-        Err(Error::Datum(DatumRefusal::NoAxis { face: Some(top) }))
-    );
-    assert_eq!(
-        face_centre(&record, top),
-        Err(Error::Datum(DatumRefusal::NoCentre { face: Some(top) }))
-    );
+    assert_eq!(face_axis(&record, top), Err(Error::Datum(DatumRefusal::NoAxis { face: Some(top) })));
+    assert_eq!(face_centre(&record, top), Err(Error::Datum(DatumRefusal::NoCentre { face: Some(top) })));
 }
 
 #[test]
@@ -549,10 +432,7 @@ fn the_nearest_vertex_is_the_corner() {
 fn a_body_with_no_vertex_has_no_nearest_one() {
     let mut record = box_record();
     record.vertices.clear();
-    assert_eq!(
-        nearest_vertex(&record, [0.0, 0.0, 0.0]),
-        Err(Error::Datum(DatumRefusal::NoVertex))
-    );
+    assert_eq!(nearest_vertex(&record, [0.0, 0.0, 0.0]), Err(Error::Datum(DatumRefusal::NoVertex)));
 }
 
 #[test]
@@ -573,14 +453,8 @@ fn the_cylinder_side_has_the_axis() {
 #[test]
 fn the_cylinder_rim_is_not_a_line_and_is_its_circle() {
     let record = cylinder_record();
-    let rim = edge_where(
-        &record,
-        |c| matches!(c, Curve::Circle { frame, .. } if frame.origin[2] == 10.0),
-    );
-    assert_eq!(
-        edge_line(&record, rim),
-        Err(Error::Datum(DatumRefusal::NotStraight { edge: Some(rim) }))
-    );
+    let rim = edge_where(&record, |c| matches!(c, Curve::Circle { frame, .. } if frame.origin[2] == 10.0));
+    assert_eq!(edge_line(&record, rim), Err(Error::Datum(DatumRefusal::NotStraight { edge: Some(rim) })));
     let c = edge_circle(&record, rim).unwrap();
     assert_close(c.centre, [60.0, 0.0, 10.0], 1e-9);
     assert!((c.radius - 5.0).abs() <= 1e-9);
@@ -590,10 +464,7 @@ fn the_cylinder_rim_is_not_a_line_and_is_its_circle() {
 fn a_seam_line_is_not_a_circle() {
     let record = cylinder_record();
     let seam = edge_where(&record, |c| matches!(c, Curve::Line { .. }));
-    assert_eq!(
-        edge_circle(&record, seam),
-        Err(Error::Datum(DatumRefusal::NotCircular { edge: Some(seam) }))
-    );
+    assert_eq!(edge_circle(&record, seam), Err(Error::Datum(DatumRefusal::NotCircular { edge: Some(seam) })));
 }
 
 #[test]
@@ -609,10 +480,7 @@ fn the_normal_of_a_cylinder_runs_through_its_axis() {
 fn the_normal_to_a_cylinder_on_its_axis_refuses() {
     let record = cylinder_record();
     let side = face_where(&record, |s| matches!(s, Surface::Cylinder { .. }));
-    assert_eq!(
-        normal_line(&record, side, [60.0, 0.0, 5.0]),
-        Err(Error::Datum(DatumRefusal::PointOnAxis))
-    );
+    assert_eq!(normal_line(&record, side, [60.0, 0.0, 5.0]), Err(Error::Datum(DatumRefusal::PointOnAxis)));
 }
 
 #[test]
@@ -622,11 +490,7 @@ fn the_tangent_plane_of_a_sphere_in_a_record() {
     let p = tangent_plane(&record, sphere, [0.0, 3.0, 64.0]).unwrap();
     assert_close(p.origin, [0.0, 3.0, 64.0], 1e-9);
     assert_close(p.normal, [0.0, 0.6, 0.8], 1e-12);
-    assert_close(
-        face_centre(&record, sphere).unwrap(),
-        [0.0, 0.0, 60.0],
-        1e-9,
-    );
+    assert_close(face_centre(&record, sphere).unwrap(), [0.0, 0.0, 60.0], 1e-9);
 }
 
 #[test]
@@ -636,37 +500,21 @@ fn a_point_along_a_box_edge_is_a_quarter_along() {
     let along = point_along_edge(&record, edge, 0.25).unwrap();
     assert_close(along.point, [10.0, 30.0, 20.0], 1e-9);
     assert_along(along.tangent, X, 1e-12);
-    assert_eq!(
-        point_along_edge(&record, edge, 1.5),
-        Err(Error::Datum(DatumRefusal::PastEnd { fraction: 1.5 }))
-    );
+    assert_eq!(point_along_edge(&record, edge, 1.5), Err(Error::Datum(DatumRefusal::PastEnd { fraction: 1.5 })));
 }
 
 #[test]
 fn a_point_along_a_line_and_an_arc_is_on_the_arc_past_the_line() {
     // a line of 10 along X, then the quarter arc of radius 10 about (10,10,0) from (10,0,0) to
     // (20,10,0): half way round the arc is 10 + 5 pi / 2 along, at (10 + 5 sqrt2, 10 - 5 sqrt2)
-    let line = Curve::Line {
-        start: ORIGIN,
-        end: [10.0, 0.0, 0.0],
-    };
-    let arc = Curve::Circle {
-        frame: Frame {
-            origin: [10.0, 10.0, 0.0],
-            x_axis: X,
-            y_axis: Y,
-        },
-        radius: 10.0,
-    };
+    let line = Curve::Line { start: ORIGIN, end: [10.0, 0.0, 0.0] };
+    let arc = Curve::Circle { frame: Frame { origin: [10.0, 10.0, 0.0], x_axis: X, y_axis: Y }, radius: 10.0 };
     let total = 10.0 + 5.0 * std::f64::consts::PI;
     let chain = [(line, [0.0, 1.0]), (arc, [-FRAC_PI_2, 0.0])];
     let a = point_along_curves(&chain, (10.0 + 2.5 * std::f64::consts::PI) / total).unwrap();
     let s = 5.0 * 2f64.sqrt();
     assert_close(a.point, [10.0 + s, 10.0 - s, 0.0], a.bound);
-    assert_eq!(
-        point_along_curves(&chain, 1.5),
-        Err(Error::Datum(DatumRefusal::PastEnd { fraction: 1.5 }))
-    );
+    assert_eq!(point_along_curves(&chain, 1.5), Err(Error::Datum(DatumRefusal::PastEnd { fraction: 1.5 })));
     assert_eq!(point_along_curves(&[], 0.5), Err(Error::Argument));
 }
 
@@ -682,8 +530,5 @@ fn a_plane_through_a_point_keeps_its_frame() {
     assert_close(p.normal, [0.0, 0.6, 0.8], gamma(4));
     assert_close(p.origin, [1.0, 4.52, 6.36], gamma(12) * 6.0);
     assert_eq!(p.x, X);
-    assert_eq!(
-        plane_through_point(&base, [f64::NAN, 0.0, 0.0]),
-        Err(Error::Argument)
-    );
+    assert_eq!(plane_through_point(&base, [f64::NAN, 0.0, 0.0]), Err(Error::Argument));
 }

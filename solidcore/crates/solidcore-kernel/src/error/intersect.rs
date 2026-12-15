@@ -35,10 +35,7 @@
 //! [`crate::SolidError::InvalidInput`]; a check of the caller's argument, state or body that
 //! reports a status is a named cause of class `invalid_input`, keeping that status.
 
-use super::{
-    ErrorKind, Failure, Reason, SM_ERR, SM_ERR_ASSERT_FAILURE, SM_ERR_NULL_POINTER,
-    SM_ERR_OUTSIDE_OF_DOMAIN,
-};
+use super::{ErrorKind, Failure, Reason, SM_ERR, SM_ERR_ASSERT_FAILURE, SM_ERR_NULL_POINTER, SM_ERR_OUTSIDE_OF_DOMAIN};
 
 /// Why an intersection or classification fails.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -543,9 +540,7 @@ impl IntersectFailure {
             | Self::SurfaceCacheNotBuilt
             | Self::SurfaceNotOffset { .. } => SM_ERR_NULL_POINTER,
             Self::Inconsistent(_) | Self::TouchesUnpaired { .. } => SM_ERR_ASSERT_FAILURE,
-            Self::OutsideDomain(_)
-            | Self::ParameterOffClassifiedCurve { .. }
-            | Self::SeamJumpNotSnapped => SM_ERR_OUTSIDE_OF_DOMAIN,
+            Self::OutsideDomain(_) | Self::ParameterOffClassifiedCurve { .. } | Self::SeamJumpNotSnapped => SM_ERR_OUTSIDE_OF_DOMAIN,
         }
     }
 
@@ -636,22 +631,14 @@ impl IntersectFailure {
             | Self::ThroughPointNotEvaluated
             | Self::TouchesUnpaired { .. }
             | Self::UvPolygonNotInDomain => ErrorKind::Failed,
-            Self::DegenerateDomain
-            | Self::DegenerateTangent
-            | Self::NoSurfaceNormal
-            | Self::PointAtEye
-            | Self::TangentAlongNormal { .. } => ErrorKind::Degenerate,
-            Self::Missing(_)
-            | Self::NoEndSector
-            | Self::NoSectorEdgeuse
-            | Self::SurfaceCacheNotBuilt => ErrorKind::Missing,
-            Self::OutsideDomain(_)
-            | Self::ParameterOffClassifiedCurve { .. }
-            | Self::PointOutsideDomain { .. }
-            | Self::SeamJumpNotSnapped => ErrorKind::OutsideDomain,
-            Self::PointsWhereAPlaneCrosses { .. } | Self::MoveNotProved { .. } => {
-                ErrorKind::NotWithinTolerance
+            Self::DegenerateDomain | Self::DegenerateTangent | Self::NoSurfaceNormal | Self::PointAtEye | Self::TangentAlongNormal { .. } => {
+                ErrorKind::Degenerate
             }
+            Self::Missing(_) | Self::NoEndSector | Self::NoSectorEdgeuse | Self::SurfaceCacheNotBuilt => ErrorKind::Missing,
+            Self::OutsideDomain(_) | Self::ParameterOffClassifiedCurve { .. } | Self::PointOutsideDomain { .. } | Self::SeamJumpNotSnapped => {
+                ErrorKind::OutsideDomain
+            }
+            Self::PointsWhereAPlaneCrosses { .. } | Self::MoveNotProved { .. } => ErrorKind::NotWithinTolerance,
             Self::StageFailed | Self::Defect { .. } => ErrorKind::StageFailed,
         }
     }
@@ -660,44 +647,21 @@ impl IntersectFailure {
 impl core::fmt::Display for IntersectFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::AbstractLocalSolver => {
-                f.write_str("the base, point and curve local solvers solve nothing")
-            }
-            Self::ApproachHitBoundary => {
-                f.write_str("a trace step toward the snapped point hit a domain boundary")
-            }
-            Self::ApproachNotCertified { points } => write!(
-                f,
-                "the span to the snapped point does not certify after {points} points"
-            ),
-            Self::ApproachStepNotFound { tries } => write!(
-                f,
-                "no trace step toward the snapped point passes in {tries} tries"
-            ),
-            Self::BoundaryDropNotOneOrTwo { found } => write!(
-                f,
-                "the boundary curve dropped onto {found} uv curves, neither one nor two"
-            ),
-            Self::BoundaryFixRefused => {
-                f.write_str("the boundary fix-up refused the dropped curve")
-            }
-            Self::CacheItemNotOnBoundary => f.write_str(
-                "an item of the face's surface cache is not on the boundary given",
-            ),
+            Self::AbstractLocalSolver => f.write_str("the base, point and curve local solvers solve nothing"),
+            Self::ApproachHitBoundary => f.write_str("a trace step toward the snapped point hit a domain boundary"),
+            Self::ApproachNotCertified { points } => write!(f, "the span to the snapped point does not certify after {points} points"),
+            Self::ApproachStepNotFound { tries } => write!(f, "no trace step toward the snapped point passes in {tries} tries"),
+            Self::BoundaryDropNotOneOrTwo { found } => write!(f, "the boundary curve dropped onto {found} uv curves, neither one nor two"),
+            Self::BoundaryFixRefused => f.write_str("the boundary fix-up refused the dropped curve"),
+            Self::CacheItemNotOnBoundary => f.write_str("an item of the face's surface cache is not on the boundary given"),
             Self::CurveCacheNotBuilt => f.write_str("the curve cache could not be built"),
-            Self::CurveHandleUnresolved => {
-                f.write_str("the curve handle names no curve in the geometry given")
-            }
+            Self::CurveHandleUnresolved => f.write_str("the curve handle names no curve in the geometry given"),
             Self::CurveNotBSpline => f.write_str("the uv curve has no B-spline form"),
             Self::Defect { why } => write!(f, "{}: {why}", ErrorKind::StageFailed),
             Self::DegenerateDomain => f.write_str("the surface's uv domain is degenerate"),
             Self::DegenerateTangent => f.write_str("the curve has no tangent there"),
-            Self::DeltaStepUnsupported => {
-                f.write_str("the basic intersector does not compute a law point's delta step")
-            }
-            Self::DomainOutsideSurface => {
-                f.write_str("the uv domain does not fit within the surface's natural domain")
-            }
+            Self::DeltaStepUnsupported => f.write_str("the basic intersector does not compute a law point's delta step"),
+            Self::DomainOutsideSurface => f.write_str("the uv domain does not fit within the surface's natural domain"),
             Self::EdgeNotSplit => f.write_str("the edge was not split at the point"),
             Self::EdgeWithoutCurve => f.write_str("the edge has no curve"),
             Self::EdgeuseWithoutTrimCurve => f.write_str("the edge use has no uv trim curve"),
@@ -706,168 +670,79 @@ impl core::fmt::Display for IntersectFailure {
             Self::FaceWithoutSurface => f.write_str("the face has no surface"),
             Self::Failed(what) | Self::OutsideDomain(what) => f.write_str(what),
             Self::Inconsistent(what) => write!(f, "a consistency check failed: {what}"),
-            Self::IntervalCountsDiffer { this, other } => write!(
-                f,
-                "the two classifications have different numbers of intervals ({this} and {other})"
-            ),
-            Self::IntervalEndMisplaced => f.write_str(
-                "an end of the interval to insert is at the wrong end of the classification's interval",
-            ),
-            Self::IntervalIndexPastEnd { index, size } => write!(
-                f,
-                "the interval index {index} is past the end of the classification ({size} intervals)"
-            ),
+            Self::IntervalCountsDiffer { this, other } => {
+                write!(f, "the two classifications have different numbers of intervals ({this} and {other})")
+            }
+            Self::IntervalEndMisplaced => f.write_str("an end of the interval to insert is at the wrong end of the classification's interval"),
+            Self::IntervalIndexPastEnd { index, size } => {
+                write!(f, "the interval index {index} is past the end of the classification ({size} intervals)")
+            }
             Self::IntervalNotDegenerate => f.write_str("the interval to collapse is not degenerate"),
-            Self::LawParameterNotInverted { parameter } => write!(
-                f,
-                "the law curve's normal cannot be interpolated at the parameter {parameter}"
-            ),
+            Self::LawParameterNotInverted { parameter } => write!(f, "the law curve's normal cannot be interpolated at the parameter {parameter}"),
             Self::Missing(what) => write!(f, "{what} is missing"),
-            Self::MoveNotProved { budget } => write!(
-                f,
-                "a span's move is not proved within the tolerance left ({budget:e})"
-            ),
+            Self::MoveNotProved { budget } => write!(f, "a span's move is not proved within the tolerance left ({budget:e})"),
             Self::NoClassFace => f.write_str("the curve classification has no face"),
-            Self::NoClassObject => {
-                f.write_str("the classification has no object of the kind its class names")
-            }
+            Self::NoClassObject => f.write_str("the classification has no object of the kind its class names"),
             Self::NoCurveToReverse => f.write_str("the curve to reverse has no points"),
-            Self::NoDeltaStep { tries } => write!(
-                f,
-                "none of {tries} delta steps gives the law point's values"
-            ),
-            Self::NoEndSector => {
-                f.write_str("no vertex use at an end of the edge has a sector of the face")
-            }
+            Self::NoDeltaStep { tries } => write!(f, "none of {tries} delta steps gives the law point's values"),
+            Self::NoEndSector => f.write_str("no vertex use at an end of the edge has a sector of the face"),
             Self::NoFoot => f.write_str("the drop found no foot point"),
             Self::NoIntersection => f.write_str("no intersection was found"),
-            Self::NoKnots => f.write_str(
-                "the knot vector is empty, so there are no knot lines to classify against",
-            ),
+            Self::NoKnots => f.write_str("the knot vector is empty, so there are no knot lines to classify against"),
             Self::NoObjectToSolve => f.write_str("there is no object to solve against"),
-            Self::NoSectorEdgeuse => {
-                f.write_str("the vertex use's uv sector names no edge use on the curve's side")
-            }
+            Self::NoSectorEdgeuse => f.write_str("the vertex use's uv sector names no edge use on the curve's side"),
             Self::NoSourceCurve => f.write_str("the curve classification has no source curve"),
             Self::NoSurfaceCaches => f.write_str("no surface caches were given"),
             Self::NoSurfaceNormal => f.write_str("the surface has no normal at the point"),
-            Self::NotClassifiedWithinSamples { limit } => write!(
-                f,
-                "the boundary start point is not classified within {limit} samples"
-            ),
+            Self::NotClassifiedWithinSamples { limit } => write!(f, "the boundary start point is not classified within {limit} samples"),
             Self::NotFinite => f.write_str("a control point is not a finite number"),
-            Self::NotOnSplitEdges { parameter } => write!(
-                f,
-                "the interval end at {parameter} lies on neither of the edges the split made"
-            ),
-            Self::NotOneFoot { found } => write!(
-                f,
-                "no single nearest point on the face's surface was found ({found} found)"
-            ),
+            Self::NotOnSplitEdges { parameter } => write!(f, "the interval end at {parameter} lies on neither of the edges the split made"),
+            Self::NotOneFoot { found } => write!(f, "no single nearest point on the face's surface was found ({found} found)"),
             Self::NotSetUp => f.write_str("a step this one reads from has not run"),
-            Self::OnlyInterval => {
-                f.write_str("the only interval of the classification is not squeezed out")
-            }
-            Self::ParameterOffClassifiedCurve {
-                past_end,
-                distance,
-                tolerance,
-            } => write!(
+            Self::OnlyInterval => f.write_str("the only interval of the classification is not squeezed out"),
+            Self::ParameterOffClassifiedCurve { past_end, distance, tolerance } => write!(
                 f,
                 "the parameter lies {distance:e} {} the classified curve, more than {tolerance:e}",
                 if *past_end { "past the end of" } else { "before the start of" }
             ),
-            Self::ParameterOutsideRange { param, min, max } => write!(
-                f,
-                "the new interval end {param} is outside the range [{min}, {max}] its neighbours allow"
-            ),
-            Self::ParametersNotSet => {
-                f.write_str("the point's classification parameters are not set")
+            Self::ParameterOutsideRange { param, min, max } => {
+                write!(f, "the new interval end {param} is outside the range [{min}, {max}] its neighbours allow")
             }
+            Self::ParametersNotSet => f.write_str("the point's classification parameters are not set"),
             Self::PointAtEye => f.write_str("the surface point is at the eye point"),
-            Self::PointClassNotInserted => f.write_str(
-                "the point classification could not be inserted into the classification",
-            ),
-            Self::PointCountNotTaken { given } => write!(
-                f,
-                "{given} points were given, a number the intersection does not take"
-            ),
-            Self::PointNotOnBothSurfaces => {
-                f.write_str("the first through point is not on both surfaces")
-            }
-            Self::PointOutsideDomain { surface } => write!(
-                f,
-                "the traced point lies outside the uv domain of surface {surface}"
-            ),
-            Self::PointsWhereAPlaneCrosses {
-                tolerance,
-                surface_tolerance,
-            } => write!(
+            Self::PointClassNotInserted => f.write_str("the point classification could not be inserted into the classification"),
+            Self::PointCountNotTaken { given } => write!(f, "{given} points were given, a number the intersection does not take"),
+            Self::PointNotOnBothSurfaces => f.write_str("the first through point is not on both surfaces"),
+            Self::PointOutsideDomain { surface } => write!(f, "the traced point lies outside the uv domain of surface {surface}"),
+            Self::PointsWhereAPlaneCrosses { tolerance, surface_tolerance } => write!(
                 f,
                 "the intersection found only touching points, but the plane crosses the other \
                  surface: at the tolerance {tolerance:e} they lie farther from the surfaces than \
                  their default tolerance {surface_tolerance:e}"
             ),
             Self::PolyFaceWithoutEdges => f.write_str("a poly face has no outer loop edge"),
-            Self::PositionNotAnEnd => {
-                f.write_str("the position is neither the start nor the end of an interval")
-            }
-            Self::RepairDidNotSettle { restarts } => write!(
-                f,
-                "the repair of the classification did not settle in {restarts} restarts"
-            ),
-            Self::ReversalLeftNoPoints => {
-                f.write_str("the tracer's reversal left the curve with no points")
-            }
-            Self::SeamJumpNotSnapped => f.write_str(
-                "the span's end crosses the seam and does not snap onto it within the tolerance",
-            ),
-            Self::SeamTouchOffSeam => {
-                f.write_str("the seam touch does not drop onto the surface's seam")
-            }
+            Self::PositionNotAnEnd => f.write_str("the position is neither the start nor the end of an interval"),
+            Self::RepairDidNotSettle { restarts } => write!(f, "the repair of the classification did not settle in {restarts} restarts"),
+            Self::ReversalLeftNoPoints => f.write_str("the tracer's reversal left the curve with no points"),
+            Self::SeamJumpNotSnapped => f.write_str("the span's end crosses the seam and does not snap onto it within the tolerance"),
+            Self::SeamTouchOffSeam => f.write_str("the seam touch does not drop onto the surface's seam"),
             Self::SectionNotClosed => f.write_str(crate::error::OPEN_SECTION),
-            Self::SelfIntersectionUnsupported => {
-                f.write_str("the basic intersector does not test self intersection")
-            }
-            Self::SingularPointInside => {
-                f.write_str("the singular surface point is not on the domain's boundary")
-            }
+            Self::SelfIntersectionUnsupported => f.write_str("the basic intersector does not test self intersection"),
+            Self::SingularPointInside => f.write_str("the singular surface point is not on the domain's boundary"),
             Self::SphereTrimNotCertified { why } => f.write_str(sweep_refusal(*why)),
-            Self::SqueezeStalled => f.write_str(
-                "squeezing out the smallest interval did not shorten the classification",
-            ),
+            Self::SqueezeStalled => f.write_str("squeezing out the smallest interval did not shorten the classification"),
             Self::StageFailed => write!(f, "{}", ErrorKind::StageFailed),
-            Self::StartPointLost => {
-                f.write_str("the start point added for the trace was gone when the trace began")
+            Self::StartPointLost => f.write_str("the start point added for the trace was gone when the trace began"),
+            Self::StepTangentTooShort => f.write_str("the intersection curve's tangent at the next point is shorter than the parallel tolerance"),
+            Self::SurfaceCacheNotBuilt => f.write_str("no surface cache, or its tree, could be built"),
+            Self::SurfaceNotOffset { surface } => write!(f, "surface {surface} of the law intersection is not an offset surface"),
+            Self::Tangent => f.write_str("the surfaces meet at a singular or tangent point the intersector cannot trace through"),
+            Self::TangentAlongNormal { degrees } => write!(f, "the curve's tangent is {degrees} degrees from the surface normal, within 3"),
+            Self::ThroughPointNotEvaluated => f.write_str("the through point's values could not be computed"),
+            Self::TooManyControlPoints { limit } => write!(f, "the dropped curve reached {limit} control points, more than the drop builds"),
+            Self::TouchesUnpaired { count } => {
+                write!(f, "the {count} touches of the curve against the loops do not pair into arrivals and departures")
             }
-            Self::StepTangentTooShort => f.write_str(
-                "the intersection curve's tangent at the next point is shorter than the parallel tolerance",
-            ),
-            Self::SurfaceCacheNotBuilt => {
-                f.write_str("no surface cache, or its tree, could be built")
-            }
-            Self::SurfaceNotOffset { surface } => write!(
-                f,
-                "surface {surface} of the law intersection is not an offset surface"
-            ),
-            Self::Tangent => f.write_str(
-                "the surfaces meet at a singular or tangent point the intersector cannot trace through",
-            ),
-            Self::TangentAlongNormal { degrees } => write!(
-                f,
-                "the curve's tangent is {degrees} degrees from the surface normal, within 3"
-            ),
-            Self::ThroughPointNotEvaluated => {
-                f.write_str("the through point's values could not be computed")
-            }
-            Self::TooManyControlPoints { limit } => write!(
-                f,
-                "the dropped curve reached {limit} control points, more than the drop builds"
-            ),
-            Self::TouchesUnpaired { count } => write!(
-                f,
-                "the {count} touches of the curve against the loops do not pair into arrivals and departures"
-            ),
             Self::TraceStalled { points } => write!(
                 f,
                 "the trace's last {points} points go back and forth, walking ten times as far as \
@@ -878,34 +753,20 @@ impl core::fmt::Display for IntersectFailure {
                 "the trace reached {limit} points: the tolerance is too small or a surface is \
                  poorly defined"
             ),
-            Self::TracerHasNoBoundaryDrop => {
-                f.write_str("this tracer does not drop a boundary curve")
-            }
+            Self::TracerHasNoBoundaryDrop => f.write_str("this tracer does not drop a boundary curve"),
             Self::TracerHasNoPointSolve => f.write_str("this tracer does not step to a next point"),
-            Self::TracerHasNoPointValues => {
-                f.write_str("this tracer does not compute point values")
-            }
-            Self::UnalignedDiscontinuities => f.write_str(
-                "the volume's discontinuities are not aligned with its parameter directions",
-            ),
-            Self::UnsupportedObjectKind => {
-                f.write_str("the object is of a kind the routine does not take")
-            }
-            Self::UvCurveAgainstVolume => {
-                f.write_str("a 2D curve cannot be classified against a volume")
-            }
-            Self::UvPolygonNotInDomain => f.write_str(
-                "the traced UV control polygon is not proved inside the surface domain",
-            ),
+            Self::TracerHasNoPointValues => f.write_str("this tracer does not compute point values"),
+            Self::UnalignedDiscontinuities => f.write_str("the volume's discontinuities are not aligned with its parameter directions"),
+            Self::UnsupportedObjectKind => f.write_str("the object is of a kind the routine does not take"),
+            Self::UvCurveAgainstVolume => f.write_str("a 2D curve cannot be classified against a volume"),
+            Self::UvPolygonNotInDomain => f.write_str("the traced UV control polygon is not proved inside the surface domain"),
         }
     }
 }
 
 /// Not upstream (#17110): the message of a refused monotone sweep fit
 /// ([`crate::intersect::surface_intersector::sphere_span::fit_monotone_sweep`]).
-const fn sweep_refusal(
-    why: crate::intersect::surface_intersector::sphere_span::SweepRefusal,
-) -> &'static str {
+const fn sweep_refusal(why: crate::intersect::surface_intersector::sphere_span::SweepRefusal) -> &'static str {
     use crate::intersect::surface_intersector::sphere_span::{Refusal, SweepRefusal};
     match why {
         SweepRefusal::Off(Refusal::Off) => {
@@ -925,9 +786,7 @@ const fn sweep_refusal(
             "the UV trim on the sphere made monotone in its sweep coordinate has a zero \
              derivative at a joint"
         }
-        SweepRefusal::Shape => {
-            "the UV and 3D control points of the traced curve are not matching cubic spans"
-        }
+        SweepRefusal::Shape => "the UV and 3D control points of the traced curve are not matching cubic spans",
     }
 }
 
@@ -974,93 +833,44 @@ pub(super) mod tests {
     fn intersect_causes_have_their_class_whatever_their_status() {
         crate::error::tests::assert_kind_of_cause(&[
             (IntersectFailure::ApproachHitBoundary, ErrorKind::Failed),
-            (
-                IntersectFailure::ApproachNotCertified { points: 16 },
-                ErrorKind::Failed,
-            ),
-            (
-                IntersectFailure::ApproachStepNotFound { tries: 3 },
-                ErrorKind::Failed,
-            ),
-            (
-                IntersectFailure::BoundaryDropNotOneOrTwo { found: 3 },
-                ErrorKind::Failed,
-            ),
+            (IntersectFailure::ApproachNotCertified { points: 16 }, ErrorKind::Failed),
+            (IntersectFailure::ApproachStepNotFound { tries: 3 }, ErrorKind::Failed),
+            (IntersectFailure::BoundaryDropNotOneOrTwo { found: 3 }, ErrorKind::Failed),
             (IntersectFailure::BoundaryFixRefused, ErrorKind::Failed),
             (IntersectFailure::Failed("x"), ErrorKind::Failed),
             (IntersectFailure::Inconsistent("x"), ErrorKind::Failed),
-            (
-                IntersectFailure::IntervalCountsDiffer { this: 1, other: 2 },
-                ErrorKind::Failed,
-            ),
+            (IntersectFailure::IntervalCountsDiffer { this: 1, other: 2 }, ErrorKind::Failed),
             (IntersectFailure::IntervalEndMisplaced, ErrorKind::Failed),
             (IntersectFailure::IntervalNotDegenerate, ErrorKind::Failed),
-            (
-                IntersectFailure::LawParameterNotInverted { parameter: 0.5 },
-                ErrorKind::Failed,
-            ),
+            (IntersectFailure::LawParameterNotInverted { parameter: 0.5 }, ErrorKind::Failed),
             (IntersectFailure::Missing("x"), ErrorKind::Missing),
-            (
-                IntersectFailure::NoDeltaStep { tries: 3 },
-                ErrorKind::Failed,
-            ),
+            (IntersectFailure::NoDeltaStep { tries: 3 }, ErrorKind::Failed),
             (IntersectFailure::NoEndSector, ErrorKind::Missing),
             (IntersectFailure::NoFoot, ErrorKind::Failed),
             (IntersectFailure::NoIntersection, ErrorKind::Failed),
             (IntersectFailure::NoKnots, ErrorKind::Failed),
             (IntersectFailure::NoSectorEdgeuse, ErrorKind::Missing),
-            (
-                IntersectFailure::NotClassifiedWithinSamples { limit: 8 },
-                ErrorKind::Failed,
-            ),
-            (
-                IntersectFailure::NotOnSplitEdges { parameter: 0.5 },
-                ErrorKind::Failed,
-            ),
+            (IntersectFailure::NotClassifiedWithinSamples { limit: 8 }, ErrorKind::Failed),
+            (IntersectFailure::NotOnSplitEdges { parameter: 0.5 }, ErrorKind::Failed),
             (IntersectFailure::NotOneFoot { found: 2 }, ErrorKind::Failed),
             (IntersectFailure::OnlyInterval, ErrorKind::Failed),
-            (
-                IntersectFailure::OutsideDomain("x"),
-                ErrorKind::OutsideDomain,
-            ),
-            (
-                IntersectFailure::ParameterOffClassifiedCurve {
-                    past_end: true,
-                    distance: 1e-3,
-                    tolerance: 1e-6,
-                },
-                ErrorKind::OutsideDomain,
-            ),
+            (IntersectFailure::OutsideDomain("x"), ErrorKind::OutsideDomain),
+            (IntersectFailure::ParameterOffClassifiedCurve { past_end: true, distance: 1e-3, tolerance: 1e-6 }, ErrorKind::OutsideDomain),
             (IntersectFailure::PointClassNotInserted, ErrorKind::Failed),
-            (
-                IntersectFailure::RepairDidNotSettle { restarts: 4 },
-                ErrorKind::Failed,
-            ),
-            (
-                IntersectFailure::SeamJumpNotSnapped,
-                ErrorKind::OutsideDomain,
-            ),
+            (IntersectFailure::RepairDidNotSettle { restarts: 4 }, ErrorKind::Failed),
+            (IntersectFailure::SeamJumpNotSnapped, ErrorKind::OutsideDomain),
             (IntersectFailure::SeamTouchOffSeam, ErrorKind::Failed),
             (IntersectFailure::SectionNotClosed, ErrorKind::Failed),
             (
-                IntersectFailure::SphereTrimNotCertified {
-                    why:
-                        crate::intersect::surface_intersector::sphere_span::SweepRefusal::TurnsBack,
-                },
+                IntersectFailure::SphereTrimNotCertified { why: crate::intersect::surface_intersector::sphere_span::SweepRefusal::TurnsBack },
                 ErrorKind::Failed,
             ),
             (IntersectFailure::SqueezeStalled, ErrorKind::Failed),
             (IntersectFailure::StepTangentTooShort, ErrorKind::Failed),
             (IntersectFailure::SurfaceCacheNotBuilt, ErrorKind::Missing),
             (IntersectFailure::Tangent, ErrorKind::Failed),
-            (
-                IntersectFailure::ThroughPointNotEvaluated,
-                ErrorKind::Failed,
-            ),
-            (
-                IntersectFailure::TouchesUnpaired { count: 3 },
-                ErrorKind::Failed,
-            ),
+            (IntersectFailure::ThroughPointNotEvaluated, ErrorKind::Failed),
+            (IntersectFailure::TouchesUnpaired { count: 3 }, ErrorKind::Failed),
             (IntersectFailure::UvPolygonNotInDomain, ErrorKind::Failed),
         ]);
     }
@@ -1070,19 +880,12 @@ pub(super) mod tests {
         let cases = [
             (IntersectFailure::Failed("x"), SM_ERR),
             (IntersectFailure::Missing("x"), SM_ERR_NULL_POINTER),
-            (
-                IntersectFailure::OutsideDomain("x"),
-                SM_ERR_OUTSIDE_OF_DOMAIN,
-            ),
+            (IntersectFailure::OutsideDomain("x"), SM_ERR_OUTSIDE_OF_DOMAIN),
             (IntersectFailure::Inconsistent("x"), SM_ERR_ASSERT_FAILURE),
         ];
         for (failure, code) in cases {
             let typed = SolidError::intersect("intersect::op", failure);
-            let before = SolidError::Upstream {
-                operation: "intersect::op",
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: "intersect::op", code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
             assert_eq!(typed.kind(), before.kind(), "{failure:?}");
@@ -1093,11 +896,7 @@ pub(super) mod tests {
             assert_eq!(typed.intersect_failure(), Some(&failure));
         }
         assert_eq!(
-            SolidError::intersect(
-                "intersect::op",
-                IntersectFailure::Missing("the edge's curve")
-            )
-            .to_string(),
+            SolidError::intersect("intersect::op", IntersectFailure::Missing("the edge's curve")).to_string(),
             "intersect::op: the edge's curve is missing"
         );
     }
@@ -1136,11 +935,7 @@ pub(super) mod tests {
         ];
         for (operation, failure, code) in samples {
             let typed = SolidError::intersect(operation, failure);
-            let before = SolidError::Upstream {
-                operation,
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation, code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{typed:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{typed:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -1149,10 +944,7 @@ pub(super) mod tests {
             assert_eq!(typed.entity(), None, "{typed:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled()
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
         }
     }
 
@@ -1160,9 +952,7 @@ pub(super) mod tests {
     fn a_stage_failure_is_a_defect_and_a_typed_cause_keeps_its_status() {
         for status in [SM_ERR, SM_ERR_NULL_POINTER] {
             super::super::tests::assert_stage_failure(
-                &Failure::new("intersect::op", IntersectFailure::StageFailed)
-                    .with_status(status)
-                    .into_error(),
+                &Failure::new("intersect::op", IntersectFailure::StageFailed).with_status(status).into_error(),
                 "intersect::op",
                 status,
             );
@@ -1175,14 +965,8 @@ pub(super) mod tests {
         assert_eq!(e.upstream_status(), Some(SM_ERR));
         assert_eq!(e.kind(), ErrorKind::Failed);
         assert!(!e.is_defect() && e.is_status_answer());
-        assert_eq!(
-            e.intersect_failure(),
-            Some(&IntersectFailure::UvPolygonNotInDomain)
-        );
-        assert_eq!(
-            e.to_string(),
-            "intersect::op: the traced UV control polygon is not proved inside the surface domain"
-        );
+        assert_eq!(e.intersect_failure(), Some(&IntersectFailure::UvPolygonNotInDomain));
+        assert_eq!(e.to_string(), "intersect::op: the traced UV control polygon is not proved inside the surface domain");
     }
 
     /// A reviewed defect is of class 127 with the stage failure's status, and says why.
@@ -1191,14 +975,10 @@ pub(super) mod tests {
         let why = "the trace lost the branch it was started on, which its own step control keeps";
         let defect = IntersectFailure::Defect { why };
         for status in [SM_ERR, SM_ERR_NULL_POINTER] {
-            let e = Failure::new("intersect::op", defect)
-                .with_status(status)
-                .into_error();
+            let e = Failure::new("intersect::op", defect).with_status(status).into_error();
             super::super::tests::assert_defect(
                 &e,
-                &Failure::new("intersect::op", IntersectFailure::StageFailed)
-                    .with_status(status)
-                    .into_error(),
+                &Failure::new("intersect::op", IntersectFailure::StageFailed).with_status(status).into_error(),
                 "intersect::op",
                 status,
                 &format!("intersect::op: stage_failed: {why}"),
@@ -1207,9 +987,7 @@ pub(super) mod tests {
         }
         super::super::tests::assert_defect(
             &SolidError::intersect("intersect::op", defect),
-            &Failure::new("intersect::op", IntersectFailure::StageFailed)
-                .with_status(SM_ERR)
-                .into_error(),
+            &Failure::new("intersect::op", IntersectFailure::StageFailed).with_status(SM_ERR).into_error(),
             "intersect::op",
             SM_ERR,
             &format!("intersect::op: stage_failed: {why}"),
@@ -1240,11 +1018,7 @@ pub(super) mod tests {
             (F::DomainOutsideSurface, SM_ERR, K::InvalidInput),
             (F::EmptyDomain, SM_ERR, K::InvalidInput),
             (F::NotFinite, SM_ERR, K::InvalidInput),
-            (
-                F::PolyFaceWithoutEdges,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (F::PolyFaceWithoutEdges, SM_ERR_NULL_POINTER, K::InvalidInput),
             (F::UnsupportedObjectKind, SM_ERR, K::Unsupported),
             (F::EdgeNotSplit, SM_ERR, K::InvalidInput),
             (F::CurveNotBSpline, SM_ERR_NULL_POINTER, K::Unsupported),
@@ -1252,48 +1026,28 @@ pub(super) mod tests {
             (F::TooManyControlPoints { limit: 9 }, SM_ERR, K::Unsupported),
             (F::NoSurfaceNormal, SM_ERR, K::Degenerate),
             (F::DegenerateTangent, SM_ERR, K::Degenerate),
-            (
-                F::TangentAlongNormal { degrees: 1.5 },
-                SM_ERR,
-                K::Degenerate,
-            ),
+            (F::TangentAlongNormal { degrees: 1.5 }, SM_ERR, K::Degenerate),
             (F::DegenerateDomain, SM_ERR, K::Degenerate),
-            (
-                F::SeamJumpNotSnapped,
-                SM_ERR_OUTSIDE_OF_DOMAIN,
-                K::OutsideDomain,
-            ),
-            (
-                F::MoveNotProved { budget: 1e-6 },
-                SM_ERR,
-                K::NotWithinTolerance,
-            ),
+            (F::SeamJumpNotSnapped, SM_ERR_OUTSIDE_OF_DOMAIN, K::OutsideDomain),
+            (F::MoveNotProved { budget: 1e-6 }, SM_ERR, K::NotWithinTolerance),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::intersect(op, failure);
             assert_eq!(e.sm_status(), Some(status), "{failure:?}");
-            assert_eq!(
-                super::super::upstream_status(&e),
-                Some(status),
-                "{failure:?}"
-            );
+            assert_eq!(super::super::upstream_status(&e), Some(status), "{failure:?}");
             assert_eq!(e.kind(), kind, "{failure:?}");
             assert_eq!(e.intersect_failure(), Some(&failure));
             assert!(!e.is_defect() && !e.is_refusal(), "{failure:?}");
             assert!(e.is_status_answer(), "{failure:?}");
         }
         // a site whose status is not the cause's default keeps its own
-        let e = Failure::new(op, F::FaceWithoutSurface)
-            .with_status(SM_ERR)
-            .into_error();
+        let e = Failure::new(op, F::FaceWithoutSurface).with_status(SM_ERR).into_error();
         assert_eq!(super::super::upstream_status(&e), Some(SM_ERR));
         assert_eq!(e.kind(), K::InvalidInput);
         // the cache build's error stays the cause, and decides defect or refusal
         let why = "a step the kernel got wrong";
         let cause = SolidError::intersect(op, F::Defect { why });
-        let e = Failure::new(op, F::CurveCacheNotBuilt)
-            .caused_by(cause.clone())
-            .into_error();
+        let e = Failure::new(op, F::CurveCacheNotBuilt).caused_by(cause.clone()).into_error();
         assert_eq!(e.cause(), Some(&cause));
         assert!(e.is_defect());
         assert_eq!(super::super::upstream_status(&e), Some(SM_ERR_NULL_POINTER));
@@ -1311,44 +1065,16 @@ pub(super) mod tests {
             (F::Tangent, SM_ERR, K::Failed),
             (F::NoSurfaceCaches, SM_ERR_NULL_POINTER, K::InvalidInput),
             (F::SelfIntersectionUnsupported, SM_ERR, K::Unsupported),
-            (
-                F::PointOutsideDomain { surface: 1 },
-                SM_ERR,
-                K::OutsideDomain,
-            ),
+            (F::PointOutsideDomain { surface: 1 }, SM_ERR, K::OutsideDomain),
             (F::TraceStalled { points: 200 }, SM_ERR, K::Unsupported),
             (F::TraceTooLong { limit: 5000 }, SM_ERR, K::Unsupported),
             (F::PointCountNotTaken { given: 1 }, SM_ERR, K::InvalidInput),
-            (
-                F::SurfaceNotOffset { surface: 0 },
-                SM_ERR_NULL_POINTER,
-                K::Unsupported,
-            ),
+            (F::SurfaceNotOffset { surface: 0 }, SM_ERR_NULL_POINTER, K::Unsupported),
             (F::PointNotOnBothSurfaces, SM_ERR, K::InvalidInput),
-            (
-                F::SphereTrimNotCertified {
-                    why: SweepRefusal::Off(Refusal::Off),
-                },
-                SM_ERR,
-                K::Failed,
-            ),
-            (
-                F::SphereTrimNotCertified {
-                    why: SweepRefusal::Shape,
-                },
-                SM_ERR,
-                K::Failed,
-            ),
-            (
-                F::NotClassifiedWithinSamples { limit: 64 },
-                SM_ERR,
-                K::Failed,
-            ),
-            (
-                F::LawParameterNotInverted { parameter: 1.5 },
-                SM_ERR,
-                K::Failed,
-            ),
+            (F::SphereTrimNotCertified { why: SweepRefusal::Off(Refusal::Off) }, SM_ERR, K::Failed),
+            (F::SphereTrimNotCertified { why: SweepRefusal::Shape }, SM_ERR, K::Failed),
+            (F::NotClassifiedWithinSamples { limit: 64 }, SM_ERR, K::Failed),
+            (F::LawParameterNotInverted { parameter: 1.5 }, SM_ERR, K::Failed),
             (F::NoDeltaStep { tries: 6 }, SM_ERR, K::Failed),
             (F::ApproachStepNotFound { tries: 9 }, SM_ERR, K::Failed),
             (F::ApproachHitBoundary, SM_ERR, K::Failed),
@@ -1362,19 +1088,11 @@ pub(super) mod tests {
             (F::TracerHasNoBoundaryDrop, SM_ERR, K::Unsupported),
             (F::AbstractLocalSolver, SM_ERR, K::Unsupported),
             (F::BoundaryDropNotOneOrTwo { found: 3 }, SM_ERR, K::Failed),
-            (
-                F::ReversalLeftNoPoints,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (F::ReversalLeftNoPoints, SM_ERR_NULL_POINTER, K::InvalidInput),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::intersect(op, failure);
-            assert_eq!(
-                super::super::upstream_status(&e),
-                Some(status),
-                "{failure:?}"
-            );
+            assert_eq!(super::super::upstream_status(&e), Some(status), "{failure:?}");
             assert_eq!(e.kind(), kind, "{failure:?}");
             assert_eq!(e.intersect_failure(), Some(&failure));
             assert!(!e.is_defect() && !e.is_refusal(), "{failure:?}");
@@ -1390,21 +1108,11 @@ pub(super) mod tests {
         // cause, which decides defect or not, and its own status
         let why = "a step the kernel got wrong";
         let cause = SolidError::intersect(op, F::Defect { why });
-        for (failure, status) in [
-            (F::SurfaceCacheNotBuilt, SM_ERR_NULL_POINTER),
-            (F::ThroughPointNotEvaluated, SM_ERR),
-            (F::Tangent, SM_ERR),
-        ] {
-            let e = Failure::new(op, failure)
-                .caused_by(cause.clone())
-                .into_error();
+        for (failure, status) in [(F::SurfaceCacheNotBuilt, SM_ERR_NULL_POINTER), (F::ThroughPointNotEvaluated, SM_ERR), (F::Tangent, SM_ERR)] {
+            let e = Failure::new(op, failure).caused_by(cause.clone()).into_error();
             assert_eq!(e.cause(), Some(&cause));
             assert!(e.is_defect(), "{failure:?}");
-            assert_eq!(
-                super::super::upstream_status(&e),
-                Some(status),
-                "{failure:?}"
-            );
+            assert_eq!(super::super::upstream_status(&e), Some(status), "{failure:?}");
         }
     }
 
@@ -1418,26 +1126,10 @@ pub(super) mod tests {
         let cases = [
             (F::NoSourceCurve, SM_ERR_NULL_POINTER, K::InvalidInput),
             (F::NoClassFace, SM_ERR, K::InvalidInput),
-            (
-                F::IntervalIndexPastEnd { index: 3, size: 3 },
-                SM_ERR,
-                K::InvalidInput,
-            ),
-            (
-                F::ParameterOutsideRange {
-                    param: 2.0,
-                    min: 0.0,
-                    max: 1.0,
-                },
-                SM_ERR,
-                K::InvalidInput,
-            ),
+            (F::IntervalIndexPastEnd { index: 3, size: 3 }, SM_ERR, K::InvalidInput),
+            (F::ParameterOutsideRange { param: 2.0, min: 0.0, max: 1.0 }, SM_ERR, K::InvalidInput),
             (F::SurfaceCacheNotBuilt, SM_ERR_NULL_POINTER, K::Missing),
-            (
-                F::TouchesUnpaired { count: 3 },
-                SM_ERR_ASSERT_FAILURE,
-                K::Failed,
-            ),
+            (F::TouchesUnpaired { count: 3 }, SM_ERR_ASSERT_FAILURE, K::Failed),
             (F::SeamTouchOffSeam, SM_ERR, K::Failed),
             (F::SectionNotClosed, SM_ERR, K::Failed),
             (F::NoSectorEdgeuse, SM_ERR_NULL_POINTER, K::Missing),
@@ -1446,51 +1138,23 @@ pub(super) mod tests {
             (F::IntervalEndMisplaced, SM_ERR, K::Failed),
             (F::PointClassNotInserted, SM_ERR, K::Failed),
             (F::NoEndSector, SM_ERR_NULL_POINTER, K::Missing),
-            (
-                F::IntervalCountsDiffer { this: 2, other: 3 },
-                SM_ERR,
-                K::Failed,
-            ),
+            (F::IntervalCountsDiffer { this: 2, other: 3 }, SM_ERR, K::Failed),
             (F::OnlyInterval, SM_ERR, K::Failed),
             (F::IntervalNotDegenerate, SM_ERR, K::Failed),
             (F::NoKnots, SM_ERR, K::Failed),
             (F::UvCurveAgainstVolume, SM_ERR, K::Unsupported),
             (F::UnalignedDiscontinuities, SM_ERR, K::Unsupported),
-            (
-                F::CurveHandleUnresolved,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                F::CacheItemNotOnBoundary,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                F::EdgeuseWithoutTrimCurve,
-                SM_ERR_NULL_POINTER,
-                K::Unsupported,
-            ),
-            (
-                F::ParameterOffClassifiedCurve {
-                    past_end: true,
-                    distance: 1e-3,
-                    tolerance: 1e-6,
-                },
-                SM_ERR_OUTSIDE_OF_DOMAIN,
-                K::OutsideDomain,
-            ),
+            (F::CurveHandleUnresolved, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (F::CacheItemNotOnBoundary, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (F::EdgeuseWithoutTrimCurve, SM_ERR_NULL_POINTER, K::Unsupported),
+            (F::ParameterOffClassifiedCurve { past_end: true, distance: 1e-3, tolerance: 1e-6 }, SM_ERR_OUTSIDE_OF_DOMAIN, K::OutsideDomain),
             (F::PositionNotAnEnd, SM_ERR, K::InvalidInput),
             (F::NotOnSplitEdges { parameter: 0.5 }, SM_ERR, K::Failed),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::intersect(op, failure);
             assert_eq!(e.sm_status(), Some(status), "{failure:?}");
-            assert_eq!(
-                super::super::upstream_status(&e),
-                Some(status),
-                "{failure:?}"
-            );
+            assert_eq!(super::super::upstream_status(&e), Some(status), "{failure:?}");
             assert_eq!(e.kind(), kind, "{failure:?}");
             assert_eq!(e.intersect_failure(), Some(&failure));
             assert!(!e.is_defect() && !e.is_refusal(), "{failure:?}");
@@ -1499,17 +1163,13 @@ pub(super) mod tests {
         let why = "a step the kernel got wrong";
         let cause = SolidError::intersect(op, F::Defect { why });
         for failure in [F::SurfaceCacheNotBuilt, F::SqueezeStalled] {
-            let e = Failure::new(op, failure)
-                .caused_by(cause.clone())
-                .into_error();
+            let e = Failure::new(op, failure).caused_by(cause.clone()).into_error();
             assert_eq!(e.cause(), Some(&cause));
             assert!(e.is_defect(), "{failure:?}");
             assert_eq!(e.sm_status(), Some(failure.comparison_status()));
         }
         // a kernel link that is not there is a defect keeping the null pointer status
-        let e = Failure::new(op, F::Defect { why })
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error();
+        let e = Failure::new(op, F::Defect { why }).with_status(SM_ERR_NULL_POINTER).into_error();
         assert!(e.is_defect());
         assert_eq!(e.kind(), K::StageFailed);
         assert_eq!(super::super::upstream_status(&e), Some(SM_ERR_NULL_POINTER));
@@ -1529,7 +1189,7 @@ pub(super) mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_intersect_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("IntersectFailure", "Failed"),
@@ -1542,10 +1202,6 @@ pub(super) mod tests {
         };
         // every intersection site is converted (TE-O-10): none may come back
         const PINNED: &[(&str, usize)] = &[];
-        assert_pinned(
-            "intersection phrase-cause sites",
-            &crate_sites(&PHRASES),
-            PINNED,
-        );
+        assert_pinned("intersection phrase-cause sites", &crate_sites(&PHRASES), PINNED);
     }
 }

@@ -14,14 +14,12 @@
 
 use solidcore::kernel::Kernel;
 use solidcore::math::Vec3;
-use solidcore::sweep::api_surfaces::{create_skin_primitive_with_sources, NotTraced, SkinSources};
-use solidcore::sweep::stations::{
-    self, Laws, Orientation as KOrientation, Path, Piece as KPiece, RailFit as KRailFit, Stop,
-};
+use solidcore::sweep::api_surfaces::{NotTraced, SkinSources, create_skin_primitive_with_sources};
+use solidcore::sweep::stations::{self, Laws, Orientation as KOrientation, Path, Piece as KPiece, RailFit as KRailFit, Stop};
 use solidcore::topology::{Brep, FaceId};
 
-use super::{bspline, parse, Affine, Curve, KCurve, Made};
-use crate::body::{finish_closed, Body, Expect};
+use super::{Affine, Curve, KCurve, Made, bspline, parse};
+use crate::body::{Body, Expect, finish_closed};
 use crate::error::status;
 use crate::session::run;
 use crate::{Error, Result};
@@ -115,13 +113,7 @@ pub struct ControlledSweep {
 
 impl Default for ControlledSweep {
     fn default() -> Self {
-        ControlledSweep {
-            orientation: Orientation::Perpendicular,
-            twist: 0.0,
-            end_scale: 1.0,
-            rails: Vec::new(),
-            rail_fit: RailFit::Scale,
-        }
+        ControlledSweep { orientation: Orientation::Perpendicular, twist: 0.0, end_scale: 1.0, rails: Vec::new(), rail_fit: RailFit::Scale }
     }
 }
 
@@ -149,38 +141,14 @@ pub(super) fn p3(v: Vec3) -> [f64; 3] {
 pub(super) fn kernel_piece(p: &Piece) -> KPiece {
     match *p {
         Piece::Line { a, b } => KPiece::Line { a: v3(a), b: v3(b) },
-        Piece::Arc {
-            centre,
-            axis,
-            start,
-            angle,
-        } => KPiece::Arc {
-            centre: v3(centre),
-            axis: v3(axis),
-            start: v3(start),
-            angle,
-        },
-        Piece::Helix {
-            centre,
-            axis,
-            start,
-            angle,
-            rise,
-        } => KPiece::Helix {
-            centre: v3(centre),
-            axis: v3(axis),
-            start: v3(start),
-            angle,
-            rise,
-        },
+        Piece::Arc { centre, axis, start, angle } => KPiece::Arc { centre: v3(centre), axis: v3(axis), start: v3(start), angle },
+        Piece::Helix { centre, axis, start, angle, rise } => KPiece::Helix { centre: v3(centre), axis: v3(axis), start: v3(start), angle, rise },
     }
 }
 
 /// The body's record index of each of `ids`.
 fn indices(order: &[FaceId], ids: &[FaceId]) -> Option<Vec<usize>> {
-    ids.iter()
-        .map(|f| order.iter().position(|g| g == f))
-        .collect()
+    ids.iter().map(|f| order.iter().position(|g| g == f)).collect()
 }
 
 /// The profile `profile` (closed loops in the plane whose normal is `profile_normal`) swept
@@ -197,21 +165,11 @@ fn indices(order: &[FaceId], ids: &[FaceId]) -> Option<Vec<usize>> {
 /// the rails ([`Error::Refused`] for input it refuses, else [`Error::Status`]), with
 /// SolidCraft's least crossing angle and sine
 /// ([`MIN_PARALLEL_CROSSING`], [`MIN_DIRECTION_ACROSS`]); those of `finish_closed`.
-pub fn sweep_controlled(
-    profile: &[Curve],
-    profile_normal: [f64; 3],
-    path: &[Piece],
-    laws: &ControlledSweep,
-) -> Result<(Body, SweptFaces)> {
+pub fn sweep_controlled(profile: &[Curve], profile_normal: [f64; 3], path: &[Piece], laws: &ControlledSweep) -> Result<(Body, SweptFaces)> {
     if path.is_empty() || laws.rails.len() > 2 {
         return Err(Error::Argument);
     }
-    let made = run(
-        "sweep_controlled",
-        |k| -> solidcore::Result<Result<(Brep, Faces)>> {
-            build(k, profile, profile_normal, path, laws)
-        },
-    )?;
+    let made = run("sweep_controlled", |k| -> solidcore::Result<Result<(Brep, Faces)>> { build(k, profile, profile_normal, path, laws) })?;
     let (brep, faces) = made?;
     let body = Body::new(brep);
     let (_, order) = body.to_record()?;
@@ -259,18 +217,12 @@ fn build(
         };
         rails.push(c.clone());
     }
-    let kpath = Path {
-        pieces: path.iter().map(kernel_piece).collect(),
-    };
+    let kpath = Path { pieces: path.iter().map(kernel_piece).collect() };
     if !kpath.corner_fractions()?.is_empty() {
-        return Ok(Err(Error::Unsupported(
-            "a controlled sweep along a path with corners (its runs meet at mitres: #13639)",
-        )));
+        return Ok(Err(Error::Unsupported("a controlled sweep along a path with corners (its runs meet at mitres: #13639)")));
     }
     if kpath.is_closed()? {
-        return Ok(Err(Error::Unsupported(
-            "a controlled sweep round a closed path (its last section on its first: #13638)",
-        )));
+        return Ok(Err(Error::Unsupported("a controlled sweep round a closed path (its last section on its first: #13638)")));
     }
     let klaws = Laws {
         orientation: match laws.orientation {
@@ -299,10 +251,7 @@ fn build(
     let mut sections = Vec::new();
     let mut counts = Vec::new();
     for s in &st {
-        let map = Affine {
-            m: s.m.map(p3),
-            t: p3(s.translation(first)),
-        };
+        let map = Affine { m: s.m.map(p3), t: p3(s.translation(first)) };
         let t = map.transform();
         for c in &made.curves {
             let Some(b) = bspline(c)? else {
@@ -317,8 +266,7 @@ fn build(
     }
     let degree = st.len().saturating_sub(1).min(3);
     let refs: Vec<Option<&KCurve>> = sections.iter().map(Some).collect();
-    let (skin, sources) = match create_skin_primitive_with_sources(k, &counts, &refs, degree, true)
-    {
+    let (skin, sources) = match create_skin_primitive_with_sources(k, &counts, &refs, degree, true) {
         Ok(r) => r,
         Err(e) => return Ok(Err(status(e))),
     };
@@ -332,25 +280,15 @@ fn build(
     let mut walls = Vec::new();
     for (f, curves) in traced {
         let Some(&c) = curves.first() else {
-            return Ok(Err(Error::Unsupported(
-                "a wall the skin traced to no profile curve",
-            )));
+            return Ok(Err(Error::Unsupported("a wall the skin traced to no profile curve")));
         };
-        let one_curve = c < n
-            && curves.len() == st.len()
-            && curves.iter().enumerate().all(|(s, &ci)| ci == c + s * n);
+        let one_curve = c < n && curves.len() == st.len() && curves.iter().enumerate().all(|(s, &ci)| ci == c + s * n);
         if !one_curve {
-            return Ok(Err(Error::Unsupported(
-                "a wall not swept from one curve of each section",
-            )));
+            return Ok(Err(Error::Unsupported("a wall not swept from one curve of each section")));
         }
         walls.push((f, c));
     }
-    let faces = Faces {
-        start: skin.start_faces,
-        end: skin.end_faces,
-        walls,
-    };
+    let faces = Faces { start: skin.start_faces, end: skin.end_faces, walls };
     Ok(match finish_closed(k, skin.brep, Expect::SOLID)? {
         Ok(b) => Ok((b, faces)),
         Err(e) => Err(e),
@@ -361,29 +299,13 @@ fn build(
 fn not_traced(why: NotTraced) -> &'static str {
     match why {
         NotTraced::OpenProfiles => "a skin not traced to its profile curves: open profiles",
-        NotTraced::SkinMovedKnots => {
-            "a skin not traced to its profile curves: its knots are not the sections'"
-        }
-        NotTraced::FaceOffKnots => {
-            "a skin not traced to its profile curves: a wall's bounds are not its knots"
-        }
-        NotTraced::EdgeUntraced => {
-            "a skin not traced to its profile curves: a profile edge with no recorded curve"
-        }
-        NotTraced::SegmentMerged => {
-            "a skin not traced to its profile curves: a curve merged into one knot"
-        }
-        NotTraced::KnotMapBroken => {
-            "a skin not traced to its profile curves: where a section's knots went is not known"
-        }
-        NotTraced::SurfaceKnotsUnreadable => {
-            "a skin not traced to its profile curves: its knots could not be read"
-        }
-        NotTraced::FaceDomainUnreadable => {
-            "a skin not traced to its profile curves: a wall's domain could not be read"
-        }
-        NotTraced::SideFacesNotReached => {
-            "a skin not traced to its profile curves: its walls were not made"
-        }
+        NotTraced::SkinMovedKnots => "a skin not traced to its profile curves: its knots are not the sections'",
+        NotTraced::FaceOffKnots => "a skin not traced to its profile curves: a wall's bounds are not its knots",
+        NotTraced::EdgeUntraced => "a skin not traced to its profile curves: a profile edge with no recorded curve",
+        NotTraced::SegmentMerged => "a skin not traced to its profile curves: a curve merged into one knot",
+        NotTraced::KnotMapBroken => "a skin not traced to its profile curves: where a section's knots went is not known",
+        NotTraced::SurfaceKnotsUnreadable => "a skin not traced to its profile curves: its knots could not be read",
+        NotTraced::FaceDomainUnreadable => "a skin not traced to its profile curves: a wall's domain could not be read",
+        NotTraced::SideFacesNotReached => "a skin not traced to its profile curves: its walls were not made",
     }
 }

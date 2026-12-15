@@ -1,20 +1,12 @@
 //! The wall scan ([`crate::wall_scan`]) on members built from boxes and cylinders, root and
 //! corner radii as rounded edges, every dimension exact. The face plane's coordinates are the
 //! query's: `x`, `y` in the plane, `z = x × y` into the member.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    clippy::disallowed_methods
-)] // test
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::disallowed_methods)] // test
 
-use crate::blend::{blend, Blend, Corners};
+use crate::blend::{Blend, Corners, blend};
 use crate::boolean::boolean;
-use crate::wall_scan::{
-    wall_scan, WallQuery, WallRun, WallScan, WallVerdict, LINE_TOLERANCE, TAPER_COS,
-};
-use crate::{make_box, make_cylinder, session, Body, BooleanOp};
+use crate::wall_scan::{LINE_TOLERANCE, TAPER_COS, WallQuery, WallRun, WallScan, WallVerdict, wall_scan};
+use crate::{Body, BooleanOp, make_box, make_cylinder, session};
 
 use WallVerdict::{Behind, CornerRadius, Flat, Off, Open, Proud, RootRadius};
 
@@ -37,13 +29,7 @@ fn edge_through(b: &Body, p: [f64; 3]) -> usize {
     let q = solidcore::Vec3::new(p[0], p[1], p[2]);
     brep.edge_list()
         .iter()
-        .position(|&e| {
-            solidcore::query::api_queries::edge_closest_point(&k, &brep, e, q)
-                .unwrap()
-                .closest
-                .distance
-                < 1e-6
-        })
+        .position(|&e| solidcore::query::api_queries::edge_closest_point(&k, &brep, e, q).unwrap().closest.distance < 1e-6)
         .unwrap()
 }
 
@@ -62,33 +48,14 @@ fn i_section(b: f64, h: f64, tw: f64, tf: f64, r: f64) -> Body {
     let far = make_box([-b / 2.0, -150.0, h - tf], [b, 300.0, tf]).unwrap();
     let body = union(union(near, web), far);
     let (x, z) = (tw / 2.0, [tf, h - tf]);
-    round(
-        &body,
-        &[
-            [x, 0.0, z[0]],
-            [-x, 0.0, z[0]],
-            [x, 0.0, z[1]],
-            [-x, 0.0, z[1]],
-        ],
-        r,
-    );
+    round(&body, &[[x, 0.0, z[0]], [-x, 0.0, z[0]], [x, 0.0, z[1]], [-x, 0.0, z[1]]], r);
     body
 }
 
 /// The query on `face` with the plane through `origin` along `x` and `y`, the member along
 /// world y, looking 500 deep and 5 in front.
 fn query(face: usize, origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> WallQuery {
-    WallQuery {
-        faces: vec![face],
-        origin,
-        x,
-        y,
-        section_axis: [0.0, 1.0, 0.0],
-        reach: 500.0,
-        front: 5.0,
-        points: Vec::new(),
-        lines: Vec::new(),
-    }
+    WallQuery { faces: vec![face], origin, x, y, section_axis: [0.0, 1.0, 0.0], reach: 500.0, front: 5.0, points: Vec::new(), lines: Vec::new() }
 }
 
 /// The record face the ray from `from` along `dir` meets first.
@@ -105,10 +72,7 @@ fn face_hit(b: &Body, from: [f64; 3], dir: [f64; 3]) -> usize {
 /// The scan of `q` on `b`, and the body's zone tolerance.
 fn scan(b: &Body, q: &WallQuery) -> (WallScan, f64) {
     let (_, order) = b.to_record().unwrap();
-    b.probe(&order, "wall_scan test", |p| {
-        (wall_scan(p, q).unwrap(), p.zone_tolerance())
-    })
-    .unwrap()
+    b.probe(&order, "wall_scan test", |p| (wall_scan(p, q).unwrap(), p.zone_tolerance())).unwrap()
 }
 
 /// The flange's outside face of a UC-like section, in the plane z = 0.
@@ -157,16 +121,7 @@ fn an_i_section_web_has_root_radii_and_flanges() {
 fn a_box_section_face_has_corner_radii_and_a_far_wall() {
     fixes();
     let outer = make_box([-100.0, -150.0, 0.0], [200.0, 300.0, 200.0]).unwrap();
-    round(
-        &outer,
-        &[
-            [100.0, 0.0, 0.0],
-            [-100.0, 0.0, 0.0],
-            [100.0, 0.0, 200.0],
-            [-100.0, 0.0, 200.0],
-        ],
-        25.0,
-    );
+    round(&outer, &[[100.0, 0.0, 0.0], [-100.0, 0.0, 0.0], [100.0, 0.0, 200.0], [-100.0, 0.0, 200.0]], 25.0);
     let inner = make_box([-90.0, -151.0, 10.0], [180.0, 302.0, 180.0]).unwrap();
     let b = subtract(outer, inner);
     let face = face_hit(&b, [0.0, 0.0, -1.0], [0.0, 0.0, 1.0]);
@@ -176,10 +131,7 @@ fn a_box_section_face_has_corner_radii_and_a_far_wall() {
     assert_eq!(s.points, vec![Flat, CornerRadius], "{s:?}");
     assert!(s.tube, "{s:?}");
     // a flat ray leaves the tube by the far wall's outside, 200 deep; a radius gives no exit
-    assert!(
-        (s.exits[0] - 200.0).abs() < 1e-6 && s.exits[1] == 0.0,
-        "{s:?}"
-    );
+    assert!((s.exits[0] - 200.0).abs() < 1e-6 && s.exits[1] == 0.0, "{s:?}");
     assert!((s.thickness - 10.0).abs() < 1e-6, "{s:?}");
 }
 
@@ -214,10 +166,7 @@ fn both_flange_toes_as_one_face_are_flat_and_off_between() {
     let (s, _) = scan(&b, &q);
     assert_eq!(s.points, vec![Flat, Flat, Off], "{s:?}");
     assert!((s.thickness - 300.0).abs() < 1e-6, "{s:?}");
-    assert!(
-        (s.exits[0] - 300.0).abs() < 1e-6 && (s.exits[1] - 300.0).abs() < 1e-6,
-        "{s:?}"
-    );
+    assert!((s.exits[0] - 300.0).abs() < 1e-6 && (s.exits[1] - 300.0).abs() < 1e-6, "{s:?}");
 }
 
 #[test]
@@ -237,18 +186,8 @@ fn a_stiffener_welded_behind_is_behind() {
 fn tapered_plate(slope: f64) -> Body {
     let plate = make_box([-50.0, -50.0, 0.0], [100.0, 100.0, 40.0]).unwrap();
     let cutter = make_box([-300.0, -300.0, 0.0], [600.0, 600.0, 600.0]).unwrap();
-    let (c, s) = (
-        1.0 / (1.0 + slope * slope).sqrt(),
-        slope / (1.0 + slope * slope).sqrt(),
-    );
-    cutter
-        .transform(&[
-            [c, 0.0, s, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [-s, 0.0, c, 0.0],
-            [0.0, 0.0, 20.0, 1.0],
-        ])
-        .unwrap();
+    let (c, s) = (1.0 / (1.0 + slope * slope).sqrt(), slope / (1.0 + slope * slope).sqrt());
+    cutter.transform(&[[c, 0.0, s, 0.0], [0.0, 1.0, 0.0, 0.0], [-s, 0.0, c, 0.0], [0.0, 0.0, 20.0, 1.0]]).unwrap();
     subtract(plate, cutter)
 }
 
@@ -273,13 +212,7 @@ fn a_round_bar_lying_on_the_face_is_proud() {
     // enters the bar's convex face within its radius of the plane, which is no corner radius
     let plate = make_box([-100.0, -100.0, 0.0], [200.0, 200.0, 20.0]).unwrap();
     let bar = make_cylinder([0.0; 3], 10.0, 200.0).unwrap();
-    bar.transform(&[
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, -1.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [50.0, -100.0, -8.0, 1.0],
-    ])
-    .unwrap();
+    bar.transform(&[[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [50.0, -100.0, -8.0, 1.0]]).unwrap();
     let b = union(plate, bar);
     let face = face_hit(&b, [0.0, 0.0, -1.0], [0.0, 0.0, 1.0]);
     let mut q = query(face, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
@@ -316,17 +249,9 @@ fn scan_line_runs_change_where_the_verdict_does() {
     // bisected to the line tolerance: the flange's edges at x = ±100 within it and two zone
     // tolerances; the root radii's tangent edges at x = ±14 within it and the edge's own band,
     // where the kernel names either face (about four, under the ten a run must span)
-    for (run, x, within) in [
-        (1, -100.0, 2.0),
-        (2, -14.0, 10.0),
-        (3, 14.0, 10.0),
-        (4, 100.0, 2.0),
-    ] {
+    for (run, x, within) in [(1, -100.0, 2.0), (2, -14.0, 10.0), (3, 14.0, 10.0), (4, 100.0, 2.0)] {
         let at = -150.0 + 300.0 * runs[run].from;
-        assert!(
-            (at - x).abs() <= LINE_TOLERANCE + within * tol,
-            "{x}: {at} (tolerance {tol})"
-        );
+        assert!((at - x).abs() <= LINE_TOLERANCE + within * tol, "{x}: {at} (tolerance {tol})");
     }
 }
 
@@ -337,30 +262,12 @@ fn a_query_the_kernel_refuses_is_none() {
     let good = query(0, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     let refused = b
         .probe(&order, "wall_scan test", |p| {
-            let bad_face = WallQuery {
-                faces: vec![0, 99],
-                ..good.clone()
-            };
-            let no_face = WallQuery {
-                faces: Vec::new(),
-                ..good.clone()
-            };
-            let many_faces = WallQuery {
-                faces: vec![0; 65],
-                ..good.clone()
-            };
-            let nan = WallQuery {
-                points: vec![[f64::NAN, 0.0]],
-                ..good.clone()
-            };
-            let deep = WallQuery {
-                reach: 2001.0,
-                ..good.clone()
-            };
-            let many = WallQuery {
-                lines: vec![([0.0; 2], [1.0, 0.0]); 257],
-                ..good.clone()
-            };
+            let bad_face = WallQuery { faces: vec![0, 99], ..good.clone() };
+            let no_face = WallQuery { faces: Vec::new(), ..good.clone() };
+            let many_faces = WallQuery { faces: vec![0; 65], ..good.clone() };
+            let nan = WallQuery { points: vec![[f64::NAN, 0.0]], ..good.clone() };
+            let deep = WallQuery { reach: 2001.0, ..good.clone() };
+            let many = WallQuery { lines: vec![([0.0; 2], [1.0, 0.0]); 257], ..good.clone() };
             [bad_face, no_face, many_faces, nan, deep, many].map(|q| wall_scan(p, &q).is_none())
         })
         .unwrap();
@@ -394,18 +301,10 @@ fn a_channel_webs_scan_lines_cost_few_rays() {
         })
         .collect();
     let (_, order) = b.to_record().unwrap();
-    let (s, rays) = b
-        .probe(&order, "wall_scan test", |p| {
-            (wall_scan(p, &q).unwrap(), p.rays())
-        })
-        .unwrap();
+    let (s, rays) = b.probe(&order, "wall_scan test", |p| (wall_scan(p, &q).unwrap(), p.rays())).unwrap();
     for runs in &s.lines {
         let verdicts: Vec<WallVerdict> = runs.iter().map(|r| r.verdict).collect();
-        assert_eq!(
-            verdicts,
-            vec![Off, Proud, RootRadius, Flat, RootRadius, Proud, Off],
-            "{runs:?}"
-        );
+        assert_eq!(verdicts, vec![Off, Proud, RootRadius, Flat, RootRadius, Proud, Off], "{runs:?}");
         // the flanges' tips at ±100 and inner faces at ±88 within 0.01
         for (run, x) in [(1, -100.0), (2, -88.0), (5, 88.0), (6, 100.0)] {
             let at = -115.0 + 230.0 * runs[run].from;
@@ -424,15 +323,7 @@ fn a_point_over_a_chamfered_edge_of_the_face_is_off() {
     // inside the material
     let plate = make_box([-100.0, -100.0, 0.0], [200.0, 200.0, 20.0]).unwrap();
     let edge = edge_through(&plate, [100.0, 0.0, 0.0]);
-    blend(
-        &plate,
-        Blend::Chamfer,
-        &[edge],
-        &[5.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&plate, Blend::Chamfer, &[edge], &[5.0], &[], Corners::Filled).unwrap();
     let face = face_hit(&plate, [0.0, 0.0, -1.0], [0.0, 0.0, 1.0]);
     let mut q = query(face, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
     q.points = vec![[97.5, 0.0], [0.0, 0.0]];
@@ -458,26 +349,15 @@ fn a_holed_faces_open_and_off_cost_few_rays() {
         }
     }
     q.points.push([150.0, 0.0]);
-    q.lines = [-6.0, -2.0, 2.0, 6.0]
-        .iter()
-        .map(|&y| ([-150.0, y], [150.0, y]))
-        .collect();
+    q.lines = [-6.0, -2.0, 2.0, 6.0].iter().map(|&y| ([-150.0, y], [150.0, y])).collect();
     let (_, order) = b.to_record().unwrap();
-    let (s, rays) = b
-        .probe(&order, "wall_scan test", |p| {
-            (wall_scan(p, &q).unwrap(), p.rays())
-        })
-        .unwrap();
+    let (s, rays) = b.probe(&order, "wall_scan test", |p| (wall_scan(p, &q).unwrap(), p.rays())).unwrap();
     let (last, open) = s.points.split_last().unwrap();
     assert!(open.iter().all(|&v| v == Open), "{s:?}");
     assert_eq!(*last, Off);
     for runs in &s.lines {
         let verdicts: Vec<WallVerdict> = runs.iter().map(|r| r.verdict).collect();
-        assert_eq!(
-            verdicts,
-            vec![Off, Flat, Open, Flat, Open, Flat, Off],
-            "{runs:?}"
-        );
+        assert_eq!(verdicts, vec![Off, Flat, Open, Flat, Open, Flat, Off], "{runs:?}");
     }
     // 1 368 when Open and Off were told apart by rays along the plane, 655 by the face's loops
     assert!(rays < 900, "{rays} rays");
@@ -494,29 +374,16 @@ fn each_scan_line_reads_the_same_alone_or_after_others() {
     let outer = make_box([-100.0, -150.0, 0.0], [200.0, 300.0, 200.0]).unwrap();
     let inner = make_box([-90.0, -151.0, 10.0], [180.0, 302.0, 180.0]).unwrap();
     let pad = make_cylinder([0.0; 3], 15.0, 300.0).unwrap();
-    pad.transform(&[
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 0.0, -1.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [40.0, -150.0, 190.0, 1.0],
-    ])
-    .unwrap();
+    pad.transform(&[[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [40.0, -150.0, 190.0, 1.0]]).unwrap();
     let window = make_box([85.0, -151.0, 50.0], [20.0, 151.0, 100.0]).unwrap();
     let b = subtract(union(subtract(outer, inner), pad), window);
     let face = face_hit(&b, [0.0, 0.0, -1.0], [0.0, 0.0, 1.0]);
     let mut q = query(face, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-    let (open, closed) = (
-        ([-80.0, -75.0], [80.0, -75.0]),
-        ([-80.0, 75.0], [80.0, 75.0]),
-    );
+    let (open, closed) = (([-80.0, -75.0], [80.0, -75.0]), ([-80.0, 75.0], [80.0, 75.0]));
     q.lines = vec![closed];
     let (alone, _) = scan(&b, &q);
     let verdicts = |runs: &[WallRun]| runs.iter().map(|r| r.verdict).collect::<Vec<_>>();
-    assert_eq!(
-        verdicts(&alone.lines[0]),
-        vec![Flat, Behind, Flat],
-        "{alone:?}"
-    );
+    assert_eq!(verdicts(&alone.lines[0]), vec![Flat, Behind, Flat], "{alone:?}");
     q.lines = vec![open, closed];
     let (both, _) = scan(&b, &q);
     assert_eq!(verdicts(&both.lines[0]), vec![Flat], "{both:?}");

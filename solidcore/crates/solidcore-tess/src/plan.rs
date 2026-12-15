@@ -35,36 +35,12 @@ impl cad_mesh::DisplayPlan for TessPlan {
     fn surface(&self, i: usize) -> Option<cad_mesh::PlanSurface<'_>> {
         use cad_mesh::{PlanCurve, PlanSurface};
         Some(match self.surfaces.get(i)? {
-            EvalSurface::Plane { origin, du, dv } => PlanSurface::Plane {
-                origin: *origin,
-                du: *du,
-                dv: *dv,
-            },
-            EvalSurface::Nurbs {
-                degree,
-                knots,
-                count,
-                ctrl,
-                closed,
-            } => PlanSurface::Nurbs {
-                degree: *degree,
-                knots: [&knots[0], &knots[1]],
-                count: *count,
-                ctrl,
-                closed: *closed,
-            },
-            EvalSurface::Revolved {
-                profile,
-                origin,
-                axis,
-                transform,
-                swap,
-            } => PlanSurface::Revolved {
-                profile: PlanCurve {
-                    degree: profile.degree,
-                    knots: &profile.knots,
-                    ctrl: &profile.ctrl,
-                },
+            EvalSurface::Plane { origin, du, dv } => PlanSurface::Plane { origin: *origin, du: *du, dv: *dv },
+            EvalSurface::Nurbs { degree, knots, count, ctrl, closed } => {
+                PlanSurface::Nurbs { degree: *degree, knots: [&knots[0], &knots[1]], count: *count, ctrl, closed: *closed }
+            }
+            EvalSurface::Revolved { profile, origin, axis, transform, swap } => PlanSurface::Revolved {
+                profile: PlanCurve { degree: profile.degree, knots: &profile.knots, ctrl: &profile.ctrl },
                 origin: *origin,
                 axis: *axis,
                 transform: *transform,
@@ -101,24 +77,14 @@ impl TessPlan {
     /// [`TessPlan::to_data`], the faces and edges moved rather than copied.
     #[must_use]
     pub fn into_data(self) -> cad_mesh::TessPlan {
-        cad_mesh::TessPlan {
-            surfaces: data_surfaces(&self.surfaces),
-            faces: self.faces,
-            edges: self.edges,
-            edge_faces: self.edge_faces,
-        }
+        cad_mesh::TessPlan { surfaces: data_surfaces(&self.surfaces), faces: self.faces, edges: self.edges, edge_faces: self.edge_faces }
     }
 
     /// A plan from its plain data ([`TessPlan::to_data`]), every value copied as it is: a
     /// plan sent through `to_data` and back is equal to itself.
     #[must_use]
     pub fn from_data(d: &cad_mesh::TessPlan) -> Self {
-        Self {
-            surfaces: eval_surfaces(&d.surfaces),
-            faces: d.faces.clone(),
-            edges: d.edges.clone(),
-            edge_faces: d.edge_faces.clone(),
-        }
+        Self { surfaces: eval_surfaces(&d.surfaces), faces: d.faces.clone(), edges: d.edges.clone(), edge_faces: d.edge_faces.clone() }
     }
 }
 
@@ -128,36 +94,12 @@ fn data_surfaces(surfaces: &[EvalSurface]) -> Vec<cad_mesh::plan::Surface> {
     surfaces
         .iter()
         .map(|s| match s {
-            EvalSurface::Plane { origin, du, dv } => Surface::Plane {
-                origin: *origin,
-                du: *du,
-                dv: *dv,
-            },
-            EvalSurface::Nurbs {
-                degree,
-                knots,
-                count,
-                ctrl,
-                closed,
-            } => Surface::Nurbs {
-                degree: *degree,
-                knots: knots.clone(),
-                count: *count,
-                ctrl: ctrl.clone(),
-                closed: *closed,
-            },
-            EvalSurface::Revolved {
-                profile,
-                origin,
-                axis,
-                transform,
-                swap,
-            } => Surface::Revolved {
-                profile: Curve {
-                    degree: profile.degree,
-                    knots: profile.knots.clone(),
-                    ctrl: profile.ctrl.clone(),
-                },
+            EvalSurface::Plane { origin, du, dv } => Surface::Plane { origin: *origin, du: *du, dv: *dv },
+            EvalSurface::Nurbs { degree, knots, count, ctrl, closed } => {
+                Surface::Nurbs { degree: *degree, knots: knots.clone(), count: *count, ctrl: ctrl.clone(), closed: *closed }
+            }
+            EvalSurface::Revolved { profile, origin, axis, transform, swap } => Surface::Revolved {
+                profile: Curve { degree: profile.degree, knots: profile.knots.clone(), ctrl: profile.ctrl.clone() },
                 origin: *origin,
                 axis: *axis,
                 transform: *transform,
@@ -175,36 +117,12 @@ fn eval_surfaces(surfaces: &[cad_mesh::plan::Surface]) -> Vec<EvalSurface> {
     surfaces
         .iter()
         .map(|s| match s {
-            Surface::Plane { origin, du, dv } => EvalSurface::Plane {
-                origin: *origin,
-                du: *du,
-                dv: *dv,
-            },
-            Surface::Nurbs {
-                degree,
-                knots,
-                count,
-                ctrl,
-                closed,
-            } => EvalSurface::Nurbs {
-                degree: *degree,
-                knots: knots.clone(),
-                count: *count,
-                ctrl: ctrl.clone(),
-                closed: *closed,
-            },
-            Surface::Revolved {
-                profile,
-                origin,
-                axis,
-                transform,
-                swap,
-            } => EvalSurface::Revolved {
-                profile: EvalCurve {
-                    degree: profile.degree,
-                    knots: profile.knots.clone(),
-                    ctrl: profile.ctrl.clone(),
-                },
+            Surface::Plane { origin, du, dv } => EvalSurface::Plane { origin: *origin, du: *du, dv: *dv },
+            Surface::Nurbs { degree, knots, count, ctrl, closed } => {
+                EvalSurface::Nurbs { degree: *degree, knots: knots.clone(), count: *count, ctrl: ctrl.clone(), closed: *closed }
+            }
+            Surface::Revolved { profile, origin, axis, transform, swap } => EvalSurface::Revolved {
+                profile: EvalCurve { degree: profile.degree, knots: profile.knots.clone(), ctrl: profile.ctrl.clone() },
                 origin: *origin,
                 axis: *axis,
                 transform: *transform,
@@ -221,11 +139,7 @@ const PARALLEL_CURVED_VERTICES: usize = 256;
 
 /// One face's evaluated result before sequential concatenation into the mesh.
 enum EvaluatedFace {
-    Ok {
-        positions: Vec<Vec3>,
-        normals: Vec<Vec3>,
-        triangles: Option<Vec<[u32; 3]>>,
-    },
+    Ok { positions: Vec<Vec3>, normals: Vec<Vec3>, triangles: Option<Vec<[u32; 3]>> },
     Refused(crate::RefusedFace),
 }
 
@@ -252,10 +166,7 @@ impl TessPlan {
         // normal, from the second partials; the kernel's form of the face is made only when a
         // vertex of it needs one.
         let mut kernel: Option<solidcore::eval::EvalSurface> = None;
-        let (mut positions, mut normals) = (
-            Vec::with_capacity(f.uv.len()),
-            Vec::with_capacity(f.uv.len()),
-        );
+        let (mut positions, mut normals) = (Vec::with_capacity(f.uv.len()), Vec::with_capacity(f.uv.len()));
         // The first node the kernel's evaluator refuses, with its reason: the face is refused
         // there, not meshed with a normal made up for it. Its pole nodes have their own rule
         // in [`TessPlan::evaluate`] ([`crate::pole::apply`]).
@@ -270,15 +181,8 @@ impl TessPlan {
                         match ks.eval(uv[0], uv[1]) {
                             Ok(pn) => solidcore_convert::record_pair(pn),
                             Err(e) => {
-                                if failure.is_none()
-                                    && !f.poles.iter().any(|p| p.node as usize == k)
-                                {
-                                    failure = Some(format!(
-                                        "node {k} at ({}, {}): {}",
-                                        uv[0],
-                                        uv[1],
-                                        crate::eval_message(e)
-                                    ));
+                                if failure.is_none() && !f.poles.iter().any(|p| p.node as usize == k) {
+                                    failure = Some(format!("node {k} at ({}, {}): {}", uv[0], uv[1], crate::eval_message(e)));
                                 }
                                 s.eval(uv[0], uv[1])
                             }
@@ -291,12 +195,7 @@ impl TessPlan {
             positions.push(p);
             normals.push(if f.flip { -n } else { n });
         }
-        FaceNodes {
-            positions,
-            normals,
-            kernel,
-            failure,
-        }
+        FaceNodes { positions, normals, kernel, failure }
     }
 
     /// Whether evaluating this plan's faces is large enough to pay for waking worker threads.
@@ -317,10 +216,7 @@ impl TessPlan {
             if total >= PARALLEL_EVAL_VERTICES {
                 return true;
             }
-            let is_curved = f
-                .surface
-                .and_then(|i| self.surfaces.get(i as usize))
-                .is_some_and(|s| !matches!(s, EvalSurface::Plane { .. }));
+            let is_curved = f.surface.and_then(|i| self.surfaces.get(i as usize)).is_some_and(|s| !matches!(s, EvalSurface::Plane { .. }));
             if is_curved {
                 curved = curved.saturating_add(n);
                 if curved >= PARALLEL_CURVED_VERTICES {
@@ -334,17 +230,9 @@ impl TessPlan {
     /// Evaluate one face's nodes and pole rules independently of other faces.
     fn evaluate_face(&self, f: &FacePlan) -> EvaluatedFace {
         let surface = f.surface.and_then(|i| self.surfaces.get(i as usize));
-        let FaceNodes {
-            mut positions,
-            mut normals,
-            mut kernel,
-            failure,
-        } = self.nodes(f);
+        let FaceNodes { mut positions, mut normals, mut kernel, failure } = self.nodes(f);
         if let Some(reason) = failure {
-            return EvaluatedFace::Refused(crate::RefusedFace {
-                face: f.face as usize,
-                reason,
-            });
+            return EvaluatedFace::Refused(crate::RefusedFace { face: f.face as usize, reason });
         }
         // At the poles of higher order the plan names: one copy per triangle with its limit
         // normal, or the mean of the triangles' normals, by the kernel's evaluator.
@@ -352,12 +240,7 @@ impl TessPlan {
         if let Some(s) = surface
             && !f.poles.is_empty()
         {
-            let at_poles: Vec<usize> = f
-                .poles
-                .iter()
-                .map(|p| p.node as usize)
-                .filter(|&k| k < f.fixed.len())
-                .collect();
+            let at_poles: Vec<usize> = f.poles.iter().map(|p| p.node as usize).filter(|&k| k < f.fixed.len()).collect();
             let k = kernel.get_or_insert_with(|| crate::mesher::poles::kernel_form(s));
             match crate::pole::apply(k, f, &at_poles, positions, normals) {
                 Ok((p, n, t)) => {
@@ -366,18 +249,11 @@ impl TessPlan {
                 }
                 // A normal the rule cannot give refuses the face, nothing substituted.
                 Err(reason) => {
-                    return EvaluatedFace::Refused(crate::RefusedFace {
-                        face: f.face as usize,
-                        reason,
-                    });
+                    return EvaluatedFace::Refused(crate::RefusedFace { face: f.face as usize, reason });
                 }
             }
         }
-        EvaluatedFace::Ok {
-            positions,
-            normals,
-            triangles,
-        }
+        EvaluatedFace::Ok { positions, normals, triangles }
     }
 
     /// Evaluate on the CPU into an indexed mesh (vertices are shared within a face, not
@@ -392,16 +268,8 @@ impl TessPlan {
     /// bulk of a plan, are read where they are).
     #[must_use]
     pub fn evaluate_data(d: &cad_mesh::TessPlan) -> (Mesh, Vec<crate::RefusedFace>) {
-        let on = TessPlan {
-            surfaces: eval_surfaces(&d.surfaces),
-            ..TessPlan::default()
-        };
-        on.evaluate_parts(
-            &d.faces,
-            &d.edges,
-            &d.edge_faces,
-            on.parallel_eval_of(&d.faces),
-        )
+        let on = TessPlan { surfaces: eval_surfaces(&d.surfaces), ..TessPlan::default() };
+        on.evaluate_parts(&d.faces, &d.edges, &d.edge_faces, on.parallel_eval_of(&d.faces))
     }
 
     pub(crate) fn evaluate_with_parallel(&self, parallel: bool) -> (Mesh, Vec<crate::RefusedFace>) {
@@ -410,25 +278,12 @@ impl TessPlan {
 
     /// The mesh of `faces` on this plan's surfaces, with `edges` and `edge_faces` as its
     /// edges ([`TessPlan::evaluate`]).
-    fn evaluate_parts(
-        &self,
-        faces: &[FacePlan],
-        edges: &[Vec<Vec3>],
-        edge_faces: &[Vec<u32>],
-        parallel: bool,
-    ) -> (Mesh, Vec<crate::RefusedFace>) {
-        let evaluated = crate::par::map("face evaluation", faces, parallel, |f| {
-            Ok(self.evaluate_face(f))
-        });
+    fn evaluate_parts(&self, faces: &[FacePlan], edges: &[Vec<Vec3>], edge_faces: &[Vec<u32>], parallel: bool) -> (Mesh, Vec<crate::RefusedFace>) {
+        let evaluated = crate::par::map("face evaluation", faces, parallel, |f| Ok(self.evaluate_face(f)));
         let mut total_verts = 0usize;
         let mut total_tris = 0usize;
         for (f, res) in faces.iter().zip(&evaluated) {
-            if let Ok(EvaluatedFace::Ok {
-                positions,
-                triangles,
-                ..
-            }) = res
-            {
+            if let Ok(EvaluatedFace::Ok { positions, triangles, .. }) = res {
                 let nodes = positions.len();
                 let Some(end) = total_verts.checked_add(nodes) else {
                     continue;
@@ -438,10 +293,7 @@ impl TessPlan {
                 }
                 total_verts = end;
                 let tris = triangles.as_deref().unwrap_or(&f.triangles);
-                let valid = tris
-                    .iter()
-                    .filter(|t| t.iter().all(|&i| (i as usize) < nodes))
-                    .count();
+                let valid = tris.iter().filter(|t| t.iter().all(|&i| (i as usize) < nodes)).count();
                 total_tris = total_tris.saturating_add(valid);
             }
         }
@@ -453,20 +305,13 @@ impl TessPlan {
         let mut refused = Vec::new();
         for (f, res) in faces.iter().zip(evaluated) {
             let (positions, normals, triangles) = match res {
-                Ok(EvaluatedFace::Ok {
-                    positions,
-                    normals,
-                    triangles,
-                }) => (positions, normals, triangles),
+                Ok(EvaluatedFace::Ok { positions, normals, triangles }) => (positions, normals, triangles),
                 Ok(EvaluatedFace::Refused(r)) => {
                     refused.push(r);
                     continue;
                 }
                 Err(e) => {
-                    refused.push(crate::RefusedFace {
-                        face: f.face as usize,
-                        reason: e.to_string(),
-                    });
+                    refused.push(crate::RefusedFace { face: f.face as usize, reason: e.to_string() });
                     continue;
                 }
             };
@@ -474,14 +319,8 @@ impl TessPlan {
             let nodes = positions.len();
             // Every index the face's triangles take must fit the mesh's u32 indices: a face past
             // them is refused, never numbered at u32::MAX.
-            if base
-                .checked_add(nodes)
-                .is_none_or(|end| u32::try_from(end).is_err())
-            {
-                refused.push(crate::RefusedFace {
-                    face: f.face as usize,
-                    reason: format!("its vertices lie past the mesh's {} index", u32::MAX),
-                });
+            if base.checked_add(nodes).is_none_or(|end| u32::try_from(end).is_err()) {
+                refused.push(crate::RefusedFace { face: f.face as usize, reason: format!("its vertices lie past the mesh's {} index", u32::MAX) });
                 continue;
             }
             out.positions.extend(positions);
@@ -511,13 +350,7 @@ impl TessPlan {
     /// would turn the triangles inside out; the caller checks).
     #[must_use]
     pub fn transformed(&self, m: &[[f64; 4]; 4]) -> TessPlan {
-        Self::transformed_parts(
-            &self.surfaces,
-            &self.faces,
-            &self.edges,
-            &self.edge_faces,
-            m,
-        )
+        Self::transformed_parts(&self.surfaces, &self.faces, &self.edges, &self.edge_faces, m)
     }
 
     /// [`TessPlan::transformed`] of a plan held as plain data ([`TessPlan::to_data`]), as
@@ -525,25 +358,12 @@ impl TessPlan {
     /// made once, straight from `d`'s).
     #[must_use]
     pub fn transformed_data(d: &cad_mesh::TessPlan, m: &[[f64; 4]; 4]) -> cad_mesh::TessPlan {
-        Self::transformed_parts(
-            &eval_surfaces(&d.surfaces),
-            &d.faces,
-            &d.edges,
-            &d.edge_faces,
-            m,
-        )
-        .into_data()
+        Self::transformed_parts(&eval_surfaces(&d.surfaces), &d.faces, &d.edges, &d.edge_faces, m).into_data()
     }
 
     /// The plan of `surfaces`, `faces`, `edges` and `edge_faces` moved by `m`
     /// ([`TessPlan::transformed`]).
-    fn transformed_parts(
-        surfaces: &[EvalSurface],
-        faces: &[FacePlan],
-        edges: &[Vec<Vec3>],
-        edge_faces: &[Vec<u32>],
-        m: &[[f64; 4]; 4],
-    ) -> TessPlan {
+    fn transformed_parts(surfaces: &[EvalSurface], faces: &[FacePlan], edges: &[Vec<Vec3>], edge_faces: &[Vec<u32>], m: &[[f64; 4]; 4]) -> TessPlan {
         let vector = |v: Vec3| {
             Vec3::new(
                 m[0][0] * v.x + m[1][0] * v.y + m[2][0] * v.z,
@@ -555,18 +375,8 @@ impl TessPlan {
         let surfaces = surfaces
             .iter()
             .map(|s| match s {
-                EvalSurface::Plane { origin, du, dv } => EvalSurface::Plane {
-                    origin: point(*origin),
-                    du: vector(*du),
-                    dv: vector(*dv),
-                },
-                EvalSurface::Nurbs {
-                    degree,
-                    knots,
-                    count,
-                    ctrl,
-                    closed,
-                } => EvalSurface::Nurbs {
+                EvalSurface::Plane { origin, du, dv } => EvalSurface::Plane { origin: point(*origin), du: vector(*du), dv: vector(*dv) },
+                EvalSurface::Nurbs { degree, knots, count, ctrl, closed } => EvalSurface::Nurbs {
                     degree: *degree,
                     // An affine map keeps a surface closed or open.
                     closed: *closed,
@@ -576,19 +386,12 @@ impl TessPlan {
                     ctrl: ctrl
                         .iter()
                         .map(|c| {
-                            let q = vector(Vec3::new(c[0], c[1], c[2]))
-                                + Vec3::new(m[3][0], m[3][1], m[3][2]) * c[3];
+                            let q = vector(Vec3::new(c[0], c[1], c[2])) + Vec3::new(m[3][0], m[3][1], m[3][2]) * c[3];
                             [q.x, q.y, q.z, c[3]]
                         })
                         .collect(),
                 },
-                EvalSurface::Revolved {
-                    profile,
-                    origin,
-                    axis,
-                    transform,
-                    swap,
-                } => {
+                EvalSurface::Revolved { profile, origin, axis, transform, swap } => {
                     // `m` (as rows) after the surface's own affine map.
                     let r = |i: usize| m.map(|col| col.get(i).copied().unwrap_or(0.0));
                     let rows = [r(0), r(1), r(2)];
@@ -596,22 +399,12 @@ impl TessPlan {
                     let composed = rows.map(|row| {
                         let mut out = [0.0; 4];
                         for (j, slot) in out.iter_mut().enumerate() {
-                            *slot = row
-                                .iter()
-                                .zip(t)
-                                .map(|(r, tk)| r * tk.get(j).copied().unwrap_or(0.0))
-                                .sum::<f64>()
+                            *slot = row.iter().zip(t).map(|(r, tk)| r * tk.get(j).copied().unwrap_or(0.0)).sum::<f64>()
                                 + if j == 3 { row[3] } else { 0.0 };
                         }
                         out
                     });
-                    EvalSurface::Revolved {
-                        profile: profile.clone(),
-                        origin: *origin,
-                        axis: *axis,
-                        transform: composed,
-                        swap: *swap,
-                    }
+                    EvalSurface::Revolved { profile: profile.clone(), origin: *origin, axis: *axis, transform: composed, swap: *swap }
                 }
             })
             .collect();
@@ -623,15 +416,7 @@ impl TessPlan {
                 ..f.clone()
             })
             .collect();
-        TessPlan {
-            surfaces,
-            faces,
-            edges: edges
-                .iter()
-                .map(|e| e.iter().map(|p| point(*p)).collect())
-                .collect(),
-            edge_faces: edge_faces.to_vec(),
-        }
+        TessPlan { surfaces, faces, edges: edges.iter().map(|e| e.iter().map(|p| point(*p)).collect()).collect(), edge_faces: edge_faces.to_vec() }
     }
 }
 
@@ -648,11 +433,7 @@ mod tests {
     }
 
     fn line(a: Vec3, b: Vec3) -> EvalCurve {
-        EvalCurve {
-            degree: 1,
-            knots: vec![0.0, 0.0, 1.0, 1.0],
-            ctrl: vec![[a.x, a.y, a.z, 1.0], [b.x, b.y, b.z, 1.0]],
-        }
+        EvalCurve { degree: 1, knots: vec![0.0, 0.0, 1.0, 1.0], ctrl: vec![[a.x, a.y, a.z, 1.0], [b.x, b.y, b.z, 1.0]] }
     }
 
     /// A moved plan evaluates to the plan's points moved, on a rational spline surface (the
@@ -661,37 +442,20 @@ mod tests {
     fn a_transformed_plan_evaluates_to_the_moved_points() {
         let (c, s) = (det::cos(0.6f64), det::sin(0.6f64));
         // Turned about z by 0.6 rad, then moved: by columns.
-        let m = [
-            [c, s, 0.0, 0.0],
-            [-s, c, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [5.0, -2.0, 7.0, 1.0],
-        ];
-        let apply =
-            |p: Vec3| Vec3::new(c * p.x - s * p.y + 5.0, s * p.x + c * p.y - 2.0, p.z + 7.0);
+        let m = [[c, s, 0.0, 0.0], [-s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [5.0, -2.0, 7.0, 1.0]];
+        let apply = |p: Vec3| Vec3::new(c * p.x - s * p.y + 5.0, s * p.x + c * p.y - 2.0, p.z + 7.0);
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let nurbs = EvalSurface::nurbs(
             [2, 1],
             [vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
             [3, 2],
-            vec![
-                [1.0, 0.0, 0.0, 1.0],
-                [w, w, 0.0, w],
-                [0.0, 1.0, 0.0, 1.0],
-                [1.0, 0.0, 2.0, 1.0],
-                [w, w, 2.0 * w, w],
-                [0.0, 1.0, 2.0, 1.0],
-            ],
+            vec![[1.0, 0.0, 0.0, 1.0], [w, w, 0.0, w], [0.0, 1.0, 0.0, 1.0], [1.0, 0.0, 2.0, 1.0], [w, w, 2.0 * w, w], [0.0, 1.0, 2.0, 1.0]],
         );
         let revolved = EvalSurface::Revolved {
             profile: line(Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 1.0)),
             origin: Vec3::ZERO,
             axis: Vec3::Z,
-            transform: [
-                [1.0, 0.0, 0.0, 1.0],
-                [0.0, 0.0, -1.0, 2.0],
-                [0.0, 1.0, 0.0, 3.0],
-            ],
+            transform: [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, -1.0, 2.0], [0.0, 1.0, 0.0, 3.0]],
             swap: false,
         };
         let face = |i: u32| FacePlan {
@@ -722,11 +486,7 @@ mod tests {
     #[test]
     fn evaluate_uses_fixed_points_and_drops_bad_indices() {
         let plan = TessPlan {
-            surfaces: vec![EvalSurface::Plane {
-                origin: Vec3::ZERO,
-                du: Vec3::X,
-                dv: Vec3::Y,
-            }],
+            surfaces: vec![EvalSurface::Plane { origin: Vec3::ZERO, du: Vec3::X, dv: Vec3::Y }],
             faces: vec![FacePlan {
                 face: 3,
                 surface: Some(0),
@@ -742,28 +502,15 @@ mod tests {
         };
         let m = plan.evaluate().0;
         assert_eq!(m.positions.len(), 3);
-        assert_eq!(
-            m.positions.first().copied(),
-            Some(Vec3::new(0.0, 0.0, 1e-9))
-        );
+        assert_eq!(m.positions.first().copied(), Some(Vec3::new(0.0, 0.0, 1e-9)));
         assert_eq!(m.triangles, vec![[0, 1, 2]]);
         assert_eq!(m.tri_face, vec![3]);
         assert!(m.normals.iter().all(|n| close(*n, -Vec3::Z, 1e-12)));
         // Faces with triangles, counted without evaluating, are the faces the mesh has: not a
         // face whose only triangle is off its nodes, nor one with none, nor one out of range.
         let mut plan = plan;
-        let only = |face: u32, triangles: Vec<[u32; 3]>| FacePlan {
-            face,
-            uv: vec![[0.0, 0.0]; 3],
-            triangles,
-            ..Default::default()
-        };
-        plan.faces.extend([
-            only(0, vec![[0, 1, 9]]),
-            only(1, vec![]),
-            only(2, vec![[2, 1, 0]]),
-            only(7, vec![[0, 1, 2]]),
-        ]);
+        let only = |face: u32, triangles: Vec<[u32; 3]>| FacePlan { face, uv: vec![[0.0, 0.0]; 3], triangles, ..Default::default() };
+        plan.faces.extend([only(0, vec![[0, 1, 9]]), only(1, vec![]), only(2, vec![[2, 1, 0]]), only(7, vec![[0, 1, 2]])]);
         let has = plan.faces_with_triangles(5);
         let mut evaluated = vec![false; 5];
         for f in plan.evaluate().0.tri_face {
@@ -782,36 +529,17 @@ mod tests {
             [2, 1],
             [vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
             [3, 2],
-            vec![
-                [1.0, 0.0, 0.0, 1.0],
-                [w, w, 0.0, w],
-                [0.0, 1.0, 0.0, 1.0],
-                [1.0, 0.0, 2.0, 1.0],
-                [w, w, 2.0 * w, w],
-                [0.0, 1.0, 2.0, 1.0],
-            ],
+            vec![[1.0, 0.0, 0.0, 1.0], [w, w, 0.0, w], [0.0, 1.0, 0.0, 1.0], [1.0, 0.0, 2.0, 1.0], [w, w, 2.0 * w, w], [0.0, 1.0, 2.0, 1.0]],
         );
         let revolved = EvalSurface::Revolved {
             profile: line(Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 1.0)),
             origin: Vec3::ZERO,
             axis: Vec3::Z,
-            transform: [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-            ],
+            transform: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
             swap: false,
         };
-        let plane = EvalSurface::Plane {
-            origin: Vec3::ZERO,
-            du: Vec3::X,
-            dv: Vec3::Y,
-        };
-        let degenerate = EvalSurface::Plane {
-            origin: Vec3::ZERO,
-            du: Vec3::ZERO,
-            dv: Vec3::ZERO,
-        };
+        let plane = EvalSurface::Plane { origin: Vec3::ZERO, du: Vec3::X, dv: Vec3::Y };
+        let degenerate = EvalSurface::Plane { origin: Vec3::ZERO, du: Vec3::ZERO, dv: Vec3::ZERO };
         let grid_uv: Vec<[f64; 2]> = (0..64u32)
             .map(|k| {
                 let u = f64::from(k % 8) / 7.0;
@@ -863,11 +591,7 @@ mod tests {
         assert_eq!(serial_refused[1].face, 7);
         assert_eq!(serial_refused, par_refused);
         assert_eq!(serial_refused, auto_refused);
-        let bits = |vs: &[Vec3]| -> Vec<[u64; 3]> {
-            vs.iter()
-                .map(|v| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()])
-                .collect()
-        };
+        let bits = |vs: &[Vec3]| -> Vec<[u64; 3]> { vs.iter().map(|v| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]).collect() };
         for other in [&par_mesh, &auto_mesh] {
             assert_eq!(bits(&serial_mesh.positions), bits(&other.positions));
             assert_eq!(bits(&serial_mesh.normals), bits(&other.normals));

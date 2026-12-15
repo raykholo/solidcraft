@@ -5,15 +5,15 @@
 //! computes.
 
 use solidcore::query::offset_wall::{
-    read_wall, sheet_offset_bound, wall_candidates, wall_holds as kernel_wall_holds,
-    wall_mid_revolution, SideReading, WallLimits as KernelLimits, WallReading,
+    SideReading, WallLimits as KernelLimits, WallReading, read_wall, sheet_offset_bound, wall_candidates, wall_holds as kernel_wall_holds,
+    wall_mid_revolution,
 };
 use solidcore::surface::offset_wall::{Profile, Relation};
 use solidcore::{FaceId, Point3};
 
 use crate::body::Body;
 use crate::order::{self, Order};
-use crate::session::{run_on, with_body, Answer};
+use crate::session::{Answer, run_on, with_body};
 use crate::{Error, Result};
 
 /// What a wall may be ([`solidcore::query::offset_wall::WallLimits`]).
@@ -196,13 +196,7 @@ fn refused(faces: [usize; 2], words: String) -> OffsetWall {
 /// # Errors
 /// [`Error::Argument`] for an index past the faces or one listed twice; the kernel's refusal of
 /// the limits (not finite, or out of range) and of the faces; its cancellation.
-pub fn offset_walls(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-    any_of: &[usize],
-    limits: &WallLimits,
-) -> Result<Vec<OffsetWall>> {
+pub fn offset_walls(body: &Body, order: &Order, faces: &[usize], any_of: &[usize], limits: &WallLimits) -> Result<Vec<OffsetWall>> {
     let mut ids: Vec<FaceId> = Vec::new();
     for &i in faces {
         let f = order::face(order, i)?;
@@ -224,20 +218,14 @@ pub fn offset_walls(
         kl.check()?;
         let mut out = Vec::new();
         for [i, j] in wall_candidates(k, b, &ids, kl.max_thickness)? {
-            let (Some(&fa), Some(&fb), Some(&ia), Some(&ib)) =
-                (ids.get(i), ids.get(j), faces.get(i), faces.get(j))
-            else {
+            let (Some(&fa), Some(&fb), Some(&ia), Some(&ib)) = (ids.get(i), ids.get(j), faces.get(i), faces.get(j)) else {
                 continue;
             };
             if !any_of.is_empty() && !any_of.contains(&ia) && !any_of.contains(&ib) {
                 continue;
             }
             // read in the order of the faces' indices, so each side's reading is its face's
-            let (faces, fa, fb) = if ia <= ib {
-                ([ia, ib], fa, fb)
-            } else {
-                ([ib, ia], fb, fa)
-            };
+            let (faces, fa, fb) = if ia <= ib { ([ia, ib], fa, fb) } else { ([ib, ia], fb, fa) };
             // one pair the kernel refuses is said, and the others still read
             match read_wall(k, b, fa, fb, &kl) {
                 Ok(Some(r)) => out.push(wall(faces, &r, order)),
@@ -258,23 +246,11 @@ pub fn offset_walls(
 /// # Errors
 /// [`Error::Argument`] for a face index past the faces; the kernel's refusal of a thickness or
 /// slack not finite and positive, and of the faces.
-pub fn offset_wall_holds(
-    body: &Body,
-    order: &Order,
-    faces: [usize; 2],
-    thickness: f64,
-    points: &[[f64; 3]],
-    slack: f64,
-) -> Result<bool> {
+pub fn offset_wall_holds(body: &Body, order: &Order, faces: [usize; 2], thickness: f64, points: &[[f64; 3]], slack: f64) -> Result<bool> {
     let [a, b] = faces;
     let ids = [order::face(order, a)?, order::face(order, b)?];
-    let points: Vec<Point3> = points
-        .iter()
-        .map(|&[x, y, z]| Point3::new(x, y, z))
-        .collect();
-    with_body("offset_wall::offset_wall_holds", body, |k, br| {
-        kernel_wall_holds(k, br, ids, thickness, &points, slack)
-    })
+    let points: Vec<Point3> = points.iter().map(|&[x, y, z]| Point3::new(x, y, z)).collect();
+    with_body("offset_wall::offset_wall_holds", body, |k, br| kernel_wall_holds(k, br, ids, thickness, &points, slack))
 }
 
 /// How far face `sheet_face` of `sheet` (record index in `sheet_order`), made as face `face` of
@@ -297,18 +273,11 @@ pub fn offset_sheet_bound(
     if std::ptr::eq(body, sheet) {
         return Err(Error::Argument);
     }
-    let (f, fs) = (
-        order::face(order, face)?,
-        order::face(sheet_order, sheet_face)?,
-    );
-    run_on(
-        "offset_wall::offset_sheet_bound",
-        &[("brep", body), ("sheet", sheet)],
-        |k| {
-            let (b, s) = (body.lock(), sheet.lock());
-            sheet_offset_bound(k, &b, f, &s, fs, depth, budget)
-        },
-    )
+    let (f, fs) = (order::face(order, face)?, order::face(sheet_order, sheet_face)?);
+    run_on("offset_wall::offset_sheet_bound", &[("brep", body), ("sheet", sheet)], |k| {
+        let (b, s) = (body.lock(), sheet.lock());
+        sheet_offset_bound(k, &b, f, &s, fs, depth, budget)
+    })
 }
 
 /// The whole surface halfway through the analytic wall `thickness` thick whose face `face` of
@@ -322,53 +291,20 @@ pub fn offset_sheet_bound(
 /// # Errors
 /// [`Error::Argument`] for an index past the faces; the kernel's refusal of the thickness, the
 /// point and the faces, and of the revolve; its cancellation.
-pub fn mid_surface(
-    body: &Body,
-    order: &Order,
-    face: usize,
-    span: &[usize],
-    inside: [f64; 3],
-    thickness: f64,
-) -> Result<Option<(Body, [f64; 3])>> {
+pub fn mid_surface(body: &Body, order: &Order, face: usize, span: &[usize], inside: [f64; 3], thickness: f64) -> Result<Option<(Body, [f64; 3])>> {
     let f = order::face(order, face)?;
-    let span = span
-        .iter()
-        .map(|&g| order::face(order, g))
-        .collect::<Result<Vec<FaceId>>>()?;
+    let span = span.iter().map(|&g| order::face(order, g)).collect::<Result<Vec<FaceId>>>()?;
     let [x, y, z] = inside;
-    let plan = with_body("offset_wall::mid_surface", body, |k, b| {
-        wall_mid_revolution(k, b, f, &span, Point3::new(x, y, z), thickness)
-    })?;
+    let plan = with_body("offset_wall::mid_surface", body, |k, b| wall_mid_revolution(k, b, f, &span, Point3::new(x, y, z), thickness))?;
     let Some((turned, mid)) = plan else {
         return Ok(None);
     };
     let profile = match turned.profile {
-        Profile::Line { start, end } => crate::sweep::Curve::Line {
-            start: start.to_array(),
-            end: end.to_array(),
-        },
-        Profile::Arc {
-            centre,
-            normal,
-            reference,
-            radius,
-            start,
-            end,
-        } => crate::sweep::Curve::Arc {
-            center: centre.to_array(),
-            axis: normal.to_array(),
-            reference: reference.to_array(),
-            radius,
-            start,
-            end,
-        },
+        Profile::Line { start, end } => crate::sweep::Curve::Line { start: start.to_array(), end: end.to_array() },
+        Profile::Arc { centre, normal, reference, radius, start, end } => {
+            crate::sweep::Curve::Arc { center: centre.to_array(), axis: normal.to_array(), reference: reference.to_array(), radius, start, end }
+        }
     };
-    let sheet = crate::sweep::revolve(
-        &[profile],
-        turned.origin.to_array(),
-        turned.axis.to_array(),
-        std::f64::consts::TAU,
-        false,
-    )?;
+    let sheet = crate::sweep::revolve(&[profile], turned.origin.to_array(), turned.axis.to_array(), std::f64::consts::TAU, false)?;
     Ok(Some((sheet, mid.to_array())))
 }

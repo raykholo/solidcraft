@@ -31,11 +31,11 @@ use crate::math::det;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::vec::{v3, VecExt};
-use super::{form, Curve, Curve2, CurveEval, Frame, Surface, SurfaceEval};
+use super::vec::{VecExt, v3};
+use super::{Curve, Curve2, CurveEval, Frame, Surface, SurfaceEval, form};
 use crate::math::{Vec2, Vec3};
 use crate::nurbs::math::{CPoint, NOW, NOZ};
-use crate::prism::profile::{Loop2, Seg2, MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE};
+use crate::prism::profile::{Loop2, MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE, Seg2};
 
 /// Most pieces an edge is cut into by [`Query::edge_points`].
 const MAX_EDGE_POINTS: usize = 4096;
@@ -156,25 +156,11 @@ impl Query {
     /// The record made ready: each curve and surface set up to evaluate.
     #[must_use]
     pub fn new(record: Record) -> Query {
-        let curves = record
-            .edges
-            .iter()
-            .map(|e| e.curve.as_ref().and_then(|c| CurveEval::new(c).ok()))
-            .collect();
-        let surfaces = record
-            .faces
-            .iter()
-            .map(|f| f.parameters.as_ref().and_then(|s| SurfaceEval::new(s).ok()))
-            .collect();
+        let curves = record.edges.iter().map(|e| e.curve.as_ref().and_then(|c| CurveEval::new(c).ok())).collect();
+        let surfaces = record.faces.iter().map(|f| f.parameters.as_ref().and_then(|s| SurfaceEval::new(s).ok())).collect();
         let trims = record.faces.iter().map(|_| OnceCell::new()).collect();
         let forms = record.edges.iter().map(|_| OnceCell::new()).collect();
-        Query {
-            record,
-            curves,
-            surfaces,
-            trims,
-            forms,
-        }
+        Query { record, curves, surfaces, trims, forms }
     }
 
     /// The record it reads.
@@ -199,10 +185,7 @@ impl Query {
     /// The faces edge `e` bounds, once for each time a loop uses it.
     #[must_use]
     pub fn edge_faces(&self, e: usize) -> Vec<usize> {
-        self.record
-            .edges
-            .get(e)
-            .map_or_else(Vec::new, |edge| edge.faces.clone())
+        self.record.edges.get(e).map_or_else(Vec::new, |edge| edge.faces.clone())
     }
 
     /// Points of edge `e` from its start to its end, each with its parameter: the ends, and
@@ -228,22 +211,12 @@ impl Query {
             let m = 0.5 * (a + b);
             let pm = at(m)?;
             let chord = pb - pa;
-            let off = if chord.len() > 0.0 {
-                (pm - pa).cross(chord).len() / chord.len()
-            } else {
-                pm.dist(pa)
-            };
+            let off = if chord.len() > 0.0 { (pm - pa).cross(chord).len() / chord.len() } else { pm.dist(pa) };
             let bent = match (curve.derivs(a), curve.derivs(b)) {
-                (Some((_, da)), Some((_, db))) => da
-                    .normalized()
-                    .zip(db.normalized())
-                    .is_none_or(|(x, y)| x.dot(y) < turn),
+                (Some((_, da)), Some((_, db))) => da.normalized().zip(db.normalized()).is_none_or(|(x, y)| x.dot(y) < turn),
                 _ => false,
             };
-            if (off > sag || bent || (depth == 0 && pa.dist(pb) <= sag))
-                && depth < MAX_DEPTH
-                && out.len() + todo.len() < MAX_EDGE_POINTS
-            {
+            if (off > sag || bent || (depth == 0 && pa.dist(pb) <= sag)) && depth < MAX_DEPTH && out.len() + todo.len() < MAX_EDGE_POINTS {
                 todo.push((m, pm, b, pb, depth + 1));
                 todo.push((a, pa, m, pm, depth + 1));
             } else {
@@ -266,10 +239,7 @@ impl Query {
     pub fn edge_closest_point(&self, e: usize, p: Vec3, sag: f64) -> Option<(f64, Vec3)> {
         let points = self.edge_points(e, sag)?;
         let [t0, t1] = self.edge_interval(e)?;
-        let (mut t, mut best, mut best_q) = points
-            .iter()
-            .map(|(t, q)| (*t, q.dist(p), *q))
-            .min_by(|x, y| x.1.total_cmp(&y.1))?;
+        let (mut t, mut best, mut best_q) = points.iter().map(|(t, q)| (*t, q.dist(p), *q)).min_by(|x, y| x.1.total_cmp(&y.1))?;
         for _ in 0..MAX_NEWTON {
             let Some((q, d)) = self.edge_at(e, t) else {
                 break;
@@ -319,9 +289,7 @@ impl Query {
         }
         let periods = s.domain().period;
         for (k, slot) in uv.iter_mut().enumerate() {
-            if let (Some(period), Some([lo, hi])) =
-                (periods.get(k).copied().flatten(), face.domain.get(k))
-            {
+            if let (Some(period), Some([lo, hi])) = (periods.get(k).copied().flatten(), face.domain.get(k)) {
                 let middle = 0.5 * (lo + hi);
                 *slot += ((middle - *slot) / period).round() * period;
             }
@@ -335,19 +303,14 @@ impl Query {
     pub fn face_normal(&self, f: usize, uv: [f64; 2]) -> Option<Vec3> {
         let (_, su, sv) = self.surfaces.get(f)?.as_ref()?.derivs(uv[0], uv[1])?;
         let n = su.cross(sv).normalized()?;
-        Some(if self.record.faces.get(f)?.forward? {
-            n
-        } else {
-            -n
-        })
+        Some(if self.record.faces.get(f)?.forward? { n } else { -n })
     }
 
     /// Whether `p` lies on face `f`: within `accept` mm of its surface, and inside its loops
     /// or within `accept` mm of one of them in space (a face holds its own edges).
     #[must_use]
     pub fn face_contains(&self, f: usize, p: Vec3, accept: f64) -> bool {
-        self.face_uv(f, p, accept)
-            .is_some_and(|uv| self.inside(f, uv) == Some(true) || self.on_loops(f, p, accept))
+        self.face_uv(f, p, accept).is_some_and(|uv| self.inside(f, uv) == Some(true) || self.on_loops(f, p, accept))
     }
 
     /// Whether `p`, a point of face `f`'s surface, lies on the face, as [`Query::face_contains`]
@@ -364,34 +327,21 @@ impl Query {
         let s = self.surfaces.get(f)?.as_ref()?;
         let face = self.record.faces.get(f)?;
         if s.project(p, None, accept).is_none() {
-            let within = s
-                .domain()
-                .range
-                .iter()
-                .zip(&face.domain)
-                .all(|(r, [lo, hi])| match r {
-                    None => true,
-                    Some((a, b)) => {
-                        let slack = 1e-9 * (b - a).abs() + 1e-12;
-                        *lo >= a - slack && *hi <= b + slack
-                    }
-                });
-            let away = face
-                .parameters
-                .as_ref()
-                .and_then(enclosing_box)
-                .is_some_and(|(lo, hi)| outside_box(p, lo, hi, accept));
+            let within = s.domain().range.iter().zip(&face.domain).all(|(r, [lo, hi])| match r {
+                None => true,
+                Some((a, b)) => {
+                    let slack = 1e-9 * (b - a).abs() + 1e-12;
+                    *lo >= a - slack && *hi <= b + slack
+                }
+            });
+            let away = face.parameters.as_ref().and_then(enclosing_box).is_some_and(|(lo, hi)| outside_box(p, lo, hi, accept));
             return (within && away).then_some(false);
         }
         // A face with no edge loops (a ball cavity read from a vertex loop, or none) is the whole
         // of its surface when that closes on itself (a sphere, a torus): every point of it is
         // on the face. Any other surface cannot say where such a face ends.
         if !face.loops.iter().any(|l| matches!(l, Loop::Edges(_))) {
-            return matches!(
-                face.surface,
-                Some(Surface::Sphere { .. } | Surface::Torus { .. })
-            )
-            .then_some(true);
+            return matches!(face.surface, Some(Surface::Sphere { .. } | Surface::Torus { .. })).then_some(true);
         }
         let uv = self.face_uv(f, p, accept)?;
         match self.inside(f, uv) {
@@ -409,8 +359,7 @@ impl Query {
             .filter_map(|f| {
                 let uv = self.face_uv(f, p, accept)?;
                 let q = self.surfaces.get(f)?.as_ref()?.point(uv)?;
-                (self.inside(f, uv) == Some(true) || self.on_loops(f, p, accept))
-                    .then_some((q.dist(p), f))
+                (self.inside(f, uv) == Some(true) || self.on_loops(f, p, accept)).then_some((q.dist(p), f))
             })
             .collect();
         out.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -433,10 +382,7 @@ impl Query {
                 continue;
             };
             for (_, f) in self.faces_at(*p, accept) {
-                let Some(n) = self
-                    .face_uv(f, *p, accept)
-                    .and_then(|uv| self.face_normal(f, uv))
-                else {
+                let Some(n) = self.face_uv(f, *p, accept).and_then(|uv| self.face_normal(f, uv)) else {
                     continue;
                 };
                 if let Some(v) = votes.get_mut(f) {
@@ -444,12 +390,7 @@ impl Query {
                 }
             }
         }
-        votes
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| **v < 0.0)
-            .map(|(f, _)| f)
-            .collect()
+        votes.iter().enumerate().filter(|(_, v)| **v < 0.0).map(|(f, _)| f).collect()
     }
 
     /// Where the ray from `o` along `d` meets the faces ahead of `o` (further than `accept`, and no
@@ -468,13 +409,7 @@ impl Query {
     /// a cylinder, any the ray meets exactly) it meets within `reach` where the face cannot say
     /// whether the point is on it: its parameters or its loops cannot be read, or its parameter
     /// net's search finds no point there while the net's box does not rule one out.
-    pub fn ray(
-        &self,
-        o: Vec3,
-        d: Vec3,
-        accept: f64,
-        reach: f64,
-    ) -> Result<Vec<(f64, usize, Vec3)>, usize> {
+    pub fn ray(&self, o: Vec3, d: Vec3, accept: f64, reach: f64) -> Result<Vec<(f64, usize, Vec3)>, usize> {
         match self.ray_known(o, d, accept, reach) {
             (_, Some(f)) => Err(f),
             (out, None) => Ok(out),
@@ -490,13 +425,7 @@ impl Query {
     /// that only needs to know whether some face lies on the ray (a blocker) can take a meeting
     /// it is given as certain, and the untested face as an unknown.
     #[must_use]
-    pub fn ray_known(
-        &self,
-        o: Vec3,
-        d: Vec3,
-        accept: f64,
-        reach: f64,
-    ) -> (Vec<(f64, usize, Vec3)>, Option<usize>) {
+    pub fn ray_known(&self, o: Vec3, d: Vec3, accept: f64, reach: f64) -> (Vec<(f64, usize, Vec3)>, Option<usize>) {
         let Some(d) = d.normalized() else {
             return (Vec::new(), None);
         };
@@ -551,12 +480,7 @@ impl Query {
     ///   revolutions, blends, or faces whose trim membership could not be decided) and whose
     ///   enclosing box does not prove them outside the ball.
     #[must_use]
-    pub fn closest_in_ball_known(
-        &self,
-        center: Vec3,
-        radius: f64,
-        accept: f64,
-    ) -> (Option<(f64, usize, Vec3)>, Vec<usize>) {
+    pub fn closest_in_ball_known(&self, center: Vec3, radius: f64, accept: f64) -> (Option<(f64, usize, Vec3)>, Vec<usize>) {
         if !(radius.is_finite() && radius > 0.0 && accept.is_finite() && accept >= 0.0) {
             return (None, Vec::new());
         }
@@ -605,9 +529,7 @@ impl Query {
                             Loop::Vertex(None) => {}
                             Loop::Edges(uses) => {
                                 for oe in uses {
-                                    if let Some((d, q)) =
-                                        self.exact_analytic_edge_closest(oe.edge, center)
-                                    {
+                                    if let Some((d, q)) = self.exact_analytic_edge_closest(oe.edge, center) {
                                         if d < limit {
                                             limit = d;
                                             best = Some((d, f, q));
@@ -620,12 +542,8 @@ impl Query {
                                     let proven_outside = self
                                         .forms
                                         .get(oe.edge)
-                                        .and_then(|cell| {
-                                            cell.get_or_init(|| self.edge_form(oe.edge)).as_ref()
-                                        })
-                                        .is_some_and(|pieces| {
-                                            !pieces.iter().any(|c| near(c, center, limit))
-                                        });
+                                        .and_then(|cell| cell.get_or_init(|| self.edge_form(oe.edge)).as_ref())
+                                        .is_some_and(|pieces| !pieces.iter().any(|c| near(c, center, limit)));
                                     if proven_outside {
                                         continue;
                                     }
@@ -633,9 +551,7 @@ impl Query {
                                     // boundary witness to tighten `limit`, and leave `f` in
                                     // `untested` because a local walk cannot enclose the global
                                     // trim minimum on a curved spline or traced edge.
-                                    if let Some((d, q)) =
-                                        self.edge_closest_point(oe.edge, center, sag)
-                                    {
+                                    if let Some((d, q)) = self.edge_closest_point(oe.edge, center, sag) {
                                         if d < limit {
                                             limit = d;
                                             best = Some((d, f, q));
@@ -680,11 +596,7 @@ impl Query {
                 let b = a0 + dir * t1;
                 let ab = b - a;
                 let l2 = ab.len2();
-                let u = if l2 > 0.0 {
-                    ((p - a).dot(ab) / l2).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                let u = if l2 > 0.0 { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
                 let q = a + ab * u;
                 Some((p.dist(q), q))
             }
@@ -704,11 +616,7 @@ impl Query {
                     let b = a0 + dir * hi;
                     let ab = b - a;
                     let l2 = ab.len2();
-                    let u = if l2 > 0.0 {
-                        ((p - a).dot(ab) / l2).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
+                    let u = if l2 > 0.0 { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
                     let q = a + ab * u;
                     let d = p.dist(q);
                     if best.is_none_or(|(bd, _)| d < bd) {
@@ -770,12 +678,8 @@ impl Query {
         let (f1, f1_fwd, u1_fwd) = face1;
         let (pt, deriv) = self.edge_at(e, t)?;
         let tang = deriv.normalized()?;
-        let n0 = self
-            .face_uv(f0, pt, accept)
-            .and_then(|uv| self.face_normal(f0, uv))?;
-        let n1 = self
-            .face_uv(f1, pt, accept)
-            .and_then(|uv| self.face_normal(f1, uv))?;
+        let n0 = self.face_uv(f0, pt, accept).and_then(|uv| self.face_normal(f0, uv))?;
+        let n1 = self.face_uv(f1, pt, accept).and_then(|uv| self.face_normal(f1, uv))?;
         if n0.dot(n1) >= cos_max {
             return Some(false);
         }
@@ -796,10 +700,7 @@ impl Query {
     #[must_use]
     pub fn sharp_convex_edges(&self, min_angle_rad: f64, accept: f64) -> Vec<(usize, [f64; 2])> {
         const SAMPLES: usize = 16;
-        if !(min_angle_rad.is_finite()
-            && min_angle_rad > 0.0
-            && min_angle_rad < std::f64::consts::PI)
-        {
+        if !(min_angle_rad.is_finite() && min_angle_rad > 0.0 && min_angle_rad < std::f64::consts::PI) {
             return Vec::new();
         }
         let cos_max = det::cos(min_angle_rad);
@@ -847,10 +748,7 @@ impl Query {
             let face0 = (f0, f0_fwd, u0_fwd);
             let face1 = (f1, f1_fwd, u1_fwd);
             let both_planes = matches!(
-                (
-                    self.record.faces.get(f0).and_then(|f| f.surface.as_ref()),
-                    self.record.faces.get(f1).and_then(|f| f.surface.as_ref()),
-                ),
+                (self.record.faces.get(f0).and_then(|f| f.surface.as_ref()), self.record.faces.get(f1).and_then(|f| f.surface.as_ref()),),
                 (Some(Surface::Plane { .. }), Some(Surface::Plane { .. }))
             );
             if both_planes {
@@ -872,8 +770,7 @@ impl Query {
                     _ => k as f64 / SAMPLES as f64,
                 };
                 let t = t0 + dt * frac;
-                if let Some(sharp) = self.edge_sharp_convex_at(e, face0, face1, t, cos_max, accept)
-                {
+                if let Some(sharp) = self.edge_sharp_convex_at(e, face0, face1, t, cos_max, accept) {
                     evaluated += 1;
                     *slot = sharp;
                 }
@@ -896,16 +793,8 @@ impl Query {
                     k += 1;
                 }
                 let end_k = k;
-                let lo = if start_k == 0 {
-                    t0
-                } else {
-                    t0 + dt * ((start_k as f64 - 0.5) / SAMPLES as f64)
-                };
-                let hi = if end_k == SAMPLES {
-                    t1
-                } else {
-                    t0 + dt * ((end_k as f64 + 0.5) / SAMPLES as f64)
-                };
+                let lo = if start_k == 0 { t0 } else { t0 + dt * ((start_k as f64 - 0.5) / SAMPLES as f64) };
+                let hi = if end_k == SAMPLES { t1 } else { t0 + dt * ((end_k as f64 + 0.5) / SAMPLES as f64) };
                 if hi > lo {
                     out.push((e, [lo, hi]));
                 }
@@ -922,9 +811,7 @@ impl Query {
         if !(margin.is_finite() && margin > 0.0) {
             return false;
         }
-        edges
-            .iter()
-            .any(|&(e, span)| self.near_edge_span(e, span, p, margin))
+        edges.iter().any(|&(e, span)| self.near_edge_span(e, span, p, margin))
     }
 
     /// Whether `p` lies within `accept` mm of edge `e`'s curve restricted to `span`.
@@ -947,13 +834,7 @@ impl Query {
         }
         for k in 0..=STEPS {
             let t = s0 + (s1 - s0) * (k as f64 / STEPS as f64);
-            if self
-                .curves
-                .get(e)
-                .and_then(|c| c.as_ref())
-                .and_then(|c| c.point(t))
-                .is_some_and(|q| q.dist(p) <= accept)
-            {
+            if self.curves.get(e).and_then(|c| c.as_ref()).and_then(|c| c.point(t)).is_some_and(|q| q.dist(p) <= accept) {
                 return true;
             }
         }
@@ -991,10 +872,7 @@ impl Query {
             return None;
         };
         let axis = v3(frame.x_axis).cross(v3(frame.y_axis)).normalized()?;
-        if matches!(
-            face.parameters,
-            Some(Surface::Spline { .. } | Surface::RationalSpline { .. })
-        ) {
+        if matches!(face.parameters, Some(Surface::Spline { .. } | Surface::RationalSpline { .. })) {
             if let Some(eval) = self.surfaces.get(f).and_then(|s| s.as_ref()) {
                 let [[u0, u1], [v0, v1]] = face.domain;
                 if let Some((_, su, sv)) = eval.derivs(0.5 * (u0 + u1), 0.5 * (v0 + v1)) {
@@ -1002,11 +880,7 @@ impl Query {
                     let su_perp = (su - axis * su.dot(axis)).len();
                     let sv_along = sv.dot(axis).abs();
                     let sv_perp = (sv - axis * sv.dot(axis)).len();
-                    if su_along.is_finite()
-                        && su_perp.is_finite()
-                        && sv_along.is_finite()
-                        && sv_perp.is_finite()
-                    {
+                    if su_along.is_finite() && su_perp.is_finite() && sv_along.is_finite() && sv_perp.is_finite() {
                         if su_along > su_perp && sv_perp > sv_along {
                             return Some(true);
                         }
@@ -1130,8 +1004,7 @@ impl Query {
                     hi = hi.max(b);
                 }
                 Curve::Circle { frame, radius } => {
-                    let [a, b] =
-                        conic_axial_extent(frame, [*radius, *radius], [t0, t1], origin, axis)?;
+                    let [a, b] = conic_axial_extent(frame, [*radius, *radius], [t0, t1], origin, axis)?;
                     lo = lo.min(a);
                     hi = hi.max(b);
                 }
@@ -1148,15 +1021,8 @@ impl Query {
                         hi = hi.max(h);
                         continue;
                     }
-                    let pieces = if t0 < t1 {
-                        self.forms
-                            .get(e)?
-                            .get_or_init(|| self.edge_form(e))
-                            .as_ref()?
-                            .clone()
-                    } else {
-                        spline_pieces(c, [t1, t0])?
-                    };
+                    let pieces =
+                        if t0 < t1 { self.forms.get(e)?.get_or_init(|| self.edge_form(e)).as_ref()?.clone() } else { spline_pieces(c, [t1, t0])? };
                     if pieces.is_empty() {
                         return None;
                     }
@@ -1183,15 +1049,11 @@ impl Query {
             within_tolerance &= met;
         }
         for e in intersection_edges {
-            let met =
-                self.sample_edge_axial_extent(e, origin, axis, tolerance, &mut lo, &mut hi)?;
+            let met = self.sample_edge_axial_extent(e, origin, axis, tolerance, &mut lo, &mut hi)?;
             within_tolerance &= met;
         }
 
-        (lo.is_finite() && hi.is_finite() && lo < hi).then_some(AxialExtent {
-            range: [lo, hi],
-            within_tolerance,
-        })
+        (lo.is_finite() && hi.is_finite() && lo < hi).then_some(AxialExtent { range: [lo, hi], within_tolerance })
     }
 
     /// Sample a traced intersection edge `e` to within `tolerance` mm of its chords, updating
@@ -1199,22 +1061,11 @@ impl Query {
     /// every piece satisfied `tolerance` and tangent-turn bounds without hitting the subdivision
     /// budget, `Some(false)` when the budget capped subdivision, and `None` when the curve fails
     /// to evaluate.
-    fn sample_edge_axial_extent(
-        &self,
-        e: usize,
-        origin: Vec3,
-        axis: Vec3,
-        tolerance: f64,
-        lo: &mut f64,
-        hi: &mut f64,
-    ) -> Option<bool> {
+    fn sample_edge_axial_extent(&self, e: usize, origin: Vec3, axis: Vec3, tolerance: f64, lo: &mut f64, hi: &mut f64) -> Option<bool> {
         let curve = self.curves.get(e)?.as_ref()?;
         let [t0, t1] = self.edge_interval(e)?;
         let (p0, p1) = (curve.point(t0)?, curve.point(t1)?);
-        let (h0, h1) = (
-            axial_height(p0, origin, axis)?,
-            axial_height(p1, origin, axis)?,
-        );
+        let (h0, h1) = (axial_height(p0, origin, axis)?, axial_height(p1, origin, axis)?);
         *lo = lo.min(h0).min(h1);
         *hi = hi.max(h0).max(h1);
         let turn = det::cos(std::f64::consts::TAU / 20.0);
@@ -1228,16 +1079,9 @@ impl Query {
             *lo = lo.min(hm);
             *hi = hi.max(hm);
             let chord = pb - pa;
-            let off = if chord.len() > 0.0 {
-                (pm - pa).cross(chord).len() / chord.len()
-            } else {
-                pm.dist(pa)
-            };
+            let off = if chord.len() > 0.0 { (pm - pa).cross(chord).len() / chord.len() } else { pm.dist(pa) };
             let bent = match (curve.parameter_derivs(a), curve.parameter_derivs(b)) {
-                (Some((_, da)), Some((_, db))) => da
-                    .normalized()
-                    .zip(db.normalized())
-                    .is_none_or(|(x, y)| x.dot(y) < turn),
+                (Some((_, da)), Some((_, db))) => da.normalized().zip(db.normalized()).is_none_or(|(x, y)| x.dot(y) < turn),
                 _ => false,
             };
             let needs_split = off > tolerance || bent || (depth == 0 && pa.dist(pb) <= tolerance);
@@ -1262,29 +1106,15 @@ impl Query {
     /// ([`Loop2::holds`]). `None` where it refuses (`uv` on a loop or within rounding of it) and
     /// where a pcurve can't be read so.
     fn inside(&self, f: usize, uv: [f64; 2]) -> Option<bool> {
-        let loops = self
-            .trims
-            .get(f)?
-            .get_or_init(|| self.trim_loops(f))
-            .as_ref()?;
+        let loops = self.trims.get(f)?.get_or_init(|| self.trim_loops(f)).as_ref()?;
         let p = Vec2::new(uv[0], uv[1]);
         let mut odd = false;
         for ring in loops {
-            odd ^= match ring
-                .iter()
-                .map(|c| planar(c, p))
-                .collect::<Option<Vec<Seg2>>>()
-            {
+            odd ^= match ring.iter().map(|c| planar(c, p)).collect::<Option<Vec<Seg2>>>() {
                 Some(segs) => Loop2 { segs }.holds(p)?,
                 // A piece of a degree no profile segment holds: the ring's crossings of a ray
                 // from `p`, counted on its pieces themselves.
-                None => {
-                    ring.iter()
-                        .map(|c| ray_crossings(c, p))
-                        .sum::<Option<usize>>()?
-                        % 2
-                        == 1
-                }
+                None => ring.iter().map(|c| ray_crossings(c, p)).sum::<Option<usize>>()? % 2 == 1,
             };
         }
         Some(odd)
@@ -1305,15 +1135,9 @@ impl Query {
 
     /// Whether `p` lies within `accept` mm of edge `e`'s curve (see [`Query::on_loops`]).
     fn near_edge(&self, e: usize, p: Vec3, accept: f64) -> bool {
-        match self
-            .forms
-            .get(e)
-            .map(|cell| cell.get_or_init(|| self.edge_form(e)))
-        {
+        match self.forms.get(e).map(|cell| cell.get_or_init(|| self.edge_form(e))) {
             Some(Some(pieces)) => pieces.iter().any(|c| near(c, p, accept)),
-            _ => self
-                .edge_distance(e, p, accept)
-                .is_some_and(|d| d <= accept),
+            _ => self.edge_distance(e, p, accept).is_some_and(|d| d <= accept),
         }
     }
 
@@ -1328,17 +1152,8 @@ impl Query {
             let mut ring = Vec::new();
             for oe in edges {
                 let (knots, ctrl): (&[f64], Vec<Hom>) = match &oe.pcurve {
-                    Curve2::Spline { knots, points } => (
-                        knots,
-                        points.iter().map(|q| [q[0], q[1], 0.0, 1.0]).collect(),
-                    ),
-                    Curve2::RationalSpline { knots, homogeneous } => (
-                        knots,
-                        homogeneous
-                            .iter()
-                            .map(|h| [h[0], h[1], 0.0, h[2]])
-                            .collect(),
-                    ),
+                    Curve2::Spline { knots, points } => (knots, points.iter().map(|q| [q[0], q[1], 0.0, 1.0]).collect()),
+                    Curve2::RationalSpline { knots, homogeneous } => (knots, homogeneous.iter().map(|h| [h[0], h[1], 0.0, h[2]]).collect()),
                 };
                 let mut pieces = bezier_pieces(knots, &ctrl, oe.pcurve.interval()?)?;
                 if !oe.forward {
@@ -1422,9 +1237,7 @@ fn spline_shape(knots: &[f64], ctrl: &[Hom]) -> Option<(usize, f64, f64)> {
     if !(1..=MAX_DEGREE).contains(&p) || n <= p || knots.len() + 2 * p > MAX_KNOTS {
         return None;
     }
-    if !knots.iter().all(|k| k.is_finite())
-        || knots.iter().zip(knots.iter().skip(1)).any(|(a, b)| b < a)
-    {
+    if !knots.iter().all(|k| k.is_finite()) || knots.iter().zip(knots.iter().skip(1)).any(|(a, b)| b < a) {
         return None;
     }
     let (lo, hi) = (*knots.get(p)?, *knots.get(n)?);
@@ -1454,12 +1267,7 @@ fn spline_shape(knots: &[f64], ctrl: &[Hom]) -> Option<(usize, f64, f64)> {
 /// The Bézier pieces over `[a, b]` of the B-spline on `knots` with homogeneous control points
 /// `ctrl` ([`bezier_spans`]), without their spans.
 fn bezier_pieces(knots: &[f64], ctrl: &[Hom], ab: [f64; 2]) -> Option<Pieces> {
-    Some(
-        bezier_spans(knots, ctrl, ab)?
-            .into_iter()
-            .map(|(_, piece)| piece)
-            .collect(),
-    )
+    Some(bezier_spans(knots, ctrl, ab)?.into_iter().map(|(_, piece)| piece).collect())
 }
 
 /// The Bézier pieces over `[a, b]` of the B-spline on `knots` with homogeneous control points
@@ -1472,15 +1280,7 @@ pub fn bezier_spans(knots: &[f64], ctrl: &[[f64; 4]], [a, b]: [f64; 2]) -> Optio
     if !(from < to) {
         return Some(Vec::new());
     }
-    let cpts: Vec<CPoint> = ctrl
-        .iter()
-        .map(|h| CPoint {
-            x: h[0],
-            y: h[1],
-            z: h[2],
-            w: h[3],
-        })
-        .collect();
+    let cpts: Vec<CPoint> = ctrl.iter().map(|h| CPoint { x: h[0], y: h[1], z: h[2], w: h[3] }).collect();
     let curve = crate::nurbs::crv_basic::Curve::new(cpts, p, knots.to_vec()).ok()?;
     let clamped = |k: &[f64]| {
         let same = |run: &[f64], u: f64| run.iter().all(|x| *x == u);
@@ -1489,19 +1289,11 @@ pub fn bezier_spans(knots: &[f64], ctrl: &[[f64; 4]], [a, b]: [f64; 2]) -> Optio
             k.get(start..).is_some_and(|r| same(r, hi))
         }
     };
-    let segment = if from == lo && to == hi && clamped(knots) {
-        curve
-    } else {
-        curve.extract_seg(from, to).ok()?
-    };
+    let segment = if from == lo && to == hi && clamped(knots) { curve } else { curve.extract_seg(from, to).ok()? };
     let pieces = segment.decompose_bez().ok()?;
     let hom = |c: &CPoint| {
         let z = if c.z == NOZ { 0.0 } else { c.z };
-        if c.w == NOW {
-            [c.x, c.y, z, 1.0]
-        } else {
-            [c.x, c.y, z, c.w]
-        }
+        if c.w == NOW { [c.x, c.y, z, 1.0] } else { [c.x, c.y, z, c.w] }
     };
     // A piece's knots are its span's two ends, each `p + 1` times.
     let out: Spans = pieces
@@ -1511,10 +1303,7 @@ pub fn bezier_spans(knots: &[f64], ctrl: &[[f64; 4]], [a, b]: [f64; 2]) -> Optio
             ([s0, s1], piece.cpts().iter().map(hom).collect())
         })
         .collect();
-    out.iter()
-        .flat_map(|(_, piece)| piece)
-        .all(|h| h.iter().all(|x| x.is_finite()) && h[3] > 0.0)
-        .then_some(out)
+    out.iter().flat_map(|(_, piece)| piece).all(|h| h.iter().all(|x| x.is_finite()) && h[3] > 0.0).then_some(out)
 }
 
 /// A Bézier piece split at its middle (de Casteljau): its two halves.
@@ -1606,12 +1395,7 @@ fn pcurve_span(pcurve: &Curve2) -> Option<[f64; 2]> {
 }
 
 /// Exact axial extent of a polyline over `interval` along `(origin, axis)`.
-fn polyline_axial_extent(
-    points: &[[f64; 3]],
-    interval: [f64; 2],
-    origin: Vec3,
-    axis: Vec3,
-) -> Option<[f64; 2]> {
+fn polyline_axial_extent(points: &[[f64; 3]], interval: [f64; 2], origin: Vec3, axis: Vec3) -> Option<[f64; 2]> {
     let n = points.len();
     if n == 0 {
         return None;
@@ -1659,13 +1443,7 @@ fn polyline_axial_extent(
 
 /// Exact axial extent of a circle or ellipse over `interval` along `(origin, axis)`, in closed
 /// form: `h(t) = h0 + ca cos(t) + cb sin(t)` has stationary points at `atan2(cb, ca) + k π`.
-fn conic_axial_extent(
-    frame: &Frame,
-    radii: [f64; 2],
-    interval: [f64; 2],
-    origin: Vec3,
-    axis: Vec3,
-) -> Option<[f64; 2]> {
+fn conic_axial_extent(frame: &Frame, radii: [f64; 2], interval: [f64; 2], origin: Vec3, axis: Vec3) -> Option<[f64; 2]> {
     let [t0, t1] = interval;
     if !(t0.is_finite() && t1.is_finite() && radii[0].is_finite() && radii[1].is_finite()) {
         return None;
@@ -1731,14 +1509,7 @@ fn piece_axial_bounds(c: &[Hom], origin: Vec3, axis: Vec3) -> Option<[f64; 2]> {
 /// when every piece was certified within `tolerance`, `Some(false)` when [`MAX_HALVINGS`] or
 /// [`MAX_PIECES`] was reached on an unpruned piece, and `None` on non-positive weights or
 /// non-finite coordinates.
-fn bezier_axial_extent(
-    pieces: Pieces,
-    origin: Vec3,
-    axis: Vec3,
-    tolerance: f64,
-    lo: &mut f64,
-    hi: &mut f64,
-) -> Option<bool> {
+fn bezier_axial_extent(pieces: Pieces, origin: Vec3, axis: Vec3, tolerance: f64, lo: &mut f64, hi: &mut f64) -> Option<bool> {
     let mut todo: Vec<(Vec<Hom>, u32)> = Vec::new();
     for piece in pieces {
         let [pmin, pmax] = piece_axial_bounds(&piece, origin, axis)?;
@@ -1794,11 +1565,7 @@ fn bezier_axial_extent(
 fn dist_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f64 {
     let ab = b - a;
     let l2 = ab.len2();
-    let t = if l2 > 0.0 {
-        ((p - a).dot(ab) / l2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let t = if l2 > 0.0 { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
     p.dist(a + ab * t)
 }
 
@@ -1812,48 +1579,24 @@ fn dist_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f64 {
 /// line through `p` where `c` does, on the same side of `p`, so the even–odd rule reads the same
 /// of it. `None` past [`MAX_BEZIER_DEGREE`].
 fn planar(c: &[Hom], p: Vec2) -> Option<Seg2> {
-    let n = c
-        .len()
-        .checked_sub(1)
-        .filter(|n| (1..=MAX_BEZIER_DEGREE).contains(n))?;
+    let n = c.len().checked_sub(1).filter(|n| (1..=MAX_BEZIER_DEGREE).contains(n))?;
     let w0 = c.first()?[3];
     let rational = c.iter().any(|h| h[3] != w0);
     let pts: Vec<Vec2> = if rational && n > 2 {
-        c.iter()
-            .map(|h| p + Vec2::new(h[0] - p.x * h[3], h[1] - p.y * h[3]))
-            .collect()
+        c.iter().map(|h| p + Vec2::new(h[0] - p.x * h[3], h[1] - p.y * h[3])).collect()
     } else {
-        c.iter()
-            .map(|h| Vec2::new(h[0] / h[3], h[1] / h[3]))
-            .collect()
+        c.iter().map(|h| Vec2::new(h[0] / h[3], h[1] / h[3])).collect()
     };
     Some(match (pts.as_slice(), c) {
         ([a, b], _) => Seg2::Line { a: *a, b: *b },
-        ([a, apex, b], [h0, h1, h2]) => Seg2::Conic {
-            a: *a,
-            apex: *apex,
-            b: *b,
-            w: if rational {
-                h1[3] / (h0[3] * h2[3]).sqrt()
-            } else {
-                1.0
-            },
-        },
-        ([p0, p1, p2, p3], _) => Seg2::Cubic {
-            p0: *p0,
-            p1: *p1,
-            p2: *p2,
-            p3: *p3,
-        },
+        ([a, apex, b], [h0, h1, h2]) => Seg2::Conic { a: *a, apex: *apex, b: *b, w: if rational { h1[3] / (h0[3] * h2[3]).sqrt() } else { 1.0 } },
+        ([p0, p1, p2, p3], _) => Seg2::Cubic { p0: *p0, p1: *p1, p2: *p2, p3: *p3 },
         _ => {
             let mut q = [Vec2::ZERO; MAX_BEZIER_CTRL];
             for (slot, x) in q.iter_mut().zip(&pts) {
                 *slot = *x;
             }
-            Seg2::Bezier {
-                n: u8::try_from(n).ok()?,
-                p: q,
-            }
+            Seg2::Bezier { n: u8::try_from(n).ok()?, p: q }
         }
     })
 }
@@ -1874,11 +1617,7 @@ fn ray_crossings(ctrl: &[Hom], p: Vec2) -> Option<usize> {
             return None;
         }
         let above: Vec<bool> = c.iter().map(|h| h[1] - p.y * h[3] >= 0.0).collect();
-        let changes = above
-            .iter()
-            .zip(above.iter().skip(1))
-            .filter(|(a, b)| a != b)
-            .count();
+        let changes = above.iter().zip(above.iter().skip(1)).filter(|(a, b)| a != b).count();
         if changes == 0 || c.iter().all(|h| h[0] < p.x * h[3]) {
             continue;
         }
@@ -1907,11 +1646,7 @@ fn near(ctrl: &[Hom], p: Vec3, reach: f64) -> bool {
     let mut todo = vec![(ctrl.to_vec(), 0u32)];
     let mut halved = 0usize;
     while let Some((c, depth)) = todo.pop() {
-        let Some(pts) = c
-            .iter()
-            .map(|h| point_of(*h))
-            .collect::<Option<Vec<Vec3>>>()
-        else {
+        let Some(pts) = c.iter().map(|h| point_of(*h)).collect::<Option<Vec<Vec3>>>() else {
             continue;
         };
         let (Some(&a), Some(&b)) = (pts.first(), pts.last()) else {
@@ -1920,10 +1655,7 @@ fn near(ctrl: &[Hom], p: Vec3, reach: f64) -> bool {
         if a.dist(p) <= reach || b.dist(p) <= reach {
             return true;
         }
-        let stray = pts
-            .iter()
-            .map(|q| dist_to_segment(*q, a, b))
-            .fold(0.0, f64::max);
+        let stray = pts.iter().map(|q| dist_to_segment(*q, a, b)).fold(0.0, f64::max);
         let gap = dist_to_segment(p, a, b);
         if stray == 0.0 && gap <= reach {
             return true;
@@ -1961,10 +1693,7 @@ fn enclosing_box(surface: &Surface) -> Option<(Vec3, Vec3)> {
             let v = v3(p);
             bounds = Some(match bounds {
                 None => (v, v),
-                Some((lo, hi)) => (
-                    Vec3::new(lo.x.min(v.x), lo.y.min(v.y), lo.z.min(v.z)),
-                    Vec3::new(hi.x.max(v.x), hi.y.max(v.y), hi.z.max(v.z)),
-                ),
+                Some((lo, hi)) => (Vec3::new(lo.x.min(v.x), lo.y.min(v.y), lo.z.min(v.z)), Vec3::new(hi.x.max(v.x), hi.y.max(v.y), hi.z.max(v.z))),
             });
         }
         bounds
@@ -1972,31 +1701,15 @@ fn enclosing_box(surface: &Surface) -> Option<(Vec3, Vec3)> {
     match surface {
         Surface::Spline { points, .. } => of(points.iter().flatten().copied()),
         Surface::RationalSpline { homogeneous, .. } => {
-            if !homogeneous
-                .iter()
-                .flatten()
-                .all(|h| h[3].is_finite() && h[3] > 0.0)
-            {
+            if !homogeneous.iter().flatten().all(|h| h[3].is_finite() && h[3] > 0.0) {
                 return None;
             }
-            of(homogeneous
-                .iter()
-                .flatten()
-                .map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3]]))
+            of(homogeneous.iter().flatten().map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3]]))
         }
-        Surface::Torus {
-            frame,
-            major_radius,
-            minor_radius,
-            ..
-        } => {
+        Surface::Torus { frame, major_radius, minor_radius, .. } => {
             let reach = major_radius.abs() + minor_radius.abs();
             let c = frame.origin;
-            of([
-                [c[0] - reach, c[1] - reach, c[2] - reach],
-                [c[0] + reach, c[1] + reach, c[2] + reach],
-            ]
-            .into_iter())
+            of([[c[0] - reach, c[1] - reach, c[2] - reach], [c[0] + reach, c[1] + reach, c[2] + reach]].into_iter())
         }
         _ => None,
     }
@@ -2007,12 +1720,7 @@ fn enclosing_box(surface: &Surface) -> Option<(Vec3, Vec3)> {
 fn outside_box(p: Vec3, lo: Vec3, hi: Vec3, accept: f64) -> bool {
     let size = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z).max(0.0);
     let pad = accept.abs() + size * 1e-8;
-    p.x < lo.x - pad
-        || p.x > hi.x + pad
-        || p.y < lo.y - pad
-        || p.y > hi.y + pad
-        || p.z < lo.z - pad
-        || p.z > hi.z + pad
+    p.x < lo.x - pad || p.x > hi.x + pad || p.y < lo.y - pad || p.y > hi.y + pad || p.z < lo.z - pad || p.z > hi.z + pad
 }
 
 /// Whether the ray from `o` along unit `d` may reach the box `[lo, hi]` ahead of `o`, no further
@@ -2022,23 +1730,10 @@ fn outside_box(p: Vec3, lo: Vec3, hi: Vec3, accept: f64) -> bool {
 /// test never leaves out a face the ray could meet: a "no" is a proof, a "yes" only a maybe.
 fn ray_reaches_box(o: Vec3, d: Vec3, lo: Vec3, hi: Vec3, accept: f64, reach: f64) -> bool {
     // Each axis as (origin, direction, low, high).
-    let axes = [
-        (o.x, d.x, lo.x, hi.x),
-        (o.y, d.y, lo.y, hi.y),
-        (o.z, d.z, lo.z, hi.z),
-    ];
-    let size = axes.iter().fold(0.0_f64, |m, &(oc, _, l, h)| {
-        m.max(h - l).max(l.abs()).max(h.abs()).max(oc.abs())
-    });
+    let axes = [(o.x, d.x, lo.x, hi.x), (o.y, d.y, lo.y, hi.y), (o.z, d.z, lo.z, hi.z)];
+    let size = axes.iter().fold(0.0_f64, |m, &(oc, _, l, h)| m.max(h - l).max(l.abs()).max(h.abs()).max(oc.abs()));
     let pad = accept.abs() + size * 1e-8;
-    let (mut near, mut far) = (
-        0.0_f64,
-        if reach.is_nan() {
-            f64::INFINITY
-        } else {
-            reach + pad
-        },
-    );
+    let (mut near, mut far) = (0.0_f64, if reach.is_nan() { f64::INFINITY } else { reach + pad });
     for (oc, dc, l, h) in axes {
         let (a, b) = (l - pad, h + pad);
         if dc.abs() <= f64::MIN_POSITIVE {
@@ -2063,15 +1758,9 @@ fn ray_reaches_box(o: Vec3, d: Vec3, lo: Vec3, hi: Vec3, accept: f64, reach: f64
 fn box_clears_ball(center: Vec3, radius: f64, lo: Vec3, hi: Vec3, accept: f64) -> bool {
     let size = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z).max(0.0);
     let pad = accept.abs() + size * 1e-8;
-    let dx = (lo.x - pad - center.x)
-        .max(0.0)
-        .max(center.x - (hi.x + pad));
-    let dy = (lo.y - pad - center.y)
-        .max(0.0)
-        .max(center.y - (hi.y + pad));
-    let dz = (lo.z - pad - center.z)
-        .max(0.0)
-        .max(center.z - (hi.z + pad));
+    let dx = (lo.x - pad - center.x).max(0.0).max(center.x - (hi.x + pad));
+    let dy = (lo.y - pad - center.y).max(0.0).max(center.y - (hi.y + pad));
+    let dz = (lo.z - pad - center.z).max(0.0).max(center.z - (hi.z + pad));
     (dx * dx + dy * dy + dz * dz).sqrt() >= radius
 }
 
@@ -2096,16 +1785,8 @@ fn closest_on_surface(surface: &Surface, center: Vec3) -> Option<(f64, Option<Ve
         Some(((rho - r).abs(), Some(foot)))
     };
     match surface {
-        Surface::Plane {
-            origin,
-            u_axis,
-            v_axis,
-        } => plane(v3(*origin), v3(*u_axis).cross(v3(*v_axis))),
-        Surface::PlaneThrough {
-            origin,
-            u_point,
-            v_point,
-        } => {
+        Surface::Plane { origin, u_axis, v_axis } => plane(v3(*origin), v3(*u_axis).cross(v3(*v_axis))),
+        Surface::PlaneThrough { origin, u_point, v_point } => {
             let c = v3(*origin);
             plane(c, (v3(*u_point) - c).cross(v3(*v_point) - c))
         }
@@ -2123,11 +1804,7 @@ fn closest_on_surface(surface: &Surface, center: Vec3) -> Option<(f64, Option<Ve
             let foot = c + z * h + radial * (r / rho);
             Some(((rho - r).abs(), Some(foot)))
         }
-        Surface::Cone {
-            frame,
-            radius_at_origin,
-            half_angle,
-        } => {
+        Surface::Cone { frame, radius_at_origin, half_angle } => {
             let c = v3(frame.origin);
             let z = v3(frame.x_axis).cross(v3(frame.y_axis)).normalized()?;
             let w = center - c;
@@ -2158,25 +1835,15 @@ fn closest_on_surface(surface: &Surface, center: Vec3) -> Option<(f64, Option<Ve
             Some(((dr * dr + dh * dh).sqrt(), Some(foot)))
         }
         Surface::Sphere { frame, radius } => sphere(v3(frame.origin), *radius),
-        Surface::BallPatch {
-            center: origin,
-            radius,
-        } => sphere(v3(*origin), *radius),
-        Surface::Torus { .. }
-        | Surface::Spline { .. }
-        | Surface::RationalSpline { .. }
-        | Surface::PlacedRevolution { .. } => None,
+        Surface::BallPatch { center: origin, radius } => sphere(v3(*origin), *radius),
+        Surface::Torus { .. } | Surface::Spline { .. } | Surface::RationalSpline { .. } | Surface::PlacedRevolution { .. } => None,
     }
 }
 
 fn ray_surface(surface: &Surface, o: Vec3, d: Vec3) -> Option<Vec<f64>> {
     let roots = |a: f64, b: f64, c: f64| -> Vec<f64> {
         if a.abs() <= 1e-300 {
-            return if b.abs() > 1e-300 {
-                vec![-c / b]
-            } else {
-                Vec::new()
-            };
+            return if b.abs() > 1e-300 { vec![-c / b] } else { Vec::new() };
         }
         let disc = b * b - 4.0 * a * c;
         if disc < 0.0 {
@@ -2192,27 +1859,15 @@ fn ray_surface(surface: &Surface, o: Vec3, d: Vec3) -> Option<Vec<f64>> {
     };
     let plane = |origin: Vec3, n: Vec3| -> Vec<f64> {
         let den = d.dot(n);
-        if den.abs() <= 1e-15 * n.len() {
-            Vec::new()
-        } else {
-            vec![(origin - o).dot(n) / den]
-        }
+        if den.abs() <= 1e-15 * n.len() { Vec::new() } else { vec![(origin - o).dot(n) / den] }
     };
     let sphere = |center: Vec3, radius: f64| -> Vec<f64> {
         let w = o - center;
         roots(1.0, 2.0 * w.dot(d), w.dot(w) - radius * radius)
     };
     Some(match surface {
-        Surface::Plane {
-            origin,
-            u_axis,
-            v_axis,
-        } => plane(v3(*origin), v3(*u_axis).cross(v3(*v_axis))),
-        Surface::PlaneThrough {
-            origin,
-            u_point,
-            v_point,
-        } => {
+        Surface::Plane { origin, u_axis, v_axis } => plane(v3(*origin), v3(*u_axis).cross(v3(*v_axis))),
+        Surface::PlaneThrough { origin, u_point, v_point } => {
             let c = v3(*origin);
             plane(c, (v3(*u_point) - c).cross(v3(*v_point) - c))
         }
@@ -2221,40 +1876,27 @@ fn ray_surface(surface: &Surface, o: Vec3, d: Vec3) -> Option<Vec<f64>> {
             let (w, dd) = ((o - c) - z * (o - c).dot(z), d - z * d.dot(z));
             roots(dd.dot(dd), 2.0 * w.dot(dd), w.dot(w) - radius * radius)
         }
-        Surface::Cone {
-            frame,
-            radius_at_origin,
-            half_angle,
-        } => {
+        Surface::Cone { frame, radius_at_origin, half_angle } => {
             // r(v) = r0 + v tan(half), v along z; the radial distance squared is r(v)².
             let (c, z) = (v3(frame.origin), v3(frame.x_axis).cross(v3(frame.y_axis)));
             let k = det::tan(*half_angle);
             let (w, dd) = ((o - c) - z * (o - c).dot(z), d - z * d.dot(z));
             let (h, dh) = ((o - c).dot(z), d.dot(z));
             let (r, dr) = (radius_at_origin + h * k, dh * k);
-            roots(
-                dd.dot(dd) - dr * dr,
-                2.0 * (w.dot(dd) - r * dr),
-                w.dot(w) - r * r,
-            )
-            .into_iter()
-            .filter(|s| radius_at_origin + (h + dh * s) * k >= 0.0)
-            .collect()
+            roots(dd.dot(dd) - dr * dr, 2.0 * (w.dot(dd) - r * dr), w.dot(w) - r * r)
+                .into_iter()
+                .filter(|s| radius_at_origin + (h + dh * s) * k >= 0.0)
+                .collect()
         }
         Surface::Sphere { frame, radius } => sphere(v3(frame.origin), *radius),
         Surface::BallPatch { center, radius } => sphere(v3(*center), *radius),
-        Surface::Torus { .. }
-        | Surface::Spline { .. }
-        | Surface::RationalSpline { .. }
-        | Surface::PlacedRevolution { .. } => return None,
+        Surface::Torus { .. } | Surface::Spline { .. } | Surface::RationalSpline { .. } | Surface::PlacedRevolution { .. } => return None,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        enclosing_box, ray_crossings, ray_reaches_box, ray_surface, Face, Hom, Query, Record,
-    };
+    use super::{Face, Hom, Query, Record, enclosing_box, ray_crossings, ray_reaches_box, ray_surface};
     use crate::eval::{Frame, Surface};
     use crate::math::{Vec2, Vec3};
 
@@ -2263,24 +1905,12 @@ mod tests {
     /// (s² − 12 s + 32 = 0). A torus is not met exactly yet: no answer, rather than none met.
     #[test]
     fn a_ray_meets_a_ball_patch_on_its_sphere_and_refuses_a_torus() {
-        let ball = Surface::BallPatch {
-            center: [1., 2., 3.],
-            radius: 2.,
-        };
+        let ball = Surface::BallPatch { center: [1., 2., 3.], radius: 2. };
         let mut met = ray_surface(&ball, Vec3::new(-5., 2., 3.), Vec3::X).unwrap_or_default();
         met.sort_by(f64::total_cmp);
         assert_eq!(met, vec![4., 8.]);
-        let frame = Frame {
-            origin: [0.; 3],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 1., 0.],
-        };
-        let torus = Surface::Torus {
-            frame,
-            major_radius: 5.,
-            minor_radius: 1.,
-            tube_start: 0.,
-        };
+        let frame = Frame { origin: [0.; 3], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] };
+        let torus = Surface::Torus { frame, major_radius: 5., minor_radius: 1., tube_start: 0. };
         assert_eq!(ray_surface(&torus, Vec3::new(-10., 0., 0.), Vec3::X), None);
     }
 
@@ -2299,10 +1929,7 @@ mod tests {
                 })
                 .collect()
         };
-        for ctrl in [
-            line(&|_| 1.0),
-            line(&|i| if i % 2 == 0 { 1.0 } else { 2.0 }),
-        ] {
+        for ctrl in [line(&|_| 1.0), line(&|i| if i % 2 == 0 { 1.0 } else { 2.0 })] {
             assert_eq!(ray_crossings(&ctrl, Vec2::new(0.5, 1.0)), Some(1));
             assert_eq!(ray_crossings(&ctrl, Vec2::new(1.5, 1.0)), Some(0));
             assert_eq!(ray_crossings(&ctrl, Vec2::new(0.5, 3.0)), Some(0));
@@ -2318,108 +1945,33 @@ mod tests {
         let spline = Surface::Spline {
             u_knots: vec![0., 0., 1., 1.],
             v_knots: vec![0., 0., 1., 1.],
-            points: vec![
-                vec![[0., 0., 0.], [0., 2., 1.]],
-                vec![[3., 0., -1.], [3., 2., 4.]],
-            ],
+            points: vec![vec![[0., 0., 0.], [0., 2., 1.]], vec![[3., 0., -1.], [3., 2., 4.]]],
         };
         let (lo, hi) = enclosing_box(&spline).unwrap();
         assert_eq!((lo, hi), (Vec3::new(0., 0., -1.), Vec3::new(3., 2., 4.)));
         // Above it along x, beside it along z, and behind the ray's start: clear.
-        assert!(!ray_reaches_box(
-            Vec3::new(-5., 1., 9.),
-            Vec3::X,
-            lo,
-            hi,
-            1e-9,
-            f64::INFINITY
-        ));
-        assert!(!ray_reaches_box(
-            Vec3::new(1., 7., -5.),
-            Vec3::Z,
-            lo,
-            hi,
-            1e-9,
-            f64::INFINITY
-        ));
-        assert!(!ray_reaches_box(
-            Vec3::new(9., 1., 1.),
-            Vec3::X,
-            lo,
-            hi,
-            1e-9,
-            f64::INFINITY
-        ));
+        assert!(!ray_reaches_box(Vec3::new(-5., 1., 9.), Vec3::X, lo, hi, 1e-9, f64::INFINITY));
+        assert!(!ray_reaches_box(Vec3::new(1., 7., -5.), Vec3::Z, lo, hi, 1e-9, f64::INFINITY));
+        assert!(!ray_reaches_box(Vec3::new(9., 1., 1.), Vec3::X, lo, hi, 1e-9, f64::INFINITY));
         // Through it, from inside it, and along one of its faces: may meet.
-        assert!(ray_reaches_box(
-            Vec3::new(-5., 1., 1.),
-            Vec3::X,
-            lo,
-            hi,
-            1e-9,
-            f64::INFINITY
-        ));
-        assert!(ray_reaches_box(
-            Vec3::new(1., 1., 1.),
-            Vec3::Z,
-            lo,
-            hi,
-            1e-9,
-            f64::INFINITY
-        ));
-        assert!(ray_reaches_box(
-            Vec3::new(-5., 2., 4.),
-            Vec3::X,
-            lo,
-            hi,
-            1e-9,
-            f64::INFINITY
-        ));
+        assert!(ray_reaches_box(Vec3::new(-5., 1., 1.), Vec3::X, lo, hi, 1e-9, f64::INFINITY));
+        assert!(ray_reaches_box(Vec3::new(1., 1., 1.), Vec3::Z, lo, hi, 1e-9, f64::INFINITY));
+        assert!(ray_reaches_box(Vec3::new(-5., 2., 4.), Vec3::X, lo, hi, 1e-9, f64::INFINITY));
         let d = Vec3::new(1., 1., 0.) * (0.5_f64).sqrt();
-        assert!(ray_reaches_box(
-            Vec3::new(-1., -1., 0.),
-            d,
-            lo,
-            hi,
-            1e-9,
-            f64::INFINITY
-        ));
+        assert!(ray_reaches_box(Vec3::new(-1., -1., 0.), d, lo, hi, 1e-9, f64::INFINITY));
         // Through it, but stopping short of it: clear.
-        assert!(!ray_reaches_box(
-            Vec3::new(-5., 1., 1.),
-            Vec3::X,
-            lo,
-            hi,
-            1e-9,
-            4.0
-        ));
-        assert!(ray_reaches_box(
-            Vec3::new(-5., 1., 1.),
-            Vec3::X,
-            lo,
-            hi,
-            1e-9,
-            5.5
-        ));
+        assert!(!ray_reaches_box(Vec3::new(-5., 1., 1.), Vec3::X, lo, hi, 1e-9, 4.0));
+        assert!(ray_reaches_box(Vec3::new(-5., 1., 1.), Vec3::X, lo, hi, 1e-9, 5.5));
         let weighted = Surface::RationalSpline {
             u_knots: vec![0., 0., 1., 1.],
             v_knots: vec![0., 0., 1., 1.],
-            homogeneous: vec![
-                vec![[0., 0., 0., 1.], [0., 4., 2., 2.]],
-                vec![[6., 0., 0., 2.], [3., 2., 1., 1.]],
-            ],
+            homogeneous: vec![vec![[0., 0., 0., 1.], [0., 4., 2., 2.]], vec![[6., 0., 0., 2.], [3., 2., 1., 1.]]],
         };
-        assert_eq!(
-            enclosing_box(&weighted),
-            Some((Vec3::new(0., 0., 0.), Vec3::new(3., 2., 1.)))
-        );
+        assert_eq!(enclosing_box(&weighted), Some((Vec3::new(0., 0., 0.), Vec3::new(3., 2., 1.))));
         let unweighted = Surface::RationalSpline {
             u_knots: vec![0., 0., 1., 1.],
             v_knots: vec![0., 0., 1., 1.],
-            homogeneous: vec![
-                vec![[0., 0., 0., 1.], [0., 4., 2., 0.]],
-                vec![[6., 0., 0., 2.], [3., 2., 1., 1.]],
-            ],
+            homogeneous: vec![vec![[0., 0., 0., 1.], [0., 4., 2., 0.]], vec![[6., 0., 0., 2.], [3., 2., 1., 1.]]],
         };
         assert_eq!(enclosing_box(&unweighted), None);
         // A weight that is no finite number (its point would read as the origin) gives no box.
@@ -2427,27 +1979,17 @@ mod tests {
             let malformed = Surface::RationalSpline {
                 u_knots: vec![0., 0., 1., 1.],
                 v_knots: vec![0., 0., 1., 1.],
-                homogeneous: vec![
-                    vec![[0., 0., 0., 1.], [0., 4., 2., bad]],
-                    vec![[6., 0., 0., 2.], [3., 2., 1., 1.]],
-                ],
+                homogeneous: vec![vec![[0., 0., 0., 1.], [0., 4., 2., bad]], vec![[6., 0., 0., 2.], [3., 2., 1., 1.]]],
             };
             assert_eq!(enclosing_box(&malformed), None, "{bad}");
         }
         let torus = Surface::Torus {
-            frame: Frame {
-                origin: [1., 2., 3.],
-                x_axis: [1., 0., 0.],
-                y_axis: [0., 0., 1.],
-            },
+            frame: Frame { origin: [1., 2., 3.], x_axis: [1., 0., 0.], y_axis: [0., 0., 1.] },
             major_radius: 5.,
             minor_radius: 1.,
             tube_start: 0.,
         };
-        assert_eq!(
-            enclosing_box(&torus),
-            Some((Vec3::new(-5., -4., -3.), Vec3::new(7., 8., 9.)))
-        );
+        assert_eq!(enclosing_box(&torus), Some((Vec3::new(-5., -4., -3.), Vec3::new(7., 8., 9.))));
     }
 
     #[test]
@@ -2455,37 +1997,18 @@ mod tests {
         // A face on the plane z = 1 whose parameter net covers only x = 2 to 3 (y = 0 to 1): the
         // ray up from x = 0 meets the plane, but off the net, so off the face: a definite miss,
         // not an untested face.
-        let plane = Surface::Plane {
-            origin: [0., 0., 1.],
-            u_axis: [1., 0., 0.],
-            v_axis: [0., 1., 0.],
-        };
+        let plane = Surface::Plane { origin: [0., 0., 1.], u_axis: [1., 0., 0.], v_axis: [0., 1., 0.] };
         let net = Surface::Spline {
             u_knots: vec![0., 0., 1., 1.],
             v_knots: vec![0., 0., 1., 1.],
-            points: vec![
-                vec![[2., 0., 1.], [2., 1., 1.]],
-                vec![[3., 0., 1.], [3., 1., 1.]],
-            ],
+            points: vec![vec![[2., 0., 1.], [2., 1., 1.]], vec![[3., 0., 1.], [3., 1., 1.]]],
         };
         let q = Query::new(Record {
             edges: Vec::new(),
-            faces: vec![Face {
-                parameters: Some(net),
-                surface: Some(plane),
-                domain: [[0., 1.], [0., 1.]],
-                forward: Some(true),
-                loops: Vec::new(),
-            }],
+            faces: vec![Face { parameters: Some(net), surface: Some(plane), domain: [[0., 1.], [0., 1.]], forward: Some(true), loops: Vec::new() }],
         });
-        assert_eq!(
-            q.ray_known(Vec3::new(0., 0.5, 0.), Vec3::Z, 1e-9, 2.0),
-            (Vec::new(), None)
-        );
-        assert_eq!(
-            q.ray(Vec3::new(0., 0.5, 0.), Vec3::Z, 1e-9, 2.0),
-            Ok(Vec::new())
-        );
+        assert_eq!(q.ray_known(Vec3::new(0., 0.5, 0.), Vec3::Z, 1e-9, 2.0), (Vec::new(), None));
+        assert_eq!(q.ray(Vec3::new(0., 0.5, 0.), Vec3::Z, 1e-9, 2.0), Ok(Vec::new()));
     }
 
     #[test]
@@ -2494,37 +2017,21 @@ mod tests {
         // its box is [-1, 1] by [-1, 1]: the ray up through (0.8, 0.8) meets the plane off the
         // net (the net's search finds no point within accept) but inside its box, which cannot
         // rule a point out. That is no proof of a miss: the face is untested, not passed over.
-        let plane = Surface::Plane {
-            origin: [0., 0., 1.],
-            u_axis: [1., 0., 0.],
-            v_axis: [0., 1., 0.],
-        };
+        let plane = Surface::Plane { origin: [0., 0., 1.], u_axis: [1., 0., 0.], v_axis: [0., 1., 0.] };
         let net = Surface::Spline {
             u_knots: vec![0., 0., 1., 1.],
             v_knots: vec![0., 0., 1., 1.],
-            points: vec![
-                vec![[0., -1., 1.], [-1., 0., 1.]],
-                vec![[1., 0., 1.], [0., 1., 1.]],
-            ],
+            points: vec![vec![[0., -1., 1.], [-1., 0., 1.]], vec![[1., 0., 1.], [0., 1., 1.]]],
         };
         let q = Query::new(Record {
             edges: Vec::new(),
-            faces: vec![Face {
-                parameters: Some(net),
-                surface: Some(plane),
-                domain: [[0., 1.], [0., 1.]],
-                forward: Some(true),
-                loops: Vec::new(),
-            }],
+            faces: vec![Face { parameters: Some(net), surface: Some(plane), domain: [[0., 1.], [0., 1.]], forward: Some(true), loops: Vec::new() }],
         });
         let o = Vec3::new(0.8, 0.8, 0.);
         assert_eq!(q.ray_known(o, Vec3::Z, 1e-9, 2.0), (Vec::new(), Some(0)));
         assert_eq!(q.ray(o, Vec3::Z, 1e-9, 2.0), Err(0));
         // Outside the box (x = 2), a definite miss.
-        assert_eq!(
-            q.ray_known(Vec3::new(2., 0., 0.), Vec3::Z, 1e-9, 2.0),
-            (Vec::new(), None)
-        );
+        assert_eq!(q.ray_known(Vec3::new(2., 0., 0.), Vec3::Z, 1e-9, 2.0), (Vec::new(), None));
     }
 
     #[test]
@@ -2533,39 +2040,22 @@ mod tests {
         // ball cavity as a STEP file gives it): the ray along x from (-5, 0, 0) meets it at 3 and
         // 7, both on the face. With no loops on a plane, nothing says where the face ends: the
         // face is untested.
-        let frame = Frame {
-            origin: [0., 0., 0.],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 1., 0.],
-        };
+        let frame = Frame { origin: [0., 0., 0.], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] };
         let ball = Surface::Sphere { frame, radius: 2. };
         let q = Query::new(Record {
             edges: Vec::new(),
             faces: vec![Face {
                 parameters: Some(ball.clone()),
                 surface: Some(ball),
-                domain: [
-                    [0., std::f64::consts::TAU],
-                    [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2],
-                ],
+                domain: [[0., std::f64::consts::TAU], [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2]],
                 forward: Some(false),
                 loops: vec![super::Loop::Vertex(Some([0., 0., 2.]))],
             }],
         });
         let (hits, untested) = q.ray_known(Vec3::new(-5., 0., 0.), Vec3::X, 1e-9, 10.0);
-        assert!(
-            untested.is_none() && hits.len() == 2,
-            "{hits:?} {untested:?}"
-        );
-        assert!(
-            (hits[0].0 - 3.0).abs() < 1e-9 && (hits[1].0 - 7.0).abs() < 1e-9,
-            "{hits:?}"
-        );
-        let plane = Surface::Plane {
-            origin: [0., 0., 1.],
-            u_axis: [1., 0., 0.],
-            v_axis: [0., 1., 0.],
-        };
+        assert!(untested.is_none() && hits.len() == 2, "{hits:?} {untested:?}");
+        assert!((hits[0].0 - 3.0).abs() < 1e-9 && (hits[1].0 - 7.0).abs() < 1e-9, "{hits:?}");
+        let plane = Surface::Plane { origin: [0., 0., 1.], u_axis: [1., 0., 0.], v_axis: [0., 1., 0.] };
         let open = Query::new(Record {
             edges: Vec::new(),
             faces: vec![Face {
@@ -2576,10 +2066,7 @@ mod tests {
                 loops: Vec::new(),
             }],
         });
-        assert_eq!(
-            open.ray_known(Vec3::ZERO, Vec3::Z, 1e-9, 2.0),
-            (Vec::new(), Some(0))
-        );
+        assert_eq!(open.ray_known(Vec3::ZERO, Vec3::Z, 1e-9, 2.0), (Vec::new(), Some(0)));
     }
 
     #[test]
@@ -2588,17 +2075,9 @@ mod tests {
         // curve the kernel can read (a spline with no knots) along an edge with no curve: the
         // ray up from the origin meets the plane well away from any edge, and whether that is
         // inside the loop cannot be said.
-        let plane = Surface::Plane {
-            origin: [0., 0., 1.],
-            u_axis: [1., 0., 0.],
-            v_axis: [0., 1., 0.],
-        };
+        let plane = Surface::Plane { origin: [0., 0., 1.], u_axis: [1., 0., 0.], v_axis: [0., 1., 0.] };
         let q = Query::new(Record {
-            edges: vec![super::Edge {
-                curve: None,
-                interval: [0., 1.],
-                faces: vec![0],
-            }],
+            edges: vec![super::Edge { curve: None, interval: [0., 1.], faces: vec![0] }],
             faces: vec![Face {
                 parameters: Some(plane.clone()),
                 surface: Some(plane),
@@ -2607,17 +2086,11 @@ mod tests {
                 loops: vec![super::Loop::Edges(vec![super::Use {
                     edge: 0,
                     forward: true,
-                    pcurve: crate::eval::Curve2::Spline {
-                        knots: Vec::new(),
-                        points: Vec::new(),
-                    },
+                    pcurve: crate::eval::Curve2::Spline { knots: Vec::new(), points: Vec::new() },
                 }])],
             }],
         });
-        assert_eq!(
-            q.ray_known(Vec3::ZERO, Vec3::Z, 1e-9, 5.0),
-            (Vec::new(), Some(0))
-        );
+        assert_eq!(q.ray_known(Vec3::ZERO, Vec3::Z, 1e-9, 5.0), (Vec::new(), Some(0)));
         assert_eq!(q.ray(Vec3::ZERO, Vec3::Z, 1e-9, 5.0), Err(0));
     }
 
@@ -2625,31 +2098,15 @@ mod tests {
     fn a_face_the_ray_meets_but_cannot_evaluate_is_untested_not_passed_over() {
         // One face on the plane z = 1 with no parameters the kernel can read: the ray up from
         // the origin meets its surface 1 out but cannot say whether the point is on the face.
-        let plane = Surface::Plane {
-            origin: [0., 0., 1.],
-            u_axis: [1., 0., 0.],
-            v_axis: [0., 1., 0.],
-        };
+        let plane = Surface::Plane { origin: [0., 0., 1.], u_axis: [1., 0., 0.], v_axis: [0., 1., 0.] };
         let q = Query::new(Record {
             edges: Vec::new(),
-            faces: vec![Face {
-                parameters: None,
-                surface: Some(plane),
-                domain: [[-1., 1.], [-1., 1.]],
-                forward: Some(true),
-                loops: Vec::new(),
-            }],
+            faces: vec![Face { parameters: None, surface: Some(plane), domain: [[-1., 1.], [-1., 1.]], forward: Some(true), loops: Vec::new() }],
         });
-        assert_eq!(
-            q.ray_known(Vec3::ZERO, Vec3::Z, 1e-9, 5.0),
-            (Vec::new(), Some(0))
-        );
+        assert_eq!(q.ray_known(Vec3::ZERO, Vec3::Z, 1e-9, 5.0), (Vec::new(), Some(0)));
         assert_eq!(q.ray(Vec3::ZERO, Vec3::Z, 1e-9, 5.0), Err(0));
         // Short of it, or away from it, nothing is in doubt.
-        assert_eq!(
-            q.ray_known(Vec3::ZERO, Vec3::Z, 1e-9, 0.5),
-            (Vec::new(), None)
-        );
+        assert_eq!(q.ray_known(Vec3::ZERO, Vec3::Z, 1e-9, 0.5), (Vec::new(), None));
         assert_eq!(q.ray(Vec3::ZERO, -Vec3::Z, 1e-9, 5.0), Ok(Vec::new()));
     }
 
@@ -2657,11 +2114,7 @@ mod tests {
     fn exact_analytic_edge_closest_handles_line_and_circle_arc() {
         use crate::eval::vec::VecExt;
         // Quarter circle of radius 2 in XY from t = 0 to pi/2.
-        let frame = Frame {
-            origin: [0., 0., 0.],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 1., 0.],
-        };
+        let frame = Frame { origin: [0., 0., 0.], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] };
         let q = Query::new(Record {
             edges: vec![super::Edge {
                 curve: Some(crate::eval::Curve::Circle { frame, radius: 2.0 }),
@@ -2671,45 +2124,27 @@ mod tests {
             faces: Vec::new(),
         });
         // Interior point along 45 deg: closest point is (sqrt(2), sqrt(2), 0).
-        let (d, pt) = q
-            .exact_analytic_edge_closest(0, Vec3::new(3.0, 3.0, 0.0))
-            .unwrap();
+        let (d, pt) = q.exact_analytic_edge_closest(0, Vec3::new(3.0, 3.0, 0.0)).unwrap();
         let expected = Vec3::new(2.0_f64.sqrt(), 2.0_f64.sqrt(), 0.0);
         assert!(pt.dist(expected) < 1e-12, "pt = {pt:?}");
         assert!((d - (3.0 * 2.0_f64.sqrt() - 2.0)).abs() < 1e-12, "d = {d}");
         // Outside arc range (negative y): clamped to start endpoint (2, 0, 0).
-        let (_, pt_end) = q
-            .exact_analytic_edge_closest(0, Vec3::new(2.0, -3.0, 0.0))
-            .unwrap();
-        assert!(
-            pt_end.dist(Vec3::new(2.0, 0.0, 0.0)) < 1e-12,
-            "pt = {pt_end:?}"
-        );
+        let (_, pt_end) = q.exact_analytic_edge_closest(0, Vec3::new(2.0, -3.0, 0.0)).unwrap();
+        assert!(pt_end.dist(Vec3::new(2.0, 0.0, 0.0)) < 1e-12, "pt = {pt_end:?}");
     }
 
     #[test]
     fn closest_on_surface_matches_closed_form_analytics() {
         use super::{box_clears_ball, closest_on_surface};
         use crate::eval::vec::VecExt;
-        let frame = Frame {
-            origin: [0., 0., 0.],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 1., 0.],
-        };
-        let cyl = Surface::Cylinder {
-            frame: frame.clone(),
-            radius: 3.0,
-        };
+        let frame = Frame { origin: [0., 0., 0.], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] };
+        let cyl = Surface::Cylinder { frame: frame.clone(), radius: 3.0 };
         let (d, foot) = closest_on_surface(&cyl, Vec3::new(5.0, 0.0, 4.0)).unwrap();
         assert!((d - 2.0).abs() < 1e-12);
         assert!(foot.unwrap().dist(Vec3::new(3.0, 0.0, 4.0)) < 1e-12);
 
         // 45-degree cone r(z) = z (r0 = 0, half_angle = pi/4): point (0, 0, 2) has dist sqrt(2).
-        let cone = Surface::Cone {
-            frame,
-            radius_at_origin: 0.0,
-            half_angle: std::f64::consts::FRAC_PI_4,
-        };
+        let cone = Surface::Cone { frame, radius_at_origin: 0.0, half_angle: std::f64::consts::FRAC_PI_4 };
         let (d_axis, foot_axis) = closest_on_surface(&cone, Vec3::new(0.0, 0.0, 2.0)).unwrap();
         assert!((d_axis - 2.0_f64.sqrt()).abs() < 1e-12 && foot_axis.is_none());
         // Below the apex: clamped to apex (0, 0, 0).
@@ -2720,13 +2155,7 @@ mod tests {
         // Box clearance against a ball.
         let (lo, hi) = (Vec3::new(10.0, 0.0, 0.0), Vec3::new(12.0, 2.0, 2.0));
         assert!(box_clears_ball(Vec3::new(0.0, 1.0, 1.0), 9.5, lo, hi, 1e-6));
-        assert!(!box_clears_ball(
-            Vec3::new(0.0, 1.0, 1.0),
-            10.5,
-            lo,
-            hi,
-            1e-6
-        ));
+        assert!(!box_clears_ball(Vec3::new(0.0, 1.0, 1.0), 10.5, lo, hi, 1e-6));
     }
 
     /// A cylinder face whose parameterisation puts the angle in `v` (either via a NURBS form
@@ -2734,24 +2163,11 @@ mod tests {
     /// from the standard angle-in-`u` form; a non-cylinder face returns `None`.
     #[test]
     fn cylinder_angle_in_v_detects_swapped_form_and_pcurves() {
-        let frame = Frame {
-            origin: [0., 0., 0.],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 1., 0.],
-        };
+        let frame = Frame { origin: [0., 0., 0.], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] };
         let cyl = Surface::Cylinder { frame, radius: 2.5 };
-        let line_pcurve = |a: [f64; 2], b: [f64; 2]| crate::eval::Curve2::Spline {
-            knots: vec![0., 0., 1., 1.],
-            points: vec![a, b],
-        };
-        let seam = super::Edge {
-            curve: Some(crate::eval::Curve::Line {
-                start: [2.5, 0., 0.],
-                end: [2.5, 0., 4.],
-            }),
-            interval: [0., 1.],
-            faces: vec![0, 0],
-        };
+        let line_pcurve = |a: [f64; 2], b: [f64; 2]| crate::eval::Curve2::Spline { knots: vec![0., 0., 1., 1.], points: vec![a, b] };
+        let seam =
+            super::Edge { curve: Some(crate::eval::Curve::Line { start: [2.5, 0., 0.], end: [2.5, 0., 4.] }), interval: [0., 1.], faces: vec![0, 0] };
         // Analytic face with seam pcurve running along v -> angle in u (`false`).
         let standard = Query::new(Record {
             edges: vec![seam.clone()],
@@ -2761,16 +2177,8 @@ mod tests {
                 domain: [[0., std::f64::consts::TAU], [0., 4.]],
                 forward: Some(false),
                 loops: vec![super::Loop::Edges(vec![
-                    super::Use {
-                        edge: 0,
-                        forward: true,
-                        pcurve: line_pcurve([0., 0.], [0., 4.]),
-                    },
-                    super::Use {
-                        edge: 0,
-                        forward: false,
-                        pcurve: line_pcurve([0., 0.], [0., 4.]),
-                    },
+                    super::Use { edge: 0, forward: true, pcurve: line_pcurve([0., 0.], [0., 4.]) },
+                    super::Use { edge: 0, forward: false, pcurve: line_pcurve([0., 0.], [0., 4.]) },
                 ])],
             }],
         });
@@ -2786,16 +2194,8 @@ mod tests {
                 domain: [[0., 4.], [0., std::f64::consts::TAU]],
                 forward: Some(false),
                 loops: vec![super::Loop::Edges(vec![
-                    super::Use {
-                        edge: 0,
-                        forward: true,
-                        pcurve: line_pcurve([0., 0.], [4., 0.]),
-                    },
-                    super::Use {
-                        edge: 0,
-                        forward: false,
-                        pcurve: line_pcurve([0., 0.], [4., 0.]),
-                    },
+                    super::Use { edge: 0, forward: true, pcurve: line_pcurve([0., 0.], [4., 0.]) },
+                    super::Use { edge: 0, forward: false, pcurve: line_pcurve([0., 0.], [4., 0.]) },
                 ])],
             }],
         });
@@ -2805,10 +2205,7 @@ mod tests {
         let nurbs_height_in_u = Surface::Spline {
             u_knots: vec![0., 0., 1., 1.],
             v_knots: vec![0., 0., 1., 1.],
-            points: vec![
-                vec![[2.5, 0., 0.], [0., 2.5, 0.]],
-                vec![[2.5, 0., 4.], [0., 2.5, 4.]],
-            ],
+            points: vec![vec![[2.5, 0., 0.], [0., 2.5, 0.]], vec![[2.5, 0., 4.], [0., 2.5, 4.]]],
         };
         let nurbs_q = Query::new(Record {
             edges: Vec::new(),
@@ -2823,11 +2220,7 @@ mod tests {
         assert_eq!(nurbs_q.cylinder_angle_in_v(0), Some(true));
 
         // Non-cylinder face -> None.
-        let plane = Surface::Plane {
-            origin: [0.; 3],
-            u_axis: [1., 0., 0.],
-            v_axis: [0., 1., 0.],
-        };
+        let plane = Surface::Plane { origin: [0.; 3], u_axis: [1., 0., 0.], v_axis: [0., 1., 0.] };
         let plane_q = Query::new(Record {
             edges: Vec::new(),
             faces: vec![Face {
@@ -2849,42 +2242,19 @@ mod tests {
     /// midpoint) recover `[0, 220]` within `1e-5` mm with `within_tolerance = true`.
     #[test]
     fn cylinder_axial_extent_finds_elliptical_rim_peak_for_conic_and_nurbs() {
-        let cyl_frame = Frame {
-            origin: [0., 0., 0.],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 1., 0.],
-        };
-        let cyl = Surface::Cylinder {
-            frame: cyl_frame.clone(),
-            radius: 100.,
-        };
-        let pcurve = crate::eval::Curve2::Spline {
-            knots: vec![0., 0., 1., 1.],
-            points: vec![[0., 0.], [1., 0.]],
-        };
+        let cyl_frame = Frame { origin: [0., 0., 0.], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] };
+        let cyl = Surface::Cylinder { frame: cyl_frame.clone(), radius: 100. };
+        let pcurve = crate::eval::Curve2::Spline { knots: vec![0., 0., 1., 1.], points: vec![[0., 0.], [1., 0.]] };
         let bottom = super::Edge {
-            curve: Some(crate::eval::Curve::Circle {
-                frame: cyl_frame.clone(),
-                radius: 100.,
-            }),
+            curve: Some(crate::eval::Curve::Circle { frame: cyl_frame.clone(), radius: 100. }),
             interval: [0., std::f64::consts::TAU],
             faces: vec![0],
         };
         let r_y = crate::math::det::hypot(100., 20.);
-        let ellipse_frame = Frame {
-            origin: [0., 0., 200.],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 100. / r_y, -20. / r_y],
-        };
-        for interval in [
-            [0., std::f64::consts::TAU],
-            [std::f64::consts::PI, std::f64::consts::TAU],
-        ] {
+        let ellipse_frame = Frame { origin: [0., 0., 200.], x_axis: [1., 0., 0.], y_axis: [0., 100. / r_y, -20. / r_y] };
+        for interval in [[0., std::f64::consts::TAU], [std::f64::consts::PI, std::f64::consts::TAU]] {
             let top = super::Edge {
-                curve: Some(crate::eval::Curve::Ellipse {
-                    frame: ellipse_frame.clone(),
-                    radii: [100., r_y],
-                }),
+                curve: Some(crate::eval::Curve::Ellipse { frame: ellipse_frame.clone(), radii: [100., r_y] }),
                 interval,
                 faces: vec![0],
             };
@@ -2896,25 +2266,14 @@ mod tests {
                     domain: [[0., 220.], [0., std::f64::consts::TAU]],
                     forward: Some(false),
                     loops: vec![super::Loop::Edges(vec![
-                        super::Use {
-                            edge: 0,
-                            forward: true,
-                            pcurve: pcurve.clone(),
-                        },
-                        super::Use {
-                            edge: 1,
-                            forward: true,
-                            pcurve: pcurve.clone(),
-                        },
+                        super::Use { edge: 0, forward: true, pcurve: pcurve.clone() },
+                        super::Use { edge: 1, forward: true, pcurve: pcurve.clone() },
                     ])],
                 }],
             });
             let ext = q.cylinder_axial_extent(0, 1e-5).unwrap();
             assert!(ext.within_tolerance, "{ext:?}");
-            assert!(
-                ext.range[0].abs() < 1e-9 && (ext.range[1] - 220.0).abs() < 1e-9,
-                "interval={interval:?}: {ext:?}"
-            );
+            assert!(ext.range[0].abs() < 1e-9 && (ext.range[1] - 220.0).abs() < 1e-9, "interval={interval:?}: {ext:?}");
         }
 
         // Exact 3-arc (120 deg each) rational quadratic NURBS of the same ellipse.
@@ -2946,25 +2305,14 @@ mod tests {
                 domain: [[0., 220.], [0., std::f64::consts::TAU]],
                 forward: Some(false),
                 loops: vec![super::Loop::Edges(vec![
-                    super::Use {
-                        edge: 0,
-                        forward: true,
-                        pcurve: pcurve.clone(),
-                    },
-                    super::Use {
-                        edge: 1,
-                        forward: true,
-                        pcurve,
-                    },
+                    super::Use { edge: 0, forward: true, pcurve: pcurve.clone() },
+                    super::Use { edge: 1, forward: true, pcurve },
                 ])],
             }],
         });
         let ext = q_nurbs.cylinder_axial_extent(0, 1e-5).unwrap();
         assert!(ext.within_tolerance, "{ext:?}");
-        assert!(
-            ext.range[0].abs() < 1e-9 && (ext.range[1] - 220.0).abs() <= 1e-5,
-            "{ext:?}"
-        );
+        assert!(ext.range[0].abs() < 1e-9 && (ext.range[1] - 220.0).abs() <= 1e-5, "{ext:?}");
     }
 
     /// When a spline edge hits the halving budget before meeting `tolerance`, the query reports
@@ -2972,24 +2320,11 @@ mod tests {
     /// query returns `None`.
     #[test]
     fn cylinder_axial_extent_reports_capped_subdivision_and_unreadable_edges() {
-        let frame = Frame {
-            origin: [0., 0., 0.],
-            x_axis: [1., 0., 0.],
-            y_axis: [0., 1., 0.],
-        };
-        let cyl = Surface::Cylinder {
-            frame: frame.clone(),
-            radius: 10.,
-        };
-        let pcurve = crate::eval::Curve2::Spline {
-            knots: vec![0., 0., 1., 1.],
-            points: vec![[0., 0.], [1., 0.]],
-        };
-        let bottom = super::Edge {
-            curve: Some(crate::eval::Curve::Circle { frame, radius: 10. }),
-            interval: [0., std::f64::consts::TAU],
-            faces: vec![0],
-        };
+        let frame = Frame { origin: [0., 0., 0.], x_axis: [1., 0., 0.], y_axis: [0., 1., 0.] };
+        let cyl = Surface::Cylinder { frame: frame.clone(), radius: 10. };
+        let pcurve = crate::eval::Curve2::Spline { knots: vec![0., 0., 1., 1.], points: vec![[0., 0.], [1., 0.]] };
+        let bottom =
+            super::Edge { curve: Some(crate::eval::Curve::Circle { frame, radius: 10. }), interval: [0., std::f64::consts::TAU], faces: vec![0] };
         // 4000 asymmetric quadratic Bézier arches alternating [10, 12, 10.5] and [10.5, 12, 10]:
         // each arch's peak (~11.1429) lies off its midpoint (t = 4/7 or 3/7), so each arch needs
         // multiple halvings to tighten its hull to 1e-5 mm, exceeding MAX_PIECES (16384).
@@ -3006,11 +2341,7 @@ mod tests {
             points.push([10., 0., 12.]);
             points.push([10., 0., end_z]);
         }
-        let capped_top = super::Edge {
-            curve: Some(crate::eval::Curve::Spline { knots, points }),
-            interval: [0., spans as f64],
-            faces: vec![0],
-        };
+        let capped_top = super::Edge { curve: Some(crate::eval::Curve::Spline { knots, points }), interval: [0., spans as f64], faces: vec![0] };
         let q = Query::new(Record {
             edges: vec![bottom.clone(), capped_top],
             faces: vec![Face {
@@ -3019,51 +2350,25 @@ mod tests {
                 domain: [[0., 12.], [0., std::f64::consts::TAU]],
                 forward: Some(false),
                 loops: vec![super::Loop::Edges(vec![
-                    super::Use {
-                        edge: 0,
-                        forward: true,
-                        pcurve: pcurve.clone(),
-                    },
-                    super::Use {
-                        edge: 1,
-                        forward: true,
-                        pcurve: pcurve.clone(),
-                    },
+                    super::Use { edge: 0, forward: true, pcurve: pcurve.clone() },
+                    super::Use { edge: 1, forward: true, pcurve: pcurve.clone() },
                 ])],
             }],
         });
         let ext = q.cylinder_axial_extent(0, 1e-5).unwrap();
-        assert!(
-            !ext.within_tolerance,
-            "capped subdivision must report false: {ext:?}"
-        );
+        assert!(!ext.within_tolerance, "capped subdivision must report false: {ext:?}");
 
         // Unreadable edge -> None (never falls back to ends and middle).
         let bad = Query::new(Record {
-            edges: vec![
-                bottom,
-                super::Edge {
-                    curve: None,
-                    interval: [0., 1.],
-                    faces: vec![0],
-                },
-            ],
+            edges: vec![bottom, super::Edge { curve: None, interval: [0., 1.], faces: vec![0] }],
             faces: vec![Face {
                 parameters: Some(cyl.clone()),
                 surface: Some(cyl),
                 domain: [[0., 10.], [0., std::f64::consts::TAU]],
                 forward: Some(false),
                 loops: vec![super::Loop::Edges(vec![
-                    super::Use {
-                        edge: 0,
-                        forward: true,
-                        pcurve: pcurve.clone(),
-                    },
-                    super::Use {
-                        edge: 1,
-                        forward: true,
-                        pcurve,
-                    },
+                    super::Use { edge: 0, forward: true, pcurve: pcurve.clone() },
+                    super::Use { edge: 1, forward: true, pcurve },
                 ])],
             }],
         });

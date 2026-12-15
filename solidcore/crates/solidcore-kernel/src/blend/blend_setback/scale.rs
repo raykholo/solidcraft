@@ -22,15 +22,13 @@
 //! returned.
 
 use super::graph::faces_common_point;
-use super::{el, fill_hole_probe, smax, smin, Edge, Face, FillStats, Probe, Refusal, Round};
+use super::{Edge, Face, FillStats, Probe, Refusal, Round, el, fill_hole_probe, smax, smin};
 use crate::error::Result;
 use crate::geom::vector3d::sqrt;
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
 use crate::nurbs::b_spline_curve::KnotType;
-use crate::nurbs::b_spline_surface::{
-    BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData, SurfParamType,
-};
+use crate::nurbs::b_spline_surface::{BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData, SurfParamType};
 use crate::surface::surface::Surface;
 use core::cmp::Ordering;
 use std::sync::{Mutex, PoisonError};
@@ -64,12 +62,7 @@ pub struct ModelRound {
 
 impl ModelRound {
     pub fn round(&self) -> Round<'_> {
-        Round {
-            surface: &self.surface,
-            along: SurfParamType::U,
-            end: self.end,
-            corner_above: false,
-        }
+        Round { surface: &self.surface, along: SurfParamType::U, end: self.end, corner_above: false }
     }
 }
 
@@ -78,37 +71,23 @@ fn compare_direction(a: Vec3, b: Vec3) -> Ordering {
         let canonical = |value: f64| if value == 0.0 { 0.0 } else { value };
         canonical(a).total_cmp(&canonical(b))
     };
-    compare(a.x, b.x)
-        .then_with(|| compare(a.y, b.y))
-        .then_with(|| compare(a.z, b.z))
+    compare(a.x, b.x).then_with(|| compare(a.y, b.y)).then_with(|| compare(a.z, b.z))
 }
 
 /// Whether the corner has distinct nominal radii.
 pub fn unequal_radii(edges: &[Edge]) -> bool {
-    edges.first().is_some_and(|first| {
-        edges
-            .iter()
-            .any(|edge| edge.radius.to_bits() != first.radius.to_bits())
-    })
+    edges.first().is_some_and(|first| edges.iter().any(|edge| edge.radius.to_bits() != first.radius.to_bits()))
 }
 
 /// `sm_SbModelRounds`: the corner's constant circular rounds, one per edge, each ending at
 /// its setback (module docs).
-pub fn model_rounds(
-    faces: &[Face],
-    edges: &[Edge],
-    setbacks: &[f64],
-) -> core::result::Result<Vec<ModelRound>, Refusal> {
+pub fn model_rounds(faces: &[Face], edges: &[Edge], setbacks: &[f64]) -> core::result::Result<Vec<ModelRound>, Refusal> {
     let n = edges.len();
     if n < 3 || faces.len() != n || setbacks.len() != n {
-        return Err(Refusal::invalid(
-            "SmBlendSetback: a corner needs three or more edges, as many faces and setbacks",
-        ));
+        return Err(Refusal::invalid("SmBlendSetback: a corner needs three or more edges, as many faces and setbacks"));
     }
     // the vertex: the faces' planes' common point (least squares)
-    let v = faces_common_point(faces).ok_or_else(|| {
-        Refusal::invalid("SmBlendSetback: the corner's faces meet in no one point")
-    })?;
+    let v = faces_common_point(faces).ok_or_else(|| Refusal::invalid("SmBlendSetback: the corner's faces meet in no one point"))?;
     let mut surfaces = Vec::with_capacity(n);
     // The graph starts on the first round and follows its section direction.
     // Neither should depend on the order in which edges were picked.
@@ -121,9 +100,7 @@ pub fn model_rounds(
         let [mut f, mut g] = edge.faces;
         let setback = el(setbacks, i)?;
         if f >= n || g >= n || !(edge.radius > 0.0) || !(setback > 0.0) {
-            return Err(Refusal::invalid(
-                "SmBlendSetback: an edge needs a positive radius, a positive setback and two of the faces given",
-            ));
+            return Err(Refusal::invalid("SmBlendSetback: an edge needs a positive radius, a positive setback and two of the faces given"));
         }
         if unequal && compare_direction(el(faces, f)?.normal, el(faces, g)?.normal).is_gt() {
             core::mem::swap(&mut f, &mut g);
@@ -138,17 +115,13 @@ pub fn model_rounds(
             }
         }
         if side == 0.0 {
-            return Err(Refusal::invalid(
-                "SmBlendSetback: an edge's face holds no other edge of the corner",
-            ));
+            return Err(Refusal::invalid("SmBlendSetback: an edge's face holds no other edge of the corner"));
         }
         let s = if side < 0.0 { -1.0 } else { 1.0 };
         let r = edge.radius;
         let c = nf.dot(ng);
         if !(1.0 + c > 1.0e-9) {
-            return Err(Refusal::invalid(
-                "SmBlendSetback: an edge's faces fold onto each other",
-            ));
+            return Err(Refusal::invalid("SmBlendSetback: an edge's faces fold onto each other"));
         }
         let sw = (nf + ng) * (s * r / (1.0 + c));
         let w = sqrt(0.5 * (1.0 + c));
@@ -182,11 +155,7 @@ pub fn model_rounds(
             weights: Some(&wts),
             uv_domain: None,
         })?;
-        surfaces.push(ModelRound {
-            index: i,
-            surface: Surface::from(surface),
-            end: setback,
-        });
+        surfaces.push(ModelRound { index: i, surface: Surface::from(surface), end: setback });
     }
     Ok(surfaces)
 }
@@ -217,31 +186,15 @@ impl Model<'_> {
 
     /// `model`: the model's fill at scale k, its probe at degree 9 (`probe`), or whether the
     /// fill itself is certified at some degree (`true`; [`Probe::certify_only`]).
-    fn run(
-        &self,
-        k: f64,
-        probe: Option<&mut Probe>,
-        work: &mut FillStats,
-    ) -> core::result::Result<bool, Refusal> {
+    fn run(&self, k: f64, probe: Option<&mut Probe>, work: &mut FillStats) -> core::result::Result<bool, Refusal> {
         let ks = self.at(k)?;
         let surfaces = model_rounds(self.faces, self.edges, &ks)?;
         let rounds: Vec<_> = surfaces.iter().map(ModelRound::round).collect();
         let tol = 1.0e-9 * (1.0 + k * self.size);
-        let mut as_fill = Probe {
-            fill: true,
-            certify_only: true,
-            ..Probe::default()
-        };
+        let mut as_fill = Probe { fill: true, certify_only: true, ..Probe::default() };
         let is_probe = probe.is_some();
         let mut stats = FillStats::default();
-        let result = fill_hole_probe(
-            self.kernel,
-            self.faces,
-            &rounds,
-            tol,
-            probe.unwrap_or(&mut as_fill),
-            &mut stats,
-        );
+        let result = fill_hole_probe(self.kernel, self.faces, &rounds, tol, probe.unwrap_or(&mut as_fill), &mut stats);
         work.solves = work.solves.saturating_add(stats.solves);
         work.qp_rows_built = work.qp_rows_built.saturating_add(stats.qp_rows_built);
         work.qp_peak_rows_held = work.qp_peak_rows_held.max(stats.qp_peak_rows_held);
@@ -303,18 +256,9 @@ fn certified_scale_on(
         size = smax(size, x.abs());
     }
     if most.is_some_and(|m| m.len() != setbacks.len()) {
-        return Err(Refusal::invalid(
-            "SmBlendSetback: one most setback per edge",
-        ));
+        return Err(Refusal::invalid("SmBlendSetback: one most setback per edge"));
     }
-    let ctx = Model {
-        kernel,
-        faces,
-        edges,
-        setbacks,
-        most,
-        size,
-    };
+    let ctx = Model { kernel, faces, edges, setbacks, most, size };
     // The search's attempts in rounds of `depth` steps: every index the next steps could ask,
     // whatever the verdicts, side by side, then the path the verdicts take (solidcore#3574).
     // An attempt reads only its index, so the path's attempts are the same on any number of
@@ -331,12 +275,7 @@ fn certified_scale_on(
     }
     let (scale, reason) = match search {
         Search::Done(1000) => (1.0, None),
-        Search::Done(0) => (
-            0.0,
-            Some(
-                "SmBlendSetback: no G1 fill is certified convex at the corner's setbacks up to twice them",
-            ),
-        ),
+        Search::Done(0) => (0.0, Some("SmBlendSetback: no G1 fill is certified convex at the corner's setbacks up to twice them")),
         Search::Done(hi) => (f64::from(hi) / 1000.0, None),
         _ => return Err(scale_search_ended()),
     };
@@ -388,11 +327,7 @@ impl Search {
             (Search::Bisect { lo, hi }, false) => ((lo + hi) / 2, hi),
             (Search::Done(i), _) => return Search::Done(i),
         };
-        if hi - lo > 1 {
-            Search::Bisect { lo, hi }
-        } else {
-            Search::Done(hi)
-        }
+        if hi - lo > 1 { Search::Bisect { lo, hi } } else { Search::Done(hi) }
     }
 }
 
@@ -429,24 +364,17 @@ impl Model<'_> {
     /// ([`Kernel::metadata_view`]) but the first, and the verdicts pick the path; the rest are
     /// dropped. Each attempt reads only its index, so the path is the same as one step at a
     /// time.
-    fn round(
-        &self,
-        search: Search,
-        depth: usize,
-    ) -> core::result::Result<(Vec<Attempt>, Search), Refusal> {
+    fn round(&self, search: Search, depth: usize) -> core::result::Result<(Vec<Attempt>, Search), Refusal> {
         // the steps' tree, breadth first: node k's verdicts lead to 2k + 1 (fails) and
         // 2k + 2 (certifies)
         let nodes = (1_usize << depth.max(1)) - 1;
         let mut tree: Vec<Search> = Vec::new();
         tree.push(search);
         while tree.len() < nodes {
-            let parent = *tree
-                .get((tree.len() - 1) / 2)
-                .ok_or_else(scale_search_ended)?;
+            let parent = *tree.get((tree.len() - 1) / 2).ok_or_else(scale_search_ended)?;
             tree.push(parent.next(tree.len() % 2 == 0));
         }
-        let mut done: Vec<Option<core::result::Result<Attempt, Refusal>>> =
-            (0..nodes).map(|_| None).collect();
+        let mut done: Vec<Option<core::result::Result<Attempt, Refusal>>> = (0..nodes).map(|_| None).collect();
         if nodes > 1 {
             self.try_beside(&tree, &mut done);
         }
@@ -468,51 +396,29 @@ impl Model<'_> {
 
     /// The attempts of `tree` (but its first, made on the path) on worker threads, into
     /// `done`; a worker that did not start or finish leaves its slot empty.
-    fn try_beside(
-        &self,
-        tree: &[Search],
-        done: &mut [Option<core::result::Result<Attempt, Refusal>>],
-    ) {
-        let (faces, edges, setbacks, most, size) =
-            (self.faces, self.edges, self.setbacks, self.most, self.size);
+    fn try_beside(&self, tree: &[Search], done: &mut [Option<core::result::Result<Attempt, Refusal>>]) {
+        let (faces, edges, setbacks, most, size) = (self.faces, self.edges, self.setbacks, self.most, self.size);
         let rest = tree.get(1..).unwrap_or(&[]);
-        let slots: Vec<Mutex<Option<core::result::Result<Attempt, Refusal>>>> =
-            rest.iter().map(|_| Mutex::new(None)).collect();
-        let kernels: Vec<Mutex<Option<Kernel>>> = rest
-            .iter()
-            .map(|_| Mutex::new(Some(self.kernel.metadata_view(&self.kernel.context))))
-            .collect();
+        let slots: Vec<Mutex<Option<core::result::Result<Attempt, Refusal>>>> = rest.iter().map(|_| Mutex::new(None)).collect();
+        let kernels: Vec<Mutex<Option<Kernel>>> = rest.iter().map(|_| Mutex::new(Some(self.kernel.metadata_view(&self.kernel.context)))).collect();
         // (each attempt but the first a copy of solidcore_par: a thread of its own where there
         // are threads, the browser's worker pool included)
         let one = |copy: usize| {
             let Some(i) = rest.get(copy).copied().and_then(Search::index) else {
                 return;
             };
-            let Some(kernel) = kernels
-                .get(copy)
-                .and_then(|k| k.lock().unwrap_or_else(PoisonError::into_inner).take())
-            else {
+            let Some(kernel) = kernels.get(copy).and_then(|k| k.lock().unwrap_or_else(PoisonError::into_inner).take()) else {
                 return;
             };
-            let model = Model {
-                kernel: &kernel,
-                faces,
-                edges,
-                setbacks,
-                most,
-                size,
-            };
+            let model = Model { kernel: &kernel, faces, edges, setbacks, most, size };
             let answer = model.attempt(i);
             if let Some(slot) = slots.get(copy) {
                 *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
             }
         };
         // the first on this thread meanwhile
-        let (first, _) = solidcore_par::run_beside("solidcore-setback", rest.len(), &one, || {
-            tree.first()
-                .and_then(|s| s.index())
-                .map(|i| self.attempt(i))
-        });
+        let (first, _) =
+            solidcore_par::run_beside("solidcore-setback", rest.len(), &one, || tree.first().and_then(|s| s.index()).map(|i| self.attempt(i)));
         if let (Some(first), Some(slot)) = (first, done.first_mut()) {
             *slot = Some(first);
         }
@@ -562,20 +468,9 @@ mod tests {
             xyz[(i + frame) % 3] = 1.0;
             Vec3::new(xyz[0], xyz[1], xyz[2])
         };
-        let faces = (0..3)
-            .map(|i| Face {
-                point: Point3::default(),
-                normal: unit(i) * if concave { 1.0 } else { -1.0 },
-                ..Face::default()
-            })
-            .collect();
-        let edges = (0..3)
-            .map(|i| Edge {
-                away: unit(i),
-                radius: radii[i],
-                faces: [(i + 1) % 3, (i + 2) % 3],
-            })
-            .collect();
+        let faces =
+            (0..3).map(|i| Face { point: Point3::default(), normal: unit(i) * if concave { 1.0 } else { -1.0 }, ..Face::default() }).collect();
+        let edges = (0..3).map(|i| Edge { away: unit(i), radius: radii[i], faces: [(i + 1) % 3, (i + 2) % 3] }).collect();
         (faces, edges)
     }
 
@@ -596,8 +491,7 @@ mod tests {
             let most = most.as_ref().map(<[_; 3]>::as_slice);
             let one = certified_scale_on(&kernel, &faces, &edges, &setbacks, most, 1).unwrap();
             for depth in 2..=MOST_ROUND_DEPTH {
-                let ahead =
-                    certified_scale_on(&kernel, &faces, &edges, &setbacks, most, depth).unwrap();
+                let ahead = certified_scale_on(&kernel, &faces, &edges, &setbacks, most, depth).unwrap();
                 assert_eq!(one, ahead, "{radii:?} {setbacks:?} depth {depth}");
                 assert_eq!(one.scale.to_bits(), ahead.scale.to_bits());
             }
@@ -610,12 +504,7 @@ mod tests {
     #[test]
     fn lower_degrees_beside_nine_are_the_degrees_one_at_a_time() {
         let kernel = Kernel::default();
-        for (radii, setbacks) in [
-            ([2.0, 3.0, 4.0], [4.5, 4.75, 6.0]),
-            ([2.0, 3.0, 4.0], [4.25; 3]),
-            ([5.0; 3], [8.0; 3]),
-            ([5.0; 3], [5.5; 3]),
-        ] {
+        for (radii, setbacks) in [([2.0, 3.0, 4.0], [4.5, 4.75, 6.0]), ([2.0, 3.0, 4.0], [4.25; 3]), ([5.0; 3], [8.0; 3]), ([5.0; 3], [5.5; 3])] {
             let (faces, edges) = corner(radii, 0, false);
             for k in [1.0, 1.03, 1.06, 1.11, 1.3, 2.0] {
                 let ks: Vec<f64> = setbacks.iter().map(|s| s * k).collect();
@@ -623,22 +512,12 @@ mod tests {
                 let rounds: Vec<_> = surfaces.iter().map(ModelRound::round).collect();
                 for certify_only in [false, true] {
                     let run = |lower_beside| {
-                        let mut probe = Probe {
-                            fill: true,
-                            certify_only,
-                            lower_beside,
-                            ..Probe::default()
-                        };
+                        let mut probe = Probe { fill: true, certify_only, lower_beside, ..Probe::default() };
                         let mut stats = FillStats::default();
-                        let made =
-                            fill_hole_probe(&kernel, &faces, &rounds, 1e-9, &mut probe, &mut stats);
+                        let made = fill_hole_probe(&kernel, &faces, &rounds, 1e-9, &mut probe, &mut stats);
                         (format!("{made:?}"), stats)
                     };
-                    assert_eq!(
-                        run(false),
-                        run(true),
-                        "{radii:?} {setbacks:?} at {k}, certify only {certify_only}"
-                    );
+                    assert_eq!(run(false), run(true), "{radii:?} {setbacks:?} at {k}, certify only {certify_only}");
                 }
             }
         }
@@ -653,13 +532,7 @@ mod tests {
         for (radii, setbacks, most, want, least_first) in [
             ([2.0, 3.0, 4.0], [4.5, 4.75, 6.0], None, 1.056, Some(35)),
             ([1.0, 1.5, 2.0], [2.25, 2.375, 3.0], None, 1.056, Some(35)),
-            (
-                [2.0, 3.0, 4.0],
-                [4.5, 4.75, 4.5],
-                Some([20.0, 20.0, 4.5]),
-                1.046,
-                Some(39),
-            ),
+            ([2.0, 3.0, 4.0], [4.5, 4.75, 4.5], Some([20.0, 20.0, 4.5]), 1.046, Some(39)),
             // Eight of its twelve attempts certify below degree 9, each solving degree 9 first,
             // one QP more: it solves fewer than least first's 34 only where degree 9 decides
             // at least three of its four failing attempts, so no bound.
@@ -667,31 +540,13 @@ mod tests {
             // One certifying attempt, one QP more than least first's 2 (its budget further on).
             ([5.0; 3], [8.0; 3], None, 1.0, None),
             // Every edge held at its original setback: no scale can certify.
-            (
-                [2.0, 3.0, 4.0],
-                [4.5, 4.75, 6.0],
-                Some([4.5, 4.75, 6.0]),
-                0.0,
-                Some(10),
-            ),
+            ([2.0, 3.0, 4.0], [4.5, 4.75, 6.0], Some([4.5, 4.75, 6.0]), 0.0, Some(10)),
         ] {
             let (faces, edges) = corner(radii, 0, false);
-            let result = certified_scale(
-                &kernel,
-                &faces,
-                &edges,
-                &setbacks,
-                most.as_ref().map(<[_; 3]>::as_slice),
-            )
-            .unwrap();
+            let result = certified_scale(&kernel, &faces, &edges, &setbacks, most.as_ref().map(<[_; 3]>::as_slice)).unwrap();
             println!(
                 "scale {} attempts {} solves {} rows {} held {} steps {}",
-                result.scale,
-                result.attempts,
-                result.solves,
-                result.qp_rows_built,
-                result.qp_peak_rows_held,
-                result.qp_steps
+                result.scale, result.attempts, result.solves, result.qp_rows_built, result.qp_peak_rows_held, result.qp_steps
             );
             assert_eq!(result.scale, want);
             assert!(result.attempts <= 12);
@@ -769,10 +624,7 @@ mod tests {
             let tol = 1.0e-9 * (1.0 + k * model.size);
             let mut own = FillStats::default();
             let fill = fill_hole_counted(&kernel, &faces, &rounds, 1, tol, true, &mut own);
-            println!(
-                "scale {k} search solves {} steps {} own solves {} steps {}",
-                search.solves, search.qp_steps, own.solves, own.qp_steps
-            );
+            println!("scale {k} search solves {} steps {} own solves {} steps {}", search.solves, search.qp_steps, own.solves, own.qp_steps);
             assert_eq!(fill.is_ok(), certifies, "scale {k}");
             if certifies {
                 // the attempt asks only whether a degree certifies (`Probe::certify_only`):
@@ -804,13 +656,7 @@ mod tests {
             for (radii, setbacks, most, want, concave) in [
                 ([2.0, 3.0, 4.0], [4.5, 4.75, 6.0], None, 1056, false),
                 ([1.0, 1.5, 2.0], [2.25, 2.375, 3.0], None, 1056, true),
-                (
-                    [2.0, 3.0, 4.0],
-                    [4.5, 4.75, 4.5],
-                    Some([20.0, 20.0, 4.5]),
-                    1046,
-                    false,
-                ),
+                ([2.0, 3.0, 4.0], [4.5, 4.75, 4.5], Some([20.0, 20.0, 4.5]), 1046, false),
                 ([2.0, 3.0, 4.0], [4.25; 3], None, 1110, false),
                 ([5.0; 3], [8.0; 3], None, 1000, false),
                 ([3.0; 3], [4.5; 3], None, 1000, false),
@@ -837,11 +683,7 @@ mod tests {
                 grid.dedup();
                 for i in grid {
                     let mut solves = FillStats::default();
-                    assert_eq!(
-                        model.run(f64::from(i) / 1000.0, None, &mut solves).unwrap(),
-                        i >= want,
-                        "corner {corners} grid {i}"
-                    );
+                    assert_eq!(model.run(f64::from(i) / 1000.0, None, &mut solves).unwrap(), i >= want, "corner {corners} grid {i}");
                 }
                 corners += 1;
             }

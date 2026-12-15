@@ -46,9 +46,7 @@ pub struct Band(kernel::Band);
 impl Band {
     /// Allocate a bounded matrix.
     pub fn new(n: usize, bw: usize) -> Result<Self, Failure> {
-        kernel::Band::new(n, bw)
-            .map(Self)
-            .map_err(|error| classify(&error))
+        kernel::Band::new(n, bw).map(Self).map_err(|error| classify(&error))
     }
     /// Add an upper-half entry; mirrored lower entries are ignored.
     pub fn add(&mut self, r: usize, s: usize, v: f64) {
@@ -60,10 +58,7 @@ impl Band {
     }
     /// Right-looking factorization, kept for several right-hand sides.
     pub fn factor_rows(self) -> Result<Factor, Failure> {
-        self.0
-            .factor_rows()
-            .map(Factor)
-            .map_err(|error| classify(&error))
+        self.0.factor_rows().map(Factor).map_err(|error| classify(&error))
     }
 }
 /// Opaque Cholesky factor of a band.
@@ -79,15 +74,11 @@ pub struct Normal(kernel::Normal);
 impl Normal {
     /// Choose the unchanged bandwidth-based representation.
     pub fn new(n: usize, bw: usize) -> Result<Self, Failure> {
-        kernel::Normal::new(n, bw)
-            .map(Self)
-            .map_err(|error| classify(&error))
+        kernel::Normal::new(n, bw).map(Self).map_err(|error| classify(&error))
     }
     /// Retain scalar coordinate owners for the ordered Schur reduction.
     pub fn blocks(owner: Vec<Option<usize>>) -> Result<Self, Failure> {
-        kernel::Normal::blocks(owner)
-            .map(Self)
-            .map_err(|error| classify(&error))
+        kernel::Normal::blocks(owner).map(Self).map_err(|error| classify(&error))
     }
     /// Add a matrix entry; callers provide both symmetric halves.
     pub fn add(&mut self, r: usize, s: usize, v: f64) {

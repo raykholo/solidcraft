@@ -235,11 +235,7 @@ pub fn arcs_between(a0: f64, a1: f64) -> Option<Arcs> {
         pts.push(([mid[0] / w, mid[1] / w], w));
         pts.push((at(start + phi), 1.0));
         let end = (k + 1) as f64;
-        knots.extend(if k + 1 < n {
-            vec![end; 2]
-        } else {
-            vec![end; 3]
-        });
+        knots.extend(if k + 1 < n { vec![end; 2] } else { vec![end; 3] });
     }
     Some((knots, pts))
 }
@@ -251,9 +247,7 @@ fn face_arcs(a: [f64; 2], reach: f64, own: bool) -> Option<(Arcs, [f64; 2])> {
     if own && a[1] - a[0] < TAU * (1.0 - 1e-9) {
         // Past each end by `reach` (while that stays short of a turn): the face's boundary, which
         // lies off the surface by as much, then stays on the form.
-        let pad = reach
-            .max(0.0)
-            .min(0.25 * (TAU * (1.0 - 1e-9) - (a[1] - a[0])));
+        let pad = reach.max(0.0).min(0.25 * (TAU * (1.0 - 1e-9) - (a[1] - a[0])));
         let (a0, a1) = (a[0] - pad, a[1] + pad);
         let made = arcs_between(a0, a1)?;
         let n = made.0.last().copied()?;
@@ -286,11 +280,7 @@ pub fn arcs(q0: f64, n: usize) -> Arcs {
         }
         pts.push(([p[0] + r[0], p[1] + r[1]], FRAC_1_SQRT_2));
         pts.push((r, 1.0));
-        knots.extend(if k + 1 < n {
-            vec![q + 1.0; 2]
-        } else {
-            vec![q + 1.0; 3]
-        });
+        knots.extend(if k + 1 < n { vec![q + 1.0; 2] } else { vec![q + 1.0; 3] });
     }
     (knots, pts)
 }
@@ -338,10 +328,7 @@ pub fn conic(frame: &Axes, [rx, ry]: [f64; 2], t: [f64; 2]) -> Option<(RationalC
         5 => cut_to(&whole, on).unwrap_or(whole),
         _ => whole,
     };
-    let homogeneous = pts
-        .iter()
-        .map(|([c, s], w)| hom(o + x * (rx * c) + y * (ry * s), *w))
-        .collect();
+    let homogeneous = pts.iter().map(|([c, s], w)| hom(o + x * (rx * c) + y * (ry * s), *w)).collect();
     Some((RationalCurve { knots, homogeneous }, on))
 }
 
@@ -363,21 +350,9 @@ pub fn cut_to((knots, pts): &Arcs, [s0, s1]: [f64; 2]) -> Option<Arcs> {
         let [([x0, y0], w0), ([x1, y1], w1), ([x2, y2], w2)] = arc else {
             return None;
         };
-        let (c0, c1, c2) = (
-            (1.0 - u) * (1.0 - v) * w0,
-            ((1.0 - u) * v + u * (1.0 - v)) * w1,
-            u * v * w2,
-        );
+        let (c0, c1, c2) = ((1.0 - u) * (1.0 - v) * w0, ((1.0 - u) * v + u * (1.0 - v)) * w1, u * v * w2);
         let w = c0 + c1 + c2;
-        (w > 0.0).then(|| {
-            (
-                [
-                    (c0 * x0 + c1 * x1 + c2 * x2) / w,
-                    (c0 * y0 + c1 * y1 + c2 * y2) / w,
-                ],
-                w,
-            )
-        })
+        (w > 0.0).then(|| ([(c0 * x0 + c1 * x1 + c2 * x2) / w, (c0 * y0 + c1 * y1 + c2 * y2) / w], w))
     };
     let (start, end) = (pts.get(..3)?, pts.get(n - 3..)?);
     let head = [blossom(start, a, a)?, blossom(start, a, 1.0)?];
@@ -396,11 +371,7 @@ pub fn cut_to((knots, pts): &Arcs, [s0, s1]: [f64; 2]) -> Option<Arcs> {
 pub fn reaches(s: &Round, v: [f64; 2], tolerance: f64) -> (f64, f64) {
     // The angle `tolerance` makes on a circle of `radius`.
     let reach = |radius: f64| {
-        if tolerance > 0.0 && radius > 0.0 && radius.is_finite() {
-            tolerance / radius
-        } else {
-            0.0
-        }
+        if tolerance > 0.0 && radius > 0.0 && radius.is_finite() { tolerance / radius } else { 0.0 }
     };
     let across = match s {
         Round::Sphere { radius } => reach(radius.abs()),
@@ -416,20 +387,11 @@ pub fn reaches(s: &Round, v: [f64; 2], tolerance: f64) -> (f64, f64) {
 pub fn widest_radius(s: &Round, v: [f64; 2]) -> f64 {
     match s {
         Round::Cylinder { radius } | Round::Sphere { radius } => radius.abs(),
-        Round::Cone {
-            radius_at_origin,
-            half_angle,
-        } => {
+        Round::Cone { radius_at_origin, half_angle } => {
             let slope = det::tan(*half_angle);
-            v.iter()
-                .map(|h| (radius_at_origin + h * slope).abs())
-                .fold(0.0, f64::max)
+            v.iter().map(|h| (radius_at_origin + h * slope).abs()).fold(0.0, f64::max)
         }
-        Round::Torus {
-            major_radius,
-            minor_radius,
-            ..
-        } => major_radius.abs() + minor_radius.abs(),
+        Round::Torus { major_radius, minor_radius, .. } => major_radius.abs() + minor_radius.abs(),
     }
 }
 
@@ -458,11 +420,7 @@ pub fn widest_radius(s: &Round, v: [f64; 2]) -> f64 {
 #[must_use]
 pub fn turn_quarters(s: &Round, [u, v]: [[f64; 2]; 2], tolerance: f64) -> Option<usize> {
     let whole = u[1] - u[0] >= TAU * (1.0 - 1e-9);
-    let reach = if whole {
-        0.0
-    } else {
-        reaches(s, v, tolerance).0
-    };
+    let reach = if whole { 0.0 } else { reaches(s, v, tolerance).0 };
     let (q0, n) = quarters(u, reach)?;
     if whole || n != 4 {
         return Some(n);
@@ -480,13 +438,7 @@ pub fn turn_quarters(s: &Round, [u, v]: [[f64; 2]; 2], tolerance: f64) -> Option
             2.0 * widest * det::sin(0.5 * off.abs()) <= POLE
         }
     };
-    Some(
-        if off_seam(u[0], q0, -1.0) || off_seam(u[1], q0 + 4.0, 1.0) {
-            5
-        } else {
-            4
-        },
-    )
+    Some(if off_seam(u[0], q0, -1.0) || off_seam(u[1], q0 + 4.0, 1.0) { 5 } else { 4 })
 }
 
 /// `frame` turned by `angle` about its own axis (its x and y axes turned right-handed about z): a
@@ -529,11 +481,7 @@ pub fn tube_quarters(s: &Round, [_, v]: [[f64; 2]; 2], tolerance: f64) -> Option
 #[must_use]
 pub fn tube_start_turned(tube_start: f64, angle: f64) -> f64 {
     let start = tube_start + angle;
-    if start.abs() > TAU {
-        start % TAU
-    } else {
-        start
-    }
+    if start.abs() > TAU { start % TAU } else { start }
 }
 
 /// The NURBS form of a face of `s` on `frame` over `[u, v]` (its parameters: angles, and the
@@ -553,20 +501,12 @@ pub fn tube_start_turned(tube_start: f64, angle: f64) -> f64 {
 ///
 /// `None` for a domain of more than one turn or a frame without axes.
 #[must_use]
-pub fn round_form(
-    s: &Round,
-    frame: &Axes,
-    [u, v]: [[f64; 2]; 2],
-    tolerance: f64,
-    own: bool,
-) -> Option<(RationalSurface, [[f64; 2]; 2])> {
+pub fn round_form(s: &Round, frame: &Axes, [u, v]: [[f64; 2]; 2], tolerance: f64, own: bool) -> Option<(RationalSurface, [[f64; 2]; 2])> {
     let (reach_u, reach_v) = reaches(s, v, tolerance);
     let ((u_knots, ring), fu) = face_arcs(u, reach_u, own)?;
     // The ring of arcs times a profile `(control, weight)` mapped to (radial, axial) about the
     // frame: a rational tensor product, its weights the products.
-    let net = |profile: &[([f64; 2], f64)],
-               at: &dyn Fn([f64; 2]) -> (f64, f64)|
-     -> Option<Vec<Vec<[f64; 4]>>> {
+    let net = |profile: &[([f64; 2], f64)], at: &dyn Fn([f64; 2]) -> (f64, f64)| -> Option<Vec<Vec<[f64; 4]>>> {
         let (o, x, y, z) = axes(frame)?;
         Some(
             ring.iter()
@@ -587,65 +527,25 @@ pub fn round_form(
     match *s {
         Round::Cylinder { radius } => {
             let homogeneous = net(&line, &|[h, _]| (radius, h))?;
-            Some((
-                RationalSurface {
-                    u_knots,
-                    v_knots: vec![v[0], v[0], v[1], v[1]],
-                    homogeneous,
-                },
-                [fu, v],
-            ))
+            Some((RationalSurface { u_knots, v_knots: vec![v[0], v[0], v[1], v[1]], homogeneous }, [fu, v]))
         }
-        Round::Cone {
-            radius_at_origin,
-            half_angle,
-        } => {
+        Round::Cone { radius_at_origin, half_angle } => {
             let slope = det::tan(half_angle);
             let homogeneous = net(&line, &|[h, _]| (radius_at_origin + h * slope, h))?;
-            Some((
-                RationalSurface {
-                    u_knots,
-                    v_knots: vec![v[0], v[0], v[1], v[1]],
-                    homogeneous,
-                },
-                [fu, v],
-            ))
+            Some((RationalSurface { u_knots, v_knots: vec![v[0], v[0], v[1], v[1]], homogeneous }, [fu, v]))
         }
         Round::Sphere { radius } => {
             let vgrid = quarters(v, reach_v)?;
             let (v_knots, meridian) = arcs(vgrid.0, vgrid.1);
             let homogeneous = net(&meridian, &|[c, s]| (radius * c, radius * s))?;
-            Some((
-                RationalSurface {
-                    u_knots,
-                    v_knots,
-                    homogeneous,
-                },
-                [fu, params(v, vgrid)],
-            ))
+            Some((RationalSurface { u_knots, v_knots, homogeneous }, [fu, params(v, vgrid)]))
         }
-        Round::Torus {
-            major_radius,
-            minor_radius,
-            tube_start,
-        } => {
+        Round::Torus { major_radius, minor_radius, tube_start } => {
             let ((v_knots, tube), fv) = face_arcs(v, reach_v, own)?;
             // The tube's arcs turned on by its start (a rotation of the control points, exact).
             let (ts, tc) = det::sin_cos(tube_start);
-            let homogeneous = net(&tube, &|[c, s]| {
-                (
-                    major_radius + minor_radius * (c * tc - s * ts),
-                    minor_radius * (s * tc + c * ts),
-                )
-            })?;
-            Some((
-                RationalSurface {
-                    u_knots,
-                    v_knots,
-                    homogeneous,
-                },
-                [fu, fv],
-            ))
+            let homogeneous = net(&tube, &|[c, s]| (major_radius + minor_radius * (c * tc - s * ts), minor_radius * (s * tc + c * ts)))?;
+            Some((RationalSurface { u_knots, v_knots, homogeneous }, [fu, fv]))
         }
     }
 }
@@ -695,38 +595,17 @@ pub fn revolution_form(
     if forward {
         // u the profile, v the angle: the net turned over.
         let n = net.first()?.len();
-        let t: Vec<Vec<[f64; 4]>> = (0..n)
-            .map(|j| net.iter().filter_map(|r| r.get(j).copied()).collect())
-            .collect();
-        Some((
-            RationalSurface {
-                u_knots: p_knots,
-                v_knots: a_knots,
-                homogeneous: t,
-            },
-            [profile_domain, fa],
-        ))
+        let t: Vec<Vec<[f64; 4]>> = (0..n).map(|j| net.iter().filter_map(|r| r.get(j).copied()).collect()).collect();
+        Some((RationalSurface { u_knots: p_knots, v_knots: a_knots, homogeneous: t }, [profile_domain, fa]))
     } else {
-        Some((
-            RationalSurface {
-                u_knots: a_knots,
-                v_knots: p_knots,
-                homogeneous: net,
-            },
-            [fa, profile_domain],
-        ))
+        Some((RationalSurface { u_knots: a_knots, v_knots: p_knots, homogeneous: net }, [fa, profile_domain]))
     }
 }
 
 /// The frame of a placed revolution ([`revolution_form`]): its axis, angle zero at its profile's
 /// first control point off the axis, placed by `matrix`. `None` for a profile on the axis.
 #[must_use]
-pub fn revolution_frame(
-    profile: &[[f64; 4]],
-    origin: [f64; 3],
-    axis: [f64; 3],
-    matrix: &[[f64; 4]; 4],
-) -> Option<Axes> {
+pub fn revolution_frame(profile: &[[f64; 4]], origin: [f64; 3], axis: [f64; 3], matrix: &[[f64; 4]; 4]) -> Option<Axes> {
     let (o, x, y, _) = revolution_axes(profile, origin, axis)?;
     let m = |p: Vec3| affine(matrix, p);
     let (mo, mx, my) = (m(o), m(o + x) - m(o), m(o + y) - m(o));
@@ -747,11 +626,7 @@ fn affine(matrix: &[[f64; 4]; 4], p: Vec3) -> Vec3 {
 /// evaluator builds a placed revolution's frame here too, so the app's forms and the kernel's
 /// start the revolution at the same point and angle.
 #[must_use]
-pub fn revolution_axes_of(
-    h: &[[f64; 4]],
-    origin: [f64; 3],
-    axis: [f64; 3],
-) -> Option<[[f64; 3]; 4]> {
+pub fn revolution_axes_of(h: &[[f64; 4]], origin: [f64; 3], axis: [f64; 3]) -> Option<[[f64; 3]; 4]> {
     let (o, x, y, k) = revolution_axes(h, origin, axis)?;
     Some([arr(o), arr(x), arr(y), arr(k)])
 }
@@ -767,11 +642,7 @@ pub fn revolution_axes_of(
 /// 1e-12, and every ring is pushed off the axis by that lean times the distance along it,
 /// leaving the poles a small circle. Moving the point along the axis changes nothing else: each
 /// control point keeps its height along the axis and its radial part.
-fn revolution_axes(
-    h: &[[f64; 4]],
-    origin: [f64; 3],
-    axis: [f64; 3],
-) -> Option<(Vec3, Vec3, Vec3, Vec3)> {
+fn revolution_axes(h: &[[f64; 4]], origin: [f64; 3], axis: [f64; 3]) -> Option<(Vec3, Vec3, Vec3, Vec3)> {
     let (o, k) = (v3(origin), v3(axis).normalized()?);
     let point = |h: &[f64; 4]| Vec3::new(h[0] / h[3], h[1] / h[3], h[2] / h[3]);
     let along = h.first().map_or(0.0, |h| (point(h) - o).dot(k));
@@ -779,11 +650,7 @@ fn revolution_axes(
     let x = h.iter().find_map(|h| {
         let d = point(h) - o;
         let r = d - k * d.dot(k);
-        if r.len() > 1e-12 * (1.0 + d.len()) {
-            (r - k * r.dot(k)).normalized()
-        } else {
-            None
-        }
+        if r.len() > 1e-12 * (1.0 + d.len()) { (r - k * r.dot(k)).normalized() } else { None }
     })?;
     Some((o, x, k.cross(x), k))
 }
@@ -793,12 +660,7 @@ fn revolution_axes(
 /// its interval `[t0, t1]` shifted to match, so its form lies on `frame`'s quarter grid. `None`
 /// when the circle is not about `frame`'s axis (centre on it, normal along it, within `tol`).
 #[must_use]
-pub fn circle_on_frame(
-    own: &Axes,
-    [t0, t1]: [f64; 2],
-    frame: &Axes,
-    tol: f64,
-) -> Option<(Axes, [f64; 2])> {
+pub fn circle_on_frame(own: &Axes, [t0, t1]: [f64; 2], frame: &Axes, tol: f64) -> Option<(Axes, [f64; 2])> {
     let (o, x, _, z) = axes(own)?;
     let (fo, fx, _, fz) = axes(frame)?;
     let d = o - fo;
@@ -830,24 +692,14 @@ pub struct Torus {
 /// direction), and its interval shifted to match, so its form lies on the torus's quarter grid
 /// along the tube. `None` for another circle.
 #[must_use]
-pub fn circle_on_tube(
-    own: &Axes,
-    radius: f64,
-    [t0, t1]: [f64; 2],
-    torus: &Torus,
-    tol: f64,
-) -> Option<(Axes, [f64; 2])> {
+pub fn circle_on_tube(own: &Axes, radius: f64, [t0, t1]: [f64; 2], torus: &Torus, tol: f64) -> Option<(Axes, [f64; 2])> {
     let (o, x, _, z) = axes(own)?;
     let (fo, _, _, fz) = axes(&torus.frame)?;
     // The ring's direction at the circle's centre, and the centre on the ring.
     let d = o - fo;
     let radial = (d - fz * d.dot(fz)).normalized()?;
     let on_ring = (o - (fo + radial * torus.major_radius)).len() <= tol;
-    if !(on_ring
-        && (radius - torus.minor_radius).abs() <= tol
-        && z.dot(fz).abs() <= 1e-9
-        && z.dot(radial).abs() <= 1e-9)
-    {
+    if !(on_ring && (radius - torus.minor_radius).abs() <= tol && z.dot(fz).abs() <= 1e-9 && z.dot(radial).abs() <= 1e-9) {
         return None;
     }
     let (s, cs) = det::sin_cos(torus.tube_start);
@@ -862,14 +714,7 @@ pub fn circle_on_tube(
 /// tube start ([`circle_on_tube`]) differ by whole quarters to rounding, so its form and both
 /// faces' lie on one grid. `None` when it is not such a circle.
 #[must_use]
-pub fn circle_tube_on_grid(
-    own: &Axes,
-    radius: f64,
-    interval: [f64; 2],
-    frame: &Axes,
-    torus: &Torus,
-    tol: f64,
-) -> Option<bool> {
+pub fn circle_tube_on_grid(own: &Axes, radius: f64, interval: [f64; 2], frame: &Axes, torus: &Torus, tol: f64) -> Option<bool> {
     let (a, _) = circle_on_frame(own, interval, frame, tol)?;
     let (b, _) = circle_on_tube(own, radius, interval, torus, tol)?;
     let (_, ax, _, _) = axes(&a)?;
@@ -904,74 +749,26 @@ mod tests {
         let pole = 2. * det::asin(1e-6 / 20.);
         for (u, tol, quarters, what) in [
             ([0., sweep], 1e-7, 4, "on the line"),
-            (
-                [-1e-14, -1e-14 + sweep],
-                1e-7,
-                4,
-                "a rounding before the line",
-            ),
+            ([-1e-14, -1e-14 + sweep], 1e-7, 4, "a rounding before the line"),
             ([1e-14, 1e-14 + sweep], 1e-7, 4, "a rounding after the line"),
             ([1e-10, 1e-10 + sweep], 1e-7, 5, "1e-10 after the line"),
             ([-1e-10, -1e-10 + sweep], 1e-7, 5, "1e-10 before the line"),
             ([-5e-9, -5e-9 + sweep], 1e-7, 5, "5e-9 before the line"),
-            (
-                [-3e-8, -3e-8 + sweep],
-                1e-7,
-                5,
-                "past the reach before the line",
-            ),
-            (
-                [TAU / 12., TAU + 1e-10],
-                1e-7,
-                5,
-                "ending 1e-10 past the line",
-            ),
+            ([-3e-8, -3e-8 + sweep], 1e-7, 5, "past the reach before the line"),
+            ([TAU / 12., TAU + 1e-10], 1e-7, 5, "ending 1e-10 past the line"),
             ([-1e-10, -1e-10 + short], 1e-7, 3, "three quarters"),
-            (
-                [-pole / 2., -pole / 2. + sweep],
-                0.02,
-                5,
-                "a pole's sliver before the line",
-            ),
-            (
-                [-2. * pole, -2. * pole + sweep],
-                0.02,
-                4,
-                "twice a pole's sliver before the line",
-            ),
+            ([-pole / 2., -pole / 2. + sweep], 0.02, 5, "a pole's sliver before the line"),
+            ([-2. * pole, -2. * pole + sweep], 0.02, 4, "twice a pole's sliver before the line"),
             ([-1e-4, -1e-4 + sweep], 0.02, 4, "1e-4 before the line"),
-            (
-                [TAU / 12., TAU + 1e-4],
-                0.02,
-                4,
-                "ending 1e-4 past the line",
-            ),
+            ([TAU / 12., TAU + 1e-4], 0.02, 4, "ending 1e-4 past the line"),
             ([1e-4, 1e-4 + sweep], 0.02, 5, "1e-4 after the line"),
-            (
-                [1e-10, 1e-10 + sweep],
-                0.,
-                4,
-                "1e-10 after the line, no tolerance",
-            ),
-            (
-                [-1e-10, -1e-10 + sweep],
-                0.,
-                5,
-                "1e-10 before the line, no tolerance",
-            ),
+            ([1e-10, 1e-10 + sweep], 0., 4, "1e-10 after the line, no tolerance"),
+            ([-1e-10, -1e-10 + sweep], 0., 5, "1e-10 before the line, no tolerance"),
         ] {
-            assert_eq!(
-                turn_quarters(&cylinder, [u, v], tol),
-                Some(quarters),
-                "{what}: {u:?}"
-            );
+            assert_eq!(turn_quarters(&cylinder, [u, v], tol), Some(quarters), "{what}: {u:?}");
             // Turned to start on the line, it needs four.
             if quarters == 5 {
-                assert_eq!(
-                    turn_quarters(&cylinder, [[0., u[1] - u[0]], v], tol),
-                    Some(4),
-                    "{what} turned: {u:?}"
-                );
+                assert_eq!(turn_quarters(&cylinder, [[0., u[1] - u[0]], v], tol), Some(4), "{what} turned: {u:?}");
             }
         }
     }
@@ -990,13 +787,7 @@ mod tests {
         let e = Vec3::new(2.0, 1.0, -2.0) * (1.0 / 3.0);
         let c = Vec3::new(1e5, -2e5, 5e4);
         let w = FRAC_1_SQRT_2;
-        let meridian = [
-            (0.0, -1.0, 1.0),
-            (1.0, -1.0, w),
-            (1.0, 0.0, 1.0),
-            (1.0, 1.0, w),
-            (0.0, 1.0, 1.0),
-        ];
+        let meridian = [(0.0, -1.0, 1.0), (1.0, -1.0, w), (1.0, 0.0, 1.0), (1.0, 1.0, w), (0.0, 1.0, 1.0)];
         let profile: Vec<[f64; 4]> = meridian
             .iter()
             .map(|&(a, z, wt)| {
@@ -1008,24 +799,12 @@ mod tests {
         let [o, x, y, axis] = revolution_axes_of(&profile, arr(origin), arr(k)).unwrap();
         let (o, x, y, axis) = (v3(o), v3(x), v3(y), v3(axis));
         let south = c - k * 12.5;
-        assert!(
-            (o - south).len() < 1e-9,
-            "frame point {o:?} against the south pole {south:?}"
-        );
-        assert!(
-            x.dot(axis).abs() <= 4.0 * f64::EPSILON,
-            "x leans along the axis by {}",
-            x.dot(axis)
-        );
+        assert!((o - south).len() < 1e-9, "frame point {o:?} against the south pole {south:?}");
+        assert!(x.dot(axis).abs() <= 4.0 * f64::EPSILON, "x leans along the axis by {}", x.dot(axis));
         assert!((x - e).len() < 1e-9, "x {x:?} against {e:?}");
         assert!((y - axis.cross(x)).len() < 1e-15);
         // The app's frame of the same record, placed by the identity, is this frame.
-        let identity = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
+        let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
         let [fo, fx, _] = revolution_frame(&profile, arr(origin), arr(k), &identity).unwrap();
         assert!((v3(fo) - o).len() < 1e-9 && (v3(fx) - x).len() < 1e-9);
     }

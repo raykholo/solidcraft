@@ -11,18 +11,15 @@
 use std::fmt::Write as _;
 
 use super::{
-    BodyKind, Colour, Definition, Frame, Instance, Item, ItemKind, Link, MAX_ASSEMBLY_DEPTH,
-    MAX_VISITS, Operator, Product, ProductStructure, Representation, RepresentationMap, Side,
-    StyledItem, SurfaceStyle, Transformation, read,
+    BodyKind, Colour, Definition, Frame, Instance, Item, ItemKind, Link, MAX_ASSEMBLY_DEPTH, MAX_VISITS, Operator, Product, ProductStructure,
+    Representation, RepresentationMap, Side, StyledItem, SurfaceStyle, Transformation, read,
 };
 use crate::step::geom::Placement;
 use crate::step::p21::{self, Exchange};
 use crate::step::units::{Context, Units};
 
 fn file(data: &str) -> Exchange {
-    let t = format!(
-        "ISO-10303-21;\nHEADER;FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
-    );
+    let t = format!("ISO-10303-21;\nHEADER;FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n");
     match p21::parse(&t) {
         Ok(ex) if ex.duplicates.is_empty() => ex,
         Ok(ex) => panic!("ids defined twice: {:?}\n{t}", ex.duplicates),
@@ -82,27 +79,15 @@ fn product(pd: u64, name: &str) -> String {
 }
 
 fn mm(len: f64) -> Context {
-    Context {
-        units: Units { len, ang: 1.0 },
-        uncertainty: Some(1.0E-6 * len),
-    }
+    Context { units: Units { len, ang: 1.0 }, uncertainty: Some(1.0E-6 * len) }
 }
 
 fn product_of(entity: u64, name: &str) -> Product {
-    Product {
-        entity,
-        id: name.into(),
-        name: name.into(),
-        description: String::new(),
-    }
+    Product { entity, id: name.into(), name: name.into(), description: String::new() }
 }
 
 fn placement(origin: [f64; 3], axis: Option<[f64; 3]>, ref_direction: Option<[f64; 3]>) -> Frame {
-    Frame::Placement(Placement {
-        origin,
-        axis,
-        ref_direction,
-    })
+    Frame::Placement(Placement { origin, axis, ref_direction })
 }
 
 /// A part in inches with a colour: SolidCraft's `hand_written_part_in_inches_with_colour`. The
@@ -118,41 +103,20 @@ fn a_part() {
     t += "#60=ADVANCED_BREP_SHAPE_REPRESENTATION('brep',(#101,#65),#20);\n#61=SHAPE_DEFINITION_REPRESENTATION(#54,#62);\n#62=SHAPE_REPRESENTATION('',(),#20);\n#63=SHAPE_REPRESENTATION_RELATIONSHIP('','',#62,#60);\n";
     t += "#65=AXIS2_PLACEMENT_3D('',#66,$,$);\n#66=CARTESIAN_POINT('',(0.,0.,0.));\n";
     t += "#70=STYLED_ITEM('',(#71),#101);\n#71=PRESENTATION_STYLE_ASSIGNMENT((#72));\n#72=SURFACE_STYLE_USAGE(.BOTH.,#73);\n#73=SURFACE_SIDE_STYLE('',(#74));\n#74=SURFACE_STYLE_FILL_AREA(#75);\n#75=FILL_AREA_STYLE('',(#76));\n#76=FILL_AREA_STYLE_COLOUR('',#77);\n#77=COLOUR_RGB('',1.,0.5,0.);\n";
-    let inch = Context {
-        units: Units {
-            len: 25.4 * 1.0,
-            ang: 1.0,
-        },
-        uncertainty: Some(1.0E-6 * (25.4 * 1.0)),
-    };
+    let inch = Context { units: Units { len: 25.4 * 1.0, ang: 1.0 }, uncertainty: Some(1.0E-6 * (25.4 * 1.0)) };
     assert_eq!(
         structure(&t),
         ProductStructure {
             products: vec![product_of(51, "Widget")],
-            definitions: vec![Definition {
-                entity: 50,
-                id: "design".into(),
-                description: String::new(),
-                formation: 53,
-                product: 0,
-                shapes: vec![1],
-            }],
+            definitions: vec![Definition { entity: 50, id: "design".into(), description: String::new(), formation: 53, product: 0, shapes: vec![1] }],
             representations: vec![
                 Representation {
                     entity: 60,
                     kind: "ADVANCED_BREP_SHAPE_REPRESENTATION".into(),
                     name: "brep".into(),
                     items: vec![
-                        Item {
-                            entity: 101,
-                            name: "Cube".into(),
-                            kind: ItemKind::Body(BodyKind::ManifoldSolidBrep),
-                        },
-                        Item {
-                            entity: 65,
-                            name: String::new(),
-                            kind: ItemKind::Other("AXIS2_PLACEMENT_3D".into()),
-                        },
+                        Item { entity: 101, name: "Cube".into(), kind: ItemKind::Body(BodyKind::ManifoldSolidBrep) },
+                        Item { entity: 65, name: String::new(), kind: ItemKind::Other("AXIS2_PLACEMENT_3D".into()) },
                     ],
                     context: Some(20),
                     units: inch,
@@ -167,12 +131,7 @@ fn a_part() {
                 },
             ],
             maps: Vec::new(),
-            links: vec![Link {
-                entity: 63,
-                rep_1: 1,
-                rep_2: 0,
-                transformation: None,
-            }],
+            links: vec![Link { entity: 63, rep_1: 1, rep_2: 0, transformation: None }],
             occurrences: Vec::new(),
             roots: vec![0],
             styles: vec![StyledItem {
@@ -182,10 +141,7 @@ fn a_part() {
                 overrides: None,
                 surface: vec![SurfaceStyle {
                     side: Side::Both,
-                    fill: Some(Colour::Rgb {
-                        name: String::new(),
-                        rgb: [1.0, 0.5, 0.0],
-                    }),
+                    fill: Some(Colour::Rgb { name: String::new(), rgb: [1.0, 0.5, 0.0] }),
                     rendering: None,
                     transparency: None,
                 }],
@@ -202,10 +158,7 @@ fn a_loose_solid() {
     t += &context(20, MM);
     t += "#60=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#101),#20);\n";
     let s = structure(&t);
-    assert_eq!(
-        (s.products.len(), s.definitions.len(), s.roots.len()),
-        (0, 0, 0)
-    );
+    assert_eq!((s.products.len(), s.definitions.len(), s.roots.len()), (0, 0, 0));
     assert_eq!(s.representations.len(), 1);
     assert_eq!(s.representations[0].entity, 60);
     assert_eq!(s.representations[0].units, mm(1e-3 * 1000.0));
@@ -214,14 +167,7 @@ fn a_loose_solid() {
 /// The occurrence `#n` of `child` in `parent` placed by an `ITEM_DEFINED_TRANSFORMATION` of
 /// `item_1` (in `rep_1`) onto `item_2` (in `rep_2`): NAUO #n, its PDS #n+1, the transformation
 /// #n+2, the relationship #n+3, the CDSR #n+4.
-fn occurrence(
-    n: u64,
-    name: &str,
-    parent: u64,
-    child: u64,
-    reps: (u64, u64),
-    items: (u64, u64),
-) -> String {
+fn occurrence(n: u64, name: &str, parent: u64, child: u64, reps: (u64, u64), items: (u64, u64)) -> String {
     let mut t = String::new();
     let _ = write!(
         t,
@@ -274,39 +220,12 @@ fn an_assembly_with_a_shared_sub_assembly() {
     t += &occurrence(620, "Part:1", 70, 90, (180, 170), (181, 173));
     t += &occurrence(630, "Part:2", 50, 90, (180, 160), (181, 167));
     let s = structure(&t);
-    assert_eq!(
-        s.products,
-        [
-            product_of(51, "Top"),
-            product_of(71, "Sub"),
-            product_of(91, "Part")
-        ]
-    );
+    assert_eq!(s.products, [product_of(51, "Top"), product_of(71, "Sub"), product_of(91, "Part")]);
     // Representations in id order: #160 Top, #170 Sub, #180 Part.
-    let shapes: Vec<_> = s
-        .definitions
-        .iter()
-        .map(|d| (d.entity, d.product, d.shapes.clone()))
-        .collect();
-    assert_eq!(
-        shapes,
-        [(50, 0, vec![0]), (70, 1, vec![1]), (90, 2, vec![2])]
-    );
+    let shapes: Vec<_> = s.definitions.iter().map(|d| (d.entity, d.product, d.shapes.clone())).collect();
+    assert_eq!(shapes, [(50, 0, vec![0]), (70, 1, vec![1]), (90, 2, vec![2])]);
     assert_eq!(s.roots, [0]);
-    let occ: Vec<_> = s
-        .occurrences
-        .iter()
-        .map(|o| {
-            (
-                o.entity,
-                o.id.as_str(),
-                o.name.as_str(),
-                o.parent,
-                o.child,
-                o.placements.clone(),
-            )
-        })
-        .collect();
+    let occ: Vec<_> = s.occurrences.iter().map(|o| (o.entity, o.id.as_str(), o.name.as_str(), o.parent, o.child, o.placements.clone())).collect();
     assert_eq!(
         occ,
         [
@@ -327,58 +246,26 @@ fn an_assembly_with_a_shared_sub_assembly() {
             transformation: Some(Transformation::Items {
                 entity: 602,
                 item_1: placement([1.0 * CM_MM, 2.0 * CM_MM, 3.0 * CM_MM], None, None),
-                item_2: placement(
-                    [100.0, 0.0, 0.0],
-                    Some([0.0, 0.0, 1.0]),
-                    Some([0.0, 2.0, 0.0])
-                ),
+                item_2: placement([100.0, 0.0, 0.0], Some([0.0, 0.0, 1.0]), Some([0.0, 2.0, 0.0])),
             }),
         }
     );
     // Part:1: Part's frame (mm) onto Sub's place for it (cm: 5 → 50 mm).
     assert_eq!(
         s.links[2].transformation,
-        Some(Transformation::Items {
-            entity: 622,
-            item_1: placement([0.0; 3], None, None),
-            item_2: placement([5.0 * CM_MM, 0.0, 0.0], None, None),
-        })
+        Some(Transformation::Items { entity: 622, item_1: placement([0.0; 3], None, None), item_2: placement([5.0 * CM_MM, 0.0, 0.0], None, None) })
     );
     // Expanded: Top; Sub:1 with its Part:1; Sub:2 with its Part:1; Part:2.
     let inst = s.instances().unwrap();
     assert_eq!(
         inst,
         [
-            Instance {
-                definition: 0,
-                occurrence: None,
-                parent: None
-            },
-            Instance {
-                definition: 1,
-                occurrence: Some(0),
-                parent: Some(0)
-            },
-            Instance {
-                definition: 2,
-                occurrence: Some(2),
-                parent: Some(1)
-            },
-            Instance {
-                definition: 1,
-                occurrence: Some(1),
-                parent: Some(0)
-            },
-            Instance {
-                definition: 2,
-                occurrence: Some(2),
-                parent: Some(3)
-            },
-            Instance {
-                definition: 2,
-                occurrence: Some(3),
-                parent: Some(0)
-            },
+            Instance { definition: 0, occurrence: None, parent: None },
+            Instance { definition: 1, occurrence: Some(0), parent: Some(0) },
+            Instance { definition: 2, occurrence: Some(2), parent: Some(1) },
+            Instance { definition: 1, occurrence: Some(1), parent: Some(0) },
+            Instance { definition: 2, occurrence: Some(2), parent: Some(3) },
+            Instance { definition: 2, occurrence: Some(3), parent: Some(0) },
         ]
     );
 }
@@ -394,27 +281,16 @@ fn a_sub_assembly_shared_at_every_level_is_read_once() {
             t += &product(1000 + l * 10, &format!("P{l}"));
             if l < n {
                 for k in 0..2 {
-                    let _ = writeln!(
-                        t,
-                        "#{}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#{},#{},$);",
-                        2000 + l * 10 + k,
-                        1000 + l * 10,
-                        1000 + (l + 1) * 10
-                    );
+                    let _ =
+                        writeln!(t, "#{}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#{},#{},$);", 2000 + l * 10 + k, 1000 + l * 10, 1000 + (l + 1) * 10);
                 }
             }
         }
         t
     };
     let s = structure(&levels(30));
-    assert_eq!(
-        (s.definitions.len(), s.occurrences.len(), s.roots.clone()),
-        (31, 60, vec![0])
-    );
-    assert_eq!(
-        s.instances(),
-        Err(format!("more than {MAX_VISITS} assembly instances"))
-    );
+    assert_eq!((s.definitions.len(), s.occurrences.len(), s.roots.clone()), (31, 60, vec![0]));
+    assert_eq!(s.instances(), Err(format!("more than {MAX_VISITS} assembly instances")));
     assert_eq!(structure(&levels(3)).instances().map(|i| i.len()), Ok(15));
 }
 
@@ -444,10 +320,7 @@ fn mapped_items() {
             Item {
                 entity: 110,
                 name: "first".into(),
-                kind: ItemKind::Mapped {
-                    map: 0,
-                    target: placement([5.0, 0.0, 0.0], Some([0.0, 0.0, -1.0]), None),
-                },
+                kind: ItemKind::Mapped { map: 0, target: placement([5.0, 0.0, 0.0], Some([0.0, 0.0, -1.0]), None) },
             },
             Item {
                 entity: 115,
@@ -467,19 +340,9 @@ fn mapped_items() {
             },
         ]
     );
-    assert_eq!(
-        s.maps,
-        [RepresentationMap {
-            entity: 111,
-            origin: placement([1.0 * (25.4 * 1.0), 0.0, 0.0], None, None),
-            representation: 1,
-        }]
-    );
+    assert_eq!(s.maps, [RepresentationMap { entity: 111, origin: placement([1.0 * (25.4 * 1.0), 0.0, 0.0], None, None), representation: 1 }]);
     assert_eq!(s.representations[1].entity, 120);
-    assert_eq!(
-        s.representations[1].items[0].kind,
-        ItemKind::Body(BodyKind::ManifoldSolidBrep)
-    );
+    assert_eq!(s.representations[1].items[0].kind, ItemKind::Body(BodyKind::ManifoldSolidBrep));
 }
 
 /// Some writers leave an operator's description out (`'',axis1,...`, #2340): the operator reads
@@ -503,36 +366,15 @@ fn an_operator_written_without_its_description() {
             k => panic!("{k:?}"),
         }
     };
-    let operator = |axis1, scale, scale3| {
-        Frame::Operator(Operator {
-            axis1,
-            axis2: None,
-            axis3: None,
-            origin: [0.0, 7.0, 0.0],
-            scale,
-            scale2: None,
-            scale3,
-        })
-    };
+    let operator =
+        |axis1, scale, scale3| Frame::Operator(Operator { axis1, axis2: None, axis3: None, origin: [0.0, 7.0, 0.0], scale, scale2: None, scale3 });
     for (op, want) in [
-        (
-            "_NON_UNIFORM('','',#1161,$,#1160,2.,$,$,3.)",
-            operator(Some([0.0, 1.0, 0.0]), Some(2.0), Some(3.0)),
-        ),
-        (
-            "_NON_UNIFORM('',#1161,$,#1160,2.,$,$,3.)",
-            operator(Some([0.0, 1.0, 0.0]), Some(2.0), Some(3.0)),
-        ),
-        (
-            "_NON_UNIFORM('',$,$,#1160,$,$,$,$)",
-            operator(None, None, None),
-        ),
+        ("_NON_UNIFORM('','',#1161,$,#1160,2.,$,$,3.)", operator(Some([0.0, 1.0, 0.0]), Some(2.0), Some(3.0))),
+        ("_NON_UNIFORM('',#1161,$,#1160,2.,$,$,3.)", operator(Some([0.0, 1.0, 0.0]), Some(2.0), Some(3.0))),
+        ("_NON_UNIFORM('',$,$,#1160,$,$,$,$)", operator(None, None, None)),
         ("('','',$,$,#1160,$,$)", operator(None, None, None)),
         ("('',$,$,#1160,$,$)", operator(None, None, None)),
-        (
-            "('',#1161,$,#1160,2.,$)",
-            operator(Some([0.0, 1.0, 0.0]), Some(2.0), None),
-        ),
+        ("('',#1161,$,#1160,2.,$)", operator(Some([0.0, 1.0, 0.0]), Some(2.0), None)),
     ] {
         assert_eq!(target(op), want, "{op}");
     }
@@ -562,17 +404,11 @@ fn colours_of_bodies_and_faces() {
                 overrides: None,
                 surface: vec![SurfaceStyle {
                     side: Side::Positive,
-                    fill: Some(Colour::Rgb {
-                        name: "steel".into(),
-                        rgb: [0.2, 0.25, 1.5],
-                    }),
+                    fill: Some(Colour::Rgb { name: "steel".into(), rgb: [0.2, 0.25, 1.5] }),
                     rendering: None,
                     transparency: None,
                 }],
-                curve: vec![Colour::PreDefined {
-                    name: "black".into(),
-                    rgb: Some([0.0, 0.0, 0.0]),
-                }],
+                curve: vec![Colour::PreDefined { name: "black".into(), rgb: Some([0.0, 0.0, 0.0]) }],
             },
             StyledItem {
                 entity: 90,
@@ -581,14 +417,8 @@ fn colours_of_bodies_and_faces() {
                 overrides: Some(70),
                 surface: vec![SurfaceStyle {
                     side: Side::Both,
-                    fill: Some(Colour::PreDefined {
-                        name: "mauve".into(),
-                        rgb: None,
-                    }),
-                    rendering: Some(Colour::PreDefined {
-                        name: "red".into(),
-                        rgb: Some([1.0, 0.0, 0.0]),
-                    }),
+                    fill: Some(Colour::PreDefined { name: "mauve".into(), rgb: None }),
+                    rendering: Some(Colour::PreDefined { name: "red".into(), rgb: Some([1.0, 0.0, 0.0]) }),
                     transparency: Some(0.25),
                 }],
                 curve: Vec::new(),
@@ -600,9 +430,7 @@ fn colours_of_bodies_and_faces() {
 /// ISO 10303-46's eight pre-defined colours.
 #[test]
 fn pre_defined_colours() {
-    let names = [
-        "red", "green", "blue", "yellow", "magenta", "cyan", "black", "white",
-    ];
+    let names = ["red", "green", "blue", "yellow", "magenta", "cyan", "black", "white"];
     let rgb: Vec<_> = names.iter().map(|n| super::pre_defined_rgb(n)).collect();
     assert_eq!(
         rgb,
@@ -628,31 +456,10 @@ fn names_with_escapes() {
     t += &product(70, "Child");
     t += "#600=NEXT_ASSEMBLY_USAGE_OCCURRENCE('NAUO1','Gr\\X\\FC\\X\\DFe:1','',#50,#70,'R\\X2\\00E9\\X0\\f');\n";
     let s = structure(&t);
-    assert_eq!(
-        s.products[0],
-        Product {
-            entity: 51,
-            id: "P-\u{e9}".into(),
-            name: " B\u{e4}r '7' ".into(),
-            description: "\u{5706}".into(),
-        }
-    );
-    assert_eq!(
-        (
-            s.definitions[0].id.as_str(),
-            s.definitions[0].description.as_str()
-        ),
-        ("d\\1", "")
-    );
+    assert_eq!(s.products[0], Product { entity: 51, id: "P-\u{e9}".into(), name: " B\u{e4}r '7' ".into(), description: "\u{5706}".into() });
+    assert_eq!((s.definitions[0].id.as_str(), s.definitions[0].description.as_str()), ("d\\1", ""));
     let o = &s.occurrences[0];
-    assert_eq!(
-        (
-            o.id.as_str(),
-            o.name.as_str(),
-            o.reference_designator.as_deref()
-        ),
-        ("NAUO1", "Gr\u{fc}\u{df}e:1", Some("R\u{e9}f"))
-    );
+    assert_eq!((o.id.as_str(), o.name.as_str(), o.reference_designator.as_deref()), ("NAUO1", "Gr\u{fc}\u{df}e:1", Some("R\u{e9}f")));
 }
 
 /// A chain of `n` + 1 definitions, each the only component of the one before.
@@ -661,13 +468,7 @@ fn chain(n: u64) -> String {
     for l in 0..=n {
         t += &product(1000 + l * 10, &format!("P{l}"));
         if l < n {
-            let _ = writeln!(
-                t,
-                "#{}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#{},#{},$);",
-                5000 + l,
-                1000 + l * 10,
-                1000 + (l + 1) * 10
-            );
+            let _ = writeln!(t, "#{}=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#{},#{},$);", 5000 + l, 1000 + l * 10, 1000 + (l + 1) * 10);
         }
     }
     t
@@ -691,72 +492,46 @@ fn refusals_say_why() {
         t
     };
     // A contains B contains A (SolidCraft's `assembly_cycles_are_bounded`).
-    let cycle = two()
-        + "#90=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',#50,#70,$);\n#91=NEXT_ASSEMBLY_USAGE_OCCURRENCE('2','','',#70,#50,$);\n";
+    let cycle = two() + "#90=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',#50,#70,$);\n#91=NEXT_ASSEMBLY_USAGE_OCCURRENCE('2','','',#70,#50,$);\n";
     assert_eq!(refused(&cycle), "assembly cycle");
     let itself = two() + "#90=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',#50,#50,$);\n";
     assert_eq!(refused(&itself), "assembly cycle");
     let missing_child = two() + "#90=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',#50,#999,$);\n";
-    assert_eq!(
-        refused(&missing_child),
-        "occurrence #90: #999: expected a PRODUCT_DEFINITION"
-    );
+    assert_eq!(refused(&missing_child), "occurrence #90: #999: expected a PRODUCT_DEFINITION");
     let not_a_definition = two() + "#90=NEXT_ASSEMBLY_USAGE_OCCURRENCE('1','','',#50,#51,$);\n";
-    assert_eq!(
-        refused(&not_a_definition),
-        "occurrence #90: #51: expected a PRODUCT_DEFINITION"
-    );
-    let missing_product = String::from(BASE)
-        + "#53=PRODUCT_DEFINITION_FORMATION('','',#51);\n#50=PRODUCT_DEFINITION('design','',#53,#8);\n";
+    assert_eq!(refused(&not_a_definition), "occurrence #90: #51: expected a PRODUCT_DEFINITION");
+    let missing_product = String::from(BASE) + "#53=PRODUCT_DEFINITION_FORMATION('','',#51);\n#50=PRODUCT_DEFINITION('design','',#53,#8);\n";
     assert_eq!(refused(&missing_product), "#51: expected a PRODUCT");
     let missing_rep = two() + "#61=SHAPE_DEFINITION_REPRESENTATION(#54,#999);\n";
     assert_eq!(refused(&missing_rep), "missing entity #999");
     let not_a_rep = two() + "#61=SHAPE_DEFINITION_REPRESENTATION(#54,#101);\n";
-    assert_eq!(
-        refused(&not_a_rep),
-        "#101: expected a representation, found MANIFOLD_SOLID_BREP"
-    );
-    let missing_item = two()
-        + "#60=SHAPE_REPRESENTATION('',(#101,#999),$);\n#61=SHAPE_DEFINITION_REPRESENTATION(#54,#60);\n";
+    assert_eq!(refused(&not_a_rep), "#101: expected a representation, found MANIFOLD_SOLID_BREP");
+    let missing_item = two() + "#60=SHAPE_REPRESENTATION('',(#101,#999),$);\n#61=SHAPE_DEFINITION_REPRESENTATION(#54,#60);\n";
     assert_eq!(refused(&missing_item), "missing entity #999");
     let mapped = |rest: &str| {
         two()
             + "#60=SHAPE_REPRESENTATION('',(#110),$);\n#61=SHAPE_DEFINITION_REPRESENTATION(#54,#60);\n#110=MAPPED_ITEM('',#111,#112);\n#112=AXIS2_PLACEMENT_3D('',#113,$,$);\n#113=CARTESIAN_POINT('',(0.,0.,0.));\n"
             + rest
     };
-    assert_eq!(
-        refused(&mapped("#111=REPRESENTATION_MAP(#112,#60);\n")),
-        "mapped item cycle"
-    );
+    assert_eq!(refused(&mapped("#111=REPRESENTATION_MAP(#112,#60);\n")), "mapped item cycle");
     assert_eq!(
         refused(&mapped("#111=SHAPE_REPRESENTATION('',(),$);\n")),
         "#110: mapping source #111 is a SHAPE_REPRESENTATION, not a REPRESENTATION_MAP"
     );
+    assert_eq!(refused(&mapped("#111=REPRESENTATION_MAP(#112,#999);\n")), "missing entity #999");
     assert_eq!(
-        refused(&mapped("#111=REPRESENTATION_MAP(#112,#999);\n")),
-        "missing entity #999"
-    );
-    assert_eq!(
-        refused(&mapped(
-            "#111=REPRESENTATION_MAP(#112,#120);\n#120=SHAPE_REPRESENTATION('',(#101),$);\n"
-        )
-        .replace(
+        refused(&mapped("#111=REPRESENTATION_MAP(#112,#120);\n#120=SHAPE_REPRESENTATION('',(#101),$);\n").replace(
             "#110=MAPPED_ITEM('',#111,#112);",
             "#110=MAPPED_ITEM('',#111,#114);#114=CARTESIAN_TRANSFORMATION_OPERATOR_3D('','',$,$,#113,0.,$);"
         )),
         "mapped item #110: operator scale: expected a number other than zero"
     );
     assert_eq!(
-        refused(&mapped(
-            "#111=REPRESENTATION_MAP(#113,#120);\n#120=SHAPE_REPRESENTATION('',(#101),$);\n"
-        )),
+        refused(&mapped("#111=REPRESENTATION_MAP(#113,#120);\n#120=SHAPE_REPRESENTATION('',(#101),$);\n")),
         "representation map #111: #113: expected a placement, found CARTESIAN_POINT"
     );
     let styled = |rest: &str| two() + rest;
-    assert_eq!(
-        refused(&styled("#170=STYLED_ITEM('',(),#999);\n")),
-        "styled item #170: missing entity #999"
-    );
+    assert_eq!(refused(&styled("#170=STYLED_ITEM('',(),#999);\n")), "styled item #170: missing entity #999");
     assert_eq!(
         refused(&styled(
             "#170=STYLED_ITEM('',(#171),#101);\n#171=PRESENTATION_STYLE_ASSIGNMENT((#172));\n#172=SURFACE_STYLE_USAGE(.BOTH.,#173);\n#173=SURFACE_SIDE_STYLE('',(#174));\n#174=SURFACE_STYLE_RENDERING(.NORMAL_SHADING.,#175);\n#175=COLOUR_RGB('',1.,$,0.);\n"

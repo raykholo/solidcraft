@@ -139,21 +139,12 @@ mod tests {
 
     #[test]
     fn curve_query_data_keeps_its_serde_names() {
-        assert_eq!(
-            serde_json::to_string(&CubicStanding::Chord).unwrap(),
-            "\"chord\""
-        );
-        let s = PlaneSection::Meets {
-            points: vec![Vec2::new(1.0, 2.0)],
-            in_plane: Vec::new(),
-        };
+        assert_eq!(serde_json::to_string(&CubicStanding::Chord).unwrap(), "\"chord\"");
+        let s = PlaneSection::Meets { points: vec![Vec2::new(1.0, 2.0)], in_plane: Vec::new() };
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.starts_with("{\"meets\":"), "{json}");
         assert_eq!(serde_json::from_str::<PlaneSection>(&json).unwrap(), s);
-        assert_eq!(
-            serde_json::to_string(&PlaneSection::InPlane).unwrap(),
-            "\"in_plane\""
-        );
+        assert_eq!(serde_json::to_string(&PlaneSection::InPlane).unwrap(), "\"in_plane\"");
     }
 }
 

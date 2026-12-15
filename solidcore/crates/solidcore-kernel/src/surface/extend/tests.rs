@@ -3,8 +3,8 @@ use super::*;
 use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::vector2d::Vec2;
 use crate::geom::vector3d::Vec3;
-use crate::math::det;
 use crate::math::EFF_ZERO_PARAM;
+use crate::math::det;
 use crate::nurbs::knots::Side;
 use crate::nurbs::srf_tool::p1::extract_iso_crv;
 use crate::surface::cone::Cone;
@@ -18,22 +18,9 @@ fn k() -> Kernel {
 
 /// A B-spline surface from homogeneous rows `rows[i along u][j along v]`, `w = None` for a
 /// polynomial one.
-fn spline(
-    rows: &[Vec<[f64; 4]>],
-    p: usize,
-    q: usize,
-    u: &[f64],
-    v: &[f64],
-    rational: bool,
-) -> Surface {
-    let net: Vec<Vec<CPoint>> = rows
-        .iter()
-        .map(|r| {
-            r.iter()
-                .map(|&[x, y, z, w]| CPoint::new(x, y, z, if rational { w } else { NOW }))
-                .collect()
-        })
-        .collect();
+fn spline(rows: &[Vec<[f64; 4]>], p: usize, q: usize, u: &[f64], v: &[f64], rational: bool) -> Surface {
+    let net: Vec<Vec<CPoint>> =
+        rows.iter().map(|r| r.iter().map(|&[x, y, z, w]| CPoint::new(x, y, z, if rational { w } else { NOW })).collect()).collect();
     let n = Net::new(net, p, q, u.to_vec(), v.to_vec()).unwrap();
     Surface::from(BSplineSurface::from_gw_nurb(&n))
 }
@@ -41,28 +28,14 @@ fn spline(
 /// The parabola `y = x^2`, `x` in `[0, 1]` along u, extruded along z over `[0, 1]` in v.
 fn parabola() -> Surface {
     let row = |x: f64, y: f64| vec![[x, y, 0.0, 1.0], [x, y, 1.0, 1.0]];
-    spline(
-        &[row(0.0, 0.0), row(0.5, 0.0), row(1.0, 1.0)],
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        false,
-    )
+    spline(&[row(0.0, 0.0), row(0.5, 0.0), row(1.0, 1.0)], 2, 1, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &[0.0, 0.0, 1.0, 1.0], false)
 }
 
 /// A quarter circle of radius 2 about z along u (rational), extruded along z over `[0, 1]`.
 fn quarter() -> Surface {
     let h = FRAC_1_SQRT_2;
     let row = |x: f64, y: f64, w: f64| vec![[w * x, w * y, 0.0, w], [w * x, w * y, w, w]];
-    spline(
-        &[row(2.0, 0.0, 1.0), row(2.0, 2.0, h), row(0.0, 2.0, 1.0)],
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        true,
-    )
+    spline(&[row(2.0, 0.0, 1.0), row(2.0, 2.0, h), row(0.0, 2.0, 1.0)], 2, 1, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &[0.0, 0.0, 1.0, 1.0], true)
 }
 
 fn dom(s: &Surface) -> Extent2d {
@@ -72,11 +45,7 @@ fn dom(s: &Surface) -> Extent2d {
 /// The result's points along u at the side's middle v, over its extension.
 fn past(e: &Extended, side: BoxSide) -> Vec<Vec3> {
     let d = dom(&e.surface);
-    let (a, b) = if side.is_high() {
-        (e.dom.max().x, d.max().x)
-    } else {
-        (e.dom.min().x, d.min().x)
-    };
+    let (a, b) = if side.is_high() { (e.dom.max().x, d.max().x) } else { (e.dom.min().x, d.min().x) };
     (0..=8)
         .map(|i| {
             let u = a + (b - a) * f64::from(i) / 8.0;
@@ -98,11 +67,7 @@ fn meets(e: &Extended, d: f64) {
     assert!(a.converged, "{a:?}");
     assert!(a.truncation <= 1e-9 * d, "truncation {a:?} for {d}");
     assert!(a.rounding <= 1e-6 * d, "rounding {a:?} for {d}");
-    assert!(
-        e.extension <= 1e-6 * d,
-        "extension bound {} for {d}",
-        e.extension
-    );
+    assert!(e.extension <= 1e-6 * d, "extension bound {} for {d}", e.extension);
     let b = a.enclosure;
     let tol = (1e-9 * d).max(a.truncation + a.rounding);
     assert!(b.lower >= d - tol && b.upper <= d + tol, "{b:?} for {d}");
@@ -118,10 +83,7 @@ fn is_spline(s: &Surface) -> bool {
 fn natural_continues_the_parabola_on_itself_at_both_ends() {
     let s = parabola();
     let d = 0.75;
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, d)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, d).unwrap().expect("extended");
     assert!(is_spline(&e.surface));
     meets(&e, d);
     let pts = past(&e, BoxSide::UMax);
@@ -132,10 +94,7 @@ fn natural_continues_the_parabola_on_itself_at_both_ends() {
     let end = pts.last().unwrap().x;
     assert!((arc(end) - arc(1.0) - d).abs() < 1e-7, "{end}");
     // the low end: x < 0 on the same parabola
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMin, Continuity::Natural, d)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMin, Continuity::Natural, d).unwrap().expect("extended");
     meets(&e, d);
     let pts = past(&e, BoxSide::UMin);
     for p in &pts {
@@ -148,10 +107,7 @@ fn natural_continues_the_parabola_on_itself_at_both_ends() {
 fn curvature_on_a_quadratic_is_its_natural_continuation() {
     // a quadratic row matching value, slope and second derivative is the same quadratic
     let s = parabola();
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Curvature, 0.4)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Curvature, 0.4).unwrap().expect("extended");
     assert!(is_spline(&e.surface));
     meets(&e, 0.4);
     for p in past(&e, BoxSide::UMax) {
@@ -162,10 +118,7 @@ fn curvature_on_a_quadratic_is_its_natural_continuation() {
 #[test]
 fn tangent_is_the_mirror_of_the_boundary_piece() {
     let s = parabola();
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Tangent, 0.4)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Tangent, 0.4).unwrap().expect("extended");
     meets(&e, 0.4);
     // the extension at 1 + t is C(1 - t) mirrored in the plane through (1, 1) normal to the
     // tangent (1, 2)
@@ -176,19 +129,14 @@ fn tangent_is_the_mirror_of_the_boundary_piece() {
         let t = ext * f64::from(i) / 4.0;
         let c = Vec3::new(1.0 - t, (1.0 - t) * (1.0 - t), 0.5);
         let m = c - n * (2.0 * (c - o).dot(n));
-        let got = e
-            .surface
-            .evaluate_point(&k(), Vec2::new(1.0 + t, 0.5))
-            .unwrap();
+        let got = e.surface.evaluate_point(&k(), Vec2::new(1.0 + t, 0.5)).unwrap();
         assert!(got.distance(m) < 1e-12, "{got:?} vs {m:?}");
     }
 }
 
 /// The unit tangent and the curvature vector of the u iso curve at v = 0.5, either side of `u`.
 fn jets(s: &Surface, u: f64) -> [(Vec3, Vec3); 2] {
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let c = extract_iso_crv(b.gw_nurb().unwrap(), 0.5, Direction::U).unwrap();
     [Side::Left, Side::Right].map(|side| {
         let d = c.derivs(u, side, 2).unwrap();
@@ -204,10 +152,7 @@ fn a_circle_continues_on_itself_and_mirrors_tangent_and_curvature_continuous() {
     let s = quarter();
     let r = 2.0;
     // natural: the conic continued is the circle; the across length is the arc
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 1.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 1.0).unwrap().expect("extended");
     assert!(is_spline(&e.surface));
     meets(&e, 1.0);
     for p in past(&e, BoxSide::UMax) {
@@ -219,19 +164,13 @@ fn a_circle_continues_on_itself_and_mirrors_tangent_and_curvature_continuous() {
     assert!((det::atan2(end.y, end.x) - want).abs() < 1e-7, "{end:?}");
     // curvature within the boundary span: the homogeneous quadratic matched to second order is
     // the circle's own
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Curvature, 1.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Curvature, 1.0).unwrap().expect("extended");
     meets(&e, 1.0);
     for p in past(&e, BoxSide::UMax) {
         assert!((det::hypot(p.x, p.y) - r).abs() < 1e-11, "{p:?}");
     }
     // tangent: a different conic, tangent continuous at the joint
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Tangent, 1.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Tangent, 1.0).unwrap().expect("extended");
     meets(&e, 1.0);
     let [(tl, _), (tr, _)] = jets(&e.surface, 1.0);
     assert!(tl.distance(tr) < 1e-12, "{tl:?} {tr:?}");
@@ -242,35 +181,20 @@ fn curvature_is_curvature_continuous_across_interior_knots() {
     // a cubic row with an interior knot, extended past more than its last span
     let row = |x: f64, y: f64| vec![[x, y, 0.0, 1.0], [x, y, 1.0, 1.0]];
     let s = spline(
-        &[
-            row(0.0, 0.0),
-            row(1.0, 2.0),
-            row(2.0, -1.0),
-            row(3.0, 1.0),
-            row(4.0, 0.5),
-        ],
+        &[row(0.0, 0.0), row(1.0, 2.0), row(2.0, -1.0), row(3.0, 1.0), row(4.0, 0.5)],
         3,
         1,
         &[0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0],
         &[0.0, 0.0, 1.0, 1.0],
         false,
     );
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Curvature, 2.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Curvature, 2.0).unwrap().expect("extended");
     meets(&e, 2.0);
     let [(tl, kl), (tr, kr)] = jets(&e.surface, 1.0);
     assert!(tl.distance(tr) < 1e-12, "{tl:?} {tr:?}");
-    assert!(
-        kl.distance(kr) < 1e-9 * kl.length().max(1.0),
-        "{kl:?} {kr:?}"
-    );
+    assert!(kl.distance(kr) < 1e-9 * kl.length().max(1.0), "{kl:?} {kr:?}");
     // longer than the surface's range: mirrored in steps, still continuous at the joint
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Tangent, 30.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Tangent, 30.0).unwrap().expect("extended");
     meets(&e, 30.0);
     let [(tl, _), (tr, _)] = jets(&e.surface, 1.0);
     assert!(tl.distance(tr) < 1e-12);
@@ -282,39 +206,22 @@ fn a_weight_reaching_zero_is_refused_naming_the_distance_that_works() {
     // control point reaches 0 at t = 2.25 of the span (the weight itself still 11 there)
     let row = |x: f64, y: f64, w: f64| vec![[w * x, w * y, 0.0, w], [w * x, w * y, w, w]];
     let s = spline(
-        &[
-            row(0.0, 0.0, 1.0),
-            row(1.0, 1.0, 3.4),
-            row(2.0, 1.0, 1.8),
-            row(3.0, 0.0, 1.0),
-        ],
+        &[row(0.0, 0.0, 1.0), row(1.0, 1.0, 3.4), row(2.0, 1.0, 1.8), row(3.0, 0.0, 1.0)],
         3,
         1,
         &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
         &[0.0, 0.0, 1.0, 1.0],
         true,
     );
-    let err = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 1e6)
-        .unwrap_err();
-    let SolidError::ExtendRefused {
-        refusal: ExtendRefusal::WeightVanishes,
-        distance: Some(longest),
-        ..
-    } = err
-    else {
+    let err = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 1e6).unwrap_err();
+    let SolidError::ExtendRefused { refusal: ExtendRefusal::WeightVanishes, distance: Some(longest), .. } = err else {
         panic!("{err:?}");
     };
     assert!(longest > 0.0 && longest < 1e6, "{longest}");
     // the distance named works, exactly, with every weight positive
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, longest)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, longest).unwrap().expect("extended");
     meets(&e, longest);
-    let SurfaceKind::BSpline(b) = e.surface.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = e.surface.kind() else { panic!() };
     assert!(b.gw_nurb().unwrap().rows().flatten().all(|c| c.w > 0.0));
 }
 
@@ -333,21 +240,10 @@ fn band_of(turn: f64, ry: f64, lambda: f64, shift: f64) -> Surface {
     let rows: Vec<_> = (0..9)
         .map(|j| {
             let a = f64::from(j) * half;
-            if j % 2 == 0 {
-                row(j, a, 10.0, 1.0)
-            } else {
-                row(j, a, 10.0 / w, w)
-            }
+            if j % 2 == 0 { row(j, a, 10.0, 1.0) } else { row(j, a, 10.0 / w, w) }
         })
         .collect();
-    spline(
-        &rows,
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        true,
-    )
+    spline(&rows, 2, 1, &[0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0], &[0.0, 0.0, 1.0, 1.0], true)
 }
 
 /// A circle of radius 10 about z turning `turn` degrees ([`band_of`]).
@@ -358,22 +254,12 @@ fn band(turn: f64) -> Surface {
 /// The distance an over-a-turn refusal of `distance` Natural past `side` names; that distance
 /// builds and meets itself.
 fn turn_named(s: &Surface, side: BoxSide, distance: f64) -> Option<f64> {
-    let err = s
-        .extended_by_distance(&k(), &dom(s), side, Continuity::Natural, distance)
-        .unwrap_err();
-    let SolidError::ExtendRefused {
-        refusal: ExtendRefusal::OverATurn,
-        distance: named,
-        ..
-    } = err
-    else {
+    let err = s.extended_by_distance(&k(), &dom(s), side, Continuity::Natural, distance).unwrap_err();
+    let SolidError::ExtendRefused { refusal: ExtendRefusal::OverATurn, distance: named, .. } = err else {
         panic!("{side:?}: {err:?}");
     };
     if let Some(named) = named {
-        let e = s
-            .extended_by_distance(&k(), &dom(s), side, Continuity::Natural, named)
-            .unwrap()
-            .expect("extended");
+        let e = s.extended_by_distance(&k(), &dom(s), side, Continuity::Natural, named).unwrap().expect("extended");
         meets(&e, named);
     }
     named
@@ -388,22 +274,13 @@ fn natural_past_a_full_turn_of_a_circle_band_is_refused_naming_the_arc_to_it() {
     let s = band(350.0);
     let room = 10.0 * 10f64.to_radians();
     for side in [BoxSide::UMax, BoxSide::UMin] {
-        let e = s
-            .extended_by_distance(&k(), &dom(&s), side, Continuity::Natural, 1.0)
-            .unwrap()
-            .expect("extended");
+        let e = s.extended_by_distance(&k(), &dom(&s), side, Continuity::Natural, 1.0).unwrap().expect("extended");
         meets(&e, 1.0);
         let named = turn_named(&s, side, 3.0).unwrap();
-        assert!(
-            (named - room).abs() <= 1e-9 * room,
-            "{side:?}: {named} vs {room}"
-        );
+        assert!((named - room).abs() <= 1e-9 * room, "{side:?}: {named} vs {room}");
     }
     let s = band(90.0);
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 20.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 20.0).unwrap().expect("extended");
     meets(&e, 20.0);
 }
 
@@ -454,50 +331,20 @@ fn a_row_that_only_meets_its_last_spans_circle_is_not_a_turn_of_it() {
     let (o, j) = ([-0.5, 0.0], [10.0 * det::cos(q), 10.0 * det::sin(q)]);
     let r1 = det::hypot(j[0] - o[0], j[1] - o[1]);
     let b = det::atan2(j[1] - o[1], j[0] - o[0]);
-    let row = |p: [f64; 2], w: f64| {
-        vec![
-            [w * p[0], w * p[1], 0.0, w],
-            [w * p[0], w * p[1], 10.0 * w, w],
-        ]
-    };
+    let row = |p: [f64; 2], w: f64| vec![[w * p[0], w * p[1], 0.0, w], [w * p[0], w * p[1], 10.0 * w, w]];
     let mut rows = vec![
         row([o[0] + r1, 0.0], 1.0),
-        row(
-            [
-                o[0] + r1 / det::cos(0.5 * b) * det::cos(0.5 * b),
-                r1 / det::cos(0.5 * b) * det::sin(0.5 * b),
-            ],
-            det::cos(0.5 * b),
-        ),
+        row([o[0] + r1 / det::cos(0.5 * b) * det::cos(0.5 * b), r1 / det::cos(0.5 * b) * det::sin(0.5 * b)], det::cos(0.5 * b)),
         row(j, 1.0),
     ];
     let half = 0.5 * q;
     for i in 1..4 {
         let m = f64::from(2 * i + 1) * half;
-        rows.push(row(
-            [
-                10.0 / det::cos(half) * det::cos(m),
-                10.0 / det::cos(half) * det::sin(m),
-            ],
-            det::cos(half),
-        ));
-        rows.push(row(
-            [10.0 * det::cos(m + half), 10.0 * det::sin(m + half)],
-            1.0,
-        ));
+        rows.push(row([10.0 / det::cos(half) * det::cos(m), 10.0 / det::cos(half) * det::sin(m)], det::cos(half)));
+        rows.push(row([10.0 * det::cos(m + half), 10.0 * det::sin(m + half)], 1.0));
     }
-    let s = spline(
-        &rows,
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        true,
-    );
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 3.0)
-        .unwrap()
-        .expect("extended");
+    let s = spline(&rows, 2, 1, &[0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0], &[0.0, 0.0, 1.0, 1.0], true);
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 3.0).unwrap().expect("extended");
     meets(&e, 3.0);
 }
 
@@ -507,9 +354,7 @@ fn a_row_that_only_meets_its_last_spans_circle_is_not_a_turn_of_it() {
 #[test]
 fn every_side_of_a_circle_band_turns_on_a_quarter_of_its_open_turn() {
     let s = band(350.0);
-    let e = s
-        .extended_sides(&k(), &BoxSide::ALL, Continuity::Natural, 3.0)
-        .unwrap();
+    let e = s.extended_sides(&k(), &BoxSide::ALL, Continuity::Natural, 3.0).unwrap();
     let quarter = 0.25 * 10.0 * 10f64.to_radians();
     for (side, done) in BoxSide::ALL.into_iter().zip(e.sides) {
         match done {
@@ -518,17 +363,12 @@ fn every_side_of_a_circle_band_turns_on_a_quarter_of_its_open_turn() {
                 assert!((mid - quarter).abs() <= 1e-9 * quarter, "{side:?}: {a:?}");
             }
             SideExtension::Extended(a) if !side.is_u() => {
-                assert!(
-                    (a.enclosure.mid() - 3.0).abs() <= 1e-9 * 3.0,
-                    "{side:?}: {a:?}"
-                );
+                assert!((a.enclosure.mid() - 3.0).abs() <= 1e-9 * 3.0, "{side:?}: {a:?}");
             }
             other => panic!("{side:?}: {other:?}"),
         }
     }
-    let e = s
-        .extended_sides(&k(), &[BoxSide::UMax], Continuity::Natural, 0.3)
-        .unwrap();
+    let e = s.extended_sides(&k(), &[BoxSide::UMax], Continuity::Natural, 0.3).unwrap();
     let SideExtension::Extended(a) = e.sides[1] else {
         panic!("{:?}", e.sides);
     };
@@ -540,42 +380,22 @@ fn analytic_kinds_widen_and_keep_their_kind() {
     let kk = k();
     let pl = Axis2Placement::new(Vec3::new(1.0, 2.0, 3.0), Vec3::X, Vec3::Y);
     let mut c = Cone::create_canonical(&kk, &pl, 2.0, 2.0, 1.0, false, false).unwrap();
-    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 90.0, 3.0))
-        .unwrap();
+    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 90.0, 3.0)).unwrap();
     let s = Surface::from(c);
     for side in BoxSide::ALL {
-        let e = s
-            .extended_by_distance(&kk, &dom(&s), side, Continuity::Natural, 1.5)
-            .unwrap()
-            .expect("extended");
+        let e = s.extended_by_distance(&kk, &dom(&s), side, Continuity::Natural, 1.5).unwrap().expect("extended");
         assert!(matches!(e.surface.kind(), SurfaceKind::Cone(_)), "{side:?}");
         meets(&e, 1.5);
     }
     // a plane: every continuity is its continuation, the plane itself
-    let p = Surface::from(Plane::new(
-        Vec3::ZERO,
-        Vec3::X,
-        Vec3::Y,
-        Vec2::new(1.0, 1.0),
-        &Extent2d::from_bounds(0.0, 0.0, 10.0, 10.0),
-    ));
-    for how in [
-        Continuity::Natural,
-        Continuity::Tangent,
-        Continuity::Curvature,
-    ] {
-        let e = p
-            .extended_by_distance(&kk, &dom(&p), BoxSide::UMax, how, 5.0)
-            .unwrap()
-            .expect("extended");
+    let p = Surface::from(Plane::new(Vec3::ZERO, Vec3::X, Vec3::Y, Vec2::new(1.0, 1.0), &Extent2d::from_bounds(0.0, 0.0, 10.0, 10.0)));
+    for how in [Continuity::Natural, Continuity::Tangent, Continuity::Curvature] {
+        let e = p.extended_by_distance(&kk, &dom(&p), BoxSide::UMax, how, 5.0).unwrap().expect("extended");
         assert!(matches!(e.surface.kind(), SurfaceKind::Plane(_)));
         meets(&e, 5.0);
     }
     // round a cylinder tangent: its B-spline form mirrored, a spline at bound 0
-    let e = s
-        .extended_by_distance(&kk, &dom(&s), BoxSide::UMax, Continuity::Tangent, 1.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&kk, &dom(&s), BoxSide::UMax, Continuity::Tangent, 1.0).unwrap().expect("extended");
     assert!(is_spline(&e.surface) || matches!(e.surface.kind(), SurfaceKind::Cone(_)));
     meets(&e, 1.0);
 }
@@ -585,37 +405,26 @@ fn bad_asks_are_refused() {
     let s = parabola();
     let d = dom(&s);
     for x in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert!(s
-            .extended_by_distance(&k(), &d, BoxSide::UMax, Continuity::Natural, x)
-            .is_err());
+        assert!(s.extended_by_distance(&k(), &d, BoxSide::UMax, Continuity::Natural, x).is_err());
     }
     // a side that is not the form's end
     let inner = Extent2d::from_bounds(0.0, 0.0, 0.5, 1.0);
-    assert!(s
-        .extended_by_distance(&k(), &inner, BoxSide::UMax, Continuity::Tangent, 0.5)
-        .is_err());
+    assert!(s.extended_by_distance(&k(), &inner, BoxSide::UMax, Continuity::Tangent, 0.5).is_err());
     // an analytic form moved off its label
     let kk = k();
     let pl = Axis2Placement::new(Vec3::ZERO, Vec3::X, Vec3::Y);
     let mut c = Cone::create_canonical(&kk, &pl, 2.0, 2.0, 1.0, false, false).unwrap();
-    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 90.0, 3.0))
-        .unwrap();
+    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 90.0, 3.0)).unwrap();
     let shift = Axis2Placement::new(Vec3::new(1e-6, 0.0, 0.0), Vec3::X, Vec3::Y);
     c.rev.base.transform(&shift, None).unwrap();
     let m = Surface::from(c);
-    assert!(m
-        .extended_by_distance(&kk, &dom(&m), BoxSide::UMax, Continuity::Tangent, 1.0)
-        .is_err());
+    assert!(m.extended_by_distance(&kk, &dom(&m), BoxSide::UMax, Continuity::Tangent, 1.0).is_err());
 }
 
 /// A refusal as not exact, its named distance.
 fn not_exact_naming(err: SolidError) -> Option<f64> {
     match err {
-        SolidError::ExtendRefused {
-            refusal: ExtendRefusal::NotExact,
-            distance,
-            ..
-        } => distance,
+        SolidError::ExtendRefused { refusal: ExtendRefusal::NotExact, distance, .. } => distance,
         e => panic!("{e:?}"),
     }
 }
@@ -636,11 +445,7 @@ fn a_far_mirror_is_met_within_the_caps_or_refused_naming_a_distance_that_works()
                 // not exact, or (Tangent far) a mirrored weight vanishing first: either names
                 // a distance that works
                 let named = match err {
-                    SolidError::ExtendRefused {
-                        refusal: ExtendRefusal::WeightVanishes,
-                        distance,
-                        ..
-                    } => distance,
+                    SolidError::ExtendRefused { refusal: ExtendRefusal::WeightVanishes, distance, .. } => distance,
                     e => not_exact_naming(e),
                 }
                 .unwrap_or_else(|| panic!("{how:?} {d}"));
@@ -654,10 +459,7 @@ fn a_far_mirror_is_met_within_the_caps_or_refused_naming_a_distance_that_works()
         }
     }
     // Tangent by 20 is built, its bound small
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Tangent, 20.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Tangent, 20.0).unwrap().expect("extended");
     meets(&e, 20.0);
     assert!(e.extension < 1e-9, "{}", e.extension);
 }
@@ -666,11 +468,8 @@ fn a_far_mirror_is_met_within_the_caps_or_refused_naming_a_distance_that_works()
 /// `(0, 1) + t (2, 1)`, so its mirror is the same line and `x = 2 t / (1 + t)` at every `t`,
 /// which tends to 2. `degree` 1, or the same row elevated to 2 (its middle point the mean).
 fn growing_weight(degree: usize) -> Surface {
-    let rows = [[0.0, 1.0], [1.0, 1.5], [2.0, 2.0]]
-        .iter()
-        .step_by(3 - degree)
-        .map(|&[x, w]| vec![[x, 0.0, 0.0, w], [x, 0.0, w, w]])
-        .collect::<Vec<_>>();
+    let rows =
+        [[0.0, 1.0], [1.0, 1.5], [2.0, 2.0]].iter().step_by(3 - degree).map(|&[x, w]| vec![[x, 0.0, 0.0, w], [x, 0.0, w, w]]).collect::<Vec<_>>();
     let mut u = vec![0.0; degree + 1];
     u.extend(std::iter::repeat_n(1.0, degree + 1));
     spline(&rows, degree, 1, &u, &[0.0, 0.0, 1.0, 1.0], true)
@@ -685,17 +484,14 @@ fn a_tangent_length_that_saturates_is_refused_within_the_net_s_budget() {
     let s = growing_weight(2);
     let by = |d: f64| s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Tangent, d);
     for d in [1.0, 2.0, 100.0] {
-        let named = not_exact_naming(by(d).unwrap_err())
-            .unwrap_or_else(|| panic!("{d}: no distance named"));
+        let named = not_exact_naming(by(d).unwrap_err()).unwrap_or_else(|| panic!("{d}: no distance named"));
         assert!(named > 0.0 && named < 1.0, "{d}: {named}");
         meets(&by(named).unwrap().expect("extended"), named);
     }
     meets(&by(0.5).unwrap().expect("extended"), 0.5);
 
     // the budget itself: a million ranges would be a net of two million points
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     let source = Local::of(&net, BoxSide::UMax).unwrap();
     let far = 1e6 * source.range().unwrap();
@@ -711,10 +507,7 @@ fn a_tangent_length_that_saturates_is_refused_within_the_net_s_budget() {
 #[test]
 fn a_straight_side_extends_past_the_limit_of_its_growing_weights() {
     let uneven = spline(
-        &[
-            vec![[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
-            vec![[2.0, 0.0, 0.0, 2.0], [4.0, 0.0, 4.0, 4.0]],
-        ],
+        &[vec![[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]], vec![[2.0, 0.0, 0.0, 2.0], [4.0, 0.0, 4.0, 4.0]]],
         1,
         1,
         &[0.0, 0.0, 1.0, 1.0],
@@ -750,10 +543,7 @@ fn a_straight_side_extends_past_the_limit_of_its_growing_weights() {
 #[test]
 fn both_ends_of_a_straight_side_extend_past_the_limit_of_its_growing_weights() {
     let s = spline(
-        &[
-            vec![[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
-            vec![[1.5, 0.0, 0.0, 1.5], [3.0, 0.0, 3.0, 3.0]],
-        ],
+        &[vec![[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]], vec![[1.5, 0.0, 0.0, 1.5], [3.0, 0.0, 3.0, 3.0]]],
         1,
         1,
         &[0.0, 0.0, 1.0, 1.0],
@@ -762,9 +552,7 @@ fn both_ends_of_a_straight_side_extend_past_the_limit_of_its_growing_weights() {
     );
     let sides = [BoxSide::UMin, BoxSide::UMax];
     for d in [0.1, 0.5, 2.0, 5.0] {
-        let e = s
-            .extended_sides(&k(), &sides, Continuity::Tangent, d)
-            .unwrap_or_else(|e| panic!("{d}: {e:?}"));
+        let e = s.extended_sides(&k(), &sides, Continuity::Tangent, d).unwrap_or_else(|e| panic!("{d}: {e:?}"));
         for side in e.sides.iter().take(2) {
             assert!(matches!(side, SideExtension::Extended(_)), "{d}: {side:?}");
         }
@@ -778,20 +566,14 @@ fn both_ends_of_a_straight_side_extend_past_the_limit_of_its_growing_weights() {
 #[test]
 fn a_straight_sheet_extended_before_extends_on_its_other_side_too() {
     let s = spline(
-        &[
-            vec![[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]],
-            vec![[1.5, 0.0, 0.0, 1.5], [3.0, 0.0, 3.0, 3.0]],
-        ],
+        &[vec![[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]], vec![[1.5, 0.0, 0.0, 1.5], [3.0, 0.0, 3.0, 3.0]]],
         1,
         1,
         &[0.0, 0.0, 1.0, 1.0],
         &[0.0, 0.0, 1.0, 1.0],
         true,
     );
-    for (first, second) in [
-        (BoxSide::UMin, BoxSide::UMax),
-        (BoxSide::UMax, BoxSide::UMin),
-    ] {
+    for (first, second) in [(BoxSide::UMin, BoxSide::UMax), (BoxSide::UMax, BoxSide::UMin)] {
         for d in [0.1, 0.5, 2.0] {
             let once = s
                 .extended_by_distance(&k(), &dom(&s), first, Continuity::Tangent, d)
@@ -811,14 +593,8 @@ fn a_straight_sheet_extended_before_extends_on_its_other_side_too() {
                 (mid(grown, lo.min().x), mid(&twice.surface, hi.min().x))
             };
             let (along, run) = (mid(&s, 1.0) - mid(&s, 0.0), end - edge);
-            assert!(
-                along.cross(run).length() < 1e-9 * d * along.length(),
-                "{d}: {end:?}"
-            );
-            assert!(
-                (run.length() - d).abs() < 1e-6 * d,
-                "{first:?} {d}: {end:?}"
-            );
+            assert!(along.cross(run).length() < 1e-9 * d * along.length(), "{d}: {end:?}");
+            assert!((run.length() - d).abs() < 1e-6 * d, "{first:?} {d}: {end:?}");
         }
     }
 }
@@ -828,26 +604,10 @@ fn a_straight_sheet_extended_before_extends_on_its_other_side_too() {
 /// last leg's line, as Ruled's is, which ends at `(1, 3)`.
 #[test]
 fn a_bent_side_of_straight_legs_is_mirrored_not_continued_along_its_last_leg() {
-    let rows = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]
-        .iter()
-        .map(|&[x, y]| vec![[x, y, 0.0, 1.0], [x, y, 1.0, 1.0]])
-        .collect::<Vec<_>>();
-    let s = spline(
-        &rows,
-        1,
-        1,
-        &[0.0, 0.0, 1.0, 2.0, 2.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        false,
-    );
-    for (how, to) in [
-        (Continuity::Tangent, Vec3::new(0.0, 2.0, 0.5)),
-        (Continuity::Ruled, Vec3::new(1.0, 3.0, 0.5)),
-    ] {
-        let e = s
-            .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, how, 2.0)
-            .unwrap()
-            .expect("extended");
+    let rows = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]].iter().map(|&[x, y]| vec![[x, y, 0.0, 1.0], [x, y, 1.0, 1.0]]).collect::<Vec<_>>();
+    let s = spline(&rows, 1, 1, &[0.0, 0.0, 1.0, 2.0, 2.0], &[0.0, 0.0, 1.0, 1.0], false);
+    for (how, to) in [(Continuity::Tangent, Vec3::new(0.0, 2.0, 0.5)), (Continuity::Ruled, Vec3::new(1.0, 3.0, 0.5))] {
+        let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, how, 2.0).unwrap().expect("extended");
         let end = Vec2::new(dom(&e.surface).max().x, 0.5);
         let p = e.surface.evaluate_point(&k(), end).unwrap();
         assert!((p - to).length() < 1e-6, "{how:?}: {p:?}");
@@ -864,17 +624,8 @@ fn a_source_net_past_the_budget_s_half_still_extends() {
     let mut knots = vec![0.0];
     knots.extend((0..n).map(|i| i as f64));
     knots.push(end);
-    let s = spline(
-        &[line(0.0), line(1.0)],
-        1,
-        1,
-        &[0.0, 0.0, 1.0, 1.0],
-        &knots,
-        false,
-    );
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let s = spline(&[line(0.0), line(1.0)], 1, 1, &[0.0, 0.0, 1.0, 1.0], &knots, false);
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     let source = Local::of(&net, BoxSide::VMax).unwrap();
     assert!(source.points() > MAX_MIRROR_POINTS / 2);
@@ -912,18 +663,9 @@ fn curvature_meets_every_distance_across_a_mirror_knot() {
         let Some(g) = source.extended(Continuity::Curvature, e).unwrap() else {
             break;
         };
-        let out = Surface::from(BSplineSurface::from_gw_nurb(
-            &g.surface(BoxSide::UMax).unwrap(),
-        ));
-        let l = out
-            .length_across_side(&k(), &dom(&s), BoxSide::UMax, 1e-8)
-            .unwrap()
-            .enclosure
-            .mid();
-        assert!(
-            i == 1 || (l > last && l - last < 0.2),
-            "e {e}: {last} -> {l}"
-        );
+        let out = Surface::from(BSplineSurface::from_gw_nurb(&g.surface(BoxSide::UMax).unwrap()));
+        let l = out.length_across_side(&k(), &dom(&s), BoxSide::UMax, 1e-8).unwrap().enclosure.mid();
+        assert!(i == 1 || (l > last && l - last < 0.2), "e {e}: {last} -> {l}");
         last = l;
     }
 }
@@ -933,9 +675,7 @@ fn curvature_meets_every_distance_across_a_mirror_knot() {
 #[test]
 fn tangents_first_point_is_the_exact_reflection() {
     let s = quarter();
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     let source = Local::of(&net, BoxSide::UMax).unwrap();
     let g = source.extended(Continuity::Tangent, 1.0).unwrap().unwrap();
@@ -956,47 +696,21 @@ fn natural_carries_a_bound_that_holds_the_closed_form() {
     let a = 0.999_f64;
     let p = [[0.0, 0.0], [1.0 / 3.0, 0.0], [2.0 / 3.0, 0.0], [1.0, 1.0]];
     let mix = |x: [f64; 2], y: [f64; 2]| [(1.0 - a) * x[0] + a * y[0], (1.0 - a) * x[1] + a * y[1]];
-    let pts = [
-        p[0],
-        mix(p[0], p[1]),
-        mix(p[1], p[2]),
-        mix(p[2], p[3]),
-        p[3],
-    ];
-    let rows: Vec<Vec<[f64; 4]>> = pts
-        .iter()
-        .map(|&[x, y]| vec![[x, y, 0.0, 1.0], [x, y, 1.0, 1.0]])
-        .collect();
-    let s = spline(
-        &rows,
-        3,
-        1,
-        &[0.0, 0.0, 0.0, 0.0, a, 1.0, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        false,
-    );
-    let named = not_exact_naming(
-        s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 10.0)
-            .unwrap_err(),
-    )
-    .unwrap();
+    let pts = [p[0], mix(p[0], p[1]), mix(p[1], p[2]), mix(p[2], p[3]), p[3]];
+    let rows: Vec<Vec<[f64; 4]>> = pts.iter().map(|&[x, y]| vec![[x, y, 0.0, 1.0], [x, y, 1.0, 1.0]]).collect();
+    let s = spline(&rows, 3, 1, &[0.0, 0.0, 0.0, 0.0, a, 1.0, 1.0, 1.0, 1.0], &[0.0, 0.0, 1.0, 1.0], false);
+    let named = not_exact_naming(s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, 10.0).unwrap_err()).unwrap();
     assert!(named > 0.0 && named < 10.0, "{named}");
     for d in [0.5, named] {
-        let e = s
-            .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, d)
-            .unwrap_or_else(|e| panic!("{d}: {e:?}"))
-            .expect("extended");
+        let e =
+            s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Natural, d).unwrap_or_else(|e| panic!("{d}: {e:?}")).expect("extended");
         meets(&e, d);
         let mut off = 0.0_f64;
         for q in past(&e, BoxSide::UMax) {
             off = off.max((q.y - det::powi(q.x, 3)).abs());
         }
         assert!(e.extension > 0.0, "{d}");
-        assert!(
-            off <= e.extension,
-            "{d}: off {off} past the bound {}",
-            e.extension
-        );
+        assert!(off <= e.extension, "{d}: off {off} past the bound {}", e.extension);
     }
 }
 
@@ -1019,43 +733,19 @@ fn a_length_not_measured_to_the_stop_is_unproved() {
     };
     let d = 1.0;
     assert_eq!(says(Some(&at(1.0, 1.0, 0.0, 0.0, true)), 0.0, d), Says::Met);
-    assert_eq!(
-        says(Some(&at(1.0, 1.0, 0.0, 0.0, false)), 0.0, d),
-        Says::Unproved
-    );
-    assert_eq!(
-        says(Some(&at(1.0, 1.0, 0.0, 0.0, true)), f64::INFINITY, d),
-        Says::Unproved
-    );
+    assert_eq!(says(Some(&at(1.0, 1.0, 0.0, 0.0, false)), 0.0, d), Says::Unproved);
+    assert_eq!(says(Some(&at(1.0, 1.0, 0.0, 0.0, true)), f64::INFINITY, d), Says::Unproved);
     assert_eq!(says(None, 0.0, d), Says::Unproved);
     // the truncation part over 1e-9 d: not met, though the enclosure holds d
-    assert_eq!(
-        says(Some(&at(1.0 - 1e-9, 1.0 + 1e-9, 2e-9, 0.0, true)), 0.0, d),
-        Says::Unproved
-    );
+    assert_eq!(says(Some(&at(1.0 - 1e-9, 1.0 + 1e-9, 2e-9, 0.0, true)), 0.0, d), Says::Unproved);
     // the rounding part within 1e-6 d: met; over it: not
-    assert_eq!(
-        says(Some(&at(1.0 - 5e-7, 1.0 + 4e-7, 1e-10, 8e-7, true)), 0.0, d),
-        Says::Met
-    );
-    assert_eq!(
-        says(Some(&at(1.0 - 1e-6, 1.0 + 1e-6, 1e-10, 2e-6, true)), 0.0, d),
-        Says::Unproved
-    );
+    assert_eq!(says(Some(&at(1.0 - 5e-7, 1.0 + 4e-7, 1e-10, 8e-7, true)), 0.0, d), Says::Met);
+    assert_eq!(says(Some(&at(1.0 - 1e-6, 1.0 + 1e-6, 1e-10, 2e-6, true)), 0.0, d), Says::Unproved);
     // proved short and past, however wide
-    assert!(matches!(
-        says(Some(&at(0.1, 0.5, 0.0, 0.4, true)), 0.0, d),
-        Says::Short(_)
-    ));
-    assert!(matches!(
-        says(Some(&at(2.0, 9.0, 0.0, 7.0, true)), 0.0, d),
-        Says::Past(_)
-    ));
+    assert!(matches!(says(Some(&at(0.1, 0.5, 0.0, 0.4, true)), 0.0, d), Says::Short(_)));
+    assert!(matches!(says(Some(&at(2.0, 9.0, 0.0, 7.0, true)), 0.0, d), Says::Past(_)));
     // a narrow enclosure off d by more than the stop: short, whatever the net's resolution
-    let off = |resolution: f64| Across {
-        resolution,
-        ..at(1.0 - 3e-9, 1.0 - 3e-9 + 1e-15, 0.0, 1e-15, true)
-    };
+    let off = |resolution: f64| Across { resolution, ..at(1.0 - 3e-9, 1.0 - 3e-9 + 1e-15, 0.0, 1e-15, true) };
     assert!(matches!(says(Some(&off(4e-9)), 0.0, d), Says::Short(_)));
     assert!(matches!(says(Some(&off(1e-9)), 0.0, d), Says::Short(_)));
 }
@@ -1065,35 +755,21 @@ fn a_length_not_measured_to_the_stop_is_unproved() {
 #[test]
 fn the_stop_is_the_reported_parts() {
     let s = quarter();
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Curvature, 3.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Curvature, 3.0).unwrap().expect("extended");
     meets(&e, 3.0);
     let a = e.across;
     let width = a.enclosure.upper - a.enclosure.lower;
-    assert!(
-        (width - (a.truncation + a.rounding)).abs() <= 1e-12 * 3.0,
-        "{a:?}"
-    );
+    assert!((width - (a.truncation + a.rounding)).abs() <= 1e-12 * 3.0, "{a:?}");
     let row = |x: f64, y: f64, w: f64| vec![[w * x, w * y, 0.0, w], [w * x, w * y, w, w]];
     let cubic = spline(
-        &[
-            row(0.0, 0.0, 1.0),
-            row(1.0, 1.0, 3.4),
-            row(2.0, 1.0, 1.8),
-            row(3.0, 0.0, 1.0),
-        ],
+        &[row(0.0, 0.0, 1.0), row(1.0, 1.0, 3.4), row(2.0, 1.0, 1.8), row(3.0, 0.0, 1.0)],
         3,
         1,
         &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
         &[0.0, 0.0, 1.0, 1.0],
         true,
     );
-    let e = cubic
-        .extended_by_distance(&k(), &dom(&cubic), BoxSide::UMax, Continuity::Natural, 1.0)
-        .unwrap()
-        .expect("extended");
+    let e = cubic.extended_by_distance(&k(), &dom(&cubic), BoxSide::UMax, Continuity::Natural, 1.0).unwrap().expect("extended");
     meets(&e, 1.0);
 }
 
@@ -1105,16 +781,7 @@ fn mirrors_on_a_rational_row_past_every_side() {
     let h = FRAC_1_SQRT_2;
     let circle = [(2.0, 0.0, 1.0), (2.0, 2.0, h), (0.0, 2.0, 1.0)];
     let along_v = spline(
-        &[
-            circle
-                .iter()
-                .map(|&(x, y, w)| [w * x, w * y, 0.0, w])
-                .collect(),
-            circle
-                .iter()
-                .map(|&(x, y, w)| [w * x, w * y, w, w])
-                .collect(),
-        ],
+        &[circle.iter().map(|&(x, y, w)| [w * x, w * y, 0.0, w]).collect(), circle.iter().map(|&(x, y, w)| [w * x, w * y, w, w]).collect()],
         1,
         2,
         &[0.0, 0.0, 1.0, 1.0],
@@ -1122,44 +789,25 @@ fn mirrors_on_a_rational_row_past_every_side() {
         true,
     );
     let u = quarter();
-    for (s, side) in [
-        (&u, BoxSide::UMax),
-        (&u, BoxSide::UMin),
-        (&along_v, BoxSide::VMax),
-        (&along_v, BoxSide::VMin),
-    ] {
+    for (s, side) in [(&u, BoxSide::UMax), (&u, BoxSide::UMin), (&along_v, BoxSide::VMax), (&along_v, BoxSide::VMin)] {
         for how in [Continuity::Tangent, Continuity::Curvature] {
-            let e = s
-                .extended_by_distance(&k(), &dom(s), side, how, 1.0)
-                .unwrap_or_else(|e| panic!("{side:?} {how:?}: {e:?}"))
-                .expect("extended");
+            let e = s.extended_by_distance(&k(), &dom(s), side, how, 1.0).unwrap_or_else(|e| panic!("{side:?} {how:?}: {e:?}")).expect("extended");
             meets(&e, 1.0);
             if how == Continuity::Curvature {
                 let d = dom(&e.surface);
                 for i in 0..=8 {
                     let t = f64::from(i) / 8.0;
                     let uv = if side.is_u() {
-                        let a = if side.is_high() {
-                            e.dom.max().x
-                        } else {
-                            e.dom.min().x
-                        };
+                        let a = if side.is_high() { e.dom.max().x } else { e.dom.min().x };
                         let b = if side.is_high() { d.max().x } else { d.min().x };
                         Vec2::new(a + (b - a) * t, 0.5)
                     } else {
-                        let a = if side.is_high() {
-                            e.dom.max().y
-                        } else {
-                            e.dom.min().y
-                        };
+                        let a = if side.is_high() { e.dom.max().y } else { e.dom.min().y };
                         let b = if side.is_high() { d.max().y } else { d.min().y };
                         Vec2::new(0.5, a + (b - a) * t)
                     };
                     let p = e.surface.evaluate_point(&k(), uv).unwrap();
-                    assert!(
-                        (det::hypot(p.x, p.y) - 2.0).abs() < 1e-11,
-                        "{side:?}: {p:?}"
-                    );
+                    assert!((det::hypot(p.x, p.y) - 2.0).abs() < 1e-11, "{side:?}: {p:?}");
                 }
             }
         }
@@ -1181,15 +829,8 @@ fn an_offset_surface_is_the_offset_of_its_base_extended() {
     let radius = |p: Vec3| det::hypot(p.x, p.y);
     let r = radius(s.evaluate_point(&kk, Vec2::new(0.5, 0.5)).unwrap());
     assert!((r - 2.0).abs() > 0.4, "{r}");
-    for (how, side) in [
-        (Continuity::Natural, BoxSide::UMax),
-        (Continuity::Natural, BoxSide::UMin),
-        (Continuity::Tangent, BoxSide::VMax),
-    ] {
-        let e = s
-            .extended_by_distance(&kk, &dom(&s), side, how, 1.0)
-            .unwrap()
-            .expect("extended");
+    for (how, side) in [(Continuity::Natural, BoxSide::UMax), (Continuity::Natural, BoxSide::UMin), (Continuity::Tangent, BoxSide::VMax)] {
+        let e = s.extended_by_distance(&kk, &dom(&s), side, how, 1.0).unwrap().expect("extended");
         let SurfaceKind::OffsetSurface(o) = e.surface.kind() else {
             panic!("{side:?}: not an offset surface");
         };
@@ -1206,17 +847,9 @@ fn an_offset_surface_is_the_offset_of_its_base_extended() {
             let b = s.evaluate_point(&kk, inside).unwrap();
             assert!(a.distance(b) <= 1e-12, "{side:?} {a:?} {b:?}");
             if side.is_u() {
-                let u = if side.is_high() {
-                    1.0 + t * (d.max().x - 1.0)
-                } else {
-                    d.min().x * t
-                };
+                let u = if side.is_high() { 1.0 + t * (d.max().x - 1.0) } else { d.min().x * t };
                 let p = e.surface.evaluate_point(&kk, Vec2::new(u, 0.5)).unwrap();
-                assert!(
-                    (radius(p) - r).abs() <= 1e-12,
-                    "{side:?} {u}: {}",
-                    radius(p)
-                );
+                assert!((radius(p) - r).abs() <= 1e-12, "{side:?} {u}: {}", radius(p));
             }
         }
     }
@@ -1226,9 +859,7 @@ fn an_offset_surface_is_the_offset_of_its_base_extended() {
 fn every_side_extends_in_turn_and_closed_or_collapsed_sides_are_left() {
     let kk = k();
     let s = quarter();
-    let e = s
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 1.0)
-        .unwrap();
+    let e = s.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 1.0).unwrap();
     for (side, done) in BoxSide::ALL.iter().zip(e.sides) {
         let SideExtension::Extended(a) = done else {
             panic!("{side:?}: {done:?}");
@@ -1241,101 +872,42 @@ fn every_side_extends_in_turn_and_closed_or_collapsed_sides_are_left() {
     assert!(d1.min().x < d0.min().x && d1.max().x > d0.max().x);
     assert!(d1.min().y < d0.min().y && d1.max().y > d0.max().y);
     // only the asked sides
-    let one = s
-        .extended_sides(&kk, &[BoxSide::VMax], Continuity::Tangent, 1.0)
-        .unwrap();
+    let one = s.extended_sides(&kk, &[BoxSide::VMax], Continuity::Tangent, 1.0).unwrap();
     assert!(matches!(one.sides[0], SideExtension::NotAsked));
     assert!(matches!(one.sides[3], SideExtension::Extended(_)));
     // a full turn closes round the axis: those sides are left, the rulings extended
     let pl = Axis2Placement::new(Vec3::ZERO, Vec3::Z, Vec3::X);
     let mut c = Cone::create_canonical(&kk, &pl, 2.0, 2.0, 1.0, false, false).unwrap();
-    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 360.0, 3.0))
-        .unwrap();
+    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 360.0, 3.0)).unwrap();
     let c = Surface::from(c);
-    let e = c
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 1.0)
-        .unwrap();
-    let closed = e
-        .sides
-        .iter()
-        .filter(|x| matches!(x, SideExtension::Closed))
-        .count();
-    let grown = e
-        .sides
-        .iter()
-        .filter(|x| matches!(x, SideExtension::Extended(_)))
-        .count();
+    let e = c.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 1.0).unwrap();
+    let closed = e.sides.iter().filter(|x| matches!(x, SideExtension::Closed)).count();
+    let grown = e.sides.iter().filter(|x| matches!(x, SideExtension::Extended(_))).count();
     assert_eq!((closed, grown), (2, 2), "{:?}", e.sides);
     // a side collapsed to a point (a pole) is left: the triangle with its corner at u = 0
     let row = |x: f64, y: f64| vec![[x, y, 0.0, 1.0], [x, y + x, 0.0, 1.0]];
-    let t = spline(
-        &[row(0.0, 0.0), row(1.0, 0.0), row(2.0, 0.0)],
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        false,
-    );
-    let e = t
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 0.5)
-        .unwrap();
-    assert!(
-        matches!(e.sides[0], SideExtension::Collapsed),
-        "{:?}",
-        e.sides
-    );
-    assert!(
-        matches!(e.sides[1], SideExtension::Extended(_)),
-        "{:?}",
-        e.sides
-    );
+    let t = spline(&[row(0.0, 0.0), row(1.0, 0.0), row(2.0, 0.0)], 2, 1, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &[0.0, 0.0, 1.0, 1.0], false);
+    let e = t.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 0.5).unwrap();
+    assert!(matches!(e.sides[0], SideExtension::Collapsed), "{:?}", e.sides);
+    assert!(matches!(e.sides[1], SideExtension::Extended(_)), "{:?}", e.sides);
 }
 
 #[test]
 fn an_infinite_planes_sides_are_unbounded_and_a_finite_planes_extend_its_own_net() {
-    use crate::surface::implicit::{lies_on, AnalyticSupport};
+    use crate::surface::implicit::{AnalyticSupport, lies_on};
     let kk = k();
     let inf = Surface::from(Plane::from_normal(Vec3::new(0.0, 0.0, 3.0), Vec3::Z));
-    let e = inf
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Tangent, 4.33)
-        .unwrap();
-    assert!(
-        e.sides
-            .iter()
-            .all(|x| matches!(x, SideExtension::Unbounded)),
-        "{:?}",
-        e.sides
-    );
-    let p = Surface::from(Plane::new(
-        Vec3::ZERO,
-        Vec3::X,
-        Vec3::Y,
-        Vec2::new(1.0, 1.0),
-        &Extent2d::from_bounds(0.0, 0.0, 10.0, 10.0),
-    ));
+    let e = inf.extended_sides(&kk, &BoxSide::ALL, Continuity::Tangent, 4.33).unwrap();
+    assert!(e.sides.iter().all(|x| matches!(x, SideExtension::Unbounded)), "{:?}", e.sides);
+    let p = Surface::from(Plane::new(Vec3::ZERO, Vec3::X, Vec3::Y, Vec2::new(1.0, 1.0), &Extent2d::from_bounds(0.0, 0.0, 10.0, 10.0)));
     // widened as a plane
-    let e = p
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Tangent, 4.33)
-        .unwrap();
+    let e = p.extended_sides(&kk, &BoxSide::ALL, Continuity::Tangent, 4.33).unwrap();
     assert!(matches!(e.surface.kind(), SurfaceKind::Plane(_)));
-    let kept = inf
-        .extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, 4.33)
-        .unwrap();
-    assert!(kept
-        .sides
-        .iter()
-        .all(|x| matches!(x, SideExtension::Unbounded)));
+    let kept = inf.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, 4.33).unwrap();
+    assert!(kept.sides.iter().all(|x| matches!(x, SideExtension::Unbounded)));
     // keeping its parameters
-    let e = p
-        .extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Tangent, 4.33)
-        .unwrap();
-    assert!(
-        e.sides
-            .iter()
-            .all(|x| matches!(x, SideExtension::Extended(_))),
-        "{:?}",
-        e.sides
-    );
+    let e = p.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Tangent, 4.33).unwrap();
+    assert!(e.sides.iter().all(|x| matches!(x, SideExtension::Extended(_))), "{:?}", e.sides);
     // its own net continued: a B-spline on the plane's own parameters, on the plane
     let SurfaceKind::BSpline(grown) = e.surface.kind() else {
         panic!("not a B-spline: {:?}", e.surface.kind());
@@ -1349,44 +921,32 @@ fn an_infinite_planes_sides_are_unbounded_and_a_finite_planes_extend_its_own_net
         let uv = Point2::new(u, v);
         // the plane's own parameters: origin + u X + v Y at scale 1
         let at = Vec3::new(u, v, 0.0);
-        assert!(
-            (grown.evaluate_point(uv).unwrap() - at).length() <= 1e-13,
-            "{uv:?}"
-        );
+        assert!((grown.evaluate_point(uv).unwrap() - at).length() <= 1e-13, "{uv:?}");
     }
     // the across length is the distance on every side, in the plane's own parameters
     let d = grown.gw_nurb().unwrap();
     // (the extension parameter solved to 1e-12 of the distance)
     let ends = |k: &[f64]| (k[0], *k.last().unwrap());
     for (lo, hi) in [ends(d.u_knots()), ends(d.v_knots())] {
-        assert!(
-            (lo + 4.33).abs() <= 1e-9 && (hi - 14.33).abs() <= 1e-9,
-            "{lo} {hi}"
-        );
+        assert!((lo + 4.33).abs() <= 1e-9 && (hi - 14.33).abs() <= 1e-9, "{lo} {hi}");
     }
     for a in e.sides {
-        let SideExtension::Extended(a) = a else {
-            unreachable!()
-        };
+        let SideExtension::Extended(a) = a else { unreachable!() };
         assert!((a.enclosure.mid() - 4.33).abs() <= 1e-9 * 4.33, "{a:?}");
     }
 }
 
 #[test]
 fn a_cone_extends_its_own_net_along_up_to_its_apex_and_round_its_axis_a_quarter_of_its_open_turn() {
-    use crate::surface::implicit::{lies_on, AnalyticSupport};
+    use crate::surface::implicit::{AnalyticSupport, lies_on};
     let kk = k();
     // radius 2 at the bottom, 1 at height 1: the apex at height 2, sqrt 2 slant past the top
     let pl = Axis2Placement::new(Vec3::ZERO, Vec3::Z, Vec3::X);
     let mut c = Cone::create_canonical(&kk, &pl, 2.0, 1.0, 1.0, false, false).unwrap();
-    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 90.0, 1.0))
-        .unwrap();
+    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 90.0, 1.0)).unwrap();
     let c = Surface::from(c);
     let on = AnalyticSupport::check(&kk, &c).unwrap().implicit();
-    let src = crate::blend::fillet_section::station::as_b_spline(&kk, &c)
-        .unwrap()
-        .unwrap()
-        .into_owned();
+    let src = crate::blend::fillet_section::station::as_b_spline(&kk, &c).unwrap().unwrap().into_owned();
     let src_net = src.gw_nurb().unwrap().clone();
     for how in [Continuity::Tangent, Continuity::Natural] {
         let e = c.extended_sides(&kk, &BoxSide::ALL, how, 5.0).unwrap();
@@ -1422,8 +982,7 @@ fn a_cone_extends_its_own_net_along_up_to_its_apex_and_round_its_axis_a_quarter_
         }
         // round the axis each end turned 67.5 degrees from the source's
         let (d, sd) = (grown.gw_nurb().unwrap(), src_net.clone());
-        let ends =
-            |n: &crate::nurbs::srf_basic::Surface| (n.u_knots()[0], *n.u_knots().last().unwrap());
+        let ends = |n: &crate::nurbs::srf_basic::Surface| (n.u_knots()[0], *n.u_knots().last().unwrap());
         let vm = 0.5 * (sd.v_knots()[0] + *sd.v_knots().last().unwrap());
         let ((u0, u1), (s0, s1)) = (ends(d), ends(&sd));
         let crate::surface::implicit::Implicit::Cone { origin, axis, .. } = on else {
@@ -1458,10 +1017,8 @@ fn ruled_on_a_rational_row_is_the_straight_tangent_line_at_any_distance() {
     // is the line y = 2 from x = 0 to x = -50, tangent (C1) at the joint, the source kept
     let s = quarter();
     for (side, end) in [(BoxSide::UMax, [0.0, 2.0]), (BoxSide::UMin, [2.0, 0.0])] {
-        let e = s
-            .extended_by_distance(&k(), &dom(&s), side, Continuity::Ruled, 50.0)
-            .unwrap_or_else(|e| panic!("{side:?}: {e:?}"))
-            .expect("extended");
+        let e =
+            s.extended_by_distance(&k(), &dom(&s), side, Continuity::Ruled, 50.0).unwrap_or_else(|e| panic!("{side:?}: {e:?}")).expect("extended");
         assert!(is_spline(&e.surface));
         meets(&e, 50.0);
         // the end weight ratio is the same on both rows: C1, no skew, rounding only
@@ -1471,28 +1028,19 @@ fn ruled_on_a_rational_row_is_the_straight_tangent_line_at_any_distance() {
         for (i, p) in pts.iter().enumerate() {
             // on the tangent line, equally spaced: the line's own parameter
             let t = len * f64::from(u32::try_from(i).unwrap()) / 8.0;
-            let want = if side.is_high() {
-                Vec3::new(end[0] - t, end[1], 0.5)
-            } else {
-                Vec3::new(end[0], end[1] - t, 0.5)
-            };
+            let want = if side.is_high() { Vec3::new(end[0] - t, end[1], 0.5) } else { Vec3::new(end[0], end[1] - t, 0.5) };
             assert!(p.distance(want) < 1e-10, "{side:?} {i}: {p:?} vs {want:?}");
         }
         let u = if side.is_high() { 1.0 } else { 0.0 };
         let [(tl, _), (tr, _)] = jets(&e.surface, u);
         assert!(tl.distance(tr) < 1e-12, "{tl:?} {tr:?}");
         // the derivative itself matches across the joint (C1): S_u = (p / h) rho (P_n - P_(n-1))
-        let SurfaceKind::BSpline(b) = e.surface.kind() else {
-            panic!()
-        };
+        let SurfaceKind::BSpline(b) = e.surface.kind() else { panic!() };
         let c = extract_iso_crv(b.gw_nurb().unwrap(), 0.5, Direction::U).unwrap();
         let l = c.derivs(u, Side::Left, 1).unwrap()[1];
         let r = c.derivs(u, Side::Right, 1).unwrap()[1];
         assert!(l.distance(r) < 1e-12 * l.length(), "{l:?} {r:?}");
-        assert!(
-            (l.length() - 2.0 * 2.0 * FRAC_1_SQRT_2).abs() < 1e-12,
-            "{l:?}"
-        );
+        assert!((l.length() - 2.0 * 2.0 * FRAC_1_SQRT_2).abs() < 1e-12, "{l:?}");
     }
 }
 
@@ -1501,10 +1049,7 @@ fn ruled_on_a_polynomial_row_is_the_elevated_tangent_line() {
     // y = x^2 ends at (1, 1) with tangent (1, 2): ruled by 3, the line (1, 1) + s (1, 2) / sqrt 5
     let s = parabola();
     let d = 3.0;
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Ruled, d)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Ruled, d).unwrap().expect("extended");
     meets(&e, d);
     let n = 5.0_f64.sqrt();
     for p in past(&e, BoxSide::UMax) {
@@ -1530,12 +1075,7 @@ fn ruled_on_a_polynomial_row_is_the_elevated_tangent_line() {
 /// sheet was refused `NotExact` naming `2.5e8`, the rational one naming `61035`.
 #[test]
 fn a_huge_sheet_extends_ruled_on_every_side_rational_or_not() {
-    let p = [
-        [0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0625],
-        [1.0, 1.0, 0.1875],
-    ];
+    let p = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0625], [1.0, 1.0, 0.1875]];
     let closed = |u: f64, v: f64| {
         let w = [(1.0 - u) * (1.0 - v), (1.0 - u) * v, u * (1.0 - v), u * v];
         let c = |i: usize| w.iter().zip(&p).map(|(w, q)| w * q[i]).sum::<f64>();
@@ -1545,14 +1085,8 @@ fn a_huge_sheet_extends_ruled_on_every_side_rational_or_not() {
     for rational in [false, true] {
         let s = spline(
             &[
-                vec![
-                    [p[0][0], p[0][1], p[0][2], 1.0],
-                    [p[1][0], p[1][1], p[1][2], 1.0],
-                ],
-                vec![
-                    [p[2][0], p[2][1], p[2][2], 1.0],
-                    [p[3][0], p[3][1], p[3][2], 1.0],
-                ],
+                vec![[p[0][0], p[0][1], p[0][2], 1.0], [p[1][0], p[1][1], p[1][2], 1.0]],
+                vec![[p[2][0], p[2][1], p[2][2], 1.0], [p[3][0], p[3][1], p[3][2], 1.0]],
             ],
             1,
             1,
@@ -1560,25 +1094,15 @@ fn a_huge_sheet_extends_ruled_on_every_side_rational_or_not() {
             &[0.0, 0.0, 1.0, 1.0],
             rational,
         );
-        let e = s
-            .extended_sides_keeping_parameters(&k(), &BoxSide::ALL, Continuity::Ruled, d)
-            .unwrap_or_else(|e| panic!("rational {rational}: {e:?}"));
-        assert!(
-            e.sides
-                .iter()
-                .all(|s| matches!(s, SideExtension::Extended(_))),
-            "rational {rational}: {:?}",
-            e.sides
-        );
+        let e =
+            s.extended_sides_keeping_parameters(&k(), &BoxSide::ALL, Continuity::Ruled, d).unwrap_or_else(|e| panic!("rational {rational}: {e:?}"));
+        assert!(e.sides.iter().all(|s| matches!(s, SideExtension::Extended(_))), "rational {rational}: {:?}", e.sides);
         let nd = dom(&e.surface);
         for (a, b) in [(0.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.5, 0.5), (0.03, 0.97)] {
             let uv = nd.evaluate(a, b);
             let got = e.surface.evaluate_point(&k(), uv).unwrap();
             let want = closed(uv.x, uv.y);
-            assert!(
-                got.distance(want) <= 1e-12 * want.length().max(1.0),
-                "rational {rational} {uv:?}: {got:?} vs {want:?}"
-            );
+            assert!(got.distance(want) <= 1e-12 * want.length().max(1.0), "rational {rational} {uv:?}: {got:?} vs {want:?}");
         }
         let across = [
             closed(nd.min().x, 0.5).distance(closed(0.0, 0.5)),
@@ -1587,10 +1111,7 @@ fn a_huge_sheet_extends_ruled_on_every_side_rational_or_not() {
             closed(0.5, nd.max().y).distance(closed(0.5, 1.0)),
         ];
         for l in across {
-            assert!(
-                (l - d).abs() <= 1e-9 * d,
-                "rational {rational}: across {l} vs {d}"
-            );
+            assert!((l - d).abs() <= 1e-9 * d, "rational {rational}: across {l} vs {d}");
         }
     }
 }
@@ -1606,26 +1127,13 @@ fn ruled_with_end_weight_ratios_that_differ_is_c1_straight_and_reaches_any_dista
         vec![[0.5, 0.0, 0.0, 1.0], [1.0, 0.0, 2.0, 2.0]],
         vec![[1.0, 1.0, 0.0, 1.0], [1.0, 1.0, 1.0, 1.0]],
     ];
-    let s = spline(
-        &rows,
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        true,
-    );
+    let s = spline(&rows, 2, 1, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &[0.0, 0.0, 1.0, 1.0], true);
     for distance in [0.1, 10.0, 1e3] {
-        let e = s
-            .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Ruled, distance)
-            .unwrap()
-            .expect("extended");
+        let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Ruled, distance).unwrap().expect("extended");
         let a = e.across;
         assert!(a.converged, "{a:?}");
         let tol = (1e-9 * distance).max(a.truncation + a.rounding);
-        assert!(
-            a.enclosure.lower >= distance - tol && a.enclosure.upper <= distance + tol,
-            "{a:?} for {distance}"
-        );
+        assert!(a.enclosure.lower >= distance - tol && a.enclosure.upper <= distance + tol, "{a:?} for {distance}");
         assert!(e.source <= 1e-12, "{}", e.source);
         if distance == 0.1 {
             assert_eq!(e.source, 0.0);
@@ -1640,9 +1148,7 @@ fn ruled_with_end_weight_ratios_that_differ_is_c1_straight_and_reaches_any_dista
                 assert!(was.distance(now) <= e.source, "{u} {v}: {was:?} {now:?}");
             }
         }
-        let SurfaceKind::BSpline(b) = e.surface.kind() else {
-            panic!()
-        };
+        let SurfaceKind::BSpline(b) = e.surface.kind() else { panic!() };
         let d = dom(&e.surface);
         for v in [0.0, 0.3, 0.5, 0.9, 1.0] {
             let c = extract_iso_crv(b.gw_nurb().unwrap(), v, Direction::U).unwrap();
@@ -1654,11 +1160,7 @@ fn ruled_with_end_weight_ratios_that_differ_is_c1_straight_and_reaches_any_dista
             // S_u, with C1 above), to the rounding of making and evaluating the net
             let bound = straightness_bound(b.gw_nurb().unwrap());
             let p0 = e.surface.evaluate_point(&k(), Vec2::new(1.0, v)).unwrap();
-            let chord = e
-                .surface
-                .evaluate_point(&k(), Vec2::new(d.max().x, v))
-                .unwrap()
-                - p0;
+            let chord = e.surface.evaluate_point(&k(), Vec2::new(d.max().x, v)).unwrap() - p0;
             for i in 1..=8 {
                 let u = 1.0 + (d.max().x - 1.0) * f64::from(i) / 8.0;
                 let p = e.surface.evaluate_point(&k(), Vec2::new(u, v)).unwrap();
@@ -1683,10 +1185,7 @@ fn straightness_bound(net: &Net) -> f64 {
         let w = if c.w == NOW { 1.0 } else { c.w };
         h = h.max(c.x.abs()).max(c.y.abs()).max(c.z.abs());
         w_min = w_min.min(w);
-        size = size
-            .max((c.x / w).abs())
-            .max((c.y / w).abs())
-            .max((c.z / w).abs());
+        size = size.max((c.x / w).abs()).max((c.y / w).abs()).max((c.z / w).abs());
     }
     let (p, q) = net.degrees();
     3.0 * (gamma(4) * h / w_min + gamma(16 * (p + q + 2)) * size)
@@ -1707,14 +1206,7 @@ fn ruled_product_net() -> Surface {
                 .collect()
         })
         .collect();
-    spline(
-        &rows,
-        2,
-        2,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 0.0, 0.25, 0.25, 0.6, 1.0, 1.0, 1.0],
-        true,
-    )
+    spline(&rows, 2, 2, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &[0.0, 0.0, 0.0, 0.25, 0.25, 0.6, 1.0, 1.0, 1.0], true)
 }
 
 /// Ruled over rows whose end ratios differ, past every side and over interior knots across
@@ -1726,30 +1218,17 @@ fn the_ruled_product_form_past_every_side_keeps_the_source_and_every_row_is_stra
     let s = ruled_product_net();
     let (nu, nv) = (5, 5);
     for side in BoxSide::ALL {
-        let e = s
-            .extended_by_distance(&k(), &dom(&s), side, Continuity::Ruled, 400.0)
-            .unwrap()
-            .expect("extended");
-        assert!(
-            e.source > 0.0 && e.source <= 1e-11,
-            "{side:?}: {}",
-            e.source
-        );
+        let e = s.extended_by_distance(&k(), &dom(&s), side, Continuity::Ruled, 400.0).unwrap().expect("extended");
+        assert!(e.source > 0.0 && e.source <= 1e-11, "{side:?}: {}", e.source);
         for i in 0..=nu {
             for j in 0..=nv {
                 let uv = Vec2::new(f64::from(i) / f64::from(nu), f64::from(j) / f64::from(nv));
                 let was = s.evaluate_point(&k(), uv).unwrap();
                 let now = e.surface.evaluate_point(&k(), uv).unwrap();
-                assert!(
-                    was.distance(now) <= e.source,
-                    "{side:?} {uv:?}: {}",
-                    was.distance(now)
-                );
+                assert!(was.distance(now) <= e.source, "{side:?} {uv:?}: {}", was.distance(now));
             }
         }
-        let SurfaceKind::BSpline(b) = e.surface.kind() else {
-            panic!()
-        };
+        let SurfaceKind::BSpline(b) = e.surface.kind() else { panic!() };
         let net = b.gw_nurb().unwrap();
         assert_eq!(if side.is_u() { net.q() } else { net.p() }, 4);
         let d = dom(&e.surface);
@@ -1759,25 +1238,14 @@ fn the_ruled_product_form_past_every_side_keeps_the_source_and_every_row_is_stra
             (0.0, if side.is_u() { d.min().x } else { d.min().y })
         };
         let uv = |along: f64, t: f64| {
-            if side.is_u() {
-                Vec2::new(along, t)
-            } else {
-                Vec2::new(t, along)
-            }
+            if side.is_u() { Vec2::new(along, t) } else { Vec2::new(t, along) }
         };
         for t in [0.0, 0.25, 0.4, 0.6, 1.0] {
-            let dir = if side.is_u() {
-                Direction::U
-            } else {
-                Direction::V
-            };
+            let dir = if side.is_u() { Direction::U } else { Direction::V };
             let c = extract_iso_crv(net, t, dir).unwrap();
             let l = c.derivs(joint, Side::Left, 1).unwrap()[1];
             let r = c.derivs(joint, Side::Right, 1).unwrap()[1];
-            assert!(
-                l.distance(r) < 1e-9 * l.length(),
-                "{side:?} {t}: {l:?} {r:?}"
-            );
+            assert!(l.distance(r) < 1e-9 * l.length(), "{side:?} {t}: {l:?} {r:?}");
             // straight past it, as for the row pair: on the chord to the far end, to the
             // rounding of making and evaluating the net
             let bound = straightness_bound(net);
@@ -1798,23 +1266,14 @@ fn the_ruled_product_form_past_every_side_keeps_the_source_and_every_row_is_stra
 #[test]
 fn the_ruled_product_form_extends_past_a_second_side() {
     let s = ruled_product_net();
-    let sides = s
-        .extended_sides(
-            &k(),
-            &[BoxSide::UMin, BoxSide::UMax],
-            Continuity::Ruled,
-            400.0,
-        )
-        .unwrap();
+    let sides = s.extended_sides(&k(), &[BoxSide::UMin, BoxSide::UMax], Continuity::Ruled, 400.0).unwrap();
     assert!(
         // the second form's rounding is of the first's reach: held to the stop's rounding part
         sides.source > 0.0 && sides.source <= 1e-6 * 400.0,
         "{}",
         sides.source
     );
-    let SurfaceKind::BSpline(b) = sides.surface.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = sides.surface.kind() else { panic!() };
     assert_eq!(b.gw_nurb().unwrap().q(), 8);
     for (u, v) in [(0.0, 0.0), (0.5, 0.3), (0.25, 0.6), (1.0, 1.0)] {
         let uv = Vec2::new(u, v);
@@ -1842,20 +1301,13 @@ fn the_ruled_product_form_past_the_largest_degree_keeps_the_rows_refusal() {
                 .collect()
         })
         .collect();
-    let v: Vec<f64> = std::iter::repeat_n(0.0, q + 1)
-        .chain(std::iter::repeat_n(1.0, q + 1))
-        .collect();
+    let v: Vec<f64> = std::iter::repeat_n(0.0, q + 1).chain(std::iter::repeat_n(1.0, q + 1)).collect();
     let s = spline(&rows, 1, q, &[0.0, 0.0, 1.0, 1.0], &v, true);
     let d = 1e3;
-    let err = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Ruled, d)
-        .unwrap_err();
+    let err = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Ruled, d).unwrap_err();
     let named = not_exact_naming(err).unwrap();
     assert!(named > 0.0 && named < d, "{named}");
-    let e = s
-        .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Ruled, named)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, Continuity::Ruled, named).unwrap().expect("extended");
     assert_eq!(e.source, 0.0);
     meets(&e, named);
 }
@@ -1866,10 +1318,7 @@ fn a_round_continues_on_its_ball_past_a_foot_with_its_bound_grown_in_closed_form
     let s = Surface::from(pb.clone());
     let d0 = s.natural_uv_domain_with_nurb(&kk).unwrap();
     // past the foot on z = 0 (t = 1, the net's v) by an arc of 1 on the ball of radius 2
-    let e = s
-        .extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Ruled, 1.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Ruled, 1.0).unwrap().expect("extended");
     meets(&e, 1.0);
     let SurfaceKind::ProceduralBlend(out) = e.surface.kind() else {
         panic!("not a blend: {:?}", e.surface.kind());
@@ -1883,19 +1332,12 @@ fn a_round_continues_on_its_ball_past_a_foot_with_its_bound_grown_in_closed_form
     let t4 = 8.0 * det::powi(x, 4) - 8.0 * x * x + 1.0;
     let ws = |n: &crate::nurbs::srf_basic::Surface| {
         let w: Vec<f64> = n.cpts().iter().flatten().map(|c| c.w).collect();
-        (
-            w.iter().copied().fold(0.0_f64, f64::max),
-            w.iter().copied().fold(f64::INFINITY, f64::min),
-        )
+        (w.iter().copied().fold(0.0_f64, f64::max), w.iter().copied().fold(f64::INFINITY, f64::min))
     };
     let (vhi, _) = ws(pb.net.gw_nurb().unwrap());
     let (_, vlo) = ws(out.net.gw_nurb().unwrap());
     let want = pb.bound() * t4 * vhi / vlo;
-    assert!(
-        out.bound() >= want && out.bound() <= want * (1.0 + 1e-12) + 1e-15 + e.extension,
-        "{} vs {want}",
-        out.bound()
-    );
+    assert!(out.bound() >= want && out.bound() <= want * (1.0 + 1e-12) + 1e-15 + e.extension, "{} vs {want}", out.bound());
     // the continued part: on the ball's circle about the leader, within the bound of the
     // definition continued, and the end an arc of 1 past the foot
     for i in 0..=8 {
@@ -1925,10 +1367,7 @@ fn a_round_continues_along_its_spine_by_a_span_of_its_definition() {
     let s = Surface::from(pb.clone());
     let d0 = s.natural_uv_domain_with_nurb(&kk).unwrap();
     // past x = 10 by 3 along the straight spine: the ball's cylinder about the leader
-    let e = s
-        .extended_by_distance(&kk, &d0, BoxSide::UMax, Continuity::Tangent, 3.0)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&kk, &d0, BoxSide::UMax, Continuity::Tangent, 3.0).unwrap().expect("extended");
     meets(&e, 3.0);
     let SurfaceKind::ProceduralBlend(out) = e.surface.kind() else {
         panic!("not a blend: {:?}", e.surface.kind());
@@ -1936,11 +1375,7 @@ fn a_round_continues_along_its_spine_by_a_span_of_its_definition() {
     let d = e.surface.natural_uv_domain_with_nurb(&kk).unwrap();
     let ue = d.max().x;
     assert!((ue - 1.3).abs() < 1e-6, "{d:?}");
-    assert!(
-        out.bound() >= pb.bound() && out.bound() < 1e-6,
-        "{}",
-        out.bound()
-    );
+    assert!(out.bound() >= pb.bound() && out.bound() < 1e-6, "{}", out.bound());
     for i in 0..=8 {
         for j in 0..=8 {
             let u = 1.0 + (ue - 1.0) * f64::from(i) / 8.0;
@@ -1971,21 +1406,14 @@ fn a_side_inside_the_spine_runs_the_definitions_spans_then_past_its_end() {
     let d0 = s.natural_uv_domain_with_nurb(&kk).unwrap();
     assert!((d0.max().x - 0.5).abs() < 1e-15, "{d0:?}");
     for (d, ue, stations) in [(3.0, 0.8, 2), (8.0, 1.3, 3)] {
-        let e = s
-            .extended_by_distance(&kk, &d0, BoxSide::UMax, Continuity::Tangent, d)
-            .unwrap()
-            .expect("extended");
+        let e = s.extended_by_distance(&kk, &d0, BoxSide::UMax, Continuity::Tangent, d).unwrap().expect("extended");
         meets(&e, d);
         let SurfaceKind::ProceduralBlend(out) = e.surface.kind() else {
             panic!("not a blend: {:?}", e.surface.kind());
         };
         let dd = e.surface.natural_uv_domain_with_nurb(&kk).unwrap();
         assert!((dd.max().x - ue).abs() < 1e-6, "{d}: {dd:?}");
-        assert!(
-            out.bound() >= left.bound() && out.bound() < 1e-6,
-            "{}",
-            out.bound()
-        );
+        assert!(out.bound() >= left.bound() && out.bound() < 1e-6, "{}", out.bound());
         for i in 0..=8 {
             for j in 0..=8 {
                 let u = 0.5 + (dd.max().x - 0.5) * f64::from(i) / 8.0;
@@ -2012,10 +1440,7 @@ fn a_gn_section_continues_past_a_foot_with_its_bound_grown_over_its_weight_in_cl
     let (kk, pb) = round_blend(2, true);
     let s = Surface::from(pb.clone());
     let d0 = s.natural_uv_domain_with_nurb(&kk).unwrap();
-    let e = s
-        .extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Tangent, 0.3)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Tangent, 0.3).unwrap().expect("extended");
     meets(&e, 0.3);
     let SurfaceKind::ProceduralBlend(out) = e.surface.kind() else {
         panic!("not a blend: {:?}", e.surface.kind());
@@ -2036,26 +1461,14 @@ fn a_gn_section_continues_past_a_foot_with_its_bound_grown_over_its_weight_in_cl
         cur = next;
     }
     let ws = |n: &crate::nurbs::srf_basic::Surface| {
-        let w: Vec<f64> = n
-            .cpts()
-            .iter()
-            .flatten()
-            .map(|c| if c.w == NOW { 1.0 } else { c.w })
-            .collect();
-        (
-            w.iter().copied().fold(0.0_f64, f64::max),
-            w.iter().copied().fold(f64::INFINITY, f64::min),
-        )
+        let w: Vec<f64> = n.cpts().iter().flatten().map(|c| if c.w == NOW { 1.0 } else { c.w }).collect();
+        (w.iter().copied().fold(0.0_f64, f64::max), w.iter().copied().fold(f64::INFINITY, f64::min))
     };
     let (vhi, _) = ws(src);
     let (_, vlo) = ws(out.net.gw_nurb().unwrap());
     let c = 1.0 - 0.5 * te;
     let want = pb.bound() * cur * vhi / vlo / (c * c);
-    assert!(
-        out.bound() >= want && out.bound() <= want * (1.0 + 1e-9) + 1e-15 + e.extension,
-        "{} vs {want}",
-        out.bound()
-    );
+    assert!(out.bound() >= want && out.bound() <= want * (1.0 + 1e-9) + 1e-15 + e.extension, "{} vs {want}", out.bound());
     // the continued part within the bound of the definition continued
     for i in 0..=8 {
         for j in 0..=8 {
@@ -2093,10 +1506,7 @@ fn an_equal_area_gn_section_continues_over_its_thumbweights_proved_enclosure() {
     assert!(lo <= hi && hi < 1.0 && hi - lo < 1e-6, "{lo} {hi}");
     let s = Surface::from(pb.clone());
     let d0 = s.natural_uv_domain_with_nurb(&kk).unwrap();
-    let e = s
-        .extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Tangent, 0.3)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Tangent, 0.3).unwrap().expect("extended");
     meets(&e, 0.3);
     let SurfaceKind::ProceduralBlend(out) = e.surface.kind() else {
         panic!("not a blend");
@@ -2117,49 +1527,22 @@ fn a_span_past_its_work_budget_is_passed_on_not_an_ask_that_does_not_work() {
     use super::blend::span_of_ask;
     use crate::blend::fillet_section::recertify::DefinitionSpan;
     use crate::error::blend::BlendFailure;
-    let span = |certified: f64| DefinitionSpan {
-        homog: Vec::new(),
-        weights: Vec::new(),
-        certified,
-        ld: 0,
-        stations: Vec::new(),
-    };
+    let span = |certified: f64| DefinitionSpan { homog: Vec::new(), weights: Vec::new(), certified, ld: 0, stations: Vec::new() };
     let feet = |_: &DefinitionSpan| Ok(true);
-    let budget = SolidError::blend(
-        "t",
-        BlendFailure::NotCertified {
-            halvings: 1,
-            stations: 2,
-        },
-    );
+    let budget = SolidError::blend("t", BlendFailure::NotCertified { halvings: 1, stations: 2 });
     assert!(budget.upstream_status().is_some());
-    assert_eq!(
-        span_of_ask(Err(budget.clone()), feet).err(),
-        Some(budget),
-        "a certificate past its budget is passed on"
-    );
+    assert_eq!(span_of_ask(Err(budget.clone()), feet).err(), Some(budget), "a certificate past its budget is passed on");
     let cancelled = SolidError::cancelled("t");
-    assert_eq!(
-        span_of_ask(Err(cancelled.clone()), feet).err(),
-        Some(cancelled)
-    );
+    assert_eq!(span_of_ask(Err(cancelled.clone()), feet).err(), Some(cancelled));
     // a plain status failure, an invalid input and an unproved span: no ask
     let failed = SolidError::blend("t", BlendFailure::Failed("x"));
     assert!(failed.upstream_status().is_some() && !failed.is_unported_or_cancelled());
     assert!(matches!(span_of_ask(Err(failed), feet), Ok(None)));
     let invalid = SolidError::invalid_input("t", "x");
     assert!(matches!(span_of_ask(Err(invalid), feet), Ok(None)));
-    assert!(matches!(
-        span_of_ask(Ok(span(f64::INFINITY)), feet),
-        Ok(None)
-    ));
-    assert!(matches!(
-        span_of_ask(Ok(span(1e-9)), |_| Ok(false)),
-        Ok(None)
-    ));
-    let ran = span_of_ask(Ok(span(1e-9)), feet)
-        .unwrap()
-        .expect("the span");
+    assert!(matches!(span_of_ask(Ok(span(f64::INFINITY)), feet), Ok(None)));
+    assert!(matches!(span_of_ask(Ok(span(1e-9)), |_| Ok(false)), Ok(None)));
+    let ran = span_of_ask(Ok(span(1e-9)), feet).unwrap().expect("the span");
     assert_eq!(ran.certified, 1e-9);
 }
 
@@ -2171,16 +1554,11 @@ fn a_round_along_past_its_supports_is_refused_naming_a_distance_that_works() {
     let s = Surface::from(pb);
     let d0 = s.natural_uv_domain_with_nurb(&kk).unwrap();
     let named = match s.extended_by_distance(&kk, &d0, BoxSide::UMax, Continuity::Tangent, 15.0) {
-        Err(SolidError::ExtendRefused {
-            distance: Some(x), ..
-        }) => x,
+        Err(SolidError::ExtendRefused { distance: Some(x), .. }) => x,
         other => panic!("{other:?}"),
     };
     assert!(named > 0.0 && named <= 10.0 + 1e-6, "{named}");
-    let e = s
-        .extended_by_distance(&kk, &d0, BoxSide::UMax, Continuity::Tangent, named)
-        .unwrap()
-        .expect("extended");
+    let e = s.extended_by_distance(&kk, &d0, BoxSide::UMax, Continuity::Tangent, named).unwrap().expect("extended");
     meets(&e, named);
 }
 
@@ -2194,49 +1572,17 @@ fn a_round_along_past_its_supports_is_refused_naming_a_distance_that_works() {
 /// to, and is extended, not refused as not exact.
 #[test]
 fn a_small_tilted_plane_far_from_the_origin_extends_far_on_its_plane() {
-    use crate::surface::implicit::{lies_on, AnalyticSupport, Implicit};
+    use crate::surface::implicit::{AnalyticSupport, Implicit, lies_on};
     let kk = k();
     let origin = Vec3::new(152.33308696865228, -25.520154849846044, 852.1498844507267);
     let x_axis = Vec3::new(0.0, 0.03489949670250011, -0.9993908270190959);
     let y_axis = Vec3::new(-1.0, 1.9539925233402755e-14, 0.0);
     let (lu, lv) = (5.830273937304582, 5.830273937304639);
     let rows = [
-        vec![
-            [
-                152.33308696865228,
-                -25.520154849846044,
-                852.1498844507267,
-                1.0,
-            ],
-            [
-                146.50281303134764,
-                -25.52015484984593,
-                852.1498844507267,
-                1.0,
-            ],
-        ],
-        vec![
-            [
-                152.33308696865228,
-                -25.316681223796408,
-                846.323162158776,
-                1.0,
-            ],
-            [
-                146.50281303134764,
-                -25.316681223796287,
-                846.323162158776,
-                1.0,
-            ],
-        ],
+        vec![[152.33308696865228, -25.520154849846044, 852.1498844507267, 1.0], [146.50281303134764, -25.52015484984593, 852.1498844507267, 1.0]],
+        vec![[152.33308696865228, -25.316681223796408, 846.323162158776, 1.0], [146.50281303134764, -25.316681223796287, 846.323162158776, 1.0]],
     ];
-    let SurfaceKind::BSpline(form) =
-        spline(&rows, 1, 1, &[0.0, 0.0, lu, lu], &[0.0, 0.0, lv, lv], false)
-            .kind()
-            .clone()
-    else {
-        unreachable!()
-    };
+    let SurfaceKind::BSpline(form) = spline(&rows, 1, 1, &[0.0, 0.0, lu, lu], &[0.0, 0.0, lv, lv], false).kind().clone() else { unreachable!() };
     let p = Surface::from(Plane::from_stored(
         Axis2Placement::from_stored(origin, x_axis, y_axis),
         Vec2::new(1.0000000000000169, 1.0),
@@ -2248,25 +1594,15 @@ fn a_small_tilted_plane_far_from_the_origin_extends_far_on_its_plane() {
         panic!("not a plane: {on:?}");
     };
     let d = 547.4052982921842;
-    let e = p
-        .extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, d)
-        .unwrap();
-    assert!(
-        e.sides
-            .iter()
-            .all(|x| matches!(x, SideExtension::Extended(_))),
-        "{:?}",
-        e.sides
-    );
+    let e = p.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, d).unwrap();
+    assert!(e.sides.iter().all(|x| matches!(x, SideExtension::Extended(_))), "{:?}", e.sides);
     let SurfaceKind::BSpline(grown) = e.surface.kind() else {
         panic!("not a B-spline: {:?}", e.surface.kind());
     };
     // every control point on the plane to the rounding of building it from the plane's own
     // origin and axes (the continued net was 6.4e-11 off it), and the plane's own point at
     // its parameters: the extension is the plane over the larger box
-    let SurfaceKind::Plane(pl) = p.kind() else {
-        unreachable!()
-    };
+    let SurfaceKind::Plane(pl) = p.kind() else { unreachable!() };
     let g = grown.gw_nurb().unwrap();
     let (u, v) = (g.u_knots(), g.v_knots());
     assert_eq!((u.len(), v.len()), (4, 4), "one bilinear span");
@@ -2289,21 +1625,14 @@ fn a_small_tilted_plane_far_from_the_origin_extends_far_on_its_plane() {
     let off = Net::new(net, 1, 1, u.to_vec(), v.to_vec()).unwrap();
     assert!(!lies_on(&BSplineSurface::from_gw_nurb(&off), &on).unwrap());
     for a in e.sides {
-        let SideExtension::Extended(a) = a else {
-            unreachable!()
-        };
+        let SideExtension::Extended(a) = a else { unreachable!() };
         assert!((a.enclosure.mid() - d).abs() <= 1e-9 * d, "{a:?}");
     }
 }
 
 /// Every control point of `s`'s net on the analytic `on`, certified (`lies_on`), and the
 /// net's points on a grid over its whole box within `tol` of it by the closed form `off`.
-fn on_its_analytic(
-    s: &BSplineSurface,
-    on: &crate::surface::implicit::Implicit,
-    off: impl Fn(Vec3) -> f64,
-    tol: f64,
-) {
+fn on_its_analytic(s: &BSplineSurface, on: &crate::surface::implicit::Implicit, off: impl Fn(Vec3) -> f64, tol: f64) {
     use crate::surface::implicit::lies_on;
     assert!(lies_on(s, on).unwrap());
     let d = ball::knot_box(s).unwrap();
@@ -2328,16 +1657,13 @@ fn a_narrow_cylinder_far_from_the_origin_extends_far_on_its_cylinder() {
     let o = Vec3::new(800.0, -300.0, 900.0);
     let pl = Axis2Placement::new(o, Vec3::Z, Vec3::X);
     let mut c = Cone::create_canonical(&kk, &pl, 3.0, 3.0, 2.0, false, false).unwrap();
-    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 5.0, 2.0))
-        .unwrap();
+    c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 5.0, 2.0)).unwrap();
     let c = Surface::from(c);
     let on = AnalyticSupport::check(&kk, &c).unwrap().implicit();
     let Implicit::Cone { origin, axis, .. } = on else {
         panic!("not a cone: {on:?}");
     };
-    let e = c
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 40.0)
-        .unwrap();
+    let e = c.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 40.0).unwrap();
     let SurfaceKind::BSpline(grown) = e.surface.kind() else {
         panic!("not a B-spline: {:?}", e.surface.kind());
     };
@@ -2371,16 +1697,13 @@ fn a_small_sphere_patch_far_from_the_origin_extends_on_its_sphere() {
     let kk = k();
     let pl = Axis2Placement::new(Vec3::new(800.0, -300.0, 900.0), Vec3::Z, Vec3::X);
     let mut sp = Sphere::create_canonical(&kk, &pl, 4.0).unwrap();
-    sp.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 20.0, 4.0, 24.0))
-        .unwrap();
+    sp.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 20.0, 4.0, 24.0)).unwrap();
     let s = Surface::from(sp);
     let on = AnalyticSupport::check(&kk, &s).unwrap().implicit();
     let Implicit::Sphere { centre, radius } = on else {
         panic!("not a sphere: {on:?}");
     };
-    let e = s
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 2.0)
-        .unwrap();
+    let e = s.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 2.0).unwrap();
     let SurfaceKind::BSpline(grown) = e.surface.kind() else {
         panic!("not a B-spline: {:?}", e.surface.kind());
     };
@@ -2401,30 +1724,16 @@ fn a_sphere_patch_up_to_its_pole_extends_round_its_axis_on_its_sphere() {
     use crate::surface::implicit::{AnalyticSupport, Implicit};
     use crate::surface::sphere::{Sphere, SphereOptions};
     let kk = k();
-    let mut sp = Sphere::new(
-        &kk,
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::X,
-        Vec3::Y,
-        Extent2d::from_bounds(0.0, 0.0, 180.0, 90.0),
-        10.0,
-        SphereOptions::default(),
-    )
-    .unwrap();
+    let mut sp =
+        Sphere::new(&kk, Vec3::new(0.0, 0.0, 0.0), Vec3::X, Vec3::Y, Extent2d::from_bounds(0.0, 0.0, 180.0, 90.0), 10.0, SphereOptions::default())
+            .unwrap();
     sp.make_nurb(&kk).unwrap();
     let s = Surface::from(sp);
     let on = AnalyticSupport::check(&kk, &s).unwrap().implicit();
     let Implicit::Sphere { centre, radius } = on else {
         panic!("not a sphere: {on:?}");
     };
-    let e = s
-        .extended_sides(
-            &kk,
-            &[BoxSide::UMin, BoxSide::UMax],
-            Continuity::Natural,
-            1.0,
-        )
-        .unwrap();
+    let e = s.extended_sides(&kk, &[BoxSide::UMin, BoxSide::UMax], Continuity::Natural, 1.0).unwrap();
     let SurfaceKind::BSpline(grown) = e.surface.kind() else {
         panic!("not a B-spline: {:?}", e.surface.kind());
     };
@@ -2439,29 +1748,13 @@ fn a_small_torus_patch_far_from_the_origin_extends_on_its_torus() {
     use crate::surface::torus::{Torus, TorusOptions};
     let kk = k();
     let pl = Axis2Placement::new(Vec3::new(800.0, -300.0, 900.0), Vec3::Z, Vec3::X);
-    let t = Torus::create_canonical(
-        &kk,
-        &pl,
-        6.0,
-        2.0,
-        TorusOptions::default(),
-        Some(&Extent2d::from_bounds(0.0, 30.0, 4.0, 36.0)),
-    )
-    .unwrap();
+    let t = Torus::create_canonical(&kk, &pl, 6.0, 2.0, TorusOptions::default(), Some(&Extent2d::from_bounds(0.0, 30.0, 4.0, 36.0))).unwrap();
     let s = Surface::from(t);
     let on = AnalyticSupport::check(&kk, &s).unwrap().implicit();
-    let Implicit::Torus {
-        centre,
-        axis,
-        major,
-        minor,
-    } = on
-    else {
+    let Implicit::Torus { centre, axis, major, minor } = on else {
         panic!("not a torus: {on:?}");
     };
-    let e = s
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 1.5)
-        .unwrap();
+    let e = s.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 1.5).unwrap();
     let SurfaceKind::BSpline(grown) = e.surface.kind() else {
         panic!("not a B-spline: {:?}", e.surface.kind());
     };
@@ -2505,31 +1798,18 @@ fn a_label_its_form_does_not_prove_extends_as_the_form() {
         panic!("a cone");
     };
     c.make_nurb(&k).unwrap();
-    c.rev.position = Axis2Placement::from_stored(
-        Vec3::new(0.0, 0.0, 0.0),
-        Vec3::new(1.0, 0.0, 1e-9),
-        Vec3::new(0.0, 1.0, 0.0),
-    );
+    c.rev.position = Axis2Placement::from_stored(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 1e-9), Vec3::new(0.0, 1.0, 0.0));
     assert!(!AnalyticSupport::label_stands(&k, &s).unwrap());
     assert!(AnalyticSupport::check(&k, &s).is_err());
     let d = s.natural_uv_domain_with_nurb(&k).unwrap();
-    let grown = s
-        .extended_sides_keeping_parameters(&k, &BoxSide::ALL, Continuity::Ruled, 5.0)
-        .unwrap()
-        .surface;
+    let grown = s.extended_sides_keeping_parameters(&k, &BoxSide::ALL, Continuity::Ruled, 5.0).unwrap().surface;
     assert!(!matches!(grown.kind(), SurfaceKind::Cone(_)));
     let n = grown.natural_uv_domain_with_nurb(&k).unwrap();
     assert!(n.min().x < d.min().x && n.max().x > d.max().x);
     let uv = Point2::new(d.u_interval().mid(), d.v_interval().mid());
     // the form, not the label: the result is the form's surface
-    let form = crate::blend::fillet_section::station::as_b_spline(&k, &s)
-        .unwrap()
-        .unwrap()
-        .into_owned();
-    let (a, b) = (
-        Surface::from(form).evaluate_point(&k, uv).unwrap(),
-        grown.evaluate_point(&k, uv).unwrap(),
-    );
+    let form = crate::blend::fillet_section::station::as_b_spline(&k, &s).unwrap().unwrap().into_owned();
+    let (a, b) = (Surface::from(form).evaluate_point(&k, uv).unwrap(), grown.evaluate_point(&k, uv).unwrap());
     assert!((a - b).length() < 1e-12, "{a:?} {b:?}");
 }
 
@@ -2540,49 +1820,32 @@ fn a_label_its_form_does_not_prove_extends_as_the_form() {
 fn revolved_quarter_circle(kk: &Kernel, y: f64, turn: f64) -> Surface {
     use crate::curve::curve::Curve;
     use crate::nurbs::b_spline_curve::{BSplineCurve, NurbCircleParam};
-    let arc = BSplineCurve::create_arc_from_points(
-        Vec3::new(4.0, y, 4.0),
-        Vec3::new(10.0, y, 4.0),
-        Vec3::new(4.0, y, 10.0),
-        NurbCircleParam::Quadratic,
-    )
-    .unwrap();
+    let arc =
+        BSplineCurve::create_arc_from_points(Vec3::new(4.0, y, 4.0), Vec3::new(10.0, y, 4.0), Vec3::new(4.0, y, 10.0), NurbCircleParam::Quadratic)
+            .unwrap();
     revolved(kk, Curve::from(arc), turn)
 }
 
 /// `generator` revolved `turn` degrees about z.
 fn revolved(kk: &Kernel, generator: crate::curve::curve::Curve, turn: f64) -> Surface {
     use crate::surface::surf_of_revolution::SurfOfRevolution;
-    let mut rev =
-        SurfOfRevolution::create_canonical(kk, generator, Vec3::ZERO, Vec3::Z, false).unwrap();
+    let mut rev = SurfOfRevolution::create_canonical(kk, generator, Vec3::ZERO, Vec3::Z, false).unwrap();
     let d = rev.step_uv_domain();
-    rev.adjust_step_uv_domain(
-        kk,
-        &Extent2d::from_bounds(d.min().x, d.min().y, turn, d.max().y),
-    )
-    .unwrap();
+    rev.adjust_step_uv_domain(kk, &Extent2d::from_bounds(d.min().x, d.min().y, turn, d.max().y)).unwrap();
     Surface::from(rev)
 }
 
 /// `s` on the torus about `(0, 0, 4)` with axis z, major 4 and minor 6 ([`on_its_analytic`]).
 fn on_the_posts_torus(s: &BSplineSurface) {
     use crate::surface::implicit::Implicit;
-    let on = Implicit::Torus {
-        centre: Vec3::new(0.0, 0.0, 4.0),
-        axis: Vec3::Z,
-        major: 4.0,
-        minor: 6.0,
-    };
+    let on = Implicit::Torus { centre: Vec3::new(0.0, 0.0, 4.0), axis: Vec3::Z, major: 4.0, minor: 6.0 };
     let tube = |x: Vec3| det::hypot(det::hypot(x.x, x.y) - 4.0, x.z - 4.0) - 6.0;
     on_its_analytic(s, &on, tube, 1e-11);
 }
 
 /// The sides of `s`'s box round its axis.
 fn round_sides(s: &Surface) -> Vec<BoxSide> {
-    BoxSide::ALL
-        .into_iter()
-        .filter(|&b| round_the_axis(s, b) == Some(true))
-        .collect()
+    BoxSide::ALL.into_iter().filter(|&b| round_the_axis(s, b) == Some(true)).collect()
 }
 
 /// A revolved quarter circle (a torus without its label, a quarter turn of it) extended 1.5
@@ -2607,14 +1870,9 @@ fn a_revolved_circle_turns_on_round_its_axis_as_a_torus() {
         false,
     )
     .unwrap();
-    for made in [
-        s.copy(&kk).unwrap(),
-        revolved(&kk, Curve::from(circle), 90.0),
-    ] {
+    for made in [s.copy(&kk).unwrap(), revolved(&kk, Curve::from(circle), 90.0)] {
         assert_eq!(round_sides(&made), round);
-        let e = made
-            .extended_sides(&kk, &round, Continuity::Natural, 1.5)
-            .unwrap();
+        let e = made.extended_sides(&kk, &round, Continuity::Natural, 1.5).unwrap();
         let SurfaceKind::BSpline(grown) = e.surface.kind() else {
             panic!("not a B-spline: {:?}", e.surface.kind());
         };
@@ -2630,9 +1888,7 @@ fn a_revolved_circle_turns_on_round_its_axis_as_a_torus() {
             }
         }
     }
-    let all = s
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 1.5)
-        .unwrap();
+    let all = s.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, 1.5).unwrap();
     for done in all.sides {
         let SideExtension::Extended(a) = done else {
             panic!("{:?}", all.sides);
@@ -2649,23 +1905,14 @@ fn a_revolved_circle_turns_on_no_farther_than_a_quarter_of_its_open_turn() {
     let kk = k();
     let s = revolved_quarter_circle(&kk, 0.0, 90.0);
     let round = round_sides(&s);
-    let e = s
-        .extended_sides(&kk, &round, Continuity::Natural, 100.0)
-        .unwrap();
+    let e = s.extended_sides(&kk, &round, Continuity::Natural, 100.0).unwrap();
     let cap = 3.0 * PI / 8.0 * (4.0 + 6.0 * FRAC_1_SQRT_2);
     for &side in &round {
-        let done = BoxSide::ALL
-            .into_iter()
-            .zip(e.sides)
-            .find(|&(b, _)| b == side)
-            .map(|(_, d)| d);
+        let done = BoxSide::ALL.into_iter().zip(e.sides).find(|&(b, _)| b == side).map(|(_, d)| d);
         let Some(SideExtension::UpToLimit(a)) = done else {
             panic!("{side:?}: {:?}", e.sides);
         };
-        assert!(
-            (a.enclosure.mid() - cap).abs() <= 1e-9 * cap,
-            "{a:?} vs {cap}"
-        );
+        assert!((a.enclosure.mid() - cap).abs() <= 1e-9 * cap, "{a:?} vs {cap}");
     }
 }
 
@@ -2679,9 +1926,7 @@ fn an_offset_revolved_circle_turns_on_round_its_axis() {
     let base = revolved_quarter_circle(&kk, 0.0, 90.0);
     let round = round_sides(&base);
     let s = Surface::from(OffsetSurface::new(&kk, -1.0, base, true, SS_UNKNOWN).unwrap());
-    let e = s
-        .extended_sides(&kk, &round, Continuity::Natural, 1.5)
-        .unwrap();
+    let e = s.extended_sides(&kk, &round, Continuity::Natural, 1.5).unwrap();
     let SurfaceKind::OffsetSurface(o) = e.surface.kind() else {
         panic!("not an offset surface: {:?}", e.surface.kind());
     };
@@ -2715,29 +1960,16 @@ fn other_revolutions_leave_their_sides_round_the_axis() {
     let kk = k();
     let off_plane = revolved_quarter_circle(&kk, 1.0, 90.0);
     let parabola = {
-        let pw = [[10.0, 0.0, 4.0], [10.0, 0.0, 10.0], [4.0, 0.0, 10.0]]
-            .iter()
-            .map(|&[x, y, z]| CPoint::new(x, y, z, NOW))
-            .collect();
+        let pw = [[10.0, 0.0, 4.0], [10.0, 0.0, 10.0], [4.0, 0.0, 10.0]].iter().map(|&[x, y, z]| CPoint::new(x, y, z, NOW)).collect();
         let cur = NurbCurve::new(pw, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).unwrap();
-        revolved(
-            &kk,
-            Curve::from(BSplineCurve::from_nurb(cur, 2, false)),
-            90.0,
-        )
+        revolved(&kk, Curve::from(BSplineCurve::from_nurb(cur, 2, false)), 90.0)
     };
     for s in [off_plane, parabola] {
         let round = round_sides(&s);
         assert_eq!(round.len(), 2);
-        let e = s
-            .extended_sides(&kk, &round, Continuity::Natural, 1.5)
-            .unwrap();
+        let e = s.extended_sides(&kk, &round, Continuity::Natural, 1.5).unwrap();
         for (side, done) in BoxSide::ALL.into_iter().zip(e.sides) {
-            let want = if round.contains(&side) {
-                SideExtension::AroundAxis
-            } else {
-                SideExtension::NotAsked
-            };
+            let want = if round.contains(&side) { SideExtension::AroundAxis } else { SideExtension::NotAsked };
             assert_eq!(done, want, "{side:?}: {:?}", e.sides);
         }
     }
@@ -2753,15 +1985,7 @@ fn knots_well_formed(s: &BSplineSurface) -> bool {
 
 /// The cylinder of the tests below: radius 1, its rulings from z = -1 to 3.
 fn unit_cylinder(kk: &Kernel) -> Surface {
-    Surface::from(
-        crate::primitive::api_primitives::create_cylinder_surface(
-            kk,
-            crate::math::Point3::new(0.0, 0.0, -1.0),
-            1.0,
-            4.0,
-        )
-        .unwrap(),
-    )
+    Surface::from(crate::primitive::api_primitives::create_cylinder_surface(kk, crate::math::Point3::new(0.0, 0.0, -1.0), 1.0, 4.0).unwrap())
 }
 
 /// A rounding-sized distance (the reach beside a face whose new surface passes through
@@ -2774,24 +1998,14 @@ fn unit_cylinder(kk: &Kernel) -> Surface {
 /// (the same family as any longer reach gives, not the analytic kind).
 #[test]
 fn a_rounding_sized_distance_leaves_a_cylinder_unchanged() {
-    use crate::surface::implicit::{lies_on, AnalyticSupport};
+    use crate::surface::implicit::{AnalyticSupport, lies_on};
     let kk = k();
     let c = unit_cylinder(&kk);
     let on = AnalyticSupport::check(&kk, &c).unwrap().implicit();
     for d in [3.5691962659704166e-16, f64::MIN_POSITIVE] {
-        let e = c
-            .extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Natural, d)
-            .unwrap();
-        let unchanged = e
-            .sides
-            .iter()
-            .filter(|s| matches!(s, SideExtension::Unchanged))
-            .count();
-        let closed = e
-            .sides
-            .iter()
-            .filter(|s| matches!(s, SideExtension::Closed))
-            .count();
+        let e = c.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Natural, d).unwrap();
+        let unchanged = e.sides.iter().filter(|s| matches!(s, SideExtension::Unchanged)).count();
+        let closed = e.sides.iter().filter(|s| matches!(s, SideExtension::Closed)).count();
         assert_eq!((unchanged, closed), (2, 2), "{d:e} {:?}", e.sides);
         let SurfaceKind::BSpline(form) = e.surface.kind() else {
             panic!("{d:e}: not the cylinder's B-spline form");
@@ -2813,28 +2027,18 @@ fn a_rounding_sized_distance_leaves_a_widened_cylinder_unchanged() {
     let c = unit_cylinder(&kk);
     for d in [3.5691962659704166e-16, f64::MIN_POSITIVE] {
         for side in [BoxSide::VMin, BoxSide::VMax] {
-            let e = c
-                .extended_by_distance(&kk, &dom(&c), side, Continuity::Natural, d)
-                .unwrap_or_else(|err| panic!("{d:e} {side:?}: {err:?}"));
+            let e = c.extended_by_distance(&kk, &dom(&c), side, Continuity::Natural, d).unwrap_or_else(|err| panic!("{d:e} {side:?}: {err:?}"));
             assert!(e.is_none(), "{d:e} {side:?}");
         }
-        let e = c
-            .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, d)
-            .unwrap();
-        let unchanged = e
-            .sides
-            .iter()
-            .filter(|s| matches!(s, SideExtension::Unchanged))
-            .count();
+        let e = c.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, d).unwrap();
+        let unchanged = e.sides.iter().filter(|s| matches!(s, SideExtension::Unchanged)).count();
         assert_eq!(unchanged, 2, "{d:e} {:?}", e.sides);
         assert_eq!(dom(&e.surface), dom(&c), "{d:e}");
     }
     // a distance the widened's measure certifies is still widened (1e-7 and 1e-6 are past
     // the least step but refused `NotExact`: the measure's rounding, 4.6e-12, is above
     // 1e-6 d there; tangency-labs/solidcore#2980)
-    let e = c
-        .extended_by_distance(&kk, &dom(&c), BoxSide::VMax, Continuity::Natural, 1e-5)
-        .unwrap();
+    let e = c.extended_by_distance(&kk, &dom(&c), BoxSide::VMax, Continuity::Natural, 1e-5).unwrap();
     assert!(e.is_some());
 }
 
@@ -2868,32 +2072,15 @@ fn a_cylinder_widens_by_small_distances_along_its_axis() {
 /// branches for.
 #[test]
 fn a_rounding_sized_distance_keeps_a_planes_own_form() {
-    use crate::surface::implicit::{lies_on, AnalyticSupport};
+    use crate::surface::implicit::{AnalyticSupport, lies_on};
     let kk = k();
-    let p = Surface::from(Plane::new(
-        Vec3::ZERO,
-        Vec3::X,
-        Vec3::Y,
-        Vec2::new(1.0, 1.0),
-        &Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0),
-    ));
+    let p = Surface::from(Plane::new(Vec3::ZERO, Vec3::X, Vec3::Y, Vec2::new(1.0, 1.0), &Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0)));
     let on = AnalyticSupport::check(&kk, &p).unwrap().implicit();
     for d in [1.8731196724739204e-14, f64::MIN_POSITIVE] {
-        let e = p
-            .extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, d)
-            .unwrap();
-        assert!(
-            e.sides
-                .iter()
-                .all(|x| matches!(x, SideExtension::Unchanged)),
-            "{d:e} {:?}",
-            e.sides
-        );
+        let e = p.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, d).unwrap();
+        assert!(e.sides.iter().all(|x| matches!(x, SideExtension::Unchanged)), "{d:e} {:?}", e.sides);
         let SurfaceKind::BSpline(form) = e.surface.kind() else {
-            panic!(
-                "{d:e}: not the plane's B-spline form: {:?}",
-                e.surface.kind()
-            );
+            panic!("{d:e}: not the plane's B-spline form: {:?}", e.surface.kind());
         };
         assert!(lies_on(form, &on).unwrap(), "{d:e}");
         assert!(knots_well_formed(form), "{d:e}");
@@ -2905,15 +2092,13 @@ fn a_rounding_sized_distance_keeps_a_planes_own_form() {
 /// exactly, with every knot repeated at most degree + 1 times.
 #[test]
 fn a_distance_past_the_least_step_extends_a_cylinder() {
-    use crate::surface::implicit::{lies_on, AnalyticSupport};
+    use crate::surface::implicit::{AnalyticSupport, lies_on};
     let kk = k();
     let c = unit_cylinder(&kk);
     let on = AnalyticSupport::check(&kk, &c).unwrap().implicit();
     // unit speed along the rulings: the least step is about 4 EFF_ZERO_PARAM long
     for d in [1e-7, 1e-6, 0.5] {
-        let e = c
-            .extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Natural, d)
-            .unwrap();
+        let e = c.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Natural, d).unwrap();
         let SurfaceKind::BSpline(grown) = e.surface.kind() else {
             panic!("{d:e}: not a B-spline");
         };
@@ -2925,10 +2110,7 @@ fn a_distance_past_the_least_step_extends_a_cylinder() {
                 continue;
             };
             extended += 1;
-            assert!(
-                a.enclosure.upper >= d && a.enclosure.lower <= d * (1.0 + 1e-6),
-                "{d:e} {a:?}"
-            );
+            assert!(a.enclosure.upper >= d && a.enclosure.lower <= d * (1.0 + 1e-6), "{d:e} {a:?}");
         }
         assert_eq!(extended, 2, "{d:e} {:?}", e.sides);
     }
@@ -2937,14 +2119,7 @@ fn a_distance_past_the_least_step_extends_a_cylinder() {
 /// The parabola with its u knots at `[3, 4]` (speed about 2.2 at x = 1).
 fn unit_parabola() -> Surface {
     let row = |x: f64, y: f64| vec![[x, y, 0.0, 1.0], [x, y, 1.0, 1.0]];
-    spline(
-        &[row(0.0, 0.0), row(0.5, 0.0), row(1.0, 1.0)],
-        2,
-        1,
-        &[3.0, 3.0, 3.0, 4.0, 4.0, 4.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        false,
-    )
+    spline(&[row(0.0, 0.0), row(0.5, 0.0), row(1.0, 1.0)], 2, 1, &[3.0, 3.0, 3.0, 4.0, 4.0, 4.0], &[0.0, 0.0, 1.0, 1.0], false)
 }
 
 /// The B-spline path's own solve, at a rounding-sized distance: the least step (the new
@@ -2953,26 +2128,12 @@ fn unit_parabola() -> Surface {
 #[test]
 fn a_rounding_sized_distance_leaves_a_b_spline_side_unchanged() {
     let s = unit_parabola();
-    for how in [
-        Continuity::Natural,
-        Continuity::Tangent,
-        Continuity::Curvature,
-        Continuity::Ruled,
-    ] {
+    for how in [Continuity::Natural, Continuity::Tangent, Continuity::Curvature, Continuity::Ruled] {
         for d in [3.5691962659704166e-16, f64::MIN_POSITIVE] {
-            let e = s
-                .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, how, d)
-                .unwrap_or_else(|err| panic!("{how:?} {d:e}: {err:?}"));
+            let e = s.extended_by_distance(&k(), &dom(&s), BoxSide::UMax, how, d).unwrap_or_else(|err| panic!("{how:?} {d:e}: {err:?}"));
             assert!(e.is_none(), "{how:?} {d:e}: extended");
-            let e = s
-                .extended_sides(&k(), &[BoxSide::UMax], how, d)
-                .unwrap_or_else(|err| panic!("{how:?} {d:e}: {err:?}"));
-            assert_eq!(
-                e.sides[1],
-                SideExtension::Unchanged,
-                "{how:?} {d:e} {:?}",
-                e.sides
-            );
+            let e = s.extended_sides(&k(), &[BoxSide::UMax], how, d).unwrap_or_else(|err| panic!("{how:?} {d:e}: {err:?}"));
+            assert_eq!(e.sides[1], SideExtension::Unchanged, "{how:?} {d:e} {:?}", e.sides);
             assert_eq!(dom(&e.surface), dom(&s), "{how:?} {d:e}");
         }
     }
@@ -2986,12 +2147,7 @@ fn a_rounding_sized_distance_leaves_a_b_spline_side_unchanged() {
 #[test]
 fn a_distance_past_the_least_step_extends_a_b_spline_side() {
     let s = unit_parabola();
-    for how in [
-        Continuity::Natural,
-        Continuity::Tangent,
-        Continuity::Curvature,
-        Continuity::Ruled,
-    ] {
+    for how in [Continuity::Natural, Continuity::Tangent, Continuity::Curvature, Continuity::Ruled] {
         for d in [1e-6, 1e-5, 1e-3, 0.1] {
             let e = s
                 .extended_by_distance(&k(), &dom(&s), BoxSide::UMax, how, d)
@@ -3016,16 +2172,11 @@ fn a_distance_past_the_least_step_extends_a_b_spline_side() {
 /// middle z).
 fn part_side(rational: bool) -> Surface {
     let (cx, cy) = (170.0, -120.0);
-    let row =
-        |x: f64, y: f64, w: f64| vec![[w * x, w * y, w * 90.0, w], [w * x, w * y, w * 140.0, w]];
+    let row = |x: f64, y: f64, w: f64| vec![[w * x, w * y, w * 90.0, w], [w * x, w * y, w * 140.0, w]];
     if rational {
         let h = FRAC_1_SQRT_2;
         spline(
-            &[
-                row(cx + 50.0, cy, 1.0),
-                row(cx + 50.0, cy + 50.0, h),
-                row(cx, cy + 50.0, 1.0),
-            ],
+            &[row(cx + 50.0, cy, 1.0), row(cx + 50.0, cy + 50.0, h), row(cx, cy + 50.0, 1.0)],
             2,
             1,
             &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -3110,11 +2261,7 @@ fn reference_length(e: &Extended, side: BoxSide) -> f64 {
     let at = e.side_of(side).at(&e.dom);
     let joint = knots.iter().position(|&x| x == at).unwrap();
     // the joint's point: the column whose function is 1 there
-    let s = if side.is_high() {
-        knots.iter().rposition(|&x| x == at).unwrap() - p
-    } else {
-        joint - 1
-    };
+    let s = if side.is_high() { knots.iter().rposition(|&x| x == at).unwrap() - p } else { joint - 1 };
     let [jx, jy, jw] = h(s, 0);
     let (jx, jy) = (jx / jw, jy / jw);
     let d: Vec<[f64; 3]> = (0..cpts.len())
@@ -3123,11 +2270,7 @@ fn reference_length(e: &Extended, side: BoxSide) -> f64 {
             [(-jx).mul_add(w, x), (-jy).mul_add(w, y), w]
         })
         .collect();
-    let (lo, hi) = if side.is_high() {
-        (at, *knots.last().unwrap())
-    } else {
-        (*knots.first().unwrap(), at)
-    };
+    let (lo, hi) = if side.is_high() { (at, *knots.last().unwrap()) } else { (*knots.first().unwrap(), at) };
     let gauss = [
         (-0.906_179_845_938_664, 0.236_926_885_056_189_1),
         (-0.538_469_310_105_683_1, 0.478_628_670_499_366_5),
@@ -3143,10 +2286,7 @@ fn reference_length(e: &Extended, side: BoxSide) -> f64 {
         }
         let steps = 64;
         for k in 0..steps {
-            let (u0, u1) = (
-                a + (b - a) * f64::from(k) / f64::from(steps),
-                a + (b - a) * f64::from(k + 1) / f64::from(steps),
-            );
+            let (u0, u1) = (a + (b - a) * f64::from(k) / f64::from(steps), a + (b - a) * f64::from(k + 1) / f64::from(steps));
             for &(x, wt) in &gauss {
                 let t = 0.5 * (u0 + u1) + 0.5 * (u1 - u0) * x;
                 let (mut c, mut dc) = ([0.0; 3], [0.0; 3]);
@@ -3190,17 +2330,11 @@ fn a_tolerance_sized_extension_of_a_part_size_side_is_certified() {
         let a = e.across;
         let exact = reference_length(e, side);
         let b = a.enclosure;
-        assert!(
-            b.lower <= exact && exact <= b.upper,
-            "{tag}: {b:?} does not hold {exact}"
-        );
+        assert!(b.lower <= exact && exact <= b.upper, "{tag}: {b:?} does not hold {exact}");
         // the measure's real error within its rounding part (its truncation part is the
         // leaves' gap, the rest of the enclosure's width)
         let error = (b.mid() - exact).abs();
-        assert!(
-            error <= a.rounding + a.truncation,
-            "{tag}: error {error:e} past {a:?}"
-        );
+        assert!(error <= a.rounding + a.truncation, "{tag}: error {error:e} past {a:?}");
     };
     let mut refused_polynomial_umax_ruled = false;
     for rational in [false, true] {
@@ -3211,9 +2345,7 @@ fn a_tolerance_sized_extension_of_a_part_size_side_is_certified() {
                 // reached: built
                 for d in [1e-4, 1.013_333_358_765e-3] {
                     let tag = format!("rational {rational} {side:?} {how:?} {d:e}");
-                    let e = ask(d)
-                        .unwrap_or_else(|err| panic!("{tag}: {err:?}"))
-                        .unwrap_or_else(|| panic!("{tag}: not extended"));
+                    let e = ask(d).unwrap_or_else(|err| panic!("{tag}: {err:?}")).unwrap_or_else(|| panic!("{tag}: not extended"));
                     check(&e, side, d, &tag);
                 }
                 // a tolerance whose step may not land within the stop: built, or refused
@@ -3222,13 +2354,8 @@ fn a_tolerance_sized_extension_of_a_part_size_side_is_certified() {
                 let tag = format!("rational {rational} {side:?} {how:?} {d:e}");
                 match ask(d) {
                     Ok(Some(e)) => check(&e, side, d, &tag),
-                    Err(SolidError::ExtendRefused {
-                        refusal: ExtendRefusal::NotExact,
-                        distance: Some(named),
-                        ..
-                    }) => {
-                        refused_polynomial_umax_ruled |=
-                            !rational && side == BoxSide::UMax && how == Continuity::Ruled;
+                    Err(SolidError::ExtendRefused { refusal: ExtendRefusal::NotExact, distance: Some(named), .. }) => {
+                        refused_polynomial_umax_ruled |= !rational && side == BoxSide::UMax && how == Continuity::Ruled;
                         assert!(named < d && d - named < 1e-7 * d, "{tag}: {named:e}");
                         let e = ask(named)
                             .unwrap_or_else(|err| panic!("{tag} named {named:e}: {err:?}"))
@@ -3240,16 +2367,11 @@ fn a_tolerance_sized_extension_of_a_part_size_side_is_certified() {
             }
         }
         // below the least step: no extension, the side unchanged
-        let e = s
-            .extended_sides(&k(), &[BoxSide::UMax], Continuity::Ruled, 1e-12)
-            .unwrap();
+        let e = s.extended_sides(&k(), &[BoxSide::UMax], Continuity::Ruled, 1e-12).unwrap();
         assert_eq!(e.sides[1], SideExtension::Unchanged, "rational {rational}");
         assert_eq!(dom(&e.surface), dom(&s));
     }
-    assert!(
-        refused_polynomial_umax_ruled,
-        "1e-5 on the polynomial net's UMax, Ruled, is not reached by its lattice"
-    );
+    assert!(refused_polynomial_umax_ruled, "1e-5 on the polynomial net's UMax, Ruled, is not reached by its lattice");
 }
 
 /// A side of the pyramid the difftest unit's `Solids/pyramid.smb` is: a bicubic patch over
@@ -3259,19 +2381,11 @@ fn a_tolerance_sized_extension_of_a_part_size_side_is_certified() {
 /// `1.2e-5`), which are no denominator of its extraction in the middle, and is certified.
 #[test]
 fn a_pyramid_side_extends_by_its_tolerance_past_its_base_after_its_ends() {
-    let (x, y, h) = (
-        83.555_557_250_976_56,
-        87.111_114_501_953_12,
-        101.333_335_876_464_84,
-    );
+    let (x, y, h) = (83.555_557_250_976_56, 87.111_114_501_953_12, 101.333_335_876_464_84);
     let (a, b, apex) = ([-x, -y, 0.0], [x, -y, 0.0], [0.0, 0.0, h]);
     let third = |p: [f64; 3], q: [f64; 3], i: u32| {
         let t = f64::from(i) / 3.0;
-        [
-            p[0] + (q[0] - p[0]) * t,
-            p[1] + (q[1] - p[1]) * t,
-            p[2] + (q[2] - p[2]) * t,
-        ]
+        [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t]
     };
     let rows: Vec<Vec<[f64; 4]>> = (0..4)
         .map(|i| {
@@ -3287,14 +2401,7 @@ fn a_pyramid_side_extends_by_its_tolerance_past_its_base_after_its_ends() {
     let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
     let s = spline(&rows, 3, 3, &knots, &knots, false);
     let d = 1.013_333_358_765e-3;
-    let e = s
-        .extended_sides(
-            &k(),
-            &[BoxSide::UMin, BoxSide::UMax, BoxSide::VMin],
-            Continuity::Ruled,
-            d,
-        )
-        .unwrap();
+    let e = s.extended_sides(&k(), &[BoxSide::UMin, BoxSide::UMax, BoxSide::VMin], Continuity::Ruled, d).unwrap();
     for (side, done) in BoxSide::ALL.iter().zip(e.sides) {
         if *side == BoxSide::VMax {
             assert_eq!(done, SideExtension::NotAsked);
@@ -3305,10 +2412,7 @@ fn a_pyramid_side_extends_by_its_tolerance_past_its_base_after_its_ends() {
         };
         assert!(a.rounding <= 1e-6 * d, "{side:?}: {a:?}");
         let tol = (1e-9 * d).max(a.truncation + a.rounding);
-        assert!(
-            a.enclosure.lower >= d - tol && a.enclosure.upper <= d + tol,
-            "{side:?}: {a:?}"
-        );
+        assert!(a.enclosure.lower >= d - tol && a.enclosure.upper <= d + tol, "{side:?}: {a:?}");
     }
     assert!(e.extension <= 1e-6 * d, "{}", e.extension);
 }
@@ -3322,8 +2426,7 @@ fn a_far_cone_extends_round_its_axis_by_a_tolerance_as_at_the_origin() {
     for o in [0.0, 1e3, 1e5] {
         let pl = Axis2Placement::new(Vec3::new(o, o, 0.0), Vec3::Z, Vec3::X);
         let mut c = Cone::create_canonical(&kk, &pl, 2.0, 1.0, 1.0, false, false).unwrap();
-        c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 90.0, 1.0))
-            .unwrap();
+        c.adjust_step_uv_domain(&kk, &Extent2d::from_bounds(0.0, 0.0, 90.0, 1.0)).unwrap();
         let c = Surface::from(c);
         for d in [1e-5, 1e-4, 1e-3] {
             let e = c
@@ -3345,16 +2448,8 @@ fn a_far_sphere_patch_extends_round_its_axis_by_a_tolerance_as_at_the_origin() {
     for o in [0.0, 1e3, 1e5] {
         let pl = Axis2Placement::new(Vec3::new(o, o, 0.0), Vec3::Z, Vec3::X);
         let s = Surface::from(
-            Sphere::new(
-                &kk,
-                pl.origin(),
-                pl.x_axis(),
-                pl.y_axis(),
-                Extent2d::from_bounds(300.0, 40.0, 340.0, 60.0),
-                2.0,
-                SphereOptions::default(),
-            )
-            .unwrap(),
+            Sphere::new(&kk, pl.origin(), pl.x_axis(), pl.y_axis(), Extent2d::from_bounds(300.0, 40.0, 340.0, 60.0), 2.0, SphereOptions::default())
+                .unwrap(),
         );
         for d in [1e-4, 1e-3] {
             let e = s
@@ -3412,18 +2507,9 @@ fn least_step_accepts_only_a_length_proved_to_reach() {
         converged: true,
         resolution: 0.0,
     };
-    assert!(
-        !reaches(Some(&across(0.999, 1.001)), 0.0, d),
-        "holds d, may be short"
-    );
-    assert!(
-        reaches(Some(&across(1.0, 1.001)), 0.0, d),
-        "proved past or at d"
-    );
-    assert!(
-        reaches(Some(&across(1.0 - 5e-10, 1.0)), 0.0, d),
-        "within the stop"
-    );
+    assert!(!reaches(Some(&across(0.999, 1.001)), 0.0, d), "holds d, may be short");
+    assert!(reaches(Some(&across(1.0, 1.001)), 0.0, d), "proved past or at d");
+    assert!(reaches(Some(&across(1.0 - 5e-10, 1.0)), 0.0, d), "within the stop");
     assert!(!reaches(None, 0.0, d), "no measurement");
     let mut unconverged = across(1.0, 1.001);
     unconverged.converged = false;
@@ -3437,26 +2523,16 @@ fn least_step_accepts_only_a_length_proved_to_reach() {
 #[test]
 fn tangent_past_one_mirror_step_leaves_no_sliver_span() {
     let s = quarter();
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     let source = Local::of(&net, BoxSide::UMax).unwrap();
     let least = source.least_step().unwrap();
     let e = source.range().unwrap() + 0.5 * least;
     let g = source.extended(Continuity::Tangent, e).unwrap().unwrap();
-    let mut gaps = g
-        .knots
-        .windows(2)
-        .map(|w| w[1] - w[0])
-        .filter(|&gap| gap > 0.0);
+    let mut gaps = g.knots.windows(2).map(|w| w[1] - w[0]).filter(|&gap| gap > 0.0);
     assert!(gaps.all(|gap| gap >= least), "{:?}", g.knots);
     let end = source.end().unwrap() + e;
-    assert!(
-        (g.end().unwrap() - end).abs() <= 4.0 * f64::EPSILON * end.abs(),
-        "{:?}",
-        g.knots
-    );
+    assert!((g.end().unwrap() - end).abs() <= 4.0 * f64::EPSILON * end.abs(), "{:?}", g.knots);
 }
 
 /// (#3093) Tangent asked a little more than two ranges of a degree 1 side: the second step's
@@ -3468,9 +2544,7 @@ fn tangent_past_one_mirror_step_leaves_no_sliver_span() {
 #[test]
 fn tangent_reflecting_within_the_merge_scale_of_a_knot_leaves_no_sliver_span() {
     let s = parabola();
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     let source = Local::of(&net, BoxSide::VMax).unwrap();
     let least = source.least_step().unwrap();
@@ -3478,36 +2552,21 @@ fn tangent_reflecting_within_the_merge_scale_of_a_knot_leaves_no_sliver_span() {
     // the knot 1 the first step left
     let e = 2.0 * source.range().unwrap() + 2.0 * f64::EPSILON;
     let g = source.extended(Continuity::Tangent, e).unwrap().unwrap();
-    let mut gaps = g
-        .knots
-        .windows(2)
-        .map(|w| w[1] - w[0])
-        .filter(|&gap| gap > 0.0);
+    let mut gaps = g.knots.windows(2).map(|w| w[1] - w[0]).filter(|&gap| gap > 0.0);
     assert!(gaps.all(|gap| gap >= least), "{:?}", g.knots);
     let end = g.end().unwrap();
     let copies = g.knots.iter().filter(|&&x| x == end).count();
     assert_eq!(copies, g.p + 1, "{:?}", g.knots);
     // the reflection snapped onto the knot: the end is the ask to within the merge scale
     let asked = source.end().unwrap() + e;
-    assert!(
-        (end - asked).abs() <= merge_scale(0.0, end),
-        "{:?}",
-        g.knots
-    );
+    assert!((end - asked).abs() <= merge_scale(0.0, end), "{:?}", g.knots);
 }
 
 /// A degree 1 side `v` over `[0, 10]` with a curved net across (the issue's extrusion: a quadratic
 /// in u extruded 10 along z).
 fn tall_extrusion() -> Surface {
     let row = |x: f64, y: f64| vec![[x, y, 0.0, 1.0], [x, y, 10.0, 1.0]];
-    spline(
-        &[row(0.0, 0.0), row(0.5, 0.0), row(1.0, 1.0)],
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 10.0, 10.0],
-        false,
-    )
+    spline(&[row(0.0, 0.0), row(0.5, 0.0), row(1.0, 1.0)], 2, 1, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &[0.0, 0.0, 10.0, 10.0], false)
 }
 
 /// The result's end knot has `p + 1` copies and no span is below the merge scale.
@@ -3516,11 +2575,7 @@ fn assert_clamped_and_no_sliver(g: &Local) {
     let copies = g.knots.iter().filter(|&&x| x == end).count();
     assert_eq!(copies, g.p + 1, "{:?}", g.knots);
     let scale = merge_scale(g.start().unwrap(), end);
-    let mut gaps = g
-        .knots
-        .windows(2)
-        .map(|w| w[1] - w[0])
-        .filter(|&gap| gap > 0.0);
+    let mut gaps = g.knots.windows(2).map(|w| w[1] - w[0]).filter(|&gap| gap > 0.0);
     assert!(gaps.all(|gap| gap >= scale), "{:?}", g.knots);
 }
 
@@ -3531,9 +2586,7 @@ fn assert_clamped_and_no_sliver(g: &Local) {
 #[test]
 fn the_issues_extrusion_extends_20_past_both_v_sides_with_clamped_ends() {
     let s = tall_extrusion();
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     for side in [BoxSide::VMin, BoxSide::VMax] {
         let source = Local::of(&net, side).unwrap();
@@ -3542,11 +2595,7 @@ fn the_issues_extrusion_extends_20_past_both_v_sides_with_clamped_ends() {
                 let g = source.extended(how, e).unwrap().unwrap();
                 assert_clamped_and_no_sliver(&g);
                 let reach = g.end().unwrap() - source.end().unwrap();
-                assert!(
-                    (reach - e).abs() <= merge_scale(0.0, g.end().unwrap()),
-                    "{side:?} {how:?} {e}: {:?}",
-                    g.knots
-                );
+                assert!((reach - e).abs() <= merge_scale(0.0, g.end().unwrap()), "{side:?} {how:?} {e}: {:?}", g.knots);
             }
         }
     }
@@ -3567,9 +2616,7 @@ fn curvature_across_the_last_span_is_continuous_in_the_ask() {
         &[0.0, 0.0, 1.0, 1.0],
         false,
     );
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     let source = Local::of(&net, BoxSide::UMax).unwrap();
     let h = source.end().unwrap() - source.before_end(0).unwrap();
@@ -3600,14 +2647,7 @@ fn curvature_across_the_last_span_is_continuous_in_the_ask() {
 /// A quadratic with a knot at 0.3 along u, extruded 1 along z.
 fn multi_span_quadratic() -> Surface {
     let row = |x: f64, y: f64| vec![[x, y, 0.0, 1.0], [x, y, 1.0, 1.0]];
-    spline(
-        &[row(0.0, 0.0), row(0.3, 0.0), row(0.7, 0.5), row(1.0, 1.0)],
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 0.3, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        false,
-    )
+    spline(&[row(0.0, 0.0), row(0.3, 0.0), row(0.7, 0.5), row(1.0, 1.0)], 2, 1, &[0.0, 0.0, 0.0, 0.3, 1.0, 1.0, 1.0], &[0.0, 0.0, 1.0, 1.0], false)
 }
 
 /// The snap window is the fixup's merge scale (1.2e-8 in parameter): a Tangent step reflecting
@@ -3616,16 +2656,11 @@ fn multi_span_quadratic() -> Surface {
 #[test]
 fn a_reflection_inside_the_merge_scale_snaps_and_one_outside_is_untouched() {
     let s = multi_span_quadratic();
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     let source = Local::of(&net, BoxSide::UMax).unwrap();
     let end = source.end().unwrap();
-    let on = source
-        .extended(Continuity::Tangent, end - 0.3)
-        .unwrap()
-        .unwrap();
+    let on = source.extended(Continuity::Tangent, end - 0.3).unwrap().unwrap();
     // above the knot: the snapped step is the longer one, the extension the step on the knot
     let e = end - (0.3 + 1e-9);
     let g = source.extended(Continuity::Tangent, e).unwrap().unwrap();
@@ -3664,9 +2699,7 @@ fn a_reflection_inside_the_merge_scale_snaps_and_one_outside_is_untouched() {
 #[test]
 fn a_snapped_step_leaves_no_short_remainder() {
     let s = multi_span_quadratic();
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     let source = Local::of(&net, BoxSide::UMax).unwrap();
     let least = source.least_step().unwrap();
@@ -3680,16 +2713,10 @@ fn a_snapped_step_leaves_no_short_remainder() {
     // reached by 0.7 (it reflects 0.3 beside the knot 1.3 mirrored): never short
     let e = 0.7 + 0.5 * least;
     match source.extended(Continuity::Tangent, e) {
-        Ok(Some(g)) => assert!(
-            g.end().unwrap() - end >= e - merge_scale(0.0, g.end().unwrap()),
-            "{:?}",
-            g.knots
-        ),
-        Err(SolidError::ExtendRefused {
-            refusal: ExtendRefusal::NotExact,
-            distance: Some(w),
-            ..
-        }) => assert!(source.extended(Continuity::Tangent, w).unwrap().is_some()),
+        Ok(Some(g)) => assert!(g.end().unwrap() - end >= e - merge_scale(0.0, g.end().unwrap()), "{:?}", g.knots),
+        Err(SolidError::ExtendRefused { refusal: ExtendRefusal::NotExact, distance: Some(w), .. }) => {
+            assert!(source.extended(Continuity::Tangent, w).unwrap().is_some())
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -3705,15 +2732,8 @@ fn the_length_solve_at_a_snapped_ask_meets_the_length_or_names_one_that_works() 
     for d in [20.0 + 1e-9, 20.0 + 1e-8, 20.0 + 3e-8] {
         match s.extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Tangent, d) {
             Ok(Some(e)) => meets(&e, d),
-            Err(SolidError::ExtendRefused {
-                refusal: ExtendRefusal::NotExact,
-                distance: Some(w),
-                ..
-            }) => {
-                let e = s
-                    .extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Tangent, w)
-                    .unwrap()
-                    .unwrap();
+            Err(SolidError::ExtendRefused { refusal: ExtendRefusal::NotExact, distance: Some(w), .. }) => {
+                let e = s.extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Tangent, w).unwrap().unwrap();
                 meets(&e, w);
             }
             other => panic!("{d}: {other:?}"),
@@ -3730,43 +2750,17 @@ fn a_ball_side_is_met_only_within_the_bisections_stop() {
     use super::ball::solved_length_met;
     let goal = 2.0;
     let across = |mid: f64, rounding: f64| Across {
-        enclosure: crate::surface::side::Bracket {
-            lower: mid - rounding,
-            upper: mid + rounding,
-        },
+        enclosure: crate::surface::side::Bracket { lower: mid - rounding, upper: mid + rounding },
         truncation: 0.0,
         rounding,
         converged: true,
         resolution: 0.0,
     };
-    assert!(solved_length_met(
-        &across(goal * (1.0 + 1e-13), 5e-9),
-        1e-9,
-        goal,
-        false
-    ));
-    assert!(!solved_length_met(
-        &across(goal * (1.0 - 1e-6), 5e-9),
-        1e-9,
-        goal,
-        false
-    ));
-    assert!(
-        !solved_length_met(&across(goal, 1e-3), 1e-9, goal, false),
-        "measure too coarse"
-    );
-    assert!(solved_length_met(
-        &across(goal * 1.01, 5e-9),
-        1e-9,
-        goal,
-        true
-    ));
-    assert!(!solved_length_met(
-        &across(goal * 0.99, 5e-9),
-        1e-9,
-        goal,
-        true
-    ));
+    assert!(solved_length_met(&across(goal * (1.0 + 1e-13), 5e-9), 1e-9, goal, false));
+    assert!(!solved_length_met(&across(goal * (1.0 - 1e-6), 5e-9), 1e-9, goal, false));
+    assert!(!solved_length_met(&across(goal, 1e-3), 1e-9, goal, false), "measure too coarse");
+    assert!(solved_length_met(&across(goal * 1.01, 5e-9), 1e-9, goal, true));
+    assert!(!solved_length_met(&across(goal * 0.99, 5e-9), 1e-9, goal, true));
 }
 
 /// The bilinear sheet of the goldens case `extend_bilinear_huge_scale`, its corners 1e9
@@ -3777,22 +2771,11 @@ fn a_ball_side_is_met_only_within_the_bisections_stop() {
 /// (to the solve's stop, 1e-9 of it). Neither check uses the extension's own measure.
 #[test]
 fn a_huge_bilinear_sheet_extends_as_its_closed_form() {
-    let p = [
-        [0.0, 0.0, 0.0],
-        [0.0, 1e9, 0.0],
-        [1e9, 0.0, 62_500_000.0],
-        [1e9, 1e9, 187_500_000.0],
-    ];
+    let p = [[0.0, 0.0, 0.0], [0.0, 1e9, 0.0], [1e9, 0.0, 62_500_000.0], [1e9, 1e9, 187_500_000.0]];
     let s = spline(
         &[
-            vec![
-                [p[0][0], p[0][1], p[0][2], 1.0],
-                [p[1][0], p[1][1], p[1][2], 1.0],
-            ],
-            vec![
-                [p[2][0], p[2][1], p[2][2], 1.0],
-                [p[3][0], p[3][1], p[3][2], 1.0],
-            ],
+            vec![[p[0][0], p[0][1], p[0][2], 1.0], [p[1][0], p[1][1], p[1][2], 1.0]],
+            vec![[p[2][0], p[2][1], p[2][2], 1.0], [p[3][0], p[3][1], p[3][2], 1.0]],
         ],
         1,
         1,
@@ -3806,9 +2789,7 @@ fn a_huge_bilinear_sheet_extends_as_its_closed_form() {
         Vec3::new(c(0), c(1), c(2))
     };
     let d = 1e7;
-    let e = s
-        .extended_sides(&k(), &BoxSide::ALL, Continuity::Natural, d)
-        .unwrap();
+    let e = s.extended_sides(&k(), &BoxSide::ALL, Continuity::Natural, d).unwrap();
     let nd = dom(&e.surface);
     assert!(nd.min().x < 0.0 && nd.min().y < 0.0 && nd.max().x > 1.0 && nd.max().y > 1.0);
     for (a, b) in [(0.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.5, 0.5), (0.03, 0.97)] {
@@ -3854,23 +2835,10 @@ fn a_round_side_just_before_a_station_is_not_joined_on_a_sliver() {
 fn sides_extended_in_turn_each_meet_the_distance_at_the_face() {
     let kk = k();
     let row = |x: f64, y: f64| vec![[x, y, 0.0, 1.0], [x, y + x, 0.0, 1.0]];
-    let t = spline(
-        &[row(0.0, 0.0), row(1.0, 0.0), row(2.0, 0.0)],
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        false,
-    );
+    let t = spline(&[row(0.0, 0.0), row(1.0, 0.0), row(2.0, 0.0)], 2, 1, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &[0.0, 0.0, 1.0, 1.0], false);
     let d = 0.5;
-    let e = t
-        .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, d)
-        .unwrap();
-    assert!(
-        matches!(e.sides[1], SideExtension::Extended(_)),
-        "{:?}",
-        e.sides
-    );
+    let e = t.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, d).unwrap();
+    assert!(matches!(e.sides[1], SideExtension::Extended(_)), "{:?}", e.sides);
     let nd = dom(&e.surface);
     let at = |u: f64, v: f64| e.surface.evaluate_point(&kk, Vec2::new(u, v)).unwrap();
     for (v_face, v_end) in [(0.0, nd.min().y), (1.0, nd.max().y)] {
@@ -3882,14 +2850,7 @@ fn sides_extended_in_turn_each_meet_the_distance_at_the_face() {
 /// The parabola of [`parabola`] moved by `(o, o, o)`.
 fn moved_parabola(o: f64) -> Surface {
     let row = |x: f64, y: f64| vec![[x + o, y + o, o, 1.0], [x + o, y + o, 1.0 + o, 1.0]];
-    spline(
-        &[row(0.0, 0.0), row(0.5, 0.0), row(1.0, 1.0)],
-        2,
-        1,
-        &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        false,
-    )
+    spline(&[row(0.0, 0.0), row(0.5, 0.0), row(1.0, 1.0)], 2, 1, &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], &[0.0, 0.0, 1.0, 1.0], false)
 }
 
 /// The mirror extension's rounding is measured in difference form about each row's own end
@@ -3931,31 +2892,17 @@ fn a_distance_the_stored_net_cannot_resolve_is_refused_naming_the_reachable_leng
     let kk = k();
     let o = 1e5;
     let row = |z: f64| vec![[o, 0.0, z, 1.0], [o + 1.0, 0.0, z, 1.0]];
-    let s = spline(
-        &[row(0.0), row(1.0)],
-        1,
-        1,
-        &[0.0, 0.0, 1.0, 1.0],
-        &[0.0, 0.0, 1.0, 1.0],
-        false,
-    );
+    let s = spline(&[row(0.0), row(1.0)], 1, 1, &[0.0, 0.0, 1.0, 1.0], &[0.0, 0.0, 1.0, 1.0], false);
     // the strip runs along v, the side extended is VMax
     let step = det::powi(2f64, -36);
     let d = ((1e-3 / step).round() + 0.5) * step;
     let ask = |d: f64| s.extended_by_distance(&kk, &dom(&s), BoxSide::VMax, Continuity::Tangent, d);
-    let Err(SolidError::ExtendRefused {
-        refusal: ExtendRefusal::NotExact,
-        distance: Some(named),
-        ..
-    }) = ask(d)
-    else {
+    let Err(SolidError::ExtendRefused { refusal: ExtendRefusal::NotExact, distance: Some(named), .. }) = ask(d) else {
         panic!("{:?}", ask(d).map(|e| e.map(|e| e.across)));
     };
     assert!(named > 0.0 && named < d, "{named:e} for {d:e}");
     assert!(d - named < 2.0 * step, "{named:e} for {d:e}");
-    let e = ask(named)
-        .unwrap_or_else(|err| panic!("the named {named:e}: {err:?}"))
-        .expect("extended");
+    let e = ask(named).unwrap_or_else(|err| panic!("the named {named:e}: {err:?}")).expect("extended");
     meets(&e, named);
 }
 
@@ -3965,32 +2912,9 @@ fn a_distance_the_stored_net_cannot_resolve_is_refused_naming_the_reachable_leng
 #[test]
 fn a_ruled_extension_that_would_merge_source_knots_names_a_distance_that_works() {
     let kk = k();
-    let [x, y, z] = [
-        2.009227715334107e-7,
-        8.538757715081911e-7,
-        -7.006783908209526e-7,
-    ];
-    let row = |u: f64| {
-        [0.0, 1.0]
-            .into_iter()
-            .map(|v| {
-                [
-                    x + 1e-6 * u,
-                    y + 1e-6 * v,
-                    z + 1e-6 * (0.125 * u * v + 0.0625 * u * u),
-                    1.0,
-                ]
-            })
-            .collect()
-    };
-    let s = spline(
-        &[row(0.0), row(0.5), row(1.0)],
-        2,
-        1,
-        &[-4.0, -4.0, -4.0, -2.0, -2.0, -2.0],
-        &[-2.0, -2.0, -0.5, -0.5],
-        false,
-    );
+    let [x, y, z] = [2.009227715334107e-7, 8.538757715081911e-7, -7.006783908209526e-7];
+    let row = |u: f64| [0.0, 1.0].into_iter().map(|v| [x + 1e-6 * u, y + 1e-6 * v, z + 1e-6 * (0.125 * u * v + 0.0625 * u * u), 1.0]).collect();
+    let s = spline(&[row(0.0), row(0.5), row(1.0)], 2, 1, &[-4.0, -4.0, -4.0, -2.0, -2.0, -2.0], &[-2.0, -2.0, -0.5, -0.5], false);
     let SurfaceKind::BSpline(form) = s.kind() else {
         panic!("the source must be a B-spline");
     };
@@ -3998,21 +2922,13 @@ fn a_ruled_extension_that_would_merge_source_knots_names_a_distance_that_works()
     let d = 5e7;
 
     // The single-side call names a reach on that side.
-    let one =
-        |reach| s.extended_by_distance(&kk, &dom(&s), BoxSide::UMin, Continuity::Ruled, reach);
+    let one = |reach| s.extended_by_distance(&kk, &dom(&s), BoxSide::UMin, Continuity::Ruled, reach);
     let err = one(d).expect_err("the extension would merge source knots");
-    let SolidError::ExtendRefused {
-        refusal: ExtendRefusal::NotExact,
-        distance: Some(named),
-        ..
-    } = err
-    else {
+    let SolidError::ExtendRefused { refusal: ExtendRefusal::NotExact, distance: Some(named), .. } = err else {
         panic!("expected a typed refusal with a usable distance: {err:?}");
     };
     assert!(named > 0.0 && named < d, "{named:e}");
-    let grown = one(named)
-        .unwrap()
-        .expect("the named distance extends the side");
+    let grown = one(named).unwrap().expect("the named distance extends the side");
     meets(&grown, named);
     let SurfaceKind::BSpline(form) = grown.surface.kind() else {
         panic!("the extension must be a B-spline");
@@ -4020,28 +2936,15 @@ fn a_ruled_extension_that_would_merge_source_knots_names_a_distance_that_works()
     assert!(keeps(source, form.gw_nurb().unwrap(), BoxSide::UMin).unwrap());
 
     // A distance from the first side is not necessarily usable on every requested side.
-    let all =
-        |reach| s.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, reach);
+    let all = |reach| s.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, reach);
     let err = all(d).expect_err("the requested distance cannot extend all sides");
-    let SolidError::ExtendRefused {
-        refusal: ExtendRefusal::NotExact,
-        distance: Some(named),
-        ..
-    } = err
-    else {
+    let SolidError::ExtendRefused { refusal: ExtendRefusal::NotExact, distance: Some(named), .. } = err else {
         panic!("expected a typed refusal with a distance for all sides: {err:?}");
     };
     assert!(named > 0.0 && named < d, "{named:e}");
     let grown = all(named).unwrap_or_else(|err| panic!("the named {named:e}: {err:?}"));
     assert_eq!(grown.source, 0.0);
-    assert!(
-        grown
-            .sides
-            .iter()
-            .all(|side| matches!(side, SideExtension::Extended(_))),
-        "{:?}",
-        grown.sides
-    );
+    assert!(grown.sides.iter().all(|side| matches!(side, SideExtension::Extended(_))), "{:?}", grown.sides);
     let SurfaceKind::BSpline(form) = grown.surface.kind() else {
         panic!("the extension must be a B-spline");
     };
@@ -4077,9 +2980,7 @@ fn a_ruled_extension_that_would_merge_source_knots_names_a_distance_that_works()
 #[test]
 fn a_degree_one_piece_extended_tangent_by_twenty_and_an_ulp_has_exact_knots_and_net() {
     let s = tall_extrusion();
-    let SurfaceKind::BSpline(b) = s.kind() else {
-        panic!()
-    };
+    let SurfaceKind::BSpline(b) = s.kind() else { panic!() };
     let net = b.gw_nurb().unwrap().clone();
     let source = Local::of(&net, BoxSide::VMax).unwrap();
     let e = f64::from_bits(20.0_f64.to_bits() + 1);
@@ -4125,35 +3026,20 @@ fn swapped_blend_extends_along_spine_and_all_sides() {
     let cpts = net.cpts();
     let nu = cpts.len();
     let nv = cpts[0].len();
-    let swapped_cpts: Vec<Vec<CPoint>> = (0..nv)
-        .map(|iv| (0..nu).map(|iu| cpts[iu][iv]).collect())
-        .collect();
-    let swapped_nurb = crate::nurbs::srf_basic::Surface::new(
-        swapped_cpts,
-        net.q(),
-        net.p(),
-        net.v_knots().to_vec(),
-        net.u_knots().to_vec(),
-    )
-    .unwrap();
+    let swapped_cpts: Vec<Vec<CPoint>> = (0..nv).map(|iv| (0..nu).map(|iu| cpts[iu][iv]).collect()).collect();
+    let swapped_nurb = crate::nurbs::srf_basic::Surface::new(swapped_cpts, net.q(), net.p(), net.v_knots().to_vec(), net.u_knots().to_vec()).unwrap();
     let (a, b, _) = pb.definition_map();
     let mut def = pb.definition().clone();
     def.swapped = true;
     def.map_a = a;
     def.map_b = b;
-    let mut swapped_pb = ProceduralBlend {
-        net: BSplineSurface::from_gw_nurb(&swapped_nurb),
-        def,
-    };
+    let mut swapped_pb = ProceduralBlend { net: BSplineSurface::from_gw_nurb(&swapped_nurb), def };
     swapped_pb.renew();
     let s = Surface::from(swapped_pb.clone());
     let d0 = s.natural_uv_domain_with_nurb(&kk).unwrap();
 
     // Spine extension along VMax matches the unswapped UMax extension.
-    let e = s
-        .extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Tangent, 3.0)
-        .unwrap()
-        .expect("extended along swapped spine");
+    let e = s.extended_by_distance(&kk, &d0, BoxSide::VMax, Continuity::Tangent, 3.0).unwrap().expect("extended along swapped spine");
     meets(&e, 3.0);
     let SurfaceKind::ProceduralBlend(out) = e.surface.kind() else {
         panic!("not a blend: {:?}", e.surface.kind());
@@ -4164,54 +3050,23 @@ fn swapped_blend_extends_along_spine_and_all_sides() {
 
     // Extending spine + section sides extends spine sides (VMax) before section sides (UMin/UMax);
     // VMin sits at the supports' x = 0 boundary so cannot extend further.
-    let all = s
-        .extended_sides(
-            &kk,
-            &[BoxSide::VMax, BoxSide::UMin, BoxSide::UMax],
-            Continuity::Natural,
-            1.0,
-        )
-        .unwrap();
-    assert!(matches!(
-        all.sides[BoxSide::VMax as usize],
-        SideExtension::Extended(_)
-    ));
-    assert!(matches!(
-        all.sides[BoxSide::UMin as usize],
-        SideExtension::Extended(_)
-    ));
-    assert!(matches!(
-        all.sides[BoxSide::UMax as usize],
-        SideExtension::Extended(_)
-    ));
+    let all = s.extended_sides(&kk, &[BoxSide::VMax, BoxSide::UMin, BoxSide::UMax], Continuity::Natural, 1.0).unwrap();
+    assert!(matches!(all.sides[BoxSide::VMax as usize], SideExtension::Extended(_)));
+    assert!(matches!(all.sides[BoxSide::UMin as usize], SideExtension::Extended(_)));
+    assert!(matches!(all.sides[BoxSide::UMax as usize], SideExtension::Extended(_)));
 
     // Also test reversed t (map_a[1] = 1, map_b[1] = -1) on the swapped blend.
-    let rev_cpts: Vec<Vec<CPoint>> = (0..nv)
-        .map(|iv| (0..nu).map(|iu| cpts[iu][nv - 1 - iv]).collect())
-        .collect();
-    let rev_nurb = crate::nurbs::srf_basic::Surface::new(
-        rev_cpts,
-        net.q(),
-        net.p(),
-        net.v_knots().to_vec(),
-        net.u_knots().to_vec(),
-    )
-    .unwrap();
+    let rev_cpts: Vec<Vec<CPoint>> = (0..nv).map(|iv| (0..nu).map(|iu| cpts[iu][nv - 1 - iv]).collect()).collect();
+    let rev_nurb = crate::nurbs::srf_basic::Surface::new(rev_cpts, net.q(), net.p(), net.v_knots().to_vec(), net.u_knots().to_vec()).unwrap();
     let mut def_rev = pb.definition().clone();
     def_rev.swapped = true;
     def_rev.map_a = [a[0], 1.0];
     def_rev.map_b = [b[0], -1.0];
-    let mut rev_pb = ProceduralBlend {
-        net: BSplineSurface::from_gw_nurb(&rev_nurb),
-        def: def_rev,
-    };
+    let mut rev_pb = ProceduralBlend { net: BSplineSurface::from_gw_nurb(&rev_nurb), def: def_rev };
     rev_pb.renew();
     let s_rev = Surface::from(rev_pb);
     let d_rev = s_rev.natural_uv_domain_with_nurb(&kk).unwrap();
-    let e_rev = s_rev
-        .extended_by_distance(&kk, &d_rev, BoxSide::VMax, Continuity::Natural, 2.0)
-        .unwrap()
-        .expect("extended reversed-t swapped spine");
+    let e_rev = s_rev.extended_by_distance(&kk, &d_rev, BoxSide::VMax, Continuity::Natural, 2.0).unwrap().expect("extended reversed-t swapped spine");
     meets(&e_rev, 2.0);
 }
 
@@ -4226,19 +3081,9 @@ fn a_torus_extended_ruled_turns_round_its_axis_and_runs_straight_along_its_tube(
 
     // Full-turn quarter-round torus (minor = 0.01, distance = 0.99 = 99 * minor).
     let full = Surface::from(
-        Torus::create_canonical(
-            &kk,
-            &pl,
-            6.0,
-            0.01,
-            TorusOptions::default(),
-            Some(&Extent2d::from_bounds(0.0, 90.0, 360.0, 180.0)),
-        )
-        .unwrap(),
+        Torus::create_canonical(&kk, &pl, 6.0, 0.01, TorusOptions::default(), Some(&Extent2d::from_bounds(0.0, 90.0, 360.0, 180.0))).unwrap(),
     );
-    let e = full
-        .extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, 0.99)
-        .unwrap();
+    let e = full.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, 0.99).unwrap();
     assert_eq!(e.sides[0], SideExtension::Closed);
     assert_eq!(e.sides[1], SideExtension::Closed);
     for side in [e.sides[2], e.sides[3]] {
@@ -4255,39 +3100,17 @@ fn a_torus_extended_ruled_turns_round_its_axis_and_runs_straight_along_its_tube(
     let d_src = full.natural_uv_domain_with_nurb(&kk).unwrap();
     // At u = u_min (x-z plane): v = 90 deg is (6, 0, 0.01) with tangent +x toward v_min -> (6.99, 0, 0.01);
     // v = 180 deg is (5.99, 0, 0) with tangent -z toward v_max -> (5.99, 0, -0.99).
-    let p_vmin = e
-        .surface
-        .evaluate_point(&kk, Point2::new(d_src.min().x, d_ext.min().y))
-        .unwrap();
-    let p_vmax = e
-        .surface
-        .evaluate_point(&kk, Point2::new(d_src.min().x, d_ext.max().y))
-        .unwrap();
-    assert!(
-        (p_vmin - Vec3::new(6.99, 0.0, 0.01)).length() < 1e-6,
-        "p_vmin = {p_vmin:?}"
-    );
-    assert!(
-        (p_vmax - Vec3::new(5.99, 0.0, -0.99)).length() < 1e-6,
-        "p_vmax = {p_vmax:?}"
-    );
+    let p_vmin = e.surface.evaluate_point(&kk, Point2::new(d_src.min().x, d_ext.min().y)).unwrap();
+    let p_vmax = e.surface.evaluate_point(&kk, Point2::new(d_src.min().x, d_ext.max().y)).unwrap();
+    assert!((p_vmin - Vec3::new(6.99, 0.0, 0.01)).length() < 1e-6, "p_vmin = {p_vmin:?}");
+    assert!((p_vmax - Vec3::new(5.99, 0.0, -0.99)).length() < 1e-6, "p_vmax = {p_vmax:?}");
 
     // Partial-turn quarter-round torus: u turns on round the axis on the torus circle,
     // while v runs straight along the tube tangents across the full extended sweep.
     let partial = Surface::from(
-        Torus::create_canonical(
-            &kk,
-            &pl,
-            6.0,
-            0.2,
-            TorusOptions::default(),
-            Some(&Extent2d::from_bounds(0.0, 90.0, 90.0, 180.0)),
-        )
-        .unwrap(),
+        Torus::create_canonical(&kk, &pl, 6.0, 0.2, TorusOptions::default(), Some(&Extent2d::from_bounds(0.0, 90.0, 90.0, 180.0))).unwrap(),
     );
-    let ep = partial
-        .extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, 0.8)
-        .unwrap();
+    let ep = partial.extended_sides_keeping_parameters(&kk, &BoxSide::ALL, Continuity::Ruled, 0.8).unwrap();
     for s in ep.sides {
         let SideExtension::Extended(a) = s else {
             panic!("expected all sides Extended, got {:?}", ep.sides);
@@ -4303,25 +3126,16 @@ fn a_torus_extended_ruled_turns_round_its_axis_and_runs_straight_along_its_tube(
     // Along the extended u ends at v_mid, points remain on the torus (major 6, minor 0.2).
     let v_mid = dp_src.v_interval().mid();
     for u in [dp_ext.min().x, dp_ext.max().x] {
-        let p = ep
-            .surface
-            .evaluate_point(&kk, Point2::new(u, v_mid))
-            .unwrap();
+        let p = ep.surface.evaluate_point(&kk, Point2::new(u, v_mid)).unwrap();
         let off = det::hypot(det::hypot(p.x, p.y) - 6.0, p.z) - 0.2;
         assert!(off.abs() < 1e-11, "u={u}: off={off:e}");
     }
     // Along the extended v_max end (tangent -z at z = 0, radius 5.8), points lie on the
     // cylinder radius 5.8 at z = -0.8 even at the extended u ends.
     for u in [dp_ext.min().x, dp_src.u_interval().mid(), dp_ext.max().x] {
-        let p = ep
-            .surface
-            .evaluate_point(&kk, Point2::new(u, dp_ext.max().y))
-            .unwrap();
+        let p = ep.surface.evaluate_point(&kk, Point2::new(u, dp_ext.max().y)).unwrap();
         let rad = det::hypot(p.x, p.y);
-        assert!(
-            (rad - 5.8).abs() < 1e-6 && (p.z + 0.8).abs() < 1e-6,
-            "u={u}: p={p:?}"
-        );
+        assert!((rad - 5.8).abs() < 1e-6 && (p.z + 0.8).abs() < 1e-6, "u={u}: p={p:?}");
     }
 }
 
@@ -4336,32 +3150,14 @@ fn a_torus_extended_natural_past_its_asymptote_refuses_not_exact_without_merging
 
     for (minor, asked) in [(0.29_f64, 0.71_f64), (0.20_f64, 0.80_f64)] {
         let torus = Surface::from(
-            Torus::create_canonical(
-                &kk,
-                &pl,
-                6.0,
-                minor,
-                TorusOptions::default(),
-                Some(&Extent2d::from_bounds(0.0, 90.0, 360.0, 180.0)),
-            )
-            .unwrap(),
+            Torus::create_canonical(&kk, &pl, 6.0, minor, TorusOptions::default(), Some(&Extent2d::from_bounds(0.0, 90.0, 360.0, 180.0))).unwrap(),
         );
-        let err = torus
-            .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, asked)
-            .expect_err("ask past 3*pi/4 asymptote must refuse");
-        let SolidError::ExtendRefused {
-            refusal: ExtendRefusal::NotExact,
-            distance: Some(named),
-            ..
-        } = err
-        else {
+        let err = torus.extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, asked).expect_err("ask past 3*pi/4 asymptote must refuse");
+        let SolidError::ExtendRefused { refusal: ExtendRefusal::NotExact, distance: Some(named), .. } = err else {
             panic!("minor={minor} asked={asked}: expected NotExact with named reach, got {err:?}");
         };
         let asymptote = minor * 3.0 * PI / 4.0;
-        assert!(
-            named > 0.99 * asymptote && named <= asymptote * (1.0 + 1e-9),
-            "minor={minor}: named={named} vs asymptote={asymptote}"
-        );
+        assert!(named > 0.99 * asymptote && named <= asymptote * (1.0 + 1e-9), "minor={minor}: named={named} vs asymptote={asymptote}");
         let ok = torus
             .extended_sides(&kk, &BoxSide::ALL, Continuity::Natural, named * 0.999)
             .unwrap_or_else(|e| panic!("minor={minor}: named reach {named} failed: {e:?}"));

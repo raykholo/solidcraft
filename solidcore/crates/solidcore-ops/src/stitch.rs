@@ -38,23 +38,19 @@ use solidcore::mass::integrator::properties::region_material;
 use solidcore::query::brep::BrepQuery;
 use solidcore::topology::brep::p1 as bl;
 use solidcore::topology::brep::p1::SetRegionVoidType;
-use solidcore::topology::brep::p2::{cover_widest_tolerance, is_manifold_solid, ArenaNotifyState};
+use solidcore::topology::brep::p2::{ArenaNotifyState, cover_widest_tolerance, is_manifold_solid};
 use solidcore::topology::brep::p3::{
-    brep_copy, delete_face, merge_brep, notify_serial, orient_trimmed_surfaces, topology_ref,
-    with_kernel_callbacks, DeleteFaceOptions,
+    DeleteFaceOptions, brep_copy, delete_face, merge_brep, notify_serial, orient_trimmed_surfaces, topology_ref, with_kernel_callbacks,
 };
 use solidcore::topology::brep::p4::stitch_faces;
-use solidcore::topology::brep::p5::{
-    find_and_set_infinite_region, remove_topological_edges_and_vertices,
-    remove_topological_joins_between_curves,
-};
-use solidcore::topology::brep::validation::{validate_and_update_tolerances, CheckLevel};
+use solidcore::topology::brep::p5::{find_and_set_infinite_region, remove_topological_edges_and_vertices, remove_topological_joins_between_curves};
+use solidcore::topology::brep::validation::{CheckLevel, validate_and_update_tolerances};
 use solidcore::topology::edgeuse::p1::edge_is_lamina;
 use solidcore::topology::face::p2::{self as face_p2, face_side_regions};
 use solidcore::topology::topology_traverser::Marks;
-use solidcore::topology::{edge, Brep, EdgeId, FaceId, FaceuseId, RegionId, VertexId};
+use solidcore::topology::{Brep, EdgeId, FaceId, FaceuseId, RegionId, VertexId, edge};
 
-use crate::body::{finish, finish_under, Body, Contract, Expect, Proof};
+use crate::body::{Body, Contract, Expect, Proof, finish, finish_under};
 use crate::error::status;
 use crate::history::{self, History, Made};
 use crate::order::{self, Order};
@@ -99,9 +95,7 @@ fn stitch_with(body: Body, tolerance: f64, cover: bool) -> Result<(Body, bool)> 
         return Err(Error::Argument);
     }
     if body.is_poisoned() {
-        return Err(Error::Internal(
-            "SmBrep::StitchFaces: the body was left unfinished by an earlier panic".into(),
-        ));
+        return Err(Error::Internal("SmBrep::StitchFaces: the body was left unfinished by an earlier panic".into()));
     }
     run_taking("SmBrep::StitchFaces", &[("body", &body)], |k| {
         let mut b = std::mem::replace(&mut *body.lock(), Brep::new());
@@ -167,9 +161,7 @@ pub fn gather(bodies: &[&Body]) -> Result<Body> {
             tightest = tightest.min(copy.tolerance());
             let serial = notify_serial(&mut k.context, &mut copy)?;
             let source_key = move |e| topology_ref(serial, e);
-            with_kernel_callbacks(k, &mut gathered, |k, g, env| {
-                merge_brep(k, env, g, &copy, &source_key, None, None, true)
-            })?;
+            with_kernel_callbacks(k, &mut gathered, |k, g, env| merge_brep(k, env, g, &copy, &source_key, None, None, true))?;
         }
         // The body's own value alone: every item keeps its tolerance in either order, and none
         // is under the tightest body's (a body's items are not under its own).
@@ -204,11 +196,7 @@ pub fn sew(bodies: &[&Body], tolerance: f64) -> Result<Sewn> {
     }
     let (body, closed) = stitch(gather(bodies)?, tolerance)?;
     let open_edges = open_edges(&body)?;
-    Ok(Sewn {
-        body,
-        closed,
-        open_edges,
-    })
+    Ok(Sewn { body, closed, open_edges })
 }
 
 /// The record edge indices (in [`Body::to_record`]'s order) of `body`'s edges used by one face
@@ -298,8 +286,7 @@ fn material_sides(b: &Brep) -> solidcore::Result<Vec<(FaceuseId, bool)>> {
 /// a face use the gluing did not keep), and whether a side that was not material is now (a
 /// space closed into a material region).
 fn material_change(before: &[(FaceuseId, bool)], after: &Brep) -> solidcore::Result<(bool, bool)> {
-    let now: std::collections::BTreeMap<FaceuseId, bool> =
-        material_sides(after)?.into_iter().collect();
+    let now: std::collections::BTreeMap<FaceuseId, bool> = material_sides(after)?.into_iter().collect();
     let (mut opened, mut closed) = (false, false);
     for &(u, was) in before {
         match now.get(&u) {
@@ -336,11 +323,7 @@ fn remove_faces(k: &mut Kernel, b: &mut Brep, inside: Vec<FaceId>) -> Out<()> {
         let mut env = state.env(None);
         let mut marks = Marks::default();
         for f in inside {
-            let options = DeleteFaceOptions {
-                delete_edges_vertices: true,
-                do_region_nesting: true,
-                ..DeleteFaceOptions::default()
-            };
+            let options = DeleteFaceOptions { delete_edges_vertices: true, do_region_nesting: true, ..DeleteFaceOptions::default() };
             if let Err(e) = delete_face(k, b, &mut env, &mut marks, f, options) {
                 deleted = Err(e);
                 break;
@@ -369,12 +352,7 @@ fn remove_faces(k: &mut Kernel, b: &mut Brep, inside: Vec<FaceId>) -> Out<()> {
 ///   more than two faces that the body did not have before (one it came with, where a
 ///   partition meets the boundary, stays) is refused, [`Error::Unsupported`]; else the copy
 ///   is the result, with its count of lamina edges.
-fn close_onto_shared_edges(
-    k: &mut Kernel,
-    b: Brep,
-    tolerance: f64,
-    lamina: &mut u32,
-) -> solidcore::Result<Out<Brep>> {
+fn close_onto_shared_edges(k: &mut Kernel, b: Brep, tolerance: f64, lamina: &mut u32) -> solidcore::Result<Out<Brep>> {
     let mut c = brep_copy(k, &b)?;
     let sides = material_sides(&c)?;
     let partitions = faces_between_material(&c)?;
@@ -388,24 +366,17 @@ fn close_onto_shared_edges(
     }
     let (opened, closed) = material_change(&sides, &c)?;
     if opened {
-        return Ok(Err(Error::Unsupported(
-            "gluing a sheet onto shared edges would open the solid",
-        )));
+        return Ok(Err(Error::Unsupported("gluing a sheet onto shared edges would open the solid")));
     }
     if !closed {
         return Ok(Ok(b));
     }
-    let inside = faces_between_material(&c)?
-        .into_iter()
-        .filter(|f| !partitions.contains(f))
-        .collect();
+    let inside = faces_between_material(&c)?.into_iter().filter(|f| !partitions.contains(f)).collect();
     if let Err(e) = remove_faces(k, &mut c, inside) {
         return Ok(Err(e));
     }
     if spine_edges(&c)?.iter().any(|e| !spines.contains(e)) {
-        return Ok(Err(Error::Unsupported(
-            "gluing a sheet onto shared edges leaves a new edge of more than two faces",
-        )));
+        return Ok(Err(Error::Unsupported("gluing a sheet onto shared edges leaves a new edge of more than two faces")));
     }
     *lamina = outcome.lamina_edges;
     Ok(Ok(c))
@@ -423,10 +394,7 @@ fn close_onto_shared_edges(
 /// [`Error::Argument`] for an index past the edges; [`Error::Empty`], [`Error::NotSolidBecause`];
 /// the kernel's status.
 pub fn merge_faces(body: Body, order: &Order, keep: &[usize]) -> Result<Body> {
-    let options = MergeOptions {
-        contract: Contract::Proved,
-        grow_tolerances: false,
-    };
+    let options = MergeOptions { contract: Contract::Proved, grow_tolerances: false };
     match merge_faces_with(body, KeptEdges::Record { order, edges: keep }, options)? {
         Ok(b) => Ok(b),
         // a record index never misses: only a pick by points does
@@ -507,78 +475,54 @@ pub struct MergeOptions {
 /// ```
 // The body is consumed: its B-rep is taken out under the kernel's lock.
 #[allow(clippy::needless_pass_by_value)]
-pub fn merge_faces_with(
-    body: Body,
-    keep: KeptEdges<'_>,
-    options: MergeOptions,
-) -> Result<std::result::Result<Body, Miss>> {
+pub fn merge_faces_with(body: Body, keep: KeptEdges<'_>, options: MergeOptions) -> Result<std::result::Result<Body, Miss>> {
     let recorded = match keep {
-        KeptEdges::Record { order, edges } => Some(
-            edges
-                .iter()
-                .map(|&i| order::edge(order, i))
-                .collect::<Result<Vec<_>>>()?,
-        ),
+        KeptEdges::Record { order, edges } => Some(edges.iter().map(|&i| order::edge(order, i)).collect::<Result<Vec<_>>>()?),
         KeptEdges::Native(_) | KeptEdges::Nearest { .. } => None,
     };
     let near = match keep {
-        KeptEdges::Nearest { points, tolerance } => {
-            Some((pick::checked(points, tolerance)?, tolerance))
-        }
+        KeptEdges::Nearest { points, tolerance } => Some((pick::checked(points, tolerance)?, tolerance)),
         KeptEdges::Record { .. } | KeptEdges::Native(_) => None,
     };
     if body.is_poisoned() {
-        return Err(Error::Internal(
-            "SmBrep::RemoveTopologicalEdgesAndVertices: the body was left unfinished by an earlier panic"
-                .into(),
-        ));
+        return Err(Error::Internal("SmBrep::RemoveTopologicalEdgesAndVertices: the body was left unfinished by an earlier panic".into()));
     }
-    run_taking(
-        "SmBrep::RemoveTopologicalEdgesAndVertices",
-        &[("body", &body)],
-        |k| {
-            let mut b = std::mem::replace(&mut *body.lock(), Brep::new());
-            let kept = match (keep, recorded, near) {
-                (_, Some(edges), _) => edges,
-                (KeptEdges::Native(indices), _, _) => match native_edges(&b, indices) {
-                    Some(kept) => kept,
-                    None => return Ok(Err(Error::Argument)),
-                },
-                (_, _, Some((points, tolerance))) => {
-                    match pick::edges_of(k, &b, &points, tolerance)? {
-                        // a picked index is always in the list
-                        Ok(each) => native_edges(&b, &each).unwrap_or_default(),
-                        Err(m) => return Ok(Ok(Err(m))),
-                    }
+    run_taking("SmBrep::RemoveTopologicalEdgesAndVertices", &[("body", &body)], |k| {
+        let mut b = std::mem::replace(&mut *body.lock(), Brep::new());
+        let kept = match (keep, recorded, near) {
+            (_, Some(edges), _) => edges,
+            (KeptEdges::Native(indices), _, _) => match native_edges(&b, indices) {
+                Some(kept) => kept,
+                None => return Ok(Err(Error::Argument)),
+            },
+            (_, _, Some((points, tolerance))) => {
+                match pick::edges_of(k, &b, &points, tolerance)? {
+                    // a picked index is always in the list
+                    Ok(each) => native_edges(&b, &each).unwrap_or_default(),
+                    Err(m) => return Ok(Ok(Err(m))),
                 }
-                _ => Vec::new(),
-            };
-            let expect = match options.contract {
-                Contract::Proved => Expect::of(k, &mut b)?,
-                Contract::Closed => Expect::under(k, &mut b, Proof::default(), Contract::Closed)?,
-            };
-            let keep_edges = (!kept.is_empty()).then_some(kept.as_slice());
-            if let Err(e) = remove_topological_edges_and_vertices(k, &mut b, keep_edges, None) {
-                return Ok(Err(status(e)));
             }
-            b.refresh_cached_topology();
-            if options.grow_tolerances {
-                // tolerances only grow; a failed update leaves the test below to judge
-                let _ = validate_and_update_tolerances(
-                    k,
-                    &mut b,
-                    false,
-                    None,
-                    CheckLevel::Level2 as u8,
-                );
-            }
-            let made = match options.contract {
-                Contract::Proved => finish(k, b, expect)?,
-                Contract::Closed => finish_under(k, b, expect, Contract::Closed)?.map(|(b, _)| b),
-            };
-            Ok(made.map(|b| Ok(Body::new(b))))
-        },
-    )?
+            _ => Vec::new(),
+        };
+        let expect = match options.contract {
+            Contract::Proved => Expect::of(k, &mut b)?,
+            Contract::Closed => Expect::under(k, &mut b, Proof::default(), Contract::Closed)?,
+        };
+        let keep_edges = (!kept.is_empty()).then_some(kept.as_slice());
+        if let Err(e) = remove_topological_edges_and_vertices(k, &mut b, keep_edges, None) {
+            return Ok(Err(status(e)));
+        }
+        b.refresh_cached_topology();
+        if options.grow_tolerances {
+            // tolerances only grow; a failed update leaves the test below to judge
+            let _ = validate_and_update_tolerances(k, &mut b, false, None, CheckLevel::Level2 as u8);
+        }
+        let made = match options.contract {
+            Contract::Proved => finish(k, b, expect)?,
+            Contract::Closed => finish_under(k, b, expect, Contract::Closed)?.map(|(b, _)| b),
+        };
+        Ok(made.map(|b| Ok(Body::new(b))))
+    })?
 }
 
 /// Most vertices one [`join_edges_at`] takes.
@@ -628,23 +572,13 @@ pub fn join_edges_at(body: &Body, order: &Order, vertices: &[usize]) -> Result<(
     let before = with_body("join_edges_at", &result, |_, b| Ok(Some(tolerances(b))))?;
     let history = history::recorded(&result, &mapped, Made::Plain, || {
         let joined = with_body("join_edges_at", &result, |k, b| joined_at(k, b, &picked))?;
-        if joined {
-            Ok(())
-        } else {
-            Err(Error::Unsupported(
-                "joining two edges at a vertex where they turn, or where more than two edges meet",
-            ))
-        }
+        if joined { Ok(()) } else { Err(Error::Unsupported("joining two edges at a vertex where they turn, or where more than two edges meet")) }
     })?;
     // the history's export builds the UV trims a use lacks, which may raise its edge: checked
     // after it, on every edge and vertex the join kept
-    let widened = with_body("join_edges_at", &result, |_, b| {
-        Ok(before.as_ref().is_some_and(|before| widened(b, before)))
-    })?;
+    let widened = with_body("join_edges_at", &result, |_, b| Ok(before.as_ref().is_some_and(|before| widened(b, before))))?;
     if widened {
-        return Err(Error::Unsupported(
-            "joining edges of a body whose written-out result widens an edge or a vertex",
-        ));
+        return Err(Error::Unsupported("joining edges of a body whose written-out result widens an edge or a vertex"));
     }
     Ok((result, history))
 }
@@ -663,8 +597,7 @@ fn joined_at(k: &mut Kernel, b: &mut Brep, vertices: &[VertexId]) -> solidcore::
     let edges = b.edge_list().len();
     remove_topological_joins_between_curves(k, b, vertices)?;
     b.refresh_cached_topology();
-    Ok(vertices.iter().all(|&v| b.vertex(v).is_err())
-        && b.edge_list().len() + vertices.len() == edges)
+    Ok(vertices.iter().all(|&v| b.vertex(v).is_err()) && b.edge_list().len() + vertices.len() == edges)
 }
 
 /// The tolerances of a B-rep's edges and vertices, by id.
@@ -683,14 +616,8 @@ fn tolerances(b: &Brep) -> Tolerances {
 
 /// Whether an edge or vertex of `b` that `before` holds has a larger tolerance now.
 fn widened(b: &Brep, before: &Tolerances) -> bool {
-    before
-        .edges
-        .iter()
-        .any(|&(e, t)| b.edge(e).is_ok_and(|r| r.tolerance > t))
-        || before
-            .vertices
-            .iter()
-            .any(|&(v, t)| b.vertex(v).is_ok_and(|r| r.tolerance > t))
+    before.edges.iter().any(|&(e, t)| b.edge(e).is_ok_and(|r| r.tolerance > t))
+        || before.vertices.iter().any(|&(v, t)| b.vertex(v).is_ok_and(|r| r.tolerance > t))
 }
 
 /// The edges at `indices` in `b`'s native edge list, each once, in the order first named;
@@ -716,7 +643,7 @@ fn native_edges(b: &Brep, indices: &[usize]) -> Option<Vec<EdgeId>> {
 #[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
-    use crate::boolean::{boolean, BooleanOp};
+    use crate::boolean::{BooleanOp, boolean};
     use crate::measure::tests::kernel_order;
     use crate::{make_box, session};
     use solidcore::blend::fillet_executive::api::create_face_from_surface;
@@ -735,36 +662,11 @@ mod tests {
     fn add_cap(k: &mut Kernel, b: &mut Brep) {
         type Side = ([f64; 3], [f64; 3], [f64; 3], [f64; 2]);
         let sides: [Side; 5] = [
-            (
-                [0.0, 0.0, 10.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                [10.0, 5.0],
-            ),
-            (
-                [0.0, 10.0, 10.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0],
-                [10.0, 5.0],
-            ),
-            (
-                [0.0, 0.0, 10.0],
-                [0.0, 1.0, 0.0],
-                [0.0, 0.0, 1.0],
-                [10.0, 5.0],
-            ),
-            (
-                [10.0, 0.0, 10.0],
-                [0.0, 1.0, 0.0],
-                [0.0, 0.0, 1.0],
-                [10.0, 5.0],
-            ),
-            (
-                [0.0, 0.0, 15.0],
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [10.0, 10.0],
-            ),
+            ([0.0, 0.0, 10.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [10.0, 5.0]),
+            ([0.0, 10.0, 10.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [10.0, 5.0]),
+            ([0.0, 0.0, 10.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [10.0, 5.0]),
+            ([10.0, 0.0, 10.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [10.0, 5.0]),
+            ([0.0, 0.0, 15.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [10.0, 10.0]),
         ];
         for (o, u, v, [du, dv]) in sides {
             let p = Plane::new(
@@ -798,13 +700,7 @@ mod tests {
             let other = match beside {
                 Beside::Nothing => None,
                 Beside::Inner => Some(create_box(k, Point3::new(3.0, 3.0, 3.0), 4.0, 4.0, 4.0)?),
-                Beside::Next => Some(create_box(
-                    k,
-                    Point3::new(10.0, 0.0, 0.0),
-                    10.0,
-                    10.0,
-                    10.0,
-                )?),
+                Beside::Next => Some(create_box(k, Point3::new(10.0, 0.0, 0.0), 10.0, 10.0, 10.0)?),
             };
             if let Some(c) = other {
                 b = solidcore::boolean::api_brep::boolean_merge(k, b, c)?;
@@ -915,16 +811,9 @@ mod tests {
             let infinite = c.infinite_region();
             let side = bl::faces(&c, None)?
                 .into_iter()
-                .find(|&f| {
-                    solidcore::query::api_queries::face_bounding_box(k, &c, f, true)
-                        .is_ok_and(|x| x.max().x < 1e-9)
-                })
+                .find(|&f| solidcore::query::api_queries::face_bounding_box(k, &c, f, true).is_ok_and(|x| x.max().x < 1e-9))
                 .unwrap();
-            let outer = face_side_regions(&c, side)?
-                .into_iter()
-                .flatten()
-                .find(|&r| Some(r) != infinite)
-                .unwrap();
+            let outer = face_side_regions(&c, side)?.into_iter().flatten().find(|&r| Some(r) != infinite).unwrap();
             c.region_mut(outer)?.set_is_void(1);
             assert_eq!(material_change(&before, &c)?, (true, true));
             Ok(())
@@ -969,10 +858,7 @@ mod tests {
                 .enumerate()
                 .filter(|&(_, &e)| {
                     let x = edge::vertices(&k, e, None).unwrap();
-                    x.len() == 2
-                        && x.iter().all(|v| {
-                            v.is_some_and(|v| (k.vertex(v).unwrap().point.x - 1.0).abs() < 1e-12)
-                        })
+                    x.len() == 2 && x.iter().all(|v| v.is_some_and(|v| (k.vertex(v).unwrap().point.x - 1.0).abs() < 1e-12))
                 })
                 .map(|(i, _)| i)
                 .collect()
@@ -982,10 +868,7 @@ mod tests {
         assert_eq!(kept.counts().unwrap(), [10, 20, 12]);
         let u = cut();
         let order = kernel_order(&u);
-        assert_eq!(
-            merge_faces(u, &order, &[]).unwrap().counts().unwrap(),
-            [6, 12, 8]
-        );
+        assert_eq!(merge_faces(u, &order, &[]).unwrap().counts().unwrap(), [6, 12, 8]);
     }
 
     /// The same kept edges named three ways give the same body: by record index, by native
@@ -1010,69 +893,30 @@ mod tests {
             let mut mids = Vec::new();
             for (i, &e) in order.edges.iter().enumerate() {
                 let x = edge::vertices(&k, e, None).unwrap();
-                let ends: Vec<_> = x
-                    .iter()
-                    .flatten()
-                    .map(|&v| k.vertex(v).unwrap().point)
-                    .collect();
+                let ends: Vec<_> = x.iter().flatten().map(|&v| k.vertex(v).unwrap().point).collect();
                 if ends.len() == 2 && ends.iter().all(|p| (p.x - 1.0).abs() < 1e-12) {
                     record.push(i);
                     native.push(list.iter().position(|&n| n == e).unwrap());
-                    mids.push([
-                        1.0,
-                        (ends[0].y + ends[1].y) / 2.0,
-                        (ends[0].z + ends[1].z) / 2.0,
-                    ]);
+                    mids.push([1.0, (ends[0].y + ends[1].y) / 2.0, (ends[0].z + ends[1].z) / 2.0]);
                 }
             }
             (record, native, mids)
         };
         assert_eq!(record.len(), 4, "the cut's four edges");
-        let proved = MergeOptions {
-            contract: Contract::Proved,
-            grow_tolerances: false,
-        };
-        let by_record = merge_faces_with(
-            cut(),
-            KeptEdges::Record {
-                order: &order,
-                edges: &record,
-            },
-            proved,
-        )
-        .unwrap()
-        .unwrap();
-        let by_native = merge_faces_with(cut(), KeptEdges::Native(&native), proved)
-            .unwrap()
-            .unwrap();
-        let near = KeptEdges::Nearest {
-            points: &mids,
-            tolerance: 1e-3,
-        };
+        let proved = MergeOptions { contract: Contract::Proved, grow_tolerances: false };
+        let by_record = merge_faces_with(cut(), KeptEdges::Record { order: &order, edges: &record }, proved).unwrap().unwrap();
+        let by_native = merge_faces_with(cut(), KeptEdges::Native(&native), proved).unwrap().unwrap();
+        let near = KeptEdges::Nearest { points: &mids, tolerance: 1e-3 };
         let by_point = merge_faces_with(cut(), near, proved).unwrap().unwrap();
         let bytes = |b: &Body| b.to_smb(false).unwrap();
         assert_eq!(by_record.counts().unwrap(), [10, 20, 12]);
         assert_eq!(bytes(&by_native), bytes(&by_record));
         assert_eq!(bytes(&by_point), bytes(&by_record));
-        let far = KeptEdges::Nearest {
-            points: &[[50.0, 50.0, 50.0]],
-            tolerance: 1e-3,
-        };
-        assert_eq!(
-            merge_faces_with(cut(), far, proved).unwrap().unwrap_err(),
-            Miss::None(0)
-        );
-        assert_eq!(
-            merge_faces_with(cut(), KeptEdges::Native(&[usize::MAX]), proved).unwrap_err(),
-            Error::Argument
-        );
-        let closed = MergeOptions {
-            contract: Contract::Closed,
-            grow_tolerances: true,
-        };
-        let grown = merge_faces_with(cut(), KeptEdges::Native(&native), closed)
-            .unwrap()
-            .unwrap();
+        let far = KeptEdges::Nearest { points: &[[50.0, 50.0, 50.0]], tolerance: 1e-3 };
+        assert_eq!(merge_faces_with(cut(), far, proved).unwrap().unwrap_err(), Miss::None(0));
+        assert_eq!(merge_faces_with(cut(), KeptEdges::Native(&[usize::MAX]), proved).unwrap_err(), Error::Argument);
+        let closed = MergeOptions { contract: Contract::Closed, grow_tolerances: true };
+        let grown = merge_faces_with(cut(), KeptEdges::Native(&native), closed).unwrap().unwrap();
         assert_eq!(grown.counts().unwrap(), [10, 20, 12]);
     }
 
@@ -1094,29 +938,10 @@ mod tests {
         let (root, out) = (5.0527847146107705, 6.0875);
         let flank = 0.5973931485540923;
         let (low, high) = (-pitch - pitch / 8.0, -pitch + pitch / 8.0);
-        let corners = [
-            [0.0, root, low],
-            [0.0, out, low - flank],
-            [0.0, out, high + flank],
-            [0.0, root, high],
-        ];
-        let groove: Vec<crate::sweep::Curve> = (0..4)
-            .map(|i| crate::sweep::Curve::Line {
-                start: corners[i],
-                end: corners[(i + 1) % 4],
-            })
-            .collect();
+        let corners = [[0.0, root, low], [0.0, out, low - flank], [0.0, out, high + flank], [0.0, root, high]];
+        let groove: Vec<crate::sweep::Curve> = (0..4).map(|i| crate::sweep::Curve::Line { start: corners[i], end: corners[(i + 1) % 4] }).collect();
         // two pitches of rod (z 0 to 3.5); the groove from z -2.6 to 5.2, past both ends
-        let tool = crate::sweep::screw_sweep(
-            &groove,
-            [0.0, 0.0, -pitch],
-            [0.0, 0.0, 1.0],
-            pitch,
-            3.5,
-            None,
-            pitch / 1e4,
-        )
-        .unwrap();
+        let tool = crate::sweep::screw_sweep(&groove, [0.0, 0.0, -pitch], [0.0, 0.0, 1.0], pitch, 3.5, None, pitch / 1e4).unwrap();
         let rod = crate::make_cylinder([0.0; 3], 6.0, 2.0 * pitch).unwrap();
         let cut = boolean(rod, tool, BooleanOp::Subtract).unwrap().unwrap();
         assert!(cut.check(CheckLevel::All).unwrap().is_valid());
@@ -1147,12 +972,7 @@ mod tests {
                 .enumerate()
                 .filter_map(|(i, &e)| {
                     let tol = g.edge(e).unwrap().tolerance;
-                    let ends: Vec<_> = edge::vertices(&g, e, None)
-                        .unwrap()
-                        .into_iter()
-                        .flatten()
-                        .map(|v| g.vertex(v).unwrap().point)
-                        .collect();
+                    let ends: Vec<_> = edge::vertices(&g, e, None).unwrap().into_iter().flatten().map(|v| g.vertex(v).unwrap().point).collect();
                     let [a, b] = ends.as_slice() else { return None };
                     let (dx, dy) = (a.x - b.x, a.y - b.y);
                     let axial = dx * dx + dy * dy <= tol * tol;
@@ -1161,11 +981,8 @@ mod tests {
                         let r2 = p.x * p.x + p.y * p.y;
                         (root - tol) * (root - tol) <= r2 && r2 <= (root + tol) * (root + tol)
                     });
-                    let faces: Vec<usize> = edge::faces(&g, e, None)
-                        .unwrap()
-                        .iter()
-                        .map(|f| order.faces.iter().position(|x| x == f).unwrap())
-                        .collect();
+                    let faces: Vec<usize> =
+                        edge::faces(&g, e, None).unwrap().iter().map(|f| order.faces.iter().position(|x| x == f).unwrap()).collect();
                     (axial && on_root).then_some((i, faces, tol))
                 })
                 .collect()
@@ -1181,10 +998,7 @@ mod tests {
             }
         }
         let merged_volume = merged.volume(accuracy).unwrap();
-        assert!(
-            (merged_volume - volume).abs() <= 2.0 * accuracy * volume,
-            "{merged_volume} != {volume}"
-        );
+        assert!((merged_volume - volume).abs() <= 2.0 * accuracy * volume, "{merged_volume} != {volume}");
     }
 
     /// The square sheet [0, 10]^2 in z = 0 (one face, four edges, four vertices), each edge
@@ -1195,10 +1009,7 @@ mod tests {
     }
 
     /// [`square`], its B-rep then edited by `edit` before it is made a body.
-    fn square_edited(
-        split: &[usize],
-        edit: impl FnOnce(&mut Kernel, &mut Brep),
-    ) -> (Body, Vec<usize>) {
+    fn square_edited(split: &[usize], edit: impl FnOnce(&mut Kernel, &mut Brep)) -> (Body, Vec<usize>) {
         let mut k = Kernel::default();
         let p = Plane::new(
             Point3::new(0.0, 0.0, 0.0),
@@ -1207,8 +1018,7 @@ mod tests {
             Vec2::new(1.0, 1.0),
             &Extent2d::from_bounds(0.0, 0.0, 10.0, 10.0),
         );
-        let (mut b, _) =
-            solidcore::topology::brep::sheet::sheet_on(&mut k, Surface::from(p), 1e-6).unwrap();
+        let (mut b, _) = solidcore::topology::brep::sheet::sheet_on(&mut k, Surface::from(p), 1e-6).unwrap();
         let edges = b.edge_list().to_vec();
         let corners = b.vertex_list().to_vec();
         for &i in split {
@@ -1216,14 +1026,7 @@ mod tests {
             let t = b.edge(e).unwrap().interval.mid();
             b.set_editing_enabled(true);
             with_kernel_callbacks(&mut k, &mut b, |k, b, env| {
-                solidcore::topology::brep::p9::make_vertex_split_edge(
-                    k,
-                    b,
-                    e,
-                    t,
-                    env,
-                    &crate::split::curve_ref,
-                )
+                solidcore::topology::brep::p9::make_vertex_split_edge(k, b, e, t, env, &crate::split::curve_ref)
             })
             .unwrap();
             b.set_editing_enabled(false);
@@ -1232,14 +1035,7 @@ mod tests {
         edit(&mut k, &mut b);
         b.refresh_cached_topology();
         let sheet = Body::new(b);
-        let cut = sheet
-            .own_order()
-            .vertices
-            .iter()
-            .enumerate()
-            .filter(|(_, v)| !corners.contains(v))
-            .map(|(i, _)| i)
-            .collect();
+        let cut = sheet.own_order().vertices.iter().enumerate().filter(|(_, v)| !corners.contains(v)).map(|(i, _)| i).collect();
         (sheet, cut)
     }
 
@@ -1251,18 +1047,9 @@ mod tests {
         let (sheet, _) = square(&[]);
         let order = sheet.own_order();
         assert_eq!(sheet.counts().unwrap(), [1, 4, 4]);
-        assert!(matches!(
-            join_edges_at(&sheet, &order, &[0]),
-            Err(Error::Unsupported(_))
-        ));
-        assert_eq!(
-            join_edges_at(&sheet, &order, &[]).err(),
-            Some(Error::Argument)
-        );
-        assert_eq!(
-            join_edges_at(&sheet, &order, &[99]).err(),
-            Some(Error::Argument)
-        );
+        assert!(matches!(join_edges_at(&sheet, &order, &[0]), Err(Error::Unsupported(_))));
+        assert_eq!(join_edges_at(&sheet, &order, &[]).err(), Some(Error::Argument));
+        assert_eq!(join_edges_at(&sheet, &order, &[99]).err(), Some(Error::Argument));
         assert_eq!(sheet.counts().unwrap(), [1, 4, 4]);
     }
 
@@ -1277,13 +1064,7 @@ mod tests {
             let face = b.face_list()[0];
             b.set_editing_enabled(true);
             with_kernel_callbacks(k, b, |_, b, env| {
-                solidcore::topology::brep::p9::make_vertex_loop(
-                    b,
-                    face,
-                    Point3::new(5.0, 5.0, 0.0),
-                    OrientType::Opposite,
-                    env,
-                )
+                solidcore::topology::brep::p9::make_vertex_loop(b, face, Point3::new(5.0, 5.0, 0.0), OrientType::Opposite, env)
             })
             .unwrap();
             b.set_editing_enabled(false);
@@ -1291,10 +1072,7 @@ mod tests {
         assert_eq!(sheet.counts().unwrap(), [1, 4, 5]);
         assert_eq!(point.len(), 1);
         let order = sheet.own_order();
-        assert!(matches!(
-            join_edges_at(&sheet, &order, &point),
-            Err(Error::Unsupported(_))
-        ));
+        assert!(matches!(join_edges_at(&sheet, &order, &point), Err(Error::Unsupported(_))));
         assert_eq!(sheet.counts().unwrap(), [1, 4, 5]);
     }
 
@@ -1307,35 +1085,18 @@ mod tests {
         use solidcore::curve::curve::Curve;
         use solidcore::curve::line::Line;
         all_fixes();
-        let corners = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(10.0, 0.0, 0.0),
-            Point3::new(10.0, 10.0, 0.0),
-            Point3::new(0.0, 10.0, 0.0),
-        ];
+        let corners = [Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 0.0, 0.0), Point3::new(10.0, 10.0, 0.0), Point3::new(0.0, 10.0, 0.0)];
         let (sheet, cut) = square_edited(&[0], |k, b| {
             let ends = |b: &Brep, e: EdgeId| {
                 let [a, z] = b.edge(e).unwrap().vertices;
                 [b.vertex(a).unwrap().point, b.vertex(z).unwrap().point]
             };
-            let side = b
-                .edge_list()
-                .iter()
-                .copied()
-                .find(|&e| ends(b, e).iter().all(|p| corners.contains(p)))
-                .unwrap();
+            let side = b.edge_list().iter().copied().find(|&e| ends(b, e).iter().all(|p| corners.contains(p))).unwrap();
             let [a, z] = ends(b, side);
-            let line = Curve::from(Line::from_points(
-                Point3::new(a.x, a.y, 1e-5),
-                Point3::new(z.x, z.y, 1e-5),
-                3,
-            ));
+            let line = Curve::from(Line::from_points(Point3::new(a.x, a.y, 1e-5), Point3::new(z.x, z.y, 1e-5), 3));
             // its old curve and, through the change notification, its uses' UV trims deleted
             b.set_editing_enabled(true);
-            with_kernel_callbacks(k, b, |_, b, env| {
-                edge::replace_3d_curve(b, side, Some(line), env)
-            })
-            .unwrap();
+            with_kernel_callbacks(k, b, |_, b, env| edge::replace_3d_curve(b, side, Some(line), env)).unwrap();
             b.set_editing_enabled(false);
             for eu in b.edge(side).unwrap().edgeuses.clone() {
                 b.edgeuse_mut(eu).unwrap().uv_trim_curve = None;
@@ -1343,10 +1104,7 @@ mod tests {
         });
         assert_eq!(sheet.counts().unwrap(), [1, 5, 5]);
         let order = sheet.own_order();
-        assert!(matches!(
-            join_edges_at(&sheet, &order, &cut),
-            Err(Error::Unsupported(_))
-        ));
+        assert!(matches!(join_edges_at(&sheet, &order, &cut), Err(Error::Unsupported(_))));
         assert_eq!(sheet.counts().unwrap(), [1, 5, 5]);
     }
 

@@ -31,15 +31,15 @@ use solidcore::error::EntityRef;
 use solidcore::geom::object::Shape;
 use solidcore::intersect::point_class::PointClassType;
 use solidcore::query::brep::{BrepClassifier, BrepQuery, LiveBrepObjects};
-use solidcore::query::faces_continue::{faces_continue, Continues};
-use solidcore::topology::{edge, face, BrepId, EdgeId, FaceId};
+use solidcore::query::faces_continue::{Continues, faces_continue};
+use solidcore::topology::{BrepId, EdgeId, FaceId, edge, face};
 use solidcore::{Brep, Kernel, Point3};
 use solidcore_record::brep::Brep as Record;
 
 use crate::body::Body;
 use crate::measure::box_max_distance_to_point;
 use crate::order::{self, Order};
-use crate::session::{answer, read_body, with_body, Answer};
+use crate::session::{Answer, answer, read_body, with_body};
 use crate::{Error, Result};
 
 /// The largest tolerance a pick takes.
@@ -68,10 +68,7 @@ pub(crate) fn checked(points: &[[f64; 3]], tolerance: f64) -> Result<Vec<Point3>
     if !(tolerance_ok && points_ok) {
         return Err(Error::Argument);
     }
-    Ok(points
-        .iter()
-        .map(|p| Point3::new(p[0], p[1], p[2]))
-        .collect())
+    Ok(points.iter().map(|p| Point3::new(p[0], p[1], p[2])).collect())
 }
 
 /// The rule of the module on the distances `distance` gives from each point to each of `count`
@@ -111,10 +108,7 @@ fn nearest(
 }
 
 /// How much farther the second nearest entity is than the nearest.
-#[allow(
-    clippy::float_arithmetic,
-    reason = "two of the kernel's distances compared with a tolerance, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "two of the kernel's distances compared with a tolerance, not a geometric quantity (docs/layers.md)")]
 fn apart(nearest: f64, second: f64) -> f64 {
     second - nearest
 }
@@ -128,19 +122,12 @@ fn apart(nearest: f64, second: f64) -> f64 {
 /// status; [`Error::Internal`] for a body a panic left unfinished.
 pub fn edges(body: &Body, points: &[[f64; 3]], tolerance: f64) -> Result<Picked> {
     let points = checked(points, tolerance)?;
-    read_body("pick::edges", body, |k: &mut Kernel, b: &Brep| {
-        edges_of(k, b, &points, tolerance)
-    })
+    read_body("pick::edges", body, |k: &mut Kernel, b: &Brep| edges_of(k, b, &points, tolerance))
 }
 
 /// [`edges`] on a B-rep already in hand (an operation's, inside its call), the points checked
 /// ([`checked`]).
-pub(crate) fn edges_of(
-    k: &mut Kernel,
-    b: &Brep,
-    points: &[Point3],
-    tolerance: f64,
-) -> solidcore::Result<Picked> {
+pub(crate) fn edges_of(k: &mut Kernel, b: &Brep, points: &[Point3], tolerance: f64) -> solidcore::Result<Picked> {
     let list = b.edge_list();
     nearest(list.len(), points, tolerance, b.tolerance(), |x, p| {
         let Some(&e) = list.get(x) else {
@@ -187,14 +174,7 @@ pub fn faces(body: &Body, points: &[[f64; 3]], tolerance: f64) -> Result<Picked>
         let list = b.face_list().to_vec();
         let mut shapes = Vec::with_capacity(list.len());
         for &f in &list {
-            shapes.push(answer(Shape::new(
-                k,
-                &(id, &*b),
-                &[],
-                &[(id, f)],
-                &[],
-                &[],
-            ))?);
+            shapes.push(answer(Shape::new(k, &(id, &*b), &[], &[(id, f)], &[], &[]))?);
         }
         let body_tolerance = b.tolerance();
         let query = BrepQuery::of_brep(b);
@@ -205,14 +185,7 @@ pub fn faces(body: &Body, points: &[[f64; 3]], tolerance: f64) -> Result<Picked>
             let (Some(&f), Some(Some(shape))) = (list.get(x), shapes.get(x)) else {
                 return Ok(None);
             };
-            Ok(answer(q::face_closest_point_in_shape(
-                k,
-                shape,
-                &objects,
-                (id, f),
-                p,
-            ))?
-            .map(|c| c.distance))
+            Ok(answer(q::face_closest_point_in_shape(k, shape, &objects, (id, f), p))?.map(|c| c.distance))
         })
     })
 }
@@ -258,26 +231,10 @@ impl Body {
     /// # Errors
     /// [`Error::Argument`] for an index past the faces or the edges; the kernel's (a side it is
     /// unsure is material, a dangling id).
-    pub fn faces_on_one_surface(
-        &self,
-        order: &Order,
-        faces: &[usize],
-        keep_edges: &[usize],
-    ) -> Result<Vec<usize>> {
-        let seeds: Vec<FaceId> = faces
-            .iter()
-            .map(|&i| order::face(order, i))
-            .collect::<Result<_>>()?;
-        let keep: Vec<EdgeId> = keep_edges
-            .iter()
-            .map(|&i| order::edge(order, i))
-            .collect::<Result<_>>()?;
-        let index: BTreeMap<FaceId, usize> = order
-            .faces
-            .iter()
-            .enumerate()
-            .map(|(i, &f)| (f, i))
-            .collect();
+    pub fn faces_on_one_surface(&self, order: &Order, faces: &[usize], keep_edges: &[usize]) -> Result<Vec<usize>> {
+        let seeds: Vec<FaceId> = faces.iter().map(|&i| order::face(order, i)).collect::<Result<_>>()?;
+        let keep: Vec<EdgeId> = keep_edges.iter().map(|&i| order::edge(order, i)).collect::<Result<_>>()?;
+        let index: BTreeMap<FaceId, usize> = order.faces.iter().enumerate().map(|(i, &f)| (f, i)).collect();
         let grown = read_body("faces_on_one_surface", self, |_, b| {
             let mut out: Vec<FaceId> = Vec::new();
             for f in seeds {
@@ -293,10 +250,7 @@ impl Body {
                         continue;
                     }
                     for g in edge::faces(b, e, None)? {
-                        if g != f
-                            && !out.contains(&g)
-                            && faces_continue(b, f, g, e)? == Continues::Proved
-                        {
+                        if g != f && !out.contains(&g) && faces_continue(b, f, g, e)? == Continues::Proved {
                             out.push(g);
                         }
                     }
@@ -304,10 +258,7 @@ impl Body {
             }
             Ok(out)
         })?;
-        grown
-            .into_iter()
-            .map(|f| index.get(&f).copied().ok_or(Error::Argument))
-            .collect()
+        grown.into_iter().map(|f| index.get(&f).copied().ok_or(Error::Argument)).collect()
     }
 }
 
@@ -358,9 +309,7 @@ pub fn stored_allowance(lo: [f64; 3], hi: [f64; 3], record_tolerance: f64) -> Re
 pub fn stored_face(record: &Record, face: usize, point: [f64; 3]) -> Result<bool> {
     let (body, order) = Body::from_record(record, true)?;
     let tolerance = stored_tolerance(&body, record.tolerance)?;
-    Ok(body
-        .point_on_face(&order, face, point, tolerance)?
-        .is_some())
+    Ok(body.point_on_face(&order, face, point, tolerance)?.is_some())
 }
 
 /// Whether a stored edge index and approximate hit still name that exact trimmed curve.
@@ -377,9 +326,7 @@ pub fn stored_face(record: &Record, face: usize, point: [f64; 3]) -> Result<bool
 pub fn stored_edge(record: &Record, edge: usize, point: [f64; 3]) -> Result<bool> {
     let (body, order) = Body::from_record(record, true)?;
     let tolerance = stored_tolerance(&body, record.tolerance)?;
-    Ok(body
-        .edge_closest_point(&order, edge, point)?
-        .is_some_and(|p| p.distance <= tolerance))
+    Ok(body.edge_closest_point(&order, edge, point)?.is_some_and(|p| p.distance <= tolerance))
 }
 
 /// What a pick for the end of an extrusion stands for, made on or near an edge between faces
@@ -399,19 +346,13 @@ pub enum EdgeEnd {
 impl Answer for EdgeEnd {}
 
 /// Whether a distance is within `slack` of the nearest one: the same place.
-#[allow(
-    clippy::float_arithmetic,
-    reason = "two of the kernel's distances compared with a tolerance, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "two of the kernel's distances compared with a tolerance, not a geometric quantity (docs/layers.md)")]
 fn as_near(distance: f64, nearest: f64, slack: f64) -> bool {
     distance <= nearest + slack
 }
 
 /// Whether a distance is less than four times the nearest one: not clearly farther.
-#[allow(
-    clippy::float_arithmetic,
-    reason = "two of the kernel's distances compared, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "two of the kernel's distances compared, not a geometric quantity (docs/layers.md)")]
 fn not_clearly_farther(distance: f64, nearest: f64) -> bool {
     distance < 4.0 * nearest
 }
@@ -434,30 +375,18 @@ fn same_place_slack(body: &Body, record_tolerance: f64) -> Result<f64> {
 
 /// The faces an edge of the record lies between.
 fn faces_of(record: &Record, edge: usize) -> std::collections::BTreeSet<usize> {
-    record
-        .edges
-        .get(edge)
-        .map(|e| e.uses.iter().map(|u| u.face as usize).collect())
-        .unwrap_or_default()
+    record.edges.get(edge).map(|e| e.uses.iter().map(|u| u.face as usize).collect()).unwrap_or_default()
 }
 
 /// A periodic face's own seam: an edge all of whose two or more uses are on one face.
 fn seam(record: &Record, edge: usize) -> bool {
-    record.edges.get(edge).is_some_and(|e| {
-        e.uses.len() >= 2
-            && e.uses
-                .iter()
-                .all(|u| e.uses.first().is_some_and(|f| f.face == u.face))
-    })
+    record.edges.get(edge).is_some_and(|e| e.uses.len() >= 2 && e.uses.iter().all(|u| e.uses.first().is_some_and(|f| f.face == u.face)))
 }
 
 /// A face's surface, given by value for the kernel's measures; `None` for one the conversion
 /// refuses.
 fn surface_of(record: &Record, face: usize) -> Option<solidcore::eval::Surface> {
-    record
-        .faces
-        .get(face)
-        .and_then(|f| solidcore_convert::surface(&f.surface).ok())
+    record.faces.get(face).and_then(|f| solidcore_convert::surface(&f.surface).ok())
 }
 
 /// What a pick `point` for the end of an extrusion along `direction` stands for when it lies on
@@ -479,19 +408,12 @@ fn surface_of(record: &Record, face: usize) -> Option<solidcore::eval::Surface> 
 /// [`Error::Argument`] for a coordinate that is not finite, a direction of no length or a
 /// tolerance not finite, positive and below [`MAX_TOLERANCE`]; those of [`Body::from_record`],
 /// [`Body::bounds`] and [`Body::edge_closest_point`].
-pub fn edge_end(
-    record: &Record,
-    point: [f64; 3],
-    direction: [f64; 3],
-    tolerance: f64,
-) -> Result<EdgeEnd> {
+pub fn edge_end(record: &Record, point: [f64; 3], direction: [f64; 3], tolerance: f64) -> Result<EdgeEnd> {
     checked(&[point, direction], tolerance)?;
     let direction = crate::measure::unit_direction(direction).ok_or(Error::Argument)?;
     let runs_along = |face: usize| -> Result<bool> {
         match surface_of(record, face) {
-            Some(s) => {
-                solidcore::eval::sweep_along::runs_along(&s, direction).ok_or(Error::Argument)
-            }
+            Some(s) => solidcore::eval::sweep_along::runs_along(&s, direction).ok_or(Error::Argument),
             None => Ok(false),
         }
     };
@@ -534,9 +456,7 @@ pub fn edge_end(
         }
     }
     if ends.len() == 1 {
-        return Ok(ends
-            .first()
-            .map_or(EdgeEnd::NotEdge, |&only| EdgeEnd::Face(only)));
+        return Ok(ends.first().map_or(EdgeEnd::NotEdge, |&only| EdgeEnd::Face(only)));
     }
     if ends.is_empty() {
         return Ok(EdgeEnd::NotEdge);
@@ -544,26 +464,13 @@ pub fn edge_end(
     // Faces that meet smoothly at the picked edges are one surface; any two that do not (a
     // ridge, a valley, two cones of different slope), or that meet at no picked edge, leave no
     // face to choose.
-    let between: Vec<usize> = picked
-        .into_iter()
-        .filter(|&e| faces_of(record, e).is_subset(&ends))
-        .collect();
-    let joined: std::collections::BTreeSet<usize> =
-        between.iter().flat_map(|&e| faces_of(record, e)).collect();
+    let between: Vec<usize> = picked.into_iter().filter(|&e| faces_of(record, e).is_subset(&ends)).collect();
+    let joined: std::collections::BTreeSet<usize> = between.iter().flat_map(|&e| faces_of(record, e)).collect();
     let smooth = joined == ends
-        && crate::tangent::edges_smooth_ordered(
-            &body,
-            &order,
-            &between,
-            solidcore::eval::sweep_along::SMOOTH_ANGLE,
-        )?
-        .into_iter()
-        .all(|s| s == Some(true));
-    Ok(if smooth {
-        EdgeEnd::NotEdge
-    } else {
-        EdgeEnd::Both
-    })
+        && crate::tangent::edges_smooth_ordered(&body, &order, &between, solidcore::eval::sweep_along::SMOOTH_ANGLE)?
+            .into_iter()
+            .all(|s| s == Some(true));
+    Ok(if smooth { EdgeEnd::NotEdge } else { EdgeEnd::Both })
 }
 
 #[cfg(test)]
@@ -576,61 +483,25 @@ mod tests {
     fn the_nearest_within_tolerance_is_picked_unless_two_are_equally_near() {
         let at = [0.0f64, 1.0, 3.0];
         let d = |x: usize, p: Point3| Ok(Some((at[x] - p.x).abs()));
-        let pts =
-            |xs: &[f64]| -> Vec<Point3> { xs.iter().map(|&x| Point3::new(x, 0.0, 0.0)).collect() };
+        let pts = |xs: &[f64]| -> Vec<Point3> { xs.iter().map(|&x| Point3::new(x, 0.0, 0.0)).collect() };
         assert_eq!(nearest(3, &pts(&[0.9]), 0.5, 1e-6, d).unwrap(), Ok(vec![1]));
-        assert_eq!(
-            nearest(3, &pts(&[2.0]), 0.5, 1e-6, d).unwrap(),
-            Err(Miss::None(0))
-        );
+        assert_eq!(nearest(3, &pts(&[2.0]), 0.5, 1e-6, d).unwrap(), Err(Miss::None(0)));
         // half way between 0 and 1, both within 1: ambiguous, at the second point
-        assert_eq!(
-            nearest(3, &pts(&[1.0, 0.5]), 1.0, 1e-6, d).unwrap(),
-            Err(Miss::Ambiguous(1))
-        );
+        assert_eq!(nearest(3, &pts(&[1.0, 0.5]), 1.0, 1e-6, d).unwrap(), Err(Miss::Ambiguous(1)));
         // each point has its own answer: the same entity twice is given twice
-        assert_eq!(
-            nearest(3, &pts(&[3.1, 2.9]), 0.5, 1e-6, d).unwrap(),
-            Ok(vec![2, 2])
-        );
+        assert_eq!(nearest(3, &pts(&[3.1, 2.9]), 0.5, 1e-6, d).unwrap(), Ok(vec![2, 2]));
         // an entity passed over is never the nearest
         let skip = |x: usize, p: Point3| Ok((x != 1).then(|| (at[x] - p.x).abs()));
-        assert_eq!(
-            nearest(3, &pts(&[0.9]), 0.5, 1e-6, skip).unwrap(),
-            Err(Miss::None(0))
-        );
+        assert_eq!(nearest(3, &pts(&[0.9]), 0.5, 1e-6, skip).unwrap(), Err(Miss::None(0)));
         // a distance whose solve answers with a kernel status passes its entity over (the
         // capi skips any status other than success); any other kernel error fails the pick
-        let failing = |e: fn() -> solidcore::SolidError| {
-            move |x: usize, p: Point3| {
-                answer(if x == 0 {
-                    Err(e())
-                } else {
-                    Ok((at[x] - p.x).abs())
-                })
-            }
-        };
-        let status = || {
-            solidcore::error::Failure::new(
-                "test::q",
-                solidcore::error::boolean::BooleanFailure::TreeBooleanFailed,
-            )
-            .into_error()
-        };
-        assert_eq!(
-            nearest(3, &pts(&[0.1]), 1.0, 1e-6, failing(status)).unwrap(),
-            Ok(vec![1])
-        );
+        let failing = |e: fn() -> solidcore::SolidError| move |x: usize, p: Point3| answer(if x == 0 { Err(e()) } else { Ok((at[x] - p.x).abs()) });
+        let status = || solidcore::error::Failure::new("test::q", solidcore::error::boolean::BooleanFailure::TreeBooleanFailed).into_error();
+        assert_eq!(nearest(3, &pts(&[0.1]), 1.0, 1e-6, failing(status)).unwrap(), Ok(vec![1]));
         let invalid = || solidcore::SolidError::invalid_input("test::q", "owner");
-        assert!(matches!(
-            nearest(3, &pts(&[0.1]), 1.0, 1e-6, failing(invalid)),
-            Err(solidcore::SolidError::InvalidInput { .. })
-        ));
+        assert!(matches!(nearest(3, &pts(&[0.1]), 1.0, 1e-6, failing(invalid)), Err(solidcore::SolidError::InvalidInput { .. })));
         let unported = || solidcore::SolidError::unported("Sm::X", "u");
-        assert!(matches!(
-            nearest(3, &pts(&[0.1]), 1.0, 1e-6, failing(unported)),
-            Err(solidcore::SolidError::Unported { .. })
-        ));
+        assert!(matches!(nearest(3, &pts(&[0.1]), 1.0, 1e-6, failing(unported)), Err(solidcore::SolidError::Unported { .. })));
     }
 
     /// On a 10 x 20 x 30 box: an edge's middle picks that edge (its closest point is the point,
@@ -664,30 +535,16 @@ mod tests {
         let mut all = edges(&b, &middles, 0.1).unwrap().unwrap();
         all.sort_unstable();
         assert_eq!(all, (0..12).collect::<Vec<_>>());
-        assert_eq!(
-            edges(&b, &[middle, [10.0, 20.0, 30.0]], 0.1).unwrap(),
-            Err(Miss::Ambiguous(1))
-        );
-        assert_eq!(
-            edges(&b, &[[5.0, -5.0, 0.0]], 1.0).unwrap(),
-            Err(Miss::None(0))
-        );
+        assert_eq!(edges(&b, &[middle, [10.0, 20.0, 30.0]], 0.1).unwrap(), Err(Miss::Ambiguous(1)));
+        assert_eq!(edges(&b, &[[5.0, -5.0, 0.0]], 1.0).unwrap(), Err(Miss::None(0)));
         // the same point picks its edge at a tolerance that reaches it
-        assert_eq!(
-            edges(&b, &[[5.0, -5.0, 0.0]], 6.0).unwrap(),
-            Ok(vec![picked[0]])
-        );
+        assert_eq!(edges(&b, &[[5.0, -5.0, 0.0]], 6.0).unwrap(), Ok(vec![picked[0]]));
 
-        let corner = vertices(&b, &[[10.0, 20.0, 30.0], [0.0, 0.0, 0.0]], 0.1)
-            .unwrap()
-            .unwrap();
+        let corner = vertices(&b, &[[10.0, 20.0, 30.0], [0.0, 0.0, 0.0]], 0.1).unwrap().unwrap();
         assert_ne!(corner[0], corner[1]);
         assert!(corner.iter().all(|&v| v < n_vertices));
         // half way along an edge 10 long, its two ends are 5 away each: ambiguous at 6, none at 1
-        assert_eq!(
-            vertices(&b, &[middle], 6.0).unwrap(),
-            Err(Miss::Ambiguous(0))
-        );
+        assert_eq!(vertices(&b, &[middle], 6.0).unwrap(), Err(Miss::Ambiguous(0)));
         assert_eq!(vertices(&b, &[middle], 1.0).unwrap(), Err(Miss::None(0)));
         // no points pick nothing
         assert_eq!(edges(&b, &[], 0.1).unwrap(), Ok(Vec::new()));
@@ -700,57 +557,28 @@ mod tests {
     fn stored_hits_validate_the_named_trimmed_entity_with_exact_scale() {
         let body = make_box([0.0; 3], [3.0, 4.0, 12.0]).unwrap();
         let (record, order) = body.to_record().unwrap();
-        assert_eq!(
-            stored_tolerance(&body, record.tolerance).unwrap(),
-            13.0 * 1e-3
-        );
+        assert_eq!(stored_tolerance(&body, record.tolerance).unwrap(), 13.0 * 1e-3);
         let face_point = [1.5, 2.0, 0.0];
-        let face = (0..record.faces.len())
-            .find(|&face| {
-                body.point_on_face(&order, face, face_point, 1e-6)
-                    .unwrap()
-                    .is_some()
-            })
-            .unwrap();
+        let face = (0..record.faces.len()).find(|&face| body.point_on_face(&order, face, face_point, 1e-6).unwrap().is_some()).unwrap();
         assert!(stored_face(&record, face, face_point).unwrap());
         assert!(stored_face(&record, face, [1.5, 2.0, 0.01]).unwrap());
         assert!(!stored_face(&record, face, [1.5, 2.0, 0.02]).unwrap());
         assert!(!stored_face(&record, face, [4.0, 2.0, 0.0]).unwrap());
-        assert!((0..record.faces.len())
-            .filter(|&other| other != face)
-            .all(|other| !stored_face(&record, other, face_point).unwrap()));
+        assert!((0..record.faces.len()).filter(|&other| other != face).all(|other| !stored_face(&record, other, face_point).unwrap()));
 
         let edge_point = [1.5, 0.0, 0.0];
         let edge = (0..record.edges.len())
-            .find(|&edge| {
-                body.edge_closest_point(&order, edge, edge_point)
-                    .unwrap()
-                    .is_some_and(|p| p.distance < 1e-6)
-            })
+            .find(|&edge| body.edge_closest_point(&order, edge, edge_point).unwrap().is_some_and(|p| p.distance < 1e-6))
             .unwrap();
         assert!(stored_edge(&record, edge, edge_point).unwrap());
         assert!(stored_edge(&record, edge, [1.5, 0.01, 0.0]).unwrap());
         assert!(!stored_edge(&record, edge, [1.5, 0.02, 0.0]).unwrap());
         assert!(!stored_edge(&record, edge, [4.0, 0.0, 0.0]).unwrap());
-        assert!((0..record.edges.len())
-            .filter(|&other| other != edge)
-            .all(|other| !stored_edge(&record, other, edge_point).unwrap()));
-        assert_eq!(
-            stored_face(&record, record.faces.len(), face_point),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            stored_edge(&record, record.edges.len(), edge_point),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            stored_face(&record, face, [f64::NAN, 0.0, 0.0]),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            stored_edge(&record, edge, [0.0, f64::INFINITY, 0.0]),
-            Err(Error::Argument)
-        );
+        assert!((0..record.edges.len()).filter(|&other| other != edge).all(|other| !stored_edge(&record, other, edge_point).unwrap()));
+        assert_eq!(stored_face(&record, record.faces.len(), face_point), Err(Error::Argument));
+        assert_eq!(stored_edge(&record, record.edges.len(), edge_point), Err(Error::Argument));
+        assert_eq!(stored_face(&record, face, [f64::NAN, 0.0, 0.0]), Err(Error::Argument));
+        assert_eq!(stored_edge(&record, edge, [0.0, f64::INFINITY, 0.0]), Err(Error::Argument));
     }
 
     #[test]
@@ -761,19 +589,10 @@ mod tests {
         assert_eq!(stored_tolerance(&body, f64::INFINITY), Err(Error::Argument));
         // The same allowance from a box alone, as a body another kernel holds gives it.
         assert_eq!(stored_allowance([0.0; 3], [0.1; 3], 1e-6).unwrap(), 1e-3);
-        assert!(
-            (stored_allowance([0.0; 3], [3000.0, 4000.0, 0.0], 1e-6).unwrap() - 5.0).abs() < 1e-12
-        );
-        assert_eq!(
-            stored_allowance([0.0; 3], [f64::NAN, 0.0, 0.0], 1e-6),
-            Err(Error::Argument)
-        );
+        assert!((stored_allowance([0.0; 3], [3000.0, 4000.0, 0.0], 1e-6).unwrap() - 5.0).abs() < 1e-12);
+        assert_eq!(stored_allowance([0.0; 3], [f64::NAN, 0.0, 0.0], 1e-6), Err(Error::Argument));
         for tolerance in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY, -1e-3] {
-            assert_eq!(
-                stored_allowance([0.0; 3], [3.0, 4.0, 12.0], tolerance),
-                Err(Error::Argument),
-                "{tolerance}"
-            );
+            assert_eq!(stored_allowance([0.0; 3], [3.0, 4.0, 12.0], tolerance), Err(Error::Argument), "{tolerance}");
         }
     }
 
@@ -784,14 +603,8 @@ mod tests {
             assert_eq!(edges(&b, &[[0.0; 3]], t), Err(Error::Argument), "{t}");
             assert_eq!(vertices(&b, &[[0.0; 3]], t), Err(Error::Argument), "{t}");
         }
-        assert_eq!(
-            edges(&b, &[[f64::NAN, 0.0, 0.0]], 0.1),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            vertices(&b, &[[0.0, f64::INFINITY, 0.0]], 0.1),
-            Err(Error::Argument)
-        );
+        assert_eq!(edges(&b, &[[f64::NAN, 0.0, 0.0]], 0.1), Err(Error::Argument));
+        assert_eq!(vertices(&b, &[[0.0, f64::INFINITY, 0.0]], 0.1), Err(Error::Argument));
     }
 
     /// On a cylinder r 5 about z (z 0 to 10), a pick on its top rim at [0, 5, 10]: swept along z
@@ -802,22 +615,10 @@ mod tests {
     fn an_edge_pick_between_a_plane_and_a_curved_face_at_an_angle_is_both() {
         let body = make_cylinder([0.0; 3], 5.0, 10.0).unwrap();
         let (record, order) = body.to_record().unwrap();
-        let top = (0..record.faces.len())
-            .find(|&f| {
-                body.point_on_face(&order, f, [0.0, 0.0, 10.0], 1e-6)
-                    .unwrap()
-                    .is_some()
-            })
-            .unwrap();
+        let top = (0..record.faces.len()).find(|&f| body.point_on_face(&order, f, [0.0, 0.0, 10.0], 1e-6).unwrap().is_some()).unwrap();
         let rim = [0.0, 5.0, 10.0];
-        assert_eq!(
-            edge_end(&record, rim, [0.0, 0.0, 1.0], 1.0).unwrap(),
-            EdgeEnd::Face(top)
-        );
-        assert_eq!(
-            edge_end(&record, rim, [0.0, 1.0, 1.0], 1.0).unwrap(),
-            EdgeEnd::Both
-        );
+        assert_eq!(edge_end(&record, rim, [0.0, 0.0, 1.0], 1.0).unwrap(), EdgeEnd::Face(top));
+        assert_eq!(edge_end(&record, rim, [0.0, 1.0, 1.0], 1.0).unwrap(), EdgeEnd::Both);
     }
 
     /// On a 10 x 20 x 30 box swept along z: a pick on a top edge (between the top and a side the
@@ -831,54 +632,18 @@ mod tests {
         let body = make_box([0.0; 3], [10.0, 20.0, 30.0]).unwrap();
         let (record, order) = body.to_record().unwrap();
         let top_point = [5.0, 10.0, 30.0];
-        let top = (0..record.faces.len())
-            .find(|&f| {
-                body.point_on_face(&order, f, top_point, 1e-6)
-                    .unwrap()
-                    .is_some()
-            })
-            .unwrap();
+        let top = (0..record.faces.len()).find(|&f| body.point_on_face(&order, f, top_point, 1e-6).unwrap().is_some()).unwrap();
         let z = [0.0, 0.0, 1.0];
-        assert_eq!(
-            edge_end(&record, [5.0, 0.0, 30.0], z, 1.0).unwrap(),
-            EdgeEnd::Face(top)
-        );
-        assert_eq!(
-            edge_end(&record, [5.0, 0.01, 29.99], z, 1.0).unwrap(),
-            EdgeEnd::Face(top)
-        );
-        assert_eq!(
-            edge_end(&record, [0.0, 0.0, 30.0], z, 1.0).unwrap(),
-            EdgeEnd::Face(top)
-        );
-        assert_eq!(
-            edge_end(&record, [5.0, 0.0, 30.0], [1.0, 0.0, 0.0], 1.0).unwrap(),
-            EdgeEnd::NotEdge
-        );
-        assert_eq!(
-            edge_end(&record, [5.0, 0.0, 30.0], [0.0, 1.0, 1.0], 1.0).unwrap(),
-            EdgeEnd::Both
-        );
-        assert_eq!(
-            edge_end(&record, top_point, z, 1.0).unwrap(),
-            EdgeEnd::NotEdge
-        );
+        assert_eq!(edge_end(&record, [5.0, 0.0, 30.0], z, 1.0).unwrap(), EdgeEnd::Face(top));
+        assert_eq!(edge_end(&record, [5.0, 0.01, 29.99], z, 1.0).unwrap(), EdgeEnd::Face(top));
+        assert_eq!(edge_end(&record, [0.0, 0.0, 30.0], z, 1.0).unwrap(), EdgeEnd::Face(top));
+        assert_eq!(edge_end(&record, [5.0, 0.0, 30.0], [1.0, 0.0, 0.0], 1.0).unwrap(), EdgeEnd::NotEdge);
+        assert_eq!(edge_end(&record, [5.0, 0.0, 30.0], [0.0, 1.0, 1.0], 1.0).unwrap(), EdgeEnd::Both);
+        assert_eq!(edge_end(&record, top_point, z, 1.0).unwrap(), EdgeEnd::NotEdge);
         // 5 from the edges at x 0 and 10, 10 from those at y 0 and 20: not clearly nearer
-        assert_eq!(
-            edge_end(&record, top_point, z, 6.0).unwrap(),
-            EdgeEnd::NotEdge
-        );
-        assert_eq!(
-            edge_end(&record, [5.0, 0.0, 30.0], [0.0; 3], 1.0),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            edge_end(&record, [5.0, f64::NAN, 30.0], z, 1.0),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            edge_end(&record, [5.0, 0.0, 30.0], z, 0.0),
-            Err(Error::Argument)
-        );
+        assert_eq!(edge_end(&record, top_point, z, 6.0).unwrap(), EdgeEnd::NotEdge);
+        assert_eq!(edge_end(&record, [5.0, 0.0, 30.0], [0.0; 3], 1.0), Err(Error::Argument));
+        assert_eq!(edge_end(&record, [5.0, f64::NAN, 30.0], z, 1.0), Err(Error::Argument));
+        assert_eq!(edge_end(&record, [5.0, 0.0, 30.0], z, 0.0), Err(Error::Argument));
     }
 }

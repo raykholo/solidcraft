@@ -4,8 +4,8 @@
 //! target is ([`up_to_target`]). Ops converts the arrays and runs the attempts the application
 //! builds; the kernel computes.
 
-use solidcore::surface::ruled_strip as kernel;
 use solidcore::Vec3;
+use solidcore::surface::ruled_strip as kernel;
 
 pub use solidcore::surface::ruled_strip::{ANGLE_LIMIT, MAX_HALVINGS};
 
@@ -81,11 +81,7 @@ pub enum Reach<T> {
 ///
 /// # Errors
 /// The first error of `attempt` that is not a fold, from the halving.
-pub fn up_to_target<T, E>(
-    reach: f64,
-    mut attempt: impl FnMut(f64) -> Result<Option<T>, E>,
-    folds: impl Fn(&E) -> bool,
-) -> Result<Reach<T>, E> {
+pub fn up_to_target<T, E>(reach: f64, mut attempt: impl FnMut(f64) -> Result<Option<T>, E>, folds: impl Fn(&E) -> bool) -> Result<Reach<T>, E> {
     let mut length = reach;
     let mut fold_at = None;
     let mut found = None;
@@ -137,11 +133,7 @@ mod tests {
     /// the target's distance.
     fn strip(fold: f64, target: f64) -> impl FnMut(f64) -> Result<Option<f64>, Fail> {
         move |l| {
-            if l >= fold {
-                Err(Fail::Fold)
-            } else {
-                Ok((l >= target).then_some(target))
-            }
+            if l >= fold { Err(Fail::Fold) } else { Ok((l >= target).then_some(target)) }
         }
     }
 
@@ -156,26 +148,11 @@ mod tests {
     #[test]
     fn a_target_short_of_the_fold_is_reached_and_one_past_it_folds() {
         let fold = 11.547_005_383_792_516; // 10 / sin 60° = 20 / sqrt 3 (ops computes no geometry: no sin here)
-        assert_eq!(
-            up_to_target(2000.0, strip(fold, 4.0), folds),
-            Ok(Reach::Cut(4.0))
-        );
-        assert_eq!(
-            up_to_target(2000.0, strip(fold, 10.0), folds),
-            Ok(Reach::Cut(10.0))
-        );
-        assert_eq!(
-            up_to_target(2000.0, strip(fold, 14.0), folds),
-            Ok(Reach::Folded)
-        );
-        assert_eq!(
-            up_to_target(2000.0, strip(f64::INFINITY, 5000.0), folds),
-            Ok(Reach::Missed)
-        );
-        assert_eq!(
-            up_to_target(2000.0, strip(0.0, 1.0), folds),
-            Ok(Reach::<f64>::Folded)
-        );
+        assert_eq!(up_to_target(2000.0, strip(fold, 4.0), folds), Ok(Reach::Cut(4.0)));
+        assert_eq!(up_to_target(2000.0, strip(fold, 10.0), folds), Ok(Reach::Cut(10.0)));
+        assert_eq!(up_to_target(2000.0, strip(fold, 14.0), folds), Ok(Reach::Folded));
+        assert_eq!(up_to_target(2000.0, strip(f64::INFINITY, 5000.0), folds), Ok(Reach::Missed));
+        assert_eq!(up_to_target(2000.0, strip(0.0, 1.0), folds), Ok(Reach::<f64>::Folded));
     }
 
     #[test]
@@ -191,10 +168,7 @@ mod tests {
         let x = [1.0, 0.0, 0.0];
         assert_eq!(strip_folds(|_| Some((x, [-1.0, 0.0, 0.0]))), Some(true));
         assert_eq!(strip_folds(|_| Some((x, x))), Some(false));
-        assert_eq!(
-            strays(1e-3, |f| Some(([f, 0.0, 0.0], [f, 0.0, 0.0]))),
-            Some(false)
-        );
+        assert_eq!(strays(1e-3, |f| Some(([f, 0.0, 0.0], [f, 0.0, 0.0]))), Some(false));
         assert!(cut_away([0.0, 1.0, 0.0], x, 1e-9));
     }
 }

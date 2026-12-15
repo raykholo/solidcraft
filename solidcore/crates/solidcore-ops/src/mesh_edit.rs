@@ -1,6 +1,6 @@
 //! Kernel point operations for mesh editing, with portable record vectors.
 
-use solidcore::{geom::mesh_edit, Transform};
+use solidcore::{Transform, geom::mesh_edit};
 use solidcore_convert::{record_vec3, vec3};
 use solidcore_record::Vec3;
 
@@ -22,19 +22,11 @@ pub fn placed_point(matrix: &crate::affine::Matrix, point: Vec3, unit: f64) -> O
 }
 
 /// Convert a point-pair merge distance in object space to a plane distance.
-pub fn mirror_seam_limit(
-    matrix: &crate::affine::Matrix,
-    axis: usize,
-    tolerance: f64,
-) -> Option<f64> {
+pub fn mirror_seam_limit(matrix: &crate::affine::Matrix, axis: usize, tolerance: f64) -> Option<f64> {
     mesh_edit::mirror_seam_limit(&Transform { m: *matrix }, axis, tolerance)
 }
 
 /// Map an object-space snap distance into a placed coordinate plane.
-pub fn plane_snap_limit(
-    matrix: &crate::affine::Matrix,
-    axis: usize,
-    tolerance: f64,
-) -> Option<f64> {
+pub fn plane_snap_limit(matrix: &crate::affine::Matrix, axis: usize, tolerance: f64) -> Option<f64> {
     mesh_edit::plane_snap_limit(&Transform { m: *matrix }, axis, tolerance)
 }

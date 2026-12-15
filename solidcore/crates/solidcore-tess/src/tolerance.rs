@@ -23,19 +23,10 @@ pub(crate) trait ToleranceRules {
 
 impl ToleranceRules for MeshTolerance {
     fn rules(&self, size: f64) -> (f64, Option<Turn>) {
-        let tol = if self.chord.is_finite() && self.chord > 0.0 {
-            self.chord
-        } else {
-            0.05
-        };
+        let tol = if self.chord.is_finite() && self.chord > 0.0 { self.chord } else { 0.05 };
         let tol = tol.max(size * 1e-6);
-        let turn = self
-            .angle
-            .filter(|a| a.is_finite() && *a > 0.0)
-            .map(|a| Turn {
-                angle: a.max(MIN_DISPLAY_ANGLE),
-                floor: tol * DISPLAY_ANGLE_FLOOR,
-            });
+        let turn =
+            self.angle.filter(|a| a.is_finite() && *a > 0.0).map(|a| Turn { angle: a.max(MIN_DISPLAY_ANGLE), floor: tol * DISPLAY_ANGLE_FLOOR });
         (tol, turn)
     }
 }

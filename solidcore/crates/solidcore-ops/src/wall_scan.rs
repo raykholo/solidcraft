@@ -182,11 +182,7 @@ struct Column {
 
 /// `verdict`, no tube, no exit.
 fn only(verdict: WallVerdict) -> Column {
-    Column {
-        verdict,
-        tube: false,
-        exit: 0.0,
-    }
+    Column { verdict, tube: false, exit: 0.0 }
 }
 
 /// What a ray along the hole axis meets in the probed body at `q`'s points and along `q`'s
@@ -228,14 +224,7 @@ pub fn wall_scan(p: &mut Probe<'_>, q: &WallQuery) -> Option<WallScan> {
         f.hollows.clear();
         lines.push(runs(p, &mut f, line, &mut tube)?);
     }
-    Some(WallScan {
-        thickness,
-        tube,
-        taper,
-        points,
-        exits,
-        lines,
-    })
+    Some(WallScan { thickness, tube, taper, points, exits, lines })
 }
 
 /// `q` checked, with its frame.
@@ -298,26 +287,15 @@ fn backs(p: &mut Probe<'_>, f: &mut Frame) -> Option<Vec<Back>> {
                 let on = parallelogram_point(f.origin, f.x, f.y, along(sx, s), along(sy, t));
                 let start = point_along_line(on, f.z, minus(f.front))?;
                 let hits = crossings(p, f, start)?;
-                let Some(entry) = hits
-                    .first()
-                    .filter(|c| c.entering && f.faces.contains(&c.face))
-                else {
+                let Some(entry) = hits.first().filter(|c| c.entering && f.faces.contains(&c.face)) else {
                     continue;
                 };
                 let level = less(entry.distance, f.front).abs() <= f.tol;
                 on_plane = on_plane.filter(|_| level).map(|_| true);
                 for c in hits.iter().skip(1) {
-                    let back = !c.entering
-                        && c.cos >= TAPER_COS
-                        && less(c.distance, f.front) > f.tol
-                        && !out.iter().any(|b| b.face == c.face);
+                    let back = !c.entering && c.cos >= TAPER_COS && less(c.distance, f.front) > f.tol && !out.iter().any(|b| b.face == c.face);
                     if back && flat(p, f, c) {
-                        out.push(Back {
-                            face: c.face,
-                            point: c.point,
-                            normal: c.normal,
-                            cos: c.cos,
-                        });
+                        out.push(Back { face: c.face, point: c.point, normal: c.normal, cos: c.cos });
                     }
                 }
             }
@@ -332,11 +310,7 @@ fn backs(p: &mut Probe<'_>, f: &mut Frame) -> Option<Vec<Back>> {
 fn nearest_back(f: &Frame, on: [f64; 3]) -> Option<(f64, &Back)> {
     f.backs
         .iter()
-        .filter_map(|b| {
-            plane_crossing(on, f.z, b.point, b.normal)
-                .filter(|&d| d > f.tol)
-                .map(|d| (d, b))
-        })
+        .filter_map(|b| plane_crossing(on, f.z, b.point, b.normal).filter(|&d| d > f.tol).map(|d| (d, b)))
         .min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
@@ -366,8 +340,7 @@ fn column(p: &mut Probe<'_>, f: &mut Frame, at: [f64; 2]) -> Option<Column> {
             _ => open_or_off(p, f, on, Some(depth)),
         };
     }
-    let on_face =
-        f.faces.contains(&first.face) || f.faces.iter().any(|&i| p.lies_on_face(i, on, f.tol));
+    let on_face = f.faces.contains(&first.face) || f.faces.iter().any(|&i| p.lies_on_face(i, on, f.tol));
     if !on_face {
         return Some(only(bend(p, f, first, depth).unwrap_or(WallVerdict::Off)));
     }
@@ -376,13 +349,7 @@ fn column(p: &mut Probe<'_>, f: &mut Frame, at: [f64; 2]) -> Option<Column> {
 
 /// The wall entered at plane point `on` by `hits[0]` of the ray from `start`: flat when its
 /// material ends on the nearest back face there.
-fn wall(
-    p: &mut Probe<'_>,
-    f: &mut Frame,
-    on: [f64; 3],
-    start: [f64; 3],
-    hits: &[Crossing],
-) -> Column {
+fn wall(p: &mut Probe<'_>, f: &mut Frame, on: [f64; 3], start: [f64; 3], hits: &[Crossing]) -> Column {
     let behind = only(WallVerdict::Behind);
     let Some(exit) = hits.get(1) else {
         return behind;
@@ -396,10 +363,7 @@ fn wall(
     if less(exit.distance, f.front) > sum(depth, f.tol) {
         return behind;
     }
-    let open = Column {
-        exit: less(exit.distance, f.front),
-        ..only(WallVerdict::Flat)
-    };
+    let open = Column { exit: less(exit.distance, f.front), ..only(WallVerdict::Flat) };
     let Some(next) = hits.get(2) else {
         return open;
     };
@@ -423,11 +387,7 @@ fn wall(
     if next.cos > minus(TAPER_COS) || far.cos < TAPER_COS || !flat(p, f, next) || !flat(p, f, far) {
         return behind;
     }
-    Column {
-        verdict: WallVerdict::Flat,
-        tube: true,
-        exit: less(far.distance, f.front),
-    }
+    Column { verdict: WallVerdict::Flat, tube: true, exit: less(far.distance, f.front) }
 }
 
 /// Where the ray from `from` along `z` enters and leaves the material within `far` of `from`,
@@ -454,14 +414,7 @@ fn crossings(p: &mut Probe<'_>, f: &mut Frame, from: [f64; 3]) -> Option<Vec<Cro
         let leaving = cos > GRAZE_COS;
         // the first crossing may leave: the ray started in the material
         if (entering && !inside) || (leaving && (inside || out.is_empty())) {
-            out.push(Crossing {
-                face,
-                point: h.point,
-                distance: h.distance,
-                entering,
-                normal,
-                cos,
-            });
+            out.push(Crossing { face, point: h.point, distance: h.distance, entering, normal, cos });
         }
     }
     Some(out)
@@ -473,9 +426,7 @@ fn outward(p: &mut Probe<'_>, f: &mut Frame, face: usize, at: [f64; 3]) -> Optio
         return Some(n);
     }
     let n = p.outward_normal(face, at)?;
-    f.planes
-        .entry(face)
-        .or_insert_with(|| p.planar(face).then_some(n));
+    f.planes.entry(face).or_insert_with(|| p.planar(face).then_some(n));
     Some(n)
 }
 
@@ -486,9 +437,7 @@ fn plane(f: &Frame, c: &Crossing) -> bool {
 
 /// Whether the face the ray crosses at `c` is flat there.
 fn flat(p: &mut Probe<'_>, f: &Frame, c: &Crossing) -> bool {
-    plane(f, c)
-        || p.principal_curvatures(c.face, c.point)
-            .is_some_and(|(k1, k2)| k1.abs() <= FLAT_CURVATURE && k2.abs() <= FLAT_CURVATURE)
+    plane(f, c) || p.principal_curvatures(c.face, c.point).is_some_and(|(k1, k2)| k1.abs() <= FLAT_CURVATURE && k2.abs() <= FLAT_CURVATURE)
 }
 
 /// A radius entered at `c`, `depth` from the plane: concave a root radius, convex a corner
@@ -519,11 +468,7 @@ fn bend(p: &mut Probe<'_>, f: &Frame, c: &Crossing, depth: f64) -> Option<WallVe
 /// the material: from inside it every ray would meet the body.
 fn open_or_off(p: &mut Probe<'_>, f: &Frame, on: [f64; 3], entry: Option<f64>) -> Option<Column> {
     if let Some(inside) = f.outline.then(|| within_outlines(p, f, on)).flatten() {
-        return Some(only(if inside {
-            WallVerdict::Open
-        } else {
-            WallVerdict::Off
-        }));
+        return Some(only(if inside { WallVerdict::Open } else { WallVerdict::Off }));
     }
     let wall = nearest_back(f, on).map_or_else(|| skin(f.tol), |(d, _)| middle(0.0, d));
     let depth = entry.map_or(wall, |e| wall.min(middle(0.0, e)));
@@ -557,44 +502,23 @@ fn enclosed(p: &mut Probe<'_>, f: &Frame, at: [f64; 3]) -> bool {
     let Some(w) = f.w else {
         return false;
     };
-    let ways = [
-        (0.0, 1.0),
-        (0.0, -1.0),
-        (1.0, 1.0),
-        (1.0, -1.0),
-        (-1.0, 1.0),
-        (-1.0, -1.0),
-    ];
+    let ways = [(0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
     ways.into_iter().all(|(s, t)| {
         let dir = parallelogram_point([0.0; 3], f.z, w, s, t);
-        p.ray_hits(at, dir)
-            .is_some_and(|hits| hits.iter().any(|h| h.distance > 0.0))
+        p.ray_hits(at, dir).is_some_and(|hits| hits.iter().any(|h| h.distance > 0.0))
     })
 }
 
 /// The runs along line `(a, b)`, sampled in [`LINE_SEGMENTS`] and each change between
 /// neighbouring samples bisected to [`LINE_TOLERANCE`]; `tube` set when a sample crossed a
 /// tube's hollow.
-fn runs(
-    p: &mut Probe<'_>,
-    f: &mut Frame,
-    (a, b): ([f64; 2], [f64; 2]),
-    tube: &mut bool,
-) -> Option<Vec<WallRun>> {
-    let length = point_distance(
-        parallelogram_point(f.origin, f.x, f.y, a[0], a[1]),
-        parallelogram_point(f.origin, f.x, f.y, b[0], b[1]),
-    )
-    .ok()?
-    .value;
+fn runs(p: &mut Probe<'_>, f: &mut Frame, (a, b): ([f64; 2], [f64; 2]), tube: &mut bool) -> Option<Vec<WallRun>> {
+    let length = point_distance(parallelogram_point(f.origin, f.x, f.y, a[0], a[1]), parallelogram_point(f.origin, f.x, f.y, b[0], b[1])).ok()?.value;
     let bracket = LINE_TOLERANCE.max(f.tol);
     let first = column(p, f, a)?;
     *tube |= first.tube;
     let (mut from, mut now) = (0.0, first.verdict);
-    let mut out = vec![WallRun {
-        from: 0.0,
-        verdict: now,
-    }];
+    let mut out = vec![WallRun { from: 0.0, verdict: now }];
     // ponytail: a verdict narrower than a sample step can be missed; sample finer if needed
     for i in 1..=LINE_SEGMENTS {
         let to = fraction(i, LINE_SEGMENTS);
@@ -644,34 +568,22 @@ fn push_run(out: &mut Vec<WallRun>, from: f64, verdict: WallVerdict, length: f64
 // (parameters along a line, distances along a ray, tolerances), not geometric quantities
 // (docs/layers.md): every point and direction comes from the kernel.
 
-#[allow(
-    clippy::float_arithmetic,
-    reason = "a distance along a ray reversed, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "a distance along a ray reversed, not a geometric quantity (docs/layers.md)")]
 fn minus(a: f64) -> f64 {
     -a
 }
 
-#[allow(
-    clippy::float_arithmetic,
-    reason = "two distances added, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "two distances added, not a geometric quantity (docs/layers.md)")]
 fn sum(a: f64, b: f64) -> f64 {
     a + b
 }
 
-#[allow(
-    clippy::float_arithmetic,
-    reason = "a distance along a ray from the plane, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "a distance along a ray from the plane, not a geometric quantity (docs/layers.md)")]
 fn less(a: f64, b: f64) -> f64 {
     a - b
 }
 
-#[allow(
-    clippy::float_arithmetic,
-    reason = "the middle of a bisection's bracket, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "the middle of a bisection's bracket, not a geometric quantity (docs/layers.md)")]
 fn middle(a: f64, b: f64) -> f64 {
     a + (b - a) / 2.0
 }
@@ -693,18 +605,12 @@ fn lerp(a: [f64; 2], b: [f64; 2], s: f64) -> [f64; 2] {
     [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]
 }
 
-#[allow(
-    clippy::float_arithmetic,
-    reason = "a bisection's bracket compared with a tolerance, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "a bisection's bracket compared with a tolerance, not a geometric quantity (docs/layers.md)")]
 fn wider(lo: f64, hi: f64, length: f64, tol: f64) -> bool {
     (hi - lo) * length > tol
 }
 
-#[allow(
-    clippy::float_arithmetic,
-    reason = "a depth compared with the kernel's radius of curvature, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "a depth compared with the kernel's radius of curvature, not a geometric quantity (docs/layers.md)")]
 fn within_radius(depth: f64, curvature: f64) -> bool {
     depth.abs() * curvature <= 1.0 + 1e-9
 }

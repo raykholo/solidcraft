@@ -9,7 +9,7 @@ use solidcore::topology::Brep;
 
 use crate::body::Body;
 use crate::error::status;
-use crate::history::{recorded_into, History, Made};
+use crate::history::{History, Made, recorded_into};
 use crate::order::{self, Order};
 use crate::session::with_body;
 use crate::stitch::sew;
@@ -24,14 +24,7 @@ use solidcore::topology::brep::dome::dome_cap;
 /// [`Error::Dome`] for a face or height the dome cannot take (see [`DomeRefusal`]);
 /// [`Error::Argument`] for a face index not the body's; [`Error::NotSolid`] when the sewn
 /// result does not close; the kernel's status.
-pub fn dome(
-    body: &Body,
-    order: &Order,
-    face: usize,
-    height: f64,
-    shape: DomeShape,
-    reverse: bool,
-) -> Result<Body> {
+pub fn dome(body: &Body, order: &Order, face: usize, height: f64, shape: DomeShape, reverse: bool) -> Result<Body> {
     dome_with_history(body, order, face, height, shape, reverse).map(|(body, _)| body)
 }
 
@@ -40,14 +33,7 @@ pub fn dome(
 ///
 /// # Errors
 /// Those of [`dome`]; the kernel's, from recording history tags.
-pub fn dome_with_history(
-    body: &Body,
-    order: &Order,
-    face: usize,
-    height: f64,
-    shape: DomeShape,
-    reverse: bool,
-) -> Result<(Body, History)> {
+pub fn dome_with_history(body: &Body, order: &Order, face: usize, height: f64, shape: DomeShape, reverse: bool) -> Result<(Body, History)> {
     let f = order::face(order, face)?;
     let cap: Brep = with_body("dome", body, |k, b| {
         Ok(match dome_cap(k, b, f, height, shape, reverse) {

@@ -1,7 +1,7 @@
 //! Whether solids are their own mirror image in a plane ([`mirror_symmetric`]).
 
 use crate::affine::reflection;
-use crate::boolean::{boolean, union_all, BooleanOp};
+use crate::boolean::{BooleanOp, boolean, union_all};
 use crate::{Body, Error, Result};
 
 /// Whether the material of `parts`, solids already placed in one frame, is its own mirror image

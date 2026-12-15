@@ -43,17 +43,11 @@ struct Renumber {
 }
 impl Renumber {
     fn new(n: usize) -> Renumber {
-        Renumber {
-            new: vec![None; n],
-            old: Vec::new(),
-        }
+        Renumber { new: vec![None; n], old: Vec::new() }
     }
     /// The new index of source item `i`, numbering it now if it is new.
     fn visit(&mut self, i: u32) -> Result<u32> {
-        let slot = self
-            .new
-            .get_mut(i as usize)
-            .ok_or(Invalid("part reference"))?;
+        let slot = self.new.get_mut(i as usize).ok_or(Invalid("part reference"))?;
         if let Some(k) = slot {
             return Ok(*k);
         }
@@ -70,13 +64,7 @@ impl Renumber {
 impl Brep {
     /// Indices of the bounded material regions (not voids), in region order.
     pub fn material_regions(&self) -> Vec<usize> {
-        self.regions
-            .iter()
-            .enumerate()
-            .skip(1)
-            .filter(|(_, r)| !r.void)
-            .map(|(i, _)| i)
-            .collect()
+        self.regions.iter().enumerate().skip(1).filter(|(_, r)| !r.void).map(|(i, _)| i).collect()
     }
 
     /// How the material regions meet, read from the record: each pair of regions that shares a
@@ -93,9 +81,7 @@ impl Brep {
         let mut on_edge: Vec<Vec<usize>> = vec![Vec::new(); self.edges.len()];
         let mut on_vertex: Vec<Vec<usize>> = vec![Vec::new(); self.vertices.len()];
         let mark = |list: &mut Vec<Vec<usize>>, i: u32, k: usize| -> Result<()> {
-            let owners = list
-                .get_mut(i as usize)
-                .ok_or(Invalid("contact reference"))?;
+            let owners = list.get_mut(i as usize).ok_or(Invalid("contact reference"))?;
             if owners.last() != Some(&k) {
                 owners.push(k);
             }
@@ -104,20 +90,11 @@ impl Brep {
         for (k, &r) in material.iter().enumerate() {
             let region = self.regions.get(r).ok_or(Invalid("region reference"))?;
             for &s in &region.shells {
-                match self
-                    .shells
-                    .get(s as usize)
-                    .ok_or(Invalid("shell reference"))?
-                {
+                match self.shells.get(s as usize).ok_or(Invalid("shell reference"))? {
                     Shell::Faces { faces, wires } => {
                         for f in faces {
                             mark(&mut on_face, f.face, k)?;
-                            for l in &self
-                                .faces
-                                .get(f.face as usize)
-                                .ok_or(Invalid("face reference"))?
-                                .loops
-                            {
+                            for l in &self.faces.get(f.face as usize).ok_or(Invalid("face reference"))?.loops {
                                 match l {
                                     Loop::Edges { edges } => {
                                         for u in edges {
@@ -144,9 +121,7 @@ impl Brep {
         for (e, owners) in on_edge.iter().enumerate() {
             for &v in &self.edges.get(e).ok_or(Invalid("edge reference"))?.vertices {
                 for &k in owners {
-                    let list = on_vertex
-                        .get_mut(v as usize)
-                        .ok_or(Invalid("contact reference"))?;
+                    let list = on_vertex.get_mut(v as usize).ok_or(Invalid("contact reference"))?;
                     if !list.contains(&k) {
                         list.push(k);
                     }
@@ -157,35 +132,17 @@ impl Brep {
         // copy each of the edge or vertex they share (SMLib's export splits them so): the same
         // curve over the same interval between vertices at the same points, a vertex at the same
         // point. Copies are one edge or vertex here; their owners are listed together.
-        let point = |v: u32| {
-            self.vertices
-                .get(v as usize)
-                .map(|x| x.point.map(f64::to_bits))
-                .ok_or(Invalid("vertex reference"))
-        };
+        let point = |v: u32| self.vertices.get(v as usize).map(|x| x.point.map(f64::to_bits)).ok_or(Invalid("vertex reference"));
         let mut at_point = std::collections::BTreeMap::<[u64; 3], Vec<usize>>::new();
         for (v, owners) in on_vertex.iter().enumerate().filter(|(_, o)| !o.is_empty()) {
-            at_point
-                .entry(point(
-                    u32::try_from(v).map_err(|_| Invalid("vertex index"))?,
-                )?)
-                .or_default()
-                .extend(owners);
+            at_point.entry(point(u32::try_from(v).map_err(|_| Invalid("vertex index"))?)?).or_default().extend(owners);
         }
-        let mut edge_copies =
-            std::collections::BTreeMap::<([[u64; 3]; 2], [u64; 2]), Vec<(&Edge, Vec<usize>)>>::new(
-            );
+        let mut edge_copies = std::collections::BTreeMap::<([[u64; 3]; 2], [u64; 2]), Vec<(&Edge, Vec<usize>)>>::new();
         for (e, owners) in on_edge.iter().enumerate().filter(|(_, o)| !o.is_empty()) {
             let edge = self.edges.get(e).ok_or(Invalid("edge reference"))?;
-            let key = (
-                [point(edge.vertices[0])?, point(edge.vertices[1])?],
-                edge.interval.map(f64::to_bits),
-            );
+            let key = ([point(edge.vertices[0])?, point(edge.vertices[1])?], edge.interval.map(f64::to_bits));
             let same = edge_copies.entry(key).or_default();
-            match same
-                .iter_mut()
-                .find(|(other, _)| other.curve == edge.curve && other.nurbs == edge.nurbs)
-            {
+            match same.iter_mut().find(|(other, _)| other.curve == edge.curve && other.nurbs == edge.nurbs) {
                 Some((_, all)) => all.extend(owners),
                 None => same.push((edge, owners.clone())),
             }
@@ -200,13 +157,7 @@ impl Brep {
                 })
                 .collect()
         };
-        let edge_copies = copied(
-            edge_copies
-                .into_values()
-                .flatten()
-                .map(|(_, owners)| owners)
-                .collect(),
-        );
+        let edge_copies = copied(edge_copies.into_values().flatten().map(|(_, owners)| owners).collect());
         let vertex_copies = copied(at_point.into_values().collect());
         let mut pairs = std::collections::BTreeMap::<[usize; 2], Contact>::new();
         for (owners, contact) in [
@@ -225,10 +176,7 @@ impl Brep {
                 }
             }
         }
-        Ok(pairs
-            .into_iter()
-            .map(|(regions, contact)| RegionContact { regions, contact })
-            .collect())
+        Ok(pairs.into_iter().map(|(regions, contact)| RegionContact { regions, contact }).collect())
     }
 
     /// The part made of the material regions `regions` (indices into `self.regions`, bounded,
@@ -244,9 +192,7 @@ impl Brep {
             for (k, &s) in region.shells.iter().enumerate() {
                 let i = s as usize;
                 if r > 0 && k == 0 {
-                    *encloses
-                        .get_mut(i)
-                        .ok_or(Invalid("region shell reference"))? = Some(r);
+                    *encloses.get_mut(i).ok_or(Invalid("region shell reference"))? = Some(r);
                 } else {
                     *around.get_mut(i).ok_or(Invalid("region shell reference"))? = r;
                 }
@@ -261,17 +207,11 @@ impl Brep {
         for &r in regions {
             let region = self.regions.get(r).ok_or(Invalid("part region"))?;
             require(r > 0 && !region.void, "a part's region is bounded material")?;
-            require(
-                !region.shells.is_empty(),
-                "bounded region without an outer shell",
-            )?;
+            require(!region.shells.is_empty(), "bounded region without an outer shell")?;
             kept.push((region.shells.clone(), false));
             for &s in region.shells.iter().skip(1) {
                 if let Some(v) = encloses.get(s as usize).copied().flatten() {
-                    require(
-                        self.regions.get(v).is_some_and(|v| v.void),
-                        "a closed inner shell of material encloses a void",
-                    )?;
+                    require(self.regions.get(v).is_some_and(|v| v.void), "a closed inner shell of material encloses a void")?;
                     voids.push((v, vec![s]));
                 }
             }
@@ -287,10 +227,8 @@ impl Brep {
                 None => outer.push(s),
             }
         }
-        let source_regions: Vec<(Vec<u32>, bool)> = std::iter::once((outer, false))
-            .chain(kept)
-            .chain(voids.into_iter().map(|(_, list)| (list, true)))
-            .collect();
+        let source_regions: Vec<(Vec<u32>, bool)> =
+            std::iter::once((outer, false)).chain(kept).chain(voids.into_iter().map(|(_, list)| (list, true))).collect();
         self.renumbered(&source_regions)
     }
 
@@ -300,11 +238,7 @@ impl Brep {
     /// out from the walk (a list that already names exactly those uses keeps its radial order).
     /// A face no shell uses is left out.
     pub fn canonical(&self) -> Result<Part> {
-        let regions: Vec<(Vec<u32>, bool)> = self
-            .regions
-            .iter()
-            .map(|r| (r.shells.clone(), r.void))
-            .collect();
+        let regions: Vec<(Vec<u32>, bool)> = self.regions.iter().map(|r| (r.shells.clone(), r.void)).collect();
         self.renumbered(&regions)
     }
 
@@ -331,10 +265,7 @@ impl Brep {
                     }
                 }
             }
-            new_regions.push(Region {
-                shells: mapped,
-                void: *void,
-            });
+            new_regions.push(Region { shells: mapped, void: *void });
         }
         // Edges walking faces → loops → oriented edges (backwards where the face's first side is
         // reversed), then wire edges walking shells.
@@ -342,10 +273,7 @@ impl Brep {
         let mut edges = Renumber::new(self.edges.len());
         let mut walked: Vec<Vec<EdgeUseRef>> = vec![Vec::new(); self.edges.len()];
         for (k, &f) in faces.old.iter().enumerate() {
-            let face = self
-                .faces
-                .get(f as usize)
-                .ok_or(Invalid("face reference"))?;
+            let face = self.faces.get(f as usize).ok_or(Invalid("face reference"))?;
             let forward = direction.get(f as usize).copied().unwrap_or(true);
             let k = index(k)?;
             for (li, l) in face.loops.iter().enumerate() {
@@ -357,25 +285,13 @@ impl Brep {
                     let p = if forward { step } else { n - 1 - step };
                     let u = uses.get(p).ok_or(Invalid("edge reference"))?;
                     edges.visit(u.edge)?;
-                    let at = EdgeUseRef {
-                        face: k,
-                        r#loop: index(li)?,
-                        position: index(p)?,
-                        upper: !u.forward,
-                    };
-                    walked
-                        .get_mut(u.edge as usize)
-                        .ok_or(Invalid("edge reference"))?
-                        .push(at);
+                    let at = EdgeUseRef { face: k, r#loop: index(li)?, position: index(p)?, upper: !u.forward };
+                    walked.get_mut(u.edge as usize).ok_or(Invalid("edge reference"))?.push(at);
                 }
             }
         }
         for &s in &shells.old {
-            let wires = match self
-                .shells
-                .get(s as usize)
-                .ok_or(Invalid("shell reference"))?
-            {
+            let wires = match self.shells.get(s as usize).ok_or(Invalid("shell reference"))? {
                 Shell::Faces { wires, .. } => wires.as_slice(),
                 Shell::Wire { edges } => edges.as_slice(),
                 Shell::Vertex { .. } => &[],
@@ -387,22 +303,12 @@ impl Brep {
         // Vertices walking edges (start, end), then vertex loops, then vertex shells.
         let mut vertices = Renumber::new(self.vertices.len());
         for &e in &edges.old {
-            for &v in &self
-                .edges
-                .get(e as usize)
-                .ok_or(Invalid("edge reference"))?
-                .vertices
-            {
+            for &v in &self.edges.get(e as usize).ok_or(Invalid("edge reference"))?.vertices {
                 vertices.visit(v)?;
             }
         }
         for &f in &faces.old {
-            for l in &self
-                .faces
-                .get(f as usize)
-                .ok_or(Invalid("face reference"))?
-                .loops
-            {
+            for l in &self.faces.get(f as usize).ok_or(Invalid("face reference"))?.loops {
                 if let Loop::Vertex { vertex } = l {
                     vertices.visit(*vertex)?;
                 }
@@ -419,49 +325,21 @@ impl Brep {
             .old
             .iter()
             .map(|&s| {
-                Ok(
-                    match self
-                        .shells
-                        .get(s as usize)
-                        .ok_or(Invalid("shell reference"))?
-                    {
-                        Shell::Faces { faces: uses, wires } => Shell::Faces {
-                            faces: uses
-                                .iter()
-                                .map(|f| {
-                                    Ok(OrientedFace {
-                                        face: map(&faces, f.face)?,
-                                        forward: f.forward,
-                                    })
-                                })
-                                .collect::<Result<_>>()?,
-                            wires: wires
-                                .iter()
-                                .map(|&e| map(&edges, e))
-                                .collect::<Result<_>>()?,
-                        },
-                        Shell::Wire { edges: wire } => Shell::Wire {
-                            edges: wire
-                                .iter()
-                                .map(|&e| map(&edges, e))
-                                .collect::<Result<_>>()?,
-                        },
-                        Shell::Vertex { vertex } => Shell::Vertex {
-                            vertex: map(&vertices, *vertex)?,
-                        },
+                Ok(match self.shells.get(s as usize).ok_or(Invalid("shell reference"))? {
+                    Shell::Faces { faces: uses, wires } => Shell::Faces {
+                        faces: uses.iter().map(|f| Ok(OrientedFace { face: map(&faces, f.face)?, forward: f.forward })).collect::<Result<_>>()?,
+                        wires: wires.iter().map(|&e| map(&edges, e)).collect::<Result<_>>()?,
                     },
-                )
+                    Shell::Wire { edges: wire } => Shell::Wire { edges: wire.iter().map(|&e| map(&edges, e)).collect::<Result<_>>()? },
+                    Shell::Vertex { vertex } => Shell::Vertex { vertex: map(&vertices, *vertex)? },
+                })
             })
             .collect::<Result<Vec<_>>>()?;
         let new_faces = faces
             .old
             .iter()
             .map(|&f| {
-                let mut face = self
-                    .faces
-                    .get(f as usize)
-                    .ok_or(Invalid("face reference"))?
-                    .clone();
+                let mut face = self.faces.get(f as usize).ok_or(Invalid("face reference"))?.clone();
                 for l in &mut face.loops {
                     match l {
                         Loop::Edges { edges: uses } => {
@@ -479,33 +357,14 @@ impl Brep {
             .old
             .iter()
             .map(|&e| {
-                let mut edge = self
-                    .edges
-                    .get(e as usize)
-                    .ok_or(Invalid("edge reference"))?
-                    .clone();
-                edge.vertices = [
-                    map(&vertices, edge.vertices[0])?,
-                    map(&vertices, edge.vertices[1])?,
-                ];
-                edge.uses = part_uses(
-                    &edge.uses,
-                    &faces,
-                    walked.get(e as usize).map_or(&[][..], Vec::as_slice),
-                );
+                let mut edge = self.edges.get(e as usize).ok_or(Invalid("edge reference"))?.clone();
+                edge.vertices = [map(&vertices, edge.vertices[0])?, map(&vertices, edge.vertices[1])?];
+                edge.uses = part_uses(&edge.uses, &faces, walked.get(e as usize).map_or(&[][..], Vec::as_slice));
                 Ok(edge)
             })
             .collect::<Result<Vec<_>>>()?;
-        let new_vertices = vertices
-            .old
-            .iter()
-            .map(|&v| {
-                self.vertices
-                    .get(v as usize)
-                    .cloned()
-                    .ok_or(Invalid("vertex reference"))
-            })
-            .collect::<Result<_>>()?;
+        let new_vertices =
+            vertices.old.iter().map(|&v| self.vertices.get(v as usize).cloned().ok_or(Invalid("vertex reference"))).collect::<Result<_>>()?;
         let brep = Brep {
             version: self.version,
             tolerance: self.tolerance,
@@ -516,12 +375,7 @@ impl Brep {
             vertices: new_vertices,
         };
         brep.validate_built()?;
-        Ok(Part {
-            brep,
-            faces: faces.old,
-            edges: edges.old,
-            vertices: vertices.old,
-        })
+        Ok(Part { brep, faces: faces.old, edges: edges.old, vertices: vertices.old })
     }
 }
 
@@ -530,17 +384,11 @@ impl Brep {
 /// its order), turned to start at the primary use, where the source names exactly the walked
 /// uses; the walk's own order otherwise (a record whose builder left them to be worked out).
 fn part_uses(uses: &[EdgeUseRef], faces: &Renumber, walked: &[EdgeUseRef]) -> Vec<EdgeUseRef> {
-    let mut kept: Vec<EdgeUseRef> = uses
-        .iter()
-        .filter_map(|u| faces.get(u.face).map(|face| EdgeUseRef { face, ..*u }))
-        .collect();
+    let mut kept: Vec<EdgeUseRef> = uses.iter().filter_map(|u| faces.get(u.face).map(|face| EdgeUseRef { face, ..*u })).collect();
     if kept.len() != walked.len() || !walked.iter().all(|w| kept.contains(w)) {
         return walked.to_vec();
     }
-    if let Some(first) = walked
-        .first()
-        .and_then(|p| kept.iter().position(|u| u == p))
-    {
+    if let Some(first) = walked.first().and_then(|p| kept.iter().position(|u| u == p)) {
         kept.rotate_left(first);
     }
     kept
@@ -557,10 +405,7 @@ pub fn compound(records: &[&Brep]) -> Result<Part> {
     let mut all = Brep {
         version: super::VERSION,
         tolerance: records.iter().map(|r| r.tolerance).fold(0.0, f64::max),
-        regions: vec![Region {
-            shells: Vec::new(),
-            void: false,
-        }],
+        regions: vec![Region { shells: Vec::new(), void: false }],
         shells: Vec::new(),
         faces: Vec::new(),
         edges: Vec::new(),
@@ -568,39 +413,19 @@ pub fn compound(records: &[&Brep]) -> Result<Part> {
     };
     for r in records {
         let offset = |n: usize| u32::try_from(n).map_err(|_| Invalid("compound size"));
-        let (s0, f0, e0, v0) = (
-            offset(all.shells.len())?,
-            offset(all.faces.len())?,
-            offset(all.edges.len())?,
-            offset(all.vertices.len())?,
-        );
+        let (s0, f0, e0, v0) = (offset(all.shells.len())?, offset(all.faces.len())?, offset(all.edges.len())?, offset(all.vertices.len())?);
         let (infinite, bounded) = r.regions.split_first().ok_or(Invalid("region count"))?;
         if let Some(open) = all.regions.first_mut() {
             open.shells.extend(infinite.shells.iter().map(|s| s + s0));
         }
-        all.regions.extend(bounded.iter().map(|region| Region {
-            shells: region.shells.iter().map(|s| s + s0).collect(),
-            void: region.void,
-        }));
-        all.shells.extend(r.shells.iter().map(|shell| {
-            match shell {
-                Shell::Faces { faces, wires } => Shell::Faces {
-                    faces: faces
-                        .iter()
-                        .map(|f| OrientedFace {
-                            face: f.face + f0,
-                            forward: f.forward,
-                        })
-                        .collect(),
-                    wires: wires.iter().map(|e| e + e0).collect(),
-                },
-                Shell::Wire { edges } => Shell::Wire {
-                    edges: edges.iter().map(|e| e + e0).collect(),
-                },
-                Shell::Vertex { vertex } => Shell::Vertex {
-                    vertex: vertex + v0,
-                },
-            }
+        all.regions.extend(bounded.iter().map(|region| Region { shells: region.shells.iter().map(|s| s + s0).collect(), void: region.void }));
+        all.shells.extend(r.shells.iter().map(|shell| match shell {
+            Shell::Faces { faces, wires } => Shell::Faces {
+                faces: faces.iter().map(|f| OrientedFace { face: f.face + f0, forward: f.forward }).collect(),
+                wires: wires.iter().map(|e| e + e0).collect(),
+            },
+            Shell::Wire { edges } => Shell::Wire { edges: edges.iter().map(|e| e + e0).collect() },
+            Shell::Vertex { vertex } => Shell::Vertex { vertex: vertex + v0 },
         }));
         all.faces.extend(r.faces.iter().map(|f| {
             let mut f = f.clone();

@@ -48,11 +48,7 @@ pub fn tangent_chain_order(
         return Ok(None);
     };
     let mut taken = vec![false; curves.len()];
-    let mut take = |k: usize| {
-        taken
-            .get_mut(k)
-            .is_some_and(|t| !std::mem::replace(t, true))
-    };
+    let mut take = |k: usize| taken.get_mut(k).is_some_and(|t| !std::mem::replace(t, true));
     take(i);
     // Walk on from a point, travelling in a direction, through the curves not yet taken: each
     // entered at the end that meets the point, running on the way the walk goes. Each step takes
@@ -142,17 +138,9 @@ pub fn stretches(ends: &[[[f64; 3]; 2]], lengths: &[f64], reach: f64) -> (usize,
 /// notch is read there: its face stops at the joint line in the gap where the joint runs on past
 /// the notch. `most` keeps the probe near the line, where a face that runs on across it is still
 /// met however narrow it is. `None` where either run has no end.
-pub fn gap_probe(
-    ends: &[[f64; 3]],
-    past: &[[f64; 3]],
-    normal: [f64; 3],
-    most: f64,
-) -> Option<[f64; 3]> {
+pub fn gap_probe(ends: &[[f64; 3]], past: &[[f64; 3]], normal: [f64; 3], most: f64) -> Option<[f64; 3]> {
     let apart = |a: [f64; 3], b: [f64; 3]| max_dimension(sub(a, b));
-    let (a, b) = ends
-        .iter()
-        .flat_map(|&a| past.iter().map(move |&b| (a, b)))
-        .min_by(|x, y| apart(x.0, x.1).total_cmp(&apart(y.0, y.1)))?;
+    let (a, b) = ends.iter().flat_map(|&a| past.iter().map(move |&b| (a, b))).min_by(|x, y| apart(x.0, x.1).total_cmp(&apart(y.0, y.1)))?;
     let middle = scaled(add(a, b), 0.5);
     Some(sub(middle, scaled(normal, (apart(a, b) / 4.0).min(most))))
 }
@@ -168,31 +156,17 @@ mod tests {
         // the joint ends at x = 10, the run-on starts at x = 18: the gap's middle x = 14, 2 below
         let ends = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]];
         let past = [[18.0, 0.0, 0.0], [40.0, 0.0, 0.0]];
-        assert_eq!(
-            gap_probe(&ends, &past, [0.0, 0.0, 1.0], 5.0),
-            Some([14.0, 0.0, -2.0])
-        );
+        assert_eq!(gap_probe(&ends, &past, [0.0, 0.0, 1.0], 5.0), Some([14.0, 0.0, -2.0]));
         // no more than `most` off the line
-        assert_eq!(
-            gap_probe(&ends, &past, [0.0, 0.0, 1.0], 0.5),
-            Some([14.0, 0.0, -0.5])
-        );
+        assert_eq!(gap_probe(&ends, &past, [0.0, 0.0, 1.0], 0.5), Some([14.0, 0.0, -0.5]));
         assert_eq!(gap_probe(&[], &past, [0.0, 0.0, 1.0], 5.0), None);
     }
 
     #[test]
     fn curves_meeting_end_to_end_are_one_stretch() {
-        let ends = [
-            [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
-            [[10.0, 0.0, 0.0], [20.0, 0.0, 0.0]],
-            [[30.0, 0.0, 0.0], [40.0, 0.0, 0.0]],
-        ];
+        let ends = [[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]], [[10.0, 0.0, 0.0], [20.0, 0.0, 0.0]], [[30.0, 0.0, 0.0], [40.0, 0.0, 0.0]]];
         assert_eq!(stretches(&ends, &[10.0, 10.0, 10.0], 1e-6), (2, 30.0));
-        let ring = [
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
-            [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-        ];
+        let ring = [[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]], [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]];
         assert_eq!(stretches(&ring, &[1.0, 1.0, 2.0], 1e-6).0, 1);
         assert_eq!(stretches(&[], &[], 1e-6), (0, 0.0));
     }
@@ -204,10 +178,7 @@ mod tests {
         let d = sub(b, a);
         let l = dot(d, d).sqrt();
         let t = times(d, 1.0 / l);
-        CurveEnds {
-            start: (a, t),
-            end: (b, t),
-        }
+        CurveEnds { start: (a, t), end: (b, t) }
     }
 
     fn tol(_: [f64; 3]) -> f64 {
@@ -216,26 +187,15 @@ mod tests {
 
     #[test]
     fn a_straight_run_is_walked_from_behind_to_ahead_whichever_way_each_curve_points() {
-        let curves = [
-            line([1.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
-            line([3.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
-            line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-        ];
-        assert_eq!(
-            tangent_chain_order(&curves, 0, 0.99, tol),
-            Ok(Some(vec![(2, false), (0, false), (1, true)]))
-        );
+        let curves = [line([1.0, 0.0, 0.0], [2.0, 0.0, 0.0]), line([3.0, 0.0, 0.0], [2.0, 0.0, 0.0]), line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])];
+        assert_eq!(tangent_chain_order(&curves, 0, 0.99, tol), Ok(Some(vec![(2, false), (0, false), (1, true)])));
     }
 
     #[test]
     fn a_corner_stops_the_chain_and_a_fork_is_refused() {
         let corner = [line([0.0, 0.0, 0.0], X), line(X, [1.0, 1.0, 0.0])];
         assert_eq!(tangent_chain_order(&corner, 0, 0.99, tol), Ok(None));
-        let fork = [
-            line([0.0, 0.0, 0.0], X),
-            line(X, [2.0, 0.0, 0.0]),
-            line(X, [2.0, 1e-9, 0.0]),
-        ];
+        let fork = [line([0.0, 0.0, 0.0], X), line(X, [2.0, 0.0, 0.0]), line(X, [2.0, 1e-9, 0.0])];
         assert_eq!(tangent_chain_order(&fork, 0, 0.99, tol), Err(Branches));
         assert_eq!(tangent_chain_order(&fork, 7, 0.99, tol), Ok(None));
     }
@@ -243,15 +203,7 @@ mod tests {
     #[test]
     fn a_closed_chain_starts_where_the_picked_curve_starts() {
         // a square's sides, each turning 90°: with a cos of -1 any turn continues
-        let sq = [
-            line([0.0; 3], X),
-            line(X, [1.0, 1.0, 0.0]),
-            line([1.0, 1.0, 0.0], Y),
-            line(Y, [0.0; 3]),
-        ];
-        assert_eq!(
-            tangent_chain_order(&sq, 1, -1.0, tol),
-            Ok(Some(vec![(1, false), (2, false), (3, false), (0, false)]))
-        );
+        let sq = [line([0.0; 3], X), line(X, [1.0, 1.0, 0.0]), line([1.0, 1.0, 0.0], Y), line(Y, [0.0; 3])];
+        assert_eq!(tangent_chain_order(&sq, 1, -1.0, tol), Ok(Some(vec![(1, false), (2, false), (3, false), (0, false)])));
     }
 }

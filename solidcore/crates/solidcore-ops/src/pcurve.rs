@@ -9,11 +9,9 @@
 //! are here too: they hold records.
 
 use solidcore::eval::pcurve as k;
-use solidcore_record::brep::{
-    check_curve, check_curve2, check_interval, check_surface, Budget, Curve, Curve2, Surface,
-};
+use solidcore_record::brep::{Budget, Curve, Curve2, Surface, check_curve, check_curve2, check_interval, check_surface};
 
-pub use solidcore::eval::pcurve::{drop_unsupported_knots, Error, SURFACE_GAP_MARGIN};
+pub use solidcore::eval::pcurve::{Error, SURFACE_GAP_MARGIN, drop_unsupported_knots};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -79,24 +77,15 @@ pub fn complete_periodic_seams(
 #[allow(clippy::type_complexity)]
 pub fn complete_periodic_seams_noted(
     record: &solidcore_record::brep::Brep,
-) -> std::result::Result<
-    (
-        Option<(solidcore_record::brep::Brep, Vec<usize>)>,
-        Option<String>,
-    ),
-    PeriodicSeamError,
-> {
+) -> std::result::Result<(Option<(solidcore_record::brep::Brep, Vec<usize>)>, Option<String>), PeriodicSeamError> {
     use solidcore_convert::brep::{to_kernel_enclosing_first, to_record};
     use solidcore_record::brep::Loop;
     use std::collections::{BTreeMap, BTreeSet};
 
     let mut targets = Vec::new();
     for (i, face) in record.faces.iter().enumerate() {
-        let surface = solidcore_convert::surface(face.parameters())
-            .map_err(|e| PeriodicSeamError::Conversion(e.into()))?;
-        let domain = solidcore::eval::SurfaceEval::new(&surface)
-            .map_err(|e| PeriodicSeamError::Geometry(e.into()))?
-            .domain();
+        let surface = solidcore_convert::surface(face.parameters()).map_err(|e| PeriodicSeamError::Conversion(e.into()))?;
+        let domain = solidcore::eval::SurfaceEval::new(&surface).map_err(|e| PeriodicSeamError::Geometry(e.into()))?.domain();
         if domain.period.iter().all(Option::is_none) {
             continue;
         }
@@ -122,23 +111,13 @@ pub fn complete_periodic_seams_noted(
         return Ok((None, None));
     }
     let mut kernel = solidcore::Kernel::default();
-    let (mut body, order) = to_kernel_enclosing_first(&mut kernel, record, true)
-        .map_err(PeriodicSeamError::Conversion)?;
-    let mut origins: BTreeMap<_, _> = order
-        .faces
-        .iter()
-        .enumerate()
-        .map(|(i, &f)| (f, i))
-        .collect();
+    let (mut body, order) = to_kernel_enclosing_first(&mut kernel, record, true).map_err(PeriodicSeamError::Conversion)?;
+    let mut origins: BTreeMap<_, _> = order.faces.iter().enumerate().map(|(i, &f)| (f, i)).collect();
     let mut changed = false;
     for i in targets {
-        let f = *order
-            .faces
-            .get(i)
-            .ok_or(PeriodicSeamError::InputFaceLost(i))?;
+        let f = *order.faces.get(i).ok_or(PeriodicSeamError::InputFaceLost(i))?;
         let Some(pieces) =
-            solidcore::topology::face::p1::complete_imported_face_seams(&mut kernel, &mut body, f)
-                .map_err(PeriodicSeamError::Topology)?
+            solidcore::topology::face::p1::complete_imported_face_seams(&mut kernel, &mut body, f).map_err(PeriodicSeamError::Topology)?
         else {
             continue;
         };
@@ -163,13 +142,7 @@ pub fn complete_periodic_seams_noted(
     let (mut completed, order) = match to_record(&mut kernel, &mut body) {
         Ok(made) => made,
         Err(e) => {
-            return Ok((
-                None,
-                Some(format!(
-                    "the completed body could not be made a record: {}",
-                    PeriodicSeamError::Conversion(e)
-                )),
-            ));
+            return Ok((None, Some(format!("the completed body could not be made a record: {}", PeriodicSeamError::Conversion(e)))));
         }
     };
     snap_trim_ends(&mut completed);
@@ -179,12 +152,7 @@ pub fn complete_periodic_seams_noted(
     let faces = order
         .faces
         .iter()
-        .map(|&f| {
-            origins
-                .get(&f)
-                .copied()
-                .ok_or(PeriodicSeamError::OutputFaceLost(f))
-        })
+        .map(|&f| origins.get(&f).copied().ok_or(PeriodicSeamError::OutputFaceLost(f)))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     Ok((Some((completed, faces)), None))
 }
@@ -226,9 +194,7 @@ pub(crate) fn import_check_failure(record: &solidcore_record::brep::Brep) -> Opt
         return Some(format!("the completed record is invalid: {e}"));
     }
     if let Err(e) = crate::record_check::agreement(record) {
-        return Some(format!(
-            "the completed record disagrees with its own geometry: {e:?}"
-        ));
+        return Some(format!("the completed record disagrees with its own geometry: {e:?}"));
     }
     None
 }
@@ -325,11 +291,7 @@ pub trait Trims {
 /// # Errors
 /// [`Error::Invalid`] for malformed records, [`Error::Failed`] where a use has no pcurve within
 /// the tolerance, [`Error::TooLarge`] past the caps.
-pub fn pcurves(
-    surface: &Surface,
-    loops: &[Vec<EdgeUse<'_>>],
-    tolerance: f64,
-) -> Result<Vec<Vec<Curve2>>> {
+pub fn pcurves(surface: &Surface, loops: &[Vec<EdgeUse<'_>>], tolerance: f64) -> Result<Vec<Vec<Curve2>>> {
     pcurves_within(surface, loops, tolerance, None)
 }
 
@@ -338,22 +300,10 @@ pub fn pcurves(
 ///
 /// # Errors
 /// As [`pcurves`].
-pub fn pcurves_within(
-    surface: &Surface,
-    loops: &[Vec<EdgeUse<'_>>],
-    tolerance: f64,
-    domain: Option<[[f64; 2]; 2]>,
-) -> Result<Vec<Vec<Curve2>>> {
+pub fn pcurves_within(surface: &Surface, loops: &[Vec<EdgeUse<'_>>], tolerance: f64, domain: Option<[[f64; 2]; 2]>) -> Result<Vec<Vec<Curve2>>> {
     let face = Converted::new(surface, loops)?;
     let out = k::pcurves_within(&face.surface, &face.loops(), tolerance, domain)?;
-    Ok(out
-        .into_iter()
-        .map(|l| {
-            l.into_iter()
-                .map(solidcore_convert::record_curve2)
-                .collect()
-        })
-        .collect())
+    Ok(out.into_iter().map(|l| l.into_iter().map(solidcore_convert::record_curve2).collect()).collect())
 }
 
 /// For each loop of a face on `surface`, each use's pcurve where it has a closed form (or is
@@ -369,14 +319,7 @@ pub fn exact_pcurves(
 ) -> Result<Vec<Vec<Option<Curve2>>>> {
     let face = Converted::new(surface, loops)?;
     let out = k::exact_pcurves(&face.surface, &face.loops(), tolerance, domain)?;
-    Ok(out
-        .into_iter()
-        .map(|l| {
-            l.into_iter()
-                .map(|c| c.map(solidcore_convert::record_curve2))
-                .collect()
-        })
-        .collect())
+    Ok(out.into_iter().map(|l| l.into_iter().map(|c| c.map(solidcore_convert::record_curve2)).collect()).collect())
 }
 
 /// The proved gaps (mm) of a face's edge uses where the face is the whole polynomial spline patch
@@ -410,32 +353,22 @@ pub fn boundary_covers(
 /// ([`solidcore::eval::folded::folded_pcurve`]). `None` for another face or curve, a record
 /// that does not convert, or past the kernel's piece budget.
 #[must_use]
-pub fn folded_pcurve(
-    label: &Surface,
-    form: Option<&Surface>,
-    curve: &Curve,
-    interval: [f64; 2],
-) -> Option<Curve2> {
+pub fn folded_pcurve(label: &Surface, form: Option<&Surface>, curve: &Curve, interval: [f64; 2]) -> Option<Curve2> {
     // Only a spline on a cylinder or cone has one: nothing else is converted.
-    if !matches!(label, Surface::Cylinder { .. } | Surface::Cone { .. })
-        || !matches!(curve, Curve::Spline { .. } | Curve::RationalSpline { .. })
-    {
+    if !matches!(label, Surface::Cylinder { .. } | Surface::Cone { .. }) || !matches!(curve, Curve::Spline { .. } | Curve::RationalSpline { .. }) {
         return None;
     }
     let label = solidcore_convert::surface(label).ok()?;
     let form = form.map(solidcore_convert::surface).transpose().ok()?;
     let curve = solidcore_convert::curve(curve).ok()?;
-    solidcore::eval::folded::folded_pcurve(&label, form.as_ref(), &curve, interval)
-        .map(solidcore_convert::record_curve2)
+    solidcore::eval::folded::folded_pcurve(&label, form.as_ref(), &curve, interval).map(solidcore_convert::record_curve2)
 }
 
 /// The parameters that bracket monotone pieces in both coordinates of a trim curve.
 pub fn monotone_breaks(c: &Curve2) -> crate::Result<Vec<f64>> {
     check_curve2(c, &mut Budget::input()).map_err(|_| crate::Error::Argument)?;
     let curve = solidcore_convert::curve2(c);
-    crate::session::run("pcurve::monotone_breaks", |k| {
-        Ok(Ok(curve.monotone_breaks(k)?))
-    })?
+    crate::session::run("pcurve::monotone_breaks", |k| Ok(Ok(curve.monotone_breaks(k)?)))?
 }
 
 /// Whether a loop's pcurves (each paired with its forward sense) wind clockwise.
@@ -450,13 +383,8 @@ pub fn loop_is_clockwise(pcurves: &[(&Curve2, bool)]) -> crate::Result<Option<bo
         check_curve2(curve, &mut budget).map_err(|e| crate::Error::Record(e.to_string()))?;
         curves.push((solidcore_convert::curve2(curve), forward));
     }
-    let curves: Vec<_> = curves
-        .iter()
-        .map(|(curve, forward)| (curve, *forward))
-        .collect();
-    crate::session::run("pcurve::loop_is_clockwise", |k| {
-        k::loop_is_clockwise(k, &curves)
-    })
+    let curves: Vec<_> = curves.iter().map(|(curve, forward)| (curve, *forward)).collect();
+    crate::session::run("pcurve::loop_is_clockwise", |k| k::loop_is_clockwise(k, &curves))
 }
 
 /// The point of pcurve `c` at `t` (`None` outside its interval or for a malformed record)
@@ -481,17 +409,12 @@ impl EdgePointEval {
         let domain = match curve {
             Curve::Line { .. } => None,
             Curve::Spline { knots, points } => Some(spline_domain(knots, points.len())?),
-            Curve::RationalSpline { knots, homogeneous } => {
-                Some(spline_domain(knots, homogeneous.len())?)
-            }
+            Curve::RationalSpline { knots, homogeneous } => Some(spline_domain(knots, homogeneous.len())?),
             _ => return None,
         };
         check_curve(curve, &mut Budget::input()).ok()?;
         let curve = solidcore_convert::curve(curve).ok()?;
-        Some(Self {
-            curve: solidcore::eval::CurveEval::new(&curve).ok()?,
-            domain,
-        })
+        Some(Self { curve: solidcore::eval::CurveEval::new(&curve).ok()?, domain })
     }
 
     /// Evaluate the point at a finite parameter, refusing spline extrapolation.
@@ -516,9 +439,7 @@ fn spline_domain(knots: &[f64], count: usize) -> Option<[f64; 2]> {
 pub fn surface_points(surface: &Surface, uvs: &[[f64; 2]]) -> Option<Vec<[f64; 3]>> {
     let kernel = solidcore_convert::surface(surface).ok()?;
     let eval = solidcore::eval::SurfaceEval::new(&kernel).ok()?;
-    uvs.iter()
-        .map(|uv| eval.point(*uv).map(|p| [p.x, p.y, p.z]))
-        .collect()
+    uvs.iter().map(|uv| eval.point(*uv).map(|p| [p.x, p.y, p.z])).collect()
 }
 
 /// The point of pcurve `c` at `t` and its first derivative there (`None` outside its interval or
@@ -565,13 +486,9 @@ impl Converted {
         for (w, l) in loops.iter().enumerate() {
             let mut uses = Vec::new();
             for (i, u) in l.iter().enumerate() {
-                let at = |e: solidcore_record::brep::Invalid| {
-                    Error::Invalid(format!("loop {w} use {i}: {e}"))
-                };
+                let at = |e: solidcore_record::brep::Invalid| Error::Invalid(format!("loop {w} use {i}: {e}"));
                 if let Some(g) = u.given {
-                    check_curve2(g, &mut budget).map_err(|e| {
-                        Error::Invalid(format!("loop {w} use {i}: given pcurve: {e}"))
-                    })?;
+                    check_curve2(g, &mut budget).map_err(|e| Error::Invalid(format!("loop {w} use {i}: given pcurve: {e}")))?;
                 } else if !checked.contains(&u.edge) {
                     check_curve(u.curve, &mut budget).map_err(at)?;
                     check_interval(&u.interval, u.curve.natural()).map_err(at)?;
@@ -588,10 +505,7 @@ impl Converted {
             }
             out.push(uses);
         }
-        Ok(Converted {
-            surface: solidcore_convert::surface(surface).map_err(invalid)?,
-            loops: out,
-        })
+        Ok(Converted { surface: solidcore_convert::surface(surface).map_err(invalid)?, loops: out })
     }
 
     /// The kernel's edge uses, borrowing the converted values.

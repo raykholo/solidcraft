@@ -4,15 +4,15 @@
 //! directions as arrays. Nothing is measured here: the values are handed to the kernel and its
 //! answer handed back.
 
+use solidcore::Vec3;
 use solidcore::query::pull_side::{self as ps, Face};
 pub use solidcore::query::pull_side::{Catch, FaceFacts, InPlane, Lie, Shape, Tangent};
-use solidcore::Vec3;
 
+use crate::Result;
 use crate::body::Body;
 use crate::face_surface::Analytic;
 use crate::order::{self, Order};
-use crate::session::{with_body, Answer};
-use crate::Result;
+use crate::session::{Answer, with_body};
 
 /// The pull and the plane it starts from: along `direction`, from the plane through `origin`
 /// square to it. A round's axis within `on_plane` (mm) of the plane lies in it; `size` is the
@@ -31,18 +31,11 @@ pub struct Pull {
 
 impl Pull {
     fn kernel(&self) -> ps::Pull {
-        ps::Pull {
-            origin: Vec3::from_array(self.origin),
-            direction: Vec3::from_array(self.direction),
-            on_plane: self.on_plane,
-            size: self.size,
-        }
+        ps::Pull { origin: Vec3::from_array(self.origin), direction: Vec3::from_array(self.direction), on_plane: self.on_plane, size: self.size }
     }
 }
 
-fn kernel_surfaces(
-    surfaces: &[Option<Analytic>],
-) -> Vec<Option<solidcore::query::same_surface::Analytic>> {
+fn kernel_surfaces(surfaces: &[Option<Analytic>]) -> Vec<Option<solidcore::query::same_surface::Analytic>> {
     surfaces.iter().map(|s| s.map(Analytic::kernel)).collect()
 }
 
@@ -86,31 +79,17 @@ impl Body {
     /// [`crate::Error::Argument`] for a count of surfaces that is not the body's face count; the kernel's
     /// refusal of a pull with no direction or a number that is not finite; those of the
     /// kernel's proved normal-angle interval and the session.
-    pub fn pull_side(
-        &self,
-        order: &Order,
-        surfaces: &[Option<Analytic>],
-        pull: &Pull,
-    ) -> Result<PullSide> {
+    pub fn pull_side(&self, order: &Order, surfaces: &[Option<Analytic>], pull: &Pull) -> Result<PullSide> {
         if surfaces.len() != order.faces.len() {
             return Err(crate::Error::Argument);
         }
         let faces = surfaces
             .iter()
             .enumerate()
-            .map(|(i, surface)| {
-                order::face(order, i).map(|face| Face {
-                    face,
-                    surface: surface.map(Analytic::kernel),
-                })
-            })
+            .map(|(i, surface)| order::face(order, i).map(|face| Face { face, surface: surface.map(Analytic::kernel) }))
             .collect::<Result<Vec<_>>>()?;
         let pull = pull.kernel();
-        with_body("pull_side", self, |k, b| {
-            Ok(PullSide {
-                faces: ps::faces_on_side(k, b, &faces, &pull)?,
-            })
-        })
+        with_body("pull_side", self, |k, b| Ok(PullSide { faces: ps::faces_on_side(k, b, &faces, &pull)? }))
     }
 
     /// This body's faces in the plane `pull` starts from, over the body's box, by the way each
@@ -119,30 +98,16 @@ impl Body {
     /// # Errors
     /// [`crate::Error::Argument`] for a count of surfaces that is not the body's face count;
     /// those of the kernel's box of the body and the session.
-    pub fn faces_on_plane(
-        &self,
-        order: &Order,
-        surfaces: &[Option<Analytic>],
-        pull: &Pull,
-    ) -> Result<OnPlane> {
+    pub fn faces_on_plane(&self, order: &Order, surfaces: &[Option<Analytic>], pull: &Pull) -> Result<OnPlane> {
         if surfaces.len() != order.faces.len() {
             return Err(crate::Error::Argument);
         }
         let faces = surfaces
             .iter()
             .enumerate()
-            .map(|(i, surface)| {
-                order::face(order, i).map(|face| Face {
-                    face,
-                    surface: surface.map(Analytic::kernel),
-                })
-            })
+            .map(|(i, surface)| order::face(order, i).map(|face| Face { face, surface: surface.map(Analytic::kernel) }))
             .collect::<Result<Vec<_>>>()?;
         let pull = pull.kernel();
-        with_body("faces_on_plane", self, |k, b| {
-            Ok(OnPlane {
-                faces: ps::faces_in_plane(k, b, &faces, &pull)?,
-            })
-        })
+        with_body("faces_on_plane", self, |k, b| Ok(OnPlane { faces: ps::faces_in_plane(k, b, &faces, &pull)? }))
     }
 }

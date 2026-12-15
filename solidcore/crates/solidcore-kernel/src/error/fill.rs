@@ -128,26 +128,12 @@ impl core::fmt::Display for FillFailure {
             FillSide::Second => "second face",
         };
         match *self {
-            Self::ConcaveFaceCrossesWall { side, depth } => write!(
-                f,
-                "a concave {} {depth} deep reaches the section's other sides",
-                name(side)
-            ),
-            Self::ConcaveFaceTooDeep { side, depth } => write!(
-                f,
-                "a concave {} {depth} deep is past half a circle",
-                name(side)
-            ),
-            Self::FaceTooShallow { side, size } => write!(
-                f,
-                "a {} {size} high or deep is too shallow for an arc and past being built flat",
-                name(side)
-            ),
-            Self::ConvexFaceTooHigh { side, height } => write!(
-                f,
-                "a convex {} {height} high is past half a circle",
-                name(side)
-            ),
+            Self::ConcaveFaceCrossesWall { side, depth } => write!(f, "a concave {} {depth} deep reaches the section's other sides", name(side)),
+            Self::ConcaveFaceTooDeep { side, depth } => write!(f, "a concave {} {depth} deep is past half a circle", name(side)),
+            Self::FaceTooShallow { side, size } => {
+                write!(f, "a {} {size} high or deep is too shallow for an arc and past being built flat", name(side))
+            }
+            Self::ConvexFaceTooHigh { side, height } => write!(f, "a convex {} {height} high is past half a circle", name(side)),
             Self::BlendedToesOffChord { side } => write!(
                 f,
                 "blended toes on a {} with no direction for the sides beyond its toes (no depth \

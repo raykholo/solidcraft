@@ -22,11 +22,7 @@ struct Order {
 }
 impl Order {
     fn new(n: usize, what: &'static str) -> Order {
-        Order {
-            seen: vec![false; n],
-            next: 0,
-            what,
-        }
+        Order { seen: vec![false; n], next: 0, what }
     }
     fn visit(&mut self, i: u32) -> Result<bool> {
         let slot = self.seen.get_mut(i as usize).ok_or(Invalid(self.what))?;
@@ -55,32 +51,19 @@ pub(super) fn check(b: &Brep) -> Result<()> {
     for (r, region) in b.regions.iter().enumerate() {
         require(region.shells.len() <= b.shells.len(), "region shells")?;
         for (k, &s) in region.shells.iter().enumerate() {
-            let last = last_region
-                .get_mut(s as usize)
-                .ok_or(Invalid("region shell reference"))?;
+            let last = last_region.get_mut(s as usize).ok_or(Invalid("region shell reference"))?;
             require(*last != r + 1, "shell listed twice in a region")?;
             *last = r + 1;
-            let n = listed
-                .get_mut(s as usize)
-                .ok_or(Invalid("region shell reference"))?;
+            let n = listed.get_mut(s as usize).ok_or(Invalid("region shell reference"))?;
             *n += 1;
             if r > 0 && k == 0 {
-                require(
-                    matches!(
-                        get(&b.shells, s, "region shell reference")?,
-                        Shell::Faces { .. }
-                    ),
-                    "outer shell is not a face shell",
-                )?;
+                require(matches!(get(&b.shells, s, "region shell reference")?, Shell::Faces { .. }), "outer shell is not a face shell")?;
                 if let Some(n) = outer_of.get_mut(s as usize) {
                     *n += 1;
                 }
             }
         }
-        require(
-            r == 0 || !region.shells.is_empty(),
-            "bounded region without an outer shell",
-        )?;
+        require(r == 0 || !region.shells.is_empty(), "bounded region without an outer shell")?;
     }
 
     // Faces: who uses each one. Loops: references, shape and connectivity.
@@ -90,25 +73,16 @@ pub(super) fn check(b: &Brep) -> Result<()> {
             Shell::Faces { faces, wires } => {
                 require(!faces.is_empty(), "empty shell")?;
                 for f in faces {
-                    face_uses
-                        .get_mut(f.face as usize)
-                        .ok_or(Invalid("oriented face reference"))?
-                        .push((s, f.forward));
+                    face_uses.get_mut(f.face as usize).ok_or(Invalid("oriented face reference"))?.push((s, f.forward));
                 }
                 for &e in wires {
-                    require(
-                        get(&b.edges, e, "wire edge reference")?.uses.is_empty(),
-                        "wire edge with face uses",
-                    )?;
+                    require(get(&b.edges, e, "wire edge reference")?.uses.is_empty(), "wire edge with face uses")?;
                 }
             }
             Shell::Wire { edges } => {
                 require(!edges.is_empty(), "empty wire shell")?;
                 for &e in edges {
-                    require(
-                        get(&b.edges, e, "wire edge reference")?.uses.is_empty(),
-                        "wire edge with face uses",
-                    )?;
+                    require(get(&b.edges, e, "wire edge reference")?.uses.is_empty(), "wire edge with face uses")?;
                 }
             }
             Shell::Vertex { vertex } => {
@@ -124,10 +98,7 @@ pub(super) fn check(b: &Brep) -> Result<()> {
         }
     }
     for f in &b.faces {
-        require(
-            matches!(f.loops.first(), Some(Loop::Edges { .. })),
-            "outer loop is not an edge loop",
-        )?;
+        require(matches!(f.loops.first(), Some(Loop::Edges { .. })), "outer loop is not an edge loop")?;
         for l in &f.loops {
             match l {
                 Loop::Vertex { vertex } => {
@@ -144,13 +115,9 @@ pub(super) fn check(b: &Brep) -> Result<()> {
                         first.get_or_insert(start);
                         last = Some(end);
                         let p = u.pcurve.interval().ok_or(Invalid("pcurve interval"))?;
-                        let scale = PCURVE_INTERVAL
-                            * (1f64)
-                                .max(edge.interval[0].abs())
-                                .max(edge.interval[1].abs());
+                        let scale = PCURVE_INTERVAL * (1f64).max(edge.interval[0].abs()).max(edge.interval[1].abs());
                         require(
-                            (p[0] - edge.interval[0]).abs() <= scale
-                                && (p[1] - edge.interval[1]).abs() <= scale,
+                            (p[0] - edge.interval[0]).abs() <= scale && (p[1] - edge.interval[1]).abs() <= scale,
                             "pcurve interval differs from its edge's",
                         )?;
                     }
@@ -164,21 +131,14 @@ pub(super) fn check(b: &Brep) -> Result<()> {
     // separates two regions and encloses one; any other shell lies in one region.
     let mut count = vec![0u32; b.edges.len()];
     for (s, shell) in b.shells.iter().enumerate() {
-        let (listed, outer) = (
-            listed.get(s).copied().unwrap_or(0),
-            outer_of.get(s).copied().unwrap_or(0),
-        );
+        let (listed, outer) = (listed.get(s).copied().unwrap_or(0), outer_of.get(s).copied().unwrap_or(0));
         let closed = match shell {
             Shell::Faces { faces, .. } => {
                 let edges = || {
-                    faces
-                        .iter()
-                        .filter_map(|f| b.faces.get(f.face as usize))
-                        .flat_map(|f| &f.loops)
-                        .flat_map(|l| match l {
-                            Loop::Edges { edges } => edges.as_slice(),
-                            Loop::Vertex { .. } => &[],
-                        })
+                    faces.iter().filter_map(|f| b.faces.get(f.face as usize)).flat_map(|f| &f.loops).flat_map(|l| match l {
+                        Loop::Edges { edges } => edges.as_slice(),
+                        Loop::Vertex { .. } => &[],
+                    })
                 };
                 for u in edges() {
                     if let Some(n) = count.get_mut(u.edge as usize) {
@@ -196,15 +156,9 @@ pub(super) fn check(b: &Brep) -> Result<()> {
             Shell::Wire { .. } | Shell::Vertex { .. } => false,
         };
         if closed {
-            require(
-                listed == 2 && outer == 1,
-                "a closed shell bounds two regions and encloses one",
-            )?;
+            require(listed == 2 && outer == 1, "a closed shell bounds two regions and encloses one")?;
         } else {
-            require(
-                listed == 1 && outer == 0,
-                "an open, wire or vertex shell lies in one region",
-            )?;
+            require(listed == 1 && outer == 0, "an open, wire or vertex shell lies in one region")?;
         }
     }
 
@@ -248,16 +202,8 @@ pub(super) fn check(b: &Brep) -> Result<()> {
                 let p = if forward { k } else { n - 1 - k };
                 let u = uses.get(p).ok_or(Invalid("edge reference"))?;
                 edges.visit(u.edge)?;
-                let at = EdgeUseRef {
-                    face: index(fi)?,
-                    r#loop: index(li)?,
-                    position: index(p)?,
-                    upper: !u.forward,
-                };
-                walked
-                    .get_mut(u.edge as usize)
-                    .ok_or(Invalid("edge reference"))?
-                    .push(at);
+                let at = EdgeUseRef { face: index(fi)?, r#loop: index(li)?, position: index(p)?, upper: !u.forward };
+                walked.get_mut(u.edge as usize).ok_or(Invalid("edge reference"))?.push(at);
             }
         }
     }
@@ -273,21 +219,12 @@ pub(super) fn check(b: &Brep) -> Result<()> {
     }
     edges.complete()?;
     for (edge, walked) in b.edges.iter().zip(&walked) {
-        require(
-            edge.uses.len() == walked.len(),
-            "edge uses do not list the edge's uses",
-        )?;
-        require(
-            edge.uses.first() == walked.first(),
-            "edge's primary use is not its first",
-        )?;
+        require(edge.uses.len() == walked.len(), "edge uses do not list the edge's uses")?;
+        require(edge.uses.first() == walked.first(), "edge's primary use is not its first")?;
         // As many entries as uses, and each one a use not listed before: each use once.
         let mut left: HashSet<EdgeUseRef> = walked.iter().copied().collect();
         for u in &edge.uses {
-            require(
-                left.remove(u),
-                "edge use listed twice or not a use of the edge",
-            )?;
+            require(left.remove(u), "edge use listed twice or not a use of the edge")?;
         }
     }
 

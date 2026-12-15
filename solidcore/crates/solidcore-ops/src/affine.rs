@@ -58,14 +58,8 @@ pub fn translated_point(point: [f64; 3], by: [f64; 3]) -> [f64; 3] {
 }
 
 /// Compose the two axis-angle turns in application order.
-pub fn compose_turn(
-    first: [f64; 3],
-    radians: f64,
-    world: [f64; 3],
-    turn: f64,
-) -> Option<([f64; 3], f64)> {
-    solidcore::math::compose_turn(vec3(first), radians, vec3(world), turn)
-        .map(|(axis, angle)| (axis.to_array(), angle))
+pub fn compose_turn(first: [f64; 3], radians: f64, world: [f64; 3], turn: f64) -> Option<([f64; 3], f64)> {
+    solidcore::math::compose_turn(vec3(first), radians, vec3(world), turn).map(|(axis, angle)| (axis.to_array(), angle))
 }
 
 /// The move by `by`.
@@ -94,13 +88,7 @@ pub fn is_rigid(matrix: &Matrix, axis_tol: f64, affine_tol: f64) -> bool {
 /// The change between two source placements in a sketch's orthonormal plane frame.
 /// Returns none for an unchanged map, a singular source frame, a tilt or an in-plane
 /// reflection. A normal translation does not change the projected shape.
-pub fn projection_motion(
-    seen: &Matrix,
-    now: &Matrix,
-    origin: [f64; 3],
-    x: [f64; 3],
-    y: [f64; 3],
-) -> Option<([[f64; 2]; 2], [f64; 2])> {
+pub fn projection_motion(seen: &Matrix, now: &Matrix, origin: [f64; 3], x: [f64; 3], y: [f64; 3]) -> Option<([[f64; 2]; 2], [f64; 2])> {
     let inverse = Transform { m: *seen }.inverse().ok()?;
     let moved = inverse.concat(&Transform { m: *now });
     let (a, b) = moved.plane_motion(vec3(origin), vec3(x), vec3(y), 1e-9, 1e-12)?;
@@ -153,9 +141,7 @@ pub fn axis_squared_axes(x: [f64; 3], y: [f64; 3], noise: f64) -> Option<[[f64; 
 /// [`Error::Refused`] for non-finite, non-unit or non-perpendicular directions,
 /// retaining the kernel routine and reason.
 pub fn signed_unit_angle(normal: [f64; 3], start: [f64; 3], end: [f64; 3]) -> Result<f64> {
-    vec3(normal)
-        .signed_unit_angle(vec3(start), vec3(end))
-        .map_err(crate::error::status)
+    vec3(normal).signed_unit_angle(vec3(start), vec3(end)).map_err(crate::error::status)
 }
 
 /// Carry planar axes by a rigid `matrix`, keeping UV scales and keeping square source
@@ -165,9 +151,7 @@ pub fn signed_unit_angle(normal: [f64; 3], start: [f64; 3], end: [f64; 3]) -> Re
 /// # Errors
 /// [`Error::Argument`] for axes or a map the kernel refuses.
 pub fn rigid_plane_axes(matrix: &Matrix, u: [f64; 3], v: [f64; 3]) -> Result<[[f64; 3]; 2]> {
-    let [u, v] = Transform { m: *matrix }
-        .rigid_plane_axes(vec3(u), vec3(v))
-        .map_err(|_| Error::Argument)?;
+    let [u, v] = Transform { m: *matrix }.rigid_plane_axes(vec3(u), vec3(v)).map_err(|_| Error::Argument)?;
     Ok([[u.x, u.y, u.z], [v.x, v.y, v.z]])
 }
 
@@ -176,15 +160,8 @@ pub fn rigid_plane_axes(matrix: &Matrix, u: [f64; 3], v: [f64; 3]) -> Result<[[f
 ///
 /// # Errors
 /// [`Error::Argument`] for coordinates or a map the kernel refuses.
-pub fn rigid_plane_through(
-    matrix: &Matrix,
-    origin: [f64; 3],
-    u: [f64; 3],
-    v: [f64; 3],
-) -> Result<([f64; 3], [[f64; 3]; 2])> {
-    let (o, [u, v]) = Transform { m: *matrix }
-        .rigid_plane_through(vec3(origin), vec3(u), vec3(v))
-        .map_err(|_| Error::Argument)?;
+pub fn rigid_plane_through(matrix: &Matrix, origin: [f64; 3], u: [f64; 3], v: [f64; 3]) -> Result<([f64; 3], [[f64; 3]; 2])> {
+    let (o, [u, v]) = Transform { m: *matrix }.rigid_plane_through(vec3(origin), vec3(u), vec3(v)).map_err(|_| Error::Argument)?;
     Ok(([o.x, o.y, o.z], [[u.x, u.y, u.z], [v.x, v.y, v.z]]))
 }
 
@@ -194,15 +171,8 @@ pub fn rigid_plane_through(
 /// it holds the line; a plane that already holds it comes back unchanged. The new origin and axes;
 /// `None` for a number not finite or a line square to the plane (within
 /// [`solidcore::math::PLANE_ONTO_LINE_SQUARE_SIN`] of its normal).
-pub fn plane_onto_line(
-    origin: [f64; 3],
-    x: [f64; 3],
-    y: [f64; 3],
-    at: [f64; 3],
-    dir: [f64; 3],
-) -> Option<([f64; 3], [[f64; 3]; 2])> {
-    let (o, x, y) =
-        solidcore::math::plane_onto_line(vec3(origin), vec3(x), vec3(y), vec3(at), vec3(dir))?;
+pub fn plane_onto_line(origin: [f64; 3], x: [f64; 3], y: [f64; 3], at: [f64; 3], dir: [f64; 3]) -> Option<([f64; 3], [[f64; 3]; 2])> {
+    let (o, x, y) = solidcore::math::plane_onto_line(vec3(origin), vec3(x), vec3(y), vec3(at), vec3(dir))?;
     Some(([o.x, o.y, o.z], [[x.x, x.y, x.z], [y.x, y.y, y.z]]))
 }
 
@@ -267,10 +237,7 @@ pub fn fit_between(from: &[RecordVec3], to: &[RecordVec3]) -> Option<Fit> {
     if from.len() != to.len() {
         return None;
     }
-    let pairs = from
-        .iter()
-        .zip(to)
-        .map(|(&p, &q)| (kernel_vec3(p), kernel_vec3(q)));
+    let pairs = from.iter().zip(to).map(|(&p, &q)| (kernel_vec3(p), kernel_vec3(q)));
     Some(match affine_fit::between(pairs)? {
         affine_fit::Fit::Rigid(map) => Fit::Rigid(map.m),
         affine_fit::Fit::Affine(map) => Fit::Affine(map.m),
@@ -278,21 +245,8 @@ pub fn fit_between(from: &[RecordVec3], to: &[RecordVec3]) -> Option<Fit> {
 }
 
 /// Rotate about the line through `origin`, then translate, with editor axis tolerances.
-pub fn rigid_motion(
-    translation: RecordVec3,
-    origin: RecordVec3,
-    axis: RecordVec3,
-    angle: f64,
-) -> Result<Matrix> {
-    affine_fit::rigid_motion(
-        kernel_vec3(translation),
-        kernel_vec3(origin),
-        kernel_vec3(axis),
-        angle,
-        1e-12,
-    )
-    .map(|map| map.m)
-    .ok_or(Error::Argument)
+pub fn rigid_motion(translation: RecordVec3, origin: RecordVec3, axis: RecordVec3, angle: f64) -> Result<Matrix> {
+    affine_fit::rigid_motion(kernel_vec3(translation), kernel_vec3(origin), kernel_vec3(axis), angle, 1e-12).map(|map| map.m).ok_or(Error::Argument)
 }
 
 /// Check the axes of a proper orthonormal frame at a caller's tolerance.
@@ -302,8 +256,7 @@ pub fn proper_axes(axes: [RecordVec3; 3], tolerance: f64) -> bool {
 
 /// Orthonormalise the first two directions of an affine image of a frame.
 pub fn mapped_axes(matrix: &Matrix, axes: [RecordVec3; 3]) -> Option<[RecordVec3; 3]> {
-    affine_fit::mapped_axes(&Transform { m: *matrix }, axes.map(kernel_vec3))
-        .map(|axes| axes.map(record_vec3))
+    affine_fit::mapped_axes(&Transform { m: *matrix }, axes.map(kernel_vec3)).map(|axes| axes.map(record_vec3))
 }
 
 /// Build a frame's matrix from its supplied axes and origin.
@@ -319,38 +272,24 @@ pub fn point(matrix: &Matrix, point: RecordVec3) -> RecordVec3 {
 
 /// Map a displacement using a qualified affine matrix.
 pub fn vector(matrix: &Matrix, vector: RecordVec3) -> RecordVec3 {
-    record_vec3(affine_fit::vector(
-        &Transform { m: *matrix },
-        kernel_vec3(vector),
-    ))
+    record_vec3(affine_fit::vector(&Transform { m: *matrix }, kernel_vec3(vector)))
 }
 
 /// Resolve a vector's components in a qualified orthonormal frame.
 pub fn frame_vector(axes: [RecordVec3; 3], vector: RecordVec3) -> RecordVec3 {
-    record_vec3(affine_fit::frame_vector(
-        axes.map(kernel_vec3),
-        kernel_vec3(vector),
-    ))
+    record_vec3(affine_fit::frame_vector(axes.map(kernel_vec3), kernel_vec3(vector)))
 }
 
 /// Resolve a point relative to a qualified orthonormal frame and its origin.
 pub fn frame_point(origin: RecordVec3, axes: [RecordVec3; 3], point: RecordVec3) -> RecordVec3 {
-    record_vec3(affine_fit::frame_point(
-        kernel_vec3(origin),
-        axes.map(kernel_vec3),
-        kernel_vec3(point),
-    ))
+    record_vec3(affine_fit::frame_point(kernel_vec3(origin), axes.map(kernel_vec3), kernel_vec3(point)))
 }
 
 /// Express a line's point and direction in the local coordinates of a frame that maps
 /// local coordinates to world coordinates. The kernel applies translation only to the point.
 /// # Errors
 /// Returns an argument error for an invalid frame or a non-finite mapped coordinate.
-pub fn line_in_frame(
-    frame: &Matrix,
-    origin: [f64; 3],
-    direction: [f64; 3],
-) -> Result<([f64; 3], [f64; 3])> {
+pub fn line_in_frame(frame: &Matrix, origin: [f64; 3], direction: [f64; 3]) -> Result<([f64; 3], [f64; 3])> {
     let map = Transform { m: inverse(frame)? };
     let (origin, direction) = map.transform_line(vec3(origin), vec3(direction));
     let origin = [origin.x, origin.y, origin.z];
@@ -371,30 +310,17 @@ pub fn canonical_axis_direction(direction: [f64; 3]) -> [f64; 3] {
 /// `min_length` or one that is not finite.
 #[must_use]
 pub fn unit_axis_direction(direction: [f64; 3], min_length: f64) -> Option<[f64; 3]> {
-    vec3(direction)
-        .unit_axis_direction(min_length)
-        .map(Vec3::to_array)
+    vec3(direction).unit_axis_direction(min_length).map(Vec3::to_array)
 }
 
 /// Carry a definition's axis into world coordinates, orient it there, and express it in the
 /// authoring frame using the supplied world-to-author map.
 /// # Errors
 /// Returns an argument error for coordinates or a direction the kernel refuses.
-pub fn placed_axis(
-    definition_to_world: &Matrix,
-    world_to_author: &Matrix,
-    origin: [f64; 3],
-    direction: [f64; 3],
-) -> Result<([f64; 3], [f64; 3])> {
-    let (origin, direction) = (Transform {
-        m: *definition_to_world,
-    })
-    .transform_canonical_axis(vec3(origin), vec3(direction))
-    .map_err(|_| Error::Argument)?;
-    let (origin, direction) = (Transform {
-        m: *world_to_author,
-    })
-    .transform_line(origin, direction);
+pub fn placed_axis(definition_to_world: &Matrix, world_to_author: &Matrix, origin: [f64; 3], direction: [f64; 3]) -> Result<([f64; 3], [f64; 3])> {
+    let (origin, direction) =
+        (Transform { m: *definition_to_world }).transform_canonical_axis(vec3(origin), vec3(direction)).map_err(|_| Error::Argument)?;
+    let (origin, direction) = (Transform { m: *world_to_author }).transform_line(origin, direction);
     let (origin, direction) = (origin.to_array(), direction.to_array());
     if !finite(&origin) || !finite(&direction) {
         return Err(Error::Argument);
@@ -428,20 +354,9 @@ pub fn translation_between(from: [f64; 3], to: [f64; 3]) -> Result<Matrix> {
 /// `top_left` when it may stretch, else `aspect` (height over width) times as high as wide with
 /// its top on the left of the bottom edge. Bottom-left, bottom-right, top-right, top-left;
 /// `None` for corners that give no area.
-pub fn rect_of_aspect(
-    bl: [f64; 2],
-    br: [f64; 2],
-    top_left: Option<[f64; 2]>,
-    aspect: f64,
-) -> Option<[[f64; 2]; 4]> {
+pub fn rect_of_aspect(bl: [f64; 2], br: [f64; 2], top_left: Option<[f64; 2]>, aspect: f64) -> Option<[[f64; 2]; 4]> {
     let on = |[x, y]: [f64; 2]| Vec3::new(x, y, 0.0);
-    let corners = solidcore::math::rect_of_aspect(
-        on(bl),
-        on(br),
-        top_left.map(on),
-        Vec3::new(0.0, 0.0, 1.0),
-        aspect,
-    )?;
+    let corners = solidcore::math::rect_of_aspect(on(bl), on(br), top_left.map(on), Vec3::new(0.0, 0.0, 1.0), aspect)?;
     Some(corners.map(|p| [p.x, p.y]))
 }
 
@@ -449,37 +364,21 @@ pub fn rect_of_aspect(
 /// Sizes are full side lengths; a single size defines a square, and two sizes override it.
 /// Normal rectangles may have a collapsed extent during placement. Returns `None` for invalid
 /// sizes, non-finite or overflowing numbers, or a collapsed square.
-pub fn rectangle_corner(
-    a: [f64; 2],
-    h: [f64; 2],
-    centered: bool,
-    square: bool,
-    width: Option<f64>,
-    height: Option<f64>,
-) -> Option<[f64; 2]> {
+pub fn rectangle_corner(a: [f64; 2], h: [f64; 2], centered: bool, square: bool, width: Option<f64>, height: Option<f64>) -> Option<[f64; 2]> {
     solidcore::math::rectangle_corner(a, h, centered, square, width, height)
 }
 
 /// A rectangle's base length and signed perpendicular cursor height, through
 /// [`solidcore::math::rectangle_three_point_dimensions`]. A zero height is valid; a zero base,
 /// non-finite input or overflowing arithmetic returns `None`.
-pub fn rectangle_three_point_dimensions(
-    a: [f64; 2],
-    b: [f64; 2],
-    h: [f64; 2],
-) -> Option<(f64, f64)> {
+pub fn rectangle_three_point_dimensions(a: [f64; 2], b: [f64; 2], h: [f64; 2]) -> Option<(f64, f64)> {
     solidcore::math::rectangle_three_point_dimensions(a, b, h)
 }
 
 /// The four corners on an edge and the cursor's side, through
 /// [`solidcore::math::rectangle_three_point`]. A square keeps the first edge's length;
 /// otherwise the cursor sets the perpendicular height. `None` for collapsed or bad geometry.
-pub fn rectangle_three_point(
-    a: [f64; 2],
-    b: [f64; 2],
-    h: [f64; 2],
-    square: bool,
-) -> Option<[[f64; 2]; 4]> {
+pub fn rectangle_three_point(a: [f64; 2], b: [f64; 2], h: [f64; 2], square: bool) -> Option<[[f64; 2]; 4]> {
     solidcore::math::rectangle_three_point(a, b, h, square)
 }
 
@@ -517,17 +416,11 @@ pub fn parallelogram_point(corner: [f64; 3], u: [f64; 3], v: [f64; 3], s: f64, t
 ///
 /// # Errors
 /// [`Error::Argument`] for a number not finite, or a reach not.
-pub fn span_along(
-    min: [f64; 3],
-    max: [f64; 3],
-    origin: [f64; 3],
-    direction: [f64; 3],
-) -> Result<[f64; 2]> {
+pub fn span_along(min: [f64; 3], max: [f64; 3], origin: [f64; 3], direction: [f64; 3]) -> Result<[f64; 2]> {
     if !finite(&min) || !finite(&max) || !finite(&origin) || !finite(&direction) {
         return Err(Error::Argument);
     }
-    let span = Extent3d::from_bounds(min[0], min[1], min[2], max[0], max[1], max[2])
-        .span_along(vec3(origin), vec3(direction));
+    let span = Extent3d::from_bounds(min[0], min[1], min[2], max[0], max[1], max[2]).span_along(vec3(origin), vec3(direction));
     if !finite(&span) {
         return Err(Error::Argument);
     }
@@ -552,10 +445,7 @@ fn refused(why: AxisRefusal) -> Error {
         AxisRefusal::ZeroAxis => REFUSED_ZERO_AXIS,
         AxisRefusal::FlatMap => REFUSED_FLAT_MAP,
     };
-    Error::Refused {
-        operation: OP_AXIS,
-        reason,
-    }
+    Error::Refused { operation: OP_AXIS, reason }
 }
 
 /// How far the box from `min` to `max` (a body's own box) reaches along `axis`, a direction of
@@ -566,19 +456,8 @@ fn refused(why: AxisRefusal) -> Error {
 /// # Errors
 /// [`Error::Refused`] with [`REFUSED_NOT_FINITE`] for a number not finite, [`REFUSED_ZERO_AXIS`]
 /// for a zero `axis`, [`REFUSED_FLAT_MAP`] for a `placement` that flattens space.
-pub fn extent_along(
-    min: [f64; 3],
-    max: [f64; 3],
-    placement: &Matrix,
-    axis: [f64; 3],
-) -> Result<f64> {
-    solidcore::math::box_extent_along(
-        vec3(min),
-        vec3(max),
-        &Transform { m: *placement },
-        vec3(axis),
-    )
-    .map_err(refused)
+pub fn extent_along(min: [f64; 3], max: [f64; 3], placement: &Matrix, axis: [f64; 3]) -> Result<f64> {
+    solidcore::math::box_extent_along(vec3(min), vec3(max), &Transform { m: *placement }, vec3(axis)).map_err(refused)
 }
 
 /// Whether `axis`, a direction of the outer frame, runs along one of the own axes of a body placed
@@ -598,39 +477,18 @@ pub fn along_own_axes(placement: &Matrix, axis: [f64; 3]) -> Result<bool> {
 ///
 /// # Errors
 /// As [`extent_along`], less the flat placement (it is not inverted).
-pub fn square_plane_offset(
-    placement: &Matrix,
-    origin: [f64; 3],
-    normal: [f64; 3],
-    axis: [f64; 3],
-) -> Result<Option<f64>> {
-    solidcore::math::plane_offset_square_to(
-        &Transform { m: *placement },
-        vec3(origin),
-        vec3(normal),
-        vec3(axis),
-    )
-    .map_err(refused)
+pub fn square_plane_offset(placement: &Matrix, origin: [f64; 3], normal: [f64; 3], axis: [f64; 3]) -> Result<Option<f64>> {
+    solidcore::math::plane_offset_square_to(&Transform { m: *placement }, vec3(origin), vec3(normal), vec3(axis)).map_err(refused)
 }
 
 /// Whether the forward ray from `origin` along `direction` (`t >= 0`) meets the box from `min` to
 /// `max` inflated by a conservative margin derived from its size and `tolerance`, through
 /// [`Extent3d::meets_ray`]. Conservative on non-finite inputs (returns `true`).
 #[must_use]
-pub fn ray_meets_box(
-    min: [f64; 3],
-    max: [f64; 3],
-    origin: [f64; 3],
-    direction: [f64; 3],
-    tolerance: f64,
-) -> bool {
+pub fn ray_meets_box(min: [f64; 3], max: [f64; 3], origin: [f64; 3], direction: [f64; 3], tolerance: f64) -> bool {
     let [min_x, min_y, min_z] = min;
     let [max_x, max_y, max_z] = max;
-    Extent3d::from_bounds(min_x, min_y, min_z, max_x, max_y, max_z).meets_ray(
-        vec3(origin),
-        vec3(direction),
-        tolerance,
-    )
+    Extent3d::from_bounds(min_x, min_y, min_z, max_x, max_y, max_z).meets_ray(vec3(origin), vec3(direction), tolerance)
 }
 
 /// Whether `point` may lie within `reach` of a point the box from `min` to `max` holds up to the
@@ -641,8 +499,7 @@ pub fn ray_meets_box(
 pub fn point_may_reach_box(min: [f64; 3], max: [f64; 3], point: [f64; 3], reach: f64) -> bool {
     let [min_x, min_y, min_z] = min;
     let [max_x, max_y, max_z] = max;
-    Extent3d::from_bounds(min_x, min_y, min_z, max_x, max_y, max_z)
-        .may_reach_point(vec3(point), reach)
+    Extent3d::from_bounds(min_x, min_y, min_z, max_x, max_y, max_z).may_reach_point(vec3(point), reach)
 }
 
 /// Where the forward ray from `origin` along `direction` enters the box from `min` to `max`,
@@ -652,20 +509,10 @@ pub fn point_may_reach_box(min: [f64; 3], max: [f64; 3], point: [f64; 3], reach:
 /// at boxes nearest entry first and stop at one that starts beyond its nearest hit.
 /// Conservative on non-finite inputs (`Some(0.0)`).
 #[must_use]
-pub fn ray_box_entry(
-    min: [f64; 3],
-    max: [f64; 3],
-    origin: [f64; 3],
-    direction: [f64; 3],
-    tolerance: f64,
-) -> Option<f64> {
+pub fn ray_box_entry(min: [f64; 3], max: [f64; 3], origin: [f64; 3], direction: [f64; 3], tolerance: f64) -> Option<f64> {
     let [min_x, min_y, min_z] = min;
     let [max_x, max_y, max_z] = max;
-    Extent3d::from_bounds(min_x, min_y, min_z, max_x, max_y, max_z).ray_entry(
-        vec3(origin),
-        vec3(direction),
-        tolerance,
-    )
+    Extent3d::from_bounds(min_x, min_y, min_z, max_x, max_y, max_z).ray_entry(vec3(origin), vec3(direction), tolerance)
 }
 
 /// The axis-aligned box around the corners of the box `lo`..`hi` moved by `matrix`, through
@@ -675,11 +522,7 @@ pub fn ray_box_entry(
 /// # Errors
 /// [`Error::Argument`] for a matrix with a number not finite, a NaN bound (an empty box's
 /// too), or a corner of a non-empty box that is not finite or does not map to finite numbers.
-pub fn transformed_box(
-    matrix: &Matrix,
-    lo: [f64; 3],
-    hi: [f64; 3],
-) -> Result<([f64; 3], [f64; 3])> {
+pub fn transformed_box(matrix: &Matrix, lo: [f64; 3], hi: [f64; 3]) -> Result<([f64; 3], [f64; 3])> {
     if !finite(matrix.as_flattened()) || lo.iter().chain(&hi).any(|v| v.is_nan()) {
         return Err(Error::Argument);
     }
@@ -743,18 +586,10 @@ pub fn turn_between(from: [f64; 3], to: [f64; 3]) -> Option<([f64; 3], f64)> {
 ///
 /// # Errors
 /// [`crate::Error::Refused`] for a non-finite input, invalid chord or non-finite result.
-pub fn chord_coordinates(
-    point: solidcore_record::Vec2,
-    leading_x: f64,
-    trailing_x: f64,
-) -> Result<solidcore_record::Vec2> {
-    solidcore::prism::transform::chord_coordinates(
-        solidcore_convert::vec2(point),
-        leading_x,
-        trailing_x,
-    )
-    .map(solidcore_convert::record_vec2)
-    .map_err(crate::error::status)
+pub fn chord_coordinates(point: solidcore_record::Vec2, leading_x: f64, trailing_x: f64) -> Result<solidcore_record::Vec2> {
+    solidcore::prism::transform::chord_coordinates(solidcore_convert::vec2(point), leading_x, trailing_x)
+        .map(solidcore_convert::record_vec2)
+        .map_err(crate::error::status)
 }
 
 #[cfg(test)]
@@ -766,43 +601,25 @@ mod tests {
     fn cad_geom_refusals_read_as_ops_refusals() {
         assert_eq!(cad_geom::Refused.to_string(), Error::Argument.to_string());
         assert_eq!(translation([f64::NAN, 0.0, 0.0]), Err(Error::Argument));
-        assert_eq!(
-            translation_between([f64::MAX, 0.0, 0.0], [-f64::MAX, 0.0, 0.0]),
-            Err(Error::Argument)
-        );
+        assert_eq!(translation_between([f64::MAX, 0.0, 0.0], [-f64::MAX, 0.0, 0.0]), Err(Error::Argument));
         let big = [[f64::MAX; 4]; 4];
         assert_eq!(then(&big, &big), Err(Error::Argument));
     }
 
     #[test]
     fn direction_cosine_uses_unit_directions() {
-        assert_eq!(
-            direction_cosine([0.0, 0.0, 2.0], [0.0, 0.0, 3.0]),
-            Some(1.0)
-        );
-        assert_eq!(
-            direction_cosine([0.0, 0.0, 2.0], [0.0, 0.0, -1.0]),
-            Some(-1.0)
-        );
+        assert_eq!(direction_cosine([0.0, 0.0, 2.0], [0.0, 0.0, 3.0]), Some(1.0));
+        assert_eq!(direction_cosine([0.0, 0.0, 2.0], [0.0, 0.0, -1.0]), Some(-1.0));
         assert_eq!(direction_cosine([0.0; 3], [1.0, 0.0, 0.0]), None);
-        assert_eq!(
-            direction_cosine([f64::NAN, 0.0, 0.0], [1.0, 0.0, 0.0]),
-            None
-        );
+        assert_eq!(direction_cosine([f64::NAN, 0.0, 0.0], [1.0, 0.0, 0.0]), None);
     }
 
     /// A frame's axes along a direction: `y` keeps the part of `v` square to `d`, `x = y × d`;
     /// a `v` along `d` or a `d` of no length is refused.
     #[test]
     fn frame_axes_take_v_square_to_d_and_cross_them() {
-        assert_eq!(
-            frame_axes([0.0, 0.0, 2.0], [0.0, 3.0, 5.0]).unwrap(),
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
-        );
-        assert_eq!(
-            frame_axes([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]).unwrap(),
-            [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
-        );
+        assert_eq!(frame_axes([0.0, 0.0, 2.0], [0.0, 3.0, 5.0]).unwrap(), [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        assert_eq!(frame_axes([0.0, 0.0, -1.0], [0.0, 1.0, 0.0]).unwrap(), [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
         assert!(frame_axes([0.0, 0.0, 1.0], [0.0, 0.0, 3.0]).is_err());
         assert!(frame_axes([0.0, 0.0, 0.0], [0.0, 1.0, 0.0]).is_err());
     }
@@ -816,13 +633,7 @@ mod tests {
         // d along the unit u, its frame checked against u
         let check = |d: [f64; 3], u: [f64; 3], v: [f64; 3]| {
             let [x, y] = frame_axes(d, v).unwrap();
-            for (a, b, want) in [
-                (x, x, 1.0),
-                (y, y, 1.0),
-                (x, y, 0.0),
-                (x, u, 0.0),
-                (y, u, 0.0),
-            ] {
+            for (a, b, want) in [(x, x, 1.0), (y, y, 1.0), (x, y, 0.0), (x, u, 0.0), (y, u, 0.0)] {
                 assert!((dot(a, b) - want).abs() < 8.0 * f64::EPSILON, "{x:?} {y:?}");
             }
             // y along v's part square to d
@@ -845,43 +656,21 @@ mod tests {
     /// keeps its axes; parallel axes give `None`.
     #[test]
     fn plane_axes_tilted_by_rounding_come_back_square() {
-        assert_eq!(
-            axis_squared_axes([1.0, 0.0, 2e-15], [0.0, 1.0, -1e-15], 1e-12),
-            Some([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-        );
-        assert_eq!(
-            axis_squared_axes([0.6, 0.0, 0.8], [0.0, 1.0, 0.0], 1e-12),
-            Some([[0.6, 0.0, 0.8], [0.0, 1.0, 0.0]])
-        );
-        assert_eq!(
-            axis_squared_axes([1.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1e-12),
-            None
-        );
+        assert_eq!(axis_squared_axes([1.0, 0.0, 2e-15], [0.0, 1.0, -1e-15], 1e-12), Some([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]));
+        assert_eq!(axis_squared_axes([0.6, 0.0, 0.8], [0.0, 1.0, 0.0], 1e-12), Some([[0.6, 0.0, 0.8], [0.0, 1.0, 0.0]]));
+        assert_eq!(axis_squared_axes([1.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1e-12), None);
     }
 
     #[test]
     fn projection_motion_undoes_seen_before_applying_now() {
         let seen = translation([3.0, 4.0, 0.0]).unwrap();
-        let now = [
-            [0.0, 1.0, 0.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [10.0, 20.0, 0.0, 1.0],
-        ];
-        let motion = |seen: &Matrix, now: &Matrix| {
-            projection_motion(seen, now, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
-        };
+        let now = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [10.0, 20.0, 0.0, 1.0]];
+        let motion = |seen: &Matrix, now: &Matrix| projection_motion(seen, now, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let (a, b) = motion(&seen, &now).unwrap();
         // Old point (3,4) is the source origin. It now projects to (10,20).
         assert_eq!(a, [[0.0, -1.0], [1.0, 0.0]]);
         assert_eq!(b, [14.0, 17.0]);
-        assert_eq!(
-            [
-                a[0][0] * 3.0 + a[0][1] * 4.0 + b[0],
-                a[1][0] * 3.0 + a[1][1] * 4.0 + b[1]
-            ],
-            [10.0, 20.0]
-        );
+        assert_eq!([a[0][0] * 3.0 + a[0][1] * 4.0 + b[0], a[1][0] * 3.0 + a[1][1] * 4.0 + b[1]], [10.0, 20.0]);
         assert!(motion(&seen, &seen).is_none());
         let mut singular = seen;
         singular[0] = [0.0; 4];
@@ -893,19 +682,10 @@ mod tests {
 
     #[test]
     fn a_direction_takes_the_sense_of_another_and_none_without_length() {
-        assert_eq!(
-            same_sense([0.0, -2.0, 0.0], [0.1, 1.0, 0.0]),
-            Some([0.0, 2.0, 0.0])
-        );
-        assert_eq!(
-            same_sense([0.0, 2.0, 0.0], [0.1, 1.0, 0.0]),
-            Some([0.0, 2.0, 0.0])
-        );
+        assert_eq!(same_sense([0.0, -2.0, 0.0], [0.1, 1.0, 0.0]), Some([0.0, 2.0, 0.0]));
+        assert_eq!(same_sense([0.0, 2.0, 0.0], [0.1, 1.0, 0.0]), Some([0.0, 2.0, 0.0]));
         // Not parallel at all: still the sense of the nearer half.
-        assert_eq!(
-            same_sense([1.0, -1.0, 0.0], [0.0, 1.0, 0.0]),
-            Some([-1.0, 1.0, 0.0])
-        );
+        assert_eq!(same_sense([1.0, -1.0, 0.0], [0.0, 1.0, 0.0]), Some([-1.0, 1.0, 0.0]));
         assert_eq!(same_sense([0.0; 3], [0.0, 1.0, 0.0]), None);
         assert_eq!(same_sense([0.0, 1.0, 0.0], [0.0; 3]), None);
         assert_eq!(same_sense([f64::NAN, 1.0, 0.0], [0.0, 1.0, 0.0]), None);
@@ -916,10 +696,7 @@ mod tests {
         let (axis, angle) = turn_between([1.0, 0.0, 0.0], [0.0, 2.0, 0.0]).unwrap();
         assert_eq!(axis, [0.0, 0.0, 1.0]);
         assert!((angle - std::f64::consts::FRAC_PI_2).abs() < 1e-15);
-        assert_eq!(
-            turn_between([0.0, 3.0, 0.0], [0.0, 1.0, 0.0]),
-            Some(([0.0, 0.0, -1.0], 0.0))
-        );
+        assert_eq!(turn_between([0.0, 3.0, 0.0], [0.0, 1.0, 0.0]), Some(([0.0, 0.0, -1.0], 0.0)));
         // Opposite off the axes, with rounding noise: a half turn about an axis square to `from`.
         let from = [0.36, 0.48, 0.8];
         let to = [-0.36, -0.48, -0.800_000_000_000_000_2];
@@ -927,10 +704,7 @@ mod tests {
         assert!((angle - std::f64::consts::PI).abs() < 1e-7, "{angle}");
         let along = axis[0] * from[0] + axis[1] * from[1] + axis[2] * from[2];
         let squared = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
-        assert!(
-            along.abs() < 1e-12 && (squared - 1.0).abs() < 1e-12,
-            "{axis:?}"
-        );
+        assert!(along.abs() < 1e-12 && (squared - 1.0).abs() < 1e-12, "{axis:?}");
         assert_eq!(turn_between([0.0; 3], [0.0, 1.0, 0.0]), None);
         assert_eq!(turn_between([0.0, 1.0, 0.0], [f64::NAN, 0.0, 0.0]), None);
     }
@@ -938,18 +712,9 @@ mod tests {
     #[test]
     fn signed_unit_angle_keeps_the_axis_order_and_half_turn_direction() {
         let (normal, start, end) = ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
-        assert_eq!(
-            signed_unit_angle(normal, start, end).unwrap(),
-            std::f64::consts::FRAC_PI_2
-        );
-        assert_eq!(
-            signed_unit_angle(normal, end, start).unwrap(),
-            -std::f64::consts::FRAC_PI_2
-        );
-        assert_eq!(
-            signed_unit_angle(normal, start, [-1.0, -5e-13, 0.0]).unwrap(),
-            std::f64::consts::PI
-        );
+        assert_eq!(signed_unit_angle(normal, start, end).unwrap(), std::f64::consts::FRAC_PI_2);
+        assert_eq!(signed_unit_angle(normal, end, start).unwrap(), -std::f64::consts::FRAC_PI_2);
+        assert_eq!(signed_unit_angle(normal, start, [-1.0, -5e-13, 0.0]).unwrap(), std::f64::consts::PI);
         assert_eq!(
             signed_unit_angle(start, normal, start),
             Err(Error::Refused {
@@ -960,19 +725,9 @@ mod tests {
     }
 
     /// The mirror in the plane y = 0.
-    const MIRROR_Y: Matrix = [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, -1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
+    const MIRROR_Y: Matrix = [[1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
-    const IDENTITY: Matrix = [
-        [1.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
+    const IDENTITY: Matrix = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
     /// `p` under `m`, in the row-vector convention.
     fn apply(m: &Matrix, p: [f64; 3]) -> [f64; 3] {
@@ -990,14 +745,8 @@ mod tests {
     #[test]
     fn a_box_reaches_its_own_length_along_its_own_axis() {
         let (lo, hi) = ([0.0, 0.0, 0.0], [4.0, 2.0, 1.0]);
-        assert_eq!(
-            extent_along(lo, hi, &IDENTITY, [1.0, 0.0, 0.0]).unwrap(),
-            4.0
-        );
-        assert_eq!(
-            extent_along(lo, hi, &IDENTITY, [0.0, 5.0, 0.0]).unwrap(),
-            2.0
-        );
+        assert_eq!(extent_along(lo, hi, &IDENTITY, [1.0, 0.0, 0.0]).unwrap(), 4.0);
+        assert_eq!(extent_along(lo, hi, &IDENTITY, [0.0, 5.0, 0.0]).unwrap(), 2.0);
         assert!(along_own_axes(&IDENTITY, [0.0, 0.0, -3.0]).unwrap());
         // a move does not change how far it reaches
         let moved = translation([7.0, -3.0, 2.0]).unwrap();
@@ -1024,38 +773,13 @@ mod tests {
             Error::Refused { reason, .. } => reason,
             _ => "other",
         };
-        let flat: Matrix = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
-        assert_eq!(
-            refusal(extent_along(lo, hi, &IDENTITY, [0.0; 3]).unwrap_err()),
-            REFUSED_ZERO_AXIS
-        );
-        assert_eq!(
-            refusal(along_own_axes(&IDENTITY, [0.0; 3]).unwrap_err()),
-            REFUSED_ZERO_AXIS
-        );
-        assert_eq!(
-            refusal(extent_along(lo, hi, &flat, [1.0, 0.0, 0.0]).unwrap_err()),
-            REFUSED_FLAT_MAP
-        );
-        assert_eq!(
-            refusal(along_own_axes(&flat, [1.0, 0.0, 0.0]).unwrap_err()),
-            REFUSED_FLAT_MAP
-        );
-        assert_eq!(
-            refusal(extent_along(lo, hi, &IDENTITY, [f64::NAN, 0.0, 1.0]).unwrap_err()),
-            REFUSED_NOT_FINITE
-        );
-        assert_eq!(
-            refusal(
-                extent_along([f64::NAN, 0.0, 0.0], hi, &IDENTITY, [1.0, 0.0, 0.0]).unwrap_err()
-            ),
-            REFUSED_NOT_FINITE
-        );
+        let flat: Matrix = [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+        assert_eq!(refusal(extent_along(lo, hi, &IDENTITY, [0.0; 3]).unwrap_err()), REFUSED_ZERO_AXIS);
+        assert_eq!(refusal(along_own_axes(&IDENTITY, [0.0; 3]).unwrap_err()), REFUSED_ZERO_AXIS);
+        assert_eq!(refusal(extent_along(lo, hi, &flat, [1.0, 0.0, 0.0]).unwrap_err()), REFUSED_FLAT_MAP);
+        assert_eq!(refusal(along_own_axes(&flat, [1.0, 0.0, 0.0]).unwrap_err()), REFUSED_FLAT_MAP);
+        assert_eq!(refusal(extent_along(lo, hi, &IDENTITY, [f64::NAN, 0.0, 1.0]).unwrap_err()), REFUSED_NOT_FINITE);
+        assert_eq!(refusal(extent_along([f64::NAN, 0.0, 0.0], hi, &IDENTITY, [1.0, 0.0, 0.0]).unwrap_err()), REFUSED_NOT_FINITE);
         let mut bad = IDENTITY;
         bad[3][0] = f64::INFINITY;
         assert!(along_own_axes(&bad, [1.0, 0.0, 0.0]).is_err());
@@ -1064,19 +788,9 @@ mod tests {
     #[test]
     fn a_plane_square_to_the_axis_gives_its_offset_and_one_that_is_not_gives_none() {
         let z = [0.0, 0.0, 1.0];
-        let at = |m: &Matrix, origin, normal, axis| {
-            square_plane_offset(m, origin, normal, axis).unwrap()
-        };
+        let at = |m: &Matrix, origin, normal, axis| square_plane_offset(m, origin, normal, axis).unwrap();
         // a face at z = 3 with a normal along z, any length of axis
-        assert_eq!(
-            at(
-                &IDENTITY,
-                [1.0, 1.0, 3.0],
-                [0.0, 0.0, -2.0],
-                [0.0, 0.0, 4.0]
-            ),
-            Some(3.0)
-        );
+        assert_eq!(at(&IDENTITY, [1.0, 1.0, 3.0], [0.0, 0.0, -2.0], [0.0, 0.0, 4.0]), Some(3.0));
         // sideways to the axis: not square
         assert_eq!(at(&IDENTITY, [0.0; 3], [1.0, 0.0, 0.0], z), None);
         assert_eq!(at(&IDENTITY, [0.0; 3], [0.0, 1.0, 1.0], z), None);
@@ -1097,68 +811,31 @@ mod tests {
 
     #[test]
     fn a_line_uses_the_frames_inverse_and_only_its_point_is_translated() {
-        let frame = [
-            [0.0, 1.0, 0.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [10.0, 20.0, 30.0, 1.0],
-        ];
+        let frame = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [10.0, 20.0, 30.0, 1.0]];
         let origin = [8.0, 21.0, 33.0];
         let direction = [-5.0, 4.0, 6.0];
-        assert_eq!(
-            line_in_frame(&IDENTITY, origin, direction).unwrap(),
-            (origin, direction)
-        );
-        assert_eq!(
-            line_in_frame(&frame, origin, direction).unwrap(),
-            ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0])
-        );
-        assert_eq!(
-            line_in_frame(&[[0.0; 4]; 4], origin, direction),
-            Err(Error::Argument)
-        );
+        assert_eq!(line_in_frame(&IDENTITY, origin, direction).unwrap(), (origin, direction));
+        assert_eq!(line_in_frame(&frame, origin, direction).unwrap(), ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]));
+        assert_eq!(line_in_frame(&[[0.0; 4]; 4], origin, direction), Err(Error::Argument));
     }
 
     #[test]
     fn a_placed_axis_is_oriented_in_world_before_entering_the_author_frame() {
-        let source = [
-            [0.0, 1.0, 0.0, 0.0],
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [10.0, 20.0, 30.0, 1.0],
-        ];
-        let target_inverse = [
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, -1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [8.0, 21.0, -33.0, 1.0],
-        ];
+        let source = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [10.0, 20.0, 30.0, 1.0]];
+        let target_inverse = [[-1.0, 0.0, 0.0, 0.0], [0.0, -1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [8.0, 21.0, -33.0, 1.0]];
         let point = [1.0, 2.0, 3.0];
         for direction in [[-4.0, 0.0, 0.0], [4.0, 0.0, 0.0]] {
-            assert_eq!(
-                placed_axis(&source, &target_inverse, point, direction).unwrap(),
-                ([0.0; 3], [0.0, -1.0, 0.0])
-            );
+            assert_eq!(placed_axis(&source, &target_inverse, point, direction).unwrap(), ([0.0; 3], [0.0, -1.0, 0.0]));
         }
-        assert_eq!(
-            placed_axis(&source, &target_inverse, point, [0.0; 3]),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            placed_axis(&source, &target_inverse, [f64::NAN; 3], [1.0; 3]),
-            Err(Error::Argument)
-        );
+        assert_eq!(placed_axis(&source, &target_inverse, point, [0.0; 3]), Err(Error::Argument));
+        assert_eq!(placed_axis(&source, &target_inverse, [f64::NAN; 3], [1.0; 3]), Err(Error::Argument));
     }
 
     #[test]
     fn a_mirror_in_y_0_is_the_mirror_matrix_and_twice_is_the_identity() {
         assert_eq!(reflection([0.0; 3], [0.0, 1.0, 0.0]).unwrap(), MIRROR_Y);
         // any length of an axis normal, any origin on its plane's side: exact
-        for (origin, normal) in [
-            ([3.0, 5.0, -2.0], [0.0, 4.0, 0.0]),
-            ([1.0, 2.0, 7.5], [0.0, 0.0, -1.0]),
-            ([-6.0, 0.0, 1.0], [2.0, 0.0, 0.0]),
-        ] {
+        for (origin, normal) in [([3.0, 5.0, -2.0], [0.0, 4.0, 0.0]), ([1.0, 2.0, 7.5], [0.0, 0.0, -1.0]), ([-6.0, 0.0, 1.0], [2.0, 0.0, 0.0])] {
             let m = reflection(origin, normal).unwrap();
             assert!(regular(&m));
             assert_eq!(then(&m, &m).unwrap(), IDENTITY);
@@ -1175,26 +852,16 @@ mod tests {
         let about_pivot = rotation(pivot, [0.0, 0.0, 1.0], q).unwrap();
         for p in [[1.0, 0.5, 0.5], [-3.0, 2.0, 7.0]] {
             let turned = apply(&about_origin, p);
-            assert!(near(
-                [turned[0] + d[0], turned[1] + d[1], turned[2] + d[2]],
-                apply(&about_pivot, p),
-                1e-12
-            ));
+            assert!(near([turned[0] + d[0], turned[1] + d[1], turned[2] + d[2]], apply(&about_pivot, p), 1e-12));
         }
         assert_eq!(pivot_displacement(&IDENTITY, pivot).unwrap(), [0.0; 3]);
-        assert_eq!(
-            pivot_displacement(&about_origin, [f64::NAN, 0.0, 0.0]),
-            Err(Error::Argument)
-        );
+        assert_eq!(pivot_displacement(&about_origin, [f64::NAN, 0.0, 0.0]), Err(Error::Argument));
     }
 
     #[test]
     fn transformed_box_holds_the_moved_box_and_refuses_numbers_not_finite() {
-        let turn = then(
-            &rotation([0.0; 3], [0.0, 0.0, 1.0], std::f64::consts::FRAC_PI_2).unwrap(),
-            &translation([10.0, 20.0, 30.0]).unwrap(),
-        )
-        .unwrap();
+        let turn =
+            then(&rotation([0.0; 3], [0.0, 0.0, 1.0], std::f64::consts::FRAC_PI_2).unwrap(), &translation([10.0, 20.0, 30.0]).unwrap()).unwrap();
         let (lo, hi) = transformed_box(&turn, [0.0; 3], [1.0, 2.0, 3.0]).unwrap();
         assert!(near(lo, [8.0, 20.0, 30.0], 1e-12) && near(hi, [10.0, 21.0, 33.0], 1e-12));
         let empty = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -1241,19 +908,11 @@ mod tests {
         let turn = rotation([1.0, 2.0, 3.0], [1.0, -2.0, 2.0], 0.7).unwrap();
         let map = then(&turn, &translation([4.0, -5.0, 6.0]).unwrap()).unwrap();
         let size = map.iter().flatten().fold(1.0_f64, |a, x| a.max(x.abs()));
-        for m in [
-            map,
-            then(&map, &scaling([-1.0, 0.5, 2.0], 2.5).unwrap()).unwrap(),
-            reflection([0.5, -1.0, 3.0], [1.0, 1.0, 1.0]).unwrap(),
-        ] {
+        for m in [map, then(&map, &scaling([-1.0, 0.5, 2.0], 2.5).unwrap()).unwrap(), reflection([0.5, -1.0, 3.0], [1.0, 1.0, 1.0]).unwrap()] {
             let inv = inverse(&m).unwrap();
             assert!(regular(&inv));
             for back in [then(&m, &inv).unwrap(), then(&inv, &m).unwrap()] {
-                let off = back
-                    .iter()
-                    .flatten()
-                    .zip(IDENTITY.iter().flatten())
-                    .fold(0.0_f64, |a, (x, y)| a.max((x - y).abs()));
+                let off = back.iter().flatten().zip(IDENTITY.iter().flatten()).fold(0.0_f64, |a, (x, y)| a.max((x - y).abs()));
                 assert!(off <= 1e-15 * size * 4.0, "{back:?}");
             }
         }
@@ -1271,19 +930,13 @@ mod tests {
     fn numbers_not_finite_or_of_no_size_are_refused() {
         assert_eq!(translation([f64::NAN, 0.0, 0.0]), Err(Error::Argument));
         assert_eq!(rotation([0.0; 3], [0.0; 3], 1.0), Err(Error::Argument));
-        assert_eq!(
-            rotation([0.0; 3], [0.0, 0.0, 1.0], f64::INFINITY),
-            Err(Error::Argument)
-        );
+        assert_eq!(rotation([0.0; 3], [0.0, 0.0, 1.0], f64::INFINITY), Err(Error::Argument));
         assert_eq!(scaling([0.0; 3], 0.0), Err(Error::Argument));
         assert_eq!(scaling([0.0; 3], -1.0), Err(Error::Argument));
         assert_eq!(scaling([0.0; 3], f64::NAN), Err(Error::Argument));
         assert_eq!(scaling([f64::NAN, 0.0, 0.0], 2.0), Err(Error::Argument));
         assert_eq!(reflection([0.0; 3], [0.0; 3]), Err(Error::Argument));
-        assert_eq!(
-            reflection([0.0, f64::NAN, 0.0], [0.0, 1.0, 0.0]),
-            Err(Error::Argument)
-        );
+        assert_eq!(reflection([0.0, f64::NAN, 0.0], [0.0, 1.0, 0.0]), Err(Error::Argument));
         // a stack whose numbers overflow
         let far = translation([1e308, 0.0, 0.0]).unwrap();
         assert_eq!(then(&far, &far), Err(Error::Argument));
@@ -1301,23 +954,11 @@ mod tests {
     /// stretches it; corners on one line give none.
     #[test]
     fn rect_of_aspect_follows_its_bottom_edge_and_its_shape_or_top_corner() {
-        assert_eq!(
-            rect_of_aspect([0.0, 0.0], [40.0, 0.0], None, 0.5),
-            Some([[0.0, 0.0], [40.0, 0.0], [40.0, 20.0], [0.0, 20.0]])
-        );
-        assert_eq!(
-            rect_of_aspect([0.0, 0.0], [40.0, 0.0], Some([0.0, 30.0]), 0.5),
-            Some([[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]])
-        );
+        assert_eq!(rect_of_aspect([0.0, 0.0], [40.0, 0.0], None, 0.5), Some([[0.0, 0.0], [40.0, 0.0], [40.0, 20.0], [0.0, 20.0]]));
+        assert_eq!(rect_of_aspect([0.0, 0.0], [40.0, 0.0], Some([0.0, 30.0]), 0.5), Some([[0.0, 0.0], [40.0, 0.0], [40.0, 30.0], [0.0, 30.0]]));
         assert_eq!(rect_of_aspect([0.0, 0.0], [0.0, 0.0], None, 0.5), None);
-        assert_eq!(
-            rect_of_aspect([0.0, 0.0], [40.0, 0.0], Some([20.0, 0.0]), 0.5),
-            None
-        );
-        assert_eq!(
-            rect_of_aspect([f64::NAN, 0.0], [40.0, 0.0], None, 0.5),
-            None
-        );
+        assert_eq!(rect_of_aspect([0.0, 0.0], [40.0, 0.0], Some([20.0, 0.0]), 0.5), None);
+        assert_eq!(rect_of_aspect([f64::NAN, 0.0], [40.0, 0.0], None, 0.5), None);
     }
 
     /// A 2:1 picture on a 40 mm edge in the XZ plane fits a frame 20 mm high, and one 30 mm high
@@ -1325,42 +966,22 @@ mod tests {
     #[test]
     fn fit_aspect_fits_a_frame_of_its_shape_and_a_taller_one_stretches_it() {
         let (bl, br) = ([0.0, 0.0, 0.0], [40.0, 0.0, 0.0]);
-        assert_eq!(
-            fit_aspect(bl, br, [0.0, 0.0, 20.0], 0.5),
-            Some((40.0, false))
-        );
-        assert_eq!(
-            fit_aspect(bl, br, [0.0, 0.0, 30.0], 0.5),
-            Some((40.0, true))
-        );
+        assert_eq!(fit_aspect(bl, br, [0.0, 0.0, 20.0], 0.5), Some((40.0, false)));
+        assert_eq!(fit_aspect(bl, br, [0.0, 0.0, 30.0], 0.5), Some((40.0, true)));
         assert_eq!(fit_aspect(bl, br, [20.0, 0.0, 0.0], 0.5), None);
     }
 
     /// A 10 mm square at z = 5 lifted 0.2 mm: the front 0.2 mm above, the back 0.2 mm below.
     #[test]
     fn an_offset_quad_lies_either_side_of_its_plane() {
-        let square = [
-            [0.0, 0.0, 5.0],
-            [10.0, 0.0, 5.0],
-            [10.0, 10.0, 5.0],
-            [0.0, 10.0, 5.0],
-        ];
+        let square = [[0.0, 0.0, 5.0], [10.0, 0.0, 5.0], [10.0, 10.0, 5.0], [0.0, 10.0, 5.0]];
         let (n, front, back) = offset_quad(square, 0.2).unwrap();
         assert_eq!(n, [0.0, 0.0, 1.0]);
-        assert!(front
-            .iter()
-            .zip(square)
-            .all(|(f, s)| near(*f, [s[0], s[1], 5.2], 1e-12)));
-        assert!(back
-            .iter()
-            .zip(square)
-            .all(|(b, s)| near(*b, [s[0], s[1], 4.8], 1e-12)));
+        assert!(front.iter().zip(square).all(|(f, s)| near(*f, [s[0], s[1], 5.2], 1e-12)));
+        assert!(back.iter().zip(square).all(|(b, s)| near(*b, [s[0], s[1], 4.8], 1e-12)));
         assert_eq!(offset_quad([[1.0, 1.0, 1.0]; 4], 0.2), None);
         assert_eq!(offset_quad(square, f64::NAN), None);
-        assert_eq!(
-            parallelogram_point([1.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 2.0, 0.0], 0.5, 0.25),
-            [3.0, 0.5, 0.0]
-        );
+        assert_eq!(parallelogram_point([1.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 2.0, 0.0], 0.5, 0.25), [3.0, 0.5, 0.0]);
         let moved = translation([1.0, 2.0, 3.0]).unwrap();
         assert_eq!(apply_point(&moved, [1.0, 1.0, 1.0]), [2.0, 3.0, 4.0]);
     }
@@ -1368,40 +989,19 @@ mod tests {
     #[test]
     fn span_along_takes_the_box_corners_either_way_round_and_refuses_what_is_not_finite() {
         let (o, d) = ([1.0, 1.0, 1.0], [1.0, 2.0, 2.0]);
-        assert_eq!(
-            span_along([-1.0, 0.0, 2.0], [3.0, 5.0, 4.0], o, d),
-            Ok([-2.0, 16.0])
-        );
-        assert_eq!(
-            span_along([3.0, 5.0, 4.0], [-1.0, 0.0, 2.0], o, d),
-            Ok([-2.0, 16.0])
-        );
-        assert_eq!(
-            span_along([0.0; 3], [1.0; 3], o, [0.0, f64::NAN, 1.0]),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            span_along([0.0; 3], [f64::INFINITY; 3], o, d),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            span_along([0.0; 3], [f64::MAX; 3], o, d),
-            Err(Error::Argument)
-        );
+        assert_eq!(span_along([-1.0, 0.0, 2.0], [3.0, 5.0, 4.0], o, d), Ok([-2.0, 16.0]));
+        assert_eq!(span_along([3.0, 5.0, 4.0], [-1.0, 0.0, 2.0], o, d), Ok([-2.0, 16.0]));
+        assert_eq!(span_along([0.0; 3], [1.0; 3], o, [0.0, f64::NAN, 1.0]), Err(Error::Argument));
+        assert_eq!(span_along([0.0; 3], [f64::INFINITY; 3], o, d), Err(Error::Argument));
+        assert_eq!(span_along([0.0; 3], [f64::MAX; 3], o, d), Err(Error::Argument));
     }
 
     /// An axis comes out unit and pointing its largest component positive, whichever way it
     /// was given; a direction too short or not finite has none.
     #[test]
     fn unit_axis_direction_is_unit_and_oriented() {
-        assert_eq!(
-            unit_axis_direction([0.0, -2.0, 0.0], 1e-9),
-            Some([0.0, 1.0, 0.0])
-        );
-        assert_eq!(
-            unit_axis_direction([0.0, 0.0, 4.0], 1e-9),
-            Some([0.0, 0.0, 1.0])
-        );
+        assert_eq!(unit_axis_direction([0.0, -2.0, 0.0], 1e-9), Some([0.0, 1.0, 0.0]));
+        assert_eq!(unit_axis_direction([0.0, 0.0, 4.0], 1e-9), Some([0.0, 0.0, 1.0]));
         let d = unit_axis_direction([-3.0, 4.0, 0.0], 1e-9).unwrap_or([0.0; 3]);
         assert!(near(d, [-0.6, 0.8, 0.0], 1e-15), "{d:?}");
         assert_eq!(unit_axis_direction([0.0; 3], 1e-9), None);
@@ -1413,42 +1013,12 @@ mod tests {
     #[test]
     fn ray_meets_box_handles_hits_misses_and_non_finite_inputs() {
         let (min, max) = ([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
-        assert!(ray_meets_box(
-            min,
-            max,
-            [5.0, 5.0, 50.0],
-            [0.0, 0.0, -1.0],
-            1e-6
-        ));
-        assert!(ray_meets_box(
-            min,
-            max,
-            [5.0, 5.0, 5.0],
-            [1.0, 0.0, 0.0],
-            1e-6
-        ));
-        assert!(!ray_meets_box(
-            min,
-            max,
-            [5.0, 5.0, 50.0],
-            [0.0, 0.0, 1.0],
-            1e-6
-        ));
-        assert!(!ray_meets_box(
-            min,
-            max,
-            [25.0, 5.0, 50.0],
-            [0.0, 0.0, -1.0],
-            1e-6
-        ));
+        assert!(ray_meets_box(min, max, [5.0, 5.0, 50.0], [0.0, 0.0, -1.0], 1e-6));
+        assert!(ray_meets_box(min, max, [5.0, 5.0, 5.0], [1.0, 0.0, 0.0], 1e-6));
+        assert!(!ray_meets_box(min, max, [5.0, 5.0, 50.0], [0.0, 0.0, 1.0], 1e-6));
+        assert!(!ray_meets_box(min, max, [25.0, 5.0, 50.0], [0.0, 0.0, -1.0], 1e-6));
         let nan_min = [f64::NAN, 0.0, 0.0];
-        assert!(ray_meets_box(
-            nan_min,
-            max,
-            [5.0, 5.0, 50.0],
-            [0.0, 0.0, -1.0],
-            1e-6
-        ));
+        assert!(ray_meets_box(nan_min, max, [5.0, 5.0, 50.0], [0.0, 0.0, -1.0], 1e-6));
     }
 
     /// The entry is the kernel's: the distance to the padded box (pad 1e-4 here), 0 from
@@ -1457,32 +1027,11 @@ mod tests {
     fn ray_box_entry_is_the_distance_to_the_padded_box() {
         let (min, max) = ([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
         let entry = ray_box_entry(min, max, [5.0, 5.0, 50.0], [0.0, 0.0, -3.0], 1e-6);
-        assert!(
-            entry.is_some_and(|t| (t - (40.0 - 1e-4)).abs() < 1e-9),
-            "{entry:?}"
-        );
-        assert_eq!(
-            ray_box_entry(min, max, [5.0, 5.0, 5.0], [1.0, 0.0, 0.0], 1e-6),
-            Some(0.0)
-        );
-        assert_eq!(
-            ray_box_entry(min, max, [5.0, 5.0, 50.0], [0.0, 0.0, 1.0], 1e-6),
-            None
-        );
-        assert_eq!(
-            ray_box_entry(min, max, [25.0, 5.0, 50.0], [0.0, 0.0, -1.0], 1e-6),
-            None
-        );
-        assert_eq!(
-            ray_box_entry(
-                [f64::NAN, 0.0, 0.0],
-                max,
-                [5.0, 5.0, 50.0],
-                [0.0, 0.0, -1.0],
-                1e-6
-            ),
-            Some(0.0)
-        );
+        assert!(entry.is_some_and(|t| (t - (40.0 - 1e-4)).abs() < 1e-9), "{entry:?}");
+        assert_eq!(ray_box_entry(min, max, [5.0, 5.0, 5.0], [1.0, 0.0, 0.0], 1e-6), Some(0.0));
+        assert_eq!(ray_box_entry(min, max, [5.0, 5.0, 50.0], [0.0, 0.0, 1.0], 1e-6), None);
+        assert_eq!(ray_box_entry(min, max, [25.0, 5.0, 50.0], [0.0, 0.0, -1.0], 1e-6), None);
+        assert_eq!(ray_box_entry([f64::NAN, 0.0, 0.0], max, [5.0, 5.0, 50.0], [0.0, 0.0, -1.0], 1e-6), Some(0.0));
     }
 
     /// The box test is the kernel's ([`Extent3d::may_reach_point`], tested there), on the box

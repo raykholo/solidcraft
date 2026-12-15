@@ -25,14 +25,7 @@ pub struct Jet {
 
 impl Jet {
     fn kernel(self) -> SurfaceJet {
-        SurfaceJet {
-            point: self.point,
-            du: self.du,
-            dv: self.dv,
-            duu: self.duu,
-            duv: self.duv,
-            dvv: self.dvv,
-        }
+        SurfaceJet { point: self.point, du: self.du, dv: self.dv, duu: self.duu, duv: self.duv, dvv: self.dvv }
     }
 }
 
@@ -65,8 +58,7 @@ impl Target {
 
 /// Continue a quadratic control row.
 pub fn quadratic_extension(point: Vec3, inward: Vec3, second: Vec3) -> solidcore::Result<Vec3> {
-    kernel::quadratic_extension(vec3(point), vec3(inward), vec3(second))
-        .map(solidcore_convert::record_vec3)
+    kernel::quadratic_extension(vec3(point), vec3(inward), vec3(second)).map(solidcore_convert::record_vec3)
 }
 
 /// Whether the exact original target station is already within its retention band.
@@ -75,22 +67,12 @@ pub fn retain_station(point: Vec3, target: Vec3, position_tolerance: f64) -> boo
 }
 
 /// Search one bounded periodic interval, preserving the application's callback errors.
-pub fn closest<T, E>(
-    point: Vec3,
-    interval: [f64; 2],
-    at: impl Fn(f64) -> Result<T, E>,
-    position: impl Fn(&T) -> Vec3,
-) -> Result<T, E> {
+pub fn closest<T, E>(point: Vec3, interval: [f64; 2], at: impl Fn(f64) -> Result<T, E>, position: impl Fn(&T) -> Vec3) -> Result<T, E> {
     kernel::closest(vec3(point), interval, at, |target| vec3(position(target)))
 }
 
 /// Measure position, tangent angle, and curvature residuals in the kernel.
-pub fn residual(
-    jet: Jet,
-    target: Target,
-    order: usize,
-    diagonal: f64,
-) -> solidcore::Result<[f64; 3]> {
+pub fn residual(jet: Jet, target: Target, order: usize, diagonal: f64) -> solidcore::Result<[f64; 3]> {
     kernel::residual(jet.kernel(), target.kernel(), order, diagonal)
 }
 
@@ -113,13 +95,5 @@ pub fn step(
         };
         (station, target, original.kernel(), current.kernel())
     });
-    kernel::step(
-        samples,
-        response,
-        mirror,
-        order,
-        curvature_tolerance,
-        diagonal,
-    )
-    .map(|delta| record_list(&delta))
+    kernel::step(samples, response, mirror, order, curvature_tolerance, diagonal).map(|delta| record_list(&delta))
 }

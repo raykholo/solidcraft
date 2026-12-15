@@ -86,7 +86,7 @@ pub fn surface(s: &Surface) -> Result<()> {
     k::surface(&solidcore_convert::surface(s)?).map_err(Invalid)
 }
 
-pub use solidcore::eval::agreement::{Mismatch, Problem, Record, AREA_SAMPLES};
+pub use solidcore::eval::agreement::{AREA_SAMPLES, Mismatch, Problem, Record};
 
 /// Two faces of a sheet that face different ways: the first edge (in record order) between two
 /// faces of open shells that both run along it the same way in their sides' walks, ascending.
@@ -103,11 +103,7 @@ pub fn faces_facing_apart(b: &Brep) -> Option<[u32; 2]> {
         let Shell::Faces { faces, .. } = shell else {
             continue;
         };
-        let listed = b
-            .regions
-            .iter()
-            .filter(|g| g.shells.iter().any(|&x| x as usize == i))
-            .count();
+        let listed = b.regions.iter().filter(|g| g.shells.iter().any(|&x| x as usize == i)).count();
         if listed != 1 {
             continue;
         }
@@ -117,12 +113,7 @@ pub fn faces_facing_apart(b: &Brep) -> Option<[u32; 2]> {
             }
         }
     }
-    let along = |u: &solidcore_record::brep::EdgeUseRef| {
-        side.get(u.face as usize)
-            .copied()
-            .flatten()
-            .map(|forward| u.upper != forward)
-    };
+    let along = |u: &solidcore_record::brep::EdgeUseRef| side.get(u.face as usize).copied().flatten().map(|forward| u.upper != forward);
     b.edges.iter().find_map(|e| match e.uses.as_slice() {
         [x, y] if x.face != y.face => {
             let (a, z) = (along(x)?, along(y)?);
@@ -164,24 +155,15 @@ fn with_view<T>(
     f: impl FnOnce(&solidcore::eval::agreement::View<'_>) -> std::result::Result<T, Mismatch>,
 ) -> std::result::Result<T, Mismatch> {
     use solidcore::eval::agreement as a;
-    let unconvertible = |record: Record, e: Invalid| Mismatch {
-        record,
-        problem: Problem::Unevaluable(e.to_string()),
-    };
+    let unconvertible = |record: Record, e: Invalid| Mismatch { record, problem: Problem::Unevaluable(e.to_string()) };
     let index = |i: usize| u32::try_from(i).unwrap_or(u32::MAX);
     let mut curves = Vec::new();
     for (i, e) in b.edges.iter().enumerate() {
-        curves.push(
-            solidcore_convert::curve(e.parameters())
-                .map_err(|err| unconvertible(Record::Edge(index(i)), err))?,
-        );
+        curves.push(solidcore_convert::curve(e.parameters()).map_err(|err| unconvertible(Record::Edge(index(i)), err))?);
     }
     let mut surfaces = Vec::new();
     for (i, f) in b.faces.iter().enumerate() {
-        surfaces.push(
-            solidcore_convert::surface(f.parameters())
-                .map_err(|err| unconvertible(Record::Face(index(i)), err))?,
-        );
+        surfaces.push(solidcore_convert::surface(f.parameters()).map_err(|err| unconvertible(Record::Face(index(i)), err))?);
     }
     let pcurves: Vec<Vec<Vec<solidcore::eval::Curve2>>> = b
         .faces
@@ -190,34 +172,15 @@ fn with_view<T>(
             f.loops
                 .iter()
                 .map(|l| match l {
-                    solidcore_record::brep::Loop::Edges { edges } => edges
-                        .iter()
-                        .map(|u| solidcore_convert::curve2(&u.pcurve))
-                        .collect(),
+                    solidcore_record::brep::Loop::Edges { edges } => edges.iter().map(|u| solidcore_convert::curve2(&u.pcurve)).collect(),
                     solidcore_record::brep::Loop::Vertex { .. } => Vec::new(),
                 })
                 .collect()
         })
         .collect();
-    let edges: Vec<a::Edge<'_>> = b
-        .edges
-        .iter()
-        .zip(&curves)
-        .map(|(e, curve)| a::Edge {
-            curve,
-            interval: e.interval,
-            vertices: e.vertices,
-            tolerance: e.tolerance,
-        })
-        .collect();
-    let vertices: Vec<a::Vertex> = b
-        .vertices
-        .iter()
-        .map(|v| a::Vertex {
-            point: v.point,
-            tolerance: v.tolerance,
-        })
-        .collect();
+    let edges: Vec<a::Edge<'_>> =
+        b.edges.iter().zip(&curves).map(|(e, curve)| a::Edge { curve, interval: e.interval, vertices: e.vertices, tolerance: e.tolerance }).collect();
+    let vertices: Vec<a::Vertex> = b.vertices.iter().map(|v| a::Vertex { point: v.point, tolerance: v.tolerance }).collect();
     let faces: Vec<a::Face<'_>> = b
         .faces
         .iter()
@@ -231,24 +194,12 @@ fn with_view<T>(
                 .zip(pcs)
                 .map(|(l, pcs)| match l {
                     solidcore_record::brep::Loop::Vertex { vertex } => a::Loop::Vertex(*vertex),
-                    solidcore_record::brep::Loop::Edges { edges } => a::Loop::Edges(
-                        edges
-                            .iter()
-                            .zip(pcs)
-                            .map(|(u, pcurve)| a::Use {
-                                edge: u.edge,
-                                forward: u.forward,
-                                pcurve,
-                            })
-                            .collect(),
-                    ),
+                    solidcore_record::brep::Loop::Edges { edges } => {
+                        a::Loop::Edges(edges.iter().zip(pcs).map(|(u, pcurve)| a::Use { edge: u.edge, forward: u.forward, pcurve }).collect())
+                    }
                 })
                 .collect(),
         })
         .collect();
-    f(&a::View {
-        edges: &edges,
-        vertices: &vertices,
-        faces: &faces,
-    })
+    f(&a::View { edges: &edges, vertices: &vertices, faces: &faces })
 }

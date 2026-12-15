@@ -67,11 +67,7 @@ impl ThreadFailure {
     /// The status the C++ would report: [`SM_ERR`] (a comparison detail; nothing upstream).
     pub(crate) const fn comparison_status(&self) -> i32 {
         match self {
-            Self::NotFinite { .. }
-            | Self::OutOfRange { .. }
-            | Self::Invalid { .. }
-            | Self::NotFound { .. }
-            | Self::Arithmetic { .. } => SM_ERR,
+            Self::NotFinite { .. } | Self::OutOfRange { .. } | Self::Invalid { .. } | Self::NotFound { .. } | Self::Arithmetic { .. } => SM_ERR,
         }
     }
 
@@ -83,10 +79,7 @@ impl ThreadFailure {
     #[must_use]
     pub const fn kind(&self) -> ErrorKind {
         match self {
-            Self::NotFinite { .. }
-            | Self::OutOfRange { .. }
-            | Self::Invalid { .. }
-            | Self::NotFound { .. } => ErrorKind::InvalidInput,
+            Self::NotFinite { .. } | Self::OutOfRange { .. } | Self::Invalid { .. } | Self::NotFound { .. } => ErrorKind::InvalidInput,
             Self::Arithmetic { .. } => ErrorKind::Unsupported,
         }
     }
@@ -96,21 +89,10 @@ impl core::fmt::Display for ThreadFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::NotFinite { what } => write!(f, "the {what} is not a finite number"),
-            Self::OutOfRange {
-                what,
-                value,
-                above,
-                up_to,
-            } => write!(
-                f,
-                "the {what} {value} is outside the range above {above} up to {up_to}"
-            ),
+            Self::OutOfRange { what, value, above, up_to } => write!(f, "the {what} {value} is outside the range above {above} up to {up_to}"),
             Self::Invalid { why } => write!(f, "not a thread: {why}"),
             Self::NotFound { what } => write!(f, "no such {what}"),
-            Self::Arithmetic { what } => write!(
-                f,
-                "the {what} cannot be worked out exactly for these numbers"
-            ),
+            Self::Arithmetic { what } => write!(f, "the {what} cannot be worked out exactly for these numbers"),
         }
     }
 }
@@ -140,37 +122,20 @@ mod tests {
     #[test]
     fn kinds_words_and_the_error() {
         let failures = [
+            (ThreadFailure::NotFinite { what: "diameter" }, ErrorKind::InvalidInput, "the diameter is not a finite number"),
             (
-                ThreadFailure::NotFinite { what: "diameter" },
-                ErrorKind::InvalidInput,
-                "the diameter is not a finite number",
-            ),
-            (
-                ThreadFailure::OutOfRange {
-                    what: "pitch",
-                    value: -1.0,
-                    above: 0.0,
-                    up_to: 100.0,
-                },
+                ThreadFailure::OutOfRange { what: "pitch", value: -1.0, above: 0.0, up_to: 100.0 },
                 ErrorKind::InvalidInput,
                 "the pitch -1 is outside the range above 0 up to 100",
             ),
             (
-                ThreadFailure::Invalid {
-                    why: "the pitch is too coarse for the diameter",
-                },
+                ThreadFailure::Invalid { why: "the pitch is too coarse for the diameter" },
                 ErrorKind::InvalidInput,
                 "not a thread: the pitch is too coarse for the diameter",
             ),
+            (ThreadFailure::NotFound { what: "class" }, ErrorKind::InvalidInput, "no such class"),
             (
-                ThreadFailure::NotFound { what: "class" },
-                ErrorKind::InvalidInput,
-                "no such class",
-            ),
-            (
-                ThreadFailure::Arithmetic {
-                    what: "pitch diameter",
-                },
+                ThreadFailure::Arithmetic { what: "pitch diameter" },
                 ErrorKind::Unsupported,
                 "the pitch diameter cannot be worked out exactly for these numbers",
             ),

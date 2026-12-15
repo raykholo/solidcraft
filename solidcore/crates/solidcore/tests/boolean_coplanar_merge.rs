@@ -3,17 +3,12 @@
 //! gain 10 over 10000: `5e-4` of the smaller face tolerance, 5e-9 for faces of tolerance 1e-5),
 //! well below the tenth of it under which upstream raises nothing, so near-coplanar faces from
 //! a boolean's rounding still merge as upstream merges them.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)] // test helpers
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)] // test helpers
 use solidcore::boolean::api_brep::boolean_union;
 use solidcore::mass::integrator::properties::brep_volume_default;
 use solidcore::primitive::api_primitives::create_box;
 use solidcore::query::api_queries::get_faces;
-use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+use solidcore::topology::brep::validation::{CheckLevel, check_brep};
 use solidcore::{Kernel, Point3};
 
 /// A 10 cube at the origin united with a 10 x 10 x 10 box at x = 5 moved `dy` off along y: the
@@ -34,9 +29,7 @@ fn union_offset(dy: f64) -> (Kernel, solidcore::Brep) {
 fn near_coplanar_fronts_merge_below_the_plane_cover_tolerance() {
     for dy in [0.0, 2e-10, 1e-9, 4.5e-9] {
         let (mut k, mut u) = union_offset(dy);
-        let lines = check_brep(&mut k, &mut u, CheckLevel::Level2)
-            .unwrap()
-            .lines();
+        let lines = check_brep(&mut k, &mut u, CheckLevel::Level2).unwrap().lines();
         assert!(lines.is_empty(), "dy {dy}: {lines:?}");
         assert_eq!(get_faces(&u).unwrap().len(), 6, "dy {dy}");
     }
@@ -48,9 +41,7 @@ fn near_coplanar_fronts_merge_below_the_plane_cover_tolerance() {
 fn near_coplanar_fronts_stay_apart_above_the_plane_cover_tolerance() {
     for dy in [5.5e-9, 1e-8] {
         let (mut k, mut u) = union_offset(dy);
-        let lines = check_brep(&mut k, &mut u, CheckLevel::Level2)
-            .unwrap()
-            .lines();
+        let lines = check_brep(&mut k, &mut u, CheckLevel::Level2).unwrap().lines();
         assert!(lines.is_empty(), "dy {dy}: {lines:?}");
         assert!(get_faces(&u).unwrap().len() > 6, "dy {dy}");
     }
@@ -64,10 +55,9 @@ fn grid(k: &mut Kernel, n: u32, w: f64, parity: u32) -> solidcore::Brep {
     let mut all: Option<solidcore::Brep> = None;
     for i in (0..n).filter(|i| i % 2 == parity) {
         let at = 2.0 * w * f64::from(i);
-        for strip in [
-            create_box(k, Point3::new(0.0, at, 0.0), length, w, 1.0).unwrap(),
-            create_box(k, Point3::new(at, 0.0, 0.0), w, length, 2.0).unwrap(),
-        ] {
+        for strip in
+            [create_box(k, Point3::new(0.0, at, 0.0), length, w, 1.0).unwrap(), create_box(k, Point3::new(at, 0.0, 0.0), w, length, 2.0).unwrap()]
+        {
             all = Some(match all {
                 Some(a) => boolean_union(k, a, strip).unwrap(),
                 None => strip,
@@ -94,24 +84,15 @@ fn interleaved_grids_union(n: u32) -> (u64, [usize; 3]) {
     let length = 2.0 * w * f64::from(n);
     let exact = f64::from(n) * length * w * (1.0 + 2.0) - f64::from(n * n) * w * w;
     let volume = brep_volume_default(&k, &mut u, 1e-9).unwrap();
-    let lines = check_brep(&mut k, &mut u, CheckLevel::Level2)
-        .unwrap()
-        .lines();
+    let lines = check_brep(&mut k, &mut u, CheckLevel::Level2).unwrap().lines();
     assert!(lines.is_empty(), "{n} x {n}: {lines:?}");
     let topology = [
         get_faces(&u).unwrap().len(),
-        solidcore::topology::brep::p1::edges(&u, None)
-            .unwrap()
-            .len(),
-        solidcore::topology::brep::p1::vertices(&u, None)
-            .unwrap()
-            .len(),
+        solidcore::topology::brep::p1::edges(&u, None).unwrap().len(),
+        solidcore::topology::brep::p1::vertices(&u, None).unwrap().len(),
     ];
     println!("{n} x {n} interleaved grids: {classified} points classified on split faces, volume {volume}, faces, edges, vertices {topology:?}");
-    assert!(
-        (volume - exact).abs() <= 1e-9 * exact,
-        "volume {volume}, exact {exact}"
-    );
+    assert!((volume - exact).abs() <= 1e-9 * exact, "volume {volume}, exact {exact}");
     (classified, topology)
 }
 
@@ -142,8 +123,7 @@ fn wavy_diagonal_strip(k: &mut Kernel, n: u32, w: f64) -> solidcore::Brep {
     use solidcore::sweep::api_brep::create_linear_sweep;
     use std::f64::consts::{FRAC_1_SQRT_2, SQRT_2};
     let length = 2.0 * w * f64::from(n) * SQRT_2;
-    let at =
-        |s: f64, z: f64| Point3::new(FRAC_1_SQRT_2 * s + 0.5 * w, FRAC_1_SQRT_2 * s - 0.5 * w, z);
+    let at = |s: f64, z: f64| Point3::new(FRAC_1_SQRT_2 * s + 0.5 * w, FRAC_1_SQRT_2 * s - 0.5 * w, z);
     let waves = 4 * n;
     let top: Vec<Point3> = (0..=waves)
         .map(|i| {
@@ -159,14 +139,7 @@ fn wavy_diagonal_strip(k: &mut Kernel, n: u32, w: f64) -> solidcore::Brep {
         line(at(0.0, 1.4), at(0.0, 0.0)),
     ];
     let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
-    create_linear_sweep(
-        k,
-        &refs,
-        Vec3::new(-FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0),
-        w,
-        true,
-    )
-    .unwrap()
+    create_linear_sweep(k, &refs, Vec3::new(-FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0), w, true).unwrap()
 }
 
 /// The union of the woven `n` x `n` grid with [`wavy_diagonal_strip`], checked valid at
@@ -182,18 +155,12 @@ fn grid_and_strip_shell_walks(n: u32) -> (u64, [usize; 3], f64) {
     k.work_counters.reset();
     let mut u = boolean_union(&mut k, woven, strip).unwrap();
     let marked = k.work_counters.shell_traversal_faces();
-    let lines = check_brep(&mut k, &mut u, CheckLevel::Level2)
-        .unwrap()
-        .lines();
+    let lines = check_brep(&mut k, &mut u, CheckLevel::Level2).unwrap().lines();
     assert!(lines.is_empty(), "{n} x {n}: {lines:?}");
     let topology = [
         get_faces(&u).unwrap().len(),
-        solidcore::topology::brep::p1::edges(&u, None)
-            .unwrap()
-            .len(),
-        solidcore::topology::brep::p1::vertices(&u, None)
-            .unwrap()
-            .len(),
+        solidcore::topology::brep::p1::edges(&u, None).unwrap().len(),
+        solidcore::topology::brep::p1::vertices(&u, None).unwrap().len(),
     ];
     let volume = brep_volume_default(&k, &mut u, 1e-9).unwrap();
     println!("{n} x {n} grid and a diagonal strip: {marked} faces marked by shell walks, faces, edges, vertices {topology:?}, volume {volume:?}");
@@ -213,11 +180,7 @@ fn deleting_faces_inside_a_union_walks_only_near_the_face() {
     assert_eq!(unions.map(|u| u.0), [104, 292]);
     assert_eq!(unions.map(|u| u.1), [[91, 289, 191], [271, 945, 627]]);
     for (u, reference) in unions.iter().zip([90.2478725649763, 339.57198870404693]) {
-        assert!(
-            (u.2 - reference).abs() <= 1e-12 * reference,
-            "volume {}, depth first {reference}",
-            u.2
-        );
+        assert!((u.2 - reference).abs() <= 1e-12 * reference, "volume {}, depth first {reference}", u.2);
     }
 }
 
@@ -231,57 +194,32 @@ fn deleting_faces_inside_a_union_walks_only_near_the_face() {
 fn shifted_shelf_join_succeeds_across_coincidence_tolerance_window() {
     use solidcore::boolean::api_brep::boolean_difference;
     use solidcore::geom::attribute::{AttributeStore, ObjectKey};
-    use solidcore::mass::integrator::properties::{brep_volume, PropertyAttributes};
+    use solidcore::mass::integrator::properties::{PropertyAttributes, brep_volume};
     use solidcore::topology::brep::p2::is_manifold_solid;
 
-    for d in [
-        0.0,
-        4.9e-6,
-        5.0e-6,
-        7.0e-6,
-        1.0e-5,
-        1.3169768e-5,
-        1.9e-5,
-        2.01e-5,
-    ] {
+    for d in [0.0, 4.9e-6, 5.0e-6, 7.0e-6, 1.0e-5, 1.3169768e-5, 1.9e-5, 2.01e-5] {
         let mut k = Kernel::default();
         let outer = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 20.0, 20.0, 20.0).unwrap();
         let pocket = create_box(&mut k, Point3::new(2.0, 2.0, 2.0), 16.0, 16.0, 18.0).unwrap();
         let body = boolean_difference(&mut k, outer, pocket).unwrap();
         let shelf = create_box(&mut k, Point3::new(2.0 - d, 8.0, 2.0), 16.0, 2.0, 18.0).unwrap();
-        let mut joined = boolean_union(&mut k, body, shelf)
-            .unwrap_or_else(|e| panic!("d={d:e}: union failed: {e}"));
-        assert!(
-            is_manifold_solid(&joined).unwrap(),
-            "d={d:e}: not manifold solid"
-        );
-        let lines = check_brep(&mut k, &mut joined, CheckLevel::Level2)
-            .unwrap()
-            .lines();
+        let mut joined = boolean_union(&mut k, body, shelf).unwrap_or_else(|e| panic!("d={d:e}: union failed: {e}"));
+        assert!(is_manifold_solid(&joined).unwrap(), "d={d:e}: not manifold solid");
+        let lines = check_brep(&mut k, &mut joined, CheckLevel::Level2).unwrap().lines();
         assert!(lines.is_empty(), "d={d:e}: check failed: {lines:?}");
 
         let store = AttributeStore::default();
-        let attrs = PropertyAttributes {
-            store: &store,
-            key_of: &|_| ObjectKey(0),
-        };
+        let attrs = PropertyAttributes { store: &store, key_of: &|_| ObjectKey(0) };
         let vol = brep_volume(&k, &mut joined, 1e-10, &attrs).unwrap();
         let gap_open = d >= 2e-5;
         let expected = 3968.0 - if gap_open { 36.0 * d } else { 0.0 };
         // Tolerance 1e-5 is >70x smaller than the gap volume 36*d = 7.236e-4 at d = 2.01e-5.
-        assert!(
-            (vol - expected).abs() < 1e-5,
-            "d={d:e}: volume {vol} vs expected {expected}"
-        );
+        assert!((vol - expected).abs() < 1e-5, "d={d:e}: volume {vol} vs expected {expected}");
         // Gap closed: two rectangular pockets (16 faces, 36 edges, 24 vertices).
         // Gap open: one C-shaped pocket around the shelf (15 faces, 36 edges, 24 vertices).
         let expected_counts = if gap_open { [15, 36, 24] } else { [16, 36, 24] };
         assert_eq!(
-            [
-                joined.face_list().len(),
-                joined.edge_list().len(),
-                joined.vertex_list().len(),
-            ],
+            [joined.face_list().len(), joined.edge_list().len(), joined.vertex_list().len(),],
             expected_counts,
             "d={d:e}: unexpected topology counts"
         );
@@ -293,23 +231,11 @@ fn shifted_shelf_join_succeeds_across_coincidence_tolerance_window() {
         let z_planes = [0.0, 2.0, 20.0];
         for &vid in joined.vertex_list() {
             let p = solidcore::topology::vertex::point(&joined, vid).unwrap();
-            let dx = x_planes
-                .iter()
-                .map(|&x| (p.x - x).abs())
-                .fold(f64::INFINITY, f64::min);
-            let dy = y_planes
-                .iter()
-                .map(|&y| (p.y - y).abs())
-                .fold(f64::INFINITY, f64::min);
-            let dz = z_planes
-                .iter()
-                .map(|&z| (p.z - z).abs())
-                .fold(f64::INFINITY, f64::min);
+            let dx = x_planes.iter().map(|&x| (p.x - x).abs()).fold(f64::INFINITY, f64::min);
+            let dy = y_planes.iter().map(|&y| (p.y - y).abs()).fold(f64::INFINITY, f64::min);
+            let dz = z_planes.iter().map(|&z| (p.z - z).abs()).fold(f64::INFINITY, f64::min);
             let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-            assert!(
-                dist <= max_v_dist,
-                "d={d:e}: vertex {p:?} is {dist:e} off operand planes (max {max_v_dist:e})"
-            );
+            assert!(dist <= max_v_dist, "d={d:e}: vertex {p:?} is {dist:e} off operand planes (max {max_v_dist:e})");
         }
     }
 }

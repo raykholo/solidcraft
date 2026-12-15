@@ -4,12 +4,12 @@
 //! the kernel works on the nets, as on walls read back as plain B-splines, and writes the
 //! definitions back with them. The kernel reads and rebuilds; `solidcore-convert` copies the fields.
 
+use solidcore::Brep;
 use solidcore::kernel::Kernel;
 use solidcore::surface::procedural_sweep::record::{adopt_sweeps, face_sweep};
-use solidcore::Brep;
 use solidcore_record::brep::sweep::SweepDefinition;
 
-use crate::error::{status, Error, Result};
+use crate::error::{Error, Result, status};
 
 /// Each face's definition, in the body's face order, where its surface is a screw-swept wall's
 /// net carrying its definition (`face_sweep`). `None` for every other face.
@@ -22,10 +22,7 @@ pub fn definitions(k: &Kernel, b: &Brep) -> Result<Vec<Option<SweepDefinition>>>
     for &f in b.face_list() {
         out.push(match b.face(f).map_err(status)?.surface.as_ref() {
             // A definition that does not read is no definition: the face is written as its net.
-            Some(surface) => face_sweep(k, surface)
-                .ok()
-                .flatten()
-                .and_then(|d| solidcore_convert::sweep::record_sweep(&d)),
+            Some(surface) => face_sweep(k, surface).ok().flatten().and_then(|d| solidcore_convert::sweep::record_sweep(&d)),
             None => None,
         });
     }

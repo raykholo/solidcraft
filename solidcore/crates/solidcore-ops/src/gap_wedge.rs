@@ -4,8 +4,8 @@
 //! corner would run them through the rest of the part. This module only takes and gives
 //! coordinates as plain arrays.
 
-use solidcore::gap_wedge as k;
 use solidcore::Vec3;
+use solidcore::gap_wedge as k;
 
 /// The face the gap is ([`k::GapFace`]), in plain coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,25 +59,12 @@ fn a(p: Vec3) -> [f64; 3] {
 /// the faces its ends lie on; `tol` the distance under which a point lies on a plane. `None` when
 /// the gap is not that shape.
 #[must_use]
-pub fn wedge(
-    edges: [([f64; 3], [f64; 3]); 2],
-    face: GapFace,
-    planes: &[(usize, [f64; 3], f64)],
-    tol: f64,
-) -> Option<Wedge> {
+pub fn wedge(edges: [([f64; 3], [f64; 3]); 2], face: GapFace, planes: &[(usize, [f64; 3], f64)], tol: f64) -> Option<Wedge> {
     let face = match face {
         GapFace::Plane { n } => k::GapFace::Plane { n: v(n) },
-        GapFace::Cylinder { o, a, r, convex } => k::GapFace::Cylinder {
-            o: v(o),
-            a: v(a),
-            r,
-            convex,
-        },
+        GapFace::Cylinder { o, a, r, convex } => k::GapFace::Cylinder { o: v(o), a: v(a), r, convex },
     };
-    let planes: Vec<k::FacePlane> = planes
-        .iter()
-        .map(|&(face, n, d)| k::FacePlane { face, n: v(n), d })
-        .collect();
+    let planes: Vec<k::FacePlane> = planes.iter().map(|&(face, n, d)| k::FacePlane { face, n: v(n), d }).collect();
     let [(a0, a1), (b0, b1)] = edges;
     let w = k::wedge([(v(a0), v(a1)), (v(b0), v(b1))], face, &planes, tol)?;
     Some(Wedge {

@@ -194,10 +194,7 @@ pub enum TraceFailure {
 impl TraceFailure {
     /// The failure's class ([`ErrorKind`]): see each variant.
     #[must_use]
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub const fn class(&self) -> ErrorKind {
         match self {
             Self::BaseDerivativeZero => ErrorKind::Degenerate,
@@ -231,10 +228,7 @@ impl TraceFailure {
     }
 
     /// The status the C++ reports unless the site says otherwise (a comparison detail).
-    #[allow(
-        clippy::match_same_arms,
-        reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines"
-    )]
+    #[allow(clippy::match_same_arms, reason = "one arm per variant, sorted by name, so causes added in parallel touch disjoint lines")]
     pub(crate) const fn comparison_status(&self) -> i32 {
         match self {
             Self::BaseDerivativeZero => SM_ERR,
@@ -279,31 +273,16 @@ impl core::fmt::Display for TraceFailure {
             Self::BaseSurfaceNotOnFace { side } => {
                 write!(f, "base surface {side} is not a face's surface")
             }
-            Self::BisectorMissesSegment { solutions } => write!(
-                f,
-                "the bisector meets the segment at {solutions} points, not one"
-            ),
-            Self::ChordTooShort { length } => write!(
-                f,
-                "the chord standing for the section's tangent is {length} long"
-            ),
-            Self::CrossSectionsIncompatible {
-                rail1_knots,
-                rail2_knots,
-                sections,
-            } => write!(
-                f,
-                "the rails have {rail1_knots} and {rail2_knots} knots for {sections} cross sections"
-            ),
-            Self::CurveNotExtendable => {
-                f.write_str("a curve that is not B-spline based cannot be extended")
+            Self::BisectorMissesSegment { solutions } => write!(f, "the bisector meets the segment at {solutions} points, not one"),
+            Self::ChordTooShort { length } => write!(f, "the chord standing for the section's tangent is {length} long"),
+            Self::CrossSectionsIncompatible { rail1_knots, rail2_knots, sections } => {
+                write!(f, "the rails have {rail1_knots} and {rail2_knots} knots for {sections} cross sections")
             }
+            Self::CurveNotExtendable => f.write_str("a curve that is not B-spline based cannot be extended"),
             Self::EdgeFacesTangent { dot: Some(dot) } => {
                 write!(f, "the edge's faces meet tangentially (cosine {dot})")
             }
-            Self::EdgeFacesTangent { dot: None } => {
-                f.write_str("the edge is smooth or has no sector to fillet")
-            }
+            Self::EdgeFacesTangent { dot: None } => f.write_str("the edge is smooth or has no sector to fillet"),
             Self::JointWeightNotPositive { joined, piece } => write!(
                 f,
                 "the weights at a joint of the round's pieces, {joined} and {piece}, are not \
@@ -312,56 +291,32 @@ impl core::fmt::Display for TraceFailure {
             Self::LawCornerEndMissing { piece } => {
                 write!(f, "the law corner after piece {piece} has no end parameter")
             }
-            Self::NoSingleSurfaceFoot { count } => write!(
-                f,
-                "the nearest-point search on the surface found {count} points, not one"
-            ),
+            Self::NoSingleSurfaceFoot { count } => write!(f, "the nearest-point search on the surface found {count} points, not one"),
             Self::RailKnotsNotRefinable { knots } => {
                 write!(f, "a knot inserted into rails of {knots} knots added none")
             }
-            Self::RailPointsDiverged { gap, distance } => write!(
-                f,
-                "the rail points are {gap} apart, more than ten times the distance {distance}"
-            ),
-            Self::RoundFades { at: [x, y, z] } => write!(
-                f,
-                "the round fades to nothing at ({x}, {y}, {z}), where the edge's faces touch: a fading round is not built yet"
-            ),
+            Self::RailPointsDiverged { gap, distance } => write!(f, "the rail points are {gap} apart, more than ten times the distance {distance}"),
+            Self::RoundFades { at: [x, y, z] } => {
+                write!(f, "the round fades to nothing at ({x}, {y}, {z}), where the edge's faces touch: a fading round is not built yet")
+            }
             Self::SectionTangentZero { t } => {
                 write!(f, "the next section's tangent has no length at t = {t}")
             }
             Self::SectionValuesFailed => f.write_str("the section's values could not be computed"),
             Self::SkinningFailed => f.write_str("the fillet surface could not be skinned"),
-            Self::SmoothedCurveMissing => {
-                f.write_str("the solver's smoothing handed back fewer curves than it took")
-            }
-            Self::SmoothingFailed => {
-                f.write_str("the self-intersecting fillet could not be smoothed")
-            }
-            Self::SurfaceGeneratorMissing => {
-                f.write_str("the solver has no fillet surface generator")
-            }
+            Self::SmoothedCurveMissing => f.write_str("the solver's smoothing handed back fewer curves than it took"),
+            Self::SmoothingFailed => f.write_str("the self-intersecting fillet could not be smoothed"),
+            Self::SurfaceGeneratorMissing => f.write_str("the solver has no fillet surface generator"),
             Self::TooFewCrossSections { sections } => {
                 write!(f, "only {sections} cross sections were kept")
             }
             Self::TraceBuiltNoSurface => f.write_str("the trace built no fillet surface"),
             Self::TraceHasNoPoints => f.write_str("the trace has no points to flush"),
-            Self::ZoneEndsCoincide { distance } => write!(
-                f,
-                "the sphere zone's two ends are {distance} apart, within the effective zero"
-            ),
-            Self::ZoneFootAtPole => {
-                f.write_str("a point of the sphere zone's circles inverts onto its other end")
-            }
-            Self::ZoneWedgeNearHalfTurn { cos } => write!(
-                f,
-                "the sphere zone's wedge (cosine {cos}) is too near a half turn for one patch"
-            ),
+            Self::ZoneEndsCoincide { distance } => write!(f, "the sphere zone's two ends are {distance} apart, within the effective zero"),
+            Self::ZoneFootAtPole => f.write_str("a point of the sphere zone's circles inverts onto its other end"),
+            Self::ZoneWedgeNearHalfTurn { cos } => write!(f, "the sphere zone's wedge (cosine {cos}) is too near a half turn for one patch"),
             Self::ZoneWeightNotPositive { weight } => {
-                write!(
-                    f,
-                    "a weight of the sphere zone's patch is {weight}, not positive"
-                )
+                write!(f, "a weight of the sphere zone's patch is {weight}, not positive")
             }
         }
     }
@@ -396,22 +351,14 @@ mod tests {
     fn trace_causes_keep_their_status_and_class() {
         let causes = [
             (TraceFailure::LawCornerEndMissing { piece: 0 }, SM_ERR),
-            (
-                TraceFailure::BaseSurfaceNotOnFace { side: 1 },
-                SM_ERR_NULL_POINTER,
-            ),
+            (TraceFailure::BaseSurfaceNotOnFace { side: 1 }, SM_ERR_NULL_POINTER),
             (TraceFailure::TraceBuiltNoSurface, SM_ERR_NULL_POINTER),
             (TraceFailure::SurfaceGeneratorMissing, SM_ERR_NULL_POINTER),
             (TraceFailure::SmoothedCurveMissing, SM_ERR_NULL_POINTER),
             (TraceFailure::TraceHasNoPoints, SM_ERR_NULL_POINTER),
             (TraceFailure::SkinningFailed, SM_ERR),
             (TraceFailure::ChordTooShort { length: 0.0 }, SM_ERR),
-            (
-                TraceFailure::RoundFades {
-                    at: [0.0, 0.0, 30.0],
-                },
-                SM_ERR,
-            ),
+            (TraceFailure::RoundFades { at: [0.0, 0.0, 30.0] }, SM_ERR),
         ];
         for (cause, status) in causes {
             let e = SolidError::blend_trace("blend::op", cause);
@@ -423,13 +370,7 @@ mod tests {
         }
         // A solve that stops with its numbers is a defect (failure-codes guide §6 rule 3),
         // and keeps the site's SM_ERR.
-        let e = SolidError::blend_trace(
-            "blend::op",
-            TraceFailure::RailPointsDiverged {
-                gap: 11.0,
-                distance: 1.0,
-            },
-        );
+        let e = SolidError::blend_trace("blend::op", TraceFailure::RailPointsDiverged { gap: 11.0, distance: 1.0 });
         assert_eq!(e.kind(), ErrorKind::StationDidNotConverge);
         assert_eq!(e.sm_status(), Some(SM_ERR));
         assert!(e.is_defect());
@@ -446,15 +387,9 @@ mod tests {
     /// defect-or-refusal reading.
     #[test]
     fn wrapping_causes_keep_the_caught_error() {
-        for cause in [
-            TraceFailure::SectionValuesFailed,
-            TraceFailure::SmoothingFailed,
-            TraceFailure::SkinningFailed,
-        ] {
+        for cause in [TraceFailure::SectionValuesFailed, TraceFailure::SmoothingFailed, TraceFailure::SkinningFailed] {
             let inner = SolidError::blend_null_defect("blend::inner", "why");
-            let e = Failure::new("blend::op", BlendFailure::Trace(cause))
-                .caused_by(inner.clone())
-                .into_error();
+            let e = Failure::new("blend::op", BlendFailure::Trace(cause)).caused_by(inner.clone()).into_error();
             assert_eq!(e.sm_status(), Some(SM_ERR), "{cause:?}");
             assert_eq!(e.kind(), ErrorKind::Failed, "{cause:?}");
             assert_eq!(e.cause(), Some(&inner), "{cause:?}");

@@ -40,7 +40,7 @@
 
 use std::borrow::Cow;
 
-use crate::error::{nurbs::NurbsFailure, Result, SolidError};
+use crate::error::{Result, SolidError, nurbs::NurbsFailure};
 use crate::math::max2;
 use crate::nurbs::basis_basic::find_global_max;
 use crate::nurbs::bezier::{elevation_matrix, srf_elevate_degree};
@@ -49,10 +49,7 @@ use crate::nurbs::knots::{KnotVector, MAX_DEGREE};
 use crate::nurbs::math::CPoint;
 use crate::nurbs::srf_basic::{Direction, Surface, WEIGHT_MAX, WEIGHT_MIN};
 
-use super::p1::{
-    at, at2, check_interior, ix, oob, put, put2, span_mult, surface, sx, twice, zeros1, zeros2,
-    Local, Net,
-};
+use super::p1::{Local, Net, at, at2, check_interior, ix, oob, put, put2, span_mult, surface, sx, twice, zeros1, zeros2};
 
 /// Upstream `sto`: relative parameter tolerance of the basis maxima searched by
 /// [`remove_knot_conditional`] (scaled by the parameter range).
@@ -70,9 +67,7 @@ pub struct KnotRemoval {
 /// `w[j][i]` from `w[i][j]` (rows of the u direction).
 fn transpose(w: &[Vec<CPoint>]) -> Net {
     let cols = w.first().map_or(0, Vec::len);
-    (0..cols)
-        .map(|j| w.iter().filter_map(|row| row.get(j).copied()).collect())
-        .collect()
+    (0..cols).map(|j| w.iter().filter_map(|row| row.get(j).copied()).collect()).collect()
 }
 
 /// `n + 1` rows of `w`, each cut to `m + 1` entries.
@@ -90,9 +85,7 @@ fn cut(mut w: Net, n: isize, m: isize, op: &'static str) -> Result<Net> {
 
 /// `k[0..=r]`.
 fn cut1(k: &[f64], r: isize, op: &'static str) -> Result<Vec<f64>> {
-    k.get(..ix(r + 1, op)?)
-        .map(<[f64]>::to_vec)
-        .ok_or_else(|| oob(op))
+    k.get(..ix(r + 1, op)?).map(<[f64]>::to_vec).ok_or_else(|| oob(op))
 }
 
 /// Conditionally removes the interior knot `t` up to `nt` times from the u or v knot
@@ -104,13 +97,7 @@ fn cut1(k: &[f64], r: isize, op: &'static str) -> Result<Vec<f64>> {
 /// Errors: [`NurbsFailure::Parameter`] for an end or outside parameter;
 /// [`NurbsFailure::CallFailed`] for [`Direction::UV`]; errors of the span search; the error of
 /// the last basis-maximum search when it failed (see the module deviations).
-pub fn remove_knot_conditional(
-    sur: &Surface,
-    t: f64,
-    nt: usize,
-    tol: f64,
-    dir: Direction,
-) -> Result<KnotRemoval> {
+pub fn remove_knot_conditional(sur: &Surface, t: f64, nt: usize, tol: f64, dir: Direction) -> Result<KnotRemoval> {
     match remove_knot_conditional_with_status(sur, t, nt, tol, dir)? {
         (_, Some(e)) => Err(e),
         (out, None) => Ok(out),
@@ -129,17 +116,7 @@ pub(crate) fn remove_knot_conditional_with_status(
     dir: Direction,
 ) -> Result<(KnotRemoval, Option<SolidError>)> {
     const OP: &str = "nurbs::srf_tool::p2::remove_knot_conditional";
-    let Local {
-        n,
-        m,
-        p,
-        q,
-        r,
-        s,
-        pw,
-        u: up,
-        v: vp,
-    } = Local::of(sur, OP)?;
+    let Local { n, m, p, q, r, s, pw, u: up, v: vp } = Local::of(sur, OP)?;
     let rational = sur.is_rational();
 
     // Adjust removal tolerance in case of rational surfaces.
@@ -175,23 +152,7 @@ pub(crate) fn remove_knot_conditional_with_status(
         _ => (pw.into_owned(), m, q, vp.to_vec(), s),
     };
     let a = p.max(q);
-    let (removed, error) = remove_conditional_rows(
-        &mut lines,
-        RemovalArgs {
-            hi,
-            deg,
-            rk,
-            spn,
-            mlt,
-            nt,
-            t,
-            tol,
-            a,
-            rational,
-        },
-        &mut kq,
-        OP,
-    )?;
+    let (removed, error) = remove_conditional_rows(&mut lines, RemovalArgs { hi, deg, rk, spn, mlt, nt, t, tol, a, rational }, &mut kq, OP)?;
 
     // Complete output.
     let hi_new = hi - removed;
@@ -199,24 +160,11 @@ pub(crate) fn remove_knot_conditional_with_status(
     let out = match dir {
         Direction::U => {
             let lines = cut(lines, m, hi_new, OP)?;
-            surface(
-                cut(transpose(&lines), hi_new, m, OP)?,
-                p,
-                q,
-                kq,
-                vp.to_vec(),
-                OP,
-            )?
+            surface(cut(transpose(&lines), hi_new, m, OP)?, p, q, kq, vp.to_vec(), OP)?
         }
         _ => surface(cut(lines, n, hi_new, OP)?, p, q, up.to_vec(), kq, OP)?,
     };
-    Ok((
-        KnotRemoval {
-            surface: out,
-            removed: ix(removed, OP)?,
-        },
-        error,
-    ))
+    Ok((KnotRemoval { surface: out, removed: ix(removed, OP)? }, error))
 }
 
 /// Scalars of one conditional removal along the rows of a net.
@@ -247,24 +195,8 @@ struct RemovalArgs {
 /// `lines[row][i]` and the knots `kq` (both edited in place, keeping their storage
 /// size). Returns the number of removals `k` and the error of the last
 /// basis-maximum search if it failed.
-fn remove_conditional_rows(
-    lines: &mut Net,
-    args: RemovalArgs,
-    kq: &mut [f64],
-    op: &'static str,
-) -> Result<(isize, Option<SolidError>)> {
-    let RemovalArgs {
-        hi,
-        deg,
-        rk,
-        spn,
-        mlt,
-        nt,
-        t,
-        tol,
-        a,
-        rational,
-    } = args;
+fn remove_conditional_rows(lines: &mut Net, args: RemovalArgs, kq: &mut [f64], op: &'static str) -> Result<(isize, Option<SolidError>)> {
+    let RemovalArgs { hi, deg, rk, spn, mlt, nt, t, tol, a, rational } = args;
     let degu = ix(deg, op)?;
     let rows = sx(lines.len(), op)? - 1;
 
@@ -352,19 +284,9 @@ fn remove_conditional_rows(
 
             // Get new control points for one removal step.
             while j - i > k {
-                let c = CPoint::combine2(
-                    at(&alf, i - first, op)?,
-                    at(line, i, op)?,
-                    at(&oma, i - first, op)?,
-                    at(&rw, ii - 1, op)?,
-                );
+                let c = CPoint::combine2(at(&alf, i - first, op)?, at(line, i, op)?, at(&oma, i - first, op)?, at(&rw, ii - 1, op)?);
                 put(&mut rw, ii, c, op)?;
-                let c = CPoint::combine2(
-                    at(&bet, j - first, op)?,
-                    at(line, j, op)?,
-                    at(&omb, j - first, op)?,
-                    at(&rw, jj + 1, op)?,
-                );
+                let c = CPoint::combine2(at(&bet, j - first, op)?, at(line, j, op)?, at(&omb, j - first, op)?, at(&rw, jj + 1, op)?);
                 put(&mut rw, jj, c, op)?;
                 i += 1;
                 j -= 1;
@@ -482,15 +404,7 @@ fn remove_conditional_rows(
 ///
 /// Errors: [`NurbsFailure::CallFailed`] for [`Direction::UV`]; `InvalidInput` for indices
 /// outside the surface's arrays.
-pub fn remove_one_knot(
-    sur: &Surface,
-    r: usize,
-    s: usize,
-    f: usize,
-    l: usize,
-    dir: Direction,
-    mr: f64,
-) -> Result<f64> {
+pub fn remove_one_knot(sur: &Surface, r: usize, s: usize, f: usize, l: usize, dir: Direction, mr: f64) -> Result<f64> {
     const OP: &str = "nurbs::srf_tool::p2::remove_one_knot";
     // Local notation; the net is read in place below (upstream reads `Pw` directly),
     // not copied and transposed.
@@ -518,11 +432,7 @@ pub fn remove_one_knot(
     };
     // Entry `i` of line `row`: `Pw[i][row]` in u (a column), `Pw[row][i]` in v.
     let line_at = |row: isize, i: isize| -> Result<CPoint> {
-        let (a, b) = if dir == Direction::U {
-            (i, row)
-        } else {
-            (row, i)
-        };
+        let (a, b) = if dir == Direction::U { (i, row) } else { (row, i) };
         at(sur.row(ix(a, OP)?).map_err(|_| oob(OP))?, b, OP)
     };
 
@@ -569,19 +479,9 @@ pub fn remove_one_knot(
 
         // Get new control points for one removal step.
         while j - i > 0 {
-            let c = CPoint::combine2(
-                at(&alf, i - first, OP)?,
-                line_at(row, i)?,
-                at(&oma, i - first, OP)?,
-                at(&rw, ii - 1, OP)?,
-            );
+            let c = CPoint::combine2(at(&alf, i - first, OP)?, line_at(row, i)?, at(&oma, i - first, OP)?, at(&rw, ii - 1, OP)?);
             put(&mut rw, ii, c, OP)?;
-            let c = CPoint::combine2(
-                at(&bet, j - first, OP)?,
-                line_at(row, j)?,
-                at(&omb, j - first, OP)?,
-                at(&rw, jj + 1, OP)?,
-            );
+            let c = CPoint::combine2(at(&bet, j - first, OP)?, line_at(row, j)?, at(&omb, j - first, OP)?, at(&rw, jj + 1, OP)?);
             put(&mut rw, jj, c, OP)?;
             i += 1;
             j -= 1;
@@ -613,17 +513,7 @@ pub fn remove_one_knot(
 /// [`Direction::UV`]; errors of the Bezier elevation.
 pub fn elevate_degree(sur: &Surface, t: usize, dir: Direction) -> Result<Surface> {
     const OP: &str = "nurbs::srf_tool::p2::elevate_degree";
-    let Local {
-        n,
-        m,
-        p,
-        q,
-        r,
-        s,
-        pw,
-        u: up,
-        v: vp,
-    } = Local::of(sur, OP)?;
+    let Local { n, m, p, q, r, s, pw, u: up, v: vp } = Local::of(sur, OP)?;
 
     let (lines, hi, deg, kn, rk) = match dir {
         Direction::U => (Cow::Owned(transpose(&pw)), n, p, up, r),
@@ -648,20 +538,7 @@ pub fn elevate_degree(sur: &Surface, t: usize, dir: Direction) -> Result<Surface
         // No elevation required: copy.
         (lines.into_owned(), kn.to_vec())
     } else {
-        elevate_rows(
-            &lines,
-            ElevateArgs {
-                hi: hq,
-                deg,
-                rk,
-                rq,
-                dq,
-                t,
-                a: p.max(q),
-            },
-            kn,
-            OP,
-        )?
+        elevate_rows(&lines, ElevateArgs { hi: hq, deg, rk, rq, dq, t, a: p.max(q) }, kn, OP)?
     };
 
     match dir {
@@ -694,21 +571,8 @@ struct ElevateArgs {
 
 /// The elevation loop of `N_SrfElevateDegree` for one direction: the new rows
 /// (`hi + 1` points each) and knots from the old rows `pw[row][i]` and knots `up`.
-fn elevate_rows(
-    pw: &[Vec<CPoint>],
-    args: ElevateArgs,
-    up: &[f64],
-    op: &'static str,
-) -> Result<(Net, Vec<f64>)> {
-    let ElevateArgs {
-        hi,
-        deg: pp,
-        rk: rp,
-        rq,
-        dq: pq,
-        t,
-        a: asz,
-    } = args;
+fn elevate_rows(pw: &[Vec<CPoint>], args: ElevateArgs, up: &[f64], op: &'static str) -> Result<(Net, Vec<f64>)> {
+    let ElevateArgs { hi, deg: pp, rk: rp, rq, dq: pq, t, a: asz } = args;
     let rows = sx(pw.len(), op)? - 1;
     let ppu = ix(pp, op)?;
     let pqu = ix(pq, op)?;
@@ -816,12 +680,7 @@ fn elevate_rows(
                     let s = mlt + j;
                     let mut k = pp;
                     while k >= s {
-                        let c = CPoint::combine2(
-                            at(&alfs, k - s, op)?,
-                            at2(&bw, row, k, op)?,
-                            at(&omas, k - s, op)?,
-                            at2(&bw, row, k - 1, op)?,
-                        );
+                        let c = CPoint::combine2(at(&alfs, k - s, op)?, at2(&bw, row, k, op)?, at(&omas, k - s, op)?, at2(&bw, row, k - 1, op)?);
                         put2(&mut bw, row, k, c, op)?;
                         k -= 1;
                     }
@@ -830,17 +689,7 @@ fn elevate_rows(
             }
 
             // Now degree elevate the Bezier strip.
-            srf_elevate_degree(
-                &bw,
-                ppu,
-                t,
-                &dm,
-                Direction::V,
-                ix(lbz, op)?,
-                pqu,
-                ix(row, op)?,
-                &mut dw,
-            )?;
+            srf_elevate_degree(&bw, ppu, t, &dm, Direction::V, ix(lbz, op)?, pqu, ix(row, op)?, &mut dw)?;
 
             // Remove the knot UP[a].
             if oldr > 1 {
@@ -854,23 +703,14 @@ fn elevate_rows(
                         if i < cind {
                             let ra = ralf.get(kk).ok_or_else(|| oob(op))?;
                             let ro = roma.get(kk).ok_or_else(|| oob(op))?;
-                            let c = CPoint::combine2(
-                                at(ra, i - first, op)?,
-                                at2(&qw, row, i, op)?,
-                                at(ro, i - first, op)?,
-                                at2(&qw, row, i - 1, op)?,
-                            );
+                            let c =
+                                CPoint::combine2(at(ra, i - first, op)?, at2(&qw, row, i, op)?, at(ro, i - first, op)?, at2(&qw, row, i - 1, op)?);
                             put2(&mut qw, row, i, c, op)?;
                         }
                         if j >= lbz {
                             let rb = rbet.get(kk).ok_or_else(|| oob(op))?;
                             let rm = romb.get(kk).ok_or_else(|| oob(op))?;
-                            let c = CPoint::combine2(
-                                at(rb, last - j, op)?,
-                                at2(&dw, row, l, op)?,
-                                at(rm, last - j, op)?,
-                                at2(&dw, row, l + 1, op)?,
-                            );
+                            let c = CPoint::combine2(at(rb, last - j, op)?, at2(&dw, row, l, op)?, at(rm, last - j, op)?, at2(&dw, row, l + 1, op)?);
                             put2(&mut dw, row, l, c, op)?;
                         }
                         i += 1;
@@ -966,10 +806,7 @@ mod tests {
         let e = elevate_degree(&s, 1, Direction::U).unwrap();
         assert_eq!(e.p(), 4);
         assert_eq!(e.n(), 4 + 2);
-        assert_eq!(
-            e.u_knots(),
-            &[0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.4, 1.0, 1.0, 1.0, 1.0, 1.0]
-        );
+        assert_eq!(e.u_knots(), &[0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.4, 1.0, 1.0, 1.0, 1.0, 1.0]);
         assert!(max_dist(&s, &e) < 1e-12);
 
         // An inserted knot is removable again.

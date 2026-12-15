@@ -3,18 +3,18 @@
 //! maps the kernel's refusals; it computes no geometry.
 
 use solidcore::sweep::loft_rails::centerline::{
-    loft_centerline as kernel_loft_centerline, rail_through_middles as kernel_rail_through_middles,
-    straightened, OutlinedPlane, SectionPlane as KernelPlane,
+    OutlinedPlane, SectionPlane as KernelPlane, loft_centerline as kernel_loft_centerline, rail_through_middles as kernel_rail_through_middles,
+    straightened,
 };
-use solidcore::sweep::loft_rails::{RailSection as KernelSection, MAX_SECTIONS};
+use solidcore::sweep::loft_rails::{MAX_SECTIONS, RailSection as KernelSection};
 use solidcore::sweep::stations::Path;
 use solidcore_convert as convert;
 use solidcore_record::{Loop2, Plane, Vec3 as RecordVec3};
 
-use super::controlled::{kernel_piece, p3, v3, Piece};
+use super::controlled::{Piece, kernel_piece, p3, v3};
 use super::railed::RailSection;
-use super::{making, parse, Curve};
-use crate::body::{finish_closed, Body, Expect};
+use super::{Curve, making, parse};
+use crate::body::{Body, Expect, finish_closed};
 use crate::error::status;
 use crate::session::run;
 use crate::{Error, Result};
@@ -28,28 +28,13 @@ fn finite(v: &[f64; 3]) -> bool {
 fn path_of(centerline: &[Piece]) -> Result<Path> {
     let ok = |p: &Piece| match p {
         Piece::Line { a, b } => finite(a) && finite(b),
-        Piece::Arc {
-            centre,
-            axis,
-            start,
-            angle,
-        } => finite(centre) && finite(axis) && finite(start) && angle.is_finite(),
-        Piece::Helix {
-            centre,
-            axis,
-            start,
-            angle,
-            rise,
-        } => {
-            finite(centre) && finite(axis) && finite(start) && angle.is_finite() && rise.is_finite()
-        }
+        Piece::Arc { centre, axis, start, angle } => finite(centre) && finite(axis) && finite(start) && angle.is_finite(),
+        Piece::Helix { centre, axis, start, angle, rise } => finite(centre) && finite(axis) && finite(start) && angle.is_finite() && rise.is_finite(),
     };
     if centerline.is_empty() || !centerline.iter().all(ok) {
         return Err(Error::Argument);
     }
-    Ok(Path {
-        pieces: centerline.iter().map(kernel_piece).collect(),
-    })
+    Ok(Path { pieces: centerline.iter().map(kernel_piece).collect() })
 }
 
 /// The loft through `sections` that follows `centerline` (lines and arcs meeting tangent),
@@ -66,10 +51,7 @@ pub fn loft_centerline(sections: &[RailSection], centerline: &[Piece], cap: bool
         return Err(Error::Argument);
     }
     let path = path_of(centerline)?;
-    let all: Vec<Curve> = sections
-        .iter()
-        .flat_map(|s| s.curves.iter().cloned())
-        .collect();
+    let all: Vec<Curve> = sections.iter().flat_map(|s| s.curves.iter().cloned()).collect();
     making("loft_centerline", |k| {
         let made = match parse(k, &all) {
             Ok(m) => m,
@@ -83,18 +65,10 @@ pub fn loft_centerline(sections: &[RailSection], centerline: &[Piece], cap: bool
                 return Ok(Err(Error::Argument));
             };
             at += n;
-            kernel_sections.push(KernelSection {
-                origin: v3(s.origin),
-                normal: v3(s.normal),
-                curves: curves.iter().collect(),
-            });
+            kernel_sections.push(KernelSection { origin: v3(s.origin), normal: v3(s.normal), curves: curves.iter().collect() });
         }
         match kernel_loft_centerline(k, &kernel_sections, &path, cap) {
-            Ok(made) => finish_closed(
-                k,
-                made.skin.brep,
-                if cap { Expect::SOLID } else { Expect::FACES },
-            ),
+            Ok(made) => finish_closed(k, made.skin.brep, if cap { Expect::SOLID } else { Expect::FACES }),
             Err(e) => Ok(Err(status(e))),
         }
     })
@@ -109,11 +83,7 @@ pub fn loft_centerline(sections: &[RailSection], centerline: &[Piece], cap: bool
 /// # Errors
 /// [`Error::Argument`] for no centerline, a number not finite or a middle missing; the
 /// kernel's refusals as [`loft_centerline`]'s.
-pub fn straightened_planes(
-    centerline: &[Piece],
-    planes: &[Plane],
-    middles: &[[f64; 3]],
-) -> Result<Vec<Plane>> {
+pub fn straightened_planes(centerline: &[Piece], planes: &[Plane], middles: &[[f64; 3]]) -> Result<Vec<Plane>> {
     let path = path_of(centerline)?;
     if planes.len() != middles.len() {
         return Err(Error::Argument);
@@ -121,36 +91,19 @@ pub fn straightened_planes(
     let given: Vec<KernelPlane> = planes
         .iter()
         .zip(middles)
-        .map(|(p, middle)| KernelPlane {
-            origin: v3(p.origin.into()),
-            x: v3(p.x.into()),
-            y: v3(p.y.into()),
-            middle: v3(*middle),
-        })
+        .map(|(p, middle)| KernelPlane { origin: v3(p.origin.into()), x: v3(p.x.into()), y: v3(p.y.into()), middle: v3(*middle) })
         .collect();
-    let all_finite = |p: &KernelPlane| {
-        finite(&p3(p.origin)) && finite(&p3(p.x)) && finite(&p3(p.y)) && finite(&p3(p.middle))
-    };
+    let all_finite = |p: &KernelPlane| finite(&p3(p.origin)) && finite(&p3(p.x)) && finite(&p3(p.y)) && finite(&p3(p.middle));
     if !given.iter().all(all_finite) {
         return Err(Error::Argument);
     }
     let record = |v: solidcore::Vec3| RecordVec3::new(v.x, v.y, v.z);
-    run(
-        "straightened_planes",
-        |k| -> solidcore::Result<Result<Vec<Plane>>> {
-            Ok(match straightened(k, &path, &given) {
-                Ok(moved) => Ok(moved
-                    .iter()
-                    .map(|p| Plane {
-                        origin: record(p.origin),
-                        x: record(p.x),
-                        y: record(p.y),
-                    })
-                    .collect()),
-                Err(e) => Err(status(e)),
-            })
-        },
-    )?
+    run("straightened_planes", |k| -> solidcore::Result<Result<Vec<Plane>>> {
+        Ok(match straightened(k, &path, &given) {
+            Ok(moved) => Ok(moved.iter().map(|p| Plane { origin: record(p.origin), x: record(p.x), y: record(p.y) }).collect()),
+            Err(e) => Err(status(e)),
+        })
+    })?
 }
 
 /// Whether the polyline `rail` runs through the middle of every one of `sections` (each a plane
@@ -164,12 +117,7 @@ pub fn rail_through_middles(sections: &[(Plane, Loop2)], rail: &[[f64; 3]]) -> b
     let planes: Vec<OutlinedPlane> = sections
         .iter()
         .zip(&outlines)
-        .map(|((p, _), outline)| OutlinedPlane {
-            origin: convert::vec3(p.origin),
-            x: convert::vec3(p.x),
-            y: convert::vec3(p.y),
-            outline,
-        })
+        .map(|((p, _), outline)| OutlinedPlane { origin: convert::vec3(p.origin), x: convert::vec3(p.x), y: convert::vec3(p.y), outline })
         .collect();
     let rail: Vec<_> = rail.iter().map(|q| v3(*q)).collect();
     kernel_rail_through_middles(&planes, &rail)

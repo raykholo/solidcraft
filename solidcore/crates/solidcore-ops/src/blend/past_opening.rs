@@ -14,15 +14,12 @@
 //! opening was cut.
 
 use solidcore::blend::fill_past_rim::Piece;
-use solidcore::blend::past_opening::{edges_through, join_run_on, plan, PastOpening, Support};
-use solidcore::geom::attribute::{ids, Attribute, AttributeHandle, AttributeHandlers, Behavior};
+use solidcore::blend::past_opening::{PastOpening, Support, edges_through, join_run_on, plan};
+use solidcore::geom::attribute::{Attribute, AttributeHandle, AttributeHandlers, Behavior, ids};
 use solidcore::{EntityRef, Vec3};
 use solidcore_record::{Loop2, Plane, Region2, Seg2, Vec2};
 
-use super::{
-    blend_expect, blend_impl_in, done, edge_point, Blend, BlendOptions, Corners, InTurn,
-    TURN_OVER_ANGLE,
-};
+use super::{Blend, BlendOptions, Corners, InTurn, TURN_OVER_ANGLE, blend_expect, blend_impl_in, done, edge_point};
 use crate::measure::PointClass;
 use crate::session::with_body;
 use crate::sweep::Curve;
@@ -54,80 +51,32 @@ fn v2(q: [f64; 2]) -> Vec2 {
 fn column(p: &PastOpening) -> Result<Body> {
     let seg = |piece: &Piece| match *piece {
         Piece::Line { a, b } => Seg2::Line { a: v2(a), b: v2(b) },
-        Piece::Arc {
-            center,
-            radius,
-            start,
-            sweep,
-        } => Seg2::Arc {
-            center: v2(center),
-            radius,
-            start,
-            sweep,
-        },
+        Piece::Arc { center, radius, start, sweep } => Seg2::Arc { center: v2(center), radius, start, sweep },
     };
-    let mut loops = p.profile.iter().map(|l| Loop2 {
-        segs: l.iter().map(seg).collect(),
-    });
+    let mut loops = p.profile.iter().map(|l| Loop2 { segs: l.iter().map(seg).collect() });
     let Some(outer) = loops.next() else {
         return Err(Error::Exception);
     };
-    let region = Region2 {
-        outer,
-        holes: loops.collect(),
-    };
+    let region = Region2 { outer, holes: loops.collect() };
     let [origin, x, y] = p.frame;
-    crate::prism::extrude_planar_regions(
-        &Plane {
-            origin: r3(origin),
-            x: r3(x),
-            y: r3(y),
-        },
-        &[region],
-        p.levels[0],
-        p.levels[1],
-    )
+    crate::prism::extrude_planar_regions(&Plane { origin: r3(origin), x: r3(x), y: r3(y) }, &[region], p.levels[0], p.levels[1])
 }
 
 /// The material of one of the round's faces carried on, within `column`: `None` where a
 /// boolean gives nothing.
 fn within(column: &Body, s: Support) -> Result<Option<Body>> {
     match s {
-        Support::Behind {
-            origin,
-            x,
-            y,
-            outline,
-            from,
-            to,
-        } => {
+        Support::Behind { origin, x, y, outline, from, to } => {
             let behind = crate::prism::extrude_planar_regions(
-                &Plane {
-                    origin: r3(origin),
-                    x: r3(x),
-                    y: r3(y),
-                },
-                &[Region2 {
-                    outer: Loop2::polygon(&outline.map(v2)),
-                    holes: Vec::new(),
-                }],
+                &Plane { origin: r3(origin), x: r3(x), y: r3(y) },
+                &[Region2 { outer: Loop2::polygon(&outline.map(v2)), holes: Vec::new() }],
                 from,
                 to,
             )?;
             crate::boolean::boolean(column.copy()?, behind, BooleanOp::Intersect)
         }
-        Support::Turned {
-            axis_from,
-            rim_from,
-            rim_to,
-            axis_to,
-            axis,
-            inside,
-        } => {
-            let line = |p: Vec3, q: Vec3| Curve::Line {
-                start: a3(p),
-                end: a3(q),
-            };
+        Support::Turned { axis_from, rim_from, rim_to, axis_to, axis, inside } => {
+            let line = |p: Vec3, q: Vec3| Curve::Line { start: a3(p), end: a3(q) };
             // a rim at the axis (a cone's apex, given as the axis point itself) closes the
             // profile there
             let corners = [axis_from, rim_from, rim_to, axis_to];
@@ -143,18 +92,8 @@ fn within(column: &Body, s: Support) -> Result<Option<Body>> {
                     (p != q).then(|| line(*p, *q))
                 })
                 .collect();
-            let turned = crate::sweep::revolve(
-                &profile,
-                a3(axis_from),
-                a3(axis),
-                std::f64::consts::TAU,
-                true,
-            )?;
-            let op = if inside {
-                BooleanOp::Intersect
-            } else {
-                BooleanOp::Subtract
-            };
+            let turned = crate::sweep::revolve(&profile, a3(axis_from), a3(axis), std::f64::consts::TAU, true)?;
+            let op = if inside { BooleanOp::Intersect } else { BooleanOp::Subtract };
             crate::boolean::boolean(column.copy()?, turned, op)
         }
     }
@@ -190,9 +129,7 @@ pub(super) fn round_past_opening(
         (copy, None, seen)
     };
     let planned = with_body("round_past_opening", &snapshot, |k, b| {
-        let edge_order = copied_order
-            .as_ref()
-            .map_or_else(|| b.edge_list().to_vec(), |o| o.edges.clone());
+        let edge_order = copied_order.as_ref().map_or_else(|| b.edge_list().to_vec(), |o| o.edges.clone());
         let mut picked = Vec::with_capacity(edges.len());
         for &i in edges {
             match edge_order.get(i) {
@@ -224,9 +161,7 @@ pub(super) fn round_past_opening(
     for p in &plans {
         let col = column(p)?;
         // the end lies on the opening's wall: a step past it is in the opening
-        if snapshot.classify_point(a3(p.beyond))? != PointClass::Outside
-            || col.classify_point(a3(p.beyond))? != PointClass::Inside
-        {
+        if snapshot.classify_point(a3(p.beyond))? != PointClass::Outside || col.classify_point(a3(p.beyond))? != PointClass::Inside {
             return Ok(None);
         }
         for s in p.supports {
@@ -245,9 +180,7 @@ pub(super) fn round_past_opening(
             };
             filled = joined;
         }
-        let Some(tool) =
-            crate::boolean::boolean(col.copy()?, snapshot.copy()?, BooleanOp::Subtract)?
-        else {
+        let Some(tool) = crate::boolean::boolean(col.copy()?, snapshot.copy()?, BooleanOp::Subtract)? else {
             return Ok(None);
         };
         columns.push(col);
@@ -272,10 +205,7 @@ pub(super) fn round_past_opening(
     }
     with_body("round_past_opening", &filled, |k, b| {
         let list = b.vertex_list().to_vec();
-        let at: Vec<_> = on_column
-            .iter()
-            .filter_map(|&i| list.get(i).copied())
-            .collect();
+        let at: Vec<_> = on_column.iter().filter_map(|&i| list.get(i).copied()).collect();
         join_run_on(k, b, &at)?;
         Ok(Ok::<_, Error>(()))
     })??;
@@ -331,22 +261,8 @@ pub(super) fn round_past_opening(
     let sizes = vec![radius; at.len()];
     // the caller's judge is asked of the body it keeps, the openings cut again ([`done`]
     // below), not of the filled part the round is built on
-    let inner = BlendOptions {
-        judge: None,
-        ..options
-    };
-    let rounded = match blend_impl_in(
-        &filled,
-        None,
-        Blend::Round,
-        &at,
-        &sizes,
-        &[],
-        &[],
-        Corners::Filled,
-        inner,
-        InTurn::Yes,
-    ) {
+    let inner = BlendOptions { judge: None, ..options };
+    let rounded = match blend_impl_in(&filled, None, Blend::Round, &at, &sizes, &[], &[], Corners::Filled, inner, InTurn::Yes) {
         Ok(made) => made.made,
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
         Err(_) => return Ok(None),
@@ -355,10 +271,7 @@ pub(super) fn round_past_opening(
         let faces = b.face_list().to_vec();
         for i in &rounded {
             if let Some(&f) = faces.get(*i) {
-                b.add_attribute(
-                    EntityRef::Face(f),
-                    Attribute::application(PAST_MADE_ID, Behavior::Copy, PastMade),
-                )?;
+                b.add_attribute(EntityRef::Face(f), Attribute::application(PAST_MADE_ID, Behavior::Copy, PastMade))?;
             }
         }
         Ok(Ok::<_, Error>(()))
@@ -377,12 +290,8 @@ pub(super) fn round_past_opening(
         }
         let mut made = Vec::new();
         for (i, f) in b.face_list().to_vec().into_iter().enumerate() {
-            let marks: Vec<AttributeHandle> = b
-                .entity_attributes(EntityRef::Face(f))
-                .iter()
-                .filter(|(_, a)| a.attribute_id() == PAST_MADE_ID)
-                .map(|&(h, _)| h)
-                .collect();
+            let marks: Vec<AttributeHandle> =
+                b.entity_attributes(EntityRef::Face(f)).iter().filter(|(_, a)| a.attribute_id() == PAST_MADE_ID).map(|&(h, _)| h).collect();
             if !marks.is_empty() {
                 made.push(i);
             }

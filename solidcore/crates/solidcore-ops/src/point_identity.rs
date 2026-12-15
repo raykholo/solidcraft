@@ -2,8 +2,8 @@
 
 use solidcore_record::Vec2;
 
-use crate::error::status;
 use crate::Result;
+use crate::error::status;
 
 /// Check ordered point candidates after the application establishes their sharing graph.
 ///
@@ -13,6 +13,5 @@ use crate::Result;
 pub fn ordered_nearby_points(old: &[Vec2], new: &[Vec2], within: f64, work: usize) -> Result<bool> {
     let old: Vec<_> = old.iter().copied().map(solidcore_convert::vec2).collect();
     let new: Vec<_> = new.iter().copied().map(solidcore_convert::vec2).collect();
-    solidcore::query::point_identity::ordered_nearby_points(&old, &new, within, work)
-        .map_err(status)
+    solidcore::query::point_identity::ordered_nearby_points(&old, &new, within, work).map_err(status)
 }

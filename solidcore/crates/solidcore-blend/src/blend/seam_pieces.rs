@@ -141,14 +141,14 @@ use crate::error::{Result, SolidError};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::global_solver::SolverOperation;
 use crate::kernel::Kernel;
-use crate::math::{det, Point3, Vec3, BIG_DOUBLE};
+use crate::math::{BIG_DOUBLE, Point3, Vec3, det};
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::brep::seam_turn::{
-    angle_about, cone_seam_in_vertex_gap, join_across_seam, join_split_ends, seam_split,
-    sphere_seam_split, turn_seam, turned_by, wrapping_cone_seam_split, SeamSplit,
+    SeamSplit, angle_about, cone_seam_in_vertex_gap, join_across_seam, join_split_ends, seam_split, sphere_seam_split, turn_seam, turned_by,
+    wrapping_cone_seam_split,
 };
 use crate::topology::edgeuse::p1 as eu1;
-use crate::topology::{edge, vertex, Brep, EdgeId, FaceId, VertexId};
+use crate::topology::{Brep, EdgeId, FaceId, VertexId, edge, vertex};
 
 /// The most halvings a piece's certified length takes ([`Curve::proved_length_at_most`]).
 ///
@@ -188,13 +188,7 @@ pub fn chain_off_short_seam_pieces(
     reach: &[f64],
     along: &[FaceId],
 ) -> Result<Option<Vec<(usize, EdgeId)>>> {
-    let Pieces {
-        faces,
-        splits,
-        run_on,
-        through,
-        joins,
-    } = pieces(k, b, edges, reach, along)?;
+    let Pieces { faces, splits, run_on, through, joins } = pieces(k, b, edges, reach, along)?;
     if faces.is_empty() && splits.is_empty() && through.is_empty() && joins.is_none() {
         return Ok(None);
     }
@@ -209,11 +203,7 @@ pub fn chain_off_short_seam_pieces(
             Some((_, Err(err))) => return Err(err),
             None => None,
         };
-        marks.push(EdgeMark {
-            faces: on,
-            mid: middle(k, b, e)?,
-            curve,
-        });
+        marks.push(EdgeMark { faces: on, mid: middle(k, b, e)?, curve });
     }
     let mut moved = false;
     // each face a join took out, and the face it is part of now
@@ -231,14 +221,7 @@ pub fn chain_off_short_seam_pieces(
             Ok(None) | Err(_) => continue,
         };
         let mut trial = b.clone_standing_for_self_keeping_definitions()?;
-        let into = match join_across_seam(
-            k,
-            &mut trial,
-            split.edge,
-            split.faces,
-            split.ends,
-            &split.turned,
-        ) {
+        let into = match join_across_seam(k, &mut trial, split.edge, split.faces, split.ends, &split.turned) {
             Ok(into) => into,
             Err(c) if c.is_cancelled() => return Err(c),
             Err(_) => continue,
@@ -252,14 +235,7 @@ pub fn chain_off_short_seam_pieces(
         moved = true;
     }
     // the chain as the joins left it: a piece a join took out is the edge that runs over it now
-    let mut live: Vec<EdgeId> = if moved {
-        on_b_now(k, b, edges, &marks, &joined)?
-            .into_iter()
-            .map(|(_, e)| e)
-            .collect()
-    } else {
-        edges.to_vec()
-    };
+    let mut live: Vec<EdgeId> = if moved { on_b_now(k, b, edges, &marks, &joined)?.into_iter().map(|(_, e)| e).collect() } else { edges.to_vec() };
     // and the pieces past a touching seam the session runs the chain on into: the blend covers
     // them too, so the gap is the one they leave with it
     for n in run_on {
@@ -302,10 +278,7 @@ pub fn chain_off_short_seam_pieces(
     // the pieces of a half of a mitre that meet alone at a vertex inside it, joined: one edge,
     // one blend face (each face's trims made again for the joined edge)
     if let Some(([f, g], at)) = joins {
-        let at: Vec<VertexId> = at
-            .into_iter()
-            .filter(|v| b.vertex_list().contains(v))
-            .collect();
+        let at: Vec<VertexId> = at.into_iter().filter(|v| b.vertex_list().contains(v)).collect();
         if !at.is_empty() {
             join_split_ends(k, b, joined_into(&joined, f), &at)?;
             join_split_ends(k, b, joined_into(&joined, g), &[])?;
@@ -334,13 +307,7 @@ struct EdgeMark {
 ///
 /// # Errors
 /// Those of the topology walks and the closest point.
-fn on_b_now(
-    k: &Kernel,
-    b: &Brep,
-    edges: &[EdgeId],
-    marks: &[EdgeMark],
-    joined: &[(FaceId, FaceId)],
-) -> Result<Vec<(usize, EdgeId)>> {
+fn on_b_now(k: &Kernel, b: &Brep, edges: &[EdgeId], marks: &[EdgeMark], joined: &[(FaceId, FaceId)]) -> Result<Vec<(usize, EdgeId)>> {
     let now = b.edge_list().to_vec();
     let mut left: Vec<(usize, EdgeId)> = Vec::new();
     let mut gone = Vec::new();
@@ -352,12 +319,7 @@ fn on_b_now(
         }
     }
     for &i in &gone {
-        let Some(EdgeMark {
-            faces: on,
-            mid: Some(at),
-            ..
-        }) = marks.get(i)
-        else {
+        let Some(EdgeMark { faces: on, mid: Some(at), .. }) = marks.get(i) else {
             continue;
         };
         let mut on: Vec<FaceId> = on.iter().map(|&f| joined_into(joined, f)).collect();
@@ -372,8 +334,7 @@ fn on_b_now(
                 continue;
             }
             let near = b.tolerance().max(b.edge(x)?.tolerance);
-            if crate::query::edge::closest_point(k, b, x, *at)?.is_some_and(|c| c.distance <= near)
-            {
+            if crate::query::edge::closest_point(k, b, x, *at)?.is_some_and(|c| c.distance <= near) {
                 left.push((i, x));
                 break;
             }
@@ -394,12 +355,7 @@ fn on_b_now(
             faces.sort();
             let near = b.tolerance().max(b.edge(x)?.tolerance);
             for &i in &gone {
-                let Some(EdgeMark {
-                    faces: on,
-                    curve: Some((curve, ivl)),
-                    ..
-                }) = marks.get(i)
-                else {
+                let Some(EdgeMark { faces: on, curve: Some((curve, ivl)), .. }) = marks.get(i) else {
                     continue;
                 };
                 let mut mapped: Vec<FaceId> = on.iter().map(|&f| joined_into(joined, f)).collect();
@@ -407,18 +363,8 @@ fn on_b_now(
                 if mapped != faces {
                     continue;
                 }
-                let dropped = curve.drop_point(
-                    k,
-                    ivl,
-                    mid_x,
-                    None,
-                    BIG_DOUBLE,
-                    None,
-                    SolverOperation::Minimize,
-                )?;
-                if dropped.success
-                    && curve.evaluate_point(k, dropped.parameter)?.distance(mid_x) <= near
-                {
+                let dropped = curve.drop_point(k, ivl, mid_x, None, BIG_DOUBLE, None, SolverOperation::Minimize)?;
+                if dropped.success && curve.evaluate_point(k, dropped.parameter)?.distance(mid_x) <= near {
                     left.push((i, x));
                     break;
                 }
@@ -461,19 +407,8 @@ fn middle(k: &Kernel, b: &Brep, e: EdgeId) -> Result<Option<Point3>> {
 ///
 /// # Errors
 /// As [`chain_off_short_seam_pieces`], but for the turns.
-pub fn short_seam_piece_faces(
-    k: &Kernel,
-    b: &mut Brep,
-    edges: &[EdgeId],
-    reach: &[f64],
-) -> Result<Vec<FaceId>> {
-    let Pieces {
-        mut faces,
-        splits,
-        through,
-        joins,
-        ..
-    } = pieces(k, b, edges, reach, &[])?;
+pub fn short_seam_piece_faces(k: &Kernel, b: &mut Brep, edges: &[EdgeId], reach: &[f64]) -> Result<Vec<FaceId>> {
+    let Pieces { mut faces, splits, through, joins, .. } = pieces(k, b, edges, reach, &[])?;
     if let Some((pair, _)) = joins {
         for f in pair {
             if !faces.contains(&f) {
@@ -517,30 +452,15 @@ struct Pieces {
 ///
 /// # Errors
 /// As [`short_seam_piece_faces`].
-fn pieces(
-    k: &Kernel,
-    b: &mut Brep,
-    edges: &[EdgeId],
-    reach: &[f64],
-    along: &[FaceId],
-) -> Result<Pieces> {
+fn pieces(k: &Kernel, b: &mut Brep, edges: &[EdgeId], reach: &[f64], along: &[FaceId]) -> Result<Pieces> {
     if !(reach.len() == 1 || reach.len() == edges.len()) {
-        return Err(SolidError::invalid_input(
-            OP,
-            "reach neither one nor one an edge",
-        ));
+        return Err(SolidError::invalid_input(OP, "reach neither one nor one an edge"));
     }
     if !(along.is_empty() || along.len() == edges.len()) {
-        return Err(SolidError::invalid_input(
-            OP,
-            "along neither empty nor one an edge",
-        ));
+        return Err(SolidError::invalid_input(OP, "along neither empty nor one an edge"));
     }
     if !reach.iter().all(|r| r.is_finite() && *r > 0.0) {
-        return Err(SolidError::invalid_input(
-            OP,
-            "reach not finite and positive",
-        ));
+        return Err(SolidError::invalid_input(OP, "reach not finite and positive"));
     }
     let reach_of = |i: usize| reach.get(if reach.len() == 1 { 0 } else { i }).copied();
     // every edge's size: the name reach is one edge's size further down
@@ -549,9 +469,7 @@ fn pieces(
     let mut out = Pieces::default();
     // a half of a mitre between two tubes, asked at one size along one side: both seams through
     // one of its ends ([`tip_turns`]), before the rules below
-    let one_size = reach
-        .iter()
-        .all(|r| reach.first().is_some_and(|q| q.to_bits() == r.to_bits()));
+    let one_size = reach.iter().all(|r| reach.first().is_some_and(|q| q.to_bits() == r.to_bits()));
     let one_side = along.iter().all(|f| along.first() == Some(f));
     if one_size && one_side {
         if let Some(tips) = tip_turns(k, b, edges)? {
@@ -577,9 +495,7 @@ fn pieces(
         for at in [start, end].into_iter().flatten() {
             if let Some(r) = reach_of(i) {
                 for split in splits_beside(k, b, e, at, edges, r)? {
-                    if asked_at_one_size(b, &split, edges, reaches)?
-                        && !out.splits.iter().any(|s| s.edge == split.edge)
-                    {
+                    if asked_at_one_size(b, &split, edges, reaches)? && !out.splits.iter().any(|s| s.edge == split.edge) {
                         out.splits.push(split);
                     }
                 }
@@ -590,8 +506,7 @@ fn pieces(
                 let Some(j) = edges.iter().position(|&x| x == n) else {
                     continue;
                 };
-                let one_size = reach_of(j)
-                    .is_some_and(|r| reach_of(i).is_some_and(|q| q.to_bits() == r.to_bits()));
+                let one_size = reach_of(j).is_some_and(|r| reach_of(i).is_some_and(|q| q.to_bits() == r.to_bits()));
                 let one_side = match (along.get(i), along.get(j)) {
                     (Some(p), Some(q)) => p == q,
                     _ => true,
@@ -653,18 +568,14 @@ fn pieces(
                 // of a smooth edge. Joined, the picked edge is the whole edge
                 None => {
                     if let Some(split) = split {
-                        if asked_at_one_size(b, &split, edges, reaches)?
-                            && !out.splits.iter().any(|s| s.edge == split.edge)
-                        {
+                        if asked_at_one_size(b, &split, edges, reaches)? && !out.splits.iter().any(|s| s.edge == split.edge) {
                             out.splits.push(split);
                         }
                     }
                     continue;
                 }
             };
-            let Some(reach) =
-                reach_of(j).filter(|r| reach_of(i).is_some_and(|q| q.to_bits() == r.to_bits()))
-            else {
+            let Some(reach) = reach_of(j).filter(|r| reach_of(i).is_some_and(|q| q.to_bits() == r.to_bits())) else {
                 if split.is_none() {
                     apart.extend(seam_faces_at(k, b, at, e, n)?);
                 }
@@ -672,12 +583,7 @@ fn pieces(
             };
             // and runs along one face: the pieces' sides are the same face, or the split's two
             let one_side = match (along.get(i), along.get(j)) {
-                (Some(p), Some(q)) => {
-                    p == q
-                        || split
-                            .as_ref()
-                            .is_some_and(|s| s.faces.contains(p) && s.faces.contains(q))
-                }
+                (Some(p), Some(q)) => p == q || split.as_ref().is_some_and(|s| s.faces.contains(p) && s.faces.contains(q)),
                 _ => true,
             };
             if !one_side {
@@ -697,15 +603,11 @@ fn pieces(
                 }
                 continue;
             }
-            if !(within_corner_reach(k, b, e, at, edges, reach)?
-                || within_corner_reach(k, b, n, at, edges, reach)?)
-            {
+            if !(within_corner_reach(k, b, e, at, edges, reach)? || within_corner_reach(k, b, n, at, edges, reach)?) {
                 continue;
             }
             if let Some(split) = split {
-                if asked_at_one_size(b, &split, edges, reaches)?
-                    && !out.splits.iter().any(|s| s.edge == split.edge)
-                {
+                if asked_at_one_size(b, &split, edges, reaches)? && !out.splits.iter().any(|s| s.edge == split.edge) {
                     out.splits.push(split);
                 }
                 continue;
@@ -740,11 +642,7 @@ fn asked_at_one_size(b: &Brep, split: &SeamSplit, edges: &[EdgeId], reach: &[f64
     for &v in &split.ends {
         let mut sizes = Vec::new();
         for x in vertex::edges(b, v, None)? {
-            if let Some(r) = edges
-                .iter()
-                .position(|&y| y == x)
-                .and_then(|i| reach.get(i))
-            {
+            if let Some(r) = edges.iter().position(|&y| y == x).and_then(|i| reach.get(i)) {
                 sizes.push(r.to_bits());
             }
         }
@@ -764,13 +662,7 @@ fn asked_at_one_size(b: &Brep, split: &SeamSplit, edges: &[EdgeId], reach: &[f64
 ///
 /// # Errors
 /// Those of the topology walks, the seam test and the tangent test.
-fn across_seams(
-    k: &Kernel,
-    b: &mut Brep,
-    e: EdgeId,
-    at: VertexId,
-    ang_tol_deg: f64,
-) -> Result<Option<EdgeId>> {
+fn across_seams(k: &Kernel, b: &mut Brep, e: EdgeId, at: VertexId, ang_tol_deg: f64) -> Result<Option<EdgeId>> {
     if edge::is_closed(b, e)? {
         return Ok(None);
     }
@@ -813,14 +705,7 @@ fn across_seams(
     if on_n != on_e {
         return Ok(None);
     }
-    let (g1, _) = crate::blend::fillet_corner::p1::test_g1_continuity(
-        k,
-        b,
-        Some(at),
-        Some(e),
-        Some(n),
-        ang_tol_deg,
-    )?;
+    let (g1, _) = crate::blend::fillet_corner::p1::test_g1_continuity(k, b, Some(at), Some(e), Some(n), ang_tol_deg)?;
     Ok(g1.then_some(n))
 }
 
@@ -831,13 +716,7 @@ fn across_seams(
 ///
 /// # Errors
 /// Those of the topology walks.
-fn chain_end(
-    b: &Brep,
-    edges: &[EdgeId],
-    e: EdgeId,
-    n: EdgeId,
-    at: VertexId,
-) -> Result<Option<VertexId>> {
+fn chain_end(b: &Brep, edges: &[EdgeId], e: EdgeId, n: EdgeId, at: VertexId) -> Result<Option<VertexId>> {
     for piece in [e, n] {
         let (s, z) = edge::start_end_vertices(b, piece)?;
         let Some(far) = (if s == Some(at) { z } else { s }) else {
@@ -925,11 +804,7 @@ fn tip_turns(k: &Kernel, b: &mut Brep, edges: &[EdgeId]) -> Result<Option<Tips>>
     if count.iter().any(|&(_, n)| n > 2) {
         return Ok(None);
     }
-    let ends: Vec<VertexId> = count
-        .iter()
-        .filter(|&&(_, n)| n == 1)
-        .map(|&(v, _)| v)
-        .collect();
+    let ends: Vec<VertexId> = count.iter().filter(|&&(_, n)| n == 1).map(|&(v, _)| v).collect();
     let [ta, tb] = *ends.as_slice() else {
         return Ok(None);
     };
@@ -972,25 +847,14 @@ fn tip_turns(k: &Kernel, b: &mut Brep, edges: &[EdgeId]) -> Result<Option<Tips>>
     if !touched && joins.is_empty() {
         return Ok(None);
     }
-    let target = [ta, tb]
-        .into_iter()
-        .find(|t| seam_ends.iter().any(|(_, at)| at.contains(t)))
-        .unwrap_or(ta);
+    let target = [ta, tb].into_iter().find(|t| seam_ends.iter().any(|(_, at)| at.contains(t))).unwrap_or(ta);
     let p = vertex::point(b, target)?;
     let turns = if touched {
-        seam_ends
-            .into_iter()
-            .filter(|(_, at)| !at.is_empty() && !at.contains(&target))
-            .map(|(x, _)| (x, p))
-            .collect()
+        seam_ends.into_iter().filter(|(_, at)| !at.is_empty() && !at.contains(&target)).map(|(x, _)| (x, p)).collect()
     } else {
         Vec::new()
     };
-    Ok(Some(Tips {
-        faces: [f, g],
-        turns,
-        joins,
-    }))
+    Ok(Some(Tips { faces: [f, g], turns, joins }))
 }
 
 /// What [`tip_turns`] plans for a half of a mitre.
@@ -1032,12 +896,7 @@ fn seam_point(k: &Kernel, b: &mut Brep, f: FaceId) -> Result<Option<Point3>> {
 ///
 /// # Errors
 /// Those of placing the surface.
-fn cylinder_seam_through(
-    k: &Kernel,
-    surface: &Surface,
-    seam: Point3,
-    p: Point3,
-) -> Result<Option<Surface>> {
+fn cylinder_seam_through(k: &Kernel, surface: &Surface, seam: Point3, p: Point3) -> Result<Option<Surface>> {
     let SurfaceKind::Cone(c) = surface.kind() else {
         return Ok(None);
     };
@@ -1056,13 +915,7 @@ fn cylinder_seam_through(
 ///
 /// # Errors
 /// Those of the topology walks and the seam test.
-fn seam_faces_at(
-    k: &Kernel,
-    b: &mut Brep,
-    at: VertexId,
-    e: EdgeId,
-    n: EdgeId,
-) -> Result<Vec<FaceId>> {
+fn seam_faces_at(k: &Kernel, b: &mut Brep, at: VertexId, e: EdgeId, n: EdgeId) -> Result<Vec<FaceId>> {
     let mut faces = Vec::new();
     for x in vertex::edges(b, at, None)? {
         if x == e || x == n {
@@ -1087,13 +940,7 @@ fn seam_faces_at(
 ///
 /// # Errors
 /// A cancellation of reading the split; those of the topology walks and the tangent test.
-fn across_seam_split(
-    k: &Kernel,
-    b: &mut Brep,
-    e: EdgeId,
-    at: VertexId,
-    ang_tol_deg: f64,
-) -> Result<Option<(EdgeId, SeamSplit)>> {
+fn across_seam_split(k: &Kernel, b: &mut Brep, e: EdgeId, at: VertexId, ang_tol_deg: f64) -> Result<Option<(EdgeId, SeamSplit)>> {
     if edge::is_closed(b, e)? {
         return Ok(None);
     }
@@ -1129,20 +976,11 @@ fn across_seam_split(
             [p, q] if *p == face && *q != f && *q != g => Some(*q),
             _ => None,
         };
-        let across = |one: FaceId, other: FaceId| {
-            beside(&on_e, one).is_some_and(|p| beside(&on_n, other) == Some(p))
-        };
+        let across = |one: FaceId, other: FaceId| beside(&on_e, one).is_some_and(|p| beside(&on_n, other) == Some(p));
         if !(across(f, g) || across(g, f)) {
             continue;
         }
-        let (g1, _) = crate::blend::fillet_corner::p1::test_g1_continuity(
-            k,
-            b,
-            Some(at),
-            Some(e),
-            Some(n),
-            ang_tol_deg,
-        )?;
+        let (g1, _) = crate::blend::fillet_corner::p1::test_g1_continuity(k, b, Some(at), Some(e), Some(n), ang_tol_deg)?;
         if g1 {
             return Ok(Some((n, split)));
         }
@@ -1159,10 +997,7 @@ fn across_seam_split(
 /// A cancellation of reading the split.
 fn split_of(k: &Kernel, b: &mut Brep, x: EdgeId) -> Result<Option<SeamSplit>> {
     let sphere = match edge::faces(b, x, None)?.first() {
-        Some(&f) => matches!(
-            b.face(f)?.surface.as_ref().map(Surface::kind),
-            Some(SurfaceKind::Sphere(_))
-        ),
+        Some(&f) => matches!(b.face(f)?.surface.as_ref().map(Surface::kind), Some(SurfaceKind::Sphere(_))),
         None => return Ok(None),
     };
     let read = if sphere {
@@ -1261,14 +1096,7 @@ fn on_cones_or_spheres(b: &Brep, x: EdgeId) -> Result<bool> {
 ///
 /// # Errors
 /// Those of the topology walks, the length enclosure and of reading a split.
-fn splits_beside(
-    k: &Kernel,
-    b: &mut Brep,
-    e: EdgeId,
-    at: VertexId,
-    edges: &[EdgeId],
-    reach: f64,
-) -> Result<Vec<SeamSplit>> {
+fn splits_beside(k: &Kernel, b: &mut Brep, e: EdgeId, at: VertexId, edges: &[EdgeId], reach: f64) -> Result<Vec<SeamSplit>> {
     let mut found = Vec::new();
     let through = vertex::edges(b, at, None)?;
     let corner = through.iter().any(|&x| x != e && edges.contains(&x));
@@ -1291,10 +1119,7 @@ fn splits_beside(
             let narrows = on_x.iter().any(|f| on_e.contains(f) && on_side.contains(f));
             // at an end of the chain, a split of the face the round ends on, S's face that is
             // not `e`'s: the round's end runs on along that face past S (solidcraft#21939)
-            let ends_on = !corner
-                && on_x
-                    .iter()
-                    .any(|f| !on_e.contains(f) && on_side.contains(f));
+            let ends_on = !corner && on_x.iter().any(|f| !on_e.contains(f) && on_side.contains(f));
             if !(narrows || ends_on) {
                 continue;
             }
@@ -1330,13 +1155,7 @@ fn splits_beside(
 ///
 /// # Errors
 /// Those of the topology walks, the seam test and the tangent test.
-fn seam_touch(
-    k: &Kernel,
-    b: &mut Brep,
-    e: EdgeId,
-    at: VertexId,
-    ang_tol_deg: f64,
-) -> Result<Option<(EdgeId, FaceId)>> {
+fn seam_touch(k: &Kernel, b: &mut Brep, e: EdgeId, at: VertexId, ang_tol_deg: f64) -> Result<Option<(EdgeId, FaceId)>> {
     if edge::is_closed(b, e)? {
         return Ok(None);
     }
@@ -1363,10 +1182,7 @@ fn seam_touch(
     if f != *g || edge::is_closed(b, n)? {
         return Ok(None);
     }
-    if !matches!(
-        b.face(f)?.surface.as_ref().map(Surface::kind),
-        Some(SurfaceKind::Cone(_))
-    ) {
+    if !matches!(b.face(f)?.surface.as_ref().map(Surface::kind), Some(SurfaceKind::Cone(_))) {
         return Ok(None);
     }
     let mut on_e = edge::faces(b, e, None)?;
@@ -1377,14 +1193,7 @@ fn seam_touch(
     if !two || on_e != on_n || !on_e.contains(&f) {
         return Ok(None);
     }
-    let (g1, _) = crate::blend::fillet_corner::p1::test_g1_continuity(
-        k,
-        b,
-        Some(at),
-        Some(e),
-        Some(n),
-        ang_tol_deg,
-    )?;
+    let (g1, _) = crate::blend::fillet_corner::p1::test_g1_continuity(k, b, Some(at), Some(e), Some(n), ang_tol_deg)?;
     Ok(g1.then_some((n, f)))
 }
 
@@ -1411,20 +1220,11 @@ fn no_longer_than(k: &Kernel, b: &Brep, e: EdgeId, limit: f64) -> Result<bool> {
 ///
 /// # Errors
 /// Those of the topology walks, the curve evaluation and the length enclosure.
-fn within_corner_reach(
-    k: &Kernel,
-    b: &Brep,
-    piece: EdgeId,
-    at: VertexId,
-    edges: &[EdgeId],
-    reach: f64,
-) -> Result<bool> {
+fn within_corner_reach(k: &Kernel, b: &Brep, piece: EdgeId, at: VertexId, edges: &[EdgeId], reach: f64) -> Result<bool> {
     let (s, z) = edge::start_end_vertices(b, piece)?;
     let far = if s == Some(at) { z } else { s };
     let factor = match far {
-        Some(far) if far != at => {
-            corner_reach_factor(k, b, piece, far, edges, k.tolerances.ang_tol_deg)?
-        }
+        Some(far) if far != at => corner_reach_factor(k, b, piece, far, edges, k.tolerances.ang_tol_deg)?,
         _ => 1.0,
     };
     no_longer_than(k, b, piece, reach * factor)
@@ -1446,14 +1246,7 @@ fn within_corner_reach(
 ///
 /// # Errors
 /// Those of the topology walks and an evaluation's cancellation.
-fn corner_reach_factor(
-    k: &Kernel,
-    b: &Brep,
-    e: EdgeId,
-    v: VertexId,
-    edges: &[EdgeId],
-    ang_tol_deg: f64,
-) -> Result<f64> {
+fn corner_reach_factor(k: &Kernel, b: &Brep, e: EdgeId, v: VertexId, edges: &[EdgeId], ang_tol_deg: f64) -> Result<f64> {
     // the cosine of the angle within which two edges leaving `v` are a cusp
     let cusp = det::cos(ang_tol_deg.to_radians());
     let Some(te) = leaving(k, b, e, v)? else {
@@ -1475,11 +1268,7 @@ fn corner_reach_factor(
             // a right angle or wider: the ball reaches r or less along the piece; or a cusp
             continue;
         }
-        let reach_scale = if edges.contains(&x) {
-            ((1.0 + c) / (1.0 - c)).sqrt()
-        } else {
-            c / (1.0 - c * c).sqrt()
-        };
+        let reach_scale = if edges.contains(&x) { ((1.0 + c) / (1.0 - c)).sqrt() } else { c / (1.0 - c * c).sqrt() };
         factor = factor.max(reach_scale);
     }
     Ok(factor)
@@ -1498,11 +1287,7 @@ fn leaving(k: &Kernel, b: &Brep, e: EdgeId, v: VertexId) -> Result<Option<Vec3>>
     };
     let interval = edge::interval(b, e)?;
     let from_start = edge::start_vertex(b, e)? == Some(v);
-    let t = if from_start {
-        interval.min()
-    } else {
-        interval.max()
-    };
+    let t = if from_start { interval.min() } else { interval.max() };
     let pv = ignored(curve.evaluate(k, t, 1, true, true).map(Some), None)?;
     let Some([_, d, ..]) = pv.as_deref() else {
         return Ok(None);
@@ -1545,85 +1330,34 @@ mod tests {
         let mut kernel = Kernel::default();
         // Triangular prism in XY: base [0, 3] along X, slanted edge (0, 0) -> (3, 1),
         // meeting at origin with angle a = atan(1 / 3) => cot(a) = 3, cot(a / 2) = 3 + sqrt(10).
-        let wedge = create_wedge(
-            &mut kernel,
-            Point3::ZERO,
-            [3.0, 1.0, 2.0],
-            [3.0, 3.0],
-            [0.0, 2.0],
-        )?;
-        let origin_v = wedge
-            .vertices()
-            .ids()
-            .find(|&v| {
-                wedge
-                    .vertex(v)
-                    .is_ok_and(|vt| vt.point.distance(Point3::ZERO) < 1e-6)
-            })
-            .expect("origin vertex");
+        let wedge = create_wedge(&mut kernel, Point3::ZERO, [3.0, 1.0, 2.0], [3.0, 3.0], [0.0, 2.0])?;
+        let origin_v =
+            wedge.vertices().ids().find(|&v| wedge.vertex(v).is_ok_and(|vt| vt.point.distance(Point3::ZERO) < 1e-6)).expect("origin vertex");
         let base_e = vertex::edges(&wedge, origin_v, None)?
             .into_iter()
-            .find(|&e| {
-                leaving(&kernel, &wedge, e, origin_v)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|t| (t - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-6)
-            })
+            .find(|&e| leaving(&kernel, &wedge, e, origin_v).ok().flatten().is_some_and(|t| (t - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-6))
             .expect("base edge along +X");
         let slant_e = vertex::edges(&wedge, origin_v, None)?
             .into_iter()
-            .find(|&e| {
-                leaving(&kernel, &wedge, e, origin_v)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|t| t.x > 0.5 && t.y > 0.2)
-            })
+            .find(|&e| leaving(&kernel, &wedge, e, origin_v).ok().flatten().is_some_and(|t| t.x > 0.5 && t.y > 0.2))
             .expect("slanted edge");
 
         let unblended = corner_reach_factor(&kernel, &wedge, base_e, origin_v, &[base_e], 1.0)?;
-        assert!(
-            (unblended - 3.0).abs() < 1e-9,
-            "expected cot(atan(1/3)) = 3.0 for unblended acute side edge, got {unblended}"
-        );
-        let blended =
-            corner_reach_factor(&kernel, &wedge, base_e, origin_v, &[base_e, slant_e], 1.0)?;
+        assert!((unblended - 3.0).abs() < 1e-9, "expected cot(atan(1/3)) = 3.0 for unblended acute side edge, got {unblended}");
+        let blended = corner_reach_factor(&kernel, &wedge, base_e, origin_v, &[base_e, slant_e], 1.0)?;
         let expected_blended = 3.0 + 10.0_f64.sqrt();
-        assert!(
-            (blended - expected_blended).abs() < 1e-9,
-            "expected cot(a/2) = {expected_blended} for blended acute corner, got {blended}"
-        );
+        assert!((blended - expected_blended).abs() < 1e-9, "expected cot(a/2) = {expected_blended} for blended acute corner, got {blended}");
 
         // At a 60-degree wedge (base 1, height sqrt(3)), cot(60°) < 1 so unblended stays 1.0.
-        let wide = create_wedge(
-            &mut kernel,
-            Point3::ZERO,
-            [1.0, 3.0_f64.sqrt(), 2.0],
-            [1.0, 1.0],
-            [0.0, 2.0],
-        )?;
-        let wide_v = wide
-            .vertices()
-            .ids()
-            .find(|&v| {
-                wide.vertex(v)
-                    .is_ok_and(|vt| vt.point.distance(Point3::ZERO) < 1e-6)
-            })
-            .expect("wide origin vertex");
+        let wide = create_wedge(&mut kernel, Point3::ZERO, [1.0, 3.0_f64.sqrt(), 2.0], [1.0, 1.0], [0.0, 2.0])?;
+        let wide_v =
+            wide.vertices().ids().find(|&v| wide.vertex(v).is_ok_and(|vt| vt.point.distance(Point3::ZERO) < 1e-6)).expect("wide origin vertex");
         let wide_base = vertex::edges(&wide, wide_v, None)?
             .into_iter()
-            .find(|&e| {
-                leaving(&kernel, &wide, e, wide_v)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|t| (t - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-6)
-            })
+            .find(|&e| leaving(&kernel, &wide, e, wide_v).ok().flatten().is_some_and(|t| (t - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-6))
             .expect("wide base edge");
-        let wide_unblended =
-            corner_reach_factor(&kernel, &wide, wide_base, wide_v, &[wide_base], 1.0)?;
-        assert!(
-            (wide_unblended - 1.0).abs() < 1e-9,
-            "expected 1.0 when unblended angle >= 45°, got {wide_unblended}"
-        );
+        let wide_unblended = corner_reach_factor(&kernel, &wide, wide_base, wide_v, &[wide_base], 1.0)?;
+        assert!((wide_unblended - 1.0).abs() < 1e-9, "expected 1.0 when unblended angle >= 45°, got {wide_unblended}");
         Ok(())
     }
 }

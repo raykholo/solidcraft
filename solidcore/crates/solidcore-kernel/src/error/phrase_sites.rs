@@ -32,7 +32,7 @@
 //! elsewhere would not be seen.
 
 use super::bare_scan::library_code;
-use super::site_scan::{self, crate_sites, Builder, Scan, Site, Wrappers};
+use super::site_scan::{self, Builder, Scan, Site, Wrappers, crate_sites};
 
 /// The blend's phrase causes: the phrase variants of `BlendFailure` and the `SolidError`
 /// helpers that build one (their phrase is the second argument).
@@ -88,10 +88,7 @@ mod tests {
     }
 
     fn lines(code: &str) -> Vec<(usize, String)> {
-        sites_in(&library_code(code), "fixture")
-            .into_iter()
-            .map(|s| (s.line, s.via))
-            .collect()
+        sites_in(&library_code(code), "fixture").into_iter().map(|s| (s.line, s.via)).collect()
     }
 
     /// Constructions, helper calls and wrapper calls count; patterns, definitions,
@@ -149,7 +146,6 @@ mod tests { fn t() { SolidError::blend_failed(OP, "test"); } }
     #[test]
     #[should_panic(expected = "visible outside its file")]
     fn a_public_wrapper_fails_the_scan() {
-        let _ =
-            lines("pub fn fail(what: &'static str) -> E { SolidError::blend_failed(OP, what) }\n");
+        let _ = lines("pub fn fail(what: &'static str) -> E { SolidError::blend_failed(OP, what) }\n");
     }
 }

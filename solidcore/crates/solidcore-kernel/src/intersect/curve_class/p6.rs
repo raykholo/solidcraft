@@ -49,42 +49,34 @@
 //! there (`Unported(topology.vertex)`).
 
 use super::p1::{
-    compute_face_point_class, compute_face_point_class_in, missing_defect, src_zone_tol_3d_of,
-    MutableParams, PointParams, ReadOnlyParams, EDGE_NO_VERTEX, EVAL_1ST,
+    EDGE_NO_VERTEX, EVAL_1ST, MutableParams, PointParams, ReadOnlyParams, compute_face_point_class, compute_face_point_class_in, missing_defect,
+    src_zone_tol_3d_of,
 };
-use super::p3::{
-    are_coincident_maybe, classify_crv_loc_by_index, connect_intervals, point_class_loc_by_index,
-    Coincident,
-};
+use super::p3::{Coincident, are_coincident_maybe, classify_crv_loc_by_index, connect_intervals, point_class_loc_by_index};
 use super::p5::ClassGeometryMut;
-use super::{
-    curve_is_degenerate, fix_problems_by_squeezing, squeeze_out_smallest_interval,
-    CurveClassification, CurveInterval, IntervalPosition,
-};
+use super::{CurveClassification, CurveInterval, IntervalPosition, curve_is_degenerate, fix_problems_by_squeezing, squeeze_out_smallest_interval};
 use crate::curve::crv_on_surf::CrvOnSurf;
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::error::boolean::BooleanFailure;
 use crate::error::intersect::IntersectFailure;
-use crate::error::{ignore_status, ignored, EntityRef, Failure, Result, SolidError};
+use crate::error::{EntityRef, Failure, Result, SolidError, ignore_status, ignored};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::global_solver::SolverOperation;
 use crate::geom::object::ObjectRef;
-use crate::geom::tol::{gap_past_bound, xsect_tol_3d_from_zones, zone_tol3d, ScaledZero};
+use crate::geom::tol::{ScaledZero, gap_past_bound, xsect_tol_3d_from_zones, zone_tol3d};
 use crate::intersect::point_class::{
-    object_zone_tol_3d, BrepMergeWithIdentity, ClassGeometry, ClassObject, ClassObjectKind,
-    MergeOutputs, PointClassType as Pc, PointClassification, Precedence,
+    BrepMergeWithIdentity, ClassGeometry, ClassObject, ClassObjectKind, MergeOutputs, PointClassType as Pc, PointClassification, Precedence,
+    object_zone_tol_3d,
 };
 use crate::kernel::Kernel;
-use crate::math::{Point3, BIG_DOUBLE};
+use crate::math::{BIG_DOUBLE, Point3};
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
-use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::Surface;
+use crate::surface::surface::p5::DropPointOptions;
 use crate::topology::brep::p9::EdgeInFaceInput;
 use crate::topology::face::p4::FindVertexSectorArgs;
-use crate::topology::{
-    edge, edge as topo_edge, vertex as topo_vertex, Brep, EdgeId, VertexId, VertexuseId,
-};
+use crate::topology::{Brep, EdgeId, VertexId, VertexuseId, edge, edge as topo_edge, vertex as topo_vertex};
 
 /// Topology created by [`CurveClassification::merge_interval`].
 /// These replace the three optional output arrays, which upstream clears on entry.
@@ -100,11 +92,7 @@ pub struct MergeIntervalOutput<O> {
 
 impl<O> Default for MergeIntervalOutput<O> {
     fn default() -> Self {
-        Self {
-            new_faces: Vec::new(),
-            new_edges: Vec::new(),
-            new_vertices: Vec::new(),
-        }
+        Self { new_faces: Vec::new(), new_edges: Vec::new(), new_vertices: Vec::new() }
     }
 }
 
@@ -112,11 +100,7 @@ const OP: &str = "intersect::curve_class::p6";
 
 /// `target = target.Combine(other)` through adapter `a` (which makes or defers the
 /// vertex move of the propagated surf/surf/surf point).
-fn combine_in<O: ClassObject>(
-    a: &mut impl Imprint<O>,
-    target: &mut PointClassification<O>,
-    other: &PointClassification<O>,
-) -> Result<()> {
+fn combine_in<O: ClassObject>(a: &mut impl Imprint<O>, target: &mut PointClassification<O>, other: &PointClassification<O>) -> Result<()> {
     if a.combine(target, other)? == Precedence::Other {
         *target = *other;
     }
@@ -128,21 +112,10 @@ fn combine_in<O: ClassObject>(
 /// must be strictly greater than its tolerance.
 fn refuse_covered_edge(k: &Kernel, curve: &Curve, interval: &Extent1d, tol: f64) -> Result<()> {
     if !tol.is_finite() || tol < 0.0 {
-        return Err(SolidError::invalid_input(
-            OP,
-            "edge tolerance is not finite and nonnegative",
-        ));
+        return Err(SolidError::invalid_input(OP, "edge tolerance is not finite and nonnegative"));
     }
-    if curve.proved_length_at_most(k, interval, tol, crate::curve::length_bound::MAX_PIECES)?
-        == Some(true)
-    {
-        return Err(SolidError::boolean(
-            OP,
-            BooleanFailure::EdgeMergeOverreaches {
-                needed: tol,
-                limit: tol,
-            },
-        ));
+    if curve.proved_length_at_most(k, interval, tol, crate::curve::length_bound::MAX_PIECES)? == Some(true) {
+        return Err(SolidError::boolean(OP, BooleanFailure::EdgeMergeOverreaches { needed: tol, limit: tol }));
     }
     Ok(())
 }
@@ -152,10 +125,7 @@ fn refuse_covered_edge(k: &Kernel, curve: &Curve, interval: &Extent1d, tol: f64)
 /// refutes one of them (validity §8); imported data and a read-only adapter keep upstream's
 /// growth. Equality is within the bound.
 fn gap_past_merge_bound(bounds_growth: bool, gap: f64, bound: f64) -> Option<BooleanFailure> {
-    (bounds_growth && gap_past_bound(gap, bound)).then_some(BooleanFailure::EdgeMergeOverreaches {
-        needed: gap,
-        limit: bound,
-    })
+    (bounds_growth && gap_past_bound(gap, bound)).then_some(BooleanFailure::EdgeMergeOverreaches { needed: gap, limit: bound })
 }
 
 /// Whether topology handle `edge` is a seam of its surface (`SmEdge::IsSeam`,
@@ -184,12 +154,7 @@ impl<O: ClassObject> CurveClassification<O> {
     ///
     /// # Errors
     /// Propagates classification/geometry failures and unported p2/p4/p7 calls.
-    pub fn homogenize(
-        &mut self,
-        k: &Kernel,
-        geometry: &impl ClassGeometry<O>,
-        other: &mut Self,
-    ) -> Result<()> {
+    pub fn homogenize(&mut self, k: &Kernel, geometry: &impl ClassGeometry<O>, other: &mut Self) -> Result<()> {
         self.homogenize_in(k, &mut ReadOnlyParams(geometry), other)
     }
 
@@ -200,22 +165,12 @@ impl<O: ClassObject> CurveClassification<O> {
     ///
     /// # Errors
     /// Those of [`CurveClassification::homogenize`].
-    pub fn homogenize_mut(
-        &mut self,
-        k: &Kernel,
-        geometry: &mut impl ClassGeometryMut<O>,
-        other: &mut Self,
-    ) -> Result<()> {
+    pub fn homogenize_mut(&mut self, k: &Kernel, geometry: &mut impl ClassGeometryMut<O>, other: &mut Self) -> Result<()> {
         self.homogenize_in(k, &mut MutableParams(geometry), other)
     }
 
     /// `Homogenize` over either kind of access.
-    pub(super) fn homogenize_in(
-        &mut self,
-        k: &Kernel,
-        access: &mut impl PointParams<O>,
-        other: &mut Self,
-    ) -> Result<()> {
+    pub(super) fn homogenize_in(&mut self, k: &Kernel, access: &mut impl PointParams<O>, other: &mut Self) -> Result<()> {
         homogenize_boundaries(k, access, self, other)?;
         homogenize_boundaries(k, access, other, self)?;
         fix_problems_by_squeezing(k, access.geometry(), self, other)?;
@@ -236,12 +191,7 @@ impl<O: ClassObject> CurveClassification<O> {
     /// a restart without progress return an error instead of recursing indefinitely.
     /// A surf/surf/surf point propagated to a vertex classification defers
     /// (`SmVertex::SetPoint`; [`Self::insert_curve_interval_mut`] makes the move).
-    pub fn insert_curve_interval(
-        &mut self,
-        k: &Kernel,
-        geometry: &impl ClassGeometry<O>,
-        input: &CurveInterval<O>,
-    ) -> Result<()> {
+    pub fn insert_curve_interval(&mut self, k: &Kernel, geometry: &impl ClassGeometry<O>, input: &CurveInterval<O>) -> Result<()> {
         self.insert_curve_interval_in(&mut ReadOnly { k, g: geometry }, input)
     }
 
@@ -253,21 +203,12 @@ impl<O: ClassObject> CurveClassification<O> {
     /// Those of [`CurveClassification::insert_curve_interval`], without the deferral of
     /// the move; [`SolidError::InvalidInput`] for a vertex the adapter cannot resolve
     /// mutably.
-    pub fn insert_curve_interval_mut(
-        &mut self,
-        k: &mut Kernel,
-        geometry: &mut impl MergeIntervalBrep<O>,
-        input: &CurveInterval<O>,
-    ) -> Result<()> {
+    pub fn insert_curve_interval_mut(&mut self, k: &mut Kernel, geometry: &mut impl MergeIntervalBrep<O>, input: &CurveInterval<O>) -> Result<()> {
         self.insert_curve_interval_in(&mut Mutable { k, g: geometry }, input)
     }
 
     /// `InsertCurveInterval` over either kind of adapter.
-    fn insert_curve_interval_in(
-        &mut self,
-        a: &mut impl Imprint<O>,
-        input: &CurveInterval<O>,
-    ) -> Result<()> {
+    fn insert_curve_interval_in(&mut self, a: &mut impl Imprint<O>, input: &CurveInterval<O>) -> Result<()> {
         // every restart removes one interval, or splits an interval the input ends inside
         // of, which happens at most once at each of the input's two ends. Starting from n
         // intervals, the two splits add at most two, and a removal (`connect_intervals`
@@ -284,12 +225,7 @@ impl<O: ClassObject> CurveClassification<O> {
             }
             restarts = match restarts.checked_sub(1) {
                 Some(left) => left,
-                None => {
-                    return Err(SolidError::intersect(
-                        OP,
-                        IntersectFailure::RepairDidNotSettle { restarts: allowed },
-                    ))
-                }
+                None => return Err(SolidError::intersect(OP, IntersectFailure::RepairDidNotSettle { restarts: allowed })),
             };
         }
     }
@@ -313,14 +249,7 @@ impl<O: ClassObject> CurveClassification<O> {
     /// `PortInvariant`) and an unported, cancelled or uncertified call, which propagate.
     /// Residual risk: a drop that fails on a part that does lie on the object splits it, as
     /// upstream never does, and a split there can still fail a later stage.
-    fn part_lies_on(
-        &self,
-        a: &mut impl Imprint<O>,
-        on: &PointClassification<O>,
-        lo: f64,
-        hi: f64,
-        far: f64,
-    ) -> Result<bool> {
+    fn part_lies_on(&self, a: &mut impl Imprint<O>, on: &PointClassification<O>, lo: f64, hi: f64, far: f64) -> Result<bool> {
         let r: Result<bool> = (|| {
             let part = Extent1d::from_min_max(lo, hi);
             for t in [part.evaluate(0.5), far] {
@@ -335,10 +264,7 @@ impl<O: ClassObject> CurveClassification<O> {
             Err(e)
                 if e.is_unported_or_cancelled()
                     || e.is_defect()
-                    || matches!(
-                        e,
-                        SolidError::InvalidInput { .. } | SolidError::PortInvariant { .. }
-                    ) =>
+                    || matches!(e, SolidError::InvalidInput { .. } | SolidError::PortInvariant { .. }) =>
             {
                 Err(e)
             }
@@ -347,12 +273,7 @@ impl<O: ClassObject> CurveClassification<O> {
     }
 
     /// One point of [`Self::part_lies_on`]: the curve's point at parameter `t`.
-    fn point_lies_on(
-        &self,
-        a: &mut impl Imprint<O>,
-        on: &PointClassification<O>,
-        t: f64,
-    ) -> Result<bool> {
+    fn point_lies_on(&self, a: &mut impl Imprint<O>, on: &PointClassification<O>, t: f64) -> Result<bool> {
         let (k, g) = (a.kernel(), a.geometry());
         if on.object().and_then(|o| g.topology_entity(o)).is_none() {
             return Ok(false);
@@ -365,44 +286,23 @@ impl<O: ClassObject> CurveClassification<O> {
                 let Some(curve) = super::p3::edge_curve(g, e)? else {
                     return Ok(false);
                 };
-                let xsect_tol_3d =
-                    xsect_tol_3d_from_zones(k, src_zone_tol_3d, object_zone_tol_3d(k, g, Some(e))?);
-                let drop = curve.drop_point(
-                    k,
-                    &super::p3::edge_interval(g, e)?,
-                    point,
-                    None,
-                    xsect_tol_3d,
-                    None,
-                    SolverOperation::Normalize,
-                )?;
+                let xsect_tol_3d = xsect_tol_3d_from_zones(k, src_zone_tol_3d, object_zone_tol_3d(k, g, Some(e))?);
+                let drop = curve.drop_point(k, &super::p3::edge_interval(g, e)?, point, None, xsect_tol_3d, None, SolverOperation::Normalize)?;
                 Ok(drop.success && drop.distance < xsect_tol_3d)
             }
             Pc::Face => {
                 let f = face_object(on)?;
                 let surface = face_surface(g, f)?;
-                let xsect_tol_3d =
-                    xsect_tol_3d_from_zones(k, object_zone_tol_3d(k, g, Some(f))?, src_zone_tol_3d);
-                let opts = DropPointOptions {
-                    guess_uv: None,
-                    operation: SolverOperation::Minimize,
-                    tgt_seam_side: None,
-                    want_solutions: false,
-                };
-                let drop = surface.drop_point::<crate::surface::surface::p4::NoObject>(
-                    k,
-                    point,
-                    &surface.natural_uv_domain_with_nurb(k)?,
-                    &opts,
-                )?;
+                let xsect_tol_3d = xsect_tol_3d_from_zones(k, object_zone_tol_3d(k, g, Some(f))?, src_zone_tol_3d);
+                let opts = DropPointOptions { guess_uv: None, operation: SolverOperation::Minimize, tgt_seam_side: None, want_solutions: false };
+                let drop = surface.drop_point::<crate::surface::surface::p4::NoObject>(k, point, &surface.natural_uv_domain_with_nurb(k)?, &opts)?;
                 if !(drop.success && drop.gap < xsect_tol_3d) {
                     return Ok(false);
                 }
                 // inside the face's trims, not only on its surface
                 let mut pc = PointClassification::new(src_zone_tol_3d);
                 let r = a.compute_face_point_class(point, src_zone_tol_3d, f, &mut pc);
-                Ok(face_point_classified(r)?
-                    && matches!(pc.point_class(), Pc::Face | Pc::Edge | Pc::Vertex))
+                Ok(face_point_classified(r)? && matches!(pc.point_class(), Pc::Face | Pc::Edge | Pc::Vertex))
             }
             _ => Ok(false),
         }
@@ -411,12 +311,7 @@ impl<O: ClassObject> CurveClassification<O> {
     // true means upstream's tail-recursive restart after removal of an interval, or (not
     // upstream) after splitting an interval an E-E-E or F-F-F input ends inside of;
     // `split` records the splits made at the input's start and end.
-    fn insert_curve_interval_step(
-        &mut self,
-        a: &mut impl Imprint<O>,
-        input: &CurveInterval<O>,
-        split: &mut [bool; 2],
-    ) -> Result<bool> {
+    fn insert_curve_interval_step(&mut self, a: &mut impl Imprint<O>, input: &CurveInterval<O>, split: &mut [bool; 2]) -> Result<bool> {
         let tol = input.mid.obj_zone_tol_3d(a.kernel(), a.geometry())?;
         let fa = self.find_interval(a.kernel(), a.geometry(), input.min(), BIG_DOUBLE, tol)?;
         let fb = self.find_interval(a.kernel(), a.geometry(), input.max(), BIG_DOUBLE, tol)?;
@@ -431,15 +326,12 @@ impl<O: ClassObject> CurveClassification<O> {
         }
         if i != j {
             for index in [i, j] {
-                let (coin, end) =
-                    are_coincident_maybe(a.kernel(), a.geometry(), self, self, index, None)?;
+                let (coin, end) = are_coincident_maybe(a.kernel(), a.geometry(), self, self, index, None)?;
                 match coin {
                     // unsure only for an end classified to an edge whose object is not an
                     // edge (`are_coincident_maybe`): the classification's object (rule 9)
                     Coincident::Unsure => {
-                        return Err(Failure::new(OP, IntersectFailure::NoClassObject)
-                            .with_status(crate::error::SM_ERR)
-                            .into_error())
+                        return Err(Failure::new(OP, IntersectFailure::NoClassObject).with_status(crate::error::SM_ERR).into_error());
                     }
                     Coincident::Yes => {
                         connect_intervals(self, index, end, false)?;
@@ -448,12 +340,8 @@ impl<O: ClassObject> CurveClassification<O> {
                     Coincident::No => {}
                 }
             }
-            if (input.start.point_class() == Pc::Face
-                && input.mid.point_class() == Pc::Face
-                && input.end.point_class() == Pc::Face)
-                || (input.start.point_class() == Pc::Edge
-                    && input.mid.point_class() == Pc::Edge
-                    && input.end.point_class() == Pc::Edge)
+            if (input.start.point_class() == Pc::Face && input.mid.point_class() == Pc::Face && input.end.point_class() == Pc::Face)
+                || (input.start.point_class() == Pc::Edge && input.mid.point_class() == Pc::Edge && input.end.point_class() == Pc::Edge)
             {
                 // Not upstream (WR-647): upstream combines the input into the whole of
                 // every interval from i to j, which is the input's extent only when the
@@ -469,35 +357,17 @@ impl<O: ClassObject> CurveClassification<O> {
                 // its interval gets the input only at its other end, if that end is a
                 // boundary; its middle stays as it was, over the input's part too.
                 for (at, inside, done, end, param) in [
-                    (
-                        1,
-                        pb == IntervalPosition::Inside,
-                        split[1],
-                        &input.end,
-                        input.max(),
-                    ),
-                    (
-                        0,
-                        pa == IntervalPosition::Inside,
-                        split[0],
-                        &input.start,
-                        input.min(),
-                    ),
+                    (1, pb == IntervalPosition::Inside, split[1], &input.end, input.max()),
+                    (0, pa == IntervalPosition::Inside, split[0], &input.start, input.min()),
                 ] {
                     if inside && !done {
                         if let Some(flag) = split.get_mut(at) {
                             *flag = true;
                         }
                         // the part of the interval beyond the input's end
-                        let (lo, hi) = if at == 1 {
-                            (param, self.at(j)?.interval.max())
-                        } else {
-                            (self.at(i)?.interval.min(), param)
-                        };
+                        let (lo, hi) = if at == 1 { (param, self.at(j)?.interval.max()) } else { (self.at(i)?.interval.min(), param) };
                         let far = if at == 1 { hi } else { lo };
-                        if !self.part_lies_on(a, &input.mid, lo, hi, far)?
-                            && self.insert_point_class_in(a, end, param, BIG_DOUBLE, false)?
-                        {
+                        if !self.part_lies_on(a, &input.mid, lo, hi, far)? && self.insert_point_class_in(a, end, param, BIG_DOUBLE, false)? {
                             return Ok(true);
                         }
                     }
@@ -578,11 +448,7 @@ impl<O: ClassObject> CurveClassification<O> {
         }
         if pa == pb && matches!(pa, IntervalPosition::Start | IntervalPosition::End) {
             let ivl = self.at_mut(i)?;
-            let end = if pa == IntervalPosition::Start {
-                &mut ivl.start
-            } else {
-                &mut ivl.end
-            };
+            let end = if pa == IntervalPosition::Start { &mut ivl.start } else { &mut ivl.end };
             combine_in(a, end, &input.start)?;
             combine_in(a, end, &input.end)?;
             return Ok(false);
@@ -595,25 +461,18 @@ impl<O: ClassObject> CurveClassification<O> {
             }
             i += 1;
         } else {
-            return Err(SolidError::intersect(
-                OP,
-                IntersectFailure::IntervalEndMisplaced,
-            ));
+            return Err(SolidError::intersect(OP, IntersectFailure::IntervalEndMisplaced));
         }
         if pb == IntervalPosition::End {
             combine_in(a, &mut self.at_mut(i)?.end, &input.end)?;
         } else if pb == IntervalPosition::Inside {
-            let found =
-                self.find_interval(a.kernel(), a.geometry(), input.max(), BIG_DOUBLE, tol)?;
+            let found = self.find_interval(a.kernel(), a.geometry(), input.max(), BIG_DOUBLE, tol)?;
             if found.position != IntervalPosition::Inside {
                 return Ok(false);
             }
             self.insert_point_class_in(a, &input.end, input.max(), BIG_DOUBLE, false)?;
         } else {
-            return Err(SolidError::intersect(
-                OP,
-                IntersectFailure::IntervalEndMisplaced,
-            ));
+            return Err(SolidError::intersect(OP, IntersectFailure::IntervalEndMisplaced));
         }
         combine_in(a, &mut self.at_mut(i)?.mid, &input.mid)?;
         Ok(false)
@@ -624,13 +483,7 @@ impl<O: ClassObject> CurveClassification<O> {
     ///
     /// # Errors
     /// Propagates p7 boundary lookup, p2 splicing and geometry failures.
-    pub fn fix_end_point_class(
-        &mut self,
-        k: &Kernel,
-        geometry: &impl ClassGeometry<O>,
-        index: usize,
-        point: Point3,
-    ) -> Result<bool> {
+    pub fn fix_end_point_class(&mut self, k: &Kernel, geometry: &impl ClassGeometry<O>, index: usize, point: Point3) -> Result<bool> {
         if self.size() == 0 || index > self.size() {
             return Err(SolidError::invalid_input(OP, "invalid boundary index"));
         }
@@ -652,11 +505,7 @@ impl<O: ClassObject> CurveClassification<O> {
         if index > 0 && index < self.size() {
             let prev = &self.at(index - 1)?.mid;
             let next = &self.at(index)?.mid;
-            if prev.point_class() == Pc::Edge
-                && next.point_class() == Pc::Edge
-                && prev.object() == next.object()
-                && prev.object() != pc.object()
-            {
+            if prev.point_class() == Pc::Edge && next.point_class() == Pc::Edge && prev.object() == next.object() && prev.object() != pc.object() {
                 connect_intervals(self, index, IntervalPosition::Start, true)?;
                 return Ok(true);
             }
@@ -698,12 +547,7 @@ impl<O: ClassObject> CurveClassification<O> {
         vertices_only: bool,
         other: Option<&CurveClassification<O>>,
     ) -> Result<MergeIntervalOutput<O>> {
-        self.merge_interval_in(
-            &mut ReadOnly { k, g: geometry },
-            index,
-            vertices_only,
-            other,
-        )
+        self.merge_interval_in(&mut ReadOnly { k, g: geometry }, index, vertices_only, other)
     }
 
     /// [`Self::merge_interval_with`] editing the B-reps behind the classification's
@@ -759,10 +603,7 @@ impl<O: ClassObject> CurveClassification<O> {
         }
 
         // low work - skip intervals already merged
-        if ivl.start.point_class() == Pc::Vertex
-            && ivl.mid.point_class() == Pc::Edge
-            && ivl.end.point_class() == Pc::Vertex
-        {
+        if ivl.start.point_class() == Pc::Vertex && ivl.mid.point_class() == Pc::Edge && ivl.end.point_class() == Pc::Vertex {
             // When DoingFillets with FilletData: make sure to use the FilletGeometry and
             // not the OriginalBrep Geometry (1 | 2 | 4: start vertex, end vertex and mid
             // edge)
@@ -772,18 +613,12 @@ impl<O: ClassObject> CurveClassification<O> {
 
         // Get the interval start and stop points and tols.
         let start_obj_zone_tol_3d = self.point_obj_zone_tol_3d(a.kernel(), a.geometry(), index)?;
-        let end_obj_zone_tol_3d =
-            self.point_obj_zone_tol_3d(a.kernel(), a.geometry(), index + 1)?;
+        let end_obj_zone_tol_3d = self.point_obj_zone_tol_3d(a.kernel(), a.geometry(), index + 1)?;
         // Get SSSPoint when available, else Get SrcCurve(Ivl->EndPtParam)
-        let start_pt = self
-            .classify_crv_loc_by_index(a.kernel(), a.geometry(), index)?
-            .0;
-        let end_pt = self
-            .classify_crv_loc_by_index(a.kernel(), a.geometry(), index + 1)?
-            .0;
+        let start_pt = self.classify_crv_loc_by_index(a.kernel(), a.geometry(), index)?.0;
+        let end_pt = self.classify_crv_loc_by_index(a.kernel(), a.geometry(), index + 1)?.0;
         let end_end_dist = start_pt.distance(end_pt);
-        let closed_xsect_tol_3d =
-            xsect_tol_3d_from_zones(a.kernel(), start_obj_zone_tol_3d, end_obj_zone_tol_3d);
+        let closed_xsect_tol_3d = xsect_tol_3d_from_zones(a.kernel(), start_obj_zone_tol_3d, end_obj_zone_tol_3d);
 
         let mut closed = false;
         if end_end_dist < closed_xsect_tol_3d {
@@ -874,12 +709,7 @@ impl<O: ClassObject> CurveClassification<O> {
 
                 // for closed or short curves - create just one vertex (the start vertex)
                 // and insert it into the topology graph
-                self.merge_point_class_in(
-                    a,
-                    index,
-                    Some(&mut out.new_edges),
-                    Some(&mut out.new_vertices),
-                )?;
+                self.merge_point_class_in(a, index, Some(&mut out.new_edges), Some(&mut out.new_vertices))?;
 
                 // remember when vertex represents two distinct points within tolerance
                 let start_pc = *self.point_class_by_index(index)?.0;
@@ -898,21 +728,14 @@ impl<O: ClassObject> CurveClassification<O> {
                     if orig_end_edge.is_some() && orig_end_edge != orig_start_edge {
                         // Don't want this in pOptNewVertices.
                         let mut temp_new_verts = Vec::new();
-                        self.merge_point_class_in(
-                            a,
-                            index + 1,
-                            Some(&mut out.new_edges),
-                            Some(&mut temp_new_verts),
-                        )?;
+                        self.merge_point_class_in(a, index + 1, Some(&mut out.new_edges), Some(&mut temp_new_verts))?;
                         let end_v = vertex_cast(self.point_class_by_index(index + 1)?.0);
                         let start_v = vertex_cast(self.point_class_by_index(index)?.0);
                         if let (Some(start_v), Some(end_v)) = (start_v, end_v) {
                             if end_v != start_v {
                                 // SE: the status is ignored
                                 ignore_status(a.glue_vertices(start_v, end_v))?;
-                                self.point_class_by_index_mut(index + 1)?
-                                    .0
-                                    .set_class_object(Pc::Vertex, Some(start_v));
+                                self.point_class_by_index_mut(index + 1)?.0.set_class_object(Pc::Vertex, Some(start_v));
                             }
                         }
                     }
@@ -934,29 +757,13 @@ impl<O: ClassObject> CurveClassification<O> {
             } else {
                 // Merge StartPt into Topology graph possibly creating a new Vertex and
                 // Splitting an Edge if needed.
-                if matches!(
-                    self.at(index)?.start.point_class(),
-                    Pc::Region | Pc::Face | Pc::Edge
-                ) {
-                    self.merge_point_class_in(
-                        a,
-                        index,
-                        Some(&mut out.new_edges),
-                        Some(&mut out.new_vertices),
-                    )?;
+                if matches!(self.at(index)?.start.point_class(), Pc::Region | Pc::Face | Pc::Edge) {
+                    self.merge_point_class_in(a, index, Some(&mut out.new_edges), Some(&mut out.new_vertices))?;
                 }
 
                 // Merge EndPt into Topology graph
-                if matches!(
-                    self.at(index)?.end.point_class(),
-                    Pc::Region | Pc::Face | Pc::Edge
-                ) {
-                    self.merge_point_class_in(
-                        a,
-                        index + 1,
-                        Some(&mut out.new_edges),
-                        Some(&mut out.new_vertices),
-                    )?;
+                if matches!(self.at(index)?.end.point_class(), Pc::Region | Pc::Face | Pc::Edge) {
+                    self.merge_point_class_in(a, index + 1, Some(&mut out.new_edges), Some(&mut out.new_vertices))?;
                 }
 
                 // When doing a fillet - use FilletGeometry and not OriginalBrep Geometry
@@ -1015,9 +822,7 @@ impl<O: ClassObject> CurveClassification<O> {
             a.set_edge_tolerance(new_e, edge_tol)?;
 
             // update the classification object
-            self.at_mut(index)?
-                .mid
-                .set_class_object(Pc::Edge, Some(new_e));
+            self.at_mut(index)?.mid.set_class_object(Pc::Edge, Some(new_e));
 
             // When DoingFillets with FilletData (4: mid edge)
             self.fillet_geometry(a, index, peer, 4)?;
@@ -1065,10 +870,7 @@ impl<O: ClassObject> CurveClassification<O> {
         // when interval has a UVTrimCurve - Create trimmed CurveUV copy of the Interval
         let uv_curve = match self.uv_curve1() {
             Some(h) => {
-                let uv = a
-                    .geometry()
-                    .curve(h)
-                    .ok_or_else(|| SolidError::invalid_input(OP, "unresolved UV curve"))?;
+                let uv = a.geometry().curve(h).ok_or_else(|| SolidError::invalid_input(OP, "unresolved UV curve"))?;
                 let mut uv = uv.copy(a.kernel())?;
                 // SM_CAST_PTR(SmBSplineCurve, ...) then NER
                 if !is_bspline_curve(&uv) {
@@ -1084,64 +886,32 @@ impl<O: ClassObject> CurveClassification<O> {
         // locals
         let face_zone_tol_3d = object_zone_tol_3d(a.kernel(), a.geometry(), Some(face))?;
         let brep_zone_tol_3d = face_brep_tolerance(a.geometry(), face)?;
-        let face_src_curve_xsect_tol_3d =
-            xsect_tol_3d_from_zones(a.kernel(), face_zone_tol_3d, src_zone_tol_3d);
+        let face_src_curve_xsect_tol_3d = xsect_tol_3d_from_zones(a.kernel(), face_zone_tol_3d, src_zone_tol_3d);
         let mut with_gap_zone_tol_3d = src_zone_tol_3d;
 
         // Compute tolerance based on distance to surface of UV curve.
         if let Some(uv) = &uv_curve {
             let surface = face_surface(a.geometry(), face)?;
-            let crv_on_surf = Curve::from(CrvOnSurf::new(
-                a.kernel(),
-                uv.clone_for_evaluation()?,
-                surface.clone_for_evaluation()?,
-                None,
-                0,
-            )?);
+            let crv_on_surf = Curve::from(CrvOnSurf::new(a.kernel(), uv.clone_for_evaluation()?, surface.clone_for_evaluation()?, None, 0)?);
             let natural = crv_on_surf.natural_interval();
 
             // get max dist estimate from 3DCurve to projected of UVTrimCurve
-            let mut max_dist_to_surf = curve_3d
-                .curve_max_distance_between(
-                    a.kernel(),
-                    &interval,
-                    &crv_on_surf,
-                    natural.min(),
-                    natural.max(),
-                    20,
-                    None,
-                )?
-                .distance;
+            let mut max_dist_to_surf =
+                curve_3d.curve_max_distance_between(a.kernel(), &interval, &crv_on_surf, natural.min(), natural.max(), 20, None)?.distance;
 
             // if estimate is large - get precise max dist measure
             if max_dist_to_surf > face_zone_tol_3d / 2.0 {
-                max_dist_to_surf = curve_3d
-                    .curve_max_distance_between(
-                        a.kernel(),
-                        &interval,
-                        &crv_on_surf,
-                        natural.min(),
-                        natural.max(),
-                        0,
-                        None,
-                    )?
-                    .distance;
+                max_dist_to_surf =
+                    curve_3d.curve_max_distance_between(a.kernel(), &interval, &crv_on_surf, natural.min(), natural.max(), 0, None)?.distance;
 
                 // Validity §8: the curve and the face's surface stand for the same exact
                 // intersection, so their distance is at most the sum of their tolerances.
                 // A precise gap past it refutes one certificate; the edge is not grown.
-                if let Some(failure) = gap_past_merge_bound(
-                    a.growth_is_bounded(),
-                    max_dist_to_surf,
-                    face_src_curve_xsect_tol_3d,
-                ) {
+                if let Some(failure) = gap_past_merge_bound(a.growth_is_bounded(), max_dist_to_surf, face_src_curve_xsect_tol_3d) {
                     return Err(SolidError::boolean(OP, failure));
                 }
                 if max_dist_to_surf > face_src_curve_xsect_tol_3d {
-                    with_gap_zone_tol_3d = zone_tol3d(
-                        a.kernel(),
-                        src_zone_tol_3d + (max_dist_to_surf - face_src_curve_xsect_tol_3d),
-                    );
+                    with_gap_zone_tol_3d = zone_tol3d(a.kernel(), src_zone_tol_3d + (max_dist_to_surf - face_src_curve_xsect_tol_3d));
                 }
             }
         }
@@ -1235,14 +1005,7 @@ impl<O: ClassObject> CurveClassification<O> {
         };
 
         // insert the interval into the face
-        let (new_e, new_f) = a.make_edge_in_face_with_vu(
-            face,
-            [start_vu, end_vu],
-            curve_3d,
-            uv_curve,
-            interval,
-            with_gap_zone_tol_3d,
-        )?;
+        let (new_e, new_f) = a.make_edge_in_face_with_vu(face, [start_vu, end_vu], curve_3d, uv_curve, interval, with_gap_zone_tol_3d)?;
 
         // update the outputs
         if let Some(f) = new_f {
@@ -1254,9 +1017,7 @@ impl<O: ClassObject> CurveClassification<O> {
         a.set_edge_tolerance(new_e, with_gap_zone_tol_3d)?;
 
         // update the classification object
-        self.at_mut(index)?
-            .mid
-            .set_class_object(Pc::Edge, Some(new_e));
+        self.at_mut(index)?.mid.set_class_object(Pc::Edge, Some(new_e));
 
         // When DoingFillets with FilletData (4: mid edge)
         self.fillet_geometry(a, index, peer, 4)?;
@@ -1282,12 +1043,7 @@ impl<O: ClassObject> CurveClassification<O> {
     /// largest gap between the interval and the edge; a bounded merge refuses a gap past the
     /// two curves' tolerances instead (validity §8). A curve merged along a seam edge is not
     /// the edge's second representation, so that edge keeps upstream's growth.
-    fn merge_edge_interval(
-        &mut self,
-        a: &mut impl Imprint<O>,
-        index: usize,
-        peer: FilletPeer<'_, O>,
-    ) -> Result<()> {
+    fn merge_edge_interval(&mut self, a: &mut impl Imprint<O>, index: usize, peer: FilletPeer<'_, O>) -> Result<()> {
         // When DoingFillets with FilletData (4: mid edge)
         self.fillet_geometry(a, index, peer, 4)?;
 
@@ -1307,67 +1063,36 @@ impl<O: ClassObject> CurveClassification<O> {
         let new_tolerance = {
             let k = a.kernel();
             let g = a.geometry();
-            let curve = super::p3::edge_curve(g, e)?
-                .ok_or_else(|| SolidError::intersect(OP, IntersectFailure::EdgeWithoutCurve))?;
+            let curve = super::p3::edge_curve(g, e)?.ok_or_else(|| SolidError::intersect(OP, IntersectFailure::EdgeWithoutCurve))?;
             let this_curve = self.curve_geometry(g)?;
 
             // Drop classificationInterval MidPoint to Edge->curve
             let pv = this_curve.evaluate(k, ivl.interval.evaluate(0.5), 1, true, true)?;
             let (Some(&p0), Some(&t0)) = (pv.first(), pv.get(1)) else {
-                return Err(SolidError::intersect(
-                    OP,
-                    IntersectFailure::Defect { why: EVAL_1ST },
-                ));
+                return Err(SolidError::intersect(OP, IntersectFailure::Defect { why: EVAL_1ST }));
             };
-            let drop = curve.drop_point(
-                k,
-                &edge_interval,
-                p0,
-                None,
-                xsect_tol_3d,
-                None,
-                SolverOperation::Minimize,
-            )?;
+            let drop = curve.drop_point(k, &edge_interval, p0, None, xsect_tol_3d, None, SolverOperation::Minimize)?;
 
             if drop.success {
                 // we have a candidate - approximate max interval/Edge->Curve distance
                 let pv2 = curve.evaluate(k, drop.parameter, 1, true, true)?;
-                let t2 = *pv2.get(1).ok_or_else(|| {
-                    SolidError::intersect(OP, IntersectFailure::Defect { why: EVAL_1ST })
-                })?;
+                let t2 = *pv2.get(1).ok_or_else(|| SolidError::intersect(OP, IntersectFailure::Defect { why: EVAL_1ST }))?;
                 if t0.dot(t2) < 0.0 {
                     core::mem::swap(&mut d_start, &mut d_end);
                 }
-                let mut max_dist_to_edge = this_curve
-                    .curve_max_distance_between(k, &ivl.interval, curve, d_start, d_end, 20, None)?
-                    .distance;
+                let mut max_dist_to_edge = this_curve.curve_max_distance_between(k, &ivl.interval, curve, d_start, d_end, 20, None)?.distance;
 
                 // when approxMaxDist is greater than XSectTol3d
                 if max_dist_to_edge > xsect_tol_3d {
                     // get precise max interval/Edge->Curve distance
-                    max_dist_to_edge = this_curve
-                        .curve_max_distance_between(
-                            k,
-                            &ivl.interval,
-                            curve,
-                            d_start,
-                            d_end,
-                            0,
-                            None,
-                        )?
-                        .distance;
+                    max_dist_to_edge = this_curve.curve_max_distance_between(k, &ivl.interval, curve, d_start, d_end, 0, None)?.distance;
                     // Validity §8: the two curves stand for the same exact intersection, so
                     // their distance is at most the sum of their tolerances. A precise gap
                     // past it refutes one certificate; the edge is not grown to cover it.
-                    if let Some(failure) =
-                        gap_past_merge_bound(bounds_growth, max_dist_to_edge, xsect_tol_3d)
-                    {
+                    if let Some(failure) = gap_past_merge_bound(bounds_growth, max_dist_to_edge, xsect_tol_3d) {
                         return Err(SolidError::boolean(OP, failure));
                     }
-                    Some(zone_tol3d(
-                        k,
-                        src_zone_tol_3d + (max_dist_to_edge - xsect_tol_3d),
-                    ))
+                    Some(zone_tol3d(k, src_zone_tol_3d + (max_dist_to_edge - xsect_tol_3d)))
                 } else {
                     None
                 }
@@ -1379,12 +1104,9 @@ impl<O: ClassObject> CurveClassification<O> {
         };
         // Check the final proposed tolerance before either write, including tolerance
         // inherited from the source. Use the entire edge interval, not the imprint span.
-        let proposed = new_tolerance
-            .unwrap_or(edge_zone_tol_3d)
-            .max(src_zone_tol_3d);
+        let proposed = new_tolerance.unwrap_or(edge_zone_tol_3d).max(src_zone_tol_3d);
         if proposed > edge_zone_tol_3d {
-            let curve = super::p3::edge_curve(a.geometry(), e)?
-                .ok_or_else(|| SolidError::intersect(OP, IntersectFailure::EdgeWithoutCurve))?;
+            let curve = super::p3::edge_curve(a.geometry(), e)?.ok_or_else(|| SolidError::intersect(OP, IntersectFailure::EdgeWithoutCurve))?;
             refuse_covered_edge(a.kernel(), curve, &edge_interval, proposed)?;
         }
         // set the new edge tolerance, which the merge's gap refusal has already bounded; a
@@ -1408,29 +1130,18 @@ impl<O: ClassObject> CurveClassification<O> {
 
     /// `sm_SetDoFilletingGeometry(index, *this, todo)` when doing fillets with fillet
     /// data (its status is ignored).
-    fn fillet_geometry(
-        &self,
-        a: &mut impl Imprint<O>,
-        index: usize,
-        peer: FilletPeer<'_, O>,
-        todo: u64,
-    ) -> Result<()> {
+    fn fillet_geometry(&self, a: &mut impl Imprint<O>, index: usize, peer: FilletPeer<'_, O>, todo: u64) -> Result<()> {
         if !self.doing_fillets() {
             return Ok(());
         }
         match peer {
-            FilletPeer::Linked(other) => {
-                ignore_status(a.set_do_filleting_geometry_linked(self, index, other, todo))
-            }
+            FilletPeer::Linked(other) => ignore_status(a.set_do_filleting_geometry_linked(self, index, other, todo)),
             FilletPeer::Metadata(other) => {
                 if self.other_classification().is_none() {
                     return Ok(());
                 }
                 let Some(other) = other else {
-                    return Err(SolidError::unported(
-                        "SmCurveClassification::GetOtherClassification",
-                        "intersect.curve_class_p7",
-                    ));
+                    return Err(SolidError::unported("SmCurveClassification::GetOtherClassification", "intersect.curve_class_p7"));
                 };
                 ignore_status(a.set_do_filleting_geometry(self, index, Some(other), todo))
             }
@@ -1440,23 +1151,14 @@ impl<O: ClassObject> CurveClassification<O> {
     /// `SmTol::IsDegenerate(m_cpCurve, rIvl.m_vInterval, &tol)`.
     fn is_degenerate_interval(&self, a: &impl Imprint<O>, index: usize, tol: f64) -> Result<bool> {
         let curve = match self.curve() {
-            Some(c) => Some(
-                a.geometry()
-                    .curve(c)
-                    .ok_or_else(|| SolidError::invalid_input(OP, "unresolved curve handle"))?,
-            ),
+            Some(c) => Some(a.geometry().curve(c).ok_or_else(|| SolidError::invalid_input(OP, "unresolved curve handle"))?),
             None => None,
         };
         curve_is_degenerate(a.kernel(), curve, &self.at(index)?.interval, tol)
     }
 
     /// `if (pMate) (*pMate) = value` for `GetPointClassMateByIndex(boundary)`.
-    fn set_mate(
-        &mut self,
-        a: &impl Imprint<O>,
-        boundary: usize,
-        value: &PointClassification<O>,
-    ) -> Result<()> {
+    fn set_mate(&mut self, a: &impl Imprint<O>, boundary: usize, value: &PointClassification<O>) -> Result<()> {
         if let Some(m) = self.point_class_mate_interval(a.kernel(), a.geometry(), boundary)? {
             self.at_mut(m)?.end = *value;
         }
@@ -1518,10 +1220,7 @@ pub trait MergeIntervalBrep<O>: ClassGeometryMut<O> {
     fn merge_context(&mut self, object: O) -> Option<MergeContext<'_, O>>;
     /// Actual-curve identity successor. Existing providers keep their old context;
     /// actual issuers override this method without manufacturing a legacy callback.
-    fn merge_context_with_curve_identity(
-        &mut self,
-        object: O,
-    ) -> Option<MergeContextWithIdentity<'_, O>> {
+    fn merge_context_with_curve_identity(&mut self, object: O) -> Option<MergeContextWithIdentity<'_, O>> {
         self.merge_context(object).map(Into::into)
     }
     /// Not upstream (#23891): whether the merge's tolerance growth is bounded by the two
@@ -1573,19 +1272,9 @@ pub(super) trait Imprint<O: ClassObject> {
     fn kernel(&self) -> &Kernel;
     fn geometry(&self) -> &Self::Geometry;
     /// `SmPointClassification::MergeIntoObject(srcPoint, pOptNewEdges, pOptNewVertices)`.
-    fn merge_into_object(
-        &mut self,
-        pc: &mut PointClassification<O>,
-        src_point: Point3,
-    ) -> Result<MergeOutputs<O>>;
+    fn merge_into_object(&mut self, pc: &mut PointClassification<O>, src_point: Point3) -> Result<MergeOutputs<O>>;
     /// `sm_ComputeFacePointClass(point, srcZoneTol3d, pFace, rPointClass)`.
-    fn compute_face_point_class(
-        &mut self,
-        point: Point3,
-        src_zone_tol_3d: f64,
-        face: O,
-        pc: &mut PointClassification<O>,
-    ) -> Result<()>;
+    fn compute_face_point_class(&mut self, point: Point3, src_zone_tol_3d: f64, face: O, pc: &mut PointClassification<O>) -> Result<()>;
     /// `sm_SetDoFilletingGeometry(index, this, todo)`.
     fn set_do_filleting_geometry(
         &mut self,
@@ -1602,38 +1291,18 @@ pub(super) trait Imprint<O: ClassObject> {
         _other: &CurveClassification<O>,
         _todo: u64,
     ) -> Result<()> {
-        Err(SolidError::unported(
-            "sm_SetDoFilletingGeometry (linked peer context)",
-            "intersect.curve_class_p7",
-        ))
+        Err(SolidError::unported("sm_SetDoFilletingGeometry (linked peer context)", "intersect.curve_class_p7"))
     }
     /// `ClassifyFaceInterval(index, TRUE, pNewF, pFace)` (other arguments at their
     /// defaults).
-    fn classify_face_interval(
-        &mut self,
-        cc: &mut CurveClassification<O>,
-        index: usize,
-        face: O,
-        old_face: O,
-    ) -> Result<()>;
+    fn classify_face_interval(&mut self, cc: &mut CurveClassification<O>, index: usize, face: O, old_face: O) -> Result<()>;
     /// `pBrep->GlueVertices(pSurvivor, pToDelete)`.
     fn glue_vertices(&mut self, survivor: O, deleted: O) -> Result<()>;
     /// `pBrep->MakeWireEdge(pRegion, pStartV, pEndV, curve, interval, SM_OT_SAME)`.
-    fn make_wire_edge(
-        &mut self,
-        region: O,
-        start: O,
-        end: O,
-        curve: Curve,
-        interval: &Extent1d,
-    ) -> Result<O>;
+    fn make_wire_edge(&mut self, region: O, start: O, end: O, curve: Curve, interval: &Extent1d) -> Result<O>;
     /// `pFace->FindVertexSector(...)`: the vertex use (of the face's B-rep) whose
     /// sector holds the curve.
-    fn find_vertex_sector(
-        &mut self,
-        face: O,
-        query: SectorQuery<'_, O>,
-    ) -> Result<Option<VertexuseId>>;
+    fn find_vertex_sector(&mut self, face: O, query: SectorQuery<'_, O>) -> Result<Option<VertexuseId>>;
     /// `pBrep->MakeEdgeInFaceWithVU(pFace, vus, curve, uv, interval, SM_OT_SAME, tol)`:
     /// the new edge and the new face of a split.
     fn make_edge_in_face_with_vu(
@@ -1661,11 +1330,7 @@ pub(super) trait Imprint<O: ClassObject> {
     fn refresh_vertex_tolerance(&mut self, vertex: O) -> Result<()>;
     /// `target.Combine(other)`, whose propagated surf/surf/surf point moves the
     /// vertex of a vertex classification (`SmVertex::SetPoint`).
-    fn combine(
-        &mut self,
-        target: &mut PointClassification<O>,
-        other: &PointClassification<O>,
-    ) -> Result<Precedence>;
+    fn combine(&mut self, target: &mut PointClassification<O>, other: &PointClassification<O>) -> Result<Precedence>;
 }
 
 /// A read-only adapter: every B-rep edit defers.
@@ -1688,11 +1353,7 @@ impl<O: ClassObject, G: ClassGeometry<O>> Imprint<O> for ReadOnly<'_, G> {
     fn geometry(&self) -> &G {
         self.g
     }
-    fn merge_into_object(
-        &mut self,
-        pc: &mut PointClassification<O>,
-        src_point: Point3,
-    ) -> Result<MergeOutputs<O>> {
+    fn merge_into_object(&mut self, pc: &mut PointClassification<O>, src_point: Point3) -> Result<MergeOutputs<O>> {
         pc.merge_into_object(self.k, src_point)
     }
     /// Not upstream (#25013): a face the adapter resolves to its B-rep is classified on a
@@ -1701,22 +1362,12 @@ impl<O: ClassObject, G: ClassGeometry<O>> Imprint<O> for ReadOnly<'_, G> {
     /// read-only adapter does not make; the model is not touched. The offset's piecewise merge
     /// classifies the ends of its lamina edges this way. A face it cannot resolve stays the
     /// unported `SmFace::GetSurface`.
-    fn compute_face_point_class(
-        &mut self,
-        point: Point3,
-        src_zone_tol_3d: f64,
-        face: O,
-        pc: &mut PointClassification<O>,
-    ) -> Result<()> {
+    fn compute_face_point_class(&mut self, point: Point3, src_zone_tol_3d: f64, face: O, pc: &mut PointClassification<O>) -> Result<()> {
         let g = self.g;
         let Some((brep, EntityRef::Face(f))) = g.topology_entity(face) else {
             return compute_face_point_class(point, src_zone_tol_3d, face, pc);
         };
-        let mut ids = pc.map_objects(&mut |o| {
-            g.topology_entity(o)
-                .map(|(_, e)| e)
-                .ok_or_else(unresolved_mut)
-        })?;
+        let mut ids = pc.map_objects(&mut |o| g.topology_entity(o).map(|(_, e)| e).ok_or_else(unresolved_mut))?;
         let mut scratch = brep.clone_standing_for_self()?;
         compute_face_point_class_in(self.k, &mut scratch, f, point, src_zone_tol_3d, &mut ids)?;
         *pc = ids.map_objects(&mut |e| g.topology_handle_in(brep, e).ok_or_else(unresolved_mut))?;
@@ -1740,49 +1391,17 @@ impl<O: ClassObject, G: ClassGeometry<O>> Imprint<O> for ReadOnly<'_, G> {
     ) -> Result<()> {
         super::p7::set_do_filleting_geometry_linked(self.k, self.g, index, this, other, todo)
     }
-    fn classify_face_interval(
-        &mut self,
-        cc: &mut CurveClassification<O>,
-        index: usize,
-        face: O,
-        old_face: O,
-    ) -> Result<()> {
-        cc.classify_face_interval(
-            self.k,
-            self.g,
-            index,
-            true,
-            face,
-            Some(old_face),
-            true,
-            None,
-        )
+    fn classify_face_interval(&mut self, cc: &mut CurveClassification<O>, index: usize, face: O, old_face: O) -> Result<()> {
+        cc.classify_face_interval(self.k, self.g, index, true, face, Some(old_face), true, None)
     }
     fn glue_vertices(&mut self, _survivor: O, _deleted: O) -> Result<()> {
-        Err(read_only(
-            "SmBrep mutable owning context (SmBrep::GlueVertices)",
-        ))
+        Err(read_only("SmBrep mutable owning context (SmBrep::GlueVertices)"))
     }
-    fn make_wire_edge(
-        &mut self,
-        _region: O,
-        _start: O,
-        _end: O,
-        _curve: Curve,
-        _interval: &Extent1d,
-    ) -> Result<O> {
-        Err(read_only(
-            "SmBrep mutable owning context (SmBrep::MakeWireEdge)",
-        ))
+    fn make_wire_edge(&mut self, _region: O, _start: O, _end: O, _curve: Curve, _interval: &Extent1d) -> Result<O> {
+        Err(read_only("SmBrep mutable owning context (SmBrep::MakeWireEdge)"))
     }
-    fn find_vertex_sector(
-        &mut self,
-        _face: O,
-        _query: SectorQuery<'_, O>,
-    ) -> Result<Option<VertexuseId>> {
-        Err(read_only(
-            "SmBrep mutable owning context (SmFace::FindVertexSector)",
-        ))
+    fn find_vertex_sector(&mut self, _face: O, _query: SectorQuery<'_, O>) -> Result<Option<VertexuseId>> {
+        Err(read_only("SmBrep mutable owning context (SmFace::FindVertexSector)"))
     }
     fn make_edge_in_face_with_vu(
         &mut self,
@@ -1793,34 +1412,22 @@ impl<O: ClassObject, G: ClassGeometry<O>> Imprint<O> for ReadOnly<'_, G> {
         _interval: Extent1d,
         _curve_zone_tol_3d: f64,
     ) -> Result<(O, Option<O>)> {
-        Err(read_only(
-            "SmBrep mutable owning context (SmBrep::MakeEdgeInFaceWithVU)",
-        ))
+        Err(read_only("SmBrep mutable owning context (SmBrep::MakeEdgeInFaceWithVU)"))
     }
     fn set_edge_tolerance(&mut self, _edge: O, _tolerance: f64) -> Result<()> {
-        Err(read_only(
-            "SmBrep mutable owning context (SmEdge::SetTolerance)",
-        ))
+        Err(read_only("SmBrep mutable owning context (SmEdge::SetTolerance)"))
     }
     fn growth_is_bounded(&self) -> bool {
         // nothing is written, so there is no growth to bound
         false
     }
     fn set_vertex_exact(&mut self, _vertex: O, _exact: bool) -> Result<()> {
-        Err(read_only(
-            "SmBrep mutable owning context (SmVertex::SetExact)",
-        ))
+        Err(read_only("SmBrep mutable owning context (SmVertex::SetExact)"))
     }
     fn refresh_vertex_tolerance(&mut self, _vertex: O) -> Result<()> {
-        Err(read_only(
-            "SmBrep mutable owning context (SmVertex::RefreshTolerance)",
-        ))
+        Err(read_only("SmBrep mutable owning context (SmVertex::RefreshTolerance)"))
     }
-    fn combine(
-        &mut self,
-        target: &mut PointClassification<O>,
-        other: &PointClassification<O>,
-    ) -> Result<Precedence> {
+    fn combine(&mut self, target: &mut PointClassification<O>, other: &PointClassification<O>) -> Result<Precedence> {
         target.combine(other)
     }
 }
@@ -1847,14 +1454,8 @@ fn context_with<'g, O: ClassObject, G: MergeIntervalBrep<O>>(
         let (_, e) = g.topology_entity(m).ok_or_else(unresolved_mut)?;
         ids.push(e);
     }
-    let ctx = g
-        .merge_context_with_curve_identity(object)
-        .ok_or_else(unresolved_mut)?;
-    let ids = members
-        .iter()
-        .zip(ids)
-        .map(|(&m, e)| ((ctx.handle)(e) == m).then_some(e))
-        .collect();
+    let ctx = g.merge_context_with_curve_identity(object).ok_or_else(unresolved_mut)?;
+    let ids = members.iter().zip(ids).map(|(&m, e)| ((ctx.handle)(e) == m).then_some(e)).collect();
     Ok((ctx, ids))
 }
 
@@ -1862,14 +1463,8 @@ fn context_with<'g, O: ClassObject, G: MergeIntervalBrep<O>>(
 fn member_vertex(e: Option<&Option<EntityRef>>) -> Result<VertexId> {
     match e {
         Some(Some(EntityRef::Vertex(v))) => Ok(*v),
-        Some(None) => Err(SolidError::invalid_input(
-            OP,
-            "topology handles of different B-reps",
-        )),
-        _ => Err(SolidError::invalid_input(
-            OP,
-            "handle does not name a vertex",
-        )),
+        Some(None) => Err(SolidError::invalid_input(OP, "topology handles of different B-reps")),
+        _ => Err(SolidError::invalid_input(OP, "handle does not name a vertex")),
     }
 }
 
@@ -1885,59 +1480,25 @@ impl<O: ClassObject, G: MergeIntervalBrep<O>> Imprint<O> for Mutable<'_, G> {
     fn geometry(&self) -> &G {
         self.g
     }
-    fn merge_into_object(
-        &mut self,
-        pc: &mut PointClassification<O>,
-        src_point: Point3,
-    ) -> Result<MergeOutputs<O>> {
-        let topology = pc.object().filter(|o| {
-            matches!(
-                o.class_kind(),
-                ClassObjectKind::Region
-                    | ClassObjectKind::Face
-                    | ClassObjectKind::Edge
-                    | ClassObjectKind::Vertex
-            )
-        });
+    fn merge_into_object(&mut self, pc: &mut PointClassification<O>, src_point: Point3) -> Result<MergeOutputs<O>> {
+        let topology = pc
+            .object()
+            .filter(|o| matches!(o.class_kind(), ClassObjectKind::Region | ClassObjectKind::Face | ClassObjectKind::Edge | ClassObjectKind::Vertex));
         let Some(object) = topology else {
             // no object, or not topology: upstream's error returns, before any edit
             return pc.merge_into_object(self.k, src_point);
         };
-        let MergeContextWithIdentity {
-            brep,
-            target,
-            handle,
-            mut notifications,
-            curve_identity,
-        } = self
-            .g
-            .merge_context_with_curve_identity(object)
-            .ok_or_else(unresolved_mut)?;
+        let MergeContextWithIdentity { brep, target, handle, mut notifications, curve_identity } =
+            self.g.merge_context_with_curve_identity(object).ok_or_else(unresolved_mut)?;
         pc.merge_into_brep_with_curve_identity(
             self.k,
             src_point,
-            BrepMergeWithIdentity {
-                brep,
-                target,
-                handle: &*handle,
-                notifications: &mut notifications,
-                curve_identity,
-            },
+            BrepMergeWithIdentity { brep, target, handle: &*handle, notifications: &mut notifications, curve_identity },
         )
     }
-    fn compute_face_point_class(
-        &mut self,
-        point: Point3,
-        src_zone_tol_3d: f64,
-        face: O,
-        pc: &mut PointClassification<O>,
-    ) -> Result<()> {
+    fn compute_face_point_class(&mut self, point: Point3, src_zone_tol_3d: f64, face: O, pc: &mut PointClassification<O>) -> Result<()> {
         let g = &*self.g;
-        let mut ids = pc.map_objects(&mut |o| {
-            g.topology_entity(o)
-                .map(|(_, e)| e)
-                .ok_or_else(unresolved_mut)
-        })?;
+        let mut ids = pc.map_objects(&mut |o| g.topology_entity(o).map(|(_, e)| e).ok_or_else(unresolved_mut))?;
         let (ctx, _) = context_with(&mut *self.g, face, &[])?;
         let EntityRef::Face(f) = ctx.target else {
             return Err(wrong_target("handle does not name a face"));
@@ -1964,23 +1525,8 @@ impl<O: ClassObject, G: MergeIntervalBrep<O>> Imprint<O> for Mutable<'_, G> {
     ) -> Result<()> {
         super::p7::set_do_filleting_geometry_mut_linked(self.k, self.g, index, this, other, todo)
     }
-    fn classify_face_interval(
-        &mut self,
-        cc: &mut CurveClassification<O>,
-        index: usize,
-        face: O,
-        old_face: O,
-    ) -> Result<()> {
-        cc.classify_face_interval_mut(
-            self.k,
-            self.g,
-            index,
-            true,
-            face,
-            Some(old_face),
-            true,
-            None,
-        )
+    fn classify_face_interval(&mut self, cc: &mut CurveClassification<O>, index: usize, face: O, old_face: O) -> Result<()> {
+        cc.classify_face_interval_mut(self.k, self.g, index, true, face, Some(old_face), true, None)
     }
     fn glue_vertices(&mut self, survivor: O, deleted: O) -> Result<()> {
         // the B-rep of the vertex to delete (pEndPntClass->GetBrep())
@@ -1991,38 +1537,18 @@ impl<O: ClassObject, G: MergeIntervalBrep<O>> Imprint<O> for Mutable<'_, G> {
         let s = member_vertex(ids.first())?;
         crate::topology::brep::p5::glue_vertices(self.k, ctx.brep, Some(s), Some(d), None)
     }
-    fn make_wire_edge(
-        &mut self,
-        region: O,
-        start: O,
-        end: O,
-        curve: Curve,
-        interval: &Extent1d,
-    ) -> Result<O> {
+    fn make_wire_edge(&mut self, region: O, start: O, end: O, curve: Curve, interval: &Extent1d) -> Result<O> {
         let (mut ctx, ids) = context_with(&mut *self.g, region, &[start, end])?;
         let EntityRef::Region(r) = ctx.target else {
             return Err(wrong_target("handle does not name a region"));
         };
         let s = member_vertex(ids.first())?;
         let e = member_vertex(ids.get(1))?;
-        let new_e = crate::topology::brep::p3::make_wire_edge(
-            self.k,
-            ctx.brep,
-            &mut ctx.notifications,
-            Some(r),
-            s,
-            e,
-            curve,
-            interval,
-            OrientType::Same,
-        )?;
+        let new_e =
+            crate::topology::brep::p3::make_wire_edge(self.k, ctx.brep, &mut ctx.notifications, Some(r), s, e, curve, interval, OrientType::Same)?;
         Ok((ctx.handle)(EntityRef::Edge(new_e)))
     }
-    fn find_vertex_sector(
-        &mut self,
-        face: O,
-        query: SectorQuery<'_, O>,
-    ) -> Result<Option<VertexuseId>> {
+    fn find_vertex_sector(&mut self, face: O, query: SectorQuery<'_, O>) -> Result<Option<VertexuseId>> {
         let (ctx, ids) = context_with(&mut *self.g, face, &[query.vertex])?;
         let EntityRef::Face(f) = ctx.target else {
             return Err(wrong_target("handle does not name a face"));
@@ -2080,10 +1606,7 @@ impl<O: ClassObject, G: MergeIntervalBrep<O>> Imprint<O> for Mutable<'_, G> {
             &mut ctx.notifications,
             ctx.curve_identity,
         )?;
-        Ok((
-            (ctx.handle)(EntityRef::Edge(made.edge)),
-            made.face.map(|f| (ctx.handle)(EntityRef::Face(f))),
-        ))
+        Ok(((ctx.handle)(EntityRef::Edge(made.edge)), made.face.map(|f| (ctx.handle)(EntityRef::Face(f)))))
     }
     fn set_edge_tolerance(&mut self, edge: O, tolerance: f64) -> Result<()> {
         let (ctx, _) = context_with(&mut *self.g, edge, &[])?;
@@ -2109,11 +1632,7 @@ impl<O: ClassObject, G: MergeIntervalBrep<O>> Imprint<O> for Mutable<'_, G> {
         };
         topo_vertex::refresh_tolerance(ctx.brep, v, false)
     }
-    fn combine(
-        &mut self,
-        target: &mut PointClassification<O>,
-        other: &PointClassification<O>,
-    ) -> Result<Precedence> {
+    fn combine(&mut self, target: &mut PointClassification<O>, other: &PointClassification<O>) -> Result<Precedence> {
         let g = &mut *self.g;
         target.combine_setting_vertex_point(other, &mut |object, point| {
             // `(SmVertex *)m_pObject`: no vertex is undefined behaviour upstream
@@ -2124,16 +1643,9 @@ impl<O: ClassObject, G: MergeIntervalBrep<O>> Imprint<O> for Mutable<'_, G> {
             };
             let env = ctx.notifications;
             let key_of = env.key_of;
-            topo_vertex::set_point(
-                ctx.brep,
-                v,
-                point,
-                env.records,
-                env.attributes,
-                env.context,
-                key_of(EntityRef::Vertex(v)),
-                &|vu| key_of(EntityRef::Vertexuse(vu)),
-            )
+            topo_vertex::set_point(ctx.brep, v, point, env.records, env.attributes, env.context, key_of(EntityRef::Vertex(v)), &|vu| {
+                key_of(EntityRef::Vertexuse(vu))
+            })
         })
     }
 }
@@ -2147,77 +1659,44 @@ fn null_object(what: &'static str) -> SolidError {
 /// The object of a classification `MergeInterval` casts to `kind` (`(SmFace*)`,
 /// `(SmVertex*)`, `(SmEdge*)`): a missing object or one of another kind is undefined
 /// behaviour upstream.
-fn object_of<O: ClassObject>(
-    pc: &PointClassification<O>,
-    kind: ClassObjectKind,
-    what: &'static str,
-) -> Result<O> {
-    pc.object()
-        .filter(|o| o.class_kind() == kind)
-        .ok_or_else(|| null_object(what))
+fn object_of<O: ClassObject>(pc: &PointClassification<O>, kind: ClassObjectKind, what: &'static str) -> Result<O> {
+    pc.object().filter(|o| o.class_kind() == kind).ok_or_else(|| null_object(what))
 }
 
 fn face_object<O: ClassObject>(pc: &PointClassification<O>) -> Result<O> {
-    object_of(
-        pc,
-        ClassObjectKind::Face,
-        "classification object is not a face",
-    )
+    object_of(pc, ClassObjectKind::Face, "classification object is not a face")
 }
 
 fn edge_object<O: ClassObject>(pc: &PointClassification<O>) -> Result<O> {
-    object_of(
-        pc,
-        ClassObjectKind::Edge,
-        "classification object is not an edge",
-    )
+    object_of(pc, ClassObjectKind::Edge, "classification object is not an edge")
 }
 
 fn vertex_object<O: ClassObject>(pc: &PointClassification<O>) -> Result<O> {
-    object_of(
-        pc,
-        ClassObjectKind::Vertex,
-        "classification object is not a vertex",
-    )
+    object_of(pc, ClassObjectKind::Vertex, "classification object is not a vertex")
 }
 
 /// `SM_CAST_PTR(SmEdge, pc->GetObject())`: `None` unless the object is an edge.
 fn edge_cast<O: ClassObject>(pc: &PointClassification<O>) -> Option<O> {
-    pc.object()
-        .filter(|o| o.class_kind() == ClassObjectKind::Edge)
+    pc.object().filter(|o| o.class_kind() == ClassObjectKind::Edge)
 }
 
 /// `SM_CAST_PTR(SmVertex, pc->GetObject())`: `None` unless the object is a vertex.
 fn vertex_cast<O: ClassObject>(pc: &PointClassification<O>) -> Option<O> {
-    pc.object()
-        .filter(|o| o.class_kind() == ClassObjectKind::Vertex)
+    pc.object().filter(|o| o.class_kind() == ClassObjectKind::Vertex)
 }
 
 /// `SM_CAST_PTR(SmBSplineCurve, ...)` of a curve copy (the B-spline curve and the
 /// analytic curves derived from it).
 fn is_bspline_curve(curve: &Curve) -> bool {
-    matches!(
-        curve.kind(),
-        CurveKind::BSpline(_)
-            | CurveKind::Line(_)
-            | CurveKind::Ellipse(_)
-            | CurveKind::Hyperbola(_)
-            | CurveKind::Parabola(_)
-    )
+    matches!(curve.kind(), CurveKind::BSpline(_) | CurveKind::Line(_) | CurveKind::Ellipse(_) | CurveKind::Hyperbola(_) | CurveKind::Parabola(_))
 }
 
-fn entity_of<'g, O: ClassObject>(
-    g: &'g impl ClassGeometry<O>,
-    o: O,
-    upstream: &'static str,
-) -> Result<(&'g Brep, EntityRef)> {
-    g.topology_entity(o)
-        .ok_or_else(|| SolidError::invalid_input(OP, upstream))
+fn entity_of<'g, O: ClassObject>(g: &'g impl ClassGeometry<O>, o: O, upstream: &'static str) -> Result<(&'g Brep, EntityRef)> {
+    g.topology_entity(o).ok_or_else(|| SolidError::invalid_input(OP, upstream))
 }
 
 fn handle_in<O: ClassObject>(g: &impl ClassGeometry<O>, b: &Brep, e: EntityRef) -> Result<O> {
-    g.topology_handle_in(b, e)
-        .ok_or_else(|| SolidError::invalid_input(OP, "topology entity has no handle"))
+    g.topology_handle_in(b, e).ok_or_else(|| SolidError::invalid_input(OP, "topology entity has no handle"))
 }
 
 /// `SmVertex::GetPoint`.
@@ -2263,8 +1742,9 @@ fn face_brep_tolerance<O: ClassObject>(g: &impl ClassGeometry<O>, f: O) -> Resul
 /// `pFace->GetSurface()` (dereferenced upstream).
 fn face_surface<O: ClassObject>(g: &impl ClassGeometry<O>, f: O) -> Result<&Surface> {
     match entity_of(g, f, "unresolved face (SmFace::GetSurface)")? {
-        (b, EntityRef::Face(f)) => crate::topology::face::p2::surface(b, f)?
-            .ok_or_else(|| SolidError::intersect(OP, IntersectFailure::FaceWithoutSurface)),
+        (b, EntityRef::Face(f)) => {
+            crate::topology::face::p2::surface(b, f)?.ok_or_else(|| SolidError::intersect(OP, IntersectFailure::FaceWithoutSurface))
+        }
         _ => Err(wrong_target("handle does not name a face")),
     }
 }
@@ -2272,10 +1752,7 @@ fn face_surface<O: ClassObject>(g: &impl ClassGeometry<O>, f: O) -> Result<&Surf
 /// `pVertex->GetFaces(rFaces)`.
 fn vertex_faces<O: ClassObject>(g: &impl ClassGeometry<O>, v: O) -> Result<Vec<O>> {
     match entity_of(g, v, "unresolved vertex (SmVertex::GetFaces)")? {
-        (b, EntityRef::Vertex(v)) => topo_vertex::faces(b, v)?
-            .into_iter()
-            .map(|f| handle_in(g, b, EntityRef::Face(f)))
-            .collect(),
+        (b, EntityRef::Vertex(v)) => topo_vertex::faces(b, v)?.into_iter().map(|f| handle_in(g, b, EntityRef::Face(f))).collect(),
         _ => Err(wrong_target("handle does not name a vertex")),
     }
 }
@@ -2286,14 +1763,7 @@ fn vertex_faces<O: ClassObject>(g: &impl ClassGeometry<O>, v: O) -> Result<Vec<O
 fn face_point_classified(r: Result<()>) -> Result<bool> {
     match r {
         Ok(()) => Ok(true),
-        Err(e)
-            if matches!(
-                e,
-                SolidError::InvalidInput { .. } | SolidError::PortInvariant { .. }
-            ) =>
-        {
-            Err(e)
-        }
+        Err(e) if matches!(e, SolidError::InvalidInput { .. } | SolidError::PortInvariant { .. }) => Err(e),
         Err(e) => Ok(ignored(Err::<(), _>(e))?.is_some()),
     }
 }
@@ -2315,12 +1785,8 @@ fn edge_vertices<O: ClassObject>(g: &impl ClassGeometry<O>, e: O) -> Result<(O, 
     match entity_of(g, e, "unresolved edge (SmEdge::GetVertex)")? {
         (b, EntityRef::Edge(e)) => {
             let v1 = topo_edge::vertex(b, e)?.ok_or_else(|| missing_defect(OP, EDGE_NO_VERTEX))?;
-            let v2 = topo_edge::other_vertex(b, e, Some(v1))?
-                .ok_or_else(|| missing_defect(OP, EDGE_NO_VERTEX))?;
-            Ok((
-                handle_in(g, b, EntityRef::Vertex(v1))?,
-                handle_in(g, b, EntityRef::Vertex(v2))?,
-            ))
+            let v2 = topo_edge::other_vertex(b, e, Some(v1))?.ok_or_else(|| missing_defect(OP, EDGE_NO_VERTEX))?;
+            Ok((handle_in(g, b, EntityRef::Vertex(v1))?, handle_in(g, b, EntityRef::Vertex(v2))?))
         }
         _ => Err(wrong_target("handle does not name an edge")),
     }
@@ -2332,18 +1798,9 @@ fn interval_degenerate<O: ClassObject>(
     cc: &CurveClassification<O>,
     ivl: &CurveInterval<O>,
 ) -> Result<bool> {
-    let curve = cc
-        .curve()
-        .and_then(|o| geometry.curve(o))
-        .ok_or_else(|| SolidError::intersect(OP, IntersectFailure::NoSourceCurve))?;
-    let surface = cc
-        .surface1()
-        .map(|o| {
-            geometry
-                .surface(o)
-                .ok_or_else(|| SolidError::invalid_input(OP, "surface handle does not resolve"))
-        })
-        .transpose()?;
+    let curve = cc.curve().and_then(|o| geometry.curve(o)).ok_or_else(|| SolidError::intersect(OP, IntersectFailure::NoSourceCurve))?;
+    let surface =
+        cc.surface1().map(|o| geometry.surface(o).ok_or_else(|| SolidError::invalid_input(OP, "surface handle does not resolve"))).transpose()?;
     let tol = super::xsect_tol_2d_or_3d_for_classify_pair(
         k,
         curve,
@@ -2391,11 +1848,7 @@ fn homogenize_boundaries<O: ClassObject>(
         let loc = point_class_loc_by_index(src, index)?;
         let pc = src.pc_at(loc)?;
         let ivl = src.at(loc.interval)?;
-        let param = if loc.end == IntervalPosition::Start {
-            ivl.min()
-        } else {
-            ivl.max()
-        };
+        let param = if loc.end == IntervalPosition::Start { ivl.min() } else { ivl.max() };
         let geometry = access.geometry();
         let point = classify_crv_loc_by_index(k, geometry, src, index)?;
         let tol = pc.obj_zone_tol_3d(k, geometry)?;
@@ -2406,23 +1859,10 @@ fn homogenize_boundaries<O: ClassObject>(
         let mut force = false;
         if pos != IntervalPosition::Inside && found.end_dist_3d.abs() > point.scaled_zero() {
             let ivl = dst.at(found.index)?;
-            let end = if pos == IntervalPosition::Start {
-                &ivl.start
-            } else {
-                &ivl.end
-            };
-            let lower = if index > 0 {
-                src.at(index - 1)?.mid.point_class()
-            } else {
-                Pc::Unknown
-            };
-            let upper = if index < count {
-                src.at(index)?.mid.point_class()
-            } else {
-                Pc::Unknown
-            };
-            let up = (pos == IntervalPosition::Start && param < ivl.min())
-                || (pos == IntervalPosition::End && param < ivl.max());
+            let end = if pos == IntervalPosition::Start { &ivl.start } else { &ivl.end };
+            let lower = if index > 0 { src.at(index - 1)?.mid.point_class() } else { Pc::Unknown };
+            let upper = if index < count { src.at(index)?.mid.point_class() } else { Pc::Unknown };
+            let up = (pos == IntervalPosition::Start && param < ivl.min()) || (pos == IntervalPosition::End && param < ivl.max());
             // the source's piece between its boundary and the end it was found at
             let piece = if up { upper } else { lower };
             let same_class = ivl.mid.point_class() == end.point_class();
@@ -2435,8 +1875,7 @@ fn homogenize_boundaries<O: ClassObject>(
             // piece, and a crossing of a sliver face 7e-7 long between two of its edges
             // became a point at one end, while the faces beside it kept their curves' ends at
             // the other: the loop was left open between them.
-            let inside_found = (pos == IntervalPosition::Start && param > ivl.min())
-                || (pos == IntervalPosition::End && param < ivl.max());
+            let inside_found = (pos == IntervalPosition::Start && param > ivl.min()) || (pos == IntervalPosition::End && param < ivl.max());
             let two_points = same_class
                 && inside_found
                 && matches!(piece, Pc::Face | Pc::Edge)
@@ -2460,10 +1899,7 @@ fn homogenize_boundaries<O: ClassObject>(
                 }
             }
             if !dst.insert_point_class(k, access.geometry(), &new_pc, param, last, force)? {
-                return Err(SolidError::intersect(
-                    OP,
-                    IntersectFailure::PointClassNotInserted,
-                ));
+                return Err(SolidError::intersect(OP, IntersectFailure::PointClassNotInserted));
             }
         }
         last = param;
@@ -2507,12 +1943,7 @@ mod tests {
     fn setup() -> (Kernel, G, CurveClassification<H>) {
         let k = Kernel::default();
         let range = Extent1d::from_min_max(0.0, 1.0);
-        let g = G(Curve::from(Line::bounded(
-            Vec3::ZERO,
-            Vec3::new(1.0, 0.0, 0.0),
-            &range,
-            &BoundedLineOptions::default(),
-        )));
+        let g = G(Curve::from(Line::bounded(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), &range, &BoundedLineOptions::default())));
         let mut cc = CurveClassification::new(&k);
         cc.set_curve(Some(H), false);
         cc.set_size(&k, 1).unwrap();
@@ -2526,15 +1957,11 @@ mod tests {
         // The line has exact length one. A tolerance of two provably covers
         // it; a tolerance of one quarter provably does not.
         assert!(refuse_covered_edge(&k, &g.0, &range, 0.25).is_ok());
-        assert!(refuse_covered_edge(&k, &g.0, &range, 2.0)
-            .unwrap_err()
-            .is_edge_merge_overreach());
+        assert!(refuse_covered_edge(&k, &g.0, &range, 2.0).unwrap_err().is_edge_merge_overreach());
         assert!(refuse_covered_edge(&k, &g.0, &range, f64::NAN).is_err());
         // At zero length equality is exactly decidable, with no rounding band.
         let point = Extent1d::from_min_max(0.0, 0.0);
-        assert!(refuse_covered_edge(&k, &g.0, &point, 0.0)
-            .unwrap_err()
-            .is_edge_merge_overreach());
+        assert!(refuse_covered_edge(&k, &g.0, &point, 0.0).unwrap_err().is_edge_merge_overreach());
     }
 
     /// Validity §8: a construction bounds its merge's growth, a gap at the bound is within
@@ -2593,10 +2020,7 @@ mod tests {
         let input = CurveInterval::with_interval(&k, &Extent1d::from_min_max(0.25, 0.75), None);
         assert!(cc.insert_curve_interval(&k, &g, &input).is_err());
         assert!(cc.merge_interval(&k, &g, usize::MAX, false).is_err());
-        assert!(matches!(
-            cc.fix_end_point_class(&k, &g, usize::MAX, Vec3::ZERO),
-            Err(SolidError::InvalidInput { .. })
-        ));
+        assert!(matches!(cc.fix_end_point_class(&k, &g, usize::MAX, Vec3::ZERO), Err(SolidError::InvalidInput { .. })));
     }
     /// A face classification object, for the WR-647 split of an F-F-F input.
     #[derive(Clone, Copy, PartialEq, Debug)]
@@ -2638,25 +2062,13 @@ mod tests {
     fn fff_input_ending_inside_a_classified_interval_keeps_its_far_end() {
         let k = Kernel::default();
         let range = Extent1d::from_min_max(0.0, 1.0);
-        let g = Gf(Curve::from(Line::bounded(
-            Vec3::ZERO,
-            Vec3::new(1.0, 0.0, 0.0),
-            &range,
-            &BoundedLineOptions::default(),
-        )));
+        let g = Gf(Curve::from(Line::bounded(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), &range, &BoundedLineOptions::default())));
         let mut cc = CurveClassification::new(&k);
         cc.set_curve(Some(Fc::A), false);
         cc.set_size(&k, 2).unwrap();
-        cc.at_mut(0)
-            .unwrap()
-            .set_interval(&Extent1d::from_min_max(0.0, 0.5));
-        cc.at_mut(1)
-            .unwrap()
-            .set_interval(&Extent1d::from_min_max(0.5, 1.0));
-        cc.at_mut(1)
-            .unwrap()
-            .mid
-            .set_class_object(Pc::Face, Some(Fc::B));
+        cc.at_mut(0).unwrap().set_interval(&Extent1d::from_min_max(0.0, 0.5));
+        cc.at_mut(1).unwrap().set_interval(&Extent1d::from_min_max(0.5, 1.0));
+        cc.at_mut(1).unwrap().mid.set_class_object(Pc::Face, Some(Fc::B));
         let mut input = CurveInterval::with_interval(&k, &Extent1d::from_min_max(0.25, 0.75), None);
         input.start.set_class_object(Pc::Face, Some(Fc::A));
         input.mid = input.start;
@@ -2684,21 +2096,12 @@ mod tests {
     fn fff_input_inside_two_intervals_labels_only_its_extent() {
         let k = Kernel::default();
         let range = Extent1d::from_min_max(0.0, 1.0);
-        let g = Gf(Curve::from(Line::bounded(
-            Vec3::ZERO,
-            Vec3::new(1.0, 0.0, 0.0),
-            &range,
-            &BoundedLineOptions::default(),
-        )));
+        let g = Gf(Curve::from(Line::bounded(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), &range, &BoundedLineOptions::default())));
         let mut cc = CurveClassification::new(&k);
         cc.set_curve(Some(Fc::A), false);
         cc.set_size(&k, 2).unwrap();
-        cc.at_mut(0)
-            .unwrap()
-            .set_interval(&Extent1d::from_min_max(0.0, 0.5));
-        cc.at_mut(1)
-            .unwrap()
-            .set_interval(&Extent1d::from_min_max(0.5, 1.0));
+        cc.at_mut(0).unwrap().set_interval(&Extent1d::from_min_max(0.0, 0.5));
+        cc.at_mut(1).unwrap().set_interval(&Extent1d::from_min_max(0.5, 1.0));
         let mut input = CurveInterval::with_interval(&k, &Extent1d::from_min_max(0.25, 0.75), None);
         input.start.set_class_object(Pc::Face, Some(Fc::A));
         input.mid = input.start;
@@ -2706,10 +2109,7 @@ mod tests {
         cc.insert_curve_interval(&k, &g, &input).unwrap();
         assert_eq!(cc.size(), 4);
         let got: Vec<_> = (0..4).map(|n| *cc.at(n).unwrap()).collect();
-        let bounds: Vec<_> = got
-            .iter()
-            .map(|c| (c.interval.min(), c.interval.max()))
-            .collect();
+        let bounds: Vec<_> = got.iter().map(|c| (c.interval.min(), c.interval.max())).collect();
         assert_eq!(bounds, [(0.0, 0.25), (0.25, 0.5), (0.5, 0.75), (0.75, 1.0)]);
         assert_eq!(got[0].start.point_class(), Pc::Unknown);
         assert_eq!(got[0].mid.point_class(), Pc::Unknown);

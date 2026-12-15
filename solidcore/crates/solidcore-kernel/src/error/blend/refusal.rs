@@ -208,11 +208,7 @@ impl BlendRefusal {
     /// [`crate::SolidError::BlendRefused`] with this refusal, the status `code`.
     #[must_use]
     pub const fn error(self, operation: &'static str, code: i32) -> SolidError {
-        SolidError::BlendRefused {
-            operation,
-            code,
-            refusal: self,
-        }
+        SolidError::BlendRefused { operation, code, refusal: self }
     }
 
     /// The entity refused: the edge, or the corner's vertex.

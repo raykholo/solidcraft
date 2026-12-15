@@ -9,25 +9,25 @@
 //! it is from what it fits. A fit made elsewhere, as cubic pieces through its points, gets the
 //! same bounds ([`fit_spline_bounds`]).
 
-use solidcore::curve::from_parameters::{from_parameters, record_of as kernel_record, EdgeCurve};
-use solidcore::geom::tol::{context_zone_tol_3d, SmallTopoType};
+use solidcore::curve::from_parameters::{EdgeCurve, from_parameters, record_of as kernel_record};
+use solidcore::geom::tol::{SmallTopoType, context_zone_tol_3d};
 use solidcore::kernel::Kernel;
 use solidcore::nurbs::crv_deviation::{certified_distance, interpolation_bound};
 use solidcore::nurbs::crv_fit::end_directions::{interp_end_directions, square_to_plane};
-use solidcore::nurbs::crv_fit::p1::{approx_knots, param_values, DerivEnd, ParamMethod};
+use solidcore::nurbs::crv_fit::p1::{DerivEnd, ParamMethod, approx_knots, param_values};
 use solidcore::nurbs::crv_fit::p2::interp;
 use solidcore::nurbs::crv_fit::within::refit_within;
 use solidcore::nurbs::geom::Interval;
-use solidcore::nurbs::knots::{clamped_uniform, periodic_uniform, KnotVector, Side, MAX_DEGREE};
+use solidcore::nurbs::knots::{KnotVector, MAX_DEGREE, Side, clamped_uniform, periodic_uniform};
 use solidcore::topology::edge::create_trimmed_nurbs_curve;
 use solidcore::{SolidError, Vec3};
-use solidcore_record::brep::{check_curve, Budget, Curve, Invalid, Natural, MAX_SPLINE_DEGREE};
+use solidcore_record::brep::{Budget, Curve, Invalid, MAX_SPLINE_DEGREE, Natural, check_curve};
 
 use crate::body::Body;
 use crate::curve_knots::{nurb_of, record_of};
 use crate::order::{self, Order};
-use crate::session::{read_body, run, Answer};
-use crate::sweep::{coord_ok, CURVE_MAX_POINTS};
+use crate::session::{Answer, read_body, run};
+use crate::sweep::{CURVE_MAX_POINTS, coord_ok};
 use crate::{Error, Result};
 
 /// Refine a circle fitted on one knot span with a wider fit certified over the trimmed arc.
@@ -80,12 +80,7 @@ pub fn ep_curve(points: &[[f64; 3]], degree: usize) -> Result<(Curve, f64)> {
 /// # Errors
 /// As [`ep_curve`]; [`Error::Argument`] also for a direction with a coordinate that is not
 /// finite or of no length, or one given on a curve of degree below 2.
-pub fn ep_curve_with_ends(
-    points: &[[f64; 3]],
-    degree: usize,
-    start: Option<[f64; 3]>,
-    end: Option<[f64; 3]>,
-) -> Result<(Curve, f64)> {
+pub fn ep_curve_with_ends(points: &[[f64; 3]], degree: usize, start: Option<[f64; 3]>, end: Option<[f64; 3]>) -> Result<(Curve, f64)> {
     if start.is_none() && end.is_none() {
         return ep_curve(points, degree);
     }
@@ -100,9 +95,7 @@ pub fn ep_curve_with_ends(
     }
     let direction = |d: Option<[f64; 3]>| -> Result<Option<Vec3>> {
         match d {
-            Some([x, y, z]) if [x, y, z].iter().all(|c| c.is_finite()) => {
-                Ok(Some(Vec3::new(x, y, z)))
-            }
+            Some([x, y, z]) if [x, y, z].iter().all(|c| c.is_finite()) => Ok(Some(Vec3::new(x, y, z))),
             Some(_) => Err(Error::Argument),
             None => Ok(None),
         }
@@ -157,12 +150,7 @@ pub struct EpCurve {
 /// # Errors
 /// As [`ep_curve_with_ends`]; [`Error::Argument`] also for a normal with a coordinate that is
 /// not finite or past the coordinate bound, or of no length.
-pub fn ep_curve_with_end_conditions(
-    points: &[[f64; 3]],
-    degree: usize,
-    start: EndCondition,
-    end: EndCondition,
-) -> Result<EpCurve> {
+pub fn ep_curve_with_end_conditions(points: &[[f64; 3]], degree: usize, start: EndCondition, end: EndCondition) -> Result<EpCurve> {
     if points.len() < 2 || points.len() > CURVE_MAX_POINTS || !points.iter().all(|p| coord_ok(p)) {
         return Err(Error::Argument);
     }
@@ -178,14 +166,11 @@ pub fn ep_curve_with_end_conditions(
         let tol = context_zone_tol_3d(k, None, SmallTopoType::NormalSize);
         let held = |c: EndCondition, at: DerivEnd| match c {
             EndCondition::Free => Ok(None),
-            EndCondition::SquareTo([x, y, z]) => {
-                square_to_plane(&data, Vec3::new(x, y, z), at, tol)
-            }
+            EndCondition::SquareTo([x, y, z]) => square_to_plane(&data, Vec3::new(x, y, z), at, tol),
         };
         match (held(start, DerivEnd::Start), held(end, DerivEnd::End)) {
             (Ok(s), Ok(e)) => Ok(Ok((s, e))),
-            (Err(SolidError::InvalidInput { .. }), _)
-            | (_, Err(SolidError::InvalidInput { .. })) => Ok(Err(Error::Argument)),
+            (Err(SolidError::InvalidInput { .. }), _) | (_, Err(SolidError::InvalidInput { .. })) => Ok(Err(Error::Argument)),
             (Err(e), _) | (_, Err(e)) => Err(e),
         }
     })??;
@@ -193,12 +178,7 @@ pub fn ep_curve_with_end_conditions(
     let (start, end) = (array(start), array(end));
     let (curve, bound) = ep_curve_with_ends(points, degree, start, end)?;
     let got = |d: Option<[f64; 3]>| d.map_or(EndCondition::Free, EndCondition::SquareTo);
-    Ok(EpCurve {
-        curve,
-        bound,
-        start: got(start),
-        end: got(end),
-    })
+    Ok(EpCurve { curve, bound, start: got(start), end: got(end) })
 }
 
 /// The closed B-spline of `degree` (below the number of points) with `points`
@@ -222,10 +202,7 @@ pub fn closed_cv_curve(points: &[[f64; 3]], degree: usize) -> Result<Curve> {
     let knots = periodic_uniform(points.len(), degree).map_err(|_| Error::Argument)?;
     let mut wrapped = points.to_vec();
     wrapped.extend_from_slice(points.get(..degree).ok_or(Error::Argument)?);
-    let curve = Curve::Spline {
-        knots,
-        points: wrapped,
-    };
+    let curve = Curve::Spline { knots, points: wrapped };
     check_curve(&curve, &mut Budget::input()).map_err(|_| Error::Argument)?;
     Ok(curve)
 }
@@ -244,21 +221,14 @@ pub fn closed_cv_curve(points: &[[f64; 3]], degree: usize) -> Result<Curve> {
 /// otherwise.
 pub fn rebuild(curve: &Curve, degree: usize, spans: usize) -> Result<(Curve, f64)> {
     let nurb = nurb_of(curve)?;
-    if !matches!(curve, Curve::Spline { .. })
-        || degree == 0
-        || degree > MAX_SPLINE_DEGREE
-        || spans == 0
-    {
+    if !matches!(curve, Curve::Spline { .. }) || degree == 0 || degree > MAX_SPLINE_DEGREE || spans == 0 {
         return Err(Error::Argument);
     }
     let count = spans.checked_add(degree).ok_or(Error::Argument)?;
     if !(3..=4096).contains(&count) {
         return Err(Error::Argument);
     }
-    let samples = count
-        .checked_mul(4)
-        .and_then(|s| s.checked_add(1))
-        .ok_or(Error::Argument)?;
+    let samples = count.checked_mul(4).and_then(|s| s.checked_add(1)).ok_or(Error::Argument)?;
     // even steps on [0, 1]: the distinct knots of a polyline of that many points
     let steps = clamped_uniform(samples, 1).map_err(|_| Error::Argument)?;
     let params = steps.get(1..=samples).ok_or(Error::Argument)?.to_vec();
@@ -266,17 +236,8 @@ pub fn rebuild(curve: &Curve, degree: usize, spans: usize) -> Result<(Curve, f64
     run("curve_fit::rebuild", |_| {
         let mut unit = nurb.clone();
         unit.reparam_to_interval(Interval { ul: 0.0, ur: 1.0 })?;
-        let data = params
-            .iter()
-            .map(|&t| unit.eval(t, Side::Left))
-            .collect::<solidcore::Result<Vec<Vec3>>>()?;
-        let fit = approx_knots(
-            &data,
-            &params,
-            &KnotVector::from_slice(&knots)?,
-            count - 1,
-            degree,
-        )?;
+        let data = params.iter().map(|&t| unit.eval(t, Side::Left)).collect::<solidcore::Result<Vec<Vec3>>>()?;
+        let fit = approx_knots(&data, &params, &KnotVector::from_slice(&knots)?, count - 1, degree)?;
         let bound = certified_distance(&unit, &fit)?;
         Ok(record_of(&fit).map(|c| (c, bound)))
     })?
@@ -294,9 +255,7 @@ pub fn rebuild(curve: &Curve, degree: usize, spans: usize) -> Result<(Curve, f64
 /// (curves on different domains, a rational spline it does not certify yet).
 pub fn curve_distance(a: &Curve, b: &Curve) -> Result<f64> {
     let (na, nb) = (nurb_of(a)?, nurb_of(b)?);
-    run("curve_fit::curve_distance", |_| {
-        Ok(Ok(certified_distance(&na, &nb)?))
-    })?
+    run("curve_fit::curve_distance", |_| Ok(Ok(certified_distance(&na, &nb)?)))?
 }
 
 /// `curve` refitted as a clamped spline of `degree` on `[0, 1]` within `tolerance` of it at
@@ -325,20 +284,9 @@ pub fn curve_distance(a: &Curve, b: &Curve) -> Result<f64> {
 /// leg only a few roundings of its coordinates long, as on a small curve far from the
 /// origin), or when the rebuilt curve has knots that `[0, 1]` cannot keep apart; the
 /// kernel's status otherwise.
-pub fn rebuild_within(
-    curve: &Curve,
-    degree: usize,
-    tolerance: f64,
-    start: Option<[f64; 3]>,
-    end: Option<[f64; 3]>,
-) -> Result<(Curve, f64)> {
+pub fn rebuild_within(curve: &Curve, degree: usize, tolerance: f64, start: Option<[f64; 3]>, end: Option<[f64; 3]>) -> Result<(Curve, f64)> {
     let nurb = nurb_of(curve)?;
-    if !matches!(curve, Curve::Spline { .. })
-        || degree == 0
-        || degree > MAX_SPLINE_DEGREE
-        || !tolerance.is_finite()
-        || tolerance <= 0.0
-    {
+    if !matches!(curve, Curve::Spline { .. }) || degree == 0 || degree > MAX_SPLINE_DEGREE || !tolerance.is_finite() || tolerance <= 0.0 {
         return Err(Error::Argument);
     }
     if (start.is_some() || end.is_some()) && degree < 2 {
@@ -346,21 +294,14 @@ pub fn rebuild_within(
     }
     let direction = |d: Option<[f64; 3]>| -> Result<Option<Vec3>> {
         match d {
-            Some([x, y, z]) if [x, y, z].iter().all(|c| c.is_finite()) => {
-                Ok(Some(Vec3::new(x, y, z)))
-            }
+            Some([x, y, z]) if [x, y, z].iter().all(|c| c.is_finite()) => Ok(Some(Vec3::new(x, y, z))),
             Some(_) => Err(Error::Argument),
             None => Ok(None),
         }
     };
     let (start, end) = (direction(start)?, direction(end)?);
     // How many spans of non-zero length a knot vector has.
-    let spans = |knots: &[f64]| {
-        knots
-            .windows(2)
-            .filter(|w| matches!(w, [a, b] if a < b))
-            .count()
-    };
+    let spans = |knots: &[f64]| knots.windows(2).filter(|w| matches!(w, [a, b] if a < b)).count();
     run("curve_fit::rebuild_within", |_| {
         // The fit is made on the curve's own domain, so its bound is against the curve as it
         // was given: mapped onto [0, 1] first, two knots the mapping rounds together would
@@ -377,9 +318,7 @@ pub fn rebuild_within(
         // stopped at its limit before the end's reach was positive, or the end's leg is too
         // short against the rounding of its coordinates to lie along the direction
         if !fit.ends_held() {
-            return Ok(Err(Error::Unsupported(
-                "an end the fit cannot bring to leave along its direction",
-            )));
+            return Ok(Err(Error::Unsupported("an end the fit cannot bring to leave along its direction")));
         }
         // Onto [0, 1], as every curve of this module. The rebuilt curve's own knots are
         // mapped; two of them rounded together would lose a span of it.
@@ -388,9 +327,7 @@ pub fn rebuild_within(
         let before = spans(unit.knots());
         unit.reparam_to_interval(Interval { ul: 0.0, ur: 1.0 })?;
         if spans(unit.knots()) != before {
-            return Ok(Err(Error::Unsupported(
-                "a rebuilt curve whose knots cannot be kept apart on [0, 1]",
-            )));
+            return Ok(Err(Error::Unsupported("a rebuilt curve whose knots cannot be kept apart on [0, 1]")));
         }
         Ok(record_of(&unit).map(|c| (c, bound)))
     })?
@@ -416,17 +353,10 @@ impl Answer for FitSplineBounds {}
 /// than a record holds), a coordinate that is not finite or past the coordinate bound, a piece
 /// that does not start where the one before it ends, or an index past the fit points; the
 /// kernel's status otherwise.
-pub fn fit_spline_bounds(
-    pieces: &[[[f64; 3]; 4]],
-    near: &[(usize, [f64; 3])],
-) -> Result<FitSplineBounds> {
+pub fn fit_spline_bounds(pieces: &[[[f64; 3]; 4]], near: &[(usize, [f64; 3])]) -> Result<FitSplineBounds> {
     let first = pieces.first().ok_or(Error::Argument)?;
     let fit_points = pieces.len().checked_add(1).ok_or(Error::Argument)?;
-    let count = pieces
-        .len()
-        .checked_mul(3)
-        .and_then(|c| c.checked_add(1))
-        .ok_or(Error::Argument)?;
+    let count = pieces.len().checked_mul(3).and_then(|c| c.checked_add(1)).ok_or(Error::Argument)?;
     if count > CURVE_MAX_POINTS
         || !pieces.iter().flatten().all(|p| coord_ok(p))
         || !near.iter().all(|(i, p)| *i < fit_points && coord_ok(p))
@@ -454,29 +384,13 @@ pub fn fit_spline_bounds(
         spline_points.extend([*b, *c, *d]);
         polygon_points.push(*d);
     }
-    let spline = nurb_of(&Curve::Spline {
-        knots: spline_knots,
-        points: spline_points,
-    })?;
-    let polygon = nurb_of(&Curve::Spline {
-        knots: polygon_knots.clone(),
-        points: polygon_points,
-    })?;
-    let params = near
-        .iter()
-        .map(|(i, _)| breaks.get(*i).copied().ok_or(Error::Argument))
-        .collect::<Result<Vec<f64>>>()?;
-    let data: Vec<Vec3> = near
-        .iter()
-        .map(|&(_, [x, y, z])| Vec3::new(x, y, z))
-        .collect();
+    let spline = nurb_of(&Curve::Spline { knots: spline_knots, points: spline_points })?;
+    let polygon = nurb_of(&Curve::Spline { knots: polygon_knots.clone(), points: polygon_points })?;
+    let params = near.iter().map(|(i, _)| breaks.get(*i).copied().ok_or(Error::Argument)).collect::<Result<Vec<f64>>>()?;
+    let data: Vec<Vec3> = near.iter().map(|&(_, [x, y, z])| Vec3::new(x, y, z)).collect();
     run("curve_fit::fit_spline_bounds", |_| {
         let bulge = certified_distance(&spline, &polygon)?;
-        let deviation = if data.is_empty() {
-            0.0
-        } else {
-            interpolation_bound(&spline, &params, &data)?
-        };
+        let deviation = if data.is_empty() { 0.0 } else { interpolation_bound(&spline, &params, &data)? };
         Ok(FitSplineBounds { deviation, bulge })
     })
 }
@@ -504,23 +418,14 @@ pub fn fit_spline_bounds(
 /// no B-spline form, or a rational one (a circle's, an ellipse's: the refit takes polynomial
 /// splines); [`Error::PastTolerance`] with the distance when it is past `tol`;
 /// [`Error::Record`] for an edge curve the record cannot hold; the kernel's status otherwise.
-pub fn edge_as_curve(
-    body: &Body,
-    order: &Order,
-    edge: usize,
-    degree: usize,
-    spans: usize,
-    tol: f64,
-) -> Result<(Curve, f64)> {
+pub fn edge_as_curve(body: &Body, order: &Order, edge: usize, degree: usize, spans: usize, tol: f64) -> Result<(Curve, f64)> {
     if !(2..=3).contains(&degree) || spans == 0 || !tol.is_finite() || tol < 0.0 {
         return Err(Error::Argument);
     }
     let e = order::edge(order, edge)?;
     let trimmed = read_body("curve_fit::edge_as_curve", body, |k, b| {
         let Some(curve) = create_trimmed_nurbs_curve(k, b, e)? else {
-            return Ok(Err(Error::Unsupported(
-                "an edge whose curve has no B-spline form",
-            )));
+            return Ok(Err(Error::Unsupported("an edge whose curve has no B-spline form")));
         };
         let made = kernel_record(k, &curve, &curve.natural_interval())?;
         Ok(match solidcore_convert::record_curve(made.curve) {
@@ -529,16 +434,10 @@ pub fn edge_as_curve(
         })
     })??;
     if !matches!(trimmed, Curve::Spline { .. }) {
-        return Err(Error::Unsupported(
-            "a rational edge: the refit takes polynomial splines (its fit's certified bound)",
-        ));
+        return Err(Error::Unsupported("a rational edge: the refit takes polynomial splines (its fit's certified bound)"));
     }
     if let Some((own, bound)) = as_itself(&trimmed, degree, spans, tol)? {
-        return if bound <= tol {
-            Ok((own, bound))
-        } else {
-            Err(Error::PastTolerance { bound })
-        };
+        return if bound <= tol { Ok((own, bound)) } else { Err(Error::PastTolerance { bound }) };
     }
     // rebuild's own bound compares the two at one parameter; the edge's parameter is not the
     // refit's spacing, so that bound can stand far above the gap between the shapes
@@ -549,31 +448,11 @@ pub fn edge_as_curve(
         };
         // each curve's samples dropped onto the other, the largest gap refined (0 samples:
         // the kernel's count from the knots, then its local maximisation)
-        let there = refit.curve.curve_max_distance_between(
-            k,
-            &refit.interval,
-            &edge.curve,
-            edge.interval.min(),
-            edge.interval.max(),
-            0,
-            None,
-        )?;
-        let back = edge.curve.curve_max_distance_between(
-            k,
-            &edge.interval,
-            &refit.curve,
-            refit.interval.min(),
-            refit.interval.max(),
-            0,
-            None,
-        )?;
+        let there = refit.curve.curve_max_distance_between(k, &refit.interval, &edge.curve, edge.interval.min(), edge.interval.max(), 0, None)?;
+        let back = edge.curve.curve_max_distance_between(k, &edge.interval, &refit.curve, refit.interval.min(), refit.interval.max(), 0, None)?;
         Ok(Ok(there.distance.max(back.distance)))
     })??;
-    if bound <= tol {
-        Ok((fit, bound))
-    } else {
-        Err(Error::PastTolerance { bound })
-    }
+    if bound <= tol { Ok((fit, bound)) } else { Err(Error::PastTolerance { bound }) }
 }
 
 /// The polynomial spline `curve` as itself when it fits `degree` and `spans` (its degree and
@@ -583,10 +462,7 @@ fn as_itself(curve: &Curve, degree: usize, spans: usize, tol: f64) -> Result<Opt
     let Curve::Spline { knots, .. } = curve else {
         return Ok(None);
     };
-    let own_spans = knots
-        .windows(2)
-        .filter(|w| matches!(w, [a, b] if b > a))
-        .count();
+    let own_spans = knots.windows(2).filter(|w| matches!(w, [a, b] if b > a)).count();
     if nurb_of(curve)?.degree() > degree || own_spans > spans {
         return Ok(None);
     }
@@ -602,8 +478,7 @@ fn as_itself(curve: &Curve, degree: usize, spans: usize, tol: f64) -> Result<Opt
 /// The kernel's curve of the record spline `curve` over its whole domain; `None` for a curve
 /// the conversion refuses.
 fn kernel_curve(k: &Kernel, curve: &Curve) -> solidcore::Result<Option<EdgeCurve>> {
-    let (Ok(record), Natural::Range(lo, hi)) = (solidcore_convert::curve(curve), curve.natural())
-    else {
+    let (Ok(record), Natural::Range(lo, hi)) = (solidcore_convert::curve(curve), curve.natural()) else {
         return Ok(None);
     };
     from_parameters(k, &record, [lo, hi]).map(Some)
@@ -625,10 +500,7 @@ mod tests {
     fn passes_through(c: &Curve, points: &[[f64; 3]], params: &[f64]) {
         for (p, t) in points.iter().zip(params) {
             let q = at(c, *t);
-            assert!(
-                p.iter().zip(q).all(|(a, b)| (a - b).abs() < 1e-12),
-                "at {t}: {q:?}, not {p:?}"
-            );
+            assert!(p.iter().zip(q).all(|(a, b)| (a - b).abs() < 1e-12), "at {t}: {q:?}, not {p:?}");
         }
     }
 
@@ -636,17 +508,10 @@ mod tests {
     fn a_cubic_passes_through_its_points_at_their_share_of_the_length() {
         // Chords of 5, 12 and 5: the points at 0, 5/22, 17/22 and 1 (uniform parameters would
         // put the second at 1/3).
-        let points = [
-            [0.0, 0.0, 0.0],
-            [3.0, 4.0, 0.0],
-            [3.0, 4.0, 12.0],
-            [6.0, 8.0, 12.0],
-        ];
+        let points = [[0.0, 0.0, 0.0], [3.0, 4.0, 0.0], [3.0, 4.0, 12.0], [6.0, 8.0, 12.0]];
         let (c, bound) = ep_curve(&points, 3).unwrap();
         assert!(bound < 1e-12, "{bound}");
-        let Curve::Spline { knots, points: cvs } = &c else {
-            panic!("a spline: {c:?}")
-        };
+        let Curve::Spline { knots, points: cvs } = &c else { panic!("a spline: {c:?}") };
         assert_eq!(knots, &vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
         assert_eq!(cvs.len(), 4);
         passes_through(&c, &points, &[0.0, 5.0 / 22.0, 17.0 / 22.0, 1.0]);
@@ -655,20 +520,11 @@ mod tests {
     #[test]
     fn more_points_than_the_degree_make_interior_knots() {
         // Six points with chords of 5: parameters i / 5, interior knots the averages of three.
-        let points = [
-            [0.0, 0.0, 0.0],
-            [3.0, 4.0, 0.0],
-            [6.0, 0.0, 0.0],
-            [9.0, 4.0, 0.0],
-            [12.0, 0.0, 0.0],
-            [15.0, 4.0, 0.0],
-        ];
+        let points = [[0.0, 0.0, 0.0], [3.0, 4.0, 0.0], [6.0, 0.0, 0.0], [9.0, 4.0, 0.0], [12.0, 0.0, 0.0], [15.0, 4.0, 0.0]];
         let params: Vec<f64> = (0..6).map(|i| f64::from(i) / 5.0).collect();
         let (c, bound) = ep_curve(&points, 3).unwrap();
         assert!(bound < 1e-12, "{bound}");
-        let Curve::Spline { knots, points: cvs } = &c else {
-            panic!("a spline: {c:?}")
-        };
+        let Curve::Spline { knots, points: cvs } = &c else { panic!("a spline: {c:?}") };
         assert_eq!(cvs.len(), 6);
         assert_eq!(knots.len(), 10);
         for (k, want) in knots[4..6].iter().zip([0.4, 0.6]) {
@@ -684,13 +540,7 @@ mod tests {
     fn two_points_make_a_line() {
         let ends = [[1.0, 2.0, 3.0], [4.0, 6.0, 3.0]];
         let (line, bound) = ep_curve(&ends, 1).unwrap();
-        assert_eq!(
-            line,
-            Curve::Spline {
-                knots: vec![0.0, 0.0, 1.0, 1.0],
-                points: ends.to_vec(),
-            }
-        );
+        assert_eq!(line, Curve::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: ends.to_vec() });
         assert!(bound < 1e-12, "{bound}");
     }
 
@@ -698,14 +548,8 @@ mod tests {
     fn bad_points_are_refused() {
         let ends = [[0.0; 3], [1.0, 0.0, 0.0]];
         assert_eq!(ep_curve(&ends[..1], 3), Err(Error::Argument));
-        assert_eq!(
-            ep_curve(&[[0.0; 3], [f64::NAN, 0.0, 0.0]], 1),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            ep_curve(&[[0.0; 3], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]], 2),
-            Err(Error::Argument)
-        );
+        assert_eq!(ep_curve(&[[0.0; 3], [f64::NAN, 0.0, 0.0]], 1), Err(Error::Argument));
+        assert_eq!(ep_curve(&[[0.0; 3], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]], 2), Err(Error::Argument));
         assert_eq!(ep_curve(&ends, 0), Err(Error::Argument));
         // a degree not below the number of points is refused, not lowered
         assert_eq!(ep_curve(&ends, 2), Err(Error::Argument));
@@ -713,31 +557,19 @@ mod tests {
         assert_eq!(ep_curve(&ends, MAX_DEGREE + 1), Err(Error::Argument));
     }
 
-    const SQUARE: [[f64; 3]; 4] = [
-        [0.0, 0.0, 0.0],
-        [10.0, 0.0, 0.0],
-        [10.0, 10.0, 0.0],
-        [0.0, 10.0, 0.0],
-    ];
+    const SQUARE: [[f64; 3]; 4] = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0], [0.0, 10.0, 0.0]];
 
     /// The kernel's curve of a spline record as it is, clamped or not.
     fn unclamped(c: &Curve) -> NurbCurve {
-        let Curve::Spline { knots, points } = c else {
-            panic!("a spline: {c:?}")
-        };
-        let pw = points
-            .iter()
-            .map(|&[x, y, z]| CPoint::new(x, y, z, NOW))
-            .collect();
+        let Curve::Spline { knots, points } = c else { panic!("a spline: {c:?}") };
+        let pw = points.iter().map(|&[x, y, z]| CPoint::new(x, y, z, NOW)).collect();
         NurbCurve::new(pw, knots.len() - points.len() - 1, knots.clone()).unwrap()
     }
 
     #[test]
     fn a_closed_curve_joins_itself_smoothly() {
         let c = closed_cv_curve(&SQUARE, 3).unwrap();
-        let Curve::Spline { knots, points } = &c else {
-            panic!("a spline: {c:?}")
-        };
+        let Curve::Spline { knots, points } = &c else { panic!("a spline: {c:?}") };
         assert_eq!(points.len(), 7);
         assert_eq!(&points[4..], &SQUARE[..3]);
         assert_eq!(knots.len(), 11);
@@ -751,34 +583,17 @@ mod tests {
         assert!((start.x - 50.0 / 6.0).abs() < 1e-12 && (start.y - 10.0 / 6.0).abs() < 1e-12);
         assert!((end.x - 50.0 / 6.0).abs() < 1e-12 && (end.y - 10.0 / 6.0).abs() < 1e-12);
         // position, first and second derivatives meet across the seam
-        let (a, b) = (
-            k.derivs(0.0, Side::Right, 2).unwrap(),
-            k.derivs(1.0, Side::Left, 2).unwrap(),
-        );
+        let (a, b) = (k.derivs(0.0, Side::Right, 2).unwrap(), k.derivs(1.0, Side::Left, 2).unwrap());
         for (x, y) in a.iter().zip(&b) {
-            assert!(
-                (x.x - y.x).abs() < 1e-9 && (x.y - y.y).abs() < 1e-9 && (x.z - y.z).abs() < 1e-9,
-                "{a:?} and {b:?}"
-            );
+            assert!((x.x - y.x).abs() < 1e-9 && (x.y - y.y).abs() < 1e-9 && (x.z - y.z).abs() < 1e-9, "{a:?} and {b:?}");
         }
         // the kernel takes it as an edge's curve: its comb's end teeth stand on one point
         let comb = curve_comb(&c, [0.0, 1.0], 9).unwrap();
         let (first, last) = (comb.first().unwrap(), comb.last().unwrap());
-        assert!(
-            first
-                .at
-                .iter()
-                .zip(last.at)
-                .all(|(x, y)| (x - y).abs() < 1e-9),
-            "{:?} and {:?}",
-            first.at,
-            last.at
-        );
+        assert!(first.at.iter().zip(last.at).all(|(x, y)| (x - y).abs() < 1e-9), "{:?} and {:?}", first.at, last.at);
         // a degree not below the number of points is refused, not lowered; two points make no
         // closed curve
-        let Curve::Spline { knots, points } = closed_cv_curve(&SQUARE[..3], 2).unwrap() else {
-            panic!()
-        };
+        let Curve::Spline { knots, points } = closed_cv_curve(&SQUARE[..3], 2).unwrap() else { panic!() };
         assert_eq!(knots.len() - points.len() - 1, 2);
         assert_eq!(closed_cv_curve(&SQUARE[..3], 3), Err(Error::Argument));
         assert_eq!(closed_cv_curve(&SQUARE[..2], 1), Err(Error::Argument));
@@ -787,50 +602,28 @@ mod tests {
 
     #[test]
     fn a_closed_curve_of_degree_p_is_c_p_minus_1_across_its_seam() {
-        let hexagon = [
-            [10.0, 0.0, 0.0],
-            [5.0, 8.0, 1.0],
-            [-5.0, 8.0, 0.0],
-            [-10.0, 0.0, -1.0],
-            [-5.0, -8.0, 0.0],
-            [5.0, -8.0, 2.0],
-        ];
+        let hexagon = [[10.0, 0.0, 0.0], [5.0, 8.0, 1.0], [-5.0, 8.0, 0.0], [-10.0, 0.0, -1.0], [-5.0, -8.0, 0.0], [5.0, -8.0, 2.0]];
         for p in 1..=5 {
             let k = unclamped(&closed_cv_curve(&hexagon, p).unwrap());
             // every derivative of order below p meets across the seam
-            let (a, b) = (
-                k.derivs(0.0, Side::Right, p - 1).unwrap(),
-                k.derivs(1.0, Side::Left, p - 1).unwrap(),
-            );
+            let (a, b) = (k.derivs(0.0, Side::Right, p - 1).unwrap(), k.derivs(1.0, Side::Left, p - 1).unwrap());
             assert_eq!(a.len(), p);
             for (order, (x, y)) in a.iter().zip(&b).enumerate() {
                 for (u, v) in [(x.x, y.x), (x.y, y.y), (x.z, y.z)] {
-                    assert!(
-                        (u - v).abs() <= 1e-9 * (1.0 + u.abs()),
-                        "degree {p}, derivative {order}: {x:?} and {y:?}"
-                    );
+                    assert!((u - v).abs() <= 1e-9 * (1.0 + u.abs()), "degree {p}, derivative {order}: {x:?} and {y:?}");
                 }
             }
         }
     }
 
-    const WAVE: [[f64; 3]; 6] = [
-        [0.0, 0.0, 0.0],
-        [1.0, 2.0, 0.0],
-        [2.0, -1.0, 0.0],
-        [3.0, 3.0, 0.0],
-        [4.0, 0.0, 1.0],
-        [5.0, 1.0, 0.0],
-    ];
+    const WAVE: [[f64; 3]; 6] = [[0.0, 0.0, 0.0], [1.0, 2.0, 0.0], [2.0, -1.0, 0.0], [3.0, 3.0, 0.0], [4.0, 0.0, 1.0], [5.0, 1.0, 0.0]];
 
     #[test]
     fn a_curve_rebuilt_in_its_own_space_is_itself() {
         let c = cv_curve(&WAVE, 3).unwrap();
         let (r, bound) = rebuild(&c, 3, 3).unwrap();
         assert!(bound < 1e-9, "{bound}");
-        let (Curve::Spline { knots: k0, .. }, Curve::Spline { knots: k1, .. }) = (&c, &r) else {
-            panic!("splines")
-        };
+        let (Curve::Spline { knots: k0, .. }, Curve::Spline { knots: k1, .. }) = (&c, &r) else { panic!("splines") };
         assert_eq!(k0, k1);
     }
 
@@ -838,9 +631,7 @@ mod tests {
     fn a_rebuilt_curves_bound_holds_its_gap_everywhere() {
         let c = cv_curve(&WAVE, 3).unwrap();
         let (r, bound) = rebuild(&c, 3, 1).unwrap();
-        let Curve::Spline { knots, points } = &r else {
-            panic!("a spline: {r:?}")
-        };
+        let Curve::Spline { knots, points } = &r else { panic!("a spline: {r:?}") };
         assert_eq!(points.len(), 4);
         assert_eq!(knots, &vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
         assert!(bound > 0.0);
@@ -855,19 +646,13 @@ mod tests {
         // the ends stay put
         for (t, end) in [(0.0, WAVE[0]), (1.0, WAVE[5])] {
             let p = at(&r, t);
-            assert!(
-                p.iter().zip(end).all(|(a, b)| (a - b).abs() < 1e-12),
-                "{p:?}"
-            );
+            assert!(p.iter().zip(end).all(|(a, b)| (a - b).abs() < 1e-12), "{p:?}");
         }
     }
 
     #[test]
     fn a_curve_on_another_domain_is_rebuilt_on_zero_to_one() {
-        let c = Curve::Spline {
-            knots: vec![0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0],
-            points: WAVE[..4].to_vec(),
-        };
+        let c = Curve::Spline { knots: vec![0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0], points: WAVE[..4].to_vec() };
         let (r, bound) = rebuild(&c, 3, 1).unwrap();
         assert!(bound < 1e-9, "{bound}");
         assert_eq!(r.natural(), Natural::Range(0.0, 1.0));
@@ -885,11 +670,7 @@ mod tests {
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let arc = Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [10.0, 0.0, 0.0, 1.0],
-                [10.0 * w, 10.0 * w, 0.0, w],
-                [0.0, 10.0, 0.0, 1.0],
-            ],
+            homogeneous: vec![[10.0, 0.0, 0.0, 1.0], [10.0 * w, 10.0 * w, 0.0, w], [0.0, 10.0, 0.0, 1.0]],
         };
         assert_eq!(rebuild(&arc, 3, 2), Err(Error::Argument));
     }
@@ -907,10 +688,7 @@ mod tests {
         let b = fit_spline_bounds(&arch, &[(1, [3., 0.5, 0.]), (0, [0.25, 0., 0.])]).unwrap();
         assert!(b.deviation >= 0.5 && b.deviation < 0.5 + 1e-9, "{b:?}");
         // Two spans: a straight one adds nothing, and the second fit point is the join.
-        let two = [
-            [[0., 0., 0.], [1., 1., 0.], [2., 1., 0.], [3., 0., 0.]],
-            [[3., 0., 0.], [4., 0., 0.], [5., 0., 0.], [6., 0., 0.]],
-        ];
+        let two = [[[0., 0., 0.], [1., 1., 0.], [2., 1., 0.], [3., 0., 0.]], [[3., 0., 0.], [4., 0., 0.], [5., 0., 0.], [6., 0., 0.]]];
         let b = fit_spline_bounds(&two, &[(1, [3., 0., 0.125])]).unwrap();
         assert!(b.bulge >= 1.0 && b.bulge < 1.0 + 1e-9, "{b:?}");
         assert!(b.deviation >= 0.125 && b.deviation < 0.125 + 1e-9, "{b:?}");
@@ -923,22 +701,13 @@ mod tests {
     fn bad_fit_spline_pieces_are_refused() {
         let arch = [[0., 0., 0.], [1., 1., 0.], [2., 1., 0.], [3., 0., 0.]];
         assert_eq!(fit_spline_bounds(&[], &[]), Err(Error::Argument));
-        let apart = [
-            arch,
-            [[3., 1., 0.], [4., 0., 0.], [5., 0., 0.], [6., 0., 0.]],
-        ];
+        let apart = [arch, [[3., 1., 0.], [4., 0., 0.], [5., 0., 0.], [6., 0., 0.]]];
         assert_eq!(fit_spline_bounds(&apart, &[]), Err(Error::Argument));
         let mut nan = arch;
         nan[1][1] = f64::NAN;
         assert_eq!(fit_spline_bounds(&[nan], &[]), Err(Error::Argument));
-        assert_eq!(
-            fit_spline_bounds(&[arch], &[(2, [0., 0., 0.])]),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            fit_spline_bounds(&[arch], &[(0, [f64::INFINITY, 0., 0.])]),
-            Err(Error::Argument)
-        );
+        assert_eq!(fit_spline_bounds(&[arch], &[(2, [0., 0., 0.])]), Err(Error::Argument));
+        assert_eq!(fit_spline_bounds(&[arch], &[(0, [f64::INFINITY, 0., 0.])]), Err(Error::Argument));
     }
 
     /// Whether `a` and `b` are within `tol` of each other in every coordinate.
@@ -955,30 +724,21 @@ mod tests {
             assert!(matches!(e.curve, Curve::Line { .. }), "{:?}", e.curve);
             // a straight edge, refitted at one span: no distance but the rounding
             let refit = edge_as_curve(&b, &order, i, 3, 1, 1e-9);
-            let Ok((fit, bound)) = &refit else {
-                panic!("edge {i} refused: {refit:?}")
-            };
+            let Ok((fit, bound)) = &refit else { panic!("edge {i} refused: {refit:?}") };
             assert!(*bound < 1e-10, "{bound}");
-            let Curve::Spline { knots, points } = fit else {
-                panic!("a spline: {fit:?}")
-            };
+            let Curve::Spline { knots, points } = fit else { panic!("a spline: {fit:?}") };
             assert_eq!(knots, &vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
             let [v0, v1] = e.vertices.map(|v| rec.vertices[v as usize].point);
             let (first, last) = (points[0], points[3]);
             assert!(
-                (near(first, v0, 1e-10) && near(last, v1, 1e-10))
-                    || (near(first, v1, 1e-10) && near(last, v0, 1e-10)),
+                (near(first, v0, 1e-10) && near(last, v1, 1e-10)) || (near(first, v1, 1e-10) && near(last, v0, 1e-10)),
                 "edge {i}: {points:?} between {v0:?} and {v1:?}"
             );
             // every control point on the edge's line: (p - v0) x (v1 - v0) = 0
             let d = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
             for p in points {
                 let q = [p[0] - v0[0], p[1] - v0[1], p[2] - v0[2]];
-                let cross = [
-                    q[1] * d[2] - q[2] * d[1],
-                    q[2] * d[0] - q[0] * d[2],
-                    q[0] * d[1] - q[1] * d[0],
-                ];
+                let cross = [q[1] * d[2] - q[2] * d[1], q[2] * d[0] - q[0] * d[2], q[0] * d[1] - q[1] * d[0]];
                 assert!(near(cross, [0.0; 3], 1e-9), "edge {i}: {p:?} off the line");
             }
         }
@@ -987,12 +747,7 @@ mod tests {
     /// The cubic Bézier wave drawn at z = 5 across the sheet [0, 20]^2: control points evenly
     /// spaced in x from -5 to 25 (x = -5 + 30 s), y from the Bernstein polynomial of
     /// 10, 14, 6, 10.
-    const CUTTER: [[f64; 3]; 4] = [
-        [-5.0, 10.0, 5.0],
-        [5.0, 14.0, 5.0],
-        [15.0, 6.0, 5.0],
-        [25.0, 10.0, 5.0],
-    ];
+    const CUTTER: [[f64; 3]; 4] = [[-5.0, 10.0, 5.0], [5.0, 14.0, 5.0], [15.0, 6.0, 5.0], [25.0, 10.0, 5.0]];
 
     /// The wave's y at x.
     fn wave_y(x: f64) -> f64 {
@@ -1004,19 +759,9 @@ mod tests {
     /// The sheet [0, 20]^2 at z = 0 cut in two along the wave projected onto it, and the record
     /// index of the cut's edge (the one spline edge; the rest are the square's lines).
     fn cut_sheet() -> (Body, Order, usize) {
-        use crate::sweep::{planar_faces, project_curves, Curve as Path};
-        let corners = [
-            [0.0, 0.0, 0.0],
-            [20.0, 0.0, 0.0],
-            [20.0, 20.0, 0.0],
-            [0.0, 20.0, 0.0],
-        ];
-        let square: Vec<Path> = (0..4)
-            .map(|i| Path::Line {
-                start: corners[i],
-                end: corners[(i + 1) % 4],
-            })
-            .collect();
+        use crate::sweep::{Curve as Path, planar_faces, project_curves};
+        let corners = [[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [20.0, 20.0, 0.0], [0.0, 20.0, 0.0]];
+        let square: Vec<Path> = (0..4).map(|i| Path::Line { start: corners[i], end: corners[(i + 1) % 4] }).collect();
         let sheet = planar_faces(&square).unwrap();
         let (_, o) = sheet.to_record().unwrap();
         let wave = Path::Nurbs {
@@ -1024,16 +769,10 @@ mod tests {
             points: CUTTER.iter().map(|&[x, y, z]| [x, y, z, 1.0]).collect(),
             knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
         };
-        let projected: Vec<Path> = project_curves(&sheet, &o, 0, &[wave], [0.0, 0.0, -1.0], 1e-6)
-            .unwrap()
-            .into_iter()
-            .map(|(c, _)| c)
-            .collect();
+        let projected: Vec<Path> = project_curves(&sheet, &o, 0, &[wave], [0.0, 0.0, -1.0], 1e-6).unwrap().into_iter().map(|(c, _)| c).collect();
         let (cut, _) = crate::trim::split_face_by_curves(&sheet, &o, 0, &projected, 1e-6).unwrap();
         let (rec, order) = cut.to_record().unwrap();
-        let splines: Vec<usize> = (0..rec.edges.len())
-            .filter(|&i| matches!(rec.edges[i].curve, Curve::Spline { .. }))
-            .collect();
+        let splines: Vec<usize> = (0..rec.edges.len()).filter(|&i| matches!(rec.edges[i].curve, Curve::Spline { .. })).collect();
         assert_eq!(splines.len(), 1, "{:?}", rec.edges);
         (cut, order, splines[0])
     }
@@ -1046,13 +785,9 @@ mod tests {
         const REACHED: f64 = 5e-4;
         let (cut, order, edge) = cut_sheet();
         let refit = edge_as_curve(&cut, &order, edge, 3, 4, REACHED);
-        let Ok((fit, bound)) = &refit else {
-            panic!("refused: {refit:?}")
-        };
+        let Ok((fit, bound)) = &refit else { panic!("refused: {refit:?}") };
         assert!((0.0..=REACHED).contains(bound), "{bound}");
-        let Curve::Spline { knots, points } = fit else {
-            panic!("a spline: {fit:?}")
-        };
+        let Curve::Spline { knots, points } = fit else { panic!("a spline: {fit:?}") };
         assert_eq!((points.len(), knots.len()), (7, 11));
         // within REACHED of the edge, the edge within the projection's 1e-6 of the wave: a gap
         // along y is at most the distance times 1 + |dy/dx| (at most 0.4 on the wave)
@@ -1060,19 +795,13 @@ mod tests {
         for i in 0..=200 {
             let p = at(fit, f64::from(i) / 200.0);
             assert!(p[2].abs() <= allowed, "{p:?} off the sheet");
-            assert!(
-                (-allowed..=20.0 + allowed).contains(&p[0]),
-                "{p:?} past the sheet"
-            );
+            assert!((-allowed..=20.0 + allowed).contains(&p[0]), "{p:?} past the sheet");
             assert!((p[1] - wave_y(p[0])).abs() <= allowed, "{p:?} off the wave");
         }
         // from one side of the sheet to the other
         let (a, b) = (at(fit, 0.0)[0], at(fit, 1.0)[0]);
         let (lo, hi) = (a.min(b), a.max(b));
-        assert!(
-            lo.abs() <= allowed && (hi - 20.0).abs() <= allowed,
-            "{a} {b}"
-        );
+        assert!(lo.abs() <= allowed && (hi - 20.0).abs() <= allowed, "{a} {b}");
         // too few spans: a quadratic of one span has no inflection, the wave has one at x = 10
         assert!(matches!(
             edge_as_curve(&cut, &order, edge, 2, 1, 1e-6),
@@ -1084,32 +813,16 @@ mod tests {
     fn a_circular_edge_waits_and_bad_asks_are_refused() {
         let cylinder = crate::make_cylinder([0.0; 3], 5.0, 10.0).unwrap();
         let (rec, order) = cylinder.to_record().unwrap();
-        let circle = rec
-            .edges
-            .iter()
-            .position(|e| matches!(e.curve, Curve::Circle { .. }))
-            .unwrap();
-        assert!(matches!(
-            edge_as_curve(&cylinder, &order, circle, 3, 4, 1e-3),
-            Err(Error::Unsupported(_))
-        ));
+        let circle = rec.edges.iter().position(|e| matches!(e.curve, Curve::Circle { .. })).unwrap();
+        assert!(matches!(edge_as_curve(&cylinder, &order, circle, 3, 4, 1e-3), Err(Error::Unsupported(_))));
 
         let b = crate::make_box([0.0; 3], [30.0, 20.0, 10.0]).unwrap();
         let (rec, order) = b.to_record().unwrap();
         let past = rec.edges.len();
-        for (edge, degree, spans, tol) in [
-            (0, 1, 1, 1e-6),
-            (0, 4, 1, 1e-6),
-            (0, 3, 0, 1e-6),
-            (0, 3, 1, f64::NAN),
-            (0, 3, 1, -1.0),
-            (past, 3, 1, 1e-6),
-        ] {
-            assert_eq!(
-                edge_as_curve(&b, &order, edge, degree, spans, tol),
-                Err(Error::Argument),
-                "{edge} {degree} {spans} {tol}"
-            );
+        for (edge, degree, spans, tol) in
+            [(0, 1, 1, 1e-6), (0, 4, 1, 1e-6), (0, 3, 0, 1e-6), (0, 3, 1, f64::NAN), (0, 3, 1, -1.0), (past, 3, 1, 1e-6)]
+        {
+            assert_eq!(edge_as_curve(&b, &order, edge, degree, spans, tol), Err(Error::Argument), "{edge} {degree} {spans} {tol}");
         }
     }
 }

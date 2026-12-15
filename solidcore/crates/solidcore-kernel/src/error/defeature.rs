@@ -134,39 +134,21 @@ impl core::fmt::Display for DefeatureFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match *self {
             Self::LoopNotPlanar => f.write_str("a planar cap was asked for a loop no plane holds"),
-            Self::InsufficientAnnularReach { available: [a, b], sufficient: [x, y] } => write!(
-                f, "the circular rim extensions of {a} and {b} fall short. Extending them by {x} and {y} closes the gap"
-            ),
-            Self::PatchEnclosesFace { face } => write!(
-                f, "the circular patch would enclose retained face {}", face.index()
-            ),
-            Self::PatchIntersectsFace { face } => write!(
-                f, "the circular patch intersects retained face {}", face.index()
-            ),
-            Self::ExtensionRefused { distance } => write!(
-                f,
-                "a face along the loop could not be extended by {distance}"
-            ),
-            Self::TangentNeighbours { within_deg } => write!(
-                f,
-                "faces along the loop meet only tangentially (within {within_deg} degrees) where the patch needs a bound"
-            ),
-            Self::NotEnclosed {
-                extended_by: Some(d),
-            } => write!(
-                f,
-                "the faces along the loop, extended by {d}, do not enclose it"
-            ),
-            Self::NotEnclosed { extended_by: None } => {
-                f.write_str("the faces along the loop, extended, do not enclose it")
+            Self::InsufficientAnnularReach { available: [a, b], sufficient: [x, y] } => {
+                write!(f, "the circular rim extensions of {a} and {b} fall short. Extending them by {x} and {y} closes the gap")
             }
+            Self::PatchEnclosesFace { face } => write!(f, "the circular patch would enclose retained face {}", face.index()),
+            Self::PatchIntersectsFace { face } => write!(f, "the circular patch intersects retained face {}", face.index()),
+            Self::ExtensionRefused { distance } => write!(f, "a face along the loop could not be extended by {distance}"),
+            Self::TangentNeighbours { within_deg } => {
+                write!(f, "faces along the loop meet only tangentially (within {within_deg} degrees) where the patch needs a bound")
+            }
+            Self::NotEnclosed { extended_by: Some(d) } => write!(f, "the faces along the loop, extended by {d}, do not enclose it"),
+            Self::NotEnclosed { extended_by: None } => f.write_str("the faces along the loop, extended, do not enclose it"),
             Self::PatchFaceNotCopied { face } => {
                 write!(f, "the repair could not copy patch face {}", face.index())
             }
-            Self::ExtensionWithinTolerance {
-                extended_by,
-                identity_radius,
-            } => write!(
+            Self::ExtensionWithinTolerance { extended_by, identity_radius } => write!(
                 f,
                 "the faces along the loop, extended by {extended_by}, do not enclose it: the \
                  extension is within {identity_radius}, where the loop's vertices are one point \

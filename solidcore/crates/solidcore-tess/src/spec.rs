@@ -40,11 +40,7 @@ impl MeshSpec {
     /// `chord`, no size asked and [`MESH_MIN_ANGLE`].
     #[must_use]
     pub const fn chord(chord: f64) -> Self {
-        MeshSpec {
-            chord,
-            size: None,
-            min_angle: MESH_MIN_ANGLE,
-        }
+        MeshSpec { chord, size: None, min_angle: MESH_MIN_ANGLE }
     }
 }
 
@@ -81,12 +77,7 @@ impl MeshSpec {
 /// [`TessError::Invalid`] for a `spec` out of range (a chord or size that is not a positive
 /// length, an angle outside (0, [`MAX_MESH_MIN_ANGLE`]]). [`TessError::Failed`] naming the first
 /// face that could not be meshed and why: nothing is filled leniently and no face is left out.
-pub fn mesh(
-    b: &brep::Brep,
-    spec: &MeshSpec,
-    size: f64,
-    size_at: Option<&(dyn Fn(Vec3) -> f64 + Sync)>,
-) -> Result<(TessPlan, PlanStats)> {
+pub fn mesh(b: &brep::Brep, spec: &MeshSpec, size: f64, size_at: Option<&(dyn Fn(Vec3) -> f64 + Sync)>) -> Result<(TessPlan, PlanStats)> {
     mesh_with_planar(b, spec, PlanarFaces::Shaped, size, size_at)
 }
 
@@ -132,10 +123,7 @@ pub struct FaceModes {
 
 impl From<PlanarFaces> for FaceModes {
     fn from(planar: PlanarFaces) -> Self {
-        FaceModes {
-            planar,
-            curved: CurvedFaces::Shaped,
-        }
+        FaceModes { planar, curved: CurvedFaces::Shaped }
     }
 }
 
@@ -154,10 +142,7 @@ pub fn mesh_with_planar(
     let FaceModes { planar, curved } = faces.into();
     let positive = |x: f64| x.is_finite() && x > 0.0;
     if !positive(spec.chord) {
-        return Err(TessError::Invalid(format!(
-            "mesh: a chord of {} mm",
-            spec.chord
-        )));
+        return Err(TessError::Invalid(format!("mesh: a chord of {} mm", spec.chord)));
     }
     if let Some(side) = spec.size
         && !positive(side)
@@ -166,10 +151,7 @@ pub fn mesh_with_planar(
     }
     let angle_in_range = spec.min_angle > 0.0 && spec.min_angle <= MAX_MESH_MIN_ANGLE;
     if !angle_in_range {
-        return Err(TessError::Invalid(format!(
-            "mesh: a smallest angle of {} degrees, outside (0, {MAX_MESH_MIN_ANGLE}]",
-            spec.min_angle
-        )));
+        return Err(TessError::Invalid(format!("mesh: a smallest angle of {} degrees, outside (0, {MAX_MESH_MIN_ANGLE}]", spec.min_angle)));
     }
     let (tol, _) = MeshTolerance::chord(spec.chord).rules(size);
     let field = size_at.map(|f| move |p: solidcore::Vec3| f(solidcore_convert::record_vec3(p)));
@@ -182,16 +164,11 @@ pub fn mesh_with_planar(
             PlanarFaces::Compact => Planar::Compact,
         },
         curved,
-        size_at: field
-            .as_ref()
-            .map(|f| f as &(dyn Fn(solidcore::Vec3) -> f64 + Sync)),
+        size_at: field.as_ref().map(|f| f as &(dyn Fn(solidcore::Vec3) -> f64 + Sync)),
     };
     let (plan, stats) = plan_at(b, tol, None, Purpose::Mesh(shape))?;
     if let Some(left_out) = stats.unmeshed.first() {
-        return Err(TessError::Failed(format!(
-            "mesh: face {}: {}",
-            left_out.face, left_out.reason
-        )));
+        return Err(TessError::Failed(format!("mesh: face {}: {}", left_out.face, left_out.reason)));
     }
     Ok((plan, stats))
 }
@@ -226,10 +203,7 @@ impl TessPlan {
         self.welded_with_parallel(self.parallel_eval())
     }
 
-    pub(crate) fn welded_with_parallel(
-        &self,
-        parallel: bool,
-    ) -> Result<(WeldedMesh, Vec<RefusedFace>)> {
+    pub(crate) fn welded_with_parallel(&self, parallel: bool) -> Result<(WeldedMesh, Vec<RefusedFace>)> {
         let evaluated = crate::par::map("face welding evaluation", &self.faces, parallel, |f| {
             let nodes = self.nodes(f);
             Ok((nodes.positions, nodes.failure))
@@ -240,11 +214,7 @@ impl TessPlan {
         for (f, res) in self.faces.iter().zip(&evaluated) {
             if let Ok((positions, None)) = res {
                 let nodes = positions.len();
-                let valid = f
-                    .triangles
-                    .iter()
-                    .filter(|t| t.iter().all(|&i| (i as usize) < nodes))
-                    .count();
+                let valid = f.triangles.iter().filter(|t| t.iter().all(|&i| (i as usize) < nodes)).count();
                 total_tris = total_tris.saturating_add(valid);
                 let shared_n = f.fixed.len().min(nodes);
                 est_shared = est_shared.saturating_add(shared_n / 2);
@@ -252,9 +222,7 @@ impl TessPlan {
             }
         }
         let mut out = WeldedMesh::default();
-        let _ = out
-            .positions
-            .try_reserve(est_verts.saturating_add(est_shared));
+        let _ = out.positions.try_reserve(est_verts.saturating_add(est_shared));
         let _ = out.triangles.try_reserve_exact(total_tris);
         let _ = out.tri_face.try_reserve_exact(total_tris);
         let _ = out.edges.try_reserve_exact(self.edges.len());
@@ -269,10 +237,7 @@ impl TessPlan {
             positions.push(p);
             Ok(i)
         };
-        let shared_id = |shared: &mut BitsMap<[u64; 3], u32>,
-                         positions: &mut Vec<Vec3>,
-                         p: Vec3|
-         -> Result<u32> {
+        let shared_id = |shared: &mut BitsMap<[u64; 3], u32>, positions: &mut Vec<Vec3>, p: Vec3| -> Result<u32> {
             if let Some(id) = shared.get(&key(p)) {
                 return Ok(*id);
             }
@@ -284,27 +249,17 @@ impl TessPlan {
             let (positions, failure) = match res {
                 Ok(pair) => pair,
                 Err(e) => {
-                    refused.push(RefusedFace {
-                        face: f.face as usize,
-                        reason: e.to_string(),
-                    });
+                    refused.push(RefusedFace { face: f.face as usize, reason: e.to_string() });
                     continue;
                 }
             };
             if let Some(reason) = failure {
-                refused.push(RefusedFace {
-                    face: f.face as usize,
-                    reason,
-                });
+                refused.push(RefusedFace { face: f.face as usize, reason });
                 continue;
             }
             let mut ids: Vec<u32> = Vec::with_capacity(positions.len());
             for (k, p) in positions.iter().enumerate() {
-                let id = if k < f.fixed.len() {
-                    shared_id(&mut shared, &mut out.positions, *p)?
-                } else {
-                    push(&mut out.positions, *p)?
-                };
+                let id = if k < f.fixed.len() { shared_id(&mut shared, &mut out.positions, *p)? } else { push(&mut out.positions, *p)? };
                 ids.push(id);
             }
             for t in &f.triangles {
@@ -316,10 +271,7 @@ impl TessPlan {
             }
         }
         for e in &self.edges {
-            let line = e
-                .iter()
-                .map(|p| shared_id(&mut shared, &mut out.positions, *p))
-                .collect::<Result<Vec<u32>>>()?;
+            let line = e.iter().map(|p| shared_id(&mut shared, &mut out.positions, *p)).collect::<Result<Vec<u32>>>()?;
             out.edges.push(line);
         }
         Ok((out, refused))
@@ -329,9 +281,7 @@ impl TessPlan {
 /// The index of the vertex after `numbered` others, or [`TessError::TooManyVertices`] where a
 /// `u32` cannot name it.
 fn vertex_index(numbered: usize) -> Result<u32> {
-    u32::try_from(numbered).map_err(|_| TessError::TooManyVertices {
-        vertices: numbered.saturating_add(1),
-    })
+    u32::try_from(numbered).map_err(|_| TessError::TooManyVertices { vertices: numbered.saturating_add(1) })
 }
 
 #[cfg(test)]
@@ -347,10 +297,7 @@ mod welded_tests {
         assert_eq!(vertex_index(0), Ok(0));
         assert_eq!(vertex_index(u32::MAX as usize), Ok(u32::MAX));
         let past = u32::MAX as usize + 1;
-        assert_eq!(
-            vertex_index(past),
-            Err(TessError::TooManyVertices { vertices: past + 1 })
-        );
+        assert_eq!(vertex_index(past), Err(TessError::TooManyVertices { vertices: past + 1 }));
         let message = vertex_index(past).unwrap_err().to_string();
         assert!(message.contains(&u32::MAX.to_string()), "{message}");
     }
@@ -365,25 +312,12 @@ mod welded_tests {
             [2, 1],
             [vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]],
             [3, 2],
-            vec![
-                [1.0, 0.0, 0.0, 1.0],
-                [w, w, 0.0, w],
-                [0.0, 1.0, 0.0, 1.0],
-                [1.0, 0.0, 2.0, 1.0],
-                [w, w, 2.0 * w, w],
-                [0.0, 1.0, 2.0, 1.0],
-            ],
+            vec![[1.0, 0.0, 0.0, 1.0], [w, w, 0.0, w], [0.0, 1.0, 0.0, 1.0], [1.0, 0.0, 2.0, 1.0], [w, w, 2.0 * w, w], [0.0, 1.0, 2.0, 1.0]],
         );
-        let degenerate = EvalSurface::Plane {
-            origin: (K::ZERO).into(),
-            du: (K::ZERO).into(),
-            dv: (K::ZERO).into(),
-        };
+        let degenerate = EvalSurface::Plane { origin: (K::ZERO).into(), du: (K::ZERO).into(), dv: (K::ZERO).into() };
         let shared_a = Vec3::new(1.0, 0.0, 0.0);
         let shared_b = Vec3::new(0.0, 1.0, 0.0);
-        let grid_uv: Vec<[f64; 2]> = (0..64u32)
-            .map(|k| [f64::from(k % 8) / 7.0, f64::from(k / 8) / 7.0])
-            .collect();
+        let grid_uv: Vec<[f64; 2]> = (0..64u32).map(|k| [f64::from(k % 8) / 7.0, f64::from(k / 8) / 7.0]).collect();
         let mut tris = Vec::new();
         for r in 0..7u32 {
             for c in 0..7u32 {
@@ -405,12 +339,7 @@ mod welded_tests {
                 poles: vec![],
             });
         }
-        let plan = TessPlan {
-            surfaces: vec![nurbs, degenerate],
-            faces,
-            edges: vec![vec![shared_a, shared_b]],
-            edge_faces: vec![vec![0, 1]],
-        };
+        let plan = TessPlan { surfaces: vec![nurbs, degenerate], faces, edges: vec![vec![shared_a, shared_b]], edge_faces: vec![vec![0, 1]] };
         assert!(plan.parallel_eval());
         let (serial_mesh, serial_refused) = plan.welded_with_parallel(false).unwrap();
         let (par_mesh, par_refused) = plan.welded_with_parallel(true).unwrap();
@@ -419,11 +348,7 @@ mod welded_tests {
         assert_eq!(serial_refused[0].face, 4);
         assert_eq!(serial_refused, par_refused);
         assert_eq!(serial_refused, auto_refused);
-        let bits = |vs: &[Vec3]| -> Vec<[u64; 3]> {
-            vs.iter()
-                .map(|v| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()])
-                .collect()
-        };
+        let bits = |vs: &[Vec3]| -> Vec<[u64; 3]> { vs.iter().map(|v| [v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]).collect() };
         for other in [&par_mesh, &auto_mesh] {
             assert_eq!(bits(&serial_mesh.positions), bits(&other.positions));
             assert_eq!(serial_mesh.triangles, other.triangles);

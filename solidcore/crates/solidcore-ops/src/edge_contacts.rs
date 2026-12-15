@@ -88,15 +88,10 @@ impl Body {
         }
         let all = with_body("side_edges", self, |k, b| q::side_edges(k, b, tol).map(Ok))??;
         let (edges, faces) = (places(&order.edges), places(&order.faces));
-        let mut out = SideEdges {
-            list: Vec::new(),
-            index: Vec::new(),
-        };
+        let mut out = SideEdges { list: Vec::new(), index: Vec::new() };
         for s in all {
             let [(f0, _), (f1, _)] = s.faces;
-            if let (Some(&e), Some(&a), Some(&b)) =
-                (edges.get(&s.edge), faces.get(&f0), faces.get(&f1))
-            {
+            if let (Some(&e), Some(&a), Some(&b)) = (edges.get(&s.edge), faces.get(&f0), faces.get(&f1)) {
                 out.list.push(s);
                 out.index.push((e, [a, b]));
             }
@@ -111,19 +106,11 @@ impl Body {
     /// # Errors
     /// [`Error::Argument`] for a `reach` that is not finite and at least 0 or a `tol` that is not
     /// finite and positive; the kernel's error.
-    pub fn edges_on_faces(
-        &self,
-        order: &Order,
-        edges: &SideEdges,
-        reach: f64,
-        tol: f64,
-    ) -> Result<Vec<EdgeOnFace>> {
+    pub fn edges_on_faces(&self, order: &Order, edges: &SideEdges, reach: f64, tol: f64) -> Result<Vec<EdgeOnFace>> {
         if !(reach.is_finite() && reach >= 0.0 && tol.is_finite() && tol > 0.0) {
             return Err(Error::Argument);
         }
-        let found = with_body("edges_on_faces", self, |k, b| {
-            q::edges_on_faces(k, b, &edges.list, reach, tol).map(Ok)
-        })??;
+        let found = with_body("edges_on_faces", self, |k, b| q::edges_on_faces(k, b, &edges.list, reach, tol).map(Ok))??;
         let faces = places(&order.faces);
         let own = |e: EdgeId, f: FaceId| -> Option<(usize, usize)> {
             let i = edges.list.iter().position(|s| s.edge == e)?;
@@ -136,15 +123,7 @@ impl Body {
             .filter_map(|j| {
                 let (edge, against) = own(j.edge, j.against)?;
                 let (_, rising) = own(j.edge, j.rising)?;
-                Some(EdgeOnFace {
-                    edge,
-                    against,
-                    rising,
-                    face: *faces.get(&j.face)?,
-                    run: j.run.map(array),
-                    gap: j.gap,
-                    air: array(j.air),
-                })
+                Some(EdgeOnFace { edge, against, rising, face: *faces.get(&j.face)?, run: j.run.map(array), gap: j.gap, air: array(j.air) })
             })
             .collect())
     }
@@ -158,27 +137,12 @@ impl Body {
     /// # Errors
     /// [`Error::Argument`] for a `tol` that is not finite and positive or a coordinate or gap
     /// that is not finite; the kernel's error (a run of no length among them).
-    pub fn open_stretches(
-        &self,
-        run: [[f64; 3]; 2],
-        gap: [f64; 2],
-        air: [f64; 3],
-        tol: f64,
-    ) -> Result<Vec<OpenStretch>> {
+    pub fn open_stretches(&self, run: [[f64; 3]; 2], gap: [f64; 2], air: [f64; 3], tol: f64) -> Result<Vec<OpenStretch>> {
         check_stretch_args(run, gap, air, tol)?;
         let run = run.map(point);
         let air = point(air);
-        let open = with_body("open_stretches", self, |k, b| {
-            q::open_stretches(k, b, run, gap, air, tol).map(Ok)
-        })??;
-        Ok(open
-            .into_iter()
-            .map(|o| OpenStretch {
-                t: o.t,
-                run: o.run.map(array),
-                gap: o.gap,
-            })
-            .collect())
+        let open = with_body("open_stretches", self, |k, b| q::open_stretches(k, b, run, gap, air, tol).map(Ok))??;
+        Ok(open.into_iter().map(|o| OpenStretch { t: o.t, run: o.run.map(array), gap: o.gap }).collect())
     }
 }
 
@@ -198,13 +162,7 @@ pub fn flush_edges(a: &SideEdges, b: &SideEdges, reach: f64, tol: f64) -> Vec<Fl
         .filter_map(|j| {
             let (ea, fa) = index(a, j.edges[0], j.flush[0])?;
             let (eb, fb) = index(b, j.edges[1], j.flush[1])?;
-            Some(FlushEdges {
-                edges: [ea, eb],
-                flush: [fa, fb],
-                run: j.run.map(array),
-                gap: j.gap,
-                air: array(j.air),
-            })
+            Some(FlushEdges { edges: [ea, eb], flush: [fa, fb], run: j.run.map(array), gap: j.gap, air: array(j.air) })
         })
         .collect()
 }
@@ -264,16 +222,9 @@ impl Body {
         }
         let all = with_body("side_arcs", self, |k, b| q::side_arcs(k, b, tol).map(Ok))??;
         let (edges, faces) = (places(&order.edges), places(&order.faces));
-        let mut out = SideArcs {
-            list: Vec::new(),
-            index: Vec::new(),
-        };
+        let mut out = SideArcs { list: Vec::new(), index: Vec::new() };
         for s in all {
-            if let (Some(&e), Some(&f), Some(_)) = (
-                edges.get(&s.edge),
-                faces.get(&s.flat.0),
-                faces.get(&s.round),
-            ) {
+            if let (Some(&e), Some(&f), Some(_)) = (edges.get(&s.edge), faces.get(&s.flat.0), faces.get(&s.round)) {
                 out.list.push(s);
                 out.index.push((e, f));
             }
@@ -299,12 +250,7 @@ pub fn flush_arcs(a: &SideArcs, b: &SideArcs, reach: f64, tol: f64) -> Vec<Flush
                 edges: [ea, eb],
                 flush: [fa, fb],
                 run: j.run.map(array),
-                arc: RunArc {
-                    centre: array(j.centre),
-                    axis: array(j.axis),
-                    radius: j.radius,
-                    sweep: j.sweep,
-                },
+                arc: RunArc { centre: array(j.centre), axis: array(j.axis), radius: j.radius, sweep: j.sweep },
                 gap: j.gap,
                 air: array(j.air),
             })
@@ -355,12 +301,7 @@ pub struct Contact {
 /// # Errors
 /// [`Error::Argument`] for a `reach` that is not finite and at least 0 or a `tol` that is not
 /// finite and positive; the kernel's error.
-pub fn contacts(
-    body0: (&Body, &Order),
-    body1: (&Body, &Order),
-    reach: f64,
-    tol: f64,
-) -> Result<Vec<Contact>> {
+pub fn contacts(body0: (&Body, &Order), body1: (&Body, &Order), reach: f64, tol: f64) -> Result<Vec<Contact>> {
     let sides0 = body0.0.side_edges(body0.1, tol)?;
     let sides1 = body1.0.side_edges(body1.1, tol)?;
     let mut found: Vec<Contact> = Vec::new();
@@ -417,28 +358,15 @@ pub fn contacts(
 /// # Errors
 /// As [`Body::open_stretches`]: [`Error::Argument`] for a `tol` that is not finite and positive
 /// or a coordinate or gap that is not finite, also when `others` is empty.
-pub fn open_stretches_among(
-    others: &[&Body],
-    run: [[f64; 3]; 2],
-    gap: [f64; 2],
-    air: [f64; 3],
-    tol: f64,
-) -> Result<Vec<OpenStretch>> {
+pub fn open_stretches_among(others: &[&Body], run: [[f64; 3]; 2], gap: [f64; 2], air: [f64; 3], tol: f64) -> Result<Vec<OpenStretch>> {
     check_stretch_args(run, gap, air, tol)?;
-    let mut pieces = vec![OpenStretch {
-        t: [0.0, 1.0],
-        run,
-        gap,
-    }];
+    let mut pieces = vec![OpenStretch { t: [0.0, 1.0], run, gap }];
     for other in others {
         let mut kept = Vec::new();
         for piece in pieces {
             let [s, e] = piece.t;
             for open in other.open_stretches(piece.run, piece.gap, air, tol)? {
-                kept.push(OpenStretch {
-                    t: open.t.map(|t| along(s, e, t)),
-                    ..open
-                });
+                kept.push(OpenStretch { t: open.t.map(|t| along(s, e, t)), ..open });
             }
         }
         pieces = kept;
@@ -447,10 +375,7 @@ pub fn open_stretches_among(
 }
 
 /// Fraction `t` of the piece from fraction `s` to fraction `e` of a run, as a fraction of the run.
-#[allow(
-    clippy::float_arithmetic,
-    reason = "a fraction of a fraction the kernel gave, not a geometric quantity (docs/layers.md)"
-)]
+#[allow(clippy::float_arithmetic, reason = "a fraction of a fraction the kernel gave, not a geometric quantity (docs/layers.md)")]
 fn along(s: f64, e: f64, t: f64) -> f64 {
     s + t * (e - s)
 }
@@ -459,12 +384,7 @@ fn along(s: f64, e: f64, t: f64) -> f64 {
 /// not finite: the arguments [`Body::open_stretches`] and [`open_stretches_among`] take.
 fn check_stretch_args(run: [[f64; 3]; 2], gap: [f64; 2], air: [f64; 3], tol: f64) -> Result<()> {
     let finite = |p: [f64; 3]| p.iter().all(|x| x.is_finite());
-    if tol.is_finite()
-        && tol > 0.0
-        && run.iter().all(|&p| finite(p))
-        && finite(air)
-        && gap.iter().all(|g| g.is_finite())
-    {
+    if tol.is_finite() && tol > 0.0 && run.iter().all(|&p| finite(p)) && finite(air) && gap.iter().all(|g| g.is_finite()) {
         Ok(())
     } else {
         Err(Error::Argument)

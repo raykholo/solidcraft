@@ -75,11 +75,7 @@ impl std::error::Error for Invalid {}
 type Result<T> = std::result::Result<T, Invalid>;
 
 fn require(condition: bool, message: &'static str) -> Result<()> {
-    if condition {
-        Ok(())
-    } else {
-        Err(Invalid(message))
-    }
+    if condition { Ok(()) } else { Err(Invalid(message)) }
 }
 
 fn length(value: f64) -> bool {
@@ -91,29 +87,14 @@ impl LineFamily {
     /// Nonzero spacing has no lower cutoff here; clipping bounds its resulting work.
     pub fn validate(&self) -> Result<()> {
         require(self.dashes.len() <= MAX_DASHES, "more than 6 dash entries")?;
-        require(
-            self.angle.is_finite() && self.angle.abs() <= MAX_ANGLE_RAD,
-            "angle must be finite and within +/-1000000 radians",
-        )?;
-        require(
-            length(self.origin.x) && length(self.origin.y),
-            "origin must be finite and within +/-100000 mm",
-        )?;
-        require(
-            length(self.delta_x) && length(self.delta_y),
-            "deltas must be finite and within +/-100000 mm",
-        )?;
+        require(self.angle.is_finite() && self.angle.abs() <= MAX_ANGLE_RAD, "angle must be finite and within +/-1000000 radians")?;
+        require(length(self.origin.x) && length(self.origin.y), "origin must be finite and within +/-100000 mm")?;
+        require(length(self.delta_x) && length(self.delta_y), "deltas must be finite and within +/-100000 mm")?;
         require(self.delta_y != 0.0, "perpendicular spacing must be nonzero")?;
-        require(
-            self.dashes.iter().copied().all(length),
-            "dash lengths must be finite and within +/-100000 mm",
-        )?;
+        require(self.dashes.iter().copied().all(length), "dash lengths must be finite and within +/-100000 mm")?;
         if !self.dashes.is_empty() {
             let period: f64 = self.dashes.iter().map(|d| d.abs()).sum();
-            require(
-                period.is_finite() && period > 0.0,
-                "a nonempty dash sequence must have a positive finite period",
-            )?;
+            require(period.is_finite() && period > 0.0, "a nonempty dash sequence must have a positive finite period")?;
         }
         Ok(())
     }

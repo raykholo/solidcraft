@@ -45,18 +45,16 @@
 use core::array::from_fn;
 
 use super::super::certificate::{
-    arc_rows, centred_tm_n, crosses_a_knot, gn_enclose_over_using, partials_hull, ArcRows,
-    Enclosure, NurbsCurve, SpanAt,
+    ArcRows, Enclosure, NurbsCurve, SpanAt, arc_rows, centred_tm_n, crosses_a_knot, gn_enclose_over_using, partials_hull,
 };
-use super::super::form::{binom, GnSectionForm};
-use super::super::interval::{cmax, cmin, Ivl};
-use super::super::series::{GnScalar, VSer, MAX_S, V3};
-use super::super::station::{knot, span, Nurbs, Partials};
+use super::super::form::{GnSectionForm, binom};
+use super::super::interval::{Ivl, cmax, cmin};
+use super::super::series::{GnScalar, MAX_S, V3, VSer};
+use super::super::station::{Nurbs, Partials, knot, span};
 use super::super::tay::{TayN, TayScalar};
 use super::super::taylor_model::TmN;
 use super::{
-    bern_taylor_ivl_over, bern_taylor_over, box_st, def_piece_at, definition_partials_naive,
-    leader_parts, partials_on, DefPiece, GnDefFace, OP,
+    DefPiece, GnDefFace, OP, bern_taylor_ivl_over, bern_taylor_over, box_st, def_piece_at, definition_partials_naive, leader_parts, partials_on,
 };
 use crate::error::blend::BlendFailure;
 use crate::error::{Result, SolidError};
@@ -148,10 +146,7 @@ impl<const N: usize> Section<N> {
             Self::Arc(r) => (r, &[]),
             Self::Form(j) => (&[], j),
         };
-        rows.iter()
-            .flatten()
-            .flatten()
-            .chain(jets.iter().flatten().flatten())
+        rows.iter().flatten().flatten().chain(jets.iter().flatten().flatten())
     }
 
     /// Every point's components (a row's, not its weight; a jet's), by order.
@@ -160,9 +155,7 @@ impl<const N: usize> Section<N> {
             Self::Arc(r) => (r, &[]),
             Self::Form(j) => (&[], j),
         };
-        rows.iter()
-            .flat_map(|row| row.iter().take(3))
-            .chain(jets.iter().flatten())
+        rows.iter().flat_map(|row| row.iter().take(3)).chain(jets.iter().flatten())
     }
 
     /// The two rails about the centre, by component and order: the arc's end rows, the
@@ -228,10 +221,7 @@ impl<'a> RowFace<'a> {
     /// The round `def`, no leaf built yet.
     #[must_use]
     pub fn new(def: GnDefFace<'a>) -> Self {
-        Self {
-            def,
-            leaves: Vec::new(),
-        }
+        Self { def, leaves: Vec::new() }
     }
 
     /// Whether the round's s runs along its net's v (its t along u), as [`GnDefFace::swapped`].
@@ -256,11 +246,7 @@ impl<'a> RowFace<'a> {
                 *slot = Some(built);
             }
         }
-        Ok(self
-            .leaves
-            .get(kk)
-            .and_then(Option::as_deref)
-            .unwrap_or(&[]))
+        Ok(self.leaves.get(kk).and_then(Option::as_deref).unwrap_or(&[]))
     }
 
     /// The leaves of the net's piece `kk` that meet `s` halved while their Taylor forms are
@@ -276,12 +262,7 @@ impl<'a> RowFace<'a> {
         let sized = ds > rounded || dt > rounded;
         let mut i = first_meeting(self.leaves_of(k, net, kk)?, s);
         let mut piece = None;
-        while let Some(leaf) = self
-            .leaves
-            .get(kk)
-            .and_then(Option::as_ref)
-            .and_then(|l| l.get(i))
-        {
+        while let Some(leaf) = self.leaves.get(kk).and_then(Option::as_ref).and_then(|l| l.get(i)) {
             if leaf.s.lo > s.hi {
                 break;
             }
@@ -298,15 +279,9 @@ impl<'a> RowFace<'a> {
                 _ => 0.0,
             };
             // (a leaf not resolved is halved as often as one not enclosed)
-            let coarse =
-                leaf.depth < MAX_DEPTH && leaf.rows.as_ref().is_some_and(|rows| !rows.resolved);
+            let coarse = leaf.depth < MAX_DEPTH && leaf.rows.as_ref().is_some_and(|rows| !rows.resolved);
             let long = sized && hi - lo > SHARPEN * cmax(ds, across);
-            let halve = leaf.rows.is_some()
-                && !leaf.firm
-                && leaf.depth < MAX_SHARPEN
-                && (coarse || long)
-                && lo < m
-                && m < hi;
+            let halve = leaf.rows.is_some() && !leaf.firm && leaf.depth < MAX_SHARPEN && (coarse || long) && lo < m && m < hi;
             if !halve {
                 i += 1;
                 continue;
@@ -316,22 +291,13 @@ impl<'a> RowFace<'a> {
                 piece = proving(def_piece_at(k, &mut self.def, net, kk))?;
             }
             let halves = match &piece {
-                Some(p) => (
-                    prove(k, &self.def, net, kk, p, Ivl::new(lo, m), leader)?,
-                    prove(k, &self.def, net, kk, p, Ivl::new(m, hi), leader)?,
-                ),
+                Some(p) => (prove(k, &self.def, net, kk, p, Ivl::new(lo, m), leader)?, prove(k, &self.def, net, kk, p, Ivl::new(m, hi), leader)?),
                 None => (None, None),
             };
             let Some(list) = self.leaves.get_mut(kk).and_then(Option::as_mut) else {
                 break;
             };
-            let leaf = |lo: f64, hi: f64, rows| Leaf {
-                s: Ivl::new(lo, hi),
-                leader,
-                rows: Some(rows),
-                depth,
-                firm: false,
-            };
+            let leaf = |lo: f64, hi: f64, rows| Leaf { s: Ivl::new(lo, hi), leader, rows: Some(rows), depth, firm: false };
             match (halves, list.get_mut(i)) {
                 ((Some(a), Some(b)), Some(slot)) => {
                     *slot = leaf(lo, m, a);
@@ -476,11 +442,7 @@ fn st_of(d: &GnDefFace<'_>, ua: f64, ub: f64, va: f64, vb: f64) -> Result<(Ivl, 
     let at = |p: f64| exact_image(d.a[0], d.b[0], p);
     // the ends of s from the low end of p and the high one (a falling map swaps them)
     let (from_a, from_b) = (at(pa), at(pb));
-    let (lo, hi) = if d.b[0] < 0.0 {
-        (from_b, from_a)
-    } else {
-        (from_a, from_b)
-    };
+    let (lo, hi) = if d.b[0] < 0.0 { (from_b, from_a) } else { (from_a, from_b) };
     Ok((Ivl::new(lo.unwrap_or(s.lo), hi.unwrap_or(s.hi)), t))
 }
 
@@ -506,9 +468,7 @@ pub fn leader_cuts(d: &GnDefFace<'_>) -> (bool, Vec<f64>) {
         }
         let p = (knot - d.a[0]) / slope;
         // a parameter whose s lies on the knot or above it (`above`), or on it or below it
-        let side = |x: f64, above: bool| {
-            st_of(d, x, x, x, x).is_ok_and(|(s, _)| if above { s.lo >= knot } else { s.hi <= knot })
-        };
+        let side = |x: f64, above: bool| st_of(d, x, x, x, x).is_ok_and(|(s, _)| if above { s.lo >= knot } else { s.hi <= knot });
         let walk = |up: bool| {
             // up the parameter is up in s where the map rises
             let above = up == (slope > 0.0);
@@ -520,10 +480,7 @@ pub fn leader_cuts(d: &GnDefFace<'_>) -> (bool, Vec<f64>) {
                 // a step of one or two ulps of the parameter, or of s over the slope where
                 // that is larger (a parameter near zero with s far from it: an ulp of the
                 // parameter moves s by less than its own ulp)
-                let step = cmax(
-                    x.abs().max(f64::MIN_POSITIVE) * f64::EPSILON,
-                    knot.abs() * f64::EPSILON / slope.abs(),
-                );
+                let step = cmax(x.abs().max(f64::MIN_POSITIVE) * f64::EPSILON, knot.abs() * f64::EPSILON / slope.abs());
                 x = if up { x + step } else { x - step };
             }
             None
@@ -545,15 +502,9 @@ pub fn leader_cuts(d: &GnDefFace<'_>) -> (bool, Vec<f64>) {
 /// past the leader's knots); such a round is read on its net.
 #[must_use]
 pub fn on_the_leader(d: &GnDefFace<'_>, net: &Nurbs) -> bool {
-    let (knots, p, n) = if d.swapped {
-        (&net.v, net.q, net.nv)
-    } else {
-        (&net.u, net.p, net.nu)
-    };
+    let (knots, p, n) = if d.swapped { (&net.v, net.q, net.nv) } else { (&net.u, net.p, net.nu) };
     let l = &d.leader;
-    let (Some(&lo), Some(&hi), Some(&first), Some(&last)) =
-        (knots.get(p), knots.get(n), l.u.get(l.p), l.u.get(l.n))
-    else {
+    let (Some(&lo), Some(&hi), Some(&first), Some(&last)) = (knots.get(p), knots.get(n), l.u.get(l.p), l.u.get(l.n)) else {
         return false;
     };
     st_of(d, lo, hi, lo, hi).is_ok_and(|(s, _)| s.lo >= first && s.hi <= last)
@@ -572,8 +523,7 @@ pub fn on_the_leader(d: &GnDefFace<'_>, net: &Nurbs) -> bool {
 #[must_use]
 pub fn feet_on_supports(d: &GnDefFace<'_>) -> bool {
     (0..2).all(|i| {
-        let (Some(seed), Some(n), Some(ends)) = (d.def.seed(i), d.sup_n.get(i), d.ends.get(i))
-        else {
+        let (Some(seed), Some(n), Some(ends)) = (d.def.seed(i), d.sup_n.get(i), d.ends.get(i)) else {
             return false;
         };
         let Ok(c) = NurbsCurve::of(seed) else {
@@ -600,15 +550,7 @@ impl Proved {
     ///
     /// A defect where two enclosures of one coefficient are disjoint ([`taylor_over`]).
     #[allow(clippy::too_many_arguments)]
-    fn partials(
-        &self,
-        form: Option<&GnSectionForm>,
-        s: Ivl,
-        t: Ivl,
-        lk: usize,
-        b: [f64; 2],
-        swapped: bool,
-    ) -> Result<Option<Partials<Ivl>>> {
+    fn partials(&self, form: Option<&GnSectionForm>, s: Ivl, t: Ivl, lk: usize, b: [f64; 2], swapped: bool) -> Result<Option<Partials<Ivl>>> {
         let Some((centre, local)) = self.over_s(s - Ivl::from(self.mid))? else {
             return Ok(None);
         };
@@ -623,13 +565,7 @@ impl Proved {
 
 /// [`Proved::partials`] from the centre's coefficients over the box's s and the section's
 /// about it over the box (`st[i][j]`, normalized in s and t).
-fn scaled(
-    centre: &Centre<OVER>,
-    st: &[[[Ivl; 3]; OVER]; OVER],
-    lk: usize,
-    b: [f64; 2],
-    swapped: bool,
-) -> Option<Partials<Ivl>> {
+fn scaled(centre: &Centre<OVER>, st: &[[[Ivl; 3]; OVER]; OVER], lk: usize, b: [f64; 2], swapped: bool) -> Option<Partials<Ivl>> {
     // to (u, v): d^i / dp^i = i! b^i times the normalized coefficient
     let fact = |slope: f64| {
         let mut m = [Ivl::from(1.0); OVER];
@@ -678,18 +614,8 @@ impl Proved {
         }
         let mut local = self.over.clone();
         let finite = match (&mut local, &self.at) {
-            (Section::Arc(lo), Section::Arc(at)) => all_over(
-                lo.iter_mut()
-                    .zip(at)
-                    .flat_map(|(lj, aj)| lj.iter_mut().zip(aj)),
-                ds,
-            )?,
-            (Section::Form(lo), Section::Form(at)) => all_over(
-                lo.iter_mut()
-                    .zip(at)
-                    .flat_map(|(lj, aj)| lj.iter_mut().zip(aj)),
-                ds,
-            )?,
+            (Section::Arc(lo), Section::Arc(at)) => all_over(lo.iter_mut().zip(at).flat_map(|(lj, aj)| lj.iter_mut().zip(aj)), ds)?,
+            (Section::Form(lo), Section::Form(at)) => all_over(lo.iter_mut().zip(at).flat_map(|(lj, aj)| lj.iter_mut().zip(aj)), ds)?,
             _ => false,
         };
         Ok(finite.then_some((centre, local)))
@@ -758,11 +684,7 @@ fn quotient(rows: &Rows<OVER>, t: Ivl, lk: usize) -> Option<[[[Ivl; 3]; OVER]; O
     let b1 = Ivl::from(0.5) - square(t - Ivl::from(0.5)).mul_f64(2.0);
     let basis: [[Ivl; 3]; 3] = [
         [square(one - t), b1, square(t)],
-        [
-            (one - t).mul_f64(-2.0),
-            (one - t.mul_f64(2.0)).mul_f64(2.0),
-            t.mul_f64(2.0),
-        ],
+        [(one - t).mul_f64(-2.0), (one - t.mul_f64(2.0)).mul_f64(2.0), t.mul_f64(2.0)],
         [one, Ivl::from(-2.0), one],
     ];
     let [h0, h1, h2] = rows;
@@ -841,10 +763,7 @@ fn quotient(rows: &Rows<OVER>, t: Ivl, lk: usize) -> Option<[[[Ivl; 3]; OVER]; O
 /// # Errors
 ///
 /// As [`taylor_over`].
-fn all_over<'a>(
-    pairs: impl Iterator<Item = (&'a mut [Ivl; OVER], &'a [Ivl; AT])>,
-    ds: Ivl,
-) -> Result<bool> {
+fn all_over<'a>(pairs: impl Iterator<Item = (&'a mut [Ivl; OVER], &'a [Ivl; AT])>, ds: Ivl) -> Result<bool> {
     for (lq, aq) in pairs {
         if taylor_over(lq, aq, ds)?.is_none() {
             return Ok(false);
@@ -864,13 +783,7 @@ fn all_over<'a>(
 /// taken off, `R`'s Bernstein coefficients enclosed as differences of the form's doubles
 /// (a quotient of each foot's `phi` would lose what the two share, times the centre's size).
 /// `None` where `W` is not proved positive over `t`.
-fn form_quotient(
-    jets: &[Jet<OVER>],
-    centre: &Centre<OVER>,
-    form: &GnSectionForm,
-    t: Ivl,
-    lk: usize,
-) -> Option<[[[Ivl; 3]; OVER]; OVER]> {
+fn form_quotient(jets: &[Jet<OVER>], centre: &Centre<OVER>, form: &GnSectionForm, t: Ivl, lk: usize) -> Option<[[[Ivl; 3]; OVER]; OVER]> {
     let z = Ivl::from(0.0);
     let lt = lk.min(AT);
     let w = bern_taylor_over(&form.w, t, lt);
@@ -908,13 +821,7 @@ fn form_quotient(
     }
     // R / W, R = W - G_00 - G_10 coefficient by coefficient
     let (g00, g10) = (form.g.first()?.first()?, form.g.get(1)?.first()?);
-    let r: Vec<Ivl> = form
-        .w
-        .iter()
-        .zip(g00)
-        .zip(g10)
-        .map(|((&wq, &a), &b)| Ivl::from(wq) - Ivl::from(a) - Ivl::from(b))
-        .collect();
+    let r: Vec<Ivl> = form.w.iter().zip(g00).zip(g10).map(|((&wq, &a), &b)| Ivl::from(wq) - Ivl::from(a) - Ivl::from(b)).collect();
     if r.len() != form.w.len() {
         return None;
     }
@@ -955,13 +862,7 @@ fn build_leaves(k: &Kernel, d: &mut GnDefFace<'_>, net: &Nurbs, kk: usize) -> Re
                 stack.push((Ivl::new(s.lo, m), depth + 1));
                 continue;
             }
-            out.push(Leaf {
-                s,
-                leader,
-                rows,
-                depth,
-                firm: false,
-            });
+            out.push(Leaf { s, leader, rows, depth, firm: false });
         }
     }
     Ok(out)
@@ -980,15 +881,7 @@ fn proving<T>(r: Result<T>) -> Result<Option<T>> {
 /// The rows of the leaf `s` (on the leader's piece `leader`, in the net's piece `kk`, whose
 /// middle station `piece` seeds the feet): `None` where the feet are not proved over it or
 /// at its middle, the definition is not smooth over it, or the arc is not one.
-fn prove(
-    k: &Kernel,
-    d: &GnDefFace<'_>,
-    net: &Nurbs,
-    kk: usize,
-    piece: &DefPiece,
-    s: Ivl,
-    leader: usize,
-) -> Result<Option<Proved>> {
+fn prove(k: &Kernel, d: &GnDefFace<'_>, net: &Nurbs, kk: usize, piece: &DefPiece, s: Ivl, leader: usize) -> Result<Option<Proved>> {
     let mid = s.mid();
     let Some(at_mid) = feet(k, d, net, kk, piece, Ivl::from(mid), leader, AT - 1)? else {
         return Ok(None);
@@ -996,16 +889,10 @@ fn prove(
     let Some(over) = feet(k, d, net, kk, piece, s, leader, AT)? else {
         return Ok(None);
     };
-    let coeff = |v: &VSer<Ivl>, q: usize, i: usize, kk: usize| {
-        v.a.get(q).map_or_else(Ivl::whole, |x| x.at(i, kk))
-    };
+    let coeff = |v: &VSer<Ivl>, q: usize, i: usize, kk: usize| v.a.get(q).map_or_else(Ivl::whole, |x| x.at(i, kk));
     let [m0, m1, mc] = series(&at_mid);
     let [w0, w1, wc] = series(&over);
-    let at_k = |v: &VSer<Ivl>, kk: usize| -> [TayN<Ivl, AT>; 3] {
-        from_fn(|q| TayN {
-            c: from_fn(|i| coeff(v, q, i, kk)),
-        })
-    };
+    let at_k = |v: &VSer<Ivl>, kk: usize| -> [TayN<Ivl, AT>; 3] { from_fn(|q| TayN { c: from_fn(|i| coeff(v, q, i, kk)) }) };
     let delta = (s - Ivl::from(mid)).mag();
     let tm_k = |vm: &VSer<Ivl>, vo: &VSer<Ivl>, kk: usize| -> [TayN<TmN<MODEL>, OVER>; 3] {
         from_fn(|q| {
@@ -1015,16 +902,11 @@ fn prove(
     };
     let (centre_at, centre_tm) = (at_k(mc, 0), tm_k(mc, wc, 0));
     let (at, over) = if d.form.is_none() {
-        let (Some(at), Some(over)) = (
-            rows_about(&at_k(m0, 0), &at_k(m1, 0), &centre_at),
-            rows_about(&tm_k(m0, w0, 0), &tm_k(m1, w1, 0), &centre_tm),
-        ) else {
+        let (Some(at), Some(over)) = (rows_about(&at_k(m0, 0), &at_k(m1, 0), &centre_at), rows_about(&tm_k(m0, w0, 0), &tm_k(m1, w1, 0), &centre_tm))
+        else {
             return Ok(None);
         };
-        (
-            Section::Arc(pack(at, |x| x)),
-            Section::Arc(pack(over, |x| x.range())),
-        )
+        (Section::Arc(pack(at, |x| x)), Section::Arc(pack(over, |x| x.range())))
     } else {
         // the jets c_ik, the feet (k = 0) less the centre, taken on the models where they
         // share its travel
@@ -1034,11 +916,7 @@ fn prove(
             for kk in 0..=d.n {
                 let (mut a, mut o) = (at_k(vm, kk), tm_k(vm, vo, kk));
                 if kk == 0 {
-                    for ((aq, oq), (ca, co)) in a
-                        .iter_mut()
-                        .zip(o.iter_mut())
-                        .zip(centre_at.iter().zip(&centre_tm))
-                    {
+                    for ((aq, oq), (ca, co)) in a.iter_mut().zip(o.iter_mut()).zip(centre_at.iter().zip(&centre_tm)) {
                         *aq = *aq - *ca;
                         *oq = *oq - *co;
                     }
@@ -1070,11 +948,7 @@ fn prove(
     });
     // (where both are zero, no width of s: the box's extent across the arc halves no leaf)
     let across = crate::geom::vector3d::sqrt(chord) / crate::geom::vector3d::sqrt(speed);
-    let across = if across.is_nan() {
-        f64::INFINITY
-    } else {
-        across
-    };
+    let across = if across.is_nan() { f64::INFINITY } else { across };
     // the speed the round moves at along s: the centre's or a rail's about it, the largest
     let rail = |h: &[[Ivl; AT]]| {
         h.iter().take(3).fold(0.0_f64, |sum, c| {
@@ -1086,34 +960,19 @@ fn prove(
     // the top term's part of a first partial along s at the leaf's ends: `AT` times the
     // top coefficient's size times the half width to the power `AT - 1`
     let top = |c: &[Ivl; OVER]| c.last().map_or(f64::NAN, |x| x.mag());
-    let largest = centre_over
-        .iter()
-        .chain(over.points())
-        .fold(0.0_f64, |m, c| cmax(m, top(c)));
+    let largest = centre_over.iter().chain(over.points()).fold(0.0_f64, |m, c| cmax(m, top(c)));
     let mut term = AT as f64 * largest;
     for _ in 1..AT {
         term *= delta;
     }
     let resolved = term <= RESOLVED * moves;
-    Ok(finite.then_some(Proved {
-        mid,
-        centre_at,
-        centre_over,
-        at,
-        over,
-        across,
-        resolved,
-    }))
+    Ok(finite.then_some(Proved { mid, centre_at, centre_over, at, over, across, resolved }))
 }
 
 /// The arc's rows about the ball's centre `m` ([`arc_rows`] of the rails less the centre,
 /// about the origin): the difference is taken in the ring, so on Taylor models it keeps
 /// what a rail and the centre share.
-fn rows_about<S: TayScalar + GnScalar, const N: usize>(
-    rho1: &[TayN<S, N>; 3],
-    rho2: &[TayN<S, N>; 3],
-    m: &[TayN<S, N>; 3],
-) -> Option<ArcRows<S, N>> {
+fn rows_about<S: TayScalar + GnScalar, const N: usize>(rho1: &[TayN<S, N>; 3], rho2: &[TayN<S, N>; 3], m: &[TayN<S, N>; 3]) -> Option<ArcRows<S, N>> {
     let less = |rho: &[TayN<S, N>; 3]| -> [TayN<S, N>; 3] {
         let mut out = *rho;
         for (x, c) in out.iter_mut().zip(m) {
@@ -1150,27 +1009,10 @@ fn pack<S: Copy, const N: usize>((h, w): ArcRows<S, N>, range: impl Fn(S) -> Ivl
 /// take), on the faces' pieces that station holds, continued ([`held`]). `None` where
 /// neither is proved.
 #[allow(clippy::too_many_arguments)]
-fn feet(
-    k: &Kernel,
-    d: &GnDefFace<'_>,
-    net: &Nurbs,
-    kk: usize,
-    piece: &DefPiece,
-    s: Ivl,
-    leader: usize,
-    lk: usize,
-) -> Result<Option<Enclosure>> {
+fn feet(k: &Kernel, d: &GnDefFace<'_>, net: &Nurbs, kk: usize, piece: &DefPiece, s: Ivl, leader: usize, lk: usize) -> Result<Option<Enclosure>> {
     // the feet at the ends of s, guessed from the piece's middle
     let [x0, x1, x2] = piece.ax;
-    let mut at = SpanAt {
-        s,
-        xa: [0.0; 4],
-        xb: [0.0; 4],
-        ku: [0; 2],
-        kv: [0; 2],
-        leader: Some(leader),
-        piecewise: true,
-    };
+    let mut at = SpanAt { s, xa: [0.0; 4], xb: [0.0; 4], ku: [0; 2], kv: [0; 2], leader: Some(leader), piecewise: true };
     let (da, db) = (s.lo - piece.s, s.hi - piece.s);
     for (q, (xa, xb)) in at.xa.iter_mut().zip(at.xb.iter_mut()).enumerate() {
         let c = |x: &[f64; 4]| x.get(q).copied().unwrap_or(f64::NAN);
@@ -1179,31 +1021,12 @@ fn feet(
         *xb = c0 + db * (c1 + db * c2);
     }
     let [n0, n1] = &d.sup_n;
-    let got = gn_enclose_over_using(
-        k,
-        [n0, n1],
-        &d.leader,
-        &at,
-        d.r,
-        d.side,
-        d.n,
-        lk,
-        None,
-        None,
-        d.ends,
-        lk,
-    );
+    let got = gn_enclose_over_using(k, [n0, n1], &d.leader, &at, d.r, d.side, d.n, lk, None, None, d.ends, lk);
     if let Some(e) = proving(got)?.flatten() {
-        let crossed = d
-            .sup_n
-            .iter()
-            .zip(d.ends)
-            .enumerate()
-            .any(|(f, (n, ends))| {
-                let x = |i: usize| e.x.get(i).map_or_else(Ivl::whole, |x| x.at(0, 0));
-                crosses(&n.u, n.p, n.nu, x(2 * f), ends.u)
-                    || crosses(&n.v, n.q, n.nv, x(2 * f + 1), ends.v)
-            });
+        let crossed = d.sup_n.iter().zip(d.ends).enumerate().any(|(f, (n, ends))| {
+            let x = |i: usize| e.x.get(i).map_or_else(Ivl::whole, |x| x.at(0, 0));
+            crosses(&n.u, n.p, n.nu, x(2 * f), ends.u) || crosses(&n.v, n.q, n.nv, x(2 * f + 1), ends.v)
+        });
         if !crossed {
             return Ok(Some(e));
         }
@@ -1239,15 +1062,7 @@ fn crosses(knots: &[f64], p: usize, n: usize, x: Ivl, continues: bool) -> bool {
 /// where it is not proved, the part's middle is outside the net's piece, or a foot's box
 /// misses its own piece (a root off the piece is not on the face).
 #[allow(clippy::too_many_arguments)]
-fn held(
-    k: &Kernel,
-    d: &GnDefFace<'_>,
-    net: &Nurbs,
-    kk: usize,
-    piece: &DefPiece,
-    mut at: SpanAt,
-    lk: usize,
-) -> Result<Option<Enclosure>> {
+fn held(k: &Kernel, d: &GnDefFace<'_>, net: &Nurbs, kk: usize, piece: &DefPiece, mut at: SpanAt, lk: usize) -> Result<Option<Enclosure>> {
     let knots = if d.swapped { &net.v } else { &net.u };
     let (Some(&k0), Some(&k1)) = (knots.get(kk), knots.get(kk + 1)) else {
         return Ok(None);
@@ -1263,20 +1078,7 @@ fn held(
     at.piecewise = false;
     at.ku = [span(&n0.u, n0.p, n0.nu, u0), span(&n1.u, n1.p, n1.nu, u1)];
     at.kv = [span(&n0.v, n0.q, n0.nv, v0), span(&n1.v, n1.q, n1.nv, v1)];
-    let got = gn_enclose_over_using(
-        k,
-        [n0, n1],
-        &d.leader,
-        &at,
-        d.r,
-        d.side,
-        d.n,
-        lk,
-        None,
-        None,
-        d.ends,
-        lk,
-    );
+    let got = gn_enclose_over_using(k, [n0, n1], &d.leader, &at, d.r, d.side, d.n, lk, None, None, d.ends, lk);
     let Some(e) = proving(got)?.flatten() else {
         return Ok(None);
     };
@@ -1285,10 +1087,7 @@ fn held(
         let (xu, xv) = (x(2 * f), x(2 * f + 1));
         let ku = at.ku.get(f).copied().unwrap_or(0) as isize;
         let kv = at.kv.get(f).copied().unwrap_or(0) as isize;
-        xu.lo <= knot(&n.u, ku + 1)
-            && xu.hi >= knot(&n.u, ku)
-            && xv.lo <= knot(&n.v, kv + 1)
-            && xv.hi >= knot(&n.v, kv)
+        xu.lo <= knot(&n.u, ku + 1) && xu.hi >= knot(&n.u, ku) && xv.lo <= knot(&n.v, kv + 1) && xv.hi >= knot(&n.v, kv)
     });
     Ok(own.then_some(e))
 }

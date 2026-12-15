@@ -4,11 +4,7 @@ use super::*;
 
 /// A box's record, from solidcore-ops' own box.
 fn box_record(to: [f64; 3]) -> r::Brep {
-    crate::make_box([0.0; 3], to)
-        .unwrap()
-        .to_record()
-        .unwrap()
-        .0
+    crate::make_box([0.0; 3], to).unwrap().to_record().unwrap().0
 }
 
 /// The record index of the edge whose ends are `p` and `q`.
@@ -46,14 +42,7 @@ fn a_box_edge_rounds_into_seven_faces_keeping_the_rest() {
     let e = edge_between(&rec, [0.0; 3], [10.0, 0.0, 0.0]);
     let r = round(&Kernel::default(), &rec, &[e], &[1.0]).expect("built in closed form");
     r.record.validate_built().unwrap();
-    assert_eq!(
-        (
-            r.record.faces.len(),
-            r.record.edges.len(),
-            r.record.vertices.len()
-        ),
-        (7, 15, 10)
-    );
+    assert_eq!((r.record.faces.len(), r.record.edges.len(), r.record.vertices.len()), (7, 15, 10));
     // every face kept but the round's; the picked edge and its two vertices gone, every other
     // edge kept (four of them cut back), four new edges and vertices
     assert_eq!(r.made.len(), 1);
@@ -69,14 +58,7 @@ fn every_edge_of_a_box_rounds_with_ball_corners() {
     let edges = all_edges(&rec, [10.0; 3]);
     let r = round(&Kernel::default(), &rec, &edges, &[1.0]).expect("built in closed form");
     r.record.validate_built().unwrap();
-    assert_eq!(
-        (
-            r.record.faces.len(),
-            r.record.edges.len(),
-            r.record.vertices.len()
-        ),
-        (26, 48, 24)
-    );
+    assert_eq!((r.record.faces.len(), r.record.edges.len(), r.record.vertices.len()), (26, 48, 24));
     assert_eq!(r.made.len(), 20);
 }
 
@@ -112,13 +94,7 @@ fn rounds_it_does_not_cover_are_left_to_the_sessions() {
 fn polyhedron_record(points: &[[f64; 3]], faces: &[Vec<usize>]) -> r::Brep {
     let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
     let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
-    let cross = |p: [f64; 3], q: [f64; 3]| {
-        [
-            p[1] * q[2] - p[2] * q[1],
-            p[2] * q[0] - p[0] * q[2],
-            p[0] * q[1] - p[1] * q[0],
-        ]
-    };
+    let cross = |p: [f64; 3], q: [f64; 3]| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
     let mut ends: Vec<(usize, usize)> = Vec::new();
     let mut uses: Vec<Vec<r::EdgeUseRef>> = Vec::new();
     let mut out = Vec::new();
@@ -141,12 +117,7 @@ fn polyhedron_record(points: &[[f64; 3]], faces: &[Vec<usize>]) -> r::Brep {
                 uses.push(Vec::new());
                 (ends.len() - 1, true)
             };
-            uses[e].push(r::EdgeUseRef {
-                face: fi as u32,
-                r#loop: 0,
-                position: k as u32,
-                upper: !forward,
-            });
+            uses[e].push(r::EdgeUseRef { face: fi as u32, r#loop: 0, position: k as u32, upper: !forward });
             let (s0, s1) = (uv(points[p]), uv(points[q]));
             for w in [s0, s1] {
                 for i in 0..2 {
@@ -154,21 +125,10 @@ fn polyhedron_record(points: &[[f64; 3]], faces: &[Vec<usize>]) -> r::Brep {
                     hi[i] = hi[i].max(w[i]);
                 }
             }
-            edges.push(OrientedEdge {
-                edge: e as u32,
-                forward,
-                pcurve: Curve2::Spline {
-                    knots: vec![0.0, 0.0, 1.0, 1.0],
-                    points: vec![s0, s1],
-                },
-            });
+            edges.push(OrientedEdge { edge: e as u32, forward, pcurve: Curve2::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![s0, s1] } });
         }
         out.push(r::Face {
-            surface: r::Surface::Plane {
-                origin: o,
-                u_axis: u,
-                v_axis: v,
-            },
+            surface: r::Surface::Plane { origin: o, u_axis: u, v_axis: v },
             nurbs: None,
             domain: [[lo[0], hi[0]], [lo[1], hi[1]]],
             loops: vec![Loop::Edges { edges }],
@@ -178,10 +138,7 @@ fn polyhedron_record(points: &[[f64; 3]], faces: &[Vec<usize>]) -> r::Brep {
         .iter()
         .zip(uses)
         .map(|(&(p, q), uses)| r::Edge {
-            curve: r::Curve::Line {
-                start: points[p],
-                end: points[q],
-            },
+            curve: r::Curve::Line { start: points[p], end: points[q] },
             nurbs: None,
             interval: [0.0, 1.0],
             vertices: [p as u32, q as u32],
@@ -189,32 +146,15 @@ fn polyhedron_record(points: &[[f64; 3]], faces: &[Vec<usize>]) -> r::Brep {
             uses,
         })
         .collect();
-    let region = || r::Region {
-        shells: vec![0],
-        void: false,
-    };
+    let region = || r::Region { shells: vec![0], void: false };
     let rec = r::Brep {
         version: r::VERSION,
         tolerance: 1e-7,
         regions: vec![region(), region()],
-        shells: vec![Shell::Faces {
-            faces: (0..faces.len() as u32)
-                .map(|face| OrientedFace {
-                    face,
-                    forward: true,
-                })
-                .collect(),
-            wires: Vec::new(),
-        }],
+        shells: vec![Shell::Faces { faces: (0..faces.len() as u32).map(|face| OrientedFace { face, forward: true }).collect(), wires: Vec::new() }],
         faces: out,
         edges,
-        vertices: points
-            .iter()
-            .map(|&point| r::Vertex {
-                point,
-                tolerance: 1e-7,
-            })
-            .collect(),
+        vertices: points.iter().map(|&point| r::Vertex { point, tolerance: 1e-7 }).collect(),
     };
     rec.canonical().unwrap().brep
 }
@@ -236,11 +176,7 @@ fn octahedron_record(a: f64) -> r::Brep {
                 let (x, y, z) = (sx, 2 + sy, 4 + sz);
                 // counter-clockwise about the outward normal: x, y, z where the signs' product
                 // is positive
-                faces.push(if (sx + sy + sz) % 2 == 0 {
-                    vec![x, y, z]
-                } else {
-                    vec![x, z, y]
-                });
+                faces.push(if (sx + sy + sz) % 2 == 0 { vec![x, y, z] } else { vec![x, z, y] });
             }
         }
     }
@@ -265,14 +201,7 @@ fn every_edge_of_an_octahedron_rounds_with_a_ball_at_each_four_plane_corner() {
     r.record.validate_built().unwrap();
     // 8 planes, 12 rounds, 6 corners of 2 triangles; 12 contact lines and 24 end arcs on the
     // rounds plus one great circle across each corner; 4 contacts at each corner
-    assert_eq!(
-        (
-            r.record.faces.len(),
-            r.record.edges.len(),
-            r.record.vertices.len()
-        ),
-        (32, 54, 24)
-    );
+    assert_eq!((r.record.faces.len(), r.record.edges.len(), r.record.vertices.len()), (32, 54, 24));
     assert_eq!(r.made.len(), 24);
 
     // through the blend: a valid body, its volume and area Steiner's
@@ -293,17 +222,11 @@ fn every_edge_of_an_octahedron_rounds_with_a_ball_at_each_four_plane_corner() {
     // Steiner's V′ + S′r + M′r² + 4πr³/3, evaluated
     let exact = 1_270.765_708_917_430_2;
     let volume = body.volume(1e-12).unwrap();
-    assert!(
-        (volume - exact).abs() <= 1e-12 * exact,
-        "volume {volume}, exact {exact}"
-    );
+    assert!((volume - exact).abs() <= 1e-12 * exact, "volume {volume}, exact {exact}");
     // S′ + 2M′r + 4πr², evaluated
     let exact_area = 619.295_046_509_691_2;
     let area = body.area(1e-12).unwrap();
-    assert!(
-        (area - exact_area).abs() <= 1e-12 * exact_area,
-        "area {area}, exact {exact_area}"
-    );
+    assert!((area - exact_area).abs() <= 1e-12 * exact_area, "area {area}, exact {exact_area}");
     let (record, _) = body.to_record().unwrap();
     assert_eq!(record.faces.len(), 32);
 }
@@ -320,13 +243,7 @@ fn every_edge_of_an_octahedron_rounds_with_a_ball_at_each_four_plane_corner() {
 /// length × the angle between the faces' normals / 2): 674.6329102073529 and 448.87110345041583.
 #[test]
 fn a_pentagonal_pyramid_apex_rounds_to_its_tree_of_ridges_exactly() {
-    let base = [
-        [12.0, 0.0, 0.0],
-        [5.0, 7.0, 0.0],
-        [-10.0, 6.0, 0.0],
-        [-12.0, -4.0, 0.0],
-        [3.0, -7.0, 0.0],
-    ];
+    let base = [[12.0, 0.0, 0.0], [5.0, 7.0, 0.0], [-10.0, 6.0, 0.0], [-12.0, -4.0, 0.0], [3.0, -7.0, 0.0]];
     let mut points = base.to_vec();
     points.push([0.0, 0.0, 10.0]);
     let mut faces = vec![vec![4, 3, 2, 1, 0]];

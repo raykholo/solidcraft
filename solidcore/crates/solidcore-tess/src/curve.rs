@@ -22,31 +22,18 @@ use crate::{MeshTolerance, Result, TessError};
 ///
 /// [`TessError::Invalid`] for an interval that is not finite and increasing; [`TessError::Failed`]
 /// for a curve the evaluator does not take or that does not evaluate somewhere on the interval.
-pub fn curve_points(
-    curve: &Curve,
-    interval: [f64; 2],
-    tolerance: MeshTolerance,
-) -> Result<Vec<[f64; 3]>> {
+pub fn curve_points(curve: &Curve, interval: [f64; 2], tolerance: MeshTolerance) -> Result<Vec<[f64; 3]>> {
     let [t0, t1] = interval;
     if !(t0.is_finite() && t1.is_finite() && t1 > t0) {
-        return Err(TessError::Invalid(format!(
-            "curve points: interval [{t0}, {t1}]"
-        )));
+        return Err(TessError::Invalid(format!("curve points: interval [{t0}, {t1}]")));
     }
     let fail = |why: String| TessError::Failed(format!("curve points: {why}"));
     let value = solidcore_convert::curve(curve).map_err(|e| fail(e.to_string()))?;
     let eval = CurveEval::new(&value).map_err(|e| fail(crate::eval_message(e)))?;
-    let at = |t: f64| -> Result<Vec3> {
-        eval.point(t)
-            .filter(|p| p.is_finite())
-            .ok_or_else(|| fail(format!("the curve does not evaluate at t = {t}")))
-    };
+    let at =
+        |t: f64| -> Result<Vec3> { eval.point(t).filter(|p| p.is_finite()).ok_or_else(|| fail(format!("the curve does not evaluate at t = {t}"))) };
     let (tol, turn) = tolerance.rules(0.0);
-    let rules = Rules {
-        tol,
-        max_len: f64::INFINITY,
-        turn,
-    };
+    let rules = Rules { tol, max_len: f64::INFINITY, turn };
     let ends = [at(t0)?, at(t1)?];
     let [front, back] = ends;
     let initial = if front.dist(back) <= tol { 4 } else { 1 };
@@ -64,58 +51,35 @@ mod tests {
         let w = std::f64::consts::FRAC_1_SQRT_2;
         Curve::RationalSpline {
             knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            homogeneous: vec![
-                [10.0, 0.0, 0.0, 1.0],
-                [10.0 * w, 10.0 * w, 0.0, w],
-                [0.0, 10.0, 0.0, 1.0],
-            ],
+            homogeneous: vec![[10.0, 0.0, 0.0, 1.0], [10.0 * w, 10.0 * w, 0.0, w], [0.0, 10.0, 0.0, 1.0]],
         }
     }
 
     #[test]
     fn a_curves_points_stay_within_the_tolerance_and_end_on_its_ends() {
         for chord in [0.1, 0.01, 0.001] {
-            let pts =
-                curve_points(&quarter_circle(), [0.0, 1.0], MeshTolerance::chord(chord)).unwrap();
+            let pts = curve_points(&quarter_circle(), [0.0, 1.0], MeshTolerance::chord(chord)).unwrap();
             assert!(pts.len() >= 3, "{chord}");
             assert_eq!(pts.first().copied(), Some([10.0, 0.0, 0.0]));
             let last = pts.last().copied().unwrap();
-            assert!(
-                (last[0] - 0.0).abs() < 1e-12 && (last[1] - 10.0).abs() < 1e-12,
-                "{last:?}"
-            );
+            assert!((last[0] - 0.0).abs() < 1e-12 && (last[1] - 10.0).abs() < 1e-12, "{last:?}");
             for w in pts.windows(2) {
                 // On the circle, and every chord's middle sags at most the tolerance.
                 for p in w {
                     assert!((det::hypot(p[0], p[1]) - 10.0).abs() < 1e-9);
                 }
                 let m = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
-                assert!(
-                    10.0 - det::hypot(m[0], m[1]) <= chord * 1.0001,
-                    "sag at {chord}"
-                );
+                assert!(10.0 - det::hypot(m[0], m[1]) <= chord * 1.0001, "sag at {chord}");
             }
         }
     }
 
     #[test]
     fn a_straight_spline_is_one_chord_and_a_bad_interval_is_refused() {
-        let line = Curve::Spline {
-            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            points: vec![[0.0; 3], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
-        };
-        assert_eq!(
-            curve_points(&line, [0.0, 1.0], MeshTolerance::display(0.01)).unwrap(),
-            vec![[0.0; 3], [10.0, 0.0, 0.0]]
-        );
-        assert!(matches!(
-            curve_points(&line, [1.0, 0.0], MeshTolerance::chord(0.01)),
-            Err(TessError::Invalid(_))
-        ));
-        assert!(matches!(
-            curve_points(&line, [0.0, f64::NAN], MeshTolerance::chord(0.01)),
-            Err(TessError::Invalid(_))
-        ));
+        let line = Curve::Spline { knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], points: vec![[0.0; 3], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]] };
+        assert_eq!(curve_points(&line, [0.0, 1.0], MeshTolerance::display(0.01)).unwrap(), vec![[0.0; 3], [10.0, 0.0, 0.0]]);
+        assert!(matches!(curve_points(&line, [1.0, 0.0], MeshTolerance::chord(0.01)), Err(TessError::Invalid(_))));
+        assert!(matches!(curve_points(&line, [0.0, f64::NAN], MeshTolerance::chord(0.01)), Err(TessError::Invalid(_))));
     }
 
     #[test]
@@ -147,49 +111,29 @@ mod tests {
     fn closed_cv(points: &[[f64; 3]], degree: usize) -> Curve {
         let mut wrapped = points.to_vec();
         wrapped.extend_from_slice(&points[..degree]);
-        Curve::Spline {
-            knots: solidcore::nurbs::knots::periodic_uniform(points.len(), degree).unwrap(),
-            points: wrapped,
-        }
+        Curve::Spline { knots: solidcore::nurbs::knots::periodic_uniform(points.len(), degree).unwrap(), points: wrapped }
     }
 
     #[test]
     fn a_closed_curves_points_close_on_themselves_and_sag_within_tolerance_across_the_seam() {
-        let hexagon = [
-            [10.0, 0.0, 0.0],
-            [5.0, 8.0, 1.0],
-            [-5.0, 8.0, 0.0],
-            [-10.0, 0.0, -1.0],
-            [-5.0, -8.0, 0.0],
-            [5.0, -8.0, 2.0],
-        ];
+        let hexagon = [[10.0, 0.0, 0.0], [5.0, 8.0, 1.0], [-5.0, 8.0, 0.0], [-10.0, 0.0, -1.0], [-5.0, -8.0, 0.0], [5.0, -8.0, 2.0]];
         for degree in [2, 3, 5] {
             let curve = closed_cv(&hexagon, degree);
             let value = solidcore_convert::curve(&curve).unwrap();
             let eval = CurveEval::new(&value).unwrap();
-            let at = |t: f64| -> Result<Vec3> {
-                eval.point(t)
-                    .filter(|p| p.is_finite())
-                    .ok_or_else(|| TessError::Failed(format!("no point at {t}")))
-            };
+            let at =
+                |t: f64| -> Result<Vec3> { eval.point(t).filter(|p| p.is_finite()).ok_or_else(|| TessError::Failed(format!("no point at {t}"))) };
             for tolerance in [MeshTolerance::chord(0.01), MeshTolerance::display(0.05)] {
                 let pts = curve_points(&curve, [0.0, 1.0], tolerance).unwrap();
                 // The ends are one point: the polyline closes on itself.
                 let (first, last) = (pts[0], pts[pts.len() - 1]);
-                assert!(
-                    first.iter().zip(last).all(|(a, b)| (a - b).abs() < 1e-12),
-                    "degree {degree}: {first:?} and {last:?}"
-                );
+                assert!(first.iter().zip(last).all(|(a, b)| (a - b).abs() < 1e-12), "degree {degree}: {first:?} and {last:?}");
                 assert!(pts.len() >= 5, "degree {degree}: {}", pts.len());
 
                 // The edge sampling the mesher uses for a closed edge (four starting
                 // segments, the same rules) gives the same points, and its parameters.
                 let (tol, turn) = tolerance.rules(0.0);
-                let rules = Rules {
-                    tol,
-                    max_len: f64::INFINITY,
-                    turn,
-                };
+                let rules = Rules { tol, max_len: f64::INFINITY, turn };
                 let ends = [at(0.0).unwrap(), at(1.0).unwrap()];
                 let nodes = bisect(&at, [0.0, 1.0], ends, 4, &rules, f64::INFINITY).unwrap();
                 let mesher: Vec<[f64; 3]> = nodes.points.iter().map(|p| [p.x, p.y, p.z]).collect();
@@ -214,10 +158,7 @@ mod tests {
                     let t = f64::from(i) / 1000.0;
                     for u in [t, 1.0 - t] {
                         let q = at(u).unwrap();
-                        let near = ring
-                            .windows(2)
-                            .map(|w| q.dist_to_segment(w[0], w[1]))
-                            .fold(f64::INFINITY, f64::min);
+                        let near = ring.windows(2).map(|w| q.dist_to_segment(w[0], w[1])).fold(f64::INFINITY, f64::min);
                         assert!(near <= 1.5 * tol, "degree {degree}: {near} at {u}");
                     }
                 }

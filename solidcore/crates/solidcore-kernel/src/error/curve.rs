@@ -693,12 +693,8 @@ impl core::fmt::Display for FunctionGap {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             Self::NoCurvature => "the curve has no curvature",
-            Self::ProjectedGapShort => {
-                "the projected vector between the curves is shorter than the tolerance"
-            }
-            Self::StationaryComponent => {
-                "the tangent's component along the axis and its derivative are zero"
-            }
+            Self::ProjectedGapShort => "the projected vector between the curves is shorter than the tolerance",
+            Self::StationaryComponent => "the tangent's component along the axis and its derivative are zero",
             Self::TangentAcrossView => "the tangent is perpendicular to the view direction",
             Self::ZeroSecondDerivative => "the second derivative is zero",
         })
@@ -789,9 +785,7 @@ impl CurveFailure {
             | Self::PolarConversionNotSetUp
             | Self::SolutionWithoutCurve { .. }
             | Self::TargetDistanceMissing => SM_ERR_NULL_POINTER,
-            Self::ZeroDirection(_)
-            | Self::AuxiliaryAlongProjection
-            | Self::OffsetCurveOutsideModel => SM_ERR_INVALID_INPUT,
+            Self::ZeroDirection(_) | Self::AuxiliaryAlongProjection | Self::OffsetCurveOutsideModel => SM_ERR_INVALID_INPUT,
         }
     }
 
@@ -988,241 +982,140 @@ impl core::fmt::Display for CurveFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match *self {
             Self::OffsetCurveOutsideModel => f.write_str("offset input curve coordinate above 1e150"),
-            Self::LengthBelowFloor {
-                asked,
-                floor,
-                pieces,
-            } => write!(
-                f,
-                "a length bracket {asked:e} wide was asked, below the {floor:e} its rounding over {pieces} pieces allows"
-            ),
+            Self::LengthBelowFloor { asked, floor, pieces } => {
+                write!(f, "a length bracket {asked:e} wide was asked, below the {floor:e} its rounding over {pieces} pieces allows")
+            }
             Self::LengthNotEnclosed { why } => write!(f, "no certified length: {why}"),
-            Self::LengthPastPieceCap {
-                asked,
-                reached,
-                pieces,
-            } => write!(
-                f,
-                "a length bracket {asked:e} wide was asked; at its cap of {pieces} pieces it is {reached:e} wide"
-            ),
-            Self::PieceOutsideSpan {
-                a,
-                b,
-                span_start,
-                span_end,
-            } => write!(
-                f,
-                "a piece [{a:e}, {b:e}] of a length bracket lies outside its knot span [{span_start:e}, {span_end:e}]"
-            ),
+            Self::LengthPastPieceCap { asked, reached, pieces } => {
+                write!(f, "a length bracket {asked:e} wide was asked; at its cap of {pieces} pieces it is {reached:e} wide")
+            }
+            Self::PieceOutsideSpan { a, b, span_start, span_end } => {
+                write!(f, "a piece [{a:e}, {b:e}] of a length bracket lies outside its knot span [{span_start:e}, {span_end:e}]")
+            }
             Self::Failed(what) => f.write_str(what),
             Self::Missing(what) => write!(f, "{what} is missing"),
             Self::ZeroDirection(what) => write!(f, "{what} is the zero vector"),
             Self::SingleLinearCurve => f.write_str("the only curve is a line, which spans no plane"),
             Self::InfiniteTangent { t } => write!(f, "the curve's tangent at t = {t} is infinite"),
-            Self::ZeroTangent { t } => write!(
-                f,
-                "the curve's tangent at t = {t} is zero where the curve is not degenerate"
-            ),
-            Self::PointOnCurveWhenMaximising { t } => write!(
-                f,
-                "the point lies on the curve at t = {t}, where a farthest-point solve finds no extremum"
-            ),
+            Self::ZeroTangent { t } => write!(f, "the curve's tangent at t = {t} is zero where the curve is not degenerate"),
+            Self::PointOnCurveWhenMaximising { t } => {
+                write!(f, "the point lies on the curve at t = {t}, where a farthest-point solve finds no extremum")
+            }
             Self::StageFailed => write!(f, "{}", ErrorKind::StageFailed),
             Self::Defect { why } => write!(f, "{}: {why}", ErrorKind::StageFailed),
             Self::PointSolveOptionMissing { option } => {
                 write!(f, "the ray solve was called without its {option}")
             }
-            Self::TooManyDerivatives { asked, most } => write!(
-                f,
-                "{asked} derivatives were asked, more than the {most} the routine evaluates"
-            ),
-            Self::NonUniformScale { scale } => write!(
-                f,
-                "the scale ({}, {}, {}) is not uniform, and an analytic curve scales only uniformly",
-                scale.x, scale.y, scale.z
-            ),
-            Self::BaseCurveNotOwned { edit } => write!(
-                f,
-                "the curve does not own its base curve, so it cannot be {edit}"
-            ),
-            Self::NoEvaluationOfItsOwn => f.write_str(
-                "a composite curve is evaluated through its segments and has no evaluation of its own",
-            ),
-            Self::CornerByCurveExtension => f.write_str(
-                "an offset corner by curve extension is not built here, only line, fillet and chamfer corners",
-            ),
+            Self::TooManyDerivatives { asked, most } => write!(f, "{asked} derivatives were asked, more than the {most} the routine evaluates"),
+            Self::NonUniformScale { scale } => {
+                write!(f, "the scale ({}, {}, {}) is not uniform, and an analytic curve scales only uniformly", scale.x, scale.y, scale.z)
+            }
+            Self::BaseCurveNotOwned { edit } => write!(f, "the curve does not own its base curve, so it cannot be {edit}"),
+            Self::NoEvaluationOfItsOwn => f.write_str("a composite curve is evaluated through its segments and has no evaluation of its own"),
+            Self::CornerByCurveExtension => {
+                f.write_str("an offset corner by curve extension is not built here, only line, fillet and chamfer corners")
+            }
             Self::SamePointToleranceNotPositive { tolerance } => {
                 write!(f, "the same-point tolerance {tolerance:e} is not positive")
             }
-            Self::LineDistanceNotAboveTolerance {
-                distance,
-                tolerance,
-            } => write!(
-                f,
-                "the distance to create a line {distance:e} is neither zero nor above the same-point tolerance {tolerance:e}"
-            ),
+            Self::LineDistanceNotAboveTolerance { distance, tolerance } => {
+                write!(f, "the distance to create a line {distance:e} is neither zero nor above the same-point tolerance {tolerance:e}")
+            }
             Self::MidTangentOffChord { at } => write!(
                 f,
                 "the hyperbola's arc is numerically degenerate for its rational form: its middle tangent line cuts the chord at {at} of its length, at an end"
             ),
-            Self::BreaksNotCurrent => {
-                f.write_str("the curve's cached breaks and continuities are not current")
-            }
+            Self::BreaksNotCurrent => f.write_str("the curve's cached breaks and continuities are not current"),
             Self::KnotPastBreaks { knot } => {
                 write!(f, "the knot {knot} lies past the curve's last cached break")
             }
             Self::ContinuityUndefined { at } => {
                 write!(f, "the cached continuity at the break {at} is undefined")
             }
-            Self::ProjectionVectorZero => {
-                f.write_str("the projected curve's projection vector is unset or zero")
+            Self::ProjectionVectorZero => f.write_str("the projected curve's projection vector is unset or zero"),
+            Self::AuxiliaryVectorZero => f.write_str("the rotation's auxiliary vector is unset or zero"),
+            Self::AuxiliaryAlongProjection => f.write_str("the rotation's auxiliary vector is parallel to the projection vector"),
+            Self::StartsApart { gap, tolerance } => {
+                write!(f, "the start curve's mated point lies {gap:e} from the base curve's start, more than the tolerance {tolerance:e}")
             }
-            Self::AuxiliaryVectorZero => {
-                f.write_str("the rotation's auxiliary vector is unset or zero")
+            Self::EndsApart { gap, tolerance } => {
+                write!(f, "the end curve's mated point lies {gap:e} from the base curve's end, more than the tolerance {tolerance:e}")
             }
-            Self::AuxiliaryAlongProjection => f.write_str(
-                "the rotation's auxiliary vector is parallel to the projection vector",
-            ),
-            Self::StartsApart { gap, tolerance } => write!(
-                f,
-                "the start curve's mated point lies {gap:e} from the base curve's start, more than the tolerance {tolerance:e}"
-            ),
-            Self::EndsApart { gap, tolerance } => write!(
-                f,
-                "the end curve's mated point lies {gap:e} from the base curve's end, more than the tolerance {tolerance:e}"
-            ),
             Self::OffsetDirectionUnknown { direction } => {
                 write!(f, "the offset direction {direction} is not 1, 2 or 3")
             }
-            Self::NoOffsetCurve => f.write_str(
-                "no curve gave an offset: there were no segments, or every offset was degenerate",
-            ),
+            Self::NoOffsetCurve => f.write_str("no curve gave an offset: there were no segments, or every offset was degenerate"),
             Self::NoSpans => f.write_str("the curve has no span of non-zero length"),
             Self::TooFewKnots { knots } => {
                 write!(f, "there are {knots} knots, fewer than the two a span needs")
             }
             Self::SpanNotBSpline => f.write_str("the span is not a B-spline curve"),
-            Self::ControlPolygonTooShort { points } => write!(
-                f,
-                "the span's control polygon has {points} points, fewer than two"
-            ),
-            Self::AngleOutsideArc {
-                angle_deg,
-                start_deg,
-                end_deg,
-            } => write!(
-                f,
-                "the angle {angle_deg} degrees is outside the arc from {start_deg} to {end_deg} degrees"
-            ),
-            Self::AngleHasNoNurbParameter { angle_deg } => write!(
-                f,
-                "the span's quadratic has no root in [0, 1] for the angle {angle_deg} degrees"
-            ),
+            Self::ControlPolygonTooShort { points } => write!(f, "the span's control polygon has {points} points, fewer than two"),
+            Self::AngleOutsideArc { angle_deg, start_deg, end_deg } => {
+                write!(f, "the angle {angle_deg} degrees is outside the arc from {start_deg} to {end_deg} degrees")
+            }
+            Self::AngleHasNoNurbParameter { angle_deg } => write!(f, "the span's quadratic has no root in [0, 1] for the angle {angle_deg} degrees"),
             Self::FastDropUnavailable { reason } => {
                 write!(f, "the fast point drop does not apply: {reason}")
             }
             Self::ZeroScale { scale } => write!(f, "the scale {scale:e} is within zero"),
             Self::PlacementNotSet => f.write_str("the ellipse's scaled placement could not be set"),
             Self::NurbNotTransformed => f.write_str("the ellipse's NURB could not be transformed"),
-            Self::EllipseWithoutNurb => {
-                f.write_str("the ellipse has no NURB")
-            }
-            Self::EndKnotsNotClamped => {
-                f.write_str("the ellipse's NURB does not end in knots of full multiplicity")
-            }
-            Self::PolarConversionNotSetUp => {
-                f.write_str("the polar conversion was not set up from an ellipse")
-            }
+            Self::EllipseWithoutNurb => f.write_str("the ellipse has no NURB"),
+            Self::EndKnotsNotClamped => f.write_str("the ellipse's NURB does not end in knots of full multiplicity"),
+            Self::PolarConversionNotSetUp => f.write_str("the polar conversion was not set up from an ellipse"),
             Self::RadiusNotPositive { radius } => {
                 write!(f, "the radius {radius:e} is not above zero")
             }
-            Self::OffsetRadiusNegative {
-                offset_radius,
-                tolerance,
-            } => write!(
-                f,
-                "the offset circle's radius would be {offset_radius:e}, below zero by more than the tolerance {tolerance:e}"
-            ),
-            Self::JoinOtherKind => {
-                f.write_str("the curve to join on is not of this curve's kind")
+            Self::OffsetRadiusNegative { offset_radius, tolerance } => {
+                write!(f, "the offset circle's radius would be {offset_radius:e}, below zero by more than the tolerance {tolerance:e}")
             }
-            Self::JoinMismatch {
-                check,
-                off,
-                tolerance,
-            } => write!(
-                f,
-                "the curve to join on differs in {check} by {off:e}, more than the tolerance {tolerance:e}"
-            ),
-            Self::JoinOtherNotStraight { tolerance } => write!(
-                f,
-                "the curve to join on is not straight within the tolerance {tolerance:e}"
-            ),
+            Self::JoinOtherKind => f.write_str("the curve to join on is not of this curve's kind"),
+            Self::JoinMismatch { check, off, tolerance } => {
+                write!(f, "the curve to join on differs in {check} by {off:e}, more than the tolerance {tolerance:e}")
+            }
+            Self::JoinOtherNotStraight { tolerance } => write!(f, "the curve to join on is not straight within the tolerance {tolerance:e}"),
             Self::OffsetWithoutBase => f.write_str("the offset curve has no base curve"),
-            Self::NoOffsetDirection { t } => write!(
-                f,
-                "the base curve's tangent at t = {t} is zero or along the offset normal, so the offset has no direction"
-            ),
-            Self::IntervalOutsideBase => {
-                f.write_str("the offset curve's interval is not within its base curve's")
+            Self::NoOffsetDirection { t } => {
+                write!(f, "the base curve's tangent at t = {t} is zero or along the offset normal, so the offset has no direction")
             }
+            Self::IntervalOutsideBase => f.write_str("the offset curve's interval is not within its base curve's"),
             Self::RangeSolutionVariables { variables } => {
                 write!(f, "a range solution has {variables} variables, not two")
             }
             Self::SolutionWithoutCurve { object } => {
                 write!(f, "object {object} of a solution is no known curve")
             }
-            Self::TooFewBreakpoints { given } => write!(
-                f,
-                "{given} breakpoints were given, fewer than the two that bound the curve's interval"
-            ),
-            Self::SubdivisionCap { limit } => write!(
-                f,
-                "the approximation reached its cap of {limit} subdivisions with a span still outside the tolerance"
-            ),
-            Self::IntervalNotSplittable { lo, hi } => write!(
-                f,
-                "the step [{lo}, {hi}] cannot be split further, and its span is still outside the tolerance"
-            ),
-            Self::CurveNodeWithoutData => {
-                f.write_str("a curve tree node of the solver's branch has no span data")
+            Self::TooFewBreakpoints { given } => write!(f, "{given} breakpoints were given, fewer than the two that bound the curve's interval"),
+            Self::SubdivisionCap { limit } => {
+                write!(f, "the approximation reached its cap of {limit} subdivisions with a span still outside the tolerance")
             }
-            Self::CurveNodeWithoutChild => {
-                f.write_str("a curve tree node the solver subdivides has no child")
+            Self::IntervalNotSplittable { lo, hi } => {
+                write!(f, "the step [{lo}, {hi}] cannot be split further, and its span is still outside the tolerance")
             }
+            Self::CurveNodeWithoutData => f.write_str("a curve tree node of the solver's branch has no span data"),
+            Self::CurveNodeWithoutChild => f.write_str("a curve tree node the solver subdivides has no child"),
             Self::CacheNotBuilt => f.write_str("the curve cache could not be built"),
             Self::CacheTypeNotCurve => f.write_str("the cache asked for is not a curve cache"),
-            Self::TargetDistanceMissing => {
-                f.write_str("the at-distance solve was called without its target distance")
-            }
+            Self::TargetDistanceMissing => f.write_str("the at-distance solve was called without its target distance"),
             Self::PropertyOptionMissing { option } => {
                 write!(f, "the property function was called without its {option}")
             }
-            Self::SecondCurveNotOnSurface => f.write_str(
-                "the surface-projected intersection's second curve is not a curve on a surface",
-            ),
+            Self::SecondCurveNotOnSurface => f.write_str("the surface-projected intersection's second curve is not a curve on a surface"),
             Self::NoEvaluationSlots => f.write_str("there is no slot to evaluate into"),
-            Self::SplitOutsideInterval { split, start, end } => write!(
-                f,
-                "the split parameter {split} is outside the curve's interval [{start}, {end}]"
-            ),
+            Self::SplitOutsideInterval { split, start, end } => {
+                write!(f, "the split parameter {split} is outside the curve's interval [{start}, {end}]")
+            }
             Self::SplitAtEnd { split, end } => {
                 write!(f, "the split parameter {split} is at the curve's end {end}")
             }
             Self::UnknownCurveType { curve_type } => {
                 write!(f, "the curve type {curve_type} is unknown")
             }
-            Self::StackTooShort { values } => write!(
-                f,
-                "the stack holds {values} values, fewer than the 7 of an entry"
-            ),
-            Self::PieceNotContinuous {
-                knot_gap,
-                point_gap,
-            } => write!(
-                f,
-                "the added piece starts {knot_gap:e} in parameter and {point_gap:e} in space from where the curve ends"
-            ),
+            Self::StackTooShort { values } => write!(f, "the stack holds {values} values, fewer than the 7 of an entry"),
+            Self::PieceNotContinuous { knot_gap, point_gap } => {
+                write!(f, "the added piece starts {knot_gap:e} in parameter and {point_gap:e} in space from where the curve ends")
+            }
             Self::BaseCurveMethod { method } => {
                 write!(f, "the curve kind does not implement {method}")
             }
@@ -1230,22 +1123,13 @@ impl core::fmt::Display for CurveFailure {
                 write!(f, "the solve filled all {limit} of its parameter guess slots")
             }
             Self::LocalSolveFailed => f.write_str("the local solve failed"),
-            Self::RootNotEvaluated { t } => write!(
-                f,
-                "the property function could not be evaluated at its root t = {t}"
-            ),
+            Self::RootNotEvaluated { t } => write!(f, "the property function could not be evaluated at its root t = {t}"),
             Self::FunctionUndefined { t, why } => {
                 write!(f, "the solve function is undefined at t = {t}: {why}")
             }
-            Self::NoPropertyFunction => {
-                f.write_str("the property function has no equation for the property")
-            }
-            Self::TargetDidNotDrop => {
-                f.write_str("the target point did not drop onto the curve's surface")
-            }
-            Self::CornerOnViewAxis => {
-                f.write_str("a pseudo box corner projects onto the view origin")
-            }
+            Self::NoPropertyFunction => f.write_str("the property function has no equation for the property"),
+            Self::TargetDidNotDrop => f.write_str("the target point did not drop onto the curve's surface"),
+            Self::CornerOnViewAxis => f.write_str("a pseudo box corner projects onto the view origin"),
         }
     }
 }
@@ -1279,9 +1163,7 @@ mod tests {
 
     /// A curve stage failure with `status`, as a stage site builds one.
     fn stage_failed(operation: &'static str, status: i32) -> SolidError {
-        Failure::new(operation, CurveFailure::StageFailed)
-            .with_status(status)
-            .into_error()
+        Failure::new(operation, CurveFailure::StageFailed).with_status(status).into_error()
     }
 
     /// The causes that took their class from their status have it whatever status they are
@@ -1292,10 +1174,7 @@ mod tests {
             (CurveFailure::Failed("x"), ErrorKind::Failed),
             (CurveFailure::InfiniteTangent { t: 0.25 }, ErrorKind::Failed),
             (CurveFailure::Missing("x"), ErrorKind::Missing),
-            (
-                CurveFailure::PointOnCurveWhenMaximising { t: 0.25 },
-                ErrorKind::Failed,
-            ),
+            (CurveFailure::PointOnCurveWhenMaximising { t: 0.25 }, ErrorKind::Failed),
             (CurveFailure::SingleLinearCurve, ErrorKind::Failed),
             (CurveFailure::ZeroDirection("x"), ErrorKind::InvalidInput),
             (CurveFailure::ZeroTangent { t: 0.25 }, ErrorKind::Failed),
@@ -1311,11 +1190,7 @@ mod tests {
         ];
         for (failure, code) in cases {
             let typed = SolidError::curve("curve::op", failure);
-            let before = SolidError::Upstream {
-                operation: "curve::op",
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: "curve::op", code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -1324,28 +1199,17 @@ mod tests {
             assert_eq!(typed.entity(), before.entity(), "{failure:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled()
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
             assert!(failure.replaces_upstream_status());
             assert_eq!(typed.curve_failure(), Some(&failure));
         }
+        assert_eq!(SolidError::curve("curve::op", CurveFailure::Missing("the curve's cache")).to_string(), "curve::op: the curve's cache is missing");
         assert_eq!(
-            SolidError::curve("curve::op", CurveFailure::Missing("the curve's cache")).to_string(),
-            "curve::op: the curve's cache is missing"
-        );
-        assert_eq!(
-            SolidError::curve(
-                "curve::op",
-                CurveFailure::Failed("the scale is not uniform")
-            )
-            .to_string(),
+            SolidError::curve("curve::op", CurveFailure::Failed("the scale is not uniform")).to_string(),
             "curve::op: the scale is not uniform"
         );
         assert_eq!(
-            SolidError::curve("curve::op", CurveFailure::ZeroDirection("the direction"))
-                .to_string(),
+            SolidError::curve("curve::op", CurveFailure::ZeroDirection("the direction")).to_string(),
             "curve::op: the direction is the zero vector"
         );
         assert_eq!(SolidError::sm_err("curve::op").curve_failure(), None);
@@ -1355,16 +1219,8 @@ mod tests {
     /// the status and kind of the bare status it replaced.
     #[test]
     fn a_stage_failure_is_a_defect_and_a_typed_cause_keeps_its_status() {
-        super::super::tests::assert_stage_failure(
-            &stage_failed("curve::op", SM_ERR_NULL_POINTER),
-            "curve::op",
-            SM_ERR_NULL_POINTER,
-        );
-        super::super::tests::assert_stage_failure(
-            &stage_failed("curve::op", SM_ERR),
-            "curve::op",
-            SM_ERR,
-        );
+        super::super::tests::assert_stage_failure(&stage_failed("curve::op", SM_ERR_NULL_POINTER), "curve::op", SM_ERR_NULL_POINTER);
+        super::super::tests::assert_stage_failure(&stage_failed("curve::op", SM_ERR), "curve::op", SM_ERR);
         for cause in [
             CurveFailure::SingleLinearCurve,
             CurveFailure::InfiniteTangent { t: 0.25 },
@@ -1395,9 +1251,7 @@ mod tests {
             SM_ERR,
             &format!("curve::op: stage_failed: {why}"),
         );
-        let missing = Failure::new("curve::op", defect)
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error();
+        let missing = Failure::new("curve::op", defect).with_status(SM_ERR_NULL_POINTER).into_error();
         super::super::tests::assert_defect(
             &missing,
             &stage_failed("curve::op", SM_ERR_NULL_POINTER),
@@ -1416,19 +1270,11 @@ mod tests {
     fn a_length_bracket_refusal_reports_as_before() {
         let refusals = [
             (
-                CurveFailure::LengthBelowFloor {
-                    asked: 1e-12,
-                    floor: 1e-10,
-                    pieces: 8,
-                },
+                CurveFailure::LengthBelowFloor { asked: 1e-12, floor: 1e-10, pieces: 8 },
                 "curve::length_bound: a length bracket 1e-12 wide was asked, below the 1e-10 its rounding over 8 pieces allows",
             ),
             (
-                CurveFailure::LengthPastPieceCap {
-                    asked: 1e-9,
-                    reached: 1e-6,
-                    pieces: 4096,
-                },
+                CurveFailure::LengthPastPieceCap { asked: 1e-9, reached: 1e-6, pieces: 4096 },
                 "curve::length_bound: a length bracket 1e-9 wide was asked; at its cap of 4096 pieces it is 1e-6 wide",
             ),
         ];
@@ -1454,340 +1300,69 @@ mod tests {
     fn the_named_causes_keep_their_sites_statuses() {
         use crate::geom::vector3d::Vec3;
         let cases = [
-            (
-                CurveFailure::TooManyDerivatives { asked: 4, most: 3 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::NonUniformScale {
-                    scale: Vec3::new(1.0, 2.0, 1.0),
-                },
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                CurveFailure::BaseCurveNotOwned {
-                    edit: CurveEdit::Trim,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::NoEvaluationOfItsOwn,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                CurveFailure::CornerByCurveExtension,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                CurveFailure::SamePointToleranceNotPositive { tolerance: 0.0 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::LineDistanceNotAboveTolerance {
-                    distance: 0.5,
-                    tolerance: 1.0,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::MidTangentOffChord { at: 0.0 },
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                CurveFailure::BreaksNotCurrent,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::KnotPastBreaks { knot: 2.0 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::ContinuityUndefined { at: 0.5 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::ProjectionVectorZero,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::AuxiliaryVectorZero,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::AuxiliaryAlongProjection,
-                SM_ERR_INVALID_INPUT,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::StartsApart {
-                    gap: 1.0,
-                    tolerance: 0.1,
-                },
-                SM_ERR,
-                ErrorKind::NotWithinTolerance,
-            ),
-            (
-                CurveFailure::EndsApart {
-                    gap: 1.0,
-                    tolerance: 0.1,
-                },
-                SM_ERR,
-                ErrorKind::NotWithinTolerance,
-            ),
-            (
-                CurveFailure::OffsetDirectionUnknown { direction: 4 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
+            (CurveFailure::TooManyDerivatives { asked: 4, most: 3 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::NonUniformScale { scale: Vec3::new(1.0, 2.0, 1.0) }, SM_ERR, ErrorKind::Unsupported),
+            (CurveFailure::BaseCurveNotOwned { edit: CurveEdit::Trim }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::NoEvaluationOfItsOwn, SM_ERR, ErrorKind::Unsupported),
+            (CurveFailure::CornerByCurveExtension, SM_ERR, ErrorKind::Unsupported),
+            (CurveFailure::SamePointToleranceNotPositive { tolerance: 0.0 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::LineDistanceNotAboveTolerance { distance: 0.5, tolerance: 1.0 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::MidTangentOffChord { at: 0.0 }, SM_ERR, ErrorKind::Degenerate),
+            (CurveFailure::BreaksNotCurrent, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::KnotPastBreaks { knot: 2.0 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::ContinuityUndefined { at: 0.5 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::ProjectionVectorZero, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::AuxiliaryVectorZero, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::AuxiliaryAlongProjection, SM_ERR_INVALID_INPUT, ErrorKind::InvalidInput),
+            (CurveFailure::StartsApart { gap: 1.0, tolerance: 0.1 }, SM_ERR, ErrorKind::NotWithinTolerance),
+            (CurveFailure::EndsApart { gap: 1.0, tolerance: 0.1 }, SM_ERR, ErrorKind::NotWithinTolerance),
+            (CurveFailure::OffsetDirectionUnknown { direction: 4 }, SM_ERR, ErrorKind::InvalidInput),
             (CurveFailure::NoOffsetCurve, SM_ERR, ErrorKind::Degenerate),
             (CurveFailure::NoSpans, SM_ERR, ErrorKind::Degenerate),
-            (
-                CurveFailure::TooFewKnots { knots: 1 },
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                CurveFailure::SpanNotBSpline,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::ControlPolygonTooShort { points: 1 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::AngleOutsideArc {
-                    angle_deg: 100.0,
-                    start_deg: 0.0,
-                    end_deg: 90.0,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::AngleHasNoNurbParameter { angle_deg: 45.0 },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                CurveFailure::FastDropUnavailable {
-                    reason: FastDropBlock::NotACircle,
-                },
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                CurveFailure::ZeroScale { scale: 0.0 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
+            (CurveFailure::TooFewKnots { knots: 1 }, SM_ERR, ErrorKind::Degenerate),
+            (CurveFailure::SpanNotBSpline, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::ControlPolygonTooShort { points: 1 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::AngleOutsideArc { angle_deg: 100.0, start_deg: 0.0, end_deg: 90.0 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::AngleHasNoNurbParameter { angle_deg: 45.0 }, SM_ERR, ErrorKind::Failed),
+            (CurveFailure::FastDropUnavailable { reason: FastDropBlock::NotACircle }, SM_ERR, ErrorKind::Unsupported),
+            (CurveFailure::ZeroScale { scale: 0.0 }, SM_ERR, ErrorKind::InvalidInput),
             (CurveFailure::PlacementNotSet, SM_ERR, ErrorKind::Failed),
             (CurveFailure::NurbNotTransformed, SM_ERR, ErrorKind::Failed),
-            (
-                CurveFailure::EllipseWithoutNurb,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                CurveFailure::EndKnotsNotClamped,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                CurveFailure::PolarConversionNotSetUp,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::RadiusNotPositive { radius: 0.0 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::OffsetRadiusNegative {
-                    offset_radius: -0.5,
-                    tolerance: 1e-4,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
+            (CurveFailure::EllipseWithoutNurb, SM_ERR, ErrorKind::Degenerate),
+            (CurveFailure::EndKnotsNotClamped, SM_ERR, ErrorKind::Unsupported),
+            (CurveFailure::PolarConversionNotSetUp, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (CurveFailure::RadiusNotPositive { radius: 0.0 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::OffsetRadiusNegative { offset_radius: -0.5, tolerance: 1e-4 }, SM_ERR, ErrorKind::InvalidInput),
             (CurveFailure::JoinOtherKind, SM_ERR, ErrorKind::Unsupported),
-            (
-                CurveFailure::JoinMismatch {
-                    check: JoinCheck::Centre,
-                    off: 1.0,
-                    tolerance: 1e-6,
-                },
-                SM_ERR,
-                ErrorKind::NotWithinTolerance,
-            ),
-            (
-                CurveFailure::JoinOtherNotStraight { tolerance: 1e-6 },
-                SM_ERR,
-                ErrorKind::NotWithinTolerance,
-            ),
-            (
-                CurveFailure::OffsetWithoutBase,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::NoOffsetDirection { t: 0.5 },
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                CurveFailure::IntervalOutsideBase,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::RangeSolutionVariables { variables: 3 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::SolutionWithoutCurve { object: 1 },
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::TooFewBreakpoints { given: 1 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::SubdivisionCap { limit: 8192 },
-                SM_ERR,
-                ErrorKind::NotWithinTolerance,
-            ),
-            (
-                CurveFailure::IntervalNotSplittable { lo: 0.5, hi: 0.5 },
-                SM_ERR,
-                ErrorKind::NotWithinTolerance,
-            ),
-            (
-                CurveFailure::CurveNodeWithoutData,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::CurveNodeWithoutChild,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::CacheNotBuilt,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Failed,
-            ),
-            (
-                CurveFailure::CacheTypeNotCurve,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::TargetDistanceMissing,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::PropertyOptionMissing {
-                    option: PropertyOption::Vectors,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::SecondCurveNotOnSurface,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::NoEvaluationSlots,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::SplitOutsideInterval {
-                    split: 2.0,
-                    start: 0.0,
-                    end: 1.0,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::SplitAtEnd {
-                    split: 1.0,
-                    end: 1.0,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::UnknownCurveType { curve_type: 99 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::StackTooShort { values: 6 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::PieceNotContinuous {
-                    knot_gap: 0.5,
-                    point_gap: 0.0,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                CurveFailure::BaseCurveMethod {
-                    method: BaseCurveMethod::Trim,
-                },
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                CurveFailure::ParameterGuessCap { limit: 1000 },
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
+            (CurveFailure::JoinMismatch { check: JoinCheck::Centre, off: 1.0, tolerance: 1e-6 }, SM_ERR, ErrorKind::NotWithinTolerance),
+            (CurveFailure::JoinOtherNotStraight { tolerance: 1e-6 }, SM_ERR, ErrorKind::NotWithinTolerance),
+            (CurveFailure::OffsetWithoutBase, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (CurveFailure::NoOffsetDirection { t: 0.5 }, SM_ERR, ErrorKind::Degenerate),
+            (CurveFailure::IntervalOutsideBase, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::RangeSolutionVariables { variables: 3 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::SolutionWithoutCurve { object: 1 }, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (CurveFailure::TooFewBreakpoints { given: 1 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::SubdivisionCap { limit: 8192 }, SM_ERR, ErrorKind::NotWithinTolerance),
+            (CurveFailure::IntervalNotSplittable { lo: 0.5, hi: 0.5 }, SM_ERR, ErrorKind::NotWithinTolerance),
+            (CurveFailure::CurveNodeWithoutData, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (CurveFailure::CurveNodeWithoutChild, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (CurveFailure::CacheNotBuilt, SM_ERR_NULL_POINTER, ErrorKind::Failed),
+            (CurveFailure::CacheTypeNotCurve, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::TargetDistanceMissing, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (CurveFailure::PropertyOptionMissing { option: PropertyOption::Vectors }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::SecondCurveNotOnSurface, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::NoEvaluationSlots, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::SplitOutsideInterval { split: 2.0, start: 0.0, end: 1.0 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::SplitAtEnd { split: 1.0, end: 1.0 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::UnknownCurveType { curve_type: 99 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::StackTooShort { values: 6 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::PieceNotContinuous { knot_gap: 0.5, point_gap: 0.0 }, SM_ERR, ErrorKind::InvalidInput),
+            (CurveFailure::BaseCurveMethod { method: BaseCurveMethod::Trim }, SM_ERR, ErrorKind::Unsupported),
+            (CurveFailure::ParameterGuessCap { limit: 1000 }, SM_ERR, ErrorKind::Unsupported),
             (CurveFailure::LocalSolveFailed, SM_ERR, ErrorKind::Failed),
-            (
-                CurveFailure::RootNotEvaluated { t: 0.5 },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                CurveFailure::FunctionUndefined {
-                    t: 0.5,
-                    why: FunctionGap::NoCurvature,
-                },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
-            (
-                CurveFailure::NoPropertyFunction,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
+            (CurveFailure::RootNotEvaluated { t: 0.5 }, SM_ERR, ErrorKind::Failed),
+            (CurveFailure::FunctionUndefined { t: 0.5, why: FunctionGap::NoCurvature }, SM_ERR, ErrorKind::Failed),
+            (CurveFailure::NoPropertyFunction, SM_ERR, ErrorKind::Unsupported),
             (CurveFailure::TargetDidNotDrop, SM_ERR, ErrorKind::NotFound),
             (CurveFailure::CornerOnViewAxis, SM_ERR, ErrorKind::Failed),
         ];
@@ -1802,21 +1377,11 @@ mod tests {
             assert_eq!(e.curve_failure(), Some(&cause));
         }
         assert_eq!(
-            SolidError::curve(
-                "curve::op",
-                CurveFailure::BaseCurveNotOwned {
-                    edit: CurveEdit::Reparametrise
-                }
-            )
-            .to_string(),
+            SolidError::curve("curve::op", CurveFailure::BaseCurveNotOwned { edit: CurveEdit::Reparametrise }).to_string(),
             "curve::op: the curve does not own its base curve, so it cannot be reparametrised"
         );
         assert_eq!(
-            SolidError::curve(
-                "curve::op",
-                CurveFailure::TooManyDerivatives { asked: 4, most: 3 }
-            )
-            .to_string(),
+            SolidError::curve("curve::op", CurveFailure::TooManyDerivatives { asked: 4, most: 3 }).to_string(),
             "curve::op: 4 derivatives were asked, more than the 3 the routine evaluates"
         );
     }
@@ -1836,7 +1401,7 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_curve_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("CurveFailure", "Failed"),

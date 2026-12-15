@@ -148,29 +148,9 @@ fn controls(p: [Vec2; 10]) -> [[f64; 2]; 10] {
 fn seg(s: Seg2) -> ProfileSeg {
     match s {
         Seg2::Line { a, b } => ProfileSeg::Line { a: v2(a), b: v2(b) },
-        Seg2::Arc {
-            center,
-            radius,
-            start,
-            sweep,
-        } => ProfileSeg::Arc {
-            center: v2(center),
-            radius,
-            start,
-            sweep,
-        },
-        Seg2::Cubic { p0, p1, p2, p3 } => ProfileSeg::Cubic {
-            p0: v2(p0),
-            p1: v2(p1),
-            p2: v2(p2),
-            p3: v2(p3),
-        },
-        Seg2::Conic { a, apex, b, w } => ProfileSeg::Conic {
-            a: v2(a),
-            apex: v2(apex),
-            b: v2(b),
-            w,
-        },
+        Seg2::Arc { center, radius, start, sweep } => ProfileSeg::Arc { center: v2(center), radius, start, sweep },
+        Seg2::Cubic { p0, p1, p2, p3 } => ProfileSeg::Cubic { p0: v2(p0), p1: v2(p1), p2: v2(p2), p3: v2(p3) },
+        Seg2::Conic { a, apex, b, w } => ProfileSeg::Conic { a: v2(a), apex: v2(apex), b: v2(b), w },
         Seg2::Bezier { n, p } => ProfileSeg::Bezier { n, p: controls(p) },
     }
 }
@@ -178,17 +158,7 @@ fn seg(s: Seg2) -> ProfileSeg {
 fn kseg(s: ProfileSeg) -> KSeg {
     match s {
         ProfileSeg::Line { a, b } => KSeg::Line { a, b },
-        ProfileSeg::Arc {
-            center,
-            radius,
-            start,
-            sweep,
-        } => KSeg::Arc {
-            center,
-            radius,
-            start,
-            sweep,
-        },
+        ProfileSeg::Arc { center, radius, start, sweep } => KSeg::Arc { center, radius, start, sweep },
         ProfileSeg::Cubic { p0, p1, p2, p3 } => KSeg::Cubic { p0, p1, p2, p3 },
         ProfileSeg::Conic { a, apex, b, w } => KSeg::Conic { a, apex, b, w },
         ProfileSeg::Bezier { n, p } => KSeg::Bezier { n, p },
@@ -196,10 +166,7 @@ fn kseg(s: ProfileSeg) -> KSeg {
 }
 
 fn map_end(e: revolve_plane::Extremum) -> Extremum {
-    Extremum {
-        radians: e.radians,
-        start_positive: e.start_positive,
-    }
+    Extremum { radians: e.radians, start_positive: e.start_positive }
 }
 
 fn map_fallback(f: revolve_plane::Fallback) -> Fallback {
@@ -213,12 +180,7 @@ fn map_fallback(f: revolve_plane::Fallback) -> Fallback {
 
 fn map_decision(d: revolve_plane::SweepToPlane) -> SweepToPlane {
     match d {
-        revolve_plane::SweepToPlane::ThroughAxis { attempts, fallback } => {
-            SweepToPlane::ThroughAxis {
-                attempts,
-                fallback: map_fallback(fallback),
-            }
-        }
+        revolve_plane::SweepToPlane::ThroughAxis { attempts, fallback } => SweepToPlane::ThroughAxis { attempts, fallback: map_fallback(fallback) },
         revolve_plane::SweepToPlane::Extremum(e) => SweepToPlane::Extremum(map_end(e)),
         revolve_plane::SweepToPlane::OnAxis => SweepToPlane::OnAxis,
         revolve_plane::SweepToPlane::ProfileInPlane => SweepToPlane::ProfileInPlane,
@@ -232,35 +194,14 @@ fn map_decision(d: revolve_plane::SweepToPlane) -> SweepToPlane {
 /// along `axis_dir`, first meets the plane through `target_origin` with unit normal
 /// `target_normal` (the kernel's [`revolve_plane::sweep_to_plane`]).
 #[must_use]
-pub fn sweep_to_plane(
-    sketch: &Plane,
-    axis_origin: Vec2,
-    axis_dir: Vec2,
-    region: &Region2,
-    target_origin: Vec3,
-    target_normal: Vec3,
-) -> SweepToPlane {
-    let segments: Vec<KSeg> = region
-        .outer
-        .segs
-        .iter()
-        .copied()
-        .map(seg)
-        .map(kseg)
-        .collect();
+pub fn sweep_to_plane(sketch: &Plane, axis_origin: Vec2, axis_dir: Vec2, region: &Region2, target_origin: Vec3, target_normal: Vec3) -> SweepToPlane {
+    let segments: Vec<KSeg> = region.outer.segs.iter().copied().map(seg).map(kseg).collect();
     map_decision(revolve_plane::sweep_to_plane(
-        revolve_plane::Frame {
-            origin: v3(sketch.origin),
-            axis_x: v3(sketch.x),
-            axis_y: v3(sketch.y),
-        },
+        revolve_plane::Frame { origin: v3(sketch.origin), axis_x: v3(sketch.x), axis_y: v3(sketch.y) },
         v2(axis_origin),
         v2(axis_dir),
         &segments,
-        revolve_plane::StopPlane {
-            origin: v3(target_origin),
-            normal: v3(target_normal),
-        },
+        revolve_plane::StopPlane { origin: v3(target_origin), normal: v3(target_normal) },
     ))
 }
 
@@ -276,12 +217,5 @@ pub fn sweep_end_cap_faces(
     positive: bool,
     tol: f64,
 ) -> bool {
-    revolve_plane::sweep_end_cap_faces(
-        cap_origin,
-        cap_normal,
-        plane_origin,
-        plane_normal,
-        positive,
-        tol,
-    )
+    revolve_plane::sweep_end_cap_faces(cap_origin, cap_normal, plane_origin, plane_normal, positive, tol)
 }

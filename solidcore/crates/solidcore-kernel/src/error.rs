@@ -127,10 +127,7 @@ pub mod topology;
 pub use solidcore_failure::{Bound, ErrorClass, ErrorKind, FailureCode, FitMeasure, Response};
 
 use crate::math::Point3;
-use crate::topology::{
-    BrepId, EdgeId, EdgeuseId, FaceId, FaceuseId, LoopId, LoopuseId, RegionId, ShellId, VertexId,
-    VertexuseId,
-};
+use crate::topology::{BrepId, EdgeId, EdgeuseId, FaceId, FaceuseId, LoopId, LoopuseId, RegionId, ShellId, VertexId, VertexuseId};
 
 /// Shorthand for `core::result::Result<T, SolidError>`.
 pub type Result<T, E = SolidError> = core::result::Result<T, E>;
@@ -141,12 +138,7 @@ pub type Result<T, E = SolidError> = core::result::Result<T, E>;
 pub fn ignored<T>(r: Result<T>) -> Result<Option<T>> {
     match r {
         Ok(v) => Ok(Some(v)),
-        Err(e)
-            if e.is_unported_or_cancelled()
-                || matches!(e, SolidError::PreparationRequired { .. }) =>
-        {
-            Err(e)
-        }
+        Err(e) if e.is_unported_or_cancelled() || matches!(e, SolidError::PreparationRequired { .. }) => Err(e),
         Err(_) => Ok(None),
     }
 }
@@ -250,7 +242,9 @@ pub enum SolidError {
         vertices: [u32; 3],
     },
     /// A zero-area triangle is needed to avoid creating a boundary edge.
-    #[error("mesh.reduce: invalid input: removing zero-area triangles would expose a boundary edge at input index {triangle} (zero-based), vertices {vertices:?}")]
+    #[error(
+        "mesh.reduce: invalid input: removing zero-area triangles would expose a boundary edge at input index {triangle} (zero-based), vertices {vertices:?}"
+    )]
     MeshReductionBoundarySeal {
         /// Zero-based index in the source's original triangle list.
         triangle: usize,
@@ -694,37 +688,25 @@ impl Site {
     /// A site at `edge`.
     #[must_use]
     pub fn edge(edge: TargetEdge) -> Self {
-        Self {
-            edge: Some(edge),
-            ..Self::default()
-        }
+        Self { edge: Some(edge), ..Self::default() }
     }
 
     /// A site at `face`.
     #[must_use]
     pub fn face(face: TargetFace) -> Self {
-        Self {
-            face: Some(face),
-            ..Self::default()
-        }
+        Self { face: Some(face), ..Self::default() }
     }
 
     /// A site at `vertex`.
     #[must_use]
     pub fn vertex(vertex: TargetVertex) -> Self {
-        Self {
-            vertex: Some(vertex),
-            ..Self::default()
-        }
+        Self { vertex: Some(vertex), ..Self::default() }
     }
 
     /// A site at the point `at`.
     #[must_use]
     pub fn point(at: Point3) -> Self {
-        Self {
-            at: Some(at),
-            ..Self::default()
-        }
+        Self { at: Some(at), ..Self::default() }
     }
 
     /// True when the site names nothing.
@@ -736,12 +718,7 @@ impl Site {
     /// This site with its empty slots filled from `other`: a slot already set is kept.
     #[must_use]
     pub fn or(self, other: Self) -> Self {
-        Self {
-            edge: self.edge.or(other.edge),
-            face: self.face.or(other.face),
-            vertex: self.vertex.or(other.vertex),
-            at: self.at.or(other.at),
-        }
+        Self { edge: self.edge.or(other.edge), face: self.face.or(other.face), vertex: self.vertex.or(other.vertex), at: self.at.or(other.at) }
     }
 }
 
@@ -1002,12 +979,7 @@ impl core::fmt::Display for Failure {
             write!(f, " at {}", self.site)?;
         }
         if let Some(fit) = self.fit {
-            write!(
-                f,
-                "; the {} that builds is {}",
-                fit.measure.name(),
-                fit.size
-            )?;
+            write!(f, "; the {} that builds is {}", fit.measure.name(), fit.size)?;
         } else if let Some(measure) = self.none_builds {
             // worded as when a fit of 0 said it
             write!(f, "; the {} that builds is 0", measure.name())?;
@@ -1025,9 +997,7 @@ impl core::fmt::Display for Failure {
 impl std::error::Error for Failure {
     /// The error of the stage this failure comes from ([`Failure::cause`]).
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.cause
-            .as_ref()
-            .map(|c| c as &(dyn std::error::Error + 'static))
+        self.cause.as_ref().map(|c| c as &(dyn std::error::Error + 'static))
     }
 }
 
@@ -1150,9 +1120,7 @@ impl Reason {
     /// comparison detail).
     pub(crate) fn comparison_status(&self) -> i32 {
         match self {
-            Self::Failed(_) | Self::FootPastDomainEnd { .. } | Self::EdgeOffItsFaces { .. } => {
-                SM_ERR
-            }
+            Self::Failed(_) | Self::FootPastDomainEnd { .. } | Self::EdgeOffItsFaces { .. } => SM_ERR,
             Self::Offset(o) => o.comparison_status(),
             Self::Nurbs(n) => n.comparison_status(),
             Self::Boolean(b) => b.comparison_status(),
@@ -1214,11 +1182,7 @@ impl core::fmt::Display for Reason {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Failed(what) => f.write_str(what),
-            Self::EdgeOffItsFaces {
-                gap,
-                bound,
-                tolerance,
-            } => write!(
+            Self::EdgeOffItsFaces { gap, bound, tolerance } => write!(
                 f,
                 "an intersection edge continued {gap:e} to its vertex would lie up to {bound:e} off its faces, past their tolerance {tolerance:e}"
             ),
@@ -1242,12 +1206,7 @@ impl core::fmt::Display for Reason {
             Self::Fill(w) => w.fmt(f),
             Self::Teeth(t) => t.fmt(f),
             Self::Threads(t) => t.fmt(f),
-            Self::FootPastDomainEnd {
-                support,
-                s,
-                uv,
-                domain,
-            } => write!(
+            Self::FootPastDomainEnd { support, s, uv, domain } => write!(
                 f,
                 "a foot past its face's domain end: support {support} over the piece s in [{}, {}], its box u [{}, {}] v [{}, {}] past the net's domain u [{}, {}] v [{}, {}], in a direction its kind does not continue",
                 s[0], s[1], uv[0][0], uv[0][1], uv[1][0], uv[1][1], domain[0][0], domain[0][1], domain[1][0], domain[1][1]
@@ -1396,9 +1355,7 @@ pub const fn kind_of_status(status: i32) -> ErrorKind {
 /// The largest size (a distance) that works, as a refusal's message ends with it, when there
 /// is one.
 fn fmt_size(size: Option<f64>) -> String {
-    size.map_or_else(String::new, |s| {
-        format!("; the largest size that works is {s}")
-    })
+    size.map_or_else(String::new, |s| format!("; the largest size that works is {s}"))
 }
 
 impl SolidError {
@@ -1415,22 +1372,14 @@ impl SolidError {
     /// `return SE(SM_ERR)`).
     #[must_use]
     pub const fn sm_err(operation: &'static str) -> Self {
-        Self::Upstream {
-            operation,
-            code: SM_ERR,
-            entity: None,
-        }
+        Self::Upstream { operation, code: SM_ERR, entity: None }
     }
 
     /// [`SolidError::Upstream`] with code [`SM_ERR_NULL_POINTER`] and no entity
     /// (upstream `NER(ptr)` on a `NULL` pointer).
     #[must_use]
     pub const fn null_pointer(operation: &'static str) -> Self {
-        Self::Upstream {
-            operation,
-            code: SM_ERR_NULL_POINTER,
-            entity: None,
-        }
+        Self::Upstream { operation, code: SM_ERR_NULL_POINTER, entity: None }
     }
 
     /// Maps the error of a failed NLib call inside an `Sm*` method to `SM_ERR` (upstream
@@ -1441,10 +1390,7 @@ impl SolidError {
     #[cfg(test)]
     pub(crate) fn nl_ser(operation: &'static str) -> impl Fn(Self) -> Self {
         move |e| match e {
-            Self::Unported { .. }
-            | Self::Cancelled { .. }
-            | Self::OutOfFuel { .. }
-            | Self::PreparationRequired { .. } => e,
+            Self::Unported { .. } | Self::Cancelled { .. } | Self::OutOfFuel { .. } | Self::PreparationRequired { .. } => e,
             e if e.is_not_certified() => e,
             _ => Self::sm_err(operation),
         }
@@ -1483,10 +1429,9 @@ impl SolidError {
     #[must_use]
     pub const fn sm_status(&self) -> Option<i32> {
         match self {
-            Self::Upstream { code, .. }
-            | Self::FilletRefused { code, .. }
-            | Self::BlendRefused { code, .. }
-            | Self::RoundRefused { code, .. } => Some(*code),
+            Self::Upstream { code, .. } | Self::FilletRefused { code, .. } | Self::BlendRefused { code, .. } | Self::RoundRefused { code, .. } => {
+                Some(*code)
+            }
             Self::Failed(f) => Some(f.status),
             Self::InvalidInput { .. }
             | Self::MeshTopology { .. }
@@ -1520,11 +1465,7 @@ impl SolidError {
     #[must_use]
     pub const fn is_operation_failure(&self) -> bool {
         match self {
-            Self::Upstream { .. }
-            | Self::FilletRefused { .. }
-            | Self::BlendRefused { .. }
-            | Self::RoundRefused { .. }
-            | Self::Failed(_) => true,
+            Self::Upstream { .. } | Self::FilletRefused { .. } | Self::BlendRefused { .. } | Self::RoundRefused { .. } | Self::Failed(_) => true,
             Self::InvalidInput { .. }
             | Self::MeshTopology { .. }
             | Self::MeshReductionTriangleUncertain { .. }
@@ -1624,11 +1565,7 @@ impl SolidError {
     /// [`SolidError::is_failed_routine`]; the status is then [`SolidError::sm_status`]'s.
     #[must_use]
     pub fn upstream_status(&self) -> Option<i32> {
-        if self.is_failed_routine() {
-            self.sm_status()
-        } else {
-            None
-        }
+        if self.is_failed_routine() { self.sm_status() } else { None }
     }
 
     /// [`SolidError::Cancelled`]: cooperative cancellation observed in `operation`.
@@ -1663,13 +1600,8 @@ impl SolidError {
     /// ([`SolidError::is_drop_work_limit`]).
     #[must_use]
     pub fn is_unported_or_cancelled(&self) -> bool {
-        matches!(
-            self,
-            Self::Unported { .. }
-                | Self::Cancelled { .. }
-                | Self::OutOfFuel { .. }
-                | Self::FaceTrimsUnavailable { .. }
-        ) || self.is_not_certified()
+        matches!(self, Self::Unported { .. } | Self::Cancelled { .. } | Self::OutOfFuel { .. } | Self::FaceTrimsUnavailable { .. })
+            || self.is_not_certified()
             || self.is_edge_merge_overreach()
             || self.is_drop_work_limit()
     }
@@ -1687,10 +1619,7 @@ impl SolidError {
     /// cancellation on passes this on too: work given up never becomes another result.
     #[must_use]
     pub fn is_not_certified(&self) -> bool {
-        matches!(
-            self.blend_failure(),
-            Some(blend::BlendFailure::NotCertified { .. })
-        )
+        matches!(self.blend_failure(), Some(blend::BlendFailure::NotCertified { .. }))
     }
 
     /// [`SolidError::Unported`]: a call into `upstream` (a C++ symbol) of `unit`,
@@ -1729,9 +1658,7 @@ impl SolidError {
             Self::Degenerate { .. } => ErrorKind::Degenerate,
             Self::NotConverged { .. } => ErrorKind::NotConverged,
             // a region the kernel cannot classify, or a side it cannot extend: unsupported
-            Self::Unsupported { .. } | Self::UnsureRegion { .. } | Self::ExtendRefused { .. } => {
-                ErrorKind::Unsupported
-            }
+            Self::Unsupported { .. } | Self::UnsureRegion { .. } | Self::ExtendRefused { .. } => ErrorKind::Unsupported,
             Self::FaceTrimsUnavailable { .. } => ErrorKind::FaceTrimsUnavailable,
             // an error that carries only a status, and a blend refusal, whose status varies
             // with the site for one refusal (#21871)
@@ -1782,10 +1709,7 @@ impl SolidError {
     /// one, a blend phrase cause not counting ([`SolidError::is_defect`]).
     fn deciding(&self) -> Option<&Self> {
         std::iter::successors(Some(self), |e| e.cause())
-            .filter(|e| {
-                !e.blend_failure()
-                    .is_some_and(blend::BlendFailure::is_phrase)
-            })
+            .filter(|e| !e.blend_failure().is_some_and(blend::BlendFailure::is_phrase))
             .filter(|e| e.kind().is_defect() || e.kind().is_refusal())
             .last()
     }
@@ -1828,12 +1752,7 @@ impl SolidError {
     /// [`ErrorKind::code`], its [`SolidError::operation`] and its [`SolidError::class`].
     #[must_use]
     pub fn failure_code(&self, call: &'static str) -> FailureCode {
-        FailureCode {
-            call,
-            kind: self.kind().code(),
-            operation: self.operation(),
-            class: self.class(),
-        }
+        FailureCode { call, kind: self.kind().code(), operation: self.operation(), class: self.class() }
     }
 
     /// True when this error is a refusal a size that builds is the way out of
@@ -1900,9 +1819,7 @@ impl SolidError {
     /// because the caller cancelled, is no answer of the operation on its input.
     #[must_use]
     pub fn is_status_answer(&self) -> bool {
-        self.sm_status().is_some()
-            && !self.is_port_failure()
-            && !std::iter::successors(Some(self), |e| e.cause()).any(Self::is_cancelled)
+        self.sm_status().is_some() && !self.is_port_failure() && !std::iter::successors(Some(self), |e| e.cause()).any(Self::is_cancelled)
     }
 
     /// The failure in solidcore's terms, for a [`SolidError::Failed`].
@@ -1935,9 +1852,7 @@ impl SolidError {
     /// [`SolidError::Failed`] for a stage whose failure upstream reports as a generic
     /// `SER(SM_ERR)`: status [`SM_ERR`], keeping `cause`, the stage's error (#2511).
     pub fn failed_after(operation: &'static str, what: &'static str, cause: SolidError) -> Self {
-        Failure::new(operation, Reason::Failed(what))
-            .caused_by(cause)
-            .into_error()
+        Failure::new(operation, Reason::Failed(what)).caused_by(cause).into_error()
     }
 
     /// [`SolidError::Failed`] for a stage that failed, as the phrase says, with status
@@ -1958,9 +1873,7 @@ impl SolidError {
     /// keep it to check the phrase causes still on the wire.
     #[cfg(test)]
     pub(crate) fn entity_missing(operation: &'static str, what: &'static str) -> Self {
-        Failure::new(operation, Reason::Failed(what))
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error()
+        Failure::new(operation, Reason::Failed(what)).with_status(SM_ERR_NULL_POINTER).into_error()
     }
 
     /// The operation that produced this error (for [`SolidError::Unported`], the
@@ -1987,8 +1900,7 @@ impl SolidError {
             | Self::OutOfFuel { operation, .. } => operation,
             Self::Failed(f) => f.operation,
             Self::MeshTopology { .. } => "reconstruct mesh",
-            Self::MeshReductionTriangleUncertain { .. }
-            | Self::MeshReductionBoundarySeal { .. } => "mesh.reduce",
+            Self::MeshReductionTriangleUncertain { .. } | Self::MeshReductionBoundarySeal { .. } => "mesh.reduce",
             Self::Unported { upstream, .. } => upstream,
         }
     }
@@ -1997,13 +1909,11 @@ impl SolidError {
     #[must_use]
     pub fn entity(&self) -> Option<EntityRef> {
         match self {
-            Self::NotFound { entity, .. }
-            | Self::FaceTrimsUnavailable { entity, .. }
-            | Self::DefinitionNotCertified { face: entity, .. } => Some(*entity),
+            Self::NotFound { entity, .. } | Self::FaceTrimsUnavailable { entity, .. } | Self::DefinitionNotCertified { face: entity, .. } => {
+                Some(*entity)
+            }
             Self::UnsureRegion { region, .. } => Some(EntityRef::Region(*region)),
-            Self::Degenerate { entity, .. }
-            | Self::Upstream { entity, .. }
-            | Self::FilletRefused { entity, .. } => *entity,
+            Self::Degenerate { entity, .. } | Self::Upstream { entity, .. } | Self::FilletRefused { entity, .. } => *entity,
             Self::BlendRefused { refusal, .. } => Some(refusal.entity()),
             Self::Failed(f) => f.entity,
             Self::InvalidInput { .. }
@@ -2046,8 +1956,7 @@ pub fn upstream_status(error: &SolidError) -> Option<i32> {
 /// The operation of [`SolidError::NotConverged`] when a curve drop's trace stops after more
 /// spans shorter than its accuracy test's floor than would cover the curve at that length
 /// (not upstream, #30139). [`SolidError::is_drop_work_limit`] reads it.
-pub const OP_DROP_SHORT_SPANS: &str =
-    "intersect::surface_drop_lib::Surface::drop_curve_base::short_spans";
+pub const OP_DROP_SHORT_SPANS: &str = "intersect::surface_drop_lib::Surface::drop_curve_base::short_spans";
 
 #[cfg(test)]
 mod tests {
@@ -2057,13 +1966,7 @@ mod tests {
     /// helper, as a cancellation does.
     #[test]
     fn a_certificate_past_its_budget_passes_every_status_filter() {
-        let e = SolidError::blend(
-            "t",
-            blend::BlendFailure::NotCertified {
-                halvings: 1,
-                stations: 2,
-            },
-        );
+        let e = SolidError::blend("t", blend::BlendFailure::NotCertified { halvings: 1, stations: 2 });
         assert!(e.is_not_certified() && e.is_unported_or_cancelled());
         assert_eq!(ignored::<()>(Err(e.clone())), Err(e.clone()));
         assert_eq!(native_failure::<()>(Err(e.clone())), Err(e.clone()));
@@ -2092,13 +1995,7 @@ mod tests {
     /// refusal nor sized, with `status` for the goldens, read by the decisions that read a
     /// status as `twin` (the area's unreviewed failure of the same status) is, and worded
     /// `text`.
-    pub(in crate::error) fn assert_defect(
-        defect: &SolidError,
-        twin: &SolidError,
-        operation: &str,
-        status: i32,
-        text: &str,
-    ) {
+    pub(in crate::error) fn assert_defect(defect: &SolidError, twin: &SolidError, operation: &str, status: i32, text: &str) {
         let e = defect;
         assert_eq!(e.kind(), ErrorKind::StageFailed, "{e:?}");
         assert_eq!(e.kind().code(), 127, "{e:?}");
@@ -2124,15 +2021,9 @@ mod tests {
     {
         for (cause, kind) in cases {
             let reason: Reason = cause.clone().into();
-            assert_eq!(
-                kind_of_status(reason.comparison_status()),
-                *kind,
-                "{cause:?}: the kind of the status its sites record"
-            );
+            assert_eq!(kind_of_status(reason.comparison_status()), *kind, "{cause:?}: the kind of the status its sites record");
             for status in [SM_ERR, SM_ERR_INVALID_INPUT, SM_ERR_NULL_POINTER] {
-                let e = Failure::new("op", cause.clone())
-                    .with_status(status)
-                    .into_error();
+                let e = Failure::new("op", cause.clone()).with_status(status).into_error();
                 assert_eq!(e.kind(), *kind, "{cause:?} recorded with {status}");
                 assert_eq!(e.sm_status(), Some(status), "{cause:?}");
             }
@@ -2157,10 +2048,7 @@ mod tests {
         let native = [
             SolidError::sm_err("ray"),
             SolidError::invalid_input("ray", "native"),
-            SolidError::Degenerate {
-                operation: "ray",
-                entity: None,
-            },
+            SolidError::Degenerate { operation: "ray", entity: None },
             SolidError::nurbs("ray", nurbs::NurbsFailure::Numerical),
         ];
         for e in native {
@@ -2170,10 +2058,7 @@ mod tests {
             SolidError::unported("SmBrep::RayFire", "topology.brep_p2"),
             SolidError::PreparationRequired { operation: "ray" },
             SolidError::port_invariant("topology::brep_cache", "owner not in source B-rep"),
-            SolidError::NotFound {
-                operation: "ray",
-                entity: EntityRef::Face(FaceId::from_index(4)),
-            },
+            SolidError::NotFound { operation: "ray", entity: EntityRef::Face(FaceId::from_index(4)) },
         ];
         for e in internal {
             // `ignored` hid the last two as an ordinary failed call.
@@ -2186,15 +2071,9 @@ mod tests {
         let request = SolidError::PreparationRequired { operation: "ray" };
         assert!(!request.is_unported());
         assert_eq!(ignored::<()>(Err(request.clone())), Err(request.clone()));
-        assert_eq!(
-            ignore_status::<()>(Err(request.clone())),
-            Err(request.clone())
-        );
+        assert_eq!(ignore_status::<()>(Err(request.clone())), Err(request.clone()));
         assert_eq!(SolidError::nl_ser("native")(request.clone()), request);
-        assert_eq!(
-            SolidError::nurbs_routine("native")(request.clone()),
-            request
-        );
+        assert_eq!(SolidError::nurbs_routine("native")(request.clone()), request);
     }
 
     #[test]
@@ -2203,59 +2082,15 @@ mod tests {
         let cases = [
             (SolidError::sm_err("op"), Some(SM_ERR)),
             (SolidError::null_pointer("op"), Some(SM_ERR_NULL_POINTER)),
-            (
-                SolidError::Upstream {
-                    operation: "op",
-                    code: SM_ERR_INVALID_INPUT,
-                    entity: Some(EntityRef::Face(f)),
-                },
-                Some(1007),
-            ),
-            (
-                SolidError::Upstream {
-                    operation: "op",
-                    code: SM_ERR_WARNING,
-                    entity: None,
-                },
-                Some(1023),
-            ),
-            (
-                SolidError::nurbs("op", nurbs::NurbsFailure::Knots),
-                Some(SM_ERR),
-            ),
-            (
-                SolidError::nurbs("op", nurbs::NurbsFailure::NotConverged),
-                Some(SM_ERR),
-            ),
+            (SolidError::Upstream { operation: "op", code: SM_ERR_INVALID_INPUT, entity: Some(EntityRef::Face(f)) }, Some(1007)),
+            (SolidError::Upstream { operation: "op", code: SM_ERR_WARNING, entity: None }, Some(1023)),
+            (SolidError::nurbs("op", nurbs::NurbsFailure::Knots), Some(SM_ERR)),
+            (SolidError::nurbs("op", nurbs::NurbsFailure::NotConverged), Some(SM_ERR)),
             (SolidError::invalid_input("op", "bad"), None),
-            (
-                SolidError::NotFound {
-                    operation: "op",
-                    entity: EntityRef::Face(f),
-                },
-                None,
-            ),
-            (
-                SolidError::Degenerate {
-                    operation: "op",
-                    entity: None,
-                },
-                None,
-            ),
-            (
-                SolidError::NotConverged {
-                    operation: "op",
-                    iterations: 3,
-                },
-                None,
-            ),
-            (
-                SolidError::Unsupported {
-                    operation: "op",
-                    reason: "r",
-                },
-                None,
-            ),
+            (SolidError::NotFound { operation: "op", entity: EntityRef::Face(f) }, None),
+            (SolidError::Degenerate { operation: "op", entity: None }, None),
+            (SolidError::NotConverged { operation: "op", iterations: 3 }, None),
+            (SolidError::Unsupported { operation: "op", reason: "r" }, None),
             (SolidError::port_invariant("op", "owner"), None),
             (SolidError::PreparationRequired { operation: "op" }, None),
             (SolidError::unported("SmX::Y", "geom.x"), None),
@@ -2267,21 +2102,14 @@ mod tests {
 
     #[test]
     fn port_invariant_display_and_accessors() {
-        let e =
-            SolidError::port_invariant("topology::brep_cache", "edge owner is not in source B-rep");
-        assert_eq!(
-            e.to_string(),
-            "topology::brep_cache: port invariant: edge owner is not in source B-rep"
-        );
+        let e = SolidError::port_invariant("topology::brep_cache", "edge owner is not in source B-rep");
+        assert_eq!(e.to_string(), "topology::brep_cache: port invariant: edge owner is not in source B-rep");
         assert_eq!(e.operation(), "topology::brep_cache");
         assert_eq!(e.entity(), None);
         assert!(!e.is_unported());
         // an ignored upstream status swallows it as it did the `InvalidInput` it was
         assert_eq!(ignored::<()>(Err(e.clone())), Ok(None));
-        assert_eq!(
-            SolidError::nl_ser("native")(e.clone()),
-            SolidError::sm_err("native")
-        );
+        assert_eq!(SolidError::nl_ser("native")(e.clone()), SolidError::sm_err("native"));
         // a B-spline method keeps it as the cause of its own failure
         let wrapped = SolidError::nurbs_routine("native")(e.clone());
         assert_eq!(wrapped.sm_status(), Some(SM_ERR));
@@ -2291,10 +2119,7 @@ mod tests {
     fn walls_touch(face: Option<FaceId>) -> SolidError {
         Failure::new(
             "offset::offset_executive::crossing_loops::resolve_crossing_loops",
-            offset::OffsetFailure::WallsTouch {
-                face,
-                contact: offset::WallContact::RunAlong,
-            },
+            offset::OffsetFailure::WallsTouch { face, contact: offset::WallContact::RunAlong },
         )
         .into_error()
     }
@@ -2307,10 +2132,7 @@ mod tests {
         assert_eq!(e.kind().code(), 201);
         assert_eq!(e.kind().name(), "offset_walls_touch");
         assert_eq!(e.entity(), Some(EntityRef::Face(FaceId::from_index(3))));
-        assert_eq!(
-            e.operation(),
-            "offset::offset_executive::crossing_loops::resolve_crossing_loops"
-        );
+        assert_eq!(e.operation(), "offset::offset_executive::crossing_loops::resolve_crossing_loops");
         assert_eq!(
             e.to_string(),
             "offset::offset_executive::crossing_loops::resolve_crossing_loops: the loops of the \
@@ -2335,13 +2157,8 @@ mod tests {
     fn a_failure_shows_the_refusal_of_the_retry_after_it_without_taking_its_class() {
         let first = walls_touch(Some(FaceId::from_index(3)));
         let retry = walls_touch(Some(FaceId::from_index(5)));
-        let e = first
-            .clone()
-            .with_retry("with the seams turned clear", retry.clone());
-        assert_eq!(
-            e.to_string(),
-            format!("{first}; with the seams turned clear: {retry}")
-        );
+        let e = first.clone().with_retry("with the seams turned clear", retry.clone());
+        assert_eq!(e.to_string(), format!("{first}; with the seams turned clear: {retry}"));
         // what failed stays the first failure's: its class, status, entity and causes
         assert_eq!(e.kind(), first.kind());
         assert_eq!(e.sm_status(), first.sm_status());
@@ -2349,20 +2166,10 @@ mod tests {
         assert_eq!(e.cause(), None);
         assert_eq!(e.root_cause(), &e);
         // a retry refused with the same message adds nothing
-        assert_eq!(
-            first
-                .clone()
-                .with_retry("with the seams turned clear", first.clone()),
-            first
-        );
+        assert_eq!(first.clone().with_retry("with the seams turned clear", first.clone()), first);
         // an error that is not a failure carries no retry
         let cancelled = SolidError::Cancelled { operation: "shell" };
-        assert_eq!(
-            cancelled
-                .clone()
-                .with_retry("with the seams turned clear", retry),
-            cancelled
-        );
+        assert_eq!(cancelled.clone().with_retry("with the seams turned clear", retry), cancelled);
     }
 
     #[test]
@@ -2386,8 +2193,7 @@ mod tests {
             )
         );
         // a described failure about an entity names it
-        let mut at = Failure::new("op", Reason::Failed("the section has no points"))
-            .at(EntityRef::Edge(EdgeId::from_index(12)));
+        let mut at = Failure::new("op", Reason::Failed("the section has no points")).at(EntityRef::Edge(EdgeId::from_index(12)));
         at.status = SM_ERR_NOT_CONVERGING;
         let at = at.into_error();
         assert_eq!(at.to_string(), "op: the section has no points (edge 12)");
@@ -2399,8 +2205,7 @@ mod tests {
 
     #[test]
     fn is_port_failure_follows_the_cause_chain() {
-        let unported =
-            SolidError::unported("topology::brep::p1::update_vertex_edge_intervals", "u");
+        let unported = SolidError::unported("topology::brep::p1::update_vertex_edge_intervals", "u");
         assert!(unported.is_port_failure());
         // a stage that failed because a call was not ported is not a failure of the
         // operation on its input, though the error on top is a generic one
@@ -2411,14 +2216,10 @@ mod tests {
         assert!(deeper.is_port_failure());
         assert_eq!(deeper.root_cause(), &unported);
         // a chain of ordinary failures is not one, and neither is a cancellation
-        let ordinary = SolidError::failed_after(
-            "outer",
-            "the operation failed",
-            SolidError::failed_after("op", "a stage failed", SolidError::sm_err("inner")),
-        );
+        let ordinary =
+            SolidError::failed_after("outer", "the operation failed", SolidError::failed_after("op", "a stage failed", SolidError::sm_err("inner")));
         assert!(!ordinary.is_port_failure());
-        let cancelled =
-            SolidError::failed_after("op", "a stage failed", SolidError::cancelled("c"));
+        let cancelled = SolidError::failed_after("op", "a stage failed", SolidError::cancelled("c"));
         assert!(!cancelled.is_port_failure());
         // the port-failure kinds on top still count
         assert!(SolidError::port_invariant("op", "broken").is_port_failure());
@@ -2432,29 +2233,17 @@ mod tests {
     /// classes is unclassed.
     #[test]
     fn an_errors_class_is_the_one_its_cause_chain_gives() {
-        let refusal = SolidError::blend(
-            "blend::op",
-            blend::BlendFailure::NoRoom(blend::NoRoomReason::BallDoesNotFit),
-        );
+        let refusal = SolidError::blend("blend::op", blend::BlendFailure::NoRoom(blend::NoRoomReason::BallDoesNotFit));
         let defect = SolidError::blend("blend::op", blend::BlendFailure::StageFailed);
         let unported = SolidError::unported("topology::callee", "u");
-        let stage =
-            |cause: &SolidError| SolidError::failed_after("op", "a stage failed", cause.clone());
+        let stage = |cause: &SolidError| SolidError::failed_after("op", "a stage failed", cause.clone());
         // a defect over a port failure: the port failure decides
-        let over_unported = Failure::new("blend::op", blend::BlendFailure::StageFailed)
-            .caused_by(unported.clone())
-            .into_error();
+        let over_unported = Failure::new("blend::op", blend::BlendFailure::StageFailed).caused_by(unported.clone()).into_error();
         assert!(over_unported.is_defect() && over_unported.is_port_failure());
         // the deepest classed error decides between a defect and a refusal
-        let defect_over_refusal = Failure::new("blend::op", blend::BlendFailure::StageFailed)
-            .caused_by(refusal.clone())
-            .into_error();
-        let refusal_over_defect = Failure::new(
-            "blend::op",
-            blend::BlendFailure::NoRoom(blend::NoRoomReason::BallDoesNotFit),
-        )
-        .caused_by(defect.clone())
-        .into_error();
+        let defect_over_refusal = Failure::new("blend::op", blend::BlendFailure::StageFailed).caused_by(refusal.clone()).into_error();
+        let refusal_over_defect =
+            Failure::new("blend::op", blend::BlendFailure::NoRoom(blend::NoRoomReason::BallDoesNotFit)).caused_by(defect.clone()).into_error();
         let cases = [
             (&defect_over_refusal, ErrorClass::Refusal, "refusal"),
             (&refusal_over_defect, ErrorClass::Defect, "defect"),
@@ -2465,57 +2254,20 @@ mod tests {
             (&unported, ErrorClass::PortFailure, "port_failure"),
             (&stage(&unported), ErrorClass::PortFailure, "port_failure"),
             (&over_unported, ErrorClass::PortFailure, "port_failure"),
-            (
-                &SolidError::port_invariant("op", "broken"),
-                ErrorClass::PortFailure,
-                "port_failure",
-            ),
-            (
-                &SolidError::PreparationRequired { operation: "op" },
-                ErrorClass::PortFailure,
-                "port_failure",
-            ),
-            (
-                &SolidError::sm_err("op"),
-                ErrorClass::Unclassed,
-                "unclassed",
-            ),
-            (
-                &stage(&SolidError::sm_err("op")),
-                ErrorClass::Unclassed,
-                "unclassed",
-            ),
-            (
-                &SolidError::invalid_input("op", "bad"),
-                ErrorClass::Unclassed,
-                "unclassed",
-            ),
-            (
-                &SolidError::cancelled("op"),
-                ErrorClass::Unclassed,
-                "unclassed",
-            ),
+            (&SolidError::port_invariant("op", "broken"), ErrorClass::PortFailure, "port_failure"),
+            (&SolidError::PreparationRequired { operation: "op" }, ErrorClass::PortFailure, "port_failure"),
+            (&SolidError::sm_err("op"), ErrorClass::Unclassed, "unclassed"),
+            (&stage(&SolidError::sm_err("op")), ErrorClass::Unclassed, "unclassed"),
+            (&SolidError::invalid_input("op", "bad"), ErrorClass::Unclassed, "unclassed"),
+            (&SolidError::cancelled("op"), ErrorClass::Unclassed, "unclassed"),
         ];
         for (e, class, name) in cases {
             assert_eq!(e.class(), class, "{e:?}");
             assert_eq!(class.name(), name);
             assert_eq!(class.to_string(), name);
             // the code of a call failing with it carries the same class, its kind and routine
-            assert_eq!(
-                e.failure_code("call"),
-                FailureCode {
-                    call: "call",
-                    kind: e.kind().code(),
-                    operation: e.operation(),
-                    class,
-                },
-                "{e:?}"
-            );
-            assert_eq!(
-                e.class() == ErrorClass::PortFailure,
-                e.is_port_failure(),
-                "{e:?}"
-            );
+            assert_eq!(e.failure_code("call"), FailureCode { call: "call", kind: e.kind().code(), operation: e.operation(), class }, "{e:?}");
+            assert_eq!(e.class() == ErrorClass::PortFailure, e.is_port_failure(), "{e:?}");
             if class != ErrorClass::PortFailure {
                 assert_eq!(e.class() == ErrorClass::Defect, e.is_defect(), "{e:?}");
                 assert_eq!(e.class() == ErrorClass::Refusal, e.is_refusal(), "{e:?}");
@@ -2553,11 +2305,7 @@ mod tests {
                 SM_ERR_NULL_POINTER,
             ),
             (
-                Failure::new(
-                    "boolean::merge::p4::manifold_boolean",
-                    BooleanFailure::SolidLeaks { face },
-                )
-                .into_error(),
+                Failure::new("boolean::merge::p4::manifold_boolean", BooleanFailure::SolidLeaks { face }).into_error(),
                 "boolean::merge::p4::manifold_boolean: the union deleted face 7 and the solid \
                  it bounded merged into the outside",
                 ErrorKind::Failed,
@@ -2626,10 +2374,7 @@ mod tests {
     #[test]
     fn a_tangent_continuation_end_offers_no_size() {
         let tangent = ErrorKind::TangentContinuationEnd;
-        let refused = SolidError::blend(
-            "blend::op",
-            blend::BlendFailure::NoRoom(blend::NoRoomReason::TangentContinuationEndUnsupported),
-        );
+        let refused = SolidError::blend("blend::op", blend::BlendFailure::NoRoom(blend::NoRoomReason::TangentContinuationEndUnsupported));
         assert_eq!(refused.kind(), tangent);
         assert!(refused.is_refusal() && !refused.sized());
         assert_eq!(refused.fit(), None);
@@ -2638,130 +2383,40 @@ mod tests {
     #[test]
     fn every_error_has_a_stable_kind() {
         let f = FaceId::from_index(1);
-        let up = |code| SolidError::Upstream {
-            operation: "op",
-            code,
-            entity: None,
-        };
+        let up = |code| SolidError::Upstream { operation: "op", code, entity: None };
         let cases = [
-            (
-                SolidError::invalid_input("op", "bad"),
-                ErrorKind::InvalidInput,
-                1,
-            ),
-            (
-                SolidError::NotFound {
-                    operation: "op",
-                    entity: EntityRef::Face(f),
-                },
-                ErrorKind::NotFound,
-                2,
-            ),
-            (
-                SolidError::Degenerate {
-                    operation: "op",
-                    entity: None,
-                },
-                ErrorKind::Degenerate,
-                3,
-            ),
-            (
-                SolidError::NotConverged {
-                    operation: "op",
-                    iterations: 3,
-                },
-                ErrorKind::NotConverged,
-                4,
-            ),
-            (
-                SolidError::Unsupported {
-                    operation: "op",
-                    reason: "r",
-                },
-                ErrorKind::Unsupported,
-                5,
-            ),
+            (SolidError::invalid_input("op", "bad"), ErrorKind::InvalidInput, 1),
+            (SolidError::NotFound { operation: "op", entity: EntityRef::Face(f) }, ErrorKind::NotFound, 2),
+            (SolidError::Degenerate { operation: "op", entity: None }, ErrorKind::Degenerate, 3),
+            (SolidError::NotConverged { operation: "op", iterations: 3 }, ErrorKind::NotConverged, 4),
+            (SolidError::Unsupported { operation: "op", reason: "r" }, ErrorKind::Unsupported, 5),
             (SolidError::sm_err("op"), ErrorKind::Failed, 6),
             (SolidError::null_pointer("op"), ErrorKind::Missing, 7),
             (up(SM_ERR_INVALID_INPUT), ErrorKind::InvalidInput, 1),
             (up(SM_ERR_OUTSIDE_OF_DOMAIN), ErrorKind::OutsideDomain, 8),
-            (
-                up(SM_ERR_NOT_WITHIN_TOLERANCE),
-                ErrorKind::NotWithinTolerance,
-                9,
-            ),
+            (up(SM_ERR_NOT_WITHIN_TOLERANCE), ErrorKind::NotWithinTolerance, 9),
             (up(SM_ERR_NOT_CONVERGING), ErrorKind::NotConverged, 4),
             (up(SM_ERR_BAD_INTERSECTIONS), ErrorKind::Failed, 6),
-            (
-                up(SM_ERR_OFFSET_WALLS_TOUCH),
-                ErrorKind::OffsetWallsTouch,
-                201,
-            ),
-            (
-                up(SM_ERR_OFFSET_EDGE_VANISHES),
-                ErrorKind::OffsetEdgeVanishes,
-                203,
-            ),
-            (
-                SolidError::nurbs("op", nurbs::NurbsFailure::Knots),
-                ErrorKind::Failed,
-                6,
-            ),
-            (
-                SolidError::nurbs("op", nurbs::NurbsFailure::NotConverged),
-                ErrorKind::NotConverged,
-                4,
-            ),
-            (
-                SolidError::port_invariant("op", "owner"),
-                ErrorKind::PortInvariant,
-                90,
-            ),
-            (
-                SolidError::unported("X::y", "geom.x"),
-                ErrorKind::Unported,
-                91,
-            ),
+            (up(SM_ERR_OFFSET_WALLS_TOUCH), ErrorKind::OffsetWallsTouch, 201),
+            (up(SM_ERR_OFFSET_EDGE_VANISHES), ErrorKind::OffsetEdgeVanishes, 203),
+            (SolidError::nurbs("op", nurbs::NurbsFailure::Knots), ErrorKind::Failed, 6),
+            (SolidError::nurbs("op", nurbs::NurbsFailure::NotConverged), ErrorKind::NotConverged, 4),
+            (SolidError::port_invariant("op", "owner"), ErrorKind::PortInvariant, 90),
+            (SolidError::unported("X::y", "geom.x"), ErrorKind::Unported, 91),
             (SolidError::cancelled("op"), ErrorKind::Cancelled, 92),
-            (
-                SolidError::OutOfFuel {
-                    operation: "op",
-                    spent: 11,
-                    limit: 10,
-                },
-                ErrorKind::OutOfFuel,
-                95,
-            ),
-            (
-                SolidError::PreparationRequired { operation: "op" },
-                ErrorKind::PreparationRequired,
-                93,
-            ),
-            (
-                SolidError::FaceTrimsUnavailable {
-                    operation: "op",
-                    entity: EntityRef::Face(f),
-                },
-                ErrorKind::FaceTrimsUnavailable,
-                94,
-            ),
+            (SolidError::OutOfFuel { operation: "op", spent: 11, limit: 10 }, ErrorKind::OutOfFuel, 95),
+            (SolidError::PreparationRequired { operation: "op" }, ErrorKind::PreparationRequired, 93),
+            (SolidError::FaceTrimsUnavailable { operation: "op", entity: EntityRef::Face(f) }, ErrorKind::FaceTrimsUnavailable, 94),
             (walls_touch(None), ErrorKind::OffsetWallsTouch, 201),
         ];
         for (e, kind, code) in cases {
             // #1452 in solidcore terms: only the 90s but a cancellation are port-side
-            assert_eq!(
-                e.is_port_failure(),
-                (90..=94).contains(&code) && kind != ErrorKind::Cancelled,
-                "{e:?}"
-            );
+            assert_eq!(e.is_port_failure(), (90..=94).contains(&code) && kind != ErrorKind::Cancelled, "{e:?}");
             assert_eq!(e.kind(), kind, "{e:?}");
             assert_eq!(kind.code(), code, "{e:?}");
             assert_eq!(kind.to_string(), kind.name());
         }
-        let edge = offset::OffsetFailure::EdgeVanishes {
-            edge: Some(EdgeId::from_index(7)),
-            face: None,
-        };
+        let edge = offset::OffsetFailure::EdgeVanishes { edge: Some(EdgeId::from_index(7)), face: None };
         let e = Failure::new("op", edge).into_error();
         assert!(e.is_offset_edge_vanishes());
         assert_eq!(e.entity(), Some(EntityRef::Edge(EdgeId::from_index(7))));
@@ -2776,155 +2431,38 @@ mod tests {
 
         // (failure, message, kind, the NL number difftest compares)
         let cases = [
+            (N::CurveDefinition, "the curve's control point, knot and degree counts do not agree", ErrorKind::Failed, 1),
+            (N::SurfaceDefinition, "the surface's control net, knot and degree counts do not agree", ErrorKind::Failed, 2),
+            (N::Degree, "the degree is not allowed here", ErrorKind::Failed, 3),
+            (N::DegreeTooHigh { given: 21, max: 16 }, "degree 21 is above the largest degree, 16", ErrorKind::Failed, 3),
+            (N::Knots, "the knot vector is not valid here", ErrorKind::Failed, 4),
+            (N::KnotsDecrease { index: 4 }, "the knot vector decreases at knot 4", ErrorKind::Failed, 4),
+            (N::Weight, "a weight is not valid here", ErrorKind::Failed, 5),
             (
-                N::CurveDefinition,
-                "the curve's control point, knot and degree counts do not agree",
-                ErrorKind::Failed,
-                1,
-            ),
-            (
-                N::SurfaceDefinition,
-                "the surface's control net, knot and degree counts do not agree",
-                ErrorKind::Failed,
-                2,
-            ),
-            (
-                N::Degree,
-                "the degree is not allowed here",
-                ErrorKind::Failed,
-                3,
-            ),
-            (
-                N::DegreeTooHigh { given: 21, max: 16 },
-                "degree 21 is above the largest degree, 16",
-                ErrorKind::Failed,
-                3,
-            ),
-            (
-                N::Knots,
-                "the knot vector is not valid here",
-                ErrorKind::Failed,
-                4,
-            ),
-            (
-                N::KnotsDecrease { index: 4 },
-                "the knot vector decreases at knot 4",
-                ErrorKind::Failed,
-                4,
-            ),
-            (
-                N::Weight,
-                "a weight is not valid here",
-                ErrorKind::Failed,
-                5,
-            ),
-            (
-                N::WeightOutOfRange {
-                    index: 1,
-                    weight: -2.0,
-                    min: 0.5,
-                    max: 8.0,
-                },
+                N::WeightOutOfRange { index: 1, weight: -2.0, min: 0.5, max: 8.0 },
                 "the weight of control point 1 is -2, outside [0.5, 8]",
                 ErrorKind::Failed,
                 5,
             ),
-            (
-                N::Parameter,
-                "a parameter is outside the domain",
-                ErrorKind::OutsideDomain,
-                6,
-            ),
-            (
-                N::ParameterOutside {
-                    parameter: 2.5,
-                    lo: 0.0,
-                    hi: 1.0,
-                },
-                "parameter 2.5 is outside the domain [0, 1]",
-                ErrorKind::OutsideDomain,
-                6,
-            ),
+            (N::Parameter, "a parameter is outside the domain", ErrorKind::OutsideDomain, 6),
+            (N::ParameterOutside { parameter: 2.5, lo: 0.0, hi: 1.0 }, "parameter 2.5 is outside the domain [0, 1]", ErrorKind::OutsideDomain, 6),
             (N::Index, "an index is out of range", ErrorKind::Failed, 7),
-            (
-                N::IndexOutOfRange { index: 9, len: 4 },
-                "index 9 is out of range for 4 items",
-                ErrorKind::Failed,
-                7,
-            ),
-            (
-                N::ZeroDerivative,
-                "a derivative is zero where a direction is needed",
-                ErrorKind::Failed,
-                8,
-            ),
-            (
-                N::Storage,
-                "a buffer supplied by the caller is too small",
-                ErrorKind::Failed,
-                9,
-            ),
-            (
-                N::Numerical,
-                "a numerical failure (a division by zero or overflow)",
-                ErrorKind::Failed,
-                11,
-            ),
-            (
-                N::NotConverged,
-                "the iteration did not converge",
-                ErrorKind::NotConverged,
-                12,
-            ),
-            (
-                N::CallFailed,
-                "a routine it calls rejected its arguments, or the direction is not handled",
-                ErrorKind::Failed,
-                13,
-            ),
-            (
-                N::Input,
-                "the input data is not valid",
-                ErrorKind::Failed,
-                14,
-            ),
-            (
-                N::Memory,
-                "the memory for the result cannot be allocated",
-                ErrorKind::Failed,
-                15,
-            ),
-            (
-                N::Singular,
-                "the system of equations is singular",
-                ErrorKind::Failed,
-                16,
-            ),
-            (
-                N::Geometry,
-                "the geometry does not allow the operation",
-                ErrorKind::Failed,
-                17,
-            ),
-            (
-                N::NoDerivativeRows,
-                "the output has no row for the point itself",
-                ErrorKind::Failed,
-                20,
-            ),
-            (
-                N::DerivativeOrder { given: 7, max: 4 },
-                "derivative order 7 is above the largest order, 4",
-                ErrorKind::Failed,
-                20,
-            ),
+            (N::IndexOutOfRange { index: 9, len: 4 }, "index 9 is out of range for 4 items", ErrorKind::Failed, 7),
+            (N::ZeroDerivative, "a derivative is zero where a direction is needed", ErrorKind::Failed, 8),
+            (N::Storage, "a buffer supplied by the caller is too small", ErrorKind::Failed, 9),
+            (N::Numerical, "a numerical failure (a division by zero or overflow)", ErrorKind::Failed, 11),
+            (N::NotConverged, "the iteration did not converge", ErrorKind::NotConverged, 12),
+            (N::CallFailed, "a routine it calls rejected its arguments, or the direction is not handled", ErrorKind::Failed, 13),
+            (N::Input, "the input data is not valid", ErrorKind::Failed, 14),
+            (N::Memory, "the memory for the result cannot be allocated", ErrorKind::Failed, 15),
+            (N::Singular, "the system of equations is singular", ErrorKind::Failed, 16),
+            (N::Geometry, "the geometry does not allow the operation", ErrorKind::Failed, 17),
+            (N::NoDerivativeRows, "the output has no row for the point itself", ErrorKind::Failed, 20),
+            (N::DerivativeOrder { given: 7, max: 4 }, "derivative order 7 is above the largest order, 4", ErrorKind::Failed, 20),
         ];
         for (failure, message, kind, number) in cases {
             let error = SolidError::nurbs("nurbs::knots::insert", failure);
-            assert_eq!(
-                error.to_string(),
-                format!("nurbs::knots::insert: {message}")
-            );
+            assert_eq!(error.to_string(), format!("nurbs::knots::insert: {message}"));
             assert_eq!(error.kind(), kind, "{error}");
             assert_eq!(error.operation(), "nurbs::knots::insert");
             assert_eq!(error.nurbs_failure(), Some(&failure));
@@ -2943,11 +2481,7 @@ mod tests {
         assert_eq!(nurbs::nlib_number(&SolidError::sm_err("op")), None);
         assert!(!SolidError::sm_err("op").is_nurbs_failure());
         // a NURBS failure collapsed to a generic one keeps the NURBS failure as the cause
-        let collapsed = SolidError::failed_after(
-            "op",
-            "a stage failed",
-            SolidError::nurbs("inner", N::Singular),
-        );
+        let collapsed = SolidError::failed_after("op", "a stage failed", SolidError::nurbs("inner", N::Singular));
         assert!(!collapsed.is_nurbs_failure());
         assert_eq!(collapsed.root_cause().nurbs_failure(), Some(&N::Singular));
     }
@@ -2958,56 +2492,13 @@ mod tests {
 
         // (failure, message, kind, the status the C++ method returns)
         let cases = [
-            (
-                B::RoutineFailed,
-                "a NURBS routine it calls failed",
-                ErrorKind::Failed,
-                SM_ERR,
-            ),
-            (
-                B::NoNurbsForm,
-                "it holds no NURBS form",
-                ErrorKind::Failed,
-                SM_ERR,
-            ),
-            (
-                B::Missing("the spine rail"),
-                "the spine rail is missing",
-                ErrorKind::Missing,
-                SM_ERR_NULL_POINTER,
-            ),
-            (
-                B::ZeroAxis,
-                "the axis direction is a zero vector",
-                ErrorKind::InvalidInput,
-                SM_ERR_INVALID_INPUT,
-            ),
-            (
-                B::DegreeOutside {
-                    given: 1,
-                    min: 2,
-                    max: 17,
-                },
-                "degree 1 is outside [2, 17]",
-                ErrorKind::Failed,
-                SM_ERR,
-            ),
-            (
-                B::ParameterOutside {
-                    parameter: 1.5,
-                    lo: 0.0,
-                    hi: 1.0,
-                },
-                "parameter 1.5 is outside the domain [0, 1]",
-                ErrorKind::Failed,
-                SM_ERR,
-            ),
-            (
-                B::Failed("the arcs have different radii"),
-                "the arcs have different radii",
-                ErrorKind::Failed,
-                SM_ERR,
-            ),
+            (B::RoutineFailed, "a NURBS routine it calls failed", ErrorKind::Failed, SM_ERR),
+            (B::NoNurbsForm, "it holds no NURBS form", ErrorKind::Failed, SM_ERR),
+            (B::Missing("the spine rail"), "the spine rail is missing", ErrorKind::Missing, SM_ERR_NULL_POINTER),
+            (B::ZeroAxis, "the axis direction is a zero vector", ErrorKind::InvalidInput, SM_ERR_INVALID_INPUT),
+            (B::DegreeOutside { given: 1, min: 2, max: 17 }, "degree 1 is outside [2, 17]", ErrorKind::Failed, SM_ERR),
+            (B::ParameterOutside { parameter: 1.5, lo: 0.0, hi: 1.0 }, "parameter 1.5 is outside the domain [0, 1]", ErrorKind::Failed, SM_ERR),
+            (B::Failed("the arcs have different radii"), "the arcs have different radii", ErrorKind::Failed, SM_ERR),
         ];
         for (failure, message, kind, status) in cases {
             let op = "nurbs::b_spline_surface::p2::BSplineSurface::create_sphere_from_arcs";
@@ -3016,11 +2507,7 @@ mod tests {
             assert_eq!(error.operation(), op);
             assert_eq!(error.nurbs_failure(), Some(&N::BSpline(failure)));
             // the same kind and statuses as the `Upstream` the method returned before
-            let before = SolidError::Upstream {
-                operation: op,
-                code: status,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: op, code: status, entity: None };
             assert_eq!(error.kind(), kind, "{error}");
             assert_eq!(error.kind(), before.kind(), "{error}");
             assert_eq!(error.sm_status(), before.sm_status(), "{error}");
@@ -3037,20 +2524,10 @@ mod tests {
             }
         }
         // only `Upstream` and the B-spline failures answer with an upstream status
-        assert_eq!(
-            SolidError::null_pointer("op").upstream_status(),
-            Some(SM_ERR_NULL_POINTER)
-        );
+        assert_eq!(SolidError::null_pointer("op").upstream_status(), Some(SM_ERR_NULL_POINTER));
         assert_eq!(SolidError::nurbs("op", N::Knots).upstream_status(), None);
-        assert_eq!(
-            SolidError::failed_after("op", "a stage failed", SolidError::sm_err("in"))
-                .upstream_status(),
-            None
-        );
-        assert_eq!(
-            SolidError::invalid_input("op", "bad").upstream_status(),
-            None
-        );
+        assert_eq!(SolidError::failed_after("op", "a stage failed", SolidError::sm_err("in")).upstream_status(), None);
+        assert_eq!(SolidError::invalid_input("op", "bad").upstream_status(), None);
     }
 
     /// A B-spline method whose NLib call fails keeps that failure as its cause, with the
@@ -3093,14 +2570,9 @@ mod tests {
 
         // the answers no upstream status stands for come through as they are
         let passed = [
-            SolidError::unported(
-                "SmBSplineCurve::DegreeReduction",
-                "nurbs.b_spline_curve_n_lib",
-            ),
+            SolidError::unported("SmBSplineCurve::DegreeReduction", "nurbs.b_spline_curve_n_lib"),
             SolidError::cancelled("nurbs::crv_approx::reduce_degree"),
-            SolidError::PreparationRequired {
-                operation: "nurbs::crv_approx::reduce_degree",
-            },
+            SolidError::PreparationRequired { operation: "nurbs::crv_approx::reduce_degree" },
         ];
         for p in passed {
             let out = wrap(p.clone());
@@ -3128,10 +2600,7 @@ mod tests {
     #[test]
     fn no_source_builds_an_nlib_error() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            let mut entries: Vec<_> = std::fs::read_dir(dir)
-                .expect("read_dir")
-                .map(|e| e.expect("entry").path())
-                .collect();
+            let mut entries: Vec<_> = std::fs::read_dir(dir).expect("read_dir").map(|e| e.expect("entry").path()).collect();
             entries.sort();
             for path in entries {
                 if path.is_dir() {
@@ -3148,19 +2617,10 @@ mod tests {
         assert!(files.iter().any(|p| p.ends_with("nurbs/crv_common.rs")));
         for path in files {
             // a checkout with CRLF line endings reads the same
-            let text = std::fs::read_to_string(&path)
-                .expect("read")
-                .replace("\r\n", "\n");
+            let text = std::fs::read_to_string(&path).expect("read").replace("\r\n", "\n");
             // this test's own needles sit in its test module
             let library = bare_scan::library_text(&text);
-            for needle in [
-                "SolidError::Nlib",
-                "Self::Nlib",
-                "Nlib {",
-                "NlibCode",
-                "SolidError::nlib(",
-                "fn nlib(",
-            ] {
+            for needle in ["SolidError::Nlib", "Self::Nlib", "Nlib {", "NlibCode", "SolidError::nlib(", "fn nlib("] {
                 assert!(!library.contains(needle), "{needle} in {path:?}");
             }
         }
@@ -3176,14 +2636,8 @@ mod tests {
         let offset = src.join("../../solidcore-offset/src");
         let library = |rel: &str| {
             let here = src.join(rel);
-            let path = if here.is_file() {
-                here
-            } else {
-                offset.join(rel)
-            };
-            let text = std::fs::read_to_string(path)
-                .expect("read")
-                .replace("\r\n", "\n");
+            let path = if here.is_file() { here } else { offset.join(rel) };
+            let text = std::fs::read_to_string(path).expect("read").replace("\r\n", "\n");
             bare_scan::library_code(&text)
         };
         for rel in [
@@ -3198,12 +2652,7 @@ mod tests {
             "nurbs/nurbs_crv.rs",
         ] {
             let text = library(rel);
-            for needle in [
-                "SolidError::sm_err(",
-                "SolidError::null_pointer(",
-                "SolidError::Upstream {",
-                "nl_ser(",
-            ] {
+            for needle in ["SolidError::sm_err(", "SolidError::null_pointer(", "SolidError::Upstream {", "nl_ser("] {
                 assert!(!text.contains(needle), "{needle} in {rel}");
             }
         }
@@ -3231,85 +2680,34 @@ mod tests {
 
         let (op, edge, face) = ("op", EdgeId::from_index(3), FaceId::from_index(4));
         let failures = [
-            SolidError::Upstream {
-                operation: op,
-                code: SM_ERR,
-                entity: None,
-            },
+            SolidError::Upstream { operation: op, code: SM_ERR, entity: None },
             SolidError::FilletRefused {
                 operation: op,
                 code: SM_ERR,
                 entity: Some(EntityRef::Edge(edge)),
                 reason: Some(NoRoomReason::RailLeavesFace),
-                fit: FitSize {
-                    size: 3.0,
-                    edge: Some(edge),
-                    kind: FitKind::Radius,
-                },
+                fit: FitSize { size: 3.0, edge: Some(edge), kind: FitKind::Radius },
             },
-            BlendRefusal::RoundTooSmall {
-                edge,
-                turn: 0.1,
-                tolerance: 1e-6,
-                smallest_radius: 1e-5,
-            }
-            .error(op, SM_ERR_INVALID_INPUT),
-            SolidError::RoundRefused {
-                operation: op,
-                code: SM_ERR,
-                refusal: RoundRefusal::LawRadiusUnusable {
-                    at: 2.0,
-                    radius: f64::INFINITY,
-                },
-            },
+            BlendRefusal::RoundTooSmall { edge, turn: 0.1, tolerance: 1e-6, smallest_radius: 1e-5 }.error(op, SM_ERR_INVALID_INPUT),
+            SolidError::RoundRefused { operation: op, code: SM_ERR, refusal: RoundRefusal::LawRadiusUnusable { at: 2.0, radius: f64::INFINITY } },
             Failure::new(op, offset::OffsetFailure::Failed("x")).into_error(),
             // an offset refusal that replaced no status
             Failure::new(op, offset::OffsetFailure::LaminaEdgeOtherSide).into_error(),
         ];
         let others = [
             SolidError::invalid_input(op, "x"),
-            SolidError::NotFound {
-                operation: op,
-                entity: EntityRef::Face(face),
-            },
-            SolidError::Degenerate {
-                operation: op,
-                entity: None,
-            },
-            SolidError::NotConverged {
-                operation: op,
-                iterations: 9,
-            },
-            SolidError::UnsureRegion {
-                operation: op,
-                region: RegionId::from_index(1),
-            },
-            SolidError::Unsupported {
-                operation: op,
-                reason: "x",
-            },
-            SolidError::FaceTrimsUnavailable {
-                operation: op,
-                entity: EntityRef::Face(face),
-            },
+            SolidError::NotFound { operation: op, entity: EntityRef::Face(face) },
+            SolidError::Degenerate { operation: op, entity: None },
+            SolidError::NotConverged { operation: op, iterations: 9 },
+            SolidError::UnsureRegion { operation: op, region: RegionId::from_index(1) },
+            SolidError::Unsupported { operation: op, reason: "x" },
+            SolidError::FaceTrimsUnavailable { operation: op, entity: EntityRef::Face(face) },
             SolidError::port_invariant(op, "owner"),
             SolidError::PreparationRequired { operation: op },
             SolidError::cancelled(op),
-            SolidError::OutOfFuel {
-                operation: op,
-                spent: 11,
-                limit: 10,
-            },
-            SolidError::ExtendRefused {
-                operation: op,
-                refusal: ExtendRefusal::WeightVanishes,
-                distance: Some(1.0),
-            },
-            SolidError::DefinitionNotCertified {
-                operation: op,
-                face: EntityRef::Face(face),
-                eps: 1e-9,
-            },
+            SolidError::OutOfFuel { operation: op, spent: 11, limit: 10 },
+            SolidError::ExtendRefused { operation: op, refusal: ExtendRefusal::WeightVanishes, distance: Some(1.0) },
+            SolidError::DefinitionNotCertified { operation: op, face: EntityRef::Face(face), eps: 1e-9 },
             SolidError::unported("X::y", "geom.x"),
         ];
         for e in &failures {
@@ -3337,11 +2735,7 @@ mod tests {
         let (op, edge, face) = ("op", EdgeId::from_index(3), FaceId::from_index(4));
         let failed = |reason: Reason| Failure::new(op, reason).into_error();
         let routines = [
-            SolidError::Upstream {
-                operation: op,
-                code: SM_ERR_INVALID_INPUT,
-                entity: None,
-            },
+            SolidError::Upstream { operation: op, code: SM_ERR_INVALID_INPUT, entity: None },
             failed(nurbs::NurbsFailure::BSpline(nurbs::BSplineFailure::ArcKindUnsupported).into()),
             failed(intersect::IntersectFailure::AbstractLocalSolver.into()),
             failed(primitive::PrimitiveFailure::AxisInsideFace.into()),
@@ -3364,27 +2758,10 @@ mod tests {
             failed(datum::DatumFailure::ParallelPlanes.into()),
             failed(develop::DevelopFailure::NotExactClass.into()),
             failed(fill::FillFailure::NoTouchingLine.into()),
-            failed(
-                teeth::TeethFailure::OutOfRange {
-                    what: "module",
-                    value: -1.0,
-                    above: 0.0,
-                    up_to: 100.0,
-                }
-                .into(),
-            ),
+            failed(teeth::TeethFailure::OutOfRange { what: "module", value: -1.0, above: 0.0, up_to: 100.0 }.into()),
             failed(threads::ThreadFailure::NotFinite { what: "diameter" }.into()),
-            failed(Reason::FootPastDomainEnd {
-                support: 0,
-                s: [0.0, 1.0],
-                uv: [[0.0, 1.0], [0.0, 1.0]],
-                domain: [[0.0, 0.5], [0.0, 1.0]],
-            }),
-            failed(Reason::EdgeOffItsFaces {
-                gap: 1e-3,
-                bound: 1e-4,
-                tolerance: 1e-6,
-            }),
+            failed(Reason::FootPastDomainEnd { support: 0, s: [0.0, 1.0], uv: [[0.0, 1.0], [0.0, 1.0]], domain: [[0.0, 0.5], [0.0, 1.0]] }),
+            failed(Reason::EdgeOffItsFaces { gap: 1e-3, bound: 1e-4, tolerance: 1e-6 }),
             failed(sweep::SweepFailure::LoftEndAngle { end: 0, angle: 2.0 }.into()),
             failed(curve::CurveFailure::OffsetCurveOutsideModel.into()),
             failed(offset::OffsetFailure::FacesApart { face }.into()),
@@ -3393,77 +2770,24 @@ mod tests {
                 code: SM_ERR,
                 entity: Some(EntityRef::Edge(edge)),
                 reason: None,
-                fit: FitSize {
-                    size: 3.0,
-                    edge: Some(edge),
-                    kind: FitKind::Radius,
-                },
+                fit: FitSize { size: 3.0, edge: Some(edge), kind: FitKind::Radius },
             },
-            BlendRefusal::RoundTooSmall {
-                edge,
-                turn: 0.1,
-                tolerance: 1e-6,
-                smallest_radius: 1e-5,
-            }
-            .error(op, SM_ERR_INVALID_INPUT),
-            SolidError::RoundRefused {
-                operation: op,
-                code: SM_ERR,
-                refusal: RoundRefusal::LawRadiusUnusable {
-                    at: 2.0,
-                    radius: f64::INFINITY,
-                },
-            },
+            BlendRefusal::RoundTooSmall { edge, turn: 0.1, tolerance: 1e-6, smallest_radius: 1e-5 }.error(op, SM_ERR_INVALID_INPUT),
+            SolidError::RoundRefused { operation: op, code: SM_ERR, refusal: RoundRefusal::LawRadiusUnusable { at: 2.0, radius: f64::INFINITY } },
             SolidError::invalid_input(op, "x"),
-            SolidError::MeshTopology {
-                open: 1,
-                nonmanifold: 0,
-                inconsistent: 0,
-                start: [0.0; 3],
-                end: [1.0, 0.0, 0.0],
-            },
-            SolidError::NotFound {
-                operation: op,
-                entity: EntityRef::Face(face),
-            },
-            SolidError::Degenerate {
-                operation: op,
-                entity: None,
-            },
-            SolidError::NotConverged {
-                operation: op,
-                iterations: 9,
-            },
-            SolidError::UnsureRegion {
-                operation: op,
-                region: RegionId::from_index(1),
-            },
-            SolidError::Unsupported {
-                operation: op,
-                reason: "x",
-            },
-            SolidError::FaceTrimsUnavailable {
-                operation: op,
-                entity: EntityRef::Face(face),
-            },
+            SolidError::MeshTopology { open: 1, nonmanifold: 0, inconsistent: 0, start: [0.0; 3], end: [1.0, 0.0, 0.0] },
+            SolidError::NotFound { operation: op, entity: EntityRef::Face(face) },
+            SolidError::Degenerate { operation: op, entity: None },
+            SolidError::NotConverged { operation: op, iterations: 9 },
+            SolidError::UnsureRegion { operation: op, region: RegionId::from_index(1) },
+            SolidError::Unsupported { operation: op, reason: "x" },
+            SolidError::FaceTrimsUnavailable { operation: op, entity: EntityRef::Face(face) },
             SolidError::port_invariant(op, "owner"),
             SolidError::PreparationRequired { operation: op },
             SolidError::cancelled(op),
-            SolidError::OutOfFuel {
-                operation: op,
-                spent: 11,
-                limit: 10,
-            },
-            SolidError::ExtendRefused {
-                operation: op,
-                refusal: ExtendRefusal::WeightVanishes,
-                distance: Some(1.0),
-            },
-            SolidError::DefinitionNotCertified {
-                operation: op,
-                face: EntityRef::Face(face),
-                eps: 1e-9,
-            },
+            SolidError::OutOfFuel { operation: op, spent: 11, limit: 10 },
+            SolidError::ExtendRefused { operation: op, refusal: ExtendRefusal::WeightVanishes, distance: Some(1.0) },
+            SolidError::DefinitionNotCertified { operation: op, face: EntityRef::Face(face), eps: 1e-9 },
             SolidError::unported("X::y", "geom.x"),
         ];
         for e in &routines {
@@ -3484,20 +2808,10 @@ mod tests {
     fn a_round_refusal_has_its_class_whatever_its_status() {
         use crate::blend::round_room::RoundRefusal;
 
-        let refusal = RoundRefusal::LawRadiusUnusable {
-            at: 2.0,
-            radius: f64::INFINITY,
-        };
-        assert_eq!(
-            crate::blend::round_room::refused("op", refusal.clone()).kind(),
-            ErrorKind::Failed
-        );
+        let refusal = RoundRefusal::LawRadiusUnusable { at: 2.0, radius: f64::INFINITY };
+        assert_eq!(crate::blend::round_room::refused("op", refusal.clone()).kind(), ErrorKind::Failed);
         for code in [SM_ERR, SM_ERR_INVALID_INPUT, SM_ERR_NULL_POINTER] {
-            let e = SolidError::RoundRefused {
-                operation: "op",
-                code,
-                refusal: refusal.clone(),
-            };
+            let e = SolidError::RoundRefused { operation: "op", code, refusal: refusal.clone() };
             assert_eq!(e.kind(), ErrorKind::Failed, "{code}");
             assert_eq!(e.sm_status(), Some(code));
         }
@@ -3507,12 +2821,7 @@ mod tests {
     fn offset_refusals_name_their_entities_and_statuses() {
         use offset::{LoopCrossing, OffsetFailure};
         let face = FaceId::from_index(4);
-        let folds = OffsetFailure::Folds {
-            face,
-            distance: -11.0,
-            largest: 10.0,
-            at: None,
-        };
+        let folds = OffsetFailure::Folds { face, distance: -11.0, largest: 10.0, at: None };
         assert_eq!(folds.comparison_status(), SM_ERR);
         assert_eq!(folds.kind(), ErrorKind::OffsetFolds);
         assert_eq!(folds.entity(), Some(EntityRef::Face(face)));
@@ -3521,10 +2830,7 @@ mod tests {
             "the offset of face 4 by -11 folds: the wall is thicker than a radius of curvature \
              of the face on that side (the largest wall that works is 10)"
         );
-        let cross = OffsetFailure::LoopsCross {
-            face: None,
-            crossing: LoopCrossing::ThreeAtOnePoint,
-        };
+        let cross = OffsetFailure::LoopsCross { face: None, crossing: LoopCrossing::ThreeAtOnePoint };
         assert_eq!(cross.comparison_status(), SM_ERR_BAD_INTERSECTIONS);
         assert_eq!(cross.entity(), None);
         assert_eq!(cross.on_face(face).entity(), Some(EntityRef::Face(face)));
@@ -3536,18 +2842,10 @@ mod tests {
         // a face already named, or an edge, is kept
         let other = FaceId::from_index(9);
         assert_eq!(cross.on_face(face).on_face(other), cross.on_face(face));
-        let edge = OffsetFailure::EdgeVanishes {
-            edge: Some(EdgeId::from_index(2)),
-            face: None,
-        };
+        let edge = OffsetFailure::EdgeVanishes { edge: Some(EdgeId::from_index(2)), face: None };
         assert_eq!(edge.on_face(face), edge);
         assert_eq!(
-            OffsetFailure::EdgeVanishes {
-                edge: None,
-                face: None
-            }
-            .on_face(face)
-            .to_string(),
+            OffsetFailure::EdgeVanishes { edge: None, face: None }.on_face(face).to_string(),
             "the offset moves a vertex of an edge of face 4 to or past the edge's other end: the \
              edge would vanish, a change of topology the offset does not make"
         );
@@ -3555,28 +2853,16 @@ mod tests {
 
     #[test]
     fn display_includes_operation_and_entity() {
-        let e = SolidError::NotFound {
-            operation: "topology::Brep::face",
-            entity: EntityRef::Face(FaceId::from_index(7)),
-        };
+        let e = SolidError::NotFound { operation: "topology::Brep::face", entity: EntityRef::Face(FaceId::from_index(7)) };
         assert_eq!(e.to_string(), "topology::Brep::face: face 7 not found");
         assert_eq!(e.operation(), "topology::Brep::face");
         assert_eq!(e.entity(), Some(EntityRef::Face(FaceId::from_index(7))));
 
-        let d = SolidError::Degenerate {
-            operation: "op",
-            entity: None,
-        };
+        let d = SolidError::Degenerate { operation: "op", entity: None };
         assert_eq!(d.to_string(), "op: degenerate geometry");
 
-        let u = SolidError::Unported {
-            upstream: "SmCurve::Evaluate",
-            unit: "geom.curve",
-        };
-        assert_eq!(
-            u.to_string(),
-            "unported: upstream `SmCurve::Evaluate` (unit geom.curve) is not ported yet"
-        );
+        let u = SolidError::Unported { upstream: "SmCurve::Evaluate", unit: "geom.curve" };
+        assert_eq!(u.to_string(), "unported: upstream `SmCurve::Evaluate` (unit geom.curve) is not ported yet");
         assert_eq!(u.operation(), "SmCurve::Evaluate");
         assert_eq!(u.entity(), None);
 
@@ -3587,10 +2873,7 @@ mod tests {
         assert_eq!(c.sm_status(), None);
         assert_eq!(c.operation(), "boolean::merge::p4::manifold_boolean");
         assert_eq!(c.entity(), None);
-        assert_eq!(
-            c.to_string(),
-            "operation cancelled in boolean::merge::p4::manifold_boolean"
-        );
+        assert_eq!(c.to_string(), "operation cancelled in boolean::merge::p4::manifold_boolean");
         assert_eq!(ignored::<()>(Err(c.clone())), Err(c.clone()));
         assert_eq!(ignore_status::<()>(Err(c.clone())), Err(c.clone()));
         assert_eq!(native_failure::<()>(Err(c.clone())), Err(c.clone()));
@@ -3610,14 +2893,9 @@ pub mod replaced_upstream_samples {
     /// The typed failures of five areas that replaced an `Upstream` with `code` (#13790):
     /// an intersection's, a geometry utility's, a topology routine's, an offset routine's and
     /// a blend routine's, at `entity` when one is given.
-    pub fn replaced_upstream(
-        operation: &'static str,
-        code: i32,
-        entity: Option<crate::error::EntityRef>,
-    ) -> [SolidError; 5] {
+    pub fn replaced_upstream(operation: &'static str, code: i32, entity: Option<crate::error::EntityRef>) -> [SolidError; 5] {
         use crate::error::{
-            blend::BlendFailure, geom::GeomFailure, intersect::IntersectFailure,
-            offset::OffsetFailure, topology::TopologyFailure, Failure, Reason,
+            Failure, Reason, blend::BlendFailure, geom::GeomFailure, intersect::IntersectFailure, offset::OffsetFailure, topology::TopologyFailure,
         };
         let typed = |reason: Reason| {
             let f = Failure::new(operation, reason).with_status(code);
@@ -3628,44 +2906,22 @@ pub mod replaced_upstream_samples {
             .into_error()
         };
         [
-            typed(Reason::Intersect(IntersectFailure::Failed(
-                "replaced an upstream status",
-            ))),
-            typed(Reason::Geom(GeomFailure::Failed(
-                "replaced an upstream status",
-            ))),
-            typed(Reason::Topology(TopologyFailure::Failed(
-                "replaced an upstream status",
-            ))),
-            typed(Reason::Offset(OffsetFailure::Failed(
-                "replaced an upstream status",
-            ))),
-            typed(Reason::Blend(BlendFailure::Failed(
-                "replaced an upstream status",
-            ))),
+            typed(Reason::Intersect(IntersectFailure::Failed("replaced an upstream status"))),
+            typed(Reason::Geom(GeomFailure::Failed("replaced an upstream status"))),
+            typed(Reason::Topology(TopologyFailure::Failed("replaced an upstream status"))),
+            typed(Reason::Offset(OffsetFailure::Failed("replaced an upstream status"))),
+            typed(Reason::Blend(BlendFailure::Failed("replaced an upstream status"))),
         ]
     }
 
     /// Typed failures with `code` that never stood for an upstream status (#13790): a sweep's
     /// station cap and a curve length's floor.
     pub fn native_failures(operation: &'static str, code: i32) -> [SolidError; 2] {
-        use crate::error::{curve::CurveFailure, sweep::SweepFailure, Failure, Reason};
-        let typed = |reason: Reason| {
-            Failure::new(operation, reason)
-                .with_status(code)
-                .into_error()
-        };
+        use crate::error::{Failure, Reason, curve::CurveFailure, sweep::SweepFailure};
+        let typed = |reason: Reason| Failure::new(operation, reason).with_status(code).into_error();
         let natives = [
-            typed(Reason::Sweep(SweepFailure::RailPastStationCap {
-                asked: 1e-6,
-                reached: 1e-3,
-                wires: 64,
-            })),
-            typed(Reason::Curve(CurveFailure::LengthBelowFloor {
-                asked: 1e-12,
-                floor: 1e-9,
-                pieces: 8,
-            })),
+            typed(Reason::Sweep(SweepFailure::RailPastStationCap { asked: 1e-6, reached: 1e-3, wires: 64 })),
+            typed(Reason::Curve(CurveFailure::LengthBelowFloor { asked: 1e-12, floor: 1e-9, pieces: 8 })),
         ];
         for e in &natives {
             assert_eq!(e.upstream_status(), None, "{e:?}");
@@ -3681,7 +2937,7 @@ pub mod replaced_upstream_samples {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_generic_phrase_cause_sites_only_shrink() {
-        use super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("Reason", "Failed"),

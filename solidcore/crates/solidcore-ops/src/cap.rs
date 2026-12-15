@@ -8,9 +8,7 @@
 //! the face's surface and inside its trim by the kernel's
 //! [`solidcore::topology::face::curve_on::curve_lies_on_face`] (#16713).
 
-use solidcore::geom::plane_height::{
-    is_face_on_plane_at, is_point_at, is_square_plane_at, line_planes_meet, three_planes_meet,
-};
+use solidcore::geom::plane_height::{is_face_on_plane_at, is_point_at, is_square_plane_at, line_planes_meet, three_planes_meet};
 use solidcore::geom::vector3d::Vec3;
 use solidcore::topology::face::curve_on::curve_lies_on_face;
 
@@ -27,22 +25,8 @@ fn vec(p: [f64; 3]) -> Vec3 {
 /// unit direction `normal` and lies at `height` along it from `origin`, within `tol` (the
 /// kernel's [`is_square_plane_at`]). The application sequences it over a body's planar faces.
 #[must_use]
-pub fn is_square_plane_at_height(
-    face_origin: [f64; 3],
-    face_normal: [f64; 3],
-    origin: [f64; 3],
-    normal: [f64; 3],
-    height: f64,
-    tol: f64,
-) -> bool {
-    is_square_plane_at(
-        vec(face_origin),
-        vec(face_normal),
-        vec(origin),
-        vec(normal),
-        height,
-        tol,
-    )
+pub fn is_square_plane_at_height(face_origin: [f64; 3], face_normal: [f64; 3], origin: [f64; 3], normal: [f64; 3], height: f64, tol: f64) -> bool {
+    is_square_plane_at(vec(face_origin), vec(face_normal), vec(origin), vec(normal), height, tol)
 }
 
 /// Whether `point` lies within `tol` of the plane `normal · x = height` (`normal` unit; the
@@ -64,30 +48,16 @@ pub fn three_planes_point(planes: [([f64; 3], f64); 3]) -> Option<[f64; 3]> {
 /// [`line_planes_meet`]): none for a plane the line runs along, none at all when `from` and
 /// `to` lie within `close` of each other.
 #[must_use]
-pub fn line_planes_points(
-    from: [f64; 3],
-    to: [f64; 3],
-    planes: &[([f64; 3], f64)],
-    close: f64,
-) -> Vec<(f64, [f64; 3])> {
+pub fn line_planes_points(from: [f64; 3], to: [f64; 3], planes: &[([f64; 3], f64)], close: f64) -> Vec<(f64, [f64; 3])> {
     let planes: Vec<(Vec3, f64)> = planes.iter().map(|&(n, d)| (vec(n), d)).collect();
-    line_planes_meet(vec(from), vec(to), &planes, close)
-        .into_iter()
-        .map(|(gap, p)| (gap, [p.x, p.y, p.z]))
-        .collect()
+    line_planes_meet(vec(from), vec(to), &planes, close).into_iter().map(|(gap, p)| (gap, [p.x, p.y, p.z])).collect()
 }
 
 /// Whether a planar face with unit normal `face_normal` and boundary corners `corners` lies on
 /// the plane `normal · x = height` within `tol`: facing the same way, every corner on it (the
 /// kernel's [`is_face_on_plane_at`]).
 #[must_use]
-pub fn is_face_on_plane(
-    face_normal: [f64; 3],
-    corners: &[[f64; 3]],
-    normal: [f64; 3],
-    height: f64,
-    tol: f64,
-) -> bool {
+pub fn is_face_on_plane(face_normal: [f64; 3], corners: &[[f64; 3]], normal: [f64; 3], height: f64, tol: f64) -> bool {
     let corners: Vec<Vec3> = corners.iter().map(|p| vec(*p)).collect();
     is_face_on_plane_at(vec(face_normal), &corners, vec(normal), height, tol)
 }
@@ -154,10 +124,7 @@ pub fn edges_lie_on_face(
     if !(tolerance.is_finite() && tolerance > 0.0) {
         return Err(Error::Argument);
     }
-    let ids = edges
-        .iter()
-        .map(|e| order::edge(part_order, *e))
-        .collect::<Result<Vec<_>>>()?;
+    let ids = edges.iter().map(|e| order::edge(part_order, *e)).collect::<Result<Vec<_>>>()?;
     let curves = read_body("section_curves", part, |_, b| {
         let mut out = Vec::new();
         for e in &ids {
@@ -199,32 +166,11 @@ pub fn prism_part(
     section: &[usize],
     cut: &PrismCut,
 ) -> Result<PrismPart> {
-    let cap_at = |height: f64| {
-        planar.iter().any(|p| {
-            is_square_plane_at_height(
-                p.origin,
-                p.normal,
-                cut.origin,
-                cut.normal,
-                height,
-                cut.cap_tolerance,
-            )
-        })
-    };
+    let cap_at =
+        |height: f64| planar.iter().any(|p| is_square_plane_at_height(p.origin, p.normal, cut.origin, cut.normal, height, cut.cap_tolerance));
     Ok(if !cap_at(cut.start) {
         PrismPart::Dropped
-    } else if cap_at(cut.far)
-        || section.is_empty()
-        || !edges_lie_on_face(
-            target,
-            order,
-            face,
-            part,
-            part_order,
-            section,
-            cut.section_tolerance,
-        )?
-    {
+    } else if cap_at(cut.far) || section.is_empty() || !edges_lie_on_face(target, order, face, part, part_order, section, cut.section_tolerance)? {
         PrismPart::ReachesPast
     } else {
         PrismPart::Kept
@@ -270,10 +216,7 @@ mod tests {
         let (_, faces, _) = made(&boxed);
         let (_, _, edges) = made(&cylinder);
         for e in 0..edges {
-            assert_eq!(
-                (0..faces).filter(|f| on(&boxed, &cylinder, e, *f)).count(),
-                0
-            );
+            assert_eq!((0..faces).filter(|f| on(&boxed, &cylinder, e, *f)).count(), 0);
         }
     }
 
@@ -282,18 +225,9 @@ mod tests {
         let body = make_box([0.0; 3], [10.0, 20.0, 30.0]).unwrap();
         let (order, faces, edges) = made(&body);
         assert!(edges_lie_on_face(&body, &order, 0, &body, &order, &[], 1.0e-6).unwrap());
-        assert_eq!(
-            edges_lie_on_face(&body, &order, faces, &body, &order, &[], 1.0e-6),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            edges_lie_on_face(&body, &order, 0, &body, &order, &[edges], 1.0e-6),
-            Err(Error::Argument)
-        );
-        assert_eq!(
-            edges_lie_on_face(&body, &order, 0, &body, &order, &[0], 0.0),
-            Err(Error::Argument)
-        );
+        assert_eq!(edges_lie_on_face(&body, &order, faces, &body, &order, &[], 1.0e-6), Err(Error::Argument));
+        assert_eq!(edges_lie_on_face(&body, &order, 0, &body, &order, &[edges], 1.0e-6), Err(Error::Argument));
+        assert_eq!(edges_lie_on_face(&body, &order, 0, &body, &order, &[0], 0.0), Err(Error::Argument));
     }
 
     #[test]
@@ -303,49 +237,15 @@ mod tests {
         // an edge of the box lying on some face stands for the section; edge 0 of the box
         let on_face = (0..faces).find(|f| on(&body, &body, 0, *f)).unwrap();
         let other = (0..faces).find(|f| !on(&body, &body, 0, *f)).unwrap();
-        let cut = PrismCut {
-            origin: [0.0; 3],
-            normal: [0.0, 0.0, 1.0],
-            start: 0.0,
-            far: 100.0,
-            cap_tolerance: 1.0e-6,
-            section_tolerance: 1.0e-6,
-        };
-        let cap = |z: f64| PlanarFace {
-            origin: [1.0, 1.0, z],
-            normal: [0.0, 0.0, 1.0],
-        };
-        let judge = |face: usize, planar: &[PlanarFace]| {
-            prism_part(&body, &order, face, &body, &order, planar, &[0], &cut).unwrap()
-        };
+        let cut = PrismCut { origin: [0.0; 3], normal: [0.0, 0.0, 1.0], start: 0.0, far: 100.0, cap_tolerance: 1.0e-6, section_tolerance: 1.0e-6 };
+        let cap = |z: f64| PlanarFace { origin: [1.0, 1.0, z], normal: [0.0, 0.0, 1.0] };
+        let judge = |face: usize, planar: &[PlanarFace]| prism_part(&body, &order, face, &body, &order, planar, &[0], &cut).unwrap();
         assert_eq!(judge(on_face, &[cap(0.0)]), PrismPart::Kept);
+        assert_eq!(judge(on_face, &[cap(5.0)]), PrismPart::Dropped, "no start cap");
+        assert_eq!(judge(on_face, &[cap(0.0), cap(100.0)]), PrismPart::ReachesPast, "the far cap is there");
+        assert_eq!(judge(other, &[cap(0.0)]), PrismPart::ReachesPast, "the section is off the face");
         assert_eq!(
-            judge(on_face, &[cap(5.0)]),
-            PrismPart::Dropped,
-            "no start cap"
-        );
-        assert_eq!(
-            judge(on_face, &[cap(0.0), cap(100.0)]),
-            PrismPart::ReachesPast,
-            "the far cap is there"
-        );
-        assert_eq!(
-            judge(other, &[cap(0.0)]),
-            PrismPart::ReachesPast,
-            "the section is off the face"
-        );
-        assert_eq!(
-            prism_part(
-                &body,
-                &order,
-                on_face,
-                &body,
-                &order,
-                &[cap(0.0)],
-                &[],
-                &cut
-            )
-            .unwrap(),
+            prism_part(&body, &order, on_face, &body, &order, &[cap(0.0)], &[], &cut).unwrap(),
             PrismPart::ReachesPast,
             "an empty section shows nothing at the face"
         );

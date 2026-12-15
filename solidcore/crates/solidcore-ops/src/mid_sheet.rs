@@ -4,23 +4,21 @@
 //! is left of planar regions with their narrow parts worn away. Ops converts the arrays and
 //! sequences the region booleans; the kernel computes.
 
+use solidcore::Vec3;
 use solidcore::surface::face_pair::OutwardPlane as KernelPlane;
 use solidcore::surface::mid_sheet::{
-    eroding_copies as kernel_eroding_copies, from_frame as kernel_from_frame,
-    in_frame as kernel_in_frame, onto_plane as kernel_onto_plane,
-    polygon_area as kernel_polygon_area, wall_holds as kernel_wall_holds, Frame as KernelFrame,
-    Wall as KernelWall,
+    Frame as KernelFrame, Wall as KernelWall, eroding_copies as kernel_eroding_copies, from_frame as kernel_from_frame, in_frame as kernel_in_frame,
+    onto_plane as kernel_onto_plane, polygon_area as kernel_polygon_area, wall_holds as kernel_wall_holds,
 };
-use solidcore::Vec3;
 
 use solidcore_convert as convert;
 use solidcore_record::Region2;
 
+use crate::Result;
 use crate::boolean::BooleanOp;
 use crate::face_pair::OutwardPlane;
 use crate::prism::planar_regions_boolean;
-use crate::session::{run, Answer};
-use crate::Result;
+use crate::session::{Answer, run};
 
 /// Plane coordinates are no refusal.
 impl Answer for [f64; 2] {}
@@ -75,18 +73,11 @@ fn array(v: Vec3) -> [f64; 3] {
 }
 
 fn plane(p: &OutwardPlane) -> KernelPlane {
-    KernelPlane {
-        point: vec(p.point),
-        outward: vec(p.outward),
-    }
+    KernelPlane { point: vec(p.point), outward: vec(p.outward) }
 }
 
 fn frame(f: &Frame) -> KernelFrame {
-    KernelFrame {
-        origin: vec(f.origin),
-        x: vec(f.x),
-        y: vec(f.y),
-    }
+    KernelFrame { origin: vec(f.origin), x: vec(f.x), y: vec(f.y) }
 }
 
 /// Whether every one of `points` lies in `wall`, within `slack`. True for no points.
@@ -97,30 +88,12 @@ fn frame(f: &Frame) -> KernelFrame {
 /// normal or axis of zero length, or too many points.
 pub fn wall_holds(wall: &Wall, points: &[[f64; 3]], slack: f64) -> Result<bool> {
     let wall = match *wall {
-        Wall::Flat { face, thickness } => KernelWall::Flat {
-            face: plane(&face),
-            thickness,
-        },
-        Wall::Drafted { first, second } => KernelWall::Drafted {
-            first: plane(&first),
-            second: plane(&second),
-        },
-        Wall::Round {
-            axis_point,
-            axis,
-            inner,
-            outer,
-        } => KernelWall::Round {
-            axis_point: vec(axis_point),
-            axis: vec(axis),
-            inner,
-            outer,
-        },
+        Wall::Flat { face, thickness } => KernelWall::Flat { face: plane(&face), thickness },
+        Wall::Drafted { first, second } => KernelWall::Drafted { first: plane(&first), second: plane(&second) },
+        Wall::Round { axis_point, axis, inner, outer } => KernelWall::Round { axis_point: vec(axis_point), axis: vec(axis), inner, outer },
     };
     let points: Vec<Vec3> = points.iter().copied().map(vec).collect();
-    run("mid_sheet::wall_holds", |_| {
-        kernel_wall_holds(&wall, &points, slack)
-    })
+    run("mid_sheet::wall_holds", |_| kernel_wall_holds(&wall, &points, slack))
 }
 
 /// What is left of `regions` with their narrow parts worn away: what nine copies of them share,
@@ -139,12 +112,7 @@ pub fn eroded(regions: &[Region2], width: f64, tolerance: f64) -> Result<Vec<Reg
     }
     let kernel: Vec<_> = regions.iter().map(convert::region2).collect();
     let copies = run("mid_sheet::eroded", |_| {
-        Ok(Copies(
-            kernel_eroding_copies(&kernel, width)?
-                .iter()
-                .map(|c| c.iter().map(convert::record_region2).collect())
-                .collect(),
-        ))
+        Ok(Copies(kernel_eroding_copies(&kernel, width)?.iter().map(|c| c.iter().map(convert::record_region2).collect()).collect()))
     })?
     .0;
     let mut common: Option<Vec<Region2>> = None;
@@ -180,9 +148,7 @@ pub fn polygon_area(corners: &[[f64; 3]]) -> Result<f64> {
 /// The kernel's refusal ([`crate::Error::Status`]) of a point or plane that is not finite, or a
 /// normal of zero length.
 pub fn onto_plane(on: &OutwardPlane, point: [f64; 3]) -> Result<[f64; 3]> {
-    run("mid_sheet::onto_plane", |_| {
-        Ok(array(kernel_onto_plane(&plane(on), vec(point))?))
-    })
+    run("mid_sheet::onto_plane", |_| Ok(array(kernel_onto_plane(&plane(on), vec(point))?)))
 }
 
 /// `point`'s coordinates in `f`.
@@ -190,9 +156,7 @@ pub fn onto_plane(on: &OutwardPlane, point: [f64; 3]) -> Result<[f64; 3]> {
 /// # Errors
 /// The kernel's refusal ([`crate::Error::Status`]) of a point or frame that is not finite.
 pub fn in_frame(f: &Frame, point: [f64; 3]) -> Result<[f64; 2]> {
-    run("mid_sheet::in_frame", |_| {
-        kernel_in_frame(&frame(f), vec(point))
-    })
+    run("mid_sheet::in_frame", |_| kernel_in_frame(&frame(f), vec(point)))
 }
 
 /// The point at coordinates `uv` of `f`.
@@ -200,9 +164,7 @@ pub fn in_frame(f: &Frame, point: [f64; 3]) -> Result<[f64; 2]> {
 /// # Errors
 /// The kernel's refusal ([`crate::Error::Status`]) of coordinates or a frame that are not finite.
 pub fn from_frame(f: &Frame, uv: [f64; 2]) -> Result<[f64; 3]> {
-    run("mid_sheet::from_frame", |_| {
-        Ok(array(kernel_from_frame(&frame(f), uv)?))
-    })
+    run("mid_sheet::from_frame", |_| Ok(array(kernel_from_frame(&frame(f), uv)?)))
 }
 
 #[cfg(test)]
@@ -211,25 +173,14 @@ mod tests {
 
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Region2 {
         let p = |x: f64, y: f64| solidcore_record::Vec2::new(x, y);
-        Region2 {
-            outer: solidcore_record::Loop2::polygon(&[p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)]),
-            holes: Vec::new(),
-        }
+        Region2 { outer: solidcore_record::Loop2::polygon(&[p(x0, y0), p(x1, y0), p(x1, y1), p(x0, y1)]), holes: Vec::new() }
     }
 
     /// The box round regions' line ends: (x0, y0, x1, y1).
     fn extent(regions: &[Region2]) -> [f64; 4] {
-        let mut b = [
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-        ];
+        let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         for r in regions {
-            for seg in std::iter::once(&r.outer)
-                .chain(&r.holes)
-                .flat_map(|l| &l.segs)
-            {
+            for seg in std::iter::once(&r.outer).chain(&r.holes).flat_map(|l| &l.segs) {
                 if let solidcore_record::Seg2::Line { a, .. } = seg {
                     b = [b[0].min(a.x), b[1].min(a.y), b[2].max(a.x), b[3].max(a.y)];
                 }
@@ -243,22 +194,15 @@ mod tests {
         let (w, tol) = (0.087, 1e-6);
         // Each moved copy moves half the width, 0.0435.
         let step = 0.0435;
-        let near =
-            |b: [f64; 4], want: [f64; 4]| b.iter().zip(want).all(|(x, y)| (x - y).abs() < 1e-5);
+        let near = |b: [f64; 4], want: [f64; 4]| b.iter().zip(want).all(|(x, y)| (x - y).abs() < 1e-5);
         // A strip 100 x 0.01: narrower than 0.087 everywhere, nothing is left.
         let strip = rect(50.0, 9.99, 150.0, 10.0);
-        assert!(eroded(std::slice::from_ref(&strip), w, tol)
-            .unwrap()
-            .is_empty());
+        assert!(eroded(std::slice::from_ref(&strip), w, tol).unwrap().is_empty());
         // A strip 0.08 wide, under 0.92 x 0.087 = 0.0804: nothing either.
-        assert!(eroded(&[rect(0.0, 0.0, 100.0, 0.08)], w, tol)
-            .unwrap()
-            .is_empty());
+        assert!(eroded(&[rect(0.0, 0.0, 100.0, 0.08)], w, tol).unwrap().is_empty());
         // A square only a little wider than the width, 1.04 x 0.087: some of it is left.
         let side = 1.04 * w;
-        assert!(!eroded(&[rect(0.0, 0.0, side, side)], w, tol)
-            .unwrap()
-            .is_empty());
+        assert!(!eroded(&[rect(0.0, 0.0, side, side)], w, tol).unwrap().is_empty());
         // A 1 x 1 square: the square less the move all round.
         let square = rect(0.0, 0.0, 1.0, 1.0);
         let inner = [step, step, 1.0 - step, 1.0 - step];
@@ -268,21 +212,12 @@ mod tests {
         // shows, and the strip adds nothing.
         let apart = eroded(&[square.clone(), strip.clone()], w, tol).unwrap();
         assert!(apart.len() == 1 && near(extent(&apart), inner), "{apart:?}");
-        let one = planar_regions_boolean(
-            &[square],
-            &[rect(1.0, 0.5, 100.0, 0.51)],
-            BooleanOp::Union,
-            tol,
-        )
-        .unwrap();
+        let one = planar_regions_boolean(&[square], &[rect(1.0, 0.5, 100.0, 0.51)], BooleanOp::Union, tol).unwrap();
         assert_eq!(one.len(), 1, "{one:?}");
         let kept = eroded(&one, w, tol).unwrap();
         // Where the strip meets it, a stub as long as the moves leave (under 0.02) stays on.
         let b = extent(&kept);
-        assert!(
-            kept.len() == 1 && near([b[0], b[1], inner[2], b[3]], inner) && b[2] < inner[2] + 0.02,
-            "{kept:?}"
-        );
+        assert!(kept.len() == 1 && near([b[0], b[1], inner[2], b[3]], inner) && b[2] < inner[2] + 0.02, "{kept:?}");
         // No regions: nothing; a bad width is refused.
         assert!(eroded(&[], w, tol).unwrap().is_empty());
         assert!(eroded(std::slice::from_ref(&strip), f64::NAN, tol).is_err());
@@ -298,76 +233,38 @@ mod tests {
         let c = std::f64::consts::FRAC_1_SQRT_2;
         let octagon = |r: f64, clockwise: bool| {
             let p = |x: f64, y: f64| solidcore_record::Vec2::new(x * r, y * r);
-            let mut pts = vec![
-                p(1.0, 0.0),
-                p(c, c),
-                p(0.0, 1.0),
-                p(-c, c),
-                p(-1.0, 0.0),
-                p(-c, -c),
-                p(0.0, -1.0),
-                p(c, -c),
-            ];
+            let mut pts = vec![p(1.0, 0.0), p(c, c), p(0.0, 1.0), p(-c, c), p(-1.0, 0.0), p(-c, -c), p(0.0, -1.0), p(c, -c)];
             if clockwise {
                 pts.reverse();
             }
             solidcore_record::Loop2::polygon(&pts)
         };
-        let ring = Region2 {
-            outer: octagon(0.51, false),
-            holes: vec![octagon(0.49, true)],
-        };
+        let ring = Region2 { outer: octagon(0.51, false), holes: vec![octagon(0.49, true)] };
         assert!(eroded(&[ring], 1.0, 1e-6).unwrap().is_empty());
     }
 
     #[test]
     fn a_plates_end_face_is_in_its_wall_through_ops() {
         // Top face z = 2 facing up, 2 thick: the end face's corners at z 0 and 2 are in.
-        let wall = Wall::Flat {
-            face: OutwardPlane {
-                point: [0.0, 0.0, 2.0],
-                outward: [0.0, 0.0, 1.0],
-            },
-            thickness: 2.0,
-        };
+        let wall = Wall::Flat { face: OutwardPlane { point: [0.0, 0.0, 2.0], outward: [0.0, 0.0, 1.0] }, thickness: 2.0 };
         assert!(wall_holds(&wall, &[[40.0, 0.0, 0.0], [40.0, 30.0, 2.0]], 0.0).unwrap());
         assert!(!wall_holds(&wall, &[[40.0, 0.0, 3.0]], 1e-6).unwrap());
         assert!(wall_holds(&wall, &[[0.0, 0.0, 1.0]], f64::NAN).is_err());
         // A bore's rim between radii 8 and 10 about z.
-        let tube = Wall::Round {
-            axis_point: [0.0, 0.0, 0.0],
-            axis: [0.0, 0.0, 1.0],
-            inner: 8.0,
-            outer: 10.0,
-        };
+        let tube = Wall::Round { axis_point: [0.0, 0.0, 0.0], axis: [0.0, 0.0, 1.0], inner: 8.0, outer: 10.0 };
         assert!(wall_holds(&tube, &[[9.0, 0.0, 4.0], [0.0, -10.0, 0.0]], 0.0).unwrap());
     }
 
     #[test]
     fn area_projection_and_frames_through_ops() {
         // A 38 x 20 rectangle in y = 1: 760.
-        let rect = [
-            [2.0, 1.0, 0.0],
-            [40.0, 1.0, 0.0],
-            [40.0, 1.0, 20.0],
-            [2.0, 1.0, 20.0],
-        ];
+        let rect = [[2.0, 1.0, 0.0], [40.0, 1.0, 0.0], [40.0, 1.0, 20.0], [2.0, 1.0, 20.0]];
         assert!((polygon_area(&rect).unwrap() - 760.0).abs() < 1e-9);
         // (5, 7, 9) dropped onto z = 1 is (5, 7, 1).
-        let floor = OutwardPlane {
-            point: [0.0, 0.0, 1.0],
-            outward: [0.0, 0.0, -2.0],
-        };
-        assert_eq!(
-            onto_plane(&floor, [5.0, 7.0, 9.0]).unwrap(),
-            [5.0, 7.0, 1.0]
-        );
+        let floor = OutwardPlane { point: [0.0, 0.0, 1.0], outward: [0.0, 0.0, -2.0] };
+        assert_eq!(onto_plane(&floor, [5.0, 7.0, 9.0]).unwrap(), [5.0, 7.0, 1.0]);
         // A frame at (0, 0, 1) with axes y and -x: (5, 7, 1) reads (7, -5) and back.
-        let f = Frame {
-            origin: [0.0, 0.0, 1.0],
-            x: [0.0, 1.0, 0.0],
-            y: [-1.0, 0.0, 0.0],
-        };
+        let f = Frame { origin: [0.0, 0.0, 1.0], x: [0.0, 1.0, 0.0], y: [-1.0, 0.0, 0.0] };
         assert_eq!(in_frame(&f, [5.0, 7.0, 1.0]).unwrap(), [7.0, -5.0]);
         assert_eq!(from_frame(&f, [7.0, -5.0]).unwrap(), [5.0, 7.0, 1.0]);
         assert!(polygon_area(&[[f64::NAN, 0.0, 0.0]]).is_err());

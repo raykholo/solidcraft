@@ -33,18 +33,16 @@
 //! continuity there to rounding; between stations its boundary is the kernel's interpolation of
 //! the stations, so the seam reports say what the seams are, measured, never assumed.
 
+use solidcore::Vec3;
 use solidcore::blend::fillet_executive::api::create_face_from_surface;
 use solidcore::geom::tol::USE_DEFAULT;
 use solidcore::query::api_queries::face_internal_point;
-use solidcore::query::continuity::{point_side, FaceSide};
-use solidcore::sweep::section_blend::{
-    section_blend_surface, section_frames_outward as kernel_frames, EndOrder, SectionFrame,
-};
+use solidcore::query::continuity::{FaceSide, point_side};
+use solidcore::sweep::section_blend::{EndOrder, SectionFrame, section_blend_surface, section_frames_outward as kernel_frames};
 use solidcore::topology::brep::p3::new_brep;
-use solidcore::Vec3;
 
-use crate::body::{finish, Body, Expect};
-use crate::continuity::{ContinuityTolerances, SeamReport, MAX_STATIONS, MIN_STATIONS};
+use crate::body::{Body, Expect, finish};
+use crate::continuity::{ContinuityTolerances, MAX_STATIONS, MIN_STATIONS, SeamReport};
 use crate::error::status;
 use crate::order::{self, Order};
 use crate::session::{read_body, run_on, with_body};
@@ -96,29 +94,16 @@ pub struct BlendEdges {
 ///   (no chord to break a tie between two faces by), a station where the two edges meet (no room
 ///   for a blend), a surface singular at a station;
 /// - [`Error::Empty`]; those of the stitch and the continuity report.
-pub fn blend_edges(
-    from: BlendSide<'_>,
-    to: BlendSide<'_>,
-    how: &BlendEdges,
-) -> Result<(Body, [SeamReport; 2])> {
+pub fn blend_edges(from: BlendSide<'_>, to: BlendSide<'_>, how: &BlendEdges) -> Result<(Body, [SeamReport; 2])> {
     let ok_tolerance = |t: f64| t.is_finite() && t >= 0.0;
     let seam = how.seam;
     let valid = (MIN_STATIONS..=MAX_STATIONS).contains(&how.stations)
-        && how
-            .crown
-            .iter()
-            .all(|c| c.is_finite() && (-0.9..=3.0).contains(c))
+        && how.crown.iter().all(|c| c.is_finite() && (-0.9..=3.0).contains(c))
         && how.stitch_tolerance.is_finite()
         && how.stitch_tolerance > 0.0
-        && [
-            seam.gap_mm,
-            seam.angle_rad,
-            seam.curvature_per_mm,
-            seam.curvature_change_per_mm2,
-            seam.curvature_change_rate_per_mm3,
-        ]
-        .into_iter()
-        .all(ok_tolerance);
+        && [seam.gap_mm, seam.angle_rad, seam.curvature_per_mm, seam.curvature_change_per_mm2, seam.curvature_change_rate_per_mm3]
+            .into_iter()
+            .all(ok_tolerance);
     if !valid {
         return Err(Error::Argument);
     }
@@ -132,51 +117,35 @@ pub fn blend_edges(
     let stations = how.stations;
     let orders = [end_order(from.continuity), end_order(to.continuity)];
     let crown = how.crown;
-    let blend = Body::new(run_on(
-        "blend_edges",
-        &[("from", from.body), ("to", to.body)],
-        |k| {
-            let first = {
-                let mut g = from.body.lock();
-                kernel_frames(
-                    k,
-                    &mut g,
-                    &[from_edge],
-                    towards(from_middle, to_middle),
-                    stations,
-                )
-            };
-            let second = {
-                let mut g = to.body.lock();
-                kernel_frames(
-                    k,
-                    &mut g,
-                    &[to_edge],
-                    towards(to_middle, from_middle),
-                    stations,
-                )
-            };
-            let (first, mut second) = match (first, second) {
-                (Ok(a), Ok(b)) => (a, b),
-                (Err(e), _) | (_, Err(e)) => return Ok(Err(status(e))),
-            };
-            match crossed(&first, &second) {
-                Ok(true) => second.reverse(),
-                Ok(false) => {}
-                Err(e) => return Ok(Err(e)),
-            }
-            let surface = match section_blend_surface(vec![first, second], orders, crown) {
-                Ok(s) => s,
-                Err(e) => return Ok(Err(status(e))),
-            };
-            let mut b = new_brep(k, USE_DEFAULT, USE_DEFAULT)?;
-            if let Err(e) = create_face_from_surface(k, &mut b, &surface) {
-                return Ok(Err(status(e)));
-            }
-            b.refresh_cached_topology();
-            finish(k, b, Expect::FACES)
-        },
-    )??);
+    let blend = Body::new(run_on("blend_edges", &[("from", from.body), ("to", to.body)], |k| {
+        let first = {
+            let mut g = from.body.lock();
+            kernel_frames(k, &mut g, &[from_edge], towards(from_middle, to_middle), stations)
+        };
+        let second = {
+            let mut g = to.body.lock();
+            kernel_frames(k, &mut g, &[to_edge], towards(to_middle, from_middle), stations)
+        };
+        let (first, mut second) = match (first, second) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) => return Ok(Err(status(e))),
+        };
+        match crossed(&first, &second) {
+            Ok(true) => second.reverse(),
+            Ok(false) => {}
+            Err(e) => return Ok(Err(e)),
+        }
+        let surface = match section_blend_surface(vec![first, second], orders, crown) {
+            Ok(s) => s,
+            Err(e) => return Ok(Err(status(e))),
+        };
+        let mut b = new_brep(k, USE_DEFAULT, USE_DEFAULT)?;
+        if let Err(e) = create_face_from_surface(k, &mut b, &surface) {
+            return Ok(Err(status(e)));
+        }
+        b.refresh_cached_topology();
+        finish(k, b, Expect::FACES)
+    })??);
     let seams = seams(&blend, [from, to], [from_middle, to_middle], how)?;
     Ok((blend, seams))
 }
@@ -199,26 +168,17 @@ fn end_order(c: Continuity) -> EndOrder {
 /// # Errors
 /// Those of the distances (a station not finite).
 fn crossed(first: &[SectionFrame], second: &[SectionFrame]) -> Result<bool> {
-    let (Some(a0), Some(a1), Some(b0), Some(b1)) =
-        (first.first(), first.last(), second.first(), second.last())
-    else {
+    let (Some(a0), Some(a1), Some(b0), Some(b1)) = (first.first(), first.last(), second.first(), second.last()) else {
         return Ok(false);
     };
     let at = |f: &SectionFrame| [f.p.x, f.p.y, f.p.z];
-    let apart = |f: &SectionFrame, g: &SectionFrame| {
-        crate::measure::point_distance(at(f), at(g)).map(|d| d.value)
-    };
+    let apart = |f: &SectionFrame, g: &SectionFrame| crate::measure::point_distance(at(f), at(g)).map(|d| d.value);
     Ok(apart(a0, b1)? < apart(a0, b0)? && apart(a1, b0)? < apart(a1, b1)?)
 }
 
 /// The seam `blend` makes with each side's sheet: the blend and copies of the sheets in one body,
 /// sewn at the caller's tolerance, and the edge through each side's edge middle measured.
-fn seams(
-    blend: &Body,
-    sides: [BlendSide<'_>; 2],
-    middles: [[f64; 3]; 2],
-    how: &BlendEdges,
-) -> Result<[SeamReport; 2]> {
+fn seams(blend: &Body, sides: [BlendSide<'_>; 2], middles: [[f64; 3]; 2], how: &BlendEdges) -> Result<[SeamReport; 2]> {
     let [from, to] = sides;
     let all = crate::stitch::gather(&[blend, from.body, to.body])?;
     let (sewn, _) = crate::stitch::stitch(all, how.stitch_tolerance)?;
@@ -226,24 +186,16 @@ fn seams(
     let mut out = Vec::with_capacity(2);
     for middle in middles {
         let Some((edge, _)) = nearest_edge(&sewn, &order, middle)? else {
-            return Err(Error::Unsupported(
-                "the blend does not sew onto the sheet's edge",
-            ));
+            return Err(Error::Unsupported("the blend does not sew onto the sheet's edge"));
         };
         let report = match sewn.continuity_report(&order, &[edge], how.stations, how.seam) {
             Ok(r) => r,
             // the edge is no seam between two faces: the blend was not sewn onto it
-            Err(Error::Argument) => {
-                return Err(Error::Unsupported(
-                    "the blend does not sew onto the sheet's edge within the stitch tolerance",
-                ))
-            }
+            Err(Error::Argument) => return Err(Error::Unsupported("the blend does not sew onto the sheet's edge within the stitch tolerance")),
             Err(e) => return Err(e),
         };
         let Some(seam) = report.seams.into_iter().next() else {
-            return Err(Error::Unsupported(
-                "no station of the seam between the blend and the sheet measured",
-            ));
+            return Err(Error::Unsupported("no station of the seam between the blend and the sheet measured"));
         };
         out.push(seam);
     }
@@ -347,15 +299,9 @@ pub fn fillet_sheets(a: &Body, b: &Body, how: &FilletSheets) -> Result<Fillet> {
         && how.tolerance.is_finite()
         && how.tolerance > 0.0
         && (MIN_STATIONS..=MAX_STATIONS).contains(&how.stations)
-        && [
-            seam.gap_mm,
-            seam.angle_rad,
-            seam.curvature_per_mm,
-            seam.curvature_change_per_mm2,
-            seam.curvature_change_rate_per_mm3,
-        ]
-        .into_iter()
-        .all(|t| t.is_finite() && t >= 0.0)
+        && [seam.gap_mm, seam.angle_rad, seam.curvature_per_mm, seam.curvature_change_per_mm2, seam.curvature_change_rate_per_mm3]
+            .into_iter()
+            .all(|t| t.is_finite() && t >= 0.0)
         && !std::ptr::eq(a, b);
     if !valid {
         return Err(Error::Argument);
@@ -367,9 +313,7 @@ pub fn fillet_sheets(a: &Body, b: &Body, how: &FilletSheets) -> Result<Fillet> {
     let mut shared = Vec::new();
     for i in 0..order.edges.len() {
         let middle = sewn.edge_middle(&order, i)?;
-        let on = |body: &Body, o: &Order| -> Result<bool> {
-            Ok(nearest_edge(body, o, middle)?.is_some_and(|(_, d)| d <= how.tolerance))
-        };
+        let on = |body: &Body, o: &Order| -> Result<bool> { Ok(nearest_edge(body, o, middle)?.is_some_and(|(_, d)| d <= how.tolerance)) };
         if on(a, &a_order)? && on(b, &b_order)? {
             shared.push(i);
         }
@@ -388,11 +332,7 @@ pub fn fillet_sheets(a: &Body, b: &Body, how: &FilletSheets) -> Result<Fillet> {
     let made = blended.made;
     let inside = inside_points(&sewn)?;
     let on = |sheet: &Body, order: &Order, p: [f64; 3]| -> Result<bool> {
-        Ok(sheet
-            .face_distances_within(order, &[p], how.tolerance)?
-            .iter()
-            .flatten()
-            .any(|d| d.is_some_and(|d| d <= how.tolerance)))
+        Ok(sheet.face_distances_within(order, &[p], how.tolerance)?.iter().flatten().any(|d| d.is_some_and(|d| d <= how.tolerance)))
     };
     let (mut of_a, mut of_b) = (Vec::new(), Vec::new());
     for (i, p) in inside.iter().enumerate() {
@@ -408,17 +348,10 @@ pub fn fillet_sheets(a: &Body, b: &Body, how: &FilletSheets) -> Result<Fillet> {
     if made.is_empty() {
         return Err(Error::NoEffect);
     }
-    let without = |keep: &[usize]| -> Vec<usize> {
-        (0..rounded.faces.len())
-            .filter(|i| !keep.contains(i))
-            .collect()
-    };
+    let without = |keep: &[usize]| -> Vec<usize> { (0..rounded.faces.len()).filter(|i| !keep.contains(i)).collect() };
     let fillet = crate::trim::remove_faces(&sewn, &rounded, &without(&made))?;
     let trimmed = if how.trim {
-        Some((
-            crate::trim::remove_faces(&sewn, &rounded, &without(&of_a))?,
-            crate::trim::remove_faces(&sewn, &rounded, &without(&of_b))?,
-        ))
+        Some((crate::trim::remove_faces(&sewn, &rounded, &without(&of_a))?, crate::trim::remove_faces(&sewn, &rounded, &without(&of_b))?))
     } else {
         None
     };
@@ -440,11 +373,7 @@ pub fn fillet_sheets(a: &Body, b: &Body, how: &FilletSheets) -> Result<Fillet> {
             Err(e) => return Err(e),
         }
     }
-    Ok(Fillet {
-        fillet,
-        trimmed,
-        seams,
-    })
+    Ok(Fillet { fillet, trimmed, seams })
 }
 
 /// A point inside each face of `body`, in its own face order (the kernel's
@@ -514,9 +443,7 @@ pub fn fillet_crossing(a: &Body, b: &Body, how: &FilletCrossing) -> Result<Fille
     }
     for sheet in [a, b] {
         if sheet.own_order().faces.len() != 1 {
-            return Err(Error::Unsupported(
-                "a fillet between crossing sheets takes sheets of one face each",
-            ));
+            return Err(Error::Unsupported("a fillet between crossing sheets takes sheets of one face each"));
         }
     }
     let (cut_a, _) = crate::boolean::imprint_with(a.copy()?, b.copy()?, Contract::Proved)?;
@@ -535,9 +462,7 @@ pub fn fillet_crossing(a: &Body, b: &Body, how: &FilletCrossing) -> Result<Fille
 fn half(cut: &Body, other: &Body, side: SheetSide, tol: f64) -> Result<Body> {
     let order = cut.own_order();
     if order.faces.len() < 2 {
-        return Err(Error::Unsupported(
-            "the sheets do not cross: a fillet between sheets that stand apart is not built",
-        ));
+        return Err(Error::Unsupported("the sheets do not cross: a fillet between sheets that stand apart is not built"));
     }
     let inside = inside_points(cut)?;
     let sides = read_body("fillet_crossing::sides", other, |k, b| {
@@ -557,20 +482,15 @@ fn half(cut: &Body, other: &Body, side: SheetSide, tol: f64) -> Result<Body> {
     let mut away = Vec::new();
     for (i, s) in sides.iter().enumerate() {
         match (s, side) {
-            (Some(FaceSide::Front), SheetSide::Front) | (Some(FaceSide::Back), SheetSide::Back) => {
-            }
+            (Some(FaceSide::Front), SheetSide::Front) | (Some(FaceSide::Back), SheetSide::Back) => {}
             (Some(FaceSide::Front | FaceSide::Back), _) => away.push(i),
             (Some(FaceSide::On) | None, _) => {
-                return Err(Error::Unsupported(
-                    "a piece of a crossing sheet lies on the other sheet or has no foot on it",
-                ))
+                return Err(Error::Unsupported("a piece of a crossing sheet lies on the other sheet or has no foot on it"));
             }
         }
     }
     if away.is_empty() || away.len() == order.faces.len() {
-        return Err(Error::Unsupported(
-            "the sheets do not cross: no piece of a sheet on each side of the other",
-        ));
+        return Err(Error::Unsupported("the sheets do not cross: no piece of a sheet on each side of the other"));
     }
     crate::trim::remove_faces(cut, &order, &away)
 }

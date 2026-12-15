@@ -60,14 +60,7 @@ impl OffsetDefinitionRecord {
     /// The first [`RecordError`] met.
     pub fn validate(&self) -> Result<(), RecordError> {
         self.base.validate("offset.base")?;
-        let numbers = [
-            self.distance,
-            self.bound,
-            self.map.a[0],
-            self.map.a[1],
-            self.map.b[0],
-            self.map.b[1],
-        ];
+        let numbers = [self.distance, self.bound, self.map.a[0], self.map.a[1], self.map.b[0], self.map.b[1]];
         if !all_finite(&numbers) {
             return Err(refuse("offset", "a definition's numbers are finite"));
         }
@@ -104,16 +97,10 @@ impl BlendOffsetRecord {
     pub fn validate(&self) -> Result<(), RecordError> {
         self.blend.validate()?;
         if !(self.distance.is_finite() && self.distance != 0.0) {
-            return Err(refuse(
-                "blend_offset.distance",
-                "an offset's distance is finite and not zero",
-            ));
+            return Err(refuse("blend_offset.distance", "an offset's distance is finite and not zero"));
         }
         if !(self.net_bound.is_finite() && self.net_bound >= 0.0) {
-            return Err(refuse(
-                "blend_offset.net_bound",
-                "a bound is finite and not negative",
-            ));
+            return Err(refuse("blend_offset.net_bound", "a bound is finite and not negative"));
         }
         Ok(())
     }
@@ -121,10 +108,7 @@ impl BlendOffsetRecord {
     /// How many numbers it holds, the blend's definition and net included, for the record's
     /// item budget.
     pub fn items(&self) -> usize {
-        self.blend
-            .definition
-            .items()
-            .saturating_add(self.blend.net.items())
+        self.blend.definition.items().saturating_add(self.blend.net.items())
     }
 }
 
@@ -485,9 +469,7 @@ fn points_finite(points: &[[f64; 3]]) -> bool {
 }
 
 fn revolution_finite(r: &RevolutionRecord) -> bool {
-    points_finite(&[r.origin, r.x_axis, r.y_axis])
-        && r.radius.is_finite()
-        && r.semi_angle_deg.is_finite()
+    points_finite(&[r.origin, r.x_axis, r.y_axis]) && r.radius.is_finite() && r.semi_angle_deg.is_finite()
 }
 
 fn plane_finite(p: &PlaneSupportRecord) -> bool {
@@ -509,10 +491,7 @@ fn validate_support_form(
         return Err(refuse(field, "a cone or cylinder's numbers are finite"));
     }
     if plane.is_some_and(|p| !plane_finite(p)) {
-        return Err(refuse(
-            field,
-            "a plane's numbers are finite with non-zero scales",
-        ));
+        return Err(refuse(field, "a plane's numbers are finite with non-zero scales"));
     }
     Ok(())
 }
@@ -536,10 +515,7 @@ impl NurbsCurveRecord {
             return Err(refuse(field, "a curve's dimension is 2 or 3"));
         }
         if self.degree < 1 || self.points.len() <= self.degree as usize {
-            return Err(refuse(
-                field,
-                "a curve has degree 1 or more and degree + 1 points",
-            ));
+            return Err(refuse(field, "a curve has degree 1 or more and degree + 1 points"));
         }
         if knot_count(self.points.len(), self.degree) != Some(self.knots.len()) {
             return Err(refuse(field, "a curve has points + degree + 1 knots"));
@@ -547,10 +523,7 @@ impl NurbsCurveRecord {
         if let Some(w) = &self.weights
             && (w.len() != self.points.len() || !all_finite(w))
         {
-            return Err(refuse(
-                field,
-                "a rational curve has a finite weight per point",
-            ));
+            return Err(refuse(field, "a rational curve has a finite weight per point"));
         }
         if !all_finite(&self.knots) || !points_finite(&self.points) {
             return Err(refuse(field, "a curve's numbers are finite"));
@@ -560,10 +533,7 @@ impl NurbsCurveRecord {
 
     /// How many numbers it holds, for the record's item budget.
     pub fn items(&self) -> usize {
-        self.knots
-            .len()
-            .saturating_add(self.points.len())
-            .saturating_add(self.weights.as_ref().map_or(0, Vec::len))
+        self.knots.len().saturating_add(self.points.len()).saturating_add(self.weights.as_ref().map_or(0, Vec::len))
     }
 }
 
@@ -576,37 +546,21 @@ impl NurbsSurfaceRecord {
     /// The first [`RecordError`] met, naming `field`.
     pub fn validate(&self, field: &'static str) -> Result<(), RecordError> {
         let (nu, nv) = (self.u_count as usize, self.v_count as usize);
-        if self.u_degree < 1
-            || self.v_degree < 1
-            || nu <= self.u_degree as usize
-            || nv <= self.v_degree as usize
-        {
-            return Err(refuse(
-                field,
-                "a surface has degree 1 or more and degree + 1 points each way",
-            ));
+        if self.u_degree < 1 || self.v_degree < 1 || nu <= self.u_degree as usize || nv <= self.v_degree as usize {
+            return Err(refuse(field, "a surface has degree 1 or more and degree + 1 points each way"));
         }
         if nu.checked_mul(nv) != Some(self.points.len()) {
             return Err(refuse(field, "a surface has u_count * v_count points"));
         }
-        if knot_count(nu, self.u_degree) != Some(self.u_knots.len())
-            || knot_count(nv, self.v_degree) != Some(self.v_knots.len())
-        {
-            return Err(refuse(
-                field,
-                "a surface has count + degree + 1 knots each way",
-            ));
+        if knot_count(nu, self.u_degree) != Some(self.u_knots.len()) || knot_count(nv, self.v_degree) != Some(self.v_knots.len()) {
+            return Err(refuse(field, "a surface has count + degree + 1 knots each way"));
         }
         if let Some(w) = &self.weights
             && (w.len() != self.points.len() || !all_finite(w))
         {
-            return Err(refuse(
-                field,
-                "a rational surface has a finite weight per point",
-            ));
+            return Err(refuse(field, "a rational surface has a finite weight per point"));
         }
-        if !all_finite(&self.u_knots) || !all_finite(&self.v_knots) || !points_finite(&self.points)
-        {
+        if !all_finite(&self.u_knots) || !all_finite(&self.v_knots) || !points_finite(&self.points) {
             return Err(refuse(field, "a surface's numbers are finite"));
         }
         Ok(())
@@ -625,12 +579,7 @@ impl NurbsSurfaceRecord {
 impl SupportRecord {
     fn validate_at(&self, depth: u32, field: &'static str) -> Result<(), RecordError> {
         match self {
-            SupportRecord::Nurbs {
-                form,
-                revolution,
-                plane,
-                ..
-            } => validate_support_form(form, revolution.as_ref(), plane.as_ref(), field),
+            SupportRecord::Nurbs { form, revolution, plane, .. } => validate_support_form(form, revolution.as_ref(), plane.as_ref(), field),
             SupportRecord::Blend(b) => b.validate_at(depth + 1),
         }
     }
@@ -689,53 +638,30 @@ impl BlendDefinitionRecord {
 
     fn validate_at(&self, depth: u32) -> Result<(), RecordError> {
         if depth > RECORD_MAX_DEPTH {
-            return Err(refuse(
-                "definition.supports",
-                "blends nest at most 3 definitions deep",
-            ));
+            return Err(refuse("definition.supports", "blends nest at most 3 definitions deep"));
         }
         for support in &self.supports {
             support.validate_at(depth, "definition.supports")?;
         }
-        let numbers = [
-            self.sides[0],
-            self.sides[1],
-            self.thumbweight,
-            self.bound,
-            self.map.a[0],
-            self.map.a[1],
-            self.map.b[0],
-            self.map.b[1],
-        ];
+        let numbers = [self.sides[0], self.sides[1], self.thumbweight, self.bound, self.map.a[0], self.map.a[1], self.map.b[0], self.map.b[1]];
         if !all_finite(&numbers) {
             return Err(refuse("definition", "a definition's numbers are finite"));
         }
         if self.chamfer.as_ref().is_some_and(|c| !chamfer_finite(c)) {
-            return Err(refuse(
-                "definition.chamfer",
-                "a definition's numbers are finite",
-            ));
+            return Err(refuse("definition.chamfer", "a definition's numbers are finite"));
         }
         if let Some(reason) = self.chamfer.as_ref().and_then(setbacks_refused) {
             return Err(refuse("definition.chamfer", reason));
         }
         // a chamfer of setbacks has no ball, and only it has none
-        let setbacks = self
-            .chamfer
-            .is_some_and(|c| c.kind == ChamferKindRecord::Setbacks);
+        let setbacks = self.chamfer.is_some_and(|c| c.kind == ChamferKindRecord::Setbacks);
         if setbacks != matches!(self.radius, RadiusRecord::Edge) || (setbacks && self.order != 0) {
-            return Err(refuse(
-                "definition.radius",
-                "a chamfer of setbacks, of order 0, has the edge for its radius, and only it has",
-            ));
+            return Err(refuse("definition.radius", "a chamfer of setbacks, of order 0, has the edge for its radius, and only it has"));
         }
         match &self.radius {
             RadiusRecord::Constant { offsets } => {
                 if !all_finite(offsets) {
-                    return Err(refuse(
-                        "definition.radius",
-                        "a definition's numbers are finite",
-                    ));
+                    return Err(refuse("definition.radius", "a definition's numbers are finite"));
                 }
             }
             RadiusRecord::Law(law) => law.validate("definition.radius")?,
@@ -746,10 +672,7 @@ impl BlendDefinitionRecord {
                     Some((ChamferSizeRecord::Distances([a, b]), ChamferKindRecord::Offsets))
                         if a == b && a > 0.0)
                 {
-                    return Err(refuse(
-                        "definition.radius",
-                        "a local wedge needs an equal-setback chamfer",
-                    ));
+                    return Err(refuse("definition.radius", "a local wedge needs an equal-setback chamfer"));
                 }
             }
         }
@@ -802,12 +725,7 @@ impl ExactRoundDefinition {
     pub fn validate(&self) -> Result<(), RecordError> {
         for support in &self.supports {
             match support {
-                SupportRecord::Nurbs {
-                    form,
-                    revolution,
-                    plane,
-                    ..
-                } => validate_support_form(form, revolution.as_ref(), plane.as_ref(), "supports")?,
+                SupportRecord::Nurbs { form, revolution, plane, .. } => validate_support_form(form, revolution.as_ref(), plane.as_ref(), "supports")?,
                 SupportRecord::Blend(_) => {
                     return Err(refuse("supports", "an exact round's supports are faces"));
                 }
@@ -840,29 +758,20 @@ impl ExactRoundDefinition {
                 return Err(refuse("chamfer", "a chord keeps its chamfer's sizes"));
             };
             if self.order != 0 || self.radius != 0.0 {
-                return Err(refuse(
-                    "order",
-                    "a chord's section is of order 0, with no ball",
-                ));
+                return Err(refuse("order", "a chord's section is of order 0, with no ball"));
             }
             if !chamfer_finite(c) {
                 return Err(refuse("chamfer", "an exact round's numbers are finite"));
             }
             if c.kind == ChamferKindRecord::Setbacks {
-                return Err(refuse(
-                    "chamfer",
-                    "an exact round's chamfer is of offsets: one of setbacks has no exact class yet",
-                ));
+                return Err(refuse("chamfer", "an exact round's chamfer is of offsets: one of setbacks has no exact class yet"));
             }
         } else {
             if self.radius <= 0.0 {
                 return Err(refuse("radius", "the ball's radius is positive"));
             }
             if self.order != 1 || self.chamfer.is_some() {
-                return Err(refuse(
-                    "order",
-                    "an exact round's section is the ball's circle",
-                ));
+                return Err(refuse("order", "an exact round's section is the ball's circle"));
             }
         }
         if let Some(leader) = &self.leader {

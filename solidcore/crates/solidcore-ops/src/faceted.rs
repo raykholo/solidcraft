@@ -69,25 +69,15 @@ pub fn faceted_volume(b: &Brep) -> Result<Option<f64>> {
                             return Ok(None);
                         };
                         let [start, end] = edge.vertices;
-                        let (from, to) = if oe.forward {
-                            (start, end)
-                        } else {
-                            (end, start)
-                        };
-                        sides.push(if forward {
-                            (from, to, oe.edge)
-                        } else {
-                            (to, from, oe.edge)
-                        });
+                        let (from, to) = if oe.forward { (start, end) } else { (end, start) };
+                        sides.push(if forward { (from, to, oe.edge) } else { (to, from, oe.edge) });
                     }
                     if !forward {
                         sides.reverse();
                     }
                     let ploop = poly.start_poly_edge_loop(pf)?;
                     for &(from, to, edge) in &sides {
-                        let (Some(p), Some(q), Some(&start_vertex)) =
-                            (point(from), point(to), vertices.get(from as usize))
-                        else {
+                        let (Some(p), Some(q), Some(&start_vertex)) = (point(from), point(to), vertices.get(from as usize)) else {
                             return Ok(None);
                         };
                         let e = poly.add_poly_edge(k, ploop, tolerance, p, q, start_vertex)?;
@@ -130,11 +120,7 @@ fn faceted_faces(b: &Brep) -> Option<Vec<Vec<(usize, bool)>>> {
     if seen.iter().any(|s| !s) {
         return None;
     }
-    if b.edges.iter().any(|e| {
-        !matches!(e.curve, Curve::Line { .. })
-            || e.vertices.first() == e.vertices.last()
-            || e.uses.len() != 2
-    }) {
+    if b.edges.iter().any(|e| !matches!(e.curve, Curve::Line { .. }) || e.vertices.first() == e.vertices.last() || e.uses.len() != 2) {
         return None;
     }
     // Each edge run once each way, as the shells' normals run its two uses.
@@ -142,10 +128,7 @@ fn faceted_faces(b: &Brep) -> Option<Vec<Vec<(usize, bool)>>> {
     for list in &shells {
         for &(fi, forward) in list {
             let face = b.faces.get(fi)?;
-            if !matches!(
-                face.surface,
-                Surface::Plane { .. } | Surface::PlaneThrough { .. }
-            ) {
+            if !matches!(face.surface, Surface::Plane { .. } | Surface::PlaneThrough { .. }) {
                 return None;
             }
             for lp in &face.loops {
@@ -176,15 +159,10 @@ mod tests {
         let v = faceted_volume(&record).unwrap().unwrap();
         assert!((v - 24.0).abs() < 1e-12, "{v}");
         let integrated = body.mass_properties(1e-6).unwrap().volume;
-        assert!(
-            (integrated - v).abs() < 1e-4 * v,
-            "{integrated} against {v}"
-        );
+        assert!((integrated - v).abs() < 1e-4 * v, "{integrated} against {v}");
         let mut curved = record;
         if let Some(e) = curved.edges.first_mut() {
-            e.curve = Curve::Polyline {
-                points: vec![[0.0; 3], [1.0, 0.0, 0.0]],
-            };
+            e.curve = Curve::Polyline { points: vec![[0.0; 3], [1.0, 0.0, 0.0]] };
         }
         assert_eq!(faceted_volume(&curved).unwrap(), None);
     }

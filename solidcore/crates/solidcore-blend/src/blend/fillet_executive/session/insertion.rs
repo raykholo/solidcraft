@@ -7,9 +7,8 @@ pub mod geometry;
 mod live;
 
 use super::{
-    invalid, Attribute, AttributeHandle, AttributeStore, Behavior, Brep, EdgeId, EntityRef,
-    ErrorInfo, FaceId, FilletBody, FilletBrep, FilletCorner, FilletObject, FilletSession, Kernel,
-    Result, SolverObject,
+    Attribute, AttributeHandle, AttributeStore, Behavior, Brep, EdgeId, EntityRef, ErrorInfo, FaceId, FilletBody, FilletBrep, FilletCorner,
+    FilletObject, FilletSession, Kernel, Result, SolverObject, invalid,
 };
 use crate::blend::fillet_executive::topology_changes::TopologyChangesAccess;
 use crate::blend::fillet_geom::p1::{FaceDomains, SplitHints};
@@ -58,24 +57,14 @@ impl FilletSession<'_> {
     pub fn with_insertion_geometry<T>(
         &mut self,
         k: &mut Kernel,
-        operation: impl FnOnce(
-            &mut Kernel,
-            &mut TopologyIntersector<FilletObject>,
-            &mut geometry::InsertionGeometry<'_>,
-        ) -> Result<T>,
+        operation: impl FnOnce(&mut Kernel, &mut TopologyIntersector<FilletObject>, &mut geometry::InsertionGeometry<'_>) -> Result<T>,
     ) -> Result<T> {
         let state = self.insertion_state()?;
         crate::geom::context::Context::with_notification_context(k, |k, context| {
-            let mut geometry =
-                geometry::InsertionGeometry::new(state.target, state.pseudo, state.intermediate)?
-                    .with_notifications(
-                    state.curves,
-                    geometry::InsertionNotifications {
-                        records: state.notification_records,
-                        attributes: state.attributes,
-                        context,
-                    },
-                )?;
+            let mut geometry = geometry::InsertionGeometry::new(state.target, state.pseudo, state.intermediate)?.with_notifications(
+                state.curves,
+                geometry::InsertionNotifications { records: state.notification_records, attributes: state.attributes, context },
+            )?;
             operation(k, state.intersector, &mut geometry)
         })?
     }
@@ -88,15 +77,8 @@ impl FilletSession<'_> {
         let Some(FilletObject::Attribute(edge_attribute)) = self.executive.edge_attribute else {
             return Err(invalid("insertion edge attribute is not retained"));
         };
-        self.objects
-            .attributes
-            .get(edge_attribute)
-            .ok_or_else(|| invalid("insertion edge attribute is not live"))?;
-        let intermediate = self
-            .objects
-            .intermediate
-            .as_mut()
-            .ok_or_else(|| invalid("intermediate body is not allocated"))?;
+        self.objects.attributes.get(edge_attribute).ok_or_else(|| invalid("insertion edge attribute is not live"))?;
+        let intermediate = self.objects.intermediate.as_mut().ok_or_else(|| invalid("intermediate body is not allocated"))?;
         Ok(InsertionState {
             intersector: &mut self.executive.intersector,
             curves: &mut self.objects.insertion_curves,
@@ -120,23 +102,12 @@ impl FilletSession<'_> {
 /// Membership is verified against live intermediate edges and issued keys.
 /// # Errors
 /// Missing actual attribute/body identity.
-pub fn edge_attribute_users(
-    attributes: &AttributeStore,
-    attribute: AttributeHandle,
-    intermediate: &Brep,
-) -> Result<Vec<EdgeId>> {
-    let serial = intermediate
-        .notify_serial()
-        .ok_or_else(|| invalid("intermediate body has no kernel identity"))?;
+pub fn edge_attribute_users(attributes: &AttributeStore, attribute: AttributeHandle, intermediate: &Brep) -> Result<Vec<EdgeId>> {
+    let serial = intermediate.notify_serial().ok_or_else(|| invalid("intermediate body has no kernel identity"))?;
     let mut edges = Vec::new();
     for user in attributes.users(attribute)? {
-        if let Some(EntityRef::Edge(edge)) =
-            crate::topology::brep::p3::topology_entity(serial, user)
-        {
-            if intermediate.edge(edge).is_ok()
-                && crate::topology::brep::p3::topology_ref(serial, EntityRef::Edge(edge)).key
-                    == user
-            {
+        if let Some(EntityRef::Edge(edge)) = crate::topology::brep::p3::topology_entity(serial, user) {
+            if intermediate.edge(edge).is_ok() && crate::topology::brep::p3::topology_ref(serial, EntityRef::Edge(edge)).key == user {
                 edges.push(edge);
             }
         }
@@ -147,15 +118,8 @@ pub fn edge_attribute_users(
 /// Whether `edge` is a live intermediate edge carrying `attribute`.
 /// # Errors
 /// Missing actual attribute/body identity.
-pub fn has_edge_attribute(
-    attributes: &AttributeStore,
-    attribute: AttributeHandle,
-    intermediate: &Brep,
-    edge: EdgeId,
-) -> Result<bool> {
-    let serial = intermediate
-        .notify_serial()
-        .ok_or_else(|| invalid("intermediate body has no kernel identity"))?;
+pub fn has_edge_attribute(attributes: &AttributeStore, attribute: AttributeHandle, intermediate: &Brep, edge: EdgeId) -> Result<bool> {
+    let serial = intermediate.notify_serial().ok_or_else(|| invalid("intermediate body has no kernel identity"))?;
     if intermediate.edge(edge).is_err() {
         let _ = attributes.has_attribute(ObjectKey(0), attribute)?;
         return Ok(false);
@@ -220,9 +184,7 @@ pub(crate) fn begin_face_marker(
     enable_editing: bool,
 ) -> Result<FaceMarker> {
     target.face(face)?;
-    let serial = target
-        .notify_serial()
-        .ok_or_else(|| invalid("target body has no kernel identity"))?;
+    let serial = target.notify_serial().ok_or_else(|| invalid("target body has no kernel identity"))?;
     let actual = crate::topology::brep::p3::topology_ref(serial, EntityRef::Face(face));
     let restore_editing = enable_editing.then(|| target.editing_enabled());
     if enable_editing {
@@ -234,11 +196,7 @@ pub(crate) fn begin_face_marker(
             let _ = attributes.destroy(handle);
             return Err(error);
         }
-        Ok(FaceMarker {
-            handle,
-            face: actual,
-            restore_editing,
-        })
+        Ok(FaceMarker { handle, face: actual, restore_editing })
     })();
     if result.is_err() {
         if let Some(editing) = restore_editing {
@@ -248,11 +206,7 @@ pub(crate) fn begin_face_marker(
     result
 }
 
-pub(crate) fn end_face_marker(
-    attributes: &mut AttributeStore,
-    target: &mut Brep,
-    marker: FaceMarker,
-) -> Result<()> {
+pub(crate) fn end_face_marker(attributes: &mut AttributeStore, target: &mut Brep, marker: FaceMarker) -> Result<()> {
     marker.finish(attributes, target)
 }
 
@@ -299,30 +253,19 @@ impl<'a> TargetTopologyChanges<'a> {
     }
     /// The rails of a surface/surface geometry's other side (see
     /// [`Self::with_base_side`]).
-    fn foreign_rails(
-        &self,
-        geometry: crate::blend::fillet_geom::p1::FilletGeomId,
-    ) -> Result<Vec<EdgeId>> {
+    fn foreign_rails(&self, geometry: crate::blend::fillet_geom::p1::FilletGeomId) -> Result<Vec<EdgeId>> {
         let Some(side) = self.base_side else {
             return Ok(Vec::new());
         };
         let geom = self.pseudo.geom(geometry)?;
-        let surface_solver = geom.fillet_solver().is_some_and(|id| {
-            matches!(
-                self.solvers.get(id.0 as usize),
-                Some(Some(SolverObject::SurfaceSurface(_)))
-            )
-        });
+        let surface_solver =
+            geom.fillet_solver().is_some_and(|id| matches!(self.solvers.get(id.0 as usize), Some(Some(SolverObject::SurfaceSurface(_)))));
         if !surface_solver {
             return Ok(Vec::new());
         }
         let other = 1 - side.min(1);
         let mut rails: Vec<EdgeId> = geom.rail(other).into_iter().collect();
-        rails.extend_from_slice(if other == 0 {
-            &geom.other_rails1
-        } else {
-            &geom.other_rails2
-        });
+        rails.extend_from_slice(if other == 0 { &geom.other_rails1 } else { &geom.other_rails2 });
         Ok(rails)
     }
     /// Borrow the actual records; no geometry or solver state is copied.
@@ -364,12 +307,7 @@ impl<'a> TargetTopologyChanges<'a> {
                 return Ok(box_);
             }
         }
-        let box_ = match crate::query::face::p1::proved_face_box(
-            k,
-            &*self.target,
-            face,
-            &mut self.split_box_scratch,
-        ) {
+        let box_ = match crate::query::face::p1::proved_face_box(k, &*self.target, face, &mut self.split_box_scratch) {
             Ok(box_) => box_,
             Err(error) if error.is_unported_or_cancelled() => return Err(error),
             Err(_) => None,
@@ -400,35 +338,18 @@ impl<'a> TargetTopologyChanges<'a> {
         self.target.face(face)?;
         Ok(face)
     }
-    fn geometry_references_face(
-        &self,
-        geometry: crate::blend::fillet_geom::p1::FilletGeomId,
-        face: FaceId,
-        foreign: &[EdgeId],
-    ) -> Result<bool> {
+    fn geometry_references_face(&self, geometry: crate::blend::fillet_geom::p1::FilletGeomId, face: FaceId, foreign: &[EdgeId]) -> Result<bool> {
         let geom = self.pseudo.geom(geometry)?;
-        for rail in [geom.rail(0), geom.rail(1)]
-            .into_iter()
-            .flatten()
-            .chain(geom.other_rails1.iter().copied())
-            .chain(geom.other_rails2.iter().copied())
+        for rail in
+            [geom.rail(0), geom.rail(1)].into_iter().flatten().chain(geom.other_rails1.iter().copied()).chain(geom.other_rails2.iter().copied())
         {
-            if !foreign.contains(&rail)
-                && self
-                    .pseudo
-                    .fillet_edge(rail)
-                    .is_ok_and(|fe| fe.original_face() == Some(face))
-            {
+            if !foreign.contains(&rail) && self.pseudo.fillet_edge(rail).is_ok_and(|fe| fe.original_face() == Some(face)) {
                 return Ok(true);
             }
         }
         for &feu in &geom.side_eus {
             if let Ok(Some(edge)) = self.pseudo.brep().edgeuse(feu).map(|eu| eu.edge) {
-                if self
-                    .pseudo
-                    .fillet_edge(edge)
-                    .is_ok_and(|fe| fe.original_face() == Some(face))
-                {
+                if self.pseudo.fillet_edge(edge).is_ok_and(|fe| fe.original_face() == Some(face)) {
                     return Ok(true);
                 }
             }
@@ -437,15 +358,11 @@ impl<'a> TargetTopologyChanges<'a> {
     }
     fn corner_references_face(&self, corner: &FilletCorner, face: FaceId) -> bool {
         let target = Some(EntityRef::Face(face));
-        corner.vertices.iter().any(|&v| {
-            self.pseudo.fillet_vertex(v).is_ok_and(|fv| {
-                fv.point_class.face_object() == target || fv.point_class.face() == target
-            })
-        }) || corner.edges.iter().any(|&e| {
-            self.pseudo
-                .fillet_edge(e)
-                .is_ok_and(|fe| fe.original_face() == Some(face))
-        })
+        corner
+            .vertices
+            .iter()
+            .any(|&v| self.pseudo.fillet_vertex(v).is_ok_and(|fv| fv.point_class.face_object() == target || fv.point_class.face() == target))
+            || corner.edges.iter().any(|&e| self.pseudo.fillet_edge(e).is_ok_and(|fe| fe.original_face() == Some(face)))
     }
 }
 impl TopologyChangesAccess<FilletObject> for TargetTopologyChanges<'_> {
@@ -459,17 +376,8 @@ impl TopologyChangesAccess<FilletObject> for TargetTopologyChanges<'_> {
     fn change_face(&self, user: ObjectKey) -> Result<Option<FilletObject>> {
         if let Some(entity) = crate::topology::brep::p3::topology_entity(self.target_serial, user) {
             if let EntityRef::Face(face) = entity {
-                if self.target.face(face).is_ok()
-                    && crate::topology::brep::p3::topology_ref(
-                        self.target_serial,
-                        EntityRef::Face(face),
-                    )
-                    .key == user
-                {
-                    return Ok(Some(FilletObject::Topology(
-                        FilletBody::Target,
-                        EntityRef::Face(face),
-                    )));
+                if self.target.face(face).is_ok() && crate::topology::brep::p3::topology_ref(self.target_serial, EntityRef::Face(face)).key == user {
+                    return Ok(Some(FilletObject::Topology(FilletBody::Target, EntityRef::Face(face))));
                 }
             }
             return Ok(None);
@@ -477,9 +385,7 @@ impl TopologyChangesAccess<FilletObject> for TargetTopologyChanges<'_> {
         // A face of another B-rep cannot carry the marker; any other object (a
         // geometry or a non-topology user) is not a face.
         if let Some(serial) = self.pseudo.brep().notify_serial() {
-            if let Some(EntityRef::Face(_)) =
-                crate::topology::brep::p3::topology_entity(serial, user)
-            {
+            if let Some(EntityRef::Face(_)) = crate::topology::brep::p3::topology_entity(serial, user) {
                 return Err(invalid("split-face marker user is a pseudo-B-rep face"));
             }
         }
@@ -489,26 +395,10 @@ impl TopologyChangesAccess<FilletObject> for TargetTopologyChanges<'_> {
         let FilletObject::Solver(id) = solver else {
             return Err(invalid("split-face solver is not retained"));
         };
-        let solver = self
-            .solvers
-            .get(id.0 as usize)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| invalid("split-face solver is not live"))?;
-        Ok(solver
-            .base()
-            .fillet_geoms
-            .iter()
-            .copied()
-            .map(FilletObject::Geometry)
-            .collect())
+        let solver = self.solvers.get(id.0 as usize).and_then(Option::as_ref).ok_or_else(|| invalid("split-face solver is not live"))?;
+        Ok(solver.base().fillet_geoms.iter().copied().map(FilletObject::Geometry).collect())
     }
-    fn change_geometry(
-        &mut self,
-        k: &Kernel,
-        geometry: FilletObject,
-        old: FilletObject,
-        new: FilletObject,
-    ) -> Result<()> {
+    fn change_geometry(&mut self, k: &Kernel, geometry: FilletObject, old: FilletObject, new: FilletObject) -> Result<()> {
         let FilletObject::Geometry(geometry) = geometry else {
             return Err(invalid("split-face geometry is not retained"));
         };
@@ -517,11 +407,7 @@ impl TopologyChangesAccess<FilletObject> for TargetTopologyChanges<'_> {
         // The other base B-rep's rails are not on the split face: withhold their
         // original faces from the update.
         let foreign = self.foreign_rails(geometry)?;
-        let new_face_box = if self.geometry_references_face(geometry, old, &foreign)? {
-            self.new_face_box_for_match(k, new)?
-        } else {
-            None
-        };
+        let new_face_box = if self.geometry_references_face(geometry, old, &foreign)? { self.new_face_box_for_match(k, new)? } else { None };
         let mut withheld = Vec::new();
         for rail in foreign {
             let edge = self.pseudo.fillet_edge_mut(rail)?;
@@ -535,37 +421,21 @@ impl TopologyChangesAccess<FilletObject> for TargetTopologyChanges<'_> {
             Some(new),
             self.target,
             self.corners,
-            SplitHints {
-                new_face_box: new_face_box.as_ref(),
-                domains: kept_domains(k, &self.domains),
-            },
+            SplitHints { new_face_box: new_face_box.as_ref(), domains: kept_domains(k, &self.domains) },
         );
         for (rail, face) in withheld {
             self.pseudo.fillet_edge_mut(rail)?.set_original_face(face);
         }
         result
     }
-    fn change_corner(
-        &mut self,
-        k: &Kernel,
-        corner: FilletObject,
-        old: FilletObject,
-        new: FilletObject,
-    ) -> Result<()> {
+    fn change_corner(&mut self, k: &Kernel, corner: FilletObject, old: FilletObject, new: FilletObject) -> Result<()> {
         let FilletObject::Corner(id) = corner else {
             return Err(invalid("split-face corner is not retained"));
         };
         let old = self.target_face(old)?;
         let new = self.target_face(new)?;
-        let corner = self
-            .corners
-            .get(id.0 as usize)
-            .ok_or_else(|| invalid("split-face corner is not live"))?;
-        let new_face_box = if self.corner_references_face(corner, old) {
-            self.new_face_box_for_match(k, new)?
-        } else {
-            None
-        };
+        let corner = self.corners.get(id.0 as usize).ok_or_else(|| invalid("split-face corner is not live"))?;
+        let new_face_box = if self.corner_references_face(corner, old) { self.new_face_box_for_match(k, new)? } else { None };
         corner.update_split_face_with_breps_apart_from(
             k,
             self.pseudo,
@@ -573,10 +443,7 @@ impl TopologyChangesAccess<FilletObject> for TargetTopologyChanges<'_> {
             old,
             new,
             self.corners,
-            SplitHints {
-                new_face_box: new_face_box.as_ref(),
-                domains: kept_domains(k, &self.domains),
-            },
+            SplitHints { new_face_box: new_face_box.as_ref(), domains: kept_domains(k, &self.domains) },
         )
     }
 }
@@ -584,10 +451,10 @@ impl TopologyChangesAccess<FilletObject> for TargetTopologyChanges<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SolidError;
     use crate::geom::tol::USE_DEFAULT;
     use crate::math::Vec3;
     use crate::topology::brep::p3::{new_brep, topology_ref};
-    use crate::SolidError;
 
     #[test]
     fn real_marker_copy_and_editing_are_scoped_on_all_results() {
@@ -601,12 +468,8 @@ mod tests {
                 let serial = target.notify_serial().unwrap();
                 target.set_editing_enabled(false);
                 let mut attributes = AttributeStore::new();
-                let unrelated = attributes
-                    .insert(Attribute::new(55, Behavior::StandaloneReference))
-                    .unwrap();
-                attributes
-                    .add_attribute(topology_ref(serial, EntityRef::Face(first)).key, unrelated)
-                    .unwrap();
+                let unrelated = attributes.insert(Attribute::new(55, Behavior::StandaloneReference)).unwrap();
+                attributes.add_attribute(topology_ref(serial, EntityRef::Face(first)).key, unrelated).unwrap();
                 let mut retained = None;
                 let result = with_face_marker(
                     &mut attributes,
@@ -618,23 +481,13 @@ mod tests {
                         assert_eq!(target.editing_enabled(), enable_editing);
                         retained = Some(marker.attribute());
                         let copied = topology_ref(serial, EntityRef::Face(split));
-                        attributes.copy(
-                            marker.attribute(),
-                            marker.original_face().key,
-                            copied.key,
-                        )?;
-                        assert_eq!(
-                            attributes.users(marker.attribute())?,
-                            vec![marker.original_face().key, copied.key]
-                        );
+                        attributes.copy(marker.attribute(), marker.original_face().key, copied.key)?;
+                        assert_eq!(attributes.users(marker.attribute())?, vec![marker.original_face().key, copied.key]);
                         target.face_mut(first)?.tolerance = 0.125;
                         match status {
                             0 => Ok(()),
                             1 => Err(SolidError::sm_err("actual scope body")),
-                            _ => Err(SolidError::unported(
-                                "actual scope dependency",
-                                "boolean.topology_intersector_p3",
-                            )),
+                            _ => Err(SolidError::unported("actual scope dependency", "boolean.topology_intersector_p3")),
                         }
                     },
                 );
@@ -642,13 +495,8 @@ mod tests {
                 assert!(!target.editing_enabled());
                 assert_eq!(target.face(first).unwrap().tolerance, 0.125);
                 assert!(attributes.get(retained.unwrap()).is_none());
-                assert_eq!(
-                    attributes.attributes(topology_ref(serial, EntityRef::Face(first)).key),
-                    vec![unrelated]
-                );
-                assert!(attributes
-                    .attributes(topology_ref(serial, EntityRef::Face(split)).key)
-                    .is_empty());
+                assert_eq!(attributes.attributes(topology_ref(serial, EntityRef::Face(first)).key), vec![unrelated]);
+                assert!(attributes.attributes(topology_ref(serial, EntityRef::Face(split)).key).is_empty());
             }
         }
     }
@@ -667,18 +515,11 @@ mod tests {
         let pseudo_face = pseudo.brep_mut().add_face(pseudo_shell).unwrap();
         let pseudo_serial = pseudo.brep().notify_serial().unwrap();
         let attributes = AttributeStore::new();
-        let access =
-            TargetTopologyChanges::new(serial, &mut target, &mut pseudo, &attributes, &[], &[])
-                .unwrap();
+        let access = TargetTopologyChanges::new(serial, &mut target, &mut pseudo, &attributes, &[], &[]).unwrap();
         let key = |serial, entity| topology_ref(serial, entity).key;
         assert_eq!(
-            access
-                .change_face(key(serial, EntityRef::Face(face)))
-                .unwrap(),
-            Some(FilletObject::Topology(
-                FilletBody::Target,
-                EntityRef::Face(face)
-            ))
+            access.change_face(key(serial, EntityRef::Face(face))).unwrap(),
+            Some(FilletObject::Topology(FilletBody::Target, EntityRef::Face(face)))
         );
         // `SM_CAST_PTR(SmFace, ..)` is NULL for other topology of the base B-rep, and
         // a destroyed face is no user upstream.
@@ -691,9 +532,7 @@ mod tests {
             assert_eq!(access.change_face(user).unwrap(), None);
         }
         // A face of another B-rep cannot carry the base face's marker.
-        let error = access
-            .change_face(key(pseudo_serial, EntityRef::Face(pseudo_face)))
-            .unwrap_err();
+        let error = access.change_face(key(pseudo_serial, EntityRef::Face(pseudo_face))).unwrap_err();
         assert!(!error.is_unported());
     }
 
@@ -716,39 +555,13 @@ mod tests {
             let state = session.insertion_state().unwrap();
             state.intersector.topology_deleted = true;
             let target_key = topology_ref(state.target_serial, EntityRef::Edge(target_edge)).key;
-            let actual = topology_ref(
-                state.intermediate.notify_serial().unwrap(),
-                EntityRef::Edge(edge),
-            )
-            .key;
+            let actual = topology_ref(state.intermediate.notify_serial().unwrap(), EntityRef::Edge(edge)).key;
             assert_ne!(target_key, actual);
-            state
-                .attributes
-                .add_attribute(target_key, state.edge_attribute)
-                .unwrap();
-            state
-                .attributes
-                .add_attribute(actual, state.edge_attribute)
-                .unwrap();
-            assert_eq!(
-                edge_attribute_users(state.attributes, state.edge_attribute, state.intermediate)
-                    .unwrap(),
-                vec![edge]
-            );
-            assert!(has_edge_attribute(
-                state.attributes,
-                state.edge_attribute,
-                state.intermediate,
-                edge,
-            )
-            .unwrap());
-            assert!(!has_edge_attribute(
-                state.attributes,
-                state.edge_attribute,
-                state.intermediate,
-                other,
-            )
-            .unwrap());
+            state.attributes.add_attribute(target_key, state.edge_attribute).unwrap();
+            state.attributes.add_attribute(actual, state.edge_attribute).unwrap();
+            assert_eq!(edge_attribute_users(state.attributes, state.edge_attribute, state.intermediate).unwrap(), vec![edge]);
+            assert!(has_edge_attribute(state.attributes, state.edge_attribute, state.intermediate, edge,).unwrap());
+            assert!(!has_edge_attribute(state.attributes, state.edge_attribute, state.intermediate, other,).unwrap());
         }
         assert!(session.executive.intersector.topology_deleted);
         let result: Result<()> = session.with_insertion_geometry(&mut k, |_, ti, _| {

@@ -36,16 +36,9 @@ pub fn is_open(outline: &Loop2) -> bool {
 /// at `end` (mm, [`k::reach_through_box`]). `None` for a zero `toward`, a degenerate `rect` or
 /// every line along the box.
 #[must_use]
-pub fn reach_through_box(
-    end: Vec3,
-    toward: Vec3,
-    sections: &[[Vec3; 4]],
-    rect: [Vec3; 4],
-) -> Option<f64> {
+pub fn reach_through_box(end: Vec3, toward: Vec3, sections: &[[Vec3; 4]], rect: [Vec3; 4]) -> Option<f64> {
     let sections: Vec<_> = sections.iter().map(|r| r.map(vec3)).collect();
-    k::reach_through_box(vec3(end), vec3(toward), &sections, &rect.map(vec3))
-        .ok()
-        .flatten()
+    k::reach_through_box(vec3(end), vec3(toward), &sections, &rect.map(vec3)).ok().flatten()
 }
 
 /// How far past `end` along `toward` a member's end is built to leave the round bars `rounds`
@@ -58,18 +51,9 @@ pub fn reach_through_box(
 ///
 /// The kernel's refusal ([`k::reach_through_rounds`]): a non-finite point or length, a zero
 /// `toward`, or a bad radius for a bar the end lies in.
-pub fn reach_through_rounds(
-    end: Vec3,
-    toward: Vec3,
-    sections: &[[Vec3; 4]],
-    rounds: &[(Vec3, Vec3, f64)],
-    most: f64,
-) -> Result<f64> {
+pub fn reach_through_rounds(end: Vec3, toward: Vec3, sections: &[[Vec3; 4]], rounds: &[(Vec3, Vec3, f64)], most: f64) -> Result<f64> {
     let sections: Vec<_> = sections.iter().map(|r| r.map(vec3)).collect();
-    let rounds: Vec<_> = rounds
-        .iter()
-        .map(|(a, b, r)| (vec3(*a), vec3(*b), *r))
-        .collect();
+    let rounds: Vec<_> = rounds.iter().map(|(a, b, r)| (vec3(*a), vec3(*b), *r)).collect();
     k::reach_through_rounds(vec3(end), vec3(toward), &sections, &rounds, most).map_err(status)
 }
 

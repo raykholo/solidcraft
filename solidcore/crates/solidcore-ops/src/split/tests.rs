@@ -3,12 +3,7 @@
 //! corpus's cases (`crates/solidcore/tests/kernel_cases/`) against the values SolidCraft's rig
 //! measured.
 // The closed forms use pi and square roots; the tests compute them, not ops.
-#![allow(
-    clippy::disallowed_methods,
-    clippy::unwrap_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
+#![allow(clippy::disallowed_methods, clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 use super::*;
 use crate::make_box;
@@ -28,14 +23,7 @@ fn cube() -> (Body, Order) {
 }
 
 fn plane(origin: [f64; 3], u_axis: [f64; 3], v_axis: [f64; 3], u: [f64; 2], v: [f64; 2]) -> Tool {
-    Tool {
-        surface: RecordSurface::Plane {
-            origin,
-            u_axis,
-            v_axis,
-        },
-        domain: [u, v],
-    }
+    Tool { surface: RecordSurface::Plane { origin, u_axis, v_axis }, domain: [u, v] }
 }
 
 /// The plane x = `at` over u (along y) and v (along z) in `[-1, 11]`: it reaches over the cube.
@@ -43,25 +31,8 @@ fn plane_x(at: f64) -> Tool {
     plane([at, 0.0, 0.0], Y, Z, [-1.0, 11.0], [-1.0, 11.0])
 }
 
-fn cylinder(
-    origin: [f64; 3],
-    x_axis: [f64; 3],
-    y_axis: [f64; 3],
-    radius: f64,
-    angle_deg: [f64; 2],
-    height: [f64; 2],
-) -> Tool {
-    Tool {
-        surface: RecordSurface::Cylinder {
-            frame: Frame {
-                origin,
-                x_axis,
-                y_axis,
-            },
-            radius,
-        },
-        domain: [angle_deg.map(f64::to_radians), height],
-    }
+fn cylinder(origin: [f64; 3], x_axis: [f64; 3], y_axis: [f64; 3], radius: f64, angle_deg: [f64; 2], height: [f64; 2]) -> Tool {
+    Tool { surface: RecordSurface::Cylinder { frame: Frame { origin, x_axis, y_axis }, radius }, domain: [angle_deg.map(f64::to_radians), height] }
 }
 
 /// The cylinder of radius 3 about the vertical line through (5, 5), from z = -1 to 11.
@@ -77,22 +48,12 @@ fn corpus_tool(t: &serde_json::Value) -> Tool {
     if let Some(p) = t.get("plane") {
         let (x, y) = (v3(&p["xaxis"]), v3(&p["yaxis"]));
         for a in [x, y] {
-            assert!(
-                (det::hypot(det::hypot(a[0], a[1]), a[2]) - 1.0).abs() < 1e-15,
-                "{a:?}"
-            );
+            assert!((det::hypot(det::hypot(a[0], a[1]), a[2]) - 1.0).abs() < 1e-15, "{a:?}");
         }
         return plane(v3(&p["origin"]), x, y, v2(&p["u"]), v2(&p["v"]));
     }
     let c = &t["cylinder"];
-    cylinder(
-        v3(&c["origin"]),
-        v3(&c["xaxis"]),
-        v3(&c["yaxis"]),
-        c["radius"].as_f64().unwrap(),
-        v2(&c["angle_deg"]),
-        v2(&c["height"]),
-    )
+    cylinder(v3(&c["origin"]), v3(&c["xaxis"]), v3(&c["yaxis"]), c["radius"].as_f64().unwrap(), v2(&c["angle_deg"]), v2(&c["height"]))
 }
 
 fn volume(b: &Body) -> f64 {
@@ -127,9 +88,7 @@ fn faces_by_a_cylinder() {
 fn faces_by_two_planes_in_turn() {
     let (b, o) = cube();
     let all: Vec<usize> = (0..6).collect();
-    let (r, made) = split_faces(&b, &o, &all, &[plane_x(3.0), plane_x(7.0)])
-        .unwrap()
-        .unwrap();
+    let (r, made) = split_faces(&b, &o, &all, &[plane_x(3.0), plane_x(7.0)]).unwrap().unwrap();
     valid("two planes", &r);
     assert!(rel(volume(&r), 1000.0) < 1e-9);
     assert_eq!(r.counts().unwrap(), [14, 28, 16]);
@@ -140,9 +99,7 @@ fn faces_by_two_planes_in_turn() {
 fn faces_missed_by_the_tool() {
     let (b, o) = cube();
     let all: Vec<usize> = (0..6).collect();
-    assert!(split_faces(&b, &o, &all, &[plane_x(20.0)])
-        .unwrap()
-        .is_none());
+    assert!(split_faces(&b, &o, &all, &[plane_x(20.0)]).unwrap().is_none());
 }
 
 #[test]
@@ -170,73 +127,33 @@ fn bad_asks_are_refused() {
     let (b, o) = cube();
     let p = plane_x(5.0);
     let one = std::slice::from_ref(&p);
-    assert_eq!(
-        split_faces(&b, &o, &[], one).err(),
-        Some(Error::Argument),
-        "no face"
-    );
-    assert_eq!(
-        split_faces(&b, &o, &[0], &[]).err(),
-        Some(Error::Argument),
-        "no tool"
-    );
-    assert_eq!(
-        split_faces(&b, &o, &[0, 0], one).err(),
-        Some(Error::Argument),
-        "a face twice"
-    );
-    assert_eq!(
-        split_faces(&b, &o, &[6], one).err(),
-        Some(Error::Argument),
-        "no face 6"
-    );
-    assert_eq!(
-        split_faces(&b, &o, &[usize::MAX], one).err(),
-        Some(Error::Argument)
-    );
+    assert_eq!(split_faces(&b, &o, &[], one).err(), Some(Error::Argument), "no face");
+    assert_eq!(split_faces(&b, &o, &[0], &[]).err(), Some(Error::Argument), "no tool");
+    assert_eq!(split_faces(&b, &o, &[0, 0], one).err(), Some(Error::Argument), "a face twice");
+    assert_eq!(split_faces(&b, &o, &[6], one).err(), Some(Error::Argument), "no face 6");
+    assert_eq!(split_faces(&b, &o, &[usize::MAX], one).err(), Some(Error::Argument));
     let many = vec![p.clone(); MAX_TOOLS + 1];
-    assert_eq!(
-        split_faces(&b, &o, &[0], &many).err(),
-        Some(Error::Argument),
-        "too many tools"
-    );
+    assert_eq!(split_faces(&b, &o, &[0], &many).err(), Some(Error::Argument), "too many tools");
     let faces: Vec<usize> = (0..=MAX_FACES).collect();
-    assert_eq!(
-        split_faces(&b, &o, &faces, one).err(),
-        Some(Error::Argument),
-        "too many faces"
-    );
+    assert_eq!(split_faces(&b, &o, &faces, one).err(), Some(Error::Argument), "too many faces");
     // a tool the kernel refuses: a box not increasing, axes parallel
     let flat = plane([5.0, 0.0, 0.0], Y, Z, [1.0, 1.0], [0.0, 1.0]);
     let refused = split_body(&b, &flat).err();
-    assert!(
-        matches!(refused, Some(Error::Refused { reason, .. }) if !reason.is_empty()),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Some(Error::Refused { reason, .. }) if !reason.is_empty()), "{refused:?}");
     let parallel = plane([5.0, 0.0, 0.0], Y, Y, [0.0, 1.0], [0.0, 1.0]);
     let refused = split_faces(&b, &o, &[0], &[parallel]).err();
-    assert!(
-        matches!(refused, Some(Error::Refused { reason, .. }) if !reason.is_empty()),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Some(Error::Refused { reason, .. }) if !reason.is_empty()), "{refused:?}");
     // axes not square: read as the plane's bilinear spline (solidcore-kernel from_parameters),
     // a unit parallelogram at x = 5, y and y + z in [0, 1], which ends inside the face it meets
     let skew = plane([5.0, 0.0, 0.0], Y, [0.0, 1.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
-    assert_eq!(
-        split_faces(&b, &o, &[0], &[skew]).err(),
-        Some(Error::ToolStopsShort),
-        "a skew tool that stops short"
-    );
+    assert_eq!(split_faces(&b, &o, &[0], &[skew]).err(), Some(Error::ToolStopsShort), "a skew tool that stops short");
 }
 
 /// A sheet is no solid to split in two.
 #[test]
 fn a_sheet_is_not_split_into_two_bodies() {
     let (sheet, _) = lid(false);
-    assert_eq!(
-        split_body(&sheet, &plane_x(5.0)).err(),
-        Some(Error::NotSolid)
-    );
+    assert_eq!(split_body(&sheet, &plane_x(5.0)).err(), Some(Error::NotSolid));
 }
 
 /// A tool that enters the body and stops inside it leaves no closed solid on both sides, so it
@@ -268,17 +185,12 @@ fn body_by_a_tool_ending_in_a_face() {
         ([0.0, 10.0], [0.0, 10.0]),
     ] {
         let tool = plane([3.0, 0.0, 0.0], Y, Z, u, v);
-        let (back, front) = split_body(&b, &tool)
-            .unwrap()
-            .unwrap_or_else(|| panic!("y in {u:?}, z in {v:?}: the tool cuts the cube through"));
+        let (back, front) = split_body(&b, &tool).unwrap().unwrap_or_else(|| panic!("y in {u:?}, z in {v:?}: the tool cuts the cube through"));
         valid("back", &back);
         valid("front", &front);
         // the plane's normal is +x: behind it x < 3
         let (vb, vf) = (volume(&back), volume(&front));
-        assert!(
-            rel(vb, 300.0) < 1e-9 && rel(vf, 700.0) < 1e-9,
-            "y in {u:?}, z in {v:?}: {vb} + {vf}"
-        );
+        assert!(rel(vb, 300.0) < 1e-9 && rel(vf, 700.0) < 1e-9, "y in {u:?}, z in {v:?}: {vb} + {vf}");
         assert_eq!(back.counts().unwrap(), [6, 12, 8]);
         assert_eq!(front.counts().unwrap(), [6, 12, 8]);
     }
@@ -290,9 +202,7 @@ fn body_by_a_tool_ending_in_a_face() {
 fn body_by_a_tool_ending_on_edges() {
     let b = make_box([0.0; 3], [3.0, 4.0, 10.0]).unwrap();
     let diagonal = plane([0.0; 3], [0.6, 0.8, 0.0], Z, [0.0, 5.0], [-1.0, 11.0]);
-    let (back, front) = split_body(&b, &diagonal)
-        .unwrap()
-        .expect("the diagonal cuts the box through");
+    let (back, front) = split_body(&b, &diagonal).unwrap().expect("the diagonal cuts the box through");
     for part in [&back, &front] {
         valid("half", part);
         assert!(rel(volume(part), 60.0) < 1e-9, "{}", volume(part));
@@ -310,16 +220,11 @@ fn body_by_a_leaning_tool_ending_in_a_face() {
     let foot_side = 300.0 + 500.0 / 3.0_f64.sqrt();
     for (at, lean, behind) in [(3.0, 0.5, foot_side), (7.0, -0.5, 1000.0 - foot_side)] {
         let tool = plane([at, 0.0, 0.0], Y, [lean, 0.0, h], [-1.0, 11.0], [0.0, 12.0]);
-        let (back, front) = split_body(&b, &tool)
-            .unwrap()
-            .unwrap_or_else(|| panic!("the tool from x = {at} cuts the cube through"));
+        let (back, front) = split_body(&b, &tool).unwrap().unwrap_or_else(|| panic!("the tool from x = {at} cuts the cube through"));
         valid("back", &back);
         valid("front", &front);
         let (vb, vf) = (volume(&back), volume(&front));
-        assert!(
-            rel(vb, behind) < 1e-9 && rel(vf, 1000.0 - behind) < 1e-9,
-            "from x = {at}: {vb} + {vf}"
-        );
+        assert!(rel(vb, behind) < 1e-9 && rel(vf, 1000.0 - behind) < 1e-9, "from x = {at}: {vb} + {vf}");
         assert_eq!(back.counts().unwrap(), [6, 12, 8]);
         assert_eq!(front.counts().unwrap(), [6, 12, 8]);
     }
@@ -334,23 +239,12 @@ fn body_by_a_tool_ending_in_a_curved_face() {
     let whole = 250.0 * std::f64::consts::PI;
     let segment = 10.0 * (25.0 * 0.6_f64.acos() - 12.0);
     for (at, half_width, in_front) in [(0.0, 5.0, whole / 2.0), (3.0, 4.0, segment)] {
-        let tool = plane(
-            [at, 0.0, 0.0],
-            Y,
-            Z,
-            [-half_width, half_width],
-            [-1.0, 11.0],
-        );
-        let (back, front) = split_body(&c, &tool)
-            .unwrap()
-            .unwrap_or_else(|| panic!("the chord at x = {at} cuts the cylinder through"));
+        let tool = plane([at, 0.0, 0.0], Y, Z, [-half_width, half_width], [-1.0, 11.0]);
+        let (back, front) = split_body(&c, &tool).unwrap().unwrap_or_else(|| panic!("the chord at x = {at} cuts the cylinder through"));
         valid("back", &back);
         valid("front", &front);
         let (vb, vf) = (volume(&back), volume(&front));
-        assert!(
-            rel(vb, whole - in_front) < 1e-9 && rel(vf, in_front) < 1e-9,
-            "at x = {at}: {vb} + {vf}"
-        );
+        assert!(rel(vb, whole - in_front) < 1e-9 && rel(vf, in_front) < 1e-9, "at x = {at}: {vb} + {vf}");
         // behind the plane: the piece of the wall, the cut and two caps; two arcs, two chords
         // and the cut's two lines on the wall
         assert_eq!(back.counts().unwrap(), [4, 6, 4]);
@@ -370,16 +264,9 @@ fn body_by_a_tool_ending_in_a_curved_face() {
 #[test]
 fn body_touched_by_a_tool_from_outside_is_refused() {
     let (b, _) = cube();
-    for (u, v) in [
-        ([-1.0, 11.0], [-5.0, 0.0]),
-        ([2.0, 8.0], [-5.0, 0.0]),
-        ([-1.0, 11.0], [10.0, 15.0]),
-    ] {
+    for (u, v) in [([-1.0, 11.0], [-5.0, 0.0]), ([2.0, 8.0], [-5.0, 0.0]), ([-1.0, 11.0], [10.0, 15.0])] {
         let tool = plane([3.0, 0.0, 0.0], Y, Z, u, v);
-        assert!(
-            split_body(&b, &tool).unwrap().is_none(),
-            "y in {u:?}, z in {v:?}"
-        );
+        assert!(split_body(&b, &tool).unwrap().is_none(), "y in {u:?}, z in {v:?}");
     }
     let roofed = crate::boolean::union_all(vec![
         make_box([0.0; 3], [10.0, 10.0, 4.0]).unwrap(),
@@ -417,11 +304,7 @@ fn lid(side: bool) -> (Body, Order) {
             }
         }
         assert_eq!(picked.len(), if side { 2 } else { 1 });
-        let mut w = solidcore::topology::brep::p3::new_brep(
-            k,
-            solidcore::geom::tol::USE_DEFAULT,
-            solidcore::geom::tol::USE_DEFAULT,
-        )?;
+        let mut w = solidcore::topology::brep::p3::new_brep(k, solidcore::geom::tol::USE_DEFAULT, solidcore::geom::tol::USE_DEFAULT)?;
         w.set_tolerance(whole.tolerance());
         {
             let mut state = ArenaNotifyState::new(&w);
@@ -446,16 +329,11 @@ fn body_by_an_l_sheet() {
     let (c, _) = cube();
     let (sheet, so) = lid(true);
     for face in 0..2 {
-        let (b, f) = split_body_by_sheet(&c, &sheet, &so, face)
-            .unwrap()
-            .expect("the sheet divides the cube");
+        let (b, f) = split_body_by_sheet(&c, &sheet, &so, face).unwrap().expect("the sheet divides the cube");
         valid("L sheet", &b);
         valid("L sheet", &f);
         let (vb, vf) = (volume(&b), volume(&f));
-        assert!(
-            rel(vb.min(vf), 250.0) < 1e-9 && rel(vb.max(vf), 750.0) < 1e-9,
-            "face {face}: {vb} + {vf}"
-        );
+        assert!(rel(vb.min(vf), 250.0) < 1e-9 && rel(vb.max(vf), 750.0) < 1e-9, "face {face}: {vb} + {vf}");
     }
 }
 
@@ -467,24 +345,12 @@ fn by_a_sheet_refuses() {
     let (sheet, so) = lid(true);
     let slab = make_box([-20.0; 3], [25.0, 40.0, 25.0]).unwrap();
     let slab_order = kernel_order(&slab);
-    assert_eq!(
-        split_body_by_sheet(&c, &slab, &slab_order, 0).err(),
-        Some(Error::Argument)
-    );
-    assert_eq!(
-        split_body_by_sheet(&c, &sheet, &so, 2).err(),
-        Some(Error::Argument)
-    );
-    assert_eq!(
-        split_body_by_sheet(&c, &c, &co, 0).err(),
-        Some(Error::Argument)
-    );
+    assert_eq!(split_body_by_sheet(&c, &slab, &slab_order, 0).err(), Some(Error::Argument));
+    assert_eq!(split_body_by_sheet(&c, &sheet, &so, 2).err(), Some(Error::Argument));
+    assert_eq!(split_body_by_sheet(&c, &c, &co, 0).err(), Some(Error::Argument));
     let (nick, no) = lid(false);
     assert!(split_body_by_sheet(&c, &nick, &no, 0).unwrap().is_none());
-    assert_eq!(
-        split_body_by_sheet(&sheet, &nick, &no, 0).err(),
-        Some(Error::NotSolid)
-    );
+    assert_eq!(split_body_by_sheet(&sheet, &nick, &no, 0).err(), Some(Error::NotSolid));
 }
 
 /// A one-face sheet on a B-spline surface (the cubic through (0, 0), (13, -8), (27, 8),
@@ -495,21 +361,10 @@ fn by_a_sheet_refuses() {
 #[test]
 fn a_spline_sheet_is_cut_by_strips_inside_it() {
     let curve = [[0.0, 0.0], [13.0, -8.0], [27.0, 8.0], [40.0, 0.0]];
-    let points: Vec<Vec<[f64; 3]>> = curve
-        .iter()
-        .map(|[x, z]| vec![[*x, 0.0, *z], [*x, 40.0, *z]])
-        .collect();
-    let spline = RecordSurface::Spline {
-        u_knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-        v_knots: vec![0.0, 0.0, 40.0, 40.0],
-        points,
-    };
+    let points: Vec<Vec<[f64; 3]>> = curve.iter().map(|[x, z]| vec![[*x, 0.0, *z], [*x, 40.0, *z]]).collect();
+    let spline = RecordSurface::Spline { u_knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], v_knots: vec![0.0, 0.0, 40.0, 40.0], points };
     let sheet = crate::session::run("sheet", |k| {
-        let (s, _) = from_parameters(
-            k,
-            &solidcore_convert::surface(&spline).unwrap(),
-            [[0.0, 1.0], [0.0, 40.0]],
-        )?;
+        let (s, _) = from_parameters(k, &solidcore_convert::surface(&spline).unwrap(), [[0.0, 1.0], [0.0, 40.0]])?;
         Ok(sheet_on(k, s, 1e-6)?.0)
     })
     .map(Body::new)
@@ -525,9 +380,7 @@ fn a_spline_sheet_is_cut_by_strips_inside_it() {
         strip([28.0, 28.0, 0.0], [-1.0, 0.0, 0.0]),
         strip([12.0, 28.0, 0.0], [0.0, -1.0, 0.0]),
     ];
-    let (cut, made) = split_faces(&sheet, &so, &[0], &tools)
-        .unwrap()
-        .expect("the strips cut the sheet");
+    let (cut, made) = split_faces(&sheet, &so, &[0], &tools).unwrap().expect("the strips cut the sheet");
     valid("spline sheet", &cut);
     assert_eq!(cut.counts().unwrap(), [2, 8, 8]);
     assert_eq!(made, [1]);
@@ -552,28 +405,11 @@ struct Closed {
 fn faces_case(case: &str, operand_name: &str, carried: Option<Closed>) {
     rig_fixes();
     let e = entry(case);
-    let call = e["calls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|c| c["op"] == "split_faces")
-        .unwrap();
-    let faces: Vec<usize> = call["params"]["faces"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f.as_u64().unwrap() as usize)
-        .collect();
-    let tools: Vec<Tool> = call["params"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(corpus_tool)
-        .collect();
+    let call = e["calls"].as_array().unwrap().iter().find(|c| c["op"] == "split_faces").unwrap();
+    let faces: Vec<usize> = call["params"]["faces"].as_array().unwrap().iter().map(|f| f.as_u64().unwrap() as usize).collect();
+    let tools: Vec<Tool> = call["params"]["tools"].as_array().unwrap().iter().map(corpus_tool).collect();
     let (b, o) = operand(case, operand_name);
-    let (r, _) = split_faces(&b, &o, &faces, &tools)
-        .unwrap()
-        .expect("the tool cuts the face");
+    let (r, _) = split_faces(&b, &o, &faces, &tools).unwrap().expect("the tool cuts the face");
     valid(case, &r);
     let m = rig(&e);
     let (mut v, mut a) = (volume(&r), area(&r));
@@ -583,15 +419,8 @@ fn faces_case(case: &str, operand_name: &str, carried: Option<Closed>) {
         a += c.area;
         counts = [0, 1, 2].map(|i| counts[i] + c.counts[i]);
     }
-    println!(
-        "{case}: volume {v} (rig {}), area {a} (rig {}), counts {counts:?} (rig {:?})",
-        m.volume, m.area, m.counts
-    );
-    assert!(
-        rel(v, m.volume) < 1e-9,
-        "{case}: volume {v} vs rig {}",
-        m.volume
-    );
+    println!("{case}: volume {v} (rig {}), area {a} (rig {}), counts {counts:?} (rig {:?})", m.volume, m.area, m.counts);
+    assert!(rel(v, m.volume) < 1e-9, "{case}: volume {v} vs rig {}", m.volume);
     assert!(rel(a, m.area) < 1e-9, "{case}: area {a} vs rig {}", m.area);
     assert_eq!(counts, m.counts, "{case}: counts");
 }
@@ -609,48 +438,24 @@ fn corpus_split_face_by_a_sketch_circle() {
 fn corpus_split_face_by_another_bodys_face() {
     // the cutter, the extrude of the circle r 5 at (20, 15, 10) 10 up: a cylinder, its side
     // and two discs, one seam edge and two circles, a vertex on each circle
-    let cutter = Closed {
-        volume: 250.0 * std::f64::consts::PI,
-        area: 150.0 * std::f64::consts::PI,
-        counts: [3, 3, 2],
-    };
-    faces_case(
-        "booleans/cov-split-face-by-another-bodys-face",
-        "b3",
-        Some(cutter),
-    );
+    let cutter = Closed { volume: 250.0 * std::f64::consts::PI, area: 150.0 * std::f64::consts::PI, counts: [3, 3, 2] };
+    faces_case("booleans/cov-split-face-by-another-bodys-face", "b3", Some(cutter));
 }
 
 /// A body split: both parts' volume and area summed are the rig's (the rig's counts are after
 /// a later merge of faces, so the parts' counts are checked against the corpus's record of the
 /// part that merge took, `merged`, and the other part's counts are added).
-fn body_case(
-    case: &str,
-    operand_name: &str,
-    by_sheet: Option<&str>,
-    carried: Option<&str>,
-    merged: Option<&str>,
-) {
+fn body_case(case: &str, operand_name: &str, by_sheet: Option<&str>, carried: Option<&str>, merged: Option<&str>) {
     rig_fixes();
     let e = entry(case);
     let (b, _) = operand(case, operand_name);
     let parts = match by_sheet {
         None => {
-            let call = e["calls"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|c| c["op"] == "split_body")
-                .unwrap();
+            let call = e["calls"].as_array().unwrap().iter().find(|c| c["op"] == "split_body").unwrap();
             split_body(&b, &corpus_tool(&call["params"]["tool"])).unwrap()
         }
         Some(s) => {
-            let call = e["calls"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|c| c["op"] == "split_body_by_sheet")
-                .unwrap();
+            let call = e["calls"].as_array().unwrap().iter().find(|c| c["op"] == "split_body_by_sheet").unwrap();
             let face = call["params"]["face"].as_u64().unwrap() as usize;
             let (sheet, so) = operand(case, s);
             split_body_by_sheet(&b, &sheet, &so, face).unwrap()
@@ -679,15 +484,8 @@ fn body_case(
         volume(&front),
         crate::test_corpus::raw_counts(&e),
     );
-    let want = CLOSED_GAP_VOLUMES
-        .iter()
-        .find(|(c, _)| *c == case)
-        .map_or(m.volume, |(_, v)| *v);
-    assert!(
-        rel(v, want) < 1e-9,
-        "{case}: volume {v} vs {want} (rig {})",
-        m.volume
-    );
+    let want = CLOSED_GAP_VOLUMES.iter().find(|(c, _)| *c == case).map_or(m.volume, |(_, v)| *v);
+    assert!(rel(v, want) < 1e-9, "{case}: volume {v} vs {want} (rig {})", m.volume);
     assert!(rel(a, m.area) < 1e-9, "{case}: area {a} vs rig {}", m.area);
     match merged {
         // the rig's counts are after a later merge of faces: the part it merged is the corpus's
@@ -697,15 +495,9 @@ fn body_case(
             let n = mb.counts().unwrap();
             let (cb, cf) = (back.counts().unwrap(), front.counts().unwrap());
             let other = if cb == n { cf } else { cb };
-            assert!(
-                cb == n || cf == n,
-                "{case}: neither part {cb:?} {cf:?} is the record {n:?}"
-            );
+            assert!(cb == n || cf == n, "{case}: neither part {cb:?} {cf:?} is the record {n:?}");
             let raw = crate::test_corpus::raw_counts(&e);
-            assert!(
-                (0..3).all(|i| raw[i] >= other[i]),
-                "{case}: {other:?} past the rig's {raw:?}"
-            );
+            assert!((0..3).all(|i| raw[i] >= other[i]), "{case}: {other:?} past the rig's {raw:?}");
             println!("{case}: merged part {n:?}, other {other:?}, rig raw {raw:?}");
         }
         None => assert_eq!(counts, crate::test_corpus::raw_counts(&e), "{case}: counts"),
@@ -717,25 +509,13 @@ fn body_case(
 /// fillet's 1e-3).
 #[test]
 fn corpus_split_along_plane_of_a_face() {
-    body_case(
-        "booleans/3447-split-along-plane-of-a-face",
-        "b17",
-        None,
-        None,
-        Some("b23"),
-    );
+    body_case("booleans/3447-split-along-plane-of-a-face", "b17", None, None, Some("b23"));
 }
 
 /// An L-shaped body split by its own face x = 15 extended through the base: 9000 + 5000.
 #[test]
 fn corpus_split_body_by_its_own_face_extended() {
-    body_case(
-        "booleans/4654-split-body-by-its-own-face-extended",
-        "b12",
-        None,
-        None,
-        Some("b18"),
-    );
+    body_case("booleans/4654-split-body-by-its-own-face-extended", "b12", None, None, Some("b18"));
 }
 
 /// The cases whose parts' volume moved off the rig's when `brep_volume` began closing tolerant
@@ -751,13 +531,7 @@ const CLOSED_GAP_VOLUMES: [(&str, f64); 1] = [(
 /// up to the cup (closed form 3349.04); the sheet stays, a third body.
 #[test]
 fn corpus_split_cup_by_extended_spline_surface() {
-    body_case(
-        "booleans/3830-split-cup-by-extended-spline-surface",
-        "b25",
-        Some("b24"),
-        Some("b24"),
-        None,
-    );
+    body_case("booleans/3830-split-cup-by-extended-spline-surface", "b25", Some("b24"), Some("b24"), None);
 }
 
 /// A body whose face ids are not its copy's (made by a split, its face list then reversed, as
@@ -780,9 +554,7 @@ fn a_face_list_out_of_id_order_splits_the_faces_asked() {
     for (i, &f) in o.faces.iter().enumerate() {
         let bx = calculate_bounding_box(&k, &mut *r.lock(), f, false).unwrap();
         let crosses = bx.min().y < 5.0 - 1e-6 && bx.max().y > 5.0 + 1e-6;
-        let made = split_faces(&r, &o, &[i], std::slice::from_ref(&plane_y))
-            .unwrap()
-            .map_or(0, |(_, made)| made[0]);
+        let made = split_faces(&r, &o, &[i], std::slice::from_ref(&plane_y)).unwrap().map_or(0, |(_, made)| made[0]);
         assert_eq!(made, usize::from(crosses), "record face {i}: {bx:?}");
     }
 }
@@ -791,11 +563,7 @@ fn a_face_list_out_of_id_order_splits_the_faces_asked() {
 /// `[0, 1]` along it, mm.
 fn canopy_point(s: f64, t: f64) -> [f64; 3] {
     let t5 = t * t * t * t * t;
-    [
-        550.0 * s * (1.0 - 0.05 * t),
-        1780.0 * t,
-        1200.0 - 70.0 * s * s - 20.0 * t - 390.0 * t5,
-    ]
+    [550.0 * s * (1.0 - 0.05 * t), 1780.0 * t, 1200.0 - 70.0 * s * s - 20.0 * t - 390.0 * t5]
 }
 
 /// The clamped uniform cubic knots of `n` control points over `[0, 1]`.
@@ -812,24 +580,11 @@ fn cubic_knots(n: usize) -> Vec<f64> {
 fn canopy(nu: usize, nv: usize) -> (Body, Order) {
     let greville = |knots: &[f64], i: usize| (knots[i + 1] + knots[i + 2] + knots[i + 3]) / 3.0;
     let (ku, kv) = (cubic_knots(nu), cubic_knots(nv));
-    let points: Vec<Vec<[f64; 3]>> = (0..nu)
-        .map(|i| {
-            (0..nv)
-                .map(|j| canopy_point(2.0 * greville(&ku, i) - 1.0, greville(&kv, j)))
-                .collect()
-        })
-        .collect();
-    let spline = RecordSurface::Spline {
-        u_knots: ku,
-        v_knots: kv,
-        points,
-    };
+    let points: Vec<Vec<[f64; 3]>> =
+        (0..nu).map(|i| (0..nv).map(|j| canopy_point(2.0 * greville(&ku, i) - 1.0, greville(&kv, j))).collect()).collect();
+    let spline = RecordSurface::Spline { u_knots: ku, v_knots: kv, points };
     let sheet = crate::session::run("sheet", |k| {
-        let (s, _) = from_parameters(
-            k,
-            &solidcore_convert::surface(&spline).unwrap(),
-            [[0.0, 1.0], [0.0, 1.0]],
-        )?;
+        let (s, _) = from_parameters(k, &solidcore_convert::surface(&spline).unwrap(), [[0.0, 1.0], [0.0, 1.0]])?;
         Ok(sheet_on(k, s, 1e-6)?.0)
     })
     .map(Body::new)
@@ -845,31 +600,18 @@ fn window(n: usize) -> Vec<Tool> {
     let at = |i: usize| {
         let a = std::f64::consts::TAU * (i % n) as f64 / n as f64;
         let (c, s) = (det::cos(a), det::sin(a));
-        [
-            380.0 * c.abs().sqrt().copysign(c),
-            950.0 + 90.0 * s.abs().sqrt().copysign(s),
-        ]
+        [380.0 * c.abs().sqrt().copysign(c), 950.0 + 90.0 * s.abs().sqrt().copysign(s)]
     };
     (0..n)
         .map(|i| {
             let (before, p0, p1, after) = (at(i + n - 1), at(i), at(i + 1), at(i + 2));
             let ctrl = [
                 p0,
-                [
-                    p0[0] + (p1[0] - before[0]) / 6.0,
-                    p0[1] + (p1[1] - before[1]) / 6.0,
-                ],
-                [
-                    p1[0] - (after[0] - p0[0]) / 6.0,
-                    p1[1] - (after[1] - p0[1]) / 6.0,
-                ],
+                [p0[0] + (p1[0] - before[0]) / 6.0, p0[1] + (p1[1] - before[1]) / 6.0],
+                [p1[0] - (after[0] - p0[0]) / 6.0, p1[1] - (after[1] - p0[1]) / 6.0],
                 p1,
             ];
-            let row = |y: f64| {
-                ctrl.iter()
-                    .map(|[x, z]| [*x, y, *z, 1.0])
-                    .collect::<Vec<_>>()
-            };
+            let row = |y: f64| ctrl.iter().map(|[x, z]| [*x, y, *z, 1.0]).collect::<Vec<_>>();
             Tool {
                 surface: RecordSurface::RationalSpline {
                     u_knots: vec![0.0, 0.0, 1.0, 1.0],
@@ -893,10 +635,7 @@ fn a_strip_of_a_closed_curve_copies_the_faces_cache_once_for_its_start_points() 
     let (b, o) = canopy(20, 30);
     let whole = area(&b);
     let tools = window(6);
-    let (r, copies) = crate::session::counted(
-        solidcore::kernel::WorkCounters::boundary_solve_cache_copies,
-        || split_faces(&b, &o, &[0], &tools),
-    );
+    let (r, copies) = crate::session::counted(solidcore::kernel::WorkCounters::boundary_solve_cache_copies, || split_faces(&b, &o, &[0], &tools));
     let (cut, made) = r.unwrap().expect("the strips cut the sheet");
     valid("canopy", &cut);
     assert_eq!(made, [1]);
@@ -914,10 +653,7 @@ fn a_face_cut_by_strips_in_turn_builds_the_surfaces_decomposition_twice() {
     let (b, o) = canopy(20, 30);
     let whole = area(&b);
     let tools = window(6);
-    let (r, builds) = crate::session::counted(
-        solidcore::kernel::WorkCounters::derived_cache_tree_builds,
-        || split_faces(&b, &o, &[0], &tools),
-    );
+    let (r, builds) = crate::session::counted(solidcore::kernel::WorkCounters::derived_cache_tree_builds, || split_faces(&b, &o, &[0], &tools));
     let (cut, made) = r.unwrap().expect("the strips cut the sheet");
     valid("canopy", &cut);
     assert_eq!(made, [1]);
@@ -997,10 +733,7 @@ fn slab_and_tower(drop: f64) -> (Vec<solidcore_record::Vec3>, Vec<[u32; 3]>) {
         [t2, t0, m01],
         [t2, m01, t1],
     ];
-    let points = points
-        .iter()
-        .map(|&[x, y, z]| solidcore_record::Vec3::new(x, y, z))
-        .collect();
+    let points = points.iter().map(|&[x, y, z]| solidcore_record::Vec3::new(x, y, z)).collect();
     (points, triangles)
 }
 
@@ -1009,12 +742,7 @@ fn slab_and_tower(drop: f64) -> (Vec<solidcore_record::Vec3>, Vec<[u32; 3]>) {
 /// the cut at z = `at`, so only each triangle's piece on that side counts, and whose divergence
 /// is 1 on either side. Exact for planar pieces: the integral of z - at over a triangle is its
 /// area times its centroid's height.
-fn mesh_volume_beside(
-    points: &[solidcore_record::Vec3],
-    triangles: &[[u32; 3]],
-    at: f64,
-    above: bool,
-) -> f64 {
+fn mesh_volume_beside(points: &[solidcore_record::Vec3], triangles: &[[u32; 3]], at: f64, above: bool) -> f64 {
     let side = |z: f64| if above { z - at } else { at - z };
     let flux = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
         let nz = 0.5 * ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
@@ -1064,15 +792,10 @@ fn a_faceted_body_cut_on_its_flat_top_splits() {
     let whole = mesh_volume_beside(&points, &triangles, -1.0, true);
     assert!(rel(volume(&body), whole) < 1e-12);
     let tool = plane([0.0, 0.0, 5.0], X, Y, [-50.0, 70.0], [-50.0, 70.0]);
-    let (below, above) = split_body(&body, &tool)
-        .unwrap()
-        .expect("the plane cuts the tower off the slab");
+    let (below, above) = split_body(&body, &tool).unwrap().expect("the plane cuts the tower off the slab");
     valid("below", &below);
     valid("above", &above);
-    let (v_below, v_above) = (
-        mesh_volume_beside(&points, &triangles, 5.0, false),
-        mesh_volume_beside(&points, &triangles, 5.0, true),
-    );
+    let (v_below, v_above) = (mesh_volume_beside(&points, &triangles, 5.0, false), mesh_volume_beside(&points, &triangles, 5.0, true));
     assert!(rel(v_below + v_above, whole) < 1e-12);
     let (got_below, got_above) = (volume(&below), volume(&above));
     assert!(rel(got_below, v_below) < 1e-9, "{got_below} {v_below}");

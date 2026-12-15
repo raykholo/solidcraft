@@ -27,9 +27,7 @@ fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
 pub fn proper_axes([x, y, z]: [[f64; 3]; 3], tolerance: f64) -> bool {
     tolerance.is_finite()
         && (0.0..1.0).contains(&tolerance)
-        && [x, y, z]
-            .iter()
-            .all(|&v| finite(v) && (length_squared(v) - 1.0).abs() <= tolerance)
+        && [x, y, z].iter().all(|&v| finite(v) && (length_squared(v) - 1.0).abs() <= tolerance)
         && dot(x, y).abs() <= tolerance
         && dot(y, z).abs() <= tolerance
         && dot(z, x).abs() <= tolerance
@@ -51,11 +49,7 @@ pub fn frame(x: [f64; 3], xy: [f64; 3]) -> Option<[[f64; 3]; 3]> {
 /// `major_end`. `None` for a `major_end` on `center` or a `normal` with no length, or numbers
 /// that are not finite.
 #[must_use]
-pub fn ellipse_axes(
-    center: [f64; 3],
-    major_end: [f64; 3],
-    normal: [f64; 3],
-) -> Option<([f64; 3], [f64; 3], f64)> {
+pub fn ellipse_axes(center: [f64; 3], major_end: [f64; 3], normal: [f64; 3]) -> Option<([f64; 3], [f64; 3], f64)> {
     let (radius, x) = length_and_unit(sub(major_end, center))?;
     let (_, n) = length_and_unit(normal)?;
     Some((x, cross(n, x), radius))
@@ -97,10 +91,7 @@ pub fn transport(u: [f64; 3], a: [f64; 3], b: [f64; 3]) -> Result<[f64; 3], Tran
     let axis = cross(a, b);
     let turned = cross(axis, cross(axis, u));
     let k = 1.0 + along;
-    let rotated = add(
-        add(u, cross(axis, u)),
-        [turned[0] / k, turned[1] / k, turned[2] / k],
-    );
+    let rotated = add(add(u, cross(axis, u)), [turned[0] / k, turned[1] / k, turned[2] / k]);
     unit(sub(rotated, scaled(b, dot(rotated, b)))).ok_or(TransportRefused::LostPerpendicular)
 }
 
@@ -122,8 +113,7 @@ mod tests {
 
     #[test]
     fn an_ellipse_has_its_major_direction_and_the_normal_crossed_with_it() {
-        let (x, y, radius) =
-            ellipse_axes([1.0, 2.0, 3.0], [1.0, 9.0, 3.0], [0.0, 0.0, 2.0]).unwrap();
+        let (x, y, radius) = ellipse_axes([1.0, 2.0, 3.0], [1.0, 9.0, 3.0], [0.0, 0.0, 2.0]).unwrap();
         assert_eq!((x, y, radius), ([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], 7.0));
         assert!(ellipse_axes([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], [0.0, 0.0, 1.0]).is_none());
         assert!(ellipse_axes([1.0, 2.0, 3.0], [1.0, 9.0, 3.0], [0.0; 3]).is_none());
@@ -133,13 +123,7 @@ mod tests {
     fn transport_turns_a_perpendicular_with_its_tangent() {
         let x = transport([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]).unwrap();
         assert!(dot(x, [0.0, 0.0, -1.0]) > 1.0 - 1e-15);
-        assert_eq!(
-            transport([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]),
-            Err(TransportRefused::Reverses)
-        );
-        assert_eq!(
-            transport([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]),
-            Err(TransportRefused::LostPerpendicular)
-        );
+        assert_eq!(transport([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]), Err(TransportRefused::Reverses));
+        assert_eq!(transport([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]), Err(TransportRefused::LostPerpendicular));
     }
 }

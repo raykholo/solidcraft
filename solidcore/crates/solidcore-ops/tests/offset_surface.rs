@@ -8,8 +8,8 @@
 
 use std::f64::consts::PI;
 
-use solidcore_ops::history::{recorded_into, Change, FaceOrigin, Made};
-use solidcore_ops::{make_box, make_cylinder, make_sphere, offset_surface, session, Body, Order};
+use solidcore_ops::history::{Change, FaceOrigin, Made, recorded_into};
+use solidcore_ops::{Body, Order, make_box, make_cylinder, make_sphere, offset_surface, session};
 
 fn all_fixes() {
     session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
@@ -35,26 +35,17 @@ fn planes_move_and_sharp_edges_come_apart() {
     let b = make_box([0.0; 3], [10.0; 3]).unwrap();
     let (_, o) = b.to_record().unwrap();
     let top = face_at(&b, &o, [5.0, 5.0, 10.0]);
-    let (up, h) = recorded_into(&b, &o, Made::Offset, || {
-        offset_surface(&b, &o, &[top], 5.0, 0.01).map(|(r, _)| r)
-    })
-    .unwrap();
+    let (up, h) = recorded_into(&b, &o, Made::Offset, || offset_surface(&b, &o, &[top], 5.0, 0.01).map(|(r, _)| r)).unwrap();
     assert!(rel(up.area(1e-8).unwrap(), 100.0) < 1e-9);
     let (lo, hi) = up.bounds().unwrap();
-    assert!(
-        (lo[2] - 15.0).abs() < 1e-9 && (hi[2] - 15.0).abs() < 1e-9,
-        "{lo:?} {hi:?}"
-    );
+    assert!((lo[2] - 15.0).abs() < 1e-9 && (hi[2] - 15.0).abs() < 1e-9, "{lo:?} {hi:?}");
     assert_eq!(h.faces.len(), 1);
     assert_eq!(h.faces[0].change, Change::Generated);
     assert_eq!(h.faces[0].origins, vec![FaceOrigin::OffsetOf(top)]);
     let side = face_at(&b, &o, [5.0, 0.0, 5.0]);
     let (two, closed) = offset_surface(&b, &o, &[top, side], 1.0, 0.01).unwrap();
     assert!(!closed);
-    assert_eq!(
-        (two.to_record().unwrap().1.faces.len(), edges(&two)),
-        (2, 8)
-    );
+    assert_eq!((two.to_record().unwrap().1.faces.len(), edges(&two)), (2, 8));
     let (copy, _) = offset_surface(&b, &o, &[top, side], 0.0, 0.01).unwrap();
     assert!(rel(copy.area(1e-8).unwrap(), 200.0) < 1e-9);
     // the body itself is unchanged
@@ -70,19 +61,11 @@ fn a_cylinder_side_changes_radius() {
     let (_, o) = c.to_record().unwrap();
     let d = 10.0 / 2f64.sqrt();
     let side = face_at(&c, &o, [d, d, 10.0]);
-    assert_eq!(
-        face_at(&c, &o, [-d, -d, 10.0]),
-        side,
-        "the side is one face"
-    );
+    assert_eq!(face_at(&c, &o, [-d, -d, 10.0]), side, "the side is one face");
     let (out, _) = offset_surface(&c, &o, &[side], 2.0, 0.01).unwrap();
     assert!(rel(out.area(1e-8).unwrap(), 2.0 * PI * 12.0 * 20.0) < 1e-7);
     let (joined, _) = offset_surface(&c, &o, &[side], 0.0, 0.01).unwrap();
-    assert_eq!(
-        edges(&out),
-        edges(&joined),
-        "the side still closes on its seam"
-    );
+    assert_eq!(edges(&out), edges(&joined), "the side still closes on its seam");
     assert!(offset_surface(&c, &o, &[side], -10.5, 0.01).is_err());
 }
 
@@ -132,9 +115,7 @@ fn smooth_order1_polar_rational_cap_offsets_and_shells_in_both_directions() {
 
     let sphere = make_sphere([0.0; 3], 10.0).unwrap();
     let box_oct = make_box([0.0; 3], [12.0; 3]).unwrap();
-    let octant = boolean(sphere, box_oct, BooleanOp::Intersect)
-        .unwrap()
-        .unwrap();
+    let octant = boolean(sphere, box_oct, BooleanOp::Intersect).unwrap().unwrap();
     let (mut rec, _) = octant.to_record().unwrap();
 
     // Strip the analytic `Sphere` wrapper so the octant cap is a plain rational NURBS surface
@@ -143,10 +124,7 @@ fn smooth_order1_polar_rational_cap_offsets_and_shells_in_both_directions() {
     for (i, f) in rec.faces.iter_mut().enumerate() {
         if matches!(f.surface, Surface::Sphere { .. }) {
             let nurbs = f.nurbs.take().unwrap();
-            assert!(
-                matches!(nurbs, Surface::RationalSpline { .. }),
-                "expected rational spline NURBS form, got {nurbs:?}"
-            );
+            assert!(matches!(nurbs, Surface::RationalSpline { .. }), "expected rational spline NURBS form, got {nurbs:?}");
             f.surface = nurbs;
             cap_idx = Some(i);
         }
@@ -159,24 +137,17 @@ fn smooth_order1_polar_rational_cap_offsets_and_shells_in_both_directions() {
 
     // 1. Direct face offset of the rational-spline polar cap in both directions.
     for (dist, want_r) in [(-2.0_f64, 8.0_f64), (2.0_f64, 12.0_f64)] {
-        let (off, closed) = offset_surface(&body, &order, &[cap], dist, 0.01)
-            .unwrap_or_else(|e| panic!("octant cap offset d={dist} failed: {e}"));
+        let (off, closed) = offset_surface(&body, &order, &[cap], dist, 0.01).unwrap_or_else(|e| panic!("octant cap offset d={dist} failed: {e}"));
         assert!(!closed);
         let check = off.check(CheckLevel::All).unwrap();
         assert!(check.is_valid(), "d={dist}: {check}");
         let want_area = 0.5 * PI * want_r * want_r;
         let got_area = off.area(1e-8).unwrap();
-        assert!(
-            rel(got_area, want_area) < 1e-6,
-            "d={dist}: area {got_area} vs {want_area}"
-        );
+        assert!(rel(got_area, want_area) < 1e-6, "d={dist}: area {got_area} vs {want_area}");
         // Record v5 offset definition round-trip: re-importing re-certifies `offset_net_bound`.
         let (off_rec, _) = off.to_record().unwrap();
         let (reimported, _) = Body::from_record(&off_rec, false).unwrap();
-        assert!(
-            reimported.check(CheckLevel::All).unwrap().is_valid(),
-            "d={dist}: reimported offset record invalid"
-        );
+        assert!(reimported.check(CheckLevel::All).unwrap().is_valid(), "d={dist}: reimported offset record invalid");
         assert!(rel(reimported.area(1e-8).unwrap(), want_area) < 1e-6);
     }
     // Past the centre of curvature (R = 10): cleanly refused.
@@ -186,21 +157,14 @@ fn smooth_order1_polar_rational_cap_offsets_and_shells_in_both_directions() {
     //    (pi/6) * |10^3 - (10 + t)^3|.
     let planes: Vec<usize> = (0..order.faces.len()).filter(|&i| i != cap).collect();
     assert_eq!(planes.len(), 3);
-    for (thickness, want_vol) in [
-        (-1.0_f64, (PI / 6.0) * (1000.0 - 729.0)),
-        (1.0_f64, (PI / 6.0) * (1331.0 - 1000.0)),
-    ] {
+    for (thickness, want_vol) in [(-1.0_f64, (PI / 6.0) * (1000.0 - 729.0)), (1.0_f64, (PI / 6.0) * (1331.0 - 1000.0))] {
         let (sh, ord) = Body::from_record(&rec, true).unwrap();
-        solidcore_ops::shell(&sh, &ord, &planes, thickness)
-            .unwrap_or_else(|e| panic!("3-open shell t={thickness} failed: {e}"));
+        solidcore_ops::shell(&sh, &ord, &planes, thickness).unwrap_or_else(|e| panic!("3-open shell t={thickness} failed: {e}"));
         sh.check_solid().unwrap();
         let report = sh.check(CheckLevel::All).unwrap();
         assert!(report.is_valid(), "3-open shell t={thickness}: {report}");
         let got_vol = sh.volume(1e-8).unwrap();
-        assert!(
-            rel(got_vol, want_vol) < 1e-6,
-            "3-open shell t={thickness}: vol {got_vol} vs {want_vol}"
-        );
+        assert!(rel(got_vol, want_vol) < 1e-6, "3-open shell t={thickness}: vol {got_vol} vs {want_vol}");
     }
 
     // 3. Cylinder (r = 10, h = 10) topped by a rational-NURBS hemispherical dome (r = 10, smooth
@@ -208,9 +172,7 @@ fn smooth_order1_polar_rational_cap_offsets_and_shells_in_both_directions() {
     //    exact closed-form volumes (1112/3)*pi inward and (1292/3)*pi outward.
     let cyl = make_cylinder([0.0; 3], 10.0, 10.0).unwrap();
     let dome_sphere = make_sphere([0.0, 0.0, 10.0], 10.0).unwrap();
-    let capsule = boolean(cyl, dome_sphere, BooleanOp::Union)
-        .unwrap()
-        .unwrap();
+    let capsule = boolean(cyl, dome_sphere, BooleanOp::Union).unwrap().unwrap();
     let (mut cap_rec, _) = capsule.to_record().unwrap();
     let mut stripped_dome = 0usize;
     for f in &mut cap_rec.faces {
@@ -222,25 +184,15 @@ fn smooth_order1_polar_rational_cap_offsets_and_shells_in_both_directions() {
         }
     }
     assert!(stripped_dome >= 1, "capsule has a hemispherical dome face");
-    for (thickness, want_vol) in [
-        (-1.0_f64, (1112.0 / 3.0) * PI),
-        (1.0_f64, (1292.0 / 3.0) * PI),
-    ] {
+    for (thickness, want_vol) in [(-1.0_f64, (1112.0 / 3.0) * PI), (1.0_f64, (1292.0 / 3.0) * PI)] {
         let (sh, ord) = Body::from_record(&cap_rec, true).unwrap();
         let bottom = face_at(&sh, &ord, [0.0, 0.0, 0.0]);
-        solidcore_ops::shell(&sh, &ord, &[bottom], thickness)
-            .unwrap_or_else(|e| panic!("dome-capsule shell t={thickness} failed: {e}"));
+        solidcore_ops::shell(&sh, &ord, &[bottom], thickness).unwrap_or_else(|e| panic!("dome-capsule shell t={thickness} failed: {e}"));
         sh.check_solid().unwrap();
         let report = sh.check(CheckLevel::All).unwrap();
-        assert!(
-            report.is_valid(),
-            "dome-capsule shell t={thickness}: {report}"
-        );
+        assert!(report.is_valid(), "dome-capsule shell t={thickness}: {report}");
         let got_vol = sh.volume(1e-8).unwrap();
-        assert!(
-            rel(got_vol, want_vol) < 1e-6,
-            "dome-capsule shell t={thickness}: vol {got_vol} vs {want_vol}"
-        );
+        assert!(rel(got_vol, want_vol) < 1e-6, "dome-capsule shell t={thickness}: vol {got_vol} vs {want_vol}");
     }
 }
 
@@ -250,33 +202,21 @@ fn smooth_order1_polar_rational_cap_offsets_and_shells_in_both_directions() {
 /// symmetry (`concave(+0.5) == convex(-0.5)` and `concave(-0.5) == convex(+0.5)`).
 #[test]
 fn tight_corner_face_offsets_in_both_directions() {
-    use solidcore_ops::blend::{blend, Blend, Corners};
+    use solidcore_ops::blend::{Blend, Corners, blend};
     use solidcore_ops::boolean::boolean;
-    use solidcore_ops::{pick, BooleanOp, CheckLevel};
+    use solidcore_ops::{BooleanOp, CheckLevel, pick};
     use solidcore_record::brep::Surface;
 
     all_fixes();
 
-    let edge_at =
-        |body: &Body, p: [f64; 3]| -> usize { pick::edges(body, &[p], 1e-4).unwrap().unwrap()[0] };
+    let edge_at = |body: &Body, p: [f64; 3]| -> usize { pick::edges(body, &[p], 1e-4).unwrap().unwrap()[0] };
 
     // Concave #17346 pocket (r = 2, R = 5).
     let outer = make_box([0.0, 0.0, 0.0], [40.0, 20.0, 20.0]).unwrap();
     let cut = make_box([10.0, 0.0, 10.0], [20.0, 10.0, 10.0]).unwrap();
     let concave = boolean(outer, cut, BooleanOp::Subtract).unwrap().unwrap();
-    let v_edges = [
-        edge_at(&concave, [10.0, 10.0, 15.0]),
-        edge_at(&concave, [30.0, 10.0, 15.0]),
-    ];
-    blend(
-        &concave,
-        Blend::Round,
-        &v_edges,
-        &[2.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    let v_edges = [edge_at(&concave, [10.0, 10.0, 15.0]), edge_at(&concave, [30.0, 10.0, 15.0])];
+    blend(&concave, Blend::Round, &v_edges, &[2.0], &[], Corners::Filled).unwrap();
     let d2 = 2.0 * (1.0 - 0.5_f64.sqrt());
     let floor_edges = [
         edge_at(&concave, [10.0, 5.0, 10.0]),
@@ -285,15 +225,7 @@ fn tight_corner_face_offsets_in_both_directions() {
         edge_at(&concave, [10.0 + d2, 10.0 - d2, 10.0]),
         edge_at(&concave, [30.0 - d2, 10.0 - d2, 10.0]),
     ];
-    blend(
-        &concave,
-        Blend::Round,
-        &floor_edges,
-        &[5.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&concave, Blend::Round, &floor_edges, &[5.0], &[], Corners::Filled).unwrap();
 
     // Convex rounded box (r = 2, R = 5).
     let convex = make_box([0.0, 0.0, 0.0], [40.0, 20.0, 20.0]).unwrap();
@@ -303,15 +235,7 @@ fn tight_corner_face_offsets_in_both_directions() {
         edge_at(&convex, [40.0, 20.0, 10.0]),
         edge_at(&convex, [0.0, 20.0, 10.0]),
     ];
-    blend(
-        &convex,
-        Blend::Round,
-        &cv_edges,
-        &[2.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&convex, Blend::Round, &cv_edges, &[2.0], &[], Corners::Filled).unwrap();
     let top_edges = [
         edge_at(&convex, [20.0, 0.0, 20.0]),
         edge_at(&convex, [40.0, 10.0, 20.0]),
@@ -322,15 +246,7 @@ fn tight_corner_face_offsets_in_both_directions() {
         edge_at(&convex, [40.0 - d2, 20.0 - d2, 20.0]),
         edge_at(&convex, [d2, 20.0 - d2, 20.0]),
     ];
-    blend(
-        &convex,
-        Blend::Round,
-        &top_edges,
-        &[5.0],
-        &[],
-        Corners::Filled,
-    )
-    .unwrap();
+    blend(&convex, Blend::Round, &top_edges, &[5.0], &[], Corners::Filled).unwrap();
 
     let mut base_areas = Vec::new();
     let mut offset_areas = Vec::new();
@@ -360,8 +276,7 @@ fn tight_corner_face_offsets_in_both_directions() {
 
         let mut pair = [0.0_f64; 2];
         for (idx, dist) in [-0.5_f64, 0.5_f64].into_iter().enumerate() {
-            let (off, closed) = offset_surface(body, &order, &[tc], dist, 0.01)
-                .unwrap_or_else(|e| panic!("{label} d={dist} offset failed: {e}"));
+            let (off, closed) = offset_surface(body, &order, &[tc], dist, 0.01).unwrap_or_else(|e| panic!("{label} d={dist} offset failed: {e}"));
             assert!(!closed);
             let check = off.check(CheckLevel::All).unwrap();
             assert!(check.is_valid(), "{label} d={dist}: check {check}");
@@ -369,10 +284,7 @@ fn tight_corner_face_offsets_in_both_directions() {
             assert!(area > 0.5, "{label} d={dist}: area {area}");
             let (off_rec, _) = off.to_record().unwrap();
             let (reimported, _) = Body::from_record(&off_rec, false).unwrap();
-            assert!(
-                reimported.check(CheckLevel::All).unwrap().is_valid(),
-                "{label} d={dist}: reimported offset record invalid"
-            );
+            assert!(reimported.check(CheckLevel::All).unwrap().is_valid(), "{label} d={dist}: reimported offset record invalid");
             assert!(rel(reimported.area(1e-7).unwrap(), area) < 1e-6);
             pair[idx] = area;
         }
@@ -385,18 +297,8 @@ fn tight_corner_face_offsets_in_both_directions() {
     }
     // Concave and convex TightCorner patches have identical geometry with opposite normal signs.
     assert!(rel(base_areas[0], base_areas[1]) < 1e-7);
-    assert!(
-        rel(offset_areas[0][0], offset_areas[1][1]) < 1e-6,
-        "concave(-0.5) {} vs convex(+0.5) {}",
-        offset_areas[0][0],
-        offset_areas[1][1]
-    );
-    assert!(
-        rel(offset_areas[0][1], offset_areas[1][0]) < 1e-6,
-        "concave(+0.5) {} vs convex(-0.5) {}",
-        offset_areas[0][1],
-        offset_areas[1][0]
-    );
+    assert!(rel(offset_areas[0][0], offset_areas[1][1]) < 1e-6, "concave(-0.5) {} vs convex(+0.5) {}", offset_areas[0][0], offset_areas[1][1]);
+    assert!(rel(offset_areas[0][1], offset_areas[1][0]) < 1e-6, "concave(+0.5) {} vs convex(-0.5) {}", offset_areas[0][1], offset_areas[1][0]);
 }
 
 /// solidcraft#31383: a 60 x 40 x 25 block with its upright edges and corners rounded off by a
@@ -427,20 +329,15 @@ fn a_block_rounded_by_a_ball_shells_with_one_vertex_at_each_corner() {
         let block = make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap();
         let ball = make_sphere([0.0, 0.0, 12.5], radius).unwrap();
         let body = boolean(block, ball, BooleanOp::Intersect).unwrap().unwrap();
-        let body = Body::from_record(&body.to_record().unwrap().0, true)
-            .unwrap()
-            .0;
+        let body = Body::from_record(&body.to_record().unwrap().0, true).unwrap().0;
         let order = body.to_record().unwrap().1;
         let [_, skin, _] = body.counts().unwrap();
-        shell_with(&body, &order, &[], -wall, Contract::Closed)
-            .unwrap_or_else(|e| panic!("ball {radius}, wall {wall}: {e}"));
+        shell_with(&body, &order, &[], -wall, Contract::Closed).unwrap_or_else(|e| panic!("ball {radius}, wall {wall}: {e}"));
         let check = body.check(CheckLevel::All).unwrap();
         let got = body.volume(1e-9).unwrap();
         let [_, edges, _] = body.counts().unwrap();
         if !check.is_valid() || (got - volume).abs() > 1e-8 * volume || edges != skin + 36 {
-            wrong.push(format!(
-                "ball {radius}, wall {wall}: {edges} edges, {got} for {volume}, {check}"
-            ));
+            wrong.push(format!("ball {radius}, wall {wall}: {edges} edges, {got} for {volume}, {check}"));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
@@ -453,15 +350,14 @@ fn a_block_rounded_by_a_ball_shells_with_one_vertex_at_each_corner() {
 /// exact closed-form volume and a valid body.
 #[test]
 fn issue_32347_shell_chamfered_cylinder_far_from_origin() {
-    use solidcore_ops::{chamfer_sides_facing, pick, shell, ChamferSecond, CheckLevel};
+    use solidcore_ops::{ChamferSecond, CheckLevel, chamfer_sides_facing, pick, shell};
     all_fixes();
 
     let pi = PI;
     let exact_vol = |s: f64, t: f64| -> f64 {
         let (r, h, d1, d2) = (20.0 * s, 30.0 * s, 3.0 * s, 4.0 * s);
         let r_top_out = r - d1;
-        let v_out = pi * r * r * (h - d2)
-            + (pi * d2 / 3.0) * (r * r + r * r_top_out + r_top_out * r_top_out);
+        let v_out = pi * r * r * (h - d2) + (pi * d2 / 3.0) * (r * r + r * r_top_out + r_top_out * r_top_out);
         let (r_in, z_in) = (r - t, h - t);
         let v_in = if t >= 6.0 * s {
             pi * r_in * r_in * z_in
@@ -470,8 +366,7 @@ fn issue_32347_shell_chamfered_cylinder_far_from_origin() {
             let r_top_in = r - d1 + (d1 - hyp) * t / d2;
             let z_side_in = h - d2 + (d2 - hyp) * t / d1;
             let d2_in = z_in - z_side_in;
-            pi * r_in * r_in * z_side_in
-                + (pi * d2_in / 3.0) * (r_in * r_in + r_in * r_top_in + r_top_in * r_top_in)
+            pi * r_in * r_in * z_side_in + (pi * d2_in / 3.0) * (r_in * r_in + r_in * r_top_in + r_top_in * r_top_in)
         };
         v_out - v_in
     };
@@ -497,34 +392,10 @@ fn issue_32347_shell_chamfered_cylinder_far_from_origin() {
     // - s=1000 far: 6000.01 (9d211d5d01 abs), 6010.0 (9d211d5d01 scaled), plus boundary walls.
     let cases: &[(&str, [f64; 3], f64, &[f64])] = &[
         ("s=1 origin", [0.0; 3], 1.0, &[5.99998, 6.0, 6.00002, 6.5]),
-        (
-            "s=1 far",
-            far,
-            1.0,
-            &[5.99, 5.9999, 5.99998, 6.0, 6.00002, 6.5],
-        ),
-        (
-            "s=0.01 origin",
-            [0.0; 3],
-            0.01,
-            &[0.0599998, 0.06, 0.0600002, 0.065],
-        ),
-        (
-            "s=0.01 far",
-            far,
-            0.01,
-            &[
-                0.05, 0.0599, 0.05998, 0.05999, 0.0599998, 0.06, 0.0600002, 0.06002, 0.065,
-            ],
-        ),
-        (
-            "s=1000 far",
-            far,
-            1000.0,
-            &[
-                5999.98, 5999.99998, 6000.0, 6000.00002, 6000.01, 6010.0, 6500.0,
-            ],
-        ),
+        ("s=1 far", far, 1.0, &[5.99, 5.9999, 5.99998, 6.0, 6.00002, 6.5]),
+        ("s=0.01 origin", [0.0; 3], 0.01, &[0.0599998, 0.06, 0.0600002, 0.065]),
+        ("s=0.01 far", far, 0.01, &[0.05, 0.0599, 0.05998, 0.05999, 0.0599998, 0.06, 0.0600002, 0.06002, 0.065]),
+        ("s=1000 far", far, 1000.0, &[5999.98, 5999.99998, 6000.0, 6000.00002, 6000.01, 6010.0, 6500.0]),
     ];
 
     let mut failures = Vec::new();
@@ -535,14 +406,8 @@ fn issue_32347_shell_chamfered_cylinder_far_from_origin() {
             let body = make_cylinder(base, r, h).unwrap();
             let top_rim = [base[0], base[1] + r, base[2] + h];
             let rim_edges = pick::edges(&body, &[top_rim], 1e-3 * r).unwrap().unwrap();
-            chamfer_sides_facing(
-                &body,
-                &rim_edges,
-                d1,
-                ChamferSecond::Distance(d2),
-                [0.0, 0.0, 1.0],
-            )
-            .unwrap_or_else(|e| panic!("{label} t={t}: chamfer failed: {e:?}"));
+            chamfer_sides_facing(&body, &rim_edges, d1, ChamferSecond::Distance(d2), [0.0, 0.0, 1.0])
+                .unwrap_or_else(|e| panic!("{label} t={t}: chamfer failed: {e:?}"));
             let body = rt(&body);
             let bottom = pick::faces(&body, &[base], 1e-3 * r).unwrap().unwrap();
             let order = body.own_order();
@@ -576,12 +441,7 @@ fn issue_32347_shell_chamfered_cylinder_far_from_origin() {
         }
     }
 
-    assert!(
-        failures.is_empty(),
-        "#32347 failures ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "#32347 failures ({}):\n{}", failures.len(), failures.join("\n"));
 }
 
 /// SolidCraft #32413: moving a top face down beside a bore's round torus groove whose top
@@ -590,7 +450,7 @@ fn issue_32347_shell_chamfered_cylinder_far_from_origin() {
 #[test]
 fn issue_32413_offset_face_beside_tangent_torus_groove() {
     use solidcore_ops::boolean::boolean;
-    use solidcore_ops::{make_torus, offset_faces, pick, BooleanOp, CheckLevel};
+    use solidcore_ops::{BooleanOp, CheckLevel, make_torus, offset_faces, pick};
 
     let rt = |b: &Body| -> Body {
         let (rec, _) = b.to_record().unwrap();
@@ -606,10 +466,8 @@ fn issue_32413_offset_face_beside_tangent_torus_groove() {
         let v_bore = PI * big_r * big_r * h_top;
         let u_hi = (h_top - zc).min(small_r);
         let theta = (u_hi / small_r).asin();
-        let int_sqrt = 0.5 * small_r * small_r * (theta + 0.5 * PI)
-            + 0.5 * u_hi * (small_r * small_r - u_hi * u_hi).sqrt();
-        let int_quad = small_r * small_r * (u_hi + small_r)
-            - (u_hi * u_hi * u_hi + small_r * small_r * small_r) / 3.0;
+        let int_sqrt = 0.5 * small_r * small_r * (theta + 0.5 * PI) + 0.5 * u_hi * (small_r * small_r - u_hi * u_hi).sqrt();
+        let int_quad = small_r * small_r * (u_hi + small_r) - (u_hi * u_hi * u_hi + small_r * small_r * small_r) / 3.0;
         let v_groove = PI * (2.0 * big_r * int_sqrt + int_quad);
         v_box - v_bore - v_groove
     };
@@ -635,9 +493,7 @@ fn issue_32413_offset_face_beside_tangent_torus_groove() {
         let body = rt(&body);
         let [faces_before, _, _] = body.counts().unwrap();
 
-        let top = pick::faces(&body, &[[18.0, 18.0, 14.0]], 1e-2)
-            .unwrap()
-            .unwrap();
+        let top = pick::faces(&body, &[[18.0, 18.0, 14.0]], 1e-2).unwrap().unwrap();
         let order = body.own_order();
         match offset_faces(&body, &order, &top, -d) {
             Ok(()) => {
@@ -669,9 +525,7 @@ fn issue_32413_offset_face_beside_tangent_torus_groove() {
         let groove = make_torus([-2.0, 7.0, 13.1], 4.5, 1.0).unwrap();
         let body = boolean(body, groove, BooleanOp::Subtract).unwrap().unwrap();
         let body = rt(&body);
-        let top = pick::faces(&body, &[[15.0, -15.0, 14.0]], 1e-2)
-            .unwrap()
-            .unwrap();
+        let top = pick::faces(&body, &[[15.0, -15.0, 14.0]], 1e-2).unwrap().unwrap();
         let order = body.own_order();
         let want = exact_vol(35.0, 38.0, 14.0, 4.5, 1.0, 13.1, 0.5);
         match offset_faces(&body, &order, &top, -0.5) {
@@ -680,10 +534,7 @@ fn issue_32413_offset_face_beside_tangent_torus_groove() {
                 let report = body.check(CheckLevel::All).unwrap();
                 let got = body.volume(1e-7).unwrap();
                 if !report.is_valid() || !got.is_finite() || (got - want).abs() > 1e-5 * want {
-                    failures.push(format!(
-                        "neighbour z=13.1: valid={} vol={got:.6} vs want={want:.6}",
-                        report.is_valid()
-                    ));
+                    failures.push(format!("neighbour z=13.1: valid={} vol={got:.6} vs want={want:.6}", report.is_valid()));
                 }
             }
             Err(e) => failures.push(format!("neighbour z=13.1 failed: {e:?}")),
@@ -693,10 +544,7 @@ fn issue_32413_offset_face_beside_tangent_torus_groove() {
     // Neighbouring controls that cannot intersect the torus (groove 0.1 mm below top face, or
     // moving the top face upward away from the tangent groove) must be refused cleanly rather
     // than silently producing a wrong volume.
-    for (label, zc, dist) in [
-        ("neighbour z=12.9 down", 12.9, -0.5),
-        ("tangent groove upward", 13.0, 0.5),
-    ] {
+    for (label, zc, dist) in [("neighbour z=12.9 down", 12.9, -0.5), ("tangent groove upward", 13.0, 0.5)] {
         let plate = make_box([-20.0, -20.0, 0.0], [40.0, 40.0, 14.0]).unwrap();
         let bore = make_cylinder([0.0, 0.0, -1.0], 4.5, 40.0).unwrap();
         let body = boolean(plate, bore, BooleanOp::Subtract).unwrap().unwrap();
@@ -704,21 +552,14 @@ fn issue_32413_offset_face_beside_tangent_torus_groove() {
         let groove = make_torus([0.0, 0.0, zc], 4.5, 1.0).unwrap();
         let body = boolean(body, groove, BooleanOp::Subtract).unwrap().unwrap();
         let body = rt(&body);
-        let top = pick::faces(&body, &[[18.0, 18.0, 14.0]], 1e-2)
-            .unwrap()
-            .unwrap();
+        let top = pick::faces(&body, &[[18.0, 18.0, 14.0]], 1e-2).unwrap().unwrap();
         let order = body.own_order();
         if offset_faces(&body, &order, &top, dist).is_ok() {
             failures.push(format!("{label}: expected refusal, got Ok"));
         }
     }
 
-    assert!(
-        failures.is_empty(),
-        "#32413 failures ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "#32413 failures ({}):\n{}", failures.len(), failures.join("\n"));
 }
 
 /// SolidCraft #32442: shelling a plate with a chamfered hemispherical ball pocket when the
@@ -728,9 +569,7 @@ fn issue_32413_offset_face_beside_tangent_torus_groove() {
 fn issue_32442_shell_chamfered_ball_pocket_across_positions() {
     use solidcore_ops::boolean::boolean;
     use solidcore_ops::offset::shell_with;
-    use solidcore_ops::{
-        chamfer_sides_facing, pick, shell, BooleanOp, ChamferSecond, CheckLevel, Contract,
-    };
+    use solidcore_ops::{BooleanOp, ChamferSecond, CheckLevel, Contract, chamfer_sides_facing, pick, shell};
 
     let rt = |b: &Body| -> Body {
         let (rec, _) = b.to_record().unwrap();
@@ -742,11 +581,8 @@ fn issue_32442_shell_chamfered_ball_pocket_across_positions() {
         let ball = make_sphere([cx, cy, 20.0], radius).unwrap();
         let body = boolean(plate, ball, BooleanOp::Subtract).unwrap().unwrap();
         let body = rt(&body);
-        let rim = pick::edges(&body, &[[cx, cy + radius, 20.0]], 1e-2)
-            .unwrap()
-            .unwrap();
-        chamfer_sides_facing(&body, &rim, d, ChamferSecond::Distance(d), [0.0, 0.0, 1.0])
-            .unwrap_or_else(|e| panic!("chamfer at ({cx},{cy}): {e:?}"));
+        let rim = pick::edges(&body, &[[cx, cy + radius, 20.0]], 1e-2).unwrap().unwrap();
+        chamfer_sides_facing(&body, &rim, d, ChamferSecond::Distance(d), [0.0, 0.0, 1.0]).unwrap_or_else(|e| panic!("chamfer at ({cx},{cy}): {e:?}"));
         let body = rt(&body);
         let v_outer = body.volume(1e-7).unwrap();
         (body, v_outer)
@@ -795,9 +631,7 @@ fn issue_32442_shell_chamfered_ball_pocket_across_positions() {
     for &(label, cx, cy, t) in open_cases {
         let (body, v_outer) = build_pocket(cx, cy, r, d);
         let want = v_outer - cavity_vol(r, t, false);
-        let bottom = pick::faces(&body, &[[-19.0, -19.0, 0.0]], 1e-2)
-            .unwrap()
-            .unwrap();
+        let bottom = pick::faces(&body, &[[-19.0, -19.0, 0.0]], 1e-2).unwrap().unwrap();
         let order = body.own_order();
         match shell(&body, &order, &bottom, -t) {
             Ok(()) => {
@@ -824,31 +658,20 @@ fn issue_32442_shell_chamfered_ball_pocket_across_positions() {
     // the collapsed-chamfer formula).
     {
         let (body, _) = build_pocket(0.0, 0.0, r, d);
-        let bottom = pick::faces(&body, &[[-19.0, -19.0, 0.0]], 1e-2)
-            .unwrap()
-            .unwrap();
+        let bottom = pick::faces(&body, &[[-19.0, -19.0, 0.0]], 1e-2).unwrap().unwrap();
         let order = body.own_order();
         shell(&body, &order, &bottom, -0.9).expect("control t=0.9 should build");
         let body = rt(&body);
         assert!(body.check(CheckLevel::All).unwrap().is_valid());
         let [faces, _, _] = body.counts().unwrap();
-        assert_eq!(
-            faces, 15,
-            "control t=0.9 must retain the inner chamfer face"
-        );
+        assert_eq!(faces, 15, "control t=0.9 must retain the inner chamfer face");
     }
 
     // Other pocket radii and chamfer sizes reported in #32442.
-    for &(label, rad, ch, t) in &[
-        ("r=4 d=0.5 t=1", 4.0, 0.5, 1.0),
-        ("r=5 d=1.0 t=2.5", 5.0, 1.0, 2.5),
-        ("r=8 d=1.0 t=2", 8.0, 1.0, 2.0),
-    ] {
+    for &(label, rad, ch, t) in &[("r=4 d=0.5 t=1", 4.0, 0.5, 1.0), ("r=5 d=1.0 t=2.5", 5.0, 1.0, 2.5), ("r=8 d=1.0 t=2", 8.0, 1.0, 2.0)] {
         let (body, v_outer) = build_pocket(0.0, 0.0, rad, ch);
         let want = v_outer - cavity_vol(rad, t, false);
-        let bottom = pick::faces(&body, &[[-19.0, -19.0, 0.0]], 1e-2)
-            .unwrap()
-            .unwrap();
+        let bottom = pick::faces(&body, &[[-19.0, -19.0, 0.0]], 1e-2).unwrap().unwrap();
         let order = body.own_order();
         match shell(&body, &order, &bottom, -t) {
             Ok(()) => {
@@ -872,10 +695,7 @@ fn issue_32442_shell_chamfered_ball_pocket_across_positions() {
     }
 
     // Closed shells (no open face) at t = 1.0 across positions.
-    for &(label, cx, cy, t) in &[
-        ("closed (0,0) t=1", 0.0, 0.0, 1.0),
-        ("closed (5,0) t=1", 5.0, 0.0, 1.0),
-    ] {
+    for &(label, cx, cy, t) in &[("closed (0,0) t=1", 0.0, 0.0, 1.0), ("closed (5,0) t=1", 5.0, 0.0, 1.0)] {
         let (body, v_outer) = build_pocket(cx, cy, r, d);
         let want = v_outer - cavity_vol(r, t, true);
         let order = body.own_order();
@@ -900,10 +720,5 @@ fn issue_32442_shell_chamfered_ball_pocket_across_positions() {
         }
     }
 
-    assert!(
-        failures.is_empty(),
-        "#32442 failures ({}):\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "#32442 failures ({}):\n{}", failures.len(), failures.join("\n"));
 }

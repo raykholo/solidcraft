@@ -3,12 +3,12 @@
 //! ([`Body::curve_face_gap_bound`]) so applications name no kernel type for it. Only the
 //! conversion and the call: the bound is the kernel's.
 
+use solidcore::SolidError;
 use solidcore::curve::curve::CurveKind;
 use solidcore::curve::from_parameters::from_parameters;
 use solidcore::nurbs::b_spline_curve::BSplineCurve;
 use solidcore::nurbs::crv_basic::Curve as NurbCurve;
 use solidcore::nurbs::math::{CPoint, NOW};
-use solidcore::SolidError;
 use solidcore_record::brep::Curve as Record;
 
 use crate::body::Body;
@@ -25,20 +25,8 @@ impl GapCurve {
     #[must_use]
     pub fn new(curve: &Record) -> Option<GapCurve> {
         let (knots, pw): (&[f64], Vec<CPoint>) = match curve {
-            Record::Spline { knots, points } => (
-                knots,
-                points
-                    .iter()
-                    .map(|&[x, y, z]| CPoint::new(x, y, z, NOW))
-                    .collect(),
-            ),
-            Record::RationalSpline { knots, homogeneous } => (
-                knots,
-                homogeneous
-                    .iter()
-                    .map(|&[x, y, z, w]| CPoint::new(x, y, z, w))
-                    .collect(),
-            ),
+            Record::Spline { knots, points } => (knots, points.iter().map(|&[x, y, z]| CPoint::new(x, y, z, NOW)).collect()),
+            Record::RationalSpline { knots, homogeneous } => (knots, homogeneous.iter().map(|&[x, y, z, w]| CPoint::new(x, y, z, w)).collect()),
             _ => return None,
         };
         let degree = knots.len().checked_sub(pw.len() + 1).filter(|d| *d >= 1)?;
@@ -72,10 +60,7 @@ impl GapCurve {
                 CurveKind::Ellipse(e) => e.base().clone(),
                 _ => return Ok(None),
             };
-            Ok(Some((
-                GapCurve(spline),
-                [made.interval.min(), made.interval.max()],
-            )))
+            Ok(Some((GapCurve(spline), [made.interval.min(), made.interval.max()])))
         })
     }
 }
@@ -91,27 +76,11 @@ impl Body {
     /// [`Error::Argument`] for a `face` index past `order.faces`, a non-finite or non-increasing
     /// `interval`, or a `floor` that is not finite and non-negative; the kernel's error (a
     /// dangling face in `order`, unported steps, cancellation or fuel exhaustion).
-    pub fn curve_face_gap_bound(
-        &self,
-        order: &Order,
-        face: usize,
-        curve: &GapCurve,
-        interval: [f64; 2],
-        floor: f64,
-    ) -> Result<Option<f64>> {
+    pub fn curve_face_gap_bound(&self, order: &Order, face: usize, curve: &GapCurve, interval: [f64; 2], floor: f64) -> Result<Option<f64>> {
         let f = order::face(order, face)?;
-        if !(interval[0].is_finite()
-            && interval[1].is_finite()
-            && interval[0] < interval[1]
-            && floor.is_finite()
-            && floor >= 0.0)
-        {
+        if !(interval[0].is_finite() && interval[1].is_finite() && interval[0] < interval[1] && floor.is_finite() && floor >= 0.0) {
             return Err(Error::Argument);
         }
-        read_body("curve_face_gap_bound", self, |k, b| {
-            solidcore::query::curve_surface_gap::curve_face_gap_bound(
-                k, b, f, &curve.0, interval, floor,
-            )
-        })
+        read_body("curve_face_gap_bound", self, |k, b| solidcore::query::curve_surface_gap::curve_face_gap_bound(k, b, f, &curve.0, interval, floor))
     }
 }

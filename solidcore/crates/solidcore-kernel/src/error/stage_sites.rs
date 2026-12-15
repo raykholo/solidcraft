@@ -65,10 +65,6 @@ mod tests {
     /// The number of sites that build an unreviewed stage failure only falls.
     #[test]
     fn the_unreviewed_stage_failure_sites_only_shrink() {
-        super::super::site_scan::assert_pins(
-            "unreviewed stage-failure sites",
-            &crate_sites(&STAGE),
-            PINS,
-        );
+        super::super::site_scan::assert_pins("unreviewed stage-failure sites", &crate_sites(&STAGE), PINS);
     }
 }

@@ -27,9 +27,7 @@ impl OverflowInput {
         match self {
             Self::EdgeCurve => "an edge a blend's overflow reads has no curve",
             Self::EdgeEndVertex => "an edge a blend's overflow reads has no end vertex",
-            Self::EdgeOtherVertex => {
-                "an edge a blend's overflow walks has no vertex at its other end"
-            }
+            Self::EdgeOtherVertex => "an edge a blend's overflow walks has no vertex at its other end",
             Self::EdgeStartVertex => "an edge a blend's overflow reads has no start vertex",
             Self::FaceSurface => "a face a blend's overflow reads has no surface",
         }
@@ -55,16 +53,10 @@ pub enum OverflowDrop {
 impl OverflowDrop {
     pub(super) const fn what(self) -> &'static str {
         match self {
-            Self::ContinuedCylinderExtent => {
-                "an axial extent target does not drop onto the continued cylindrical wall"
-            }
-            Self::EdgeMiddleOntoFilletFace => {
-                "the filleted edge's middle does not drop onto a fillet face cut at an open end"
-            }
+            Self::ContinuedCylinderExtent => "an axial extent target does not drop onto the continued cylindrical wall",
+            Self::EdgeMiddleOntoFilletFace => "the filleted edge's middle does not drop onto a fillet face cut at an open end",
             Self::EdgePieceEndOntoEdge => "an end of an edge's piece does not drop onto the edge",
-            Self::LoopSampleOntoSurface => {
-                "a sample of a closing face's loop does not drop onto its surface"
-            }
+            Self::LoopSampleOntoSurface => "a sample of a closing face's loop does not drop onto its surface",
         }
     }
 }

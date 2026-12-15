@@ -2,8 +2,8 @@
 //! closest and the parameter at which a line crosses a plane. The answers are the kernel's
 //! ([`solidcore::geom::line_query`]); ops converts the numbers and passes them on.
 
-use solidcore::geom::line_query;
 use solidcore::Vec3;
+use solidcore::geom::line_query;
 
 /// `v` as the kernel's vector.
 fn vec3([x, y, z]: [f64; 3]) -> Vec3 {

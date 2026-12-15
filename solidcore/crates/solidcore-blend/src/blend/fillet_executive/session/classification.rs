@@ -7,9 +7,7 @@ use crate::geom::object::ObjectRef;
 use crate::intersect::curve_class::p5::ClassGeometryMut;
 use crate::intersect::point_class::ClassGeometry;
 use crate::math::Point3;
-use crate::query::face::p2::{
-    curve_on_classify_mut, CurveOnClassifyBrep, CurveOnClassifyObjects, FaceBrep,
-};
+use crate::query::face::p2::{CurveOnClassifyBrep, CurveOnClassifyObjects, FaceBrep, curve_on_classify_mut};
 use crate::surface::surface::Surface;
 use crate::surface::volume::Volume;
 use crate::topology::{Brep, BrepId, EdgeId, EdgeuseId, FaceId, LoopId, VertexId, VertexuseId};
@@ -33,13 +31,7 @@ pub(super) struct Objects<'a> {
 impl<'a> Objects<'a> {
     /// The target and pseudo bodies, classifying a target face.
     pub(super) fn new(target: &'a Brep, pseudo: &'a Brep) -> Self {
-        Self {
-            target,
-            pseudo,
-            second: None,
-            classified: FilletBody::Target,
-            free: [None, None],
-        }
+        Self { target, pseudo, second: None, classified: FilletBody::Target, free: [None, None] }
     }
 }
 
@@ -70,9 +62,7 @@ impl ClassGeometry<FilletClassObject> for Objects<'_> {
     fn curve(&self, object: FilletClassObject) -> Option<&Curve> {
         match object {
             FilletClassObject::Curve(body, edge) => self.body(body).edge(edge).ok()?.curve.as_ref(),
-            FilletClassObject::TrimCurve(body, eu) => {
-                self.body(body).edgeuse(eu).ok()?.uv_trim_curve.as_ref()
-            }
+            FilletClassObject::TrimCurve(body, eu) => self.body(body).edgeuse(eu).ok()?.uv_trim_curve.as_ref(),
             FilletClassObject::FreeCurve(i) => self.free.get(usize::from(i)).copied().flatten(),
             _ => None,
         }
@@ -124,15 +114,10 @@ impl ClassGeometry<FilletClassObject> for Objects<'_> {
         self.body_of(brep)?;
         // These are the actual distinct serials issued by the kernel constructor,
         // not local topology indices or synthesized offsets between body arenas.
-        Some(BrepId::from_index(
-            u32::try_from(brep.notify_serial()?).ok()?,
-        ))
+        Some(BrepId::from_index(u32::try_from(brep.notify_serial()?).ok()?))
     }
     fn owner_entity(&self, owner: ObjectRef) -> Option<(&Brep, EntityRef)> {
-        for brep in [Some(self.target), Some(self.pseudo), self.second]
-            .into_iter()
-            .flatten()
-        {
+        for brep in [Some(self.target), Some(self.pseudo), self.second].into_iter().flatten() {
             let Some(serial) = brep.notify_serial() else {
                 continue;
             };
@@ -175,9 +160,7 @@ impl CurveOnClassifyObjects<FilletClassObject> for Objects<'_> {
     }
     fn loop_id(&self, object: FilletClassObject) -> Option<LoopId> {
         match object {
-            FilletClassObject::Topology(body, EntityRef::Loop(id)) if body == self.classified => {
-                Some(id)
-            }
+            FilletClassObject::Topology(body, EntityRef::Loop(id)) if body == self.classified => Some(id),
             _ => None,
         }
     }
@@ -193,11 +176,7 @@ struct ObjectsMut<'a> {
 
 impl<'a> ObjectsMut<'a> {
     fn new(target: &'a mut Brep, pseudo: &'a Brep) -> Self {
-        Self {
-            target,
-            pseudo,
-            free: [None, None],
-        }
+        Self { target, pseudo, free: [None, None] }
     }
 
     fn body(&self, body: FilletBody) -> &Brep {
@@ -222,9 +201,7 @@ impl ClassGeometry<FilletClassObject> for ObjectsMut<'_> {
     fn curve(&self, object: FilletClassObject) -> Option<&Curve> {
         match object {
             FilletClassObject::Curve(body, edge) => self.body(body).edge(edge).ok()?.curve.as_ref(),
-            FilletClassObject::TrimCurve(body, eu) => {
-                self.body(body).edgeuse(eu).ok()?.uv_trim_curve.as_ref()
-            }
+            FilletClassObject::TrimCurve(body, eu) => self.body(body).edgeuse(eu).ok()?.uv_trim_curve.as_ref(),
             FilletClassObject::FreeCurve(i) => self.free.get(usize::from(i)).copied().flatten(),
             _ => None,
         }
@@ -274,9 +251,7 @@ impl ClassGeometry<FilletClassObject> for ObjectsMut<'_> {
     }
     fn brep_id(&self, brep: &Brep) -> Option<BrepId> {
         self.body_of(brep)?;
-        Some(BrepId::from_index(
-            u32::try_from(brep.notify_serial()?).ok()?,
-        ))
+        Some(BrepId::from_index(u32::try_from(brep.notify_serial()?).ok()?))
     }
     fn owner_entity(&self, owner: ObjectRef) -> Option<(&Brep, EntityRef)> {
         for brep in [&*self.target, self.pseudo] {
@@ -386,9 +361,7 @@ impl crate::blend::fillet_solver::p5::RailClassificationContext for Context<'_> 
         interval: crate::geom::extent1d::Extent1d,
         uv_curve: Option<&Curve>,
         zone_tol_3d: f64,
-    ) -> crate::error::Result<
-        Vec<crate::intersect::curve_class::p1::CurveInterval<FilletClassObject>>,
-    > {
+    ) -> crate::error::Result<Vec<crate::intersect::curve_class::p1::CurveInterval<FilletClassObject>>> {
         let mut cc = crate::intersect::curve_class::p1::CurveClassification::new(k);
         cc.reset(
             k,
@@ -414,10 +387,7 @@ impl crate::blend::fillet_solver::p5::RailClassificationContext for Context<'_> 
             .map(crate::blend::fillet_corner::p3::FilletCorner::corner_type)
             .ok_or_else(|| super::invalid("rollover corner is not live in this session"))
     }
-    fn corner_blend_tests(
-        &self,
-        id: crate::blend::fillet_geom::p1::FilletCornerId,
-    ) -> crate::error::Result<(bool, bool)> {
+    fn corner_blend_tests(&self, id: crate::blend::fillet_geom::p1::FilletCornerId) -> crate::error::Result<(bool, bool)> {
         self.corners
             .get(id.0 as usize)
             .map(|c| (c.meets_itself(), c.is_end_on_end_face()))
@@ -446,71 +416,34 @@ mod tests {
         let source = FilletClassObject::Curve(FilletBody::Pseudo, pseudo_edge);
         let boundary = objects.edge_curve(target_edge);
         assert_ne!(source, boundary);
-        assert!(std::ptr::eq(
-            objects.curve(source).unwrap(),
-            pseudo.edge(pseudo_edge).unwrap().curve.as_ref().unwrap()
-        ));
-        assert!(std::ptr::eq(
-            objects.curve(boundary).unwrap(),
-            target.edge(target_edge).unwrap().curve.as_ref().unwrap()
-        ));
-        assert!(!std::ptr::eq(
-            objects.curve(source).unwrap(),
-            objects.curve(boundary).unwrap()
-        ));
-        assert!(objects
-            .curve(FilletClassObject::Legacy(EntityRef::Edge(target_edge)))
-            .is_none());
+        assert!(std::ptr::eq(objects.curve(source).unwrap(), pseudo.edge(pseudo_edge).unwrap().curve.as_ref().unwrap()));
+        assert!(std::ptr::eq(objects.curve(boundary).unwrap(), target.edge(target_edge).unwrap().curve.as_ref().unwrap()));
+        assert!(!std::ptr::eq(objects.curve(source).unwrap(), objects.curve(boundary).unwrap()));
+        assert!(objects.curve(FilletClassObject::Legacy(EntityRef::Edge(target_edge))).is_none());
         let target_entity = EntityRef::Edge(target_edge);
         let scoped = objects.topology_handle_in(&pseudo, target_entity).unwrap();
-        assert_eq!(
-            scoped,
-            FilletClassObject::Topology(FilletBody::Pseudo, target_entity)
-        );
-        assert!(std::ptr::eq(
-            objects.topology_entity(scoped).unwrap().0,
-            &raw const pseudo
-        ));
+        assert_eq!(scoped, FilletClassObject::Topology(FilletBody::Pseudo, target_entity));
+        assert!(std::ptr::eq(objects.topology_entity(scoped).unwrap().0, &raw const pseudo));
         assert_ne!(objects.brep_id(&target), objects.brep_id(&pseudo));
-        let actual_owner = target
-            .edge(target_edge)
-            .unwrap()
-            .curve
-            .as_ref()
-            .unwrap()
-            .owner()
-            .unwrap();
+        let actual_owner = target.edge(target_edge).unwrap().curve.as_ref().unwrap().owner().unwrap();
         // Primitive construction retains its supplied producer key. This provider
         // does not infer a canonical body identity from that opaque key.
         assert!(objects.owner_entity(actual_owner).is_none());
-        let canonical =
-            crate::topology::brep::p3::topology_ref(target.notify_serial().unwrap(), target_entity);
+        let canonical = crate::topology::brep::p3::topology_ref(target.notify_serial().unwrap(), target_entity);
         let (body, entity) = objects.owner_entity(canonical).unwrap();
         assert!(std::ptr::eq(body, &raw const target));
         assert_eq!(entity, target_entity);
         let foreign = create_box(&mut k, Point3::new(-10.0, 0.0, 0.0), 1.0, 1.0, 1.0).unwrap();
         let foreign_edge = foreign.edges().ids().next().unwrap();
-        let foreign_owner = foreign
-            .edge(foreign_edge)
-            .unwrap()
-            .curve
-            .as_ref()
-            .unwrap()
-            .owner()
-            .unwrap();
+        let foreign_owner = foreign.edge(foreign_edge).unwrap().curve.as_ref().unwrap().owner().unwrap();
         assert!(objects.owner_entity(foreign_owner).is_none());
-        let foreign_canonical = crate::topology::brep::p3::topology_ref(
-            foreign.notify_serial().unwrap(),
-            EntityRef::Edge(foreign_edge),
-        );
+        let foreign_canonical = crate::topology::brep::p3::topology_ref(foreign.notify_serial().unwrap(), EntityRef::Edge(foreign_edge));
         assert!(objects.owner_entity(foreign_canonical).is_none());
-        assert!(objects
-            .topology_handle_in(&foreign, EntityRef::Edge(foreign_edge))
-            .is_none());
+        assert!(objects.topology_handle_in(&foreign, EntityRef::Edge(foreign_edge)).is_none());
     }
     #[test]
     fn actual_box_rail_crossing_retains_concrete_solver_virtuals() {
-        use super::super::{live_solver_ops, FilletObject, FilletSession};
+        use super::super::{FilletObject, FilletSession, live_solver_ops};
         use crate::blend::fillet_geom::p1::{FilStatus, FilletVertexType};
         use crate::blend::fillet_solver::p3::{calc_rail_x_edge, calc_rail_x_edge_with_ops};
         use crate::topology::edgeuse::p1 as eu;
@@ -519,84 +452,31 @@ mod tests {
         let mut target = create_box(&mut k, Point3::ZERO, 10., 20., 30.).unwrap();
         let edge = target.edges().ids().next().unwrap();
         let mut session = FilletSession::new(&mut k, &mut target).unwrap();
-        session
-            .prepare_constant_radius_edges(&mut k, &[edge], 0.5, 1, 1, 1.)
-            .unwrap();
+        session.prepare_constant_radius_edges(&mut k, &[edge], 0.5, 1, 1, 1.).unwrap();
         session.create_corners(&k, None).unwrap();
         session.process_smooth_edge_sequences(&mut k).unwrap();
         session.create_corner_vertices(&mut k).unwrap();
         session.adjust_corner_topology(&mut k).unwrap();
         session.calculate_solver_geometry(&mut k).unwrap();
-        let FilletObject::Solver(id) = session.executive.solvers[0] else {
-            panic!("actual solver")
-        };
+        let FilletObject::Solver(id) = session.executive.solvers[0] else { panic!("actual solver") };
         let objects = &mut session.objects;
         let vertex = objects.corners[0].vertices[0];
-        assert_eq!(
-            objects
-                .pseudo
-                .fillet_vertex(vertex)
-                .unwrap()
-                .fillet_vertex_type(),
-            FilletVertexType::RailXEdgeuse
-        );
-        let Some(EntityRef::Edgeuse(side_use)) = objects
-            .pseudo
-            .fillet_vertex(vertex)
-            .unwrap()
-            .point_class_object()
-        else {
+        assert_eq!(objects.pseudo.fillet_vertex(vertex).unwrap().fillet_vertex_type(), FilletVertexType::RailXEdgeuse);
+        let Some(EntityRef::Edgeuse(side_use)) = objects.pseudo.fillet_vertex(vertex).unwrap().point_class_object() else {
             panic!("actual side use")
         };
         let side = eu::edge(objects.target, side_use).unwrap().unwrap();
         let solver = objects.solvers[id.0 as usize].as_mut().unwrap();
         let geom = solver.base().first_fillet_geom().unwrap();
-        let which = solver
-            .base()
-            .find_index_of_rail_x_side_edgeuse(objects.target, side_use)
-            .unwrap();
+        let which = solver.base().find_index_of_rail_x_side_edgeuse(objects.target, side_use).unwrap();
         let rail = objects.pseudo.geom(geom).unwrap().rail(which).unwrap();
         let expected = objects.pseudo.vertex_point(vertex).unwrap();
-        let base = calc_rail_x_edge(
-            solver.base_mut(),
-            &k,
-            objects.target,
-            &mut objects.pseudo,
-            vertex,
-            geom,
-            which,
-            rail,
-            side,
-            None,
-        )
-        .unwrap_err();
-        assert!(
-            base.upstream_status() == Some(1001) && base.operation() == "blend::fillet_solver::p1",
-            "{base:?}"
-        );
+        let base = calc_rail_x_edge(solver.base_mut(), &k, objects.target, &mut objects.pseudo, vertex, geom, which, rail, side, None).unwrap_err();
+        assert!(base.upstream_status() == Some(1001) && base.operation() == "blend::fillet_solver::p1", "{base:?}");
         objects.pseudo.brep_mut().vertex_mut(vertex).unwrap().point = Point3::UNDEF;
-        objects
-            .pseudo
-            .fillet_vertex_mut(vertex)
-            .unwrap()
-            .set_status(FilStatus::Unprocessed);
-        calc_rail_x_edge_with_ops(
-            live_solver_ops(solver),
-            &k,
-            objects.target,
-            &mut objects.pseudo,
-            vertex,
-            geom,
-            which,
-            rail,
-            side,
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            objects.pseudo.fillet_vertex(vertex).unwrap().status(),
-            FilStatus::Processed
-        );
+        objects.pseudo.fillet_vertex_mut(vertex).unwrap().set_status(FilStatus::Unprocessed);
+        calc_rail_x_edge_with_ops(live_solver_ops(solver), &k, objects.target, &mut objects.pseudo, vertex, geom, which, rail, side, None).unwrap();
+        assert_eq!(objects.pseudo.fillet_vertex(vertex).unwrap().status(), FilStatus::Processed);
         let actual = objects.pseudo.vertex_point(vertex).unwrap();
         assert!(actual.distance(expected) < 1e-9, "{actual:?} {expected:?}");
     }

@@ -34,9 +34,7 @@ pub fn components(triangles: &[[u32; 3]]) -> Vec<Component> {
     for (i, &triangle) in triangles.iter().enumerate() {
         unseen.insert(i, triangle);
         for (a, b) in edges(triangle) {
-            uses.entry((a.min(b), a.max(b)))
-                .or_default()
-                .push((i, a < b));
+            uses.entry((a.min(b), a.max(b))).or_default().push((i, a < b));
         }
     }
 
@@ -64,10 +62,7 @@ pub fn components(triangles: &[[u32; 3]]) -> Vec<Component> {
             }
         }
         group.sort_unstable_by_key(|(i, _)| *i);
-        result.push(Component {
-            triangles: group.into_iter().map(|(_, t)| t).collect(),
-            closure,
-        });
+        result.push(Component { triangles: group.into_iter().map(|(_, t)| t).collect(), closure });
     }
     result
 }

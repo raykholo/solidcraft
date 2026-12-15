@@ -21,21 +21,19 @@
 use std::collections::BTreeSet;
 
 use solidcore::nurbs::b_spline_surface_n_lib::p2::OrientType;
-use solidcore::query::api_queries::{
-    edgeuse_binormal_away_from, unit_direction, vertex_match_tolerance,
-};
-use solidcore::query::tangent_edge::{side_along, SideAlong};
+use solidcore::query::api_queries::{edgeuse_binormal_away_from, unit_direction, vertex_match_tolerance};
+use solidcore::query::tangent_edge::{SideAlong, side_along};
 use solidcore::topology::edgeuse::p1 as eu1;
-use solidcore::topology::{edge, face, EdgeId};
+use solidcore::topology::{EdgeId, edge, face};
 use solidcore::{EntityRef, Point3, Vec3};
 use solidcore_record::brep::Brep as Record;
 
 use crate::body::Body;
-use crate::boolean::{boolean, imprint, imprint_edges, intersect_copies, union_all, BooleanOp};
+use crate::boolean::{BooleanOp, boolean, imprint, imprint_edges, intersect_copies, union_all};
 use crate::measure::{box_max_distance_to_point, points_meet};
 use crate::order::{self, Order};
 use crate::pick::{self, Miss};
-use crate::provenance::{self, Carrier, Provenance, FIRST_ID};
+use crate::provenance::{self, Carrier, FIRST_ID, Provenance};
 use crate::session::with_body;
 use crate::trim::remove_faces;
 use crate::{Error, Result};
@@ -72,11 +70,7 @@ struct Piece {
 
 impl Piece {
     fn joined(&self, other: &Piece) -> Piece {
-        Piece {
-            faces: self.faces.union(&other.faces).copied().collect(),
-            body: self.body || other.body,
-            far: self.far || other.far,
-        }
+        Piece { faces: self.faces.union(&other.faces).copied().collect(), body: self.body || other.body, far: self.far || other.far }
     }
 
     fn join(&self, with: Option<&Piece>) -> Piece {
@@ -131,24 +125,12 @@ pub struct Stopped {
 /// - [`Error::Internal`]: a piece that comes from no face of the walls, or no piece holding a
 ///   start;
 /// - the kernel's errors (those of [`imprint`] and [`remove_faces`] too).
-pub fn stop_at_bodies(
-    walls: &Body,
-    order: &Order,
-    bodies: &[&Body],
-    starts: &[[f64; 3]],
-    along: [f64; 3],
-) -> Result<Option<Stopped>> {
+pub fn stop_at_bodies(walls: &Body, order: &Order, bodies: &[&Body], starts: &[[f64; 3]], along: [f64; 3]) -> Result<Option<Stopped>> {
     let finite = |p: &[f64; 3]| p.iter().all(|x| x.is_finite());
-    if starts.is_empty()
-        || starts.len() > MAX_STARTS
-        || bodies.len() > MAX_BODIES
-        || !starts.iter().all(finite)
-        || !finite(&along)
-    {
+    if starts.is_empty() || starts.len() > MAX_STARTS || bodies.len() > MAX_BODIES || !starts.iter().all(finite) || !finite(&along) {
         return Err(Error::Argument);
     }
-    let along =
-        unit_direction(Vec3::new(along[0], along[1], along[2])).map_err(|_| Error::Argument)?;
+    let along = unit_direction(Vec3::new(along[0], along[1], along[2])).map_err(|_| Error::Argument)?;
     provenance::take::<Piece>()?;
     let (cur, mapped) = walls.copy_with_order(order)?;
     tag(&cur, &mapped, &[])?;
@@ -158,13 +140,7 @@ pub fn stop_at_bodies(
     let (record, rorder) = cur.to_record()?;
     let Edges { cut, .. } = Edges::of(&cur, &rorder);
     // The kernel edges a body cut.
-    let cut_edges: Vec<EdgeId> = rorder
-        .edges
-        .iter()
-        .zip(&cut)
-        .filter(|(_, c)| **c)
-        .map(|(e, _)| *e)
-        .collect();
+    let cut_edges: Vec<EdgeId> = rorder.edges.iter().zip(&cut).filter(|(_, c)| **c).map(|(e, _)| *e).collect();
     let kept = kept_regions(&cur, &record, &cut, starts)?;
     runs_on_past(&cur, &rorder, &listed(&kept, true), &cut_edges, along)?;
     taken(cur, &rorder, &kept).map(Some)
@@ -194,25 +170,13 @@ pub fn stop_at_bodies(
 /// - [`Error::Internal`]: a piece that comes from no face of the extension, or a point inside
 ///   that is on no piece;
 /// - the kernel's errors (those of [`imprint`] and [`remove_faces`] too).
-pub fn stop_extension(
-    long: &Body,
-    order: &Order,
-    original: &Body,
-    inside: &[[f64; 3]],
-    body: &Body,
-) -> Result<Option<Stopped>> {
-    if inside.is_empty()
-        || inside.len() > MAX_STARTS
-        || !inside.iter().flatten().all(|x| x.is_finite())
-    {
+pub fn stop_extension(long: &Body, order: &Order, original: &Body, inside: &[[f64; 3]], body: &Body) -> Result<Option<Stopped>> {
+    if inside.is_empty() || inside.len() > MAX_STARTS || !inside.iter().flatten().all(|x| x.is_finite()) {
         return Err(Error::Argument);
     }
     let (before, border) = original.to_record()?;
     let (lo, hi) = original.bounds()?;
-    let accept = vertex_match_tolerance(
-        largest_tolerance(&before),
-        box_max_distance_to_point(lo, hi, lo)?,
-    );
+    let accept = vertex_match_tolerance(largest_tolerance(&before), box_max_distance_to_point(lo, hi, lo)?);
     provenance::take::<Piece>()?;
     let (cur, mapped) = long.copy_with_order(order)?;
     let far = far_edges(&cur, original, &before, &border, accept)?;
@@ -224,12 +188,8 @@ pub fn stop_extension(
     let Edges { cut, far } = Edges::of(&cur, &rorder);
     let feet = cut_feet(&cur, &record, &rorder, &cut, original, &border, accept)?;
     let kept = regions_at(&cur, &record, &rorder, &cut, inside, accept)?;
-    let reached = record.edges.iter().zip(&far).any(|(edge, far)| {
-        *far && edge
-            .uses
-            .iter()
-            .any(|u| kept.get(u.face as usize).copied().unwrap_or(false))
-    });
+    let reached =
+        record.edges.iter().zip(&far).any(|(edge, far)| *far && edge.uses.iter().any(|u| kept.get(u.face as usize).copied().unwrap_or(false)));
     if reached {
         return Ok(None);
     }
@@ -278,26 +238,13 @@ pub struct MetFirst {
 ///   near two pieces, or more than [`MAX_MET_FACES`] faces met first;
 /// - [`Error::Internal`]: a point inside that is on no piece;
 /// - the kernel's errors (those of [`imprint_edges`] too).
-pub fn faces_met_first(
-    long: &Body,
-    order: &Order,
-    original: &Body,
-    inside: &[[f64; 3]],
-    body: &Body,
-    body_order: &Order,
-) -> Result<Vec<MetFirst>> {
-    if inside.is_empty()
-        || inside.len() > MAX_STARTS
-        || !inside.iter().flatten().all(|x| x.is_finite())
-    {
+pub fn faces_met_first(long: &Body, order: &Order, original: &Body, inside: &[[f64; 3]], body: &Body, body_order: &Order) -> Result<Vec<MetFirst>> {
+    if inside.is_empty() || inside.len() > MAX_STARTS || !inside.iter().flatten().all(|x| x.is_finite()) {
         return Err(Error::Argument);
     }
     let (before, border) = original.to_record()?;
     let (lo, hi) = original.bounds()?;
-    let accept = vertex_match_tolerance(
-        largest_tolerance(&before),
-        box_max_distance_to_point(lo, hi, lo)?,
-    );
+    let accept = vertex_match_tolerance(largest_tolerance(&before), box_max_distance_to_point(lo, hi, lo)?);
     provenance::take::<Piece>()?;
     let (cur, mapped) = long.copy_with_order(order)?;
     let far = far_edges(&cur, original, &before, &border, accept)?;
@@ -312,10 +259,7 @@ pub fn faces_met_first(
     let front = facing_back(&cur, &rorder, &listed(&kept, true), &feet)?;
     // An imprinted edge lies on the body's face within its own tolerance.
     let (clo, chi) = cur.bounds()?;
-    let reach = vertex_match_tolerance(
-        largest_tolerance(&record),
-        box_max_distance_to_point(clo, chi, clo)?,
-    );
+    let reach = vertex_match_tolerance(largest_tolerance(&record), box_max_distance_to_point(clo, chi, clo)?);
     let mut met: Vec<MetFirst> = Vec::new();
     for e in front {
         let Some(i) = rorder.edges.iter().position(|x| *x == e) else {
@@ -329,9 +273,7 @@ pub fn faces_met_first(
         if let Some(m) = met.iter_mut().find(|m| m.face == face) {
             m.points.extend(points);
         } else if met.len() >= MAX_MET_FACES {
-            return Err(Error::Unsupported(
-                "the extension meets too many faces of the body first",
-            ));
+            return Err(Error::Unsupported("the extension meets too many faces of the body first"));
         } else {
             met.push(MetFirst { face, points });
         }
@@ -350,10 +292,7 @@ pub fn faces_met_first(
 /// # Errors
 /// The kernel's, for a sample it cannot evaluate.
 fn facing_back(cur: &Body, order: &Order, kept: &[usize], feet: &[Feet]) -> Result<Vec<EdgeId>> {
-    let faces = kept
-        .iter()
-        .map(|&f| order::face(order, f))
-        .collect::<Result<Vec<_>>>()?;
+    let faces = kept.iter().map(|&f| order::face(order, f)).collect::<Result<Vec<_>>>()?;
     with_body("faces_met_first", cur, |k, b| {
         let mut out: Vec<EdgeId> = Vec::new();
         for &f in &faces {
@@ -380,9 +319,7 @@ fn facing_back(cur: &Body, order: &Order, kept: &[usize], feet: &[Feet]) -> Resu
                         let Some([x, y, z]) = *foot else {
                             continue;
                         };
-                        let Some(part) =
-                            edgeuse_binormal_away_from(k, b, eu, s, Point3::new(x, y, z))?
-                        else {
+                        let Some(part) = edgeuse_binormal_away_from(k, b, eu, s, Point3::new(x, y, z))? else {
                             continue;
                         };
                         back |= part < BACK_PAST;
@@ -399,21 +336,12 @@ fn facing_back(cur: &Body, order: &Order, kept: &[usize], feet: &[Feet]) -> Resu
 
 /// The largest tolerance in `record`: its own or an edge's.
 fn largest_tolerance(record: &Record) -> f64 {
-    record
-        .edges
-        .iter()
-        .map(|e| e.tolerance)
-        .fold(record.tolerance, f64::max)
+    record.edges.iter().map(|e| e.tolerance).fold(record.tolerance, f64::max)
 }
 
 /// The positions in `flags` that hold `want`.
 fn listed(flags: &[bool], want: bool) -> Vec<usize> {
-    flags
-        .iter()
-        .enumerate()
-        .filter(|(_, f)| **f == want)
-        .map(|(i, _)| i)
-        .collect()
+    flags.iter().enumerate().filter(|(_, f)| **f == want).map(|(i, _)| i).collect()
 }
 
 /// The far end of an extension `long` of `original` (record `before`, order `border`): the
@@ -426,13 +354,7 @@ fn listed(flags: &[bool], want: bool) -> Vec<usize> {
 /// far, through no middle and no corner. Elsewhere it stays far: the far meridian of a sphere's
 /// lune runs from pole to pole, and a cone patch's far ruling leaves its apex for the continued
 /// rim, which holds a middle.
-fn far_edges(
-    long: &Body,
-    original: &Body,
-    before: &Record,
-    border: &Order,
-    accept: f64,
-) -> Result<Vec<EdgeId>> {
+fn far_edges(long: &Body, original: &Body, before: &Record, border: &Order, accept: f64) -> Result<Vec<EdgeId>> {
     let mut middles = Vec::new();
     let mut corners: Vec<[f64; 3]> = Vec::new();
     for (i, e) in before.edges.iter().enumerate() {
@@ -464,11 +386,7 @@ fn far_edges(
             open.push((i, e.vertices, on(i, &corners)?));
         }
     }
-    let plainly: Vec<u32> = open
-        .iter()
-        .filter(|(_, _, corner)| !corner)
-        .flat_map(|(_, v, _)| *v)
-        .collect();
+    let plainly: Vec<u32> = open.iter().filter(|(_, _, corner)| !corner).flat_map(|(_, v, _)| *v).collect();
     let mut far = Vec::new();
     for (i, vertices, corner) in open {
         let side = corner && vertices.iter().any(|v| plainly.contains(v));
@@ -484,17 +402,11 @@ fn far_edges(
 fn tag(cur: &Body, mapped: &Order, far: &[EdgeId]) -> Result<()> {
     let mut b = cur.lock();
     for (i, &f) in mapped.faces.iter().enumerate() {
-        let piece = Piece {
-            faces: BTreeSet::from([i]),
-            ..Piece::default()
-        };
+        let piece = Piece { faces: BTreeSet::from([i]), ..Piece::default() };
         provenance::attach(&mut b, EntityRef::Face(f), piece)?;
     }
     for &e in &mapped.edges {
-        let piece = Piece {
-            far: far.contains(&e),
-            ..Piece::default()
-        };
+        let piece = Piece { far: far.contains(&e), ..Piece::default() };
         provenance::attach(&mut b, EntityRef::Edge(e), piece)?;
     }
     Ok(())
@@ -507,21 +419,14 @@ fn imprinted(cur: Body, bodies: &[&Body]) -> Result<Option<Body>> {
 
 /// [`imprinted`] by `how` (an imprint and whether it changed `cur`), or `None` when it changed
 /// nothing.
-fn imprinted_by(
-    mut cur: Body,
-    bodies: &[&Body],
-    how: fn(Body, Body) -> Result<(Body, bool)>,
-) -> Result<Option<Body>> {
+fn imprinted_by(mut cur: Body, bodies: &[&Body], how: fn(Body, Body) -> Result<(Body, bool)>) -> Result<Option<Body>> {
     let mut met = false;
     for body in bodies {
         let tool = body.copy()?;
         {
             let mut t = tool.lock();
             for e in t.edge_list().to_vec() {
-                let piece = Piece {
-                    body: true,
-                    ..Piece::default()
-                };
+                let piece = Piece { body: true, ..Piece::default() };
                 provenance::attach(&mut t, EntityRef::Edge(e), piece)?;
             }
         }
@@ -546,12 +451,10 @@ impl Edges {
         let (cut, far) = rorder
             .edges
             .iter()
-            .map(
-                |&e| match provenance::read::<Piece>(&b, EntityRef::Edge(e)) {
-                    Some(p) => (p.body, p.far),
-                    None => (true, false),
-                },
-            )
+            .map(|&e| match provenance::read::<Piece>(&b, EntityRef::Edge(e)) {
+                Some(p) => (p.body, p.far),
+                None => (true, false),
+            })
             .unzip();
         Edges { cut, far }
     }
@@ -561,26 +464,17 @@ impl Edges {
 /// the walls it is a piece of.
 fn taken(cur: Body, rorder: &Order, kept: &[bool]) -> Result<Stopped> {
     let dropped = listed(kept, false);
-    let left = if dropped.is_empty() {
-        cur
-    } else {
-        remove_faces(&cur, rorder, &dropped)?
-    };
+    let left = if dropped.is_empty() { cur } else { remove_faces(&cur, rorder, &dropped)? };
     let (record, lorder) = left.to_record()?;
     let from = {
         let b = left.lock();
         lorder
             .faces
             .iter()
-            .map(|&f| {
-                provenance::read::<Piece>(&b, EntityRef::Face(f))
-                    .and_then(|p| p.faces.first().copied())
-            })
+            .map(|&f| provenance::read::<Piece>(&b, EntityRef::Face(f)).and_then(|p| p.faces.first().copied()))
             .collect::<Option<Vec<usize>>>()
     };
-    let from = from.ok_or_else(|| {
-        Error::Internal("stop_at_bodies: a piece comes from no face of the walls".into())
-    })?;
+    let from = from.ok_or_else(|| Error::Internal("stop_at_bodies: a piece comes from no face of the walls".into()))?;
     Ok(Stopped { record, from })
 }
 
@@ -595,12 +489,7 @@ fn root(parent: &[usize], mut i: usize) -> usize {
 /// Which record faces of the imprinted walls `cur` (record `record`, the edges a body cut
 /// `cut`) are kept: the regions, faces joined across edges no body cut, that hold a vertex at
 /// one of `starts`.
-fn kept_regions(
-    cur: &Body,
-    record: &Record,
-    cut: &[bool],
-    starts: &[[f64; 3]],
-) -> Result<Vec<bool>> {
+fn kept_regions(cur: &Body, record: &Record, cut: &[bool], starts: &[[f64; 3]]) -> Result<Vec<bool>> {
     let parent = joined(record, cut);
     let (lo, hi) = cur.bounds()?;
     let size = box_max_distance_to_point(lo, hi, lo)?;
@@ -618,22 +507,14 @@ fn kept_regions(
     }
     let mut wanted = BTreeSet::new();
     for edge in &record.edges {
-        if edge
-            .vertices
-            .iter()
-            .any(|v| at_start.get(*v as usize).copied().unwrap_or(false))
-        {
+        if edge.vertices.iter().any(|v| at_start.get(*v as usize).copied().unwrap_or(false)) {
             wanted.extend(edge.uses.iter().map(|u| root(&parent, u.face as usize)));
         }
     }
     if wanted.is_empty() {
-        return Err(Error::Internal(
-            "stop_at_bodies: no piece of the walls holds their start".into(),
-        ));
+        return Err(Error::Internal("stop_at_bodies: no piece of the walls holds their start".into()));
     }
-    Ok((0..parent.len())
-        .map(|f| wanted.contains(&root(&parent, f)))
-        .collect())
+    Ok((0..parent.len()).map(|f| wanted.contains(&root(&parent, f))).collect())
 }
 
 /// The regions of a record's faces, joined across the edges no body cut (`cut`), as chains for
@@ -661,21 +542,10 @@ fn joined(record: &Record, cut: &[bool]) -> Vec<usize> {
 /// Which record faces of the imprinted extension `cur` (record `record`, order `rorder`, the edges
 /// the body cut `cut`) are kept: the regions that hold a face one of the points `inside` lies on,
 /// within `accept`.
-fn regions_at(
-    cur: &Body,
-    record: &Record,
-    rorder: &Order,
-    cut: &[bool],
-    inside: &[[f64; 3]],
-    accept: f64,
-) -> Result<Vec<bool>> {
+fn regions_at(cur: &Body, record: &Record, rorder: &Order, cut: &[bool], inside: &[[f64; 3]], accept: f64) -> Result<Vec<bool>> {
     let picked = pick::faces(cur, inside, accept)?.map_err(|m| match m {
-        Miss::None(_) => Error::Internal(
-            "stop_extension: a point inside the surface is on no piece of its extension".into(),
-        ),
-        Miss::Ambiguous(_) => Error::Unsupported(
-            "a point inside the surface is as near one piece of its extension as another",
-        ),
+        Miss::None(_) => Error::Internal("stop_extension: a point inside the surface is on no piece of its extension".into()),
+        Miss::Ambiguous(_) => Error::Unsupported("a point inside the surface is as near one piece of its extension as another"),
     })?;
     let native = cur.lock().face_list().to_vec();
     let parent = joined(record, cut);
@@ -684,14 +554,10 @@ fn regions_at(
         let at = native
             .get(i)
             .and_then(|f| rorder.faces.iter().position(|r| r == f))
-            .ok_or_else(|| {
-                Error::Internal("stop_extension: a picked piece is not in the record".into())
-            })?;
+            .ok_or_else(|| Error::Internal("stop_extension: a picked piece is not in the record".into()))?;
         wanted.insert(root(&parent, at));
     }
-    Ok((0..parent.len())
-        .map(|f| wanted.contains(&root(&parent, f)))
-        .collect())
+    Ok((0..parent.len()).map(|f| wanted.contains(&root(&parent, f))).collect())
 }
 
 /// A cut edge and the original surface's points nearest it ([`cut_feet`]).
@@ -701,15 +567,7 @@ type Feet = (EdgeId, Vec<Option<[f64; 3]>>);
 /// original surface nearest it at each of [`SIDE_SAMPLES`]; `None` at a sample on the original
 /// surface's own boundary, where the body only touches its start. A cut that runs through the
 /// original surface is refused: the surface already meets the body there.
-fn cut_feet(
-    cur: &Body,
-    record: &Record,
-    rorder: &Order,
-    cut: &[bool],
-    original: &Body,
-    border: &Order,
-    accept: f64,
-) -> Result<Vec<Feet>> {
+fn cut_feet(cur: &Body, record: &Record, rorder: &Order, cut: &[bool], original: &Body, border: &Order, accept: f64) -> Result<Vec<Feet>> {
     let faces: Vec<usize> = (0..border.faces.len()).collect();
     let mut out = Vec::new();
     for (i, edge) in record.edges.iter().enumerate() {
@@ -720,15 +578,11 @@ fn cut_feet(
         for p in cur.edge_points(rorder, i, SIDE_SAMPLES.len())? {
             let nearest = original.closest_to_point(border, &faces, &[], p)?;
             let Some(nearest) = nearest else {
-                return Err(Error::Internal(
-                    "stop_extension: no point of the surface is nearest its extension's cut".into(),
-                ));
+                return Err(Error::Internal("stop_extension: no point of the surface is nearest its extension's cut".into()));
             };
             let on = nearest.distance <= accept;
             if on && edge.uses.len() > 1 {
-                return Err(Error::Unsupported(
-                    "the surface already meets the body it would extend up to",
-                ));
+                return Err(Error::Unsupported("the surface already meets the body it would extend up to"));
             }
             feet.push((!on).then_some(nearest.to));
         }
@@ -745,10 +599,7 @@ fn cut_feet(
 /// # Errors
 /// The kernel's, for a sample it cannot evaluate: the side there is not known.
 fn runs_away(cur: &Body, order: &Order, kept: &[usize], feet: &[Feet]) -> Result<()> {
-    let faces = kept
-        .iter()
-        .map(|&f| order::face(order, f))
-        .collect::<Result<Vec<_>>>()?;
+    let faces = kept.iter().map(|&f| order::face(order, f)).collect::<Result<Vec<_>>>()?;
     with_body("stop_extension", cur, |k, b| {
         for &f in &faces {
             for e in face::edges(b, f, None, false, None)? {
@@ -767,9 +618,7 @@ fn runs_away(cur: &Body, order: &Order, kept: &[usize], feet: &[Feet]) -> Result
                         continue;
                     };
                     if part > ON_PAST {
-                        return Ok(Err(Error::Unsupported(
-                            "part of the extension runs on past the side of the body it would stop at",
-                        )));
+                        return Ok(Err(Error::Unsupported("part of the extension runs on past the side of the body it would stop at")));
                     }
                 }
             }
@@ -783,17 +632,8 @@ fn runs_away(cur: &Body, order: &Order, kept: &[usize], feet: &[Feet]) -> Result
 /// pointing into the face, has a part along `along` over [`ON_PAST`] somewhere on the edge. That
 /// is proved over the whole edge, never sampled (the kernel's `side_along`): an edge it cannot
 /// place on either side is refused too, as not proved.
-fn runs_on_past(
-    cur: &Body,
-    order: &Order,
-    kept: &[usize],
-    cut: &[EdgeId],
-    along: Vec3,
-) -> Result<()> {
-    let faces = kept
-        .iter()
-        .map(|&f| order::face(order, f))
-        .collect::<Result<Vec<_>>>()?;
+fn runs_on_past(cur: &Body, order: &Order, kept: &[usize], cut: &[EdgeId], along: Vec3) -> Result<()> {
+    let faces = kept.iter().map(|&f| order::face(order, f)).collect::<Result<Vec<_>>>()?;
     with_body("stop_at_bodies", cur, |k, b| {
         for &f in &faces {
             for e in face::edges(b, f, None, false, None)? {
@@ -956,12 +796,7 @@ pub enum ToNext {
 /// - [`Error::Internal`]: a face that comes from neither the prism nor a body, or no piece of
 ///   the start cap in either boolean;
 /// - the kernel's errors (those of [`union_all`], [`boolean`] and [`intersect_copies`] too).
-pub fn extrude_to_next(
-    prism: &Body,
-    order: &Order,
-    bodies: &[(&Body, &Order)],
-    along: [f64; 3],
-) -> Result<ToNext> {
+pub fn extrude_to_next(prism: &Body, order: &Order, bodies: &[(&Body, &Order)], along: [f64; 3]) -> Result<ToNext> {
     if bodies.is_empty() || bodies.len() > MAX_BODIES || !along.iter().all(|x| x.is_finite()) {
         return Err(Error::Argument);
     }
@@ -987,10 +822,7 @@ pub fn extrude_to_next(
         let (tool, tmapped) = body.copy_with_order(border)?;
         let tags = (0..tmapped.faces.len())
             .map(|fi| {
-                let origin = Origin {
-                    body: BTreeSet::from([(j, fi)]),
-                    ..Origin::default()
-                };
+                let origin = Origin { body: BTreeSet::from([(j, fi)]), ..Origin::default() };
                 (Carrier::Face(fi), origin)
             })
             .collect();
@@ -1002,24 +834,13 @@ pub fn extrude_to_next(
     let inside = intersect_copies(&cur, &material)?;
     let air = air.map(starting).transpose()?.flatten();
     let inside = inside.map(starting).transpose()?.flatten();
-    let (kept, is_inside) =
-        match (air, inside) {
-            (Some(_), Some(_)) => return Ok(ToNext::Mixed),
-            (Some(k), None) => (k, false),
-            (None, Some(k)) => (k, true),
-            (None, None) => return Err(Error::Internal(
-                "extrude_to_next: no piece of the prism's start cap is left in air or in material"
-                    .into(),
-            )),
-        };
-    let Kept {
-        body,
-        record,
-        rorder,
-        origins,
-        regions,
-        faces,
-    } = kept;
+    let (kept, is_inside) = match (air, inside) {
+        (Some(_), Some(_)) => return Ok(ToNext::Mixed),
+        (Some(k), None) => (k, false),
+        (None, Some(k)) => (k, true),
+        (None, None) => return Err(Error::Internal("extrude_to_next: no piece of the prism's start cap is left in air or in material".into())),
+    };
+    let Kept { body, record, rorder, origins, regions, faces } = kept;
     // A part that runs on to the far cap met nothing: told first, as the plainest reason.
     for &f in &faces {
         if origins.get(f).is_some_and(|o| o.far && !o.start) {
@@ -1028,25 +849,17 @@ pub fn extrude_to_next(
                 .iter()
                 .position(|e| e.uses.iter().any(|u| u.face as usize == f))
                 .ok_or_else(|| Error::Internal("extrude_to_next: a far cap with no edge".into()))?;
-            return Ok(ToNext::Missed {
-                near: body.edge_middle(&rorder, edge)?,
-            });
+            return Ok(ToNext::Missed { near: body.edge_middle(&rorder, edge)? });
         }
     }
     let mut hit = BTreeSet::new();
     for &f in &faces {
-        let origin = origins.get(f).ok_or_else(|| {
-            Error::Internal(
-                "extrude_to_next: a face comes from neither the prism nor a body".into(),
-            )
-        })?;
+        let origin = origins.get(f).ok_or_else(|| Error::Internal("extrude_to_next: a face comes from neither the prism nor a body".into()))?;
         if origin.start || (!origin.prism.is_empty() && origin.body.is_empty()) {
             continue;
         }
         let Some(&(b, bf)) = origin.body.first() else {
-            return Err(Error::Internal(
-                "extrude_to_next: a face comes from neither the prism nor a body".into(),
-            ));
+            return Err(Error::Internal("extrude_to_next: a face comes from neither the prism nor a body".into()));
         };
         match body.face_normal_angle_interval(&rorder, f, along)? {
             None => return Ok(ToNext::Unproved { body: b, face: bf }),
@@ -1060,9 +873,7 @@ pub fn extrude_to_next(
             hit.extend(origin.body.iter().map(|(b, _)| *b));
         }
     }
-    let part = record
-        .part(&regions)
-        .map_err(|e| Error::Internal(format!("extrude_to_next: the kept lumps: {e}")))?;
+    let part = record.part(&regions).map_err(|e| Error::Internal(format!("extrude_to_next: the kept lumps: {e}")))?;
     let from = part
         .faces
         .iter()
@@ -1075,17 +886,8 @@ pub fn extrude_to_next(
             }
         })
         .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| {
-            Error::Internal(
-                "extrude_to_next: a face comes from neither the prism nor a body".into(),
-            )
-        })?;
-    Ok(ToNext::Stopped(Next {
-        record: part.brep,
-        from,
-        hit: hit.into_iter().collect(),
-        inside: is_inside,
-    }))
+        .ok_or_else(|| Error::Internal("extrude_to_next: a face comes from neither the prism nor a body".into()))?;
+    Ok(ToNext::Stopped(Next { record: part.brep, from, hit: hit.into_iter().collect(), inside: is_inside }))
 }
 
 /// The lumps of a boolean's result that hold a piece of a To Next prism's start cap
@@ -1106,22 +908,12 @@ struct Kept {
 /// the start cap; `None` when none does.
 fn starting(body: Body) -> Result<Option<Kept>> {
     let (record, rorder) = body.to_record()?;
-    let origins = body
-        .carried::<Origin>(&rorder)?
-        .faces
-        .into_iter()
-        .map(Option::unwrap_or_default)
-        .collect::<Vec<_>>();
+    let origins = body.carried::<Origin>(&rorder)?.faces.into_iter().map(Option::unwrap_or_default).collect::<Vec<_>>();
     let mut regions = Vec::new();
     let mut faces = Vec::new();
     for r in record.material_regions() {
-        let part = record
-            .part(&[r])
-            .map_err(|e| Error::Internal(format!("extrude_to_next: a lump: {e}")))?;
-        let starts = part
-            .faces
-            .iter()
-            .any(|&f| origins.get(f as usize).is_some_and(|o| o.start));
+        let part = record.part(&[r]).map_err(|e| Error::Internal(format!("extrude_to_next: a lump: {e}")))?;
+        let starts = part.faces.iter().any(|&f| origins.get(f as usize).is_some_and(|o| o.start));
         if starts {
             regions.push(r);
             faces.extend(part.faces.iter().map(|&f| f as usize));
@@ -1130,20 +922,13 @@ fn starting(body: Body) -> Result<Option<Kept>> {
     if regions.is_empty() {
         return Ok(None);
     }
-    Ok(Some(Kept {
-        body,
-        record,
-        rorder,
-        origins,
-        regions,
-        faces,
-    }))
+    Ok(Some(Kept { body, record, rorder, origins, regions, faces }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sweep::{extrude, Curve, DraftCorner};
+    use crate::sweep::{Curve, DraftCorner, extrude};
     use crate::{make_box, make_cone, make_cylinder, session};
 
     fn all_fixes() {
@@ -1153,15 +938,7 @@ mod tests {
     /// The line from `a` to `b` swept `distance` along `direction`: a sheet of one face.
     fn sheet(a: [f64; 3], b: [f64; 3], direction: [f64; 3], distance: f64) -> Body {
         let line = [Curve::Line { start: a, end: b }];
-        extrude(
-            &line,
-            direction,
-            distance,
-            0.0,
-            DraftCorner::Curvature,
-            false,
-        )
-        .unwrap()
+        extrude(&line, direction, distance, 0.0, DraftCorner::Curvature, false).unwrap()
     }
 
     /// The kept walls' area and their highest level.
@@ -1184,36 +961,24 @@ mod tests {
         // A slab across the wall from z = 20 to 22: 10 x 20 is left, ending at z = 20, each
         // kept face a piece of the wall's one face.
         let slab = make_box([-1.0, -1.0, 20.0], [12.0, 2.0, 2.0]).unwrap();
-        let s = stop_at_bodies(&wall, &order, &[&slab], &starts, up)
-            .unwrap()
-            .unwrap();
+        let s = stop_at_bodies(&wall, &order, &[&slab], &starts, up).unwrap().unwrap();
         let (area, top) = area_and_top(&s);
         assert!(close(area, 200.0) && close(top, 20.0), "{area} {top}");
-        assert!(
-            !s.from.is_empty() && s.from.iter().all(|f| *f == 0),
-            "{:?}",
-            s.from
-        );
+        assert!(!s.from.is_empty() && s.from.iter().all(|f| *f == 0), "{:?}", s.from);
         // A direction of another length is the same direction.
-        let s = stop_at_bodies(&wall, &order, &[&slab], &starts, [0.0, 0.0, 2.0])
-            .unwrap()
-            .unwrap();
+        let s = stop_at_bodies(&wall, &order, &[&slab], &starts, [0.0, 0.0, 2.0]).unwrap().unwrap();
         let (area, top) = area_and_top(&s);
         assert!(close(area, 200.0) && close(top, 20.0), "{area} {top}");
         // A surface body across it at z = 8 is nearer, whichever body comes first: 10 x 8.
         let lid = sheet([-1.0, -1.0, 8.0], [11.0, -1.0, 8.0], [0.0, 1.0, 0.0], 2.0);
         for bodies in [[&slab, &lid], [&lid, &slab]] {
-            let s = stop_at_bodies(&wall, &order, &bodies, &starts, up)
-                .unwrap()
-                .unwrap();
+            let s = stop_at_bodies(&wall, &order, &bodies, &starts, up).unwrap().unwrap();
             let (area, top) = area_and_top(&s);
             assert!(close(area, 80.0) && close(top, 8.0), "{area} {top}");
         }
         // A body out of the way cuts nothing.
         let aside = make_box([40.0, 40.0, 0.0], [10.0, 10.0, 10.0]).unwrap();
-        assert!(stop_at_bodies(&wall, &order, &[&aside], &starts, up)
-            .unwrap()
-            .is_none());
+        assert!(stop_at_bodies(&wall, &order, &[&aside], &starts, up).unwrap().is_none());
         // A block over the left half only, from z = 20 to 22, under a sheet across at z = 30:
         // the piece beside the block runs on over it up to z = 30. That is refused, never kept.
         let half = make_box([-1.0, -1.0, 20.0], [6.0, 2.0, 2.0]).unwrap();
@@ -1241,34 +1006,14 @@ mod tests {
             let profile = [
                 Curve::Nurbs {
                     degree: 3,
-                    points: [[0.0, 10.0], p1, p2, [2.5855, 13.0]]
-                        .iter()
-                        .map(|p| [p[0], p[1], 0.0, 1.0])
-                        .collect(),
+                    points: [[0.0, 10.0], p1, p2, [2.5855, 13.0]].iter().map(|p| [p[0], p[1], 0.0, 1.0]).collect(),
                     knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
                 },
-                Curve::Line {
-                    start: at([2.5855, 13.0]),
-                    end: at([2.5855, 0.0]),
-                },
-                Curve::Line {
-                    start: at([2.5855, 0.0]),
-                    end: at([0.0, 0.0]),
-                },
-                Curve::Line {
-                    start: at([0.0, 0.0]),
-                    end: at([0.0, 10.0]),
-                },
+                Curve::Line { start: at([2.5855, 13.0]), end: at([2.5855, 0.0]) },
+                Curve::Line { start: at([2.5855, 0.0]), end: at([0.0, 0.0]) },
+                Curve::Line { start: at([0.0, 0.0]), end: at([0.0, 10.0]) },
             ];
-            extrude(
-                &profile,
-                [0.0, 0.0, 1.0],
-                1.0,
-                0.0,
-                DraftCorner::Curvature,
-                true,
-            )
-            .unwrap()
+            extrude(&profile, [0.0, 0.0, 1.0], 1.0, 0.0, DraftCorner::Curvature, true).unwrap()
         };
         // The test's curve itself, in plain numbers: along +y, the plate's binormal into it has
         // the part `-x' / |T|`, so its sign is the sign of `-x'`. At the old samples t = k/8,
@@ -1291,13 +1036,9 @@ mod tests {
             with_body("test", body, |k, b| {
                 let mut out = Vec::new();
                 for e in b.edge_list().to_vec() {
-                    let curved = edge::curve(b, e)?.is_some_and(|c| {
-                        !matches!(c.kind(), solidcore::curve::curve::CurveKind::Line(_))
-                    });
+                    let curved = edge::curve(b, e)?.is_some_and(|c| !matches!(c.kind(), solidcore::curve::curve::CurveKind::Line(_)));
                     let ivl = edge::interval(b, e)?;
-                    let mid = edge::curve(b, e)?
-                        .map(|c| c.evaluate_point(k, 0.5 * (ivl.min() + ivl.max())))
-                        .transpose()?;
+                    let mid = edge::curve(b, e)?.map(|c| c.evaluate_point(k, 0.5 * (ivl.min() + ivl.max()))).transpose()?;
                     if !curved || mid.is_none_or(|p| p.z.abs() > 1e-9) {
                         continue;
                     }
@@ -1318,61 +1059,25 @@ mod tests {
         };
         let folded = answers(&plate([3.1535, 11.0], [0.682, 12.0]));
         assert!(!folded.is_empty());
-        assert!(
-            folded
-                .iter()
-                .any(|side| matches!(side, SideAlong::RunsOn { at } if (0.53..0.595).contains(at))),
-            "{folded:?}"
-        );
+        assert!(folded.iter().any(|side| matches!(side, SideAlong::RunsOn { at } if (0.53..0.595).contains(at))), "{folded:?}");
         let plain = answers(&plate([1.0, 11.0], [2.0, 12.0]));
         assert!(!plain.is_empty());
-        assert!(
-            plain.iter().all(|side| *side == SideAlong::Within),
-            "{plain:?}"
-        );
+        assert!(plain.iter().all(|side| *side == SideAlong::Within), "{plain:?}");
     }
 
     /// A chain of lines through `points` (x, z) at y = `-half`, swept 2 `half` along y: a sheet
     /// with one face a line.
     fn folded(points: &[[f64; 2]], half: f64) -> Body {
         let at = |p: &[f64; 2]| [p[0], -half, p[1]];
-        let lines: Vec<Curve> = points
-            .windows(2)
-            .map(|w| Curve::Line {
-                start: at(&w[0]),
-                end: at(&w[1]),
-            })
-            .collect();
-        extrude(
-            &lines,
-            [0.0, 1.0, 0.0],
-            2.0 * half,
-            0.0,
-            DraftCorner::Curvature,
-            false,
-        )
-        .unwrap()
+        let lines: Vec<Curve> = points.windows(2).map(|w| Curve::Line { start: at(&w[0]), end: at(&w[1]) }).collect();
+        extrude(&lines, [0.0, 1.0, 0.0], 2.0 * half, 0.0, DraftCorner::Curvature, false).unwrap()
     }
 
     /// The ring of radius 5 about Z, from z = 0 up `height`.
     fn ring(height: f64) -> Body {
-        let circle = [Curve::Arc {
-            center: [0.0; 3],
-            axis: [0.0, 0.0, 1.0],
-            reference: [1.0, 0.0, 0.0],
-            radius: 5.0,
-            start: 0.0,
-            end: std::f64::consts::TAU,
-        }];
-        extrude(
-            &circle,
-            [0.0, 0.0, 1.0],
-            height,
-            0.0,
-            DraftCorner::Curvature,
-            false,
-        )
-        .unwrap()
+        let circle =
+            [Curve::Arc { center: [0.0; 3], axis: [0.0, 0.0, 1.0], reference: [1.0, 0.0, 0.0], radius: 5.0, start: 0.0, end: std::f64::consts::TAU }];
+        extrude(&circle, [0.0, 0.0, 1.0], height, 0.0, DraftCorner::Curvature, false).unwrap()
     }
 
     /// An extension up to a whole body stops on every face of it that is in the way. A ring of
@@ -1386,9 +1091,7 @@ mod tests {
         let (_, order) = long.to_record().unwrap();
         let inside = [[5.0 * 0.6, 5.0 * 0.8, 1.0]];
         let roof = folded(&[[-20.0, 10.0], [0.0, 20.0], [20.0, 10.0]], 20.0);
-        let s = stop_extension(&long, &order, &short, &inside, &roof)
-            .unwrap()
-            .unwrap();
+        let s = stop_extension(&long, &order, &short, &inside, &roof).unwrap().unwrap();
         let (area, top) = area_and_top(&s);
         let want = 200.0 * std::f64::consts::PI - 50.0;
         assert!((area - want).abs() < 1e-6 * want, "{area} vs {want}");
@@ -1397,9 +1100,7 @@ mod tests {
         let half = folded(&[[-20.0, 10.0], [0.0, 20.0]], 20.0);
         let aside = folded(&[[40.0, 10.0], [60.0, 20.0]], 20.0);
         for body in [&half, &aside] {
-            assert!(stop_extension(&long, &order, &short, &inside, body)
-                .unwrap()
-                .is_none());
+            assert!(stop_extension(&long, &order, &short, &inside, body).unwrap().is_none());
         }
         // A roof through the ring itself.
         let low = folded(&[[-20.0, 1.0], [20.0, 1.0]], 20.0);
@@ -1419,31 +1120,21 @@ mod tests {
     fn an_extension_splaying_from_the_corners_stops_at_the_body() {
         all_fixes();
         let short = sheet([0.0; 3], [10.0, 0.0, 0.0], [0.0, 1.0, 0.0], 10.0);
-        let line =
-            |start: [f64; 3], end: [f64; 3]| solidcore_record::brep::Curve::Line { start, end };
-        let strip = crate::surface::ruled(
-            &line([10.0, 0.0, 0.0], [10.0, 10.0, 0.0]),
-            &line([100.0, -20.0, 0.0], [100.0, 30.0, 0.0]),
-            false,
-        )
-        .unwrap();
+        let line = |start: [f64; 3], end: [f64; 3]| solidcore_record::brep::Curve::Line { start, end };
+        let strip = crate::surface::ruled(&line([10.0, 0.0, 0.0], [10.0, 10.0, 0.0]), &line([100.0, -20.0, 0.0], [100.0, 30.0, 0.0]), false).unwrap();
         let (strip, _) = Body::from_record(&strip, true).unwrap();
         let long = crate::stitch::sew(&[&short, &strip], 1e-6).unwrap().body;
         let (_, order) = long.to_record().unwrap();
         let inside = [[5.0, 5.0, 0.0]];
         let wall = make_box([30.0, -50.0, -5.0], [10.0, 100.0, 10.0]).unwrap();
-        let s = stop_extension(&long, &order, &short, &inside, &wall)
-            .unwrap()
-            .unwrap();
+        let s = stop_extension(&long, &order, &short, &inside, &wall).unwrap().unwrap();
         let (b, _) = Body::from_record(&s.record, true).unwrap();
         let area = b.area(1e-9).unwrap();
         let want = 300.0 + 800.0 / 9.0;
         assert!((area - want).abs() < 1e-6 * want, "{area} vs {want}");
         assert!((b.bounds().unwrap().1[0] - 30.0).abs() < 1e-6);
         let part = make_box([30.0, 0.0, -5.0], [10.0, 5.0, 10.0]).unwrap();
-        assert!(stop_extension(&long, &order, &short, &inside, &part)
-            .unwrap()
-            .is_none());
+        assert!(stop_extension(&long, &order, &short, &inside, &part).unwrap().is_none());
     }
 
     /// An edge through corners of the surface is the far end where nothing plainly far meets it:
@@ -1457,13 +1148,8 @@ mod tests {
         all_fixes();
         let short = sheet([0.0; 3], [10.0, 0.0, 0.0], [0.0, 1.0, 0.0], 10.0);
         let piece = crate::surface::ruled(
-            &solidcore_record::brep::Curve::Line {
-                start: [10.0, 0.0, 0.0],
-                end: [10.0, 10.0, 0.0],
-            },
-            &solidcore_record::brep::Curve::Polyline {
-                points: vec![[10.0, 0.0, 0.0], [20.0, 5.0, 0.0], [10.0, 10.0, 0.0]],
-            },
+            &solidcore_record::brep::Curve::Line { start: [10.0, 0.0, 0.0], end: [10.0, 10.0, 0.0] },
+            &solidcore_record::brep::Curve::Polyline { points: vec![[10.0, 0.0, 0.0], [20.0, 5.0, 0.0], [10.0, 10.0, 0.0]] },
             false,
         )
         .unwrap();
@@ -1471,11 +1157,7 @@ mod tests {
         let long = crate::stitch::sew(&[&short, &piece], 1e-6).unwrap().body;
         let (_, order) = long.to_record().unwrap();
         let wall = make_box([15.0, -1.0, -5.0], [10.0, 5.0, 10.0]).unwrap();
-        assert!(
-            stop_extension(&long, &order, &short, &[[5.0, 5.0, 0.0]], &wall)
-                .unwrap()
-                .is_none()
-        );
+        assert!(stop_extension(&long, &order, &short, &[[5.0, 5.0, 0.0]], &wall).unwrap().is_none());
     }
 
     /// A wall 10 wide and 2 high, extended under a stair (5 of it at z = 20, 5 at z = 30) is
@@ -1490,9 +1172,7 @@ mod tests {
         let (_, order) = long.to_record().unwrap();
         let inside = [[3.0, 0.0, 1.0]];
         let stair = folded(&[[-1.0, 20.0], [5.0, 20.0], [5.0, 30.0], [11.0, 30.0]], 1.0);
-        let s = stop_extension(&long, &order, &short, &inside, &stair)
-            .unwrap()
-            .unwrap();
+        let s = stop_extension(&long, &order, &short, &inside, &stair).unwrap().unwrap();
         let (area, top) = area_and_top(&s);
         assert!((area - 250.0).abs() < 1e-6, "{area}");
         assert!((top - 30.0).abs() < 1e-6, "{top}");
@@ -1501,10 +1181,7 @@ mod tests {
         assert!(matches!(e, Error::Unsupported(_)), "{e}");
         // Hostile points.
         for inside in [&[][..], &[[f64::NAN, 0.0, 1.0]][..]] {
-            assert_eq!(
-                stop_extension(&long, &order, &short, inside, &stair).unwrap_err(),
-                Error::Argument
-            );
+            assert_eq!(stop_extension(&long, &order, &short, inside, &stair).unwrap_err(), Error::Argument);
         }
     }
 
@@ -1525,39 +1202,25 @@ mod tests {
         let faces = |m: &[MetFirst]| m.iter().map(|m| m.face).collect::<Vec<_>>();
         let stop = make_box([30.0, 5.0, -2.0], [4.0, 6.0, 4.0]).unwrap();
         let (_, stop_order) = stop.to_record().unwrap();
-        assert!(stop_extension(&long, &order, &short, &inside, &stop)
-            .unwrap()
-            .is_none());
-        let near = stop
-            .face_at(&stop_order, [30.0, 8.0, 0.0], 1e-6)
-            .unwrap()
-            .unwrap();
+        assert!(stop_extension(&long, &order, &short, &inside, &stop).unwrap().is_none());
+        let near = stop.face_at(&stop_order, [30.0, 8.0, 0.0], 1e-6).unwrap().unwrap();
         let met = faces_met_first(&long, &order, &short, &inside, &stop, &stop_order).unwrap();
         assert_eq!(faces(&met), vec![near]);
         let points = &met[0].points;
         assert!(!points.is_empty());
         for p in points {
-            assert!(
-                (p[0] - 30.0).abs() < 1e-9 && p[1] > 5.0 && p[1] < 11.0 && p[2].abs() < 1e-9,
-                "{p:?}"
-            );
+            assert!((p[0] - 30.0).abs() < 1e-9 && p[1] > 5.0 && p[1] < 11.0 && p[2].abs() < 1e-9, "{p:?}");
         }
         let wide = make_box([30.0, -5.0, -2.0], [4.0, 30.0, 4.0]).unwrap();
         let (_, wide_order) = wide.to_record().unwrap();
-        let near = wide
-            .face_at(&wide_order, [30.0, 8.0, 0.0], 1e-6)
-            .unwrap()
-            .unwrap();
+        let near = wide.face_at(&wide_order, [30.0, 8.0, 0.0], 1e-6).unwrap().unwrap();
         let met = faces_met_first(&long, &order, &short, &inside, &wide, &wide_order).unwrap();
         assert_eq!(faces(&met), vec![near]);
         let aside = make_box([30.0, 40.0, -2.0], [4.0, 6.0, 4.0]).unwrap();
         let (_, aside_order) = aside.to_record().unwrap();
         let met = faces_met_first(&long, &order, &short, &inside, &aside, &aside_order).unwrap();
         assert!(met.is_empty(), "{met:?}");
-        assert_eq!(
-            faces_met_first(&long, &order, &short, &[], &stop, &stop_order).unwrap_err(),
-            Error::Argument
-        );
+        assert_eq!(faces_met_first(&long, &order, &short, &[], &stop, &stop_order).unwrap_err(), Error::Argument);
     }
 
     /// A sheet that ends inside the extension cuts it only along a slit (the imprint places an
@@ -1577,10 +1240,7 @@ mod tests {
         let met = faces_met_first(&long, &order, &short, &inside, &wall, &wall_order).unwrap();
         assert_eq!(met.iter().map(|m| m.face).collect::<Vec<_>>(), vec![0]);
         for p in &met[0].points {
-            assert!(
-                (p[0] - 30.0).abs() < 1e-9 && p[1] > 5.0 && p[1] < 11.0,
-                "{p:?}"
-            );
+            assert!((p[0] - 30.0).abs() < 1e-9 && p[1] > 5.0 && p[1] < 11.0, "{p:?}");
         }
     }
 
@@ -1600,10 +1260,7 @@ mod tests {
             (&starts[..], [f64::NAN, 0.0, 1.0]),
             (&[[f64::NAN, 0.0, 0.0]][..], up),
         ] {
-            assert_eq!(
-                stop_at_bodies(&wall, &order, &[&slab], starts, along).unwrap_err(),
-                Error::Argument
-            );
+            assert_eq!(stop_at_bodies(&wall, &order, &[&slab], starts, along).unwrap_err(), Error::Argument);
         }
     }
 
@@ -1648,11 +1305,8 @@ mod tests {
         // 5 x 10 x 10 + 5 x 10 x 20.
         let down = [0.0, 0.0, -1.0];
         let column = make_box([0.0, 0.0, -20.0], [10.0, 10.0, 50.0]).unwrap();
-        let step = union_all(vec![
-            make_box([-1.0, -1.0, 0.0], [12.0, 12.0, 10.0]).unwrap(),
-            make_box([-1.0, -1.0, 0.0], [6.0, 12.0, 20.0]).unwrap(),
-        ])
-        .unwrap();
+        let step = union_all(vec![make_box([-1.0, -1.0, 0.0], [12.0, 12.0, 10.0]).unwrap(), make_box([-1.0, -1.0, 0.0], [6.0, 12.0, 20.0]).unwrap()])
+            .unwrap();
         let (v, hit, _) = kept(next_of(&column, &[&step], down));
         assert!(close(v, 1500.0) && hit == [0], "{v} {hit:?}");
         // A round column of radius 7 down from z = 30 onto a frustum, radius 10 at z = 0 to 5
@@ -1661,10 +1315,7 @@ mod tests {
         let round = make_cylinder([0.0, 0.0, -20.0], 7.0, 50.0).unwrap();
         let cone = make_cone([0.0; 3], 10.0, 5.0, 10.0).unwrap();
         let (v, hit, _) = kept(next_of(&round, &[&cone], down));
-        assert!(
-            close(v, 3092.0 * std::f64::consts::PI / 3.0) && hit == [0],
-            "{v}"
-        );
+        assert!(close(v, 3092.0 * std::f64::consts::PI / 3.0) && hit == [0], "{v}");
         // The prism and the bodies are unchanged.
         assert_eq!(slab.counts().unwrap()[0], 6);
     }
@@ -1702,28 +1353,15 @@ mod tests {
         match next_of(&column, &[&half, &lid], up) {
             ToNext::RunsOnPast { body, face } => {
                 assert_eq!(body, 0);
-                let angle = half
-                    .face_normal_angle_interval(&order, face, up)
-                    .unwrap()
-                    .unwrap();
-                assert!(
-                    angle[0] < std::f64::consts::FRAC_PI_2,
-                    "{angle:?} {}",
-                    record.faces.len()
-                );
+                let angle = half.face_normal_angle_interval(&order, face, up).unwrap().unwrap();
+                assert!(angle[0] < std::f64::consts::FRAC_PI_2, "{angle:?} {}", record.faces.len());
             }
             t => panic!("{t:?}"),
         }
         // No body, or a direction of no length: an argument error.
         let (_, order) = column.to_record().unwrap();
-        assert_eq!(
-            extrude_to_next(&column, &order, &[], up).unwrap_err(),
-            Error::Argument
-        );
+        assert_eq!(extrude_to_next(&column, &order, &[], up).unwrap_err(), Error::Argument);
         let (_, border) = block.to_record().unwrap();
-        assert_eq!(
-            extrude_to_next(&column, &order, &[(&block, &border)], [0.0; 3]).unwrap_err(),
-            Error::Argument
-        );
+        assert_eq!(extrude_to_next(&column, &order, &[(&block, &border)], [0.0; 3]).unwrap_err(), Error::Argument);
     }
 }

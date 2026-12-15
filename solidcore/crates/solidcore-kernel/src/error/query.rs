@@ -241,9 +241,7 @@ impl QueryFailure {
             | Self::PolyEdgeWithoutVertex
             | Self::UvLineNotMade
             | Self::VertexuseWithoutVertex => SM_ERR_NULL_POINTER,
-            Self::InvalidValue(_) | Self::UndefinedScale | Self::ZeroLengthVector => {
-                SM_ERR_INVALID_INPUT
-            }
+            Self::InvalidValue(_) | Self::UndefinedScale | Self::ZeroLengthVector => SM_ERR_INVALID_INPUT,
         }
     }
 
@@ -312,21 +310,15 @@ impl core::fmt::Display for QueryFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::BoundOverflows => f.write_str("the bound overflows the floating range"),
-            Self::BoundaryNotIntersected => f.write_str(
-                "the classification curve's intersection with the face's boundary failed",
-            ),
+            Self::BoundaryNotIntersected => f.write_str("the classification curve's intersection with the face's boundary failed"),
             Self::BoundingBoxNotFound => f.write_str("the curve's bounding box could not be found"),
             Self::BrepWithoutEdges => f.write_str("the B-rep has no edges"),
             Self::BrepWithoutFaces => f.write_str("the B-rep has no faces"),
             Self::ClosestPointNotEvaluated => f.write_str("a closest point does not evaluate"),
-            Self::CrossingOffEdge => {
-                f.write_str("the crossing on the face's surface is off the edge")
-            }
+            Self::CrossingOffEdge => f.write_str("the crossing on the face's surface is off the edge"),
             Self::Defect { why } => write!(f, "{}: {why}", ErrorKind::StageFailed),
             Self::EdgeWithoutCurve => f.write_str("the edge has no curve"),
-            Self::EdgeuseOrientationUnset => {
-                f.write_str("the edge use's orientation is neither same nor opposite")
-            }
+            Self::EdgeuseOrientationUnset => f.write_str("the edge use's orientation is neither same nor opposite"),
             Self::EdgeuseWithoutEdge => f.write_str("the edge use has no edge"),
             Self::FaceWithoutFaceuse => f.write_str("the face has no face use"),
             Self::FaceWithoutLoops => f.write_str("the face has no loops"),
@@ -340,12 +332,8 @@ impl core::fmt::Display for QueryFailure {
             Self::NoEdgeGiven => f.write_str("no edge was given"),
             Self::NoFaceAtPoint => f.write_str("no face is at the point"),
             Self::NoFoot => f.write_str("the drop found no foot point"),
-            Self::NoLoopClassifies => {
-                f.write_str("the point is in no loop of the face (a loop crosses its seam)")
-            }
-            Self::NoLoopTouches => {
-                f.write_str("the touch-direction list is empty or its index is unset")
-            }
+            Self::NoLoopClassifies => f.write_str("the point is in no loop of the face (a loop crosses its seam)"),
+            Self::NoLoopTouches => f.write_str("the touch-direction list is empty or its index is unset"),
             Self::NoPatchInBox => f.write_str("no patch of the surface overlaps the UV box"),
             Self::NoPolyBrep => f.write_str("the surface cache has no poly B-rep"),
             Self::NoStationDropped => f.write_str("no station dropped onto the other"),
@@ -353,32 +341,20 @@ impl core::fmt::Display for QueryFailure {
             Self::NoTrimmedCache => f.write_str("the face's surface cache has no trim curves"),
             Self::PolyBrepWithoutFace => f.write_str("the poly B-rep has no face"),
             Self::PolyEdgeNotAtVertex => f.write_str("the poly edge does not start at the vertex"),
-            Self::PolyEdgeNotContinuing => {
-                f.write_str("the poly edge does not start where the loop's last edge ends")
-            }
+            Self::PolyEdgeNotContinuing => f.write_str("the poly edge does not start where the loop's last edge ends"),
             Self::PolyEdgeWithoutVertex => f.write_str("the poly edge has no start or end vertex"),
             Self::PolyLoopEmpty => f.write_str("the loop has no first edge"),
-            Self::PolyLoopNotClosed => {
-                f.write_str("the loop's last edge does not end at its first vertex")
-            }
-            Self::PolyRadialRingNotClosed => {
-                f.write_str("the poly edge's radial ring does not lead back to it")
-            }
-            Self::RayAlongFace => f.write_str(
-                "the ray reaches the edge it hits in the surface of one of the edge's faces",
-            ),
+            Self::PolyLoopNotClosed => f.write_str("the loop's last edge does not end at its first vertex"),
+            Self::PolyRadialRingNotClosed => f.write_str("the poly edge's radial ring does not lead back to it"),
+            Self::RayAlongFace => f.write_str("the ray reaches the edge it hits in the surface of one of the edge's faces"),
             Self::RegionNotFound => f.write_str("no ray fired from the point found its region"),
             Self::RegionWithoutShells => f.write_str("the region has no shells"),
             Self::SegmentOutsideTree => f.write_str("the segment meets no subdivision tree node"),
             Self::SteppedOffOnFirstStep => f.write_str("the first step stepped off the surface"),
             Self::SurfaceWithoutNurbs => f.write_str("the surface has no NURBS net"),
-            Self::TangentAlongEdge => {
-                f.write_str("the curve's tangent is parallel to the edge's tangent")
-            }
+            Self::TangentAlongEdge => f.write_str("the curve's tangent is parallel to the edge's tangent"),
             Self::UndefinedScale => f.write_str("the scale is undefined"),
-            Self::UnsupportedObjectKind => {
-                f.write_str("the solution's object is not a vertex, curve, edge, surface or face")
-            }
+            Self::UnsupportedObjectKind => f.write_str("the solution's object is not a vertex, curve, edge, surface or face"),
             Self::UvLineNotMade => f.write_str("the UV line could not be made"),
             Self::VertexuseWithoutVertex => f.write_str("the vertex use has no vertex"),
             Self::ZeroLengthVector => f.write_str("a vector of zero length has no direction"),
@@ -455,11 +431,7 @@ pub(super) mod tests {
         ];
         for (failure, code) in cases {
             let typed = SolidError::query("query::op", failure);
-            let before = SolidError::Upstream {
-                operation: "query::op",
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: "query::op", code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -468,25 +440,12 @@ pub(super) mod tests {
             assert_eq!(typed.entity(), before.entity(), "{failure:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled()
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
             assert_eq!(typed.query_failure(), Some(&failure));
         }
-        assert_eq!(
-            SolidError::query("query::op", QueryFailure::Missing("the edge's curve")).to_string(),
-            "query::op: the edge's curve is missing"
-        );
-        assert_eq!(
-            SolidError::query("query::op", QueryFailure::Failed("the loop does not close"))
-                .to_string(),
-            "query::op: the loop does not close"
-        );
-        assert_eq!(
-            SolidError::query("query::op", QueryFailure::InvalidValue("x")).kind(),
-            ErrorKind::InvalidInput
-        );
+        assert_eq!(SolidError::query("query::op", QueryFailure::Missing("the edge's curve")).to_string(), "query::op: the edge's curve is missing");
+        assert_eq!(SolidError::query("query::op", QueryFailure::Failed("the loop does not close")).to_string(), "query::op: the loop does not close");
+        assert_eq!(SolidError::query("query::op", QueryFailure::InvalidValue("x")).kind(), ErrorKind::InvalidInput);
         assert_eq!(SolidError::sm_err("query::op").query_failure(), None);
     }
 
@@ -530,16 +489,8 @@ pub(super) mod tests {
             (F::NoTessDriver, SM_ERR_NULL_POINTER, K::InvalidInput),
             (F::PolyBrepWithoutFace, SM_ERR_NULL_POINTER, K::InvalidInput),
             (F::FaceWithoutFaceuse, SM_ERR_NULL_POINTER, K::InvalidInput),
-            (
-                F::LoopuseWithoutVertexuse,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                F::VertexuseWithoutVertex,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (F::LoopuseWithoutVertexuse, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (F::VertexuseWithoutVertex, SM_ERR_NULL_POINTER, K::InvalidInput),
             (F::BoundaryNotIntersected, SM_ERR, K::Failed),
             (F::NoLoopClassifies, SM_ERR, K::Failed),
             (F::NoTrimmedCache, SM_ERR_NULL_POINTER, K::Missing),
@@ -547,11 +498,7 @@ pub(super) mod tests {
             (F::PolyEdgeNotContinuing, SM_ERR, K::InvalidInput),
             (F::PolyLoopEmpty, SM_ERR, K::InvalidInput),
             (F::PolyLoopNotClosed, SM_ERR, K::InvalidInput),
-            (
-                F::PolyEdgeWithoutVertex,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (F::PolyEdgeWithoutVertex, SM_ERR_NULL_POINTER, K::InvalidInput),
             (F::PolyEdgeNotAtVertex, SM_ERR, K::InvalidInput),
             (F::PolyRadialRingNotClosed, SM_ERR, K::InvalidInput),
         ];
@@ -563,10 +510,7 @@ pub(super) mod tests {
             assert_eq!(e.query_failure(), Some(&failure));
             assert!(!e.is_defect(), "{failure:?}");
         }
-        assert_eq!(
-            SolidError::query("query::op", F::FaceWithoutSurface).to_string(),
-            "query::op: the face has no surface"
-        );
+        assert_eq!(SolidError::query("query::op", F::FaceWithoutSurface).to_string(), "query::op: the face has no surface");
     }
 
     /// The query routines describe their failures: their library code builds no bare
@@ -598,9 +542,7 @@ pub(super) mod tests {
             SM_ERR,
             &format!("{op}: stage_failed: {why}"),
         );
-        let missing = Failure::new(op, defect)
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error();
+        let missing = Failure::new(op, defect).with_status(SM_ERR_NULL_POINTER).into_error();
         super::super::tests::assert_defect(
             &missing,
             &SolidError::query(op, QueryFailure::Missing("x")),
@@ -618,7 +560,7 @@ pub(super) mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_query_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("QueryFailure", "Failed"),

@@ -302,17 +302,13 @@ impl Why {
                 "the outline must be made at a fortieth of the tolerance asked of the splines, \
                  or finer"
             }
-            Self::ToleranceTooFineForSize => {
-                "the tolerance is too fine for numbers of the outline's size"
-            }
+            Self::ToleranceTooFineForSize => "the tolerance is too fine for numbers of the outline's size",
             Self::SplineNotWithin => "a spline could not be brought within the tolerance",
             Self::FittedNotFinite => "the fitted spline would not be finite",
             Self::CurveHasNoLength => "a curve of the outline has no length",
             Self::FitNotSolvable => "the points do not fix the curve: the fit cannot be solved",
             Self::SystemNotSquare => "the system is not square or its sides do not agree",
-            Self::TooManyControlPoints => {
-                "a curve would need more control points than allowed to keep the tolerance"
-            }
+            Self::TooManyControlPoints => "a curve would need more control points than allowed to keep the tolerance",
             Self::CurvePointCount => "a curve of the outline has too few or too many points",
             Self::RunNotOnePiece => "the run cannot be held as one piece within the tolerance",
             Self::RunNotJoined => "the pieces of the run do not join",
@@ -320,32 +316,20 @@ impl Why {
             Self::RunNotFinite => "the run would not be finite",
             Self::RunTooLong => "the run is too long to be held in points",
             Self::FilletMissesFlank => "the root fillet and the flank would not meet",
-            Self::ToothThickness => {
-                "the tooth would be thinner than nothing or as wide as the pitch"
-            }
-            Self::RootAboveTipRound => {
-                "the root must lie below the pitch circle by more than the tool's tip radius"
-            }
+            Self::ToothThickness => "the tooth would be thinner than nothing or as wide as the pitch",
+            Self::RootAboveTipRound => "the root must lie below the pitch circle by more than the tool's tip radius",
             Self::RootInsideAxis => "the root circle would be inside the axis",
-            Self::TipRoundsOverlap => {
-                "the tool's tip radius is too large: its two rounds would overlap"
-            }
+            Self::TipRoundsOverlap => "the tool's tip radius is too large: its two rounds would overlap",
             Self::CutThrough => {
                 "the undercut would cut the tooth through at its root: its two root fillets \
                  would meet"
             }
             Self::FilletsCross => "the root fillets of neighbouring teeth would cross",
-            Self::NoFlankLeft => {
-                "the tip circle is at or below the start of the flank: no flank is left"
-            }
+            Self::NoFlankLeft => "the tip circle is at or below the start of the flank: no flank is left",
             Self::PointedBelowTip => "the teeth would come to a point below the tip circle",
-            Self::SpacesAsWideAsPitch => {
-                "the spaces would be as wide as the pitch: no tooth is left"
-            }
+            Self::SpacesAsWideAsPitch => "the spaces would be as wide as the pitch: no tooth is left",
             Self::TipsBelowBase => "the tips of the teeth would be below the base circle",
-            Self::RootsInsideRound => {
-                "the roots must lie outside the tips by more than the fillet radius"
-            }
+            Self::RootsInsideRound => "the roots must lie outside the tips by more than the fillet radius",
             Self::SpacesMeetAtTips => "the spaces would meet at the tips: no tooth is left",
             Self::RootRoundsOverlap => "the root rounds are too large: they would overlap",
             Self::HubReachesFillet => "the hub's teeth would reach into the shaft's root fillet",
@@ -362,9 +346,7 @@ impl Why {
                 "no corner of the teeth lies on the largest circle: the tops of the teeth and \
                  the bottoms of the spaces need a flat part to join"
             }
-            Self::MasterAngleRange => {
-                "the angle of the master spline must be from -360 to 360 degrees"
-            }
+            Self::MasterAngleRange => "the angle of the master spline must be from -360 to 360 degrees",
             Self::NotAShaftAndHub => {
                 "a master spline needs a shaft and its hub: the same count of teeth on one axis, \
                  the hub around the shaft and turning with it"
@@ -378,17 +360,11 @@ impl Why {
                  in one go"
             }
             Self::CurveTooFine => "the tolerance is too fine: a curve would need too many points",
-            Self::CrossingCheckTooIntricate => {
-                "the outline is too intricate to check that it does not cross itself"
-            }
+            Self::CrossingCheckTooIntricate => "the outline is too intricate to check that it does not cross itself",
             Self::OutlineNotFinite => "the outline would not be finite",
             Self::PiecesDoNotJoin => "the pieces of the tooth would not join into a closed outline",
-            Self::OutlineTooFine => {
-                "the tolerance is too fine: the outline would need too many points"
-            }
-            Self::TooCoarse => {
-                "the tolerance is too coarse: the outline would have fewer than three points"
-            }
+            Self::OutlineTooFine => "the tolerance is too fine: the outline would need too many points",
+            Self::TooCoarse => "the tolerance is too coarse: the outline would have fewer than three points",
             Self::NotCounterClockwise => "the outline must run counter-clockwise around an area",
             Self::CrossesItself => "the outline would cross itself",
             Self::NoTopNearAngle => "no top of a tooth lies near the angle asked for",
@@ -401,24 +377,14 @@ impl Why {
             Self::FirstAxisNotFinite => "the first part's axis is not at a finite place",
             Self::SecondNotFinite => "the second part would not be at a finite place",
             Self::TurnsFreely => "the parts can turn freely: nothing stops the one on the other",
-            Self::FlankMissesCircles => {
-                "the flank does not cross both circles: the teeth are too wide"
-            }
+            Self::FlankMissesCircles => "the flank does not cross both circles: the teeth are too wide",
             Self::ChamferTooLarge => "the chamfer is too large for the tooth",
             Self::MajorRoundTooLarge => "the round at the major circle is too large for the tooth",
             Self::MinorRoundTooLarge => "the round at the minor circle is too large for the tooth",
-            Self::TipCornersMeet => {
-                "the corners of a tooth would meet: no tip is left on the major circle"
-            }
-            Self::TeethMeetAtRoot => {
-                "neighbouring teeth would meet at the root: no space is left between them"
-            }
-            Self::HubRootRoundsMeet => {
-                "the hub's root rounds would meet: no root is left at the bottom of the space"
-            }
-            Self::HubTeethTooNarrow => {
-                "the hub's teeth would be too narrow: neighbouring spaces would meet"
-            }
+            Self::TipCornersMeet => "the corners of a tooth would meet: no tip is left on the major circle",
+            Self::TeethMeetAtRoot => "neighbouring teeth would meet at the root: no space is left between them",
+            Self::HubRootRoundsMeet => "the hub's root rounds would meet: no root is left at the bottom of the space",
+            Self::HubTeethTooNarrow => "the hub's teeth would be too narrow: neighbouring spaces would meet",
             Self::NoStraightFlank => "the corners leave no straight flank between them",
             Self::HubRootRoundsTooClose => {
                 "the hub's root rounds would come closer to the shaft's tips than the smallest \
@@ -434,9 +400,7 @@ impl Why {
                  nothing would drive"
             }
             Self::FlanksParallel => "the flanks are parallel: they do not meet",
-            Self::FlanksNearlyParallel => {
-                "the flanks are so nearly parallel that they meet too far away to say"
-            }
+            Self::FlanksNearlyParallel => "the flanks are so nearly parallel that they meet too far away to say",
         }
     }
 
@@ -446,9 +410,7 @@ impl Why {
     #[must_use]
     pub const fn planner_words(self) -> &'static str {
         match self {
-            Self::RootAboveTipRound => {
-                "the root must lie below the pitch circle by more than the root fillet"
-            }
+            Self::RootAboveTipRound => "the root must lie below the pitch circle by more than the root fillet",
             Self::TipRoundsOverlap => "the root fillet is too large: its two rounds would overlap",
             other => other.words(),
         }
@@ -813,9 +775,7 @@ impl PlanRefusal {
     #[must_use]
     pub const fn quantity(&self) -> Option<SplineQuantity> {
         match self {
-            Self::Number { quantity, .. }
-            | Self::Reason { quantity, .. }
-            | Self::Unproved { quantity, .. } => *quantity,
+            Self::Number { quantity, .. } | Self::Reason { quantity, .. } | Self::Unproved { quantity, .. } => *quantity,
             Self::MasterToothOut | Self::MasterWideTooth => Some(SplineQuantity::MasterSpline),
             Self::NotANumber { quantity }
             | Self::Required { quantity, .. }
@@ -825,16 +785,11 @@ impl PlanRefusal {
             | Self::ChamferAngleRange { quantity, .. } => Some(*quantity),
             Self::ChamferBothShapes { distance2, .. } => Some(*distance2),
             Self::LengthRange { .. } => Some(SplineQuantity::Length),
-            Self::HubDiameterWithoutHub
-            | Self::HubDiameterRequired
-            | Self::HubDiameterTooLarge { .. }
-            | Self::NoRim { .. } => Some(SplineQuantity::HubDiameter),
-            Self::MasterAngleWithoutMaster | Self::MasterAngleRange { .. } => {
-                Some(SplineQuantity::MasterAngle)
+            Self::HubDiameterWithoutHub | Self::HubDiameterRequired | Self::HubDiameterTooLarge { .. } | Self::NoRim { .. } => {
+                Some(SplineQuantity::HubDiameter)
             }
-            Self::CutterNotANumber { .. } | Self::CutterTooSmall { .. } => {
-                Some(SplineQuantity::CutterDiameter)
-            }
+            Self::MasterAngleWithoutMaster | Self::MasterAngleRange { .. } => Some(SplineQuantity::MasterAngle),
+            Self::CutterNotANumber { .. } | Self::CutterTooSmall { .. } => Some(SplineQuantity::CutterDiameter),
             Self::NotAProfile(_) => None,
         }
     }
@@ -843,60 +798,28 @@ impl PlanRefusal {
 impl core::fmt::Display for PlanRefusal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match *self {
-            Self::Number {
-                quantity,
-                what,
-                value,
-                above,
-                up_to,
-            } => {
-                let name = quantity.map_or_else(
-                    || format!("the {what}"),
-                    |quantity| quantity.words().to_string(),
-                );
+            Self::Number { quantity, what, value, above, up_to } => {
+                let name = quantity.map_or_else(|| format!("the {what}"), |quantity| quantity.words().to_string());
                 // A lower limit a hair above nothing is "more than 0" in plain words.
-                let above = if above > 0.0 && above < 1e-4 {
-                    0.0
-                } else {
-                    above
-                };
+                let above = if above > 0.0 && above < 1e-4 { 0.0 } else { above };
                 if !value.is_finite() {
                     write!(f, "{name} must be a number")
                 } else if value > up_to {
-                    write!(
-                        f,
-                        "{name} must be at most {}, not {}",
-                        plain(up_to),
-                        plain(value)
-                    )
+                    write!(f, "{name} must be at most {}, not {}", plain(up_to), plain(value))
                 } else if value == up_to {
                     write!(f, "{name} must be less than {}", plain(up_to))
                 } else if value < 0.0 && above == 0.0 {
                     write!(f, "{name} cannot be negative, not {}", plain(value))
                 } else {
-                    write!(
-                        f,
-                        "{name} must be more than {}, not {}",
-                        plain(above),
-                        plain(value)
-                    )
+                    write!(f, "{name} must be more than {}, not {}", plain(above), plain(value))
                 }
             }
             Self::Reason { quantity, why } => match quantity {
                 Some(quantity) => write!(f, "{quantity}: {}", why.planner_words()),
                 None => f.write_str(why.words()),
             },
-            Self::Unproved {
-                quantity,
-                what,
-                asked,
-                reached,
-            } => {
-                let inner = TeethFailure::NotProved {
-                    what,
-                    asked,
-                    reached,
-                };
+            Self::Unproved { quantity, what, asked, reached } => {
+                let inner = TeethFailure::NotProved { what, asked, reached };
                 match quantity {
                     Some(quantity) => write!(f, "{quantity}: {inner}"),
                     None => write!(f, "{inner}"),
@@ -919,113 +842,57 @@ impl core::fmt::Display for PlanRefusal {
             Self::Required { quantity, unit } => {
                 write!(f, "{quantity} is required ({})", unit.words())
             }
-            Self::LengthRange { least, most, value } => write!(
-                f,
-                "the splined length must be from {} to {} mm, not {}",
-                plain(least),
-                plain(most),
-                plain(value)
-            ),
+            Self::LengthRange { least, most, value } => {
+                write!(f, "the splined length must be from {} to {} mm, not {}", plain(least), plain(most), plain(value))
+            }
             Self::HubDiameterWithoutHub => f.write_str(
                 "the hub's outside diameter is for a hub that is made: give it only when a hub is \
                  made",
             ),
-            Self::HubDiameterRequired => {
-                f.write_str("the hub's outside diameter is required to make the hub (mm)")
-            }
+            Self::HubDiameterRequired => f.write_str("the hub's outside diameter is required to make the hub (mm)"),
             Self::MasterAngleWithoutMaster => f.write_str(
                 "the master spline's angle is where the master spline sits: give it only with a \
                  master spline",
             ),
-            Self::MasterAngleRange { value } => write!(
-                f,
-                "the master spline's angle must be from -360 to 360 (degrees), not {}",
-                plain(value)
-            ),
-            Self::ChamferRange {
-                quantity,
-                most,
-                value,
-            } => write!(
-                f,
-                "{quantity} must be from 0 to {} mm, not {}",
-                plain(most),
-                plain(value)
-            ),
-            Self::CutterNotANumber { most } => write!(
-                f,
-                "the cutter's diameter must be a number of at most {} mm",
-                plain(most)
-            ),
+            Self::MasterAngleRange { value } => write!(f, "the master spline's angle must be from -360 to 360 (degrees), not {}", plain(value)),
+            Self::ChamferRange { quantity, most, value } => write!(f, "{quantity} must be from 0 to {} mm, not {}", plain(most), plain(value)),
+            Self::CutterNotANumber { most } => write!(f, "the cutter's diameter must be a number of at most {} mm", plain(most)),
             Self::CutterTooSmall { at_least } => write!(
                 f,
                 "the cutter's diameter must be more than {} mm: the cutter's radius must reach \
                  past the depth of the teeth",
                 plain(at_least)
             ),
-            Self::HubDiameterTooLarge { most, value } => write!(
-                f,
-                "the hub's outside diameter must be at most {} mm, not {}",
-                plain(most),
-                plain(value)
-            ),
+            Self::HubDiameterTooLarge { most, value } => {
+                write!(f, "the hub's outside diameter must be at most {} mm, not {}", plain(most), plain(value))
+            }
             Self::NoRim { at_least } => write!(
                 f,
                 "the hub's outside diameter leaves no rim around the hub's teeth: it must be more \
                  than {} mm",
                 plain(at_least)
             ),
-            Self::ChamferShapeWithout { quantity, chamfer } => write!(
-                f,
-                "{quantity} shapes {chamfer}: give it only with {chamfer}"
-            ),
-            Self::ChamferBothShapes {
-                distance2,
-                angle,
-                chamfer,
-            } => write!(
+            Self::ChamferShapeWithout { quantity, chamfer } => write!(f, "{quantity} shapes {chamfer}: give it only with {chamfer}"),
+            Self::ChamferBothShapes { distance2, angle, chamfer } => write!(
                 f,
                 "{distance2} and {angle} both set how far {chamfer} reaches across the end: give \
                  one of them, not both"
             ),
-            Self::ChamferDistanceRange {
-                quantity,
-                most,
-                value,
-            } => {
+            Self::ChamferDistanceRange { quantity, most, value } => {
                 if value.is_finite() {
-                    write!(
-                        f,
-                        "{quantity} must be more than 0 and at most {} mm, not {}",
-                        plain(most),
-                        plain(value)
-                    )
+                    write!(f, "{quantity} must be more than 0 and at most {} mm, not {}", plain(most), plain(value))
                 } else {
-                    write!(
-                        f,
-                        "{quantity} must be a number of more than 0 and at most {} mm",
-                        plain(most)
-                    )
+                    write!(f, "{quantity} must be a number of more than 0 and at most {} mm", plain(most))
                 }
             }
             Self::ChamferAngleRange { quantity, value } => {
                 if value.is_finite() {
-                    write!(
-                        f,
-                        "{quantity} must be more than 0 and less than 90 (degrees), not {}",
-                        plain(value)
-                    )
+                    write!(f, "{quantity} must be more than 0 and less than 90 (degrees), not {}", plain(value))
                 } else {
-                    write!(
-                        f,
-                        "{quantity} must be a number of more than 0 and less than 90 (degrees)"
-                    )
+                    write!(f, "{quantity} must be a number of more than 0 and less than 90 (degrees)")
                 }
             }
-            Self::NotAProfile(why) => write!(
-                f,
-                "the spline's outline cannot be made into a profile: {why}"
-            ),
+            Self::NotAProfile(why) => write!(f, "the spline's outline cannot be made into a profile: {why}"),
         }
     }
 }
@@ -1034,10 +901,7 @@ impl TeethFailure {
     /// The status the C++ would report: [`SM_ERR`] (a comparison detail; nothing upstream).
     pub(crate) const fn comparison_status(&self) -> i32 {
         match self {
-            Self::OutOfRange { .. }
-            | Self::Invalid(_)
-            | Self::Refused(_)
-            | Self::NotProved { .. } => SM_ERR,
+            Self::OutOfRange { .. } | Self::Invalid(_) | Self::Refused(_) | Self::NotProved { .. } => SM_ERR,
         }
     }
 
@@ -1048,12 +912,8 @@ impl TeethFailure {
     #[must_use]
     pub const fn kind(&self) -> ErrorKind {
         match self {
-            Self::NotProved { .. } | Self::Refused(PlanRefusal::Unproved { .. }) => {
-                ErrorKind::Unsupported
-            }
-            Self::OutOfRange { .. } | Self::Invalid(_) | Self::Refused(_) => {
-                ErrorKind::InvalidInput
-            }
+            Self::NotProved { .. } | Self::Refused(PlanRefusal::Unproved { .. }) => ErrorKind::Unsupported,
+            Self::OutOfRange { .. } | Self::Invalid(_) | Self::Refused(_) => ErrorKind::InvalidInput,
         }
     }
 
@@ -1080,22 +940,10 @@ impl TeethFailure {
 impl core::fmt::Display for TeethFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::OutOfRange {
-                what,
-                value,
-                above,
-                up_to,
-            } => write!(
-                f,
-                "{what} is {value}; it must be above {above} and at most {up_to}"
-            ),
+            Self::OutOfRange { what, value, above, up_to } => write!(f, "{what} is {value}; it must be above {above} and at most {up_to}"),
             Self::Invalid(w) => f.write_str(w.words()),
             Self::Refused(r) => r.fmt(f),
-            Self::NotProved {
-                what,
-                asked,
-                reached,
-            } => write!(
+            Self::NotProved { what, asked, reached } => write!(
                 f,
                 "{what} cannot be proved within the work allowed: asked {asked:e}, reached \
                  {reached:e}"
@@ -1151,11 +999,7 @@ mod tests {
     /// when it is lowercase letters, digits and `_` (as the app's command read the parameter out
     /// of the words).
     fn old_key(words: &str) -> Option<&str> {
-        let is_key = |k: &&str| {
-            !k.is_empty()
-                && k.chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        };
+        let is_key = |k: &&str| !k.is_empty() && k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
         words.split('`').nth(1).filter(is_key)
     }
 
@@ -1181,105 +1025,56 @@ mod tests {
     fn forms() -> Vec<(PlanRefusal, &'static str, &'static str)> {
         vec![
             (
-                PlanRefusal::Number {
-                    quantity: Some(SplineQuantity::Teeth),
-                    what: "teeth",
-                    value: 1.0,
-                    above: 2.0,
-                    up_to: 2000.0,
-                },
+                PlanRefusal::Number { quantity: Some(SplineQuantity::Teeth), what: "teeth", value: 1.0, above: 2.0, up_to: 2000.0 },
                 "`teeth` must be more than 2, not 1",
                 "the count of teeth must be more than 2, not 1",
             ),
             (
-                PlanRefusal::Number {
-                    quantity: None,
-                    what: "reach",
-                    value: f64::NAN,
-                    above: 0.0,
-                    up_to: 1e5,
-                },
+                PlanRefusal::Number { quantity: None, what: "reach", value: f64::NAN, above: 0.0, up_to: 1e5 },
                 "the reach must be a number",
                 "the reach must be a number",
             ),
             (
-                PlanRefusal::Number {
-                    quantity: Some(SplineQuantity::Module),
-                    what: "module",
-                    value: 2000.0,
-                    above: 0.0,
-                    up_to: 1000.0,
-                },
+                PlanRefusal::Number { quantity: Some(SplineQuantity::Module), what: "module", value: 2000.0, above: 0.0, up_to: 1000.0 },
                 "`module` must be at most 1000, not 2000",
                 "the module must be at most 1000, not 2000",
             ),
             (
-                PlanRefusal::Number {
-                    quantity: Some(SplineQuantity::Module),
-                    what: "module",
-                    value: 1000.0,
-                    above: 0.0,
-                    up_to: 1000.0,
-                },
+                PlanRefusal::Number { quantity: Some(SplineQuantity::Module), what: "module", value: 1000.0, above: 0.0, up_to: 1000.0 },
                 "`module` must be less than 1000",
                 "the module must be less than 1000",
             ),
             (
-                PlanRefusal::Number {
-                    quantity: None,
-                    what: "tip clearance",
-                    value: -0.5,
-                    above: 1e-9,
-                    up_to: 10.0,
-                },
+                PlanRefusal::Number { quantity: None, what: "tip clearance", value: -0.5, above: 1e-9, up_to: 10.0 },
                 "the tip clearance cannot be negative, not -0.5",
                 "the tip clearance cannot be negative, not -0.5",
             ),
             (
-                PlanRefusal::Reason {
-                    quantity: Some(SplineQuantity::ProfileShift),
-                    why: Why::CutThrough,
-                },
+                PlanRefusal::Reason { quantity: Some(SplineQuantity::ProfileShift), why: Why::CutThrough },
                 "`profile_shift`: the undercut would cut the tooth through at its root: its two \
                  root fillets would meet",
                 "the profile shift: the undercut would cut the tooth through at its root: its two \
                  root fillets would meet",
             ),
             (
-                PlanRefusal::Reason {
-                    quantity: Some(SplineQuantity::RootFillet),
-                    why: Why::TipRoundsOverlap,
-                },
+                PlanRefusal::Reason { quantity: Some(SplineQuantity::RootFillet), why: Why::TipRoundsOverlap },
                 "`root_fillet`: the root fillet is too large: its two rounds would overlap",
                 "the root fillet: the root fillet is too large: its two rounds would overlap",
             ),
             (
-                PlanRefusal::Reason {
-                    quantity: None,
-                    why: Why::TipRoundsOverlap,
-                },
+                PlanRefusal::Reason { quantity: None, why: Why::TipRoundsOverlap },
                 "the tool's tip radius is too large: its two rounds would overlap",
                 "the tool's tip radius is too large: its two rounds would overlap",
             ),
             (
-                PlanRefusal::Unproved {
-                    quantity: Some(SplineQuantity::RootFillet),
-                    what: FILLET_SEPARATION,
-                    asked: 0.0,
-                    reached: -1e-9,
-                },
+                PlanRefusal::Unproved { quantity: Some(SplineQuantity::RootFillet), what: FILLET_SEPARATION, asked: 0.0, reached: -1e-9 },
                 "`root_fillet`: the separation of the root fillets cannot be proved within the \
                  work allowed: asked 0e0, reached -1e-9",
                 "the root fillet: the separation of the root fillets cannot be proved within the \
                  work allowed: asked 0e0, reached -1e-9",
             ),
             (
-                PlanRefusal::Unproved {
-                    quantity: None,
-                    what: CHORD,
-                    asked: 1e-6,
-                    reached: 3e-6,
-                },
+                PlanRefusal::Unproved { quantity: None, what: CHORD, asked: 1e-6, reached: 3e-6 },
                 "the chord error of a curve cannot be proved within the work allowed: asked \
                  1e-6, reached 3e-6",
                 "the chord error of a curve cannot be proved within the work allowed: asked \
@@ -1307,27 +1102,14 @@ mod tests {
                  spaces need a flat part to join; leave a tooth out instead, or use plain or \
                  chamfered tip corners and smaller root rounds in the hub",
             ),
+            (PlanRefusal::NotANumber { quantity: SplineQuantity::Length }, "`length` must be a number", "the splined length must be a number"),
             (
-                PlanRefusal::NotANumber {
-                    quantity: SplineQuantity::Length,
-                },
-                "`length` must be a number",
-                "the splined length must be a number",
-            ),
-            (
-                PlanRefusal::Required {
-                    quantity: SplineQuantity::Module,
-                    unit: RequiredUnit::Mm,
-                },
+                PlanRefusal::Required { quantity: SplineQuantity::Module, unit: RequiredUnit::Mm },
                 "`module` is required (mm)",
                 "the module is required (mm)",
             ),
             (
-                PlanRefusal::LengthRange {
-                    least: 1e-3,
-                    most: 1e5,
-                    value: 0.0,
-                },
+                PlanRefusal::LengthRange { least: 1e-3, most: 1e5, value: 0.0 },
                 "`length` must be from 0.001 to 100000 mm, not 0",
                 "the splined length must be from 0.001 to 100000 mm, not 0",
             ),
@@ -1356,11 +1138,7 @@ mod tests {
                 "the master spline's angle must be from -360 to 360 (degrees), not 400",
             ),
             (
-                PlanRefusal::ChamferRange {
-                    quantity: SplineQuantity::EndChamfer,
-                    most: 1e5,
-                    value: -1.0,
-                },
+                PlanRefusal::ChamferRange { quantity: SplineQuantity::EndChamfer, most: 1e5, value: -1.0 },
                 "`end_chamfer` must be from 0 to 100000 mm, not -1",
                 "the end chamfer must be from 0 to 100000 mm, not -1",
             ),
@@ -1377,10 +1155,7 @@ mod tests {
                  past the depth of the teeth",
             ),
             (
-                PlanRefusal::HubDiameterTooLarge {
-                    most: 1e5,
-                    value: 2e5,
-                },
+                PlanRefusal::HubDiameterTooLarge { most: 1e5, value: 2e5 },
                 "`hub_diameter` must be at most 100000 mm, not 200000",
                 "the hub's outside diameter must be at most 100000 mm, not 200000",
             ),
@@ -1392,10 +1167,7 @@ mod tests {
                  than 31.25 mm",
             ),
             (
-                PlanRefusal::ChamferShapeWithout {
-                    quantity: SplineQuantity::EndChamferAngle,
-                    chamfer: SplineQuantity::EndChamfer,
-                },
+                PlanRefusal::ChamferShapeWithout { quantity: SplineQuantity::EndChamferAngle, chamfer: SplineQuantity::EndChamfer },
                 "`end_chamfer_angle` shapes the chamfer `end_chamfer` sets: give it only with \
                  `end_chamfer`",
                 "the end chamfer's angle shapes the end chamfer: give it only with the end \
@@ -1413,20 +1185,13 @@ mod tests {
                  far the entry chamfer reaches across the end: give one of them, not both",
             ),
             (
-                PlanRefusal::ChamferDistanceRange {
-                    quantity: SplineQuantity::EndChamferDistance2,
-                    most: 1e5,
-                    value: -0.5,
-                },
+                PlanRefusal::ChamferDistanceRange { quantity: SplineQuantity::EndChamferDistance2, most: 1e5, value: -0.5 },
                 "`end_chamfer_distance2` must be more than 0 and at most 100000 mm, not -0.5",
                 "the end chamfer's second distance must be more than 0 and at most 100000 mm, not \
                  -0.5",
             ),
             (
-                PlanRefusal::ChamferAngleRange {
-                    quantity: SplineQuantity::EntryChamferAngle,
-                    value: 90.0,
-                },
+                PlanRefusal::ChamferAngleRange { quantity: SplineQuantity::EntryChamferAngle, value: 90.0 },
                 "`entry_chamfer_angle` must be more than 0 and less than 90 (degrees), not 90",
                 "the entry chamfer's angle must be more than 0 and less than 90 (degrees), not 90",
             ),
@@ -1448,18 +1213,12 @@ mod tests {
         for (i, q) in SplineQuantity::ALL.iter().enumerate() {
             assert_eq!(*q as usize, i, "{q:?}");
             assert!(q.words().starts_with("the "), "{q:?}");
-            assert!(
-                !q.words().contains('`') && !q.words().contains('_'),
-                "{q:?}"
-            );
+            assert!(!q.words().contains('`') && !q.words().contains('_'), "{q:?}");
             assert_eq!(q.to_string(), q.words());
         }
         let words: BTreeSet<&str> = SplineQuantity::ALL.iter().map(|q| q.words()).collect();
         assert_eq!(words.len(), 33, "two quantities share their words");
-        assert_eq!(
-            snake(SplineQuantity::EndChamferDistance2),
-            "end_chamfer_distance2"
-        );
+        assert_eq!(snake(SplineQuantity::EndChamferDistance2), "end_chamfer_distance2");
         assert_eq!(snake(SplineQuantity::MasterSpline), "master_spline");
         let units = [
             RequiredUnit::Mm,
@@ -1482,28 +1241,15 @@ mod tests {
             "the spline's outline cannot be made into a profile: a curve of the outline was not \
              fitted"
         );
-        let distance = PlanRefusal::ChamferDistanceRange {
-            quantity: SplineQuantity::EntryChamferDistance2,
-            most: 1e5,
-            value: f64::NAN,
-        };
+        let distance = PlanRefusal::ChamferDistanceRange { quantity: SplineQuantity::EntryChamferDistance2, most: 1e5, value: f64::NAN };
         assert_eq!(
             distance.to_string(),
             "the entry chamfer's second distance must be a number of more than 0 and at most \
              100000 mm"
         );
-        let angle = PlanRefusal::ChamferAngleRange {
-            quantity: SplineQuantity::EndChamferAngle,
-            value: f64::INFINITY,
-        };
-        assert_eq!(
-            angle.to_string(),
-            "the end chamfer's angle must be a number of more than 0 and less than 90 (degrees)"
-        );
-        assert_eq!(
-            PlanRefusal::NotAProfile(ProfileWhy::NotFitted).quantity(),
-            None
-        );
+        let angle = PlanRefusal::ChamferAngleRange { quantity: SplineQuantity::EndChamferAngle, value: f64::INFINITY };
+        assert_eq!(angle.to_string(), "the end chamfer's angle must be a number of more than 0 and less than 90 (degrees)");
+        assert_eq!(PlanRefusal::NotAProfile(ProfileWhy::NotFitted).quantity(), None);
     }
 
     #[test]
@@ -1523,9 +1269,7 @@ mod tests {
             assert!(!w.words().contains('`'), "{w:?}");
             assert_eq!(w.to_string(), w.words(), "{w:?}");
             if renamed.contains(&w) {
-                let replaced = w
-                    .words()
-                    .replace("the tool's tip radius", "the root fillet");
+                let replaced = w.words().replace("the tool's tip radius", "the root fillet");
                 assert_eq!(w.planner_words(), replaced, "{w:?}");
                 assert_ne!(w.planner_words(), w.words(), "{w:?}");
             } else {
@@ -1539,25 +1283,13 @@ mod tests {
     /// in words, not by a key: no word in backticks is left.
     #[test]
     fn the_words_name_the_numbers_the_words_before_named() {
-        let out_of_range = TeethFailure::OutOfRange {
-            what: "module",
-            value: -1.0,
-            above: 0.0,
-            up_to: 1000.0,
-        };
-        assert_eq!(
-            out_of_range.to_string(),
-            "module is -1; it must be above 0 and at most 1000"
-        );
+        let out_of_range = TeethFailure::OutOfRange { what: "module", value: -1.0, above: 0.0, up_to: 1000.0 };
+        assert_eq!(out_of_range.to_string(), "module is -1; it must be above 0 and at most 1000");
         assert_eq!(
             TeethFailure::Invalid(Why::CutThrough).to_string(),
             "the undercut would cut the tooth through at its root: its two root fillets would meet"
         );
-        let unproved = TeethFailure::NotProved {
-            what: CHORD,
-            asked: 1e-6,
-            reached: 3e-6,
-        };
+        let unproved = TeethFailure::NotProved { what: CHORD, asked: 1e-6, reached: 3e-6 };
         assert_eq!(
             unproved.to_string(),
             "the chord error of a curve cannot be proved within the work allowed: asked 1e-6, \
@@ -1565,25 +1297,14 @@ mod tests {
         );
         let forms = forms();
         // Every one of the twenty-two forms is written out above.
-        let kinds: HashSet<_> = forms
-            .iter()
-            .map(|(r, _, _)| std::mem::discriminant(r))
-            .collect();
+        let kinds: HashSet<_> = forms.iter().map(|(r, _, _)| std::mem::discriminant(r)).collect();
         assert_eq!(kinds.len(), 22);
         for (refusal, before, now) in &forms {
             assert_eq!(refusal.to_string(), *now, "{refusal:?}");
-            assert_eq!(
-                TeethFailure::Refused(*refusal).to_string(),
-                *now,
-                "{refusal:?}"
-            );
+            assert_eq!(TeethFailure::Refused(*refusal).to_string(), *now, "{refusal:?}");
             assert!(!now.contains('`'), "{refusal:?}");
             // The number named is the one the words before named.
-            assert_eq!(
-                refusal.quantity().map(snake).as_deref(),
-                old_key(before),
-                "{refusal:?}"
-            );
+            assert_eq!(refusal.quantity().map(snake).as_deref(), old_key(before), "{refusal:?}");
             // Where the words before named the number first, the words now name it first too.
             if let Some(q) = refusal.quantity() {
                 if before.starts_with('`') {
@@ -1599,31 +1320,14 @@ mod tests {
     #[test]
     fn kinds_quantities_and_the_error() {
         let mut failures = vec![
-            TeethFailure::OutOfRange {
-                what: "module",
-                value: -1.0,
-                above: 0.0,
-                up_to: 1000.0,
-            },
-            TeethFailure::NotProved {
-                what: FIT_DISTANCE,
-                asked: 1e-6,
-                reached: f64::INFINITY,
-            },
+            TeethFailure::OutOfRange { what: "module", value: -1.0, above: 0.0, up_to: 1000.0 },
+            TeethFailure::NotProved { what: FIT_DISTANCE, asked: 1e-6, reached: f64::INFINITY },
         ];
         failures.extend(Why::ALL.iter().copied().map(TeethFailure::Invalid));
         failures.extend(forms().iter().map(|(r, _, _)| TeethFailure::Refused(*r)));
         for f in &failures {
-            let unproved = matches!(
-                f,
-                TeethFailure::NotProved { .. }
-                    | TeethFailure::Refused(PlanRefusal::Unproved { .. })
-            );
-            let kind = if unproved {
-                ErrorKind::Unsupported
-            } else {
-                ErrorKind::InvalidInput
-            };
+            let unproved = matches!(f, TeethFailure::NotProved { .. } | TeethFailure::Refused(PlanRefusal::Unproved { .. }));
+            let kind = if unproved { ErrorKind::Unsupported } else { ErrorKind::InvalidInput };
             assert_eq!(f.kind(), kind, "{f:?}");
             assert_eq!(f.comparison_status(), SM_ERR, "{f:?}");
             match f {
@@ -1650,12 +1354,7 @@ mod tests {
         }
         // Both forms of a bound not proved, with a quantity and without, are unsupported.
         for quantity in [Some(SplineQuantity::RootFillet), None] {
-            let named = TeethFailure::Refused(PlanRefusal::Unproved {
-                quantity,
-                what: FILLET_SEPARATION,
-                asked: 0.0,
-                reached: -1e-12,
-            });
+            let named = TeethFailure::Refused(PlanRefusal::Unproved { quantity, what: FILLET_SEPARATION, asked: 0.0, reached: -1e-12 });
             assert_eq!(named.kind(), ErrorKind::Unsupported, "{quantity:?}");
             assert_eq!(named.quantity(), quantity);
         }

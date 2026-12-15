@@ -34,9 +34,9 @@
 //! recursion.
 
 use super::face_plane::FacePlane;
-use super::{axpy, bern_elevate, bern_mul, el, el_mut, past_table, Bern, Refusal, HOM_ZERO};
+use super::{Bern, HOM_ZERO, Refusal, axpy, bern_elevate, bern_mul, el, el_mut, past_table};
 use super::{Face, FaceKind};
-use crate::math::{Point3, Vec3, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point3, Vec3};
 
 /// One half of a spring curve, from its rail end (`curve[0]`) to the base point (its last
 /// control point).
@@ -74,13 +74,7 @@ pub struct SpringCurve {
 /// run parallel or cross behind P or Q (no corner region between the rails), or a weight
 /// would not stay positive; `SM_ERR` (no reason) where the frame cannot be made, or a point
 /// lies on a quadric's axis or pole or more than a half turn about its axis from the other.
-pub fn spring_curve(
-    face: &Face,
-    p: Point3,
-    tp: Vec3,
-    q: Point3,
-    tq: Vec3,
-) -> Result<SpringCurve, Refusal> {
+pub fn spring_curve(face: &Face, p: Point3, tp: Vec3, q: Point3, tq: Vec3) -> Result<SpringCurve, Refusal> {
     let plane = FacePlane::new(face, p, q)?;
     let (o, e1, e2, e3) = (plane.o, plane.e1, plane.e2, plane.e3);
     let r = face.radius;
@@ -90,18 +84,14 @@ pub fn spring_curve(
     // X^: P^ + a dP^ = Q^ - b dQ^, i.e. a dP^ + b dQ^ = Q^ - P^
     let det = dp[0] * dq[1] - dp[1] * dq[0];
     if !(det.abs() > EFF_ZERO) {
-        return Err(Refusal::invalid(
-            "SmBlendSetback: two rails on a face run parallel (no corner region between them)",
-        ));
+        return Err(Refusal::invalid("SmBlendSetback: two rails on a face run parallel (no corner region between them)"));
     }
     let r0 = qq[0] - pp[0];
     let r1 = qq[1] - pp[1];
     let a = (r0 * dq[1] - r1 * dq[0]) / det;
     let b = (dp[0] * r1 - dp[1] * r0) / det;
     if !(a > 0.0) || !(b > 0.0) {
-        return Err(Refusal::invalid(
-            "SmBlendSetback: two rounds' rails on a face cross behind their ends (no corner region between them)",
-        ));
+        return Err(Refusal::invalid("SmBlendSetback: two rounds' rails on a face cross behind their ends (no corner region between them)"));
     }
     let su: Bern = vec![pp[0], pp[0] + a * dp[0], qq[0]];
     let sv: Bern = vec![pp[1], pp[1] + a * dp[1], qq[1]];
@@ -138,10 +128,7 @@ pub fn spring_curve(
                 *el_mut(&mut sw, i)? = 1.0 + el(&tt, i)?;
                 *el_mut(&mut one_minus, i)? = 1.0 - el(&tt, i)?;
             }
-            let two_t = bern_elevate(
-                &[2.0 * el(&su, 0)?, 2.0 * el(&su, 1)?, 2.0 * el(&su, 2)?],
-                4,
-            )?;
+            let two_t = bern_elevate(&[2.0 * el(&su, 0)?, 2.0 * el(&su, 1)?, 2.0 * el(&su, 2)?], 4)?;
             if face.kind == FaceKind::Cylinder {
                 let c1: Bern = one_minus.iter().map(|&x| x * r).collect();
                 let c2: Bern = two_t.iter().map(|&x| x * r).collect();
@@ -156,17 +143,8 @@ pub fn spring_curve(
                 *el_mut(&mut c3, 2)? = 0.5 * (el(&c3, 1)? + el(&c3, 3)?);
                 (c1, c2, c3, sw)
             } else {
-                let rho: Bern = vec![
-                    r + face.slope * el(&sv, 0)?,
-                    r + face.slope * el(&sv, 1)?,
-                    r + face.slope * el(&sv, 2)?,
-                ];
-                (
-                    bern_mul(&rho, &one_minus)?,
-                    bern_mul(&rho, &two_t)?,
-                    bern_mul(&sv, &sw)?,
-                    bern_elevate(&sw, 6)?,
-                )
+                let rho: Bern = vec![r + face.slope * el(&sv, 0)?, r + face.slope * el(&sv, 1)?, r + face.slope * el(&sv, 2)?];
+                (bern_mul(&rho, &one_minus)?, bern_mul(&rho, &two_t)?, bern_mul(&sv, &sw)?, bern_elevate(&sw, 6)?)
             }
         }
     };
@@ -177,9 +155,7 @@ pub fn spring_curve(
         let wi = el(&w, i)?;
         let x = o * wi + e1 * el(&c1, i)? + e2 * el(&c2, i)? + e3 * el(&c3, i)?;
         if !(wi > 0.0) {
-            return Err(Refusal::invalid(
-                "SmBlendSetback: a spring curve's weight would not stay positive",
-            ));
+            return Err(Refusal::invalid("SmBlendSetback: a spring curve's weight would not stay positive"));
         }
         *h = [x.x, x.y, x.z, wi];
     }
@@ -206,14 +182,8 @@ pub fn spring_curve(
     let ur = [u2, 0.5 * (u1 + u2), ul[2]];
     let vr = [v2, 0.5 * (v1 + v2), vl[2]];
     Ok(SpringCurve {
-        from_p: SpringHalf {
-            curve: left,
-            partials: plane.partials(&ul, &vl)?,
-        },
-        from_q: SpringHalf {
-            curve: right,
-            partials: plane.partials(&ur, &vr)?,
-        },
+        from_p: SpringHalf { curve: left, partials: plane.partials(&ul, &vl)? },
+        from_q: SpringHalf { curve: right, partials: plane.partials(&ur, &vr)? },
     })
 }
 
@@ -258,11 +228,7 @@ mod tests {
         assert!(euclid_of(&fp[0]).distance(p) <= 1e-12 * size);
         assert!(euclid_of(&fq[0]).distance(q) <= 1e-12 * size);
         let (ep, eq) = (euclid_of(fp.last().unwrap()), euclid_of(fq.last().unwrap()));
-        assert!(
-            ep.distance(eq) <= 1e-12 * size,
-            "halves apart by {}",
-            ep.distance(eq)
-        );
+        assert!(ep.distance(eq) <= 1e-12 * size, "halves apart by {}", ep.distance(eq));
         let angle = |a: Vec3, b: Vec3| det::atan2(a.cross(b).length(), a.dot(b));
         let leave_p = euclid_of(&fp[1]) - euclid_of(&fp[0]);
         let leave_q = euclid_of(&fq[1]) - euclid_of(&fq[0]);
@@ -272,12 +238,7 @@ mod tests {
 
     /// A point and the unit tangent of the curve `(theta, h)(s)` on a surface of revolution
     /// about z of radius `rho(h)`, at s (central differences of the closed form, 1e-6).
-    fn on_revolution(
-        rho: impl Fn(f64) -> f64,
-        theta: impl Fn(f64) -> f64,
-        h: impl Fn(f64) -> f64,
-        s: f64,
-    ) -> (Point3, Vec3) {
+    fn on_revolution(rho: impl Fn(f64) -> f64, theta: impl Fn(f64) -> f64, h: impl Fn(f64) -> f64, s: f64) -> (Point3, Vec3) {
         let x = |s: f64| {
             let (t, z) = (theta(s), h(s));
             Vec3::new(rho(z) * det::cos(t), rho(z) * det::sin(t), z)
@@ -288,13 +249,8 @@ mod tests {
 
     #[test]
     fn spring_curves_lie_on_a_cylinder_a_cone_and_a_sphere() {
-        let cylinder = Face {
-            point: Vec3::new(0.0, 0.0, 0.0),
-            kind: FaceKind::Cylinder,
-            axis: Vec3::new(0.0, 0.0, 1.0),
-            radius: 10.0,
-            ..Face::default()
-        };
+        let cylinder =
+            Face { point: Vec3::new(0.0, 0.0, 0.0), kind: FaceKind::Cylinder, axis: Vec3::new(0.0, 0.0, 1.0), radius: 10.0, ..Face::default() };
         let theta = |s: f64| 0.3 + 0.6 * s;
         let h = |s: f64| 2.0 + s + 0.5 * s * (1.0 - s);
         let (p, tp) = on_revolution(|_| 10.0, theta, h, 0.0);
@@ -316,19 +272,10 @@ mod tests {
         on_face(&cone, p, tp, q, tq, 8.0);
 
         // a sphere of radius 10: latitude phi, longitude theta
-        let sphere = Face {
-            point: Vec3::new(0.0, 0.0, 0.0),
-            kind: FaceKind::Sphere,
-            radius: 10.0,
-            ..Face::default()
-        };
+        let sphere = Face { point: Vec3::new(0.0, 0.0, 0.0), kind: FaceKind::Sphere, radius: 10.0, ..Face::default() };
         let x = |s: f64| {
             let (t, f) = (0.3 + 0.6 * s, 0.2 + 0.3 * s + 0.2 * s * (1.0 - s));
-            Vec3::new(
-                10.0 * det::cos(f) * det::cos(t),
-                10.0 * det::cos(f) * det::sin(t),
-                10.0 * det::sin(f),
-            )
+            Vec3::new(10.0 * det::cos(f) * det::cos(t), 10.0 * det::cos(f) * det::sin(t), 10.0 * det::sin(f))
         };
         let d = 1e-6;
         let tan = |s: f64| (x(s + d) - x(s - d)).unitize().unwrap();

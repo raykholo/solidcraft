@@ -71,13 +71,11 @@
 //!   runs over input arrays, B-rep lists or the solutions of a finite intersection, whose
 //!   splits are bounded by the solutions found.
 
-use crate::curve::curve::p8::CurveIntersectOptions;
 use crate::curve::curve::Curve;
+use crate::curve::curve::p8::CurveIntersectOptions;
 use crate::curve::line::Line;
 use crate::error::topology::TopologyFailure;
-use crate::error::{
-    ignore_status, ignored, EntityRef, ErrorKind, Failure, Result, SolidError, SM_ERR_NULL_POINTER,
-};
+use crate::error::{EntityRef, ErrorKind, Failure, Result, SM_ERR_NULL_POINTER, SolidError, ignore_status, ignored};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::geom_utility::p2::ContinuityType;
@@ -87,7 +85,7 @@ use crate::geom::solution_array::{SolutionArray, SolutionType, SortKey};
 use crate::geom::tol::{self, SmallTopoType};
 use crate::intersect::point_class::{PointClassType, PointClassification};
 use crate::kernel::Kernel;
-use crate::math::{Point2, Point3, Vec2, Vec3, EFF_ZERO, EFF_ZERO_SQRT};
+use crate::math::{EFF_ZERO, EFF_ZERO_SQRT, Point2, Point3, Vec2, Vec3};
 use crate::nurbs::b_spline_curve::BSplineCurve;
 use crate::nurbs::b_spline_surface::p1::SurfParamType;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
@@ -104,9 +102,7 @@ use crate::topology::edge::NotifyEnv;
 use crate::topology::face::p2 as face2;
 use crate::topology::loopuse;
 use crate::topology::topology_traverser::Marks;
-use crate::topology::trimming_tools::curve_loops::{
-    CurveIntersections, CurveKey, CurveLoops, IsoXSectSegment, LoopObject, StoreDomains,
-};
+use crate::topology::trimming_tools::curve_loops::{CurveIntersections, CurveKey, CurveLoops, IsoXSectSegment, LoopObject, StoreDomains};
 use crate::topology::trimming_tools::find_outer_loops;
 use crate::topology::vertex;
 use crate::topology::{Brep, EdgeId, FaceId, LoopId, RegionId, ShellId, VertexId};
@@ -154,8 +150,7 @@ fn invalid(reason: &'static str) -> SolidError {
 
 /// `v[i]`, which upstream reads unchecked.
 fn at<T>(v: &[T], i: usize) -> Result<&T> {
-    v.get(i)
-        .ok_or_else(|| invalid("index past the input arrays"))
+    v.get(i).ok_or_else(|| invalid("index past the input arrays"))
 }
 
 /// `SmTemporaryChangeValue<SmBoolean>(m_bEditingEnabled, TRUE)` around `f`.
@@ -172,11 +167,7 @@ fn with_editing<R>(b: &mut Brep, f: impl FnOnce(&mut Brep) -> Result<R>) -> Resu
 /// from the error it caught; [`SolidError::Unported`] goes through.
 fn caused(cause: fn(ErrorKind) -> TopologyFailure) -> impl Fn(SolidError) -> SolidError {
     move |e| {
-        if e.is_unported_or_cancelled() {
-            e
-        } else {
-            Failure::new(OP, cause(e.kind())).caused_by(e).into_error()
-        }
+        if e.is_unported_or_cancelled() { e } else { Failure::new(OP, cause(e.kind())).caused_by(e).into_error() }
     }
 }
 
@@ -187,9 +178,7 @@ fn failure(cause: TopologyFailure) -> SolidError {
 
 /// A defect ([`TopologyFailure::Defect`]) with the status `status` of the site it replaces.
 fn defect(why: &'static str, status: i32) -> SolidError {
-    Failure::new(OP, TopologyFailure::Defect { why })
-        .with_status(status)
-        .into_error()
+    Failure::new(OP, TopologyFailure::Defect { why }).with_status(status).into_error()
 }
 
 /// `if(SM_SUCCESS != CreatePlaneWith3DCurves(..)) return SM_ERR`: `SM_ERR`, except that
@@ -276,13 +265,9 @@ fn create_face_in_region_from_surface_impl(
 
     with_editing(b, |b| {
         // get NewFace's Naturally Trimmed OuterLoop
-        let mut natural =
-            surface.create_natural_uv_trim_curves(k, uv_domain, SurfParamType::U, false)?;
+        let mut natural = surface.create_natural_uv_trim_curves(k, uv_domain, SurfParamType::U, false)?;
         if let Some((index, curve)) = side {
-            *natural
-                .curves_3d
-                .get_mut(index)
-                .ok_or_else(|| invalid("no such side of the natural trim loop"))? = curve;
+            *natural.curves_3d.get_mut(index).ok_or_else(|| invalid("no such side of the natural trim loop"))? = curve;
         }
 
         // UV curves must be parameterized the same as their Edges, which will be the
@@ -305,44 +290,17 @@ fn create_face_in_region_from_surface_impl(
         };
         let keep = k.fixes.keep_exact_pcurves.then_some(true);
         let made = if strict_vertex_tol {
-            p7::make_face_with_curves_strict(
-                k,
-                b,
-                region,
-                input,
-                surface,
-                uv_domain,
-                OrientType::Same,
-                keep,
-                fenv.this_face,
-                fenv.env,
-            )
+            p7::make_face_with_curves_strict(k, b, region, input, surface, uv_domain, OrientType::Same, keep, fenv.this_face, fenv.env)
         } else {
-            p7::make_face_with_curves(
-                k,
-                b,
-                region,
-                input,
-                surface,
-                uv_domain,
-                OrientType::Same,
-                keep,
-                fenv.this_face,
-                fenv.env,
-            )
+            p7::make_face_with_curves(k, b, region, input, surface, uv_domain, OrientType::Same, keep, fenv.this_face, fenv.env)
         }
         .map_err(caused(|class| TopologyFailure::FaceNotMade { class }))?;
 
         // set m_bRectangularTrim = TRUE
-        let face = made
-            .face
-            .ok_or_else(|| invalid("MakeFaceWithCurves made no face"))?;
+        let face = made.face.ok_or_else(|| invalid("MakeFaceWithCurves made no face"))?;
         b.face_mut(face)?.rectangular_trim = 1;
 
-        Ok(FaceInRegion {
-            shell: made.shell,
-            face,
-        })
+        Ok(FaceInRegion { shell: made.shell, face })
     })
 }
 
@@ -384,16 +342,7 @@ pub(crate) fn create_face_from_surface_with_side(
     fenv: &mut FaceBuildEnv<'_, '_>,
 ) -> Result<FaceId> {
     let region = b.infinite_region();
-    let made = create_face_in_region_from_surface_impl(
-        k,
-        b,
-        region,
-        Some(surface),
-        uv_domain,
-        fenv,
-        false,
-        Some((side, curve)),
-    )?;
+    let made = create_face_in_region_from_surface_impl(k, b, region, Some(surface), uv_domain, fenv, false, Some((side, curve)))?;
     Ok(made.face)
 }
 
@@ -468,8 +417,7 @@ pub fn create_faces_from_surface(
             for part in split_pole_lines(k, srf, b.tolerance())? {
                 let dom = part.natural_uv_domain_with_nurb(k)?;
                 let region = b.infinite_region();
-                let made =
-                    create_face_in_region_from_surface(k, b, region, Some(part), &dom, fenv)?;
+                let made = create_face_in_region_from_surface(k, b, region, Some(part), &dom, fenv)?;
                 new_faces.push(made.face);
             }
         }
@@ -528,10 +476,7 @@ fn iso_collapses(
 ) -> Result<bool> {
     use crate::nurbs::b_spline_surface::p2::IsoCurveOptions;
 
-    let iso = net
-        .create_iso_parametric_curve(k, direction, parameter, IsoCurveOptions::default())?
-        .curve
-        .canonical()?;
+    let iso = net.create_iso_parametric_curve(k, direction, parameter, IsoCurveOptions::default())?.curve.canonical()?;
     let Some(anchor) = iso.control_points.first() else {
         return Ok(false);
     };
@@ -590,31 +535,13 @@ pub fn create_planar_face_with_3d_curves(
             }
         }
 
-        let input = FaceCurvesInput {
-            loops: this_loops,
-            curves_3d: Some(this_curves),
-            uv_curves: None,
-            orientations: this_orients,
-            loop_points: Vec::new(),
-        };
+        let input =
+            FaceCurvesInput { loops: this_loops, curves_3d: Some(this_curves), uv_curves: None, orientations: this_orients, loop_points: Vec::new() };
         // (one surface for every face upstream: each face gets a copy)
-        let made = p7::make_face_with_curves(
-            k,
-            b,
-            region,
-            input,
-            plane.plane.clone(),
-            &plane_domain,
-            OrientType::Same,
-            None,
-            fenv.this_face,
-            fenv.env,
-        )?;
+        let made =
+            p7::make_face_with_curves(k, b, region, input, plane.plane.clone(), &plane_domain, OrientType::Same, None, fenv.this_face, fenv.env)?;
         // (upstream adds the face pointer as is)
-        new_faces.push(
-            made.face
-                .ok_or_else(|| invalid("MakeFaceWithCurves made no face"))?,
-        );
+        new_faces.push(made.face.ok_or_else(|| invalid("MakeFaceWithCurves made no face"))?);
     }
     Ok(new_faces.first().copied())
 }
@@ -638,8 +565,7 @@ pub fn create_planar_faces_with_3d_curves(
     tol_3d: f64,
     fenv: &mut FaceBuildEnv<'_, '_>,
 ) -> Result<Vec<FaceId>> {
-    create_planar_faces_with_3d_curves_and_edges(k, b, region, curves, tol_3d, fenv)
-        .map(|(faces, _)| faces)
+    create_planar_faces_with_3d_curves_and_edges(k, b, region, curves, tol_3d, fenv).map(|(faces, _)| faces)
 }
 
 /// The faces [`create_planar_faces_with_3d_curves_and_edges`] makes, and the edge made
@@ -678,25 +604,12 @@ pub fn create_planar_faces_with_3d_curves_and_edges(
         // (the curves themselves go into the new edges upstream: exact copies)
         ordered.push(Some(at(curves, ci)?.clone_for_evaluation()?));
     }
-    let made = create_faces_with_curves(
-        k,
-        b,
-        region,
-        &plane.loop_counts,
-        Some(ordered),
-        &plane.orients,
-        Some(plane.plane),
-        fenv,
-    )?;
+    let made = create_faces_with_curves(k, b, region, &plane.loop_counts, Some(ordered), &plane.orients, Some(plane.plane), fenv)?;
     // one entry per ordered curve, in order (create_faces_with_curves pushes one per curve);
     // were a count ever to differ, no edge is recorded, so the trace says `EdgeUntraced`
     // rather than give a wall another curve's index
     let edges = if made.curve_edges.len() == plane.ordered_curves.len() {
-        made.curve_edges
-            .iter()
-            .zip(&plane.ordered_curves)
-            .filter_map(|(&e, &ci)| e.map(|e| (e, ci)))
-            .collect()
+        made.curve_edges.iter().zip(&plane.ordered_curves).filter_map(|(&e, &ci)| e.map(|e| (e, ci))).collect()
     } else {
         Vec::new()
     };
@@ -737,11 +650,7 @@ pub fn create_faces_with_curves(
 
     with_editing(b, |b| {
         let mut out = NewFaces::default();
-        let mut curves_3d = curves_3d.ok_or_else(|| {
-            Failure::new(OP, TopologyFailure::NoCurveGiven)
-                .with_status(SM_ERR_NULL_POINTER)
-                .into_error()
-        })?;
+        let mut curves_3d = curves_3d.ok_or_else(|| Failure::new(OP, TopologyFailure::NoCurveGiven).with_status(SM_ERR_NULL_POINTER).into_error())?;
         let tol = b.tolerance();
 
         // First create the big face covering the whole surface.
@@ -773,20 +682,16 @@ pub fn create_faces_with_curves(
 
             for jj in 0..n_edges {
                 let slot = curve_total + jj;
-                let curve = curves_3d
-                    .get_mut(slot)
-                    .ok_or_else(|| invalid("loop counts exceed the curves"))?
-                    .take();
+                let curve = curves_3d.get_mut(slot).ok_or_else(|| invalid("loop counts exceed the curves"))?.take();
                 let last_edge = jj + 1 == n_edges;
                 let curve = curve.ok_or_else(|| failure(TopologyFailure::CurveSlotEmpty))?;
 
                 let ivl = curve.natural_interval();
-                let (start_param, end_param, orient) =
-                    if *at(orientations, slot)? == OrientType::Opposite {
-                        (ivl.max(), ivl.min(), OrientType::Opposite)
-                    } else {
-                        (ivl.min(), ivl.max(), OrientType::Same)
-                    };
+                let (start_param, end_param, orient) = if *at(orientations, slot)? == OrientType::Opposite {
+                    (ivl.max(), ivl.min(), OrientType::Opposite)
+                } else {
+                    (ivl.min(), ivl.max(), OrientType::Same)
+                };
                 let start_pt = curve.evaluate_point(k, start_param)?;
                 let end_pt = curve.evaluate_point(k, end_param)?;
 
@@ -808,16 +713,7 @@ pub fn create_faces_with_curves(
                             let mut found = None;
                             for &f1 in faces.iter().flatten() {
                                 let mut pc = PointClassification::<EntityRef>::new(tol);
-                                qf1::point_3d_classify(
-                                    k,
-                                    b,
-                                    f1,
-                                    start_pt,
-                                    tol,
-                                    false,
-                                    &mut pc,
-                                    qf1::Point3dClassifyOptions::default(),
-                                )?;
+                                qf1::point_3d_classify(k, b, f1, start_pt, tol, false, &mut pc, qf1::Point3dClassifyOptions::default())?;
                                 if pc.point_class() == PointClassType::Face {
                                     found = Some(f1);
                                     break;
@@ -838,13 +734,7 @@ pub fn create_faces_with_curves(
                         f = Some(face);
 
                         // Make the first vertex of the loop:
-                        let (_loop, nv) = p9::make_vertex_loop(
-                            b,
-                            face,
-                            start_pt,
-                            OrientType::Opposite,
-                            fenv.env,
-                        )?;
+                        let (_loop, nv) = p9::make_vertex_loop(b, face, start_pt, OrientType::Opposite, fenv.env)?;
                         vertex::set_tolerance(b, nv, tol, true, true)?;
                         v = Some(nv);
                         first_v = Some(nv);
@@ -857,8 +747,7 @@ pub fn create_faces_with_curves(
                 let next_v = if last_edge {
                     first_v
                 } else {
-                    let (_loop, nv) =
-                        p9::make_vertex_loop(b, face, end_pt, OrientType::Opposite, fenv.env)?;
+                    let (_loop, nv) = p9::make_vertex_loop(b, face, end_pt, OrientType::Opposite, fenv.env)?;
                     vertex::set_tolerance(b, nv, tol, true, true)?;
                     Some(nv)
                 };
@@ -923,11 +812,7 @@ pub fn create_faces_with_curves(
                 fenv.env,
                 fenv.marks,
                 face,
-                DeleteFaceOptions {
-                    delete_edges_vertices: false,
-                    do_region_nesting: true,
-                    region_to_keep: None,
-                },
+                DeleteFaceOptions { delete_edges_vertices: false, do_region_nesting: true, region_to_keep: None },
             )?;
 
             let Some(slot) = faces.iter_mut().find(|x| **x == Some(face)) else {
@@ -996,18 +881,7 @@ pub fn make_faces_with_curves(
 
     // when no discontinuities
     if u_knots.is_empty() && v_knots.is_empty() {
-        let made = p7::make_face_with_curves(
-            k,
-            b,
-            region,
-            input,
-            surface,
-            uv_domain,
-            orientation,
-            None,
-            fenv.this_face,
-            fenv.env,
-        )?;
+        let made = p7::make_face_with_curves(k, b, region, input, surface, uv_domain, orientation, None, fenv.this_face, fenv.env)?;
         out.region = made.region;
         out.shell = made.shell;
         out.faces.extend(made.face);
@@ -1015,11 +889,7 @@ pub fn make_faces_with_curves(
     }
 
     // splitting at creases (C0 knots): U splits if any, else V splits
-    let srf_dir = if u_knots.is_empty() {
-        SurfParamType::V
-    } else {
-        SurfParamType::U
-    };
+    let srf_dir = if u_knots.is_empty() { SurfParamType::V } else { SurfParamType::U };
     let knots_at_split = if u_knots.is_empty() { v_knots } else { u_knots };
     // (upstream asks the B-rep's context, there this model's: the zone tolerance of
     // this B-rep's own model size estimate)
@@ -1027,13 +897,7 @@ pub fn make_faces_with_curves(
     let curve_dim: u32 = if input.uv_curves.is_some() { 2 } else { 3 };
 
     // The curve store of the SmCurveLoops (its curves are keys into it).
-    let FaceCurvesInput {
-        loops: curve_loop_counts,
-        curves_3d,
-        uv_curves,
-        orientations,
-        loop_points,
-    } = input;
+    let FaceCurvesInput { loops: curve_loop_counts, curves_3d, uv_curves, orientations, loop_points } = input;
     let mut store: Vec<Curve> = Vec::new();
     let mut loops = {
         let (uv_keys, keys_3d) = if let Some(uv) = uv_curves {
@@ -1052,12 +916,7 @@ pub fn make_faces_with_curves(
         } else {
             (None, None)
         };
-        CurveLoops::from_loops(
-            &curve_loop_counts,
-            uv_keys.as_deref(),
-            keys_3d.as_deref(),
-            &orientations,
-        )
+        CurveLoops::from_loops(&curve_loop_counts, uv_keys.as_deref(), keys_3d.as_deref(), &orientations)
     };
     // check state - valid sCurveLoops data structure
     if !loops.is_valid() {
@@ -1071,23 +930,15 @@ pub fn make_faces_with_curves(
             let du = uv_domain.u_interval();
             let dv = uv_domain.v_interval();
             let (lo, hi) = if srf_dir == SurfParamType::U {
-                (
-                    Point3::new(knot, dv.min(), 0.0),
-                    Point3::new(knot, dv.max(), 0.0),
-                )
+                (Point3::new(knot, dv.min(), 0.0), Point3::new(knot, dv.max(), 0.0))
             } else {
-                (
-                    Point3::new(du.min(), knot, 0.0),
-                    Point3::new(du.max(), knot, 0.0),
-                )
+                (Point3::new(du.min(), knot, 0.0), Point3::new(du.max(), knot, 0.0))
             };
             Curve::from(Line::from_points(lo, hi, 2))
         } else {
             // (status ignored upstream: a failed curve leaves a null pointer that is
             // intersected next; fork 60a8a51 passes it on)
-            surface
-                .create_iso_parametric_curve(k, srf_dir, knot, 0.0, None, false)?
-                .curve
+            surface.create_iso_parametric_curve(k, srf_dir, knot, 0.0, None, false)?.curve
         };
         iso_keys.push(CurveKey(store.len()));
         store.push(iso);
@@ -1095,11 +946,7 @@ pub fn make_faces_with_curves(
 
     // Intersect each iso curve with each input Loop curve. (The list is linked
     // backwards upstream: the last iso curve heads it.)
-    let xsect_tol = tol::xsect_tol_3d_from_zones(
-        k,
-        tol::zone_tol_3d(k, SmallTopoType::NormalSize),
-        tol::zone_tol_3d(k, SmallTopoType::NormalSize),
-    );
+    let xsect_tol = tol::xsect_tol_3d_from_zones(k, tol::zone_tol_3d(k, SmallTopoType::NormalSize), tol::zone_tol_3d(k, SmallTopoType::NormalSize));
     let mut crv_ints: Vec<CurveIntersections> = Vec::new();
     for (ii, &iso_key) in iso_keys.iter().enumerate() {
         let knot = *at(&knots_at_split, ii)?;
@@ -1110,19 +957,11 @@ pub fn make_faces_with_curves(
         for &count in &curve_loop_counts {
             for kk in loop_start..loop_start + count {
                 let loop_key = *at(&loops.curves, kk)?;
-                let loop_curve = store
-                    .get(loop_key.0)
-                    .ok_or_else(|| invalid("curve store"))?;
+                let loop_curve = store.get(loop_key.0).ok_or_else(|| invalid("curve store"))?;
                 let crv_domain = loop_curve.natural_interval();
                 // Intersect the curves (status ignored upstream).
-                let mut sols = iso.global_curve_intersect::<LoopObject>(
-                    k,
-                    &iso_domain,
-                    loop_curve,
-                    &crv_domain,
-                    xsect_tol,
-                    &CurveIntersectOptions::default(),
-                )?;
+                let mut sols =
+                    iso.global_curve_intersect::<LoopObject>(k, &iso_domain, loop_curve, &crv_domain, xsect_tol, &CurveIntersectOptions::default())?;
                 for ll in 0..sols.len() {
                     if let Some(s) = sols.get_mut(ll) {
                         s.objects[0] = Some(LoopObject::Curve(iso_key));
@@ -1141,11 +980,7 @@ pub fn make_faces_with_curves(
     for ci_index in 0..crv_ints.len() {
         let mut jj = 0usize;
         while jj < crv_ints.get(ci_index).map_or(0, |c| c.solutions.len()) {
-            let Some(sol) = crv_ints
-                .get(ci_index)
-                .and_then(|c| c.solutions.get(jj))
-                .copied()
-            else {
+            let Some(sol) = crv_ints.get(ci_index).and_then(|c| c.solutions.get(jj)).copied() else {
                 break;
             };
             jj += 1;
@@ -1153,9 +988,7 @@ pub fn make_faces_with_curves(
             let Some(LoopObject::Curve(loop_key)) = sol.objects[1] else {
                 continue;
             };
-            let loop_crv = store
-                .get(loop_key.0)
-                .ok_or_else(|| invalid("curve store"))?;
+            let loop_crv = store.get(loop_key.0).ok_or_else(|| invalid("curve store"))?;
             let loop_ivl = loop_crv.natural_interval();
             let param = sol.start.parameters[1];
             let tol_1d = map_curve_tol_to_1d(k, loop_crv, zone_tol, param)?;
@@ -1163,9 +996,7 @@ pub fn make_faces_with_curves(
             // when the parameter is strictly inside the loop curve: split it
             if loop_ivl.contains_value(param, -tol_1d) {
                 let new_curve = {
-                    let c = store
-                        .get_mut(loop_key.0)
-                        .ok_or_else(|| invalid("curve store"))?;
+                    let c = store.get_mut(loop_key.0).ok_or_else(|| invalid("curve store"))?;
                     // (status ignored upstream: a null new curve then goes into the loops;
                     // fork 60a8a51 passes it on)
                     c.create_by_split_curve(k, param)?
@@ -1185,14 +1016,7 @@ pub fn make_faces_with_curves(
                 }
 
                 // other intersections on the loop curve may now be on the new part
-                ignore_status(loops.update_solution_objects(
-                    k,
-                    &store,
-                    &mut crv_ints,
-                    loop_key,
-                    new_key,
-                    zone_tol,
-                ))?;
+                ignore_status(loops.update_solution_objects(k, &store, &mut crv_ints, loop_key, new_key, zone_tol))?;
             }
         }
     }
@@ -1207,16 +1031,10 @@ pub fn make_faces_with_curves(
         for ii in 0..ci.solutions.len() {
             if let Some(s) = ci.solutions.get(ii) {
                 // (IsEqual reads the natural intervals of the solutions' curves)
-                ignore_status(new_sols.add_sorted_solution_in(
-                    s,
-                    SortKey::ByFirstParameter,
-                    &StoreDomains(&store),
-                ))?;
+                ignore_status(new_sols.add_sorted_solution_in(s, SortKey::ByFirstParameter, &StoreDomains(&store)))?;
             }
         }
-        let iso_key = ci
-            .iso_curve
-            .ok_or_else(|| invalid("intersections without iso curve"))?;
+        let iso_key = ci.iso_curve.ok_or_else(|| invalid("intersections without iso curve"))?;
         let mut seg = IsoXSectSegment::new(iso_key);
         let mut in_segment = false;
 
@@ -1227,18 +1045,14 @@ pub fn make_faces_with_curves(
             if ii + 1 >= n {
                 break;
             }
-            let (Some(sol1), Some(sol2)) =
-                (new_sols.get(ii).copied(), new_sols.get(ii + 1).copied())
-            else {
+            let (Some(sol1), Some(sol2)) = (new_sols.get(ii).copied(), new_sols.get(ii + 1).copied()) else {
                 break;
             };
             // processing two consecutive intersections
             ii += 1;
             'pair: {
                 // skip Range solutions
-                if sol1.solution_type == SolutionType::RangeOfValues
-                    || sol2.solution_type == SolutionType::RangeOfValues
-                {
+                if sol1.solution_type == SolutionType::RangeOfValues || sol2.solution_type == SolutionType::RangeOfValues {
                     break 'pair;
                 }
                 let iso_param1 = sol1.start.parameters[0];
@@ -1252,14 +1066,10 @@ pub fn make_faces_with_curves(
                 let Some(LoopObject::Curve(lc2)) = sol2.objects[1] else {
                     break 'pair;
                 };
-                if loops.is_same_side_intersection(
-                    k, &store, lc1, crv_param1, &ci, &surface, uv_domain, zone_tol,
-                )? {
+                if loops.is_same_side_intersection(k, &store, lc1, crv_param1, &ci, &surface, uv_domain, zone_tol)? {
                     break 'pair;
                 }
-                if loops.is_same_side_intersection(
-                    k, &store, lc2, crv_param2, &ci, &surface, uv_domain, zone_tol,
-                )? {
+                if loops.is_same_side_intersection(k, &store, lc2, crv_param2, &ci, &surface, uv_domain, zone_tol)? {
                     break 'pair;
                 }
 
@@ -1311,10 +1121,7 @@ pub fn make_faces_with_curves(
     let mut sub_patches: Vec<Surface> = Vec::new();
     let mut to_split: Option<Surface> = None;
     for &param in &knots_at_split {
-        let (l, r) = to_split
-            .as_ref()
-            .unwrap_or(&surface)
-            .split_at(k, param, srf_dir)?;
+        let (l, r) = to_split.as_ref().unwrap_or(&surface).split_at(k, param, srf_dir)?;
         // save all Left split children; continue splitting the right one
         sub_patches.push(l);
         to_split = Some(r);
@@ -1327,21 +1134,13 @@ pub fn make_faces_with_curves(
     let num_loops = loops.loop_counts.len();
     let unassigned = num_sub_patches + 2;
     let mut which_sub_patch: Vec<usize> = vec![unassigned; num_loops];
-    let dir_uv = if srf_dir == SurfParamType::V {
-        Vec2::new(0.0, 1.0)
-    } else {
-        Vec2::new(1.0, 0.0)
-    };
+    let dir_uv = if srf_dir == SurfParamType::V { Vec2::new(0.0, 1.0) } else { Vec2::new(1.0, 0.0) };
     let mut loop_start = 0usize;
     for ii in 0..num_loops {
         let num_loop_curves = *at(&loops.loop_counts, ii)?;
         let mut found_patch = false;
         // the seam curve was put in as the first loop curve
-        let start_idx = if num_loop_curves > 1 {
-            loop_start + 1
-        } else {
-            loop_start
-        };
+        let start_idx = if num_loop_curves > 1 { loop_start + 1 } else { loop_start };
         for jj in start_idx..loop_start + num_loop_curves {
             let key = *at(&loops.curves, jj)?;
             let loop_curve = store.get(key.0).ok_or_else(|| invalid("curve store"))?;
@@ -1358,10 +1157,7 @@ pub fn make_faces_with_curves(
                         k,
                         pt,
                         &sub_domain,
-                        &DropPointOptions {
-                            operation: SolverOperation::Intersect,
-                            ..DropPointOptions::default()
-                        },
+                        &DropPointOptions { operation: SolverOperation::Intersect, ..DropPointOptions::default() },
                     ))?;
                     let Some(d) = r else { continue };
                     pt_uv = d.result_uv;
@@ -1369,19 +1165,9 @@ pub fn make_faces_with_curves(
                         continue;
                     }
                 }
-                let param_domain = if srf_dir == SurfParamType::U {
-                    sub_domain.u_interval()
-                } else {
-                    sub_domain.v_interval()
-                };
-                let param = if srf_dir == SurfParamType::U {
-                    pt_uv.x
-                } else {
-                    pt_uv.y
-                };
-                let mut param_tol = crate::surface::surface::p1::map_to_2d_dir(
-                    k, zone_tol, pt_uv, dir_uv, &surface,
-                )?;
+                let param_domain = if srf_dir == SurfParamType::U { sub_domain.u_interval() } else { sub_domain.v_interval() };
+                let param = if srf_dir == SurfParamType::U { pt_uv.x } else { pt_uv.y };
+                let mut param_tol = crate::surface::surface::p1::map_to_2d_dir(k, zone_tol, pt_uv, dir_uv, &surface)?;
                 // Sanity check: limit tiny derivative's huge tolerances
                 let tol_lim = param_domain.length() / 100.0;
                 if param_tol < tol_lim {
@@ -1405,14 +1191,10 @@ pub fn make_faces_with_curves(
     // For each sub-patch: collect its loops, find its outer loop groups and make a face
     // per group.
     let mut surface_uses: Vec<usize> = vec![0; num_sub_patches];
-    let mut points_of =
-        loop_points_by_piece(k, &sub_patches, &which_sub_patch, &loop_points, zone_tol)?;
+    let mut points_of = loop_points_by_piece(k, &sub_patches, &which_sub_patch, &loop_points, zone_tol)?;
     for (ii, sub_patch) in sub_patches.iter().enumerate() {
         // this piece's vertex loop points, given to its first face
-        let mut loop_points = points_of
-            .get_mut(ii)
-            .map(std::mem::take)
-            .unwrap_or_default();
+        let mut loop_points = points_of.get_mut(ii).map(std::mem::take).unwrap_or_default();
         let mut patch_loops = CurveLoops::new();
         for (jj, &w) in which_sub_patch.iter().enumerate() {
             if w == ii {
@@ -1434,15 +1216,8 @@ pub fn make_faces_with_curves(
         }
 
         let mut ordered: Vec<usize> = patch_loops.curves.iter().map(|c| c.0).collect();
-        let outer_loop_counts = find_outer_loops(
-            k,
-            &store,
-            &mut ordered,
-            &mut patch_loops.loop_counts,
-            &mut patch_loops.orients,
-            &mut norm,
-            zone_tol,
-        )?;
+        let outer_loop_counts =
+            find_outer_loops(k, &store, &mut ordered, &mut patch_loops.loop_counts, &mut patch_loops.orients, &mut norm, zone_tol)?;
         patch_loops.curves = ordered.into_iter().map(CurveKey).collect();
 
         // Create a Face for each outer loop group.
@@ -1465,12 +1240,7 @@ pub fn make_faces_with_curves(
                 single_loops.push(num_loop_curves);
                 for mm in ls..ls + num_loop_curves {
                     let key = *at(&group.curves, mm)?;
-                    single_curves.push(
-                        store
-                            .get(key.0)
-                            .ok_or_else(|| invalid("curve store"))?
-                            .clone(),
-                    );
+                    single_curves.push(store.get(key.0).ok_or_else(|| invalid("curve store"))?.clone());
                     single_orients.push(*at(&group.orients, mm)?);
                 }
                 ls += num_loop_curves;
@@ -1481,8 +1251,7 @@ pub fn make_faces_with_curves(
             let sub_domain = src_to_use.natural_uv_domain_with_nurb(k)?;
             let face_input = FaceCurvesInput {
                 loops: single_loops,
-                curves_3d: (curve_dim == 3)
-                    .then(|| single_curves.iter().cloned().map(Some).collect()),
+                curves_3d: (curve_dim == 3).then(|| single_curves.iter().cloned().map(Some).collect()),
                 uv_curves: (curve_dim == 2).then_some(single_curves),
                 orientations: single_orients,
                 loop_points: loop_points.clone(),
@@ -1490,32 +1259,15 @@ pub fn make_faces_with_curves(
             // A piece split in U keeps any V crease (#31814): it is split again, in V, so
             // that each face lies on a piece with no crease, as a surface creased in V
             // alone is. (Upstream makes a face on the piece as it is.)
-            let (piece_u, piece_v) =
-                match src_to_use.find_knots_by_max_continuity(k, ContinuityType::C0, false) {
-                    Ok(knots) => knots,
-                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                    // (unread, the piece is made a face as it is)
-                    Err(_) => (Vec::new(), Vec::new()),
-                };
+            let (piece_u, piece_v) = match src_to_use.find_knots_by_max_continuity(k, ContinuityType::C0, false) {
+                Ok(knots) => knots,
+                Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                // (unread, the piece is made a face as it is)
+                Err(_) => (Vec::new(), Vec::new()),
+            };
             let r = if piece_u.is_empty() && piece_v.is_empty() {
-                p7::make_face_with_curves(
-                    k,
-                    b,
-                    region,
-                    face_input,
-                    src_to_use,
-                    &sub_domain,
-                    orientation,
-                    None,
-                    fenv.this_face,
-                    fenv.env,
-                )
-                .map(|made| NewFaces {
-                    region: made.region,
-                    shell: made.shell,
-                    faces: made.face.into_iter().collect(),
-                    ..NewFaces::default()
-                })
+                p7::make_face_with_curves(k, b, region, face_input, src_to_use, &sub_domain, orientation, None, fenv.this_face, fenv.env)
+                    .map(|made| NewFaces { region: made.region, shell: made.shell, faces: made.face.into_iter().collect(), ..NewFaces::default() })
             } else {
                 // The piece's loops run their curves forwards, as a caller's do: the crease
                 // segments the split put in run reversed on one side, and the second split's
@@ -1523,16 +1275,7 @@ pub fn make_faces_with_curves(
                 // loop's (a reversed one gets its halves and neighbours the wrong way round).
                 let mut face_input = face_input;
                 forwards(k, &mut face_input)?;
-                make_faces_with_curves(
-                    k,
-                    b,
-                    region,
-                    face_input,
-                    src_to_use,
-                    &sub_domain,
-                    orientation,
-                    fenv,
-                )
+                make_faces_with_curves(k, b, region, face_input, src_to_use, &sub_domain, orientation, fenv)
             };
             match r {
                 Ok(made) => {
@@ -1552,14 +1295,7 @@ pub fn make_faces_with_curves(
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
                 // the piece's own split found a loop point on no piece with a loop: refused
                 // as the first split's is, not a face left out (#31818)
-                Err(e)
-                    if matches!(
-                        e.topology_failure(),
-                        Some(TopologyFailure::LoopPointOffSurface { .. })
-                    ) =>
-                {
-                    return Err(e)
-                }
+                Err(e) if matches!(e.topology_failure(), Some(TopologyFailure::LoopPointOffSurface { .. })) => return Err(e),
                 Err(_) => {}
             }
 
@@ -1584,13 +1320,7 @@ pub fn make_faces_with_curves(
 /// [`TopologyFailure::LoopPointOffSurface`] for a point on none of those pieces; those of
 /// the pieces' domains; [`SolidError::Unported`] and a cancellation from the drops (a drop
 /// that fails otherwise counts as not on that piece).
-fn loop_points_by_piece(
-    k: &Kernel,
-    pieces: &[Surface],
-    which_piece: &[usize],
-    points: &[Point3],
-    zone_tol: f64,
-) -> Result<Vec<Vec<Point3>>> {
+fn loop_points_by_piece(k: &Kernel, pieces: &[Surface], which_piece: &[usize], points: &[Point3], zone_tol: f64) -> Result<Vec<Vec<Point3>>> {
     let mut by_piece: Vec<Vec<Point3>> = vec![Vec::new(); pieces.len()];
     for &p in points {
         let mut nearest = f64::INFINITY;
@@ -1601,12 +1331,11 @@ fn loop_points_by_piece(
                 continue;
             }
             let domain = piece.natural_uv_domain_with_nurb(k)?;
-            let gap =
-                match piece.drop_point::<NoObject>(k, p, &domain, &DropPointOptions::default()) {
-                    Ok(dropped) => dropped.gap,
-                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                    Err(_) => continue,
-                };
+            let gap = match piece.drop_point::<NoObject>(k, p, &domain, &DropPointOptions::default()) {
+                Ok(dropped) => dropped.gap,
+                Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                Err(_) => continue,
+            };
             if gap <= zone_tol {
                 on = Some(ii);
                 break;
@@ -1614,10 +1343,7 @@ fn loop_points_by_piece(
             nearest = nearest.min(gap);
         }
         let Some(held) = on.and_then(|ii| by_piece.get_mut(ii)) else {
-            return Err(failure(TopologyFailure::LoopPointOffSurface {
-                at: [p.x, p.y, p.z],
-                gap: nearest,
-            }));
+            return Err(failure(TopologyFailure::LoopPointOffSurface { at: [p.x, p.y, p.z], gap: nearest }));
         };
         held.push(p);
     }
@@ -1629,8 +1355,7 @@ fn loop_points_by_piece(
 /// the loop's way. A curve that can't be reversed (an iso or composite curve) is kept as it
 /// is (#31814).
 fn forwards(k: &Kernel, input: &mut FaceCurvesInput) -> Result<()> {
-    let curves: Vec<Option<&mut Curve>> = match (input.uv_curves.as_mut(), input.curves_3d.as_mut())
-    {
+    let curves: Vec<Option<&mut Curve>> = match (input.uv_curves.as_mut(), input.curves_3d.as_mut()) {
         (Some(uv), _) => uv.iter_mut().map(Some).collect(),
         (None, Some(c3)) => c3.iter_mut().map(Option::as_mut).collect(),
         (None, None) => return Ok(()),
@@ -1656,9 +1381,7 @@ fn forwards(k: &Kernel, input: &mut FaceCurvesInput) -> Result<()> {
 /// `SmTol::MapTo1d(tol, param, curve)`: `tol` over the curve's first derivative at
 /// `param` (its `Evaluate` status ignored: a zero derivative then).
 fn map_curve_tol_to_1d(k: &Kernel, curve: &Curve, tol_3d: f64, param: f64) -> Result<f64> {
-    let deriv = ignored(curve.evaluate(k, param, 1, true, true))?
-        .and_then(|d| d.get(1).copied())
-        .unwrap_or(Vec3::new(0.0, 0.0, 0.0));
+    let deriv = ignored(curve.evaluate(k, param, 1, true, true))?.and_then(|d| d.get(1).copied()).unwrap_or(Vec3::new(0.0, 0.0, 0.0));
     Ok(tol::map_to_1d(tol_3d, deriv, &curve.natural_interval()))
 }
 
@@ -1667,8 +1390,8 @@ mod tests {
     use super::*;
     use crate::error::{SM_ERR, SM_ERR_NULL_POINTER};
     use crate::geom::attribute::AttributeStore;
-    use crate::math::det;
     use crate::math::Point2;
+    use crate::math::det;
     use crate::surface::plane::Plane;
 
     fn code(e: &SolidError) -> Option<i32> {
@@ -1676,35 +1399,21 @@ mod tests {
     }
 
     /// Runs `f` on a new B-rep (`new SmBrep()`) with an arena-only notification store.
-    fn with_brep<R>(
-        f: impl FnOnce(&mut Kernel, &mut Brep, &mut FaceBuildEnv<'_, '_>) -> R,
-    ) -> (R, Brep) {
+    fn with_brep<R>(f: impl FnOnce(&mut Kernel, &mut Brep, &mut FaceBuildEnv<'_, '_>) -> R) -> (R, Brep) {
         let mut k = Kernel::default();
         let mut b = p3::new_brep(&mut k, tol::USE_DEFAULT, tol::USE_DEFAULT).unwrap();
         let mut records = crate::topology::topology::NotifyRecords::new();
         let mut attributes = AttributeStore::default();
-        let mut env = NotifyEnv {
-            records: &mut records,
-            attributes: &mut attributes,
-            context: None,
-            key_of: &loopuse::notify_ref,
-        };
+        let mut env = NotifyEnv { records: &mut records, attributes: &mut attributes, context: None, key_of: &loopuse::notify_ref };
         let mut marks = Marks::default();
         let this_face = |f: FaceId| loopuse::notify_ref(EntityRef::Face(f));
-        let mut fenv = FaceBuildEnv {
-            env: &mut env,
-            marks: &mut marks,
-            this_face: &this_face,
-        };
+        let mut fenv = FaceBuildEnv { env: &mut env, marks: &mut marks, this_face: &this_face };
         let r = f(&mut k, &mut b, &mut fenv);
         (r, b)
     }
 
     fn plane() -> Surface {
-        Surface::from(Plane::from_normal(
-            Point3::new(0.0, 0.0, 0.0),
-            Vec3::new(0.0, 0.0, 1.0),
-        ))
+        Surface::from(Plane::from_normal(Point3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)))
     }
 
     fn unit_box() -> Extent2d {
@@ -1712,15 +1421,7 @@ mod tests {
     }
 
     fn line(a: [f64; 3], b: [f64; 3]) -> Curve {
-        Curve::from(
-            Line::create_line_segment(
-                3,
-                Point3::new(a[0], a[1], a[2]),
-                Point3::new(b[0], b[1], b[2]),
-                None,
-            )
-            .unwrap(),
-        )
+        Curve::from(Line::create_line_segment(3, Point3::new(a[0], a[1], a[2]), Point3::new(b[0], b[1], b[2]), None).unwrap())
     }
 
     #[test]
@@ -1732,37 +1433,20 @@ mod tests {
         with_brep(|k, b, fenv| {
             k.fixes.keep_exact_pcurves = true;
             let circle = |frame: Axis2Placement, start, end| {
-                BSplineCurve::create_circle_segment(
-                    3,
-                    &frame,
-                    2.0,
-                    start,
-                    end,
-                    NurbCircleParam::Quadratic,
-                )
-                .unwrap()
+                BSplineCurve::create_circle_segment(3, &frame, 2.0, start, end, NurbCircleParam::Quadratic).unwrap()
             };
-            let profile = circle(
-                Axis2Placement::new(Vec3::ZERO, Vec3::Y, Vec3::Z),
-                -270.0,
-                90.0,
-            );
+            let profile = circle(Axis2Placement::new(Vec3::ZERO, Vec3::Y, Vec3::Z), -270.0, 90.0);
             let path = circle(Axis2Placement::IDENTITY, -90.0, 0.0);
-            let (definition, net) =
-                ProceduralSweep::create_path_exact(&profile, &path, Vec3::Z).unwrap();
+            let (definition, net) = ProceduralSweep::create_path_exact(&profile, &path, Vec3::Z).unwrap();
             let domain = net.natural_uv_domain();
             let mut surface = Surface::from(net);
             surface.set_sweep_definition(definition);
-            let faces =
-                create_faces_from_surface(k, b, Some(surface), &domain, ContinuityType::G1, fenv)
-                    .unwrap();
+            let faces = create_faces_from_surface(k, b, Some(surface), &domain, ContinuityType::G1, fenv).unwrap();
             assert_eq!(faces.len(), 2);
             let mut area = 0.0;
             for face in faces {
                 let wall = face2::surface(b, face).unwrap().unwrap();
-                assert!(wall
-                    .assert_valid(k, None, 0, crate::geom::assert_array::ObjectKey(0))
-                    .unwrap());
+                assert!(wall.assert_valid(k, None, 0, crate::geom::assert_array::ObjectKey(0)).unwrap());
                 area += crate::mass::integrator::properties::face_area(k, b, face, 1e-6).unwrap();
             }
             let expected = 4.0 * det::powi(std::f64::consts::PI, 2);
@@ -1773,21 +1457,15 @@ mod tests {
 
     #[test]
     fn null_surfaces_and_curves_are_null_pointer_statuses() {
-        let (r, _) = with_brep(|k, b, fenv| {
-            create_face_in_region_from_surface(k, b, None, None, &unit_box(), fenv)
-        });
+        let (r, _) = with_brep(|k, b, fenv| create_face_in_region_from_surface(k, b, None, None, &unit_box(), fenv));
         let e = r.unwrap_err();
         assert_eq!(code(&e), Some(SM_ERR_NULL_POINTER));
         assert_eq!(e.topology_failure(), Some(&TopologyFailure::NoSurfaceGiven));
-        let (r, _) = with_brep(|k, b, fenv| {
-            create_faces_from_surface(k, b, None, &unit_box(), ContinuityType::C0, fenv)
-        });
+        let (r, _) = with_brep(|k, b, fenv| create_faces_from_surface(k, b, None, &unit_box(), ContinuityType::C0, fenv));
         let e = r.unwrap_err();
         assert_eq!(code(&e), Some(SM_ERR_NULL_POINTER));
         assert_eq!(e.topology_failure(), Some(&TopologyFailure::NoSurfaceGiven));
-        let (r, _) = with_brep(|k, b, fenv| {
-            create_faces_with_curves(k, b, None, &[4], None, &[], Some(plane()), fenv)
-        });
+        let (r, _) = with_brep(|k, b, fenv| create_faces_with_curves(k, b, None, &[4], None, &[], Some(plane()), fenv));
         let e = r.unwrap_err();
         assert_eq!(code(&e), Some(SM_ERR_NULL_POINTER));
         assert_eq!(e.topology_failure(), Some(&TopologyFailure::NoCurveGiven));
@@ -1804,51 +1482,29 @@ mod tests {
         )
         .unwrap();
         let dom = Extent2d::from_points(Point2::new(-0.5, 0.0), Point2::new(1.0, 1.0));
-        let (r, b) = with_brep(|k, b, fenv| {
-            create_face_in_region_from_surface(k, b, None, Some(Surface::from(bs)), &dom, fenv)
-        });
+        let (r, b) = with_brep(|k, b, fenv| create_face_in_region_from_surface(k, b, None, Some(Surface::from(bs)), &dom, fenv));
         let e = r.unwrap_err();
         assert_eq!(code(&e), Some(SM_ERR));
-        assert_eq!(
-            e.topology_failure(),
-            Some(&TopologyFailure::UvDomainOutsideSurface)
-        );
+        assert_eq!(e.topology_failure(), Some(&TopologyFailure::UvDomainOutsideSurface));
         assert!(!b.editing_enabled());
     }
 
     #[test]
     fn open_or_empty_curve_sets_make_no_plane() {
-        let open = vec![
-            line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
-            line([1.0, 0.0, 0.0], [1.0, 1.0, 0.0]),
-        ];
+        let open = vec![line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), line([1.0, 0.0, 0.0], [1.0, 1.0, 0.0])];
         for curves in [open, Vec::new()] {
-            let (r, _) = with_brep(|k, b, fenv| {
-                create_planar_face_with_3d_curves(k, b, None, &curves, 1e-6, fenv)
-            });
+            let (r, _) = with_brep(|k, b, fenv| create_planar_face_with_3d_curves(k, b, None, &curves, 1e-6, fenv));
             let e = r.unwrap_err();
             assert_eq!(code(&e), Some(SM_ERR));
             // the plane's failure is kept as the cause, and gives the class
             let cause = e.cause().expect("the plane's failure is the cause");
-            assert_eq!(
-                e.topology_failure(),
-                Some(&TopologyFailure::NoPlaneThroughCurves {
-                    class: cause.kind()
-                })
-            );
+            assert_eq!(e.topology_failure(), Some(&TopologyFailure::NoPlaneThroughCurves { class: cause.kind() }));
             assert_eq!(e.kind(), cause.kind());
-            let (r, _) = with_brep(|k, b, fenv| {
-                create_planar_faces_with_3d_curves(k, b, None, &curves, 1e-6, fenv)
-            });
+            let (r, _) = with_brep(|k, b, fenv| create_planar_faces_with_3d_curves(k, b, None, &curves, 1e-6, fenv));
             let e = r.unwrap_err();
             assert_eq!(code(&e), Some(SM_ERR));
             let cause = e.cause().expect("the plane's failure is the cause");
-            assert_eq!(
-                e.topology_failure(),
-                Some(&TopologyFailure::NoPlaneThroughCurves {
-                    class: cause.kind()
-                })
-            );
+            assert_eq!(e.topology_failure(), Some(&TopologyFailure::NoPlaneThroughCurves { class: cause.kind() }));
             assert_eq!(e.kind(), cause.kind());
         }
     }
@@ -1862,12 +1518,7 @@ mod tests {
         let unsupported = SolidError::topology("caught", TopologyFailure::NoEdgeToAimAt);
         assert_eq!(unsupported.kind(), ErrorKind::Unsupported);
         let e = plane_failed(unsupported.clone());
-        assert_eq!(
-            e.topology_failure(),
-            Some(&TopologyFailure::NoPlaneThroughCurves {
-                class: ErrorKind::Unsupported
-            })
-        );
+        assert_eq!(e.topology_failure(), Some(&TopologyFailure::NoPlaneThroughCurves { class: ErrorKind::Unsupported }));
         assert_eq!(e.kind(), ErrorKind::Unsupported);
         assert_eq!(code(&e), Some(SM_ERR));
         assert_eq!(e.cause(), Some(&unsupported));
@@ -1875,12 +1526,7 @@ mod tests {
         let invalid = SolidError::topology("caught", TopologyFailure::NotASheet);
         for caught in [unsupported, invalid] {
             let e = caused(|class| TopologyFailure::FaceNotMade { class })(caught.clone());
-            assert_eq!(
-                e.topology_failure(),
-                Some(&TopologyFailure::FaceNotMade {
-                    class: caught.kind()
-                })
-            );
+            assert_eq!(e.topology_failure(), Some(&TopologyFailure::FaceNotMade { class: caught.kind() }));
             assert_eq!(e.kind(), caught.kind(), "{caught:?}");
             assert_eq!(code(&e), Some(SM_ERR));
             assert_eq!(e.cause(), Some(&caught));
@@ -1923,18 +1569,10 @@ mod tests {
             let sides: Vec<Curve> = (0..4)
                 .map(|i| {
                     let (a, b) = (corners[i], corners[(i + 1) % 4]);
-                    Curve::from(Line::from_points(
-                        Point3::new(a[0], a[1], 0.0),
-                        Point3::new(b[0], b[1], 0.0),
-                        2,
-                    ))
+                    Curve::from(Line::from_points(Point3::new(a[0], a[1], 0.0), Point3::new(b[0], b[1], 0.0), 2))
                 })
                 .collect();
-            if reversed {
-                sides.into_iter().rev().collect()
-            } else {
-                sides
-            }
+            if reversed { sides.into_iter().rev().collect() } else { sides }
         };
         let cases = [
             ("full", vec![rect(0.0, 0.0, 1.0, 1.0, false)], 4),
@@ -1942,20 +1580,8 @@ mod tests {
             ("left", vec![rect(0.1, 0.1, 0.4, 0.9, false)], 2),
         ];
         for (name, loops, faces) in cases {
-            let orientations = loops
-                .iter()
-                .enumerate()
-                .flat_map(|(i, l)| {
-                    vec![
-                        if i == 0 {
-                            OrientType::Same
-                        } else {
-                            OrientType::Opposite
-                        };
-                        l.len()
-                    ]
-                })
-                .collect();
+            let orientations =
+                loops.iter().enumerate().flat_map(|(i, l)| vec![if i == 0 { OrientType::Same } else { OrientType::Opposite }; l.len()]).collect();
             let input = FaceCurvesInput {
                 loops: loops.iter().map(Vec::len).collect(),
                 curves_3d: None,
@@ -1963,34 +1589,14 @@ mod tests {
                 orientations,
                 loop_points: Vec::new(),
             };
-            let (made, mut b) = with_brep(|k, b, fenv| {
-                make_faces_with_curves(
-                    k,
-                    b,
-                    None,
-                    input,
-                    surface(),
-                    &unit_box(),
-                    OrientType::Same,
-                    fenv,
-                )
-            });
+            let (made, mut b) = with_brep(|k, b, fenv| make_faces_with_curves(k, b, None, input, surface(), &unit_box(), OrientType::Same, fenv));
             let made = made.unwrap();
-            assert_eq!(
-                made.faces.len(),
-                faces,
-                "{name}: a face per piece the loops cover"
-            );
+            assert_eq!(made.faces.len(), faces, "{name}: a face per piece the loops cover");
             let mut k = Kernel::default();
             for &f in &made.faces {
                 let s = b.face(f).unwrap().surface.clone().unwrap();
-                let (u, v) = s
-                    .find_knots_by_max_continuity(&k, ContinuityType::C0, false)
-                    .unwrap();
-                assert!(
-                    u.is_empty() && v.is_empty(),
-                    "{name}: face {f:?} keeps a crease: u {u:?}, v {v:?}"
-                );
+                let (u, v) = s.find_knots_by_max_continuity(&k, ContinuityType::C0, false).unwrap();
+                assert!(u.is_empty() && v.is_empty(), "{name}: face {f:?} keeps a crease: u {u:?}, v {v:?}");
             }
             let sound = crate::topology::brep::validation::soundness(&mut k, &mut b).unwrap();
             assert!(sound.check.is_valid(), "{name}: {:?}", sound.check);
@@ -2036,11 +1642,7 @@ mod tests {
             (0..4)
                 .map(|i| {
                     let (a, b) = (corners[i], corners[(i + 1) % 4]);
-                    Curve::from(Line::from_points(
-                        Point3::new(a[0], a[1], 0.0),
-                        Point3::new(b[0], b[1], 0.0),
-                        2,
-                    ))
+                    Curve::from(Line::from_points(Point3::new(a[0], a[1], 0.0), Point3::new(b[0], b[1], 0.0), 2))
                 })
                 .collect()
         };
@@ -2052,24 +1654,9 @@ mod tests {
             loop_points: vec![point],
         };
         let make = |s: Surface, point: Point3, across: (f64, f64)| {
-            with_brep(|k, b, fenv| {
-                make_faces_with_curves(
-                    k,
-                    b,
-                    None,
-                    input(point, across),
-                    s,
-                    &unit_box(),
-                    OrientType::Same,
-                    fenv,
-                )
-            })
+            with_brep(|k, b, fenv| make_faces_with_curves(k, b, None, input(point, across), s, &unit_box(), OrientType::Same, fenv))
         };
-        let surfaces = [
-            ("crease_u", (&creased, &plain)),
-            ("crease_v", (&plain, &creased)),
-            ("crease_uv", (&creased, &creased)),
-        ];
+        let surfaces = [("crease_u", (&creased, &plain)), ("crease_v", (&plain, &creased)), ("crease_uv", (&creased, &creased))];
         for (name, (u_knots, v_knots)) in surfaces {
             for uv in [[0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]] {
                 let k = Kernel::default();
@@ -2086,17 +1673,10 @@ mod tests {
                         det::hypot(det::hypot(q.x - p.x, q.y - p.y), q.z - p.z)
                     })
                     .fold(f64::INFINITY, f64::min);
-                assert!(
-                    nearest <= 1e-12,
-                    "{name} at {uv:?}: the point's vertex is {nearest} off"
-                );
+                assert!(nearest <= 1e-12, "{name} at {uv:?}: the point's vertex is {nearest} off");
                 let mut k = Kernel::default();
                 let sound = crate::topology::brep::validation::soundness(&mut k, &mut b).unwrap();
-                assert!(
-                    sound.check.is_valid(),
-                    "{name} at {uv:?}: {:?}",
-                    sound.check
-                );
+                assert!(sound.check.is_valid(), "{name} at {uv:?}: {:?}", sound.check);
             }
         }
 
@@ -2109,14 +1689,8 @@ mod tests {
         let e = made.unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidInput, "{e}");
         let text = e.to_string();
-        assert!(
-            text.contains("lies on no piece of the creased surface that bounds a face"),
-            "{text}"
-        );
-        assert!(
-            text.contains(&format!("({}, {}, {})", p.x, p.y, p.z)),
-            "{text}"
-        );
+        assert!(text.contains("lies on no piece of the creased surface that bounds a face"), "{text}");
+        assert!(text.contains(&format!("({}, {}, {})", p.x, p.y, p.z)), "{text}");
 
         // the loop on one quarter of the surface creased both ways, the point on the quarter
         // beside it across the V crease, which no loop is on: refused, not a face left out
@@ -2136,17 +1710,13 @@ mod tests {
             line([0.0, 1.0, 0.0], [0.0, 0.0, 0.0]),
         ];
         // the wire edges are made; the face itself stops in MakeFaceTopology
-        let (r, b) = with_brep(|k, b, fenv| {
-            create_planar_face_with_3d_curves(k, b, None, &square, 1e-6, fenv)
-        });
+        let (r, b) = with_brep(|k, b, fenv| create_planar_face_with_3d_curves(k, b, None, &square, 1e-6, fenv));
         match r {
             Ok(face) => assert!(face.is_some()),
             Err(e) => assert!(e.is_unported(), "{e}"),
         }
         assert!(!b.editing_enabled());
-        let (r, b) = with_brep(|k, b, fenv| {
-            create_face_in_region_from_surface(k, b, None, Some(plane()), &unit_box(), fenv)
-        });
+        let (r, b) = with_brep(|k, b, fenv| create_face_in_region_from_surface(k, b, None, Some(plane()), &unit_box(), fenv));
         match r {
             Ok(m) => assert_eq!(b.face(m.face).unwrap().rectangular_trim, 1),
             Err(e) => assert!(e.is_unported(), "{e}"),
@@ -2172,29 +1742,11 @@ mod tests {
                     .collect()
             })
             .collect();
-        let nl = NlSurface::new(
-            net,
-            1,
-            1,
-            vec![0.0, 0.0, 0.5, 1.0, 1.0],
-            vec![0.0, 0.0, 1.0, 1.0],
-        )
-        .unwrap();
+        let nl = NlSurface::new(net, 1, 1, vec![0.0, 0.0, 0.5, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]).unwrap();
         let roof = Surface::from(BSplineSurface::from_nurb(nl, false));
-        let uv_line = |a: [f64; 2], b: [f64; 2]| {
-            Curve::from(Line::from_points(
-                Point3::new(a[0], a[1], 0.0),
-                Point3::new(b[0], b[1], 0.0),
-                2,
-            ))
-        };
+        let uv_line = |a: [f64; 2], b: [f64; 2]| Curve::from(Line::from_points(Point3::new(a[0], a[1], 0.0), Point3::new(b[0], b[1], 0.0), 2));
         let rect = |[u0, v0, u1, v1]: [f64; 4]| {
-            vec![
-                uv_line([u0, v0], [u1, v0]),
-                uv_line([u1, v0], [u1, v1]),
-                uv_line([u1, v1], [u0, v1]),
-                uv_line([u0, v1], [u0, v0]),
-            ]
+            vec![uv_line([u0, v0], [u1, v0]), uv_line([u1, v0], [u1, v1]), uv_line([u1, v1], [u0, v1]), uv_line([u0, v1], [u0, v0])]
         };
         let mut uv_curves = rect([0.05, 0.05, 0.95, 0.95]);
         let mut orientations = vec![OrientType::Same; 4];
@@ -2203,33 +1755,12 @@ mod tests {
             uv_curves.extend(rect(hole).into_iter().rev());
             orientations.extend([OrientType::Opposite; 4]);
         }
-        let input = FaceCurvesInput {
-            loops: vec![4; 1 + holes.len()],
-            curves_3d: None,
-            uv_curves: Some(uv_curves),
-            orientations,
-            loop_points: Vec::new(),
-        };
+        let input =
+            FaceCurvesInput { loops: vec![4; 1 + holes.len()], curves_3d: None, uv_curves: Some(uv_curves), orientations, loop_points: Vec::new() };
         let (made, _) = with_brep(|k, b, fenv| {
-            let made = make_faces_with_curves(
-                k,
-                b,
-                None,
-                input,
-                roof,
-                &unit_box(),
-                OrientType::Same,
-                fenv,
-            )
-            .unwrap();
-            let areas: Vec<f64> = made
-                .faces
-                .iter()
-                .map(|&f| crate::mass::integrator::properties::face_area(k, b, f, 1e-10).unwrap())
-                .collect();
-            let check = crate::topology::brep::validation::soundness(k, b)
-                .unwrap()
-                .check;
+            let made = make_faces_with_curves(k, b, None, input, roof, &unit_box(), OrientType::Same, fenv).unwrap();
+            let areas: Vec<f64> = made.faces.iter().map(|&f| crate::mass::integrator::properties::face_area(k, b, f, 1e-10).unwrap()).collect();
+            let check = crate::topology::brep::validation::soundness(k, b).unwrap().check;
             let failures: Vec<String> = check.failures().map(|f| f.name.to_string()).collect();
             (areas, failures)
         });
@@ -2258,8 +1789,7 @@ mod tests {
     /// `(0.45 * 0.9 - 0.2 * 0.2 - 0.2 * 0.25) * sqrt(1 + 0.4^2)`.
     #[test]
     fn two_holes_across_a_crease_leave_half_of_each_in_each_face() {
-        let (areas, failures) =
-            roof_faces_with_holes(&[[0.3, 0.15, 0.7, 0.35], [0.3, 0.6, 0.7, 0.85]]);
+        let (areas, failures) = roof_faces_with_holes(&[[0.3, 0.15, 0.7, 0.35], [0.3, 0.6, 0.7, 0.85]]);
         assert_eq!(areas.len(), 2, "{areas:?}");
         assert!(failures.is_empty(), "{failures:?}");
         let half = (0.45 * 0.9 - 0.2 * 0.2 - 0.2 * 0.25) * 1.16_f64.sqrt();

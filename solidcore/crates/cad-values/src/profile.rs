@@ -69,27 +69,11 @@ impl Loop2 {
     }
     /// Full circle as one arc starting (and ending) at angle `start`, counter-clockwise.
     pub fn circle_from(center: Vec2, radius: f64, start: f64) -> Loop2 {
-        Loop2 {
-            segs: vec![Seg2::Arc {
-                center,
-                radius,
-                start,
-                sweep: TAU,
-            }],
-        }
+        Loop2 { segs: vec![Seg2::Arc { center, radius, start, sweep: TAU }] }
     }
     pub fn polygon(pts: &[Vec2]) -> Loop2 {
         let n = pts.len();
-        Loop2 {
-            segs: (0..n)
-                .filter_map(|i| {
-                    Some(Seg2::Line {
-                        a: *pts.get(i)?,
-                        b: *pts.get((i + 1) % n)?,
-                    })
-                })
-                .collect(),
-        }
+        Loop2 { segs: (0..n).filter_map(|i| Some(Seg2::Line { a: *pts.get(i)?, b: *pts.get((i + 1) % n)? })).collect() }
     }
 }
 

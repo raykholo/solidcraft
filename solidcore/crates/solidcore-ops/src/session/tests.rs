@@ -19,17 +19,11 @@ fn a_panic_is_an_error_and_the_kernel_is_fresh_after() {
     all_fixes();
     assert!(!in_call());
     let r: Result<()> = run("test", |_| panic!("boom"));
-    assert!(
-        matches!(r, Err(Error::Internal(ref m)) if m.contains("boom")),
-        "{r:?}"
-    );
+    assert!(matches!(r, Err(Error::Internal(ref m)) if m.contains("boom")), "{r:?}");
     assert!(matches!(crash_test(), Err(Error::Internal(ref m)) if m.contains("crash test")));
     assert!(make_box([0.0; 3], [1.0; 3]).is_ok());
     assert!(!in_call());
-    let inside = run("inside", |_| {
-        Ok(in_call() && current_call().as_deref() == Some("inside"))
-    })
-    .unwrap();
+    let inside = run("inside", |_| Ok(in_call() && current_call().as_deref() == Some("inside"))).unwrap();
     assert!(inside);
 }
 
@@ -37,41 +31,25 @@ fn a_panic_is_an_error_and_the_kernel_is_fresh_after() {
 /// tolerance it changed is the default again) and its fixes are the application's.
 #[test]
 fn the_kernel_after_a_panic_is_configured_as_before() {
-    in_own_process(
-        "session::tests::the_kernel_after_a_panic_is_configured_as_before",
-        || {
-            all_fixes();
-            let r: Result<()> = run("panics part way", |k| {
-                k.tolerances.zone_tol_3d = 7.0;
-                k.upstream_ub_passed.push("marker");
-                panic!("part way")
-            });
-            assert!(matches!(r, Err(Error::Internal(_))));
-            let default_zone = solidcore::Tolerances::default().zone_tol_3d;
-            let after = run("after", |k| {
-                Ok(Some((
-                    k.tolerances.zone_tol_3d,
-                    k.upstream_ub_passed.is_empty(),
-                    k.fixes == UpstreamFixes::all(),
-                )))
-            })
-            .unwrap();
-            assert_eq!(after, Some((default_zone, true, true)));
-        },
-    );
+    in_own_process("session::tests::the_kernel_after_a_panic_is_configured_as_before", || {
+        all_fixes();
+        let r: Result<()> = run("panics part way", |k| {
+            k.tolerances.zone_tol_3d = 7.0;
+            k.upstream_ub_passed.push("marker");
+            panic!("part way")
+        });
+        assert!(matches!(r, Err(Error::Internal(_))));
+        let default_zone = solidcore::Tolerances::default().zone_tol_3d;
+        let after = run("after", |k| Ok(Some((k.tolerances.zone_tol_3d, k.upstream_ub_passed.is_empty(), k.fixes == UpstreamFixes::all())))).unwrap();
+        assert_eq!(after, Some((default_zone, true, true)));
+    });
 }
 
 /// Seven sample points of a face of a 1 x 2 x 3 box made on `k`: what a call's random draws
 /// decide (each point's place across the face is dithered by one draw).
 fn sampled(k: &mut Kernel) -> solidcore::Result<Vec<[f64; 2]>> {
     use solidcore::math::Point3;
-    let mut b = solidcore::primitive::api_primitives::create_box(
-        k,
-        Point3::new(0.0, 0.0, 0.0),
-        1.0,
-        2.0,
-        3.0,
-    )?;
+    let mut b = solidcore::primitive::api_primitives::create_box(k, Point3::new(0.0, 0.0, 0.0), 1.0, 2.0, 3.0)?;
     let f = solidcore::topology::brep::faces(&b, None)?[0];
     let points = solidcore::topology::face::p2::points_in_face(k, &mut b, f, 7)?;
     Ok(points.uv.iter().map(|uv| [uv.x, uv.y]).collect())
@@ -123,13 +101,7 @@ fn a_kernel_failure_leaves_its_own_words_to_take() {
     let kernel = SolidError::invalid_input("the routine", "what was wrong");
     let words = kernel.to_string();
     let r: Result<()> = run("fails", move |_| Err(kernel));
-    assert_eq!(
-        r,
-        Err(Error::Refused {
-            operation: "the routine",
-            reason: "what was wrong"
-        })
-    );
+    assert_eq!(r, Err(Error::Refused { operation: "the routine", reason: "what was wrong" }));
     assert_eq!(take_failure_detail(), Some(words));
     assert_eq!(take_failure_detail(), None, "taken once");
     run("ends well", |_| Ok(())).unwrap();
@@ -172,9 +144,7 @@ fn a_bare_status_typed_inside_a_call_leaves_the_words_it_kept() {
     assert_eq!(take_failure_detail(), None);
 
     // not kept: the bare status alone, as before
-    let r: Result<Result<()>> = run("bare", |_| {
-        Ok(Err(status(SolidError::sm_err("the routine"))))
-    });
+    let r: Result<Result<()>> = run("bare", |_| Ok(Err(status(SolidError::sm_err("the routine")))));
     assert!(r.unwrap().unwrap_err().is_generic_kernel_failure());
     assert_eq!(take_failure_detail(), None);
 }
@@ -185,24 +155,15 @@ fn a_bare_status_typed_inside_a_call_leaves_the_words_it_kept() {
 fn a_kernel_failure_leaves_its_code_to_take() {
     all_fixes();
     let _ = take_failure_code();
-    let r: Result<()> = run("fails", |_| {
-        Err(SolidError::invalid_input("the routine", "what was wrong"))
-    });
+    let r: Result<()> = run("fails", |_| Err(SolidError::invalid_input("the routine", "what was wrong")));
     assert!(r.is_err());
-    let code = FailureCode {
-        call: "fails",
-        kind: solidcore::error::ErrorKind::InvalidInput.code(),
-        operation: "the routine",
-        class: ErrorClass::Unclassed,
-    };
+    let code =
+        FailureCode { call: "fails", kind: solidcore::error::ErrorKind::InvalidInput.code(), operation: "the routine", class: ErrorClass::Unclassed };
     assert_eq!(take_failure_code(), Some(code));
     assert_eq!(take_failure_code(), None, "taken once");
     run("ends well", |_| Ok(())).unwrap();
     assert_eq!(take_failure_code(), None);
-    assert_eq!(
-        code.to_string(),
-        format!("fails · {} · the routine", code.kind)
-    );
+    assert_eq!(code.to_string(), format!("fails · {} · the routine", code.kind));
 }
 
 /// A refusal a call's answer carries keeps the code of the kernel error it is, as ops typed
@@ -213,9 +174,7 @@ fn a_kernel_failure_leaves_its_code_to_take() {
 fn a_refusal_keeps_the_kernel_code_it_came_from() {
     all_fixes();
     let _ = take_failure_code();
-    let r: Result<Result<()>> = run("refuses", |_| {
-        Ok(Err(status(SolidError::invalid_input("the routine", "no"))))
-    });
+    let r: Result<Result<()>> = run("refuses", |_| Ok(Err(status(SolidError::invalid_input("the routine", "no")))));
     assert!(matches!(r, Ok(Err(Error::Refused { .. }))));
     assert_eq!(
         take_failure_code(),
@@ -234,36 +193,19 @@ fn a_refusal_keeps_the_kernel_code_it_came_from() {
     assert_eq!(r, Ok(Err(Error::NoEffect)));
     assert_eq!(
         take_failure_code(),
-        Some(FailureCode {
-            call: "refuses itself",
-            kind: FailureCode::OPS,
-            operation: "NoEffect",
-            class: ErrorClass::Unclassed,
-        })
+        Some(FailureCode { call: "refuses itself", kind: FailureCode::OPS, operation: "NoEffect", class: ErrorClass::Unclassed })
     );
-    let r: Result<Result<()>> = run("refuses mesh", |_| {
-        Ok(Err(Error::Mesh("uncertified fitted profile".into())))
-    });
+    let r: Result<Result<()>> = run("refuses mesh", |_| Ok(Err(Error::Mesh("uncertified fitted profile".into()))));
     assert_eq!(r, Ok(Err(Error::Mesh("uncertified fitted profile".into()))));
     assert_eq!(
         take_failure_code(),
-        Some(FailureCode {
-            call: "refuses mesh",
-            kind: FailureCode::OPS,
-            operation: "Mesh",
-            class: ErrorClass::Unclassed,
-        })
+        Some(FailureCode { call: "refuses mesh", kind: FailureCode::OPS, operation: "Mesh", class: ErrorClass::Unclassed })
     );
     let r: Result<()> = run("panics", |_| panic!("on purpose"));
     assert!(matches!(r, Err(Error::Internal(_))));
     assert_eq!(
         take_failure_code(),
-        Some(FailureCode {
-            call: "panics",
-            kind: FailureCode::OPS,
-            operation: "Internal",
-            class: ErrorClass::Unclassed,
-        })
+        Some(FailureCode { call: "panics", kind: FailureCode::OPS, operation: "Internal", class: ErrorClass::Unclassed })
     );
     let token = CancelToken::new();
     token.cancel();
@@ -284,52 +226,24 @@ fn a_failure_code_carries_the_kernels_class_of_its_error() {
 
     all_fixes();
     let _ = take_failure_code();
-    let refusal = || {
-        Failure::new(
-            "test::blend",
-            BlendFailure::NoRoom(NoRoomReason::BallDoesNotFit),
-        )
-        .into_error()
-    };
+    let refusal = || Failure::new("test::blend", BlendFailure::NoRoom(NoRoomReason::BallDoesNotFit)).into_error();
     let defect = || Failure::new("test::blend", BlendFailure::StageFailed).into_error();
-    let over = |cause: SolidError| {
-        Failure::new("test::stage", Reason::Failed("a stage failed"))
-            .caused_by(cause)
-            .into_error()
-    };
+    let over = |cause: SolidError| Failure::new("test::stage", Reason::Failed("a stage failed")).caused_by(cause).into_error();
     let failing: Vec<(SolidError, ErrorClass)> = vec![
         (refusal(), ErrorClass::Refusal),
         (over(refusal()), ErrorClass::Refusal),
         (defect(), ErrorClass::Defect),
-        (
-            SolidError::unported("test::callee", "test.unit"),
-            ErrorClass::PortFailure,
-        ),
-        (
-            SolidError::port_invariant("test::invariant", "broken"),
-            ErrorClass::PortFailure,
-        ),
+        (SolidError::unported("test::callee", "test.unit"), ErrorClass::PortFailure),
+        (SolidError::port_invariant("test::invariant", "broken"), ErrorClass::PortFailure),
         (SolidError::sm_err("test::status"), ErrorClass::Unclassed),
-        (
-            SolidError::invalid_input("test::input", "bad"),
-            ErrorClass::Unclassed,
-        ),
+        (SolidError::invalid_input("test::input", "bad"), ErrorClass::Unclassed),
     ];
     for (e, class) in failing {
         let (kind, operation) = (e.kind().code(), e.operation());
         let r: Result<()> = run("fails", |_| Err(e.clone()));
         assert!(r.is_err(), "{e:?}");
         let code = take_failure_code();
-        assert_eq!(
-            code,
-            Some(FailureCode {
-                call: "fails",
-                kind,
-                operation,
-                class
-            }),
-            "{e:?}"
-        );
+        assert_eq!(code, Some(FailureCode { call: "fails", kind, operation, class }), "{e:?}");
         // the same error, as ops typed it, refused in the call's answer
         let r: Result<Result<()>> = run("refuses", |_| Ok(Err(status(e.clone()))));
         assert!(matches!(r, Ok(Err(_))), "{e:?}");
@@ -337,10 +251,7 @@ fn a_failure_code_carries_the_kernels_class_of_its_error() {
     }
     let r: Result<Result<()>> = run("refuses itself", |_| Ok(Err(Error::NoEffect)));
     assert_eq!(r, Ok(Err(Error::NoEffect)));
-    assert_eq!(
-        take_failure_code().map(|c| c.class),
-        Some(ErrorClass::Unclassed)
-    );
+    assert_eq!(take_failure_code().map(|c| c.class), Some(ErrorClass::Unclassed));
 }
 
 /// An attempt a call tries and gives up after its refusal was noted puts the note back: the
@@ -353,24 +264,12 @@ fn a_given_up_attempt_leaves_the_refusals_code() {
         let refusal = status(SolidError::invalid_input("the first pass", "no"));
         let note = note();
         // the attempt notes its own kernel error, of the same variant, and is given up
-        drop(status(SolidError::invalid_input(
-            "the attempt",
-            "no either",
-        )));
+        drop(status(SolidError::invalid_input("the attempt", "no either")));
         note_back(note);
         Ok(Err(refusal))
     });
-    assert!(matches!(
-        r,
-        Ok(Err(Error::Refused {
-            operation: "the first pass",
-            ..
-        }))
-    ));
-    assert_eq!(
-        take_failure_code().map(|c| c.operation),
-        Some("the first pass")
-    );
+    assert!(matches!(r, Ok(Err(Error::Refused { operation: "the first pass", .. }))));
+    assert_eq!(take_failure_code().map(|c| c.operation), Some("the first pass"));
 }
 
 /// A panicking failure callback loses nothing of the call's result.
@@ -380,17 +279,9 @@ fn a_panicking_hook_keeps_the_calls_result() {
     all_fixes();
     set_failure_hook(Some(Arc::new(|_: &Failure<'_>| panic!("the hook panics"))));
     let b = make_box([0.0; 3], [1.0; 3]).unwrap();
-    let r: Result<()> = with_body("refused", &b, |_, _| {
-        Err(SolidError::invalid_input("test", "refused"))
-    });
+    let r: Result<()> = with_body("refused", &b, |_, _| Err(SolidError::invalid_input("test", "refused")));
     set_failure_hook(None);
-    assert_eq!(
-        r,
-        Err(Error::Refused {
-            operation: "test",
-            reason: "refused"
-        })
-    );
+    assert_eq!(r, Err(Error::Refused { operation: "test", reason: "refused" }));
     assert_eq!(b.counts().unwrap(), [6, 12, 8]);
 }
 
@@ -407,9 +298,7 @@ fn reentry_is_refused() {
             s.lock().unwrap().push(make_box([0.0; 3], [1.0; 3]));
         }
     })));
-    let r: Result<()> = run("refused for reentry", |_| {
-        Err(SolidError::invalid_input("test", "refused"))
-    });
+    let r: Result<()> = run("refused for reentry", |_| Err(SolidError::invalid_input("test", "refused")));
     set_failure_hook(None);
     assert!(r.is_err());
     let seen = seen.lock().unwrap();
@@ -429,68 +318,48 @@ fn a_read_only_panic_leaves_the_body_usable() {
     let r: Result<()> = measure_body("measures and panics", &b, |_, _| panic!("measure"));
     assert!(matches!(r, Err(Error::Internal(_))));
     let bytes = b.to_smb(false).unwrap();
-    assert_eq!(
-        Body::from_smb(bytes, false).unwrap().counts().unwrap(),
-        [6, 12, 8]
-    );
+    assert_eq!(Body::from_smb(bytes, false).unwrap().counts().unwrap(), [6, 12, 8]);
 }
 
 /// A failed call hands its name, its reason and its inputs as `.smb` bytes to the callback; a
 /// body whose edit panicked is put back first, so it is written as it came in, and stays usable.
 #[test]
 fn a_failed_call_reaches_the_hook_with_its_consistent_inputs() {
-    in_own_process(
-        "session::tests::a_failed_call_reaches_the_hook_with_its_consistent_inputs",
-        || {
-            type Seen = Vec<(
-                String,
-                String,
-                Vec<(&'static str, std::result::Result<Vec<u8>, String>)>,
-            )>;
-            let _turn = HOOKED.lock().unwrap_or_else(PoisonError::into_inner);
-            all_fixes();
-            let seen: Arc<Mutex<Seen>> = Arc::default();
-            let s = Arc::clone(&seen);
-            set_failure_hook(Some(Arc::new(move |f: &Failure<'_>| {
-                if f.call.starts_with("on purpose") {
-                    s.lock()
-                        .unwrap()
-                        .push((f.call.to_owned(), f.why.to_owned(), f.inputs.clone()));
-                }
-            })));
-            let b = make_box([0.0; 3], [1.0; 3]).unwrap();
-            let r: Result<()> = with_body("on purpose: refused", &b, |_, _| {
-                Err(SolidError::invalid_input("test", "refused"))
-            });
-            assert_eq!(
-                r,
-                Err(Error::Refused {
-                    operation: "test",
-                    reason: "refused"
-                })
-            );
-            let edited = make_box([0.0; 3], [1.0; 3]).unwrap();
-            let r: Result<()> = with_body("on purpose: panics editing", &edited, |_, br| {
-                let v = br.vertex_list()[0];
-                br.vertex_mut(v)?.point = solidcore::Vec3::new(9.0, 9.0, 9.0);
-                panic!("half way")
-            });
-            set_failure_hook(None);
-            assert!(matches!(r, Err(Error::Internal(_))));
-            assert_eq!(edited.counts().unwrap(), [6, 12, 8]);
-            let seen = seen.lock().unwrap();
-            assert_eq!(seen.len(), 2);
-            let (call, why, inputs) = &seen[0];
-            assert_eq!(call, "on purpose: refused");
-            assert!(why.contains("test: refused"), "{why}");
-            assert_eq!(inputs[0].0, "brep");
-            let back = Body::from_smb(inputs[0].1.clone().unwrap(), false).unwrap();
-            assert_eq!(back.counts().unwrap(), [6, 12, 8]);
-            let unedited = make_box([0.0; 3], [1.0; 3]).unwrap().to_smb(false).unwrap();
-            assert_eq!(seen[1].2[0].1.as_ref().unwrap(), &unedited);
-            assert_eq!(edited.to_smb(false).unwrap(), unedited);
-        },
-    );
+    in_own_process("session::tests::a_failed_call_reaches_the_hook_with_its_consistent_inputs", || {
+        type Seen = Vec<(String, String, Vec<(&'static str, std::result::Result<Vec<u8>, String>)>)>;
+        let _turn = HOOKED.lock().unwrap_or_else(PoisonError::into_inner);
+        all_fixes();
+        let seen: Arc<Mutex<Seen>> = Arc::default();
+        let s = Arc::clone(&seen);
+        set_failure_hook(Some(Arc::new(move |f: &Failure<'_>| {
+            if f.call.starts_with("on purpose") {
+                s.lock().unwrap().push((f.call.to_owned(), f.why.to_owned(), f.inputs.clone()));
+            }
+        })));
+        let b = make_box([0.0; 3], [1.0; 3]).unwrap();
+        let r: Result<()> = with_body("on purpose: refused", &b, |_, _| Err(SolidError::invalid_input("test", "refused")));
+        assert_eq!(r, Err(Error::Refused { operation: "test", reason: "refused" }));
+        let edited = make_box([0.0; 3], [1.0; 3]).unwrap();
+        let r: Result<()> = with_body("on purpose: panics editing", &edited, |_, br| {
+            let v = br.vertex_list()[0];
+            br.vertex_mut(v)?.point = solidcore::Vec3::new(9.0, 9.0, 9.0);
+            panic!("half way")
+        });
+        set_failure_hook(None);
+        assert!(matches!(r, Err(Error::Internal(_))));
+        assert_eq!(edited.counts().unwrap(), [6, 12, 8]);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        let (call, why, inputs) = &seen[0];
+        assert_eq!(call, "on purpose: refused");
+        assert!(why.contains("test: refused"), "{why}");
+        assert_eq!(inputs[0].0, "brep");
+        let back = Body::from_smb(inputs[0].1.clone().unwrap(), false).unwrap();
+        assert_eq!(back.counts().unwrap(), [6, 12, 8]);
+        let unedited = make_box([0.0; 3], [1.0; 3]).unwrap().to_smb(false).unwrap();
+        assert_eq!(seen[1].2[0].1.as_ref().unwrap(), &unedited);
+        assert_eq!(edited.to_smb(false).unwrap(), unedited);
+    });
 }
 
 type Written = Vec<std::result::Result<Vec<u8>, String>>;
@@ -504,9 +373,7 @@ fn a_consuming_call_reports_its_operands_as_they_came() {
     let s = Arc::clone(&seen);
     set_failure_hook(Some(Arc::new(move |f: &Failure<'_>| {
         if f.call == "on purpose: consumes" {
-            s.lock()
-                .unwrap()
-                .extend(f.inputs.iter().map(|(_, b)| b.clone()));
+            s.lock().unwrap().extend(f.inputs.iter().map(|(_, b)| b.clone()));
         }
     })));
     let b = make_box([0.0; 3], [1.0; 3]).unwrap();
@@ -530,40 +397,37 @@ fn a_consuming_call_reports_its_operands_as_they_came() {
 /// takes it (which shows the check below looks where a kernel would be).
 #[test]
 fn a_kernel_that_panicked_is_never_handed_to_another_call() {
-    in_own_process(
-        "session::tests::a_kernel_that_panicked_is_never_handed_to_another_call",
-        || {
-            const MARK: &str = "pool marker";
-            all_fixes();
-            let marked = |k: &Kernel| k.upstream_ub_passed.contains(&MARK);
-            let idle_marked = || IDLE.lock().unwrap().iter().filter(|k| marked(k)).count();
+    in_own_process("session::tests::a_kernel_that_panicked_is_never_handed_to_another_call", || {
+        const MARK: &str = "pool marker";
+        all_fixes();
+        let marked = |k: &Kernel| k.upstream_ub_passed.contains(&MARK);
+        let idle_marked = || IDLE.lock().unwrap().iter().filter(|k| marked(k)).count();
 
-            run("marks and finishes", |k| {
-                k.upstream_ub_passed.push(MARK);
-                Ok(())
-            })
-            .unwrap();
-            assert_eq!(idle_marked(), 1, "a finished call's kernel is idle again");
-            assert!(run("takes it", |k| Ok(marked(k))).unwrap());
-            run("clears the mark", |k| {
-                k.upstream_ub_passed.retain(|m| *m != MARK);
-                Ok(())
-            })
-            .unwrap();
-            assert_eq!(idle_marked(), 0);
+        run("marks and finishes", |k| {
+            k.upstream_ub_passed.push(MARK);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(idle_marked(), 1, "a finished call's kernel is idle again");
+        assert!(run("takes it", |k| Ok(marked(k))).unwrap());
+        run("clears the mark", |k| {
+            k.upstream_ub_passed.retain(|m| *m != MARK);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(idle_marked(), 0);
 
-            let r: Result<()> = run("marks and panics", |k| {
-                k.upstream_ub_passed.push(MARK);
-                panic!("part way")
-            });
-            assert!(matches!(r, Err(Error::Internal(_))), "{r:?}");
-            assert_eq!(idle_marked(), 0, "the kernel that panicked is not idle");
-            for _ in 0..4 {
-                assert!(!run("after", |k| Ok(marked(k))).unwrap());
-            }
-            assert_eq!(idle_marked(), 0);
-        },
-    );
+        let r: Result<()> = run("marks and panics", |k| {
+            k.upstream_ub_passed.push(MARK);
+            panic!("part way")
+        });
+        assert!(matches!(r, Err(Error::Internal(_))), "{r:?}");
+        assert_eq!(idle_marked(), 0, "the kernel that panicked is not idle");
+        for _ in 0..4 {
+            assert!(!run("after", |k| Ok(marked(k))).unwrap());
+        }
+        assert_eq!(idle_marked(), 0);
+    });
 }
 
 fn in_own_process(test: &str, f: impl FnOnce()) {
@@ -579,15 +443,8 @@ fn in_own_process(test: &str, f: impl FnOnce()) {
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success(),
-        "{test}: {}\n{stdout}\n{stderr}",
-        output.status
-    );
-    assert!(
-        stdout.contains("1 passed"),
-        "child must execute the selected test: {stdout}"
-    );
+    assert!(output.status.success(), "{test}: {}\n{stdout}\n{stderr}", output.status);
+    assert!(stdout.contains("1 passed"), "child must execute the selected test: {stdout}");
 }
 
 /// Two threads with different fixes run alternating calls on the one kernel, each with its own
@@ -637,10 +494,7 @@ fn a_threads_fixes_do_not_reach_other_threads() {
     .join()
     .unwrap();
     assert_eq!(FIXES.lock().unwrap().unwrap_or_default(), process);
-    let beside_is_the_process =
-        std::thread::spawn(move || run("reads its fixes", |k| Ok(k.fixes == process)).unwrap())
-            .join()
-            .unwrap();
+    let beside_is_the_process = std::thread::spawn(move || run("reads its fixes", |k| Ok(k.fixes == process)).unwrap()).join().unwrap();
     assert!(beside_is_the_process);
 }
 
@@ -670,9 +524,7 @@ fn a_hook_installed_during_a_call_is_not_that_calls() {
     let r: Result<()> = run_taking("on purpose: hooked late", &[("brep", &b)], |_| {
         set_failure_hook(Some(Arc::new(move |f: &Failure<'_>| {
             if f.call == "on purpose: hooked late" {
-                s.lock()
-                    .unwrap()
-                    .extend(f.inputs.iter().map(|(_, b)| b.clone()));
+                s.lock().unwrap().extend(f.inputs.iter().map(|(_, b)| b.clone()));
             }
         })));
         *b.lock() = Brep::new_with_infinite_region()?;
@@ -680,10 +532,7 @@ fn a_hook_installed_during_a_call_is_not_that_calls() {
     });
     set_failure_hook(None);
     assert!(r.is_err());
-    assert!(
-        seen.lock().unwrap().is_empty(),
-        "the late hook saw the call"
-    );
+    assert!(seen.lock().unwrap().is_empty(), "the late hook saw the call");
 }
 
 /// A failure reports a caller-held input as unwritten while the caller still owns the guard.
@@ -696,30 +545,17 @@ fn a_held_input_is_reported_not_waited_for() {
     let s = Arc::clone(&seen);
     set_failure_hook(Some(Arc::new(move |f: &Failure<'_>| {
         if f.call == "on purpose: held" {
-            s.lock()
-                .unwrap()
-                .extend(f.inputs.iter().map(|(_, b)| b.clone()));
+            s.lock().unwrap().extend(f.inputs.iter().map(|(_, b)| b.clone()));
         }
     })));
     let b = make_box([0.0; 3], [1.0; 3]).unwrap();
     let held = b.lock();
-    let r: Result<()> = run_on("on purpose: held", &[("brep", &b)], |_| {
-        Err(SolidError::invalid_input("test", "refused"))
-    });
+    let r: Result<()> = run_on("on purpose: held", &[("brep", &b)], |_| Err(SolidError::invalid_input("test", "refused")));
     let seen = seen.lock().unwrap().clone();
     drop(held);
     set_failure_hook(None);
-    assert_eq!(
-        r,
-        Err(Error::Refused {
-            operation: "test",
-            reason: "refused"
-        })
-    );
-    assert!(
-        matches!(&seen[..], [Err(why)] if why.contains("held")),
-        "{seen:?}"
-    );
+    assert_eq!(r, Err(Error::Refused { operation: "test", reason: "refused" }));
+    assert!(matches!(&seen[..], [Err(why)] if why.contains("held")), "{seen:?}");
 }
 
 /// A status error is no answer, unless a solidcore-side failure or a cancellation is in its cause
@@ -729,11 +565,7 @@ fn a_held_input_is_reported_not_waited_for() {
 fn a_status_error_with_a_port_failure_or_cancellation_as_cause_fails_the_call() {
     use solidcore::error::{Failure, Reason};
 
-    let wrap = |cause: SolidError| {
-        Failure::new("test::stage", Reason::Failed("a stage failed"))
-            .caused_by(cause)
-            .into_error()
-    };
+    let wrap = |cause: SolidError| Failure::new("test::stage", Reason::Failed("a stage failed")).caused_by(cause).into_error();
     let status = wrap(SolidError::sm_err("test::inner"));
     assert!(status.sm_status().is_some());
     assert!(matches!(answer::<()>(Err(status)), Ok(None)));
@@ -752,16 +584,8 @@ fn a_status_error_with_a_port_failure_or_cancellation_as_cause_fails_the_call() 
 
     // a blend certificate that spent its work budget is work given up, like a cancellation: it
     // fails the call, on top or as a cause, although its status alone is a status answer
-    let given_up = || {
-        Failure::new(
-            "test::certificate",
-            solidcore::error::blend::BlendFailure::NotCertified {
-                halvings: 1,
-                stations: 2,
-            },
-        )
-        .into_error()
-    };
+    let given_up =
+        || Failure::new("test::certificate", solidcore::error::blend::BlendFailure::NotCertified { halvings: 1, stations: 2 }).into_error();
     assert!(given_up().is_status_answer() && given_up().is_not_certified());
     assert!(matches!(answer::<()>(Err(given_up())), Err(e) if e.is_not_certified()));
     assert!(answer::<()>(Err(wrap(given_up()))).is_err());
@@ -770,10 +594,7 @@ fn a_status_error_with_a_port_failure_or_cancellation_as_cause_fails_the_call() 
 /// The body's vertex points, in its order.
 fn points(b: &Body) -> Vec<solidcore::Vec3> {
     let brep = b.lock();
-    brep.vertex_list()
-        .iter()
-        .map(|&v| brep.vertex(v).unwrap().point)
-        .collect()
+    brep.vertex_list().iter().map(|&v| brep.vertex(v).unwrap().point).collect()
 }
 
 /// A call whose token is cancelled already is refused before it reaches the kernel.
@@ -791,10 +612,7 @@ fn a_cancelled_token_refuses_the_call_before_it_runs() {
     });
     assert_eq!(r, Err(Error::Cancelled));
     assert!(!ran.get());
-    assert!(
-        make_box([0.0; 3], [1.0; 3]).is_ok(),
-        "outside the scope calls run"
-    );
+    assert!(make_box([0.0; 3], [1.0; 3]).is_ok(), "outside the scope calls run");
 }
 
 /// The kernel polls the scope's token during the call: a cancel from another thread part way
@@ -802,43 +620,34 @@ fn a_cancelled_token_refuses_the_call_before_it_runs() {
 /// callback, and the kernel the call ran on is replaced (the mark it left is gone).
 #[test]
 fn a_call_cancelled_part_way_leaves_its_body_and_no_kernel_state() {
-    in_own_process(
-        "session::tests::a_call_cancelled_part_way_leaves_its_body_and_no_kernel_state",
-        || {
-            all_fixes();
-            let reported: Arc<Mutex<Vec<String>>> = Arc::default();
-            let seen = Arc::clone(&reported);
-            set_failure_hook(Some(Arc::new(move |f: &Failure<'_>| {
-                seen.lock().unwrap().push(f.call.to_owned());
-            })));
-            let b = make_box([0.0; 3], [1.0; 3]).unwrap();
-            let before = points(&b);
-            let token = CancelToken::new();
-            let r: Result<()> = crate::cancel::within(&token, || {
-                with_body("cancelled part way", &b, |k, br| {
-                    let v = br.vertex_list()[0];
-                    br.vertex_mut(v)?.point = solidcore::Vec3::new(9.0, 9.0, 9.0);
-                    k.upstream_ub_passed.push("marker");
-                    // the application cancels from its own thread; the kernel's next check sees it
-                    let other = token.clone();
-                    std::thread::spawn(move || other.cancel()).join().unwrap();
-                    k.check_cancelled("session::tests")
-                })
-            });
-            set_failure_hook(None);
-            assert_eq!(r, Err(Error::Cancelled));
-            assert_eq!(before, points(&b), "the edit was put back");
-            assert!(
-                reported.lock().unwrap().is_empty(),
-                "a cancellation is no failure"
-            );
-            let fresh = run("after", |k| {
-                Ok(k.upstream_ub_passed.is_empty() && k.cancel.is_none())
+    in_own_process("session::tests::a_call_cancelled_part_way_leaves_its_body_and_no_kernel_state", || {
+        all_fixes();
+        let reported: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = Arc::clone(&reported);
+        set_failure_hook(Some(Arc::new(move |f: &Failure<'_>| {
+            seen.lock().unwrap().push(f.call.to_owned());
+        })));
+        let b = make_box([0.0; 3], [1.0; 3]).unwrap();
+        let before = points(&b);
+        let token = CancelToken::new();
+        let r: Result<()> = crate::cancel::within(&token, || {
+            with_body("cancelled part way", &b, |k, br| {
+                let v = br.vertex_list()[0];
+                br.vertex_mut(v)?.point = solidcore::Vec3::new(9.0, 9.0, 9.0);
+                k.upstream_ub_passed.push("marker");
+                // the application cancels from its own thread; the kernel's next check sees it
+                let other = token.clone();
+                std::thread::spawn(move || other.cancel()).join().unwrap();
+                k.check_cancelled("session::tests")
             })
-            .unwrap();
-            assert!(fresh, "the kernel was replaced and carries no token");
-        },
-    );
+        });
+        set_failure_hook(None);
+        assert_eq!(r, Err(Error::Cancelled));
+        assert_eq!(before, points(&b), "the edit was put back");
+        assert!(reported.lock().unwrap().is_empty(), "a cancellation is no failure");
+        let fresh = run("after", |k| Ok(k.upstream_ub_passed.is_empty() && k.cancel.is_none())).unwrap();
+        assert!(fresh, "the kernel was replaced and carries no token");
+    });
 }
 
 /// A token cancelled while the call runs takes its result away even when the kernel finished
@@ -857,10 +666,7 @@ fn a_result_finished_after_the_cancel_is_not_returned() {
         })
     });
     assert_eq!(r, Err(Error::Cancelled));
-    assert!(
-        !points(&b).contains(&solidcore::Vec3::new(9.0, 9.0, 9.0)),
-        "the edit was put back"
-    );
+    assert!(!points(&b).contains(&solidcore::Vec3::new(9.0, 9.0, 9.0)), "the edit was put back");
     let r: Result<bool> = run("reads", |k| Ok(k.cancel.is_none()));
     assert_eq!(r, Ok(true), "the token is off the kernel after the call");
 }
@@ -883,14 +689,7 @@ fn a_call_out_of_fuel_part_way_stops_and_leaves_its_body() {
             }
         })
     });
-    assert_eq!(
-        r,
-        Err(Error::OutOfFuel {
-            op: "out of fuel part way",
-            spent: 4,
-            limit: 3,
-        })
-    );
+    assert_eq!(r, Err(Error::OutOfFuel { op: "out of fuel part way", spent: 4, limit: 3 }));
     assert_eq!(before, points(&b), "the edit was put back");
     assert_eq!(
         take_failure_code(),
@@ -925,14 +724,7 @@ fn fuel_takes_nothing_from_a_call_within_it_and_every_result_past_it() {
         })
     };
     assert_eq!(within(5), Ok(0));
-    assert_eq!(
-        within(4),
-        Err(Error::OutOfFuel {
-            op: "polls five times",
-            spent: 5,
-            limit: 4,
-        })
-    );
+    assert_eq!(within(4), Err(Error::OutOfFuel { op: "polls five times", spent: 5, limit: 4 }));
     // the application's cancel is a cancel, whatever fuel is left
     let token = CancelToken::new();
     let r: Result<()> = crate::cancel::within(&token, || {
@@ -951,36 +743,17 @@ fn fuel_takes_nothing_from_a_call_within_it_and_every_result_past_it() {
 #[test]
 fn a_boolean_out_of_fuel_is_refused_and_one_within_it_builds() {
     all_fixes();
-    let pair = || {
-        (
-            make_box([0.0; 3], [2.0; 3]).unwrap(),
-            make_box([1.0; 3], [2.0; 3]).unwrap(),
-        )
-    };
+    let pair = || (make_box([0.0; 3], [2.0; 3]).unwrap(), make_box([1.0; 3], [2.0; 3]).unwrap());
     let (a, b) = pair();
-    let built = crate::boolean::boolean(a, b, crate::BooleanOp::Union)
-        .unwrap()
-        .expect("the union of two overlapping cubes");
+    let built = crate::boolean::boolean(a, b, crate::BooleanOp::Union).unwrap().expect("the union of two overlapping cubes");
     // two cubes of side 2 overlapping in a unit cube: 8 + 8 - 1
     let volume = built.volume(1e-10).unwrap();
     assert!((volume - 15.0).abs() < 1e-8, "{volume}");
     // the L-shaped steps of the union: 12 faces, 30 edges, 20 vertices (V - E + F = 2)
     assert_eq!(built.counts().unwrap(), [12, 30, 20]);
     let (a, b) = pair();
-    let r = crate::fuel::within(crate::fuel::Fuel::Limit(1), || {
-        crate::boolean::boolean(a, b, crate::BooleanOp::Union)
-    });
-    assert!(
-        matches!(
-            r,
-            Err(Error::OutOfFuel {
-                op: "SmApiBoolean",
-                limit: 1,
-                ..
-            })
-        ),
-        "{r:?}"
-    );
+    let r = crate::fuel::within(crate::fuel::Fuel::Limit(1), || crate::boolean::boolean(a, b, crate::BooleanOp::Union));
+    assert!(matches!(r, Err(Error::OutOfFuel { op: "SmApiBoolean", limit: 1, .. })), "{r:?}");
 }
 
 /// Runs `f` on another thread and gives its answer: a failure here rather than a test that hangs
@@ -991,18 +764,12 @@ fn answered<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::spawn(move || {
         let _ = tx.send(f());
     });
-    rx.recv_timeout(std::time::Duration::from_secs(120))
-        .expect("this call waited for a call on another thread that has not ended")
+    rx.recv_timeout(std::time::Duration::from_secs(120)).expect("this call waited for a call on another thread that has not ended")
 }
 
 /// A kernel call named `call` running on a thread of its own (a long fillet, say), once it has
 /// started, until it is released.
-fn call_held_open(
-    call: &'static str,
-) -> (
-    std::sync::mpsc::Sender<()>,
-    std::thread::JoinHandle<Result<()>>,
-) {
+fn call_held_open(call: &'static str) -> (std::sync::mpsc::Sender<()>, std::thread::JoinHandle<Result<()>>) {
     let (started, is_started) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel::<()>();
     let held = std::thread::spawn(move || {
@@ -1022,10 +789,7 @@ fn call_held_open(
 #[test]
 fn a_long_call_holds_up_no_call_on_another_body() {
     all_fixes();
-    let (record, _) = make_box([1.0, 2.0, 3.0], [2.0, 3.0, 4.0])
-        .unwrap()
-        .to_record()
-        .unwrap();
+    let (record, _) = make_box([1.0, 2.0, 3.0], [2.0, 3.0, 4.0]).unwrap().to_record().unwrap();
     let (release, held) = call_held_open("held open");
     let (bounds, beside) = answered(move || {
         let (b, _) = Body::from_record(&record, true).unwrap();
@@ -1048,21 +812,14 @@ fn calls_locking_two_bodies_in_opposite_orders_both_finish() {
     let b = Arc::new(make_box([5.0, 0.0, 0.0], [1.0, 2.0, 3.0]).unwrap());
     let compare = |first: &Arc<Body>, second: &Arc<Body>| {
         let (first, second) = (Arc::clone(first), Arc::clone(second));
-        std::thread::spawn(move || {
-            (0..200)
-                .map(|_| crate::prism::prism_equivalent(&first, &second).unwrap())
-                .collect::<Vec<_>>()
-        })
+        std::thread::spawn(move || (0..200).map(|_| crate::prism::prism_equivalent(&first, &second).unwrap()).collect::<Vec<_>>())
     };
     let (forward, backward) = answered(move || {
         let forward = compare(&a, &b);
         let backward = compare(&b, &a);
         (forward.join().unwrap(), backward.join().unwrap())
     });
-    assert_eq!(
-        forward, backward,
-        "the comparison does not depend on the order"
-    );
+    assert_eq!(forward, backward, "the comparison does not depend on the order");
     assert!(forward.iter().all(|v| v.is_some() && *v == forward[0]));
 }
 

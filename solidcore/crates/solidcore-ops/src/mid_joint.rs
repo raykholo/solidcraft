@@ -6,31 +6,28 @@
 //! construction of a flat sheet's circle joints: the kernel's regions about each circle and its
 //! coverage test, sequenced with the exact planar booleans.
 
+use solidcore::Vec3;
 use solidcore::prism::profile as kp;
 use solidcore::surface::face_pair::OutwardPlane as KernelPlane;
 use solidcore::surface::mid_joint::{
-    along_axis_to_plane as kernel_along_axis, area_left, band_coverage as kernel_band_coverage,
-    circle_joint_bands, circle_on_plane as kernel_circle_on_plane,
-    ellipse_in_frame as kernel_ellipse_in_frame, joint_lines as kernel_joint_lines,
-    joint_lines_counts, move_edge_onto_line as kernel_move_edge,
-    onto_cylinder as kernel_onto_cylinder, plane_meets_cylinder as kernel_plane_meets_cylinder,
-    planes_angle as kernel_planes_angle, planes_meeting as kernel_planes_meeting, Coverage,
-    Ellipse3, JointCircle as KernelJointCircle, Line3, Meeting as KernelMeeting,
-    PlaneCylinder as KernelPlaneCylinder, SheetOnPlane as KernelSheet,
+    Coverage, Ellipse3, JointCircle as KernelJointCircle, Line3, Meeting as KernelMeeting, PlaneCylinder as KernelPlaneCylinder,
+    SheetOnPlane as KernelSheet, along_axis_to_plane as kernel_along_axis, area_left, band_coverage as kernel_band_coverage, circle_joint_bands,
+    circle_on_plane as kernel_circle_on_plane, ellipse_in_frame as kernel_ellipse_in_frame, joint_lines as kernel_joint_lines, joint_lines_counts,
+    move_edge_onto_line as kernel_move_edge, onto_cylinder as kernel_onto_cylinder, plane_meets_cylinder as kernel_plane_meets_cylinder,
+    planes_angle as kernel_planes_angle, planes_meeting as kernel_planes_meeting,
 };
 use solidcore::surface::mid_sheet::Frame as KernelFrame;
-use solidcore::Vec3;
 use solidcore_convert as convert;
 use solidcore_record::brep::{Brep, Curve};
 use solidcore_record::{Region2, Vec2};
 
+use crate::Result;
 use crate::boolean::BooleanOp;
 use crate::error::status;
 use crate::face_pair::OutwardPlane;
 use crate::mid_sheet::Frame;
 use crate::prism::planar_regions_boolean;
-use crate::session::{run, Answer};
-use crate::Result;
+use crate::session::{Answer, run};
 
 /// An ellipse in space: its centre and two semi-axes at right angles (a circle when they are
 /// equally long).
@@ -101,10 +98,7 @@ fn array(v: Vec3) -> [f64; 3] {
 }
 
 fn plane(p: &OutwardPlane) -> KernelPlane {
-    KernelPlane {
-        point: vec(p.point),
-        outward: vec(p.outward),
-    }
+    KernelPlane { point: vec(p.point), outward: vec(p.outward) }
 }
 
 /// The line two planes meet in, or `None` when they are parallel within the kernel's angular
@@ -115,12 +109,7 @@ fn plane(p: &OutwardPlane) -> KernelPlane {
 /// ([`crate::Error::Status`]).
 pub fn planes_meeting(a: &OutwardPlane, b: &OutwardPlane) -> Result<Option<Line>> {
     run("mid_joint::planes_meeting", |k| {
-        Ok(
-            kernel_planes_meeting(k, &plane(a), &plane(b))?.map(|l| Line {
-                point: array(l.point),
-                direction: array(l.direction),
-            }),
-        )
+        Ok(kernel_planes_meeting(k, &plane(a), &plane(b))?.map(|l| Line { point: array(l.point), direction: array(l.direction) }))
     })
 }
 
@@ -133,20 +122,10 @@ pub fn planes_meeting(a: &OutwardPlane, b: &OutwardPlane) -> Result<Option<Line>
 /// The kernel's refusal ([`crate::Error::Status`]) of fewer than three or too many corners, a
 /// corner or line that is not finite, an edge past the corners, two corners at one place, or a
 /// line outside the polygon's plane.
-pub fn move_edge_onto_line(
-    polygon: &[[f64; 3]],
-    edge: usize,
-    line: &Line,
-) -> Result<Option<Vec<[f64; 3]>>> {
+pub fn move_edge_onto_line(polygon: &[[f64; 3]], edge: usize, line: &Line) -> Result<Option<Vec<[f64; 3]>>> {
     let corners: Vec<Vec3> = polygon.iter().copied().map(vec).collect();
-    let line = Line3 {
-        point: vec(line.point),
-        direction: vec(line.direction),
-    };
-    run("mid_joint::move_edge_onto_line", |k| {
-        Ok(kernel_move_edge(k, &corners, edge, &line)?
-            .map(|moved| moved.into_iter().map(array).collect()))
-    })
+    let line = Line3 { point: vec(line.point), direction: vec(line.direction) };
+    run("mid_joint::move_edge_onto_line", |k| Ok(kernel_move_edge(k, &corners, edge, &line)?.map(|moved| moved.into_iter().map(array).collect())))
 }
 
 /// A flat sheet as [`joint_lines`] reads it: its corners in order and the halfway plane it lies
@@ -207,10 +186,7 @@ impl Answer for PlanesAngle {}
 pub fn planes_angle(a: &OutwardPlane, b: &OutwardPlane) -> Result<PlanesAngle> {
     run("mid_joint::planes_angle", |k| {
         let got = kernel_planes_angle(k, &plane(a), &plane(b))?;
-        Ok(PlanesAngle {
-            angle: got.angle,
-            square: got.square,
-        })
+        Ok(PlanesAngle { angle: got.angle, square: got.square })
     })
 }
 
@@ -229,51 +205,25 @@ pub fn planes_angle(a: &OutwardPlane, b: &OutwardPlane) -> Result<PlanesAngle> {
 pub fn joint_lines(sheets: &[SheetOnPlane], meetings: &[Meeting]) -> Result<Vec<JointLine>> {
     run("mid_joint::joint_lines", |k| {
         // The counts first: nothing too large is copied before the kernel would refuse it.
-        joint_lines_counts(
-            sheets.iter().map(|s| s.corners.len()),
-            meetings.iter().map(|m| m.sheets.len()),
-        )?;
-        let corners: Vec<Vec<Vec3>> = sheets
-            .iter()
-            .map(|s| s.corners.iter().copied().map(vec).collect())
-            .collect();
-        let on: Vec<KernelSheet> = sheets
-            .iter()
-            .zip(&corners)
-            .map(|(s, c)| KernelSheet {
-                corners: c,
-                plane: plane(&s.plane),
-            })
-            .collect();
+        joint_lines_counts(sheets.iter().map(|s| s.corners.len()), meetings.iter().map(|m| m.sheets.len()))?;
+        let corners: Vec<Vec<Vec3>> = sheets.iter().map(|s| s.corners.iter().copied().map(vec).collect()).collect();
+        let on: Vec<KernelSheet> = sheets.iter().zip(&corners).map(|(s, c)| KernelSheet { corners: c, plane: plane(&s.plane) }).collect();
         let meetings: Vec<KernelMeeting> = meetings
             .iter()
-            .map(|m| KernelMeeting {
-                line: Line3 {
-                    point: vec(m.line.point),
-                    direction: vec(m.line.direction),
-                },
-                sheets: m.sheets.clone(),
-            })
+            .map(|m| KernelMeeting { line: Line3 { point: vec(m.line.point), direction: vec(m.line.direction) }, sheets: m.sheets.clone() })
             .collect();
         Ok(kernel_joint_lines(k, &on, &meetings)?
             .into_iter()
             .map(|j| {
                 let [from, to] = j.ends;
-                JointLine {
-                    sheets: j.sheets,
-                    ends: [array(from), array(to)],
-                    meet: j.meet,
-                }
+                JointLine { sheets: j.sheets, ends: [array(from), array(to)], meet: j.meet }
             })
             .collect())
     })
 }
 
 fn line(l: &Line3) -> Line {
-    Line {
-        point: array(l.point),
-        direction: array(l.direction),
-    }
+    Line { point: array(l.point), direction: array(l.direction) }
 }
 
 /// Where `plane` meets the cylinder of `radius` about the axis through `axis_point` along `axis`
@@ -285,28 +235,13 @@ fn line(l: &Line3) -> Line {
 /// The kernel's refusal ([`crate::Error::Status`]) of a plane, axis or radius that is not finite,
 /// a radius that is not positive, a normal or axis of zero length, or a crossing too shallow to
 /// place.
-pub fn plane_meets_cylinder(
-    on: &OutwardPlane,
-    axis_point: [f64; 3],
-    axis: [f64; 3],
-    radius: f64,
-) -> Result<Option<PlaneCylinder>> {
+pub fn plane_meets_cylinder(on: &OutwardPlane, axis_point: [f64; 3], axis: [f64; 3], radius: f64) -> Result<Option<PlaneCylinder>> {
     run("mid_joint::plane_meets_cylinder", |k| {
         let met = kernel_plane_meets_cylinder(k, &plane(on), vec(axis_point), vec(axis), radius)?;
         Ok(met.map(|m| match m {
-            KernelPlaneCylinder::Lines(lines) => {
-                PlaneCylinder::Lines(lines.iter().map(line).collect())
-            }
-            KernelPlaneCylinder::Ellipse {
-                ellipse,
-                square,
-                tilted,
-            } => PlaneCylinder::Ellipse {
-                ellipse: Ellipse {
-                    centre: array(ellipse.centre),
-                    major: array(ellipse.major),
-                    minor: array(ellipse.minor),
-                },
+            KernelPlaneCylinder::Lines(lines) => PlaneCylinder::Lines(lines.iter().map(line).collect()),
+            KernelPlaneCylinder::Ellipse { ellipse, square, tilted } => PlaneCylinder::Ellipse {
+                ellipse: Ellipse { centre: array(ellipse.centre), major: array(ellipse.major), minor: array(ellipse.minor) },
                 square,
                 tilted,
             },
@@ -321,24 +256,9 @@ pub fn plane_meets_cylinder(
 /// The kernel's refusal ([`crate::Error::Status`]) of an ellipse or frame that is not finite, or
 /// an ellipse edge-on to the frame's plane.
 pub fn ellipse_in_frame(f: &Frame, ellipse: &Ellipse) -> Result<[Conic; 4]> {
-    let frame = KernelFrame {
-        origin: vec(f.origin),
-        x: vec(f.x),
-        y: vec(f.y),
-    };
-    let ellipse = Ellipse3 {
-        centre: vec(ellipse.centre),
-        major: vec(ellipse.major),
-        minor: vec(ellipse.minor),
-    };
-    run("mid_joint::ellipse_in_frame", |_| {
-        Ok(kernel_ellipse_in_frame(&frame, &ellipse)?.map(|q| Conic {
-            a: q.a,
-            apex: q.apex,
-            b: q.b,
-            w: q.w,
-        }))
-    })
+    let frame = KernelFrame { origin: vec(f.origin), x: vec(f.x), y: vec(f.y) };
+    let ellipse = Ellipse3 { centre: vec(ellipse.centre), major: vec(ellipse.major), minor: vec(ellipse.minor) };
+    run("mid_joint::ellipse_in_frame", |_| Ok(kernel_ellipse_in_frame(&frame, &ellipse)?.map(|q| Conic { a: q.a, apex: q.apex, b: q.b, w: q.w })))
 }
 
 /// How far `point` lies from `plane` along `axis`, signed
@@ -348,14 +268,8 @@ pub fn ellipse_in_frame(f: &Frame, ellipse: &Ellipse) -> Result<[Conic; 4]> {
 /// # Errors
 /// The kernel's refusal ([`crate::Error::Status`]) of input that is not finite, or a normal or
 /// axis of zero length.
-pub fn along_axis_to_plane(
-    on: &OutwardPlane,
-    point: [f64; 3],
-    axis: [f64; 3],
-) -> Result<Option<f64>> {
-    run("mid_joint::along_axis_to_plane", |k| {
-        kernel_along_axis(k, &plane(on), vec(point), vec(axis))
-    })
+pub fn along_axis_to_plane(on: &OutwardPlane, point: [f64; 3], axis: [f64; 3]) -> Result<Option<f64>> {
+    run("mid_joint::along_axis_to_plane", |k| kernel_along_axis(k, &plane(on), vec(point), vec(axis)))
 }
 
 /// Whether some open edge of `sheet` (an edge with one use: its rim, not a seam) is a circle lying
@@ -388,20 +302,8 @@ pub fn rim_on_plane(sheet: &Brep, on: &OutwardPlane, tol: f64) -> Result<bool> {
 /// # Errors
 /// The kernel's refusal ([`crate::Error::Status`]) of input that is not finite, a radius that is
 /// not positive, an axis of zero length, or a point on the axis.
-pub fn onto_cylinder(
-    axis_point: [f64; 3],
-    axis: [f64; 3],
-    radius: f64,
-    point: [f64; 3],
-) -> Result<[f64; 3]> {
-    run("mid_joint::onto_cylinder", |_| {
-        Ok(array(kernel_onto_cylinder(
-            vec(axis_point),
-            vec(axis),
-            radius,
-            vec(point),
-        )?))
-    })
+pub fn onto_cylinder(axis_point: [f64; 3], axis: [f64; 3], radius: f64, point: [f64; 3]) -> Result<[f64; 3]> {
+    run("mid_joint::onto_cylinder", |_| Ok(array(kernel_onto_cylinder(vec(axis_point), vec(axis), radius, vec(point))?)))
 }
 
 /// A circle a flat sheet is to be joined to a round wall on, in the flat sheet's frame: its
@@ -439,12 +341,7 @@ const JOIN_TOLERANCE: f64 = 1e-7;
 /// How much of `band` the sheet `shared` covers: the kernel's `band_coverage` of the two
 /// intersected.
 fn covers(shared: &[Region2], band: &kp::Region2, tol: f64) -> Result<Coverage> {
-    let touched = planar_regions_boolean(
-        shared,
-        &[convert::record_region2(band)],
-        BooleanOp::Intersect,
-        JOIN_TOLERANCE,
-    )?;
+    let touched = planar_regions_boolean(shared, &[convert::record_region2(band)], BooleanOp::Intersect, JOIN_TOLERANCE)?;
     let touched: Vec<kp::Region2> = touched.iter().map(convert::region2).collect();
     kernel_band_coverage(&touched, band, tol).map_err(status)
 }
@@ -472,16 +369,8 @@ fn covers(shared: &[Region2], band: &kp::Region2, tol: f64) -> Result<Coverage> 
 /// # Errors
 /// The kernel's refusal ([`crate::Error::Status`]) of a circle that is not finite or whose radii
 /// are not ordered, or of a malformed region; those of [`planar_regions_boolean`].
-pub fn join_on_circles(
-    shared: &[Region2],
-    filled: &[Region2],
-    filled_over: f64,
-    circles: &[JointCircle],
-    tol: f64,
-) -> Result<CircleJoints> {
-    let regions = |x: &[Region2], y: &kp::Region2, op: BooleanOp| {
-        planar_regions_boolean(x, &[convert::record_region2(y)], op, JOIN_TOLERANCE)
-    };
+pub fn join_on_circles(shared: &[Region2], filled: &[Region2], filled_over: f64, circles: &[JointCircle], tol: f64) -> Result<CircleJoints> {
+    let regions = |x: &[Region2], y: &kp::Region2, op: BooleanOp| planar_regions_boolean(x, &[convert::record_region2(y)], op, JOIN_TOLERANCE);
     let mut out = shared.to_vec();
     let mut left = filled.to_vec();
     let mut joined = Vec::new();
@@ -490,19 +379,10 @@ pub fn join_on_circles(
         if out.is_empty() {
             break;
         }
-        let bands = circle_joint_bands(&KernelJointCircle {
-            centre: convert::vec2(c.centre),
-            radius: c.radius,
-            inner: c.inner,
-            outer: c.outer,
-        })
-        .map_err(status)?;
+        let bands = circle_joint_bands(&KernelJointCircle { centre: convert::vec2(c.centre), radius: c.radius, inner: c.inner, outer: c.outer })
+            .map_err(status)?;
         let outside = covers(&out, &bands.outside, tol)?;
-        let inside = if outside == Coverage::Clear {
-            covers(&out, &bands.inside, tol)?
-        } else {
-            Coverage::Clear
-        };
+        let inside = if outside == Coverage::Clear { covers(&out, &bands.inside, tol)? } else { Coverage::Clear };
         if outside == Coverage::Part || inside == Coverage::Part {
             partial.push(i);
             continue;
@@ -535,12 +415,7 @@ pub fn join_on_circles(
         let left: Vec<kp::Region2> = left.iter().map(convert::region2).collect();
         area_left(&left, tol).map_err(status)?
     };
-    Ok(CircleJoints {
-        shared: out,
-        filled_over,
-        joined,
-        partial,
-    })
+    Ok(CircleJoints { shared: out, filled_over, joined, partial })
 }
 
 #[cfg(test)]
@@ -552,128 +427,49 @@ mod tests {
         // An L's two sheets as its joint leaves them: the floor at z = 1 and the wall at x = 1,
         // each with an edge on x = 1, z = 1 from y = 1 to 40. One corner, those ends; the planes
         // square to each other.
-        let floor = OutwardPlane {
-            point: [0.0, 0.0, 1.0],
-            outward: [0.0, 0.0, -1.0],
-        };
-        let wall = OutwardPlane {
-            point: [1.0, 0.0, 0.0],
-            outward: [-1.0, 0.0, 0.0],
-        };
+        let floor = OutwardPlane { point: [0.0, 0.0, 1.0], outward: [0.0, 0.0, -1.0] };
+        let wall = OutwardPlane { point: [1.0, 0.0, 0.0], outward: [-1.0, 0.0, 0.0] };
         let sheets = [
-            SheetOnPlane {
-                corners: vec![
-                    [1.0, 1.0, 1.0],
-                    [40.0, 1.0, 1.0],
-                    [40.0, 40.0, 1.0],
-                    [1.0, 40.0, 1.0],
-                ],
-                plane: floor,
-            },
-            SheetOnPlane {
-                corners: vec![
-                    [1.0, 1.0, 1.0],
-                    [1.0, 40.0, 1.0],
-                    [1.0, 40.0, 30.0],
-                    [1.0, 1.0, 30.0],
-                ],
-                plane: wall,
-            },
+            SheetOnPlane { corners: vec![[1.0, 1.0, 1.0], [40.0, 1.0, 1.0], [40.0, 40.0, 1.0], [1.0, 40.0, 1.0]], plane: floor },
+            SheetOnPlane { corners: vec![[1.0, 1.0, 1.0], [1.0, 40.0, 1.0], [1.0, 40.0, 30.0], [1.0, 1.0, 30.0]], plane: wall },
         ];
         let line = planes_meeting(&floor, &wall).unwrap().unwrap();
-        let got = joint_lines(
-            &sheets,
-            &[Meeting {
-                line,
-                sheets: vec![0, 1],
-            }],
-        )
-        .unwrap();
+        let got = joint_lines(&sheets, &[Meeting { line, sheets: vec![0, 1] }]).unwrap();
         assert_eq!(got.len(), 1, "{got:?}");
-        assert_eq!(
-            (got[0].meet, got[0].sheets.clone()),
-            (WallsMeet::Corner, vec![0, 1])
-        );
+        assert_eq!((got[0].meet, got[0].sheets.clone()), (WallsMeet::Corner, vec![0, 1]));
         let [a, b] = got[0].ends;
         let mut ys = [a[1], b[1]];
         ys.sort_by(f64::total_cmp);
-        assert!(
-            (ys[0] - 1.0).abs() < 1e-12 && (ys[1] - 40.0).abs() < 1e-12,
-            "{got:?}"
-        );
-        assert!(
-            [a, b]
-                .iter()
-                .all(|p| (p[0] - 1.0).abs() < 1e-12 && (p[2] - 1.0).abs() < 1e-12),
-            "{got:?}"
-        );
+        assert!((ys[0] - 1.0).abs() < 1e-12 && (ys[1] - 40.0).abs() < 1e-12, "{got:?}");
+        assert!([a, b].iter().all(|p| (p[0] - 1.0).abs() < 1e-12 && (p[2] - 1.0).abs() < 1e-12), "{got:?}");
         let angle = planes_angle(&floor, &wall).unwrap();
         assert!(angle.square, "{angle:?}");
         // A meeting naming a sheet past those given, or a normal of zero length, is the
         // kernel's refusal: `Error::Refused`, as documented.
-        assert!(matches!(
-            joint_lines(
-                &sheets,
-                &[Meeting {
-                    line,
-                    sheets: vec![2]
-                }]
-            ),
-            Err(crate::Error::Refused { .. })
-        ));
-        let zero = OutwardPlane {
-            point: [0.0, 0.0, 0.0],
-            outward: [0.0, 0.0, 0.0],
-        };
-        assert!(matches!(
-            planes_angle(&floor, &zero),
-            Err(crate::Error::Refused { .. })
-        ));
+        assert!(matches!(joint_lines(&sheets, &[Meeting { line, sheets: vec![2] }]), Err(crate::Error::Refused { .. })));
+        let zero = OutwardPlane { point: [0.0, 0.0, 0.0], outward: [0.0, 0.0, 0.0] };
+        assert!(matches!(planes_angle(&floor, &zero), Err(crate::Error::Refused { .. })));
         // Too many corners (MAX_CORNERS + 1) or too many meetings (MAX_SHEETS + 1) are the
         // kernel's refusal, read from the counts before anything is copied.
-        let big = SheetOnPlane {
-            corners: vec![[1.0, 1.0, 1.0]; solidcore::surface::mid_joint::MAX_CORNERS + 1],
-            plane: floor,
-        };
+        let big = SheetOnPlane { corners: vec![[1.0, 1.0, 1.0]; solidcore::surface::mid_joint::MAX_CORNERS + 1], plane: floor };
         assert!(joint_lines(&[big], &[]).is_err());
-        let many = vec![
-            Meeting {
-                line,
-                sheets: vec![0],
-            };
-            solidcore::surface::mid_joint::MAX_SHEETS + 1
-        ];
+        let many = vec![Meeting { line, sheets: vec![0] }; solidcore::surface::mid_joint::MAX_SHEETS + 1];
         assert!(joint_lines(&sheets, &many).is_err());
         // A wall leaning so its normal is (3, 0, 4) / 5 from the floor's: not square.
-        let lean = OutwardPlane {
-            point: [0.0, 0.0, 0.0],
-            outward: [3.0, 0.0, 4.0],
-        };
+        let lean = OutwardPlane { point: [0.0, 0.0, 0.0], outward: [3.0, 0.0, 4.0] };
         assert!(!planes_angle(&floor, &lean).unwrap().square);
     }
 
     #[test]
     fn a_tubes_halfway_cylinder_meets_a_plates_halfway_plane_in_a_circle_through_ops() {
-        let half = OutwardPlane {
-            point: [0.0, 0.0, 2.0],
-            outward: [0.0, 0.0, 1.0],
-        };
+        let half = OutwardPlane { point: [0.0, 0.0, 2.0], outward: [0.0, 0.0, 1.0] };
         let met = plane_meets_cylinder(&half, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 9.0).unwrap();
-        let Some(PlaneCylinder::Ellipse {
-            ellipse,
-            square,
-            tilted,
-        }) = met
-        else {
+        let Some(PlaneCylinder::Ellipse { ellipse, square, tilted }) = met else {
             panic!("{met:?}");
         };
         assert!(square && !tilted);
         assert_eq!(ellipse.centre, [0.0, 0.0, 2.0]);
-        let frame = Frame {
-            origin: [0.0, 0.0, 2.0],
-            x: [1.0, 0.0, 0.0],
-            y: [0.0, 1.0, 0.0],
-        };
+        let frame = Frame { origin: [0.0, 0.0, 2.0], x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0] };
         let quarters = ellipse_in_frame(&frame, &ellipse).unwrap();
         for q in &quarters {
             // 9 from the centre: 81 squared.
@@ -684,38 +480,18 @@ mod tests {
         let p = onto_cylinder([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 9.0, [10.0, 0.0, 4.0]).unwrap();
         assert!((p[0] - 9.0).abs() < 1e-12 && p[1].abs() < 1e-12 && (p[2] - 4.0).abs() < 1e-12);
         assert!(onto_cylinder([0.0; 3], [0.0, 0.0, 1.0], 9.0, [0.0, 0.0, 4.0]).is_err());
-        let rib = OutwardPlane {
-            point: [0.0, 0.0, 0.0],
-            outward: [1.0, 0.0, 0.0],
-        };
+        let rib = OutwardPlane { point: [0.0, 0.0, 0.0], outward: [1.0, 0.0, 0.0] };
         let met = plane_meets_cylinder(&rib, [0.0; 3], [0.0, 0.0, 1.0], 9.0).unwrap();
         assert!(matches!(met, Some(PlaneCylinder::Lines(l)) if l.len() == 2));
         // A radius-1 bore tilted 1 in 4096: tilted, and no circle (r·tan θ = 1/4096).
-        let bore = OutwardPlane {
-            point: [0.0, 0.0, 2.0],
-            outward: [0.0, 1.0, 4096.0],
-        };
+        let bore = OutwardPlane { point: [0.0, 0.0, 2.0], outward: [0.0, 1.0, 4096.0] };
         let met = plane_meets_cylinder(&bore, [0.0; 3], [0.0, 0.0, 1.0], 1.0).unwrap();
-        assert!(matches!(
-            met,
-            Some(PlaneCylinder::Ellipse {
-                square: false,
-                tilted: true,
-                ..
-            })
-        ));
+        assert!(matches!(met, Some(PlaneCylinder::Ellipse { square: false, tilted: true, .. })));
     }
 
     /// A clockwise circle of `r` about `c`: a hole.
     fn hole(c: Vec2, r: f64) -> solidcore_record::Loop2 {
-        solidcore_record::Loop2 {
-            segs: vec![solidcore_record::Seg2::Arc {
-                center: c,
-                radius: r,
-                start: 0.0,
-                sweep: -std::f64::consts::TAU,
-            }],
-        }
+        solidcore_record::Loop2 { segs: vec![solidcore_record::Seg2::Arc { center: c, radius: r, start: 0.0, sweep: -std::f64::consts::TAU }] }
     }
 
     fn square(half: f64, holes: Vec<solidcore_record::Loop2>) -> Region2 {
@@ -731,20 +507,12 @@ mod tests {
     }
 
     fn area(regions: &[Region2]) -> f64 {
-        regions
-            .iter()
-            .map(|r| crate::prism::region_area(r).unwrap().value)
-            .sum()
+        regions.iter().map(|r| crate::prism::region_area(r).unwrap().value).sum()
     }
 
     /// A tube of radii 8 and 10 about `c`, joined on its halfway radius 9.
     fn tube(c: Vec2) -> JointCircle {
-        JointCircle {
-            centre: c,
-            radius: 9.0,
-            inner: 8.0,
-            outer: 10.0,
-        }
+        JointCircle { centre: c, radius: 9.0, inner: 8.0, outer: 10.0 }
     }
 
     #[test]
@@ -754,16 +522,10 @@ mod tests {
         // tube's foot (radii 8 to 10, 36 pi). Joined on radius 9: 3600 - 81 pi, one hole, the
         // foot the joint's.
         let o = Vec2::new(0.0, 0.0);
-        let foot = Region2 {
-            outer: solidcore_record::Loop2::circle(o, 10.0),
-            holes: vec![hole(o, 8.0)],
-        };
+        let foot = Region2 { outer: solidcore_record::Loop2::circle(o, 10.0), holes: vec![hole(o, 8.0)] };
         let plate = square(30.0, vec![hole(o, 8.0)]);
         let made = join_on_circles(&[plate], &[foot], 36.0 * PI, &[tube(o)], 1e-6).unwrap();
-        assert_eq!(
-            (made.joined.as_slice(), made.partial.as_slice()),
-            (&[0][..], &[][..])
-        );
+        assert_eq!((made.joined.as_slice(), made.partial.as_slice()), (&[0][..], &[][..]));
         assert_eq!(made.shared.len(), 1, "{made:?}");
         assert_eq!(made.shared[0].holes.len(), 1, "{made:?}");
         let a = area(&made.shared);
@@ -778,16 +540,8 @@ mod tests {
         // radii 18 and 20 is joined on 19: the floor gains the rim 18..19, its hole stays open:
         // 361 pi - 4 pi = 357 pi.
         let o = Vec2::new(0.0, 0.0);
-        let floor = Region2 {
-            outer: solidcore_record::Loop2::circle(o, 18.0),
-            holes: vec![hole(Vec2::new(8.0, 0.0), 2.0)],
-        };
-        let wall = JointCircle {
-            centre: o,
-            radius: 19.0,
-            inner: 18.0,
-            outer: 20.0,
-        };
+        let floor = Region2 { outer: solidcore_record::Loop2::circle(o, 18.0), holes: vec![hole(Vec2::new(8.0, 0.0), 2.0)] };
+        let wall = JointCircle { centre: o, radius: 19.0, inner: 18.0, outer: 20.0 };
         let made = join_on_circles(&[floor], &[], 0.0, &[wall], 1e-6).unwrap();
         assert_eq!(made.joined, vec![0], "{made:?}");
         let a = area(&made.shared);
@@ -802,23 +556,10 @@ mod tests {
         // joined on 19. Joining the first must not drop the second: both are kept and both
         // joined, each reaching out to 19: 2 x 361 pi.
         let (a, b) = (Vec2::new(0.0, 0.0), Vec2::new(100.0, 0.0));
-        let floor = |c: Vec2| Region2 {
-            outer: solidcore_record::Loop2::circle(c, 18.0),
-            holes: vec![],
-        };
-        let wall = |c: Vec2| JointCircle {
-            centre: c,
-            radius: 19.0,
-            inner: 18.0,
-            outer: 20.0,
-        };
-        let made =
-            join_on_circles(&[floor(a), floor(b)], &[], 0.0, &[wall(a), wall(b)], 1e-6).unwrap();
-        assert_eq!(
-            (made.joined.as_slice(), made.partial.as_slice()),
-            (&[0, 1][..], &[][..]),
-            "{made:?}"
-        );
+        let floor = |c: Vec2| Region2 { outer: solidcore_record::Loop2::circle(c, 18.0), holes: vec![] };
+        let wall = |c: Vec2| JointCircle { centre: c, radius: 19.0, inner: 18.0, outer: 20.0 };
+        let made = join_on_circles(&[floor(a), floor(b)], &[], 0.0, &[wall(a), wall(b)], 1e-6).unwrap();
+        assert_eq!((made.joined.as_slice(), made.partial.as_slice()), (&[0, 1][..], &[][..]), "{made:?}");
         assert_eq!(made.shared.len(), 2, "{made:?}");
         for r in &made.shared {
             let one = area(std::slice::from_ref(r));
@@ -835,50 +576,27 @@ mod tests {
         // neither joined nor partial.
         let c = Vec2::new(19.0, 0.0);
         let plate = square(30.0, vec![hole(c, 8.0)]);
-        let made = join_on_circles(
-            &[plate],
-            &[],
-            5.0,
-            &[tube(c), tube(Vec2::new(100.0, 0.0))],
-            1e-6,
-        )
-        .unwrap();
+        let made = join_on_circles(&[plate], &[], 5.0, &[tube(c), tube(Vec2::new(100.0, 0.0))], 1e-6).unwrap();
         assert_eq!((made.joined.len(), made.partial.as_slice()), (0, &[0][..]));
         let a = area(&made.shared);
         assert!((a - (3600.0 - 64.0 * PI)).abs() < 1e-9, "{a}");
         assert_eq!(made.filled_over, 5.0);
         // Radii out of order are the kernel's refusal.
-        let bad = JointCircle {
-            inner: 12.0,
-            ..tube(c)
-        };
+        let bad = JointCircle { inner: 12.0, ..tube(c) };
         assert!(join_on_circles(&[square(30.0, vec![])], &[], 0.0, &[bad], 1e-6).is_err());
     }
 
     #[test]
     fn an_l_brackets_leg_is_extended_to_the_joint_line_through_ops() {
         let joint = planes_meeting(
-            &OutwardPlane {
-                point: [0.0, 1.0, 0.0],
-                outward: [0.0, 1.0, 0.0],
-            },
-            &OutwardPlane {
-                point: [1.0, 0.0, 0.0],
-                outward: [1.0, 0.0, 0.0],
-            },
+            &OutwardPlane { point: [0.0, 1.0, 0.0], outward: [0.0, 1.0, 0.0] },
+            &OutwardPlane { point: [1.0, 0.0, 0.0], outward: [1.0, 0.0, 0.0] },
         )
         .unwrap()
         .unwrap();
-        let leg = [
-            [2.0, 1.0, 0.0],
-            [40.0, 1.0, 0.0],
-            [40.0, 1.0, 20.0],
-            [2.0, 1.0, 20.0],
-        ];
+        let leg = [[2.0, 1.0, 0.0], [40.0, 1.0, 0.0], [40.0, 1.0, 20.0], [2.0, 1.0, 20.0]];
         let moved = move_edge_onto_line(&leg, 3, &joint).unwrap().unwrap();
-        let near = |p: &[f64; 3], x: f64, z: f64| {
-            (p[0] - x).abs() < 1e-12 && (p[1] - 1.0).abs() < 1e-12 && (p[2] - z).abs() < 1e-12
-        };
+        let near = |p: &[f64; 3], x: f64, z: f64| (p[0] - x).abs() < 1e-12 && (p[1] - 1.0).abs() < 1e-12 && (p[2] - z).abs() < 1e-12;
         assert!(moved.iter().any(|p| near(p, 1.0, 0.0)), "{moved:?}");
         assert!(moved.iter().any(|p| near(p, 1.0, 20.0)), "{moved:?}");
         assert_eq!(moved.len(), 4);
@@ -886,25 +604,11 @@ mod tests {
 
     #[test]
     fn parallel_planes_have_no_joint_and_nonsense_is_refused() {
-        let floor = OutwardPlane {
-            point: [0.0, 0.0, 0.0],
-            outward: [0.0, 0.0, 1.0],
-        };
-        let roof = OutwardPlane {
-            point: [0.0, 0.0, 3.0],
-            outward: [0.0, 0.0, -1.0],
-        };
+        let floor = OutwardPlane { point: [0.0, 0.0, 0.0], outward: [0.0, 0.0, 1.0] };
+        let roof = OutwardPlane { point: [0.0, 0.0, 3.0], outward: [0.0, 0.0, -1.0] };
         assert_eq!(planes_meeting(&floor, &roof).unwrap(), None);
-        let line = Line {
-            point: [f64::NAN, 0.0, 0.0],
-            direction: [0.0, 1.0, 0.0],
-        };
-        let sheet = [
-            [0.0, 0.0, 0.0],
-            [4.0, 0.0, 0.0],
-            [4.0, 2.0, 0.0],
-            [0.0, 2.0, 0.0],
-        ];
+        let line = Line { point: [f64::NAN, 0.0, 0.0], direction: [0.0, 1.0, 0.0] };
+        let sheet = [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [4.0, 2.0, 0.0], [0.0, 2.0, 0.0]];
         assert!(move_edge_onto_line(&sheet, 0, &line).is_err());
     }
 
@@ -913,27 +617,12 @@ mod tests {
     fn circle_edges(edges: &[([f64; 3], [f64; 3], usize)]) -> Brep {
         use solidcore_record::brep::{Edge, EdgeUseRef, Frame as RecordFrame};
         let edge = |(x_axis, y_axis, uses): ([f64; 3], [f64; 3], usize)| Edge {
-            curve: Curve::Circle {
-                frame: RecordFrame {
-                    origin: [0.0, 0.0, 0.0],
-                    x_axis,
-                    y_axis,
-                },
-                radius: 1.0,
-            },
+            curve: Curve::Circle { frame: RecordFrame { origin: [0.0, 0.0, 0.0], x_axis, y_axis }, radius: 1.0 },
             nurbs: None,
             interval: [0.0, 6.0],
             vertices: [0, 0],
             tolerance: 1e-7,
-            uses: vec![
-                EdgeUseRef {
-                    face: 0,
-                    r#loop: 0,
-                    position: 0,
-                    upper: false,
-                };
-                uses
-            ],
+            uses: vec![EdgeUseRef { face: 0, r#loop: 0, position: 0, upper: false }; uses],
         };
         Brep {
             version: 1,
@@ -952,27 +641,16 @@ mod tests {
         // x = (2, 1, 2) / 3, y = (-2, 2, 1) / 3 tilts it: its farthest point lies √5 / 3 =
         // 0.745 off (the kernel's closed form), past 0.72 although its points at every eighth of
         // a turn lie within √2 / 2 = 0.707. An edge of two faces is no rim.
-        let floor = OutwardPlane {
-            point: [0.0, 0.0, 0.0],
-            outward: [0.0, 0.0, 1.0],
-        };
+        let floor = OutwardPlane { point: [0.0, 0.0, 0.0], outward: [0.0, 0.0, 1.0] };
         let square = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
         let third = 1.0 / 3.0;
-        let tilted = (
-            [2.0 * third, third, 2.0 * third],
-            [-2.0 * third, 2.0 * third, third],
-        );
+        let tilted = ([2.0 * third, third, 2.0 * third], [-2.0 * third, 2.0 * third, third]);
         assert!(rim_on_plane(&circle_edges(&[(square.0, square.1, 1)]), &floor, 0.0).unwrap());
         assert!(!rim_on_plane(&circle_edges(&[(square.0, square.1, 2)]), &floor, 0.0).unwrap());
         let tilted_rim = circle_edges(&[(tilted.0, tilted.1, 1)]);
         assert!(!rim_on_plane(&tilted_rim, &floor, 0.72).unwrap());
         assert!(rim_on_plane(&tilted_rim, &floor, 0.75).unwrap());
-        assert!(rim_on_plane(
-            &circle_edges(&[(tilted.0, tilted.1, 1), (square.0, square.1, 1)]),
-            &floor,
-            0.72
-        )
-        .unwrap());
+        assert!(rim_on_plane(&circle_edges(&[(tilted.0, tilted.1, 1), (square.0, square.1, 1)]), &floor, 0.72).unwrap());
         assert!(rim_on_plane(&tilted_rim, &floor, f64::NAN).is_err());
     }
 }

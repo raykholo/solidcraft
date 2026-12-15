@@ -100,8 +100,7 @@ pub enum MassFailure {
 impl MassFailure {
     /// The Core-owned technical reason for [`MassFailure::MeshVolumeSignUncertain`].
     /// Ops retains this reason across its typed-refusal boundary.
-    pub const MESH_VOLUME_SIGN_UNCERTAIN_REASON: &str =
-        "the normalized mesh volume has no certified nonzero sign";
+    pub const MESH_VOLUME_SIGN_UNCERTAIN_REASON: &str = "the normalized mesh volume has no certified nonzero sign";
 
     /// The status the C++ reports for the failure (a comparison detail).
     pub(crate) const fn comparison_status(&self) -> i32 {
@@ -147,9 +146,7 @@ impl MassFailure {
             | Self::FaceuseWithoutRegion
             | Self::TrimNotFinite
             | Self::VertexuseWithoutVertex => ErrorKind::InvalidInput,
-            Self::Failed(_) | Self::Integrand | Self::SkippedSpan | Self::StepControl => {
-                ErrorKind::Failed
-            }
+            Self::Failed(_) | Self::Integrand | Self::SkippedSpan | Self::StepControl => ErrorKind::Failed,
             Self::Missing(_) => ErrorKind::Missing,
         }
     }
@@ -175,9 +172,7 @@ impl core::fmt::Display for MassFailure {
             Self::MeshVolumeSignUncertain => f.write_str(Self::MESH_VOLUME_SIGN_UNCERTAIN_REASON),
             Self::Missing(what) => write!(f, "{what} is missing"),
             Self::SkippedSpan => f.write_str("the integrator took no step over a span of a face"),
-            Self::StepControl => {
-                f.write_str("the integrator's step control cannot meet the accuracy")
-            }
+            Self::StepControl => f.write_str("the integrator's step control cannot meet the accuracy"),
             Self::TrimNotFinite => f.write_str("the trim's point or tangent is not finite"),
             Self::VertexuseWithoutVertex => f.write_str("the vertex use has no vertex"),
         }
@@ -236,11 +231,7 @@ mod tests {
         ];
         for (failure, code) in cases {
             let typed = SolidError::mass("mass::op", failure);
-            let before = SolidError::Upstream {
-                operation: "mass::op",
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: "mass::op", code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -249,20 +240,11 @@ mod tests {
             assert_eq!(typed.entity(), before.entity(), "{failure:?}");
             assert_eq!(typed.is_port_failure(), before.is_port_failure());
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled()
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled());
             assert_eq!(typed.mass_failure(), Some(&failure));
         }
-        assert_eq!(
-            SolidError::mass("mass::op", MassFailure::Missing("the edge's curve")).to_string(),
-            "mass::op: the edge's curve is missing"
-        );
-        assert_eq!(
-            SolidError::mass("mass::op", MassFailure::Failed("x")).kind(),
-            ErrorKind::Failed
-        );
+        assert_eq!(SolidError::mass("mass::op", MassFailure::Missing("the edge's curve")).to_string(), "mass::op: the edge's curve is missing");
+        assert_eq!(SolidError::mass("mass::op", MassFailure::Failed("x")).kind(), ErrorKind::Failed);
         assert_eq!(SolidError::sm_err("mass::op").mass_failure(), None);
     }
 
@@ -272,48 +254,16 @@ mod tests {
     fn the_mass_causes_keep_their_status_and_have_their_class() {
         use ErrorKind as K;
         let cases = [
-            (
-                MassFailure::EdgeWithoutCurve,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                MassFailure::FaceWithoutSurface,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (MassFailure::EdgeWithoutCurve, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (MassFailure::FaceWithoutSurface, SM_ERR_NULL_POINTER, K::InvalidInput),
             (MassFailure::EdgeCurveSingular, SM_ERR, K::Degenerate),
             (MassFailure::TrimNotFinite, SM_ERR, K::InvalidInput),
-            (
-                MassFailure::FaceuseWithoutRegion,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                MassFailure::FaceWithoutFaceuse,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                MassFailure::FaceuseWithoutMate,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                MassFailure::EdgeuseWithoutEdge,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                MassFailure::EdgeuseWithoutVertexuse,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
-            (
-                MassFailure::VertexuseWithoutVertex,
-                SM_ERR_NULL_POINTER,
-                K::InvalidInput,
-            ),
+            (MassFailure::FaceuseWithoutRegion, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (MassFailure::FaceWithoutFaceuse, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (MassFailure::FaceuseWithoutMate, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (MassFailure::EdgeuseWithoutEdge, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (MassFailure::EdgeuseWithoutVertexuse, SM_ERR_NULL_POINTER, K::InvalidInput),
+            (MassFailure::VertexuseWithoutVertex, SM_ERR_NULL_POINTER, K::InvalidInput),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::mass("mass::op", failure);
@@ -325,9 +275,7 @@ mod tests {
             assert!(!e.is_defect() && !e.is_refusal(), "{failure:?}");
         }
         // `edge_length`'s check keeps the `SM_ERR` of the phrase it replaced
-        let e = Failure::new("mass::op", MassFailure::EdgeWithoutCurve)
-            .with_status(SM_ERR)
-            .into_error();
+        let e = Failure::new("mass::op", MassFailure::EdgeWithoutCurve).with_status(SM_ERR).into_error();
         assert_eq!(e.upstream_status(), Some(SM_ERR));
         assert_eq!(e.kind(), K::InvalidInput);
     }
@@ -343,8 +291,7 @@ mod tests {
     /// and says why.
     #[test]
     fn a_reviewed_defect_is_class_127_with_its_reason() {
-        let why =
-            "the span list the integrator built has a gap, which its own subdivision never leaves";
+        let why = "the span list the integrator built has a gap, which its own subdivision never leaves";
         let defect = MassFailure::Defect { why };
         let op = "mass::op";
         super::super::tests::assert_defect(
@@ -354,9 +301,7 @@ mod tests {
             SM_ERR,
             &format!("{op}: stage_failed: {why}"),
         );
-        let missing = Failure::new(op, defect)
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error();
+        let missing = Failure::new(op, defect).with_status(SM_ERR_NULL_POINTER).into_error();
         super::super::tests::assert_defect(
             &missing,
             &SolidError::mass(op, MassFailure::Missing("x")),
@@ -374,21 +319,12 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_mass_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
-        const PHRASES: Scan = Scan {
-            builders: &[
-                Builder::Variant("MassFailure", "Failed"),
-                Builder::Variant("MassFailure", "Missing"),
-            ],
-            wrappers: Wrappers::Phrase,
-        };
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
+        const PHRASES: Scan =
+            Scan { builders: &[Builder::Variant("MassFailure", "Failed"), Builder::Variant("MassFailure", "Missing")], wrappers: Wrappers::Phrase };
         #[rustfmt::skip] // one file per line, so conversions in parallel merge cleanly
         const PINNED: &[(&str, usize)] = &[
         ];
-        assert_pinned(
-            "mass-property phrase-cause sites",
-            &crate_sites(&PHRASES),
-            PINNED,
-        );
+        assert_pinned("mass-property phrase-cause sites", &crate_sites(&PHRASES), PINNED);
     }
 }

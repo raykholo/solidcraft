@@ -7,9 +7,7 @@
 //! infinite region, so a fillet on the edges of a cavity is stitched in the cavity.
 
 use super::original_trim::OriginalSurfaceDeletion;
-use super::{
-    invalid, Attribute, Behavior, FilletBody, FilletObject, FilletSession, SessionObjects,
-};
+use super::{Attribute, Behavior, FilletBody, FilletObject, FilletSession, SessionObjects, invalid};
 use crate::blend::fillet_executive::p3::{FilletTagMergeAccess, TopoEdgeView};
 use crate::blend::fillet_geom::p1::FilletEdgeType;
 use crate::error::{EntityRef, Result};
@@ -23,15 +21,8 @@ impl FilletTagMergeAccess<FilletObject> for MergeAccess<'_, '_> {
         if body != FilletObject::IntermediateBrep {
             return Err(invalid("merge source is not the actual intermediate body"));
         }
-        let managed = self
-            .0
-            .intermediate
-            .as_ref()
-            .ok_or_else(|| invalid("intermediate body is not allocated"))?;
-        Ok(p1::edges(managed, None)?
-            .into_iter()
-            .map(|edge| FilletObject::IntermediateTopology(EntityRef::Edge(edge)))
-            .collect())
+        let managed = self.0.intermediate.as_ref().ok_or_else(|| invalid("intermediate body is not allocated"))?;
+        Ok(p1::edges(managed, None)?.into_iter().map(|edge| FilletObject::IntermediateTopology(EntityRef::Edge(edge))).collect())
     }
     fn tag_merge_edge(&self, object: FilletObject) -> Result<TopoEdgeView<FilletObject>> {
         let edge = self.0.mapping_edge(object)?;
@@ -41,15 +32,11 @@ impl FilletTagMergeAccess<FilletObject> for MergeAccess<'_, '_> {
         Ok(TopoEdgeView {
             on_edge: edge.fillet_edge_type() == FilletEdgeType::OnEdge,
             has_curve: self.0.pseudo.brep().edge(id)?.curve.is_some(),
-            brep_edge: edge
-                .fillet_brep_edge()
-                .map(|edge| FilletObject::IntermediateTopology(EntityRef::Edge(edge))),
+            brep_edge: edge.fillet_brep_edge().map(|edge| FilletObject::IntermediateTopology(EntityRef::Edge(edge))),
         })
     }
     fn tag_merge_attribute(&mut self, _k: &Kernel) -> Result<FilletObject> {
-        Ok(FilletObject::Attribute(self.0.attributes.insert(
-            Attribute::new(ids::FILLET_EDGES, Behavior::StandaloneReference),
-        )?))
+        Ok(FilletObject::Attribute(self.0.attributes.insert(Attribute::new(ids::FILLET_EDGES, Behavior::StandaloneReference))?))
     }
     fn tag_merge_attach(&mut self, edge: FilletObject, attribute: FilletObject) -> Result<()> {
         let FilletObject::IntermediateTopology(EntityRef::Edge(edge)) = edge else {
@@ -58,37 +45,19 @@ impl FilletTagMergeAccess<FilletObject> for MergeAccess<'_, '_> {
         let FilletObject::Attribute(attribute) = attribute else {
             return Err(invalid("merge tag is not an actual attribute"));
         };
-        let body = self
-            .0
-            .intermediate
-            .as_ref()
-            .ok_or_else(|| invalid("intermediate body is not allocated"))?;
+        let body = self.0.intermediate.as_ref().ok_or_else(|| invalid("intermediate body is not allocated"))?;
         body.edge(edge)?;
         let object = self.0.intermediate_identity(EntityRef::Edge(edge))?;
         self.0.attributes.add_attribute(object.key, attribute)
     }
-    fn tag_merge_bodies(
-        &mut self,
-        k: &mut Kernel,
-        target: FilletObject,
-        source: FilletObject,
-    ) -> Result<()> {
-        if target != FilletObject::Body(FilletBody::Target)
-            || source != FilletObject::IntermediateBrep
-        {
-            return Err(invalid(
-                "merge operands are not actual target and intermediate bodies",
-            ));
+    fn tag_merge_bodies(&mut self, k: &mut Kernel, target: FilletObject, source: FilletObject) -> Result<()> {
+        if target != FilletObject::Body(FilletBody::Target) || source != FilletObject::IntermediateBrep {
+            return Err(invalid("merge operands are not actual target and intermediate bodies"));
         }
         Context::with_notification_context(k, |k, context| {
-            let managed = self
-                .0
-                .intermediate
-                .as_mut()
-                .ok_or_else(|| invalid("intermediate body is not allocated"))?;
-            let source_serial = context
-                .issued_brep_serial(managed.notify_identity_slot())
-                .ok_or_else(|| invalid("merge source belongs to a different Context"))?;
+            let managed = self.0.intermediate.as_mut().ok_or_else(|| invalid("intermediate body is not allocated"))?;
+            let source_serial =
+                context.issued_brep_serial(managed.notify_identity_slot()).ok_or_else(|| invalid("merge source belongs to a different Context"))?;
             let target_serial = context
                 .issued_brep_serial(self.0.target.notify_identity_slot())
                 .ok_or_else(|| invalid("merge target belongs to a different Context"))?;
@@ -109,10 +78,7 @@ impl FilletTagMergeAccess<FilletObject> for MergeAccess<'_, '_> {
                 &mut env,
                 self.0.target,
                 managed,
-                p3::CopySource {
-                    key_of: &source_key,
-                    context: None,
-                },
+                p3::CopySource { key_of: &source_key, context: None },
                 None,
                 None,
                 true,
@@ -177,11 +143,7 @@ impl FilletSession<'_> {
     /// # Errors
     /// Actual selection, deletion, tagging or merge errors, retaining partial bodies
     /// and face lists. Repeating a completed merge requires a new session.
-    pub fn trim_delete_and_merge_fillet_faces(
-        &mut self,
-        k: &mut Kernel,
-        output: &mut OriginalSurfaceDeletion,
-    ) -> Result<()> {
+    pub fn trim_delete_and_merge_fillet_faces(&mut self, k: &mut Kernel, output: &mut OriginalSurfaceDeletion) -> Result<()> {
         if self.objects.merge_attributes.is_some() {
             return Err(invalid("fillet faces have already been merged"));
         }
@@ -242,20 +204,11 @@ mod tests {
     #[test]
     fn actual_box_merge_copies_real_e_users_and_keeps_managed_body_alive() {
         let mut k = Kernel::default();
-        let mut target = crate::primitive::api_primitives::create_box(
-            &mut k,
-            Point3::new(0., 0., 0.),
-            10.,
-            20.,
-            30.,
-        )
-        .unwrap();
+        let mut target = crate::primitive::api_primitives::create_box(&mut k, Point3::new(0., 0., 0.), 10., 20., 30.).unwrap();
         let edge = target.edges().ids().next().unwrap();
         let key = target.key();
         let mut session = FilletSession::new(&mut k, &mut target).unwrap();
-        session
-            .prepare_constant_radius_edges(&mut k, &[edge], 0.5, 1, 1, 1.)
-            .unwrap();
+        session.prepare_constant_radius_edges(&mut k, &[edge], 0.5, 1, 1, 1.).unwrap();
         session.create_corners(&k, None).unwrap();
         let mut output = OriginalSurfaceDeletion::default();
         session
@@ -268,15 +221,8 @@ mod tests {
                     panic!("missing actual E");
                 };
                 let source_edges = p1::edges(session.intermediate_brep().unwrap(), None)?;
-                let source_users: Vec<_> = source_edges
-                    .iter()
-                    .map(|edge| {
-                        session
-                            .intermediate_identity(EntityRef::Edge(*edge))
-                            .unwrap()
-                            .key
-                    })
-                    .collect();
+                let source_users: Vec<_> =
+                    source_edges.iter().map(|edge| session.intermediate_identity(EntityRef::Edge(*edge)).unwrap().key).collect();
                 assert_eq!(session.attributes().users(e)?, source_users);
                 let editing = session.target().editing_enabled();
                 session.trim_delete_and_merge_fillet_faces(k, &mut output)?;
@@ -287,67 +233,28 @@ mod tests {
                 assert_eq!(target_edges.len(), 19);
                 let target_faces = p1::faces(session.target(), None)?;
                 assert_eq!(target_faces.len(), 7);
-                assert_eq!(
-                    p1::vertices(session.intermediate_brep().unwrap(), None)?.len(),
-                    4
-                );
-                assert_eq!(
-                    p1::edges(session.intermediate_brep().unwrap(), None)?.len(),
-                    4
-                );
+                assert_eq!(p1::vertices(session.intermediate_brep().unwrap(), None)?.len(), 4);
+                assert_eq!(p1::edges(session.intermediate_brep().unwrap(), None)?.len(), 4);
                 let source_face = p1::faces(session.intermediate_brep().unwrap(), None)?[0];
                 let target_face = *target_faces.last().unwrap();
-                let source = session
-                    .intermediate_brep()
-                    .unwrap()
-                    .face(source_face)?
-                    .surface
-                    .as_ref()
-                    .unwrap();
-                let copied = session
-                    .target()
-                    .face(target_face)?
-                    .surface
-                    .as_ref()
-                    .unwrap();
+                let source = session.intermediate_brep().unwrap().face(source_face)?.surface.as_ref().unwrap();
+                let copied = session.target().face(target_face)?.surface.as_ref().unwrap();
                 assert_eq!(source.type_code(), 15012);
                 assert_eq!(copied.type_code(), 15012);
                 assert!(!std::ptr::eq(source, copied));
-                assert_eq!(
-                    source.owner(),
-                    Some(session.intermediate_identity(EntityRef::Face(source_face))?)
-                );
-                assert_eq!(
-                    copied.owner(),
-                    Some(session.target_identity(EntityRef::Face(target_face)))
-                );
+                assert_eq!(source.owner(), Some(session.intermediate_identity(EntityRef::Face(source_face))?));
+                assert_eq!(copied.owner(), Some(session.target_identity(EntityRef::Face(target_face))));
                 let mut expected = source_users;
-                expected.extend(
-                    target_edges
-                        .iter()
-                        .skip(15)
-                        .map(|edge| session.target_identity(EntityRef::Edge(*edge)).key),
-                );
+                expected.extend(target_edges.iter().skip(15).map(|edge| session.target_identity(EntityRef::Edge(*edge)).key));
                 assert_eq!(session.attributes().users(e)?, expected);
-                assert_eq!(
-                    session.objects.merge_attributes.as_deref(),
-                    Some([].as_slice())
-                );
-                assert_eq!(
-                    session.executive.intersector.primary_brep(),
-                    Some(FilletObject::Body(FilletBody::Target))
-                );
-                assert_eq!(
-                    session.executive.intersector.other_brep(),
-                    Some(FilletObject::IntermediateBrep)
-                );
+                assert_eq!(session.objects.merge_attributes.as_deref(), Some([].as_slice()));
+                assert_eq!(session.executive.intersector.primary_brep(), Some(FilletObject::Body(FilletBody::Target)));
+                assert_eq!(session.executive.intersector.other_brep(), Some(FilletObject::IntermediateBrep));
                 for mark in [MarkType::Mark, MarkType::Mark2, MarkType::Mark3] {
                     assert!(!k.context.is_mark_locked(mark));
                 }
                 let epoch = k.context.current_mark(MarkType::Mark);
-                assert!(session
-                    .trim_delete_and_merge_fillet_faces(k, &mut output)
-                    .is_err());
+                assert!(session.trim_delete_and_merge_fillet_faces(k, &mut output).is_err());
                 assert_eq!(k.context.current_mark(MarkType::Mark), epoch);
                 assert_eq!(session.attributes().users(e)?, expected);
                 Ok(())

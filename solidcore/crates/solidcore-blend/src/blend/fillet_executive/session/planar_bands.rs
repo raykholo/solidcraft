@@ -32,7 +32,7 @@ use crate::geom::expansion as exact;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::kernel::Kernel;
-use crate::math::{Point3, Vec3, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point3, Vec3};
 use crate::nurbs::b_spline_surface::{BSplineSurface, SurfParamType};
 use crate::nurbs::knots::Side;
 use crate::nurbs::math::{CPoint, NOW, NOZ};
@@ -40,7 +40,7 @@ use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::edgeuse::p1 as eu;
-use crate::topology::{edge, Brep, EdgeId, FaceId, VertexId};
+use crate::topology::{Brep, EdgeId, FaceId, VertexId, edge};
 
 const OP: &str = "blend::fillet_executive::session::planar_bands";
 
@@ -100,19 +100,10 @@ fn net_extrusion_axis(surface: &BSplineSurface) -> Result<Option<Vec3>> {
     let count = if sweep_u { v_count } else { u_count };
     let mut reference: Option<([Vec<f64>; 3], f64)> = None;
     for i in 0..count {
-        let (start, end) = if sweep_u {
-            (Some(i), i.checked_add(v_count))
-        } else {
-            (
-                i.checked_mul(2),
-                i.checked_mul(2).and_then(|j| j.checked_add(1)),
-            )
-        };
+        let (start, end) =
+            if sweep_u { (Some(i), i.checked_add(v_count)) } else { (i.checked_mul(2), i.checked_mul(2).and_then(|j| j.checked_add(1))) };
         let point = |index: Option<usize>| -> Result<CPoint> {
-            index
-                .and_then(|index| points.get(index))
-                .copied()
-                .ok_or_else(|| missing(BandInput::ExtrusionControlPoint))
+            index.and_then(|index| points.get(index)).copied().ok_or_else(|| missing(BandInput::ExtrusionControlPoint))
         };
         let (a, b) = (point(start)?, point(end)?);
         let weight = if a.w == NOW { 1.0 } else { a.w };
@@ -120,22 +111,13 @@ fn net_extrusion_axis(surface: &BSplineSurface) -> Result<Option<Vec3>> {
             return Ok(None);
         }
         if ![a.x, a.y, a.z, b.x, b.y, b.z].iter().all(|x| x.is_finite()) {
-            return Err(SolidError::invalid_input(
-                OP,
-                "non-finite extrusion control point",
-            ));
+            return Err(SolidError::invalid_input(OP, "non-finite extrusion control point"));
         }
-        let delta = [
-            exact::sub(&[b.x], &[a.x]),
-            exact::sub(&[b.y], &[a.y]),
-            exact::sub(&[b.z], &[a.z]),
-        ];
+        let delta = [exact::sub(&[b.x], &[a.x]), exact::sub(&[b.y], &[a.y]), exact::sub(&[b.z], &[a.z])];
         if let Some((first, first_weight)) = &reference {
             for (d, r) in delta.iter().zip(first) {
-                let left = exact::scale(d, *first_weight)
-                    .ok_or_else(|| missing(BandInput::ExtrusionTranslationProduct))?;
-                let right = exact::scale(r, weight)
-                    .ok_or_else(|| missing(BandInput::ExtrusionTranslationProduct))?;
+                let left = exact::scale(d, *first_weight).ok_or_else(|| missing(BandInput::ExtrusionTranslationProduct))?;
+                let right = exact::scale(r, weight).ok_or_else(|| missing(BandInput::ExtrusionTranslationProduct))?;
                 if !exact::is_zero(&exact::sub(&left, &right)) {
                     return Ok(None);
                 }
@@ -147,11 +129,7 @@ fn net_extrusion_axis(surface: &BSplineSurface) -> Result<Option<Vec3>> {
     let Some(([x, y, z], weight)) = reference else {
         return Ok(None);
     };
-    let axis = Vec3::new(
-        exact::to_f64(&x) / weight,
-        exact::to_f64(&y) / weight,
-        exact::to_f64(&z) / weight,
-    );
+    let axis = Vec3::new(exact::to_f64(&x) / weight, exact::to_f64(&y) / weight, exact::to_f64(&z) / weight);
     Ok(Some(axis.unitize()?))
 }
 
@@ -168,22 +146,14 @@ fn band(target: &Brep, solver: &SolverObject, rail: usize) -> Result<Option<Band
         1 => 0,
         _ => return Err(SolidError::invalid_input(OP, "rail index out of range")),
     };
-    let use_ = base
-        .edgeuse(rail)?
-        .ok_or_else(|| missing(BandInput::EdgeUse))?;
+    let use_ = base.edgeuse(rail)?.ok_or_else(|| missing(BandInput::EdgeUse))?;
     let face = eu::face(target, use_)?.ok_or_else(|| missing(BandInput::SharedFace))?;
-    let own = base
-        .surface(rail)?
-        .ok_or_else(|| missing(BandInput::PlanarSupport))?;
+    let own = base.surface(rail)?.ok_or_else(|| missing(BandInput::PlanarSupport))?;
     let SurfaceKind::Plane(plane) = own.surface.base_surface().kind() else {
         return Ok(None);
     };
     let plane_normal = plane.evaluate_normal();
-    let other = base
-        .surface(other_rail)?
-        .ok_or_else(|| missing(BandInput::OtherSupport))?
-        .surface
-        .base_surface();
+    let other = base.surface(other_rail)?.ok_or_else(|| missing(BandInput::OtherSupport))?.surface.base_surface();
     match other.kind() {
         SurfaceKind::Plane(_) => {}
         SurfaceKind::SurfOfExtrusion(extrusion) => {
@@ -202,15 +172,8 @@ fn band(target: &Brep, solver: &SolverObject, rail: usize) -> Result<Option<Band
         }
         _ => return Ok(None),
     }
-    let width = chamfer
-        .setbacks()
-        .get(rail)
-        .copied()
-        .ok_or_else(|| missing(BandInput::ChamferSetback))?;
-    let inward_offset = offsets
-        .get(other_rail)
-        .copied()
-        .ok_or_else(|| missing(BandInput::OtherOffset))?;
+    let width = chamfer.setbacks().get(rail).copied().ok_or_else(|| missing(BandInput::ChamferSetback))?;
+    let inward_offset = offsets.get(other_rail).copied().ok_or_else(|| missing(BandInput::OtherOffset))?;
     if !(width.is_finite() && width > 0.0 && inward_offset.is_finite() && inward_offset != 0.0) {
         return Err(SolidError::invalid_input(OP, "invalid constant band width"));
     }
@@ -219,8 +182,7 @@ fn band(target: &Brep, solver: &SolverObject, rail: usize) -> Result<Option<Band
         None => None,
     };
     let edge = eu::edge(target, use_)?.ok_or_else(|| missing(BandInput::BlendedEdge))?;
-    let curve = edge::evaluation_curve(target, edge)?
-        .ok_or_else(|| missing(BandInput::BlendedEdgeCurve))?;
+    let curve = edge::evaluation_curve(target, edge)?.ok_or_else(|| missing(BandInput::BlendedEdgeCurve))?;
     Ok(Some(Band {
         edge,
         face,
@@ -236,13 +198,7 @@ fn band(target: &Brep, solver: &SolverObject, rail: usize) -> Result<Option<Band
 }
 
 /// Classify the support definitions before choosing the contact construction.
-pub(super) fn supports(
-    target: &Brep,
-    a: &SolverObject,
-    b: &SolverObject,
-    rail_a: usize,
-    rail_b: usize,
-) -> Result<bool> {
+pub(super) fn supports(target: &Brep, a: &SolverObject, b: &SolverObject, rail_a: usize, rail_b: usize) -> Result<bool> {
     let (Some(a), Some(b)) = (band(target, a, rail_a)?, band(target, b, rail_b)?) else {
         return Ok(false);
     };
@@ -287,13 +243,7 @@ pub(super) fn prepare_straight_band(
             return Ok(None);
         };
         let opposing = opposing::prepare(k, target, &b, blended)?;
-        return Ok(Some(PreparedBand {
-            face: b.face,
-            line_point: line.line_point(),
-            line_vector: line.line_vector(),
-            width: b.width,
-            opposing,
-        }));
+        return Ok(Some(PreparedBand { face: b.face, line_point: line.line_point(), line_vector: line.line_vector(), width: b.width, opposing }));
     }
     Ok(None)
 }
@@ -308,8 +258,7 @@ pub(super) fn overlap_candidate(a: &PreparedBand, b: &PreparedBand) -> Result<bo
         return Ok(false);
     }
     let tangent = a.line_vector;
-    let parallel = exact::cross(tangent, b.line_vector)
-        .ok_or_else(|| SolidError::invalid_input(OP, "line directions outside exact range"))?;
+    let parallel = exact::cross(tangent, b.line_vector).ok_or_else(|| SolidError::invalid_input(OP, "line directions outside exact range"))?;
     if !parallel.iter().all(|component| exact::is_zero(component)) {
         let (Some(oa), Some(ob)) = (a.opposing.as_ref(), b.opposing.as_ref()) else {
             return Ok(false);
@@ -317,42 +266,23 @@ pub(super) fn overlap_candidate(a: &PreparedBand, b: &PreparedBand) -> Result<bo
         return Ok(opposing::overlap_candidate_prepared(oa, ob));
     }
     let (pa, pb) = (a.line_point, b.line_point);
-    let [dx, dy, dz] = [
-        interval::sub(&[pb.x], &[pa.x])?,
-        interval::sub(&[pb.y], &[pa.y])?,
-        interval::sub(&[pb.z], &[pa.z])?,
-    ];
+    let [dx, dy, dz] = [interval::sub(&[pb.x], &[pa.x])?, interval::sub(&[pb.y], &[pa.y])?, interval::sub(&[pb.z], &[pa.z])?];
     let cross = [
-        interval::sub(
-            &interval::scale(&dy, tangent.z)?,
-            &interval::scale(&dz, tangent.y)?,
-        )?,
-        interval::sub(
-            &interval::scale(&dz, tangent.x)?,
-            &interval::scale(&dx, tangent.z)?,
-        )?,
-        interval::sub(
-            &interval::scale(&dx, tangent.y)?,
-            &interval::scale(&dy, tangent.x)?,
-        )?,
+        interval::sub(&interval::scale(&dy, tangent.z)?, &interval::scale(&dz, tangent.y)?)?,
+        interval::sub(&interval::scale(&dz, tangent.x)?, &interval::scale(&dx, tangent.z)?)?,
+        interval::sub(&interval::scale(&dx, tangent.y)?, &interval::scale(&dy, tangent.x)?)?,
     ];
     let mut distance_numerator = Vec::new();
     for component in cross {
-        distance_numerator =
-            interval::add(&distance_numerator, &interval::mul(&component, &component)?)?;
+        distance_numerator = interval::add(&distance_numerator, &interval::mul(&component, &component)?)?;
     }
     let widths = interval::add(&[a.width], &[b.width])?;
-    let tangent_squared = exact::dot(tangent, tangent)
-        .ok_or_else(|| SolidError::invalid_input(OP, "line direction outside exact range"))?;
+    let tangent_squared = exact::dot(tangent, tangent).ok_or_else(|| SolidError::invalid_input(OP, "line direction outside exact range"))?;
     let bound = interval::mul(&interval::mul(&widths, &widths)?, &tangent_squared)?;
     Ok(exact::sign(&interval::sub(&distance_numerator, &bound)?) < 0)
 }
 
-pub(super) fn corner_band(
-    target: &Brep,
-    solver: &SolverObject,
-    shared: FaceId,
-) -> Result<Option<CornerBand>> {
+pub(super) fn corner_band(target: &Brep, solver: &SolverObject, shared: FaceId) -> Result<Option<CornerBand>> {
     let Some(use_) = solver.base().edgeuse(0)? else {
         return Ok(None);
     };
@@ -374,11 +304,7 @@ pub(super) fn corner_band(
             }
         }
     }
-    Ok(Some(CornerBand {
-        edge,
-        ends: [start, end],
-        line,
-    }))
+    Ok(Some(CornerBand { edge, ends: [start, end], line }))
 }
 
 fn outside_corner_strip(witness: &ContactWitness, line: (Point3, Vec3, f64)) -> Result<bool> {
@@ -386,43 +312,23 @@ fn outside_corner_strip(witness: &ContactWitness, line: (Point3, Vec3, f64)) -> 
 }
 
 fn inward(k: &Kernel, band: &Band, foot: Point3) -> Result<Vec3> {
-    let dropped = band.other.drop_point::<NoObject>(
-        k,
-        foot,
-        &band.other.natural_uv_domain_with_nurb(k)?,
-        &DropPointOptions::default(),
-    )?;
+    let dropped = band.other.drop_point::<NoObject>(k, foot, &band.other.natural_uv_domain_with_nurb(k)?, &DropPointOptions::default())?;
     if !dropped.success {
         return Err(missing(BandInput::FootOnOtherSupport));
     }
-    let normal = band
-        .other
-        .evaluate_normal(k, dropped.result_uv, Side::Left, Side::Left)?
-        * band.inward_sign;
+    let normal = band.other.evaluate_normal(k, dropped.result_uv, Side::Left, Side::Left)? * band.inward_sign;
     (normal - band.plane_normal * normal.dot(band.plane_normal)).unitize()
 }
 
-fn endpoint_cap(
-    k: &Kernel,
-    target: &Brep,
-    band: &Band,
-    vertex: VertexId,
-    normal: Vec3,
-    blended: &[EdgeId],
-) -> Result<bool> {
+fn endpoint_cap(k: &Kernel, target: &Brep, band: &Band, vertex: VertexId, normal: Vec3, blended: &[EdgeId]) -> Result<bool> {
     // A selected adjacent edge places a moving corner, rather than this fixed cap.
     for &selected in blended {
-        if selected != band.edge
-            && (edge::start_vertex(target, selected)? == Some(vertex)
-                || edge::end_vertex(target, selected)? == Some(vertex))
-        {
+        if selected != band.edge && (edge::start_vertex(target, selected)? == Some(vertex) || edge::end_vertex(target, selected)? == Some(vertex)) {
             return Ok(false);
         }
     }
     for candidate in target.edges().ids() {
-        if candidate == band.edge
-            || (edge::start_vertex(target, candidate)? != Some(vertex)
-                && edge::end_vertex(target, candidate)? != Some(vertex))
+        if candidate == band.edge || (edge::start_vertex(target, candidate)? != Some(vertex) && edge::end_vertex(target, candidate)? != Some(vertex))
         {
             continue;
         }
@@ -437,9 +343,7 @@ fn endpoint_cap(
             continue;
         }
         let interval = edge::interval(target, candidate)?;
-        let direction = (curve.evaluate_point(k, interval.max())?
-            - curve.evaluate_point(k, interval.min())?)
-        .unitize()?;
+        let direction = (curve.evaluate_point(k, interval.max())? - curve.evaluate_point(k, interval.min())?).unitize()?;
         if !parallel_error_is_zero(direction.cross(normal).length()) {
             continue;
         }
@@ -471,26 +375,17 @@ fn kept_witness(
     witness: &ContactWitness,
 ) -> Result<bool> {
     let tolerance = edge::tolerance(target, band.edge)?;
-    for (parameter, vertex) in [
-        (band.interval.min(), edge::start_vertex(target, band.edge)?),
-        (band.interval.max(), edge::end_vertex(target, band.edge)?),
-    ] {
+    for (parameter, vertex) in
+        [(band.interval.min(), edge::start_vertex(target, band.edge)?), (band.interval.max(), edge::end_vertex(target, band.edge)?)]
+    {
         if foot.distance(band.curve.evaluate_point(k, parameter)?) <= tolerance {
             let vertex = vertex.ok_or_else(|| missing(BandInput::BlendedEdgeEndpoint))?;
             return endpoint_cap(k, target, band, vertex, normal, blended);
         }
     }
-    let ends = [
-        edge::start_vertex(target, band.edge)?,
-        edge::end_vertex(target, band.edge)?,
-    ];
+    let ends = [edge::start_vertex(target, band.edge)?, edge::end_vertex(target, band.edge)?];
     for neighbor in corners {
-        if neighbor.edge == band.edge
-            || !ends
-                .iter()
-                .flatten()
-                .any(|v| neighbor.ends.contains(&Some(*v)))
-        {
+        if neighbor.edge == band.edge || !ends.iter().flatten().any(|v| neighbor.ends.contains(&Some(*v))) {
             continue;
         }
         let Some(line) = neighbor.line else {
@@ -503,12 +398,7 @@ fn kept_witness(
     Ok(true)
 }
 
-fn normal_contact(
-    k: &Kernel,
-    a: &Band,
-    b: &Band,
-    feet: [Point3; 2],
-) -> Result<Option<(f64, Vec3, Vec3)>> {
+fn normal_contact(k: &Kernel, a: &Band, b: &Band, feet: [Point3; 2]) -> Result<Option<(f64, Vec3, Vec3)>> {
     let [foot_a, foot_b] = feet;
     let between = foot_b - foot_a;
     let gap = between.length();
@@ -546,14 +436,7 @@ fn closest_feet(
         let cross = exact::cross(line_a.line_vector(), line_b.line_vector())
             .ok_or_else(|| SolidError::invalid_input(OP, "line directions outside exact range"))?;
         if cross.iter().all(|component| exact::is_zero(component)) {
-            return Ok(
-                family::feet(k, target, a, b, [line_a, line_b], blended, corners)?.map(|points| {
-                    ClosestFeet {
-                        points,
-                        parallel_family: true,
-                    }
-                }),
-            );
+            return Ok(family::feet(k, target, a, b, [line_a, line_b], blended, corners)?.map(|points| ClosestFeet { points, parallel_family: true }));
         }
     }
     let solutions = a.curve.global_curve_solve::<NoObject>(
@@ -566,14 +449,9 @@ fn closest_feet(
         &CurveSolveOptions::default(),
         SolutionRequested::Single,
     )?;
-    let solution = solutions
-        .get(0)
-        .ok_or_else(|| missing(BandInput::ClosestBandFeet))?;
+    let solution = solutions.get(0).ok_or_else(|| missing(BandInput::ClosestBandFeet))?;
     Ok(Some(ClosestFeet {
-        points: [
-            a.curve.evaluate_point(k, solution.start.param(0)?)?,
-            b.curve.evaluate_point(k, solution.start.param(1)?)?,
-        ],
+        points: [a.curve.evaluate_point(k, solution.start.param(0)?)?, b.curve.evaluate_point(k, solution.start.param(1)?)?],
         parallel_family: false,
     }))
 }
@@ -583,20 +461,12 @@ fn closest_feet(
 /// is `gap^2 - widths^2 < -(2 widths - rounding) rounding`, compared exactly. A rounding
 /// that reaches the widths leaves no gap proved under them: at such a size the coordinates
 /// do not tell the two bands apart.
-fn gap_proved_under(
-    gap_squared: &[f64],
-    exact_widths: &[f64],
-    widths: f64,
-    rounding: f64,
-) -> Result<bool> {
+fn gap_proved_under(gap_squared: &[f64], exact_widths: &[f64], widths: f64, rounding: f64) -> Result<bool> {
     if rounding.is_nan() || rounding >= widths {
         return Ok(false);
     }
     let slack = interval::mul(&[2.0 * widths - rounding], &[rounding])?;
-    Ok(exact::sign(&interval::add(
-        &interval::sub(gap_squared, &interval::mul(exact_widths, exact_widths)?)?,
-        &slack,
-    )?) < 0)
+    Ok(exact::sign(&interval::add(&interval::sub(gap_squared, &interval::mul(exact_widths, exact_widths)?)?, &slack)?) < 0)
 }
 
 /// Construct the retained normal contact and classify its closed width event.
@@ -640,33 +510,20 @@ pub(super) fn retained_contact(
     }
     let scale = gap / widths;
     if !(scale.is_finite() && scale > 0.0) {
-        return Err(SolidError::invalid_input(
-            OP,
-            "invalid planar contact scale",
-        ));
+        return Err(SolidError::invalid_input(OP, "invalid planar contact scale"));
     }
     let contact_at = foot_a + between * (a.width / widths);
-    let witness = ContactWitness {
-        feet: [foot_a, foot_b],
-        widths: [a.width, b.width],
-    };
+    let witness = ContactWitness { feet: [foot_a, foot_b], widths: [a.width, b.width] };
     if !kept_witness(k, target, &a, foot_a, normal_a, blended, corners, &witness)?
         || !kept_witness(k, target, &b, foot_b, normal_b, blended, corners, &witness)?
     {
         if closest.parallel_family {
-            return Err(SolidError::invalid_input(
-                OP,
-                "rounded parallel contact lost its exact clearance",
-            ));
+            return Err(SolidError::invalid_input(OP, "rounded parallel contact lost its exact clearance"));
         }
         return Ok(None);
     }
     let mut gap_squared = Vec::new();
-    for (p, q) in [
-        (foot_a.x, foot_b.x),
-        (foot_a.y, foot_b.y),
-        (foot_a.z, foot_b.z),
-    ] {
+    for (p, q) in [(foot_a.x, foot_b.x), (foot_a.y, foot_b.y), (foot_a.z, foot_b.z)] {
         let delta = interval::sub(&[q], &[p])?;
         gap_squared = interval::add(&gap_squared, &interval::mul(&delta, &delta)?)?;
     }
@@ -681,39 +538,17 @@ pub(super) fn retained_contact(
     let size = foot_a.max_dimension().max(foot_b.max_dimension()) + widths;
     let rounding = crate::nurbs::math::gamma(32) * size;
     let overlapping = gap_proved_under(&gap_squared, &exact_widths, widths, rounding)?;
-    let rho = a
-        .offsets
-        .first()
-        .copied()
-        .ok_or_else(|| missing(BandInput::FirstOffset))?
-        .abs();
-    let equal = !as_scale
-        && a.offsets
-            .iter()
-            .chain(b.offsets.iter())
-            .all(|offset| (offset.abs() - rho).abs() <= EFF_ZERO * (1.0 + rho));
+    let rho = a.offsets.first().copied().ok_or_else(|| missing(BandInput::FirstOffset))?.abs();
+    let equal = !as_scale && a.offsets.iter().chain(b.offsets.iter()).all(|offset| (offset.abs() - rho).abs() <= EFF_ZERO * (1.0 + rho));
     let (size, kind) = if equal {
         (rho * gap / widths, FitKind::Radius)
     } else {
-        (
-            ((gap - 1000.0 * tolerance) / widths).max(0.0) * (1.0 - crate::nurbs::math::gamma(7)),
-            FitKind::Scale,
-        )
+        (((gap - 1000.0 * tolerance) / widths).max(0.0) * (1.0 - crate::nurbs::math::gamma(7)), FitKind::Scale)
     };
     if !size.is_finite() {
-        return Err(SolidError::invalid_input(
-            OP,
-            "non-finite planar band contact",
-        ));
+        return Err(SolidError::invalid_input(OP, "non-finite planar band contact"));
     }
-    Ok(Some(BandContact {
-        size,
-        kind,
-        edge: a.edge,
-        face: a.face,
-        at: contact_at,
-        overlapping,
-    }))
+    Ok(Some(BandContact { size, kind, edge: a.edge, face: a.face, at: contact_at, overlapping }))
 }
 
 /// Name the normal contact of two constant-width planar bands, including fixed caps.
@@ -727,8 +562,7 @@ pub(super) fn contact(
     corners: &[CornerBand],
     as_scale: bool,
 ) -> Result<Option<BandContact>> {
-    let Some(mut contact) = retained_contact(k, target, a, b, rails, blended, corners, as_scale)?
-    else {
+    let Some(mut contact) = retained_contact(k, target, a, b, rails, blended, corners, as_scale)? else {
         return Ok(None);
     };
     if super::sample_off_face(k, target, contact.face, contact.at)? {
@@ -779,20 +613,8 @@ mod tests {
         // still pass the exact-parallel overlap candidate check when separated by
         // less than `w_a + w_b`.
         let dir = Vec3::new(1.0, 0.0, 1e-11);
-        let a = PreparedBand {
-            face,
-            line_point: Point3::new(0.0, 0.0, 0.0),
-            line_vector: dir,
-            width: 1.5,
-            opposing: None,
-        };
-        let b = PreparedBand {
-            face,
-            line_point: Point3::new(0.0, 2.0, 0.0),
-            line_vector: dir,
-            width: 1.5,
-            opposing: None,
-        };
+        let a = PreparedBand { face, line_point: Point3::new(0.0, 0.0, 0.0), line_vector: dir, width: 1.5, opposing: None };
+        let b = PreparedBand { face, line_point: Point3::new(0.0, 2.0, 0.0), line_vector: dir, width: 1.5, opposing: None };
         assert!(overlap_candidate(&a, &b).unwrap());
     }
 }

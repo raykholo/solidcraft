@@ -32,11 +32,7 @@ macro_rules! vec_ext {
                 self.x * o.x + self.y * o.y + self.z * o.z
             }
             fn cross(self, o: $v) -> $v {
-                <$v>::new(
-                    self.y * o.z - self.z * o.y,
-                    self.z * o.x - self.x * o.z,
-                    self.x * o.y - self.y * o.x,
-                )
+                <$v>::new(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
             }
             fn len2(self) -> f64 {
                 self.dot(self)
@@ -75,8 +71,6 @@ vec_ext!(solidcore::Vec3);
 
 /// A point and two derivatives from the plan evaluator (`solidcore_nurbs::plan`, on the record's
 /// plain [`Vec3`]) as the kernel's vectors, field by field; the kernel's pass unchanged.
-pub(crate) fn k3<A: Into<solidcore::Vec3>>(
-    (a, b, c): (A, A, A),
-) -> (solidcore::Vec3, solidcore::Vec3, solidcore::Vec3) {
+pub(crate) fn k3<A: Into<solidcore::Vec3>>((a, b, c): (A, A, A)) -> (solidcore::Vec3, solidcore::Vec3, solidcore::Vec3) {
     (a.into(), b.into(), c.into())
 }

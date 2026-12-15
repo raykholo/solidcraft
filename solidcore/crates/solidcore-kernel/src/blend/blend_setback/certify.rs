@@ -12,39 +12,24 @@
 //! operations on the same values in the same order, so the same bits, without evaluating
 //! two binomials per coefficient of every factor and product.
 
-use super::{
-    binomial, corner_step, el, el_mut, el_ref, euclid, past_table, smax, tensor_elevate, Face, Net,
-    Tensor,
-};
-use crate::error::blend::CornerStep;
+use super::{Face, Net, Tensor, binomial, corner_step, el, el_mut, el_ref, euclid, past_table, smax, tensor_elevate};
 use crate::error::Result;
+use crate::error::blend::CornerStep;
 use crate::math::Vec3;
 use crate::nurbs::b_spline_curve::KnotType;
 use crate::nurbs::b_spline_surface::{BSplineSurface, BSplineSurfaceForm, CanonicalSurfaceData};
 
 /// `sm_SbTMake`: the zero polynomial of degree `(p, q)`.
 pub(super) fn t_make(p: usize, q: usize) -> Tensor {
-    Tensor {
-        p,
-        q,
-        c: vec![0.0; (p + 1) * (q + 1)],
-    }
+    Tensor { p, q, c: vec![0.0; (p + 1) * (q + 1)] }
 }
 
 /// `sm_SbTAxpy`: `a + s b`, both raised to the larger degrees.
 pub(super) fn t_axpy(a: &Tensor, s: f64, b: &Tensor) -> Result<Tensor> {
     let p = smax_usize(a.p, b.p);
     let q = smax_usize(a.q, b.q);
-    let mut sa = if a.p == p && a.q == q {
-        a.clone()
-    } else {
-        tensor_elevate(a, p, q)?
-    };
-    let sb = if b.p == p && b.q == q {
-        b.clone()
-    } else {
-        tensor_elevate(b, p, q)?
-    };
+    let mut sa = if a.p == p && a.q == q { a.clone() } else { tensor_elevate(a, p, q)? };
+    let sb = if b.p == p && b.q == q { b.clone() } else { tensor_elevate(b, p, q)? };
     for (ai, &bi) in sa.c.iter_mut().zip(&sb.c) {
         *ai += s * bi;
     }
@@ -53,11 +38,7 @@ pub(super) fn t_axpy(a: &Tensor, s: f64, b: &Tensor) -> Result<Tensor> {
 
 /// `smos_Max` on sizes.
 fn smax_usize(a: usize, b: usize) -> usize {
-    if a > b {
-        a
-    } else {
-        b
-    }
+    if a > b { a } else { b }
 }
 
 /// `sm_SbTDu`.
@@ -68,8 +49,7 @@ pub(super) fn t_du(a: &Tensor) -> Result<Tensor> {
     let mut s = t_make(a.p - 1, a.q);
     for i in 0..a.p {
         for j in 0..=a.q {
-            *el_mut(&mut s.c, i * (a.q + 1) + j)? =
-                a.p as f64 * (el(&a.c, (i + 1) * (a.q + 1) + j)? - el(&a.c, i * (a.q + 1) + j)?);
+            *el_mut(&mut s.c, i * (a.q + 1) + j)? = a.p as f64 * (el(&a.c, (i + 1) * (a.q + 1) + j)? - el(&a.c, i * (a.q + 1) + j)?);
         }
     }
     Ok(s)
@@ -83,8 +63,7 @@ pub(super) fn t_dv(a: &Tensor) -> Result<Tensor> {
     let mut s = t_make(a.p, a.q - 1);
     for i in 0..=a.p {
         for j in 0..a.q {
-            *el_mut(&mut s.c, i * a.q + j)? =
-                a.q as f64 * (el(&a.c, i * (a.q + 1) + j + 1)? - el(&a.c, i * (a.q + 1) + j)?);
+            *el_mut(&mut s.c, i * a.q + j)? = a.q as f64 * (el(&a.c, i * (a.q + 1) + j + 1)? - el(&a.c, i * (a.q + 1) + j)?);
         }
     }
     Ok(s)
@@ -99,11 +78,7 @@ pub(super) fn t_split(a: &Tensor, dir: u8) -> Result<(Tensor, Tensor)> {
     let mut w = vec![0.0; n + 1];
     for k in 0..=other {
         let idx = |i: usize| {
-            if dir == 0 {
-                i * (a.q + 1) + k
-            } else {
-                k * (a.q + 1) + i
-            }
+            if dir == 0 { i * (a.q + 1) + k } else { k * (a.q + 1) + i }
         };
         for (i, wi) in w.iter_mut().enumerate() {
             *wi = el(&a.c, idx(i))?;
@@ -154,9 +129,7 @@ impl Binomials {
     fn row(&mut self, n: usize) -> Result<&[f64]> {
         while self.rows.len() <= n {
             let m = self.rows.len();
-            let row = (0..=m)
-                .map(|i| binomial(m, i))
-                .collect::<Result<Vec<f64>>>()?;
+            let row = (0..=m).map(|i| binomial(m, i)).collect::<Result<Vec<f64>>>()?;
             self.evaluations = self.evaluations.saturating_add(row.len());
             self.rows.push(row);
         }
@@ -197,11 +170,7 @@ fn row(c: &[f64], i: usize, width: usize) -> Result<&[f64]> {
 
 /// The product of two scaled polynomials, convolved and unscaled (`sm_SbTMulFast`'s
 /// second and third steps): the same operations, in the same order, as [`t_mul_fast`].
-pub(super) fn t_mul_scaled(
-    a: &ScaledTensor,
-    b: &ScaledTensor,
-    binomials: &mut Binomials,
-) -> Result<Tensor> {
+pub(super) fn t_mul_scaled(a: &ScaledTensor, b: &ScaledTensor, binomials: &mut Binomials) -> Result<Tensor> {
     let mut c = t_make(a.p + b.p, a.q + b.q);
     let (aw, bw, cw) = (a.q + 1, b.q + 1, c.q + 1);
     for i in 0..=a.p {
@@ -255,11 +224,7 @@ fn t_det3_with(m: [[&Tensor; 3]; 3], binomials: &mut Binomials) -> Result<Tensor
     for j in 0..3 {
         let (j1, j2) = ((j + 1) % 3, (j + 2) % 3);
         let [r0, r1, r2] = m;
-        let minor = t_axpy(
-            &t_mul_with(el(&r1, j1)?, el(&r2, j2)?, binomials)?,
-            -1.0,
-            &t_mul_with(el(&r1, j2)?, el(&r2, j1)?, binomials)?,
-        )?;
+        let minor = t_axpy(&t_mul_with(el(&r1, j1)?, el(&r2, j2)?, binomials)?, -1.0, &t_mul_with(el(&r1, j2)?, el(&r2, j1)?, binomials)?)?;
         s = t_axpy(&s, 1.0, &t_mul_with(el(&r0, j)?, &minor, binomials)?)?;
     }
     Ok(s)
@@ -269,12 +234,7 @@ fn t_det3_with(m: [[&Tensor; 3]; 3], binomials: &mut Binomials) -> Result<Tensor
 /// of each piece `>= -eps`, halving each way up to `depth` times), 0 (a corner of a piece, a
 /// value of `a`, below `-eps`), -1 (undecided at that depth).
 pub(super) fn t_nonneg(a: &Tensor, eps: f64, depth: usize) -> Result<i32> {
-    let corners = [
-        el(&a.c, 0)?,
-        el(&a.c, a.q)?,
-        el(&a.c, a.p * (a.q + 1))?,
-        *a.c.last().ok_or_else(past_table)?,
-    ];
+    let corners = [el(&a.c, 0)?, el(&a.c, a.q)?, el(&a.c, a.p * (a.q + 1))?, *a.c.last().ok_or_else(past_table)?];
     for corner in corners {
         if corner < -eps {
             return Ok(0);
@@ -340,26 +300,13 @@ fn rows_of(net: &Net, e: Vec3) -> Result<Rows> {
     let huu = [t_du(&hu[0])?, t_du(&hu[1])?, t_du(&hu[2])?, t_du(&hu[3])?];
     let huv = [t_dv(&hu[0])?, t_dv(&hu[1])?, t_dv(&hu[2])?, t_dv(&hu[3])?];
     let hvv = [t_dv(&hv[0])?, t_dv(&hv[1])?, t_dv(&hv[2])?, t_dv(&hv[3])?];
-    let constant = |x: f64| Tensor {
-        p: 0,
-        q: 0,
-        c: vec![x],
-    };
+    let constant = |x: f64| Tensor { p: 0, q: 0, c: vec![x] };
     let one = [constant(e.x), constant(e.y), constant(e.z), constant(0.0)];
-    Ok(Rows {
-        h,
-        hu,
-        hv,
-        hx: [huu, huv, hvv],
-        one,
-    })
+    Ok(Rows { h, hu, hv, hx: [huu, huv, hvv], one })
 }
 
 /// The 3 x 3 minor of rows `rows` without column `c`.
-pub(super) fn minor_without<'a>(
-    rows: [&'a [Tensor; 4]; 3],
-    c: usize,
-) -> Result<[[&'a Tensor; 3]; 3]> {
+pub(super) fn minor_without<'a>(rows: [&'a [Tensor; 4]; 3], c: usize) -> Result<[[&'a Tensor; 3]; 3]> {
     let mut m: [[Option<&Tensor>; 3]; 3] = [[None; 3]; 3];
     for (r, row) in rows.iter().enumerate() {
         let mut cc = 0;
@@ -370,14 +317,8 @@ pub(super) fn minor_without<'a>(
             }
         }
     }
-    let get = |r: usize, c: usize| -> Result<&'a Tensor> {
-        el(el_ref(&m, r)?, c)?.ok_or_else(past_table)
-    };
-    Ok([
-        [get(0, 0)?, get(0, 1)?, get(0, 2)?],
-        [get(1, 0)?, get(1, 1)?, get(1, 2)?],
-        [get(2, 0)?, get(2, 1)?, get(2, 2)?],
-    ])
+    let get = |r: usize, c: usize| -> Result<&'a Tensor> { el(el_ref(&m, r)?, c)?.ok_or_else(past_table) };
+    Ok([[get(0, 0)?, get(0, 1)?, get(0, 2)?], [get(1, 0)?, get(1, 1)?, get(1, 2)?], [get(2, 0)?, get(2, 1)?, get(2, 2)?]])
 }
 
 /// `sm_SbTDet4`'s minors: the 3 x 3 minors of the first three rows `rows` of a 4 x 4 matrix
@@ -393,11 +334,7 @@ fn det4_minors(rows: [&[Tensor; 4]; 3], binomials: &mut Binomials) -> Result<[Te
 /// `sm_SbTDet4`: the determinant along its last row `last`, from the minors of its other
 /// rows ([`det4_minors`]): a determinant whose first three rows recur takes their minors
 /// once.
-fn t_det4_along(
-    last: &[Tensor; 4],
-    minors: &[Tensor; 4],
-    binomials: &mut Binomials,
-) -> Result<Tensor> {
+fn t_det4_along(last: &[Tensor; 4], minors: &[Tensor; 4], binomials: &mut Binomials) -> Result<Tensor> {
     let mut s = t_make(0, 0);
     for (c, minor) in minors.iter().enumerate() {
         let sign = if (3 + c) % 2 == 0 { 1.0 } else { -1.0 };
@@ -515,11 +452,7 @@ pub(super) fn affine_fundamentals(p: &AffinePatch, e: Vec3) -> Result<AffineFund
 /// once (the cofactors, each unknown's share and its partials), the minors of `H, Hu, Hv`
 /// are taken once for `o`, `l`, `m` and `n`, and the binomials are read from the table: the
 /// same operations on the same values, so the same bits.
-fn affine_fundamentals_with(
-    p: &AffinePatch,
-    e: Vec3,
-    binomials: &mut Binomials,
-) -> Result<AffineFundamentals> {
+fn affine_fundamentals_with(p: &AffinePatch, e: Vec3, binomials: &mut Binomials) -> Result<AffineFundamentals> {
     let rows = rows_of(&p.base, e)?;
     let base_minors = det4_minors([&rows.h, &rows.hu, &rows.hv], binomials)?;
     let o = t_det4_along(&rows.one, &base_minors, binomials)?;
@@ -527,11 +460,7 @@ fn affine_fundamentals_with(
     let mut z_scaled = Vec::new();
     for zt in &p.z {
         let (zu, zv) = (t_du(zt)?, t_dv(zt)?);
-        let scaled = [
-            t_scaled(zt, binomials)?,
-            t_scaled(&zu, binomials)?,
-            t_scaled(&zv, binomials)?,
-        ];
+        let scaled = [t_scaled(zt, binomials)?, t_scaled(&zu, binomials)?, t_scaled(&zv, binomials)?];
         z_scaled.push((zu, zv, scaled));
     }
     let mut q0: [Tensor; 3] = Default::default();
@@ -569,11 +498,7 @@ fn affine_fundamentals_with(
             let mut s = t_mul_scaled(st, c0, binomials)?;
             s = t_axpy(&s, 1.0, &t_mul_scaled(su, c1, binomials)?)?;
             s = t_axpy(&s, 1.0, &t_mul_scaled(sv, c2, binomials)?)?;
-            s = t_axpy(
-                &s,
-                1.0,
-                &t_mul_scaled(&t_scaled(&zx, binomials)?, c3, binomials)?,
-            )?;
+            s = t_axpy(&s, 1.0, &t_mul_scaled(&t_scaled(&zx, binomials)?, c3, binomials)?)?;
             out.push(s);
         }
     }
@@ -599,12 +524,7 @@ const PLANE_SIDE_ROUNDING: f64 = 1.0e-14;
 /// and nothing larger, since [`certified_convex`] reads the mark as the identity
 /// `L = M = 0` along the side, which needs the columns exactly on the plane. Two flags
 /// per net, `false` for every other net and side.
-pub(super) fn sides_on_planes(
-    nets: &[Net],
-    n: usize,
-    faces: &[Face],
-    cycle_face: &[usize],
-) -> Vec<bool> {
+pub(super) fn sides_on_planes(nets: &[Net], n: usize, faces: &[Face], cycle_face: &[usize]) -> Vec<bool> {
     let mut on = vec![false; 2 * nets.len()];
     let mut m = 0;
     while m < n && m < nets.len() && n <= cycle_face.len() {
@@ -665,12 +585,7 @@ pub(super) fn sides_on_planes(
 /// `L = -S_u . N_u` and `M = -S_v . N_u` vanish identically: their Bernstein
 /// coefficients on that side are set to exactly 0 rather than read from rounding. Every
 /// other side keeps its computed coefficients.
-pub(super) fn certified_convex(
-    nets: &[Net],
-    plane_sides: &[bool],
-    e: Vec3,
-    depth: usize,
-) -> Result<core::result::Result<(), usize>> {
+pub(super) fn certified_convex(nets: &[Net], plane_sides: &[bool], e: Vec3, depth: usize) -> Result<core::result::Result<(), usize>> {
     for (p, net) in nets.iter().enumerate() {
         let [mut fl, mut fm, fn_, fo] = fundamentals(net, e)?;
         for side in 0..2 {
@@ -724,8 +639,8 @@ pub(super) fn certified_convex(
 mod tests {
     use super::super::graph::GRAPH_DEPTH;
     use super::*;
-    use crate::math::det;
     use crate::math::Point3;
+    use crate::math::det;
     use std::cell::Cell;
 
     thread_local! {
@@ -746,14 +661,12 @@ mod tests {
         let mut sb = vec![0.0; b.c.len()];
         for i in 0..=a.p {
             for j in 0..=a.q {
-                sa[i * (a.q + 1) + j] =
-                    a.c[i * (a.q + 1) + j] * counted_binomial(a.p, i) * counted_binomial(a.q, j);
+                sa[i * (a.q + 1) + j] = a.c[i * (a.q + 1) + j] * counted_binomial(a.p, i) * counted_binomial(a.q, j);
             }
         }
         for i in 0..=b.p {
             for j in 0..=b.q {
-                sb[i * (b.q + 1) + j] =
-                    b.c[i * (b.q + 1) + j] * counted_binomial(b.p, i) * counted_binomial(b.q, j);
+                sb[i * (b.q + 1) + j] = b.c[i * (b.q + 1) + j] * counted_binomial(b.p, i) * counted_binomial(b.q, j);
             }
         }
         for i in 0..=a.p {
@@ -784,12 +697,7 @@ mod tests {
         for j in 0..3 {
             let (j1, j2) = ((j + 1) % 3, (j + 2) % 3);
             let [r0, r1, r2] = m;
-            let minor = t_axpy(
-                &reference_mul(r1[j1], r2[j2]),
-                -1.0,
-                &reference_mul(r1[j2], r2[j1]),
-            )
-            .unwrap();
+            let minor = t_axpy(&reference_mul(r1[j1], r2[j2]), -1.0, &reference_mul(r1[j2], r2[j1])).unwrap();
             s = t_axpy(&s, 1.0, &reference_mul(r0[j], &minor)).unwrap();
         }
         s
@@ -847,10 +755,7 @@ mod tests {
 
     impl Lcg {
         fn next(&mut self) -> f64 {
-            self.0 = self
-                .0
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let x = ((self.0 >> 11) as f64) / ((1u64 << 53) as f64) * 2.0 - 1.0;
             match self.0 % 11 {
                 0 => 0.0,
@@ -879,22 +784,12 @@ mod tests {
     fn products_from_the_table_are_the_per_coefficient_products_bit_for_bit() {
         let mut rng = Lcg(1557);
         let mut binomials = Binomials::default();
-        for (p, q, r, s) in [
-            (0, 0, 0, 0),
-            (0, 3, 2, 0),
-            (1, 1, 9, 9),
-            (3, 9, 12, 27),
-            (9, 9, 9, 9),
-            (2, 5, 0, 7),
-        ] {
+        for (p, q, r, s) in [(0, 0, 0, 0), (0, 3, 2, 0), (1, 1, 9, 9), (3, 9, 12, 27), (9, 9, 9, 9), (2, 5, 0, 7)] {
             let (a, b) = (rng.tensor(p, q), rng.tensor(r, s));
             let want = reference_mul(&a, &b);
             same_bits(&t_mul_fast(&a, &b).unwrap(), &want);
             same_bits(&t_mul_with(&a, &b, &mut binomials).unwrap(), &want);
-            let (sa, sb) = (
-                t_scaled(&a, &mut binomials).unwrap(),
-                t_scaled(&b, &mut binomials).unwrap(),
-            );
+            let (sa, sb) = (t_scaled(&a, &mut binomials).unwrap(), t_scaled(&b, &mut binomials).unwrap());
             same_bits(&t_mul_scaled(&sa, &sb, &mut binomials).unwrap(), &want);
         }
     }
@@ -908,11 +803,7 @@ mod tests {
         for i in 0..=p {
             for j in 0..=q {
                 let w = 1.0 + 0.5 * rng.next();
-                let (x, y, z) = (
-                    f64::from(i as u32) + 0.1 * rng.next(),
-                    f64::from(j as u32) + 0.1 * rng.next(),
-                    0.3 * rng.next(),
-                );
+                let (x, y, z) = (f64::from(i as u32) + 0.1 * rng.next(), f64::from(j as u32) + 0.1 * rng.next(), 0.3 * rng.next());
                 pts.push([(x + 20.0) * w, (y - 7.0) * w, (z + 3.0) * w, w]);
             }
         }
@@ -920,11 +811,7 @@ mod tests {
         let mut single = t_make(p, q);
         single.c[9] = 1.0;
         z.push(single);
-        AffinePatch {
-            base: Net { p, q, pts },
-            index: (0..z.len()).collect(),
-            z,
-        }
+        AffinePatch { base: Net { p, q, pts }, index: (0..z.len()).collect(), z }
     }
 
     #[test]
@@ -948,31 +835,16 @@ mod tests {
         // The work counted, never timed: one evaluation per binomial up to the products'
         // largest degree, where the fork's evaluates two per coefficient of every factor and
         // of every product.
-        let largest = [&got.o, &got.q0[0], &got.q0[1], &got.q0[2]]
-            .iter()
-            .map(|t| t.p.max(t.q))
-            .max()
-            .unwrap();
-        assert!(
-            binomials.evaluations <= (largest + 1) * (largest + 2) / 2,
-            "{} evaluations",
-            binomials.evaluations
-        );
-        assert!(
-            forks > 500 * binomials.evaluations,
-            "{forks} against {}",
-            binomials.evaluations
-        );
+        let largest = [&got.o, &got.q0[0], &got.q0[1], &got.q0[2]].iter().map(|t| t.p.max(t.q)).max().unwrap();
+        assert!(binomials.evaluations <= (largest + 1) * (largest + 2) / 2, "{} evaluations", binomials.evaluations);
+        assert!(forks > 500 * binomials.evaluations, "{forks} against {}", binomials.evaluations);
         // and the curvature determinants of the net itself
         let net = &patch.base;
         let rows = rows_of(net, e).unwrap();
         let [huu, huv, hvv] = &rows.hx;
         let got = fundamentals(net, e).unwrap();
         for (k, last) in [huu, huv, hvv, &rows.one].into_iter().enumerate() {
-            same_bits(
-                &got[k],
-                &reference_det4([&rows.h, &rows.hu, &rows.hv, last]),
-            );
+            same_bits(&got[k], &reference_det4([&rows.h, &rows.hu, &rows.hv, last]));
         }
     }
 
@@ -1033,9 +905,6 @@ mod tests {
         let plane = Face::plane(Point3::new(0.0, 0.0, 0.0), e);
         let on = sides_on_planes(std::slice::from_ref(&net), 1, &[plane], &[0]);
         assert_eq!(on, vec![true, false]);
-        assert_eq!(
-            certified_convex(std::slice::from_ref(&net), &on, e, GRAPH_DEPTH).unwrap(),
-            Ok(())
-        );
+        assert_eq!(certified_convex(std::slice::from_ref(&net), &on, e, GRAPH_DEPTH).unwrap(), Ok(()));
     }
 }

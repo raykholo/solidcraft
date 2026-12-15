@@ -4,12 +4,12 @@
 //! skinned and certified within the caller's tolerance. Ops converts and checks shapes and maps
 //! the kernel's refusals as the railed loft's ([`super::railed`]); it computes no geometry.
 
-use solidcore::sweep::loft_rails::{sweep_two_rails as kernel_sweep, RailLoftOptions};
+use solidcore::sweep::loft_rails::{RailLoftOptions, sweep_two_rails as kernel_sweep};
 use solidcore::sweep::stations::RailFit as KernelRailFit;
 
-use super::railed::{refused, RailFit};
-use super::{parse, Curve};
-use crate::body::{finish_closed, Body, Expect};
+use super::railed::{RailFit, refused};
+use super::{Curve, parse};
+use crate::body::{Body, Expect, finish_closed};
 use crate::session::run;
 use crate::{Error, Result};
 
@@ -24,18 +24,9 @@ use crate::{Error, Result};
 /// certificate is not met within the kernel's default wires; the kernel's other refusals by
 /// their status (a closed profile, ends not on the rails' starts, rails starting the opposite
 /// ways or meeting, a tolerance not finite and positive); [`Error::Empty`].
-pub fn sweep_two_rails(
-    profile: &[Curve],
-    rails: [&Curve; 2],
-    fit: RailFit,
-    tolerance: f64,
-) -> Result<(Body, f64)> {
+pub fn sweep_two_rails(profile: &[Curve], rails: [&Curve; 2], fit: RailFit, tolerance: f64) -> Result<(Body, f64)> {
     let n = profile.len();
-    let all: Vec<Curve> = profile
-        .iter()
-        .cloned()
-        .chain(rails.iter().map(|c| (*c).clone()))
-        .collect();
+    let all: Vec<Curve> = profile.iter().cloned().chain(rails.iter().map(|c| (*c).clone())).collect();
     let (brep, bound) = run("sweep_two_rails", |k| {
         let made = match parse(k, &all) {
             Ok(m) => m,

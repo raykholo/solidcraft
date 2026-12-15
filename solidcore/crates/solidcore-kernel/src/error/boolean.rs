@@ -554,10 +554,9 @@ impl BooleanFailure {
             | Self::TreeBooleanFailed
             | Self::VertexInNoRegion => ErrorKind::Failed,
             Self::Defect { .. } | Self::ResultBoundsNoMaterial => ErrorKind::StageFailed,
-            Self::DegenerateCurveOnEdges
-            | Self::EdgeListLimit { .. }
-            | Self::FaceListLimit { .. }
-            | Self::IntersectionCurveNotCopyable => ErrorKind::Unsupported,
+            Self::DegenerateCurveOnEdges | Self::EdgeListLimit { .. } | Self::FaceListLimit { .. } | Self::IntersectionCurveNotCopyable => {
+                ErrorKind::Unsupported
+            }
             Self::EdgeWithoutCurve
             | Self::FaceWithoutSurface
             | Self::MergeWithoutOperands
@@ -567,9 +566,7 @@ impl BooleanFailure {
             | Self::TreeOperatorWithoutOperands
             | Self::UnknownTreeOperator { .. } => ErrorKind::InvalidInput,
             Self::EntityMissing { .. } => ErrorKind::Missing,
-            Self::VertexPairNotDropped { .. } | Self::CoincidentFacesNotSettled { .. } => {
-                ErrorKind::NotConverged
-            }
+            Self::VertexPairNotDropped { .. } | Self::CoincidentFacesNotSettled { .. } => ErrorKind::NotConverged,
         }
     }
 }
@@ -584,42 +581,24 @@ impl core::fmt::Display for BooleanFailure {
                 BooleanStage::Relate
             ),
             Self::ClassificationStepFailed { step } => {
-                write!(
-                    f,
-                    "{} failed: {step} failed",
-                    BooleanStage::MergeClassifications
-                )
+                write!(f, "{} failed: {step} failed", BooleanStage::MergeClassifications)
             }
             Self::CoincidenceUnresolved => f.write_str(
                 "the coincidence of an edge with a face could not be resolved: the new edge \
                  did not glue to it",
             ),
-            Self::CoincidentEdgeCollapsed => {
-                f.write_str("gluing the ends of the coincident edges deleted one of them")
+            Self::CoincidentEdgeCollapsed => f.write_str("gluing the ends of the coincident edges deleted one of them"),
+            Self::CoincidentEdgeEndMatesConflict => f.write_str("the ends of the coincident edges are related to different vertices already"),
+            Self::CoincidentEdgeEndsDiffer => f.write_str("the ends of the coincident edges do not pair up"),
+            Self::CoincidentFacesNotSettled { passes } => {
+                write!(f, "the coincident faces still change after {passes} passes of merging their curves")
             }
-            Self::CoincidentEdgeEndMatesConflict => f.write_str(
-                "the ends of the coincident edges are related to different vertices already",
-            ),
-            Self::CoincidentEdgeEndsDiffer => {
-                f.write_str("the ends of the coincident edges do not pair up")
-            }
-            Self::CoincidentFacesNotSettled { passes } => write!(
-                f,
-                "the coincident faces still change after {passes} passes of merging their curves"
-            ),
             Self::Defect { stage, why } => {
                 write!(f, "{}: {stage} failed: {why}", ErrorKind::StageFailed)
             }
-            Self::DegenerateCurveOnEdges => f.write_str(
-                "a degenerate intersection curve was given with an edge, not a pair of surfaces",
-            ),
-            Self::EdgeListLimit { limit } => write!(
-                f,
-                "the edges split off exceed the bound of {limit} edges on an edge list"
-            ),
-            Self::EdgeMergeOverreaches { .. } | Self::LoopLeftOpenAcrossCut { .. } => {
-                f.write_str(Self::LOOP_LEFT_OPEN)
-            }
+            Self::DegenerateCurveOnEdges => f.write_str("a degenerate intersection curve was given with an edge, not a pair of surfaces"),
+            Self::EdgeListLimit { limit } => write!(f, "the edges split off exceed the bound of {limit} edges on an edge list"),
+            Self::EdgeMergeOverreaches { .. } | Self::LoopLeftOpenAcrossCut { .. } => f.write_str(Self::LOOP_LEFT_OPEN),
             Self::EdgeNotSplit => f.write_str(
                 "the edge was not split at the parameter the intersector picked: the split \
                  finds it at an end of the edge",
@@ -633,16 +612,9 @@ impl core::fmt::Display for BooleanFailure {
             Self::EntityMissing { stage, what } => {
                 write!(f, "{stage} needs {what}, which the B-rep does not have")
             }
-            Self::ExistingRelationBetter => f.write_str(
-                "the vertex is already related to a closer vertex, which the squeeze keeps",
-            ),
-            Self::FaceInNoRegion => {
-                f.write_str("a face use of the other B-rep lies in no region of the primary")
-            }
-            Self::FaceListLimit { limit } => write!(
-                f,
-                "the faces split off exceed the bound of {limit} faces on the face lists"
-            ),
+            Self::ExistingRelationBetter => f.write_str("the vertex is already related to a closer vertex, which the squeeze keeps"),
+            Self::FaceInNoRegion => f.write_str("a face use of the other B-rep lies in no region of the primary"),
+            Self::FaceListLimit { limit } => write!(f, "the faces split off exceed the bound of {limit} faces on the face lists"),
             Self::FaceWithoutSurface => f.write_str("a face of an operand has no surface"),
             Self::IntersectionCurveNotCopyable => f.write_str(
                 "a registered intersection curve is not a B-spline curve or a conic, so it \
@@ -652,52 +624,33 @@ impl core::fmt::Display for BooleanFailure {
                 "the vertex the intersection loop ends at has no related vertex in the other \
                  B-rep",
             ),
-            Self::MergeWithoutOperands => {
-                f.write_str("the merge has no primary or no other B-rep to work on")
-            }
-            Self::MergedVertexReaches {
-                needed,
-                fits_below: Some(fits),
-            } => write!(
+            Self::MergeWithoutOperands => f.write_str("the merge has no primary or no other B-rep to work on"),
+            Self::MergedVertexReaches { needed, fits_below: Some(fits) } => write!(
                 f,
                 "{} failed: a merged vertex needs tolerance {needed} to cover its certified \
                  gaps, which reaches a vertex it does not bound; a tolerance below {fits} fits",
                 BooleanStage::Imprint
             ),
-            Self::MergedVertexReaches {
-                needed,
-                fits_below: None,
-            } => write!(
+            Self::MergedVertexReaches { needed, fits_below: None } => write!(
                 f,
                 "{} failed: a merged vertex needs tolerance {needed} to cover its certified \
                  gaps, which reaches a vertex it does not bound; no tolerance fits (a vertex \
                  it would reach lies within its own tolerance of it)",
                 BooleanStage::Imprint
             ),
-            Self::NoCommonSubinterval => {
-                f.write_str("the partly coincident edges have no common sub-interval")
-            }
+            Self::NoCommonSubinterval => f.write_str("the partly coincident edges have no common sub-interval"),
             Self::NoRadialEdgeUse => f.write_str(
                 "the radial sector search at a common edge found no face use of the other \
                  operand",
             ),
             Self::NoSurfacesToMerge => f.write_str("no surfaces were given to merge"),
             Self::NotRelatedPair => f.write_str("the two entities are not related to each other"),
-            Self::OperandWithoutFaces => f.write_str(
-                "an operand of the planar Boolean has no faces, so it made no result B-rep",
-            ),
-            Self::IntervalEdgeNotMade => f.write_str(
-                "making the edge of an interval of a face pair's intersection failed",
-            ),
-            Self::OverlapGroupNotReplaced => f.write_str(
-                "replacing a group of overlapping intersection curves failed after the group was taken out of the intersection",
-            ),
-            Self::RelateConflict {
-                side,
-                entity,
-                mate,
-                asked,
-            } => write!(
+            Self::OperandWithoutFaces => f.write_str("an operand of the planar Boolean has no faces, so it made no result B-rep"),
+            Self::IntervalEdgeNotMade => f.write_str("making the edge of an interval of a face pair's intersection failed"),
+            Self::OverlapGroupNotReplaced => {
+                f.write_str("replacing a group of overlapping intersection curves failed after the group was taken out of the intersection")
+            }
+            Self::RelateConflict { side, entity, mate, asked } => write!(
                 f,
                 "{} failed: {entity} of {side} is related to {mate} and was asked for {asked}: \
                  another entity is already related to the other one",
@@ -710,9 +663,7 @@ impl core::fmt::Display for BooleanFailure {
                  of its ends ({reach}), so it can be neither split onto the vertex nor dropped",
                 BooleanStage::Relate
             ),
-            Self::SelfLoopSplitReachesVertex {
-                needed: Some(needed),
-            } => write!(
+            Self::SelfLoopSplitReachesVertex { needed: Some(needed) } => write!(
                 f,
                 "{} failed: a self-loop's split would move a vertex that absorbed a curve so \
                  far that covering the curve (tolerance {needed}) reaches another vertex",
@@ -724,31 +675,17 @@ impl core::fmt::Display for BooleanFailure {
                  a place at no finite distance from the curve",
                 BooleanStage::Relate
             ),
-            Self::SliceNeedsSheet => {
-                f.write_str("a slice needs a sheet, and the other B-rep is not one")
-            }
-            Self::SolidLeaks { face } => write!(
-                f,
-                "the union deleted face {} and the solid it bounded merged into the outside",
-                face.index()
-            ),
+            Self::SliceNeedsSheet => f.write_str("a slice needs a sheet, and the other B-rep is not one"),
+            Self::SolidLeaks { face } => write!(f, "the union deleted face {} and the solid it bounded merged into the outside", face.index()),
             Self::StageFailed { stage, what } => write!(f, "{stage} failed: {what}"),
             Self::TreeBooleanFailed => f.write_str("a Boolean of the tree failed"),
-            Self::TreeOperatorWithoutOperands => {
-                f.write_str("an operator of the Boolean tree has fewer than two operands")
-            }
-            Self::UnknownTreeOperator { code } => write!(
-                f,
-                "the Boolean tree's operator code {code} is none of union (-1) to slice (-6)"
-            ),
+            Self::TreeOperatorWithoutOperands => f.write_str("an operator of the Boolean tree has fewer than two operands"),
+            Self::UnknownTreeOperator { code } => write!(f, "the Boolean tree's operator code {code} is none of union (-1) to slice (-6)"),
             Self::VertexInNoRegion => f.write_str(
                 "a shell vertex classifies to no region of the other B-rep: it lies on that \
                  B-rep's boundary",
             ),
-            Self::VertexPairNotDropped {
-                brep_gap,
-                other_gap,
-            } => write!(
+            Self::VertexPairNotDropped { brep_gap, other_gap } => write!(
                 f,
                 "neither vertex of the related pair drops onto the curve: the drops stopped \
                  {brep_gap} and {other_gap} from it"
@@ -775,10 +712,7 @@ impl crate::SolidError {
     /// a body the check refuses never becomes a result.
     #[must_use]
     pub fn is_edge_merge_overreach(&self) -> bool {
-        matches!(
-            self.boolean_failure(),
-            Some(BooleanFailure::EdgeMergeOverreaches { .. })
-        )
+        matches!(self.boolean_failure(), Some(BooleanFailure::EdgeMergeOverreaches { .. }))
     }
 
     /// [`crate::SolidError::Failed`] for `failure`, with its status.
@@ -790,11 +724,7 @@ impl crate::SolidError {
     /// [`crate::SolidError::Failed`] for a reviewed [`BooleanFailure::Defect`] of `stage`,
     /// with status [`SM_ERR`].
     #[track_caller]
-    pub(crate) fn boolean_defect(
-        operation: &'static str,
-        stage: BooleanStage,
-        why: &'static str,
-    ) -> Self {
+    pub(crate) fn boolean_defect(operation: &'static str, stage: BooleanStage, why: &'static str) -> Self {
         Self::boolean(operation, BooleanFailure::Defect { stage, why })
     }
 
@@ -802,14 +732,8 @@ impl crate::SolidError {
     /// where a thing the kernel built is not there, with status [`SM_ERR_NULL_POINTER`]
     /// (upstream `NER(ptr)` on a `NULL` pointer).
     #[track_caller]
-    pub(crate) fn boolean_null_defect(
-        operation: &'static str,
-        stage: BooleanStage,
-        why: &'static str,
-    ) -> Self {
-        super::Failure::new(operation, BooleanFailure::Defect { stage, why })
-            .with_status(SM_ERR_NULL_POINTER)
-            .into_error()
+    pub(crate) fn boolean_null_defect(operation: &'static str, stage: BooleanStage, why: &'static str) -> Self {
+        super::Failure::new(operation, BooleanFailure::Defect { stage, why }).with_status(SM_ERR_NULL_POINTER).into_error()
     }
 
     /// [`crate::SolidError::Failed`] for a Boolean stage that could not continue, with
@@ -817,11 +741,7 @@ impl crate::SolidError {
     /// (#19837 named the proto topology's three); the class tests keep it until the variant
     /// is retired.
     #[cfg(test)]
-    pub(crate) fn boolean_stage_failed(
-        operation: &'static str,
-        stage: BooleanStage,
-        what: &'static str,
-    ) -> Self {
+    pub(crate) fn boolean_stage_failed(operation: &'static str, stage: BooleanStage, what: &'static str) -> Self {
         super::Failure::new(operation, BooleanFailure::StageFailed { stage, what }).into_error()
     }
 
@@ -830,11 +750,7 @@ impl crate::SolidError {
     /// site builds this form any more (#19856); the class tests keep it until the variant
     /// is retired.
     #[cfg(test)]
-    pub(crate) fn boolean_entity_missing(
-        operation: &'static str,
-        stage: BooleanStage,
-        what: &'static str,
-    ) -> Self {
+    pub(crate) fn boolean_entity_missing(operation: &'static str, stage: BooleanStage, what: &'static str) -> Self {
         super::Failure::new(operation, BooleanFailure::EntityMissing { stage, what }).into_error()
     }
 
@@ -847,16 +763,7 @@ impl crate::SolidError {
         mate: PlacedEntity,
         asked: PlacedEntity,
     ) -> Self {
-        super::Failure::new(
-            operation,
-            BooleanFailure::RelateConflict {
-                side,
-                entity,
-                mate,
-                asked,
-            },
-        )
-        .into_error()
+        super::Failure::new(operation, BooleanFailure::RelateConflict { side, entity, mate, asked }).into_error()
     }
 }
 
@@ -869,12 +776,8 @@ mod tests {
     /// stage and why.
     #[test]
     fn a_reviewed_defect_is_class_127_with_its_reason() {
-        let why =
-            "the loop the imprint just closed has a free end, which its own walk never leaves";
-        let defect = BooleanFailure::Defect {
-            stage: BooleanStage::CloseLoop,
-            why,
-        };
+        let why = "the loop the imprint just closed has a free end, which its own walk never leaves";
+        let defect = BooleanFailure::Defect { stage: BooleanStage::CloseLoop, why };
         let op = "boolean::op";
         let e = super::super::Failure::new(op, defect).into_error();
         super::super::tests::assert_defect(
@@ -924,40 +827,17 @@ mod tests {
             (F::NotRelatedPair, SM_ERR, K::Failed),
             (F::IntervalEdgeNotMade, SM_ERR, K::Failed),
             (F::OverlapGroupNotReplaced, SM_ERR, K::Failed),
-            (
-                F::SelfLoopSplitReachesVertex { needed: Some(0.5) },
-                SM_ERR,
-                K::Failed,
-            ),
-            (
-                F::SelfLoopSplitReachesVertex { needed: None },
-                SM_ERR,
-                K::Failed,
-            ),
-            (
-                F::AbsorbedCoverReachesVertex { needed: 0.5 },
-                SM_ERR,
-                K::Failed,
-            ),
+            (F::SelfLoopSplitReachesVertex { needed: Some(0.5) }, SM_ERR, K::Failed),
+            (F::SelfLoopSplitReachesVertex { needed: None }, SM_ERR, K::Failed),
+            (F::AbsorbedCoverReachesVertex { needed: 0.5 }, SM_ERR, K::Failed),
             (F::SelfLoopLeavesReach { reach: 0.5 }, SM_ERR, K::Failed),
             (F::LoopVertexUnrelated, NULL, K::Failed),
             (F::IntersectionCurveNotCopyable, SM_ERR, K::Unsupported),
             (F::DegenerateCurveOnEdges, SM_ERR, K::Unsupported),
             (F::FaceListLimit { limit: 4 }, SM_ERR, K::Unsupported),
             (F::EdgeListLimit { limit: 4 }, SM_ERR, K::Unsupported),
-            (
-                F::VertexPairNotDropped {
-                    brep_gap: 0.5,
-                    other_gap: 0.25,
-                },
-                SM_ERR,
-                K::NotConverged,
-            ),
-            (
-                F::CoincidentFacesNotSettled { passes: 4 },
-                SM_ERR,
-                K::NotConverged,
-            ),
+            (F::VertexPairNotDropped { brep_gap: 0.5, other_gap: 0.25 }, SM_ERR, K::NotConverged),
+            (F::CoincidentFacesNotSettled { passes: 4 }, SM_ERR, K::NotConverged),
         ];
         for (failure, status, kind) in cases {
             let e = SolidError::boolean("boolean::op", failure);
@@ -968,28 +848,14 @@ mod tests {
             assert_eq!(e.to_string(), format!("boolean::op: {failure}"));
         }
         // the numbers a cause carries are in its words
-        let e = SolidError::boolean(
-            "boolean::op",
-            F::VertexPairNotDropped {
-                brep_gap: 0.5,
-                other_gap: 0.25,
-            },
-        );
+        let e = SolidError::boolean("boolean::op", F::VertexPairNotDropped { brep_gap: 0.5, other_gap: 0.25 });
         assert!(e.to_string().contains("0.5 and 0.25"), "{e}");
-        assert!(F::ClassificationStepFailed { step }
-            .to_string()
-            .contains(&step.to_string()));
+        assert!(F::ClassificationStepFailed { step }.to_string().contains(&step.to_string()));
         // the two defect forms: the stage failure's status, and the null pointer's
         let why = "a link the kernel keeps is gone";
         for (e, status) in [
-            (
-                SolidError::boolean_defect("boolean::op", BooleanStage::Merge, why),
-                SM_ERR,
-            ),
-            (
-                SolidError::boolean_null_defect("boolean::op", BooleanStage::Merge, why),
-                NULL,
-            ),
+            (SolidError::boolean_defect("boolean::op", BooleanStage::Merge, why), SM_ERR),
+            (SolidError::boolean_null_defect("boolean::op", BooleanStage::Merge, why), NULL),
         ] {
             assert!(e.is_defect(), "{e:?}");
             assert_eq!(e.sm_status(), Some(status), "{e:?}");
@@ -1001,10 +867,7 @@ mod tests {
         assert_eq!(void_result.sm_status(), Some(SM_ERR));
         assert_eq!(void_result.kind(), K::StageFailed);
         assert_eq!(void_result.entity(), None);
-        assert_eq!(
-            void_result.to_string(),
-            format!("boolean::op: {}", F::RESULT_BOUNDS_NO_MATERIAL)
-        );
+        assert_eq!(void_result.to_string(), format!("boolean::op: {}", F::RESULT_BOUNDS_NO_MATERIAL));
     }
 
     /// The sites that build a Boolean phrase cause only fall:
@@ -1014,12 +877,9 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_boolean_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
-            builders: &[
-                Builder::Variant("BooleanFailure", "EntityMissing"),
-                Builder::Method("boolean_entity_missing", Some(2)),
-            ],
+            builders: &[Builder::Variant("BooleanFailure", "EntityMissing"), Builder::Method("boolean_entity_missing", Some(2))],
             wrappers: Wrappers::Phrase,
         };
         #[rustfmt::skip] // one file per line, so conversions in parallel merge cleanly

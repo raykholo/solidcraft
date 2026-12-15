@@ -145,23 +145,19 @@
 
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::error::surface::SurfaceFailure;
-use crate::error::{ignored, Failure, Result, SolidError, SM_ERR_NULL_POINTER};
+use crate::error::{Failure, Result, SM_ERR_NULL_POINTER, SolidError, ignored};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::geom_utility::p2::ContinuityType;
 use crate::geom::object;
 use crate::geom::polar_box::{PolarBox, PolarBoxState};
 use crate::geom::pseudo_box::PseudoBox;
-use crate::geom::tol::{zone_tol_3d, SmallTopoType};
-use crate::geom::tree::{
-    AuxDataType, NodeClass, NodeData, NodeGeomType, NodeId, SplitDir, SurfaceAux, Tree, TreeNode,
-};
+use crate::geom::tol::{SmallTopoType, zone_tol_3d};
+use crate::geom::tree::{AuxDataType, NodeClass, NodeData, NodeGeomType, NodeId, SplitDir, SurfaceAux, Tree, TreeNode};
 use crate::kernel::Kernel;
-use crate::math::{Point2, Point3, Vec2, Vec3, EFF_ZERO, EFF_ZERO_SQ, EFF_ZERO_SQRT};
+use crate::math::{EFF_ZERO, EFF_ZERO_SQ, EFF_ZERO_SQRT, Point2, Point3, Vec2, Vec3};
 use crate::nurbs::b_spline_curve::BSplineCurve;
-use crate::nurbs::b_spline_surface::{
-    BSplineSurface, BoundingBoxRequest, BoundingBoxes, SurfParamType,
-};
+use crate::nurbs::b_spline_surface::{BSplineSurface, BoundingBoxRequest, BoundingBoxes, SurfParamType};
 use crate::nurbs::b_spline_surface_n_lib::p2::EvaluateFlags;
 use crate::nurbs::math::NOW;
 use crate::nurbs::nurbs_crv::to_euclid;
@@ -197,10 +193,8 @@ pub const PB_SAMPLE_COUNT: usize = 5;
 /// `SM_MAX_ALT_CACHES`: alternate caches a surface cache can hold.
 pub const MAX_ALT_CACHES: usize = 5;
 
-const OP_BOUNDARY: &str =
-    "surface::surface_cache::p1::PatchBoundaryBoundingPlanes::create_boundary_curve_for_index";
-const OP_PLANES: &str =
-    "surface::surface_cache::p1::PatchBoundaryBoundingPlanes::compute_bounding_planes";
+const OP_BOUNDARY: &str = "surface::surface_cache::p1::PatchBoundaryBoundingPlanes::create_boundary_curve_for_index";
+const OP_PLANES: &str = "surface::surface_cache::p1::PatchBoundaryBoundingPlanes::compute_bounding_planes";
 const OP_PLANE3: &str = "surface::surface_cache::p1::compute_plane_from_3_points";
 const OP_HALFSPACE: &str = "surface::surface_cache::p1::check_bounding_plane_separating_halfspace";
 const OP_COPY: &str = "surface::surface_cache::p1::AltSrfCache::copy_of_curves";
@@ -253,10 +247,7 @@ fn bspline_of_kind(kind: &SurfaceKind) -> Option<&BSplineSurface> {
         SurfaceKind::Torus(s) => Some(s.base().base()),
         SurfaceKind::SurfOfRevolution(s) => Some(s.base()),
         SurfaceKind::SurfOfExtrusion(s) => Some(s.base()),
-        SurfaceKind::CurveBounded(_)
-        | SurfaceKind::Step(_)
-        | SurfaceKind::OffsetSurface(_)
-        | SurfaceKind::SrfInVolume(_) => None,
+        SurfaceKind::CurveBounded(_) | SurfaceKind::Step(_) | SurfaceKind::OffsetSurface(_) | SurfaceKind::SrfInVolume(_) => None,
     }
 }
 
@@ -272,9 +263,7 @@ pub fn copy_as_bspline(curve: &Curve) -> Result<Curve> {
     if let CurveKind::Line(l) = curve.kind() {
         return Ok(Curve::from(l.base_with_nurb()?.into_owned()));
     }
-    bspline_curve_of(curve)
-        .map(|b| Curve::from(b.clone()))
-        .ok_or_else(|| SolidError::surface(OP_COPY, SurfaceFailure::CurveNotBSplineKind))
+    bspline_curve_of(curve).map(|b| Curve::from(b.clone())).ok_or_else(|| SolidError::surface(OP_COPY, SurfaceFailure::CurveNotBSplineKind))
 }
 
 /// `SM_CAST_PTR(SmBSplineCurve, curve)`: the B-spline (base) of the B-spline kinds.
@@ -311,20 +300,10 @@ fn create_iso_parametric_curve(
     approx_tol_3d: f64,
     domain: Option<Extent2d>,
 ) -> Result<Curve> {
-    let r = surface.create_iso_parametric_curve(
-        k,
-        param,
-        iso,
-        approx_tol_3d,
-        domain.as_ref(),
-        false,
-    )?;
+    let r = surface.create_iso_parametric_curve(k, param, iso, approx_tol_3d, domain.as_ref(), false)?;
     match surface.kind() {
         // the SmSurface body (surface.surface_p5) makes a B-spline
-        SurfaceKind::CurveBounded(_)
-        | SurfaceKind::Step(_)
-        | SurfaceKind::OffsetSurface(_)
-        | SurfaceKind::SrfInVolume(_)
+        SurfaceKind::CurveBounded(_) | SurfaceKind::Step(_) | SurfaceKind::OffsetSurface(_) | SurfaceKind::SrfInVolume(_)
             if !matches!(r.curve.kind(), CurveKind::BSpline(_)) =>
         {
             Err(SolidError::surface(
@@ -341,47 +320,21 @@ fn create_iso_parametric_curve(
 
 /// `SmSurface::CalculateBoundingBox(domain, ...)`: the B-spline override; other kinds
 /// run the base class body.
-pub(super) fn calculate_bounding_box(
-    k: &Kernel,
-    surface: &Surface,
-    domain: &Extent2d,
-    req: &BoundingBoxRequest<'_>,
-) -> Result<BoundingBoxes> {
+pub(super) fn calculate_bounding_box(k: &Kernel, surface: &Surface, domain: &Extent2d, req: &BoundingBoxRequest<'_>) -> Result<BoundingBoxes> {
     match surface.kind_with_nurb(k)? {
         SurfaceKind::BSpline(b) => b.calculate_bounding_box(k, domain, req),
         // SmProceduralBlend::CalculateBoundingBox (the virtual one the cache calls on its
         // surface): the net's boxes grown by the bound
         SurfaceKind::ProceduralBlend(pb) => pb.calculate_bounding_box(k, domain, req, surface),
         // (the fork's SmBallPatch inherits SmBSplineSurface's, run for the patch)
-        SurfaceKind::BallPatch(bp) => {
-            bp.net()
-                .calculate_bounding_box_of(k, domain, req, Some(surface))
-        }
+        SurfaceKind::BallPatch(bp) => bp.net().calculate_bounding_box_of(k, domain, req, Some(surface)),
         // inherited from SmBSplineSurface, run for the derived surface (its IsKindOf
         // and virtual EvaluateNormal)
-        SurfaceKind::Cone(s) => {
-            s.rev()
-                .base()
-                .calculate_bounding_box_of(k, domain, req, Some(surface))
-        }
-        SurfaceKind::Sphere(s) => {
-            s.base()
-                .base()
-                .calculate_bounding_box_of(k, domain, req, Some(surface))
-        }
-        SurfaceKind::Torus(s) => {
-            s.base()
-                .base()
-                .calculate_bounding_box_of(k, domain, req, Some(surface))
-        }
-        SurfaceKind::SurfOfRevolution(s) => {
-            s.base()
-                .calculate_bounding_box_of(k, domain, req, Some(surface))
-        }
-        SurfaceKind::SurfOfExtrusion(s) => {
-            s.base()
-                .calculate_bounding_box_of(k, domain, req, Some(surface))
-        }
+        SurfaceKind::Cone(s) => s.rev().base().calculate_bounding_box_of(k, domain, req, Some(surface)),
+        SurfaceKind::Sphere(s) => s.base().base().calculate_bounding_box_of(k, domain, req, Some(surface)),
+        SurfaceKind::Torus(s) => s.base().base().calculate_bounding_box_of(k, domain, req, Some(surface)),
+        SurfaceKind::SurfOfRevolution(s) => s.base().calculate_bounding_box_of(k, domain, req, Some(surface)),
+        SurfaceKind::SurfOfExtrusion(s) => s.base().calculate_bounding_box_of(k, domain, req, Some(surface)),
         SurfaceKind::Plane(p) => crate::surface::surface::p1::plane_bounding_box(k, p, domain, req),
         SurfaceKind::CurveBounded(_) | SurfaceKind::Step(_) | SurfaceKind::SrfInVolume(_) => {
             // SmSurface::CalculateBoundingBox (surface::surface::p1). Its polar box asks the
@@ -401,40 +354,17 @@ pub(super) fn calculate_bounding_box(
             // for these kinds before calling here (`bspline_of`). Routing it would build
             // a second cache of the surface from inside the first build, which recurses.
             // The error names the owner of the base body.
-            Err(SolidError::unported(
-                "SmSurface::CalculateBoundingBox",
-                "surface.surface_p1",
-            ))
+            Err(SolidError::unported("SmSurface::CalculateBoundingBox", "surface.surface_p1"))
         }
         // SmOffsetSurface::CalculateBoundingBox forwarding the basis guesses to its base's
         // CalculateBoundingBox (this dispatcher, all three boxes)
         SurfaceKind::OffsetSurface(o) => {
-            let base_req = BoundingBoxRequest {
-                normal: true,
-                pseudo: true,
-                polar: true,
-                ..*req
-            };
-            let boxes = o.calculate_bounding_box_with(
-                k,
-                surface,
-                domain,
-                [req.normal, req.pseudo, req.polar],
-                req.expand_by_zone_tol,
-                |base| {
-                    let b = calculate_bounding_box(k, base, domain, &base_req)?;
-                    Ok(SurfaceBoxes {
-                        normal_box: b.normal,
-                        pseudo_box: b.pseudo,
-                        polar_box: b.polar,
-                    })
-                },
-            )?;
-            Ok(BoundingBoxes {
-                normal: boxes.normal_box,
-                pseudo: boxes.pseudo_box,
-                polar: boxes.polar_box,
-            })
+            let base_req = BoundingBoxRequest { normal: true, pseudo: true, polar: true, ..*req };
+            let boxes = o.calculate_bounding_box_with(k, surface, domain, [req.normal, req.pseudo, req.polar], req.expand_by_zone_tol, |base| {
+                let b = calculate_bounding_box(k, base, domain, &base_req)?;
+                Ok(SurfaceBoxes { normal_box: b.normal, pseudo_box: b.pseudo, polar_box: b.polar })
+            })?;
+            Ok(BoundingBoxes { normal: boxes.normal_box, pseudo: boxes.pseudo_box, polar: boxes.polar_box })
         }
     }
 }
@@ -462,11 +392,7 @@ impl PoleMemo {
     fn poles(&mut self, k: &Kernel, surface: &Surface) -> Option<(u64, &[Point3])> {
         if *self == Self::Empty {
             *self = match ignored(surface.get_singularities(k, true, false)) {
-                Ok(Some(r)) => Self::Poles(
-                    u64::from(r.singular),
-                    r.pole_points
-                        .map_or_else(|| vec![Vec3::UNDEF; 4], |p| p.to_vec()),
-                ),
+                Ok(Some(r)) => Self::Poles(u64::from(r.singular), r.pole_points.map_or_else(|| vec![Vec3::UNDEF; 4], |p| p.to_vec())),
                 Ok(None) => Self::Poles(SS_NONE, vec![Vec3::UNDEF; 4]),
                 Err(_) => Self::Unported,
             };
@@ -481,12 +407,7 @@ impl PoleMemo {
 /// `SmSurface::IsSingularity(uv, eSingDir)`: the `SmPlane` override (a plane has no
 /// singularity); the other ported kinds run the base class body, with the pole data
 /// from `memo` when given (see `PoleMemo`).
-fn is_singularity(
-    k: &Kernel,
-    surface: &Surface,
-    uv: Point2,
-    memo: Option<&mut PoleMemo>,
-) -> Result<bool> {
+fn is_singularity(k: &Kernel, surface: &Surface, uv: Point2, memo: Option<&mut PoleMemo>) -> Result<bool> {
     match surface.kind() {
         SurfaceKind::Plane(p) => Ok(p.is_singularity().0),
         SurfaceKind::Cone(_)
@@ -502,9 +423,7 @@ fn is_singularity(
         | SurfaceKind::OffsetSurface(_)
         | SurfaceKind::SrfInVolume(_) => {
             if let Some((sides, poles)) = memo.and_then(|m| m.poles(k, surface)) {
-                return Ok(surface
-                    .is_singularity_with_poles(k, uv, sides, Some(poles), EFF_ZERO, false)?
-                    .singular);
+                return Ok(surface.is_singularity_with_poles(k, uv, sides, Some(poles), EFF_ZERO, false)?.singular);
             }
             Ok(surface.is_singularity(k, uv, EFF_ZERO, false)?.singular)
         }
@@ -512,13 +431,7 @@ fn is_singularity(
 }
 
 /// `EvaluateNormal(uv, u_from_left, v_from_left, normal)` (virtual).
-fn evaluate_normal(
-    k: &Kernel,
-    surface: &Surface,
-    uv: Point2,
-    u_left: bool,
-    v_left: bool,
-) -> Result<Vec3> {
+fn evaluate_normal(k: &Kernel, surface: &Surface, uv: Point2, u_left: bool, v_left: bool) -> Result<Vec3> {
     use crate::nurbs::knots::Side;
     let side = |left: bool| if left { Side::Left } else { Side::Right };
     surface.evaluate_normal(k, uv, side(u_left), side(v_left))
@@ -526,20 +439,12 @@ fn evaluate_normal(
 
 /// `smos_Max`.
 fn max2(a: f64, b: f64) -> f64 {
-    if a > b {
-        a
-    } else {
-        b
-    }
+    if a > b { a } else { b }
 }
 
 /// `smos_Min`.
 fn min2(a: f64, b: f64) -> f64 {
-    if a < b {
-        a
-    } else {
-        b
-    }
+    if a < b { a } else { b }
 }
 
 /// `smos_3Max`.
@@ -575,18 +480,8 @@ pub struct PlaneFrom3Points {
 ///
 /// `SM_ERR` when the three corner normals disagree in sense (cannot happen for real
 /// triangles).
-pub fn compute_plane_from_3_points(
-    p1: Point3,
-    p2: Point3,
-    p3: Point3,
-    tol: f64,
-) -> Result<PlaneFrom3Points> {
-    let mut out = PlaneFrom3Points {
-        plane_exists: false,
-        collinear: false,
-        base: None,
-        normal: None,
-    };
+pub fn compute_plane_from_3_points(p1: Point3, p2: Point3, p3: Point3, tol: f64) -> Result<PlaneFrom3Points> {
+    let mut out = PlaneFrom3Points { plane_exists: false, collinear: false, base: None, normal: None };
 
     // Avoiding insanity:
     let p12v = p1 - p2;
@@ -620,10 +515,7 @@ pub fn compute_plane_from_3_points(
 
     // Check for safety (should be OK):
     if p123.dot(p231) < 0.0 || p231.dot(p312) < 0.0 || p312.dot(p123) < 0.0 {
-        return Err(SolidError::surface(
-            OP_PLANE3,
-            SurfaceFailure::PointsDoNotTurnOneWay,
-        ));
+        return Err(SolidError::surface(OP_PLANE3, SurfaceFailure::PointsDoNotTurnOneWay));
     }
 
     // If made it here, there exists a plane:
@@ -641,13 +533,8 @@ pub fn compute_plane_from_3_points(
 /// # Errors
 ///
 /// Those of `GetCanonical`.
-pub fn check_bounding_plane_separating_halfspace(
-    bss: &BSplineSurface,
-    plane_base_point: Point3,
-    plane_normal: Vec3,
-) -> Result<(bool, bool)> {
-    let num_control_points =
-        bss.number_control_points(SurfParamType::U) * bss.number_control_points(SurfParamType::V);
+pub fn check_bounding_plane_separating_halfspace(bss: &BSplineSurface, plane_base_point: Point3, plane_normal: Vec3) -> Result<(bool, bool)> {
+    let num_control_points = bss.number_control_points(SurfParamType::U) * bss.number_control_points(SurfParamType::V);
 
     let canonical = bss.canonical()?;
     let control_points = canonical.control_points;
@@ -746,10 +633,7 @@ impl PatchBoundaryBoundingPlanes {
     /// Whether boundary `i` is degenerate (`m_bBoundaryCurveDegenerate[i]`).
     #[must_use]
     pub fn is_boundary_degenerate(&self, i: usize) -> bool {
-        self.boundary_curve_degenerate
-            .get(i)
-            .copied()
-            .unwrap_or(false)
+        self.boundary_curve_degenerate.get(i).copied().unwrap_or(false)
     }
 
     /// The plane of boundary `i` when it has one: base point, normal, sample points
@@ -759,27 +643,14 @@ impl PatchBoundaryBoundingPlanes {
         if !self.is_boundary_planar(i) {
             return None;
         }
-        Some((
-            *self.base_point.get(i)?,
-            *self.normal_vector.get(i)?,
-            *self.sample_point.get(i)?,
-            *self.plane_tolerance.get(i)?,
-        ))
+        Some((*self.base_point.get(i)?, *self.normal_vector.get(i)?, *self.sample_point.get(i)?, *self.plane_tolerance.get(i)?))
     }
 
     /// The corner on boundary `index` and its iso-parameter direction: minimum v
     /// (`0`), maximum u (`1`), maximum v (`2`), minimum u (`3`).
     fn iso_of(&self, index: usize) -> (SurfParamType, f64) {
-        let corner = if index == 0 || index == 3 {
-            self.uv_domain.min()
-        } else {
-            self.uv_domain.max()
-        };
-        if index == 0 || index == 2 {
-            (SurfParamType::V, corner.y)
-        } else {
-            (SurfParamType::U, corner.x)
-        }
+        let corner = if index == 0 || index == 3 { self.uv_domain.min() } else { self.uv_domain.max() };
+        if index == 0 || index == 2 { (SurfParamType::V, corner.y) } else { (SurfParamType::U, corner.x) }
     }
 
     /// The 3D iso-parametric curve of boundary `index` of `surface`
@@ -788,17 +659,10 @@ impl PatchBoundaryBoundingPlanes {
     /// # Errors
     ///
     /// Those of `SmBSplineSurface::CreateIsoParametricCurve`.
-    pub fn create_boundary_curve_for_index(
-        &self,
-        k: &Kernel,
-        surface: &Surface,
-        index: usize,
-    ) -> Result<Curve> {
+    pub fn create_boundary_curve_for_index(&self, k: &Kernel, surface: &Surface, index: usize) -> Result<Curve> {
         let (spt, param) = self.iso_of(index);
         // SM_CAST_PTR(SmBSplineSurface, ..) and NER: the B-spline kinds
-        bspline_of(surface).ok_or_else(|| {
-            SolidError::surface(OP_BOUNDARY, SurfaceFailure::SurfaceNotBSplineKind)
-        })?;
+        bspline_of(surface).ok_or_else(|| SolidError::surface(OP_BOUNDARY, SurfaceFailure::SurfaceNotBSplineKind))?;
         // make the curve through the virtual (the SmPlane and SmSurfOfRevolution
         // overrides; 3D Tol SM_BIG_DOUBLE: not used by any of them)
         create_iso_parametric_curve(k, surface, spt, param, 0.0, None)
@@ -809,15 +673,9 @@ impl PatchBoundaryBoundingPlanes {
     pub fn boundary_uv_end_points(&self, index: usize) -> (Point2, Point2) {
         let (_, param) = self.iso_of(index);
         if index == 0 || index == 2 {
-            (
-                Point2::new(self.uv_domain.min().x, param),
-                Point2::new(self.uv_domain.max().x, param),
-            )
+            (Point2::new(self.uv_domain.min().x, param), Point2::new(self.uv_domain.max().x, param))
         } else {
-            (
-                Point2::new(param, self.uv_domain.min().y),
-                Point2::new(param, self.uv_domain.max().y),
-            )
+            (Point2::new(param, self.uv_domain.min().y), Point2::new(param, self.uv_domain.max().y))
         }
     }
 
@@ -834,8 +692,7 @@ impl PatchBoundaryBoundingPlanes {
         let tolerance = 0.0001;
 
         // local
-        let checked = bspline_of(surface)
-            .ok_or_else(|| SolidError::surface(OP_PLANES, SurfaceFailure::SurfaceNotBSplineKind))?;
+        let checked = bspline_of(surface).ok_or_else(|| SolidError::surface(OP_PLANES, SurfaceFailure::SurfaceNotBSplineKind))?;
         // (the control point count and the canonical form read the NURB, made through
         // the virtual GetOrCreateGwNurbPointer when missing: a plane's, a cone's,
         // sphere's, torus's or surface of revolution's or extrusion's)
@@ -894,21 +751,13 @@ impl PatchBoundaryBoundingPlanes {
                 plane_base = (p1 + p2 + p3) / 3.0;
 
                 let from_left = !(ii == 0 || ii == 3);
-                let corner = if ii == 0 || ii == 3 {
-                    self.uv_domain.min()
-                } else {
-                    self.uv_domain.max()
-                };
+                let corner = if ii == 0 || ii == 3 { self.uv_domain.min() } else { self.uv_domain.max() };
 
                 let surf_normal = evaluate_normal(k, surface, corner, from_left, from_left)?;
 
                 let rel_curve_loc = if ii == 0 || ii == 3 { 0.0 } else { 1.0 };
                 let evals = bsp.evaluate(k, domain.evaluate(rel_curve_loc), 1, from_left, false)?;
-                let curve_direction = evals
-                    .get(1)
-                    .copied()
-                    .ok_or_else(|| invalid(OP_PLANES, "missing curve derivative"))?
-                    .unitize()?;
+                let curve_direction = evals.get(1).copied().ok_or_else(|| invalid(OP_PLANES, "missing curve derivative"))?.unitize()?;
 
                 plane_normal = curve_direction.cross(surf_normal);
             }
@@ -927,8 +776,7 @@ impl PatchBoundaryBoundingPlanes {
             }
 
             // test: does surface lie completely on one side of the bounding plane
-            let (is_separating, invert_normal) =
-                check_bounding_plane_separating_halfspace(&bs, plane_base, plane_normal)?;
+            let (is_separating, invert_normal) = check_bounding_plane_separating_halfspace(&bs, plane_base, plane_normal)?;
 
             // low work - surface xsects bounding plane
             if !is_separating {
@@ -981,12 +829,7 @@ impl PatchBoundaryBoundingPlanes {
 ///
 /// Those of `Evaluate`; `InvalidInput` when `bezier` is smaller than bicubic;
 /// [`SolidError::Unported`] from `SmSurface::IsSingularity`.
-pub fn compute_bezier_approximation(
-    k: &Kernel,
-    surface: &Surface,
-    uv_domain: &Extent2d,
-    bezier: &mut NurbSurface,
-) -> Result<()> {
+pub fn compute_bezier_approximation(k: &Kernel, surface: &Surface, uv_domain: &Extent2d, bezier: &mut NurbSurface) -> Result<()> {
     compute_bezier_approximation_memo(k, surface, uv_domain, bezier, None)
 }
 
@@ -1005,9 +848,7 @@ pub(crate) fn compute_bezier_approximation_memo(
     let mut idx = bezier.indices();
     idx.r = 7;
     idx.s = 7;
-    bezier
-        .set_size_indices(idx)
-        .map_err(|_| invalid(OP, "Bezier storage too small"))?;
+    bezier.set_size_indices(idx).map_err(|_| invalid(OP, "Bezier storage too small"))?;
     for i in 0..4 {
         set_knot(bezier.u_knots_mut(), i, uv_domain.min().x);
         set_knot(bezier.v_knots_mut(), i, uv_domain.min().y);
@@ -1019,53 +860,17 @@ pub(crate) fn compute_bezier_approximation_memo(
 
     // Now load control polygon at corners using hermite information.
     let corners = [
-        HermiteCorner::new(
-            uv_domain.min(),
-            1.0,
-            1.0,
-            1.0,
-            [(0, 0), (1, 0), (0, 1), (1, 1)],
-        ),
-        HermiteCorner::new(
-            uv_domain.max(),
-            -1.0,
-            -1.0,
-            1.0,
-            [(3, 3), (2, 3), (3, 2), (2, 2)],
-        ),
-        HermiteCorner::new(
-            uv_domain.evaluate(1.0, 0.0),
-            -1.0,
-            1.0,
-            -1.0,
-            [(3, 0), (2, 0), (3, 1), (2, 1)],
-        ),
-        HermiteCorner::new(
-            uv_domain.evaluate(0.0, 1.0),
-            1.0,
-            -1.0,
-            -1.0,
-            [(0, 3), (1, 3), (0, 2), (1, 2)],
-        ),
+        HermiteCorner::new(uv_domain.min(), 1.0, 1.0, 1.0, [(0, 0), (1, 0), (0, 1), (1, 1)]),
+        HermiteCorner::new(uv_domain.max(), -1.0, -1.0, 1.0, [(3, 3), (2, 3), (3, 2), (2, 2)]),
+        HermiteCorner::new(uv_domain.evaluate(1.0, 0.0), -1.0, 1.0, -1.0, [(3, 0), (2, 0), (3, 1), (2, 1)]),
+        HermiteCorner::new(uv_domain.evaluate(0.0, 1.0), 1.0, -1.0, -1.0, [(0, 3), (1, 3), (0, 2), (1, 2)]),
     ];
-    let flags = EvaluateFlags {
-        only_upper_half: false,
-        ..EvaluateFlags::default()
-    };
+    let flags = EvaluateFlags { only_upper_half: false, ..EvaluateFlags::default() };
     for corner in corners {
-        let HermiteCorner {
-            uv,
-            su,
-            sv,
-            twist,
-            net: [c00, c10, c01, c11],
-        } = corner;
+        let HermiteCorner { uv, su, sv, twist, net: [c00, c10, c01, c11] } = corner;
         let mat = surface.evaluate(k, uv, 1, 1, flags)?;
         let d = |m: &Vec<Vec<Vec3>>, i: usize, j: usize| -> Result<Vec3> {
-            m.get(i)
-                .and_then(|r| r.get(j))
-                .copied()
-                .ok_or_else(|| invalid(OP, "missing derivative"))
+            m.get(i).and_then(|r| r.get(j)).copied().ok_or_else(|| invalid(OP, "missing derivative"))
         };
         let p00 = d(&mat, 0, 0)?;
         let (du, dv, duv);
@@ -1083,25 +888,11 @@ pub(crate) fn compute_bezier_approximation_memo(
             dv = d(&mat, 0, 1)? * size.y;
             duv = d(&mat, 1, 1)? * size.x * size.y;
         }
-        let p10 = if su > 0.0 {
-            p00 + du / 3.0
-        } else {
-            p00 - du / 3.0
-        };
-        let p01 = if sv > 0.0 {
-            p00 + dv / 3.0
-        } else {
-            p00 - dv / 3.0
-        };
-        let p11 = if twist > 0.0 {
-            p10 + p01 - p00 + duv / 9.0
-        } else {
-            p10 + p01 - p00 - duv / 9.0
-        };
+        let p10 = if su > 0.0 { p00 + du / 3.0 } else { p00 - du / 3.0 };
+        let p01 = if sv > 0.0 { p00 + dv / 3.0 } else { p00 - dv / 3.0 };
+        let p11 = if twist > 0.0 { p10 + p01 - p00 + duv / 9.0 } else { p10 + p01 - p00 - duv / 9.0 };
         for (p, (i, j)) in [(p00, c00), (p10, c10), (p01, c01), (p11, c11)] {
-            let cp = bezier
-                .cpt_mut(i, j)
-                .map_err(|_| invalid(OP, "Bezier net too small"))?;
+            let cp = bezier.cpt_mut(i, j).map_err(|_| invalid(OP, "Bezier net too small"))?;
             cp.x = p.x;
             cp.y = p.y;
             cp.z = p.z;
@@ -1110,10 +901,7 @@ pub(crate) fn compute_bezier_approximation_memo(
 
     for j in 0..4 {
         for k in 0..4 {
-            bezier
-                .cpt_mut(j, k)
-                .map_err(|_| invalid(OP, "Bezier net too small"))?
-                .w = NOW;
+            bezier.cpt_mut(j, k).map_err(|_| invalid(OP, "Bezier net too small"))?.w = NOW;
         }
     }
     Ok(())
@@ -1133,13 +921,7 @@ struct HermiteCorner {
 
 impl HermiteCorner {
     const fn new(uv: Point2, su: f64, sv: f64, twist: f64, net: [(usize, usize); 4]) -> Self {
-        Self {
-            uv,
-            su,
-            sv,
-            twist,
-            net,
-        }
+        Self { uv, su, sv, twist, net }
     }
 }
 
@@ -1208,12 +990,7 @@ pub trait FaceContainmentClassifier<O> {
     /// # Errors
     ///
     /// The implementor's (upstream `SER`s them).
-    fn point_classify(
-        &mut self,
-        k: &Kernel,
-        uv_point: Point2,
-        src_zone_tol_3d: f64,
-    ) -> Result<(i32, Option<O>)>;
+    fn point_classify(&mut self, k: &Kernel, uv_point: Point2, src_zone_tol_3d: f64) -> Result<(i32, Option<O>)>;
 }
 
 /// The base class answers of [`FaceContainmentClassifier`]: `PointClassify` is
@@ -1228,22 +1005,11 @@ impl<O> FaceContainmentClassifier<O> for BaseClassifier {
         // receives the owning B-rep (justified: findings.md "stubs naming green units")
         // Proof (unreachable): BaseClassifier only fronts the SM_ERR PointClassify path; 0
         // hits in the green difftest sweep.
-        Err(SolidError::unported(
-            "SmTol::GetZoneTol3d(const SmObject*)",
-            "geom.tol",
-        ))
+        Err(SolidError::unported("SmTol::GetZoneTol3d(const SmObject*)", "geom.tol"))
     }
 
-    fn point_classify(
-        &mut self,
-        _k: &Kernel,
-        _uv_point: Point2,
-        _src_zone_tol_3d: f64,
-    ) -> Result<(i32, Option<O>)> {
-        Err(SolidError::surface(
-            OP_CLASSIFY,
-            SurfaceFailure::UnsupportedCacheKind,
-        ))
+    fn point_classify(&mut self, _k: &Kernel, _uv_point: Point2, _src_zone_tol_3d: f64) -> Result<(i32, Option<O>)> {
+        Err(SolidError::surface(OP_CLASSIFY, SurfaceFailure::UnsupportedCacheKind))
     }
 }
 
@@ -1468,13 +1234,7 @@ impl AltSrfCache {
     /// type, every given user value equal (vectors and doubles within a scaled
     /// `SM_EFF_ZERO`), tolerances within `SM_EFF_ZERO`.
     #[must_use]
-    pub fn match_cache(
-        &self,
-        cache_type: AltSrfCacheType,
-        approx_tol: f64,
-        angle_tol: f64,
-        key: &AltCacheKey,
-    ) -> bool {
+    pub fn match_cache(&self, cache_type: AltSrfCacheType, approx_tol: f64, angle_tol: f64, key: &AltCacheKey) -> bool {
         let scale = key.vec.map_or(EFF_ZERO, |v| v.max_dimension() * EFF_ZERO);
 
         // when any AltSrfCache parameters differ - return FALSE
@@ -1482,12 +1242,8 @@ impl AltSrfCache {
             || key.boolean.is_some_and(|b| b != self.user_bool)
             || key.long.is_some_and(|l| l != self.user_long)
             || key.pointer.is_some_and(|p| Some(p) != self.user_pointer)
-            || key
-                .vec
-                .is_some_and(|v| (v - self.user_vec).length_squared() > scale * scale)
-            || key
-                .double
-                .is_some_and(|d| (d - self.user_double).abs() > EFF_ZERO)
+            || key.vec.is_some_and(|v| (v - self.user_vec).length_squared() > scale * scale)
+            || key.double.is_some_and(|d| (d - self.user_double).abs() > EFF_ZERO)
             || (approx_tol - self.approx_tol).abs() > EFF_ZERO
             || (angle_tol - self.angle_tol).abs() > EFF_ZERO)
     }
@@ -1506,38 +1262,19 @@ impl AltSrfCache {
 
     /// [`AltSrfCache::copy_of_curves`] keeping what was copied before a failure (the
     /// output arrays upstream fills in order) next to the status.
-    pub fn copy_of_curves_partial(
-        &self,
-        want_3d: bool,
-        want_uv: bool,
-    ) -> (CopyOfCurves, Result<()>) {
+    pub fn copy_of_curves_partial(&self, want_3d: bool, want_uv: bool) -> (CopyOfCurves, Result<()>) {
         let mut out = CopyOfCurves::default();
-        for (want, cached, slot) in [
-            (want_3d, &self.cached_3d_curves, 0),
-            (want_uv, &self.cached_uv_curves, 1),
-        ] {
+        for (want, cached, slot) in [(want_3d, &self.cached_3d_curves, 0), (want_uv, &self.cached_uv_curves, 1)] {
             if !want {
                 continue;
             }
             let Some(cached) = cached else {
-                return (
-                    out,
-                    Err(SolidError::surface(
-                        OP_COPY,
-                        SurfaceFailure::CurvesNotCached,
-                    )),
-                );
+                return (out, Err(SolidError::surface(OP_COPY, SurfaceFailure::CurvesNotCached)));
             };
             let mut list = Vec::with_capacity(cached.len());
             for c in cached {
                 let Some(bsc) = bspline_curve_of(c) else {
-                    return (
-                        out,
-                        Err(SolidError::surface(
-                            OP_COPY,
-                            SurfaceFailure::CurveNotBSplineKind,
-                        )),
-                    );
+                    return (out, Err(SolidError::surface(OP_COPY, SurfaceFailure::CurveNotBSplineKind)));
                 };
                 list.push(Curve::from(bsc.copy()));
             }
@@ -1676,10 +1413,7 @@ impl SolveModes {
     pub const fn of<O>(cache: &SurfaceCache<O>, chosen: Option<Self>) -> Self {
         match chosen {
             Some(modes) => modes,
-            None => Self {
-                point_test_enabled: cache.point_test_enabled,
-                process_boundary_curves: cache.process_boundary_curves,
-            },
+            None => Self { point_test_enabled: cache.point_test_enabled, process_boundary_curves: cache.process_boundary_curves },
         }
     }
 }
@@ -1780,14 +1514,7 @@ const LAZY_POLAR_INPUTS: usize = 4;
 /// [`std::sync::Mutex`] so a cache shared between threads stays `Sync`; a copy of the cache
 /// starts empty.
 #[derive(Debug, Default)]
-pub struct LazyPolarBoxes(
-    std::sync::Mutex<
-        Vec<(
-            LazyPolarInputs,
-            std::collections::BTreeMap<NodeId, PolarBox>,
-        )>,
-    >,
-);
+pub struct LazyPolarBoxes(std::sync::Mutex<Vec<(LazyPolarInputs, std::collections::BTreeMap<NodeId, PolarBox>)>>);
 
 impl LazyPolarBoxes {
     /// Forgets every kept box (the cache is about to change).
@@ -1808,10 +1535,7 @@ const POLAR_MEMO_BOXES: usize = 1 << 16;
 type PolarMemoKey = ([u64; 4], Option<[u64; 14]>);
 
 /// The polar boxes kept under one set of kernel inputs.
-type PolarMemoBoxes = Vec<(
-    LazyPolarInputs,
-    std::collections::BTreeMap<PolarMemoKey, PolarBox>,
-)>;
+type PolarMemoBoxes = Vec<(LazyPolarInputs, std::collections::BTreeMap<PolarMemoKey, PolarBox>)>;
 
 /// Not upstream: the polar boxes of a surface's value ([`SurfaceCache`]'s
 /// `compute_polar_box`, `CalculateBoundingBox` asked for the polar box alone), by the
@@ -1855,21 +1579,14 @@ impl PolarMemo {
     /// gives none is done again each time).
     fn get(&self, inputs: &LazyPolarInputs, key: &PolarMemoKey) -> Option<PolarBox> {
         let slot = self.0.get()?;
-        let kept = slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        kept.iter()
-            .find(|(i, _)| i == inputs)
-            .and_then(|(_, boxes)| boxes.get(key))
-            .copied()
+        let kept = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.iter().find(|(i, _)| i == inputs).and_then(|(_, boxes)| boxes.get(key)).copied()
     }
 
     /// Keeps `b`, the box built for `key` under `inputs`.
     fn put(&self, inputs: LazyPolarInputs, key: PolarMemoKey, b: PolarBox) {
         let slot = self.0.get_or_init(std::sync::Arc::default);
-        let mut kept = slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut kept = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let at = if let Some(at) = kept.iter().position(|(i, _)| *i == inputs) {
             at
         } else {
@@ -1890,17 +1607,10 @@ impl PolarMemo {
 }
 
 /// A node's data with its object handles translated by `map`.
-fn map_aux<O: Copy, P>(
-    a: &BezierAux2d<O>,
-    map: &impl Fn(O) -> Result<P>,
-) -> Result<BezierAux2d<P>> {
+fn map_aux<O: Copy, P>(a: &BezierAux2d<O>, map: &impl Fn(O) -> Result<P>) -> Result<BezierAux2d<P>> {
     let mut vertex_list = Vec::new();
     for v in &a.vertex_list {
-        vertex_list.push(VertexListItem {
-            vertexuse: v.vertexuse.map(map).transpose()?,
-            uv_point: v.uv_point,
-            uv_tol: v.uv_tol,
-        });
+        vertex_list.push(VertexListItem { vertexuse: v.vertexuse.map(map).transpose()?, uv_point: v.uv_point, uv_tol: v.uv_tol });
     }
     Ok(BezierAux2d {
         polar_box: a.polar_box,
@@ -1909,16 +1619,8 @@ fn map_aux<O: Copy, P>(
         has_inside_part: a.has_inside_part,
         corner_nodes: a.corner_nodes,
         vertex_list,
-        edgeuse_list: a
-            .edgeuse_list
-            .iter()
-            .map(|&o| map(o))
-            .collect::<Result<_>>()?,
-        poly_edge_list: a
-            .poly_edge_list
-            .iter()
-            .map(|&o| map(o))
-            .collect::<Result<_>>()?,
+        edgeuse_list: a.edgeuse_list.iter().map(|&o| map(o)).collect::<Result<_>>()?,
+        poly_edge_list: a.poly_edge_list.iter().map(|&o| map(o)).collect::<Result<_>>()?,
         chord_height_satisfied: a.chord_height_satisfied,
         angle_tol_satisfied: a.angle_tol_satisfied,
         owning_tree_node: a.owning_tree_node,
@@ -1947,13 +1649,7 @@ struct BaseTreeScalars {
 }
 
 /// [`BaseTreeScalars`] to compare: the numbers bit for bit.
-type BaseTreeScalarBits = (
-    [u64; 13],
-    TessAlgorithmType,
-    [bool; 6],
-    FaceContainment,
-    u64,
-);
+type BaseTreeScalarBits = ([u64; 13], TessAlgorithmType, [bool; 6], FaceContainment, u64);
 
 impl BaseTreeScalars {
     fn bits(&self) -> BaseTreeScalarBits {
@@ -1997,12 +1693,7 @@ impl BaseTreeScalars {
 /// copy keeps it), and the build reads them for the tree's
 /// [`Tree::boxes_hold_pieces`]. The cache is otherwise as it was made
 /// ([`SurfaceCache::base_tree_key`]).
-type BaseTreeKey = (
-    LazyPolarInputs,
-    Option<object::ObjectRef>,
-    BaseTreeScalarBits,
-    [bool; 2],
-);
+type BaseTreeKey = (LazyPolarInputs, Option<object::ObjectRef>, BaseTreeScalarBits, [bool; 2]);
 
 /// What a build of a trimmed cache's base tree writes: the tree, the patches with their
 /// construction Beziers, the node data, the continuities, the bounding planes and the
@@ -2045,9 +1736,7 @@ type BaseTreeEntry = (BaseTreeKey, BaseTreeKept);
 /// result depends on the memo or on who filled it. Only the kinds whose value is their
 /// own are kept ([`polar_memo_kind`]).
 #[derive(Default)]
-pub(crate) struct BaseTreeMemo(
-    std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Option<BaseTreeEntry>>>>,
-);
+pub(crate) struct BaseTreeMemo(std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Option<BaseTreeEntry>>>>);
 
 impl core::fmt::Debug for BaseTreeMemo {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -2073,20 +1762,14 @@ impl BaseTreeMemo {
     /// What is kept under `key`: `None` when no build under it was seen.
     fn get(&self, key: &BaseTreeKey) -> Option<BaseTreeKept> {
         let slot = self.0.get()?;
-        let kept = slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        kept.as_ref()
-            .filter(|(k, _)| k == key)
-            .map(|(_, kept)| kept.clone())
+        let kept = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        kept.as_ref().filter(|(k, _)| k == key).map(|(_, kept)| kept.clone())
     }
 
     /// Keeps `kept` under `key`, in place of what was kept.
     fn put(&self, key: &BaseTreeKey, kept: BaseTreeKept) {
         let slot = self.0.get_or_init(std::sync::Arc::default);
-        let mut slot_kept = slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut slot_kept = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *slot_kept = Some((*key, kept));
     }
 }
@@ -2096,14 +1779,7 @@ impl BaseTreeMemo {
 /// `EvaluateNormal`), as their continuity and boundary memos; the other kinds hold
 /// curves, other surfaces or volumes with state of their own, and build it each time.
 fn polar_memo_kind(surface: &Surface) -> bool {
-    matches!(
-        surface.kind(),
-        SurfaceKind::BSpline(_)
-            | SurfaceKind::Plane(_)
-            | SurfaceKind::Cone(_)
-            | SurfaceKind::Sphere(_)
-            | SurfaceKind::Torus(_)
-    )
+    matches!(surface.kind(), SurfaceKind::BSpline(_) | SurfaceKind::Plane(_) | SurfaceKind::Cone(_) | SurfaceKind::Sphere(_) | SurfaceKind::Torus(_))
 }
 
 /// The state bits of a [`SurfaceCache`] that `GlobalPointSolve`'s fast-drop face test
@@ -2146,16 +1822,10 @@ impl<O: Copy> SurfaceCacheState<O> {
 
 /// The face a cache answers (`GetFace`) from the face its surface reaches
 /// (`surface_face`) and its face binding (`face_key`, `face`).
-fn bound_face<O>(
-    surface_face: Option<object::ObjectRef>,
-    face_key: Option<object::ObjectRef>,
-    face: Option<O>,
-) -> Result<Option<O>> {
+fn bound_face<O>(surface_face: Option<object::ObjectRef>, face_key: Option<object::ObjectRef>, face: Option<O>) -> Result<Option<O>> {
     match surface_face {
         None if face_key.is_none() => Ok(None),
-        Some(key) if face_key == Some(key) => face.map(Some).ok_or_else(|| {
-            SolidError::unported("mapped face of trimmed cache", "topology.face_p2")
-        }),
+        Some(key) if face_key == Some(key) => face.map(Some).ok_or_else(|| SolidError::unported("mapped face of trimmed cache", "topology.face_p2")),
         // An object key is not a typed arena index or a caller handle.
         // UNPORTED(topology.face_p2): SmSurface::GetFace (the SmFace handle of a
         // face-owned surface whose cache was made without its face). Reachable: a
@@ -2163,10 +1833,7 @@ fn bound_face<O>(
         // blend.fillet_geom_p6 on own-reader targets, which now pass the face's
         // B-rep through BrepFaceServices). Callers thread it with the
         // `*_with_context` variants or `get_surface_cache_with_face`.
-        Some(_) if face_key.is_none() => Err(SolidError::unported(
-            "SmFace handle of a surface's face",
-            "topology.face_p2",
-        )),
+        Some(_) if face_key.is_none() => Err(SolidError::unported("SmFace handle of a surface's face", "topology.face_p2")),
         None | Some(_) => Err(invalid(OP_CLASSIFY, "surface cache face binding is stale")),
     }
 }
@@ -2176,16 +1843,10 @@ impl<O: Clone> Clone for SurfaceCache<O> {
         // Keep the prior infallible copy semantics; exact evaluation copies can
         // fail their nesting guard and belong in `map_handles` instead.
         let surface = self.surface.clone_keeping_owner();
-        let binding_current = self
-            .trimmed_face_key
-            .is_some_and(|key| surface.reached_face() == Some(key));
+        let binding_current = self.trimmed_face_key.is_some_and(|key| surface.reached_face() == Some(key));
         Self {
             trimmed_dispatch: self.trimmed_dispatch,
-            trimmed_face: if binding_current {
-                self.trimmed_face.clone()
-            } else {
-                None
-            },
+            trimmed_face: if binding_current { self.trimmed_face.clone() } else { None },
             trimmed_face_key: self.trimmed_face_key.filter(|_| binding_current),
             alt_caches: self.alt_caches.clone(),
             tree: self.tree.clone(),
@@ -2237,12 +1898,9 @@ impl<O: Clone> SurfaceCache<O> {
         }
         c.subdivision_surfaces = subdivision_surfaces;
         c.iso_boundary_curves = match &self.iso_boundary_curves {
-            Some([a, b, cc, d]) => Some([
-                a.clone_for_evaluation()?,
-                b.clone_for_evaluation()?,
-                cc.clone_for_evaluation()?,
-                d.clone_for_evaluation()?,
-            ]),
+            Some([a, b, cc, d]) => {
+                Some([a.clone_for_evaluation()?, b.clone_for_evaluation()?, cc.clone_for_evaluation()?, d.clone_for_evaluation()?])
+            }
             None => None,
         };
         Ok(c)
@@ -2338,10 +1996,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     pub(crate) fn bind_trimmed_face(&mut self, key: object::ObjectRef, face: O) -> Result<()> {
         self.lazy_polar.clear();
         if self.surface.face()? != Some(key) {
-            return Err(invalid(
-                OP_CLASSIFY,
-                "surface owner does not match supplied face",
-            ));
+            return Err(invalid(OP_CLASSIFY, "surface owner does not match supplied face"));
         }
         self.trimmed_face_key = Some(key);
         self.trimmed_face = Some(face);
@@ -2365,10 +2020,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// # Errors
     ///
     /// Those of `map` and the bounded exact surface evaluation copies.
-    pub fn map_handles<P: Copy + PartialEq>(
-        &self,
-        map: impl Fn(O) -> Result<P>,
-    ) -> Result<SurfaceCache<P>> {
+    pub fn map_handles<P: Copy + PartialEq>(&self, map: impl Fn(O) -> Result<P>) -> Result<SurfaceCache<P>> {
         self.map_handles_with_surface(&map, |surface| map(surface).map(Some))
     }
 
@@ -2402,18 +2054,10 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         let binding_current = self.trimmed_face_key == surface.face()?;
         Ok(SurfaceCache {
             trimmed_dispatch: self.trimmed_dispatch,
-            trimmed_face: self
-                .trimmed_face
-                .filter(|_| binding_current)
-                .map(&map)
-                .transpose()?,
+            trimmed_face: self.trimmed_face.filter(|_| binding_current).map(&map).transpose()?,
             trimmed_face_key: self.trimmed_face_key.filter(|_| binding_current),
             alt_caches: self.alt_caches.clone(),
-            tree: self
-                .tree
-                .as_ref()
-                .map(|t| t.map_objects_with_surface(&map, &map_surface))
-                .transpose()?,
+            tree: self.tree.as_ref().map(|t| t.map_objects_with_surface(&map, &map_surface)).transpose()?,
             surface,
             surface_handle: self.surface_handle.map(map_surface).transpose()?.flatten(),
             uv_domain: self.uv_domain,
@@ -2451,9 +2095,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// Those of [`SurfaceCache::build_tree`].
     pub(crate) fn build_tree_for_derived_cache(&mut self, k: &Kernel) -> Result<()> {
         let key = self.base_tree_key(k);
-        let kept = key
-            .as_ref()
-            .and_then(|(key, _)| self.surface.base_tree_memo().get(key));
+        let kept = key.as_ref().and_then(|(key, _)| self.surface.base_tree_memo().get(key));
         if let (Some((_, handle)), Some(BaseTreeKept::Parts(parts))) = (&key, &kept) {
             // the build polls; a kept tree answers a cancelled kernel no more than it does
             k.check_cancelled(OP_BASE_TREE)?;
@@ -2463,14 +2105,8 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         self.build_tree(k, true)?;
         if let Some((key, handle)) = key {
             // (the first build under a key is noted, the second kept)
-            let parts = if kept.is_some() {
-                self.base_tree_parts(handle)?
-            } else {
-                None
-            };
-            self.surface
-                .base_tree_memo()
-                .put(&key, parts.map_or(BaseTreeKept::Noted, BaseTreeKept::Parts));
+            let parts = if kept.is_some() { self.base_tree_parts(handle)? } else { None };
+            self.surface.base_tree_memo().put(&key, parts.map_or(BaseTreeKept::Noted, BaseTreeKept::Parts));
         }
         Ok(())
     }
@@ -2501,22 +2137,14 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         if !as_made {
             return None;
         }
-        let kernel = crate::curve::curve::p5::CurveMemoKey::of_kernel(k)?
-            .with_owner_zone_tol(self.surface.owner_zone_tol_3d());
-        let inputs: LazyPolarInputs = (
-            kernel,
-            k.blend_net_tolerance.get().to_bits(),
-            k.uncertified(),
-        );
+        let kernel = crate::curve::curve::p5::CurveMemoKey::of_kernel(k)?.with_owner_zone_tol(self.surface.owner_zone_tol_3d());
+        let inputs: LazyPolarInputs = (kernel, k.blend_net_tolerance.get().to_bits(), k.uncertified());
         Some((
             (
                 inputs,
                 self.surface.reached_face(),
                 self.base_tree_scalars().bits(),
-                [
-                    self.surface.procedural_definition().is_some(),
-                    self.surface.net_is_fitted(),
-                ],
+                [self.surface.procedural_definition().is_some(), self.surface.net_is_fitted()],
             ),
             handle,
         ))
@@ -2661,10 +2289,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// # Errors
     ///
     /// Those of [`SurfaceCache::map_handles`] with an infallible map.
-    pub fn mapped_state<P: Copy + PartialEq>(
-        &self,
-        map: impl Fn(O) -> P,
-    ) -> Result<SurfaceCacheState<P>> {
+    pub fn mapped_state<P: Copy + PartialEq>(&self, map: impl Fn(O) -> P) -> Result<SurfaceCacheState<P>> {
         self.check_evaluation_copy_depth()?;
         let surface_face = self.surface.face()?;
         let binding_current = self.trimmed_face_key == surface_face;
@@ -2708,7 +2333,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// The geometry nesting bound ([`Surface::check_evaluation_copy_depth`]).
     pub(crate) fn reads_leave_unchanged(&self) -> Result<bool> {
         use crate::curve::curve::CurveKind as Kind;
-        use crate::surface::surface::p2::{any_nested_geometry, NestedGeometry};
+        use crate::surface::surface::p2::{NestedGeometry, any_nested_geometry};
         const OP: &str = "surface::surface_cache::p1::reads_leave_unchanged";
         let keeps_read_state = |g: NestedGeometry<'_>| match g {
             NestedGeometry::Surface(s) => matches!(s.kind(), SurfaceKind::OffsetSurface(_)),
@@ -2717,21 +2342,9 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             }
             NestedGeometry::Volume(_) => false,
         };
-        let surfaces = core::iter::once(&self.surface)
-            .chain(self.subdivision_surfaces.iter().map(|(_, s)| s))
-            .map(NestedGeometry::Surface);
-        let alt_curves = self.alt_caches.iter().flat_map(|a| {
-            a.cached_3d_curves
-                .iter()
-                .chain(a.cached_uv_curves.iter())
-                .flatten()
-        });
-        let curves = self
-            .iso_boundary_curves
-            .iter()
-            .flatten()
-            .chain(alt_curves)
-            .map(NestedGeometry::Curve);
+        let surfaces = core::iter::once(&self.surface).chain(self.subdivision_surfaces.iter().map(|(_, s)| s)).map(NestedGeometry::Surface);
+        let alt_curves = self.alt_caches.iter().flat_map(|a| a.cached_3d_curves.iter().chain(a.cached_uv_curves.iter()).flatten());
+        let curves = self.iso_boundary_curves.iter().flatten().chain(alt_curves).map(NestedGeometry::Curve);
         for root in surfaces.chain(curves) {
             if any_nested_geometry(root, 0, OP, keeps_read_state)? {
                 return Ok(false);
@@ -2964,23 +2577,12 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     ///
     /// `InvalidInput` for an index outside the grid or the patch list (upstream
     /// asserts, and grows the list).
-    pub fn patch_at(
-        &self,
-        u_index: usize,
-        v_index: usize,
-        u_count: usize,
-        v_count: usize,
-    ) -> Result<&BezierPatch<O>> {
+    pub fn patch_at(&self, u_index: usize, v_index: usize, u_count: usize, v_count: usize) -> Result<&BezierPatch<O>> {
         if u_index >= u_count || v_index >= v_count {
             return Err(invalid(OP_PATCH, "index outside the grid"));
         }
-        let index = u_index
-            .checked_mul(v_count)
-            .and_then(|i| i.checked_add(v_index))
-            .ok_or_else(|| invalid(OP_PATCH, "index overflow"))?;
-        self.patches
-            .get(index)
-            .ok_or_else(|| invalid(OP_PATCH, "index outside the patch list"))
+        let index = u_index.checked_mul(v_count).and_then(|i| i.checked_add(v_index)).ok_or_else(|| invalid(OP_PATCH, "index overflow"))?;
+        self.patches.get(index).ok_or_else(|| invalid(OP_PATCH, "index outside the patch list"))
     }
 
     /// The face owning the surface (`GetFace`, through `SmSurface::GetFace`).
@@ -2990,11 +2592,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// Those of [`Surface::face`]; [`SolidError::Unported`] when a face-owned surface
     /// has no validated caller-handle binding, or the binding's owner became stale.
     pub fn face(&self) -> Result<Option<O>> {
-        bound_face(
-            self.surface.face()?,
-            self.trimmed_face_key,
-            self.trimmed_face,
-        )
+        bound_face(self.surface.face()?, self.trimmed_face_key, self.trimmed_face)
     }
 
     /// Whether `uv_point` passes the trim boundary test (`PointTest`): always with
@@ -3024,10 +2622,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             if self.face()?.is_none() {
                 return Ok(true);
             }
-            return Err(SolidError::unported(
-                "prepared face classifier for bound trim",
-                "query.face_p2",
-            ));
+            return Err(SolidError::unported("prepared face classifier for bound trim", "query.face_p2"));
         }
         Ok(self.uv_domain.contains_point(uv_point, 0.0))
     }
@@ -3068,9 +2663,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         let Some(face) = self.face()? else {
             return Ok((true, None));
         };
-        let service = queries.ok_or_else(|| {
-            SolidError::unported("prepared face classifier for bound trim", "query.face_p2")
-        })?;
+        let service = queries.ok_or_else(|| SolidError::unported("prepared face classifier for bound trim", "query.face_p2"))?;
         if !service.face_has_loopuses(face)? {
             return Ok((true, None));
         }
@@ -3094,9 +2687,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         if !self.trimmed_dispatch {
             return self.point_classify(uv_point, src_zone_tol_3d);
         }
-        let face = self.face()?.ok_or_else(|| {
-            SolidError::surface(OP_CLASSIFY, SurfaceFailure::TrimmedCacheHasNoFace)
-        })?;
+        let face = self.face()?.ok_or_else(|| SolidError::surface(OP_CLASSIFY, SurfaceFailure::TrimmedCacheHasNoFace))?;
         let (class, object) = queries.face_point_classify(k, face, uv_point, src_zone_tol_3d)?;
         Ok((class, if class == 100 { None } else { object }))
     }
@@ -3106,15 +2697,8 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// # Errors
     ///
     /// Always `SM_ERR` (only the trimmed surface caches implement it).
-    pub fn point_classify(
-        &self,
-        _uv_point: Point2,
-        _src_zone_tol_3d: f64,
-    ) -> Result<(i32, Option<O>)> {
-        Err(SolidError::surface(
-            OP_CLASSIFY,
-            SurfaceFailure::UnsupportedCacheKind,
-        ))
+    pub fn point_classify(&self, _uv_point: Point2, _src_zone_tol_3d: f64) -> Result<(i32, Option<O>)> {
+        Err(SolidError::surface(OP_CLASSIFY, SurfaceFailure::UnsupportedCacheKind))
     }
 
     /// `ImplantEdgeuse`: only the trimmed surface caches implant edge uses.
@@ -3124,10 +2708,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// Always `SM_ERR`.
     pub fn implant_edgeuse(&mut self, _edgeuse: O, _do_subdivision: bool) -> Result<()> {
         self.lazy_polar.clear();
-        Err(SolidError::surface(
-            OP_IMPLANT_EU,
-            SurfaceFailure::UnsupportedCacheKind,
-        ))
+        Err(SolidError::surface(OP_IMPLANT_EU, SurfaceFailure::UnsupportedCacheKind))
     }
 
     /// `ImplantPolyEdge`: only the trimmed surface caches implant poly edges.
@@ -3137,10 +2718,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// Always `SM_ERR`.
     pub fn implant_poly_edge(&mut self, _poly_edge: O, _node: NodeId) -> Result<()> {
         self.lazy_polar.clear();
-        Err(SolidError::surface(
-            OP_IMPLANT_PE,
-            SurfaceFailure::UnsupportedCacheKind,
-        ))
+        Err(SolidError::surface(OP_IMPLANT_PE, SurfaceFailure::UnsupportedCacheKind))
     }
 
     /// The copies of the curves of the first alternate cache matching the parameters
@@ -3176,24 +2754,15 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
 
     /// The tree, or an error (upstream dereferences a null `m_pTree`).
     fn tree_ref(&self, operation: &'static str) -> Result<&Tree<O>> {
-        self.tree
-            .as_ref()
-            .ok_or_else(|| invalid(operation, "cache has no tree"))
+        self.tree.as_ref().ok_or_else(|| invalid(operation, "cache has no tree"))
     }
 
     /// The tree-held subdivision fields of `node`; `None` for a null `m_pData`.
-    fn surface_fields(
-        &self,
-        node: NodeId,
-        operation: &'static str,
-    ) -> Result<Option<SurfaceAux<O>>> {
+    fn surface_fields(&self, node: NodeId, operation: &'static str) -> Result<Option<SurfaceAux<O>>> {
         match self.tree_ref(operation)?.node(node)?.data {
             NodeData::Surface(a) => Ok(Some(a)),
             NodeData::None => Ok(None),
-            NodeData::ObjectList(_) | NodeData::Curve(_) => Err(invalid(
-                operation,
-                "node data is not surface subdivision data",
-            )),
+            NodeData::ObjectList(_) | NodeData::Curve(_) => Err(invalid(operation, "node data is not surface subdivision data")),
         }
     }
 
@@ -3205,17 +2774,10 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     pub fn aux(&self, node: NodeId) -> Result<&BezierAux2d<O>> {
         let tree = self.tree_ref(OP_AUX)?;
         let n = tree.node(node)?;
-        let NodeData::Surface(SurfaceAux {
-            slot: Some(slot), ..
-        }) = n.data
-        else {
+        let NodeData::Surface(SurfaceAux { slot: Some(slot), .. }) = n.data else {
             return Err(invalid(OP_AUX, "node has no surface data in this cache"));
         };
-        let found = if n.aux_type == AuxDataType::BezierSurface {
-            self.patches.get(slot).map(|p| &p.aux)
-        } else {
-            self.auxs.get(slot)
-        };
+        let found = if n.aux_type == AuxDataType::BezierSurface { self.patches.get(slot).map(|p| &p.aux) } else { self.auxs.get(slot) };
         found.ok_or_else(|| invalid(OP_AUX, "node data slot out of range"))
     }
 
@@ -3228,17 +2790,10 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         self.lazy_polar.clear();
         let tree = self.tree_ref(OP_AUX)?;
         let n = tree.node(node)?;
-        let NodeData::Surface(SurfaceAux {
-            slot: Some(slot), ..
-        }) = n.data
-        else {
+        let NodeData::Surface(SurfaceAux { slot: Some(slot), .. }) = n.data else {
             return Err(invalid(OP_AUX, "node has no surface data in this cache"));
         };
-        let found = if n.aux_type == AuxDataType::BezierSurface {
-            self.patches.get_mut(slot).map(|p| &mut p.aux)
-        } else {
-            self.auxs.get_mut(slot)
-        };
+        let found = if n.aux_type == AuxDataType::BezierSurface { self.patches.get_mut(slot).map(|p| &mut p.aux) } else { self.auxs.get_mut(slot) };
         found.ok_or_else(|| invalid(OP_AUX, "node data slot out of range"))
     }
 
@@ -3252,9 +2807,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         let n = tree.node(node)?;
         match (n.aux_type, n.data) {
             (AuxDataType::BezierSurface, NodeData::Surface(SurfaceAux { slot: Some(s), .. })) => {
-                self.patches
-                    .get(s)
-                    .ok_or_else(|| invalid(OP_AUX, "node data slot out of range"))
+                self.patches.get(s).ok_or_else(|| invalid(OP_AUX, "node data slot out of range"))
             }
             _ => Err(invalid(OP_AUX, "node is not a Bezier patch node")),
         }
@@ -3305,14 +2858,11 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
                 return Ok(None);
             }
             let owner_surface = tree.owner_object()?;
-            let fields = self
-                .surface_fields(cur, OP)?
-                .ok_or_else(|| invalid(OP, "node has no surface data"))?;
+            let fields = self.surface_fields(cur, OP)?.ok_or_else(|| invalid(OP, "node has no surface data"))?;
             // if the AuxData has a temporary Subdivision Surface pointer - use it
             if fields.surface.is_some() && (n.parent.is_none() || owner_surface != fields.surface) {
                 // (upstream casts to SmBSplineSurface* unchecked)
-                let bss = bspline_of(self.node_surface(fields.surface)?)
-                    .ok_or_else(|| invalid(OP, "subdivision surface is not a B-spline"))?;
+                let bss = bspline_of(self.node_surface(fields.surface)?).ok_or_else(|| invalid(OP, "subdivision surface is not a B-spline"))?;
                 return Ok(bss.gw_nurb());
             }
             // else try to get the parent's shape - skip the owner surface
@@ -3377,9 +2927,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         }
 
         // now we work backwards through the list
-        let last = chain
-            .pop()
-            .ok_or_else(|| invalid(OP_POLAR, "empty node chain"))?;
+        let last = chain.pop().ok_or_else(|| invalid(OP_POLAR, "empty node chain"))?;
         let mut last_polar = if found_polar {
             self.aux(last)?.polar_box
         } else {
@@ -3418,8 +2966,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             // (not upstream, T-3586: a box built before for this node under these kernel
             // inputs, kept until the cache changes, [`LazyPolarBoxes`]; the memo off: built
             // each time)
-            let inputs = crate::curve::curve::p5::CurveMemoKey::of_kernel(k)
-                .map(|key| (key, k.blend_net_tolerance.get().to_bits(), k.uncertified()));
+            let inputs = crate::curve::curve::p5::CurveMemoKey::of_kernel(k).map(|key| (key, k.blend_net_tolerance.get().to_bits(), k.uncertified()));
             let Some(inputs) = inputs else {
                 match self.build_polar_box_unstored(k, node, None) {
                     Err(e) if e.is_unported_or_cancelled() => return Err(e),
@@ -3428,11 +2975,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
                 }
                 return Ok(self.aux(node)?.polar_box);
             };
-            let mut lazy = self
-                .lazy_polar
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut lazy = self.lazy_polar.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let at = if let Some(at) = lazy.iter().position(|(i, _)| *i == inputs) {
                 at
             } else {
@@ -3445,10 +2988,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
                 lazy.len() - 1
             };
             let Some((_, kept)) = lazy.get_mut(at) else {
-                return Err(invalid(
-                    OP_POLAR,
-                    "a kept polar box list was just found or added",
-                ));
+                return Err(invalid(OP_POLAR, "a kept polar box list was just found or added"));
             };
             if let Some(b) = kept.get(&node) {
                 return Ok(*b);
@@ -3498,9 +3038,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             cur = p;
         }
 
-        let last = chain
-            .pop()
-            .ok_or_else(|| invalid(OP_POLAR, "empty node chain"))?;
+        let last = chain.pop().ok_or_else(|| invalid(OP_POLAR, "empty node chain"))?;
         let mut last_polar = if let Some(b) = found_polar {
             b
         } else {
@@ -3531,15 +3069,8 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
 
     /// `mBA_pSurface->CalculateBoundingBox(m_sUVDomain, NULL, NULL, &m_sPolarBox,
     /// NULL, guess)`; `None` when the (ignored) status is a failure.
-    fn compute_polar_box(
-        &self,
-        k: &Kernel,
-        node: NodeId,
-        guess: Option<&PolarBox>,
-    ) -> Result<Option<PolarBox>> {
-        let fields = self
-            .surface_fields(node, OP_POLAR)?
-            .ok_or_else(|| invalid(OP_POLAR, "node has no surface data"))?;
+    fn compute_polar_box(&self, k: &Kernel, node: NodeId, guess: Option<&PolarBox>) -> Result<Option<PolarBox>> {
+        let fields = self.surface_fields(node, OP_POLAR)?.ok_or_else(|| invalid(OP_POLAR, "node has no surface data"))?;
         let surface = self.node_surface(fields.surface)?;
         let domain = self.aux(node)?.uv_domain;
         let req = BoundingBoxRequest {
@@ -3553,27 +3084,13 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         };
         // (not upstream: the box built before for this surface value, domain and guess,
         // [`PolarMemo`]; the memo off: built each time)
-        let memo = polar_memo_kind(surface)
-            .then(|| crate::curve::curve::p5::CurveMemoKey::of_kernel(k))
-            .flatten()
-            .map(|key| {
-                let inputs: LazyPolarInputs =
-                    (key, k.blend_net_tolerance.get().to_bits(), k.uncertified());
-                let at: PolarMemoKey = (
-                    [
-                        domain.min().x.to_bits(),
-                        domain.min().y.to_bits(),
-                        domain.max().x.to_bits(),
-                        domain.max().y.to_bits(),
-                    ],
-                    guess.map(PolarBox::bits),
-                );
-                (inputs, at)
-            });
-        if let Some(hit) = memo
-            .as_ref()
-            .and_then(|(inputs, at)| surface.polar_memo().get(inputs, at))
-        {
+        let memo = polar_memo_kind(surface).then(|| crate::curve::curve::p5::CurveMemoKey::of_kernel(k)).flatten().map(|key| {
+            let inputs: LazyPolarInputs = (key, k.blend_net_tolerance.get().to_bits(), k.uncertified());
+            let at: PolarMemoKey =
+                ([domain.min().x.to_bits(), domain.min().y.to_bits(), domain.max().x.to_bits(), domain.max().y.to_bits()], guess.map(PolarBox::bits));
+            (inputs, at)
+        });
+        if let Some(hit) = memo.as_ref().and_then(|(inputs, at)| surface.polar_memo().get(inputs, at)) {
             return Ok(Some(hit));
         }
         POLAR_BOXES_BUILT.with(|n| n.set(n.get().saturating_add(1)));
@@ -3595,17 +3112,10 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// # Errors
     ///
     /// `InvalidInput` for a node with non-surface data or a missing node.
-    pub fn find_unmarked_leaf_node(
-        &self,
-        class: NodeClass,
-        stack: &mut Vec<NodeId>,
-    ) -> Result<Option<NodeId>> {
+    pub fn find_unmarked_leaf_node(&self, class: NodeClass, stack: &mut Vec<NodeId>) -> Result<Option<NodeId>> {
         let tree = self.tree_ref(OP_FIND)?;
         // each entry of the stack expands to at most every node of an acyclic tree
-        let visit_limit = stack
-            .len()
-            .saturating_add(1)
-            .saturating_mul(tree.nodes().len().saturating_add(1));
+        let visit_limit = stack.len().saturating_add(1).saturating_mul(tree.nodes().len().saturating_add(1));
         let mut visits = 0usize;
         // while nodes are to be processed
         while let Some(id) = stack.pop() {
@@ -3619,10 +3129,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
                 // ERR_MSG "Null node"
                 NodeData::None => continue,
                 NodeData::ObjectList(_) | NodeData::Curve(_) => {
-                    return Err(invalid(
-                        OP_FIND,
-                        "node data is not surface subdivision data",
-                    ));
+                    return Err(invalid(OP_FIND, "node data is not surface subdivision data"));
                 }
             };
 
@@ -3671,9 +3178,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             let mut iu = 1;
             while iu + 1 < u_conts.len() {
                 let c = *u_conts.get(iu).ok_or_else(|| invalid(OP_CONT, "index"))?;
-                let knot = *knots
-                    .get(iu)
-                    .ok_or_else(|| invalid(OP_CONT, "continuity array longer than the knots"))?;
+                let knot = *knots.get(iu).ok_or_else(|| invalid(OP_CONT, "continuity array longer than the knots"))?;
                 if (c as i32) <= (ret as i32) && u_domain.contains_value(knot, 0.0) {
                     ret = c;
                 }
@@ -3692,9 +3197,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             let mut iv = 1;
             while iv + 1 < v_conts.len() {
                 let c = *v_conts.get(iv).ok_or_else(|| invalid(OP_CONT, "index"))?;
-                let knot = *knots
-                    .get(iv)
-                    .ok_or_else(|| invalid(OP_CONT, "continuity array longer than the knots"))?;
+                let knot = *knots.get(iv).ok_or_else(|| invalid(OP_CONT, "continuity array longer than the knots"))?;
                 if (c as i32) <= (ret as i32) && v_domain.contains_value(knot, 0.0) {
                     ret = c;
                 }
@@ -3717,10 +3220,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     pub fn connected_region(&mut self, start: NodeId) -> Result<ConnectedRegion> {
         self.lazy_polar.clear();
         let mut out = ConnectedRegion::default();
-        let tree = self
-            .tree
-            .as_mut()
-            .ok_or_else(|| invalid(OP_REGION, "cache has no tree"))?;
+        let tree = self.tree.as_mut().ok_or_else(|| invalid(OP_REGION, "cache has no tree"))?;
 
         let start_node = *tree.node(start)?;
 
@@ -3737,10 +3237,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         let node_class = match start_node.data {
             NodeData::Surface(a) => a.node_class,
             _ => {
-                return Err(invalid(
-                    OP_REGION,
-                    "start node has no surface subdivision data",
-                ));
+                return Err(invalid(OP_REGION, "start node has no surface subdivision data"));
             }
         };
 
@@ -3763,19 +3260,13 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
                     // ERR_MSG "Null node"
                     NodeData::None => continue,
                     NodeData::ObjectList(_) | NodeData::Curve(_) => {
-                        return Err(invalid(
-                            OP_REGION,
-                            "neighbour has no surface subdivision data",
-                        ));
+                        return Err(invalid(OP_REGION, "neighbour has no surface subdivision data"));
                     }
                 };
 
                 // skip marked nodes - save 1st INSIDE/OUTSIDE pointer
                 if nb_aux.is_marked {
-                    if out.classified_neighbor.is_none()
-                        && (nb_aux.node_class == NodeClass::Inside
-                            || nb_aux.node_class == NodeClass::Outside)
-                    {
+                    if out.classified_neighbor.is_none() && (nb_aux.node_class == NodeClass::Inside || nb_aux.node_class == NodeClass::Outside) {
                         out.classified_neighbor = Some(nb);
                     }
                     continue;
@@ -3815,17 +3306,10 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// # Errors
     ///
     /// Those of `classifier`; `InvalidInput` for malformed trees; those of `GetTree`.
-    pub fn mark_face_containment_with(
-        &mut self,
-        k: &Kernel,
-        classifier: &mut dyn FaceContainmentClassifier<O>,
-    ) -> Result<()> {
+    pub fn mark_face_containment_with(&mut self, k: &Kernel, classifier: &mut dyn FaceContainmentClassifier<O>) -> Result<()> {
         self.lazy_polar.clear();
         self.get_tree(k)?;
-        let top = self
-            .tree_ref(OP_MARK)?
-            .top_node()
-            .ok_or_else(|| invalid(OP_MARK, "tree has no top node"))?;
+        let top = self.tree_ref(OP_MARK)?.top_node().ok_or_else(|| invalid(OP_MARK, "tree has no top node"))?;
         let mut stack = vec![top];
 
         // find a 1st unMarked leafNode with classification == SM_NC_UNKNOWN
@@ -3834,9 +3318,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         // while unMarked Nodes remain with classification SM_NC_UNKNOWN
         while let Some(curr_node) = curr {
             k.check_cancelled(OP_MARK)?;
-            let curr_fields = self
-                .surface_fields(curr_node, OP_MARK)?
-                .ok_or_else(|| invalid(OP_MARK, "node has no surface data"))?;
+            let curr_fields = self.surface_fields(curr_node, OP_MARK)?.ok_or_else(|| invalid(OP_MARK, "node has no surface data"))?;
             let mut found_class = NodeClass::Unknown;
             let mut found_face: Option<O> = None;
 
@@ -3859,8 +3341,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
                 };
 
                 let test_pt = self.aux(curr_node)?.uv_domain.evaluate(0.5, 0.5);
-                let (classification, object_in_or_on) =
-                    classifier.point_classify(k, test_pt, src_zone_tol_3d)?;
+                let (classification, object_in_or_on) = classifier.point_classify(k, test_pt, src_zone_tol_3d)?;
 
                 // remember the Node is in or out of the Face (SM_PC_FACE)
                 if classification == POINT_CLASS_FACE {
@@ -3872,10 +3353,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             }
 
             // propagate this node's classification to all its connected nodes
-            let tree = self
-                .tree
-                .as_mut()
-                .ok_or_else(|| invalid(OP_MARK, "cache has no tree"))?;
+            let tree = self.tree.as_mut().ok_or_else(|| invalid(OP_MARK, "cache has no tree"))?;
             for &n in &region.nodes {
                 match &mut tree.node_mut(n)?.data {
                     NodeData::Surface(a) => {
@@ -3906,12 +3384,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     ///
     /// `InvalidInput` for a missing tree, too few nodes, or nodes without surface
     /// data.
-    pub fn build_tree_top(
-        &mut self,
-        nodes: &[NodeId],
-        u_count: usize,
-        v_count: usize,
-    ) -> Result<()> {
+    pub fn build_tree_top(&mut self, nodes: &[NodeId], u_count: usize, v_count: usize) -> Result<()> {
         self.lazy_polar.clear();
         let mut num_u = u_count;
         let mut num_v = v_count;
@@ -3921,11 +3394,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
 
         let mut curr: Vec<NodeId> = nodes.to_vec();
         let mut next: Vec<NodeId> = Vec::with_capacity(curr.len());
-        let at = |v: &[NodeId], i: usize| -> Result<NodeId> {
-            v.get(i)
-                .copied()
-                .ok_or_else(|| invalid(OP_TOP, "fewer nodes than the grid"))
-        };
+        let at = |v: &[NodeId], i: usize| -> Result<NodeId> { v.get(i).copied().ok_or_else(|| invalid(OP_TOP, "fewer nodes than the grid")) };
 
         // while current generation has more than 1 node
         while num_u > 1 || num_v > 1 {
@@ -3989,10 +3458,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         }
 
         let top = at(&curr, 0)?;
-        self.tree
-            .as_mut()
-            .ok_or_else(|| invalid(OP_TOP, "cache has no tree"))?
-            .set_top_node(Some(top));
+        self.tree.as_mut().ok_or_else(|| invalid(OP_TOP, "cache has no tree"))?.set_top_node(Some(top));
         Ok(())
     }
 
@@ -4005,10 +3471,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             a1.uv_domain.union(&a2.uv_domain)
         };
         let aux_slot = self.auxs.len();
-        let tree = self
-            .tree
-            .as_mut()
-            .ok_or_else(|| invalid(OP_TOP, "cache has no tree"))?;
+        let tree = self.tree.as_mut().ok_or_else(|| invalid(OP_TOP, "cache has no tree"))?;
         let b1 = tree.node(n1)?.bbox;
         let b2 = tree.node(n2)?.bbox;
         let new_id = tree.add_node(TreeNode {
@@ -4029,11 +3492,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         });
         tree.node_mut(n1)?.parent = Some(new_id);
         tree.node_mut(n2)?.parent = Some(new_id);
-        self.auxs.push(BezierAux2d {
-            uv_domain: uv,
-            owning_tree_node: Some(new_id),
-            ..BezierAux2d::default()
-        });
+        self.auxs.push(BezierAux2d { uv_domain: uv, owning_tree_node: Some(new_id), ..BezierAux2d::default() });
         Ok(new_id)
     }
 
@@ -4047,27 +3506,18 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// # Errors
     ///
     /// Those of `CreateIsoParametricCurve`.
-    pub fn iso_boundary_curves(
-        &mut self,
-        k: &Kernel,
-        uv_domain: &Extent2d,
-        approx_tol_3d: f64,
-    ) -> Result<IsoBoundaryCurves> {
+    pub fn iso_boundary_curves(&mut self, k: &Kernel, uv_domain: &Extent2d, approx_tol_3d: f64) -> Result<IsoBoundaryCurves> {
         self.lazy_polar.clear();
         // See if crUVDomain matches the domain of the cache
         let diff_min = uv_domain.min() - self.uv_domain.min();
         let diff_max = uv_domain.max() - self.uv_domain.max();
-        let same_domain = !(diff_min.length_squared() > EFF_ZERO_SQ
-            || diff_max.length_squared() > EFF_ZERO_SQ
-            || approx_tol_3d < self.iso_curve_tolerance);
+        let same_domain =
+            !(diff_min.length_squared() > EFF_ZERO_SQ || diff_max.length_squared() > EFF_ZERO_SQ || approx_tol_3d < self.iso_curve_tolerance);
 
         // If the domains match and there are cached boundary curves use them
         if same_domain {
             if let Some(c) = &self.iso_boundary_curves {
-                return Ok(IsoBoundaryCurves {
-                    cached: true,
-                    curves: c.clone(),
-                });
+                return Ok(IsoBoundaryCurves { cached: true, curves: c.clone() });
             }
         }
 
@@ -4076,59 +3526,23 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
 
         // build isoParameter curves
         let d = Some(*uv_domain);
-        let c0 = create_iso_parametric_curve(
-            k,
-            &self.surface,
-            SurfParamType::U,
-            uv_domain.min().x,
-            approx_tol_3d,
-            d,
-        )?;
-        let c1 = create_iso_parametric_curve(
-            k,
-            &self.surface,
-            SurfParamType::V,
-            uv_domain.min().y,
-            approx_tol_3d,
-            d,
-        )?;
-        let c2 = create_iso_parametric_curve(
-            k,
-            &self.surface,
-            SurfParamType::U,
-            uv_domain.max().x,
-            approx_tol_3d,
-            d,
-        )?;
-        let c3 = create_iso_parametric_curve(
-            k,
-            &self.surface,
-            SurfParamType::V,
-            uv_domain.max().y,
-            approx_tol_3d,
-            d,
-        )?;
+        let c0 = create_iso_parametric_curve(k, &self.surface, SurfParamType::U, uv_domain.min().x, approx_tol_3d, d)?;
+        let c1 = create_iso_parametric_curve(k, &self.surface, SurfParamType::V, uv_domain.min().y, approx_tol_3d, d)?;
+        let c2 = create_iso_parametric_curve(k, &self.surface, SurfParamType::U, uv_domain.max().x, approx_tol_3d, d)?;
+        let c3 = create_iso_parametric_curve(k, &self.surface, SurfParamType::V, uv_domain.max().y, approx_tol_3d, d)?;
         let curves = [c0, c1, c2, c3];
 
         // when domain is same as cache domain - cache curves
         if same_domain {
             self.iso_boundary_curves = Some(curves.clone());
         }
-        Ok(IsoBoundaryCurves {
-            cached: same_domain,
-            curves,
-        })
+        Ok(IsoBoundaryCurves { cached: same_domain, curves })
     }
 
     /// Side lengths and aspect ratios of the quad with corners `u0v0`, `u1v0`,
     /// `u1v1`, `u0v1` (`ComputeSizeTolerances`, corner point version).
     #[must_use]
-    pub fn size_tolerances_from_corners(
-        u0v0: Point3,
-        u1v0: Point3,
-        u1v1: Point3,
-        u0v1: Point3,
-    ) -> SizeTolerances {
+    pub fn size_tolerances_from_corners(u0v0: Point3, u1v0: Point3, u1v1: Point3, u0v1: Point3) -> SizeTolerances {
         let bot_dist = (u0v0 - u1v0).length();
         let top_dist = (u0v1 - u1v1).length();
         let left_dist = (u0v0 - u0v1).length();
@@ -4153,11 +3567,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     ///
     /// Those of `CreateIsoParametricCurve`; [`SolidError::Unported`] from the curve
     /// evaluation.
-    pub fn size_tolerances_from_surface(
-        k: &Kernel,
-        surface: &Surface,
-        domain: &Extent2d,
-    ) -> Result<SizeTolerances> {
+    pub fn size_tolerances_from_surface(k: &Kernel, surface: &Surface, domain: &Extent2d) -> Result<SizeTolerances> {
         let u_domain = domain.u_interval();
         let v_domain = domain.v_interval();
 
@@ -4176,9 +3586,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
         let top_v = create_iso_parametric_curve(k, surface, SurfParamType::V, uv_top.y, 0.0, d)?;
 
         // 3D Udir and Vdir IsoParamCurve lengths
-        let len = |c: &Curve, ivl: &Extent1d| -> Result<f64> {
-            Ok(c.approximate_length(k, ivl, 8, false)?.0)
-        };
+        let len = |c: &Curve, ivl: &Extent1d| -> Result<f64> { Ok(c.approximate_length(k, ivl, 8, false)?.0) };
         let bot_v_size = len(&bot_u, &v_domain)?;
         let bot_u_size = len(&bot_v, &u_domain)?;
         let mid_v_size = len(&mid_u, &v_domain)?;
@@ -4205,12 +3613,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
     /// # Errors
     ///
     /// Those of `EvaluatePoint`; `InvalidInput` for an empty Bezier net.
-    pub fn corners(
-        &self,
-        k: &Kernel,
-        bezier: Option<&NurbSurface>,
-        patch_domain: &Extent2d,
-    ) -> Result<Corners> {
+    pub fn corners(&self, k: &Kernel, bezier: Option<&NurbSurface>, patch_domain: &Extent2d) -> Result<Corners> {
         // the cache is built on blends' nets (the fork's 729f893; `SmBlendNetScope`)
         let _net = crate::surface::procedural_blend::NetScope::new(k);
         if let Some(sur) = bezier {
@@ -4219,9 +3622,7 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             let v = sur.v_knots();
             let mut domain = Extent2d::new();
             let ok = match (u.first(), v.first(), u.last(), v.last()) {
-                (Some(&u0), Some(&v0), Some(&u1), Some(&v1)) => {
-                    domain.set_min_max_coords(u0, v0, u1, v1).is_ok()
-                }
+                (Some(&u0), Some(&v0), Some(&u1), Some(&v1)) => domain.set_min_max_coords(u0, v0, u1, v1).is_ok(),
                 _ => false,
             };
             Ok(Corners {
@@ -4233,25 +3634,11 @@ impl<O: Copy + PartialEq> SurfaceCache<O> {
             })
         } else {
             // no gw_SURFACE available
-            let u0v0 = self
-                .surface
-                .evaluate_point(k, patch_domain.evaluate(0.0, 0.0))?;
-            let u1v0 = self
-                .surface
-                .evaluate_point(k, patch_domain.evaluate(1.0, 0.0))?;
-            let u0v1 = self
-                .surface
-                .evaluate_point(k, patch_domain.evaluate(0.0, 1.0))?;
-            let u1v1 = self
-                .surface
-                .evaluate_point(k, patch_domain.evaluate(1.0, 1.0))?;
-            Ok(Corners {
-                u0v0,
-                u1v0,
-                u1v1,
-                u0v1,
-                domain: Some(*patch_domain),
-            })
+            let u0v0 = self.surface.evaluate_point(k, patch_domain.evaluate(0.0, 0.0))?;
+            let u1v0 = self.surface.evaluate_point(k, patch_domain.evaluate(1.0, 0.0))?;
+            let u0v1 = self.surface.evaluate_point(k, patch_domain.evaluate(0.0, 1.0))?;
+            let u1v1 = self.surface.evaluate_point(k, patch_domain.evaluate(1.0, 1.0))?;
+            Ok(Corners { u0v0, u1v0, u1v1, u0v1, domain: Some(*patch_domain) })
         }
     }
 }
@@ -4271,18 +3658,7 @@ fn size_output(max_u: f64, max_v: f64, min_u: f64, min_v: f64, scaled_zero: f64)
         min_v = max_v;
     }
     SizeTolerances {
-        aspect_ratio: Vec2::new(
-            if max_v > scaled_zero {
-                max_u / max_v
-            } else {
-                0.5
-            },
-            if max_u > scaled_zero {
-                max_v / max_u
-            } else {
-                0.5
-            },
-        ),
+        aspect_ratio: Vec2::new(if max_v > scaled_zero { max_u / max_v } else { 0.5 }, if max_u > scaled_zero { max_v / max_u } else { 0.5 }),
         max_side_length_3d: Vec2::new(max_u, max_v),
         min_side_length_3d: Vec2::new(min_u, min_v),
     }
@@ -4312,13 +3688,8 @@ mod tests {
         use crate::surface::plane::Plane;
         let k = Kernel::default();
         let dom = Extent2d::from_bounds(0.0, 0.0, 10.0, 6.0);
-        let surface = Surface::from(Plane::new(
-            Vec3::new(-5.0, -3.0, 0.0),
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-            Vec2::new(1.0, 1.0),
-            &dom,
-        ));
+        let surface =
+            Surface::from(Plane::new(Vec3::new(-5.0, -3.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), Vec2::new(1.0, 1.0), &dom));
         let mut bp = PatchBoundaryBoundingPlanes::new(dom);
         // the iso curve of a plane is its SmLine
         let c = bp.create_boundary_curve_for_index(&k, &surface, 0).unwrap();
@@ -4344,46 +3715,22 @@ mod tests {
 
     #[test]
     fn plane_from_points() {
-        let p = compute_plane_from_3_points(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-            1e-4,
-        )
-        .unwrap();
+        let p = compute_plane_from_3_points(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 1e-4).unwrap();
         assert!(p.plane_exists && !p.collinear);
         let n = p.normal.unwrap();
         assert!((n.z.abs() - 1.0).abs() < 1e-12);
-        let c = compute_plane_from_3_points(
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::new(2.0, 0.0, 0.0),
-            1e-4,
-        )
-        .unwrap();
+        let c = compute_plane_from_3_points(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0), 1e-4).unwrap();
         assert!(c.collinear && !c.plane_exists);
     }
 
     #[test]
     fn alt_cache_matching() {
-        let key = AltCacheKey {
-            vec: Some(Vec3::new(1.0, 2.0, 3.0)),
-            long: Some(7),
-            ..AltCacheKey::default()
-        };
+        let key = AltCacheKey { vec: Some(Vec3::new(1.0, 2.0, 3.0)), long: Some(7), ..AltCacheKey::default() };
         let c = AltSrfCache::new(None, None, AltSrfCacheType::Silhouette, 0.1, 0.2, &key);
         assert!(c.match_cache(AltSrfCacheType::Silhouette, 0.1, 0.2, &key));
-        assert!(c.match_cache(
-            AltSrfCacheType::Silhouette,
-            0.1,
-            0.2,
-            &AltCacheKey::default()
-        ));
+        assert!(c.match_cache(AltSrfCacheType::Silhouette, 0.1, 0.2, &AltCacheKey::default()));
         assert!(!c.match_cache(AltSrfCacheType::TrimmedSilhouette, 0.1, 0.2, &key));
-        let other = AltCacheKey {
-            long: Some(8),
-            ..key
-        };
+        let other = AltCacheKey { long: Some(8), ..key };
         assert!(!c.match_cache(AltSrfCacheType::Silhouette, 0.1, 0.2, &other));
         assert!(c.copy_of_curves(true, false).is_err());
         assert!(c.copy_of_curves(false, false).is_ok());
@@ -4402,11 +3749,7 @@ mod tests {
                 .map(|i| {
                     (0..3_i32)
                         .map(|j| {
-                            let (x, y) = if pole && j == 0 {
-                                (0.0, 0.0)
-                            } else {
-                                (f64::from(i) - 1.0, f64::from(j))
-                            };
+                            let (x, y) = if pole && j == 0 { (0.0, 0.0) } else { (f64::from(i) - 1.0, f64::from(j)) };
                             CPoint::new(x, y, 0.1 * f64::from(i * j), NOW)
                         })
                         .collect()
@@ -4418,24 +3761,14 @@ mod tests {
             let nurb = NurbSurface::new(net(pole), 2, 2, knots.clone(), knots).unwrap();
             let surface = Surface::from(BSplineSurface::from_nurb(nurb, false));
             let mut memo = PoleMemo::default();
-            for (u0, v0, u1, v1) in [
-                (0.0, 0.0, 1.0, 1.0),
-                (0.0, 0.0, 0.5, 0.5),
-                (0.5, 0.0, 1.0, 0.25),
-                (0.25, 0.5, 0.75, 1.0),
-                (0.0, 0.75, 0.125, 1.0),
-            ] {
+            for (u0, v0, u1, v1) in
+                [(0.0, 0.0, 1.0, 1.0), (0.0, 0.0, 0.5, 0.5), (0.5, 0.0, 1.0, 0.25), (0.25, 0.5, 0.75, 1.0), (0.0, 0.75, 0.125, 1.0)]
+            {
                 let dom = Extent2d::from_bounds(u0, v0, u1, v1);
                 let mut lazy = allocate_nurb_surface(3, 3, 3, 3, 7, 7).unwrap();
                 let mut memoised = allocate_nurb_surface(3, 3, 3, 3, 7, 7).unwrap();
                 let r1 = compute_bezier_approximation(&k, &surface, &dom, &mut lazy);
-                let r2 = compute_bezier_approximation_memo(
-                    &k,
-                    &surface,
-                    &dom,
-                    &mut memoised,
-                    Some(&mut memo),
-                );
+                let r2 = compute_bezier_approximation_memo(&k, &surface, &dom, &mut memoised, Some(&mut memo));
                 assert_eq!(format!("{r1:?}"), format!("{r2:?}"));
                 assert_eq!(format!("{lazy:?}"), format!("{memoised:?}"));
             }
@@ -4446,23 +3779,10 @@ mod tests {
     fn bilinear_cache() -> SurfaceCache<i64> {
         use crate::nurbs::math::CPoint;
         let net = vec![
-            vec![
-                CPoint::new(0.0, 0.0, 0.0, NOW),
-                CPoint::new(0.0, 1.0, 0.0, NOW),
-            ],
-            vec![
-                CPoint::new(1.0, 0.0, 0.0, NOW),
-                CPoint::new(1.0, 1.0, 0.0, NOW),
-            ],
+            vec![CPoint::new(0.0, 0.0, 0.0, NOW), CPoint::new(0.0, 1.0, 0.0, NOW)],
+            vec![CPoint::new(1.0, 0.0, 0.0, NOW), CPoint::new(1.0, 1.0, 0.0, NOW)],
         ];
-        let nurb = NurbSurface::new(
-            net,
-            1,
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![0.0, 0.0, 1.0, 1.0],
-        )
-        .unwrap();
+        let nurb = NurbSurface::new(net, 1, 1, vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]).unwrap();
         let surface = Surface::from(BSplineSurface::from_nurb(nurb, false));
         let d = surface.natural_uv_domain_if_built();
         let mut c = SurfaceCache::new(surface, d, SurfaceCacheOptions::default());
@@ -4476,10 +3796,7 @@ mod tests {
         let mut c = bilinear_cache();
         let mut tree: Tree<i64> = Tree::new(Some(crate::geom::tree::TreeOwner::SurfaceCache));
         let mut first = Vec::new();
-        for (k, (u, v)) in [(0.0, 0.0), (0.0, 0.5), (0.5, 0.0), (0.5, 0.5)]
-            .into_iter()
-            .enumerate()
-        {
+        for (k, (u, v)) in [(0.0, 0.0), (0.0, 0.5), (0.5, 0.0), (0.5, 0.5)].into_iter().enumerate() {
             let id = tree.add_node(TreeNode {
                 parent: None,
                 child1: None,
@@ -4489,11 +3806,7 @@ mod tests {
                 data: NodeData::Surface(SurfaceAux {
                     split_dir: SplitDir::Unknown,
                     is_marked: k == 0,
-                    node_class: if k == 0 {
-                        NodeClass::Inside
-                    } else {
-                        NodeClass::Unknown
-                    },
+                    node_class: if k == 0 { NodeClass::Inside } else { NodeClass::Unknown },
                     face: (k == 0).then_some(4),
                     surface: Some(-1),
                     slot: Some(k),
@@ -4501,11 +3814,7 @@ mod tests {
                 geom_type: NodeGeomType::Default,
             });
             c.patches_mut().push(BezierPatch {
-                aux: BezierAux2d {
-                    uv_domain: Extent2d::from_bounds(u, v, u + 0.5, v + 0.5),
-                    owning_tree_node: Some(id),
-                    ..BezierAux2d::default()
-                },
+                aux: BezierAux2d { uv_domain: Extent2d::from_bounds(u, v, u + 0.5, v + 0.5), owning_tree_node: Some(id), ..BezierAux2d::default() },
                 ..BezierPatch::default()
             });
             first.push(id);
@@ -4515,10 +3824,7 @@ mod tests {
         let t = c.tree().unwrap();
         assert_eq!(t.nodes().len(), 7);
         let top = t.top_node().unwrap();
-        assert_eq!(
-            c.aux(top).unwrap().uv_domain,
-            Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0)
-        );
+        assert_eq!(c.aux(top).unwrap().uv_domain, Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0));
         assert_eq!(t.owner_object().unwrap(), Some(-1));
         // the top's surface is null: no shape anywhere
         assert!(c.first_bezier_patch(first[0]).unwrap().is_none());
@@ -4536,10 +3842,7 @@ mod tests {
                 _ => panic!("no data"),
             }
         }
-        assert_eq!(
-            c.patch_at(1, 1, 2, 2).unwrap().aux.owning_tree_node,
-            Some(first[3])
-        );
+        assert_eq!(c.patch_at(1, 1, 2, 2).unwrap().aux.owning_tree_node, Some(first[3]));
         assert!(c.patch_at(2, 0, 2, 2).is_err());
     }
 
@@ -4550,26 +3853,13 @@ mod tests {
         let mut c = bilinear_cache();
         c.point_test_enabled = true;
         let built = c.solve_modes();
-        assert_eq!(
-            built,
-            SolveModes {
-                point_test_enabled: true,
-                process_boundary_curves: c.process_boundary_curves(),
-            }
-        );
-        let off = SolveModes {
-            point_test_enabled: false,
-            ..built
-        };
+        assert_eq!(built, SolveModes { point_test_enabled: true, process_boundary_curves: c.process_boundary_curves() });
+        let off = SolveModes { point_test_enabled: false, ..built };
         let outside = Point2::new(5.0, 5.0);
         assert!(!c.point_test(outside).unwrap());
         assert!(c.point_test_under(off, outside).unwrap());
         let k = Kernel::default();
-        assert!(
-            c.point_test_with_under(&k, off, outside, None, None)
-                .unwrap()
-                .0
-        );
+        assert!(c.point_test_with_under(&k, off, outside, None, None).unwrap().0);
         assert!(!c.point_test_with(&k, outside, None, None).unwrap().0);
         assert_eq!(SolveModes::of(&c, Some(off)), off);
         assert_eq!(SolveModes::of(&c, None), built);
@@ -4606,16 +3896,7 @@ mod tests {
         let net = (0..3_i32)
             .map(|i| {
                 (0..3_i32)
-                    .map(|j| {
-                        CPoint::new(
-                            f64::from(i),
-                            f64::from(j),
-                            0.5 * f64::from(i * i)
-                                + 0.3 * f64::from(j * j)
-                                + 0.2 * f64::from(i * j),
-                            NOW,
-                        )
-                    })
+                    .map(|j| CPoint::new(f64::from(i), f64::from(j), 0.5 * f64::from(i * i) + 0.3 * f64::from(j * j) + 0.2 * f64::from(i * j), NOW))
                     .collect()
             })
             .collect();
@@ -4624,9 +3905,7 @@ mod tests {
         let base = Surface::from(BSplineSurface::from_nurb(nurb, false));
         // An offset uses the approximating base implementation, not the exact
         // B-spline or plane iso-curve overrides.
-        let surface = Surface::from(
-            OffsetSurface::new(&k, 0.4, base, true, crate::geom::extent2d::SS_NONE).unwrap(),
-        );
+        let surface = Surface::from(OffsetSurface::new(&k, 0.4, base, true, crate::geom::extent2d::SS_NONE).unwrap());
         let domain = Extent2d::from_bounds(0.1, 0.15, 0.85, 0.9);
         let boundaries = [
             (SurfParamType::U, domain.min().x),
@@ -4636,17 +3915,11 @@ mod tests {
         ];
         let curve_data = |curve: &Curve| {
             let spline = bspline_curve_of(curve).unwrap();
-            (
-                spline.control_points().unwrap().to_vec(),
-                spline.knots(None).unwrap(),
-            )
+            (spline.control_points().unwrap().to_vec(), spline.knots(None).unwrap())
         };
         let direct = |tol| {
             boundaries.map(|(param, iso)| {
-                let curve = surface
-                    .create_iso_parametric_curve(&k, param, iso, tol, Some(&domain), false)
-                    .unwrap()
-                    .curve;
+                let curve = surface.create_iso_parametric_curve(&k, param, iso, tol, Some(&domain), false).unwrap().curve;
                 curve_data(&curve)
             })
         };
@@ -4655,26 +3928,15 @@ mod tests {
         let loose = direct(1e-5);
         for i in 0..4 {
             assert_ne!(tight[i], loose[i], "boundary {i} must depend on tolerance");
-            assert_ne!(
-                tight[i], automatic[i],
-                "tight boundary {i} must differ from default"
-            );
-            assert_ne!(
-                loose[i], automatic[i],
-                "loose boundary {i} must differ from default"
-            );
+            assert_ne!(tight[i], automatic[i], "tight boundary {i} must differ from default");
+            assert_ne!(loose[i], automatic[i], "loose boundary {i} must differ from default");
         }
         for (tol, expected) in [(1e-9, tight), (1e-5, loose)] {
             // Fresh caches prevent reuse of a tighter curve for a looser request.
-            let mut cache =
-                SurfaceCache::<u32>::new(surface.clone(), domain, SurfaceCacheOptions::default());
+            let mut cache = SurfaceCache::<u32>::new(surface.clone(), domain, SurfaceCacheOptions::default());
             let actual = cache.iso_boundary_curves(&k, &domain, tol).unwrap();
             for (i, curve) in actual.curves.iter().enumerate() {
-                assert_eq!(
-                    curve_data(curve),
-                    expected[i],
-                    "boundary {i}, tolerance {tol}"
-                );
+                assert_eq!(curve_data(curve), expected[i], "boundary {i}, tolerance {tol}");
             }
         }
     }
@@ -4705,31 +3967,14 @@ mod tests {
         use crate::surface::offset_surface::OffsetSurface;
         use crate::surface::torus::{Torus, TorusOptions};
         let k = Kernel::default();
-        let torus = Torus::create_canonical(
-            &k,
-            &Axis2Placement::IDENTITY,
-            3.0,
-            1.0,
-            TorusOptions::default(),
-            None,
-        )
-        .unwrap();
+        let torus = Torus::create_canonical(&k, &Axis2Placement::IDENTITY, 3.0, 1.0, TorusOptions::default(), None).unwrap();
         let base = Surface::from(torus);
         let natural = base.natural_uv_domain_with_nurb(&k).unwrap();
-        let sub = |a: f64, b: f64, c: f64, d: f64| {
-            Extent2d::from_points(natural.evaluate(a, b), natural.evaluate(c, d))
-        };
+        let sub = |a: f64, b: f64, c: f64, d: f64| Extent2d::from_points(natural.evaluate(a, b), natural.evaluate(c, d));
         let wide = sub(0.1, 0.1, 0.6, 0.6);
         let node = sub(0.2, 0.25, 0.35, 0.4);
-        let guess = base
-            .calculate_bounding_box(&k, &wide, [false, false, true], true)
-            .unwrap()
-            .polar_box
-            .unwrap();
-        let offset = Surface::from(
-            OffsetSurface::new(&k, 0.5, base.clone(), true, crate::geom::extent2d::SS_NONE)
-                .unwrap(),
-        );
+        let guess = base.calculate_bounding_box(&k, &wide, [false, false, true], true).unwrap().polar_box.unwrap();
+        let offset = Surface::from(OffsetSurface::new(&k, 0.5, base.clone(), true, crate::geom::extent2d::SS_NONE).unwrap());
         let req = BoundingBoxRequest {
             normal: false,
             pseudo: false,
@@ -4740,25 +3985,14 @@ mod tests {
             expand_tolerance: None,
         };
         let boxes = calculate_bounding_box(&k, &offset, &node, &req).unwrap();
-        let from_base = base
-            .calculate_bounding_box_with_guesses(
-                &k,
-                &node,
-                [true, true, true],
-                true,
-                None,
-                Some(&guess),
-            )
-            .unwrap();
+        let from_base = base.calculate_bounding_box_with_guesses(&k, &node, [true, true, true], true, None, Some(&guess)).unwrap();
         assert_eq!(boxes.polar, from_base.polar_box);
     }
 
     fn make_wr42_cache() -> SurfaceCache<u32> {
         use crate::nurbs::b_spline_curve::KnotType;
         use crate::nurbs::b_spline_surface::p1::{BSplineSurfaceForm, CanonicalSurfaceData};
-        let pts: Vec<Point3> = (0..10)
-            .map(|k| Point3::new(f64::from(k / 5), f64::from(k % 5), 0.0))
-            .collect();
+        let pts: Vec<Point3> = (0..10).map(|k| Point3::new(f64::from(k / 5), f64::from(k % 5), 0.0)).collect();
         let data = CanonicalSurfaceData {
             u_degree: 1,
             v_degree: 1,
@@ -4779,13 +4013,7 @@ mod tests {
         // U continuities: boundary knots at 0.0 and 1.0
         let u_conts = vec![ContinuityType::CInfinity, ContinuityType::CInfinity];
         // V continuities: knots at 0.0 (boundary), 1.0 (internal, C1), 2.0 (internal, C1), 3.0 (last internal, C0), 4.0 (boundary)
-        let v_conts = vec![
-            ContinuityType::CInfinity,
-            ContinuityType::C1,
-            ContinuityType::C1,
-            ContinuityType::C0,
-            ContinuityType::CInfinity,
-        ];
+        let v_conts = vec![ContinuityType::CInfinity, ContinuityType::C1, ContinuityType::C1, ContinuityType::C0, ContinuityType::CInfinity];
         cache.set_continuities(u_conts, v_conts);
         cache
     }
@@ -4796,10 +4024,7 @@ mod tests {
         let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 4.0);
 
         // Every internal knot is checked, the last V one (3.0, C0) included.
-        assert_eq!(
-            cache.surface_continuity(&domain).unwrap(),
-            ContinuityType::C0
-        );
+        assert_eq!(cache.surface_continuity(&domain).unwrap(), ContinuityType::C0);
     }
 
     #[test]
@@ -4808,52 +4033,27 @@ mod tests {
 
         // Subdomain [0.0, 1.0] x [0.0, 2.5] excludes knot 3.0: only knots 1.0 and 2.0 (C1).
         let sub_early = Extent2d::from_bounds(0.0, 0.0, 1.0, 2.5);
-        assert_eq!(
-            cache.surface_continuity(&sub_early).unwrap(),
-            ContinuityType::C1
-        );
+        assert_eq!(cache.surface_continuity(&sub_early).unwrap(), ContinuityType::C1);
 
         // Subdomain [0.0, 1.0] x [2.5, 4.0] includes only knot 3.0 (C0).
         let sub_late = Extent2d::from_bounds(0.0, 2.5, 1.0, 4.0);
-        assert_eq!(
-            cache.surface_continuity(&sub_late).unwrap(),
-            ContinuityType::C0
-        );
+        assert_eq!(cache.surface_continuity(&sub_late).unwrap(), ContinuityType::C0);
     }
 
     /// The surface cache's failures keep the operation, status and entity of the bare
     /// `Upstream` statuses they replace, with the class of their named cause (a sample).
     #[test]
     fn typed_surface_failures_keep_their_upstream_answers() {
-        use crate::error::surface::SurfaceFailure;
         use crate::error::ErrorKind;
+        use crate::error::surface::SurfaceFailure;
         let samples: [(&'static str, SurfaceFailure, i32, ErrorKind); 3] = [
-            (
-                OP_CLASSIFY,
-                SurfaceFailure::UnsupportedCacheKind,
-                crate::error::SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                OP_PLANES,
-                SurfaceFailure::SurfaceNotBSplineKind,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Unsupported,
-            ),
-            (
-                OP_IMPLANT_EU,
-                SurfaceFailure::UnsupportedCacheKind,
-                crate::error::SM_ERR,
-                ErrorKind::Unsupported,
-            ),
+            (OP_CLASSIFY, SurfaceFailure::UnsupportedCacheKind, crate::error::SM_ERR, ErrorKind::Unsupported),
+            (OP_PLANES, SurfaceFailure::SurfaceNotBSplineKind, SM_ERR_NULL_POINTER, ErrorKind::Unsupported),
+            (OP_IMPLANT_EU, SurfaceFailure::UnsupportedCacheKind, crate::error::SM_ERR, ErrorKind::Unsupported),
         ];
         for (operation, failure, code, kind) in samples {
             let typed = SolidError::surface(operation, failure);
-            let before = SolidError::Upstream {
-                operation,
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation, code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{typed:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{typed:?}");
             assert_eq!(typed.kind(), kind, "{typed:?}");
@@ -4880,30 +4080,14 @@ mod tests {
         use crate::surface::surface::p2::MAX_GEOMETRY_NESTING;
 
         let k = Kernel::default();
-        let mut half = Cone::new_cylinder_bounded(
-            Vec3::ZERO,
-            Vec3::X,
-            Vec3::Y,
-            5.0,
-            0.0,
-            180.0,
-            10.0,
-            false,
-            false,
-            false,
-        );
+        let mut half = Cone::new_cylinder_bounded(Vec3::ZERO, Vec3::X, Vec3::Y, 5.0, 0.0, 180.0, 10.0, false, false, false);
         half.make_nurb(&k).unwrap();
         let half = Surface::from(half);
         let d = half.natural_uv_domain_with_nurb(&k).unwrap();
-        let beyond = Point2::new(
-            d.max().x + 0.1 * (d.max().x - d.min().x),
-            0.5 * (d.min().y + d.max().y),
-        );
+        let beyond = Point2::new(d.max().x + 0.1 * (d.max().x - d.min().x), 0.5 * (d.min().y + d.max().y));
         // the offset at nesting depth `depth`, its base (and extension) one deeper
         let nested = |depth: usize| {
-            let mut offset =
-                OffsetSurface::new(&k, 4.0, half.clone(), true, crate::geom::extent2d::SS_NONE)
-                    .unwrap();
+            let mut offset = OffsetSurface::new(&k, 4.0, half.clone(), true, crate::geom::extent2d::SS_NONE).unwrap();
             offset.set_allow_extension(true);
             offset.evaluate_point(&k, beyond).unwrap();
             assert!(offset.extended_base_surface().is_none());
@@ -4911,10 +4095,7 @@ mod tests {
             let mut surface = Surface::from(offset);
             for _ in 0..depth {
                 let mut outer = Surface::from(Plane::from_normal(Vec3::ZERO, Vec3::Z));
-                outer.set_corner_definition(CornerDefinition::End(EndDefinition {
-                    support: Box::new(surface),
-                    boundary: Vec::new(),
-                }));
+                outer.set_corner_definition(CornerDefinition::End(EndDefinition { support: Box::new(surface), boundary: Vec::new() }));
                 surface = outer;
             }
             SurfaceCache::<u32>::new(surface, d, SurfaceCacheOptions::default())

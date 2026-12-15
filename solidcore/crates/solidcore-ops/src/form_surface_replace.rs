@@ -23,11 +23,7 @@ pub struct SupportFace {
 
 impl SupportFace {
     fn height(&self, support: kernel::HalfSpace) -> Option<f64> {
-        kernel::maximum_height(
-            &self.surface,
-            self.boundary.as_deref().unwrap_or_default(),
-            support,
-        )
+        kernel::maximum_height(&self.surface, self.boundary.as_deref().unwrap_or_default(), support)
     }
 }
 
@@ -52,10 +48,7 @@ pub fn replacement_contacts<E>(
         return Ok(None);
     }
     let selected = plane(&selected);
-    let opposite = kernel::HalfSpace {
-        normal: kernel::reverse_axis(selected.normal),
-        ..selected
-    };
+    let opposite = kernel::HalfSpace { normal: kernel::reverse_axis(selected.normal), ..selected };
     let epsilon = kernel::epsilon(size, 1e-9);
     let cut = cut_planes.map(|planes| planes.iter().map(plane).collect::<Vec<_>>());
     let mut corners = Vec::new();
@@ -75,17 +68,11 @@ pub fn replacement_contacts<E>(
                 return Ok(None);
             };
             corners.extend(points);
-        } else if face
-            .height(selected)
-            .is_none_or(|height| height > epsilon.min(tolerance))
-        {
+        } else if face.height(selected).is_none_or(|height| height > epsilon.min(tolerance)) {
             return Ok(None);
         }
     }
-    if cut
-        .as_ref()
-        .is_some_and(|walls| !kernel::inside(&corners, walls, tolerance))
-    {
+    if cut.as_ref().is_some_and(|walls| !kernel::inside(&corners, walls, tolerance)) {
         return Ok(None);
     }
 
@@ -98,42 +85,29 @@ pub fn replacement_contacts<E>(
             return Ok(None);
         }
         if let Some(walls) = &cut {
-            let Some(hull) =
-                kernel::hull(&face.surface, face.boundary.as_deref().unwrap_or_default())
-            else {
+            let Some(hull) = kernel::hull(&face.surface, face.boundary.as_deref().unwrap_or_default()) else {
                 return Ok(None);
             };
             if !kernel::inside(&hull, walls, tolerance) {
                 return Ok(None);
             }
-            let mut on_wall = walls
-                .iter()
-                .enumerate()
-                .filter(|(_, wall)| kernel::coplanar(&hull, **wall, epsilon));
+            let mut on_wall = walls.iter().enumerate().filter(|(_, wall)| kernel::coplanar(&hull, **wall, epsilon));
             if let Some((wall, _)) = on_wall.next() {
                 if wall == opening || on_wall.next().is_some() {
                     return Ok(None);
                 }
                 contacts.entry(wall).or_default().push(index);
-            } else if !kernel::strictly_inside(
-                &face.surface,
-                &hull,
-                walls,
-                kernel::epsilon(size, 1e-10),
-            ) {
+            } else if !kernel::strictly_inside(&face.surface, &hull, walls, kernel::epsilon(size, 1e-10)) {
                 return Ok(None);
             }
         } else {
-            if face
-                .height(opposite)
-                .is_none_or(|height| height > epsilon.min(tolerance))
-            {
+            if face.height(opposite).is_none_or(|height| height > epsilon.min(tolerance)) {
                 return Ok(None);
             }
             let departs = match &face.surface {
-                EvalSurface::Nurbs { ctrl, .. } => kernel::points(ctrl).is_some_and(|hull| {
-                    kernel::strictly_inside(&face.surface, &hull, &[opposite], epsilon)
-                }),
+                EvalSurface::Nurbs { ctrl, .. } => {
+                    kernel::points(ctrl).is_some_and(|hull| kernel::strictly_inside(&face.surface, &hull, &[opposite], epsilon))
+                }
                 _ => face.height(selected).is_some_and(|height| height > epsilon),
             };
             if !departs {

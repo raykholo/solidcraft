@@ -46,10 +46,10 @@
 
 use std::borrow::Cow;
 
-use crate::error::{nurbs::NurbsFailure, Result, SolidError};
+use crate::error::{Result, SolidError, nurbs::NurbsFailure};
 use crate::nurbs::crv_basic::Curve;
 use crate::nurbs::geom::Rectangle;
-use crate::nurbs::knots::{KnotVector, Side, MAX_DEGREE};
+use crate::nurbs::knots::{KnotVector, MAX_DEGREE, Side};
 use crate::nurbs::math::CPoint;
 use crate::nurbs::srf_basic::{Direction, Surface};
 
@@ -60,10 +60,7 @@ pub(crate) const PATCH_SNAP_TOL: f64 = 1.0e-08;
 pub(super) type Net = Vec<Vec<CPoint>>;
 
 pub(super) fn oob(operation: &'static str) -> SolidError {
-    SolidError::InvalidInput {
-        operation,
-        reason: "index out of range (invalid surface)",
-    }
+    SolidError::InvalidInput { operation, reason: "index out of range (invalid surface)" }
 }
 
 /// Upstream's signed index as `usize`.
@@ -104,24 +101,18 @@ pub(super) fn put2<T>(w: &mut [Vec<T>], i: isize, j: isize, x: T, op: &'static s
 /// upstream's failed `N_Malloc`).
 fn filled<T: Clone>(len: usize, x: T, op: &'static str) -> Result<Vec<T>> {
     let mut v = Vec::new();
-    v.try_reserve_exact(len)
-        .map_err(|_| SolidError::nurbs(op, NurbsFailure::Memory))?;
+    v.try_reserve_exact(len).map_err(|_| SolidError::nurbs(op, NurbsFailure::Memory))?;
     v.resize(len, x);
     Ok(v)
 }
 
 /// A zero-filled `(n+1) x (m+1)` array (upstream allocates uninitialised storage).
 /// `NL_MEM_ERR` where it cannot be allocated.
-pub(super) fn zeros2<T: Clone + Default>(
-    n: isize,
-    m: isize,
-    op: &'static str,
-) -> Result<Vec<Vec<T>>> {
+pub(super) fn zeros2<T: Clone + Default>(n: isize, m: isize, op: &'static str) -> Result<Vec<Vec<T>>> {
     let rows = ix(n.checked_add(1).ok_or_else(|| oob(op))?, op)?;
     let cols = ix(m.checked_add(1).ok_or_else(|| oob(op))?, op)?;
     let mut w = Vec::new();
-    w.try_reserve_exact(rows)
-        .map_err(|_| SolidError::nurbs(op, NurbsFailure::Memory))?;
+    w.try_reserve_exact(rows).map_err(|_| SolidError::nurbs(op, NurbsFailure::Memory))?;
     for _ in 0..rows {
         w.push(filled(cols, T::default(), op)?);
     }
@@ -153,10 +144,7 @@ pub(super) const DEGREE_RANGE_MAX: usize = 32767;
 /// [`DEGREE_RANGE_MAX`] (not expressible upstream; bounds the index arithmetic).
 pub(super) fn degree(p: usize, op: &'static str) -> Result<isize> {
     if p > DEGREE_RANGE_MAX {
-        return Err(SolidError::InvalidInput {
-            operation: op,
-            reason: "degree above the largest degree a knot index can hold",
-        });
+        return Err(SolidError::InvalidInput { operation: op, reason: "degree above the largest degree a knot index can hold" });
     }
     sx(p, op)
 }
@@ -185,39 +173,17 @@ impl<'a> Local<'a> {
         let pw = sur.cpts_borrowed();
         #[cfg(test)]
         tests::count_net_copy(matches!(pw, Cow::Owned(_)));
-        Ok(Self {
-            n,
-            m,
-            p,
-            q,
-            r,
-            s,
-            pw,
-            u: sur.u_knots(),
-            v: sur.v_knots(),
-        })
+        Ok(Self { n, m, p, q, r, s, pw, u: sur.u_knots(), v: sur.v_knots() })
     }
 }
 
 /// A surface from a net, signed degrees and knots.
-pub(super) fn surface(
-    net: Net,
-    p: isize,
-    q: isize,
-    u: Vec<f64>,
-    v: Vec<f64>,
-    op: &'static str,
-) -> Result<Surface> {
+pub(super) fn surface(net: Net, p: isize, q: isize, u: Vec<f64>, v: Vec<f64>, op: &'static str) -> Result<Surface> {
     Surface::new(net, ix(p, op)?, ix(q, op)?, u, v)
 }
 
 /// `(span, multiplicity)` of `t` for degree `p` (`N_BasisFindSpanAndMult`, `NL_LEFT`).
-pub(super) fn span_mult(
-    knots: &[f64],
-    p: isize,
-    t: f64,
-    op: &'static str,
-) -> Result<(isize, isize)> {
+pub(super) fn span_mult(knots: &[f64], p: isize, t: f64, op: &'static str) -> Result<(isize, isize)> {
     let kv = KnotVector::from_slice(knots)?;
     let (sp, ml) = kv.find_span_and_mult(ix(p, op)?, t, Side::Left)?;
     Ok((sx(sp, op)?, sx(ml, op)?))
@@ -246,17 +212,7 @@ pub(super) fn check_interior(knots: &[f64], t: f64, op: &'static str) -> Result<
 /// multiplicity above the degree; [`NurbsFailure::CallFailed`] for [`Direction::UV`].
 pub fn insert_knot(sur: &Surface, t: f64, mt: usize, dir: Direction) -> Result<Surface> {
     const OP: &str = "nurbs::srf_tool::p1::insert_knot";
-    let Local {
-        n,
-        m,
-        p,
-        q,
-        r,
-        s,
-        pw,
-        u: up,
-        v: vp,
-    } = Local::of(sur, OP)?;
+    let Local { n, m, p, q, r, s, pw, u: up, v: vp } = Local::of(sur, OP)?;
     let mt = sx(mt, OP)?;
 
     // Check parameters and compute highest indexes.
@@ -325,22 +281,11 @@ pub fn insert_knot(sur: &Surface, t: f64, mt: usize, dir: Direction) -> Result<S
             for i in 1..=mt {
                 a = spu - p + i;
                 for j in 0..=p - i - mlu {
-                    let c = CPoint::combine2(
-                        at2(&alf, i, j, OP)?,
-                        at(&rw, j + 1, OP)?,
-                        at2(&oma, i, j, OP)?,
-                        at(&rw, j, OP)?,
-                    );
+                    let c = CPoint::combine2(at2(&alf, i, j, OP)?, at(&rw, j + 1, OP)?, at2(&oma, i, j, OP)?, at(&rw, j, OP)?);
                     put(&mut rw, j, c, OP)?;
                 }
                 put2(&mut qw, a, l, at(&rw, 0, OP)?, OP)?;
-                put2(
-                    &mut qw,
-                    spu + mt - i - mlu,
-                    l,
-                    at(&rw, p - i - mlu, OP)?,
-                    OP,
-                )?;
+                put2(&mut qw, spu + mt - i - mlu, l, at(&rw, p - i - mlu, OP)?, OP)?;
             }
 
             // Load the remaining control points.
@@ -396,22 +341,11 @@ pub fn insert_knot(sur: &Surface, t: f64, mt: usize, dir: Direction) -> Result<S
             for i in 1..=mt {
                 a = spv - q + i;
                 for j in 0..=q - i - mlv {
-                    let c = CPoint::combine2(
-                        at2(&alf, i, j, OP)?,
-                        at(&rw, j + 1, OP)?,
-                        at2(&oma, i, j, OP)?,
-                        at(&rw, j, OP)?,
-                    );
+                    let c = CPoint::combine2(at2(&alf, i, j, OP)?, at(&rw, j + 1, OP)?, at2(&oma, i, j, OP)?, at(&rw, j, OP)?);
                     put(&mut rw, j, c, OP)?;
                 }
                 put2(&mut qw, k, a, at(&rw, 0, OP)?, OP)?;
-                put2(
-                    &mut qw,
-                    k,
-                    spv + mt - i - mlv,
-                    at(&rw, q - i - mlv, OP)?,
-                    OP,
-                )?;
+                put2(&mut qw, k, spv + mt - i - mlv, at(&rw, q - i - mlv, OP)?, OP)?;
             }
 
             // Load the remaining control points.
@@ -447,17 +381,7 @@ pub fn insert_knot(sur: &Surface, t: f64, mt: usize, dir: Direction) -> Result<S
 /// [`MAX_DEGREE`] or a knot multiplicity above the degree.
 pub fn split(sur: &Surface, t: f64, dir: Direction) -> Result<(Surface, Surface)> {
     const OP: &str = "nurbs::srf_tool::p1::split";
-    let Local {
-        n,
-        m,
-        p,
-        q,
-        r,
-        s,
-        pw,
-        u: up,
-        v: vp,
-    } = Local::of(sur, OP)?;
+    let Local { n, m, p, q, r, s, pw, u: up, v: vp } = Local::of(sur, OP)?;
 
     // Fixed-size scratch arrays upstream (NL_MAXDEG + 1).
     let a = p.max(q);
@@ -475,10 +399,7 @@ pub fn split(sur: &Surface, t: f64, dir: Direction) -> Result<(Surface, Surface)
             check_interior(up, t, OP)?;
             (spu, mlu) = span_mult(up, p, t, OP)?;
             if mlu > p {
-                return Err(SolidError::InvalidInput {
-                    operation: OP,
-                    reason: "knot multiplicity above the degree",
-                });
+                return Err(SolidError::InvalidInput { operation: OP, reason: "knot multiplicity above the degree" });
             }
             let nl = spu - mlu;
             let nr = n + p - spu;
@@ -488,10 +409,7 @@ pub fn split(sur: &Surface, t: f64, dir: Direction) -> Result<(Surface, Surface)
             check_interior(vp, t, OP)?;
             (spv, mlv) = span_mult(vp, q, t, OP)?;
             if mlv > q {
-                return Err(SolidError::InvalidInput {
-                    operation: OP,
-                    reason: "knot multiplicity above the degree",
-                });
+                return Err(SolidError::InvalidInput { operation: OP, reason: "knot multiplicity above the degree" });
             }
             let ml = spv - mlv;
             let mr = m + q - spv;
@@ -539,12 +457,7 @@ pub fn split(sur: &Surface, t: f64, dir: Direction) -> Result<(Surface, Surface)
                 let b = a + i;
                 let c = p - mlu - i;
                 for j in 0..=p - i - mlu {
-                    let x = CPoint::combine2(
-                        at2(&alf, i, j, OP)?,
-                        at(&sw, j + 1, OP)?,
-                        at2(&oma, i, j, OP)?,
-                        at(&sw, j, OP)?,
-                    );
+                    let x = CPoint::combine2(at2(&alf, i, j, OP)?, at(&sw, j + 1, OP)?, at2(&oma, i, j, OP)?, at(&sw, j, OP)?);
                     put(&mut sw, j, x, OP)?;
                 }
                 put2(&mut lw, b, l, at(&sw, 0, OP)?, OP)?;
@@ -606,12 +519,7 @@ pub fn split(sur: &Surface, t: f64, dir: Direction) -> Result<(Surface, Surface)
                 let b = a + i;
                 let c = q - mlv - i;
                 for j in 0..=q - i - mlv {
-                    let x = CPoint::combine2(
-                        at2(&alf, i, j, OP)?,
-                        at(&sw, j + 1, OP)?,
-                        at2(&oma, i, j, OP)?,
-                        at(&sw, j, OP)?,
-                    );
+                    let x = CPoint::combine2(at2(&alf, i, j, OP)?, at(&sw, j + 1, OP)?, at2(&oma, i, j, OP)?, at(&sw, j, OP)?);
                     put(&mut sw, j, x, OP)?;
                 }
                 put2(&mut lw, k, b, at(&sw, 0, OP)?, OP)?;
@@ -641,10 +549,7 @@ pub fn split(sur: &Surface, t: f64, dir: Direction) -> Result<(Surface, Surface)
         }
     }
 
-    Ok((
-        surface(lw, p, q, ul, vl, OP)?,
-        surface(rw, p, q, ur, vr, OP)?,
-    ))
+    Ok((surface(lw, p, q, ul, vl, OP)?, surface(rw, p, q, ur, vr, OP)?))
 }
 
 /// Scratch storage of one Bezier patch of [`decompose_to_bez`].
@@ -656,42 +561,18 @@ struct Patch {
 }
 
 /// `patches[iq][jq]`.
-fn patch_mut<'a>(
-    patches: &'a mut [Vec<Patch>],
-    iq: isize,
-    jq: isize,
-    op: &'static str,
-) -> Result<&'a mut Patch> {
-    patches
-        .get_mut(ix(iq, op)?)
-        .and_then(|row| row.get_mut(ix(jq, op).ok()?))
-        .ok_or_else(|| oob(op))
+fn patch_mut<'a>(patches: &'a mut [Vec<Patch>], iq: isize, jq: isize, op: &'static str) -> Result<&'a mut Patch> {
+    patches.get_mut(ix(iq, op)?).and_then(|row| row.get_mut(ix(jq, op).ok()?)).ok_or_else(|| oob(op))
 }
 
 /// `patches[iq][jq].net[k][j]`.
-fn pcpt(
-    patches: &[Vec<Patch>],
-    ij: (isize, isize),
-    k: isize,
-    j: isize,
-    op: &'static str,
-) -> Result<CPoint> {
-    let pt = patches
-        .get(ix(ij.0, op)?)
-        .and_then(|row| row.get(ix(ij.1, op).ok()?))
-        .ok_or_else(|| oob(op))?;
+fn pcpt(patches: &[Vec<Patch>], ij: (isize, isize), k: isize, j: isize, op: &'static str) -> Result<CPoint> {
+    let pt = patches.get(ix(ij.0, op)?).and_then(|row| row.get(ix(ij.1, op).ok()?)).ok_or_else(|| oob(op))?;
     at2(&pt.net, k, j, op)
 }
 
 /// `patches[iq][jq].net[k][j] = x`.
-fn pput(
-    patches: &mut [Vec<Patch>],
-    ij: (isize, isize),
-    k: isize,
-    j: isize,
-    x: CPoint,
-    op: &'static str,
-) -> Result<()> {
+fn pput(patches: &mut [Vec<Patch>], ij: (isize, isize), k: isize, j: isize, x: CPoint, op: &'static str) -> Result<()> {
     let pt = patch_mut(patches, ij.0, ij.1, op)?;
     put2(&mut pt.net, k, j, x, op)
 }
@@ -705,17 +586,7 @@ fn pput(
 /// non-zero span, or more breakpoints than spans).
 pub fn decompose_to_bez(sur: &Surface) -> Result<Vec<Vec<Surface>>> {
     const OP: &str = "nurbs::srf_tool::p1::decompose_to_bez";
-    let Local {
-        m,
-        p,
-        q,
-        r,
-        s,
-        pw,
-        u: up,
-        v: vp,
-        ..
-    } = Local::of(sur, OP)?;
+    let Local { m, p, q, r, s, pw, u: up, v: vp, .. } = Local::of(sur, OP)?;
 
     // Allocate memory.
     let (knu, knv) = sur.knot_vectors()?;
@@ -724,11 +595,7 @@ pub fn decompose_to_bez(sur: &Surface) -> Result<Vec<Vec<Surface>>> {
     if nsu < 1 || nsv < 1 {
         return Err(oob(OP));
     }
-    let blank = Patch {
-        net: zeros2(p, q, OP)?,
-        u: zeros1(succ(twice(p, OP)?, OP)?, OP)?,
-        v: zeros1(succ(twice(q, OP)?, OP)?, OP)?,
-    };
+    let blank = Patch { net: zeros2(p, q, OP)?, u: zeros1(succ(twice(p, OP)?, OP)?, OP)?, v: zeros1(succ(twice(q, OP)?, OP)?, OP)? };
     let mut sur_a: Vec<Vec<Patch>> = vec![vec![blank; ix(nsv, OP)?]; ix(nsu, OP)?];
 
     let mut bw: Net = zeros2(p, m, OP)?;
@@ -781,12 +648,7 @@ pub fn decompose_to_bez(sur: &Surface) -> Result<Vec<Vec<Surface>>> {
                 let mut j = p;
                 while j >= su {
                     for l in 0..=m {
-                        let c = CPoint::combine2(
-                            at(&uals, j - su, OP)?,
-                            at2(&bw, j, l, OP)?,
-                            at(&omus, j - su, OP)?,
-                            at2(&bw, j - 1, l, OP)?,
-                        );
+                        let c = CPoint::combine2(at(&uals, j - su, OP)?, at2(&bw, j, l, OP)?, at(&omus, j - su, OP)?, at2(&bw, j - 1, l, OP)?);
                         put2(&mut bw, j, l, c, OP)?;
                     }
                     j -= 1;
@@ -904,14 +766,7 @@ pub fn decompose_to_bez(sur: &Surface) -> Result<Vec<Vec<Surface>>> {
         core::mem::swap(&mut bw, &mut nbw);
     }
 
-    sur_a
-        .into_iter()
-        .map(|row| {
-            row.into_iter()
-                .map(|pt| surface(pt.net, p, q, pt.u, pt.v, OP))
-                .collect()
-        })
-        .collect()
+    sur_a.into_iter().map(|row| row.into_iter().map(|pt| surface(pt.net, p, q, pt.u, pt.v, OP)).collect()).collect()
 }
 
 /// The [`SolidError::InvalidInput`] reason of [`extract_iso_crv`] for a knot of
@@ -927,17 +782,7 @@ pub const ISO_MULT_ABOVE_DEGREE: &str = "knot multiplicity above the degree";
 /// above [`MAX_DEGREE`] or a knot multiplicity above the degree.
 pub fn extract_iso_crv(sur: &Surface, t: f64, dir: Direction) -> Result<Curve> {
     const OP: &str = "nurbs::srf_tool::p1::extract_iso_crv";
-    let Local {
-        n,
-        m,
-        p,
-        q,
-        r,
-        s,
-        pw,
-        u: up,
-        v: vp,
-    } = Local::of(sur, OP)?;
+    let Local { n, m, p, q, r, s, pw, u: up, v: vp } = Local::of(sur, OP)?;
 
     // Fixed-size scratch arrays upstream (NL_MAXDEG + 1).
     let a = p.max(q);
@@ -988,10 +833,7 @@ pub fn extract_iso_crv(sur: &Surface, t: f64, dir: Direction) -> Result<Curve> {
         return done(cw, uc);
     }
 
-    let bad_mult = SolidError::InvalidInput {
-        operation: OP,
-        reason: ISO_MULT_ABOVE_DEGREE,
-    };
+    let bad_mult = SolidError::InvalidInput { operation: OP, reason: ISO_MULT_ABOVE_DEGREE };
 
     // Extract the u-curve.
     if dir == Direction::U {
@@ -1016,8 +858,7 @@ pub fn extract_iso_crv(sur: &Surface, t: f64, dir: Direction) -> Result<Curve> {
             }
             for i in 1..=q - mlv {
                 for j in 0..=q - i - mlv {
-                    let c =
-                        CPoint::affine2(at2(&alf, i, j, OP)?, at(&rw, j + 1, OP)?, at(&rw, j, OP)?);
+                    let c = CPoint::affine2(at2(&alf, i, j, OP)?, at(&rw, j + 1, OP)?, at(&rw, j, OP)?);
                     put(&mut rw, j, c, OP)?;
                 }
             }
@@ -1053,8 +894,7 @@ pub fn extract_iso_crv(sur: &Surface, t: f64, dir: Direction) -> Result<Curve> {
             }
             for i in 1..=p - mlu {
                 for j in 0..=p - i - mlu {
-                    let c =
-                        CPoint::affine2(at2(&alf, i, j, OP)?, at(&rw, j + 1, OP)?, at(&rw, j, OP)?);
+                    let c = CPoint::affine2(at2(&alf, i, j, OP)?, at(&rw, j + 1, OP)?, at(&rw, j, OP)?);
                     put(&mut rw, j, c, OP)?;
                 }
             }
@@ -1078,17 +918,7 @@ pub fn extract_iso_crv(sur: &Surface, t: f64, dir: Direction) -> Result<Curve> {
 /// [`Direction::UV`].
 pub fn insert_knots(sur: &Surface, x: &[f64], dir: Direction) -> Result<Surface> {
     const OP: &str = "nurbs::srf_tool::p1::insert_knots";
-    let Local {
-        n,
-        m,
-        p,
-        q,
-        r,
-        s,
-        pw,
-        u: up,
-        v: vp,
-    } = Local::of(sur, OP)?;
+    let Local { n, m, p, q, r, s, pw, u: up, v: vp } = Local::of(sur, OP)?;
     let xr = sx(x.len(), OP)? - 1;
 
     // Check parameters and compute highest indexes.
@@ -1172,12 +1002,7 @@ pub fn insert_knots(sur: &Surface, x: &[f64], dir: Direction) -> Result<Surface>
                     alf /= at(&uq, k + l, OP)? - at(up, i - p + l, OP)?;
                     let oma = 1.0 - alf;
                     for col in 0..=m {
-                        let c = CPoint::combine2(
-                            alf,
-                            at2(&qw, t - 1, col, OP)?,
-                            oma,
-                            at2(&qw, t, col, OP)?,
-                        );
+                        let c = CPoint::combine2(alf, at2(&qw, t - 1, col, OP)?, oma, at2(&qw, t, col, OP)?);
                         put2(&mut qw, t - 1, col, c, OP)?;
                     }
                 }
@@ -1245,12 +1070,7 @@ pub fn insert_knots(sur: &Surface, x: &[f64], dir: Direction) -> Result<Surface>
                     alf /= at(&vq, k + l, OP)? - at(vp, i - q + l, OP)?;
                     let oma = 1.0 - alf;
                     for row in 0..=n {
-                        let c = CPoint::combine2(
-                            alf,
-                            at2(&qw, row, t - 1, OP)?,
-                            oma,
-                            at2(&qw, row, t, OP)?,
-                        );
+                        let c = CPoint::combine2(alf, at2(&qw, row, t - 1, OP)?, oma, at2(&qw, row, t, OP)?);
                         put2(&mut qw, row, t - 1, c, OP)?;
                     }
                 }
@@ -1284,17 +1104,7 @@ pub(crate) fn snap(x: &mut f64, knots: &[f64], k: isize) -> bool {
 /// rectangle.
 pub fn extract_patch(sur: &Surface, rect: Rectangle) -> Result<Surface> {
     const OP: &str = "nurbs::srf_tool::p1::extract_patch";
-    let Local {
-        m,
-        p,
-        q,
-        r,
-        s,
-        pw,
-        u: up,
-        v: vp,
-        ..
-    } = Local::of(sur, OP)?;
+    let Local { m, p, q, r, s, pw, u: up, v: vp, .. } = Local::of(sur, OP)?;
 
     // The requested box is `rect`; its corners may be snapped below.
     let (mut ul, mut ur, mut vl, mut vr) = (rect.ul, rect.ur, rect.vb, rect.vt);
@@ -1354,8 +1164,7 @@ pub fn extract_patch(sur: &Surface, rect: Rectangle) -> Result<Surface> {
                 let left = at(up, ll + i + j, OP)?;
                 let alf = (ul - left) / (at(up, span_ul + j + 1, OP)? - left);
                 let oma = 1.0 - alf;
-                let c =
-                    CPoint::combine2(alf, at2(&aw, j + 1, col, OP)?, oma, at2(&aw, j, col, OP)?);
+                let c = CPoint::combine2(alf, at2(&aw, j + 1, col, OP)?, oma, at2(&aw, j, col, OP)?);
                 put2(&mut aw, j, col, c, OP)?;
             }
         }
@@ -1373,8 +1182,7 @@ pub fn extract_patch(sur: &Surface, rect: Rectangle) -> Result<Surface> {
                 }
                 let alf = (ur - left) / (at(up, span_ur + j + 1, OP)? - left);
                 let oma = 1.0 - alf;
-                let c =
-                    CPoint::combine2(alf, at2(&aw, k, col, OP)?, oma, at2(&aw, k - 1, col, OP)?);
+                let c = CPoint::combine2(alf, at2(&aw, k, col, OP)?, oma, at2(&aw, k - 1, col, OP)?);
                 put2(&mut aw, k, col, c, OP)?;
                 j -= 1;
             }
@@ -1405,8 +1213,7 @@ pub fn extract_patch(sur: &Surface, rect: Rectangle) -> Result<Surface> {
                 let left = at(vp, ll + i + j, OP)?;
                 let alf = (vl - left) / (at(vp, span_vl + j + 1, OP)? - left);
                 let oma = 1.0 - alf;
-                let c =
-                    CPoint::combine2(alf, at2(&qw, row, j + 1, OP)?, oma, at2(&qw, row, j, OP)?);
+                let c = CPoint::combine2(alf, at2(&qw, row, j + 1, OP)?, oma, at2(&qw, row, j, OP)?);
                 put2(&mut qw, row, j, c, OP)?;
             }
         }
@@ -1424,8 +1231,7 @@ pub fn extract_patch(sur: &Surface, rect: Rectangle) -> Result<Surface> {
                 }
                 let alf = (vr - left) / (at(vp, span_vr + j + 1, OP)? - left);
                 let oma = 1.0 - alf;
-                let c =
-                    CPoint::combine2(alf, at2(&qw, row, k, OP)?, oma, at2(&qw, row, k - 1, OP)?);
+                let c = CPoint::combine2(alf, at2(&qw, row, k, OP)?, oma, at2(&qw, row, k - 1, OP)?);
                 put2(&mut qw, row, k, c, OP)?;
                 j -= 1;
             }
@@ -1500,10 +1306,7 @@ mod tests {
         let out = insert_knot(&s, 0.7, 2, Direction::U).unwrap();
         assert_eq!(out.n(), 6);
         assert_eq!(out.r(), 10);
-        assert_eq!(
-            out.u_knots(),
-            &[0.0, 0.0, 0.0, 0.0, 0.4, 0.7, 0.7, 1.0, 1.0, 1.0, 1.0]
-        );
+        assert_eq!(out.u_knots(), &[0.0, 0.0, 0.0, 0.0, 0.4, 0.7, 0.7, 1.0, 1.0, 1.0, 1.0]);
         assert_eq!(out.cpt(0, 0).unwrap(), s.cpt(0, 0).unwrap());
         assert_eq!(out.cpt(6, 3).unwrap(), s.cpt(4, 3).unwrap());
         let v = insert_knot(&s, 0.25, 1, Direction::V).unwrap();
@@ -1649,18 +1452,10 @@ mod tests {
     /// A rational surface over a `(n+1) x (m+1)` net from a fixed-seed generator.
     fn random_surface(seed: &mut u64, n: usize, m: usize, p: usize, q: usize) -> Surface {
         let mut next = || {
-            *seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
+            *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (*seed >> 11) as f64 / (1u64 << 53) as f64
         };
-        let net: Net = (0..=n)
-            .map(|_| {
-                (0..=m)
-                    .map(|_| CPoint::new(next(), next(), next(), 0.5 + 1.5 * next()))
-                    .collect()
-            })
-            .collect();
+        let net: Net = (0..=n).map(|_| (0..=m).map(|_| CPoint::new(next(), next(), next(), 0.5 + 1.5 * next())).collect()).collect();
         let knots = |n: usize, p: usize| {
             let mut k = vec![0.0; p + 1];
             k.extend((1..=n - p).map(|i| i as f64 / (n - p + 1) as f64));
@@ -1692,19 +1487,13 @@ mod tests {
                 _ => s.v_knots()[s.q() + 1],
             };
             o.push(out(insert_knot(s, 0.37, 1, dir)));
-            o.push(format!(
-                "{:?}",
-                split(s, 0.37, dir).map(|(a, b)| (out(Ok(a)), out(Ok(b))))
-            ));
+            o.push(format!("{:?}", split(s, 0.37, dir).map(|(a, b)| (out(Ok(a)), out(Ok(b))))));
             o.push(format!("{:?}", extract_iso_crv(s, 0.37, dir)));
             o.push(out(insert_knots(s, &[0.2, 0.37, 0.37], dir)));
             o.push(out(p2::elevate_degree(s, 0, dir)));
             o.push(out(p2::elevate_degree(s, 2, dir)));
             let removal = p2::remove_knot_conditional(s, knot, 1, 1e-3, dir);
-            o.push(format!(
-                "{:?}",
-                removal.map(|k| (out(Ok(k.surface)), k.removed))
-            ));
+            o.push(format!("{:?}", removal.map(|k| (out(Ok(k.surface)), k.removed))));
             o.push(out(p3::remove_all_knots(s, 1e-3, dir)));
         }
         let bez = decompose_to_bez(s).map(|rows| {
@@ -1712,11 +1501,7 @@ mod tests {
             all.map(|b| out(Ok(b))).collect::<Vec<_>>()
         });
         o.push(format!("{bez:?}"));
-        for (ul, ur, vb, vt) in [
-            (0.0, 1.0, 0.0, 1.0),
-            (0.2, 0.8, 0.1, 0.9),
-            (0.5, 0.5, 0.0, 1.0),
-        ] {
+        for (ul, ur, vb, vt) in [(0.0, 1.0, 0.0, 1.0), (0.2, 0.8, 0.1, 0.9), (0.5, 0.5, 0.0, 1.0)] {
             o.push(out(extract_patch(s, Rectangle::new(ul, ur, vb, vt))));
         }
         o
@@ -1729,13 +1514,7 @@ mod tests {
     fn local_of_borrows_the_net_and_every_caller_returns_the_same_bits() {
         let mut seed = 28_903;
         let mut surfaces = vec![sample()];
-        for (n, m, p, q) in [
-            (4, 3, 3, 2),
-            (6, 5, 2, 3),
-            (7, 2, 3, 1),
-            (3, 3, 3, 3),
-            (1, 1, 1, 1),
-        ] {
+        for (n, m, p, q) in [(4, 3, 3, 2), (6, 5, 2, 3), (7, 2, 3, 1), (3, 3, 3, 3), (1, 1, 1, 1)] {
             surfaces.push(random_surface(&mut seed, n, m, p, q));
         }
         let mut odd = sample();

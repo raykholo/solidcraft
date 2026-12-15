@@ -5,16 +5,16 @@
 //! tolerance on as the caller gives it and reads the kernel's verdict; it computes no
 //! distance or plane test of its own.
 
+use solidcore::Point3;
 use solidcore::geom::certified::Verdict;
 use solidcore::kernel::Kernel;
 use solidcore::query::contact::{self as c, Contact, Prepared};
 use solidcore::query::flush_contact;
-use solidcore::topology::brep::p3::brep_copy;
 use solidcore::topology::Brep;
-use solidcore::Point3;
+use solidcore::topology::brep::p3::brep_copy;
 
 use crate::body::Body;
-use crate::session::{run_on, Answer};
+use crate::session::{Answer, run_on};
 use crate::{Error, Result};
 
 impl Answer for Contact {}
@@ -51,11 +51,7 @@ fn decided(contact: &Contact, other: usize) -> Result<bool> {
     match contact.verdict {
         Verdict::Yes => Ok(true),
         Verdict::No => Ok(false),
-        Verdict::Undecided => Err(Error::ContactUndecided {
-            other,
-            lower: contact.lower,
-            upper: contact.upper,
-        }),
+        Verdict::Undecided => Err(Error::ContactUndecided { other, lower: contact.lower, upper: contact.upper }),
     }
 }
 
@@ -65,9 +61,7 @@ fn decided(contact: &Contact, other: usize) -> Result<bool> {
 /// The refusal of a body left half-edited.
 pub fn poisoned(bodies: &[&Body]) -> Result<()> {
     if bodies.iter().any(|b| b.is_poisoned()) {
-        return Err(Error::Internal(
-            "contact: a body was left unfinished by an earlier panic".to_owned(),
-        ));
+        return Err(Error::Internal("contact: a body was left unfinished by an earlier panic".to_owned()));
     }
     Ok(())
 }
@@ -113,11 +107,7 @@ impl Body {
             }
             Ok(contacts)
         })?;
-        contacts
-            .iter()
-            .enumerate()
-            .map(|(i, contact)| decided(contact, i))
-            .collect()
+        contacts.iter().enumerate().map(|(i, contact)| decided(contact, i)).collect()
     }
 
     /// The distance between this body's boundary and `other`'s, bracketed to at most `width`
@@ -130,21 +120,13 @@ impl Body {
     /// width not finite and positive or a body without faces; those of the session.
     pub fn boundary_distance(&self, other: &Body, width: f64) -> Result<Gap> {
         poisoned(&[self, other])?;
-        let contact = run_on(
-            "contact::boundary_distance",
-            &[("a", self), ("b", other)],
-            |k| {
-                let mut a = copy_of(k, self)?;
-                let mut b = copy_of(k, other)?;
-                c::boundary_distance(k, &mut a, &mut b, width)
-            },
-        )?;
+        let contact = run_on("contact::boundary_distance", &[("a", self), ("b", other)], |k| {
+            let mut a = copy_of(k, self)?;
+            let mut b = copy_of(k, other)?;
+            c::boundary_distance(k, &mut a, &mut b, width)
+        })?;
         decided(&contact, 0)?;
-        Ok(Gap {
-            lower: contact.lower,
-            upper: contact.upper,
-            witness: contact.witness.map(|[p, q]| [array(p), array(q)]),
-        })
+        Ok(Gap { lower: contact.lower, upper: contact.upper, witness: contact.witness.map(|[p, q]| [array(p), array(q)]) })
     }
 
     /// Whether this body and `other` are certified to share no interior volume without
@@ -156,15 +138,11 @@ impl Body {
     /// [`Error::Refused`] for a body without faces; those of the session.
     pub fn interiors_disjoint(&self, other: &Body) -> Result<Option<bool>> {
         poisoned(&[self, other])?;
-        let verdict = run_on(
-            "contact::interiors_disjoint",
-            &[("a", self), ("b", other)],
-            |k| {
-                let mut a = copy_of(k, self)?;
-                let mut b = copy_of(k, other)?;
-                c::interiors_disjoint(k, &mut a, &mut b)
-            },
-        )?;
+        let verdict = run_on("contact::interiors_disjoint", &[("a", self), ("b", other)], |k| {
+            let mut a = copy_of(k, self)?;
+            let mut b = copy_of(k, other)?;
+            c::interiors_disjoint(k, &mut a, &mut b)
+        })?;
         Ok(match verdict {
             Verdict::Yes => Some(true),
             Verdict::No => Some(false),
@@ -181,15 +159,11 @@ impl Body {
 /// Those of the session.
 pub fn flush_contact_points(target: &Body, tool: &Body) -> Result<Vec<[f64; 3]>> {
     poisoned(&[target, tool])?;
-    let points = run_on(
-        "contact::flush_contact_points",
-        &[("target", target), ("tool", tool)],
-        |k| {
-            let mut a = copy_of(k, target)?;
-            let mut b = copy_of(k, tool)?;
-            flush_contact::flush_contact_points(k, &mut a, &mut b)
-        },
-    )?;
+    let points = run_on("contact::flush_contact_points", &[("target", target), ("tool", tool)], |k| {
+        let mut a = copy_of(k, target)?;
+        let mut b = copy_of(k, tool)?;
+        flush_contact::flush_contact_points(k, &mut a, &mut b)
+    })?;
     Ok(points.into_iter().map(array).collect())
 }
 
@@ -208,10 +182,7 @@ mod tests {
         let pts = flush_contact_points(&target, &tool).unwrap();
         assert_eq!(pts.len(), 1, "{pts:?}");
         let [x, y, z] = *pts.first().unwrap();
-        assert!(
-            (x - 5.0).abs() < 1e-6 && (y - 10.0).abs() < 1e-6 && (z - 5.0).abs() < 1e-6,
-            "{pts:?}"
-        );
+        assert!((x - 5.0).abs() < 1e-6 && (y - 10.0).abs() < 1e-6 && (z - 5.0).abs() < 1e-6, "{pts:?}");
     }
 
     /// Two boxes that already overlap share no back-to-back flush face.

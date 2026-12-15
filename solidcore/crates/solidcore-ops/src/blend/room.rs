@@ -43,10 +43,7 @@ pub struct BandRoom {
 }
 
 fn room(r: kernel::Room) -> Room {
-    Room {
-        lower: r.lower,
-        upper: r.upper,
-    }
+    Room { lower: r.lower, upper: r.upper }
 }
 
 fn end_room(r: kernel::EndRoom) -> EndRoom {
@@ -65,25 +62,14 @@ pub(crate) fn refusal(b: &Brep, e: SolidError, reversed: bool) -> Error {
         return status(e);
     };
     let typed = match refusal {
-        RoundRefusal::RoundsCross { at, fit } => Error::RoundsCross {
-            at: at.iter().map(|p| [p.x, p.y, p.z]).collect(),
-            fit,
+        RoundRefusal::RoundsCross { at, fit } => Error::RoundsCross { at: at.iter().map(|p| [p.x, p.y, p.z]).collect(), fit },
+        RoundRefusal::TaperEndUnsupported { vertex, lean } => match b.vertex_list().iter().position(|&v| v == vertex) {
+            Some(vertex) => Error::TaperEndUnsupported { vertex, lean },
+            None => Error::Exception,
         },
-        RoundRefusal::TaperEndUnsupported { vertex, lean } => {
-            match b.vertex_list().iter().position(|&v| v == vertex) {
-                Some(vertex) => Error::TaperEndUnsupported { vertex, lean },
-                None => Error::Exception,
-            }
-        }
         RoundRefusal::FacesCloseAtBothEnds { .. } => Error::FacesCloseAtBothEnds,
-        #[allow(
-            clippy::float_arithmetic,
-            reason = "the parameter on the reversed edge, 1 - u: a choice of parameter, not a geometric quantity"
-        )]
-        RoundRefusal::RoomRunsOut { at, largest, .. } => Error::RoomRunsOut {
-            at: if reversed { 1.0 - at } else { at },
-            largest,
-        },
+        #[allow(clippy::float_arithmetic, reason = "the parameter on the reversed edge, 1 - u: a choice of parameter, not a geometric quantity")]
+        RoundRefusal::RoomRunsOut { at, largest, .. } => Error::RoomRunsOut { at: if reversed { 1.0 - at } else { at }, largest },
         _ => Error::Exception,
     };
     crate::session::noted_as(kind, operation, class, typed)
@@ -91,11 +77,7 @@ pub(crate) fn refusal(b: &Brep, e: SolidError, reversed: bool) -> Error {
 
 /// Whether `start` (a vertex) is the end vertex of edge `e` of `b`: `None` when it is neither
 /// end.
-pub(crate) fn runs_back(
-    b: &Brep,
-    e: solidcore::topology::EdgeId,
-    v: solidcore::topology::VertexId,
-) -> solidcore::Result<Option<bool>> {
+pub(crate) fn runs_back(b: &Brep, e: solidcore::topology::EdgeId, v: solidcore::topology::VertexId) -> solidcore::Result<Option<bool>> {
     Ok(match solidcore::topology::edge::start_end_vertices(b, e)? {
         (Some(s), _) if s == v => Some(false),
         (_, Some(t)) if t == v => Some(true),
@@ -125,28 +107,14 @@ pub fn band_room(body: &Body, edge: usize, start: usize, stations: &[f64]) -> Re
         let Some(reversed) = runs_back(b, e, v)? else {
             return Ok(Err(Error::Argument));
         };
-        #[allow(
-            clippy::float_arithmetic,
-            reason = "the parameter on the reversed edge, 1 - u: a choice of parameter, not a geometric quantity"
-        )]
-        let asked: Vec<f64> = stations
-            .iter()
-            .map(|&u| if reversed { 1.0 - u } else { u })
-            .collect();
+        #[allow(clippy::float_arithmetic, reason = "the parameter on the reversed edge, 1 - u: a choice of parameter, not a geometric quantity")]
+        let asked: Vec<f64> = stations.iter().map(|&u| if reversed { 1.0 - u } else { u }).collect();
         let r = match kernel_band_room(k, b, e, &asked) {
             Ok(r) => r,
             Err(e @ SolidError::RoundRefused { .. }) => return Ok(Err(refusal(b, e, reversed))),
             Err(e) => return Err(e),
         };
-        let (at_start, at_end) = if reversed {
-            (r.at_end, r.at_start)
-        } else {
-            (r.at_start, r.at_end)
-        };
-        Ok(Ok(BandRoom {
-            at_start: end_room(at_start),
-            at_end: end_room(at_end),
-            stations: r.stations.into_iter().map(room).collect(),
-        }))
+        let (at_start, at_end) = if reversed { (r.at_end, r.at_start) } else { (r.at_start, r.at_end) };
+        Ok(Ok(BandRoom { at_start: end_room(at_start), at_end: end_room(at_end), stations: r.stations.into_iter().map(room).collect() }))
     })?
 }

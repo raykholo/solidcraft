@@ -2,19 +2,14 @@
 //! entry, its operand bodies as kernel bodies with their record order, the values the rig
 //! measured, and the rig's fix set.
 // Test support: it reads files and panics on what it does not find.
-#![allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    clippy::disallowed_methods
-)]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, clippy::disallowed_methods)]
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use solidcore::mass::integrator::properties::brep_area;
-use solidcore_convert::brep::{to_kernel, Order};
+use solidcore_convert::brep::{Order, to_kernel};
 
 use crate::session::{self, run};
 use crate::{Body, CheckLevel, Error};
@@ -38,13 +33,9 @@ pub(crate) fn entry(case: &str) -> Value {
 /// its order.
 pub(crate) fn operand(case: &str, name: &str) -> (Body, Order) {
     let e = entry(case);
-    let gz = corpus()
-        .join(case)
-        .with_file_name(e["records"].as_str().unwrap());
+    let gz = corpus().join(case).with_file_name(e["records"].as_str().unwrap());
     let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(&gz).unwrap())
-        .read_to_string(&mut text)
-        .unwrap();
+    flate2::read::GzDecoder::new(std::fs::File::open(&gz).unwrap()).read_to_string(&mut text).unwrap();
     let all: serde_json::Map<String, Value> = serde_json::from_str(&text).unwrap();
     let record: solidcore_record::brep::Brep = serde_json::from_value(all[name].clone()).unwrap();
     let trusted = e["bodies"][name]["trusted"].as_bool().unwrap();
@@ -61,12 +52,7 @@ pub(crate) fn operand(case: &str, name: &str) -> (Body, Order) {
 /// A body's order: the kernel's own lists (a body ops made, not read from a record).
 pub(crate) fn kernel_order(b: &Body) -> Order {
     let g = b.lock();
-    Order {
-        split_edges: 0,
-        faces: g.face_list().to_vec(),
-        edges: g.edge_list().to_vec(),
-        vertices: g.vertex_list().to_vec(),
-    }
+    Order { split_edges: 0, faces: g.face_list().to_vec(), edges: g.edge_list().to_vec(), vertices: g.vertex_list().to_vec() }
 }
 
 /// What the rig measured, summed over the case's result bodies.
@@ -83,11 +69,7 @@ pub(crate) fn rig(e: &Value) -> Measured {
     Measured {
         volume: m["volume_mm3"].as_f64().unwrap(),
         area: m["area_mm2"].as_f64().unwrap(),
-        counts: [
-            m["faces"].as_u64().unwrap() as usize,
-            m["edges"].as_u64().unwrap() as usize,
-            m["vertices"].as_u64().unwrap() as usize,
-        ],
+        counts: [m["faces"].as_u64().unwrap() as usize, m["edges"].as_u64().unwrap() as usize, m["vertices"].as_u64().unwrap() as usize],
     }
 }
 

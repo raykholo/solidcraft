@@ -26,7 +26,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{invalid, FilletObject, SessionObjects};
+use super::{FilletObject, SessionObjects, invalid};
 use crate::blend::fillet_geom::p1::{FilletEdgeType, FilletGeomId, FilletGeomType};
 use crate::curve::curve::Curve;
 use crate::error::Result;
@@ -45,19 +45,9 @@ use crate::topology::{EdgeId, FaceId};
 /// `tol`: the meeting the curve intersection found there says it lies on the curve; those of
 /// the drop.
 fn foot(k: &Kernel, curve: &Curve, p: Point3, tol: f64) -> Result<f64> {
-    let dropped = curve.drop_point(
-        k,
-        &curve.natural_interval(),
-        p,
-        None,
-        tol,
-        None,
-        crate::geom::global_solver::SolverOperation::Minimize,
-    )?;
+    let dropped = curve.drop_point(k, &curve.natural_interval(), p, None, tol, None, crate::geom::global_solver::SolverOperation::Minimize)?;
     if !dropped.success || curve.evaluate_point(k, dropped.parameter)?.distance(p) > 2.0 * tol {
-        return Err(invalid(
-            "a rail's end at a touch does not drop onto the other rail",
-        ));
+        return Err(invalid("a rail's end at a touch does not drop onto the other rail"));
     }
     Ok(dropped.parameter)
 }
@@ -92,11 +82,7 @@ impl SessionObjects<'_> {
     ///
     /// [`crate::SolidError::InvalidInput`] for an object that is not a solver; those of the
     /// lookups, the curve crossings and the splits.
-    pub(super) fn split_touching_rails(
-        &mut self,
-        k: &mut Kernel,
-        solvers: &[FilletObject],
-    ) -> Result<()> {
+    pub(super) fn split_touching_rails(&mut self, k: &mut Kernel, solvers: &[FilletObject]) -> Result<()> {
         let mut rails: Vec<TouchRail> = Vec::new();
         let mut tol: f64 = 0.0;
         for &solver in solvers {
@@ -112,11 +98,7 @@ impl SessionObjects<'_> {
                 }
                 for side in 0..2 {
                     let mut all: Vec<EdgeId> = geom.rail(side).into_iter().collect();
-                    all.extend_from_slice(if side == 0 {
-                        &geom.other_rails1
-                    } else {
-                        &geom.other_rails2
-                    });
+                    all.extend_from_slice(if side == 0 { &geom.other_rails1 } else { &geom.other_rails2 });
                     for rail in all {
                         let record = self.pseudo.fillet_edge(rail)?;
                         if record.fillet_edge_type() != FilletEdgeType::Rail {
@@ -130,20 +112,10 @@ impl SessionObjects<'_> {
                             continue;
                         };
                         let mut ends = Vec::new();
-                        for v in crate::topology::edge::vertices(pseudo, rail, None)?
-                            .into_iter()
-                            .flatten()
-                        {
+                        for v in crate::topology::edge::vertices(pseudo, rail, None)?.into_iter().flatten() {
                             ends.push(pseudo.vertex(v)?.point);
                         }
-                        rails.push(TouchRail {
-                            geom: g,
-                            rail,
-                            face,
-                            hull: super::control_hull_box(curve),
-                            curve: curve.clone(),
-                            ends,
-                        });
+                        rails.push(TouchRail { geom: g, rail, face, hull: super::control_hull_box(curve), curve: curve.clone(), ends });
                     }
                 }
             }
@@ -182,16 +154,11 @@ impl SessionObjects<'_> {
                     tol,
                 )?;
                 for &(ta, tb) in &contacts.points {
-                    let (pa, pb) = (
-                        a.curve.evaluate_point(k, ta)?,
-                        b.curve.evaluate_point(k, tb)?,
-                    );
+                    let (pa, pb) = (a.curve.evaluate_point(k, ta)?, b.curve.evaluate_point(k, tb)?);
                     // the meeting is at an end of one rail where it lies that close to it:
                     // the other rail is split at that end's foot, where the stitch puts the
                     // shared vertex, and the rail it ends is not split
-                    let near_end = |r: &TouchRail, p: Point3| {
-                        r.ends.iter().copied().find(|e| e.distance(p) <= one_point)
-                    };
+                    let near_end = |r: &TouchRail, p: Point3| r.ends.iter().copied().find(|e| e.distance(p) <= one_point);
                     match (near_end(a, pa), near_end(b, pb)) {
                         (Some(_), Some(_)) => {}
                         (None, None) => {
@@ -199,16 +166,10 @@ impl SessionObjects<'_> {
                             touches.entry(j).or_default().push(tb);
                         }
                         (None, Some(end)) => {
-                            touches
-                                .entry(i)
-                                .or_default()
-                                .push(foot(k, &a.curve, end, tol)?);
+                            touches.entry(i).or_default().push(foot(k, &a.curve, end, tol)?);
                         }
                         (Some(end), None) => {
-                            touches
-                                .entry(j)
-                                .or_default()
-                                .push(foot(k, &b.curve, end, tol)?);
+                            touches.entry(j).or_default().push(foot(k, &b.curve, end, tol)?);
                         }
                     }
                 }
@@ -227,9 +188,7 @@ impl SessionObjects<'_> {
             for t in at {
                 let p = r.curve.evaluate_point(k, t)?;
                 // one touch found twice (from two pairs) splits once
-                if p.distance(last) <= one_point
-                    || t.partial_cmp(&from) != Some(core::cmp::Ordering::Greater)
-                {
+                if p.distance(last) <= one_point || t.partial_cmp(&from) != Some(core::cmp::Ordering::Greater) {
                     continue;
                 }
                 pieces.push(Extent1d::from_min_max(from, t));
@@ -245,18 +204,10 @@ impl SessionObjects<'_> {
                 k,
                 &mut self.pseudo,
                 &mut self.attributes,
-                |k, pseudo, ownership| {
-                    crate::blend::fillet_solver::p1::split_rail_along(
-                        k, pseudo, ownership, geom, rail, &pieces,
-                    )
-                },
+                |k, pseudo, ownership| crate::blend::fillet_solver::p1::split_rail_along(k, pseudo, ownership, geom, rail, &pieces),
             )?;
             // the pieces follow the rail they were split from
-            if !self
-                .pseudo
-                .geom_mut(geom)?
-                .insert_rail_pieces_after(rail, new)
-            {
+            if !self.pseudo.geom_mut(geom)?.insert_rail_pieces_after(rail, new) {
                 return Err(invalid("a rail split at a touch is not its geometry's"));
             }
         }

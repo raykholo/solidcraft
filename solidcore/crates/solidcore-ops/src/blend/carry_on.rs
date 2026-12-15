@@ -36,24 +36,12 @@ pub trait CarryOnOps {
     ///
     /// # Errors
     /// The application's.
-    fn extrude(
-        &self,
-        plane: &Plane,
-        regions: &[Region2],
-        from: f64,
-        to: f64,
-    ) -> Result<Vec<Self::Body>, Self::Error>;
+    fn extrude(&self, plane: &Plane, regions: &[Region2], from: f64, to: f64) -> Result<Vec<Self::Body>, Self::Error>;
     /// The cylinder of `radius` on the circle at `base` square to `axis`, `height` along it.
     ///
     /// # Errors
     /// The application's.
-    fn cylinder(
-        &self,
-        base: Vec3,
-        axis: Vec3,
-        radius: f64,
-        height: f64,
-    ) -> Result<Self::Body, Self::Error>;
+    fn cylinder(&self, base: Vec3, axis: Vec3, radius: f64, height: f64) -> Result<Self::Body, Self::Error>;
     /// The box with corners `min` and `max`.
     ///
     /// # Errors
@@ -63,12 +51,7 @@ pub trait CarryOnOps {
     ///
     /// # Errors
     /// The application's.
-    fn boolean(
-        &self,
-        a: &Self::Body,
-        b: &Self::Body,
-        op: CarryOnBool,
-    ) -> Result<Option<Self::Body>, Self::Error>;
+    fn boolean(&self, a: &Self::Body, b: &Self::Body, op: CarryOnBool) -> Result<Option<Self::Body>, Self::Error>;
     /// The sheet of the asked body's face `face`.
     ///
     /// # Errors
@@ -83,11 +66,7 @@ pub trait CarryOnOps {
     ///
     /// # Errors
     /// The application's.
-    fn thicken_both_sides(
-        &self,
-        sheet: &Self::Body,
-        thickness: f64,
-    ) -> Result<Self::Body, Self::Error>;
+    fn thicken_both_sides(&self, sheet: &Self::Body, thickness: f64) -> Result<Self::Body, Self::Error>;
     /// `b`'s exact box.
     ///
     /// # Errors
@@ -108,23 +87,13 @@ pub trait CarryOnOps {
     ///
     /// # Errors
     /// The application's.
-    fn rolled_off_other_face(
-        &self,
-        face: &CarriedFace,
-        carried: &Self::Body,
-        rounded: &Self::Body,
-    ) -> Result<bool, Self::Error>;
+    fn rolled_off_other_face(&self, face: &CarriedFace, carried: &Self::Body, rounded: &Self::Body) -> Result<bool, Self::Error>;
     /// Whether `face` survives in `joined`, by its history where `history` holds, else by where
     /// it lies.
     ///
     /// # Errors
     /// The application's.
-    fn carried_face_survives(
-        &self,
-        face: &CarriedFace,
-        joined: &Self::Body,
-        history: bool,
-    ) -> Result<bool, Self::Error>;
+    fn carried_face_survives(&self, face: &CarriedFace, joined: &Self::Body, history: bool) -> Result<bool, Self::Error>;
 }
 
 /// Why a step of [`carry_on`] or [`fill_past_rim`] failed.
@@ -150,17 +119,11 @@ pub struct StepFailure<E> {
 }
 
 fn failed<E>(what: &'static str) -> impl FnOnce(E) -> StepFailure<E> {
-    move |e| StepFailure {
-        what,
-        cause: StepCause::Failed(e),
-    }
+    move |e| StepFailure { what, cause: StepCause::Failed(e) }
 }
 
 fn nothing<E>(what: &'static str) -> impl FnOnce() -> StepFailure<E> {
-    move || StepFailure {
-        what,
-        cause: StepCause::Nothing,
-    }
+    move || StepFailure { what, cause: StepCause::Nothing }
 }
 
 /// A blend carried on past its flat face: the body, and whether its history runs through the
@@ -229,122 +192,52 @@ pub fn carry_on<O: CarryOnOps>(
 ) -> Result<Option<Carried<O::Body>>, StepFailure<O::Error>> {
     // `Err(None)`: the face does not apply.
     let carry = |c: &CarriedFace| -> Result<Carried<O::Body>, Option<StepFailure<O::Error>>> {
-        let plane = Plane {
-            origin: v(c.origin),
-            x: v(c.along),
-            y: v(c.across),
-        };
+        let plane = Plane { origin: v(c.origin), x: v(c.along), y: v(c.across) };
         let what = "building the slab that carries the face on";
-        let slab = ops
-            .extrude(
-                &plane,
-                &[Region2 {
-                    outer: polygon(&c.outline),
-                    holes: vec![],
-                }],
-                c.depth[0],
-                c.depth[1],
-            )
-            .map_err(failed(what))?;
+        let slab = ops.extrude(&plane, &[Region2 { outer: polygon(&c.outline), holes: vec![] }], c.depth[0], c.depth[1]).map_err(failed(what))?;
         let slab = slab.into_iter().next().ok_or_else(nothing(what))?;
         let what = "joining the slab to the body";
-        let carried = ops
-            .boolean(body, &slab, CarryOnBool::Union)
-            .map_err(failed(what))?
-            .ok_or_else(nothing(what))?;
+        let carried = ops.boolean(body, &slab, CarryOnBool::Union).map_err(failed(what))?.ok_or_else(nothing(what))?;
         let rounded = blend(&carried).map_err(|_| None)?;
-        let rolled_onto_other = ops
-            .rolled_off_other_face(c, &carried, &rounded)
-            .map_err(failed("checking the rolled face"))?;
+        let rolled_onto_other = ops.rolled_off_other_face(c, &carried, &rounded).map_err(failed("checking the rolled face"))?;
         let what = "cutting the carried-on body from the blended one";
-        let fill = ops
-            .boolean(&rounded, &carried, CarryOnBool::Cut)
-            .map_err(failed(what))?
-            .ok_or_else(nothing(what))?;
-        let sheet = ops
-            .face_sheet(c.face)
-            .map_err(failed("taking the flat face's sheet"))?;
+        let fill = ops.boolean(&rounded, &carried, CarryOnBool::Cut).map_err(failed(what))?.ok_or_else(nothing(what))?;
+        let sheet = ops.face_sheet(c.face).map_err(failed("taking the flat face's sheet"))?;
         // The fill touches the edge, so it stands no further off the face's plane or the edge's
         // line than its own box is across.
-        let bounds = ops
-            .exact_bounds(&fill)
-            .map_err(failed("measuring the added material's box"))?;
-        let room = solidcore::blend::carried_face::keep_room(
-            [bounds.min.x, bounds.min.y, bounds.min.z],
-            [bounds.max.x, bounds.max.y, bounds.max.z],
-            size,
-        );
-        let prism = ops
-            .thicken_both_sides(&sheet, room.thickness)
-            .map_err(failed("thickening the flat face's sheet"))?;
+        let bounds = ops.exact_bounds(&fill).map_err(failed("measuring the added material's box"))?;
+        let room =
+            solidcore::blend::carried_face::keep_room([bounds.min.x, bounds.min.y, bounds.min.z], [bounds.max.x, bounds.max.y, bounds.max.z], size);
+        let prism = ops.thicken_both_sides(&sheet, room.thickness).map_err(failed("thickening the flat face's sheet"))?;
         // Past the edge's line the fill stands over the other face, not over the flat face's
         // outline, and is kept whole: between the slab's two ends, as far as the slab reaches.
         let what = "building the box past the edge's line";
-        let beyond = c.past_edge(room.room).map_err(|e| StepFailure {
-            what,
-            cause: StepCause::Kernel(e),
-        })?;
-        let beyond = ops
-            .extrude(
-                &plane,
-                &[Region2 {
-                    outer: polygon(&beyond),
-                    holes: vec![],
-                }],
-                room.below,
-                room.room,
-            )
-            .map_err(failed(what))?;
+        let beyond = c.past_edge(room.room).map_err(|e| StepFailure { what, cause: StepCause::Kernel(e) })?;
+        let beyond = ops.extrude(&plane, &[Region2 { outer: polygon(&beyond), holes: vec![] }], room.below, room.room).map_err(failed(what))?;
         let beyond = beyond.into_iter().next().ok_or_else(nothing(what))?;
         let what = "joining the face's prism and the box past the edge's line";
-        let keep = ops
-            .boolean(&prism, &beyond, CarryOnBool::Union)
-            .map_err(failed(what))?
-            .ok_or_else(nothing(what))?;
+        let keep = ops.boolean(&prism, &beyond, CarryOnBool::Union).map_err(failed(what))?.ok_or_else(nothing(what))?;
         let joined_direct = ops
             .boolean(&fill, &keep, CarryOnBool::Intersect)
-            .map_err(failed(
-                "keeping the added material within the face's outline",
-            ))
-            .and_then(|k| {
-                k.ok_or_else(nothing(
-                    "keeping the added material within the face's outline",
-                ))
-            })
+            .map_err(failed("keeping the added material within the face's outline"))
+            .and_then(|k| k.ok_or_else(nothing("keeping the added material within the face's outline")))
             .and_then(|kept| {
                 let what = "joining the added material to the body";
-                ops.boolean(body, &kept, CarryOnBool::Union)
-                    .map_err(failed(what))?
-                    .ok_or_else(nothing(what))
+                ops.boolean(body, &kept, CarryOnBool::Union).map_err(failed(what))?.ok_or_else(nothing(what))
             });
         let (joined, history) = match joined_direct {
             Ok(joined) => (joined, true),
-            Err(first) => (
-                blended_within(ops, body, &slab, &rounded, &keep, room.block).ok_or(first)?,
-                false,
-            ),
+            Err(first) => (blended_within(ops, body, &slab, &rounded, &keep, room.block).ok_or(first)?, false),
         };
-        let joined = ops
-            .closed(joined)
-            .map_err(failed("checking that the result is closed"))?;
-        if rolled_onto_other
-            && !ops
-                .carried_face_survives(c, &joined, history)
-                .map_err(failed("checking the carried face"))?
-        {
+        let joined = ops.closed(joined).map_err(failed("checking that the result is closed"))?;
+        if rolled_onto_other && !ops.carried_face_survives(c, &joined, history).map_err(failed("checking the carried face"))? {
             return Err(None);
         }
         let what = "measuring the result";
         if ops.volume(&joined).map_err(failed(what))? > ops.volume(body).map_err(failed(what))? {
-            Ok(Carried {
-                body: joined,
-                history,
-            })
+            Ok(Carried { body: joined, history })
         } else {
-            Err(Some(StepFailure {
-                what: "checking that the result adds material",
-                cause: StepCause::AddsNone,
-            }))
+            Err(Some(StepFailure { what: "checking that the result adds material", cause: StepCause::AddsNone }))
         }
     };
     let mut first = None;
@@ -379,70 +272,30 @@ pub fn carry_on_loop<O: CarryOnOps>(
     size: f64,
     blend: impl Fn(&O::Body) -> Result<O::Body, O::Error>,
 ) -> Result<Option<O::Body>, StepFailure<O::Error>> {
-    let plane = Plane {
-        origin: v(plan.origin),
-        x: v(plan.x),
-        y: v(plan.y),
-    };
+    let plane = Plane { origin: v(plan.origin), x: v(plan.x), y: v(plan.y) };
     let what = "building the slab that carries the face on";
-    let slab = ops
-        .extrude(
-            &plane,
-            &[Region2 {
-                outer: polygon(&plan.outline),
-                holes: vec![],
-            }],
-            plan.depth[0],
-            plan.depth[1],
-        )
-        .map_err(failed(what))?;
+    let slab =
+        ops.extrude(&plane, &[Region2 { outer: polygon(&plan.outline), holes: vec![] }], plan.depth[0], plan.depth[1]).map_err(failed(what))?;
     let slab = slab.into_iter().next().ok_or_else(nothing(what))?;
     let what = "joining the slab to the body";
-    let carried = ops
-        .boolean(body, &slab, CarryOnBool::Union)
-        .map_err(failed(what))?
-        .ok_or_else(nothing(what))?;
+    let carried = ops.boolean(body, &slab, CarryOnBool::Union).map_err(failed(what))?.ok_or_else(nothing(what))?;
     let Ok(rounded) = blend(&carried) else {
         return Ok(None);
     };
     let what = "cutting the carried-on body from the blended one";
-    let fill = ops
-        .boolean(&rounded, &carried, CarryOnBool::Cut)
-        .map_err(failed(what))?
-        .ok_or_else(nothing(what))?;
-    let sheet = ops
-        .faces_sheet(&plan.faces)
-        .map_err(failed("taking the flat faces' sheet"))?;
-    let bounds = ops
-        .exact_bounds(&fill)
-        .map_err(failed("measuring the added material's box"))?;
-    let room = solidcore::blend::carried_face::keep_room(
-        [bounds.min.x, bounds.min.y, bounds.min.z],
-        [bounds.max.x, bounds.max.y, bounds.max.z],
-        size,
-    );
-    let prism = ops
-        .thicken_both_sides(&sheet, room.thickness)
-        .map_err(failed("thickening the flat faces' sheet"))?;
+    let fill = ops.boolean(&rounded, &carried, CarryOnBool::Cut).map_err(failed(what))?.ok_or_else(nothing(what))?;
+    let sheet = ops.faces_sheet(&plan.faces).map_err(failed("taking the flat faces' sheet"))?;
+    let bounds = ops.exact_bounds(&fill).map_err(failed("measuring the added material's box"))?;
+    let room =
+        solidcore::blend::carried_face::keep_room([bounds.min.x, bounds.min.y, bounds.min.z], [bounds.max.x, bounds.max.y, bounds.max.z], size);
+    let prism = ops.thicken_both_sides(&sheet, room.thickness).map_err(failed("thickening the flat faces' sheet"))?;
     let what = "keeping the added material over the flat faces";
-    let kept = ops
-        .boolean(&fill, &prism, CarryOnBool::Intersect)
-        .map_err(failed(what))?
-        .ok_or_else(nothing(what))?;
+    let kept = ops.boolean(&fill, &prism, CarryOnBool::Intersect).map_err(failed(what))?.ok_or_else(nothing(what))?;
     let what = "joining the added material to the body";
-    let joined = ops
-        .boolean(body, &kept, CarryOnBool::Union)
-        .map_err(failed(what))?
-        .ok_or_else(nothing(what))?;
-    let joined = ops
-        .closed(joined)
-        .map_err(failed("checking that the result is closed"))?;
+    let joined = ops.boolean(body, &kept, CarryOnBool::Union).map_err(failed(what))?.ok_or_else(nothing(what))?;
+    let joined = ops.closed(joined).map_err(failed("checking that the result is closed"))?;
     let what = "measuring the result";
-    if ops.volume(&joined).map_err(failed(what))? > ops.volume(body).map_err(failed(what))? {
-        Ok(Some(joined))
-    } else {
-        Ok(None)
-    }
+    if ops.volume(&joined).map_err(failed(what))? > ops.volume(body).map_err(failed(what))? { Ok(Some(joined)) } else { Ok(None) }
 }
 
 /// A concave chamfer whose leg along the walls would stand proud of the outside surface past
@@ -461,154 +314,53 @@ pub fn fill_past_rim<O: CarryOnOps>(
     plan: &FillPastRim,
     blend: impl Fn(&O::Body) -> Result<O::Body, O::Error>,
 ) -> Result<Option<O::Body>, StepFailure<O::Error>> {
-    let bool_op = |what: &'static str,
-                   a: &O::Body,
-                   b: &O::Body,
-                   op: CarryOnBool|
-     -> Result<O::Body, StepFailure<O::Error>> {
-        ops.boolean(a, b, op)
-            .map_err(failed(what))?
-            .ok_or_else(nothing(what))
+    let bool_op = |what: &'static str, a: &O::Body, b: &O::Body, op: CarryOnBool| -> Result<O::Body, StepFailure<O::Error>> {
+        ops.boolean(a, b, op).map_err(failed(what))?.ok_or_else(nothing(what))
     };
     let solid = |what: &'static str, bound: &RimBound| -> Result<O::Body, StepFailure<O::Error>> {
         match *bound {
-            RimBound::Prism {
-                origin,
-                x,
-                y,
-                outline,
-                from,
-                to,
-            } => {
-                let plane = Plane {
-                    origin: v(origin),
-                    x: v(x),
-                    y: v(y),
-                };
-                let made = ops
-                    .extrude(
-                        &plane,
-                        &[Region2 {
-                            outer: polygon(&outline),
-                            holes: vec![],
-                        }],
-                        from,
-                        to,
-                    )
-                    .map_err(failed(what))?;
+            RimBound::Prism { origin, x, y, outline, from, to } => {
+                let plane = Plane { origin: v(origin), x: v(x), y: v(y) };
+                let made = ops.extrude(&plane, &[Region2 { outer: polygon(&outline), holes: vec![] }], from, to).map_err(failed(what))?;
                 made.into_iter().next().ok_or_else(nothing(what))
             }
-            RimBound::Cylinder {
-                base,
-                axis,
-                radius,
-                height,
-            } => ops
-                .cylinder(v(base), v(axis), radius, height)
-                .map_err(failed(what)),
+            RimBound::Cylinder { base, axis, radius, height } => ops.cylinder(v(base), v(axis), radius, height).map_err(failed(what)),
         }
     };
     let what = "building the box the walls are carried on within";
-    let mut block = ops
-        .box_solid(v(plan.bounds[0]), v(plan.bounds[1]))
-        .map_err(failed(what))?;
+    let mut block = ops.box_solid(v(plan.bounds[0]), v(plan.bounds[1])).map_err(failed(what))?;
     for end in &plan.ends {
         let behind = solid("building the solid behind a face the chain ends on", end)?;
-        block = bool_op(
-            "cutting the box back to a face the chain ends on",
-            &block,
-            &behind,
-            CarryOnBool::Intersect,
-        )?;
+        block = bool_op("cutting the box back to a face the chain ends on", &block, &behind, CarryOnBool::Intersect)?;
     }
-    let inside = solid(
-        "building the solid inside the outside surface",
-        &plan.inside,
-    )?;
-    let inside = bool_op(
-        "taking the solid inside the outside surface within the box",
-        &inside,
-        &block,
-        CarryOnBool::Intersect,
-    )?;
-    let outside = bool_op(
-        "taking what lies outside the outside surface within the box",
-        &block,
-        &inside,
-        CarryOnBool::Cut,
-    )?;
+    let inside = solid("building the solid inside the outside surface", &plan.inside)?;
+    let inside = bool_op("taking the solid inside the outside surface within the box", &inside, &block, CarryOnBool::Intersect)?;
+    let outside = bool_op("taking what lies outside the outside surface within the box", &block, &inside, CarryOnBool::Cut)?;
     let what = "building the groove's column";
-    let column = ops
-        .extrude(
-            &plan.plane,
-            std::slice::from_ref(&plan.profile),
-            plan.levels[0],
-            plan.levels[1],
-        )
-        .map_err(failed(what))?;
+    let column = ops.extrude(&plan.plane, std::slice::from_ref(&plan.profile), plan.levels[0], plan.levels[1]).map_err(failed(what))?;
     let column = column.into_iter().next().ok_or_else(nothing(what))?;
     // the groove filled and the box past the outside surface joined on, then the groove cut
     // again in one piece: each wall is then one face from the floor up (a wall joined on at its
     // rim need not merge with the wall it carries on, an edge of the part's own being looser
     // than its faces)
     let below = solid("building the solid below the floor", &plan.below)?;
-    let groove = bool_op(
-        "cutting what lies below the floor from the groove's column",
-        &column,
-        &below,
-        CarryOnBool::Cut,
-    )?;
-    let filling = bool_op(
-        "taking the groove's column inside the outside surface",
-        &column,
-        &inside,
-        CarryOnBool::Intersect,
-    )?;
+    let groove = bool_op("cutting what lies below the floor from the groove's column", &column, &below, CarryOnBool::Cut)?;
+    let filling = bool_op("taking the groove's column inside the outside surface", &column, &inside, CarryOnBool::Intersect)?;
     let filled = bool_op("filling the groove", body, &filling, CarryOnBool::Union)?;
-    let collared = bool_op(
-        "joining the box past the outside surface to the body",
-        &filled,
-        &outside,
-        CarryOnBool::Union,
-    )?;
-    let carried = bool_op(
-        "cutting the groove again, carried on past the rims",
-        &collared,
-        &groove,
-        CarryOnBool::Cut,
-    )?;
+    let collared = bool_op("joining the box past the outside surface to the body", &filled, &outside, CarryOnBool::Union)?;
+    let carried = bool_op("cutting the groove again, carried on past the rims", &collared, &groove, CarryOnBool::Cut)?;
     // the chamfer failing with the walls carried on: carrying them on does not apply
     let Ok(chamfered) = blend(&carried) else {
         return Ok(None);
     };
-    let fill = bool_op(
-        "cutting the carried-on body from the chamfered one",
-        &chamfered,
-        &carried,
-        CarryOnBool::Cut,
-    )?;
-    let kept = bool_op(
-        "keeping what the chamfer adds inside the outside surface",
-        &fill,
-        &inside,
-        CarryOnBool::Intersect,
-    )?;
-    let joined = bool_op(
-        "joining what the chamfer adds to the body",
-        body,
-        &kept,
-        CarryOnBool::Union,
-    )?;
-    let joined = ops
-        .closed(joined)
-        .map_err(failed("checking that the result is closed"))?;
+    let fill = bool_op("cutting the carried-on body from the chamfered one", &chamfered, &carried, CarryOnBool::Cut)?;
+    let kept = bool_op("keeping what the chamfer adds inside the outside surface", &fill, &inside, CarryOnBool::Intersect)?;
+    let joined = bool_op("joining what the chamfer adds to the body", body, &kept, CarryOnBool::Union)?;
+    let joined = ops.closed(joined).map_err(failed("checking that the result is closed"))?;
     let what = "measuring the result";
     if ops.volume(&joined).map_err(failed(what))? > ops.volume(body).map_err(failed(what))? {
         Ok(Some(joined))
     } else {
-        Err(StepFailure {
-            what: "checking that the result adds material",
-            cause: StepCause::AddsNone,
-        })
+        Err(StepFailure { what: "checking that the result adds material", cause: StepCause::AddsNone })
     }
 }

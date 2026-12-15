@@ -107,8 +107,8 @@
 
 use std::sync::Arc;
 
-use crate::curve::curve::p5::{CurveMemo, CurveMemoKey, TrimTessellationKey};
 use crate::curve::curve::Curve;
+use crate::curve::curve::p5::{CurveMemo, CurveMemoKey, TrimTessellationKey};
 use crate::curve::curve_cache::{CurveCache, CurveCacheOptions};
 use crate::error::surface::SurfaceFailure;
 use crate::error::{Result, SolidError};
@@ -120,11 +120,11 @@ use crate::geom::tree::{NodeClass, NodeData, NodeId, Tree};
 use crate::geom::vector2d::{Point2, Vec2};
 use crate::geom::vector3d::{Point3, Vec3};
 use crate::kernel::Kernel;
-use crate::math::{max2, EFF_ZERO_SQRT};
+use crate::math::{EFF_ZERO_SQRT, max2};
 use crate::nurbs::b_spline_curve::{BSplineCurve, BoundingBoxRequest};
 use crate::nurbs::b_spline_surface::SurfParamType;
-use crate::surface::surface::p2::PLANE_TYPE;
 use crate::surface::surface::Surface;
+use crate::surface::surface::p2::PLANE_TYPE;
 use crate::surface::surface_cache::face_context::FaceQueries;
 use crate::surface::surface_cache::p1::{self as sc, FaceContainment, SurfaceCacheOptions};
 use crate::surface::surface_cache::{BezierAux2d, SurfaceCache, SurfaceCacheState};
@@ -343,12 +343,7 @@ pub trait CacheFace<O> {
     /// # Errors
     ///
     /// Those of `SmFace::PointClassify`.
-    fn point_classify(
-        &mut self,
-        k: &Kernel,
-        uv_point: Point2,
-        src_zone_tol_3d: f64,
-    ) -> Result<(i32, Option<O>)>;
+    fn point_classify(&mut self, k: &Kernel, uv_point: Point2, src_zone_tol_3d: f64) -> Result<(i32, Option<O>)>;
 }
 
 /// [`CacheFace`] as `MarkFaceContainment`'s classifier: `PointClassify` dispatches to
@@ -360,32 +355,18 @@ impl<O> sc::FaceContainmentClassifier<O> for FaceClassifier<'_, O> {
         self.0.zone_tol_3d(k, face)
     }
 
-    fn point_classify(
-        &mut self,
-        k: &Kernel,
-        uv_point: Point2,
-        src_zone_tol_3d: f64,
-    ) -> Result<(i32, Option<O>)> {
+    fn point_classify(&mut self, k: &Kernel, uv_point: Point2, src_zone_tol_3d: f64) -> Result<(i32, Option<O>)> {
         classify_in_face(k, self.0, uv_point, src_zone_tol_3d)
     }
 }
 
 /// The body of `SmTrimSrfCache::PointClassify` over the cache's face.
-fn classify_in_face<O>(
-    k: &Kernel,
-    face: &mut dyn CacheFace<O>,
-    uv_point: Point2,
-    src_zone_tol_3d: f64,
-) -> Result<(i32, Option<O>)> {
+fn classify_in_face<O>(k: &Kernel, face: &mut dyn CacheFace<O>, uv_point: Point2, src_zone_tol_3d: f64) -> Result<(i32, Option<O>)> {
     // Classify the Point against the surface->Face
     let (class, object) = face.point_classify(k, uv_point, src_zone_tol_3d)?;
 
     // set output
-    let object = if class == POINT_CLASS_UNKNOWN {
-        None
-    } else {
-        object
-    };
+    let object = if class == POINT_CLASS_UNKNOWN { None } else { object };
     Ok((class, object))
 }
 
@@ -401,13 +382,7 @@ struct PolyEdgeGeometry {
 
 impl PolyEdgeGeometry {
     fn input<O>(&self, poly_edge: O) -> PolyEdgeInput<'_, O> {
-        PolyEdgeInput {
-            poly_edge,
-            start: self.start,
-            end: self.end,
-            tolerance: self.tolerance,
-            surface: &self.surface,
-        }
+        PolyEdgeInput { poly_edge, start: self.start, end: self.end, tolerance: self.tolerance, surface: &self.surface }
     }
 }
 
@@ -435,25 +410,18 @@ impl TrimCurveMemo {
 /// # Errors
 ///
 /// Those of [`CurveCache::tessellate`].
-fn trim_curve_cache(
-    k: &Kernel,
-    geometry: &EdgeuseGeometry,
-    off_axis_tolerance: f64,
-    memo: Option<&TrimCurveMemo>,
-) -> Result<Arc<CurveCache<()>>> {
-    let key = memo
-        .filter(|_| k.context.proof_work().is_none())
-        .and_then(|memo| {
-            CurveMemoKey::of_kernel(k).map(|kernel| {
-                (
-                    memo,
-                    TrimTessellationKey {
-                        kernel: kernel.with_owner_zone_tol(geometry.owner_zone_tol_3d),
-                        off_axis_tolerance_bits: off_axis_tolerance.to_bits(),
-                    },
-                )
-            })
-        });
+fn trim_curve_cache(k: &Kernel, geometry: &EdgeuseGeometry, off_axis_tolerance: f64, memo: Option<&TrimCurveMemo>) -> Result<Arc<CurveCache<()>>> {
+    let key = memo.filter(|_| k.context.proof_work().is_none()).and_then(|memo| {
+        CurveMemoKey::of_kernel(k).map(|kernel| {
+            (
+                memo,
+                TrimTessellationKey {
+                    kernel: kernel.with_owner_zone_tol(geometry.owner_zone_tol_3d),
+                    off_axis_tolerance_bits: off_axis_tolerance.to_bits(),
+                },
+            )
+        })
+    });
     if let Some(hit) = key.and_then(|(memo, key)| memo.0.trim_tessellation(&key)) {
         return Ok(hit);
     }
@@ -520,30 +488,20 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         base.have_t_surface_cache = false; // Set to true after adding UVTrimCurves to cache
         base.face_containment_done = FaceContainment::NotDone;
         base.trimmed_dispatch = true;
-        Self {
-            base,
-            edgeuse_curves: Vec::new(),
-            poly_edge_geometry: Vec::new(),
-        }
+        Self { base, edgeuse_curves: Vec::new(), poly_edge_geometry: Vec::new() }
     }
 
     /// Wraps an existing cache as is (no state change).
     #[must_use]
     pub const fn from_base(base: SurfaceCache<O>) -> Self {
-        Self {
-            base,
-            edgeuse_curves: Vec::new(),
-            poly_edge_geometry: Vec::new(),
-        }
+        Self { base, edgeuse_curves: Vec::new(), poly_edge_geometry: Vec::new() }
     }
 
     /// Whether nothing was built into this cache yet: no tree and no implanted edge-use or
     /// polygon-edge geometry.
     #[must_use]
     pub fn is_unbuilt(&self) -> bool {
-        self.base.tree().is_none()
-            && self.edgeuse_curves.is_empty()
-            && self.poly_edge_geometry.is_empty()
+        self.base.tree().is_none() && self.edgeuse_curves.is_empty() && self.poly_edge_geometry.is_empty()
     }
 
     /// The `SmSurfaceCache` base.
@@ -563,22 +521,11 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
     /// # Errors
     ///
     /// Those of `map` and of the base's mapping.
-    pub fn map_handles<P: Copy + PartialEq>(
-        &self,
-        map: impl Fn(O) -> Result<P>,
-    ) -> Result<TrimSrfCache<P>> {
+    pub fn map_handles<P: Copy + PartialEq>(&self, map: impl Fn(O) -> Result<P>) -> Result<TrimSrfCache<P>> {
         let edgeuse_curves = self
             .edgeuse_curves
             .iter()
-            .map(|(o, g)| {
-                Ok((
-                    map(*o)?,
-                    EdgeuseGeometry {
-                        curve: g.curve.clone_exact(),
-                        owner_zone_tol_3d: g.owner_zone_tol_3d,
-                    },
-                ))
-            })
+            .map(|(o, g)| Ok((map(*o)?, EdgeuseGeometry { curve: g.curve.clone_exact(), owner_zone_tol_3d: g.owner_zone_tol_3d })))
             .collect::<Result<_>>()?;
         Ok(TrimSrfCache {
             base: self.base.map_handles(&map)?,
@@ -589,12 +536,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
                 .map(|(o, g)| {
                     Ok((
                         map(*o)?,
-                        PolyEdgeGeometry {
-                            start: g.start,
-                            end: g.end,
-                            tolerance: g.tolerance,
-                            surface: g.surface.clone_for_evaluation()?,
-                        },
+                        PolyEdgeGeometry { start: g.start, end: g.end, tolerance: g.tolerance, surface: g.surface.clone_for_evaluation()? },
                     ))
                 })
                 .collect::<Result<_>>()?,
@@ -609,10 +551,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
     /// # Errors
     ///
     /// Those of [`TrimSrfCache::map_handles`] with an infallible map.
-    pub fn mapped_state<P: Copy + PartialEq>(
-        &self,
-        map: impl Fn(O) -> P,
-    ) -> Result<SurfaceCacheState<P>> {
+    pub fn mapped_state<P: Copy + PartialEq>(&self, map: impl Fn(O) -> P) -> Result<SurfaceCacheState<P>> {
         let state = self.base.mapped_state(map)?;
         for (_, g) in &self.poly_edge_geometry {
             g.surface.check_evaluation_copy_depth(0)?;
@@ -657,14 +596,8 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
     /// Those of the face classification; [`SolidError::Unported`] for its unported
     /// callees. A surface with no face keeps every point (upstream:
     /// `SM_ERR_NULL_POINTER` before the tree is built, kept after it).
-    pub fn point_test(
-        &self,
-        k: &Kernel,
-        uv_point: Point2,
-        opt_zone_tol_3d: Option<f64>,
-    ) -> Result<(bool, Option<O>)> {
-        self.base
-            .point_test_with(k, uv_point, opt_zone_tol_3d, None)
+    pub fn point_test(&self, k: &Kernel, uv_point: Point2, opt_zone_tol_3d: Option<f64>) -> Result<(bool, Option<O>)> {
+        self.base.point_test_with(k, uv_point, opt_zone_tol_3d, None)
     }
 
     /// Point test using an operation-scoped prepared face-query service.
@@ -675,8 +608,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         opt_zone_tol_3d: Option<f64>,
         queries: Option<&dyn FaceQueries<O>>,
     ) -> Result<(bool, Option<O>)> {
-        self.base
-            .point_test_with(k, uv_point, opt_zone_tol_3d, queries)
+        self.base.point_test_with(k, uv_point, opt_zone_tol_3d, queries)
     }
 
     /// Classifies a point using the shared operation-scoped face-query service.
@@ -689,13 +621,9 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         queries: &dyn FaceQueries<O>,
     ) -> Result<(i32, Option<O>)> {
         if self.base.face()? != Some(face) {
-            return Err(invalid(
-                OP_CLASSIFY,
-                "classifier face does not match cache binding",
-            ));
+            return Err(invalid(OP_CLASSIFY, "classifier face does not match cache binding"));
         }
-        self.base
-            .point_classify_with(k, uv_point, src_zone_tol_3d, queries)
+        self.base.point_classify_with(k, uv_point, src_zone_tol_3d, queries)
     }
 
     /// Binds this cache to the caller's actual owning face without building its
@@ -721,23 +649,10 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
 
     /// Restores the containment guard and releases temporary subdivision geometry,
     /// including on errors. Edge-use curves stay available for reimplantation.
-    fn finish_build(
-        &mut self,
-        result: Result<bool>,
-        saved: FaceContainment,
-        fresh_tree: bool,
-    ) -> Result<()> {
-        let cleanup = if fresh_tree {
-            self.clean_up_build_data()
-        } else {
-            Ok(())
-        };
+    fn finish_build(&mut self, result: Result<bool>, saved: FaceContainment, fresh_tree: bool) -> Result<()> {
+        let cleanup = if fresh_tree { self.clean_up_build_data() } else { Ok(()) };
         let result = result.and_then(|done| cleanup.map(|()| done));
-        self.base.face_containment_done = if matches!(result, Ok(true)) {
-            FaceContainment::Done
-        } else {
-            saved
-        };
+        self.base.face_containment_done = if matches!(result, Ok(true)) { FaceContainment::Done } else { saved };
         if result.is_err() {
             self.base.have_t_surface_cache = false;
         }
@@ -753,19 +668,9 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
     ///
     /// `SM_ERR_NULL_POINTER` when the surface has no face; those of the face
     /// classification; [`SolidError::Unported`] for its unported callees.
-    pub fn point_classify(
-        &self,
-        _k: &Kernel,
-        _uv_point: Point2,
-        _src_zone_tol_3d: f64,
-    ) -> Result<(i32, Option<O>)> {
-        self.base.face()?.ok_or_else(|| {
-            SolidError::surface(OP_CLASSIFY, SurfaceFailure::TrimmedCacheHasNoFace)
-        })?;
-        Err(SolidError::unported(
-            "prepared face classifier for bound trim",
-            "query.face_p2",
-        ))
+    pub fn point_classify(&self, _k: &Kernel, _uv_point: Point2, _src_zone_tol_3d: f64) -> Result<(i32, Option<O>)> {
+        self.base.face()?.ok_or_else(|| SolidError::surface(OP_CLASSIFY, SurfaceFailure::TrimmedCacheHasNoFace))?;
+        Err(SolidError::unported("prepared face classifier for bound trim", "query.face_p2"))
     }
 
     /// [`TrimSrfCache::point_test`] with the surface's face given (`GetFace()`).
@@ -801,8 +706,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         let (class, object) = face.point_classify(k, uv_point, src_zone_tol_3d)?;
 
         // Point is ok when it classified to a topology object
-        let ok =
-            class == POINT_CLASS_FACE || class == POINT_CLASS_EDGE || class == POINT_CLASS_VERTEX;
+        let ok = class == POINT_CLASS_FACE || class == POINT_CLASS_EDGE || class == POINT_CLASS_VERTEX;
         Ok((ok, object))
     }
 
@@ -811,23 +715,14 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
     /// # Errors
     ///
     /// Those of the face classification.
-    pub fn point_classify_in(
-        &self,
-        k: &Kernel,
-        face: &mut dyn CacheFace<O>,
-        uv_point: Point2,
-        src_zone_tol_3d: f64,
-    ) -> Result<(i32, Option<O>)> {
+    pub fn point_classify_in(&self, k: &Kernel, face: &mut dyn CacheFace<O>, uv_point: Point2, src_zone_tol_3d: f64) -> Result<(i32, Option<O>)> {
         self.check_face_binding(face.face())?;
         classify_in_face(k, face, uv_point, src_zone_tol_3d)
     }
 
     fn check_face_binding(&self, face: O) -> Result<()> {
         if self.base.trimmed_face.is_some() && self.base.face()? != Some(face) {
-            return Err(invalid(
-                OP_BUILD,
-                "supplied face does not match cache binding",
-            ));
+            return Err(invalid(OP_BUILD, "supplied face does not match cache binding"));
         }
         Ok(())
     }
@@ -872,25 +767,17 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
     ///
     /// Those of [`TrimSrfCache::build_tree_with_face`] (upstream returns NULL), and
     /// of [`SurfaceCache::get_tree`] for a plain cache.
-    pub fn get_tree_with_face(
-        &mut self,
-        k: &Kernel,
-        face: &mut dyn CacheFace<O>,
-    ) -> Result<&mut Tree<O>> {
+    pub fn get_tree_with_face(&mut self, k: &Kernel, face: &mut dyn CacheFace<O>) -> Result<&mut Tree<O>> {
         if !self.base.trimmed_dispatch {
             return self.base.get_tree(k);
         }
         let face_owned = self.base.surface().face()?.is_some();
         if self.base.tree().is_none()
-            || (!self.base.have_t_surface_cache
-                && face_owned
-                && self.base.face_containment_done != FaceContainment::UnderConstruction)
+            || (!self.base.have_t_surface_cache && face_owned && self.base.face_containment_done != FaceContainment::UnderConstruction)
         {
             self.build_tree_with_face(k, face)?;
         }
-        self.base
-            .tree_mut()
-            .ok_or_else(|| invalid(OP_GET_TREE, "cache has no tree"))
+        self.base.tree_mut().ok_or_else(|| invalid(OP_GET_TREE, "cache has no tree"))
     }
 
     fn build_tree_in(&mut self, k: &Kernel, face: Option<&mut dyn CacheFace<O>>) -> Result<()> {
@@ -922,10 +809,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
             // A bound handle is not a mutable topology service. Do not silently
             // turn a face-owned cache into an untrimmed rectangle without one.
             if self.base.surface().face()?.is_some() {
-                return Err(SolidError::unported(
-                    "TrimSrfCache::build_tree_with_face for a face-owned surface",
-                    "surface.trim_srf_cache",
-                ));
+                return Err(SolidError::unported("TrimSrfCache::build_tree_with_face for a face-owned surface", "surface.trim_srf_cache"));
             }
             None
         };
@@ -971,9 +855,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         let created = face.create_uv_trim_curves(k);
         // Creation may raise the owning face's tolerance even on an error.
         // Refresh the evaluation copy before propagating either failure.
-        let refreshed = face
-            .zone_tol_3d(k, face.face())
-            .map(|tol| self.base.set_owner_zone_tol_3d(tol));
+        let refreshed = face.zone_tol_3d(k, face.face()).map(|tol| self.base.set_owner_zone_tol_3d(tol));
         created?;
         refreshed?;
 
@@ -993,10 +875,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
                     k,
                     EdgeuseInput {
                         edgeuse: eu,
-                        owner_zone_tol_3d: curve
-                            .as_ref()
-                            .map(|_| face.zone_tol_3d(k, eu))
-                            .transpose()?,
+                        owner_zone_tol_3d: curve.as_ref().map(|_| face.zone_tol_3d(k, eu)).transpose()?,
                         uv_trim_curve: curve,
                     },
                     do_subdivision,
@@ -1026,9 +905,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         };
         // SER: disjoint domains (a face domain no edge use grew) are the status
         // SM_ERR_INVALID_INPUT, a failed build the cache factory falls back from
-        let domain = surface_domain
-            .intersect(&face_domain)
-            .map_err(|_| SolidError::surface(OP_BUILD, SurfaceFailure::DisjointFaceDomain))?;
+        let domain = surface_domain.intersect(&face_domain).map_err(|_| SolidError::surface(OP_BUILD, SurfaceFailure::DisjointFaceDomain))?;
         self.base.set_uv_domain(domain);
 
         // When the surface has UVTrimCurves
@@ -1046,8 +923,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
             //
             // (the virtual `MarkFaceContainment`, whose `PointClassify` is this cache's
             // `SmTrimSrfCache::PointClassify` over the face)
-            self.base
-                .mark_face_containment_with(k, &mut FaceClassifier(face))?;
+            self.base.mark_face_containment_with(k, &mut FaceClassifier(face))?;
             // set a permament value into m_bFaceContainment
             self.base.face_containment_done = FaceContainment::Done;
             Ok(true)
@@ -1080,10 +956,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
 
     /// Puts `node` on the boundary (`SM_NC_ON_BOUNDARY`), marked when `mark`.
     fn set_on_boundary(&mut self, node: NodeId, mark: bool) -> Result<()> {
-        let tree = self
-            .base
-            .tree_mut()
-            .ok_or_else(|| invalid(OP_EU, "cache has no tree"))?;
+        let tree = self.base.tree_mut().ok_or_else(|| invalid(OP_EU, "cache has no tree"))?;
         match &mut tree.node_mut(node)?.data {
             NodeData::Surface(a) => {
                 a.node_class = NodeClass::OnBoundary;
@@ -1098,10 +971,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
 
     /// `SmTreeNode::PropagateToParents` of `node`.
     fn propagate(&mut self, node: NodeId) -> Result<()> {
-        self.base
-            .tree_mut()
-            .ok_or_else(|| invalid(OP_EU, "cache has no tree"))?
-            .propagate_to_parents(node)
+        self.base.tree_mut().ok_or_else(|| invalid(OP_EU, "cache has no tree"))?.propagate_to_parents(node)
     }
 
     fn aux_mut(&mut self, node: NodeId) -> Result<&mut BezierAux2d<O>> {
@@ -1145,20 +1015,11 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         memo: Option<&TrimCurveMemo>,
     ) -> Result<()> {
         let geometry = EdgeuseGeometry {
-            curve: input
-                .uv_trim_curve
-                .ok_or_else(|| SolidError::surface(OP_EU, SurfaceFailure::EdgeuseHasNoTrimCurve))?,
+            curve: input.uv_trim_curve.ok_or_else(|| SolidError::surface(OP_EU, SurfaceFailure::EdgeuseHasNoTrimCurve))?,
             owner_zone_tol_3d: input.owner_zone_tol_3d,
         };
-        let index = if let Some(index) = self
-            .edgeuse_curves
-            .iter()
-            .position(|(handle, _)| *handle == input.edgeuse)
-        {
-            let (_, retained) = self
-                .edgeuse_curves
-                .get_mut(index)
-                .ok_or_else(|| invalid(OP_EU, "edge use has no retained geometry"))?;
+        let index = if let Some(index) = self.edgeuse_curves.iter().position(|(handle, _)| *handle == input.edgeuse) {
+            let (_, retained) = self.edgeuse_curves.get_mut(index).ok_or_else(|| invalid(OP_EU, "edge use has no retained geometry"))?;
             *retained = geometry;
             index
         } else {
@@ -1179,10 +1040,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         opt_tree_node: Option<NodeId>,
         memo: Option<&TrimCurveMemo>,
     ) -> Result<()> {
-        let (edgeuse, geometry) = self
-            .edgeuse_curves
-            .get(index)
-            .ok_or_else(|| invalid(OP_EU, "edge use has no retained geometry"))?;
+        let (edgeuse, geometry) = self.edgeuse_curves.get(index).ok_or_else(|| invalid(OP_EU, "edge use has no retained geometry"))?;
         let edgeuse = *edgeuse;
         let eu_curve = &geometry.curve;
 
@@ -1199,21 +1057,9 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
             // list m_sUVDomain boundaries near SrfNaturalDomain boundaries
             let d = self.base.uv_domain();
             let mut poles = u64::from((d.min().x - u_ivl.min()).abs() < u_tol)
-                + (if (d.min().y - v_ivl.min()).abs() < v_tol {
-                    2
-                } else {
-                    0
-                })
-                + (if (d.max().x - u_ivl.max()).abs() < u_tol {
-                    4
-                } else {
-                    0
-                })
-                + (if (d.max().y - v_ivl.max()).abs() < v_tol {
-                    8
-                } else {
-                    0
-                });
+                + (if (d.min().y - v_ivl.min()).abs() < v_tol { 2 } else { 0 })
+                + (if (d.max().x - u_ivl.max()).abs() < u_tol { 4 } else { 0 })
+                + (if (d.max().y - v_ivl.max()).abs() < v_tol { 8 } else { 0 });
 
             // eliminate boundaries which are not poles
             if poles != 0 {
@@ -1225,13 +1071,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
 
         // sCurveBBox = EUCurve 2D Bounding Box expanded by tolerance
         let bbox = eu_curve
-            .calculate_bounding_box(
-                &eu_curve.natural_interval(),
-                BoundingBoxRequest {
-                    normal: true,
-                    ..BoundingBoxRequest::default()
-                },
-            )?
+            .calculate_bounding_box(&eu_curve.natural_interval(), BoundingBoxRequest { normal: true, ..BoundingBoxRequest::default() })?
             .normal
             .ok_or_else(|| invalid(OP_EU, "no curve box"))?;
         let corners = [bbox.min().x, bbox.min().y, bbox.max().x, bbox.max().y];
@@ -1245,9 +1085,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         curve_bbox.expand_absolute(expand);
 
         // when EUCurve is a line - get its local values
-        let line = eu_curve
-            .is_line(4, ZONE_TOL_3D / 10.0)?
-            .map(|(p, v)| (Point2::new(p.x, p.y), Vec2::new(v.x, v.y)));
+        let line = eu_curve.is_line(4, ZONE_TOL_3D / 10.0)?.map(|(p, v)| (Point2::new(p.x, p.y), Vec2::new(v.x, v.y)));
 
         // Compute OffAxisTolerance - maximum size of non largest component
         //                            of the bounding box of the curve segment.
@@ -1289,10 +1127,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
 
         // (not upstream) the subdivision stops only below a positive finite size
         if do_subdivision && !(min_node_size_squared.is_finite() && min_node_size_squared > 0.0) {
-            return Err(invalid(
-                OP_EU,
-                "minimum node size is not a positive finite number",
-            ));
+            return Err(invalid(OP_EU, "minimum node size is not a positive finite number"));
         }
 
         // sMinSize
@@ -1314,11 +1149,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         }
 
         // Create the curve cache for nonLinear EUCurves
-        let curve_cache = if line.is_none() {
-            Some(trim_curve_cache(k, geometry, off_axis_tolerance, memo)?)
-        } else {
-            None
-        };
+        let curve_cache = if line.is_none() { Some(trim_curve_cache(k, geometry, off_axis_tolerance, memo)?) } else { None };
 
         // for every node that intersects the EUCurve bounding box
         let mut stack: Vec<NodeId> = Vec::new();
@@ -1329,36 +1160,26 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
             // while nodes exist in the stack
             while let Some(node) = stack.pop() {
                 // skip non-leaf nodes
-                let tree = self
-                    .base
-                    .tree()
-                    .ok_or_else(|| invalid(OP_EU, "cache has no tree"))?;
+                let tree = self.base.tree().ok_or_else(|| invalid(OP_EU, "cache has no tree"))?;
                 if tree.node(node)?.child1.is_some() {
                     continue;
                 }
 
                 // sNodeBBox = this node's 2D bounding box
                 let node_dom = self.base.aux(node)?.uv_domain;
-                let node_bbox =
-                    Extent3d::from_points(Vec3::from(node_dom.min()), Vec3::from(node_dom.max()));
+                let node_bbox = Extent3d::from_points(Vec3::from(node_dom.min()), Vec3::from(node_dom.max()));
 
                 // nodes by position
                 let keep_for_position = match (&curve_cache, line) {
                     // when working with nonlinear curves - keep nodes that intersect the curve cache
-                    (Some(cc), _) => cc
-                        .tree()
-                        .ok_or_else(|| invalid(OP_EU, "curve cache has no tree"))?
-                        .intersects_box(&node_bbox)?,
+                    (Some(cc), _) => cc.tree().ok_or_else(|| invalid(OP_EU, "curve cache has no tree"))?.intersects_box(&node_bbox)?,
                     // when working with lines - skip nodes too far from line
                     (None, Some((line_point, line_vec))) => {
                         // First do bounding box check (uv).
-                        let mut keep =
-                            !curve_bbox.are_disjoint(&Extent2d::from_extent3d(&node_bbox), 0.0);
+                        let mut keep = !curve_bbox.are_disjoint(&Extent2d::from_extent3d(&node_bbox), 0.0);
                         // BBoxes intersect, check against line.
                         if keep {
-                            keep = node_dom
-                                .intersect_with_infinite_line(line_point, line_vec, None, None)
-                                .is_some();
+                            keep = node_dom.intersect_with_infinite_line(line_point, line_vec, None, None).is_some();
                         }
                         keep
                     }
@@ -1368,14 +1189,10 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
                 // also keep nodes near poles
                 let mut keep_for_pole = false;
                 if poles != 0 && !keep_for_position {
-                    keep_for_pole = ((poles & SS_UMIN) != 0
-                        && (node_dom.min().x - u_ivl.min()).abs() < u_tol)
-                        || ((poles & SS_UMAX) != 0
-                            && (node_dom.max().x - u_ivl.max()).abs() < u_tol)
-                        || ((poles & SS_VMIN) != 0
-                            && (node_dom.min().y - v_ivl.min()).abs() < v_tol)
-                        || ((poles & SS_VMAX) != 0
-                            && (node_dom.max().y - v_ivl.max()).abs() < v_tol);
+                    keep_for_pole = ((poles & SS_UMIN) != 0 && (node_dom.min().x - u_ivl.min()).abs() < u_tol)
+                        || ((poles & SS_UMAX) != 0 && (node_dom.max().x - u_ivl.max()).abs() < u_tol)
+                        || ((poles & SS_VMIN) != 0 && (node_dom.min().y - v_ivl.min()).abs() < v_tol)
+                        || ((poles & SS_VMAX) != 0 && (node_dom.max().y - v_ivl.max()).abs() < v_tol);
                 }
 
                 // skip nodes too far away from this node's bounding box
@@ -1385,11 +1202,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
 
                 // When not doing subdividing, when node is small enough
                 let uv_diff = node_dom.size();
-                if !do_subdivision
-                    || uv_diff.length_squared() < min_node_size_squared
-                    || uv_diff.x < min_size.x
-                    || uv_diff.y < min_size.y
-                {
+                if !do_subdivision || uv_diff.length_squared() < min_node_size_squared || uv_diff.x < min_size.x || uv_diff.y < min_size.y {
                     // mark the AuxData as on the boundary, add the Edgeuse to the
                     // AuxData's curve list, propagate state change to ancestors
                     self.set_on_boundary(node, true)?;
@@ -1397,11 +1210,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
                     self.propagate(node)?;
                 } else {
                     // subdivide the node's largest UV direction
-                    let dir = if uv_diff.x > uv_diff.y * scale {
-                        SurfParamType::U
-                    } else {
-                        SurfParamType::V
-                    };
+                    let dir = if uv_diff.x > uv_diff.y * scale { SurfParamType::U } else { SurfParamType::V };
 
                     // promote leaf node into a parent->Child(1,2) triplet
                     let (c1, c2) = self.subdivide_node(k, node, dir)?;
@@ -1434,12 +1243,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
     /// Those of [`SurfaceCache::subdivide_node_split`]. `InvalidInput` for a polygon
     /// edge handle inserted directly into the base lists without its geometry. An
     /// edge use's `GetUVTrimCurve` is the curve it was implanted with.
-    fn subdivide_node(
-        &mut self,
-        k: &Kernel,
-        node: NodeId,
-        dir: SurfParamType,
-    ) -> Result<(NodeId, NodeId)> {
+    fn subdivide_node(&mut self, k: &Kernel, node: NodeId, dir: SurfParamType) -> Result<(NodeId, NodeId)> {
         const OP: &str = "surface::trim_srf_cache::TrimSrfCache::subdivide_node";
         if let Some((node1, node2)) = self.base.subdivide_node_split(k, node, dir, true)? {
             if self.base.aux(node)?.poly_edge_list.is_empty() {
@@ -1451,21 +1255,11 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
                     for child in [node1, node2] {
                         let mut temp_ext = Extent2d::new();
                         let r = if let Some(index) = index {
-                            self.implant_retained_edgeuse(
-                                k,
-                                index,
-                                false,
-                                &mut temp_ext,
-                                Some(child),
-                                None,
-                            )
+                            self.implant_retained_edgeuse(k, index, false, &mut temp_ext, Some(child), None)
                         } else {
                             // an edge use handle inserted directly into the base
                             // lists (through `base_mut`) has no implanted curve
-                            Err(SolidError::surface(
-                                OP_EU,
-                                SurfaceFailure::EdgeuseHasNoTrimCurve,
-                            ))
+                            Err(SolidError::surface(OP_EU, SurfaceFailure::EdgeuseHasNoTrimCurve))
                         };
                         if let Err(e) = r {
                             if e.is_unported_or_cancelled() {
@@ -1502,20 +1296,10 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
                 }
             }
         }
-        let n = self
-            .base
-            .tree()
-            .ok_or(SolidError::InvalidInput {
-                operation: OP,
-                reason: "cache has no tree",
-            })?
-            .node(node)?;
+        let n = self.base.tree().ok_or(SolidError::InvalidInput { operation: OP, reason: "cache has no tree" })?.node(node)?;
         match (n.child1, n.child2) {
             (Some(c1), Some(c2)) => Ok((c1, c2)),
-            _ => Err(SolidError::InvalidInput {
-                operation: OP,
-                reason: "split node has no children",
-            }),
+            _ => Err(SolidError::InvalidInput { operation: OP, reason: "split node has no children" }),
         }
     }
 
@@ -1528,33 +1312,15 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
     ///
     /// `InvalidInput` for a node without surface data; errors from tolerance mapping
     /// or from making the bounded evaluation copy of the original surface.
-    pub fn implant_poly_edge(
-        &mut self,
-        k: &Kernel,
-        input: PolyEdgeInput<'_, O>,
-        node: NodeId,
-    ) -> Result<()> {
+    pub fn implant_poly_edge(&mut self, k: &Kernel, input: PolyEdgeInput<'_, O>, node: NodeId) -> Result<()> {
         let domain = self.base.aux(node)?.uv_domain;
         let embed = poly_edge_in_domain(k, &input, domain)?;
         // An existing handle can occur in other nodes even when this particular
         // implantation misses. Those nodes must also see the caller's latest input.
-        if embed
-            || self
-                .poly_edge_geometry
-                .iter()
-                .any(|(handle, _)| *handle == input.poly_edge)
-        {
-            let geometry = PolyEdgeGeometry {
-                start: input.start,
-                end: input.end,
-                tolerance: input.tolerance,
-                surface: input.surface.clone_for_evaluation()?,
-            };
-            if let Some((_, retained)) = self
-                .poly_edge_geometry
-                .iter_mut()
-                .find(|(handle, _)| *handle == input.poly_edge)
-            {
+        if embed || self.poly_edge_geometry.iter().any(|(handle, _)| *handle == input.poly_edge) {
+            let geometry =
+                PolyEdgeGeometry { start: input.start, end: input.end, tolerance: input.tolerance, surface: input.surface.clone_for_evaluation()? };
+            if let Some((_, retained)) = self.poly_edge_geometry.iter_mut().find(|(handle, _)| *handle == input.poly_edge) {
                 *retained = geometry;
             } else {
                 self.poly_edge_geometry.push((input.poly_edge, geometry));
@@ -1562,9 +1328,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         }
         if embed {
             self.set_on_boundary(node, false)?;
-            self.aux_mut(node)?
-                .poly_edge_list
-                .insert(0, input.poly_edge);
+            self.aux_mut(node)?.poly_edge_list.insert(0, input.poly_edge);
         }
         Ok(())
     }
@@ -1577,12 +1341,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
     ///
     /// Those of the tree, of `Evaluate1stDerivatives` and of
     /// [`SurfaceCache::find_uv_nodes`] and `GetSingularities`.
-    pub fn implant_vertexuse(
-        &mut self,
-        k: &Kernel,
-        input: VertexuseInput<O>,
-        face_extent: &mut Extent2d,
-    ) -> Result<()> {
+    pub fn implant_vertexuse(&mut self, k: &Kernel, input: VertexuseInput<O>, face_extent: &mut Extent2d) -> Result<()> {
         let _ = k;
         // locals: UVPoint, Vertex, 3D Surface Properties
         let uv = input.uv_point;
@@ -1601,10 +1360,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         }
 
         // pick u and v tolerance
-        let mut uv_tol = Vec2::new(
-            input.vertex_tolerance / du_len,
-            input.vertex_tolerance / dv_len,
-        );
+        let mut uv_tol = Vec2::new(input.vertex_tolerance / du_len, input.vertex_tolerance / dv_len);
 
         // expand the UV tolerances when near surface poles
         let uv_domain = self.base.surface().natural_uv_domain_with_nurb(k)?;
@@ -1615,21 +1371,9 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
 
         // Get boundaries close to sUV
         let mut poles = u64::from((uv.x - u_ivl.min()).abs() < u_tol)
-            + (if (uv.y - v_ivl.min()).abs() < v_tol {
-                2
-            } else {
-                0
-            })
-            + (if (uv.x - u_ivl.max()).abs() < u_tol {
-                4
-            } else {
-                0
-            })
-            + (if (uv.y - v_ivl.max()).abs() < v_tol {
-                8
-            } else {
-                0
-            });
+            + (if (uv.y - v_ivl.min()).abs() < v_tol { 2 } else { 0 })
+            + (if (uv.x - u_ivl.max()).abs() < u_tol { 4 } else { 0 })
+            + (if (uv.y - v_ivl.max()).abs() < v_tol { 8 } else { 0 });
 
         // when sUV is close enough to boundaries for a pole check
         if poles != SS_NONE {
@@ -1656,10 +1400,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
         // for every intersecting node
         for node in nodes {
             // skip non-leaf nodes
-            let tree = self
-                .base
-                .tree()
-                .ok_or_else(|| invalid(OP_VU, "cache has no tree"))?;
+            let tree = self.base.tree().ok_or_else(|| invalid(OP_VU, "cache has no tree"))?;
             if tree.node(node)?.child1.is_some() {
                 continue;
             }
@@ -1667,14 +1408,7 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
             // mark node as on boundary, add vertexuse to node's vertex list,
             // propagate state change to ancestors
             self.set_on_boundary(node, true)?;
-            self.aux_mut(node)?.vertex_list.insert(
-                0,
-                sc::VertexListItem {
-                    vertexuse: Some(input.vertexuse),
-                    uv_point: uv,
-                    uv_tol,
-                },
-            );
+            self.aux_mut(node)?.vertex_list.insert(0, sc::VertexListItem { vertexuse: Some(input.vertexuse), uv_point: uv, uv_tol });
             self.propagate(node)?;
         }
 
@@ -1696,54 +1430,30 @@ impl<O: Copy + PartialEq> TrimSrfCache<O> {
 /// `SmSurfaceCache::BuildTree(&sBezierBlock)` (base class tree construction for a derived
 /// cache, which finishes it), or the tree it would build, kept on the surface
 /// ([`SurfaceCache::build_tree_for_derived_cache`]).
-fn surface_cache_build_tree<O: Copy + PartialEq>(
-    cache: &mut SurfaceCache<O>,
-    k: &Kernel,
-) -> Result<()> {
+fn surface_cache_build_tree<O: Copy + PartialEq>(cache: &mut SurfaceCache<O>, k: &Kernel) -> Result<()> {
     cache.build_tree_for_derived_cache(k)
 }
 
 /// `SmSurfaceCache::FindUVNodes`.
-fn find_uv_nodes<O: Copy + PartialEq>(
-    cache: &mut SurfaceCache<O>,
-    k: &Kernel,
-    uv_box: &Extent2d,
-    near_poles: bool,
-) -> Result<Vec<NodeId>> {
+fn find_uv_nodes<O: Copy + PartialEq>(cache: &mut SurfaceCache<O>, k: &Kernel, uv_box: &Extent2d, near_poles: bool) -> Result<Vec<NodeId>> {
     cache.find_uv_nodes(k, uv_box, near_poles)
 }
 
 /// `SmSurface::GetSingularities`: the `SM_SS_*` sides that are poles.
 fn surface_singularities(k: &Kernel, surface: &Surface) -> Result<u64> {
-    Ok(u64::from(
-        surface.get_singularities(k, false, false)?.singular,
-    ))
+    Ok(u64::from(surface.get_singularities(k, false, false)?.singular))
 }
 
 /// `SmSurface::Evaluate1stDerivatives(uv, TRUE, TRUE, ..)`: point, `dS/du`, `dS/dv`.
 ///
 /// When wiring, keep upstream's flag arguments exactly: `(uv, TRUE, TRUE, ..)`
 /// (`SmTrimSrfCache.cpp:856`).
-fn evaluate_1st_derivatives(
-    k: &Kernel,
-    surface: &Surface,
-    uv: Point2,
-) -> Result<(Point3, Vec3, Vec3)> {
-    crate::surface::surface::p1::evaluate_1st_derivatives(
-        k,
-        surface,
-        uv,
-        crate::nurbs::knots::Side::Left,
-        crate::nurbs::knots::Side::Left,
-    )
+fn evaluate_1st_derivatives(k: &Kernel, surface: &Surface, uv: Point2) -> Result<(Point3, Vec3, Vec3)> {
+    crate::surface::surface::p1::evaluate_1st_derivatives(k, surface, uv, crate::nurbs::knots::Side::Left, crate::nurbs::knots::Side::Left)
 }
 
 /// The geometric test shared by initial polygon-edge implantation and subdivision.
-fn poly_edge_in_domain<O>(
-    k: &Kernel,
-    input: &PolyEdgeInput<'_, O>,
-    domain: Extent2d,
-) -> Result<bool> {
+fn poly_edge_in_domain<O>(k: &Kernel, input: &PolyEdgeInput<'_, O>, domain: Extent2d) -> Result<bool> {
     // get segment endpoints
     let start = Point2::new(input.start.x, input.start.y);
     let end = Point2::new(input.end.x, input.end.y);
@@ -1794,9 +1504,7 @@ mod tests {
     use super::*;
     use crate::curve::curve::CurveKind;
     use crate::error::EntityRef;
-    use crate::geom::tree::{
-        AuxDataType, NodeGeomType, SplitDir, SurfaceAux, Tree, TreeNode, TreeOwner,
-    };
+    use crate::geom::tree::{AuxDataType, NodeGeomType, SplitDir, SurfaceAux, Tree, TreeNode, TreeOwner};
     use crate::nurbs::b_spline_surface::BSplineSurface;
     use crate::nurbs::crv_basic::Curve as NlCurve;
     use crate::nurbs::math::{CPoint, NOW, NOZ};
@@ -1805,59 +1513,26 @@ mod tests {
     use crate::surface::surface_cache::face_context::MappedCacheFace;
 
     fn plane() -> Surface {
-        let net = (0..2)
-            .map(|i| {
-                (0..2)
-                    .map(|j| CPoint::new(f64::from(i), f64::from(j), 0.0, NOW))
-                    .collect()
-            })
-            .collect();
-        let s = NlSurface::new(
-            net,
-            1,
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![0.0, 0.0, 1.0, 1.0],
-        )
-        .expect("surface");
+        let net = (0..2).map(|i| (0..2).map(|j| CPoint::new(f64::from(i), f64::from(j), 0.0, NOW)).collect()).collect();
+        let s = NlSurface::new(net, 1, 1, vec![0.0, 0.0, 1.0, 1.0], vec![0.0, 0.0, 1.0, 1.0]).expect("surface");
         Surface::from(BSplineSurface::from_nurb(s, false))
     }
 
     fn line_2d(a: [f64; 2], b: [f64; 2]) -> BSplineCurve {
-        let pw = vec![
-            CPoint::new(a[0], a[1], NOZ, NOW),
-            CPoint::new(b[0], b[1], NOZ, NOW),
-        ];
-        BSplineCurve::from_nurb(
-            NlCurve::new(pw, 1, vec![0.0, 0.0, 1.0, 1.0]).expect("curve"),
-            2,
-            false,
-        )
+        let pw = vec![CPoint::new(a[0], a[1], NOZ, NOW), CPoint::new(b[0], b[1], NOZ, NOW)];
+        BSplineCurve::from_nurb(NlCurve::new(pw, 1, vec![0.0, 0.0, 1.0, 1.0]).expect("curve"), 2, false)
     }
 
     /// A cache over [0.2, 0.8]^2 whose tree is the root and two halves split in u.
     fn cache() -> TrimSrfCache<i64> {
         let mut c = TrimSrfCache::new(plane(), SurfaceCacheOptions::default());
-        c.base_mut()
-            .set_uv_domain(Extent2d::from_bounds(0.2, 0.2, 0.8, 0.8));
-        let doms = [
-            Extent2d::from_bounds(0.2, 0.2, 0.8, 0.8),
-            Extent2d::from_bounds(0.2, 0.2, 0.5, 0.8),
-            Extent2d::from_bounds(0.5, 0.2, 0.8, 0.8),
-        ];
-        let links = [
-            (None, Some(1), Some(2)),
-            (Some(0), None, None),
-            (Some(0), None, None),
-        ];
+        c.base_mut().set_uv_domain(Extent2d::from_bounds(0.2, 0.2, 0.8, 0.8));
+        let doms = [Extent2d::from_bounds(0.2, 0.2, 0.8, 0.8), Extent2d::from_bounds(0.2, 0.2, 0.5, 0.8), Extent2d::from_bounds(0.5, 0.2, 0.8, 0.8)];
+        let links = [(None, Some(1), Some(2)), (Some(0), None, None), (Some(0), None, None)];
         let mut tree: Tree<i64> = Tree::new(Some(TreeOwner::SurfaceCache));
         let mut auxs = Vec::new();
         for (k, (d, (p, c1, c2))) in doms.iter().zip(links).enumerate() {
-            auxs.push(BezierAux2d {
-                uv_domain: *d,
-                owning_tree_node: Some(NodeId(k)),
-                ..BezierAux2d::default()
-            });
+            auxs.push(BezierAux2d { uv_domain: *d, owning_tree_node: Some(NodeId(k)), ..BezierAux2d::default() });
             tree.add_node(TreeNode {
                 parent: p.map(NodeId),
                 child1: c1.map(NodeId),
@@ -1896,24 +1571,15 @@ mod tests {
         let k = Kernel::default();
         let mut c: TrimSrfCache<i64> = TrimSrfCache::new(plane(), SurfaceCacheOptions::default());
         c.base_mut().point_test_enabled = false;
-        assert_eq!(
-            c.point_test(&k, Point2::new(5.0, 5.0), None).unwrap(),
-            (true, None)
-        );
+        assert_eq!(c.point_test(&k, Point2::new(5.0, 5.0), None).unwrap(), (true, None));
         c.base_mut().point_test_enabled = true;
         // no face: no trim boundaries, every point is kept (#20179). Upstream returns
         // SM_ERR_NULL_POINTER here only before the tree is built; its build of a
         // faceless cache turns testing off, after which the same point is kept. The
         // answer no longer depends on whether the tree was built.
-        assert_eq!(
-            c.point_test(&k, Point2::new(5.0, 5.0), None).unwrap(),
-            (true, None)
-        );
+        assert_eq!(c.point_test(&k, Point2::new(5.0, 5.0), None).unwrap(), (true, None));
         c.build_tree(&k).unwrap();
-        assert_eq!(
-            c.point_test(&k, Point2::new(5.0, 5.0), None).unwrap(),
-            (true, None)
-        );
+        assert_eq!(c.point_test(&k, Point2::new(5.0, 5.0), None).unwrap(), (true, None));
     }
 
     #[test]
@@ -1924,11 +1590,7 @@ mod tests {
         let crv = line_2d([0.3, 0.3], [0.4, 0.7]);
         c.implant_edgeuse(
             &k,
-            EdgeuseInput {
-                edgeuse: 7,
-                uv_trim_curve: Some(crv.clone_exact()),
-                owner_zone_tol_3d: None,
-            },
+            EdgeuseInput { edgeuse: 7, uv_trim_curve: Some(crv.clone_exact()), owner_zone_tol_3d: None },
             false,
             &mut ext,
             Some(NodeId(1)),
@@ -1936,34 +1598,15 @@ mod tests {
         .unwrap();
         assert_eq!(c.base().aux(NodeId(1)).unwrap().edgeuse_list, vec![7]);
         // the other leaf is not visited, the root is not a leaf
-        c.implant_edgeuse(
-            &k,
-            EdgeuseInput {
-                edgeuse: 8,
-                uv_trim_curve: Some(crv),
-                owner_zone_tol_3d: None,
-            },
-            false,
-            &mut ext,
-            Some(NodeId(2)),
-        )
-        .unwrap();
+        c.implant_edgeuse(&k, EdgeuseInput { edgeuse: 8, uv_trim_curve: Some(crv), owner_zone_tol_3d: None }, false, &mut ext, Some(NodeId(2)))
+            .unwrap();
         assert!(c.base().aux(NodeId(2)).unwrap().edgeuse_list.is_empty());
         assert!(ext.min().x < 0.3 && ext.max().y > 0.7);
         // without trim curve
-        assert!(c
-            .implant_edgeuse(
-                &k,
-                EdgeuseInput {
-                    edgeuse: 9,
-                    uv_trim_curve: None,
-                    owner_zone_tol_3d: None,
-                },
-                false,
-                &mut ext,
-                Some(NodeId(1)),
-            )
-            .is_err());
+        assert!(
+            c.implant_edgeuse(&k, EdgeuseInput { edgeuse: 9, uv_trim_curve: None, owner_zone_tol_3d: None }, false, &mut ext, Some(NodeId(1)),)
+                .is_err()
+        );
     }
 
     /// A trim curve whose box is not finite (one evaluated on an invalid surface) is
@@ -1975,27 +1618,8 @@ mod tests {
         let mut c = cache();
         let mut ext = Extent2d::new();
         let crv = line_2d([f64::NAN, 0.3], [0.4, 0.7]);
-        let refused = c.implant_edgeuse(
-            &k,
-            EdgeuseInput {
-                edgeuse: 7,
-                uv_trim_curve: Some(crv),
-                owner_zone_tol_3d: None,
-            },
-            true,
-            &mut ext,
-            None,
-        );
-        assert!(
-            matches!(
-                refused,
-                Err(SolidError::InvalidInput {
-                    reason: "trim curve box is not finite",
-                    ..
-                })
-            ),
-            "{refused:?}"
-        );
+        let refused = c.implant_edgeuse(&k, EdgeuseInput { edgeuse: 7, uv_trim_curve: Some(crv), owner_zone_tol_3d: None }, true, &mut ext, None);
+        assert!(matches!(refused, Err(SolidError::InvalidInput { reason: "trim curve box is not finite", .. })), "{refused:?}");
         assert_eq!(c.base().tree().map(|t| t.nodes().len()), Some(3));
         for node in 0..3 {
             assert!(c.base().aux(NodeId(node)).unwrap().edgeuse_list.is_empty());
@@ -2004,16 +1628,8 @@ mod tests {
     }
 
     fn arc_2d(a: [f64; 2], m: [f64; 2], b: [f64; 2]) -> BSplineCurve {
-        let pw = vec![
-            CPoint::new(a[0], a[1], NOZ, NOW),
-            CPoint::new(m[0], m[1], NOZ, NOW),
-            CPoint::new(b[0], b[1], NOZ, NOW),
-        ];
-        BSplineCurve::from_nurb(
-            NlCurve::new(pw, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).expect("curve"),
-            2,
-            false,
-        )
+        let pw = vec![CPoint::new(a[0], a[1], NOZ, NOW), CPoint::new(m[0], m[1], NOZ, NOW), CPoint::new(b[0], b[1], NOZ, NOW)];
+        BSplineCurve::from_nurb(NlCurve::new(pw, 2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]).expect("curve"), 2, false)
     }
 
     /// A curved edge use implanted with subdivision through the memo of the curve it
@@ -2027,16 +1643,10 @@ mod tests {
         let implanted = |k: &Kernel, memo: Option<&TrimCurveMemo>| {
             let mut c = cache();
             let mut ext = Extent2d::new();
-            let CurveKind::BSpline(curve) = source.kind() else {
-                unreachable!()
-            };
+            let CurveKind::BSpline(curve) = source.kind() else { unreachable!() };
             c.implant_edgeuse_with_memo(
                 k,
-                EdgeuseInput {
-                    edgeuse: 7,
-                    uv_trim_curve: Some(curve.clone_exact()),
-                    owner_zone_tol_3d: None,
-                },
+                EdgeuseInput { edgeuse: 7, uv_trim_curve: Some(curve.clone_exact()), owner_zone_tol_3d: None },
                 true,
                 &mut ext,
                 None,
@@ -2049,44 +1659,27 @@ mod tests {
         let first = implanted(&k, Some(&memo));
         let stored = memo.0.trim_tessellation_for_tests().expect("stored");
         let second = implanted(&k, Some(&memo));
-        assert!(Arc::ptr_eq(
-            &stored,
-            &memo.0.trim_tessellation_for_tests().expect("kept")
-        ));
-        let memo_off = Kernel {
-            memoize_curve_caches: false,
-            ..Kernel::default()
-        };
+        assert!(Arc::ptr_eq(&stored, &memo.0.trim_tessellation_for_tests().expect("kept")));
+        let memo_off = Kernel { memoize_curve_caches: false, ..Kernel::default() };
         let fresh = implanted(&memo_off, None);
         assert!(first.base().tree().map_or(0, |t| t.nodes().len()) > 3);
         assert_eq!(format!("{first:?}"), format!("{fresh:?}"));
         assert_eq!(format!("{second:?}"), format!("{fresh:?}"));
         // the same curve tessellated for a cache over another domain is another build
         let mut other = cache();
-        other
-            .base_mut()
-            .set_uv_domain(Extent2d::from_bounds(0.2, 0.2, 0.9, 0.9));
-        let CurveKind::BSpline(curve) = source.kind() else {
-            unreachable!()
-        };
+        other.base_mut().set_uv_domain(Extent2d::from_bounds(0.2, 0.2, 0.9, 0.9));
+        let CurveKind::BSpline(curve) = source.kind() else { unreachable!() };
         other
             .implant_edgeuse_with_memo(
                 &k,
-                EdgeuseInput {
-                    edgeuse: 7,
-                    uv_trim_curve: Some(curve.clone_exact()),
-                    owner_zone_tol_3d: None,
-                },
+                EdgeuseInput { edgeuse: 7, uv_trim_curve: Some(curve.clone_exact()), owner_zone_tol_3d: None },
                 true,
                 &mut Extent2d::new(),
                 None,
                 Some(&memo),
             )
             .unwrap();
-        assert!(!Arc::ptr_eq(
-            &stored,
-            &memo.0.trim_tessellation_for_tests().expect("replaced")
-        ));
+        assert!(!Arc::ptr_eq(&stored, &memo.0.trim_tessellation_for_tests().expect("replaced")));
     }
 
     #[test]
@@ -2095,19 +1688,16 @@ mod tests {
         let mut c = cache();
         let crv = line_2d([0.3, 0.3], [0.4, 0.7]);
         let mut ext = Extent2d::new();
-        assert!(c
-            .implant_edgeuse(
+        assert!(
+            c.implant_edgeuse(
                 &k,
-                EdgeuseInput {
-                    edgeuse: 7,
-                    uv_trim_curve: Some(crv),
-                    owner_zone_tol_3d: None,
-                },
+                EdgeuseInput { edgeuse: 7, uv_trim_curve: Some(crv), owner_zone_tol_3d: None },
                 false,
                 &mut ext,
                 Some(NodeId(usize::MAX)),
             )
-            .is_err());
+            .is_err()
+        );
         assert!(c.base().aux(NodeId(1)).unwrap().edgeuse_list.is_empty());
         assert!(ext.is_init());
     }
@@ -2117,11 +1707,7 @@ mod tests {
         let k = Kernel::default();
         let mut c = cache();
         let mut ext = Extent2d::new();
-        let vu = VertexuseInput {
-            vertexuse: 7,
-            uv_point: Point2::new(0.4, 0.4),
-            vertex_tolerance: 0.001,
-        };
+        let vu = VertexuseInput { vertexuse: 7, uv_point: Point2::new(0.4, 0.4), vertex_tolerance: 0.001 };
         // away from the domain sides no pole check (GetSingularities) is made
         c.implant_vertexuse(&k, vu, &mut ext).unwrap();
         assert_eq!(ext, Extent2d::from_bounds(0.399, 0.399, 0.401, 0.401));
@@ -2136,13 +1722,8 @@ mod tests {
         let k = &Kernel::default();
         let mut c = cache();
         let surface = plane();
-        let edge = PolyEdgeInput {
-            poly_edge: 8,
-            start: Point3::new(0.3, 0.3, 0.0),
-            end: Point3::new(0.4, 0.7, 0.0),
-            tolerance: 0.001,
-            surface: &surface,
-        };
+        let edge =
+            PolyEdgeInput { poly_edge: 8, start: Point3::new(0.3, 0.3, 0.0), end: Point3::new(0.4, 0.7, 0.0), tolerance: 0.001, surface: &surface };
         // (SmTol::MapTo2d is ported with surface.surface_p1)
         c.implant_poly_edge(k, edge, NodeId(1)).unwrap();
         let aux = c.base().aux(NodeId(1)).unwrap();
@@ -2190,13 +1771,7 @@ mod tests {
         for (x, node) in [(0.22, NodeId(1)), (0.48, NodeId(2))] {
             c.implant_poly_edge(
                 &k,
-                PolyEdgeInput {
-                    poly_edge: 8,
-                    start: Point3::new(x, 0.3, 0.0),
-                    end: Point3::new(x, 0.7, 0.0),
-                    tolerance: 0.001,
-                    surface: &surface,
-                },
+                PolyEdgeInput { poly_edge: 8, start: Point3::new(x, 0.3, 0.0), end: Point3::new(x, 0.7, 0.0), tolerance: 0.001, surface: &surface },
                 node,
             )
             .unwrap();
@@ -2218,10 +1793,7 @@ mod tests {
         let EntityRef::Face(face) = entity else {
             panic!("test only maps faces");
         };
-        ObjectRef {
-            type_code: crate::topology::face::p2::TYPE,
-            key: crate::geom::attribute::ObjectKey(10_000 + u64::from(face.index())),
-        }
+        ObjectRef { type_code: crate::topology::face::p2::TYPE, key: crate::geom::attribute::ObjectKey(10_000 + u64::from(face.index())) }
     }
 
     fn face_handle(entity: EntityRef) -> Result<i64> {
@@ -2240,12 +1812,7 @@ mod tests {
         face.surface = Some(surface);
         face.tolerance = 2.5e-4;
         let face = brep.add_face_record(face).unwrap();
-        brep.face_mut(face)
-            .unwrap()
-            .surface
-            .as_mut()
-            .unwrap()
-            .set_owner(Some(face_key(EntityRef::Face(face))));
+        brep.face_mut(face).unwrap().surface.as_mut().unwrap().set_owner(Some(face_key(EntityRef::Face(face))));
         brep.sync_face_surface_tolerance(face).unwrap();
         (brep, face)
     }
@@ -2262,23 +1829,11 @@ mod tests {
             Ok(true)
         }
 
-        fn face_point_classify(
-            &self,
-            _k: &Kernel,
-            _face: i64,
-            _uv: Point2,
-            _tol: f64,
-        ) -> Result<(i32, Option<i64>)> {
+        fn face_point_classify(&self, _k: &Kernel, _face: i64, _uv: Point2, _tol: f64) -> Result<(i32, Option<i64>)> {
             Ok((POINT_CLASS_UNKNOWN, None))
         }
 
-        fn face_point_classify_fast_drop(
-            &self,
-            k: &Kernel,
-            face: i64,
-            uv: Point2,
-            src_tol: f64,
-        ) -> Result<(i32, Option<i64>)> {
+        fn face_point_classify_fast_drop(&self, k: &Kernel, face: i64, uv: Point2, src_tol: f64) -> Result<(i32, Option<i64>)> {
             self.face_point_classify(k, face, uv, src_tol)
         }
     }
@@ -2288,42 +1843,14 @@ mod tests {
         let k = Kernel::default();
         let (mut brep, face) = bare_owned_face();
         brep.set_editing_enabled(true);
-        let surface = brep
-            .face(face)
-            .unwrap()
-            .surface
-            .as_ref()
-            .unwrap()
-            .clone_for_evaluation()
-            .unwrap();
+        let surface = brep.face(face).unwrap().surface.as_ref().unwrap().clone_for_evaluation().unwrap();
         let mut cache = TrimSrfCache::new(surface, SurfaceCacheOptions::default());
-        cache
-            .bind_face(
-                face_key(EntityRef::Face(face)),
-                face_handle(EntityRef::Face(face)).unwrap(),
-                2.5e-4,
-            )
-            .unwrap();
+        cache.bind_face(face_key(EntityRef::Face(face)), face_handle(EntityRef::Face(face)).unwrap(), 2.5e-4).unwrap();
         let entity_of = |handle| {
-            if handle == face_handle(EntityRef::Face(face))? {
-                Ok(EntityRef::Face(face))
-            } else {
-                Err(invalid(OP_BUILD, "unknown test handle"))
-            }
+            if handle == face_handle(EntityRef::Face(face))? { Ok(EntityRef::Face(face)) } else { Err(invalid(OP_BUILD, "unknown test handle")) }
         };
         cache
-            .build_tree_with_face(
-                &k,
-                &mut MappedCacheFace::new(
-                    BrepCacheFace {
-                        b: &mut brep,
-                        f: face,
-                    },
-                    &face_handle,
-                    &entity_of,
-                )
-                .unwrap(),
-            )
+            .build_tree_with_face(&k, &mut MappedCacheFace::new(BrepCacheFace { b: &mut brep, f: face }, &face_handle, &entity_of).unwrap())
             .unwrap();
         assert!(brep.editing_enabled());
         assert_eq!(cache.base().face().unwrap(), Some(100));
@@ -2334,35 +1861,21 @@ mod tests {
         let uv = Point2::new(0.5, 0.5);
         assert!(base.uv_domain().contains_point(uv, 0.0));
         assert!(base.point_test(uv).unwrap_err().is_unported());
-        assert!(base
-            .point_test_with(&k, uv, None, None)
-            .unwrap_err()
-            .is_unported());
-        assert_eq!(
-            base.point_test_with(&k, uv, None, Some(&Outside)).unwrap(),
-            (false, None)
-        );
+        assert!(base.point_test_with(&k, uv, None, None).unwrap_err().is_unported());
+        assert_eq!(base.point_test_with(&k, uv, None, Some(&Outside)).unwrap(), (false, None));
 
         let mapped = base.map_handles(|handle| Ok(handle + 1_000)).unwrap();
         assert!(mapped.is_trimmed());
         assert_eq!(mapped.face().unwrap(), Some(1_100));
         assert_eq!(mapped.surface().owner(), base.surface().owner());
         assert_eq!(mapped.surface().owner_zone_tol_3d(), Some(2.5e-4));
-        assert!(base
-            .map_handles::<i64>(|_| Err(invalid(OP_BUILD, "unmappable")))
-            .is_err());
+        assert!(base.map_handles::<i64>(|_| Err(invalid(OP_BUILD, "unmappable"))).is_err());
 
         base.face_was_modified = true;
-        assert_eq!(
-            base.point_test_with(&k, uv, None, None).unwrap(),
-            (true, None)
-        );
+        assert_eq!(base.point_test_with(&k, uv, None, None).unwrap(), (true, None));
         base.face_was_modified = false;
         base.point_test_enabled = false;
-        assert_eq!(
-            base.point_test_with(&k, uv, None, None).unwrap(),
-            (true, None)
-        );
+        assert_eq!(base.point_test_with(&k, uv, None, None).unwrap(), (true, None));
     }
 
     #[test]
@@ -2370,31 +1883,12 @@ mod tests {
         let (mut brep, face) = bare_owned_face();
         let other_face = crate::topology::FaceId::from_index(99);
         let wrong_entity = |_| Ok(EntityRef::Face(other_face));
-        assert!(MappedCacheFace::new(
-            BrepCacheFace {
-                b: &mut brep,
-                f: face
-            },
-            &face_handle,
-            &wrong_entity,
-        )
-        .is_err());
+        assert!(MappedCacheFace::new(BrepCacheFace { b: &mut brep, f: face }, &face_handle, &wrong_entity,).is_err());
 
         let entity_of = |_| Ok(EntityRef::Face(face));
-        let mapped = MappedCacheFace::new(
-            BrepCacheFace {
-                b: &mut brep,
-                f: face,
-            },
-            &face_handle,
-            &entity_of,
-        )
-        .unwrap();
+        let mapped = MappedCacheFace::new(BrepCacheFace { b: &mut brep, f: face }, &face_handle, &entity_of).unwrap();
         assert_eq!(mapped.face(), 100);
-        assert_eq!(
-            mapped.natural_uv_domain().unwrap(),
-            Some(plane().natural_uv_domain_if_built())
-        );
+        assert_eq!(mapped.natural_uv_domain().unwrap(), Some(plane().natural_uv_domain_if_built()));
         assert_eq!(mapped.zone_tol_3d(&Kernel::default(), 100).unwrap(), 2.5e-4);
         // Even if the reverse mapping accepts this alias, the forward mapping
         // must name the same handle. No object key or index is decoded here.
@@ -2405,23 +1899,12 @@ mod tests {
     fn base_fallback_keeps_untrimmed_dispatch() {
         let surface = plane();
         let domain = surface.natural_uv_domain_if_built();
-        let mut base: SurfaceCache<i64> =
-            SurfaceCache::new(surface, domain, SurfaceCacheOptions::default());
+        let mut base: SurfaceCache<i64> = SurfaceCache::new(surface, domain, SurfaceCacheOptions::default());
         base.point_test_enabled = true;
         let cache = TrimSrfCache::from_base(base);
         assert!(!cache.base().is_trimmed());
-        assert_eq!(
-            cache
-                .point_test(&Kernel::default(), Point2::new(0.5, 0.5), None)
-                .unwrap(),
-            (true, None)
-        );
-        assert_eq!(
-            cache
-                .point_test(&Kernel::default(), Point2::new(2.0, 2.0), None)
-                .unwrap(),
-            (false, None)
-        );
+        assert_eq!(cache.point_test(&Kernel::default(), Point2::new(0.5, 0.5), None).unwrap(), (true, None));
+        assert_eq!(cache.point_test(&Kernel::default(), Point2::new(2.0, 2.0), None).unwrap(), (false, None));
         assert!(!cache.into_base().is_trimmed());
     }
 
@@ -2429,31 +1912,10 @@ mod tests {
     fn face_build_restores_guards_when_real_topology_is_incomplete() {
         let k = Kernel::default();
         let (mut brep, face) = bare_owned_face();
-        let surface = brep
-            .face(face)
-            .unwrap()
-            .surface
-            .as_ref()
-            .unwrap()
-            .clone_for_evaluation()
-            .unwrap();
+        let surface = brep.face(face).unwrap().surface.as_ref().unwrap().clone_for_evaluation().unwrap();
         let mut cache = TrimSrfCache::new(surface, SurfaceCacheOptions::default());
-        cache
-            .bind_face(
-                face_key(EntityRef::Face(face)),
-                EntityRef::Face(face),
-                2.5e-4,
-            )
-            .unwrap();
-        assert!(cache
-            .build_tree_with_face(
-                &k,
-                &mut BrepCacheFace {
-                    b: &mut brep,
-                    f: face
-                },
-            )
-            .is_err());
+        cache.bind_face(face_key(EntityRef::Face(face)), EntityRef::Face(face), 2.5e-4).unwrap();
+        assert!(cache.build_tree_with_face(&k, &mut BrepCacheFace { b: &mut brep, f: face },).is_err());
         assert!(!brep.editing_enabled());
         assert!(cache.base().point_test_enabled);
         assert_eq!(cache.base().face_containment_done, FaceContainment::NotDone);
@@ -2466,21 +1928,11 @@ mod tests {
     #[test]
     fn binding_rejects_a_different_owner_key_before_mutating_state() {
         let (brep, face) = bare_owned_face();
-        let surface = brep
-            .face(face)
-            .unwrap()
-            .surface
-            .as_ref()
-            .unwrap()
-            .clone_for_evaluation()
-            .unwrap();
+        let surface = brep.face(face).unwrap().surface.as_ref().unwrap().clone_for_evaluation().unwrap();
         let mut cache = TrimSrfCache::new(surface, SurfaceCacheOptions::default());
         let mut wrong_key = face_key(EntityRef::Face(face));
         wrong_key.key.0 += 1;
-        assert!(matches!(
-            cache.bind_face(wrong_key, EntityRef::Face(face), 2.5e-4),
-            Err(SolidError::InvalidInput { .. })
-        ));
+        assert!(matches!(cache.bind_face(wrong_key, EntityRef::Face(face), 2.5e-4), Err(SolidError::InvalidInput { .. })));
         assert!(!brep.editing_enabled());
         assert!(cache.base().tree().is_none());
         assert_eq!(cache.base().face_containment_done, FaceContainment::NotDone);

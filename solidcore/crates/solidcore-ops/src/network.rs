@@ -7,21 +7,19 @@
 //! tolerances and passes on its refusals.
 
 pub use solidcore::nurbs::network::sources::SourceRefusal;
-pub use solidcore::nurbs::network::{
-    Continuity, CurveId, Family, Fitted, NetworkSurfaceRefusal, MAX_STRENGTH, MIN_STRENGTH,
-};
+pub use solidcore::nurbs::network::{Continuity, CurveId, Family, Fitted, MAX_STRENGTH, MIN_STRENGTH, NetworkSurfaceRefusal};
 
-use solidcore::geom::tol::{context_zone_tol_3d, SmallTopoType};
+use solidcore::geom::tol::{SmallTopoType, context_zone_tol_3d};
 use solidcore::kernel::Kernel;
 use solidcore::math::Vec3;
-use solidcore::nurbs::gordon::{gordon as kernel_gordon, NetworkRefusal, MAX_CURVES, MIN_CURVES};
+use solidcore::nurbs::gordon::{MAX_CURVES, MIN_CURVES, NetworkRefusal, gordon as kernel_gordon};
 use solidcore::nurbs::network::{self as net, sources};
 use solidcore::surface::face_surface::spline_record;
 use solidcore_convert::record_surface;
 use solidcore_record::brep::{Brep as Record, Curve, Surface};
 
 use crate::session::run;
-use crate::surface::{record, sheet, splines, Out};
+use crate::surface::{Out, record, sheet, splines};
 use crate::{Error, Result};
 
 /// The refusal as ops names it.
@@ -151,12 +149,7 @@ fn source_refused(at: CurveId, problem: SourceRefusal) -> Error {
 
 /// A record curve over a record interval, run the way `interval` runs, as the kernel's piece of
 /// the curve `at` (`solidcore::nurbs::network::sources::Piece::of_record`).
-fn piece(
-    k: &Kernel,
-    curve: &Curve,
-    interval: [f64; 2],
-    at: CurveId,
-) -> solidcore::Result<Out<sources::Piece>> {
+fn piece(k: &Kernel, curve: &Curve, interval: [f64; 2], at: CurveId) -> solidcore::Result<Out<sources::Piece>> {
     let record = match solidcore_convert::curve(curve) {
         Ok(record) => record,
         Err(e) => return Ok(Err(source_refused(at, SourceRefusal::Refused(e.0)))),
@@ -175,11 +168,7 @@ macro_rules! sourced {
 }
 
 /// The kernel's curve of a network for `c`.
-fn net_curve<'k>(
-    k: &'k Kernel,
-    c: &BoundaryCurve,
-    at: CurveId,
-) -> solidcore::Result<Out<net::NetworkCurve<'k>>> {
+fn net_curve<'k>(k: &'k Kernel, c: &BoundaryCurve, at: CurveId) -> solidcore::Result<Out<net::NetworkCurve<'k>>> {
     let mut condition = None;
     let curve: Box<dyn net::NetCurve + 'k> = match c {
         BoundaryCurve::Sketch(list) => {
@@ -187,20 +176,13 @@ fn net_curve<'k>(
             for (curve, interval) in list {
                 pieces.push(refused!(piece(k, curve, *interval, at)?));
             }
-            Box::new(sourced!(
-                sources::CurveChain::new(k, pieces, sources::Measure::Exact, true)?,
-                at
-            ))
+            Box::new(sourced!(sources::CurveChain::new(k, pieces, sources::Measure::Exact, true)?, at))
         }
         BoundaryCurve::Points(pts) => {
             let pts: Vec<Vec3> = pts.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
             Box::new(sourced!(sources::Polyline::new(&pts)?, at))
         }
-        BoundaryCurve::Edges {
-            pieces,
-            continuity,
-            strength,
-        } => {
+        BoundaryCurve::Edges { pieces, continuity, strength } => {
             let mut chain = Vec::new();
             let mut sides = Vec::new();
             for e in pieces {
@@ -224,16 +206,10 @@ fn net_curve<'k>(
             }
             if *continuity != Continuity::G0 {
                 let faces = sourced!(sources::EdgeFaces::new(k, sides)?, at);
-                condition = Some(net::Condition {
-                    continuity: *continuity,
-                    face: Box::new(faces) as Box<dyn net::CrossFace + 'k>,
-                    strength: *strength,
-                });
+                condition =
+                    Some(net::Condition { continuity: *continuity, face: Box::new(faces) as Box<dyn net::CrossFace + 'k>, strength: *strength });
             }
-            Box::new(sourced!(
-                sources::CurveChain::new(k, chain, sources::Measure::Sampled, false)?,
-                at
-            ))
+            Box::new(sourced!(sources::CurveChain::new(k, chain, sources::Measure::Sampled, false)?, at))
         }
         BoundaryCurve::Point(p) => Box::new(net::PointCurve(Vec3::new(p[0], p[1], p[2]))),
     };
@@ -250,12 +226,7 @@ fn net_curve<'k>(
 /// [`Error::BoundarySource`] for a curve, an interval or a face it cannot make, naming the curve
 /// ([`SourceRefusal`]); [`Error::Argument`] for a G1 or G2 edge with no face beside it; the
 /// kernel's status.
-pub fn boundary_surface(
-    u: &[BoundaryCurve],
-    v: &[BoundaryCurve],
-    cross: f64,
-    fit: f64,
-) -> Result<Surface> {
+pub fn boundary_surface(u: &[BoundaryCurve], v: &[BoundaryCurve], cross: f64, fit: f64) -> Result<Surface> {
     run("network::boundary_surface", |k| {
         let k: &Kernel = k;
         let mut nets = [Vec::new(), Vec::new()];
@@ -266,9 +237,7 @@ pub fn boundary_surface(
         }
         let [nu, nv] = nets;
         match net::network_surface(k, nu, nv, net::Tolerances { cross, fit })? {
-            Ok(s) => {
-                Ok(record_surface(spline_record(&s)?).map_err(|e| Error::Record(e.0.to_owned())))
-            }
+            Ok(s) => Ok(record_surface(spline_record(&s)?).map_err(|e| Error::Record(e.0.to_owned()))),
             Err(r) => Ok(Err(Error::Boundary(r))),
         }
     })?
@@ -285,70 +254,32 @@ mod tests {
         Curve::Line { start, end }
     }
 
-    const P: [[f64; 3]; 4] = [
-        [0.0, 0.0, 0.0],
-        [10.0, 0.0, 0.0],
-        [0.0, 10.0, 0.0],
-        [10.0, 10.0, 5.0],
-    ];
+    const P: [[f64; 3]; 4] = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [10.0, 10.0, 5.0]];
 
     #[test]
     fn a_network_of_four_lines_is_the_bilinear_patch() {
-        let (sheet, bound) = gordon(
-            &[line(P[0], P[1]), line(P[2], P[3])],
-            &[line(P[0], P[2]), line(P[1], P[3])],
-        )
-        .unwrap();
+        let (sheet, bound) = gordon(&[line(P[0], P[1]), line(P[2], P[3])], &[line(P[0], P[2]), line(P[1], P[3])]).unwrap();
         assert!(bound <= 1e-9, "{bound}");
         assert_eq!(sheet.faces.len(), 1);
         let face = &sheet.faces[0];
-        let eval =
-            SurfaceEval::new(&solidcore_convert::surface(face.parameters()).unwrap()).unwrap();
+        let eval = SurfaceEval::new(&solidcore_convert::surface(face.parameters()).unwrap()).unwrap();
         let [[u0, u1], [v0, v1]] = face.domain;
         for (a, b) in [(0.0, 0.0), (0.3, 0.7), (1.0, 0.5), (0.5, 1.0)] {
-            let p = eval
-                .point([u0 + a * (u1 - u0), v0 + b * (v1 - v0)])
-                .unwrap();
-            let want = |i: usize| {
-                (1.0 - b) * ((1.0 - a) * P[0][i] + a * P[1][i])
-                    + b * ((1.0 - a) * P[2][i] + a * P[3][i])
-            };
-            assert!(
-                (p.x - want(0)).abs() < 1e-9
-                    && (p.y - want(1)).abs() < 1e-9
-                    && (p.z - want(2)).abs() < 1e-9,
-                "{p:?} at ({a}, {b})"
-            );
+            let p = eval.point([u0 + a * (u1 - u0), v0 + b * (v1 - v0)]).unwrap();
+            let want = |i: usize| (1.0 - b) * ((1.0 - a) * P[0][i] + a * P[1][i]) + b * ((1.0 - a) * P[2][i] + a * P[3][i]);
+            assert!((p.x - want(0)).abs() < 1e-9 && (p.y - want(1)).abs() < 1e-9 && (p.z - want(2)).abs() < 1e-9, "{p:?} at ({a}, {b})");
         }
     }
 
     #[test]
     fn mismatched_networks_are_refused_naming_the_pair() {
-        let flat = [
-            [0.0, 0.0, 0.0],
-            [10.0, 0.0, 0.0],
-            [0.0, 10.0, 0.0],
-            [10.0, 10.0, 0.0],
-        ];
+        let flat = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [10.0, 10.0, 0.0]];
         let us = [line(flat[0], flat[1]), line(flat[2], flat[3])];
         // the second v-curve stops short of the second u-curve
-        assert_eq!(
-            gordon(
-                &us,
-                &[line(flat[0], flat[2]), line(flat[1], [10.0, 5.0, 0.0])]
-            ),
-            Err(Error::NoCrossing {
-                u: 1,
-                v: 1,
-                count: 0
-            })
-        );
+        assert_eq!(gordon(&us, &[line(flat[0], flat[2]), line(flat[1], [10.0, 5.0, 0.0])]), Err(Error::NoCrossing { u: 1, v: 1, count: 0 }));
         // a family out of order
         assert_eq!(
-            gordon(
-                &[line(flat[2], flat[3]), line(flat[0], flat[1])],
-                &[line(flat[0], flat[2]), line(flat[1], flat[3])]
-            ),
+            gordon(&[line(flat[2], flat[3]), line(flat[0], flat[1])], &[line(flat[0], flat[2]), line(flat[1], flat[3])]),
             Err(Error::Argument)
         );
         // one curve a family
@@ -363,9 +294,7 @@ mod tests {
         let ys = [0.0, 10.0];
         let cubic = |y: f64, z: [f64; 4]| Curve::Spline {
             knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-            points: (0..4)
-                .map(|i| [10.0 * f64::from(i) / 3.0, y, z[i as usize]])
-                .collect(),
+            points: (0..4).map(|i| [10.0 * f64::from(i) / 3.0, y, z[i as usize]]).collect(),
         };
         // the cubic's point at t (Bernstein form)
         let at = |y: f64, z: [f64; 4], t: f64| {
@@ -374,9 +303,7 @@ mod tests {
             [10.0 * t, y, (0..4).map(|i| b[i] * z[i]).sum::<f64>()]
         };
         let us: Vec<Curve> = (0..2).map(|k| cubic(ys[k], zs[k])).collect();
-        let vs: Vec<Curve> = [0.0, 0.5, 1.0]
-            .map(|t| line(at(ys[0], zs[0], t), at(ys[1], zs[1], t)))
-            .to_vec();
+        let vs: Vec<Curve> = [0.0, 0.5, 1.0].map(|t| line(at(ys[0], zs[0], t), at(ys[1], zs[1], t))).to_vec();
         let (sheet, bound) = gordon(&us, &vs).unwrap();
         assert_eq!(sheet.faces.len(), 1);
         assert!(bound <= 1e-6, "{bound}");
@@ -384,10 +311,7 @@ mod tests {
 
     /// The points of a record surface on an `n` × `n` grid of its domain.
     fn grid(s: &Surface, n: usize) -> Vec<Vec3> {
-        let Surface::Spline {
-            u_knots, v_knots, ..
-        } = s
-        else {
+        let Surface::Spline { u_knots, v_knots, .. } = s else {
             panic!("not a spline: {s:?}");
         };
         let eval = SurfaceEval::new(&solidcore_convert::surface(s).unwrap()).unwrap();
@@ -397,10 +321,7 @@ mod tests {
         for i in 0..=n {
             for j in 0..=n {
                 let (a, b) = (i as f64 / n as f64, j as f64 / n as f64);
-                out.push(
-                    eval.point([u0 + a * (u1 - u0), v0 + b * (v1 - v0)])
-                        .unwrap(),
-                );
+                out.push(eval.point([u0 + a * (u1 - u0), v0 + b * (v1 - v0)]).unwrap());
             }
         }
         out
@@ -411,39 +332,19 @@ mod tests {
     }
 
     fn edges(pieces: Vec<EdgePiece>, continuity: Continuity) -> BoundaryCurve {
-        BoundaryCurve::Edges {
-            pieces,
-            continuity,
-            strength: 1.0,
-        }
+        BoundaryCurve::Edges { pieces, continuity, strength: 1.0 }
     }
 
     fn edge(curve: Curve, interval: [f64; 2], beside: Option<Beside>) -> EdgePiece {
-        EdgePiece {
-            curve,
-            interval,
-            beside,
-        }
+        EdgePiece { curve, interval, beside }
     }
 
-    const U0: CurveId = CurveId {
-        family: Family::U,
-        index: 0,
-    };
+    const U0: CurveId = CurveId { family: Family::U, index: 0 };
 
     /// A loft between two parallel lines is the plane strip between them, z = y / 2.
     #[test]
     fn a_boundary_surface_lofts_two_lines() {
-        let s = boundary_surface(
-            &[
-                points([0.0, 0.0, 0.0], [10.0, 0.0, 0.0]),
-                points([0.0, 10.0, 5.0], [10.0, 10.0, 5.0]),
-            ],
-            &[],
-            0.01,
-            1e-4,
-        )
-        .unwrap();
+        let s = boundary_surface(&[points([0.0, 0.0, 0.0], [10.0, 0.0, 0.0]), points([0.0, 10.0, 5.0], [10.0, 10.0, 5.0])], &[], 0.01, 1e-4).unwrap();
         for p in grid(&s, 8) {
             assert!((p.z - p.y / 2.0).abs() < 1e-9, "{p:?}");
             assert!((-1e-9..=10.0 + 1e-9).contains(&p.x), "{p:?}");
@@ -455,33 +356,15 @@ mod tests {
     #[test]
     fn boundary_surfaces_are_refused() {
         let miss = boundary_surface(
-            &[
-                points([0.0; 3], [10.0, 0.0, 0.0]),
-                points([0.0, 10.0, 0.0], [10.0, 10.0, 0.0]),
-            ],
-            &[
-                points([0.0; 3], [0.0, 10.0, 0.0]),
-                points([10.0, 0.0, 2.0], [10.0, 10.0, 2.0]),
-            ],
+            &[points([0.0; 3], [10.0, 0.0, 0.0]), points([0.0, 10.0, 0.0], [10.0, 10.0, 0.0])],
+            &[points([0.0; 3], [0.0, 10.0, 0.0]), points([10.0, 0.0, 2.0], [10.0, 10.0, 2.0])],
             0.01,
             1e-4,
         );
-        assert!(
-            matches!(
-                miss,
-                Err(Error::Boundary(NetworkSurfaceRefusal::Miss { .. }))
-            ),
-            "{miss:?}"
-        );
-        let bare = edges(
-            vec![edge(line([0.0; 3], [10.0, 0.0, 0.0]), [0.0, 1.0], None)],
-            Continuity::G1,
-        );
+        assert!(matches!(miss, Err(Error::Boundary(NetworkSurfaceRefusal::Miss { .. }))), "{miss:?}");
+        let bare = edges(vec![edge(line([0.0; 3], [10.0, 0.0, 0.0]), [0.0, 1.0], None)], Continuity::G1);
         let far = points([0.0, 10.0, 5.0], [10.0, 10.0, 5.0]);
-        assert_eq!(
-            boundary_surface(&[bare, far], &[], 0.01, 1e-4),
-            Err(Error::Argument)
-        );
+        assert_eq!(boundary_surface(&[bare, far], &[], 0.01, 1e-4), Err(Error::Argument));
     }
 
     /// A G1 edge's tangent strength reaches the kernel (#24168): the edge along x on the plane
@@ -494,20 +377,12 @@ mod tests {
     #[test]
     fn a_tangent_strength_reaches_the_kernel() {
         let plane = Beside {
-            surface: Surface::Plane {
-                origin: [0.0; 3],
-                u_axis: [1.0, 0.0, 0.0],
-                v_axis: [0.0, 1.0, 0.0],
-            },
+            surface: Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] },
             domain: [[0.0, 10.0], [-10.0, 0.0]],
             along: false,
         };
         let edge = |strength: f64| BoundaryCurve::Edges {
-            pieces: vec![edge(
-                line([0.0; 3], [10.0, 0.0, 0.0]),
-                [0.0, 1.0],
-                Some(plane.clone()),
-            )],
+            pieces: vec![edge(line([0.0; 3], [10.0, 0.0, 0.0]), [0.0, 1.0], Some(plane.clone()))],
             continuity: Continuity::G1,
             strength,
         };
@@ -516,19 +391,10 @@ mod tests {
             let s = boundary_surface(&[edge(sigma), far()], &[], 0.01, 1e-4).unwrap();
             let mid = grid(&s, 2)[4];
             let want = sigma * 125.0_f64.sqrt() / 4.0 + 2.5;
-            assert!(
-                (mid.y - want).abs() < 1e-9 && (mid.z - 1.25).abs() < 1e-9,
-                "σ = {sigma}: {mid:?}, want y = {want}"
-            );
+            assert!((mid.y - want).abs() < 1e-9 && (mid.z - 1.25).abs() < 1e-9, "σ = {sigma}: {mid:?}, want y = {want}");
         }
         let r = boundary_surface(&[edge(5.0), far()], &[], 0.01, 1e-4);
-        assert_eq!(
-            r,
-            Err(Error::Boundary(NetworkSurfaceRefusal::StrengthOutOfRange {
-                curve: U0,
-                strength: 5.0
-            }))
-        );
+        assert_eq!(r, Err(Error::Boundary(NetworkSurfaceRefusal::StrengthOutOfRange { curve: U0, strength: 5.0 })));
     }
 
     /// An edge whose curve is a traced intersection (the line where z = 0 and x = y meet,
@@ -539,21 +405,10 @@ mod tests {
         let h = std::f64::consts::FRAC_1_SQRT_2;
         let traced = Curve::SurfaceIntersection {
             surfaces: [
-                Box::new(Surface::Plane {
-                    origin: [0.0; 3],
-                    u_axis: [1.0, 0.0, 0.0],
-                    v_axis: [0.0, 1.0, 0.0],
-                }),
-                Box::new(Surface::Plane {
-                    origin: [0.0; 3],
-                    u_axis: [h, h, 0.0],
-                    v_axis: [0.0, 0.0, 1.0],
-                }),
+                Box::new(Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] }),
+                Box::new(Surface::Plane { origin: [0.0; 3], u_axis: [h, h, 0.0], v_axis: [0.0, 0.0, 1.0] }),
             ],
-            leader: Box::new(Curve::Spline {
-                knots: vec![0.0, 0.0, 1.0, 1.0],
-                points: vec![[0.0, 0.001, 0.0], [10.0, 10.001, 0.0]],
-            }),
+            leader: Box::new(Curve::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![[0.0, 0.001, 0.0], [10.0, 10.001, 0.0]] }),
             tolerance: 1e-6,
         };
         let s = boundary_surface(
@@ -580,66 +435,22 @@ mod tests {
         let far = || points([0.0, 10.0, 5.0], [10.0, 10.0, 5.0]);
         let source = |problem| Err(Error::BoundarySource { curve: U0, problem });
         for interval in [[f64::NAN, 1.0], [0.0, f64::NAN]] {
-            let nan = edges(
-                vec![edge(line([0.0; 3], [10.0, 0.0, 0.0]), interval, None)],
-                Continuity::G0,
-            );
-            assert_eq!(
-                boundary_surface(&[nan, far()], &[], 0.01, 1e-4),
-                source(SourceRefusal::NotEvaluated)
-            );
+            let nan = edges(vec![edge(line([0.0; 3], [10.0, 0.0, 0.0]), interval, None)], Continuity::G0);
+            assert_eq!(boundary_surface(&[nan, far()], &[], 0.01, 1e-4), source(SourceRefusal::NotEvaluated));
         }
         // a spline with two knots too few for its points
-        let bad = Curve::Spline {
-            knots: vec![0.0, 0.0, 1.0, 1.0],
-            points: vec![[0.0; 3], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
-        };
-        let r = boundary_surface(
-            &[
-                edges(vec![edge(bad, [0.0, 1.0], None)], Continuity::G0),
-                far(),
-            ],
-            &[],
-            0.01,
-            1e-4,
-        );
-        assert!(
-            matches!(
-                r,
-                Err(Error::BoundarySource {
-                    curve: U0,
-                    problem: SourceRefusal::Refused(_)
-                })
-            ),
-            "{r:?}"
-        );
+        let bad = Curve::Spline { knots: vec![0.0, 0.0, 1.0, 1.0], points: vec![[0.0; 3], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]] };
+        let r = boundary_surface(&[edges(vec![edge(bad, [0.0, 1.0], None)], Continuity::G0), far()], &[], 0.01, 1e-4);
+        assert!(matches!(r, Err(Error::BoundarySource { curve: U0, problem: SourceRefusal::Refused(_) })), "{r:?}");
         // a plane whose axes are not square: read as its bilinear spline (the same plane), the
         // edge's face no longer refused, so the surface builds
         let skew = Beside {
-            surface: Surface::Plane {
-                origin: [0.0; 3],
-                u_axis: [1.0, 0.0, 0.0],
-                v_axis: [1.0, 1.0, 0.0],
-            },
+            surface: Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [1.0, 1.0, 0.0] },
             domain: [[0.0, 10.0], [-10.0, 0.0]],
             along: false,
         };
-        let r = boundary_surface(
-            &[
-                edges(
-                    vec![edge(
-                        line([0.0; 3], [10.0, 0.0, 0.0]),
-                        [0.0, 1.0],
-                        Some(skew),
-                    )],
-                    Continuity::G1,
-                ),
-                far(),
-            ],
-            &[],
-            0.01,
-            1e-4,
-        );
+        let r =
+            boundary_surface(&[edges(vec![edge(line([0.0; 3], [10.0, 0.0, 0.0]), [0.0, 1.0], Some(skew))], Continuity::G1), far()], &[], 0.01, 1e-4);
         assert!(r.is_ok(), "{r:?}");
         let n = sources::MAX_CHAIN_CURVES + 1;
         let step = 10.0 / n as f64;

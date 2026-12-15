@@ -248,18 +248,12 @@ impl DevelopFailure {
             | Self::CurvatureNotZero { .. }
             | Self::Crease { .. }
             | Self::SegmentCrossesLoop { .. } => ErrorKind::InvalidInput,
-            Self::NeutralRadius { .. }
-            | Self::PastApex { .. }
-            | Self::BehindApex { .. }
-            | Self::OffSurface { .. }
-            | Self::PastFocal { .. } => ErrorKind::OutsideDomain,
-            Self::DegenerateAxes | Self::AtApex | Self::EdgeNoLength | Self::Singular { .. } => {
-                ErrorKind::Degenerate
+            Self::NeutralRadius { .. } | Self::PastApex { .. } | Self::BehindApex { .. } | Self::OffSurface { .. } | Self::PastFocal { .. } => {
+                ErrorKind::OutsideDomain
             }
+            Self::DegenerateAxes | Self::AtApex | Self::EdgeNoLength | Self::Singular { .. } => ErrorKind::Degenerate,
             Self::KnotLine { .. } => ErrorKind::Unsupported,
-            Self::NotCertified { .. }
-            | Self::NoCertifiedInverse { .. }
-            | Self::NoCertifiedReach { .. } => ErrorKind::NotConverged,
+            Self::NotCertified { .. } | Self::NoCertifiedInverse { .. } | Self::NoCertifiedReach { .. } => ErrorKind::NotConverged,
         }
     }
 }
@@ -267,35 +261,16 @@ impl DevelopFailure {
 impl core::fmt::Display for DevelopFailure {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            Self::NotDevelopable { curvature } => write!(
-                f,
-                "the surface does not lie flat: its Gaussian curvature is {curvature}, not 0"
-            ),
-            Self::NotExactClass => f.write_str(
-                "the surface is not a plane, right circular cylinder or right circular cone",
-            ),
-            Self::NoExactImage => {
-                f.write_str("the curve's image in the flat is neither a line nor a circular arc")
-            }
+            Self::NotDevelopable { curvature } => write!(f, "the surface does not lie flat: its Gaussian curvature is {curvature}, not 0"),
+            Self::NotExactClass => f.write_str("the surface is not a plane, right circular cylinder or right circular cone"),
+            Self::NoExactImage => f.write_str("the curve's image in the flat is neither a line nor a circular arc"),
             Self::Radius { radius } => write!(f, "the cylinder's radius {radius} is not above 0"),
-            Self::HalfAngle { half_angle } => write!(
-                f,
-                "the cone's half angle {half_angle} is not between 0 and a quarter turn"
-            ),
+            Self::HalfAngle { half_angle } => write!(f, "the cone's half angle {half_angle} is not between 0 and a quarter turn"),
             Self::DegenerateAxes => f.write_str("the plane's axes span no area"),
             Self::FrameNotOrthonormal => f.write_str("the surface's frame is not orthonormal"),
-            Self::NeutralRadius { radius } => write!(
-                f,
-                "the depth takes the neutral cylinder to radius {radius}, not above 0"
-            ),
-            Self::PastApex { radius } => write!(
-                f,
-                "the point lies past the neutral cone's apex: its radius there is {radius}"
-            ),
-            Self::BehindApex { radius } => write!(
-                f,
-                "the point lies behind the cone's apex: its radius there is {radius}"
-            ),
+            Self::NeutralRadius { radius } => write!(f, "the depth takes the neutral cylinder to radius {radius}, not above 0"),
+            Self::PastApex { radius } => write!(f, "the point lies past the neutral cone's apex: its radius there is {radius}"),
+            Self::BehindApex { radius } => write!(f, "the point lies behind the cone's apex: its radius there is {radius}"),
             Self::AtApex => f.write_str("the point is the cone's apex, which has no angle"),
             Self::EdgeNoLength => f.write_str("the edge to lay onto another has no length"),
             Self::EdgesDiffer { from, to, allowed } => write!(
@@ -303,10 +278,7 @@ impl core::fmt::Display for DevelopFailure {
                 "the edge of length {from} cannot be laid onto the one of length {to}: they may \
                  differ by {allowed}"
             ),
-            Self::ImagesApart { gap, allowed } => write!(
-                f,
-                "two images of one edge lie {gap} apart where their faces are laid, past {allowed}"
-            ),
+            Self::ImagesApart { gap, allowed } => write!(f, "two images of one edge lie {gap} apart where their faces are laid, past {allowed}"),
             Self::NotRuling { off, allowed } => write!(
                 f,
                 "the flat line is not a ruling: its far end lies {off} off the ruling through its \
@@ -320,66 +292,30 @@ impl core::fmt::Display for DevelopFailure {
                 "loop {index} does not close when laid flat: it ends {gap} from its start and \
                  heads {turn} off it"
             ),
-            Self::VertexGap {
-                loop_index,
-                edge,
-                gap,
-            } => write!(
-                f,
-                "loop {loop_index} does not join its edge {edge}: the gap {gap} is past the room of the join"
-            ),
-            Self::NoCertifiedInverse { bound, target } => write!(
-                f,
-                "the flat point's place on the surface is proved only within {bound}, not {target}"
-            ),
+            Self::VertexGap { loop_index, edge, gap } => {
+                write!(f, "loop {loop_index} does not join its edge {edge}: the gap {gap} is past the room of the join")
+            }
+            Self::NoCertifiedInverse { bound, target } => {
+                write!(f, "the flat point's place on the surface is proved only within {bound}, not {target}")
+            }
             Self::NotSpline => f.write_str("the surface or curve has no B-spline form to read"),
-            Self::CurvatureNotZero {
-                cell,
-                coefficient,
-                value,
-                bound,
-            } => write!(
+            Self::CurvatureNotZero { cell, coefficient, value, bound } => write!(
                 f,
                 "the surface does not lie flat on knot cell {cell:?}: the Gaussian curvature's \
                  coefficient {coefficient:?} is {value}, past its bound {bound}"
             ),
-            Self::Crease { direction, knot } => write!(
-                f,
-                "the surface creases along its {} knot line {knot}",
-                if *direction == 0 { "u" } else { "v" }
-            ),
-            Self::OffSurface { t: [a, b] } => write!(
-                f,
-                "the curve leaves the certified surface between {a} and {b}"
-            ),
-            Self::Singular { t: [a, b] } => write!(
-                f,
-                "the curve's speed or the surface's normal vanishes between {a} and {b}"
-            ),
-            Self::NoCertifiedReach { reach, delta } => write!(
-                f,
-                "the lift reaches {reach} in parameters, past the box's half width {delta}"
-            ),
-            Self::SegmentCrossesLoop { t: [a, b] } => write!(
-                f,
-                "a loop crosses the segment from the anchor between {a} and {b}"
-            ),
-            Self::PastFocal { t: [a, b] } => write!(
-                f,
-                "the depth passes the surface's centres of curvature between {a} and {b}"
-            ),
-            Self::KnotLine { t: [a, b] } => write!(
-                f,
-                "the curve runs on a knot line of the surface between {a} and {b}"
-            ),
-            Self::NotCertified {
-                t: [a, b],
-                bound,
-                target,
-            } => write!(
-                f,
-                "the developed curve is proved only within {bound} between {a} and {b}, not {target}"
-            ),
+            Self::Crease { direction, knot } => {
+                write!(f, "the surface creases along its {} knot line {knot}", if *direction == 0 { "u" } else { "v" })
+            }
+            Self::OffSurface { t: [a, b] } => write!(f, "the curve leaves the certified surface between {a} and {b}"),
+            Self::Singular { t: [a, b] } => write!(f, "the curve's speed or the surface's normal vanishes between {a} and {b}"),
+            Self::NoCertifiedReach { reach, delta } => write!(f, "the lift reaches {reach} in parameters, past the box's half width {delta}"),
+            Self::SegmentCrossesLoop { t: [a, b] } => write!(f, "a loop crosses the segment from the anchor between {a} and {b}"),
+            Self::PastFocal { t: [a, b] } => write!(f, "the depth passes the surface's centres of curvature between {a} and {b}"),
+            Self::KnotLine { t: [a, b] } => write!(f, "the curve runs on a knot line of the surface between {a} and {b}"),
+            Self::NotCertified { t: [a, b], bound, target } => {
+                write!(f, "the developed curve is proved only within {bound} between {a} and {b}, not {target}")
+            }
         }
     }
 }
@@ -417,16 +353,9 @@ mod tests {
         assert_eq!(e.kind(), ErrorKind::InvalidInput);
         let past = SolidError::develop("develop::test", DevelopFailure::PastApex { radius: -1.0 });
         assert_eq!(past.kind(), ErrorKind::OutsideDomain);
-        let differ = DevelopFailure::EdgesDiffer {
-            from: 1.0,
-            to: 2.0,
-            allowed: 0.0,
-        };
+        let differ = DevelopFailure::EdgesDiffer { from: 1.0, to: 2.0, allowed: 0.0 };
         assert_eq!(differ.kind(), ErrorKind::InvalidInput);
         assert_eq!(DevelopFailure::EdgeNoLength.kind(), ErrorKind::Degenerate);
-        assert_eq!(
-            DevelopFailure::BehindApex { radius: -1.0 }.kind(),
-            ErrorKind::OutsideDomain
-        );
+        assert_eq!(DevelopFailure::BehindApex { radius: -1.0 }.kind(), ErrorKind::OutsideDomain);
     }
 }

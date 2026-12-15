@@ -44,8 +44,7 @@ use super::{EntityRef, ErrorKind, Failure, Reason, SM_ERR, SM_ERR_NULL_POINTER};
 use crate::topology::{EdgeId, FaceId};
 
 /// What a [`SweepFailure::MergeOtherBodyConsumed`] says.
-pub(crate) const MERGE_OTHER_CONSUMED: &str =
-    "the merge's other body was consumed by an earlier union or merge";
+pub(crate) const MERGE_OTHER_CONSUMED: &str = "the merge's other body was consumed by an earlier union or merge";
 
 /// The sweep record both entities a stitch would merge already carry
 /// ([`SweepFailure::MergeOfTwoSweptEntities`]).
@@ -740,225 +739,106 @@ impl core::fmt::Display for SweepFailure {
             Self::BrepWithoutInfiniteRegion { brep } => {
                 write!(f, "{brep} has no infinite region")
             }
-            Self::UntaggedSilhouetteEdge { edge } => write!(
-                f,
-                "silhouette edge {} has no tag to copy: tagging a whole B-rep's silhouette is not supported",
-                edge.index()
-            ),
-            Self::FaceCopyByFullTurn => f.write_str(
-                "a rotation of a full turn copies no face: the face's image is the face itself",
-            ),
-            Self::UntaggedFace { face } => write!(
-                f,
-                "face {} has no tag to copy: tag the sweep's targets before a tagging sweep",
-                face.index()
-            ),
-            Self::UntaggedEdge { edge } => write!(
-                f,
-                "edge {} has no tag to copy: tag the sweep's targets before a tagging sweep",
-                edge.index()
-            ),
+            Self::UntaggedSilhouetteEdge { edge } => {
+                write!(f, "silhouette edge {} has no tag to copy: tagging a whole B-rep's silhouette is not supported", edge.index())
+            }
+            Self::FaceCopyByFullTurn => f.write_str("a rotation of a full turn copies no face: the face's image is the face itself"),
+            Self::UntaggedFace { face } => write!(f, "face {} has no tag to copy: tag the sweep's targets before a tagging sweep", face.index()),
+            Self::UntaggedEdge { edge } => write!(f, "edge {} has no tag to copy: tag the sweep's targets before a tagging sweep", edge.index()),
             Self::MergeOtherBodyConsumed => f.write_str(MERGE_OTHER_CONSUMED),
             Self::FaceAlreadySwept => f.write_str("the face was already swept"),
-            Self::FaceSweptIntoBody {
-                face,
-                depth,
-                tolerance,
-            } => write!(
+            Self::FaceSweptIntoBody { face, depth, tolerance } => write!(
                 f,
                 "face {} is swept into its own body, {depth:e} against its outward normal (more than {tolerance:e}), not into the infinite region",
                 face.index()
             ),
-            Self::EdgeSweptOntoBody {
-                edge,
-                outward,
-                tolerance,
-            } => write!(
+            Self::EdgeSweptOntoBody { edge, outward, tolerance } => write!(
                 f,
                 "edge {} is swept into its own body or along one of its faces, {outward:e} out of the body at most (within {tolerance:e}), not into the infinite region",
                 edge.index()
             ),
-            Self::FaceTurnedInItsPlane {
-                face,
-                drift,
-                tolerance,
-            } => write!(
+            Self::FaceTurnedInItsPlane { face, drift, tolerance } => write!(
                 f,
                 "face {} is turned in its own plane, at most {drift:e} out of it (within {tolerance:e}), and sweeps no volume",
                 face.index()
             ),
-            Self::SweepImageOfOtherKind {
-                image,
-                expected,
-                found,
-            } => write!(
-                f,
-                "the recorded same-dimension image {image} is {}, not {}",
-                found.with_article(),
-                expected.with_article()
-            ),
-            Self::SweepTooShort { moved, least } => write!(
-                f,
-                "the sweep moves an entity {moved:e}, less than the {least:e} its tolerance needs"
-            ),
-            Self::RotationPastFullTurn { degrees } => write!(
-                f,
-                "the repeated rotation turns {degrees} degrees, more than a full turn"
-            ),
-            Self::PointOnRotationAxis { distance, least } => write!(
-                f,
-                "the point is {distance:e} from the rotation axis, within {least:e} of it"
-            ),
+            Self::SweepImageOfOtherKind { image, expected, found } => {
+                write!(f, "the recorded same-dimension image {image} is {}, not {}", found.with_article(), expected.with_article())
+            }
+            Self::SweepTooShort { moved, least } => write!(f, "the sweep moves an entity {moved:e}, less than the {least:e} its tolerance needs"),
+            Self::RotationPastFullTurn { degrees } => write!(f, "the repeated rotation turns {degrees} degrees, more than a full turn"),
+            Self::PointOnRotationAxis { distance, least } => write!(f, "the point is {distance:e} from the rotation axis, within {least:e} of it"),
             Self::EdgeCrossesRotationAxis => f.write_str("the edge crosses the rotation axis"),
-            Self::EdgeEndsOffCurve {
-                distance,
-                tolerance,
-            } => write!(
-                f,
-                "the edge's vertex is {distance:e} from its curve's end, more than {tolerance:e}"
-            ),
-            Self::BaseCurveEndsCoincide => {
-                f.write_str("a face vertex is within tolerance of both ends of the base curve")
+            Self::EdgeEndsOffCurve { distance, tolerance } => {
+                write!(f, "the edge's vertex is {distance:e} from its curve's end, more than {tolerance:e}")
             }
-            Self::FaceVerticesCoincide => {
-                f.write_str("two face vertices are within tolerance of one end of the base curve")
-            }
+            Self::BaseCurveEndsCoincide => f.write_str("a face vertex is within tolerance of both ends of the base curve"),
+            Self::FaceVerticesCoincide => f.write_str("two face vertices are within tolerance of one end of the base curve"),
             Self::ProfileCurveNotThreeDimensional { dim } => {
                 write!(f, "a profile curve has {dim} coordinates, not three")
             }
-            Self::BaseGeometryBuildsNothing => {
-                f.write_str("the base sweep geometry builds no geometry")
-            }
-            Self::CurveWithoutBSplineForm { entity: None } => {
-                f.write_str("the curve has no B-spline form")
-            }
+            Self::BaseGeometryBuildsNothing => f.write_str("the base sweep geometry builds no geometry"),
+            Self::CurveWithoutBSplineForm { entity: None } => f.write_str("the curve has no B-spline form"),
             Self::CurveWithoutBSplineForm { entity: Some(e) } => {
                 write!(f, "the curve of {e} has no B-spline form")
             }
             Self::MergeOfTwoSweptEntities { record } => {
                 write!(f, "both entities to merge already have {record}")
             }
-            Self::NearlyPerpendicularLine { apart, eps } => write!(
-                f,
-                "the line's ends lie on points of the rotation axis {apart:e} apart, more than {eps:e}"
-            ),
-            Self::SweptBodyNotManifoldSolid => {
-                f.write_str("the swept body is not a closed manifold solid")
+            Self::NearlyPerpendicularLine { apart, eps } => {
+                write!(f, "the line's ends lie on points of the rotation axis {apart:e} apart, more than {eps:e}")
             }
-            Self::SweptSurfaceNormalsDisagree { dot } => write!(
-                f,
-                "the swept plane's and the revolution's normals have cosine {dot}, below 0.8 in size"
-            ),
-            Self::CurveTangentToSweep => {
-                f.write_str("the edge's curve is tangent to the translation somewhere")
+            Self::SweptBodyNotManifoldSolid => f.write_str("the swept body is not a closed manifold solid"),
+            Self::SweptSurfaceNormalsDisagree { dot } => {
+                write!(f, "the swept plane's and the revolution's normals have cosine {dot}, below 0.8 in size")
             }
-            Self::CylinderPieceNotOneFace { faces } => write!(
-                f,
-                "the cylinder piece a profile line sweeps built {faces} faces, not one"
-            ),
-            Self::SweptFaceWithoutBoundary => {
-                f.write_str("the surface the edge sweeps has no boundary curves")
-            }
-            Self::SweptWallNearlySingular => {
-                f.write_str("a swept wall is within tolerance of singular at its boundary")
-            }
-            Self::SweptEdgeCurveDropped => {
-                f.write_str("the face builder dropped the swept edge's own curve")
-            }
+            Self::CurveTangentToSweep => f.write_str("the edge's curve is tangent to the translation somewhere"),
+            Self::CylinderPieceNotOneFace { faces } => write!(f, "the cylinder piece a profile line sweeps built {faces} faces, not one"),
+            Self::SweptFaceWithoutBoundary => f.write_str("the surface the edge sweeps has no boundary curves"),
+            Self::SweptWallNearlySingular => f.write_str("a swept wall is within tolerance of singular at its boundary"),
+            Self::SweptEdgeCurveDropped => f.write_str("the face builder dropped the swept edge's own curve"),
             Self::RevolutionSweepsNoFace => f.write_str("the revolved curve sweeps no face"),
             Self::ProfileCurveStepFailed { step } => {
                 write!(f, "the profile curve's {step} failed")
             }
             Self::Defect { why } => write!(f, "{}: {why}", ErrorKind::StageFailed),
-            Self::RailPastStationCap {
-                asked,
-                reached,
-                wires,
-            } => write!(
-                f,
-                "a railed loft's guided edges were asked within {asked:e} of their rails; at {wires} wires the bound proved is {reached:e}"
-            ),
-            Self::LoftSectionsTooLarge {
-                first,
-                second,
-                largest,
-            } => write!(
+            Self::RailPastStationCap { asked, reached, wires } => {
+                write!(f, "a railed loft's guided edges were asked within {asked:e} of their rails; at {wires} wires the bound proved is {reached:e}")
+            }
+            Self::LoftSectionsTooLarge { first, second, largest } => write!(
                 f,
                 "loft sections of {first} and {second} segments are too large to pair; sections of equal counts up to {largest} segments pair"
             ),
-            Self::LoftConnectorOffSection { connector, section } => write!(
-                f,
-                "loft connector {connector} has no point on section {section}"
-            ),
+            Self::LoftConnectorOffSection { connector, section } => write!(f, "loft connector {connector} has no point on section {section}"),
             Self::LoftRailOffSection { rail, section } => {
                 write!(f, "loft rail {rail} has no point on section {section}")
             }
-            Self::LoftConnectorsCoincide {
-                first,
-                second,
-                section,
-            } => write!(
-                f,
-                "loft connectors {first} and {second} meet on section {section} but not on every section"
-            ),
-            Self::LoftConnectorsCross {
-                first,
-                second,
-                section,
-            } => write!(
-                f,
-                "loft connectors {first} and {second} cross: section {section} has them in another order than the first section"
-            ),
-            Self::LoftConnectorCrossesRail {
-                connector,
-                rail,
-                section,
-            } => write!(
-                f,
-                "loft connector {connector} crosses rail {rail}: section {section} has them in another order than the first section"
-            ),
-            Self::LoftRailsCross {
-                first,
-                second,
-                section,
-            } => write!(
-                f,
-                "loft rails {first} and {second} cross: section {section} has them in another order than the first section"
-            ),
-            Self::LoftConnectorsTooLarge {
-                first,
-                second,
-                most,
-            } => write!(
-                f,
-                "loft sections of {first} and {second} segments are too large for connectors (more than {most} cells to pair)"
-            ),
-            Self::LoftEndStrength { end, strength } => write!(
-                f,
-                "loft end {end}: the strength {strength} is not above 0 and below 3"
-            ),
-            Self::LoftEndAngle { end, angle } => write!(
-                f,
-                "loft end {end}: the angle {angle} rad is not within 85 degrees either way"
-            ),
-            Self::LoftEndAngleOffPlane { end } => write!(
-                f,
-                "loft end {end}: an angle needs a section that lies in a plane"
-            ),
-            Self::LoftEndTurnedFlat { end } => write!(
-                f,
-                "loft end {end}: the turned leaving direction lies in the section's plane or behind it"
-            ),
+            Self::LoftConnectorsCoincide { first, second, section } => {
+                write!(f, "loft connectors {first} and {second} meet on section {section} but not on every section")
+            }
+            Self::LoftConnectorsCross { first, second, section } => {
+                write!(f, "loft connectors {first} and {second} cross: section {section} has them in another order than the first section")
+            }
+            Self::LoftConnectorCrossesRail { connector, rail, section } => {
+                write!(f, "loft connector {connector} crosses rail {rail}: section {section} has them in another order than the first section")
+            }
+            Self::LoftRailsCross { first, second, section } => {
+                write!(f, "loft rails {first} and {second} cross: section {section} has them in another order than the first section")
+            }
+            Self::LoftConnectorsTooLarge { first, second, most } => {
+                write!(f, "loft sections of {first} and {second} segments are too large for connectors (more than {most} cells to pair)")
+            }
+            Self::LoftEndStrength { end, strength } => write!(f, "loft end {end}: the strength {strength} is not above 0 and below 3"),
+            Self::LoftEndAngle { end, angle } => write!(f, "loft end {end}: the angle {angle} rad is not within 85 degrees either way"),
+            Self::LoftEndAngleOffPlane { end } => write!(f, "loft end {end}: an angle needs a section that lies in a plane"),
+            Self::LoftEndTurnedFlat { end } => write!(f, "loft end {end}: the turned leaving direction lies in the section's plane or behind it"),
             Self::LoftEndFolds { first, last } => {
                 let ends = match (first, last) {
                     (true, true) => "both end sections",
                     (true, false) => "the first section",
                     (false, _) => "the last section",
                 };
-                write!(
-                    f,
-                    "the loft's walls are not proved free of folds with the angle and strength at {ends}: lower the strength or the angle"
-                )
+                write!(f, "the loft's walls are not proved free of folds with the angle and strength at {ends}: lower the strength or the angle")
             }
             Self::LoftWallsFold { section } => write!(
                 f,
@@ -973,26 +853,17 @@ impl core::fmt::Display for SweepFailure {
                 };
                 write!(f, "an angle at {ends} of a loft whose sections have holes")
             }
-            Self::LoftEndDegree { degree, sections } => write!(
-                f,
-                "an angle or strength at a loft end needs the cubic loft across its {sections} sections, not degree {degree}"
-            ),
-            Self::LoftChordEndSections { sections } => write!(
-                f,
-                "a loft whose ends leave toward their neighbouring sections needs two sections, not {sections}"
-            ),
-            Self::LoftChordEndNoStep { end } => write!(
-                f,
-                "loft end {end}: no parameter step between the end section and its neighbour"
-            ),
-            Self::LoftChordEndNotFinite { end } => write!(
-                f,
-                "loft end {end}: the step toward the neighbouring section is not a finite number"
-            ),
-            Self::LoftMatchTooLarge { segments, most } => write!(
-                f,
-                "matching loft sections would give a section {segments} segments, more than the {most} allowed"
-            ),
+            Self::LoftEndDegree { degree, sections } => {
+                write!(f, "an angle or strength at a loft end needs the cubic loft across its {sections} sections, not degree {degree}")
+            }
+            Self::LoftChordEndSections { sections } => {
+                write!(f, "a loft whose ends leave toward their neighbouring sections needs two sections, not {sections}")
+            }
+            Self::LoftChordEndNoStep { end } => write!(f, "loft end {end}: no parameter step between the end section and its neighbour"),
+            Self::LoftChordEndNotFinite { end } => write!(f, "loft end {end}: the step toward the neighbouring section is not a finite number"),
+            Self::LoftMatchTooLarge { segments, most } => {
+                write!(f, "matching loft sections would give a section {segments} segments, more than the {most} allowed")
+            }
             Self::AxisSideUndecided { pieces } => write!(
                 f,
                 "which side of the axis the profile reaches was not decided within the search's {pieces} Bézier pieces, so the sweep is refused rather than guessed"
@@ -1011,14 +882,8 @@ impl crate::SolidError {
     /// A sweep failure that answers with `status` in place of its cause's default (rule 1:
     /// the site's status is kept).
     #[must_use]
-    pub(crate) fn sweep_with_status(
-        operation: &'static str,
-        failure: SweepFailure,
-        status: i32,
-    ) -> Self {
-        Failure::new(operation, failure)
-            .with_status(status)
-            .into_error()
+    pub(crate) fn sweep_with_status(operation: &'static str, failure: SweepFailure, status: i32) -> Self {
+        Failure::new(operation, failure).with_status(status).into_error()
     }
 
     /// A reviewed sweep defect ([`SweepFailure::Defect`]) with status [`SM_ERR`].
@@ -1061,207 +926,47 @@ mod tests {
         use crate::topology::{BrepId, EdgeId, FaceId};
         let edge = EdgeId::from_index(3);
         let cases = [
+            (SweepFailure::NullTarget, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SweepFailure::NullProfileCurve, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SweepFailure::EdgeWithoutCurve { edge }, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SweepFailure::FaceWithoutSurface { face: FaceId::from_index(2) }, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SweepFailure::BrepWithoutInfiniteRegion { brep: EntityRef::Brep(BrepId::from_index(1)) }, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SweepFailure::UntaggedSilhouetteEdge { edge }, SM_ERR_NULL_POINTER, ErrorKind::Unsupported),
+            (SweepFailure::FaceCopyByFullTurn, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SweepFailure::UntaggedFace { face: FaceId::from_index(2) }, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SweepFailure::UntaggedEdge { edge }, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SweepFailure::MergeOtherBodyConsumed, SM_ERR_NULL_POINTER, ErrorKind::InvalidInput),
+            (SweepFailure::FaceAlreadySwept, SM_ERR, ErrorKind::InvalidInput),
             (
-                SweepFailure::NullTarget,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::NullProfileCurve,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::EdgeWithoutCurve { edge },
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::FaceWithoutSurface {
-                    face: FaceId::from_index(2),
-                },
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::BrepWithoutInfiniteRegion {
-                    brep: EntityRef::Brep(BrepId::from_index(1)),
-                },
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::UntaggedSilhouetteEdge { edge },
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SweepFailure::FaceCopyByFullTurn,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::UntaggedFace {
-                    face: FaceId::from_index(2),
-                },
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::UntaggedEdge { edge },
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::MergeOtherBodyConsumed,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::FaceAlreadySwept,
+                SweepFailure::SweepImageOfOtherKind { image: EntityRef::Edge(edge), expected: SweptKind::Vertex, found: SweptKind::Edge },
                 SM_ERR,
                 ErrorKind::InvalidInput,
             ),
-            (
-                SweepFailure::SweepImageOfOtherKind {
-                    image: EntityRef::Edge(edge),
-                    expected: SweptKind::Vertex,
-                    found: SweptKind::Edge,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::SweepTooShort {
-                    moved: 1e-7,
-                    least: 2e-6,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::RotationPastFullTurn { degrees: 450.0 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::PointOnRotationAxis {
-                    distance: 0.0,
-                    least: 1e-12,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::EdgeCrossesRotationAxis,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::EdgeEndsOffCurve {
-                    distance: 1e-3,
-                    tolerance: 1e-6,
-                },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::BaseCurveEndsCoincide,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::FaceVerticesCoincide,
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::ProfileCurveNotThreeDimensional { dim: 2 },
-                SM_ERR,
-                ErrorKind::InvalidInput,
-            ),
-            (
-                SweepFailure::BaseGeometryBuildsNothing,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SweepFailure::CurveWithoutBSplineForm {
-                    entity: Some(EntityRef::Edge(edge)),
-                },
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SweepFailure::MergeOfTwoSweptEntities {
-                    record: SweepRecord::SweptImage,
-                },
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SweepFailure::NearlyPerpendicularLine {
-                    apart: 1e-3,
-                    eps: 1e-6,
-                },
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SweepFailure::SweptBodyNotManifoldSolid,
-                SM_ERR,
-                ErrorKind::Unsupported,
-            ),
-            (
-                SweepFailure::SweptSurfaceNormalsDisagree { dot: 0.5 },
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SweepFailure::CurveTangentToSweep,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SweepFailure::CylinderPieceNotOneFace { faces: 0 },
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SweepFailure::SweptFaceWithoutBoundary,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SweepFailure::SweptWallNearlySingular,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SweepFailure::SweptEdgeCurveDropped,
-                SM_ERR_NULL_POINTER,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SweepFailure::RevolutionSweepsNoFace,
-                SM_ERR,
-                ErrorKind::Degenerate,
-            ),
-            (
-                SweepFailure::ProfileCurveStepFailed {
-                    step: ProfileCurveStep::Nurbs,
-                },
-                SM_ERR,
-                ErrorKind::Failed,
-            ),
+            (SweepFailure::SweepTooShort { moved: 1e-7, least: 2e-6 }, SM_ERR, ErrorKind::InvalidInput),
+            (SweepFailure::RotationPastFullTurn { degrees: 450.0 }, SM_ERR, ErrorKind::InvalidInput),
+            (SweepFailure::PointOnRotationAxis { distance: 0.0, least: 1e-12 }, SM_ERR, ErrorKind::InvalidInput),
+            (SweepFailure::EdgeCrossesRotationAxis, SM_ERR, ErrorKind::InvalidInput),
+            (SweepFailure::EdgeEndsOffCurve { distance: 1e-3, tolerance: 1e-6 }, SM_ERR, ErrorKind::InvalidInput),
+            (SweepFailure::BaseCurveEndsCoincide, SM_ERR, ErrorKind::InvalidInput),
+            (SweepFailure::FaceVerticesCoincide, SM_ERR, ErrorKind::InvalidInput),
+            (SweepFailure::ProfileCurveNotThreeDimensional { dim: 2 }, SM_ERR, ErrorKind::InvalidInput),
+            (SweepFailure::BaseGeometryBuildsNothing, SM_ERR, ErrorKind::Unsupported),
+            (SweepFailure::CurveWithoutBSplineForm { entity: Some(EntityRef::Edge(edge)) }, SM_ERR, ErrorKind::Unsupported),
+            (SweepFailure::MergeOfTwoSweptEntities { record: SweepRecord::SweptImage }, SM_ERR, ErrorKind::Unsupported),
+            (SweepFailure::NearlyPerpendicularLine { apart: 1e-3, eps: 1e-6 }, SM_ERR, ErrorKind::Unsupported),
+            (SweepFailure::SweptBodyNotManifoldSolid, SM_ERR, ErrorKind::Unsupported),
+            (SweepFailure::SweptSurfaceNormalsDisagree { dot: 0.5 }, SM_ERR, ErrorKind::Degenerate),
+            (SweepFailure::CurveTangentToSweep, SM_ERR, ErrorKind::Degenerate),
+            (SweepFailure::CylinderPieceNotOneFace { faces: 0 }, SM_ERR, ErrorKind::Degenerate),
+            (SweepFailure::SweptFaceWithoutBoundary, SM_ERR, ErrorKind::Degenerate),
+            (SweepFailure::SweptWallNearlySingular, SM_ERR, ErrorKind::Degenerate),
+            (SweepFailure::SweptEdgeCurveDropped, SM_ERR_NULL_POINTER, ErrorKind::Degenerate),
+            (SweepFailure::RevolutionSweepsNoFace, SM_ERR, ErrorKind::Degenerate),
+            (SweepFailure::ProfileCurveStepFailed { step: ProfileCurveStep::Nurbs }, SM_ERR, ErrorKind::Failed),
         ];
         for (failure, code, kind) in cases {
             let typed = SolidError::sweep("sweep::op", failure);
-            let before = SolidError::Upstream {
-                operation: "sweep::op",
-                code,
-                entity: None,
-            };
+            let before = SolidError::Upstream { operation: "sweep::op", code, entity: None };
             assert_eq!(typed.sm_status(), before.sm_status(), "{failure:?}");
             assert_eq!(typed.upstream_status(), Some(code), "{failure:?}");
             assert_eq!(super::super::upstream_status(&typed), Some(code));
@@ -1270,31 +975,17 @@ mod tests {
             assert_eq!(typed.operation(), before.operation(), "{failure:?}");
             assert!(!typed.is_port_failure(), "{failure:?}");
             assert_eq!(typed.entity(), before.entity(), "{failure:?}");
-            assert_eq!(
-                typed.is_unported_or_cancelled(),
-                before.is_unported_or_cancelled(),
-                "{failure:?}"
-            );
+            assert_eq!(typed.is_unported_or_cancelled(), before.is_unported_or_cancelled(), "{failure:?}");
             assert_eq!(typed.is_status_answer(), before.is_status_answer());
             assert!(failure.replaces_upstream_status(), "{failure:?}");
             assert_eq!(typed.sweep_failure(), Some(&failure));
         }
         // a site whose status is not its cause's default keeps it
-        let kept = SolidError::sweep_with_status(
-            "sweep::op",
-            SweepFailure::EdgeWithoutCurve { edge },
-            SM_ERR,
-        );
+        let kept = SolidError::sweep_with_status("sweep::op", SweepFailure::EdgeWithoutCurve { edge }, SM_ERR);
         assert_eq!(kept.upstream_status(), Some(SM_ERR));
         assert_eq!(kept.kind(), ErrorKind::InvalidInput);
-        assert_eq!(
-            SolidError::sweep("sweep::op", SweepFailure::EdgeWithoutCurve { edge }).to_string(),
-            "sweep::op: edge 3 has no curve"
-        );
-        assert_eq!(
-            SolidError::sweep("sweep::op", SweepFailure::FaceAlreadySwept).to_string(),
-            "sweep::op: the face was already swept"
-        );
+        assert_eq!(SolidError::sweep("sweep::op", SweepFailure::EdgeWithoutCurve { edge }).to_string(), "sweep::op: edge 3 has no curve");
+        assert_eq!(SolidError::sweep("sweep::op", SweepFailure::FaceAlreadySwept).to_string(), "sweep::op: the face was already swept");
         assert_eq!(SolidError::sm_err("sweep::op").sweep_failure(), None);
     }
 
@@ -1302,11 +993,7 @@ mod tests {
     /// `SM_ERR`, class `invalid_input`, and no upstream status (upstream returns success).
     #[test]
     fn a_face_swept_into_its_body_is_solidcores_own_refusal() {
-        let into = SweepFailure::FaceSweptIntoBody {
-            face: FaceId::from_index(0),
-            depth: 5.0,
-            tolerance: 1e-6,
-        };
+        let into = SweepFailure::FaceSweptIntoBody { face: FaceId::from_index(0), depth: 5.0, tolerance: 1e-6 };
         let e = SolidError::sweep("sweep::op", into);
         assert_eq!(e.sm_status(), Some(SM_ERR));
         assert_eq!(e.kind(), ErrorKind::InvalidInput);
@@ -1346,14 +1033,8 @@ mod tests {
                 SweepFailure::LoftChordEndSections { sections: 1 },
                 "a loft whose ends leave toward their neighbouring sections needs two sections, not 1",
             ),
-            (
-                SweepFailure::LoftChordEndNoStep { end: 0 },
-                "loft end 0: no parameter step between the end section and its neighbour",
-            ),
-            (
-                SweepFailure::LoftChordEndNotFinite { end: 1 },
-                "loft end 1: the step toward the neighbouring section is not a finite number",
-            ),
+            (SweepFailure::LoftChordEndNoStep { end: 0 }, "loft end 0: no parameter step between the end section and its neighbour"),
+            (SweepFailure::LoftChordEndNotFinite { end: 1 }, "loft end 1: the step toward the neighbouring section is not a finite number"),
         ];
         for (failure, says) in cases {
             let e = SolidError::sweep("sweep::op", failure);
@@ -1371,11 +1052,7 @@ mod tests {
     /// replaced none).
     #[test]
     fn a_railed_loft_refusal_reports_as_before() {
-        let cap = SweepFailure::RailPastStationCap {
-            asked: 1e-6,
-            reached: 1e-3,
-            wires: 64,
-        };
+        let cap = SweepFailure::RailPastStationCap { asked: 1e-6, reached: 1e-3, wires: 64 };
         let e = SolidError::sweep("sweep::loft_rails", cap);
         assert_eq!(e.sm_status(), Some(SM_ERR));
         assert_eq!(e.kind(), ErrorKind::NotWithinTolerance);
@@ -1398,8 +1075,7 @@ mod tests {
     /// and says why.
     #[test]
     fn a_reviewed_defect_is_class_127_with_its_reason() {
-        let why =
-            "the swept edge the sweep just made has no curve, which the sweep always gives it";
+        let why = "the swept edge the sweep just made has no curve, which the sweep always gives it";
         let defect = SweepFailure::Defect { why };
         let op = "sweep::op";
         super::super::tests::assert_defect(
@@ -1427,7 +1103,7 @@ mod tests {
     /// `docs/failure-codes-and-reproduction.md` §6).
     #[test]
     fn the_sweep_phrase_cause_sites_only_shrink() {
-        use super::super::site_scan::{assert_pinned, crate_sites, Builder, Scan, Wrappers};
+        use super::super::site_scan::{Builder, Scan, Wrappers, assert_pinned, crate_sites};
         const PHRASES: Scan = Scan {
             builders: &[
                 Builder::Variant("SweepFailure", "Failed"),

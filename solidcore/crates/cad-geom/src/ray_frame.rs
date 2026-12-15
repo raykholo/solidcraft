@@ -43,33 +43,19 @@ impl RayFrame {
         if dz < 0.0 {
             std::mem::swap(&mut kx, &mut ky);
         }
-        Some(Self {
-            o,
-            kx,
-            ky,
-            kz,
-            s: [comp(dir, kx) / dz, comp(dir, ky) / dz, 1.0 / dz],
-        })
+        Some(Self { o, kx, ky, kz, s: [comp(dir, kx) / dz, comp(dir, ky) / dz, 1.0 / dz] })
     }
 
     /// A vertex in the ray's frame: (x, y) across the ray, z scaled along it.
     fn frame(&self, p: [f64; 3]) -> (f64, f64, f64) {
         let q = crate::vector::sub(p, self.o);
         let z = comp(q, self.kz);
-        (
-            comp(q, self.kx) - self.s[0] * z,
-            comp(q, self.ky) - self.s[1] * z,
-            self.s[2] * z,
-        )
+        (comp(q, self.kx) - self.s[0] * z, comp(q, self.ky) - self.s[1] * z, self.s[2] * z)
     }
 
     /// The distance along the ray to triangle `[pa, pb, pc]` (`None`: missed, or not in front).
     pub fn hit<P: Into<[f64; 3]>>(&self, [pa, pb, pc]: [P; 3]) -> Option<f64> {
-        let ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) = (
-            self.frame(pa.into()),
-            self.frame(pb.into()),
-            self.frame(pc.into()),
-        );
+        let ((ax, ay, az), (bx, by, bz), (cx, cy, cz)) = (self.frame(pa.into()), self.frame(pb.into()), self.frame(pc.into()));
         let u = cx * by - cy * bx;
         let v = ax * cy - ay * cx;
         let w = bx * ay - by * ax;
@@ -85,14 +71,8 @@ impl RayFrame {
     }
 
     /// The foremost hit in buffer order, ignoring absent triangles. The first wins a tie.
-    pub fn nearest<P: Into<[f64; 3]>>(
-        &self,
-        triangles: impl Iterator<Item = Option<[P; 3]>>,
-    ) -> Option<(f64, usize)> {
-        triangles
-            .enumerate()
-            .filter_map(|(i, triangle)| Some((self.hit(triangle?)?, i)))
-            .min_by(|a, b| a.0.total_cmp(&b.0))
+    pub fn nearest<P: Into<[f64; 3]>>(&self, triangles: impl Iterator<Item = Option<[P; 3]>>) -> Option<(f64, usize)> {
+        triangles.enumerate().filter_map(|(i, triangle)| Some((self.hit(triangle?)?, i))).min_by(|a, b| a.0.total_cmp(&b.0))
     }
 }
 
@@ -107,10 +87,7 @@ mod tests {
         assert_eq!(frame.hit(triangle), Some(4.0));
         let beside = triangle.map(|[x, y, z]| [x + 2.0, y, z]);
         assert_eq!(frame.hit(beside), None);
-        assert_eq!(
-            frame.nearest([None, Some(beside), Some(triangle)].into_iter()),
-            Some((4.0, 2))
-        );
+        assert_eq!(frame.nearest([None, Some(beside), Some(triangle)].into_iter()), Some((4.0, 2)));
     }
 
     #[test]

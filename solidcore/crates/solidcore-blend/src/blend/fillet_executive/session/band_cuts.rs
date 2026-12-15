@@ -27,29 +27,27 @@
 
 // the fork's NaN-safe tests (`!(a > b)`) are kept as written
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
-use crate::blend::fillet_executive::session::ball_regular::{
-    ball_law, ball_section_at, ball_section_from, rolls_a_ball, set_ball_radius,
-};
 use crate::blend::fillet_executive::session::SolverObject;
+use crate::blend::fillet_executive::session::ball_regular::{ball_law, ball_section_at, ball_section_from, rolls_a_ball, set_ball_radius};
 use crate::blend::fillet_solver::p1::{FilletSurfaceGeneratorType, SeamDomain};
 use crate::curve::curve::{Curve, CurveKind};
-use crate::curve::ellipse::p2::EllipseOptions;
 use crate::curve::ellipse::Ellipse;
+use crate::curve::ellipse::p2::EllipseOptions;
 use crate::curve::line::Line;
-use crate::error::blend::BlendFailure;
 use crate::error::EntityRef;
-use crate::error::{Failure, Result, SolidError, SM_ERR_NULL_POINTER};
+use crate::error::blend::BlendFailure;
+use crate::error::{Failure, Result, SM_ERR_NULL_POINTER, SolidError};
 use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::extent3d::Extent3d;
 use crate::geom::solution_array::{ObjectKind, SolutionObject, SolutionType};
-use crate::geom::tol::{brep_zone_tol_3d, SmallTopoType};
+use crate::geom::tol::{SmallTopoType, brep_zone_tol_3d};
 use crate::intersect::point_class::{PointClassType, PointClassification};
 use crate::intersect::surface_intersector::p1::{SrfIndex, TsectPnt};
 use crate::kernel::Kernel;
 use crate::math::det;
-use crate::math::{rad_to_deg, Point2, Point3, Vec3, EFF_ZERO};
+use crate::math::{EFF_ZERO, Point2, Point3, Vec3, rad_to_deg};
 use crate::nurbs::b_spline_curve::BoundingBoxRequest;
 use crate::query::brep::BrepQuery;
 use crate::surface::plane::p1::Plane;
@@ -57,7 +55,7 @@ use crate::surface::surface::{Surface, SurfaceKind};
 use crate::topology::brep_cache::CacheObject;
 use crate::topology::edge;
 use crate::topology::edgeuse::p1 as eu;
-use crate::topology::{face, vertex, Brep, EdgeuseId, FaceId, VertexId};
+use crate::topology::{Brep, EdgeuseId, FaceId, VertexId, face, vertex};
 use std::collections::{BTreeMap, BTreeSet};
 
 const OP: &str = "blend::fillet_executive::session::band_cuts";
@@ -65,20 +63,14 @@ const OP: &str = "blend::fillet_executive::session::band_cuts";
 /// A reviewed defect for something the band cut reads that the kernel built and should be
 /// there, `why` saying why (status `SM_ERR_NULL_POINTER`, the fork's `NER`).
 fn null_defect(why: &'static str) -> SolidError {
-    Failure::new(OP, BlendFailure::Defect { why })
-        .with_status(SM_ERR_NULL_POINTER)
-        .into_error()
+    Failure::new(OP, BlendFailure::Defect { why }).with_status(SM_ERR_NULL_POINTER).into_error()
 }
 
 /// The solver's first edge use, `edgeuse`, has no edge. The caller passes both the body and
 /// the solver (whose edge uses are public), so this is the caller's input:
 /// [`BlendFailure::EdgeUseWithoutEdge`] at the edge use, status `SM_ERR_NULL_POINTER`.
 fn edge_use_without_edge(edgeuse: EdgeuseId) -> SolidError {
-    SolidError::blend_at(
-        OP,
-        BlendFailure::EdgeUseWithoutEdge,
-        EntityRef::Edgeuse(edgeuse),
-    )
+    SolidError::blend_at(OP, BlendFailure::EdgeUseWithoutEdge, EntityRef::Edgeuse(edgeuse))
 }
 
 /// Why a ball section's solver has both offset surfaces: the section was found on them
@@ -88,9 +80,7 @@ const BALL_OFFSETS: &str = "a ball section's solver has no offset surface on a s
 
 /// The curve of `edge`, the filleted edge of the caller's body.
 fn filleted_edge_curve(target: &Brep, edge: crate::topology::EdgeId) -> Result<Curve> {
-    edge::evaluation_curve(target, edge)?.ok_or_else(|| {
-        SolidError::blend_at(OP, BlendFailure::EdgeWithoutCurve, EntityRef::Edge(edge))
-    })
+    edge::evaluation_curve(target, edge)?.ok_or_else(|| SolidError::blend_at(OP, BlendFailure::EdgeWithoutCurve, EntityRef::Edge(edge)))
 }
 
 /// `lSteps`: the sections along the edge.
@@ -101,11 +91,7 @@ const BISECTIONS: usize = 40;
 
 /// `smos_Max` of two doubles.
 fn smos_max(a: f64, b: f64) -> f64 {
-    if a > b {
-        a
-    } else {
-        b
-    }
+    if a > b { a } else { b }
 }
 
 /// Where a convex blend would cut the part ([`band_cuts_the_part`]): the largest ball
@@ -155,13 +141,7 @@ pub(crate) struct BandCutCache {
 /// What a section at a solver's own radius is solved from: the solver's edge use and its two
 /// offset surfaces (their keys: a rolled rail's new surface has a new one), the edge's `t`,
 /// the radius and the guess's contacts, as bits.
-type SectionInputs = (
-    Option<EdgeuseId>,
-    [Option<u64>; 2],
-    u64,
-    u64,
-    Option<[u64; 4]>,
-);
+type SectionInputs = (Option<EdgeuseId>, [Option<u64>; 2], u64, u64, Option<[u64; 4]>);
 
 impl BandCutCache {
     fn new(k: &Kernel, body: &mut Brep) -> Result<Self> {
@@ -175,24 +155,10 @@ impl BandCutCache {
             let interval = edge::interval(body, e)?;
             let natural_interval = curve.natural_interval();
             let bbox = curve
-                .calculate_bounding_box(
-                    k,
-                    &interval,
-                    BoundingBoxRequest {
-                        normal: true,
-                        pseudo: false,
-                        polar: false,
-                    },
-                    false,
-                )
+                .calculate_bounding_box(k, &interval, BoundingBoxRequest { normal: true, pseudo: false, polar: false }, false)
                 .ok()
                 .and_then(|b| b.normal);
-            edges.push(CachedEdge {
-                curve,
-                natural_interval,
-                interval,
-                bbox,
-            });
+            edges.push(CachedEdge { curve, natural_interval, interval, bbox });
         }
         let mut faces = Vec::new();
         for f in crate::topology::brep::p1::faces(body, None)? {
@@ -203,21 +169,10 @@ impl BandCutCache {
             let surface = surface.clone_for_evaluation()?;
             let domain = surface.natural_uv_domain_with_nurb(k)?;
             let bbox = crate::query::face::p1::calculate_bounding_box(k, &mut *body, f, false).ok();
-            faces.push(CachedFace {
-                id: f,
-                surface,
-                domain,
-                bbox,
-            });
+            faces.push(CachedFace { id: f, surface, domain, bbox });
         }
         let query = BrepQuery::of_brep(body);
-        Ok(Self {
-            edges,
-            faces,
-            unseen,
-            query,
-            sections: BTreeMap::new(),
-        })
+        Ok(Self { edges, faces, unseen, query, sections: BTreeMap::new() })
     }
 }
 
@@ -257,19 +212,9 @@ impl SolutionObject for Operand {
 /// `sm_EdgesCrossingPlane`: the points where `body`'s edges cross the plane through
 /// `origin` square to the unit `normal`, each edge's curve intersected with the plane; an
 /// edge lying in the plane gives its ends there.
-fn edges_crossing_plane(
-    k: &Kernel,
-    body: &Brep,
-    cache: &BandCutCache,
-    origin: Point3,
-    normal: Vec3,
-) -> Result<Vec<Point3>> {
+fn edges_crossing_plane(k: &Kernel, body: &Brep, cache: &BandCutCache, origin: Point3, normal: Vec3) -> Result<Vec<Point3>> {
     let mut crossings = Vec::new();
-    let x = if normal.x.abs() < 0.9 {
-        Vec3::new(1.0, 0.0, 0.0).cross(normal)
-    } else {
-        Vec3::new(0.0, 1.0, 0.0).cross(normal)
-    };
+    let x = if normal.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0).cross(normal) } else { Vec3::new(0.0, 1.0, 0.0).cross(normal) };
     let x = x.unitize()?;
     let y = normal.cross(x);
     let plane = Surface::from(Plane::create_canonical(&Axis2Placement::new(origin, x, y))?);
@@ -285,10 +230,7 @@ fn edges_crossing_plane(
         k.work_counters.add_band_edge_solve();
         let solutions = plane.global_curve_intersect(
             k,
-            [
-                Operand::Curve(edge.natural_interval),
-                Operand::Plane(domain),
-            ],
+            [Operand::Curve(edge.natural_interval), Operand::Plane(domain)],
             &domain,
             &edge.curve,
             &edge.interval,
@@ -322,11 +264,7 @@ struct PlaneCrossings {
 impl PlaneCrossings {
     /// The crossings of the plane through `origin` square to `normal`, not found yet.
     fn new(origin: Point3, normal: Vec3) -> Self {
-        Self {
-            origin,
-            normal,
-            found: None,
-        }
+        Self { origin, normal, found: None }
     }
 
     /// The crossings.
@@ -392,10 +330,7 @@ fn keeps_material_behind(
             e2,
             Extent1d::from_min_max(0.0, rad_to_deg(phi)),
             rho,
-            &EllipseOptions {
-                dim: 3,
-                ..EllipseOptions::default()
-            },
+            &EllipseOptions { dim: 3, ..EllipseOptions::default() },
         )?;
         let middle = centre + e1 * (rho * det::cos(0.5 * phi)) + e2 * (rho * det::sin(0.5 * phi));
         (Curve::from(circle), middle)
@@ -441,11 +376,7 @@ fn keeps_material_behind(
         if alpha < -1.0e-12 || beta < -1.0e-12 {
             continue;
         }
-        let inside = if chord {
-            alpha + beta <= 1.0 + 1.0e-12
-        } else {
-            x.length() <= r2.sqrt() + tol
-        };
+        let inside = if chord { alpha + beta <= 1.0 + 1.0e-12 } else { x.length() <= r2.sqrt() + tol };
         if inside {
             return Ok(true);
         }
@@ -453,16 +384,7 @@ fn keeps_material_behind(
     let interval = section.natural_interval();
     let ends = body.tolerance();
     let sec_box = section
-        .calculate_bounding_box(
-            k,
-            &interval,
-            BoundingBoxRequest {
-                normal: true,
-                pseudo: false,
-                polar: false,
-            },
-            false,
-        )
+        .calculate_bounding_box(k, &interval, BoundingBoxRequest { normal: true, pseudo: false, polar: false }, false)
         .ok()
         .and_then(|b| b.normal);
     for face in &cache.faces {
@@ -478,22 +400,18 @@ fn keeps_material_behind(
         {
             // the face's surface solves through its face (its trimmed cache), as upstream's
             // `GlobalCurveIntersect` reaches the owner's cache
-            let solutions = cache
-                .query
-                .face_caches()
-                .with_services(k, &mut *body, |services| {
-                    face.surface
-                        .global_curve_intersect_with_context::<CacheObject>(
-                            k,
-                            [None, Some(CacheObject::Surface(f))],
-                            None,
-                            services,
-                            &face.domain,
-                            &section,
-                            &interval,
-                            ends,
-                        )
-                })?;
+            let solutions = cache.query.face_caches().with_services(k, &mut *body, |services| {
+                face.surface.global_curve_intersect_with_context::<CacheObject>(
+                    k,
+                    [None, Some(CacheObject::Surface(f))],
+                    None,
+                    services,
+                    &face.domain,
+                    &section,
+                    &interval,
+                    ends,
+                )
+            })?;
             for sol in solutions.as_slice() {
                 if sol.solution_type == SolutionType::RangeOfValues {
                     return Ok(true); // the section runs along the face's surface
@@ -560,9 +478,7 @@ fn section_points(
 ) -> Result<Option<(TsectPnt, [Point3; 3])>> {
     let solved = match (from_near, near) {
         (false, _) => ball_section_at(k, target, solver, edge_curve, t, near, SeamDomain::Wrapped)?,
-        (true, Some(g)) => {
-            ball_section_from(k, target, solver, edge_curve, t, g, SeamDomain::Wrapped)?
-        }
+        (true, Some(g)) => ball_section_from(k, target, solver, edge_curve, t, g, SeamDomain::Wrapped)?,
         (true, None) => None,
     };
     let Some(pnt) = solved else {
@@ -572,9 +488,7 @@ fn section_points(
     let base = solver.base_mut();
     let mut at = [Point3::UNDEF; 3];
     for (rail, uv) in uvs.into_iter().enumerate() {
-        let slot = base
-            .surface_mut(rail)?
-            .ok_or_else(|| null_defect(BALL_OFFSETS))?;
+        let slot = base.surface_mut(rail)?.ok_or_else(|| null_defect(BALL_OFFSETS))?;
         let offset = &mut slot.surface.surface;
         let q = offset.evaluate_point_extending(k, uv)?;
         if rail == 0 {
@@ -585,8 +499,7 @@ fn section_points(
         // holds instead of clamping raw wrapped UV onto the base domain boundary.
         let at_uv = offset.evaluated_uv(k, uv)?;
         let base_srf = offset.base_surface();
-        let p = offset
-            .with_extended_base_surface(|ext| ext.unwrap_or(base_srf).evaluate_point(k, at_uv))?;
+        let p = offset.with_extended_base_surface(|ext| ext.unwrap_or(base_srf).evaluate_point(k, at_uv))?;
         if let Some(dst) = at.get_mut(rail + 1) {
             *dst = p;
         }
@@ -621,38 +534,12 @@ fn keeps_material_nearest(
     near: &mut Option<TsectPnt>,
 ) -> Result<Section> {
     let previous = near.clone();
-    let first = keeps(
-        k,
-        target,
-        cache,
-        solver,
-        edge_curve,
-        chord,
-        own,
-        t,
-        trial,
-        Judge::KeepsMaterial(&mut *crossings),
-        near,
-        false,
-    )?;
+    let first = keeps(k, target, cache, solver, edge_curve, chord, own, t, trial, Judge::KeepsMaterial(&mut *crossings), near, false)?;
     if !first.found || first.keeps || previous.is_none() {
         return Ok(first);
     }
     let mut continued = previous;
-    let other = keeps(
-        k,
-        target,
-        cache,
-        solver,
-        edge_curve,
-        chord,
-        own,
-        t,
-        trial,
-        Judge::KeepsMaterial(crossings),
-        &mut continued,
-        true,
-    )?;
+    let other = keeps(k, target, cache, solver, edge_curve, chord, own, t, trial, Judge::KeepsMaterial(crossings), &mut continued, true)?;
     if other.found && other.reach < first.reach {
         *near = continued;
         return Ok(other);
@@ -679,12 +566,7 @@ fn keeps(
     near: &mut Option<TsectPnt>,
     from_near: bool,
 ) -> Result<Section> {
-    let mut out = Section {
-        found: false,
-        keeps: true,
-        setback: 0.0,
-        reach: 0.0,
-    };
+    let mut out = Section { found: false, keeps: true, setback: 0.0, reach: 0.0 };
     if trial > 0.0 && !set_ball_radius(solver, trial)? {
         return Ok(out);
     }
@@ -697,17 +579,8 @@ fn keeps(
             [a.x.to_bits(), a.y.to_bits(), b.x.to_bits(), b.y.to_bits()]
         });
         let base = solver.base();
-        let surfaces = [
-            base.surface(0)?.map(|s| s.key),
-            base.surface(1)?.map(|s| s.key),
-        ];
-        Some((
-            base.edgeuse(0)?,
-            surfaces,
-            t.to_bits(),
-            own.to_bits(),
-            guess,
-        ))
+        let surfaces = [base.surface(0)?.map(|s| s.key), base.surface(1)?.map(|s| s.key)];
+        Some((base.edgeuse(0)?, surfaces, t.to_bits(), own.to_bits(), guess))
     };
     let cached = inputs.and_then(|key| cache.sections.get(&key).cloned());
     let evaluated = if let Some(found) = cached {
@@ -732,12 +605,8 @@ fn keeps(
     out.setback = p.distance(rail1);
     out.reach = p.distance(centre);
     out.keeps = match judge {
-        Judge::KeepsMaterial(crossings) => {
-            keeps_material_behind(k, target, &*cache, centre, [rail1, rail2], chord, crossings)?
-        }
-        Judge::StaysInside(faces) => {
-            !section_breaks_through(k, target, &*cache, centre, [rail1, rail2], chord, faces)?
-        }
+        Judge::KeepsMaterial(crossings) => keeps_material_behind(k, target, &*cache, centre, [rail1, rail2], chord, crossings)?,
+        Judge::StaysInside(faces) => !section_breaks_through(k, target, &*cache, centre, [rail1, rail2], chord, faces)?,
     };
     Ok(out)
 }
@@ -830,11 +699,7 @@ pub(crate) struct ConcaveFill {
 fn least_on_arc(a: f64, b: f64, c: f64, t0: f64, t1: f64) -> f64 {
     // the lesser, NaN where either is (`f64::min` drops a NaN operand)
     let lesser = |x: f64, y: f64| {
-        if x.is_nan() || y.is_nan() {
-            f64::NAN
-        } else {
-            x.min(y)
-        }
+        if x.is_nan() || y.is_nan() { f64::NAN } else { x.min(y) }
     };
     let f = |t: f64| a + b * det::cos(t) + c * det::sin(t);
     let mut least = lesser(f(t0), f(t1));
@@ -860,20 +725,9 @@ fn least_on_arc(a: f64, b: f64, c: f64, t0: f64, t1: f64) -> f64 {
 ///
 /// # Errors
 /// Those of the topology queries, the evaluations and the classification.
-fn capped(
-    k: &Kernel,
-    target: &mut Brep,
-    v: VertexId,
-    blended: [FaceId; 2],
-    legs: [Vec3; 2],
-    dir: Vec3,
-    tol: f64,
-) -> Result<bool> {
+fn capped(k: &Kernel, target: &mut Brep, v: VertexId, blended: [FaceId; 2], legs: [Vec3; 2], dir: Vec3, tol: f64) -> Result<bool> {
     let corner = vertex::point(target, v)?;
-    let others: BTreeSet<FaceId> = vertex::faces(target, v)?
-        .into_iter()
-        .filter(|f| !blended.contains(f))
-        .collect();
+    let others: BTreeSet<FaceId> = vertex::faces(target, v)?.into_iter().filter(|f| !blended.contains(f)).collect();
     let mut others = others.into_iter();
     let (Some(end), None) = (others.next(), others.next()) else {
         return Ok(false);
@@ -882,10 +736,7 @@ fn capped(
     let triangle = [corner, corner + leg0, corner + leg1];
     let centroid = corner + (leg0 + leg1) / 3.0;
     let Some((normal, uv)) = face::p2::surface(target, end)?.and_then(|s| match s.kind() {
-        SurfaceKind::Plane(plane) => Some((
-            plane.evaluate_normal(),
-            plane.project_point_to_uv_domain(centroid),
-        )),
+        SurfaceKind::Plane(plane) => Some((plane.evaluate_normal(), plane.project_point_to_uv_domain(centroid))),
         _ => None,
     }) else {
         return Ok(false);
@@ -906,10 +757,7 @@ fn capped(
             return Ok(false);
         }
         let ivl = edge::interval(target, e)?;
-        let (p, q) = (
-            curve.evaluate_point(k, ivl.min())?,
-            curve.evaluate_point(k, ivl.max())?,
-        );
+        let (p, q) = (curve.evaluate_point(k, ivl.min())?, curve.evaluate_point(k, ivl.max())?);
         if segment_enters_triangle(p, q, triangle, tol) {
             return Ok(false);
         }
@@ -972,18 +820,12 @@ impl ConcaveFill {
     ///
     /// # Errors
     /// Those of the topology queries and of the section's solve.
-    pub(crate) fn of_round(
-        k: &Kernel,
-        target: &mut Brep,
-        solver: &mut SolverObject,
-    ) -> Result<Option<Self>> {
+    pub(crate) fn of_round(k: &Kernel, target: &mut Brep, solver: &mut SolverObject) -> Result<Option<Self>> {
         let base = solver.base();
         if base.surface(0)?.is_none() || base.surface(1)?.is_none() {
             return Ok(None);
         }
-        let circular = base.fsg.as_ref().is_some_and(|fsg| {
-            fsg.fillet_surface_generator_type() == FilletSurfaceGeneratorType::Circular
-        });
+        let circular = base.fsg.as_ref().is_some_and(|fsg| fsg.fillet_surface_generator_type() == FilletSurfaceGeneratorType::Circular);
         let Some(edgeuse) = base.edgeuse(0)? else {
             return Ok(None);
         };
@@ -1009,24 +851,18 @@ impl ConcaveFill {
             return Ok(None);
         }
         for f in faces {
-            let planar = face::p2::surface(target, f)?
-                .is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)));
+            let planar = face::p2::surface(target, f)?.is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)));
             if !planar {
                 return Ok(None);
             }
         }
         let ivl = edge::interval(target, edge_id)?;
         let t = ivl.evaluate(0.5);
-        let Some((_, [centre, rail0, rail1])) =
-            section_points(k, target, solver, &curve, t, None, false)?
-        else {
+        let Some((_, [centre, rail0, rail1])) = section_points(k, target, solver, &curve, t, None, false)? else {
             return Ok(None);
         };
         let at = curve.evaluate_point(k, t)?;
-        let (p0, p1) = (
-            curve.evaluate_point(k, ivl.min())?,
-            curve.evaluate_point(k, ivl.max())?,
-        );
+        let (p0, p1) = (curve.evaluate_point(k, ivl.min())?, curve.evaluate_point(k, ivl.max())?);
         let Some((_, dir)) = (p1 - p0).length_and_unit() else {
             return Ok(None);
         };
@@ -1048,15 +884,7 @@ impl ConcaveFill {
                 return Ok(None);
             }
         }
-        Ok(Some(Self {
-            edge: at,
-            centre,
-            rails: [rail0, rail1],
-            dir,
-            radius,
-            span: [s0.min(s1), s0.max(s1)],
-            faces,
-        }))
+        Ok(Some(Self { edge: at, centre, rails: [rail0, rail1], dir, radius, span: [s0.min(s1), s0.max(s1)], faces }))
     }
 
     /// Whether this fill counts at the station `s` of `band` (with its `events`): its edge
@@ -1115,12 +943,9 @@ impl ConcaveFill {
         // side `(x - centre)·u_i <= tol`, as `w·(x - p) >= m`
         let [rail0, rail1] = self.rails;
         let unit = |v: Vec3| v.length_and_unit().map(|(_, u)| u);
-        let (Some(n0), Some(n1), Some(u0), Some(u1)) = (
-            unit(self.centre - rail0),
-            unit(self.centre - rail1),
-            unit(rail0 - self.edge),
-            unit(rail1 - self.edge),
-        ) else {
+        let (Some(n0), Some(n1), Some(u0), Some(u1)) =
+            (unit(self.centre - rail0), unit(self.centre - rail1), unit(rail0 - self.edge), unit(rail1 - self.edge))
+        else {
             return false;
         };
         let [span0, span1] = self.span;
@@ -1135,12 +960,7 @@ impl ConcaveFill {
         ];
         let clear = self.radius + tol;
         match *shape {
-            SectionShape::Arc {
-                centre,
-                e1,
-                e2,
-                rho,
-            } => {
+            SectionShape::Arc { centre, e1, e2, rho } => {
                 let angle = |q: Point3| {
                     let v = q - centre;
                     det::atan2(v.dot(e2), v.dot(e1))
@@ -1148,8 +968,7 @@ impl ConcaveFill {
                 let (a0, a1) = (angle(q0), angle(q1));
                 let (t0, t1) = (a0.min(a1), a0.max(a1));
                 for (w, p, m) in linear {
-                    let least =
-                        least_on_arc(w.dot(centre - p), rho * w.dot(e1), rho * w.dot(e2), t0, t1);
+                    let least = least_on_arc(w.dot(centre - p), rho * w.dot(e1), rho * w.dot(e2), t0, t1);
                     if !(least >= m) {
                         return false;
                     }
@@ -1157,15 +976,8 @@ impl ConcaveFill {
                 // |x - c|² = |cs - c|² + rho² + 2 rho ((cs - c)·e1 cos θ + (cs - c)·e2 sin θ),
                 // and |(x - c)·dir| <= |(cs - c)·dir| + rho (|e1·dir| + |e2·dir|)
                 let d = centre - self.centre;
-                let near = least_on_arc(
-                    d.dot(d) + rho * rho,
-                    2.0 * rho * d.dot(e1),
-                    2.0 * rho * d.dot(e2),
-                    t0,
-                    t1,
-                );
-                let along =
-                    d.dot(self.dir).abs() + rho * (e1.dot(self.dir).abs() + e2.dot(self.dir).abs());
+                let near = least_on_arc(d.dot(d) + rho * rho, 2.0 * rho * d.dot(e1), 2.0 * rho * d.dot(e2), t0, t1);
+                let along = d.dot(self.dir).abs() + rho * (e1.dot(self.dir).abs() + e2.dot(self.dir).abs());
                 near - along * along >= clear * clear
             }
             SectionShape::Chord => {
@@ -1180,11 +992,7 @@ impl ConcaveFill {
                 let w0 = across(q0 - self.centre);
                 let v = across(q1 - q0);
                 let vv = v.dot(v);
-                let s = if vv > 0.0 {
-                    (-w0.dot(v) / vv).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                let s = if vv > 0.0 { (-w0.dot(v) / vv).clamp(0.0, 1.0) } else { 0.0 };
                 let x = w0 + v * s;
                 x.dot(x) >= clear * clear
             }
@@ -1219,14 +1027,7 @@ impl Band {
     /// (`e1`, `e2` and the rails' chord across the edge), as a section of a straight edge
     /// between two planes is to the solver's tolerance; a tilt `eps` moves `misses`' and
     /// `line_crossings`' bounds by about `eps` times the span, below `tol`.
-    fn new(
-        centre: Point3,
-        rails: [Point3; 2],
-        chord: bool,
-        at: Point3,
-        dir: Vec3,
-        span: [f64; 2],
-    ) -> Option<Self> {
+    fn new(centre: Point3, rails: [Point3; 2], chord: bool, at: Point3, dir: Vec3, span: [f64; 2]) -> Option<Self> {
         let [rail1, rail2] = rails;
         let a = rail1 - centre;
         let b = rail2 - centre;
@@ -1236,32 +1037,13 @@ impl Band {
             return None;
         }
         if chord {
-            return Some(Self {
-                shape: SectionShape::Chord,
-                rails,
-                at,
-                dir,
-                span,
-                phi: 0.0,
-            });
+            return Some(Self { shape: SectionShape::Chord, rails, at, dir, span, phi: 0.0 });
         }
         let rho = aa.sqrt();
         let e1 = a / rho;
         let e2 = (b - a * (ab / aa)).unitize().ok()?;
         let phi = det::atan2(b.dot(e2), b.dot(e1));
-        Some(Self {
-            shape: SectionShape::Arc {
-                centre,
-                e1,
-                e2,
-                rho,
-            },
-            rails,
-            at,
-            dir,
-            span,
-            phi,
-        })
+        Some(Self { shape: SectionShape::Arc { centre, e1, e2, rho }, rails, at, dir, span, phi })
     }
 
     /// Where along the edge the station through `x` lies.
@@ -1292,26 +1074,17 @@ impl Band {
                 )
             })
             .collect();
-        if !corners
-            .iter()
-            .all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite())
-        {
+        if !corners.iter().all(|c| c.x.is_finite() && c.y.is_finite() && c.z.is_finite()) {
             return false;
         }
         // every corner's value of `f` above `limit`, or every one below `-limit`
-        let all_above =
-            |f: &dyn Fn(Point3) -> f64, limit: f64| corners.iter().all(|&c| f(c) > limit);
+        let all_above = |f: &dyn Fn(Point3) -> f64, limit: f64| corners.iter().all(|&c| f(c) > limit);
         let [lo, hi] = self.span;
         if all_above(&|c| lo - self.along(c), tol) || all_above(&|c| self.along(c) - hi, tol) {
             return true;
         }
         match self.shape {
-            SectionShape::Arc {
-                centre,
-                e1,
-                e2,
-                rho,
-            } => {
+            SectionShape::Arc { centre, e1, e2, rho } => {
                 let radial = |c: Point3| self.across(c - centre).length();
                 if all_above(&|c| rho - radial(c), tol) {
                     return true;
@@ -1348,13 +1121,7 @@ impl Band {
     /// Whether the section's point `x` (on the band's cylinder) lies on the arc between its
     /// rails, `tol` past them (`-tol`: `tol` short of them).
     fn on_arc(&self, x: Point3, tol: f64) -> bool {
-        let SectionShape::Arc {
-            centre,
-            e1,
-            e2,
-            rho,
-        } = self.shape
-        else {
+        let SectionShape::Arc { centre, e1, e2, rho } = self.shape else {
             return false;
         };
         let v = self.across(x - centre);
@@ -1416,11 +1183,7 @@ impl Band {
             }
         }
         let [lo, hi] = self.span;
-        let mut out: Vec<f64> = out
-            .into_iter()
-            .filter(|s| *s >= lo - tol && *s <= hi + tol)
-            .map(|s| s.max(lo).min(hi))
-            .collect();
+        let mut out: Vec<f64> = out.into_iter().filter(|s| *s >= lo - tol && *s <= hi + tol).map(|s| s.max(lo).min(hi)).collect();
         if out.iter().any(|s| !s.is_finite()) {
             return Ok(None);
         }
@@ -1475,8 +1238,7 @@ impl Band {
                     }
                     let x = p + (q - p) * t.clamp(0.0, 1.0);
                     let r = self.across(x - centre).length();
-                    if (r - rho).abs() <= 2.0 * tol && self.on_arc(x, tol) && in_span(self.along(x))
-                    {
+                    if (r - rho).abs() <= 2.0 * tol && self.on_arc(x, tol) && in_span(self.along(x)) {
                         out.push(self.along(x));
                     }
                 }
@@ -1522,12 +1284,7 @@ impl Band {
         // the station of the section's point `x` moved along the edge onto the plane
         let onto = |x: Point3| self.along(x) + normal.dot(origin - x) / nd;
         match self.shape {
-            SectionShape::Arc {
-                centre,
-                e1,
-                e2,
-                rho,
-            } => {
+            SectionShape::Arc { centre, e1, e2, rho } => {
                 let (b, c) = (normal.dot(e1), normal.dot(e2));
                 if nd.abs() <= EFF_ZERO {
                     // along the edge: it meets each section alike, unless it touches the
@@ -1542,8 +1299,7 @@ impl Band {
                     }
                     return true;
                 }
-                let at_angle =
-                    |theta: f64| centre + (e1 * det::cos(theta) + e2 * det::sin(theta)) * rho;
+                let at_angle = |theta: f64| centre + (e1 * det::cos(theta) + e2 * det::sin(theta)) * rho;
                 let pi = std::f64::consts::PI;
                 let turn = det::atan2(c, b);
                 for theta in [0.0, self.phi, turn - pi, turn, turn + pi] {
@@ -1560,8 +1316,7 @@ impl Band {
                         return false;
                     };
                     // the strip's own plane
-                    return !(normal.dot(w).abs() <= EFF_ZERO
-                        && normal.dot(r1 - origin).abs() <= tol);
+                    return !(normal.dot(w).abs() <= EFF_ZERO && normal.dot(r1 - origin).abs() <= tol);
                 }
                 out.push(onto(r1));
                 out.push(onto(r2));
@@ -1596,23 +1351,17 @@ fn band_with_events(
         return Ok(None);
     }
     for f in edge::faces(target, edge_id, None)? {
-        let planar = face::p2::surface(target, f)?
-            .is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)));
+        let planar = face::p2::surface(target, f)?.is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)));
         if !planar {
             return Ok(None);
         }
     }
     let t = ivl.evaluate(0.5);
-    let Some((_, [centre, rail1, rail2])) =
-        section_points(k, target, solver, curve, t, None, false)?
-    else {
+    let Some((_, [centre, rail1, rail2])) = section_points(k, target, solver, curve, t, None, false)? else {
         return Ok(None);
     };
     let at = curve.evaluate_point(k, t)?;
-    let (p0, p1) = (
-        curve.evaluate_point(k, ivl.min())?,
-        curve.evaluate_point(k, ivl.max())?,
-    );
+    let (p0, p1) = (curve.evaluate_point(k, ivl.min())?, curve.evaluate_point(k, ivl.max())?);
     let Some((_, dir)) = (p1 - p0).length_and_unit() else {
         return Ok(None);
     };
@@ -1679,12 +1428,7 @@ fn section_breaks_through(
         let e1 = a / rho;
         let e2 = (b - a * (ab / aa)).unitize()?;
         let phi = det::atan2(b.dot(e2), b.dot(e1));
-        shape = SectionShape::Arc {
-            centre,
-            e1,
-            e2,
-            rho,
-        };
+        shape = SectionShape::Arc { centre, e1, e2, rho };
         Curve::from(Ellipse::new_circle(
             k,
             centre,
@@ -1692,39 +1436,27 @@ fn section_breaks_through(
             e2,
             Extent1d::from_min_max(0.0, rad_to_deg(phi)),
             rho,
-            &EllipseOptions {
-                dim: 3,
-                ..EllipseOptions::default()
-            },
+            &EllipseOptions { dim: 3, ..EllipseOptions::default() },
         )?)
     };
     let interval = section.natural_interval();
     let ends = body.tolerance();
     let zone = brep_zone_tol_3d(k, body, SmallTopoType::default());
     let sec_box = section
-        .calculate_bounding_box(
-            k,
-            &interval,
-            BoundingBoxRequest {
-                normal: true,
-                pseudo: false,
-                polar: false,
-            },
-            false,
-        )
+        .calculate_bounding_box(k, &interval, BoundingBoxRequest { normal: true, pseudo: false, polar: false }, false)
         .ok()
         .and_then(|b| b.normal);
-    let near = cache.faces.iter().enumerate().filter(|(_, face)| {
-        !matches!((&face.bbox, &sec_box), (Some(f_box), Some(s_box)) if f_box.are_disjoint(s_box, ends))
-    });
+    let near = cache
+        .faces
+        .iter()
+        .enumerate()
+        .filter(|(_, face)| !matches!((&face.bbox, &sec_box), (Some(f_box), Some(s_box)) if f_box.are_disjoint(s_box, ends)));
     let (deciding, others): (Vec<_>, Vec<_>) = near.partition(|(_, face)| faces.decides(face.id));
     // where the section meets the boundary of a face
     let mut meets: Vec<Meet> = Vec::new();
     for faces_met in [deciding, others] {
         for (order, face) in faces_met {
-            section_meets(
-                k, body, cache, &section, rails, zone, faces, order, face, &mut meets,
-            )?;
+            section_meets(k, body, cache, &section, rails, zone, faces, order, face, &mut meets)?;
         }
         if meets.is_empty() {
             return Ok(false); // no face that decides is met
@@ -1738,13 +1470,7 @@ fn section_breaks_through(
     at.push(interval.min());
     at.extend(meets.iter().map(|m| m.t));
     at.push(interval.max());
-    let mut pieces = Pieces {
-        section: &section,
-        at: &at,
-        classes: vec![None; at.len() - 1],
-        zone,
-        query: &cache.query,
-    };
+    let mut pieces = Pieces { section: &section, at: &at, classes: vec![None; at.len() - 1], zone, query: &cache.query };
     for (j, pair) in meets.windows(2).enumerate() {
         let [m0, m1] = pair else {
             continue;
@@ -1757,19 +1483,12 @@ fn section_breaks_through(
             continue;
         }
         // the wall: the material beside the piece runs to a rail
-        if pieces.material_to_rail(k, body, (0..piece).rev())?
-            || pieces.material_to_rail(k, body, piece + 1..at.len() - 1)?
-        {
+        if pieces.material_to_rail(k, body, (0..piece).rev())? || pieces.material_to_rail(k, body, piece + 1..at.len() - 1)? {
             // the hollow there filled by a concave round of the same blend: the piece runs
             // between that round's two faces and stays in the material it adds (piece
             // `j + 1` runs from meet `j` to meet `j + 1`)
-            let piece_ends = [
-                section.evaluate_point(k, m0.t)?,
-                section.evaluate_point(k, m1.t)?,
-            ];
-            if faces.fills.iter().zip(&faces.usable).any(|(f, &usable)| {
-                usable && f.bounds([m0.face, m1.face]) && f.holds(&shape, piece_ends, ends)
-            }) {
+            let piece_ends = [section.evaluate_point(k, m0.t)?, section.evaluate_point(k, m1.t)?];
+            if faces.fills.iter().zip(&faces.usable).any(|(f, &usable)| usable && f.bounds([m0.face, m1.face]) && f.holds(&shape, piece_ends, ends)) {
                 continue;
             }
             return Ok(true); // a hollow behind a wall: the section breaks through
@@ -1805,22 +1524,18 @@ fn section_meets(
     k.work_counters.add_band_face_solve();
     let mut on_face: Vec<(f64, Point2)> = Vec::new();
     {
-        let solutions = cache
-            .query
-            .face_caches()
-            .with_services(k, &mut *body, |services| {
-                face.surface
-                    .global_curve_intersect_with_context::<CacheObject>(
-                        k,
-                        [None, Some(CacheObject::Surface(f))],
-                        None,
-                        services,
-                        &face.domain,
-                        section,
-                        &interval,
-                        ends,
-                    )
-            })?;
+        let solutions = cache.query.face_caches().with_services(k, &mut *body, |services| {
+            face.surface.global_curve_intersect_with_context::<CacheObject>(
+                k,
+                [None, Some(CacheObject::Surface(f))],
+                None,
+                services,
+                &face.domain,
+                section,
+                &interval,
+                ends,
+            )
+        })?;
         for sol in solutions.as_slice() {
             let [t, u, v, ..] = sol.start.parameters;
             let at = section.evaluate_point(k, t)?;
@@ -1850,14 +1565,7 @@ fn section_meets(
             PointClassType::Face => true,
             _ => false, // on the face's boundary
         };
-        meets.push(Meet {
-            t,
-            order,
-            face: f,
-            inside,
-            judged: !faces.skip.contains(&f),
-            reached: faces.reached.contains(&f),
-        });
+        meets.push(Meet { t, order, face: f, inside, judged: !faces.skip.contains(&f), reached: faces.reached.contains(&f) });
     }
     Ok(())
 }
@@ -1891,13 +1599,7 @@ impl Pieces<'_> {
         };
         let class = if !(t1 - t0 > 0.0) {
             Piece::Point
-        } else if point_in_material(
-            k,
-            body,
-            self.query,
-            self.section.evaluate_point(k, 0.5 * (t0 + t1))?,
-            self.zone,
-        )? {
+        } else if point_in_material(k, body, self.query, self.section.evaluate_point(k, 0.5 * (t0 + t1))?, self.zone)? {
             Piece::Material
         } else {
             Piece::Void
@@ -1912,12 +1614,7 @@ impl Pieces<'_> {
     /// material (a piece of no length does not interrupt them): the material beside the
     /// void piece is the part the blend rounds, reaching the blended face at its rail, not
     /// an island with void on both sides that the blend runs past and is trimmed to.
-    fn material_to_rail(
-        &mut self,
-        k: &Kernel,
-        body: &mut Brep,
-        run: impl Iterator<Item = usize>,
-    ) -> Result<bool> {
+    fn material_to_rail(&mut self, k: &Kernel, body: &mut Brep, run: impl Iterator<Item = usize>) -> Result<bool> {
         for i in run {
             if self.class(k, body, i)? == Piece::Void {
                 return Ok(false);
@@ -1960,13 +1657,7 @@ struct Meet {
 /// the zone tolerance of a face, edge or vertex, not counted in: a piece of a section
 /// between two crossings of faces that lies within the tolerance of the boundary is too
 /// shallow to keep material).
-fn point_in_material(
-    k: &Kernel,
-    body: &mut Brep,
-    query: &BrepQuery<'_>,
-    point: Point3,
-    zone: f64,
-) -> Result<bool> {
+fn point_in_material(k: &Kernel, body: &mut Brep, query: &BrepQuery<'_>, point: Point3, zone: f64) -> Result<bool> {
     let class = query.point_3d_classify(k, body, point, zone, true)?;
     if class.point_class() != PointClassType::Region {
         return Ok(false);
@@ -1994,11 +1685,7 @@ fn point_in_material(
 ///
 /// Those of the section solves, the intersections, the classifications and the
 /// evaluations; `SM_ERR_NULL_POINTER` for an edge without a curve.
-pub fn band_cuts_the_part(
-    k: &Kernel,
-    target: &mut Brep,
-    solver: &mut SolverObject,
-) -> Result<Option<BandCut>> {
+pub fn band_cuts_the_part(k: &Kernel, target: &mut Brep, solver: &mut SolverObject) -> Result<Option<BandCut>> {
     band_cuts_the_part_cached(k, target, solver, &mut None)
 }
 
@@ -2060,12 +1747,7 @@ const RUNS_ON: f64 = 0.99996;
 
 /// The unit tangent of `e` at its end at `point`, pointing away from it (the nearer end of
 /// its curve), or `None` where the curve's derivative vanishes there.
-fn leaving(
-    k: &Kernel,
-    target: &Brep,
-    e: crate::topology::EdgeId,
-    point: Point3,
-) -> Result<Option<Vec3>> {
+fn leaving(k: &Kernel, target: &Brep, e: crate::topology::EdgeId, point: Point3) -> Result<Option<Vec3>> {
     let curve = filleted_edge_curve(target, e)?;
     let ivl = edge::interval(target, e)?;
     let mut nearest: Option<(f64, Vec3)> = None;
@@ -2094,18 +1776,9 @@ fn leaving(
 ///
 /// # Errors
 /// Those of the vertex's point and the curves' evaluations.
-pub(crate) fn runs_on_smoothly(
-    k: &Kernel,
-    target: &Brep,
-    from: crate::topology::EdgeId,
-    to: crate::topology::EdgeId,
-    at: VertexId,
-) -> Result<bool> {
+pub(crate) fn runs_on_smoothly(k: &Kernel, target: &Brep, from: crate::topology::EdgeId, to: crate::topology::EdgeId, at: VertexId) -> Result<bool> {
     let point = vertex::point(target, at)?;
-    let (Some(a), Some(b)) = (
-        leaving(k, target, from, point)?,
-        leaving(k, target, to, point)?,
-    ) else {
+    let (Some(a), Some(b)) = (leaving(k, target, from, point)?, leaving(k, target, to, point)?) else {
         return Ok(false);
     };
     // `from` leaves the vertex against the way it comes in
@@ -2139,9 +1812,7 @@ pub(crate) fn band_sections(
     }
     let probe = TsectPnt::new();
     let own = ball_law(k, solver, &probe)?.r[0];
-    let chord = solver.base().fsg.as_ref().is_some_and(|fsg| {
-        fsg.fillet_surface_generator_type() == FilletSurfaceGeneratorType::Linear
-    });
+    let chord = solver.base().fsg.as_ref().is_some_and(|fsg| fsg.fillet_surface_generator_type() == FilletSurfaceGeneratorType::Linear);
     let cache = match cache_slot {
         Some(c) => c,
         None => cache_slot.insert(BandCutCache::new(k, target)?),
@@ -2174,52 +1845,23 @@ pub(crate) fn band_sections(
         }
         let normal = tangent.unitize()?;
         let mut crossings = PlaneCrossings::new(point, normal);
-        let judged = keeps_material_nearest(
-            k,
-            target,
-            cache,
-            solver,
-            &curve,
-            chord,
-            own,
-            t,
-            0.0,
-            &mut crossings,
-            &mut near,
-        )?;
+        let judged = keeps_material_nearest(k, target, cache, solver, &curve, chord, own, t, 0.0, &mut crossings, &mut near)?;
         all_crossings.push(crossings);
         nears.push(near.clone());
-        states.push(if judged.found {
-            u8::from(!judged.keeps)
-        } else {
-            2
-        });
+        states.push(if judged.found { u8::from(!judged.keeps) } else { 2 });
         reaches.push(judged.reach);
     }
     leave_foreign_sections_unjudged(&mut states, &reaches);
     let mut ends = [Point3::default(); 2];
     for (end, t) in ends.iter_mut().zip([ivl.min(), ivl.max()]) {
-        *end = curve
-            .evaluate(k, t, 0, true, false)?
-            .first()
-            .copied()
-            .ok_or_else(|| {
-                null_defect(
-                    "the filleted edge's curve evaluated at an end of its interval gives no \
+        *end = curve.evaluate(k, t, 0, true, false)?.first().copied().ok_or_else(|| {
+            null_defect(
+                "the filleted edge's curve evaluated at an end of its interval gives no \
                      point: the evaluation returns the point asked",
-                )
-            })?;
+            )
+        })?;
     }
-    Ok(Some(BandSections {
-        curve,
-        ends,
-        own,
-        chord,
-        ts,
-        crossings: all_crossings,
-        nears,
-        states,
-    }))
+    Ok(Some(BandSections { curve, ends, own, chord, ts, crossings: all_crossings, nears, states }))
 }
 
 /// How many times farther from the edge's point than the band's sections either side of it a
@@ -2258,9 +1900,7 @@ fn leave_foreign_sections_unjudged(states: &mut [u8], reaches: &[f64]) {
             continue;
         }
         let before = (0..i).rev().find(|&j| kept(j)).and_then(|j| reaches.get(j));
-        let after = (i + 1..states.len())
-            .find(|&j| kept(j))
-            .and_then(|j| reaches.get(j));
+        let after = (i + 1..states.len()).find(|&j| kept(j)).and_then(|j| reaches.get(j));
         let near = match (before, after) {
             (Some(&a), Some(&b)) => smos_max(a, b),
             (Some(&a), None) | (None, Some(&a)) => a,
@@ -2336,9 +1976,7 @@ pub(crate) fn band_cut_of(
             let (mut lo, mut hi, mut lo_setback) = (0.0_f64, radius, 0.0);
             let mut tr = 0.5 * radius;
             while tr > 1.0e-6 * radius {
-                let judged = keeps_material_nearest(
-                    k, target, cache, solver, curve, chord, own, t, tr, crossings, &mut at,
-                )?;
+                let judged = keeps_material_nearest(k, target, cache, solver, curve, chord, own, t, tr, crossings, &mut at)?;
                 if judged.found && judged.keeps {
                     lo = tr;
                     lo_setback = judged.setback;
@@ -2350,9 +1988,7 @@ pub(crate) fn band_cut_of(
             let mut i = 0;
             while i < BISECTIONS && lo > 0.0 {
                 let mid = 0.5 * (lo + hi);
-                let judged = keeps_material_nearest(
-                    k, target, cache, solver, curve, chord, own, t, mid, crossings, &mut at,
-                )?;
+                let judged = keeps_material_nearest(k, target, cache, solver, curve, chord, own, t, mid, crossings, &mut at)?;
                 if judged.found && judged.keeps {
                     lo = mid;
                     lo_setback = judged.setback;
@@ -2362,10 +1998,7 @@ pub(crate) fn band_cut_of(
                 i += 1;
             }
             if cut.is_none_or(|c| lo < c.radius) {
-                cut = Some(BandCut {
-                    radius: lo,
-                    setback: lo_setback,
-                });
+                cut = Some(BandCut { radius: lo, setback: lo_setback });
             }
         }
     }
@@ -2389,11 +2022,7 @@ pub(crate) fn band_cut_of(
 /// # Errors
 ///
 /// As [`band_cuts_the_part`].
-pub fn band_breaks_through_the_part(
-    k: &Kernel,
-    target: &mut Brep,
-    solver: &mut SolverObject,
-) -> Result<Option<BandCut>> {
+pub fn band_breaks_through_the_part(k: &Kernel, target: &mut Brep, solver: &mut SolverObject) -> Result<Option<BandCut>> {
     band_breaks_through_the_part_cached(k, target, solver, Vec::new(), &mut None)
 }
 
@@ -2420,16 +2049,11 @@ pub(crate) fn band_breaks_through_the_part_cached(
     }
     let probe = TsectPnt::new();
     let own = ball_law(k, solver, &probe)?.r[0];
-    let chord = solver.base().fsg.as_ref().is_some_and(|fsg| {
-        fsg.fillet_surface_generator_type() == FilletSurfaceGeneratorType::Linear
-    });
+    let chord = solver.base().fsg.as_ref().is_some_and(|fsg| fsg.fillet_surface_generator_type() == FilletSurfaceGeneratorType::Linear);
     // the faces at the edge's ends
     let mut skip = BTreeSet::new();
     let v0 = edge::vertex(target, edge_id)?;
-    for v in [v0, edge::other_vertex(target, edge_id, v0)?]
-        .into_iter()
-        .flatten()
-    {
+    for v in [v0, edge::other_vertex(target, edge_id, v0)?].into_iter().flatten() {
         skip.extend(vertex::faces(target, v)?);
     }
     // the blended faces and the faces sharing an edge with them
@@ -2440,12 +2064,7 @@ pub(crate) fn band_breaks_through_the_part_cached(
             reached.extend(edge::faces(target, e, None)?);
         }
     }
-    let mut faces = ThroughFaces {
-        skip,
-        reached,
-        usable: vec![false; fills.len()],
-        fills,
-    };
+    let mut faces = ThroughFaces { skip, reached, usable: vec![false; fills.len()], fills };
     let cache = match cache_slot {
         Some(c) => c,
         None => cache_slot.insert(BandCutCache::new(k, target)?),
@@ -2457,9 +2076,7 @@ pub(crate) fn band_breaks_through_the_part_cached(
     // the 32 steps; and where the band is known in closed form, one station inside each
     // stretch between its events, where the section meets the part alike all along, so
     // that every stretch is judged (a fill counts only there)
-    let mut stations: Vec<f64> = (0..STEPS)
-        .map(|j| ivl.evaluate((j as f64 + 0.5) / STEPS as f64))
-        .collect();
+    let mut stations: Vec<f64> = (0..STEPS).map(|j| ivl.evaluate((j as f64 + 0.5) / STEPS as f64)).collect();
     let tol = target.tolerance();
     let band = band_with_events(k, target, cache, solver, &curve, &ivl, chord, edge_id, tol)?;
     match &band {
@@ -2490,20 +2107,7 @@ pub(crate) fn band_breaks_through_the_part_cached(
             }
         }
         faces.usable.resize(faces.fills.len(), false);
-        let judged = keeps(
-            k,
-            target,
-            cache,
-            solver,
-            &curve,
-            chord,
-            own,
-            t,
-            0.0,
-            Judge::StaysInside(&faces),
-            &mut near,
-            false,
-        )?;
+        let judged = keeps(k, target, cache, solver, &curve, chord, own, t, 0.0, Judge::StaysInside(&faces), &mut near, false)?;
         if !judged.found || judged.keeps {
             continue;
         }
@@ -2512,20 +2116,7 @@ pub(crate) fn band_breaks_through_the_part_cached(
         // cannot lower that least: its search is skipped
         if let Some(least) = out.filter(|c| c.radius > 0.0) {
             let mut probe = near.clone();
-            let s = keeps(
-                k,
-                target,
-                cache,
-                solver,
-                &curve,
-                chord,
-                own,
-                t,
-                least.radius,
-                Judge::StaysInside(&faces),
-                &mut probe,
-                false,
-            )?;
+            let s = keeps(k, target, cache, solver, &curve, chord, own, t, least.radius, Judge::StaysInside(&faces), &mut probe, false)?;
             if s.found && s.keeps {
                 continue;
             }
@@ -2535,20 +2126,7 @@ pub(crate) fn band_breaks_through_the_part_cached(
         let (mut lo, mut hi, mut lo_setback) = (0.0_f64, own, 0.0);
         let mut tr = 0.5 * own;
         while tr > 1.0e-6 * own {
-            let s = keeps(
-                k,
-                target,
-                cache,
-                solver,
-                &curve,
-                chord,
-                own,
-                t,
-                tr,
-                Judge::StaysInside(&faces),
-                &mut at,
-                false,
-            )?;
+            let s = keeps(k, target, cache, solver, &curve, chord, own, t, tr, Judge::StaysInside(&faces), &mut at, false)?;
             if s.found && s.keeps {
                 lo = tr;
                 lo_setback = s.setback;
@@ -2560,20 +2138,7 @@ pub(crate) fn band_breaks_through_the_part_cached(
         let mut i = 0;
         while i < BISECTIONS && lo > 0.0 {
             let mid = 0.5 * (lo + hi);
-            let s = keeps(
-                k,
-                target,
-                cache,
-                solver,
-                &curve,
-                chord,
-                own,
-                t,
-                mid,
-                Judge::StaysInside(&faces),
-                &mut at,
-                false,
-            )?;
+            let s = keeps(k, target, cache, solver, &curve, chord, own, t, mid, Judge::StaysInside(&faces), &mut at, false)?;
             if s.found && s.keeps {
                 lo = mid;
                 lo_setback = s.setback;
@@ -2583,10 +2148,7 @@ pub(crate) fn band_breaks_through_the_part_cached(
             i += 1;
         }
         if out.is_none_or(|c| lo < c.radius) {
-            out = Some(BandCut {
-                radius: lo,
-                setback: lo_setback,
-            });
+            out = Some(BandCut { radius: lo, setback: lo_setback });
         }
     }
     Ok(out)
@@ -2594,10 +2156,7 @@ pub(crate) fn band_breaks_through_the_part_cached(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        least_on_arc, leave_foreign_sections_unjudged, segment_enters_triangle, Band, ConcaveFill,
-        SectionShape,
-    };
+    use super::{Band, ConcaveFill, SectionShape, least_on_arc, leave_foreign_sections_unjudged, segment_enters_triangle};
     use crate::math::det;
     use crate::math::{Point3, Vec3};
     use crate::topology::FaceId;
@@ -2612,14 +2171,7 @@ mod tests {
         let dir = Vec3::new(1.0, 1.0, 0.0).unitize().unwrap();
         assert!(dir.dot(dir) < 1.0, "the rounding this test is about");
         let o = Point3::new(0.0, 0.0, 0.0);
-        let band = Band {
-            shape: SectionShape::Chord,
-            rails: [o, o],
-            at: o,
-            dir,
-            span: [-50.0, 50.0],
-            phi: 0.0,
-        };
+        let band = Band { shape: SectionShape::Chord, rails: [o, o], at: o, dir, span: [-50.0, 50.0], phi: 0.0 };
         let fill = |dir: Vec3| ConcaveFill {
             edge: o,
             centre: o,
@@ -2642,32 +2194,18 @@ mod tests {
     /// across the inside, or wholly inside, does; a degenerate triangle counts as entered.
     #[test]
     fn a_segment_enters_a_triangle_only_through_its_inside() {
-        let tri = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(4.0, 0.0, 0.0),
-            Point3::new(0.0, 4.0, 0.0),
-        ];
+        let tri = [Point3::new(0.0, 0.0, 0.0), Point3::new(4.0, 0.0, 0.0), Point3::new(0.0, 4.0, 0.0)];
         let p = |x: f64, y: f64| Point3::new(x, y, 0.0);
         let tol = 1e-6;
         // along a side, and past it
-        assert!(!segment_enters_triangle(
-            p(-1.0, 0.0),
-            p(9.0, 0.0),
-            tri,
-            tol
-        ));
+        assert!(!segment_enters_triangle(p(-1.0, 0.0), p(9.0, 0.0), tri, tol));
         // outside, beyond the long side
         assert!(!segment_enters_triangle(p(5.0, 0.0), p(0.0, 5.0), tri, tol));
         // across the inside, and wholly inside
         assert!(segment_enters_triangle(p(-1.0, 1.0), p(5.0, 1.0), tri, tol));
         assert!(segment_enters_triangle(p(0.5, 0.5), p(1.0, 1.0), tri, tol));
         // a degenerate triangle
-        assert!(segment_enters_triangle(
-            p(9.0, 9.0),
-            p(10.0, 9.0),
-            [tri[0]; 3],
-            tol
-        ));
+        assert!(segment_enters_triangle(p(9.0, 9.0), p(10.0, 9.0), [tri[0]; 3], tol));
     }
 
     #[test]
@@ -2689,32 +2227,20 @@ mod tests {
     /// defect, for both entries.
     #[test]
     fn a_solver_edge_use_without_an_edge_is_the_callers_input() {
+        use crate::Kernel;
         use crate::blend::fillet_executive::session::SolverObject;
         use crate::blend::fillet_geom::p1::{FilletBrep, FilletSolverId};
         use crate::blend::fillet_standard_solver::p1::constant_radius_from_edgeuse;
         use crate::error::{EntityRef, ErrorKind, SM_ERR_NULL_POINTER};
         use crate::primitive::api_primitives::create_box;
         use crate::topology::edgeuse::p1 as eu;
-        use crate::Kernel;
 
         let mut k = Kernel::default();
         let mut b = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 10.0, 10.0, 10.0).unwrap();
         let e = b.edges().ids().next().unwrap();
         let edgeuse = eu::primary_edgeuse(&b, e).unwrap().unwrap();
         let mut pseudo = FilletBrep::new();
-        let solver = constant_radius_from_edgeuse(
-            &k,
-            &mut b,
-            &mut pseudo,
-            FilletSolverId(0),
-            1e-6,
-            0.5,
-            0.03,
-            1.0,
-            edgeuse,
-            None,
-        )
-        .unwrap();
+        let solver = constant_radius_from_edgeuse(&k, &mut b, &mut pseudo, FilletSolverId(0), 1e-6, 0.5, 0.03, 1.0, edgeuse, None).unwrap();
         let mut solver = SolverObject::ConstantRadius(Box::new(solver));
         b.edgeuse_mut(edgeuse).unwrap().edge = None;
         for breaks in [false, true] {
@@ -2726,16 +2252,8 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error:?}");
             assert!(!error.is_defect(), "{error:?}");
-            assert_eq!(
-                error.entity(),
-                Some(EntityRef::Edgeuse(edgeuse)),
-                "{error:?}"
-            );
-            assert_eq!(
-                error.upstream_status(),
-                Some(SM_ERR_NULL_POINTER),
-                "{error:?}"
-            );
+            assert_eq!(error.entity(), Some(EntityRef::Edgeuse(edgeuse)), "{error:?}");
+            assert_eq!(error.upstream_status(), Some(SM_ERR_NULL_POINTER), "{error:?}");
         }
     }
 
@@ -2746,9 +2264,8 @@ mod tests {
     #[test]
     fn a_section_far_past_both_neighbours_is_not_judged_a_cut() {
         let mut reaches = vec![
-            4.81, 4.87, 4.94, 5.03, 5.12, 5.21, 5.27, 5.29, 5.30, 5.28, 5.21, 5.10, 5.00, 4.94,
-            4.95, 5.05, 5.27, 5.66, 6.41, 6.05, 6.33, 6.59, 7.12, 6.78, 7.47, 6.49, 6.27, 5.86,
-            5.57, 6.27, 5.27, 4.75,
+            4.81, 4.87, 4.94, 5.03, 5.12, 5.21, 5.27, 5.29, 5.30, 5.28, 5.21, 5.10, 5.00, 4.94, 4.95, 5.05, 5.27, 5.66, 6.41, 6.05, 6.33, 6.59, 7.12,
+            6.78, 7.47, 6.49, 6.27, 5.86, 5.57, 6.27, 5.27, 4.75,
         ];
         reaches[26] = 31.78;
         let mut states = vec![0_u8; 32];

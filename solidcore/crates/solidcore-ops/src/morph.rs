@@ -7,15 +7,15 @@
 //! [`solidcore_record::brep::Brep`]; all geometric computation lives in `solidcore`.
 
 use solidcore::deform::{
-    deform_brep_by_surface, is_valid_direction as core_is_valid_direction, DeformOptions,
-    MapMode as CoreMapMode, ProjectionMode as CoreProjectionMode, SurfaceToSurfaceOptions,
+    DeformOptions, MapMode as CoreMapMode, ProjectionMode as CoreProjectionMode, SurfaceToSurfaceOptions, deform_brep_by_surface,
+    is_valid_direction as core_is_valid_direction,
 };
 use solidcore::geom::vector3d::Vec3;
 use solidcore::topology::FaceId;
-use solidcore_convert::brep::{to_kernel, to_record, Unsupported};
+use solidcore_convert::brep::{Unsupported, to_kernel, to_record};
 use solidcore_record::brep::Brep as Record;
 
-use crate::body::{finish_under, refused, Contract, Expect};
+use crate::body::{Contract, Expect, finish_under, refused};
 use crate::error::status;
 use crate::order;
 use crate::session::run;
@@ -97,15 +97,7 @@ pub fn morph_by_surface(
     control_face_idx: usize,
     options: &MorphOptions,
 ) -> Result<Record> {
-    morph_by_surface_with(
-        target,
-        base,
-        base_face_idx,
-        control,
-        control_face_idx,
-        options,
-        Contract::Proved,
-    )
+    morph_by_surface_with(target, base, base_face_idx, control, control_face_idx, options, Contract::Proved)
 }
 
 /// [`morph_by_surface`] under `contract`. [`Contract::Proved`] is [`morph_by_surface`]'s own: a
@@ -190,9 +182,7 @@ pub fn morph_by_surface_with(
 
         let projection = match options.projection {
             MorphProjection::Normal => CoreProjectionMode::Normal,
-            MorphProjection::Direction(d) => {
-                CoreProjectionMode::Direction(Vec3::new(d[0], d[1], d[2]))
-            }
+            MorphProjection::Direction(d) => CoreProjectionMode::Direction(Vec3::new(d[0], d[1], d[2])),
         };
         let map_mode = match options.map_mode {
             MorphMapMode::NormalToNormal => CoreMapMode::NormalToNormal,
@@ -209,27 +199,16 @@ pub fn morph_by_surface_with(
             control_forward: true,
             tolerance: options.tolerance,
         };
-        let deform_opts = DeformOptions {
-            tolerance: options.tolerance,
-            faces: face_ids,
-        };
+        let deform_opts = DeformOptions { tolerance: options.tolerance, faces: face_ids };
 
-        let deformed = match deform_brep_by_surface(
-            k,
-            &target_brep,
-            &mut base_brep,
-            base_face,
-            &mut control_brep,
-            control_face,
-            srf_opts,
-            &deform_opts,
-        ) {
-            Ok(b) => b,
-            Err(e) => {
-                refusal = Some(status(e));
-                return Ok(None);
-            }
-        };
+        let deformed =
+            match deform_brep_by_surface(k, &target_brep, &mut base_brep, base_face, &mut control_brep, control_face, srf_opts, &deform_opts) {
+                Ok(b) => b,
+                Err(e) => {
+                    refusal = Some(status(e));
+                    return Ok(None);
+                }
+            };
 
         let mut finished = match finish_under(k, deformed, expect, contract)? {
             Ok((b, _)) => b,

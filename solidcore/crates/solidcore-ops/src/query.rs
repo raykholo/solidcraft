@@ -7,8 +7,8 @@
 use solidcore::eval::query as k;
 pub use solidcore::eval::query::AxialExtent;
 use solidcore_convert::{record_vec3, vec3};
-use solidcore_record::brep::{Brep, Loop, Shell};
 use solidcore_record::Vec3;
+use solidcore_record::brep::{Brep, Loop, Shell};
 
 /// One stretch of an edge on a body's outline ([`Query::outline_stretches`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,16 +70,10 @@ pub fn kernel_record(record: &Brep) -> k::Record {
                     Loop::Edges { edges } => k::Loop::Edges(
                         edges
                             .iter()
-                            .map(|u| k::Use {
-                                edge: u.edge as usize,
-                                forward: u.forward,
-                                pcurve: solidcore_convert::curve2(&u.pcurve),
-                            })
+                            .map(|u| k::Use { edge: u.edge as usize, forward: u.forward, pcurve: solidcore_convert::curve2(&u.pcurve) })
                             .collect(),
                     ),
-                    Loop::Vertex { vertex } => {
-                        k::Loop::Vertex(record.vertices.get(*vertex as usize).map(|v| v.point))
-                    }
+                    Loop::Vertex { vertex } => k::Loop::Vertex(record.vertices.get(*vertex as usize).map(|v| v.point)),
                 })
                 .collect(),
         })
@@ -106,9 +100,7 @@ impl<'a> Query<'a> {
     /// intersection curve (its tangent is not held).
     #[must_use]
     pub fn edge_at(&self, e: usize, t: f64) -> Option<(Vec3, Vec3)> {
-        self.inner
-            .edge_at(e, t)
-            .map(|(p, d)| (record_vec3(p), record_vec3(d)))
+        self.inner.edge_at(e, t).map(|(p, d)| (record_vec3(p), record_vec3(d)))
     }
 
     /// Edge `e`'s interval on its parameter, from its start vertex to its end vertex.
@@ -127,9 +119,7 @@ impl<'a> Query<'a> {
     /// the curve within `sag` mm of the chords between them (a sample, not a bound).
     #[must_use]
     pub fn edge_points(&self, e: usize, sag: f64) -> Option<Vec<(f64, Vec3)>> {
-        self.inner
-            .edge_points(e, sag)
-            .map(|v| v.into_iter().map(|(t, p)| (t, record_vec3(p))).collect())
+        self.inner.edge_points(e, sag).map(|v| v.into_iter().map(|(t, p)| (t, record_vec3(p))).collect())
     }
 
     /// The stretches of the body's edges on its outline seen along `view` (a unit vector toward
@@ -146,16 +136,7 @@ impl<'a> Query<'a> {
         let tolerance: Vec<f64> = self.record.edges.iter().map(|e| e.tolerance).collect();
         solidcore::eval::outline::stretches(&self.inner, vec3(view), size, &tolerance)
             .map_err(crate::error::status)
-            .map(|v| {
-                v.into_iter()
-                    .map(|s| OutlineStretch {
-                        edge: s.edge,
-                        range: s.range,
-                        ends: s.ends.map(record_vec3),
-                        whole: s.whole,
-                    })
-                    .collect()
-            })
+            .map(|v| v.into_iter().map(|s| OutlineStretch { edge: s.edge, range: s.range, ends: s.ends.map(record_vec3), whole: s.whole }).collect())
     }
 
     /// How far `p` is from edge `e`.
@@ -217,18 +198,8 @@ impl<'a> Query<'a> {
     /// ray meets within `reach` where the face cannot say whether the point is on it: its
     /// parameters or its loops not readable, or (readable geometry is no guarantee) its
     /// parameter net's search finding no point there while the net's box does not rule one out.
-    pub fn ray(
-        &self,
-        o: Vec3,
-        d: Vec3,
-        accept: f64,
-        reach: f64,
-    ) -> Result<Vec<(f64, usize, Vec3)>, usize> {
-        self.inner.ray(vec3(o), vec3(d), accept, reach).map(|v| {
-            v.into_iter()
-                .map(|(s, f, q)| (s, f, record_vec3(q)))
-                .collect()
-        })
+    pub fn ray(&self, o: Vec3, d: Vec3, accept: f64, reach: f64) -> Result<Vec<(f64, usize, Vec3)>, usize> {
+        self.inner.ray(vec3(o), vec3(d), accept, reach).map(|v| v.into_iter().map(|(s, f, q)| (s, f, record_vec3(q))).collect())
     }
 
     /// As [`Query::ray`], but answering what it can: the meetings with every face the ray meets
@@ -236,35 +207,17 @@ impl<'a> Query<'a> {
     /// if any ([`k::Query::ray_known`]). A meeting given is certain; the untested face is an
     /// unknown that could come before it.
     #[must_use]
-    pub fn ray_known(
-        &self,
-        o: Vec3,
-        d: Vec3,
-        accept: f64,
-        reach: f64,
-    ) -> (Vec<(f64, usize, Vec3)>, Option<usize>) {
+    pub fn ray_known(&self, o: Vec3, d: Vec3, accept: f64, reach: f64) -> (Vec<(f64, usize, Vec3)>, Option<usize>) {
         let (hits, untested) = self.inner.ray_known(vec3(o), vec3(d), accept, reach);
-        (
-            hits.into_iter()
-                .map(|(s, f, q)| (s, f, record_vec3(q)))
-                .collect(),
-            untested,
-        )
+        (hits.into_iter().map(|(s, f, q)| (s, f, record_vec3(q))).collect(), untested)
     }
 
     /// Nearest point on the body's analytic faces strictly inside the ball about `center` of
     /// radius `radius`, and the untested non-analytic faces whose enclosing boxes may enter it
     /// ([`k::Query::closest_in_ball_known`]).
     #[must_use]
-    pub fn closest_in_ball_known(
-        &self,
-        center: Vec3,
-        radius: f64,
-        accept: f64,
-    ) -> (Option<(f64, usize, Vec3)>, Vec<usize>) {
-        let (best, untested) = self
-            .inner
-            .closest_in_ball_known(vec3(center), radius, accept);
+    pub fn closest_in_ball_known(&self, center: Vec3, radius: f64, accept: f64) -> (Option<(f64, usize, Vec3)>, Vec<usize>) {
+        let (best, untested) = self.inner.closest_in_ball_known(vec3(center), radius, accept);
         (best.map(|(d, f, q)| (d, f, record_vec3(q))), untested)
     }
 

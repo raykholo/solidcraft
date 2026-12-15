@@ -16,6 +16,8 @@
 
 use std::collections::HashSet;
 
+use solidcore::EntityRef;
+use solidcore::SolidError;
 use solidcore::boolean::api_brep::boolean_with_options;
 use solidcore::boolean::merge::MergeOptions;
 use solidcore::geom::a_object::BooleanOperation;
@@ -30,19 +32,17 @@ use solidcore::surface::plane::Plane;
 use solidcore::surface::surface::p2::TsectCurveType;
 use solidcore::surface::surface::{Surface, SurfaceKind};
 use solidcore::topology::brep::p1 as brep_p1;
-use solidcore::topology::brep::p10::merge_curves_on_surface_through_surface;
 use solidcore::topology::brep::p2::{is_manifold_solid, is_sheet};
 use solidcore::topology::brep::p3::{brep_copy, brep_copy_mapped, with_kernel_callbacks};
-use solidcore::topology::brep::p9::{orient_sheet_surfaces, OrientSheetNote};
+use solidcore::topology::brep::p9::{OrientSheetNote, orient_sheet_surfaces};
+use solidcore::topology::brep::p10::merge_curves_on_surface_through_surface;
 use solidcore::topology::brep::planar_section::face_plane_section_curves;
 use solidcore::topology::brep::sheet::sheet_on;
 use solidcore::topology::brep_cache::CacheObject;
-use solidcore::topology::edge::{is_embedded, NotifyEnv};
+use solidcore::topology::edge::{NotifyEnv, is_embedded};
 use solidcore::topology::face::p2 as face_p2;
 use solidcore::topology::proto_topology::p1::CopyBrepMap;
 use solidcore::topology::{Brep, EdgeId, FaceId, NamingScheme};
-use solidcore::EntityRef;
-use solidcore::SolidError;
 use solidcore_convert::brep::Order;
 use solidcore_record::brep::Surface as RecordSurface;
 
@@ -76,18 +76,13 @@ struct Made {
 
 /// The kernel's surface of `tool`.
 fn made(k: &Kernel, tool: &Tool) -> solidcore::Result<Made> {
-    let kernel_surface = solidcore_convert::surface(&tool.surface)
-        .map_err(|e| SolidError::invalid_input("ops::split::made", e.0))?;
+    let kernel_surface = solidcore_convert::surface(&tool.surface).map_err(|e| SolidError::invalid_input("ops::split::made", e.0))?;
     let (surface, domain) = from_parameters(k, &kernel_surface, tool.domain)?;
     let plane = match surface.kind() {
         SurfaceKind::Plane(p) => Some(p.clone()),
         _ => None,
     };
-    Ok(Made {
-        surface,
-        domain,
-        plane,
-    })
+    Ok(Made { surface, domain, plane })
 }
 
 /// Each tool made, or the first refusal.
@@ -111,9 +106,7 @@ pub(crate) fn copies_of<T: Copy>(
     wrap: fn(T) -> EntityRef,
     unwrap: fn(EntityRef) -> Option<T>,
 ) -> Option<Vec<T>> {
-    ids.iter()
-        .map(|&x| map.get_at(Some(wrap(x))).ok().flatten().and_then(unwrap))
-        .collect()
+    ids.iter().map(|&x| map.get_at(Some(wrap(x))).ok().flatten().and_then(unwrap)).collect()
 }
 
 /// The name of each edge curve a merge makes.
@@ -130,54 +123,26 @@ struct Cut {
 }
 
 impl Cut {
-    const NONE: Cut = Cut {
-        made: Vec::new(),
-        stops_inside: false,
-    };
+    const NONE: Cut = Cut { made: Vec::new(), stops_inside: false };
 }
 
 /// Cuts `face` where `tool` meets it ([`Cut`]).
 #[allow(deprecated)] // a face without a surface is the kernel's bare `SM_ERR`
-fn cut_face(
-    k: &mut Kernel,
-    b: &mut Brep,
-    env: &mut NotifyEnv<'_>,
-    face: FaceId,
-    tool: &Made,
-    tol: f64,
-) -> solidcore::Result<Result<Cut>> {
+fn cut_face(k: &mut Kernel, b: &mut Brep, env: &mut NotifyEnv<'_>, face: FaceId, tool: &Made, tol: f64) -> solidcore::Result<Result<Cut>> {
     let Some(surface) = face_p2::surface(b, face)? else {
         return Ok(Err(Error::Status(solidcore::error::SM_ERR)));
     };
     let surface = surface.clone_for_evaluation()?;
     let domain = face_p2::uv_domain(b, face)?;
     // the intersection's accuracy: a quarter of the body's, as the kernel's plane cutter asks
-    #[allow(
-        clippy::float_arithmetic,
-        reason = "a tolerance ops chooses: a quarter of the body's"
-    )]
+    #[allow(clippy::float_arithmetic, reason = "a tolerance ops chooses: a quarter of the body's")]
     let approx = approx_tol3d(k, approx_tol3d(k, tol) / 4.0);
     let bx = match calculate_bounding_box(k, &mut *b, face, false) {
         Ok(bx) => bx,
         Err(e) => return Ok(Err(status(e))),
     };
-    let merge = |k: &mut Kernel,
-                 b: &mut Brep,
-                 env: &mut NotifyEnv<'_>,
-                 mut c3: Vec<_>,
-                 uv: Option<Vec<_>>|
-     -> solidcore::Result<Result<Cut>> {
-        match merge_curves_on_surface_through_surface(
-            k,
-            b,
-            env,
-            &curve_ref,
-            face,
-            tol,
-            &mut c3,
-            uv.as_deref(),
-            Some(tool.surface.clone()),
-        ) {
+    let merge = |k: &mut Kernel, b: &mut Brep, env: &mut NotifyEnv<'_>, mut c3: Vec<_>, uv: Option<Vec<_>>| -> solidcore::Result<Result<Cut>> {
+        match merge_curves_on_surface_through_surface(k, b, env, &curve_ref, face, tol, &mut c3, uv.as_deref(), Some(tool.surface.clone())) {
             Ok((made, edges)) => {
                 // only a cut that split nothing is asked: did its curve stop inside the face?
                 let mut stops_inside = false;
@@ -202,28 +167,14 @@ fn cut_face(
     // strip, like any other tool, is intersected over its own domain.
     if let Some(plane) = &tool.plane {
         let margin = plane.box_margin(&bx);
-        #[allow(
-            clippy::float_arithmetic,
-            reason = "the tolerance as a lower bound: a sign, not geometry"
-        )]
+        #[allow(clippy::float_arithmetic, reason = "the tolerance as a lower bound: a sign, not geometry")]
         let below = -tol;
         // a plane the kernel cannot decide reaches over the face is intersected over its own
         // domain, as a strip is: that intersection is right either way
         let covers = margin.lower >= below;
         if covers {
             // as the plane cutter: a face farther from the plane than the tolerance is not cut
-            let section = match face_plane_section_curves(
-                k,
-                b,
-                face,
-                &surface,
-                &domain,
-                plane,
-                &bx,
-                tol,
-                Some(approx),
-                None,
-            ) {
+            let section = match face_plane_section_curves(k, b, face, &surface, &domain, plane, &bx, tol, Some(approx), None) {
                 Ok(Some(s)) => s,
                 Ok(None) => return Ok(Ok(Cut::NONE)),
                 Err(e) => return Ok(Err(status(e))),
@@ -231,8 +182,7 @@ fn cut_face(
             if section.curves_3d.is_empty() {
                 return Ok(Ok(Cut::NONE));
             }
-            let uv =
-                (section.uv_curves.len() == section.curves_3d.len()).then_some(section.uv_curves);
+            let uv = (section.uv_curves.len() == section.curves_3d.len()).then_some(section.uv_curves);
             return merge(k, b, env, section.curves_3d, uv);
         }
     }
@@ -280,12 +230,7 @@ fn cut_face(
 ///   twice or past the record's list;
 /// - [`Error::ToolStopsShort`]: no face split, but a tool ran into a face and ended inside it;
 /// - the kernel's errors (a tool it refuses is its status).
-pub fn split_faces(
-    body: &Body,
-    order: &Order,
-    faces: &[usize],
-    tools: &[Tool],
-) -> Result<Option<(Body, Vec<usize>)>> {
+pub fn split_faces(body: &Body, order: &Order, faces: &[usize], tools: &[Tool]) -> Result<Option<(Body, Vec<usize>)>> {
     if faces.is_empty() || faces.len() > MAX_FACES || tools.is_empty() || tools.len() > MAX_TOOLS {
         return Err(Error::Argument);
     }
@@ -460,12 +405,7 @@ type Parts = Option<(Brep, Brep)>;
 /// intersection with that solid and the part in front their difference. `None` for a tool whose
 /// sheet is open; `Some(None)` where a side is left empty; [`Error::NotSolid`] for a body that
 /// is no manifold solid.
-fn by_closed_tool(
-    k: &mut Kernel,
-    body: &Body,
-    tool: &Made,
-    tolerance: f64,
-) -> solidcore::Result<Result<Option<Parts>>> {
+fn by_closed_tool(k: &mut Kernel, body: &Body, tool: &Made, tolerance: f64) -> solidcore::Result<Result<Option<Parts>>> {
     if !is_manifold_solid(&body.lock())? {
         return Ok(Err(Error::NotSolid));
     }
@@ -475,10 +415,7 @@ fn by_closed_tool(
         return Ok(Ok(None));
     }
     let mut parts = [None, None];
-    for (part, op) in parts
-        .iter_mut()
-        .zip([BooleanOperation::Intersection, BooleanOperation::Difference])
-    {
+    for (part, op) in parts.iter_mut().zip([BooleanOperation::Intersection, BooleanOperation::Difference]) {
         let a = brep_copy(k, &body.lock())?;
         let t = brep_copy(k, &sheet)?;
         let options = MergeOptions::new(false, false, false, false, false);
@@ -504,49 +441,38 @@ fn by_closed_tool(
 /// - [`Error::Argument`]: `sheet` no sheet, or `body` itself, or `face` past its list;
 /// - [`Error::NotSolid`]: a body that is no manifold solid;
 /// - the kernel's errors.
-pub fn split_body_by_sheet(
-    body: &Body,
-    sheet: &Body,
-    sheet_order: &Order,
-    face: usize,
-) -> Result<Option<(Body, Body)>> {
+pub fn split_body_by_sheet(body: &Body, sheet: &Body, sheet_order: &Order, face: usize) -> Result<Option<(Body, Body)>> {
     if std::ptr::eq(body, sheet) {
         return Err(Error::Argument);
     }
     let picked = *sheet_order.faces.get(face).ok_or(Error::Argument)?;
-    let r = run_on(
-        "split_body_by_sheet",
-        &[("brep", body), ("sheet", sheet)],
-        |k| {
-            {
-                let g = sheet.lock();
-                if !is_sheet(k, &g)? || !g.face_list().contains(&picked) {
-                    return Ok(Err(Error::Argument));
-                }
+    let r = run_on("split_body_by_sheet", &[("brep", body), ("sheet", sheet)], |k| {
+        {
+            let g = sheet.lock();
+            if !is_sheet(k, &g)? || !g.face_list().contains(&picked) {
+                return Ok(Err(Error::Argument));
             }
-            both_sides(k, body, true, |k, flip| {
-                let (mut copy, map) = brep_copy_mapped(k, &sheet.lock())?;
-                let Some([picked]) = copies_of(&map, &[picked], EntityRef::Face, |e| match e {
-                    EntityRef::Face(f) => Some(f),
-                    _ => None,
-                })
-                .and_then(|v| <[FaceId; 1]>::try_from(v).ok()) else {
-                    return Ok(Err(Error::Argument));
-                };
-                // the UV swaps notify through the kernel's callbacks with the sheet's own
-                // attributes, so what is attached to its faces sees each swap
-                let turned = with_kernel_callbacks(k, &mut copy, |k, b, env| {
-                    orient_sheet_surfaces(k, b, Some(picked), !flip, env)
-                });
-                copy.refresh_cached_topology();
-                // the orientation's note fails the side as its status 1 did
-                Ok(match OrientSheetNote::stop_on_note(turned) {
-                    Ok(()) => Ok(copy),
-                    Err(e) => Err(status(e)),
-                })
+        }
+        both_sides(k, body, true, |k, flip| {
+            let (mut copy, map) = brep_copy_mapped(k, &sheet.lock())?;
+            let Some([picked]) = copies_of(&map, &[picked], EntityRef::Face, |e| match e {
+                EntityRef::Face(f) => Some(f),
+                _ => None,
             })
-        },
-    )??;
+            .and_then(|v| <[FaceId; 1]>::try_from(v).ok()) else {
+                return Ok(Err(Error::Argument));
+            };
+            // the UV swaps notify through the kernel's callbacks with the sheet's own
+            // attributes, so what is attached to its faces sees each swap
+            let turned = with_kernel_callbacks(k, &mut copy, |k, b, env| orient_sheet_surfaces(k, b, Some(picked), !flip, env));
+            copy.refresh_cached_topology();
+            // the orientation's note fails the side as its status 1 did
+            Ok(match OrientSheetNote::stop_on_note(turned) {
+                Ok(()) => Ok(copy),
+                Err(e) => Err(status(e)),
+            })
+        })
+    })??;
     Ok(r.map(|(b, f)| (Body::new(b), Body::new(f))))
 }
 

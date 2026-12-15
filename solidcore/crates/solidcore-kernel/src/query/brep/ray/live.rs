@@ -22,7 +22,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::{cache_handle, face_surface_cache, prepare_surface_cache, FaceBuildMarks};
+use super::{FaceBuildMarks, cache_handle, face_surface_cache, prepare_surface_cache};
 use crate::curve::curve::Curve;
 use crate::error::query::QueryFailure;
 use crate::error::{EntityRef, Result, SolidError};
@@ -38,9 +38,9 @@ use crate::kernel::Kernel;
 use crate::math::{Point2, Point3};
 use crate::query::brep::BrepIdentity;
 use crate::query::face::p1::Point3dClassifyOptions;
-use crate::query::face::p2::{point_classify_live, PointClassifyOptions};
-use crate::surface::surface::p1::{LentSurfaceCache, SurfaceSolveContext};
+use crate::query::face::p2::{PointClassifyOptions, point_classify_live};
 use crate::surface::surface::Surface;
+use crate::surface::surface::p1::{LentSurfaceCache, SurfaceSolveContext};
 use crate::surface::surface_cache::face_context::FaceQueries;
 use crate::surface::surface_cache::{SurfaceCache, SurfaceCacheState};
 use crate::topology::brep_cache::{BrepCache, BrepObjects, CacheObject};
@@ -93,23 +93,16 @@ pub fn solve_mutable_brep_point_kept(
     let caches = kept.take(&key);
     let built_before: Vec<FaceId> = built_faces(&caches).collect();
     let objects = LiveBrepObjects::with_face_caches(brep.reborrow(), identity, Some(cache), caches);
-    let solved =
-        TopologySolver::brep_point_solve(k, &objects, Some(CacheObject::Brep), point, options);
+    let solved = TopologySolver::brep_point_solve(k, &objects, Some(CacheObject::Brep), point, options);
     let caches = objects.into_face_caches();
-    let built = built_faces(&caches)
-        .filter(|f| !built_before.contains(f))
-        .count();
+    let built = built_faces(&caches).filter(|f| !built_before.contains(f)).count();
     kept.put(&key, caches, built);
     solved
 }
 
 /// The faces of `caches` whose cache has its tree (made by a solve's `GetTree`).
 fn built_faces(caches: &FaceCaches) -> impl Iterator<Item = FaceId> + '_ {
-    caches
-        .kept
-        .iter()
-        .filter(|(_, cache)| cache.tree().is_some())
-        .map(|(&face, _)| face)
+    caches.kept.iter().filter(|(_, cache)| cache.tree().is_some()).map(|(&face, _)| face)
 }
 
 /// What a face cache's build reads besides the B-rep's geometry and topology (not
@@ -131,11 +124,7 @@ impl FaceCacheKey {
         let c = &k.context;
         Self {
             tolerances: k.tolerances,
-            context_bits: [
-                c.this_zone_tol_3d().to_bits(),
-                c.stored_model_size_estimate().to_bits(),
-                c.stored_large_small_size_ratio().to_bits(),
-            ],
+            context_bits: [c.this_zone_tol_3d().to_bits(), c.stored_model_size_estimate().to_bits(), c.stored_large_small_size_ratio().to_bits()],
             doing_boolean: c.doing_boolean(),
             fixes: k.fixes,
             editing_enabled: b.editing_enabled(),
@@ -158,9 +147,7 @@ pub struct KeptFaceCaches {
 
 impl core::fmt::Debug for KeptFaceCaches {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("KeptFaceCaches")
-            .field("builds", &self.builds.get())
-            .finish_non_exhaustive()
+        f.debug_struct("KeptFaceCaches").field("builds", &self.builds.get()).finish_non_exhaustive()
     }
 }
 
@@ -174,10 +161,7 @@ impl KeptFaceCaches {
     /// None kept yet.
     #[must_use]
     pub const fn new() -> Self {
-        Self {
-            kept: Cell::new(None),
-            builds: Cell::new(0),
-        }
+        Self { kept: Cell::new(None), builds: Cell::new(0) }
     }
 
     /// The kept caches when they were made under `key`, else none.
@@ -213,31 +197,21 @@ impl KeptFaceCaches {
     #[must_use]
     pub fn kept_faces(&self) -> Vec<FaceId> {
         let kept = self.kept.take();
-        let faces = kept
-            .as_ref()
-            .map(|(_, caches)| caches.kept.keys().copied().collect())
-            .unwrap_or_default();
+        let faces = kept.as_ref().map(|(_, caches)| caches.kept.keys().copied().collect()).unwrap_or_default();
         self.kept.set(kept);
         faces
     }
 
     /// Runs `f` with a [`BrepFaceServices`] seeded from the kept face caches for `(k, brep)`
     /// and puts the updated caches back afterwards.
-    pub fn with_services<T>(
-        &self,
-        k: &Kernel,
-        brep: &mut Brep,
-        f: impl FnOnce(&mut BrepFaceServices<'_>) -> Result<T>,
-    ) -> Result<T> {
+    pub fn with_services<T>(&self, k: &Kernel, brep: &mut Brep, f: impl FnOnce(&mut BrepFaceServices<'_>) -> Result<T>) -> Result<T> {
         let key = FaceCacheKey::of(k, brep);
         let caches = self.take(&key);
         let built_before: Vec<FaceId> = built_faces(&caches).collect();
         let mut services = BrepFaceServices::with_caches(brep, caches);
         let res = f(&mut services);
         let caches = services.into_caches();
-        let built = built_faces(&caches)
-            .filter(|face| !built_before.contains(face))
-            .count();
+        let built = built_faces(&caches).filter(|face| !built_before.contains(face)).count();
         self.put(&key, caches, built);
         res
     }
@@ -281,50 +255,26 @@ impl<'a, 'i> LiveBrepObjects<'a, 'i> {
     /// # Errors
     ///
     /// None at present; the evaluation copies' errors are those of the reads.
-    pub fn new(
-        brep: &'a mut Brep,
-        identity: &'a BrepIdentity<'i>,
-        cache: Option<&'a BrepCache>,
-    ) -> Result<Self> {
-        Ok(Self::with_face_caches(
-            brep.into(),
-            identity,
-            cache,
-            FaceCaches::new(),
-        ))
+    pub fn new(brep: &'a mut Brep, identity: &'a BrepIdentity<'i>, cache: Option<&'a BrepCache>) -> Result<Self> {
+        Ok(Self::with_face_caches(brep.into(), identity, cache, FaceCaches::new()))
     }
 
     /// [`LiveBrepObjects::new`] with the face caches earlier solves of the same
     /// unchanged B-rep made ([`BrepFaceServices::with_caches`]).
-    fn with_face_caches(
-        brep: BrepEdit<'a>,
-        identity: &'a BrepIdentity<'i>,
-        cache: Option<&'a BrepCache>,
-        face_caches: FaceCaches,
-    ) -> Self {
-        let mut curves: Vec<_> = std::iter::repeat_with(|| None)
-            .take(brep.edges().slot_count())
-            .collect();
+    fn with_face_caches(brep: BrepEdit<'a>, identity: &'a BrepIdentity<'i>, cache: Option<&'a BrepCache>, face_caches: FaceCaches) -> Self {
+        let mut curves: Vec<_> = std::iter::repeat_with(|| None).take(brep.edges().slot_count()).collect();
         for (id, edge) in brep.edges().iter() {
             if let (Some(_), Some(slot)) = (&edge.curve, curves.get_mut(slot_of(id.index()))) {
                 *slot = Some(OnceCell::new());
             }
         }
-        let mut surfaces: Vec<_> = std::iter::repeat_with(|| None)
-            .take(brep.faces().slot_count())
-            .collect();
+        let mut surfaces: Vec<_> = std::iter::repeat_with(|| None).take(brep.faces().slot_count()).collect();
         for (id, face) in brep.faces().iter() {
             if let (Some(_), Some(slot)) = (&face.surface, surfaces.get_mut(slot_of(id.index()))) {
                 *slot = Some(OnceCell::new());
             }
         }
-        Self {
-            faces: BrepFaceServices::with_edit(brep, face_caches),
-            identity,
-            cache,
-            curves,
-            surfaces,
-        }
+        Self { faces: BrepFaceServices::with_edit(brep, face_caches), identity, cache, curves, surfaces }
     }
 
     /// The face caches made so far, for [`LiveBrepObjects::with_face_caches`].
@@ -391,15 +341,7 @@ impl LiveBrepObjects<'_, '_> {
         use_uv: bool,
         ignore_native_status: bool,
     ) -> Result<(i32, Option<CacheObject>)> {
-        self.faces.classify(
-            k,
-            face,
-            uv,
-            src_tol,
-            do_boundaries,
-            use_uv,
-            ignore_native_status,
-        )
+        self.faces.classify(k, face, uv, src_tol, do_boundaries, use_uv, ignore_native_status)
     }
 }
 
@@ -408,33 +350,15 @@ impl TopologyObjects<CacheObject> for LiveBrepObjects<'_, '_> {
         if brep != CacheObject::Brep {
             return Err(SolidError::invalid_input(OP, "expected B-rep handle"));
         }
-        self.cache
-            .ok_or_else(|| SolidError::invalid_input(OP, "ray solve has no B-rep cache"))
+        self.cache.ok_or_else(|| SolidError::invalid_input(OP, "ray solve has no B-rep cache"))
     }
     fn surface_solve_context(&self) -> Option<Box<dyn SurfaceSolveContext<CacheObject> + '_>> {
         Some(Box::new(LiveSurfaceContext(self)))
     }
-    fn classify_face_point(
-        &self,
-        k: &Kernel,
-        face: CacheObject,
-        uv: Point2,
-        tolerance: f64,
-        boundaries: bool,
-        use_uv: bool,
-    ) -> Option<Result<i32>> {
-        Some(
-            self.classify(k, face, uv, tolerance, boundaries, use_uv, true)
-                .map(|r| r.0),
-        )
+    fn classify_face_point(&self, k: &Kernel, face: CacheObject, uv: Point2, tolerance: f64, boundaries: bool, use_uv: bool) -> Option<Result<i32>> {
+        Some(self.classify(k, face, uv, tolerance, boundaries, use_uv, true).map(|r| r.0))
     }
-    fn classifies_on_face(
-        &self,
-        k: &Kernel,
-        face: CacheObject,
-        point: Point3,
-        tolerance: f64,
-    ) -> Option<Result<bool>> {
+    fn classifies_on_face(&self, k: &Kernel, face: CacheObject, point: Point3, tolerance: f64) -> Option<Result<bool>> {
         Some((|| {
             let CacheObject::Face(face) = face else {
                 return Err(SolidError::invalid_input(OP, "expected face handle"));
@@ -454,11 +378,7 @@ impl TopologyObjects<CacheObject> for LiveBrepObjects<'_, '_> {
                     &mut pc,
                     Point3dClassifyOptions::default(),
                 ) {
-                    Ok(_) => {
-                        return Ok(
-                            pc.point_class() == crate::intersect::point_class::PointClassType::Face
-                        )
-                    }
+                    Ok(_) => return Ok(pc.point_class() == crate::intersect::point_class::PointClassType::Face),
                     Err(e) if e.is_unported_or_cancelled() => return Err(e),
                     Err(_) => {}
                 }
@@ -470,21 +390,13 @@ impl TopologyObjects<CacheObject> for LiveBrepObjects<'_, '_> {
         let CacheObject::Curve(edge) = object else {
             return Err(SolidError::invalid_input(OP, "expected curve handle"));
         };
-        let cell = self
-            .curves
-            .get(slot_of(edge.index()))
-            .and_then(Option::as_ref)
-            .ok_or_else(|| SolidError::query(OP, QueryFailure::EdgeWithoutCurve))?;
+        let cell =
+            self.curves.get(slot_of(edge.index())).and_then(Option::as_ref).ok_or_else(|| SolidError::query(OP, QueryFailure::EdgeWithoutCurve))?;
         if let Some(curve) = cell.get() {
             return Ok(curve.as_ref());
         }
         let copy = self.with_brep(|b| {
-            b.edge(edge)?
-                .curve
-                .as_ref()
-                .ok_or_else(|| SolidError::query(OP, QueryFailure::EdgeWithoutCurve))?
-                .clone_for_evaluation()
-                .map(Box::new)
+            b.edge(edge)?.curve.as_ref().ok_or_else(|| SolidError::query(OP, QueryFailure::EdgeWithoutCurve))?.clone_for_evaluation().map(Box::new)
         })?;
         Ok(cell.get_or_init(|| copy).as_ref())
     }
@@ -543,11 +455,7 @@ impl TopologyObjects<CacheObject> for LiveBrepObjects<'_, '_> {
     fn face_tolerance(&self, face: CacheObject) -> Result<f64> {
         self.read(|b| b.face_tolerance(face))
     }
-    fn with_face_entity_mut(
-        &self,
-        face: CacheObject,
-        f: &mut dyn FnMut(&mut Brep, FaceId) -> Result<()>,
-    ) -> Option<Result<()>> {
+    fn with_face_entity_mut(&self, face: CacheObject, f: &mut dyn FnMut(&mut Brep, FaceId) -> Result<()>) -> Option<Result<()>> {
         Some((|| {
             let CacheObject::Face(face) = face else {
                 return Err(SolidError::invalid_input(OP, "expected face handle"));
@@ -586,12 +494,7 @@ impl core::fmt::Debug for LiveSurfaceContext<'_, '_, '_> {
     }
 }
 impl SurfaceSolveContext<CacheObject> for LiveSurfaceContext<'_, '_, '_> {
-    fn build_surface_cache(
-        &mut self,
-        k: &Kernel,
-        surface: &Surface,
-        handle: Option<CacheObject>,
-    ) -> Result<SurfaceCache<CacheObject>> {
+    fn build_surface_cache(&mut self, k: &Kernel, surface: &Surface, handle: Option<CacheObject>) -> Result<SurfaceCache<CacheObject>> {
         let face = match handle {
             Some(CacheObject::Surface(face)) => face,
             // a surface outside the B-rep (no handle): its own cache, as a solve
@@ -601,17 +504,10 @@ impl SurfaceSolveContext<CacheObject> for LiveSurfaceContext<'_, '_, '_> {
         };
         self.0.cache(k, face)
     }
-    fn lend_surface_cache(
-        &mut self,
-        k: &Kernel,
-        surface: &Surface,
-        handle: Option<CacheObject>,
-    ) -> Result<LentSurfaceCache<CacheObject>> {
+    fn lend_surface_cache(&mut self, k: &Kernel, surface: &Surface, handle: Option<CacheObject>) -> Result<LentSurfaceCache<CacheObject>> {
         match handle {
             Some(CacheObject::Surface(face)) => self.0.faces.lend(k, face),
-            _ => self
-                .build_surface_cache(k, surface, handle)
-                .map(LentSurfaceCache::Owned),
+            _ => self.build_surface_cache(k, surface, handle).map(LentSurfaceCache::Owned),
         }
     }
     fn surface_cache_without_get_tree(
@@ -638,22 +534,10 @@ impl FaceQueries<CacheObject> for LiveSurfaceContext<'_, '_, '_> {
     fn face_has_loopuses(&self, face: CacheObject) -> Result<bool> {
         self.0.faces.face_has_loopuses(face)
     }
-    fn face_point_classify(
-        &self,
-        k: &Kernel,
-        face: CacheObject,
-        uv: Point2,
-        tolerance: f64,
-    ) -> Result<(i32, Option<CacheObject>)> {
+    fn face_point_classify(&self, k: &Kernel, face: CacheObject, uv: Point2, tolerance: f64) -> Result<(i32, Option<CacheObject>)> {
         self.0.classify(k, face, uv, tolerance, false, true, false)
     }
-    fn face_point_classify_fast_drop(
-        &self,
-        k: &Kernel,
-        face: CacheObject,
-        uv: Point2,
-        tolerance: f64,
-    ) -> Result<(i32, Option<CacheObject>)> {
+    fn face_point_classify_fast_drop(&self, k: &Kernel, face: CacheObject, uv: Point2, tolerance: f64) -> Result<(i32, Option<CacheObject>)> {
         self.0.classify(k, face, uv, tolerance, true, false, false)
     }
     fn curve_edge_tolerance(&self, curve: CacheObject) -> Option<Result<f64>> {
@@ -794,10 +678,7 @@ impl<'a> BrepFaceServices<'a> {
     /// [`BrepEdit::edit`] (copy on write under [`Brep::with_rollback_on_write`]).
     #[must_use]
     pub fn with_edit(brep: BrepEdit<'a>, caches: FaceCaches) -> Self {
-        Self {
-            brep: RefCell::new(brep),
-            caches: RefCell::new(caches),
-        }
+        Self { brep: RefCell::new(brep), caches: RefCell::new(caches) }
     }
 
     /// The face caches made so far, for [`BrepFaceServices::with_caches`].
@@ -823,32 +704,14 @@ impl<'a> BrepFaceServices<'a> {
 
     /// [`BrepFaceServices::cache`] with its handles mapped by `map`: one copy of the
     /// kept cache, made directly in the caller's handle space.
-    fn cache_mapped<P: Copy + PartialEq>(
-        &self,
-        k: &Kernel,
-        face: FaceId,
-        map: impl Fn(CacheObject) -> Result<P>,
-    ) -> Result<SurfaceCache<P>> {
+    fn cache_mapped<P: Copy + PartialEq>(&self, k: &Kernel, face: FaceId, map: impl Fn(CacheObject) -> Result<P>) -> Result<SurfaceCache<P>> {
         self.drop_if_stale(face)?;
         // (a kept cache without tree, made for `cache_state_mapped`, is made again
         // and built: its first `GetTree`)
-        if let Some(cache) = self
-            .caches
-            .try_borrow()
-            .map_err(borrow_conflict)?
-            .get(&face)
-            .filter(|cache| cache.tree().is_some())
-        {
+        if let Some(cache) = self.caches.try_borrow().map_err(borrow_conflict)?.get(&face).filter(|cache| cache.tree().is_some()) {
             return cache.map_handles(map);
         }
-        let cache = prepare_surface_cache(
-            k,
-            self.brep
-                .try_borrow_mut()
-                .map_err(borrow_conflict)?
-                .edit()?,
-            face,
-        )?;
+        let cache = prepare_surface_cache(k, self.brep.try_borrow_mut().map_err(borrow_conflict)?.edit()?, face)?;
         let result = cache.map_handles(map)?;
         self.keep(face, cache)?;
         Ok(result)
@@ -857,10 +720,7 @@ impl<'a> BrepFaceServices<'a> {
     /// [`FaceCaches::drop_if_stale`] on this services' B-rep.
     fn drop_if_stale(&self, face: FaceId) -> Result<()> {
         let brep = self.brep.try_borrow().map_err(borrow_conflict)?;
-        self.caches
-            .try_borrow_mut()
-            .map_err(borrow_conflict)?
-            .drop_if_stale(&brep, face)
+        self.caches.try_borrow_mut().map_err(borrow_conflict)?.drop_if_stale(&brep, face)
     }
 
     /// Keeps `cache`, just built, as the face's, with the marks of what it was built
@@ -880,13 +740,7 @@ impl<'a> BrepFaceServices<'a> {
     /// copy of its own would hold.
     fn lend(&self, k: &Kernel, face: FaceId) -> Result<LentSurfaceCache<CacheObject>> {
         self.drop_if_stale(face)?;
-        if let Some(lent) = self
-            .caches
-            .try_borrow()
-            .map_err(borrow_conflict)?
-            .lent
-            .get(&face)
-        {
+        if let Some(lent) = self.caches.try_borrow().map_err(borrow_conflict)?.lent.get(&face) {
             return Ok(LentSurfaceCache::Shared(Arc::clone(lent)));
         }
         let cache = self.cache(k, face)?;
@@ -894,11 +748,7 @@ impl<'a> BrepFaceServices<'a> {
             return Ok(LentSurfaceCache::Owned(cache));
         }
         let lent = Arc::new(cache);
-        self.caches
-            .try_borrow_mut()
-            .map_err(borrow_conflict)?
-            .lent
-            .insert(face, Arc::clone(&lent));
+        self.caches.try_borrow_mut().map_err(borrow_conflict)?.lent.insert(face, Arc::clone(&lent));
         Ok(LentSurfaceCache::Shared(lent))
     }
 
@@ -908,30 +758,12 @@ impl<'a> BrepFaceServices<'a> {
     /// (`face_surface_cache`), until a solve's [`BrepFaceServices::cache_mapped`]
     /// builds it. The state is read from the kept cache in place, as a copy of it
     /// mapped by `map` would answer it ([`SurfaceCache::mapped_state`]).
-    fn cache_state_mapped<P: Copy + PartialEq>(
-        &self,
-        k: &Kernel,
-        face: FaceId,
-        map: impl Fn(CacheObject) -> P,
-    ) -> Result<SurfaceCacheState<P>> {
+    fn cache_state_mapped<P: Copy + PartialEq>(&self, k: &Kernel, face: FaceId, map: impl Fn(CacheObject) -> P) -> Result<SurfaceCacheState<P>> {
         self.drop_if_stale(face)?;
-        if let Some(cache) = self
-            .caches
-            .try_borrow()
-            .map_err(borrow_conflict)?
-            .get(&face)
-        {
+        if let Some(cache) = self.caches.try_borrow().map_err(borrow_conflict)?.get(&face) {
             return cache.mapped_state(map);
         }
-        let cache = face_surface_cache(
-            k,
-            self.brep
-                .try_borrow_mut()
-                .map_err(borrow_conflict)?
-                .edit()?,
-            face,
-            false,
-        )?;
+        let cache = face_surface_cache(k, self.brep.try_borrow_mut().map_err(borrow_conflict)?.edit()?, face, false)?;
         let result = cache.mapped_state(map)?;
         self.keep(face, cache)?;
         Ok(result)
@@ -955,10 +787,7 @@ impl<'a> BrepFaceServices<'a> {
         let caches = self.caches.try_borrow().map_err(borrow_conflict)?;
         let status = point_classify_live(
             k,
-            self.brep
-                .try_borrow_mut()
-                .map_err(borrow_conflict)?
-                .reborrow(),
+            self.brep.try_borrow_mut().map_err(borrow_conflict)?.reborrow(),
             face,
             uv,
             &mut pc,
@@ -982,20 +811,12 @@ impl<'a> BrepFaceServices<'a> {
             Err(_) if ignore_native_status => {}
             status => status?,
         }
-        Ok((
-            pc.point_class().code(),
-            pc.object().map(cache_handle).transpose()?,
-        ))
+        Ok((pc.point_class().code(), pc.object().map(cache_handle).transpose()?))
     }
 }
 
 impl SurfaceSolveContext<CacheObject> for BrepFaceServices<'_> {
-    fn build_surface_cache(
-        &mut self,
-        k: &Kernel,
-        surface: &Surface,
-        handle: Option<CacheObject>,
-    ) -> Result<SurfaceCache<CacheObject>> {
+    fn build_surface_cache(&mut self, k: &Kernel, surface: &Surface, handle: Option<CacheObject>) -> Result<SurfaceCache<CacheObject>> {
         match handle {
             Some(CacheObject::Surface(face)) => self.cache(k, face),
             // a surface outside the B-rep: its own cache, as a solve without context
@@ -1003,17 +824,10 @@ impl SurfaceSolveContext<CacheObject> for BrepFaceServices<'_> {
             Some(_) => Err(SolidError::invalid_input(OP, "expected surface handle")),
         }
     }
-    fn lend_surface_cache(
-        &mut self,
-        k: &Kernel,
-        surface: &Surface,
-        handle: Option<CacheObject>,
-    ) -> Result<LentSurfaceCache<CacheObject>> {
+    fn lend_surface_cache(&mut self, k: &Kernel, surface: &Surface, handle: Option<CacheObject>) -> Result<LentSurfaceCache<CacheObject>> {
         match handle {
             Some(CacheObject::Surface(face)) => self.lend(k, face),
-            _ => self
-                .build_surface_cache(k, surface, handle)
-                .map(LentSurfaceCache::Owned),
+            _ => self.build_surface_cache(k, surface, handle).map(LentSurfaceCache::Owned),
         }
     }
     fn surface_cache_without_get_tree(
@@ -1038,12 +852,7 @@ impl FaceQueries<CacheObject> for BrepFaceServices<'_> {
         let CacheObject::Face(id) = face else {
             return Err(SolidError::invalid_input(OP, "expected face handle"));
         };
-        Ok(self
-            .brep
-            .try_borrow()
-            .map_err(borrow_conflict)?
-            .face(id)?
-            .tolerance)
+        Ok(self.brep.try_borrow().map_err(borrow_conflict)?.face(id)?.tolerance)
     }
     fn face_has_loopuses(&self, face: CacheObject) -> Result<bool> {
         let CacheObject::Face(id) = face else {
@@ -1052,34 +861,17 @@ impl FaceQueries<CacheObject> for BrepFaceServices<'_> {
         let brep = self.brep.try_borrow().map_err(borrow_conflict)?;
         crate::topology::face::p4::has_loopuses(&brep, id)
     }
-    fn face_point_classify(
-        &self,
-        k: &Kernel,
-        face: CacheObject,
-        uv: Point2,
-        tolerance: f64,
-    ) -> Result<(i32, Option<CacheObject>)> {
+    fn face_point_classify(&self, k: &Kernel, face: CacheObject, uv: Point2, tolerance: f64) -> Result<(i32, Option<CacheObject>)> {
         self.classify(k, face, uv, tolerance, false, true, false)
     }
-    fn face_point_classify_fast_drop(
-        &self,
-        k: &Kernel,
-        face: CacheObject,
-        uv: Point2,
-        tolerance: f64,
-    ) -> Result<(i32, Option<CacheObject>)> {
+    fn face_point_classify_fast_drop(&self, k: &Kernel, face: CacheObject, uv: Point2, tolerance: f64) -> Result<(i32, Option<CacheObject>)> {
         self.classify(k, face, uv, tolerance, true, false, false)
     }
     fn curve_edge_tolerance(&self, curve: CacheObject) -> Option<Result<f64>> {
         let (CacheObject::Curve(edge) | CacheObject::Edge(edge)) = curve else {
             return None;
         };
-        Some(
-            self.brep
-                .try_borrow()
-                .map_err(borrow_conflict)
-                .and_then(|brep| crate::topology::edge::tolerance(&brep, edge)),
-        )
+        Some(self.brep.try_borrow().map_err(borrow_conflict).and_then(|brep| crate::topology::edge::tolerance(&brep, edge)))
     }
 }
 
@@ -1100,26 +892,16 @@ pub struct SidedFaceServices<'a>(pub Vec<BrepFaceServices<'a>>);
 
 impl<'a> SidedFaceServices<'a> {
     fn side(&self, o: SideObject) -> Result<&BrepFaceServices<'a>> {
-        self.0
-            .get(o.0)
-            .ok_or_else(|| SolidError::invalid_input(OP, "handle of an absent B-rep"))
+        self.0.get(o.0).ok_or_else(|| SolidError::invalid_input(OP, "handle of an absent B-rep"))
     }
 }
 
 impl SurfaceSolveContext<SideObject> for SidedFaceServices<'_> {
-    fn build_surface_cache(
-        &mut self,
-        k: &Kernel,
-        surface: &Surface,
-        handle: Option<SideObject>,
-    ) -> Result<SurfaceCache<SideObject>> {
+    fn build_surface_cache(&mut self, k: &Kernel, surface: &Surface, handle: Option<SideObject>) -> Result<SurfaceCache<SideObject>> {
         let Some(SideObject(i, c)) = handle else {
             return crate::surface::surface::p2::surface_cache(k, surface, None);
         };
-        let services = self
-            .0
-            .get(i)
-            .ok_or_else(|| SolidError::invalid_input(OP, "handle of an absent B-rep"))?;
+        let services = self.0.get(i).ok_or_else(|| SolidError::invalid_input(OP, "handle of an absent B-rep"))?;
         // (as `BrepFaceServices::build_surface_cache`, mapped to this side in the one
         // copy the fetch makes)
         match c {
@@ -1127,23 +909,13 @@ impl SurfaceSolveContext<SideObject> for SidedFaceServices<'_> {
             _ => Err(SolidError::invalid_input(OP, "expected surface handle")),
         }
     }
-    fn surface_cache_without_get_tree(
-        &mut self,
-        k: &Kernel,
-        surface: &Surface,
-        handle: Option<SideObject>,
-    ) -> Result<SurfaceCacheState<SideObject>> {
+    fn surface_cache_without_get_tree(&mut self, k: &Kernel, surface: &Surface, handle: Option<SideObject>) -> Result<SurfaceCacheState<SideObject>> {
         let Some(SideObject(i, c)) = handle else {
             return crate::surface::surface::p2::surface_cache(k, surface, None)?.state();
         };
-        let services = self
-            .0
-            .get(i)
-            .ok_or_else(|| SolidError::invalid_input(OP, "handle of an absent B-rep"))?;
+        let services = self.0.get(i).ok_or_else(|| SolidError::invalid_input(OP, "handle of an absent B-rep"))?;
         match c {
-            CacheObject::Surface(face) => {
-                services.cache_state_mapped(k, face, |c| SideObject(i, c))
-            }
+            CacheObject::Surface(face) => services.cache_state_mapped(k, face, |c| SideObject(i, c)),
             _ => Err(SolidError::invalid_input(OP, "expected surface handle")),
         }
     }
@@ -1159,28 +931,12 @@ impl FaceQueries<SideObject> for SidedFaceServices<'_> {
     fn face_has_loopuses(&self, face: SideObject) -> Result<bool> {
         self.side(face)?.face_has_loopuses(face.1)
     }
-    fn face_point_classify(
-        &self,
-        k: &Kernel,
-        face: SideObject,
-        uv: Point2,
-        tolerance: f64,
-    ) -> Result<(i32, Option<SideObject>)> {
-        let (class, object) = self
-            .side(face)?
-            .face_point_classify(k, face.1, uv, tolerance)?;
+    fn face_point_classify(&self, k: &Kernel, face: SideObject, uv: Point2, tolerance: f64) -> Result<(i32, Option<SideObject>)> {
+        let (class, object) = self.side(face)?.face_point_classify(k, face.1, uv, tolerance)?;
         Ok((class, object.map(|o| SideObject(face.0, o))))
     }
-    fn face_point_classify_fast_drop(
-        &self,
-        k: &Kernel,
-        face: SideObject,
-        uv: Point2,
-        tolerance: f64,
-    ) -> Result<(i32, Option<SideObject>)> {
-        let (class, object) = self
-            .side(face)?
-            .face_point_classify_fast_drop(k, face.1, uv, tolerance)?;
+    fn face_point_classify_fast_drop(&self, k: &Kernel, face: SideObject, uv: Point2, tolerance: f64) -> Result<(i32, Option<SideObject>)> {
+        let (class, object) = self.side(face)?.face_point_classify_fast_drop(k, face.1, uv, tolerance)?;
         Ok((class, object.map(|o| SideObject(face.0, o))))
     }
     fn curve_edge_tolerance(&self, curve: SideObject) -> Option<Result<f64>> {
@@ -1231,19 +987,11 @@ fn brep_object(o: CurveFaceObject) -> Result<CacheObject> {
 }
 
 impl SurfaceSolveContext<CurveFaceObject> for CurveFaceServices<'_, '_> {
-    fn build_surface_cache(
-        &mut self,
-        k: &Kernel,
-        surface: &Surface,
-        handle: Option<CurveFaceObject>,
-    ) -> Result<SurfaceCache<CurveFaceObject>> {
+    fn build_surface_cache(&mut self, k: &Kernel, surface: &Surface, handle: Option<CurveFaceObject>) -> Result<SurfaceCache<CurveFaceObject>> {
         // (as `BrepFaceServices::build_surface_cache`, mapped in the one copy the fetch
         // makes)
         match handle {
-            Some(CurveFaceObject::Brep(CacheObject::Surface(face))) => {
-                self.0
-                    .cache_mapped(k, face, |c| Ok(CurveFaceObject::Brep(c)))
-            }
+            Some(CurveFaceObject::Brep(CacheObject::Surface(face))) => self.0.cache_mapped(k, face, |c| Ok(CurveFaceObject::Brep(c))),
             None => crate::surface::surface::p2::surface_cache(k, surface, None),
             Some(_) => Err(SolidError::invalid_input(OP, "expected surface handle")),
         }
@@ -1255,9 +1003,7 @@ impl SurfaceSolveContext<CurveFaceObject> for CurveFaceServices<'_, '_> {
         handle: Option<CurveFaceObject>,
     ) -> Result<SurfaceCacheState<CurveFaceObject>> {
         match handle {
-            Some(CurveFaceObject::Brep(CacheObject::Surface(face))) => {
-                self.0.cache_state_mapped(k, face, CurveFaceObject::Brep)
-            }
+            Some(CurveFaceObject::Brep(CacheObject::Surface(face))) => self.0.cache_state_mapped(k, face, CurveFaceObject::Brep),
             None => crate::surface::surface::p2::surface_cache(k, surface, None)?.state(),
             Some(_) => Err(SolidError::invalid_input(OP, "expected surface handle")),
         }
@@ -1281,28 +1027,12 @@ impl FaceQueries<CurveFaceObject> for CurveFaceServices<'_, '_> {
     fn face_has_loopuses(&self, face: CurveFaceObject) -> Result<bool> {
         self.0.face_has_loopuses(brep_object(face)?)
     }
-    fn face_point_classify(
-        &self,
-        k: &Kernel,
-        face: CurveFaceObject,
-        uv: Point2,
-        tolerance: f64,
-    ) -> Result<(i32, Option<CurveFaceObject>)> {
-        let (class, object) = self
-            .0
-            .face_point_classify(k, brep_object(face)?, uv, tolerance)?;
+    fn face_point_classify(&self, k: &Kernel, face: CurveFaceObject, uv: Point2, tolerance: f64) -> Result<(i32, Option<CurveFaceObject>)> {
+        let (class, object) = self.0.face_point_classify(k, brep_object(face)?, uv, tolerance)?;
         Ok((class, object.map(CurveFaceObject::Brep)))
     }
-    fn face_point_classify_fast_drop(
-        &self,
-        k: &Kernel,
-        face: CurveFaceObject,
-        uv: Point2,
-        tolerance: f64,
-    ) -> Result<(i32, Option<CurveFaceObject>)> {
-        let (class, object) =
-            self.0
-                .face_point_classify_fast_drop(k, brep_object(face)?, uv, tolerance)?;
+    fn face_point_classify_fast_drop(&self, k: &Kernel, face: CurveFaceObject, uv: Point2, tolerance: f64) -> Result<(i32, Option<CurveFaceObject>)> {
+        let (class, object) = self.0.face_point_classify_fast_drop(k, brep_object(face)?, uv, tolerance)?;
         Ok((class, object.map(CurveFaceObject::Brep)))
     }
     fn curve_edge_tolerance(&self, curve: CurveFaceObject) -> Option<Result<f64>> {

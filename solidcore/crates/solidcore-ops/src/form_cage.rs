@@ -6,7 +6,7 @@ use solidcore_record::Vec3;
 
 pub use kernel::extrusion::{Selection as ExtrusionSelection, Wall as ExtrusionWall};
 pub use kernel::projection::Projection;
-pub use kernel::{Primitive, MAX_FACES, MAX_POINTS};
+pub use kernel::{MAX_FACES, MAX_POINTS, Primitive};
 pub use solidcore::geom::regularized_fit::solve as fit_displacements;
 use solidcore::geom::spline_interpolation;
 pub use solidcore::geom::spline_interpolation::closed_curve as interpolate_closed_curve;
@@ -40,11 +40,7 @@ pub fn extrude(
 ) -> solidcore::Result<CageExtrusion> {
     let points = checked_controls(points)?;
     let result = kernel::extrusion::extrude(&points, faces, selection, vec3(delta), influence)?;
-    Ok(CageExtrusion {
-        cage: record_cage(result.cage),
-        cap: result.cap,
-        walls: result.walls,
-    })
+    Ok(CageExtrusion { cage: record_cage(result.cage), cap: result.cap, walls: result.walls })
 }
 
 /// Translate one control without exceeding the editable coordinate budget.
@@ -53,12 +49,7 @@ pub fn displaced(point: Vec3, delta: Vec3) -> solidcore::Result<Vec3> {
 }
 
 /// Project selected controls onto a specified or best-fit line or plane.
-pub fn project(
-    points: &[Vec3],
-    projection: Projection,
-    direction: Option<Vec3>,
-    origin: Option<Vec3>,
-) -> solidcore::Result<Vec<Vec3>> {
+pub fn project(points: &[Vec3], projection: Projection, direction: Option<Vec3>, origin: Option<Vec3>) -> solidcore::Result<Vec<Vec3>> {
     let points = checked_controls(points)?;
     kernel::projection::project(&points, projection, direction.map(vec3), origin.map(vec3))
         .map(|points| points.into_iter().map(record_vec3).collect())
@@ -66,40 +57,23 @@ pub fn project(
 
 fn checked_controls(points: &[Vec3]) -> solidcore::Result<Vec<solidcore::Vec3>> {
     if points.len() > MAX_POINTS {
-        return Err(solidcore::SolidError::InvalidInput {
-            operation: "form cage",
-            reason: "editable cage budget exceeded",
-        });
+        return Err(solidcore::SolidError::InvalidInput { operation: "form cage", reason: "editable cage budget exceeded" });
     }
     Ok(points.iter().copied().map(vec3).collect())
 }
 
 pub(crate) fn record_cage(cage: kernel::CageGeometry) -> CageGeometry {
-    CageGeometry {
-        points: cage.points.into_iter().map(record_vec3).collect(),
-        faces: cage.faces,
-    }
+    CageGeometry { points: cage.points.into_iter().map(record_vec3).collect(), faces: cage.faces }
 }
 
 /// Check authored cage dimensions and sampling metadata before construction.
-pub fn validate(
-    dimensions: [f64; 3],
-    segments: [usize; 3],
-    radii: [f64; 2],
-    path: &[Vec3],
-) -> solidcore::Result<()> {
+pub fn validate(dimensions: [f64; 3], segments: [usize; 3], radii: [f64; 2], path: &[Vec3]) -> solidcore::Result<()> {
     let path = checked_path(path)?;
     kernel::validate(dimensions, segments, radii, &path)
 }
 
 /// Return the control coordinates and oriented faces in their stable source order.
-pub fn build(
-    kind: Primitive,
-    dimensions: [f64; 3],
-    segments: [usize; 3],
-    radii: [f64; 2],
-    path: &[Vec3],
-) -> solidcore::Result<CageGeometry> {
+pub fn build(kind: Primitive, dimensions: [f64; 3], segments: [usize; 3], radii: [f64; 2], path: &[Vec3]) -> solidcore::Result<CageGeometry> {
     let path = checked_path(path)?;
     kernel::build(kind, dimensions, segments, radii, &path).map(record_cage)
 }
@@ -110,28 +84,17 @@ pub fn radial_box(size: f64, spans: usize) -> solidcore::Result<CageGeometry> {
 }
 
 /// Offset existing cage controls along their incident face normals.
-pub fn offset_controls(
-    points: &[Vec3],
-    faces: &[Vec<usize>],
-    distance: f64,
-) -> solidcore::Result<Vec<Vec3>> {
+pub fn offset_controls(points: &[Vec3], faces: &[Vec<usize>], distance: f64) -> solidcore::Result<Vec<Vec3>> {
     if points.len() > MAX_POINTS || faces.len() > MAX_FACES {
-        return Err(solidcore::SolidError::InvalidInput {
-            operation: "form cage",
-            reason: "control normal budget exceeded",
-        });
+        return Err(solidcore::SolidError::InvalidInput { operation: "form cage", reason: "control normal budget exceeded" });
     }
     let points = points.iter().copied().map(vec3).collect::<Vec<_>>();
-    kernel::offset_controls(&points, faces, distance)
-        .map(|result| result.into_iter().map(record_vec3).collect())
+    kernel::offset_controls(&points, faces, distance).map(|result| result.into_iter().map(record_vec3).collect())
 }
 
 fn checked_path(path: &[Vec3]) -> solidcore::Result<Vec<solidcore::Vec3>> {
     if path.len() > kernel::MAX_PATH_POINTS {
-        return Err(solidcore::SolidError::InvalidInput {
-            operation: "form cage",
-            reason: "primitive metadata exceeds the path point limit",
-        });
+        return Err(solidcore::SolidError::InvalidInput { operation: "form cage", reason: "primitive metadata exceeds the path point limit" });
     }
     Ok(path.iter().copied().map(vec3).collect())
 }
@@ -144,12 +107,8 @@ pub fn fit_cubic_tensor(
     parameters: &[f64],
     tangents: &[[Option<Vec3>; 2]; 4],
 ) -> solidcore::Result<spline_interpolation::Interpolated<3>> {
-    if !(4..=65).contains(&parameters.len()) || samples.len() != parameters.len() * parameters.len()
-    {
-        return Err(solidcore::SolidError::InvalidInput {
-            operation: "form cage",
-            reason: "a cubic tensor fit requires a complete bounded grid",
-        });
+    if !(4..=65).contains(&parameters.len()) || samples.len() != parameters.len() * parameters.len() {
+        return Err(solidcore::SolidError::InvalidInput { operation: "form cage", reason: "a cubic tensor fit requires a complete bounded grid" });
     }
     let samples = samples.iter().copied().map(vec3).collect::<Vec<_>>();
     let tangents = tangents.map(|pair| pair.map(|t| t.map(vec3)));

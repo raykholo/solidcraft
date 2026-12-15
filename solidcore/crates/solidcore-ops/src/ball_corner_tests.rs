@@ -28,21 +28,17 @@
 //!   cells (15140-corner3b). At 1e-6 V the spheres run out at 131073 cells, mostly strips at
 //!   the gaps between faces: the sharp body at 1.05e-6 V, the rounded one at 5.57e-6 V. At
 //!   1e-5 V they need 14761 and 22474 cells (measured in 15140-sphencl).
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::disallowed_methods
-)] // test (it measures its fixture, as noisy_round_tests)
+#![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::disallowed_methods)] // test (it measures its fixture, as noisy_round_tests)
 
 use solidcore::geom::vector3d::Point3;
 use solidcore::kernel::Kernel;
-use solidcore::mass::enclosure::{enclose_volume, EnclosureStop};
+use solidcore::mass::enclosure::{EnclosureStop, enclose_volume};
 use solidcore::query::api_queries::edge_closest_point;
 
-use crate::blend::{blend, Blend, Corners};
+use crate::blend::{Blend, Corners, blend};
 use crate::boolean::union_all;
 use crate::session::{self, measure_body};
-use crate::{make_box, make_cylinder, Body, CheckLevel};
+use crate::{Body, CheckLevel, make_box, make_cylinder};
 
 /// The index of the edge of `body` through `p`, in its edge list (the order [`blend`]
 /// reads without a record [`crate::Order`]).
@@ -50,10 +46,7 @@ fn edge_at(body: &Body, p: [f64; 3]) -> usize {
     let k = Kernel::default();
     let b = body.lock();
     let p = Point3::new(p[0], p[1], p[2]);
-    b.edge_list()
-        .iter()
-        .position(|&e| edge_closest_point(&k, &b, e, p).is_ok_and(|c| c.closest.distance < 1e-9))
-        .unwrap()
+    b.edge_list().iter().position(|&e| edge_closest_point(&k, &b, e, p).is_ok_and(|c| c.closest.distance < 1e-9)).unwrap()
 }
 
 /// Rounds `edges` of `body` r 1 and checks the result (see the [module](self)): valid, the
@@ -62,10 +55,8 @@ fn edge_at(body: &Body, p: [f64; 3]) -> usize {
 fn rounds_through_certified_ball_corners(body: &Body, edges: &[usize], rel_width: f64) {
     let sharp = body.volume(1e-8).unwrap();
 
-    let (rounded, roots) = session::counted(
-        solidcore::kernel::WorkCounters::ball_certified_roots,
-        || blend(body, Blend::Round, edges, &[1.0], &[], Corners::Filled),
-    );
+    let (rounded, roots) =
+        session::counted(solidcore::kernel::WorkCounters::ball_certified_roots, || blend(body, Blend::Round, edges, &[1.0], &[], Corners::Filled));
     rounded.unwrap();
     assert!(roots > 0, "no ball corner's centre was solved");
 
@@ -74,31 +65,11 @@ fn rounds_through_certified_ball_corners(body: &Body, edges: &[usize], rel_width
     // the rounds are concave: they add material
     assert!(v > sharp, "{sharp} -> {v}");
     let width = rel_width * v;
-    let e = measure_body("enclose_volume", body, |k, b| {
-        Ok(Some(enclose_volume(k, b, width)?))
-    })
-    .unwrap()
-    .unwrap();
+    let e = measure_body("enclose_volume", body, |k, b| Ok(Some(enclose_volume(k, b, width)?))).unwrap().unwrap();
     // the width asked was met, not budgeted out
-    assert_eq!(
-        e.stop,
-        EnclosureStop::Reached,
-        "the enclosure ran out of cells ({}): stop was {:?}",
-        e.counts.cells,
-        e.stop
-    );
-    assert!(
-        e.width() <= width,
-        "[{}, {}] is wider than {width}",
-        e.lo,
-        e.hi
-    );
-    assert!(
-        e.lo <= v && v <= e.hi,
-        "{v} is outside [{}, {}]",
-        e.lo,
-        e.hi
-    );
+    assert_eq!(e.stop, EnclosureStop::Reached, "the enclosure ran out of cells ({}): stop was {:?}", e.counts.cells, e.stop);
+    assert!(e.width() <= width, "[{}, {}] is wider than {width}", e.lo, e.hi);
+    assert!(e.lo <= v && v <= e.hi, "{v} is outside [{}, {}]", e.lo, e.hi);
 }
 
 #[test]
@@ -110,15 +81,7 @@ fn two_cylinders_on_a_plate_round_through_a_certified_ball_corner() {
     let body = union_all(vec![plate, a, c]).unwrap();
     // the base circles' outer arcs (through (-5, 0, 0) and (11, 0, 0)) and the lines x = 3,
     // y = +-4 where the cylinders meet
-    let edges: Vec<usize> = [
-        [-5.0, 0.0, 0.0],
-        [11.0, 0.0, 0.0],
-        [3.0, 4.0, 5.0],
-        [3.0, -4.0, 5.0],
-    ]
-    .iter()
-    .map(|&p| edge_at(&body, p))
-    .collect();
+    let edges: Vec<usize> = [[-5.0, 0.0, 0.0], [11.0, 0.0, 0.0], [3.0, 4.0, 5.0], [3.0, -4.0, 5.0]].iter().map(|&p| edge_at(&body, p)).collect();
     rounds_through_certified_ball_corners(&body, &edges, 1e-6);
 }
 
@@ -127,13 +90,7 @@ fn three_spheres_round_through_two_certified_ball_corners() {
     session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
     let h = 3.0 * 3.0_f64.sqrt();
     let centres = [[0.0, 0.0, 0.0], [6.0, 0.0, 0.0], [3.0, h, 0.0]];
-    let body = union_all(
-        centres
-            .iter()
-            .map(|&c| crate::make_sphere(c, 5.0).unwrap())
-            .collect(),
-    )
-    .unwrap();
+    let body = union_all(centres.iter().map(|&c| crate::make_sphere(c, 5.0).unwrap()).collect()).unwrap();
     // the circles' pieces: the edges whose middle lies on two spheres (a seam lies on one)
     let edges: Vec<usize> = {
         let k = Kernel::default();
@@ -145,10 +102,7 @@ fn three_spheres_round_through_two_certified_ball_corners() {
                 let c = solidcore::topology::edge::curve(&b, e).unwrap().unwrap();
                 let ivl = solidcore::topology::edge::interval(&b, e).unwrap();
                 let m = c.evaluate_point(&k, ivl.evaluate(0.5)).unwrap();
-                let on = centres
-                    .iter()
-                    .filter(|c| ((m - Point3::new(c[0], c[1], c[2])).length() - 5.0).abs() < 1e-7)
-                    .count();
+                let on = centres.iter().filter(|c| ((m - Point3::new(c[0], c[1], c[2])).length() - 5.0).abs() < 1e-7).count();
                 on == 2
             })
             .map(|(n, _)| n)
