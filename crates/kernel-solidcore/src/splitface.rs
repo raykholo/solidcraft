@@ -344,7 +344,18 @@ fn cutters(tool: &SplitTool, reach: &Aabb3) -> Result<Vec<Vec<Patch>>> {
             let surface = Surface::Plane { origin: a3(p.origin), u_axis: a3(x), v_axis: a3(y) };
             Ok(vec![vec![Patch { surface, domain: [ALL, ALL], flip: false }]])
         }
-        SplitTool::Face { body, face } => Ok(vec![vec![face_patch(body, *face)?]]),
+        SplitTool::Face { body, face } => {
+            let mut patch = face_patch(body, *face)?;
+            if matches!(patch.surface, Surface::Spline { .. } | Surface::RationalSpline { .. }) {
+                let tool = solidcore_ops::split::Tool { surface: patch.surface, domain: patch.domain };
+                let grown = solidcore_ops::split::extended_tool(&tool, reach.diagonal()).map_err(|e| {
+                    invalid(format!("the tool face cannot be continued: {e}; extend the sheet towards the surface before trimming"))
+                })?;
+                patch.surface = grown.surface;
+                patch.domain = grown.domain;
+            }
+            Ok(vec![vec![patch]])
+        }
         SplitTool::Curves { plane, curves, along } => {
             let sweep = sweep_of(plane, *along)?;
             if curves.iter().map(Vec::len).sum::<usize>() > MAX_SEGMENTS {

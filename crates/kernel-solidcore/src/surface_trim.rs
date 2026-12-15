@@ -1188,22 +1188,35 @@ mod tests {
         assert!(lo[2].abs() <= tolerance && (hi[2] - 5.0).abs() <= tolerance, "{lo:?}..{hi:?}");
     }
 
-    /// A spline tool face (an extruded cubic: its surface ends where the face does, so there is
-    /// nothing more of it to extend along) that runs 10 into the 40 square and stops is refused
-    /// for not reaching across, not as a miss (#19927). Extruded on across the square, the same
-    /// cubic trims it along x = 22.25, where the cubic crosses z = 0 (its middle, by symmetry:
-    /// (20 + 3 * 23 + 3 * 23 + 20) / 8), keeping 22.25 * 40 = 890 of the square.
+    /// At z = 0 the symmetric cubic has x = (20 + 3*23 + 3*23 + 20)/8
+    /// = 22.25. Continuing its short extrusion along y therefore cuts 890 from
+    /// the 40 square, exactly as the longer extrusion does.
     #[test]
-    fn a_tool_face_that_stops_inside_the_surface_is_refused_for_not_reaching_across() {
+    fn a_short_spline_tool_is_continued_across_the_surface() {
         let square = rect(&Plane::XY, 0.0, 0.0, 40.0, 40.0);
         let cubic = vec![Seg2::Cubic { p0: Vec2::new(20.0, -10.0), p1: Vec2::new(23.0, -3.0), p2: Vec2::new(23.0, 3.0), p3: Vec2::new(20.0, 10.0) }];
         let keep = Vec3::new(5.0, 20.0, 0.0);
-        let short = extrude_sheet(&Plane::XZ, std::slice::from_ref(&cubic), -10.0, 10.0).unwrap();
-        let e = trim(&square, &SplitTool::Face { body: &short, face: 0 }, keep).unwrap_err().to_string();
-        assert!(e.contains("the tool face doesn't reach across the surface, even extended"), "{e}");
-        let long = extrude_sheet(&Plane::XZ, &[cubic], -10.0, 50.0).unwrap();
-        let cut = trim(&square, &SplitTool::Face { body: &long, face: 0 }, keep).unwrap();
+        for end in [10.0, 50.0] {
+            let tool = extrude_sheet(&Plane::XZ, std::slice::from_ref(&cubic), -10.0, end).unwrap();
+            let cut = trim(&square, &SplitTool::Face { body: &tool, face: 0 }, keep).unwrap();
+            assert!(rel(area(&cut), 890.0) < 1e-6, "{}", area(&cut));
+        }
+    }
+
+    /// Mutual trim must use the same continued spline tool for the larger square.
+    /// The original spline sheet is retained only below z = 0.
+    #[test]
+    fn mutual_trim_continues_a_short_spline_tool() {
+        let square = rect(&Plane::XY, 0.0, 0.0, 40.0, 40.0);
+        let cubic = vec![Seg2::Cubic { p0: Vec2::new(20.0, -10.0), p1: Vec2::new(23.0, -3.0), p2: Vec2::new(23.0, 3.0), p3: Vec2::new(20.0, 10.0) }];
+        let tool = extrude_sheet(&Plane::XZ, &[cubic], -10.0, 10.0).unwrap();
+        let (cut, below) = mutual_trim(
+            &square, &tool, TrimKeep::Side(Vec3::new(5.0, 5.0, 0.0)),
+            TrimKeep::Side(Vec3::new(21.0, 5.0, -8.0)), true,
+        ).unwrap();
         assert!(rel(area(&cut), 890.0) < 1e-6, "{}", area(&cut));
+        let bounds = measure(&below).unwrap().bbox;
+        assert!(bounds.max.z.abs() < 1e-6 && bounds.min.z < -9.999, "{bounds:?}");
     }
 
     /// A 10 × 10 square cut by two sketch lines (x = 3 and x = 7): a side is no answer for two

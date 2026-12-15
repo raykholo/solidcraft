@@ -66,6 +66,35 @@ pub struct Tool {
     pub domain: [[f64; 2]; 2],
 }
 
+/// Continue a spline tool along its boundary tangents without changing its source patch.
+/// `distance` is the reach requested by the caller, in model units.
+pub fn extended_tool(tool: &Tool, distance: f64) -> Result<Tool> {
+    crate::session::run("split::extended_tool", |k| {
+        use solidcore::surface::extend::Continuity;
+        use solidcore::surface::side::BoxSide;
+        let mut made = made(k, tool)?;
+        for side in BoxSide::ALL {
+            if let Some(grown) = made.surface.extended_by_distance(
+                k,
+                &made.domain,
+                side,
+                Continuity::Ruled,
+                distance,
+            )? {
+                made.surface = grown.surface;
+                made.domain = made.surface.natural_uv_domain_with_nurb(k)?;
+            }
+        }
+        let record = solidcore::surface::face_surface::record_face(k, &made.surface, &made.domain)?;
+        Ok(solidcore_convert::record_surface(record.surface)
+            .map(|surface| Tool {
+                surface,
+                domain: record.domain,
+            })
+            .map_err(|e| Error::Record(e.0.to_owned())))
+    })?
+}
+
 /// A tool as the kernel holds it: its surface over its natural UV domain, and a plane's own
 /// kernel plane for its section.
 struct Made {
