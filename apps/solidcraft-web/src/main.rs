@@ -21,6 +21,8 @@ mod easyprint;
 mod files;
 #[cfg(target_arch = "wasm32")]
 mod form_check_worker;
+#[cfg(any(target_arch = "wasm32", test))]
+mod graphics;
 #[cfg(target_arch = "wasm32")]
 mod install;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -1723,6 +1725,7 @@ mod web {
             }
             let mouse_canvas = canvas.clone();
             let runner = eframe::WebRunner::new();
+            let api_runner = runner.clone();
             let result = runner
                 .start(
                     canvas,
@@ -1858,6 +1861,8 @@ mod web {
                         crate::pen_detection::install(&mut app, &window, &cc.egui_ctx);
                         let wheel_samples = crate::wheel_samples::install(&window);
                         let api = Api::install(sender, cc.egui_ctx.clone()).map_err(|e| format!("SolidCraft browser API: {e:?}"))?;
+                        let lost = cc.wgpu_render_state.as_ref().map(|rs| solidcraft_ui_egui::gpu::window_device(rs).lost.clone());
+                        api.monitor(api_runner.clone(), lost)?;
                         let font_language = app.preferences.language.clone();
                         let linked = crate::linked::Download::start(launch.open.as_deref(), &cc.egui_ctx);
                         let full_url = window.location().href().ok().and_then(|value| url::Url::parse(&value).ok()).map(|url| launch.full_app_url(url));

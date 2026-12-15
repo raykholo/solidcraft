@@ -12,6 +12,7 @@ pub struct AppRunner {
     pub(crate) frame: epi::Frame,
     egui_ctx: egui::Context,
     painter: Box<dyn WebPainter>,
+    pub(crate) graphics_error: Option<String>,
     pub(crate) input: super::WebInput,
     app: Box<dyn epi::App>,
     pub(crate) needs_repaint: Arc<NeedRepaint>,
@@ -156,6 +157,7 @@ impl AppRunner {
         }
 
         let mut runner = Self {
+            graphics_error: None,
             web_options,
             frame,
             egui_ctx,
@@ -378,7 +380,7 @@ impl AppRunner {
                 &mut self.textures_delta,
                 screenshot_commands,
             ) {
-                log::error!("Failed to paint: {}", super::string_from_js_value(&err));
+                self.graphics_error = Some(super::string_from_js_value(&err));
             }
         }
     }

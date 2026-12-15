@@ -18,6 +18,7 @@ pub(crate) struct WebPainterWgpu {
     depth_texture_view: Option<wgpu::TextureView>,
     screen_capture_state: Option<CaptureState>,
     ctx: egui::Context,
+    surface_failures: u8,
     needs_reconfigure: bool,
     needs_recreate: bool,
 }
@@ -133,6 +134,7 @@ impl WebPainterWgpu {
             on_surface_status: Arc::clone(&wgpu_options.on_surface_status) as _,
             screen_capture_state: None,
             ctx,
+            surface_failures: 0,
             needs_reconfigure: false,
             needs_recreate: false,
         })
@@ -181,7 +183,7 @@ impl WebPainter for WebPainterWgpu {
                     self.surface = new_surface;
                 }
                 Err(err) => {
-                    log::error!("Failed to recreate wgpu surface for canvas: {err}");
+                    return Err(JsValue::from_str(&format!("Failed to recreate WebGPU surface: {err}")));
                 }
             }
         }
@@ -248,12 +250,20 @@ impl WebPainter for WebPainterWgpu {
             }
 
             let output_frame = match self.surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+                wgpu::CurrentSurfaceTexture::Success(frame) => {
+                    self.surface_failures = 0;
+                    frame
+                },
                 wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                     self.needs_reconfigure = true;
                     frame
                 }
                 other => {
+                    self.surface_failures = self.surface_failures.saturating_add(1);
+                    if self.surface_failures >= 3 {
+                        return Err(JsValue::from_str(&format!("WebGPU surface: {other:?}")));
+                    }
+                    self.ctx.request_repaint();
                     match (*self.on_surface_status)(&other) {
                         SurfaceErrorAction::Reconfigure => {
                             self.surface
