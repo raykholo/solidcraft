@@ -94,17 +94,62 @@ pub(crate) fn tick_tessellation(app: &mut crate::SolveApp) {
     }
 }
 
-/// A GPU allocation failure disables optional overlays for the rest of this session.
-pub(crate) static OVERLAY_DEVICE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The first GPU failure, shared by the handler, pipeline scopes, and overlay status.
+#[derive(Default)]
+pub(crate) struct OverlayFailure {
+    reason: Option<String>,
+    pub(crate) disabled: bool,
+}
+
+impl OverlayFailure {
+    pub(crate) fn record(&mut self, reason: String, disabled: bool) {
+        // A recoverable surface/validation error must not hide a later fatal allocation.
+        if reason.starts_with("device lost:") {
+            if let Some(previous) = &mut self.reason {
+                if !previous.contains(&reason) {
+                    previous.push_str("; ");
+                    previous.push_str(&reason);
+                }
+            } else {
+                self.reason = Some(reason);
+            }
+        } else if disabled && !self.disabled {
+            self.reason = Some(reason);
+        } else {
+            self.reason.get_or_insert(reason);
+        }
+        self.disabled |= disabled;
+    }
+
+    pub(crate) fn message(&self) -> String {
+        format!("cat overlay disabled for this session: {}", self.reason.as_deref().unwrap_or("device lost or out of memory"))
+    }
+}
+
+pub(crate) static OVERLAY_DEVICE_FAILED: std::sync::Mutex<OverlayFailure> = std::sync::Mutex::new(OverlayFailure { reason: None, disabled: false });
+
+pub(crate) fn overlay_error(e: &wgpu::Error) -> String {
+    let kind = match e {
+        wgpu::Error::OutOfMemory { .. } => "out of memory",
+        wgpu::Error::Validation { .. } => "validation error",
+        wgpu::Error::Internal { .. } => "internal error",
+    };
+    format!("{kind}: {e}")
+}
+
+/// Retain surface diagnostics without changing the window's recovery policy.
+pub fn report_surface_status(status: &wgpu::CurrentSurfaceTexture) {
+    OVERLAY_DEVICE_FAILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).record(format!("surface error: {status:?}"), false);
+}
 
 /// SolidCraft's report of a GPU error no error scope caught
 /// ([`solidcraft_viewport_egui::log_uncaptured_errors`] logs it too): a line on stderr, which a
 /// terminal or crash report shows beside the app's own lines.
 pub(crate) fn report_gpu_error(e: &wgpu::Error) {
-    if matches!(e, wgpu::Error::OutOfMemory { .. }) {
-        OVERLAY_DEVICE_FAILED.store(true, std::sync::atomic::Ordering::Release);
-        log::warn!("cat overlay disabled for this session: {e}");
-    }
+    OVERLAY_DEVICE_FAILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .record(overlay_error(e), matches!(e, wgpu::Error::OutOfMemory { .. }));
     #[cfg(not(target_arch = "wasm32"))]
     solidcraft_engine::note!("SolidCraft graphics: {e}");
     #[cfg(target_arch = "wasm32")]

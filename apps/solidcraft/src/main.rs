@@ -2955,6 +2955,11 @@ fn software_wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
 ///   a driver that crashes the process can't stop the window from opening.
 fn wgpu_options(cpu: bool, preference: Option<&str>) -> eframe::egui_wgpu::WgpuConfiguration {
     let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
+    let on_surface_status = options.on_surface_status.clone();
+    options.on_surface_status = std::sync::Arc::new(move |status| {
+        solidcraft_ui_egui::gpu::report_surface_status(status);
+        on_surface_status(status)
+    });
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
         // egui-wgpu reads BackendOptions straight from the environment. Override only the
         // compiler so the main window and software recovery share the headless/probe policy:
