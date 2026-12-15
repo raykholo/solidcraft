@@ -154,7 +154,7 @@ fn generator_maths_is_available_in_both_callbacks() {
         r#"
         fn resolve(f) { #{ ratio: sin(PI() / 6.0), scale: 2.0 ** 0.5 } }
         fn describe(p) {
-            if cos(0) == 1.0 && pow(2.0, 3) == 8.0 { "scaled part" }
+            if cos(p.angle) == 1.0 && pow(p.base, p.exponent) == 8.0 { "scaled part" }
             else { "incorrect maths" }
         }
         "#,
@@ -163,7 +163,10 @@ fn generator_maths_is_available_in_both_callbacks() {
     let out = s.resolve(&Params::new()).unwrap().unwrap();
     assert_eq!(out["ratio"].as_f64().unwrap().to_bits(), det::sin(std::f64::consts::PI / 6.0).to_bits());
     assert_eq!(out["scale"].as_f64().unwrap().to_bits(), det::powf(2.0, 0.5).to_bits());
-    assert_eq!(s.describe(&Params::new()).unwrap().as_deref(), Some("scaled part"));
+    let params = fields(json!({"angle": 0, "base": 2.0, "exponent": 3}));
+    assert_eq!(s.describe(&params).unwrap().as_deref(), Some("scaled part"));
+    let params = fields(json!({"angle": 0.0, "base": 2.0, "exponent": 2}));
+    assert_eq!(s.describe(&params).unwrap().as_deref(), Some("incorrect maths"));
 }
 
 #[test]
