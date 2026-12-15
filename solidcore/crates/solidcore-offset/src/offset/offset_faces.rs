@@ -2927,6 +2927,7 @@ impl OffsetFacesExecutive {
         blends: &mut [Followed],
     ) -> Result<()> {
         let mut not_exact = false;
+        let mut unextendable_support = None;
         let mut progress = true;
         while progress {
             progress = false;
@@ -3062,6 +3063,7 @@ impl OffsetFacesExecutive {
                                 || failed(OffsetFailure::FaceHasNoSurface { face: across }),
                             )?;
                             if !grows_exactly(s)? {
+                                unextendable_support.get_or_insert(across);
                                 exact = false;
                                 break 'faces;
                             }
@@ -3196,6 +3198,15 @@ impl OffsetFacesExecutive {
             }
         }
         if blends.iter().any(|x| !x.taken_off) {
+            if let Some(face) = unextendable_support {
+                return Err(self.refuse(
+                    OffsetFacesRefusal::NotExact,
+                    &format!(
+                        "the support face {face:?} beside a blend on the moved face cannot be extended exactly to remove the blend; move the face before adding the round and the cuts through it"
+                    ),
+                    None,
+                ));
+            }
             return Err(if not_exact {
                 self.refuse(
                     OffsetFacesRefusal::NotExact,

@@ -2040,3 +2040,26 @@ fn spherical_pocket_offset_and_press_pull_preserve_clearance_volume() {
         assert!((got - want).abs() < 1e-3, "{command}: {got} vs {want}");
     }
 }
+
+/// The rounded spline rim cut by a notch needs its spline support extended during
+/// blend removal. If that extension is unavailable, name the face and a modelling order
+/// that avoids it, rather than reporting only that exact construction failed (#18575).
+#[test]
+fn offset_top_with_a_notched_spline_round_names_the_unextendable_support() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":"XY","name":"Outline"}));
+    run(&mut s, "sketch.spline.fit_point", json!({"points":[[30,0],[22.7,15.1],[0,18],[-22.7,15.1],[-30,0],[-19.7,-13.1],[0,-22],[19.7,-13.1]],"periodic":true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":"Outline","distance":25,"operation":"new","body_name":"Base"}));
+    run(&mut s, "solid.fillet", json!({"edges":[[-30,0,25]],"radius":1.6,"body":"Base"}));
+    run(&mut s, "sketch.create", json!({"plane":"XY","name":"NotchSketch2","offset":25}));
+    run(&mut s, "sketch.rectangle.center", json!({"center":[0,18],"corner":[1.9,19.9]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":"NotchSketch2","distance":12.5,"direction":"negative","operation":"cut","targets":["Base"]}));
+    let before = s.doc.to_json();
+    let error = s.execute("solid.offset_face", &json!({"faces":[[9,-10,25]],"distance":10,"body":"Base"})).unwrap_err().to_string();
+    assert!(error.contains("support face FaceId"), "{error}");
+    assert!(error.contains("cannot be extended exactly"), "{error}");
+    assert!(error.contains("move the face before adding the round"), "{error}");
+    assert_eq!(s.doc.to_json(), before, "a refused move must preserve the design");
+}
