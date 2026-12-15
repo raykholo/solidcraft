@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use solidcraft_control::ControlRequest;
-use wasm_bindgen::{JsValue, closure::Closure};
+use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 
 const MAX_PENDING: usize = 256;
 const MAX_JSON_BYTES: usize = 16 * 1024 * 1024;
@@ -21,7 +21,7 @@ struct Pending {
 #[derive(Clone)]
 pub struct Api {
     sender: Sender<ControlRequest>,
-    pending: Rc<RefCell<Vec<Pending>>>,
+    pending: Rc<RefCell<crate::graphics::Requests<Pending>>>,
     ctx: egui::Context,
 }
 
@@ -88,12 +88,51 @@ impl Api {
         Ok(api)
     }
 
+    /// Runs outside App::update: a stopped renderer must still reject control requests.
+    pub fn monitor(&self, runner: eframe::WebRunner, lost: Option<solidcraft_viewport_gpu::DeviceLost>) -> Result<(), String> {
+        let api = self.clone();
+        let callback = Closure::<dyn Fn()>::new(move || {
+            let reason = runner.graphics_error().or_else(|| {
+                lost.as_ref().filter(|lost| lost.is_lost()).map(|lost| lost.reason().unwrap_or_else(|| "WebGPU device lost".into()))
+            });
+            if let Some(reason) = reason {
+                let pending = api.pending.borrow_mut().stop(&reason);
+                let message = api.pending.borrow().stopped.clone().unwrap_or_default();
+                if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+                    let banner = document.get_element_by_id("graphics-stopped").or_else(|| {
+                        let el = document.create_element("p").ok()?;
+                        el.set_id("graphics-stopped");
+                        document.body()?.append_child(&el).ok()?;
+                        Some(el)
+                    });
+                    if let Some(banner) = banner {
+                        banner.set_text_content(Some(&message));
+                        let _ = banner.set_attribute("style", "position:fixed;inset:0;z-index:2147483647;background:white;color:black;padding:2em");
+                    }
+                }
+                for pending in pending {
+                    let _ = pending.reject.call1(&JsValue::UNDEFINED, &error(&message));
+                }
+            } else {
+                api.poll();
+            }
+        });
+        let window = web_sys::window().ok_or("no window")?;
+        window.set_interval_with_callback_and_timeout_and_arguments_0(callback.as_ref().unchecked_ref(), 100)
+            .map_err(|e| format!("graphics monitor: {e:?}"))?;
+        callback.forget();
+        Ok(())
+    }
+
     fn request(&self, method: &str, params: Result<Value, String>) -> js_sys::Promise {
+        if let Some(message) = &self.pending.borrow().stopped {
+            return js_sys::Promise::reject(&error(message));
+        }
         let params = match params {
             Ok(params) => params,
             Err(message) => return js_sys::Promise::reject(&error(&message)),
         };
-        if self.pending.borrow().len() >= MAX_PENDING {
+        if self.pending.borrow().pending.len() >= MAX_PENDING {
             return js_sys::Promise::reject(&error("too many pending SolidCraft requests (maximum 256)"));
         }
         js_sys::Promise::new(&mut |resolve, reject| {
@@ -102,14 +141,14 @@ impl Api {
                 let _ = reject.call1(&JsValue::UNDEFINED, &error("SolidCraft is not running"));
                 return;
             }
-            self.pending.borrow_mut().push(Pending { reply, resolve, reject });
+            self.pending.borrow_mut().pending.push(Pending { reply, resolve, reject });
             self.ctx.request_repaint();
         })
     }
 
     pub fn poll(&self) {
         let mut completed = Vec::new();
-        self.pending.borrow_mut().retain_mut(|pending| {
+        self.pending.borrow_mut().pending.retain_mut(|pending| {
             let result = match pending.reply.try_recv() {
                 Ok(reply) => {
                     if reply.get("ok").and_then(Value::as_bool) == Some(true) {
@@ -135,7 +174,7 @@ impl Api {
                 }
             }
         }
-        if !self.pending.borrow().is_empty() {
+        if !self.pending.borrow().pending.is_empty() {
             self.ctx.request_repaint_after(Duration::from_millis(16));
         }
     }

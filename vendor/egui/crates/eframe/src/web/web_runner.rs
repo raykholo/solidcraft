@@ -21,6 +21,8 @@ pub struct WebRunner {
     /// Have we ever panicked?
     panic_handler: PanicHandler,
 
+    graphics_failure: Rc<RefCell<Option<String>>>,
+
     /// If we ever panic during running, this `RefCell` is poisoned.
     /// So before we use it, we need to check [`Self::panic_handler`].
     app_runner: Rc<RefCell<Option<AppRunner>>>,
@@ -44,6 +46,7 @@ impl WebRunner {
 
         Self {
             panic_handler,
+            graphics_failure: Default::default(),
             app_runner: Rc::new(RefCell::new(None)),
             events_to_unsubscribe: Rc::new(RefCell::new(Default::default())),
             frame: Default::default(),
@@ -94,6 +97,16 @@ impl WebRunner {
         log::info!("event handlers installed.");
 
         Ok(())
+    }
+
+    /// Why graphics stopped, including panics on wasm builds that abort rather than unwind.
+    pub fn graphics_error(&self) -> Option<String> {
+        if let Some(summary) = self.panic_summary() {
+            return Some(summary.message());
+        }
+        self.graphics_failure.borrow().clone().or_else(|| self.app_runner.try_borrow().ok().and_then(|app| {
+            app.as_ref().and_then(|app| app.graphics_error.clone())
+        }))
     }
 
     /// Has there been a panic?
@@ -241,6 +254,9 @@ impl WebRunner {
     /// To keep running in that case, we fall back to `setTimeout`, which keeps firing
     /// while hidden (the browser throttles it to roughly once per second).
     pub(crate) fn request_animation_frame(&self) -> Result<(), wasm_bindgen::JsValue> {
+        if self.graphics_error().is_some() {
+            return Ok(());
+        }
         if self.frame.borrow().is_some() {
             // there is already an animation frame in flight
             return Ok(());
@@ -254,7 +270,17 @@ impl WebRunner {
                 // This drops the `closure` and allows another
                 // animation frame to be scheduled
                 let _ = web_runner.frame.take();
-                events::paint_and_schedule(&web_runner)
+                // Invoke through JavaScript's catch boundary. wasm panics may trap rather
+                // than unwind, and getCurrentTexture can throw a JavaScript exception.
+                let paint_runner = web_runner.clone();
+                let paint = Closure::once(move || events::paint_and_schedule(&paint_runner));
+                let result = paint.as_ref().unchecked_ref::<js_sys::Function>()
+                    .call0(&JsValue::UNDEFINED);
+                if let Err(err) = result {
+                    *web_runner.graphics_failure.borrow_mut() =
+                        Some(super::string_from_js_value(&err));
+                }
+                Ok::<(), JsValue>(())
             }
         });
 
