@@ -6,6 +6,7 @@ RGBA bytes mean:
 
 - R: low four bits: 0 untouched; 1 fur; 2 stripes; 3 belly or muzzle; 4 paws; 5 blaze area; 6 iris; 7 tail tip; 8 ear inner. A painted leg texel adds 16 where the body goes on beneath it.
 - G: low two bits: 0 head; 1 body; 2 legs; 3 tail. Upper six bits: stripe-free relative form lightness, 0–63.
+  On an untouched texel the outline owner goes in G instead: bit 2 set means bits 3–4 name the outline's region (0 head, 1 body, 2 legs, 3 tail), so the lean warp moves the outline with its own part. Bits 0, 1, and 7 are unchanged; they hold the fields described below.
 - B: local u, 0–255, front to back.
 - A: local v, 0–255, top to bottom. This is data even when zero.
 
@@ -23,7 +24,7 @@ the fluffy edge is `3 - B/32` atlas pixels, and G is 1 for body fur or 3 for
 tail fur. Only the Persian reads them; its tail is not warped by chonk. Where
 chonk moves the belly, the Persian's fur moves with it and passes behind the legs.
 
-The second render uses the same drawing calls, transforms, and clipping. It disables antialiasing and renders outlines as untouched. Each visible region's bounding box supplies its local coordinates; the cat faces right, so u increases leftward. The curved blaze is drawn in the head geometry before the muzzle and facial details, following every head transform. Tail tips are selected within their region. Props and highlights stay untouched. `python3 art/make_cat.py .lane --mask-only` generates only the mask; the ordinary art generation also writes it. Never regenerate the shipped colour atlas merely to update a mask.
+The second render uses the same drawing calls, transforms, and clipping. It disables antialiasing and renders outlines as untouched. An outline texel takes the region of the paint it borders when its painted neighbours agree; otherwise the region of the stroke drawn there, or for antialiased fringe the nearest drawn stroke or fill within 2 px. Outlines with no painted texel within 4 px stay unlabelled. Where the tail is drawn across a paw, the small piece of leg it cuts off (under 40 px of paint, touching no body paint) is labelled tail, so the lean warp keeps it tucked under the tail. Each visible region's bounding box supplies its local coordinates; the cat faces right, so u increases leftward. The curved blaze is drawn in the head geometry before the muzzle and facial details, following every head transform. Tail tips are selected within their region. Props and highlights stay untouched. `python3 art/make_cat.py .lane --mask-only` generates only the mask; the ordinary art generation also writes it. Never regenerate the shipped colour atlas merely to update a mask.
 
 The default coat bypasses all arithmetic. Coats with stripes retain the original colour scaling. Coats without stripes multiply the coat colour by the stripe-free form lightness stored in G. A second colour render with stripe ink removed supplies this lightness, including the underlying gradients, and shadows. White highlights therefore reach the coat colour, while shadows retain relative form shading. For coats with stripes, highlights are bounded below pure white, with a small lift for black fur. Markings use a smooth edge in local coordinates; band width is measured along u. The CPU mirror is `coat()` in `scripts/coat-preview.py`.
 
