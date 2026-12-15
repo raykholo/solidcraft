@@ -1448,3 +1448,20 @@ fn a_cones_apex_is_the_end_of_its_seam_alone() {
     assert_eq!(alone.len(), 1, "only the seam ends alone: {alone:?}");
     assert!(alone[0].1.len() == 1 && alone[0].1[0].dist(Vec3::new(0.0, 0.0, 20.0)) < 1e-9, "at the apex: {alone:?}");
 }
+
+#[test]
+fn placed_picks_follow_exact_circles_instead_of_display_chords() {
+    let doc = Document::new("Exact picks");
+    let body = solidcraft_kernel::cylinder(Vec3::ZERO, Vec3::Z, 5.0, 10.0).unwrap();
+    let state = Arc::new(ModelState { bodies: vec![ModelBody::new("Cylinder".into(), body, 1)], ..ModelState::default() });
+    let mut picker = Picker { doc: &doc, state, path: &[], placed: BTreeMap::new() };
+    // 3² + 4² = 5²: (3, 4, 0) is exactly on the lower circular rim.
+    // A mesh chord misses it, while the midpoint (2.5, 2.5, 0) of a coarse
+    // quarter-circle chord is inside the circle. Changing tessellation changes
+    // both chord distances, but neither exact pick decision.
+    let (b, e) = picker.edge(&EdgePick::Point(Vec3::new(3.0, 4.0, 0.0))).unwrap();
+    assert_eq!(b, 0);
+    assert_eq!(edge_circle(&picker.state.bodies[b].body, e).unwrap().radius, 5.0);
+    assert!(picker.edge(&EdgePick::Point(Vec3::new(2.5, 2.5, 0.0))).is_err());
+    picker.round(b, e).unwrap();
+}

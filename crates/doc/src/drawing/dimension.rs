@@ -3065,8 +3065,15 @@ impl<'a> Picker<'a> {
         if !self.placed.contains_key(&i) {
             let b = self.state.bodies.get(i).filter(|b| !b.body.is_mesh());
             let frame = b.and_then(|b| self.doc.body_frame_at(b, self.path).ok());
-            let lines =
-                b.zip(frame).map(|(b, frame)| b.mesh().edges.iter().map(|line| line.iter().map(|p| apply_point(&frame, *p)).collect()).collect());
+            let lines = b.zip(frame).map(|(b, frame)| {
+                (0..b.body.edge_count())
+                    .map(|edge| {
+                        b.body.edge_curve(edge).map_or_else(Vec::new, |curve| {
+                            curve.interval().into_iter().filter_map(|t| curve.point(t)).map(|p| apply_point(&frame, p)).collect()
+                        })
+                    })
+                    .collect()
+            });
             self.placed.insert(i, lines);
         }
         self.placed.get(&i).and_then(Option::as_ref)
@@ -3082,22 +3089,21 @@ impl<'a> Picker<'a> {
                 vec![(b, *index)]
             }
             EdgePick::Point(p) => {
-                // A point on a curve lies off its chords by up to what the body was meshed to, so
-                // that is looked for only when no edge passes through the point itself.
-                let (mut on, mut curved) = (Vec::new(), Vec::new());
-                for i in 0..self.state.bodies.len() {
-                    let meshed_to = self.state.bodies.get(i).map_or(0.0, |b| b.display_tol());
-                    let Some(lines) = self.placed(i) else { continue };
-                    for (e, line) in lines.iter().enumerate() {
-                        let off = line.windows(2).fold(f64::INFINITY, |off, w| if let [a, b] = w { off.min(p.dist_to_segment(*a, *b)) } else { off });
-                        if off <= point_tolerance(*p) {
-                            on.push((i, e));
-                        } else if off <= meshed_to {
-                            curved.push((i, e));
+                let mut on = Vec::new();
+                for (i, b) in self.state.bodies.iter().enumerate().filter(|(_, b)| !b.body.is_mesh()) {
+                    let Ok(frame) = self.doc.body_frame_at(b, self.path) else { continue };
+                    // Query in the design's frame so occurrence scaling also scales distances.
+                    let placed = solidcraft_kernel::transform_matrix(&b.body, frame)
+                        .map_err(|e| DocError::Invalid(e.to_string()))?;
+                    for edge in 0..placed.edge_count() {
+                        let off = solidcraft_kernel::edge_distance(&placed, edge, *p)
+                            .map_err(|e| DocError::Invalid(e.to_string()))?;
+                        if off.is_some_and(|d| d <= point_tolerance(*p)) {
+                            on.push((i, edge));
                         }
                     }
                 }
-                if on.is_empty() { curved } else { on }
+                on
             }
         };
         match on.as_slice() {
@@ -3217,12 +3223,9 @@ impl<'a> Picker<'a> {
         }
     }
 
-    /// Body `body`'s edge `edge` is a circle or an arc: read from the exact curve ([`edge_circle`])
-    /// when it is one, else from its polyline (for a spline-held circle such as where a
-    /// countersink meets its bore, #22308).
+    /// Recognise circles and arcs from their exact curves, including spline-held circles.
     fn round(&mut self, body: usize, edge: usize) -> Result<()> {
-        let exact = self.state.bodies.get(body).is_some_and(|b| edge_circle(&b.body, edge).is_some());
-        let round = exact || self.placed(body).and_then(|lines| lines.get(edge)).is_some_and(|line| as_circle(line).is_some());
+        let round = self.state.bodies.get(body).is_some_and(|b| edge_circle(&b.body, edge).is_some());
         require(round, || format!("edge {edge} isn't a circle or an arc: a centre is a circle's or an arc's"))
     }
 
