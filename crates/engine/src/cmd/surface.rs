@@ -111,7 +111,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("surface_offset")
         .contract(&OFFSET_CONTRACT)
         .output(output_schema_for::<FeatureResult>)
-        .params("faces: [[x,y,z]] (points on the faces); body?; distance: expr (signed, along the faces' normals; 0 copies the faces); chain?: bool (each pick's whole smooth chain of faces); tolerance?: expr (how far apart the offsets of two neighbouring faces may lie along their shared edge and still be joined into one edge, default 0.01 mm; it does not change any face's shape). Every face moves to its exact offset, none is fitted: a sphere stays a sphere, a spline face keeps its exact offset surface, and an offset that would fold a face over is refused. A new surface body; stays_surface?: bool (default true: a result whose shells close stays a surface body, which Stitch makes a solid; false: it becomes a solid, as features saved before it keep)"),
+        .params("faces: [[x,y,z]] (points on the faces); body?; distance: expr (signed, along the faces' normals; 0 copies the faces); chain?: bool (each pick's whole smooth chain of faces); tolerance?: expr (how far apart the offsets of two neighbouring faces may lie along their shared edge and still be joined into one edge, default 0.01 mm; it does not change any face's shape). A sphere stays a sphere. A spline face keeps its offset definition (base surface plus distance) with an approximating net and a stored bound in mm; inspect.face_kernel_info reports blend: offset, offset_distance and offset_bound. An offset that would fold a face over is refused. A new surface body; stays_surface?: bool (default true: a result whose shells close stays a surface body, which Stitch makes a solid; false: it becomes a solid, as features saved before it keep)"),
     CommandSpec::new("surface.midsurface", "Midsurface", crate::checked!("surface.midsurface", midsurface)).begins_edit()
         .at("SURFACE", "CREATE")
         .icon("surface_midsurface")
@@ -2656,12 +2656,11 @@ mod tests {
         }
     }
 
-    /// #32056: every face goes to its exact offset, none is fitted, and `tolerance` only says how
-    /// far apart neighbouring offsets' edges may be and still be joined. So a lofted spline face
-    /// offset by 2 is the same face at any tolerance, a sphere of radius 10 offset by 2 is the
-    /// sphere of radius 12, and the help says that and no longer speaks of fitted faces.
+    /// Joining tolerance does not control a face's net approximation. A lofted spline face
+    /// offset by 2 is the same face at any joining tolerance; a radius 10 sphere becomes radius
+    /// 12. The help distinguishes the retained offset definition from its approximating net.
     #[test]
-    fn an_offset_is_exact_at_any_tolerance_and_the_help_says_what_tolerance_does() {
+    fn an_offset_is_independent_of_joining_tolerance_and_the_help_describes_its_net() {
         let mut s = Session::default();
         run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S1"}));
         run(&mut s, "sketch.spline.fit_point", json!({"points": [[0, 0], [10, 6], [20, -4], [30, 3]]}));
@@ -2692,8 +2691,41 @@ mod tests {
         assert!(skins.iter().all(|a| *a == skins[0]), "one face at every tolerance: {skins:?}");
 
         let help = crate::cmd::find_command("surface.offset").unwrap().params;
-        assert!(help.contains("joined into one edge") && help.contains("none is fitted"), "{help}");
-        assert!(!help.contains("fitted face may stray") && !help.contains("other faces are fitted"), "{help}");
+        assert!(help.contains("joined into one edge") && help.contains("approximating net"), "{help}");
+        assert!(help.contains("offset_bound") && !help.contains("none is fitted"), "{help}");
+    }
+
+    /// The four-section loft from #32919 must read as an offset definition with its net's
+    /// bound, rather than an unexplained spline. The signed distance is the requested 5 mm;
+    /// the bound comes from the retained record, not the joining tolerance or a sampled error.
+    #[test]
+    fn a_loft_offset_reports_its_distance_and_net_bound() {
+        let mut s = Session::default();
+        for (i, heights) in [[0., 0., 0., 0.], [0., 8., -4., 2.4], [0., -6., 3., -1.8], [0., 10., -5., 3.]].into_iter().enumerate() {
+            let name = format!("S{i}");
+            run(
+                &mut s,
+                "sketch.create",
+                json!({"plane": {"origin": [0., i as f64 * 40., 0.], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": name}),
+            );
+            run(
+                &mut s,
+                "sketch.spline.fit_point",
+                json!({"points": [[0., heights[0]], [30., heights[1]], [60., heights[2]], [100., heights[3]]]}),
+            );
+            run(&mut s, "sketch.finish", json!({}));
+        }
+        let sections: Vec<Value> = (0..4).map(|i| json!({"sketch": format!("S{i}"), "curves": ["s1"]})).collect();
+        run(&mut s, "surface.loft", json!({"sections": sections, "name": "Loft", "body_name": "Sheet"}));
+        let base = run(&mut s, "inspect.face_kernel_info", json!({"body": "Sheet", "face": 0}));
+        assert!(base.get("offset_bound").is_none() && base.get("offset_distance").is_none(), "{base}");
+        run(&mut s, "surface.offset", json!({"faces": [[50, 60, 0]], "distance": 5, "body_name": "Off", "name": "Offset"}));
+        let info = run(&mut s, "inspect.face_kernel_info", json!({"body": "Off", "face": 0}));
+        assert_eq!(info["blend"], "offset", "{info}");
+        assert_eq!(info["offset_distance"], 5., "{info}");
+        let bound = info["offset_bound"].as_f64().expect("the offset's stored net bound in mm");
+        assert!(bound.is_finite() && bound >= 0., "{info}");
+        assert!(info["net"].is_object(), "the definition keeps its approximating net: {info}");
     }
 
     /// As Surface Extrude's: a feature after a Surface Sweep's joined wall that picked its face (an

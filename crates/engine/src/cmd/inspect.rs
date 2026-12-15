@@ -73,7 +73,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<FaceKernelInfo>)
         .params(
             "body: name; face: model.faces index → kind (plane|plane_through|cylinder|cone|sphere|ball_patch|torus|spline|nurbs|revolution|\
-             blend|sweep|mesh|other: the label the kernel stores), blend?, profile?, nurbs_form, net? ({degree, points, knots, rational}), forward, \
+             blend|sweep|mesh|other: the label the kernel stores), blend?, offset_distance? and offset_bound? (mm, the stored offset definition and its net bound), profile?, nurbs_form, net? ({degree, points, knots, rational}), forward, \
              loops, edges, seam_edges, vertices, edge_curves [{curve, count}], domain, tolerance, area, cylinder?/cone?/sphere?/torus?, made_by and \
              body_built_by ({id, name, ms}: the feature's build time; the kernel keeps none per face)",
         ),
@@ -1913,6 +1913,8 @@ fn face_kernel_info(s: &mut Session, p: &Value) -> Result<Value> {
         name,
         kind: kernel_face_kind(d.kind),
         blend: d.blend.map(kernel_blend_kind),
+        offset_distance: d.offset_distance,
+        offset_bound: d.offset_bound,
         profile: d.profile.map(kernel_curve_kind),
         nurbs_form: d.nurbs_form,
         net: d.net.map(|n| KernelSplineNet { degree: n.degree, points: n.points, knots: n.knots, rational: n.rational }),

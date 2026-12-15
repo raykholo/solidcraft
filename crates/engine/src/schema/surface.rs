@@ -239,8 +239,9 @@ fn faces_required(schema: &mut Schema) {
 }
 
 /// Copy faces at a distance along their normals, as a new surface body (a solid where its faces
-/// close). Every face moves to its exact offset, none is fitted; an offset that would fold a face
-/// over is refused. One undo step.
+/// close). Spline offsets retain their base plus distance definition and an approximating net
+/// with a stored bound (mm), reported by `inspect.face_kernel_info`. An offset that would fold
+/// a face over is refused. One undo step.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields, transform = faces_required)]
 pub struct OffsetParams {

@@ -52,6 +52,12 @@ fn record_face_debug(record: &Brep, face: usize) -> Option<FaceDebug> {
         }),
         _ => None,
     };
+    if let Surface::Blend { definition } = &f.surface
+        && let BlendDefinition::Offset(offset) = definition.as_ref()
+    {
+        out.offset_distance = Some(offset.distance);
+        out.offset_bound = Some(offset.bound);
+    }
     out.profile = match &f.surface {
         Surface::PlacedRevolution { profile, .. } => Some(curve_kind(profile)),
         _ => None,

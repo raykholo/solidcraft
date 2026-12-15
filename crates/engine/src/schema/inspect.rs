@@ -298,6 +298,13 @@ pub struct FaceKernelInfo {
     /// For a `blend` face: the definition it is held by.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blend: Option<KernelBlendKind>,
+    /// Signed distance along the stored base surface's normal (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset_distance: Option<f64>,
+    /// Stored bound of the offset net from its base plus distance definition (mm).
+    /// This is independent of the edge and vertex tolerance and is not a measured deviation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset_bound: Option<f64>,
     /// For a `revolution` face: its profile's curve.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<KernelCurveKind>,

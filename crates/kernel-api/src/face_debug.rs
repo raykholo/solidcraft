@@ -147,6 +147,10 @@ pub struct FaceDebug {
     pub kind: FaceKind,
     /// For a [`FaceKind::Blend`] face: the definition it is held by.
     pub blend: Option<BlendKind>,
+    /// Signed distance along the stored base surface's normal (mm).
+    pub offset_distance: Option<f64>,
+    /// Stored bound of the offset net from its definition (mm), separate from edge tolerances.
+    pub offset_bound: Option<f64>,
     /// For a [`FaceKind::Revolution`] face: the curve of its profile.
     pub profile: Option<CurveKind>,
     /// Whether the face is parameterised on a NURBS form kept beside its label (an analytic
@@ -180,6 +184,8 @@ impl FaceDebug {
         FaceDebug {
             kind,
             blend: None,
+            offset_distance: None,
+            offset_bound: None,
             profile: None,
             nurbs_form: false,
             net: None,
