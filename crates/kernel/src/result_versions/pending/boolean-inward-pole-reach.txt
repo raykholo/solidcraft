@@ -1,0 +1,1 @@
+boolean: use the tighter local crossing reach for intersection contacts near sphere poles

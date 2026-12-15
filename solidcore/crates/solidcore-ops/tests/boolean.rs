@@ -15058,3 +15058,64 @@ fn issue_32272_torus_cut_near_seam_meridian_at_scale_1000() {
         failures.join("\n")
     );
 }
+
+/// #32800: the cylinder's left wall lies 2e-5 inside the sphere's polar axis.
+/// The poles are inside the tool, not points of the retained intersection curve.
+#[test]
+fn a_cylinder_cut_just_inside_large_sphere_poles_keeps_the_curve_distinct() {
+    all_fixes();
+    for turned in [false, true] {
+        for shift in [[0.0; 3], [100_000.0, -200_000.0, 50_000.0]] {
+            let sphere = make_sphere([0.0; 3], 10_000.0).unwrap();
+            // Match solid.cylinder's full-circle seam and extrusion.
+            let seam = 0.6131;
+            let circle = Curve::Arc {
+                center: [4_999.999_98, 0.0, -15_000.0],
+                axis: [0.0, 0.0, 1.0],
+                reference: [1.0, 0.0, 0.0],
+                radius: 5_000.0,
+                start: seam,
+                end: seam + TAU,
+            };
+            let tool = extrude(
+                &[circle],
+                [0.0, 0.0, 1.0],
+                30_000.0,
+                0.0,
+                DraftCorner::Round,
+                true,
+            )
+            .unwrap();
+            for body in [&sphere, &tool] {
+                if turned {
+                    body.transform(
+                        &solidcore_ops::affine::rotation([0.0; 3], [1.0, 2.0, 2.0], 0.7)
+                            .unwrap(),
+                    )
+                    .unwrap();
+                }
+                body.transform(&solidcore_ops::affine::translation(shift).unwrap())
+                    .unwrap();
+            }
+            let result = boolean(sphere, tool, BooleanOp::Subtract).unwrap().unwrap();
+            assert_eq!(result.solid_count().unwrap(), 1);
+            let check = result.check(CheckLevel::All).unwrap();
+            assert!(
+                check.is_valid(),
+                "turned={turned}, shift={shift:?}: {}",
+                check.text
+            );
+            // Issue's analytic volume, with the area's 1e-7 relative mass accuracy.
+            let expected = 2_983_283_988_615.417_7;
+            let measured = volume(&result);
+            assert!(
+                near(measured, expected),
+                "volume={measured}, expected={expected}"
+            );
+            let (record, _) = result.to_record().unwrap();
+            let (round_trip, _) = Body::from_record(&record, true).unwrap();
+            let check = round_trip.check(CheckLevel::All).unwrap();
+            assert!(check.is_valid(), "{}", check.text);
+        }
+    }
+}

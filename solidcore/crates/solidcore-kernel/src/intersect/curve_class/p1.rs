@@ -1272,13 +1272,10 @@ impl<O: ClassObject> CurveClassification<O> {
     }
 
     /// Crossing reach of the curve's two intersecting surfaces localized to the ball about
-    /// `point` ([`crate::surface::normal_cone::intersection_reach_at_point`]) when the
-    /// whole-curve reach ([`Self::source_reach_in`]) is wider than the local crossing reach
-    /// beyond [`crate::surface::normal_cone::FINE`]'s piece-cone slack. Keeping a whole-curve
-    /// bound that is already within that discretization slack of the local reach keeps
-    /// pole/seam vertex contacts consistent with seam edge intersections (`edge_solutions`);
-    /// localizing when the curve bends toward tangency elsewhere (e.g. a Viviani equator)
-    /// recovers the tight local reach at the pole.
+    /// `point` ([`crate::surface::normal_cone::intersection_reach_at_point`]). Use the
+    /// tighter of the whole-curve and local enclosures: discretisation slack in the
+    /// whole-curve cone is not extra uncertainty at a pole. Keeping it can capture a
+    /// distinct intersection point just outside the local reach (#32800).
     ///
     /// # Errors
     ///
@@ -1312,11 +1309,8 @@ impl<O: ClassObject> CurveClassification<O> {
                 if let Some(local) = crate::surface::normal_cone::intersection_reach_at_point(
                     s1, s2, point, tolerance,
                 ) {
-                    let slack = 1.0 + 2.0 * crate::surface::normal_cone::FINE;
                     if let SourceReach::Across(whole) = curve_reach {
-                        if whole <= local * slack {
-                            return Ok(curve_reach);
-                        }
+                        return Ok(SourceReach::Across(whole.min(local)));
                     }
                     return Ok(SourceReach::Across(local));
                 }
