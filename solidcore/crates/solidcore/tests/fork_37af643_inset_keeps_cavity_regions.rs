@@ -117,3 +117,58 @@ fn thicker_floor_is_the_closed_form() {
     assert!(manifold);
     assert!((v - 669.0).abs() <= 1e-9 * 669.0, "{v}");
 }
+
+/// The blind floor's offset crosses the bottom offset. The three cavity pockets
+/// still occupy the 52 x 24 rectangle less the union of radius 12 and 14 disks,
+/// extruded from z=4 to z=20: 5898.82 mm³ (issue #32440's integral).
+#[test]
+fn mixed_blind_and_through_holes_keep_all_cavity_pockets() {
+    use solidcore::primitive::api_primitives::create_cylinder;
+
+    for (left_floor, right_floor) in [(5.0, -1.0), (1.0, -1.0), (-1.0, 5.0), (5.0, 5.0)] {
+        let mut k = Kernel::default();
+        let plate = create_box(&mut k, Point3::new(-30.0, -16.0, 0.0), 60.0, 32.0, 20.0)
+            .unwrap();
+        let left = create_cylinder(
+            &mut k,
+            Point3::new(-12.0, -3.0, left_floor),
+            8.0,
+            21.0 - left_floor,
+        )
+        .unwrap();
+        let right = create_cylinder(
+            &mut k,
+            Point3::new(5.0, 0.0, right_floor),
+            10.0,
+            21.0 - right_floor,
+        )
+        .unwrap();
+        let plate = boolean_difference(&mut k, plate, left).unwrap();
+        let mut plate = boolean_difference(&mut k, plate, right).unwrap();
+        let before = volume(&k, &mut plate).unwrap();
+        plate.refresh_cached_topology();
+        let open = planar_faces_at(&k, &plate, 2, 20.0);
+        assert_eq!(open.len(), 1);
+        let mut options = shell_options();
+        options.offset.distance = -4.0;
+        let mut notifications = Notifications::new(&mut plate);
+        let mut wall = OffsetExecutive::shell_brep(
+            &mut k,
+            plate,
+            options,
+            &open,
+            &mut notifications.context(),
+        )
+        .result
+        .unwrap();
+        wall.refresh_cached_topology();
+        assert!(brep_is_manifold_solid(&wall).unwrap());
+        assert!(solidcore::topology::integrity::check(&wall).is_ok());
+        let removed = before - volume(&k, &mut wall).unwrap();
+        // The reported integral is rounded to 0.01 mm³.
+        assert!(
+            (removed - 5898.82).abs() < 0.01,
+            "floors {left_floor}, {right_floor}: removed {removed}"
+        );
+    }
+}

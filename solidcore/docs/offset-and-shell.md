@@ -548,7 +548,9 @@ face's surface and intersects neighbouring offsets instead of filling convex edg
   (`opening_cuts_again`, `p1.rs`). When it leaves two or more finite regions,
   an inset solid offset keeps those `cavity::is_cavity_region` finds cavity: a region with a face
   that has the input's face one wall behind it and none with it one wall ahead (a point solve
-  along the normal). If all or none are cavity, every region is kept. This is a local test, not
+  along the normal). A witness nearer than the wall to another input face is inside
+  retained material and does not vote: crossing offsets beneath a blind floor must
+  not veto a separate cavity pocket (#32440). If all or none are cavity, every region is kept. This is a local test, not
   S4's winding number.
 - **The loop gaps** (`offset_executive/step_gaps.rs`, `close_loop_gaps`): where an input vertex's
   faces' offsets do not meet in one point, a face's loop has a gap between its two edges at the

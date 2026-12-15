@@ -1,0 +1,1 @@
+offset: shell cavity selection excludes witnesses inside overlapping walls (#32440)

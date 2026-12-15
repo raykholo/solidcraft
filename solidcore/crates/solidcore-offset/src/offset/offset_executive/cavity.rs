@@ -141,8 +141,20 @@ fn count_behind_ahead(
             if eu::faceuse_orientation(result, fu)? != OrientType::Same {
                 normal *= -1.0;
             }
-            if on_body(kernel, body, cache, point, hit)? {
-                // an open face's copy, or a face on the body's own
+            // Only a face on the boundary of the erosion can vote. Where offsets
+            // cross (for example under a blind hole's thin floor), an offset face
+            // can be nearer than the wall to another original face. Its normal
+            // still reaches its source one wall away, but this is not evidence
+            // about the cavity: it lies inside the wall that must stay solid.
+            // In particular, do not let such an ahead vote discard an otherwise
+            // valid disconnected pocket (#32440).
+            let nearest = solve_original_brep_point(kernel, body, &cache.0, &cache.1, point)?;
+            let Some(nearest) = nearest.as_slice().first() else {
+                continue;
+            };
+            if nearest.start.solution_value < wall.abs() - hit
+                || nearest.start.solution_value <= hit
+            {
                 continue;
             }
             let is_behind = on_body(kernel, body, cache, point - normal * wall, hit)?;
