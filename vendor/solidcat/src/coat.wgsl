@@ -92,11 +92,13 @@ fn breed_uv(r: vec4f, tex: vec2f) -> vec2f {
     }
     return tex;
 }
-// Assign the entire atlas stroke, including its filtered fringe, to the
-// nearest painted reg. Never warp unlabelled head or tail ink as torso ink.
+// Assign the entire atlas stroke, including its filtered fringe, to its own
+// region from the mask, else the nearest painted reg. Never warp unlabelled head or tail ink as torso ink.
 fn art_region(r: vec4f, tex: vec2f) -> u32 {
     let m = mask_at(r,tex);
     if m.x > 0 { return m.y&3u; }
+    // An outline texel carries its own stroke's region (G bit 2, region in bits 3-4).
+    if (m.y&4u) != 0 { return m.y>>3u&3u; }
     var reg = 4u; var best = 17.;
     for (var j = -4; j <= 4; j++) {
         for (var i = -4; i <= 4; i++) {
