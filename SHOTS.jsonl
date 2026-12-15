@@ -1,0 +1,27 @@
+{"method": "ui.home", "params": {"open": false}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "K1"}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[0, 0], [5, -0.01309]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[5, -0.01309], [10, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[10, 0], [10, 10]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[10, 10], [0, 10]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[0, 10], [0, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": {"origin": [0, 0, 2], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": "K2"}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[0, 0], [5, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[5, 0], [10, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[10, 0], [10, 10]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[10, 10], [0, 10]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[0, 10], [0, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.loft", "params": {"sections": [{"sketch": "K1"}, {"sketch": "K2"}], "operation": "new", "body_name": "B"}}}
+{"method": "ui.view", "params": {"view": "iso"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/loft-plain.png"}}
+{"method": "engine.execute", "params": {"command": "select.set", "params": {"items": [{"type": "face", "body": "B", "point": [2.5, -0.00327, 1]}]}}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/loft-wall-selected.png"}}
+{"method": "ui.view", "params": {"view": "front"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/loft-wall-front.png"}}
