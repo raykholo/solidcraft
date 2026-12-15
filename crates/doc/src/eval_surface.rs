@@ -467,11 +467,9 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             if *extend_target && !matches!(up_to, Some(crate::ExtendTo::Body(_))) {
                 return Err(DocError::Invalid("only an extension up to a whole body grows the body it extends up to".into()));
             }
-            // A body or face to stop at is used where it is shown, as Trim's cutting body is: the
-            // model as seen from this feature's component (a body is kept in its own frame). The
-            // sheet is read in that frame too, and the extended sheet put back in its own.
-            let placed_target = matches!(up_to, Some(crate::ExtendTo::Body(_) | crate::ExtendTo::Face(_)));
-            let tst = if placed_target { crate::eval::state_in_frame(doc, st, f.component)? } else { std::borrow::Cow::Borrowed(&*st) };
+            // Edge picks and limits use this feature's component frame for every extension.
+            // Read the sheet where it is shown, then put the extended sheet back in its own frame.
+            let tst = crate::eval::state_in_frame(doc, st, f.component)?;
             // The matrix that takes a body from where it is shown (in this feature's component
             // frame) back to its own frame; none where the two are the same.
             let back_into_own = |b: &ModelBody| -> Result<Option<_>> {
@@ -481,7 +479,7 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 let moved = crate::eval::body_frame_in(doc, f.component, &frame, &inverse, &[], b);
                 Ok(crate::mat_inverse(&moved).filter(|_| !crate::is_identity(&moved)))
             };
-            let (sheet, back) = match tst.body(body).filter(|_| placed_target) {
+            let (sheet, back) = match tst.body(body) {
                 Some(shown) => (shown.body.clone(), back_into_own(&mb)?),
                 None => (mb.body.clone(), None),
             };

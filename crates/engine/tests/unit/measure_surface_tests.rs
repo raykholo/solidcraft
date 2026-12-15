@@ -463,3 +463,51 @@ fn natural_extension_around_a_cylinder_preserves_its_radius_and_height() {
     let r = measure(&mut s, vec![face]);
     assert!(close(&r["items"][0]["radius"], 10.0, 1e-6), "{r}");
 }
+
+/// A 100 × 60 patch extended by 10 has area 6600 mm². Picks and plane limits
+/// follow the occurrence from the root, while the result stays in the body's own frame.
+#[test]
+fn surface_extend_picks_moved_component_edges_from_root() {
+    for turned in [false, true] {
+        for to_plane in [false, true] {
+            let mut s = crate::session();
+            run(&mut s, "component.create", json!({"name": "C1"}));
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": "R"}));
+            run(&mut s, "sketch.rectangle.two_point", json!({"sketch": "R", "p0": [0, 0], "p1": [100, 60]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "surface.patch", json!({"sketch": "R", "body_name": "P", "name": "Patch"}));
+            run(&mut s, "component.activate.parent", json!({}));
+            run(&mut s, "occurrence.ground", json!({"occurrence": "C1:1", "grounded": false}));
+            run(
+                &mut s,
+                "occurrence.move",
+                json!({"occurrence": "C1:1", "translate": [0, 0, 30], "space": "world",
+                    "axis": [0, 0, 1], "origin": [0, 0, 0], "angle": if turned { "90 deg" } else { "0 deg" }}),
+            );
+            let pick = if turned { [-30, 100, 30] } else { [100, 30, 30] };
+            let mut params = json!({"body": "P", "edges": [pick], "distance": 10});
+            if to_plane {
+                params["up_to"] = if turned {
+                    json!({"origin": [0, 110, 30], "normal": [0, 1, 0]})
+                } else {
+                    json!({"origin": [110, 0, 30], "normal": [1, 0, 0]})
+                };
+            }
+            run(&mut s, "surface.extend", params);
+            let r = run(&mut s, "inspect.measure", json!({}));
+            let b = &r["bodies"][0];
+            assert_eq!(r["body_count"], 1, "{r}");
+            assert_eq!(b["closed"], false, "{r}");
+            assert!(close(&b["area_mm2"], 6600.0, 1e-6), "{r}");
+            let (min, max) = if turned {
+                ([-60.0, 0.0, 30.0], [0.0, 110.0, 30.0])
+            } else {
+                ([0.0, 0.0, 30.0], [110.0, 60.0, 30.0])
+            };
+            for axis in 0..3 {
+                assert!(close(&b["bbox"]["min"][axis], min[axis], 1e-6), "{r}");
+                assert!(close(&b["bbox"]["max"][axis], max[axis], 1e-6), "{r}");
+            }
+        }
+    }
+}
