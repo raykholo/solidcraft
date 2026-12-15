@@ -3617,6 +3617,7 @@ mod tests {
             }}}))
             .unwrap();
             h.app.plugin_menu.listed = vec![crate::plugins::Plugin {
+                managed: false,
                 id: "sample".into(),
                 name: "Sample".into(),
                 version: "1".into(),
