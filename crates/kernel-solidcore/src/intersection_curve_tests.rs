@@ -151,3 +151,46 @@ fn a_pick_on_an_edge_bowed_off_its_sparse_leader_is_kept() {
     assert!(d <= reach, "{d}");
     assert!(body.edges_may_reach(sag, reach));
 }
+
+/// Two perpendicular vertical sheets meet on x = y = 0, from z = 0 to z = 4.
+/// A straight exact curve needs precisely its two ends at either chord tolerance.
+/// This pins the released result; the straight case alone does not distinguish mesh sampling.
+#[test]
+fn meeting_edges_sample_the_exact_line_independently_of_face_tessellation() {
+    use solidcore_record::{Plane, Seg2, Vec2, Vec3};
+    let a = vec![Seg2::Line { a: Vec2::new(-2.0, 0.0), b: Vec2::new(2.0, 0.0) }];
+    let b = vec![Seg2::Line { a: Vec2::new(0.0, -2.0), b: Vec2::new(0.0, 2.0) }];
+    let a = crate::extrude_sheet(&Plane::XY, &[a], 0.0, 4.0).unwrap();
+    let b = crate::extrude_sheet(&Plane::XY, &[b], 0.0, 4.0).unwrap();
+    for chord in [0.01, 10.0] {
+        let edges = crate::intersection::meeting_edges(&a, None, &b, None, chord).unwrap();
+        assert_eq!(edges.len(), 1);
+        let mut points = edges[0].points.clone();
+        points.sort_by(|a, b| a.z.total_cmp(&b.z));
+        assert_eq!(points, vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 4.0)]);
+        assert!(matches!(edges[0].curve, Curve::Line { .. }));
+    }
+}
+
+/// A cylinder x² + y² = 4, 0 <= z <= 4, meets the box's bottom plane z = 2
+/// in a circle of diameter 4. Both operands are closed solids; sampling at a coarse
+/// chord must still evaluate that exact circle, rather than interpolate display chords.
+#[test]
+fn meeting_edges_sample_the_exact_circle_at_a_coarse_chord() {
+    use solidcore_record::Vec3;
+    let cylinder = crate::cylinder(Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0), 2.0, 4.0).unwrap();
+    let slab = crate::box_solid(Vec3::new(-3.0, -3.0, 2.0), Vec3::new(3.0, 3.0, 5.0)).unwrap();
+    assert!(cylinder.validity().is_empty());
+    assert!(slab.validity().is_empty());
+    let face =
+        slab.record().faces.iter().position(|f| matches!(f.surface, Surface::Plane { origin, .. } if (origin[2] - 2.0).abs() < 1e-10)).unwrap();
+    let edges = crate::intersection::meeting_edges(&cylinder, None, &slab, Some(&[face]), 10.0).unwrap();
+    assert!(!edges.is_empty());
+    for edge in edges {
+        assert!(matches!(edge.curve, Curve::Circle { .. }));
+        for p in edge.points {
+            assert!((p.x * p.x + p.y * p.y - 4.0).abs() < 1e-8, "{p:?}");
+            assert!((p.z - 2.0).abs() < 1e-8, "{p:?}");
+        }
+    }
+}
