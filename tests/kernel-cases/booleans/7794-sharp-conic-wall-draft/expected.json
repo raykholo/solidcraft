@@ -1,0 +1,24 @@
+{
+  "sources": [],
+  "source": "analytic",
+  "what": "sharp conic walls drafted inward from the base neutral plane",
+  "method": "The lens has area 400/3 and contains a centred disc of radius 4. At every height the inward parallel region contains the homothetic copy with factor 1-3*tan(5 deg)/4, so V >= 400*(1-3*tan(5 deg)/4)^2 > 300; inward drafting gives V <= 400. The walls move inward from the base, retaining box extrema x=+-10, y=+-5. Reversed draft expands these extrema by more than 0.1 mm, failing the signed wall-envelope check.",
+  "body_count": 1,
+  "faces": 4,
+  "volume_mm3": [
+    300,
+    400
+  ],
+  "bbox": {
+    "min": [
+      -10,
+      -5,
+      0
+    ],
+    "max": [
+      10,
+      5,
+      3
+    ]
+  }
+}
