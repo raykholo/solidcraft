@@ -463,3 +463,51 @@ fn a_slow_parametrisation_keeps_its_minimum_radius() {
         );
     }
 }
+
+/// A regular cubic can turn arbitrarily tightly without becoming a cusp.
+#[test]
+fn tiny_regular_radius_diagnostic() {
+    // Put u = 2t - 1. C(u) = (a*u + b*u^3, u^2), b = 1/10.
+    // dx/du = a + 3b*u^2 > 0 for a > 0, and R(0) = a^2/2.
+    // Closing across y=1 encloses area integral (1-u^2)(a+3b*u^2) du
+    // from -1 to 1 = 4a/3 + 4b/5; a 1 mm extrusion has that volume.
+    // At a=0 both derivatives vanish at u=0: this is a genuine cusp.
+    let mut regular_passes = true;
+    for a in [0.0, 0.000_447_213_595_499_957_95, 0.02] {
+        for dim in [2, 3] {
+            let z = if dim == 2 { NOZ } else { 0.0 };
+            let b = 0.1;
+            let cps = [
+                CPoint::new(-a - b, 1.0, z, 1.0),
+                CPoint::new(-a / 3.0 + b, -1.0 / 3.0, z, 1.0),
+                CPoint::new(a / 3.0 - b, -1.0 / 3.0, z, 1.0),
+                CPoint::new(a + b, 1.0, z, 1.0),
+            ];
+            let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+            let curve = BSplineCurve::from_data(dim, 3, 7, 3, &cps, &knots).unwrap();
+            let mut reports = AssertArray::new();
+            let ok = curve
+                .assert_valid(&check_kernel(), Some(&mut reports), false, ObjectKey(1))
+                .unwrap();
+            eprintln!(
+                "TINY_RADIUS_INPUT a={a:e} dim={dim} ok={ok} volume={:e}",
+                4.0 * a / 3.0 + 0.08
+            );
+            for report in reports.reports().iter().filter(|r| !r.ok) {
+                eprintln!(
+                    "TINY_RADIUS_REPORT test={} value={:e} tolerance={:e}",
+                    report.test_index, report.value, report.tol3d
+                );
+            }
+            if a == 0.0 {
+                assert!(!ok, "a genuine cusp must fail");
+            } else {
+                regular_passes &= ok;
+            }
+        }
+    }
+    assert!(
+        regular_passes,
+        "regular curves must not fail solely for a small radius"
+    );
+}
