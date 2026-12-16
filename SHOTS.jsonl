@@ -1,0 +1,22 @@
+{"sleep": 10}
+{"method": "ui.home", "params": {"open": false}}
+{"click_match": "toast:usage"}
+{"method": "ui.start", "params": {"command": "generator.insert"}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/01-dialog.png"}}
+{"method": "ui.click", "params": {"x": 1187, "y": 351}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/02-list.png"}}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/03-after-escape.png"}}
+{"method": "ui.click", "params": {"x": 1187, "y": 383}}
+{"sleep": 1}
+{"method": "ui.text", "params": {"text": "MGN12H2R300Z0C"}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/04-code.png"}}
+{"click_first": ["dialog:button:OK"]}
+{"sleep": 10}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/05-inserted.png"}}
