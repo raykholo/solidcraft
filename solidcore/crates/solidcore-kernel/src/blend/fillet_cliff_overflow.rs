@@ -1016,6 +1016,7 @@ pub fn section_edge(
             let curve = edge_curve(k, region, e)?;
             let mut points = Vec::new();
             samples(k, &curve, 4, &mut points)?;
+            eprintln!("SECTION {:?} normal {:?} edge {:?} points {:?} distances {:?} tol {}", end.at, end.normal, e, points, points.iter().map(|p| (*p-end.at).dot(end.normal)).collect::<Vec<_>>(), on_tol);
             if points
                 .iter()
                 .all(|&p| on_section_plane(p, end.at, end.normal, on_tol))
