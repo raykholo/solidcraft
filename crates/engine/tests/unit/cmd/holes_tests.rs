@@ -824,3 +824,30 @@ fn a_hole_cut_open_by_a_pocket_wall_keeps_its_place_and_depth() {
         assert_eq!(hole["source_feature"]["name"], name, "{out}");
     }
 }
+
+/// A reference scan must not prevent drilling the solid part beside it (#11332).
+/// The plate loses a radius-3 cylinder through its 10 mm thickness.
+#[test]
+fn hole_in_solid_with_reference_mesh() {
+    let mut doc = solidcraft_doc::Document::default();
+    let mesh = solidcraft_doc::MeshData {
+        name: "Reference".into(),
+        positions: vec![0., 0., -5., 60., 0., -5., 0., 60., -5., 0., 0., 15.].into(),
+        triangles: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3].into(),
+        color: None,
+        corner_normals: Default::default(),
+        fan_diagonals: Default::default(),
+    };
+    doc.add_feature(solidcraft_doc::FeatureKind::MeshImport { file: "reference.stl".into(), meshes: vec![mesh] }, Some("Reference")).unwrap();
+    let mut s = crate::session_new(doc);
+    plate(&mut s);
+    run(&mut s, "solid.hole", json!({"position": [15, 20, 10], "diameter": 6, "depth": 10}));
+    let measured = run(&mut s, "inspect.measure", json!({"bodies": ["Plate"]}));
+    let volume = measured["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    let expected = 60.0 * 40.0 * 10.0 - std::f64::consts::PI * 3.0 * 3.0 * 10.0;
+    assert!((volume - expected).abs() < 1e-3, "{volume} != {expected}");
+    let state = s.model.state();
+    let reference = state.body("Reference").unwrap();
+    assert!(reference.body.is_mesh());
+    assert_eq!(reference.body.face_count(), 4);
+}
