@@ -26,6 +26,8 @@
 //! coincident topology on purpose (a pinch where a hole is tangent to a face, solids
 //! touching along an edge, a sweep's glued lamina edges). A face's own coincident vertices
 //! and edges are its tests 32, 33 and 34.
+//! Not upstream: level 2 test 24 intersects every face pair and reports overlapping
+//! intervals in both face interiors, keeping shared boundaries valid.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -238,6 +240,79 @@ pub(super) fn brep(
         || faces.len() != faceuse_shell_count
         || faces.len() <= 1;
     cx.rep.this_bool(b, C, this, 21, ok)?;
+
+    // An internally consistent topology can still describe crossing face interiors.
+    // Work on a trial body: intersection may build trims and grow local tolerances,
+    // neither of which is an edit a validity query may leave on the checked body.
+    if cx.rep.need(2) {
+        use crate::intersect::point_class::PointClassType;
+        use crate::topology::face::p3::{face_intersect_breps, FaceBreps, FaceIntersectOptions};
+        let mut trial = b.clone_for_trial_keeping_definitions()?;
+        let options = FaceIntersectOptions {
+            want_this_classes: true,
+            want_other_classes: true,
+            ..FaceIntersectOptions::default()
+        };
+        for (i, &f) in faces.iter().enumerate() {
+            for &g in faces.iter().skip(i + 1) {
+                let tolerance = crate::topology::face::p2::tolerance(b, f)?
+                    .max(crate::topology::face::p2::tolerance(b, g)?);
+                let intersection = face_intersect_breps(
+                    k,
+                    FaceBreps::One(&mut trial),
+                    f,
+                    g,
+                    tolerance,
+                    20.0,
+                    &options,
+                )?;
+                // Each pair of classifications refers to the same SSI curve. Only
+                // overlapping open intervals in BOTH interiors are a crossing;
+                // boundary contacts and the usual shared edges remain valid.
+                let crossing = intersection
+                    .this_classes
+                    .iter()
+                    .flatten()
+                    .zip(intersection.other_classes.iter().flatten())
+                    .any(|(a, c)| {
+                        a.intervals().iter().any(|x| {
+                            x.mid.point_class() == PointClassType::Face
+                                && c.intervals().iter().any(|y| {
+                                    y.mid.point_class() == PointClassType::Face
+                                        && x.interval.min().max(y.interval.min())
+                                            < x.interval.max().min(y.interval.max())
+                                })
+                        })
+                    });
+                if crossing {
+                    rtn = false;
+                    if let Some(array) = cx.rep.array.as_deref_mut() {
+                        let (first, _, _) = super::object_info(b, EntityRef::Face(f).into())?;
+                        let (second, _, _) = super::object_info(b, EntityRef::Face(g).into())?;
+                        // AssertArray deduplicates by owner AND other, not reporter.
+                        // Keep the pair, so two crossings on one face stay distinct.
+                        array.add_unique_delete_duplicate(super::AssertReport::new(
+                            super::ReportSpec {
+                                reporter: Some(first),
+                                test_class: C,
+                                list_index: 0,
+                                test_index: 24,
+                                owner: Some(first),
+                                owner_type: class::FACE,
+                                owner_type_string: Some("SmFace"),
+                                other: Some(second),
+                                other_type: class::FACE,
+                                other_type_string: Some("SmFace"),
+                                tol3d: tolerance,
+                                value: UNDEF_DOUBLE,
+                                message: None,
+                            },
+                        )?);
+                    }
+                }
+            }
+        }
+    }
 
     // when asked - AssertValid for a topology graph traversal
     if walk {
