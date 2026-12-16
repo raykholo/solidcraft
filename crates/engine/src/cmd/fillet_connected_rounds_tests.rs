@@ -1435,3 +1435,34 @@ fn projected_edge_picks_keep_two_body_cursor_ghost_window() {
         assert_eq!(picks.points[1], Vec3::new(100.8, -100.0, 50.0));
     }
 }
+
+/// #15388: command-built stand-in for the saved V2 state before the 19 mm cut.
+/// Keep the rounded front block and the face-to-face rear rib: the small corner
+/// round meets the existing rounds at its lower end.
+#[test]
+fn issue15388_small_round_on_a_united_rounded_block() {
+    let mut base = Session::default();
+    run(&mut base, "solid.box", json!({"length":20,"width":10,"height":50,"corner":[-10,-10,-25],"body_name":"Block"}));
+    run(&mut base, "solid.fillet", json!({"body":"Block","edges":[[-10,-5,-25],[10,-5,-25]],"radius":5}));
+    run(&mut base, "solid.fillet", json!({"body":"Block","edges":[[10,0,2.5],[8.535533905932738,0,-23.535533905932738],[0,0,-25],[-8.535533905932738,0,-23.535533905932738],[-10,0,2.5]],"radius":2}));
+    run(&mut base, "solid.box", json!({"length":9.789871753279968,"width":5,"height":65,"corner":[-4.789871753279968,0,-23],"operation":"join","targets":["Block"]}));
+    let bytes = crate::io::write_design_container(&base.doc).unwrap();
+    let mut failures = Vec::new();
+    for radius in [0.01, 0.05, 0.1, 0.5, 3.0] {
+        let mut s = Session::new(crate::io::read_design(&bytes).unwrap());
+        let before = valid_volume(&mut s, "Block");
+        match s.execute("solid.fillet", &json!({"body":"Block","edges":[[5,0,1]],"radius":radius})) {
+            Ok(_) => {
+                let measured = run(&mut s, "inspect.measure", json!({"bodies":["Block"]}));
+                eprintln!("radius {radius}: before {before}, result {measured}");
+                assert_eq!(measured["bodies"][0]["closed"], true);
+                valid_volume(&mut s, "Block");
+            }
+            Err(error) => {
+                eprintln!("radius {radius}: {error}");
+                failures.push(format!("{radius}: {error}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
