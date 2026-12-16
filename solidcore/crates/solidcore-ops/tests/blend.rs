@@ -26685,3 +26685,13 @@ fn issue_31695_boss_foot_runs_out_over_round_disc_rim() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn variable_cone_rim_peaked_law() {
+    all_fixes();
+    let cone = make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
+    let rim = edge_at(&cone, [0.0, -10.0, 50.0]);
+    fillet_variable_from(&cone, rim, [10.0, 0.0, 50.0], 1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0], &[0.14, 0.28, 0.14]).unwrap();
+    cone.check_solid().unwrap();
+}

@@ -211,6 +211,7 @@ impl LawCornerPieces {
                 );
                 *at = side.evaluate_point(k, uv)?;
             }
+            eprintln!("DIAGVF classify corner={i} centre={centre:?} mid={mid:?} along={along:?} tol={approx_tol_3d}");
             let [mid_before, mid_after] = mid;
             let ahead = (mid_after - mid_before).dot(along);
             let kind = if ahead > approx_tol_3d {
