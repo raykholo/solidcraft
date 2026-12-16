@@ -523,24 +523,64 @@ impl FilletSession<'_> {
                 };
                 [section(first, true)?, section(second, false)?]
             } else {
-                // where the sides cross: the one curve from rail point to rail point
-                let found = first.global_surface_intersect(
-                    k,
-                    &first.natural_uv_domain_with_nurb(k)?,
-                    second,
-                    &second.natural_uv_domain_with_nurb(k)?,
-                    [true, true],
-                    Some(kept.tol_3d / 4.0),
-                    Some(20.0_f64.to_radians()),
-                )?;
-                let mut crossing = None;
-                for curve in &found.curves_3d {
-                    if crossing.is_some() {
-                        break;
-                    }
-                    crossing = curve_between(k, curve, start, end, tol)?;
+                // The rails identify this branch. Trace only between their roots:
+                // global SSI can return the opposite seam of a closed rim instead.
+                use crate::intersect::surface_intersector::p1::{
+                    SrfIndex, SurfaceIntersector, TsectPnt,
+                };
+                use crate::intersect::surface_intersector::p4::PointIntersectionOptions;
+                use crate::math::Point2;
+                let d1 = first.natural_uv_domain_with_nurb(k)?;
+                let d2 = second.natural_uv_domain_with_nurb(k)?;
+                let mut tracer = SurfaceIntersector::new(k, first, &d1, second, &d2, false)?;
+                // Seed inside the crossing: at a rail root the side surfaces
+                // are tangent, so their normal cross product cannot start a march.
+                let mut roots = Vec::new();
+                for fraction in [0.25, 0.75] {
+                    let guess = |domain: &Extent2d, u| {
+                        Point2::new(u, domain.min().y + fraction * domain.size().y)
+                    };
+                    let root = first
+                        .local_surface_intersect(
+                            k,
+                            &d1,
+                            second,
+                            &d2,
+                            kept.tol_3d / 4.0,
+                            guess(&d1, d1.max().x - 1e-5 * d1.size().x),
+                            guess(&d2, d2.min().x + 1e-5 * d2.size().x),
+                            &crate::surface::surface::p11::LocalSurfaceIntersectOptions {
+                                plane_normal: Some(end - start),
+                                previous_uv: None,
+                                do_boundary_testing: false,
+                            },
+                        )?
+                        .ok_or_else(|| not_found(i, LawCornerSearch::Crossing))?;
+                    let mut point = TsectPnt::new();
+                    *point.uv_pos_mut(SrfIndex::First) = root.uv;
+                    *point.uv_pos_mut(SrfIndex::Second) = root.other_uv;
+                    roots.push(tracer.alloc_point(point));
                 }
-                let crossing = crossing.ok_or_else(|| not_found(i, LawCornerSearch::Crossing))?;
+                let direction = end - start;
+                let found = tracer.do_point_intersection(
+                    k,
+                    &roots,
+                    &PointIntersectionOptions {
+                        extend_before_start: true,
+                        extend_after_end: true,
+                        start_direction: Some(direction),
+                        end_direction: Some(direction),
+                        approx_tol_3d: Some(kept.tol_3d / 4.0),
+                        ang_tol_rad: Some(20.0_f64.to_radians()),
+                    },
+                )?;
+                let crossing = found
+                    .curve_3d
+                    .as_ref()
+                    .map(|curve| curve_between(k, curve, start, end, tol))
+                    .transpose()?
+                    .flatten()
+                    .ok_or_else(|| not_found(i, LawCornerSearch::Crossing))?;
                 let copy = crossing.copy(k)?;
                 [crossing, copy]
             };
