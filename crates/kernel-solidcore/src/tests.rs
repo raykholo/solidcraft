@@ -4676,6 +4676,27 @@ fn a_foot_round_wider_than_a_narrow_concave_round_on_its_chain_is_refused_naming
             sweep: 1.9517884128893068,
         },
     ];
+    // Derivation from the sketch, independent of the blend solver: for this CCW outline,
+    // a negative cross product of incoming/outgoing unit tangents is a concave corner.
+    // An arc's CCW tangent is (-(y-cy), x-cx); the line's is b-a. These are the three
+    // inward kinks rounded at R2. In a horizontal normal section each resulting round
+    // has curvature +1/2 toward the foot ball, hence 1-r/2 < 0 for R5 and R8.
+    // At R2 the offset collapses; it is not a verified fitting radius to advertise.
+    let tangent = |segment: &Seg2, point: [f64; 2]| {
+        let (x, y) = match segment {
+            Seg2::Arc { center, .. } => (-(point[1] - center.y), point[0] - center.x),
+            Seg2::Line { a, b } => (b.x - a.x, b.y - a.y),
+            _ => panic!("this sketch contains only circular arcs and a line"),
+        };
+        let length = x.hypot(y);
+        [x / length, y / length]
+    };
+    let concave: Vec<_> = corners.iter().enumerate().filter_map(|(i, &point)| {
+        let a = tangent(&segs[(i + segs.len() - 1) % segs.len()], point);
+        let b = tangent(&segs[i], point);
+        (a[0] * b[1] - a[1] * b[0] < 0.0).then_some(i)
+    }).collect();
+    assert_eq!(concave, vec![0, 3, 5], "three concave R2 supports on the foot chain");
     let stem_plane = Plane { origin: Vec3::new(0.0, 0.0, 65.0), ..Plane::XY };
     let stem = extrude(&stem_plane, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], -55.0, 0.0).unwrap().remove(0);
     let body = boolean(&bar, &stem, BoolOp::Union).unwrap().unwrap();
@@ -4695,6 +4716,7 @@ fn a_foot_round_wider_than_a_narrow_concave_round_on_its_chain_is_refused_naming
         assert!(matches!(estimated, Err(KernelError::TooLarge(_))), "{r}");
         let Err(KernelError::TooLarge(why)) = refused else { panic!("{r}: refused as too large") };
         assert!(why.contains("the rolling ball does not fit a face it rolls on"), "{r}: {why}");
+        assert!(why.contains("at the edge at"), "the refused round must be located: {why}");
         assert_eq!(named_fit(&why), None, "{r}: {why}");
     }
     assert!(matches!(fillet(&body, &chain, 2.0), Err(KernelError::TooLarge(_))), "2 mm itself is refused");
