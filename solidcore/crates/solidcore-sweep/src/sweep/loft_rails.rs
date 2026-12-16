@@ -108,8 +108,8 @@ pub mod centerline;
 pub mod side_planes;
 mod warp;
 
-use side_planes::{SidePlane, directions, kept_map, side_planes};
-use warp::{WARP_SPANS, refine_column, warp_station};
+use side_planes::{directions, kept_map, side_planes, SidePlane};
+use warp::{refine_column, warp_station, WARP_SPANS};
 
 use crate::curve::curve::Curve;
 use crate::error::{Result, SolidError};
@@ -125,9 +125,9 @@ use crate::nurbs::crv_fit::p1::{interp_given_params, interp_knot_vector};
 use crate::nurbs::knots::{KnotVector, Side};
 use crate::nurbs::math::{CPoint, NOW};
 use crate::query::distance_bound::BezierPatches;
-use crate::sweep::api_surfaces::{SkinPrimitive, create_skin_primitive};
+use crate::sweep::api_surfaces::{create_skin_primitive, SkinPrimitive};
 use crate::sweep::loft_sections::runs::SectionCurve;
-use crate::sweep::stations::{Map, RailFit, apply, rail_crossing, rail_frame};
+use crate::sweep::stations::{apply, rail_crossing, rail_frame, Map, RailFit};
 
 const OP: &str = "sweep::loft_rails";
 
@@ -2292,12 +2292,10 @@ mod tests {
                 crate::sweep::loft_sections::runs::check(c).unwrap();
             }
             let station = interpolate_rail_station(&column[..1], &column[1..], 0.5).unwrap();
-            assert!(
-                station[0]
-                    .points
-                    .iter()
-                    .all(|p| (p[2] - 10.0).abs() < 1e-12)
-            );
+            assert!(station[0]
+                .points
+                .iter()
+                .all(|p| (p[2] - 10.0).abs() < 1e-12));
         }
     }
 
