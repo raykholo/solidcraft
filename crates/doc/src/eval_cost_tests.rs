@@ -18965,3 +18965,48 @@ fn a_default_modelled_thread_builds_as_its_half_turn_flanks_do() {
         }
     }
 }
+
+/// Circular hole/chamfer replay: distinguish repeated whole-body blends from the
+/// joint path without relying on elapsed time, and compare the resulting solid.
+#[test]
+fn circular_hole_chamfer_replay_work_and_result() {
+    for count in [8usize, 17] {
+        let run = |together: bool| {
+            let mut doc = Document::new("Circular holes");
+            block(&mut doc, "Plate", Vec3::ZERO, [100.0, 100.0, 10.0]);
+            let hole: FeatureKind = serde_json::from_value(serde_json::json!({
+                "type": "hole", "position": [70, 50, 10], "direction": [0, 0, -1],
+                "diameter": "6", "depth": "10"
+            })).unwrap();
+            let hole = doc.add_feature(hole, Some("Hole")).unwrap();
+            let chamfer: FeatureKind = serde_json::from_value(serde_json::json!({
+                "type": "chamfer", "edges": [[73, 50, 10], [73, 50, 0]], "distance": "1"
+            })).unwrap();
+            let chamfer = doc.add_feature(chamfer, Some("Rims")).unwrap();
+            let pattern: FeatureKind = serde_json::from_value(serde_json::json!({
+                "type": "pattern", "features": [hole, chamfer],
+                "pattern": {"type": "circular", "origin": [50, 50, 0], "axis": [0, 0, 1],
+                            "count": count.to_string(), "angle": "360 deg"},
+                "blend_copies_together": together
+            })).unwrap();
+            doc.add_feature(pattern, Some("Holes")).unwrap();
+            super::FILLET_COPIES_BLENDED_TOGETHER.with(|c| c.set(0));
+            super::FILLET_FIRST_COPIES_REDONE.with(|c| c.set(0));
+            let mut model = Model::new();
+            model.evaluate(&doc);
+            assert!(model.results.iter().all(|r| r.error.is_none()), "{count}, {together}: {:?}", model.results);
+            assert_eq!(model.state().bodies.len(), 1);
+            let body = &model.state().bodies[0].body;
+            (body.face_count(), body.volume_at(1e-3).unwrap(),
+             super::FILLET_COPIES_BLENDED_TOGETHER.with(Cell::get),
+             super::FILLET_FIRST_COPIES_REDONE.with(Cell::get))
+        };
+        let sequential = run(false);
+        let joint = run(true);
+        assert_eq!(sequential.2, 0);
+        assert_eq!(joint.2, count - 2, "all copies after the first trial share one blend");
+        assert_eq!(joint.3, 0, "no trial blend should be discarded");
+        assert_eq!(joint.0, sequential.0);
+        assert!((joint.1 - sequential.1).abs() <= 1e-9 * sequential.1);
+    }
+}
