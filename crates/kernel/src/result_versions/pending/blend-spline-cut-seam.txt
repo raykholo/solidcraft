@@ -1,0 +1,1 @@
+blend: preserve target geometry owners after crease trims and allow certified concave wall trims across support seams

@@ -3589,9 +3589,12 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         if concave_crash && takes_overflow {
             concave = true;
         }
-        // whether the other blends add material (concave), when one overflows
+        // An unrelated concave blend prevents a convex cliff overflow. Certified
+        // concave wall trims may meet fitting concave spans, including spans split
+        // at a support seam: those spans add no unbounded overflow.
         let mut index = 0;
-        while overflow && !concave_overflow && !rolled_overflow && !concave_crash && !concave {
+        while takes_overflow && !concave_overflow && !rolled_overflow && !concave_crash && !concave
+        {
             let Some(solver) = self.solvers.get(index).copied() else {
                 break;
             };
