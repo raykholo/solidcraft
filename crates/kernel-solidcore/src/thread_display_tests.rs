@@ -35,6 +35,20 @@ fn ridge_thread(major: f64, pitch: f64, turns: f64) -> Body {
     crate::boolean(&core, &ridge, crate::BoolOp::Union).unwrap().unwrap()
 }
 
+/// Construction probe for #16866: offset a screw crest by 0.3 mm. Picks are
+/// on the defining helix, rather than a display mesh or its face centroids.
+#[test]
+fn offset_thread_crest_construction_probe() {
+    let pitch = 1.75;
+    let body = ridge_thread(12.0, pitch, 3.0);
+    // Halfway round each turn, the crest is at x = -major/2, y = 0.
+    // The ridge starts one pitch above the shaft's bottom.
+    let picks: Vec<_> = (0..3).map(|turn| Vec3::new(-6.0, 0.0, pitch * (1.5 + f64::from(turn)))).collect();
+    let result = crate::offset_faces(&body, &picks, 0.3);
+    let moved = result.unwrap_or_else(|error| panic!("thread crest offset: {error}"));
+    assert!(crate::measure(&moved).unwrap().volume > crate::measure(&body).unwrap().volume);
+}
+
 fn tol(b: &Body) -> f64 {
     (b.size() * 1e-3).max(1e-3)
 }
