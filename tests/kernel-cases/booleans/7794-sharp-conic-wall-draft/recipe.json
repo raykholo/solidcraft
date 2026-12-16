@@ -1,0 +1,93 @@
+{
+  "commands": [
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": "XY",
+        "name": "Lens"
+      }
+    },
+    {
+      "command": "sketch.conic",
+      "params": {
+        "start": [
+          -10,
+          0
+        ],
+        "apex": [
+          0,
+          10
+        ],
+        "end": [
+          10,
+          0
+        ],
+        "rho": 0.5,
+        "connect": false
+      }
+    },
+    {
+      "command": "sketch.conic",
+      "params": {
+        "start": [
+          10,
+          0
+        ],
+        "apex": [
+          0,
+          -10
+        ],
+        "end": [
+          -10,
+          0
+        ],
+        "rho": 0.5,
+        "connect": false
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "solid.extrude",
+      "params": {
+        "sketch": "Lens",
+        "distance": 3,
+        "operation": "new",
+        "body_name": "Lens"
+      }
+    },
+    {
+      "command": "solid.draft",
+      "params": {
+        "body": "Lens",
+        "faces": [
+          [
+            0,
+            5,
+            1.5
+          ],
+          [
+            0,
+            -5,
+            1.5
+          ]
+        ],
+        "angle": "5 deg",
+        "neutral": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        }
+      }
+    }
+  ]
+}
