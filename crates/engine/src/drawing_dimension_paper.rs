@@ -305,7 +305,17 @@ pub fn paper_group(
     } else {
         for piece in pieces(dimension, resolved, &on, reach, &set, lettering, text_height_mm)? {
             let piece = if in_paper { turn_piece(turn, rotation, piece) } else { piece };
-            let layout = dim_layout_sized(&piece.frame, piece.at, &sizes, piece.text.half, piece.reach);
+            let mut layout = dim_layout_sized(&piece.frame, piece.at, &sizes, piece.text.half, piece.reach);
+            if matches!(dimension.kind, DimensionKind::Torus { .. })
+                && let DimFrame::Radial { center, radius, arc, .. } = piece.frame
+            {
+                let (tip, end, dir) = cad_geom::dimension::surface_radius_leader(
+                    center, radius, arc, layout.text, layout.text_dir, piece.text.half, sizes.gap,
+                );
+                layout.lines = vec![vec![tip, end]];
+                layout.extensions = 0;
+                layout.arrows = vec![(tip, dir)];
+            }
             drawn.text(piece.text, layout.text, layout.text_dir);
             for (i, line) in layout.lines.into_iter().enumerate() {
                 drawn.line(if i < layout.extensions { LineRole::Extension } else { LineRole::Dimension }, line);

@@ -65,6 +65,44 @@ pub fn nearest_within(
         .map(|(i, _)| i)
 }
 
+/// A radius leader constrained to a trimmed surface contour. Prefer the text's ray, then
+/// its opposite (through the centre), otherwise the nearer arc endpoint. The returned
+/// points are the arrow tip and the leader end clear of the text box, followed by its direction.
+#[must_use]
+pub fn surface_radius_leader(
+    center: cad_values::Vec2,
+    radius: f64,
+    arc: Option<(f64, f64)>,
+    text: cad_values::Vec2,
+    text_dir: cad_values::Vec2,
+    half: cad_values::Vec2,
+    gap: f64,
+) -> (cad_values::Vec2, cad_values::Vec2, cad_values::Vec2) {
+    use crate::det::DetMath;
+    use cad_values::Vec2;
+    use std::f64::consts::{PI, TAU};
+    let ray = (text - center).normalized().unwrap_or(Vec2::X);
+    let angle = ray.angle();
+    let chosen = arc.map_or(angle, |(start, sweep)| {
+        let on = |a: f64| (a - start).rem_euclid(TAU) <= sweep;
+        if on(angle) {
+            angle
+        } else if on(angle + PI) {
+            angle + PI
+        } else {
+            let distance = |a: f64| ((a - angle + PI).rem_euclid(TAU) - PI).abs();
+            if distance(start) <= distance(start + sweep) { start } else { start + sweep }
+        }
+    });
+    let (sin, cos) = chosen.det_sin_cos();
+    let tip = center + Vec2::new(cos, sin) * radius;
+    let dir = (text - tip).normalized().unwrap_or(ray);
+    let across = Vec2::new(dir.dot(text_dir), dir.dot(text_dir.perp()));
+    let clearance = (half.x / across.x.abs()).min(half.y / across.y.abs()) + gap;
+    let end = text - dir * clearance.min(text.dist(tip));
+    (tip, end, dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

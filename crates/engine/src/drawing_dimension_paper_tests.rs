@@ -309,6 +309,30 @@ fn a_radial_dimensions_arrows_sit_on_its_rim() {
     assert!(close(back[0].x, m) && close(back[0].y, m), "{back:?}");
 }
 
+/// The side-view tube contour of the reported 3 mm fillet spans 270 to 360 degrees.
+/// Text at 225 degrees must not pull its arrow onto the missing part of the circle.
+#[test]
+fn a_torus_radius_arrow_stays_on_the_fillet_with_text_on_either_side() {
+    let r = 3.0;
+    let m = r * FRAC_1_SQRT_2;
+    let points = [[0.0, 0.0], [0.0, -r], [m, -m], [r, 0.0]];
+    for (text, expected) in [
+        ([-22.0 * FRAC_1_SQRT_2, -22.0 * FRAC_1_SQRT_2], at(0.0, -r)),
+        ([22.0 * FRAC_1_SQRT_2, -22.0 * FRAC_1_SQRT_2], at(m, -m)),
+        ([-22.0 * FRAC_1_SQRT_2, 22.0 * FRAC_1_SQRT_2], at(m, -m)),
+    ] {
+        // Exercise both possible orientations of the resolved contour.
+        for contour in [points, [points[0], points[3], points[2], points[1]]] {
+            let dim = dimension(DimensionKind::Torus { face: face() }, 19.0, TextPlace::At(text));
+            let paper = laid(&dim, &read(&contour, "R3.00"), &view_at("1:1")).unwrap();
+            assert_eq!(paper.layout.arrows.len(), 1);
+            let tip = paper.layout.arrows[0].0;
+            assert!(tip.dist(expected) < 1e-9, "text {text:?}: {tip:?}");
+            assert!(lines_as(&paper.layout, LineRole::Extension).is_empty(), "no off-fillet extension");
+        }
+    }
+}
+
 /// A sphere is drawn as its label says: SÃ˜ as a whole circle's diameter, an arrow each side of its
 /// contour; SR as a radius, one arrow on the middle of the arc it reads on.
 #[test]
