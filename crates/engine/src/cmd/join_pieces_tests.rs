@@ -189,3 +189,28 @@ fn a_join_to_object_with_its_body_apart_gets_a_verdict() {
     )];
     assert_eq!(addition(&s, &cmds, false), Some(Addition::Apart));
 }
+
+/// The issue's rounded end and tangent neck, rotated five degrees about its bore.
+#[test]
+fn ring_under_rotated_rod_end_with_shared_bore_joins() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":{"origin":[0,0,-2.5],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Rod"}));
+    run(&mut s, "sketch.arc.three_point", json!({"start":[30.954185,-4.430732],"through":[40.977168,0.522934],"end":[30.246262,3.660871]}));
+    run(&mut s, "sketch.arc.three_point", json!({"start":[30.246262,3.660871],"through":[28.373866,2.058865],"end":[26.015459,1.344574]}));
+    run(&mut s, "sketch.line", json!({"points":[[26.015459,1.344574],[-0.051804,-0.936016],[0.318175,-5.164886],[26.385437,-2.884296]]}));
+    run(&mut s, "sketch.arc.three_point", json!({"start":[26.385437,-2.884296],"through":[28.83205,-3.178202],"end":[30.954185,-4.430732]}));
+    run(&mut s, "sketch.circle.center", json!({"center":[35,0],"radius":4}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":5,"operation":"new","body_name":"Rod","name":"Rod"}));
+    let before = solidcraft_kernel::measure(&s.model.state().body("Rod").unwrap().body).unwrap().volume;
+    sketch(&mut s, -3.175, "Ring", &[([35., 0.], 6.), ([35., 0.], 4.)], &[]);
+    run(&mut s, "solid.extrude", json!({"distance":0.675,"operation":"join","targets":["Rod"],"name":"Ring"}));
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let rod = &s.model.state().body("Rod").unwrap().body;
+    assert_eq!(rod.lumps().unwrap().len(), 1);
+    let after = solidcraft_kernel::measure(rod).unwrap().volume;
+    // The ring occupies z = -3.175 .. -2.5, meeting the rod only on its
+    // lower face. Its added volume is pi * (6² - 4²) * 0.675 mm³.
+    let expected = std::f64::consts::PI * (36. - 16.) * 0.675;
+    assert!((after - before - expected).abs() < 1e-5, "added volume: {}, expected: {expected}", after - before);
+}
