@@ -528,6 +528,22 @@ mod tests {
         assert!((e - q.chord(30.0) * 800.0 / (2.0 * cam.half_height())).abs() < 1e-12);
     }
 
+    /// Choosing a refinement must not tessellate the reference mesh on the window thread.
+    /// Curved cut faces make this hidden budget calculation expensive (#31924).
+    #[test]
+    fn choosing_refinement_leaves_the_reference_mesh_cold() {
+        let b = cylinder();
+        let q = DisplayQuality::Normal;
+        // The scene already has its display plan, as in the GPU viewport. The reference
+        // mesh is separate and must not be demanded merely to estimate a display budget.
+        b.warm_plan_in_place(q);
+        assert!(!b.mesh_in_place_made());
+        let live = [body_id(&b).0, source_id(&b).0].into();
+        let mut lod = Lod::default();
+        lod.update(q, vec![Candidate { body: &b, id: body_id(&b).0, err_px: 6.0, triangles: None }], &live);
+        assert!(!b.mesh_in_place_made(), "refinement selection synchronously made the reference mesh");
+    }
+
     /// A close-up refines the body (planned off the thread, then swapped in), a step finer has
     /// more triangles and stays within its chord, and zooming back out returns to the chosen level.
     #[test]
