@@ -1435,3 +1435,42 @@ fn projected_edge_picks_keep_two_body_cursor_ghost_window() {
         assert_eq!(picks.points[1], Vec3::new(100.8, -100.0, 50.0));
     }
 }
+
+// Temporary gate replay for #23148; retain until the rail diagnostics are read.
+#[test]
+fn issue23148_trace_opposite_blends() {
+    let mut failures = Vec::new();
+    for (label, command, edges) in [
+        ("BC", "solid.chamfer", json!([[21.25,9,4],[15,4,12.75]])),
+        ("BC-round", "solid.fillet", json!([[21.25,9,4],[15,4,12.75]])),
+        ("ABC", "solid.chamfer", json!([[15,4,2],[21.25,9,4],[15,4,12.75]])),
+        ("BCD", "solid.chamfer", json!([[21.25,9,4],[15,4,12.75],[7.5,4,4]])),
+        ("ABCD", "solid.chamfer", json!([[15,4,2],[21.25,9,4],[15,4,12.75],[7.5,4,4]])),
+    ] {
+        eprintln!("TRACE23148 replay {label}");
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane":"XY"}));
+        run(&mut s, "sketch.line", json!({"points":[[0,0],[15,0],[15,4],[27.5,14],[0,14]],"closed":true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance":4,"operation":"new","body_name":"Block"}));
+        run(&mut s, "sketch.create", json!({"plane":"XY"}));
+        run(&mut s, "sketch.line", json!({"points":[[0,0],[15,0],[15,4],[0,4]],"closed":true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance":21.5,"operation":"join"}));
+        // Plate: (15*14 + 12.5*10/2)*4; wall above plate: 15*4*(21.5-4).
+        assert!((volume(&mut s) - 2140.0).abs() < 1e-6);
+        let params = if command == "solid.fillet" {
+            json!({"radius":0.5,"edges":edges,"tangent_chain":false})
+        } else {
+            json!({"distance":0.5,"edges":edges,"tangent_chain":false})
+        };
+        let result = s.execute(command, &params);
+        eprintln!("TRACE23148 outcome {label}: {result:?}");
+        if let Err(error) = result {
+            failures.push(format!("{label}: {error}"));
+        } else {
+            assert!(volume(&mut s) < 2140.0);
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

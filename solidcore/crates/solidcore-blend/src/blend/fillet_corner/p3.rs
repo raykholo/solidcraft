@@ -1513,6 +1513,7 @@ impl FilletCorner {
             }
             _ => {
                 if total_solver_eus == 3 && total_eus == 4 {
+                    eprintln!("TRACE23148 route vertex={vertex:?} kind=FourByThree");
                     Some(make(FilletCornerKind::FourByThree))
                 } else if total_eus != total_solver_eus {
                     // Basically, we are handling NxN cases here
@@ -1523,10 +1524,12 @@ impl FilletCorner {
                         concave_eus = find_concave_edgeuses(k, b, vertex, &all_eus)?;
                     }
                     if concave_eus.is_empty() {
+                        eprintln!("TRACE23148 route vertex={vertex:?} kind=ConvexNByN");
                         let mut c = make(FilletCornerKind::ConvexNByN);
                         c.chamfer = is_chamfer_corner; // SetChamfer
                         Some(c)
                     } else {
+                        eprintln!("TRACE23148 route vertex={vertex:?} kind=ConcaveNByN");
                         Some(make(FilletCornerKind::ConcaveNByN))
                     }
                 }

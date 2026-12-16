@@ -1263,6 +1263,7 @@ impl FilletCorner {
             let rail = fil_solver1.find_index_of_rail_x_side_edgeuse(target, side)?;
             let other_rail =
                 fil_solver2.find_index_of_rail_x_side_edgeuse(target, radial(target, side)?)?;
+            eprintln!("TRACE23148 shared vertex={vertex:?} pseudo={fv:?} side={side:?} rails={rail},{other_rail} bevel={}", self.bevel);
             pseudo.make_rail_edgeuse_on(
                 geom1,
                 rail,

@@ -4198,6 +4198,46 @@ impl FilletBrep {
         // the Join's two blends, before one side may be dropped below
         let joined = (fillet_geom1, fillet_geom2);
 
+        // Temporary #23148 diagnostic: measure both rails before either can abort
+        // the shared-vertex solve or reconcile the other rail's crossing.
+        if total_geoms == 2 {
+            for (number, geom) in geoms.iter().copied().enumerate() {
+                let side = if number == 0 {
+                    Some(side_eu1)
+                } else {
+                    eu1::radial(target, side_eu1)?
+                };
+                let Some(side) = side else { continue };
+                let rail = self.rail_index_of_side_eu_resolved(
+                    geom, side, target, &|id| solvers.solver(id),
+                )?;
+                let Some(vu) = self.vu_at_rail_end(v, Some(geom), None, None)? else {
+                    continue;
+                };
+                let mut point = self.fillet_vertexuse(vu)?.tsect_pnt().clone();
+                let mut crossing = None;
+                let mut last_error = None;
+                for guess in guess_edge_parameters {
+                    match rail_edgeuse_intersect(
+                        self, k, geom, solvers, target, None, rail, side, guess, &mut point,
+                    ) {
+                        Ok(Some(t)) => {
+                            crossing = Some(t);
+                            break;
+                        }
+                        Ok(None) => {}
+                        Err(error) => last_error = Some(error.to_string()),
+                    }
+                }
+                let position = crossing.map(|t| {
+                    edge::curve(target, side_edge)?
+                        .ok_or_else(|| edge_without_curve(OP, side_edge))?
+                        .evaluate_point(k, t)
+                }).transpose()?;
+                eprintln!("TRACE23148 rail vertex={v:?} corner={corner:?} geom={geom:?} side={side:?} rail={rail} parameter={crossing:?} position={position:?} error={last_error:?}");
+            }
+        }
+
         // Sometimes, we may just need to do one side
         if let Some(fg) = opt_fg {
             if Some(fg) == fillet_geom1 {
