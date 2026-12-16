@@ -1437,6 +1437,43 @@ mod tests {
         assert!((solidcraft_kernel::measure(&cold.state().bodies[0].body).unwrap().volume - volume).abs() < 1e-5);
     }
 
+    /// Diagnostic construction from #19163. The reported centres are rounded to 0.1 mm,
+    /// so 0.1 mm bounds the rounding in each coordinate independently.
+    #[test]
+    fn legacy_rim_profile_indices_keep_their_regions() {
+        let mut sketch = Sketch::new();
+        sketch.add_circle(Vec2::new(0., 0.), 200., None, None).unwrap();
+        for (x, y) in [(80., 180.), (180., 80.), (-80., 180.), (-180., 80.),
+            (80., -180.), (180., -80.), (-80., -180.), (-180., -80.)] {
+            sketch.add_circle(Vec2::new(x, y), 4.3, None, None).unwrap();
+        }
+        let report = solve(&mut sketch);
+        let profiles = find_profiles(&sketch);
+        assert_eq!(profiles.len(), 17);
+        let ss = SolvedSketch {
+            feature: 1,
+            name: "rim".into(),
+            plane: Plane::XY,
+            sketch,
+            report,
+            profiles,
+            profiles_3d: Vec::new(),
+            ends: Default::default(),
+        };
+        for (index, profile) in ss.profiles.iter().enumerate() {
+            eprintln!("profile {index}: area={} centre={:?} capture={:?}",
+                profile.area, profile.centroid, capture_profile_selection(&ss, &[index]));
+        }
+        for (index, x, y) in [(0, 0., 0.), (1, 179.7, -79.9), (2, -179.7, 79.9),
+            (3, -179.7, -79.9), (4, 179.7, 79.9), (9, -81.4, -183.2),
+            (10, -81.4, 183.2), (16, 183.2, -81.4)] {
+            let selected = profile_selection_indices(&ss, &ProfileSel::Indices { indices: vec![index] }).unwrap();
+            let centre = ss.profiles[selected[0]].centroid;
+            assert!((centre.x - x).abs() < 0.1 && (centre.y - y).abs() < 0.1,
+                "legacy profile {index}: {centre:?}, expected ({x}, {y})");
+        }
+    }
+
     #[test]
     fn ordinary_profile_selection_keeps_legacy_large_and_duplicate_semantics() {
         let mut sketch = Sketch::new();
