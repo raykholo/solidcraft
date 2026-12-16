@@ -153,6 +153,10 @@ impl FilletSolverOps for GeometrySolver<'_> {
             f,
             jacobian,
         );
+        eprintln!(
+            "TRACE25684 equations rail={} x={:?} residuals={f:?} offsets={offsets:?} result={result:?}",
+            load.rail_index, load.x,
+        );
         [load.surf1_offset, load.surf2_offset] = offsets;
         result
     }

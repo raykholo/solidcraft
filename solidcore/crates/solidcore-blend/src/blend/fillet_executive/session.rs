@@ -1221,7 +1221,8 @@ fn live_corner_vert_geom(
     if vertex.is_processed() {
         return Ok(());
     }
-    match vertex.fillet_vertex_type() {
+    eprintln!("TRACE25684 vertex begin {fv:?} depth={depth} {vertex:?}");
+    let result = match vertex.fillet_vertex_type() {
         FilletVertexType::OnVertex => pseudo.calc_vert_on_vert(fv, target),
         FilletVertexType::RailXEdgeuse => {
             let live = live_vertex_solvers(pseudo, solvers, fv)?;
@@ -1342,7 +1343,9 @@ fn live_corner_vert_geom(
         | FilletVertexType::Unknown
         // the fork's SM_FV_PRECOMPUTED (61547af): placed by its corner's own build
         | FilletVertexType::Precomputed => Ok(()),
-    }
+    };
+    eprintln!("TRACE25684 vertex end {fv:?} result={result:?}");
+    result
 }
 
 /// Not the fork's (SolidCraft #19454): the vertices, the edges or a face of the blend of
@@ -11394,8 +11397,18 @@ impl CornerVertexAccess<FilletObject> for SessionObjects<'_> {
                     rolls_over,
                 )?
         };
+        eprintln!(
+            "TRACE25684 corner {id:?} rolled_end={rolled_end} {:?}",
+            self.corner_object(corner)?,
+        );
+        for (index, solver) in self.solvers.iter().enumerate() {
+            if let Some(solver) = solver {
+                eprintln!("TRACE25684 solver {index} {:?}", solver.base());
+            }
+        }
         match self.calc_nx1_corner_vert_geom_rolling(k, id, rolled_end) {
             Err(e) if !e.is_unported_or_cancelled() => {
+                eprintln!("TRACE25684 raw corner failure {id:?}: {e:?}");
                 let e = self.join_rail_missing_side_edge(k, id, executive, e)?;
                 let SessionObjects {
                     target,

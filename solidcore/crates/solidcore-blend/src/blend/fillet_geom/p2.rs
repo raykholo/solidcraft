@@ -1431,6 +1431,9 @@ fn rail_edgeuse_intersect(
         let fs = solvers.solver_ops_mut(si)?;
         fb.rail_edgeuse_intersect_with_geometry(k, g, fs, target, rail_index, side_eu, guess, tsect)
     };
+    eprintln!(
+        "TRACE25684 rail-side g={g:?} solver={si:?} rail={rail_index} side={side_eu:?} guess={guess} result={result:?} tsect={tsect:?}",
+    );
     if let Some(si) = temp_radius_solver {
         if let Ok(vrfs) = solvers.variable_radius_mut(si) {
             change.revert(vrfs);

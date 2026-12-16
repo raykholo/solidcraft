@@ -3021,7 +3021,15 @@ impl FilletSolver {
             ls.set_maximum_iterations(30);
             ls.solve_it(guess, tol)
         };
+        eprintln!(
+            "TRACE25684 rail solve side={side_eu:?} rail={rail_index} radii={:?} intervals={intervals:?} guess={guess_t:?} tol={tol}",
+            ops.constant_radii(),
+        );
         let mut sol = solve(&mut *ops, &uv_trim, &guess_t)?;
+        eprintln!(
+            "TRACE25684 rail solved side={side_eu:?} found={} x={:?}",
+            sol.found, sol.x,
+        );
         if !sol.found {
             return Ok(None);
         }

@@ -1435,3 +1435,39 @@ fn projected_edge_picks_keep_two_body_cursor_ghost_window() {
         assert_eq!(picks.points[1], Vec3::new(100.8, -100.0, 50.0));
     }
 }
+
+// Temporary diagnostic replay of the exact reported commands; remove after investigation.
+#[test]
+fn issue25684_draft_fold_corner_trace() {
+    let script: Value = serde_json::from_str(
+        r#"{"commands":[
+{"command":"sketch.create","params":{"plane":"YZ"}},
+{"command":"sketch.line","params":{"points":[[0,0],[4,0],[4,20],[0,20]],"closed":true}},
+{"command":"sketch.finish","params":{}},
+{"command":"solid.extrude","params":{"distance":20,"direction":"positive","operation":"new_body","taper":"-2 deg"}},
+{"command":"sketch.create","params":{"plane":"YZ"}},
+{"command":"sketch.line","params":{"points":[[0,0],[4,0],[4,20],[0,20]],"closed":true}},
+{"command":"sketch.finish","params":{}},
+{"command":"solid.extrude","params":{"distance":20,"direction":"negative","operation":"join","taper":"-2 deg","targets":["Body1"]}},
+{"command":"sketch.create","params":{"plane":"YZ"}},
+{"command":"sketch.line","params":{"points":[[2,4],[10,4],[10,12],[2,12]],"closed":true}},
+{"command":"sketch.finish","params":{}},
+{"command":"solid.extrude","params":{"distance":10,"direction":"positive","operation":"join","taper":"-2 deg","targets":["Body1"]}},
+{"command":"sketch.create","params":{"plane":"YZ"}},
+{"command":"sketch.line","params":{"points":[[2,4],[10,4],[10,12],[2,12]],"closed":true}},
+{"command":"sketch.finish","params":{}},
+{"command":"solid.extrude","params":{"distance":0.5,"direction":"negative","operation":"join","taper":"-2 deg","targets":["Body1"]}},
+{"command":"solid.fillet","params":{"body":"Body1","radius":0.5,"name":"ConvexFront","edges":[[-0.5,7,11.98254],[-0.5,9.98254,8]]}},
+{"command":"solid.fillet","params":{"body":"Body1","radius":1,"name":"ConcaveJunction","edges":[[5,3.825396,11.825396],[-0.5,3.98254,7.5]]}}
+]}"#,
+    )
+    .unwrap();
+    let mut s = Session::default();
+    for (step, command) in script["commands"].as_array().unwrap().iter().enumerate() {
+        eprintln!("TRACE25684 replay step {}: {command}", step + 1);
+        run(&mut s, command["command"].as_str().unwrap(), command["params"].clone());
+    }
+    let measured = run(&mut s, "inspect.measure", json!({"bodies": ["Body1"]}));
+    assert_eq!(measured["body_count"], 1);
+    assert_eq!(measured["bodies"][0]["closed"], true);
+}
