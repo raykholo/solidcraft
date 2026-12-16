@@ -5642,7 +5642,9 @@ fn check_half_disc_cut_beside_split(gap: f64) {
             json!({"distance": 2, "direction": "negative", "operation": "cut", "profiles": [{"point": [0, y + 2.0]}, {"point": [0, y - 2.0]}]}),
         ),
     ] {
-        s.execute(command, &params).unwrap();
+        s.execute(command, &params).unwrap_or_else(|error| {
+            panic!("gap={gap:e}, command={command}, params={params}: {error:?}")
+        });
     }
     // A plane through the bar leaves two solids; subsequent cuts cannot join them.
     assert_eq!(s.model.state().bodies.len(), 2);
