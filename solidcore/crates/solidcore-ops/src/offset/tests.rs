@@ -17684,19 +17684,32 @@ fn an_extruded_rounded_square_with_a_chamfered_rim_keeps_mains_shell() {
 #[cfg(feature = "profile")]
 #[test]
 fn form_quadball_shell_stage_profile() {
+    use std::fmt::Write;
+
     crate::test_corpus::rig_fixes();
-    let (body, order) = crate::test_corpus::operand(
-        "shell/24961-shell-finished-form-quadball-12",
-        "b13",
-    );
+    let (body, order) =
+        crate::test_corpus::operand("shell/24961-shell-finished-form-quadball-12", "b13");
     assert_eq!(body.counts().unwrap()[0], 24);
     let (result, profiles) = session::profiled(|| shell(&body, &order, &[], -2.0));
+    let mut report = String::new();
     for call in profiles {
-        eprintln!("diag25671 call: {}", call.call);
-        call.profile.write_jsonl(&mut std::io::stderr()).unwrap();
+        writeln!(report, "call: {}", call.call).unwrap();
+        for stage in &call.profile.summary {
+            if stage.name.starts_with("diag25671::") {
+                writeln!(
+                    report,
+                    "{} calls={} total_ns={:?} self_ns={:?} work={:?}",
+                    stage.name, stage.count, stage.total_ns, stage.self_ns, stage.self_counters
+                )
+                .unwrap();
+            }
+        }
     }
     result.unwrap();
     // The closed wall keeps each of the 24 patches and adds its inward offset.
     assert_eq!(body.counts().unwrap()[0], 48);
     crate::test_corpus::valid("closed quadball shell", &body);
+    // Temporary diagnostic: the gate retains failure output but omits successful stdout.
+    // Remove this diagnostic once the stage report identifies the work to eliminate.
+    panic!("stage diagnosis (intentional failure to retain the report):\n{report}");
 }

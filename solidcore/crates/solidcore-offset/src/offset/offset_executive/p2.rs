@@ -533,9 +533,9 @@ fn refuse_singular_or_folding_offset(
     offset: &crate::surface::offset_surface::OffsetSurface,
     operation: &'static str,
 ) -> Result<()> {
-    crate::profile::profile_scope!(kernel, "diag25671::refuse_singular_or_folding_offset");
     use crate::geom::certificates::{proved_once, Proof, Rigor};
     use crate::query::face::key_of_face;
+    crate::profile::profile_scope!(kernel, "diag25671::refuse_singular_or_folding_offset");
     let distance = offset.offset_distance();
     let resolution = original.tolerance();
     let key = key_of_face(
@@ -563,8 +563,11 @@ fn prove_offset_neither_collapses_nor_folds(
     offset: &crate::surface::offset_surface::OffsetSurface,
     operation: &'static str,
 ) -> Result<()> {
-    crate::profile::profile_scope!(kernel, "diag25671::prove_offset_neither_collapses_nor_folds");
     use crate::offset::construction::sheets::{check_reach, least_wall, singular_at, Regularity};
+    crate::profile::profile_scope!(
+        kernel,
+        "diag25671::prove_offset_neither_collapses_nor_folds"
+    );
     let Some(nurb) = crate::topology::brep::p3::with_nurb(kernel, offset.base_surface())? else {
         return Ok(());
     };
@@ -623,8 +626,8 @@ fn face_regularity(
     uv_box: [f64; 4],
     least: Option<f64>,
 ) -> Result<crate::offset::construction::sheets::Regularity> {
-    crate::profile::profile_scope!(kernel, "diag25671::face_regularity");
     use crate::offset::construction::sheets::{certify_regular_knowing, certify_regular_on};
+    crate::profile::profile_scope!(kernel, "diag25671::face_regularity");
     Ok(match TrimmedFace::of(kernel, original, face, uv_box)? {
         Some(region) => certify_regular_on(kernel, base, distance, Some(uv_box), &region, None)?,
         None => certify_regular_knowing(kernel, base, distance, Some(uv_box), least)?,
