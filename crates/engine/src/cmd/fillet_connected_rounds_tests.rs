@@ -1435,3 +1435,32 @@ fn projected_edge_picks_keep_two_body_cursor_ghost_window() {
         assert_eq!(picks.points[1], Vec3::new(100.8, -100.0, 50.0));
     }
 }
+
+/// The attached design in #28674: a triangular step on a rectangular base.
+#[test]
+fn triangular_step_selected_edges_build_fillet_and_chamfer() {
+    let mut failures = Vec::new();
+    for command in ["solid.fillet", "solid.chamfer"] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length":68,"width":28,"height":10,"corner":[-33,-13,0],"body_name":"Block"}));
+        run(&mut s, "sketch.create", json!({"plane":"XY","offset":10}));
+        run(&mut s, "sketch.line", json!({"points":[[-33,-13],[35,15],[-33,15]],"closed":true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance":10,"operation":"join","targets":["Block"]}));
+        // Base volume plus half of the same rectangle extruded another 10 mm.
+        let before = valid_volume(&mut s, "Block");
+        assert!((before - 68.0 * 28.0 * 15.0).abs() < 1e-6);
+        let params = json!({"body":"Block","edges":[[1,1,10],[1,-13,10]],"radius":2,"distance":2,"tangent_chain":true});
+        match s.execute(command, &params) {
+            Ok(_) => {
+                let after = valid_volume(&mut s, "Block");
+                assert!(after.is_finite() && after > 0.0);
+            }
+            Err(error) => {
+                eprintln!("{command}: {error:?}");
+                failures.push(format!("{command}: {error}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
