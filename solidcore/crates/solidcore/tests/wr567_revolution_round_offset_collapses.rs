@@ -116,6 +116,23 @@ fn wr567_round_thinner_than_the_wall_collapses() {
     }
 }
 
+/// At a wall equal to the round radius the inner round becomes its spine.
+/// The remaining floor and side meet in a circle, so the cavity is still the
+/// cylinder used by `expected`, rather than an open or non-manifold body.
+#[test]
+fn shell_round_equal_to_wall_keeps_a_manifold_cavity() {
+    for (edge_z, open_z) in [(-H, 0.0), (-H, -H), (0.0, -H)] {
+        let mut k = Kernel::default();
+        assert!(shelled(&mut k, edge_z, open_z, R));
+        let b = rounded_disc(&mut k, edge_z);
+        let open = planar_faces_at(&k, &b, 2, open_z);
+        let mut result = shell(&mut k, b, -R, &open).unwrap();
+        result.refresh_cached_topology();
+        let checked = check_brep(&mut k, &mut result, CheckLevel::Level2).unwrap();
+        assert!(checked.is_valid(), "{:?}", checked.lines());
+    }
+}
+
 /// A quarter of the circle r 1.5 about (10, 0, 0) in the XZ plane, as 32 exact rational
 /// quadratic arcs (knots `j / 32`, interior ones double), with the middle control point of
 /// arc 5 (parameters `[5/32, 6/32]`) moved out from the centre by `bulge` of its distance.
