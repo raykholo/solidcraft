@@ -14707,3 +14707,20 @@ fn a_face_look_given_again_wins_over_a_later_one_on_the_same_face() {
     run(&mut s, "appearance.assign", json!({"faces": [[5, 5, 10]], "color": "#00ff00"}));
     assert_eq!(shown(&s), shown(&green));
 }
+
+// TEMPORARY private-input diagnostic for #30860; remove before publishing.
+#[test]
+fn diagnostic_thread_offset_reach() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let call: Value = serde_json::from_slice(
+        &std::fs::read(root.join(".lane/failing-call.json")).unwrap(),
+    ).unwrap();
+    let mut session = Session::default();
+    session.execute("doc.open", &json!({
+        "path": root.join(".lane/private/reporter.sc").to_string_lossy()
+    })).unwrap();
+    assert_eq!(call["params"]["faces"].as_array().unwrap().len(), 29);
+    let result = session.execute(call["command"].as_str().unwrap(), &call["params"]);
+    eprintln!("diagnostic offset result: {result:?}");
+    assert!(result.is_err(), "expected the reported refusal");
+}

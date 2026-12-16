@@ -3542,6 +3542,7 @@ fn interval_maximum(
                 let tm =
                     halves(t0, t1, depth).filter(|_| seen + undecided.len() + 2 <= MAX_INTERVALS);
                 let Some(tm) = tm else {
+                    eprintln!("TEMP reach interval_maximum: PieceBound::Unknown exhausted subdivision: t=[{t0},{t1}] depth={depth} seen={seen} queued={}", undecided.len());
                     return Ok(None);
                 };
                 undecided.push((t0, tm, depth + 1));
@@ -4224,24 +4225,35 @@ pub fn local_extension_reach_across(
     let tolerance = b.tolerance();
     let own_face = b.faceuse(faceuse)?.face;
     let is_moved = |f: Option<FaceId>| f.is_some_and(|f| moved.iter().any(|(m, _)| *m == f));
-    let uncertified = || match own_face {
-        Some(face) => Failure::new(LOCAL_OP, OffsetFailure::ReachUncertified { face }).into_error(),
-        None => Failure::new(
-            LOCAL_OP,
-            OffsetFailure::Defect {
-                why: "the face use whose extension reach is asked has no face, though the kernel \
-                      links every face use to its face",
-            },
-        )
-        .with_status(crate::error::SM_ERR_NULL_POINTER)
-        .into_error(),
+    // TEMPORARY diagnostic only; remove before publishing.
+    let uncertified = || {
+        eprintln!("reach query refused: own={own_face:?}; caller stack: {}",
+            std::backtrace::Backtrace::force_capture());
+        match own_face {
+            Some(face) => Failure::new(LOCAL_OP, OffsetFailure::ReachUncertified { face }).into_error(),
+            None => Failure::new(
+                LOCAL_OP,
+                OffsetFailure::Defect {
+                    why: "the face use whose extension reach is asked has no face, though the kernel \
+                          links every face use to its face",
+                },
+            )
+            .with_status(crate::error::SM_ERR_NULL_POINTER)
+            .into_error(),
+        }
     };
     // each face's exact class, proved once
     let mut classes: Vec<(FaceId, Option<Exact>)> = Vec::new();
     let mut class_of = |b: &Brep, face: Option<FaceId>| -> Result<Exact> {
-        let face = face.ok_or_else(uncertified)?;
+        let face = face.ok_or_else(|| {
+            eprintln!("TEMP reach: no bound at {}", line!());
+            uncertified()
+        })?;
         if let Some((_, c)) = classes.iter().find(|(f, _)| *f == face) {
-            return c.clone().ok_or_else(uncertified);
+            return c.clone().ok_or_else(|| {
+            eprintln!("TEMP reach: no bound at {}", line!());
+            uncertified()
+        });
         }
         let given = moved
             .iter()
@@ -4256,7 +4268,13 @@ pub fn local_extension_reach_across(
             },
         };
         classes.push((face, c.clone()));
-        c.ok_or_else(uncertified)
+        if c.is_none() {
+            eprintln!("TEMP reach: exact_class returned no supported certified class for {face:?}");
+        }
+        c.ok_or_else(|| {
+            eprintln!("TEMP reach: no bound at {}", line!());
+            uncertified()
+        })
     };
     // A face with no neighbour (every edge a seam or a lamina edge) meets no other surface:
     // nothing is bounded for it, whatever its class, so it is decided before any bound is
@@ -4272,6 +4290,22 @@ pub fn local_extension_reach_across(
     }
     if !met {
         return Ok(None);
+    }
+    // Print every adjacent surface before any pair or corner can refuse.
+    if let Some(face) = own_face {
+        let surface = crate::topology::face::p2::surface(b, face)?;
+        eprintln!("reach face={face:?} kind={:?}", surface.map(Surface::type_string));
+    }
+    for lu in eu::faceuse_loopuses(b, faceuse, false, None)? {
+        for edgeuse in loopuse::edgeuses(b, lu, None, None)? {
+            if let Some(radial) = eu::radial(b, edgeuse)? {
+                if let Some(face) = eu::face(b, radial)? {
+                    let surface = crate::topology::face::p2::surface(b, face)?;
+                    eprintln!("reach neighbour={face:?} edge={:?} kind={:?}",
+                        eu::edge(b, edgeuse)?, surface.map(Surface::type_string));
+                }
+            }
+        }
     }
     let own_moved = is_moved(own_face);
     // (solidcraft#32412) a moved ring, or a ball moved beside a ring, that reaches a face
@@ -4345,7 +4379,10 @@ pub fn local_extension_reach_across(
             }
             let own = class_of(b, own_face)?;
             let hull = |f: &dyn Fn(Vec3) -> f64| -> Result<f64> {
-                edge_maximum(b, e, f, tolerance)?.ok_or_else(uncertified)
+                edge_maximum(b, e, f, tolerance)?.ok_or_else(|| {
+            eprintln!("TEMP reach: no bound at {}", line!());
+            uncertified()
+        })
             };
             let pieces_to = |f: &dyn Fn((Dv, Dv), (Dv, Dv), Ivl) -> Result<PieceBound>,
                              slack: Slack,
@@ -4356,7 +4393,10 @@ pub fn local_extension_reach_across(
                 let found =
                     edge_interval_maximum_to(b, e, f, tolerance, slack, bounds, of, surfaces)?;
                 k.check_cancelled(LOCAL_OP)?;
-                found.ok_or_else(uncertified)
+                found.ok_or_else(|| {
+                    eprintln!("TEMP reach: interval query has no bound: own={own_face:?} edge={e:?} quantity={of:?} at {}", line!());
+                    uncertified()
+                })
             };
             let pieces = |f: &dyn Fn((Dv, Dv), (Dv, Dv), Ivl) -> Result<PieceBound>,
                           bounds: &mut EdgeBounds,
@@ -4365,7 +4405,10 @@ pub fn local_extension_reach_across(
              -> Result<(f64, bool, bool)> {
                 let found = edge_interval_maximum(b, e, f, tolerance, bounds, of, surfaces)?;
                 k.check_cancelled(LOCAL_OP)?;
-                found.ok_or_else(uncertified)
+                found.ok_or_else(|| {
+                    eprintln!("TEMP reach: interval query has no bound: own={own_face:?} edge={e:?} quantity={of:?} at {}", line!());
+                    uncertified()
+                })
             };
             // a moved net's move is bounded by the meetings on it, below
             let shift_of =
@@ -4745,7 +4788,10 @@ pub fn local_extension_reach_across(
         }
     }
     if !horizons.is_empty() {
-        let face = own_face.ok_or_else(uncertified)?;
+        let face = own_face.ok_or_else(|| {
+            eprintln!("TEMP reach: no bound at {}", line!());
+            uncertified()
+        })?;
         let given: Vec<(FaceId, &Surface)> = moved.iter().chain(kept).copied().collect();
         let within = extension_within(k, b, face, &given, &found, tolerance)?;
         // a decision taken where the extension could leave its ball has no bound here
