@@ -1888,6 +1888,7 @@ impl OffsetExecutive {
                 None => &mut *original,
             };
             let mut shell = run_shell_offset(kernel, source, options, faces, notifications)?;
+            trace_31522("offset", &shell);
             // Not upstream (WR-454, #380; tangency-labs/smlib@fbe43bb): an inset of a solid
             // whose offset leaves nothing has no cavity to take away (the difference would
             // hand the input back unhollowed). Its non-empty non-manifold case is the shell
@@ -1920,6 +1921,7 @@ impl OffsetExecutive {
                 },
             )?;
 
+            trace_31522("net", &shell);
             if options.create_offset_solid && !input_is_manifold {
                 // Continuation cpp:300–325: only after MergeBrep succeeds is the
                 // original consumed. StitchFaces starts at tolerance / 10.0 and
@@ -4629,10 +4631,18 @@ pub fn api_offset_brep_full(
 ///
 /// Those of [`validate_and_update_tolerances`](crate::topology::brep::validation::validate_and_update_tolerances)
 /// (broken topology links of the result).
+fn trace_31522(stage: &str, body: &Brep) {
+    for (id, edge) in body.edges().iter() {
+        eprintln!("TRACE31522 {stage} edge={id:?} tolerance={} interval={:?} curve={:?}", edge.tolerance, edge.interval, edge.curve);
+    }
+}
+
 fn update_result_tolerances(kernel: &mut Kernel, result: &mut Brep) -> Result<()> {
+    trace_31522("before-update", result);
     crate::topology::brep::validation::validate_and_update_tolerances(
         kernel, result, false, None, 0,
     )?;
+    trace_31522("after-update", result);
     Ok(())
 }
 
