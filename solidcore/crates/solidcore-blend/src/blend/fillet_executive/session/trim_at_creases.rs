@@ -2368,6 +2368,7 @@ impl FilletSession<'_> {
         // the target is trimmed in place; a failed trim puts it back as it was, from a
         // snapshot that keeps its geometry's owners (#2715: a clone's surfaces have none)
         let kept = self.objects.target.snapshot()?;
+        let recorded = self.objects.target.geometry_owner_keys().clone();
         let trimmed = self.trim_sheet_into(
             k,
             sheet,
@@ -2391,6 +2392,18 @@ impl FilletSession<'_> {
                 self.executive.error.location = Some(at);
             }
         }
+        // Trimming and sewing bind geometry using session identities, just as the
+        // ordinary merge does. Return those owners to the target's naming before
+        // validating the result, including edges newly split at a wall's crease.
+        let naming = self.objects.target.naming();
+        let serial = self.objects.target_serial;
+        let session_owner = |e| crate::topology::brep::p3::topology_ref(serial, e);
+        let restored =
+            super::piecewise::normalize_session_owners(self.objects.target, session_owner, |e| {
+                super::piecewise::naming_owner(naming, recorded.get(&e).copied(), e)
+                    .unwrap_or_else(|| session_owner(e))
+            });
+        let trimmed = trimmed.and(restored);
         if trimmed.is_err() {
             self.objects.target.restore(kept);
         }
