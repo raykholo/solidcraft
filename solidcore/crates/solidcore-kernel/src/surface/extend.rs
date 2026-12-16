@@ -1876,8 +1876,10 @@ impl Local {
             for x in r.iter_mut() {
                 let w = x[3];
                 for (v, &oc) in x.iter_mut().zip(o) {
-                    moved = moved.max(v.abs() + (w * oc).abs());
-                    *v -= w * oc;
+                    // One fused operation rounds only the local result, before
+                    // continuation amplifies it; the world-sized product is exact.
+                    *v = (-oc).mul_add(w, *v);
+                    moved = moved.max(v.abs());
                 }
             }
         }
@@ -1925,10 +1927,13 @@ impl Local {
         // smallest weight (the source's rows and the new ones), and the new rows translated
         // back, each coordinate one product and one sum
         let (mut wmin, mut pmax, mut back) = (f64::INFINITY, 0.0_f64, 0.0_f64);
+        // Only the joint and the new controls support the extension's Bezier
+        // span. Weights elsewhere in the unchanged source cannot lower its
+        // denominator or enlarge its local reach.
         for x in local
             .rows
             .iter()
-            .flatten()
+            .filter_map(|row| row.last())
             .chain(ext_local.iter().flatten())
         {
             let w = if self.rational { x[3] } else { 1.0 };
