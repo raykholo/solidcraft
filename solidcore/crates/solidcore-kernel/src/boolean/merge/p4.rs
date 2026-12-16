@@ -3191,18 +3191,12 @@ fn delete_stale_caches(primary: &mut Brep) -> Result<()> {
     crate::topology::brep::p2::delete_stale_caches::<()>(primary, &mut BTreeMap::new())
 }
 
-/// A non-separating cone patch in the outside region is removable only when its
+/// A non-separating patch in the outside region is removable only when its
 /// interior lies in open void after omitting the patch. Imprinting has already
 /// split faces at boundary crossings, so this class applies to the whole patch.
 /// The exact trimmed-surface query checks the remaining boundary too: an on-face,
 /// edge or vertex answer is not proof of void on both sides. No offset is needed.
-fn void_sided_cone(k: &mut Kernel, b: &mut Brep, f: FaceId) -> Result<bool> {
-    use crate::surface::implicit::{AnalyticSupport, Implicit};
-    let cone = b.face(f)?.surface.as_ref().and_then(AnalyticSupport::of);
-    if !matches!(cone.map(|s| s.implicit()), Some(Implicit::Cone { tan_angle, .. }) if tan_angle != 0.0)
-    {
-        return Ok(false);
-    }
+fn void_sided_face(k: &mut Kernel, b: &mut Brep, f: FaceId) -> Result<bool> {
     let sides = face::face_side_regions(b, f)?;
     let Some(infinite) = b.infinite_region() else {
         return Ok(false);
@@ -3440,8 +3434,11 @@ fn editing_stages(
     }
     put_outer_shells_first(kernels, primary, operation)?;
     intersector.propagate_regions(kernels, primary, other, attributes, operation)?;
-    // #2963: remove only an extraneous cone sheet in an otherwise solid result.
-    // Region flags alone are provisional during extrusion and cannot prove this.
+    // #2963: remove extraneous sheets in an otherwise solid result, regardless of
+    // surface kind. Region flags alone are provisional during extrusion: require
+    // both uses in the outside and an interior point in void without the face.
+    // A genuine tapered wall separates regions or meets the remaining boundary
+    // at that point, so flags alone never cause its removal.
     if solid_operands
         && matches!(
             operation,
@@ -3453,7 +3450,7 @@ fn editing_stages(
     {
         let mut sheets = Vec::new();
         for f in bp::faces(primary, None)? {
-            if ignored(void_sided_cone(kernels.primary, primary, f))? == Some(true) {
+            if void_sided_face(kernels.primary, primary, f)? {
                 sheets.push(f);
             }
         }
@@ -3883,6 +3880,39 @@ fn finish_boolean(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn void_sided_face_removes_a_plane_but_keeps_solid_boundaries() {
+        use crate::primitive::api_primitives::{create_box, create_plane};
+
+        let mut k = Kernel::default();
+        let mut sheet = create_plane(&mut k, Point3::ZERO, 2.0, 3.0).unwrap();
+        let f = sheet.face_list()[0];
+        // A lone rectangle bounds no volume; omitting it leaves open void.
+        assert!(void_sided_face(&mut k, &mut sheet, f).unwrap());
+        // The proof edits a copy, leaving the original sheet intact.
+        assert_eq!(sheet.face_list(), &[f]);
+
+        let mut solid = create_box(&mut k, Point3::ZERO, 2.0, 3.0, 4.0).unwrap();
+        for f in bp::faces(&solid, None).unwrap() {
+            // Each box wall separates its interior from the outside.
+            assert!(!void_sided_face(&mut k, &mut solid, f).unwrap());
+        }
+    }
+
+    #[test]
+    fn void_sided_face_preserves_an_interior_point_error() {
+        use crate::primitive::api_primitives::create_plane;
+
+        let mut k = Kernel::default();
+        let mut sheet = create_plane(&mut k, Point3::ZERO, 2.0, 3.0).unwrap();
+        let f = sheet.face_list()[0];
+        sheet.face_mut(f).unwrap().surface = None;
+        // A face with no surface cannot supply the removal proof's witness.
+        let cause = face::calculate_an_internal_point(&k, &mut sheet, f).unwrap_err();
+        let error = void_sided_face(&mut k, &mut sheet, f).unwrap_err();
+        assert_eq!(format!("{error:?}"), format!("{cause:?}"));
+    }
 
     #[test]
     fn paired_mark_contexts_survive_a_failing_action() {
