@@ -421,3 +421,50 @@ fn rounds_beside_a_ball_joined_to_their_face_build() {
         assert!(fails.is_empty(), "dip {dip}: {fails:?}");
     }
 }
+
+/// #19788: a floor/sphere round ending on earlier wall/sphere rounds.
+/// Construct the small sphere-and-slot case described in the issue comments,
+/// independently of the private design. The floor meets the sphere at
+/// y = sqrt(50^2 - 22^2); its middle is the reported (0, 44.9, 22) pick.
+#[test]
+fn sphere_slot_floor_round_ends_on_earlier_wall_rounds() {
+    use solidcore::boolean::api_brep::boolean_difference;
+    use solidcore::math::Point3;
+    use solidcore::primitive::api_primitives::{create_box, create_sphere};
+    use solidcore::query::api_queries::edge_closest_point;
+
+    let mut k = Kernel::default();
+    let sphere = create_sphere(&mut k, Point3::new(0.0, 0.0, 0.0), 50.0).unwrap();
+    let slot = create_box(&mut k, Point3::new(-20.0, -60.0, 22.0), 40.0, 120.0, 40.0)
+        .unwrap();
+    let mut body = boolean_difference(&mut k, sphere, slot).unwrap();
+    let pick = |k: &Kernel, body: &Brep, point: Point3| {
+        *body
+            .edge_list()
+            .iter()
+            .find(|&&edge| {
+                edge_closest_point(k, body, edge, point)
+                    .is_ok_and(|c| c.closest.distance < 1e-7)
+            })
+            .unwrap_or_else(|| panic!("no edge at {point:?}"))
+    };
+    // Each wall's circle may be split at the sphere's parameter seam.
+    let mut walls = Vec::new();
+    for x in [-20.0, 20.0] {
+        for y in [-24.0, 24.0] {
+            let z = det::sqrt(2500.0 - x * x - y * y);
+            let edge = pick(&k, &body, Point3::new(x, y, z));
+            if !walls.contains(&edge) {
+                walls.push(edge);
+            }
+        }
+    }
+    fillet_edges(&mut k, &mut body, &walls, 2.0, 1, 1, 1.0)
+        .unwrap_or_else(|e| panic!("wall rounds: {e:?}"));
+    let floor = pick(&k, &body, Point3::new(0.0, det::sqrt(2016.0), 22.0));
+    fillet_edges(&mut k, &mut body, &[floor], 2.0, 1, 1, 1.0)
+        .unwrap_or_else(|e| panic!("floor round ending on wall rounds: {e:?}"));
+    let check = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap();
+    let failures: Vec<_> = check.failures().collect();
+    assert!(failures.is_empty(), "{failures:?}");
+}
