@@ -1,0 +1,24 @@
+{"sleep": 10}
+{"method": "ui.start", "params": {"command": "generator.insert"}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/01-dialog-open.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/handles-1.json"}
+{"click_first": ["generator_package", "dialog:generator_package", "dialog:widget:generator_package"]}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/02-list-open.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/handles-2.json"}
+{"click_match": "HIWIN MGN miniature"}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/03-picked.png"}}
+{"click_first": ["generator_code", "dialog:generator_code", "dialog:widget:generator_code"]}
+{"sleep": 0.5}
+{"method": "ui.text", "params": {"text": "MGN12H2R300Z0C"}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/04-code-typed.png"}}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/handles-4.json"}
+{"method": "ui.key", "params": {"key": "Enter"}}
+{"sleep": 10}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/05-inserted.png"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/05-inserted-dark.png"}}
