@@ -2034,7 +2034,6 @@ impl FilletBrep {
 
         // locals surface/surface intersection
         let approx_tol = fil_solver()?.approx_tol_3d;
-        let ang_tol = fil_solver()?.ang_tol_rad;
         let fillet_surface = self
             .geom(fillet_geom)?
             .fillet_surface(None)?
@@ -2048,36 +2047,31 @@ impl FilletBrep {
             Some(cv) => Some(vertex::point(target, cv)?),
             None => None,
         };
-        let result = srf_srf_intersection(
-            k,
-            self,
-            None,
-            None,
-            None,
-            None,
-            fillet_surface,
-            surface2,
-            approx_tol,
-            ang_tol,
-            false,
-            ref_point,
-        );
-        let new_3d_curve = match result {
-            Ok(SrfSrfCurves {
-                curve_3d: Some(c), ..
-            }) => c,
-            Err(e) if e.is_unported_or_cancelled() => return Err(e),
-            failed => {
-                self.fillet_vertex_mut(v)?
-                    .set_status(FilStatus::SurfIntFailure);
-                self.fillet_edge_mut(curr_edge)?
-                    .set_status(FilStatus::SurfIntFailure);
-                return Err(corner_intersection_failed(OP_EXT, failed.err()));
-            }
+        // This vertex belongs to a rail, not to an arbitrary end of the
+        // surface/surface intersection. The latter can end on the extended
+        // surface's domain before reaching the support face at a shallow corner.
+        let rail_index = self.rail_index_of_vertex(fillet_geom, Some(v))?;
+        let fillet_domain = fillet_surface.natural_uv_domain_with_nurb(k)?;
+        let rail_parameter = if rail_index == 0 {
+            fillet_domain.min().y
+        } else {
+            fillet_domain.max().y
         };
-
-        // get surface/surface xSectCurve->endPoints
-        let (_, pnt1, pnt2) = curve_ends(k, &new_3d_curve)?;
+        let rail = fillet_surface
+            .create_iso_parametric_curve(k, SurfParamType::V, rail_parameter, 0.0, None, false)?
+            .curve
+            .ok_or_else(|| set_up(OP_EXT, FilletSetUp::VertexRail, Some(EntityRef::Vertex(v))))?;
+        let crossings = surface2.global_curve_intersect(
+            k,
+            [
+                super::p1::CliffHandle::Curve(&rail),
+                super::p1::CliffHandle::Surface(surface2),
+            ],
+            &surface2.natural_uv_domain_with_nurb(k)?,
+            &rail,
+            &rail.natural_interval(),
+            approx_tol,
+        )?;
 
         // Find which end point lies on the pOnFace (the curves are dropped)
         let on_face = on_face.ok_or_else(|| eu_without_face(OP_EXT, radial))?;
@@ -2093,7 +2087,8 @@ impl FilletBrep {
         let tol = fil_solver()?.approx_tol_3d;
         let domain = surf1.natural_uv_domain_with_nurb(k)?;
         let mut best: Option<(f64, Point3)> = None;
-        for pnt in [pnt1, pnt2] {
+        for crossing in crossings.as_slice() {
+            let pnt = rail.evaluate_point(k, crossing.start.param(0)?)?;
             let solutions = crate::intersect::point_class::live_owned_surface_global_point_solve(
                 k,
                 &surf1,
