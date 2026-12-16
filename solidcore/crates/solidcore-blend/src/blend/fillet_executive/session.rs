@@ -2779,6 +2779,7 @@ impl<'target> FilletSession<'target> {
         self.end_round_on_outline(k)?;
         // (not upstream) a round rolls over its faces' smooth far edges, the whole length
         self.roll_over_tangent_edges(k)?;
+        self.refuse_planar_rounds_past_faces(k)?;
         let SessionObjects {
             target,
             solvers,

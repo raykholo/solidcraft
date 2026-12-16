@@ -39,6 +39,84 @@ const OP: &str = "blend::fillet_executive::session::edge_refusals";
 const DEFAULT_TANGENCY: f64 = 10.0 * (crate::math::PI / 180.0);
 
 impl FilletSession<'_> {
+    /// Check straight concave rounds against their trimmed planar neighbours before
+    /// corner tracing can obscure the face-extent refusal. Convex overflows and smooth
+    /// rollovers keep their own construction and classification.
+    #[allow(
+        clippy::float_arithmetic,
+        reason = "compare the requested radius with the kernel's face fit plus edge tolerance"
+    )]
+    pub(super) fn refuse_planar_rounds_past_faces(&mut self, k: &Kernel) -> Result<()> {
+        for object in self.executive.solvers.clone() {
+            let FilletObject::Solver(id) = object else {
+                continue;
+            };
+            let Some(solver) = self
+                .objects
+                .solvers
+                .get_mut(id.0 as usize)
+                .and_then(Option::as_mut)
+            else {
+                continue;
+            };
+            if rolls_a_ball(solver) != (true, false) {
+                continue;
+            }
+            let base = solver.base();
+            let (Some(first), Some(second)) = (base.edgeuse(0)?, base.edgeuse(1)?) else {
+                continue;
+            };
+            let target = &mut *self.objects.target;
+            let (Some(edge), Some(a), Some(b)) = (
+                eu::edge(target, first)?,
+                eu::face(target, first)?,
+                eu::face(target, second)?,
+            ) else {
+                continue;
+            };
+            use super::fit_size::{support_of, Support};
+            if !matches!(support_of(target, a)?, Some(Support::Plane(..)))
+                || !matches!(support_of(target, b)?, Some(Support::Plane(..)))
+                || !edge::evaluation_curve(target, edge)?.is_some_and(|c| {
+                    matches!(c.kind(), crate::curve::curve::CurveKind::Line(_))
+                })
+                || !crate::blend::fillet_solver::p5::is_concave_edge(k, target, edge)?
+            {
+                continue;
+            }
+            let Some(surface) = base.surface(0)? else {
+                continue;
+            };
+            let radius = surface.surface.offset_distance().abs();
+            let tolerance = edge::tolerance(target, edge)?;
+            let Some(fit) = super::fit_size::largest_size_on_its_faces(k, target, solver, None)?
+            else {
+                continue;
+            };
+            if fit.smooth_bound || radius <= fit.size + tolerance {
+                continue;
+            }
+            let edge_object = FilletObject::Topology(FilletBody::Target, EntityRef::Edge(edge));
+            self.executive.error.note_edge_error(
+                Some(edge_object),
+                FilStatus::Failure,
+                FilletErrorType::NoRoom,
+                Some("Fillet Error: the round's contact runs past a neighbouring planar face"),
+            );
+            self.executive.error.no_room = Some(NoRoomReason::RailLeavesFace);
+            self.executive.error.location = fit.at;
+            self.executive.error.side_face = fit.face.map(|face| {
+                FilletObject::Topology(FilletBody::Target, EntityRef::Face(face))
+            });
+            self.executive.note_fit_radius(fit.size, Some(edge_object), FitKind::Radius);
+            return Err(Failure::new(OP, BlendFailure::NoRoom(NoRoomReason::RailLeavesFace))
+                .at(EntityRef::Edge(edge))
+                .with_status(SM_ERR)
+                .into_error());
+        }
+        Ok(())
+    }
+
     /// The blend edge use of `edge` ([`Self::blend_edgeuse`]), or the refusal of an edge with
     /// none: [`BlendRefusal::EdgeNotBlendable`] with its reason, status
     /// `SM_ERR_INVALID_INPUT`.

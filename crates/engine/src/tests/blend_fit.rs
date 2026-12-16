@@ -1120,3 +1120,29 @@ fn a_round_ending_on_an_earlier_round_meshes_every_face_at_ultra() {
         assert!(meshed.iter().all(|&m| m), "faces left out of the mesh: {meshed:?}");
     });
 }
+
+/// The wall at x=-2 rises from z=-14 to the bottom of the horizontal
+/// radius-6 cylinder at z=-12. A perpendicular planar round needs r of wall,
+/// so 2 mm is the limiting radius. Larger radii must name that face constraint
+/// even when corner tracing would fail first. The owner measured the limiting
+/// build at 9496.261 mm³ (rounded to 0.001 mm³).
+#[test]
+fn notch_floor_round_names_face_extent_before_corner_failure() {
+    for radius in [1.99, 2.0, 2.01, 2.5, 3.0] {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius": 8.5, "height": 40, "base": [0, 0, -40], "axis": "Z", "body_name": "Vert"}));
+        run(&mut s, "solid.box", json!({"length": 30, "width": 30, "height": 14, "corner": [-2, -15, -14], "operation": "cut", "targets": ["Vert"], "body_name": "Notch"}));
+        run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 22, "base": [-2, 0, -6], "axis": "X", "operation": "join", "targets": ["Vert"], "body_name": "Horiz"}));
+        let params = json!({"body": "Vert", "radius": radius, "edges": [[-2, 0, -14], [8.5, 0, -14]]});
+        if radius <= 2.0 {
+            run(&mut s, "solid.fillet", params);
+            let expected = if radius == 2.0 { 9496.261 } else { 9496.359 };
+            let measured = volume(&mut s);
+            assert!((measured - expected).abs() < 0.001, "r={radius}: {measured}");
+        } else {
+            let error = s.execute("solid.fillet", &params).unwrap_err().to_string();
+            assert!(error.contains("larger than the faces beside its edges allow"), "r={radius}: {error}");
+            assert!(error.contains("at the edge at"), "r={radius}: {error}");
+        }
+    }
+}
