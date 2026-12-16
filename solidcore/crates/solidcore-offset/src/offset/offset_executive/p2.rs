@@ -4416,22 +4416,29 @@ impl OffsetExecutive {
         marked: &BTreeSet<EdgeuseId>,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
-        let mut stores = NotificationStores {
-            records: &mut *notifications.records,
-            attributes: &mut *notifications.attributes,
-            key_of: notifications.original_key_of,
-        };
-        self.build_offset_of_edgeuses_with_marked(
-            kernel,
-            original,
-            edgeuse,
-            radial,
-            mark_type,
-            marked,
-            &mut stores,
-            notifications.result_key_of,
-            notifications.result_curve_ref,
-        )
+        eprintln!("FOLD_MATE_416 mapped start uses={edgeuse:?}/{radial:?}");
+        let diagnostic_result: Result<()> = (|| {
+            let mut stores = NotificationStores {
+                records: &mut *notifications.records,
+                attributes: &mut *notifications.attributes,
+                key_of: notifications.original_key_of,
+            };
+            self.build_offset_of_edgeuses_with_marked(
+                kernel,
+                original,
+                edgeuse,
+                radial,
+                mark_type,
+                marked,
+                &mut stores,
+                notifications.result_key_of,
+                notifications.result_curve_ref,
+            )
+        })();
+        eprintln!(
+            "FOLD_MATE_416 mapped end uses={edgeuse:?}/{radial:?} result={diagnostic_result:?}"
+        );
+        diagnostic_result
     }
 
     fn extend_result_faces_prefix(
