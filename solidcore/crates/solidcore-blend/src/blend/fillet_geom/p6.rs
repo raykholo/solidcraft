@@ -3187,6 +3187,7 @@ impl FilletBrep {
                         for &f in &collected_faces {
                             // check for faces that 'leaked out' of the closed loop
                             if Some(f) == adj_orig_face {
+                                eprintln!("ISSUE31408_TRIM geom={geom:?} side={ii} rail={brep_edge:?} matched={matched_orig_face:?} adjacent={adj_orig_face:?} reached={f:?} collected={} allowed_adjacent_reached=0", collected_faces.len());
                                 bad_trim = true;
                             }
 
