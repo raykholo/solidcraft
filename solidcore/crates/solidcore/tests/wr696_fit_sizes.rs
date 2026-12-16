@@ -418,3 +418,48 @@ fn rolling_past_fillet_edges_returns_the_fit_on_the_refusal() {
         fit.size
     );
 }
+
+#[test]
+fn overhanging_boss_foot_blends_are_independent_of_the_seam() {
+    for (side, x, y, px, py) in [
+        ("+X", 25.5, -24.5, 21.8945, -21.0359),
+        ("-X", -25.5, -24.5, -21.8945, -21.0359),
+        ("+Y", -24.5, 25.5, -21.0359, 21.8945),
+        ("-Y", -24.5, -25.5, -21.0359, -21.8945),
+    ] {
+        // Integrate the annulus 5 <= rho <= R(z), clipped at distances 4.5
+        // and 5.5 from the boss axis. A circular segment beyond d has area
+        // C(R,d)=R² acos(d/R)-d sqrt(R²-d²), zero when R<=d.
+        // A(R)=pi(R²-25)-C(R,4.5)+C(5,4.5)-C(R,5.5).
+        // For a round R(z)=5+r-sqrt(r²-(z-r)²); for a chamfer
+        // R(z)=5+r-z, 0<=z<=r. Integrating A gives the issue table's
+        // values below, rounded to 0.0001 mm³ (hence the half-unit bound).
+        // The removed segments do not overlap: R<=6.5<sqrt(4.5²+5.5²).
+        for (r, section, added) in [(1.5, 1, 12.9189), (1.5, 0, 29.5217), (0.4, 1, 0.9284)] {
+            let mut k = kernel();
+            let plate =
+                create_box(&mut k, Point3::new(-30.0, -30.0, 0.0), 60.0, 60.0, 20.0).unwrap();
+            let boss = create_cylinder(&mut k, Point3::new(x, y, 20.0), 5.0, 10.0).unwrap();
+            let mut b = boolean_union(&mut k, plate, boss).unwrap();
+            let before = volume_of(&k, &mut b);
+            let result = blend(
+                &mut k,
+                &mut b,
+                &[Point3::new(px, py, 20.0)],
+                r,
+                section,
+                false,
+            );
+            assert!(result.is_ok(), "{side} r={r} section={section}: {result:?}");
+            use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+            let checked = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+            assert!(checked.is_valid(), "{side}: {:?}", checked.lines());
+            assert_eq!(lumps(&b), 1);
+            let delta = volume_of(&k, &mut b) - before;
+            assert!(
+                (delta - added).abs() < 0.00005,
+                "{side} r={r} section={section}: {delta}"
+            );
+        }
+    }
+}
