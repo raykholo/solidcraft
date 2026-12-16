@@ -1271,7 +1271,10 @@ fn step_metadata_identifiers_survive_generated_names_and_whitespace() {
         let header = StepHeader { part_number: part_number.into(), revision: revision.into(), ..Default::default() };
         let text = step_export_bodies(&[ExportBody { name: "Body 1".into(), body: &body, color: None }], &header).unwrap();
         let imported = crate::step_import(&text).unwrap();
-        assert_eq!(imported.tree[0].metadata.part_number, expected);
+        // Test change: bodies_with_face_names uses "Part" for an empty filename, and
+        // PRODUCT.id falls back to that product name when no part number is supplied.
+        // "Part" is not a generic_name placeholder, so import retains it as the identifier.
+        assert_eq!(imported.tree[0].metadata.part_number, if part_number.is_empty() { "Part" } else { expected });
         assert_eq!(imported.tree[0].metadata.revision, if revision == "ANY" { "" } else { revision });
 
         let identity = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
@@ -1298,4 +1301,18 @@ fn step_metadata_identifiers_survive_generated_names_and_whitespace() {
         assert_eq!(child.metadata.part_number, expected);
         assert_eq!(child.metadata.revision, if revision == "ANY" { "" } else { revision });
     }
+}
+
+#[cfg(test)]
+#[test]
+fn step_metadata_generated_filename_is_not_a_part_number() {
+    let body = crate::box_solid(solidcore_record::Vec3::ZERO, solidcore_record::Vec3::new(20.0, 10.0, 5.0)).unwrap();
+    let header = StepHeader { file_name: "Body-1.step".into(), ..Default::default() };
+    let text = step_export_bodies(&[ExportBody { name: "Body 1".into(), body: &body, color: None }], &header).unwrap();
+    // Without an explicit identifier the writer uses the filename stem as PRODUCT.id.
+    // Body-1 consists only of the generic body prefix and a numeric suffix, so import
+    // must leave the part number empty rather than promote this generated name.
+    assert!(text.contains("PRODUCT('Body-1','Body-1'"));
+    let imported = crate::step_import(&text).unwrap();
+    assert_eq!(imported.tree[0].metadata.part_number, "");
 }
