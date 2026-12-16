@@ -1,0 +1,49 @@
+name: casexport
+on:
+  push:
+    branches: ["casexport/**"]
+jobs:
+  export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUST_BACKTRACE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ctl
+      - name: Target commit
+        run: echo "SHA=$(cat ctl/SHA)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          repository: raykholo/solidcraft
+          ref: ${{ env.SHA }}
+          fetch-depth: 1
+          path: src
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the CLI
+        working-directory: src
+        run: cargo build --release --locked -p solidcraft-cli
+      - name: Export the listed cases
+        working-directory: src
+        continue-on-error: true
+        run: |
+          for area in $(cut -d' ' -f1 ../ctl/EXPORT | sort -u); do
+            cargo run -q --locked -p xtask -- kernel-cases --area "$area" --cli target/release/solidcraft-cli \
+              --out "/tmp/run-$area" --export /tmp/export --jobs 4 || echo "exit $? for $area"
+          done
+      - name: Keep only the listed cases
+        run: |
+          mkdir -p /tmp/keep
+          while read -r area id; do
+            [ -n "$id" ] || continue
+            mkdir -p "/tmp/keep/$area"
+            cp -v /tmp/export/$area/$id.* "/tmp/keep/$area/" || echo "MISSING $area/$id"
+            for r in /tmp/run-$area; do find "$r" -path "*$id*" -maxdepth 3 -type f -exec cp -v {} "/tmp/keep/$area/" \; || true; done
+          done < ctl/EXPORT
+          cp -v /tmp/export/manifest.json /tmp/keep/ || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: export
+          path: /tmp/keep
