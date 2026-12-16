@@ -1,0 +1,5 @@
+solidcraft-engine machinability
+solidcraft-engine midsurface
+solidcore-kernel eval::query
+solidcraft-engine narrow_gap
+solidcraft-engine wall_thickness
