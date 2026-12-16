@@ -415,6 +415,32 @@ fn edge_picks_far_from_every_edge_are_refused() {
     assert_eq!(s.doc.features.len(), features);
 }
 
+/// #2797: both chamfer modes build on the plane–cylinder edges of the reported ring.
+/// Each fresh session must change the body's volume, rather than retaining a valid preview.
+#[test]
+fn ring_plane_cylinder_chamfer_modes_build() {
+    for (turn, pick, extra) in [
+        ("170 deg", [-23.6354, 4.1676, -5.0], json!({"distance2": 0.1})),
+        ("170 deg", [-23.6354, 4.1676, -5.0], json!({"angle": "30 deg"})),
+        ("170 deg", [-23.6354, 4.1676, -5.0], json!({})),
+        ("360 deg", [0.0, 24.0, -10.0], json!({"distance2": 0.5})),
+        ("360 deg", [0.0, 24.0, -10.0], json!({"angle": "30 deg"})),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": "XZ"}));
+        run(&mut s, "sketch.line", json!({"points": [[20, 0], [24, 0], [24, 10], [20, 10]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.revolve", json!({"axis": "Z", "angle": turn, "body_name": "Ring"}));
+        let before = volume(&mut s);
+        let mut params = json!({"edges": [pick], "distance": 1, "body": "Ring"});
+        params.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let result = run(&mut s, "solid.chamfer", params);
+        assert_eq!(result["changed_bodies"], json!(["Ring"]), "{turn}, {extra}: {result}");
+        let after = volume(&mut s);
+        assert!(after > 0.0 && after < before, "{turn}, {extra}: {before} -> {after}");
+    }
+}
+
 /// #31962: inside that reach a pick still takes the nearest edge, so a point written for an edge
 /// an earlier feature removed lands on a neighbour. A new fillet or chamfer says in its reply
 /// which edge each pick took and how far the pick was from it, and warns of a pick that is not
