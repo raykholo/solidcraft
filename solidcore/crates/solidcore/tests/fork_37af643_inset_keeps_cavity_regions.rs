@@ -127,8 +127,7 @@ fn mixed_blind_and_through_holes_keep_all_cavity_pockets() {
 
     for (left_floor, right_floor) in [(5.0, -1.0), (1.0, -1.0), (-1.0, 5.0), (5.0, 5.0)] {
         let mut k = Kernel::default();
-        let plate = create_box(&mut k, Point3::new(-30.0, -16.0, 0.0), 60.0, 32.0, 20.0)
-            .unwrap();
+        let plate = create_box(&mut k, Point3::new(-30.0, -16.0, 0.0), 60.0, 32.0, 20.0).unwrap();
         let left = create_cylinder(
             &mut k,
             Point3::new(-12.0, -3.0, left_floor),
