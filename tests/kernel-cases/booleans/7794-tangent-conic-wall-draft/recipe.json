@@ -1,0 +1,141 @@
+{
+  "commands": [
+    {
+      "command": "sketch.create",
+      "params": {
+        "plane": "XY",
+        "name": "Glyph"
+      }
+    },
+    {
+      "command": "sketch.conic",
+      "params": {
+        "start": [
+          10,
+          0
+        ],
+        "apex": [
+          10,
+          10
+        ],
+        "end": [
+          0,
+          10
+        ],
+        "rho": 0.5,
+        "connect": false
+      }
+    },
+    {
+      "command": "sketch.conic",
+      "params": {
+        "start": [
+          0,
+          10
+        ],
+        "apex": [
+          -10,
+          10
+        ],
+        "end": [
+          -10,
+          0
+        ],
+        "rho": 0.5,
+        "connect": false
+      }
+    },
+    {
+      "command": "sketch.conic",
+      "params": {
+        "start": [
+          -10,
+          0
+        ],
+        "apex": [
+          -10,
+          -10
+        ],
+        "end": [
+          0,
+          -10
+        ],
+        "rho": 0.5,
+        "connect": false
+      }
+    },
+    {
+      "command": "sketch.conic",
+      "params": {
+        "start": [
+          0,
+          -10
+        ],
+        "apex": [
+          10,
+          -10
+        ],
+        "end": [
+          10,
+          0
+        ],
+        "rho": 0.5,
+        "connect": false
+      }
+    },
+    {
+      "command": "sketch.finish",
+      "params": {}
+    },
+    {
+      "command": "solid.extrude",
+      "params": {
+        "sketch": "Glyph",
+        "distance": 3,
+        "operation": "new",
+        "body_name": "Glyph"
+      }
+    },
+    {
+      "command": "solid.draft",
+      "params": {
+        "body": "Glyph",
+        "faces": [
+          [
+            7.5,
+            7.5,
+            1.5
+          ],
+          [
+            -7.5,
+            7.5,
+            1.5
+          ],
+          [
+            -7.5,
+            -7.5,
+            1.5
+          ],
+          [
+            7.5,
+            -7.5,
+            1.5
+          ]
+        ],
+        "angle": "5 deg",
+        "neutral": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "sources": [],
+  "source": "analytic",
+  "what": "tangent conic walls drafted inward from the base neutral plane",
+  "method": "At height z the signed offset is d=-z tan(5 deg). A(d)=A0+P*d+c*d^2, A0=333.3333333333333, P=64.92900960560922, c=3.141592653589793. Integrating z=0..3 gives 3*A0-4.5*P*t+9*c*t^2. The first-order term detects reversed draft. Sharp corners add higher even orders; the volume interval bounds their remainder by 0.01 mm3. Export the recorded draft operation to the SolidCore corpus after recipe execution. The walls move inward from the base; the box therefore retains the base extrema. Reversing the draft expands the extrema by more than 0.1 mm and fails the signed wall-envelope check.",
+  "body_count": 1,
+  "faces": 6,
+  "volume_mm3": 974.653934044396,
+  "bbox": {
+    "min": [
+      -10,
+      -10,
+      0
+    ],
+    "max": [
+      10,
+      10,
+      3
+    ]
+  }
+}
