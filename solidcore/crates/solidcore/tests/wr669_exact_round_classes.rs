@@ -662,6 +662,30 @@ fn the_offset_of_a_circle_round_is_its_round_of_r_plus_minus_d() {
     );
 }
 
+/// A support collapse does not imply that the round itself collapses.
+#[test]
+fn a_circle_round_offset_survives_its_boss_support_collapse() {
+    // Diagnostic for #33240: the r3 boss support collapses at an inward wall
+    // of 3, but the concave r1 foot round grows to r4 about its unchanged
+    // centre circle. Its interior still has a well-defined normal offset.
+    let (k, b) = plate_and_boss_body(true);
+    let (f, _) = exact_rounds(&b)
+        .into_iter()
+        .find(|(_, c)| *c == ExactClass::Circle)
+        .unwrap();
+    let s = face::surface(&b, f).unwrap().unwrap();
+    let uv = s.natural_uv_domain_with_nurb(&k).unwrap().evaluate(0.5, 0.5);
+    let derivatives = s.evaluate(&k, uv, 1, 1, Default::default()).unwrap();
+    let normal = derivatives[1][0]
+        .cross(derivatives[0][1])
+        .unitize()
+        .unwrap();
+    let expected = derivatives[0][0] - normal * 3.0;
+    let offset = create_offset_surface(&k, s, -3.0).unwrap();
+    let actual = offset.evaluate_point(&k, uv).unwrap();
+    assert!((actual - expected).length() < 1e-8);
+}
+
 /// The issue's frustum about x (radius 24 at x = 0, 36 at x = 48) with a rib of `sweep`
 /// degrees centred on its seam, the rib's side leaving the cone at (18, 28.5) 15 degrees off
 /// the cone's straight side; that edge (two edges, split by the seam) rounded 1 mm. The body,
