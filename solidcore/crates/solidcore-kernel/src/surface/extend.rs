@@ -777,13 +777,20 @@ pub(super) fn stop_allowance(b: &Across, d: f64) -> f64 {
 /// `extension` proves of the distance `d`.
 fn says(b: Option<&Across>, extension: f64, d: f64) -> Says {
     let Some(b) = b else {
+        eprintln!("SHELL32235 extension={extension:?} goal={d:?} across=None fail=no_measurement");
         return Says::Unproved;
     };
     if !b.converged || !extension.is_finite() {
+        eprintln!(
+            "SHELL32235 extension={extension:?} goal={d:?} across={b:?} fail=convergence_or_finite"
+        );
         return Says::Unproved;
     }
     let (lower, upper) = (b.enclosure.lower, b.enclosure.upper);
     let tol = stop_allowance(b, d);
+    if !(exact(b, extension, d) && lower >= d - tol && upper <= d + tol) {
+        eprintln!("SHELL32235 extension={extension:?} goal={d:?} across={b:?} fail: truncation={} rounding={} construction={} lower={} upper={}", b.truncation > STOP*d, b.rounding > ROUNDING*d, extension > ROUNDING*d, lower < d-tol, upper > d+tol);
+    }
     if exact(b, extension, d) && lower >= d - tol && upper <= d + tol {
         Says::Met
     } else if upper < d {
