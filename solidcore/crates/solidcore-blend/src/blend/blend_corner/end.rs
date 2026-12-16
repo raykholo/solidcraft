@@ -4285,7 +4285,10 @@ pub fn calc_end_edge_geom(
             }
         }
         let mut refusal = first.and_then(|found| {
-            found.ok_or_else(|| unbuildable(OP, CornerStep::EndRailNotPastSideEdge))
+            found.ok_or_else(|| {
+                eprintln!("ISSUE31408_END side_eu={side_eu:?} fil_eu={fil_eu:?} misses={misses:?} runs_on={runs_on} expected_sized_refusal=true actual_sized_refusal=false");
+                unbuildable(OP, CornerStep::EndRailNotPastSideEdge)
+            })
         });
         if refusal
             .as_ref()

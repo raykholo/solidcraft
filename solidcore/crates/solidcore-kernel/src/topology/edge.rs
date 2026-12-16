@@ -3484,6 +3484,7 @@ fn blend_edgeuse_unless(
     let dot1 = bin_vec2.dot(fu_normal);
     let dot2 = bin_vec.dot(fu_normal2);
     if !cusp && (dot1.abs() < max_dot || dot2.abs() < max_dot) {
+        eprintln!("ISSUE31408_TANGENT edge={e:?} uses={cur0:?},{cur1:?} point={:?} dot1={dot1} dot2={dot2} bound={max_dot} binormal_dot={} cusp={cusp}", ev0.point, bin_vec.dot(bin_vec2));
         return Ok(Err(NotBlendable::Tangent)); // Tangent: unable to fillet
     }
 
