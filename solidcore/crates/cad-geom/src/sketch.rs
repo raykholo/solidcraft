@@ -13,15 +13,22 @@ use std::f64::consts::{PI, TAU};
 /// A curve of the sketch as an analytic shape for splitting.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
+    /// Straight segment from `a` to `b`.
     Line {
+        /// Start point.
         a: Vec2,
+        /// End point.
         b: Vec2,
     },
     /// Circle (full when `sweep` is 2π) from `start` angle sweeping counter-clockwise.
     Round {
+        /// Centre of the supporting circle.
         c: Vec2,
+        /// Circle radius.
         r: f64,
+        /// Start angle in radians.
         start: f64,
+        /// Counter-clockwise sweep in radians.
         sweep: f64,
     },
 }
@@ -56,6 +63,7 @@ impl Shape {
             }
         }
     }
+    /// Point at parameter `t` (line: fraction from `a` to `b`; round: radians from `start`).
     pub fn point(&self, t: f64) -> Vec2 {
         match *self {
             Shape::Line { a, b } => a.lerp(b, t),
@@ -225,6 +233,7 @@ impl Shape {
             Shape::Round { sweep, .. } => (0.0, sweep),
         }
     }
+    /// Whether the shape covers a full circle.
     pub fn is_full(&self) -> bool {
         matches!(*self, Shape::Round { sweep, .. } if sweep >= TAU - 1e-12)
     }
@@ -551,7 +560,7 @@ pub fn seg_chords(s: &Seg2, tol: f64) -> f64 {
                 / if tol < radius {
                     2.0 * crate::det::acos((1.0 - tol / radius).clamp(-1.0, 1.0))
                 } else {
-                    std::f64::consts::TAU / 8.0
+                    TAU / 8.0
                 }
         }
         Seg2::Cubic { p0, p1, p2, p3 } => {
@@ -1079,9 +1088,9 @@ pub fn closed_arc_circle(arcs: &[(Vec2, Vec2, Vec2)]) -> Option<(Vec2, f64)> {
         }
         sweep += (crate::det::atan2(b.y - center.y, b.x - center.x)
             - crate::det::atan2(a.y - center.y, a.x - center.x))
-        .rem_euclid(std::f64::consts::TAU);
+        .rem_euclid(TAU);
     }
-    ((sweep - std::f64::consts::TAU).abs() <= 1e-8).then_some((center, radius))
+    ((sweep - TAU).abs() <= 1e-8).then_some((center, radius))
 }
 
 /// How the distance from a point to the edge of a circle changes with how far the point lies
