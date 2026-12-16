@@ -46,6 +46,31 @@ use solidcore_ops::{
     Error, FitKind, Order, SetBack, Turn, Unblendable,
 };
 
+// Command-built reproduction of #31408: the box underside touches the round at
+// the radius-eight circle on z=2. No imported reporter geometry is used.
+#[test]
+fn a_box_on_a_rounded_disc_can_round_its_tangent_underside() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    all_fixes();
+    let disc = make_cylinder([0.0; 3], 10.0, 2.0).unwrap();
+    let rim = edge_at(&disc, [0.0, 10.0, 2.0]);
+    blend(&disc, Blend::Round, &[rim], &[2.0], &[], Corners::Filled).unwrap();
+    let bar = make_box([-12.5, -3.0, 2.0], [25.0, 6.0, 2.0]).unwrap();
+    let body = boolean(disc, bar, BooleanOp::Union).unwrap().unwrap();
+    let edge = edge_at(&body, [8.0, 0.0, 2.0]);
+    let (mut k, mut brep) = kernel_copy(&body);
+    let picked = brep.edge_list()[edge];
+    let mut session =
+        solidcore::blend::fillet_executive::session::FilletSession::new(&mut k, &mut brep).unwrap();
+    session
+        .prepare_constant_radius_edges(&mut k, &[picked], 2.0, 1, 1, 1.0)
+        .unwrap();
+    session.create_corners(&k, None).unwrap();
+    session.do_filleting(&mut k, None).unwrap();
+}
+
 #[test]
 fn a_slotted_sphere_with_rounded_rims_can_round_its_floor_ring() {
     use solidcore::surface::procedural_blend::exact::ExactClass;
