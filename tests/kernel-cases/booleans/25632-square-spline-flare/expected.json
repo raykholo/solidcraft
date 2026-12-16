@@ -1,0 +1,16 @@
+{
+ "sources": [
+  "tangency-labs/solidcraft#25632"
+ ],
+ "what": "Square synthetic spline flare cuts Panel at its rim and a shallow spline/plane crossing",
+ "source": "analytic",
+ "method": "volume_mm3: Panel V=20*3*20 - integral_t^1 -4(4-3v)^2 y'(v) dv = 1200 - 40.366400381042 = 1159.633599618958, with y=.006v-3.012v^2+1.006v^3 and t the nonzero root in (0,1); allowance 0.002 mm^3 bounds 1e-6 mm displacement over <2000 mm^2 (test lines 5424-5431, 5634). body_count=1, shells=1 and valid=true: boolean_regression_tests.rs lines 5630-5632; outcome=solid: command succeeds without feature errors (line 5628). Pre-cut Tool: 10 faces (line 5622), valid (5623), volume 104.366400000000 +/- 0.002 mm^3 (5625), from the same square-section integral over the full meridian plus the 8*8*1 upper prism.",
+ "outcome": "solid",
+ "valid": true,
+ "body_count": 1,
+ "shells": 1,
+ "volume_mm3": [
+  1159.631599618958,
+  1159.635599618958
+ ]
+}
