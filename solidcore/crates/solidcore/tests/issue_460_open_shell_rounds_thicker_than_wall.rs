@@ -611,7 +611,7 @@ fn issue_22783_a_pad_shelled_at_exactly_half_its_width_stays_solid() {
 // Diagnostic for the larger bottom round: compare adjacent walls before choosing a fix.
 #[test]
 fn larger_bottom_round_shell_diagnostic() {
-    for wall in [0.75, 0.8, 0.85] {
+    for wall in [0.75, 0.85, 0.8] {
         let mut k = Kernel {
             fixes: UpstreamFixes::all(),
             ..Kernel::default()
@@ -637,11 +637,11 @@ fn larger_bottom_round_shell_diagnostic() {
                 let p = c
                     .evaluate_point(&k, 0.5 * (e.interval.min() + e.interval.max()))
                     .unwrap();
-                p.z.abs() < 1e-9 && p.x.abs() < 1e-9 && (p.y + 20.0).abs() < 1e-9
+                p.z.abs() < 1e-9
             })
             .map(|(id, _)| id)
             .collect();
-        assert_eq!(bottom.len(), 1);
+        assert_eq!(bottom.len(), 8, "the complete bottom tangent chain");
         fillet_edges(&mut k, &mut b, &bottom, 6.0, 1, 1, 1.0).unwrap();
         let top = planar_faces_at(&k, &b, 2, 20.0);
         let result = api_shell(
@@ -664,12 +664,12 @@ fn larger_bottom_round_shell_diagnostic() {
         );
         if let Ok(mut body) = result {
             eprintln!("TRACE31522 wall={wall} volume={:?}", volume(&k, &mut body));
-            for (id, e) in body.edges().iter() {
-                eprintln!(
-                    "TRACE31522 wall={wall} final-edge={id:?} tolerance={}",
-                    e.tolerance
-                );
-            }
+            let largest = body
+                .edges()
+                .iter()
+                .map(|(_, e)| e.tolerance)
+                .fold(0.0_f64, f64::max);
+            eprintln!("TRACE31522 wall={wall} largest-final-tolerance={largest}");
             let checked = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap();
             eprintln!(
                 "TRACE31522 wall={wall} failures={:?}",

@@ -4632,8 +4632,23 @@ pub fn api_offset_brep_full(
 /// Those of [`validate_and_update_tolerances`](crate::topology::brep::validation::validate_and_update_tolerances)
 /// (broken topology links of the result).
 fn trace_31522(stage: &str, body: &Brep) {
+    let largest = body
+        .edges()
+        .iter()
+        .max_by(|(_, a), (_, b)| a.tolerance.total_cmp(&b.tolerance));
+    if let Some((id, edge)) = largest {
+        eprintln!(
+            "TRACE31522 {stage} largest-edge={id:?} tolerance={} interval={:?}",
+            edge.tolerance, edge.interval
+        );
+    }
     for (id, edge) in body.edges().iter() {
-        eprintln!("TRACE31522 {stage} edge={id:?} tolerance={} interval={:?} curve={:?}", edge.tolerance, edge.interval, edge.curve);
+        if edge.tolerance > 0.001 {
+            eprintln!(
+                "TRACE31522 {stage} edge={id:?} tolerance={} interval={:?}",
+                edge.tolerance, edge.interval
+            );
+        }
     }
 }
 
