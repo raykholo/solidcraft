@@ -92,9 +92,9 @@ impl Api {
     pub fn monitor(&self, runner: eframe::WebRunner, lost: Option<solidcraft_viewport_gpu::DeviceLost>) -> Result<(), String> {
         let api = self.clone();
         let callback = Closure::<dyn Fn()>::new(move || {
-            let reason = runner.graphics_error().or_else(|| {
-                lost.as_ref().filter(|lost| lost.is_lost()).map(|lost| lost.reason().unwrap_or_else(|| "WebGPU device lost".into()))
-            });
+            let reason = runner
+                .graphics_error()
+                .or_else(|| lost.as_ref().filter(|lost| lost.is_lost()).map(|lost| lost.reason().unwrap_or_else(|| "WebGPU device lost".into())));
             if let Some(reason) = reason {
                 let pending = api.pending.borrow_mut().stop(&reason);
                 let message = api.pending.borrow().stopped.clone().unwrap_or_default();
@@ -118,7 +118,8 @@ impl Api {
             }
         });
         let window = web_sys::window().ok_or("no window")?;
-        window.set_interval_with_callback_and_timeout_and_arguments_0(callback.as_ref().unchecked_ref(), 100)
+        window
+            .set_interval_with_callback_and_timeout_and_arguments_0(callback.as_ref().unchecked_ref(), 100)
             .map_err(|e| format!("graphics monitor: {e:?}"))?;
         callback.forget();
         Ok(())
