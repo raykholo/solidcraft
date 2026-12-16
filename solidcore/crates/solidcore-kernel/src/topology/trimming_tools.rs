@@ -2665,6 +2665,7 @@ pub fn is_loop_uv_gap_within_tolerance(
         return Ok(false);
     }
 
+    eprintln!("TRACE30027 certificate gap {gap:?} natural {nat:?}");
     let (points, weights) = if gap.x_length() == 0.0 || gap.y_length() == 0.0 {
         // A zero-width rectangle is an isoparametric curve, not a surface patch.
         let dir = if gap.x_length() == 0.0 {
@@ -2735,13 +2736,19 @@ pub fn is_loop_uv_gap_within_tolerance(
             let patch = match bss.copy_sub_patch(domain) {
                 Ok(patch) => patch,
                 Err(e) if e.is_unported_or_cancelled() => return Err(e),
-                Err(_) => return Ok(None),
+                Err(error) => {
+                    eprintln!("TRACE30027 certificate extraction {domain:?}: {error:?}");
+                    return Ok(None);
+                }
             };
             let pd = patch.natural_uv_domain();
             let covers = pd.min().x <= gap.min().x
                 && pd.min().y <= gap.min().y
                 && pd.max().x >= gap.max().x
                 && pd.max().y >= gap.max().y;
+            eprintln!(
+                "TRACE30027 certificate extraction requested {domain:?} obtained {pd:?} covers {covers}"
+            );
             Ok(covers.then_some(patch))
         };
         let patch = match extract(&gap)? {
@@ -2771,6 +2778,11 @@ pub fn is_loop_uv_gap_within_tolerance(
     } else {
         remaining
     };
+    eprintln!(
+        "TRACE30027 certificate bound {bound} tolerance {xsect_tol_3d} net {net_tolerance} points {} weights {}",
+        points.len(),
+        weights.len()
+    );
     // Empty weights mean a nonrational curve or patch, with implicit unit weights.
     let rational = !weights.is_empty();
     for (i, p) in points.iter().enumerate() {
@@ -2780,9 +2792,15 @@ pub fn is_loop_uv_gap_within_tolerance(
             || !(p.distance(start_point) <= net_tolerance)
             || !(p.distance(end_point) <= net_tolerance)
         {
+            eprintln!(
+                "TRACE30027 certificate rejected control {i} {p:?} weight {w} distances {} {}",
+                p.distance(start_point),
+                p.distance(end_point)
+            );
             return Ok(false);
         }
     }
+    eprintln!("TRACE30027 certificate accepted");
     Ok(true)
 }
 
