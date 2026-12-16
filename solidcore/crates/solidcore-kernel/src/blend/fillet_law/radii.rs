@@ -111,6 +111,22 @@ impl FilletLaw {
         let Some(path) = chain_path(b, edges, start)? else {
             return Ok(None);
         };
+        let mut counts = Vec::new();
+        for &e in edges {
+            let (Some(a), Some(z)) = topo_edge::start_end_vertices(b, e)? else {
+                return Ok(None);
+            };
+            counts.extend([a, z]);
+        }
+        let closed = counts
+            .iter()
+            .all(|v| counts.iter().filter(|w| *w == v).count() == 2);
+        if closed && radii.first() != radii.last() {
+            return Err(SolidError::invalid_input(
+                OP_CHAIN,
+                "a closed tangent chain requires matching start and end radii",
+            ));
+        }
         // each edge's share of the chain, in the chain's order: its parameter interval as the
         // smooth sequence joins it (`CreateSmoothEdgeSequence`), stretched so the joined
         // curve's speed agrees where two edges meet, so the law is one function of the
@@ -208,9 +224,6 @@ fn chain_path(b: &Brep, edges: &[EdgeId], start: Vec3) -> Result<Option<Vec<(usi
         let (Some(s), Some(t)) = topo_edge::start_end_vertices(b, e)? else {
             return Ok(None);
         };
-        if s == t {
-            return Ok(None);
-        }
         ends.push([s, t]);
     }
     // each vertex with the number of the edges' ends on it
@@ -229,11 +242,25 @@ fn chain_path(b: &Brep, edges: &[EdgeId], start: Vec3) -> Result<Option<Vec<(usi
         .filter(|&&(_, c)| c == 1)
         .map(|&(v, _)| v)
         .collect();
-    let [a, z] = open[..] else {
+    let closed = open.is_empty();
+    let candidates: Vec<VertexId> = if closed {
+        counts.iter().map(|&(v, _)| v).collect()
+    } else {
+        open.clone()
+    };
+    if !closed && open.len() != 2 {
+        return Ok(None);
+    }
+    let Some(&first) = candidates.first() else {
         return Ok(None);
     };
     let near = |v: VertexId| -> Result<f64> { Ok(topo_vertex::point(b, v)?.distance(start)) };
-    let mut at = if near(z)? < near(a)? { z } else { a };
+    let mut at = first;
+    for &v in &candidates {
+        if near(v)? < near(at)? {
+            at = v;
+        }
+    }
     let mut used = vec![false; edges.len()];
     let mut path = Vec::new();
     while path.len() < edges.len() {
