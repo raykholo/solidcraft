@@ -2737,6 +2737,26 @@ impl FilletCorner {
                 orientations: curve_orients,
                 loop_points: Vec::new(),
             };
+            let mut endpoints = Vec::new();
+            for curve in input.curves_3d.iter().flatten().flatten() {
+                let span = curve.natural_interval();
+                endpoints.push((
+                    curve.evaluate_point(env.k, span.min())?,
+                    curve.evaluate_point(env.k, span.max())?,
+                ));
+            }
+            eprintln!(
+                "END22150_LOOP edges={:?} endpoints={:?}",
+                self.edges, endpoints
+            );
+            if let (Some(first), Some(last)) = (endpoints.first(), endpoints.last()) {
+                eprintln!(
+                    "END22150_GAP first={:?} last={:?} distance={}",
+                    first.0,
+                    last.1,
+                    first.0.distance(last.1)
+                );
+            }
             let face = make_face(env, input, surface, loop_orient, OP)?;
             self.surface_faces.extend(face);
 
