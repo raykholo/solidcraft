@@ -1187,6 +1187,23 @@ fn mixed_radius_arc_loop_accepts_a_command_fillet() {
     assert_eq!(measured["bodies"][0]["closed"], true);
 }
 
+
+#[test]
+fn issue9451_diagnostic_bottom_alone() {
+    let (mut s, _) = issue9451_block(-0.28);
+    issue9451_fillet(&mut s, &[[0.82, 0.74, 0.0]]);
+}
+#[test]
+fn issue9451_diagnostic_upright_alone() {
+    let (mut s, _) = issue9451_block(-0.28);
+    issue9451_fillet(&mut s, &[[0.24, 0.74, 5.0]]);
+}
+#[test]
+fn issue9451_diagnostic_seven() {
+    let (mut s, _) = issue9451_block(-0.28);
+    issue9451_fillet(&mut s, &issue9451_picks(-0.28));
+}
+
 /// #9451: a line turning 2.25° into an arc is a corner a round can end at; a
 /// semicircle runs on tangentially and the chain takes it.
 #[test]
