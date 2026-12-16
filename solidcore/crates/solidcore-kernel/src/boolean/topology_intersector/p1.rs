@@ -2150,25 +2150,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         let oth = self.other_mate(brep_topo);
         let brp = self.brep_mate(other_topo);
 
-        // Temporary #30027 diagnostic: retain both candidates and their tolerances.
-        if brep_topo.is_some_and(|o| o.class_kind() == ClassObjectKind::Edge)
-            || (oth.is_some() && oth != other_topo)
-            || (brp.is_some() && brp != brep_topo)
-        {
-            for (tag, object) in [
-                ("requested-brep", brep_topo),
-                ("requested-other", other_topo),
-                ("existing-other", oth),
-                ("existing-brep", brp),
-            ] {
-                eprintln!(
-                    "TRACE30027 conflict {tag}: {:?}, tolerance {:?}",
-                    Self::place(brep, object),
-                    object.and_then(|o| brep.topology_tolerance(o)),
-                );
-            }
-        }
-
         // #16098: the refusal places the entity, its mate and the one asked for by their points
         if oth.is_some() && oth != other_topo {
             return Err(SolidError::boolean_relate_conflict(

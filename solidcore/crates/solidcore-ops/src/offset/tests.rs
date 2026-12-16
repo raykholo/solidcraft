@@ -17279,7 +17279,6 @@ fn a_top_round_twenty_nanometres_larger_than_the_wall_shells() {
     all_fixes();
     let mut failures = Vec::new();
     for radius in [3.0, 3.00001, 3.00002, 3.00005, 3.0001] {
-        eprintln!("TRACE30027 radius {radius}");
         let b = make_box([0.0; 3], [60.0, 40.0, 25.0]).unwrap();
         let edge = edge_at(&b, [30.0, 0.0, 25.0]);
         blend(&b, Blend::Round, &[edge], &[radius], &[], Corners::Filled).unwrap();
@@ -17287,19 +17286,16 @@ fn a_top_round_twenty_nanometres_larger_than_the_wall_shells() {
         let (b, _) = Body::from_record(&record, true).unwrap();
         let o = order(&b);
         let input_report = b.check(crate::CheckLevel::All).unwrap();
-        eprintln!("TRACE30027 input {radius}: {}", input_report.text);
+        assert_eq!(input_report.failures, 0, "{}", input_report.text);
         let bottom = b.face_at(&o, [30.0, 20.0, 0.0], 1e-7).unwrap().unwrap();
         let result = shell_with(&b, &o, &[bottom], -3.0, Contract::Closed);
-        eprintln!("TRACE30027 shell {radius}: {result:?}");
         if let Err(error) = result {
             // Continue through the radius matrix so one gate collects every boundary.
-            eprintln!("TRACE30027 failed {radius}: {error}");
             failures.push((radius, error.to_string()));
             continue;
         }
         assert!(b.is_manifold_solid().unwrap());
         let report = b.check(crate::CheckLevel::All).unwrap();
-        eprintln!("TRACE30027 check {radius}: {}", report.text);
         if report.failures != 0 {
             failures.push((radius, report.text));
             continue;

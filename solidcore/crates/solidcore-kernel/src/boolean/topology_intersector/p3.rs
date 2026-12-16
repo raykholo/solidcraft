@@ -854,7 +854,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
 
                         // create the mate relationship between the two vertices
                         if squeeze_ok {
-                            eprintln!("TRACE30027 caller p3:857");
                             self.relate(k, brep, Some(v1), Some(v2))?;
                         }
                     }
@@ -913,7 +912,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
 
                     // create interval-end vertex/vertex mate relationship
                     if squeeze_ok {
-                        eprintln!("TRACE30027 caller p3:915");
                         self.relate(k, brep, Some(v1), Some(v2))?;
                     }
 
@@ -1165,7 +1163,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     squeezed.deleted_edges.push(edge);
                 }
             } else {
-                eprintln!("TRACE30027 caller p3:1166");
                 self.relate(k, brep, Some(v), Some(w))?;
             }
         }
@@ -1175,7 +1172,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 BooleanFailure::CoincidentEdgeCollapsed,
             ));
         }
-        eprintln!("TRACE30027 caller p3:1175");
         self.relate(k, brep, Some(primary), Some(other))
     }
 
@@ -1243,7 +1239,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         squeezed.deleted_edges.push(e1o);
                         brep.brep_delete_edge(k, brep_h, e1o)?;
                         out.topology_was_deleted = true;
-                        eprintln!("TRACE30027 caller p3:1242");
                         self.relate(k, brep, Some(e1), Some(e2))?;
                     }
                 }
@@ -1281,7 +1276,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         squeezed.deleted_edges.push(e2o);
                         brep.brep_delete_edge(k, brep_h, e2o)?;
                         out.topology_was_deleted = true;
-                        eprintln!("TRACE30027 caller p3:1279");
                         self.relate(k, brep, Some(e1), Some(e2))?;
                     }
                 }
@@ -1442,7 +1436,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 // each merge creates a vertex in its SmBrep - relate those vertices
                 let v1 = point_class1.object();
                 let v2 = point_class2.object();
-                eprintln!("TRACE30027 caller p3:1439");
                 self.relate(k, brep, v1, v2)?;
             }
             return Ok(());

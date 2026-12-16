@@ -1,0 +1,1 @@
+boolean: Preserve narrow surface restrictions beside knots without snapping or relabelling their geometry.

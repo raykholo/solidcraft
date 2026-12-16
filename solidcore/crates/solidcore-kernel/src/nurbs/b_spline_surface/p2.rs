@@ -1784,8 +1784,7 @@ impl ControlPointEdit<'_> {
 
 impl BSplineSurface {
     /// The part of the surface over `uv_domain` intersected with the natural domain
-    /// (`CopySubPatch`, through `N_SrfExtractPatch`, which snaps the bounds to knots
-    /// within `1e-8`).
+    /// (`CopySubPatch`, through `N_SrfExtractPatch`, preserving the requested bounds).
     ///
     /// # Errors
     ///

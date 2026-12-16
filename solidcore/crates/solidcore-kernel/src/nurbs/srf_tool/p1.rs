@@ -1276,12 +1276,11 @@ pub(crate) fn snap(x: &mut f64, knots: &[f64], k: isize) -> bool {
 }
 
 /// Extracts the patch `rect` (`[ul, ur] x [vb, vt]`) of `sur` by knot insertion
-/// (`N_SrfExtractPatch`, whose four corner parameters are the fields of `rect`). Corner parameters within `1e-8` of an existing knot are
-/// first snapped to it; the result is then reparametrised back to the requested
-/// rectangle.
+/// (`N_SrfExtractPatch`, whose four corner parameters are the fields of `rect`).
+/// Knot insertion preserves the requested parameters, including narrow strips
+/// beside existing knots.
 ///
-/// Errors with [`NurbsFailure::Input`] for an empty (or, after snapping, inverted)
-/// rectangle.
+/// Errors with [`NurbsFailure::Input`] for an empty or inverted rectangle.
 pub fn extract_patch(sur: &Surface, rect: Rectangle) -> Result<Surface> {
     const OP: &str = "nurbs::srf_tool::p1::extract_patch";
     let Local {
@@ -1296,15 +1295,10 @@ pub fn extract_patch(sur: &Surface, rect: Rectangle) -> Result<Surface> {
         ..
     } = Local::of(sur, OP)?;
 
-    // The requested box is `rect`; its corners may be snapped below.
-    let (mut ul, mut ur, mut vl, mut vr) = (rect.ul, rect.ur, rect.vb, rect.vt);
-
-    // Snap to existing knots if within tolerance.
-    let mut snapped = false;
-    snapped |= snap(&mut ul, up, r);
-    snapped |= snap(&mut ur, up, r);
-    snapped |= snap(&mut vl, vp, s);
-    snapped |= snap(&mut vr, vp, s);
+    // Restrict at the requested parameters. Snapping both ends of a narrow
+    // strip to one knot collapses a nonempty patch; reparametrising afterwards
+    // would also label displaced geometry with the original parameters.
+    let (ul, ur, vl, vr) = (rect.ul, rect.ur, rect.vb, rect.vt);
 
     // Check for degenerate parameters.
     if ur <= ul || vr <= vl {
@@ -1461,14 +1455,7 @@ pub fn extract_patch(sur: &Surface, rect: Rectangle) -> Result<Surface> {
         put(&mut vq, k, vr, OP)?;
     }
 
-    let mut out = surface(qw, p, q, uq, vq, OP)?;
-
-    // When the final interval was snapped away from what was requested, scale the
-    // output back to the requested interval.
-    if snapped {
-        out.reparam_to_interval(rect, Direction::UV)?;
-    }
-    Ok(out)
+    surface(qw, p, q, uq, vq, OP)
 }
 
 #[cfg(test)]
@@ -1599,6 +1586,26 @@ mod tests {
             extract_patch(&s, Rectangle::new(0.5, 0.5, 0.0, 1.0)),
             Err(ref e) if matches!(e.nurbs_failure(), Some(NurbsFailure::Input))
         ));
+    }
+
+    #[test]
+    fn extract_patch_preserves_a_strip_beside_a_knot() {
+        let s = sample();
+        // Both upper limits are below the old 1e-8 knot snap threshold.
+        // Restriction leaves S(u,v) unchanged, even one ULP from v = 0.
+        for upper in [f64::EPSILON, 6.7055226e-9] {
+            let part = extract_patch(&s, Rectangle::new(0.0, 1.0, 0.0, upper)).unwrap();
+            assert_eq!(*part.v_knots().last().unwrap(), upper);
+            for u in [0.0, 0.5, 1.0] {
+                for v in [0.0, upper / 2.0, upper] {
+                    let a = part.eval(u, v, Side::Left, Side::Left).unwrap();
+                    let b = s.eval(u, v, Side::Left, Side::Left).unwrap();
+                    assert!((a.x - b.x).abs() < 1e-12);
+                    assert!((a.y - b.y).abs() < 1e-12);
+                    assert!((a.z - b.z).abs() < 1e-12);
+                }
+            }
+        }
     }
 
     #[test]
