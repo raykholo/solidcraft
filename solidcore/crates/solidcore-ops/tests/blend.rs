@@ -27337,3 +27337,43 @@ mod pinched_floor {
         assert!(rel(v, 3_044.572_788) < 1e-7, "{v}");
     }
 }
+
+#[test]
+fn variable_cone_rim_peaked_law() {
+    all_fixes();
+    let cone = make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
+    let rim = edge_at(&cone, [0.0, -10.0, 50.0]);
+    fillet_variable_from(
+        &cone,
+        rim,
+        [10.0, 0.0, 50.0],
+        1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0],
+        &[0.14, 0.28, 0.14],
+    )
+    .unwrap();
+    cone.check_solid().unwrap();
+    assert!(cone.check(CheckLevel::All).unwrap().is_valid());
+    // Frustum volume = pi*h*(R²+R*r+r²)/3 = 16250*pi mm³.
+    // The 0.28 mm round is confined to the topmost 1 mm and radii 9..11:
+    // this annular box encloses at most pi*(11²-9²)*1 = 40*pi mm³.
+    // The stored rolling-ball law must attain 0.28 mm at s=1/2.
+    let (_k, brep) = kernel_copy(&cone);
+    let peaks: Vec<f64> = brep
+        .face_list()
+        .iter()
+        .filter_map(|&f| {
+            let surface = brep.face(f).unwrap().surface.as_ref()?;
+            let SurfaceKind::ProceduralBlend(blend) = surface.kind() else {
+                return None;
+            };
+            let law = blend.definition().law.as_ref()?;
+            Some(law.evaluate(0.5, 0, true, false).unwrap()[0].x)
+        })
+        .collect();
+    assert!(!peaks.is_empty());
+    assert!(peaks.iter().all(|r| (r - 0.28).abs() < 1e-12));
+    let original = 16250.0 * PI;
+    let rounded = volume(&cone);
+    assert!(rounded > original - 40.0 * PI && rounded < original);
+}

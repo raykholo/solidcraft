@@ -523,24 +523,61 @@ impl FilletSession<'_> {
                 };
                 [section(first, true)?, section(second, false)?]
             } else {
-                // where the sides cross: the one curve from rail point to rail point
-                let found = first.global_surface_intersect(
-                    k,
-                    &first.natural_uv_domain_with_nurb(k)?,
-                    second,
-                    &second.natural_uv_domain_with_nurb(k)?,
-                    [true, true],
-                    Some(kept.tol_3d / 4.0),
-                    Some(20.0_f64.to_radians()),
-                )?;
-                let mut crossing = None;
-                for curve in &found.curves_3d {
-                    if crossing.is_some() {
-                        break;
+                // The rails identify this branch. Trace only between their roots:
+                // global SSI can return the opposite seam of a closed rim instead.
+                use crate::intersect::surface_intersector::p1::{
+                    SrfIndex, SurfaceIntersector, TsectPnt,
+                };
+                use crate::intersect::surface_intersector::p4::PointIntersectionOptions;
+                use crate::math::Point2;
+                let d1 = first.natural_uv_domain_with_nurb(k)?;
+                let d2 = second.natural_uv_domain_with_nurb(k)?;
+                let mut tracer = SurfaceIntersector::new(k, first, &d1, second, &d2, false)?;
+                // Match each endpoint independently on both section boundaries. The
+                // two parameterisations need not run in the same direction.
+                let mut roots = Vec::new();
+                for endpoint in [start, end] {
+                    let mut point = TsectPnt::new();
+                    for (surface, domain, u, index) in [
+                        (first, &d1, d1.max().x, SrfIndex::First),
+                        (second, &d2, d2.min().x, SrfIndex::Second),
+                    ] {
+                        let low = Point2::new(u, domain.min().y);
+                        let high = Point2::new(u, domain.max().y);
+                        let lo = surface.evaluate_point(k, low)?;
+                        let hi = surface.evaluate_point(k, high)?;
+                        let uv = if (lo - endpoint).length() <= (hi - endpoint).length() {
+                            low
+                        } else {
+                            high
+                        };
+                        if !surface.evaluate_point(k, uv)?.closer_than(tol, endpoint) {
+                            return Err(not_found(i, LawCornerSearch::Crossing));
+                        }
+                        *point.uv_pos_mut(index) = uv;
                     }
-                    crossing = curve_between(k, curve, start, end, tol)?;
+                    roots.push(tracer.alloc_point(point));
                 }
-                let crossing = crossing.ok_or_else(|| not_found(i, LawCornerSearch::Crossing))?;
+                let direction = end - start;
+                let found = tracer.do_point_intersection(
+                    k,
+                    &roots,
+                    &PointIntersectionOptions {
+                        extend_before_start: false,
+                        extend_after_end: false,
+                        start_direction: Some(direction),
+                        end_direction: Some(direction),
+                        approx_tol_3d: Some(kept.tol_3d / 4.0),
+                        ang_tol_rad: Some(20.0_f64.to_radians()),
+                    },
+                )?;
+                let crossing = found
+                    .curve_3d
+                    .as_ref()
+                    .map(|curve| curve_between(k, curve, start, end, tol))
+                    .transpose()?
+                    .flatten()
+                    .ok_or_else(|| not_found(i, LawCornerSearch::Crossing))?;
                 let copy = crossing.copy(k)?;
                 [crossing, copy]
             };
