@@ -422,6 +422,15 @@ enum Exact {
     Torus(Implicit),
 }
 
+fn trace7794(e: &Exact) -> &'static str {
+    match e {
+        Exact::Plane(_) => "plane",
+        Exact::Quadric(_) => "quadric",
+        Exact::Net(_) => "net",
+        Exact::Torus(_) => "torus",
+    }
+}
+
 /// `surface`'s class: its analytic label (a plane, cylinder, cone or sphere) with its NURBS
 /// form proved on that label's implicit equation ([`implicit::lies_on`], the owner's rule
 /// for an exact class at bound 0). [`net::Net::of`] supplies the other exact nets, including
@@ -2875,14 +2884,9 @@ fn net_row_piece(
     sides: &[usize],
 ) -> Result<PieceBound> {
     let (over, mid) = (moving_of(over), moving_of(mid));
-    let mut best: Option<(f64, f64)> = None;
+    let mut best = None;
     for &side in sides {
-        if let Some((upper, lower)) = net::section_row_meets(net, side, &over, &mid, dt)? {
-            best = Some(match best {
-                Some((u, l)) if u <= upper => (u, l),
-                _ => (upper, lower),
-            });
-        }
+        best = net::nearer(best, net::section_row_meets(net, side, &over, &mid, dt)?);
     }
     Ok(match best {
         Some((upper, lower)) => PieceBound::Value {
@@ -4494,6 +4498,7 @@ pub fn local_extension_reach_across(
                     None => net_moved = true,
                 }
             }
+            eprintln!("TRACE7794 edge {own_face:?} {other_face:?} {} {}", trace7794(&own), trace7794(&other));
             let (reach, apart, crosses) = match (&own, &other) {
                 (&Exact::Plane(a), &Exact::Plane(c)) => {
                     match plane_pair(a, c, tangent_sine, tolerance) {
@@ -5605,13 +5610,21 @@ fn corner(
                     })
                 }
                 (&[x], [], [m, n]) => {
+                    eprintln!("TRACE7794 corner plane-net-net {:?} shared {:?}", at.own, m.shared_rows(n, at.tolerance));
                     let meeting = net::plane_and_nets_meet(m, n, x.point, x.raw, p)?;
                     // two nets tangent along the row they share: the row crosses the plane
                     // at the corner
-                    let meeting = match (meeting, m.shared_row(n, at.tolerance)) {
-                        (Some(reach), _) => Some(reach),
-                        (None, Some([side, _])) => m.row_meets(side, x.point, x.raw, p)?,
-                        (None, None) => None,
+                    let meeting = match meeting {
+                        Some(reach) => Some(reach),
+                        None => {
+                            let mut nearest: Option<f64> = None;
+                            for side in m.shared_rows(n, at.tolerance) {
+                                if let Some(reach) = m.row_meets(side, x.point, x.raw, p)? {
+                                    nearest = Some(nearest.map_or(reach, |d| d.min(reach)));
+                                }
+                            }
+                            nearest
+                        }
                     };
                     Some(meeting.ok_or_else(refuse)?)
                 }
