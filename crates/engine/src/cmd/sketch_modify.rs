@@ -351,16 +351,7 @@ fn detach_linked(sk: &mut Sketch, ci: usize, cmd: &str) -> Result<usize> {
 
 /// Parameter of `p` on the bounded shape, ends included.
 fn on_bounded(sh: &Shape, p: Vec2) -> Option<f64> {
-    if sh.dist(p) > TOL * 10.0 {
-        return None;
-    }
-    let t = sh.param(p);
-    let (t0, t1) = sh.range();
-    let slack = match *sh {
-        Shape::Line { a, b } => TOL * 10.0 / a.dist(b).max(1e-12),
-        Shape::Round { r, .. } => TOL * 10.0 / r.max(1e-12),
-    };
-    if sh.is_full() || (t >= t0 - slack && t <= t1 + slack) { Some(t) } else { None }
+    sh.bounded_parameter(p, TOL * 10.0)
 }
 
 /// Points where other curves meet curve `ci` (crossings and end points touching it), with the
@@ -4231,23 +4222,13 @@ fn open_circle_corner(sk: &mut Sketch, p: &Value, far_end: bool, cmd: &str) -> R
     if matches!(sk.curves.get(other).map(|cv| &cv.kind), Some(CurveKind::Arc { .. })) {
         return Err(bad(cmd, "not supported yet: filleting a circle and an arc; trim the circle first"));
     }
-    if let Shape::Round { c, r, .. } = sa
-        && (sb.project(c).dist(c) - r).abs() <= TOL * 10.0
-    {
+    if sa.tangent_to(&sb, TOL * 10.0) {
         return Err(bad(cmd, "the line is tangent to the circle: there is no corner to round"));
     }
-    // The intersection routine uses supporting circles and infinite lines.
-    // Only crossings on both selected curves can become this corner.
-    let hits: Vec<_> = intersections_within(&sa, &sb, TOL * 10.0)
-        .into_iter()
-        .filter(|hit| on_bounded(&sa, *hit).is_some() && on_bounded(&sb, *hit).is_some())
-        .collect();
-    let hit = if far_end { hits.last() } else { hits.first() };
-    let Some(hit) = hit.copied() else {
+    let Some((hit, ccw)) = sa.opening_corner(&sb, far_end, p.get("at").and_then(vec2), TOL * 10.0) else {
         return Err(bad(cmd, "the circle and the other curve do not meet: there is no corner to round"));
     };
     let Some(CurveKind::Circle { c, .. }) = sk.curves.get(circle).map(|cv| cv.kind.clone()) else { return Ok(None) };
-    let ccw = p.get("at").and_then(vec2).is_none_or(|pick| (sa.param(sa.project(pick)) - sa.param(hit)).rem_euclid(TAU) <= PI);
     let start = sk.add_point(hit, None)?;
     let end = sk.add_point(hit, None)?;
     sk.release_pattern_radius(circle);
@@ -4505,9 +4486,10 @@ fn round_corner(sk: &mut Sketch, p: &Value, r: f64, opened: Option<usize>, cmd: 
                 }
                 // A newly opened circle has coincident ends: boundedness alone
                 // admits both tangent points. Cut back the end on the picked side.
-                if [(ca, &sa, ta), (cb, &sb, tb)].into_iter().any(|(ci, sh, tangent)| {
-                    opened == Some(ci) && ends(ci).is_some_and(|(a, _)| if a == q { sh.param(tangent) > PI } else { sh.param(tangent) < PI })
-                }) {
+                if [(ca, &sa, ta), (cb, &sb, tb)]
+                    .into_iter()
+                    .any(|(ci, sh, tangent)| opened == Some(ci) && ends(ci).is_some_and(|(a, _)| !sh.tangent_on_opened_side(tangent, a == q)))
+                {
                     continue;
                 }
                 let score = ta.dist(pc) + tb.dist(pc);
