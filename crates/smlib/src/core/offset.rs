@@ -51,6 +51,13 @@ fn distance_ok(x: f64) -> bool {
 /// why), and the rest as [`refused`] words them.
 #[allow(deprecated)] // solidcore-ops' bare status, until #25054 moves this reader
 fn offset_error(call: &'static str, e: solidcore_ops::Error, detail: Option<String>) -> Error {
+    eprintln!("FOLD_MATE_416 error: {e:?} display={e}");
+    let mut source = std::error::Error::source(&e);
+    while let Some(cause) = source {
+        eprintln!("FOLD_MATE_416 source: {cause:?} display={cause}");
+        source = cause.source();
+    }
+    eprintln!("FOLD_MATE_416 diagnostic: {detail:?}");
     use solidcore_ops::Error as Ops;
     if e.not_solid_test().is_some() && detail.is_none() {
         return Error::NotSolid;
