@@ -161,3 +161,45 @@ fn a_rail_of_curves_from_two_sketches_sweeps_the_same_frustum() {
     let m = measure(&s, "Frustum");
     assert!((m.volume - volume).abs() < 2e-3 * volume, "volume {} vs {volume}", m.volume);
 }
+
+/// The reported lip touches the inner wall of a rounded box. Its path and rail are
+/// concentric, so the rail preserves the 2 mm section width through the corner.
+#[test]
+fn a_railed_lip_joins_a_rounded_box_rim() {
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Rim"}));
+    // Two concentric rounded rectangles: corner centres (+/-117, +/-67),
+    // outer radius 8 and inner radius 6, giving a 2 mm wall.
+    for r in [8.0, 6.0] {
+        for (center, start, end, next) in [
+            ([117.0, 67.0], [117.0 + r, 67.0], [117.0, 67.0 + r], [-117.0, 67.0 + r]),
+            ([-117.0, 67.0], [-117.0, 67.0 + r], [-117.0 - r, 67.0], [-117.0 - r, -67.0]),
+            ([-117.0, -67.0], [-117.0 - r, -67.0], [-117.0, -67.0 - r], [117.0, -67.0 - r]),
+            ([117.0, -67.0], [117.0, -67.0 - r], [117.0 + r, -67.0], [117.0 + r, 67.0]),
+        ] {
+            run(&mut s, "sketch.arc.center_point", json!({"center": center, "start": start, "end": end}));
+            run(&mut s, "sketch.line", json!({"points": [end, next]}));
+        }
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Rim", "distance": 100, "operation": "new", "body_name": "Box"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 100, "name": "Guides"}));
+    for (r, ids) in [(4.0, ["l11", "a12", "l12"]), (6.0, ["l8", "a8", "l7"])] {
+        run(&mut s, "sketch.line", json!({"points": [[117.0 + r, -67.0], [117.0 + r, 67.0]], "ids": [ids[0]]}));
+        run(&mut s, "sketch.arc.center_point", json!({"center": [117, 67], "start": [117.0 + r, 67.0], "end": [117.0, 67.0 + r], "id": ids[1]}));
+        run(&mut s, "sketch.line", json!({"points": [[117.0, 67.0 + r], [-117.0, 67.0 + r]], "ids": [ids[2]]}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Lip"}));
+    run(&mut s, "sketch.line", json!({"points": [[123, -100], [121, -100], [121, -90], [123, -90], [123, -100]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let before = measure(&s, "Box").volume;
+    run(
+        &mut s,
+        "solid.sweep",
+        json!({"sketch": "Lip", "profiles": [0], "exact_regions": true, "operation": "join", "targets": ["Box"], "path_sketch": "Guides", "path": ["l11", "a12", "l12"], "rails": [{"sketch": "Guides", "curves": ["l8", "a8", "l7"]}]}),
+    );
+    let after = measure(&s, "Box");
+    assert_eq!(after.shells, 1, "the lip joins the existing wall");
+    assert!(after.volume > before, "the inward lip adds material");
+}
