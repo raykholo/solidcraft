@@ -1,0 +1,8 @@
+solidcore-kernel boolean
+solidcore-kernel validation
+solidcore-ops tangent_rollover
+solidcore-ops shell
+solidcore fillet
+solidcore boolean
+solidcraft-engine check
+solidcraft-engine boolean
