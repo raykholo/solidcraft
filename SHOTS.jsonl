@@ -1,0 +1,17 @@
+{"method": "ui.home", "params": {"open": false}}
+{"method": "engine.execute", "params": {"command": "plugin.install", "params": {"path": "@FILES@/joinery-before.zip"}}}
+{"sleep": 2}
+{"method": "ui.click", "params": {"x": 1245, "y": 716}}
+{"sleep": 3}
+{"method": "ui.set", "params": {"tab": "MODEL", "dark": false}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/before-light.png"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/before-dark.png"}}
+{"method": "engine.execute", "params": {"command": "plugin.install", "params": {"path": "@FILES@/joinery.zip", "replace": true}}}
+{"sleep": 3}
+{"method": "ui.set", "params": {"tab": "Joinery \u00b7 joinery", "dark": false}}
+{"sleep": 1}
+{"dump": "ui.handles", "params": {"prefix": "tab"}, "to": "@SHOTS@/handles.json"}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/after-light.png"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/after-dark.png"}}
