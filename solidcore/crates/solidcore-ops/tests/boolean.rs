@@ -15112,13 +15112,54 @@ fn a_small_circular_blind_cut_near_a_spline_edge_preserves_the_body() {
     )
     .unwrap();
     let pad = round_tripped(&pad);
-    let before = volume(&pad);
-    let tool = round_tripped(&rod([1.85499, 0.0, 0.0], 0.145, 1.0));
-    let pocket = boolean(pad, tool, BooleanOp::Subtract).unwrap().unwrap();
-    assert!(pocket.is_manifold_solid().unwrap());
-    assert!(pocket.check(CheckLevel::All).unwrap().is_valid());
-    let removed = before - volume(&pocket);
-    // The cut overlaps the pad and can remove at most its cylinder's volume.
-    assert!(removed > 0.0);
-    assert!(removed <= PI * 0.145 * 0.145 + 1e-7);
+    let pad_report = pad.check(CheckLevel::All).unwrap();
+    eprintln!("DIAG19253 pad: {}", pad_report.text);
+    let mut failures = Vec::new();
+    for x in [1.85499, 1.85498] {
+        // The shared rod helper rotates the seam; the issue's sketch uses +X.
+        // Keep both constructions to distinguish seam placement from cut position.
+        for angle in [0.0, 0.6131] {
+            let (s, c) = det::sin_cos(angle);
+            let circle = [Curve::Arc {
+                center: [x, 0.0, 1.0],
+                axis: [0.0, 0.0, 1.0],
+                reference: [c, s, 0.0],
+                radius: 0.145,
+                start: 0.0,
+                end: TAU,
+            }];
+            let tool = extrude(
+                &circle,
+                [0.0, 0.0, -1.0],
+                1.0,
+                0.0,
+                DraftCorner::Curvature,
+                true,
+            )
+            .unwrap();
+            let tool = round_tripped(&tool);
+            let tool_report = tool.check(CheckLevel::All).unwrap();
+            eprintln!("DIAG19253 x={x} angle={angle} tool: {}", tool_report.text);
+            let operand = round_tripped(&pad);
+            let before = volume(&operand);
+            match boolean(operand, tool, BooleanOp::Subtract) {
+                Ok(Some(pocket)) => {
+                    let report = pocket.check(CheckLevel::All).unwrap();
+                    eprintln!("DIAG19253 x={x} angle={angle} result: {}", report.text);
+                    if !report.is_valid() || !pocket.is_manifold_solid().unwrap() {
+                        failures.push(format!("x={x} angle={angle}: {}", report.text));
+                    }
+                    let removed = before - volume(&pocket);
+                    eprintln!("DIAG19253 x={x} angle={angle} removed={removed}");
+                    // The cut overlaps the pad and removes at most its cylinder volume.
+                    if !(removed > 0.0 && removed <= PI * 0.145 * 0.145 + 1e-7) {
+                        failures.push(format!("x={x} angle={angle}: removed={removed}"));
+                    }
+                }
+                Ok(None) => failures.push(format!("x={x} angle={angle}: empty result")),
+                Err(error) => failures.push(format!("x={x} angle={angle}: {error:?}")),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
