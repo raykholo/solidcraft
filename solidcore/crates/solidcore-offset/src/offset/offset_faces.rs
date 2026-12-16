@@ -2517,7 +2517,6 @@ impl OffsetFacesExecutive {
     fn move_by(&mut self, k: &mut Kernel, b: &mut Brep, distance: f64, tol: f64) -> Result<()> {
         let moved = marked_moved(b)?;
         let make = OffsetGeometryCreation::new(distance.abs(), tol);
-        let mut thread_why: Option<&'static str> = None;
         if self.try_prepared_screw_offset(k, b, &moved, distance, tol)? {
             return Ok(());
         }
@@ -2530,24 +2529,7 @@ impl OffsetFacesExecutive {
         }
         let targets: Vec<Surface> = surfaces.clone();
         // The local operation takes the surfaces over, also when it fails.
-        if let Err(e) = local_operation_simple(k, b, &faces, surfaces) {
-            // A thread flank has no ordinary reach bound beside another flank, so that
-            // refusal is the exact thread offset's reason, with the face it names.
-            let named = match e.offset_failure() {
-                Some(OffsetFailure::ReachUncertified { face }) => Some(face.index()),
-                _ => None,
-            };
-            return Err(match (thread_why, named) {
-                (Some(why), Some(face)) => {
-                    let text = format!(
-                        "how far the surfaces beside face {face} extend to meet it has no \
-                         certified bound, and the exact thread offset did not apply: {why}"
-                    );
-                    self.refuse_after(OffsetFacesRefusal::Unsupported, &text, None, Some(e))
-                }
-                _ => e,
-            });
-        }
+        local_operation_simple(k, b, &faces, surfaces)?;
 
         self.join_across_closed_walls(k, b, &targets, tol)
     }
