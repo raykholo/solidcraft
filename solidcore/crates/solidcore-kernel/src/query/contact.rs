@@ -537,6 +537,9 @@ fn bracket(
             heap.push(pair);
             continue;
         }
+        if made < 100 || made >= limit {
+            eprintln!("CONTACT_TRACE made={made} lower={} upper={upper} a_box={:?} b_box={:?} slacks={:?} a_uv={:?} b_uv={:?} witness={witness:?}", pair.lower, pair.a.1.widened_box()?, pair.b.1.widened_box()?, (fa.slack, fb.slack), pair.a.1.uv, pair.b.1.uv);
+        }
         let lower = pair.lower.min(upper);
         if stop(lower, upper) {
             return Ok((lower, upper, witness, true));
