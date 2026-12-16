@@ -1370,17 +1370,28 @@ fn fillet_preview_retries_certified_after_unretried_fast_refusal() {
 #[test]
 fn issue31451_equal_radius_top_loop_far_from_origin_commands() {
     let mut s = Session::default();
-    run(&mut s, "solid.box", json!({"length": 60.0, "width": 40.0, "height": 25.0, "corner": [100000.0, -200000.0, 50000.0], "operation": "new", "body_name": "A"}));
-    run(&mut s, "solid.fillet", json!({"edges": [[100000.0, -200000.0, 50012.5], [100060.0, -200000.0, 50012.5], [100000.0, -199960.0, 50012.5], [100060.0, -199960.0, 50012.5]], "radius": 5.0, "body": "A"}));
-    run(&mut s, "solid.fillet", json!({"edges": [[100030.0, -200000.0, 50025.0], [100030.0, -199960.0, 50025.0], [100000.0, -199980.0, 50025.0], [100060.0, -199980.0, 50025.0], [100001.46446609407, -199998.53553390593, 50025.0], [100001.46446609407, -199961.46446609407, 50025.0], [100058.53553390593, -199998.53553390593, 50025.0], [100058.53553390593, -199961.46446609407, 50025.0]], "radius": 5, "body": "A"}));
+    run(
+        &mut s,
+        "solid.box",
+        json!({"length": 60.0, "width": 40.0, "height": 25.0, "corner": [100000.0, -200000.0, 50000.0], "operation": "new", "body_name": "A"}),
+    );
+    run(
+        &mut s,
+        "solid.fillet",
+        json!({"edges": [[100000.0, -200000.0, 50012.5], [100060.0, -200000.0, 50012.5], [100000.0, -199960.0, 50012.5], [100060.0, -199960.0, 50012.5]], "radius": 5.0, "body": "A"}),
+    );
+    run(
+        &mut s,
+        "solid.fillet",
+        json!({"edges": [[100030.0, -200000.0, 50025.0], [100030.0, -199960.0, 50025.0], [100000.0, -199980.0, 50025.0], [100060.0, -199980.0, 50025.0], [100001.46446609407, -199998.53553390593, 50025.0], [100001.46446609407, -199961.46446609407, 50025.0], [100058.53553390593, -199998.53553390593, 50025.0], [100058.53553390593, -199961.46446609407, 50025.0]], "radius": 5, "body": "A"}),
+    );
     // Four upright quarter-discs, the straight top bands, and the four corner patches.
     let r = 5.0_f64;
     let pi = std::f64::consts::PI;
-    let expected = 60000.0
-        - 100.0 * (1.0 - pi / 4.0) * r * r
-        - (1.0 - pi / 4.0) * r * r * (200.0 - 8.0 * r)
-        - pi * r * r * r / 3.0;
+    let expected = 60000.0 - 100.0 * (1.0 - pi / 4.0) * r * r - (1.0 - pi / 4.0) * r * r * (200.0 - 8.0 * r) - pi * r * r * r / 3.0;
     let actual = valid_volume(&mut s, "A");
-    assert!((actual - expected).abs() <= 1e-8 * expected,
-        "volume {actual:.12} != expected {expected:.12}");
+    assert!(
+        (actual - expected).abs() <= 1e-8 * expected,
+        "volume {actual:.12} != expected {expected:.12}"
+    );
 }

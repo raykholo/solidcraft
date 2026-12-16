@@ -757,7 +757,6 @@ mod imp {
                 _ => &[],
             };
             let edge_ids = smlib_edges_for_blend(edges, order.as_ref());
-            eprintln!("#31451 adapter what={what} edges={edges:?} imported_edges={edge_ids:?}");
             let tagged = sb.tagged(0).map_err(|e| failed(what, "tag", e))?;
             // The body's own SMLib form passed its whole check (its feature's end check, kept with
             // its record): the blend takes it as checked rather than checking it again. Only a

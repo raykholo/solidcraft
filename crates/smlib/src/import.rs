@@ -53,9 +53,6 @@ pub struct Arrays {
     /// face, so the body built from them takes these faces' sides by turning them over
     /// ([`crate::Brep::from_record`]).
     pub backward: Vec<u32>,
-    /// Preserve certified cylindrical labels on plain or rounded shafts and retained screw
-    /// walls so later cuts and offsets use their written axes and radii.
-    pub(crate) preserve_thread_cylinders: bool,
 }
 
 impl Arrays {
@@ -192,7 +189,6 @@ fn is_round_shaft(body: &b::Brep) -> bool {
 fn laid_out(brep: &b::Brep, trusted: bool, analytic: bool, bare: &HashSet<(u32, u32, u32)>, joined: &[(u32, u32)]) -> R<Arrays> {
     let mut a = Arrays {
         backward: solidcore_ops::backward_sheet_faces(brep),
-        preserve_thread_cylinders: brep.faces.iter().any(|face| matches!(face.surface, b::Surface::Sweep { .. })),
         ..Arrays::default()
     };
 
@@ -895,8 +891,7 @@ impl crate::Brep {
         if !is_round_shaft(brep) {
             return Ok(None);
         }
-        let r = arrays(brep, trusted).map_err(crate::Error::Record).and_then(|mut a| {
-            a.preserve_thread_cylinders = true;
+        let r = arrays(brep, trusted).map_err(crate::Error::Record).and_then(|a| {
             Self::from_arrays(&a).and_then(|body| body.adopt_unchecked(brep, unchecked)).and_then(|body| body.sided(&a))
         });
         crate::trace::imported(&r, brep, trusted, false);

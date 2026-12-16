@@ -26755,5 +26755,10 @@ fn equal_radius_top_loop_far_from_origin_after_record_round_trip_builds() {
         );
     };
 
-    build_and_check("record-round-trip-229m", [100000.0, -200000.0, 50000.0], false, 5.0);
+    build_and_check(
+        "record-round-trip-229m",
+        [100000.0, -200000.0, 50000.0],
+        false,
+        5.0,
+    );
 }

@@ -2183,7 +2183,8 @@ fn cylinder_parameters(f: &In<'_>, j: usize) -> Result<(Axis2Placement, f64)> {
 
 /// Keep a written cylinder's axis and radius when the kernel proves them on its NURBS form.
 /// Fitting the circle again moves its centre and radius by rounding, which separates the
-/// cylinders of one thread into different axes and radius groups.
+/// cylinders of one thread into different axes and radius groups. It also turns an equal-radius
+/// fillet's point rail into a tiny circle, causing a false room-limit refusal (#31451).
 fn cylinder_on_written_form(k: &Kernel, f: &In<'_>, j: usize, form: &BSplineSurface) -> Result<Option<Surface>> {
     let Ok((placement, radius)) = cylinder_parameters(f, j) else { return Ok(None) };
     let label = match Cone::create_canonical_cylinder_from_written_frame(k, &placement, radius) {
@@ -2496,8 +2497,7 @@ fn flat_to_brep_data(k: &Kernel, f: &In<'_>, s: &Shape) -> Result<BrepData> {
             let j_torus = i_torus;
             i_torus += usize::from(ty == SURFACE_TORUS_I);
             let nurbs = bspline_surface_3d(f, &mut nurbs_cursor)?;
-            let written =
-                if ty == SURFACE_CYLINDER_I && f.0.preserve_thread_cylinders { cylinder_on_written_form(k, f, j_cyl, &nurbs)? } else { None };
+            let written = if ty == SURFACE_CYLINDER_I { cylinder_on_written_form(k, f, j_cyl, &nurbs)? } else { None };
             let found = match written {
                 Some(cylinder) => Some(cylinder),
                 None => analytic_of_nurbs(k, &nurbs, ty, xsect)?,

@@ -323,8 +323,7 @@ fn a_full_circle_keeps_its_axis_and_radius_in_the_adapter() {
     let body = crate::Brep::extrude(&profile, axis, 60.0, 0.0, crate::sweeps::DraftCorner::default(), true).unwrap();
     let (built, _) = body.to_native_ordered().unwrap();
     let import_thread_cylinders = |record: &Record| {
-        let mut arrays = super::arrays(record, true).unwrap();
-        arrays.preserve_thread_cylinders = true;
+        let arrays = super::arrays(record, true).unwrap();
         crate::Brep::from_arrays(&arrays).unwrap().to_native_ordered().unwrap().0
     };
     let reopened = import_thread_cylinders(&built);
