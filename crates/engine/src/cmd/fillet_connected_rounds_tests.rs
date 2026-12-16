@@ -1435,3 +1435,25 @@ fn projected_edge_picks_keep_two_body_cursor_ghost_window() {
         assert_eq!(picks.points[1], Vec3::new(100.8, -100.0, 50.0));
     }
 }
+
+/// The outline has seven straight sides and one arc: eight walls plus two caps.
+/// Blending one bottom edge keeps those ten faces and adds one blend face;
+/// the arc merely trims its end, so both sizes must have eleven faces.
+#[test]
+fn fillet_and_chamfer_end_on_a_side_that_turns_back() {
+    for command in ["solid.fillet", "solid.chamfer"] {
+        for size in [2.0, 3.0] {
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"plane":"XY"}));
+            run(&mut s, "sketch.line", json!({"points":[[0,0],[35,0],[35,10],[20,10],[20,5],[10,5],[10,10],[0,10]]}));
+            run(&mut s, "sketch.arc.three_point", json!({"start":[0,10],"through":[-7.5,5],"end":[0,0]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"distance":25,"body_name":"Block"}));
+            let mut params = json!({"edges":[[17.5,0,0]]});
+            params[if command == "solid.fillet" { "radius" } else { "distance" }] = json!(size);
+            run(&mut s, command, params);
+            let _ = volume(&mut s);
+            assert_eq!(s.model.state().body("Block").unwrap().body.face_count(), 11, "{command} at {size} mm");
+        }
+    }
+}

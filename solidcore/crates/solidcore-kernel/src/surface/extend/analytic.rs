@@ -509,6 +509,9 @@ fn extended_on(
             *done = SideExtension::Unchanged;
             continue;
         };
+        if capped {
+            eprintln!("TURNBACK_33590 needed={distance} quarter_limit={across:?} side={side:?}");
+        }
         cur = grown;
         extension = extension.max(bound);
         *done = if capped {
