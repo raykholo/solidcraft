@@ -1314,13 +1314,26 @@ mod tests {
         assert!((radii[1] - 8.0).abs() < 1e-9);
         crate::topology::integrity::check(&body).unwrap();
         assert!(is_manifold_solid(&body).unwrap());
-        // Command-level volume recorded on main before this change.
-        let before = 13559.622805255469;
+        // The prism: the 50 by 20 rectangle, and below y = 0 the strip of height h = 4 sqrt(3) up to
+        // the arc about (38, 0), whose area is 20 h - (6 h - 32 pi / 3); all 12 high.
+        let h = 48.0_f64.sqrt();
+        let prism = 12.0 * (1000.0 + 14.0 * h + 32.0 * std::f64::consts::PI / 3.0);
+        // The round takes 1 - cos t off the height at y = 1 - sin t, from x = 0 to the wall carried
+        // on past the edge, x = 38 - sqrt(64 - y^2). Simpson's rule over t, good to 1e-9 here.
+        let taken = |t: f64| {
+            let y = 1.0 - t.sin();
+            (38.0 - (64.0 - y * y).sqrt()) * (1.0 - t.cos()) * t.cos()
+        };
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let step = quarter / 256.0;
+        let inner: f64 = (1..256)
+            .map(|i| if i % 2 == 1 { 4.0 } else { 2.0 } * taken(f64::from(i) * step))
+            .sum();
+        let round = step / 3.0 * (taken(0.0) + taken(quarter) + inner);
+        let expected = prism - round;
+        // A round that stopped square at the edge's end would take 0.0011 less.
         let after = volume(&k, &mut body);
-        assert!(
-            (after - before).abs() <= 1e-6 * before,
-            "{after} vs {before}"
-        );
+        assert!((after - expected).abs() < 1e-6, "{after} vs {expected}");
     }
 
     fn volume(k: &Kernel, body: &mut Brep) -> f64 {
