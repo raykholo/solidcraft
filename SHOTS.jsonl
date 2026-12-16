@@ -1,0 +1,21 @@
+{"sleep": 3}
+{"method": "ui.home", "params": {"open": false}}
+{"click_match": "toast:usage"}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "S"}}}
+{"method": "engine.execute", "params": {"command": "sketch.options", "params": {"sketch_3d": true}}}
+{"method": "engine.execute", "params": {"command": "sketch.line3d", "params": {"points": [[0, 5, 3], [8, 6, 7]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line", "params": {"points": [[0, 20], [15, 25]]}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 3}
+{"dump": "engine.execute", "params": {"command": "sketch.inspect", "params": {}}, "to": "@SHOTS@/sketch.json"}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/1-plain.png"}}
+{"method": "engine.execute", "params": {"command": "sketch.constraint.perpendicular", "params": {"a": "w1", "b": "l1"}}}
+{"sleep": 2}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 2}
+{"method": "ui.move", "params": {"x": 800, "y": 740}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-marker.png"}}
+{"dump": "engine.execute", "params": {"command": "sketch.inspect", "params": {}}, "to": "@SHOTS@/sketch-after.json"}
+{"dump": "ui.handles", "params": {}, "to": "@SHOTS@/handles.json"}
