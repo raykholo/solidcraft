@@ -15174,3 +15174,80 @@ fn a_wedge_a_hair_steep_is_cut_or_empty_never_refused() {
         }
     }
 }
+
+/// #19257: the issue's eight fixed cubic Beziers, padded 1 mm, less a
+/// radius-0.24 pocket from z=0 to z=0.5. The two crossings lie on the first
+/// cubic. Green's theorem gives the outline area and the lens outside it;
+/// the removed volume is (pi r^2 - lens) / 2.
+#[test]
+#[allow(clippy::disallowed_methods)] // independent analytic volume derivation
+fn spline_corner_blind_pocket_at_twenty_nanometres_clearance() {
+    all_fixes();
+    let points = [
+        [500.0, 0.0],
+        [462.7794889339035, 34.96334405876282],
+        [422.5936990212232, 60.30711524422364],
+        [379.0, 75.7],
+        [263.1594932058932, 116.6031491056613],
+        [123.25533885366453, 87.24191723514902],
+        [1.4210854715202004e-14, 90.0],
+        [-123.2553388536645, 92.758082764851],
+        [-229.86186220876485, 127.63548016506525],
+        [-379.0, 75.7],
+        [-435.12443584188094, 56.155371324793414],
+        [-497.27222603550126, 24.316247582745884],
+        [-500.00000000000006, 3.552713678800501e-15],
+        [-503.500996826363, -31.209002917472993],
+        [-409.12075863218587, -50.02574383118467],
+        [-329.0, -65.69999999999999],
+        [-183.80622657625142, -94.10467860780511],
+        [-85.44087844042252, -112.18937243250109],
+        [1.4210854715202004e-14, -110.0],
+        [85.44087844042255, -107.8106275674989],
+        [157.95728718543873, -85.34718887780073],
+        [328.99999999999994, -65.70000000000002],
+        [423.38470800820323, -54.85829762695761],
+        [547.7711470282894, -44.87415679665991],
+        [500.0, 0.0],
+    ];
+    let pieces: Vec<[Vec2; 4]> = (0..8)
+        .map(|i| std::array::from_fn(|j| {
+            let p = points[3 * i + j];
+            Vec2 { x: p[0], y: p[1] }
+        }))
+        .collect();
+    let outline: Vec<Curve> = pieces.iter().map(|b| Curve::Nurbs {
+        degree: 3,
+        points: b.iter().map(|p| [p.x, p.y, 0.0, 1.0]).collect(),
+        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+    }).collect();
+    let area = bezier_loop_area(&pieces);
+    for gap in [0.00002, 0.001] {
+        let r = 0.24;
+        let cx = 500.0 - r - gap;
+        let b = &pieces[0];
+        let roots = bezier_circle_crossings(b, [cx, 0.0], r);
+        assert_eq!(roots.len(), 2, "gap {gap}: {roots:?}");
+        let angle = |t| {
+            let (p, _) = bezier_at(b, t);
+            det::atan2(p[1], p[0] - cx)
+        };
+        let (a, z) = (angle(roots[0]), angle(roots[1]));
+        let arc = 0.5 * (r * r * (a - z)
+            + r * cx * (det::sin(a) - det::sin(z)));
+        let lens = (bezier_green(b, roots[0], roots[1]) + arc).abs();
+        let want = area - 0.5 * (PI * r * r - lens);
+        let part = extrude(&outline, [0.0, 0.0, 1.0], 1.0, 0.0,
+            DraftCorner::Curvature, true).unwrap();
+        let tool = cylinder_with_seam([cx, 0.0, 0.0], r, 0.5, 0.6131_f64.to_degrees());
+        let cut = boolean(part, tool, BooleanOp::Subtract)
+            .unwrap_or_else(|e| panic!("gap {gap}: {e}" )).unwrap();
+        let check = cut.check(CheckLevel::All).unwrap();
+        assert!(check.is_valid(), "gap {gap}: {}", check.text);
+        assert!(cut.is_manifold_solid().unwrap(), "gap {gap}");
+        assert_eq!(cut.solid_count().unwrap(), 1);
+        let got = cut.volume(1e-11).unwrap();
+        // 1e-6 mm^3 bounds integration/Boolean rounding at the 500 mm scale.
+        assert!((got - want).abs() < 1e-6, "gap {gap}: {got} vs {want}");
+    }
+}
