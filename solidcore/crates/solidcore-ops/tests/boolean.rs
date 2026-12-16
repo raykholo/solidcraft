@@ -15174,3 +15174,72 @@ fn a_wedge_a_hair_steep_is_cut_or_empty_never_refused() {
         }
     }
 }
+
+/// Analytic control for #11320, constructed from the independent solidcraft fixture.
+/// This separates noise introduced before the kernel from a sweep/boolean defect.
+#[test]
+fn revolve_block_and_rod_all_three_booleans() {
+    all_fixes();
+    let block = make_box([-12.0, -12.0, 0.0], [40.0, 24.0, 24.0]).unwrap();
+    let rod_profile = [Curve::Arc {
+        center: [-12.0, 0.0, 24.2],
+        axis: [1.0, 0.0, 0.0],
+        reference: [0.0, 1.0, 0.0],
+        radius: 12.0,
+        start: 0.0,
+        end: TAU,
+    }];
+    let rod = extrude(
+        &rod_profile,
+        [1.0, 0.0, 0.0],
+        40.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let body = boolean(block, rod, BooleanOp::Union).unwrap().unwrap();
+    let points = [
+        [16.0, -24.0, 24.0],
+        [16.0, -30.365903, 24.0],
+        [34.676306, -30.365903, 24.0],
+        [34.676306, -12.0, 24.0],
+        [28.0, -12.0, 24.0],
+    ];
+    let mut profile: Vec<_> = points
+        .windows(2)
+        .map(|p| Curve::Line { start: p[0], end: p[1] })
+        .collect();
+    profile.push(Curve::Arc {
+        center: [28.0, -24.0, 24.0],
+        axis: [0.0, 0.0, 1.0],
+        reference: [1.0, 0.0, 0.0],
+        radius: 12.0,
+        start: PI / 2.0,
+        end: PI,
+    });
+    let tool = revolve(&profile, [0.0, 0.0, 24.0], [1.0, 0.0, 0.0], PI, true).unwrap();
+    // Body: rectangle plus the disc segment above z=24. Tool: Pappus' theorem.
+    // Intersection: polar integral in fixtures/solidcraft/11320-*.json, error <4e-12.
+    let d: f64 = 0.2;
+    let body_volume = 40.0
+        * (24.0 * 24.0 + PI * 144.0 / 2.0 + d * (144.0 - d * d).sqrt()
+            + 144.0 * (d / 12.0).asin());
+    let tool_volume = 21401.287697557;
+    let intersection = 3293.320340384;
+    for (op, expected) in [
+        (BooleanOp::Subtract, body_volume - intersection),
+        (BooleanOp::Union, body_volume + tool_volume - intersection),
+        (BooleanOp::Intersect, intersection),
+    ] {
+        let result = boolean(body.copy().unwrap(), tool.copy().unwrap(), op)
+            .unwrap()
+            .unwrap();
+        let check = result.check(CheckLevel::All).unwrap();
+        assert!(check.is_valid(), "{op:?}: {}", check.text);
+        assert!(result.is_manifold_solid().unwrap(), "{op:?}");
+        assert_eq!(result.to_record().unwrap().0.shells.len(), 1);
+        let measured = volume(&result);
+        assert!((measured - expected).abs() < 0.01, "{op:?}: {measured} != {expected}");
+    }
+}
