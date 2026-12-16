@@ -67,6 +67,50 @@ fn need<T>(value: Option<T>, reason: &'static str) -> Result<T> {
     value.ok_or_else(|| invalid(reason))
 }
 
+/// Continue a turned-back end on its exact circular support, using the open
+/// part of the turn locally without changing the shared WR-532 budget.
+fn extend_turned_back_end(
+    k: &Kernel,
+    surface: &Surface,
+    sides: &[BoxSide],
+    how: crate::surface::extend::Continuity,
+    distance: f64,
+) -> Result<Surface> {
+    let analytic = surface.copy_and_add_analytics(k)?;
+    let SurfaceKind::Cone(cone) = analytic.kind() else {
+        return Ok(surface.extended_sides(k, sides, how, distance)?.surface);
+    };
+    let angular: Vec<_> = sides
+        .iter()
+        .copied()
+        .filter(|&side| crate::surface::extend::round_the_axis(&analytic, side) == Some(true))
+        .collect();
+    let step = analytic.step_uv_domain();
+    let open = (360.0 - step.u_interval().length()).max(0.0);
+    let radius = cone.radius(0.5 * (step.min().y + step.max().y));
+    // Share the available turn between the requested angular sides. At the
+    // limit they meet once, forming a closed support, never overlapping it.
+    let count = angular.len();
+    let reach = if count > 0 {
+        distance.min(radius * open.to_radians() / count as f64)
+    } else {
+        0.0
+    };
+    let mut grown = analytic;
+    if reach > 0.0 {
+        for side in angular {
+            let domain = grown.natural_uv_domain_with_nurb(k)?;
+            grown = grown.continued(k, &domain, side, reach)?;
+        }
+    }
+    let generator: Vec<_> = sides
+        .iter()
+        .copied()
+        .filter(|&side| crate::surface::extend::round_the_axis(&grown, side) != Some(true))
+        .collect();
+    Ok(grown.extended_sides(k, &generator, how, distance)?.surface)
+}
+
 /// A tangent end's rail can cross a natural boundary beyond the seam's trim.
 /// Continue parallel to that boundary, on which the rib starts.
 fn tangent_end_extension_sides(
@@ -1820,9 +1864,13 @@ impl FilletCorner {
                     Some(edge) => tangent_end_extension_sides(k, target, surface, face, edge)?,
                     _ => &BoxSide::ALL,
                 };
-                surface
-                    .extended_sides(k, extension_sides, extension, ext_dist)?
-                    .surface
+                if has_turned_back {
+                    extend_turned_back_end(k, surface, extension_sides, extension, ext_dist)?
+                } else {
+                    surface
+                        .extended_sides(k, extension_sides, extension, ext_dist)?
+                        .surface
+                }
             };
             // Copy pNewSurface, when possible as an analytic surface
             let new_extend_surface = new_surface.copy_and_add_analytics(k)?;
