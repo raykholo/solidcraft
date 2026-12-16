@@ -281,14 +281,30 @@ fn railed_stations(pts: &[Vec3], tangents: &[Vec3], mitre: &[Option<(Vec3, f64)>
     // At each station: the anchor the profile moves with, and the vector across that turns and
     // sizes it (to the rail, or from the first rail to the second).
     let mut across = Vec::with_capacity(pts.len());
-    for (i, (p, t)) in pts.iter().zip(tangents).enumerate() {
+    for (p, t) in pts.iter().zip(tangents) {
         let mut hits = Vec::with_capacity(rails.len());
         for (rail, cursor) in rails.iter().zip(cursors.iter_mut()) {
             let Some((q, at)) = rail_crossing(rail, *p, *t, *cursor, tol) else {
-                let done = 100.0 * i as f64 / pts.len().saturating_sub(1).max(1) as f64;
-                return Err(KernelError::Invalid(format!(
-                    "a guide rail does not reach the path's plane {done:.0}% of the way along it: the rail has to run the whole length of the path"
-                )));
+                // Endpoints retain the drawn geometry; the station index says nothing
+                // about the missing length. On a straight path, projection onto its
+                // direction removes the rail's lateral offset and is the exact shortfall.
+                let shortfall = pts.last().zip(rail.last()).zip(tangents.last()).and_then(|((end, rail_end), direction)| {
+                    tangents
+                        .iter()
+                        .all(|t| t.dist(*direction) <= 1e-12)
+                        .then(|| cad_geom::vector::dot((*end - *rail_end).into(), (*direction).into()))
+                });
+                let message = if let Some(mm) = shortfall.filter(|mm| mm.is_finite() && *mm > 0.0) {
+                    // Six significant digits keep small refused gaps non-zero, including
+                    // gaps below a micrometre; the three-decimal example stays 0.001.
+                    let decimals = (5.0 - mm.det_log10().floor()).clamp(0.0, 320.0) as usize;
+                    let distance = format!("{mm:.decimals$}");
+                    let distance = if distance.contains('.') { distance.trim_end_matches('0').trim_end_matches('.') } else { &distance };
+                    format!("a guide rail stops {distance} mm short of the path's end; extend it to reach the end (the rail has to run the whole length of the path)")
+                } else {
+                    "a guide rail does not reach a path plane; the rail has to run the whole length of the path".into()
+                };
+                return Err(KernelError::Invalid(message));
             };
             *cursor = at;
             hits.push(q);

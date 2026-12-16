@@ -1,0 +1,6 @@
+{
+  "en": {
+    "diagnostic.sweep_rail_path_plane": "a guide rail does not reach a path plane; the rail has to run the whole length of the path",
+    "diagnostic.sweep_rail_shortfall": "a guide rail stops {distance} mm short of the path's end; extend it to reach the end (the rail has to run the whole length of the path)"
+  }
+}

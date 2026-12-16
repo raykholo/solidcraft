@@ -161,3 +161,35 @@ fn a_rail_of_curves_from_two_sketches_sweeps_the_same_frustum() {
     let m = measure(&s, "Frustum");
     assert!((m.volume - volume).abs() < 2e-3 * volume, "volume {} vs {volume}", m.volume);
 }
+
+/// Along the X-axis the rail's lateral offset does not contribute to the gap:
+/// 100 - E is 5 or 0.001 mm. Six significant digits round binary subtraction
+/// error (below 2e-14 mm here) away without rounding either refusal to zero.
+#[test]
+fn a_short_sweep_rail_names_the_endpoint_gap_in_mm() {
+    for (end, gap) in [(95.0, Some("5")), (99.999, Some("0.001")), (100.0, None)] {
+        let mut s = crate::session();
+        run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "Section"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-5, -5], "p1": [5, 5]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Spine"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [100, 0]], "ids": ["axis"]}));
+        let rail = run(&mut s, "sketch.spline.control_point", json!({"points": [[0, 5], [30, 8], [70, 8], [end, 5]]}))["curves"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        run(&mut s, "sketch.finish", json!({}));
+        let result = s.execute(
+            "solid.sweep",
+            &json!({"sketch": "Section", "path_sketch": "Spine", "path": ["axis"], "rails": [{"curves": [rail]}], "operation": "new", "body_name": "Guided"}),
+        );
+        if let Some(gap) = gap {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(&format!("stops {gap} mm short of the path's end")), "{error}");
+            assert!(!error.contains('%'), "{error}");
+        } else {
+            result.unwrap();
+            assert!(s.world_state().unwrap().body("Guided").is_some());
+        }
+    }
+}

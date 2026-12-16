@@ -228,6 +228,20 @@ fn translated_detail(locale: Locale, text: &str, id: &str) -> Option<String> {
     Some(format!("{before}{}{after}", locale.text(id)))
 }
 
+/// Keep the numeric shortfall verbatim in both command and timeline diagnostics.
+fn sweep_rail_hint(locale: Locale, text: &str) -> Option<String> {
+    const PREFIX: &str = "a guide rail stops ";
+    const SUFFIX: &str = " mm short of the path's end; extend it to reach the end (the rail has to run the whole length of the path)";
+    if let Some((before, rest)) = text.split_once(PREFIX)
+        && let Some((distance, after)) = rest.split_once(SUFFIX)
+        && distance.parse::<f64>().is_ok_and(|mm| mm.is_finite() && mm > 0.0)
+    {
+        let message = locale.format("diagnostic.sweep_rail_shortfall", &[("distance", distance)]);
+        return Some(format!("{before}{message}{after}"));
+    }
+    translated_detail(locale, text, "diagnostic.sweep_rail_path_plane")
+}
+
 /// A revolve can report the same axis hint in a command error or a timeline diagnostic.
 fn revolve_axis_hint(locale: Locale, text: &str) -> Option<String> {
     if !text.ends_with('?') {
@@ -601,6 +615,9 @@ impl LocaleNames for Locale {
         if let Some(before) = text.strip_suffix(solidcraft_engine::doc::WHOLE_PROFILE_TOO_MANY_CURVES) {
             return format!("{before}{}", tr!(self, "diagnostic.whole_profile_too_many_curves"));
         }
+        if let Some(message) = sweep_rail_hint(self, text) {
+            return message;
+        }
         if let Some(message) = delete_face_grew(self, text) {
             return message;
         }
@@ -684,7 +701,10 @@ pub fn tr_engine_error(error: &str) -> String {
     // `EngineError::BadParams` carries `invalid parameters for `<command>`: ` in front.
     let text = error.strip_prefix("invalid parameters for `").and_then(|rest| rest.split_once("`: ")).map_or(error, |(_, text)| text);
     let locale = solidcraft_ui_text::locale();
-    if let Some(message) = revolve_axis_hint(locale, text).or_else(|| translated_detail(locale, text, "diagnostic.blend_open_rim")) {
+    if let Some(message) = sweep_rail_hint(locale, text)
+        .or_else(|| revolve_axis_hint(locale, text))
+        .or_else(|| translated_detail(locale, text, "diagnostic.blend_open_rim"))
+    {
         return message;
     }
     for (english, id) in [
@@ -864,6 +884,22 @@ mod tests {
         assert_eq!(super::tr_engine_error(&message), expected);
         assert_eq!(super::tr_engine_error(&format!("invalid parameters for `component.delete`: {message}")), expected);
         assert_eq!(super::tr_engine_error("another error"), "another error");
+    }
+
+    #[test]
+    fn sweep_rail_shortfall_uses_the_catalog_in_command_and_timeline_errors() {
+        install();
+        let _scope = scope("en");
+        let locale = Locale::for_language("en");
+        for distance in ["5", "0.001", "0.000001"] {
+            let detail = format!(
+                "a guide rail stops {distance} mm short of the path's end; extend it to reach the end (the rail has to run the whole length of the path)"
+            );
+            let expected = locale.format("diagnostic.sweep_rail_shortfall", &[("distance", distance)]);
+            assert_eq!(super::sweep_rail_hint(locale, &detail), Some(expected.clone()));
+            assert_eq!(super::tr_engine_error(&format!("invalid input: {detail}")), format!("invalid input: {expected}"));
+            assert_eq!(locale.diagnostic(&format!("Sweep1: {detail}")), format!("Sweep1: {expected}"));
+        }
     }
 
     #[test]
