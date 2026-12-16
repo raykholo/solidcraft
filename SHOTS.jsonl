@@ -1,0 +1,18 @@
+{"sleep":3}
+{"method":"ui.home","params":{"sample":0,"open":false}}
+{"sleep":5}
+{"click_match":"toast:usage"}
+{"method":"engine.execute","params":{"command":"plugin.install","params":{"path":".lane/shots/package/job-list.zip","approve":{"command_groups":[],"folders":[]}}}}
+{"sleep":3}
+{"method":"engine.execute","params":{"command":"job-list.add","params":{"name":"Job 1","tool":6}}}
+{"sleep":3}
+{"method":"engine.execute","params":{"command":"job-list.add","params":{"name":"Job 2","tool":10}}}
+{"sleep":3}
+{"method":"ui.move","params":{"x":640,"y":740}}
+{"sleep":1}
+{"method":"ui.screenshot","params":{"path":"@SHOTS@/before.png"}}
+{"click_handle":"plugin-panel:job-list:jobs:row:job1"}
+{"sleep":3}
+{"method":"ui.move","params":{"x":640,"y":740}}
+{"sleep":1}
+{"method":"ui.screenshot","params":{"path":"@SHOTS@/after.png"}}
