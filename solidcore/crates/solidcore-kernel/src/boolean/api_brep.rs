@@ -93,8 +93,6 @@
 //!   inside the merge do not maintain) rewritten from its use links by
 //!   [`Brep::refresh_cached_topology`]; nothing else changes.
 
-use std::io::Write;
-
 use crate::boolean::merge::MergeOptions;
 use crate::error::boolean::BooleanStage;
 use crate::error::{Result, SolidError};
@@ -1324,10 +1322,6 @@ fn solid_result_holds(
         }
     }
     if !material {
-        let _ = writeln!(
-            std::io::stderr(),
-            "[round-centre:boolean-void-result] all result regions are void"
-        );
         return Err(SolidError::boolean(
             OP_BOOLEAN,
             crate::error::boolean::BooleanFailure::ResultBoundsNoMaterial,

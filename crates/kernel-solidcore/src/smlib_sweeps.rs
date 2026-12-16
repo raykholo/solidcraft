@@ -1453,12 +1453,7 @@ mod imp {
     }
 
     fn combined(a: &Brep, b: &Brep, op: solidcraft_smlib::BooleanOp, what: &str) -> Result<Brep> {
-        a.boolean(b, op)
-            .map_err(|e| {
-                solidcraft_geom::note!("[round-centre:union] stage={what} error={e:?}");
-                failed(what, e)
-            })?
-            .ok_or_else(|| failed(what, "nothing is left"))
+        a.boolean(b, op).map_err(|e| failed(what, e))?.ok_or_else(|| failed(what, "nothing is left"))
     }
 
     /// The union of the runs' pieces, in a balanced tree ([`union_tree`]) of the plain union.
@@ -1620,10 +1615,8 @@ mod imp {
     fn swept_run(plane: &Plane, pieces: &[Piece], route: &[crate::PathSeg], translate: bool) -> Result<(Brep, [Affine; 3])> {
         let reached = if translate { Vec::new() } else { bends_reached(plane, pieces, route) };
         if !reached.iter().any(|r| *r) {
-            solidcraft_geom::note!("[round-centre:unsplit] reached={reached:?}");
             return swept(plane, pieces, route, translate);
         }
-        solidcraft_geom::note!("[round-centre:split] reached={reached:?}");
         let mut pose = *plane;
         let mut total = IDENTITY;
         // The motion half way along the first stretch, else half way round the first bend.
@@ -1640,18 +1633,11 @@ mod imp {
                 let toward = (center - a).normalized().ok_or_else(|| KernelError::Invalid("path arc radius".into()))?;
                 let (k_turn, turn) = if angle < 0.0 { (-k, -angle) } else { (k, angle) };
                 let mut sides = Vec::with_capacity(2);
-                let halves = halves_across(&pose, pieces, center, toward).inspect_err(|e| {
-                    solidcraft_geom::note!("[round-centre:halves] segment={i} error={e:?}");
-                })?;
-                for (rank, side) in (1u8..).zip(halves) {
-                    solidcraft_geom::note!("[round-centre:side] segment={i} rank={rank} pieces={}", side.len());
+                for (rank, side) in (1u8..).zip(halves_across(&pose, pieces, center, toward)?) {
                     if !side.is_empty() {
                         let c = curves(&pose, &side)?;
-                        let turned = Brep::revolve(&c, p(center), p(k_turn), turn.min(std::f64::consts::TAU), true);
-                        let turned = turned.map_err(|e| {
-                            solidcraft_geom::note!("[round-centre:revolve] segment={i} rank={rank} error={e:?}");
-                            failed("sweep", e)
-                        })?;
+                        let turned =
+                            Brep::revolve(&c, p(center), p(k_turn), turn.min(std::f64::consts::TAU), true).map_err(|e| failed("sweep", e))?;
                         sides.push((rank, turned));
                     }
                 }
@@ -1666,9 +1652,7 @@ mod imp {
             } else {
                 let j = i + reached.iter().skip(i).take_while(|r| !**r).count();
                 let stretch = route.get(i..j).ok_or_else(|| KernelError::Internal("path stretch".into()))?;
-                let (brep, [_, mid, last]) = swept(&pose, pieces, stretch, false).inspect_err(|e| {
-                    solidcraft_geom::note!("[round-centre:stretch] segments={i}..{j} error={e:?}");
-                })?;
+                let (brep, [_, mid, last]) = swept(&pose, pieces, stretch, false)?;
                 middle.get_or_insert_with(|| affine_after(&mid, &total));
                 groups.push(vec![(0, brep)]);
                 pose = placed(&pose, &last);

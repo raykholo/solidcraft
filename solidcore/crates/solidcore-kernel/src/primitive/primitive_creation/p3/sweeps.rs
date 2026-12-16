@@ -42,8 +42,6 @@
 //! **Statuses pass on** (WR-662; SolidCraft change, tangency-labs/smlib c8f6a31): the
 //! statuses upstream drops here are returned (`SER`).
 
-use std::io::Write;
-
 use super::{construct::target, geometry::bspline_with_nurb, PrimitiveAccess};
 use crate::curve::curve::Curve;
 use crate::curve::curve::CurveKind;
@@ -309,11 +307,7 @@ pub fn split_curves_on_axis(
             continue;
         };
         let ivl = curve.natural_interval();
-        let hits = curve
-            .intersect_with_line(k, &ivl, &axis_line, &axis_ivl, tol)
-            .inspect_err(|e| {
-                let _ = writeln!(std::io::stderr(), "[round-centre:split-axis-intersection] {e:?}");
-            })?;
+        let hits = curve.intersect_with_line(k, &ivl, &axis_line, &axis_ivl, tol)?;
         let mut at = Vec::new();
         for sol in &hits.solutions {
             let param = sol.start.param(0)?;
