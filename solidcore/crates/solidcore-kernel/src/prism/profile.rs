@@ -2038,13 +2038,8 @@ pub fn curve_on_frame(k: &Kernel, frame: &Frame, level: f64, seg: &Seg2) -> Resu
                 None,
             ) {
                 Ok(ellipse) => {
-                    if certify_profile_ellipse(
-                        &ellipse,
-                        [at(a), at(apex), at(b)],
-                        w,
-                        k.tolerances.zone_tol_3d,
-                    )
-                    .unwrap_or(false)
+                    if certify_profile_ellipse(&ellipse, [at(a), at(apex), at(b)], w)
+                        .unwrap_or(false)
                     {
                         return Ok(Curve::from(ellipse));
                     }
@@ -2064,12 +2059,7 @@ pub fn curve_on_frame(k: &Kernel, frame: &Frame, level: f64, seg: &Seg2) -> Resu
 /// everywhere, including the source span ends and its rational shoulder (t=1/2).
 /// This is an enclosure of the whole span, rather than a sampled distance test.
 /// More than one built span or any unresolved arithmetic retains the source.
-fn certify_profile_ellipse(
-    ellipse: &Ellipse,
-    source: [Point3; 3],
-    weight: f64,
-    tolerance: f64,
-) -> Option<bool> {
+fn certify_profile_ellipse(ellipse: &Ellipse, source: [Point3; 3], weight: f64) -> Option<bool> {
     use super::recognition::EllipseScalar as S;
     let base = ellipse.base();
     if base.degree().ok()? != 2 {
@@ -2087,42 +2077,58 @@ fn certify_profile_ellipse(
         }
         minimum = minimum.min(point.w);
     }
-    // Both denominators are at least minimum. Enclose its square and compare
-    // numerator/tolerance with compensated division, avoiding a rounded budget.
+    // Both denominators are at least minimum. Enclose its square and divide
+    // with compensated arithmetic before comparing the source rounding bound.
     let denominator = S::exact(minimum)?.times(S::exact(minimum)?)?;
     let choose2 = [1.0, 2.0, 1.0];
     let choose4 = [1.0, 4.0, 6.0, 4.0, 1.0];
     let coordinates = |p: Point3| [p.x, p.y, p.z];
-    let mut bounds = [0.0_f64; 3];
-    for (axis, bound) in bounds.iter_mut().enumerate() {
+    for axis in 0..3 {
+        // Compare at the resolution of evaluating the source, never at the kernel's
+        // modelling tolerance or at the distant ellipse centre's resolution.
+        // A quadratic Bernstein numerator has three products and two additions;
+        // forming its positive denominator and dividing gives gamma_7 as a
+        // forward rounding bound. Use apex-relative coordinates so translation
+        // cannot buy permission to change the shape. This is arithmetic error,
+        // not a geometric approximation allowance.
+        let origin = S::exact(*coordinates(source[1]).get(axis)?)?;
+        let mut size = 0.0_f64;
+        for point in source {
+            size = size.max(
+                S::exact(*coordinates(point).get(axis)?)?
+                    .minus(origin)?
+                    .magnitude_bound(),
+            );
+        }
+        let rounding = S::exact(size)?.times(S::exact(gamma(7))?)?;
         for (k, divisor) in choose4.into_iter().enumerate() {
             let mut coefficient = S::exact(0.0)?;
             for i in 0..3 {
                 let Some(j) = k.checked_sub(i).filter(|j| *j < 3) else {
                     continue;
                 };
-                let n = S::exact(coordinates(source[i])[axis])?
-                    .times(S::exact(d[i])?)?;
-                let m = S::exact([q[i].x, q[i].y, q[i].z][axis])?;
-                let difference = n.times(S::exact(q[j].w)?)?
-                    .minus(m.times(S::exact(d[j])?)?)?;
+                let n = S::exact(*coordinates(*source.get(i)?).get(axis)?)?
+                    .times(S::exact(*d.get(i)?)?)?;
+                let qi = q.get(i)?;
+                let m = S::exact(*[qi.x, qi.y, qi.z].get(axis)?)?;
+                let difference = n
+                    .times(S::exact(q.get(j)?.w)?)?
+                    .minus(m.times(S::exact(*d.get(j)?)?)?)?;
                 coefficient = coefficient
-                    .plus(difference.times(S::exact(choose2[i] * choose2[j])?)?)?;
+                    .plus(difference.times(S::exact(*choose2.get(i)? * *choose2.get(j)?)?)?)?;
+            }
+            if coefficient.sign() == Some(0) {
+                continue;
             }
             let reach = coefficient
                 .divided_by(S::exact(divisor)?)?
-                .divided_by(denominator)?
-                .magnitude_bound();
-            *bound = bound.max(reach);
+                .divided_by(denominator)?;
+            if reach.magnitude_bound() > rounding.magnitude_bound() {
+                return Some(false);
+            }
         }
     }
-    // The L1 norm bounds Euclidean distance, with outward arithmetic for the sum.
-    Some(
-        S::exact(bounds[0])?
-            .plus(S::exact(bounds[1])?)?
-            .plus(S::exact(bounds[2])?)?
-            .fits(tolerance),
-    )
+    Some(true)
 }
 
 /// Place a segment without changing its rational representation. Planar booleans use
@@ -2392,6 +2398,10 @@ mod conic_factor_tests {
     /// (100000000 * 262143/524287, 0), since R(1/2) =
     /// (a + 2*w*apex + b)/(2 + 2*w). The distant ellipse centre
     /// loses local accuracy; promotion must preserve this rational definition.
+    /// Its centre is -10^8*w^2/(1-w^2), of magnitude about 1.31e13,
+    /// whose binary64 spacing is 2^-9. A modelling-zone distance certificate
+    /// can admit that cancellation error. Source evaluation instead resolves x
+    /// at gamma_7*10^8 (less than 8e-8), independently of that remote centre.
     #[test]
     fn prism_near_parabolic_profile_keeps_its_source_conic() {
         use super::*;
