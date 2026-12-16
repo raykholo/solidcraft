@@ -1994,6 +1994,21 @@ impl Target<'_> {
     }
 }
 
+#[derive(Debug)]
+enum ClassifierSource<'b> {
+    Borrowed(&'b Brep),
+    Owned(Box<Brep>),
+}
+
+impl ClassifierSource<'_> {
+    fn brep(&self) -> &Brep {
+        match self {
+            Self::Borrowed(b) => b,
+            Self::Owned(b) => b,
+        }
+    }
+}
+
 /// Point classification against a B-rep the caller holds shared: its [`BrepQuery`], and
 /// a private copy for face boundary solves and ray fires, which may add missing UV trim
 /// curves (upstream's `const` `Point3DClassify` adds them to the B-rep itself). The
@@ -2002,8 +2017,22 @@ impl Target<'_> {
 #[derive(Debug)]
 pub struct BrepClassifier<'a, 'b> {
     query: BrepQuery<'a>,
-    source: &'b Brep,
+    source: ClassifierSource<'b>,
     copy: Option<Brep>,
+}
+
+impl BrepClassifier<'static, 'static> {
+    /// Own a snapshot so repeated queries can retain their classifier across sessions.
+    ///
+    /// # Errors
+    /// Failure to copy the body's geometry.
+    pub fn owned(brep: &Brep) -> Result<Self> {
+        Ok(Self {
+            query: BrepQuery::of_brep(brep),
+            source: ClassifierSource::Owned(Box::new(brep.clone_standing_for_self()?)),
+            copy: None,
+        })
+    }
 }
 
 impl<'b> BrepClassifier<'static, 'b> {
@@ -2021,7 +2050,7 @@ impl<'b> BrepClassifier<'static, 'b> {
     pub fn of_brep_with_id(brep_id: BrepId, brep: &'b Brep) -> Self {
         Self {
             query: BrepQuery::of_brep_with_id(brep_id, brep),
-            source: brep,
+            source: ClassifierSource::Borrowed(brep),
             copy: None,
         }
     }
@@ -2033,7 +2062,7 @@ impl<'a, 'b> BrepClassifier<'a, 'b> {
     pub const fn new(brep: &'b Brep, identity: BrepIdentity<'a>) -> Self {
         Self {
             query: BrepQuery::new(identity),
-            source: brep,
+            source: ClassifierSource::Borrowed(brep),
             copy: None,
         }
     }
@@ -2042,7 +2071,7 @@ impl<'a, 'b> BrepClassifier<'a, 'b> {
     /// are the caller's).
     #[must_use]
     pub fn brep(&self) -> &Brep {
-        self.copy.as_ref().unwrap_or(self.source)
+        self.copy.as_ref().unwrap_or(self.source.brep())
     }
 
     /// Whether a classification has copied the B-rep.
@@ -2065,7 +2094,7 @@ impl<'a, 'b> BrepClassifier<'a, 'b> {
         do_boundary_intersections: bool,
     ) -> Result<PointClassification<EntityRef>> {
         let target = Target::Shared {
-            source: self.source,
+            source: self.source.brep(),
             copy: &mut self.copy,
         };
         self.query.classify(

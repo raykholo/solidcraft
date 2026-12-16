@@ -69,6 +69,9 @@ pub(crate) struct Held {
     /// B-rep is in the [`RayState`] it was made from): any other mutable access drops it, as
     /// it drops the proof ([`BodyGuard`]).
     rays: Option<RayCache>,
+    classifications: std::cell::RefCell<Option<PointCache>>,
+    #[cfg(test)]
+    classifier_builds: std::cell::Cell<usize>,
     /// How many times the B-rep has been open to change: every mutable access counts, whether
     /// or not it changed anything ([`BodyGuard`], [`Body::take_from`]). An operation that
     /// builds its result on a copy reads it with the copy and installs the result only while it
@@ -379,7 +382,43 @@ impl std::ops::DerefMut for BodyGuard<'_> {
     }
 }
 
+/// A classifier snapshot, valid only for the exact source write stamps and settings.
+#[derive(Debug)]
+struct PointCache {
+    stamp: solidcore::topology::WriteStamps,
+    settings: Settings,
+    classifier: solidcore::query::brep::BrepClassifier<'static, 'static>,
+}
+
 impl BodyGuard<'_> {
+    pub(crate) fn classify_kept<T>(
+        &self,
+        k: &Kernel,
+        f: impl FnOnce(&mut solidcore::query::brep::BrepClassifier<'static, 'static>) -> T,
+    ) -> solidcore::Result<T> {
+        let stamp = self.0.brep.write_stamps();
+        let settings = Settings::of(k);
+        let mut slot = self.0.classifications.try_borrow_mut().map_err(|_| {
+            solidcore::SolidError::invalid_input("classify_points", "classifier already in use")
+        })?;
+        if slot.as_ref().is_none_or(|c| c.stamp != stamp || c.settings != settings) {
+            #[cfg(test)]
+            self.0.classifier_builds.set(self.0.classifier_builds.get() + 1);
+            *slot = Some(PointCache {
+                stamp,
+                settings,
+                classifier: solidcore::query::brep::BrepClassifier::owned(&self.0.brep)?,
+            });
+        }
+        match slot.as_mut() {
+            Some(c) => Ok(f(&mut c.classifier)),
+            None => Err(solidcore::SolidError::invalid_input(
+                "classify_points",
+                "missing classifier",
+            )),
+        }
+    }
+
     /// A copy of the proof and template the body holds beside its B-rep, for an operation that
     /// works on a copy of the B-rep (the same content, so the same proof stands for it, as
     /// [`Body::copy_counted`]'s copy keeps it): [`Expect::of_held`] then reads it instead of
@@ -441,6 +480,11 @@ impl BodyGuard<'_> {
 pub struct BodyStamp(solidcore::topology::WriteStamps);
 
 impl Body {
+    #[cfg(test)]
+    pub(crate) fn classifier_builds(&self) -> usize {
+        self.lock().0.classifier_builds.get()
+    }
+
     /// This body's B-rep as it is now ([`BodyStamp`]).
     #[must_use]
     pub fn stamp(&self) -> BodyStamp {
@@ -489,6 +533,9 @@ impl Body {
             primitive: None,
             trusted_record: false,
             rays: None,
+            classifications: std::cell::RefCell::new(None),
+            #[cfg(test)]
+            classifier_builds: std::cell::Cell::new(0),
             edits: 0,
         }))
     }
@@ -504,6 +551,9 @@ impl Body {
             primitive: Some(t),
             trusted_record: false,
             rays: None,
+            classifications: std::cell::RefCell::new(None),
+            #[cfg(test)]
+            classifier_builds: std::cell::Cell::new(0),
             edits: 0,
         }))
     }
@@ -547,6 +597,7 @@ impl Body {
         };
         held.rays = None;
         held.edits = held.edits.wrapping_add(1);
+        *held.classifications.get_mut() = None;
         (std::mem::replace(&mut held.brep, Brep::new()), proof)
     }
 
@@ -555,6 +606,7 @@ impl Body {
     pub(crate) fn take_from(&self, other: &Body) {
         let (brep, proof) = other.take_held();
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *held.classifications.get_mut() = None;
         held.brep = brep;
         held.outward = proof.outward;
         held.primitive = proof.primitive;
@@ -572,6 +624,7 @@ impl Body {
             return false;
         }
         let (brep, proof) = other.take_held();
+        *held.classifications.get_mut() = None;
         held.brep = brep;
         held.outward = proof.outward;
         held.primitive = proof.primitive;
@@ -662,6 +715,9 @@ impl Body {
             primitive,
             trusted_record,
             rays: None,
+            classifications: std::cell::RefCell::new(None),
+            #[cfg(test)]
+            classifier_builds: std::cell::Cell::new(0),
             edits: 0,
         }));
         Ok((copy, edits))

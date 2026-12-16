@@ -1302,11 +1302,14 @@ impl Body {
         if points.iter().all(|&p| point(p).is_err()) {
             return Ok(points.iter().map(|_| Err(Error::Argument)).collect());
         }
-        read_body("classify_points", self, |k, b| {
-            Ok(locate_points(k, b, points)
-                .into_iter()
-                .map(point_class)
-                .collect())
+        crate::session::read_held("classify_points", self, |k, b| {
+            let tol = brep_zone_tol_3d(k, b, SmallTopoType::NormalSize);
+            b.classify_kept(k, |classifier| {
+                points
+                    .iter()
+                    .map(|&p| point_class(locate(k, classifier, tol, p)))
+                    .collect()
+            })
         })
     }
 
@@ -4569,6 +4572,24 @@ pub(crate) mod tests {
     /// band (`face_point_tol`), so a batch resolves the face, edge or vertex point on the
     /// face it lies on (including a selected face adjacent to the entity classification
     /// located), while preserving `Error::Argument` when an unrelated `face` is selected.
+    #[test]
+    fn rib_midpoints_reuse_one_classifier() {
+        all_fixes();
+        let b = make_box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]).unwrap();
+        // A rib's span witnesses arrive individually, interspersed with ray queries.
+        // Warm the body's lazy trims before counting steady-state classifier builds.
+        let order = kernel_order(&b);
+        b.face_hits_by_ray(&order, [-2.0, 5.0, 5.0], [1.0, 0.0, 0.0]).unwrap();
+        let before = b.classifier_builds();
+        for i in 1..100 {
+            let y = i as f64 / 10.0;
+            b.face_hits_by_ray(&order, [-2.0, y, 5.0], [1.0, 0.0, 0.0]).unwrap();
+            assert_eq!(b.classify_points(&[[5.0, y, 5.0]]).unwrap(), vec![Ok(PointClass::Inside)]);
+            assert_eq!(b.classify_points(&[[-1.0, y, 5.0]]).unwrap(), vec![Ok(PointClass::Outside)]);
+        }
+        assert_eq!(b.classifier_builds() - before, 1);
+    }
+
     #[test]
     fn classify_points_with_normals_resolves_boundary_hits_beyond_strict_zone_tol() {
         all_fixes();
