@@ -3981,6 +3981,7 @@ impl OffsetExecutive {
             notifications.result_key_of,
             notifications.result_curve_ref,
         );
+        eprintln!("FOLD_POST_916 build face={id:?} result={result:#?}");
         match result {
             Err(error) if !error.is_cancelled() && !error.is_defect() => {
                 if let Some(refusal) = fold_refusal {

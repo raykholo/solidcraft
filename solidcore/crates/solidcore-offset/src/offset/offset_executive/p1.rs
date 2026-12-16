@@ -3647,6 +3647,10 @@ impl OffsetExecutive {
                 )?;
                 Ok(Some(retained))
             })();
+            eprintln!(
+                "FOLD_POST_916 extraction face={face_id:?} distance={} result={result:#?}",
+                self.offset_distance
+            );
             return match result {
                 Ok(Some(retained)) => Ok(retained),
                 Ok(None) => Err(failed(OffsetFailure::NotCertified {

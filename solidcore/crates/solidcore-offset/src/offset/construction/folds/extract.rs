@@ -124,6 +124,7 @@ pub fn extract_cells(
     if retained.is_empty() || discarded.is_empty() {
         return Ok(None);
     }
+    eprintln!("FOLD_POST_916 classified retained={retained:?} discarded={discarded:?}");
     // Return a lent context before the topology deleter takes it, as for the
     // executive's existing face deletion. The deleter preserves the shared seam
     // curve and its UV uses; it does not fit or recreate geometry.
@@ -137,7 +138,9 @@ pub fn extract_cells(
             &mut *env.attributes,
             key_of,
         )
-    })?;
+    })
+    .inspect_err(|error| eprintln!("FOLD_POST_916 deletion error={error:#?}"))?;
+    eprintln!("FOLD_POST_916 deletion succeeded");
     // Deletion changes the radial uses and face adjacency queried below.
     scratch.refresh_cached_topology();
     if retained.iter().any(|&face| scratch.face(face).is_err()) {
@@ -148,6 +151,11 @@ pub fn extract_cells(
             continue;
         }
         let faces = edge::faces(scratch, seam, None)?;
+        eprintln!(
+            "FOLD_POST_916 seam={seam:?} faces={faces:?} manifold={:?} uses={:?}",
+            edge::is_manifold(scratch, seam),
+            scratch.edge(seam)?.edgeuses
+        );
         if faces.len() != 2
             || faces.iter().any(|f| !retained.contains(f))
             || !edge::is_manifold(scratch, seam)?
@@ -163,6 +171,7 @@ pub fn extract_cells(
                 orientations.push(eu::orientation(scratch, edgeuse)?);
             }
         }
+        eprintln!("FOLD_POST_916 seam={seam:?} orientations={orientations:?}");
         let [first, second] = orientations.as_slice() else {
             return Ok(None);
         };
@@ -226,6 +235,7 @@ pub fn certify_patches(
     let budget = tolerance * 0.25;
     let mut prepared = Vec::new();
     for &face in faces {
+        eprintln!("FOLD_POST_916 certify start face={face:?}");
         let mut domain =
             certified_uv_trim_domain(kernel, scratch, face)?.ok_or_else(unsupported)?;
         let requested = domain;
@@ -261,11 +271,18 @@ pub fn certify_patches(
         let SurfaceKind::OffsetSurface(definition) = support.kind() else {
             return Err(unsupported());
         };
-        let (certified, bound) = certified_offset_surface(kernel, definition, budget)?;
+        let (certified, bound) =
+            certified_offset_surface(kernel, definition, budget).inspect_err(|error| {
+                eprintln!("FOLD_POST_916 certificate face={face:?} error={error:#?}");
+            })?;
+        eprintln!("FOLD_POST_916 certified face={face:?} bound={bound:?} budget={budget:?}");
         if !bound.is_finite() || bound > budget {
             return Err(unsupported());
         }
         let domain = certified.natural_uv_domain_with_nurb(kernel)?;
+        eprintln!(
+            "FOLD_POST_916 domain face={face:?} requested={requested:?} certified={domain:?}"
+        );
         if !requested.is_contained_by(&domain, 0.0) {
             return Err(unsupported());
         }
@@ -314,6 +331,7 @@ pub fn certify_patches(
             CurveKind::Line(line) => Curve::from(line.base_with_nurb()?.into_owned()),
             _ => curve.clone(),
         };
+        eprintln!("FOLD_POST_916 certify seam={seam:?} adjacent={adjacent:?}");
         if !curve_on_surfaces(kernel, &curve, scratch.edge(seam)?.interval, [a, b], budget)? {
             return Err(unsupported());
         }
