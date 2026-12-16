@@ -1830,6 +1830,12 @@ pub fn rail_below_resolution(
             *o = off;
         }
     }
+    // Temporary #31451 gate diagnostics: both supports, before the meridian room limit.
+    eprintln!("#31451 room edge={e:?} mid={mid:?} tol={tol:.17e} resolution={resolution:.17e}");
+    for (i, face) in faces.iter().enumerate() {
+        eprintln!("#31451 support={i} kind={:?} point={:?} dir={:?} radius={:.17e} angle={:.17e} side={:.17e} offset={:?}",
+            face.kind, face.point, face.dir, face.radius, face.angle, face.side, offs.get(i));
+    }
     let [fa, fb] = faces;
     let [oa, ob] = offs;
     let d = oa.abs();
@@ -1884,6 +1890,7 @@ pub fn rail_below_resolution(
         } else {
             (resolution * edge_radius / edge_chord - edge_radius) / slope
         };
+        eprintln!("#31451 room-limit edge={e:?} mid={mid:?} axis_point={axis_point:?} axis={axis:?} edge_radius={edge_radius:.17e} edge_chord={edge_chord:.17e} centre={centre:?} face={face:?} radial={r:.17e} chord={chord:.17e} slope={slope:.17e} point_size={point_size:.17e} fit={fit:.17e} past_axis={past_axis}");
         let rail = RailBelowResolution {
             chord,
             resolution,

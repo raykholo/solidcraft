@@ -74,6 +74,8 @@ pub(super) fn analytic(brep: &b::Brep) -> R<Cow<'_, b::Brep>> {
         if matches!(surface, b::Surface::Torus { .. }) {
             range[1] = first_turn(range[1]);
         }
+        // Temporary #31451 gate diagnostics: identify the face and its recognised frame.
+        eprintln!("#31451 analytic face={i} size={size:.17e} tol={tol:.17e} surface={surface:?} range={range:?}");
         let flip = agree((&f.surface, f.domain), (&surface, range), tol)?;
         let face = out.get_or_insert_with(|| brep.clone()).faces.get_mut(i).ok_or(Unsupported::Invalid("face"))?;
         face.surface = surface;
@@ -135,6 +137,7 @@ fn extruded_circle(u_knots: &[f64], v_knots: &[f64], net: &[Vec<[f64; 4]>], trim
         .map(|(c, r, n)| (Vec3::new(c[0], c[1], c[2]), r, Vec3::new(n[0], n[1], n[2])))
         .filter(aligned)
         .or_else(|| fit.filter(aligned))?;
+    eprintln!("#31451 extruded-circle initial_fit={fit:?} centre={center:?} radius={radius:.17e} direction={z:?} span={single:?} arc_range={arc_range:?}");
     let x = (arc.point(arc_range[0])? - center).normalized()?;
     let y = z.cross(x);
     // The arc's angles from x, unwrapped along its range one knot span at a time: a span of a

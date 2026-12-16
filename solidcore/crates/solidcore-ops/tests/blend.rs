@@ -26685,3 +26685,75 @@ fn issue_31695_boss_foot_runs_out_over_round_disc_rim() {
         failures.join("\n")
     );
 }
+
+/// #31451: the live-body control above does not cross this record boundary.
+#[test]
+fn equal_radius_top_loop_far_from_origin_after_record_round_trip_builds() {
+    rig_fixes();
+    let expected_volume = |base_vol: f64, r: f64| {
+        base_vol
+            - 100.0 * (1.0 - PI / 4.0) * r * r
+            - (1.0 - PI / 4.0) * r * r * (200.0 - 8.0 * r)
+            - PI * r * r * r / 3.0
+    };
+    let build_and_check = |label: &str, origin: [f64; 3], hollow: bool, r: f64| {
+        let [ox, oy, oz] = origin;
+        let b = make_box(origin, [60.0, 40.0, 25.0]).unwrap();
+        let (rec, _) = b.to_record().unwrap();
+        let (b, order) = Body::from_record(&rec, true).unwrap();
+        if hollow {
+            let bottom = b
+                .face_at(&order, [ox + 30.0, oy + 20.0, oz], 1e-6)
+                .unwrap()
+                .unwrap();
+            solidcore_ops::shell(&b, &order, &[bottom], -5.0)
+                .unwrap_or_else(|e| panic!("{label}: shell failed: {e:?}"));
+        }
+
+        let uprights: Vec<_> = [
+            [ox, oy, oz + 12.5],
+            [ox + 60.0, oy, oz + 12.5],
+            [ox, oy + 40.0, oz + 12.5],
+            [ox + 60.0, oy + 40.0, oz + 12.5],
+        ]
+        .iter()
+        .map(|&p| edge_at(&b, p))
+        .collect();
+        blend(&b, Blend::Round, &uprights, &[r; 4], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{label}: uprights failed: {e:#?}"));
+
+        // Isolate the application's record boundary between the two rounds.
+        let (record, _) = b.to_record().unwrap();
+        let (b, _) = Body::from_record(&record, true).unwrap();
+
+        let d = r * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+        let top_edges: Vec<_> = [
+            [ox + 30.0, oy, oz + 25.0],
+            [ox + 30.0, oy + 40.0, oz + 25.0],
+            [ox, oy + 20.0, oz + 25.0],
+            [ox + 60.0, oy + 20.0, oz + 25.0],
+            [ox + d, oy + d, oz + 25.0],
+            [ox + d, oy + 40.0 - d, oz + 25.0],
+            [ox + 60.0 - d, oy + d, oz + 25.0],
+            [ox + 60.0 - d, oy + 40.0 - d, oz + 25.0],
+        ]
+        .iter()
+        .map(|&p| edge_at(&b, p))
+        .collect();
+        blend(&b, Blend::Round, &top_edges, &[r; 8], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("{label}: top loop failed: {e:#?}"));
+
+        let check = b.check(CheckLevel::All).unwrap();
+        assert!(check.is_valid(), "{label}: check failed: {check}");
+        assert!(b.is_manifold_solid().unwrap(), "{label}: not manifold");
+        let base_vol = if hollow { 30000.0 } else { 60000.0 };
+        let want = expected_volume(base_vol, r);
+        let vol = b.volume(1e-9).unwrap();
+        assert!(
+            (vol - want).abs() <= 1e-8 * want.abs(),
+            "{label}: volume {vol:.12} != expected {want:.12}"
+        );
+    };
+
+    build_and_check("record-round-trip-229m", [100000.0, -200000.0, 50000.0], false, 5.0);
+}
