@@ -513,6 +513,8 @@ impl Query {
                     .is_none_or(|(lo, hi)| ray_reaches_box(o, d, lo, hi, accept, reach))
                 {
                     untested = untested.or(Some(f));
+                } else {
+                    eprintln!("MID24333_PRUNE face={f} box={:?} origin={o:?} direction={d:?} accept={accept:?} reach={reach:?} surface_none={} domain={:?}", self.face_box(f), face.surface.is_none(), face.domain);
                 }
                 continue;
             };
