@@ -13892,6 +13892,41 @@ fn a_cut_leaves_hidden_bodies_alone() {
     assert!(vol(&shown, "Below") < full - 1.0 && vol(&shown, "Above") < full - 1.0, "with nothing hidden, both are cut");
 }
 
+/// A revolve cut stores its visible participants, leaving a hidden coincident body intact.
+#[test]
+fn revolve_cut_leaves_hidden_bodies_alone() {
+    for explicit in [false, true] {
+        let mut s = Session::default();
+        for name in ["Shown", "Hidden"] {
+            run(
+                &mut s,
+                "solid.box",
+                json!({"length": 20, "width": 20, "height": 10, "corner": [-10, -10, 0], "body_name": name, "operation": "new"}),
+            );
+        }
+        run(&mut s, "browser.visibility", json!({"items": ["Hidden"], "visible": false}));
+        run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Groove"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [2, 2], "p1": [3, 8]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let mut params = json!({"sketch": "Groove", "axis": "Z", "operation": "cut"});
+        if explicit {
+            params["targets"] = json!(["Shown", "Hidden"]);
+        }
+        run(&mut s, "solid.revolve", params);
+        run(&mut s, "browser.visibility", json!({"items": ["Hidden"], "visible": true}));
+        let reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+        for session in [&s, &reopened] {
+            let state = session.world_state().unwrap();
+            // The revolved rectangle removes pi * (3² - 2²) * (8 - 2) = 30 pi.
+            for (name, cut) in [("Shown", true), ("Hidden", explicit)] {
+                let volume = solidcraft_kernel::measure(&state.body(name).unwrap().body).unwrap().volume;
+                let expected = 4000.0 - if cut { 30.0 * std::f64::consts::PI } else { 0.0 };
+                assert!((volume - expected).abs() < 1e-6, "{name}, explicit={explicit}: {volume}");
+            }
+        }
+    }
+}
+
 /// #2464: an extrude Join with no targets onto a plate with a hidden coincident copy changes the
 /// shown plate only, and keeps the shown bodies as its participants.
 #[test]

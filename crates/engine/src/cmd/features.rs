@@ -1493,13 +1493,13 @@ pub(super) fn add_feature_in(s: &mut Session, p: &Value, kind: FeatureKind, worl
     } else {
         participants
     };
-    // An extrude's Join, Cut or Intersect with no bodies picked changes the bodies of the active
-    // component that are shown, never a hidden one (#2464). The shown ones are kept as its
+    // An extrude's Join, Cut or Intersect, or a revolve Cut, with no bodies picked changes
+    // only shown bodies of the active component (#2464, #31401). They are kept as its
     // participants, so showing or hiding bodies later doesn't change the model. Not with
     // `all_bodies_touched`, the Extrude window's All: every body, hidden or not.
     let all_touched = p.get("all_bodies_touched").and_then(Value::as_bool) == Some(true);
     let participants = match &kind {
-        FeatureKind::Extrude { operation, targets, .. }
+        FeatureKind::Extrude { operation, targets, .. } | FeatureKind::Revolve { operation: operation @ Operation::Cut, targets, .. }
             if *operation != Operation::NewBody && participants.is_empty() && targets.is_empty() && !all_touched =>
         {
             match shown_scope_for(s, *operation) {
