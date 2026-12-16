@@ -1250,6 +1250,11 @@ pub(crate) fn make_vertex_split_edge_with_curve_identity_state(
     state.with_doing_boolean(k, |k, state| {
         let scaled_zero = EFF_ZERO_PARAM * (1.0 + parameter.abs());
         let interval = b.edge(edge_id)?.interval;
+        eprintln!(
+            "DIAG19253 split input edge={edge_id:?} parameter={parameter} \
+             interval={interval:?} vertices={:?}",
+            b.edge(edge_id)?.vertices
+        );
         if !interval.contains_value(parameter, scaled_zero) {
             return Ok(out);
         }
@@ -1316,6 +1321,10 @@ pub(crate) fn make_vertex_split_edge_with_curve_identity_state(
                 vertex::set_exact(b, end, false)?;
             }
         }
+        eprintln!(
+            "DIAG19253 split decision edge={edge_id:?} \
+             near_start={near_start} near_end={near_end}"
+        );
         if near_start {
             return Ok(SplitEdgeOutput {
                 vertex: edge::start_vertex(b, edge_id)?,
@@ -1655,6 +1664,13 @@ pub(crate) fn make_vertex_split_edge_with_curve_identity_state(
         })?;
         sync_edge_cache(b, edge_id)?;
         sync_edge_cache(b, new_edge)?;
+        for id in [edge_id, new_edge] {
+            let ed = b.edge(id)?;
+            eprintln!(
+                "DIAG19253 split output edge={id:?} interval={:?} vertices={:?}",
+                ed.interval, ed.vertices
+            );
+        }
         state.with_env(k, |env| {
             crate::geom::object::report_boundary_edit(
                 env.context.as_deref_mut(),

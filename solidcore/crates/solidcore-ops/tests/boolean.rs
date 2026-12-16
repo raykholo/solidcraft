@@ -15118,8 +15118,8 @@ fn a_small_circular_blind_cut_near_a_spline_edge_preserves_the_body() {
     for x in [1.85499, 1.85498] {
         // The shared rod helper rotates the seam; the issue's sketch uses +X.
         // Keep both constructions to distinguish seam placement from cut position.
-        for angle in [0.0, 0.6131] {
-            let (s, c) = det::sin_cos(angle);
+        for angle in [0.0_f64, 0.6131] {
+            let (s, c) = sin_cos_degrees(angle.to_degrees());
             let circle = [Curve::Arc {
                 center: [x, 0.0, 1.0],
                 axis: [0.0, 0.0, 1.0],
