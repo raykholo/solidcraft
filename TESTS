@@ -1,0 +1,6 @@
+solidcraft-doc edge_origin
+solidcraft-doc edge_joints
+cad-geom frame
+cad-geom retained
+solidcraft-engine joint
+solidcore-ops edge_half_length_search_on_a_full_ellipse
