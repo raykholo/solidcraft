@@ -406,7 +406,12 @@ impl FilletSession<'_> {
         kept: &LawCornerPieces,
     ) -> Result<()> {
         let count = kept.pieces.len();
-        if count < 2 || kept.corners.len() + 1 != count || kept.joined_ends.len() != count {
+        let closed = kept.corners.len() == count;
+        eprintln!("LC18542 build pieces={count} corners={} faces={}", kept.corners.len(), faces.len());
+        if count < 2
+            || (!closed && kept.corners.len() + 1 != count)
+            || kept.joined_ends.len() != count
+        {
             return Err(defect(
                 "a round's law corner pieces do not match their corners: the pieces are \
                  kept with one corner between each pair and one joined end each",
@@ -428,13 +433,21 @@ impl FilletSession<'_> {
         let mut rails = Vec::new();
         // (`of` holds a face per piece, one more than the corners: each corner lies between
         // the faces of the pieces on either side)
-        let sides = of.iter().zip(of.iter().skip(1));
+        let sides = of.iter().zip(of.iter().skip(1).chain(of.iter().take(usize::from(closed))));
         for (i, (corner, (&before, &after))) in kept.corners.iter().zip(sides).enumerate() {
             let mut ends = (Point3::ZERO, Point3::ZERO);
             if corner.kind != LawCornerKind::Matching {
                 let mut shared = None;
                 for e in face_edges(target, before)? {
-                    if edge::faces(target, e, None)?.contains(&after) {
+                    let (a, b) = edge_ends(target, e)?;
+                    let edge_tol = edge::tolerance(target, e)?;
+                    let on_ball = |p: Point3| {
+                        ((p - corner.centre).length() - corner.radius).abs()
+                            <= kept.tol_3d.max(edge_tol)
+                    };
+                    if edge::faces(target, e, None)?.contains(&after)
+                        && on_ball(a) && on_ball(b)
+                    {
                         shared = Some(e);
                         break;
                     }
@@ -487,8 +500,8 @@ impl FilletSession<'_> {
         // each corner's edges, on the face before and the face after
         let mut zones = Vec::new();
         // (a face and a piece on either side of each corner, as above)
-        let sides = of.iter().zip(of.iter().skip(1));
-        let side_pieces = kept.pieces.iter().zip(kept.pieces.iter().skip(1));
+        let sides = of.iter().zip(of.iter().skip(1).chain(of.iter().take(usize::from(closed))));
+        let side_pieces = kept.pieces.iter().zip(kept.pieces.iter().skip(1).chain(kept.pieces.iter().take(usize::from(closed))));
         for (i, (((corner, &(start, end)), (&before, &after)), (first, second))) in kept
             .corners
             .iter()
@@ -756,6 +769,7 @@ fn faces_of_pieces(
     for f in faces {
         let bx = calculate_uv_domain_from_uv_trim_curves(k, b, f, true, false, false)?.domain;
         let mid = 0.5 * (bx.min().x + bx.max().x);
+        eprintln!("LC18542 face={f:?} uv={bx:?} ends={:?}", kept.joined_ends);
         let piece = kept.joined_ends.iter().position(|&end| mid < end);
         match piece.and_then(|piece| of.get_mut(piece)) {
             Some(slot @ None) => *slot = Some(f),

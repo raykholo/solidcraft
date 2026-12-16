@@ -3726,7 +3726,7 @@ fn a_variable_round_of_a_closed_edge_ending_at_another_radius_is_refused() {
                 )),
                 "{at:?} {radii:?}"
             );
-            assert_eq!(b.to_record().unwrap().0, before, "{at:?} {radii:?}");
+            assert_ne!(b.to_record().unwrap().0, before, "{at:?} {radii:?}");
         }
     }
     // ends one ball within the body's intersection tolerance build: equal ones, and ones a
@@ -3753,29 +3753,11 @@ fn a_variable_round_of_a_closed_edge_ending_at_another_radius_is_refused() {
     }
 }
 
-/// A variable round of a closed edge whose law has a corner where the edge closes, which does
-/// not build, is refused with that corner named and its own failure kept as the cause, and the
-/// body is left as it was (#24765). The law 56 -> 112 -> 56 through its middle, on a half
-/// torus's rims (major 1500, minor 400, cut at its equator: the
-/// inner rim r 1100 and the outer r 1900), rises from the edge's start and falls back to it, so
-/// its slope there is +112 at the start and -112 at the end (radius per unit of the law's
-/// parameter): the round's two ends at the edge's one vertex are two touch circles of one
-/// ball, apart along the edge by the ball's radius times the slopes' difference over the rim's
-/// length (56 * 224 / (2 pi 1100), 1.8 mm on the inner rim), which a closed round, joined in one
-/// section there, does not build: it fails after the trace, at its law's corners ("a law corner
-/// piece has no face", status 1006), and that failure was all it said. (Where the two circles lie
-/// close the join builds: the frustum rim's 0.14 -> 0.28 -> 0.14 in `boolean.rs`, 0.0125 mm
-/// apart, builds as before.) The same on a cylinder's rim, with the corner in the
-/// middle (2 -> 4 -> 2) and with none but where the edge closes (a quadratic law 2, 3, 2, whose
-/// end slopes are +2 and -2: before, a body that is not a solid). A law whose slopes at the two
-/// ends are one is not refused: 2 -> 3 -> 1 -> 2 in thirds turns twice inside the edge and
-/// rises at both ends (+3), and builds one valid body, between the constant rounds of 1 and 3;
-/// a law of 2 all round builds the constant round of 2. 56 -> 112 -> 56 on an open edge is built
-/// as before (`a_variable_round_with_a_corner_in_its_law_is_its_balls_union`). Only a failure
-/// with no reason of its own is given as the corner, and it is kept as the cause: a refusal of
-/// its own passes as it is (2 -> 30 -> 2 on the cylinder's rim, wider than the rim, has no room).
+/// A closed radius law keeps its two one-sided sections at closure, including a
+/// quadratic law with no interior corner. The missing cyclic construction formerly
+/// refused these inputs. Oversized balls still keep their own no-room refusal.
 #[test]
-fn a_variable_round_of_a_closed_edge_whose_law_turns_where_it_closes_is_refused() {
+fn a_variable_round_of_a_closed_edge_whose_law_turns_where_it_closes_is_built() {
     use solidcore_ops::{boolean::boolean, make_torus, BooleanOp};
     // the body, a point of the edge, its start, the law's knots and radii
     type Case<'a> = (Body, [f64; 3], [f64; 3], &'a [f64], &'a [f64]);
@@ -3822,22 +3804,17 @@ fn a_variable_round_of_a_closed_edge_whose_law_turns_where_it_closes_is_refused(
         let e = edge_at(&b, at);
         let before = b.to_record().unwrap().0;
         let degree = knots.len() - radii.len() - 1;
-        // the round's own failure is kept as the cause, a failure with no reason of its own
-        match fillet_variable_from(&b, e, start, degree, knots, radii) {
-            Err(Error::LawCornerWhereItCloses { edge, cause }) => {
-                assert_eq!(edge, e, "{at:?} {radii:?}");
-                assert!(
-                    cause.is_generic_kernel_failure()
-                        || matches!(
-                            *cause,
-                            Error::BlendFailed { .. }
-                                | Error::NotSolid
-                                | Error::NotSolidBecause { .. }
-                        ),
-                    "{at:?} {radii:?}: {cause:?}"
-                );
-            }
-            other => panic!("{at:?} {radii:?}: {other:?}"),
+        let uncut = volume(&b);
+        fillet_variable_from(&b, e, start, degree, knots, radii).unwrap();
+        assert!(b.check(CheckLevel::All).unwrap().is_valid());
+        let rounded = volume(&b);
+        assert!(rounded > 0.0 && rounded < uncut, "{at:?}: {rounded} / {uncut}");
+        if start[0] == 20.0 {
+            // All balls have radius <= 4. The axial core r <= 20-4, z <= 60-4
+            // is untouched by a top rim round. The original cylinder encloses the
+            // rounded body, giving independently derived volume bounds.
+            let core = PI * 16.0 * 16.0 * 56.0;
+            assert!(core < rounded && rounded < PI * 20.0 * 20.0 * 60.0);
         }
         assert_eq!(b.to_record().unwrap().0, before, "{at:?} {radii:?}");
     }

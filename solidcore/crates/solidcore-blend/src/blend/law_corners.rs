@@ -172,9 +172,14 @@ impl LawCornerPieces {
             joined_ends,
             ..Self::default()
         };
-        for (i, pair) in kept.pieces.windows(2).enumerate() {
-            let (Some(&t), [before, after]) = (ends.get(i + 1), pair) else {
-                // `ends` is the caller's: one parameter per piece and one more
+        let interval = center_line.natural_interval();
+        let closed = center_line.evaluate_point(interval.min())?
+            .closer_than(approx_tol_3d, center_line.evaluate_point(interval.max())?);
+        let pairs = kept.pieces.iter().zip(
+            kept.pieces.iter().skip(1).chain(kept.pieces.iter().take(usize::from(closed))),
+        );
+        for (i, (before, after)) in pairs.enumerate() {
+            let Some(&t) = ends.get(i + 1) else {
                 return Err(SolidError::blend_trace(
                     OP_CLASSIFY,
                     TraceFailure::LawCornerEndMissing { piece: i },
@@ -220,6 +225,7 @@ impl LawCornerPieces {
             } else {
                 LawCornerKind::Matching
             };
+            eprintln!("LC18542 classify i={i} closed={closed} ahead={ahead:e} kind={kind:?}");
             kept.corners.push(LawCorner {
                 kind,
                 centre,

@@ -1,0 +1,1 @@
+make: closed variable rounds include the last-to-first law corner and its one-sided sections.
