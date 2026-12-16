@@ -1402,12 +1402,6 @@ fn certified_vertex_gaps<O: ClassObject>(
                 min2(rounded(point, ends[0]), rounded(point, ends[1]))
             };
             if edge_gap > ed.tolerance {
-                eprintln!(
-                    "DIAG19253 gap v={vid:?} source={ovid:?} edge={e:?} point={point:?} \
-                     start={start:?} end={end:?} interval={:?} ends={ends:?} \
-                     gap={edge_gap} tolerance={}",
-                    ed.interval, ed.tolerance
-                );
                 if let Some(h) = brep.topology_handle_in(ob, EntityRef::Edge(e)) {
                     out.push((h, edge_gap));
                     for x in [start, end].into_iter().flatten() {
@@ -2565,7 +2559,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         k.context.set_doing_boolean(true);
 
         let result = self.imprint_body(k, brep, &mut ret, &mut deleted, &mut failure_edited);
-        eprintln!("DIAG19253 imprint result={result:?} status={ret:?}");
 
         // SmTemporaryChangeValue destructors
         k.context.set_doing_boolean(old_doing_boolean);
@@ -2597,9 +2590,6 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
 
         // record the first problem; propagate what cannot be ignored
         let record = |r: Result<()>, ret: &mut Result<()>| -> Result<bool> {
-            if let Err(error) = &r {
-                eprintln!("DIAG19253 imprint recorded error={error:?}");
-            }
             match r {
                 Ok(()) => Ok(true),
                 Err(e @ (SolidError::Unported { .. } | SolidError::InvalidInput { .. })) => Err(e),
