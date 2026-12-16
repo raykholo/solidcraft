@@ -1053,8 +1053,36 @@ impl Surface {
                 .into_error()
         })?;
         let window = Window::of(nurb, along_u, fixed, from, to);
-        let rational = nurb.is_rational();
         let resolution = resolution_of(nurb, &window, OP_LENGTH)?;
+        // Translate before extracting the reference iso. Extracting H and w at world
+        // scale and then forming H/w makes the residual bound grow with the part's
+        // position. H - O*w is affine and leaves arc length unchanged. An FMA rounds
+        // only the local result (Higham, Accuracy and Stability, §3); its gamma_1
+        // bound is carried into the piece perturbation below, never into the stop.
+        let anchor = form.evaluate_point(middle)?;
+        let mut local = nurb.cpts();
+        let mut translation = 0.0_f64;
+        for row in &mut local {
+            for p in row {
+                let w = if p.w == NOW { 1.0 } else { p.w };
+                p.x = (-anchor.x).mul_add(w, p.x);
+                p.y = (-anchor.y).mul_add(w, p.y);
+                p.z = (-anchor.z).mul_add(w, p.z);
+                translation = translation.max(gamma(1) * p.x.abs().max(p.y.abs()).max(p.z.abs()));
+            }
+        }
+        let local = Net::new(
+            local,
+            nurb.p(),
+            nurb.q(),
+            nurb.u_knots().to_vec(),
+            nurb.v_knots().to_vec(),
+        )?;
+        let form = BSplineSurface::from_nurb(local, true);
+        let nurb = form
+            .gw_nurb()
+            .ok_or_else(|| SolidError::port_invariant(OP_LENGTH, "local form has no net"))?;
+        let rational = nurb.is_rational();
         // the reference column: the joint's (its iso point the curve's at `from`), else the
         // one of the largest weight among those the pieces are made of (a difference is about
         // `w_i (P_i - P_s)`, so the heaviest column's term is the one taken out)
@@ -1112,14 +1140,15 @@ impl Surface {
             // `H~ = H + dH`, `w~ = w + dw` and `C = (H~ / w~)(1 + theta)` a coordinate,
             // `r = -theta H~ - dH + C dw`, so each coordinate is within `u |H~| + |dH| + |C|
             // |dw|`: the extraction's levels (at most the across degree) on the points and
-            // on the weights
+            // on the weights, plus the reference column's translation rounding.
             let levels = form.degree(param) + 1;
             let hmax = h.x.abs().max(h.y.abs()).max(h.z.abs());
             let cmax = c.x.abs().max(c.y.abs()).max(c.z.abs());
             let r = 3f64.sqrt()
                 * (crate::nurbs::math::UNIT * hmax
                     + rounding.homogeneous(levels)
-                    + cmax * rounding.weight(levels))
+                    + cmax * rounding.weight(levels)
+                    + translation)
                 * (1.0 + gamma(4));
             (c, r)
         } else {
@@ -1137,7 +1166,9 @@ impl Surface {
         // the pieces' homogeneous points as computed, within this of the exact ones (of the
         // net differenced exactly), the differences' rounding carried through the levels'
         // convex combinations unchanged
-        let made = rounding.homogeneous(levels) + shift;
+        // Differencing subtracts a reference column as well as each control:
+        // two translated controls contribute at most twice the FMA bound.
+        let made = rounding.homogeneous(levels) + shift + 2.0 * translation * (1.0 + gamma(4));
         // the weights are not differenced: their own levels' rounding alone
         let made_w = rounding.weight(levels);
         let (mut chords, mut polygons, mut leaves) = (0.0_f64, 0.0_f64, 0_usize);

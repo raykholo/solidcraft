@@ -1876,8 +1876,10 @@ impl Local {
             for x in r.iter_mut() {
                 let w = x[3];
                 for (v, &oc) in x.iter_mut().zip(o) {
-                    moved = moved.max(v.abs() + (w * oc).abs());
-                    *v -= w * oc;
+                    // One fused operation rounds only the local result, before
+                    // continuation amplifies it; the world-sized product is exact.
+                    *v = (-oc).mul_add(w, *v);
+                    moved = moved.max(v.abs());
                 }
             }
         }
