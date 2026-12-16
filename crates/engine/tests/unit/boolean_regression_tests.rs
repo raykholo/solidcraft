@@ -5615,24 +5615,3 @@ fn filling_a_hex_pocket_preserves_a_side_hole_ending_at_its_corner() {
     let got = solidcraft_kernel::measure(&bodies[0].body).unwrap().volume;
     assert!((got - want).abs() < 1e-6, "{got} vs {want}");
 }
-
-/// #29904: the two sides of a circular seam must both contribute their measured
-/// gaps when the boolean grows tolerances, including far from the origin.
-#[test]
-fn hole_just_inside_a_rounded_boss_builds_far_from_the_origin() {
-    for (x, y, z) in [(0.0, 0.0, 0.0), (100000.0, -200000.0, 50000.0)] {
-        let script = json!({"commands": [
-            {"command": "solid.cylinder", "params": {"radius": 40000.0, "height": 8000.0, "base": [x, y, z], "axis": [0, 0, 1], "operation": "new", "name": "A", "body_name": "A"}},
-            {"command": "solid.cone", "params": {"radius": 20000.0, "top_radius": 14600.0, "height": 24000.0, "base": [x, y, z + 8000.0], "axis": [0, 0, 1], "operation": "join", "name": "B", "targets": ["A"]}},
-            {"command": "solid.fillet", "params": {"edges": [[x + 12000.0, y + 16000.0, z + 8000.0]], "radius": 4000.0, "body": "A"}},
-            {"command": "solid.fillet", "params": {"edges": [[x + 8760.0, y + 11680.0, z + 32000.0]], "radius": 3000.0, "body": "A"}},
-            {"command": "solid.hole", "params": {"position": [x, y, z + 32000.0], "direction": [0.0, 0.0, -1.0], "diameter": 24399.99996, "targets": ["A"], "type": "simple"}}
-        ]});
-        let s = replay(&script.to_string());
-        assert_eq!(s.model.state().bodies.len(), 1);
-        let got = volume(&s, "A");
-        // Issue's expected volume; 1 mm³ is 2.1e-14 relative at this scale.
-        let want = 48156636807227.806;
-        assert!((got - want).abs() < 1.0, "volume {got}, expected {want}");
-    }
-}

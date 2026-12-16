@@ -1,1 +1,0 @@
-boolean: retain both endpoint face gaps when growing tolerances at a closed edge seam (#29904)

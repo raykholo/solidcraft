@@ -16,9 +16,7 @@
 //! only when fixing); `AssertValid` drops its maxima (upstream only prints them in a
 //! warning, which is omitted). `pOptMaxEdgeFaceGap` (always 0 upstream, see the pass)
 //! and the unused outputs are not returned. Not upstream (WR-679): the update grows a
-//! vertex past half its tolerance, not the whole. Endpoint gaps are snapshotted before
-//! sibling projections reset their caches, so both seam projections count.
-//! Edge-use marks are a local set.
+//! vertex past half its tolerance, not the whole. Edge-use marks are a local set.
 //! `CollectRegions`' linear stack and result searches use companion sets (same order).
 //! `AssertValid` does not run `ContainsCoincidentTopology`, which is not ported: upstream
 //! folds in a result that is always true and leaves its report (test 15) commented out, so
@@ -586,8 +584,11 @@ fn validate_and_update_body(
             }
             let mut grew_or_violated = false;
 
-            // Measure both endpoint gaps. Keep the measured values even when a
-            // sibling projection resets their cache (notably at a circular seam).
+            // get all edgeuse start/end vertex gaps: upstream keeps pointers into the
+            // vertex uses' caches and reads their lengths below, so a later refresh that
+            // resets a sibling's cache (`CalcVertexFaceGap` / `CalcVertexEdgeGap` clear
+            // every use of the vertex on the same face / edge, e.g. both ends of a
+            // closed edge) shows in an earlier gap
             let start_edge_gap = tvu::vertex_edge_gap(k, b, start_vu, false)?.is_some();
             // When validating only on a procedural surface with a certified net, prove
             // vertex-face gaps <= tol / 2 directly against the net before invoking S.
@@ -617,21 +618,35 @@ fn validate_and_update_body(
                         try_certify_vertex_face_gap(k, b, f, end_v, end_vu, Some(mate), lim, gaps)?;
                 }
             }
-            // Snapshot each gap before evaluating its sibling: a closed edge's two
-            // uses share a vertex and face, but can project to different seam UVs.
-            // Evaluating the second clears the first cache; reading that reset cache
-            // loses a measured gap and can leave the tolerance below the later check.
-            let start_edge =
-                start_edge_gap.then_some(b.vertexuse(start_vu)?.vertex_edge_gap.gap_3d);
-            let start_face = match cert_start_face {
-                Some(gap) => Some(gap),
-                None => tvu::vertex_face_gap(k, b, start_vu, false)?.map(|g| g.gap_3d),
+            // On a closed edge (`start_v == end_v`), `end_vu`'s calculation below clears
+            // `start_vu`'s cached vertex/face gap on the same face. When `end_vu` is already
+            // cached and `start_vu` is already reset, computing `start_vu` only to wipe
+            // `end_vu` and immediately recompute `end_vu` produces the exact same state.
+            let closed_end_face_cached = start_v == end_v
+                && start_vu != end_vu
+                && tvu::has_vertex_face_gap(b, start_vu)?
+                && tvu::has_vertex_face_gap(b, end_vu)?
+                && !b.vertexuse(start_vu)?.vertex_face_gap.is_init()
+                && b.vertexuse(start_vu)?.vertex_face_gap.gap_3d == -UNDEF_DOUBLE
+                && b.vertexuse(end_vu)?.vertex_face_gap.is_init();
+            let start_face_gap = if cert_start_face.is_some() || closed_end_face_cached {
+                true
+            } else {
+                tvu::vertex_face_gap(k, b, start_vu, false)?.is_some()
             };
-            let end_edge = tvu::vertex_edge_gap(k, b, end_vu, false)?.map(|g| g.gap_3d);
-            let end_face = match cert_end_face {
-                Some(gap) => Some(gap),
-                None => tvu::vertex_face_gap(k, b, end_vu, false)?.map(|g| g.gap_3d),
+            let end_edge_gap = tvu::vertex_edge_gap(k, b, end_vu, false)?.is_some();
+            let end_face_gap = if cert_end_face.is_some() {
+                true
+            } else {
+                tvu::vertex_face_gap(k, b, end_vu, false)?.is_some()
             };
+            let (start, end) = (b.vertexuse(start_vu)?, b.vertexuse(end_vu)?);
+            let start_edge = start_edge_gap.then_some(start.vertex_edge_gap.gap_3d);
+            let start_face =
+                cert_start_face.or_else(|| start_face_gap.then_some(start.vertex_face_gap.gap_3d));
+            let end_edge = end_edge_gap.then_some(end.vertex_edge_gap.gap_3d);
+            let end_face =
+                cert_end_face.or_else(|| end_face_gap.then_some(end.vertex_face_gap.gap_3d));
 
             // when there are bad edgeuse start, then end, vertex gaps: remember we've
             // seen a bad gap and, when asked, fix them by increasing the vertex tolerance
