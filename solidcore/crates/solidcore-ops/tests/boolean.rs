@@ -15129,3 +15129,81 @@ fn issue_32272_torus_cut_near_seam_meridian_at_scale_1000() {
         failures.join("\n")
     );
 }
+
+/// #19255: the issue's fixed cubic control points, extruded from z = 0 to 2,
+/// with the circle at (1.85498, 0, 1) cut down to z = 0. The small lens outside
+/// the outline means the removed volume is positive and less than the full
+/// cylinder pi r² × 1; the remaining material must be one valid solid.
+#[test]
+fn a_circular_pocket_near_a_fixed_spline_seam_leaves_one_valid_solid() {
+    all_fixes();
+    let points = [
+        [2.0, 0.0],
+        [2.018454036021937, 0.5884855965894988],
+        [1.8237297697756447, 0.9528650285834209],
+        [1.5099999999999998, 1.14],
+        [1.1245443425409294, 1.3699183577399912],
+        [0.5594481113967767, 1.3322835718326091],
+        [-5.551115123125783e-17, 1.35],
+        [-0.559448111396777, 1.367716428167391],
+        [-1.1132481030461783, 1.4407840704095545],
+        [-1.5099999999999998, 1.1400000000000001],
+        [-1.8329239962643173, 0.8951860626879214],
+        [-2.0518092043852807, 0.4027086360161276],
+        [-2.0000000000000004, 0.0],
+        [-1.9497521442357761, -0.3905724030630926],
+        [-1.6448795986909825, -0.6967051227908351],
+        [-1.31, -0.986],
+        [-0.9013187671679307, -1.3390504322508534],
+        [-0.44794701968407996, -1.6670236986728975],
+        [0.0, -1.6500000000000001],
+        [0.44794701968407974, -1.6329763013271028],
+        [0.8904693115683888, -1.2709556375592643],
+        [1.31, -0.9860000000000001],
+        [1.6537698071109102, -0.7525030300283188],
+        [1.9821021042245237, -0.5707506943525623],
+        [2.0, 0.0],
+    ];
+    let outline: Vec<Curve> = points
+        .windows(4)
+        .step_by(3)
+        .map(|piece| Curve::Nurbs {
+            degree: 3,
+            points: piece.iter().map(|p| [p[0], p[1], 0.0, 1.0]).collect(),
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        })
+        .collect();
+    let part = extrude(
+        &outline,
+        [0.0, 0.0, 1.0],
+        2.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap();
+    let before = part.volume(1e-10).unwrap();
+    let circle = Curve::Arc {
+        center: [1.85498, 0.0, 1.0],
+        axis: [0.0, 0.0, 1.0],
+        reference: [1.0, 0.0, 0.0],
+        radius: 0.145,
+        start: 0.0,
+        end: TAU,
+    };
+    let tool = extrude(
+        &[circle],
+        [0.0, 0.0, -1.0],
+        1.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .unwrap();
+    let cut = boolean(part, tool, BooleanOp::Subtract).unwrap().unwrap();
+    assert_eq!(cut.solid_count().unwrap(), 1);
+    let report = cut.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{}", report.text);
+    let removed = before - cut.volume(1e-10).unwrap();
+    assert!(removed > 0.0 && removed <= PI * 0.145 * 0.145 + 1e-9);
+}
