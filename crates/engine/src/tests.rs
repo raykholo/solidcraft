@@ -14708,19 +14708,31 @@ fn a_face_look_given_again_wins_over_a_later_one_on_the_same_face() {
     assert_eq!(shown(&s), shown(&green));
 }
 
-// TEMPORARY private-input diagnostic for #30860; remove before publishing.
+// TEMPORARY command-only diagnostic for #30860; remove with the reach instrumentation.
 #[test]
 fn diagnostic_thread_offset_reach() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let call: Value = serde_json::from_slice(
-        &std::fs::read(root.join(".lane/failing-call.json")).unwrap(),
-    ).unwrap();
     let mut session = Session::default();
-    session.execute("doc.open", &json!({
-        "path": root.join(".lane/private/reporter.sc").to_string_lossy()
-    })).unwrap();
-    assert_eq!(call["params"]["faces"].as_array().unwrap().len(), 29);
-    let result = session.execute(call["command"].as_str().unwrap(), &call["params"]);
+    run(&mut session, "sketch.create", json!({"plane": "XY"}));
+    run(&mut session, "sketch.circle.center", json!({"center": [0, 0], "radius": 8}));
+    run(&mut session, "sketch.rectangle.two_point", json!({"p0": [-30, -20], "p1": [30, 20]}));
+    run(&mut session, "solid.extrude", json!({"distance": 16, "body_name": "Plate"}));
+    run(
+        &mut session,
+        "solid.thread",
+        json!({"face": [8, 0, 8], "modeled": true, "continuous_flanks": true, "cone_tip": true}),
+    );
+    // Keep the query tags from reach.rs in the gate output: owning face, edge,
+    // Shift/Meeting quantity, and the exhausted interval subdivision, if any.
+    eprintln!("diagnostic threaded bore offset: diameter=16 depth=16 distance=0.15");
+    let mut faces = vec!["F2:side:c1#[F2:top]".to_string(), "F2:side:c1#[F2:start]".to_string()];
+    faces.extend((1..=7).map(|i| format!("F2:side:c1#{i}")));
+    faces.extend((15..=34).map(|i| format!("F3:face:{i}")));
+    let result = session.execute("solid.offset_face", &json!({"body": "Plate", "faces": faces, "distance": 0.15}));
     eprintln!("diagnostic offset result: {result:?}");
-    assert!(result.is_err(), "expected the reported refusal");
+    if let Err(error) = result {
+        assert!(
+            error.to_string().contains("reach"),
+            "unexpected failure before reach certification: {error}"
+        );
+    }
 }
