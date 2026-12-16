@@ -108,8 +108,8 @@ pub mod centerline;
 pub mod side_planes;
 mod warp;
 
-use side_planes::{directions, kept_map, side_planes, SidePlane};
-use warp::{refine_column, warp_station, WARP_SPANS};
+use side_planes::{SidePlane, directions, kept_map, side_planes};
+use warp::{WARP_SPANS, refine_column, warp_station};
 
 use crate::curve::curve::Curve;
 use crate::error::{Result, SolidError};
@@ -125,9 +125,9 @@ use crate::nurbs::crv_fit::p1::{interp_given_params, interp_knot_vector};
 use crate::nurbs::knots::{KnotVector, Side};
 use crate::nurbs::math::{CPoint, NOW};
 use crate::query::distance_bound::BezierPatches;
-use crate::sweep::api_surfaces::{create_skin_primitive, SkinPrimitive};
+use crate::sweep::api_surfaces::{SkinPrimitive, create_skin_primitive};
 use crate::sweep::loft_sections::runs::SectionCurve;
-use crate::sweep::stations::{apply, rail_crossing, rail_frame, Map, RailFit};
+use crate::sweep::stations::{Map, RailFit, apply, rail_crossing, rail_frame};
 
 const OP: &str = "sweep::loft_rails";
 
@@ -595,19 +595,46 @@ pub fn interpolate_rail_station(
             if a.degree != b.degree || !knots_pair || a.points.len() != b.points.len() {
                 return Err(invalid("a rail station's section curves do not pair"));
             }
+            if a.points
+                .iter()
+                .chain(&b.points)
+                .any(|p| !(p.x.is_finite() && p.y.is_finite() && p.z.is_finite()))
+            {
+                return Err(invalid(
+                    "a rail station's dehomogenised point is not finite",
+                ));
+            }
             let mut p = a.with(
                 a.points
                     .iter()
                     .zip(&b.points)
-                    .map(|(p, q)| *p + (*q - *p) * f)
+                    .map(|(p, q)| {
+                        Point3::new(
+                            p.x * (1.0 - f) + q.x * f,
+                            p.y * (1.0 - f) + q.y * f,
+                            p.z * (1.0 - f) + q.z * f,
+                        )
+                    })
                     .collect(),
             );
-            p.weights = a
-                .weights
-                .as_ref()
-                .zip(b.weights.as_ref())
-                .map(|(a, b)| a.iter().zip(b).map(|(a, b)| a + (b - a) * f).collect());
-            Ok(section_curve(&p))
+            p.weights = a.weights.as_ref().zip(b.weights.as_ref()).map(|(a, b)| {
+                a.iter()
+                        .zip(b)
+                        // Anchor at the nearer endpoint to avoid cancelling a tiny
+                        // positive weight; unlike weighted products this also keeps
+                        // equal subnormal weights from underflowing to zero.
+                        .map(|(a, b)| {
+                            if f <= 0.5 {
+                                a + (b - a) * f
+                            } else {
+                                b + (a - b) * (1.0 - f)
+                            }
+                        })
+                        .collect()
+            });
+            let station = section_curve(&p);
+            crate::sweep::loft_sections::runs::check(&station)?;
+            Ok(station)
         })
         .collect()
 }
@@ -2265,11 +2292,65 @@ mod tests {
                 crate::sweep::loft_sections::runs::check(c).unwrap();
             }
             let station = interpolate_rail_station(&column[..1], &column[1..], 0.5).unwrap();
-            assert!(station[0]
-                .points
-                .iter()
-                .all(|p| (p[2] - 10.0).abs() < 1e-12));
+            assert!(
+                station[0]
+                    .points
+                    .iter()
+                    .all(|p| (p[2] - 10.0).abs() < 1e-12)
+            );
         }
+    }
+
+    #[test]
+    fn rail_stations_preserve_positive_endpoint_weights() {
+        let a = SectionCurve {
+            degree: 1,
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: vec![[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]],
+        };
+        let mut b = a.clone();
+        for p in &mut b.points {
+            for x in p {
+                *x *= 1e-20;
+            }
+        }
+        for (a, b) in [(&a, &b), (&b, &a)] {
+            for f in [0.0, 0.5, 1.0] {
+                let station =
+                    interpolate_rail_station(std::slice::from_ref(a), std::slice::from_ref(b), f)
+                        .unwrap();
+                crate::sweep::loft_sections::runs::check(&station[0]).unwrap();
+                // Both inputs represent x(u) = u; scaling homogeneous points
+                // changes only the weight, so every station is the same line.
+                assert_eq!(station[0].points[1][0], station[0].points[1][3]);
+                if f == 0.0 {
+                    assert_eq!(&station[0], a);
+                } else if f == 1.0 {
+                    assert_eq!(&station[0], b);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rail_stations_reject_nonfinite_conversions() {
+        let curve = |x, w| SectionCurve {
+            degree: 1,
+            knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: vec![[0.0, 0.0, 0.0, w], [x, 0.0, 0.0, w]],
+        };
+        // Finite homogeneous input, but MAX / 0.5 exceeds the finite range.
+        let a = [curve(f64::MAX, 0.5)];
+        assert!(interpolate_rail_station(&a, &a, 0.5).is_err());
+        // At the midpoint x = MAX/2 and w = 5: their homogeneous product
+        // exceeds MAX although both inputs and Euclidean coordinates are finite.
+        let a = [curve(f64::MAX, 1.0)];
+        let b = [curve(0.0, 9.0)];
+        assert!(interpolate_rail_station(&a, &b, 0.5).is_err());
+        // Opposite finite coordinates must not overflow a subtraction in a blend.
+        let b = [curve(-f64::MAX, 1.0)];
+        let station = interpolate_rail_station(&a, &b, 0.5).unwrap();
+        assert_eq!(station[0].points[1][0], 0.0);
     }
 
     #[test]
