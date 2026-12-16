@@ -138,6 +138,8 @@ pub fn extract_cells(
             key_of,
         )
     })?;
+    // Deletion changes the radial uses and face adjacency queried below.
+    scratch.refresh_cached_topology();
     if retained.iter().any(|&face| scratch.face(face).is_err()) {
         return Ok(None);
     }
