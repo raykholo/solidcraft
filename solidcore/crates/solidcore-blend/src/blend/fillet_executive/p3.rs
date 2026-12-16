@@ -4202,6 +4202,18 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         access: &mut impl BrepCreationAccess<O>,
         failed: SolidError,
     ) -> Result<()> {
+        eprintln!(
+            "END_FAILURE failed={failed:?} code={} status={} comment={}",
+            self.error.code, self.error.status, self.error.comment
+        );
+        for (_, run) in &self.end_runs {
+            eprintln!(
+                "END_NOTED clear={} into_material={} fit={:?}",
+                run.clear,
+                run.into_material,
+                run.fit.map(|f| (f.size, f.at))
+            );
+        }
         if failed.is_unported_or_cancelled() || self.error.code == FilletErrorType::NoRoom as i32 {
             return Err(failed);
         }

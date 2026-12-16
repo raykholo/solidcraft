@@ -829,6 +829,7 @@ impl FilletSolver {
                     };
                     let into_material =
                         crate::blend::fillet_overflow::in_material(k, target, probe)?.0;
+                    eprintln!("END_RUN edge={fil_edge:?} vertex={v:?} side={side:?} end_face={end_face:?} face={face:?} far={far:?} clear={clear} into_material={into_material}");
                     runs.push(MixedEndRun {
                         face,
                         past,
