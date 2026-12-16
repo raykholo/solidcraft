@@ -104,6 +104,7 @@ use std::cell::Cell;
 
 use crate::error::surface::SurfaceFailure;
 use crate::error::{Failure, Result, SolidError, SM_ERR};
+use crate::geom::axis2_placement::Axis2Placement;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::tol::scaled_zero2;
 use crate::geom::vector2d::Point2;
@@ -354,12 +355,26 @@ impl Surface {
             return blend::blend_extended(k, pb, from, dom, at, side, distance);
         }
         let analytic = AnalyticSupport::of(self).is_some();
-        let form = crate::blend::fillet_section::station::as_b_spline(k, self)?.ok_or(
+        let mut form = crate::blend::fillet_section::station::as_b_spline(k, self)?.ok_or(
             SolidError::Unsupported {
                 operation: OP,
                 reason: "the surface has no exact B-spline form",
             },
         )?;
+        // Keep construction and certification in the same joint-centred frame.
+        // Analytic widening retains its own exact parameterisation.
+        let origin = if analytic {
+            Vec3::ZERO
+        } else {
+            form.evaluate_point(side.point(at, 0.5))?
+        };
+        let world_form = form.clone();
+        if !analytic {
+            form.to_mut().transform(
+                &Axis2Placement::from_stored(-origin, Vec3::X, Vec3::Y),
+                None,
+            )?;
+        }
         // the caller's surface's own NURB (a B-spline whose data was never read or set has none)
         let net = form.gw_nurb().ok_or_else(|| {
             Failure::new(OP, SurfaceFailure::NoNurb)
@@ -389,6 +404,30 @@ impl Surface {
                 return Ok(Some((None, f64::INFINITY)));
             }
             let bound = grown.bound();
+            if !analytic && (2.35..2.36).contains(&distance) {
+                let world = Local::of(world_form.gw_nurb().ok_or_else(op_err)?, side)?;
+                let old = if product {
+                    Some(world.ruled_product(e)?)
+                } else {
+                    world.extended(how, e)?
+                };
+                if let Some(old) = old {
+                    let old_bound = old.bound();
+                    let old_surface =
+                        Surface::from(BSplineSurface::from_gw_nurb(&old.surface(side)?));
+                    let new_surface =
+                        Surface::from(BSplineSurface::from_gw_nurb(&grown.clone().surface(side)?));
+                    for (frame, surface, construction) in [
+                        ("world", old_surface, old_bound),
+                        ("joint", new_surface, bound),
+                    ] {
+                        match surface.length_across_side(k, at, side, REL) {
+                            Ok(b) => eprintln!("JOINT32235 goal={distance:?} e={e:?} frame={frame} construction={construction:?} rounding={:?} enclosure={:?}", b.rounding, b.enclosure),
+                            Err(error) => eprintln!("JOINT32235 goal={distance:?} frame={frame} measure={error:?}"),
+                        }
+                    }
+                }
+            }
             let out = grown.surface(side)?;
             if !knot_fixup_preserves(out.u_knots()) || !knot_fixup_preserves(out.v_knots()) {
                 return Ok(Some((None, f64::INFINITY)));
@@ -523,6 +562,27 @@ impl Surface {
                 OP,
                 "the extension moved the source's net",
             ));
+        }
+        let mut surface = surface;
+        if !analytic {
+            surface.transform(
+                k,
+                &Axis2Placement::from_stored(origin, Vec3::X, Vec3::Y),
+                None,
+            )?;
+            if !regraded {
+                let SurfaceKind::BSpline(b) = surface.kind() else {
+                    return Err(op_err());
+                };
+                let mut restored = Local::of(b.gw_nurb().ok_or_else(op_err)?, side)?;
+                let original = Local::of(world_form.gw_nurb().ok_or_else(op_err)?, side)?;
+                for (row, kept) in restored.rows.iter_mut().zip(&original.rows) {
+                    for (point, source) in row.iter_mut().zip(kept) {
+                        *point = *source;
+                    }
+                }
+                surface = Surface::from(BSplineSurface::from_gw_nurb(&restored.surface(side)?));
+            }
         }
         Ok(Some(Extended {
             surface,
