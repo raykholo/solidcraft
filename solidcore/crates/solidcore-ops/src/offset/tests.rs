@@ -537,10 +537,9 @@ fn a_block_shells_to_its_closed_forms() {
 /// U(9.5) = 562.9804629672441 and 99^2 * 49 = 480249, so 20822.85772750386; at t = 0.999:
 /// U(9.001) = 509.05075571547144 and 98.002^2 * 48.002, so 41120.426896531324. From t = 1 (the
 /// insets touch along a line) the edge where the sides cross has no offset and the shell is
-/// refused, saying the wall must be thinner than 1, at 1 and at every wall past it (it said
-/// the result was no manifold solid, or that a gap could not be bridged). The issue's hollow
-/// at 5, two separate columns under the bosses, 185189.874333259, needs the void split under
-/// the bosses' shared top, which the offset does not make.
+/// refused at tangency. Strictly past it the shared cap splits into two discs and
+/// the cavity columns meet through the block cavity. At 5 the material volume is
+/// 512331.4669868487 - 90^2 * 40 - 2 pi 5^2 * 20 = 185189.874333259.
 ///
 /// A refusal for another cause under that wall keeps its own words: the same bosses on a
 /// block 1.5 thick, shelled by 0.75, whose top and bottom insets meet on one plane (#18239's
@@ -582,7 +581,30 @@ fn crossing_bosses_shell_below_where_their_insets_part_and_name_that_wall_past_i
             volume(&b)
         );
     }
-    for t in [1.0, 2.0, 4.0, 5.0, 9.0] {
+    // For separated discs: V = 512331.4669868487
+    // - (100 - 2t)^2 (50 - 2t) - 2 pi (10 - t)^2 * 20.
+    for (t, expected) in [
+        (2.0, 80352.98979365884),
+        (4.0, 152319.57356567937),
+        (5.0, 185189.874333259),
+        (9.0, 297037.8032807051),
+    ] {
+        let b = body();
+        shell(&b, &order(&b), &[], -t).unwrap_or_else(|e| panic!("{t}: {e}"));
+        assert!(rel(volume(&b), expected) < 1e-9, "{t}: {}", volume(&b));
+        assert!(b.is_manifold_solid().unwrap());
+        b.check_solid().unwrap();
+        for (point, expected_class) in [
+            ([20.0, -9.0, 55.0], crate::PointClass::Outside),
+            ([20.0, 9.0, 55.0], crate::PointClass::Outside),
+            ([20.0, 0.0, 55.0], crate::PointClass::Inside),
+            ([0.0, 0.0, 25.0], crate::PointClass::Outside),
+            ([20.0, -9.0, 69.5], crate::PointClass::Inside),
+        ] {
+            assert_eq!(b.classify_point(point).unwrap(), expected_class);
+        }
+    }
+    for t in [1.0] {
         let b = body();
         let e = shell(&b, &order(&b), &[], -t).unwrap_err();
         assert!(

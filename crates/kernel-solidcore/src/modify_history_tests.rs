@@ -897,7 +897,7 @@ mod smlib {
         let boss = |y: f64| cylinder(Vec3::new(20.0, y, 50.0), Vec3::Z, 10.0, 20.0).unwrap();
         let b = boolean(&block, &boss(-9.0), BoolOp::Union).unwrap().unwrap();
         let b = boolean(&b, &boss(9.0), BoolOp::Union).unwrap().unwrap();
-        let refusal = closed_shell_refusal(&b, 2.0);
+        let refusal = closed_shell_refusal(&b, 1.0);
         let parted = |r: &solidcore_ops::Error| {
             matches!(
                 r,
@@ -908,7 +908,7 @@ mod smlib {
             matches!(&refusal, solidcraft_smlib::Error::RefusedWithDiagnostic { refusal, .. } | solidcraft_smlib::Error::Refused(refusal) if parted(refusal)),
             "{refusal:?}"
         );
-        for t in [1.0, 2.0] {
+        for t in [1.0] {
             let e = offset_backend::shell(&b, &[], t).unwrap_err().to_string();
             let wall = crate::blend::trimmed_mm(t);
             assert!(
@@ -919,11 +919,15 @@ mod smlib {
                 "{t}: {e}"
             );
         }
-        for t in [4.0, 5.0] {
-            let e = offset_backend::shell(&b, &[], t).unwrap_err().to_string();
-            assert!(e.ends_with("a wall must be thinner than 1"), "{t}: {e}");
-            assert!(!e.contains("largest wall that fits"), "{t}: {e}");
-            assert!(!e.contains("curves") && !e.contains("not a manifold solid") && !e.contains("do not close into a solid"), "{t}: {e}");
+        // V(t) = 512331.4669868487 - (100-2t)^2 (50-2t)
+        // - 2 pi (10-t)^2 * 20: two separate radius-(10-t) columns.
+        for (t, expected) in [
+            (2.0, 80352.98979365884),
+            (4.0, 152319.57356567937),
+            (5.0, 185189.874333259),
+        ] {
+            let hollow = offset_backend::shell(&b, &[], t).unwrap();
+            assert!((volume(&hollow) - expected).abs() < expected * 1e-9);
         }
     }
 

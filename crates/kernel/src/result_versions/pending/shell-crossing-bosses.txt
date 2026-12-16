@@ -1,0 +1,1 @@
+offset: split separated boss inset caps and join their columns through the block cavity (#18284)

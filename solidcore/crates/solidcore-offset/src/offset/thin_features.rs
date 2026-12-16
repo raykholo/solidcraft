@@ -50,7 +50,7 @@ use crate::math::{Point3, Vec3};
 use crate::offset::offset_executive::consumed::{beyond_shoulder, plane, within_width};
 use crate::offset::offset_executive::p2::{inset_face_collapses, shell_brep_simple, ShellOptions};
 use crate::offset::wall_room::{feature_wall_room, WallRoom};
-use crate::primitive::api_primitives::create_sphere;
+use crate::primitive::api_primitives::{create_cylinder, create_sphere};
 use crate::query::distance_bound::face_distance_lower_bound;
 use crate::surface::surface::SurfaceKind;
 use crate::topology::brep::p2::is_manifold_solid;
@@ -325,6 +325,150 @@ fn boss_cylinder(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<(Point3, Vec3
         return Ok(None);
     }
     Ok(Some((origin, axis, radius)))
+}
+
+/// Extract the separated columns for two vertical bosses on a rectangular block.
+/// The boolean arrangement builds new circular loops and separate caps, rather than
+/// asking the offset executive to preserve the now impossible side-side edge.
+/// Other arrangements, and the tangent event itself, retain their refusal.
+fn parted_columns(k: &mut Kernel, b: &Brep, options: ShellOptions) -> Result<Option<Brep>> {
+    let wall = -options.offset.distance;
+    let mut sides = Vec::new();
+    for f in b.faces().ids() {
+        if let Some(c) = boss_cylinder(k, b, f)? {
+            sides.push((f, c));
+        }
+    }
+    let [(fa, (oa, za, ra)), (fb, (ob, zb, rb))] = sides.as_slice() else {
+        return Ok(None);
+    };
+    // This extraction currently covers vertical cylinders only. Exact axis equality
+    // makes the primitive's frame identical to the source support.
+    let z = Vec3::new(0.0, 0.0, 1.0);
+    if za.cross(z).length() != 0.0 || zb.cross(z).length() != 0.0 {
+        return Ok(None);
+    }
+    let delta = *ob - *oa;
+    let d = (delta - z * delta.dot(z)).length();
+    if ra - wall <= 0.0
+        || rb - wall <= 0.0
+        || (ra - wall) + (rb - wall) >= d - b.tolerance()
+    {
+        return Ok(None);
+    }
+    let mut neighbours = BTreeSet::new();
+    for f in [*fa, *fb] {
+        for e in face_edges(b, f)? {
+            neighbours.extend(edge::faces(b, e, None)?);
+        }
+    }
+    neighbours.remove(fa);
+    neighbours.remove(fb);
+    let mut levels = Vec::new();
+    for f in neighbours {
+        let Some(p) = plane(b, f)? else {
+            return Ok(None);
+        };
+        if p.normal != z {
+            return Ok(None);
+        }
+        levels.push((f, p.origin.z));
+    }
+    levels.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let [(_, low), (cap, high)] = levels.as_slice() else {
+        return Ok(None);
+    };
+    if high - low <= wall {
+        return Ok(None);
+    }
+    let removed = [*fa, *fb, *cap];
+    let mut base = b.clone_standing_for_self_keeping_definitions()?;
+    if defeature_and_rebuild(
+        k,
+        &mut base,
+        &removed,
+        RebuildBrepType::ExtendSurface,
+        RebuildBrepType::FromOtherBrep,
+    )?
+    .is_none()
+    {
+        return Ok(None);
+    }
+    base.refresh_cached_topology();
+    remove_cap_rims(k, b, &mut base, &removed)?;
+    // Six axis-aligned planes with all eight vertices: the base is a box.
+    // Check the entire discs against its inset side planes, not sampled rims.
+    if base.faces().ids().count() != 6 || base.vertices().ids().count() != 8 {
+        return Ok(None);
+    }
+    let mut normals = Vec::new();
+    let mut bottom = None;
+    for f in base.faces().ids() {
+        let Some(p) = plane(&base, f)? else {
+            return Ok(None);
+        };
+        let n = p.normal;
+        if ![
+            z,
+            -z,
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, -1.0, 0.0),
+        ]
+        .contains(&n)
+            || normals.contains(&n)
+        {
+            return Ok(None);
+        }
+        normals.push(n);
+        if n == -z {
+            bottom = Some(p.origin.z);
+        } else if n == z {
+            if (p.origin.z - low).abs() > b.tolerance() {
+                return Ok(None);
+            }
+        } else {
+            for (o, r) in [(*oa, *ra), (*ob, *rb)] {
+                if (o - p.origin).dot(n) + r >= -b.tolerance() {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    let Some(bottom) = bottom else {
+        return Ok(None);
+    };
+    if low - bottom <= 2.0 * wall {
+        return Ok(None);
+    }
+    // Reuse the certified base shell to obtain its cavity. Each column starts in
+    // that cavity and ends on the inset cap plane. Its intersection with the
+    // inset shoulder is a whole circle; the two circles are strictly disjoint.
+    let shell = shell_brep_simple(k, &base, options, &[])?;
+    let mut cavity = boolean_difference(k, base, shell)?;
+    for (o, r) in [(*oa, *ra), (*ob, *rb)] {
+        let start = low - wall;
+        let column = create_cylinder(
+            k,
+            Point3::new(o.x, o.y, start),
+            r - wall,
+            high - low,
+        )?;
+        cavity = boolean_union(k, cavity, column)?;
+    }
+    let mut made = boolean_difference(
+        k,
+        b.clone_standing_for_self_keeping_definitions()?,
+        cavity,
+    )?;
+    made.refresh_cached_topology();
+    if !is_manifold_solid(&made)?
+        || !crate::topology::brep::validation::soundness(k, &mut made)?.sound(true)
+    {
+        return Ok(None);
+    }
+    Ok(Some(made))
 }
 
 /// A set of faces reached across a feature's own edges ([`feature_from`]).
@@ -805,6 +949,13 @@ pub fn shell_brep(
     // either way
     if closed_inward && !refused.is_unported_or_cancelled() {
         if let Some((face, below)) = crossing_bosses(k, b, wall)? {
+            if options.create_offset_solid {
+                match parted_columns(k, b, options) {
+                    Ok(Some(made)) => return Ok(made),
+                    Err(e) if e.is_unported_or_cancelled() => return Err(e),
+                    Ok(None) | Err(_) => {}
+                }
+            }
             return Err(crate::error::Failure::new(
                 "offset::thin_features::shell_brep",
                 OffsetFailure::BossInsetsPart {
