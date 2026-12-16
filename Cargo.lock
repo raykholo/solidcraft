@@ -6319,6 +6319,7 @@ version = "0.1.0"
 dependencies = [
  "cad-geom",
  "cad-mesh",
+ "cad-values",
  "rayon",
  "serde",
  "solidcore",
