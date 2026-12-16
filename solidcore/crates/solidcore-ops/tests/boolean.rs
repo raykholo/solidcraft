@@ -15174,3 +15174,40 @@ fn a_wedge_a_hair_steep_is_cut_or_empty_never_refused() {
         }
     }
 }
+
+/// A box removes x >= 0, y >= -d from a sphere. Integrating the retained
+/// half-disc areas gives V = pi * (R^3 - R^2*d/2 + d^3/6).
+/// Check the record boundary too: each command stores and reloads its result.
+#[test]
+fn a_box_beside_a_large_spheres_pole_axis_survives_its_record() {
+    all_fixes();
+    let radius = 10_000.0_f64;
+    let offset = 0.000_02_f64;
+    let sphere = make_sphere([0.0; 3], radius).unwrap();
+    let cutter = make_box(
+        [0.0, -offset, -2.0 * radius],
+        [2.0 * radius, 2.0 * radius + offset, 4.0 * radius],
+    )
+    .unwrap();
+    let cut = boolean(sphere, cutter, BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    let expected = PI * (radius.powi(3) - radius.powi(2) * offset / 2.0
+        + offset.powi(3) / 6.0);
+    let before = cut.check(CheckLevel::All).unwrap();
+    eprintln!("before record: {before}");
+    let record = cut.to_record().unwrap().0;
+    let (restored, _) = Body::from_record(&record, true).unwrap();
+    let after = restored.check(CheckLevel::All).unwrap();
+    eprintln!("after record: {after}");
+    for (stage, body) in [("constructed", cut), ("restored", restored)] {
+        assert_eq!(body.solid_count().unwrap(), 1, "{stage}");
+        let measured = volume(&body);
+        eprintln!("{stage}: volume {measured:.10}, expected {expected:.10}");
+        // 1 mm^3 is below 1/3000 of the slab's volume and resolves this cut
+        // from the through-axis control (which differs by pi*R^2*d/2).
+        assert!((measured - expected).abs() < 1.0, "{stage}: {measured}");
+    }
+    assert!(before.is_valid(), "before record: {before}");
+    assert!(after.is_valid(), "after record: {after}");
+}
