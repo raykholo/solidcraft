@@ -1121,6 +1121,7 @@ pub const BREP: &[AssertReportLabel] = &[
     l(AssertType::Topological, "Suspicious Shell Count", Some("Warning MultiFace Brep has one shell for every face - it's likely this Brep should be sent to Stitch()")),
     l(AssertType::Topological, "Bad Shell Count", Some("Brep with only lamina edges does not have as many shells as faces")),
     l(AssertType::Geometric, "Bad Brep Tol", Some("stored Brep ZoneTol not equal the SmTol::Consistent Tolerance Model value")),
+    l(AssertType::Geometric, "Crossing Faces", Some("Face interiors intersect without a topological boundary")),
 ];
 
 /// `sAssertValidatePointers_list` (`source/SMLib/src/SmBrep.cpp`).
