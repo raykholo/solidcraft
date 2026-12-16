@@ -46,6 +46,60 @@ use solidcore_ops::{
     Error, FitKind, Order, SetBack, Turn, Unblendable,
 };
 
+/// The saved design in #31408: a full-height rim round on a thin disc, followed by a
+/// rectangular pad on its top face and another round picked near the disc's top rim.
+#[test]
+fn a_two_mm_round_on_a_padded_two_mm_disc() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    all_fixes();
+    let disc = make_cylinder([0.0; 3], 10.0, 2.0).unwrap();
+    let rim = nearest_edge(&disc, [-8.178681931579765, -5.754056122601744, 2.0]);
+    let options = BlendOptions {
+        turn: Turn::Auto,
+        edge_overflow: EdgeOverflow::RollPast,
+        ..BlendOptions::default()
+    };
+    blend_with(
+        &disc,
+        Blend::Round,
+        &[rim],
+        &[2.0],
+        &[],
+        Corners::Filled,
+        options,
+    )
+        .expect("the saved design's initial rim round must build");
+    let pad = make_box([-12.5, -3.0, 2.0], [25.0, 6.0, 2.0]).unwrap();
+    let body = boolean(disc, pad, BooleanOp::Union).unwrap().unwrap();
+    let report = body.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "input: {report}");
+    let pick = [7.997620193467082, 0.0001060638274993364, 2.0000000000000004];
+    let edge = nearest_edge(&body, pick);
+    let (k, brep) = kernel_copy(&body);
+    let hit = edge_closest_point(&k, &brep, brep.edge_list()[edge], Vec3::from_array(pick))
+        .unwrap();
+    eprintln!("picked edge {edge}: {:?}", hit.closest);
+    let chain = tangent_chain(&body, None, &[edge], &[], 2.0_f64.to_radians())
+        .unwrap()
+        .members;
+    eprintln!("tangent chain: {chain:?}");
+    blend_with(
+        &body,
+        Blend::Round,
+        &chain,
+        &[2.0],
+        &[],
+        Corners::Filled,
+        options,
+    )
+        .expect("a 2 mm round against the 2 mm wall must build");
+    assert_eq!(body.solid_count().unwrap(), 1);
+    let report = body.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "result: {report}");
+}
+
 #[test]
 fn a_slotted_sphere_with_rounded_rims_can_round_its_floor_ring() {
     use solidcore::surface::procedural_blend::exact::ExactClass;
