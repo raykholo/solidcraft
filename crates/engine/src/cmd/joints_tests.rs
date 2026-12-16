@@ -1661,6 +1661,40 @@ fn a_to_object_extrude_to_another_component_moves_rigidly_with_its_slider() {
     }
 }
 
+/// #12040: a floating part built from a grounded skeleton's sketch must remain
+/// rigid when picked second in a joint, including a fresh timeline evaluation.
+#[test]
+fn a_joint_moves_a_to_object_part_from_a_skeleton_sketch_without_changing_its_volume() {
+    let mut s = Session::default();
+    run(&mut s, "component.create", json!({"name": "Skeleton", "grounded": true}));
+    run(&mut s, "solid.box", json!({"corner": [0, 0, 30], "length": 40, "width": 40, "height": 10, "body_name": "Roof"}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Profile"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [5, 5], "p1": [15, 15]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "component.create", json!({"name": "Moving", "grounded": false}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Profile", "to": [10, 10, 30], "body_name": "Post"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "component.create", json!({"name": "Pin", "grounded": false}));
+    run(&mut s, "solid.box", json!({"corner": [50, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "PinBody"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "joint.create", json!({"type": "rigid",
+        "a": {"occurrence": "Pin", "point": [55, 5, 10], "z": [0, 0, 1]},
+        "b": {"occurrence": "Moving", "point": [10, 10, 30], "z": [0, 0, 1]}}));
+    // A 10 x 10 profile reaching z = 30 has volume 3000, at every placement.
+    for fresh in [false, true] {
+        if fresh {
+            let mut model = solidcraft_doc::Model::new();
+            model.no_cache = true;
+            model.evaluate(&s.doc);
+            s.model = model;
+        }
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+        let (volume, _, _) = post_extent(&mut s);
+        assert!((volume - 3000.0).abs() < 1e-6, "fresh={fresh}: {volume}");
+    }
+}
+
 /// The design as it was saved before the format that pins a To Object extrude's placements
 /// (format 57, `v57/extrude-to-object-keeps-picked-placements.rs`): that step runs as it opens,
 /// whatever changes are pending after it, and no list of the changes it has says otherwise.
