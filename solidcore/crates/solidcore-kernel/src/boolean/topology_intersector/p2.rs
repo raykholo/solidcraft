@@ -1217,6 +1217,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     // add the edge pair to the list of mated object
                     // thus filling a potential intersection loop gap
                     // (status unchecked upstream; passed on here, WR-658)
+                    eprintln!("TRACE30027 caller p2:1220");
                     self.relate(k, brep, Some(be), Some(o_edge))?;
                     return Ok(true);
                 }
@@ -2286,6 +2287,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     continue;
                 }
             }
+            eprintln!("TRACE30027 caller p2:2289");
             let r = self.relate(k, brep, Some(v1), Some(v2));
             if let (Ok(()), Some(pv)) = (&r, pv) {
                 related.push((v1, v2, pv));
@@ -2321,6 +2323,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             if self.ends_apart_and_unmated(k, brep, e1, e2)? {
                 continue;
             }
+            eprintln!("TRACE30027 caller p2:2324");
             self.relate(k, brep, t1, t2)?;
         }
         Ok(())
@@ -2712,8 +2715,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
 
         // the survivor's relation again: both vertices get the larger tolerance
         if is_other_body {
+            eprintln!("TRACE30027 caller p2:2715");
             self.relate(k, brep, Some(shared), Some(survivor))?;
         } else {
+            eprintln!("TRACE30027 caller p2:2717");
             self.relate(k, brep, Some(survivor), Some(shared))?;
         }
         Ok(true)
