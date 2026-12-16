@@ -2037,13 +2037,92 @@ pub fn curve_on_frame(k: &Kernel, frame: &Frame, level: f64, seg: &Seg2) -> Resu
                 Some(&interval),
                 None,
             ) {
-                Ok(ellipse) => return Ok(Curve::from(ellipse)),
+                Ok(ellipse) => {
+                    if certify_profile_ellipse(
+                        &ellipse,
+                        [at(a), at(apex), at(b)],
+                        w,
+                        k.tolerances.zone_tol_3d,
+                    )
+                    .unwrap_or(false)
+                    {
+                        return Ok(Curve::from(ellipse));
+                    }
+                }
                 Err(error) if error.is_unported_or_cancelled() => return Err(error),
                 Err(_) => {} // Keep the original rational conic on construction failure.
             }
         }
     }
     source_curve_on_frame(k, frame, level, seg)
+}
+
+/// Certify the *built* rational span, not the recognition intermediates.
+/// For P=N/D and Q=M/E, P-Q=(NE-MD)/(DE). Products of
+/// quadratic Bernstein polynomials have coefficients C(2,i)C(2,j)/C(4,i+j).
+/// Positive weights bound DE below; the convex hull bounds the numerator
+/// everywhere, including the source span ends and its rational shoulder (t=1/2).
+/// This is an enclosure of the whole span, rather than a sampled distance test.
+/// More than one built span or any unresolved arithmetic retains the source.
+fn certify_profile_ellipse(
+    ellipse: &Ellipse,
+    source: [Point3; 3],
+    weight: f64,
+    tolerance: f64,
+) -> Option<bool> {
+    use super::recognition::EllipseScalar as S;
+    let base = ellipse.base();
+    if base.degree().ok()? != 2 {
+        return None;
+    }
+    let [q0, q1, q2] = base.control_points().ok()? else {
+        return None;
+    };
+    let q = [q0, q1, q2];
+    let d = [1.0, weight, 1.0];
+    let mut minimum = weight.min(1.0);
+    for point in q {
+        if !(point.w > 0.0 && point.w.is_finite()) {
+            return None;
+        }
+        minimum = minimum.min(point.w);
+    }
+    // Both denominators are at least minimum. Enclose its square and compare
+    // numerator/tolerance with compensated division, avoiding a rounded budget.
+    let denominator = S::exact(minimum)?.times(S::exact(minimum)?)?;
+    let choose2 = [1.0, 2.0, 1.0];
+    let choose4 = [1.0, 4.0, 6.0, 4.0, 1.0];
+    let coordinates = |p: Point3| [p.x, p.y, p.z];
+    let mut bounds = [0.0_f64; 3];
+    for (axis, bound) in bounds.iter_mut().enumerate() {
+        for (k, divisor) in choose4.into_iter().enumerate() {
+            let mut coefficient = S::exact(0.0)?;
+            for i in 0..3 {
+                let Some(j) = k.checked_sub(i).filter(|j| *j < 3) else {
+                    continue;
+                };
+                let n = S::exact(coordinates(source[i])[axis])?
+                    .times(S::exact(d[i])?)?;
+                let m = S::exact([q[i].x, q[i].y, q[i].z][axis])?;
+                let difference = n.times(S::exact(q[j].w)?)?
+                    .minus(m.times(S::exact(d[j])?)?)?;
+                coefficient = coefficient
+                    .plus(difference.times(S::exact(choose2[i] * choose2[j])?)?)?;
+            }
+            let reach = coefficient
+                .divided_by(S::exact(divisor)?)?
+                .divided_by(denominator)?
+                .magnitude_bound();
+            *bound = bound.max(reach);
+        }
+    }
+    // The L1 norm bounds Euclidean distance, with outward arithmetic for the sum.
+    Some(
+        S::exact(bounds[0])?
+            .plus(S::exact(bounds[1])?)?
+            .plus(S::exact(bounds[2])?)?
+            .fits(tolerance),
+    )
 }
 
 /// Place a segment without changing its rational representation. Planar booleans use
@@ -2308,6 +2387,50 @@ pub fn rational_curve(knots: &[f64], homogeneous: &[[f64; 4]]) -> Result<Curve> 
 mod conic_factor_tests {
     use super::conic_factor;
     use crate::math::det;
+
+    /// Binary inputs: w = 262143/262144. The shoulder is exactly
+    /// (100000000 * 262143/524287, 0), since R(1/2) =
+    /// (a + 2*w*apex + b)/(2 + 2*w). The distant ellipse centre
+    /// loses local accuracy; promotion must preserve this rational definition.
+    #[test]
+    fn prism_near_parabolic_profile_keeps_its_source_conic() {
+        use super::*;
+        use crate::curve::curve::CurveKind;
+        let k = Kernel::default();
+        let frame = Frame {
+            origin: [0.0; 3],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+        };
+        let seg = Seg2::Conic {
+            a: Point2::new(0.0, -1_000_000.0),
+            apex: Point2::new(100_000_000.0, 0.0),
+            b: Point2::new(0.0, 1_000_000.0),
+            w: 1.0 - 1.0 / 262_144.0,
+        };
+        let curve = curve_on_frame(&k, &frame, 0.0, &seg).unwrap();
+        let CurveKind::BSpline(base) = curve.kind() else {
+            panic!("the uncertified promotion must retain the source conic");
+        };
+        let controls = base.control_points().unwrap();
+        assert_eq!((controls[0].x, controls[0].y), (0.0, -1_000_000.0));
+        assert_eq!((controls[2].x, controls[2].y), (0.0, 1_000_000.0));
+        let source = source_curve_on_frame(&k, &frame, 0.0, &seg).unwrap();
+        let CurveKind::BSpline(original) = source.kind() else {
+            panic!("a source conic is rational");
+        };
+        assert_eq!(controls, original.control_points().unwrap());
+
+        // The ordinary native quarter must still take the certified path.
+        let quarter = Seg2::Conic {
+            a: Point2::new(15.0, 0.0),
+            apex: Point2::new(15.0, 10.0),
+            b: Point2::new(0.0, 10.0),
+            w: std::f64::consts::FRAC_1_SQRT_2,
+        };
+        let native = curve_on_frame(&k, &frame, 0.0, &quarter).unwrap();
+        assert!(matches!(native.kind(), CurveKind::Ellipse(_)));
+    }
 
     /// A parabola (`w = 1`) takes 2/3 of its control triangle; a hyperbola (`w = cosh 1`) takes
     /// `cosh 1 (sinh 1 cosh 1 - 1) / sinh³ 1`; across `w = 1` the share is continuous; a weight
