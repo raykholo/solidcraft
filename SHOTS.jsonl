@@ -1,0 +1,27 @@
+{"sleep": 3}
+{"method": "ui.home", "params": {"open": false}}
+{"click_match": "toast:usage"}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [10, 0, 5], "length": 10, "width": 10, "height": 5, "body_name": "Block"}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "S"}}}
+{"method": "engine.execute", "params": {"command": "sketch.options", "params": {"sketch_3d": true}}}
+{"method": "engine.execute", "params": {"command": "sketch.line3d", "params": {"points": [[0, 0, 0], [10, 0, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line3d", "params": {"points": [[0, 5, 3], [8, 6, 7]]}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/wires-plain.png"}}
+{"method": "engine.execute", "params": {"command": "select.all", "params": {}}}
+{"sleep": 2}
+{"dump": "ui.selection", "params": {}, "to": "@SHOTS@/selection.json"}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/wires-selected.png"}}
+{"method": "ui.start", "params": {"command": "sketch.constraint.perpendicular"}}
+{"sleep": 3}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"sleep": 1}
+{"method": "ui.move", "params": {"x": 40, "y": 400}}
+{"sleep": 1}
+{"dump": "ui.handles", "params": {"prefix": ""}, "to": "@SHOTS@/handles.json"}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/marker.png"}}
+{"method": "ui.set", "params": {"dark": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/marker-dark.png"}}
