@@ -1144,6 +1144,8 @@ fn sector_classify(
             Some(s1.tangent),
         ))?;
 
+        eprintln!("I29915 radial edge={edge:?} sector={sector_eu:?} classify={classify_eu:?} point={start_point:?} tolerance={tolerance} step={round_step} off={off1}/{off2}/{off3} angles={ang1}/{ang2}/{ang3}");
+
         // (not upstream) A step that leaves one face of the sector only does not end the
         // classification while the classified face, tangent to the sector's other face, is
         // on another surface than that face: tangent faces on two surfaces are one only while

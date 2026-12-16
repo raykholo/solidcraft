@@ -1572,6 +1572,7 @@ fn classify_edge_faces(
                 other,
             )?
         };
+        eprintln!("I29915 strip reverse={reverse} face={source_face:?} edge={edge_id:?} other_edge={other_edge:?} region={strip:?}");
         if let Some(r) = strip {
             let (source, source_marks, source_k, opposite) = if reverse {
                 (&*other, &mut state.other_marks, kernels.other(), &*primary)
@@ -1634,9 +1635,11 @@ fn classify_edge_faces(
                 None,
             ))?
         };
+        eprintln!("I29915 sector reverse={reverse} face={source_face:?} edge={edge_id:?} other_edge={other_edge:?} resolved={}", sector.is_some());
         let Some(sector) = sector else {
             continue;
         };
+        eprintln!("I29915 sector-fields coincident={:?} zero={} radial={:?}", sector.coincident_faceuse, sector.zero_sector, sector.radial_edgeuse);
         if let Some(found) = sector.coincident_faceuse {
             let source_fu = linked(
                 eu::faceuse(if reverse { other } else { primary }, edgeuse)?,
@@ -3345,6 +3348,7 @@ fn editing_stages(
             faces,
         )?;
     }
+    eprintln!("I29915 selection keep={:?} delete={:?} other_keep={:?} other_delete={:?}", faces.keep, faces.delete, faces.other_keep, faces.other_delete);
     let infinite_current = update_infinite(primary, intersector, attributes)?;
     if operation == BooleanOperation::Intersection {
         let (edges, _) = intersector.common_edges(primary, other)?;
@@ -3379,6 +3383,7 @@ fn editing_stages(
             intersector.object_key(false, MergeEntity::Region(r)),
         ) {
             let solid = result_solid(operation, data, void(primary, r)? == 0);
+            eprintln!("I29915 region={r:?} before={} this_solid={} other_solid={} result_solid={solid}", void(primary, r)?, data.has_any_solid(1), data.has_any_solid(2));
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         } else if let (true, Some(solid)) = (joined.contains(&r), deleted_face_sides(operation)) {
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
