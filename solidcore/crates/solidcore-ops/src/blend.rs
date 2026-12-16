@@ -7937,6 +7937,8 @@ fn fillet_variable_impl(
                 point_distance(hi, point)?.value < point_distance(lo, point)?.value
             }
         };
+        let picked =
+            solidcore::blend::blend_refusal::tangent_chain(k, b, &[e], BAND_CHAIN_TANGENCY)?;
         // a law wider than its band's room is no refusal of its own: the round overflows
         // across the cliff there (docs/generic-blend.md §3.4), and the construction's own
         // checks refuse what does not build (§3.3 to §3.5)
@@ -7967,10 +7969,33 @@ fn fillet_variable_impl(
             radii.first().copied().unwrap_or(0.0),
             radii.last().copied().unwrap_or(0.0),
         );
+        let laws = if picked.len() == 1 {
+            vec![law]
+        } else {
+            let at = b.edge(e)?;
+            let Some(curve) = at.curve.as_ref() else {
+                return Ok(Err(Error::Argument));
+            };
+            let start = curve.evaluate_point(
+                k,
+                if reversed {
+                    at.interval.max()
+                } else {
+                    at.interval.min()
+                },
+            )?;
+            let Some(laws) = FilletLaw::chain_of_radii(k, b, &picked, start, degree, knots, radii)?
+            else {
+                return Ok(Err(Error::Unsupported(
+                    "a radius law requires one tangent chain",
+                )));
+            };
+            laws
+        };
         let p = Pass {
-            edges: &[e],
+            edges: &picked,
             section: Section::Variable(if r0 > r1 { r0 } else { r1 }),
-            laws: vec![law],
+            laws,
             setbacks: &[],
             earlier: &[],
             patches: false,

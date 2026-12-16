@@ -26685,3 +26685,46 @@ fn issue_31695_boss_foot_runs_out_over_round_disc_rim() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn variable_sphere_rim_closed_chain() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::{make_sphere, BooleanOp};
+    all_fixes();
+    let sphere = boolean(
+        make_sphere([0.0; 3], 25.0).unwrap(),
+        make_box([-26.0, -26.0, 15.0], [52.0, 52.0, 25.0]).unwrap(),
+        BooleanOp::Subtract,
+    )
+    .unwrap()
+    .unwrap();
+
+    let mut volumes = Vec::new();
+    for radius in [1.0, 2.0] {
+        let b = sphere.copy().unwrap();
+        let e = edge_at(&b, [12.0, 16.0, 15.0]);
+        let edges = tangent_chain(&b, None, &[e], &[], 2.0_f64.to_radians())
+            .unwrap()
+            .members;
+        blend(&b, Blend::Round, &edges, &[radius], &[], Corners::Filled).unwrap();
+        b.check_solid().unwrap();
+        volumes.push(b.volume(1e-9).unwrap());
+    }
+    for (knots, radii) in [
+        (vec![0.0, 0.0, 1.0, 1.0], vec![1.0, 1.0]),
+        (vec![0.0, 0.0, 0.5, 1.0, 1.0], vec![1.0, 2.0, 1.0]),
+    ] {
+        let b = sphere.copy().unwrap();
+        let e = edge_at(&b, [12.0, 16.0, 15.0]);
+        fillet_variable_from(&b, e, [12.0, 16.0, 15.0], 1, &knots, &radii).unwrap();
+        b.check_solid().unwrap();
+        let v = b.volume(1e-9).unwrap();
+        // Partition of unity makes equal control radii constant. The peaked law's
+        // nested rolling balls remove between the two constant-radius envelopes.
+        if radii.len() == 2 {
+            assert!((v - volumes[0]).abs() < volumes[0] * 1e-8);
+        } else {
+            assert!(v > volumes[0].min(volumes[1]) && v < volumes[0].max(volumes[1]));
+        }
+    }
+}
