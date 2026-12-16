@@ -1,0 +1,29 @@
+{"sleep": 3}
+{"method": "ui.home", "params": {"open": false}}
+{"click_match": "toast:usage"}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"corner": [10, 0, 5], "length": 10, "width": 10, "height": 5, "body_name": "Block"}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "S"}}}
+{"method": "engine.execute", "params": {"command": "sketch.options", "params": {"sketch_3d": true}}}
+{"method": "engine.execute", "params": {"command": "sketch.line3d", "params": {"points": [[0, 0, 0], [10, 0, 0]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.line3d", "params": {"points": [[0, 5, 3], [8, 6, 7]]}}}
+{"method": "ui.view", "params": {"view": "home"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 3}
+{"method": "ui.click", "params": {"x": 450, "y": 593}}
+{"sleep": 1}
+{"dump": "ui.selection", "params": {}, "to": "@SHOTS@/selection.json"}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/1-line-selected.png"}}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"method": "ui.start", "params": {"command": "sketch.constraint.perpendicular"}}
+{"sleep": 1}
+{"method": "ui.click", "params": {"x": 450, "y": 593}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-first-pick.png"}}
+{"method": "ui.click", "params": {"x": 510, "y": 414}}
+{"sleep": 2}
+{"method": "ui.key", "params": {"key": "Escape"}}
+{"sleep": 1}
+{"method": "ui.move", "params": {"x": 800, "y": 740}}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/3-marker.png"}}
+{"method": "engine.execute", "params": {"command": "sketch.inspect", "params": {}}}
