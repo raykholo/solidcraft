@@ -1378,6 +1378,10 @@ fn certified_vertex_gaps<O: ClassObject>(
         });
     };
     let point = b.vertex(vid)?.point;
+    eprintln!(
+        "[I19255_VERTEX] vertex={vid:?} point={point:?} tolerance={:?}",
+        b.vertex(vid)?.tolerance
+    );
     let rounded = |p: Point3, q: Point3| p.distance(q) + gamma(8) * (p.length() + q.length());
     let mut out = Vec::new();
     let mut raised = Vec::new();
@@ -1386,6 +1390,11 @@ fn certified_vertex_gaps<O: ClassObject>(
         let Some((ob, EntityRef::Vertex(ovid))) = ClassGeometry::topology_entity(brep, o) else {
             continue;
         };
+        eprintln!(
+            "[I19255_MATE] owner={vid:?} mate={ovid:?} point={:?} tolerance={:?}",
+            ob.vertex(ovid)?.point,
+            ob.vertex(ovid)?.tolerance
+        );
         for e in vertex::edges(ob, ovid, None)? {
             let ed = ob.edge(e)?;
             let Some(curve) = ed.curve.as_ref() else {
@@ -1401,6 +1410,12 @@ fn certified_vertex_gaps<O: ClassObject>(
             } else {
                 min2(rounded(point, ends[0]), rounded(point, ends[1]))
             };
+            eprintln!(
+                "[I19255_EDGE] owner={vid:?} mate={ovid:?} edge={e:?} start={start:?} end={end:?} interval={:?} endpoints={ends:?} gap={edge_gap:?} tolerance={:?} definition={:?}",
+                ed.interval,
+                ed.tolerance,
+                curve.kind()
+            );
             if edge_gap > ed.tolerance {
                 if let Some(h) = brep.topology_handle_in(ob, EntityRef::Edge(e)) {
                     out.push((h, edge_gap));
@@ -1428,6 +1443,7 @@ fn certified_vertex_gaps<O: ClassObject>(
             let w = point - position.origin();
             let face_gap = (w.dot(normal) / length).abs()
                 + gamma(8) * (point.length() + position.origin().length() + w.length());
+            eprintln!("[I19255_PLANE] owner={vid:?} mate={ovid:?} face={f:?} definition={plane:?} gap={face_gap:?}");
             gap = max2(gap, face_gap);
         }
     }
@@ -2847,6 +2863,18 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                         finals.push(v);
                     }
                 }
+                let sources = [def.src_topo(1), def.src_topo(2)].map(|source| {
+                    source.and_then(|o| {
+                        ClassGeometry::topology_entity(&*brep, o).map(|(_, entity)| entity)
+                    })
+                });
+                let final_entities: Vec<_> = finals
+                    .iter()
+                    .filter_map(|&o| {
+                        ClassGeometry::topology_entity(&*brep, o).map(|(_, entity)| entity)
+                    })
+                    .collect();
+                eprintln!("[I19255_DEFINITION] exact={exact} sources={sources:?} finals={final_entities:?}");
                 definitions.push((exact, finals));
             }
         }
@@ -2902,6 +2930,24 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             merged_reach(&*brep, m, mates)
         })?);
         if let Some((_, needed, fits_below)) = first_reaching(&growths) {
+            for g in &growths {
+                let entity = ClassGeometry::topology_entity(&*brep, g.vertex)
+                    .map(|(_, entity)| entity);
+                for &(far, apart, stored) in &g.reach {
+                    let far_entity = far.and_then(|o| {
+                        ClassGeometry::topology_entity(&*brep, o).map(|(_, entity)| entity)
+                    });
+                    let grown = growths
+                        .iter()
+                        .filter(|h| far == Some(h.vertex))
+                        .fold(stored, |t, h| t.max(h.tolerance));
+                    eprintln!(
+                        "[I19255_REACH] vertex={entity:?} needed={:?} far={far_entity:?} apart={apart:?} stored={stored:?} grown={grown:?}",
+                        g.tolerance
+                    );
+                }
+            }
+            eprintln!("[I19255_REFUSAL] needed={needed:?} fits_below={fits_below:?}");
             return Err(Failure::new(
                 OP_CERTIFIED_GAPS,
                 BooleanFailure::MergedVertexReaches { needed, fits_below },
