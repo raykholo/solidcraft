@@ -1056,6 +1056,10 @@ impl FilletSolver {
                 let intervals = intervals
                     .ok_or_else(|| SolidError::blend_null_defect(OP, LENT_CLASSIFICATION))?;
 
+                eprintln!(
+                    "TRACE rail={rail:?} face={face:?} seam={:?} intervals={intervals:?}",
+                    curve.natural_interval()
+                );
                 let n = intervals.len();
                 let off_face = |j: usize| {
                     intervals
@@ -1154,10 +1158,12 @@ impl FilletSolver {
                         //   end, so the corner at E trims it before the excursion.
                         // A run with no stretch in span lies wholly past the ends, which
                         // trim it. Any other stretch is off the face between the ends.
+                        eprintln!("TRACE rail={rail:?} closed={closed_rail} joined={joined} pieces={pieces:?} leave={d_leave} back={d_back}");
                         let mut judged = false;
                         for stretch in
                             in_span_stretches(solver.solver(), k, target, &curve, &pieces)?
                         {
+                            eprintln!("TRACE stretch from={:?} to={:?}", stretch.from, stretch.to);
                             if let (Some(a), Some(b)) = (stretch.from, stretch.to) {
                                 if a == b {
                                     continue;

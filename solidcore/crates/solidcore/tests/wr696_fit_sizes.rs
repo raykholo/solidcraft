@@ -418,3 +418,35 @@ fn rolling_past_fillet_edges_returns_the_fit_on_the_refusal() {
         fit.size
     );
 }
+
+#[test]
+fn overhanging_boss_seam_diagnostic() {
+    for (side, x, y, px, py) in [
+        ("+X", 25.5, -24.5, 21.8945, -21.0359),
+        ("-X", -25.5, -24.5, -21.8945, -21.0359),
+        ("+Y", -24.5, 25.5, -21.0359, 21.8945),
+        ("-Y", -24.5, -25.5, -21.0359, -21.8945),
+    ] {
+        for (r, section) in [(1.5, 1), (1.5, 0), (0.4, 1)] {
+            let mut k = kernel();
+            let plate =
+                create_box(&mut k, Point3::new(-30.0, -30.0, 0.0), 60.0, 60.0, 20.0).unwrap();
+            let boss = create_cylinder(&mut k, Point3::new(x, y, 20.0), 5.0, 10.0).unwrap();
+            let mut b = boolean_union(&mut k, plate, boss).unwrap();
+            eprintln!("CASE {side} r={r} section={section}");
+            let result = blend(
+                &mut k,
+                &mut b,
+                &[Point3::new(px, py, 20.0)],
+                r,
+                section,
+                false,
+            );
+            eprintln!("RESULT {result:?}");
+            if result.is_ok() {
+                eprintln!("VOLUME {}", volume_of(&k, &mut b));
+            }
+        }
+    }
+    panic!("diagnostic trace capture");
+}
