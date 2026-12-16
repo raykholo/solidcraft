@@ -12314,8 +12314,7 @@ fn a_large_block_with_all_edges_rounded_hollows_at_every_scale() {
         assert!(b.is_manifold_solid().unwrap(), "scale {factor}");
         let report = b.check(crate::CheckLevel::All).unwrap();
         assert!(report.is_valid(), "scale {factor}: {}", report.text);
-        let expected =
-            (16_200_000_000_000.0 + 2_151_000_000_000.0 * PI) * factor.powi(3);
+        let expected = (16_200_000_000_000.0 + 2_151_000_000_000.0 * PI) * factor.powi(3);
         let measured = volume(&b);
         assert!(
             rel(measured, expected) < 1e-9,
