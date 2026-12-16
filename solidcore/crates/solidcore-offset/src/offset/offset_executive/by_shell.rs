@@ -174,6 +174,7 @@ pub fn shell_by_shell(
     options: ShellOptions,
     open: &[FaceId],
 ) -> Result<Option<Brep>> {
+    crate::profile::profile_scope!(k, "diag25671::shell_by_shell");
     let wall = -options.offset.distance;
     if wall <= 0.0 || !options.create_offset_solid {
         return Ok(None);

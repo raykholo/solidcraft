@@ -763,6 +763,7 @@ pub fn shell_brep(
     options: ShellOptions,
     open: &[FaceId],
 ) -> Result<Brep> {
+    crate::profile::profile_scope!(k, "diag25671::shell_brep");
     // (solidcraft#22788) a dome whose inset ball is a void of its own is decided up front from
     // the geometry: the shell's own construction keeps the dome's rim edge, which has no image
     // there, and refuses the body as no manifold solid

@@ -585,6 +585,7 @@ pub(super) fn regularize(
     open: &[FaceId],
     t: f64,
 ) -> Result<Option<(Brep, Vec<FaceId>)>> {
+    crate::profile::profile_scope!(k, "diag25671::regularize");
     let mut opening_planes = Vec::new();
     for &f in open {
         let Some(p) = plane(original, f)? else {

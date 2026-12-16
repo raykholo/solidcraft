@@ -1384,6 +1384,7 @@ impl OffsetExecutive {
         base: &Surface,
         margin: f64,
     ) -> Result<&Surface> {
+        crate::profile::profile_scope!(kernel, "diag25671::get_create_extended_surface");
         if !(margin.is_finite() && margin >= 0.0) {
             return Err(SolidError::invalid_input(
                 "offset::offset_executive::p1::get_create_extended_surface",
@@ -2045,6 +2046,7 @@ impl OffsetExecutive {
         offset_key_of: &dyn Fn(EntityRef) -> ObjectRef,
         offset_curve_ref: &dyn Fn(EdgeId, i64) -> ObjectRef,
     ) -> Result<()> {
+        crate::profile::profile_scope!(kernel, "diag25671::build_offset_of_edgeuses_with_state");
         let Some((edge, synchronized)) = self.prepare_offset_edgeuses(
             kernel,
             original,

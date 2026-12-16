@@ -205,6 +205,7 @@ pub(super) fn clear_crossed_seams(
     open: &[FaceId],
     t: f64,
 ) -> Result<bool> {
+    crate::profile::profile_scope!(k, "diag25671::clear_crossed_seams");
     let mut changed = false;
     for f in b.face_list().to_vec() {
         if open.contains(&f) {
