@@ -84,7 +84,21 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             // nothing. Say so: the body is compared before and after, as the command's reply does.
             let before: Vec<Body> = st.bodies.iter().map(|b| b.body.clone()).collect();
             apply_op(doc, st, f, tools, if *deboss { Operation::Cut } else { Operation::Join }, &crate::plain(targets))?;
-            let unchanged = st.bodies.len() == before.len() && st.bodies.iter().zip(&before).all(|(b, old)| old.same(&b.body));
+            // A contained join can rebuild an identical solid with different history. Shared
+            // identity alone therefore cannot prove that an emboss added material.
+            let mut unchanged = st.bodies.len() == before.len();
+            if unchanged {
+                for (b, old) in st.bodies.iter().zip(&before) {
+                    let same = old.same_content(&b.body)
+                        || (!*deboss && kernel::boolean(&b.body, old, BoolOp::Cut)?.is_none());
+                    unchanged &= same;
+                }
+            }
+            if unchanged && !*deboss {
+                return Err(DocError::Invalid(
+                    "the emboss changed nothing: its raised profiles are already inside the target body; move the sketch onto a face facing the wall, or select a Target Face".into(),
+                ));
+            }
             if unchanged {
                 let what = if *deboss { "deboss" } else { "emboss" };
                 append_warning(

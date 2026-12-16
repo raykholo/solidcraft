@@ -305,6 +305,9 @@ pub fn emboss_project_pieces(body: &Body, face: usize, at: Vec3, plane: &Plane, 
                 let reach = if convex == (depth > 0.0) { 1.0 } else { r_in / r };
                 let lands = |(t, h): (f64, f64)| (t - theta).abs() <= reach && on_wall((theta + (t - theta).det_asin(), h));
                 if !on_wall((theta, height)) || !corners.into_iter().all(|p| lands(laid(p))) {
+                    if cad_geom::cylinder::plane_across_axis(plane.normal().into(), a.into()) {
+                        return Err(refuse("the sketch is not fitting the selected target face: the sketch plane does not face the cylindrical wall; redefine the sketch on a plane facing the wall"));
+                    }
                     return Err(refuse(NOT_FITTING));
                 }
                 let radial = radial0 * theta.det_cos() + tangent0 * theta.det_sin();
@@ -3899,12 +3902,14 @@ mod tests {
             Region2 { outer: Loop2::polygon(&[Vec2::new(20., -3.), Vec2::new(26., -3.), Vec2::new(26., 3.), Vec2::new(20., 3.)]), holes: vec![] };
         let e = emboss_project_face(&trough, inner, at, &sketch, &[past], -1.).unwrap_err();
         assert!(e.to_string().contains("not fitting the selected target face"), "{e}");
+        assert!(e.to_string().contains("sketch plane does not face the cylindrical wall"), "{e}");
         // Laid from 1 to 23 round it, its arc fits, but projected square to the wall at 12 its far
         // end lands at 12 / 15 + asin(11 / 15) = 1.62 rad, past the edge at π / 2.
         let wide =
             Region2 { outer: Loop2::polygon(&[Vec2::new(1., -3.), Vec2::new(23., -3.), Vec2::new(23., 3.), Vec2::new(1., 3.)]), holes: vec![] };
         let e = emboss_project_face(&trough, inner, at, &sketch, &[wide], 1.).unwrap_err();
         assert!(e.to_string().contains("not fitting the selected target face"), "{e}");
+        assert!(e.to_string().contains("sketch plane does not face the cylindrical wall"), "{e}");
     }
 
     /// solidcore#3431: a rectangle `2 w` wide and 4 tall on a plane tangent to a radius-30 wall,

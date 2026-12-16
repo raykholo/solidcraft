@@ -5921,6 +5921,40 @@ fn align_axes_are_world_axes_on_a_placed_component() {
     assert!(near(after.min.z, before.min.z) && near(after.max.z, before.max.z), "z: {after:?}");
 }
 
+#[test]
+fn emboss_across_cylinder_axis_refuses_no_change_and_keeps_working_placements() {
+    for picked in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius": 100, "height": 300, "base": [0, 0, -150]}));
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.line", json!({"points": [[-20, -7], [20, -7], [20, 7], [-20, 7]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        let saved = s.doc.to_json();
+        let before = volume(&mut s);
+        let mut params = json!({"sketch": "Sketch1", "depth": "1 mm"});
+        if picked {
+            params["face"] = json!([0, -100, 0]);
+            run(&mut s, "solid.emboss", params);
+            assert!(volume(&mut s) > before);
+        } else {
+            let error = s.execute("solid.emboss", &params).unwrap_err().to_string();
+            assert!(error.contains("changed nothing") && error.contains("facing the wall"), "{error}");
+            assert_eq!(s.doc.to_json(), saved);
+            assert_eq!(volume(&mut s), before);
+        }
+    }
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 100, "height": 300, "base": [0, 0, -150]}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, -100, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}}));
+    run(&mut s, "sketch.line", json!({"points": [[-20, -7], [20, -7], [20, 7], [-20, 7]], "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    let before = volume(&mut s);
+    run(&mut s, "solid.emboss", json!({"sketch": "Sketch1", "depth": "1 mm"}));
+    // Area 40 * 14 wrapped at radius 100, raised radially to 101.
+    let expected = 40.0 * 14.0 * (101.0 * 101.0 - 100.0 * 100.0) / 200.0;
+    assert!((volume(&mut s) - before - expected).abs() < 0.01);
+}
+
 /// #10940: an Emboss or Deboss whose tool misses the body was recorded as a success that changed
 /// nothing, with no warning. It now says that it changed nothing; one that works says nothing.
 #[test]

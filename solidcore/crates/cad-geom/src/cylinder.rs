@@ -239,3 +239,10 @@ mod tests {
         assert!(hull_round_axis(&pts, o, Z, x, y, f64::INFINITY).is_none());
     }
 }
+
+/// Whether a sketch plane is across the cylinder axis rather than facing its wall.
+/// Both vectors are unit directions; the tolerance matches the frame alignment checks.
+#[must_use]
+pub fn plane_across_axis(normal: [f64; 3], axis: [f64; 3]) -> bool {
+    dot(normal, axis).abs() > 1.0 - 1e-8
+}
