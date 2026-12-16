@@ -1,0 +1,25 @@
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "file.new", "params": {"name": "Half torus seam notch"}}}
+{"method": "ui.home", "params": {"open": false}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XZ", "name": "Torus profile"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [1.8, 0], "radius": 0.6}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.revolve", "params": {"sketch": "Torus profile", "axis": "Z", "angle": "360 deg", "operation": "new", "body_name": "Half torus"}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "Remove below"}}}
+{"method": "engine.execute", "params": {"command": "sketch.rectangle.two_point", "params": {"p0": [-3.4, -3.4], "p1": [3.4, 3.4]}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.extrude", "params": {"sketch": "Remove below", "distance": "1.6 mm", "direction": "negative", "operation": "cut", "targets": ["Half torus"]}}}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "Notch"}}}
+{"method": "engine.execute", "params": {"command": "sketch.circle.center", "params": {"center": [2.3989789473865786, 0.07000007139984193], "radius": 0.07}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.extrude", "params": {"sketch": "Notch", "distance": "0.3 mm", "direction": "positive", "operation": "cut", "targets": ["Half torus"]}}}
+{"method": "ui.set", "params": {"perspective": false, "showGrid": false, "showOrigin": false, "showSketches": false}}
+{"method": "engine.execute", "params": {"command": "view.visual_style", "params": {"style": "shaded_with_edges"}}}
+{"method": "ui.view", "params": {"view": "iso", "animate": false}}
+{"method": "ui.camera", "params": {"yaw": 1.1, "pitch": 0.65, "roll": 0, "frame": null}}
+{"method": "ui.view", "params": {"view": "fit", "animate": false}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/seam.png"}}
+{"method": "ui.camera", "params": {"target": [2.36, 0.07000007139984193, 0.12], "yaw": 1.1, "pitch": 0.65, "roll": 0, "distance": 0.65, "frame": null, "fit": false}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/seam-close.png"}}
