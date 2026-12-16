@@ -353,7 +353,10 @@ pub(super) fn drag_entity(
         }
         // Translating both ends can be impossible although a link can rotate. Do not spend
         // the frame walking more impossible pins: optimize the point actually grabbed.
-        if line_grab.is_some() {
+        // A live point drag has the same problem when its cursor is off the constraint
+        // manifold. Leave the remaining frame budget for feasible cursor correction.
+        // Scripted drags still walk across unreachable stretches before correcting.
+        if line_grab.is_some() || (live && with.is_empty() && matches!(e, Ent::Point(_))) {
             failed = Some(t);
             break 'walk;
         }

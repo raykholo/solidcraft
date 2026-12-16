@@ -3407,3 +3407,22 @@ fn a_sketch_number_given_as_no_number_is_refused_naming_it() {
     }
     run(&mut Session::default(), "sketch.create", json!({"plane": "XY", "offset": ""}));
 }
+
+#[test]
+fn live_circular_pattern_drag_follows_an_off_circle_cursor() {
+    for count in [9, 16, 24] {
+        let mut s = new_sketch();
+        run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "radius": 9}));
+        run(&mut s, "sketch.circle.center", json!({"center": [0, 9], "radius": 2.6}));
+        run(&mut s, "sketch.constraint.coincident", json!({"a": "c2.center", "b": "c1"}));
+        run(&mut s, "sketch.dimension", json!({"entities": ["c1"], "value": 18}));
+        run(&mut s, "sketch.dimension", json!({"entities": ["c2"], "value": 5.2}));
+        run(&mut s, "sketch.pattern.circular", json!({"entities": ["c1", "c2", "origin"], "center": "origin", "count": count, "angle": 360}));
+        let target = v(-0.48, 9.09);
+        let nearest = target * (9.0 / target.len());
+        let out = run(&mut s, "sketch.drag", json!({"entity": "c2.center", "to": [target.x, target.y], "live": true}));
+        assert!(out["reached"].as_f64().unwrap() > 0.94, "{count} copies: {out}");
+        assert!(pt(&s, "c2.center").dist(nearest) < 1e-4, "{count} copies");
+        assert!(s.model.state().sketch(s.active_sketch.unwrap()).unwrap().report.ok());
+    }
+}
