@@ -89,6 +89,7 @@ fn defect(why: &'static str, status: i32) -> SolidError {
 /// The exact round's search for `what` at law corner `corner` found nothing
 /// ([`BlendFailure::LawCornerNotFound`], the fork's `NER`).
 fn not_found(corner: usize, what: LawCornerSearch) -> SolidError {
+    eprintln!("DIAGVF law corner={corner} missing={what:?}");
     SolidError::blend(OP, BlendFailure::LawCornerNotFound { corner, what })
 }
 
@@ -533,6 +534,18 @@ impl FilletSession<'_> {
                     Some(kept.tol_3d / 4.0),
                     Some(20.0_f64.to_radians()),
                 )?;
+                eprintln!("DIAGVF law corner={i} intersections={} start={start:?} end={end:?} tol={tol:?}", found.curves_3d.len());
+                for (j, piece) in [first, second].into_iter().enumerate() {
+                    let d = piece.natural_uv_domain_with_nurb(k)?;
+                    let u = if j == 0 { d.max().x } else { d.min().x };
+                    let c = piece.create_iso_parametric_curve(k, SurfParamType::U, u, 0.0, None, false)?.curve;
+                    let iv = c.natural_interval();
+                    eprintln!("DIAGVF side={j} domain={d:?} ends={:?},{:?} mid={:?}", c.evaluate_point(k, iv.min())?, c.evaluate_point(k, iv.max())?, c.evaluate_point(k, (iv.min()+iv.max())/2.0)?);
+                }
+                for c in &found.curves_3d {
+                    let iv = c.natural_interval();
+                    eprintln!("DIAGVF intersection ends={:?},{:?}", c.evaluate_point(k, iv.min())?, c.evaluate_point(k, iv.max())?);
+                }
                 let mut crossing = None;
                 for curve in &found.curves_3d {
                     if crossing.is_some() {
