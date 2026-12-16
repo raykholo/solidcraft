@@ -18016,3 +18016,55 @@ fn an_extruded_rounded_square_with_a_chamfered_rim_keeps_mains_shell() {
         "volume {volume}"
     );
 }
+
+/// #32231: a through bore's offset crosses the inset side by a small lens.
+/// Material = drilled block - cavity; the cavity section is the inset rectangle
+/// less the expanded bore disc, plus the circular segment outside the rectangle.
+/// Similarity scales the resulting volume cubically. The half-wall suggestion
+/// must also construct: its expanded disc remains wholly inside the rectangle.
+#[test]
+#[allow(clippy::disallowed_methods)] // independent closed-form oracle
+fn a_hole_shell_with_a_shallow_side_overlap_scales_to_its_closed_form() {
+    all_fixes();
+    let mut failures = Vec::new();
+    for scale in [1.0_f64, 0.01] {
+        for overlap in [0.001_f64, 0.002, 0.01, 0.05, 0.1] {
+            for wall in [3.0_f64, 1.5] {
+                let axis = 11.0 - overlap;
+                let b = crate::boolean::boolean(
+                    make_box([0.0; 3], [60.0 * scale, 40.0 * scale, 25.0 * scale])
+                        .unwrap(),
+                    make_cylinder([axis * scale, 20.0 * scale, 0.0],
+                        5.0 * scale, 25.0 * scale).unwrap(),
+                    crate::BooleanOp::Subtract,
+                ).unwrap().unwrap();
+                let o = order(&b);
+                let top = face(&b, &o, |bx| {
+                    (bx.min().z - 25.0 * scale).abs() < 1e-9 * scale
+                        && (bx.max().z - 25.0 * scale).abs() < 1e-9 * scale
+                });
+                if let Err(e) = shell(&b, &o, &[top], -wall * scale) {
+                    failures.push(format!("scale {scale}, overlap {overlap}, wall {wall}: {e:?}"));
+                    continue;
+                }
+                let radius = 5.0 + wall;
+                let d = axis - wall;
+                let segment = if d < radius {
+                    radius * radius * det::acos(d / radius)
+                        - d * (radius * radius - d * d).sqrt()
+                } else {
+                    0.0
+                };
+                let cavity = ((60.0 - 2.0 * wall) * (40.0 - 2.0 * wall)
+                    - PI * radius * radius + segment) * (25.0 - wall);
+                let expected = (60000.0 - PI * 25.0 * 25.0 - cavity) * scale.powi(3);
+                let got = volume(&b);
+                assert!((got - expected).abs() < 1e-7 * expected,
+                    "scale {scale}, overlap {overlap}, wall {wall}: {got} vs {expected}");
+                assert!(b.is_manifold_solid().unwrap());
+                b.check_solid().unwrap();
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
