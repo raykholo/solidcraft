@@ -357,6 +357,23 @@ fn a_sketch_saved_by_0_30_1_on_a_reversed_imported_face_opens_where_it_was_drawn
     run(&mut s, "sketch.finish", json!({}));
     let drawn = s.model.state().sketch(sketch).unwrap().plane;
 
+    // The enclosure report also loses sketches attached to the body made from this sketch.
+    // Exercise that dependency, rather than stopping at the imported face's attachment.
+    run(&mut s, "solid.extrude", json!({"distance":2,"body_name":"Case","operation":"new"}));
+    let faces = run(&mut s, "model.faces", json!({"body":"Case"}));
+    let faces = faces.get("faces").unwrap_or(&faces).as_array().unwrap();
+    let cap = faces.iter().find(|face| !face["plane_normal"].is_null()).unwrap();
+    let downstream = run(
+        &mut s,
+        "sketch.create",
+        json!({"plane":{"face":cap["point"]},"name":"OnCase","project_edges":false}),
+    )["sketch"]
+        .as_u64()
+        .unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[1,1]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let attached = s.model.state().sketch(downstream).unwrap().plane;
+
     // As 0.30.1 saved it: format 48, the anchor in that kernel's frame, today's (x, y) as (-y, x).
     let mut old: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
     assert!(!s.doc.to_json().contains("old_kernel_frame"), "a design saved now has no old-frame mark");
@@ -371,6 +388,10 @@ fn a_sketch_saved_by_0_30_1_on_a_reversed_imported_face_opens_where_it_was_drawn
     }
     let reopened = Session::new(solidcraft_doc::Document::from_json(&old.to_string()).unwrap());
     let plane = reopened.model.state().sketch(sketch).unwrap().plane;
+    assert!(reopened.model.state().body("Case").is_some(), "the extruded case must rebuild");
+    let on_case = reopened.model.state().sketch(downstream).unwrap().plane;
+    assert!(on_case.origin.dist(attached.origin) < 1e-9, "the downstream attachment must keep its origin");
+    assert!(on_case.x.dist(attached.x) < 1e-9 && on_case.y.dist(attached.y) < 1e-9, "the downstream attachment must keep its axes");
     assert!(plane.origin.dist(drawn.origin) < 1e-9, "origin {:?}, drawn at {:?}", plane.origin, drawn.origin);
     assert!(plane.x.dist(drawn.x) < 1e-9 && plane.y.dist(drawn.y) < 1e-9, "axes {:?} {:?}, drawn {:?} {:?}", plane.x, plane.y, drawn.x, drawn.y);
 }
