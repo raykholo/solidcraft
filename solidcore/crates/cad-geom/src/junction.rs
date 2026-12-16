@@ -1,7 +1,7 @@
 //! Where two bends of a sheet's split edge meet, laid out flat: the line their zones end on, how
 //! far flanges and material reach along it, and the strip that tries a cut with no width.
 
-use crate::profile::Loop2Geom as _;
+use crate::profile::{Loop2Geom as _, Seg2Geom as _};
 use cad_values::{Loop2, Region2, Seg2, Vec2};
 
 use crate::vec_geom::{EPS, Vec2Geom as _};
@@ -67,6 +67,114 @@ pub fn room_behind(outline: &[Vec2], origin: Vec2, axis: Vec2) -> f64 {
         .fold(f64::MAX, f64::min)
 }
 
+/// Whether the inboard footprint stays in the parent material. Intersections partition each
+/// analytic boundary into intervals of constant membership; their midpoints are classification
+/// probes, not a sampled approximation of either curve. Boundary contact is permitted.
+pub fn footprint_fits(
+    panel: &Region2,
+    origin: Vec2,
+    axis: Vec2,
+    width: f64,
+    depth: f64,
+    obround: bool,
+) -> bool {
+    let footprint = notch(origin, axis, 0.0, width, depth, obround);
+    let loops = || std::iter::once(&panel.outer).chain(panel.holes.iter());
+    let inside = |p| loops().filter(|lp| exact_loop_holds(lp, p)).count() % 2 == 1;
+    let edges = &footprint.outer.segs;
+    for edge in edges {
+        let mut cuts = vec![0.0, 1.0];
+        for boundary in loops().flat_map(|lp| &lp.segs) {
+            for p in crossings(edge, boundary) {
+                if on_segment(edge, p) && on_segment(boundary, p) {
+                    cuts.push(edge.closest_param(p));
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        for pair in cuts.windows(2) {
+            let [a, b] = *pair else { continue };
+            if b - a > 1e-12 && !inside(edge.point_at((a + b) / 2.0)) {
+                return false;
+            }
+        }
+    }
+    // A hole wholly enclosed by the footprint has no crossing with its boundary.
+    !panel.holes.iter().any(|hole| {
+        hole.segs.first().is_some_and(|s| exact_loop_holds(&footprint.outer, s.start()))
+    })
+}
+
+fn on_segment(s: &Seg2, p: Vec2) -> bool {
+    s.point_at(s.closest_param(p)).dist(p) <= 1e-9
+}
+
+fn crossings(a: &Seg2, b: &Seg2) -> Vec<Vec2> {
+    use crate::sketch::line_meets_circle;
+    match (a, b) {
+        (Seg2::Line { a, b }, Seg2::Line { a: c, b: d }) => {
+            let (u, v) = (*b - *a, *d - *c);
+            let den = u.cross(v);
+            if den.abs() > 1e-15 {
+                vec![*a + u * ((*c - *a).cross(v) / den)]
+            } else {
+                vec![*a, *b, *c, *d]
+            }
+        }
+        (Seg2::Line { a, b }, Seg2::Arc { center, radius, .. })
+        | (Seg2::Arc { center, radius, .. }, Seg2::Line { a, b }) => {
+            (*b - *a).normalized()
+                .and_then(|d| line_meets_circle(*a, d, *center, *radius))
+                .map_or_else(Vec::new, |p| p.to_vec())
+        }
+        (Seg2::Arc { center: c, radius: r, .. }, Seg2::Arc { center: d, radius: q, .. }) => {
+            let side = (*d - *c).perp();
+            [*c + side, *c - side].into_iter().filter_map(|near| {
+                crate::loop_corner::circles_cross(*c, *r, *d, *q, 0.0, near)
+            }).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Even-odd ray classification on lines and circular arcs. Splitting arcs at Y extrema
+/// makes each piece monotone, so the half-open endpoint rule counts a shared vertex once.
+fn exact_loop_holds(lp: &Loop2, p: Vec2) -> bool {
+    let mut count = 0;
+    for s in &lp.segs {
+        if on_segment(s, p) {
+            return true;
+        }
+        let mut cuts = vec![0.0, 1.0];
+        if let Seg2::Arc { center, radius, .. } = s {
+            for sign in [-1.0, 1.0] {
+                let q = *center + Vec2::new(0.0, sign * radius);
+                if on_segment(s, q) {
+                    cuts.push(s.closest_param(q));
+                }
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        for pair in cuts.windows(2) {
+            let [a, b] = *pair else { continue };
+            let (a, b) = (s.point_at(a), s.point_at(b));
+            if (a.y > p.y) == (b.y > p.y) {
+                continue;
+            }
+            let x = match s {
+                Seg2::Arc { center, radius, .. } => {
+                    let h = p.y - center.y;
+                    let dx = ((radius - h) * (radius + h)).max(0.0).sqrt();
+                    if (a.x + b.x) / 2.0 >= center.x { center.x + dx } else { center.x - dx }
+                }
+                _ => a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y),
+            };
+            count += usize::from(x > p.x);
+        }
+    }
+    count % 2 == 1
+}
+
 /// The corners of the strip `width` wide about the segment from `a` to `b`, reaching `width`
 /// past `b`. `None` where the two ends coincide.
 #[must_use]
@@ -128,6 +236,32 @@ pub fn notch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn junction_depth_checks_the_local_arc_and_the_obround_cap() {
+        // The lower semicircle x²+y²=25 closes a panel at y=0. At x=±3 its
+        // boundary is y=-4, although the whole outline reaches y=-5.
+        let panel = Region2 {
+            outer: Loop2 { segs: vec![
+                Seg2::Line { a: Vec2::new(-5.0, 0.0), b: Vec2::new(5.0, 0.0) },
+                Seg2::Arc { center: Vec2::ZERO, radius: 5.0, start: 0.0, sweep: -std::f64::consts::PI },
+            ] },
+            holes: Vec::new(),
+        };
+        let axis = Vec2::new(0.0, 1.0);
+        assert!(footprint_fits(&panel, Vec2::ZERO, axis, 6.0, 4.0, false));
+        assert!(!footprint_fits(&panel, Vec2::ZERO, axis, 6.0, 4.5, false));
+        // A radius-3 obround with depth 5 has cap centre (0,-2). Its bottom
+        // touches the radius-5 panel internally: |centre|+3=5. The rectangular
+        // bounding box would fail at (±3,-5), so it must not grade the cap.
+        assert!(footprint_fits(&panel, Vec2::ZERO, axis, 6.0, 5.0, true));
+        assert!(!footprint_fits(&panel, Vec2::ZERO, axis, 6.0, 5.1, true));
+        let straight = Region2 { outer: Loop2::polygon(&[
+            Vec2::new(-5.0, 0.0), Vec2::new(5.0, 0.0),
+            Vec2::new(5.0, -5.0), Vec2::new(-5.0, -5.0),
+        ]), holes: Vec::new() };
+        assert!(footprint_fits(&straight, Vec2::ZERO, axis, 6.0, 4.5, false));
+    }
 
     #[test]
     fn a_junction_line_starts_at_the_deeper_tangent_line_and_ends_at_the_nearer_far_edge() {

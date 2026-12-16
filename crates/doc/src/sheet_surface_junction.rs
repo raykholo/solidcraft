@@ -17,7 +17,7 @@
 //!
 //! A relief that cannot be cut refuses, naming the segment the caller wrote; nothing is clamped.
 
-use cad_geom::junction::{flange_reach, junction_axis, junction_line, junction_slit, notch, point_along, room_behind, slit_strip};
+use cad_geom::junction::{flange_reach, junction_axis, junction_line, junction_slit, notch, point_along, footprint_fits, slit_strip};
 use cad_values::{Loop2, Region2, Seg2, Vec2};
 use solidcraft_feature_sheet_metal::{Anchor, Cut, Development, Joint, JointKind, Sheet};
 use solidcraft_geom::prelude::*;
@@ -100,6 +100,15 @@ pub(crate) fn junction_slits(sheet: &Sheet, dev: &Development, junctions: &[[usi
     out
 }
 
+pub(crate) fn check_depth(panel: &Region2, origin: Vec2, axis: Vec2, relief: &JunctionRelief, named: &str) -> Result<()> {
+    let width = if relief.shape == JunctionShape::Tear { 0.0 } else { relief.width };
+    if footprint_fits(panel, origin, axis, width, relief.depth, relief.shape == JunctionShape::Obround) {
+        Ok(())
+    } else {
+        Err(DocError::Invalid(format!("{named}: a depth of {:.3} mm extends beyond the material inboard of the junction", relief.depth)))
+    }
+}
+
 impl SurfaceSheet {
     /// Relieves the junction `joints` (one of [`SurfaceSheet::junctions`]'s pairs: the bend that
     /// ends at it, then the one that starts there) as `relief` says. `named` is how the caller
@@ -141,13 +150,10 @@ impl SurfaceSheet {
         let Some((_, panel)) = panel else {
             return Err(refuse("the panel the junction's bends stand on has no material".into()));
         };
-        let room = room_behind(&panel.outer.polyline(1e-3), at.origin, at.n);
-        if depth > room + 1e-9 {
-            return Err(refuse(format!("a depth of {depth:.3} mm is deeper than the material inboard of the junction ({room:.3} mm)")));
-        }
         if relief.shape == JunctionShape::Obround && depth < width / 2.0 - 1e-9 {
             return Err(refuse(format!("an obround relief needs a depth of at least half its width ({:.3} mm)", width / 2.0)));
         }
+        check_depth(panel, at.origin, at.n, relief, named)?;
         if relief.shape.cuts_material() {
             // Half the width comes out of each stretch's own length, so it must fit the narrower
             // one: the earlier stretch's bend is the one that starts at the junction.

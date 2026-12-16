@@ -5923,6 +5923,31 @@ impl SurfaceSheet {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn junction_depth_refusal_names_the_segment_at_an_arc_corner() {
+        use crate::sheet::{JunctionRelief, JunctionShape};
+        let panel = Region2 {
+            outer: Loop2 { segs: vec![
+                Seg2::Line { a: Vec2::new(-5.0, 0.0), b: Vec2::new(5.0, 0.0) },
+                Seg2::Arc { center: Vec2::ZERO, radius: 5.0, start: 0.0, sweep: -PI },
+            ] }, holes: Vec::new(),
+        };
+        // At half-width 3, the radius-5 corner has only sqrt(25-9)=4 mm
+        // locally, despite its centre reaching 5 mm. Depth 4.5 must refuse.
+        let relief = JunctionRelief { shape: JunctionShape::Rectangular, width: 6.0, depth: 4.5 };
+        let check = |panel: &Region2| crate::sheet_surface_junction::check_depth(
+            panel, Vec2::ZERO, Vec2::new(0.0, 1.0), &relief, "edges[0].segments[1].relief",
+        );
+        let error = check(&panel).unwrap_err().to_string();
+        assert!(error.contains("edges[0].segments[1].relief"), "{error}");
+        assert!(error.contains("4.500 mm"), "{error}");
+        let straight = Region2 { outer: Loop2::polygon(&[
+            Vec2::new(-5.0, 0.0), Vec2::new(5.0, 0.0),
+            Vec2::new(5.0, -5.0), Vec2::new(-5.0, -5.0),
+        ]), holes: Vec::new() };
+        assert!(check(&straight).is_ok());
+    }
+
+    #[test]
     fn the_highest_key_is_the_same_in_any_order() {
         // Each is within the slack of its neighbour on the first value, the ends are not.
         let keys = [[0.0, 100.0], [0.75, 50.0], [1.5, 0.0]];
