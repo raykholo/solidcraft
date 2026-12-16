@@ -1,0 +1,28 @@
+{"method":"file.new","params":{"name":"Trimmed dimensioned ellipse"}}
+{"method":"ui.home","params":{"open":false}}
+{"method":"engine.execute","params":{"command":"sketch.create","params":{"plane":"XY","name":"S"}}}
+{"method":"engine.execute","params":{"command":"sketch.ellipse","params":{"center":[0,0],"major":[15,0],"minor":[0,10]}}}
+{"method":"engine.execute","params":{"command":"sketch.constraint.coincident","params":{"a":"p1","b":"origin"}}}
+{"method":"engine.execute","params":{"command":"sketch.constraint.horizontal","params":{"line":"l1"}}}
+{"method":"engine.execute","params":{"command":"sketch.dimension","params":{"entities":["l1"],"type":"length","value":"width = 30"}}}
+{"method":"engine.execute","params":{"command":"sketch.dimension","params":{"entities":["l2"],"type":"length","value":"height = 20"}}}
+{"method":"engine.execute","params":{"command":"sketch.line","params":{"points":[[-10,7.453559925],[10,7.453559925]],"ids":["chord"]}}}
+{"method":"engine.execute","params":{"command":"sketch.constraint.horizontal","params":{"line":"chord"}}}
+{"method":"engine.execute","params":{"command":"sketch.constraint.coincident","params":{"a":"chord.start","b":"e1"}}}
+{"method":"engine.execute","params":{"command":"sketch.constraint.coincident","params":{"a":"chord.end","b":"e1"}}}
+{"method":"engine.execute","params":{"command":"sketch.dimension","params":{"entities":["chord"],"type":"length","value":"20"}}}
+{"method":"engine.execute","params":{"command":"sketch.trim","params":{"curve":"e1","at":[5,9.43]}}}
+{"method":"engine.execute","params":{"command":"sketch.trim","params":{"curve":"s1","at":[-5,9.43]}}}
+{"method":"engine.execute","params":{"command":"parameters.change","params":{"name":"width","value":"35"}}}
+{"method":"engine.execute","params":{"command":"solid.extrude","params":{"sketch":"S","distance":5}}}
+{"sleep":3}
+{"method":"ui.set","params":{"perspective":false,"showGrid":false,"showOrigin":false,"showSketches":false}}
+{"method":"engine.execute","params":{"command":"view.visual_style","params":{"style":"shaded_with_edges"}}}
+{"method":"ui.view","params":{"view":"iso"}}
+{"method":"ui.camera","params":{"yaw":-0.55,"pitch":0.95,"roll":0,"frame":null,"fit":true}}
+{"method":"ui.camera","params":{"target":[0,0,2.5],"distance":65,"fit":false}}
+{"sleep":3}
+{"method":"ui.screenshot","params":{"path":"@SHOTS@/result.png"}}
+{"method":"ui.camera","params":{"target":[10,8,2.5],"yaw":-0.55,"pitch":0.95,"roll":0,"frame":null,"distance":22,"fit":false}}
+{"sleep":3}
+{"method":"ui.screenshot","params":{"path":"@SHOTS@/close.png"}}
