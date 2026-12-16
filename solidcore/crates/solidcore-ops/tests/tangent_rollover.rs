@@ -39,6 +39,50 @@ use solidcore_record::brep::Surface as RecordSurface;
 
 const LENGTH: f64 = 10.0;
 
+/// #14639: a hexagonal stem under a circular collar. Near each hexagon vertex the
+/// collar is only 0.05 mm wider than the stem. A larger concave round must end on
+/// the collar's sharp rim rather than require its planar contact rail to stay on
+/// the underside all the way to the original vertex.
+#[test]
+fn a_hexagon_under_a_collar_rounds_past_the_narrow_overhang_at_its_ends() {
+    use solidcore_ops::prism::extrude_planar_regions;
+    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+
+    fixes();
+    // The reported edge midpoint (-5.499261314, 9.525, 15) fixes the
+    // circumradius at 12.7 mm, with a vertex on the positive y axis.
+    let points: Vec<_> = (0..6)
+        .map(|i| {
+            let angle = PI / 2.0 + f64::from(i) * PI / 3.0;
+            Vec2::new(12.7 * det::cos(angle), 12.7 * det::sin(angle))
+        })
+        .collect();
+    let mut failures = Vec::new();
+    for radius in [0.04, 0.06, 0.1, 0.3, 0.5] {
+        let stem = extrude_planar_regions(
+            &Plane::XY,
+            &[Region2 {
+                outer: Loop2::polygon(&points),
+                holes: vec![],
+            }],
+            0.0,
+            15.0,
+        )
+        .unwrap();
+        let collar = make_cylinder([0.0, 0.0, 15.0], 12.75, 5.0).unwrap();
+        let body = boolean(stem, collar, BooleanOp::Union).unwrap().unwrap();
+        let edge = edge_at(&body, [-5.499261314031184, 9.525, 15.0]);
+        match blend(&body, Blend::Round, &[edge], &[radius], &[], Corners::Filled) {
+            Ok(_) => {
+                let report = body.check(CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "R{radius}: {report}");
+            }
+            Err(error) => failures.push(format!("R{radius}: {error:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// SolidCraft's fix set (`solidcraft_fixes.rs`, the set SolidCraft runs).
 fn fixes() {
     session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
