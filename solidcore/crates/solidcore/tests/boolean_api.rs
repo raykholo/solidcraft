@@ -3596,12 +3596,8 @@ fn cone_apex_sphere_base_disc_translation() {
         eprintln!("I29915 case base={base:?} reach={reach}");
         let mut k = rig_kernel();
         let cone = api::create_cone(&mut k, base, 30.0, 0.0, 40.0).unwrap();
-        let sphere = api::create_sphere(
-            &mut k,
-            base + Vec3::new(0.0, 0.0, 40.0),
-            40.0 + reach,
-        )
-        .unwrap();
+        let sphere =
+            api::create_sphere(&mut k, base + Vec3::new(0.0, 0.0, 40.0), 40.0 + reach).unwrap();
         let mut result = boolean_intersection(&mut k, cone, sphere).unwrap();
         let check = check_brep(&mut k, &mut result, CheckLevel::Level2).unwrap();
         assert!(check.is_valid(), "{base:?}: {:?}", check.lines());
@@ -3617,9 +3613,8 @@ fn cone_apex_sphere_base_disc_translation() {
         // volume 2*pi*R^3/15. Subtract the cap beyond z=0, whose height
         // is R-40 and volume pi*h^2*(R-h/3).
         let radius = 40.0 + reach;
-        let expected = PI
-            * (2.0 * radius * radius * radius / 15.0
-                - reach * reach * (radius - reach / 3.0));
+        let expected =
+            PI * (2.0 * radius * radius * radius / 15.0 - reach * reach * (radius - reach / 3.0));
         assert!(
             (volume - expected).abs() < 1e-6,
             "{base:?}: {volume} vs {expected}"

@@ -1639,7 +1639,10 @@ fn classify_edge_faces(
         let Some(sector) = sector else {
             continue;
         };
-        eprintln!("I29915 sector-fields coincident={:?} zero={} radial={:?}", sector.coincident_faceuse, sector.zero_sector, sector.radial_edgeuse);
+        eprintln!(
+            "I29915 sector-fields coincident={:?} zero={} radial={:?}",
+            sector.coincident_faceuse, sector.zero_sector, sector.radial_edgeuse
+        );
         if let Some(found) = sector.coincident_faceuse {
             let source_fu = linked(
                 eu::faceuse(if reverse { other } else { primary }, edgeuse)?,
@@ -3348,7 +3351,10 @@ fn editing_stages(
             faces,
         )?;
     }
-    eprintln!("I29915 selection keep={:?} delete={:?} other_keep={:?} other_delete={:?}", faces.keep, faces.delete, faces.other_keep, faces.other_delete);
+    eprintln!(
+        "I29915 selection keep={:?} delete={:?} other_keep={:?} other_delete={:?}",
+        faces.keep, faces.delete, faces.other_keep, faces.other_delete
+    );
     let infinite_current = update_infinite(primary, intersector, attributes)?;
     if operation == BooleanOperation::Intersection {
         let (edges, _) = intersector.common_edges(primary, other)?;
