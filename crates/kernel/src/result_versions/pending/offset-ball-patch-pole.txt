@@ -1,0 +1,1 @@
+offset: keep the collapsed poles of rounded corners consistent before shelling (#29919)

@@ -1325,6 +1325,11 @@ pub(crate) fn ball_triangle_patch(
     let h3 = sum(1.0, &sq, -1.0, &tt);
     let h4 = sum(1.0, &sq, 1.0, &tt);
 
+    // At t = 0, U = V = 0 and h3 = -h4, so every control point
+    // is the same pole, independently of its weight. Evaluate that identity
+    // once: dividing each weighted coefficient separately introduces different
+    // rounding at the collapsed side, amplified by cancellation with the centre.
+    let pole_point = centre - e3 * radius;
     // control points, s (u) outer, t (v) inner
     let mut points = Vec::new();
     let mut weights = Vec::new();
@@ -1337,7 +1342,7 @@ pub(crate) fn ball_triangle_patch(
             }
             let off = (e1 * (2.0 * ut.at(i, j)) + e2 * (2.0 * vt.at(i, j)) + e3 * h3.at(i, j))
                 * (radius / wij);
-            points.push(centre + off);
+            points.push(if j == 0 { pole_point } else { centre + off });
             weights.push(wij);
         }
     }
@@ -1782,6 +1787,27 @@ mod tests {
         assert!(fan_centre(&equal_sides(116.0_f64.to_radians())).is_some());
         let turned = equal_sides(116.0_f64.to_radians());
         assert!(fan_centre(&[turned[2], turned[1], turned[0]]).is_some());
+    }
+
+    /// The stereographic pole is independent of s and its rational weight.
+    /// Cancellation against the centre must not turn that point into a zigzag.
+    #[test]
+    fn triangle_patch_keeps_its_collapsed_pole_at_large_radius() {
+        let dirs = [
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+        ];
+        for radius in [3500.0, 5000.0, 6000.0] {
+            let centre = Point3::new(radius, radius, radius);
+            for reverse in [false, true] {
+                let (net, _, _) = ball_triangle_patch(centre, radius, &dirs, 0, reverse).unwrap();
+                let cpn = net.control_point_net().unwrap();
+                for row in cpn.points.chunks(cpn.v_count) {
+                    assert_eq!(row[0].x, 0.0, "radius {radius}: {:?}", row[0]);
+                }
+            }
+        }
     }
 
     /// The octant of the unit sphere (contacts +x, +y, +z, pole at +x): every net point's

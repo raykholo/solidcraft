@@ -1,0 +1,1 @@
+blend: construct spherical corner poles once from their exact stereographic identity (#29919)
