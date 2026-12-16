@@ -4133,6 +4133,16 @@ pub fn calc_end_edge_geom(
     let surface = crate::topology::face::p2::surface(target, other_face)?
         .ok_or_else(|| face_without_surface(OP, other_face))?
         .clone_for_evaluation()?;
+    let support_face = rail_face(fil_faces, side_faces);
+    let support = crate::topology::face::p2::surface(target, support_face)?
+        .ok_or_else(|| face_without_surface(OP, support_face))?;
+    let endpoint = pseudo.vertex_point(miss_fv)?;
+    let side = edge_of(target, side_eu)?;
+    let nearest = curve_of(target, side)?.drop_point(
+        k, &edge::interval(target, side)?, endpoint, None, BIG_DOUBLE, None,
+        SolverOperation::Minimize,
+    )?;
+    eprintln!("ISSUE31408_CURVED_END_V3 endpoint={endpoint:?} chord_gap={} support={:?} edges={:?} vertices={:?} vertex_type={:?}", nearest.distance, format!("{:?}", support.kind()).split('(').next(), corner.edges, corner.vertices, pseudo.fillet_vertex(miss_fv)?.fillet_vertex_type());
     let side_edge = edge_of(target, side_eu)?;
     let curve = curve_of(target, side_edge)?.clone_for_evaluation()?;
     let interval = edge::interval(target, side_edge)?;
