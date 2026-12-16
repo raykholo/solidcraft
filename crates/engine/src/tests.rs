@@ -14707,3 +14707,36 @@ fn a_face_look_given_again_wins_over_a_later_one_on_the_same_face() {
     run(&mut s, "appearance.assign", json!({"faces": [[5, 5, 10]], "color": "#00ff00"}));
     assert_eq!(shown(&s), shown(&green));
 }
+
+
+/// The island floor's two straight runs have a 98.80 degree wedge, unlike the
+/// 90 degree end apices. Compare the same one-millimetre section with and without
+/// chain expansion; the circular-segment derivation is in the issue.
+#[test]
+fn chamfer_tangent_chain_keeps_island_straight_run_section() {
+    let section = |chamfer: Option<bool>| {
+        let mut s = Session::default();
+        run(&mut s, "solid.cylinder", json!({"radius": 10.0, "height": 40.0, "base": [0, 0, -40.0], "operation": "new", "body_name": "Main"}));
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [11.0, 0.0, 0.0], "x_dir": [0.0, 0.0, -1], "y_dir": [0.0, 1, 0.0]}, "name": "s", "project_edges": false}));
+        run(&mut s, "sketch.line", json!({"points": [[10, 2], [30, 2]], "infer": false}));
+        run(&mut s, "sketch.arc.center_point", json!({"center": [30, 0], "start": [30, -2], "end": [30, 2]}));
+        run(&mut s, "sketch.line", json!({"points": [[30, -2], [10, -2]], "infer": false}));
+        run(&mut s, "sketch.arc.center_point", json!({"center": [10, 0], "start": [10, 2], "end": [10, -2]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "s", "operation": "cut", "name": "pocket", "to": [10.0, 0.0, -20.0], "to_offset": 0.2, "direction": "negative", "thin": true, "thickness": 1, "side": "center"}));
+        if let Some(chain) = chamfer {
+            let x = (9.8_f64.powi(2) - 1.5_f64.powi(2)).sqrt();
+            let edges = if chain { json!([[x, 1.5, -20]]) } else { json!([[x, 1.5, -20], [x, -1.5, -20]]) };
+            run(&mut s, "solid.chamfer", json!({"edges": edges, "distance": 0.1, "tangent_chain": chain, "name": "c"}));
+        }
+        run(&mut s, "solid.box", json!({"corner": [8, -5, -20.5], "length": 3, "width": 10, "height": 1, "operation": "intersect"}));
+        volume(&mut s)
+    };
+    let before = section(None);
+    let alone = section(Some(false)) - before;
+    let chain = section(Some(true)) - before;
+    // Two runs: triangle minus floor circular segment, 0.0048498 mm² each.
+    let expected = 2.0 * 0.0048498;
+    assert!((alone - expected).abs() < 2e-6, "alone={alone}");
+    assert!((chain - expected).abs() < 2e-6, "chain={chain}, alone={alone}");
+}
