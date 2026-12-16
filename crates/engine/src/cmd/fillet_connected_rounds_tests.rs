@@ -1422,3 +1422,19 @@ fn fillet_preview_retries_certified_after_unretried_fast_refusal() {
         assert!((ok_vol - preview_measure.volume).abs() < 1e-4, "OK {ok_vol} vs preview {}", preview_measure.volume);
     });
 }
+
+#[test]
+fn issue9451_diagnostic_bottom_alone() {
+    let (mut s, _) = issue9451_block(-0.28);
+    issue9451_fillet(&mut s, &[[0.82, 0.74, 0.0]]);
+}
+#[test]
+fn issue9451_diagnostic_upright_alone() {
+    let (mut s, _) = issue9451_block(-0.28);
+    issue9451_fillet(&mut s, &[[0.24, 0.74, 5.0]]);
+}
+#[test]
+fn issue9451_diagnostic_seven() {
+    let (mut s, _) = issue9451_block(-0.28);
+    issue9451_fillet(&mut s, &issue9451_picks(-0.28));
+}
