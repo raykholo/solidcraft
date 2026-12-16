@@ -53,3 +53,29 @@ fn a_chamfer_of_a_hole_rim_still_builds() {
     let want = std::f64::consts::PI * (5.0 + 1.0 / 3.0);
     assert!((taken - want).abs() < 0.02 * want, "{taken} vs {want}");
 }
+
+/// Diagnostic construction for #15509: two perpendicular 3 mm walls, with the
+/// inner end edges chamfered before rounding the longitudinal re-entrant edge.
+/// The wall lengths are construction parameters, not measurements of an attachment.
+#[test]
+fn inner_fillet_of_perpendicular_walls_with_chamfered_end() {
+    let floor = box_solid(Vec3::ZERO, Vec3::new(30.0, 100.0, 3.0)).unwrap();
+    let wall = box_solid(Vec3::ZERO, Vec3::new(3.0, 100.0, 30.0)).unwrap();
+    let joined = boolean(&floor, &wall, BoolOp::Union).unwrap().unwrap();
+    assert!(joined.validity().is_empty(), "{:?}", joined.validity());
+    let body = chamfer(
+        &joined,
+        &[Vec3::new(16.5, 100.0, 3.0), Vec3::new(3.0, 100.0, 16.5)],
+        0.5,
+    )
+    .expect("chamfer the two inner end edges");
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    let before = measure(&body).unwrap().volume;
+    for radius in [0.2, 0.5, 1.0] {
+        let result = fillet(&body, &[Vec3::new(3.0, 50.0, 3.0)], radius)
+            .unwrap_or_else(|error| panic!("inner fillet, radius {radius}: {error}"));
+        assert!(result.validity().is_empty(), "radius {radius}: {:?}", result.validity());
+        // A re-entrant round fills the corner between the walls.
+        assert!(measure(&result).unwrap().volume > before, "radius {radius}");
+    }
+}
