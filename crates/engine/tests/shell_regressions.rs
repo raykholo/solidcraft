@@ -707,3 +707,19 @@ fn a_shell_over_a_cavity_saved_by_0_64_0_says_it_came_out_differently() {
     let rebuilt = volume(&opened);
     assert!(near(rebuilt, 9296.0), "{rebuilt}");
 }
+
+/// #31615: the bottom round ends at the L's re-entrant corner. Nearby walls
+/// build, so an isolated refusal at 2.5 mm is not a geometric wall limit.
+#[test]
+fn shell_drafted_l_with_bottom_round_at_inner_corner() {
+    for thickness in [2.49, 2.499, 2.5, 2.501] {
+        let mut s = crate::session();
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
+        run(&mut s, "sketch.line", json!({"points": [[0, 0], [40, 0], [40, 17], [17, 17], [17, 40], [0, 40], [0, 0]]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch": "S", "distance": 12, "operation": "new", "body_name": "Part", "taper": "-1 deg"}));
+        run(&mut s, "solid.fillet", json!({"edges": [[28, 17, 0]], "radius": 3}));
+        run(&mut s, "solid.shell", json!({"faces": [[8.5, 8.5, 12]], "thickness": thickness, "body": "Part"}));
+        sound(&s);
+    }
+}
