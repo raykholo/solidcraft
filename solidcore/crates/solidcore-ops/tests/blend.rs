@@ -46,6 +46,49 @@ use solidcore_ops::{
     Error, FitKind, Order, SetBack, Turn, Unblendable,
 };
 
+// Command-built reproduction of #31408: the box underside touches the round at
+// the radius-eight circle on z=2. No imported reporter geometry is used.
+#[test]
+fn a_box_on_a_rounded_disc_can_round_its_tangent_underside() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    all_fixes();
+    let disc = make_cylinder([0.0; 3], 10.0, 2.0).unwrap();
+    let rim = edge_at(&disc, [0.0, 10.0, 2.0]);
+    blend(&disc, Blend::Round, &[rim], &[2.0], &[], Corners::Filled).unwrap();
+    let bar = make_box([-12.5, -3.0, 2.0], [25.0, 6.0, 2.0]).unwrap();
+    let body = boolean(disc, bar, BooleanOp::Union).unwrap().unwrap();
+    let (mut k, mut brep) = kernel_copy(&body);
+    let point = Vec3::new(7.997620193467082, 0.0001060638274993364, 2.0);
+    let picked = brep
+        .edge_list()
+        .iter()
+        .copied()
+        .min_by(|&a, &b| {
+            let distance = |e| {
+                edge_closest_point(&k, &brep, e, point)
+                    .unwrap()
+                    .closest
+                    .distance
+            };
+            distance(a).total_cmp(&distance(b))
+        })
+        .unwrap();
+    let index = brep.edge_list().iter().position(|&e| e == picked).unwrap();
+    let chain = tangent_chain(&body, None, &[index], &[], 2.0_f64.to_radians())
+        .unwrap()
+        .members;
+    let edges: Vec<_> = chain.iter().map(|&i| brep.edge_list()[i]).collect();
+    let mut session =
+        solidcore::blend::fillet_executive::session::FilletSession::new(&mut k, &mut brep).unwrap();
+    session
+        .prepare_constant_radius_edges(&mut k, &edges, 2.0, 1, 1, 1.0)
+        .unwrap();
+    session.create_corners(&k, None).unwrap();
+    session.do_filleting(&mut k, None).unwrap();
+}
+
 #[test]
 fn a_slotted_sphere_with_rounded_rims_can_round_its_floor_ring() {
     use solidcore::surface::procedural_blend::exact::ExactClass;
