@@ -78,6 +78,7 @@ pub fn extract_cells(
             }
             natural
         };
+    eprintln!("FOLD_DIAG_718 extract cells={} wall={}", request.cells.len(), request.thickness);
     let mut retained = Vec::new();
     let mut discarded = Vec::new();
     for &cell in request.cells {
@@ -92,7 +93,7 @@ pub fn extract_cells(
             .ok_or_else(|| SolidError::invalid_input(OP, "offset cell has no surface"))?;
         // Reserve the remaining tolerance for the seam and subsequent certified
         // surface representation; the clearance proof never spends the full budget.
-        match classify_cell(
+        let decision = classify_cell(
             kernel,
             &source,
             &source_domain,
@@ -100,7 +101,9 @@ pub fn extract_cells(
             &domain,
             request.thickness,
             request.tolerance * 0.25,
-        )? {
+        )?;
+        eprintln!("FOLD_DIAG_718 cell={cell:?} domain={domain:?} clearance={decision:?} threshold={}", request.thickness - request.tolerance * 0.25);
+        match decision {
             CellDecision::Keep => retained.push(cell),
             CellDecision::DiscardWitness {
                 offset_uv,

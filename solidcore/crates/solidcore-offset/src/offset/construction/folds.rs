@@ -50,6 +50,7 @@ pub fn trace_fold_seams(
     if !tolerance.is_finite() || tolerance <= 0.0 {
         return Err(invalid("fold tracing needs a finite positive tolerance"));
     }
+    eprintln!("FOLD_DIAG_718 trace_fold_seams called domain={domain:?}");
     let intersections = offset.global_surface_intersect(
         kernel,
         domain,

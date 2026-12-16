@@ -576,6 +576,7 @@ fn prove_offset_neither_collapses_nor_folds(
     let resolution = original.tolerance();
     check_reach(distance, resolution)?;
     let least = least_wall(base, distance, Some(uv_box))?;
+    eprintln!("FOLD_DIAG_718 regularity face={face:?} distance={distance} least_radius={least:?}");
     if let Some(singular) = least.and_then(|radius| singular_at(radius, distance, resolution)) {
         if singular.collapses {
             return Err(Failure::new(
@@ -3583,7 +3584,7 @@ impl OffsetExecutive {
                 self.approximation_tol_3d(),
             );
             let faceuse = select_offset_faceuse(original, beside, true, self.inset(), OP_EXTENDED)?;
-            super::face::build(kernel, &creator, original, faceuse, true)?.0
+            super::face::build(kernel, &creator, original, faceuse, true).map_err(|error| { eprintln!("FOLD_DIAG_718 face::build refuses {error:?}"); error })?.0
         };
         let Some(surface) = surface else {
             return Ok(false);
@@ -3682,7 +3683,7 @@ impl OffsetExecutive {
                 self.offset_distance(),
                 self.approximation_tol_3d(),
             );
-            super::face::build(kernel, &creator, original, faceuse, true)?
+            super::face::build(kernel, &creator, original, faceuse, true).map_err(|error| { eprintln!("FOLD_DIAG_718 face::build refuses {error:?}"); error })?
         } else {
             // SmLocalOperationGeometryCreation::FaceuseOffset: the surface given per face. The
             // creator object decides upstream (virtual call), not `m_eOffsetOperation`.
@@ -3712,6 +3713,7 @@ impl OffsetExecutive {
                 if let Err(refusal) =
                     refuse_singular_or_folding_offset(kernel, original, id, offset, operation)
                 {
+                    eprintln!("FOLD_DIAG_718 refusal={refusal:?} inset={} merge={}", self.inset(), self.merge_results());
                     if refusal.kind() != crate::error::ErrorKind::OffsetFolds
                         || !self.inset()
                         || !self.merge_results()
@@ -5060,7 +5062,7 @@ pub fn faceuse_offset(
         distance,
         approx_tol_3d,
     );
-    Ok(super::face::build(kernel, &creator, original, faceuse, true)?.0)
+    Ok(super::face::build(kernel, &creator, original, faceuse, true).map_err(|error| { eprintln!("FOLD_DIAG_718 face::build refuses {error:?}"); error })?.0)
 }
 
 /// The unit `axis` of a cone, a point `origin` of it, and the cone's radius
@@ -5138,7 +5140,7 @@ pub(super) fn inset_surface(
         wall,
         original.tolerance(),
     );
-    Ok(super::face::build(kernel, &creator, original, faceuse, true)?.0)
+    Ok(super::face::build(kernel, &creator, original, faceuse, true).map_err(|error| { eprintln!("FOLD_DIAG_718 face::build refuses {error:?}"); error })?.0)
 }
 
 fn configured_executive(original: &Brep, options: OffsetOptions) -> OffsetExecutive {
