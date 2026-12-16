@@ -3357,6 +3357,38 @@ fn patterns_and_mirrors_of_a_rib() {
     assert!(rel(volume(&mut s), before + 2.0 * rib) < 1e-6, "two ribs: {} vs {}", volume(&mut s), before + 2.0 * rib);
 }
 
+/// Construction probe for #29931: the report omits the source design. Exercise its
+/// 72-copy rib command at the reported metre-scale coordinates on a synthetic support.
+#[test]
+fn circular_pattern_of_seventy_two_ribs_on_a_large_support() {
+    let mut s = Session::default();
+    run(&mut s, "solid.cylinder", json!({"radius": 3200, "height": 2562}));
+    run(&mut s, "solid.cylinder", json!({"radius": 1000, "height": 5000, "operation": "join"}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "RibSketch"}));
+    run(&mut s, "sketch.line", json!({"points": [[1000, 4500], [3000, 2562]], "ids": ["l1"]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.rib", json!({"sketch": "RibSketch", "curves": ["l1"], "thickness": 10, "name": "Rib1"}));
+    run(
+        &mut s,
+        "solid.pattern.circular",
+        json!({"features": ["Rib1"], "axis": {"origin": [0, 0, 0], "dir": [3.0372112431559984e-17, 0, 1]},
+               "count": "72", "angle": "360 deg", "alignment": "center", "join": false, "reversed": false}),
+    );
+    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results.iter().map(|r| &r.error).collect::<Vec<_>>());
+    let st = s.world_state().unwrap();
+    assert_eq!(st.bodies.len(), 1);
+    let body = &st.bodies[0].body;
+    assert_eq!(body.lumps().unwrap().len(), 1);
+    for i in 0..72 {
+        let angle = i as f64 * 2.0 * PI / 72.0;
+        // At radius 2000 the rib's sloping top is at z=3531; z=3000 is
+        // above the base and below that top. Halfway to the next rib is empty.
+        let at = |a: f64| Vec3::new(2000.0 * a.cos(), 2000.0 * a.sin(), 3000.0);
+        assert_eq!(body.classify_point(at(angle)).unwrap(), solidcraft_kernel::PointClass::Inside, "rib {i}");
+        assert_eq!(body.classify_point(at(angle + PI / 72.0)).unwrap(), solidcraft_kernel::PointClass::Outside, "gap {i}");
+    }
+}
+
 /// #395: a pattern or mirror of features takes a pattern or mirror of features as a source: it
 /// copies what that one made (its copies, not its source). The issue's design: a 40 × 30 × 20
 /// box with a hole `H` at (−15, −10) and `Pat`, two more holes along x at 10 mm steps.
