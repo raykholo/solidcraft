@@ -2710,6 +2710,53 @@ impl FilletCorner {
                 curve_orients.push(OrientType::Same);
             }
 
+            for (index, &id) in self.edges.iter().enumerate() {
+                let record = env.pseudo.fillet_edge(id)?;
+                let curve = env
+                    .pseudo
+                    .brep()
+                    .edge(id)?
+                    .curve
+                    .as_ref()
+                    .ok_or_else(null)?;
+                let ivl = curve.natural_interval();
+                let start = curve.evaluate_point(env.k, ivl.evaluate(0.0))?;
+                let end = curve.evaluate_point(env.k, ivl.evaluate(1.0))?;
+                let next = self
+                    .edges
+                    .iter()
+                    .cycle()
+                    .nth(index + 1)
+                    .copied()
+                    .ok_or_else(null)?;
+                let next_curve = env
+                    .pseudo
+                    .brep()
+                    .edge(next)?
+                    .curve
+                    .as_ref()
+                    .ok_or_else(null)?;
+                let next_start = next_curve
+                    .evaluate_point(env.k, next_curve.natural_interval().evaluate(0.0))?;
+                eprintln!("SHOULDER3_LOOP index={index} edge={id:?} start={start:?} end={end:?} face={:?} original_edge={:?} gap={}", record.orig_face, record.orig_edge, (end-next_start).length());
+            }
+            for (id, face) in env.target.faces().iter() {
+                if let Some(s) = &face.surface {
+                    eprintln!("SHOULDER3_FACE face={id:?} surface={:?}", s.kind());
+                }
+            }
+            for (id, record) in env.target.edges().iter() {
+                if let Some(c) = &record.curve {
+                    let ivl = c.natural_interval();
+                    let a = c.evaluate_point(env.k, ivl.evaluate(0.0))?;
+                    let b = c.evaluate_point(env.k, ivl.evaluate(1.0))?;
+                    let owners = edge::faces(env.target, id, None)?;
+                    eprintln!(
+                        "SHOULDER3_BOUNDARY edge={id:?} start={a:?} end={b:?} faces={owners:?}"
+                    );
+                }
+            }
+
             // Do a simple test to determine the loop orientation
             let edge_at = |i: usize| {
                 self.edges
