@@ -661,10 +661,11 @@ fn style(w: &mut Writer, item: u64, colour: &Colour) -> u64 {
     let fasc = w.add("FILL_AREA_STYLE_COLOUR", &[s(""), r(rgb)]);
     let fas = w.add("FILL_AREA_STYLE", &[s(""), refs(&[fasc])]);
     let ssfa = w.add("SURFACE_STYLE_FILL_AREA", &[r(fas)]);
-    // See-through looks add a transparency (1 = invisible) to the side style.
+    // ISO 10303-46: transparency is a rendering property, not a side style element.
     let sides = if opacity < 1.0 {
         let tr = w.add("SURFACE_STYLE_TRANSPARENT", &[Param::Real((1.0 - opacity as f64).clamp(0.0, 1.0))]);
-        vec![ssfa, tr]
+        let rendering = w.add("SURFACE_STYLE_RENDERING_WITH_PROPERTIES", &[Param::Enum("NORMAL_SHADING".into()), r(rgb), refs(&[tr])]);
+        vec![ssfa, rendering]
     } else {
         vec![ssfa]
     };
@@ -779,6 +780,54 @@ mod tests {
         assert!(text.contains("MANIFOLD_SOLID_BREP('Block'") && text.contains("MANIFOLD_SOLID_BREP('Pin'"));
         assert!(text.contains("PRODUCT('parts','parts'"));
         assert_eq!(solidcore_bodies(&[], &Header::default()), Err(ExportError::Nothing));
+    }
+
+    /// The issue's coloured 10 mm box: AP242 nests transparency under rendering, never
+    /// directly under SURFACE_SIDE_STYLE. Opaque colours need only the fill style.
+    #[test]
+    fn transparency_is_a_rendering_property() {
+        let bx = solidcore_ops::make_box([0.0; 3], [10.0; 3]).unwrap();
+        let (record, _) = bx.to_record().unwrap();
+        for opacity in [0.0, 0.5, 1.0] {
+            let colour = Colour { rgb: [32.0 / 255.0, 64.0 / 255.0, 192.0 / 255.0], opacity, name: "Custom".into() };
+            let text = bodies(
+                vec![ExportBody {
+                    name: "Body1".into(),
+                    record: &record,
+                    color: Some(colour),
+                    faces: vec![],
+                    layer: String::new(),
+                    material: None,
+                }],
+                &Header::default(),
+            )
+            .unwrap();
+            let ex = p21::parse(&text).unwrap();
+            let side = ex.entities.values().find(|e| e.name() == "SURFACE_SIDE_STYLE").unwrap();
+            let elements = side.params()[1].as_list().unwrap();
+            assert_eq!(elements.len(), if opacity < 1.0 { 2 } else { 1 });
+            let fill = ex.get(elements[0].as_ref_id().unwrap()).unwrap();
+            assert_eq!(fill.name(), "SURFACE_STYLE_FILL_AREA");
+            if opacity < 1.0 {
+                let rendering = ex.get(elements[1].as_ref_id().unwrap()).unwrap();
+                assert_eq!(rendering.name(), "SURFACE_STYLE_RENDERING_WITH_PROPERTIES");
+                let params = rendering.params();
+                assert_eq!(params[0], Param::Enum("NORMAL_SHADING".into()));
+                let rgb = ex.get(params[1].as_ref_id().unwrap()).unwrap();
+                assert_eq!(rgb.name(), "COLOUR_RGB");
+                for (component, expected) in rgb.params()[1..].iter().zip([32.0_f32, 64.0, 192.0]) {
+                    assert_eq!(component.as_f64(), Some((expected / 255.0) as f64));
+                }
+                let properties = params[2].as_list().unwrap();
+                assert_eq!(properties.len(), 1);
+                let transparency = ex.get(properties[0].as_ref_id().unwrap()).unwrap();
+                assert_eq!(transparency.name(), "SURFACE_STYLE_TRANSPARENT");
+                assert_eq!(transparency.params()[0].as_f64(), Some(1.0 - opacity as f64));
+            } else {
+                assert!(!text.contains("SURFACE_STYLE_TRANSPARENT"));
+                assert!(!text.contains("SURFACE_STYLE_RENDERING_WITH_PROPERTIES"));
+            }
+        }
     }
 
     /// A face's surface is written once, for the face and for the curves of all its edges: a
