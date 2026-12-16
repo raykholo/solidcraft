@@ -15093,7 +15093,9 @@ fn cone_apex_sphere_base_disc_ops(revolved: bool) {
             make_cone(base, 30.0, 0.0, 40.0).unwrap()
         };
         let sphere = make_sphere([base[0], base[1], base[2] + 40.0], 40.0 + reach).unwrap();
-        let result = boolean(cone, sphere, BooleanOp::Intersect).unwrap().unwrap();
+        let result = boolean(cone, sphere, BooleanOp::Intersect)
+            .unwrap()
+            .unwrap();
         assert!(result.is_manifold_solid().unwrap());
         assert!(result.check(CheckLevel::All).unwrap().is_valid());
         // cos(cone half-angle)=4/5: sector volume is 2*pi*R^3/15.
@@ -15102,7 +15104,10 @@ fn cone_apex_sphere_base_disc_ops(revolved: bool) {
         let expected =
             PI * (2.0 * radius * radius * radius / 15.0 - reach * reach * (radius - reach / 3.0));
         let measured = volume(&result);
-        assert!((measured - expected).abs() < 1e-6, "{measured} vs {expected}");
+        assert!(
+            (measured - expected).abs() < 1e-6,
+            "{measured} vs {expected}"
+        );
     }
 }
 

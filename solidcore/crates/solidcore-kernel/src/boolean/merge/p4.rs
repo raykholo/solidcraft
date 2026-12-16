@@ -3389,7 +3389,12 @@ fn editing_stages(
             intersector.object_key(false, MergeEntity::Region(r)),
         ) {
             let solid = result_solid(operation, data, void(primary, r)? == 0);
-            eprintln!("I29915 region={r:?} before={} this_solid={} other_solid={} result_solid={solid}", void(primary, r)?, data.has_any_solid(1), data.has_any_solid(2));
+            eprintln!(
+                "I29915 region={r:?} before={} this_solid={} other_solid={} result_solid={solid}",
+                void(primary, r)?,
+                data.has_any_solid(1),
+                data.has_any_solid(2)
+            );
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
         } else if let (true, Some(solid)) = (joined.contains(&r), deleted_face_sides(operation)) {
             primary.region_mut(r)?.set_is_void(i32::from(!solid));
