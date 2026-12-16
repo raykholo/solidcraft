@@ -34,6 +34,13 @@ impl Queries for Solidcore {
             .map_err(|e| QueryRefused(e.to_string()))
     }
 
+    fn face_surface_closest_for_measure(&self, surface: &FaceSurface, p: [f64; 3], guess: [f64; 2]) -> Result<SurfacePoint, QueryRefused> {
+        surface
+            .closest_point_for_measure(p, guess)
+            .map(|c| SurfacePoint { uv: c.uv, point: c.point, distance: c.distance })
+            .map_err(|e| QueryRefused(e.to_string()))
+    }
+
     fn query<'a>(&self, record: &'a Brep) -> Query<'a> {
         Query::new(record)
     }

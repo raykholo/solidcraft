@@ -229,6 +229,40 @@ pub fn nearest(k: &Kernel, f: &FaceSurface, p: Point3, guess: [f64; 2]) -> Resul
     })
 }
 
+/// Nearest point for measurement. A cylinder's rational form is exact, and avoids
+/// polar conversion snapping interior parameters to the seam. Search from both
+/// sides and the middle of each parameter interval so the opposite stationary
+/// point cannot hide the near side. Modelling continues to use [`nearest`].
+///
+/// # Errors
+/// Those of [`nearest`] and making the cylinder's exact rational form.
+pub fn nearest_for_measure(
+    k: &Kernel,
+    f: &FaceSurface,
+    p: Point3,
+    guess: [f64; 2],
+) -> Result<Nearest> {
+    use crate::surface::surface::{Surface, SurfaceKind};
+    if !matches!(f.surface.kind(), SurfaceKind::Cone(c) if c.cylinder) {
+        return nearest(k, f, p, guess);
+    }
+    let mut rational = f.clone();
+    rational.surface = Surface::new(SurfaceKind::BSpline(
+        f.surface.analytic_base_with_nurb(k)?.clone_exact(),
+    ));
+    let mut best = nearest(k, &rational, p, guess)?;
+    let [[u0, u1], [v0, v1]] = face_domain(&rational);
+    for u in [u0, 0.5 * (u0 + u1), u1] {
+        for v in [v0, 0.5 * (v0 + v1), v1] {
+            let candidate = nearest(k, &rational, p, [u, v])?;
+            if candidate.distance < best.distance {
+                best = candidate;
+            }
+        }
+    }
+    Ok(best)
+}
+
 /// The torus a round of the exact circle class is (a plane square to a cylinder's axis, coaxial
 /// cones, a sphere and a coaxial cone): the class's torus its supports give, with the net certified
 /// on it within the tolerance the class was read in (`ExactRound::supports_distance`). `None` for

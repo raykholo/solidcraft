@@ -916,8 +916,8 @@ fn exact_closest(st: &solidcraft_doc::ModelState, a: &Item, b: &Item) -> std::re
         (Some(Exact::Edges { body: x, edges }), Some(Exact::Point(p))) => point_closest(*p, body(x)?, Members::Edges(edges)).map(swap),
         (Some(Exact::Point(p)), Some(Exact::Edges { body: y, edges })) => point_closest(*p, body(y)?, Members::Edges(edges)),
         // A vertex or point and a curved face: the face's exact surface as it is trimmed (#16262).
-        (Some(Exact::Faces { body: x, faces }), Some(Exact::Point(p))) => point_closest(*p, body(x)?, Members::Faces(faces)).map(swap),
-        (Some(Exact::Point(p)), Some(Exact::Faces { body: y, faces })) => point_closest(*p, body(y)?, Members::Faces(faces)),
+        (Some(Exact::Faces { body: x, faces }), Some(Exact::Point(p))) => solidcraft_kernel::query::measure_point_closest(*p, body(x)?, faces).map(swap),
+        (Some(Exact::Point(p)), Some(Exact::Faces { body: y, faces })) => solidcraft_kernel::query::measure_point_closest(*p, body(y)?, faces),
         (Some(Exact::Segment { start, end }), Some(Exact::Faces { body: y, faces })) => {
             segment_closest(*start, *end, body(y)?, Members::Faces(faces))
         }

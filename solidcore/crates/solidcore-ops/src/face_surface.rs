@@ -310,6 +310,21 @@ impl FaceSurface {
         })
     }
 
+    /// Nearest point for Measure, retaining the near side of a cylinder seam.
+    ///
+    /// # Errors
+    /// Those of the kernel's measurement nearest-point solve.
+    pub fn closest_point_for_measure(&self, p: [f64; 3], guess: [f64; 2]) -> Result<Closest> {
+        let p = solidcore::Vec3::new(p[0], p[1], p[2]);
+        run("face_surface::closest_point_for_measure", |k| {
+            fe::nearest_for_measure(k, &self.face, p, guess).map(|n| Closest {
+                uv: n.uv,
+                point: triple(n.point),
+                distance: n.distance,
+            })
+        })
+    }
+
     /// The point of the face's surface nearest `p`, searched from the middle of the face's
     /// parameter box (the kernel's seed): [`Self::closest_point`] without a guess.
     ///

@@ -182,6 +182,14 @@ impl FaceSurface {
     }
 }
 
+/// Measure's point-to-face query for a body held by the stub backend.
+///
+/// # Errors
+/// Those of the holding backend's distance query.
+pub fn measure_point_closest(p: Vec3, body: &crate::Body, faces: &[usize]) -> crate::Result<Option<crate::BodyDistance>> {
+    crate::point_closest(p, body, crate::Members::Faces(faces))
+}
+
 /// The points of face `face` of `body`'s surface nearest each of `points`, as the kernel holding
 /// the body answers ([`crate::Body::face_surface_points`]).
 ///

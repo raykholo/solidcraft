@@ -323,6 +323,10 @@ pub trait Queries: Backend {
     /// The point of the face's surface nearest `p`, from the guess `guess` (the face's (u, v)),
     /// within the face's parameter box.
     fn face_surface_closest(&self, surface: &Self::FaceSurface, p: [f64; 3], guess: [f64; 2]) -> Result<SurfacePoint, QueryRefused>;
+    /// Nearest face point for Measure, independently of modelling evaluation.
+    fn face_surface_closest_for_measure(&self, surface: &Self::FaceSurface, p: [f64; 3], guess: [f64; 2]) -> Result<SurfacePoint, QueryRefused> {
+        self.face_surface_closest(surface, p, guess)
+    }
     /// The point of the record surface `surface` at the parameters `uv`, exactly (the surface's
     /// own closed form or its basis functions, weights divided out). `None` where it has none
     /// there (`uv` not finite or outside a closed form's range). Refused where the kernel cannot

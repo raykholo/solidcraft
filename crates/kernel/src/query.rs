@@ -351,6 +351,14 @@ impl FaceSurface {
     pub fn closest_point(&self, p: [f64; 3], guess: [f64; 2]) -> Result<SurfacePoint, QueryRefused> {
         kernel().face_surface_closest(&self.form, p, guess)
     }
+    /// Nearest point for Measure, keeping modelling's seeded evaluator separate.
+    ///
+    /// # Errors
+    /// The measurement solver's refusal.
+    pub fn closest_point_for_measure(&self, p: [f64; 3], guess: [f64; 2]) -> Result<SurfacePoint, QueryRefused> {
+        kernel().face_surface_closest_for_measure(&self.form, p, guess)
+    }
+
 }
 
 /// The points of face `face` of `body`'s exact surface nearest each of `points`, in order: on the
@@ -369,6 +377,30 @@ pub fn face_surface_points(body: &crate::Body, face: usize, points: &[[f64; 3]])
     }
 }
 
+/// Measure's point-to-face distance, with the face trims checked by the query.
+///
+/// # Errors
+/// Those of the body's distance query and face surface conversion.
+pub fn measure_point_closest(p: Vec3, body: &crate::Body, faces: &[usize]) -> crate::Result<Option<crate::BodyDistance>> {
+    let mut best = crate::point_closest(p, body, crate::Members::Faces(faces))?;
+    let query = Query::of(body);
+    for &face in faces {
+        if !matches!(crate::face_surface(body, face), Some(crate::FaceSurface::Cylinder { .. })) {
+            continue;
+        }
+        let surface = FaceSurface::of(query.record(), face)
+            .map_err(|e| crate::KernelError::Failed(e.to_string()))?;
+        let [[u0, u1], [v0, v1]] = surface.domain();
+        let on = surface.closest_point_for_measure([p.x, p.y, p.z], [0.5 * (u0 + u1), 0.5 * (v0 + v1)])
+            .map_err(|e| crate::KernelError::Failed(e.to_string()))?;
+        let to = Vec3::from(on.point);
+        if query.face_contains(face, to, body.tolerance()) && best.as_ref().is_none_or(|b| on.distance < b.distance) {
+            best = Some(crate::BodyDistance { from: p, to, distance: on.distance, exact: true });
+        }
+    }
+    Ok(best)
+}
+
 /// Whether face `face` of `record` has a NURBS form that turns its normal against the face's own
 /// (a shell's side is then read `forward != turns`). `Some(false)` without a form; `None` where
 /// the form does not evaluate or the record has no such face.
@@ -380,6 +412,18 @@ pub fn face_form_turns(record: &Brep, face: usize) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On a radius-10 cylinder, (12, 0, 10) is two units from (10, 0, 10).
+    #[test]
+    fn measure_finds_the_near_side_of_a_cylinder_seam() {
+        let body = crate::cylinder(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), 10.0, 20.0).unwrap();
+        let faces: Vec<_> = (0..body.face_count()).collect();
+        let found = measure_point_closest(Vec3::new(12.0, 0.0, 10.0), &body, &faces).unwrap().unwrap();
+        assert!((found.distance - 2.0).abs() < 1e-12);
+        assert!((found.to.x - 10.0).abs() < 1e-12);
+        assert!(found.to.y.abs() < 1e-12);
+        assert!((found.to.z - 10.0).abs() < 1e-12);
+    }
 
     /// The routed query is the answering kernel's, through the kernel interface.
     #[test]
