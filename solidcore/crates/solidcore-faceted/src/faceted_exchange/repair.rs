@@ -89,12 +89,15 @@ pub const SAME_CORNER: f64 = 1e-3;
 const FARTHEST: f64 = 1e9;
 
 /// Why a mesh was not repaired.
-#[derive(thiserror::Error, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(thiserror::Error, Clone, Copy, Debug, PartialEq)]
 pub enum RepairError {
     /// A corner that is not finite or is too far out, a triangle naming a corner the mesh
     /// does not have, or no triangles.
     #[error("the mesh has corners that are not finite, triangles that name missing corners, or no triangles")]
     Invalid,
+    /// A connected, closed boundary touches itself at an edge.
+    #[error("the mesh touches itself along the edge from {start:?} to {end:?} mm; separate the touching sheets at that edge before converting")]
+    EdgeContact { start: [f64; 3], end: [f64; 3] },
     /// More triangles than [`MOST_TRIANGLES`], or holes too large to fill within the work limit.
     #[error("the mesh is too large to repair")]
     Limit,
@@ -258,6 +261,11 @@ pub fn repair(
     {
         repaired.report.shells_sharing_edges =
             shells_sharing_edges(positions, triangles, cancelled)?;
+        if !repaired.report.shells_sharing_edges {
+            if let Some((start, end)) = connected_edge_contact(positions, triangles, cancelled)? {
+                return Err(RepairError::EdgeContact { start, end });
+            }
+        }
     }
     Ok(repaired)
 }
@@ -1817,6 +1825,59 @@ fn pieces_joining(tris: &[Tri], joins: impl Fn((u32, u32)) -> bool) -> Vec<usize
         }
     }
     (0..tris.len()).map(|i| root(&mut group, i)).collect()
+}
+
+/// Diagnose a closed boundary which remains connected through ordinary edges even when
+/// its contact edges are cut. Exact corner identity avoids calling a narrow gap a contact.
+/// Like the shared-shell diagnosis, this runs only after an unsuccessful repair, so it
+/// never changes a mesh the repair already closes.
+fn connected_edge_contact(
+    positions: &[V3],
+    triangles: &[Tri],
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Option<(V3, V3)>, RepairError> {
+    let same = same_points(positions)?;
+    let mut exact = Vec::new();
+    let mut facets = BTreeSet::new();
+    let mut uses = BTreeMap::<_, (usize, usize)>::new();
+    for (i, t) in triangles.iter().enumerate() {
+        if i % 1024 == 0 && cancelled() {
+            return Err(RepairError::Cancelled);
+        }
+        let t = t.map(|c| same.get(c as usize).copied().unwrap_or(c));
+        let [a, b, c] = t;
+        if area_vector(positions, a, b, c) == [0.0; 3] || !facets.insert(sorted_tri(t)) {
+            return Ok(None);
+        }
+        for (a, b) in sides(t) {
+            let count = uses.entry(key(a, b)).or_default();
+            if a < b {
+                count.0 += 1;
+            } else {
+                count.1 += 1;
+            }
+        }
+        exact.push(t);
+    }
+    if uses.values().any(|&(a, b)| a != b || !matches!(a, 1 | 2)) {
+        return Ok(None);
+    }
+    let Some((&(a, b), _)) = uses.iter().find(|(_, count)| **count == (2, 2)) else {
+        return Ok(None);
+    };
+    let groups = pieces_joining(&exact, |side| uses.get(&side) == Some(&(1, 1)));
+    if groups.iter().any(|group| Some(group) != groups.first()) {
+        return Ok(None);
+    }
+    let start = positions
+        .get(a as usize)
+        .copied()
+        .ok_or(RepairError::Invalid)?;
+    let end = positions
+        .get(b as usize)
+        .copied()
+        .ok_or(RepairError::Invalid)?;
+    Ok(Some((start, end)))
 }
 
 /// A conservative diagnosis, not a repair: fuse only exactly coincident STL corners, then

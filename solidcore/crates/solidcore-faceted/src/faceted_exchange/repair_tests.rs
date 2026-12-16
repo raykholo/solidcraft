@@ -75,6 +75,63 @@ fn repair_identifies_closed_shells_sharing_edges_instead_of_only_reporting_holes
     assert!(!shells_sharing_edges(&points, &triangles, NEVER).unwrap());
 }
 
+/// The issue's five cubes form one shell, with four facets on (10,10,0)-(10,10,10).
+#[test]
+fn repair_locates_a_connected_shell_touching_itself_along_an_edge() {
+    let cells = [[0, 0, 0], [1, 1, 0], [0, 0, 1], [0, 1, 1], [1, 1, 1]];
+    let mut points = Vec::new();
+    let mut triangles = Vec::new();
+    for cell in cells {
+        for axis in 0..3 {
+            for side in 0..2 {
+                let mut neighbour = cell;
+                neighbour[axis] += if side == 1 { 1 } else { -1 };
+                if cells.contains(&neighbour) {
+                    continue;
+                }
+                let u = (axis + 1) % 3;
+                let v = (axis + 2) % 3;
+                let mut quad = [[0., 0., 0.]; 4];
+                for (point, (a, b)) in quad.iter_mut().zip([(0, 0), (1, 0), (1, 1), (0, 1)])
+                {
+                    let mut p = cell;
+                    p[axis] += side;
+                    p[u] += a;
+                    p[v] += b;
+                    *point = p.map(|c| f64::from(c) * 10.);
+                }
+                if side == 0 {
+                    quad.reverse();
+                }
+                let base = points.len() as u32;
+                points.extend(quad);
+                triangles.extend([[base, base + 1, base + 2], [base, base + 2, base + 3]]);
+            }
+        }
+    }
+    for reverse in [false, true] {
+        if reverse {
+            triangles.reverse();
+        }
+        let error = repair(&points, &triangles, NEVER).unwrap_err();
+        let RepairError::EdgeContact { start, end } = error else {
+            panic!("expected an edge contact, got {error}");
+        };
+        assert!(
+            (start == [10., 10., 0.] && end == [10., 10., 10.])
+                || (end == [10., 10., 0.] && start == [10., 10., 10.])
+        );
+        let message = error.to_string();
+        assert!(message.contains("touches itself along the edge"));
+        assert!(message.contains("separate the touching sheets"));
+    }
+    // Removing a facet makes an open input, not a certified closed edge contact.
+    assert_eq!(
+        connected_edge_contact(&points, &triangles[1..], NEVER).unwrap(),
+        None
+    );
+}
+
 /// A closed prism of `sides` round a circle of `radius` (mm) from z = 0 to `height`, facing out;
 /// each cap is a fan about its centre. The bottom cap's triangles come first.
 fn cylinder(sides: u32, radius: f64, height: f64) -> (Vec<V3>, Vec<Tri>) {
