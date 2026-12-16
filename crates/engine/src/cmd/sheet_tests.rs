@@ -14899,3 +14899,41 @@ fn a_saved_scale_of_a_perforated_sheet_opens_with_its_holes_scaled() {
     let got = volume(&mut s);
     assert!(rel(got, want) < 1e-9, "opened: {got}, not {want}");
 }
+
+/// A mitre in the developed sheet may turn on either tangent of a bend. These
+/// tangents divide the development into panels; they are not physical corners.
+#[test]
+fn a_flat_mitre_with_vertices_on_bend_zone_edges_refolds() {
+    let half_zone = (19.0 + 2.0 * 0.1) * FRAC_PI_2 / 2.0;
+    let mut failures = Vec::new();
+    for (label, lower, upper) in [
+        ("four decimals", 84.9204, 115.0796),
+        ("six decimals", 84.920355, 115.079645),
+        ("exact tangents", 100.0 - half_zone, 100.0 + half_zone),
+        ("clear of tangents", 84.915, 115.085),
+    ] {
+        let mut s = Session::default();
+        run(&mut s, "sheet.manage_rules", json!({"name": "Mitre", "thickness": "2", "k_factor": "0.1", "bend_radius": "1", "active": true}));
+        base(&mut s, 300.0, 200.0);
+        run(&mut s, "sheet.fold", json!({"points": [[0, 100, 2], [300, 100, 2]], "angle": "90 deg", "radius": 19, "fixed": [150, 20, 2]}));
+        run(&mut s, "sheet.unfold", json!({"fixed": [150, 20, 2]}));
+        let before = volume(&mut s);
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "MitreCut"}));
+        run(&mut s, "sketch.line", json!({"points": [[-10, 250], [60, 250], [60, upper], [39, lower], [-10, lower]], "closed": true, "infer": false}));
+        run(&mut s, "sketch.finish", json!({}));
+        let cut = json!({"sketch": "MitreCut", "through_all": true, "direction": "symmetric", "operation": "cut"});
+        if let Err(e) = s.execute("solid.extrude", &cut) {
+            failures.push(format!("{label}: cut: {e}"));
+            continue;
+        }
+        let cut_volume = volume(&mut s);
+        assert!(cut_volume > 0.0 && cut_volume < before, "{label}: cut must remove material");
+        if let Err(e) = s.execute("sheet.refold", &json!({})) {
+            failures.push(format!("{label}: refold: {e}"));
+            continue;
+        }
+        assert_eq!(s.model.state().bodies.len(), 1, "{label}: one refolded sheet");
+        assert!(volume(&mut s) > 0.0, "{label}: refold must retain material");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
