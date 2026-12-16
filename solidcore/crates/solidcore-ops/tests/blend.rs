@@ -27337,3 +27337,99 @@ mod pinched_floor {
         assert!(rel(v, 3_044.572_788) < 1e-7, "{v}");
     }
 }
+
+// #33635: the small blind bore opens entirely inside the rim round's band.
+fn rim_band_drill(body: Body) -> Body {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+    let tool = make_cylinder([0.0; 3], 0.5, 20.0).unwrap();
+    tool.transform(&[
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [10.0, 0.0, 59.0, 1.0],
+    ])
+    .unwrap();
+    boolean(body, tool, BooleanOp::Subtract).unwrap().unwrap()
+}
+
+fn rim_band_round(body: &Body) {
+    let rim = edge_at(body, [0.0, -20.0, 60.0]);
+    blend(body, Blend::Round, &[rim], &[2.0], &[], Corners::Filled).unwrap();
+}
+
+#[test]
+fn fillet_rim_band_keeps_small_blind_hole() {
+    all_fixes();
+    let body = rim_band_drill(make_cylinder([0.0; 3], 20.0, 60.0).unwrap());
+    rim_band_round(&body);
+    assert_eq!(kernel_copy(&body).1.faces().ids().count(), 6);
+    // Cylinder volume pi*20^2*60, minus the revolved removed meridian:
+    // A = 2^2(1-pi/4), M = 2^3(5/6-pi/4), ring = 2*pi*(20*A-M).
+    // Subtract the original bore, adding back its overlap with that ring.
+    // Equivalently integrate only the bore remaining inside the rounded stock:
+    // at z, outer radius R=18+sqrt(4-(z-58)^2), bore half-width
+    // h=sqrt(.25-(z-59)^2). Integrating x from 10 to sqrt(R^2-y^2)
+    // and y from -h to h gives h*sqrt(R^2-h^2)+R^2*asin(h/R)-20*h.
+    // z=59+.5*sin(t) removes the endpoint square roots. Simpson integration
+    // of this smooth analytic section at 1024 intervals resolves far below
+    // the 1e-3 mm^3 mass-integration allowance; no mesh is involved.
+    let n = 1024;
+    let dt = PI / f64::from(n);
+    let mut hole = 0.0;
+    for i in 0..=n {
+        let t = -PI / 2.0 + f64::from(i) * dt;
+        let z = 59.0 + 0.5 * t.sin();
+        let h = 0.5 * t.cos();
+        let r = 18.0 + (4.0 - (z - 58.0).powi(2)).sqrt();
+        let section = h * (r * r - h * h).sqrt() + r * r * (h / r).asin() - 20.0 * h;
+        let weight = if i == 0 || i == n {
+            1.0
+        } else if i % 2 == 0 {
+            2.0
+        } else {
+            4.0
+        };
+        hole += weight * section * 0.5 * t.cos();
+    }
+    hole *= dt / 3.0;
+    let area = 4.0 * (1.0 - PI / 4.0);
+    let moment = 8.0 * (5.0 / 6.0 - PI / 4.0);
+    let expected = PI * 400.0 * 60.0 - 2.0 * PI * (20.0 * area - moment) - hole;
+    let got = body.volume(1e-10).unwrap();
+    assert!((got - expected).abs() < 1e-3, "{got} vs {expected}");
+    assert!(body.check(CheckLevel::All).unwrap().is_valid());
+}
+
+#[test]
+fn fillet_rim_band_draft_keeps_small_blind_hole() {
+    all_fixes();
+    let body = make_cylinder([0.0; 3], 20.0, 60.0).unwrap();
+    rim_band_round(&body);
+    let body = rim_band_drill(body);
+    let (_, order) = body.to_record().unwrap();
+    let wall = body
+        .face_at(&order, [0.0, -20.0, 30.0], 1e-6)
+        .unwrap()
+        .unwrap();
+    solidcore_ops::offset::draft(
+        &body,
+        &order,
+        &[wall],
+        [0.0; 3],
+        [0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0],
+        0.5_f64.to_radians(),
+    )
+    .unwrap();
+    assert_eq!(kernel_copy(&body).1.faces().ids().count(), 6);
+    assert_eq!(
+        body.classify_point([15.0, 0.0, 59.0]).unwrap(),
+        solidcore_ops::PointClass::Outside
+    );
+    assert_eq!(
+        body.classify_point([15.0, 1.0, 59.0]).unwrap(),
+        solidcore_ops::PointClass::Inside
+    );
+    assert!(body.check(CheckLevel::All).unwrap().is_valid());
+}
