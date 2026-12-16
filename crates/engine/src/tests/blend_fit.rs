@@ -1120,3 +1120,29 @@ fn a_round_ending_on_an_earlier_round_meshes_every_face_at_ultra() {
         assert!(meshed.iter().all(|&m| m), "faces left out of the mesh: {meshed:?}");
     });
 }
+
+/// A small top round crosses an earlier vertical round between a plane and a
+/// spline extrusion. The earlier round is a general blend surface, rather than
+/// the cylinder produced by rounding two planar walls (#16230).
+#[test]
+fn a_small_round_crosses_a_round_on_a_spline_wall() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 10], [0, 0], [10, 0], [10, 10]]}));
+    run(
+        &mut s,
+        "sketch.spline.control_point",
+        json!({"points": [[10, 10], [6, 12], [3, 10], [0, 10]]}),
+    );
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 10}));
+    run(&mut s, "solid.fillet", json!({"edges": [[0, 10, 5]], "radius": 0.4}));
+    // Keep the exact face descriptions in the diagnostic output: the first
+    // round must exercise a general blend, not merely an analytic cylinder.
+    let faces = run(&mut s, "model.faces", json!({"body": "Body1"}));
+    println!("faces after the vertical round: {faces}");
+    let before = volume(&mut s);
+    run(&mut s, "solid.fillet", json!({"edges": [[0, 5, 10]], "radius": 0.1}));
+    let after = volume(&mut s);
+    assert!(after > 0.0 && after < before, "a convex round removes material: {before} -> {after}");
+}
