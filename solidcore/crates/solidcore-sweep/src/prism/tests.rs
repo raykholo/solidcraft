@@ -3501,6 +3501,23 @@ mod recognition {
     fn profile_ellipse_arithmetic_retains_exact_dyadic_residuals() {
         use crate::prism::recognition::EllipseScalar as Number;
         let number = |x| Number::exact(x).expect("finite dyadic fixture");
+        // 0*x is identically zero for finite x: neither the product nor its
+        // residual can underflow. This keeps a planar conic's zero axis exact.
+        for x in [0.0, -0.0, 15.0, f64::MAX, f64::from_bits(1)] {
+            for (a, b) in [(0.0, x), (x, 0.0)] {
+                let zero = number(a).times(number(b)).expect("zero product");
+                assert_eq!((zero.hi, zero.lo, zero.radius), (0.0, 0.0, 0.0));
+            }
+        }
+        // A zero centre with a nonzero enclosure radius is not exact zero:
+        // [-1,1]*2 must still enclose both -2 and 2.
+        let uncertain = Number {
+            hi: 0.0,
+            lo: 0.0,
+            radius: 1.0,
+        };
+        let doubled = uncertain.times(number(2.0)).expect("bounded product");
+        assert!(doubled.radius >= 2.0);
         let large = det::powi(2.0_f64, 53);
         let sum = number(large).plus(number(1.0)).expect("finite sum");
         assert_eq!((sum.hi, sum.lo, sum.radius), (large, 1.0, 0.0));

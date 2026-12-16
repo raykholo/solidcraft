@@ -379,6 +379,12 @@ impl EllipseScalar {
             (self.lo, rhs.hi),
             (self.lo, rhs.lo),
         ] {
+            // A zero factor makes this component product exactly zero, including
+            // its FMA residual: no underflow rounding is possible. Uncertainty
+            // in the input enclosures is still propagated below.
+            if a == 0.0 || b == 0.0 {
+                continue;
+            }
             let p = a * b;
             let e = a.mul_add(b, -p);
             let (hi, lo) = ellipse_two_sum(p, e)?;

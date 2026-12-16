@@ -2401,7 +2401,7 @@ mod conic_factor_tests {
     /// Its centre is -10^8*w^2/(1-w^2), of magnitude about 1.31e13,
     /// whose binary64 spacing is 2^-9. A modelling-zone distance certificate
     /// can admit that cancellation error. Source evaluation instead resolves x
-    /// at gamma_7*10^8 (less than 8e-8), independently of that remote centre.
+    /// at `gamma_7*10^8` (less than 8e-8), independently of that remote centre.
     #[test]
     fn prism_near_parabolic_profile_keeps_its_source_conic() {
         use super::*;
