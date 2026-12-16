@@ -1639,6 +1639,45 @@ fn surface_fold_sheet(
     })
 }
 
+/// Rebuild a copied flange on the destination sheet's free edges, retaining its parameters.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn replay_sheet_flange(
+    doc: &Document,
+    vals: &BTreeMap<String, Value>,
+    f: &Feature,
+    src: &Feature,
+    own: u64,
+    transform: &crate::Mat,
+    st: &mut ModelState,
+    warning: &mut Option<String>,
+) -> Result<()> {
+    let mut copy = src.clone();
+    copy.id = f.id;
+    // Source edge names identify the consumed edge, not the destination edge.
+    copy.edge_names.clear();
+    let to_own = relative_transform(doc, src.component, own).unwrap_or(crate::IDENTITY);
+    let moved = crate::mat_mul(transform, &to_own);
+    let FeatureKind::SheetFlange { edges, body, .. } = &mut copy.kind else { return Ok(()) };
+    let picked = st.surface_sheets.iter().find_map(|sheet| {
+        if body.as_ref().is_some_and(|name| name.0 != sheet.body) {
+            return None;
+        }
+        let target = st.body(&sheet.body).map(|b| doc.model_body_component(b)).unwrap_or(own);
+        let from_own = relative_transform(doc, own, target).unwrap_or(crate::IDENTITY);
+        let m = crate::mat_mul(&from_own, &moved);
+        edges.first().and_then(|edge| sheet.free_edge_at(apply_point(&m, edge.point.0)).ok().flatten()).map(|_| (sheet.body.clone(), target, m))
+    });
+    let Some((name, target, m)) = picked else {
+        return Err(DocError::Invalid("the copied flange must land on a free sheet edge; change the mirror plane or pattern spacing".into()));
+    };
+    for edge in edges {
+        edge.point.0 = apply_point(&m, edge.point.0);
+    }
+    *body = Some(crate::BodyName(name));
+    copy.component = target;
+    sheet_eval(doc, vals, &copy, st, warning)
+}
+
 /// Replay a sheet-metal [`FeatureKind::SheetFold`] for each copy transform of a Pattern or Mirror
 /// in pattern order (#25429). Each copy keeps the fold's angle, radius, bend position, flip, and
 /// the side that stays (mirrored under a mirror, unchanged under a translation or rotation).

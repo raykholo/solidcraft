@@ -14899,3 +14899,22 @@ fn a_saved_scale_of_a_perforated_sheet_opens_with_its_holes_scaled() {
     let got = volume(&mut s);
     assert!(rel(got, want) < 1e-9, "opened: {got}, not {want}");
 }
+
+#[test]
+fn edge_flange_feature_mirror_from_the_report_builds() {
+    let mut s = Session::default();
+    base(&mut s, 70.0, 45.0);
+    run(&mut s, "sheet.flange", json!({"type":"edge","edges":[{"point":[0,22,0.5]}],"height":30,"name":"EdgeFlange1"}));
+    run(&mut s, "solid.mirror", json!({"features":["EdgeFlange1"],"plane":"YZ"}));
+    assert!(volume(&mut s).is_finite());
+}
+
+#[test]
+fn edge_flange_feature_rectangular_pattern_builds_on_the_opposite_edge() {
+    let mut s = Session::default();
+    base(&mut s, 70.0, 45.0);
+    run(&mut s, "sheet.flange", json!({"type":"edge","edges":[{"point":[0,22,0.5]}],"height":30,"name":"EdgeFlange1"}));
+    let before = volume(&mut s);
+    run(&mut s, "solid.pattern.rectangular", json!({"features":["EdgeFlange1"],"dir1":[1,0,0],"count1":2,"spacing1":70}));
+    assert!(volume(&mut s) > before);
+}
