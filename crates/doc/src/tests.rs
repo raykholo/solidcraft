@@ -9787,3 +9787,58 @@ fn a_patterned_hole_that_cuts_every_body_keeps_its_run_on_clear() {
     let got = built_volume(&doc, "Block");
     assert!((got - want).abs() < 1e-6 * want, "block {got}, want {want}: its roof is kept");
 }
+
+#[test]
+fn saved_face_profile_rebuild_ids_keep_outer_and_hole_selections() {
+    use solidcraft_sketch::{LinkGeom, LinkKind, LinkSource};
+    let mut sketch = Sketch::new();
+    let corners = [Vec2::new(2., 2.), Vec2::new(8., 2.), Vec2::new(8., 8.), Vec2::new(2., 8.)];
+    let geometry: Vec<_> = (0..4).map(|i| LinkGeom::Line(corners[i], corners[(i + 1) % 4])).collect();
+    let link = sketch.add_link(LinkKind::Project, LinkSource::Face { body: "Tool".into(), at: Vec3::ZERO }, &geometry).unwrap();
+    sketch.links.iter_mut().find(|l| l.id == link).unwrap().auto_face = true;
+    let corners = [Vec2::ZERO, Vec2::new(10., 0.), Vec2::new(10., 10.), Vec2::new(0., 10.)];
+    for i in 0..4 {
+        sketch.add_line(corners[i], corners[(i + 1) % 4], None, None, None).unwrap();
+    }
+    let mut doc = Document::new("saved evaluated face outline");
+    let id = doc.add_feature(FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch }, None).unwrap();
+    let mut file: serde_json::Value = serde_json::from_str(&doc.to_json()).unwrap();
+    // The old evaluation removed l1..l4 and allocated l9..l12 after the saved counter l8.
+    // Extrude selected both the surrounding ring and its island: together the 10 by 10 square.
+    let stale = serde_json::json!(["l10", "l11", "l12", "l9"]);
+    file["features"].as_array_mut().unwrap().push(serde_json::json!({
+        "id": id + 1, "name": "Extrude1", "type": "extrude", "sketch": id,
+        "profiles": {"type": "whole_boundaries", "profiles": [
+            {"outer": ["l5", "l6", "l7", "l8"], "holes": [stale.clone()]},
+            {"outer": stale, "holes": []}]},
+        "extent": {"distance": "30 mm", "direction": "positive"}, "operation": "new_body"
+    }));
+    // Exercise the pending step through the design reader, including after it is folded.
+    let change = "projected-profile-rebuild-ids";
+    let formats = &crate::format::DESIGN.formats;
+    let (version, parts) = formats.folded.iter().copied()
+        .find(|(_, parts)| parts.iter().any(|part| part.name == change))
+        .unwrap_or((formats.current(), formats.pending));
+    file["format"] = serde_json::json!(crate::format::format_string(version));
+    file["format_pending"] = serde_json::json!(parts.iter().map(|p| p.name).filter(|name| *name != change).collect::<Vec<_>>());
+    let mut partial = file.clone();
+    partial["features"][1]["profiles"]["profiles"][1]["outer"] = serde_json::json!(["l10", "l11", "l9"]);
+    let partial = Document::from_json(&partial.to_string()).unwrap();
+    assert_eq!(serde_json::to_value(&partial.features[1]).unwrap()["profiles"]["profiles"][1]["outer"],
+        serde_json::json!(["l10", "l11", "l9"]), "a partial boundary is never expanded");
+    let reopened = Document::from_json(&file.to_string()).unwrap();
+    let FeatureKind::Sketch { sketch, .. } = &reopened.features[0].kind else { panic!("sketch") };
+    let mut sketch = sketch.clone();
+    let report = solidcraft_sketch::solve(&mut sketch);
+    let profiles = solidcraft_sketch::find_profiles(&sketch);
+    let solved = SolvedSketch { feature: id, name: "Sketch1".into(), plane: Plane::XY, sketch, report,
+        profiles, profiles_3d: Vec::new(), ends: Default::default() };
+    let FeatureKind::Extrude { profiles, .. } = &reopened.features[1].kind else { panic!("extrude") };
+    let regions = crate::select_profiles(&solved, profiles).unwrap();
+    assert_eq!(regions.len(), 2);
+    assert!((regions.iter().map(|region| region.area()).sum::<f64>() - 100.).abs() < 1e-9);
+    let body = solidcraft_kernel::extrude_planar_regions(&Plane::XY, &regions, 0., 30.).unwrap();
+    assert!((measure(&body).unwrap().volume - 3000.).abs() < 1e-6);
+    let again = Document::from_json(&reopened.to_json()).unwrap();
+    assert_eq!(serde_json::to_value(&again.features[1]).unwrap(), serde_json::to_value(&reopened.features[1]).unwrap());
+}
