@@ -945,7 +945,40 @@ fn check_edges(
         let (good, turned_back) = match check_edge_geometry(k, b, e, cache, keys, repair_ends) {
             Ok(turned_back) => (true, turned_back),
             Err(err) if err.is_unported_or_cancelled() => return Err(err),
-            Err(_) => (false, false),
+            Err(err) => {
+                let curve = required(b.edge(e)?.curve.as_ref())?;
+                let ivl = b.edge(e)?.interval;
+                eprintln!(
+                    "SEAM32172_BAD edge={e:?} kind={:?} ends={:?},{:?} error={err:?}",
+                    std::mem::discriminant(curve.kind()),
+                    curve.evaluate_point(k, ivl.min())?,
+                    curve.evaluate_point(k, ivl.max())?
+                );
+                for eu in b.edge(e)?.edgeuses.clone() {
+                    if let Some(f) = eu1::face(b, eu)? {
+                        let surface = required(b.face(f)?.surface.as_ref())?;
+                        let mut gap = 0.0_f64;
+                        for i in 0..=16 {
+                            let point = curve.evaluate_point(
+                                k,
+                                ivl.min() + (ivl.max() - ivl.min()) * f64::from(i) / 16.0,
+                            )?;
+                            let drop = surface.drop_point::<CacheObject>(
+                                k,
+                                point,
+                                &b.face(f)?.uv_domain,
+                                &DropPointOptions::default(),
+                            )?;
+                            gap = gap.max(drop.gap);
+                        }
+                        eprintln!(
+                            "SEAM32172_BAD edge={e:?} face={f:?} surface={:?} sampled_gap={gap}",
+                            std::mem::discriminant(surface.kind())
+                        );
+                    }
+                }
+                (false, false)
+            }
         };
         r.check(b, 61, good, EntityRef::Edge(e))?;
         // Not upstream (#21105): an end that turns back is reported, not repaired

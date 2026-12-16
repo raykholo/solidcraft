@@ -289,6 +289,61 @@ fn fillet_edges_returns_the_fit_on_the_refusal() {
     );
 }
 
+#[test]
+fn overhanging_boss_foot_blends_are_independent_of_the_seam() {
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+
+    let mut reference: [Option<f64>; 3] = [None; 3];
+    for (side, x, y, px, py) in [
+        ("+X", 25.5, -24.5, 21.8945, -21.0359),
+        ("-X", -25.5, -24.5, -21.8945, -21.0359),
+        ("+Y", -24.5, 25.5, -21.0359, 21.8945),
+        ("-Y", -24.5, -25.5, -21.0359, -21.8945),
+    ] {
+        // Integrate the annulus 5 <= rho <= R(z), clipped at distances 4.5
+        // and 5.5 from the boss axis. A circular segment beyond d has area
+        // C(R,d)=R² acos(d/R)-d sqrt(R²-d²), zero when R<=d.
+        // A(R)=pi(R²-25)-C(R,4.5)+C(5,4.5)-C(R,5.5).
+        // For a round R(z)=5+r-sqrt(r²-(z-r)²); for a chamfer
+        // R(z)=5+r-z, 0<=z<=r. Integrating A gives the issue table's
+        // values below, rounded to 0.0001 mm³ (hence the half-unit bound).
+        // The removed segments do not overlap: R<=6.5<sqrt(4.5²+5.5²).
+        for (case, (r, section, added)) in [(1.5, 1, 12.9189), (1.5, 0, 29.5217), (0.4, 1, 0.9284)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut k = kernel();
+            let plate =
+                create_box(&mut k, Point3::new(-30.0, -30.0, 0.0), 60.0, 60.0, 20.0).unwrap();
+            let boss = create_cylinder(&mut k, Point3::new(x, y, 20.0), 5.0, 10.0).unwrap();
+            let mut b = boolean_union(&mut k, plate, boss).unwrap();
+            let before = volume_of(&k, &mut b);
+            let result = blend(
+                &mut k,
+                &mut b,
+                &[Point3::new(px, py, 20.0)],
+                r,
+                section,
+                false,
+            );
+            assert!(result.is_ok(), "{side} r={r} section={section}: {result:?}");
+            let checked = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+            assert!(checked.is_valid(), "{side}: {:?}", checked.lines());
+            assert_eq!(lumps(&b), 1);
+            let delta = volume_of(&k, &mut b) - before;
+            if let Some(first) = reference[case] {
+                assert!((delta - first).abs() < 1e-6, "{side}: {delta} vs {first}");
+            } else {
+                reference[case] = Some(delta);
+            }
+            assert!(
+                (delta - added).abs() < 0.00005,
+                "{side} r={r} section={section}: {delta}"
+            );
+        }
+    }
+}
+
 /// The three edges at a 20 cube's corner rounded 20 (the fork's capi test
 /// `scenario_cube_corner_rounds_as_wide_as_faces_refused`): the corner takes each edge's
 /// whole length; the corner takes `r <u, e> = r` of it, so the largest radius that keeps a
