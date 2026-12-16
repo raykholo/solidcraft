@@ -24,6 +24,26 @@ fn rel(a: f64, b: f64) -> f64 {
     (a - b).abs() / b.abs().max(1e-12)
 }
 
+/// Diagnostic construction for circular patterns of an additive extrusion. The issue's
+/// attached design is needed to determine whether its seed has additional constraints.
+#[test]
+fn circular_pattern_of_an_additive_extrusion_on_a_plate() {
+    let mut s = Session::default();
+    for (command, params) in [
+        ("solid.box", json!({"corner":[-20,-20,-5],"length":40,"width":40,"height":5,"body_name":"Plate"})),
+        ("sketch.create", json!({"plane":"XY","name":"PostProfile"})),
+        ("sketch.rectangle.two_point", json!({"p0":[10,-2],"p1":[14,2]})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch":"PostProfile","distance":10,"operation":"join","targets":["Plate"],"name":"Post"})),
+        ("solid.pattern.circular", json!({"features":["Post"],"axis":{"origin":[0,0,0],"dir":[0,0,1]},"count":4,"angle":360})),
+    ] {
+        run(&mut s, command, params);
+    }
+    let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(s.model.state().bodies.len(), 1, "all four posts join the plate");
+}
+
 /// A body mirrored as a new body is made of what the body is: the copy takes its physical
 /// material and appearance. Before, the copy came out with neither.
 #[test]
