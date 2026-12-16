@@ -15174,3 +15174,58 @@ fn a_wedge_a_hair_steep_is_cut_or_empty_never_refused() {
         }
     }
 }
+
+/// Diagnostic stand-in for #11652, built only from sweep and boolean calls.
+/// Four reflected spline sides and a centred extrusion give reflection symmetry
+/// in every origin plane. Each half must therefore retain exactly half the volume.
+#[test]
+fn spline_prism_origin_plane_halves_are_valid() {
+    all_fixes();
+    let side = [[-20.0, -20.0], [0.0, -25.0], [20.0, -20.0]];
+    let section = (0..4)
+        .map(|turn| {
+            c1_spline(&side, |q| {
+                let [x, y] = match turn {
+                    0 => q,
+                    1 => [-q[1], q[0]],
+                    2 => [-q[0], -q[1]],
+                    _ => [q[1], -q[0]],
+                };
+                [x, y, -20.0]
+            })
+        })
+        .collect::<Vec<_>>();
+    let body = extrude(
+        &section,
+        [0.0, 0.0, 1.0],
+        40.0,
+        0.0,
+        DraftCorner::default(),
+        true,
+    )
+    .unwrap();
+    let report = body.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "operand: {}", report.text);
+    let expected = volume(&body) * 0.5;
+    // Round-trip through the same exact record boundary used by imported bodies.
+    let (record, _) = body.to_record().unwrap();
+    for axis in 0..3 {
+        for operation in [BooleanOp::Subtract, BooleanOp::Intersect] {
+            let mut origin = [-100.0; 3];
+            let mut size = [200.0; 3];
+            origin[axis] = 0.0;
+            size[axis] = 100.0;
+            let (operand, _) = Body::from_record(&record, true).unwrap();
+            let tool = make_box(origin, size).unwrap();
+            let half = boolean(operand, tool, operation).unwrap().unwrap();
+            let report = half.check(CheckLevel::All).unwrap();
+            assert!(report.is_valid(), "axis {axis}: {}", report.text);
+            assert!(half.is_manifold_solid().unwrap(), "axis {axis}");
+            assert!(
+                near(volume(&half), expected),
+                "axis {axis}: {} != {expected}",
+                volume(&half)
+            );
+        }
+    }
+}
