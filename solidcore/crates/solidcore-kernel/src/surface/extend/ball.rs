@@ -602,29 +602,13 @@ fn extend_side_local(
             turn: angle(t0, t1),
         })
     };
-    // The probes that steer the solve for an extension parameter are plain evaluations in
-    // the local frame: they may be asked far past what is certified, and nothing is accepted
-    // from them. The extension finally built is measured by `measure`.
-    let probe = |s: &BSplineSurface| -> Result<Measure> {
-        let x0 = s.evaluate_point(at(s, 0.0))?;
-        let x1 = s.evaluate_point(at(s, 1.0))?;
-        let cc = n * n.dot(x0);
-        let (u0, u1) = (x0 - cc, x1 - cc);
-        let mut phi = det::atan2(u0.cross(u1).dot(n), u0.dot(u1));
-        if phi < 0.0 {
-            phi += 2.0 * PI;
-        }
-        let (t0, t1) = (x0 - z * x0.dot(z), x1 - z * x1.dot(z));
-        Ok(Measure {
-            length: u0.length() * phi,
-            rounding: 0.0,
-            turn: angle(t0, t1),
-        })
-    };
+    // Steer with the same local chord-and-radius length used by the final
+    // certificate. The atan2 probe and asin certificate can differ by the stored
+    // continuation's rounding; solving one to MEET does not solve the other.
     let value = |e: f64, turn: bool| -> Result<Probe> {
         Ok(match made(e)? {
             Some(g) => {
-                let m = probe(&g.local)?;
+                let m = measure(&g)?;
                 Probe::Value(if turn { m.turn } else { m.length })
             }
             None => Probe::WeightVanishes,
