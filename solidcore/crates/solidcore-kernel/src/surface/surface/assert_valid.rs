@@ -867,7 +867,16 @@ fn net_doubles_back(k: &Kernel, s: &Surface, part: &BSplineSurface, tol: f64) ->
         closed_row,
         closed_col,
     )?;
-    Ok(non_monotonic && (closed_row || closed_col || !certify_monotone_net(part, &net)?))
+    let refuses =
+        non_monotonic && (closed_row || closed_col || !certify_monotone_net(part, &net)?);
+    // Temporary #29919 diagnostics: capture the exact net at the deciding check.
+    if refuses {
+        eprintln!(
+            "#29919 test5 tol={tol:?} closed_row={closed_row} closed_col={closed_col} v_count={} points={:?}",
+            net.v_count, net.points
+        );
+    }
+    Ok(refuses)
 }
 
 /// (not upstream) Whether `s` fails `SmBSplineSurface` test #5 as [`Surface::assert_valid`]

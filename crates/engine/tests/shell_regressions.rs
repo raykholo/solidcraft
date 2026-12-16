@@ -687,3 +687,16 @@ fn a_shell_over_a_cavity_saved_by_0_64_0_says_it_came_out_differently() {
     let rebuilt = volume(&opened);
     assert!(near(rebuilt, 9296.0), "{rebuilt}");
 }
+
+/// #29919: the reported commands, including the adapter and its result checks.
+/// Subtract rounded boxes with the same core and radii 5000 and 2000 mm.
+#[test]
+fn issue_29919_unchanged_commands_hollow_a_large_rounded_block() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 60000.0, "width": 40000.0, "height": 25000.0, "corner": [0.0, 0.0, 0.0], "operation": "new", "name": "A", "body_name": "A"}));
+    run(&mut s, "solid.fillet", json!({"edges": [[30000.0, 0.0, 0.0], [30000.0, 0.0, 25000.0], [30000.0, 40000.0, 0.0], [30000.0, 40000.0, 25000.0], [0.0, 20000.0, 0.0], [0.0, 20000.0, 25000.0], [60000.0, 20000.0, 0.0], [60000.0, 20000.0, 25000.0], [0.0, 0.0, 12500.0], [0.0, 40000.0, 12500.0], [60000.0, 0.0, 12500.0], [60000.0, 40000.0, 12500.0]], "radius": 5000.0, "body": "A"}));
+    run(&mut s, "solid.shell", json!({"faces": [], "thickness": 3000.0, "body": "A"}));
+    let want = 16_200_000_000_000.0 + 2_151_000_000_000.0 * std::f64::consts::PI;
+    let got = volume(&s);
+    assert!((got - want).abs() < 1e-9 * want, "shell volume {got}, want {want}");
+}

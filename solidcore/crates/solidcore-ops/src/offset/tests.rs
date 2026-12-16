@@ -12324,6 +12324,67 @@ fn a_large_block_with_all_edges_rounded_hollows_at_every_scale() {
     }
 }
 
+/// #29919: round all twelve edges before making a closed shell. For a rounded box
+/// with core dimensions a=L-2r, b=W-2r, c=H-2r, the volume is
+/// abc + 2r(ab+ac+bc) + pi*r^2*(a+b+c) + 4*pi*r^3/3.
+/// The inner box has the same core and radius r-t. Subtracting at the issue's
+/// dimensions gives 16200000000000 + 2151000000000*pi cubic millimetres.
+#[test]
+fn a_large_rounded_block_hollows_after_each_step_crosses_the_record() {
+    all_fixes();
+    for factor in [0.001, 0.01, 0.1, 0.4, 0.7, 1.0] {
+        let b = make_box(
+            [0.0; 3],
+            [60000.0 * factor, 40000.0 * factor, 25000.0 * factor],
+        )
+        .unwrap();
+        let (record, _) = b.to_record().unwrap();
+        let (b, _) = Body::from_record(&record, true).unwrap();
+        let edges: Vec<usize> = [
+            [30000.0, 0.0, 0.0],
+            [30000.0, 0.0, 25000.0],
+            [30000.0, 40000.0, 0.0],
+            [30000.0, 40000.0, 25000.0],
+            [0.0, 20000.0, 0.0],
+            [0.0, 20000.0, 25000.0],
+            [60000.0, 20000.0, 0.0],
+            [60000.0, 20000.0, 25000.0],
+            [0.0, 0.0, 12500.0],
+            [0.0, 40000.0, 12500.0],
+            [60000.0, 0.0, 12500.0],
+            [60000.0, 40000.0, 12500.0],
+        ]
+        .into_iter()
+        .map(|p| edge_at(&b, p.map(|x| x * factor)))
+        .collect();
+        blend(
+            &b,
+            Blend::Round,
+            &edges,
+            &[5000.0 * factor; 12],
+            &[],
+            Corners::Filled,
+        )
+        .unwrap_or_else(|e| panic!("scale {factor}: fillet: {e:?}"));
+        let (record, _) = b.to_record().unwrap();
+        let (b, o) = Body::from_record(&record, true).unwrap();
+        shell(&b, &o, &[], -3000.0 * factor)
+            .unwrap_or_else(|e| panic!("scale {factor}: shell: {e:?}"));
+        let (record, _) = b.to_record().unwrap();
+        let (b, _) = Body::from_record(&record, true).unwrap();
+        assert!(b.is_manifold_solid().unwrap(), "scale {factor}");
+        let report = b.check(crate::CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "scale {factor}: {}", report.text);
+        let scale_cubed = factor * factor * factor;
+        let expected = (16_200_000_000_000.0 + 2_151_000_000_000.0 * PI) * scale_cubed;
+        let measured = volume(&b);
+        assert!(
+            rel(measured, expected) < 1e-9,
+            "scale {factor}: measured {measured}, expected {expected}"
+        );
+    }
+}
+
 /// solidcraft#29345: a closed fit-point spline (~2.4 m across) extruded 1000 mm, its top rim
 /// rounded by a closed-form plane-and-wall fillet of radius 90 or 120 mm, and hollowed by a
 /// closed shell whose wall (77 or 85 mm) is near the fillet radius. On the closed-form fillet
