@@ -2610,6 +2610,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 Ok(()) => Ok(true),
                 Err(e @ (SolidError::Unported { .. } | SolidError::InvalidInput { .. })) => Err(e),
                 Err(e) => {
+                    eprintln!("[I19255_RETAINED_ERROR] error={e:?}");
                     if ret.is_ok() {
                         *ret = Err(e);
                     }
@@ -2634,7 +2635,11 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             for vd in vds {
                 // (a vertex definition's first step is a B-rep merge)
                 imprinted.insert(vd);
-                if !record(mgr.imprint_vertex_definition(k, brep, vd), ret)? {
+                let imprint = mgr.imprint_vertex_definition(k, brep, vd);
+                if let Err(error) = &imprint {
+                    eprintln!("[I19255_IMPRINT_VERTEX] definition={vd:?} error={error:?}");
+                }
+                if !record(imprint, ret)? {
                     *failure_edited = true;
                 }
             }
@@ -2673,6 +2678,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                     Ok(false) => mgr.imprint_vertex_definition(k, brep, vd),
                     Err(e) => Err(e),
                 };
+                if let Err(error) = &imprint {
+                    eprintln!("[I19255_LATE_VERTEX] definition={vd:?} error={error:?}");
+                }
                 if !record(imprint, ret)? {
                     *failure_edited = true;
                 }
@@ -2690,6 +2698,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             {
                 k.check_cancelled("boolean::topology_intersector::p1::imprint_intersections")?;
                 let (result, edited) = mgr.imprint_edge_definition_reporting_edits(k, brep, ed);
+                if let Err(error) = &result {
+                    eprintln!("[I19255_IMPRINT_EDGE] definition={ed:?} edited={edited} error={error:?}");
+                }
                 if record(result, ret)? {
                     jj += 1;
                 } else {
@@ -2931,8 +2942,8 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         })?);
         if let Some((_, needed, fits_below)) = first_reaching(&growths) {
             for g in &growths {
-                let entity = ClassGeometry::topology_entity(&*brep, g.vertex)
-                    .map(|(_, entity)| entity);
+                let entity =
+                    ClassGeometry::topology_entity(&*brep, g.vertex).map(|(_, entity)| entity);
                 for &(far, apart, stored) in &g.reach {
                     let far_entity = far.and_then(|o| {
                         ClassGeometry::topology_entity(&*brep, o).map(|(_, entity)| entity)
