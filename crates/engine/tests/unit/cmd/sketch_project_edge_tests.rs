@@ -567,3 +567,33 @@ fn a_dropped_vertex_name_of_a_design_opened_rolled_back_is_stored_as_it_opens() 
     let at = sk.points[sk.link_points(&sk.links[0].id)[0]].pos;
     assert!(at.dist(Vec2::new(21.0, 16.0)) < 1e-6, "the vertex is at {at:?}");
 }
+
+/// A rectangle-to-circle loft keeps its sharp section corner when an older projection
+/// names the incident walls as numbered pieces. No saved design is used here.
+#[test]
+fn a_projected_loft_vertex_reopens_with_numbered_incident_faces() {
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "YZ"}));
+    run(&mut s, "sketch.rectangle.center", json!({"center": [0, 0], "corner": [25, 15]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [60, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]}}));
+    run(&mut s, "sketch.circle.center", json!({"center": [0, 0], "diameter": 20}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.loft", json!({"sections": [{"sketch": "Sketch1"}, {"sketch": "Sketch2"}], "body_name": "Body1"}));
+    run(&mut s, "sketch.create", json!({"plane": "YZ", "name": "Top"}));
+    run(&mut s, "sketch.project", json!({"refs": [{"vertex": [0, 25, 15], "body": "Body1"}]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let original = stored(&s).vertex_name.expect("loft vertex name");
+    eprintln!("loft corner name: {original}");
+    let numbered = original.split('|').map(|part| format!("{part}#1")).collect::<Vec<_>>().join("|");
+    let mut doc = (*s.doc).clone();
+    let top = doc.find_feature("Top").unwrap().id;
+    doc.sketch_mut(top).unwrap().links[0].vertex_name = Some(numbered.clone());
+    let opened = crate::session_new(solidcraft_doc::Document::from_json(&doc.to_json()).unwrap());
+    assert_eq!(trouble(&opened), "", "saved vertex {numbered}");
+    assert!(!link(&opened).lost);
+    let st = opened.model.state();
+    let sk = &st.sketch(top).unwrap().sketch;
+    let at = sk.points[sk.link_points(&sk.links[0].id)[0]].pos;
+    assert!(at.dist(Vec2::new(25.0, 15.0)) < 1e-6, "the section corner stays at (25, 15): {at:?}");
+}
