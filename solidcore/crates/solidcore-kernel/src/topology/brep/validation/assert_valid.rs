@@ -1301,6 +1301,54 @@ mod tests {
     use crate::math::det;
     use crate::nurbs::b_spline_curve::BSplineCurve;
 
+    /// Two 10 mm cubes offset by (5, 5, 5) have six transverse face crossings.
+    /// Concatenating their topology does not perform the union that removes them.
+    #[test]
+    fn crossing_faces_are_invalid() {
+        let mut k = Kernel::default();
+        let mut b =
+            crate::primitive::api_primitives::create_box(&mut k, Vec3::ZERO, 10.0, 10.0, 10.0)
+                .unwrap();
+        let other = crate::primitive::api_primitives::create_box(
+            &mut k,
+            Vec3::new(5.0, 5.0, 5.0),
+            10.0,
+            10.0,
+            10.0,
+        )
+        .unwrap();
+        crate::boolean::merge::p3::combine_brep(&mut k, &mut b, &other, None, None, true).unwrap();
+        crate::boolean::apart::finish_side_by_side_tail(&mut k, &mut b).unwrap();
+        let check = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+        let crossings: Vec<_> = check
+            .failures()
+            .filter(|r| r.test_index == 24 && r.reporting_type == BREP_TYPE)
+            .collect();
+        assert_eq!(crossings.len(), 6, "{:?}", check.lines());
+    }
+
+    #[test]
+    fn crossing_faces_check_accepts_boxes_and_disjoint_shells() {
+        let mut k = Kernel::default();
+        let mut b =
+            crate::primitive::api_primitives::create_box(&mut k, Vec3::ZERO, 10.0, 10.0, 10.0)
+                .unwrap();
+        let check = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+        assert!(check.is_valid(), "{:?}", check.lines());
+        let other = crate::primitive::api_primitives::create_box(
+            &mut k,
+            Vec3::new(15.0, 15.0, 15.0),
+            10.0,
+            10.0,
+            10.0,
+        )
+        .unwrap();
+        crate::boolean::merge::p3::combine_brep(&mut k, &mut b, &other, None, None, true).unwrap();
+        crate::boolean::apart::finish_side_by_side_tail(&mut k, &mut b).unwrap();
+        let check = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+        assert!(check.is_valid(), "{:?}", check.lines());
+    }
+
     /// An edge use end without vertex makes the tolerance update an `SM_ERR` that says
     /// so.
     #[test]
