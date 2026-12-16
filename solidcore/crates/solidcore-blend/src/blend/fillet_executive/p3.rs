@@ -4202,6 +4202,10 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
         access: &mut impl BrepCreationAccess<O>,
         failed: SolidError,
     ) -> Result<()> {
+        eprintln!(
+            "END_FAILURE failed={failed:?} info={:?} runs={:?}",
+            self.error, self.end_runs
+        );
         if failed.is_unported_or_cancelled() || self.error.code == FilletErrorType::NoRoom as i32 {
             return Err(failed);
         }
