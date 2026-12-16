@@ -79,6 +79,8 @@
 //!   the band's corner keeps [`cover_axis_chords`]. Not upstream.
 //! - **Recursion.** None.
 
+use std::io::Write;
+
 use crate::curve::curve::p8::CurveIntersectOptions;
 use crate::curve::curve::{Curve, CurveKind};
 use crate::curve::line::Line;
@@ -1168,10 +1170,14 @@ impl RotationalSweepGeometry {
             is_line,
             eps,
             self.axis_reach(eps),
-        )?;
+        )
+        .inspect_err(|e| {
+            let _ = writeln!(std::io::stderr(), "[round-centre:edge-axis-check] error={e:?}");
+        })?;
 
         // no work - edge is on axis and it's not transformed by the rotation
         if on_edge {
+            let _ = writeln!(std::io::stderr(), "[round-centre:axis-edge-no-wall] edge={e:?}");
             return Ok(out);
         }
 

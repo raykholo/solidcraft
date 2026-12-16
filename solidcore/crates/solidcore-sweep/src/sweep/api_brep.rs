@@ -91,6 +91,8 @@
 //!   faces lie on the body's own faces (`TestSmNonManifoldSweep` sweeps a box's face
 //!   `z = 0` along `+z`).
 
+use std::io::Write;
+
 use crate::curve::curve::p2::CurveKind;
 use crate::curve::curve::Curve;
 use crate::error::sweep::SweepFailure;
@@ -1319,11 +1321,15 @@ fn build(
     k: &mut Kernel,
     body: impl FnOnce(&mut PrimitiveCreation, &mut PrimitiveModel<'_>) -> Result<()>,
 ) -> Result<Brep> {
-    let brep = PrimitiveModel::build_new(k, body).map(|(mut brep, ())| {
-        // (not upstream: the port's cached topology fields, true for the caller)
-        brep.refresh_cached_topology();
-        brep
-    })?;
+    let brep = PrimitiveModel::build_new(k, body)
+        .inspect_err(|e| {
+            let _ = writeln!(std::io::stderr(), "[round-centre:primitive-build] {e:?}");
+        })
+        .map(|(mut brep, ())| {
+            // (not upstream: the port's cached topology fields, true for the caller)
+            brep.refresh_cached_topology();
+            brep
+        })?;
     // (not upstream, #2136 / #2372: a cancel a status-ignoring helper absorbed still
     // ends the sweep as `Cancelled`, never `Ok`)
     k.check_cancelled(OP_SWEEP)?;
