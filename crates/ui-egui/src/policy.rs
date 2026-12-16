@@ -114,6 +114,9 @@ pub struct Lock {
     kind: Kind,
 }
 
+/// Mandatory override for the title-bar indicator.
+pub const SHOW_MANAGED_INDICATOR: &str = "ShowManagedIndicator";
+
 /// Every preference a policy can set. Keep `packaging/windows/policies/` in step.
 pub const LOCKS: &[Lock] = &[
     Lock { policy: "AgentControl", pref: "agent_control", kind: Kind::Switch },
@@ -265,6 +268,9 @@ pub enum Value {
 /// One level of policy: each field is `None` until the administrator sets it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layer {
+    pub show_managed_indicator: Option<bool>,
+    pub config_url: Option<String>,
+    pub config_signing_key: Option<String>,
     /// The valid values of [`LOCKS`], by the preference they set.
     pub settings: BTreeMap<&'static str, Setting>,
     /// The valid values of [`ALLOWS`], by feature: false turns it off.
@@ -377,6 +383,18 @@ impl Layer {
             None => None,
         };
         Layer {
+            show_managed_indicator: match get(SHOW_MANAGED_INDICATOR).and_then(|v| parse(Kind::Switch, &v)) {
+                Some(Setting::Switch(on)) => Some(on),
+                _ => None,
+            },
+            config_url: match get(document::CONFIG_URL) {
+                Some(Value::Text(s)) => clean_feed_url(&s),
+                _ => None,
+            },
+            config_signing_key: match get(document::CONFIG_SIGNING_KEY) {
+                Some(Value::Text(s)) => Some(s),
+                _ => None,
+            },
             settings,
             allowed,
             usage_statistics,
@@ -417,7 +435,10 @@ impl Layer {
 
     /// Whether any value is set.
     fn any(&self) -> bool {
-        !self.settings.is_empty()
+        self.show_managed_indicator.is_some()
+            || self.config_url.is_some()
+            || self.config_signing_key.is_some()
+            || !self.settings.is_empty()
             || !self.allowed.is_empty()
             || self.usage_statistics.is_some()
             || self.update_check_hours.is_some()
@@ -443,6 +464,9 @@ impl Layer {
             }
         }
         Layer {
+            show_managed_indicator: self.show_managed_indicator.or(under.show_managed_indicator),
+            config_url: self.config_url.or(under.config_url),
+            config_signing_key: self.config_signing_key.or(under.config_signing_key),
             settings: self.settings,
             allowed: self.allowed,
             usage_statistics: self.usage_statistics.or(under.usage_statistics),
@@ -685,6 +709,19 @@ impl Policy {
         self.mandatory.any()
     }
 
+    /// Visibility of the title-bar indicator; update rules do not count as preference locks.
+    pub fn show_managed_indicator(&self) -> bool {
+        match self.mandatory.show_managed_indicator {
+            Some(false) => false,
+            Some(true) => self.mandatory.any() || self.recommended.any(),
+            None => {
+                self.mandatory.settings.keys().any(|pref| *pref != "check_updates")
+                    || !self.mandatory.allowed.is_empty()
+                    || self.mandatory.usage_statistics == Some(false)
+            }
+        }
+    }
+
     /// The folder the administrator gave for SolidCraft's log, if any.
     pub fn log_folder(&self) -> Option<&std::path::Path> {
         self.mandatory.log_folder.as_deref()
@@ -741,6 +778,7 @@ impl Policy {
     }
 
     /// `self`, with `under` for the values `self` leaves unset.
+<<<<<<< HEAD
     fn or(self, under: Policy) -> Policy {
         Policy {
             mandatory: self.mandatory.or(under.mandatory),
@@ -749,6 +787,13 @@ impl Policy {
             untouched: self.untouched,
             chosen: self.chosen,
         }
+||||||| merged common ancestors
+    fn or(self, under: Policy) -> Policy {
+        Policy { mandatory: self.mandatory.or(under.mandatory), recommended: self.recommended.or(under.recommended), own: self.own }
+=======
+    pub(crate) fn or(self, under: Policy) -> Policy {
+        Policy { mandatory: self.mandatory.or(under.mandatory), recommended: self.recommended.or(under.recommended), own: self.own }
+>>>>>>> fork/managed-config-doc
     }
 }
 
@@ -813,6 +858,19 @@ fn valid_host_port(authority: &str) -> bool {
 /// Update checks run at start and once a day: the administrator's answer, else the person's.
 pub fn check_updates(app: &SolveApp) -> bool {
     app.policy.mandatory.check_for_updates().unwrap_or(app.preferences.check_updates)
+}
+
+/// Replace a remote layer while restoring personal choices for locks it removed.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn replace_managed(app: &mut SolveApp, mut policy: Policy) {
+    policy.own = std::mem::take(&mut app.policy.own);
+    let removed: Vec<_> = policy.own.keys().copied().filter(|key| !policy.locks(key)).collect();
+    for key in removed {
+        if let Some(value) = policy.own.remove(key) {
+            set(&mut app.preferences, key, &value);
+        }
+    }
+    app.policy = policy;
 }
 
 /// Give each preference a mandatory value sets that value. A preference that differs is the
@@ -883,6 +941,7 @@ fn enforce_keeping(app: &mut SolveApp, keep_own: bool) {
 pub fn apply_settings_profile(app: &mut SolveApp) {
     let paths = app.policy.mandatory.settings_profiles.clone();
     if paths.is_empty() {
+        app.managed_config.profile_pending = app.policy.mandatory.config_url.is_some();
         return;
     }
     for path in paths {
@@ -974,6 +1033,9 @@ const TAB_ROOM: f32 = 140.0;
 /// it opens Preferences › General. Its rect (None: not shown).
 pub fn badge(app: &mut SolveApp, ui: &mut egui::Ui, span: egui::Rect, labeled: bool) -> Option<egui::Rect> {
     use crate::ui_kit::BackingTooltipExt as _;
+    if !app.policy.show_managed_indicator() {
+        return None;
+    }
     let full = app.policy.managed_by()?;
     let labels = [full.as_str(), tr!("policy.managed_short")];
     let (rect, response) = crate::toolbar::offer_pill(ui, span, labeled, &labels, TAB_ROOM, "briefcase", "titlebar:managed", true)?;
@@ -1006,6 +1068,11 @@ pub fn usage_statistics_allowed(app: &SolveApp) -> bool {
 /// This computer's policy. The host reads it once at start; tests and the web app keep the default.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load() -> Policy {
+    crate::managed_config::with_cached(load_local())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn load_local() -> Policy {
     let file = std::env::var_os(FILE_ENV).and_then(|path| json_file(std::path::Path::new(&path)));
     system().or(file.unwrap_or_default())
 }
@@ -1124,6 +1191,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
     fn recommendations_leave_unrelated_runtime_state_and_saved_preferences_alone() {
         let mut h = crate::scenario::Harness::new();
         h.app.policy = Policy::from_json(r#"{"Recommended":{"DefaultUnits":"in"}}"#);
@@ -1181,6 +1249,124 @@ mod tests {
     }
 
     #[test]
+||||||| merged common ancestors
+=======
+    fn managed_indicator_follows_locks_and_mandatory_override() {
+        use serde_json::json;
+        for values in [
+            json!({"Recommended": {"Theme": "dark"}}),
+            json!({"ConfigUrl": "https://example.org/config.json"}),
+            json!({"ConfigSigningKey": "key"}),
+            json!({"OrganizationName": "Example"}),
+            json!({"CheckForUpdates": 0, "UpdateCheckInterval": 24,
+                "UpdateFeedUrl": "https://example.org/latest.json", "UpdateMaxVersion": "1.0"}),
+        ] {
+            assert!(!Policy::from_json(&values.to_string()).show_managed_indicator(), "{values}");
+        }
+        for (key, value) in [
+            ("Theme", json!("dark")),
+            ("ThemeFile", json!("/etc/solidcraft/theme.json")),
+            ("AllowCrashReports", json!(0)),
+            ("AllowCrashReports", json!(1)),
+            ("UsageStatistics", json!(0)),
+        ] {
+            let mut values = json!({key: value});
+            assert!(Policy::from_json(&values.to_string()).show_managed_indicator(), "{values}");
+            values[SHOW_MANAGED_INDICATOR] = json!(0);
+            assert!(!Policy::from_json(&values.to_string()).show_managed_indicator(), "{values}");
+        }
+        assert!(Policy::from_json(r#"{"OrganizationName":"Example","ShowManagedIndicator":1}"#).show_managed_indicator());
+        let local = Policy::from_json(r#"{"ShowManagedIndicator":0}"#);
+        let remote = Policy::from_json(r#"{"ShowManagedIndicator":1,"Theme":"dark"}"#);
+        assert!(!local.or(remote).show_managed_indicator());
+        assert!(Policy::from_json(r#"{"Theme":"dark","Recommended":{"ShowManagedIndicator":0}}"#).show_managed_indicator());
+        let document = crate::managed_config::resolve(br#"{"Policies":{"Theme":"dark","ShowManagedIndicator":0}}"#, false).unwrap();
+        assert!(document.locks("theme"));
+        assert!(!document.show_managed_indicator());
+    }
+
+    #[test]
+    fn managed_indicator_hidden_keeps_locked_control_notice() {
+        crate::i18n::install();
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.policy = Policy::from_json(r#"{"SavedModelCompression":"smallest","ShowManagedIndicator":0}"#);
+        h.frame();
+        h.call("ui.prefs", serde_json::json!({"language":"en","open":"General"}));
+        h.app.prefs_window.shell.filter = "Saved model compression".into();
+        h.frames(5);
+        assert!(h.app.policy.locks("saved_model_compression"));
+        assert!(h.widget("Set by your organization").is_some());
+        assert!(crate::scenario::rect_of("titlebar:managed").is_none());
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn managed_config_document_priority_and_failures() {
+        use crate::managed_config::{refresh_with, resolve, validate};
+        let local = Policy::from_json(r#"{"ConfigUrl":"https://example.org/solidcraft.json","DefaultUnits":"mm"}"#);
+        let bytes = br#"{"Policies":{"DefaultUnits":"cm","CheckForUpdates":0,"ConfigUrl":"https://evil.example"},"Recommended":{"Theme":"light"},"Unknown":true}"#;
+        validate(bytes, "", &local).unwrap();
+        let document = resolve(bytes, false).unwrap();
+        assert!(document.mandatory.config_url.is_none());
+        let merged = local.clone().or(document);
+        assert_eq!(merged.mandatory.settings.get("default_units"), Some(&Setting::Text("mm".into())));
+        assert_eq!(merged.mandatory.check_for_updates(), Some(false));
+        assert_eq!(merged.recommended.settings.get("theme"), Some(&Setting::Text("light".into())));
+        assert!(refresh_with(local.clone(), &|_, _| Err("unreachable".into())).is_err());
+        assert!(validate(&vec![b' '; document::MAX_DOCUMENT_BYTES + 1], "", &local).is_err());
+        assert!(validate(b"{", "", &local).is_err());
+        assert!(validate(br#"{"Policies":3}"#, "", &local).is_err());
+
+        let (private, public) = solidcraft_engine::config_signing::keypair().unwrap();
+        let signature = solidcraft_engine::config_signing::sign(bytes, &private).unwrap();
+        let mut signed_local = local;
+        signed_local.mandatory.config_signing_key = Some(public);
+        validate(bytes, &signature, &signed_local).unwrap();
+        let cache = crate::managed_config::identity(&signed_local).unwrap();
+        let envelope = serde_json::to_vec(&(bytes.to_vec(), signature.clone())).unwrap();
+        crate::managed_config::save(&cache, &envelope).unwrap();
+        let cached = crate::managed_config::with_cached(signed_local.clone());
+        assert_eq!(cached.mandatory.check_for_updates(), Some(false));
+        let invalid_signature = refresh_with(signed_local.clone(), &|url, _| {
+            Ok(if url.ends_with(document::SIGNATURE_SUFFIX) { vec![b'0'; 128] } else { bytes.to_vec() })
+        });
+        assert!(invalid_signature.is_err());
+        assert_eq!(crate::managed_config::with_cached(signed_local.clone()), cached);
+        assert!(refresh_with(signed_local.clone(), &|_, _| Err("unreachable".into())).is_err());
+        assert_eq!(crate::managed_config::with_cached(signed_local.clone()), cached);
+        std::fs::remove_file(cache).unwrap();
+
+        assert!(validate(br#"{"Policies":{}}"#, &signature, &signed_local).is_err());
+        // A failed refresh never produces a replacement for the last applied policy.
+        let last_good = merged.clone();
+        let result = refresh_with(signed_local, &|_, _| Err("unreachable".into()));
+        let retained = result.unwrap_or(merged);
+        assert_eq!(retained, last_good);
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn managed_config_theme_cached_file_requires_its_pin() {
+        use sha2::{Digest, Sha256};
+        let bytes = br##"{"format":"solidcraft-theme/1","name":"Managed","base":"dark","colors":{"panel":"#010203"}}"##;
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        let path = crate::managed_fetch::cache_path("theme", &hash).unwrap();
+        crate::managed_config::save(&path, bytes).unwrap();
+        let doc = serde_json::json!({document::THEME_FILE: {document::URL: "https://example.org/theme.json", document::SHA256: hash}});
+        let applied = crate::managed_config::resolve(&serde_json::to_vec(&doc).unwrap(), false).unwrap();
+        assert_eq!(applied.mandatory.settings.get("theme_follow"), Some(&Setting::Text(path.to_string_lossy().into_owned())));
+        let entry = doc.get(document::THEME_FILE).unwrap();
+        assert!(crate::managed_config::asset_with(entry, "theme", true, &|_, _, _| Err("unreachable".into())).is_err());
+        assert!(crate::managed_config::resolve(&serde_json::to_vec(&doc).unwrap(), false).is_ok(), "last good theme survives failed download");
+        crate::managed_config::save(&path, b"tampered").unwrap();
+        assert!(crate::managed_config::resolve(&serde_json::to_vec(&doc).unwrap(), false).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(crate::managed_config::resolve(&serde_json::to_vec(&doc).unwrap(), false).is_err());
+    }
+
+    #[test]
+>>>>>>> fork/managed-config-doc
     fn a_computer_without_policy_is_unmanaged() {
         assert_eq!(layer(&[]), Layer::default());
         assert_eq!(Policy::default().locked(), Vec::<&str>::new());
@@ -2162,6 +2348,7 @@ mod tests {
         let adml = include_str!(concat!(env!("OUT_DIR"), "/package-inputs/packaging/windows/policies/en-US/solidcraft.adml"));
         for name in LOCKS.iter().map(|lock| lock.policy).chain(ALLOWS.iter().map(|(policy, _)| *policy)).chain([
             LOG_FOLDER,
+            SHOW_MANAGED_INDICATOR,
             ORGANIZATION_NAME,
             USAGE_STATISTICS,
             UPDATE_CHECK_INTERVAL,
