@@ -386,6 +386,10 @@ Disabled or Not configured: the log stays in the logs folder of SolidCraft's dat
 The change applies the next time SolidCraft starts.</string>
       <string id="ShowManagedIndicator">Show managed indicator</string>
       <string id="ShowManagedIndicator_Explain">Not configured: show the title-bar badge only when a setting is locked. Disabled (0): never show the badge. Enabled (1): show it whenever any policy is set. Locked controls always say Set by your organization.</string>
+      <string id="ConfigSigningKey">Configuration signing key</string>
+      <string id="ConfigSigningKey_Explain">Public key for the configuration document. When set locally, the document must have a valid signature at its URL followed by .sig. Remote documents cannot replace this key.</string>
+      <string id="ConfigUrl">Configuration document URL</string>
+      <string id="ConfigUrl_Explain">HTTPS URL of the managed configuration document. Local mandatory policies take priority. The document can supply Policies, Recommended, SettingsProfile, ThemeFile, ViewNavigator and Plugins. Remote documents cannot replace this URL.</string>
     </stringTable>
     <presentationTable>
       <presentation id="CheckForUpdates" />
@@ -482,6 +486,12 @@ The change applies the next time SolidCraft starts.</string>
         </textBox>
       </presentation>
       <presentation id="ShowManagedIndicator" />
+      <presentation id="ConfigSigningKey">
+        <textBox refId="ConfigSigningKey"><label>Public signing key:</label></textBox>
+      </presentation>
+      <presentation id="ConfigUrl">
+        <textBox refId="ConfigUrl"><label>HTTPS configuration URL:</label></textBox>
+      </presentation>
     </presentationTable>
   </resources>
 </policyDefinitionResources>

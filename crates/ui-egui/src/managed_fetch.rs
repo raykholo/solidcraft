@@ -1,21 +1,11 @@
-<<<<<<< HEAD
 //! Shared pinned managed downloads. Blocking: use only on workers.
 use sha2::{Digest, Sha256};
 
 pub fn cache_path(kind: &str, sha256: &str) -> Option<std::path::PathBuf> {
-    if !valid_hash(sha256) || kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+    if !valid_hash(sha256) || kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return None;
     }
-    let base = if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(std::path::PathBuf::from)
-    } else if cfg!(target_os = "macos") {
-        std::env::var_os("HOME").map(|p| std::path::PathBuf::from(p).join("Library/Application Support"))
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|p| std::path::PathBuf::from(p).join(".config")))
-    }?;
-    Some(base.join("solidcraft").join("managed").join(kind).join(sha256))
+    solidcraft_engine::plugin::user_storage::settings_dir().map(|dir| dir.join("managed").join(kind).join(sha256))
 }
 
 pub(crate) fn valid_hash(hash: &str) -> bool {
@@ -46,7 +36,8 @@ pub fn fetch_pinned(url: &str, sha256: &str, max_bytes: usize) -> Result<Vec<u8>
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
         let temp = parent.join(format!(".download-{}-{stamp}", std::process::id()));
         let result = (|| {
-            let bytes = download_https(url, sha256, max_bytes)?;
+            let bytes = fetch_https(url, max_bytes)?;
+            verify(&bytes, sha256, max_bytes)?;
             solidcraft_io::safe_write::write_atomic(&temp, &bytes, false).map_err(|e| e.to_string())?;
             let bytes = std::fs::read(&temp).map_err(|e| e.to_string())?;
             verify(&bytes, sha256, max_bytes)?;
@@ -63,74 +54,16 @@ pub fn fetch_pinned(url: &str, sha256: &str, max_bytes: usize) -> Result<Vec<u8>
     }
 }
 
+/// The shared, persistent notice path used by every managed download.
 pub fn notify_managed_failure(app: &mut crate::SolveApp, reason: impl AsRef<str>) {
-    app.set_status(crate::tr!("managed.update_failed", reason = reason.as_ref()), true);
+    let text = crate::tr!("managed.update_failed", reason = reason.as_ref()).to_string();
+    app.set_localized_status_sticky(text);
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-fn download_https(url: &str, sha256: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-    if !url.starts_with("https://") || url.len() > 8192 {
-        return Err("managed URL must use https".into());
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (sha256, max_bytes);
-        Err("managed downloads require the desktop app".into())
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        use std::io::Read;
-        use std::process::{Command, Stdio};
-        let mut child = Command::new("curl")
-            .args([
-                "--fail",
-                "--silent",
-                "--location",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--max-time",
-                "60",
-                "--max-redirs",
-                "5",
-                "--url",
-                url,
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        let read = child
-            .stdout
-            .take()
-            .ok_or_else(|| "download pipe unavailable".to_string())
-            .and_then(|out| out.take(max_bytes.saturating_add(1) as u64).read_to_end(&mut bytes).map_err(|e| e.to_string()));
-        if read.is_err() || bytes.len() > max_bytes {
-            let _ = child.kill();
-        }
-        let status = child.wait().map_err(|e| e.to_string())?;
-        read?;
-        verify(&bytes, sha256, max_bytes)?;
-        if !status.success() {
-            return Err("managed download failed".into());
-        }
-        Ok(bytes)
-    }
-}
-||||||| merged common ancestors
-=======
-//! Shared blocking transport for managed configuration and its pinned assets.
-//! Call fetch functions on a worker thread, never from the window thread.
-
-use sha2::{Digest, Sha256};
-use std::path::PathBuf;
 
 /// Fetch bytes over HTTPS, following only HTTPS redirects and enforcing the body limit.
 /// Raw GitHub files are served as text/plain, which is intentionally accepted.
 pub fn fetch_https(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-    if !url.starts_with("https://") || url.chars().any(char::is_control) {
+    if !url.starts_with("https://") || url.len() > 8192 || url.chars().any(char::is_control) {
         return Err("managed URL must use HTTPS".into());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -144,40 +77,7 @@ pub fn fetch_https(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
     }
 }
 
-fn valid_digest(sha256: &str) -> bool {
-    sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// Download and verify a pinned asset. A malformed or uppercase digest is refused.
-pub fn fetch_pinned(url: &str, sha256: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-    if !valid_digest(sha256) {
-        return Err("expected a lowercase SHA-256 digest".into());
-    }
-    let bytes = fetch_https(url, max_bytes)?;
-    verify_digest(&bytes, sha256)?;
-    Ok(bytes)
-}
-
-/// Verify cached bytes as well as downloaded bytes before using an asset.
+/// Verify cached or downloaded bytes against a lowercase SHA-256 digest.
 pub fn verify_digest(bytes: &[u8], sha256: &str) -> Result<(), String> {
-    if !valid_digest(sha256) || format!("{:x}", Sha256::digest(bytes)) != sha256 {
-        return Err("managed file SHA-256 does not match".into());
-    }
-    Ok(())
+    verify(bytes, sha256, usize::MAX)
 }
-
-/// A cache entry below the app's configuration directory. Both components are validated so
-/// neither a remote document nor another caller can escape the managed cache.
-pub fn cache_path(kind: &str, sha256: &str) -> Option<PathBuf> {
-    if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') || !valid_digest(sha256) {
-        return None;
-    }
-    solidcraft_engine::plugin::user_storage::settings_dir().map(|dir| dir.join("managed").join(kind).join(sha256))
-}
-
-/// The shared, persistent notice path used by every managed download.
-pub fn notify_managed_failure(app: &mut crate::SolveApp, reason: &str) {
-    let text = crate::tr!(app, "managed.update_failed", reason = reason).to_string();
-    app.set_localized_status_sticky(text);
-}
->>>>>>> fork/managed-config-doc

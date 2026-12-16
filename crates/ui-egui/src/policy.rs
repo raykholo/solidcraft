@@ -670,6 +670,8 @@ fn layout_id(layout: crate::ui_kit::LayoutMode) -> &'static str {
 /// What the administrator set. The default is an unmanaged computer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Policy {
+    /// Validated document sections waiting to be dispatched to their workers.
+    pub(crate) document_sections: Option<serde_json::Value>,
     /// Last default shown for each preference the person has not changed.
     pub untouched: BTreeMap<&'static str, Setting>,
     /// Preferences explicitly present in a saved file or set through the control channel.
@@ -778,22 +780,15 @@ impl Policy {
     }
 
     /// `self`, with `under` for the values `self` leaves unset.
-<<<<<<< HEAD
-    fn or(self, under: Policy) -> Policy {
+    pub(crate) fn or(self, under: Policy) -> Policy {
         Policy {
             mandatory: self.mandatory.or(under.mandatory),
             recommended: self.recommended.or(under.recommended),
+            document_sections: self.document_sections.or(under.document_sections),
             own: self.own,
             untouched: self.untouched,
             chosen: self.chosen,
         }
-||||||| merged common ancestors
-    fn or(self, under: Policy) -> Policy {
-        Policy { mandatory: self.mandatory.or(under.mandatory), recommended: self.recommended.or(under.recommended), own: self.own }
-=======
-    pub(crate) fn or(self, under: Policy) -> Policy {
-        Policy { mandatory: self.mandatory.or(under.mandatory), recommended: self.recommended.or(under.recommended), own: self.own }
->>>>>>> fork/managed-config-doc
     }
 }
 
@@ -864,6 +859,8 @@ pub fn check_updates(app: &SolveApp) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn replace_managed(app: &mut SolveApp, mut policy: Policy) {
     policy.own = std::mem::take(&mut app.policy.own);
+    policy.chosen = std::mem::take(&mut app.policy.chosen);
+    policy.untouched = std::mem::take(&mut app.policy.untouched);
     let removed: Vec<_> = policy.own.keys().copied().filter(|key| !policy.locks(key)).collect();
     for key in removed {
         if let Some(value) = policy.own.remove(key) {
@@ -1191,7 +1188,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< HEAD
     fn recommendations_leave_unrelated_runtime_state_and_saved_preferences_alone() {
         let mut h = crate::scenario::Harness::new();
         h.app.policy = Policy::from_json(r#"{"Recommended":{"DefaultUnits":"in"}}"#);
@@ -1249,8 +1245,6 @@ mod tests {
     }
 
     #[test]
-||||||| merged common ancestors
-=======
     fn managed_indicator_follows_locks_and_mandatory_override() {
         use serde_json::json;
         for values in [
@@ -1303,6 +1297,21 @@ mod tests {
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn managed_config_document_priority_and_failures() {
+        let sections = crate::managed_config::resolve(
+            br#"{"Policies":{"UpdateMaxVersion":"2.0.0"},"Recommended":{"DefaultUnits":"cm"},"ViewNavigator":{"Body":"Body1"},"Plugins":[]}"#,
+            false,
+        ).unwrap();
+        assert_eq!(sections.update_max_version().unwrap().to_string(), "2.0.0");
+        assert_eq!(sections.recommended.settings.get("default_units"), Some(&Setting::Text("cm".into())));
+        assert_eq!(sections.document_sections.as_ref().unwrap()["ViewNavigator"]["Body"], "Body1");
+        assert_eq!(sections.document_sections.as_ref().unwrap()["Plugins"], serde_json::json!([]));
+        let mut h = crate::scenario::Harness::new();
+        h.app.policy.chosen.insert("default_units");
+        h.app.policy.untouched.insert("theme", Setting::Text("dark".into()));
+        replace_managed(&mut h.app, sections);
+        assert!(h.app.policy.chosen.contains("default_units"));
+        assert!(h.app.policy.untouched.contains_key("theme"));
+
         use crate::managed_config::{refresh_with, resolve, validate};
         let local = Policy::from_json(r#"{"ConfigUrl":"https://example.org/solidcraft.json","DefaultUnits":"mm"}"#);
         let bytes = br#"{"Policies":{"DefaultUnits":"cm","CheckForUpdates":0,"ConfigUrl":"https://evil.example"},"Recommended":{"Theme":"light"},"Unknown":true}"#;
@@ -1366,7 +1375,6 @@ mod tests {
     }
 
     #[test]
->>>>>>> fork/managed-config-doc
     fn a_computer_without_policy_is_unmanaged() {
         assert_eq!(layer(&[]), Layer::default());
         assert_eq!(Policy::default().locked(), Vec::<&str>::new());
@@ -2354,6 +2362,8 @@ mod tests {
             UPDATE_CHECK_INTERVAL,
             UPDATE_FEED_URL,
             UPDATE_MAX_VERSION,
+            document::CONFIG_URL,
+            document::CONFIG_SIGNING_KEY,
         ]) {
             assert!(admx.contains(&format!(r#"valueName="{name}""#)), "{name} is missing from solidcraft.admx");
             assert!(adml.contains(&format!(r#"<string id="{name}">"#)), "{name} is missing from solidcraft.adml");

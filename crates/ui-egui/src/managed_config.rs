@@ -136,7 +136,12 @@ pub(crate) fn resolve(bytes: &[u8], online: bool) -> Result<Policy, String> {
         };
         values[SETTINGS_PROFILE] = Value::String(path);
     }
-    Ok(Policy::from_json(&values.to_string()))
+    let mut policy = Policy::from_json(&values.to_string());
+    policy.document_sections = Some(serde_json::json!({
+        VIEW_NAVIGATOR: doc.get(VIEW_NAVIGATOR),
+        PLUGINS: doc.get(PLUGINS).cloned().unwrap_or_else(|| serde_json::json!([])),
+    }));
+    Ok(policy)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -174,6 +179,14 @@ pub(crate) fn tick(app: &mut crate::SolveApp, ctx: &egui::Context) {
                     }
                 }
                 Err(reason) => crate::managed_fetch::notify_managed_failure(app, &reason),
+            }
+        }
+        if let Some(sections) = app.policy.document_sections.take() {
+            if let Some(navigator) = sections.get(VIEW_NAVIGATOR).filter(|v| !v.is_null()) {
+                crate::managed_navigator::apply_view_navigator(app, navigator);
+            }
+            if let Some(plugins) = sections.get(PLUGINS) {
+                crate::managed_plugins::apply_plugins(app, plugins);
             }
         }
         if app.policy.mandatory.config_url.is_none() {

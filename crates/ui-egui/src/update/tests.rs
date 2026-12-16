@@ -1847,7 +1847,6 @@ fn every_other_build_keeps_the_updater() {
     check_now(&mut h.app, &ctx);
     assert!(h.app.updater.open, "Check now shows the update window");
 }
-<<<<<<< HEAD
 
 #[test]
 fn update_max_version_caps_offers_and_ignores_invalid_policy() {
@@ -1956,8 +1955,6 @@ fn update_max_version_poll_replaces_unapproved_cached_release() {
     poll(&mut h.app);
     assert_eq!(offered(&h.app).unwrap().tag, "v2.0.0");
 }
-||||||| merged common ancestors
-=======
 
 #[test]
 fn managed_config_pinned_transport() {
@@ -1974,4 +1971,3 @@ fn managed_config_pinned_transport() {
     assert!(cache_path("theme", "../../policy").is_none());
     assert!(cache_path("", DIGEST).is_none());
 }
->>>>>>> fork/managed-config-doc

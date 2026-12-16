@@ -210,14 +210,10 @@ pub mod log_file;
 mod look_at_tests;
 #[cfg(test)]
 mod manage_dialogs_tests;
-<<<<<<< HEAD
-pub mod managed_fetch;
-pub mod managed_plugins;
-||||||| merged common ancestors
-=======
 mod managed_config;
 pub mod managed_fetch;
->>>>>>> fork/managed-config-doc
+pub mod managed_navigator;
+pub mod managed_plugins;
 mod material_card_review;
 mod material_editor;
 
@@ -351,8 +347,6 @@ pub mod navigation_slots;
 mod new_linked;
 pub mod new_window;
 pub use navigation::WebWheelGestures;
-pub mod managed_fetch;
-pub mod managed_navigator;
 pub mod network_prompt;
 mod notice_host;
 pub mod op_auto;
