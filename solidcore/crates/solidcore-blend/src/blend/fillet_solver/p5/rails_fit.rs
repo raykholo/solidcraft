@@ -418,6 +418,10 @@ fn concave_blend_walls_past(
     outside_param: f64,
 ) -> Result<Option<Vec<(EdgeId, FaceId)>>> {
     let fil_edge = filleted_edge(solver, target)?;
+    eprintln!(
+        "TRACE walls source={fil_edge:?} concave={:?} ends={ends:?}",
+        is_concave_edge(k, target, fil_edge)
+    );
     if !is_concave_edge(k, target, fil_edge)? {
         return Ok(None);
     }
@@ -432,6 +436,11 @@ fn concave_blend_walls_past(
             },
             _ => return Ok(None),
         };
+        eprintln!(
+            "TRACE wall rim={rim:?} t={} concave={:?}",
+            at.t_param(),
+            is_concave_edge_at(k, target, rim, at.t_param())
+        );
         if rim == fil_edge || is_concave_edge_at(k, target, rim, at.t_param())? {
             return Ok(None);
         }
@@ -449,6 +458,7 @@ fn concave_blend_walls_past(
             walls.push((rim, wall));
         }
     }
+    eprintln!("TRACE walls past={past} walls={walls:?}");
     Ok(past.then_some(walls))
 }
 
@@ -1056,6 +1066,10 @@ impl FilletSolver {
                 let intervals = intervals
                     .ok_or_else(|| SolidError::blend_null_defect(OP, LENT_CLASSIFICATION))?;
 
+                eprintln!(
+                    "TRACE rail={rail:?} face={face:?} seam={:?} intervals={intervals:?}",
+                    curve.natural_interval()
+                );
                 let n = intervals.len();
                 let off_face = |j: usize| {
                     intervals
@@ -1154,10 +1168,12 @@ impl FilletSolver {
                         //   end, so the corner at E trims it before the excursion.
                         // A run with no stretch in span lies wholly past the ends, which
                         // trim it. Any other stretch is off the face between the ends.
+                        eprintln!("TRACE rail={rail:?} closed={closed_rail} joined={joined} pieces={pieces:?} leave={d_leave} back={d_back}");
                         let mut judged = false;
                         for stretch in
                             in_span_stretches(solver.solver(), k, target, &curve, &pieces)?
                         {
+                            eprintln!("TRACE stretch from={:?} to={:?}", stretch.from, stretch.to);
                             if let (Some(a), Some(b)) = (stretch.from, stretch.to) {
                                 if a == b {
                                     continue;
@@ -1353,6 +1369,7 @@ impl FilletSolver {
                     // (`RailClassificationContext::trims_concave_overflow`) only for the ops
                     // blend's retry of a blend that took this trim and then failed: it gets
                     // main's refusal.
+                    eprintln!("TRACE candidate rail={rail:?} side={side:?} closed={closed_rail} trims={trims_concave_overflow}");
                     if side.is_some() && !closed_rail && trims_concave_overflow {
                         let closed_curve = curve.is_closed(k, &natural, 0.0)?;
                         let ends = if j == 0 && j_last + 1 == n {

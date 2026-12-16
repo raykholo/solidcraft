@@ -4483,6 +4483,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
     /// `NoteError(NoRoom, comment)` (`NoRoom` is not an upstream code), then `SM_ERR`; the
     /// error info also names the refusal (`reason`, not upstream).
     pub(super) fn record_no_room(&mut self, reason: NoRoomReason, comment: &str) -> Result<()> {
+        eprintln!("TRACE refusal {reason:?}: {comment}");
         // The generic NoteError overload changes exactly these two members.
         self.error.code = FilletErrorType::NoRoom as i32;
         self.error.comment = comment.into();
