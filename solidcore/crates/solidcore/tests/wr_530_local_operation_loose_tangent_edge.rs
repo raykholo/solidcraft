@@ -244,3 +244,49 @@ fn wr_530_turned_and_raised_piece_beside_its_coplanar_twin_is_refused_as_loose()
     assert_eq!(e.sm_status(), Some(SM_ERR));
     assert_eq!(format!("{b:?}"), before, "refused, the input as it came in");
 }
+
+/// A shallow corner is not a tangent join. The planes z = 20 and
+/// z = 20 + tan(0.003) (x - 30) meet at x = 30.
+/// Raising the sloped piece by 0.05 moves that meeting into the block:
+/// x = 30 - 0.05 / sin(0.003), still strictly between 0 and 30.
+/// This exercises the local-operation path used by Offset Face on short,
+/// nearly aligned sides of an extruded outline, without an imported fixture.
+#[test]
+fn shallow_planar_corner_offset_meets_its_neighbour() {
+    use solidcore::geom::axis2_placement::Axis2Placement;
+    use solidcore::math::Vec3;
+    use solidcore::offset::offset_faces::OffsetFacesExecutive;
+    use solidcore::query::api_queries::brep_is_manifold_solid;
+    let mut k = Kernel::default();
+    let mut b = split_block(&mut k);
+    let piece = b
+        .face_list()
+        .iter()
+        .copied()
+        .find(|&f| {
+            let face = b.face(f).unwrap();
+            let p = face.surface.as_ref().unwrap()
+                .evaluate_point(&k, face.uv_domain.mid()).unwrap();
+            (p.z - 20.0).abs() < 1e-9 && p.x < 30.0
+        })
+        .expect("left top piece");
+    let theta = -0.003;
+    let (c, s) = (det::cos(theta), det::sin(theta));
+    let pivot = Point3::new(30.0, 0.0, 20.0);
+    let turned = Point3::new(c * pivot.x + s * pivot.z, pivot.y, -s * pivot.x + c * pivot.z);
+    let place = Axis2Placement::new(
+        Point3::new(pivot.x - turned.x, pivot.y - turned.y, pivot.z - turned.z),
+        Vec3::new(c, 0.0, -s),
+        Vec3::new(0.0, 1.0, 0.0),
+    );
+    let mut surface = b.face(piece).unwrap().surface.clone().unwrap();
+    surface.transform(&k, &place, None).unwrap();
+    let mut notifications = Notifications::new(&mut b);
+    local_operation(&mut k, &mut b, &[piece], vec![surface], &mut notifications.context())
+        .expect("construct the shallow planar corner");
+    drop(notifications);
+    let mut ex = OffsetFacesExecutive::new();
+    ex.offset_faces(&mut k, &mut b, &[piece], 0.05)
+        .expect("the displaced planes still intersect inside the block");
+    assert!(brep_is_manifold_solid(&b).unwrap());
+}
