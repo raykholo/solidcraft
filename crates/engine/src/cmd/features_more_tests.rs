@@ -7133,8 +7133,14 @@ fn a_draft_on_every_wall_of_a_rounded_outline_changes_the_volume_by_its_second_o
     let area = 200.0 - (4.0 - std::f64::consts::PI) * 9.0;
     assert!((body_volume(&s, "Plate") - 3.0 * area).abs() < 1e-6 * 3.0 * area, "{}", body_volume(&s, "Plate"));
     let faces = json!([
-        [10, 0, 1.5], [20, 5, 1.5], [10, 10, 1.5], [0, 5, 1.5],
-        [17.0 + c, 3.0 - c, 1.5], [17.0 + c, 7.0 + c, 1.5], [3.0 - c, 7.0 + c, 1.5], [3.0 - c, 3.0 - c, 1.5]
+        [10, 0, 1.5],
+        [20, 5, 1.5],
+        [10, 10, 1.5],
+        [0, 5, 1.5],
+        [17.0 + c, 3.0 - c, 1.5],
+        [17.0 + c, 7.0 + c, 1.5],
+        [3.0 - c, 7.0 + c, 1.5],
+        [3.0 - c, 3.0 - c, 1.5]
     ]);
     run(&mut s, "solid.draft", json!({"body": "Plate", "faces": faces, "angle": "5 deg", "neutral": {"origin": [10, 5, 1.5], "normal": [0, 0, 1]}}));
     let t = 5.0_f64.to_radians().det_tan();
@@ -7177,29 +7183,67 @@ fn a_draft_on_every_wall_of_a_tangent_conic_outline_changes_the_volume_by_its_se
     assert!(b.validity().is_empty(), "{:?}", b.validity());
 }
 
-/// #7794: a digit-like outline of lines, a tangent semicircle and a fit spline, extruded 3 and
-/// drafted 5 deg on every wall about its mid-height plane builds a closed valid body. The spline
-/// meets the lines at corners, whose second-order terms (each at most t^2 3^3 / 12 times the
-/// tangent of half the turn) and the arc's keep the change in volume under 0.3; the first-order
-/// term cancels on the neutral plane.
+/// #7794: a digit-like outline with every kind of join, extruded 3 and drafted 5 deg on every
+/// wall about its mid-height plane: lines, a semicircle of radius 2, and three parabolas
+/// (conics of rho 1/2), with one sharp corner of 90 deg at the origin and every other join
+/// tangent. A section at height z is the outline offset by d = -t (z - 1.5), t = tan 5 deg,
+/// whose area is A0 + P d + c d^2: a smooth piece of total turn phi adds phi d^2 / 2 and a
+/// corner of turn a adds d^2 tan(a / 2). The smooth pieces turn pi - pi/2 + pi/2 + pi/2 =
+/// 3 pi / 2, so c = 3 pi / 4 + 1, and the integral over the height is 3 A0 + 9/4 c t^2 (the
+/// first-order term cancels on the neutral plane). A0 is the 12 by 4 rectangle, the half disc
+/// 2 pi, the polygon (0, 4) (12, 4) (8, 8) (4, 12) (0, 8) of area 56, and the three parabolic
+/// segments, each 2/3 of its triangle of area 8, of which the first is cut out: 328/3 + 2 pi.
 #[test]
-fn a_draft_on_every_wall_of_a_digit_like_outline_builds_a_closed_valid_body() {
+fn a_draft_on_every_wall_of_a_digit_like_outline_changes_the_volume_by_its_second_order_term() {
     let mut s = Session::default();
     run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Digit"}));
     run(&mut s, "sketch.line", json!({"points": [[0, 0], [12, 0]], "closed": false}));
     run(&mut s, "sketch.arc.three_point", json!({"start": [12, 0], "through": [14, 2], "end": [12, 4]}));
-    run(&mut s, "sketch.line", json!({"points": [[12, 4], [8, 4]], "closed": false}));
-    run(&mut s, "sketch.spline.fit_point", json!({"points": [[8, 4], [5, 6], [2, 5], [0, 0]]}));
+    for (start, apex, end) in [([12, 4], [8, 4], [8, 8]), ([8, 8], [8, 12], [4, 12]), ([4, 12], [0, 12], [0, 8])] {
+        run(&mut s, "sketch.conic", json!({"start": start, "apex": apex, "end": end, "rho": 0.5, "connect": false}));
+    }
+    run(&mut s, "sketch.line", json!({"points": [[0, 8], [0, 0]], "closed": false}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch": "Digit", "distance": 3, "operation": "new", "body_name": "Digit"}));
-    let before = body_volume(&s, "Digit");
-    let faces = json!([[6, 0, 1.5], [14, 2, 1.5], [10, 4, 1.5], [5, 6, 1.5]]);
+    let area = 328.0 / 3.0 + 2.0 * std::f64::consts::PI;
+    assert!((body_volume(&s, "Digit") - 3.0 * area).abs() < 1e-5 * 3.0 * area, "{}", body_volume(&s, "Digit"));
+    let faces = json!([[6, 0, 1.5], [14, 2, 1.5], [9, 5, 1.5], [7, 11, 1.5], [1, 11, 1.5], [0, 4, 1.5]]);
     run(&mut s, "solid.draft", json!({"body": "Digit", "faces": faces, "angle": "5 deg", "neutral": {"origin": [6, 2, 1.5], "normal": [0, 0, 1]}}));
-    let after = body_volume(&s, "Digit");
-    assert!((after - before).abs() < 0.3, "{before} became {after}");
+    let t = 5.0_f64.to_radians().det_tan();
+    let want = 3.0 * area + 2.25 * (0.75 * std::f64::consts::PI + 1.0) * t * t;
+    let vol = body_volume(&s, "Digit");
+    assert!((vol - want).abs() < 5e-3, "got {vol}, want {want}");
     let state = s.model.state();
     let b = &state.body("Digit").unwrap().body;
-    assert_eq!([b.shell_count(), b.face_count()], [1, 6]);
+    assert_eq!([b.shell_count(), b.face_count()], [1, 8]);
+    assert!(b.validity().is_empty(), "{:?}", b.validity());
+}
+
+/// #7794: two drafted B-spline walls that cross at sharp corners, as the tip of a glyph's tail:
+/// the parabolas from (-10, 0) to (10, 0) with apexes (0, 10) and (0, -10), extruded 3 and
+/// drafted 5 deg about mid height. The two turn pi between them and the two corners pi/2
+/// each, so as above c = pi/2 + 2 tan(pi/4) and the volume is 3 A0 + 9/4 c t^2 to fourth
+/// order in t, with A0 = 2 (2/3) 100 = 400/3.
+#[test]
+fn a_draft_on_two_conic_walls_crossing_at_corners_changes_the_volume_by_its_second_order_term() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Lens"}));
+    for (start, apex, end) in [([-10, 0], [0, 10], [10, 0]), ([10, 0], [0, -10], [-10, 0])] {
+        run(&mut s, "sketch.conic", json!({"start": start, "apex": apex, "end": end, "rho": 0.5, "connect": false}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Lens", "distance": 3, "operation": "new", "body_name": "Lens"}));
+    let area = 400.0 / 3.0;
+    assert!((body_volume(&s, "Lens") - 3.0 * area).abs() < 1e-5 * 3.0 * area, "{}", body_volume(&s, "Lens"));
+    let faces = json!([[0, 5, 1.5], [0, -5, 1.5]]);
+    run(&mut s, "solid.draft", json!({"body": "Lens", "faces": faces, "angle": "5 deg", "neutral": {"origin": [0, 0, 1.5], "normal": [0, 0, 1]}}));
+    let t = 5.0_f64.to_radians().det_tan();
+    let want = 3.0 * area + 2.25 * (0.5 * std::f64::consts::PI + 2.0) * t * t;
+    let vol = body_volume(&s, "Lens");
+    assert!((vol - want).abs() < 5e-3, "got {vol}, want {want}");
+    let state = s.model.state();
+    let b = &state.body("Lens").unwrap().body;
+    assert_eq!([b.shell_count(), b.face_count()], [1, 4]);
     assert!(b.validity().is_empty(), "{:?}", b.validity());
 }
 

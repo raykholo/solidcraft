@@ -2875,14 +2875,9 @@ fn net_row_piece(
     sides: &[usize],
 ) -> Result<PieceBound> {
     let (over, mid) = (moving_of(over), moving_of(mid));
-    let mut best: Option<(f64, f64)> = None;
+    let mut best = None;
     for &side in sides {
-        if let Some((upper, lower)) = net::section_row_meets(net, side, &over, &mid, dt)? {
-            best = Some(match best {
-                Some((u, l)) if u <= upper => (u, l),
-                _ => (upper, lower),
-            });
-        }
+        best = net::nearer(best, net::section_row_meets(net, side, &over, &mid, dt)?);
     }
     Ok(match best {
         Some((upper, lower)) => PieceBound::Value {
@@ -4730,6 +4725,7 @@ pub fn local_extension_reach_across(
                         // lying on the plane, is where they meet
                         Err(err) if reach_uncertified(&err) => {
                             let rows = n.rows_on(plane, tolerance);
+                            eprintln!("TRACE7794 plane-net {own_face:?} {other_face:?} rows {rows:?} wide {:?}", n.rows_on(plane, 1e3 * tolerance));
                             if rows.is_empty() {
                                 return Err(err);
                             }
@@ -4738,7 +4734,10 @@ pub fn local_extension_reach_across(
                             };
                             match pieces(&row_piece, bounds, pair, surfaces.as_deref()) {
                                 Ok(found) => found,
-                                Err(_) => return Err(err),
+                                Err(e) => {
+                                    eprintln!("TRACE7794 row pieces {e:?}");
+                                    return Err(err);
+                                }
                             }
                         }
                         found => found?,
@@ -5590,28 +5589,33 @@ fn corner(
                         }
                         _ => None,
                     };
-                    Some(match rail {
-                        Some(reach) => reach,
-                        None => {
-                            let meeting = net::plane_quadric_and_net_meet(n, q, x.point, x.raw, p)?;
-                            // a net tangent to the quadric along a row of its own: the row
-                            // crosses the plane at the corner
-                            let meeting = match meeting {
-                                Some(reach) => Some(reach),
-                                None => n.row_on_quadric_meets(q, x.point, x.raw, p)?,
-                            };
-                            meeting.ok_or_else(refuse)?
-                        }
+                    Some(if let Some(reach) = rail {
+                        reach
+                    } else {
+                        let meeting = net::plane_quadric_and_net_meet(n, q, x.point, x.raw, p)?;
+                        // a net tangent to the quadric along a row of its own: the row
+                        // crosses the plane at the corner
+                        let meeting = match meeting {
+                            Some(reach) => Some(reach),
+                            None => n.row_on_quadric_meets(q, x.point, x.raw, p)?,
+                        };
+                        meeting.ok_or_else(refuse)?
                     })
                 }
                 (&[x], [], [m, n]) => {
                     let meeting = net::plane_and_nets_meet(m, n, x.point, x.raw, p)?;
                     // two nets tangent along the row they share: the row crosses the plane
                     // at the corner
-                    let meeting = match (meeting, m.shared_row(n, at.tolerance)) {
-                        (Some(reach), _) => Some(reach),
-                        (None, Some([side, _])) => m.row_meets(side, x.point, x.raw, p)?,
-                        (None, None) => None,
+                    let meeting = if let Some(reach) = meeting {
+                        Some(reach)
+                    } else {
+                        let mut nearest: Option<f64> = None;
+                        for side in m.shared_rows(n, at.tolerance) {
+                            if let Some(reach) = m.row_meets(side, x.point, x.raw, p)? {
+                                nearest = Some(nearest.map_or(reach, |d| d.min(reach)));
+                            }
+                        }
+                        nearest
                     };
                     Some(meeting.ok_or_else(refuse)?)
                 }
@@ -5816,23 +5820,36 @@ fn corner_with_net(
     let numbers = |d: Dv| Vec3::new(d.x.v.mid(), d.y.v.mid(), d.z.v.mid());
     let guess = std::cell::Cell::new(None);
     let at = (numbers(line.x0), numbers(line.u));
-    Ok(
-        match net::line_meets(n, (values(line.x0), values(line.u)), at, &guess)? {
-            Some(tau) => {
-                // `|u|` enclosed about 1, as on an edge ([`plane_net_piece`])
-                let along = round_up(tau.mag() * net::length_bound(values(line.u)));
-                let reach = round_up(sqrt(round_up(
-                    line.foot2.v.hi.max(0.0) + round_up(along * along),
-                )));
-                if reach.is_finite() {
-                    CornerMeeting::Within(reach)
-                } else {
-                    CornerMeeting::Uncertified
+    let Some(tau) = net::line_meets(n, (values(line.x0), values(line.u)), at, &guess)? else {
+        // a net tangent to one of the planes along a row of its own, the row moved off the
+        // vertex with them: it crosses the other plane at the corner
+        let mut nearest: Option<f64> = None;
+        for (on, other) in [(a, b), (b, a)] {
+            eprintln!(
+                "TRACE7794 corner rows {:?} wide {:?} tol {tolerance:e}",
+                n.rows_on(on, tolerance),
+                n.rows_on(on, 1e3 * tolerance)
+            );
+            for side in n.rows_on(on, tolerance) {
+                let found = n.row_meets(side, other.point, other.raw, p)?;
+                eprintln!("TRACE7794 corner side {side} {found:?}");
+                if let Some(reach) = found.filter(|r| r.is_finite()) {
+                    nearest = Some(nearest.map_or(reach, |d| d.min(reach)));
                 }
             }
-            None => CornerMeeting::Uncertified,
-        },
-    )
+        }
+        return Ok(nearest.map_or(CornerMeeting::Uncertified, CornerMeeting::Within));
+    };
+    // `|u|` enclosed about 1, as on an edge ([`plane_net_piece`])
+    let along = round_up(tau.mag() * net::length_bound(values(line.u)));
+    let reach = round_up(sqrt(round_up(
+        line.foot2.v.hi.max(0.0) + round_up(along * along),
+    )));
+    Ok(if reach.is_finite() {
+        CornerMeeting::Within(reach)
+    } else {
+        CornerMeeting::Uncertified
+    })
 }
 
 /// What [`local_extension_reach`] finds for a face: certified upper bounds on how far its
