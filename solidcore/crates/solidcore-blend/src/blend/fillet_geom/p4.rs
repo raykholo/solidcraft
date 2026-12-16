@@ -2092,8 +2092,26 @@ impl FilletBrep {
             .clone_for_evaluation()?;
         let tol = fil_solver()?.approx_tol_3d;
         let domain = surf1.natural_uv_domain_with_nurb(k)?;
+        // The intersection's natural ends need not be its crossings with the rail's
+        // support face. At a shallow mixed corner the crossing can lie inside the
+        // intersection curve: solve it there as well, then classify on the trimmed face.
+        let crossings = surf1.global_curve_intersect(
+            k,
+            [
+                super::p1::CliffHandle::Curve(&new_3d_curve),
+                super::p1::CliffHandle::Surface(&surf1),
+            ],
+            &domain,
+            &new_3d_curve,
+            &new_3d_curve.natural_interval(),
+            tol,
+        )?;
+        let mut candidates = vec![pnt1, pnt2];
+        for crossing in crossings.as_slice() {
+            candidates.push(new_3d_curve.evaluate_point(k, crossing.start.param(0)?)?);
+        }
         let mut best: Option<(f64, Point3)> = None;
-        for pnt in [pnt1, pnt2] {
+        for pnt in candidates {
             let solutions = crate::intersect::point_class::live_owned_surface_global_point_solve(
                 k,
                 &surf1,
