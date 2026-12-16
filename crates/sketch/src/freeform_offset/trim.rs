@@ -69,6 +69,8 @@ struct Raw {
     /// form in the offset (#4590 on the tracker); everything else, a corner and a bridge
     /// between pieces included, is free-form.
     kinds: Vec<Kind>,
+    /// Source curve ids, parallel to pieces, retained for fit refusals.
+    sources: Vec<String>,
     d: f64,
     closed: bool,
 }
@@ -158,6 +160,7 @@ impl Raw {
         }
         let mut segs = Vec::new();
         let mut seg_kinds = Vec::new();
+        let mut seg_sources = Vec::new();
         // Counted to the end of the chain when it is over the limit, so the refusal can say
         // how many pieces it has (#30286).
         let mut count = 0usize;
@@ -180,6 +183,8 @@ impl Raw {
                 let exact = exact_pieces(piece)?;
                 count = count.saturating_add(exact.len());
                 if count <= MAX_PIECES {
+                    let id = sk.curves.get(*curve).ok_or_else(|| bad("offset source vanished"))?.id.clone();
+                    seg_sources.extend(std::iter::repeat_n(id, exact.len()));
                     seg_kinds.extend(std::iter::repeat_n(kind, exact.len()));
                     segs.extend(exact);
                 }
@@ -197,7 +202,10 @@ impl Raw {
         let closed = first.0.dist(last.1) <= SNAP;
         let mut pieces = Vec::with_capacity(segs.len() * 2);
         let mut kinds = Vec::with_capacity(segs.len() * 2);
+        let mut sources = Vec::new();
         for (i, seg) in segs.iter().enumerate() {
+            let source = seg_sources.get(i).cloned().ok_or_else(|| bad("offset source vanished"))?;
+            sources.push(source.clone());
             pieces.push(Src::Seg(*seg));
             kinds.push(seg_kinds.get(i).copied().unwrap_or(Kind::Free));
             let j = if i + 1 < segs.len() {
@@ -225,19 +233,22 @@ impl Raw {
             for w in path.windows(2) {
                 let line = Seg2::Line { a: w[0], b: w[1] };
                 if let Some(c) = corner(&previous, &line, d)? {
+                    sources.push(source.clone());
                     pieces.push(c);
                     kinds.push(Kind::Free);
                 }
+                sources.push(source.clone());
                 pieces.push(Src::Seg(line));
                 kinds.push(Kind::Free);
                 previous = line;
             }
             if let Some(c) = corner(&previous, next, d)? {
+                sources.push(source.clone());
                 pieces.push(c);
                 kinds.push(Kind::Free);
             }
         }
-        Ok(Self { pieces, kinds, d, closed })
+        Ok(Self { pieces, kinds, sources, d, closed })
     }
 }
 
@@ -938,6 +949,14 @@ fn fit_run(
         }
         if failing.is_empty() {
             return Ok(Out::Spline { nodes, cubics, periodic, knots: None });
+        }
+        if let Some(source) = failing
+            .last()
+            .and_then(|index| spans.get(*index))
+            .and_then(|(k, _, _)| run.get(*k))
+            .and_then(|(piece, _, _)| raw.sources.get(*piece))
+        {
+            failure = redraw_source(source, failure);
         }
         let located = |error: &crate::SketchError| {
             bad(&format!("the offset could not be fitted within {OFFSET_TOLERANCE} mm near ({:.3}, {:.3}): {error}", near.x, near.y))
@@ -1724,6 +1743,11 @@ fn samples(raw: &Raw) -> Vec<f64> {
     out
 }
 
+/// Preserve the certificate's reason and identify the source the user can edit.
+fn redraw_source(source: &str, error: crate::SketchError) -> crate::SketchError {
+    bad(&format!("could not offset curve `{source}`: {error}. Redraw this curve with more widely spaced control points, or reduce the offset distance"))
+}
+
 /// An error that names the bend the offset folds over, when it does.
 fn explain(raw: &Raw, us: &[f64], distance: f64, error: crate::SketchError) -> crate::SketchError {
     match tightest_fold(raw, us) {
@@ -1776,10 +1800,11 @@ impl Sketch {
         // A corner of the curve itself (a closed spline's seam, #26196, or an interior kink) has no
         // linked offset on either side: like a chain's corner, it is rounded where it is outer.
         let cornered = raw.pieces.iter().any(|p| matches!(p, Src::Corner { .. }));
+        let source_id = self.curves.get(source).ok_or_else(|| bad("offset source vanished"))?.id.clone();
         match self.add_trimmed_offset(&raw, &us, !cornered, None) {
             Ok(curves) => Ok(FreeformOffsetOutput::Unlinked(curves)),
-            Err(Trim::NothingToTrim) => Err(explain(&raw, &us, distance, plain)),
-            Err(Trim::Failed(error)) => Err(explain(&raw, &us, distance, error)),
+            Err(Trim::NothingToTrim) => Err(redraw_source(&source_id, explain(&raw, &us, distance, plain))),
+            Err(Trim::Failed(error)) => Err(redraw_source(&source_id, explain(&raw, &us, distance, error))),
         }
     }
 
@@ -2133,6 +2158,36 @@ mod crossings_tests;
 #[allow(clippy::unwrap_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_control_points_offset_refusal_names_the_curve_to_redraw() {
+        let mut sk = Sketch::new();
+        let pts = [(0.0, 0.0), (10.0, 1.0), (20.0, 0.0), (19.996, 0.003)]
+            .into_iter()
+            .map(|(x, y)| sk.add_point(Vec2::new(x, y), None).unwrap())
+            .collect();
+        let source =
+            sk.add_curve(CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None).unwrap();
+        let before = sk.clone();
+        let error = sk.offset_freeform(source, true, 0.5).unwrap_err().to_string();
+        assert!(error.contains("curve `s1`"), "{error}");
+        assert!(error.contains("Redraw this curve"), "{error}");
+        assert_eq!(sk, before);
+
+        let a = sk.add_point(Vec2::new(-10.0, -1.0), None).unwrap();
+        let b = sk.add_point(Vec2::ZERO, None).unwrap();
+        let line = sk.add_curve(CurveKind::Line { a, b }, None).unwrap();
+        // A chain may build after trimming. If fitting refuses, it must identify
+        // the spline, rather than leaving the user to search the whole outline.
+        match sk.offset_freeform_chain(&[(line, true), (source, true)], 0.5) {
+            Ok(curves) => assert!(!curves.is_empty()),
+            Err(error) => {
+                let error = error.to_string();
+                assert!(error.contains("curve `s1`"), "{error}");
+                assert!(error.contains("Redraw this curve"), "{error}");
+            }
+        }
+    }
 
     fn spline(coords: &[(f64, f64)], periodic: bool) -> (Sketch, usize) {
         let mut sk = Sketch::new();
