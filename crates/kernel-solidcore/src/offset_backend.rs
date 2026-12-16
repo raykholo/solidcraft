@@ -286,6 +286,7 @@ fn in_smlib_order(op: &str, faces: &[usize], order: &Order) -> Result<Vec<usize>
 }
 
 /// [`crate::shell`] through SMLib: walls of `thickness` inside, open at the selected faces.
+#[allow(clippy::print_stderr)] // Temporary mating diagnostic.
 pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
     if !(thickness.is_finite() && thickness > 1e-6) {
         return Err(KernelError::Invalid("shell thickness must be positive".into()));
@@ -302,6 +303,12 @@ pub(crate) fn shell(b: &Body, open: &[Vec3], thickness: f64) -> Result<Body> {
     let attempt = |t: f64| {
         crate::validation::validating(crate::Validation::EachStep, || {
             let result = tagged.shell_faces(&opened, -t).map_err(|e| {
+                eprintln!("FOLD_MATE_416 error: {e:?} display={e}");
+                let mut source = std::error::Error::source(&e);
+                while let Some(cause) = source {
+                    eprintln!("FOLD_MATE_416 source: {cause:?} display={cause}");
+                    source = cause.source();
+                }
                 *seen.borrow_mut() = Some(e.clone());
                 refused("shell", Some(t), e)
             })?;

@@ -2130,6 +2130,7 @@ fn smos_min(a: f64, b: f64) -> f64 {
 /// # Errors
 ///
 /// Those of the intersection; [`OffsetFailure::ExactCurveUncut`] for a cut that fails.
+#[allow(clippy::redundant_closure_call, clippy::ignored_unit_patterns)]
 fn mate_intersection<O: SolutionObject + Copy + PartialEq>(
     k: &Kernel,
     solver: &mut dyn SurfaceSolveContext<O>,
@@ -2139,42 +2140,47 @@ fn mate_intersection<O: SolutionObject + Copy + PartialEq>(
     tols: [f64; 2],
     section: Option<SurfaceIntersection>,
 ) -> Result<SurfaceIntersection> {
-    let [s1, other] = surfaces;
-    let [domain1, domain2] = domains;
-    let [march_tol, ssi_tol] = tols;
-    let mut ssi = match section {
-        Some(section) => section,
-        None => s1.global_surface_intersect_with_context(
+    eprintln!("FOLD_MATE_416 intersection start domains={domains:?} tolerances={tols:?}");
+    let diagnostic_result: Result<SurfaceIntersection> = (|| {
+        let [s1, other] = surfaces;
+        let [domain1, domain2] = domains;
+        let [march_tol, ssi_tol] = tols;
+        let mut ssi = match section {
+            Some(section) => section,
+            None => s1.global_surface_intersect_with_context(
+                k,
+                handles,
+                &mut *solver,
+                domain1,
+                other,
+                domain2,
+                [true, true],
+                Some(march_tol),
+                Some(20.0_f64.to_radians()),
+            )?,
+        };
+        ssi.clip_exact_curves_with_context(
             k,
-            handles,
-            &mut *solver,
+            Some(SurfaceIntersectContext { solver, handles }),
+            s1,
             domain1,
             other,
             domain2,
-            [true, true],
-            Some(march_tol),
-            Some(20.0_f64.to_radians()),
-        )?,
-    };
-    ssi.clip_exact_curves_with_context(
-        k,
-        Some(SurfaceIntersectContext { solver, handles }),
-        s1,
-        domain1,
-        other,
-        domain2,
-        ssi_tol,
-    )
-    .map_err(|e| {
-        if e.is_unported_or_cancelled() {
-            e
-        } else {
-            Failure::new(OP_MATE, OffsetFailure::ExactCurveUncut)
-                .caused_by(e)
-                .into_error()
-        }
-    })?;
-    Ok(ssi)
+            ssi_tol,
+        )
+        .map_err(|e| {
+            if e.is_unported_or_cancelled() {
+                e
+            } else {
+                Failure::new(OP_MATE, OffsetFailure::ExactCurveUncut)
+                    .caused_by(e)
+                    .into_error()
+            }
+        })?;
+        Ok(ssi)
+    })();
+    eprintln!("FOLD_MATE_416 intersection end result={diagnostic_result:?}");
+    diagnostic_result
 }
 
 /// `MateEdges`' exact pieces of its intersection `ssi` ([`mate_intersection`] of
