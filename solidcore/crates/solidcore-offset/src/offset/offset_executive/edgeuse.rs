@@ -1739,38 +1739,54 @@ pub(super) fn build(
     marks: MarkSource<'_>,
     notifications: CapNotifications<'_>,
 ) -> Result<EdgeCap> {
-    let mut backend = EdgeBrep {
-        kernel,
-        original,
-        offset,
-        curves: Vec::new(),
-        surfaces: Vec::new(),
-        records: notifications.records,
-        attributes: notifications.attributes,
-        context: notifications.context,
-        original_key_of: notifications.original_key_of,
-        offset_key_of: notifications.offset_key_of,
-        marks,
-    };
-    let mut exec = Executive {
-        inner: executive,
-        original_key_of: notifications.original_key_of,
-        offset_key_of: notifications.offset_key_of,
-        made: BTreeMap::new(),
-    };
-    let original_use = |u| Handle::topology(Arena::Original, EntityRef::Edgeuse(u));
-    let offset_use = |u| Handle::topology(Arena::Offset, EntityRef::Edgeuse(u));
-    let made = creator.edgeuse_offset(
-        kernel,
-        &mut backend,
-        &mut exec,
-        original_use(edgeuse),
-        Some(original_use(other)),
-        offset_edgeuse.map(offset_use),
-        other_offset_edgeuse.map(offset_use),
-        mark_type,
-    )?;
-    backend.take_output(made)
+    eprintln!("FOLD_MATE_416 build start uses={edgeuse:?}/{other:?} faces={:?}/{:?} offsets={offset_edgeuse:?}/{other_offset_edgeuse:?}", eu::face(original, edgeuse), eu::face(original, other));
+    let diagnostic_result: Result<EdgeCap> = (|| {
+        let mut backend = EdgeBrep {
+            kernel,
+            original,
+            offset,
+            curves: Vec::new(),
+            surfaces: Vec::new(),
+            records: notifications.records,
+            attributes: notifications.attributes,
+            context: notifications.context,
+            original_key_of: notifications.original_key_of,
+            offset_key_of: notifications.offset_key_of,
+            marks,
+        };
+        let mut exec = Executive {
+            inner: executive,
+            original_key_of: notifications.original_key_of,
+            offset_key_of: notifications.offset_key_of,
+            made: BTreeMap::new(),
+        };
+        let original_use = |u| Handle::topology(Arena::Original, EntityRef::Edgeuse(u));
+        let offset_use = |u| Handle::topology(Arena::Offset, EntityRef::Edgeuse(u));
+        let made = creator.edgeuse_offset(
+            kernel,
+            &mut backend,
+            &mut exec,
+            original_use(edgeuse),
+            Some(original_use(other)),
+            offset_edgeuse.map(offset_use),
+            other_offset_edgeuse.map(offset_use),
+            mark_type,
+        )?;
+        backend.take_output(made)
+    })();
+    eprintln!(
+        "FOLD_MATE_416 build end uses={edgeuse:?}/{other:?} result={:?}",
+        diagnostic_result.as_ref().map(|_| ())
+    );
+    if let Err(ref e) = diagnostic_result {
+        eprintln!("FOLD_MATE_416 error: {e:?} display={e}");
+        let mut source = std::error::Error::source(e);
+        while let Some(cause) = source {
+            eprintln!("FOLD_MATE_416 source: {cause:?} display={cause}");
+            source = cause.source();
+        }
+    }
+    diagnostic_result
 }
 
 /// A mate [`work_out_mates_ahead`] works out: the two offset faces, in mate order, and
@@ -1944,37 +1960,53 @@ pub(super) fn mate(
     marks: MarkSource<'_>,
     notifications: CapNotifications<'_>,
 ) -> Result<()> {
-    let mut backend = EdgeBrep {
-        kernel,
-        original,
-        offset,
-        curves: Vec::new(),
-        surfaces: Vec::new(),
-        records: notifications.records,
-        attributes: notifications.attributes,
-        context: notifications.context,
-        original_key_of: notifications.original_key_of,
-        offset_key_of: notifications.offset_key_of,
-        marks,
-    };
-    let mut exec = Executive {
-        inner: executive,
-        original_key_of: notifications.original_key_of,
-        offset_key_of: notifications.offset_key_of,
-        made: BTreeMap::new(),
-    };
-    let original_use = |u| Handle::topology(Arena::Original, EntityRef::Edgeuse(u));
-    let offset_use = |u| Handle::topology(Arena::Offset, EntityRef::Edgeuse(u));
-    creator.mate_edges(
-        kernel,
-        &mut backend,
-        &mut exec,
-        Some(original_use(edgeuse)),
-        Some(original_use(other)),
-        Some(offset_use(offset_edgeuse)),
-        Some(offset_use(other_offset_edgeuse)),
-        mark_type,
-    )
+    eprintln!("FOLD_MATE_416 mate start uses={edgeuse:?}/{other:?} faces={:?}/{:?} offsets={offset_edgeuse:?}/{other_offset_edgeuse:?}", eu::face(original, edgeuse), eu::face(original, other));
+    let diagnostic_result: Result<()> = (|| {
+        let mut backend = EdgeBrep {
+            kernel,
+            original,
+            offset,
+            curves: Vec::new(),
+            surfaces: Vec::new(),
+            records: notifications.records,
+            attributes: notifications.attributes,
+            context: notifications.context,
+            original_key_of: notifications.original_key_of,
+            offset_key_of: notifications.offset_key_of,
+            marks,
+        };
+        let mut exec = Executive {
+            inner: executive,
+            original_key_of: notifications.original_key_of,
+            offset_key_of: notifications.offset_key_of,
+            made: BTreeMap::new(),
+        };
+        let original_use = |u| Handle::topology(Arena::Original, EntityRef::Edgeuse(u));
+        let offset_use = |u| Handle::topology(Arena::Offset, EntityRef::Edgeuse(u));
+        creator.mate_edges(
+            kernel,
+            &mut backend,
+            &mut exec,
+            Some(original_use(edgeuse)),
+            Some(original_use(other)),
+            Some(offset_use(offset_edgeuse)),
+            Some(offset_use(other_offset_edgeuse)),
+            mark_type,
+        )
+    })();
+    eprintln!(
+        "FOLD_MATE_416 mate end uses={edgeuse:?}/{other:?} result={:?}",
+        diagnostic_result.as_ref().map(|_| ())
+    );
+    if let Err(ref e) = diagnostic_result {
+        eprintln!("FOLD_MATE_416 error: {e:?} display={e}");
+        let mut source = std::error::Error::source(e);
+        while let Some(cause) = source {
+            eprintln!("FOLD_MATE_416 source: {cause:?} display={cause}");
+            source = cause.source();
+        }
+    }
+    diagnostic_result
 }
 
 #[cfg(test)]
