@@ -11243,6 +11243,33 @@ fn a_fillet_on_a_sheet_corner_is_an_arc_of_its_outline_kept_by_a_later_flange() 
     assert!(flat_exports(&mut s).into_iter().all(|r| r.is_ok()));
 }
 
+/// #10606: two 10 mm corner rounds on a folded flange must remain in the sheet
+/// representation used by unfold and refold. The construction follows the attached design.
+#[test]
+fn two_ten_mm_flange_fillets_survive_unfold_and_refold() {
+    let doc = solidcraft_doc::Document::from_json(r#"{"features":[{"id":1,"name":"Sketch1","plane":{"name":"XY","type":"origin"},"sketch":{"constraints":[{"id":"k1","l":1,"type":"horizontal"},{"id":"k2","l":2,"type":"vertical"},{"id":"k3","l":3,"type":"horizontal"},{"id":"k4","l":2,"param":"d1","text":[-2.0713481031320917,-1.7142857163486838],"type":"length","value":40.0},{"id":"k5","l":3,"param":"d2","text":[4.11089809495102,5.928651896862301],"type":"length","value":40.0},{"a":3,"b":0,"id":"k6","type":"tangent"},{"a":1,"b":0,"id":"k7","type":"tangent"},{"id":"k8","p":1,"q":0,"type":"coincident"}],"counters":{"a":1,"k":8,"l":3},"curves":[{"a":2,"b":3,"c":1,"construction":false,"id":"a1","type":"arc"},{"a":2,"b":4,"construction":false,"id":"l1","type":"line"},{"a":4,"b":5,"construction":false,"id":"l2","type":"line"},{"a":5,"b":3,"construction":false,"id":"l3","type":"line"}],"points":[{"fixed":true,"id":"origin","pos":[0.0,0.0]},{"fixed":false,"id":"a1.center","pos":[0.0,0.0]},{"fixed":false,"id":"a1.start","pos":[2.9129946198571e-14,20.000000000002316]},{"fixed":false,"id":"a1.end","pos":[8.48645265510702e-12,-20.000000000002046]},{"fixed":false,"id":"l1.end","pos":[40.00000000001637,20.000000000002245]},{"fixed":false,"id":"l2.end","pos":[40.00000000001358,-19.999999999998142]}]},"suppressed":false,"type":"sketch"},{"body_names":["Body1"],"id":2,"name":"BaseFlange1","profiles":{"loops":[["a1","l3","l2","l1"]],"type":"curves"},"sketch":1,"suppressed":false,"type":"sheet_base"},{"angle":"45","edges":[[40.00000000001498,2.049915792667889e-12,2.0]],"height":"50","id":3,"name":"EdgeFlange1","position":"inside","suppressed":false,"type":"sheet_flange"},{"angle":"45","edges":[[75.35533905982115,-2.3092638912203256e-12,35.35533905932738]],"height":"30","id":4,"name":"EdgeFlange2","position":"inside","suppressed":false,"type":"sheet_flange"},{"angle":"90 deg","edges":[[56.26345596778298,-20.00000000000125,19.091883092036777],[56.26345596778577,19.999999999999304,19.09188309203678]],"height":"40","id":5,"name":"EdgeFlange3","position":"outside","suppressed":false,"type":"sheet_flange"},{"angle":"90 deg","edges":[[29.393398282987725,-21.999999999999222,45.961940777419294]],"height":"20","id":6,"name":"EdgeFlange4","position":"inside","suppressed":false,"type":"sheet_flange"},{"angle":"90 deg","edges":[[29.39339828297806,22.00000000000404,45.96194077740654]],"height":"20","id":7,"name":"EdgeFlange5","position":"inside","suppressed":false,"type":"sheet_flange"},{"id":9,"name":"Sketch2","plane":{"at":[28.865978844166023,2.986320279877475,1.9999999999999432],"name":"sheet:Body1:base:top","plane":{"origin":[0.0,0.0,2.0],"x_dir":[1.0,0.0,0.0],"y_dir":[0.0,1.0,0.0]},"type":"face"},"sketch":{"constraints":[{"id":"k1","l":0,"type":"vertical"}],"counters":{"k":1,"l":1},"curves":[{"a":1,"b":2,"construction":true,"id":"l1","infinite":true,"type":"line"}],"points":[{"fixed":true,"id":"origin","pos":[0.0,0.0]},{"fixed":false,"id":"l1.start","pos":[14.000000000099604,26.0]},{"fixed":false,"id":"l1.end","pos":[14.000000000104231,-16.5]}]},"suppressed":false,"type":"sketch"},{"a":[14.000000000099604,26.0,2.0],"angle":"20","b":[14.000000000104231,-16.5,2.0],"curve":"l1","id":10,"name":"Fold1","position":"centerline","sketch":9,"suppressed":false,"type":"sheet_fold"}],"format":"solidcraft/46","name":"Folded sheet with two rounded flange corners","next_component_color_index":0,"next_id":23,"params":[{"expr":"40","model":true,"name":"d1","unit":"mm"},{"expr":"40","model":true,"name":"d2","unit":"mm"}],"reserved_body_names":["Body1"],"sheet":{"active":"Steel (mm)","rules":[{"bend_radius":"Thickness","corner_relief":"Thickness * 4.0","corner_relief_shape":"notch","gap":"Thickness","hem_gap":"0.01 mm","k_factor":"0.44","name":"Steel (mm)","relief_depth":"Thickness * 0.5","relief_width":"Thickness","thickness":"2"}]},"units":"mm"}"#).unwrap();
+    let mut s = Session::new(doc);
+    let before = volume(&mut s);
+    run(&mut s, "solid.fillet", json!({
+        "edges": [[86.67618914024061, 19.999999999997506, 64.44337272281308],
+                  [86.67618914023824, -20.00000000000305, 64.44337272281064]],
+        "radius": 10
+    }));
+    // Each quarter-circle corner removes (10² − π 10²/4) through 2 mm.
+    let removed = 4.0 * (100.0 - 25.0 * PI);
+    let rounded = volume(&mut s);
+    assert!((before - rounded - removed).abs() < 1e-5, "{before} -> {rounded}");
+    assert_eq!(last_warning(&s), "");
+    for _ in 0..2 {
+        run(&mut s, "sheet.unfold", json!({}));
+        assert_eq!(last_warning(&s), "");
+        assert!(flat_exports(&mut s).into_iter().all(|r| r.is_ok()));
+        run(&mut s, "sheet.refold", json!({}));
+        assert_eq!(last_warning(&s), "");
+        assert!((volume(&mut s) - rounded).abs() < 1e-5);
+    }
+}
+
 /// A cosmetic thread in a sheet's hole leaves its flat pattern as it is; a modelled thread cuts
 /// material the flat pattern lacks, so it is refused like a fillet, and so is a later sheet
 /// feature that would rebuild the body without it (#18292).
