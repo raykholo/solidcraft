@@ -1,0 +1,42 @@
+{"sleep": 10}
+{"method": "ui.set", "params": {"dark": false}}
+{"click_first": ["toast:usage_stats:close"]}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/1-form-default-1280.png"}}
+{"dump": "ui.handles", "params": {}, "to": "@SHOTS@/handles-form.json"}
+{"click_handle": "import_options:solder_mask"}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-form-choices-1280.png"}}
+{"click_handle": "dialog:Solder mask:Modeled"}
+{"sleep": 1}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/3-form-chosen-1280.png"}}
+{"method": "ui.resize", "params": {"width": 800, "height": 600}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/4-form-small-800x600.png"}}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 2}
+{"click_handle": "import_options:ok"}
+{"sleep": 40}
+{"click_first": ["toast:usage_stats:close"]}
+{"method": "ui.view", "params": {"view": "iso"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/5-result-chosen-iso.png"}}
+{"method": "ui.view", "params": {"view": "top"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/6-result-chosen-top.png"}}
+{"dump": "engine.execute", "params": {"command": "component.list", "params": {}}, "to": "@SHOTS@/components-chosen.json"}
+{"method": "ui.file", "params": {"path": "@FILES@/zone-none.kicad_pcb"}}
+{"sleep": 30}
+{"method": "ui.view", "params": {"view": "iso"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/7-result-default-iso.png"}}
+{"method": "ui.view", "params": {"view": "top"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/8-result-default-top.png"}}
+{"dump": "engine.execute", "params": {"command": "component.list", "params": {}}, "to": "@SHOTS@/components-default.json"}
+{"dump": "ui.messages", "params": {}, "to": "@SHOTS@/messages.json"}
