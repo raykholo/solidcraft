@@ -4566,12 +4566,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// `BrepQuery::point_3d_classify` classifies a point as `OnBoundary` up to
-    /// `tol + entity_tol` (and up to `tol + vertex.tolerance` per axis near a vertex),
-    /// where membership at strict `tol` misses it. Face membership is tested in the same
-    /// band (`face_point_tol`), so a batch resolves the face, edge or vertex point on the
-    /// face it lies on (including a selected face adjacent to the entity classification
-    /// located), while preserving `Error::Argument` when an unrelated `face` is selected.
+    /// Points asked one at a time, between rays, share one classifier: a rib asks hundreds,
+    /// and one made for each of them cost more than the rib itself.
     #[test]
     fn rib_midpoints_reuse_one_classifier() {
         all_fixes();
@@ -4590,6 +4586,12 @@ pub(crate) mod tests {
         assert_eq!(b.classifier_builds() - before, 1);
     }
 
+    /// `BrepQuery::point_3d_classify` classifies a point as `OnBoundary` up to
+    /// `tol + entity_tol` (and up to `tol + vertex.tolerance` per axis near a vertex),
+    /// where membership at strict `tol` misses it. Face membership is tested in the same
+    /// band (`face_point_tol`), so a batch resolves the face, edge or vertex point on the
+    /// face it lies on (including a selected face adjacent to the entity classification
+    /// located), while preserving `Error::Argument` when an unrelated `face` is selected.
     #[test]
     fn classify_points_with_normals_resolves_boundary_hits_beyond_strict_zone_tol() {
         all_fixes();
