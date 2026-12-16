@@ -219,6 +219,7 @@ pub(super) fn ball_extended_sides(
         radius: r,
     };
     if !lies_on(&cur, &on)? {
+        eprintln!("TRACE32235 ball refusal line {}", line!());
         return Err(refused(ExtendRefusal::NotExact, None));
     }
     Ok(Some(ExtendedSides {
@@ -566,6 +567,7 @@ fn extend_side_local(
     let en = (a.length() * eb + b.length() * ea + ea * eb + gamma(16) * a.length() * b.length())
         * (1.0 + gamma(8));
     if norm.partial_cmp(&en) != Some(std::cmp::Ordering::Greater) {
+        eprintln!("TRACE32235 ball refusal line {}", line!());
         return Err(refused(ExtendRefusal::NotExact, None));
     }
     let n = raw * (1.0 / norm);
@@ -692,6 +694,7 @@ fn extend_side_local(
         )
     })?;
     let across = across_of(&g)?;
+    eprintln!("TRACE32235 local c={c:?} r={r} side={side:?} distance={distance} goal={goal:?} across={across:?} bound={}", g.bound);
     let bound = g.bound;
     let grown = g.world;
     // a length solved for is met, or the extension is refused naming a length that works
@@ -944,6 +947,7 @@ fn certify_circle(
         .iter()
         .any(|&(i, j, l)| minor(i, j, l).abs() > 1e3 * 6.0 * gamma(16) * three);
     if !spans {
+        eprintln!("TRACE32235 ball refusal line {}", line!());
         return Err(refused(ExtendRefusal::NotExact, None));
     }
     let (m123, m023, m013, m012) = (
@@ -957,6 +961,7 @@ fn certify_circle(
         // times the product of the rows' sizes
         let det = -g(row, 0) * m123 + g(row, 1) * m023 - g(row, 2) * m013 + g(row, 3) * m012;
         if det.abs() > gamma(32) * 24.0 * three * mag {
+            eprintln!("TRACE32235 ball refusal line {}", line!());
             return Err(refused(ExtendRefusal::NotExact, None));
         }
     }
@@ -1048,6 +1053,7 @@ fn certify_circle_local(s: &BSplineSurface, side: BoxSide, middle: Point2, c: Ve
         .iter()
         .any(|&(i, j, l)| minor(i, j, l).abs() > 1e3 * 6.0 * (gamma(16) * three + perturb));
     if !spans {
+        eprintln!("TRACE32235 ball refusal line {}", line!());
         return Err(refused(ExtendRefusal::NotExact, None));
     }
     let (m123, m023, m013, m012) = (
@@ -1064,6 +1070,7 @@ fn certify_circle_local(s: &BSplineSurface, side: BoxSide, middle: Point2, c: Ve
             * (gamma(32) * three * mag + perturb * (mag + error) + three * error)
             * (1.0 + gamma(12));
         if det.abs() > tolerance {
+            eprintln!("TRACE32235 ball refusal line {}", line!());
             return Err(refused(ExtendRefusal::NotExact, None));
         }
     }
