@@ -1819,6 +1819,26 @@ fn box_fillet_cut_part() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A circular meridian ending on the axis at a non-right angle, as in #10736.
+/// For 0 <= z <= sqrt(3), r(z) = sqrt(4 - z²) - 1. A half turn has
+/// V = (pi/2) integral r² dz = (pi/2) (3 sqrt(3) - 4 pi/3).
+#[test]
+fn half_revolve_arc_ending_on_axis_is_closed() {
+    let mut s = Session::default();
+    let h = 3.0_f64.sqrt();
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Dome"}));
+    run(&mut s, "sketch.arc.center_point", json!({"center": [-1, 10], "start": [1, 10], "end": [0, 10.0 + h]}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 10.0 + h], [0, 10], [1, 10]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.revolve", json!({"sketch": "Dome", "axis": "y", "angle": "180 deg", "operation": "new"}));
+    let m = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(m["body_count"], 1, "{m}");
+    assert_eq!(m["bodies"][0]["closed"], json!(true), "{m}");
+    let want = PI / 2.0 * (3.0 * h - 4.0 * PI / 3.0);
+    let got = m["total"]["volume_mm3"].as_f64().unwrap();
+    assert!(rel(got, want) < 1e-6, "{got} vs {want}");
+}
+
 #[test]
 fn revolve_and_primitives() {
     let mut s = Session::default();
