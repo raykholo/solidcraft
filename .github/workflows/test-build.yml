@@ -33,6 +33,8 @@
 name: Test build
 
 on:
+  push:
+    branches: ['fork-build-*']
   workflow_dispatch:
     inputs:
       ref:
@@ -65,9 +67,9 @@ jobs:
   plan:
     name: Plan
     if: >-
-      github.repository_owner == 'tangency-labs' &&
-      (github.event_name == 'workflow_dispatch' || startsWith(github.event.label.name, 'build:'))
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+      github.repository_owner == 'raykholo' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push' || startsWith(github.event.label.name, 'build:'))
+    runs-on: ubuntu-latest
     outputs:
       repo: ${{ steps.p.outputs.repo }}
       sha: ${{ steps.p.outputs.sha }}
@@ -92,6 +94,7 @@ jobs:
           LABEL: ${{ github.event.label.name }}
         run: |
           set -euo pipefail
+          if [ "$EVENT" = push ]; then EVENT=workflow_dispatch; INPUT_REF="$GITHUB_REF_NAME"; INPUT_PLATFORM=all; fi
           if [ "$EVENT" = workflow_dispatch ]; then
             repo="$GITHUB_REPOSITORY"
             ref="${INPUT_REF:-main}"
@@ -152,7 +155,7 @@ jobs:
     name: Windows portable
     needs: plan
     if: needs.plan.outputs.windows == 'true'
-    runs-on: blacksmith-16vcpu-windows-2025
+    runs-on: windows-2025
     permissions:
       contents: read
     concurrency:
@@ -193,7 +196,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.linux == 'true'
     # The release's runner: the oldest image, so the binaries only need glibc >= 2.35.
-    runs-on: blacksmith-16vcpu-ubuntu-2204
+    runs-on: ubuntu-22.04
     permissions:
       contents: read
     concurrency:
@@ -233,7 +236,7 @@ jobs:
     name: macOS dmg (Apple Silicon)
     needs: plan
     if: needs.plan.outputs.macos == 'true'
-    runs-on: blacksmith-12vcpu-macos-15
+    runs-on: macos-15
     permissions:
       contents: read
     concurrency:
