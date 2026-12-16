@@ -253,13 +253,20 @@ impl WebPainter for WebPainterWgpu {
                 wgpu::CurrentSurfaceTexture::Success(frame) => {
                     self.surface_failures = 0;
                     frame
-                },
+                }
                 wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                    self.surface_failures = 0;
                     self.needs_reconfigure = true;
                     frame
                 }
                 other => {
-                    self.surface_failures = self.surface_failures.saturating_add(1);
+                    // A slow or hidden window misses frames without a fault: those never count.
+                    if !matches!(
+                        other,
+                        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded
+                    ) {
+                        self.surface_failures = self.surface_failures.saturating_add(1);
+                    }
                     if self.surface_failures >= 3 {
                         return Err(JsValue::from_str(&format!("WebGPU surface: {other:?}")));
                     }
