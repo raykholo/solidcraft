@@ -2947,6 +2947,26 @@ pub fn check_loop(
                     xsect,
                 )?;
             }
+            // Temporary #30027 diagnostic: distinguish a seam representative from
+            // an interior gap before changing any construction or closure check.
+            if (large_u && !singular_u || large_v && !singular_v) && !bounded {
+                eprintln!("TRACE30027 uv-gap loop {l:?} previous {prev:?} current {cur:?}");
+                eprintln!(
+                    "TRACE30027 uv-gap ends {previous_end:?} {current_start:?} domain {dom:?}"
+                );
+                eprintln!(
+                    "TRACE30027 uv-gap points {previous_end_3d:?} {current_start_3d:?} distance {end_start_dist} junction {xsect} zones {previous_zone} {current_zone}"
+                );
+                eprintln!(
+                    "TRACE30027 uv-gap weights {:?} {:?} singular {sing1:?} {sing2:?}",
+                    previous_uv.end_weight, current_uv.start_weight,
+                );
+                eprintln!(
+                    "TRACE30027 uv-gap closed-u {} closed-v {}",
+                    surface.is_closed(k, &dom, SurfParamType::U, None, false)?.0,
+                    surface.is_closed(k, &dom, SurfParamType::V, None, false)?.0,
+                );
+            }
             report(
                 &mut alist,
                 lp,

@@ -17282,38 +17282,33 @@ fn a_top_round_twenty_nanometres_larger_than_the_wall_shells() {
         eprintln!("TRACE30027 radius {radius}");
         let b = make_box([0.0; 3], [60.0, 40.0, 25.0]).unwrap();
         let edge = edge_at(&b, [30.0, 0.0, 25.0]);
-        blend(
-            &b,
-            Blend::Round,
-            &[edge],
-            &[radius],
-            &[],
-            Corners::Filled,
-        )
-        .unwrap();
+        blend(&b, Blend::Round, &[edge], &[radius], &[], Corners::Filled).unwrap();
         let (record, _) = b.to_record().unwrap();
         let (b, _) = Body::from_record(&record, true).unwrap();
         let o = order(&b);
-        let bottom = b
-            .face_at(&o, [30.0, 20.0, 0.0], 1e-7)
-            .unwrap()
-            .unwrap();
+        let input_report = b.check(crate::CheckLevel::All).unwrap();
+        eprintln!("TRACE30027 input {radius}: {}", input_report.text);
+        let bottom = b.face_at(&o, [30.0, 20.0, 0.0], 1e-7).unwrap().unwrap();
         let result = shell_with(&b, &o, &[bottom], -3.0, Contract::Closed);
         eprintln!("TRACE30027 shell {radius}: {result:?}");
         if let Err(error) = result {
             // Continue through the radius matrix so one gate collects every boundary.
             eprintln!("TRACE30027 failed {radius}: {error}");
-            failures.push((radius, error));
+            failures.push((radius, error.to_string()));
             continue;
         }
         assert!(b.is_manifold_solid().unwrap());
         let report = b.check(crate::CheckLevel::All).unwrap();
-        assert_eq!(report.failures, 0, "{radius}: {}", report.text);
+        eprintln!("TRACE30027 check {radius}: {}", report.text);
+        if report.failures != 0 {
+            failures.push((radius, report.text));
+            continue;
+        }
         // Outer box minus the removed square-minus-quarter-circle along 60 mm,
         // minus the 54 x 34 x 22 cavity, plus its corresponding inner round along 54 mm.
         let inner = radius - 3.0;
-        let expected = 60000.0 - (1.0 - PI / 4.0) * radius * radius * 60.0
-            - 54.0 * 34.0 * 22.0 + (1.0 - PI / 4.0) * inner * inner * 54.0;
+        let expected = 60000.0 - (1.0 - PI / 4.0) * radius * radius * 60.0 - 54.0 * 34.0 * 22.0
+            + (1.0 - PI / 4.0) * inner * inner * 54.0;
         assert!((volume(&b) - expected).abs() < 1e-6, "{radius}");
     }
     assert!(failures.is_empty(), "{failures:?}");
