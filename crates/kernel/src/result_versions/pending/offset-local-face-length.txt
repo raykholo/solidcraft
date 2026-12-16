@@ -1,0 +1,1 @@
+offset: measure face-extension lengths in a local frame so translated rounded blocks can be hollowed (#32235)
