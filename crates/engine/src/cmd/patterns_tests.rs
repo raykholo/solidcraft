@@ -10346,6 +10346,75 @@ fn chamfer_pattern_requires_matching_edges() {
     assert!(warning.contains("Lip copy 2 skipped") && warning.contains("Lip copy 3 skipped"), "{warning}");
 }
 
+/// Missing source history must not bypass the copied-edge preflight.
+fn chamfer_pattern_without_source_history(forward: bool, pitch: f64) {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":120,"width":80,"height":4,"corner":[0,0,0]}));
+    run(&mut s, "sketch.create", json!({"plane":"XY","name":"Slot"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[8,10],"p1":[16,18]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":"Slot","profiles":[0],"distance":4,"operation":"cut","name":"Cut"}));
+    run(
+        &mut s,
+        "solid.pattern.rectangular",
+        json!({"features":["Cut"],"dir1":[1,0,0],"count1":6,"spacing1":16,"dir2":[0,1,0],"count2":3,"spacing2":22}),
+    );
+    run(&mut s, "solid.chamfer", json!({"edges":[[12,10,4],[16,14,4],[12,18,4],[8,14,4]],"distance":1,"name":"Lip"}));
+    let matching_only = volume(&mut s);
+    let result = run(
+        &mut s,
+        "solid.pattern.rectangular",
+        json!({"features":["Lip"],"dir1":[1,0,0],"count1":3,"spacing1":pitch}),
+    );
+    let matching_pattern = volume(&mut s);
+    let pattern = result["feature"].as_u64().expect("pattern");
+    let mut doc = (*s.doc).clone();
+    let lip = doc.features.iter().position(|f| f.name == "Lip").expect("source");
+    let original = doc.features[lip].id;
+    if forward {
+        let copy = doc.features.iter().position(|f| f.id == pattern).expect("pattern");
+        doc.features.swap(lip, copy);
+    }
+    let mut s = Session::new(doc);
+    if !forward {
+        run(&mut s, "timeline.suppress", json!({"feature": original, "suppressed": true}));
+    }
+    s.refresh();
+    let result = s.model.result(pattern).expect("pattern result");
+    assert!(result.error.is_none(), "{:?}", result.error);
+    if pitch == 20.0 {
+        let warning = result.warning.as_deref().expect("mismatched copies warning");
+        for copy in [2, 3] {
+            assert!(warning.contains(&format!("Lip copy {copy} skipped: copied edges do not match")), "{warning}");
+        }
+        if forward {
+            assert!((volume(&mut s) - matching_only).abs() < 1e-8, "only the original is blended");
+        } else {
+            // 120 x 80 x 4 plate, minus eighteen 8 x 8 x 4 through slots.
+            assert!((volume(&mut s) - (120.0 * 80.0 * 4.0 - 18.0 * 8.0 * 8.0 * 4.0)).abs() < 1e-8);
+        }
+    } else {
+        assert!(result.warning.is_none(), "{:?}", result.warning);
+        // Compare with the same matching pattern evaluated after its source.
+        assert!((volume(&mut s) - matching_pattern).abs() < 1e-8);
+    }
+}
+
+#[test]
+fn chamfer_pattern_forward_reference_skips_mismatched_edges() {
+    chamfer_pattern_without_source_history(true, 20.0);
+}
+
+#[test]
+fn chamfer_pattern_suppressed_source_skips_mismatched_edges() {
+    chamfer_pattern_without_source_history(false, 20.0);
+}
+
+#[test]
+fn chamfer_pattern_matching_forward_reference_keeps_every_copy() {
+    chamfer_pattern_without_source_history(true, 16.0);
+}
+
 /// A 15.5 mm blend pitch misses slots placed at 184/11 mm by 1.22727 mm.
 /// The copy must be rejected by the edge preflight, before chamfer fitting.
 #[test]

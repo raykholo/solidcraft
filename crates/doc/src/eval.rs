@@ -27853,8 +27853,11 @@ fn replay_planned(
             // its picked points.
             let found = st.blend_edges.get(&src.id).cloned().unwrap_or_else(|| crate::plain(edges));
             let mut seed_ready = false;
-            let mut has_seed = false;
             let mut seed_picks = Vec::new();
+            // A forward, skipped or failed source has no historical inputs. Resolve its
+            // unchanged picks on the copier's inputs once, without evaluating the source.
+            let historical = inputs.history.seed_inputs(vals, src);
+            let source_inputs = historical.map(|(_, before, _)| before).unwrap_or(&*st);
             // Preflight every placement against the input topology before any blend can
             // mutate it. Each target index is built only once for this source evaluation.
             let mut source_boxes: std::collections::HashMap<usize, Vec<kernel::EdgeBox>> = std::collections::HashMap::new();
@@ -27869,40 +27872,7 @@ fn replay_planned(
             // a joint blend would change, so every saved pick of them finds the same face.
             let copies_together = matches!(f.kind, FeatureKind::Pattern { blend_copies_together: true, .. });
             let _names = crate::lineage::CopiedBlendNames::on(copies_together);
-            let together = copies_together
-                && per_instance.is_none()
-                && match (&src.kind, st.fitted.get(&src.id).cloned()) {
-                    // At the radii the original was fitted to, each copy's edge with its radius.
-                    (FeatureKind::Fillet { turn, .. }, Some(used)) => {
-                        let radii: Vec<f64> = (0..found.len()).map(|i| used.get(i).copied().unwrap_or(r)).collect();
-                        fillet_copies_together(st, &picks, &found, mats, body.as_deref(), |mb, pts| {
-                            let all: Vec<f64> = radii.iter().copied().cycle().take(pts.len()).collect();
-                            Ok(Some(mb.traced().then(kernel::fillet_each(&mb.body, pts, &all, turn.kernel())?)))
-                        })?
-                    }
-                    (FeatureKind::Fillet { turn, .. }, None) if each_r.as_ref().is_some_and(|all| all.len() == edges.len()) => {
-                        let all = each_r.as_deref().unwrap_or(&[]);
-                        let radii: Vec<f64> = (0..found.len()).map(|i| all.get(i).copied().unwrap_or(r)).collect();
-                        fillet_copies_together(st, &picks, &found, mats, body.as_deref(), |mb, pts| {
-                            let all: Vec<f64> = radii.iter().copied().cycle().take(pts.len()).collect();
-                            Ok(Some(mb.traced().then(kernel::fillet_each(&mb.body, pts, &all, turn.kernel())?)))
-                        })?
-                    }
-                    // The same blend at every copy's edges: only where the copy reads nothing from its
-                    // place (no radius law start, no corner setbacks), and it must keep the radius and
-                    // taper nothing, as one copy alone does not either.
-                    (_, None) if each_r.is_none() && copy_blend_is_the_source(src) => {
-                        fillet_copies_together(st, &picks, &found, mats, body.as_deref(), |mb, pts| {
-                            let (nb, from, used, tapered) = blend_raw(vals, src, mb, pts, r, &mut None)?;
-                            Ok((used.is_none() && tapered.is_empty()).then(|| from.then(nb)))
-                        })?
-                    }
-                    _ => false,
-                };
-            if together {
-                continue;
-            }
-            for (k, placement) in mats.iter().enumerate() {
+            'placements: for (k, placement) in mats.iter().enumerate() {
                 if !placement.keeps(Some(&PatternMemberKey::Stable(PatternMemberIdentity::Single))) {
                     continue;
                 }
@@ -27936,11 +27906,29 @@ fn replay_planned(
                         None => match instance_body {
                             Some(names) => match body_on_edge_in(st, names, *p) {
                                 Some(ti) => ti,
-                                None => blend_target_in(st, names, &moved_all)?,
+                                None => match blend_target_in(st, names, &moved_all) {
+                                    Ok(ti) => ti,
+                                    Err(_) => {
+                                        append_warning(
+                                            warning,
+                                            format!("{} copy {} skipped: no body edges available for comparison", src.name, placement.slot.number),
+                                        );
+                                        continue 'placements;
+                                    }
+                                },
                             },
                             None => match body_on_edge_preferring(st, body.as_deref(), *p) {
                                 Some(ti) => ti,
-                                None => blend_target(st, &None, &moved_all)?,
+                                None => match blend_target(st, &None, &moved_all) {
+                                    Ok(ti) => ti,
+                                    Err(_) => {
+                                        append_warning(
+                                            warning,
+                                            format!("{} copy {} skipped: no body edges available for comparison", src.name, placement.slot.number),
+                                        );
+                                        continue 'placements;
+                                    }
+                                },
                             },
                         },
                     };
@@ -27955,10 +27943,13 @@ fn replay_planned(
                 // same for every copy: found once per feature, not once per copy.
                 if !seed_ready {
                     seed_ready = true;
-                    if let Some((_, before, _)) = inputs.history.seed_inputs(vals, src) {
-                        has_seed = true;
+                    {
+                        let before = source_inputs;
                         for source_pick in &found {
-                            let source_body = blend_target(before, &None, &[*source_pick])?;
+                            let Ok(source_body) = blend_target(before, body, &[*source_pick]) else {
+                                seed_picks.push(None);
+                                continue;
+                            };
                             let source = &before.bodies.get(source_body).ok_or_else(|| DocError::Invalid("missing blend source body".into()))?.body;
                             let boxes = match source_boxes.entry(source_body) {
                                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
@@ -27971,8 +27962,8 @@ fn replay_planned(
                         }
                     }
                 }
-                let mut missing = false;
-                if has_seed {
+                let mut missing = found.is_empty() || seed_picks.iter().any(Option::is_none);
+                {
                     for (ti, idx) in &groups {
                         let target = &st.bodies.get(*ti).ok_or_else(|| DocError::Invalid("missing blend copy body".into()))?.body;
                         for i in idx {
@@ -28025,10 +28016,49 @@ fn replay_planned(
                     }
                 }
                 if missing {
-                    append_warning(warning, format!("{} copy {} skipped: copied edges do not match", src.name, placement.slot.number));
+                    let reason = if found.is_empty() || seed_picks.iter().any(Option::is_none) {
+                        "source edges could not be resolved for comparison"
+                    } else {
+                        "copied edges do not match"
+                    };
+                    append_warning(warning, format!("{} copy {} skipped: {reason}", src.name, placement.slot.number));
                     continue;
                 }
                 approved.push((placement, each, moved_all, groups));
+            }
+            let approved_mats: Vec<_> = approved.iter().map(|(placement, ..)| (*placement).clone()).collect();
+            let together = copies_together
+                && per_instance.is_none()
+                && match (&src.kind, st.fitted.get(&src.id).cloned()) {
+                    // At the radii the original was fitted to, each copy's edge with its radius.
+                    (FeatureKind::Fillet { turn, .. }, Some(used)) => {
+                        let radii: Vec<f64> = (0..found.len()).map(|i| used.get(i).copied().unwrap_or(r)).collect();
+                        fillet_copies_together(st, &picks, &found, &approved_mats, body.as_deref(), |mb, pts| {
+                            let all: Vec<f64> = radii.iter().copied().cycle().take(pts.len()).collect();
+                            Ok(Some(mb.traced().then(kernel::fillet_each(&mb.body, pts, &all, turn.kernel())?)))
+                        })?
+                    }
+                    (FeatureKind::Fillet { turn, .. }, None) if each_r.as_ref().is_some_and(|all| all.len() == edges.len()) => {
+                        let all = each_r.as_deref().unwrap_or(&[]);
+                        let radii: Vec<f64> = (0..found.len()).map(|i| all.get(i).copied().unwrap_or(r)).collect();
+                        fillet_copies_together(st, &picks, &found, &approved_mats, body.as_deref(), |mb, pts| {
+                            let all: Vec<f64> = radii.iter().copied().cycle().take(pts.len()).collect();
+                            Ok(Some(mb.traced().then(kernel::fillet_each(&mb.body, pts, &all, turn.kernel())?)))
+                        })?
+                    }
+                    // The same blend at every copy's edges: only where the copy reads nothing from its
+                    // place (no radius law start, no corner setbacks), and it must keep the radius and
+                    // taper nothing, as one copy alone does not either.
+                    (_, None) if each_r.is_none() && copy_blend_is_the_source(src) => {
+                        fillet_copies_together(st, &picks, &found, &approved_mats, body.as_deref(), |mb, pts| {
+                            let (nb, from, used, tapered) = blend_raw(vals, src, mb, pts, r, &mut None)?;
+                            Ok((used.is_none() && tapered.is_empty()).then(|| from.then(nb)))
+                        })?
+                    }
+                    _ => false,
+                };
+            if together {
+                continue;
             }
             // No mismatched placement reaches a blend, including its radius fit search.
             for (placement, each, moved_all, groups) in approved {
