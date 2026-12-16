@@ -1303,6 +1303,10 @@ impl OffsetExecutive {
         notifications: &mut NotifyState<'_>,
         curve_ref: &dyn Fn(EdgeId, i64) -> ObjectRef,
     ) -> Result<SynchronizedEdgeuses> {
+        crate::profile::profile_scope!(
+            kernel,
+            "diag25671::synchronize_offset_edgeuses_with_state"
+        );
         // no original edge use: the caller's input
         let original = original.ok_or_else(|| failed(OffsetFailure::EdgeuseNotGiven))?;
         let mut first = self.edgeuse_to_edgeuses.seconds(original);
@@ -2237,6 +2241,7 @@ impl OffsetExecutive {
         notifications: &mut NotifyState<'_>,
         curve_ref: &dyn Fn(EdgeId, i64) -> ObjectRef,
     ) -> Result<Option<(EdgeId, SynchronizedEdgeuses)>> {
+        crate::profile::profile_scope!(kernel, "diag25671::prepare_offset_edgeuses");
         let edge = edge_of(original, edgeuse)?;
         let first_face = eu::face(original, edgeuse)?;
         let other_face = eu::face(original, other)?;
@@ -2268,6 +2273,7 @@ impl OffsetExecutive {
         new_faces: &[FaceId],
         notifications: &mut NotifyState<'_>,
     ) -> Result<()> {
+        crate::profile::profile_scope!(kernel, "diag25671::fill_offset_edgeuse_gaps");
         let first = self.fill_gap_edgeuses_with_state(
             kernel,
             edge,
@@ -4751,6 +4757,7 @@ fn insert_breaks(
     notifications: &mut NotifyState<'_>,
     curve_ref: &dyn Fn(EdgeId, i64) -> ObjectRef,
 ) -> Result<()> {
+    crate::profile::profile_scope!(kernel, "diag25671::insert_breaks");
     for max_end in [false, true] {
         for &edgeuse in edgeuses {
             let source = interval(brep, edgeuse)?;
@@ -4801,6 +4808,7 @@ fn insert_breaks(
 }
 
 fn remove_small_stuff(k: &Kernel, brep: &Brep, edgeuses: &mut Vec<EdgeuseId>) -> Result<()> {
+    crate::profile::profile_scope!(k, "diag25671::remove_small_stuff");
     let mut lengths = Vec::new();
     let mut total_length = 0.0;
     for &edgeuse in edgeuses.iter() {
