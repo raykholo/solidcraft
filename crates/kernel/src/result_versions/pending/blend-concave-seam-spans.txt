@@ -1,0 +1,1 @@
+blend: certified concave wall trims may meet fitting spans across a support seam (#32172)
