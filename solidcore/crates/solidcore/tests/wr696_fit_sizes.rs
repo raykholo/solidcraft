@@ -473,3 +473,82 @@ fn rolling_past_fillet_edges_returns_the_fit_on_the_refusal() {
         fit.size
     );
 }
+
+#[test]
+fn overhanging_boss_foot_diagnostic_32172_third() {
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+
+    for (side, x, y, px, py) in [
+        ("+X", 25.5, -24.5, 21.8945, -21.0359),
+        ("-X", -25.5, -24.5, -21.8945, -21.0359),
+        ("+Y", -24.5, 25.5, -21.0359, 21.8945),
+        ("-Y", -24.5, -25.5, -21.0359, -21.8945),
+    ] {
+        // Integrate the annulus 5 <= rho <= R(z), clipped at distances 4.5
+        // and 5.5 from the boss axis. A circular segment beyond d has area
+        // C(R,d)=R² acos(d/R)-d sqrt(R²-d²), zero when R<=d.
+        // A(R)=pi(R²-25)-C(R,4.5)+C(5,4.5)-C(R,5.5).
+        // For a round R(z)=5+r-sqrt(r²-(z-r)²); for a chamfer
+        // R(z)=5+r-z, 0<=z<=r. Integrating A gives the issue table's
+        // values below, rounded to 0.0001 mm³ (hence the half-unit bound).
+        // The removed segments do not overlap: R<=6.5<sqrt(4.5²+5.5²).
+        for (_case, (r, section, _added)) in
+            [(1.5, 1, 12.9189), (1.5, 0, 29.5217), (0.4, 1, 0.9284)]
+                .into_iter()
+                .enumerate()
+        {
+            let mut k = kernel();
+            let plate =
+                create_box(&mut k, Point3::new(-30.0, -30.0, 0.0), 60.0, 60.0, 20.0).unwrap();
+            let boss = create_cylinder(&mut k, Point3::new(x, y, 20.0), 5.0, 10.0).unwrap();
+            let mut b = boolean_union(&mut k, plate, boss).unwrap();
+            let before = volume_of(&k, &mut b);
+            let result = blend(
+                &mut k,
+                &mut b,
+                &[Point3::new(px, py, 20.0)],
+                r,
+                section,
+                false,
+            );
+            eprintln!("SEAM32172_THIRD side={side} r={r} section={section} result={result:?}");
+            if result.is_err() {
+                continue;
+            }
+            let checked = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+            eprintln!(
+                "SEAM32172_THIRD side={side} valid={} lines={:?}",
+                checked.is_valid(),
+                checked.lines()
+            );
+            for e in b.edges().ids() {
+                let curve = b.edge(e).unwrap().curve.as_ref().unwrap();
+                if curve.owner() == Some(b.owner_identity(solidcore::EntityRef::Edge(e))) {
+                    continue;
+                }
+                eprintln!(
+                    "SEAM32172_THIRD side={side} edge={e:?} curve={:?} owner={:?}",
+                    std::mem::discriminant(curve),
+                    curve.owner()
+                );
+                let interval = edge::interval(&b, e).unwrap();
+                for f in edge::faces(&b, e, None).unwrap() {
+                    let surface = b.face(f).unwrap().surface.as_ref().unwrap();
+                    for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                        let t = interval.min() + fraction * (interval.max() - interval.min());
+                        let point = curve.evaluate_point(&k, t).unwrap();
+                        let gap = solidcore::query::api_queries::surface_closest_point(
+                            &k, surface, point,
+                        )
+                        .map(|c| c.closest.distance);
+                        eprintln!("SEAM32172_THIRD side={side} edge={e:?} face={f:?} surface={:?} t={t} gap={gap:?}", std::mem::discriminant(surface));
+                    }
+                }
+            }
+            eprintln!(
+                "SEAM32172_THIRD side={side} added={}",
+                volume_of(&k, &mut b) - before
+            );
+        }
+    }
+}
