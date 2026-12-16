@@ -24,9 +24,7 @@
 //! minimisation that found nothing. The check compared 0 against its radius tolerance and
 //! reported the cusp. The three sites now answer the closed form, take no value from a
 //! failed evaluation, and report no solution, so the search finds no finite minimum and
-//! both checks pass. The last test guards the other side of that: where the search does
-//! stop at a value it evaluated, the check must still see it, so a cubic with a tight but
-//! regular bend next to a domain end is still reported.
+//! both checks pass. Regular tight bends also pass; genuine cusps remain invalid.
 //! Written with Claude Code (Anthropic).
 #![allow(
     clippy::unwrap_used,
@@ -355,15 +353,9 @@ fn the_check_passes_on_the_straight_3d_curve() {
     assert_eq!(radius_report(&check_kernel(), &trim(3)), (true, None));
 }
 
-/// **A real small radius next to a domain end is still reported.** The fix must not turn
-/// into a blanket "no solution": where the search does stop at a value it evaluated, that
-/// value is the minimum and the check has to see it. This cubic Bezier bends tightly at
-/// one end while its speed never vanishes, so in closed form its radius of curvature
-/// there is 1.5 h = 1.5e-4, and its smallest radius over the curve is 5.8156e-6 just
-/// inside the domain — far below the radius tolerance 1.4142e-4. Test 14 reports it with
-/// the bend at either end of the domain.
+/// A positive minimum radius next to a domain end remains a regular bend.
 #[test]
-fn the_check_still_reports_a_tight_bend_next_to_a_domain_end() {
+fn the_check_accepts_a_regular_tight_bend_next_to_a_domain_end() {
     for at_end in [false, true] {
         let curve = tight_bend(BEND_H, at_end);
         let bend_t = if at_end { 1.0 } else { 0.0 };
@@ -391,23 +383,9 @@ fn the_check_still_reports_a_tight_bend_next_to_a_domain_end() {
             "the smallest radius sits at t = {at:e}, not next to the bend"
         );
 
-        // the check reports it, and the value it reports is that minimum
-        let (ok, failed) = radius_report(&check_kernel(), &curve);
-        assert!(!ok, "the tight bend checks clean (at_end = {at_end})");
-        let (index, value, tol) = failed.expect("a failed test");
-        assert_eq!(index, 14, "failed test {index}, not the 3D radius test");
-        assert!(
-            (tol - BEND_TOL).abs() <= 1e-15 * tol,
-            "radius tolerance {tol:e}"
-        );
-        assert!(
-            value < tol,
-            "reported radius {value:e} is not below {tol:e}"
-        );
-        assert!(
-            (value - min_radius).abs() <= 1e-4 * min_radius,
-            "reported radius {value:e} is not the minimum {min_radius:e}"
-        );
+        // dx/dt and dy/dt never vanish together: a positive radius is
+        // a regular bend, independently of its size relative to the body.
+        assert_eq!(radius_report(&check_kernel(), &curve), (true, None));
     }
 }
 
@@ -421,11 +399,7 @@ fn the_check_still_reports_a_tight_bend_next_to_a_domain_end() {
 /// Measured: the smallest radius is 5.81556870231039e-6 for every domain below, to
 /// fifteen digits, and the search reports it within 1e-4 relative at each of them.
 ///
-/// This checks the search, not `AssertValid`. The check reports the radius only for the
-/// unstretched domain: handed the same correct 5.8155e-6 it stays clean from a domain of
-/// 1e2 upwards, which is a second defect, in the check and not in this objective. It is
-/// out of this change's scope and recorded separately; the case below pins what this
-/// change owns.
+/// This checks the radius search independently of the validity decision.
 #[test]
 fn a_slow_parametrisation_keeps_its_minimum_radius() {
     for t_end in [1.0, 1e2, 1e3, 1e4] {
@@ -466,13 +440,12 @@ fn a_slow_parametrisation_keeps_its_minimum_radius() {
 
 /// A regular cubic can turn arbitrarily tightly without becoming a cusp.
 #[test]
-fn tiny_regular_radius_diagnostic() {
+fn tiny_regular_radius_and_cusp() {
     // Put u = 2t - 1. C(u) = (a*u + b*u^3, u^2), b = 1/10.
     // dx/du = a + 3b*u^2 > 0 for a > 0, and R(0) = a^2/2.
     // Closing across y=1 encloses area integral (1-u^2)(a+3b*u^2) du
     // from -1 to 1 = 4a/3 + 4b/5; a 1 mm extrusion has that volume.
     // At a=0 both derivatives vanish at u=0: this is a genuine cusp.
-    let mut regular_passes = true;
     for a in [0.0, 0.000_447_213_595_499_957_95, 0.02] {
         for dim in [2, 3] {
             let z = if dim == 2 { NOZ } else { 0.0 };
@@ -489,25 +462,54 @@ fn tiny_regular_radius_diagnostic() {
             let ok = curve
                 .assert_valid(&check_kernel(), Some(&mut reports), false, ObjectKey(1))
                 .unwrap();
-            eprintln!(
-                "TINY_RADIUS_INPUT a={a:e} dim={dim} ok={ok} volume={:e}",
-                4.0 * a / 3.0 + 0.08
-            );
-            for report in reports.reports().iter().filter(|r| !r.ok) {
-                eprintln!(
-                    "TINY_RADIUS_REPORT test={} value={:e} tolerance={:e}",
-                    report.test_index, report.value, report.tol3d
-                );
-            }
             if a == 0.0 {
                 assert!(!ok, "a genuine cusp must fail");
             } else {
-                regular_passes &= ok;
+                assert!(ok, "regular curve: {:?}", reports.reports());
             }
         }
     }
-    assert!(
-        regular_passes,
-        "regular curves must not fail solely for a small radius"
-    );
+}
+
+/// The closed outline has area 4a/3 + 4b/5 (the integral above),
+/// hence the same volume when extruded by 1 mm.
+#[test]
+fn tiny_regular_radius_closed_extrusion() {
+    use solidcore::geom::attribute::AttributeStore;
+    use solidcore::geom::vector3d::Vec3;
+    use solidcore::mass::integrator::properties::{brep_volume, PropertyAttributes};
+    use solidcore::primitive::api_curves::create_line_segment;
+    use solidcore::sweep::api_brep::create_linear_sweep;
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+
+    let a = 0.000_447_213_595_499_957_95;
+    let b = 0.1;
+    let cps = [
+        CPoint::new(-a - b, 1.0, 0.0, 1.0),
+        CPoint::new(-a / 3.0 + b, -1.0 / 3.0, 0.0, 1.0),
+        CPoint::new(a / 3.0 - b, -1.0 / 3.0, 0.0, 1.0),
+        CPoint::new(a + b, 1.0, 0.0, 1.0),
+    ];
+    let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let cubic = BSplineCurve::from_data(3, 3, 7, 3, &cps, &knots).unwrap();
+    let line = create_line_segment(
+        Vec3::new(a + b, 1.0, 0.0),
+        Vec3::new(-a - b, 1.0, 0.0),
+    )
+    .unwrap();
+    let curves = [Curve::from(cubic), Curve::from(line)];
+    let refs: Vec<Option<&Curve>> = curves.iter().map(Some).collect();
+    let mut k = check_kernel();
+    let mut body =
+        create_linear_sweep(&mut k, &refs, Vec3::new(0.0, 0.0, 1.0), 1.0, true).unwrap();
+    let checked = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap();
+    assert!(checked.is_valid(), "{:?}", checked.lines());
+    let store = AttributeStore::default();
+    let attrs = PropertyAttributes {
+        store: &store,
+        key_of: &|_| ObjectKey(0),
+    };
+    let volume = brep_volume(&k, &mut body, 1e-9, &attrs).unwrap();
+    let exact = 4.0 * a / 3.0 + 4.0 * b / 5.0;
+    assert!((volume - exact).abs() < 1e-9 * exact, "{volume} != {exact}");
 }

@@ -3070,7 +3070,11 @@ impl BSplineCurve {
             }
             let first_radius = first.map_or(BIG_DOUBLE, |s| s.solution_value);
             let min_radius = first_radius;
-            if min_radius < radius_tol {
+            // A positive radius, however small, is a regular bend. Only a
+            // vanishing radius indicates a cusp; tests 11/12 independently
+            // reject vanishing first derivatives. Offset folds depend on the
+            // requested distance and are checked by offset construction.
+            if min_radius <= 0.0 {
                 let min_radius_param = match first {
                     Some(s) => s.param(0)?,
                     None => 0.0,
@@ -3083,7 +3087,7 @@ impl BSplineCurve {
                     None
                 };
                 if let Some(t) = test {
-                    let ok = min_radius >= radius_tol;
+                    let ok = min_radius > 0.0;
                     report(&mut list, key, t, ok, radius_tol, min_radius, |r| {
                         r.set_owner_param(Point2::new(min_radius_param, 0.0));
                     })?;

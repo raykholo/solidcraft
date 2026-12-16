@@ -1,0 +1,1 @@
+offset: accept regular cubic edges with positive minimum radius below the former size threshold
