@@ -607,3 +607,59 @@ fn issue_22783_a_pad_shelled_at_exactly_half_its_width_stays_solid() {
         );
     }
 }
+
+#[test]
+fn issue_32235_closed_rounded_shell_is_independent_of_position() {
+    for (dims, radius, wall, want) in [
+        ([60.0, 40.0, 25.0], 5.0, 3.0, 16200.0 + 2151.0 * PI),
+        ([20.0; 3], 8.0, 2.0, 192.0 + 2192.0 / 3.0 * PI),
+    ] {
+        let mut near: Option<f64> = None;
+        for corner in [
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(100000.0, -200000.0, 50000.0),
+        ] {
+            let mut k = Kernel {
+                fixes: UpstreamFixes::all(),
+                ..Kernel::default()
+            };
+            let rounded = |k: &mut Kernel| {
+                let mut b = create_box(k, corner, dims[0], dims[1], dims[2]).unwrap();
+                let edges: Vec<_> = b.edges().ids().collect();
+                fillet_edges(k, &mut b, &edges, radius, 1, 1, 1.0).unwrap();
+                b
+            };
+            let block = rounded(&mut k);
+            // A wall beyond half the shortest side leaves no cavity, at either pose.
+            let invalid = shell(&mut k, block, -dims[2], &[]);
+            assert!(
+                invalid.is_err(),
+                "a wall larger than the block must be refused"
+            );
+            let block = rounded(&mut k);
+            let mut r = shell(&mut k, block, -wall, &[]).unwrap();
+            solidcore::topology::integrity::check(&r).unwrap();
+            assert!(brep_is_manifold_solid(&r).unwrap());
+            let check = check_brep(&mut k, &mut r, CheckLevel::Level2).unwrap();
+            assert!(
+                check.is_valid(),
+                "{:?}",
+                check.failures().collect::<Vec<_>>()
+            );
+            // Rounded box = core grown by a ball: abc + 2r(ab+bc+ca)
+            // + pi*r²(a+b+c) + 4pi*r³/3. Subtract the same core grown
+            // by r-wall: core 50x30x15 gives 16200+2151pi; core 4³
+            // gives 192+2192pi/3. Translation changes neither quantity.
+            let got = volume(&k, &mut r).unwrap();
+            assert!(
+                (got - want).abs() <= 1e-6 * want,
+                "{corner:?}: {got} vs {want}"
+            );
+            if let Some(origin) = near {
+                assert!((got - origin).abs() <= 1e-7 * want);
+            } else {
+                near = Some(got);
+            }
+        }
+    }
+}
