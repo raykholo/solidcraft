@@ -1888,7 +1888,7 @@ impl OffsetExecutive {
                 None => &mut *original,
             };
             let mut shell = run_shell_offset(kernel, source, options, faces, notifications)?;
-            trace_31522("offset", &shell);
+            trace_31522(kernel, "offset", &shell);
             // Not upstream (WR-454, #380; tangency-labs/smlib@fbe43bb): an inset of a solid
             // whose offset leaves nothing has no cavity to take away (the difference would
             // hand the input back unhollowed). Its non-empty non-manifold case is the shell
@@ -1921,7 +1921,7 @@ impl OffsetExecutive {
                 },
             )?;
 
-            trace_31522("net", &shell);
+            trace_31522(kernel, "net", &shell);
             if options.create_offset_solid && !input_is_manifold {
                 // Continuation cpp:300–325: only after MergeBrep succeeds is the
                 // original consumed. StitchFaces starts at tolerance / 10.0 and
@@ -2271,6 +2271,7 @@ impl OffsetExecutive {
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Brep> {
         let original = given(original, OP_EXTENDED, SM_ERR_NULL_POINTER)?;
+        trace_31522(kernel, "extended-input", original);
         self.check_resolvable(OP_EXTENDED, original)?;
         // (not upstream, solidcraft#18301) a local operation's moved face whose loops touch
         // at a vertex has that vertex split into one per fan first: the moved surface meets
@@ -2326,6 +2327,9 @@ impl OffsetExecutive {
             } else {
                 self.offset_face_prefix(kernel, original, id, true, notifications)?;
             }
+        }
+        if let Some(body) = self.offset_brep() {
+            trace_31522(kernel, "extended-faces", body);
         }
         // Not upstream (solidcraft#13704): the tangent edges of open faces whose wall's
         // offset, run straight on, crosses the open face are mated, not bridged
@@ -2473,6 +2477,10 @@ impl OffsetExecutive {
                             &marked,
                             notifications,
                         )?;
+                        if let Some(body) = self.offset_brep() {
+                            eprintln!("TRACE31522 tangent source={edgeuse:?} radial={radial:?}");
+                            trace_31522(kernel, "extended-tangent", body);
+                        }
                         marked.insert(radial);
                         marked.insert(input_edgeuse_mate(original, radial, OP_EXTENDED)?);
                         marked.insert(edgeuse);
@@ -2568,6 +2576,10 @@ impl OffsetExecutive {
                     &marked,
                     notifications,
                 )?;
+                if let Some(body) = self.offset_brep() {
+                    eprintln!("TRACE31522 mapped source={edgeuse:?} radial={radial:?}");
+                    trace_31522(kernel, "extended-mapped", body);
+                }
             }
 
             // (not upstream, #24625) an edge where an open face's tangent step and another
@@ -2584,6 +2596,10 @@ impl OffsetExecutive {
                     &marked,
                     notifications,
                 )?;
+                if let Some(body) = self.offset_brep() {
+                    eprintln!("TRACE31522 mapped source={edgeuse:?} radial={radial:?}");
+                    trace_31522(kernel, "extended-mapped", body);
+                }
             }
             for (edgeuse, radial) in deferred_shell_tangents {
                 kernel.check_cancelled(OP_EXTENDED)?;
@@ -2600,6 +2616,10 @@ impl OffsetExecutive {
                     &marked,
                     notifications,
                 )?;
+                if let Some(body) = self.offset_brep() {
+                    eprintln!("TRACE31522 mapped source={edgeuse:?} radial={radial:?}");
+                    trace_31522(kernel, "extended-mapped", body);
+                }
             }
 
             self.mate_pending_periodic_edges(
@@ -2669,6 +2689,9 @@ impl OffsetExecutive {
             // WR-531's caps below, in the fork's order)
             self.reconstruct_periodic_boundaries(kernel, original, notifications)?;
             let gap_ends = self.close_loop_gaps(kernel, original, notifications)?;
+            if let Some(body) = self.offset_brep() {
+                trace_31522(kernel, "extended-gaps", body);
+            }
 
             // Not upstream (WR-531; the fork's tangency-labs/smlib@d5dadaa): a vertex where
             // one face closes on itself to a point (a cone's apex, the tip of a drilled hole:
@@ -4631,7 +4654,7 @@ pub fn api_offset_brep_full(
 ///
 /// Those of [`validate_and_update_tolerances`](crate::topology::brep::validation::validate_and_update_tolerances)
 /// (broken topology links of the result).
-fn trace_31522(stage: &str, body: &Brep) {
+fn trace_31522(kernel: &Kernel, stage: &str, body: &Brep) {
     let largest = body
         .edges()
         .iter()
@@ -4648,16 +4671,26 @@ fn trace_31522(stage: &str, body: &Brep) {
                 "TRACE31522 {stage} edge={id:?} tolerance={} interval={:?}",
                 edge.tolerance, edge.interval
             );
+            if let Some(curve) = &edge.curve {
+                for fraction in [0.0, 0.5, 1.0] {
+                    let parameter = edge.interval.min()
+                        + fraction * (edge.interval.max() - edge.interval.min());
+                    eprintln!(
+                        "TRACE31522 {stage} edge={id:?} fraction={fraction} point={:?}",
+                        curve.evaluate_point(kernel, parameter)
+                    );
+                }
+            }
         }
     }
 }
 
 fn update_result_tolerances(kernel: &mut Kernel, result: &mut Brep) -> Result<()> {
-    trace_31522("before-update", result);
+    trace_31522(kernel, "before-update", result);
     crate::topology::brep::validation::validate_and_update_tolerances(
         kernel, result, false, None, 0,
     )?;
-    trace_31522("after-update", result);
+    trace_31522(kernel, "after-update", result);
     Ok(())
 }
 
