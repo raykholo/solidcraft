@@ -5,7 +5,7 @@
 //! tolerance, or the line, circle or ellipse it is) on its interval. Which edges are new comes from
 //! the imprint's own history: an edge no edge of either operand became.
 
-use crate::body::{Body, MeshTolerance};
+use crate::body::Body;
 use crate::{KernelError, Result};
 
 pub use solidcraft_kernel_api::op_values::MeetingEdge;
@@ -43,18 +43,21 @@ pub fn meeting_edges(a: &Body, a_face: Option<&[usize]>, b: &Body, b_face: Optio
     let history = cut.history().map_err(|e| failed("history", e))?;
     let (body, order) = crate::native::body_from_smlib_ordered(&cut)?;
     let order = order.ok_or_else(|| failed("history", "the imprint's edges cannot be numbered"))?;
-    let mesh = body.mesh(&MeshTolerance::chord(chord))?;
     let record = body.record();
+    let query = solidcore_ops::query::Query::new(record);
     let mut out = Vec::new();
     for (i, edge) in history.edges.iter().enumerate() {
         if !edge.origins.is_empty() {
             continue;
         }
         let at = if order.edges.is_empty() { Some(i) } else { order.edges.get(i).copied() };
-        let (Some(e), Some(points)) = (at.and_then(|k| record.edges.get(k)), at.and_then(|k| mesh.edges.get(k))) else {
+        let Some((k, e)) = at.and_then(|k| record.edges.get(k).map(|e| (k, e))) else {
             return Err(failed("history", format!("edge {i} is not in the imprinted body")));
         };
-        out.push(MeetingEdge { curve: e.parameters().clone(), interval: e.interval, points: points.clone() });
+        // Sample only the selected exact curve. Face tessellation must neither supply
+        // these points nor determine whether an imprint edge can be returned.
+        let points = query.edge_points(k, chord).ok_or_else(|| failed("curve", format!("edge {i} cannot be evaluated")))?;
+        out.push(MeetingEdge { curve: e.parameters().clone(), interval: e.interval, points: points.into_iter().map(|(_, p)| p).collect() });
     }
     Ok(out)
 }
