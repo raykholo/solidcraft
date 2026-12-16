@@ -778,6 +778,20 @@ impl FilletSolver {
                     classified?;
                     let intervals = intervals
                         .ok_or_else(|| SolidError::blend_null_defect(OP, LENT_CLASSIFICATION))?;
+                    for ivl in &intervals {
+                        for (pc, t) in [
+                            (&ivl.start, ivl.interval.min()),
+                            (&ivl.end, ivl.interval.max()),
+                        ] {
+                            if let Some(o) = pc.object() {
+                                if let Ok(EntityRef::Edge(boundary)) = o.target_entity() {
+                                    let across = edge::faces(target, boundary, None)?;
+                                    let point = curve.evaluate_point(k, t)?;
+                                    eprintln!("END22150_CROSS rail={rail:?} support={face:?} boundary={boundary:?} across={across:?} t={t} point={point:?}");
+                                }
+                            }
+                        }
+                    }
                     // the side's far end, where its faces stop meeting each other
                     let Some(&(_, far)) = run.last() else {
                         continue;
