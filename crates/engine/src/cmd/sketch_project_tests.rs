@@ -7738,3 +7738,31 @@ fn offset_curve_from_an_imported_ellipse_rim_lies_its_distance_away() {
         serde_json::json!({"found": found, "curves": r.curves, "edge_at": [e.x, e.y, e.z], "deviation": r.deviation, "clipped": r.clipped})
     );
 }
+
+
+/// Construction probe for old projected face references: a rectangular extrusion has
+/// four exact side faces, and a saved numbered piece must still find its original side.
+#[test]
+fn numbered_rectangular_extrusion_projection_reopens() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":"XY", "name":"Profile"}));
+    run(&mut s, "sketch.line", json!({"points":[[0,0],[20,0],[20,10],[0,10]],"closed":true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":"Profile","distance":5,"body_name":"Source"}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane":"XZ","name":"Receiver"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.project", json!({"refs":[{"body":"Source","face":[10,0,2]}]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let expected = s.model.state().sketch(sketch).unwrap().sketch.clone();
+    let link = &mut s.doc_mut().sketch_mut(sketch).unwrap().links[0];
+    let whole = link.face_name.clone().expect("extrusion side has an exact name");
+    assert!(!whole.contains('#'), "{whole}");
+    link.face_name = Some(format!("{whole}#1"));
+    link.lost = true;
+    let reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    let state = reopened.model.state();
+    let actual = &state.sketch(sketch).expect("numbered extrusion side must resolve").sketch;
+    assert!(!actual.links[0].lost);
+    assert_eq!(actual.link_curves(&actual.links[0].id).len(), 4);
+    assert_eq!(actual.points, expected.points);
+    assert_eq!(actual.curves, expected.curves);
+}
