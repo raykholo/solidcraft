@@ -1766,3 +1766,42 @@ fn a_sweep_with_whole_sides_makes_one_wall_over_the_spans_of_one_curve() {
         .collect();
     assert!(walls.iter().any(|w| w.len() == 3), "one wall named by the three spans: {walls:?}");
 }
+
+/// Diagnostic construction for #25994: one fit spline and a blunt trailing edge,
+/// with extra fit points a fixed distance from the tapering trailing edge.
+#[test]
+fn airfoil_loft_with_differing_fit_point_spacing() {
+    let sections: Vec<(Plane, Vec<Piece>)> = (0..3)
+        .map(|k| {
+            let chord = 300.0 - 25.0 * f64::from(k);
+            let mut fractions: Vec<f64> = (0..40)
+                .map(|i| 0.5 * (1.0 + (PI * f64::from(i) / 39.0).det_cos()))
+                .collect();
+            fractions.push(1.0 - 40.0 / chord);
+            fractions.sort_by(|a, b| b.total_cmp(a));
+            let point = |x: f64, side: f64| {
+                let thickness = 0.6 * chord
+                    * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x
+                        + 0.2843 * x * x * x - 0.1036 * x * x * x * x)
+                    + 0.5 * x;
+                Vec2::new(chord * x, side * thickness)
+            };
+            let points: Vec<Vec2> = fractions.iter().map(|&x| point(x, 1.0))
+                .chain(fractions.iter().rev().skip(1).map(|&x| point(x, -1.0)))
+                .collect();
+            let mut segs = crate::loft_rails_tests::fit_cubics(&points, false);
+            segs.push(Seg2::Line { a: *points.last().unwrap(), b: points[0] });
+            let pieces = pieces_of(&region(Loop2 { segs }));
+            let cubic: Vec<bool> = pieces.iter().map(|x| matches!(x.seg, Seg2::Cubic { .. })).collect();
+            let pieces = pieces.iter().enumerate().map(|(i, x)| Piece {
+                joins_previous: i > 0 && cubic[i] && cubic[i - 1], ..x.clone()
+            }).collect();
+            (Plane::XY.offset(60.0 * f64::from(k)), pieces)
+        })
+        .collect();
+    let body = smlib_sweeps::loft_joined(&sections, 0, [Default::default(); 2], [Default::default(); 2], false).unwrap();
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    let measured = crate::measure(&body).unwrap();
+    eprintln!("airfoil: faces={}, volume={:.12}", body.face_count(), measured.volume);
+    assert!(measured.volume > 0.0);
+}
