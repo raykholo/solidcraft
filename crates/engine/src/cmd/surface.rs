@@ -1609,6 +1609,432 @@ mod tests {
     fn run(s: &mut Session, c: &str, p: Value) -> Value {
         s.execute(c, &p).unwrap_or_else(|e| panic!("{c}: {e}"))
     }
+    /// #30078: the reported three-branch sheet must thicken at both 1 and 2 mm.
+    /// Replay the modelling recipe without the saved geometry cache, so a last valid
+    /// preview cannot make a failed operation appear successful.
+    #[test]
+    fn three_branch_sheet_thickens_at_one_and_two_mm() {
+        let recipe = r#"{
+  "features": [
+    {
+      "id": 1,
+      "least_face_piece_order": true,
+      "name": "Plane1",
+      "param_names": [
+        "d1"
+      ],
+      "plane": {
+        "base": {
+          "name": "XZ",
+          "type": "origin"
+        },
+        "distance": "-20 mm",
+        "type": "offset"
+      },
+      "suppressed": false,
+      "type": "construction_plane"
+    },
+    {
+      "id": 2,
+      "least_face_piece_order": true,
+      "name": "Sketch1",
+      "plane": {
+        "base": {
+          "feature": 1,
+          "type": "construction"
+        },
+        "type": "flipped"
+      },
+      "sketch": {
+        "constraints": [
+          {
+            "id": "k1",
+            "p": 0,
+            "q": 1,
+            "type": "coincident"
+          },
+          {
+            "c": 0,
+            "id": "k2",
+            "param": "d2",
+            "type": "diameter",
+            "value": 25.0
+          }
+        ],
+        "counters": {
+          "c": 1,
+          "k": 2
+        },
+        "curves": [
+          {
+            "c": 1,
+            "construction": false,
+            "id": "c1",
+            "r": 12.5,
+            "type": "circle"
+          }
+        ],
+        "points": [
+          {
+            "fixed": true,
+            "id": "origin",
+            "pos": [
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "fixed": false,
+            "id": "c1.center",
+            "pos": [
+              0.0,
+              0.0
+            ]
+          }
+        ]
+      },
+      "suppressed": false,
+      "type": "sketch"
+    },
+    {
+      "body_names": [
+        "Body1"
+      ],
+      "curves": [
+        "c1"
+      ],
+      "extent": {
+        "convention": "total_distance",
+        "direction": "positive",
+        "distance": "20 mm"
+      },
+      "id": 3,
+      "least_face_piece_order": true,
+      "name": "SurfaceExtrude1",
+      "param_names": [
+        "d3"
+      ],
+      "sketch": 2,
+      "suppressed": false,
+      "type": "surface_extrude"
+    },
+    {
+      "body": "Body1",
+      "face_names": [
+        "F3:side:c1"
+      ],
+      "faces": [
+        [
+          8.649945554782875,
+          -27.418597763153116,
+          9.009126759108199
+        ]
+      ],
+      "id": 5,
+      "least_face_piece_order": true,
+      "name": "SplitFace1",
+      "plain_face_names": true,
+      "plane": {
+        "name": "YZ",
+        "type": "origin"
+      },
+      "suppressed": false,
+      "type": "split_face"
+    },
+    {
+      "bodies": [
+        "Body1"
+      ],
+      "body_names": [
+        "Body1 (2)",
+        "Body1 (3)"
+      ],
+      "features": [],
+      "id": 6,
+      "least_face_piece_order": true,
+      "name": "CircularPattern1",
+      "param_names": [
+        "d4",
+        "d5"
+      ],
+      "pattern": {
+        "angle": "360 deg",
+        "axis": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "count": "3",
+        "origin": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "type": "circular"
+      },
+      "suppressed": false,
+      "type": "pattern"
+    },
+    {
+      "body_names": [
+        "Body2"
+      ],
+      "bulge": [
+        0.0,
+        0.0
+      ],
+      "continuity": [
+        "g3",
+        "g3"
+      ],
+      "from": {
+        "body": "Body1",
+        "edges": [
+          [
+            -12.5,
+            -20.0,
+            3.9968028886505635e-15
+          ]
+        ]
+      },
+      "id": 7,
+      "least_face_piece_order": true,
+      "name": "Blend1",
+      "suppressed": false,
+      "to": {
+        "body": "Body1 (3)",
+        "edges": [
+          [
+            -21.739925458104697,
+            2.34534455380258,
+            8.838834764831846
+          ],
+          [
+            -21.739925458104697,
+            2.3453445538025792,
+            -8.838834764831846
+          ]
+        ]
+      },
+      "type": "surface_blend"
+    },
+    {
+      "body_names": [
+        "Body3"
+      ],
+      "bulge": [
+        0.0,
+        0.0
+      ],
+      "continuity": [
+        "g3",
+        "g3"
+      ],
+      "from": {
+        "body": "Body1 (2)",
+        "edges": [
+          [
+            12.901090693272854,
+            17.65465544619743,
+            8.838834764831846
+          ],
+          [
+            12.901090693272856,
+            17.654655446197427,
+            -8.838834764831846
+          ]
+        ]
+      },
+      "id": 8,
+      "least_face_piece_order": true,
+      "name": "Blend2",
+      "suppressed": false,
+      "to": {
+        "body": "Body1 (3)",
+        "edges": [
+          [
+            -11.070508075688766,
+            20.825317547305488,
+            -2.0183105985193477e-15
+          ]
+        ]
+      },
+      "type": "surface_blend"
+    },
+    {
+      "body_names": [
+        "Body4"
+      ],
+      "bulge": [
+        0.0,
+        0.0
+      ],
+      "continuity": [
+        "g3",
+        "g3"
+      ],
+      "from": {
+        "body": "Body1",
+        "edges": [
+          [
+            8.838834764831844,
+            -20.0,
+            8.838834764831844
+          ],
+          [
+            8.838834764831843,
+            -20.0,
+            -8.838834764831846
+          ]
+        ]
+      },
+      "id": 9,
+      "least_face_piece_order": true,
+      "name": "Blend3",
+      "suppressed": false,
+      "to": {
+        "body": "Body1 (2)",
+        "edges": [
+          [
+            23.57050807568877,
+            -0.825317547305488,
+            3.9968028886505635e-15
+          ]
+        ]
+      },
+      "type": "surface_blend"
+    },
+    {
+      "body": "Body2",
+      "body_names": [
+        "Body5"
+      ],
+      "edges": [
+        [
+          -8.618122633040304,
+          -4.975675422100439,
+          12.377989477942124
+        ],
+        [
+          2.311484337269576e-12,
+          9.951350842974088,
+          12.377989478081295
+        ],
+        [
+          8.618122631491449,
+          -4.97567542120788,
+          12.377989478474792
+        ]
+      ],
+      "id": 10,
+      "name": "Patch1",
+      "profiles": {
+        "type": "all"
+      },
+      "suppressed": false,
+      "type": "patch"
+    },
+    {
+      "body": "Body2",
+      "body_names": [
+        "Body6"
+      ],
+      "edges": [
+        [
+          -8.618122634321761,
+          -4.975675422839618,
+          -12.377989475973708
+        ],
+        [
+          8.618122633344479,
+          -4.975675422264078,
+          -12.377989476959751
+        ],
+        [
+          -6.267818418857483e-12,
+          9.951350842276096,
+          -12.377989476952063
+        ]
+      ],
+      "id": 11,
+      "name": "Patch2",
+      "profiles": {
+        "type": "all"
+      },
+      "suppressed": false,
+      "type": "patch"
+    },
+    {
+      "bodies": [
+        "Body1",
+        "Body1 (2)",
+        "Body1 (3)",
+        "Body2",
+        "Body3",
+        "Body4",
+        "Body5",
+        "Body6"
+      ],
+      "id": 12,
+      "name": "Stitch1",
+      "param_names": [
+        "d6"
+      ],
+      "suppressed": false,
+      "tolerance": "0",
+      "type": "stitch"
+    },
+    {
+      "bodies": [
+        "Body1"
+      ],
+      "body_names": [
+        "Body7"
+      ],
+      "id": 13,
+      "name": "Thicken1",
+      "operation": "new_body",
+      "param_names": [
+        "d7"
+      ],
+      "suppressed": false,
+      "symmetric": false,
+      "thickness": "1 mm",
+      "type": "thicken"
+    }
+  ],
+  "format": "solidcraft/78",
+  "name": "Three branch sheet",
+  "next_id": 14,
+  "params": [
+    {
+      "expr": "25",
+      "model": true,
+      "name": "d2",
+      "unit": "mm"
+    }
+  ],
+  "units": "mm"
+}"#;
+        let mut s = Session::new(solidcraft_doc::Document::from_json(recipe).unwrap());
+        for thickness in ["1 mm", "2 mm"] {
+            run(
+                &mut s,
+                "timeline.redefine",
+                json!({
+                    "command": "surface.thicken", "feature": 13,
+                    "params": {
+                        "bodies": ["Body1"], "operation": "new",
+                        "symmetric": false, "thickness": thickness
+                    }
+                }),
+            );
+            let state = s.world_state().unwrap();
+            let thickened = state.body("Body7").expect("thicken must create its result body");
+            assert!(!thickened.body.is_surface(), "{thickness}: result must be a solid");
+        }
+    }
+
     fn volume(s: &Session, name: &str) -> f64 {
         let st = s.world_state().unwrap();
         solidcraft_kernel::measure(&st.body(name).unwrap().body).unwrap().volume
