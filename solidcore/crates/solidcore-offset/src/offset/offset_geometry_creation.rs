@@ -8256,6 +8256,9 @@ impl OffsetGeometryCreation {
         other_offset_edgeuse: Option<O>,
         mark: MarkType,
     ) -> Result<()> {
+        crate::profile::profile_scope!(k, "diag25671::extend_trim_edges");
+        #[cfg(feature = "profile")]
+        let timing_select_uv = crate::profile::Profiler::scope(&k.profiler, "diag25671::select_uv");
         // locals
         let mut uv_curve = brep
             .edgeuse_uv_trim_curve(edgeuse)?
@@ -8333,6 +8336,11 @@ impl OffsetGeometryCreation {
             other_mid = curve_of(brep, other)?.evaluate_point(k, orig_ivl.evaluate(0.5))?;
         } // end edgeuse is not lamina check
 
+        #[cfg(feature = "profile")]
+        let timing_extend_uv = crate::profile::Profiler::scope(&k.profiler, "diag25671::extend_uv");
+        #[cfg(feature = "profile")]
+        drop(timing_select_uv);
+
         // Create a greatly extended curve and trim it to the bounding box of the extended surface.
         let uv_bs = b_spline_of(brep, uv_curve)?
             .ok_or(dangling("UV trim curve is not a B-spline curve"))?;
@@ -8355,6 +8363,14 @@ impl OffsetGeometryCreation {
         // Clean up extended curve pUVCurveExtended
         let mut ext_ivl = uv_curve_extended.natural_interval();
         uv_curve_extended.remove_extra_knots(EFF_ZERO_SQRT / 100.0)?;
+
+        #[cfg(feature = "profile")]
+        let timing_lookup_surfaces = crate::profile::Profiler::scope(
+            &k.profiler,
+            "diag25671::lookup_surfaces",
+        );
+        #[cfg(feature = "profile")]
+        drop(timing_extend_uv);
 
         // locals for surface extension
         let mut ext_surf: Option<(O, Extent2d)> = None;
@@ -8403,6 +8419,14 @@ impl OffsetGeometryCreation {
                 }
             }
         }
+
+        #[cfg(feature = "profile")]
+        let timing_trim_uv_domain = crate::profile::Profiler::scope(
+            &k.profiler,
+            "diag25671::trim_uv_domain",
+        );
+        #[cfg(feature = "profile")]
+        drop(timing_lookup_surfaces);
 
         // Trim extended UVTrimCurve to pExtDomain
         let (ext_surf_h, ext_domain) = ext_surf.ok_or(dangling("no extended surface"))?;
@@ -8470,6 +8494,11 @@ impl OffsetGeometryCreation {
         // refresh sExtIvl to trimmed Ivl
         ext_ivl = uv_curve_extended.natural_interval();
 
+        #[cfg(feature = "profile")]
+        let timing_lift = crate::profile::Profiler::scope(&k.profiler, "diag25671::lift");
+        #[cfg(feature = "profile")]
+        drop(timing_trim_uv_domain);
+
         // Set pLiftedCurve = pUVCurveExtended projected through pExtSurf.
         // Match `uv_curve_extended`'s parameterisation so the lifted 3D curve and the UV trim
         // curve stay paired within tolerance at equal parameters (needed both when trimming at
@@ -8487,6 +8516,11 @@ impl OffsetGeometryCreation {
             )?
             .curve;
         let lifted_curve = lifted;
+
+        #[cfg(feature = "profile")]
+        let timing_second_uv = crate::profile::Profiler::scope(&k.profiler, "diag25671::second_uv");
+        #[cfg(feature = "profile")]
+        drop(timing_lift);
 
         // When the Edgeuse is not lamina - build the 2nd UVTrimCurve on the other Surface
         let mut uv_curve_extended_h: Option<O> = None;
@@ -8533,12 +8567,24 @@ impl OffsetGeometryCreation {
                 // Drop Lifted Curve onto other extended surface to make 2nd UVTrimCurve
                 // (the drop's trace gets the surface's cache, `smsurf_GetSurfaceCache`: the
                 // face's trimmed cache when a face owns the extended surface)
+                #[cfg(feature = "profile")]
+                let timing_drop_cache = crate::profile::Profiler::scope(
+                    &k.profiler,
+                    "diag25671::drop_cache",
+                );
                 let other_ext = surface_of(brep, other_ext_h)?.clone_for_evaluation()?;
                 let mut face_cache = if other_ext.face()?.is_some() {
                     Some(brep.prepare_surface_solve_cache(k, &other_ext, Some(other_ext_h))?)
                 } else {
                     None
                 };
+                #[cfg(feature = "profile")]
+                drop(timing_drop_cache);
+                #[cfg(feature = "profile")]
+                let timing_drop_solve = crate::profile::Profiler::scope(
+                    &k.profiler,
+                    "diag25671::drop_solve",
+                );
                 let dropped = other_ext.drop_and_trim_curve_in::<O, O>(
                     k,
                     face_cache.as_mut(),
@@ -8550,6 +8596,8 @@ impl OffsetGeometryCreation {
                     true,
                     None,
                 )?;
+                #[cfg(feature = "profile")]
+                drop(timing_drop_solve);
                 // Not upstream (WR-530, #402; the fork's tangency-labs/smlib@23c5b0a): the edge is
                 // lifted onto one face's new surface and dropped onto the other's. Faces offset
                 // alike stay tangent, so the drop lands on the edge; when only one of them got a
@@ -8665,6 +8713,11 @@ impl OffsetGeometryCreation {
             }
         } // end pOtherExtSurf existence check - working with a nonLamina edge (assumes manifold edge)
 
+        #[cfg(feature = "profile")]
+        let timing_trim_ends = crate::profile::Profiler::scope(&k.profiler, "diag25671::trim_ends");
+        #[cfg(feature = "profile")]
+        drop(timing_second_uv);
+
         // the extended UV curve as a handle when it was not swapped in above
         let uv_curve_extended_h = match uv_curve_extended_h {
             Some(h) => h,
@@ -8685,6 +8738,14 @@ impl OffsetGeometryCreation {
             other_uv_h,
             mark,
         )?;
+
+        #[cfg(feature = "profile")]
+        let timing_replace_geometry = crate::profile::Profiler::scope(
+            &k.profiler,
+            "diag25671::replace_geometry",
+        );
+        #[cfg(feature = "profile")]
+        drop(timing_trim_ends);
 
         // when TrimExtendedEdge() call worked
         let Some(TrimmedEdge {
@@ -8787,6 +8848,9 @@ impl OffsetGeometryCreation {
         for event in periodic_ends {
             executive.note_periodic_boundary_end(event)?;
         }
+
+        #[cfg(feature = "profile")]
+        drop(timing_replace_geometry);
 
         // all done
         Ok(())
