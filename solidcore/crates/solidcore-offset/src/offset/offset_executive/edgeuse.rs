@@ -1178,7 +1178,6 @@ impl OffsetBrep<Handle> for EdgeBrep<'_> {
     }
 
     fn edgeuse_is_tangent_sector(&mut self, k: &Kernel, u: Handle, tol_deg: f64) -> Result<bool> {
-        crate::profile::profile_scope!(k, "diag25671::edgeuse_is_tangent_sector");
         let (arena, u) = u.edgeuse()?;
         eu2::is_tangent_sector(k, self.brep_mut(arena), u, tol_deg, false, true)
     }
@@ -1740,7 +1739,6 @@ pub(super) fn build(
     marks: MarkSource<'_>,
     notifications: CapNotifications<'_>,
 ) -> Result<EdgeCap> {
-    crate::profile::profile_scope!(kernel, "diag25671::edge_cap_build");
     let mut backend = EdgeBrep {
         kernel,
         original,

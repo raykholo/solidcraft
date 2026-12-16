@@ -68,8 +68,6 @@ solidcore-failure = { path = "../solidcore-failure" }
 serde = { version = "1", features = ["derive"] }
 
 [features]
-# Temporary stage diagnosis for #25671; remove after the gate.
-default = ["profile"]
 # Each ops call's kernel profile (`session::profiled`): the kernel's profiler (solidcore's
 # `profile` feature), scoped per call. Off by default: without it ops has no profiling code.
 profile = ["solidcore/profile"]

@@ -157,7 +157,6 @@ pub(super) fn build(
     faceuse: FaceuseId,
     skip_self_intersection: bool,
 ) -> Result<(Option<Surface>, SsiData<Curve>)> {
-    crate::profile::profile_scope!(kernel, "diag25671::build");
     let mut backend = FaceBrep {
         original,
         surfaces: Vec::new(),

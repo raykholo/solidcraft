@@ -8256,7 +8256,6 @@ impl OffsetGeometryCreation {
         other_offset_edgeuse: Option<O>,
         mark: MarkType,
     ) -> Result<()> {
-        crate::profile::profile_scope!(k, "diag25671::extend_trim_edges");
         // locals
         let mut uv_curve = brep
             .edgeuse_uv_trim_curve(edgeuse)?
@@ -8898,7 +8897,6 @@ impl OffsetGeometryCreation {
         other_offset_edgeuse: Option<O>,
         mark: MarkType,
     ) -> Result<()> {
-        crate::profile::profile_scope!(k, "diag25671::mate_edges");
         // These can't be Null (the caller's arguments: `edgeuse_offset` mates no edge without
         // them, and the executive passes all four):
         let missing = || failed(OP_MATE, OffsetFailure::EdgeuseNotGiven);
@@ -9546,7 +9544,6 @@ impl OffsetGeometryCreation {
         offset_edgeuse: O,
         other_offset_edgeuse: O,
     ) -> Result<bool> {
-        crate::profile::profile_scope!(k, "diag25671::have_tangent_gaps");
         let edge = brep
             .edgeuse_edge(offset_edgeuse)?
             .ok_or(dangling("edge use without edge"))?;
@@ -9800,7 +9797,6 @@ impl OffsetGeometryCreation {
         other_offset_edgeuse: Option<O>,
         mark: MarkType,
     ) -> Result<EdgeuseOffset<O>> {
-        crate::profile::profile_scope!(k, "diag25671::edgeuse_offset");
         // init output
         let mut out = EdgeuseOffset {
             surface: None,

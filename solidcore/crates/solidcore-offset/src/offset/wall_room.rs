@@ -337,7 +337,6 @@ pub fn shell_wall_room(
     open: &[FaceId],
     wall: f64,
 ) -> Result<WallRoom> {
-    crate::profile::profile_scope!(k, "diag25671::wall_room");
     wall_room(k, b, open, wall, false, None, Margin::resolution)
 }
 

@@ -535,7 +535,6 @@ fn refuse_singular_or_folding_offset(
 ) -> Result<()> {
     use crate::geom::certificates::{proved_once, Proof, Rigor};
     use crate::query::face::key_of_face;
-    crate::profile::profile_scope!(kernel, "diag25671::refuse_singular_or_folding_offset");
     let distance = offset.offset_distance();
     let resolution = original.tolerance();
     let key = key_of_face(
@@ -564,10 +563,6 @@ fn prove_offset_neither_collapses_nor_folds(
     operation: &'static str,
 ) -> Result<()> {
     use crate::offset::construction::sheets::{check_reach, least_wall, singular_at, Regularity};
-    crate::profile::profile_scope!(
-        kernel,
-        "diag25671::prove_offset_neither_collapses_nor_folds"
-    );
     let Some(nurb) = crate::topology::brep::p3::with_nurb(kernel, offset.base_surface())? else {
         return Ok(());
     };
@@ -627,7 +622,6 @@ fn face_regularity(
     least: Option<f64>,
 ) -> Result<crate::offset::construction::sheets::Regularity> {
     use crate::offset::construction::sheets::{certify_regular_knowing, certify_regular_on};
-    crate::profile::profile_scope!(kernel, "diag25671::face_regularity");
     Ok(match TrimmedFace::of(kernel, original, face, uv_box)? {
         Some(region) => certify_regular_on(kernel, base, distance, Some(uv_box), &region, None)?,
         None => certify_regular_knowing(kernel, base, distance, Some(uv_box), least)?,
@@ -2103,7 +2097,6 @@ impl OffsetExecutive {
         options: SolidOffsetOptions,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Brep> {
-        crate::profile::profile_scope!(kernel, "diag25671::do_solid_offset");
         // cpp:411–418: dispatch must precede NER and the Boolean scope.
         if self.extend_convex_edges() {
             return self.do_extended_offset(kernel, original, notifications);
@@ -2279,7 +2272,6 @@ impl OffsetExecutive {
         original: Option<&mut Brep>,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<Brep> {
-        crate::profile::profile_scope!(kernel, "diag25671::do_extended_offset");
         let original = given(original, OP_EXTENDED, SM_ERR_NULL_POINTER)?;
         self.check_resolvable(OP_EXTENDED, original)?;
         // (not upstream, solidcraft#18301) a local operation's moved face whose loops touch
@@ -3391,7 +3383,6 @@ impl OffsetExecutive {
         original: &mut Brep,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
-        crate::profile::profile_scope!(kernel, "diag25671::eliminate_closed_bands");
         let unmoved = self.shell_faces().to_vec();
         let mut found: Vec<(FaceId, [FaceId; 2])> = Vec::new();
         for face in bp1::faces(original, None)? {
@@ -3644,7 +3635,6 @@ impl OffsetExecutive {
         extended: bool,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
-        crate::profile::profile_scope!(kernel, "diag25671::offset_face_prefix");
         // Not upstream (solidcraft#19904): a band the local operation's move closes
         // (`set_eliminated_bands`) gets no offset face: its neighbours are mated across it;
         // nor does (solidcraft#29963) a band of revolution an inset closes
@@ -4193,7 +4183,6 @@ impl OffsetExecutive {
         marked: &BTreeSet<EdgeuseId>,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
-        crate::profile::profile_scope!(kernel, "diag25671::mapped_edge_prefix");
         let mut stores = NotificationStores {
             records: &mut *notifications.records,
             attributes: &mut *notifications.attributes,
@@ -4218,7 +4207,6 @@ impl OffsetExecutive {
         mark_type: MarkType,
         notifications: &mut OffsetNotifications<'_>,
     ) -> Result<()> {
-        crate::profile::profile_scope!(kernel, "diag25671::extend_result_faces_prefix");
         let mut temporary = present(self.take_offset_brep(), OP_EXTENDED, NO_OFFSET)?;
         let status = (|| {
             let faces = bp1::faces(&temporary, None)?;
@@ -5129,7 +5117,6 @@ fn run_shell_offset(
     faces: &[FaceId],
     notifications: &mut OffsetNotifications<'_>,
 ) -> Result<Brep> {
-    crate::profile::profile_scope!(kernel, "diag25671::run_shell_offset");
     // Both a consumed protrusion and a chart seam crossed by an expanding bore
     // change the cavity's boundary, not the skin shell_difference subtracts from.
     let regularized = if options.offset.distance < 0.0
@@ -5187,7 +5174,6 @@ fn shell_difference(
     tolerance: f64,
     notifications: &mut OffsetNotifications<'_>,
 ) -> Result<Brep> {
-    crate::profile::profile_scope!(kernel, "diag25671::shell_difference");
     shell_difference_with(
         kernel,
         original,
