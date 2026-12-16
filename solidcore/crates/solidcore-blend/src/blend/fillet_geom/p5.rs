@@ -1108,6 +1108,10 @@ impl FilletBrep {
             };
             let curve = edge::curve(self.brep(), rail)?
                 .ok_or_else(|| broken_link(OP_INT_FILLET, RAIL_NO_CURVE))?;
+            eprintln!(
+                "TRACE25684 split-pair edge={e:?} ends={start:?}/{end:?} vertex={v:?} rail={rail:?} own={own:?} pair={g1:?}/{g2:?} near={point:?} tol={tol} supports1={:?} supports2={:?}",
+                fs1.edgeuses, fs2.edgeuses,
+            );
             // an empty search: the rail may not reach the opposite fillet surface
             let (_, crossing) = super::p4::rail_crossing_nearest(k, curve, opposite, *point, tol)?
                 .ok_or_else(|| {

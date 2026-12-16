@@ -249,6 +249,12 @@ pub(crate) fn rail_crossing_nearest(
     tol: f64,
 ) -> Result<Option<(f64, Point3)>> {
     let interval = rail.natural_interval();
+    eprintln!(
+        "TRACE25684 crossing begin near={near:?} tol={tol} interval={interval:?} domain={:?} ends={:?}/{:?} rail={rail:?} surface={surface:?}",
+        surface.natural_uv_domain_with_nurb(k)?,
+        rail.evaluate_point(k, interval.min()),
+        rail.evaluate_point(k, interval.max()),
+    );
     let solutions = surface.global_curve_intersect(
         k,
         [
@@ -260,12 +266,17 @@ pub(crate) fn rail_crossing_nearest(
         &interval,
         tol,
     )?;
+    eprintln!(
+        "TRACE25684 crossing solutions={}",
+        solutions.as_slice().len()
+    );
     let mut best = None;
     let mut best_dist = BIG_DOUBLE;
     for sol in solutions.as_slice() {
         let t = sol.start.param(0)?;
         let pnt = rail.evaluate_point(k, t)?;
         let dist = pnt.distance(near);
+        eprintln!("TRACE25684 crossing candidate t={t} point={pnt:?} distance={dist}");
         if dist < best_dist {
             best_dist = dist;
             best = Some((t, pnt));
