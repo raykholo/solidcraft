@@ -1,0 +1,16 @@
+{"sleep":3}
+{"method":"ui.home","params":{"open":false}}
+{"method":"engine.execute","params":{"command":"plugin.install","params":{"path":".lane/slider-example/package.zip","dry_run":true,"approve":{"command_groups":[],"folders":[]}}}}
+{"method":"engine.execute","params":{"command":"plugin.install","params":{"path":".lane/slider-example/package.zip","replace":true,"approve":{"command_groups":[],"folders":[]}}}}
+{"sleep":3}
+{"method":"ui.start","params":{"command":"plugin.edit","params":{"plugin":"plate-maker","entry":"plate","params":{"width":10,"count":0.1}}}}
+{"sleep":3}
+{"method":"ui.screenshot","params":{"path":"@SHOTS@/dialog.png"}}
+{"click_first":["dialog:length:Width","dialog:Width","plugin_dialog:field:width"]}
+{"sleep":0.2}
+{"method":"ui.key","params":{"key":"A","ctrl":true}}
+{"method":"ui.text","params":{"text":"12.5"}}
+{"method":"ui.key","params":{"key":"Enter"}}
+{"sleep":2}
+{"dump":"ui.inspect","to":"@SHOTS@/edited-state.json"}
+{"method":"ui.screenshot","params":{"path":"@SHOTS@/edited.png"}}
