@@ -315,6 +315,27 @@ fn draft_tilts_faces() {
     assert_eq!(with(h, &[face(face_at(&l, wall))]).len(), 1);
 }
 
+/// A square-section spring's outer cylindrical wall must move radially outwards (#11377).
+#[test]
+fn offset_outer_wall_of_square_section_spring() {
+    let xz = Plane { origin: Vec3::ZERO, x: Vec3::X, y: Vec3::Z };
+    let section = Region2 {
+        outer: Loop2::polygon(&[Vec2::new(9.0, -1.0), Vec2::new(11.0, -1.0), Vec2::new(11.0, 1.0), Vec2::new(9.0, 1.0)]),
+        holes: Vec::new(),
+    };
+    let spring = crate::sweep_helix(&xz, &section, Vec3::ZERO, Vec3::Z, 8.0, 1.0).unwrap();
+    // Halfway round the turn, the section centre is at z = pitch / 2.
+    let pick = Vec3::new(-11.0, 0.0, 4.0);
+    assert!(spring.face_within(pick, 1e-3).unwrap().is_some(), "outer wall selection");
+    let moved = crate::offset_faces(&spring, &[pick], 2.0).unwrap();
+    crate::validation::check_kept(&moved).unwrap();
+    // Integrating the 2 mm high radial section over one turn gives
+    // V = 2 * pi * (R^2 - r^2), independently of pitch. R grows from 11 to 13.
+    let want = 2.0 * std::f64::consts::PI * (13.0 * 13.0 - 9.0 * 9.0);
+    // Screw construction's 8e-4 mm surface bound over < 1000 mm² permits < 0.8 mm³.
+    assert!((volume(&moved) - want).abs() < 0.8, "volume {}, expected {want}", volume(&moved));
+}
+
 #[test]
 fn offset_moves_a_face() {
     let b = ell();
