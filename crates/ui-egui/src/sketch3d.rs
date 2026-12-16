@@ -647,7 +647,9 @@ pub fn click(app: &mut SolveApp, proj: &Proj, pos: Pos2) -> bool {
         crate::prefs::show_mm(app, p.y, 1),
         crate::prefs::show_mm(app, p.z, 1)
     ));
-    true
+    // Retain the point for movement, then let the shared click path select its scoped
+    // SketchPoint, just as it selects a planar point. Only the handles consume a click.
+    false
 }
 
 /// The selected drawn curve, for Delete.
