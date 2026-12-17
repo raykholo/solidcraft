@@ -2910,6 +2910,7 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
             if pass == 0
                 && area > 1e-9
                 && area < SLIVER_AREA
+                && hs.iter().any(|&h| edges.get(h / 2).is_some_and(|e| e.analytic))
                 && 2.0 * area / perimeter.max(1e-12) < SLIVER_WIDTH
                 && !lp.segs.iter().any(|s| curve_end_index.contains(s.start()))
             {
@@ -4688,6 +4689,49 @@ mod tests {
         let inside = profiles.iter().find(|p| !p.outer_curves.contains(&bulge)).unwrap();
         assert!(lens.area > 0.1 && lens.area < inside.area * 0.2, "{} of {}", lens.area, inside.area);
         assert!(lens.region.outer.joints().all(|(a, b)| a.end().dist(b.start()) < 1e-6), "{:?}", lens.region.outer.segs);
+    }
+
+    /// Two crossing control-point splines sharing both ends must not open the region
+    /// closed by the two lines, or a pick there selects the surrounding square (#31524).
+    #[test]
+    fn crossing_splines_keep_the_region_above_them() {
+        for scale in [1.0, 0.5, 0.1] {
+            for square in [false, true] {
+                let mut sk = Sketch::new();
+                let point = |x, y| Vec2::new(x * scale, y * scale);
+                if square {
+                    for (a, b) in [
+                        ((-40.0, -40.0), (40.0, -40.0)),
+                        ((40.0, -40.0), (40.0, 40.0)),
+                        ((40.0, 40.0), (-40.0, 40.0)),
+                        ((-40.0, 40.0), (-40.0, -40.0)),
+                    ] {
+                        sk.add_line(point(a.0, a.1), point(b.0, b.1), None, None, None).unwrap();
+                    }
+                }
+                for x in [8.0, 7.0] {
+                    let pts = [(0.0, 0.0), (x, 5.0), (14.0, 0.0), (20.0, 0.0)]
+                        .into_iter()
+                        .map(|(x, y)| sk.add_point(point(x, y), None).unwrap())
+                        .collect();
+                    sk.add_curve(CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None)
+                        .unwrap();
+                }
+                sk.add_line(point(20.0, 0.0), point(10.0, 30.0), None, None, None).unwrap();
+                sk.add_line(point(10.0, 30.0), point(0.0, 0.0), None, None, None).unwrap();
+                let profiles = find_profiles(&sk);
+                let picked: Vec<_> = profiles.iter().filter(|p| p.contains(point(10.0, 15.0))).collect();
+                assert_eq!(picked.len(), 1, "scale={scale}, square={square}: {profiles:?}");
+                // The triangle has area 300. Each cubic removes 25.5; their upper
+                // envelope removes at most their combined area (51), hence 249..274.5.
+                // This bound excludes selecting the 6400 mm² surrounding square.
+                let area = picked[0].area / (scale * scale);
+                assert!((249.0..275.0).contains(&area), "scale={scale}, square={square}: {area}, {profiles:?}");
+                if square {
+                    assert!(!picked[0].contains(point(30.0, 30.0)));
+                }
+            }
+        }
     }
 
     /// #20555: a region whose end runs along a spline split in two and a copy of it 0.0004 mm
