@@ -94,7 +94,9 @@ fn an_extrude_survives_a_notch_trimmed_into_its_outline() {
         &mut s,
         &[("sketch.line", json!({"points": [[10, 20], [10, 25], [20, 25], [20, 20]]})), ("sketch.trim", json!({"curve": "l3", "at": [15, 20]}))],
     );
-    assert_survives(&s, "E1", 8000.0 + 500.0 - HOLE, "using the profile that shares 4 of its 4 curves");
+    assert_eq!(result(&s, "E1"), (None, None));
+    assert_eq!(s.model.state().bodies.len(), 1);
+    assert!((volume(&s) - (8500.0 - HOLE)).abs() < 0.5);
 }
 
 /// Dimension edits still match exactly, with no warning; an outline replaced altogether matches

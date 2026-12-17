@@ -567,6 +567,17 @@ fn selection_indices_in(
                                 }
                                 continue;
                             }
+                            // All saved boundary sides still identify one region, even though a
+                            // neighbouring curve now closes part of it after a parameter change.
+                            if notes.is_some()
+                                && matches!(error, solidcraft_sketch::CurvePick::Missing)
+                                && let Some(index) = saved.and_then(|sided| sided_extension(ss, sided))
+                            {
+                                if !indices.contains(&index) {
+                                    indices.push(index);
+                                }
+                                continue;
+                            }
                             // A curve now cuts the region the saved sides name: its pieces, together.
                             let pieces = || {
                                 let want = saved?.iter().map(|sided| (sided.curve.as_str(), sided.side)).collect();
@@ -955,6 +966,20 @@ fn sided_twin(ss: &SolvedSketch, sided: &[SidedCurve]) -> Option<usize> {
         [index] => Some(*index),
         _ => None,
     }
+}
+
+/// A unique region retaining every saved boundary curve on its saved side. Extra
+/// neighbours can close the region; missing sides and competing regions are not guessed.
+fn sided_extension(ss: &SolvedSketch, sided: &[SidedCurve]) -> Option<usize> {
+    if sided.is_empty() || sided.len() > 512 || ss.profiles.len() > 10_000 {
+        return None;
+    }
+    let mut matches = ss.profiles.iter().enumerate().filter_map(|(index, profile)| {
+        let found = curve_sides(&ss.sketch, profile)?;
+        sided.iter().all(|saved| found.get(&saved.curve) == Some(&saved.side)).then_some(index)
+    });
+    let index = matches.next()?;
+    matches.next().is_none().then_some(index)
 }
 
 /// `sketch` with every curve but those `keep` names turned to construction: the regions those
@@ -1650,6 +1675,28 @@ mod tests {
         let report = solve(&mut sketch);
         let profiles = find_profiles(&sketch);
         SolvedSketch { feature: 1, name: "S".into(), plane: Plane::XY, sketch, report, profiles, profiles_3d: Vec::new(), ends: Default::default() }
+    }
+
+    #[test]
+    fn a_region_keeps_its_saved_sides_when_a_neighbour_closes_a_corner() {
+        let original = solved_square(&[("neighbour", [14., 8., 8., 14.])]);
+        let profile = &original.profiles[0];
+        let sides = curve_sides(&original.sketch, profile)
+            .unwrap()
+            .into_iter()
+            .map(|(curve, side)| SidedCurve { curve, side })
+            .collect();
+        let pick = ProfileSel::Curves { loops: vec![profile.outer_curves.clone()], sides: vec![sides] };
+        let changed = solved_square(&[("neighbour", [12., 4., 4., 12.])]);
+        // The neighbour cuts off a 4 by 4 right triangle: the picked region
+        // keeps all four sides and has area 100 - 4*4/2 = 92.
+        for sketch in [&changed, &original, &changed, &original] {
+            let (indices, notes) = profile_selection_indices_lenient(sketch, &pick).unwrap();
+            assert_eq!(indices.len(), 1);
+            assert!(notes.is_empty(), "{notes:?}");
+            let expected = if std::ptr::eq(sketch, &changed) { 92. } else { 100. };
+            assert!((sketch.profiles[indices[0]].region.area() - expected).abs() < 1e-9);
+        }
     }
 
     #[test]
