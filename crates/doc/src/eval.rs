@@ -4403,6 +4403,8 @@ fn fingerprint(doc: &Document, prev: u64, f: &Feature, vals: &BTreeMap<String, V
         // Saved embosses with no picked face predating their profiles meeting a body of another,
         // moved component where it is shown rebuild once.
         "emboss-tools-where-shown".hash(&mut h);
+        // Recheck flat support instead of replaying a cached overhanging block (#21420).
+        "emboss-flat-support-21420".hash(&mut h);
     }
     if matches!(f.kind, FeatureKind::SheetRecognize { .. }) {
         // Saved sheet-metal recognitions predating profile areas and centres summed about a

@@ -1008,6 +1008,35 @@ fn a_rib_ending_on_a_slanted_wall_fills_out_to_it() {
 }
 
 #[test]
+fn flat_emboss_without_a_target_face_refuses_profiles_over_the_round() {
+    for overhang in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "solid.box", json!({"length":40,"width":20,"height":20,"center":[0,0,10],"body_name":"D"}));
+        run(&mut s, "solid.cylinder", json!({"radius":10,"height":20,"base":[20,-10,10],"axis":"Y","operation":"join","targets":["D"]}));
+        run(&mut s, "sketch.create", json!({"plane":{"origin":[0,0,20],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Label"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0":[10,-4],"p1":[if overhang {25} else {18},4]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let before = volume(&mut s);
+        let saved = s.doc.to_json();
+        let result = s.execute("solid.emboss", &json!({"sketch":"Label","depth":1}));
+        if overhang {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("profile 1 of 1"), "{error}");
+            assert!(error.contains("not fitting"), "{error}");
+            assert!(error.contains("sketch down"), "{error}");
+            assert_eq!(s.doc.to_json(), saved);
+            assert!((volume(&mut s) - before).abs() < 1e-6);
+        } else {
+            result.unwrap();
+            // The 8 x 8 profile, raised 1 mm, adds exactly 64 cubic millimetres.
+            assert!((volume(&mut s) - before - 64.).abs() < 1e-4);
+            let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+            assert!((volume(&mut reopened) - before - 64.).abs() < 1e-4);
+        }
+    }
+}
+
+#[test]
 fn emboss_and_deboss_on_a_face() {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10}));

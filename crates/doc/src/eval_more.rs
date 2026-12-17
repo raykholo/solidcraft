@@ -74,6 +74,48 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 }
                 return Ok(());
             }
+            // A flat emboss must fit its supporting face just as a picked-face emboss does.
+            // Check in the tool frame, including bodies displayed in another placement.
+            let shown = targets_as_shown(st, f, &crate::plain(targets))?;
+            let mut flats = Vec::new();
+            for mb in &shown.bodies {
+                if mb.body.is_mesh() || (!targets.is_empty() && !targets.iter().any(|n| *n == mb.name)) {
+                    continue;
+                }
+                for face in 0..mb.body.face_count() {
+                    if mb.body.face_square_level(face, ss.plane.normal(), ss.plane.origin)?.is_some_and(|level| level.level.abs() <= level.tolerance) {
+                        flats.push((&mb.body, face));
+                    }
+                }
+            }
+            if !flats.is_empty() {
+                for (i, region) in regions.iter().enumerate() {
+                    let mut refusal = None;
+                    let mut fits = false;
+                    for (body, face) in &flats {
+                        match solidcraft_feature_plastic::emboss::emboss_project_pieces(
+                            body,
+                            *face,
+                            ss.plane.origin,
+                            &ss.plane,
+                            std::slice::from_ref(region),
+                            if *deboss { -d } else { d },
+                        ) {
+                            Ok(_) => {
+                                fits = true;
+                                break;
+                            }
+                            Err(e) => refusal = Some(e),
+                        }
+                    }
+                    if !fits
+                        && let Some(error) = refusal
+                    {
+                        return Err(DocError::Invalid(format!("profile {} of {}: {error}", i + 1, regions.len())));
+                    }
+                }
+            }
+            drop(shown);
             let (a, b) = if *deboss { (-d, 0.0) } else { (0.0, d) };
             let tools = kernel::extrude(&ss.plane, &regions, a, b)?;
             if st.bodies.is_empty() {
