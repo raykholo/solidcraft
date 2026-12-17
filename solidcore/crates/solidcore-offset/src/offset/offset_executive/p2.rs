@@ -1430,6 +1430,7 @@ fn collapses(
     displacement: Option<f64>,
 ) -> SolidError {
     let radius = collapsed_face_radius(kernel, original, face, distance, displacement);
+    eprintln!("ISSUE34111 collapse face={face:?} distance={distance} displacement={displacement:?} radius={radius}");
     Failure::new(
         OP_EXTENDED,
         OffsetFailure::Collapses {
@@ -3075,6 +3076,7 @@ impl OffsetExecutive {
             OP_EXTENDED,
             EDGE_NO_VERTEX,
         )?;
+        eprintln!("ISSUE34111 squeeze source={edgeuse:?} offset={offset_edgeuse:?} edge={offset_edge:?} v1={v1:?} v2={v2:?} gap={} bound={}", offset.vertex(v1)?.point.distance(offset.vertex(v2)?.point), 10.0 * offset.edge(offset_edge)?.tolerance);
         if v1 == v2
             || offset.vertex(v1)?.point.distance(offset.vertex(v2)?.point)
                 > 10.0 * offset.edge(offset_edge)?.tolerance
