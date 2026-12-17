@@ -248,15 +248,35 @@ pub(super) fn brep(
         use crate::intersect::point_class::PointClassType;
         use crate::topology::face::p3::{face_intersect_breps, FaceBreps, FaceIntersectOptions};
         let mut trial = b.clone_for_trial_keeping_definitions()?;
+        // Compute geometry boxes once, before intersections can grow the trial's
+        // tolerances. An unavailable or empty box rules nothing out.
+        let mut bounds = Vec::new();
+        for &f in &faces {
+            let tolerance = crate::topology::face::p2::tolerance(b, f)?;
+            let bbox = crate::query::face::p1::calculate_bounding_box(k, b, f, false)
+                .ok()
+                .filter(|bbox| !bbox.has_negative_volume());
+            bounds.push((f, tolerance, bbox));
+        }
         let options = FaceIntersectOptions {
             want_this_classes: true,
             want_other_classes: true,
             ..FaceIntersectOptions::default()
         };
-        for (i, &f) in faces.iter().enumerate() {
-            for &g in faces.iter().skip(i + 1) {
-                let tolerance = crate::topology::face::p2::tolerance(b, f)?
-                    .max(crate::topology::face::p2::tolerance(b, g)?);
+        for (i, (f, ftol, fbox)) in bounds.iter().enumerate() {
+            for (g, gtol, gbox) in bounds.iter().skip(i + 1) {
+                // Growing both boxes by their face tolerances is equivalent to
+                // testing separation against their sum. Touching boxes still
+                // take the exact SSI path.
+                if let (Some(a), Some(c)) = (fbox, gbox) {
+                    if a.are_disjoint(c, ftol + gtol) {
+                        continue;
+                    }
+                }
+                // Shared edges alone cannot exclude another crossing nearby,
+                // even when the box overlap lies inside the shared edge's box.
+                let (f, g) = (*f, *g);
+                let tolerance = ftol.max(*gtol);
                 let intersection = face_intersect_breps(
                     k,
                     FaceBreps::One(&mut trial),
