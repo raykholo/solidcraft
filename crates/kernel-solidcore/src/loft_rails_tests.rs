@@ -1320,3 +1320,52 @@ fn a_fuselage_of_one_curve_a_section_along_four_rails_does_not_crease() {
         assert!(crease < 1e-3, "{name}: the wall creases by {crease}°");
     }
 }
+
+/// Independently constructed periodic cubic sections, with opposite plane normals and
+/// different starts, guided by two rails extending beyond the last section (#27766).
+/// Each quarter has controls (r,0), (r,r/2), (r/2,r), (0,r).
+/// Green's theorem gives integral (x dy - y dx)/2 = 61 r²/80 per
+/// quarter, hence volume (61/20) r² h = 3050 mm³ for r=5, h=40.
+#[test]
+fn railed_loft_with_three_periodic_sections_builds_a_closed_body() {
+    let profile = |back: bool, start: usize| {
+        let r = 5.0;
+        let points = [Vec2::new(r, 0.0), Vec2::new(0.0, r), Vec2::new(-r, 0.0), Vec2::new(0.0, -r)];
+        let tangent = |p: Vec2| Vec2::new(-p.y, p.x);
+        let reflect = |p: Vec2| if back { Vec2::new(p.x, -p.y) } else { p };
+        let segs = (0..4)
+            .map(|i| {
+                let a = points[(i + start) % 4];
+                let b = points[(i + start + 1) % 4];
+                Seg2::Cubic {
+                    p0: reflect(a),
+                    p1: reflect(a + tangent(a) * 0.5),
+                    p2: reflect(b - tangent(b) * 0.5),
+                    p3: reflect(b),
+                }
+            })
+            .collect();
+        Loop2 { segs }
+    };
+    let sections = [
+        (at(0.0), profile(false, 0)),
+        (at(20.0), profile(false, 1)),
+        (Plane { origin: Vec3::new(0.0, 0.0, 40.0), x: Vec3::X, y: -Vec3::Y }, profile(true, 2)),
+    ];
+    let rails = [
+        vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 45.0)],
+        vec![Vec3::new(-5.0, 0.0, 0.0), Vec3::new(-5.0, 0.0, 45.0)],
+    ];
+    let joins: Vec<bool> = sections.iter().flat_map(|(_, l)| (0..l.segs.len()).map(|i| i > 0)).collect();
+    for joined in [false, true] {
+        let result = if joined {
+            crate::loft_with_rails_joined(&sections, &joins, &rails, RailFit::Scale)
+        } else {
+            loft_with_rails(&sections, &rails, RailFit::Scale)
+        };
+        let body = result.unwrap_or_else(|e| panic!("joined={joined}: {e}"));
+        let m = measure(&body).unwrap();
+        eprintln!("joined={joined}: faces={}, volume={}", body.face_count(), m.volume);
+        assert!(close(m.volume, 3050.0, 1e-5), "joined={joined}: {}", m.volume);
+    }
+}
