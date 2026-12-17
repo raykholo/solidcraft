@@ -1876,7 +1876,32 @@ pub(crate) fn absorb(before: &ModelState, after: &ModelState, f: &Feature, weigh
             continue;
         }
         match cut(sk, &was.body, &now.body, weigh, drawn) {
-            Ok((cut, built)) => {
+            Ok((mut cut, mut built)) => {
+                // A cut across an unfolded bend has walls outside every panel's trimmed
+                // outline. Keep the complete sketch curves in one panel chart so those
+                // bend walls have the same provenance as the cut's planar walls.
+                if sk.unfolded
+                    && let FeatureKind::Extrude { sketch, profiles, operation: crate::Operation::Cut, .. } = &f.kind
+                    && let Some(ss) = after.sketch(sketch.0)
+                {
+                    let regions = crate::eval::select_profiles(ss, profiles)?;
+                    let dev = sk.develop().map_err(|e| DocError::Invalid(e.to_string()))?;
+                    let frames = frames(sk, &dev)?;
+                    if let Some((panel, Some(frame))) = sk.sheet.panels.iter().zip(&frames).next() {
+                        let back = frame.inverse();
+                        let chart = |p: Vec2| {
+                            let q = back.point(ss.plane.to_world(p));
+                            Vec2::new(q.x, q.y)
+                        };
+                        for region in &regions {
+                            let mapped = crate::sheet_surface_convert::rigid_region(region, chart);
+                            for outline in std::iter::once(&mapped.outer).chain(&mapped.holes) {
+                                cut.name_hole(&panel.name, outline, f.id, ss, &regions, &chart);
+                            }
+                        }
+                        built = cut.build()?;
+                    }
+                }
                 let drilled_tip = matches!(
                     &f.kind,
                     FeatureKind::Hole { hole: crate::HoleKind::Drilled { .. } | crate::HoleKind::Counterbore { tip_angle: Some(_), .. }, .. }
