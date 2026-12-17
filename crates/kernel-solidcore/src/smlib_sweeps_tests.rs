@@ -1767,41 +1767,31 @@ fn a_sweep_with_whole_sides_makes_one_wall_over_the_spans_of_one_curve() {
     assert!(walls.iter().any(|w| w.len() == 3), "one wall named by the three spans: {walls:?}");
 }
 
-/// Diagnostic construction for #25994: one fit spline and a blunt trailing edge,
-/// with extra fit points a fixed distance from the tapering trailing edge.
+/// The same exact arch stored with differing span spacing in each section.
 #[test]
 fn airfoil_loft_with_differing_fit_point_spacing() {
     let sections: Vec<(Plane, Vec<Piece>)> = (0..3)
         .map(|k| {
-            let chord = 300.0 - 25.0 * f64::from(k);
-            let mut fractions: Vec<f64> = (0..40)
-                .map(|i| 0.5 * (1.0 + (PI * f64::from(i) / 39.0).det_cos()))
-                .collect();
-            fractions.push(1.0 - 40.0 / chord);
-            fractions.sort_by(|a, b| b.total_cmp(a));
-            let point = |x: f64, side: f64| {
-                let thickness = 0.6 * chord
-                    * (0.2969 * x.sqrt() - 0.1260 * x - 0.3516 * x * x
-                        + 0.2843 * x * x * x - 0.1036 * x * x * x * x)
-                    + 0.5 * x;
-                Vec2::new(chord * x, side * thickness)
+            // x=30t, y=20t(1-t): area = integral y dx = 100 mm².
+            // Differing cuts model the differing fit-point spacing without taking
+            // an expected volume from a numerical fit or from the loft's output.
+            let arch = Seg2::Cubic {
+                p0: Vec2::new(0.0, 0.0), p1: Vec2::new(10.0, 20.0 / 3.0),
+                p2: Vec2::new(20.0, 20.0 / 3.0), p3: Vec2::new(30.0, 0.0),
             };
-            let points: Vec<Vec2> = fractions.iter().map(|&x| point(x, 1.0))
-                .chain(fractions.iter().rev().skip(1).map(|&x| point(x, -1.0)))
-                .collect();
-            let mut segs = crate::loft_rails_tests::fit_cubics(&points, false);
-            segs.push(Seg2::Line { a: *points.last().unwrap(), b: points[0] });
+            let cut = 0.4 + f64::from(k) * 0.00001;
+            let (first, rest) = arch.split_at(cut);
+            let (second, third) = rest.split_at(0.5);
+            let segs = vec![first, second, third, Seg2::Line { a: Vec2::new(30.0, 0.0), b: Vec2::new(0.0, 0.0) }];
             let pieces = pieces_of(&region(Loop2 { segs }));
             let cubic: Vec<bool> = pieces.iter().map(|x| matches!(x.seg, Seg2::Cubic { .. })).collect();
-            let pieces = pieces.iter().enumerate().map(|(i, x)| Piece {
-                joins_previous: i > 0 && cubic[i] && cubic[i - 1], ..x.clone()
-            }).collect();
+            let pieces = pieces.iter().enumerate().map(|(i, x)| Piece { joins_previous: i > 0 && cubic[i] && cubic[i - 1], ..x.clone() }).collect();
             (Plane::XY.offset(60.0 * f64::from(k)), pieces)
         })
         .collect();
     let body = smlib_sweeps::loft_joined(&sections, 0, [Default::default(); 2], [Default::default(); 2], false).unwrap();
     assert!(body.validity().is_empty(), "{:?}", body.validity());
-    let measured = crate::measure(&body).unwrap();
-    eprintln!("airfoil: faces={}, volume={:.12}", body.face_count(), measured.volume);
-    assert!(measured.volume > 0.0);
+    // One arch wall, one closing wall, two caps; 100 mm² × 120 mm.
+    assert_eq!(body.face_count(), 4);
+    close(crate::measure(&body).unwrap().volume, 12000.0, 1e-6, "exact arch prism");
 }

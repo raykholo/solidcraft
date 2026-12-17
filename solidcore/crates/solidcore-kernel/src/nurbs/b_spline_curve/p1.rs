@@ -1186,7 +1186,8 @@ impl BSplineCurve {
                 return Err(work.stopped(OP_CONT));
             }
         }
-        let (knots, _) = self.knots(None)?;
+        let (knots, multiplicities) = self.knots(None)?;
+        let degree = self.degree()?;
         let knot_count = knots.len();
         if knot_count == 0 {
             return Err(invalid(OP_CONT, "no knots"));
@@ -1207,7 +1208,25 @@ impl BSplineCurve {
         // for every internal knot
         for (i, &knot_val) in knots.iter().enumerate().take(knot_count - 1).skip(1) {
             crate::curve::curve::p3::charge_query_work(k, Some(512), OP_CONT)?;
-            let c = evaluate_continuity(k, self, knot_val, true, self, knot_val, false, angle_tol)?;
+            let measured =
+                evaluate_continuity(k, self, knot_val, true, self, knot_val, false, angle_tol)?;
+            // A degree-p B-spline is C^(p-m) at a knot of multiplicity m,
+            // also for rational curves with positive weights. Numerical derivative
+            // comparisons at close knots must not discard this algebraic guarantee:
+            // doing so partitions a smooth loft into spurious faces.
+            let guaranteed = match degree
+                .saturating_sub(multiplicities.get(i).copied().unwrap_or(degree))
+            {
+                0 => ContinuityType::Discontinuous,
+                1 => ContinuityType::C1,
+                2 => ContinuityType::C1C2,
+                _ => ContinuityType::C1C2C3,
+            };
+            let c = if (measured as i32) < (guaranteed as i32) {
+                guaranteed
+            } else {
+                measured
+            };
             if let Some(slot) = continuities.get_mut(i) {
                 *slot = c;
             }
