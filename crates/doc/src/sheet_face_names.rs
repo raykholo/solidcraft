@@ -339,6 +339,7 @@ fn hole_at(sheet: &Sheet, dev: &Development, holes: &[HoleRecord], run: [Vec2; 3
         let start = drawn.as_ref().map_or(0.0, |g| starts_at(g, chart, small));
         found = Some((part, start));
     }
+    if found.is_none() { eprintln!("REFOLD33498 run={run:?} holes={holes:?} bound={small}"); }
     found
 }
 
