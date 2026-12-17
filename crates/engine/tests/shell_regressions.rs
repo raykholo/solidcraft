@@ -720,3 +720,19 @@ fn a_shell_over_a_cavity_saved_by_0_64_0_says_it_came_out_differently() {
     let rebuilt = volume(&opened);
     assert!(near(rebuilt, 9296.0), "{rebuilt}");
 }
+
+/// #29672: the closed shell must hollow the modelled M12 rod, keeping both
+/// its outside and a sealed cavity. No volume is taken from a measured run.
+#[test]
+fn a_modelled_m12_rod_shell_keeps_a_sealed_cavity() {
+    let mut s = crate::session();
+    run(&mut s, "solid.cylinder", json!({"radius": 6, "height": 14, "base": [0, 0, 0], "axis": "Z", "operation": "new", "body_name": "Part"}));
+    run(&mut s, "solid.thread", json!({"face": [0, -6, 7], "designation": "M12x1.75", "modeled": true}));
+    let solid = volume(&s);
+    run(&mut s, "solid.shell", json!({"faces": [], "thickness": 1.2, "body": "Part"}));
+    let st = s.model.state();
+    assert_eq!(st.bodies.len(), 1);
+    assert_eq!(st.bodies[0].body.shell_count(), 2, "outer skin and sealed cavity");
+    let hollow = volume(&s);
+    assert!(hollow > 0.0 && hollow < solid, "shell must remove material: {hollow} of {solid}");
+}
