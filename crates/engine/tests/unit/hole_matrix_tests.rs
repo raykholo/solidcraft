@@ -1540,3 +1540,31 @@ fn countersink_head_clearance_geometry_validation_edit_undo_and_roundtrip() {
     run(&mut ep, "edit.redo", json!({})).unwrap();
     assert!(close(v0 - measure(&mut ep).unwrap().0, blind_want(2.5), v0), "redo restores timeline.edit");
 }
+
+/// The counterbore leaves an annular band at the exit of the through hole (#32266).
+#[test]
+fn a_large_counterbore_preserves_a_thin_band_at_the_exit() {
+    for gap in [0.00002, 0.00003, 0.0001, 0.001, 0.01, 0.1] {
+        let mut s = crate::session();
+        run(
+            &mut s,
+            "solid.box",
+            json!({"length": 60000.0, "width": 40000.0, "height": 25000.0, "corner": [0.0, 0.0, 0.0], "operation": "new", "name": "A", "body_name": "A"}),
+        )
+        .unwrap();
+        run(
+            &mut s,
+            "solid.hole",
+            json!({"position": [30000.0, 20000.0, 25000.0], "direction": [0.0, 0.0, -1.0], "diameter": 10000.0, "targets": ["A"], "type": "counterbore", "cb_diameter": 16000.0, "cb_depth": 25000.0 - gap}),
+        )
+        .unwrap_or_else(|e| panic!("gap {gap}: {e}"));
+        assert_eq!(s.model.state().bodies.len(), 1, "gap {gap}: one body");
+        // Box minus the wide cylinder, plus the annulus left in the bottom gap.
+        // At the smallest gap the annulus is about 2450 mm³; 1 mm³ allows numerical
+        // integration error while detecting loss of even that shortest band.
+        let expected = 60000.0 * 40000.0 * 25000.0 - PI * 8000.0_f64.powi(2) * 25000.0
+            + PI * (8000.0_f64.powi(2) - 5000.0_f64.powi(2)) * gap;
+        let (actual, _) = measure(&mut s).unwrap();
+        assert!((actual - expected).abs() < 1.0, "gap {gap}: volume {actual}, expected {expected}");
+    }
+}
