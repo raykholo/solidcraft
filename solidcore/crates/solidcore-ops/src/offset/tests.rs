@@ -1921,6 +1921,39 @@ fn notched_frustum(at: f64, seam: f64) -> Body {
         .unwrap()
 }
 
+/// #32087: r(z) = 25 - 0.3z, less the radius-1.2 disk centred at
+/// (0, 10) above z = 40. Integrating the circle overlap to z = 50 + d
+/// gives the issue's independent volumes. Every move remains below closure at d = 4.
+#[test]
+fn a_notched_cones_top_moves_through_the_nearly_closed_mouth_band() {
+    all_fixes();
+    for (distance, want) in [
+        (3.9993, 52117.6154520),
+        (3.9994, 52117.6397815),
+        (3.9995, 52117.6641109),
+        (3.9999, 52117.7614269),
+        (3.99996, 52117.7760241),
+        (3.99997, 52117.7784569),
+    ] {
+        let cone = crate::make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
+        let notch = make_cylinder([0.0, 10.0, 40.0], 1.2, 10.0).unwrap();
+        let body = crate::boolean::boolean(cone, notch, crate::BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let o = order(&body);
+        let top = face(&body, &o, |bx| {
+            (bx.min().z - 50.0).abs() < 1e-8 && (bx.max().z - 50.0).abs() < 1e-8
+        });
+        let moved = offset_faces_with(&body, &o, &[top], distance, Contract::Closed);
+        let report = body.check(crate::CheckLevel::All).unwrap();
+        assert!(moved.is_ok(), "move {distance}: {moved:?}; body check: {}", report.text);
+        assert!(report.is_valid(), "move {distance}: {}", report.text);
+        assert!(body.is_manifold_solid().unwrap());
+        let got = volume(&body);
+        assert!((got - want).abs() < 1e-6, "move {distance}: volume {got}, expected {want}");
+    }
+}
+
 /// The notched frustum shelled 1 in, open at its top, is the same part wherever the notch is
 /// round the axis (stress corpus S0440, #18285). The notch's floor (z = 40) lies inside the
 /// frustum, which the notch breaks through from z = 46 up; the notch's wall is a band whose
