@@ -2461,3 +2461,26 @@ fn a_slot_down_a_base_flange_keeps_its_left_half() {
     run(&mut s, "sheet.flange", json!({"edges": [[0, 5, T]], "height": 5}));
     assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
 }
+
+/// An end-face cut removes a complete slice along the bend axis, including both
+/// planar legs and the bend. The remaining constant section is (40 - d) / 40
+/// of the original volume and must survive unfolding and refolding.
+#[test]
+fn an_end_face_extrude_cut_shortens_the_bend_and_both_legs() {
+    for distance in [5.0, 15.0] {
+        let mut s = session();
+        run(&mut s, "sheet.manage_rules", json!({"name": "R2", "thickness": 2, "bend_radius": 3, "k_factor": 0.4, "active": true}));
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 40]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"type": "base", "sketch": "Sketch1", "profiles": "all", "body_name": "Plate"}));
+        run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[60, 20, 0]], "height": 25, "angle": 90}));
+        let before = exact_volume(&s);
+        run(&mut s, "solid.extrude", json!({"face": [57, 0, 1], "distance": -distance, "operation": "cut"}));
+        let want = before * (40.0 - distance) / 40.0;
+        assert!((exact_volume(&s) - want).abs() < 1e-6 * want, "{} vs {want}", exact_volume(&s));
+        run(&mut s, "sheet.unfold", json!({}));
+        run(&mut s, "sheet.refold", json!({}));
+        assert!((exact_volume(&s) - want).abs() < 1e-6 * want, "refolded: {} vs {want}", exact_volume(&s));
+    }
+}
