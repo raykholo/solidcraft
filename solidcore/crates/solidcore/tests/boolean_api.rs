@@ -3584,3 +3584,49 @@ fn a_bore_recut_coaxially_at_its_own_radius_keeps_the_block() {
         "volume {got} vs {want}"
     );
 }
+
+/// #32094: the intersection keeps area * 0.00002, rather than collapsing the
+/// two parallel boundary planes into one. Exercise the release's fix preset.
+#[test]
+fn parallel_planes_keep_twice_tolerance_slab() {
+    let mut failures = Vec::new();
+    for (a, b, c, x, y, z) in [
+        (0.6, 0.4, 0.25, 0.0, 0.0, 0.0),
+        (60.0, 40.0, 25.0, 0.0, 0.0, 0.0),
+        (60.0, 40.0, 25.0, 100000.0, -200000.0, 50000.0),
+        (60000.0, 40000.0, 25000.0, 0.0, 0.0, 0.0),
+    ] {
+        let mut k = Kernel {
+            fixes: solidcraft_fixes::solidcraft_fixes(),
+            ..Kernel::default()
+        };
+        let block = api::create_box(&mut k, Point3::new(x, y, z), a, b, c).unwrap();
+        let tool = api::create_box(
+            &mut k,
+            Point3::new(x - a, y - b, z + c - 0.00002),
+            3.0 * a,
+            3.0 * b,
+            3.0 * c,
+        )
+        .unwrap();
+        let mut slab = match boolean_intersection(&mut k, block, tool) {
+            Ok(slab) => slab,
+            Err(error) => {
+                failures.push(format!("{a} x {b} x {c} at {x},{y},{z}: {error}"));
+                continue;
+            }
+        };
+        let want = a * b * 0.00002;
+        let volume = volume_of(&k, &mut slab);
+        // Far-coordinate subtraction rounds the represented thickness by up to
+        // one ulp of z+c (7.3e-12 here); 1e-5 relative also covers integration.
+        if !volume.is_finite() || (volume - want).abs() > want * 1e-5 {
+            failures.push(format!("{a} at {x},{y},{z}: volume {volume}, expected {want}"));
+        }
+        let check = check_brep(&mut k, &mut slab, CheckLevel::Level2).unwrap();
+        if !check.is_valid() {
+            failures.push(format!("{a} at {x},{y},{z}: {:?}", check.lines()));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
