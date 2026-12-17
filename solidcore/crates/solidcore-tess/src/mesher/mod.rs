@@ -1078,6 +1078,50 @@ pub(crate) fn prepare(
             )?;
         }
     }
+    // A straight spatial edge need not be straight in a face's parameters. Bound
+    // the lifted UV chords too, before either adjacent face consumes the shared nodes.
+    for (fi, face) in faces.iter().enumerate() {
+        let (Some(s), Some(map)) = (evals.get(fi), params.get(fi)) else { continue };
+        if why.get(fi).is_some_and(Option::is_some) {
+            continue;
+        }
+        for oe in face_edges(face) {
+            let Some(pc) = solidcore_convert::curve2(&oe.pcurve).evaluator() else { continue };
+            let Some(n) = nodes.get_mut(oe.edge as usize) else { continue };
+            for depth in 0..=24 {
+                let mut split = Vec::new();
+                let mut worst = 0.0_f64;
+                for (j, ts) in n.params.windows(2).enumerate() {
+                    let (Some(&a), Some(&c)) = (ts.first(), ts.get(1)) else { continue };
+                    let (Some(qa), Some(qc)) = (pc.eval(a), pc.eval(c)) else { continue };
+                    for f in [0.25, 0.5, 0.75] {
+                        let Some(q) = pc.eval(a + f * (c - a)) else { continue };
+                        let uv = map.to_eval([qa[0] + f * (qc[0] - qa[0]), qa[1] + f * (qc[1] - qa[1])]);
+                        let exact = map.to_eval(q);
+                        let (Some(on), Some(edge)) = (s.derivs(uv[0], uv[1]), s.derivs(exact[0], exact[1])) else { continue };
+                        let sag = crate::vec::k3(on).0.dist(crate::vec::k3(edge).0);
+                        worst = worst.max(sag);
+                        if sag > rules.tol {
+                            if let Ok(j) = u32::try_from(j) {
+                                split.push(j);
+                            }
+                            break;
+                        }
+                    }
+                }
+                split.sort_unstable();
+                split.dedup();
+                if split.is_empty() {
+                    break;
+                }
+                if depth == 24 || n.points.len() + split.len() > edges::MAX_EDGE_NODES {
+                    n.capped = Some((if depth == 24 { crate::EdgeCap::Depth } else { crate::EdgeCap::Nodes }, worst, worst / rules.tol));
+                    break;
+                }
+                edges::split_segments(b, oe.edge as usize, n, &split)?;
+            }
+        }
+    }
     let indexed: Vec<usize> = (0..faces.len()).collect();
     let face_boundary = |fi: usize, nodes: &[edges::Nodes]| {
         let (Some(face), Some(eval), Some(map)) = (faces.get(fi), evals.get(fi), params.get(fi))

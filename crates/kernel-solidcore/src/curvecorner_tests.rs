@@ -303,3 +303,30 @@ fn corner_blends_hold_at_any_scale() {
         }
     }
 }
+
+/// The cone/flat-wall notch from #30781. Both chamfers remove material from
+/// the block, whose top is z = 0: display vertices must stay below that plane
+/// to within the requested chord tolerance, including the extended chamfer face.
+#[test]
+fn chamfer_beside_cone_display_stays_below_top_edge() {
+    let block = crate::box_solid(Vec3::new(-14.0, -14.0, -12.0), Vec3::new(14.0, 14.0, 0.0)).unwrap();
+    let cone = crate::revolve_about_axis(
+        Vec3::new(18.0, 0.0, -20.0),
+        -Vec3::Z,
+        &[[0.0, 0.0], [23.358984, 0.0], [13.980762, 35.0], [0.0, 35.0]],
+    ).pop().unwrap();
+    let half = crate::box_solid(Vec3::new(-60.0, 0.0, -40.0), Vec3::new(60.0, 60.0, 20.0)).unwrap();
+    let notch = crate::boolean(&cone, &half, crate::BoolOp::Intersect).unwrap().unwrap();
+    let body = crate::boolean(&block, &notch, crate::BoolOp::Cut).unwrap().unwrap();
+    let body = crate::chamfer(&body, &[Vec3::new(-1.339746, 0.0, -5.0)], 1.0).unwrap();
+    let body = crate::chamfer(&body, &[Vec3::new(6.0, 0.0, 0.0)], 0.0075).unwrap();
+    for chord in [0.05, 0.01, 0.001] {
+        let mesh = body.mesh(&crate::MeshTolerance::chord(chord)).unwrap();
+        assert!(!mesh.triangles.is_empty());
+        for triangle in &mesh.triangles {
+            for p in mesh.tri(triangle).unwrap() {
+                assert!(p.z <= chord + 1e-6, "display above top: {} at chord {chord}", p.z);
+            }
+        }
+    }
+}
