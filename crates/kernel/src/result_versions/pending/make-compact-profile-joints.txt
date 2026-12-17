@@ -1,0 +1,1 @@
+make: sweep profiles remove redundant Bezier joint knots using the loft rounding certificate before extrusion or revolution

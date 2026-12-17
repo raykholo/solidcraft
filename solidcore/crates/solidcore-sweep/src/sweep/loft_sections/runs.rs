@@ -625,6 +625,7 @@ fn full(c: &Chain, breaks: &[f64]) -> Result<SectionCurve> {
 /// ellipse's quarters, a spline's spans) join with a continuous first derivative. After a joint
 /// with no speed on a side (a cusp halved) the next piece spans 1.
 ///
+/// Redundant joint knots are removed with the same rounding certificate as loft runs.
 /// A sweep profile's pieces in the profile's own form; a loft's runs are joined in homogeneous
 /// points, raised to one degree and freed of the knots they need not repeat ([`loft_runs`]).
 ///
@@ -638,6 +639,7 @@ pub fn joined_pieces(pieces: &[(usize, &[[f64; 4]])]) -> Result<WeightedCurve> {
     let mut degree = None;
     let mut points: Vec<[f64; 4]> = Vec::new();
     let mut knots = Vec::new();
+    let mut breaks = Vec::new();
     // The knot at the last joint, and the width of the span before it.
     let (mut at, mut span) = (0.0, 1.0);
     for &(d, ps) in pieces {
@@ -674,13 +676,31 @@ pub fn joined_pieces(pieces: &[(usize, &[[f64; 4]])]) -> Result<WeightedCurve> {
         };
         points.extend(ps.iter().skip(1).map(|q| [q[0], q[1], q[2], q[3] * scale]));
         knots.extend(std::iter::repeat_n(at, d));
+        breaks.push(at);
     }
     let degree = degree.ok_or_else(not_one)?;
     knots.extend(std::iter::repeat_n(at + span, degree + 1));
+    // Removal works on homogeneous points, whereas the profile API stores Cartesian
+    // points beside their weights. Keep the span parameters: edge trims use them too.
+    let c = simplified(
+        &SectionCurve {
+            degree,
+            knots,
+            points: points
+                .iter()
+                .map(|q| [q[0] * q[3], q[1] * q[3], q[2] * q[3], q[3]])
+                .collect(),
+        },
+        &breaks,
+    )?;
     Ok(WeightedCurve {
-        degree,
-        knots,
-        points,
+        degree: c.degree,
+        knots: c.knots,
+        points: c
+            .points
+            .iter()
+            .map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3], h[3]])
+            .collect(),
     })
 }
 
@@ -2124,9 +2144,13 @@ mod tests {
         let c = joined_pieces(&[(3, &a[..]), (3, &b[..])]).unwrap();
         assert_eq!(
             c.knots,
-            [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 3.0, 3.0, 3.0, 3.0]
+            [0.0, 0.0, 0.0, 0.0, 3.0, 3.0, 3.0, 3.0]
         );
-        assert_eq!(c.points, [a[0], a[1], a[2], a[3], b[1], b[2], b[3]]);
+        // The two spans are the same linear polynomial x = 3u.
+        assert_eq!(
+            c.points,
+            [0.0, 3.0, 6.0, 9.0].map(|x| [x, 0.0, 0.0, 1.0])
+        );
         // A cubic with a cusp at its middle, halved there: its halves meet with no speed, and
         // the second spans 1.
         let (l, r) = split(
@@ -2142,8 +2166,10 @@ mod tests {
         let c = joined_pieces(&[(3, &l[..]), (3, &r[..])]).unwrap();
         assert_eq!(
             c.knots,
-            [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0]
+            [0.0, 0.0, 0.0, 0.0, 2.0, 2.0, 2.0, 2.0]
         );
+        // Splitting one polynomial at its stationary point adds no required knot.
+        assert_eq!(c.points.len(), 4);
         // Not Béziers of one degree: refused.
         let line = [[3.0, 0.0, 0.0, 1.0], [9.0, 0.0, 0.0, 1.0]];
         for bad in [
@@ -2156,6 +2182,55 @@ mod tests {
                 joined_pieces(bad),
                 Err(SolidError::InvalidInput { .. })
             ));
+        }
+    }
+
+    /// The periodic cubic interpolant through the report's four fit points. Equal
+    /// chord lengths give derivatives (0,12), (15,0), (0,-12), (-15,0).
+    #[test]
+    fn a_closed_fit_profile_keeps_only_simple_joint_knots() {
+        let pieces = [
+            [[60., 0.], [60., 4.], [65., 8.], [70., 8.]],
+            [[70., 8.], [75., 8.], [80., 4.], [80., 0.]],
+            [[80., 0.], [80., -4.], [75., -8.], [70., -8.]],
+            [[70., -8.], [65., -8.], [60., -4.], [60., 0.]],
+        ]
+        .map(|p| p.map(|q| [q[0], q[1], 0., 1.]));
+        let given: Vec<_> = pieces.iter().map(|p| (3, p.as_slice())).collect();
+        let c = joined_pieces(&given).unwrap();
+        assert_eq!(c.points.len(), 7); // Extrusion therefore has a 7 by 2 net.
+        assert_eq!(c.knots, [0., 0., 0., 0., 1., 2., 3., 4., 4., 4., 4.]);
+        let section = SectionCurve {
+            degree: c.degree,
+            knots: c.knots,
+            points: c.points,
+        };
+        let again = simplified(&section, &[1., 2., 3.]).unwrap();
+        assert_eq!(again, section);
+    }
+
+    #[test]
+    fn a_rational_profiles_artificial_joint_is_removed() {
+        let original = [
+            [10., 0., 0., 1.],
+            [20., 4., 0., 2.],
+            [24., 8., 0., 2.],
+            [14., 0., 0., 1.],
+        ];
+        let (left, right) = split(&original, 0.5);
+        let cartesian = |span: Vec<H>| {
+            span.into_iter()
+                .map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3], h[3]])
+                .collect::<Vec<_>>()
+        };
+        let (left, right) = (cartesian(left), cartesian(right));
+        let c = joined_pieces(&[(3, &left), (3, &right)]).unwrap();
+        assert_eq!(c.points.len(), 4);
+        assert_eq!(c.knots, [0., 0., 0., 0., 2., 2., 2., 2.]);
+        for (q, h) in c.points.iter().zip(original) {
+            for (actual, expected) in q.iter().zip([h[0] / h[3], h[1] / h[3], h[2] / h[3], h[3]]) {
+                assert!((actual - expected).abs() < 1e-12);
+            }
         }
     }
 
