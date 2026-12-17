@@ -6,6 +6,8 @@ Give [this prompt](make-my-cat.md) to your own Claude. Include photos and a desc
 
 Check the file with `solidcat --check-coat my-cat.json`. Without the app, use `python3 scripts/check-coat.py my-cat.json` from this repository. Then choose **Preferences > Cat > Cat coat > From file…** and open it. You can change coats again whenever you want.
 
+Shipped coats: [Default](../coats/default.json), [Tabby](../coats/tabby.json), [Tuxedo](../coats/tuxedo.json), [Calico](../coats/calico.json), [Persian](../coats/persian.json), and [Scottish Fold](../coats/scottish-fold.json).
+
 These examples are starting points. The drawing keeps its shape and shading, so it may suggest your cat rather than reproduce every detail.
 
 ![Brown tabby](img/tabby.png)

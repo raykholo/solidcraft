@@ -225,7 +225,7 @@ def leg(svg, hip, foot, l1, l2, bend, w, far, paw_dir=1.0, reach=False):
     svg.dy = keep
 
 
-def paw(svg, foot, r, far=False, d=1.0, lift=0.0):
+def paw(svg, foot, r, far=False, d=1.0, lift=0.0, mask_region=None):
     """A mitten-shaped paw: flat sole, rounded top, two toe lines; d=1 points right."""
     x0, y0 = foot[0], foot[1] + 1.0
     pts = [(-0.85, 0.0), (-0.95, -0.55), (-0.45, -1.0), (0.35, -0.98), (1.05, -0.62), (1.25, -0.15), (1.0, 0.05), (0.0, 0.1)]
@@ -641,7 +641,7 @@ GAITS["stalk"] = Gait("stalk", 1.25, 84.0, 0.72, (0.0, 0.25, 0.5, 0.75), 27.0, 2
 
 
 # ---------- sit ----------
-def sit_cat(svg, tail_tip=(22.0, 95.0), tail_mid=0.0, ears=(0.0, 0.0), eyes="open", tilt=-8.0, hdx=0.0, hdy=0.0):
+def sit_cat(svg, tail_tip=(22.0, 95.0), tail_mid=0.0, ears=(0.0, 0.0), eyes="open", tilt=-8.0, hdx=0.0, hdy=0.0, tucked_paw=False):
     cx = 88
     # hind foot lying forward under the haunch, then the haunch
     svg.path(tube([(cx - 8, 99.5), (cx + 2, 100.4), (cx + 11, 100.8)], [9, 7.5, 6.5]), FUR_FAR)
@@ -650,7 +650,9 @@ def sit_cat(svg, tail_tip=(22.0, 95.0), tail_mid=0.0, ears=(0.0, 0.0), eyes="ope
     body(svg, [(cx - 7, 88), (cx + 1, 74), (cx + 7, 62)], [28, 25, 24])
     leg(svg, (cx + 11, 70), (cx + 15, 102), 17, 17, 1, 7.2, True)
     leg(svg, (cx + 6, 72), (cx + 7, 102), 17, 17, 1, 7.8, False)
-    paw(svg, (cx + 12, 101.0), 5.4)
+    # The lifted tail cuts this paw off in the first two flick frames.
+    # Its exposed tip must lean with the tail, including its drawn outline.
+    paw(svg, (cx + 12, 101.0), 5.4, mask_region=3 if tucked_paw else None)
     # tail round the front of the paws
     tx, ty = tail_tip
     tail(svg, (cx - 21, 96), [(cx - 22, 100), (cx - 6, 101.4), (cx + 12, 100.6 - tail_mid), (cx + tx, ty)], w=6.2)
@@ -675,7 +677,7 @@ def sit(svg, i):
     else:
         k = i - 9
         tip = [(24.0, 84.0), (20.0, 77.0), (25.0, 86.0)][k]
-        sit_cat(svg, tip, tail_mid=[1.5, 2.5, 1.0][k], ears=(0.0, 3.0), tilt=-8)
+        sit_cat(svg, tip, tail_mid=[1.5, 2.5, 1.0][k], ears=(0.0, 3.0), tilt=-8, tucked_paw=k in (0,1))
 
 
 # ---------- loaf ----------
@@ -831,7 +833,10 @@ def curl_cat(svg, c, br=0.0, tw=0.0):
         st.append(f'<path d="M{x:.2f},{cy-ry-1:.2f} Q{x+3:.2f},{cy-ry*0.5:.2f} {x+1:.2f},{cy:.2f}" stroke="{STRIPE}" stroke-width="2.6" fill="none" stroke-linecap="round"/>')
     inner.group(st, f'clip-path="url(#{cid})"')
     inner.path(d, "none")
+    # The rear paw is tucked beneath the tail and follows it when the cat leans.
+    inner.body.append('<g data-region="3">' if c == 1 else '<g>')
     inner.path(path_from(ellipse_pts(cx - 24, cy + ry * 0.8, 6.0, 2.8)), WHITE)
+    inner.body.append('</g>')
     svg.defs += inner.defs
     svg.body.append(f"<g {g}>" + "".join(inner.body) + "</g>")
     # head: lifts at c = 0, tucked down onto the forepaws at c = 1
@@ -840,7 +845,10 @@ def curl_cat(svg, c, br=0.0, tw=0.0):
     inner2 = Svg()
     inner2.n = svg.n + 900
     paws = path_from(ellipse_pts(cx + 29, cy + ry * 0.78, 8.2, 3.4))
+    # The forepaw stays with the chin resting on it, including the whisker ink.
+    svg.body.append('<g data-region="0">' if c == 1 else '<g>')
     svg.path(paws, WHITE)
+    svg.body.append('</g>')
     # tail: along the ground and round the front of the paws, its tip tucked under the chin. It is
     # drawn before the head, so the face (closed eyes, nose) always shows above it.
     wrap = [(cx - 31, cy + 5.0), (cx - 20, cy + ry * 0.8 - 3.5), (cx + 4, cy + ry * 0.8 - 3.2), (cx + 26, cy + ry * 0.8 - 3.6)]
@@ -1592,7 +1600,7 @@ def frame_list():
 
 
 # ---------- where the heads are ----------
-def head_anchors():
+def head_anchors(fold=False):
     """Per cell (cell px x, cell px y, degrees clockwise, scale relative to the drawn rig, eye state) of the
     head, or None: composed from the transforms of the drawing itself, so it follows every pose."""
     import re
@@ -1642,6 +1650,14 @@ def head_anchors():
             out.append(None)
             continue
         m, (cx, cy, k, eyes) = got
+        if fold:
+            x = m[0] * cx + m[2] * cy + m[4]
+            y = m[1] * cx + m[3] * cy + m[5]
+            ang = math.degrees(math.atan2(m[1], m[0]))
+            if m[0] * m[3] - m[1] * m[2] < 0:
+                ang += 180
+            out.append((x, y, ang, math.hypot(m[0], m[1]) * k, int(eyes)))
+            continue
         # the skull centre sits a little forward of the house head's
         x = m[0] * (cx + 1.5 * k) + m[2] * (cy + 0.5 * k) + m[4]
         y = m[1] * (cx + 1.5 * k) + m[3] * (cy + 0.5 * k) + m[5]

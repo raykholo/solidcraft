@@ -1,5 +1,7 @@
 # sc-cat: the SolidCat cat plugin
 
+![Default, tabby, tuxedo, calico, Persian, and Scottish Fold coats at default chonk](docs/img/coats.png)
+
 A ginger cat that roams around the SolidCraft window while you work.
 
 ![SolidCat sees the pointer resting nearby, crouches, wiggles, and pounces](media/pounce.gif)
@@ -62,10 +64,15 @@ In SolidCat, open **Preferences > Cat**. Use the chonk slider to go from lean
 (0) through the original shape (0.3) to maximum chonk (1). Choose a preset in
 **Cat coat**, or choose **From file…** for [your own coat](docs/your-own-cat.md).
 
+Shipped coats: [Default](coats/default.json), [Tabby](coats/tabby.json), [Tuxedo](coats/tuxedo.json), [Calico](coats/calico.json), [Persian](coats/persian.json), and [Scottish Fold](coats/scottish-fold.json).
+
 ![Lean, original, and maximum chonk](docs/img/chonk.png)
 
 See it moving: [lean](media/chonk-lean.gif), [original](media/chonk-default.gif),
 and [maximum chonk](media/chonk-max.gif).
+
+See [Chonk and warp pieces](docs/chonk.md) for the warp, leg layering, outline
+ownership, and regression measurements.
 
 | Persian: long fur and a fluffy tail | Scottish Fold: folded ears |
 |---|---|
@@ -89,6 +96,11 @@ ImageMagick). The walk, trot, and stalk are computed from limb movement rather t
 a paw on the ground never slides. `art/GAIT.md` describes the gaits and cites the public-domain
 reference photographs we checked them against. The shader (`src/pointer-cat.wgsl`, with its parts
 in `src/cat-*.wgsl`) runs the cat's behavior and picks each frame.
+
+Two design studies came before their cells and stay as reference. `art/hole-study/` finds a round hole in the model
+from a depth texture alone (`synth_depth.py` makes a test depth image, `hole.py` finds the hole, `found.py` marks it),
+the groundwork for the peer, duck, tail-up, and peek cells. `art/treat-study/` composites the treat and bowl cells on
+an app screenshot (set `CANVAS` to one) and mocks up a cat group in the ribbon. Neither runs in the build.
 
 The SolidCat app bundles this same package, built by `build.sh` from this source, as a built-in plugin: one
 cat, the same one whether you install it in SolidCraft or open SolidCat.
