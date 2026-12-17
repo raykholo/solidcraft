@@ -1,0 +1,1 @@
+blend: fillets and chamfers ending on a circular side that turns back use a blend-local analytic continuation beyond the shared quarter-open-turn cap (#33590)
