@@ -1583,7 +1583,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
     }
 
     /// The shipped cat only ever places what the host accepts ([`shader::validate_sprites`]): with the
-    /// yarn ball out, whether or not the pointer is on it or drags it. A frame with both the
+    /// yarn ball out, wherever the pointer is, even dragging it. A frame with both the
     /// cat and the ball as click targets once turned the whole overlay off.
     #[cfg(feature = "solidcat")]
     #[test]
