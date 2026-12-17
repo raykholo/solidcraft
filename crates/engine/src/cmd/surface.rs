@@ -1609,6 +1609,38 @@ mod tests {
     fn run(s: &mut Session, c: &str, p: Value) -> Value {
         s.execute(c, &p).unwrap_or_else(|e| panic!("{c}: {e}"))
     }
+    /// Independent diagnostic for #30078: isolate G3 blend seams from curvature.
+    /// All three sheets lie in XY. The stitched rectangle is 18 by 17, so
+    /// thickening it by t must give a closed prism of volume 306*t mm³.
+    /// These dimensions and names are invented, with no saved design data.
+    #[test]
+    fn g3_stitched_sheet_thickens_to_derived_prism() {
+        for thickness in [1.5, 3.0] {
+            let mut s = Session::default();
+            for (name, y0, y1) in [("Lower", -9, -4), ("Upper", 3, 8)] {
+                run(&mut s, "sketch.create", json!({"plane": "XY", "name": name}));
+                run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-7, y0], "p1": [11, y1]}));
+                run(&mut s, "sketch.finish", json!({}));
+                run(&mut s, "surface.patch", json!({"sketch": name, "body_name": name}));
+            }
+            run(
+                &mut s,
+                "surface.blend",
+                json!({
+                    "from": {"body": "Lower", "edges": [[2, -4, 0]]},
+                    "to": {"body": "Upper", "edges": [[2, 3, 0]]},
+                    "continuity": ["g3", "g3"], "body_name": "Connector"
+                }),
+            );
+            run(&mut s, "surface.stitch", json!({"bodies": ["Lower", "Connector", "Upper"], "body_name": "Joined"}));
+            run(&mut s, "surface.thicken", json!({"bodies": ["Joined"], "thickness": thickness, "body_name": "Prism"}));
+            let state = s.world_state().unwrap();
+            assert!(!state.body("Prism").unwrap().body.is_surface());
+            let got = volume(&s, "Prism");
+            assert!((got - 306.0 * thickness).abs() < 1e-6, "{thickness}: {got}");
+        }
+    }
+
     fn volume(s: &Session, name: &str) -> f64 {
         let st = s.world_state().unwrap();
         solidcraft_kernel::measure(&st.body(name).unwrap().body).unwrap().volume
