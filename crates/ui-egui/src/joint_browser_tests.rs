@@ -1829,3 +1829,43 @@ fn delete_after_picking_a_joint_leaves_the_note_that_was_selected() {
     crate::model_notes::select(&mut h.app, Some(note));
     assert!(h.app.tree.picked_timeline_groups.is_empty());
 }
+
+/// A front dimension follows its component's placement, including the plane used for dragging.
+#[test]
+fn a_component_annotation_dimension_draws_at_its_placed_edges() {
+    use cad_values::{Vec2, Vec3};
+    use solidcraft_engine::geom::prelude::*;
+
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    let component = h.app.run("component.create", json!({"name": "Frame"})).unwrap()["component"].as_u64().unwrap();
+    h.app.run("solid.box", json!({"length": 2050, "width": 30, "height": 30, "body_name": "Rail"})).unwrap();
+    let plane = h.app.run("annotation.plane.add", json!({"component": component, "on": {"view": "front"}})).unwrap()["plane"].as_u64().unwrap();
+    h.app.run("sketch.dimension", json!({"sketch": plane, "entities": [{"body": "Rail", "edge": [1025, 0, 30]}], "text_at": [1025, -100]})).unwrap();
+    let occurrence = h.app.session.doc.occurrence_of(component).unwrap().id;
+    h.app.run("component.activate", json!({"component": 0})).unwrap();
+    h.app.run("occurrence.move", json!({"occurrence": occurrence, "translate": [60, 0, 190], "capture": false})).unwrap();
+    h.call("ui.view", json!({"view": "front"}));
+    h.settle();
+    h.frames(3);
+
+    let frame = crate::model_annotations::plane_of(&h.app, plane).unwrap();
+    // The rail's upper edge is at local z=30, hence front-plane v=-30.
+    assert_eq!(frame.to_world(Vec2::new(0.0, -30.0)), Vec3::new(60.0, 0.0, 220.0));
+    assert_eq!(frame.to_world(Vec2::new(2050.0, -30.0)), Vec3::new(2110.0, 0.0, 220.0));
+    let sketch = &h.app.session.doc.annotations.planes[0].sketch;
+    let dimension = sketch.constraints.iter().find(|c| c.kind.is_dimension()).unwrap();
+    assert!(dimension.driven);
+    assert_eq!(dimension.kind.value(), Some(2050.0));
+
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+    let cam = h.app.cam;
+    let proj = crate::viewport::Proj { cam, vp: cam.view_proj(4.0 / 3.0, 100.0), rect, bounds: None };
+    let ctx = crate::fonts::test_context();
+    let mut drawn = Vec::new();
+    let _ = ctx.run_ui(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ui| {
+        crate::model_annotations::draw_dims(&h.app, ui.painter(), &proj, &mut drawn);
+    });
+    let dim = drawn.iter().find(|d| d.sketch == plane).expect("the component dimension is drawn");
+    assert_eq!(dim.on_plane.as_ref().unwrap().0.origin, frame.origin);
+}

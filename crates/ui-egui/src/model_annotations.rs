@@ -137,7 +137,7 @@ fn worked(app: &SolveApp) -> Arc<Worked> {
     let mut all = Vec::new();
     let mut planes = Vec::new();
     for plane in &doc.annotations.planes {
-        let found = doc.annotation_plane_frame(&vals, &state, plane).ok();
+        let found = doc.annotation_plane_world_frame(&vals, &state, plane).ok();
         if let Some(frame) = &found {
             LAST_PLANE.with(|c| c.borrow_mut().insert((app.session.uid, plane.id), *frame));
         }

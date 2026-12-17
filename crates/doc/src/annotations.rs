@@ -407,7 +407,7 @@ impl Document {
         }
     }
 
-    /// Annotation plane `plane`'s plane now, in the design's frame: what it lies on, resolved
+    /// Annotation plane `plane`'s plane now, in its measurement frame: what it lies on, resolved
     /// against `st` (the model after the timeline), and a face plane at its last found place
     /// moved `offset_mm` along its normal.
     pub fn annotation_plane_frame(
@@ -419,6 +419,22 @@ impl Document {
         match &plane.on {
             PlaneSource::Plane { plane: at } => self.resolve_plane_in(vals, at, 0, plane.component, Some(st)),
             PlaneSource::Face { plane: at, offset_mm, .. } => Ok(at.offset(*offset_mm)),
+        }
+    }
+
+    /// The annotation plane in the displayed design frame. View and construction planes are
+    /// resolved in their owning component; face planes already come from model-space picks.
+    /// Keep the measurement frame separate so projecting links does not apply placement twice.
+    pub fn annotation_plane_world_frame(
+        &self,
+        vals: &BTreeMap<String, crate::expr::Value>,
+        st: &crate::ModelState,
+        plane: &AnnotationPlane,
+    ) -> Result<Plane> {
+        let frame = self.annotation_plane_frame(vals, st, plane)?;
+        match &plane.on {
+            PlaneSource::Plane { .. } => crate::eval::placed_plane(&self.component_transform(plane.component), &frame),
+            PlaneSource::Face { .. } => Ok(frame),
         }
     }
 
