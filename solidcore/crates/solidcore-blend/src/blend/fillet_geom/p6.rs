@@ -299,6 +299,29 @@ fn has_planar_side_supports(target: &Brep, edge_id: EdgeId) -> Result<bool> {
     Ok(true)
 }
 
+/// A roll-over may cross a face trim, but must stay on the bounded side itself.
+fn line_segment_contains(
+    k: &Kernel,
+    curve: &Curve,
+    start: Point3,
+    end: Point3,
+    tol: f64,
+) -> Result<bool> {
+    let ivl = curve.natural_interval();
+    let a = curve.evaluate_point(k, ivl.min())?;
+    let b = curve.evaluate_point(k, ivl.max())?;
+    let d = b - a;
+    let len2 = d.dot(d);
+    if !len2.is_finite() || len2 <= tol * tol {
+        return Ok(false);
+    }
+    let reach = tol / len2.sqrt();
+    Ok([start, end].into_iter().all(|p| {
+        let t = (p - a).dot(d) / len2;
+        t.is_finite() && t >= -reach && t <= 1.0 + reach
+    }))
+}
+
 /// Not the fork's: the segment from `start` to `end` when `curve`
 /// (the side edge's) is a line, both points lie on its line within the edge's tolerance,
 /// and the segment continues past its trim. A segment spanning the trim is continued
@@ -1296,7 +1319,15 @@ impl FilletBrep {
         // A roll-over does not invalidate a plane-plane side's exact continuation.
         // Keep the same pseudo edge: the End and the retained support must consume
         // opposite uses of this boundary, rather than a separate closing connector.
-        let continue_line = !roll_over || has_planar_side_supports(target, orig_edge)?;
+        let continue_line = !roll_over
+            || (has_planar_side_supports(target, orig_edge)?
+                && line_segment_contains(
+                    k,
+                    orig_curve,
+                    self.vertex_point(start_fv)?,
+                    self.vertex_point(end_fv)?,
+                    edge::tolerance(target, orig_edge)?,
+                )?);
         self.finish_edge_on_edge(k, e, target, new_3d_curve, joined, continue_line)
     }
 
@@ -3756,8 +3787,14 @@ mod tests {
         let b = curve.evaluate_point(&k, interval.max()).unwrap();
         // One endpoint is inside the trim, the other is beyond it. Bounded
         // dropping would shorten this boundary, leaving the End loop open.
-        let start = a + (b - a) * 0.5;
-        let end = a + (b - a) * 1.5;
+        edge::set_interval(
+            &mut target,
+            original,
+            &Extent1d::from_min_max(interval.min(), (interval.min() + interval.max()) * 0.5),
+        )
+        .unwrap();
+        let start = a + (b - a) * 0.25;
+        let end = a + (b - a) * 0.75;
         let mut pseudo = FilletBrep::new();
         let vs = vertex(&mut pseudo, &k, start);
         let ve = vertex(&mut pseudo, &k, end);
