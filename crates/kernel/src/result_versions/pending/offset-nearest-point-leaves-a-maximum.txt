@@ -1,0 +1,1 @@
+offset: Midsurface's wall searches continue from a maximum or saddle of the face distance to a nearer point, including the near cylinder seam point, so saved wall pairings and thicknesses rebuild (#30531)
