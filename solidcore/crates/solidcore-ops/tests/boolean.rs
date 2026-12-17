@@ -15174,3 +15174,43 @@ fn a_wedge_a_hair_steep_is_cut_or_empty_never_refused() {
         }
     }
 }
+
+/// #31834: shallow curved intersections must keep their material regions.
+/// The lens volume is the sum of its two spherical caps; the cone intersection is
+/// the spherical sector (cos half-angle = 4/5) less the cap below the base.
+#[test]
+fn issue_31834_shallow_curved_intersections_keep_material() {
+    all_fixes();
+    let cases = [
+        (
+            "sphere lens",
+            make_sphere([0.0; 3], 10_000.0).unwrap(),
+            make_sphere([15_999.999_98, 0.0, 0.0], 6_000.0).unwrap(),
+            PI * (1_799_999_996_800_000_001.0 / 1_199_999_998_500_000_000_000_000.0),
+        ),
+        (
+            "far cone and sphere",
+            make_cone([100_000.0, -200_000.0, 50_000.0], 30.0, 0.0, 40.0).unwrap(),
+            make_sphere([100_000.0, -200_000.0, 50_040.0], 40.00002).unwrap(),
+            PI * (2_000_002_999_997_749_999.0 / 234_375_000_000_000.0),
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (label, a, b, expected) in cases {
+        match boolean(a, b, BooleanOp::Intersect) {
+            Ok(Some(result)) => {
+                assert_eq!(result.solid_count().unwrap(), 1, "{label}");
+                assert!(result.is_manifold_solid().unwrap(), "{label}");
+                let actual = result.volume(1e-10).unwrap();
+                // Relative accuracy: do not let the tiny lens pass as zero volume.
+                assert!(
+                    (actual - expected).abs() <= expected * 1e-4,
+                    "{label}: volume {actual}, expected {expected}"
+                );
+            }
+            Ok(None) => failures.push(format!("{label}: empty intersection")),
+            Err(error) => failures.push(format!("{label}: {error:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
