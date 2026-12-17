@@ -659,19 +659,40 @@ fn issue_34135_shell_thin_chamfer_far_from_origin() {
                     let report = body.check(CheckLevel::All).unwrap();
                     if report.is_valid() {
                         let [got_faces, _, _] = body.counts().unwrap();
-                        let d1_in = 0.5 * (6.0 * s - t);
-                        let face_ok = if t >= 6.0 * s {
-                            got_faces == 6
-                        } else if d1_in > 2e-5 * s.max(1.0) {
-                            got_faces == 7
-                        } else {
-                            got_faces == 6 || got_faces == 7
-                        };
-                        if !face_ok {
-                            failures.push(format!("{label} t={t}: unexpected faces={got_faces}"));
+                        if got_faces != 7 {
+                            failures.push(format!("{label} t={t}: expected 7 faces, got {got_faces}"));
                         }
-                        let got = body.volume(1e-7).unwrap();
-                        if !got.is_finite() || (got - want).abs() > 1e-6 * want {
+                        // Both the outer chamfer and the surviving inner band are cones
+                        // with |tan(half_angle)| = d1 / d2. One cone alone is insufficient.
+                        let half_angle = (d1 / d2).atan();
+                        let (record, _) = body.to_record().unwrap();
+                        let cones = record
+                            .faces
+                            .iter()
+                            .filter(|face| {
+                                matches!(
+                                    &face.surface,
+                                    Surface::Cone { half_angle: angle, .. }
+                                        if (angle.abs() - half_angle).abs() < 64.0 * f64::EPSILON
+                                )
+                            })
+                            .count();
+                        if cones != 2 {
+                            failures.push(format!(
+                                "{label} t={t}: expected outer and inner cones at {half_angle}, got {cones}"
+                            ));
+                        }
+                        // Replacing the inner frustum by a cylinder adds this volume
+                        // to the cavity: pi * dz * (r_in * dr - dr^2 / 3).
+                        let dr = 0.5 * (6.0 * s - t);
+                        let dz = dr * d2 / d1;
+                        let band_loss = pi * dz * dr * (r - t - dr / 3.0);
+                        let volume_tolerance = band_loss / 4.0;
+                        let got = body.volume(volume_tolerance / (16.0 * want)).unwrap();
+                        eprintln!(
+                            "{label} t={t}: valid=true faces={got_faces} cones={cones} volume={got:.9} expected={want:.9} allowance={volume_tolerance:.9} mm^3"
+                        );
+                        if !got.is_finite() || (got - want).abs() > volume_tolerance {
                             failures.push(format!("{label} t={t}: vol={got:.9} vs want={want:.9}"));
                         }
                     } else {
