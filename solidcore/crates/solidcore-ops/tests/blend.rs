@@ -27337,3 +27337,49 @@ mod pinched_floor {
         assert!(rel(v, 3_044.572_788) < 1e-7, "{v}");
     }
 }
+
+/// #32350: the 0.00002-wide top annulus must survive at radius 11000 in either order.
+#[test]
+fn large_boss_narrow_ring_round_and_chamfer_both_orders() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    rig_fixes();
+    for rounds_first in [false, true] {
+        let plate = make_cylinder([0.0, 0.0, 0.0], 30000.0, 8000.0).unwrap();
+        let boss = make_cylinder([0.0, 0.0, 8000.0], 14000.0, 20000.0).unwrap();
+        let mut b = boolean(plate, boss, BooleanOp::Union).unwrap().unwrap();
+        let rounds = |b: &Body| {
+            let picks = if rounds_first {
+                [(8000.0, 4000.0), (28000.0, 3000.0)]
+            } else {
+                [(28000.0, 3000.0), (8000.0, 4000.0)]
+            };
+            for (z, radius) in picks {
+                let edge = edge_at(b, [8400.0, 11200.0, z]);
+                blend(b, Blend::Round, &[edge], &[radius], &[], Corners::Filled)
+                    .unwrap_or_else(|e| panic!("rounds_first={rounds_first}, z={z}: {e:?}"));
+            }
+        };
+        if rounds_first {
+            rounds(&b);
+        }
+        let drill = make_cylinder([0.0, 0.0, -1000.0], 9999.99998, 30000.0).unwrap();
+        b = boolean(b, drill, BooleanOp::Subtract).unwrap().unwrap();
+        let rim = edge_at(&b, [5999.999988, 7999.999984, 28000.0]);
+        blend(&b, Blend::Chamfer, &[rim], &[1000.0], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("rounds_first={rounds_first}, chamfer: {e:?}"));
+        if !rounds_first {
+            rounds(&b);
+        }
+        assert!(b.is_manifold_solid().unwrap());
+        let check = b.check(CheckLevel::All).unwrap();
+        assert!(check.is_valid(), "rounds_first={rounds_first}: {check}");
+        // Plate + boss + foot round - top round - cylindrical bore - conical chamfer.
+        // The issue gives the resulting integral in closed form.
+        let expected = 16232500021037499979.0 / 1875000.0 * PI - 94500000000.0 * PI * PI;
+        let measured = b.volume(1e-10).unwrap();
+        assert!((measured - expected).abs() <= expected * 1e-10,
+            "rounds_first={rounds_first}: volume={measured}, expected={expected}");
+    }
+}
