@@ -2826,7 +2826,7 @@ fn bspline_part_mut(kind: &mut CurveKind) -> Option<&mut BSplineCurve> {
 pub const MIXED_CORNER_OF_FOUR_EDGES: &str = "a convex and a concave round meeting at a \
     vertex of four edges are not supported unless one continues the other across a tangent \
     seam: they lie on opposite sides of their faces there and have no crossing to mitre on, \
-    at any size (#10876)";
+    at any size. Select only one of the convex and concave edges at this vertex (#10876)";
 
 /// The reason of the [`SolidError::Unsupported`] that [`FilletCorner::create`] returns
 /// (WR-710, #2256) for a
