@@ -1748,7 +1748,10 @@ closes the card a second after the last one; Not now and Feed me close it at onc
 come back that run. Handles, while the card shows: `cat_helper` (the card), `cat_helper:face`,
 `cat_helper:text`, `cat_helper:pet`, `cat_helper:not_now` and `cat_helper:feed`; counts
 `cat_helper:on` (1 while shown, else 0) and `cat_helper:frame` (the pet animation's frame 0 to 14,
--1 when not playing). The Preferences row is the handle `prefs:cat_helper` (`ui.prefs` takes
+-1 when not playing). In SolidCat the card is a box beside the cat, and only while the cat sits still
+in the bottom right corner; any other time the message is a normal toast (`cat_helper:toast`, and its × is
+`cat_helper:close`) with the same buttons. The save reminder adds `cat_helper:save` and `cat_helper:later`.
+The Preferences row is the handle `prefs:cat_helper` (`ui.prefs` takes
 `{"cat_helper": false}`). Purrcy keeps nothing, sends nothing, and makes no request.
 
 Host signals for the overlay cat (`cat_signals.rs`, the `cat` feature; data only, nothing sends

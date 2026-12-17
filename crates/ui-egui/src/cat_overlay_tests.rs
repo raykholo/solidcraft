@@ -219,7 +219,7 @@ fn energy_controls_the_packaged_visit_machine() {
     let source = include_str!("../../../vendor/solidcat/src/pointer-cat.wgsl").replace(".0", ".");
     assert!(source.contains("let energy = clamp(sc.settings.y,0.,3.);"), "energy is settings.y, 0 to 3");
     assert!(source.contains("(energy == 0. || quiet >= 4.)"), "a calm cat settles down after a visit");
-    assert!(source.contains("if (energy > 0. && (mode == 1. || mode == 2.)"), "only an energetic cat chases the pointer");
+    assert!(source.contains("else if (energy > 0. && inside && idle_s < 4.)"), "only an energetic cat follows the pointer");
     for (setting, expected) in [("calm", 0.0), ("playful", 1.0), ("zoomies", 2.0), ("chaos", 3.0)] {
         assert_eq!(crate::cat_signals::energy(setting, "", false), expected);
     }

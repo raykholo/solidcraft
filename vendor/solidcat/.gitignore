@@ -3,3 +3,4 @@ dist/
 .lane/
 COMMIT_MSG.txt
 __pycache__/
+tests/walk/node_modules/

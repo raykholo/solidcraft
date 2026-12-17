@@ -19,17 +19,34 @@ fn harness() -> Harness {
     h
 }
 
-/// The overlay cat as its shader would have placed it, bottom right in the view: a test has no
-/// GPU to run the shader and read its placement back.
+/// The overlay cat as its shader would have placed it, at rest in the corner of the view: a test has
+/// no GPU to run the shader and read its placement back.
 #[cfg(feature = "solidcat")]
 fn stand_in_cat(h: &mut Harness) {
     h.app.preferences.overlay_shader = crate::cat_overlay::ANIMATED.into();
+    h.frames(2);
+    let corner = cat_corner(h);
+    put_cat(h, corner);
+    h.frames(45);
+}
+
+/// Where a cat's box goes for it to rest in the corner, in view points.
+#[cfg(feature = "solidcat")]
+fn cat_corner(h: &Harness) -> egui::Pos2 {
+    let view = crate::plugin_overlay::cat_view(&h.ctx).expect("the view was drawn");
+    let floor = corner(view, &[], noted(&h.ctx, "view_actions"), noted(&h.ctx, "history_strip"));
+    floor - view.min.to_vec2() - egui::vec2(120.0, 77.0)
+}
+
+/// Puts the stand-in cat's box at `at`, in view points.
+#[cfg(feature = "solidcat")]
+fn put_cat(h: &mut Harness, at: egui::Pos2) {
+    h.app.preferences.overlay_shader = crate::cat_overlay::ANIMATED.into();
     h.app.plugin_shaders.overlay_input = crate::plugin_shaders::OverlayInput {
         key: crate::cat_overlay::ANIMATED.into(),
-        sprites: vec![solidcraft_engine::plugin::shader::Sprite { rect: [900.0, 450.0, 120.0, 80.0], show: true, clicks: true }],
+        sprites: vec![solidcraft_engine::plugin::shader::Sprite { rect: [at.x, at.y, 120.0, 80.0], show: true, clicks: true }],
         ..Default::default()
     };
-    h.frames(2);
 }
 
 fn click(h: &mut Harness, handle: &str) {
@@ -354,4 +371,93 @@ fn invalid_art_uses_a_transparent_animation_frame() {
     assert_eq!(image.size, [1, 1]);
     assert_eq!(image.pixels, [egui::Color32::TRANSPARENT]);
     assert_eq!(frames(&image).len(), 1);
+}
+
+#[test]
+fn the_cat_is_still_only_after_it_kept_its_place() {
+    let at = egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(120.0, 80.0));
+    let mut rest = Rest::default();
+    assert_eq!(rest.follow(Some(at), 0.0), None, "it just arrived");
+    assert_eq!(rest.follow(Some(at), 0.5), None);
+    assert_eq!(rest.follow(Some(at), 0.7), Some(at));
+    // A shift within a step of the same place neither moves the box nor ends the rest.
+    assert_eq!(rest.follow(Some(at.translate(egui::vec2(1.0, 0.0))), 0.8), Some(at));
+    assert_eq!(rest.follow(Some(at.translate(egui::vec2(4.0, 0.0))), 0.9), None, "it walks");
+    assert_eq!(rest.follow(None, 2.0), None, "it left");
+    assert_eq!(rest.follow(Some(at), 2.1), None, "and has to settle again");
+}
+
+#[test]
+fn the_box_is_only_for_a_still_cat_in_the_corner() {
+    let corner = egui::pos2(1592.0, 910.0);
+    let cat = |right: f32, bottom: f32| egui::Rect::from_min_max(egui::pos2(right - 112.0, bottom - 72.0), egui::pos2(right, bottom));
+    let resting = cat(1592.0, 913.0);
+    assert_eq!(message_place(None, Some(resting), Some(corner)), MessagePlace::Box(resting));
+    assert_eq!(message_place(None, None, Some(corner)), MessagePlace::Toast, "walking, or out of sight");
+    assert_eq!(message_place(None, Some(cat(900.0, 913.0)), Some(corner)), MessagePlace::Toast, "still, but mid floor");
+    assert_eq!(message_place(None, Some(cat(1592.0, 500.0)), Some(corner)), MessagePlace::Toast, "still, but on a panel");
+    assert_eq!(message_place(None, Some(resting), None), MessagePlace::Toast, "no view");
+    // It walks off with the box open: the message moves to the toast, and stays there when it comes back.
+    assert_eq!(message_place(Some(MessagePlace::Box(resting)), None, Some(corner)), MessagePlace::Toast);
+    assert_eq!(message_place(Some(MessagePlace::Toast), Some(resting), Some(corner)), MessagePlace::Toast);
+}
+
+#[cfg(feature = "solidcat")]
+#[test]
+fn a_walking_cat_speaks_in_the_toast_and_the_toast_holds_still() {
+    let _language = solidcraft_ui_text::scope("en");
+    let mut h = harness();
+    let rest = cat_corner(&h);
+    h.app.help.cat_helper.visit_now();
+    h.frames(4);
+    assert!(rect_of("cat_helper").is_some() && rect_of("cat_helper:toast").is_none(), "beside the resting cat");
+    let mut seen = Vec::new();
+    for step in 1..60 {
+        put_cat(&mut h, rest - egui::vec2(step as f32 * 12.0, 0.0));
+        h.frame();
+        if step > 3 {
+            seen.push(rect_of("cat_helper:toast").expect("a walking cat's message is the toast"));
+        }
+    }
+    let first = seen[seen.len() / 2];
+    assert!(seen[seen.len() / 2..].iter().all(|rect| *rect == first), "the toast does not follow the cat");
+    assert!(first.right() > 1200.0 && first.bottom() > 500.0, "bottom right: {first:?}");
+    // Back in the corner, the message stays where the person is reading it.
+    put_cat(&mut h, rest);
+    h.frames(60);
+    assert!(rect_of("cat_helper:toast").is_some());
+    click(&mut h, "cat_helper:not_now");
+    assert!(!h.app.help.cat_helper.open);
+    assert!(rect_of("cat_helper").is_none(), "answered, it is gone");
+}
+
+#[cfg(feature = "solidcat")]
+#[test]
+fn a_cat_out_of_sight_speaks_in_the_toast_and_every_button_works() {
+    let _language = solidcraft_ui_text::scope("en");
+    for handle in ["cat_helper:pet", "cat_helper:feed", "cat_helper:yarn", "cat_helper:not_now", "cat_helper:close"] {
+        let mut h = harness();
+        h.app.plugin_shaders.overlay_input.sprites.clear();
+        h.app.help.cat_helper.visit_now();
+        h.frames(4);
+        let toast = rect_of("cat_helper:toast").expect("the message shows without a cat");
+        for button in ["cat_helper:pet", "cat_helper:feed", "cat_helper:yarn", "cat_helper:not_now"] {
+            assert!(toast.contains_rect(rect_of(button).expect(button)), "{button} is inside the toast");
+        }
+        h.step(&json!({"click":{"handle": handle}})).unwrap();
+        h.frames(3);
+        let yarn = crate::cat_signals::current(&h.app)[14] as u32 & crate::cat_signals::YARN != 0;
+        assert_eq!(yarn, handle == "cat_helper:yarn", "{handle}");
+        assert_eq!(h.app.help.cat_helper.open, matches!(handle, "cat_helper:pet" | "cat_helper:yarn"), "{handle}");
+    }
+}
+
+#[cfg(feature = "solidcat")]
+#[test]
+fn a_cat_that_is_switched_off_says_nothing() {
+    let mut h = harness();
+    h.app.preferences.overlay_shader.clear();
+    h.app.help.cat_helper.visit_now();
+    h.frames(4);
+    assert!(rect_of("cat_helper").is_none());
 }

@@ -11,22 +11,21 @@ A ginger cat that roams around the SolidCraft window while you work.
 The agent cat puts its paw at each agent stop and taps when the agent clicks.
 Choose chase to keep the purple arrow: the cat follows it only after your pointer is idle for 3 seconds.
 
-- **Around the window.** With energy above calm, the cat follows the pointer along the bottom and up panel sides or view edges to walk on ledges and beneath the ribbon, with its paws on the top edge. It hops over bars and the view gizmo. When the pointer rests it sits on the nearest reachable surface, occasionally wanders with a pace set by its energy, and waits for quiet before napping.
+- **Around the window.** Calm mostly sits in the corner and strolls back there if it's elsewhere. Playful walks
+  to your pointer along the bottom, and goes back to the corner when the pointer rests. Zoomies and Chaos run. It
+  hops over bars, and climbs onto a panel when the pointer is at its top edge and the whole cat fits there in view.
+  It never leaves the view or goes behind the ribbon, a panel, or a toolbar.
 - **Passes the time like a cat.** It grooms (licks a paw, wipes its face), loafs with its paws tucked
   in, stretches front and back, and gives the occasional slow blink. After a long while it curls up
   to sleep with its tail tucked under its chin, then gets up, stretches, and wanders off.
-- **Reminds you to save.** On a reminder from the host, it walks beneath Save. It sits awake and looks up at the button.
+- **Reminds you to save.** While the host's reminder is due, it walks along the floor to the spot below Save (calm stays put).
 - **Notices the pointer.** Its ears turn toward the pointer and its tail flicks when it's close.
 - **Plays, once a visit.** When the pointer rests low in an empty part of the view, the cat watches it
   for a moment, then either walks over and sits beside it, or crouches, wiggles, and pounces.
 - **Now and then, a stalk.** Rarely, it stalks something only it can see, wiggles, and pounces on it.
 - **Gets out of your way.** While you're working (dragging, using a tool, or hovering the model or a
-  panel) it doesn't play; it settles down and watches, or naps. Click it and it trots off until its
-  next visit.
-- **Climbs and hides.** It climbs the edges of panels and menus, rides the pointer for a moment, and
-  hides in holes in the model.
-- **Visits the view navigator.** Left alone, it goes to the view navigator, and in SolidCat it plays
-  on the Cat Tree there.
+  panel) it doesn't play; it settles down and watches, or naps. A panel that opens on it moves it aside.
+- **Climbs and rides.** It climbs the edges of panels and menus, and rides the pointer for a moment.
 - **Pet it, feed it.** Pet and Feed in SolidCat reach this cat (it purrs and slow-blinks, or eats a
   treat), and the Cat energy setting (Calm, Playful, Zoomies, Chaos) changes how much it gets up to.
 - **Respects reduced motion.** When the operating system asks for reduced motion, it shows a single

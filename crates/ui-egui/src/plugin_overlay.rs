@@ -852,11 +852,18 @@ pub(crate) fn drawing(app: &SolveApp) -> Option<&str> {
     app.plugin_shaders.overlay.active.as_ref().map(|active| active.key.as_str())
 }
 
+/// The view the cat was last drawn over, in window points.
+#[cfg(feature = "cat")]
+pub(crate) fn cat_view(ctx: &egui::Context) -> Option<egui::Rect> {
+    ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("cat_overlay_view")))
+}
+
 /// The first visible sprite, in screen points, from the checked placement.
 #[cfg(feature = "cat")]
 pub(crate) fn cat_sprite(app: &SolveApp, ctx: &egui::Context) -> Option<egui::Rect> {
-    let view = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::unique("cat_overlay_view")))?;
-    let s = app.plugin_shaders.overlay_input.sprites.iter().find(|s| s.show)?;
+    let view = cat_view(ctx)?;
+    // The first sprite is the cat; the others are its toys.
+    let s = app.plugin_shaders.overlay_input.sprites.first().filter(|s| s.show)?;
     Some(egui::Rect::from_min_size(view.min + egui::vec2(s.rect[0], s.rect[1]), egui::vec2(s.rect[2], s.rect[3])))
 }
 

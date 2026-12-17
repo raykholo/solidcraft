@@ -1225,7 +1225,7 @@ impl FrameValues {
             }
         }
         for (index, edge_kind) in self.edge_kinds.into_iter().enumerate() {
-            out.extend_from_slice(&(if index < listed { edge_kind.min(3) } else { 0 }).to_le_bytes());
+            out.extend_from_slice(&(if index < listed { edge_kind.min(4) } else { 0 }).to_le_bytes());
         }
         for value in self.values {
             let value = if kind == ShaderKind::Overlay && value.is_finite() { value.clamp(-VALUE_LIMIT, VALUE_LIMIT) } else { 0.0 };

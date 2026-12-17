@@ -2,6 +2,7 @@
 //   0: x (high part, normalized), mode, age in the mode (s, capped at 15), facing
 //   1: clock (s mod 8), clicks, visit stamp, wait stamp (a stamp is seconds mod 128, divided by 128)
 //   2: normalized pointer, quiet time, x (low part: what the half dropped, times 1024)
+//  15: last action signal, goal x (normalized), way it last walked (-1, 0, 1), seconds since it last turned (capped at 15)
 //   3: pounce/approach start x (normalized), target x (normalized), visit seed, pointer reaction (0 pounce, 1 walk over)
 // Modes: 0 hidden, 1 walk, 2 sit, 3 nap, 4 get up, 5 leave, 6 flee (trot), 7 walk over to the pointer,
 //        8 watch the pointer, 9 pounce (notice, crouch, wiggle, launch, flight, landing, settle),
@@ -75,7 +76,9 @@ fn state(px: ScStatePixel) -> vec4f {
             if (ac.a.x == A_AGENT) { ac.a.x = A_HAND_BACK; ac.h = vec4f(act_pos(ac),0.,0.); }
             ac.a.z = min(ac.a.z+dt,.45);
             let u = smoothstep(0.,.45,ac.a.z);
-            let landing_goal = vec2f(ac.h.x,floor_y()+(ac.e.z-GROUND)*k);
+            // Hand the cat back on free floor, wherever the agent left the pointer.
+            let lean = ac.a.w*(ac.e.y-85.)*k;
+            let landing_goal = vec2f(free_near(ac.h.x-lean)+lean,floor_y()+(ac.e.z-GROUND)*k);
             let landing = mix(ac.h.xy,landing_goal,u);
             ac = act_at(ac,landing.x,landing.y);
         }
@@ -90,7 +93,7 @@ fn state(px: ScStatePixel) -> vec4f {
         if (px.texel.x == 5u) { return ac.p; }
         if (px.texel.x == 6u) { return ac.e; }
         if (px.texel.x == 8u) { return ac.h; }
-        if (px.texel.x == 15u) { return vec4f(sc_value(15u),0.,0.,0.); }
+        if (px.texel.x == 15u) { return vec4f(sc_value(15u),hi,0.,15.); }
         return vec4f(0.);
     }
     let inside = all(sc.pointer >= vec2f(0.)) && all(sc.pointer < sc.size);
@@ -121,34 +124,23 @@ fn state(px: ScStatePixel) -> vec4f {
     if (refused < 0. || refused < events.y-.02) { events.w = 0.; }
     events.x = saved; events.y = refused;
     let signal = sc_value(15u);
-let previous_signal = textureLoad(sc_state_prev,vec2<i32>(15,0),0).x;
+var walk = textureLoad(sc_state_prev,vec2<i32>(15,0),0);
+let previous_signal = walk.x;
 if (signal != previous_signal && signal != 0.) {
 if (ac.a.x != A_CLIMB || ac.g.z < .5) { ac = act_zero(); } mode = select(17.,16.,signal > 0.); age = 0.;
 }
 if ((mode == 16. || mode == 17.) && age > 3.) { mode = 2.; }
 let energy = clamp(sc.settings.y,0.,3.);
 let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t; let s_jump = jump;
-    if (mode == 0. && ring(t.w) >= 80.) {
-        mode = 1.; x = -s.x; face = 1.; t.z = stamp_ago(0.); jump.z = rnd(2.);
-    }
     let visit = ring(t.z);
-    // Some visits end beside the edge of a panel instead of in the middle of the strip.
-    let spot = free_spot(jump.z > .5);
-    if (clicks != t.y && sc.frame > .5 && mode != 0.) {
-        mode = 6.; face = select(-1.,1.,x > v.x*.5);
+    let spot = free_near(v.x);   // the bottom right corner, or the free floor nearest to it
+    // A panel that opens on the cat moves it to the nearest free floor at once, so it is never underneath.
+    if (ac.a.x == 0. && !free_at(x)) {
+        let to = free_near(x);
+        if (to >= 0.) { x = to; walk.y = to/v.x; if (mode != 16. && mode != 17.) { mode = 2.; } }
     }
-    // Invalid resting places wake immediately; no overlap is drawn during relocation.
-    if (mode == 3. && !free_at(x)) { mode = 4.; }
-    if ((mode == 2. || (mode >= 10. && mode <= 14.)) && !free_at(x)) { mode = 1.; }
-    if (mode >= 7. && mode <= 8. && (!empty || quiet < .5)) { mode = 1.; }
-    if (mode == 1.) {
-        if (spot < 0.) { mode = 5.; face = 1.; }
-        else {
-            face = select(-1.,1.,spot >= x);
-            x += clamp(spot-x,-WALK_SPEED*k*dt,WALK_SPEED*k*dt);
-            if (abs(spot-x) < 1.) { mode = 2.; }
-        }
-    }
+    if (mode >= 7. && mode <= 8. && (!empty || quiet < .5) && !behaviour(256u)) { mode = 2.; }
+    let x0 = x;
     // Resting: then move on to the next idle behaviour.
     // (A near pointer only turns the ears, see pose(); the cat turns round only for one farther off.)
     let afar = length(pointer-vec2f(x,cat_y()+s.y*.5)) >= 240.;
@@ -169,7 +161,7 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
     // A night nap waits for the pointer to rest: a moving pointer keeps the cat up.
     if (night_nap() && (mode == 2. || mode == 10.) && visit > 10. && quiet >= 4.) { mode = 3.; }
     // One optional play per visit, early on, only within the bottom strip.
-    if (energy > 0. && (mode == 1. || mode == 2.) && visit < 14. && quiet > 1. && abs(pointer.y-(cat_y()+s.y*.5)) < s.y*.5) {
+    if (energy > 0. && mode == 2. && visit < 14. && quiet > 1. && abs(pointer.y-(cat_y()+s.y*.5)) < s.y*.5) {
         let aim = pointer.x-select(-1.,1.,pointer.x >= x)*(s.x*.5+12.);
         if (free_at(aim)) { mode = 8.; jump.y = aim/v.x; jump.w = step(.5,rnd(6.)); face = select(-1.,1.,pointer.x >= x); }
     }
@@ -184,7 +176,7 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
     }
     if (mode == 7.) {
         face = select(-1.,1.,jump.y*v.x >= x);
-        x += clamp(jump.y*v.x-x,-WALK_SPEED*k*dt,WALK_SPEED*k*dt);
+        x += clamp(jump.y*v.x-x,-pace()*k*dt,pace()*k*dt);
         if (abs(jump.y*v.x-x) < 1.) { mode = 2.; t.z = stamp_ago(20.); }
     }
     // The rare hunt: a slow stalk forward, a wiggle, a small pounce, then sit again.
@@ -195,21 +187,12 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
     if (mode == 9.) {
         let flight_age = select(0.,age,b.y == mode);
         x = mix(jump.x*v.x,jump.y*v.x,pounce_at(flight_age).y);
-        if (!free_at(x)) { mode = 1.; }
+        if (!free_at(x)) { x = x0; mode = 2.; }
         if (flight_age >= POUNCE_LEN) { mode = 2.; t.z = stamp_ago(20.); }
     }
-    if (mode == 3. && energy > 0. && visit > 58.) { mode = 4.; }
-    if (mode == 4. && b.y == mode && age >= GETUP_LEN) {
-        if (free_at(x) && spot >= 0.) { mode = 12.; }
-        else { mode = select(1.,5.,visit > 55. || spot < 0.); face = 1.; }
-    }
-    if (mode == 12. && b.y == mode && age >= stretch_len()) {
-        if (visit > 55. || spot < 0.) { mode = 5.; face = 1.; } else { mode = 2.; }
-    }
-    if (mode == 5. || mode == 6.) {
-        x += face*select(WALK_SPEED,RUN_SPEED,mode == 6.)*k*dt;
-        if (x < -s.x*.5 || x > v.x+s.x*.5) { mode = 0.; t.w = stamp_ago(0.); }
-    }
+    if (mode == 3. && visit > 58.) { mode = 4.; t.z = stamp_ago(0.); flags = flags & ~1u; }
+    if (mode == 4. && b.y == mode && age >= GETUP_LEN) { mode = 12.; }
+    if (mode == 12. && b.y == mode && age >= stretch_len()) { mode = 2.; }
 
     let reacting = sc.reduced_motion < .5 && ac.a.x == 0. && sc.activity == 0u && clicks == t.y && free_at(x);
     if (reacting && (mode == 2. || mode == 10.)) {
@@ -229,22 +212,12 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
         }
     }
     // ---- acts: they take the cat over, the visit above is paused and its values put back ----
-    if (energy == 0. && mode == 2. && age > 4.) { mode = 3.; }
-if (mode == 0. || mode == 5. || mode == 6.) { mode = 1.; }
-let started_visit = b.y == 0. && mode == 1.;
     let button = save_rect();
-    if (button.z > 0.) {
-        if (ac.a.x != A_CLIMB || ac.q.z < .5) { ac = nudge_start(s_x,button); }
-        ac.q.x = clamp(button.x+button.z*.5,s.x*.5,v.x-s.x*.5);
-    } else if (ac.a.x == A_CLIMB && ac.q.z > .5) {
-        ac.q.z = 0.; ac.q.y = 0.;
-        if (ac.g.w > 1.5) { ac = act_end(ac,1.); }
-    }
     if (ac.a.x != 0.) { mode = s_mode; age = s_age; face = s_face; x = s_x; t = s_t; jump = s_jump; }
     let reduced = sc.reduced_motion > .5;
-    if (reduced && ac.a.x != 0. && !(ac.a.x == A_CLIMB && ac.q.z > .5)) { ac = act_end(ac,2.); }
+    if (reduced && ac.a.x != 0.) { ac = act_end(ac,2.); }
     else if (ac.a.x == A_CLIMB) {
-        if (ac.q.z > .5 || (s_mode != 16. && s_mode != 17.)) { ac = climb_update(ac,dt,v); }
+        if (s_mode != 16. && s_mode != 17.) { ac = climb_update(ac,dt,v); }
     }
     else if (ac.a.x == A_RIDE) {
         ac = ride_update(ac,pointer,dt,v,sc.activity != 0u || !inside);
@@ -252,76 +225,63 @@ let started_visit = b.y == 0. && mode == 1.;
     else if (ac.a.x == A_HOLE) { ac = hole_update(ac,dt); }
     else if (ac.a.x == A_IDLE) { ac = idle_update(ac,dt,v,moved); }
     else if (ac.a.x == A_TREE) { ac = tree_update(ac,dt,v,moved,tr); }
-    else if (!reduced && !behaviour(256u)) {
+    // ---- the one walker: it picks a goal, keeps it, and turns round only for a goal well behind it ----
+    let busy = (mode >= 7. && mode <= 9.) || mode == 13. || mode == 14. || mode == 16. || mode == 17.;
+    let yarn = behaviour(256u);
+    var goal = walk.y*v.x;
+    if (sc.frame < .5) { goal = x; walk = vec4f(signal,0.,0.,15.); }
+    walk.w = min(walk.w+dt,15.);
+    if (ac.a.x == 0. && ac.m.w == 0. && !reduced && (!busy || (yarn && mode == 8.))) {
         let rs = ride_scale(); let gy = floor_y();
-        if (started_visit) { flags = flags & ~1u; }
-        // the idle visit: to the cat tree when the host shows one, else to the view gizmo
-        let due = b.y == 0. && idle_s >= IDLE_AFTER && (flags & 2u) == 0u;
-        let g = select(EDGE_NONE,edge_gizmo(),due && !tr.ok);
-        let roam = energy > 0. && inside && mode != 16. && mode != 17. &&
-            (idle_s < 1. || age > 18./max(energy,.25));
-        if (roam) {
-            x = s_x;
-            ac = roam_start(x,pointer);
-        } else if (due && tr.ok) {
-            ac = tree_start(tr,v); flags = flags | 2u;
-        } else if (g.z > 0.) {
-            ac = idle_start(g,v); flags = flags | 2u;
-        } else if (started_visit) {
-            // a new visit may start with a hole or a climb, when the host gives the cat the inputs for them
-            let r7 = rnd(7.);
-            if (r7 < .2 && depth_ok()) { ac = hole_start(hole_best(),v,rnd(8.) < .5); }
-            else if (r7 < .55 && sc.edge_count > 0u) { ac = climb_start(-s.x); }
-        } else if ((mode == 2. || mode == 10.) && b.y == mode && quiet > .5 && (flags & 1u) == 0u && visit < 50.
-                   && abs(pointer.x-x) < R_REACH_X*rs && pointer.y > gy-R_REACH_UP*rs && pointer.y < gy-62.*rs) {
+        if (yarn && button.z <= 0. && mode != 3.) {
+            // Beside the ball, a paw's reach away.
+            let ball = textureLoad(sc_state_prev,vec2<i32>(0,17),0).x; let off = abs(ball-x);
+            if (off < 20.*k || off > 48.*k) { goal = ball-select(-1.,1.,ball >= x)*40.*k; }
+            mode = 8.;
+        } else if (energy > 0. && button.z > 0.) { goal = button.x+button.z*.5; }
+        else if (energy > 0. && inside && idle_s < 4.) {
+            if ((b.y == 1. || b.y == 6. || abs(pointer.x-x) > s.x*.75) && abs(pointer.x-goal) > s.x*.25) { goal = pointer.x; }
+        } else if (trots() && inside) {
+            if (idle_s > 18./energy) { goal = mix(s.x*.5,v.x-s.x*.5,step(.5,fract(sc.time*energy/36.))); }
+        } else if (energy == 0. || idle_s > 18.) { goal = spot; }
+        goal = free_near(goal);
+        if (energy > 0. && inside && !yarn && button.z <= 0. && idle_s < 1. && ring(t.w) > 8. && walk.w > 1.5) { ac = roam_start(x,pointer); }
+        if (ac.a.x == 0. && energy > 0. && (mode == 2. || mode == 10.) && b.y == mode && quiet > .5 && (flags & 1u) == 0u && visit < 50. && !yarn
+            && abs(pointer.x-x) < R_REACH_X*rs && pointer.y > gy-R_REACH_UP*rs && pointer.y < gy-62.*rs && ride_room(pointer)) {
             ac = ride_start(act_zero(),x,pointer/rs,select(-1.,1.,pointer.x >= x));
             flags = flags | 1u;
         }
-        if (energy > 0. && inside && ac.a.x == 0. && mode != 16. && mode != 17. && (idle_s < 4. || idle_s > 18./energy)) {
-            var aim = clamp(pointer.x,s.x*.5,v.x-s.x*.5);
-            if (idle_s > 18./energy) {
-                aim = mix(s.x*.5,v.x-s.x*.5,step(.5,fract(sc.time*energy/36.)));
+        let d = goal-x; let way = sign(d); let going = b.y == 1. || b.y == 6.;
+        var step_x = x;
+        if (ac.a.x == 0. && goal >= 0. && abs(d) > select(2.,.01,going)) {
+            if (way == walk.z || walk.z == 0. || walk.w > 1.5) {
+                step_x = x+clamp(d,-pace()*k*dt,pace()*k*dt);
+                // The swept path must be free, not only the place it ends in.
+                if (floor_obstacle(x,step_x).z > 0.) { ac = floor_cross(x,step_x); step_x = x; }
             }
-            x = s_x;
-            if (free_at(aim)) {
-                face = select(-1.,1.,aim >= x);
-                let speed = RUN_SPEED*k*(.5+energy*.25)*dt;
-                x += clamp(aim-x,-speed,speed);
-                mode = select(6.,2.,abs(aim-x) < 1.);
-            } else { mode = 2.; }
         }
-        if (ac.a.x != 0.) { mode = 15.; }
-    }
-    // Yarn overrides pointer and tree play; naps, Save, and agent signals win.
-    if (behaviour(256u) && !behaviour(64u) && button.z <= 0. && s_mode != 3. && s_mode != 16. && s_mode != 17. && ac.a.x == 0.) {
-        let ball = textureLoad(sc_state_prev,vec2<i32>(0,17),0);
-        let aim = clamp(ball.x-face*40.*k,s.x*.5,v.x-s.x*.5);
-        face = select(-1.,1.,ball.x >= x);
-        let step_x = x+clamp(aim-x,-RUN_SPEED*k*dt,RUN_SPEED*k*dt);
-        if (free_at(step_x)) { x = step_x; }
-        mode = select(6.,8.,abs(aim-x) < 3.);
-    }
-    // Placement must check the swept path as well as a free destination.
-    if (ac.a.x == 0. && floor_obstacle(s_x,x).z > 0.) {
-        let next = x; x = s_x; face = -face; mode = 2.;
-        if (!reduced && energy > 0.) { ac = floor_cross(s_x,next); }
-        if (ac.a.x != 0.) { mode = 15.; }
-    }
+        if (step_x != x) {
+            if (way != walk.z) { walk.z = way; walk.w = 0.; }
+            x = step_x; face = way; mode = select(1.,6.,trots());
+        } else if (mode == 1. || mode == 6.) { mode = select(2.,mode,dt <= 0.); }
+        else if (mode == 8.) { face = select(-1.,1.,textureLoad(sc_state_prev,vec2<i32>(0,17),0).x >= x); }
+    } else if (busy) { goal = x; }
+    if (ac.a.x != 0.) { mode = 15.; }
     if (ac.a.x == 0. && ac.m.w != 0.) {
         // an act has just ended: the visit sits where the cat is, or the cat is gone until the next visit
-        if (ac.m.w == 1.) { mode = 2.; x = act_pos(ac).x; face = select(-1.,1.,ac.a.w >= 0.); }
-        else { mode = 0.; t.w = stamp_ago(0.); }
+        mode = 2.; x = act_pos(ac).x; face = select(-1.,1.,ac.a.w >= 0.);
+        if (ac.m.w == 2.) { x = spot; }
+        // On free floor in full view, whatever the act did.
+        if (!free_at(x)) { x = free_near(x); }
+        goal = x; t.w = stamp_ago(0.); walk.z = face; walk.w = 0.;
         age = 0.; b.y = mode;
     }
-    if (energy == 0. && ac.a.x == 0. && idle_s > 10. && (mode == 2. || mode == 3. || mode == 10.)) {
-x = select(x,spot,spot >= 0.);
-}
 ac.m = vec4f(idle_s,idle_f,f32(flags),0.);
     if (mode != b.y) { age = 0.; }
     // x is stored as a multiple of 1/1024 (exact in a half) plus the remainder, so a slow step is not rounded away.
     let xn = x/v.x;
     let hi = floor(xn*1024.)/1024.;
-    if (px.texel.x == 15u) { return vec4f(signal,0.,0.,0.); }
+    if (px.texel.x == 15u) { return vec4f(signal,goal/v.x,walk.z,walk.w); }
 if (px.texel.x == 0u) { return vec4f(hi,mode,age,face); }
     if (px.texel.x == 1u) { return vec4f(clock,clicks,t.z,t.w); }
     if (px.texel.x == 2u) { return vec4f(pointer/v,quiet,(xn-hi)*1024.); }
@@ -392,7 +352,7 @@ fn place(i: u32) -> ScSprite {
     if (i == 2u || i == 3u) { return print_place(i); }
     if (i > 3u) { return ScSprite(vec4f(0.),0u,0u); }
     let ac = act_load(false);
-    if (ac.a.x != 0. && (ac.a.x == A_AGENT || ac.a.x == A_HAND_BACK || sc.reduced_motion < .5 || (ac.a.x == A_CLIMB && ac.q.z > .5))) {
+    if (ac.a.x != 0. && (ac.a.x == A_AGENT || ac.a.x == A_HAND_BACK || sc.reduced_motion < .5)) {
         // an act: its own box, and no clicks (a pointer that is ridden must not be caught)
         let d = act_draw(ac);
         return ScSprite(draw_box(d),u32(d.show),u32(d.show && ac.a.x == A_CLIMB && ac.g.z > .5 && !yarn_target()));
@@ -495,7 +455,7 @@ fn overlay(px: ScSpritePixel) -> vec4f {
     if (px.index == 2u || px.index == 3u) { return print_overlay(px); }
     if (px.index == 1u) { return toy_overlay(px); }
     let ac = act_load(false);
-    if (ac.a.x != 0. && (ac.a.x == A_AGENT || ac.a.x == A_HAND_BACK || sc.reduced_motion < .5 || (ac.a.x == A_CLIMB && ac.q.z > .5))) {
+    if (ac.a.x != 0. && (ac.a.x == A_AGENT || ac.a.x == A_HAND_BACK || sc.reduced_motion < .5)) {
         let d = act_draw(ac);
         var c = draw_sample(d,px.uv);
         if (d.occl && c.a > 0. && depth_ok()) {

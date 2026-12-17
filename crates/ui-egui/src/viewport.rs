@@ -12973,6 +12973,18 @@ fn usage_notice_pending(_app: &SolveApp) -> bool {
     false
 }
 
+/// Whether the cat has a message for the toast corner (SolidCat).
+#[cfg(feature = "solidcat")]
+fn cat_message_pending(app: &SolveApp) -> bool {
+    crate::cat_helper::toast_pending(app)
+}
+
+/// Only SolidCat's cat speaks in the toast corner.
+#[cfg(not(feature = "solidcat"))]
+fn cat_message_pending(_app: &SolveApp) -> bool {
+    false
+}
+
 pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Rect, readout: Option<Rect>) -> Vec<Rect> {
     let placement_hint =
         app.tool.as_ref().filter(|tool| matches!(tool.cmd, "canvas.insert" | "canvas.decal")).map(|tool| crate::tools::hint(tool.cmd));
@@ -12994,6 +13006,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
         && !crate::stand_up::note_pending(app)
         && crate::safe_graphics::line(app).is_none()
         && !usage_notice_pending(app)
+        && !cat_message_pending(app)
     {
         return Vec::new();
     }
@@ -13066,6 +13079,13 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
     // The one-time notice that usage statistics are on (`usage_stats`).
     #[cfg(feature = "usage-stats")]
     if let Some(r) = crate::usage_stats::notice_toast(app, ui, free) {
+        obstacles.push(r);
+        free.max.y = r.top() - t.space_8;
+        shown.push(r);
+    }
+    // What the cat has to say while it is not sitting in the corner (`cat_helper`).
+    #[cfg(feature = "solidcat")]
+    if let Some(r) = crate::cat_helper::toast(app, ui, free) {
         obstacles.push(r);
         free.max.y = r.top() - t.space_8;
         shown.push(r);

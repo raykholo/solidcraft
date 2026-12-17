@@ -29,7 +29,8 @@ fn cat_size() -> vec2f { return vec2f(170., 110.)*cat_scale(); }
 fn cat_y() -> f32 { var bottom = view_pt().y;
 for (var j = 0u; j < cat_occupied_count(); j++) {
 let r = cat_occupied(j);
-if (r.x+r.z > view_pt().x-cat_size().x-16. && r.y > view_pt().y*.5) { bottom = min(bottom,r.y); }
+// Only a strip along the bottom is the floor: a panel docked at the right is in the way, it does not lift the floor.
+if (r.x+r.z > view_pt().x-cat_size().x-16. && r.y > view_pt().y*.5 && r.z > view_pt().x*.5) { bottom = min(bottom,r.y); }
 }
 return max(0.,bottom-GROUND*cat_scale()); }
 fn free_at(x: f32) -> bool {
@@ -53,23 +54,56 @@ if (beside) {
         for (var j = 0u; j < cat_occupied_count(); j++) {
             let r = cat_occupied(j);
             if (r.y < y+sy && r.y+r.w > y) {
-                let left = r.x-8.-half; let right = r.x+r.z+8.+half;
+                let left = r.x-8.5-half; let right = r.x+r.z+8.5+half;
                 if (free_at(left)) { return left; }
                 if (free_at(right)) { return right; }
             }
         }
     }
     if (free_at(view_pt().x*.5)) { return view_pt().x*.5; }
-    if (free_at(half)) { return half; }
-    if (free_at(view_pt().x-half)) { return view_pt().x-half; }
+    if (free_at(half+.5)) { return half+.5; }
+    if (free_at(view_pt().x-half-.5)) { return view_pt().x-half-.5; }
     for (var j = 0u; j < cat_occupied_count(); j++) {
         let r = cat_occupied(j);
-        let left = r.x-8.-half; let right = r.x+r.z+8.+half;
+        let left = r.x-8.5-half; let right = r.x+r.z+8.5+half;
         if (free_at(left)) { return left; }
         if (free_at(right)) { return right; }
     }
     return -1.;
 }
+// The free place nearest to `aim` with the whole body in the view and clear of every panel and bar, or -1.
+fn free_near(aim: f32) -> f32 {
+    let half = cat_size().x*.5; let v = view_pt().x;
+    let a = clamp(aim,half+8.,max(half+8.,v-half-8.));
+    if (free_at(a)) { return a; }
+    var best = -1.; var bd = 1.0e9;
+    for (var j = 0u; j < 2u*cat_occupied_count()+2u; j++) {
+        var c = select(half+8.,v-half-8.,j == 1u);
+        if (j > 1u) {
+            let r = cat_occupied(j/2u-1u);
+            c = select(r.x-8.5-half,r.x+r.z+8.5+half,(j&1u) == 1u);
+        }
+        if (abs(c-a) < bd && free_at(c)) { bd = abs(c-a); best = c; }
+    }
+    return best;
+}
+// Whether a box (left, top, right, bottom) is all in the view and off every panel, bar, menu, and gizmo but `own`.
+fn box_clear(b: vec4f, own: vec4f) -> bool {
+    let v = view_pt();
+    if (b.x < 0. || b.y < 0. || b.z > v.x || b.w > v.y) { return false; }
+    for (var j = 0u; j < cat_occupied_count(); j++) {
+        let e = sc_edge(j); let r = e.rect;
+        if (e.kind > 3u || r.z <= 0. || r.w <= 0. || all(abs(r-own) < vec4f(1.))) { continue; }
+        if (b.z > r.x && b.x < r.x+r.z && b.w > r.y && b.y < r.y+r.w) { return false; }
+    }
+    return true;
+}
+// Points per second at size 1: calm strolls, playful walks, zoomies trot, and chaos runs.
+fn pace() -> f32 {
+    let e = sc.settings.y;
+    return select(select(select(WALK_SPEED*.5,WALK_SPEED*.9,e > .5),RUN_SPEED,e > 1.5),RUN_SPEED*1.25,e > 2.5);
+}
+fn trots() -> bool { return sc.settings.y > 1.5; }
 fn cell(n: u32) -> vec4f {
     return vec4f(vec2f(f32(n % COLS), f32(n / COLS))*CELL, CELL);
 }

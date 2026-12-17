@@ -41,7 +41,7 @@ The bit test is in [cat-space.wgsl](../src/cat-space.wgsl), `behaviour`.
 | 4 | Orbit | Watch signed orbit spin while seated. [pointer-cat.wgsl](../src/pointer-cat.wgsl), `pose_at`. |
 | 8 | Paw prints | Leave temporary prints while walking on free ground; disabled with reduced motion. [pointer-cat.wgsl](../src/pointer-cat.wgsl), state texels 13–14 and print drawing. |
 | 16 | Night nap | Encourage a nap after quiet at night and prolong the tree nap. [cat-space.wgsl](../src/cat-space.wgsl), `night_nap`; [pointer-cat.wgsl](../src/pointer-cat.wgsl), night nap selection; [cat-tree.wgsl](../src/cat-tree.wgsl), phase 5. |
-| 32 | Save nudge | A valid kind 4 edge starts a route beneath Save. The cat sits awake looking up. Clear the bit or remove the edge to release the nudge. [cat-climb.wgsl](../src/cat-climb.wgsl), `save_rect`, `nudge_start`, and `climb_draw`; [pointer-cat.wgsl](../src/pointer-cat.wgsl), nudge selection. |
+| 32 | Save nudge | With a valid kind 4 edge, a cat with energy walks along the floor to the free place nearest below Save and waits there. Clear the bit or remove the edge to release it. [cat-climb.wgsl](../src/cat-climb.wgsl), `save_rect`; [pointer-cat.wgsl](../src/pointer-cat.wgsl), the walker. |
 | 64 | Agent cat | The cat is the agent pointer: the host supplies the agent pointer as the overlay pointer, and the paw tip tracks it without lag. Reduced motion sits still at the pointer. Clearing the bit lands the cat at its current x before normal behaviour resumes. [cat-space.wgsl](../src/cat-space.wgsl), [pointer-cat.wgsl](../src/pointer-cat.wgsl). |
 | 128 | Agent click | A paw tap while the agent pointer clicks, and for 0.25 seconds after an agent click. Only with bit 64. |
 | 256 | Yarn ball | The yarn ball is out: the person throws it and the cat chases and bats it. The host clears it on "Put the yarn away" or after two minutes untouched. See Yarn input below. [cat-yarn.wgsl](../src/cat-yarn.wgsl). |
@@ -57,7 +57,7 @@ in view points. We inspect at most 16 edges. See
 | Kind | Host region | Use and source |
 |---|---|---|
 | 0 | Panel | Occupied region and possible climbing surface or ledge. [cat-space.wgsl](../src/cat-space.wgsl); [cat-climb.wgsl](../src/cat-climb.wgsl), `climb_start` and `roam_start`. |
-| 1 | Bar | Occupied region; low obstacles can be hopped over. Bars in the top quarter also define the ribbon underside for roaming and nudges. [cat-climb.wgsl](../src/cat-climb.wgsl), `floor_cross`, `roam_start`, and `nudge_start`. |
+| 1 | Bar | Occupied region; low obstacles can be hopped over. A bar along the bottom at least half as wide as the view is the floor. [cat-climb.wgsl](../src/cat-climb.wgsl), `floor_cross` and `roam_start`; [cat-space.wgsl](../src/cat-space.wgsl), `cat_y`. |
 | 2 | Menu | Occupied region and possible climbing surface. The occasional climb prefers menus to bars and panels. [cat-climb.wgsl](../src/cat-climb.wgsl), `climb_start`. |
 | 3 | Gizmo | Occupied obstacle for crossings and roaming; also the idle visit target when no tree is present. [cat-climb.wgsl](../src/cat-climb.wgsl), `floor_cross` and `roam_start`; [cat-act.wgsl](../src/cat-act.wgsl), `edge_gizmo`; [cat-idle.wgsl](../src/cat-idle.wgsl). |
 | 4 | Save button | Positive width and height identify the first usable Save target when bit 32 is set. Excluded from ordinary climb and crossing candidates. [cat-climb.wgsl](../src/cat-climb.wgsl), `save_rect` and `climb_start`; [cat-space.wgsl](../src/cat-space.wgsl), `floor_obstacle`. |

@@ -61,7 +61,8 @@ fn ride_pack(ac: Act, r: RideS) -> Act {
 // A cat that has just noticed a pointer: standing on the floor at x (world points), the pointer at `pt`.
 fn ride_start(ac: Act, x: f32, pt: vec2f, face: f32) -> Act {
     let rs = ride_scale();
-    return ride_pack(ac,RideS(1.,0.,x/rs,floor_y()/rs,0.,0.,0.,0.,0.,0.,pt.x,pt.y,0.,0.,face));
+    var o = ac; let span = floor_span(x); o.e = vec4f(span,0.,0.);
+    return ride_pack(o,RideS(1.,0.,x/rs,floor_y()/rs,0.,0.,0.,0.,0.,0.,pt.x,pt.y,0.,0.,face));
 }
 fn body_centre(ph: f32, x: f32, y: f32, th: f32, s: f32) -> vec2f {
     if (ph == 3.) {
@@ -169,12 +170,30 @@ fn ride_step(r0: RideS, pt: vec2f, dt: f32, vw: vec4f, busy: bool) -> RideS {
     }
     return r;
 }
+// The stretch of floor around x between panels: left and right ends.
+fn floor_span(x: f32) -> vec2f {
+    var s = vec2f(0.,view_pt().x); let y = cat_y();
+    for (var j = 0u; j < cat_occupied_count(); j++) {
+        let r = cat_occupied(j);
+        if (floor_y() <= r.y+1. || y >= r.y+r.w+8.) { continue; }
+        if (r.x+r.z*.5 < x) { s.x = max(s.x,r.x+r.z); } else { s.y = min(s.y,r.x); }
+    }
+    return s;
+}
+// Room for the cat to hang from the pointer and to drop from there.
+fn ride_room(p: vec2f) -> bool {
+    let k = cat_k();
+    return box_clear(vec4f(p.x-80.*k,p.y-20.*k,p.x+80.*k,max(p.y,floor_y()-1.)),EDGE_NONE);
+}
 // The whole ride for this frame.  ptw: the pointer in world points.  Returns the act (ended when the ride is).
 fn ride_update(ac: Act, ptw: vec2f, dt: f32, view: vec2f, busy: bool) -> Act {
     let rs = ride_scale();
     var r = ride_unpack(ac);
-    let vw = vec4f(0.,view.x/rs,floor_y()/rs,0.);
-    r = ride_step(r,ptw/rs,dt,vw,busy);
+    // Let go before the cat would hang over a panel or leave the view.
+    let half = cat_size().x*.5;
+    let out = ptw.x < ac.e.x+half || ptw.x > ac.e.y-half || !ride_room(ptw);
+    let vw = vec4f(ac.e.x/rs,ac.e.y/rs,floor_y()/rs,0.);
+    r = ride_step(r,ptw/rs,dt,vw,busy || out);
     if (r.ph == 0.) { return act_end(act_at(ac,r.x*rs,floor_y()),1.); }
     return ride_pack(ac,r);
 }

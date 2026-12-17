@@ -11,6 +11,10 @@
 //! never while a command runs or a field is being typed in, and not at all with the off switch
 //! (Preferences > General > "Cat helper") off. She keeps nothing, sends nothing, and makes no request.
 //!
+//! In SolidCat she speaks from the cat in the view. The box is beside that cat only while it sits
+//! still in the bottom right corner. A message from a cat that walks, sits elsewhere, or is out of
+//! sight is a normal toast (`cat_helper:toast`) with the same buttons, and it stays one until answered.
+//!
 //! Control protocol handles, while the card is shown: `cat_helper` (the card), `cat_helper:face`,
 //! `cat_helper:text`, `cat_helper:pet`, `cat_helper:not_now` and `cat_helper:feed`; counts
 //! `cat_helper:on` (1 while shown, else 0) and `cat_helper:frame` (the pet animation's frame, -1
@@ -93,6 +97,66 @@ pub struct Helper {
     snooze_until: f64,
     nudge_minutes: Option<u32>,
     nudge_answer: Option<bool>,
+    rest: Rest,
+    /// Where the message on screen goes. Set when it opens: a toast stays a toast.
+    place: Option<MessagePlace>,
+}
+
+/// Where SolidCat's message goes: a box beside a cat that sits still in the corner, and the
+/// normal toast for any other cat, or none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum MessagePlace {
+    /// Beside the cat, which rests at this rect.
+    Box(egui::Rect),
+    Toast,
+}
+
+/// Seconds the cat keeps its place before it counts as still.
+const STILL_AFTER: f64 = 0.6;
+/// Points the cat's place may shift while it still counts as the same place.
+const STILL_WITHIN: f32 = 1.5;
+/// Points between a cat in the corner and the corner itself, at most.
+const CORNER_WITHIN: f32 = 32.0;
+
+/// How long the cat has kept its place.
+#[derive(Default)]
+struct Rest {
+    at: Option<(egui::Rect, f64)>,
+}
+
+impl Rest {
+    /// Follow the cat; gives its resting place once it has kept it for [`STILL_AFTER`].
+    fn follow(&mut self, sprite: Option<egui::Rect>, now: f64) -> Option<egui::Rect> {
+        let Some(sprite) = sprite else {
+            self.at = None;
+            return None;
+        };
+        match self.at {
+            Some((at, since)) if (at.min - sprite.min).abs().max_elem() <= STILL_WITHIN && (at.max - sprite.max).abs().max_elem() <= STILL_WITHIN => {
+                (now - since >= STILL_AFTER).then_some(at)
+            }
+            _ => {
+                self.at = Some((sprite, now));
+                None
+            }
+        }
+    }
+}
+
+/// Whether a cat at `sprite` sits in the bottom right corner, whose point on the floor is `corner`.
+fn in_corner(sprite: egui::Rect, corner: egui::Pos2) -> bool {
+    (sprite.right_bottom() - corner).abs().max_elem() <= CORNER_WITHIN
+}
+
+/// The place of a message: `was` is where it is now, `resting` a still cat's place.
+fn message_place(was: Option<MessagePlace>, resting: Option<egui::Rect>, corner: Option<egui::Pos2>) -> MessagePlace {
+    if was == Some(MessagePlace::Toast) {
+        return MessagePlace::Toast;
+    }
+    match (resting, corner) {
+        (Some(cat), Some(corner)) if in_corner(cat, corner) => MessagePlace::Box(cat),
+        _ => MessagePlace::Toast,
+    }
 }
 
 struct Textures {
@@ -162,6 +226,18 @@ impl Helper {
         // The interactive cat itself is petted or fed by the caller (`cat_overlay::action`), so
         // the card's own pet signal would pet it a second time, and pet it after a treat.
         self.signal = None;
+    }
+
+    /// What SolidCat says now.
+    fn message(&self) -> String {
+        if let Some(n) = self.nudge_minutes {
+            return crate::tr!("cat.nudge.question", n = &n.to_string());
+        }
+        match self.menu_feed {
+            Some(true) => crate::tr!("cat.menu.fed").to_string(),
+            Some(false) => crate::tr!("cat.menu.purr").to_string(),
+            None => crate::tr!("cat.helper.hello").to_string(),
+        }
     }
 
     /// Close the card; she does not come back this run.
@@ -304,12 +380,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     let due = save_nudge(app);
     let sprite = crate::plugin_overlay::cat_sprite(app, ctx);
-    let near_save = solidcraft_ui_kit::overlay_edges::edges(ctx).iter().any(|e| {
-        e.kind == solidcraft_ui_kit::overlay_edges::kinds::SAVE
-            && sprite.is_some_and(|s| (s.center() - e.rect.center()).abs().x <= 40.0 && (s.center_top() - e.rect.center_bottom()).abs().y <= 40.0)
-    });
+    let resting = app.help.cat_helper.rest.follow(sprite, frame.now);
     app.help.cat_helper.nudge_minutes =
-        if due && near_save && !frame.blocked { Some(crate::plugin_shaders::unsaved_values(app).1.floor() as u32) } else { None };
+        if due && !frame.blocked { Some(crate::plugin_shaders::unsaved_values(app).1.floor() as u32) } else { None };
     let mut greeted = app.preferences.cat_helper_greeted;
     app.help.cat_helper.tick(frame, &mut greeted);
     if greeted != app.preferences.cat_helper_greeted {
@@ -318,12 +391,29 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     crate::scenario::publish_count("cat_helper:on", if app.help.cat_helper.open { 1.0 } else { 0.0 });
     crate::scenario::publish_count("cat_helper:frame", app.help.cat_helper.pet_frame(frame.now).map_or(-1.0, |n| n as f64));
     if !app.help.cat_helper.open && app.help.cat_helper.nudge_minutes.is_none() {
+        app.help.cat_helper.place = None;
         return;
+    }
+    if crate::edition::SOLIDCAT {
+        // A cat that is switched off says nothing.
+        if !crate::cat_overlay::is_on(app) {
+            app.help.cat_helper.place = None;
+            return;
+        }
+        let view = crate::plugin_overlay::cat_view(ctx);
+        let corner = view.map(|view| corner(view, &[], noted(ctx, "view_actions"), noted(ctx, "history_strip")));
+        let place = message_place(app.help.cat_helper.place, resting, corner);
+        app.help.cat_helper.place = Some(place);
     }
     // The clocks run while the window is focused, even with nothing else moving.
     ctx.request_repaint_after(std::time::Duration::from_millis(if app.help.cat_helper.petting(frame.now) { 50 } else { 500 }));
     app.help.cat_helper.yarn_out = app.cat_signals.yarn_out(crate::now_ms() / 1000.0);
-    card(&mut app.help.cat_helper, ctx, frame.now, sprite);
+    card(&mut app.help.cat_helper, ctx, frame.now);
+    settle(app);
+}
+
+/// Act on the buttons pressed in the box or the toast.
+fn settle(app: &mut SolveApp) {
     if std::mem::take(&mut app.help.cat_helper.yarn_signal) {
         app.cat_signals.toggle_yarn(crate::now_ms() / 1000.0);
     }
@@ -413,10 +503,10 @@ fn floor_edge(view: egui::Rect, actions: Option<egui::Rect>, strip: Option<egui:
     }
 }
 
-fn card(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: Option<egui::Rect>) {
+fn card(helper: &mut Helper, ctx: &egui::Context, now: f64) {
     if crate::edition::SOLIDCAT {
-        if let Some(sprite) = sprite {
-            bubble(helper, ctx, now, sprite);
+        if let Some(MessagePlace::Box(cat)) = helper.place {
+            bubble(helper, ctx, now, cat);
         }
         return;
     }
@@ -534,25 +624,82 @@ fn bubble_tail(body: egui::Rect, head: egui::Pos2) -> Vec<egui::Pos2> {
     vec![egui::pos2(x - 10.0, y), head, egui::pos2(x + 10.0, y)]
 }
 
+/// A message waits for the normal toast.
+#[cfg(feature = "solidcat")]
+pub(crate) fn toast_pending(app: &SolveApp) -> bool {
+    let helper = &app.help.cat_helper;
+    helper.place == Some(MessagePlace::Toast) && (helper.open || helper.nudge_minutes.is_some())
+}
+
+/// The message as a normal toast: the box's buttons and handles in the toast corner. Returns its rect.
+#[cfg(feature = "solidcat")]
+pub(crate) fn toast(app: &mut SolveApp, ui: &egui::Ui, free: egui::Rect) -> Option<egui::Rect> {
+    use ui_kit::toast::{Action, Extras, Lead};
+    if !toast_pending(app) {
+        return None;
+    }
+    let now = ui.input(|i| i.time);
+    let helper = &mut app.help.cat_helper;
+    let nudge = helper.nudge_minutes.is_some();
+    let reaction = !nudge && helper.menu_feed.is_some();
+    let mut text = helper.message();
+    if !nudge && !reaction {
+        text = format!("{text}\n{}", crate::tr!("cat.helper.parody"));
+    }
+    let yarn: &str = if helper.yarn_out { crate::tr!("cat.yarn.away") } else { crate::tr!("cat.yarn.ball") };
+    let actions: Vec<(&str, Action, &str)> = if nudge {
+        vec![
+            (crate::tr!("cat.nudge.later"), Action::Secondary, "cat_helper:later"),
+            (crate::tr!("cat.nudge.save"), Action::Primary, "cat_helper:save"),
+        ]
+    } else if reaction {
+        Vec::new()
+    } else {
+        vec![
+            (crate::tr!("cat.helper.not_now"), Action::Secondary, "cat_helper:not_now"),
+            (yarn, Action::Secondary, "cat_helper:yarn"),
+            (crate::tr!("cat.helper.feed"), Action::Secondary, "cat_helper:feed"),
+            (crate::tr!("cat.helper.pet"), Action::Primary, "cat_helper:pet"),
+        ]
+    };
+    let labels: Vec<(&str, Action)> = actions.iter().map(|(label, kind, _)| (*label, *kind)).collect();
+    let extras = Extras { close: Some("cat_helper:close"), ..Default::default() };
+    let shown = crate::viewport::paint_toast_ext(ui, free, text, Lead::Dot(false), &labels, extras)?;
+    crate::scenario::publish_rect("cat_helper", shown.rect);
+    crate::scenario::publish_rect("cat_helper:text", shown.rect);
+    crate::scenario::publish_rect("cat_helper:toast", shown.rect);
+    for ((_, _, handle), button) in actions.iter().zip(&shown.buttons) {
+        crate::scenario::publish_target(handle, *button);
+    }
+    let pressed = shown.clicked.and_then(|i| actions.get(i)).map(|(_, _, handle)| *handle);
+    if nudge {
+        match pressed {
+            Some("cat_helper:save") => helper.nudge_answer = Some(true),
+            Some(_) => helper.nudge_answer = Some(false),
+            None if shown.closed => helper.nudge_answer = Some(false),
+            None => {}
+        }
+    } else {
+        let answer = match pressed {
+            Some("cat_helper:pet") => Some(Answer::Pet),
+            Some("cat_helper:feed") => Some(Answer::Feed),
+            Some("cat_helper:yarn") => Some(Answer::Yarn),
+            Some(_) => Some(Answer::NotNow),
+            None => shown.closed.then_some(Answer::NotNow),
+        };
+        if let Some(answer) = answer {
+            helper.answer(answer, now);
+        }
+    }
+    settle(app);
+    Some(shown.rect)
+}
+
 fn bubble(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: egui::Rect) {
     let t = solidcraft_theme::Tokens::get();
-    // Retain the last facing direction when the cat stops moving.
-    let key = egui::Id::unique("cat_bubble_facing");
-    let (last, mut right) = ctx.data(|d| d.get_temp::<(f32, bool)>(key)).unwrap_or((sprite.center().x, false));
-    if (last - sprite.center().x).abs() > 0.1 {
-        right = sprite.center().x > last;
-    }
-    ctx.data_mut(|d| d.insert_temp(key, (sprite.center().x, right)));
-    let head = egui::pos2(sprite.left() + sprite.width() * if right { 0.8 } else { 0.2 }, sprite.top() + sprite.height() * 0.22);
-    let text = if let Some(n) = helper.nudge_minutes {
-        crate::tr!("cat.nudge.question", n = &n.to_string())
-    } else {
-        match helper.menu_feed {
-            Some(true) => crate::tr!("cat.menu.fed").to_string(),
-            Some(false) => crate::tr!("cat.menu.purr").to_string(),
-            None => crate::tr!("cat.helper.hello").to_string(),
-        }
-    };
+    // A fixed point of the resting cat: the box holds still however the cat turns its head.
+    let head = egui::pos2(sprite.left() + sprite.width() * 0.2, sprite.top() + sprite.height() * 0.22);
+    let text = helper.message();
     let footnote = crate::tr!("cat.helper.parody").to_string();
     let style = ctx.global_style();
     let small_font = egui::TextStyle::Small.resolve(&style);
