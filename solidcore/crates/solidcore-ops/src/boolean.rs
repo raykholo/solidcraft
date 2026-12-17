@@ -851,6 +851,46 @@ mod tests {
         session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
     }
 
+    /// The removed quadrant has volume pi/2 * (2 R^3/3 - R^2 g + g^3/3).
+    /// Subtracting it from 4 pi R^3/3 gives pi * (R^3 + R^2 g/2 - g^3/6).
+    /// The corner is beside the poles, so its arc ends must remain distinct from them.
+    #[test]
+    fn sphere_notch_beside_poles_preserves_the_gap() {
+        all_fixes();
+        let mut failures = Vec::new();
+        for (radius, gap) in [(10.0, 0.00002), (10.0, -0.00002), (10000.0, 0.0001)] {
+            let ball = crate::make_sphere([0.0; 3], radius).unwrap();
+            let cutter = make_box(
+                [0.0, gap, -2.0 * radius],
+                [2.0 * radius, 2.0 * radius - gap, 4.0 * radius],
+            )
+            .unwrap();
+            let result = boolean(ball, cutter, BooleanOp::Subtract);
+            let body = match result {
+                Ok(Some(body)) => body,
+                Ok(None) => {
+                    failures.push(format!("R={radius}, g={gap}: empty result"));
+                    continue;
+                }
+                Err(error) => {
+                    failures.push(format!("R={radius}, g={gap}: {error}"));
+                    continue;
+                }
+            };
+            let expected = std::f64::consts::PI
+                * (radius * radius * radius + radius * radius * gap / 2.0
+                    - gap * gap * gap / 6.0);
+            let volume = body.volume(1e-10).unwrap();
+            assert!(
+                (volume - expected).abs() < expected * 1e-9,
+                "R={radius}, g={gap}: {volume}, expected {expected}"
+            );
+            assert_eq!(body.solid_count().unwrap(), 1);
+            assert_eq!(body.check(CheckLevel::All).unwrap().failures, 0);
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     #[test]
     fn sheets_with_no_face_give_no_result() {
         all_fixes();
