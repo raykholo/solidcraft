@@ -733,6 +733,29 @@ pub mod values {
     }
 }
 
+/// Whether all targets request the same translation (rather than a turn or scale).
+pub fn targets_translate(points: &[(V<f64>, V<f64>)]) -> bool {
+    let Some((before, target)) = points.first() else {
+        return true;
+    };
+    let shift = *target - *before;
+    points.iter().all(|(p, q)| {
+        let error = (*q - *p) - shift;
+        error.dot(error) <= 1e-24
+    })
+}
+
+/// Internal distances of a requested rigid pose: signed axis separations for a
+/// translation, or a length when rotation is allowed. Uses exact fit geometry.
+pub fn pose_separations(a: V<f64>, b: V<f64>, translate: bool) -> Vec<f64> {
+    let d = b - a;
+    if translate {
+        vec![d.x, d.y, d.z]
+    } else {
+        vec![d.len()]
+    }
+}
+
 /// Whether a feasible target correction made measurable progress. The positional
 /// threshold is the caller's constraint acceptance tolerance, in the same units.
 pub fn target_progress(
@@ -756,6 +779,34 @@ pub fn target_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pose_separations_keep_translation_and_rotation_rigid() {
+        let a = V {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        let b = V {
+            x: 0.0,
+            y: 10.0,
+            z: 0.0,
+        };
+        let shift = V {
+            x: 3.0,
+            y: 4.0,
+            z: 2.0,
+        };
+        assert!(targets_translate(&[(a, a + shift), (b, b + shift)]));
+        assert_eq!(pose_separations(a, b, true), vec![0.0, 10.0, 0.0]);
+        let rotated = V {
+            x: 10.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        assert!(!targets_translate(&[(a, a), (b, rotated)]));
+        assert_eq!(pose_separations(a, rotated, false), vec![10.0]);
+    }
 
     #[test]
     fn target_progress_accepts_partial_motion_but_rejects_stationary_or_worse_poses() {

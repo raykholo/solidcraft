@@ -1755,8 +1755,63 @@ impl Sketch {
             *self = candidate;
             return Ok(moved);
         }
+        let points: Vec<_> = moves
+            .iter()
+            .filter_map(|(wire, index, target)| {
+                let p = WirePoint { wire: wire.clone(), index: *index };
+                Some((p.clone(), self.wire_point_at(&p)?, *target))
+            })
+            .collect();
+        let translate = constraint::targets_translate(&points.iter().map(|(_, p, q)| (dual::of(*p), dual::of(*q))).collect::<Vec<_>>());
+        if translate {
+            for (p, _, _) in &points {
+                if self.wire_point_fixed(p) {
+                    return Err(SketchError::Invalid(format!("`{}` point {} is fixed; unfix it to move it", p.wire, p.index)));
+                }
+            }
+        }
+        // Temporary pose equations connect the entire selection, including separate
+        // wires. They are never saved as design constraints.
+        let original_constraints = candidate.wire_constraints.len();
+        let rows = points.len().saturating_mul(points.len().saturating_sub(1)) / 2;
+        if rows.saturating_mul(if translate { 3 } else { 1 }) > MAX_WIRE_ROWS {
+            return Err(SketchError::Invalid("the rigid selection is too large to solve".into()));
+        }
+        for (i, (a, _, at)) in points.iter().enumerate() {
+            for (b, _, bt) in points.iter().skip(i + 1) {
+                for (axis, value) in constraint::pose_separations(dual::of(*at), dual::of(*bt), translate).into_iter().enumerate() {
+                    let kind = if translate {
+                        WireConstraintKind::AxisDistance {
+                            a: a.clone(),
+                            b: b.clone(),
+                            axis: match axis {
+                                0 => Axis::X,
+                                1 => Axis::Y,
+                                _ => Axis::Z,
+                            },
+                            reversed: false,
+                            value,
+                        }
+                    } else {
+                        WireConstraintKind::Distance { a: a.clone(), b: b.clone(), value }
+                    };
+                    candidate.wire_constraints.push(WireConstraint {
+                        id: format!("move pose {}", candidate.wire_constraints.len()),
+                        kind,
+                        param: None,
+                        driven: false,
+                        driven_param: None,
+                    });
+                }
+            }
+        }
         let held_before = self.wire_constraints_holding();
         let mut report = candidate.solve_wires_with(None, false);
+        let pose_holds = candidate.wire_constraints.iter().skip(original_constraints).all(|c| candidate.holds(&Ids::of(&candidate), &c.kind));
+        candidate.wire_constraints.truncate(original_constraints);
+        if !pose_holds {
+            return Err(SketchError::Invalid("the selection cannot hold its shape during the requested move".into()));
+        }
         // An unresolved or conflicting constraint may predate this edit. Only failures
         // of constraints that held before the move invalidate this candidate.
         report.failing.retain(|id| held_before.contains(id));
