@@ -299,7 +299,7 @@ struct CrossingInputs<'a> {
     first_of_loop: &'a [usize],
     tol_3d: f64,
     uv_tol: f64,
-    /// (not upstream, solidcraft#18301) a local operation's face: loops tangent at a contact
+    /// (not upstream, solidcraft#18301, #32230) a face of multiple loops: loops tangent at a contact
     /// to the angle tolerance, but passing through each other there, cross
     /// ([`crossed_again_apart`]); (solidcraft#32075) and each contact is polished onto the two
     /// edges ([`polished_contact`]).
@@ -1410,9 +1410,9 @@ impl OffsetExecutive {
                 uvs: &uvs,
                 first_of_loop: &first_of_loop,
                 tol_3d,
-                // (solidcraft#18301) only the local operation cuts walls that pass through
-                // each other at a crossing (`cut_passing_walls`)
-                shallow_crossings: !one_loop && self.operation() == OffsetOperation::LocalOperation,
+                // Shell merges the offset walls; local operations cut passing walls.
+                // Both resolve distinct crossings even below the parallel-angle tolerance.
+                shallow_crossings: !one_loop,
                 only_clear_crossings: one_loop && !inverted_edge,
                 uv_tol,
             },

@@ -506,6 +506,37 @@ fn top(b: &Body, order: &Order) -> usize {
     })
 }
 
+/// #32230: the radius-8 offset of a through hole crosses the inset side x = 3
+/// below the parallel-angle tolerance. The cavity is the inset rectangle minus
+/// the disk, plus its small circular segment outside that rectangle, all 22 high.
+/// The two closed-form volumes are from the report, not measured results.
+#[test]
+fn a_hole_wall_crossing_the_shell_side_at_a_shallow_angle_builds() {
+    all_fixes();
+    for (scale, axis_x, expected) in [
+        (1.0, 10.99998, 22_067.867_037_266_2),
+        (1000.0, 10_999.99, 22_067_867_044_050.402),
+    ] {
+        let block = make_box([0.0; 3], [60.0 * scale, 40.0 * scale, 25.0 * scale]).unwrap();
+        let hole =
+            make_cylinder([axis_x, 20.0 * scale, 0.0], 5.0 * scale, 25.0 * scale).unwrap();
+        let b = crate::boolean::boolean(block, hole, crate::BooleanOp::Subtract)
+            .unwrap()
+            .unwrap();
+        let o = order(&b);
+        let open = face(&b, &o, |bx| {
+            (bx.min().z - 25.0 * scale).abs() < 1e-8
+                && (bx.max().z - 25.0 * scale).abs() < 1e-8
+        });
+        shell(&b, &o, &[open], -3.0 * scale).unwrap();
+        assert!(
+            rel(volume(&b), expected) < 1e-9,
+            "scale {scale}: {}",
+            volume(&b)
+        );
+    }
+}
+
 #[test]
 fn a_block_shells_to_its_closed_forms() {
     all_fixes();
