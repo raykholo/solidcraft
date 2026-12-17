@@ -6588,6 +6588,16 @@ pub(super) fn shown_as_placed<'a>(s: &Session, picked: impl IntoIterator<Item = 
         if path.iter().any(|id| uncaptured.contains_key(id)) {
             return Err(bad(cmd, format!("`{what}` has a position that is not captured yet: Capture Position (component.capture_position) first")));
         }
+        #[cfg(test)]
+        for id in path {
+            if let Some(shown) = s.pending_moves.get(id) {
+                #[allow(clippy::print_stderr)]
+                eprintln!(
+                    "ISSUE34100 placement={id} shown={shown:?} saved={:?} refusal_bound=entry_presence",
+                    s.doc.occurrences.iter().find(|o| o.id == *id).map(|o| o.transform)
+                );
+            }
+        }
         if path.iter().any(|id| s.pending_moves.contains_key(id)) {
             return Err(bad(cmd, format!("`{what}` is shown in an exploded view: show it assembled (explode.show with no view) first")));
         }
