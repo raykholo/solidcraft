@@ -230,6 +230,58 @@ fn crossing_creases_union(k: &mut Kernel) -> Brep {
     u
 }
 
+/// Issue #29806: rotating the operands cannot change a shallow crossing into an
+/// invalid trim. Keep all angle/depth outcomes in the diagnostic report.
+#[test]
+fn crossing_creases_rotated_shallow_union() {
+    use solidcore::topology::brep::validation::{check_brep, CheckLevel};
+
+    let mut failures = Vec::new();
+    for depth in [1e-5, 1.0001e-5, 1.1e-5, 1.4e-5, 1.45e-5, 3e-5] {
+        for angle in [0.0, 90.0, 180.0, 270.0] {
+            let mut k = Kernel::default();
+            let o = Point3::new(0.0, 0.0, 0.0);
+            let mut a = primitives::create_box(&mut k, o, 10.0, 10.0, 10.0).unwrap();
+            let mut b = primitives::create_box(
+                &mut k, Point3::new(0.0, 0.0, -10.0), 10.0, 10.0, 20.0,
+            ).unwrap();
+            for axis in [Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 0.0)] {
+                api_rotate(&mut k, Some(TransformObject::Brep(&mut b)), o, axis, 45.0).unwrap();
+            }
+            let s = 10.0 - depth / 2.0_f64.sqrt();
+            api_translate(&mut k, Some(TransformObject::Brep(&mut b)), Vec3::new(5.0, s, s)).unwrap();
+            for body in [&mut a, &mut b] {
+                api_rotate(
+                    &mut k, Some(TransformObject::Brep(body)),
+                    Point3::new(5.0, 5.0, 0.0), Vec3::new(0.0, 0.0, 1.0), angle,
+                ).unwrap();
+            }
+            let flags = MergeOptions::new(false, false, true, false, false);
+            match boolean_with_options(&mut k, a, b, BooleanOperation::Union, flags) {
+                Err(e) => failures.push(format!("depth={depth} angle={angle}: {e:?}")),
+                Ok(result) => {
+                    let mut u = result.result;
+                    u.refresh_cached_topology();
+                    let report = check_brep(&mut k, &mut u, CheckLevel::Level2).unwrap();
+                    let lines = report.lines();
+                    if !lines.is_empty() {
+                        failures.push(format!("depth={depth} angle={angle}: {lines:?}"));
+                    }
+                    // The overlap is O(depth^3), below 1e-9 mm³ here;
+                    // operand volumes are 1000 and 2000 mm³.
+                    let props = measure(&k, &mut u).2;
+                    if !props.is_some_and(|(v, area)| {
+                        (v - 3000.0).abs() < 1e-5 && (area - 1600.0).abs() < 1e-5
+                    }) {
+                        failures.push(format!("depth={depth} angle={angle}: properties={props:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 fn round_trip(naming: Naming) {
     let mut k = Kernel::default();
     let mut failures = Vec::new();
