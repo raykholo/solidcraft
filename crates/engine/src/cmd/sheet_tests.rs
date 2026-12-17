@@ -1357,6 +1357,37 @@ fn contour_flange_takes_tangent_arcs_and_develops_their_bends() {
     assert!((got - want).abs() < 1e-6 && (across - 100.0).abs() < 1e-6, "{got} vs {want}: {f}");
 }
 
+/// A drawn R5 corner and a sharp corner under an R2 rule are two bends, not a
+/// bend and a roll. The tangent straights are 35, 35 - 2 and 40 - 2 mm;
+/// neutral quarter circles are (5 + 0.5 * 2)π/2 and (2 + 0.5 * 2)π/2.
+#[test]
+fn contour_flange_arc_and_sharp_corner_are_two_bends() {
+    let mut s = Session::default();
+    run(&mut s, "sheet.manage_rules", json!({"name": "S2", "thickness": "2 mm", "k_factor": 0.5, "bend_radius": "2 mm", "active": true}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "C"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 40], [0, 5]]}));
+    run(&mut s, "sketch.arc.center_point", json!({"center": [5, 5], "start": [0, 5], "end": [5, 0]}));
+    run(&mut s, "sketch.line", json!({"points": [[5, 0], [40, 0], [40, 40]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"sketch": "C", "curves": ["l1", "a1", "l2", "l3"], "distance": 50}));
+    let (f, [across, length]) = contour_flat(&mut s);
+    let expected_length = 35.0 + 33.0 + 38.0 + FRAC_PI_2 * (6.0 + 3.0);
+    assert!((length - expected_length).abs() < 1e-6, "{f}");
+    assert!((across - 50.0).abs() < 1e-6, "{f}");
+    assert!(rel(volume(&mut s), expected_length * 50.0 * 2.0) < 1e-9);
+    let bends = f["bends"].as_array().expect("bend table");
+    assert_eq!(bends.len(), 2, "{f}");
+    for radius in [2.0, 5.0] {
+        let bend = bends.iter().find(|bend| (bend["radius"].as_f64().unwrap_or(f64::NAN) - radius).abs() < 1e-9).expect("each corner keeps its own radius");
+        assert!((bend["allowance"].as_f64().unwrap() - FRAC_PI_2 * (radius + 1.0)).abs() < 1e-9, "{bend}");
+        assert!((bend["length"].as_f64().unwrap() - 50.0).abs() < 1e-9, "{bend}");
+        assert!((bend["angle_deg"].as_f64().unwrap() - 90.0).abs() < 1e-9, "{bend}");
+    }
+    assert_eq!(f["rolls"].as_u64(), Some(0), "{f}");
+    assert_eq!(f["roll_table"].as_array().map(Vec::len), Some(0), "{f}");
+    assert_eq!(f["roll_lines"].as_array().map(Vec::len), Some(0), "{f}");
+}
+
 /// The rule the curved contour flanges below are made under: 2 thick, K 0.4 (its bend radius, 2,
 /// is no tangent corner's).
 fn curved_contour_rule(s: &mut Session) {
