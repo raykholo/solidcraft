@@ -4216,6 +4216,25 @@ mod tests {
     }
 
     #[test]
+    fn a_front_corner_fillet_with_side_picks_builds_its_tangent_chain() {
+        // A construction attempt from the public five picks in #12979, without the
+        // attached design: first establish whether a rectangular support suffices.
+        let block = crate::build::box_solid(Vec3::new(-45.0, -50.0, 0.0), Vec3::new(45.0, -12.0, 12.0)).unwrap();
+        let picks = [
+            Vec3::new(0.0, -50.0, 12.0),
+            Vec3::new(-45.0, -50.0, 6.0),
+            Vec3::new(45.0, -50.0, 6.0),
+            Vec3::new(45.0, -31.0, 12.0),
+            Vec3::new(-45.0, -31.0, 12.0),
+        ];
+        let chain = tangent_chain(&block, &picks).unwrap();
+        for radius in [1.0, 2.0, 3.0, 5.0] {
+            let result = fillet(&block, &chain, radius);
+            assert!(result.is_ok(), "radius {radius}, chain {chain:?}: {result:?}");
+        }
+    }
+
+    #[test]
     fn a_tangent_chain_keeps_its_edges_and_their_order() {
         let (prism, pick) = polygon_prism(240);
         let far = Vec3::new(-pick.x, -pick.y, pick.z);
