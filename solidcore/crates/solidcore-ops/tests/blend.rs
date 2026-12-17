@@ -27610,3 +27610,35 @@ mod pinched_floor {
         assert!(rel(v, 3_044.572_788) < 1e-7, "{v}");
     }
 }
+
+/// #29648: the command's cone is a half section revolved clockwise about z.
+/// Its tiny variable rim round must build, including the peak halfway round.
+#[test]
+fn a_cones_top_rim_builds_with_a_small_variable_round() {
+    use solidcore_ops::sweep::revolve;
+
+    all_fixes();
+    let line = |start, end| Curve::Line { start, end };
+    let section = [
+        line([0.0; 3], [25.0, 0.0, 0.0]),
+        line([25.0, 0.0, 0.0], [10.0, 0.0, 50.0]),
+        line([10.0, 0.0, 50.0], [0.0, 0.0, 50.0]),
+        line([0.0, 0.0, 50.0], [0.0; 3]),
+    ];
+    let body = revolve(&section, [0.0; 3], [0.0, 0.0, -1.0], 2.0 * PI, true).unwrap();
+    let rim = edge_at(&body, [0.0, -10.0, 50.0]);
+    fillet_variable_from(
+        &body,
+        rim,
+        [10.0, 0.0, 50.0],
+        1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0],
+        &[0.14, 0.28, 0.14],
+    )
+    .unwrap();
+    assert!(body.check(CheckLevel::All).unwrap().is_valid());
+    // A convex round removes material and cannot consume the entire cone.
+    let original = PI * 50.0 / 3.0 * (25.0 * 25.0 + 25.0 * 10.0 + 10.0 * 10.0);
+    let rounded = volume(&body);
+    assert!(rounded > 0.0 && rounded < original, "{rounded}");
+}
