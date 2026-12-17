@@ -4231,7 +4231,15 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
             let lp = Loop2 { segs: rejoined(lp, &rejoin) };
             if area_about_start(&lp.segs).abs() > 1e-9 {
                 loops.push(lp);
+            } else {
+                // A small boundary still belongs to the selection. Let the constructor
+                // build the original regions or report its error, rather than returning
+                // only the other components as a successful merge (#31446).
+                return regions.to_vec();
             }
+        } else if !is_single_line {
+            // Reconstruction failed: no selected component may disappear silently.
+            return regions.to_vec();
         }
     }
     let mut out: Vec<Region2> = Vec::new();

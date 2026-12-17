@@ -6399,3 +6399,26 @@ fn crossing_loops_of_a_large_simple_polygon_search_for_no_curve() {
     assert_eq!(crossing_loops(&sk), Vec::new());
     assert_eq!(ID_SEARCHES.with(std::cell::Cell::get), 0, "id searches in the crossing check");
 }
+
+/// Merging the selected profiles must not omit a separate small boundary merely
+/// because two other profiles share an edge (the list-selection path in #31446).
+#[test]
+fn merge_regions_keeps_small_selected_component() {
+    let rectangle = |x: f64| Region2 {
+        outer: Loop2 {
+            segs: vec![
+                Seg2::Line { a: v(x, 0.0), b: v(x + 1.0, 0.0) },
+                Seg2::Line { a: v(x + 1.0, 0.0), b: v(x + 1.0, 1.0) },
+                Seg2::Line { a: v(x + 1.0, 1.0), b: v(x, 1.0) },
+                Seg2::Line { a: v(x, 1.0), b: v(x, 0.0) },
+            ],
+        },
+        holes: Vec::new(),
+    };
+    let small = Region2 { outer: Loop2::circle(v(10.0, 0.0), 1e-5), holes: Vec::new() };
+    let selected = vec![rectangle(0.0), rectangle(1.0), small];
+    let merged = merge_regions(&selected);
+    // Reconstruction cannot retain the small loop at its current area threshold,
+    // so the complete original selection must reach extrusion instead.
+    assert_eq!(merged, selected);
+}
