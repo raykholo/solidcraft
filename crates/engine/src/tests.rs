@@ -1839,6 +1839,32 @@ fn half_revolve_arc_ending_on_axis_is_closed() {
     assert!(rel(got, want) < 1e-6, "{got} vs {want}");
 }
 
+/// The pole is within the edge tolerance but not exactly on the axis. The released
+/// kernel refuses this half turn during Join's operand check (surface test 5).
+/// The limiting meridian is r(z) = sqrt(4 - (z - 10)^2) - 1; its half-turn
+/// volume is pi/2 * (3 sqrt(3) - 4 pi/3). Moving the endpoint 1e-10 mm
+/// changes the swept volume by less than 2 pi * 1e-10 * 2 * sqrt(3) mm³,
+/// well below the existing 1e-6 relative measure bound. The box adds 32 mm³
+/// and meets only the meridian's base, so no volume is counted twice.
+#[test]
+fn half_revolve_arc_near_axis_joins_closed_body() {
+    let mut s = Session::default();
+    let delta = 1e-10;
+    let h = (4.0_f64 - (1.0 + delta) * (1.0 + delta)).sqrt();
+    run(&mut s, "solid.box", json!({"length": 4, "width": 4, "height": 2, "corner": [-2, -2, -10]}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Dome"}));
+    run(&mut s, "sketch.arc.center_point", json!({"center": [-1, 10], "start": [1, 10], "end": [delta, 10.0 + h]}));
+    run(&mut s, "sketch.line", json!({"points": [[delta, 10.0 + h], [0, 10], [1, 10]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.revolve", json!({"sketch": "Dome", "axis": "y", "angle": "180 deg", "operation": "join"}));
+    let m = run(&mut s, "inspect.measure", json!({}));
+    assert_eq!(m["body_count"], 1, "{m}");
+    assert_eq!(m["bodies"][0]["closed"], json!(true), "{m}");
+    let want = 32.0 + PI / 2.0 * (3.0 * 3.0_f64.sqrt() - 4.0 * PI / 3.0);
+    let got = m["total"]["volume_mm3"].as_f64().unwrap();
+    assert!(rel(got, want) < 1e-6, "{got} vs {want}");
+}
+
 #[test]
 fn revolve_and_primitives() {
     let mut s = Session::default();
