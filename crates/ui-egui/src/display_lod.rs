@@ -136,7 +136,7 @@ pub(crate) struct Candidate<'a> {
     /// Its id ([`body_id`]).
     pub id: usize,
     /// Triangles at the chosen level (an estimate of the step-0 count); `None`: its mesh's,
-    /// counted only if it may be refined.
+    /// counted off the window thread only if it may be refined (native).
     pub triangles: Option<usize>,
 }
 
@@ -144,6 +144,7 @@ struct Entry {
     /// Keeps the body's id address its own while the entry lives.
     _holder: Holder,
     refined: Refined,
+    triangles: Option<usize>,
     bytes: usize,
     used: u64,
 }
@@ -152,7 +153,8 @@ struct Entry {
 struct Job {
     key: (usize, DisplayQuality, u8),
     holder: Holder,
-    rx: std::sync::mpsc::Receiver<Refined>,
+    rx: std::sync::mpsc::Receiver<(Option<usize>, Refined)>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// What the refinement holds now (`ui.inspect` → `display_lod`).
@@ -268,6 +270,12 @@ impl Lod {
     /// cache drops the others. Returns whether any body's drawn step changed.
     pub fn update(&mut self, q: DisplayQuality, candidates: Vec<Candidate<'_>>, live: &std::collections::HashSet<usize>) -> bool {
         self.clock += 1;
+        #[cfg(not(target_arch = "wasm32"))]
+        for job in &self.jobs {
+            if job.key.1 != q || !live.contains(&job.key.0) {
+                job.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         self.collect();
         let mut changed = false;
         // A step of another quality is not a step of this one (#15989): kept, it would hold the
@@ -297,10 +305,17 @@ impl Lod {
             }
             let current = self.shown.get(&id).copied().unwrap_or(0);
             let mut k = refinement_for(c.err_px, current, MAX_REFINE);
-            let triangles = std::cell::OnceCell::new();
-            let base = || *triangles.get_or_init(|| c.triangles.unwrap_or_else(|| c.body.mesh_in_place().0.triangles.len()));
+            // Counting a cold reference mesh is tessellation too. Queue it alongside the
+            // refinements and keep drawing the current step until its count is ready.
+            let base = c.triangles.or_else(|| self.cache.get(&(source, q, 0)).and_then(|e| e.triangles));
+            #[cfg(target_arch = "wasm32")]
+            let base = base.or_else(|| Some(c.body.mesh_in_place().0.triangles.len()));
+            let Some(base) = base.filter(|_| k > 0).or_else(|| (k == 0).then_some(0)) else {
+                requests.push((i, 0));
+                continue;
+            };
             let estimate =
-                |k: u8| self.cache.get(&(source, q, k)).and_then(|e| e.refined.as_ref()).map_or_else(|| base() << k, |(_, m)| m.triangles.len());
+                |k: u8| self.cache.get(&(source, q, k)).and_then(|e| e.refined.as_ref()).map_or_else(|| base.saturating_mul(1usize << k), |(_, m)| m.triangles.len());
             while k > 0 && estimate(k) > remaining {
                 k -= 1;
             }
@@ -363,7 +378,7 @@ impl Lod {
 
     fn insert(&mut self, key: (usize, DisplayQuality, u8), holder: Holder, refined: Refined) {
         let bytes = refined.as_ref().map_or(0, |(plan, mesh)| mesh_bytes(mesh) + plan.vertex_count() * 48 + mesh.triangles.len() * 12);
-        self.cache.insert(key, Entry { _holder: holder, refined, bytes, used: self.clock });
+        self.cache.insert(key, Entry { _holder: holder, refined, triangles: None, bytes, used: self.clock });
     }
 
     /// Collect finished refinements; whether any finished. They are swapped in by the next
@@ -373,18 +388,25 @@ impl Lod {
         let mut done = Vec::new();
         self.jobs.retain(|j| match j.rx.try_recv() {
             Ok(r) => {
-                done.push((j.key, j.holder.clone(), r));
+                if !j.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                    done.push((j.key, j.holder.clone(), r));
+                }
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                done.push((j.key, j.holder.clone(), None));
+                if !j.cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                    done.push((j.key, j.holder.clone(), (None, None)));
+                }
                 false
             }
         });
         let any = !done.is_empty();
-        for (key, holder, r) in done {
+        for (key, holder, (triangles, r)) in done {
             self.insert(key, holder, r);
+            if let Some(entry) = self.cache.get_mut(&key) {
+                entry.triangles = triangles;
+            }
         }
         any
     }
@@ -410,15 +432,29 @@ impl Lod {
                 continue;
             }
             let (tx, rx) = std::sync::mpsc::channel();
+            let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let stop = cancelled.clone();
             let spawned = std::thread::Builder::new().name("display-refine".into()).spawn(move || {
                 let t0 = std::time::Instant::now();
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body.refined_source(q, k))).ok().flatten();
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    if k == 0 {
+                        (Some(body.mesh_in_place().0.triangles.len()), None)
+                    } else {
+                        (None, body.refined_source(q, k))
+                    }
+                }))
+                .unwrap_or((None, None));
                 log::debug!("refined {} {k} steps in {:.1} ms", body.name, t0.elapsed().as_secs_f64() * 1e3);
                 PLANNING_US.fetch_add(t0.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
-                let _ = tx.send(r);
+                if !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = tx.send(r);
+                }
             });
             match spawned {
-                Ok(_) => self.jobs.push(Job { key, holder, rx }),
+                Ok(_) => self.jobs.push(Job { key, holder, rx, cancelled }),
                 Err(e) => {
                     log::warn!("display refinement: {e}");
                     break;
@@ -461,14 +497,14 @@ impl Lod {
         let drawn: Vec<&Entry> = self.shown.iter().filter_map(|(id, k)| self.cache.get(&(*id, q, *k))).collect();
         self.stats.refined_bodies = drawn.len();
         self.stats.refined_triangles = drawn.iter().filter_map(|e| e.refined.as_ref()).map(|(_, m)| m.triangles.len()).sum();
-        self.stats.cached = self.cache.len();
+        self.stats.cached = self.cache.keys().filter(|(_, _, k)| *k > 0).count();
         self.stats.cache_bytes = self.cache.values().map(|e| e.bytes).sum();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.stats.planning = self.jobs.len();
         }
         self.stats.planning_ms = PLANNING_US.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e3;
-        self.stats.planned = self.cache.len();
+        self.stats.planned = self.stats.cached;
     }
 
     /// Plan a step right away and draw `b` at it (tests).
@@ -483,6 +519,15 @@ impl Lod {
             self.generation += 1;
         }
         ok
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Lod {
+    fn drop(&mut self) {
+        for job in &self.jobs {
+            job.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 }
 
@@ -530,6 +575,7 @@ mod tests {
 
     /// Choosing a refinement must not tessellate the reference mesh on the window thread.
     /// Curved cut faces make this hidden budget calculation expensive (#31924).
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn choosing_refinement_leaves_the_reference_mesh_cold() {
         let b = cylinder();
@@ -540,6 +586,21 @@ mod tests {
         assert!(!b.mesh_in_place_made());
         let live = [body_id(&b).0, source_id(&b).0].into();
         let mut lod = Lod::default();
+        // Hold every worker slot with an unfinished job. Selection must perform zero
+        // tessellations even when the worker queue cannot accept the cold count yet.
+        #[cfg(not(target_arch = "wasm32"))]
+        let _senders: Vec<_> = (0..MAX_JOBS)
+            .map(|i| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                lod.jobs.push(Job {
+                    key: (i, q, 1),
+                    holder: source_id(&b).1,
+                    rx,
+                    cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                });
+                tx
+            })
+            .collect();
         lod.update(q, vec![Candidate { body: &b, id: body_id(&b).0, err_px: 6.0, triangles: None }], &live);
         assert!(!b.mesh_in_place_made(), "refinement selection synchronously made the reference mesh");
     }
