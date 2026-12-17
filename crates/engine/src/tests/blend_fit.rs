@@ -1147,3 +1147,21 @@ fn a_round_ending_on_an_earlier_round_meshes_every_face_at_ultra() {
         assert!(meshed.iter().all(|&m| m), "faces left out of the mesh: {meshed:?}");
     });
 }
+
+/// #29652: the top-edge round must cross and be trimmed by the nearby bore.
+/// The bore's nearest point is 2 mm from the edge; the middle radius is 3 mm.
+#[test]
+fn variable_fillet_over_a_nearby_hole_is_trimmed_by_the_hole() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 25,
+        "corner": [-30, -20, 0], "operation": "new", "body_name": "Part"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 2, "height": 10,
+        "base": [-26, 0, 15], "operation": "cut", "targets": ["Part"]}));
+    let before = volume(&mut s);
+    run(&mut s, "solid.fillet", json!({"edges": [[-30, 0, 25]], "radius": 1.5,
+        "type": "variable", "radius2": 1.5, "start": [-30, -20, 25], "mid": [[0.5, 3]]}));
+    let after = volume(&mut s);
+    // The convex round removes material. Its section lies inside a 3 x 3 square
+    // along the 40 mm edge, so it cannot remove more than 360 cubic mm.
+    assert!(after < before && after > before - 360.0, "before {before}, after {after}");
+}
