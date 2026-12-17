@@ -350,10 +350,7 @@ fn parted_columns(k: &mut Kernel, b: &Brep, options: ShellOptions) -> Result<Opt
     }
     let delta = *ob - *oa;
     let d = (delta - z * delta.dot(z)).length();
-    if ra - wall <= 0.0
-        || rb - wall <= 0.0
-        || (ra - wall) + (rb - wall) >= d - b.tolerance()
-    {
+    if ra - wall <= 0.0 || rb - wall <= 0.0 || (ra - wall) + (rb - wall) >= d - b.tolerance() {
         return Ok(None);
     }
     let mut neighbours = BTreeSet::new();
@@ -449,19 +446,10 @@ fn parted_columns(k: &mut Kernel, b: &Brep, options: ShellOptions) -> Result<Opt
     let mut cavity = boolean_difference(k, base, shell)?;
     for (o, r) in [(*oa, *ra), (*ob, *rb)] {
         let start = low - wall;
-        let column = create_cylinder(
-            k,
-            Point3::new(o.x, o.y, start),
-            r - wall,
-            high - low,
-        )?;
+        let column = create_cylinder(k, Point3::new(o.x, o.y, start), r - wall, high - low)?;
         cavity = boolean_union(k, cavity, column)?;
     }
-    let mut made = boolean_difference(
-        k,
-        b.clone_standing_for_self_keeping_definitions()?,
-        cavity,
-    )?;
+    let mut made = boolean_difference(k, b.clone_standing_for_self_keeping_definitions()?, cavity)?;
     made.refresh_cached_topology();
     if !is_manifold_solid(&made)?
         || !crate::topology::brep::validation::soundness(k, &mut made)?.sound(true)

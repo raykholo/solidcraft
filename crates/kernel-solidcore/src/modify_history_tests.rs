@@ -921,11 +921,7 @@ mod smlib {
         }
         // V(t) = 512331.4669868487 - (100-2t)^2 (50-2t)
         // - 2 pi (10-t)^2 * 20: two separate radius-(10-t) columns.
-        for (t, expected) in [
-            (2.0, 80352.98979365884),
-            (4.0, 152319.57356567937),
-            (5.0, 185189.874333259),
-        ] {
+        for (t, expected) in [(2.0, 80352.98979365884), (4.0, 152319.57356567937), (5.0, 185189.874333259)] {
             let hollow = offset_backend::shell(&b, &[], t).unwrap();
             assert!((volume(&hollow) - expected).abs() < expected * 1e-9);
         }
