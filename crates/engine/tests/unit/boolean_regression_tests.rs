@@ -5200,6 +5200,26 @@ fn a_band_cut_by_a_cylinder_with_a_full_depth_chamfered_round_pocket_builds() {
     assert!((band_wide + sleeve_wide - cylinder).abs() < 1e-6 * cylinder, "band_wide {band_wide} + sleeve_wide {sleeve_wide} vs cylinder {cylinder}");
     assert!((band_wide - band).abs() < 1e-6, "band_wide {band_wide} vs touching band {band}");
 
+    // Keep the lower end tangent and clip the upper 0.01 mm of the pocket.
+    // This asymmetric case was still reported to fail after the tangent case built.
+    let (m_clipped, sleeve_clipped) = run_round_pocket(14.64, 15.35, DEPTH);
+    assert!(
+        m_clipped.bbox.max.z <= 15.35 + 1e-3,
+        "clipped Band extends past its flat end: {:?}",
+        m_clipped.bbox
+    );
+    assert!((sleeve_clipped - sleeve).abs() < 1e-6, "keeping the tool must preserve Sleeve");
+    // The missing circular cap fits inside a rectangle of width 2*RADIUS and
+    // height 0.01. Its radial depth is at most DEPTH, so that box bounds the
+    // removed volume independently of the chamfer's shape.
+    let missing_bound = 2.0 * RADIUS * 0.01 * DEPTH;
+    assert!(
+        m_clipped.volume > band - missing_bound && m_clipped.volume < band,
+        "clipped volume {} should lie between {} and {band}",
+        m_clipped.volume,
+        band - missing_bound
+    );
+
     let (m_half, sleeve_half_chamfer) = run_round_pocket(ZC - RADIUS, ZC + RADIUS, 0.1);
     let band_half_chamfer = m_half.volume;
     assert_eq!(m_half.faces, 8, "half-chamfer Band faces: {:?}", m_half);
