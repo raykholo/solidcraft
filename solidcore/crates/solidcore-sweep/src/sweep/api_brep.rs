@@ -1410,6 +1410,101 @@ mod tests {
     use crate::nurbs::b_spline_curve::p1::BSplineCurveForm;
     use crate::primitive::api_curves;
 
+    #[test]
+    fn issue_33727_crossing_profile_is_refused() {
+        let mut k = Kernel::default();
+        // x(t)=14t³-21t²+9t, y(t)=9t(1-t). The distinct roots
+        // t=(1 ± sqrt(3/7))/2 both map to (1, 9/7).
+        let profile = Curve::from(
+            api_curves::create_canonical_curve(&api_curves::CanonicalCurveParams {
+                points: &[Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 3.0, 0.0), Point3::new(-1.0, 3.0, 0.0), Point3::new(2.0, 0.0, 0.0)],
+                knots: &[0.0, 1.0],
+                knot_multiplicities: &[4, 4],
+                weights: None,
+                degree: 3,
+                form: BSplineCurveForm::Unspecified,
+            })
+            .unwrap(),
+        );
+        let result = create_linear_sweep(&mut k, &[Some(&profile)], Vec3::new(0.0, 0.0, 1.0), 3.0, false);
+        eprintln!("SC33727 crossing profile: expected refusal; built={}", result.is_ok());
+        assert!(result.is_err(), "a crossing profile sweeps a crossing sheet");
+    }
+
+    #[test]
+    fn issue_33727_cylinder_wall_translation_adds_volume() {
+        use crate::primitive::api_primitives::create_cylinder;
+        let mut k = Kernel::default();
+        let mut b = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), 2.0, 4.0).unwrap();
+        let f = b
+            .face_list()
+            .into_iter()
+            .find(|&f| !matches!(b.face(f).unwrap().surface.as_ref().map(Surface::kind), Some(SurfaceKind::Plane(_))))
+            .unwrap();
+        let faces = [Some(f)];
+        let delta = Vec3::new(3.0, 1.0, 2.0);
+        non_manifold_sweep(
+            &mut k,
+            &mut b,
+            None,
+            delta,
+            delta.length(),
+            true,
+            false,
+            SweepSelection { faces: Some(&faces), ..SweepSelection::default() },
+        )
+        .unwrap();
+        let volume = crate::mass::integrator::properties::brep_volume_default(&k, &mut b, 1e-9).unwrap();
+        let original = 16.0 * std::f64::consts::PI;
+        eprintln!("SC33727 cylinder: face={f:?} volume={volume} original={original} bound=1e-5");
+        // Moving the wall transversely sweeps points outside the original cylinder
+        // over an open set, so its added volume must be strictly positive.
+        assert!(volume > original + 1e-5, "{volume} vs {original}");
+    }
+
+    #[test]
+    fn issue_33727_rotated_side_adds_volume() {
+        use crate::primitive::api_primitives::create_box;
+        for radians in [1.0_f64, 2.0] {
+            let mut k = Kernel::default();
+            let mut b = create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 10.0, 10.0, 10.0).unwrap();
+            let f = b
+                .face_list()
+                .into_iter()
+                .find(|&f| {
+                    let Some(SurfaceKind::Plane(p)) = b.face(f).unwrap().surface.as_ref().map(Surface::kind) else {
+                        return false;
+                    };
+                    p.evaluate_normal().y.abs() > 0.9 && {
+                        let edges = crate::topology::face::p4::edges(&b, f, None, false, None).unwrap();
+                        edges.iter().all(|&e| {
+                            crate::query::edge::edge_vertices(&b, e).unwrap().iter().all(|&v| (b.vertex(v).unwrap().point.y - 10.0).abs() < 1e-9)
+                        })
+                    }
+                })
+                .unwrap();
+            let faces = [Some(f)];
+            non_manifold_rotational_sweep(
+                &mut k,
+                &mut b,
+                None,
+                Point3::new(0.0, 5.0, -3.0),
+                Vec3::new(1.0, 0.0, 0.0),
+                -radians.to_degrees(),
+                true,
+                false,
+                SweepSelection { faces: Some(&faces), ..SweepSelection::default() },
+            )
+            .unwrap();
+            let volume = crate::mass::integrator::properties::brep_volume_default(&k, &mut b, 1e-9).unwrap();
+            // The radial segment (5,3)..(5,13) sweeps area
+            // (194-34)/2 * angle = 80 * angle, across a width of 10.
+            let want = 1000.0 + 800.0 * radians;
+            eprintln!("SC33727 rotation: face={f:?} volume={volume} expected={want} bound=1e-5");
+            assert!((volume - want).abs() < 1e-5, "{volume} vs {want}");
+        }
+    }
+
     fn circle() -> Curve {
         Curve::from(api_curves::create_circle(Point3::new(0.0, 0.0, 0.0), 2.0).expect("circle"))
     }
