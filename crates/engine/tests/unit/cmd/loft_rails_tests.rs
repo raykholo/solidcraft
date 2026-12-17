@@ -673,3 +673,27 @@ fn a_half_nose_lofted_along_rails_joins_its_mirror_image_on_x_0() {
         assert!((whole.bbox.min.x + whole.bbox.max.x).abs() <= 1e-6, "rails {rails}: {:?}", whole.bbox);
     }
 }
+
+/// Equal radius-10 circles 40 mm apart and a straight rail on their outlines give
+/// a cylinder of volume π r² h = 4000π. Moving the rail 0.1 mm radially out
+/// misses both outlines by exactly 0.1 mm; shortening it by 0.1 mm misses
+/// the last section by exactly 0.1 mm. Neither miss is a modelling tolerance.
+#[test]
+fn loft_rail_endpoint_gaps_name_the_section_and_remedy() {
+    let mut s = setup();
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Ends"}));
+    for (id, x, z) in [("touch", 10.0, -40.0), ("off", 10.1, -40.0), ("short", 10.0, -39.9)] {
+        run(&mut s, "sketch.line", json!({"points": [[x, 0], [x, z]], "ids": [id]}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    loft(&mut s, "Cylinder", json!({"rails": [{"sketch": "Ends", "curves": ["touch"]}]})).unwrap();
+    let m = measure(&s, "Cylinder");
+    assert!((m.volume - 4000.0 * PI).abs() < 1e-6, "{m:?}");
+    for (rail, section, remedy) in [("off", "section 1", "move the rail onto the outline"), ("short", "section 2", "extend or move the rail")] {
+        let error = loft(&mut s, "Miss", json!({"rails": [{"sketch": "Ends", "curves": [rail]}]})).unwrap_err();
+        assert!(error.contains(section), "{error}");
+        assert!(error.contains("0.100000 mm"), "{error}");
+        assert!(error.contains("nearest"), "{error}");
+        assert!(error.contains(remedy), "{error}");
+    }
+}
