@@ -273,7 +273,10 @@ fn without_face_ties(name: &str) -> Option<crate::persistent_name::EdgeName> {
         tied
     }
     let mut e = EdgeName::parse(name).ok()?;
-    let mut tied = false;
+    // Several exact intersection curves can bound the same two whole faces.
+    // Their edge tie is positional too; edge_through has already distinguished
+    // them by the saved point, so it must not prevent face-role comparison.
+    let mut tied = e.tie.take().is_some();
     for f in &mut e.faces {
         tied |= untie(f);
     }

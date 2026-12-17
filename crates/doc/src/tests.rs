@@ -9788,414 +9788,59 @@ fn a_patterned_hole_that_cuts_every_body_keeps_its_run_on_clear() {
     assert!((got - want).abs() < 1e-6 * want, "block {got}, want {want}: its roof is kept");
 }
 
-/// The cylinder in #10810 has a 1.75 mm radial hole and a 1 mm countersink.
-/// Reopening must rebuild the seed countersink before any copies are made.
+/// Old face-piece numbers must still find a radial rim now numbered between whole faces.
 #[test]
 fn a_saved_radial_hole_keeps_its_seed_countersink() {
-    let raw = r###"{
-  "features": [
-    {
-      "id": 1,
-      "name": "Sketch1",
-      "plane": {
-        "name": "XY",
-        "type": "origin"
-      },
-      "sketch": {
-        "constraints": [
-          {
-            "id": "k1",
-            "p": 0,
-            "q": 1,
-            "type": "coincident"
-          },
-          {
-            "c": 0,
-            "id": "k2",
-            "param": "d1",
-            "type": "diameter",
-            "value": 211.0
-          },
-          {
-            "id": "k3",
-            "output": "c2",
-            "param": "d2",
-            "reverse": false,
-            "type": "offset_distance",
-            "value": 5.2
-          }
-        ],
-        "counters": {
-          "c": 2,
-          "k": 3
-        },
-        "curves": [
-          {
-            "c": 1,
-            "construction": false,
-            "id": "c1",
-            "r": 105.5,
-            "type": "circle"
-          },
-          {
-            "c": 1,
-            "construction": false,
-            "id": "c2",
-            "r": 100.3,
-            "type": "circle"
-          }
-        ],
-        "offsets": [
-          {
-            "closed": true,
-            "distance": 5.2,
-            "outputs": [
-              "c2"
-            ],
-            "sources": [
-              [
-                "c1",
-                true
-              ]
-            ]
-          }
-        ],
-        "points": [
-          {
-            "fixed": true,
-            "id": "origin",
-            "pos": [
-              0.0,
-              0.0
-            ]
-          },
-          {
-            "fixed": false,
-            "id": "c1.center",
-            "pos": [
-              0.0,
-              0.0
-            ]
-          }
-        ]
-      },
-      "suppressed": false,
-      "type": "sketch"
-    },
-    {
-      "body_names": [
-        "Body1"
-      ],
-      "extent": {
-        "convention": "total_distance",
-        "direction": "positive",
-        "distance": "85 mm"
-      },
-      "id": 2,
-      "name": "Extrude1",
-      "operation": "new_body",
-      "param_names": [
-        "d3"
-      ],
-      "profiles": {
-        "loops": [
-          [
-            "c1"
-          ]
-        ],
-        "type": "curves"
-      },
-      "sketch": 1,
-      "suppressed": false,
-      "type": "extrude"
-    },
-    {
-      "id": 5,
-      "name": "Plane1",
-      "plane": {
-        "at": [
-          93.47030847968051,
-          -48.72304953118976,
-          55.92599184087294
-        ],
-        "face": {
-          "at": [
-            93.47030847968051,
-            -48.72304953118976,
-            55.92599184087294
-          ],
-          "name": "F2:side:c1#1",
-          "type": "face"
-        },
-        "type": "tangent"
-      },
-      "suppressed": false,
-      "type": "construction_plane"
-    },
-    {
-      "id": 7,
-      "name": "Sketch2",
-      "plane": {
-        "feature": 5,
-        "type": "construction"
-      },
-      "sketch": {
-        "constraints": [],
-        "counters": {},
-        "curves": [],
-        "points": [
-          {
-            "fixed": true,
-            "id": "origin",
-            "pos": [
-              0.0,
-              0.0
-            ]
-          }
-        ]
-      },
-      "suppressed": false,
-      "type": "sketch"
-    },
-    {
-      "id": 8,
-      "name": "Sketch3",
-      "plane": {
-        "feature": 5,
-        "type": "construction"
-      },
-      "sketch": {
-        "constraints": [
-          {
-            "c": 0,
-            "id": "k1",
-            "param": "d4",
-            "type": "diameter",
-            "value": 1.75
-          },
-          {
-            "id": "k2",
-            "l": 1,
-            "p": 1,
-            "param": "d5",
-            "type": "point_line_distance",
-            "value": 3.5
-          }
-        ],
-        "counters": {
-          "c": 1,
-          "j": 1,
-          "k": 2,
-          "l": 1,
-          "p": 2
-        },
-        "curves": [
-          {
-            "c": 1,
-            "construction": false,
-            "id": "c1",
-            "r": 0.875,
-            "type": "circle"
-          },
-          {
-            "a": 2,
-            "b": 3,
-            "construction": false,
-            "id": "l1",
-            "link": "j1",
-            "type": "line"
-          }
-        ],
-        "links": [
-          {
-            "edge_name": "F2:side:c1#2|F2:top",
-            "id": "j1",
-            "kind": "project",
-            "source": {
-              "at": [
-                1.4210854715202004e-14,
-                105.49999999999999,
-                84.99999999999999
-              ],
-              "body": "Body1",
-              "type": "edge"
-            }
-          }
-        ],
-        "points": [
-          {
-            "fixed": true,
-            "id": "origin",
-            "pos": [
-              0.0,
-              0.0
-            ]
-          },
-          {
-            "fixed": false,
-            "id": "c1.center",
-            "pos": [
-              -0.2,
-              25.57400815898008
-            ]
-          },
-          {
-            "fixed": true,
-            "id": "p1",
-            "link": "j1",
-            "pos": [
-              105.4952985911134,
-              29.074008159127047
-            ]
-          },
-          {
-            "fixed": true,
-            "id": "p2",
-            "link": "j1",
-            "pos": [
-              -48.76604095136648,
-              29.07400815912706
-            ]
-          }
-        ]
-      },
-      "suppressed": false,
-      "type": "sketch"
-    },
-    {
-      "extent": {
-        "convention": "total_distance",
-        "direction": "positive",
-        "distance": "-6 mm"
-      },
-      "id": 9,
-      "name": "Extrude2",
-      "operation": "cut",
-      "param_names": [
-        "d6"
-      ],
-      "profiles": {
-        "loops": [
-          [
-            "c1"
-          ]
-        ],
-        "type": "curves"
-      },
-      "sketch": 8,
-      "suppressed": false,
-      "type": "extrude"
-    },
-    {
-      "distance": "1 mm",
-      "edge_names": [
-        "F2:side:c1#1|F9:side:c1#1",
-        "F2:side:c1#1|F9:side:c1#2"
-      ],
-      "edge_refs": [
-        {
-          "dir": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "max": [
-            105.5,
-            105.49999999999999,
-            85.00000000000004
-          ],
-          "min": [
-            -105.50000000000001,
-            -105.5,
-            0.0
-          ]
-        },
-        {
-          "dir": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "max": [
-            105.5,
-            105.49999999999999,
-            85.00000000000004
-          ],
-          "min": [
-            -105.50000000000001,
-            -105.5,
-            0.0
-          ]
-        }
-      ],
-      "edges": [
-        [
-          93.46016446130815,
-          -48.94331066532513,
-          80.62499999266993
-        ],
-        [
-          93.4601644613081,
-          -48.943310665325114,
-          82.37500000703615
-        ]
-      ],
-      "id": 10,
-      "name": "Chamfer1",
-      "param_names": [
-        "d7"
-      ],
-      "suppressed": false,
-      "type": "chamfer"
-    }
-  ],
-  "format": "solidcraft/46",
-  "name": "Cylinder",
-  "next_component_color_index": 0,
-  "next_id": 11,
-  "params": [
-    {
-      "expr": "211",
-      "model": true,
-      "name": "d1",
-      "unit": "mm"
-    },
-    {
-      "expr": "5.2 mm",
-      "model": true,
-      "name": "d2",
-      "unit": "mm"
-    },
-    {
-      "expr": "1.75",
-      "model": true,
-      "name": "d4",
-      "unit": "mm"
-    },
-    {
-      "expr": "3.5",
-      "model": true,
-      "name": "d5",
-      "unit": "mm"
-    }
-  ],
-  "reserved_body_names": [
-    "Body1"
-  ],
-  "units": "mm"
-}"###;
-    let doc = Document::from_json(raw).unwrap();
+    let mut doc = Document::new("radial countersink");
+    let xy = || PlaneRef::Origin { name: "XY".into() };
+    circle_extrude(&mut doc, 0, "Tube", xy(), Vec2::ZERO, 20.0, "20", "new_body");
+    circle_extrude(&mut doc, 0, "Bore", xy(), Vec2::ZERO, 16.0, "20", "cut");
+    let plane = PlaneRef::Offset { base: Box::new(PlaneRef::Origin { name: "YZ".into() }), distance: "20".into() };
+    circle_extrude(&mut doc, 0, "Hole", plane, Vec2::new(3.0, 10.0), 1.0, "-6", "cut");
     let mut model = Model::new();
     model.evaluate(&doc);
-    let chamfer = doc.find_feature("Chamfer1").unwrap();
-    let before = model.state_before(chamfer.id);
-    if let FeatureKind::Chamfer { edges, body, .. } = &chamfer.kind {
-        let points = plain(edges);
-        eprintln!("saved names: {:?}; saved refs: {:?}", chamfer.edge_names, serde_json::to_string(&chamfer.edge_refs).unwrap());
-        eprintln!("current names: {:?}; current refs: {:?}",
-            crate::edge_names_for(&before, body, &points),
-            serde_json::to_string(&crate::edge_refs(&before, body, &points)).unwrap());
-    }
+    no_errors(&model);
+    // Intersection of x²+y²=20² and (y-3)²+(z-10)²=1.
+    // Use interior curve points away from both cylinder seams.
+    let q = 0.5_f64.sqrt();
+    let y = 3.0 + q;
+    let x = (400.0 - y * y).sqrt();
+    let points = vec![Vec3::new(x, y, 10.0 - q), Vec3::new(x, y, 10.0 + q)];
+    let st = model.state();
+    let names = crate::edge_names_for(&st, &None, &points);
+    let refs = crate::edge_refs(&st, &None, &points);
+    // Recreate the old spelling from the same generating face roles, without
+    // depending on feature IDs or kernel ordering.
+    let old_names: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let mut edge = crate::persistent_name::EdgeName::parse(name).unwrap();
+            edge.tie = None;
+            for face in &mut edge.faces {
+                face.suffixes.push(crate::persistent_name::Suffix::Numbered((i + 1) as u32));
+            }
+            edge.to_string()
+        })
+        .collect();
+    add_in(
+        &mut doc,
+        0,
+        "Chamfer1",
+        serde_json::json!({"type": "chamfer", "edges": points.iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(), "distance": "0.5"}),
+    );
+    let id = doc.find_feature("Chamfer1").unwrap().id;
+    let feature = doc.feature_mut(id).unwrap();
+    feature.edge_names = old_names;
+    feature.edge_refs = refs;
+    model.evaluate(&doc);
     no_errors(&model);
     assert_eq!(model.state().bodies.len(), 1);
+    // The radial cut and its countersink are strictly between the end planes;
+    // the exact axial extent therefore remains the original extrusion's 20 mm.
+    let state = model.state();
+    let body = &state.bodies[0].body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    let bounds = body.exact_bounds().unwrap();
+    assert!((bounds.max.z - bounds.min.z - 20.0).abs() < 1e-8);
 }
