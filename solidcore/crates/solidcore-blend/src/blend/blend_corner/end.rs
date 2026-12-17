@@ -4736,8 +4736,8 @@ fn cap_end_whose_rail_misses_side_edge(
     use crate::curve::curve::p8::CurveIntersectOptions;
     use crate::intersect::api_intersectors::intersect_curve_surface;
 
-    // the same-convexity End on one end face: its rib between its two rail ends
-    if corner.edges.len() != 1 || corner.vertices.len() != 2 {
+    // A same-convexity End has two rail ends; on several end faces it has no rib yet.
+    if corner.edges.len() > 1 || corner.vertices.len() != 2 {
         return Ok(MissedEnd::NotTaken);
     }
     let vertex = corner.vertex.ok_or_else(nul)?;
@@ -4752,6 +4752,7 @@ fn cap_end_whose_rail_misses_side_edge(
         let tol = rad_to_deg(corner.tangency_tol_radians);
         closes = blend_face_closes_at(k, target, vertex, fil_eu, all, tol)?;
         if !closes
+            && !corner.edges.is_empty()
             && !continuing_edges(k, target, vertex, fil_eu, all, tol, &[], true, false)?.is_empty()
         {
             return Ok(MissedEnd::NotTaken);
@@ -4833,14 +4834,24 @@ fn cap_end_whose_rail_misses_side_edge(
     }
 
     // the side edge is nearest the rail at the vertex: the smooth End's cap, both rails
-    // ending on the plane through the vertex square to the edge, its edges to the vertex;
+    // ending on the plane through the vertex square to the edge, its edges to the vertex.
+    // An End on several faces has no common end face for a crest rib: use the
+    // vertex's section, solving both rails on it before creating any cap topology;
+    // calc_end_cap_edges checks each section edge against its support face.
+    // For a single end face,
     // where a face of the blended edge closes there, its rail ends on its edge with E and
     // the rib S ∩ E rises from there to the crest on that plane
-    if q.distance(at_vertex) <= tol && !closes {
+    if (q.distance(at_vertex) <= tol || corner.edges.is_empty()) && !closes {
         let cap = end_cap_surface(k, target, corner, solver, fil_eu, vertex, faces)?;
-        let rib = *corner.edges.first().ok_or_else(nul)?;
-        let rib_start = edge::vertex(pseudo.brep(), rib)?.ok_or_else(nul)?;
-        let rib_end = edge::other_vertex(pseudo.brep(), rib, Some(rib_start))?.ok_or_else(nul)?;
+        let (rib_start, rib_end) = if let Some(&rib) = corner.edges.first() {
+            edge_ends(pseudo, rib)?
+        } else {
+            let mut vertices = corner.vertices.iter().copied();
+            (
+                vertices.next().ok_or_else(nul)?,
+                vertices.next().ok_or_else(nul)?,
+            )
+        };
         if rib_start == rib_end {
             return Ok(MissedEnd::NotTaken);
         }
@@ -4870,6 +4881,20 @@ fn cap_end_whose_rail_misses_side_edge(
         }
         // the end rib lies on the cap now, not on the end face (`CalcFilletIntSideFace`
         // lays its UV curve on the rib's original face)
+        // An End on several end faces has no rib until its cap is known. Once
+        // both rails meet the section plane, build the same rib as a smooth End.
+        let rib = if let Some(&rib) = corner.edges.first() {
+            rib
+        } else {
+            let rib = pseudo.make_fillet_edge(Some(rib_start), Some(rib_end), Some(corner_id))?;
+            pseudo
+                .fillet_edge_mut(rib)?
+                .set_fillet_edge_type(FilletEdgeType::FilletXSideFace);
+            let prim = eu1::primary_edgeuse(pseudo.brep(), rib)?.ok_or_else(nul)?;
+            pseudo.set_edgeuse_fillet_geom(prim, Some(geom))?;
+            corner.edges.push(rib);
+            rib
+        };
         corner.end_cap = Some(cap);
         pseudo.fillet_edge_mut(rib)?.set_original_face(None);
         for (fv, at, face) in [(rib_start, at0, face0), (rib_end, at1, face1)] {
@@ -4892,6 +4917,10 @@ fn cap_end_whose_rail_misses_side_edge(
             blend.end = super::BlendEnd::Capped;
         }
         return Ok(MissedEnd::Capped);
+    }
+
+    if corner.edges.is_empty() {
+        return Ok(MissedEnd::NotTaken);
     }
 
     // P: through T, square to the rail there (the round's section plane at T's station: on a

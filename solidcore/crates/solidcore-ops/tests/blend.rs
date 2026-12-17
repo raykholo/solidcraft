@@ -87,6 +87,10 @@ fn a_box_on_a_rounded_disc_can_round_its_tangent_underside() {
         .unwrap();
     session.create_corners(&k, None).unwrap();
     session.do_filleting(&mut k, None).unwrap();
+    drop(session);
+    // Exercise the public operation too: its stitching and validity checks must
+    // accept the completed End, rather than only its intermediate corner geometry.
+    blend(&body, Blend::Round, &chain, &[2.0], &[], Corners::Filled).unwrap();
 }
 
 #[test]
