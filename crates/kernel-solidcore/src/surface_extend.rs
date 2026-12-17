@@ -2524,6 +2524,23 @@ mod tests {
         assert!((bb.max.x - 17.0).abs() < 1e-9, "{bb:?}");
     }
 
+    /// The trapezoid has area (20 + 10) * 10 / 2 = 150. Lengthening its
+    /// slanted neighbours adds (10 + 5) * 5 / 2 = 37.5; square sides add 10 * 5 = 50.
+    #[test]
+    fn a_trapezoid_extension_respects_square_sides() {
+        let region = Region2 {
+            outer: Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), Vec2::new(15.0, 10.0), Vec2::new(5.0, 10.0)]),
+            holes: vec![],
+        };
+        let sheet = patch_region(&Plane::XY, &region).unwrap();
+        let pick = [Vec3::new(10.0, 10.0, 0.0)];
+        assert!(rel(area(&sheet), 150.0) < 1e-9);
+        for (neighbours, expected) in [(true, 187.5), (false, 200.0)] {
+            let extended = extend_surface(&sheet, &pick, &with(ExtendMode::Natural, ExtendLimit::Distance(5.0), neighbours)).unwrap();
+            assert!(rel(area(&extended), expected) < 1e-9, "neighbours={neighbours}: {} vs {expected}", area(&extended));
+        }
+    }
+
     /// A cylinder strip (radius 10, a quarter turn, heights 0…20): extended 5 along its axis
     /// (its top arc picked), 10 · π/2 · 25; 5 around its circumference (a straight edge
     /// picked), 10 · (π/2 + ½) · 20; both, meeting at the box's corner, 10 · (π/2 + ½) · 25; up
