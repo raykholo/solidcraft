@@ -14899,3 +14899,31 @@ fn a_saved_scale_of_a_perforated_sheet_opens_with_its_holes_scaled() {
     let got = volume(&mut s);
     assert!(rel(got, want) < 1e-9, "opened: {got}, not {want}");
 }
+
+#[test]
+fn a_refolded_notch_keeps_its_projected_edge_when_its_width_changes() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.add", json!({"name":"N","expression":"40 mm"}));
+    run(&mut s, "sheet.manage_rules", json!({"name":"Sheet","thickness":2,"bend_radius":1,"k_factor":0.44,"active":true}));
+    run(&mut s, "sketch.create", json!({"plane":"XY","name":"Plate"}));
+    run(&mut s, "sketch.line", json!({"points":[[-250,-39],[250,-39],[250,39],[-250,39],[-250,-39]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "sheet.flange", json!({"type":"base","sketch":"Plate","flip":true,"name":"Base"}));
+    run(&mut s, "sheet.flange", json!({"type":"edge","edges":[[0,-39,-2]],"height":30,"name":"Flange"}));
+    run(&mut s, "sheet.unfold", json!({"name":"Notch unfold"}));
+    run(&mut s, "sketch.create", json!({"plane":{"face":[0,0,0]},"name":"Notch flat"}));
+    run(&mut s, "sketch.line", json!({"points":[[-260,-80],[-210,-80],[-210,-30],[-260,-30],[-260,-80]]}));
+    run(&mut s, "sketch.dimension", json!({"entities":["l6",{"edge":[-250,0,0]}],"value":"N"}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":"Notch flat","operation":"cut","direction":"symmetric","distance":10,"name":"Notch"}));
+    run(&mut s, "sheet.refold", json!({"name":"Notch refold"}));
+    run(&mut s, "sketch.create", json!({"plane":{"face":[0,0,0]},"name":"Later"}));
+    run(&mut s, "sketch.point", json!({"point":[0,10]}));
+    run(&mut s, "sketch.dimension", json!({"entities":["p7",{"edge":[-210,-38,-3]}],"value":210}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "parameters.change", json!({"changes":{"N":"60 mm"}}));
+    for width in ["40 mm", "60 mm", "40 mm"] {
+        run(&mut s, "parameters.change", json!({"changes":{"N":width}}));
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+    }
+}
