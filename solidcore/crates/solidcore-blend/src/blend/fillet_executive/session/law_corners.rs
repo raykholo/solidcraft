@@ -239,9 +239,10 @@ impl FilletSession<'_> {
     fn split_noted_faces(&mut self, k: &mut Kernel, noted: &[RadiusCornerSurface]) -> Result<()> {
         let serial = self.objects.target_serial;
         let mut found = vec![false; noted.len()];
+        let mut corner_faces: Vec<Vec<FaceId>> = noted.iter().map(|_| Vec::new()).collect();
         let key_of = move |entity| p3::topology_ref(serial, entity);
         for face in brep_faces(self.objects.target, None)? {
-            // (a face of a round rebuilt at its law's corners below is gone)
+            // A split may replace a face from the traversal snapshot.
             if !self.objects.target.face_list().contains(&face) {
                 continue;
             }
@@ -250,6 +251,17 @@ impl FilletSession<'_> {
             else {
                 continue;
             };
+            let domain = surface.natural_uv_domain_with_nurb(k)?;
+            let uv = calculate_uv_domain_from_uv_trim_curves(
+                k,
+                self.objects.target,
+                face,
+                true,
+                false,
+                false,
+            )?
+            .domain;
+            eprintln!("LC18542 candidate face={face:?} natural={domain:?} uv={uv:?}");
             let mut fillet = None;
             for (index, entry) in noted.iter().enumerate() {
                 // (a chamfer noted at its creases, #16651, by its net and definition: only
@@ -270,6 +282,10 @@ impl FilletSession<'_> {
             let Some(entry) = noted.get(index) else {
                 continue;
             };
+            eprintln!(
+                "LC18542 split entry={index} face={face:?} knots={:?}",
+                entry.knots
+            );
             let (u_knots, v_knots) = &entry.knots;
             let mut pieces = with_target_env_of(&mut self.objects, k, |k, b, env, _| {
                 let key_of = env.key_of;
@@ -284,6 +300,7 @@ impl FilletSession<'_> {
             if !pieces.contains(&face) {
                 pieces.push(face);
             }
+            eprintln!("LC18542 subdivision face={face:?} pieces={pieces:?}");
             // Each face's surface is cut at the turns to the side the face lies on, so the
             // turn is its boundary, then back to the face (whose trims end within tolerance
             // of the turn).
@@ -354,9 +371,18 @@ impl FilletSession<'_> {
                 replace_iso_crv_on_surf(k, target, &mut stores, e)?;
             }
 
-            // where the law dips or peaks, the exact round there (the faces are rebuilt)
+            // The merge may already have split the round at a law knot. Collect all
+            // faces on this noted surface before rebuilding its corners: rebuilding
+            // after the first face would omit the pieces on the remaining faces.
+            if let Some(faces) = corner_faces.get_mut(index) {
+                faces.extend(pieces);
+            }
+        }
+        for (entry, faces) in noted.iter().zip(&corner_faces) {
             if let Some(kept) = entry.pieces.as_ref() {
-                self.build_law_corners(k, &pieces, kept)?;
+                if !faces.is_empty() {
+                    self.build_law_corners(k, faces, kept)?;
+                }
             }
         }
         // (#16651) a chamfer noted at its creases whose face is not found again would keep
@@ -407,7 +433,11 @@ impl FilletSession<'_> {
     ) -> Result<()> {
         let count = kept.pieces.len();
         let closed = kept.corners.len() == count;
-        eprintln!("LC18542 build pieces={count} corners={} faces={}", kept.corners.len(), faces.len());
+        eprintln!(
+            "LC18542 build pieces={count} corners={} faces={}",
+            kept.corners.len(),
+            faces.len()
+        );
         if count < 2
             || (!closed && kept.corners.len() + 1 != count)
             || kept.joined_ends.len() != count
@@ -433,7 +463,9 @@ impl FilletSession<'_> {
         let mut rails = Vec::new();
         // (`of` holds a face per piece, one more than the corners: each corner lies between
         // the faces of the pieces on either side)
-        let sides = of.iter().zip(of.iter().skip(1).chain(of.iter().take(usize::from(closed))));
+        let sides = of
+            .iter()
+            .zip(of.iter().skip(1).chain(of.iter().take(usize::from(closed))));
         for (i, (corner, (&before, &after))) in kept.corners.iter().zip(sides).enumerate() {
             let mut ends = (Point3::ZERO, Point3::ZERO);
             if corner.kind != LawCornerKind::Matching {
@@ -445,9 +477,7 @@ impl FilletSession<'_> {
                         ((p - corner.centre).length() - corner.radius).abs()
                             <= kept.tol_3d.max(edge_tol)
                     };
-                    if edge::faces(target, e, None)?.contains(&after)
-                        && on_ball(a) && on_ball(b)
-                    {
+                    if edge::faces(target, e, None)?.contains(&after) && on_ball(a) && on_ball(b) {
                         shared = Some(e);
                         break;
                     }
@@ -500,8 +530,15 @@ impl FilletSession<'_> {
         // each corner's edges, on the face before and the face after
         let mut zones = Vec::new();
         // (a face and a piece on either side of each corner, as above)
-        let sides = of.iter().zip(of.iter().skip(1).chain(of.iter().take(usize::from(closed))));
-        let side_pieces = kept.pieces.iter().zip(kept.pieces.iter().skip(1).chain(kept.pieces.iter().take(usize::from(closed))));
+        let sides = of
+            .iter()
+            .zip(of.iter().skip(1).chain(of.iter().take(usize::from(closed))));
+        let side_pieces = kept.pieces.iter().zip(
+            kept.pieces
+                .iter()
+                .skip(1)
+                .chain(kept.pieces.iter().take(usize::from(closed))),
+        );
         for (i, (((corner, &(start, end)), (&before, &after)), (first, second))) in kept
             .corners
             .iter()

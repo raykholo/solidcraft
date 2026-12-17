@@ -446,14 +446,15 @@ impl FilletSurfaceGenerator {
         {
             let interval = center.natural_interval();
             let seam_turn = if solver_type == FilletSolverType::VariableRadius
-                && center.evaluate_point(interval.min())?
+                && center
+                    .evaluate_point(interval.min())?
                     .closer_than(approx_tol_3d, center.evaluate_point(interval.max())?)
             {
                 let first = center.evaluate(interval.min(), 1, false, false)?;
                 let last = center.evaluate(interval.max(), 1, true, false)?;
                 match (first.get(1), last.get(1)) {
                     (Some(a), Some(b)) if a.length() > 0.0 && b.length() > 0.0 => {
-                        (*a / a.length() - *b / b.length()).length() > crate::math::EFF_ZERO
+                        (*a / a.length() - *b / b.length()).length() > EFF_ZERO
                     }
                     _ => false,
                 }

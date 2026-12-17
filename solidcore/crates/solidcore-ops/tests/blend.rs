@@ -3726,7 +3726,7 @@ fn a_variable_round_of_a_closed_edge_ending_at_another_radius_is_refused() {
                 )),
                 "{at:?} {radii:?}"
             );
-            assert_ne!(b.to_record().unwrap().0, before, "{at:?} {radii:?}");
+            assert_eq!(b.to_record().unwrap().0, before, "{at:?} {radii:?}");
         }
     }
     // ends one ball within the body's intersection tolerance build: equal ones, and ones a
@@ -3808,7 +3808,10 @@ fn a_variable_round_of_a_closed_edge_whose_law_turns_where_it_closes_is_built() 
         fillet_variable_from(&b, e, start, degree, knots, radii).unwrap();
         assert!(b.check(CheckLevel::All).unwrap().is_valid());
         let rounded = volume(&b);
-        assert!(rounded > 0.0 && rounded < uncut, "{at:?}: {rounded} / {uncut}");
+        assert!(
+            rounded > 0.0 && rounded < uncut,
+            "{at:?}: {rounded} / {uncut}"
+        );
         if start[0] == 20.0 {
             // All balls have radius <= 4. The axial core r <= 20-4, z <= 60-4
             // is untouched by a top rim round. The original cylinder encloses the
@@ -3816,7 +3819,7 @@ fn a_variable_round_of_a_closed_edge_whose_law_turns_where_it_closes_is_built() 
             let core = PI * 16.0 * 16.0 * 56.0;
             assert!(core < rounded && rounded < PI * 20.0 * 20.0 * 60.0);
         }
-        assert_eq!(b.to_record().unwrap().0, before, "{at:?} {radii:?}");
+        assert_ne!(b.to_record().unwrap().0, before, "{at:?} {radii:?}");
     }
     // a refusal of its own is passed on as it is, the corner where the edge closes or not:
     // 2 -> 30 -> 2 on the cylinder's rim, a ball wider than the rim's radius 20, has no room

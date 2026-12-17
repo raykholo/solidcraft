@@ -173,10 +173,14 @@ impl LawCornerPieces {
             ..Self::default()
         };
         let interval = center_line.natural_interval();
-        let closed = center_line.evaluate_point(interval.min())?
+        let closed = center_line
+            .evaluate_point(interval.min())?
             .closer_than(approx_tol_3d, center_line.evaluate_point(interval.max())?);
         let pairs = kept.pieces.iter().zip(
-            kept.pieces.iter().skip(1).chain(kept.pieces.iter().take(usize::from(closed))),
+            kept.pieces
+                .iter()
+                .skip(1)
+                .chain(kept.pieces.iter().take(usize::from(closed))),
         );
         for (i, (before, after)) in pairs.enumerate() {
             let Some(&t) = ends.get(i + 1) else {
