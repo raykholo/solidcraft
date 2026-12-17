@@ -622,3 +622,38 @@ fn an_ellipse_typed_with_expressions_follows_its_parameters() {
     no_trouble(&r);
     assert!((volume(&mut r) - std::f64::consts::PI * 30.0 * 15.0 * 10.0).abs() < 1e-3);
 }
+
+/// Expression coordinates consume a point id; following the documented replies keeps
+/// the arc cap joined to the rectangle rather than drawing through its through-point.
+#[test]
+fn expression_through_point_ids_close_the_intended_profile() {
+    for through in [json!(["W/2", "35"]), json!([20, 35])] {
+        let expression = through[0].is_string();
+        let mut s = crate::session();
+        run(&mut s, "parameters.add", json!({"name":"W", "expression":"40 mm"}));
+        run(&mut s, "sketch.create", json!({"plane":"XY", "name":"S"}));
+        run(&mut s, "sketch.point", json!({"point":[40,30]}));
+        run(&mut s, "sketch.point", json!({"point":[0,30]}));
+        let arc = run(&mut s, "sketch.arc.three_point", json!({"start":"p1", "end":"p2", "through":through}));
+        let expected = if expression { json!(["p3", "a1.center"]) } else { json!(["a1.center"]) };
+        assert_eq!(arc["created"]["points"], expected);
+        let left = run(&mut s, "sketch.point", json!({"point":[0,0]}));
+        let right = run(&mut s, "sketch.point", json!({"point":[40,0]}));
+        assert_eq!(left["created"]["points"][0], if expression { "p4" } else { "p3" });
+        assert_eq!(right["created"]["points"][0], if expression { "p5" } else { "p4" });
+        let points = json!(["p2", left["created"]["points"][0], right["created"]["points"][0], "p1"]);
+        run(&mut s, "sketch.line", json!({"points":points}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance":10, "name":"Block"}));
+        no_trouble(&s);
+        let measured = run(&mut s, "inspect.measure", json!({}));
+        assert_eq!(measured["body_count"], 1);
+        // Rectangle 40 * 30 plus a circular segment of chord 40 and sagitta 5,
+        // extruded by 10: radius (20² + 5²) / (2 * 5) = 42.5 mm.
+        let radius = 42.5_f64;
+        let segment = radius * radius * (20.0 / radius).asin() - 20.0 * (radius - 5.0);
+        let expected_volume = (40.0 * 30.0 + segment) * 10.0;
+        let actual = measured["total"]["volume_mm3"].as_f64().unwrap();
+        assert!((actual - expected_volume).abs() < 0.001, "{actual} != {expected_volume}");
+    }
+}
