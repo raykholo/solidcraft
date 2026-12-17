@@ -1753,6 +1753,59 @@ mod tests {
         assert!(partials_over(&face, inside, Ivl::new(-1e-9, 0.25), 1).is_none());
     }
 
+    /// Diagnostic construction for #15082, independent of the private design. The
+    /// planes S(s, a) = (s, a, 0) and E(u, v) = (u, u, v) meet at
+    /// (a, u, v) = (s, s, 0). Their Jacobian is constant and nonsingular,
+    /// including at s = 1. The current enclosure nevertheless loses that root
+    /// when its box crosses S's upper alpha boundary.
+    #[test]
+    fn planar_rib_corner_root_enclosure_diagnostic() {
+        let k = Kernel::default();
+        let domain = Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0);
+        let s = Surface::from(Plane::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            Vec2::new(1.0, 1.0),
+            &domain,
+        ));
+        let e = Surface::from(Plane::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::Z,
+            Vec2::new(1.0, 1.0),
+            &Extent2d::from_bounds(-2.0, -2.0, 2.0, 2.0),
+        ));
+        let sf = Face::of(&k, &s).unwrap().unwrap();
+        let ef = Face::of(&k, &e).unwrap().unwrap();
+        let root = |sigma: f64| {
+            let value = |y: [Ivl; 3]| -> Result<Option<[Ivl; 3]>> {
+                let [a, u, v] = y;
+                Ok(partials_over(&sf, Ivl::from(sigma), a, 0).and_then(|sp| {
+                    let ep = partials_over(&ef, u, v, 0)?;
+                    Some(arr(v_sub(sp.at(0, 0), ep.at(0, 0))))
+                }))
+            };
+            let columns = |y: [Ivl; 3]| -> Result<Option<[[Ivl; 3]; 3]>> {
+                let [a, u, v] = y;
+                Ok(partials_over(&sf, Ivl::from(sigma), a, 1).and_then(|sp| {
+                    let ep = partials_over(&ef, u, v, 1)?;
+                    Some([
+                        arr(sp.at(0, 1)),
+                        arr(neg(ep.at(1, 0))),
+                        arr(neg(ep.at(0, 1))),
+                    ])
+                }))
+            };
+            let mid = [sigma, sigma, 0.0];
+            let cols = columns(mid.map(Ivl::from)).unwrap().unwrap();
+            let inverse = inverse_of_columns3(&cols.map(|c| c.map(Ivl::mid))).unwrap();
+            krawczyk(mid, inverse, &value, &columns).unwrap()
+        };
+        assert!(root(0.5).is_some(), "interior control must be enclosed");
+        assert!(root(1.0).is_none(), "diagnostic: boundary box is rejected");
+    }
+
     /// A piece end's errors count only where its box lies inside the path there, `c(t) +
     /// Y` for the exact `c(t)`, `Y` the box the path's test ran on (review on #18674):
     /// the path `c(t) = 1 + 2 (t − 1/2)` per unknown with `Y` within 1e-9 is about 0.5 at
