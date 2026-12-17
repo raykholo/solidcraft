@@ -695,6 +695,34 @@ mod mapped_tests {
         assert_eq!(eval(&out, edge[1]), eval(&trim, -z));
     }
 
+    /// Reduced construction from the imported cover's refused trim interval (#32173).
+    /// The plane trim overhangs a straight spline by 4.235 nm in parameter,
+    /// also 4.235 nm in space, within the edge's 1e-6 mm tolerance.
+    #[test]
+    fn an_imported_trim_overhanging_its_spline_domain_maps_to_its_edge() {
+        let a = 3.9999999957650445;
+        let edge = [4.0, 4.088763269888404];
+        let curve = b::Curve::Spline {
+            knots: vec![edge[0], edge[0], edge[1], edge[1]],
+            points: vec![[edge[0], 0.0, 0.0], [edge[1], 0.0, 0.0]],
+        };
+        let evaluator = solidcore_ops::pcurve::EdgePointEval::new(&curve).unwrap();
+        let on_edge = |s: f64, t: f64| match (evaluator.point(s), evaluator.point(t)) {
+            (Some(p), Some(q)) => (0..3).map(|c| (p[c] - q[c]).det_powi(2)).sum::<f64>().sqrt() <= 1e-6,
+            _ => false,
+        };
+        let plane = b::Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
+        let trim = b::Curve2::Spline {
+            knots: vec![a, a, edge[1], edge[1]],
+            points: vec![[a, 0.0], [edge[1], 0.0]],
+        };
+        let along = |c: &b::Curve2| along_edge(c, &plane, Some(&evaluator), edge, 1e-6);
+        let out = mapped(&trim, true, [1.0, 0.0], edge, &on_edge, &along).unwrap();
+        check_curve2(&out, &mut Budget::input()).unwrap();
+        assert_eq!(out.interval(), Some(edge));
+        assert!(along(&out));
+    }
+
     /// A trim already on its edge is left as it is.
     #[test]
     fn a_trim_on_its_edge_is_unchanged() {
