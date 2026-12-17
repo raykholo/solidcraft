@@ -15174,3 +15174,63 @@ fn a_wedge_a_hair_steep_is_cut_or_empty_never_refused() {
         }
     }
 }
+
+/// #31836: the thin annular regions are material, even when their depth is
+/// smaller than their height. Values are the issue's closed-form integrals.
+/// Collect failures so the gate reports both classification and cleanup cases.
+#[test]
+fn near_tangent_annular_bands_keep_their_material() {
+    all_fixes();
+    let mut failures = Vec::new();
+    for (name, a, b, op, want, absolute_error) in [
+        (
+            "outer torus/cylinder intersection",
+            solidcore_ops::make_torus([0.0; 3], 30000.0, 8000.0).unwrap(),
+            solidcore_ops::make_cylinder([0.0, 0.0, -16000.0], 37999.99998, 32000.0)
+                .unwrap(),
+            BooleanOp::Intersect,
+            37_899_280_900_179.535,
+            0.1,
+        ),
+        (
+            "inner torus/cylinder intersection",
+            solidcore_ops::make_torus([0.0; 3], 30000.0, 8000.0).unwrap(),
+            solidcore_ops::make_cylinder([0.0, 0.0, -16000.0], 22000.00002, 32000.0)
+                .unwrap(),
+            BooleanOp::Intersect,
+            2.0851930593310905,
+            1e-5,
+        ),
+        (
+            "stacked tori intersection",
+            solidcore_ops::make_torus([0.0; 3], 30.0, 8.0).unwrap(),
+            solidcore_ops::make_torus([0.0, 0.0, 15.99998], 30.0, 8.0).unwrap(),
+            BooleanOp::Intersect,
+            0.0000635813529795878,
+            1e-9,
+        ),
+        (
+            "stacked tori union",
+            solidcore_ops::make_torus([0.0; 3], 30.0, 8.0).unwrap(),
+            solidcore_ops::make_torus([0.0, 0.0, 15.99998], 30.0, 8.0).unwrap(),
+            BooleanOp::Union,
+            75798.56173678492,
+            1e-6,
+        ),
+    ] {
+        match boolean(a, b, op) {
+            Ok(Some(result)) => {
+                let measured = volume(&result);
+                eprintln!("{name}: volume {measured}, expected {want}");
+                if (measured - want).abs() > absolute_error
+                    || !result.is_manifold_solid().unwrap()
+                {
+                    failures.push(format!("{name}: volume {measured}, expected {want}"));
+                }
+            }
+            Ok(None) => failures.push(format!("{name}: empty")),
+            Err(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
