@@ -1876,7 +1876,17 @@ pub(crate) fn absorb(before: &ModelState, after: &ModelState, f: &Feature, weigh
             continue;
         }
         match cut(sk, &was.body, &now.body, weigh, drawn) {
-            Ok((cut, built)) => {
+            Ok((cut, built, shadowed)) => {
+                // A Hole asks for the drill's solid, not its swept outline cut square
+                // through the sheet. The general machining reader may use that shadow,
+                // but accepting it here silently changes the requested bore.
+                if shadowed && matches!(&f.kind, FeatureKind::Hole { .. }) {
+                    out.push((i, Absorbed::Refused(format!(
+                        "`{}`: {} is an inclined or partial bore that cannot be kept in sheet metal yet; its swept outline would change the requested hole: drill normal through a flat panel, or drill a separate plain solid copy",
+                        sk.body, f.name
+                    ))));
+                    continue;
+                }
                 let drilled_tip = matches!(
                     &f.kind,
                     FeatureKind::Hole { hole: crate::HoleKind::Drilled { .. } | crate::HoleKind::Counterbore { tip_angle: Some(_), .. }, .. }
@@ -1901,14 +1911,15 @@ pub(crate) fn absorb(before: &ModelState, after: &ModelState, f: &Feature, weigh
 /// flat panels, and its body built again. Every face the cut made must lie in a panel or a piece
 /// of the flat it was read in. Weighed (`weigh`), the body built again must also weigh what `now`
 /// does: a check of the reading itself, which costs more than the rest of it. The extrude `drawn`
-/// that made the cut, if one did, gives its pockets their depths.
+/// that made the cut, if one did, gives its pockets their depths. The returned boolean records
+/// whether the reading used a swept shadow rather than preserving the cut solid.
 pub(crate) fn cut(
     sk: &SurfaceSheet,
     was: &Body,
     now: &Body,
     weigh: bool,
     drawn: Option<&Drawn>,
-) -> std::result::Result<(SurfaceSheet, Body), String> {
+) -> std::result::Result<(SurfaceSheet, Body, bool), String> {
     let walls = made(was, now, tolerance(was));
     let (mut out, read) = onto_panels(sk, was, now, Some(&walls), drawn, tolerance(was))?;
     // Nothing else may have been cut: a bend's material, or anything the panels' faces don't show.
@@ -1919,7 +1930,7 @@ pub(crate) fn cut(
     if weigh {
         weighed(sk, &out, &built, now, read.shadowed)?;
     }
-    Ok((out, built))
+    Ok((out, built, read.shadowed))
 }
 
 /// Whether `built`, the sheet `out` that the cut of `sk` to `now` was read into, weighs what `now`

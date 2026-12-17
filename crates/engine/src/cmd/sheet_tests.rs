@@ -10270,6 +10270,45 @@ fn l_bracket(s: &mut Session) -> f64 {
     flat(s)["thickness"].as_f64().unwrap()
 }
 
+/// A cylindrical bore through a slab removes pi r² t / |axis.normal|:
+/// each section parallel to the sheet is an ellipse of area pi r² / cos(a).
+/// At 30 degrees, r = 5 and t = 2 give 100 pi / sqrt(3) = 181.3799 mm³.
+/// Extruding the swept shadow adds d t² tan(a), which is a different hole.
+#[test]
+fn sheet_inclined_hole_refuses_a_swept_shadow_without_changing_the_plate() {
+    let mut s = Session::default();
+    run(
+        &mut s,
+        "sheet.manage_rules",
+        json!({"name":"S2", "thickness":"2 mm", "k_factor":0.5, "bend_radius":"2 mm", "active":true}),
+    );
+    base(&mut s, 100.0, 60.0);
+    let before = s.doc.to_json();
+    let before_flat = flat(&mut s);
+    assert!(rel(volume(&mut s), 100.0 * 60.0 * 2.0) < 1e-6);
+    // Small tilt, the reported 30 degrees, and 45 degrees in either direction.
+    for direction in [
+        [0.017452406, 0.0, -0.999847695],
+        [0.5, 0.0, -0.8660254],
+        [FRAC_1_SQRT_2, 0.0, -FRAC_1_SQRT_2],
+        [-FRAC_1_SQRT_2, 0.0, -FRAC_1_SQRT_2],
+    ] {
+        let error = s
+            .execute("solid.hole", &json!({"position":[50,30,2], "direction":direction, "diameter":10, "name":"Inclined"}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Inclined") && error.contains("Body1") && error.contains("swept outline"), "{error}");
+        assert!(error.contains("drill normal") && error.contains("plain solid copy"), "{error}");
+        assert_eq!(s.doc.to_json(), before);
+        assert_eq!(flat(&mut s), before_flat);
+        assert!(rel(volume(&mut s), 12000.0) < 1e-6);
+    }
+    // The boundary remains a true normal bore: pi r² t = 50 pi mm³.
+    run(&mut s, "solid.hole", json!({"position":[50,30,2], "direction":[0,0,-1], "diameter":10}));
+    assert!(rel(12000.0 - volume(&mut s), 50.0 * PI) < 1e-4);
+    assert!(rel(12000.0 - unfolded_volume(&mut s), 50.0 * PI) < 1e-4);
+}
+
 #[test]
 fn a_hole_drilled_into_a_rim_is_a_bore_the_sheet_keeps_when_it_unfolds() {
     let mut s = Session::default();
