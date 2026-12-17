@@ -3584,3 +3584,51 @@ fn a_bore_recut_coaxially_at_its_own_radius_keeps_the_block() {
         "volume {got} vs {want}"
     );
 }
+
+/// #31837: two distinct intersection circles remain at z ≈ ±0.566 despite the
+/// radial penetration being only 0.00002. The volumes are the issue's analytic
+/// integrals of the circular meridian, not values measured from a boolean.
+#[test]
+fn a_sphere_crossing_a_torus_outer_equator_keeps_the_material() {
+    let mut failures = Vec::new();
+    for (centre, intersection, expected) in [
+        (Point3::new(0.0, 0.0, 0.0), true, 37_899_280_900_179.08),
+        (Point3::new(0.0, 0.0, 0.0), false, 191_948_014_853_942.97),
+        (
+            Point3::new(100_000.0, -200_000.0, 50_000.0),
+            false,
+            191_948_014_853_942.97,
+        ),
+    ] {
+        let mut k = Kernel::default();
+        let sphere = api::create_sphere(&mut k, centre, 37_999.999_98).unwrap();
+        let torus = api::create_torus(&mut k, centre, 30_000.0, 8_000.0).unwrap();
+        let result = if intersection {
+            boolean_intersection(&mut k, torus, sphere)
+        } else {
+            boolean_difference(&mut k, sphere, torus)
+        };
+        let mut brep = match result {
+            Ok(brep) => brep,
+            Err(error) => {
+                failures.push(format!("{centre:?}, intersection={intersection}: {error}"));
+                continue;
+            }
+        };
+        assert!(solidcore::topology::brep::p2::is_manifold_solid(&brep).unwrap());
+        let store = AttributeStore::new();
+        let key_of = |_| ObjectKey(0);
+        let attrs = PropertyAttributes {
+            store: &store,
+            key_of: &key_of,
+        };
+        let volume = brep_volume(&k, &mut brep, 1e-7, &attrs).unwrap();
+        assert!(
+            (volume - expected).abs() <= VOLUME_REL_TOL * expected,
+            "{centre:?}, intersection={intersection}: volume {volume}, expected {expected}"
+        );
+        let check = check_brep(&mut k, &mut brep, CheckLevel::Level2).unwrap();
+        assert!(check.is_valid(), "{:?}", check.lines());
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
