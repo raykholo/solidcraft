@@ -108,3 +108,34 @@ fn shelled_chamfered_revolve_exports() {
     );
     round_trips(&s);
 }
+
+/// A command-built helix exercises spline flanks and multi-turn trims without an
+/// external STEP fixture. The writer must preserve the source body's volume and
+/// the imported body must pass the full check, not merely be topologically closed.
+#[test]
+fn a_command_built_helix_round_trips_with_every_check_passing() {
+    let mut s = crate::session();
+    run(
+        &mut s,
+        json!([{
+            "command": "solid.coil",
+            "params": {"diameter": 40, "section_size": 4, "revolutions": 3, "pitch": 8, "body_name": "Spring"}
+        }]),
+    );
+    let state = s.model.state();
+    assert_eq!(state.bodies.len(), 1);
+    let source = &state.bodies[0].body;
+    assert_eq!(solidcraft_kernel::failing_check(source).unwrap(), solidcraft_kernel::Checked::Passed);
+    let exported_volume = measure(source).unwrap().volume;
+    let text = step_export(&[source], "helical round trip").unwrap();
+    let imported = step_import(&text).unwrap();
+    assert_eq!(imported.bodies.len(), 1, "{:?}", imported.warnings);
+    assert!(imported.bodies[0].closed);
+    assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
+    let body = &imported.bodies[0].body;
+    assert_eq!(solidcraft_kernel::failing_check(body).unwrap(), solidcraft_kernel::Checked::Passed);
+    let volume = measure(body).unwrap().volume;
+    // The existing STEP round-trip contract permits 0.1% integration/export
+    // error. Compare against our source, never a reporter's outside-tool value.
+    assert!((volume - exported_volume).abs() < 1e-3 * exported_volume, "volume {exported_volume} -> {volume}");
+}
