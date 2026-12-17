@@ -14663,7 +14663,6 @@ fn cone_apex_sphere_base_disc_commands() {
         ([100000.0, -200000.0, 50000.0], 0.0001),
         ([100000.0, -200000.0, 50000.0], 0.00002),
     ] {
-        eprintln!("I29915 commands base={base:?} reach={reach}");
         let mut s = Session::default();
         run(
             &mut s,

@@ -15069,7 +15069,6 @@ fn cone_apex_sphere_base_disc_ops(revolved: bool) {
         ([100000.0, -200000.0, 50000.0], 0.0001),
         ([100000.0, -200000.0, 50000.0], 0.00002),
     ] {
-        eprintln!("I29915 ops revolved={revolved} base={base:?} reach={reach}");
         let cone = if revolved {
             let profile = [
                 Curve::Line {

@@ -1877,7 +1877,6 @@ pub fn temporary_brep_transform(
     // when bbox is very large - translate its center to the origin
     let center = bbox.evaluate(0.5, 0.5, 0.5);
     let shift = (center.length_squared() > MIN_SHIFT_CENTER_LENGTH_SQ).then(|| -center);
-    eprintln!("I29915 temporary-center={center:?} shift={shift:?}");
     Ok(TemporaryBrepShift { shift })
 }
 

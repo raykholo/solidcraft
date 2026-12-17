@@ -3593,7 +3593,6 @@ fn cone_apex_sphere_base_disc_translation() {
         (Point3::new(100000.0, -200000.0, 50000.0), 0.0001),
         (Point3::new(100000.0, -200000.0, 50000.0), 0.00002),
     ] {
-        eprintln!("I29915 case base={base:?} reach={reach}");
         let mut k = rig_kernel();
         let cone = api::create_cone(&mut k, base, 30.0, 0.0, 40.0).unwrap();
         let sphere =
