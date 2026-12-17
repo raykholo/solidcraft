@@ -256,6 +256,22 @@ fn shell_of_a_filleted_box() {
     assert!((v - want).abs() < 1e-4 * want, "{v} vs {want}");
 }
 
+/// #32348: both rounds are consumed by the six millimetre wall. The cavity is
+/// the sharp 48 × 28 × 19 box; the outer skin retains both sets of rounds.
+#[test]
+fn shell_consumes_upright_and_top_rounds_together() {
+    let s = script(json!([
+        {"command": "solid.box", "params": {"length": 60.0, "width": 40.0, "height": 25.0, "corner": [0.0, 0.0, 0.0], "operation": "new", "name": "A", "body_name": "A"}},
+        {"command": "solid.fillet", "params": {"edges": [[0.0, 0.0, 12.5], [60.0, 0.0, 12.5], [0.0, 40.0, 12.5], [60.0, 40.0, 12.5]], "radius": 4.0, "body": "A"}},
+        {"command": "solid.fillet", "params": {"edges": [[30.0, 0.0, 25.0], [30.0, 40.0, 25.0], [0.0, 20.0, 25.0], [60.0, 20.0, 25.0], [1.6, 0.8, 25.0], [1.6, 39.2, 25.0], [58.4, 0.8, 25.0], [58.4, 39.2, 25.0]], "radius": 2.0, "body": "A"}},
+        {"command": "solid.shell", "params": {"faces": [[30.0, 20.0, 0.0]], "thickness": 6.0, "body": "A"}}
+    ]));
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let want = 32192.0 + 1648.0 / 3.0 * PI + 4.0 * PI * PI;
+    let v = total_volume(&s);
+    assert!((v - want).abs() < 1e-4 * want, "{v} vs {want}");
+}
+
 /// The first tutorial part: a 60×40×15 plate with its top front edge and front right edge
 /// rounded r2, shelled with the top open. At 2 mm the rounds' inner sides collapse to sharp
 /// edges (the intended behaviour); at 1.5 mm the top's round, tangent to the open top, keeps its
