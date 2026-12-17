@@ -24,8 +24,8 @@ fn rel(a: f64, b: f64) -> f64 {
     (a - b).abs() / b.abs().max(1e-12)
 }
 
-/// Diagnostic construction for circular patterns of an additive extrusion. The issue's
-/// attached design is needed to determine whether its seed has additional constraints.
+/// Four disjoint 4 × 4 × 10 posts join a 40 × 40 × 5 plate.
+/// The union volume is 8000 + 4 × 160 = 8640 mm³; the seed is counted once.
 #[test]
 fn circular_pattern_of_an_additive_extrusion_on_a_plate() {
     let mut s = Session::default();
@@ -42,6 +42,7 @@ fn circular_pattern_of_an_additive_extrusion_on_a_plate() {
     let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(s.model.state().bodies.len(), 1, "all four posts join the plate");
+    assert!(rel(volume(&mut s), 8640.0) < 1e-9, "plate plus four posts");
 }
 
 /// A body mirrored as a new body is made of what the body is: the copy takes its physical
