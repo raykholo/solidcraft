@@ -5642,3 +5642,31 @@ fn filling_a_hex_pocket_preserves_a_side_hole_ending_at_its_corner() {
     let got = solidcraft_kernel::measure(&bodies[0].body).unwrap().volume;
     assert!((got - want).abs() < 1e-6, "{got} vs {want}");
 }
+
+/// #29630: the cylinder grazes the triangle's sloping bottom face by 0.0001 mm.
+/// All three diameters must cut a closed solid, including the middle diameter.
+#[test]
+fn a_cylinder_grazing_a_triangular_prisms_planar_face_cuts() {
+    for diameter in [15.09, 15.1, 15.11] {
+        let mut s = crate::session();
+        for (command, params) in [
+            ("sketch.create", json!({"plane": "XY", "name": "Section"})),
+            ("sketch.line", json!({"points": [[8.2373, -3.7476], [-2.3934, -7.5499], [2.3928, -7.5501]], "closed": true})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"sketch": "Section", "profiles": [0], "distance": 100, "direction": "symmetric", "body_name": "Prism"})),
+        ] {
+            s.execute(command, &params).unwrap_or_else(|e| panic!("diameter {diameter}, {command}: {e}"));
+        }
+        let before = volume(&s, "Prism");
+        s.execute("solid.cylinder", &json!({"diameter": diameter, "height": 22.5, "base": [-16, 0, 25], "axis": [1, 0, 0], "operation": "cut", "targets": ["Prism"]}))
+            .unwrap_or_else(|e| panic!("diameter {diameter}: {e}"));
+        let state = s.model.state();
+        assert_eq!(state.bodies.len(), 1, "diameter {diameter}");
+        let body = &state.body("Prism").unwrap().body;
+        assert!(body.validity().is_empty(), "diameter {diameter}: {:?}", body.validity());
+        assert_eq!(body.shell_count(), 1, "diameter {diameter}");
+        solidcraft_kernel::check_kept(body).unwrap_or_else(|e| panic!("diameter {diameter}: {e}"));
+        let after = volume(&s, "Prism");
+        assert!(after > 0.0 && after < before, "diameter {diameter}: {before} -> {after}");
+    }
+}
