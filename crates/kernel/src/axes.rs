@@ -221,3 +221,13 @@ pub fn walls_draft_to(body: &Body, face: usize) -> Option<Option<f64>> {
         Which::Stub => unanswered("walls_draft_to", None),
     }
 }
+
+/// Trimmed curves of an exact body's section, optionally restricted to one face.
+pub fn plane_section_curves(body: &Body, face: Option<usize>, plane: &Plane) -> Result<Vec<(solidcraft_kernel_api::record::brep::Curve, [f64; 2])>> {
+    match which(OpKind::Query) {
+        #[cfg(feature = "solidcore")]
+        Which::Solidcore => Solidcore.plane_section_curves(body, face, plane),
+        #[cfg(not(feature = "solidcore"))]
+        Which::Stub => Err(crate::KernelError::Invalid(NO_KERNEL.into())),
+    }
+}

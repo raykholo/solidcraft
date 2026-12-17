@@ -1,0 +1,1 @@
+sketch: intersect loft faces using trimmed B-rep curves rather than display mesh chords

@@ -7740,3 +7740,27 @@ fn offset_curve_from_an_imported_ellipse_rim_lies_its_distance_away() {
         serde_json::json!({"found": found, "curves": r.curves, "edge_at": [e.x, e.y, e.z], "deviation": r.deviation, "clipped": r.clipped})
     );
 }
+
+/// A mid-plane section of the reported spline loft keeps curves rather than mesh chords.
+#[test]
+fn intersect_spline_loft_preserves_the_spline_section() {
+    use solidcraft_sketch::CurveKind;
+    let mut s = Session::default();
+    let fit = [[100., 0.], [60., 12.], [20., 16.], [0., 0.], [20., -6.], [60., -4.], [100., -1.]];
+    for (name, offset, scale) in [("Root", 0., 1.), ("Tip", 100., 0.5)] {
+        run(&mut s, "sketch.create", json!({"plane": "XY", "offset": offset, "name": name}));
+        let points: Vec<_> = fit.iter().map(|p| [p[0], p[1] * scale]).collect();
+        run(&mut s, "sketch.spline.fit_point", json!({"points": points}));
+        run(&mut s, "sketch.line", json!({"points": [[100., -scale], [100., 0.]]}));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    run(&mut s, "solid.loft", json!({"sections": [{"sketch": "Root"}, {"sketch": "Tip"}], "body_name": "Wing"}));
+    let id = run(&mut s, "sketch.create", json!({"plane": "XY", "offset": 50., "project_edges": false}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.intersect", json!({"refs": [{"body": "Wing"}], "projection_link": false}));
+    run(&mut s, "sketch.finish", json!({}));
+    let st = s.model.state();
+    let sketch = &st.sketch(id).unwrap().sketch;
+    assert_eq!(sketch.curves.iter().filter(|c| matches!(c.kind, CurveKind::Spline { .. })).count(), 1, "{:?}", sketch.curves);
+    assert_eq!(sketch.curves.iter().filter(|c| matches!(c.kind, CurveKind::Line { .. })).count(), 1, "{:?}", sketch.curves);
+    assert_eq!(sketch.curves.len(), 2);
+}

@@ -35,6 +35,12 @@ fn pieces(found: Result<Option<Vec<ops::AxialPiece>>>) -> Result<Option<Vec<Axia
 }
 
 impl SurfaceAxes for Solidcore {
+    fn plane_section_curves(&self, body: &Body, face: Option<usize>, plane: &Plane) -> Result<Vec<(solidcore_record::brep::Curve, [f64; 2])>> {
+        let form = body.ops_body_result("plane section", || crate::KernelError::Invalid("a plane section needs an exact body".into()))?;
+        let (ops, _) = &*form;
+        crate::guard("plane section", || solidcore_ops::prism::plane_section_curves(ops, face, plane).map_err(|e| crate::KernelError::Invalid(e.to_string())))
+    }
+
     fn axial_face_section(&self, body: &Body, face: usize, plane: &Plane) -> Result<Option<Vec<AxialPiece>>> {
         pieces(sk::axial_face_section(body, face, plane))
     }

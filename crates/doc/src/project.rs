@@ -1045,9 +1045,10 @@ fn resolve_uncached(
             let name = st.bodies.get(bi).map(|b| b.name.clone()).unwrap_or_else(|| body.clone());
             source = LinkSource::Face { body: name, at: q };
             match kind {
-                LinkKind::Intersect => match st.bodies.get(bi).map(|b| axial_section(b, plane, f)).transpose()?.flatten() {
-                    Some(exact) => exact,
-                    None => section(plane, &mesh, Some(f), st.bodies.get(bi).is_some_and(shaded_flat)),
+                LinkKind::Intersect => {
+                    let target = st.bodies.get(bi).ok_or_else(|| lost("the section body"))?;
+                    if target.body.is_mesh() { section(plane, &mesh, Some(f), shaded_flat(target)) }
+                    else { exact_section(target, plane, Some(f as usize))? }
                 },
                 _ => {
                     let target = st.bodies.get(bi).ok_or_else(|| lost("the projection body"))?;
@@ -5356,8 +5357,7 @@ fn revolved_section(body: &crate::ModelBody, plane: &Plane, face: u32) -> Result
 
 /// Section of a whole body by `plane` (#29763): every face that has an exact section in `plane`
 /// ([`revolved_section`]: cylinders, cones, spheres and tori whose axis lies in `plane`, and flat
-/// faces square to `plane`) is sectioned from its exact B-rep geometry; any remaining faces fall
-/// back to [`section_excluding`] on the display mesh.
+/// faces square to `plane`) uses its analytic section; remaining faces use trimmed B-rep curves.
 fn body_section(body: &crate::ModelBody, plane: &Plane, mesh: impl FnOnce() -> std::sync::Arc<Mesh>) -> Result<Vec<LinkGeom>> {
     if body.body.is_mesh() {
         let mesh = mesh();
@@ -5374,8 +5374,7 @@ fn body_section(body: &crate::ModelBody, plane: &Plane, mesh: impl FnOnce() -> s
         }
     }
     if exact_faces.is_empty() {
-        let mesh = mesh();
-        return Ok(section(plane, &mesh, None, shaded_flat(body)));
+        return exact_section(body, plane, None);
     }
     // The ends two faces' pieces share, found from each face's own edge, as one point.
     solidcraft_kernel::weld_section_ends(&body.body, &mut exact);
@@ -5384,9 +5383,10 @@ fn body_section(body: &crate::ModelBody, plane: &Plane, mesh: impl FnOnce() -> s
     let mut out: Vec<LinkGeom> =
         solidcraft_kernel::projection::drop_coincident(exact, (size * 1e-9).max(1e-7)).into_iter().map(link_of_piece).collect();
     if exact_faces.len() < face_count {
-        let mesh = mesh();
-        if mesh.tri_face.iter().any(|f| !exact_faces.contains(f)) {
-            out.extend(section_excluding(plane, &mesh, &exact_faces, shaded_flat(body)));
+        for index in 0..face_count {
+            if !exact_faces.contains(&(index as u32)) {
+                out.extend(exact_section(body, plane, Some(index))?);
+            }
         }
     }
     Ok(out)
@@ -5394,18 +5394,16 @@ fn body_section(body: &crate::ModelBody, plane: &Plane, mesh: impl FnOnce() -> s
 
 /// Which B-rep faces of a display mesh [`section_with_faces`] emits section segments for.
 #[derive(Clone, Copy)]
-enum SectionFaces<'a> {
+enum SectionFaces {
     All,
     Only(u32),
-    Exclude(&'a std::collections::BTreeSet<u32>),
 }
 
-impl SectionFaces<'_> {
+impl SectionFaces {
     fn includes(self, face: u32) -> bool {
         match self {
             Self::All => true,
             Self::Only(wanted) => face == wanted,
-            Self::Exclude(excluded) => !excluded.contains(&face),
         }
     }
 }
@@ -5437,11 +5435,8 @@ pub(crate) fn section(plane: &Plane, m: &Mesh, face: Option<u32>, shaded_flat: b
 }
 
 /// Section of a mesh excluding faces already sectioned from exact geometry.
-fn section_excluding(plane: &Plane, m: &Mesh, excluded: &std::collections::BTreeSet<u32>, shaded_flat: bool) -> Vec<LinkGeom> {
-    section_with_faces(plane, m, SectionFaces::Exclude(excluded), shaded_flat)
-}
 
-fn section_with_faces(plane: &Plane, m: &Mesh, faces: SectionFaces<'_>, shaded_flat: bool) -> Vec<LinkGeom> {
+fn section_with_faces(plane: &Plane, m: &Mesh, faces: SectionFaces, shaded_flat: bool) -> Vec<LinkGeom> {
     let size = m.bounds().diagonal().max(1e-9);
     let (segs, exact, sag) = section_segments(plane, m, faces, shaded_flat);
     let segs: Vec<(Vec2, Vec2)> = segs.into_iter().map(|(a, b, _)| (a, b)).collect();
@@ -5657,7 +5652,7 @@ fn plain_distance(g: &LinkGeom, p: Vec2) -> Option<f64> {
 /// its B-rep face), the crossings that lie exactly on the surface (on a ruling), and the
 /// facets' sag there: the furthest the surface strays from a crossed edge, at its middle.
 /// `shaded_flat`: the mesh is a mesh body's shaded flat ([`shaded_flat`]).
-fn section_segments(plane: &Plane, m: &Mesh, faces: SectionFaces<'_>, shaded_flat: bool) -> (Vec<(Vec2, Vec2, u32)>, Vec<Vec2>, f64) {
+fn section_segments(plane: &Plane, m: &Mesh, faces: SectionFaces, shaded_flat: bool) -> (Vec<(Vec2, Vec2, u32)>, Vec<Vec2>, f64) {
     let size = m.bounds().diagonal().max(1e-9);
     let q = size * 1e-7;
     let key = |p: Vec3| ((p.x / q).round() as i64, (p.y / q).round() as i64, (p.z / q).round() as i64);
@@ -7259,4 +7254,25 @@ mod projection_cache_tests {
         );
         assert!((pts[1].1 - mid_pt).len() < 1e-6, "construction point at t=0.25 drifted: got={:?}, expected={mid_pt:?}", pts[1].1);
     }
+}
+
+/// Read the trimmed B-rep section through the same curve projection used for model edges.
+fn exact_section(body: &crate::ModelBody, plane: &Plane, face: Option<usize>) -> Result<Vec<LinkGeom>> {
+    use solidcraft_kernel::projection;
+    let curves = solidcraft_kernel::axes::plane_section_curves(&body.body, face, plane).map_err(|e| DocError::Invalid(e.to_string()))?;
+    let tol = (body.body.size() * 1e-9).max(1e-9);
+    let mut pieces = Vec::new();
+    let mut work = 262_144;
+    for (curve, range) in &curves {
+        let range = *range;
+        let point = |t| match solidcraft_kernel::curves::curve_at(curve, t, solidcraft_kernel::curves::CurveOrder::Point) {
+            Ok(Some(solidcraft_kernel::curves::CurveAt::Point(p))) => Ok(p),
+            _ => Err(DocError::Invalid("section endpoint could not be evaluated".into())),
+        };
+        let ends = [point(range[0])?, point(range[1])?];
+        pieces.extend(projection::project_curve(curve, range, true, ends, plane, tol, &mut work)
+            .ok_or_else(|| DocError::Invalid("section curve could not be read; split the body at the sketch plane and project its section edges".into()))?);
+    }
+    projection_links(projection::classify_pieces(plane, &joined_cubic_runs(pieces, tol), solidcraft_sketch::MAX_SPLINE_POINTS, solidcraft_sketch::MAX_COORD)
+        .map_err(|e| DocError::Invalid(e.to_string()))?)
 }

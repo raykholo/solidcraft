@@ -86,6 +86,8 @@ pub trait SurfaceAxes: Backend {
     /// The section of face `face` by `plane` when its surface is one of revolution the record
     /// holds and the plane holds its axis; `None` for any other face or plane, a plane face, a
     /// mesh body or an index out of range; empty when the plane misses the face.
+    /// Trimmed B-rep section curves, optionally restricted to one record face.
+    fn plane_section_curves(&self, body: &Self::Form, face: Option<usize>, plane: &Plane) -> Result<Vec<(solidcore_record::brep::Curve, [f64; 2])>, Self::Error>;
     fn axial_face_section(&self, body: &Self::Form, face: usize, plane: &Plane) -> Result<Option<Vec<AxialPiece>>, Self::Error>;
     /// [`SurfaceAxes::axial_face_section`], and a plane face too when its normal lies in `plane`.
     fn revolved_face_section(&self, body: &Self::Form, face: usize, plane: &Plane) -> Result<Option<Vec<AxialPiece>>, Self::Error>;

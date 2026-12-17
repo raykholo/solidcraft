@@ -1501,3 +1501,29 @@ pub fn plane_section_regions(body: &Body, plane: &Plane, tolerance: f64) -> Resu
 pub fn regions_overlap(a: &Region2, b: &Region2, eps: f64) -> Option<bool> {
     kp::regions_overlap(&convert::region2(a), &convert::region2(b), eps)
 }
+
+/// Trimmed section curves of the exact body, optionally restricted to one record face.
+pub fn plane_section_curves(body: &Body, face: Option<usize>, plane: &Plane) -> Result<Vec<(solidcore_record::brep::Curve, [f64; 2])>> {
+    use solidcore::topology::brep::planar_section::{create_planar_section_curves, PlanarSectionOptions, SectionOutputs};
+    let order = body.own_order();
+    let selected = face.map(|i| order::face(&order, i)).transpose()?;
+    let frame = convert::plane(plane);
+    let (origin, _, _, normal) = kp::axes(&frame);
+    read_body("plane_section_curves", body, |k, b| {
+        let mut scratch = b.clone_standing_for_self()?;
+        let found = create_planar_section_curves(k, &mut scratch, origin, normal, &PlanarSectionOptions {
+            outputs: SectionOutputs { curves_3d: true, faces: true, ..SectionOutputs::default() },
+            ..PlanarSectionOptions::default()
+        })?;
+        let mut records = Vec::new();
+        for (curve, owner) in found.curves_3d.unwrap_or_default().into_iter().zip(found.faces.unwrap_or_default()) {
+            if selected.is_some_and(|f| f != owner) { continue; }
+            let made = solidcore::curve::from_parameters::record_of(k, &curve, &curve.natural_interval())?;
+            match convert::record_curve(made.curve) {
+                Ok(record) => records.push((record, made.interval)),
+                Err(convert::Invalid(why)) => return Ok(Err(Error::Record(why.to_owned()))),
+            }
+        }
+        Ok(Ok(records))
+    })?
+}
