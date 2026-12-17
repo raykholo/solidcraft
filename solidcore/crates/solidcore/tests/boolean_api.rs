@@ -3584,3 +3584,34 @@ fn a_bore_recut_coaxially_at_its_own_radius_keeps_the_block() {
         "volume {got} vs {want}"
     );
 }
+
+/// Two cubes overlap in a square prism of volume `overlap² * side`.
+/// Keep the small shared square distinct even when the cubes are large or far away.
+#[test]
+fn cubes_with_a_narrow_edge_overlap_join_at_different_scales_and_origins() {
+    for side in [0.2, 20.0, 20000.0] {
+        for overlap in [0.00002, 0.000025, 0.00003, 0.0001, 0.001] {
+            for origin in [
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(100000.0, -200000.0, 50000.0),
+            ] {
+                let mut k = rig_kernel();
+                let a = api::create_box(&mut k, origin, side, side, side).unwrap();
+                let corner = Point3::new(
+                    origin.x + side - overlap,
+                    origin.y + side - overlap,
+                    origin.z,
+                );
+                let b = api::create_box(&mut k, corner, side, side, side).unwrap();
+                let joined = boolean_union(&mut k, a, b).unwrap_or_else(|e| {
+                    panic!("side={side}, overlap={overlap}, origin={origin:?}: {e}")
+                });
+                assert!(solidcore::topology::brep::p2::is_manifold_solid(&joined).unwrap());
+                let want = 2.0 * side * side * side - overlap * overlap * side;
+                // The existing analytic-volume checks use the integrator's relative
+                // accuracy; at side 20000 the overlap volume is below one volume ULP.
+                assert_closed_with_volume(&mut k, joined, want, want * 1e-9);
+            }
+        }
+    }
+}
