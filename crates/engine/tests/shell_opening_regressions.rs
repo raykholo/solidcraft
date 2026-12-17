@@ -165,3 +165,24 @@ fn revolved_sphere_shell_without_openings_leaves_a_closed_hollow_sphere() {
     let want = 4.0 / 3.0 * std::f64::consts::PI * (50.0 * 50.0 * 50.0 - 40.0 * 40.0 * 40.0);
     assert!((body["volume_mm3"].as_f64().unwrap() - want).abs() < 1e-6 * want, "{body}");
 }
+
+// #29727: the variable round must not make the closed shell lose its cavity.
+#[test]
+fn variable_round_on_a_small_cone_leaves_a_closed_cavity() {
+    let mut s = crate::session();
+    run(&mut s, "solid.cone", json!({"radius": 2, "top_radius": 1, "height": 3,
+        "base": [0, 0, 0], "operation": "new", "body_name": "Part"}));
+    run(&mut s, "solid.fillet", json!({"edges": [[0, -1, 3]], "radius": 0.14,
+        "type": "variable", "radius2": 0.14, "start": [1, 0, 3], "mid": [[0.5, 0.28]]}));
+    run(&mut s, "solid.shell", json!({"faces": [], "thickness": 0.12, "body": "Part"}));
+    let state = s.model.state();
+    assert_eq!(state.bodies.len(), 1);
+    let body = &state.bodies[0].body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    assert_eq!(body.shell_count(), 2, "outer wall and enclosed cavity");
+    let volume = solidcraft_kernel::measure(body).expect("measurable hollow cone").volume;
+    // The issue's two constant-radius controls bound the expected scale near
+    // 5 mm³. This deliberately broad interval distinguishes a wall from the
+    // unchanged 21.9642 mm³ solid without adopting a fitted numerical answer.
+    assert!((4.0..6.0).contains(&volume), "wall volume {volume} mm³");
+}
