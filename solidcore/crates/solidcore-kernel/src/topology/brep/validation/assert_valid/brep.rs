@@ -785,6 +785,9 @@ fn validate_and_update_body(
                 };
                 ok = !reaches;
             }
+            if !ok {
+                eprintln!("SHELL34135 edge={e:?} face={f:?} edgeuse={eu:?} gap={max_gap:.17e} bound={eu_tol:.17e}");
+            }
             rep.add(b, ok, tolerance_test(4, eu, eu_tol), || max_gap)?;
 
             // save max edge/face gap: upstream compares the gap with itself
