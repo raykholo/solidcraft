@@ -2526,6 +2526,9 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
     let mut endpoint_nodes: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     let cell = |p: Vec2| ((p.x / tol).floor() as i64, (p.y / tol).floor() as i64);
     let mut node = |p: Vec2, endpoint: Option<usize>| -> usize {
+        // A shared sketch point is a corner only where the evaluated curve actually
+        // reaches it. An under-solved arc can end radially away from its stored point.
+        let endpoint = endpoint.filter(|&i| sk.point(i).is_some_and(|q| q.dist(p) <= ENDPOINT_JOIN_TOL));
         let group = endpoint.and_then(|i| endpoint_groups.get(i).copied());
         if let Some(i) = group.and_then(|group| endpoint_nodes.get(&group).copied()) {
             return i;
@@ -4387,6 +4390,35 @@ mod tests {
     use super::*;
     use cad_geom::det::DetMath;
     use solidcraft_geom::Aabb2;
+
+    /// Shared point ids must not hide the radial gap reported in #33175.
+    #[test]
+    fn an_arc_off_its_shared_endpoint_does_not_close_a_profile() {
+        let center = Vec2::new(13.0756, -360.9958);
+        let inner_start = Vec2::new(198.8785, -361.7756);
+        let reported_end = Vec2::new(-172.6870, -358.6784);
+        let radius = center.dist(inner_start);
+        let on_circle = center + (reported_end - center).normalized().unwrap() * radius;
+        assert!((reported_end.dist(center) - radius).abs() > 0.027);
+        for (end, expected) in [(reported_end, 0), (on_circle, 1)] {
+            let mut sk = Sketch::new();
+            let c = sk.add_point(center, None).unwrap();
+            let a = sk.add_point(inner_start, None).unwrap();
+            let b = sk.add_point(end, None).unwrap();
+            let right = sk.add_point(center + Vec2::new(205.7924, 0.0), None).unwrap();
+            let left = sk.add_point(center - Vec2::new(205.7924, 0.0), None).unwrap();
+            sk.add_curve(CurveKind::Arc { c, a: right, b: left }, None).unwrap();
+            sk.add_curve(CurveKind::Arc { c, a, b }, None).unwrap();
+            for (outer, inner, x) in [(right, a, 210.0), (left, b, -180.0)] {
+                let tip = sk.add_point(Vec2::new(x, -390.0), None).unwrap();
+                let heel = sk.add_point(Vec2::new(x, -375.0), None).unwrap();
+                sk.add_line_pts(outer, tip, None).unwrap();
+                sk.add_line_pts(tip, heel, None).unwrap();
+                sk.add_line_pts(heel, inner, None).unwrap();
+            }
+            assert_eq!(find_profiles(&sk).len(), expected, "end: {end:?}");
+        }
+    }
 
     /// The end joins' hasher is fixed (the same key hashes the same in every process), keys
     /// differing in order differ, and neighbouring cells and indices spread over the low bits a
