@@ -673,8 +673,20 @@ pub(crate) fn section_normals(sections: &[Section], direction: impl Fn(f64) -> O
 /// way when that misses a section, as for any rail).
 fn rail(pts: &[Vec3], sections: &[Section], tol: f64) -> Result<Rail> {
     let not_reached = |i: usize| {
+        let ends = sections
+            .get(i)
+            .and_then(|section| {
+                let start = *pts.first()?;
+                let end = *pts.last()?;
+                let (_, start_on, start_gap) = nearest_on(&section.curves, start)?;
+                let (_, end_on, end_gap) = nearest_on(&section.curves, end)?;
+                Some(format!(
+                    ": start {start:?} is {start_gap:.6} mm from its outline (nearest {start_on:?}); end {end:?} is {end_gap:.6} mm from its outline (nearest {end_on:?})"
+                ))
+            })
+            .unwrap_or_default();
         KernelError::Invalid(format!(
-            "a guide rail does not reach section {}: a rail has to run from the first section to the last, through every one",
+            "a guide rail does not reach section {}{ends}: extend or move the rail to meet every section's outline in order; a curve through the sections' middles is a centerline instead",
             i + 1
         ))
     };
@@ -712,7 +724,7 @@ fn rail(pts: &[Vec3], sections: &[Section], tol: f64) -> Result<Rail> {
                     let (g, on, d) = nearest_on(&section.curves, hit).ok_or_else(|| KernelError::Failed("loft rails: section".into()))?;
                     if d > tol {
                         return Err(KernelError::Invalid(format!(
-                            "a guide rail crosses section {}'s plane {d:.3} mm from its curves: a guide rail runs along the outside of the loft, through a point of every section's outline (a single curve through the middle of every section is a centerline instead)",
+                            "a guide rail crosses section {}'s plane {d:.6} mm from its curves at {hit:?} (nearest {on:?}): move the rail onto the outline; a guide rail runs along the outside of the loft, through a point of every section's outline (a single curve through the middle of every section is a centerline instead)",
                             i + 1
                         )));
                     }
