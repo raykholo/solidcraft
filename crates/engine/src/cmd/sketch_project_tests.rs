@@ -7740,3 +7740,30 @@ fn offset_curve_from_an_imported_ellipse_rim_lies_its_distance_away() {
         serde_json::json!({"found": found, "curves": r.curves, "edge_at": [e.x, e.y, e.z], "deviation": r.deviation, "clipped": r.clipped})
     );
 }
+
+#[test]
+fn saved_surface_face_projection_across_components_survives_reopening() {
+    let mut s = Session::default();
+    run(&mut s, "component.create", json!({"name": "SourcePart", "grounded": false}));
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Source"}));
+    let edge = ids(&run(&mut s, "sketch.line", json!({"points": [[0, 0], [20, 0]]}))["curves"])[0].clone();
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "surface.extrude", json!({"sketch": "Source", "curves": [edge], "distance": 10, "body_name": "Wall"}));
+    run(&mut s, "component.activate", json!({"component": "root"}));
+    run(&mut s, "component.create", json!({"name": "TargetPart", "grounded": false}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "name": "Projection"}));
+    let sketch = s.active_sketch.unwrap();
+    run(&mut s, "sketch.project", json!({"refs": [{"body": "Wall", "face": [10, 0, 5]}]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    run(&mut reopened, "sketch.update_references", json!({"sketch": sketch}));
+    for session in [&s, &reopened] {
+        let state = session.model.state();
+        let projected = state.sketch(sketch).unwrap();
+        assert_eq!(projected.sketch.links.len(), 1);
+        assert!(!projected.sketch.links[0].lost);
+        assert_eq!(projected.profiles.len(), 1);
+        // A 20 mm edge swept 10 mm makes a rectangular face of area 200 mm².
+        assert!((projected.profiles[0].area - 200.0).abs() < 1e-6);
+    }
+}
