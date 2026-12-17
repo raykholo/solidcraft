@@ -19,10 +19,6 @@ use crate::{Error, Result};
 /// their fields; other typed refusals keep the kernel diagnostic alongside them.
 pub(super) fn refused(error: solidcore_ops::Error, diagnostic: String) -> Error {
     use solidcore_ops::Error as Ops;
-    // this crate words a named solid test as the bare NotSolid it always was
-    if error.not_solid_test().is_some() {
-        return Error::RefusedWithDiagnostic { refusal: Ops::NotSolid, diagnostic };
-    }
     match error {
         Ops::WallsTouch => Error::WallsTouch,
         Ops::WallFolds { largest, at } => Error::WallFolds { largest, at },
@@ -53,7 +49,7 @@ fn distance_ok(x: f64) -> bool {
 fn offset_error(call: &'static str, e: solidcore_ops::Error, detail: Option<String>) -> Error {
     use solidcore_ops::Error as Ops;
     if e.not_solid_test().is_some() && detail.is_none() {
-        return Error::NotSolid;
+        return Error::Refused(e);
     }
     match e {
         Ops::Argument => Error::Argument,
