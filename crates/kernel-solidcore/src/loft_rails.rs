@@ -351,15 +351,10 @@ fn railed_ending(sections: &[Section], closed: bool, rails: &[Vec<Vec3>], fit: R
         return Err(KernelError::Invalid("two loft sections sit on top of each other".into()));
     }
     along.iter_mut().for_each(|u| *u /= total);
-    // The kernel interpolates each station only between its adjacent sections. A global
-    // interpolant can overshoot both size and middle, which a single rail then amplifies.
+    // Shared shape-preserving slopes keep middle stations C1 without overshoot.
     let rows: Vec<Vec<_>> = sections.iter().map(|s| s.curves.iter().map(loft_curve).collect()).collect();
     let plain = |v: f64| -> Result<Vec<CurveN<4>>> {
-        let i = along.partition_point(|u| *u <= v).saturating_sub(1).min(count - 2);
-        let (Some(a), Some(b), Some(&lo), Some(&hi)) = (rows.get(i), rows.get(i + 1), along.get(i), along.get(i + 1)) else {
-            return Err(fail("sections"));
-        };
-        solidcore_ops::sweep::railed::interpolate_rail_station(a, b, ((v - lo) / (hi - lo)).clamp(0.0, 1.0))
+        solidcore_ops::sweep::railed::interpolate_rail_sections(&rows, &along, v)
             .map(|cs| cs.into_iter().map(curve_n).collect())
             .map_err(|e| fail(&e.to_string()))
     };

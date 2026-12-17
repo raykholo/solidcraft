@@ -492,7 +492,7 @@ fn size_of(sections: &[Vec<(Plain, NurbCurve)>]) -> Result<f64> {
 }
 
 // The centreline loft retains its global interpolation in the transported frame.
-// Guide-rail lofts use the span-local interpolate_rail_station below.
+// Guide-rail lofts use the shape-preserving interpolate_rail_sections below.
 /// The plain loft across more than two sections at the parameters `along`: per (curve, control
 /// point), the curve through its counterparts in every section (the kernel's interpolation of
 /// degree `min(3, sections - 1)`). None for two sections: [`blend`] goes straight between them.
@@ -637,6 +637,84 @@ pub fn interpolate_rail_station(
             Ok(station)
         })
         .collect()
+}
+
+/// Shape-preserving C1 stations through all paired sections. Each Euclidean
+/// coordinate and weight uses cubic Hermite interpolation. Shared minmod slopes
+/// vanish at extrema and on constant spans; their magnitude is no larger than
+/// either neighbouring secant, so each span stays within its endpoint range.
+///
+/// # Errors
+/// Invalid input for unpaired curves, non-finite values or unordered parameters.
+pub fn interpolate_rail_sections(
+    sections: &[Vec<SectionCurve>],
+    along: &[f64],
+    v: f64,
+) -> Result<Vec<SectionCurve>> {
+    if sections.len() < 2 || sections.len() != along.len() || !v.is_finite()
+        || along.iter().any(|x| !x.is_finite())
+        || along.windows(2).any(|w| matches!(w, [a, b] if b <= a))
+    {
+        return Err(invalid("rail station parameters"));
+    }
+    for pair in sections.windows(2) {
+        if let [a, b] = pair {
+            interpolate_rail_station(a, b, 0.0)?;
+        }
+    }
+    let i = along.partition_point(|u| *u <= v).saturating_sub(1)
+        .min(sections.len().saturating_sub(2));
+    let lo = *along.get(i).ok_or_else(|| invalid("sections"))?;
+    let hi = *along.get(i + 1).ok_or_else(|| invalid("sections"))?;
+    let h = hi - lo;
+    let t = ((v - lo) / h).clamp(0.0, 1.0);
+    let scalar = |values: &[f64]| -> Result<f64> {
+        let value = |j| values.get(j).copied().ok_or_else(|| invalid("sections"));
+        let secant = |j| -> Result<f64> {
+            let a = *along.get(j).ok_or_else(|| invalid("sections"))?;
+            let b = *along.get(j + 1).ok_or_else(|| invalid("sections"))?;
+            Ok((value(j + 1)? - value(j)?) / (b - a))
+        };
+        let slope = |j| -> Result<f64> {
+            if j == 0 { return secant(0); }
+            if j + 1 == values.len() { return secant(j - 1); }
+            let a = secant(j - 1)?;
+            let b = secant(j)?;
+            Ok(if a.signum() == b.signum() {
+                a.signum() * a.abs().min(b.abs())
+            } else { 0.0 })
+        };
+        let a = value(i)?;
+        let b = value(i + 1)?;
+        let out = if a == b { a } else {
+            let t2 = t * t;
+            let t3 = t2 * t;
+            (2.0 * t3 - 3.0 * t2 + 1.0) * a
+                + (-2.0 * t3 + 3.0 * t2) * b
+                + (t3 - 2.0 * t2 + t) * h * slope(i)?
+                + (t3 - t2) * h * slope(i + 1)?
+        };
+        if !out.is_finite() { return Err(invalid("non-finite rail station")); }
+        Ok(out)
+    };
+    let mut out = sections.get(i).ok_or_else(|| invalid("sections"))?.clone();
+    for (c, curve) in out.iter_mut().enumerate() {
+        for (p, point) in curve.points.iter_mut().enumerate() {
+            let column: Vec<_> = sections.iter().map(|row| {
+                row.get(c).and_then(|curve| curve.points.get(p)).copied()
+                    .ok_or_else(|| invalid("sections"))
+            }).collect::<Result<_>>()?;
+            let weights: Vec<_> = column.iter().map(|p| p[3]).collect();
+            let weight = scalar(&weights)?;
+            for (axis, coordinate) in point.iter_mut().take(3).enumerate() {
+                let values: Vec<_> = column.iter().map(|p| p[axis] / p[3]).collect();
+                *coordinate = scalar(&values)? * weight;
+            }
+            point[3] = weight;
+        }
+        crate::sweep::loft_sections::runs::check(curve)?;
+    }
+    Ok(out)
 }
 
 /// A rail through `points` in order, as a guide rail takes it: a degree-1 curve through them,
@@ -1412,22 +1490,9 @@ impl<'a> Loft<'a> {
 
     /// The plain loft's control points at `v`.
     fn plain(&self, v: f64) -> Result<Vec<(Plain, NurbCurve)>> {
-        let i = self
-            .along
-            .partition_point(|u| *u <= v)
-            .saturating_sub(1)
-            .min(self.sections.len().saturating_sub(2));
-        let (Some(a), Some(b), Some(&lo), Some(&hi)) = (
-            self.sections.get(i),
-            self.sections.get(i + 1),
-            self.along.get(i),
-            self.along.get(i + 1),
-        ) else {
-            return Err(invalid("sections"));
-        };
-        let a: Vec<_> = a.iter().map(|(p, _)| section_curve(p)).collect();
-        let b: Vec<_> = b.iter().map(|(p, _)| section_curve(p)).collect();
-        interpolate_rail_station(&a, &b, ((v - lo) / (hi - lo)).clamp(0.0, 1.0))?
+        let rows: Vec<Vec<_>> = self.sections.iter()
+            .map(|row| row.iter().map(|(p, _)| section_curve(p)).collect()).collect();
+        interpolate_rail_sections(&rows, &self.along, v)?
             .iter()
             .map(|c| {
                 let p = plain_of(c)?;
@@ -2394,6 +2459,49 @@ mod tests {
                     assert_eq!(t[3], 1.0);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn single_rail_distinct_sections_have_continuous_station_tangents() {
+        // The x=0 endpoint lies on a straight rail; widths have unequal secants.
+        let rows: Vec<Vec<_>> = [(10.0, 0.0), (16.0, 20.0), (18.0, 50.0)]
+            .into_iter().map(|(width, z)| vec![SectionCurve {
+                degree: 1,
+                knots: vec![0.0, 0.0, 1.0, 1.0],
+                points: vec![[0.0, 0.0, z, 1.0], [width, 0.0, z, 1.0]],
+            }]).collect();
+        let curves: Vec<Vec<Curve>> = rows.iter().map(|row| row.iter()
+            .map(|c| Curve::from(plain_of(c).unwrap().nurb().unwrap())).collect()).collect();
+        let sources: Vec<_> = curves.iter().map(|row| SpaceRailSection {
+            plane: None,
+            curves: row.iter().collect(),
+        }).collect();
+        let rail = polyline(&[Point3::ZERO, Point3::new(0.0, 0.0, 50.0)]).unwrap();
+        let rails = [&rail];
+        let k = Kernel::default();
+        let opts = RailLoftOptions::new(1e-6);
+        let loft = Loft::new(&k, &sources, &rails, &opts).unwrap();
+        let v = loft.along[1];
+        let h = 1e-6;
+        let before = loft.plain(v - h).unwrap();
+        let middle = loft.plain(v).unwrap();
+        let after = loft.plain(v + h).unwrap();
+        for ((a, b), c) in before.iter().zip(&middle).zip(&after) {
+            for ((a, b), c) in a.0.points.iter().zip(&b.0.points).zip(&c.0.points) {
+                let left = (*b - *a) / h;
+                let right = (*c - *b) / h;
+                assert!((left - right).length() < 1e-3);
+            }
+        }
+        // A constant width before a taper stays exactly constant with all three
+        // sections present; the following span cannot introduce an overshoot.
+        let mut equal = rows.clone();
+        equal[1][0].points[1][0] = 10.0;
+        for step in 0..=8 {
+            let station = interpolate_rail_sections(&equal, &[0.0, 0.4, 1.0],
+                f64::from(step) / 20.0).unwrap();
+            assert_eq!(station[0].points[1][0], 10.0);
         }
     }
 

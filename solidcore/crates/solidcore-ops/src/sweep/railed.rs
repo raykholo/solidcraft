@@ -259,6 +259,18 @@ pub fn interpolate_rail_station(
     solidcore::sweep::loft_rails::interpolate_rail_station(a, b, f).map_err(refused)
 }
 
+/// Shape-preserving C1 interpolation through all rail sections.
+///
+/// # Errors
+/// [`Error::Refused`] for invalid curves or section parameters.
+pub fn interpolate_rail_sections(
+    sections: &[Vec<super::LoftCurve>],
+    along: &[f64],
+    v: f64,
+) -> Result<Vec<super::LoftCurve>> {
+    solidcore::sweep::loft_rails::interpolate_rail_sections(sections, along, v).map_err(refused)
+}
+
 /// A loft station's curves moved so that the points three or more guide rails guide land on
 /// them, as the kernel's railed loft warps its own stations
 /// ([`solidcore::sweep::loft_rails::warp_rail_station`]): `pairs` holds each guided point, at
