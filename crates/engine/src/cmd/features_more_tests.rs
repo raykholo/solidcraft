@@ -9584,3 +9584,44 @@ fn a_rib_reads_its_chain_however_its_curves_were_drawn_and_listed() {
         assert!((v - 1760.).abs() < 1e-3, "{curves:?}: {v}");
     }
 }
+
+/// An automatic part scope must leave an imported mesh intact, shown or hidden.
+#[test]
+fn face_cut_in_a_nested_part_leaves_meshes_alone() {
+    for hidden in [false, true] {
+        let mut s = Session::default();
+        let part = run(&mut s, "component.create", json!({"name":"Part"}));
+        let component = part["component"].as_u64().unwrap();
+        let mesh = solidcraft_doc::MeshData {
+            name: "Mesh".into(),
+            positions: vec![0., 0., 0., 10., 0., 0., 0., 10., 0., 0., 0., 10.].into(),
+            triangles: vec![0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3].into(),
+            color: None,
+            corner_normals: Default::default(),
+            fan_diagonals: Default::default(),
+        };
+        s.doc_mut()
+            .add_feature_in(solidcraft_doc::FeatureKind::MeshImport { file: "tetrahedron.stl".into(), meshes: vec![mesh] }, None, component)
+            .unwrap();
+        let mut s = Session::new(s.doc.clone());
+        run(&mut s, "component.activate", json!({"component":component}));
+        run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10,"body_name":"Body1"}));
+        run(&mut s, "component.activate", json!({"component":0}));
+        if hidden {
+            run(&mut s, "browser.visibility", json!({"items":["Mesh"],"visible":false}));
+        }
+        let before = s.model.state().body("Mesh").unwrap().mesh();
+        // Explicit mesh targets still explain how to obtain a solid.
+        let params = json!({"face":[5,5,10],"face_body":"Body1","distance":-3,"operation":"cut","targets":["Mesh"]});
+        let error = s.execute("solid.extrude", &params).unwrap_err().to_string();
+        assert!(error.contains("mesh body") && error.contains("Convert Mesh"), "{error}");
+        run(&mut s, "solid.extrude", json!({"face":[5,5,10],"face_body":"Body1","distance":-3,"operation":"cut"}));
+        // A 10 x 10 face cut 3 mm deep removes 300 from the 1000 mm3 cube.
+        assert!((body_volume(&s, "Body1") - 700.).abs() < 1e-6);
+        let st = s.model.state();
+        assert_eq!(st.bodies.len(), 2);
+        assert!(st.body("Mesh").unwrap().body.is_mesh());
+        assert_eq!(st.body("Mesh").unwrap().mesh().positions, before.positions);
+        assert_eq!(st.body("Mesh").unwrap().mesh().triangles, before.triangles);
+    }
+}

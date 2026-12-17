@@ -32675,7 +32675,13 @@ fn keep_edges_forced_to_fail() -> bool {
 pub(crate) fn effective_participants<'a>(st: &ModelState, f: &'a Feature) -> std::borrow::Cow<'a, [String]> {
     match f.part_scope() {
         Some(component) => {
-            let names: Vec<String> = st.bodies.iter().filter(|b| !b.envelope && b.component == component).map(|b| b.name.clone()).collect();
+            let bodies: Vec<_> = st.bodies.iter().filter(|b| !b.envelope && b.component == component).collect();
+            // A part scope is automatic, even though it expands to names. As with an
+            // unnamed cut in the active component, leave meshes alone when solids exist.
+            // Keep mesh-only scopes so the evaluator can explain how to convert them.
+            let cuts_solids = matches!(f.kind, FeatureKind::Extrude { operation: Operation::Cut, .. })
+                && bodies.iter().any(|b| !b.body.is_mesh() && b.is_closed());
+            let names: Vec<String> = bodies.into_iter().filter(|b| !cuts_solids || !b.body.is_mesh()).map(|b| b.name.clone()).collect();
             if names.is_empty() { std::borrow::Cow::Borrowed(&f.participants) } else { std::borrow::Cow::Owned(names) }
         }
         None => std::borrow::Cow::Borrowed(&f.participants),
