@@ -4496,6 +4496,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
     /// `NoteError(NoRoom, comment)` (`NoRoom` is not an upstream code), then `SM_ERR`; the
     /// error info also names the refusal (`reason`, not upstream).
     pub(super) fn record_no_room(&mut self, reason: NoRoomReason, comment: &str) -> Result<()> {
+        eprintln!("PLATE34106 reason={reason:?} size={} open={} edge_present={} location={:?} comment={comment}", self.fit_radius, self.fit_open_limit, self.fit_edge.is_some(), self.error.location);
         // The generic NoteError overload changes exactly these two members.
         self.error.code = FilletErrorType::NoRoom as i32;
         self.error.comment = comment.into();
@@ -4874,6 +4875,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 return Ok(());
             }
         }
+        eprintln!("PLATE34106 limit={limit} margin={} offsets={:?} edge_present={}", fit.fit_margin, fit.offsets, self.fit_edge.is_some());
         let fit_size = smos_max(0.0, limit - fit.fit_margin / per_unit);
         if self.fit_radius < 0.0 || fit_size < self.fit_radius {
             self.note_fit_radius(fit_size, Some(fit.edge), kind);

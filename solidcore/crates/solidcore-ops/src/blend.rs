@@ -810,6 +810,7 @@ fn session_refusal_in(
             edge: None,
         });
     }
+    eprintln!("PLATE34106 kernel_error={e:?} info={info:?}");
     let (fit, reason) = match &e {
         SolidError::FilletRefused { fit, reason, .. } => {
             (Some(*fit), reason.or(info.no_room_reason()))
