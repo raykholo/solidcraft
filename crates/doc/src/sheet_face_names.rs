@@ -313,6 +313,7 @@ pub(crate) fn ranked(made: Vec<Option<(SheetPart, Option<f64>)>>) -> Vec<Option<
 /// the flat's coordinates) of a sheet developed as `dev` lies along, wherever the hole now is: the
 /// feature and curve or drill that made it, and where along its recorded segment the run starts
 /// (see [`starts_at`]). None for a run along no recorded hole, or along records that disagree.
+#[allow(clippy::print_stderr)]
 fn hole_at(sheet: &Sheet, dev: &Development, holes: &[HoleRecord], run: [Vec2; 3]) -> Option<(SheetPart, f64)> {
     let small = sheet.thickness * 1e-3;
     let mut found: Option<(SheetPart, f64)> = None;
@@ -339,6 +340,7 @@ fn hole_at(sheet: &Sheet, dev: &Development, holes: &[HoleRecord], run: [Vec2; 3
         let start = drawn.as_ref().map_or(0.0, |g| starts_at(g, chart, small));
         found = Some((part, start));
     }
+    if found.is_none() { eprintln!("REFOLD33498 run={run:?} holes={holes:?} bound={small}"); }
     found
 }
 
