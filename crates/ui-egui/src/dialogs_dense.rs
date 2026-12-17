@@ -457,15 +457,19 @@ fn pattern_direction_group(app: &SolveApp, d: &mut Dialog, host: &mut impl ToolB
         let distance = pattern_distance(&d.extra, index);
         let references = !d.pattern_uses_components();
         let had_reference = d.pattern_reference_input(index).is_some();
-        let reference_choice = PATTERN_DISTANCES.len();
+        let reference_choice = SOLID_PATTERN_DISTANCES.len();
         let mut chosen = if references && had_reference {
             reference_choice
         } else {
-            PATTERN_DISTANCES.iter().position(|(kind, _)| *kind == distance).unwrap_or(0)
+            SOLID_PATTERN_DISTANCES.iter().position(|(kind, _)| *kind == distance).unwrap_or(0)
         };
-        let [first, second, third, fourth] = PATTERN_DISTANCES.map(|(_, label)| label);
-        let labels = [first, second, third, fourth, "ui.pattern_up_to_reference"];
-        let options = if references { &labels[..] } else { &labels[..reference_choice] };
+        let [first, second, total, third, fourth] = SOLID_PATTERN_DISTANCES.map(|(_, label)| label);
+        let labels = [first, second, total, third, fourth, "ui.pattern_up_to_reference"];
+        let component_labels = [first, second, third, fourth];
+        if !references && chosen >= 2 {
+            chosen = chosen.saturating_sub(1);
+        }
+        let options = if references { &labels[..] } else { &component_labels[..] };
         render(host, [Field::choice(type_key, type_label, &mut chosen, options).reveals(&[reference_label])]);
         let to_reference = chosen == reference_choice;
         if had_reference != to_reference {
@@ -491,7 +495,8 @@ fn pattern_direction_group(app: &SolveApp, d: &mut Dialog, host: &mut impl ToolB
             d.extra.insert(key.into(), json!(offset));
             return enter;
         }
-        let distance = PATTERN_DISTANCES.get(chosen).map(|(kind, _)| *kind).unwrap_or_default();
+        let chosen = if !references && chosen >= 2 { chosen + 1 } else { chosen };
+        let distance = SOLID_PATTERN_DISTANCES.get(chosen).map(|(kind, _)| *kind).unwrap_or_default();
         if distance.is_default() {
             d.extra.remove(type_key);
         } else {
@@ -512,7 +517,15 @@ fn pattern_direction_group(app: &SolveApp, d: &mut Dialog, host: &mut impl ToolB
                 enter |= render(host, [field]);
             }
             if distance.uses_extent() {
-                enter |= render(host, [Field::positive(extent_label, extent_label, extent, "")]);
+                let label = if distance == PatternDistance::CountTotal { "ui.pattern_total_length" } else { extent_label };
+                let field = Field::positive(if index == 0 { "extent1" } else { "extent2" }, label, extent, "");
+                // Both total-length rows share a label; publish separate automation targets.
+                let field = if distance == PatternDistance::CountTotal {
+                    field.target(if index == 0 { "dialog:extent1" } else { "dialog:extent2" })
+                } else {
+                    field
+                };
+                enter |= render(host, [field]);
             }
             if distance.uses_list() {
                 enter |=
@@ -905,7 +918,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         let range = 0..d.inputs.len();
         picks_range(host, d, &app.session, range, PickLayout::Group);
     } else {
-        let range = 0..d.inputs.len();
+        let range = 0..d.visible_input_count();
         if !range.is_empty() {
             picks_range(host, d, &app.session, range, PickLayout::Group);
         }
@@ -999,7 +1012,12 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         }
         Kind::SketchModify(k) => {
             let two_parallel_lines = crate::sketch_modify_ui::picks_two_parallel_lines(app, &d.inputs);
-            enter |= crate::sketch_modify_ui::rows(host, k, &app.session.doc, two_parallel_lines);
+            let allow_spatial = !app.session.sheet_sketching();
+            enter |= crate::sketch_modify_ui::rows(host, k, &app.session.doc, two_parallel_lines, allow_spatial, &mut d.extra);
+            if matches!(k, crate::sketch_modify_ui::Mod::Move { .. }) && crate::sketch_move_ui::enabled(&d.extra) && d.active > 1 {
+                d.active = 0;
+                d.awaiting_pick = false;
+            }
         }
         Kind::Text(k) => enter |= crate::sketch_text::rows(host, k, &mut d.inputs, &mut d.active),
         Kind::TextMove(k) => enter |= crate::sketch_text_move::rows(host, k),

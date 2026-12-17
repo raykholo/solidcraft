@@ -5443,7 +5443,7 @@ pub enum PatternKind {
         #[serde(default, skip_serializing_if = "PatternDistance::is_default")]
         distance2: PatternDistance,
         /// The distance from the first copy to the last along the first direction, for the
-        /// distance types with an extent.
+        /// distance types with an extent. With count_total this includes the seed width.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[walk(length = "Extent")]
         extent1: Option<Expr>,
@@ -7778,7 +7778,7 @@ impl Document {
 
     /// Rename body `old` to `new` where the design keeps things by body name outside its
     /// features: materials, print faces, appearances, plastic rules, configuration columns, offsets, components and the
-    /// browser's groups and order, and drawing references. (The features are the rename command's to change.)
+    /// browser's groups and order, intended contacts, and drawing references. (The features are the rename command's to change.)
     ///
     /// A name the design numbered (`Body1`) is not used again after the rename: the design's
     /// counter starts over at every evaluation, so without this a design that is evaluated
@@ -7853,6 +7853,15 @@ impl Document {
         for f in &mut self.appearances.faces {
             if let Some(&new) = renames.get(f.body.as_str()) {
                 f.body = new.to_string();
+            }
+        }
+        // A saved intended contact's body side follows its body, so a body that later takes the
+        // old name is not paired in its place (#32248).
+        for side in self.assembly.intended_contacts.iter_mut().flat_map(|c| [&mut c.a, &mut c.b]) {
+            if let crate::motion::ContactSide::Body(name) = side
+                && let Some(&new) = renames.get(name.as_str())
+            {
+                *name = new.to_string();
             }
         }
         for column in &mut self.configs.columns {
