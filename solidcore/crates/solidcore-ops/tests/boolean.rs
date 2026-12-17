@@ -59,6 +59,64 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// A plane 2e-5 below a cone apex cuts a circle of radius 1.5e-5.
+/// Its cap volume is pi (0.75 d)^2 d / 3, independent of the full cone's scale.
+#[test]
+fn a_plane_just_below_a_cone_apex_keeps_the_small_circle() {
+    all_fixes();
+    let mut wrong = Vec::new();
+    for scale in [1.0, 1000.0] {
+        for depth in [2e-5, 5e-5, 1e-4] {
+            let height = 20.0 * scale;
+            let bottom = height - depth;
+            // Use the represented plane height in the closed form: subtracting a small
+            // depth from 20000 rounds before the kernel receives the operand.
+            let d = height - bottom;
+            let cap = PI * 0.75 * 0.75 * d * d * d / 3.0;
+            for op in [BooleanOp::Union, BooleanOp::Intersect] {
+                let cone = make_cone(
+                    [30.0 * scale, 20.0 * scale, 0.0],
+                    15.0 * scale,
+                    0.0,
+                    height,
+                )
+                .unwrap();
+                let block = make_box(
+                    [0.0, 0.0, bottom],
+                    [60.0 * scale, 40.0 * scale, 25.0 * scale],
+                )
+                .unwrap();
+                let got = match boolean(cone, block, op) {
+                    Ok(Some(body)) => body,
+                    other => {
+                        wrong.push(format!("{scale} {depth} {op:?}: {other:?}"));
+                        continue;
+                    }
+                };
+                let report = got.check(CheckLevel::All).unwrap();
+                let measured = got.volume(1e-8);
+                let want = if op == BooleanOp::Intersect {
+                    cap
+                } else {
+                    (60000.0 + 1500.0 * PI) * scale * scale * scale - cap
+                };
+                let correct_volume = measured.as_ref().is_ok_and(|v| {
+                    (*v - want).abs() <= 1e-6 * want.abs()
+                });
+                if !report.is_valid() || got.solid_count().unwrap() != 1 || !correct_volume {
+                    let (record, _) = got.to_record().unwrap();
+                    wrong.push(format!(
+                        "{scale} {depth} {op:?}: check={}, volume={measured:?}, expected={want:e}, edge tolerances={:?}",
+                        report.text,
+                        record.edges.iter().map(|e| e.tolerance).collect::<Vec<_>>()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A coarse operand can carry a wide tolerance on an edge well away from the join.
 /// The copied edge lies on two planes. Its endpoint may be displaced from the edge and
 /// the third plane while the exact boundary of the box is unchanged.
