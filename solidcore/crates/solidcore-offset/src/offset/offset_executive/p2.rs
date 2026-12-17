@@ -1430,6 +1430,7 @@ fn collapses(
     displacement: Option<f64>,
 ) -> SolidError {
     let radius = collapsed_face_radius(kernel, original, face, distance, displacement);
+    eprintln!("ISSUE34111 collapse face={face:?} distance={distance} displacement={displacement:?} radius={radius}");
     Failure::new(
         OP_EXTENDED,
         OffsetFailure::Collapses {
