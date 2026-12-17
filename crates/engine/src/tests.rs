@@ -14784,3 +14784,18 @@ fn a_face_look_given_again_wins_over_a_later_one_on_the_same_face() {
     run(&mut s, "appearance.assign", json!({"faces": [[5, 5, 10]], "color": "#00ff00"}));
     assert_eq!(shown(&s), shown(&green));
 }
+
+// Temporary diagnostic; external issue data must not become a fixture.
+#[test]
+fn lane_coincident_cut_diagnostic() {
+    let mut s = Session::default();
+    let mut bodies = Vec::new();
+    for file in ["part-a.step", "part-b.step"] {
+        let path = format!("/var/tmp/fleet/solidcraft-upstream/work/lanes/issues1216/files-33474/gist/{file}");
+        let r = s.execute("file.insert_step", &json!({"path":path,"link":false,"flatten":true})).unwrap();
+        bodies.push(r["created_bodies"][0].clone());
+    }
+    let result = s.execute("solid.combine", &json!({"target":bodies[0],"tools":[bodies[1]],"operation":"cut"}));
+    eprintln!("DIAG33474 cut result: {result:?}");
+    assert!(result.is_ok(), "a regular cut of these closed operands must build");
+}

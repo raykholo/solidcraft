@@ -2152,6 +2152,13 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
 
         // #16098: the refusal places the entity, its mate and the one asked for by their points
         if oth.is_some() && oth != other_topo {
+            eprintln!(
+                "DIAG33474 entity={:?} mate={:?} requested={:?} tolerances={:?}/{:?}/{:?} identity_equal={}",
+                Self::place(brep, brep_topo), Self::place(brep, oth), Self::place(brep, other_topo),
+                brep_topo.and_then(|o| brep.topology_tolerance(o)),
+                oth.and_then(|o| brep.topology_tolerance(o)),
+                other_topo.and_then(|o| brep.topology_tolerance(o)), oth == other_topo,
+            );
             return Err(SolidError::boolean_relate_conflict(
                 OP_RELATE,
                 RelateSide::Brep,
