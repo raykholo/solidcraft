@@ -9787,3 +9787,60 @@ fn a_patterned_hole_that_cuts_every_body_keeps_its_run_on_clear() {
     let got = built_volume(&doc, "Block");
     assert!((got - want).abs() < 1e-6 * want, "block {got}, want {want}: its roof is kept");
 }
+
+/// Old face-piece numbers must still find a radial rim now numbered between whole faces.
+#[test]
+fn a_saved_radial_hole_keeps_its_seed_countersink() {
+    let mut doc = Document::new("radial countersink");
+    let xy = || PlaneRef::Origin { name: "XY".into() };
+    circle_extrude(&mut doc, 0, "Tube", xy(), Vec2::ZERO, 20.0, "20", "new_body");
+    circle_extrude(&mut doc, 0, "Bore", xy(), Vec2::ZERO, 16.0, "20", "cut");
+    let plane = PlaneRef::Offset { base: Box::new(PlaneRef::Origin { name: "YZ".into() }), distance: "20".into() };
+    circle_extrude(&mut doc, 0, "Hole", plane, Vec2::new(3.0, 10.0), 1.0, "-6", "cut");
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    no_errors(&model);
+    // Intersection of x²+y²=20² and (y-3)²+(z-10)²=1.
+    // Use interior curve points away from both cylinder seams.
+    let q = 0.5_f64.sqrt();
+    let y = 3.0 + q;
+    let x = (400.0 - y * y).sqrt();
+    let points = vec![Vec3::new(x, y, 10.0 - q), Vec3::new(x, y, 10.0 + q)];
+    let st = model.state();
+    let names = crate::edge_names_for(&st, &None, &points);
+    let refs = crate::edge_refs(&st, &None, &points);
+    // Recreate the old spelling from the same generating face roles, without
+    // depending on feature IDs or kernel ordering.
+    let old_names: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let mut edge = crate::persistent_name::EdgeName::parse(name).unwrap();
+            edge.tie = None;
+            for face in &mut edge.faces {
+                face.suffixes.push(crate::persistent_name::Suffix::Numbered((i + 1) as u32));
+            }
+            edge.to_string()
+        })
+        .collect();
+    add_in(
+        &mut doc,
+        0,
+        "Chamfer1",
+        serde_json::json!({"type": "chamfer", "edges": points.iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(), "distance": "0.5"}),
+    );
+    let id = doc.find_feature("Chamfer1").unwrap().id;
+    let feature = doc.feature_mut(id).unwrap();
+    feature.edge_names = old_names;
+    feature.edge_refs = refs;
+    model.evaluate(&doc);
+    no_errors(&model);
+    assert_eq!(model.state().bodies.len(), 1);
+    // The radial cut and its countersink are strictly between the end planes;
+    // the exact axial extent therefore remains the original extrusion's 20 mm.
+    let state = model.state();
+    let body = &state.bodies[0].body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    let bounds = body.exact_bounds().unwrap();
+    assert!((bounds.max.z - bounds.min.z - 20.0).abs() < 1e-8);
+}
