@@ -6434,3 +6434,33 @@ fn elliptical_arcs_with_unequal_curvature_are_not_smooth() {
     // The major endpoint has curvature A/B²: 15/100 versus 15/25.
     assert!(kind_residual(&sk, &ConstraintKind::Smooth { a, b }) > CONSISTENT);
 }
+
+/// At the major endpoint, k = A/B². A tangent circle must therefore have
+/// radius B²/A, rather than the zero curvature previously used for ellipses.
+#[test]
+fn smooth_circle_arc_at_ellipse_major_endpoint_solves_equal_curvature() {
+    let mut sk = Sketch::new();
+    let c = sk.add_point(Vec2::ZERO, None).unwrap();
+    let m = sk.add_point(v(15.0, 0.0), None).unwrap();
+    let joint = sk.add_point(v(15.0, 0.0), None).unwrap();
+    let top = sk.add_point(v(0.0, 10.0), None).unwrap();
+    let ellipse = sk.add_curve(CurveKind::EllipticalArc { c, m, r: 10.0, a: joint, b: top }, None).unwrap();
+    let centre = sk.add_point(v(10.0, 0.0), None).unwrap();
+    let end = sk.add_point(v(10.0, -5.0), None).unwrap();
+    let arc = sk.add_curve(CurveKind::Arc { c: centre, a: end, b: joint }, None).unwrap();
+    for p in [c, m, joint, top] {
+        sk.add_constraint(ConstraintKind::Fix { p }, None).unwrap();
+    }
+    sk.add_constraint(ConstraintKind::Radius { c: ellipse, value: 10.0 }, None).unwrap();
+    let smooth = ConstraintKind::Smooth { a: arc, b: ellipse };
+    assert!(kind_residual(&sk, &smooth) > CONSISTENT);
+    sk.add_constraint(smooth.clone(), None).unwrap();
+    let rep = solve(&mut sk);
+    assert_eq!(rep.status, SolveStatus::Solved, "{rep:?}");
+    let radius = sk.radius(arc).unwrap();
+    assert!((radius - 100.0 / 15.0).abs() < 1e-6, "radius {radius}");
+    assert!((1.0 / radius - 15.0 / 100.0).abs() < 1e-8);
+    assert!((radius - 5.0).abs() > 1.0, "the arc did not move");
+    assert!(sk.points[centre].pos.dist(v(15.0 - 100.0 / 15.0, 0.0)) < 1e-6);
+    assert!(kind_residual(&sk, &smooth) < CONSISTENT);
+}

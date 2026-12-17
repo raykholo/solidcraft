@@ -1,0 +1,1 @@
+sketch: Smooth uses the support ellipse curvature for ellipses and elliptical arcs, so saved sketches recompute with equal curvature at the joint.
