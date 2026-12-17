@@ -1,0 +1,8 @@
+solidcore-ops tangent_rollover
+solidcore-blend fillet
+solidcore-blend chamfer
+solidcore-blend corner
+solidcore fillet
+solidcore chamfer
+solidcraft-engine fillet
+solidcraft-engine chamfer
