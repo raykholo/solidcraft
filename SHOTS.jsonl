@@ -1,0 +1,15 @@
+{"sleep": 3}
+{"method": "ui.home", "params": {"open": false}}
+{"method": "engine.execute", "params": {"command": "doc.open", "params": {"path": "@FILES@/board.kicad_pcb", "components": true, "copper": "none", "silkscreen": false, "holes": "all", "representation": "brep", "color": "#28784c", "component_bodies": "mesh"}}}
+{"sleep": 4}
+{"method": "engine.execute", "params": {"command": "view.visual_style", "params": {"style": "shaded_with_edges"}}}
+{"method": "ui.set", "params": {"showGrid": false, "showOrigin": false, "showSketches": false, "perspective": false}}
+{"method": "ui.camera", "params": {"yaw": -0.6, "pitch": 0.9, "fit": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/before-overview.png"}}
+{"method": "ui.camera", "params": {"target": [8, -8, 3], "yaw": -0.4, "pitch": 0.8, "distance": 20}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/before-detail.png"}}
+{"method": "engine.execute", "params": {"command": "view.visual_style", "params": {"style": "wireframe"}}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/before-wire.png"}}
