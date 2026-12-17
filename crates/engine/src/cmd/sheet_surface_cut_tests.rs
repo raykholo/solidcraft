@@ -14,6 +14,34 @@ use super::*;
 
 const T: f64 = 2.0;
 
+/// A cut ending on the next panel's inside face must not take that panel with the bend.
+#[test]
+fn a_cut_across_a_bend_flush_with_a_sheet_face_keeps_the_other_panel() {
+    for mirror in [false, true] {
+        let mut s = session();
+        run(&mut s, "sheet.manage_rules", json!({"name": "S2", "thickness": "2 mm", "k_factor": 0.5, "bend_radius": "2 mm", "active": true}));
+        run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Base"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 50]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch": "Base", "body_name": "Plate"}));
+        run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[50, 50, 2]], "angle": "90 deg", "height": "40 mm"}));
+        // Base: 100*46*2; leg: 100*36*2; quarter annulus: 100*pi/4*(4²-2²).
+        let before = 9200.0 + 7200.0 + 300.0 * PI;
+        assert!((exact_volume(&s) - before).abs() < 1e-6 * before);
+        let params = if mirror {
+            json!({"corner": [40, 46, 2], "length": 20, "width": 9, "height": 18, "operation": "cut", "name": "Cut"})
+        } else {
+            json!({"corner": [40, 30, -10], "length": 20, "width": 18, "height": 20, "operation": "cut", "name": "Cut"})
+        };
+        run(&mut s, "solid.box", params);
+        // Either orientation removes 20*16*2 of a flat panel and 20*pi/4*(4²-2²)
+        // of bend. The other panel is only touched, so loses no material.
+        let want = before - 640.0 - 60.0 * PI;
+        let got = exact_volume(&s);
+        assert!((got - want).abs() < 1e-6 * want, "mirror={mirror}: {got} vs {want}");
+    }
+}
+
 /// A session checking each step: each cut is also weighed against what the sheet reads of it.
 fn session() -> Session {
     let mut s = Session::default();

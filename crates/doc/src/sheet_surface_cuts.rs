@@ -2309,6 +2309,7 @@ fn onto_panels(
             }
             touched.extend(reach.iter().copied());
             let through = shadow(now, &qb, &folded, &group, &names(sk, &pieces, &reach), 0.0, tol, sag)?;
+            eprintln!("sheet cut diagnostic: walls={group:?} reach={reach:?} shadow area={}", area(&through));
             // Each region is kept in the chart of the panel where it lies (see `holder`).
             for r in &through {
                 let anchor = holder(&pieces, r).ok_or("leaves no panel of the sheet any material: not supported yet")?;
@@ -2377,6 +2378,10 @@ fn onto_panels(
         let (bands, bored) = lying(now, &qb, frame, t, &here, &panel.name, tol)?;
         let read = |b: &Body, q: &Query| on_panel(b, q, frame, t, std::slice::from_ref(&region), tol, level, drawn).map_err(|e| e.to_string());
         let (before, after) = (read(was, &qa)?, read(now, &qb)?);
+        eprintln!(
+            "sheet cut diagnostic: panel={} here={here:?} before near={} far={} after near={} far={}",
+            panel.name, area(&before.near), area(&before.far), area(&after.near), area(&after.far)
+        );
         // A panel the cut left as it was, none of its walls here and each of its faces showing
         // what it showed before, stays as it is (#32780): whatever its faces show unevenly was
         // there before the cut (the end of a flange beside it standing in its slab, say), and is
