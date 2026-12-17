@@ -11750,8 +11750,13 @@ mod tests {
                     "{theme} {width}: highlight={} track={track:?} input_range={input_range:?}",
                     h.app.preferences.print_face_highlight
                 );
-                super::reveal_preference(&mut h, "prefs:check_now");
-                assert!(body.contains_rect(crate::scenario::rect_of("prefs:check_now").unwrap()));
+                // A build without an updater (the Mac App Store's, SolidCat's) has no update rows.
+                if crate::update::STORE_BUILD {
+                    assert!(crate::scenario::rect_of("prefs:check_now").is_none());
+                } else {
+                    super::reveal_preference(&mut h, "prefs:check_now");
+                    assert!(body.contains_rect(crate::scenario::rect_of("prefs:check_now").unwrap()));
+                }
                 assert!(h.app.prefs_window.shell.open);
                 h.step(&json!({"click":{"handle":"prefs:cancel"}})).unwrap();
                 assert_eq!((h.app.preferences.max_step_file_mb, h.app.preferences.max_design_file_mb), (DEFAULT_STEP_MB, DEFAULT_DESIGN_MB));
