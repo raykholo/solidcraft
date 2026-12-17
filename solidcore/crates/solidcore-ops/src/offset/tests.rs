@@ -9503,6 +9503,37 @@ mod drafts {
         }
     }
 
+    /// #32275: integrate (a - 2 s z)(w - 2 s z) from 0 to h.
+    /// The ridge gives 7/300, the square pyramid 3/500. Both lose
+    /// their top face, leaving five faces and no zero-length edges.
+    #[test]
+    fn four_sides_drafted_until_the_top_closes_far_from_the_origin() {
+        all_fixes();
+        for (a, w, h, degrees, want) in [
+            (0.6, 0.4, 0.25, 38.659_808_254_090_095_f64, 7.0 / 300.0),
+            (0.3, 0.3, 0.2, 36.869_897_645_844_02_f64, 3.0 / 500.0),
+        ] {
+            for offset in [0.0, 10000.0, 40000.0, 100000.0] {
+                let c = [offset, -2.0 * offset, offset / 2.0];
+                let b = make_box(c, [a, w, h]).unwrap();
+                let o = order(&b);
+                let faces = [
+                    side(&b, &o, 0, c[0]),
+                    side(&b, &o, 0, c[0] + a),
+                    side(&b, &o, 1, c[1]),
+                    side(&b, &o, 1, c[1] + w),
+                ];
+                let at = format!("{a} x {w} x {h} at {c:?}");
+                draft(&b, &o, &faces, c, Z, Z, degrees.to_radians())
+                    .unwrap_or_else(|e| panic!("{at}: {e:?}"));
+                let report = b.check(crate::CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "{at}: {}", report.text);
+                assert_eq!(b.counts().unwrap()[0], 5, "{at}");
+                assert!(rel(volume(&b), want) < 1e-9, "{at}: {} {want}", volume(&b));
+            }
+        }
+    }
+
     /// The neutral plane oblique to the pull, normal N = (0, 0.6, 0.8) through the origin: the
     /// side x = 30 turns about the line where it meets it (x = 30, 0.6 y + 0.8 z = 0), which is
     /// at sin(alpha) = 0.8 to the pull, by phi with sin(phi) = sin(5 degrees) / 0.8, so that it

@@ -1,0 +1,1 @@
+offset: certify collapsed planar boundaries from analytic line endpoints, including singleton intervals

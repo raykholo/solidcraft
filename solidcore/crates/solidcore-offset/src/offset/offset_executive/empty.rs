@@ -1,6 +1,6 @@
 //! Discard planar offset regions whose straight boundaries have collapsed to a line.
 //!
-//! Positive rational curve hulls enclose the entire trimmed boundary. Every hull
+//! Analytic line endpoints enclose the entire trimmed boundary. Every hull
 //! point must be collinear, allowing only arithmetic roundoff also below the B-rep
 //! tolerance. This does not use integrated area or a general sliver threshold.
 //! Upstream: none. Deviations: one finite face and boundary walk; no recursion.
@@ -10,10 +10,10 @@ use crate::curve::curve::CurveKind;
 use crate::error::Result;
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
-use crate::nurbs::math::{gamma, NOW};
+use crate::nurbs::math::gamma;
 use crate::surface::surface::SurfaceKind;
 use crate::topology::brep::{p1 as bp1, p5 as bp5};
-use crate::topology::edge::{self, NotificationStores, NotifyState};
+use crate::topology::edge::{NotificationStores, NotifyState};
 use crate::topology::face::p4 as face4;
 use crate::topology::{Brep, FaceId};
 
@@ -44,23 +44,16 @@ fn collapsed(k: &Kernel, b: &Brep, f: FaceId) -> Result<bool> {
         {
             return Ok(false);
         }
-        let Some(curve) = edge::create_trimmed_nurbs_curve(k, b, e)? else {
+        // A line segment's convex hull is its two endpoints, including when
+        // its interval is a singleton. Trimming a spline to that interval can
+        // fail, but the edge has still collapsed and must take part in the
+        // certificate rather than preventing the face's removal.
+        let edge = b.edge(e)?;
+        let Some(curve) = edge.curve.as_ref() else {
             return Ok(false);
         };
-        let CurveKind::BSpline(curve) = curve.kind() else {
-            return Ok(false);
-        };
-        let Some(net) = curve.gw_nurb() else {
-            return Ok(false);
-        };
-        if net.cpts().is_empty() {
-            return Ok(false);
-        }
-        for &p in net.cpts() {
-            if p.w != NOW && !(p.w > 0.0 && p.w.is_finite()) {
-                return Ok(false);
-            }
-            let q = p.to_euclid();
+        for t in [edge.interval.min(), edge.interval.max()] {
+            let q = curve.evaluate_point(k, t)?;
             if ![q.x, q.y, q.z].iter().all(|x| x.is_finite()) {
                 return Ok(false);
             }
