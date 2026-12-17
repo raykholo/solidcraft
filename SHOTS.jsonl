@@ -1,0 +1,13 @@
+{"sleep": 3}
+{"method": "ui.home", "params": {"open": false}}
+{"click_match": "toast:usage"}
+{"method": "engine.execute", "params": {"command": "sketch.create", "params": {"plane": "XY", "name": "S"}}}
+{"method": "engine.execute", "params": {"command": "sketch.rectangle.two_point", "params": {"points": [[0, 0], [20, 20]]}}}
+{"method": "engine.execute", "params": {"command": "sketch.finish", "params": {}}}
+{"method": "engine.execute", "params": {"command": "solid.extrude", "params": {"distance": 20}}}
+{"sleep": 5}
+{"method": "ui.camera", "params": {"yaw": -0.6, "pitch": 0.9, "fit": true}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/box-3s.png"}}
+{"sleep": 30}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/box-33s.png"}}
