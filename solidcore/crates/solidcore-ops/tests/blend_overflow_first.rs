@@ -505,3 +505,24 @@ fn the_fuzz_round_near_a_focal_distance_builds_within_its_budget() {
     let v = body.volume(1e-8).unwrap();
     assert!((v - 5_550.953_986_400).abs() <= 1e-6 * v, "{v}");
 }
+
+/// The straight side of the rounded plate must also overflow at radii just
+/// above its thickness, rather than only at larger radii (#34106).
+#[test]
+fn a_plate_side_round_overflows_at_intermediate_radii() {
+    session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
+    for r in [1.2, 1.3, 2.0] {
+        let (b, edges) = rounded_plate(1.1);
+        let before = b.volume(1e-8).unwrap();
+        blend(&b, Blend::Round, &[edges[0]], &[r], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("radius {r}: {e:?}"));
+        assert!(b.check(CheckLevel::All).unwrap().is_valid(), "radius {r}");
+        assert_eq!(b.solid_count().unwrap(), 1);
+        // The straight part is 60 - 2*8 = 44 long. The curved ends extend
+        // the cut, contained within the plate's full 60 mm length.
+        let area = round_section(r, 1.1).0;
+        let taken = before - b.volume(1e-8).unwrap();
+        assert!(taken >= 44.0 * area - 1e-6 && taken <= 60.0 * area + 1e-6,
+            "radius {r}: removed {taken}, section {area}");
+    }
+}
