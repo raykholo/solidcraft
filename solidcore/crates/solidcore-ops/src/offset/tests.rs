@@ -10365,6 +10365,58 @@ mod drafts {
         }
     }
 
+    /// #32232: x = 60 - z/5 touches the bore only at (55, 20, 25).
+    /// The removed wedge is 5*40*25/2; the bore remains a complete cylinder,
+    /// so the volume is (57500 - 625*pi)*scale^3 in either feature order.
+    #[test]
+    fn drafted_side_touching_bore_at_top_point_keeps_solid() {
+        all_fixes();
+        let mut failures = Vec::new();
+        for scale in [0.01_f64, 1.0, 1000.0] {
+            for hole_first in [true, false] {
+                let attempt = || -> Result<(), Error> {
+                    let block = make_box([0.0; 3], [60.0 * scale, 40.0 * scale, 25.0 * scale])?;
+                    let bore = || {
+                        make_cylinder(
+                            [50.0 * scale, 20.0 * scale, 0.0],
+                            5.0 * scale,
+                            25.0 * scale,
+                        )
+                    };
+                    let b = if hole_first {
+                        crate::boolean::boolean(block, bore()?, crate::BooleanOp::Subtract)?
+                            .expect("the bore leaves a body")
+                    } else {
+                        block
+                    };
+                    let o = order(&b);
+                    let picked = side(&b, &o, 0, 60.0 * scale);
+                    draft(&b, &o, &[picked], [0.0; 3], Z, Z, 0.197_395_559_849_880_78)?;
+                    let b = if hole_first {
+                        b
+                    } else {
+                        crate::boolean::boolean(b, bore()?, crate::BooleanOp::Subtract)?
+                            .expect("the bore leaves a body")
+                    };
+                    let want = (57_500.0 - 625.0 * PI) * scale.powi(3);
+                    let got = volume(&b);
+                    assert!(
+                        (got - want).abs() < want * 1e-9,
+                        "{scale}, {hole_first}: {got} vs {want}"
+                    );
+                    assert!(b.is_manifold_solid()?);
+                    let report = b.check(crate::CheckLevel::All)?;
+                    assert_eq!(report.failures, 0, "{}", report.text);
+                    Ok(())
+                };
+                if let Err(error) = attempt() {
+                    failures.push(format!("scale={scale}, hole_first={hole_first}: {error:?}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
     /// (solidcore#3476, solidcore#3477) A cylinder r 10 × 20 with a blind radial hole r 2 whose
     /// mouth passes `1e-5` from the cylinder's `+x` seam builds both an outward offset (+0.5)
     /// and a 3° draft about `z = 0`, matching the rotationally identical body whose hole sits
