@@ -1,0 +1,15 @@
+{"sleep": 3}
+{"method": "ui.home", "params": {"open": false}}
+{"click_match": "toast:usage"}
+{"method": "engine.execute", "params": {"command": "doc.open", "params": {"path": "@FILES@/board.kicad_pcb", "components": false, "copper": "mesh", "silkscreen": false, "holes": "all", "representation": "brep", "color": "#b69b68", "solder_mask": "none"}}}
+{"sleep": 25}
+{"sleep": 4}
+{"method": "ui.set", "params": {"showGrid": false, "showOrigin": false, "showSketches": false, "perspective": false}}
+{"method": "ui.camera", "params": {"yaw": -0.6, "pitch": 0.9, "fit": true}}
+{"sleep": 5}
+{"method": "ui.camera", "params": {"fit": true}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/before-overview.png"}}
+{"method": "ui.camera", "params": {"target": [11, -9, 1.7], "yaw": 0, "pitch": 1.35, "distance": 28}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/before-detail.png"}}
