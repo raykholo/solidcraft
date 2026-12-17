@@ -2,8 +2,8 @@
 //! design's parameters. The formulas are evaluated at evenly spaced values of the curve's
 //! variable; the sketch draws a cubic fit spline through those points. How many points: as many
 //! as it takes for the spline to stay within the curve's tolerance of the formulas, checked
-//! between the points, up to the most a spline takes. When the parameters change, the same
-//! number of points is placed again (`Document::apply_equation_values`), before every solve.
+//! between the points, up to the most a spline takes. When the parameters change, 3D curves
+//! are fitted again (`Document::apply_equation_values`), before every solve.
 //!
 //! A `z` formula (#12662) gives a 3D curve: the sketch keeps it as a drawn 3D curve (a wire),
 //! whose smooth spline is the centripetal Catmull–Rom curve through the points, so the same
@@ -433,20 +433,24 @@ pub fn fit3(vals: &BTreeMap<String, Value>, eq: &EquationCurve) -> Result<Equati
 
 impl crate::Document {
     /// Place the points of the sketch's equation curves where their formulas put them now (in
-    /// place), with the number of points each has. Their points are fixed, so the solve keeps
+    /// place). 3D curves are refitted just as at creation, keeping their wire ids. The 2D
+    /// curves keep their point counts and fixed points, so the solve keeps
     /// them there; a 3D curve's fit points are the drawn 3D curve's, which the solve does not
     /// touch. A curve that is gone or is no longer of the kind it was made as is left as it is.
     pub fn apply_equation_values(&self, vals: &BTreeMap<String, Value>, sk: &mut Sketch) -> Result<()> {
-        for k in 0..sk.equations.len() {
-            let Some(eq) = sk.equations.get(k).cloned() else { continue };
+        // Replacing a wire updates its equation entry; iterate a snapshot so every curve
+        // is visited even when replacement moves that entry to the end of the list.
+        for eq in sk.equations.clone() {
             if eq.is_3d() {
                 let Some(wi) = sk.wire_index(&eq.curve) else { continue };
-                let Some(w) = sk.wires.get(wi).filter(|w| w.link.is_none()) else { continue };
-                // The same number of points, but whether the curve closes comes from the points
-                // the formulas give now, not from the ones it had (#12662).
-                let count = w.fit.len();
-                let fit = sample3(vals, &eq, count, None).map_err(|e| DocError::Expr(format!("equation curve {}: {e}", eq.curve)))?;
-                sk.place_equation_wire_points(wi, &fit.points)?;
+                if sk.wires.get(wi).is_none_or(|w| w.link.is_some()) {
+                    continue;
+                }
+                // A radius or range edit changes the sample count required by the tolerance.
+                // Reusing the old count makes the exact spline (and its end tangent, used by
+                // attached planes) depend on the edit history instead of the final formulas.
+                let fit = fit3(vals, &eq).map_err(|e| DocError::Expr(format!("equation curve {}: {e}", eq.curve)))?;
+                sk.replace_equation_wire(&eq.curve, &fit.points, eq.clone())?;
                 continue;
             }
             let Some(ci) = sk.curve_index(&eq.curve) else { continue };
@@ -797,6 +801,28 @@ mod tests {
         let (first, last) = (fit.points[0], *fit.points.last().unwrap());
         assert!((first - Vec3::new(10.0, 0.0, 0.0)).len() < 1e-9, "{first:?}");
         assert!((last.z - 2.0 * std::f64::consts::PI).abs() < 1e-9, "{last:?}");
+    }
+
+    /// Rebuilding a helix must choose the same exact spline as a fresh fit. Each fit
+    /// point has x²+y²=r² and z=t/2; these measures follow directly from the formulas.
+    #[test]
+    fn a_3d_equation_rebuild_refits_from_the_final_parameters() {
+        let mut vals = BTreeMap::new();
+        vals.insert("r".into(), Value::length(20.975));
+        let e = eq3("r * cos(t * 360)", "r * sin(t * 360)", "t / 2", "0", "4");
+        let first = fit3(&vals, &e).unwrap();
+        let mut sk = Sketch::default();
+        let id = sk.add_equation_wire(&first.points, e.clone()).unwrap();
+        vals.insert("r".into(), Value::length(26.475));
+        let fresh = fit3(&vals, &e).unwrap();
+        crate::Document::new("helix").apply_equation_values(&vals, &mut sk).unwrap();
+        let wire = &sk.wires[sk.wire_index(&id).unwrap()];
+        assert_eq!(wire.fit, fresh.points);
+        for (k, p) in wire.fit.iter().enumerate() {
+            assert!((p.x * p.x + p.y * p.y - 26.475_f64.powi(2)).abs() < 1e-9);
+            let t = 4.0 * k as f64 / (wire.fit.len() - 1) as f64;
+            assert!((p.z - t / 2.0).abs() < 1e-12);
+        }
     }
 
     /// A full turn at one height is a 3D circle: it closes on itself, its last point the first.

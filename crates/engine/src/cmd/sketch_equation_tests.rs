@@ -743,37 +743,70 @@ fn involute_tooth_profiles_follow_the_explicit_angle_unit() {
 }
 
 // The final radius must give the same joined bead whether reached by an edit or built directly.
+// Identical final formulas must yield identical fitted paths and attached planes, hence the
+// same joined volume: the fresh construction is the reference for this history invariant.
+// The formula-derived helix measures are checked in sketch_equation's document tests.
 #[test]
 fn a_tangent_arc_helical_bead_rebuild_matches_a_fresh_radius() {
     fn build(radius: &str) -> Session {
         let mut s = Session::default();
         for (name, expression) in [
-            ("height", "20 mm"), ("core_r", radius), ("pitch", "4 mm"),
-            ("width", "2.7 mm"), ("r2", "0.6 mm"), ("depth", "1.35 mm"),
-            ("crest_r", "core_r + depth"), ("r1", "0.366 * width"),
-            ("span", "sqrt((r1 + r2)^2 - (depth - r1 - r2)^2)"), ("embed", "0.5 mm"),
+            ("height", "20 mm"),
+            ("core_r", radius),
+            ("pitch", "4 mm"),
+            ("width", "2.7 mm"),
+            ("r2", "0.6 mm"),
+            ("depth", "1.35 mm"),
+            ("crest_r", "core_r + depth"),
+            ("r1", "0.366 * width"),
+            ("span", "sqrt((r1 + r2)^2 - (depth - r1 - r2)^2)"),
+            ("embed", "0.5 mm"),
         ] {
             run(&mut s, "parameters.add", json!({"name": name, "expression": expression}));
         }
         run(&mut s, "solid.cylinder", json!({"radius":"core_r", "height":"height", "operation":"new", "name":"core"}));
         run(&mut s, "sketch.create3d", json!({"name":"helix"}));
-        run(&mut s, "sketch.equation_curve", json!({"sketch":"helix",
+        run(
+            &mut s,
+            "sketch.equation_curve",
+            json!({"sketch":"helix",
             "x":"core_r * cos(t * 360)", "y":"core_r * sin(t * 360)",
-            "z":"span + pitch * t", "start":0, "end":"(height - 2 * span) / pitch", "tolerance":0.01}));
+            "z":"span + pitch * t", "start":0, "end":"(height - 2 * span) / pitch", "tolerance":0.01}),
+        );
         run(&mut s, "construct.plane.along_path", json!({"name":"p0", "path":{"curve":"w1", "sketch":"helix"}, "t":0}));
         run(&mut s, "sketch.create", json!({"plane":"p0", "name":"profile"}));
-        run(&mut s, "sketch.arc.three_point", json!({"start":[0,"span * -1.00000000"],
+        run(
+            &mut s,
+            "sketch.arc.three_point",
+            json!({"start":[0,"span * -1.00000000"],
             "through":["-depth * 0.10743053","span * -0.75089313"],
-            "end":["-depth * 0.37778617","span * -0.62221383"], "connect":true}));
-        run(&mut s, "sketch.arc.three_point", json!({"start":["-depth * 0.37778617","span * -0.62221383"],
-            "through":["-depth * 1.00000000",0], "end":["-depth * 0.37778617","span * 0.62221383"], "connect":true}));
-        run(&mut s, "sketch.arc.three_point", json!({"start":["-depth * 0.37778617","span * 0.62221383"],
-            "through":["-depth * 0.10743053","span * 0.75089313"], "end":[0,"span * 1.00000000"], "connect":true}));
-        run(&mut s, "sketch.line", json!({"points":[[0,"span * 1.00000000"],["embed","span"],["embed","-span"],[0,"span * -1.00000000"]],
-            "closed":false, "connect":true}));
+            "end":["-depth * 0.37778617","span * -0.62221383"], "connect":true}),
+        );
+        run(
+            &mut s,
+            "sketch.arc.three_point",
+            json!({"start":["-depth * 0.37778617","span * -0.62221383"],
+            "through":["-depth * 1.00000000",0], "end":["-depth * 0.37778617","span * 0.62221383"], "connect":true}),
+        );
+        run(
+            &mut s,
+            "sketch.arc.three_point",
+            json!({"start":["-depth * 0.37778617","span * 0.62221383"],
+            "through":["-depth * 0.10743053","span * 0.75089313"], "end":[0,"span * 1.00000000"], "connect":true}),
+        );
+        run(
+            &mut s,
+            "sketch.line",
+            json!({"points":[[0,"span * 1.00000000"],["embed","span"],["embed","-span"],[0,"span * -1.00000000"]],
+            "closed":false, "connect":true}),
+        );
         run(&mut s, "sketch.finish", json!({}));
-        run(&mut s, "solid.sweep", json!({"sketch":"profile", "path_sketch":"helix",
-            "path":[{"curve":"w1", "sketch":"helix"}], "operation":"join", "orientation":[0,0,1], "name":"bead"}));
+        run(
+            &mut s,
+            "solid.sweep",
+            json!({"sketch":"profile", "path_sketch":"helix",
+            "path":[{"curve":"w1", "sketch":"helix"}], "operation":"join", "orientation":[0,0,1], "name":"bead"}),
+        );
         no_trouble(&s);
         s
     }
