@@ -699,7 +699,7 @@ pub(crate) fn rows(
         }
         Surf::Extend { distance, to_object, each_other, mode, angle } => {
             let mut extent = if *each_other { 2 } else { usize::from(*to_object) };
-            render(host, [Field::choice("sx_ext", "Extent Type", &mut extent, &EXTENTS).reveals(&[EXTEND_TO])]);
+            render(host, [Field::choice("sx_ext", "ui.extent_type", &mut extent, &EXTENTS).reveals(&[EXTEND_TO])]);
             *to_object = extent == 1;
             *each_other = extent == 2;
             drafts.pick(inputs, active, EXTEND_TO, EXTEND_TARGETS, *to_object);
@@ -757,7 +757,7 @@ pub(crate) fn rows(
                 0
             };
             let old_extent = extent;
-            render(host, [Field::choice("se_ext", "Extent Type", &mut extent, &EXTRUDE_EXTENTS).reveals(&[crate::dialogs::TO_OBJECT])]);
+            render(host, [Field::choice("se_ext", "ui.extent_type", &mut extent, &EXTRUDE_EXTENTS).reveals(&[crate::dialogs::TO_OBJECT])]);
             *to_object = extent == 1;
             *to_next = extent == 2;
             // The To Object input, the same one Extrude picks its object in.
@@ -796,7 +796,7 @@ pub(crate) fn rows(
                     let before = taper.clone();
                     enter |= render(
                         host,
-                        [Field::step("taper", "Taper Angle", taper, "", "1 deg", &|value, delta| {
+                        [Field::step("taper", "ui.taper_angle", taper, "", "1 deg", &|value, delta| {
                             crate::dialogs::angle_step(value, delta, 1.0, None)
                         })],
                     );

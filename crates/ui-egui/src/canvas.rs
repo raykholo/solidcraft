@@ -1863,7 +1863,7 @@ fn draw(app: &SolveApp, ui: &mut egui::Ui, painter: &egui::Painter, proj: &Proj,
     let taper_before = taper_before.filter(|_| !arrow_moved);
     let mut taper_shown = taper_before.clone();
     if taper_shown.is_some() {
-        label = "Taper Angle";
+        label = "ui.taper_angle";
     }
     if on_second && let Some(t2) = tip2 {
         box_at = t2 + vec2(14.0, -12.0);

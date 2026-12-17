@@ -768,6 +768,29 @@ mod tests {
     use solidcraft_ui_text::*;
     use std::collections::BTreeMap;
 
+    #[test]
+    fn preferences_and_extrude_labels_follow_the_wording_rules() {
+        install();
+        for language in ["en", "en-GB"] {
+            let locale = Locale::for_language(language);
+            for id in ["file_menu.settings", "home.settings", "ui.preferences"] {
+                assert_eq!(locale.text(id), "Preferences", "{language}: {id}");
+            }
+            // Stable ids and legacy English keys are both used by the Extrude form.
+            for (id, expected) in [
+                ("ui.extent_type", "Extent type"),
+                ("ui.extrude_extent_type_2", "Extent type 2"),
+                ("Target Bodies", "Target bodies"),
+                ("Thin Extrude", "Thin extrude"),
+                ("Reverse Direction", "Reverse direction"),
+                ("ui.taper_angle", "Taper angle"),
+                ("ui.taper_angle_2", "Taper angle 2"),
+            ] {
+                assert_eq!(locale.label(id), expected, "{language}: {id}");
+            }
+        }
+    }
+
     /// A release build embeds no JSON for most languages. A command still takes its own entry
     /// there, not another message with the same English text: "Chain" the dimension command is
     /// "Maßkette" in German, while the plain label "Chain" is "Kette".
