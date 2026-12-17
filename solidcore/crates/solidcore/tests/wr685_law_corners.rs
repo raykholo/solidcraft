@@ -1327,3 +1327,48 @@ fn simpson(f: impl Fn(f64) -> f64, a: f64, b: f64, n: u32) -> f64 {
     }
     sum * h / 3.0
 }
+
+/// #29647: the dip at the closed rim's vertex is a law corner too. The
+/// variable round must remove more material than r=1 and less than r=2.
+#[test]
+fn a_cylinder_rim_with_a_law_corner_at_closure_builds() {
+    let build = |knots: &[f64], radii: &[f64]| {
+        let mut k = law_kernel();
+        let mut b = solidcore::primitive::api_primitives::create_cylinder(
+            &mut k,
+            Point3::ZERO,
+            20.0,
+            60.0,
+        )
+        .unwrap();
+        let rim = b
+            .edges()
+            .ids()
+            .find(|&e| {
+                let ivl = edge::interval(&b, e).unwrap();
+                let c = edge::curve(&b, e).unwrap().unwrap();
+                let a = c.evaluate_point(&k, ivl.min()).unwrap();
+                let m = c.evaluate_point(&k, ivl.mid()).unwrap();
+                (a.z - 60.0).abs() < 1e-9
+                    && (m.z - 60.0).abs() < 1e-9
+                    && a.distance(m) > 39.0
+            })
+            .expect("top circular rim");
+        let law = spline_law(1, knots, radii, false);
+        {
+            let mut session = FilletSession::new(&mut k, &mut b).unwrap();
+            session
+                .prepare_variable_radius_edges(&mut k, &[rim], radii[0], law, 1, 1)
+                .unwrap();
+            session.do_fillet(&mut k).unwrap();
+        }
+        let check = check_brep(&mut k, &mut b, CheckLevel::Level2).unwrap();
+        assert!(check.is_valid(), "{:?}", check.lines());
+        volume(&k, &mut b)
+    };
+    let small = build(&[0.0, 0.0, 1.0, 1.0], &[1.0, 1.0]);
+    let large = build(&[0.0, 0.0, 1.0, 1.0], &[2.0, 2.0]);
+    let variable = build(&[0.0, 0.0, 0.5, 1.0, 1.0], &[1.0, 2.0, 1.0]);
+    assert!(large < variable && variable < small,
+        "constant 2: {large}, variable: {variable}, constant 1: {small}");
+}
