@@ -2461,3 +2461,22 @@ fn a_slot_down_a_base_flange_keeps_its_left_half() {
     run(&mut s, "sheet.flange", json!({"edges": [[0, 5, T]], "height": 5}));
     assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
 }
+
+/// A radius 1 circle at y = 4 touches the bend/web line at y = 3.
+/// Tangency must complete just as the neighbouring crossing and disjoint cuts do.
+#[test]
+fn an_extrude_cut_tangent_to_the_bend_line_completes() {
+    for y in [4.0, 3.99, 4.01] {
+        let mut s = session();
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 30]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({}));
+        run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[30, 0, 2]], "height": "20 mm", "angle": "90 deg", "position": "inside"}));
+        run(&mut s, "sketch.create", json!({"plane": "XY"}));
+        run(&mut s, "sketch.circle.center", json!({"center": [30, y], "radius": 1}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"distance": "9 mm", "operation": "cut"}));
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "y={y}: {:?}", s.model.results);
+    }
+}

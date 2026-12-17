@@ -1001,7 +1001,7 @@ fn assemble(r: &Reader, pieces: Vec<Piece>, around: f64) -> Result<Vec<Loop2>, S
         }
     }
     if degree.iter().any(|d| *d != 2) {
-        return Err(broken());
+        return Err(format!("{} (diagnostic: degree={degree:?}, nodes={nodes:?}, ends={ends:?})", broken()));
     }
     let mut used = vec![false; pieces.len()];
     let (mut loops, mut junctions) = (Vec::new(), Vec::new());
