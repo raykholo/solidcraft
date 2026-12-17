@@ -4305,7 +4305,7 @@ pub struct SurfaceSheet {
     /// id and its ends in that panel's chart. Any panel a sketch made has its own (a base flange's);
     /// a rim on one is made by that line (see [`RimEdge::Sketch`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sketch_curves: Vec<(String, String, Vec2, Vec2)>,
+    pub sketch_curves: Vec<(String, String, Seg2)>,
     /// Original converted boundaries carried through explicit parent events, by panel key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub converted_boundaries: BTreeMap<String, ConvertedBoundary>,
@@ -4832,7 +4832,7 @@ impl SurfaceSheet {
         rule: &ConvertRule,
         plane: Plane,
         region: Region2,
-        curves: &[(String, Vec2, Vec2)],
+        curves: &[(String, Seg2)],
         feature: u64,
     ) -> Result<(SurfaceSheet, Body)> {
         let top = plane.origin + plane.normal() * rule.thickness;
@@ -4855,7 +4855,8 @@ impl SurfaceSheet {
         let made = PanelMade::Sketch { feature };
         let panel = Panel { name: format!("F{feature}"), surface: Surface::Plane, region };
         // The panel's own sketch lines.
-        let curves = curves.iter().map(|(id, a, b)| (panel.name.clone(), id.clone(), f(*a), f(*b))).collect();
+        let mapped = rigid_seg(f);
+        let curves = curves.iter().map(|(id, seg)| (panel.name.clone(), id.clone(), mapped(seg))).collect();
         let recipes = vec![(panel.name.clone(), made)];
         Self::made(body, rule_name, rule, vec![panel], vec![Some(place)], Vec::new(), curves, recipes)
     }
@@ -4995,7 +4996,7 @@ impl SurfaceSheet {
         panels: Vec<Panel>,
         places: Vec<Option<Rigid3>>,
         joints: Vec<Joint>,
-        sketch_curves: Vec<(String, String, Vec2, Vec2)>,
+        sketch_curves: Vec<(String, String, Seg2)>,
         recipes: Vec<(String, PanelMade)>,
     ) -> Result<(SurfaceSheet, Body)> {
         let model = Sheet { thickness: rule.thickness, k_factor: rule.k_factor, panels, joints, corners: Vec::new(), cuts: Vec::new() };

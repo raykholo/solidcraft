@@ -3238,8 +3238,8 @@ impl SurfaceSheet {
         }
         // Each panel's own sketch lines as its own layout would keep them: each edge where its
         // chart turned it, the material still on its left.
-        for (_, _, a, b) in &mut self.sketch_curves {
-            (*a, *b) = (f(*b), f(*a));
+        for (_, _, segment) in &mut self.sketch_curves {
+            *segment = crate::sheet_surface_convert::rigid_seg(f)(segment).reversed();
         }
         // The holes' loops and their sketch curves as drawn, where the chart turned them: each
         // drawn curve keeps its way, so a wall's pieces rank along it as on the source.
@@ -5801,7 +5801,7 @@ mod tests {
             .segs
             .iter()
             .enumerate()
-            .map(|(index, segment)| ("support".into(), format!("l{}", index + 1), segment.start(), segment.end()))
+            .map(|(index, segment)| ("support".into(), format!("l{}", index + 1), *segment))
             .collect();
         let base_body = corner_body(&mut base, None);
         sheet.sketch_curves = base.sketch_curves.clone();

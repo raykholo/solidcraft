@@ -14899,3 +14899,32 @@ fn a_saved_scale_of_a_perforated_sheet_opens_with_its_holes_scaled() {
     let got = volume(&mut s);
     assert!(rel(got, want) < 1e-9, "opened: {got}, not {want}");
 }
+
+/// A rounded pad keeps its sketch side names through two successive folds (#29827).
+#[test]
+fn rounded_pad_side_names_survive_two_fold_angle_changes() {
+    let mut previous = None;
+    for angle in ["0.01 deg", "45 deg"] {
+        let mut s = Session::default();
+        run(&mut s, "sheet.manage_rules", json!({"name":"Flex", "thickness":"0.3", "k_factor":0.5, "bend_radius":"0.85", "active":true}));
+        run(&mut s, "sketch.create", json!({"plane":"XY", "name":"Pad"}));
+        run(&mut s, "sketch.line", json!({"points":[[2,0],[98,0]]}));
+        run(&mut s, "sketch.arc.three_point", json!({"start":[98,0],"through":[100,2],"end":[98,4]}));
+        run(&mut s, "sketch.line", json!({"points":[[98,4],[2,4]]}));
+        run(&mut s, "sketch.arc.three_point", json!({"start":[2,4],"through":[0,2],"end":[2,0]}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "sheet.flange", json!({"sketch":"Pad"}));
+        let base = s.doc.features.last().unwrap().id;
+        for x in [30, 60] {
+            run(&mut s, "sheet.fold", json!({"points":[[x,0,0.3],[x,4,0.3]],"fixed":[90,2,0.3],"angle":angle}));
+        }
+        assert!(no_errors_or_warnings(&s), "{:?}", s.model.results);
+        let names = names_after(&s, s.doc.features.last().unwrap().id);
+        let sides: Vec<_> = names.into_iter().filter(|n| n.contains(":side:a")).collect();
+        assert_eq!(sides, vec![format!("F{base}:side:a1"), format!("F{base}:side:a2")]);
+        if let Some(before) = previous {
+            assert_eq!(sides, before, "changing the angles preserves both pad side references");
+        }
+        previous = Some(sides);
+    }
+}

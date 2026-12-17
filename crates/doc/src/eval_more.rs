@@ -1919,14 +1919,16 @@ pub(super) fn sheet_eval(
             let regions = solidcraft_sketch::merge_regions(&select_profiles(&ss, profiles)?);
             let r = doc.sheet_rule(rule.as_deref());
             let rule = convert_rule(&doc.rule_values(vals, &r)?);
-            // The sketch's lines, in the sheet's plane: the rims of the panel it makes are named after them.
-            let mut curves: Vec<(String, Vec2, Vec2)> = Vec::new();
+            // Keep analytic sketch curves so curved rims retain their source after folding.
+            let mut curves: Vec<(String, Seg2)> = Vec::new();
             for (ci, c) in ss.sketch.curves.iter().enumerate() {
                 for s in ss.sketch.segs(ci) {
-                    if let Seg2::Line { a, b } = s {
-                        let f = |p: Vec2| if *flip { Vec2::new(p.x, -p.y) } else { p };
-                        curves.push((c.id.clone(), f(a), f(b)));
-                    }
+                    let segment = if *flip {
+                        crate::sheet_surface_convert::rigid_seg(|p: Vec2| Vec2::new(p.x, -p.y))(&s)
+                    } else {
+                        s
+                    };
+                    curves.push((c.id.clone(), segment));
                 }
             }
             for (k, region) in regions.into_iter().enumerate() {

@@ -43,6 +43,7 @@ pub(crate) struct FaceNamer<'a> {
     beads: &'a [crate::SurfaceBead],
     /// Each panel's rims in the flat, and what made each (see [`rim_edges`]).
     rims: Vec<Vec<(Vec2, Vec2, Option<RimEdge>)>>,
+    curves: &'a [(String, String, Seg2)],
     /// Each corner relief cut from the flat (see [`Development::cuts`]), with the panels the two
     /// bends whose corner it is make (the corner whose bends' center lines cross inside it), and
     /// where along its outline its walls are ranked from (see [`relief_start`]).
@@ -54,7 +55,7 @@ impl<'a> FaceNamer<'a> {
         sheet: &'a Sheet,
         dev: &'a Development,
         pieces: &[(Piece, Region2)],
-        curves: &[(String, String, Vec2, Vec2)],
+        curves: &'a [(String, String, Seg2)],
         recipes: &'a [(String, PanelMade)],
         beads: &'a [crate::SurfaceBead],
     ) -> FaceNamer<'a> {
@@ -92,7 +93,7 @@ impl<'a> FaceNamer<'a> {
                 _ => None,
             })
             .collect();
-        FaceNamer { sheet, dev, recipes, beads, rims, reliefs }
+        FaceNamer { sheet, dev, recipes, beads, rims, curves, reliefs }
     }
 
     /// What the face made for `role` of `piece` was made for, as the sheet reports it to the model
@@ -153,6 +154,14 @@ impl<'a> FaceNamer<'a> {
             (Piece::Panel(i), FaceRole::Wall { a, b, mid, source }) => {
                 if let Some([edge]) = source.as_deref() {
                     return Some((SheetPart::Rim { panel: parted(i)?, edge: RimEdge::Converted { edge: edge.edge, faces: edge.faces } }, None));
+                }
+                let panel = parted(i)?;
+                let back = self.dev.placements.get(i)?.as_ref()?.inverse();
+                let run = [a, mid, b].map(|p| back.point(p));
+                if let Some((_, curve, _)) = self.curves.iter().find(|(key, _, seg)| {
+                    *key == panel && !matches!(seg, Seg2::Line { .. }) && run.iter().all(|p| on_seg(seg, *p, small))
+                }) {
+                    return Some((SheetPart::Rim { panel, edge: RimEdge::Sketch { curve: curve.clone() } }, None));
                 }
                 let m = (a + b) * 0.5;
                 if let Some(relief) = cut([a, mid, b]).filter(|(p, _)| matches!(p, SheetPart::Relief { .. })) {
@@ -397,7 +406,7 @@ fn rim_edges(
     i: usize,
     own: &[Region2],
     zones: &[Region2],
-    curves: &[(String, String, Vec2, Vec2)],
+    curves: &[(String, String, Seg2)],
     recipes: &[(String, PanelMade)],
 ) -> Vec<(Vec2, Vec2, Option<RimEdge>, usize)> {
     let r = root(sheet, recipes, i);
@@ -576,7 +585,7 @@ fn contour_bend(sheet: &Sheet, recipes: &[(String, PanelMade)], i: usize) -> Opt
 
 /// The sketch line of `curves` that made the edge from `a` to `b` of panel `i` (its chart): one
 /// of that panel's own (by its key) the edge lies on, within its ends.
-fn sketch_line(sheet: &Sheet, curves: &[(String, String, Vec2, Vec2)], i: usize, a: Vec2, b: Vec2) -> Option<RimEdge> {
+fn sketch_line(sheet: &Sheet, curves: &[(String, String, Seg2)], i: usize, a: Vec2, b: Vec2) -> Option<RimEdge> {
     let small = sheet.thickness * 1e-3;
     let on = |p: Vec2, s: Vec2, e: Vec2| {
         let t = e - s;
@@ -586,8 +595,10 @@ fn sketch_line(sheet: &Sheet, curves: &[(String, String, Vec2, Vec2)], i: usize,
     let mine = sheet.panels.get(i).map(|p| p.name.as_str());
     curves
         .iter()
-        .find(|(panel, _, s, e)| Some(panel.as_str()) == mine && on(a, *s, *e) && on(b, *s, *e))
-        .map(|(_, id, _, _)| RimEdge::Sketch { curve: id.clone() })
+        .find(|(panel, _, seg)| {
+            matches!(seg, Seg2::Line { a: s, b: e } if Some(panel.as_str()) == mine && on(a, *s, *e) && on(b, *s, *e))
+        })
+        .map(|(_, id, _)| RimEdge::Sketch { curve: id.clone() })
 }
 
 /// What made the edge from `a` to `b` of a panel the bend anchored at `an` makes (its chart),
