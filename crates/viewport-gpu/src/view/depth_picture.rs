@@ -142,7 +142,8 @@ impl Kernel {
         let read_layout = layout("sc_depth_picture_reduce", &[texture(0, plain, false)]);
         let final_layout = layout("sc_depth_picture_final", &[texture(0, plain, false), texture(1, plain, false)]);
         let pipe = |label: &str, src: &str, layout: &wgpu::BindGroupLayout, format| {
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
+            let module =
+                device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(src.into()) });
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[Some(layout)],
@@ -252,8 +253,11 @@ impl Picture {
             .collect();
         let view = texture("sc_depth_picture", size, wgpu::TextureFormat::R8Unorm, 1, sampled).create_view(&Default::default());
         let bind = |layout: &wgpu::BindGroupLayout, views: &[&wgpu::TextureView]| {
-            let entries: Vec<wgpu::BindGroupEntry<'_>> =
-                views.iter().enumerate().map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) }).collect();
+            let entries: Vec<wgpu::BindGroupEntry<'_>> = views
+                .iter()
+                .enumerate()
+                .map(|(i, v)| wgpu::BindGroupEntry { binding: i as u32, resource: wgpu::BindingResource::TextureView(v) })
+                .collect();
             device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("sc_depth_picture"), layout, entries: &entries })
         };
         let sample_bind = bind(&kernel.sample_layout, &[&depth_read]);

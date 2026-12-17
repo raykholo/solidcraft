@@ -145,7 +145,13 @@ fn the_idle_turn_is_capped_at_thirty_degrees_a_second_and_stops_after_two_turns(
     step_at(&mut h.app, &h.ctx, t0 + 900.0);
     assert_eq!(h.app.cam, ended, "stopped");
     assert!(h.app.plugin_shaders.idle_turn.turning(), "the view stays until the first input puts it back");
-    assert!((ended.yaw - start.yaw).rem_euclid(std::f64::consts::TAU).min(std::f64::consts::TAU - (ended.yaw - start.yaw).rem_euclid(std::f64::consts::TAU)) < 1e-6, "two full turns");
+    assert!(
+        (ended.yaw - start.yaw)
+            .rem_euclid(std::f64::consts::TAU)
+            .min(std::f64::consts::TAU - (ended.yaw - start.yaw).rem_euclid(std::f64::consts::TAU))
+            < 1e-6,
+        "two full turns"
+    );
 }
 
 #[test]
@@ -182,16 +188,15 @@ fn one_input_puts_the_camera_back_bit_for_bit_and_changes_nothing_else() {
 
 #[test]
 fn every_kind_of_input_puts_the_view_back_first() {
-    let key = |pressed| egui::Event::Key {
-        key: egui::Key::A,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
+    let key = |pressed| egui::Event::Key { key: egui::Key::A, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
     let events = [
         egui::Event::PointerMoved(egui::pos2(10.0, 10.0)),
-        egui::Event::PointerButton { pos: egui::pos2(10.0, 10.0), button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+        egui::Event::PointerButton {
+            pos: egui::pos2(10.0, 10.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        },
         egui::Event::MouseWheel {
             source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Line,

@@ -407,10 +407,7 @@ pub(crate) fn resting_edge(ctx: &egui::Context, view: egui::Rect) -> solidcraft_
 
 fn floor_edge(view: egui::Rect, actions: Option<egui::Rect>, strip: Option<egui::Rect>) -> solidcraft_ui_kit::overlay_edges::Listed {
     let at = corner(view, &[], actions, strip);
-    solidcraft_ui_kit::overlay_edges::Listed {
-        rect: [0.0, at.y - view.top(), view.width(), 1.0],
-        kind: solidcraft_ui_kit::overlay_edges::kinds::BAR,
-    }
+    solidcraft_ui_kit::overlay_edges::Listed { rect: [0.0, at.y - view.top(), view.width(), 1.0], kind: solidcraft_ui_kit::overlay_edges::kinds::BAR }
 }
 
 fn card(helper: &mut Helper, ctx: &egui::Context, now: f64, sprite: Option<egui::Rect>) {

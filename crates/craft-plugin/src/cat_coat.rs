@@ -46,7 +46,11 @@ impl Coat {
         }
         let v: Value = serde_json::from_str(text).map_err(|e| format!("coat: {}", e.to_string().replace(['\n', '\r'], " ")))?;
         let m = v.as_object().ok_or("coat: expected a JSON object")?;
-        keys(m, &["solidcat_coat", "name", "fur", "stripes", "belly", "paws", "blaze", "eyes", "tail_tip", "ear_inner", "markings", "breed", "size"], "")?;
+        keys(
+            m,
+            &["solidcat_coat", "name", "fur", "stripes", "belly", "paws", "blaze", "eyes", "tail_tip", "ear_inner", "markings", "breed", "size"],
+            "",
+        )?;
         let version = m.get("solidcat_coat").and_then(Value::as_u64).ok_or("solidcat_coat: expected integer 1")?;
         if version > 1 {
             return Err("solidcat_coat: This coat needs a newer SolidCat".into());
@@ -70,10 +74,7 @@ impl Coat {
         };
         let size = match m.get("size") {
             None => 1.,
-            Some(value) => value
-                .as_f64()
-                .filter(|n| n.is_finite() && (0.5..=2.).contains(n))
-                .ok_or("size: expected 0.5..2")? as f32,
+            Some(value) => value.as_f64().filter(|n| n.is_finite() && (0.5..=2.).contains(n)).ok_or("size: expected 0.5..2")? as f32,
         };
         let mut palette = [[0.; 4]; 16];
         palette[15] = [0.3, breed_id, size, 0.];

@@ -144,14 +144,7 @@ fn allowed(app: &SolveApp, ctx: &egui::Context, now: f64) -> Option<f32> {
         && app.viewport.context_menu.is_none();
     let still = app.cam_anim.is_none() && app.pending_fit.is_none();
     let calm = solidcraft_theme::panel_motion_duration(ctx, false) > 0.0;
-    (app.preferences.overlay_idle_turn
-        && overlay_on
-        && quiet
-        && ctx.input(|i| i.focused)
-        && nothing_open
-        && still
-        && calm
-        && speed != 0.0)
+    (app.preferences.overlay_idle_turn && overlay_on && quiet && ctx.input(|i| i.focused) && nothing_open && still && calm && speed != 0.0)
         .then_some(speed)
 }
 

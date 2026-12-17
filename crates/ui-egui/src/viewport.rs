@@ -19626,7 +19626,14 @@ mod tests {
             let px = counts.into_iter().max_by_key(|(_, n)| *n).map(|(c, _)| c).unwrap_or_default();
             // SolidCat's view shows its own published theme (the cat themes) on the side it is set to.
             let published = crate::edition::SOLIDCAT && dark == solidcraft_theme::viewport_dark();
-            let want = if published { Tokens::view() } else if dark { Tokens::dark() } else { Tokens::light() }.viewport_top;
+            let want = if published {
+                Tokens::view()
+            } else if dark {
+                Tokens::dark()
+            } else {
+                Tokens::light()
+            }
+            .viewport_top;
             let near = px.iter().zip([want.r(), want.g(), want.b()]).all(|(a, b)| a.abs_diff(b) <= 2);
             assert!(near, "dark {dark}: top row {px:?}, the window's background {want:?}");
         }

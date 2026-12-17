@@ -7,8 +7,8 @@ use solidcraft_viewport::{Camera, UpAxis};
 use wgpu::util::DeviceExt;
 
 use super::{
-    Batch, Batches, IMG_SIZE, LevelDraw, Tally, TriClass, color_layout, instance_layout, planned_layout, scene_bind, shared_layout,
-    tri_layout, upload,
+    Batch, Batches, IMG_SIZE, LevelDraw, Tally, TriClass, color_layout, instance_layout, planned_layout, scene_bind, shared_layout, tri_layout,
+    upload,
 };
 
 const SIZE: u32 = 256;
@@ -302,17 +302,23 @@ impl Resources {
                     .filter_map(|draw| {
                         let level = draw.levels.first()?;
                         let size = draw.placements.len() as u64;
-                        if size == 0 { return None; }
+                        if size == 0 {
+                            return None;
+                        }
                         let index = placement_index;
                         placement_index += 1;
                         if needs_growth(self.placements.get(index).map(wgpu::Buffer::size), size) {
                             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                                label: Some("sc_shadow_instances"), size,
+                                label: Some("sc_shadow_instances"),
+                                size,
                                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                                 mapped_at_creation: false,
                             });
-                            if let Some(slot) = self.placements.get_mut(index) { *slot = buffer; }
-                            else { self.placements.push(buffer); }
+                            if let Some(slot) = self.placements.get_mut(index) {
+                                *slot = buffer;
+                            } else {
+                                self.placements.push(buffer);
+                            }
                         }
                         let instances = self.placements.get(index)?.clone();
                         queue.write_buffer(&instances, 0, &draw.placements);

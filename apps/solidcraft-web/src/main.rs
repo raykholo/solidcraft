@@ -49,11 +49,17 @@ mod wheel_samples;
 fn install_panic_card() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let reason = info.payload().downcast_ref::<String>().map(String::as_str)
-            .or_else(|| info.payload().downcast_ref::<&str>().copied()).unwrap_or("Unknown panic");
+        let reason = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("Unknown panic");
         let show = || -> Result<(), wasm_bindgen::JsValue> {
             let Some(document) = web_sys::window().and_then(|w| w.document()) else { return Ok(()) };
-            if document.get_element_by_id("panic-card").is_some() { return Ok(()) }
+            if document.get_element_by_id("panic-card").is_some() {
+                return Ok(());
+            }
             let card = document.create_element("div")?;
             card.set_id("panic-card");
             card.set_attribute("role", "alert")?;
@@ -62,12 +68,16 @@ fn install_panic_card() {
             let button = document.create_element("button")?;
             button.set_text_content(Some("Reload"));
             let reload = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(|_| {
-                if let Some(window) = web_sys::window() { let _ = window.location().reload(); }
+                if let Some(window) = web_sys::window() {
+                    let _ = window.location().reload();
+                }
             });
             use wasm_bindgen::JsCast as _;
             button.add_event_listener_with_callback("click", reload.as_ref().unchecked_ref())?;
             card.append_child(&button)?;
-            if let Some(body) = document.body() { body.append_child(&card)?; }
+            if let Some(body) = document.body() {
+                body.append_child(&card)?;
+            }
             reload.forget();
             Ok(())
         };

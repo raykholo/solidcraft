@@ -7537,7 +7537,10 @@ mod install_zip {
         assert_eq!((tools["tools"][0]["effect"].clone(), tools["tools"][0]["kind"].clone()), (json!("read"), json!("command")));
         assert!(tools["tools"][0]["approval"].is_string());
         let all = s.execute("plugin.tools", &json!({})).unwrap();
-        assert_eq!(all["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["cat.fill", "cat.reset", "cat.treat"]);
+        assert_eq!(
+            all["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["cat.fill", "cat.reset", "cat.treat"]
+        );
         let list = s.execute("plugin.list", &json!({})).unwrap();
         assert_eq!(list["plugins"][0]["commands"], json!(["cat.treat", "cat.fill", "cat.reset"]));
         let described = s.execute("engine.describe", &json!({"command":"cat.treat"})).unwrap();

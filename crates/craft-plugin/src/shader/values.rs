@@ -92,6 +92,7 @@ impl ValueEntry {
             slots: self.slots.clone(),
             job: false,
             model_group: None,
+            host_ui: None,
         }
     }
 }
@@ -127,7 +128,9 @@ pub fn validate<'a>(values: &[ShaderValue], entries: &[ValueEntry], runtime_name
             return Err(invalid(format!("{field}.value"), format!("names `{}`, which is not one of the plugin's declared values", entry.value)));
         }
         match (entry.op, entry.by) {
-            (ValueOp::Time, Some(_)) => return Err(invalid(format!("{field}.by"), "a time entry takes no `by`: it puts the app's clock in the value")),
+            (ValueOp::Time, Some(_)) => {
+                return Err(invalid(format!("{field}.by"), "a time entry takes no `by`: it puts the app's clock in the value"));
+            }
             (ValueOp::Set | ValueOp::Add, None) => return Err(invalid(format!("{field}.by"), "a set or add entry needs `by`")),
             (ValueOp::Set | ValueOp::Add, Some(by)) if !by.is_finite() || by.abs() > VALUE_LIMIT => {
                 return Err(invalid(format!("{field}.by"), "must be a finite number within plus or minus a million"));
@@ -142,7 +145,9 @@ pub fn validate<'a>(values: &[ShaderValue], entries: &[ValueEntry], runtime_name
         }
         if entry.slots.len() > 16
             || entry.slots.iter().any(|slot| match slot {
-                UiSlot::Menu { name, label } | UiSlot::Ribbon { name, label, .. } => !plain(name, 80) || label.as_ref().is_some_and(|l| !plain(l, 80)),
+                UiSlot::Menu { name, label } | UiSlot::Ribbon { name, label, .. } => {
+                    !plain(name, 80) || label.as_ref().is_some_and(|l| !plain(l, 80))
+                }
             })
         {
             return Err(invalid(format!("{field}.slots"), "requires at most 16 named menu or ribbon slots"));

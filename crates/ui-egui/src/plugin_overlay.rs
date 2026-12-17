@@ -84,7 +84,9 @@ pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
     let palette = crate::cat_coat::palette_bytes(&crate::cat_coat::themed(app, crate::cat_overlay::ID), app.preferences.cat_chonk);
     let folder = crate::plugin_shaders::folder_of(app, crate::cat_overlay::STILL);
     let preview = &mut app.plugin_shaders.overlay.preview;
-    if preview.failed { return false; }
+    if preview.failed {
+        return false;
+    }
     if preview.gpu.is_none() && preview.pending.is_none() {
         let Some(folder) = folder else { return false };
         let pending: Pending = Arc::default();
@@ -93,16 +95,28 @@ pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
         let (device, queue) = (rs.device.clone(), rs.queue.clone());
         let path = place_path(Caps::of(&rs.adapter));
         let load = move || {
-            let result = crate::plugin_shaders::load_placed(folder, crate::cat_overlay::STILL.into(), Default::default(), device.limits().max_texture_dimension_2d, path)
-                .and_then(|loaded| build(&device, &queue, &loaded).map(|gpu| (loaded, gpu)));
+            let result = crate::plugin_shaders::load_placed(
+                folder,
+                crate::cat_overlay::STILL.into(),
+                Default::default(),
+                device.limits().max_texture_dimension_2d,
+                path,
+            )
+            .and_then(|loaded| build(&device, &queue, &loaded).map(|gpu| (loaded, gpu)));
             *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
             repaint.request_repaint();
         };
         #[cfg(not(target_arch = "wasm32"))]
         let spawned = crate::worker::spawn("cat preview loader", load);
         #[cfg(target_arch = "wasm32")]
-        let spawned = { load(); Ok::<(), std::io::Error>(()) };
-        if spawned.is_err() { preview.failed = true; return false; }
+        let spawned = {
+            load();
+            Ok::<(), std::io::Error>(())
+        };
+        if spawned.is_err() {
+            preview.failed = true;
+            return false;
+        }
         preview.pending = Some(pending);
     }
     let done = preview.pending.as_ref().and_then(|p| p.lock().unwrap_or_else(PoisonError::into_inner).take());
@@ -110,7 +124,10 @@ pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
         preview.pending = None;
         match done {
             Ok((_, gpu)) => preview.gpu = Some(gpu),
-            Err(error) => { log::warn!("cat preview: {error}"); preview.failed = true; }
+            Err(error) => {
+                log::warn!("cat preview: {error}");
+                preview.failed = true;
+            }
         }
     }
     let Some(gpu) = preview.gpu.as_mut() else { return false };
@@ -119,8 +136,11 @@ pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
         let texture = rs.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("cat preview"),
             size: wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-            format: FORMAT, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
         let view = texture.create_view(&Default::default());
@@ -129,10 +149,16 @@ pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
     }
     let Some(target) = &preview.target else { return false };
     if preview_changed(preview.drawn.as_deref(), &palette) {
-        if let Some(buffer) = &gpu.binds.palette { rs.queue.write_buffer(buffer, 0, &palette); }
+        if let Some(buffer) = &gpu.binds.palette {
+            rs.queue.write_buffer(buffer, 0, &palette);
+        }
         let tokens = solidcraft_theme::Tokens::get();
         let legacy = crate::plugin_shaders::host_uniforms(SIZE, 0.0, 1.0, &app.cam, &tokens, (0.0, [0.0; 2]), [1.0; shader::MAX_SETTINGS]);
-        let Ok(uniforms) = shader::FrameValues { pointer: [-1.0; 2], reduced_motion: true, ..Default::default() }.uniforms(&legacy, ShaderKind::Overlay) else { return false };
+        let Ok(uniforms) =
+            shader::FrameValues { pointer: [-1.0; 2], reduced_motion: true, ..Default::default() }.uniforms(&legacy, ShaderKind::Overlay)
+        else {
+            return false;
+        };
         // Reserve space around the same sprite box for the largest breed's silhouette.
         let sprites = [Sprite { rect: [51.0, 33.0, 170.0, 110.0], show: true, clicks: false }];
         let _ = frame(&rs.device, &rs.queue, gpu, &target.view, &uniforms, &sprites, [272.0, 176.0], false, false);
@@ -898,9 +924,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         return;
     }
     let Some(rs) = app.plugin_shaders.render_state().cloned() else { return };
-    if solidcraft_viewport_egui::window_device(&rs).lost.is_lost()
-        || crate::gpu::OVERLAY_DEVICE_FAILED.load(std::sync::atomic::Ordering::Acquire)
-    {
+    if solidcraft_viewport_egui::window_device(&rs).lost.is_lost() || crate::gpu::OVERLAY_DEVICE_FAILED.load(std::sync::atomic::Ordering::Acquire) {
         if !app.plugin_shaders.overlay.device_failed {
             log::warn!("cat overlay disabled for this session: device lost or out of memory");
         }
