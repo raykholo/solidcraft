@@ -12805,3 +12805,35 @@ fn benchmark_structure_read() {
     solidcraft_profile::set_enabled(false);
     println!("STEP_BENCH structure_read entities={entities} best_structure_less_parse_ms={best:.1}");
 }
+
+/// The unmodified box encloses 100 * 80 * 60 = 480000 mm³. Moving only one
+/// vertex by (3, 4, 5) mm leaves the incident lines and planes unchanged: this
+/// is inconsistent boundary geometry, not a different valid box.
+#[test]
+fn displaced_box_vertex_names_the_face_and_repair() {
+    let body = box_solid(Vec3::ZERO, Vec3::new(100.0, 80.0, 60.0)).unwrap();
+    let text = step_export(&[&body], "displaced vertex").unwrap();
+    let clean = step_import(&text).unwrap();
+    assert!(clean.bodies[0].closed);
+    assert!((measure(&clean.bodies[0].body).unwrap().volume - 480000.0).abs() < 1e-5);
+    let ex = p21::parse(&text).unwrap();
+    let vertex = ex.entities.values().find(|e| e.name() == "VERTEX_POINT").unwrap();
+    let Some(Param::Ref(point)) = vertex.params().get(1) else { panic!("vertex point reference") };
+    let prefix = format!("#{point}=");
+    let original = text.lines().find(|line| line.trim_start().starts_with(&prefix)).unwrap();
+    let coordinates = original.split("(").nth(2).unwrap().split(')').next().unwrap();
+    let values: Vec<f64> = coordinates.split(',').map(|v| v.trim().parse().unwrap()).collect();
+    let replacement = format!("#{point}=CARTESIAN_POINT('',({},{},{}));", values[0] + 3.0, values[1] + 4.0, values[2] + 5.0);
+    let changed = text.replacen(original, &replacement, 1);
+    assert_ne!(text, changed);
+    let imported = step_import(&changed).unwrap();
+    // A successful repair must recover the original exact box. Otherwise the
+    // omitted face must be identified with an actionable geometric reason.
+    if imported.bodies.len() == 1 && imported.bodies[0].closed {
+        assert!((measure(&imported.bodies[0].body).unwrap().volume - 480000.0).abs() < 1e-5);
+    } else {
+        assert!(imported.warnings.iter().any(|w| {
+            w.contains("face #") && w.contains("off the face's surface") && w.contains("repair the edge curve or its endpoint vertices")
+        }), "{:?}", imported.warnings);
+    }
+}
