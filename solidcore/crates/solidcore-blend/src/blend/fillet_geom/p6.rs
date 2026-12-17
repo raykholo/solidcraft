@@ -3182,6 +3182,13 @@ impl FilletBrep {
                             None,
                         )?;
 
+                        eprintln!("RIM_DIAGNOSTIC rail side={ii} seed={matched_orig_face:?} opposite={adj_orig_face:?} collected={collected_faces:?}; traversal stops only at marked rail edges/vertices");
+                        for &f in &collected_faces {
+                            eprintln!(
+                                "RIM_DIAGNOSTIC delete candidate {f:?} surface={:?}",
+                                crate::topology::face::p2::surface(target, f)?.map(Surface::kind)
+                            );
+                        }
                         // for every sCollectedFaces, mark and add unique faces to
                         // sDelFaces list
                         for &f in &collected_faces {
