@@ -18016,3 +18016,43 @@ fn an_extruded_rounded_square_with_a_chamfered_rim_keeps_mains_shell() {
         "volume {volume}"
     );
 }
+
+/// The rounded boxes of #32235, including the hundredth-scale cases. For a box
+/// rounded on every edge, write its volume as that of the core box dilated by r:
+/// xyz + 2r(xy + yz + zx) + pi r²(x + y + z) + 4pi r³/3.
+/// Subtracting the same core dilated by r - t gives the closed shell's volume.
+#[test]
+fn rounded_blocks_shell_far_from_the_origin() {
+    all_fixes();
+    for (size, radius, wall, expected) in [
+        ([60.0, 40.0, 25.0], 5.0, 3.0, 16200.0 + 2151.0 * PI),
+        ([20.0; 3], 8.0, 2.0, 192.0 + 2192.0 * PI / 3.0),
+    ] {
+        for scale in [1.0, 0.01] {
+            let dimensions = size.map(|v| v * scale);
+            let body = make_box([100000.0, -200000.0, 50000.0], dimensions).unwrap();
+            let edges: Vec<_> = (0..12).collect();
+            blend(
+                &body,
+                Blend::Round,
+                &edges,
+                &[radius * scale],
+                &[],
+                Corners::Filled,
+            )
+            .unwrap();
+            shell(&body, &order(&body), &[], -wall * scale).unwrap();
+            assert!(body.is_manifold_solid().unwrap());
+            let measured = volume(&body);
+            let want = expected * scale * scale * scale;
+            // The far pose rounds coordinates by up to 3e-11 mm. Even at the
+            // smallest scale this is below 2e-9 of its shortest side; 1e-7
+            // relative volume covers that input rounding and volume integration.
+            assert!(
+                (measured - want).abs() <= 1e-7 * want,
+                "size {dimensions:?}, wall {}: {measured} vs {want}",
+                wall * scale
+            );
+        }
+    }
+}
