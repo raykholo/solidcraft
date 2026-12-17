@@ -5642,3 +5642,41 @@ fn filling_a_hex_pocket_preserves_a_side_hole_ending_at_its_corner() {
     let got = solidcraft_kernel::measure(&bodies[0].body).unwrap().volume;
     assert!((got - want).abs() < 1e-6, "{got} vs {want}");
 }
+
+/// Diagnostic construction for #33918: the reported outline and thickness joined
+/// to a plate with the same outline, at the reported world position and at the
+/// origin. The original target plate is unavailable; this isolates coincident
+/// edges and the reported bottom-face displacement without inventing its history.
+#[test]
+fn join_plate_outline_with_near_coincident_bottom_faces() {
+    let points = [[154.5, -1620.0], [244.5, -1620.0], [244.5, -1410.414], [102.161, -1268.075], [-25.118, -1268.075]];
+    // Shoelace area of the reported polygon, independent of the kernel result.
+    let area = (0..points.len())
+        .map(|i| {
+            let a = points[i];
+            let b = points[(i + 1) % points.len()];
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum::<f64>()
+        .abs()
+        / 2.0;
+    for z in [0.0, 945.956] {
+        for gap in [0.0, 0.0000027532833] {
+            let mut s = crate::session();
+            for (name, bottom, operation) in [("Plate", z + gap, "new"), ("Outline", z, "join")] {
+                for (command, params) in [
+                    ("sketch.create", json!({"plane": {"origin": [0, 0, bottom], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]}, "name": name})),
+                    ("sketch.line", json!({"sketch": name, "points": points, "closed": true})),
+                    ("sketch.finish", json!({})),
+                    ("solid.extrude", json!({"sketch": name, "distance": "5", "operation": operation, "body_name": "Gusset Side Upper", "targets": ["Gusset Side Upper"]})),
+                ] {
+                    s.execute(command, &params).unwrap_or_else(|e| panic!("z {z}, gap {gap}, {command}: {e}"));
+                }
+            }
+            let want = area * (5.0 + gap);
+            let got = volume(&s, "Gusset Side Upper");
+            assert!((got - want).abs() < want * 1e-9, "z {z}, gap {gap}: volume {got}, want {want}");
+            assert_eq!(s.model.state().bodies.len(), 1);
+        }
+    }
+}
