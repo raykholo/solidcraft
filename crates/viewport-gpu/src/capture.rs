@@ -1032,6 +1032,70 @@ mod tests {
         })
     }
 
+    /// Diagnostic construction from #33248: radius 10, length 300 along X.
+    /// Silhouette ink belongs at the boundary, never well inside the shaded wall.
+    #[test]
+    fn a_long_cylinder_has_no_interior_silhouette_streaks_in_perspective() {
+        let Ok(capturer) = Capturer::headless_single_sample(crate::test_env::policy()) else {
+            eprintln!("skipping: no GPU adapter");
+            return;
+        };
+        let mut mesh = Mesh::default();
+        let segments = 256_u32;
+        for j in 0..=segments {
+            let angle = f64::from(j) * std::f64::consts::TAU / f64::from(segments);
+            let n = Vec3::new(0.0, angle.cos(), angle.sin());
+            for x in [0.0, 300.0] {
+                mesh.positions.push(Vec3::new(x, 10.0 * n.y, 10.0 * n.z));
+                mesh.normals.push(n);
+            }
+            if j < segments {
+                let a = 2 * j;
+                mesh.triangles.extend([[a, a + 2, a + 1], [a + 1, a + 2, a + 3]]);
+                mesh.tri_face.extend([0, 0]);
+            }
+        }
+        // The end planes are deliberately omitted: inspect the curved wall away from ends.
+        let scene = Scene {
+            meshes: vec![SceneMesh::solid(Arc::new(mesh), Rgb(160, 160, 160))],
+            radius: 151.0,
+            ..Default::default()
+        };
+        let size = [512, 512];
+        let mut key = 100;
+        let mut inspected = 0;
+        let mut state = capturer.state.lock().unwrap();
+        for yaw in [0.2, 0.8, 1.3] {
+            for fov in [0.0, 0.8] {
+                let cam = Camera { target: Vec3::new(150.0, 0.0, 0.0), yaw, pitch: 0.08, distance: 380.0, fov, ..Camera::default() };
+                let mut f = frame(&scene, &cam, size, key, None);
+                key += 1;
+                f.outline = false;
+                let plain = capturer.picture(&mut state, &f, BACKGROUND, None, false, size).unwrap().0;
+                f.outline = true;
+                let outlined = capturer.picture(&mut state, &f, BACKGROUND, None, false, size).unwrap().0;
+                // A grey wall pixel with a full 11-pixel square of wall around it is
+                // beyond the intended 1.5-pixel silhouette band and any MSAA boundary.
+                let wall = |x: usize, y: usize| {
+                    let p = &plain[(y * 512 + x) * 4..][..3];
+                    p[0] == p[1] && p[1] == p[2] && p[0] < 200
+                };
+                for y in 5..507 {
+                    for x in 5..507 {
+                        if !(y - 5..=y + 5).all(|yy| (x - 5..=x + 5).all(|xx| wall(xx, yy))) {
+                            continue;
+                        }
+                        inspected += 1;
+                        let at = (y * 512 + x) * 4;
+                        assert!(plain[at].abs_diff(outlined[at]) <= 12,
+                            "interior silhouette at ({x}, {y}), yaw {yaw}, fov {fov}: {} -> {}", plain[at], outlined[at]);
+                    }
+                }
+            }
+        }
+        assert!(inspected > 1000, "the diagnostic must inspect the cylinder wall");
+    }
+
     /// The colour of a triangle `scene_geometry` wrote (its first vertex's palette entry).
     fn color(scene: &GpuScene, bytes: &[u8]) -> Option<[u8; 4]> {
         let index = bytes.get(TRI_COLOR_AT..TRI_COLOR_AT + 4)?.try_into().ok().map(u32::from_le_bytes)?;
