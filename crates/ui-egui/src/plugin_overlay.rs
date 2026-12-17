@@ -898,6 +898,12 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         return;
     }
     let Some(rs) = app.plugin_shaders.render_state().cloned() else { return };
+    #[cfg(feature = "cat")]
+    if crate::cat_overlay::ours(&shader) && crate::cat_overlay::unsafe_on(&rs.adapter) {
+        // Chosen by hand or kept from another graphics card: Preferences says why it stays off.
+        retire(app);
+        return;
+    }
     if solidcraft_viewport_egui::window_device(&rs).lost.is_lost()
         || crate::gpu::OVERLAY_DEVICE_FAILED.load(std::sync::atomic::Ordering::Acquire)
     {

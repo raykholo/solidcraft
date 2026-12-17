@@ -335,3 +335,14 @@ fn an_unregistered_cat_leaves_the_harness_status_alone() {
     assert_eq!(h.app.status.as_ref().map(|status| status.0.as_str()), Some("A device notice"));
     assert!(h.app.cat_overlay.unreadable.is_none());
 }
+
+/// The cat's shader took down an OpenGL driver and Windows' software renderer, so it stays off on both.
+#[test]
+fn the_cat_stays_off_on_opengl_and_software_renderers() {
+    use egui_wgpu::wgpu::{Backend, DeviceType};
+    assert!(unsafe_kind(Backend::Gl, DeviceType::IntegratedGpu));
+    assert!(unsafe_kind(Backend::Dx12, DeviceType::Cpu) && unsafe_kind(Backend::Vulkan, DeviceType::Cpu));
+    for backend in [Backend::Dx12, Backend::Vulkan, Backend::Metal] {
+        assert!(!unsafe_kind(backend, DeviceType::IntegratedGpu) && !unsafe_kind(backend, DeviceType::DiscreteGpu));
+    }
+}

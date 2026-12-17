@@ -55,7 +55,7 @@ pub struct State {
     unreadable: Option<Option<String>>,
 }
 
-fn ours(key: &str) -> bool {
+pub(crate) fn ours(key: &str) -> bool {
     key == ANIMATED || key == STILL
 }
 
@@ -83,12 +83,26 @@ pub(crate) fn reduced_motion(app: &SolveApp, ctx: &egui::Context) -> bool {
     app.cat_overlay.os_reduced_motion || solidcraft_theme::panel_motion_duration(ctx, false) == 0.0
 }
 
+/// Whether the cat's shader can bring the desktop app down on this graphics device. On an Intel HD 4600
+/// it hung the OpenGL driver until the device was lost, and it crashed Windows' software renderer
+/// (d3d10warp.dll), each within seconds of the cat's first frame. The browser keeps its own check.
+pub(crate) fn unsafe_on(adapter: &egui_wgpu::wgpu::Adapter) -> bool {
+    let info = adapter.get_info();
+    cfg!(not(target_arch = "wasm32")) && unsafe_kind(info.backend, info.device_type)
+}
+
+fn unsafe_kind(backend: egui_wgpu::wgpu::Backend, device: egui_wgpu::wgpu::DeviceType) -> bool {
+    backend == egui_wgpu::wgpu::Backend::Gl || device == egui_wgpu::wgpu::DeviceType::Cpu
+}
+
 /// Whether the graphics card runs the compute shader an overlay's placement needs: `None` before the
-/// window has a device. The browser's WebGL2 has none, and there the cat stays off.
+/// window has a device. The browser's WebGL2 has none, and there the cat stays off, as it does where
+/// its shader is not safe ([`unsafe_on`]).
 fn compute(app: &SolveApp) -> Option<bool> {
-    app.plugin_shaders
-        .render_state()
-        .map(|rs| rs.adapter.get_downlevel_capabilities().flags.contains(egui_wgpu::wgpu::DownlevelFlags::COMPUTE_SHADERS))
+    app.plugin_shaders.render_state().map(|rs| {
+        rs.adapter.get_downlevel_capabilities().flags.contains(egui_wgpu::wgpu::DownlevelFlags::COMPUTE_SHADERS)
+            && !unsafe_on(&rs.adapter)
+    })
 }
 
 /// Every frame, before the view is drawn: gives a new profile the cat, follows reduced motion, and
@@ -129,7 +143,7 @@ fn state(app: &SolveApp, compute: Option<bool>) -> String {
         "disabled because its plugin is turned off on the Plugins page".to_owned()
     } else if ours(overlay) {
         match compute {
-            Some(false) => "disabled because this graphics card has no compute shaders".to_owned(),
+            Some(false) => "disabled because this graphics card cannot run it".to_owned(),
             None => format!("chosen ({overlay}), waiting for the graphics device"),
             Some(true) => format!("running ({overlay})"),
         }
@@ -139,7 +153,7 @@ fn state(app: &SolveApp, compute: Option<bool>) -> String {
         "disabled because it was turned off (Cat in the title-bar menu turns it on)".to_owned()
     } else {
         match compute {
-            Some(false) => "disabled because this graphics card has no compute shaders".to_owned(),
+            Some(false) => "disabled because this graphics card cannot run it".to_owned(),
             _ => "waiting for the graphics device".to_owned(),
         }
     }
