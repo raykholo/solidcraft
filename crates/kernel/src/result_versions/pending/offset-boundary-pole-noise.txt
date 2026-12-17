@@ -1,0 +1,1 @@
+offset: rounded blocks shell near the origin when boundary poles carry construction rounding (#32234)

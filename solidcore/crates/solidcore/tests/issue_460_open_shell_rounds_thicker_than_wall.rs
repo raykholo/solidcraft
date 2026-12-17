@@ -607,3 +607,51 @@ fn issue_22783_a_pad_shelled_at_exactly_half_its_width_stays_solid() {
         );
     }
 }
+
+/// #32234: the cavity's corner balls have radius 2000; their boundary poles
+/// must not turn construction rounding into a self-intersection.
+#[test]
+fn large_rounded_block_shell_near_origin() {
+    let want = 16_200_000_000_000.0 + 2_151_000_000_000.0 * PI;
+    // Both surfaces are the core 50000 x 30000 x 15000 grown by a ball:
+    // outer radius 5000 minus inner radius 2000.
+    for offset in [0.0, 10.0, 1000.0, 100000.0] {
+        let mut k = Kernel {
+            fixes: UpstreamFixes::all(),
+            ..Kernel::default()
+        };
+        let mut b = create_box(
+            &mut k,
+            Point3::new(offset, offset, offset),
+            60000.0,
+            40000.0,
+            25000.0,
+        )
+        .unwrap();
+        let edges: Vec<_> = b.edges().ids().collect();
+        fillet_edges(&mut k, &mut b, &edges, 5000.0, 1, 1, 1.0).unwrap();
+        let options = ShellOptions {
+            offset: OffsetOptions {
+                distance: -3000.0,
+                extend_convex_edges: true,
+                merge_results: true,
+            },
+            create_offset_solid: true,
+            merge_sheet_side_walls: true,
+        };
+        let mut result = api_shell(&mut k, &mut b, options, &[]).unwrap();
+        solidcore::topology::integrity::check(&result).unwrap();
+        assert!(brep_is_manifold_solid(&result).unwrap());
+        let check = check_brep(&mut k, &mut result, CheckLevel::Level2).unwrap();
+        assert!(
+            check.is_valid(),
+            "offset {offset}: {:?}",
+            check.failures().collect::<Vec<_>>()
+        );
+        let got = volume(&k, &mut result).unwrap();
+        assert!(
+            (got - want).abs() <= 1e-6 * want,
+            "offset {offset}: {got} vs {want}"
+        );
+    }
+}

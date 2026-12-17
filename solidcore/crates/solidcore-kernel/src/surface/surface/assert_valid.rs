@@ -861,11 +861,16 @@ fn net_doubles_back(k: &Kernel, s: &Surface, part: &BSplineSurface, tol: f64) ->
     // which one ulp of a coordinate is above past about 8192 mm from the origin, so
     // it reads a collapsed pole row carrying one ulp of noise as a zigzag that
     // reverses at every point (WR-737, #2560)
-    let non_monotonic = grid_has_non_monotonic_points_to_rounding(
+    // A whole boundary line contained in a ball of radius tol/2 is a pole
+    // to the same tolerance as tests #2/#3 (diameter at most tol). Construction
+    // rounding can exceed the rounding of reading its stored points (#32234).
+    // Only that line is skipped: transverse steps and internal lines stay tested.
+    let non_monotonic = grid_non_monotonic(
         &net.points,
         net.v_count,
         closed_row,
         closed_col,
+        Zero::BoundaryPole(tol),
     )?;
     Ok(non_monotonic && (closed_row || closed_col || !certify_monotone_net(part, &net)?))
 }
@@ -1452,6 +1457,8 @@ enum Zero {
     /// ([`step_within_rounding`]), and passed over, so that the last step that had a
     /// direction stays the one the next is compared against.
     Rounding,
+    /// Rounding steps, with complete boundary poles recognised at this tolerance.
+    BoundaryPole(f64),
 }
 
 impl Zero {
@@ -1459,8 +1466,20 @@ impl Zero {
     fn is_zero(self, step: Vec3, p0: Point3, p1: Point3) -> bool {
         match self {
             Zero::Absolute => step.length_squared() < EFF_ZERO_SQ,
-            Zero::Rounding => step.length() <= step_within_rounding(p0, p1),
+            Zero::Rounding | Zero::BoundaryPole(_) => step.length() <= step_within_rounding(p0, p1),
         }
+    }
+
+    /// A sufficient bound on the complete line's diameter, not on each step.
+    fn is_boundary_pole(self, points: impl Iterator<Item = Point3>) -> bool {
+        let Zero::BoundaryPole(tol) = self else {
+            return false;
+        };
+        let mut points = points;
+        let Some(anchor) = points.next() else {
+            return false;
+        };
+        points.all(|p| (p - anchor).length() <= tol / 2.0)
     }
 
     /// Whether such a step becomes the difference the next step is compared against.
@@ -1504,6 +1523,13 @@ fn grid_non_monotonic(
     let mut idx = 0;
     let mut ii = 0;
     while ii < row_cnt && monotonic_row {
+        if (ii == 0 || ii + 1 == row_cnt)
+            && zero.is_boundary_pole(points.iter().skip(idx).take(row_size).copied())
+        {
+            idx += row_size;
+            ii += 1;
+            continue;
+        }
         // pick iteration bounds for closed and open cases
         let (mut j0, mut j1) = if closed_row {
             (idx + row_size - 1, idx)
@@ -1567,6 +1593,13 @@ fn grid_non_monotonic(
     let mut idx = 0;
     let mut jj = 0;
     while jj < col_cnt && monotonic_col {
+        if (jj == 0 || jj + 1 == col_cnt)
+            && zero.is_boundary_pole(points.iter().skip(idx).step_by(row_size).copied())
+        {
+            idx += 1;
+            jj += 1;
+            continue;
+        }
         // pick iteration bounds for closed and open cases
         let (mut i0, mut i1) = if closed_col {
             ((idx + size).wrapping_sub(row_size), idx)
@@ -3525,6 +3558,37 @@ mod tests {
             Some(&NurbsFailure::Input)
         );
         assert_eq!(error, expected);
+    }
+
+    #[test]
+    fn boundary_pole_noise_keeps_real_reversals_visible() {
+        for transpose in [false, true] {
+            for (line, noise, expected) in
+                [(0, 7.3e-12, false), (1, 7.3e-12, true), (0, 1e-3, true)]
+            {
+                let mut points = Vec::new();
+                for i in 0..5 {
+                    for j in 0..5 {
+                        let (u, v) = if transpose { (j, i) } else { (i, j) };
+                        let p = if v == line {
+                            Point3::new(
+                                3000.0 + if u % 2 == 0 { noise } else { -noise },
+                                5000.0,
+                                5000.0,
+                            )
+                        } else {
+                            Point3::new(3000.0 + u as f64, 5000.0 + v as f64, 5000.0)
+                        };
+                        points.push(p);
+                    }
+                }
+                assert_eq!(
+                    grid_non_monotonic(&points, 5, false, false, Zero::BoundaryPole(1e-8))
+                        .unwrap(),
+                    expected
+                );
+            }
+        }
     }
 
     #[test]
