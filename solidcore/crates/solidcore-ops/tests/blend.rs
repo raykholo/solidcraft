@@ -27337,3 +27337,31 @@ mod pinched_floor {
         assert!(rel(v, 3_044.572_788) < 1e-7, "{v}");
     }
 }
+
+/// #32351: the top round leaves a 0.00002-wide annulus beside the bore.
+#[test]
+fn cone_boss_round_beside_bore_rim() {
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    all_fixes();
+    let plate = make_cylinder([0.0; 3], 40.0, 8.0).unwrap();
+    let boss = make_cone([0.0, 0.0, 8.0], 20.0, 14.6, 24.0).unwrap();
+    let body = boolean(plate, boss, BooleanOp::Union).unwrap().unwrap();
+    let bore = make_cylinder([0.0, 0.0, -1.0], 12.19998, 34.0).unwrap();
+    let body = boolean(body, bore, BooleanOp::Subtract).unwrap().unwrap();
+    let top = edge_at(&body, [8.76, 11.68, 32.0]);
+    blend(&body, Blend::Round, &[top], &[3.0], &[], Corners::Filled)
+        .unwrap_or_else(|error| panic!("top round beside bore: {error:#?}"));
+    let foot = edge_at(&body, [12.0, 16.0, 8.0]);
+    blend(&body, Blend::Round, &[foot], &[4.0], &[], Corners::Filled)
+        .unwrap_or_else(|error| panic!("boss foot round: {error:#?}"));
+    assert_eq!(body.solid_count().unwrap(), 1);
+    let report = body.check(CheckLevel::All).unwrap();
+    assert!(report.is_valid(), "{report}");
+    // Analytic volume supplied with the issue: frustum and plate less the bore,
+    // with the two circular meridian segments revolved about the boss axis.
+    let expected = 48156.68581723936;
+    let actual = volume(&body);
+    assert!((actual - expected).abs() < 1e-4, "{actual} vs {expected}");
+}
