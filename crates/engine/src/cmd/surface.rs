@@ -8376,6 +8376,52 @@ mod tests {
         assert_eq!(open.world_state().unwrap().bodies.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["Joined"]);
     }
 
+    /// Stitch retains the exact names of both source planes, including through Move.
+    #[test]
+    fn stitched_flat_faces_keep_attached_sketches_after_an_edit() {
+        let mut s = Session::default();
+        for (name, x) in [("A", 0), ("B", 10)] {
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": name}));
+            run(&mut s, "sketch.line", json!({"points": [[x, 0], [x + 10, 0]]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "surface.extrude", json!({"sketch": name, "curves": ["l1"], "distance": 10, "body_name": name}));
+            assert!(exact(&s, name, 0));
+        }
+        let mut source_names = names(&s, "A");
+        source_names.extend(names(&s, "B"));
+        let shift = run(&mut s, "solid.move", json!({"bodies": ["A", "B"], "translate": [0, 3, 0]}))["feature"].clone();
+        run(&mut s, "surface.stitch", json!({"bodies": ["A", "B"], "allow_open": true}));
+        run(&mut s, "solid.move", json!({"bodies": ["A"], "translate": [0, 2, 0]}));
+        let stitched_names = names(&s, "A");
+        assert_eq!(stitched_names.len(), 2);
+        for name in &source_names {
+            assert!(stitched_names.contains(name), "source name {name} survives Stitch");
+        }
+        let mut attached = Vec::new();
+        for (index, x) in [(0, 5), (1, 15)] {
+            assert!(exact(&s, "A", index));
+            let sketch = run(
+                &mut s,
+                "sketch.create",
+                json!({"plane": {"body": "A", "face": [x, 5, 5]}, "project_edges": false}),
+            )["sketch"].as_u64().unwrap();
+            run(&mut s, "sketch.finish", json!({}));
+            attached.push(sketch);
+        }
+        run(&mut s, "timeline.redefine", json!({"feature": shift, "command": "solid.move", "params": {"bodies": ["A", "B"], "translate": [0, 7, 0]}}));
+        let check = |s: &Session| {
+            for &sketch in &attached {
+                assert!(s.model.result(sketch).unwrap().error.is_none());
+                assert!((s.model.state().sketch(sketch).unwrap().plane.origin.y - 9.0).abs() < 1e-9);
+            }
+            for name in &source_names {
+                assert!(names(s, "A").contains(name));
+            }
+        };
+        check(&s);
+        check(&Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap()));
+    }
+
     /// `surface.stitch` without `body_name` keeps the first input body's name.
     #[test]
     fn stitch_without_body_name_keeps_first_body_name() {

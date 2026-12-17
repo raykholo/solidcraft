@@ -181,16 +181,22 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
             let transferred = mb.transferred || mb.component != f.component;
             let baked = transferred && doc.model_body_offset(&mb).is_some();
             let sewn = {
-                let placed: Vec<Option<kernel::Body>> = idx
+                let placed: Vec<Traced> = idx
                     .iter()
-                    .map(|&i| match st.bodies.get(i).filter(|_| baked || i != first) {
-                        Some(b) => shown_from(doc, &mb, b, baked)?.map(|m| kernel::transform_matrix(&b.body, m)).transpose().map_err(Into::into),
-                        None => Ok(None),
+                    .map(|&i| {
+                        let b = st.bodies.get(i).ok_or_else(|| DocError::Invalid("body".into()))?;
+                        let source = b.traced();
+                        if (baked || i != first)
+                            && let Some(m) = shown_from(doc, &mb, b, baked)?
+                        {
+                            return Ok(Traced::step(kernel::transform_matrix(&b.body, m)?, &[&source]));
+                        }
+                        Ok(source)
                     })
                     .collect::<Result<_>>()?;
-                let refs: Vec<&kernel::Body> =
-                    idx.iter().zip(&placed).filter_map(|(&i, p)| p.as_ref().or_else(|| st.bodies.get(i).map(|b| &b.body))).collect();
-                kernel::stitch(&refs, tol)?
+                let refs: Vec<&kernel::Body> = placed.iter().map(|b| &b.body).collect();
+                let inputs: Vec<&Traced> = placed.iter().collect();
+                Traced::step(kernel::stitch(&refs, tol)?, &inputs)
             };
             let mut consumed = vec![false; st.bodies.len()];
             for &i in &idx {
@@ -219,11 +225,11 @@ pub(super) fn eval(doc: &Document, vals: &BTreeMap<String, Value>, f: &Feature, 
                 }
                 None => (mb.name, mb.feature),
             };
-            let open = sewn.open_edge_count()?;
+            let open = sewn.body.open_edge_count()?;
             if open > 0 && !*allow_open {
                 append_warning(warning, format!("Stitch result `{name}` remains open (boundary edges: {open})."));
             }
-            let mut out = ModelBody::new(name, sewn, creator);
+            let mut out = ModelBody::traced_new(name, sewn, creator);
             out.component = mb.component;
             out.transferred = transferred;
             out.source_name = mb.source_name;
