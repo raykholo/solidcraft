@@ -1763,6 +1763,54 @@ mod tests {
             .collect()
     }
 
+    /// The annular sector has volume (30² - 10²) * 20 * angle / 2.
+    /// Its two inner cap edges must stay distinct even below the stitch tolerance.
+    #[test]
+    fn a_tube_revolved_by_a_tiny_or_nearly_full_turn_stays_closed() {
+        use crate::geom::attribute::{AttributeStore, ObjectKey};
+        use crate::mass::integrator::properties::{brep_volume, PropertyAttributes};
+        let store = AttributeStore::default();
+        let key_of = |_| ObjectKey(0);
+        let attributes = PropertyAttributes {
+            store: &store,
+            key_of: &key_of,
+        };
+        let mut failures = Vec::new();
+        for origin in [Vec3::ZERO, Vec3::new(100000.0, -200000.0, 50000.0)] {
+            for angle in [0.0001_f64, 359.9999] {
+                let mut k = Kernel::default();
+                let points = [
+                    origin + Vec3::new(10.0, 0.0, 0.0),
+                    origin + Vec3::new(30.0, 0.0, 0.0),
+                    origin + Vec3::new(30.0, 0.0, 20.0),
+                    origin + Vec3::new(10.0, 0.0, 20.0),
+                ];
+                let curves: Vec<Curve> = points
+                    .iter()
+                    .zip(points.iter().cycle().skip(1))
+                    .map(|(&a, &b)| {
+                        Curve::from(BSplineCurve::create_line_segment(3, a, b).unwrap())
+                    })
+                    .collect();
+                let refs: Vec<_> = curves.iter().map(Some).collect();
+                let mut b = create_rotational_sweep(&mut k, &refs, origin, Vec3::Z, angle, true)
+                    .unwrap();
+                let manifold = crate::topology::brep::p2::is_manifold_solid(&b).unwrap();
+                let volume = brep_volume(&k, &mut b, 1e-9, &attributes);
+                let expected = 8000.0 * angle.to_radians();
+                eprintln!("origin={origin:?} angle={angle} manifold={manifold} volume={volume:?} expected={expected}");
+                if !manifold
+                    || !volume
+                        .as_ref()
+                        .is_ok_and(|v| (*v - expected).abs() <= expected * 1e-7)
+                {
+                    failures.push((origin, angle));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "incorrect annular sectors: {failures:?}");
+    }
+
     #[test]
     fn a_whole_turn_of_a_profile_gives_each_curve_its_analytic_face() {
         // Not upstream (WR-448, #545): upstream makes an SmSurfOfRevolution of every
