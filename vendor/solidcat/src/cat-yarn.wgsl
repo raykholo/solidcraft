@@ -66,9 +66,15 @@ fn yarn_state(col: u32) -> vec4<f32> {
     if (col == 3u) { return vec4<f32>(clock,f32(held),0.,0.); }
     return vec4<f32>(0.);
 }
+// The host refuses a frame with two click targets: the pointer is on the ball (or holds it), or it is the cat's.
+fn yarn_target() -> bool {
+    let b = textureLoad(sc_state,vec2<i32>(0,17),0); let a = textureLoad(sc_state,vec2<i32>(2,17),0);
+    let off = abs(sc.pointer/max(sc.scale,.01)-b.xy);
+    return yarn_visible() && (a.x > .5 || (off.x <= 55. && off.y <= 20.));
+}
 fn yarn_place() -> ScSprite {
     let b = textureLoad(sc_state,vec2<i32>(0,17),0);
-    return ScSprite(vec4<f32>(b.xy-vec2<f32>(55.,20.),110.,40.),1u,1u);
+    return ScSprite(vec4<f32>(b.xy-vec2<f32>(55.,20.),110.,40.),1u,u32(yarn_target()));
 }
 fn yarn_overlay(px: ScSpritePixel) -> vec4<f32> {
     let a = textureLoad(sc_state,vec2<i32>(2,17),0);

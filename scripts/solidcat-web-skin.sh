@@ -25,3 +25,14 @@ icons="$here/../assets/icons/app/solidcat"
 for size in 32 256 512; do
   cp "$icons/solidcat-$size.png" "$dir/icons/${size}x${size}/io.tangencylabs.solidcraft.png"
 done
+
+# The loading screen: SolidCat's mark and name on its day or night colours, in place of SolidCraft's.
+styles="$here/../assets/styles/web"
+cp "$styles/loading-logo-solidcat.svg" "$dir/loading-logo.svg"
+awk -v css="$styles/loading-solidcat.css" '
+  /<\/head>/ && !done { print "  <style id=\"solidcat_loading\">"; while ((getline line < css) > 0) print line; print "  </style>"; done = 1 }
+  { print }
+  END { if (!done) exit 1 }
+' "$dir/index.html" > "$dir/index.html.skin"
+cat "$dir/index.html.skin" > "$dir/index.html"
+rm "$dir/index.html.skin"

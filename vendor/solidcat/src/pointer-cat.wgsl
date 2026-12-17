@@ -395,7 +395,7 @@ fn place(i: u32) -> ScSprite {
     if (ac.a.x != 0. && (ac.a.x == A_AGENT || ac.a.x == A_HAND_BACK || sc.reduced_motion < .5 || (ac.a.x == A_CLIMB && ac.q.z > .5))) {
         // an act: its own box, and no clicks (a pointer that is ridden must not be caught)
         let d = act_draw(ac);
-        return ScSprite(draw_box(d),u32(d.show),u32(d.show && ac.a.x == A_CLIMB && ac.g.z > .5));
+        return ScSprite(draw_box(d),u32(d.show),u32(d.show && ac.a.x == A_CLIMB && ac.g.z > .5 && !yarn_target()));
     }
     let b = textureLoad(sc_state,vec2<i32>(0,0),0); let s = cat_size();
     var x = cat_x(b); var show = b.y != 0.;
@@ -409,7 +409,7 @@ fn place(i: u32) -> ScSprite {
         if (b.y == 13.) { x = snap(x,b.w,STALK,STALK_STRIDE); }
         if (b.y == 2. || b.y == 3. || b.y == 4. || b.y == 8. || b.y >= 10.) { show = show && free_at(x); }
     }
-    return ScSprite(vec4f(x-s.x*.5,cat_y(),s),u32(show),u32(show));
+    return ScSprite(vec4f(x-s.x*.5,cat_y(),s),u32(show),u32(show && !yarn_target()));
 }
 // Frame of a gait cycle from the distance travelled in the facing direction.
 fn gait(x: f32, face: f32, a: vec3f, stride: f32) -> f32 {

@@ -1,6 +1,6 @@
 # Vendored: cat chases mouse
 
-Source: the cat plugin raykholo/sc-cat, main at 38a1284 (house cats only: default, tabby, tuxedo, calico, Persian, and Scottish Fold, with chonk; theme pointer) (`src/`, `art/`, `coats/`, and `docs/`; `dist/pkg/` is what its `build.sh` writes with `CAT_DIST` set to this folder).
+Source: the cat plugin raykholo/sc-cat, 2b17589 (main at 38a1284 plus the yarn click fix; house cats only: default, tabby, tuxedo, calico, Persian, and Scottish Fold, with chonk; theme pointer) (`src/`, `art/`, `coats/`, and `docs/`; `dist/pkg/` is what its `build.sh` writes with `CAT_DIST` set to this folder).
 
 The app compiles the package in `dist/pkg/` into every `cat` build (see
 `crates/ui-egui/src/cat_overlay.rs`), so the web build needs no Python. `dist/pkg/` is generated

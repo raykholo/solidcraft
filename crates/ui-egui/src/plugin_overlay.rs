@@ -1582,6 +1582,57 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
         assert!(shader::validate_sprites(&placed).is_err());
     }
 
+    /// The shipped cat only ever places what the host accepts ([`shader::validate_sprites`]): with the
+    /// yarn ball out, with the pointer on and off it, and while it is dragged. A frame with both the
+    /// cat and the ball as click targets once turned the whole overlay off.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn the_shipped_cat_places_only_what_the_host_accepts() {
+        let Some((_, device, queue)) = crate::gpu::offscreen_device() else { return };
+        crate::cat_overlay::register();
+        let folder = crate::builtin_plugins::folder(crate::cat_overlay::ID);
+        let key = crate::cat_overlay::ANIMATED.to_owned();
+        let loaded = crate::plugin_shaders::load(folder, key, Default::default(), 8192).unwrap();
+        let grid = loaded.state.expect("the cat keeps a state grid");
+        let mut gpu = build(&device, &queue, &loaded).unwrap();
+        let size = [800, 600];
+        let texture = target_sized(&device, size);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let tokens = solidcraft_theme::Tokens::get();
+        let (mut most, mut ball_was_target) = (0, false);
+        for step in 0..360_u16 {
+            let time = f32::from(step) / 30.0;
+            let legacy = crate::plugin_shaders::host_uniforms(
+                size,
+                time,
+                1.0,
+                &solidcraft_viewport::Camera::default(),
+                &tokens,
+                (f32::from(step), [grid[0] as f32, grid[1] as f32]),
+                [0.66, 1.0, 0.0, 0.0],
+            );
+            let mut values = [-1.0; shader::MAX_VALUES];
+            values[12] = 0.0;
+            values[13] = 12.0;
+            values[14] = crate::cat_signals::YARN as f32;
+            values[15] = 0.0;
+            // Away from the ball, then on it where it lies, then holding it and carrying it off.
+            let (pointer, buttons) = match step {
+                0..180 => ([200.0, 300.0], 0),
+                180..240 => ([400.0, 590.0], 0),
+                _ => ([400.0, 590.0 - f32::from(step - 240)], 1),
+            };
+            let bytes = shader::FrameValues { pointer, buttons, values, ..Default::default() }.uniforms(&legacy, ShaderKind::Overlay).unwrap();
+            let flight = frame(&device, &queue, &mut gpu, &view, &bytes, &[], [800.0, 600.0], true, true).expect("a placement started");
+            let placed = wait(&device, &gpu, &flight).unwrap();
+            assert!(shader::validate_sprites(&placed).is_ok(), "frame {step}: {placed:?}");
+            most = most.max(placed.iter().filter(|s| s.show).count());
+            ball_was_target |= placed.get(3).is_some_and(|ball| ball.show && ball.clicks);
+        }
+        assert!(most >= 2, "the cat and the ball are both out");
+        assert!(ball_was_target, "the ball takes the pointer when it is on it");
+    }
+
     /// Sprite boxes are in points: after the view is resized, or moves to a screen with another
     /// scale, the sprite covers the same points, so it stays where the shader put it.
     #[test]
