@@ -594,6 +594,7 @@ fn slot(kind: &mut DimensionKind, slot: SlotParam) -> Result<Slot<'_>> {
             (slot == SlotParam::Face).then_some(Slot::Face(face))
         }
         DimensionKind::Silhouettes { a, b, .. } => a_or_b(slot, &mut a.face, &mut b.face).map(Slot::Face),
+        DimensionKind::Outline { a, b, .. } => a_or_b(slot, &mut a.face, &mut b.face).map(Slot::Face),
         DimensionKind::Faces { a, b, .. } => a_or_b(slot, a, b).map(Slot::Face),
     };
     found.ok_or_else(|| bad(REPAIR, format!("this dimension's slots are {fits}")))
@@ -619,7 +620,7 @@ fn slots(kind: &DimensionKind) -> String {
             format!("`origin`, and its targets, 0 to {}", targets.len().saturating_sub(1))
         }
         DimensionKind::Cylinder { .. } | DimensionKind::Sphere { .. } | DimensionKind::Cone { .. } | DimensionKind::Torus { .. } => "`face`".into(),
-        DimensionKind::Silhouettes { .. } | DimensionKind::Faces { .. } => "`a` and `b`, its faces".into(),
+        DimensionKind::Silhouettes { .. } | DimensionKind::Faces { .. } | DimensionKind::Outline { .. } => "`a` and `b`, its faces".into(),
     }
 }
 
@@ -943,6 +944,14 @@ fn change(
             }
             *direction = set.direction.unwrap_or(*direction);
         }
+        DimensionKind::Outline { direction, .. } => {
+            if set.reading.is_some() || set.other_side.is_some() || set.direction.is_some_and(|new| new != *direction) {
+                return Err(bad(
+                    EDIT,
+                    "an outline dimension keeps its saved support direction: add a new overall dimension to measure another direction",
+                ));
+            }
+        }
         DimensionKind::Cylinder { .. } => {
             if set.direction.is_some() || set.reading.is_some() || set.other_side.is_some() {
                 return Err(bad(EDIT, "a cylinder's diameter has no direction, reading or side: it reads between its silhouettes"));
@@ -979,7 +988,8 @@ fn kind_settings(kind: &DimensionKind) -> (Option<LinearDirection>, Option<Readi
         | DimensionKind::Baseline { direction, .. }
         | DimensionKind::Ordinate { direction, .. }
         | DimensionKind::Silhouettes { direction, .. }
-        | DimensionKind::Faces { direction, .. } => (Some(*direction), None, false, false),
+        | DimensionKind::Faces { direction, .. }
+        | DimensionKind::Outline { direction, .. } => (Some(*direction), None, false, false),
         DimensionKind::Cylinder { .. } | DimensionKind::Sphere { .. } | DimensionKind::Cone { .. } | DimensionKind::Torus { .. } => {
             (None, None, false, false)
         }

@@ -1056,6 +1056,7 @@ impl Drawing {
                 DimensionKind::Linear { .. }
                     | DimensionKind::Length { .. }
                     | DimensionKind::Faces { .. }
+                    | DimensionKind::Outline { .. }
                     | DimensionKind::Silhouettes { .. }
                     | DimensionKind::Cylinder { .. }
             )

@@ -526,9 +526,10 @@ fn pieces(
         // The tube's circle on the view, as an arc's radius.
         (DimensionKind::Torus { .. }, &[centre, start, mid, end]) => Some(vec![radial(centre, [start, mid, end], false, offset, place, text())?]),
         (DimensionKind::Cylinder { .. }, &[a0, a1, b0, b1]) => across([a0, a1], [b0, b1], LinearDirection::Aligned, offset, place, text()),
-        (DimensionKind::Silhouettes { direction, .. } | DimensionKind::Faces { direction, .. }, &[a0, a1, b0, b1]) => {
-            across([a0, a1], [b0, b1], *direction, offset, place, text())
-        }
+        (
+            DimensionKind::Silhouettes { direction, .. } | DimensionKind::Faces { direction, .. } | DimensionKind::Outline { direction, .. },
+            &[a0, a1, b0, b1],
+        ) => across([a0, a1], [b0, b1], *direction, offset, place, text()),
         _ => None,
     }
 }
@@ -611,9 +612,11 @@ pub(crate) fn dragged(
         (DimensionKind::Cylinder { .. }, &[a0, a1, b0, b1], _) => {
             across_dragged([a0, a1], [b0, b1], LinearDirection::Aligned, place, &sizes, drag, &half)
         }
-        (DimensionKind::Silhouettes { direction, .. } | DimensionKind::Faces { direction, .. }, &[a0, a1, b0, b1], _) => {
-            across_dragged([a0, a1], [b0, b1], *direction, place, &sizes, drag, &half)
-        }
+        (
+            DimensionKind::Silhouettes { direction, .. } | DimensionKind::Faces { direction, .. } | DimensionKind::Outline { direction, .. },
+            &[a0, a1, b0, b1],
+            _,
+        ) => across_dragged([a0, a1], [b0, b1], *direction, place, &sizes, drag, &half),
         (DimensionKind::Chain { .. } | DimensionKind::Baseline { .. } | DimensionKind::Ordinate { .. }, _, Drag::Text(_)) => {
             Err(NotDragged::MemberTexts)
         }
