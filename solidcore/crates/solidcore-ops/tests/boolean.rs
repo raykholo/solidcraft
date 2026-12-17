@@ -59,6 +59,44 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
+/// #31835: the plane removes only the top 0.00002 of the torus. Translation
+/// must not change which side of either intersection circle we retain.
+#[test]
+fn shallow_band_torus_plane_difference() {
+    all_fixes();
+    for centre in [[0.0; 3], [100000.0, -200000.0, 50000.0]] {
+        let torus = solidcore_ops::make_torus(centre, 30.0, 8.0).unwrap();
+        let tool = make_box(
+            [centre[0] - 46.0, centre[1] - 46.0, centre[2] + 7.99998],
+            [92.0, 92.0, 8.00002],
+        )
+        .unwrap();
+        let cut = boolean(torus, tool, BooleanOp::Subtract).unwrap().unwrap();
+        assert_eq!(cut.solid_count().unwrap(), 1);
+        assert!(cut.is_manifold_solid().unwrap());
+        // Integrating the circular segment revolved about Z gives the issue's
+        // 3840 pi² minus 60 pi times the segment area of the tube disc.
+        let measured = volume(&cut);
+        assert!((measured - 37899.28081026554).abs() < 1e-5, "{centre:?}: {measured}");
+    }
+}
+
+/// #31835: the enlarged insphere crosses the cone all round, separating the
+/// remaining material into two solids, rather than leaving the band attached.
+#[test]
+fn shallow_band_cone_insphere_difference() {
+    all_fixes();
+    let cone = make_cone([0.0; 3], 30000.0, 0.0, 40000.0).unwrap();
+    let sphere = make_sphere([0.0, 0.0, 20000.0], 12000.00002).unwrap();
+    let cut = boolean(cone, sphere, BooleanOp::Subtract).unwrap().unwrap();
+    assert_eq!(cut.solid_count().unwrap(), 2);
+    assert!(cut.is_manifold_solid().unwrap());
+    // Cone minus sphere plus the spherical band outside the cone; the issue
+    // gives the closed-form integral, 30460882333016.6022087915.
+    let measured = volume(&cut);
+    assert!((measured - 30460882333016.6).abs() < 1e4, "{measured}");
+}
+
 /// A coarse operand can carry a wide tolerance on an edge well away from the join.
 /// The copied edge lies on two planes. Its endpoint may be displaced from the edge and
 /// the third plane while the exact boundary of the box is unchanged.
