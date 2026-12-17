@@ -1905,7 +1905,6 @@ fn locate_face_with(st: &ModelState, name: &str, p: Vec3, round: bool) -> Option
         Err(Miss::Gone) => recover_numbered_face_in(st, name, p, round)
             .or_else(|| replaced_side_line(st, name, p))
             .or_else(|| numbered_sheet_face(st, name, p))
-            .or_else(|| numbered_rib_face(st, name, p))
             .or_else(|| recover_positional_face(st, name, p)),
         Err(Miss::Several) => None,
     }
@@ -2048,26 +2047,25 @@ fn rib_faces<'a>(names: &'a Names, fid: u64) -> impl Iterator<Item = usize> + 'a
 /// curve and the side, its ends as caps), so the stored name names nothing. The stored point still
 /// lies on the face it was: that face, when it is the one face rib `F7` made that the point lies
 /// on. A point on no face of the rib, or on two, finds nothing, as before.
-fn numbered_rib_face(st: &ModelState, name: &str, p: Vec3) -> Option<FaceHit> {
-    let fid = numbered_face_feature(name)?;
+fn numbered_rib_face<'a>(bodies: impl Iterator<Item = (usize, &'a ModelBody)>, fid: u64, p: Vec3) -> Result<FaceHit, Miss> {
     if !p.is_finite() {
-        return None;
+        return Err(Miss::Gone);
     }
     let mut found: Option<FaceHit> = None;
-    for (bi, b) in st.bodies.iter().enumerate().filter(|(_, b)| !b.body.is_mesh() && b.body.face_count() <= MAX_PROJECTION_RECOVERY_FACES) {
+    for (bi, b) in bodies.filter(|(_, b)| !b.body.is_mesh() && b.body.face_count() <= MAX_PROJECTION_RECOVERY_FACES) {
         if !feature_is_rib(b, fid) {
             continue;
         }
         let names = naming::names(b);
         for face in rib_faces(&names, fid) {
-            let Some((_, point)) = on_face(b, face, p) else { continue };
+            let Some(point) = b.body.point_lies_on_face(face, p, saved_point_tolerance(b)).map_err(|_| Miss::Several)? else { continue };
             if found.is_some() {
-                return None;
+                return Err(Miss::Several);
             }
             found = Some(FaceHit { body: bi, face, point, verified: names.verified(face), on_point: true });
         }
     }
-    found
+    found.ok_or(Miss::Gone)
 }
 
 /// An edge of a rib's face saved by the face's number (`F7:face:2|F3:+z`, see
@@ -2822,6 +2820,14 @@ fn locate_in<'a>(bodies: impl Iterator<Item = (usize, &'a ModelBody)> + Clone, n
         return Err(Miss::Gone);
     }
     let p = pick.unwrap_or(Vec3::ZERO);
+    // Rib end filling changes boolean result ordinals. An old ordinal may
+    // still exist on an unrelated sliver, so check the saved point before
+    // accepting the name, not only when name lookup reports it missing.
+    if let Some(fid) = numbered_face_feature(name)
+        && bodies.clone().any(|(_, b)| feature_is_rib(b, fid))
+    {
+        return pick.map_or(Err(Miss::Gone), |p| numbered_rib_face(bodies, fid, p));
+    }
     let mut best: Option<(Match, Vec<(usize, &ModelBody, usize)>)> = None;
     let mut stem: Vec<(usize, &ModelBody, usize)> = Vec::new();
     let wanted = crate::persistent_name::FaceName::parse(name).ok();

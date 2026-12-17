@@ -618,6 +618,38 @@ fn a_fillet_and_a_sketch_on_rib_walls_saved_under_numbered_names_open() {
     );
 }
 
+/// A boolean result ordinal is not a face identity: the in-plane rib's wedge fill
+/// changes those ordinals. A saved pick must still identify the same rib wall.
+#[test]
+fn an_in_plane_rib_recovers_a_saved_face_even_when_its_number_is_reused() {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 180, "width": 60, "height": 8, "corner": [-50, -30, 0], "operation": "new", "body_name": "Body1"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 40, "height": 60, "base": [0, 0, 0], "operation": "join"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 25, "height": 26, "base": [105, 0, 0], "operation": "join"}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ", "flip": "x"}));
+    run(&mut s, "sketch.line", json!({"points": [[40, 60], [80, 26]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.rib", json!({"thickness": 2, "curves": ["l1"]}));
+    no_errors(&s);
+    // The rib occupies y = [-1, 1], from the plate at z = 8 to the
+    // drawn line (z = 43 at x = 60). This pick is strictly inside its wall.
+    let pick = solidcraft_kernel::api::record::Vec3::new(60., 1., 30.);
+    let state = s.model.state();
+    let body = &state.bodies[0];
+    let names = solidcraft_doc::naming::face_names(body);
+    let wall = solidcraft_doc::naming::locate_face(&state, "F5:start", pick).expect("rib wall");
+    assert!(body.body.point_lies_on_face(wall.face, pick, 1e-6).unwrap().is_some());
+    // Exercise both missing ordinals and collisions with every ordinal still
+    // assigned to this rib. The old number supplies no geometric identity.
+    let mut saved = vec!["F5:face:999".to_string()];
+    saved.extend(names.iter().filter(|name| name.starts_with("F5:face:")).cloned());
+    assert!(saved.len() > 1, "the public reproduction must contain numbered rib faces: {names:?}");
+    for name in saved {
+        let hit = solidcraft_doc::naming::locate_face(&state, &name, pick).expect("saved rib face");
+        assert_eq!(hit.face, wall.face, "{name} must resolve at its saved pick");
+    }
+}
+
 /// A plate with a boss patterned 3 times along x, `pitch` apart.
 fn patterned_bosses(sketch_on_seed_first: bool) -> Session {
     let mut s = crate::session();
