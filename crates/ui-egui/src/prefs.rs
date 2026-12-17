@@ -16388,6 +16388,13 @@ mod settings_search_tests {
         assert!(!crate::update::available(&mut h.app));
         let label = "Check at start and once a day";
         h.app.prefs_window.shell.filter = label.into();
+        if crate::update::STORE_BUILD {
+            // A store build has no update rows at all, so the search has nothing to find.
+            h.frames(4);
+            let (_, _, hits) = nav(&h.ctx);
+            assert!(hits.iter().all(|hit| hit.label != label), "a store build lists no update setting");
+            return;
+        }
         for checked in [false, true] {
             h.app.preferences.check_updates = checked;
             h.frames(4);
