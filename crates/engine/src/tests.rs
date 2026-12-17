@@ -6615,6 +6615,33 @@ fn a_variable_round_peaking_halfway_round_a_cone_rim_builds_at_every_height() {
 /// Fillet types: chord length (radius from the face angle) and a radius varying along the
 /// edge; volumes from the removed material.
 #[test]
+fn variable_fillet_on_a_notched_cone_matches_the_constant_round() {
+    // #29650: a constant radius law describes the same rolling ball as a constant fillet.
+    let mut results = Vec::new();
+    for variable in [false, true] {
+        let mut s = Session::default();
+        run(&mut s, "solid.cone", json!({"radius": 25, "top_radius": 10, "height": 50, "base": [0, 0, 0], "operation": "new", "body_name": "Part"}));
+        run(&mut s, "solid.cylinder", json!({"radius": 1.2, "height": 5, "base": [10, 0, 45], "operation": "cut", "targets": ["Part"]}));
+        let mut params = json!({"edges": [[0, -10, 50], [8.8, 0, 50]], "radius": 0.3});
+        if variable {
+            params["type"] = json!("variable");
+            params["radius2"] = json!(0.3);
+            params["start"] = json!([0, -10, 50]);
+        }
+        let result = s.execute("solid.fillet", &params);
+        eprintln!("notched cone, variable={variable}: {result:?}");
+        results.push(result.map(|_| {
+            let body = s.world_state().unwrap().body("Part").unwrap().body.clone();
+            (solidcraft_kernel::measure(&body).unwrap().volume, body.face_count())
+        }));
+    }
+    let constant = results[0].as_ref().expect("constant notched rim must build");
+    let variable = results[1].as_ref().expect("equal-radius variable notched rim must build");
+    assert!(rel(variable.0, constant.0) < 1e-9, "{variable:?} vs {constant:?}");
+    assert_eq!(variable.1, constant.1);
+}
+
+#[test]
 fn chord_and_variable_fillets() {
     let mut s = Session::default();
     run(&mut s, "solid.box", json!({"length": 10, "width": 20, "height": 30, "body_name": "B"}));
