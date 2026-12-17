@@ -1560,3 +1560,50 @@ fn a_cones_apex_is_the_end_of_its_seam_alone() {
     assert_eq!(alone.len(), 1, "only the seam ends alone: {alone:?}");
     assert!(alone[0].1.len() == 1 && alone[0].1[0].dist(Vec3::new(0.0, 0.0, 20.0)) < 1e-9, "at the apex: {alone:?}");
 }
+
+/// Two supports on one named face stay distinct after saving, with no invented corners.
+#[test]
+fn dimension_outline_extrema_save_their_face_axis_and_side() {
+    let face = ModelFace { body: BODY.into(), origin_feature: FEATURE, name: "F4:turned".into(), path: vec![3] };
+    let a = OutlineExtremum { face: face.clone(), axis: [1.0, 0.0, 0.0], maximum: false };
+    let b = OutlineExtremum { maximum: true, ..a.clone() };
+    let kind = DimensionKind::Outline { a, b, direction: LinearDirection::Horizontal };
+    let saved = serde_json::to_value(&kind).unwrap();
+    assert_eq!(saved["outline"]["a"]["maximum"], false);
+    assert_eq!(saved["outline"]["b"]["maximum"], true);
+    assert_eq!(serde_json::from_value::<DimensionKind>(saved).unwrap(), kind);
+    assert_eq!(kind.references().len(), 2);
+    let (mut drawing, ids) = measured();
+    let index = drawing.dimension_index(ids[0]).unwrap();
+    Arc::make_mut(&mut drawing.dimensions[index]).kind = kind;
+    drawing.validate().unwrap();
+    assert_eq!(Drawing::from_json(&file(&drawing).to_string()).unwrap(), drawing);
+    for axis in [[f64::NAN, 0.0, 0.0], [f64::INFINITY, 0.0, 0.0]] {
+        let mut invalid = drawing.clone();
+        let DimensionKind::Outline { a, .. } = &mut Arc::make_mut(&mut invalid.dimensions[index]).kind else { panic!("outline dimension") };
+        a.axis = axis;
+        assert!(invalid.validate().is_err());
+    }
+    let encoded = ids::encode(ids[0]);
+    for invalid in [json!([0, 0, 0]), json!([1e30, 0, 0])] {
+        let why = refused(&drawing, |v| dim(v, &encoded)["kind"]["outline"]["a"]["axis"] = invalid);
+        assert!(why.contains("outline direction"), "{why}");
+    }
+}
+
+#[test]
+fn dimension_outline_extrema_keep_lost_and_ambiguous_face_references() {
+    let (doc, model, mut body) = dimension_cylinder(false, crate::IDENTITY);
+    let mut face = dimension_face(&body, 0);
+    face.name = "F1:missing-face".into();
+    let mut end = OutlineExtremum { face, axis: [1.0, 0.0, 0.0], maximum: false };
+    assert!(matches!(Lookup::new(&doc, &model).outline_extremum(&end), Err(Status::Lost(..))));
+    // An intentional split preserves the old name on more than one face. The resolver must
+    // list those faces, even when choosing a support among them could produce a number.
+    let name = "F1:split-face".to_string();
+    body.names = crate::naming::NameCell::known(Arc::new(vec![name.clone(); body.body.face_count()]));
+    let state = crate::ModelState::default().with_bodies(vec![body]);
+    let split = Model::showing(&doc, Arc::new(state));
+    end.face.name = name;
+    assert!(matches!(Lookup::new(&doc, &split).outline_extremum(&end), Err(Status::Ambiguous(_))));
+}

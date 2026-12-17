@@ -2176,6 +2176,36 @@ impl Body {
         })?
     }
 
+    /// A placed face's attained outline support and its height along the world axis.
+    /// Uses the exact trimmed surface and its trim curves, never the display mesh.
+    ///
+    /// # Errors
+    /// Invalid placement, face or axis; an unresolved exact support enclosure.
+    pub fn face_outline_support(
+        &self,
+        order: &Order,
+        face: usize,
+        frame: &[[f64; 4]; 4],
+        axis: [f64; 3],
+        maximum: bool,
+    ) -> Result<([f64; 3], f64)> {
+        let (axis, local) =
+            cad_geom::affine::support_directions(frame, axis, maximum).ok_or(Error::Argument)?;
+        let f = order::face(order, face)?;
+        let local = point(local)?;
+        let p = read_body("face_outline_support", self, |k, b| {
+            let p =
+                solidcore::query::face::p3::outline_support(k, &mut LazyBrep::from(b), f, local)?;
+            Ok(Ok::<_, Error>(array(p)))
+        })??;
+        let world = cad_geom::affine::apply_point(frame, p);
+        let height = cad_geom::affine::distance_along([0.0; 3], axis, world);
+        if !world.iter().all(|x| x.is_finite()) || !height.is_finite() {
+            return Err(Error::Argument);
+        }
+        Ok((world, height))
+    }
+
     /// Points of the selected faces' trim curves that reach farthest in either direction along
     /// `axis`. For a planar face and an in-plane direction the boundary contains both extrema.
     ///
@@ -4052,6 +4082,57 @@ pub(crate) mod tests {
     use super::*;
     use crate::{make_box, session};
     use solidcore::surface::surface::SurfaceKind;
+
+    /// Radius five gives opposite supports at +/- (3, 4, 0) along (3, 4, 0).
+    /// Those points lie in the sphere's interior, away from its seam and poles.
+    #[test]
+    fn outline_support_includes_trimmed_surface_interior() {
+        all_fixes();
+        let body = crate::make_sphere([0.0, 0.0, 0.0], 5.0).unwrap();
+        let order = kernel_order(&body);
+        let faces = faces_on(&body, &order, |s| matches!(s, SurfaceKind::Sphere(_)));
+        let frame = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        assert_eq!(faces.len(), 1);
+        for (maximum, sign) in [(true, 1.0), (false, -1.0)] {
+            let (point, height) = body
+                .face_outline_support(&order, faces[0], &frame, [3.0, 4.0, 0.0], maximum)
+                .unwrap();
+            assert!((point[0] - sign * 3.0).abs() < 1e-6, "{point:?}");
+            assert!((point[1] - sign * 4.0).abs() < 1e-6, "{point:?}");
+            assert!((height - sign * 5.0).abs() < 1e-6);
+        }
+    }
+
+    /// Rotation and scale leave a sphere spherical; translation moves its support
+    /// height by centre dot axis = 10 * 3/5 + 20 * 4/5 = 22. Radius becomes ten.
+    #[test]
+    fn outline_support_carries_affine_placement_and_refuses_flattening() {
+        all_fixes();
+        let body = crate::make_sphere([0.0; 3], 5.0).unwrap();
+        let order = kernel_order(&body);
+        let faces = faces_on(&body, &order, |s| matches!(s, SurfaceKind::Sphere(_)));
+        let mut frame = [
+            [0.0, 2.0, 0.0, 0.0],
+            [-2.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0, 0.0],
+            [10.0, 20.0, 0.0, 1.0],
+        ];
+        for (maximum, height) in [(true, 32.0), (false, 12.0)] {
+            let (_, actual) = body
+                .face_outline_support(&order, faces[0], &frame, [3.0, 4.0, 0.0], maximum)
+                .unwrap();
+            assert!((actual - height).abs() < 1e-6);
+        }
+        frame[2][2] = 0.0;
+        assert!(body
+            .face_outline_support(&order, faces[0], &frame, [3.0, 4.0, 0.0], true)
+            .is_err());
+    }
 
     fn all_fixes() {
         session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();

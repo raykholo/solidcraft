@@ -2,8 +2,8 @@
 //! `[p.x p.y p.z 1] · m`. Rows 0..3 are the images of the X, Y and Z axes; row 3 is the
 //! translation.
 
-use crate::Refused;
 use crate::vector;
+use crate::Refused;
 use cad_values::Vec2;
 
 /// An affine map, `m[row][col]`, in the row-vector convention above.
@@ -38,6 +38,37 @@ fn rows(m: &Matrix) -> [[f64; 3]; 4] {
 pub fn linear_determinant(m: &Matrix) -> f64 {
     let [x, y, z, _] = rows(m);
     vector::triple_product(x, y, z)
+}
+
+/// Pull a world support direction back through a nonsingular affine placement.
+/// Returns unit world and local directions; the local direction includes the requested side.
+#[must_use]
+pub fn support_directions(
+    m: &Matrix,
+    axis: [f64; 3],
+    maximum: bool,
+) -> Option<([f64; 3], [f64; 3])> {
+    let axis = directed_unit(axis)?;
+    let [r0, r1, r2, r3] = *m;
+    let determinant = linear_determinant(m);
+    if !m.iter().flatten().all(|x| x.is_finite())
+        || r0[3] != 0.0
+        || r1[3] != 0.0
+        || r2[3] != 0.0
+        || r3[3] != 1.0
+        || !determinant.is_finite()
+        || determinant == 0.0
+    {
+        return None;
+    }
+    let [x, y, z, _] = rows(m);
+    let sign = if maximum { 1.0 } else { -1.0 };
+    let local = directed_unit([
+        vector::dot(x, axis) * sign,
+        vector::dot(y, axis) * sign,
+        vector::dot(z, axis) * sign,
+    ])?;
+    Some((axis, local))
 }
 
 /// A pure translation by `d`, whatever its numbers.

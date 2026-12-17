@@ -2302,17 +2302,67 @@ fn a_cones_overall_height_reads_from_its_apex_to_its_base() {
     reads(&add(&mut s, view, json!({"overall": {"body": "Dome", "direction": "vertical"}})), 10.0, "10.00");
 }
 
-/// A rod turned 30° about Y has no flat face square to the front view's height, and its rims are
-/// rounds no overall supports, so its height is refused, saying why. A corner of a rim may be the
-/// extreme on one side, but not on both (#28319).
+/// The arc passes through radius 20 at its middle, so revolving it around Z has diameter
+/// 40 independently of the smaller radii at its ends. The two supports belong to one face.
 #[test]
-fn a_refused_overall_size_says_no_flat_face_bounds_it() {
+fn a_turned_profiles_drawing_overall_width_reads_its_outline_extrema() {
+    let mut s = Session::default();
+    run(&mut s, "parameters.change", json!({"name": "radius", "expression": "20 mm", "unit": "mm"}));
+    run(&mut s, "sketch.create", json!({"plane": "XZ"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, -15], [17.69696, -15]]}));
+    run(&mut s, "sketch.arc.three_point", json!({"start": "l1.end", "through": ["radius", 0], "end": [17.69696, 15]}));
+    run(&mut s, "sketch.line", json!({"points": ["a1.end", [0, 15]]}));
+    run(&mut s, "sketch.line", json!({"points": ["l2.end", "l1.start"]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.revolve", json!({"axis": "Z"}));
+    let (mut s, view) = drawn_from_the_front(s);
+    let params = json!({"view": ids::encode(view), "kind": {"overall": {"body": "Body1", "direction": "horizontal"}}, "line_through_mm": [0, -25]});
+    let before = s.drawing("test").unwrap().to_json().unwrap();
+    let preview = preview_scene(&s, &params).unwrap();
+    assert!(!preview.groups.is_empty());
+    assert_eq!(s.drawing("test").unwrap().to_json().unwrap(), before);
+    let width = run(&mut s, ADD, params);
+    reads(&width, 40.0, "40.00");
+    let outline = &width["record"]["kind"]["outline"];
+    assert!(outline.is_object(), "{width}");
+    assert_eq!(outline["a"]["face"], outline["b"]["face"], "{width}");
+    assert_eq!(outline["a"]["maximum"], false);
+    assert_eq!(outline["b"]["maximum"], true);
+    assert!(width["layout"].is_object(), "{width}");
+    let before_edit = s.drawing("test").unwrap().to_json().unwrap();
+    let error = s.execute(EDIT, &json!({"dimension": width["dimension"], "set": {"direction": "vertical"}})).unwrap_err();
+    assert!(error.to_string().contains("keeps its saved support direction"), "{error}");
+    assert_eq!(s.drawing("test").unwrap().to_json().unwrap(), before_edit);
+    let drawing = s.drawing("test").unwrap().id;
+    let mut opened = reopened(&mut s, drawing, "turned-outline.sc");
+    let check = |session: &mut Session, value, text| {
+        let read = run(session, INSPECT, json!({"dimension": width["dimension"]}));
+        reads(&read, value, text);
+        assert_eq!(read["record"]["kind"], width["record"]["kind"], "{read}");
+    };
+    check(&mut opened, 40.0, "40.00");
+    for (command, params, value, text) in
+        [("parameters.change", json!({"name": "radius", "expression": "22 mm"}), 44.0, "44.00"), ("edit.undo", json!({}), 40.0, "40.00")]
+    {
+        run(&mut opened, "drawing.close", json!({}));
+        run(&mut opened, command, params);
+        run(&mut opened, "drawing.open", json!({"drawing": ids::encode(drawing)}));
+        check(&mut opened, value, text);
+    }
+}
+
+/// A rod turned 30° about Y has projected height h cos(30°) + 2r sin(30°).
+/// Its rim supports are outline extrema even though no flat face bounds that height.
+#[test]
+fn a_tilted_rods_drawing_overall_height_reads_its_outline_extrema() {
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"radius": 10, "height": 40, "body_name": "Rod"}));
     run(&mut s, "solid.move", json!({"bodies": ["Rod"], "translate": [0, 0, 0], "axis": [0, 1, 0], "angle": 30}));
     let (mut s, view) = drawn_from_the_front(s);
-    let refusal = refused(&mut s, json!({"view": ids::encode(view), "kind": {"overall": {"body": "Rod", "direction": "vertical"}}}));
-    assert!(refusal.contains("no flat face square to the view's height"), "{refusal}");
+    let height = add(&mut s, view, json!({"overall": {"body": "Rod", "direction": "vertical"}}));
+    let expected = 40.0 * (std::f64::consts::PI / 6.0).det_cos() + 10.0;
+    assert!((height["value"].as_f64().unwrap() - expected).abs() < 1e-8, "{height}");
+    assert_eq!(height["status"], "ok", "{height}");
 }
 
 /// An overall size of a round body is its diameter where no two flat faces bound it (#25951): a

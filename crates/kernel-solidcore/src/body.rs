@@ -2740,6 +2740,13 @@ impl Body {
         })
     }
 
+    /// A placed exact face's outline support, and height along the world axis.
+    pub fn face_outline_support(&self, face: usize, frame: &[[f64; 4]; 4], axis: [f64; 3], maximum: bool) -> Result<([f64; 3], f64)> {
+        let form = self.ops_body_result("face outline support", || KernelError::Invalid("face outline support needs an exact body".into()))?;
+        let (body, order) = &*form;
+        body.face_outline_support(order, face, frame, axis, maximum).map_err(|why| ops_failure("face outline support", why))
+    }
+
     /// Two extreme points of the exact trim curves of `faces` in the direction `axis`.
     pub fn face_boundary_ends(&self, faces: &[usize], axis: Vec3) -> Result<Option<[Vec3; 2]>> {
         let form = self.ops_body_result("face boundary ends", || KernelError::Invalid("face boundary ends need an exact body".into()))?;
