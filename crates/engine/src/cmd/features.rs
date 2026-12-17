@@ -6582,11 +6582,21 @@ fn placed_bodies(s: &Session, names: Vec<String>, cmd: &str) -> Result<ResolvedB
 /// view shows elsewhere than the design places it: moved and not captured yet, or in an exploded
 /// view. A body copied where a placement shows it and a placement patterned again both go by the
 /// design's placement, so they are refused alike.
+#[cfg_attr(test, allow(clippy::print_stderr))]
 pub(super) fn shown_as_placed<'a>(s: &Session, picked: impl IntoIterator<Item = (String, &'a [u64])>, cmd: &str) -> Result<()> {
     let uncaptured = s.uncaptured_moves();
     for (what, path) in picked {
         if path.iter().any(|id| uncaptured.contains_key(id)) {
             return Err(bad(cmd, format!("`{what}` has a position that is not captured yet: Capture Position (component.capture_position) first")));
+        }
+        #[cfg(test)]
+        for id in path {
+            if let Some(shown) = s.pending_moves.get(id) {
+                eprintln!(
+                    "ISSUE34100 placement={id} shown={shown:?} saved={:?} refusal_bound=entry_presence",
+                    s.doc.occurrences.iter().find(|o| o.id == *id).map(|o| o.transform)
+                );
+            }
         }
         if path.iter().any(|id| s.pending_moves.contains_key(id)) {
             return Err(bad(cmd, format!("`{what}` is shown in an exploded view: show it assembled (explode.show with no view) first")));
