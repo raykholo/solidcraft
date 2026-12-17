@@ -1821,7 +1821,13 @@ impl FilletCorner {
                     _ => &BoxSide::ALL,
                 };
                 surface
-                    .extended_sides(k, extension_sides, extension, ext_dist)?
+                    .extended_sides_at_blend_end(
+                        k,
+                        extension_sides,
+                        extension,
+                        ext_dist,
+                        target.vertex(vertex)?.point,
+                    )?
                     .surface
             };
             // Copy pNewSurface, when possible as an analytic surface

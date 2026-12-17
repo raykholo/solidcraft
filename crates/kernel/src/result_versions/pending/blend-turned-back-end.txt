@@ -1,0 +1,1 @@
+blend: fillets and chamfers ending on a curved side that turns back continue the end face towards the corner past the shell's quarter-turn limit (#33590)

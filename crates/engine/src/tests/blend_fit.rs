@@ -1120,3 +1120,33 @@ fn a_round_ending_on_an_earlier_round_meshes_every_face_at_ultra() {
         assert!(meshed.iter().all(|&m| m), "faces left out of the mesh: {meshed:?}");
     });
 }
+
+/// #33590: the arc turns back below the bottom edge. The end-face continuation
+/// must include the near rail crossing beyond the shell's quarter-turn budget.
+#[cfg(feature = "solidcore")]
+#[test]
+fn blends_end_on_a_curved_side_that_turns_back() {
+    for size in [0.5, 1.99, 1.999, 2.0, 2.5, 3.0, 4.0] {
+        for command in ["solid.chamfer", "solid.fillet"] {
+            let mut s = Session::default();
+            run(&mut s, "sketch.create", json!({"plane": "XY"}));
+            run(&mut s, "sketch.line", json!({"points": [[0, 0], [35, 0], [35, 10], [20, 10], [20, 5], [10, 5], [10, 10], [0, 10]]}));
+            run(&mut s, "sketch.arc.three_point", json!({"start": [0, 10], "through": [-7.5, 5], "end": [0, 0]}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.extrude", json!({"distance": 25}));
+            let before = volume(&mut s);
+            let params = if command == "solid.chamfer" {
+                json!({"distance": size, "edges": [[17.5, 0, 0]]})
+            } else {
+                json!({"radius": size, "edges": [[17.5, 0, 0]]})
+            };
+            s.execute(command, &params).unwrap_or_else(|e| panic!("{command} at {size} mm: {e}"));
+            let after = volume(&mut s);
+            assert!(after > 0.0 && after < before, "{command} at {size}: {before} -> {after}");
+            let state = s.model.state();
+            assert_eq!(state.bodies.len(), 1);
+            let body = &state.bodies.first().unwrap().body;
+            assert!(body.validity().is_empty(), "{command} at {size}: {:?}", body.validity());
+        }
+    }
+}

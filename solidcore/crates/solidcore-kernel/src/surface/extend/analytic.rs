@@ -162,7 +162,7 @@ pub(super) fn analytic_extended_sides(
     asked: &[BoxSide],
     how: Continuity,
     distance: f64,
-    planes: bool,
+    (planes, end_side): (bool, Option<BoxSide>),
 ) -> Result<Option<ExtendedSides>> {
     let mut offsets = Vec::new();
     let mut carrier = s;
@@ -277,7 +277,7 @@ pub(super) fn analytic_extended_sides(
         form,
         (implicit, frame, Some(along)),
         open,
-        (asked, distance),
+        (asked, distance, end_side),
     )
     .map(Some)
 }
@@ -357,7 +357,7 @@ pub(super) fn revolution_turned_on(
             form,
             (implicit, frame, None),
             open,
-            (asked, distance),
+            (asked, distance, None),
         )
         .map(Some);
     }
@@ -426,7 +426,7 @@ pub(super) fn revolution_turned_on(
         form,
         (implicit, frame, None),
         open,
-        (asked, distance),
+        (asked, distance, None),
     )
     .map(Some)
 }
@@ -442,7 +442,7 @@ fn extended_on(
     form: BSplineSurface,
     (implicit, frame, along): (Implicit, Frame, Option<Iso>),
     open: f64,
-    (asked, distance): (&[BoxSide], f64),
+    (asked, distance, end_side): (&[BoxSide], f64, Option<BoxSide>),
 ) -> Result<ExtendedSides> {
     // the size of the net's points from the origin, for the rounding of the closed forms
     let net0 = form.gw_nurb().ok_or_else(|| {
@@ -468,6 +468,17 @@ fn extended_on(
     let mut sides = [SideExtension::NotAsked; 4];
     let mut extension = 0.0_f64;
     for (&side, done) in BoxSide::ALL.iter().zip(sides.iter_mut()) {
+        // A blend end spends half the open turn towards its corner, while
+        // the other end retains its quarter. Their sum is below a full turn:
+        // the extensions cannot lap, and shell callers keep WR-532 unchanged.
+        let frame = Frame {
+            quarter: if end_side == Some(side) {
+                2.0 * frame.quarter
+            } else {
+                frame.quarter
+            },
+            ..frame
+        };
         let round = round_the_axis(carrier, side) == Some(true);
         if !asked.contains(&side) || along.is_none() && !round {
             continue;

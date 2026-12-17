@@ -142,6 +142,50 @@ impl Surface {
         self.extended_sides_with(k, asked, how, distance, false)
     }
 
+    /// Continue a blend's end face towards its corner. A cone or cylinder
+    /// receives half the open turn on the corner's side and a quarter on the
+    /// opposite side, leaving a quarter between them. Other surfaces follow
+    /// [`Surface::extended_sides`]. Shell extensions retain their own budget.
+    ///
+    /// # Errors
+    /// Those of the corner projection and [`Surface::extended_sides`].
+    pub fn extended_sides_at_blend_end(
+        &self,
+        k: &Kernel,
+        asked: &[BoxSide],
+        how: Continuity,
+        distance: f64,
+        corner: crate::math::Point3,
+    ) -> Result<ExtendedSides> {
+        if matches!(self.kind(), SurfaceKind::Cone(_)) && AnalyticSupport::label_stands(k, self)? {
+            let domain = self.natural_uv_domain_with_nurb(k)?;
+            let dropped = self.drop_point::<crate::surface::surface::p4::NoObject>(
+                k,
+                corner,
+                &domain,
+                &crate::surface::surface::p5::DropPointOptions::default(),
+            )?;
+            if dropped.success {
+                let (low, high, at) = if round_the_axis(self, BoxSide::UMin) == Some(true) {
+                    (BoxSide::UMin, BoxSide::UMax, dropped.result_uv.x)
+                } else {
+                    (BoxSide::VMin, BoxSide::VMax, dropped.result_uv.y)
+                };
+                let side = if (at - low.at(&domain)).abs() <= (at - high.at(&domain)).abs() {
+                    low
+                } else {
+                    high
+                };
+                if let Some(extended) = super::analytic::analytic_extended_sides(
+                    k, self, asked, how, distance, (false, Some(side)),
+                )? {
+                    return Ok(extended);
+                }
+            }
+        }
+        self.extended_sides(k, asked, how, distance)
+    }
+
     /// [`Surface::extended_sides`] for a caller that keeps the face's UV trims on the result
     /// (the shell's extended offset replaces a face's surface with UV trim creation off): a
     /// plane too is extended by its own net, a B-spline on the plane's own parameters (owner,
@@ -189,7 +233,7 @@ impl Surface {
         // a torus asked for another continuity (`Ruled`, `Tangent`, `Curvature`) turns on round
         // its axis as a torus below and extends along its tube as asked, matching a revolved arc
         if let Some(e) =
-            super::analytic::analytic_extended_sides(k, self, asked, how, distance, keeping)?
+            super::analytic::analytic_extended_sides(k, self, asked, how, distance, (keeping, None))?
         {
             return Ok(e);
         }
