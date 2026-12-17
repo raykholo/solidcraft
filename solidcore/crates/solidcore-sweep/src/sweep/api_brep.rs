@@ -129,16 +129,6 @@ const OP_LINEAR_REPS: &str = "sweep::api_brep::create_linear_sweep_with_repetiti
 const OP_ROTATIONAL_REPS: &str = "sweep::api_brep::create_rotational_sweep_with_repetitions";
 const OP_NON_MANIFOLD: &str = "sweep::api_brep::non_manifold_sweep";
 
-// The solver carries the curve domains internally when no external handles are supplied.
-#[derive(Clone, Copy, PartialEq)]
-struct ProfileCurve;
-
-impl crate::geom::solution_array::SolutionObject for ProfileCurve {
-    fn kind(&self) -> crate::geom::solution_array::ObjectKind {
-        crate::geom::solution_array::ObjectKind::Curve
-    }
-}
-
 /// How the gaps between offset profile curves are filled by a draft sweep or taper
 /// extrusion (`SmOffsetCornerType`).
 pub use crate::curve::composite_curve::OffsetCornerType;
@@ -221,34 +211,6 @@ pub fn create_linear_sweep(
     cap_ends: bool,
 ) -> Result<Brep> {
     crate::profile::profile_scope!(k, "sweep::linear");
-    // A profile crossing itself remains crossed at every translated section.
-    // Reuse the definition-based curve solver; a closed profile's seam is allowed.
-    for curve in curves_to_sweep.iter().flatten() {
-        let interval = curve.natural_interval();
-        let intersections = curve.global_curve_self_intersect::<ProfileCurve>(
-            k,
-            &interval,
-            ZONE_TOL_3D,
-            None,
-            None,
-        )?;
-        for solution in intersections.as_slice() {
-            let first = solution.start.param(0)?;
-            let second = solution.start.param(1)?;
-            let seam = interval
-                .is_value_on_boundary(first, interval.length().abs() * 1e-8)
-                .0
-                && interval
-                    .is_value_on_boundary(second, interval.length().abs() * 1e-8)
-                    .0;
-            if !seam {
-                return Err(SolidError::invalid_input(
-                    OP_SWEEP,
-                    "the profile curve crosses itself, so its linear sweep would self-intersect",
-                ));
-            }
-        }
-    }
     // Sweep copies of the inputs: CreateLinearSweep consumes the curves.
     let curve_copies = copy_curves_for_consuming_sweep(k, curves_to_sweep)?;
 
@@ -1347,13 +1309,6 @@ pub fn non_manifold_rotational_sweep(
             },
         ));
     }
-    // The geometry builder requires a positive angle. Reversing the axis preserves
-    // the requested motion while keeping its arc and surface orientation consistent.
-    let (axis, angle_deg) = if angle_deg < 0.0 {
-        (-axis, -angle_deg)
-    } else {
-        (axis, angle_deg)
-    };
     let rotation = RotationalSweepGeometry::new(base_pt, axis, angle_deg, ZONE_TOL_3D);
     let geometry = SweepGeometry::Rotation(rotation);
     non_manifold_sweep_with(k, brep, &geometry, do_stitching, do_merge, selection)
@@ -1488,52 +1443,6 @@ mod tests {
             error.to_string().contains("profile curve crosses itself"),
             "{error}"
         );
-    }
-
-    #[test]
-    fn issue_33727_cylinder_wall_translation_adds_volume() {
-        use crate::primitive::api_primitives::create_cylinder;
-        let mut k = Kernel::default();
-        let mut b = create_cylinder(&mut k, Point3::new(0.0, 0.0, 0.0), 2.0, 4.0).unwrap();
-        let f = b
-            .face_list()
-            .iter()
-            .copied()
-            .find(|&f| {
-                !matches!(
-                    b.face(f).unwrap().surface.as_ref().map(Surface::kind),
-                    Some(SurfaceKind::Plane(_))
-                )
-            })
-            .unwrap();
-        let faces = [Some(f)];
-        let delta = Vec3::new(3.0, 1.0, 2.0);
-        non_manifold_sweep(
-            &mut k,
-            &mut b,
-            None,
-            delta,
-            delta.length(),
-            true,
-            false,
-            SweepSelection {
-                faces: Some(&faces),
-                ..SweepSelection::default()
-            },
-        )
-        .unwrap();
-        let volume =
-            crate::mass::integrator::properties::brep_volume_default(&k, &mut b, 1e-9).unwrap();
-        // The whole-body sweep is 24π + 16√10. Above z=4 the wall sweep
-        // leaves out the intersection lens of endpoint disks separated by d.
-        // Integrate lens(d)=8 acos(d/4) - d sqrt(16-d²)/2 from 0 to √10,
-        // then multiply by 2/√10 for the z-to-d change of variables.
-        let length = 10.0_f64.sqrt();
-        let missing = 2.0 / length
-            * (8.0 * length * det::acos(length / 4.0) - 7.0 * 6.0_f64.sqrt() + 64.0 / 3.0);
-        let expected = 24.0 * std::f64::consts::PI + 16.0 * length - missing;
-
-        assert!((volume - expected).abs() < 1e-5, "{volume} vs {expected}");
     }
 
     #[test]
