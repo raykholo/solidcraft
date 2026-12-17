@@ -34,8 +34,9 @@
 //! A failing `CreateFilletBrep` (or one that makes no faces) that noted no error notes
 //! `SM_FILERR_EDGE_PROBLEM` with what failed, and the caller's error info gets it (not
 //! upstream, #11360: upstream leaves code 0 and the default comment there).
-//! No public API entry point reaches `DoPiecewiseMerge` or a live-session
-//! `IntersectInsertRelate` (global merge): `SetFilletParameters` resets both flags;
+//! Supports with inner loops require `IntersectInsertRelate` before the trim walk:
+//! rail insertion alone does not bound the pieces of their enclosed walls.
+//! `SetFilletParameters` resets the explicit global and piecewise merge flags;
 //! [`FilletSession::set_do_piecewise_merge`] selects the piecewise merge after it.
 //! No recursion.
 
@@ -1487,10 +1488,36 @@ impl FilletSession<'_> {
 
     /// The in-place (non-piecewise) body of [`Self::merge_fillet`].
     fn merge_fillet_in_place(&mut self, k: &mut Kernel) -> Result<()> {
+        // Rails alone do not separate an enclosed wall from a discarded support.
+        // Insert its intersection with the round in both bodies before walking.
+        // Read the supports before insertion splits them and changes their loops.
+        let mut enclosed_walls = false;
+        for &solver in &self.executive.solvers {
+            let FilletObject::Solver(id) = solver else {
+                return Err(invalid("object is not a solver"));
+            };
+            for &g in &self.objects.solver(id)?.base().fillet_geoms {
+                let geom = self.objects.pseudo.geom(g)?;
+                for side in 0..2 {
+                    let Some(rail) = geom.rail(side) else {
+                        continue;
+                    };
+                    let Some(face) = self.objects.pseudo.fillet_edge(rail)?.original_face() else {
+                        continue;
+                    };
+                    if crate::topology::face::p2::loops(self.objects.target, face, false, None)?
+                        .len()
+                        > 1
+                    {
+                        enclosed_walls = true;
+                    }
+                }
+            }
+        }
         // SetFilletBrepEdgeMap, then the geometry and corner insertion.
         self.insert_fillet_intersection_topology(k)?;
         // Upstream cbi_MAP_TOPO_EDGES=0: do not collect mapped intersections.
-        if self.executive.options.global_merge {
+        if self.executive.options.global_merge || enclosed_walls {
             // SmTol::GetApproxTol3d(m_pTargetBrep), then m_vTI.IntersectInsertRelate()
             // between the target and the intermediate body.
             let tolerance = crate::geom::tol::brep_approx_tol_3d(
