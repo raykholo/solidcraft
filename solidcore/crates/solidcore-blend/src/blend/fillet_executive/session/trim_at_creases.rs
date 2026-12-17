@@ -1842,8 +1842,6 @@ impl SessionObjects<'_> {
                     &mut faces,
                     &end_surface,
                     continued,
-                    // (#24779) several pieces only for the concave overflow trim's chamfers
-                    executive.took_concave_overflow_trim && !executive.roll_over_pass,
                     vertex_point,
                     edge_mid,
                     solver_tol,
