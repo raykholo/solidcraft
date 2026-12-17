@@ -3578,6 +3578,21 @@ pub(super) fn measure_written(files: Option<Vec<std::path::PathBuf>>) -> Option<
     files?.into_iter().map(|file| solidcraft_io::vfs::len(&file.to_string_lossy()).ok().map(|len| (file, len))).collect()
 }
 
+/// Scratch folders are private, temporary MCP output, not a lasting home for a design.
+fn in_mcp_scratch_folder(path: &str) -> bool {
+    let Ok(path) = std::path::Path::new(path).canonicalize() else { return false };
+    let Ok(temp) = solidcraft_io::vfs::temp_dir().canonicalize() else { return false };
+    let Ok(relative) = path.strip_prefix(temp) else { return false };
+    relative.parent().is_some_and(|parent| {
+        parent.components().any(|part| {
+            let Some(folder) = part.as_os_str().to_str() else { return false };
+            let Some(suffix) = folder.strip_prefix("solidcraft-mcp-") else { return false };
+            let Some((pid, nonce)) = suffix.split_once('-') else { return false };
+            pid.parse::<u32>().is_ok() && !nonce.is_empty() && nonce.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+    })
+}
+
 fn write_bytes(
     s: &mut Session,
     path: &str,
@@ -3678,11 +3693,22 @@ fn write_bytes(
             // A refused write already names the file.
             if solidcraft_io::safe_write::is_write_denied(&e) {
                 EngineError::Other(e.to_string())
+            } else if e.kind() == std::io::ErrorKind::NotFound
+                && std::path::Path::new(path).parent().is_some_and(|parent| {
+                    !parent.as_os_str().is_empty() && parent.try_exists().is_ok_and(|exists| !exists)
+                })
+            {
+                EngineError::Other(format!(
+                    "{path}: the design's folder no longer exists; use Save As (file.save_as with a `path` in an existing folder), or recreate the folder and save again"
+                ))
             } else {
                 EngineError::Other(format!("{path}: {e}"))
             }
         })?
     };
+    if !host_save && in_mcp_scratch_folder(path) {
+        notes.push("This design is saved in the MCP server's temporary scratch folder, which can be removed; use Save As (file.save_as) to keep it in a permanent folder".into());
+    }
     super::component_link::forget_file_digests(measure_written(to_write).as_deref());
     s.path = Some(path.to_string());
     s.disk = disk;
@@ -10725,6 +10751,48 @@ Shape { geometry Box { size 2 2 2 } }",
         assert!(matches!(error, solidcraft_io::IoError::Invalid(msg) if msg.contains("active Form")));
         assert!(!path.exists());
         assert_eq!(session.forms_prototype.as_ref().unwrap().definition(), form);
+    }
+
+    #[test]
+    fn save_after_folder_disappears_explains_how_to_recover() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("designs");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("ark.sc");
+        let mut session = Session::default();
+        session.execute("file.save_as", &json!({"path": path})).unwrap();
+        // Move the folder away to reproduce a missing parent without deleting the design.
+        std::fs::rename(&folder, dir.path().join("moved")).unwrap();
+        let doc = session.doc.clone();
+        for _ in 0..2 {
+            let error = session.execute("file.save", &json!({})).unwrap_err().to_string();
+            assert!(error.contains("folder no longer exists"), "{error}");
+            assert!(error.contains("file.save_as"), "{error}");
+            assert_eq!(session.doc, doc);
+            assert_eq!(session.path.as_deref(), path.to_str());
+        }
+        let recovered = dir.path().join("recovered.sc");
+        session.execute("file.save_as", &json!({"path": recovered})).unwrap();
+        session.execute("file.save", &json!({})).unwrap();
+        assert_eq!(solidcraft_io::read_design(&std::fs::read(recovered).unwrap()).unwrap(), *session.doc);
+    }
+
+    #[test]
+    fn save_in_mcp_scratch_folder_warns_to_keep_a_permanent_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("nested");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("ark.sc");
+        let mut session = Session::default();
+        // A server-shaped folder under the temporary root.
+        let scratch = dir.path().join("solidcraft-mcp-123-abc");
+        std::fs::create_dir(&scratch).unwrap();
+        let destination = scratch.join("ark.sc");
+        let reply = session.execute("file.save_as", &json!({"path": destination})).unwrap();
+        assert!(reply["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("temporary scratch folder")));
+        assert!(destination.is_file());
+        let reply = session.execute("file.save_as", &json!({"path": path})).unwrap();
+        assert!(!reply["warnings"].as_array().is_some_and(|warnings| warnings.iter().any(|w| w.as_str().unwrap().contains("temporary scratch folder"))));
     }
 
     #[test]
