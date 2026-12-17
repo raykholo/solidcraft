@@ -1583,7 +1583,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
     }
 
     /// The shipped cat only ever places what the host accepts ([`shader::validate_sprites`]): with the
-    /// yarn ball out, with the pointer on and off it, and while it is dragged. A frame with both the
+    /// yarn ball out, whether or not the pointer is on it or drags it. A frame with both the
     /// cat and the ball as click targets once turned the whole overlay off.
     #[cfg(feature = "solidcat")]
     #[test]
@@ -1616,7 +1616,7 @@ fn overlay(px: ScSpritePixel) -> vec4<f32> { return vec4<f32>(1.0, 0.0, 0.0, 1.0
             values[13] = 12.0;
             values[14] = crate::cat_signals::YARN as f32;
             values[15] = 0.0;
-            // Away from the ball, then on it where it lies, then holding it and carrying it off.
+            // Away from the ball, next on it where it lies, and last holding it.
             let (pointer, buttons) = match step {
                 0..180 => ([200.0, 300.0], 0),
                 180..240 => ([400.0, 590.0], 0),
