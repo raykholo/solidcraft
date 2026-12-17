@@ -5642,3 +5642,26 @@ fn filling_a_hex_pocket_preserves_a_side_hole_ending_at_its_corner() {
     let got = solidcraft_kernel::measure(&bodies[0].body).unwrap().volume;
     assert!((got - want).abs() < 1e-6, "{got} vs {want}");
 }
+
+/// #33591: the y=7.5 box side touches the bore along x=0 and meets the
+/// bore's bottom round at z=-26.5. Crossing the bottom must still join.
+#[test]
+fn box_tangent_to_a_filleted_bore_joins_across_the_bottom() {
+    let mut s = crate::session();
+    for (command, params) in [
+        ("sketch.create", json!({"plane": "XZ"})),
+        ("sketch.rectangle.two_point", json!({"p0": [7.5, 0], "p1": [15.0, 27.5]})),
+        ("sketch.finish", json!({})),
+        ("solid.revolve", json!({"angle": "360 deg", "axis": "Z"})),
+        ("solid.fillet", json!({"edges": [[-7.5, 0, -27.5]], "radius": 1.0})),
+        ("solid.box", json!({"corner": [-7.5, 5.0, -28.0], "length": 10.0, "width": 2.5, "height": 10.0, "operation": "join"})),
+    ] {
+        s.execute(command, &params).unwrap_or_else(|err| panic!("{command}: {err}"));
+    }
+    let state = s.model.state();
+    assert_eq!(state.bodies.len(), 1);
+    let body = &state.bodies[0].body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    assert_eq!(body.shell_count(), 1);
+    assert_eq!(body.open_edge_count().unwrap(), 0);
+}
