@@ -1039,6 +1039,8 @@ fn answered(h: &mut Harness, reply: &std::sync::mpsc::Receiver<serde_json::Value
 
 /// #13480: the reported plate must be built beside the window, including adoption of each
 /// successive modelled thread. Count evaluations on the window instead of timing frames.
+/// Feature-cache reuse still traverses the timeline; adopting the complete worker model
+/// must leave the window evaluation count at zero, including for the initial box.
 #[test]
 fn four_modelled_plate_threads_do_not_evaluate_on_the_window() {
     let mut h = Harness::new();
