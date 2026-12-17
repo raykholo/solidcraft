@@ -630,6 +630,44 @@ fn design_host(session: Session) -> SolidCraftHost {
     }
 }
 
+#[test]
+fn plugin_analysis_survives_transactions_with_and_without_design_edits() {
+    for edit in [false, true] {
+        let mut live = Session::default();
+        live.execute("solid.box", &json!({"length":40,"width":30,"height":10,"operation":"new"})).unwrap();
+        let mut direct = plugin_scratch(&live);
+        let draft = json!({"pull":[0,0,1],"angle":0.5});
+        direct.execute("inspect.draft", &draft).unwrap();
+        let mut host = design_host(plugin_scratch(&live));
+        host.begin_transaction().unwrap();
+        host.run_command("inspect.draft", &draft).unwrap();
+        if edit {
+            host.run_command("solid.box", &json!({"length":2,"width":3,"height":4,"operation":"new"})).unwrap();
+        }
+        host.commit_transaction().unwrap();
+        accept_plugin_session(&mut live, host.session).unwrap();
+        assert_eq!(
+            live.execute("inspect.analysis", &json!({})).unwrap(),
+            direct.execute("inspect.analysis", &json!({})).unwrap()
+        );
+        assert_eq!(live.analysis, direct.analysis);
+        assert_eq!(live.status_items(), direct.status_items());
+
+        // An unrelated transaction preserves the analysis; a clear explicitly removes it.
+        let mut host = design_host(plugin_scratch(&live));
+        host.begin_transaction().unwrap();
+        host.commit_transaction().unwrap();
+        accept_plugin_session(&mut live, host.session).unwrap();
+        assert_eq!(live.analysis, direct.analysis);
+        let mut host = design_host(plugin_scratch(&live));
+        host.begin_transaction().unwrap();
+        host.run_command("inspect.draft", &json!({"clear":true})).unwrap();
+        host.commit_transaction().unwrap();
+        accept_plugin_session(&mut live, host.session).unwrap();
+        assert_eq!(live.execute("inspect.analysis", &json!({})).unwrap()["active"], Value::Null);
+    }
+}
+
 /// A 6 mm wall does not fit in a 10 mm cube, so this shell fails to compute.
 fn failing_shell(suppressed: bool) -> Value {
     json!({"feature": {"type": "shell", "name": "Thin", "faces": [[5, 5, 10]], "thickness": "6 mm", "suppressed": suppressed}})
@@ -1932,6 +1970,33 @@ mod native {
         assert!(s.selection.is_empty());
         assert_eq!(s.design_token(), token);
         assert_eq!(s.undo.len(), history);
+    }
+
+    #[test]
+    fn plugin_analysis_reaches_the_live_session_after_an_entry_returns() {
+        let f = Fixture::new("call $box");
+        let mut manifest = manifest();
+        manifest["runtime"]["commands"] = json!(["inspect.draft", "inspect.analysis"]);
+        std::fs::write(f.0.join("sample/plugin.json"), manifest.to_string()).unwrap();
+        let source = component_template()
+            .replace("solid.box", "inspect.draft")
+            .replace("      call $box\n      call $box\n", "      i32.const 512 i32.const 13 local.get 2 local.get 3 i32.const 0 call $run\n");
+        std::fs::write(f.0.join("sample/plugin.wasm"), wat::parse_str(source).unwrap()).unwrap();
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"length":40,"width":30,"height":10,"operation":"new"})).unwrap();
+        let approval = s.execute("plugin.inspect", &json!({"path":f.path()})).unwrap()["approval"].clone();
+        let draft = json!({"pull":[0,0,1],"angle":0.5});
+        let history = s.undo.len();
+        let token = s.design_token();
+        s.execute("plugin.run", &json!({"path":f.path(),"approval":approval,"entry":"make","params":draft})).unwrap();
+        let from_plugin = s.execute("inspect.analysis", &json!({})).unwrap();
+        assert_eq!(from_plugin["active"], "inspect.draft");
+        let analysis = s.analysis;
+        assert_eq!(s.undo.len(), history);
+        assert_eq!(s.design_token(), token);
+        s.execute("inspect.draft", &draft).unwrap();
+        assert_eq!(s.execute("inspect.analysis", &json!({})).unwrap(), from_plugin);
+        assert_eq!(s.analysis, analysis);
     }
 
     /// A 0.41 plugin runs as before, alone and with a background shader added.

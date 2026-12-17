@@ -497,21 +497,67 @@ fn newly_failing<'a>(before: &Session, after: &'a Session) -> Option<&'a solidcr
     })
 }
 
-/// Publish a successful plugin transaction. Selection-only runs need a redraw and keep the live model.
+/// Plugin transactions carry the caller's analyses, including their status ordering and limits.
+/// Ordinary model workers deliberately start without this per-view state.
+struct PluginInspectState {
+    inspect: crate::InspectState,
+    order: Vec<crate::status_items::StatusId>,
+    activation: Vec<crate::status_items::StatusId>,
+    latest: Option<crate::status_items::StatusId>,
+    thickness_limits: [Option<String>; 3],
+    thickness_request: u64,
+}
+
+impl PluginInspectState {
+    fn capture(session: &Session) -> Self {
+        Self {
+            inspect: session.inspect(),
+            order: session.status_order.clone(),
+            activation: session.status_activation.clone(),
+            latest: session.latest_analysis,
+            thickness_limits: session.thickness_limits.clone(),
+            thickness_request: session.thickness_request,
+        }
+    }
+
+    fn apply(self, session: &mut Session) {
+        session.set_inspect(self.inspect);
+        session.status_order = self.order;
+        session.status_activation = self.activation;
+        session.latest_analysis = self.latest;
+        session.thickness_limits = self.thickness_limits;
+        session.thickness_request = self.thickness_request;
+    }
+}
+
+fn plugin_scratch(session: &Session) -> Session {
+    let mut scratch = session.scratch();
+    PluginInspectState::capture(session).apply(&mut scratch);
+    scratch
+}
+
+/// Publish a successful plugin transaction, including view-only changes without replacing the model.
 fn accept_plugin_session(live: &mut Session, computed: Session) -> Result<()> {
+    let inspect = PluginInspectState::capture(&computed);
+    let inspect_changed = live.inspect() != inspect.inspect;
     live.plugin_state.panels.clone_from(&computed.plugin_state.panels);
     if changed_by(live, &computed) {
-        return live.accept_computed(computed);
+        live.accept_computed(computed)?;
+    } else {
+        if live.selection != computed.selection || live.selection_all_bodies != computed.selection_all_bodies {
+            live.selection = computed.selection;
+            live.selection_all_bodies = computed.selection_all_bodies;
+            live.refresh_display();
+        }
+        live.plugin_state.link_changes = computed.plugin_state.link_changes;
+        std::sync::Arc::make_mut(&mut live.plugin_state.link_reads).extend(computed.plugin_state.link_reads.iter().copied());
+        for message in computed.log {
+            live.echo(message);
+        }
     }
-    if live.selection != computed.selection || live.selection_all_bodies != computed.selection_all_bodies {
-        live.selection = computed.selection;
-        live.selection_all_bodies = computed.selection_all_bodies;
+    inspect.apply(live);
+    if inspect_changed {
         live.refresh_display();
-    }
-    live.plugin_state.link_changes = computed.plugin_state.link_changes;
-    std::sync::Arc::make_mut(&mut live.plugin_state.link_reads).extend(computed.plugin_state.link_reads.iter().copied());
-    for message in computed.log {
-        live.echo(message);
     }
     Ok(())
 }
@@ -1007,7 +1053,7 @@ fn run_package(
             }
         }
         let groups: BTreeSet<String> = rt.permissions.command_groups.intersection(&grants.command_groups).cloned().collect();
-        let mut scratch = session.scratch();
+        let mut scratch = plugin_scratch(session);
         panels::register_package(&mut scratch, &package)?;
         scratch.plugin_state.workspace_hook = read_only;
         scratch.plugin_state.ui_caller = Some(package.manifest.id.clone());
@@ -1366,7 +1412,7 @@ impl PluginHost for SolidCraftHost {
             return Err(HostError::InvalidInput { field: "transaction".into(), reason: "already active".into() });
         }
         self.user_data = None;
-        self.transaction = Some(self.session.scratch());
+        self.transaction = Some(plugin_scratch(&self.session));
         Ok(())
     }
     fn commit_transaction(&mut self) -> craft_plugin::Result<()> {
