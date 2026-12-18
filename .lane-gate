@@ -1,0 +1,3 @@
+-p solidcraft-doc -p solidcraft-engine
+test naming_history_tests
+test name_lookup
