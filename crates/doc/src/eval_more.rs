@@ -3582,7 +3582,18 @@ pub(super) fn surface_corner_graze_refused(f: &Feature, st: &ModelState, targets
             continue;
         }
         let reach = (mb.body.size() * 1e-6).max(1e-5);
-        for p in (0..mb.body.topology().vertex_count()).filter_map(|v| mb.body.vertex_point(v)) {
+        // The unfolded body keeps panel/bend seams for face identity. Their vertices
+        // on a straight outline are not physical corners. Ask the kernel to sweep
+        // the joined flat with whole sides for this check, leaving the model and
+        // the drawn cut untouched. Folded sheets retain their actual 3D corners.
+        let outlines = if sk.unfolded {
+            let flat = Plane { origin: sk.flat.shift, x: sk.flat.x, y: sk.flat.y };
+            solidcraft_kernel::extrude_whole_sides(&flat, &sk.regions, 0.0, sk.thickness, &|_, _| false)?
+        } else {
+            Vec::new()
+        };
+        let corner_bodies: Vec<_> = if sk.unfolded { outlines.iter().collect() } else { vec![&mb.body] };
+        for p in corner_bodies.iter().flat_map(|b| (0..b.topology().vertex_count()).filter_map(|v| b.vertex_point(v))) {
             let h = (p - plane.origin).dot(n);
             if h < lo - reach || h > hi + reach {
                 continue;

@@ -14917,9 +14917,12 @@ fn a_flat_mitre_with_vertices_on_bend_zone_edges_refolds() {
         base(&mut s, 300.0, 200.0);
         run(&mut s, "sheet.fold", json!({"points": [[0, 100, 2], [300, 100, 2]], "angle": "90 deg", "radius": 19, "fixed": [150, 20, 2]}));
         run(&mut s, "sheet.unfold", json!({"fixed": [150, 20, 2]}));
-        let before = volume(&mut s);
         run(&mut s, "sketch.create", json!({"plane": "XY", "name": "MitreCut"}));
-        run(&mut s, "sketch.line", json!({"points": [[-10, 250], [60, 250], [60, upper], [39, lower], [-10, lower]], "closed": true, "infer": false}));
+        run(
+            &mut s,
+            "sketch.line",
+            json!({"points": [[-10, 250], [60, 250], [60, upper], [39, lower], [-10, lower]], "closed": true, "infer": false}),
+        );
         run(&mut s, "sketch.finish", json!({}));
         let cut = json!({"sketch": "MitreCut", "through_all": true, "direction": "symmetric", "operation": "cut"});
         if let Err(e) = s.execute("solid.extrude", &cut) {
@@ -14927,13 +14930,26 @@ fn a_flat_mitre_with_vertices_on_bend_zone_edges_refolds() {
             continue;
         }
         let cut_volume = volume(&mut s);
-        assert!(cut_volume > 0.0 && cut_volume < before, "{label}: cut must remove material");
+        // Inside the blank the removed area is a width-60 rectangle above upper
+        // plus a trapezoid of widths 39 and 60 between lower and upper. Thickness 2.
+        let want = 120_000.0 - 2.0 * (60.0 * (200.0 - upper) + 49.5 * (upper - lower));
+        assert!(rel(cut_volume, want) < 1e-9, "{label}: flat {cut_volume}, expected {want}");
         if let Err(e) = s.execute("sheet.refold", &json!({})) {
             failures.push(format!("{label}: refold: {e}"));
             continue;
         }
         assert_eq!(s.model.state().bodies.len(), 1, "{label}: one refolded sheet");
-        assert!(volume(&mut s) > 0.0, "{label}: refold must retain material");
+        for body in &s.model.state().bodies {
+            assert!(body.body.validity().is_empty() && body.body.shell_count() == 1, "{label}: refold must close");
+        }
+        if label == "exact tangents" {
+            // The panels retain widths 300 and 240 over length 100-half_zone.
+            // The bend retains mean width (261+240)/2 = 250.5 and has annular
+            // cross section (21²-19²)*pi/4 = 40*pi/2, independent of K-factor.
+            let want = 2.0 * 540.0 * (100.0 - half_zone) + 250.5 * 40.0 * FRAC_PI_2;
+            let got = volume(&mut s);
+            assert!(rel(got, want) < 1e-9, "{label}: folded {got}, expected {want}");
+        }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
