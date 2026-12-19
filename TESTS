@@ -1,0 +1,4 @@
+solidcraft-engine intent
+solidcraft-engine export_bodies
+solidcraft-engine face_solids
+solidcraft-ui-egui context_menu
