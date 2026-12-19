@@ -6588,8 +6588,19 @@ pub(super) fn shown_as_placed<'a>(s: &Session, picked: impl IntoIterator<Item = 
         if path.iter().any(|id| uncaptured.contains_key(id)) {
             return Err(bad(cmd, format!("`{what}` has a position that is not captured yet: Capture Position (component.capture_position) first")));
         }
-        if path.iter().any(|id| s.pending_moves.contains_key(id)) {
-            return Err(bad(cmd, format!("`{what}` is shown in an exploded view: show it assembled (explode.show with no view) first")));
+        let moved = path.iter().any(|id| {
+            s.pending_moves.get(id).is_some_and(|shown| {
+                let saved = s.doc.occurrences.iter().find(|o| o.id == *id).map_or(solidcraft_doc::IDENTITY, |o| o.transform);
+                shown.iter().flatten().zip(saved.iter().flatten()).any(|(a, b)| (a - b).abs() > 1e-9)
+            })
+        });
+        if moved {
+            return Err(bad(
+                cmd,
+                format!(
+                    "`{what}` is shown in an exploded view: open Exploded View, set Explode to 0, and confirm (or use explode.show with no view) first"
+                ),
+            ));
         }
         if s.doc.path_is_posed(path) {
             return Err(bad(
