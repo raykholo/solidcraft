@@ -1,0 +1,1 @@
+exchange: cylindrical emboss profiles touching a rectangular face boundary trim adjacent faces with exact booleans

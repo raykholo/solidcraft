@@ -824,6 +824,7 @@ fn emboss_impl(body: &Body, anchor: Option<Vec3>, plane: &Plane, regions: &[Regi
             }
             return emboss_full_bands(&rec, body, fi, o, axis, radial, tangent, r, rr, outside, depth > 0.0, &bands, tol);
         }
+        let mut touches_boundary = false;
         for region in &unoriented {
             for lp in region.loops() {
                 for s in &lp.segs {
@@ -844,6 +845,18 @@ fn emboss_impl(body: &Body, anchor: Option<Vec3>, plane: &Plane, regions: &[Regi
                     };
                     if curved {
                         return Err(fail(REACHES_CURVED_CUT));
+                    }
+                    // Boundary contact needs a Boolean trim of the adjacent faces, rather
+                    // than an interior hole in the selected cylinder face. Keep curved cut
+                    // outlines on their existing path; their boxes cannot certify contact.
+                    if !clear
+                        && outline.is_none()
+                        && flats.is_empty()
+                        && !full_turn
+                        && clear_within(*s, Vec2::new(strip_lo - tol, lo - tol), Vec2::new(strip_hi + tol, hi + tol), tol, &mut 256)
+                    {
+                        touches_boundary = true;
+                        continue;
                     }
                     if !clear {
                         if whole.is_some()
@@ -1044,6 +1057,22 @@ fn emboss_impl(body: &Body, anchor: Option<Vec3>, plane: &Plane, regions: &[Regi
             added.push(AFace { surface: wall.cylinder_at(rr, cap_turn), nurbs, natural_out: cap_out, loops: cap, shell: selected.shell, domain });
             added_history.push(solidcraft_kernel::api::history::cap(true));
             swept_pieces.push((footprint, start..added.len()));
+        }
+        if touches_boundary {
+            let mut pieces = Vec::new();
+            for (footprint, range) in swept_pieces {
+                let faces = added.get(range).ok_or_else(|| fail("profile faces"))?;
+                let solid = swept(&asm, &selected, footprint, faces, raised)?;
+                if raised && meets(body, &solid, true)? {
+                    return Err(refusal(true));
+                }
+                pieces.push(solid);
+            }
+            let result = apply_pieces(body, pieces, depth)?;
+            if !result.validity().is_empty() {
+                return Err(fail("rebuilt cylinder is not a closed manifold"));
+            }
+            return Ok(EmbossOutcome::Body(result));
         }
         // The sector over every profile met the body: each profile's own solid, exactly as raised
         // or sunk, must not (so text either side of a post, clear of it, is kept).

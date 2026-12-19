@@ -1022,6 +1022,31 @@ fn emboss_and_deboss_on_a_face() {
     assert!(s.execute("solid.emboss", &json!({"sketch": "Logo", "depth": 1, "mode": "sideways"})).is_err());
 }
 
+/// A radial block on a cylinder wall: its outer face is a 60 degree sector of radius
+/// 20 and height 6. The developed rectangle covers that entire face, including its
+/// four boundary edges. Removing 2 mm leaves radius 18, hence removes
+/// (20² - 18²) * (pi/3) * 6 / 2 = 76*pi cubic millimetres.
+#[test]
+fn deboss_covering_a_whole_cylindrical_block_face() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Block"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 0], "p1": [20, 6]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.revolve", json!({"sketch": "Block", "axis": "y", "angle": "60 deg", "operation": "new", "body_name": "Block"}));
+    let before = volume(&mut s);
+    let a = std::f64::consts::PI / 6.0;
+    let (sn, cs) = (a.det_sin(), a.det_cos());
+    run(&mut s, "sketch.create", json!({"plane": {"origin": [20.0 * cs, 20.0 * sn, 0], "x_dir": [-sn, cs, 0], "y_dir": [0, 0, 1]}, "name": "Mark"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [-20.0 * a, 0], "p1": [20.0 * a, 6]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.emboss", json!({"sketch": "Mark", "depth": 2, "mode": "deboss", "face": [20.0 * cs, 20.0 * sn, 3], "targets": ["Block"]}));
+    assert!(rel(before - volume(&mut s), 76.0 * std::f64::consts::PI) < 1e-6);
+    let state = s.model.state();
+    let body = &state.body("Block").unwrap().body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    assert_eq!(body.shell_count(), 1);
+}
+
 /// `rib-slanted-wall-0.63.0.sc` was saved by SolidCraft 0.63.0 from the design above, when the
 /// rib left a wedge of air against the short boss. Opened now, the rebuild says it came out
 /// differently, keeps it as saved, and Undo shows it filled.
