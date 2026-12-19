@@ -4688,14 +4688,18 @@ fn a_foot_round_wider_than_a_narrow_concave_round_on_its_chain_is_refused_naming
             Seg2::Line { a, b } => (b.x - a.x, b.y - a.y),
             _ => panic!("this sketch contains only circular arcs and a line"),
         };
-        let length = x.hypot(y);
+        let length = x.det_hypot(y);
         [x / length, y / length]
     };
-    let concave: Vec<_> = corners.iter().enumerate().filter_map(|(i, &point)| {
-        let a = tangent(&segs[(i + segs.len() - 1) % segs.len()], point);
-        let b = tangent(&segs[i], point);
-        (a[0] * b[1] - a[1] * b[0] < 0.0).then_some(i)
-    }).collect();
+    let concave: Vec<_> = corners
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &point)| {
+            let a = tangent(&segs[(i + segs.len() - 1) % segs.len()], point);
+            let b = tangent(&segs[i], point);
+            (a[0] * b[1] - a[1] * b[0] < 0.0).then_some(i)
+        })
+        .collect();
     assert_eq!(concave, vec![0, 3, 5], "three concave R2 supports on the foot chain");
     let stem_plane = Plane { origin: Vec3::new(0.0, 0.0, 65.0), ..Plane::XY };
     let stem = extrude(&stem_plane, &[Region2 { outer: Loop2 { segs }, holes: vec![] }], -55.0, 0.0).unwrap().remove(0);
