@@ -333,13 +333,19 @@ fn boss_cylinder(k: &Kernel, b: &Brep, f: FaceId) -> Result<Option<(Point3, Vec3
 /// Other arrangements, and the tangent event itself, retain their refusal.
 fn parted_columns(k: &mut Kernel, b: &Brep, options: ShellOptions) -> Result<Option<Brep>> {
     let wall = -options.offset.distance;
-    let mut sides = Vec::new();
+    // A support can have several trimmed faces (for example after an adapter
+    // record round trip). The event belongs to the supports, not the face count.
+    let mut sides: Vec<(Vec<FaceId>, (Point3, Vec3, f64))> = Vec::new();
     for f in b.faces().ids() {
         if let Some(c) = boss_cylinder(k, b, f)? {
-            sides.push((f, c));
+            if let Some((faces, _)) = sides.iter_mut().find(|(_, support)| *support == c) {
+                faces.push(f);
+            } else {
+                sides.push((vec![f], c));
+            }
         }
     }
-    let [(fa, (oa, za, ra)), (fb, (ob, zb, rb))] = sides.as_slice() else {
+    let [(faces_a, (oa, za, ra)), (faces_b, (ob, zb, rb))] = sides.as_slice() else {
         return Ok(None);
     };
     // This extraction currently covers vertical cylinders only. Exact axis equality
@@ -354,13 +360,14 @@ fn parted_columns(k: &mut Kernel, b: &Brep, options: ShellOptions) -> Result<Opt
         return Ok(None);
     }
     let mut neighbours = BTreeSet::new();
-    for f in [*fa, *fb] {
+    for &f in faces_a.iter().chain(faces_b) {
         for e in face_edges(b, f)? {
             neighbours.extend(edge::faces(b, e, None)?);
         }
     }
-    neighbours.remove(fa);
-    neighbours.remove(fb);
+    for f in faces_a.iter().chain(faces_b) {
+        neighbours.remove(f);
+    }
     let mut levels = Vec::new();
     for f in neighbours {
         let Some(p) = plane(b, f)? else {
@@ -372,13 +379,16 @@ fn parted_columns(k: &mut Kernel, b: &Brep, options: ShellOptions) -> Result<Opt
         levels.push((f, p.origin.z));
     }
     levels.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let [(_, low), (cap, high)] = levels.as_slice() else {
+    let (Some((_, low)), Some((_, high))) = (levels.first(), levels.last()) else {
         return Ok(None);
     };
-    if high - low <= wall {
+    if high - low <= wall || levels.iter().any(|(_, h)| h != low && h != high) {
         return Ok(None);
     }
-    let removed = [*fa, *fb, *cap];
+    // All pieces of the shared cap must leave the base together; retaining a
+    // coplanar cap piece would leave the old side-side edge in its boundary.
+    let mut removed: Vec<FaceId> = faces_a.iter().chain(faces_b).copied().collect();
+    removed.extend(levels.iter().filter(|(_, h)| h == high).map(|(f, _)| *f));
     let mut base = b.clone_standing_for_self_keeping_definitions()?;
     if defeature_and_rebuild(
         k,
