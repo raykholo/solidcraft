@@ -359,7 +359,8 @@ pub(crate) fn turned_on(app: &mut SolveApp, id: &str) {
     app.plugin_navigators.signature = None;
 }
 
-/// The key of the navigator on offer (tests, automation).
+/// The key of the navigator on offer (tests).
+#[cfg(test)]
 pub(crate) fn offered(app: &SolveApp) -> Option<&str> {
     app.plugin_navigators.offer.as_ref().map(|offer| offer.key.as_str())
 }

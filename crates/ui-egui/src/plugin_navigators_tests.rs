@@ -249,8 +249,8 @@ fn a_click_on_a_listed_face_uses_its_view_and_an_unlisted_face_looks_at_itself()
     h.frames(2);
     let (right, up, back) = h.app.cam.basis();
     let _ = right;
-    assert!(back.dist(cad_values::Vec3::new(0.0, -1.0, 0.0)) < 1e-6, "looks from -y: {back:?}");
-    assert!(up.dist(cad_values::Vec3::new(0.0, 0.0, 1.0)) < 1e-6, "with z up: {up:?}");
+    assert!((back - cad_values::Vec3::new(0.0, -1.0, 0.0)).len() < 1e-6, "looks from -y: {back:?}");
+    assert!((up - cad_values::Vec3::new(0.0, 0.0, 1.0)).len() < 1e-6, "with z up: {up:?}");
     h.call("ui.view", json!({"view": "iso"}));
     let q = crate::scenario::handle_at(&format!("body_gizmo:face:{plain_face}")).expect("the other face shows");
     h.call("ui.click", json!({"x": q.x, "y": q.y}));
