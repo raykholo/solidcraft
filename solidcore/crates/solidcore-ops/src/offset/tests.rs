@@ -13884,6 +13884,70 @@ fn a_pipe_with_a_chord_rounded_branch_shells_inward() {
     );
 }
 
+/// Construction probe for solidcraft#16816: circular sections translated sideways as
+/// they rise, rather than cylinders with circular sections normal to a tilted axis.
+/// Above the base, the two discs have centres separated by 2 k z. Their overlap
+/// integrated from z = 0 to r/k is 4 r³/(3k), from the circular lens formula
+/// 2 r² acos(kz/r) - 2 kz sqrt(r²-k²z²). Thus the unshelled union has volume
+/// π R² h + 2 π r² H - 4 r³/(3k). All dimensions here are independent of the attachment.
+#[test]
+fn splayed_circular_lofts_on_a_base_shell_in_both_directions() {
+    all_fixes();
+    let (base_radius, base_height, radius, height, slope) =
+        (32.0_f64, 6.0_f64, 12.0_f64, 36.0_f64, 0.75_f64);
+    let want = PI * base_radius * base_radius * base_height
+        + 2.0 * PI * radius * radius * height
+        - 4.0 * radius * radius * radius / (3.0 * slope);
+    let mut failures = Vec::new();
+    for wall in [-2.0, -1.0, -0.5, 2.0] {
+        let mut body = make_cylinder([0.0; 3], base_radius, base_height).unwrap();
+        for direction in [-1.0, 1.0] {
+            let section = |z: f64| {
+                (0..4u8)
+                    .map(|i| crate::sweep::Curve::Arc {
+                        center: [direction * slope * (z - base_height), 0.0, z],
+                        axis: [0.0, 0.0, 1.0],
+                        reference: [1.0, 0.0, 0.0],
+                        radius,
+                        start: f64::from(i) * PI / 2.0,
+                        end: f64::from(i + 1) * PI / 2.0,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let branch = crate::sweep::loft(
+                &[section(0.0), section(base_height + height)],
+                1,
+                true,
+            )
+            .unwrap();
+            body = crate::boolean::boolean(body, branch, crate::BooleanOp::Union)
+                .unwrap()
+                .unwrap();
+        }
+        assert!(rel(volume(&body), want) < 1e-7, "{} {want}", volume(&body));
+        let o = order(&body);
+        let open = [-1.0, 1.0].map(|direction| {
+            through(
+                &body,
+                &o,
+                [direction * slope * height, 0.0, base_height + height],
+            )
+        });
+        match shell(&body, &o, &open, wall) {
+            Ok(()) => {
+                let report = body.check(crate::CheckLevel::All).unwrap();
+                assert!(report.is_valid(), "wall {wall}: {}", report.text);
+                assert!(body.is_manifold_solid().unwrap(), "wall {wall}");
+                // Diagnostic only: the shell still needs an independently derived
+                // volume oracle before this construction can become the regression.
+                assert!(volume(&body) > 0.0, "wall {wall}");
+            }
+            Err(error) => failures.push(format!("wall {wall}: {error:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A block `size` with a slot `width` wide cut through it from top to bottom, from `slot`
 /// (its low corner in x and y) out through the block's far side in y, and the top edge of
 /// one of the slot's walls, through `edge`, chamfered by `chamfer`.
