@@ -1806,6 +1806,29 @@ mod tests {
         assert!(root(1.0).is_none(), "diagnostic: boundary box is rejected");
     }
 
+    /// The boundary root of #15082's stand-in is unique only within the plane's
+    /// domain. With clamped evaluation, every alpha >= 1 gives the same point
+    /// S(1, alpha) = (1, 1, 0) = E(1, 0). Thus a full neighbourhood cannot
+    /// satisfy the unique-root hypothesis used by the rib certificate. Continuing
+    /// the net would restore uniqueness, but would change the evaluated function.
+    #[test]
+    fn planar_rib_corner_clamped_roots_are_not_unique_outside_domain() {
+        let k = Kernel::default();
+        let s = Surface::from(Plane::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vec3::X,
+            Vec3::Y,
+            Vec2::new(1.0, 1.0),
+            &Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0),
+        ));
+        let boundary = s.evaluate_point(&k, Vec2::new(1.0, 1.0)).unwrap();
+        assert_eq!(boundary, Point3::new(1.0, 1.0, 0.0));
+        for alpha in [1.0 + 1e-9, 1.25, 2.0] {
+            let outside = s.evaluate_point(&k, Vec2::new(1.0, alpha)).unwrap();
+            assert_eq!(outside, boundary);
+        }
+    }
+
     /// A piece end's errors count only where its box lies inside the path there, `c(t) +
     /// Y` for the exact `c(t)`, `Y` the box the path's test ran on (review on #18674):
     /// the path `c(t) = 1 + 2 (t − 1/2)` per unknown with `Y` within 1e-9 is about 0.5 at
