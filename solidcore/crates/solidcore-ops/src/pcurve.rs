@@ -505,6 +505,38 @@ impl EdgePointEval {
     }
 }
 
+/// Compare an end of a face trim with its corresponding edge endpoint.
+/// The trim is evaluated on its own domain and lifted through the face; the
+/// edge is evaluated only at its endpoint, never beyond its spline domain.
+/// `start` is in the edge's direction, while `same` describes the trim's direction.
+#[must_use]
+pub fn trim_end_meets_edge(
+    trim: &Curve2,
+    surface: &Surface,
+    same: bool,
+    start: bool,
+    edge: &EdgePointEval,
+    parameter: f64,
+    reach: f64,
+) -> bool {
+    let Some([lo, hi]) = trim.interval() else {
+        return false;
+    };
+    let t = if start == same { lo } else { hi };
+    let Some(uv) = eval(trim, t) else {
+        return false;
+    };
+    let Some(points) = surface_points(surface, &[uv]) else {
+        return false;
+    };
+    let (Some(p), Some(q)) = (points.first(), edge.point(parameter)) else {
+        return false;
+    };
+    reach.is_finite()
+        && reach >= 0.0
+        && (0..3).map(|i| (p[i] - q[i]) * (p[i] - q[i])).sum::<f64>() <= reach * reach
+}
+
 fn spline_domain(knots: &[f64], count: usize) -> Option<[f64; 2]> {
     let degree = knots.len().checked_sub(count.checked_add(1)?)?;
     Some([*knots.get(degree)?, *knots.get(count)?])

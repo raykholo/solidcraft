@@ -41,6 +41,54 @@ mod native_tests {
         }
     }
 
+    /// Command-level kernel recipe: a 50 x 50 x 6 box cut by a through
+    /// cylinder. Its exact volume is 15000 - pi * 5^2 * 6 mm^3.
+    /// Recreate the imported spline representation, then the writer's
+    /// overhanging trim intervals, without reading an external file.
+    #[test]
+    fn a_boolean_with_overhanging_spline_trims_keeps_its_closed_volume() {
+        let block = Brep::make_box([0.0; 3], [50.0, 50.0, 6.0]).unwrap();
+        let tool = Brep::make_cylinder([25.0, 25.0, -1.0], 5.0, 8.0).unwrap();
+        let cut = block.boolean(&tool, crate::BooleanOp::Subtract).unwrap().unwrap();
+        let record = cut.to_native().unwrap();
+        let arrays = crate::import::arrays_keeping_splines(&record, true).unwrap();
+        let spline_body = Brep::from_arrays(&arrays).unwrap();
+        let mut arrays = spline_body.arrays().unwrap();
+        let counts = arrays.ints[&EDGEUSE_NURBS_VERTEX_COUNT].clone();
+        let orders = arrays.ints[&EDGEUSE_NURBS_ORDER].clone();
+        let knots = arrays.reals.get_mut(&EDGEUSE_NURBS_KNOTS).unwrap();
+        let mut offset = 0;
+        let mut changed = 0;
+        for (n, order) in counts.into_iter().zip(orders) {
+            let (n, order) = (n as usize, order as usize);
+            if n == 0 || order == 0 {
+                continue;
+            }
+            let k = &mut knots[offset..offset + n + order];
+            let (a, z) = (k[order - 1], k[n]);
+            // Keep the endpoint control points: only the parameter domain
+            // overhangs. The lifted endpoint is still exactly on the edge.
+            let gap = 1e-7 * (z - a);
+            for t in k {
+                if *t == a {
+                    *t -= gap;
+                } else if *t == z {
+                    *t += gap;
+                }
+            }
+            offset += n + order;
+            changed += 1;
+        }
+        assert!(changed > 0, "the construction must exercise spline trims");
+        let (record, _) = native(&arrays).unwrap();
+        solidcore_ops::record_check::validate(&record).unwrap();
+        let back = Brep::from_record(&record, true).unwrap();
+        assert!(back.is_manifold_solid().unwrap());
+        let want = 15000.0 - PI * 25.0 * 6.0;
+        let got = back.mass_properties(MEASURE_ACCURACY).unwrap().volume;
+        assert!((got - want).abs() < 1e-6 * want, "{got} vs {want}");
+    }
+
     #[test]
     fn every_primitive_goes_round_through_schema_4_unchanged() {
         for (name, s, _) in primitives() {
@@ -696,26 +744,21 @@ mod mapped_tests {
     }
 
     /// Reduced construction from the imported cover's refused trim interval (#32173).
-    /// The plane trim overhangs a straight spline by 4.235 nm in parameter,
-    /// also 4.235 nm in space, within the edge's 1e-6 mm tolerance.
+    /// The plane trim overhangs a straight spline by 4.235e-9 in parameter,
+    /// also 4.235e-9 mm in space, within the edge's 1e-6 mm tolerance.
     #[test]
     fn an_imported_trim_overhanging_its_spline_domain_maps_to_its_edge() {
         let a = 3.9999999957650445;
         let edge = [4.0, 4.088763269888404];
-        let curve = b::Curve::Spline {
-            knots: vec![edge[0], edge[0], edge[1], edge[1]],
-            points: vec![[edge[0], 0.0, 0.0], [edge[1], 0.0, 0.0]],
-        };
+        let curve = b::Curve::Spline { knots: vec![edge[0], edge[0], edge[1], edge[1]], points: vec![[edge[0], 0.0, 0.0], [edge[1], 0.0, 0.0]] };
         let evaluator = solidcore_ops::pcurve::EdgePointEval::new(&curve).unwrap();
-        let on_edge = |s: f64, t: f64| match (evaluator.point(s), evaluator.point(t)) {
-            (Some(p), Some(q)) => (0..3).map(|c| (p[c] - q[c]).det_powi(2)).sum::<f64>().sqrt() <= 1e-6,
-            _ => false,
-        };
         let plane = b::Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
-        let trim = b::Curve2::Spline {
-            knots: vec![a, a, edge[1], edge[1]],
-            points: vec![[a, 0.0], [edge[1], 0.0]],
-        };
+        let trim = b::Curve2::Spline { knots: vec![a, a, edge[1], edge[1]], points: vec![[a, 0.0], [edge[1], 0.0]] };
+        let on_edge = |_: f64, t: f64| solidcore_ops::pcurve::trim_end_meets_edge(&trim, &plane, true, t == edge[0], &evaluator, t, 1e-6);
+        assert!(evaluator.point(a).is_none(), "the edge must never be extrapolated");
+        // Moving the face boundary 1 mm off the edge must still be refused.
+        let off_face = b::Surface::Plane { origin: [0.0, 0.0, 1.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
+        assert!(!solidcore_ops::pcurve::trim_end_meets_edge(&trim, &off_face, true, true, &evaluator, edge[0], 1e-6));
         let along = |c: &b::Curve2| along_edge(c, &plane, Some(&evaluator), edge, 1e-6);
         let out = mapped(&trim, true, [1.0, 0.0], edge, &on_edge, &along).unwrap();
         check_curve2(&out, &mut Budget::input()).unwrap();
