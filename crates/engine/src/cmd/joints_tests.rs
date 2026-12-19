@@ -1678,9 +1678,13 @@ fn a_joint_moves_a_to_object_part_from_a_skeleton_sketch_without_changing_its_vo
     run(&mut s, "component.create", json!({"name": "Pin", "grounded": false}));
     run(&mut s, "solid.box", json!({"corner": [50, 0, 0], "length": 10, "width": 10, "height": 10, "body_name": "PinBody"}));
     run(&mut s, "component.activate", json!({"component": "root"}));
-    run(&mut s, "joint.create", json!({"type": "rigid",
+    run(
+        &mut s,
+        "joint.create",
+        json!({"type": "rigid",
         "a": {"occurrence": "Pin", "point": [55, 5, 10], "z": [0, 0, 1]},
-        "b": {"occurrence": "Moving", "point": [10, 10, 30], "z": [0, 0, 1]}}));
+        "b": {"occurrence": "Moving", "point": [10, 10, 30], "z": [0, 0, 1]}}),
+    );
     // A 10 x 10 profile reaching z = 30 has volume 3000, at every placement.
     for fresh in [false, true] {
         if fresh {
@@ -8495,4 +8499,64 @@ fn joint_origin_body_picks_its_placement_and_refuses_a_body_not_there() {
     let why = s.execute("joint.origin", &elsewhere).unwrap_err().to_string();
     assert!(why.contains("not on that occurrence"), "{why}");
     assert!(on(&s, "BadMissing").is_none() && on(&s, "BadElsewhere").is_none());
+}
+
+/// A legacy shell and patterned holes use a skeleton profile. The joint must only
+/// place components, including when the timeline is rebuilt without its cache.
+#[test]
+fn legacy_pin_in_hole_joint_preserves_closed_body_geometry() {
+    let mut s = Session::default();
+    for (command, params) in [
+        ("component.create", json!({"name": "Skeleton", "grounded": true})),
+        ("sketch.create", json!({"plane": "XY", "name": "Outline"})),
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 20]})),
+        ("sketch.finish", json!({})),
+        ("component.activate", json!({"component": "root"})),
+        ("component.create", json!({"name": "Case", "grounded": false})),
+        ("solid.extrude", json!({"sketch": "Outline", "distance": 10, "body_name": "CaseBody"})),
+        ("solid.shell", json!({"body": "CaseBody", "faces": [[10, 10, 0]], "thickness": 1, "direction": "inside"})),
+        ("sketch.create", json!({"plane": "XY", "name": "Hole"})),
+        ("sketch.circle.center", json!({"center": [6, 10], "radius": 2})),
+        ("sketch.finish", json!({})),
+        ("solid.extrude", json!({"sketch": "Hole", "through_all": true, "operation": "cut", "name": "HoleCut"})),
+        ("solid.pattern.rectangular", json!({"features": ["HoleCut"], "dir1": [1, 0, 0], "count1": 2, "spacing1": 6})),
+        ("component.activate", json!({"component": "root"})),
+        ("component.create", json!({"name": "Pin", "grounded": false})),
+        ("solid.cylinder", json!({"base": [50, 0, 0], "radius": 2, "height": 5, "operation": "new", "body_name": "PinBody"})),
+        ("component.activate", json!({"component": "root"})),
+    ] {
+        run(&mut s, command, params);
+    }
+    // Recreate an older file with no captured constructor frames, without a fixture.
+    let mut file: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    as_last_release_saved(&mut file);
+    for feature in file["features"].as_array_mut().unwrap() {
+        feature.as_object_mut().unwrap().remove("profile_frame");
+    }
+    *s.doc_mut() = solidcraft_doc::Document::from_json(&file.to_string()).unwrap();
+    s.model.no_cache = true;
+    s.model.evaluate(&s.doc);
+    let check = |s: &Session| {
+        assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
+        assert_eq!(s.model.state().bodies.len(), 2);
+        s.model.state().bodies.iter().map(|b| {
+            let m = solidcraft_kernel::measure(&b.body).unwrap();
+            // Shell: 20²*10 - 18²*9; two radius-2 holes through the 1 mm roof.
+            // Pin: pi*2²*5. These are analytic volumes, independent of placement.
+            let expected = if b.name == "CaseBody" { 1084.0 - 8.0 * std::f64::consts::PI } else { 20.0 * std::f64::consts::PI };
+            assert!(!b.body.is_surface());
+            assert!((m.volume - expected).abs() < 1e-6, "{}: {}", b.name, m.volume);
+            (b.name.clone(), m.faces)
+        }).collect::<Vec<_>>()
+    };
+    let before = check(&s);
+    run(&mut s, "joint.create", json!({"type": "rigid",
+        "a": {"occurrence": "Pin", "face": [50, 0, 5]},
+        "b": {"occurrence": "Case", "circle": [14, 10, 10]}}));
+    assert_eq!(check(&s), before);
+    let mut model = solidcraft_doc::Model::new();
+    model.no_cache = true;
+    model.evaluate(&s.doc);
+    s.model = model;
+    assert_eq!(check(&s), before);
 }
