@@ -438,6 +438,30 @@ fn ring_plane_cylinder_chamfer_modes_build() {
         assert_eq!(result["changed_bodies"], json!(["Ring"]), "{turn}, {extra}: {result}");
         let after = volume(&mut s);
         assert!(after > 0.0 && after < before, "{turn}, {extra}: {before} -> {after}");
+        let state = s.model.state();
+        let body = &state.bodies[0].body;
+        assert!(body.validity().is_empty(), "{turn}, {extra}: {:?}", body.validity());
+        assert_eq!(body.lumps().unwrap().len(), 1);
+        if extra.get("angle").is_some() {
+            let expected = if turn == "170 deg" {
+                // In the section normal to the straight edge, O=(24,0), A=(23,0).
+                // AB makes 30 degrees with the radial face: y=(x-23)/sqrt(3).
+                // Intersecting x²+y²=24² gives 4x²-46x-1199=0.
+                // Removed area = triangle OAB + circular segment OB. Extrude 10 mm.
+                let x = (46.0 + 21300.0_f64.sqrt()) / 8.0;
+                let y = (x - 23.0) / 3.0_f64.sqrt();
+                let theta = (y / 24.0).det_asin();
+                10.0 * (y / 2.0 + 24.0 * 24.0 * (theta - theta.det_sin()) / 2.0)
+            } else {
+                // The bottom rim takes the wall first: 1 mm up the cylinder,
+                // tan(30 degrees) radially inward. Pappus: area w/2 times
+                // centroid circumference 2π(24-w/3).
+                let w = 1.0 / 3.0_f64.sqrt();
+                PI * w * (24.0 - w / 3.0)
+            };
+            let removed = before - after;
+            assert!((removed - expected).abs() < 1e-5, "{turn}: removed {removed}, derived {expected}");
+        }
     }
 }
 
