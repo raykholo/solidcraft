@@ -1423,7 +1423,7 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
     // ---- intersect, insert, relate ----------------------------------------------------
 
     /// `IntersectInsertRelate()`: makes the proto topology manager (capture distance
-    /// 0.01, at least 2000 times the approximation tolerance), intersects the
+    /// relative to the exact operands' bounds), intersects the
     /// topology, resolves and imprints the intersections, sets the relationships and
     /// deletes the manager. `ti` is the handle the manager stores for this
     /// intersector. Returns the curve handles deleted.
@@ -1450,19 +1450,26 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         ti: O,
     ) -> Result<Vec<O>> {
         crate::profile::profile_scope!(k, "boolean::intersect_insert_relate");
-        // Capture Distance (see upstream's [B669] note)
-        let mut capture_distance = 0.01;
-
-        // Make sure it's not smaller than our tolerance value.
         let topo_int_tol = self.this_approx_tol_3d();
-        if capture_distance < topo_int_tol * 2000.0 {
-            capture_distance = topo_int_tol * 2000.0;
-        }
-
         let this = self.brep.ok_or(invalid(OP_INSERT_RELATE, "no B-rep"))?;
         let other = self
             .other
             .ok_or(invalid(OP_INSERT_RELATE, "no other B-rep"))?;
+
+        // Capture is a search length, not a geometric tolerance. The former absolute
+        // 0.01 (and 2000-tolerance floor) swallowed separate events in small shells.
+        // Derive its length from the exact geometry, without changing any entity's
+        // tolerance. A ten-thousandth of the joint span preserves similarity; the
+        // intersection tolerance remains the minimum distinguishable distance.
+        let options = crate::query::brep::BoundingBoxOptions {
+            expand_by_zone_tol_3d: false,
+            ..Default::default()
+        };
+        let bounds =
+            crate::query::brep::calculate_bounding_box(k, brep.brep_arena(this)?, options)?.union(
+                &crate::query::brep::calculate_bounding_box(k, brep.brep_arena(other)?, options)?,
+            );
+        let mut capture_distance = max2(1.0e-4 * bounds.max_dimension(), topo_int_tol);
 
         // Not upstream (#15718): a vertex of one operand within the intersection tolerance
         // of a line edge of the other, off that edge's ends and off its line by more than
