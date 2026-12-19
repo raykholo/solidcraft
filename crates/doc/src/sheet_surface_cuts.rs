@@ -2308,7 +2308,18 @@ fn onto_panels(
                 continue;
             }
             touched.extend(reach.iter().copied());
-            let through = shadow(now, &qb, &folded, &group, &names(sk, &pieces, &reach), 0.0, tol, sag)?;
+            let name = names(sk, &pieces, &reach);
+            let through = shadow(now, &qb, &folded, &group, &name, 0.0, tol, sag).or_else(|original| {
+                // A cut open to the outline needs the old end walls as well as
+                // its new walls. The exact difference supplies that closed slice;
+                // its reader still requires through-thickness, square walls.
+                let slice = solidcraft_kernel::boolean(was, now, BoolOp::Cut)
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| original.clone())?;
+                let query = Query::of(&slice);
+                crate::sheet_surface_shadow::slice_shadow(&slice, &query, &folded, &name, tol, sag).map_err(|_| original)
+            })?;
             // Each region is kept in the chart of the panel where it lies (see `holder`).
             for r in &through {
                 let anchor = holder(&pieces, r).ok_or("leaves no panel of the sheet any material: not supported yet")?;

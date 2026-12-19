@@ -763,6 +763,53 @@ pub(crate) fn shadow(
     tol: f64,
     sag: f64,
 ) -> Result<Vec<Region2>, String> {
+    read_shadow(now, q, slab, walls, name, around, tol, sag, false)
+}
+
+/// Read a closed removed slice, including its original end and outline walls.
+/// Only walls square to every thickness fiber are accepted: reversing a solid's
+/// normals then leaves the projected outline unchanged.
+pub(crate) fn slice_shadow(
+    slice: &Body,
+    q: &Query,
+    slab: &dyn Fibers,
+    name: &str,
+    tol: f64,
+    sag: f64,
+) -> Result<Vec<Region2>, String> {
+    let mut walls = Vec::new();
+    for (f, face) in q.record().faces.iter().enumerate() {
+        let mut depths = Vec::new();
+        for l in &face.loops {
+            let Bounds::Edges { edges } = l else { continue };
+            for oe in edges {
+                for (_, p) in q.edge_points(oe.edge as usize, sag).ok_or("can't read the removed slice's boundary")? {
+                    depths.push(slab.depth(p).ok_or("can't locate the removed slice in the sheet")?.w);
+                }
+            }
+        }
+        if depths.is_empty() {
+            return Err("the removed slice has no readable boundary".into());
+        }
+        if depths.iter().all(|w| w.abs() <= tol * 10.0) || depths.iter().all(|w| (w - slab.thickness()).abs() <= tol * 10.0) {
+            continue;
+        }
+        walls.push(f);
+    }
+    read_shadow(slice, q, slab, &walls, name, 0.0, tol, sag, true)
+}
+
+fn read_shadow(
+    now: &Body,
+    q: &Query,
+    slab: &dyn Fibers,
+    walls: &[usize],
+    name: &str,
+    around: f64,
+    tol: f64,
+    sag: f64,
+    square: bool,
+) -> Result<Vec<Region2>, String> {
     let rec = q.record();
     let mine: BTreeSet<usize> = walls.iter().copied().collect();
     let wall = |f: usize, face: &solidcraft_kernel::api::record::brep::Face| -> Option<Wall> {
@@ -785,6 +832,24 @@ pub(crate) fn shadow(
     let surfaces = rec.faces.iter().enumerate().map(|(f, face)| if mine.contains(&f) { wall(f, face) } else { None }).collect();
     let r = Reader { q, slab, surfaces, tol, sag, step: (now.size() * 0.01).min(1.0).max(sag * 10.0), name };
     let unread = || format!("a wall of the cut on {name} can't be read");
+    if square {
+        for &f in walls {
+            if !matches!(face_surface(now, f), Some(FaceSurface::Plane { .. })) {
+                return Err("the removed slice has a curved wall".into());
+            }
+            for l in &nth(&rec.faces, f, "face")?.loops {
+                let Bounds::Edges { edges } = l else { continue };
+                for oe in edges {
+                    for (_, p) in q.edge_points(oe.edge as usize, sag).ok_or_else(unread)? {
+                        if !r.lean(f, p).is_some_and(|h| h.abs() <= EDGE_ON * 2.0) {
+                            return Err("the removed slice's walls must be square through the sheet".into());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // The walls' edges, each once, and what each is.
     let mut edges: Vec<Edge> = Vec::new();
     let mut seen = BTreeSet::new();

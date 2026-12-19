@@ -2477,10 +2477,16 @@ fn an_end_face_extrude_cut_shortens_the_bend_and_both_legs() {
         run(&mut s, "sheet.flange", json!({"type": "edge", "edges": [[60, 20, 0]], "height": 25, "angle": 90}));
         let before = exact_volume(&s);
         run(&mut s, "solid.extrude", json!({"face": [57, 0, 1], "distance": -distance, "operation": "cut"}));
+        let m = run(&mut s, "inspect.measure", json!({}));
+        assert_eq!(m["body_count"], 1, "{m}");
+        assert_eq!(m["bodies"][0]["closed"], json!(true), "{m}");
         let want = before * (40.0 - distance) / 40.0;
         assert!((exact_volume(&s) - want).abs() < 1e-6 * want, "{} vs {want}", exact_volume(&s));
         run(&mut s, "sheet.unfold", json!({}));
         run(&mut s, "sheet.refold", json!({}));
         assert!((exact_volume(&s) - want).abs() < 1e-6 * want, "refolded: {} vs {want}", exact_volume(&s));
+        let m = run(&mut s, "inspect.measure", json!({}));
+        assert_eq!(m["body_count"], 1, "{m}");
+        assert_eq!(m["bodies"][0]["closed"], json!(true), "{m}");
     }
 }
