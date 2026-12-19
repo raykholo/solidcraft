@@ -4020,6 +4020,9 @@ mod tests {
         let done = &rep["repair"];
         assert!(done["gap_repaired"].as_str().is_some_and(|m| m.contains("fails 0 tests")), "{rep}");
         assert_eq!((done["closed"].clone(), done["modelling"].clone()), (json!(true), json!(true)));
+        // The six supporting planes still bound the original 20 × 30 × 10 mm block.
+        // Repair covers the displaced edge/vertex; it must not change that enclosed volume.
+        assert!((done["volume"].as_f64().expect("closed repaired block volume") - 6000.0).abs() < 1e-6, "{rep}");
 
         let joined =
             s.execute("solid.box", &json!({"length": 5, "width": 5, "height": 5, "corner": [18, 28, 8], "operation": "join", "targets": ["Bloco"]}));
@@ -4098,6 +4101,10 @@ mod tests {
         let full = run(&mut s, "body.repair", json!({"body": "Bloco", "gap": "0.2 mm"}));
         assert!(full["repair"]["gap_repaired"].as_str().is_some_and(|m| m.contains("fails 0 tests")), "{full}");
         assert!(full["warning"].is_null(), "expected no warning after full repair: {full}");
+        // Both displaced corners retain the block's six supporting planes: 20 × 30 × 10 mm.
+        // A cleared warning alone does not establish that repair preserved the solid.
+        assert_eq!(full["repair"]["closed"], json!(true), "{full}");
+        assert!((full["repair"]["volume"].as_f64().expect("closed repaired block volume") - 6000.0).abs() < 1e-6, "{full}");
 
         let full_inspect = run(&mut s, "document.inspect", json!({"timeline": "summary", "bodies": "names"}));
         let full_defects = full_inspect["defects"].as_array().cloned().unwrap_or_default();
