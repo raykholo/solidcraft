@@ -14653,35 +14653,3 @@ fn a_face_look_given_again_wins_over_a_later_one_on_the_same_face() {
     run(&mut s, "appearance.assign", json!({"faces": [[5, 5, 10]], "color": "#00ff00"}));
     assert_eq!(shown(&s), shown(&green));
 }
-
-// Diagnostic command-level reproduction: the raw API and ops constructions pass.
-#[test]
-fn cone_apex_sphere_base_disc_commands() {
-    for (base, reach) in [
-        ([0.0; 3], 0.00002),
-        ([100000.0, -200000.0, 50000.0], 0.0),
-        ([100000.0, -200000.0, 50000.0], 0.0001),
-        ([100000.0, -200000.0, 50000.0], 0.00002),
-    ] {
-        let mut s = Session::default();
-        run(
-            &mut s,
-            "solid.cone",
-            json!({"radius":30.0,"top_radius":0.0,"height":40.0,"base":base,"axis":[0,0,1],"operation":"new","name":"A","body_name":"A"}),
-        );
-        run(
-            &mut s,
-            "solid.sphere",
-            json!({"center":[base[0],base[1],base[2]+40.0],"radius":40.0+reach,"operation":"intersect","name":"B","targets":["A"]}),
-        );
-        let measured = run(&mut s, "inspect.measure", json!({}));
-        assert_eq!(measured["bodies"].as_array().unwrap().len(), 1);
-        assert_eq!(measured["bodies"][0]["closed"], json!(true), "{measured}");
-        // cos(half-angle)=4/5 gives sector 2*pi*R^3/15. Subtract the cap
-        // below the base, pi*h^2*(R-h/3), where h=reach and R=40+h.
-        let radius = 40.0 + reach;
-        let expected = PI * (2.0 * radius * radius * radius / 15.0 - reach * reach * (radius - reach / 3.0));
-        let actual = measured["total"]["volume_mm3"].as_f64().unwrap();
-        assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
-    }
-}

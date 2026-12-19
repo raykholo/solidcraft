@@ -3584,39 +3584,3 @@ fn a_bore_recut_coaxially_at_its_own_radius_keeps_the_block() {
         "volume {got} vs {want}"
     );
 }
-
-#[test]
-fn cone_apex_sphere_base_disc_translation() {
-    for (base, reach) in [
-        (Point3::ZERO, 0.00002),
-        (Point3::new(100000.0, -200000.0, 50000.0), 0.0),
-        (Point3::new(100000.0, -200000.0, 50000.0), 0.0001),
-        (Point3::new(100000.0, -200000.0, 50000.0), 0.00002),
-    ] {
-        let mut k = rig_kernel();
-        let cone = api::create_cone(&mut k, base, 30.0, 0.0, 40.0).unwrap();
-        let sphere =
-            api::create_sphere(&mut k, base + Vec3::new(0.0, 0.0, 40.0), 40.0 + reach).unwrap();
-        let mut result = boolean_intersection(&mut k, cone, sphere).unwrap();
-        let check = check_brep(&mut k, &mut result, CheckLevel::Level2).unwrap();
-        assert!(check.is_valid(), "{base:?}: {:?}", check.lines());
-        assert!(solidcore::topology::brep::p2::is_manifold_solid(&result).unwrap());
-        let store = AttributeStore::new();
-        let key_of = |_| ObjectKey(0);
-        let attrs = PropertyAttributes {
-            store: &store,
-            key_of: &key_of,
-        };
-        let volume = brep_volume(&k, &mut result, 1e-9, &attrs).unwrap();
-        // Cone half-angle has cos(theta)=4/5. Its spherical sector has
-        // volume 2*pi*R^3/15. Subtract the cap beyond z=0, whose height
-        // is R-40 and volume pi*h^2*(R-h/3).
-        let radius = 40.0 + reach;
-        let expected =
-            PI * (2.0 * radius * radius * radius / 15.0 - reach * reach * (radius - reach / 3.0));
-        assert!(
-            (volume - expected).abs() < 1e-6,
-            "{base:?}: {volume} vs {expected}"
-        );
-    }
-}

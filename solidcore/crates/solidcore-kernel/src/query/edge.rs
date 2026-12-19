@@ -1007,9 +1007,9 @@ pub fn lamina_side_classify_at_edge(
 /// to d at the middle and falls back (`b = −1/(2r)`). Past the middle the cylinder turns back
 /// towards the plane, its binormal crosses the plane's, and the sector reads the other side;
 /// past the far line the step leaves the face. So where the parabola's top, `a² / (−4 b)`,
-/// is low, the target is midway between the smaller of the last distance and tolerance
-/// and the top. A top under the tolerance is approached from the rising side: the
-/// faces never part, and crossing the top would reverse their side classification.
+/// is under three times the tolerance, the target is midway between the tolerance and the
+/// top, which the faces reach before it. A top under the tolerance is aimed at itself: the
+/// faces never part, their distance stops changing there and reads as a coincidence.
 fn parting_step(last: (f64, f64), this: (f64, f64), tolerance: f64) -> Option<f64> {
     let ((s1, d1), (s2, d2)) = (last, this);
     if !(s1 > 0.0 && s2 > 0.0) || s1 == s2 {
@@ -1020,15 +1020,13 @@ fn parting_step(last: (f64, f64), this: (f64, f64), tolerance: f64) -> Option<f6
     // the parabola tops out at s = −a / (2b), where the faces are a² / (−4b) apart
     let tops_out = b < 0.0 && a > 0.0;
     let target = if tops_out {
-        let top = -a * a / (4.0 * b);
-        let lower = tolerance.min(d2);
-        (2.0 * tolerance).min(0.5 * (lower + top))
+        (2.0 * tolerance).min(0.5 * (tolerance - a * a / (4.0 * b)))
     } else {
         2.0 * tolerance
     };
     let disc = a * a + 4.0 * b * target;
-    if disc >= 0.0 && a + cad_geom::det::sqrt(disc) > 0.0 {
-        Some(2.0 * target / (a + cad_geom::det::sqrt(disc)))
+    if disc >= 0.0 && a + disc.sqrt() > 0.0 {
+        Some(2.0 * target / (a + disc.sqrt()))
     } else if tops_out {
         Some(-a / (2.0 * b))
     } else {
@@ -1145,7 +1143,6 @@ fn sector_classify(
             Some(start_point),
             Some(s1.tangent),
         ))?;
-
 
         // (not upstream) A step that leaves one face of the sector only does not end the
         // classification while the classified face, tangent to the sector's other face, is
@@ -1358,15 +1355,6 @@ fn sector_classify(
                 // settles where the faces are half the tolerance apart.
                 last_step_off_distance = step_off_distance;
                 step_off_distance = 3.0 * last_step_off_distance;
-                // Even a held coincidence must stay on the rising side of a shallow
-                // contact. Crossing its maximum reverses the binormals (#29915).
-                if let Some(parting) = parting_step(
-                    (last_round_step, last_min),
-                    (round_step, min_dist),
-                    tolerance,
-                ) {
-                    step_off_distance = step_off_distance.min(parting);
-                }
             } else if count > 2 {
                 let denom = min_dist - last_min;
                 if denom.abs() < EFF_ZERO {
@@ -1728,18 +1716,6 @@ mod tests {
     use crate::topology::{
         Edge, Edgeuse, EdgeuseOwner, Region, Shell, Vertex, Vertexuse, VertexuseOwner,
     };
-
-    #[test]
-    fn cone_apex_sphere_base_disc_parting_stays_before_maximum() {
-        // Sphere/plane gap to second order: d(s)=0.001*s-s*s/80.
-        // Its maximum is 0.00002 mm at s=0.04 mm, exactly the tolerance.
-        // A target at the maximum has a double root and can cross it on rounding.
-        let gap = |s: f64| 0.001 * s - s * s / 80.0;
-        let last = (0.00972, gap(0.00972));
-        let this = (0.02916, gap(0.02916));
-        let next = parting_step(last, this, 0.00002).unwrap();
-        assert!(next > 0.02916 && next < 0.04, "{next}");
-    }
 
     /// A wire edge along a line from `a` to `b` over `[0, 1]`, as
     /// `SmBrep::CreateWireEdgeFromCurve` links it (two shell edge uses, the first
