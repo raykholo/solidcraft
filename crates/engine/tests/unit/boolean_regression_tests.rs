@@ -5652,17 +5652,23 @@ fn revolved_spline_flare_cuts_panel_at_its_rim() {
     ] {
         s.execute(command, &params).unwrap_or_else(|error| panic!("{command}: {error:?}"));
     }
-    let tool = &s.model.state().body("Tool").unwrap().body;
-    assert!(tool.validity().is_empty(), "{:?}", tool.validity());
-    assert_eq!(tool.shell_count(), 1);
+    {
+        let state = s.model.state();
+        let tool = &state.body("Tool").unwrap().body;
+        assert!(tool.validity().is_empty(), "{:?}", tool.validity());
+        assert_eq!(tool.shell_count(), 1);
+    }
 
     let cut = s.execute("solid.combine", &json!({"target": "Panel", "tools": ["Tool"], "operation": "cut"}));
     let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.clone()).collect();
     assert!(cut.is_ok() && errors.is_empty(), "cut: {cut:?}; feature errors: {errors:?}");
-    let panel = &s.model.state().body("Panel").unwrap().body;
-    assert!(panel.validity().is_empty(), "{:?}", panel.validity());
-    assert_eq!(panel.shell_count(), 1);
-    assert_eq!(s.model.state().bodies.len(), 1);
+    {
+        let state = s.model.state();
+        let panel = &state.body("Panel").unwrap().body;
+        assert!(panel.validity().is_empty(), "{:?}", panel.validity());
+        assert_eq!(panel.shell_count(), 1);
+        assert_eq!(state.bodies.len(), 1);
+    }
     // Every section contains the radius-26 disc and lies inside radius 36.
     // Thus these enclosing cylinders bound the removed volume independently
     // of the spline's shallow second intersection with the top face.

@@ -749,7 +749,7 @@ fn face_gap_to_plane(
             surface.kind(),
             crate::surface::surface::SurfaceKind::BSpline(_)
         ) && !surface.net_is_fitted()
-    }) && false {
+    }) {
         let Some(domain) = crate::topology::face::p1::certified_uv_trim_domain(k, b, f)? else {
             return Ok(None);
         };
