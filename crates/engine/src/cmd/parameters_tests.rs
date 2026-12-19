@@ -2524,3 +2524,26 @@ fn feature_commands_read_bare_numbers_beside_a_parameter_as_the_rebuild_does() {
         assert!(s.model.results.iter().all(|r| r.error.is_none()), "{command} {params}");
     }
 }
+
+/// Diagnostic for #29600: a positive length edit must preserve a separate construction line.
+/// The report starts from a private sketch; this checks the minimal public construction first.
+#[test]
+fn positive_length_edits_preserve_a_construction_line() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [100, 0]], "infer": false}));
+    run(&mut s, "sketch.line", json!({"points": [[20, 20], [40, 20]], "infer": false}));
+    run(&mut s, "sketch.construction", json!({"curves": ["l2"]}));
+    run(&mut s, "sketch.dimension", json!({"entities": ["l1"], "value": "length = 100", "scale_sketch": true}));
+    let feature = s.active_sketch.unwrap();
+    for value in [80, 100, 80] {
+        run(&mut s, "parameters.change", json!({"name": "length", "expression": value.to_string()}));
+        let solved = &s.model.state().sketch(feature).unwrap().sketch;
+        let line = solved.curves.iter().find(|c| c.id == "l1").unwrap();
+        let solidcraft_sketch::CurveKind::Line { a, b } = line.kind else { panic!("expected line") };
+        assert!((solved.points[a].pos.dist(solved.points[b].pos) - f64::from(value)).abs() < 1e-5);
+        let line = solved.curves.iter().find(|c| c.id == "l2").unwrap();
+        let solidcraft_sketch::CurveKind::Line { a, b } = line.kind else { panic!("expected construction line") };
+        assert!((solved.points[a].pos.dist(solved.points[b].pos) - 20.0).abs() < 1e-5);
+    }
+}
