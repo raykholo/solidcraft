@@ -1495,8 +1495,9 @@ One setting per line, sorted by name. A change that adds a setting adds its own 
 - `navigator_arrows` (default true: the custom view navigator has orbit and roll arrows around its body; also `view.navigator {arrows}`)
 - `navigator_fit` (default false: a view chosen on a view navigator also looks at the middle of the model from the one distance that fits its bounding sphere in the free part of the view, at `home_fit_size`; Home and an opened design use the same zoom and centre while it is on, so views chosen after them only turn; #10091)
 - `navigator_home` (default true: the custom view navigator has a Home button beside it; also `view.navigator {home}`)
-- `navigator_style` (`axes` (default), `custom`: the body chosen with `view.navigator`, the signed axes until one is chosen; a value this version doesn't know loads as `axes`)
+- `navigator_style` (`axes` (default), `custom`: the body chosen with `view.navigator`, the signed axes until one is chosen; `plugin:<package-id>/<navigator-id>`: a navigator an installed, turned-on package carries (`navigators@0.1`, [plugin navigators](plugin-navigators.md)), the signed axes while its package is off or its file can't be read; a value this version doesn't know loads as `axes`)
 - `navigator_turn_around` (default true: show the axes navigator's Turn Around button; false restores the previous layout)
+- `navigator_offered` (packages whose navigator offer has been made, so each offers once; the id leaves when the package is removed; not part of any settings page)
 - `navigator_texture` (`themed` (default): the custom view navigator in the theme's navigator colours; `modeled`: in its body's own appearance and edge colour)
 - `offer_stand_up`
 - `orbit_around` (`view_centre` (default: what Pan moves and Fit frames), `origin` (the world origin stays still on screen), `cursor` (the model point under the pointer when the drag began); the older `orbit_cursor` boolean still sets `cursor` when true)
@@ -1736,7 +1737,11 @@ previews the panel's choices while it is open. OK runs `view.navigator`, which s
 `{"style": "custom", "body": "Body1", "texture": "modeled", "arrows": true, "home": false}` (any
 subset; `"body": null` goes back to the signed axes) returns the whole navigator. A body over
 10,000 triangles is refused, and so is a long or flat one: measured across the axes and the
-diagonals, its thinnest width must be at least a fifth of its widest. The body is kept as a
+diagonals, its thinnest width must be at least a fifth of its widest. `view.navigator {"style": "plugin:<package-id>/<navigator-id>"}` chooses a navigator a package carries
+(and sets `navigator_texture` to the one it asks for, once, unless `texture` is given too); one that is not
+available is refused with an error. `view.navigator_export {"body": "Body1", "name": "Cat tree", "path":
+"cat-tree.json"}` writes a body as a navigator file for a package to ship, with the same checks and limits
+(`texture` is optional), and never opens a dialog. The body is kept as a
 snapshot with the preferences and in settings profiles (`settings.profile.*`, as `view_gizmo`), so
 it stays across runs and designs and travels with an exported profile.
 

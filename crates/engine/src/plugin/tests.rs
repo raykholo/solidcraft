@@ -2102,6 +2102,76 @@ mod native {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// A navigator file (`view.navigator_export`) of a box, for the navigator package tests.
+    fn navigator_file(root: &std::path::Path) -> Vec<u8> {
+        let mut s = Session::default();
+        s.execute("solid.box", &json!({"length": 40, "width": 20, "height": 10})).unwrap();
+        let body = s.world_state().unwrap().bodies[0].name.clone();
+        let out = root.join("export.json");
+        s.execute("view.navigator_export", &json!({"body": body, "name": "Little box", "path": out.to_string_lossy()})).unwrap();
+        std::fs::read(out).unwrap()
+    }
+
+    /// A package of navigators and no runtime installs with nothing to grant, its review lists the
+    /// navigators, and `view.navigator` accepts what it declares and refuses the rest.
+    #[test]
+    fn a_navigator_package_installs_without_a_runtime_and_view_navigator_knows_it() {
+        let root = solidcraft_io::vfs::temp_dir().join(format!("solidcraft-plugin-navigators-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut s = Session::default();
+        s.plugin_state.plugins_dir = Some(root.join("plugins"));
+        let plugin =
+            json!({"id":"perch","name":"Perch","version":"1","capabilities":["navigators@0.1"],"navigators":[{"id":"box","source":"box.json"}]});
+        let text = serde_json::to_vec(&plugin).unwrap();
+        let file = navigator_file(&root);
+        let zip = solidcraft_io::safe_zip::write(&[("plugin.json", &text[..]), ("box.json", &file[..])]).unwrap();
+        let path = root.join("perch.zip");
+        std::fs::write(&path, zip).unwrap();
+        assert!(s.execute("view.navigator", &json!({"style": "plugin:perch/box"})).is_err(), "not installed yet");
+        let dry = s.execute("plugin.install", &json!({"path": path.to_string_lossy(), "dry_run": true})).unwrap();
+        assert_eq!(dry["navigators"], json!([{"id":"box","source":"box.json"}]), "{dry}");
+        let installed = s.execute("plugin.install", &json!({"path": path.to_string_lossy()})).unwrap();
+        assert_eq!(installed["id"], "perch");
+        assert!(declares_navigator(&s, "perch", "box"));
+        assert!(!declares_navigator(&s, "perch", "other"));
+        assert!(!declares_navigator(&s, "nobody", "box"));
+        s.execute("view.navigator", &json!({"style": "plugin:perch/box"})).unwrap();
+        for bad in ["plugin:perch/other", "plugin:nobody/box", "plugin:perch", "plugin:/box", "plugins:perch/box"] {
+            assert!(s.execute("view.navigator", &json!({"style": bad})).is_err(), "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `plugin.check` names a navigator file the package lacks or that is not a navigator file, with
+    /// the reason, and passes a good one.
+    #[test]
+    fn check_reports_a_navigator_file_that_cannot_be_read() {
+        let root = solidcraft_io::vfs::temp_dir().join(format!("solidcraft-plugin-navigator-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut s = Session::default();
+        let plugin = json!({"id":"perch","name":"Perch","version":"1","capabilities":["navigators@0.1"],"navigators":[
+            {"id":"good","source":"good.json"},{"id":"gone","source":"gone.json"},{"id":"junk","source":"junk.json"}]});
+        let text = serde_json::to_vec(&plugin).unwrap();
+        let good = navigator_file(&root);
+        let path = root.join("perch.zip");
+        let junk: &[u8] = br#"{"name":"x"}"#;
+        let zip = solidcraft_io::safe_zip::write(&[("plugin.json", &text[..]), ("good.json", &good[..]), ("junk.json", junk)]).unwrap();
+        std::fs::write(&path, zip).unwrap();
+        let reply = s.execute("plugin.check", &json!({"path": path.to_string_lossy()})).unwrap();
+        assert_eq!(reply["ok"], false, "{reply}");
+        let fields: Vec<&str> = reply["problems"].as_array().unwrap().iter().filter_map(|p| p["field"].as_str()).collect();
+        assert!(fields.contains(&"navigators.gone") && fields.contains(&"navigators.junk") && !fields.contains(&"navigators.good"), "{reply}");
+        let only_good =
+            json!({"id":"perch","name":"Perch","version":"1","capabilities":["navigators@0.1"],"navigators":[{"id":"good","source":"good.json"}]});
+        let text = serde_json::to_vec(&only_good).unwrap();
+        std::fs::write(&path, solidcraft_io::safe_zip::write(&[("plugin.json", &text[..]), ("good.json", &good[..])]).unwrap()).unwrap();
+        let reply = s.execute("plugin.check", &json!({"path": path.to_string_lossy()})).unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     impl Drop for Fixture {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);

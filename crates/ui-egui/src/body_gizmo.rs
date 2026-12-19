@@ -323,6 +323,62 @@ struct Cache {
 /// One cache per egui context, kept in its memory.
 type Shared = Arc<Mutex<Option<Cache>>>;
 
+/// A click on a face a package gave a view (`views` in a navigator file): the camera goes to the
+/// side `look` names, as a click on a face goes to the outside of it, and the screen is turned so
+/// `up` points up when the view names one.
+fn look_to(app: &mut SolveApp, view: &solidcraft_engine::plugin::navigator::View) {
+    let Some(look) = Vec3::new(view.look[0], view.look[1], view.look[2]).normalized() else { return };
+    navigator_controls::navigate(app, None, Some(app.cam.to_frame(look)), None, navigator_controls::custom_pivot(app));
+    let Some(up) = view.up.and_then(|up| Vec3::new(up[0], up[1], up[2]).normalized()) else { return };
+    // The camera the turn ends at, upright: roll turns its screen about the viewing direction.
+    let mut target = app.cam_anim.as_ref().map_or(app.cam, |anim| anim.to);
+    target.roll = 0.0;
+    let (right, screen_up, back) = target.basis();
+    let Some(flat) = (up - back * up.dot(back)).normalized() else { return };
+    let roll = (-flat.dot(right)).det_atan2(flat.dot(screen_up));
+    match app.cam_anim.as_mut() {
+        Some(anim) => anim.to.roll = roll,
+        None => app.cam.roll = roll,
+    }
+}
+
+/// A package navigator drawn small, as it would be in the view: what the offer panel shows.
+pub(crate) struct Preview {
+    pub texture: egui::TextureHandle,
+    /// The visible edges, in 0..1 of the picture.
+    pub edges: Vec<([f32; 2], [f32; 2])>,
+    pub edge: Color32,
+}
+
+/// The navigator `loaded` seen from the iso view, in the colours it asks for.
+pub(crate) fn preview(ctx: &egui::Context, loaded: &solidcraft_engine::navigator::Loaded) -> Option<Preview> {
+    let texture = match loaded.texture {
+        Some(solidcraft_engine::plugin::navigator::Texture::Themed) => NavigatorTexture::Themed,
+        _ => NavigatorTexture::Modeled,
+    };
+    let mut cam = Camera::default();
+    cam.set_view(solidcraft_viewport::StandardView::Iso);
+    let side = 160 * SS;
+    let r = raster(&loaded.shape.mesh, &cam, side);
+    let t = Tokens::get().navigator(true);
+    let view = Tokens::view();
+    let look = Look {
+        hovered: None,
+        texture,
+        active: true,
+        colours: [t.navigator_face, t.navigator_hover, view.body, view.viewport_top],
+        lift: view.hover_face_lift,
+    };
+    let image = compose(&r, &loaded.shape, &look);
+    let whole = r.side as f32;
+    let edges = r.edges.iter().map(|(_, a, b)| ([a[0] as f32 / whole, a[1] as f32 / whole], [b[0] as f32 / whole, b[1] as f32 / whole])).collect();
+    let edge = match texture {
+        NavigatorTexture::Themed => t.navigator_border,
+        NavigatorTexture::Modeled => view.body_edge,
+    };
+    Some(Preview { texture: ctx.load_texture("navigator_offer", image, egui::TextureOptions::LINEAR), edges, edge })
+}
+
 /// Draw the custom navigator as `shown` says (the panel's choices while it is open).
 pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: crate::view_gizmo::Shown, focused_view: bool) {
     let Some(shape) = shown.shape else { return };
@@ -418,10 +474,14 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
     if let Some(tri) = hovered {
         crate::scenario::publish_count("body_gizmo:hovered", f64::from(mesh.tri_face.get(tri).copied().unwrap_or_default()));
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        if ui.input(|i| i.pointer.primary_clicked())
-            && let Some(normal) = shape.face_normal(tri)
-        {
-            navigator_controls::navigate(app, None, Some(app.cam.to_frame(normal)), None, navigator_controls::custom_pivot(app));
+        if ui.input(|i| i.pointer.primary_clicked()) {
+            // A face the package gave a view looks where it says; any other looks straight at itself.
+            let view = mesh.tri_face.get(tri).and_then(|face| shown.loaded.as_ref().and_then(|loaded| loaded.views.get(face)));
+            if let Some(view) = view {
+                look_to(app, view);
+            } else if let Some(normal) = shape.face_normal(tri) {
+                navigator_controls::navigate(app, None, Some(app.cam.to_frame(normal)), None, navigator_controls::custom_pivot(app));
+            }
         }
     }
     if shown.arrows {

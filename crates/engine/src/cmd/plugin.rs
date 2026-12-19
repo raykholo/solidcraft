@@ -254,6 +254,7 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
         tints: keys(craft_plugin::shader::ShaderKind::Tint),
         panel_shaders: keys(craft_plugin::shader::ShaderKind::Panel),
         themes: manifest.themes.clone(),
+        navigators: manifest.navigators.clone(),
         replaces,
         installed,
         folder: folder.to_string_lossy().into_owned(),

@@ -88,6 +88,10 @@ macro_rules! unpaged_preferences {
             /// My Library: the folder new libraries are saved to, listed right after the built-in library.
             /// Empty where there is no data folder (the browser): then there is no My Library.
             my_library_folder: String = solidcraft_engine::recovery::data_dir().map(|d| d.join("libraries").to_string_lossy().into_owned()).unwrap_or_default();
+            /// Packages whose navigator offer has been made (RFC 0017, Amendment 1): a package offers its
+            /// navigator once, whatever the answer, also after an update. The id leaves when the package is
+            /// removed, so a reinstall offers again.
+            navigator_offered: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
             /// Read with Modeled as the custom navigator's default texture. Missing (false) only in
             /// preferences saved before that, which all carry `themed` whether it was chosen or not:
             /// [`migrate`] reads that as Modeled once and sets this, so a later Themed stays.

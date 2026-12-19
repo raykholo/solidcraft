@@ -392,6 +392,46 @@ fn navigator_checks_and_echoes_its_settings_and_refuses_a_missing_body() {
     assert!(!spec.undoable && spec.contract.is_some() && spec.output.is_some());
 }
 
+#[test]
+fn navigator_export_writes_a_file_the_reader_takes_and_refuses_what_the_picker_refuses() {
+    assert_keys(input_schema_for::<super::NavigatorExportParams>(), &["body", "name", "path", "texture"]);
+    let out = output_schema_for::<super::NavigatorExportResult>();
+    let root = out.as_value();
+    let dir = solidcraft_io::vfs::temp_dir().join(format!("solidcraft-navigator-export-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Session::default();
+    s.execute("solid.box", &json!({"length": 40, "width": 20, "height": 10})).unwrap();
+    let body = s.world_state().unwrap().bodies[0].name.clone();
+    let before = (s.revision, s.doc.to_json(), s.undo.len());
+    let path = dir.join("box.json").to_string_lossy().into_owned();
+    let reply = s.execute("view.navigator_export", &json!({"body": body, "name": "Box", "path": path, "texture": "themed"})).unwrap();
+    assert!(conforms(root, root, &reply), "{reply} does not match {root}");
+    assert_eq!(reply["name"], "Box");
+    assert_eq!(reply["triangles"], 12);
+    let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!((file["format"].as_str(), file["texture"].as_str()), (Some("solidcraft-navigator/1"), Some("themed")));
+    assert!(crate::navigator::Shape::from_json(&file["body"]).is_some(), "the file's drawing reads back");
+    assert_eq!((s.revision, s.doc.to_json(), s.undo.len()), before, "an export is never part of the design");
+    let txt = dir.join("box.txt").to_string_lossy().into_owned();
+    for bad in [
+        json!({"body": body, "name": "Box", "path": txt}),
+        json!({"body": "No such body", "name": "Box", "path": path}),
+        json!({"body": body, "name": "", "path": path}),
+        json!({"body": body, "path": path}),
+    ] {
+        assert!(s.execute("view.navigator_export", &bad).is_err(), "{bad}");
+    }
+    let mut thin = Session::default();
+    thin.execute("solid.box", &json!({"length": 100, "width": 10, "height": 10})).unwrap();
+    let thin_body = thin.world_state().unwrap().bodies[0].name.clone();
+    let err = thin.execute("view.navigator_export", &json!({"body": thin_body, "name": "Bar", "path": path})).unwrap_err().to_string();
+    assert!(err.contains("too thin"), "{err}");
+    let spec = crate::find_command("view.navigator_export").unwrap();
+    assert!(!spec.undoable && spec.contract.is_some() && spec.output.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 const LAYOUT_COMMANDS: [&str; 5] = ["view.layout", "view.history_layout", "view.graphics_preset", "view.ambient_occlusion", "view.navigate"];
 
 /// A camera for `view.navigate`.

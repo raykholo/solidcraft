@@ -8604,7 +8604,7 @@ pub(crate) fn section_clip(
 pub(crate) fn axis_view_size(style: crate::prefs::NavigatorStyle) -> f32 {
     match style {
         crate::prefs::NavigatorStyle::Axes => 116.0,
-        crate::prefs::NavigatorStyle::Custom => navigator_controls::SIZE,
+        crate::prefs::NavigatorStyle::Custom | crate::prefs::NavigatorStyle::Plugin(_) => navigator_controls::SIZE,
     }
 }
 // Keep command panels anchored independently of the navigator's display size.
@@ -15895,8 +15895,12 @@ fn axis_view_orbit(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, custom_cub
     let orbit = crate::view_compass::orbit(ui, &mut drag, may_start, |p| {
         let shown = crate::view_gizmo::shown(app);
         match shown.style {
-            crate::prefs::NavigatorStyle::Custom if shown.shape.is_some() => body_gizmo::drag_origin(app, rect, p),
-            crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Custom => axis_rect(app, rect).contains(p),
+            crate::prefs::NavigatorStyle::Custom | crate::prefs::NavigatorStyle::Plugin(_) if shown.shape.is_some() => {
+                body_gizmo::drag_origin(app, rect, p)
+            }
+            crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Custom | crate::prefs::NavigatorStyle::Plugin(_) => {
+                axis_rect(app, rect).contains(p)
+            }
         }
     });
     (app.viewport.axis_drag, app.viewport.axis_warp) = (drag.at, drag.warp);
@@ -15961,8 +15965,12 @@ pub(crate) fn axis_view(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focus
     gizmo_menu(app, ui, rect);
     let shown = crate::view_gizmo::shown(app);
     match shown.style {
-        crate::prefs::NavigatorStyle::Custom if shown.shape.is_some() => body_gizmo::show(app, ui, rect, shown, focused_view),
-        crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Custom => signed_axis_view(app, ui, rect, focused_view),
+        crate::prefs::NavigatorStyle::Custom | crate::prefs::NavigatorStyle::Plugin(_) if shown.shape.is_some() => {
+            body_gizmo::show(app, ui, rect, shown, focused_view)
+        }
+        crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Custom | crate::prefs::NavigatorStyle::Plugin(_) => {
+            signed_axis_view(app, ui, rect, focused_view)
+        }
     }
 }
 

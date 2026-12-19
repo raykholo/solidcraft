@@ -116,6 +116,9 @@ pub struct Plugin {
     pub updates: Option<String>,
     /// Its colour themes (`themes@0.1`): key `plugin:id/theme`, name and theme file.
     pub themes: Vec<(String, String, String)>,
+    /// Its view navigators (`navigators@0.1`), as the manifest declares them; the picker lists the
+    /// ones that read ([`crate::plugin_navigators`]).
+    pub navigators: Vec<solidcraft_engine::plugin::navigator::NavigatorDecl>,
     /// Its live screen (`screen@0.1`): the frames it draws on a face of the model.
     pub screen: Option<solidcraft_engine::plugin::screen::ScreenSpec>,
     /// The shader that draws its screen's picture, if one does: key (`plugin/shader`) and name.
@@ -199,6 +202,7 @@ fn check(m: Manifest, folder: &str) -> Result<Plugin, String> {
         pictures: Vec::new(),
         updates: None,
         themes: Vec::new(),
+        navigators: Vec::new(),
         screen: None,
         screen_shader: None,
         screen_frames: false,
@@ -297,6 +301,7 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
     plugin.pictures = pictures;
     plugin.updates = parsed.updates.map(|updates| updates.github);
     plugin.themes = themes;
+    plugin.navigators = parsed.navigators;
     let executable = parsed.runtime.is_some();
     // A screen drawn by a shader alone, or (below) one with frames.
     plugin.screen = parsed.screen.clone();
@@ -700,6 +705,7 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context, wait: bool) {
 /// the session, so nothing of it reaches this one).
 fn tick_at(app: &mut SolveApp, ctx: &egui::Context, wait: bool, now: web_time::Instant) {
     crate::plugin_themes::sync(app);
+    crate::plugin_navigators::sync(app, ctx, wait);
     let Some(job) = app.prefs_window.plugin_job.take() else { return };
     let result = if wait {
         job.done.recv().unwrap_or_else(|e| Err(e.to_string()))
@@ -730,6 +736,7 @@ fn tick_at(app: &mut SolveApp, ctx: &egui::Context, wait: bool, now: web_time::I
             // started: a revoked record must not come back with this job's grant.
             sync_policy(app);
             app.plugin_themes.signature = None;
+            app.plugin_navigators.signature = None;
             // Preferences can change while package I/O runs. Keep a newer decision for this id.
             // A write to the stored grants during the job counts as a newer decision, unless the record this
             // job started from is still exactly as it was (an unrelated write).
@@ -770,6 +777,11 @@ fn tick_at(app: &mut SolveApp, ctx: &egui::Context, wait: bool, now: web_time::I
         }
         if matches!(job.action, PackageAction::Install) {
             crate::plugin_install::installed(app, &reply);
+            // Installed from the window, so a navigator the package offers is offered (never for a
+            // package a script or the command line installs).
+            if let Some(id) = reply.get("id").and_then(serde_json::Value::as_str) {
+                crate::plugin_navigators::turned_on(app, id);
+            }
         }
         Ok(reply)
     });
@@ -1142,6 +1154,22 @@ fn plugin_card(app: &mut SolveApp, ui: &mut egui::Ui, dir: &Path, plugin: &Plugi
             ui.label(RichText::new(crate::plugin_themes::hint(&names)).size(t.font_small).color(t.text_dim));
         });
     }
+    if !plugin.navigators.is_empty() {
+        let (names, refused) = crate::plugin_navigators::card(app, plugin);
+        let mut lines = Vec::new();
+        if !names.is_empty() {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            lines.push(tr!("prefs.plugin_navigators", names = &names.join(", ")).to_string());
+        }
+        lines
+            .extend(refused.iter().map(|(id, reason)| tr!("prefs.plugin_navigator_refused", id = id.as_str(), reason = reason.as_str()).to_string()));
+        for line in lines {
+            ui.horizontal_wrapped(|ui| {
+                ui.add_space(t.space_12);
+                ui.label(RichText::new(line).size(t.font_small).color(t.text_dim));
+            });
+        }
+    }
     crate::scenario::publish_target(&format!("prefs:plugin:{}:folder", plugin.id), folder.rect);
     crate::scenario::publish_target(&format!("prefs:plugin:{}", plugin.id), check.rect);
     if folder.clicked()
@@ -1152,6 +1180,7 @@ fn plugin_card(app: &mut SolveApp, ui: &mut egui::Ui, dir: &Path, plugin: &Plugi
     if was_on != on {
         if on {
             app.preferences.disabled_plugins.remove(&plugin.id);
+            crate::plugin_navigators::turned_on(app, &plugin.id);
         } else if app.preferences.disabled_plugins.len() < MAX_DISABLED {
             app.preferences.disabled_plugins.insert(plugin.id.clone());
         }
@@ -2693,6 +2722,7 @@ mod tests {
             pictures: Vec::new(),
             updates: None,
             themes: Vec::new(),
+            navigators: Vec::new(),
             screen: None,
             screen_shader: None,
             screen_frames: false,

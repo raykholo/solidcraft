@@ -1,0 +1,98 @@
+{
+  "en": {
+    "cmd.view.navigator_export": "Export View Navigator",
+    "plugin_install.navigators": "View navigators for the navigator picker: {names}",
+    "prefs.plugin_navigator_refused": "The navigator {id} is not offered: {reason}",
+    "prefs.plugin_navigators": "Navigators: {names}",
+    "view_gizmo.offer_not_now": "Not now",
+    "view_gizmo.offer_note": "This package offers a view navigator. Nothing changes unless you choose it.",
+    "view_gizmo.offer_title": "New view navigator",
+    "view_gizmo.offer_use": "Use this navigator",
+    "view_gizmo.plugin_navigator": "{name} ({package})",
+    "view_gizmo.plugin_unavailable": "The navigator {name} is not available (its package is off or removed, or its file can't be read); the signed axes are drawn."
+  },
+  "ar": {
+    "cmd.view.navigator_export": "تصدير مستكشف العرض",
+    "plugin_install.navigators": "مستكشفات العرض لمنتقي المستكشف: {names}",
+    "prefs.plugin_navigator_refused": "لا يُعرض المستكشف {id}: {reason}",
+    "prefs.plugin_navigators": "المستكشفات: {names}",
+    "view_gizmo.offer_not_now": "ليس الآن",
+    "view_gizmo.offer_note": "تقدّم هذه الحزمة مستكشف عرض. لن يتغيّر شيء ما لم تختره.",
+    "view_gizmo.offer_title": "مستكشف عرض جديد",
+    "view_gizmo.offer_use": "استخدم هذا المستكشف",
+    "view_gizmo.plugin_navigator": "{name} ({package})",
+    "view_gizmo.plugin_unavailable": "المستكشف {name} غير متاح (حزمته معطّلة أو محذوفة، أو لا يمكن قراءة ملفه)؛ تُرسم المحاور الموقّعة."
+  },
+  "de": {
+    "cmd.view.navigator_export": "Ansichtsnavigator exportieren",
+    "plugin_install.navigators": "Ansichtsnavigatoren für die Navigatorauswahl: {names}",
+    "prefs.plugin_navigator_refused": "Der Navigator {id} wird nicht angeboten: {reason}",
+    "prefs.plugin_navigators": "Navigatoren: {names}",
+    "view_gizmo.offer_not_now": "Nicht jetzt",
+    "view_gizmo.offer_note": "Dieses Paket bietet einen Ansichtsnavigator an. Es ändert sich nichts, solange Sie ihn nicht wählen.",
+    "view_gizmo.offer_title": "Neuer Ansichtsnavigator",
+    "view_gizmo.offer_use": "Diesen Navigator verwenden",
+    "view_gizmo.plugin_navigator": "{name} ({package})",
+    "view_gizmo.plugin_unavailable": "Der Navigator {name} ist nicht verfügbar (sein Paket ist ausgeschaltet oder entfernt, oder seine Datei ist nicht lesbar); die Achsen mit Vorzeichen werden gezeichnet."
+  },
+  "he": {
+    "cmd.view.navigator_export": "ייצוא נאביגטור תצוגה",
+    "plugin_install.navigators": "נאביגטורי תצוגה לבורר הנאביגטור: {names}",
+    "prefs.plugin_navigator_refused": "הנאביגטור {id} לא מוצע: {reason}",
+    "prefs.plugin_navigators": "נאביגטורים: {names}",
+    "view_gizmo.offer_not_now": "לא עכשיו",
+    "view_gizmo.offer_note": "החבילה הזו מציעה נאביגטור תצוגה. דבר לא ישתנה אלא אם תבחרו בו.",
+    "view_gizmo.offer_title": "נאביגטור תצוגה חדש",
+    "view_gizmo.offer_use": "השתמשו בנאביגטור הזה",
+    "view_gizmo.plugin_navigator": "{name} ({package})",
+    "view_gizmo.plugin_unavailable": "הנאביגטור {name} אינו זמין (החבילה שלו כבויה או הוסרה, או שאי אפשר לקרוא את הקובץ שלו); מוצגים הצירים החתומים."
+  },
+  "ja": {
+    "cmd.view.navigator_export": "ビューナビゲーターを書き出す",
+    "plugin_install.navigators": "ナビゲーター選択に追加するビューナビゲーター: {names}",
+    "prefs.plugin_navigator_refused": "ナビゲーター {id} は提供されません: {reason}",
+    "prefs.plugin_navigators": "ナビゲーター: {names}",
+    "view_gizmo.offer_not_now": "今はしない",
+    "view_gizmo.offer_note": "このパッケージはビューナビゲーターを提案しています。選ばない限り何も変わりません。",
+    "view_gizmo.offer_title": "新しいビューナビゲーター",
+    "view_gizmo.offer_use": "このナビゲーターを使う",
+    "view_gizmo.plugin_navigator": "{name} ({package})",
+    "view_gizmo.plugin_unavailable": "ナビゲーター {name} は利用できません(パッケージがオフか削除されているか、ファイルを読み取れません)。符号付きの軸を表示します。"
+  },
+  "ko": {
+    "cmd.view.navigator_export": "뷰 내비게이터 내보내기",
+    "plugin_install.navigators": "내비게이터 선택기에 추가되는 뷰 내비게이터: {names}",
+    "prefs.plugin_navigator_refused": "내비게이터 {id}은(는) 제공되지 않습니다: {reason}",
+    "prefs.plugin_navigators": "내비게이터: {names}",
+    "view_gizmo.offer_not_now": "나중에",
+    "view_gizmo.offer_note": "이 패키지는 뷰 내비게이터를 제안합니다. 선택하지 않으면 아무것도 바뀌지 않습니다.",
+    "view_gizmo.offer_title": "새 뷰 내비게이터",
+    "view_gizmo.offer_use": "이 내비게이터 사용",
+    "view_gizmo.plugin_navigator": "{name} ({package})",
+    "view_gizmo.plugin_unavailable": "내비게이터 {name}을(를) 사용할 수 없습니다(패키지가 꺼졌거나 제거되었거나 파일을 읽을 수 없음). 부호 있는 축을 표시합니다."
+  },
+  "vi": {
+    "cmd.view.navigator_export": "Xuất bộ điều hướng khung nhìn",
+    "plugin_install.navigators": "Bộ điều hướng khung nhìn cho trình chọn bộ điều hướng: {names}",
+    "prefs.plugin_navigator_refused": "Bộ điều hướng {id} không được cung cấp: {reason}",
+    "prefs.plugin_navigators": "Bộ điều hướng: {names}",
+    "view_gizmo.offer_not_now": "Để sau",
+    "view_gizmo.offer_note": "Gói này đề xuất một bộ điều hướng khung nhìn. Sẽ không có gì thay đổi nếu bạn không chọn nó.",
+    "view_gizmo.offer_title": "Bộ điều hướng khung nhìn mới",
+    "view_gizmo.offer_use": "Dùng bộ điều hướng này",
+    "view_gizmo.plugin_navigator": "{name} ({package})",
+    "view_gizmo.plugin_unavailable": "Bộ điều hướng {name} không khả dụng (gói của nó đang tắt hoặc đã bị gỡ, hoặc không đọc được tệp); các trục có dấu được vẽ."
+  },
+  "zh": {
+    "cmd.view.navigator_export": "导出视图导航器",
+    "plugin_install.navigators": "导航器选择器中的视图导航器:{names}",
+    "prefs.plugin_navigator_refused": "未提供导航器 {id}:{reason}",
+    "prefs.plugin_navigators": "导航器:{names}",
+    "view_gizmo.offer_not_now": "暂不",
+    "view_gizmo.offer_note": "此软件包提供了一个视图导航器。除非你选择它,否则不会有任何改变。",
+    "view_gizmo.offer_title": "新的视图导航器",
+    "view_gizmo.offer_use": "使用此导航器",
+    "view_gizmo.plugin_navigator": "{name} ({package})",
+    "view_gizmo.plugin_unavailable": "导航器 {name} 不可用(其软件包已关闭或移除,或无法读取其文件);将显示带符号的坐标轴。"
+  }
+}
