@@ -4234,6 +4234,29 @@ mod tests {
         }
     }
 
+    /// Two straight edges run on along (0, 10, z), but their other faces
+    /// differ: y = 10 below z = 10, y = 10 + x above it. On the shared
+    /// face x = 0 the Rr rails are y = 10 - r and y = 10 + r - r sqrt(2).
+    /// Their separation r(2 - sqrt(2)) is positive for every r > 0:
+    /// no crossing exists to start the end-face mitre. This is the
+    /// four-edge run-on construction missing from the rectangular probe.
+    #[test]
+    fn tangent_rounds_with_separated_rails_name_the_end_face_limit() {
+        let lower = crate::build::box_solid(Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0)).unwrap();
+        let outline = [Vec2::ZERO, Vec2::new(10.0, 0.0), Vec2::new(10.0, 20.0), Vec2::new(0.0, 10.0)];
+        let upper = crate::build::extrude(&Plane::XY, &[Region2 { outer: Loop2::polygon(&outline), holes: vec![] }], 10.0, 20.0).unwrap().pop().unwrap();
+        let body = crate::boolean(&lower, &upper, crate::BoolOp::Union).unwrap().unwrap();
+        // Lower box 1000 plus upper trapezium (10 + 20) * 10 / 2 * 10.
+        assert!(body.validity().is_empty(), "{:?}", body.validity());
+        assert!((crate::measure(&body).unwrap().volume - 2500.0).abs() < 1e-6);
+        let picks = [Vec3::new(0.0, 10.0, 5.0), Vec3::new(0.0, 10.0, 15.0)];
+        for r in [1.0, 2.0, 3.0] {
+            let error = fillet(&body, &picks, r).unwrap_err().to_string();
+            assert!(error.contains("rails on the shared face do not cross"), "r {r}: {error}");
+            assert!(error.contains("round only one of the two edges"), "r {r}: {error}");
+        }
+    }
+
     #[test]
     fn a_tangent_chain_keeps_its_edges_and_their_order() {
         let (prism, pick) = polygon_prism(240);
