@@ -584,7 +584,7 @@ fn navigator_export(s: &mut Session, p: &Value) -> Result<Value> {
             path: request.path,
             name: request.name,
             body: request.body,
-            triangles: shape.mesh.triangles.len(),
+            triangles: cad_geom::navigator::triangle_count(&shape.mesh),
             bytes: bytes.len(),
         },
     )

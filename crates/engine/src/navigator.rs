@@ -10,7 +10,7 @@
 //!
 //! A package's navigator is read by [`load`]: a `.json` navigator file, or a `.sc` design whose
 //! named body is snapshotted exactly as the Custom navigator's picker does ([`snapshot_of`]).
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cad_values::Vec3;
@@ -18,7 +18,7 @@ use craft_plugin::navigator::{self as declared, NavigatorDecl, Source, Texture, 
 use serde_json::{Value, json};
 
 use crate::Session;
-use crate::geom::{Mesh, MeshGeom, Vec3Geom};
+use crate::geom::{Mesh, MeshGeom};
 
 /// Bodies with more triangles cannot be the gizmo: the snapshot of one at the limit stays well
 /// inside a settings profile (about 300 KiB of its 1 MiB), and the gizmo redraws every triangle
@@ -37,7 +37,7 @@ pub const ASPECT_SLACK: f64 = 1e-3;
 pub const NO_FACE: u16 = u16::MAX;
 pub const MAX_NAME: usize = 256;
 /// Stored units per half longest side.
-pub const UNIT: f64 = 10_000.0;
+pub const UNIT: f64 = cad_geom::navigator::UNIT;
 
 /// A body's shape as the gizmo draws it.
 #[derive(Clone, Debug)]
@@ -99,7 +99,7 @@ impl Shape {
         let words = |key: &str, cap: usize| -> Option<Vec<u16>> { numbers(v, key, cap) };
         let tris = words("t", 3 * MAX_TRIANGLES).ok_or(lists)?;
         let faces = words("f", MAX_TRIANGLES).ok_or(lists)?;
-        let point = |p: &[i16; 3]| Vec3::new(f64::from(p[0]) / UNIT, f64::from(p[1]) / UNIT, f64::from(p[2]) / UNIT);
+        let point = cad_geom::navigator::unpack_point;
         let points = points.as_chunks::<3>().0;
         let mut corners: Vec<([Vec3; 3], u32)> = Vec::new();
         for (t, face) in tris.as_chunks::<3>().0.iter().zip(faces.iter().chain(std::iter::repeat(&0))) {
@@ -113,27 +113,7 @@ impl Shape {
         if corners.is_empty() {
             return Err("the snapshot has no triangles");
         }
-        // Normals smooth across a face's shared corners, sharp between faces.
-        let mut sums: HashMap<(u32, [u64; 3]), Vec3> = HashMap::new();
-        let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
-        for (p, face) in &corners {
-            let n = (p[1] - p[0]).cross(p[2] - p[0]);
-            for v in p {
-                let e = sums.entry((*face, key(*v))).or_insert(Vec3::ZERO);
-                *e += n;
-            }
-        }
-        let mut mesh = Mesh::default();
-        for (p, face) in &corners {
-            let flat = (p[1] - p[0]).cross(p[2] - p[0]).normalized().unwrap_or(Vec3::Z);
-            let base = u32::try_from(mesh.positions.len()).unwrap_or(u32::MAX);
-            for v in p {
-                mesh.positions.push(*v);
-                mesh.normals.push(sums.get(&(*face, key(*v))).and_then(|n| n.normalized()).unwrap_or(flat));
-            }
-            mesh.triangles.push([base, base.saturating_add(1), base.saturating_add(2)]);
-            mesh.tri_face.push(*face);
-        }
+        let mut mesh = cad_geom::navigator::shaded_mesh(&corners);
         // Edges are optional: a snapshot without readable ones is drawn without its lines.
         let edge_points: Vec<i16> = numbers(v, "e", MAX_EDGE_POINTS * 3).unwrap_or_default();
         let mut edge_points = edge_points.as_chunks::<3>().0.iter().map(point);
@@ -182,22 +162,7 @@ impl Shape {
     /// The direction to look from to see the face of triangle `tri` straight on: a planar
     /// face's normal, or a curved face's at that triangle.
     pub fn face_normal(&self, tri: usize) -> Option<Vec3> {
-        let m = &self.mesh;
-        let normal = |t: &[u32; 3]| m.tri(t).and_then(|p| (p[1] - p[0]).cross(p[2] - p[0]).normalized());
-        let seen = normal(m.triangles.get(tri)?)?;
-        let face = *m.tri_face.get(tri)?;
-        let mut sum = Vec3::ZERO;
-        let mut planar = true;
-        for (t, f) in m.triangles.iter().zip(&m.tri_face) {
-            if *f != face {
-                continue;
-            }
-            let Some(p) = m.tri(t) else { continue };
-            let area = (p[1] - p[0]).cross(p[2] - p[0]);
-            planar &= area.normalized().is_none_or(|n| n.dot(seen) > 1.0 - 1e-6);
-            sum += area;
-        }
-        Some(if planar { sum.normalized().unwrap_or(seen) } else { seen })
+        cad_geom::navigator::face_normal(&self.mesh, tri)
     }
 }
 
@@ -208,30 +173,11 @@ pub fn fits(mesh: &Mesh) -> bool {
 
 /// Why a body can't be the gizmo, as a message id (`None`: it can).
 pub fn refusal(mesh: &Mesh) -> Option<&'static str> {
-    if !(1..=MAX_TRIANGLES).contains(&mesh.triangles.len()) {
+    if !(1..=MAX_TRIANGLES).contains(&cad_geom::navigator::triangle_count(mesh)) {
         return Some("view_gizmo.too_detailed");
     }
-    let (thinnest, widest) = widths(&mesh.positions);
+    let (thinnest, widest) = cad_geom::navigator::widths(&mesh.positions);
     (!(widest > 0.0 && thinnest * MAX_ASPECT * (1.0 + ASPECT_SLACK) >= widest)).then_some("view_gizmo.too_thin")
-}
-
-/// The thinnest and the widest the points are across, measured along the three axes, the six
-/// face diagonals and the four body diagonals, so a stick lying diagonally is found too.
-fn widths(points: &[Vec3]) -> (f64, f64) {
-    let mut directions = vec![Vec3::X, Vec3::Y, Vec3::Z];
-    for (a, b) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::X)] {
-        directions.extend([a + b, a - b]);
-    }
-    directions.extend([Vec3::new(1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)]);
-    let (mut thinnest, mut widest) = (f64::INFINITY, 0.0_f64);
-    for d in directions.into_iter().filter_map(|d| d.normalized()) {
-        let (lo, hi) =
-            points.iter().map(|p| p.dot(d)).filter(|x| x.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
-        let width = if hi >= lo { hi - lo } else { 0.0 };
-        thinnest = thinnest.min(width);
-        widest = widest.max(width);
-    }
-    (thinnest, widest)
 }
 
 fn rgb(c: &Value) -> Option<[u8; 3]> {
@@ -276,49 +222,8 @@ impl Word for u16 {
 /// a point, or has a face number too large to store.
 fn snapshot(name: &str, mesh: &Mesh, colour: Option<[u8; 3]>, faces: &BTreeMap<u32, [u8; 3]>) -> Option<Value> {
     let b = mesh.bounds();
-    if b.is_empty() {
-        return None;
-    }
-    let size = b.max - b.min;
-    let half = size.x.max(size.y).max(size.z) * 0.5;
-    if !half.is_finite() || half <= 0.0 {
-        return None;
-    }
-    let centre = b.center();
-    let unit = |x: f64| (x.round().clamp(-UNIT, UNIT)) as i16;
-    let q = |p: Vec3| {
-        let d = (p - centre) / half * UNIT;
-        [unit(d.x), unit(d.y), unit(d.z)]
-    };
-    let mut index: HashMap<[i16; 3], u16> = HashMap::new();
-    let (mut v, mut t, mut f) = (Vec::new(), Vec::new(), Vec::new());
-    for (i, tri) in mesh.triangles.iter().enumerate().take(MAX_TRIANGLES) {
-        let Some(p) = mesh.tri(tri) else { continue };
-        for p in p {
-            let k = q(p);
-            let id = match index.get(&k) {
-                Some(id) => *id,
-                None => {
-                    let id = u16::try_from(index.len()).ok()?;
-                    index.insert(k, id);
-                    v.extend(k);
-                    id
-                }
-            };
-            t.push(id);
-        }
-        f.push(u16::try_from(mesh.tri_face.get(i).copied().unwrap_or(0)).ok().filter(|f| *f != NO_FACE)?);
-    }
-    let (mut e, mut en, mut ef) = (Vec::new(), Vec::new(), Vec::new());
-    for (i, line) in mesh.edges.iter().enumerate().take(MAX_EDGES) {
-        if mesh.seams.get(i) == Some(&true) || mesh.smooth_edges.get(i) == Some(&true) || e.len() / 3 + line.len() > MAX_EDGE_POINTS {
-            continue;
-        }
-        e.extend(line.iter().flat_map(|p| q(*p)));
-        en.push(line.len());
-        let bounds = mesh.edge_faces.get(i).map(Vec::as_slice).unwrap_or_default();
-        ef.extend((0..2).map(|j| bounds.get(j).and_then(|f| u16::try_from(*f).ok()).unwrap_or(NO_FACE)));
-    }
+    let cad_geom::navigator::Packed { v, t, f, e, en, ef } =
+        cad_geom::navigator::pack(mesh, b.min, b.max, b.is_empty(), MAX_TRIANGLES, MAX_EDGES, MAX_EDGE_POINTS, NO_FACE)?;
     let fc: Vec<Value> = faces.iter().map(|(f, c)| json!([f, c[0], c[1], c[2]])).collect();
     Some(json!({
         "name": name,

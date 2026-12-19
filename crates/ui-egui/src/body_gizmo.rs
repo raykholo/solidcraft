@@ -14,7 +14,6 @@
 use super::*;
 use crate::prefs::NavigatorTexture;
 use crate::view_gizmo::Shape;
-use cad_geom::det::DetMath;
 use solidcraft_engine::geom::Mesh;
 use std::sync::{Arc, Mutex};
 
@@ -327,15 +326,14 @@ type Shared = Arc<Mutex<Option<Cache>>>;
 /// side `look` names, as a click on a face goes to the outside of it, and the screen is turned so
 /// `up` points up when the view names one.
 fn look_to(app: &mut SolveApp, view: &solidcraft_engine::plugin::navigator::View) {
-    let Some(look) = Vec3::new(view.look[0], view.look[1], view.look[2]).normalized() else { return };
+    let Some(look) = cad_geom::navigator::direction(view.look) else { return };
     navigator_controls::navigate(app, None, Some(app.cam.to_frame(look)), None, navigator_controls::custom_pivot(app));
-    let Some(up) = view.up.and_then(|up| Vec3::new(up[0], up[1], up[2]).normalized()) else { return };
+    let Some(up) = view.up.and_then(cad_geom::navigator::direction) else { return };
     // The camera the turn ends at, upright: roll turns its screen about the viewing direction.
     let mut target = app.cam_anim.as_ref().map_or(app.cam, |anim| anim.to);
     target.roll = 0.0;
     let (right, screen_up, back) = target.basis();
-    let Some(flat) = (up - back * up.dot(back)).normalized() else { return };
-    let roll = (-flat.dot(right)).det_atan2(flat.dot(screen_up));
+    let Some(roll) = cad_geom::navigator::roll(up, right, screen_up, back) else { return };
     match app.cam_anim.as_mut() {
         Some(anim) => anim.to.roll = roll,
         None => app.cam.roll = roll,
