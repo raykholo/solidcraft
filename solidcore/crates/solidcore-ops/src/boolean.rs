@@ -878,15 +878,29 @@ mod tests {
                 }
             };
             let expected = std::f64::consts::PI
-                * (radius * radius * radius + radius * radius * gap / 2.0
-                    - gap * gap * gap / 6.0);
-            let volume = body.volume(1e-10).unwrap();
-            assert!(
-                (volume - expected).abs() < expected * 1e-9,
-                "R={radius}, g={gap}: {volume}, expected {expected}"
+                * (radius * radius * radius + radius * radius * gap / 2.0 - gap * gap * gap / 6.0);
+            // Collect every case before asserting: a wrong volume in the first case must
+            // not hide a refusal or invalid topology in either of the other two.
+            let volume = body.volume(1e-10);
+            let solids = body.solid_count();
+            let check = body.check(CheckLevel::All);
+            eprintln!(
+                "R={radius}, g={gap}: expected={expected}, volume={volume:?}, solids={solids:?}, check={check:?}"
             );
-            assert_eq!(body.solid_count().unwrap(), 1);
-            assert_eq!(body.check(CheckLevel::All).unwrap().failures, 0);
+            match volume {
+                Ok(volume) if (volume - expected).abs() < expected * 1e-9 => {}
+                other => failures.push(format!(
+                    "R={radius}, g={gap}: volume {other:?}, expected {expected}"
+                )),
+            }
+            match solids {
+                Ok(1) => {}
+                other => failures.push(format!("R={radius}, g={gap}: solid count {other:?}")),
+            }
+            match check {
+                Ok(report) if report.failures == 0 => {}
+                other => failures.push(format!("R={radius}, g={gap}: validity {other:?}")),
+            }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
