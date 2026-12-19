@@ -370,6 +370,9 @@ mod plugin_events;
 mod plugin_images;
 pub mod plugin_install;
 pub(crate) mod plugin_menu;
+pub(crate) mod plugin_navigators;
+#[cfg(test)]
+mod plugin_navigators_tests;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_panels;
 pub(crate) mod plugin_run_failures;
@@ -1286,6 +1289,8 @@ pub struct SolveApp {
     pub(crate) plugin_panels: plugin_panels::State,
     /// The colour themes plugins offer (`themes@0.1`), read again when the plugins change.
     pub(crate) plugin_themes: plugin_themes::State,
+    /// The view navigators packages offer (`navigators@0.1`), read again when the packages change.
+    pub(crate) plugin_navigators: plugin_navigators::State,
     /// The bodies of a just-opened Y-up file, offered to be stood up (`stand_up`).
     pub stand_up: Option<Vec<String>>,
     /// The placement of the component that file came in as: the offer turns it.
@@ -1729,6 +1734,7 @@ impl SolveApp {
             #[cfg(not(target_arch = "wasm32"))]
             plugin_panels: Default::default(),
             plugin_themes: Default::default(),
+            plugin_navigators: Default::default(),
             stand_up: None,
             stand_up_occurrence: None,
             stand_up_digest: None,
@@ -2622,6 +2628,7 @@ impl SolveApp {
                     plugin_menu::forget_options(self, plugin);
                 }
                 self.plugin_themes.signature = None;
+                self.plugin_navigators.signature = None;
                 let saved = plugins::persist_grants(self);
                 plugin_slots::invalidate(self);
                 saved.map(|()| v)
@@ -6590,6 +6597,7 @@ impl SolveApp {
                 browser::editors(self, ui);
                 // File › Install plugin… is offered on Home too: its question must show there.
                 plugin_install::show(self, ui.ctx());
+                plugin_navigators::show(self, ui.ctx());
                 // A Workshop link can arrive while Home shows: its question shows there too.
                 workshop::show(self, ui.ctx());
                 // The recovery banner's Discard all asks here (File view lists the designs inline).
@@ -6644,6 +6652,7 @@ impl SolveApp {
         opacity_menu::show(self, ui.ctx());
         easyprint_ui::show(self, ui.ctx());
         plugin_install::show(self, ui.ctx());
+        plugin_navigators::show(self, ui.ctx());
         workshop::show(self, ui.ctx());
         import_report::show(self, ui.ctx());
         linked_source::show_copies(self, ui.ctx());

@@ -39,6 +39,7 @@ pub const MAX_MEMORY_MIB: usize = 4096;
 /// The user's Max plugin fuel remains the default for packages without an approval.
 pub const MAX_APPROVED_FUEL: u64 = 10_000_000_000_000;
 
+pub mod navigator;
 pub mod screen;
 pub mod shader;
 pub mod theme;
@@ -228,6 +229,7 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
     ("formats", (0, 2)),
     ("forms", (0, 1)),
     ("host", (0, 1)),
+    ("navigators", (0, 1)),
     ("screen", (0, 1)),
     ("shaders", (0, 2)),
     ("storage", (0, 1)),
@@ -958,6 +960,10 @@ pub struct Manifest {
     /// Colour themes for the theme picker (`themes@0.1`); a plugin may ship themes and no runtime.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<theme::ThemeDecl>,
+    /// View navigators for the navigator picker (`navigators@0.1`); a package may ship navigators
+    /// and no runtime.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub navigators: Vec<navigator::NavigatorDecl>,
     /// A live screen drawn by one of the plugin's shaders alone, no runtime (`screen@0.1` and
     /// `shaders@0.2`): `shader` names a `"kind": "screen"` shader, which draws its picture at
     /// `rate_hz`. A screen with frames is `runtime.screen` instead.
@@ -1748,6 +1754,15 @@ pub fn parse_manifest_with_layouts(
         theme::validate(&manifest.themes)?;
     } else if themed {
         return Err(invalid("themes", "the themes capability needs at least one theme"));
+    }
+    let navigable = manifest.capabilities.iter().any(|capability| capability.starts_with("navigators@"));
+    if !manifest.navigators.is_empty() {
+        if !navigable {
+            return Err(invalid("capabilities", "a package with navigators needs the navigators capability: \"capabilities\": [\"navigators@0.1\"]"));
+        }
+        navigator::validate(&manifest.navigators)?;
+    } else if navigable {
+        return Err(invalid("navigators", "the navigators capability needs at least one navigator"));
     }
     Ok(manifest)
 }

@@ -1552,6 +1552,11 @@ the required capabilities and opts in with `dialog_hook`.
 `solidcraft-theme/1` files it ships; it needs no runtime. A plugin that does not list it is not
 affected. See [plugin themes](plugin-themes.md).
 
+`navigators@0.1` lets a package add view navigators to Preferences > Navigation > View navigator and
+to the navigator's right-click menu, from `solidcraft-navigator/1` files or `.sc` designs it ships;
+it needs no runtime, so on the Workshop it is a Theme. A package that does not list it is not
+affected. See [plugin navigators](plugin-navigators.md).
+
 0.2 added one error, `plugin-error.unsupported(string)`: the input is valid, but this plugin does
 not handle it, such as a file with no solids or a newer version of its format. Use it instead of
 `invalid-input`, which means the input is broken; SolidCraft then says "Sample does not support

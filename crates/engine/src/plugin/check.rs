@@ -416,6 +416,14 @@ pub fn check(session: &Session, path: &str) -> CheckResult {
             },
         ));
     }
+    // A navigator the host's reader refuses is not offered; this says why, as the package's log does.
+    for (id, reason) in crate::navigator::problems(&package.manifest.navigators, &package.files) {
+        result.problems.push(error_problem(
+            format!("navigators.{id}"),
+            reason,
+            "Fix or replace the file the navigator names, or remove the navigator from \"navigators\"; until then it is not offered.",
+        ));
+    }
     let manifest = &package.manifest;
     result.id = Some(manifest.id.clone());
     result.name = Some(manifest.name.clone());
@@ -444,7 +452,7 @@ pub fn check(session: &Session, path: &str) -> CheckResult {
             "the plugin has no runtime, so it adds no commands or importers",
             fix_for("runtime"),
         ));
-        result.ok = true;
+        result.ok = !result.problems.iter().any(|p| p.severity == Severity::Error);
         return result;
     };
     result.kind = Some(

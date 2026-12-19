@@ -267,6 +267,12 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
     if !themes.is_empty() {
         lines.push(tr!("plugin_install.themes", names = &themes.join(", ")));
     }
+    // View navigators for the navigator picker (navigators@0.1): data only, nothing to grant.
+    let navigators = plugin.get("navigators").and_then(Value::as_array).into_iter().flatten().filter_map(|n| n.get("id").and_then(Value::as_str));
+    let navigators: Vec<&str> = navigators.collect();
+    if !navigators.is_empty() {
+        lines.push(tr!("plugin_install.navigators", names = &navigators.join(", ")));
+    }
     // Review every declaration, including capabilities a newer host might grant.
     let granted = list(plugin.get("granted_capabilities"));
     for capability in list(plugin.get("optional_capabilities")) {

@@ -419,23 +419,45 @@ fn paint_signed_axes(p: &egui::Painter, rect: egui::Rect) {
 
 fn view(app: &mut SolveApp, ui: &mut egui::Ui, t: &Tokens) {
     ui_kit::settings_section(ui, "navigation_view", tr!(app, "ui.tab_view"), |ui| {
-        let options = [
+        // The navigators packages carry come after Signed axes and Custom, by name with the package's.
+        let packaged: Vec<(String, String)> = crate::plugin_navigators::available(app)
+            .map(|listed| {
+                (
+                    listed.key.clone(),
+                    tr!(app, "view_gizmo.plugin_navigator", name = listed.name.as_str(), package = listed.package_name.as_str()).to_string(),
+                )
+            })
+            .collect();
+        let mut options = vec![
             ui_kit::PictureChoice { key: "Signed axes", label: tr!(app, "prefs.navigation.axes_signed"), figure: paint_signed_axes },
             ui_kit::PictureChoice { key: "Custom", label: solidcraft_ui_text::tr_label("Custom"), figure: ui_kit::paint_navigation_custom },
         ];
+        options.extend(packaged.iter().map(|(key, label)| ui_kit::PictureChoice { key, label, figure: ui_kit::paint_navigation_custom }));
+        let current = match app.preferences.navigator_style {
+            NavigatorStyle::Plugin(navigator) => packaged.iter().position(|(key, _)| *key == navigator.key()).map_or(0, |index| index + 2),
+            style => NavigatorStyle::ALL.iter().position(|s| *s == style).unwrap_or_default(),
+        };
         if let Some(index) = ui_kit::settings_picture_choices_sized(
             ui,
             "navigator",
             tr!(app, "View navigator"),
             &options,
-            NavigatorStyle::ALL.iter().position(|s| *s == app.preferences.navigator_style).unwrap_or_default(),
+            current,
             true,
             ui_kit::PictureChoiceSize { width: t.space_24 * 8.0 - t.space_2, aspect: 178.0 / 115.0, caption: true },
         ) {
-            app.preferences.navigator_style = NavigatorStyle::ALL.get(index).copied().unwrap_or_default();
+            match index.checked_sub(2).and_then(|i| packaged.get(i)) {
+                // A package's navigator is chosen as `view.navigator` chooses it: with its texture, once.
+                Some((key, _)) => {
+                    if let Err(error) = app.run("view.navigator", serde_json::json!({ "style": key })) {
+                        app.set_status(error, true);
+                    }
+                }
+                None => app.preferences.navigator_style = NavigatorStyle::ALL.get(index).copied().unwrap_or_default(),
+            }
         }
-        if let Some(all) = ["Signed axes", "Custom"]
-            .into_iter()
+        let keys = ["Signed axes", "Custom"].into_iter().chain(packaged.iter().map(|(key, _)| key.as_str()));
+        if let Some(all) = keys
             .map(|key| crate::scenario::rect_of(&format!("prefs:navigator:{key}")))
             .collect::<Option<Vec<_>>>()
             .and_then(|rects| rects.into_iter().reduce(egui::Rect::union))

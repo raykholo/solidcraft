@@ -444,6 +444,9 @@ pub struct InstallResult {
     /// For a plugin with `themes@0.1`: the colour themes it adds to the theme picker.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub themes: Vec<craft_plugin::theme::ThemeDecl>,
+    /// For a package with `navigators@0.1`: the view navigators it adds to the navigator picker.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub navigators: Vec<craft_plugin::navigator::NavigatorDecl>,
     /// The installed plugin of the same id, `name version`, when there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,

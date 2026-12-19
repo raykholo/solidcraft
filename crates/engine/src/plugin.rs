@@ -5,7 +5,7 @@ pub use craft_plugin::ui;
 pub use craft_plugin::{
     API, DesignToken, Effect, Entry, EntryKind, ExportOutput, FileGrant, HostError, HostLimits, Limits, LossItem, LossReport, LossSeverity,
     MAX_APPROVED_FUEL, MAX_COMPONENT_BYTES, MAX_JSON_BYTES, MAX_MANIFEST_BYTES, MAX_MEMORY_MIB, Manifest, RibbonGroup, RuntimeManifest, UiSlot,
-    check_input, conditions, dialog, directory_read_fields, images, screen, shader, swatches, theme, valid_icon_path, valid_id,
+    check_input, conditions, dialog, directory_read_fields, images, navigator, screen, shader, swatches, theme, valid_icon_path, valid_id,
 };
 use craft_plugin::{CommandSchema, PluginHost};
 /// A live screen's runtime (`screen@0.1`), for the app's worker thread.
@@ -420,6 +420,7 @@ const FILE_COMMANDS: &[&str] = &[
     "sketch.export_dxf",
     "sketch.export_svg",
     "timeline.export_script",
+    "view.navigator_export",
 ];
 
 /// The linked designs plugins brought in (inserted, relinked, replaced with a link, or in a design
@@ -1065,6 +1066,16 @@ fn run_package(
         let _ = (params, input_folders, ui_event, read_only);
         Err(error("plugin execution requires an x86-64 or AArch64 native build with the plugins feature"))
     }
+}
+
+/// Whether the installed package `package` declares the navigator `id` (`navigators@0.1`): what
+/// `view.navigator` needs to choose `plugin:<package>/<id>` without a window. Only the package's
+/// manifest is read, never its navigator files.
+pub fn declares_navigator(session: &Session, package: &str, id: &str) -> bool {
+    import::package_folders(session)
+        .get(package)
+        .and_then(|folder| import::read_manifest(folder).ok())
+        .is_some_and(|manifest| manifest.navigators.iter().any(|navigator| navigator.id == id))
 }
 
 pub mod check;

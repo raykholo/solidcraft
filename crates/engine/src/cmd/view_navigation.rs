@@ -10,10 +10,10 @@ use crate::schema::view_navigation::{
     AmbientOcclusionParams, AmbientOcclusionResult, BrowserTreeParams, BrowserTreeResult, CameraReply, DisplayToggleParams, DisplayToggleResult,
     FitHomeParams, FitHomeResult, GraphicsPreset, GraphicsPresetParams, GraphicsPresetResult, HistoryDock, HistoryLayoutParams, HistoryLayoutResult,
     LayoutMode, LayoutParams, LayoutResult, NavigateParams, NavigateResult, NavigationBarParams, NavigationBarResult, NavigationTool,
-    NavigatorParams, NormalToParams, PerspectiveParams, PerspectiveResult, PresetQuality, RenderBrowser, RenderFocus, RenderLive,
-    RenderPanelVisibilityParams, RenderPanelVisibilityResult, RenderSelect, RenderStageParams, RenderStageResult, RibbonTabsOnly,
-    RibbonTabsOnlyParams, StandardViewParams, TabStep, TabStepParams, TimelinePanelParams, TimelinePanelResult, ToolParams, ToolResult,
-    ToolbarResetAll, ToolbarResetAllParams, VisualStyle, VisualStyleParams, VisualStyleResult, ZoomTool,
+    NavigatorExportParams, NavigatorExportResult, NavigatorParams, NormalToParams, PerspectiveParams, PerspectiveResult, PresetQuality,
+    RenderBrowser, RenderFocus, RenderLive, RenderPanelVisibilityParams, RenderPanelVisibilityResult, RenderSelect, RenderStageParams,
+    RenderStageResult, RibbonTabsOnly, RibbonTabsOnlyParams, StandardViewParams, TabStep, TabStepParams, TimelinePanelParams, TimelinePanelResult,
+    ToolParams, ToolResult, ToolbarResetAll, ToolbarResetAllParams, VisualStyle, VisualStyleParams, VisualStyleResult, ZoomTool,
 };
 use crate::schema::{TypedContract, output_schema_for};
 use crate::{Result, Sel, Session};
@@ -24,6 +24,7 @@ const DISPLAY_TOGGLE_CONTRACT: TypedContract<DisplayToggleParams> = TypedContrac
 const NAVIGATION_BAR_CONTRACT: TypedContract<NavigationBarParams> = TypedContract::new();
 const FOCUS_CONTRACT: TypedContract<RenderFocus> = TypedContract::new();
 const NAVIGATOR_CONTRACT: TypedContract<NavigatorParams> = TypedContract::new();
+const NAVIGATOR_EXPORT_CONTRACT: TypedContract<NavigatorExportParams> = TypedContract::new();
 const RENDER_LIVE_CONTRACT: TypedContract<RenderLive> = TypedContract::new();
 const RENDER_PANEL_VISIBILITY_CONTRACT: TypedContract<RenderPanelVisibilityParams> = TypedContract::new();
 const BROWSER_CONTRACT: TypedContract<RenderBrowserRequest> = TypedContract::new();
@@ -145,7 +146,11 @@ CommandSpec::new("view.review", "Review", crate::checked!("view.review", review)
 CommandSpec::new("view.navigator", "Custom View Navigator", crate::checked!("view.navigator", navigator))
     .icon("nav_settings").noundo().doc_only()
     .contract(&NAVIGATOR_CONTRACT).output(output_schema_for::<NavigatorParams>)
-    .params("style?: axes|custom; body?: body name|null; texture?: themed|modeled; arrows?, home?: bool → the navigator as set; the app's view navigator, never saved in the design; never opens a dialog (a toolbar start opens the Custom View Navigator panel)"),
+    .params("style?: axes|custom|plugin:<package-id>/<navigator-id>; body?: body name|null; texture?: themed|modeled; arrows?, home?: bool → the navigator as set; the app's view navigator, never saved in the design; never opens a dialog (a toolbar start opens the Custom View Navigator panel)"),
+CommandSpec::new("view.navigator_export", "Export View Navigator", crate::checked!("view.navigator_export", navigator_export))
+    .icon("nav_settings").noundo().doc_only()
+    .contract(&NAVIGATOR_EXPORT_CONTRACT).output(output_schema_for::<NavigatorExportResult>)
+    .params("body: body name; name: 1 to 80 characters; path: a .json file; texture?: themed|modeled → path, name, body, triangles, bytes; writes the body as a view navigator file (solidcraft-navigator/1) that a package lists under navigators, with the Custom navigator's limits (at most 10,000 triangles, thinnest width at least a fifth of the widest); the design is only read; never opens a dialog"),
 CommandSpec::new("view.ribbon_tabs_only", "Ribbon Tabs Only", crate::checked!("view.ribbon_tabs_only", ribbon_tabs_only))
     .icon("chevron").noundo().doc_only().contract(&RIBBON_TABS_ONLY_CONTRACT).output(output_schema_for::<RibbonTabsOnly>)
     .params("on?: bool (omitted: switch) → on?; fold the ribbon to its tab row, a tab click shows its panels over the view (window setting)"),
@@ -542,7 +547,55 @@ fn navigator(s: &mut Session, p: &Value) -> Result<Value> {
     {
         return Err(bad(cmd, format!("no body named `{name}`")));
     }
+    if let Some(style) = &request.style {
+        check_navigator_style(s, cmd, style)?;
+    }
     serde_json::to_value(request).map_err(|e| bad(cmd, e.to_string()))
+}
+
+/// Writes a body as a view navigator file, after the same checks the Custom navigator's picker
+/// makes of it.
+fn navigator_export(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "view.navigator_export";
+    let request: NavigatorExportParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    if !request.path.to_ascii_lowercase().ends_with(".json") {
+        return Err(bad(cmd, "`path` must be a .json file"));
+    }
+    let shape = crate::navigator::snapshot_of(s, &request.body)
+        .map_err(|id| bad(cmd, format!("body `{}` {}", request.body, crate::navigator::refusal_text(id))))?;
+    let texture = request.texture.map(|texture| match texture {
+        crate::schema::view_navigation::NavigatorTexture::Themed => crate::plugin::navigator::Texture::Themed,
+        crate::schema::view_navigation::NavigatorTexture::Modeled => crate::plugin::navigator::Texture::Modeled,
+    });
+    let bytes = crate::navigator::file_bytes(&request.name, &shape, texture).map_err(|e| bad(cmd, e))?;
+    solidcraft_io::vfs::write(&request.path, &bytes).map_err(|e| crate::EngineError::Other(format!("{}: {e}", request.path)))?;
+    typed_reply(
+        cmd,
+        NavigatorExportResult {
+            path: request.path,
+            name: request.name,
+            body: request.body,
+            triangles: shape.mesh.triangles.len(),
+            bytes: bytes.len(),
+        },
+    )
+}
+
+/// `axes`, `custom`, or a package's navigator (`plugin:<package-id>/<navigator-id>`) that an
+/// installed package declares. The window checks again that its package is on and the navigator
+/// reads; here only the manifest is read, never a navigator file.
+fn check_navigator_style(s: &Session, cmd: &str, style: &str) -> Result<()> {
+    if matches!(style, "axes" | "custom") {
+        return Ok(());
+    }
+    let Some((package, id)) = crate::plugin::navigator::split_key(style) else {
+        return Err(bad(cmd, "style must be axes, custom or plugin:<package-id>/<navigator-id>"));
+    };
+    if crate::plugin::declares_navigator(s, package, id) {
+        Ok(())
+    } else {
+        Err(bad(cmd, format!("the navigator `{style}` is not available: no installed package `{package}` declares `{id}`")))
+    }
 }
 
 fn render_focus(_s: &mut Session, p: &Value) -> Result<Value> {

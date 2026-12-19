@@ -843,24 +843,106 @@ pub const MSAA: [u32; 4] = [1, 2, 4, 8];
 pub const SUPERSAMPLING: [f32; 3] = [1.0, 1.5, 2.0];
 
 /// View navigators, independent of the mouse navigation preset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+///
+/// Saved as `axes`, `custom`, or `plugin:<package-id>/<navigator-id>` for a navigator a package
+/// carries (`navigators@0.1`). A name this version doesn't know reads as the axes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NavigatorStyle {
     /// Also what a navigator this version doesn't know reads as (`lenient`).
     #[default]
     Axes,
     /// A body of the user's choice ([`crate::view_gizmo`]); the signed axes until one is chosen.
     Custom,
+    /// A navigator a package carries; the signed axes while its package is off or it can't be read.
+    Plugin(PluginNavigator),
 }
 
 impl NavigatorStyle {
+    /// The navigators every version has, in the order they are listed.
     pub const ALL: [Self; 2] = [Self::Axes, Self::Custom];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Axes => "Signed axes",
             Self::Custom => "Custom",
+            Self::Plugin(_) => "Package",
         }
+    }
+
+    /// The package navigator this is, if it is one.
+    pub fn plugin(self) -> Option<PluginNavigator> {
+        match self {
+            Self::Plugin(navigator) => Some(navigator),
+            _ => None,
+        }
+    }
+
+    /// The name the preference, `view.navigator` and settings profiles give it.
+    pub fn name(self) -> String {
+        match self {
+            Self::Axes => "axes".into(),
+            Self::Custom => "custom".into(),
+            Self::Plugin(navigator) => navigator.key(),
+        }
+    }
+}
+
+impl serde::Serialize for NavigatorStyle {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.name())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for NavigatorStyle {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        match name.as_str() {
+            "axes" => Ok(Self::Axes),
+            "custom" => Ok(Self::Custom),
+            other => {
+                PluginNavigator::new(other).map(Self::Plugin).ok_or_else(|| serde::de::Error::custom(format!("unknown navigator style `{other}`")))
+            }
+        }
+    }
+}
+
+/// A package's navigator as the preference names it, `plugin:<package-id>/<navigator-id>`: a small
+/// handle on the name, so the style stays `Copy`. Names are kept for the life of the process, at
+/// most [`PluginNavigator::MAX`] of them, so a hostile preferences file can't grow them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PluginNavigator(u16);
+
+static NAVIGATOR_KEYS: std::sync::Mutex<Vec<std::sync::Arc<str>>> = std::sync::Mutex::new(Vec::new());
+
+impl PluginNavigator {
+    /// The most distinct package navigators one process names.
+    pub const MAX: usize = 512;
+
+    /// The handle for `key` (`None`: not a well-formed `plugin:<package-id>/<navigator-id>`, or
+    /// [`PluginNavigator::MAX`] names are already kept).
+    pub fn new(key: &str) -> Option<Self> {
+        solidcraft_engine::plugin::navigator::split_key(key)?;
+        let mut keys = NAVIGATOR_KEYS.lock().ok()?;
+        if let Some(index) = keys.iter().position(|kept| &**kept == key) {
+            return u16::try_from(index).ok().map(Self);
+        }
+        if keys.len() >= Self::MAX {
+            return None;
+        }
+        let index = u16::try_from(keys.len()).ok()?;
+        keys.push(key.into());
+        Some(Self(index))
+    }
+
+    /// The name: `plugin:<package-id>/<navigator-id>`.
+    pub fn key(self) -> String {
+        NAVIGATOR_KEYS.lock().ok().and_then(|keys| keys.get(usize::from(self.0)).map(|key| key.to_string())).unwrap_or_default()
+    }
+
+    /// The package's id and the navigator's id within it.
+    pub fn parts(self) -> Option<(String, String)> {
+        let key = self.key();
+        solidcraft_engine::plugin::navigator::split_key(&key).map(|(package, id)| (package.to_owned(), id.to_owned()))
     }
 }
 
@@ -5056,6 +5138,10 @@ fn limit_disabled_plugins(mut p: Prefs) -> Prefs {
     // Each installed shader has at most four sliders; a hand-edited file keeps a bounded few.
     p.shader_settings.retain(|key, value| key.len() <= 200 && value.is_finite());
     p.shader_settings = std::mem::take(&mut p.shader_settings).into_iter().take(crate::plugins::MAX_DISABLED * 4).collect();
+    p.navigator_offered.retain(|id| crate::plugins::valid_id(id));
+    if p.navigator_offered.len() > crate::plugins::MAX_DISABLED {
+        p.navigator_offered = p.navigator_offered.into_iter().take(crate::plugins::MAX_DISABLED).collect();
+    }
     p.disabled_plugins.retain(|id| crate::plugins::valid_id(id));
     if p.disabled_plugins.len() > crate::plugins::MAX_DISABLED {
         p.disabled_plugins = p.disabled_plugins.into_iter().take(crate::plugins::MAX_DISABLED).collect();

@@ -9,15 +9,12 @@
 //! The body is kept as a snapshot of its display mesh, stored with the preferences and in
 //! settings profiles, so it stays across runs and designs and travels with an exported profile.
 //! The snapshot is scaled so its longest side is 2 and packed as 16-bit whole numbers of
-//! 1/10000 ([`snapshot`]): every body is the same size in the gizmo, and the stored form stays
+//! 1/10000 ([`Shape`]): every body is the same size in the gizmo, and the stored form stays
 //! small. Faces and edges keep their identities, so the gizmo can light one face and outline it.
-use solidcraft_engine::geom::MeshGeom;
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
-
-use cad_values::Vec3;
 use serde_json::{Value, json};
-use solidcraft_engine::geom::{Mesh, Vec3Geom};
+pub use solidcraft_engine::navigator::Shape;
+use solidcraft_engine::navigator::snapshot_of;
+use std::sync::Arc;
 
 use crate::SolveApp;
 use crate::context_menu::act;
@@ -26,25 +23,6 @@ use crate::prefs::{NavigatorStyle, NavigatorTexture};
 use crate::selection::{BODIES, SelInput};
 use crate::ui_kit::Item;
 use solidcraft_engine::Sel;
-
-/// Bodies with more triangles cannot be the gizmo: the snapshot of one at the limit stays well
-/// inside a settings profile (about 300 KiB of its 1 MiB), and the gizmo redraws every triangle
-/// while the view turns.
-pub const MAX_TRIANGLES: usize = 10_000;
-/// Caps on what a stored snapshot may hold (the preferences file is input like any other).
-const MAX_EDGES: usize = 10_000;
-const MAX_EDGE_POINTS: usize = 50_000;
-/// The most a body's widest way across may be to its thinnest: a long stick or a thin sheet is
-/// a line from some sides, too thin to see or click.
-const MAX_ASPECT: f64 = 5.0;
-/// Slack on [`MAX_ASPECT`] for the packing's rounding (at most about 2e-4 of a width), so a body
-/// at the limit is still at it once stored and read back.
-const ASPECT_SLACK: f64 = 1e-3;
-/// A face number that names no face, in a packed snapshot.
-const NO_FACE: u16 = u16::MAX;
-const MAX_NAME: usize = 256;
-/// Stored units per half longest side.
-const UNIT: f64 = 10_000.0;
 
 /// The custom navigator's body.
 #[derive(Default)]
@@ -73,286 +51,6 @@ impl State {
     }
 }
 
-/// A body's shape as the gizmo draws it.
-#[derive(Clone, Debug)]
-pub struct Shape {
-    /// The body it was taken from (for the window and automation).
-    pub name: String,
-    /// Different for every snapshot read or taken (what the gizmo's drawing is cached by).
-    pub id: u64,
-    /// Centred, longest side 2; one vertex per triangle corner, normals smooth within a face.
-    pub mesh: Arc<Mesh>,
-    /// The body's colour (appearance, material or imported); `None`: the theme's body colour.
-    pub colour: Option<[u8; 3]>,
-    /// Faces with colours of their own (B-rep face index → colour).
-    pub face_colours: BTreeMap<u32, [u8; 3]>,
-}
-
-impl Shape {
-    /// The snapshot of `mesh` with its colours (`None` when it is empty, flat to a point, or
-    /// too large).
-    pub fn of(name: &str, mesh: &Mesh, colour: Option<[u8; 3]>, face_colours: &BTreeMap<u32, [u8; 3]>) -> Option<Shape> {
-        if !fits(mesh) {
-            return None;
-        }
-        Shape::from_json(&snapshot(name, mesh, colour, face_colours)?)
-    }
-
-    /// The snapshot of a body of the session's design, in the colours the viewport draws it.
-    pub fn of_body(session: &solidcraft_engine::Session, name: &str) -> Option<Shape> {
-        let st = session.world_state().ok()?;
-        let b = st.body(name)?;
-        let to8 = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let colour = session.doc.body_color(b).map(|c| c.map(to8));
-        let faces =
-            session.doc.face_colors(b).into_iter().filter_map(|(f, look)| Some((u32::try_from(f).ok()?, look.color))).take(MAX_TRIANGLES).collect();
-        Shape::of(name, &b.mesh(), colour, &faces)
-    }
-
-    /// The stored form, as [`Shape::from_json`] reads it.
-    pub fn to_json(&self) -> Value {
-        snapshot(&self.name, &self.mesh, self.colour, &self.face_colours).unwrap_or(Value::Null)
-    }
-
-    /// The colour of face `face` (`None`: the theme's body colour).
-    pub fn colour_of(&self, face: Option<u32>) -> Option<[u8; 3]> {
-        face.and_then(|f| self.face_colours.get(&f).copied()).or(self.colour)
-    }
-
-    /// Read a stored snapshot ([`snapshot`] packs it); `None` for anything malformed or over the
-    /// caps.
-    pub fn from_json(v: &Value) -> Option<Shape> {
-        let name: String = v.get("name")?.as_str()?.chars().take(MAX_NAME).collect();
-        let points: Vec<i16> = numbers(v, "v", 9 * MAX_TRIANGLES)?;
-        let words = |key: &str, cap: usize| -> Option<Vec<u16>> { numbers(v, key, cap) };
-        let tris = words("t", 3 * MAX_TRIANGLES)?;
-        let faces = words("f", MAX_TRIANGLES)?;
-        let point = |p: &[i16; 3]| Vec3::new(f64::from(p[0]) / UNIT, f64::from(p[1]) / UNIT, f64::from(p[2]) / UNIT);
-        let points = points.as_chunks::<3>().0;
-        let mut corners: Vec<([Vec3; 3], u32)> = Vec::new();
-        for (t, face) in tris.as_chunks::<3>().0.iter().zip(faces.iter().chain(std::iter::repeat(&0))) {
-            let at = |i: u16| points.get(usize::from(i)).map(point);
-            // A corner past the points is a damaged snapshot: refuse it rather than draw part of it.
-            let (Some(a), Some(b), Some(c)) = (at(t[0]), at(t[1]), at(t[2])) else { return None };
-            corners.push(([a, b, c], u32::from(*face)));
-        }
-        if corners.is_empty() {
-            return None;
-        }
-        // Normals smooth across a face's shared corners, sharp between faces.
-        let mut sums: HashMap<(u32, [u64; 3]), Vec3> = HashMap::new();
-        let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
-        for (p, face) in &corners {
-            let n = (p[1] - p[0]).cross(p[2] - p[0]);
-            for v in p {
-                let e = sums.entry((*face, key(*v))).or_insert(Vec3::ZERO);
-                *e += n;
-            }
-        }
-        let mut mesh = Mesh::default();
-        for (p, face) in &corners {
-            let flat = (p[1] - p[0]).cross(p[2] - p[0]).normalized().unwrap_or(Vec3::Z);
-            let base = u32::try_from(mesh.positions.len()).unwrap_or(u32::MAX);
-            for v in p {
-                mesh.positions.push(*v);
-                mesh.normals.push(sums.get(&(*face, key(*v))).and_then(|n| n.normalized()).unwrap_or(flat));
-            }
-            mesh.triangles.push([base, base.saturating_add(1), base.saturating_add(2)]);
-            mesh.tri_face.push(*face);
-        }
-        // Edges are optional: a snapshot without readable ones is drawn without its lines.
-        let edge_points: Vec<i16> = numbers(v, "e", MAX_EDGE_POINTS * 3).unwrap_or_default();
-        let mut edge_points = edge_points.as_chunks::<3>().0.iter().map(point);
-        let edge_faces = words("ef", 2 * MAX_EDGES).unwrap_or_default();
-        let lengths = v.get("en").and_then(Value::as_array).map(|a| a.iter().take(MAX_EDGES).collect::<Vec<_>>()).unwrap_or_default();
-        for (i, n) in lengths.into_iter().enumerate() {
-            let Some(n) = n.as_u64().and_then(|n| usize::try_from(n).ok()) else { break };
-            let line: Vec<Vec3> = edge_points.by_ref().take(n).collect();
-            if line.len() < n {
-                break;
-            }
-            let faces = [2 * i, 2 * i + 1].into_iter().filter_map(|j| edge_faces.get(j).filter(|f| **f != NO_FACE).map(|f| u32::from(*f))).collect();
-            mesh.edges.push(line);
-            mesh.edge_faces.push(faces);
-        }
-        let colour = v.get("c").and_then(rgb);
-        let face_colours = v
-            .get("fc")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .take(MAX_TRIANGLES)
-                    .filter_map(|e| {
-                        let e = e.as_array()?;
-                        let face = u32::try_from(e.first()?.as_u64()?).ok()?;
-                        Some((face, rgb(&Value::from(e.get(1..)?.to_vec()))?))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let shape = Shape { name, id, mesh: Arc::new(mesh), colour, face_colours };
-        // A stored body meets the limits a picked one does (a hand-edited file or an imported
-        // profile could hold a stick), and is kept only if it saves again: a face number or
-        // bounds the packer refuses would be drawn now and dropped at the next save.
-        (refusal(&shape.mesh).is_none() && shape.to_json().is_object()).then_some(shape)
-    }
-
-    /// The direction to look from to see the face of triangle `tri` straight on: a planar
-    /// face's normal, or a curved face's at that triangle.
-    pub fn face_normal(&self, tri: usize) -> Option<Vec3> {
-        let m = &self.mesh;
-        let normal = |t: &[u32; 3]| m.tri(t).and_then(|p| (p[1] - p[0]).cross(p[2] - p[0]).normalized());
-        let seen = normal(m.triangles.get(tri)?)?;
-        let face = *m.tri_face.get(tri)?;
-        let mut sum = Vec3::ZERO;
-        let mut planar = true;
-        for (t, f) in m.triangles.iter().zip(&m.tri_face) {
-            if *f != face {
-                continue;
-            }
-            let Some(p) = m.tri(t) else { continue };
-            let area = (p[1] - p[0]).cross(p[2] - p[0]);
-            planar &= area.normalized().is_none_or(|n| n.dot(seen) > 1.0 - 1e-6);
-            sum += area;
-        }
-        Some(if planar { sum.normalized().unwrap_or(seen) } else { seen })
-    }
-}
-
-/// A mesh the gizmo can draw: some triangles, not too many, and not too long and thin.
-fn fits(mesh: &Mesh) -> bool {
-    refusal(mesh).is_none()
-}
-
-/// Why a body can't be the gizmo, as a message id (`None`: it can).
-fn refusal(mesh: &Mesh) -> Option<&'static str> {
-    if !(1..=MAX_TRIANGLES).contains(&mesh.triangles.len()) {
-        return Some("view_gizmo.too_detailed");
-    }
-    let (thinnest, widest) = widths(&mesh.positions);
-    (!(widest > 0.0 && thinnest * MAX_ASPECT * (1.0 + ASPECT_SLACK) >= widest)).then_some("view_gizmo.too_thin")
-}
-
-/// The thinnest and the widest the points are across, measured along the three axes, the six
-/// face diagonals and the four body diagonals, so a stick lying diagonally is found too.
-fn widths(points: &[Vec3]) -> (f64, f64) {
-    let mut directions = vec![Vec3::X, Vec3::Y, Vec3::Z];
-    for (a, b) in [(Vec3::X, Vec3::Y), (Vec3::Y, Vec3::Z), (Vec3::Z, Vec3::X)] {
-        directions.extend([a + b, a - b]);
-    }
-    directions.extend([Vec3::new(1.0, 1.0, 1.0), Vec3::new(1.0, 1.0, -1.0), Vec3::new(1.0, -1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0)]);
-    let (mut thinnest, mut widest) = (f64::INFINITY, 0.0_f64);
-    for d in directions.into_iter().filter_map(|d| d.normalized()) {
-        let (lo, hi) =
-            points.iter().map(|p| p.dot(d)).filter(|x| x.is_finite()).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
-        let width = if hi >= lo { hi - lo } else { 0.0 };
-        thinnest = thinnest.min(width);
-        widest = widest.max(width);
-    }
-    (thinnest, widest)
-}
-
-fn rgb(c: &Value) -> Option<[u8; 3]> {
-    let a = c.as_array()?;
-    let ch = |i: usize| a.get(i).and_then(Value::as_u64).and_then(|x| u8::try_from(x).ok());
-    Some([ch(0)?, ch(1)?, ch(2)?])
-}
-
-/// The 16-bit numbers of a stored list, at most `cap` of them (`None`: missing, not numbers of
-/// that kind, or over the cap). A list is plain numbers; one an older build stored as base64 text
-/// (little-endian words) still reads.
-fn numbers<T: TryFrom<i64> + Word>(v: &Value, key: &str, cap: usize) -> Option<Vec<T>> {
-    match v.get(key)? {
-        Value::Array(list) if list.len() <= cap => list.iter().map(|n| T::try_from(n.as_i64()?).ok()).collect(),
-        Value::String(text) if text.len() <= (cap * 2).div_ceil(3) * 4 => {
-            let bytes = solidcraft_engine::doc::canvas::base64_decode(text)?;
-            Some(bytes.as_chunks::<2>().0.iter().map(|b| T::from_le(*b)).collect())
-        }
-        _ => None,
-    }
-}
-
-/// A 16-bit word as an older build stored it, little-endian.
-trait Word {
-    fn from_le(bytes: [u8; 2]) -> Self;
-}
-impl Word for i16 {
-    fn from_le(bytes: [u8; 2]) -> Self {
-        i16::from_le_bytes(bytes)
-    }
-}
-impl Word for u16 {
-    fn from_le(bytes: [u8; 2]) -> Self {
-        u16::from_le_bytes(bytes)
-    }
-}
-
-/// The stored form of `mesh`, centred and scaled to longest side 2, in whole 1/10000s. Each
-/// list is plain 16-bit numbers: `v` the points (x, y, z), `t` three point indices per triangle, `f` each triangle's B-rep
-/// face, `e` the points of every edge one after another with `en` the count of each, and `ef`
-/// the two faces each edge bounds ([`NO_FACE`]: none). `None` when the mesh is empty or flat to
-/// a point, or has a face number too large to store.
-fn snapshot(name: &str, mesh: &Mesh, colour: Option<[u8; 3]>, faces: &BTreeMap<u32, [u8; 3]>) -> Option<Value> {
-    let b = mesh.bounds();
-    if b.is_empty() {
-        return None;
-    }
-    let size = b.max - b.min;
-    let half = size.x.max(size.y).max(size.z) * 0.5;
-    if !half.is_finite() || half <= 0.0 {
-        return None;
-    }
-    let centre = b.center();
-    let unit = |x: f64| (x.round().clamp(-UNIT, UNIT)) as i16;
-    let q = |p: Vec3| {
-        let d = (p - centre) / half * UNIT;
-        [unit(d.x), unit(d.y), unit(d.z)]
-    };
-    let mut index: HashMap<[i16; 3], u16> = HashMap::new();
-    let (mut v, mut t, mut f) = (Vec::new(), Vec::new(), Vec::new());
-    for (i, tri) in mesh.triangles.iter().enumerate().take(MAX_TRIANGLES) {
-        let Some(p) = mesh.tri(tri) else { continue };
-        for p in p {
-            let k = q(p);
-            let id = match index.get(&k) {
-                Some(id) => *id,
-                None => {
-                    let id = u16::try_from(index.len()).ok()?;
-                    index.insert(k, id);
-                    v.extend(k);
-                    id
-                }
-            };
-            t.push(id);
-        }
-        f.push(u16::try_from(mesh.tri_face.get(i).copied().unwrap_or(0)).ok().filter(|f| *f != NO_FACE)?);
-    }
-    let (mut e, mut en, mut ef) = (Vec::new(), Vec::new(), Vec::new());
-    for (i, line) in mesh.edges.iter().enumerate().take(MAX_EDGES) {
-        if mesh.seams.get(i) == Some(&true) || mesh.smooth_edges.get(i) == Some(&true) || e.len() / 3 + line.len() > MAX_EDGE_POINTS {
-            continue;
-        }
-        e.extend(line.iter().flat_map(|p| q(*p)));
-        en.push(line.len());
-        let bounds = mesh.edge_faces.get(i).map(Vec::as_slice).unwrap_or_default();
-        ef.extend((0..2).map(|j| bounds.get(j).and_then(|f| u16::try_from(*f).ok()).unwrap_or(NO_FACE)));
-    }
-    let fc: Vec<Value> = faces.iter().map(|(f, c)| json!([f, c[0], c[1], c[2]])).collect();
-    Some(json!({
-        "name": name,
-        "v": v,
-        "t": t,
-        "f": f,
-        "e": e,
-        "en": en,
-        "ef": ef,
-        "c": colour,
-        "fc": fc,
-    }))
-}
-
 /// The menu a right-click on the view navigator opens: Axes and Custom, the current one
 /// marked. Custom opens the Custom View Navigator panel, which sets it on OK.
 pub(crate) fn menu_items(app: &SolveApp) -> Vec<Item> {
@@ -362,6 +60,7 @@ pub(crate) fn menu_items(app: &SolveApp) -> Vec<Item> {
             let (label, icon) = match style {
                 NavigatorStyle::Axes => (tr!(app, "prefs.axes"), "origin"),
                 NavigatorStyle::Custom => (solidcraft_ui_text::tr_label("Custom"), "body"),
+                NavigatorStyle::Plugin(_) => ("", "body"),
             };
             act("ui.navigatorStyle", label, icon).with(json!({ "style": style })).key(if app.preferences.navigator_style == style {
                 "current"
@@ -370,6 +69,15 @@ pub(crate) fn menu_items(app: &SolveApp) -> Vec<Item> {
             })
         })
         .collect();
+    // The navigators packages carry, after Signed axes and Custom, by name with the package's name.
+    for listed in crate::plugin_navigators::available(app) {
+        let label = tr!(app, "view_gizmo.plugin_navigator", name = listed.name.as_str(), package = listed.package_name.as_str());
+        items.push(
+            act("ui.navigatorStyle", &label, "body")
+                .with(json!({ "style": listed.key }))
+                .key(if app.preferences.navigator_style.name() == listed.key { "current" } else { "" }),
+        );
+    }
     // The design's own Home view (#19972): the camera as it is now, and back to the iso view.
     items.push(Item::sep());
     items.push(act("ui.setHome", "Set Current View as Home", "home"));
@@ -386,7 +94,7 @@ pub(crate) fn set_home(app: &mut SolveApp) {
     }
 }
 
-/// A menu pick: Axes at once; Custom opens its panel, as the toolbar would.
+/// A menu pick: Axes or a package's navigator at once; Custom opens its panel, as the toolbar would.
 pub(crate) fn pick_style(app: &mut SolveApp, style: NavigatorStyle) {
     if style == NavigatorStyle::Custom {
         app.start("view.navigator");
@@ -405,22 +113,20 @@ fn set_body(app: &mut SolveApp, name: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-/// The snapshot of body `name`, or why it can't be the navigator (a message id).
-fn snapshot_of(session: &solidcraft_engine::Session, name: &str) -> Result<Shape, &'static str> {
-    let st = session.world_state().map_err(|_| "view_gizmo.no_such_body")?;
-    let body = st.body(name).ok_or("view_gizmo.no_such_body")?;
-    if let Some(reason) = refusal(&body.mesh()) {
-        return Err(reason);
-    }
-    Shape::of_body(session, name).ok_or("view_gizmo.too_detailed")
-}
-
 /// `view.navigator`, after the engine checked its parameters: set what it names, then reply with
 /// the whole navigator. A refused body changes nothing.
 pub(crate) fn command(app: &mut SolveApp, v: &Value) -> Result<Value, String> {
     let field = |key: &str| v.get(key).filter(|x| !x.is_null()).cloned();
     let style: Option<NavigatorStyle> = field("style").map(serde_json::from_value).transpose().map_err(|e| e.to_string())?;
     let texture: Option<NavigatorTexture> = field("texture").map(serde_json::from_value).transpose().map_err(|e| e.to_string())?;
+    // A package's navigator that isn't available is refused before anything changes.
+    let chosen = match style.and_then(NavigatorStyle::plugin) {
+        Some(navigator) => {
+            let key = navigator.key();
+            Some(crate::plugin_navigators::resolve(app, &key).ok_or_else(|| tr!("view_gizmo.plugin_unavailable", name = key.as_str()).to_string())?)
+        }
+        None => None,
+    };
     match v.get("body") {
         None => {}
         Some(Value::Null) => set_body(app, None)?,
@@ -430,6 +136,14 @@ pub(crate) fn command(app: &mut SolveApp, v: &Value) -> Result<Value, String> {
     let p = &mut app.preferences;
     if let Some(style) = style {
         p.navigator_style = style;
+    }
+    // Choosing a package's navigator sets the texture it asks for, once, as if it had been picked in
+    // the same step; a `texture` in the same call wins, and the person's own choice stands after.
+    if let Some(loaded) = &chosen {
+        p.navigator_texture = match loaded.texture {
+            Some(solidcraft_engine::plugin::navigator::Texture::Themed) => NavigatorTexture::Themed,
+            _ => NavigatorTexture::Modeled,
+        };
     }
     if let Some(texture) = texture {
         p.navigator_texture = texture;
@@ -558,15 +272,19 @@ pub(crate) fn run_dialog(app: &mut SolveApp, form: &Form, inputs: &[SelInput]) -
 pub(crate) struct Shown {
     pub style: NavigatorStyle,
     pub shape: Option<Shape>,
+    /// The package's navigator drawn, when one is: its views say where a click on a face looks.
+    pub loaded: Option<Arc<solidcraft_engine::navigator::Loaded>>,
     pub texture: NavigatorTexture,
     pub arrows: bool,
     pub home: bool,
 }
 
-/// The navigator the view lays out for: Custom stands as the signed axes until a body is chosen.
+/// The navigator the view lays out for: Custom stands as the signed axes until a body is chosen,
+/// and a package's navigator while it is off or can't be read.
 pub(crate) fn style(app: &SolveApp) -> NavigatorStyle {
     match app.preferences.navigator_style {
         NavigatorStyle::Custom if app.view_gizmo.shape.is_none() => NavigatorStyle::Axes,
+        NavigatorStyle::Plugin(navigator) if crate::plugin_navigators::ready(app, &navigator.key()).is_none() => NavigatorStyle::Axes,
         style => style,
     }
 }
@@ -576,6 +294,7 @@ pub(crate) fn shown(app: &SolveApp) -> Shown {
     match app.dialog.as_ref().map(|d| &d.kind) {
         Some(Kind::ViewNavigator(form)) => Shown {
             style: NavigatorStyle::Custom,
+            loaded: None,
             shape: match &form.preview {
                 Some((_, Ok(shape))) => Some(shape.clone()),
                 _ => app.view_gizmo.shape.clone(),
@@ -584,19 +303,32 @@ pub(crate) fn shown(app: &SolveApp) -> Shown {
             arrows: form.arrows,
             home: form.home,
         },
-        _ => Shown {
-            style: p.navigator_style,
-            shape: app.view_gizmo.shape.clone(),
-            texture: p.navigator_texture,
-            arrows: p.navigator_arrows,
-            home: p.navigator_home,
-        },
+        _ => {
+            let package = p.navigator_style.plugin().and_then(|navigator| crate::plugin_navigators::ready(app, &navigator.key()));
+            Shown {
+                // A package's navigator that isn't available draws the signed axes.
+                style: if p.navigator_style.plugin().is_some() && package.is_none() { NavigatorStyle::Axes } else { p.navigator_style },
+                shape: match &package {
+                    Some(loaded) => Some(loaded.shape.clone()),
+                    None => app.view_gizmo.shape.clone(),
+                },
+                loaded: package,
+                texture: p.navigator_texture,
+                arrows: p.navigator_arrows,
+                home: p.navigator_home,
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cad_values::Vec3;
+    use solidcraft_engine::geom::{Mesh, MeshGeom, Vec3Geom};
+    use solidcraft_engine::navigator::{MAX_EDGE_POINTS, MAX_EDGES, MAX_NAME, MAX_TRIANGLES, NO_FACE, fits, refusal};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     fn box_mesh() -> Arc<Mesh> {
         let mut s = solidcraft_engine_app::session();

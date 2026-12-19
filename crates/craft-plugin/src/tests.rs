@@ -2676,6 +2676,146 @@ fn a_manifest_without_themes_reads_and_writes_as_before() {
     assert!(parse(&json!({"id":"sample","name":"Sample","version":"1","themes":[{"id":"a","source":"a.json"}]})).is_err());
 }
 
+#[test]
+fn navigator_manifests_are_checked() {
+    let with = |navigators: Value, capabilities: Value| json!({"id":"sample","name":"Sample","version":"1","capabilities":capabilities,"navigators":navigators});
+    let good = json!([{"id":"cat-tree","source":"cat-tree.sc","body":"Cat tree","offer":true},{"id":"die","source":"die.json"}]);
+    let plugin = parse(&with(good.clone(), json!(["navigators@0.1"]))).unwrap();
+    assert_eq!(plugin.navigators.len(), 2);
+    assert_eq!(plugin.navigators.first().and_then(|n| n.body.as_deref()), Some("Cat tree"));
+    assert!(plugin.navigators.first().is_some_and(|n| n.offer));
+
+    assert!(matches!(parse(&with(good.clone(), json!([]))), Err(HostError::InvalidManifest { field, .. }) if field == "capabilities"));
+    assert!(matches!(parse(&with(json!([]), json!(["navigators@0.1"]))), Err(HostError::InvalidManifest { field, .. }) if field == "navigators"));
+    let one = |navigator: Value| parse(&with(json!([navigator]), json!(["navigators@0.1"])));
+    assert!(parse(&with(json!([{"id":"a","source":"a.json"},{"id":"a","source":"b.json"}]), json!(["navigators@0.1"]))).is_err());
+    for source in ["../x.json", "x.wgsl", "Big.json", "dir/x.json", "x.JSON", "-x.json", "x.SC", ".json"] {
+        assert!(one(json!({"id":"a","source":source})).is_err(), "{source}");
+    }
+    for id in ["", "A", "a b", "-a", "a-"] {
+        assert!(one(json!({"id":id,"source":"a.json"})).is_err(), "{id}");
+    }
+    let many: Vec<Value> = (0..9).map(|i| json!({"id": format!("n{i}"), "source": format!("n{i}.json")})).collect();
+    assert!(parse(&with(json!(many), json!(["navigators@0.1"]))).is_err(), "more than 8");
+    let eight: Vec<Value> = (0..8).map(|i| json!({"id": format!("n{i}"), "source": format!("n{i}.json")})).collect();
+    assert!(parse(&with(json!(eight), json!(["navigators@0.1"]))).is_ok(), "8 are allowed");
+    // A .sc source needs its body; a .json source carries its own.
+    assert!(one(json!({"id":"a","source":"a.sc"})).is_err());
+    assert!(one(json!({"id":"a","source":"a.sc","body":""})).is_err());
+    assert!(one(json!({"id":"a","source":"a.json","body":"Body1"})).is_err());
+    assert!(one(json!({"id":"a","source":"a.json","texture":"themed"})).is_err());
+    // At most one offer.
+    assert!(
+        parse(&with(json!([{"id":"a","source":"a.json","offer":true},{"id":"b","source":"b.json","offer":true}]), json!(["navigators@0.1"])))
+            .is_err()
+    );
+    // A .sc source's views, anchors and texture follow the file's rules.
+    let sc = |extra: Value| {
+        let mut navigator = json!({"id":"a","source":"a.sc","body":"Body1"});
+        if let (Some(o), Some(extra)) = (navigator.as_object_mut(), extra.as_object()) {
+            o.extend(extra.clone());
+        }
+        one(navigator)
+    };
+    assert!(sc(json!({"views":{"3":{"look":[0,-1,0],"up":[0,0,1]}},"anchors":{"perch":[0,0,1]},"texture":"themed"})).is_ok());
+    assert!(sc(json!({"views":{"x":{"look":[0,-1,0]}}})).is_err());
+    assert!(sc(json!({"views":{"3":{"look":[0,0,0]}}})).is_err());
+    assert!(sc(json!({"views":{"3":{"look":[0,0,1],"up":[0,0,2]}}})).is_err(), "up along look");
+    assert!(sc(json!({"anchors":{"Perch":[0,0,1]}})).is_err());
+    assert!(sc(json!({"texture":"glossy"})).is_err());
+}
+
+#[test]
+fn navigator_files_must_be_navigator_json() {
+    let body = json!({"name":"Body1","v":[0,0,0],"t":[0,0,0],"f":[0]});
+    let file = |extra: Value| {
+        let mut file = json!({"format":"solidcraft-navigator/1","name":"Cat tree","body":body});
+        if let (Some(o), Some(extra)) = (file.as_object_mut(), extra.as_object()) {
+            o.extend(extra.clone());
+        }
+        serde_json::to_vec(&file).unwrap()
+    };
+    let read = navigator::parse_file(&file(
+        json!({"texture":"themed","views":{"12":{"look":[0,-1,0],"up":[0,0,1]}},"anchors":{"perch":[0,0,1],"door":[0,-0.52,0.16]}}),
+    ))
+    .unwrap();
+    assert_eq!(read.name, "Cat tree");
+    assert_eq!(read.texture, Some(navigator::Texture::Themed));
+    assert_eq!(read.views.get(&12).map(|view| view.look), Some([0.0, -1.0, 0.0]));
+    assert_eq!(read.anchors.len(), 2);
+    assert_eq!(read.body, body);
+    assert!(navigator::parse_file(&file(json!({}))).unwrap().texture.is_none());
+
+    assert!(navigator::parse_file(br#"{"format":"solidcraft-navigator/2","name":"N","body":{}}"#).is_err());
+    assert!(navigator::parse_file(br#"{"name":"N","body":{}}"#).is_err());
+    assert!(navigator::parse_file(br#"{"format":"solidcraft-navigator/1","body":{}}"#).is_err(), "a name is required");
+    assert!(navigator::parse_file(br#"["solidcraft-navigator/1"]"#).is_err());
+    assert!(navigator::parse_file(b"not json").is_err());
+    assert!(navigator::parse_file(&file(json!({"mystery": 1}))).is_err(), "the field set is strict");
+    // Names: one line, at most 80 characters.
+    let long = "x".repeat(81);
+    for name in ["", "   ", "two\nlines", long.as_str()] {
+        assert!(navigator::parse_file(&file(json!({"name": name}))).is_err(), "{name:?}");
+    }
+    assert!(navigator::parse_file(&file(json!({"name": "x".repeat(80)}))).is_ok());
+    // Views: a plain face number, a finite nonzero look, an up that isn't along it.
+    for views in [
+        json!({"-1":{"look":[0,1,0]}}),
+        json!({"01":{"look":[0,1,0]}}),
+        json!({"1":{"look":[0,0,0]}}),
+        json!({"1":{"look":[0,1,0],"up":[0,1,0]}}),
+        json!({"1":{"look":[0,1,0],"up":[0,0,0]}}),
+        json!({"1":{"look":[0,1],"up":null}}),
+        json!({"1":{"look":[0,1,0],"sideways":true}}),
+    ] {
+        assert!(navigator::parse_file(&file(json!({"views": views}))).is_err(), "{views}");
+    }
+    // Anchors: at most 16, named 1 to 32 lowercase letters, digits, - and _.
+    let sixteen: serde_json::Map<String, Value> = (0..16).map(|i| (format!("a{i}"), json!([0, 0, i]))).collect();
+    assert!(navigator::parse_file(&file(json!({"anchors": sixteen.clone()}))).is_ok());
+    let mut seventeen = sixteen;
+    seventeen.insert("one-more".into(), json!([0, 0, 0]));
+    assert!(navigator::parse_file(&file(json!({"anchors": seventeen}))).is_err());
+    let long = "x".repeat(33);
+    for name in ["", "Perch", "has space", "dot.dot", long.as_str()] {
+        assert!(navigator::parse_file(&file(json!({"anchors": {name: [0, 0, 1]}}))).is_err(), "{name:?}");
+    }
+    assert!(navigator::parse_file(&file(json!({"anchors": {"ok_name-1": [0, 0, 1]}}))).is_ok());
+    // The file is at most 1 MiB.
+    let big = format!(r#"{{"format":"solidcraft-navigator/1","name":"N","body":{{"pad":"{}"}}}}"#, "x".repeat(navigator::MAX_JSON_BYTES));
+    assert!(navigator::parse_file(big.as_bytes()).is_err());
+}
+
+#[test]
+fn navigator_keys_are_plugin_and_navigator_ids() {
+    assert_eq!(navigator::key("cat-tree-navigator", "cat-tree"), "plugin:cat-tree-navigator/cat-tree");
+    assert_eq!(navigator::split_key("plugin:cat-tree-navigator/cat-tree"), Some(("cat-tree-navigator", "cat-tree")));
+    for bad in ["axes", "plugin:", "plugin:a", "plugin:a/", "plugin:/b", "plugin:A/b", "plugin:a/b/c", "theme:a/b", "plugin:a b/c"] {
+        assert_eq!(navigator::split_key(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_manifest_without_navigators_reads_and_writes_as_before() {
+    let parsed = parse(&manifest()).unwrap();
+    assert!(parsed.navigators.is_empty());
+    let written = serde_json::to_value(&parsed).unwrap();
+    assert!(written.get("navigators").is_none());
+    assert!(parse(&json!({"id":"sample","name":"Sample","version":"1","navigators":[{"id":"a","source":"a.json"}]})).is_err());
+}
+
+#[test]
+fn a_host_without_navigators_refuses_the_package_with_the_update_message() {
+    // The capability is served at 0.1 and no other version.
+    assert!(check_capabilities(&["navigators@0.1".to_string()], "SolidCraft").is_ok());
+    let newer = check_capabilities(&["navigators@0.2".to_string()], "SolidCraft").unwrap_err().to_string();
+    assert!(newer.contains("update SolidCraft or the plugin"), "{newer}");
+    // A host that predates the capability doesn't know its name: the same refusal every unserved
+    // capability gets.
+    let unknown = check_capabilities(&["navigators-from-the-future@0.1".to_string()], "SolidCraft").unwrap_err().to_string();
+    assert!(unknown.contains("update SolidCraft or the plugin"), "{unknown}");
+}
+
 fn screen_manifest() -> Value {
     json!({"id":"sample","name":"Sample","version":"1","capabilities":["screen@0.1"],"runtime":{
         "module":"plugin.wasm","entries":[],"commands":[],

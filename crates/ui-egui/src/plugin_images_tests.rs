@@ -156,6 +156,7 @@ fn the_command_icon_and_option_pictures_are_drawn_where_the_command_is() {
         pictures: Vec::new(),
         updates: None,
         themes: Vec::new(),
+        navigators: Vec::new(),
         screen: None,
         screen_shader: None,
         screen_frames: false,

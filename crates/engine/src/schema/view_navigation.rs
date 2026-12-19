@@ -444,10 +444,12 @@ pub struct RenderFrame {
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NavigatorParams {
-    /// The navigator: signed axes, or a custom body (the signed axes until a body is
-    /// chosen). Default: unchanged.
+    /// The navigator: `axes` (signed axes), `custom` (a custom body: the signed axes until a body
+    /// is chosen), or a navigator a package carries, `plugin:<package-id>/<navigator-id>`
+    /// (`navigators@0.1`). One that is not available is refused. Choosing a package navigator
+    /// also sets its texture, unless `texture` is given. Default: unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub style: Option<NavigatorStyle>,
+    pub style: Option<String>,
     /// A body of the open design for the custom navigator to draw; the app keeps a snapshot of
     /// it, so it stays when the design closes. `null`: no body (the signed axes again). A body over
     /// 10,000 triangles, or whose thinnest width is under a fifth of its widest, is refused.
@@ -467,20 +469,46 @@ pub struct NavigatorParams {
     pub home: Option<bool>,
 }
 
-/// A view navigator type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum NavigatorStyle {
-    Axes,
-    Custom,
-}
-
 /// How the custom view navigator colours its body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NavigatorTexture {
     Themed,
     Modeled,
+}
+
+/// Write a body of the open design as a view navigator file (`solidcraft-navigator/1`), the
+/// snapshot the Custom navigator keeps, held to the same limits (at most 10,000 triangles, its
+/// thinnest width at least a fifth of its widest). A package lists the file under `navigators`
+/// (`navigators@0.1`). The design is only read; never opens a dialog.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NavigatorExportParams {
+    /// The body to write.
+    pub body: String,
+    /// What the navigator list shows: 1 to 80 characters on one line.
+    pub name: String,
+    /// The file to write, ending in `.json`.
+    pub path: String,
+    /// How the navigator is coloured when chosen: the theme's (`themed`) or the body's own
+    /// (`modeled`). Default: left out of the file, which reads as `modeled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture: Option<NavigatorTexture>,
+}
+
+/// The file `view.navigator_export` wrote.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+pub struct NavigatorExportResult {
+    /// The file written.
+    pub path: String,
+    /// The navigator's name in the file.
+    pub name: String,
+    /// The body it was taken from.
+    pub body: String,
+    /// The snapshot's triangles.
+    pub triangles: usize,
+    /// The file's size in bytes.
+    pub bytes: usize,
 }
 
 /// A key that may be given as `null` (`Some(None)`), apart from absent (`None`).
