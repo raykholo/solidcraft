@@ -1,0 +1,1 @@
+make: contour arcs develop as bends with the sheet K-factor, retaining their cylindrical geometry (#34077)

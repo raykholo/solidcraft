@@ -1324,13 +1324,13 @@ fn contour_flange_takes_tangent_arcs_and_develops_their_bends() {
     let (f, [across, got]) = contour_flat(&mut s);
     let want = 50.0 + FRAC_PI_2 * (8.0 + 0.5 * 2.0);
     assert!((got - want).abs() < 1e-6 && (across - 50.0).abs() < 1e-6, "{got} vs {want}: {f}");
-    // One roll, no bend: inside radius 8, a quarter turn, as wide in the flat as its neutral arc.
-    assert_eq!(f["bends"].as_array().map(Vec::len), Some(0), "{f}");
-    let rolls = f["roll_table"].as_array().cloned().unwrap_or_default();
+    // A contour arc is a bend: Ri = 10 - 2 = 8, BA = π/2 × (8 + 0.5 × 2).
+    assert_eq!(f["bends"].as_array().map(Vec::len), Some(1), "{f}");
+    let rolls = f["bends"].as_array().cloned().unwrap_or_default();
     assert_eq!(rolls.len(), 1, "{f}");
     assert!((rolls[0]["radius"].as_f64().unwrap_or(0.0) - 8.0).abs() < 1e-9, "{f}");
     assert!((rolls[0]["angle_deg"].as_f64().unwrap_or(0.0) - 90.0).abs() < 1e-9, "{f}");
-    assert!((rolls[0]["width"].as_f64().unwrap_or(0.0) - FRAC_PI_2 * 9.0).abs() < 1e-9, "{f}");
+    assert!((rolls[0]["allowance"].as_f64().unwrap_or(0.0) - FRAC_PI_2 * 9.0).abs() < 1e-9, "{f}");
     // Main's #15364: the same chain listed out of order builds the same flange, the curves put
     // in chain order before their segments are joined.
     run(&mut s, "edit.undo", json!({}));
@@ -1375,10 +1375,13 @@ fn contour_flange_arc_and_sharp_corner_are_two_bends() {
     assert!((length - expected_length).abs() < 1e-6, "{f}");
     assert!((across - 50.0).abs() < 1e-6, "{f}");
     assert!(rel(volume(&mut s), expected_length * 50.0 * 2.0) < 1e-9);
+    let body = &s.model.body("Body1").expect("contour body").body;
+    assert!(solidcraft_kernel::validity(body).record.is_ok());
     let bends = f["bends"].as_array().expect("bend table");
     assert_eq!(bends.len(), 2, "{f}");
     for radius in [2.0, 5.0] {
-        let bend = bends.iter().find(|bend| (bend["radius"].as_f64().unwrap_or(f64::NAN) - radius).abs() < 1e-9).expect("each corner keeps its own radius");
+        let bend =
+            bends.iter().find(|bend| (bend["radius"].as_f64().unwrap_or(f64::NAN) - radius).abs() < 1e-9).expect("each corner keeps its own radius");
         assert!((bend["allowance"].as_f64().unwrap() - FRAC_PI_2 * (radius + 1.0)).abs() < 1e-9, "{bend}");
         assert!((bend["length"].as_f64().unwrap() - 50.0).abs() < 1e-9, "{bend}");
         assert!((bend["angle_deg"].as_f64().unwrap() - 90.0).abs() < 1e-9, "{bend}");
@@ -1410,23 +1413,12 @@ fn contour_flat(s: &mut Session) -> (Value, [f64; 2]) {
     (f, sides)
 }
 
-/// A contour flange through a tangent arc rolls the arc (#6748): a 30 mm line, a quarter turn of
-/// radius 8 tangent to it, and a 20 mm line, pushed 50 along the sketch's normal under a rule 2
-/// thick, K 0.4. The arc is a roll that keeps its own radius, joined to the lines by seams: the
-/// flat has no bend. Its material on the right of the travel (counterclockwise round the arc) lies
-/// outside the arc, so the drawn arc is the roll's inside, R 8, and its outside R 10. The develop
-/// engine lays a roll out at its neutral surface, which for a roll lies at mid-thickness, K 0.5
-/// whatever the rule's K (`ROLL_K` in `Flatten::of`: R + 0.5·T with the material outward,
-/// R − 0.5·T inward), here 8 + 1 = 9: the flat is 30 + (π/2)·9 + 20 = 64.137167 long and 50
-/// across. Flipped, the material lies inside the arc: the drawn arc is the roll's outside, R 8,
-/// its inside 6, its neutral surface 7, and the flat 30 + (π/2)·7 + 20 = 60.995574 long. The
-/// folded volume is the lines' 2·50·(30 + 20) = 5000 and the roll's ring sector,
-/// (π/2)(10² − 8²)/2·50 = 450π (flipped (π/2)(8² − 6²)/2·50 = 350π): 6413.716694 (6099.557429).
-/// With the neutral surface at mid-thickness that is the flat's area times T exactly:
-/// 2·50·(50 + 4.5π) = 5000 + 450π (flipped 2·50·(50 + 3.5π) = 5000 + 350π).
+/// A contour bend keeps the drawn cylindrical surface. With T=2 and K=0.4,
+/// its neutral radius is Ri + 0.8: 8.8 outward, 6.8 inward. The folded
+/// annular sector still has volume 450π (350π inward), plus 5000 in straights.
 #[test]
-fn a_contour_flange_rolls_a_tangent_arc_at_its_own_radius() {
-    for (flip, neutral, ring) in [(false, 9.0, 450.0 * PI), (true, 7.0, 350.0 * PI)] {
+fn a_contour_flange_bends_a_tangent_arc_at_its_own_radius() {
+    for (flip, neutral, ring) in [(false, 8.8, 450.0 * PI), (true, 6.8, 350.0 * PI)] {
         let mut s = Session::default();
         curved_contour_rule(&mut s);
         run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Profile"}));
@@ -1437,16 +1429,15 @@ fn a_contour_flange_rolls_a_tangent_arc_at_its_own_radius() {
         run(&mut s, "sketch.finish", json!({}));
         run(&mut s, "sheet.flange", json!({"type": "contour", "sketch": "Profile", "curves": ["l1", arc, "l2"], "distance": 50, "flip": flip}));
         let (f, sides) = contour_flat(&mut s);
-        // 30 + (π/2)·9 + 20 = 64.137167 by 50 (flipped 30 + (π/2)·7 + 20 = 60.995574 by 50).
+        // BA = π/2 × (Ri + 0.4 × 2), plus 50 mm of straights.
         let length = 30.0 + FRAC_PI_2 * neutral + 20.0;
         assert!((sides[0] - 50.0).abs() < 1e-6 && (sides[1] - length).abs() < 1e-6, "flip {flip}: {sides:?} vs {length}");
-        assert_eq!(f["bends"].as_array().map(Vec::len), Some(0), "flip {flip}: {f}");
-        assert_eq!(f["rolls"].as_u64(), Some(1), "flip {flip}: {f}");
-        // 5000 + 450π = 6413.716694 (flipped 5000 + 350π = 6099.557429), which is
-        // 2·64.137167·50 = 6413.716694 (flipped 2·60.995574·50 = 6099.557429).
+        assert_eq!(f["bends"].as_array().map(Vec::len), Some(1), "flip {flip}: {f}");
+        assert_eq!(f["rolls"].as_u64(), Some(0), "flip {flip}: {f}");
+        // Folded ring sectors retain their exact volume: 5000 + 450π or 5000 + 350π.
         let v = volume(&mut s);
         assert!(rel(v, 5000.0 + ring) < 1e-9, "flip {flip}: {v} vs {}", 5000.0 + ring);
-        assert!(rel(v, 2.0 * length * 50.0) < 1e-9, "flip {flip}: {v}");
+        // At K=0.4 the neutral length is not the annular sector's mean-radius length.
     }
 }
 
@@ -1473,10 +1464,10 @@ fn a_contour_flange_of_one_half_turn_is_a_half_pipe() {
         let want = FRAC_PI_2 * (ro * ro - ri * ri) * 50.0;
         let v = volume(&mut s);
         assert!(rel(v, want) < 1e-9, "flip {flip}: {v} vs {want}");
-        // 50 by π·(Ri + 0.5·2): π·21 = 65.973446 (flipped π·19 = 59.690260).
-        let around = PI * (ri + 0.5 * 2.0);
+        // A contour bend uses K=0.4: neutral radius Ri + 0.8.
+        let around = PI * (ri + 0.4 * 2.0);
         assert!((sides[0] - 50.0).abs() < 1e-6 && (sides[1] - around).abs() < 1e-6, "flip {flip}: {sides:?} vs {around}");
-        assert_eq!(f["bends"].as_array().map(Vec::len), Some(0), "flip {flip}: {f}");
+        assert_eq!(f["bends"].as_array().map(Vec::len), Some(1), "flip {flip}: {f}");
     }
 }
 

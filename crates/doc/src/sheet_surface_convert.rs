@@ -713,7 +713,7 @@ fn to_sharp(r: &Region2, source: &RegionOrigins, (a, z): (Vec2, Vec2), by: f64, 
 fn roll_lines(sheet: &Sheet, fold: &Fold, regions: &[Region2]) -> Vec<RollLine> {
     let mut out = Vec::new();
     for (i, p) in sheet.panels.iter().enumerate() {
-        if p.surface == Surface::Plane {
+        if matches!(p.surface, Surface::Plane | Surface::ContourBend { .. }) {
             continue;
         }
         let bounds = crate::sheet_surface_cuts::loop_box(&p.region.outer);
@@ -3733,7 +3733,7 @@ fn turned(v: f64, inward: bool) -> f64 {
 fn chart_point(surface: &Surface, place: &Rigid3, c: Vec2) -> Vec3 {
     let local = match *surface {
         Surface::Plane => c.extend(0.0),
-        Surface::Cylinder { radius, material_inward } => {
+        Surface::Cylinder { radius, material_inward } | Surface::ContourBend { radius, material_inward } => {
             let a = turned(c.y, material_inward);
             Vec3::new(radius * a.det_cos(), radius * a.det_sin(), c.x)
         }
@@ -3750,7 +3750,7 @@ fn chart_out(surface: &Surface, place: &Rigid3, c: Vec2) -> Vec3 {
     let side = |inward: bool| if inward { 1.0 } else { -1.0 };
     let local = match *surface {
         Surface::Plane => Vec3::new(0.0, 0.0, -1.0),
-        Surface::Cylinder { material_inward, .. } => {
+        Surface::Cylinder { material_inward, .. } | Surface::ContourBend { material_inward, .. } => {
             let a = turned(c.y, material_inward);
             Vec3::new(a.det_cos(), a.det_sin(), 0.0) * side(material_inward)
         }
@@ -3767,7 +3767,7 @@ fn chart_out(surface: &Surface, place: &Rigid3, c: Vec2) -> Vec3 {
 fn chart_way(surface: &Surface, place: &Rigid3, c: Vec2, d: Vec2) -> Vec3 {
     let local = match *surface {
         Surface::Plane => d.extend(0.0),
-        Surface::Cylinder { radius, material_inward } => {
+        Surface::Cylinder { radius, material_inward } | Surface::ContourBend { radius, material_inward } => {
             let a = turned(c.y, material_inward);
             Vec3::Z * d.x + Vec3::new(-a.det_sin(), a.det_cos(), 0.0) * (radius * turned(d.y, material_inward))
         }
@@ -4584,14 +4584,14 @@ struct Pushed {
 impl Pushed {
     /// Whether the piece is a roll: a circular arc's panel is a cylinder, a line's a plane.
     fn roll(&self) -> bool {
-        matches!(self.surface, Surface::Cylinder { .. })
+        matches!(self.surface, Surface::ContourBend { .. })
     }
 }
 
 /// Piece `seg` of a contour flange's profile in `plane` pushed out `width` along the plane's
 /// normal, the piece as drawn the sheet's surface and its material on the right of the travel (on
 /// the left when `flip`); the joints at its ends run from the height `z0` above the plane to `z1`.
-/// A line's panel is a plane, and a circular arc's a roll keeping the arc's own radius. A piece on
+/// A line's panel is a plane, and a circular arc's a bend keeping the arc's own radius. A piece on
 /// any other curve, the sketch curve `id`, is refused: its panel would be free-form, and a
 /// free-form panel's flat has no closed form (#15743).
 fn pushed(plane: &Plane, seg: &Seg2, id: &str, width: f64, flip: bool, (z0, z1): (f64, f64)) -> Result<Pushed> {
@@ -4629,7 +4629,7 @@ fn pushed(plane: &Plane, seg: &Seg2, id: &str, width: f64, flip: bool, (z0, z1):
             let (v0, v1) = (turned(start), turned(start + sweep));
             let at = |v: f64| [Vec2::new(z0, v), Vec2::new(z1, v)];
             Ok(Pushed {
-                surface: Surface::Cylinder { radius, material_inward: inward },
+                surface: Surface::ContourBend { radius, material_inward: inward },
                 place,
                 region: rect(Vec2::new(0.0, v0.min(v1)), Vec2::new(width, v0.max(v1))),
                 ways,
@@ -4863,7 +4863,7 @@ impl SurfaceSheet {
     /// A sheet from an open profile pushed out along its plane's normal (a contour flange): `segs`
     /// in `plane`, end to end, the face of the sheet, its material on the right of the travel (or
     /// the left when `flip`), `width` along the plane's normal. Each piece of the profile is a
-    /// panel on its own surface (see `pushed`): a line's a plane, a circular arc's a roll that
+    /// panel on its own surface (see `pushed`): a line's a plane, a circular arc's a bend that
     /// keeps the arc's own radius; a piece on any other curve is refused, as a free-form panel's
     /// flat has no closed form (#15743). Where two pieces meet, the sheet runs on across a seam
     /// where their ways there are one, within `SMOOTH` as Convert reads a body's faces; anywhere
@@ -5322,7 +5322,7 @@ impl SurfaceSheet {
             let radius = match p.surface {
                 Surface::Cylinder { radius, material_inward } => Some(if material_inward { radius - t } else { radius }),
                 Surface::Cone { .. } => None,
-                Surface::Plane => continue,
+                Surface::Plane | Surface::ContourBend { .. } => continue,
             };
             let lines = |kind: RollEdge| self.roll_lines.iter().filter(move |l| l.panel == i && l.kind == kind);
             let Some(d) = lines(RollEdge::Middle).next().and_then(|l| (l.end - l.start).normalized()) else { continue };
@@ -5931,13 +5931,38 @@ impl SurfaceSheet {
                 })
             })
             .collect();
+        let folded = fold_onto(&self.sheet, dev, &self.places)?;
+        for (i, panel) in self.sheet.panels.iter().enumerate() {
+            let Surface::ContourBend { radius, material_inward } = panel.surface else { continue };
+            let bounds = crate::sheet_surface_cuts::loop_box(&panel.region.outer);
+            let (lo, hi) = (bounds.min, bounds.max);
+            let [inside, angle, middle, allowance] = cad_geom::cylinder::bend_measure(
+                radius, material_inward, self.sheet.thickness, self.sheet.k_factor, lo.y, hi.y,
+            );
+            let point = |x, y| folded.flat_point(i, Vec2::new(x, y));
+            let (Some(start), Some(end)) = (point(lo.x, middle), point(hi.x, middle)) else { continue };
+            let corners = [point(lo.x, lo.y), point(hi.x, lo.y), point(hi.x, hi.y), point(lo.x, hi.y)];
+            let Some(corners) = corners.into_iter().collect::<Option<Vec<_>>>() else { continue };
+            self.bends.push(SurfaceBendLine {
+                zone: Region2 { outer: Loop2::polygon(&corners).ccw(), holes: Vec::new() },
+                start,
+                end,
+                angle,
+                radius: inside,
+                up: !material_inward,
+                allowance,
+                k_factor: None,
+                tabs: Vec::new(),
+                joint: self.sheet.joints.len(),
+            });
+        }
         self.regions = regions;
         self.slits = junction_slits(&self.sheet, dev, &self.junctions)
             .into_iter()
             .chain(tear_slits(&self.sheet, dev, &self.torn, self.reliefs.depth))
             .flat_map(|s| in_material(&self.regions, s))
             .collect();
-        self.rolls = self.sheet.panels.iter().filter(|p| p.surface != Surface::Plane).count();
+        self.rolls = self.sheet.panels.iter().filter(|p| matches!(p.surface, Surface::Cylinder { .. } | Surface::Cone { .. })).count();
         self.roll_lines =
             if self.rolls > 0 { roll_lines(&self.sheet, &fold_onto(&self.sheet, dev, &self.places)?, &self.regions) } else { Vec::new() };
         self.thickness = self.sheet.thickness;

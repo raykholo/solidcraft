@@ -74,10 +74,10 @@ pub struct Panel {
     pub region: Region2,
 }
 
-/// The surface a panel lies on, and so what its parameters are. A curved panel is a roll: its
+/// The surface a panel lies on, and so what its parameters are. A curved panel keeps its
 /// radius is the panel's own geometry, where a bend's is a value of the joint. It flattens
 /// through its neutral surface, as a bend does, so a roll and a bend of one radius give the same
-/// flat. The parameters run so that the material lies on the side their `u x v` points to. Each
+/// flat when developed with the same K-factor. The parameters run so that the material lies on the side their `u x v` points to. Each
 /// kind's flat has a closed form; a free-form surface's has none, and is no panel's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Surface {
@@ -87,6 +87,9 @@ pub enum Surface {
     /// A panel rolled on a cylinder of `radius` (the sheet's). Its parameters are length along
     /// the axis and angle round it (radians).
     Cylinder { radius: f64, material_inward: bool },
+    /// A contour arc formed as a bend, developed with the sheet's K-factor.
+    /// Parameters and radius describe the drawn cylindrical surface, as for Cylinder.
+    ContourBend { radius: f64, material_inward: bool },
     /// A panel rolled on a cone whose rulings make `half_angle` (radians) with its axis. Its
     /// parameters are distance from the apex along a ruling and angle round the axis (radians).
     Cone { half_angle: f64, material_inward: bool },

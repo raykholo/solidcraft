@@ -59,10 +59,11 @@ impl Flatten {
     pub(crate) fn of(surface: &Surface, sheet: &Sheet) -> Result<Flatten, PanelRefusal> {
         let t = sheet.thickness;
         // The neutral surface lies ROLL_K x T from the inside, along the surface's outward normal.
-        let depth = |material_inward: bool| if material_inward { -(1.0 - ROLL_K) * t } else { ROLL_K * t };
+        let k = if matches!(surface, Surface::ContourBend { .. }) { sheet.k_factor } else { ROLL_K };
+        let depth = |material_inward: bool| if material_inward { -(1.0 - k) * t } else { k * t };
         match *surface {
             Surface::Plane => Ok(Flatten::Same),
-            Surface::Cylinder { radius, material_inward } => {
+            Surface::Cylinder { radius, material_inward } | Surface::ContourBend { radius, material_inward } => {
                 Ok(Flatten::Roll { surface: Placed::Cylinder { frame: AXES, radius }, depth: depth(material_inward) })
             }
             Surface::Cone { half_angle, material_inward } => {

@@ -104,7 +104,7 @@ impl Fibers for Slab<'_> {
         let radial = Vec3::new(q.x / rho, q.y / rho, 0.0);
         let (w, deeper, at) = match *self.surface {
             Surface::Plane => (q.z, Vec3::Z, Vec2::new(q.x, q.y)),
-            Surface::Cylinder { radius, material_inward } => {
+            Surface::Cylinder { radius, material_inward } | Surface::ContourBend { radius, material_inward } => {
                 let s = side(material_inward);
                 ((rho - radius) * s, radial * s, Vec2::new(q.z, turned(q.y.det_atan2(q.x), material_inward)))
             }

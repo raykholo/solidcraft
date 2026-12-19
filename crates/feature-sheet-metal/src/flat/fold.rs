@@ -192,7 +192,7 @@ impl Fold {
     /// of [`Fold::param`]. A roll's angle is taken within half a turn of its region's middle.
     pub fn flat_point(&self, i: usize, q: Vec2) -> Option<Vec2> {
         let q = match self.surfaces.get(i)? {
-            Surface::Cylinder { .. } | Surface::Cone { .. } => {
+            Surface::Cylinder { .. } | Surface::ContourBend { .. } | Surface::Cone { .. } => {
                 let middle = self.middle.get(i).copied().unwrap_or(0.0);
                 Vec2::new(q.x, q.y + ((middle - q.y) / std::f64::consts::TAU).round() * std::f64::consts::TAU)
             }
@@ -253,7 +253,7 @@ impl Fold {
     pub fn axis(&self, i: usize) -> Option<(Vec3, Vec3)> {
         let place = self.places.get(i).copied().flatten()?;
         match *self.surfaces.get(i)? {
-            Surface::Cylinder { material_inward, .. } | Surface::Cone { material_inward, .. } => {
+            Surface::Cylinder { material_inward, .. } | Surface::ContourBend { material_inward, .. } | Surface::Cone { material_inward, .. } => {
                 Some((place.shift, place.z * turn_sign(material_inward)))
             }
             Surface::Plane => None,
@@ -406,7 +406,7 @@ fn turn_sign(material_inward: bool) -> f64 {
 fn embed(surface: &Surface, q: Vec2, depth: f64) -> Option<(Vec3, Vec3)> {
     match *surface {
         Surface::Plane => Some((Vec3::new(q.x, q.y, depth), Vec3::Z)),
-        Surface::Cylinder { radius, material_inward } => {
+        Surface::Cylinder { radius, material_inward } | Surface::ContourBend { radius, material_inward } => {
             let s = turn_sign(material_inward);
             let out = Vec3::new(q.y.det_cos(), s * q.y.det_sin(), 0.0);
             let normal = out * -s;
@@ -431,7 +431,7 @@ fn embed(surface: &Surface, q: Vec2, depth: f64) -> Option<(Vec3, Vec3)> {
 pub(crate) fn metric(surface: &Surface, q: Vec2) -> [f64; 3] {
     match *surface {
         Surface::Plane => [1.0, 0.0, 1.0],
-        Surface::Cylinder { radius, .. } => [1.0, 0.0, radius * radius],
+        Surface::Cylinder { radius, .. } | Surface::ContourBend { radius, .. } => [1.0, 0.0, radius * radius],
         Surface::Cone { half_angle, .. } => {
             let round = q.x * half_angle.det_sin();
             [1.0, 0.0, round * round]
@@ -443,7 +443,7 @@ pub(crate) fn metric(surface: &Surface, q: Vec2) -> [f64; 3] {
 fn tangent(surface: &Surface, q: Vec2, dir: Vec2) -> Option<Vec3> {
     let along = match *surface {
         Surface::Plane => Vec3::new(dir.x, dir.y, 0.0),
-        Surface::Cylinder { radius, material_inward } => {
+        Surface::Cylinder { radius, material_inward } | Surface::ContourBend { radius, material_inward } => {
             let s = turn_sign(material_inward);
             Vec3::Z * dir.x + Vec3::new(-q.y.det_sin(), s * q.y.det_cos(), 0.0) * (radius * dir.y)
         }

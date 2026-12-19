@@ -239,3 +239,12 @@ mod tests {
         assert!(hull_round_axis(&pts, o, Z, x, y, f64::INFINITY).is_none());
     }
 }
+
+/// Inside radius, angle, mid-angle and neutral arc length of a cylindrical bend.
+/// `radius` is the reference surface's radius; material inward makes it the outside.
+#[must_use]
+pub fn bend_measure(radius: f64, inward: bool, thickness: f64, k: f64, lo: f64, hi: f64) -> [f64; 4] {
+    let inside = if inward { radius - thickness } else { radius };
+    let angle = hi - lo;
+    [inside, angle, (lo + hi) * 0.5, angle * (inside + k * thickness)]
+}
