@@ -15,6 +15,7 @@ fn bar(steps: usize, marker: usize) -> Bar<'static> {
     let t = Tokens::get();
     Bar {
         marker_tip: "Drag me",
+        marker_foot: true,
         accent: solidcraft_theme::TabAccent::for_ramp(&t, solidcraft_theme::AccentRamp::Main),
         drag_accent: solidcraft_theme::TabAccent::for_ramp(&t, solidcraft_theme::AccentRamp::Sketch),
         marker,
@@ -895,4 +896,38 @@ fn horizontal_scrollbar_uses_four_point_lane_below_chips() {
     assert!(actions.is_empty(), "dragging the scrollbar lane must not select or reorder steps: {actions:?}");
     rig.frame(Vec::new());
     assert!(rig.at("test:S0").x < first.x - 20.0, "dragging three points above the bottom scrolls the strip");
+}
+
+#[test]
+fn marker_line_meets_the_bookend_chin_and_stock_circle_is_unchanged() {
+    let mut rig = Rig::new(&["A", "B"], 1);
+    for foot in [false, true] {
+        rig.bar.marker_foot = foot;
+        let (_, output) = rig.output(Vec::new(), Modifiers::NONE);
+        let marker = solidcraft_ui_registry::rect_of("test:marker").expect("marker laid out");
+        let t = Tokens::get();
+        let end_y = if foot { marker.bottom() - t.space_10 + 1.0 } else { marker.bottom() };
+        let mut found = false;
+        for clipped in &output.shapes {
+            crate::test_support::each_shape(&clipped.shape, &mut |shape| {
+                if let egui::Shape::LineSegment { points, stroke } = shape
+                    && points[0] == marker.center_top()
+                    && stroke.color == rig.bar.accent.color
+                {
+                    assert_eq!(points[1], pos2(marker.center().x, end_y));
+                    found = true;
+                }
+            });
+        }
+        assert!(found);
+        // The head's chin is top + 26.5/27 of the marker height;
+        // the full-height line covers that point and meets the bottom of its stroke.
+        if !foot {
+            let chin = marker.top() + 26.5 * marker.height() / 27.0;
+            assert!((end_y - chin).abs() <= t.space_2 / 2.0);
+        }
+        let circles = painted(&output).1;
+        let centre = pos2(marker.center().x, marker.bottom() - t.space_10 / 2.0);
+        assert_eq!(circles.iter().any(|c| c.center == centre && c.radius == t.space_10 / 2.0 - t.space_2 / 2.0), foot);
+    }
 }

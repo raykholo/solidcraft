@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#34465b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <title>Call the cat</title>
+  <g transform="translate(0 0.6) scale(1.0)">
+    <path d="M3.5 9.5 L4 3.6 L7.8 6 Q9.5 5.5 11.2 6 L15 3.6 L15.5 9.5 C15.5 14 13 16.8 9.5 16.8 C6 16.8 3.5 14 3.5 9.5 Z" fill="#e3f0fb"/>
+    <circle cx="7" cy="10" r="0.8" fill="#34465b" stroke="none"/><circle cx="12" cy="10" r="0.8" fill="#34465b" stroke="none"/>
+    <path d="M8.5 12.2 H10.5 L9.5 13.3 Z" fill="#34465b" stroke-width="0.8"/>
+  </g>
+  <path d="M18 8.6 Q19.8 10.8 18 13" stroke="#328bd3" />
+  <path d="M20.4 6.2 Q23.4 10.8 20.4 15.4" stroke="#328bd3" />
+</svg>

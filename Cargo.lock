@@ -7557,6 +7557,7 @@ dependencies = [
  "arboard",
  "cad-geom",
  "cad-values",
+ "chrono",
  "craft-plugin",
  "craft-plugin-wasm",
  "dhat",
@@ -7629,6 +7630,7 @@ name = "solidcraft-ui-kit"
 version = "0.69.0"
 dependencies = [
  "arboard",
+ "craft-plugin",
  "egui",
  "egui-wgpu",
  "image",

@@ -55,7 +55,7 @@ fn storage() -> Result<web_sys::Storage, String> {
 }
 
 fn key(id: &str) -> String {
-    format!("solidcraft.secret.{id}")
+    if solidcraft_ui_egui::edition::SOLIDCAT { crate::channel::key(&format!("solidcraft.secret.{id}")) } else { format!("solidcraft.secret.{id}") }
 }
 
 impl Secrets for BrowserSecrets {
