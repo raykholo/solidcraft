@@ -10377,11 +10377,7 @@ mod drafts {
                 let attempt = || -> Result<(), Error> {
                     let block = make_box([0.0; 3], [60.0 * scale, 40.0 * scale, 25.0 * scale])?;
                     let bore = || {
-                        make_cylinder(
-                            [50.0 * scale, 20.0 * scale, 0.0],
-                            5.0 * scale,
-                            25.0 * scale,
-                        )
+                        make_cylinder([50.0 * scale, 20.0 * scale, 0.0], 5.0 * scale, 25.0 * scale)
                     };
                     let b = if hole_first {
                         crate::boolean::boolean(block, bore()?, crate::BooleanOp::Subtract)?
@@ -10398,7 +10394,7 @@ mod drafts {
                         crate::boolean::boolean(b, bore()?, crate::BooleanOp::Subtract)?
                             .expect("the bore leaves a body")
                     };
-                    let want = (57_500.0 - 625.0 * PI) * scale.powi(3);
+                    let want = (57_500.0 - 625.0 * PI) * scale * scale * scale;
                     let got = volume(&b);
                     assert!(
                         (got - want).abs() < want * 1e-9,
@@ -10412,6 +10408,53 @@ mod drafts {
                 if let Err(error) = attempt() {
                     failures.push(format!("scale={scale}, hole_first={hole_first}: {error:?}"));
                 }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    /// Construction probe for #32232: section the bored block on x + z/5 = 60.
+    /// The back part is the requested draft, and the front is the triangular wedge.
+    /// The bore lies wholly behind the plane: x <= 55 and z <= 25, with equality
+    /// only at (55, 20, 25). Thus no bore volume belongs to the wedge. This tests
+    /// the existing plane cutter's contact topology without bypassing offset checks.
+    #[test]
+    fn drafted_side_touching_bore_at_top_point_plane_section_construction() {
+        all_fixes();
+        let mut failures = Vec::new();
+        for scale in [0.01_f64, 1.0, 1000.0] {
+            let attempt = || -> Result<(), Error> {
+                let block = make_box([0.0; 3], [60.0 * scale, 40.0 * scale, 25.0 * scale])?;
+                let bore =
+                    make_cylinder([50.0 * scale, 20.0 * scale, 0.0], 5.0 * scale, 25.0 * scale)?;
+                let bored = crate::boolean::boolean(block, bore, crate::BooleanOp::Subtract)?
+                    .expect("the bore leaves a body");
+                let tool = crate::split::Tool {
+                    surface: solidcore_record::brep::Surface::Plane {
+                        origin: [60.0 * scale, 0.0, 0.0],
+                        u_axis: [0.0, 1.0, 0.0],
+                        v_axis: [-0.2, 0.0, 1.0],
+                    },
+                    domain: [[-40.0 * scale, 80.0 * scale], [-25.0 * scale, 50.0 * scale]],
+                };
+                let (back, front) = crate::split::split_body(&bored, &tool)?
+                    .expect("the draft plane cuts a nonempty wedge");
+                // Wedge = 5*40*25/2 = 2500; remainder = 60000 - 625*pi - 2500.
+                for (body, unscaled) in [(back, 57_500.0 - 625.0 * PI), (front, 2_500.0)] {
+                    let want = unscaled * scale * scale * scale;
+                    let got = volume(&body);
+                    assert!(
+                        (got - want).abs() < want * 1e-9,
+                        "{scale}: {got} vs {want}"
+                    );
+                    assert!(body.is_manifold_solid()?);
+                    let report = body.check(crate::CheckLevel::All)?;
+                    assert_eq!(report.failures, 0, "{}", report.text);
+                }
+                Ok(())
+            };
+            if let Err(error) = attempt() {
+                failures.push(format!("plane section scale={scale}: {error:?}"));
             }
         }
         assert!(failures.is_empty(), "{failures:#?}");
