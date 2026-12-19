@@ -2699,7 +2699,9 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
                 k.check_cancelled("boolean::topology_intersector::p1::imprint_intersections")?;
                 let (result, edited) = mgr.imprint_edge_definition_reporting_edits(k, brep, ed);
                 if let Err(error) = &result {
-                    eprintln!("[I19255_IMPRINT_EDGE] definition={ed:?} edited={edited} error={error:?}");
+                    eprintln!(
+                        "[I19255_IMPRINT_EDGE] definition={ed:?} edited={edited} error={error:?}"
+                    );
                 }
                 if record(result, ret)? {
                     jj += 1;

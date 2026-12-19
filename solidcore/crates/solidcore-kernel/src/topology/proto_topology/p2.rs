@@ -1981,9 +1981,9 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                         let d1 = self.vd_ref(vd1)?;
                         let d2 = self.vd_ref(vd2)?;
                         let sources1 = [d1.src_topo(1), d1.src_topo(2)]
-                            .map(|o| o.map(ClassObject::class_kind));
+                            .map(|o| o.as_ref().map(ClassObject::class_kind));
                         let sources2 = [d2.src_topo(1), d2.src_topo(2)]
-                            .map(|o| o.map(ClassObject::class_kind));
+                            .map(|o| o.as_ref().map(ClassObject::class_kind));
                         eprintln!(
                             "[I19255_COMBINE] pv={pv:?} first={vd1:?} second={vd2:?} factor={factor:?} delete={which} first_point={:?} second_point={:?} first_tol={:?} second_tol={:?} first_sources={sources1:?} second_sources={sources2:?}",
                             d1.position(),
