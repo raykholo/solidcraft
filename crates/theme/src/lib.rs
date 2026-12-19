@@ -1390,6 +1390,14 @@ pub struct Tokens {
     pub figure_card: Color32,
     /// Fixed white label and highlight ink inside Preferences illustrations.
     pub figure_white: Color32,
+    /// Unmodulated tint for authored textures.
+    pub texture_tint: Color32,
+    /// Outline ink in the cat illustration.
+    pub cat_ink: Color32,
+    /// Iris fill in the cat illustration.
+    pub cat_eye: Color32,
+    /// Nose fill in the cat illustration.
+    pub cat_nose: Color32,
     /// Fixed black hatch and shadow ink inside Preferences illustrations.
     pub figure_black: Color32,
     /// What a Preferences figure or selected card acts on.

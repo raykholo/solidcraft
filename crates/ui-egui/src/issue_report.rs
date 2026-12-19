@@ -790,6 +790,9 @@ pub fn begin(app: &mut SolveApp, ctx: &egui::Context, dialog: Option<&dialogs::D
 /// The organization's policy turns problem reports off (`AllowProblemReports` = 0): no report
 /// opens, to the ticket server or GitHub, and the status bar says where the details are instead.
 pub(crate) fn refused(app: &mut SolveApp) -> bool {
+    if crate::edition::SOLIDCAT {
+        return true;
+    }
     if app.policy.allows("problem_reports") {
         return false;
     }

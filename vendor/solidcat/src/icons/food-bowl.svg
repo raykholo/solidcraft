@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#34465b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <title>Fill the food bowl</title>
+  <path d="M3.2 10.6 C3.8 16.4 7.2 19.6 12 19.6 C16.8 19.6 20.2 16.4 20.8 10.6" fill="#e3f0fb"/>
+  <ellipse cx="12" cy="10.6" rx="8.8" ry="2.3"/>
+  <path d="M8.4 21.4 H15.6"/>
+  <circle cx="9.6" cy="8" r="1.05" fill="#328bd3" stroke="none"/><circle cx="12.6" cy="6.7" r="1.05" fill="#328bd3" stroke="none"/><circle cx="15.2" cy="8.1" r="1.05" fill="#328bd3" stroke="none"/>
+</svg>

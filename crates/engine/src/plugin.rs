@@ -1,13 +1,13 @@
 //! SolidCraft policy and transactions for the shared Craft plugin host.
 
 use crate::{EngineError, Result, Session};
-pub use craft_plugin::ui;
 pub use craft_plugin::{
     API, DesignToken, Effect, Entry, EntryKind, ExportOutput, FileGrant, HostError, HostLimits, Limits, LossItem, LossReport, LossSeverity,
     MAX_APPROVED_FUEL, MAX_COMPONENT_BYTES, MAX_JSON_BYTES, MAX_MANIFEST_BYTES, MAX_MEMORY_MIB, Manifest, RibbonGroup, RuntimeManifest, UiSlot,
     check_input, conditions, dialog, directory_read_fields, images, screen, shader, swatches, theme, valid_icon_path, valid_id,
 };
 use craft_plugin::{CommandSchema, PluginHost};
+pub use craft_plugin::{cat_coat, ui};
 /// A live screen's runtime (`screen@0.1`), for the app's worker thread.
 #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
 pub use craft_plugin_wasm::{RuntimeOptions, ScreenSession, screen_thread_stack_bytes};
@@ -132,6 +132,9 @@ pub struct AppState {
     /// This session runs a plugin dialog's live preview, whose result is thrown away: what
     /// `plugin.preview` answers to the plugin.
     pub preview: bool,
+    /// What the plugins' commands set for their overlay shaders (`sc_value`): view state for this
+    /// session, shared by the copies the session makes, never in a design, undo, or a saved file.
+    pub shader_values: shader::values::ValueStore,
     /// Where `plugin.install` writes and `plugin.list` looks; `None`: the per-user
     /// `plugins` folder ([`crate::recovery::data_dir`]).
     pub plugins_dir: Option<PathBuf>,
@@ -1102,7 +1105,9 @@ pub use messages::PluginFailure;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod values;
 pub use tools::{explain_importer, explain_named, missing_grant, structured_error as structured_tool_error, tools};
+pub use values::{run_value_entry, set_value};
 
 /// The application adapter owns a scratch transaction. Wasmtime sees only PluginHost.
 pub struct SolidCraftHost {
@@ -1571,6 +1576,10 @@ pub fn resolve_call(s: &Session, id: &str, params: &Value) -> Result<Option<Valu
     }
     if !valid_id(entry) {
         return Err(EngineError::UnknownCommand(id.into()));
+    }
+    // A value entry runs no plugin code and needs no approval: the session runs it itself.
+    if values::is_value_entry(s, package, entry) {
+        return Ok(None);
     }
     let approval =
         params.get("approval").and_then(Value::as_str).ok_or_else(|| crate::params::bad(id, "approval from plugin.inspect is required"))?;

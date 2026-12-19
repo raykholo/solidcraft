@@ -777,7 +777,14 @@ fn shaded(
         Effect::Ready(ready) => {
             let input = raw.as_ref().map(|f| (f.version, f.size, f.rgba.as_slice()));
             if (run.shader_only || input.is_some())
-                && let Some((size, rgba)) = ready.step(rs, input, run.run_time, run.rate, settings)
+                && let Some((size, rgba)) = ready.step(
+                    rs,
+                    input,
+                    run.run_time,
+                    run.rate,
+                    settings,
+                    ctx.is_some_and(|ctx| solidcraft_theme::panel_motion_duration(ctx, false) == 0.0),
+                )
             {
                 run.picture = Some(Frame { version: VERSION.fetch_add(1, Ordering::Relaxed), size, rgba: Arc::new(rgba) });
             }

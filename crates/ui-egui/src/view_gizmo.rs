@@ -67,6 +67,12 @@ impl State {
         self.stored = self.shape.as_ref().map(Shape::to_json);
     }
 
+    /// Cat edition: a built-in navigator's shape.
+    #[cfg(feature = "cat")]
+    pub(crate) fn set_shape(&mut self, shape: Shape) {
+        self.set(Some(shape));
+    }
+
     fn set(&mut self, shape: Option<Shape>) {
         self.stored = shape.as_ref().map(Shape::to_json);
         self.shape = shape;
@@ -86,6 +92,10 @@ pub struct Shape {
     pub colour: Option<[u8; 3]>,
     /// Faces with colours of their own (B-rep face index → colour).
     pub face_colours: BTreeMap<u32, [u8; 3]>,
+    /// Cat edition: the built-in navigator this is ([`crate::cat_tree`]). It is saved by
+    /// name, and read from the app's own snapshot.
+    #[cfg(feature = "cat")]
+    pub builtin: Option<&'static str>,
 }
 
 impl Shape {
@@ -111,6 +121,10 @@ impl Shape {
 
     /// The stored form, as [`Shape::from_json`] reads it.
     pub fn to_json(&self) -> Value {
+        #[cfg(feature = "cat")]
+        if let Some(name) = self.builtin {
+            return json!({ "cat_builtin": name });
+        }
         snapshot(&self.name, &self.mesh, self.colour, &self.face_colours).unwrap_or(Value::Null)
     }
 
@@ -122,6 +136,27 @@ impl Shape {
     /// Read a stored snapshot ([`snapshot`] packs it); `None` for anything malformed or over the
     /// caps.
     pub fn from_json(v: &Value) -> Option<Shape> {
+        #[cfg(feature = "cat")]
+        if let Some(name) = v.get("cat_builtin").and_then(Value::as_str) {
+            return crate::cat_tree::builtin(name);
+        }
+        // SolidCat: a Cat Tree saved as a body of its own (an older build, or the Workshop copy) is
+        // the built-in one, drawn from this build's model so it never shows outdated labels.
+        #[cfg(feature = "cat")]
+        if crate::edition::SOLIDCAT && v.get("name").and_then(Value::as_str) == Some(crate::cat_tree::TREE) {
+            return crate::cat_tree::builtin(crate::cat_tree::TREE);
+        }
+        Shape::read(v, None)
+    }
+
+    /// A built-in navigator's own snapshot: read as any other (the same limits), and kept by name.
+    #[cfg(feature = "cat")]
+    pub(crate) fn from_builtin_json(v: &Value, builtin: &'static str) -> Option<Shape> {
+        Shape::read(v, Some(builtin))
+    }
+
+    /// Read a snapshot; `builtin` names the app's own (kept by name).
+    fn read(v: &Value, builtin: Option<&'static str>) -> Option<Shape> {
         let name: String = v.get("name")?.as_str()?.chars().take(MAX_NAME).collect();
         let points: Vec<i16> = numbers(v, "v", 9 * MAX_TRIANGLES)?;
         let words = |key: &str, cap: usize| -> Option<Vec<u16>> { numbers(v, key, cap) };
@@ -139,27 +174,7 @@ impl Shape {
         if corners.is_empty() {
             return None;
         }
-        // Normals smooth across a face's shared corners, sharp between faces.
-        let mut sums: HashMap<(u32, [u64; 3]), Vec3> = HashMap::new();
-        let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
-        for (p, face) in &corners {
-            let n = (p[1] - p[0]).cross(p[2] - p[0]);
-            for v in p {
-                let e = sums.entry((*face, key(*v))).or_insert(Vec3::ZERO);
-                *e += n;
-            }
-        }
-        let mut mesh = Mesh::default();
-        for (p, face) in &corners {
-            let flat = (p[1] - p[0]).cross(p[2] - p[0]).normalized().unwrap_or(Vec3::Z);
-            let base = u32::try_from(mesh.positions.len()).unwrap_or(u32::MAX);
-            for v in p {
-                mesh.positions.push(*v);
-                mesh.normals.push(sums.get(&(*face, key(*v))).and_then(|n| n.normalized()).unwrap_or(flat));
-            }
-            mesh.triangles.push([base, base.saturating_add(1), base.saturating_add(2)]);
-            mesh.tri_face.push(*face);
-        }
+        let mut mesh = cad_geom::navigator::smooth_corners(&corners);
         // Edges are optional: a snapshot without readable ones is drawn without its lines.
         let edge_points: Vec<i16> = numbers(v, "e", MAX_EDGE_POINTS * 3).unwrap_or_default();
         let mut edge_points = edge_points.as_chunks::<3>().0.iter().map(point);
@@ -192,7 +207,16 @@ impl Shape {
             .unwrap_or_default();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let shape = Shape { name, id, mesh: Arc::new(mesh), colour, face_colours };
+        let shape = Shape {
+            name,
+            id,
+            mesh: Arc::new(mesh),
+            colour,
+            face_colours,
+            #[cfg(feature = "cat")]
+            builtin,
+        };
+        let _ = builtin;
         // A stored body meets the limits a picked one does (a hand-edited file or an imported
         // profile could hold a stick), and is kept only if it saves again: a face number or
         // bounds the packer refuses would be drawn now and dropped at the next save.
@@ -363,18 +387,30 @@ pub(crate) fn menu_items(app: &SolveApp) -> Vec<Item> {
                 NavigatorStyle::Axes => (tr!(app, "prefs.axes"), "origin"),
                 NavigatorStyle::Custom => (solidcraft_ui_text::tr_label("Custom"), "body"),
             };
-            act("ui.navigatorStyle", label, icon).with(json!({ "style": style })).key(if app.preferences.navigator_style == style {
-                "current"
-            } else {
-                ""
-            })
+            act("ui.navigatorStyle", label, icon).with(json!({ "style": style })).key(
+                if app.preferences.navigator_style == style && !(style == NavigatorStyle::Custom && builtin_shown(app)) { "current" } else { "" },
+            )
         })
         .collect();
+    // The cat edition's own navigators beside Axes and Custom.
+    #[cfg(feature = "cat")]
+    items.extend(crate::cat_tree::menu_items(app));
     // The design's own Home view (#19972): the camera as it is now, and back to the iso view.
     items.push(Item::sep());
     items.push(act("ui.setHome", "Set Current View as Home", "home"));
     items.push(crate::context_menu::cmd(app, "view.reset_home", "Reset Home View"));
     items
+}
+
+/// A built-in navigator of the cat edition is the one drawn (never, in the stock build).
+fn builtin_shown(app: &SolveApp) -> bool {
+    #[cfg(feature = "cat")]
+    return crate::cat_tree::builtin_shown(app);
+    #[cfg(not(feature = "cat"))]
+    {
+        let _ = app;
+        false
+    }
 }
 
 /// Make the camera as it is now the design's Home view (`view.set_home`).
@@ -820,11 +856,12 @@ mod tests {
             let rows = items(&h.app, &Target::ViewGizmo);
             let labels: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
             // Test change: Set as (#6455) and its separator now open the navigator's menu.
-            assert_eq!(
-                labels,
-                ["Set as", "", "Axes", "Custom", "", "Set Current View as Home", "Reset Home View"],
-                "Set as, the two types, then Home"
-            );
+            let wanted: &[&str] = if cfg!(feature = "cat") {
+                &["Set as", "", "Axes", "Custom", "Cat tree", "Cube", "", "Set Current View as Home", "Reset Home View"]
+            } else {
+                &["Set as", "", "Axes", "Custom", "", "Set Current View as Home", "Reset Home View"]
+            };
+            assert_eq!(labels, wanted, "Set as, the types, then Home");
             let current: Vec<_> = rows.iter().filter(|i| i.shortcut == "current").collect();
             assert_eq!(current.len(), 1);
             assert_eq!(current[0].params.as_ref().map(|p| p["style"].clone()), Some(json!(from)));

@@ -11,6 +11,41 @@ use crate::SolveApp;
 use crate::start_page;
 use crate::ui_kit::{PreviewImage, PreviewShadow, PreviewTextures};
 
+/// Complete a host's startup after file and recovery discovery. Called once on desktop
+/// and once browser storage is ready on the web.
+#[cfg(feature = "solidcat")]
+pub fn open_first_design(app: &mut SolveApp, blocked: bool) {
+    if std::mem::replace(&mut app.home.launch_checked, true) {
+        return;
+    }
+    if !blocked && app.recoverable.is_empty() && app.file_load.idle() && crate::documents::active_is_blank(app) && app.docs.count() == 1 {
+        open_catbowl(app);
+        app.home.launch_bowl = Some((app.session.doc.clone(), app.session.revision));
+    }
+}
+
+/// Only the automatic, unchanged launch copy may yield its tab to a later file open.
+#[cfg(feature = "solidcat")]
+pub(crate) fn untouched_launch_bowl(app: &SolveApp) -> bool {
+    app.home.launch_bowl.as_ref().is_some_and(|(doc, revision)| {
+        std::sync::Arc::ptr_eq(doc, &app.session.doc) && *revision == app.session.revision && app.session.path.is_none() && !app.session.is_dirty()
+    })
+}
+
+#[cfg(feature = "solidcat")]
+fn open_catbowl(app: &mut SolveApp) {
+    match solidcraft_engine::io::read_design(include_bytes!("../assets/cat/catbowl.sc")) {
+        Ok(doc) => {
+            let mut copy = Session::opened(doc, None);
+            copy.doc_mut().name = tr!(app, "cat.bowl_title").into();
+            copy.mark_saved();
+            crate::documents::adopt(app, copy);
+            app.home.open = false;
+        }
+        Err(error) => app.set_status(error.to_string(), true),
+    }
+}
+
 /// Recent designs kept.
 pub const MAX_RECENT: usize = 12;
 const THUMB: [usize; 2] = solidcraft_engine::io::THUMBNAIL_SIZE;
@@ -51,6 +86,10 @@ type Made = (String, Option<PreviewImage>, Option<Session>);
 
 #[derive(Default)]
 pub struct HomeState {
+    #[cfg(feature = "solidcat")]
+    launch_checked: bool,
+    #[cfg(feature = "solidcat")]
+    launch_bowl: Option<(std::sync::Arc<solidcraft_engine::doc::Document>, u64)>,
     section: Section,
     pub open: bool,
     /// Recent design paths, newest first (kept in the preferences).
@@ -814,10 +853,18 @@ enum FileAction {
     ForgetRecent(usize),
     ShowInFolder(usize),
     Sample(usize),
+    #[cfg(feature = "solidcat")]
+    CatBowl,
 }
 
 /// File view replaces the workspace while keeping the open design and its history intact.
 pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
+    #[cfg(feature = "solidcat")]
+    if !app.home.thumbs.contains_key("catbowl") {
+        let image = decode_thumbnail(include_bytes!("../assets/cat/catbowl.png").to_vec());
+        let texture = image.map(|image| PreviewTextures::load(ui.ctx(), "catbowl", image));
+        app.home.thumbs.insert("catbowl".into(), texture);
+    }
     poll(app, ui.ctx());
     let file_menu_open = ui.ctx().data(|data| data.get_temp::<bool>(egui::Id::unique("sc_file_menu"))).unwrap_or(false);
     let interactive = !app.file_picker_busy() && !app.file_load_holds() && !file_menu_open;
@@ -869,7 +916,8 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             return;
         }
     }
-    let samples = solidcraft_engine::sample::samples();
+    #[allow(unused_mut)]
+    let mut samples: Vec<_> = solidcraft_engine::sample::samples();
     for i in 0..samples.len() {
         let key = format!("sample:{i}");
         if !app.home.thumbs.contains_key(&key) {
@@ -905,6 +953,7 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         }),
         rail: rail(app),
         title: match app.home.section {
+            Section::Start if crate::edition::SOLIDCAT => crate::edition::NAME.into(),
             Section::Start => app.tr_label("Start").into(),
             Section::Recovery => app.tr_label("Recover").into(),
             Section::Export => tr!(app, "home.export").into(),
@@ -958,7 +1007,7 @@ fn rail(app: &SolveApp) -> Vec<start_page::RailItem<'_, FileAction>> {
         ("home:settings", tr!(app, "home.settings").into(), format!("{primary},"), None, true, FileAction::Settings),
         ("home:shortcuts", tr!(app, "home.shortcuts").into(), String::new(), None, true, FileAction::Shortcuts),
         ("home:crashes", tr!(app, "home.crashes").into(), String::new(), None, true, FileAction::Crashes),
-        ("home:about", app.tr_label("About SolidCraft").into(), String::new(), None, true, FileAction::About),
+        ("home:about", crate::edition::about_label().into(), String::new(), None, true, FileAction::About),
     ];
     let mut rail = Vec::with_capacity(nav.len() + 2 + crate::links::LINKS.len() + 1);
     for (index, (id, label, shortcut, section, enabled, chosen)) in nav.into_iter().enumerate() {
@@ -1044,7 +1093,8 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
     })
     .collect();
     let recent = app.home.recent.iter().enumerate().map(|(index, path)| recent_entry(app, index, path)).collect();
-    let samples = solidcraft_engine::sample::samples()
+    #[cfg_attr(not(feature = "solidcat"), allow(unused_mut))]
+    let mut samples: Vec<_> = solidcraft_engine::sample::samples()
         .iter()
         .enumerate()
         .map(|(index, sample)| start_page::Sample {
@@ -1055,12 +1105,23 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
             chosen: FileAction::Sample(index),
         })
         .collect();
+    #[cfg(feature = "solidcat")]
+    samples.insert(
+        0,
+        start_page::Sample {
+            title: tr!(app, "cat.bowl_title").into(),
+            description: tr!(app, "cat.bowl_about").into(),
+            icon: start_page::Icon::Kit("box"),
+            thumbnail: texture(app.home.thumbs.get("catbowl").and_then(Option::as_ref)),
+            chosen: FileAction::CatBowl,
+        },
+    );
     start_page::Start {
         banner,
         actions_title: app.tr_label("New").into(),
         actions: start_page::Tiles { grid: "home_new", tiles },
         recent_title: tr!(app, "home.recent").into(),
-        recent_empty: tr!(app, "home.recent_empty").into(),
+        recent_empty: if crate::edition::SOLIDCAT { tr!(app, "cat.recent_empty") } else { tr!(app, "home.recent_empty") }.into(),
         recent,
         samples_title: tr!(app, "home.samples").into(),
         samples,
@@ -1353,6 +1414,8 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, action: FileAction) {
             }
         }
         FileAction::Sample(index) => open_sample(app, index),
+        #[cfg(feature = "solidcat")]
+        FileAction::CatBowl => open_catbowl(app),
     }
 }
 
@@ -2434,5 +2497,72 @@ mod tests {
         let status = app.status.clone().map(|s| s.0).unwrap_or_default();
         assert_eq!(status, format!("{} is no longer there", crate::display_user_path(&path)));
         assert!(!status.contains(&stitch), "{status}");
+    }
+}
+
+#[cfg(all(test, feature = "solidcat"))]
+mod catbowl_tests {
+    #[test]
+    fn file_argument_and_safe_mode_suppress_launch_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        super::open_first_design(&mut app, true);
+        assert!(app.session.doc.features.is_empty());
+        super::open_first_design(&mut app, false);
+        assert!(app.session.doc.features.is_empty());
+    }
+
+    #[test]
+    fn file_argument_keeps_chosen_file_and_no_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        let mut file = solidcraft_engine::Session::default();
+        file.path = Some("argument.sc".into());
+        assert!(crate::documents::adopt(&mut app, file));
+        super::open_first_design(&mut app, true);
+        assert_eq!(app.session.path.as_deref(), Some("argument.sc"));
+        assert!(app.session.doc.features.is_empty());
+        assert_eq!(app.docs.count(), 1);
+    }
+
+    #[test]
+    fn pending_recovery_keeps_offer_without_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        app.recoverable.push(solidcraft_engine::recovery::Entry {
+            id: "pending".into(),
+            path: None,
+            name: "Recovered".into(),
+            saved_at: 0,
+            features: 3,
+        });
+        super::open_first_design(&mut app, false);
+        assert!(app.session.doc.features.is_empty());
+        assert_eq!(app.recoverable.len(), 1);
+    }
+
+    #[test]
+    fn late_open_replaces_untouched_launch_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        super::open_first_design(&mut app, false);
+        assert!(super::untouched_launch_bowl(&app));
+        let mut file = solidcraft_engine::Session::default();
+        file.path = Some("chosen.sc".into());
+        assert!(crate::documents::adopt_in_new_tab(&mut app, file));
+        assert_eq!(app.docs.count(), 1);
+        assert_eq!(app.session.path.as_deref(), Some("chosen.sc"));
+    }
+
+    #[test]
+    fn plain_launch_opens_named_bowl_with_history_and_design_view() {
+        crate::i18n::install();
+        let mut first = crate::SolveApp::new(Default::default(), Default::default());
+        super::open_first_design(&mut first, false);
+        assert!(!first.session.doc.features.is_empty());
+        assert!(first.session.path.is_none());
+        assert_eq!(first.session.doc.name, "Cat food bowl");
+        assert!(!first.home.open);
+        let stored = first.prefs();
+        let mut second = crate::SolveApp::new(Default::default(), Default::default());
+        second.load_prefs(&stored);
+        super::open_first_design(&mut second, false);
+        assert!(!second.session.doc.features.is_empty());
     }
 }

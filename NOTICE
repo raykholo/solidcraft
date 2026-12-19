@@ -43,3 +43,7 @@ Inventor, Alias and Tinkercad are trademarks of Autodesk, Inc.; SolidWorks and C
 trademarks of Dassault Systèmes; Onshape and Creo are trademarks of PTC; Blender is a trademark
 of the Blender Foundation. Product names appear only to describe compatibility, such as the mouse
 navigation presets in Preferences › Navigation and file formats from public specifications.
+
+Windows packages bundle DirectXShaderCompiler v1.10.2611 by Microsoft, licensed under
+Apache-2.0 with LLVM exceptions and the accompanying third-party licences. The archive's
+original LICENSE files are installed in dxc-licenses beside the executables.

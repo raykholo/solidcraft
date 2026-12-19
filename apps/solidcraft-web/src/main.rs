@@ -44,6 +44,48 @@ mod usage;
 #[cfg(target_arch = "wasm32")]
 mod wheel_samples;
 
+/// Runs independently of the frame loop, which stops after a wasm panic.
+#[cfg(target_arch = "wasm32")]
+fn install_panic_card() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let reason = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("Unknown panic");
+        let show = || -> Result<(), wasm_bindgen::JsValue> {
+            let Some(document) = web_sys::window().and_then(|w| w.document()) else { return Ok(()) };
+            if document.get_element_by_id("panic-card").is_some() {
+                return Ok(());
+            }
+            let card = document.create_element("div")?;
+            card.set_id("panic-card");
+            card.set_attribute("role", "alert")?;
+            card.set_attribute("style", "position:fixed;inset:24px auto auto 24px;z-index:2147483647;max-width:480px;padding:16px;background:#fff;color:#222;border:1px solid #888;border-radius:8px;font:16px sans-serif;white-space:pre-wrap")?;
+            card.set_text_content(Some(&format!("SolidCat stopped: {}. Reload the page. ", reason.lines().next().unwrap_or("Unknown panic"))));
+            let button = document.create_element("button")?;
+            button.set_text_content(Some("Reload"));
+            let reload = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(|_| {
+                if let Some(window) = web_sys::window() {
+                    let _ = window.location().reload();
+                }
+            });
+            use wasm_bindgen::JsCast as _;
+            button.add_event_listener_with_callback("click", reload.as_ref().unchecked_ref())?;
+            card.append_child(&button)?;
+            if let Some(body) = document.body() {
+                body.append_child(&card)?;
+            }
+            reload.forget();
+            Ok(())
+        };
+        let _ = show();
+        previous(info);
+    }));
+}
+
 /// The folder the page serves its fonts from: index.html copies each there, and a drawing's text
 /// fetches its fonts from it (#4890).
 #[cfg(any(target_arch = "wasm32", test))]
@@ -1612,6 +1654,17 @@ mod web {
             self.linked.tick(&mut self.app, ui.ctx());
             self.meshes.tick(&mut self.app, ui.ctx(), self.launch.persists());
             self.restored();
+            #[cfg(feature = "solidcat")]
+            if self.files.ready.get() {
+                let blocked = self.launch.open.is_some()
+                    || !self.launch.persists()
+                    || crate::query_flag(&query(), "sample")
+                    || self.files.recovery.borrow().is_some()
+                    || !self.files.keep_offered.borrow().is_empty()
+                    || self.restoring.is_some()
+                    || self.form_restoring.is_some();
+                solidcraft_ui_egui::home::open_first_design(&mut self.app, blocked);
+            }
             UNSAVED.with(|u| u.set(self.asks_before_unload()));
             if self.launch.embed {
                 ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Chrome).edge("embed_header", ui_kit::Edge::Top).show(ui, |ui| {
@@ -1621,6 +1674,12 @@ mod web {
                         let _ = window.open_with_url_and_target_and_features(url, "_blank", "noopener");
                     }
                 });
+            }
+            #[cfg(feature = "cat")]
+            {
+                self.app.cat_overlay.os_reduced_motion = web_sys::window()
+                    .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
+                    .is_some_and(|query| query.matches());
             }
             self.app.ui(ui);
             self.app.retain_view_pictures(frame.wgpu_render_state());
@@ -1717,6 +1776,7 @@ mod web {
 
     pub fn start() {
         eframe::WebLogger::init(log::LevelFilter::Info).ok();
+        crate::install_panic_card();
         solidcraft_ui_egui::i18n::install();
         solidcraft_look::install_tables();
         solidcraft_ui_egui::workspace::install_tabs();
@@ -1848,6 +1908,14 @@ mod web {
                         }
                         if launch.persists() && let Some(p) = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(&crate::channel::key(k)))) {
                             app.load_prefs(&p);
+                        }
+                        // The cat edition's navigator is the cat tree until the person chooses another one.
+                        #[cfg(feature = "cat")]
+                        solidcraft_ui_egui::cat_tree::apply_default(&mut app);
+                        // The overlay cat's local hour: the page's own zone (`getTimezoneOffset` is minutes west of UTC).
+                        #[cfg(feature = "cat")]
+                        {
+                            app.cat_signals.utc_offset_minutes = Some(-(js_sys::Date::new_0().get_timezone_offset().round() as i32));
                         }
                         // Before any design opens: it may get its remembered views back (#23271).
                         if launch.persists() {

@@ -55,8 +55,8 @@
         DowngradeErrorMessage="A newer version of SolidCraft is already installed." />
     <!-- With the old files still in place during the install, the default rules ("o": replace
          only an older file version) would keep the old solidcraft.exe of a pre-release or nightly
-         of the same X.Y.Z, whose file version is the same. "a" replaces every file; all of them
-         are SolidCraft's own. -->
+         of the same X.Y.Z, whose file version is the same. "a" replaces every file,
+         including the bundled Microsoft DXC libraries. -->
     <Property Id="REINSTALLMODE" Value="amus" />
     <!-- Never restart the computer at the end of an install or update, whoever starts it: the
          in-app updater of an older SolidCraft runs `msiexec /passive` without REBOOT, and Windows
@@ -282,6 +282,14 @@
         <File Id="DrawingTemplateIcon" Source="$(var.BinDir)\icons\drawing-template.ico" />
       </Component>
 
+      <Component Id="DxcCompiler" Guid="C698BCF7-518E-4F7D-A96F-59866E65C93F">
+        <File Id="DxcCompilerDll" Source="$(var.BinDir)\dxcompiler.dll" KeyPath="yes" />
+      </Component>
+      <Component Id="DxcValidator" Guid="91072396-78F9-49B0-B992-79A045ADAC26">
+        <File Id="DxcValidatorDll" Source="$(var.BinDir)\dxil.dll" KeyPath="yes" />
+      </Component>
+      <!-- WiX v5 harvests every licence without depending on the archive's file names. -->
+      <Files Include="$(var.BinDir)\dxc-licenses\LICENSE*" Subdirectory="dxc-licenses" />
       <Component Id="SolidcraftCli">
         <File Id="SolidcraftCliExe" Source="$(var.BinDir)\solidcraft-cli.exe" KeyPath="yes" />
       </Component>

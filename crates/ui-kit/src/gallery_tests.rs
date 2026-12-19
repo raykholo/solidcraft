@@ -1399,6 +1399,7 @@ pub const ELEMENTS: &[Element] = &[
             },
             &mut true,
             "Copy path",
+            true,
             |_, _| {},
         );
     }),

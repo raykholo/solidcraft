@@ -43,6 +43,7 @@ pub mod loop_flatten;
 pub mod loop_lines;
 pub mod mass;
 pub mod mesh_qualification;
+pub mod navigator;
 pub mod numbered;
 pub mod path;
 pub mod placed_copy;

@@ -1,0 +1,7 @@
+/* SolidCat's loading screen, over loading.css: the day theme, or the night theme when the system is dark. */
+html, body { background: #fdf8f0; color-scheme: light dark; }
+#solidcraft_loading { color: #3a2c20; background: linear-gradient(#fdf8f0, #eadbc3); }
+@media (prefers-color-scheme: dark) {
+  html, body { background: #16162a; }
+  #solidcraft_loading { color: #ece2d3; background: linear-gradient(#16162a, #2c2538); }
+}

@@ -215,16 +215,92 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 setting::dialog_first_letter_buttons(app, ui).backing_on_hover_text(tr!(app, "prefs.dialog_first_letter_buttons_help"));
             crate::scenario::publish_target("prefs:dialog_first_letter_buttons", first_letter.rect);
         });
-        ui_kit::settings_section(ui, "community", tr!(app, "prefs.community"), |ui| {
-            let locked = app.policy.locks("show_donate_button");
-            let donate = crate::policy::row(ui, locked, |ui| setting::show_donate_button(app, ui))
-                .backing_on_hover_text(tr!(app, "prefs.show_donate_button_help"));
-            crate::scenario::publish_target("prefs:show_donate_button", donate.rect);
-            let locked = app.policy.locks("show_discord_button");
-            let discord = crate::policy::row(ui, locked, |ui| setting::show_discord_button(app, ui))
-                .backing_on_hover_text(tr!(app, "prefs.show_discord_button_help"));
-            crate::scenario::publish_target("prefs:show_discord_button", discord.rect);
+        ui_kit::row(ui, tr!(app, "prefs.pointer"), |ui| {
+            let selected = if app.preferences.pointer_system { tr!(app, "prefs.pointer_system_choice") } else { tr!(app, "prefs.pointer_theme") };
+            ui_kit::dropdown_menu(ui, "pointer_choice", selected, |ui| {
+                if ui_kit::list_picker(ui, "false", tr!("prefs.pointer_theme"), !app.preferences.pointer_system).clicked() {
+                    app.preferences.pointer_system = false;
+                }
+                if ui_kit::list_picker(ui, "true", tr!("prefs.pointer_system_choice"), app.preferences.pointer_system).clicked() {
+                    app.preferences.pointer_system = true;
+                }
+            });
         });
+        setting::theme_include_pointer_cat(app, ui);
+
+        #[cfg(feature = "cat")]
+        ui_kit::settings_section(ui, "cat", tr!(app, "cat.prefs.group"), |ui| {
+            if crate::edition::SOLIDCAT {
+                ui.horizontal(|ui| {
+                    ui.label(app.tr("cat.prefs.energy"));
+                    let choices = [
+                        ("calm", "cat.energy.calm"),
+                        ("playful", "cat.energy.playful"),
+                        ("zoomies", "cat.energy.zoomies"),
+                        ("chaos", "cat.energy.chaos"),
+                        ("background", "cat.energy.background"),
+                    ];
+                    let key = choices.iter().find(|(id, _)| *id == app.preferences.cat_energy).map_or("cat.energy.calm", |(_, key)| *key);
+                    let selected = app.tr(key).to_owned();
+                    ui_kit::dropdown_menu(ui, "cat_energy", &selected, |ui| {
+                        for (id, key) in choices {
+                            let label = app.tr(key).to_owned();
+                            if ui_kit::list_picker(ui, id, &label, app.preferences.cat_energy == id).clicked() {
+                                app.preferences.cat_energy = id.into();
+                            }
+                        }
+                    });
+                });
+            }
+            crate::cat_coat::chonk_control(app, ui);
+            crate::cat_coat::control(app, ui);
+            let helper = setting::cat_helper(app, ui).backing_on_hover_text(tr!(app, "cat.prefs.helper_help"));
+            crate::scenario::publish_target("prefs:cat_helper", helper.rect);
+            if crate::edition::SOLIDCAT {
+                ui.label(tr!(app, "cat.prefs.agent"));
+                let choices: [(&str, &str); 4] = [
+                    ("theme", tr!(app, "cat.agent.theme")),
+                    ("cat", tr!(app, "cat.agent.cat")),
+                    ("chase", tr!(app, "cat.agent.chase")),
+                    ("ignore", tr!(app, "cat.agent.ignore")),
+                ];
+                let selected = choices.iter().find(|(id, _)| *id == app.preferences.cat_agent).map_or(choices[0].1, |(_, label)| *label);
+                let selected = selected.to_owned();
+                let choices: Vec<(String, String)> = choices.iter().map(|(id, label)| (id.to_string(), label.to_string())).collect();
+                ui_kit::dropdown_menu(ui, "cat_agent", &selected, |ui| {
+                    for (id, label) in choices {
+                        if ui_kit::list_picker(ui, &id, &label, app.preferences.cat_agent == id).clicked() {
+                            app.preferences.cat_agent = id.into();
+                        }
+                    }
+                });
+                ui.label(tr!(app, "cat.prefs.agent_help"));
+                setting::cat_save_nudge(app, ui);
+                setting::cat_save_nudge_minutes(app, ui);
+            }
+            let stretch = setting::cat_stretch_after_saving(app, ui);
+            crate::scenario::publish_target("prefs:cat_stretch_after_saving", stretch.rect);
+            let refused = setting::cat_react_when_refused(app, ui);
+            crate::scenario::publish_target("prefs:cat_react_when_refused", refused.rect);
+            let turn = setting::cat_watch_view_turn(app, ui);
+            crate::scenario::publish_target("prefs:cat_watch_view_turn", turn.rect);
+            let paws = setting::cat_paw_prints(app, ui);
+            crate::scenario::publish_target("prefs:cat_paw_prints", paws.rect);
+            let naps = setting::cat_night_naps(app, ui);
+            crate::scenario::publish_target("prefs:cat_night_naps", naps.rect);
+        });
+        if !crate::edition::SOLIDCAT {
+            ui_kit::settings_section(ui, "community", tr!(app, "prefs.community"), |ui| {
+                let locked = app.policy.locks("show_donate_button");
+                let donate = crate::policy::row(ui, locked, |ui| setting::show_donate_button(app, ui))
+                    .backing_on_hover_text(tr!(app, "prefs.show_donate_button_help"));
+                crate::scenario::publish_target("prefs:show_donate_button", donate.rect);
+                let locked = app.policy.locks("show_discord_button");
+                let discord = crate::policy::row(ui, locked, |ui| setting::show_discord_button(app, ui))
+                    .backing_on_hover_text(tr!(app, "prefs.show_discord_button_help"));
+                crate::scenario::publish_target("prefs:show_discord_button", discord.rect);
+            });
+        }
         // The Mac App Store updates the store build itself: no Updates section there.
         if !crate::update::STORE_BUILD {
             ui_kit::settings_section(ui, "updates", tr!(app, "prefs.updates"), |ui| {

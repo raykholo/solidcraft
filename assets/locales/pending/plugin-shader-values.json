@@ -1,0 +1,26 @@
+{
+  "en": {
+    "cmd.shaders.set-value": "Set Plugin Value"
+  },
+  "ar": {
+    "cmd.shaders.set-value": "ضبط قيمة الإضافة"
+  },
+  "de": {
+    "cmd.shaders.set-value": "Plugin-Wert setzen"
+  },
+  "he": {
+    "cmd.shaders.set-value": "הגדרת ערך של תוסף"
+  },
+  "ja": {
+    "cmd.shaders.set-value": "プラグインの値を設定"
+  },
+  "ko": {
+    "cmd.shaders.set-value": "플러그인 값 설정"
+  },
+  "vi": {
+    "cmd.shaders.set-value": "Đặt giá trị của plugin"
+  },
+  "zh": {
+    "cmd.shaders.set-value": "设置插件值"
+  }
+}

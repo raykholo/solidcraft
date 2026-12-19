@@ -167,6 +167,11 @@ fn builtin_themes() -> Result<(), String> {
         }
     }
     files.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
+    // SolidCat's companion theme lives with the cat's assets; it sorts in with the rest by id.
+    let companion = std::path::Path::new(&manifest).join("../../assets/solidcat/themes/cat-chases-mouse.json");
+    println!("cargo:rerun-if-changed={}", companion.display());
+    files.push(companion);
+    files.sort_by(|a, b| a.file_stem().cmp(&b.file_stem()));
     let mut out = String::from("/// The theme files shipped with SolidCraft.\npub const BUILTIN: &[(&str, &str)] = &[\n");
     for path in files {
         let id = path.file_stem().and_then(|s| s.to_str()).ok_or("theme file name is not UTF-8")?;
@@ -176,6 +181,9 @@ fn builtin_themes() -> Result<(), String> {
             .lines()
             .find(|line| line.trim_start().starts_with("\"provenance\":"))
             .ok_or_else(|| format!("{}: missing provenance", path.display()))?;
+        if matches!(id, "solidcat-peach" | "solidcat-apricot" | "solidcat-orange" | "cat-chases-mouse") {
+            out += "    #[cfg(feature = \"solidcat\")]\n";
+        }
         out += &format!("    ({id:?}, include_str!({:?})), // {}\n", path.display().to_string(), provenance.trim());
     }
     out += "];\n";

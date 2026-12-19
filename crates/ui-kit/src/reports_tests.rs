@@ -123,6 +123,7 @@ fn crash_cards_are_separate_bounded_and_keep_actions_independent() {
                                         },
                                         &mut states.borrow_mut()[index],
                                         "Copy path",
+                                        true,
                                         |action, response| {
                                             if response.clicked() {
                                                 clicked.borrow_mut().push((index, action));

@@ -1,0 +1,12 @@
+{
+  "en": {
+    "cat.recent_empty": "No recent designs. Clean paws, fresh start.",
+    "cat.search_none": "No match. The cat looked under the sofa too. Try fewer words.",
+    "cat.tip_search": "Tip: press S to search commands. Quicker than chasing a laser dot."
+  },
+  "de": {
+    "cat.recent_empty": "Keine letzten Entwürfe. Saubere Pfoten, frischer Start.",
+    "cat.search_none": "Nichts gefunden. Die Katze hat auch unterm Sofa nachgesehen. Versuch es mit weniger Wörtern.",
+    "cat.tip_search": "Tipp: Mit S durchsuchst du die Befehle. Schneller, als einem Laserpunkt nachzujagen."
+  }
+}
