@@ -412,6 +412,8 @@ pub enum DimensionKind {
     /// The distance between a silhouette of one cylinder and a silhouette of another, as the view
     /// shows them.
     Silhouettes { a: Silhouette, b: Silhouette, direction: LinearDirection },
+    /// Distance between independently chosen supports of named, trimmed faces.
+    Outline { a: OutlineExtremum, b: OutlineExtremum, direction: LinearDirection },
     /// The distance between two flat, parallel faces, on a view that sees both edge-on. An outside
     /// cylinder or sphere can bound it at its tangent square to the direction measured.
     Faces { a: ModelFace, b: ModelFace, direction: LinearDirection },
@@ -433,6 +435,7 @@ impl DimensionKind {
                 vec![Reference::Face(face)]
             }
             DimensionKind::Silhouettes { a, b, .. } => vec![Reference::Face(&a.face), Reference::Face(&b.face)],
+            DimensionKind::Outline { a, b, .. } => vec![Reference::Face(&a.face), Reference::Face(&b.face)],
             DimensionKind::Faces { a, b, .. } => vec![Reference::Face(a), Reference::Face(b)],
         }
     }
@@ -455,6 +458,15 @@ impl DimensionKind {
 pub struct Silhouette {
     pub face: ModelFace,
     pub side: SilhouetteSide,
+}
+
+/// One extremum of a trimmed face along a saved direction in the design frame.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineExtremum {
+    pub face: ModelFace,
+    pub axis: [f64; 3],
+    pub maximum: bool,
 }
 
 /// Where a dimension's text sits.
@@ -550,6 +562,15 @@ impl Drawing {
             DimensionKind::Silhouettes { a, b, direction } => {
                 check_face(&a.face)?;
                 check_face(&b.face)?;
+                check_direction(*direction, Reading::Projected)?;
+            }
+            DimensionKind::Outline { a, b, direction } => {
+                for end in [a, b] {
+                    check_face(&end.face)?;
+                    require(end.axis.iter().all(|x| x.is_finite() && x.abs() <= MAX_REAL) && end.axis.iter().any(|x| *x != 0.0), || {
+                        "an outline direction is finite and non-zero".into()
+                    })?;
+                }
                 check_direction(*direction, Reading::Projected)?;
             }
             DimensionKind::Faces { a, b, direction } => {
@@ -1059,8 +1080,36 @@ impl Document {
                     self.overall_round(model, b, &frame, path, basis, vertical, extent)
                         .or_else(|| self.overall_to_corners(model, b, &frame, path, basis, vertical, extent, tol))
                 })
+                .or_else(|| self.overall_outline(model, b, path, &frame, axis, vertical).ok())
                 .ok_or(refusal),
         }
+    }
+
+    /// Keep the two independently named trimmed faces supporting a general outline.
+    fn overall_outline(&self, model: &Model, body: &ModelBody, path: &[u64], frame: &Mat, axis: [f64; 3], vertical: bool) -> Result<DimensionKind> {
+        let mut low: Option<(usize, f64)> = None;
+        let mut high: Option<(usize, f64)> = None;
+        for face in 0..body.body.face_count() {
+            // Every trimmed face must resolve: skipping one could miss the body's true support.
+            let (_, min) = body.body.face_outline_support(face, frame, axis, false).map_err(|e| DocError::Invalid(e.to_string()))?;
+            let (_, max) = body.body.face_outline_support(face, frame, axis, true).map_err(|e| DocError::Invalid(e.to_string()))?;
+            if low.is_none_or(|(_, value)| min < value) {
+                low = Some((face, min));
+            }
+            if high.is_none_or(|(_, value)| max > value) {
+                high = Some((face, max));
+            }
+        }
+        let end = |found: Option<(usize, f64)>, maximum| -> Result<OutlineExtremum> {
+            let (index, _) = found.ok_or_else(|| DocError::Invalid("the body has no outline support".into()))?;
+            let face = self.face_reference(model, &EdgePick::Index { body: body.name.clone(), index }, path)?;
+            Ok(OutlineExtremum { face, axis, maximum })
+        };
+        Ok(DimensionKind::Outline {
+            a: end(low, false)?,
+            b: end(high, true)?,
+            direction: if vertical { LinearDirection::Vertical } else { LinearDirection::Horizontal },
+        })
     }
 
     /// The two faces of body `b` (placed by `frame`) that bound it along the view's height (when
@@ -1995,6 +2044,12 @@ impl<'a> Lookup<'a> {
             DimensionKind::Torus { face } => self.torus(face, basis),
             DimensionKind::Cone { face } => self.cone(face, basis),
             DimensionKind::Silhouettes { a, b, direction } => self.silhouettes(a, b, *direction, basis),
+            DimensionKind::Outline { a, b, direction } => {
+                let (a, exact_a) = self.outline_extremum(a)?;
+                let (b, exact_b) = self.outline_extremum(b)?;
+                let measured = measure::linear(basis, a, b, *direction, Reading::Projected).map_err(unmeasurable)?;
+                Ok(Found::new(measured, vec![a, a, b, b], exact_a && exact_b))
+            }
             DimensionKind::Faces { a, b, direction } => self.faces(a, b, *direction, basis),
         }
     }
@@ -2571,6 +2626,22 @@ impl<'a> Lookup<'a> {
         Ok(Found::new(measured, points, on_a.exact && on_b.exact))
     }
 
+    /// Recompute the support from the named trimmed face; never select a replacement face.
+    fn outline_extremum(&mut self, end: &OutlineExtremum) -> std::result::Result<(Vec3, bool), Status> {
+        let face = &end.face;
+        let (i, frame) = self.body(&face.body, face.origin_feature, &face.path)?;
+        let state = Arc::clone(&self.state);
+        let body = state.bodies.get(i).ok_or_else(|| Status::lost("its body no longer exists"))?;
+        let (found, exact) = faces_named(body, &face.name);
+        let index = match found.as_slice() {
+            [] => return Err(self.lost_face(i, &face.name)),
+            [index] => *index,
+            _ => return Err(Status::Ambiguous(face_candidates(body, &found))),
+        };
+        let (point, _) = body.body.face_outline_support(index, &frame, end.axis, end.maximum).map_err(|why| Status::Unmeasurable(why.to_string()))?;
+        Ok((Vec3::from(point), exact))
+    }
+
     /// The flat face `face` names, or the pieces it was cut into, all on one oriented plane. A face
     /// split on purpose (Split Face) is separate faces, so its pieces are listed and none is chosen.
     fn on_plane(&mut self, face: &ModelFace) -> std::result::Result<OnPlane, Status> {
@@ -2873,6 +2944,7 @@ fn ray_on(
 /// members', and for a sphere, whose measure says (SØ or SR).
 fn label_of(kind: &DimensionKind) -> Option<LabelKind> {
     match kind {
+        DimensionKind::Outline { .. } => Some(LabelKind::Length),
         DimensionKind::Angle { .. } | DimensionKind::Cone { .. } => Some(LabelKind::Angle),
         DimensionKind::Radial { diameter: false, .. } | DimensionKind::Torus { .. } => Some(LabelKind::Radius),
         DimensionKind::Radial { diameter: true, .. } | DimensionKind::Cylinder { .. } => Some(LabelKind::Diameter),

@@ -593,6 +593,7 @@ fn slot(kind: &mut DimensionKind, slot: SlotParam) -> Result<Slot<'_>> {
         DimensionKind::Cylinder { face } | DimensionKind::Sphere { face } | DimensionKind::Cone { face } | DimensionKind::Torus { face } => {
             (slot == SlotParam::Face).then_some(Slot::Face(face))
         }
+        DimensionKind::Outline { a, b, .. } => a_or_b(slot, &mut a.face, &mut b.face).map(Slot::Face),
         DimensionKind::Silhouettes { a, b, .. } => a_or_b(slot, &mut a.face, &mut b.face).map(Slot::Face),
         DimensionKind::Faces { a, b, .. } => a_or_b(slot, a, b).map(Slot::Face),
     };
@@ -619,6 +620,7 @@ fn slots(kind: &DimensionKind) -> String {
             format!("`origin`, and its targets, 0 to {}", targets.len().saturating_sub(1))
         }
         DimensionKind::Cylinder { .. } | DimensionKind::Sphere { .. } | DimensionKind::Cone { .. } | DimensionKind::Torus { .. } => "`face`".into(),
+        DimensionKind::Outline { .. } => "`a` and `b`, its faces".into(),
         DimensionKind::Silhouettes { .. } | DimensionKind::Faces { .. } => "`a` and `b`, its faces".into(),
     }
 }
@@ -937,6 +939,14 @@ fn change(
             }
             *direction = set.direction.unwrap_or(*direction);
         }
+        DimensionKind::Outline { direction, .. } => {
+            if set.reading.is_some() || set.other_side.is_some() || set.direction.is_some_and(|new| new != *direction) {
+                return Err(bad(
+                    EDIT,
+                    "an outline dimension keeps its saved support direction: add a new overall dimension to measure another direction",
+                ));
+            }
+        }
         DimensionKind::Faces { direction, .. } => {
             if set.reading.is_some() || set.other_side.is_some() {
                 return Err(bad(EDIT, "a dimension between faces has only `direction`: it reads as the view shows them"));
@@ -975,6 +985,7 @@ fn kind_settings(kind: &DimensionKind) -> (Option<LinearDirection>, Option<Readi
         }
         DimensionKind::Angle { reading, other_side, .. } => (None, Some(*reading), *other_side, false),
         DimensionKind::Radial { diameter, .. } => (None, None, false, *diameter),
+        DimensionKind::Outline { direction, .. } => (Some(*direction), None, false, false),
         DimensionKind::Chain { direction, .. }
         | DimensionKind::Baseline { direction, .. }
         | DimensionKind::Ordinate { direction, .. }

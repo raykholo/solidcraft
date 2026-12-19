@@ -1452,6 +1452,70 @@ fn eval_pos(eval: &mut SurfaceEval<'_>) -> Result<Point3> {
     }
 }
 
+/// A point attaining the maximum of the exact trimmed face along a unit direction.
+/// Boundary curve extrema seed the existing trimmed-surface enclosure search. A search
+/// whose enclosure does not close onto an attained point returns an error.
+///
+/// # Errors
+/// Missing exact geometry, invalid direction, or unresolved support enclosure.
+pub fn outline_support(k: &Kernel, lb: &mut LazyBrep<'_>, f: FaceId, dir: Vec3) -> Result<Point3> {
+    let dir = dir
+        .unitize()
+        .map_err(|_| SolidError::invalid_input(OP_TIGHT, "invalid support direction"))?;
+    check_face_coordinates(k, lb.get(), f, OP_TIGHT)?;
+    let mut best: Option<Point3> = None;
+    let height = |p: Point3| p.x * dir.x + p.y * dir.y + p.z * dir.z;
+    for e in face_edges(lb.get(), f)? {
+        let edge = lb.get().edge(e)?;
+        let curve = edge
+            .curve
+            .as_ref()
+            .ok_or_else(|| SolidError::invalid_input(OP_TIGHT, "face trim has no exact curve"))?;
+        let [_, point] = curve.directional_ends(k, &edge.interval, dir)?;
+        if best.is_none_or(|p| height(point) > height(p)) {
+            best = Some(point);
+        }
+    }
+    let face = lb.get().face(f)?;
+    let domain = face.uv_domain;
+    let tolerance = zone_tol3d(k, face.tolerance);
+    let surface = face_surface(lb.get(), f, OP_TIGHT)?.clone_for_evaluation()?;
+    let start = best.map_or(-crate::math::BIG_DOUBLE, height);
+    let bound = face_directed_max_with(
+        k,
+        lb,
+        f,
+        &surface,
+        &domain,
+        tolerance,
+        dir,
+        start,
+        SearchLimits {
+            max_depth: FACE_EXTREME_MAX_DEPTH,
+            max_cells: FACE_EXTREME_MAX_CELLS,
+        },
+        &mut |lb, solve_on, cell, way| {
+            let answer = cell_directed_max(k, lb, f, &surface, solve_on, tolerance, cell, way)?;
+            if let Some(point) = answer
+                .point
+                .filter(|point| best.is_none_or(|p| height(*point) > height(p)))
+            {
+                best = Some(point);
+            }
+            Ok(answer)
+        },
+    )?;
+    let point =
+        best.ok_or_else(|| SolidError::invalid_input(OP_TIGHT, "face has no measurable support"))?;
+    if bound - height(point) > tolerance.max(EFF_ZERO_SQRT) {
+        return Err(SolidError::invalid_input(
+            OP_TIGHT,
+            "trimmed face support remains unresolved",
+        ));
+    }
+    Ok(point)
+}
+
 // ---- WR-588 (#1799): the trimmed face's own extremes (`sm_FaceDirectedMax`) -------------------
 
 /// The most cells [`face_directed_max`] divides a face's domain into
@@ -1517,6 +1581,7 @@ fn is_positive(x: f64) -> bool {
 /// The greatest `S . dir` over `cell` of the face's surface, and whether a point taking
 /// it lies in the face (`sm_CellDirectedMax`).
 struct CellDirectedMax {
+    point: Option<Point3>,
     /// The greatest value (`-BIG_DOUBLE` without a solution).
     top: f64,
     /// Whether the point taking it is inside the face.
@@ -1598,6 +1663,7 @@ fn cell_directed_max(
     };
     let solutions = ignored(starts())?.unwrap_or_default();
     let mut out = CellDirectedMax {
+        point: None,
         top: -crate::math::BIG_DOUBLE,
         in_face: false,
         found: !solutions.is_empty(),
@@ -1642,7 +1708,10 @@ fn cell_directed_max(
         // outside the face (a box's rounded corner octant boxed to 1.0000243 where it ends
         // at 1). The boundary's own extremes come from the edges' tight boxes.
         if pt_class.point_class() == PointClassType::Face {
-            in_face_top = in_face_top.max(value);
+            if value > in_face_top {
+                in_face_top = value;
+                out.point = Some(pos);
+            }
         }
     }
     // Every solution takes the greatest value to the solver's tolerance.
@@ -5381,6 +5450,24 @@ mod tests {
         (k, b, faces[0])
     }
 
+    /// The trimmed cylinder covers angles 20..70 degrees, so its +X support
+    /// is 1.5 cos(20 degrees), not the untrimmed cylinder's 1.5.
+    #[test]
+    fn outline_support_respects_exact_trim_curves() {
+        let (k, b, f) = offset_cylinder_face();
+        let mut lb = LazyBrep::from(&b);
+        let p = outline_support(&k, &mut lb, f, Vec3::X).unwrap();
+        assert!(
+            (p.x - 1.5 * det::cos(20.0_f64.to_radians())).abs() < 1e-7,
+            "{p:?}"
+        );
+        assert!(
+            (p.y - 1.5 * det::sin(20.0_f64.to_radians())).abs() < 1e-7,
+            "{p:?}"
+        );
+        assert!(p.z >= 0.25 - 1e-7 && p.z <= 0.75 + 1e-7);
+    }
+
     /// #21660: an offset face's tight box is its own, in closed form: `x = 1.5 cos a` falls
     /// and `y = 1.5 sin a` rises with the angle `a` over the face's 20 to 70 degrees, so x
     /// spans `[1.5 cos 70, 1.5 cos 20]`, y `[1.5 sin 20, 1.5 sin 70]` and z the trim's
@@ -5424,6 +5511,7 @@ mod tests {
         let mut lb: LazyBrep<'_> = (&b).into();
         let mut short = |_: &mut LazyBrep<'_>, _: &Surface, _: &Extent2d, _: Vec3| {
             Ok(CellDirectedMax {
+                point: None,
                 top: 1.2,
                 in_face: false,
                 found: true,
@@ -5606,6 +5694,7 @@ mod tests {
         let mut lb: LazyBrep<'_> = (&b).into();
         let mut unsolved = |_: &mut LazyBrep<'_>, _: &Surface, _: &Extent2d, _: Vec3| {
             Ok(CellDirectedMax {
+                point: None,
                 top: -crate::math::BIG_DOUBLE,
                 in_face: false,
                 found: false,
@@ -5654,6 +5743,7 @@ mod tests {
         let mut lb: LazyBrep<'_> = (&b).into();
         let mut missed = |_: &mut LazyBrep<'_>, _: &Surface, _: &Extent2d, _: Vec3| {
             Ok(CellDirectedMax {
+                point: None,
                 top: 0.0,
                 in_face: false,
                 found: true,
@@ -5706,6 +5796,7 @@ mod tests {
                 token.cancel();
             }
             Ok(CellDirectedMax {
+                point: None,
                 top: 0.0,
                 in_face: false,
                 found: true,
@@ -5815,6 +5906,7 @@ mod tests {
         let mut lb: LazyBrep<'_> = (&b).into();
         let mut missed = |_: &mut LazyBrep<'_>, _: &Surface, _: &Extent2d, _: Vec3| {
             Ok(CellDirectedMax {
+                point: None,
                 top: 1.0,
                 in_face: false,
                 found: true,
@@ -5957,6 +6049,7 @@ mod tests {
                 &mut |_, _, _, _| {
                     calls += 1;
                     Ok(CellDirectedMax {
+                        point: None,
                         top: best,
                         in_face: true,
                         found: true,
