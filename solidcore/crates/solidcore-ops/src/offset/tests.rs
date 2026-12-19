@@ -18028,12 +18028,11 @@ fn an_extruded_rounded_square_with_a_chamfered_rim_keeps_mains_shell() {
 #[allow(clippy::disallowed_methods)] // independent closed-form volume oracle
 fn slotted_half_cylinder_shell_merges_overlapping_bridges() {
     all_fixes();
-    let segment =
-        |r: f64, z: f64| r * r * (z / r).acos() - z * (r * r - z * z).sqrt();
+    let segment = |r: f64, z: f64| r * r * (z / r).acos() - z * (r * r - z * z).sqrt();
     let original = 76.62 * segment(40.0, 0.0)
         - 2.82
-            * (segment(40.0, 3.9) - segment(40.0, 10.4)
-                + segment(40.0, 17.1) - segment(40.0, 23.5));
+            * (segment(40.0, 3.9) - segment(40.0, 10.4) + segment(40.0, 17.1)
+                - segment(40.0, 23.5));
     let mut failures = Vec::new();
     for w in [5.0, 6.5, 8.0] {
         let cylinder = make_cylinder([0.0; 3], 40.0, 76.62).unwrap();
@@ -18065,13 +18064,44 @@ fn slotted_half_cylinder_shell_merges_overlapping_bridges() {
         assert!(rel(volume(&b), original) < 1e-8);
         let o = order(&b);
         let front = face(&b, &o, |bx| {
-            (bx.min().y + 76.62).abs() < 1e-8
-                && (bx.max().y + 76.62).abs() < 1e-8
+            (bx.min().y + 76.62).abs() < 1e-8 && (bx.max().y + 76.62).abs() < 1e-8
         });
         let strip = 2.82 + 2.0 * w;
         let want = original
             - (76.62 - w - strip) * segment(40.0 - w, w)
             - strip * segment(40.0 - w, 23.5 + w);
+        // Independently construct the regularised cavity using exact analytic solids.
+        // Extend it 1 mm through the open front, so subtraction leaves no front lid.
+        // The union of the expanded slot bands and the base is z <= 23.5+w
+        // inside the strip; subtracting it keeps both thin bridges as solid material.
+        let cavity = make_cylinder([0.0; 3], 40.0 - w, 77.62 - w).unwrap();
+        cavity
+            .transform(&[
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, -77.62, 0.0, 1.0],
+            ])
+            .unwrap();
+        let cavity = crate::boolean::boolean(
+            cavity,
+            make_box([-50.0, -79.0, -41.0], [100.0, 80.0, 41.0 + w]).unwrap(),
+            crate::BooleanOp::Subtract,
+        )
+        .unwrap()
+        .unwrap();
+        let cavity = crate::boolean::boolean(
+            cavity,
+            make_box([-50.0, -21.78 - w, -41.0], [100.0, strip, 64.5 + w]).unwrap(),
+            crate::BooleanOp::Subtract,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(cavity.is_manifold_solid().unwrap(), "oracle cavity w={w}");
+        assert_eq!(cavity.check(crate::CheckLevel::All).unwrap().failures, 0);
+        let cavity_want = (77.62 - w - strip) * segment(40.0 - w, w)
+            + strip * segment(40.0 - w, 23.5 + w);
+        assert!(rel(volume(&cavity), cavity_want) < 1e-8, "oracle w={w}");
         if let Err(e) = shell(&b, &o, &[front], -w) {
             let detail = session::with_body("SmApiShellBrepFull", &b, |k, brep| {
                 let open = super::faces_of(brep, &o, &[front]).unwrap();
