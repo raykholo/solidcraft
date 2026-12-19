@@ -1193,8 +1193,12 @@ impl OffsetExecutive {
             (chord, None)
         } else if pinched {
             // a face's outline touches itself at the vertex: no section is sought there
+            eprintln!(
+                "ISSUE34111 gap pinched f={f:?} vertex_point={vertex_point:?} gap_end={gap_end:?}"
+            );
             return Err(self.loop_gap_uncertified(original, f));
         } else {
+            #[allow(clippy::single_match_else)] // temporary refusal-site diagnostic
             match self.plane_section_bridge(
                 kernel,
                 original,
@@ -1210,6 +1214,7 @@ impl OffsetExecutive {
                 None => {
                     // The bridge could not be established within tolerance. Refuse here,
                     // before the result is judged.
+                    eprintln!("ISSUE34111 gap nobridge f={f:?} plane={} vertex_point={vertex_point:?} gap_end={gap_end:?} dist={} tol={tol} orig_vertex={original_vertex:?} at_start={at_start}", matches!(ext.kind(), SurfaceKind::Plane(_)), vertex_point.distance(gap_end));
                     return Err(self.loop_gap_uncertified(original, f));
                 }
             }

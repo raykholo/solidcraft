@@ -11578,6 +11578,31 @@ fn edge_at(body: &Body, p: [f64; 3]) -> usize {
         .unwrap()
 }
 
+/// #34111: eroding the rounded block by either wall leaves a cavity. The cavity
+/// is nested as the wall grows, so the retained material must grow as well.
+#[test]
+fn a_g2_rounded_block_shells_past_its_small_rounds() {
+    all_fixes();
+    let mut previous = 0.0;
+    for t in [1.5, 2.0] {
+        let b = block();
+        let front = edge_at(&b, [15.0, 0.0, 10.0]);
+        blend(&b, Blend::Curvature, &[front], &[4.0], &[], Corners::Filled).unwrap();
+        let edges = [
+            edge_at(&b, [0.0, 12.0, 10.0]),
+            edge_at(&b, [30.0, 12.0, 10.0]),
+            edge_at(&b, [15.0, 20.0, 10.0]),
+        ];
+        blend(&b, Blend::Round, &edges, &[1.0], &[], Corners::Filled).unwrap();
+        let before = volume(&b);
+        shell(&b, &order(&b), &[], -t).unwrap();
+        let after = volume(&b);
+        assert!(after > previous && after < before, "wall {t}: {after}");
+        assert_eq!(b.to_record().unwrap().0.shells.len(), 2);
+        previous = after;
+    }
+}
+
 /// A shell over a 4 mm G2 corner names its largest wall, 0.9674 mm, rather than "not proved
 /// regular" (#17246).
 #[test]
