@@ -63,19 +63,37 @@ fn inner_fillet_of_perpendicular_walls_with_chamfered_end() {
     let wall = box_solid(Vec3::ZERO, Vec3::new(3.0, 100.0, 30.0)).unwrap();
     let joined = boolean(&floor, &wall, BoolOp::Union).unwrap().unwrap();
     assert!(joined.validity().is_empty(), "{:?}", joined.validity());
-    let body = chamfer(
-        &joined,
-        &[Vec3::new(16.5, 100.0, 3.0), Vec3::new(3.0, 100.0, 16.5)],
-        0.5,
-    )
-    .expect("chamfer the two inner end edges");
+    let body = chamfer(&joined, &[Vec3::new(16.5, 100.0, 3.0), Vec3::new(3.0, 100.0, 16.5)], 0.5).expect("chamfer the two inner end edges");
     assert!(body.validity().is_empty(), "{:?}", body.validity());
     let before = measure(&body).unwrap().volume;
     for radius in [0.2, 0.5, 1.0] {
-        let result = fillet(&body, &[Vec3::new(3.0, 50.0, 3.0)], radius)
-            .unwrap_or_else(|error| panic!("inner fillet, radius {radius}: {error}"));
+        let result = fillet(&body, &[Vec3::new(3.0, 50.0, 3.0)], radius).unwrap_or_else(|error| panic!("inner fillet, radius {radius}: {error}"));
         assert!(result.validity().is_empty(), "radius {radius}: {:?}", result.validity());
         // A re-entrant round fills the corner between the walls.
         assert!(measure(&result).unwrap().volume > before, "radius {radius}");
+    }
+}
+
+/// Independent corner construction: a third wall caps the inner edge, while
+/// exterior rounds meet at the opposite trihedral vertex.
+#[test]
+fn inner_fillet_of_three_walls_with_exterior_rounds() {
+    let floor = box_solid(Vec3::ZERO, Vec3::new(30.0, 100.0, 3.0)).unwrap();
+    let wall = box_solid(Vec3::ZERO, Vec3::new(3.0, 100.0, 30.0)).unwrap();
+    let cap = box_solid(Vec3::ZERO, Vec3::new(30.0, 3.0, 30.0)).unwrap();
+    let joined = boolean(&floor, &wall, BoolOp::Union).unwrap().unwrap();
+    let joined = boolean(&joined, &cap, BoolOp::Union).unwrap().unwrap();
+    let body = fillet(&joined, &[Vec3::new(0.0, 50.0, 0.0), Vec3::new(15.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 15.0)], 2.0)
+        .expect("round exterior trihedral corner");
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    let before = measure(&body).unwrap().volume;
+    for radius in [0.2, 0.5, 1.0] {
+        let result = fillet(&body, &[Vec3::new(3.0, 50.0, 3.0)], radius).unwrap_or_else(|error| panic!("inner fillet, radius {radius}: {error}"));
+        assert!(result.validity().is_empty(), "radius {radius}: {:?}", result.validity());
+        // The concave quarter circle adds its bounding square minus a quarter
+        // disc, swept from the cap at y=3 to the open end at y=100.
+        let added = 97.0 * radius * radius * (1.0 - std::f64::consts::FRAC_PI_4);
+        let actual = measure(&result).unwrap().volume - before;
+        assert!((actual - added).abs() < 1e-4, "radius {radius}: {actual} vs {added}");
     }
 }
