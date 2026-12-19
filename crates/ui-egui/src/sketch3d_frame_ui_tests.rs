@@ -1326,3 +1326,36 @@ fn perpendicular_takes_a_preselected_3d_line_and_a_planar_face() {
     let d = wire_direction(&h, sketch, &line);
     assert!(d.x.abs() < 1e-6 && d.y.abs() < 1e-6 && d.z.abs() > 0.999, "line perpendicular to top face: {d:?}");
 }
+
+/// #29512: Midpoint must keep the source sketch when picking another sketch's line.
+#[test]
+fn midpoint_in_a_3d_sketch_keeps_the_foreign_line_reference() {
+    use solidcraft_engine::sketch::ConstraintKind;
+
+    let mut h = crate::scenario::Harness::new();
+    let other = h.app.run("sketch.create", json!({"plane":"XY"})).unwrap()["sketch"].as_u64().unwrap();
+    h.app.run("sketch.line", json!({"points":[[10,10],[30,10]],"id":"l46","infer":false})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    let active = h.app.run("sketch.create", json!({"plane":"XY"})).unwrap()["sketch"].as_u64().unwrap();
+    h.app.run("sketch.options", json!({"sketch_3d":true})).unwrap();
+    h.app.run("sketch.point", json!({"point":[35,30],"id":"p5"})).unwrap();
+    h.app.set_origin_shown(false);
+    h.call("ui.view", json!({"view":"top"}));
+    h.app.cam.distance = 120.0;
+    h.settle();
+    let before = h.app.session.doc.sketch(other).unwrap().clone();
+    h.app.start("sketch.constraint.midpoint");
+    for at in [[35,30,0], [15,10,0]] {
+        h.step(&json!({"click":{"world":at}})).unwrap();
+    }
+    let sk = h.app.session.doc.sketch(active).unwrap();
+    assert_eq!(sk.links.len(), 1, "foreign line projected: {:?}", h.app.status);
+    let projected = sk.link_curves(&sk.links[0].id)[0];
+    let point = sk.resolve_point("p5").unwrap();
+    assert!(
+        sk.constraints.iter().any(|c| matches!(c.kind, ConstraintKind::Midpoint { p, l } if p == point && l == projected)),
+        "midpoint constrains the projected line: {:?}",
+        h.app.status
+    );
+    assert_eq!(h.app.session.doc.sketch(other).unwrap(), &before, "source sketch unchanged");
+}
