@@ -206,7 +206,8 @@ fn ring_under_rotated_rod_end_with_shared_bore_joins() {
     sketch(&mut s, -3.175, "Ring", &[([35., 0.], 6.), ([35., 0.], 4.)], &[]);
     run(&mut s, "solid.extrude", json!({"distance":0.675,"operation":"join","targets":["Rod"],"name":"Ring"}));
     assert_eq!(s.model.state().bodies.len(), 1);
-    let rod = &s.model.state().body("Rod").unwrap().body;
+    let state = s.model.state();
+    let rod = &state.body("Rod").unwrap().body;
     assert_eq!(rod.lumps().unwrap().len(), 1);
     let after = solidcraft_kernel::measure(rod).unwrap().volume;
     // The ring occupies z = -3.175 .. -2.5, meeting the rod only on its
@@ -403,15 +404,15 @@ fn ring_under_rounded_20_degree_rod_end_with_shared_bore_joins() {
         run(&mut s, command["command"].as_str().unwrap(), command["params"].clone());
     }
     assert_eq!(s.model.state().bodies.len(), 1);
-    let rod = &s.model.state().body("Rod").unwrap().body;
+    let state = s.model.state();
+    let rod = &state.body("Rod").unwrap().body;
     assert_eq!(rod.lumps().unwrap().len(), 1);
     let volume = solidcraft_kernel::measure(rod).unwrap().volume;
     // Green's theorem: each line contributes cross(a,b)/2; each circular
     // arc contributes (cross(centre,b-a) + radius² * signed_sweep)/2.
     // The rounded outline encloses 239.374985127649 mm². Subtract the
     // radius-4 bore, extrude 5 mm, then add the 0.675-mm annulus.
-    let expected = (239.374985127649 - std::f64::consts::PI * 16.) * 5.
-        + std::f64::consts::PI * 20. * 0.675;
+    let expected = (239.374985127649 - std::f64::consts::PI * 16.) * 5. + std::f64::consts::PI * 20. * 0.675;
     assert!((volume - expected).abs() < 1e-4, "volume: {volume}, expected: {expected}");
 }
 
@@ -603,14 +604,14 @@ fn ring_under_rounded_30_degree_rod_end_with_shared_bore_joins() {
         run(&mut s, command["command"].as_str().unwrap(), command["params"].clone());
     }
     assert_eq!(s.model.state().bodies.len(), 1);
-    let rod = &s.model.state().body("Rod").unwrap().body;
+    let state = s.model.state();
+    let rod = &state.body("Rod").unwrap().body;
     assert_eq!(rod.lumps().unwrap().len(), 1);
     let volume = solidcraft_kernel::measure(rod).unwrap().volume;
     // Green's theorem: each line contributes cross(a,b)/2; each circular
     // arc contributes (cross(centre,b-a) + radius² * signed_sweep)/2.
     // The rounded outline encloses 239.374988878706 mm². Subtract the
     // radius-4 bore, extrude 5 mm, then add the 0.675-mm annulus.
-    let expected = (239.374988878706 - std::f64::consts::PI * 16.) * 5.
-        + std::f64::consts::PI * 20. * 0.675;
+    let expected = (239.374988878706 - std::f64::consts::PI * 16.) * 5. + std::f64::consts::PI * 20. * 0.675;
     assert!((volume - expected).abs() < 1e-4, "volume: {volume}, expected: {expected}");
 }
