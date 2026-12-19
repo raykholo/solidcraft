@@ -1390,8 +1390,5 @@ fn issue31451_equal_radius_top_loop_far_from_origin_commands() {
     let pi = std::f64::consts::PI;
     let expected = 60000.0 - 100.0 * (1.0 - pi / 4.0) * r * r - (1.0 - pi / 4.0) * r * r * (200.0 - 8.0 * r) - pi * r * r * r / 3.0;
     let actual = valid_volume(&mut s, "A");
-    assert!(
-        (actual - expected).abs() <= 1e-8 * expected,
-        "volume {actual:.12} != expected {expected:.12}"
-    );
+    assert!((actual - expected).abs() <= 1e-8 * expected, "volume {actual:.12} != expected {expected:.12}");
 }

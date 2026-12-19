@@ -187,10 +187,7 @@ fn is_round_shaft(body: &b::Brep) -> bool {
 /// orthogonal axes, as the bilinear patch it is). The uses in `bare` go without UV trims. The
 /// shells `joined` pairs are one runtime shell on their empty side ([`runtime_shells`]).
 fn laid_out(brep: &b::Brep, trusted: bool, analytic: bool, bare: &HashSet<(u32, u32, u32)>, joined: &[(u32, u32)]) -> R<Arrays> {
-    let mut a = Arrays {
-        backward: solidcore_ops::backward_sheet_faces(brep),
-        ..Arrays::default()
-    };
+    let mut a = Arrays { backward: solidcore_ops::backward_sheet_faces(brep), ..Arrays::default() };
 
     // Regions and shells. Each region gets its own copy of each shell it lists.
     let outside_of: HashMap<u32, usize> = brep
@@ -891,9 +888,9 @@ impl crate::Brep {
         if !is_round_shaft(brep) {
             return Ok(None);
         }
-        let r = arrays(brep, trusted).map_err(crate::Error::Record).and_then(|a| {
-            Self::from_arrays(&a).and_then(|body| body.adopt_unchecked(brep, unchecked)).and_then(|body| body.sided(&a))
-        });
+        let r = arrays(brep, trusted)
+            .map_err(crate::Error::Record)
+            .and_then(|a| Self::from_arrays(&a).and_then(|body| body.adopt_unchecked(brep, unchecked)).and_then(|body| body.sided(&a)));
         crate::trace::imported(&r, brep, trusted, false);
         r.map(Some)
     }
