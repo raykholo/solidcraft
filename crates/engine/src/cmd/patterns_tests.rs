@@ -3361,6 +3361,7 @@ fn patterns_and_mirrors_of_a_rib() {
 /// 72-copy rib command at the reported metre-scale coordinates on a synthetic support.
 #[test]
 fn circular_pattern_of_seventy_two_ribs_on_a_large_support() {
+    use cad_values::Vec3;
     let mut s = Session::default();
     run(&mut s, "solid.cylinder", json!({"radius": 3200, "height": 2562}));
     run(&mut s, "solid.cylinder", json!({"radius": 1000, "height": 5000, "operation": "join"}));
