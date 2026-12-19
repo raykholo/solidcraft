@@ -1214,14 +1214,13 @@ impl BSplineCurve {
             // also for rational curves with positive weights. Numerical derivative
             // comparisons at close knots must not discard this algebraic guarantee:
             // doing so partitions a smooth loft into spurious faces.
-            let guaranteed = match degree
-                .saturating_sub(multiplicities.get(i).copied().unwrap_or(degree))
-            {
-                0 => ContinuityType::Discontinuous,
-                1 => ContinuityType::C1,
-                2 => ContinuityType::C1C2,
-                _ => ContinuityType::C1C2C3,
-            };
+            let guaranteed =
+                match degree.saturating_sub(multiplicities.get(i).copied().unwrap_or(degree)) {
+                    0 => ContinuityType::Discontinuous,
+                    1 => ContinuityType::C1,
+                    2 => ContinuityType::C1C2,
+                    _ => ContinuityType::C1C2C3,
+                };
             let c = if (measured as i32) < (guaranteed as i32) {
                 guaranteed
             } else {

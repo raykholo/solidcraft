@@ -1775,10 +1775,8 @@ fn airfoil_loft_with_differing_fit_point_spacing() {
             // x=30t, y=20t(1-t): area = integral y dx = 100 mm².
             // Differing cuts model the differing fit-point spacing without taking
             // an expected volume from a numerical fit or from the loft's output.
-            let arch = Seg2::Cubic {
-                p0: Vec2::new(0.0, 0.0), p1: Vec2::new(10.0, 20.0 / 3.0),
-                p2: Vec2::new(20.0, 20.0 / 3.0), p3: Vec2::new(30.0, 0.0),
-            };
+            let arch =
+                Seg2::Cubic { p0: Vec2::new(0.0, 0.0), p1: Vec2::new(10.0, 20.0 / 3.0), p2: Vec2::new(20.0, 20.0 / 3.0), p3: Vec2::new(30.0, 0.0) };
             let cut = 0.4 + f64::from(k) * 0.00001;
             let (first, rest) = arch.split_at(cut);
             let (second, third) = rest.split_at(0.5);
