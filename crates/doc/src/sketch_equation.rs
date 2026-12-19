@@ -819,7 +819,7 @@ mod tests {
         let wire = &sk.wires[sk.wire_index(&id).unwrap()];
         assert_eq!(wire.fit, fresh.points);
         for (k, p) in wire.fit.iter().enumerate() {
-            assert!((p.x * p.x + p.y * p.y - 26.475_f64.powi(2)).abs() < 1e-9);
+            assert!((p.x * p.x + p.y * p.y - 26.475 * 26.475).abs() < 1e-9);
             let t = 4.0 * k as f64 / (wire.fit.len() - 1) as f64;
             assert!((p.z - t / 2.0).abs() < 1e-12);
         }
