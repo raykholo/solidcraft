@@ -194,6 +194,20 @@ pub fn extend_trim_on_surface(
     distance: f64,
     how: Continuity,
 ) -> Result<TrimExtension> {
+    extend_trim_with_neighbours(k, b, f, e, distance, how, true)
+}
+
+/// Grow a trim with either continued neighbours or sides perpendicular to the picked edge.
+#[allow(clippy::too_many_arguments)]
+pub fn extend_trim_with_neighbours(
+    k: &mut Kernel,
+    b: &Brep,
+    f: FaceId,
+    e: EdgeId,
+    distance: f64,
+    how: Continuity,
+    neighbours: bool,
+) -> Result<TrimExtension> {
     if !(distance.is_finite() && distance > 0.0) {
         return Err(SolidError::invalid_input(
             OP,
@@ -206,7 +220,7 @@ pub fn extend_trim_on_surface(
         .as_ref()
         .ok_or_else(|| SolidError::invalid_input(OP, "a face without a surface"))?
         .clone();
-    if own.reaches_past_trims() {
+    if neighbours && own.reaches_past_trims() {
         return Err(unsupported(
             "a plane, whose trim grows within the plane (`extend_trim`)",
         ));
@@ -248,7 +262,7 @@ pub fn extend_trim_on_surface(
         Continuity::Natural,
         GROWTH * distance,
     )?;
-    let trial = trimmed(k, &probe, &own, &whole, outer, at, distance, left, tol)?;
+    let trial = trimmed(k, &probe, &own, &whole, outer, at, distance, left, tol, neighbours)?;
     let crossed = sides_crossed(k, &own, &whole, trial.fresh(), tol)?;
     let (on, trim) = if crossed.is_empty() {
         // within the box the continued surface is the face's own, bit for bit
@@ -269,7 +283,7 @@ pub fn extend_trim_on_surface(
                 Continuity::Natural,
                 GROWTH * distance,
             )?;
-            trimmed(k, &work, &own, &whole, outer, at, distance, left, tol)?
+            trimmed(k, &work, &own, &whole, outer, at, distance, left, tol, neighbours)?
         };
         let on_whole = on.natural_uv_domain_with_nurb(k)?;
         if !sides_crossed(k, &on, &on_whole, trim.fresh(), tol)?.is_empty() {
@@ -792,6 +806,7 @@ fn trimmed(
     distance: f64,
     left: bool,
     tol: f64,
+    neighbours: bool,
 ) -> Result<Trim> {
     let dom = on.natural_uv_domain_with_nurb(k)?;
     let n = outer.len();
@@ -840,7 +855,15 @@ fn trimmed(
     let end = |t: f64| geodesic_end(k, on, &dom, &picked.curve, t, distance, side, 0.1 * tol);
     let ((m0, d0), (m1, d1)) = (end(t_start)?, end(t_end)?);
     let (v0, v1) = (picked.start(k)?, picked.end(k)?);
-    let c0 = corner(
+    // The geodesics used by the offset start square to the picked edge.
+    // Keep the old neighbours intact when those geodesics form the new sides.
+    let outward = |v, d: Vec3| -> Result<Vec3> {
+        let n = normal_at(k, own, whole, v)?;
+        Ok(if left { d.cross(n) } else { n.cross(d) })
+    };
+    let c0 = if !neighbours {
+        Corner { point: m0, t: Some(t_start), carried: geodesic(k, on, &dom, v0, outward(v0, picked.direction(k, false)?)?, distance, tol)?, added: None }
+    } else { corner(
         k,
         on,
         &dom,
@@ -851,8 +874,11 @@ fn trimmed(
         d0 * -sense,
         REACH * distance,
         tol,
-    )?;
-    let c1 = corner(
+    )?
+    };
+    let c1 = if !neighbours {
+        Corner { point: m1, t: Some(t_end), carried: geodesic(k, on, &dom, v1, outward(v1, picked.direction(k, true)?)?, distance, tol)?, added: None }
+    } else { corner(
         k,
         on,
         &dom,
@@ -863,7 +889,8 @@ fn trimmed(
         d1 * sense,
         REACH * distance,
         tol,
-    )?;
+    )?
+    };
     let (a, z) = (c0.t.unwrap_or(t_start), c1.t.unwrap_or(t_end));
     // the corners in the loop's order along the moved edge
     if (z - a) * sense <= 0.0 {
@@ -893,7 +920,7 @@ fn trimmed(
         new_outer.push(c);
     };
     // the edge before, carried to the first corner
-    if is_straight(&before.curve, tol)? && is_straight(&c0.carried, tol)? {
+    if neighbours && is_straight(&before.curve, tol)? && is_straight(&c0.carried, tol)? {
         let mut c = segment(before.start(k)?, c0.point)?;
         c.from = Some(before.edge);
         push(c, true);
@@ -945,7 +972,7 @@ fn trimmed(
         );
     }
     // the edge after, carried back from the last corner
-    if is_straight(&after.curve, tol)? && is_straight(&c1.carried, tol)? {
+    if neighbours && is_straight(&after.curve, tol)? && is_straight(&c1.carried, tol)? {
         let mut c = segment(c1.point, after.end(k)?)?;
         c.from = Some(after.edge);
         push(c, true);

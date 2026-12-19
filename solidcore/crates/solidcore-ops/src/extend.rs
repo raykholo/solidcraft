@@ -27,7 +27,7 @@
 //! A face on a curved surface that is not its surface's whole box, or whose edge is not all of
 //! one side of it (a trimmed edge), or that has holes, grows its trim within the surface the
 //! same way, the plane's straight lines the surface's geodesics, as the kernel's
-//! [`extend_trim_on_surface`] makes it: the edge moved `distance` outward across the surface
+//! [`solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface`] makes it: the edge moved `distance` outward across the surface
 //! (its geodesic offset), its neighbours carried on along the geodesics leaving their ends
 //! along their tangents to meet it, its holes kept, and the surface continued as asked past
 //! the sides of its box the new trim crosses.
@@ -51,7 +51,7 @@ use solidcore::topology::brep::p1 as brep_p1;
 use solidcore::topology::brep::sheet::{merged_faces, one_surface, sheet_of, sheet_on, Pieces};
 use solidcore::topology::brep::side_extend::extended_side;
 use solidcore::topology::brep::trim_extend::corner::corner_distances;
-use solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface;
+use solidcore::topology::brep::trim_extend::curved::extend_trim_with_neighbours;
 use solidcore::topology::brep::trim_extend::extend_trim;
 use solidcore::topology::face::{p1 as face_p1, p2 as face_p2, p4 as face_p4};
 use solidcore::topology::{Brep, EdgeId, FaceId};
@@ -221,7 +221,7 @@ const NOT_WHOLE_BOX: &str = "a face that is not its surface's whole box";
 
 /// Whether [`surface_grown`]'s refusal says the face is trimmed within its surface, the edge
 /// not a side of its box (holes, a box not the face's, an edge along no side of it): the face
-/// whose trim grows within the surface instead ([`extend_trim_on_surface`]).
+/// whose trim grows within the surface instead ([`solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface`]).
 fn trimmed_within(e: &Error) -> bool {
     matches!(e, Error::Unsupported(r) if [NOT_A_SIDE, NOT_ALL_OF_A_SIDE, HOLED, NOT_WHOLE_BOX].contains(r))
 }
@@ -291,7 +291,7 @@ fn extension(
 ///   moved `distance` outward, its neighbours carried along their tangents), the same for every
 ///   `how`; so is a whole one whose surface's widening is refused. A curved face that is not its
 ///   surface's whole box, has holes, or whose edge is not all of one side of the box (a trimmed
-///   edge) grows its trim within its surface ([`extend_trim_on_surface`]: the edge moved
+///   edge) grows its trim within its surface ([`solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface`]: the edge moved
 ///   `distance` outward across the surface, its neighbours carried on along the geodesics
 ///   leaving their ends along their tangents), the surface continued past its box as `how` says
 ///   where the new trim crosses it.
@@ -314,7 +314,7 @@ fn extension(
 /// - [`Error::Unsupported`] (with what): a sheet with no faces, plane faces that do not merge
 ///   into one, an edge between two faces, a side whose collapse is undecided, a surface with no
 ///   exact extension; on a curved face trimmed within its surface, the trim refused
-///   ([`extend_trim_on_surface`]: an outer loop of fewer than three edges, a neighbour that never
+///   ([`solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface`]: an outer loop of fewer than three edges, a neighbour that never
 ///   meets the moved edge, neighbours meeting it the wrong way round, a new trim that crosses the
 ///   face's other edges); on a plane, the trim refused ([`extend_trim`]: a neighbour that never meets the
 ///   moved edge, neighbours that cross, a moved edge crossing the others); across a curved face
@@ -341,6 +341,14 @@ pub fn extend_sheet(
     distance: f64,
     how: Continuation,
 ) -> Result<Body> {
+    extend_sheet_with_neighbours(sheet, order, edge, distance, how, true)
+}
+
+/// Continue a sheet, choosing whether adjacent edges lengthen or remain intact.
+pub fn extend_sheet_with_neighbours(
+    sheet: &Body, order: &Order, edge: usize, distance: f64,
+    how: Continuation, neighbours: bool,
+) -> Result<Body> {
     if !(distance.is_finite() && distance > 0.0) {
         return Err(Error::Argument);
     }
@@ -355,7 +363,8 @@ pub fn extend_sheet(
         let faces = brep_p1::faces(b, None)?;
         match faces.as_slice() {
             [] => return Ok(Err(Error::Unsupported("a sheet with no faces"))),
-            [f] => return one_face(k, b, *f, picked, how, distance),
+            [f] => return if neighbours { one_face(k, b, *f, picked, how, distance) }
+                else { curved_trim_grown_with_neighbours(k, b, *f, picked, how, distance, false) },
             _ => {}
         }
         if let Some(pieces) = one_surface(k, b)? {
@@ -445,7 +454,7 @@ fn trim_grown(
 }
 
 /// [`one_face`] on a curved face trimmed within its surface by its trim
-/// ([`extend_trim_on_surface`]): the edge, on its outer loop, moved `distance` outward across the
+/// ([`solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface`]): the edge, on its outer loop, moved `distance` outward across the
 /// surface, its neighbours carried on along the geodesics leaving their ends along their
 /// tangents, the surface continued as `how` says past the sides of its box the new trim crosses.
 /// An offset or geodesic not within a tenth of the tolerance is `Unsupported` with its own
@@ -458,6 +467,14 @@ fn curved_trim_grown(
     how: Continuity,
     distance: f64,
 ) -> solidcore::Result<Result<Brep>> {
+    curved_trim_grown_with_neighbours(k, b, f, picked, how, distance, true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn curved_trim_grown_with_neighbours(
+    k: &mut Kernel, b: &Brep, f: FaceId, picked: EdgeId,
+    how: Continuity, distance: f64, neighbours: bool,
+) -> solidcore::Result<Result<Brep>> {
     // the trim grows past an edge of its outer loop, not of a hole
     if !face_p4::edges(b, f, None, true, None)?.contains(&picked) {
         return Ok(Err(Error::Argument));
@@ -466,7 +483,7 @@ fn curved_trim_grown(
     if distance <= b.tolerance() {
         return Ok(Err(Error::NoEffect));
     }
-    let made = match extend_trim_on_surface(k, b, f, picked, distance, how) {
+    let made = match extend_trim_with_neighbours(k, b, f, picked, distance, how, neighbours) {
         Ok(made) => made,
         Err(e) if e.is_unported() || e.is_cancelled() => return Err(e),
         Err(SolidError::NotConverged { .. }) => {
@@ -734,7 +751,7 @@ pub fn past_corner_ordered(
 /// [`extend_sheet`]'s route for it, and the caller sews them.
 ///
 /// Ops tells the kernel which faces grow their trim within their surfaces (the faces
-/// [`extend_sheet`] routes to [`extend_trim`] or [`extend_trim_on_surface`]): only
+/// [`extend_sheet`] routes to [`extend_trim`] or [`solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface`]): only
 /// corners with such a face are solved; a corner of faces that grow their surfaces past a side of
 /// their boxes keeps `distance` on both, as they meet today. It computes nothing.
 ///
@@ -744,7 +761,7 @@ pub fn past_corner_ordered(
 /// - [`Error::Unsupported`] (with what): an edge between two faces; the kernel's refusals (a face
 ///   with another picked edge that must move on to meet a corner, a face that would move more than four times the distance to meet a corner, faces that carry their
 ///   shared side along different curves, corners that do not settle) and those of each face's
-///   grown trim ([`extend_trim`], [`extend_trim_on_surface`]);
+///   grown trim ([`extend_trim`], [`solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface`]);
 /// - [`Error::NotExact`]: an offset or a corner not met to the kernel's stop;
 /// - the kernel's errors.
 pub fn extend_distances_at_corners(

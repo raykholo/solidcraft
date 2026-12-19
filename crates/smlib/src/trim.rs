@@ -81,14 +81,19 @@ impl Brep {
     /// `how` says: SMLib's extended surface over the grown box, the face and its sides carrying
     /// the tags of those they continue. A sheet of another shape is [`crate::Error::Unsupported`].
     pub fn extend_sheet(&self, point: [f64; 3], tolerance: f64, distance: f64, how: Continuation) -> Result<Brep> {
-        let r = core::trim::extend_sheet(self.core(), point, tolerance, distance, how).map(Brep::made_core);
+        core::trim::extend_sheet(self.core(), point, tolerance, distance, how).map(Brep::made_core)
+    }
+
+    /// Continue a sheet with perpendicular sides when `neighbours` is false.
+    pub fn extend_sheet_with_neighbours(&self, point: [f64; 3], tolerance: f64, distance: f64, how: Continuation, neighbours: bool) -> Result<Brep> {
+        let r = core::trim::extend_sheet_with_neighbours(self.core(), point, tolerance, distance, how, neighbours).map(Brep::made_core);
         trace::made("extend_sheet", &[self], &r, || {
             let how = match how {
                 Continuation::Natural => "natural",
                 Continuation::Tangent => "tangent",
                 Continuation::Curvature => "curvature",
             };
-            json!({"edge": trace::picks(self, trace::PickKind::NearestEdge, &[point], tolerance), "distance": distance, "how": how})
+            json!({"edge": trace::picks(self, trace::PickKind::NearestEdge, &[point], tolerance), "distance": distance, "how": how, "neighbours": neighbours})
         });
         r
     }

@@ -1,0 +1,1 @@
+offset: surface extension with neighbours false keeps the adjacent edges and grows perpendicular sides instead of lengthening the neighbours (#32057)
