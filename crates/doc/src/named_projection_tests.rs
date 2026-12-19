@@ -1783,15 +1783,7 @@ fn placed_standoff_rims_project_as_eight_circles() {
     for (i, (x, y)) in centres.iter().copied().enumerate() {
         for z in [5.8, 6.0] {
             let source = LinkSource::Edge { body: format!("Standoff {i}"), at: Vec3::new(x, y + 2.75, z) };
-            let resolved = crate::project::resolve(
-                &Document::default(),
-                &BTreeMap::new(),
-                &state,
-                &Plane::XY,
-                LinkKind::Project,
-                &source,
-            )
-            .unwrap();
+            let resolved = crate::project::resolve(&Document::default(), &BTreeMap::new(), &state, &Plane::XY, LinkKind::Project, &source).unwrap();
             assert!(
                 matches!(resolved.geom.as_slice(), [LinkGeom::Circle(centre, radius)]
                     if centre.dist(Vec2::new(x, y)) < 1e-8 && (radius - 2.75).abs() < 1e-8),
