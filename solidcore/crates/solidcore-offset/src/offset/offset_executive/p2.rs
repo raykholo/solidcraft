@@ -3875,6 +3875,14 @@ impl OffsetExecutive {
                 if let Err(e) =
                     refuse_singular_or_folding_offset(kernel, original, id, offset, operation)
                 {
+                    // Temporary #32348 diagnostic: identify the exact definition that
+                    // survived collapse elimination before choosing a construction fix.
+                    eprintln!(
+                        "#32348 offset refusal: face={id:?}, distance={}, base={:?}, definition={:?}",
+                        offset.offset_distance(),
+                        offset.base_surface().kind(),
+                        offset.base_surface().procedural_blend(),
+                    );
                     return Err(self.least_fold_of_faces(kernel, original, id, extended, e)?);
                 }
             }
