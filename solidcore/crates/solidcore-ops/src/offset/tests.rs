@@ -18024,6 +18024,7 @@ fn an_extruded_rounded_square_with_a_chamfered_rim_keeps_mains_shell() {
 #[test]
 fn rounded_blocks_shell_far_from_the_origin() {
     all_fixes();
+    let mut failures = Vec::new();
     for (size, radius, wall, expected) in [
         ([60.0, 40.0, 25.0], 5.0, 3.0, 16200.0 + 2151.0 * PI),
         ([20.0; 3], 8.0, 2.0, 192.0 + 2192.0 * PI / 3.0),
@@ -18041,7 +18042,13 @@ fn rounded_blocks_shell_far_from_the_origin() {
                 Corners::Filled,
             )
             .unwrap();
-            shell(&body, &order(&body), &[], -wall * scale).unwrap();
+            if let Err(error) = shell(&body, &order(&body), &[], -wall * scale) {
+                failures.push(format!(
+                    "size {dimensions:?}, wall {}: {error:?}",
+                    wall * scale
+                ));
+                continue;
+            }
             assert!(body.is_manifold_solid().unwrap());
             let measured = volume(&body);
             let want = expected * scale * scale * scale;
@@ -18055,4 +18062,5 @@ fn rounded_blocks_shell_far_from_the_origin() {
             );
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -264,7 +264,45 @@ pub(crate) fn extended_by_margin(k: &Kernel, base: &Surface, margin: f64) -> Res
             asked,
         )
     };
-    let mut made = extend(margin)?;
+    let mut made = match extend(margin) {
+        Ok(made) => made,
+        Err(original @ SolidError::ExtendRefused { .. }) => {
+            // An exact distance is a stronger requirement than a minimum reach.
+            // In particular, rounding a far-away net can prevent the distance
+            // solve from landing on the ask. Larger asks still use that same
+            // exact solve; accept one only with a bound over every side and
+            // every station, never merely its midpoint's measured length.
+            let mut asked = margin;
+            let mut certified = None;
+            for _ in 0..8 {
+                asked *= 2.0;
+                if !asked.is_finite() {
+                    break;
+                }
+                match extend(asked) {
+                    Ok(candidate) => {
+                        if candidate
+                            .sides
+                            .iter()
+                            .all(|side| matches!(side, SideExtension::Extended(_)))
+                            && shortest_across(k, base, &candidate)?
+                                .is_some_and(|lower| lower >= margin)
+                        {
+                            certified = Some(candidate);
+                            break;
+                        }
+                    }
+                    Err(SolidError::ExtendRefused { .. }) => {}
+                    Err(e) => return Err(e),
+                }
+            }
+            match certified {
+                Some(made) => made,
+                None => return Err(original),
+            }
+        }
+        Err(e) => return Err(e),
+    };
     if let Some(shortest) = shortest_across(k, base, &made)? {
         if shortest < margin * (1.0 - 1.0e-9) {
             // a surface that cannot go that far keeps what it has: the extension
