@@ -31011,22 +31011,23 @@ fn variable_round_respects_explicit_tangent_propagation() {
             )
             .unwrap();
         } else {
-            // Zero end radii let the selected edge stop at its tangent neighbours
-            // without introducing a discontinuity in the round at either end. A smooth
-            // (degree 2) law has no interior corner, which would split the round's face.
+            // Without propagation only the selected edge is rounded: the same
+            // 0.25 law, here on that one edge, stops where its tangent neighbours begin.
             fillet_variable_from(
                 &b,
                 e,
                 [0.0, 0.0, 2.0],
-                2,
-                &[0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-                &[0.0, 0.25, 0.0],
+                1,
+                &[0.0, 0.0, 1.0, 1.0],
+                &[0.25, 0.25],
             )
             .unwrap();
         }
         b.check_solid().unwrap();
         let (_, result) = kernel_copy(&b);
         assert_eq!(result.face_list().len(), if propagate { 10 } else { 7 });
-        assert_eq!(result.edge_list().len(), if propagate { 20 } else { 13 });
+        // Without propagation the round's two ends have their full 0.25 radius where the tangent
+        // neighbours begin, so each end is an edge across the round: 13 + 2.
+        assert_eq!(result.edge_list().len(), if propagate { 20 } else { 15 });
     }
 }
