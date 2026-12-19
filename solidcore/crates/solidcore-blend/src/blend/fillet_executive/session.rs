@@ -11403,7 +11403,11 @@ impl CornerVertexAccess<FilletObject> for SessionObjects<'_> {
         );
         for (index, solver) in self.solvers.iter().enumerate() {
             if let Some(solver) = solver {
-                eprintln!("TRACE25684 solver {index} {:?}", solver.base());
+                eprintln!(
+                    "TRACE25684 solver {index} supports={:?} offsets={:?}",
+                    solver.base().edgeuses,
+                    solver.base().saved_offsets,
+                );
             }
         }
         match self.calc_nx1_corner_vert_geom_rolling(k, id, rolled_end) {

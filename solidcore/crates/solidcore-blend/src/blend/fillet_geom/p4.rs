@@ -270,6 +270,38 @@ pub(crate) fn rail_crossing_nearest(
         "TRACE25684 crossing solutions={}",
         solutions.as_slice().len()
     );
+    // Temporary measurements only: the chord is a reference line, not a
+    // substitute for the exact rail in the intersection above.
+    if solutions.as_slice().is_empty() {
+        let domain = surface.natural_uv_domain_with_nurb(k)?;
+        let lo = domain.min();
+        let hi = domain.max();
+        if let (Ok(a), Ok(b)) = (
+            rail.evaluate_point(k, interval.min()),
+            rail.evaluate_point(k, interval.max()),
+        ) {
+            let chord = b - a;
+            let length_squared = chord.dot(chord);
+            for fu in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                for fv in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                    let uv =
+                        Point2::new(lo.x + fu * (hi.x - lo.x), lo.y + fv * (hi.y - lo.y));
+                    match surface.evaluate_point(k, uv) {
+                        Ok(point) if length_squared > 0.0 => {
+                            let t = (point - a).dot(chord) / length_squared;
+                            let residual = point - (a + chord * t);
+                            eprintln!(
+                                "TRACE25684 empty-crossing sample uv={uv:?} point={point:?} chord_fraction={t} residual={residual:?}",
+                            );
+                        }
+                        result => {
+                            eprintln!("TRACE25684 empty-crossing sample uv={uv:?} result={result:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
     let mut best = None;
     let mut best_dist = BIG_DOUBLE;
     for sol in solutions.as_slice() {
