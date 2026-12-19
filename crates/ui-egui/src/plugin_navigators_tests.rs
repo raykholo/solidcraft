@@ -249,15 +249,15 @@ fn a_click_on_a_listed_face_uses_its_view_and_an_unlisted_face_looks_at_itself()
     h.frames(2);
     let (right, up, back) = h.app.cam.basis();
     let _ = right;
-    assert!((back - cad_values::Vec3::new(0.0, -1.0, 0.0)).len() < 1e-6, "looks from -y: {back:?}");
-    assert!((up - cad_values::Vec3::new(0.0, 0.0, 1.0)).len() < 1e-6, "with z up: {up:?}");
+    assert!(near(back, cad_values::Vec3::new(0.0, -1.0, 0.0)), "looks from -y: {back:?}");
+    assert!(near(up, cad_values::Vec3::new(0.0, 0.0, 1.0)), "with z up: {up:?}");
     h.call("ui.view", json!({"view": "iso"}));
     let q = crate::scenario::handle_at(&format!("body_gizmo:face:{plain_face}")).expect("the other face shows");
     h.call("ui.click", json!({"x": q.x, "y": q.y}));
     h.frames(2);
     let body = h.app.session.world_state().unwrap().bodies[0].name.clone();
     let (_, normal) = crate::dialogs::planar_face(&h.app.session, &body, plain_face as usize).expect("planar");
-    assert!(h.app.cam.back().dist(normal) < 1e-6, "an unlisted face looks along its own normal");
+    assert!(near(h.app.cam.back(), normal), "an unlisted face looks along its own normal");
 }
 
 /// RFC 9: the install review lists a package's navigators by their ids.
@@ -266,4 +266,9 @@ fn the_install_review_lists_a_packages_navigators() {
     crate::i18n::install();
     let lines = crate::plugin_install::permission_lines(&json!({"id": "perch", "navigators": [{"id": "box", "source": "box.json"}]}));
     assert!(lines.iter().any(|line| line.contains("box")), "{lines:?}");
+}
+
+/// Two directions agree to 1e-6 in every component.
+fn near(a: cad_values::Vec3, b: cad_values::Vec3) -> bool {
+    (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6 && (a.z - b.z).abs() < 1e-6
 }

@@ -3648,6 +3648,8 @@ fn render_workspace_view_keys_double_middle_click_and_navigators_work() {
         let handle = match style {
             // Custom draws the signed axes until a body is chosen.
             crate::prefs::NavigatorStyle::Axes | crate::prefs::NavigatorStyle::Custom => "axis_view:home",
+            // Plugin navigators have their own tests (plugin_navigators_tests).
+            crate::prefs::NavigatorStyle::Plugin(_) => unreachable!("only built-in navigators are walked here"),
         };
         h.step(&json!({"click":{"handle":handle}})).unwrap();
         h.settle();
