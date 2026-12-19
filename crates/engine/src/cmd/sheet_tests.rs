@@ -14901,20 +14901,73 @@ fn a_saved_scale_of_a_perforated_sheet_opens_with_its_holes_scaled() {
 }
 
 #[test]
-fn edge_flange_feature_mirror_from_the_report_builds() {
-    let mut s = Session::default();
-    base(&mut s, 70.0, 45.0);
-    run(&mut s, "sheet.flange", json!({"type":"edge","edges":[{"point":[0,22,0.5]}],"height":30,"name":"EdgeFlange1"}));
-    run(&mut s, "solid.mirror", json!({"features":["EdgeFlange1"],"plane":"YZ"}));
-    assert!(volume(&mut s).is_finite());
-}
-
-#[test]
-fn edge_flange_feature_rectangular_pattern_builds_on_the_opposite_edge() {
+fn edge_flange_feature_mirror_from_the_report_names_the_consumed_edge() {
     let mut s = Session::default();
     base(&mut s, 70.0, 45.0);
     run(&mut s, "sheet.flange", json!({"type":"edge","edges":[{"point":[0,22,0.5]}],"height":30,"name":"EdgeFlange1"}));
     let before = volume(&mut s);
-    run(&mut s, "solid.pattern.rectangular", json!({"features":["EdgeFlange1"],"dir1":[1,0,0],"count1":2,"spacing1":70}));
-    assert!(volume(&mut s) > before);
+    // YZ fixes every point on x=0: this is the original, already consumed edge,
+    // not an opposite free edge. Replaying a second bend there cannot attach a flange.
+    let why = s.execute("solid.mirror", &json!({"features":["EdgeFlange1"],"plane":"YZ"})).unwrap_err().to_string();
+    assert!(why.contains("free sheet edge") && why.contains("change the mirror plane"), "{why}");
+    assert_eq!(volume(&mut s), before);
+}
+
+#[test]
+fn edge_flange_feature_copies_match_two_independent_flanges() {
+    let panel = || {
+        let mut s = Session::default();
+        base(&mut s, 70.0, 45.0);
+        s
+    };
+    let flange = |s: &mut Session, x: f64| {
+        run(s, "sheet.flange", json!({"type":"edge","edges":[{"point":[x,22,0.5]}],"height":30,"name":"EdgeFlange1"}));
+    };
+    let mut reference = panel();
+    let base_volume = volume(&mut reference);
+    flange(&mut reference, 0.0);
+    let one_volume = volume(&mut reference);
+    run(&mut reference, "sheet.flange", json!({"type":"edge","edges":[{"point":[70,22,0.5]}],"height":30}));
+    // The opposite bends are disjoint and congruent. Each removes and adds exactly
+    // the same material, so V(two) = V(base) + 2 * (V(one) - V(base)).
+    let expected = 2.0 * one_volume - base_volume;
+    assert!(rel(volume(&mut reference), expected) < 1e-9);
+    let faces = reference.model.state().bodies[0].body.face_count();
+    for (command, params) in [
+        ("solid.mirror", json!({"features":["EdgeFlange1"],"plane":{"origin":[35,0,0],"normal":[1,0,0]}})),
+        ("solid.pattern.rectangular", json!({"features":["EdgeFlange1"],"dir1":[1,0,0],"count1":2,"spacing1":70})),
+    ] {
+        let mut s = panel();
+        flange(&mut s, 0.0);
+        run(&mut s, command, params);
+        assert!(rel(volume(&mut s), expected) < 1e-9, "{command}");
+        let state = s.model.state();
+        assert_eq!(state.bodies.len(), 1);
+        let body = &state.bodies[0].body;
+        assert_eq!(body.open_edge_count().unwrap(), 0, "{command}");
+        assert_eq!(body.face_count(), faces, "{command}");
+    }
+}
+
+#[test]
+fn edge_flange_feature_profile_moves_with_each_copy() {
+    for (command, params) in [
+        ("solid.mirror", json!({"features":["Lip"],"plane":{"origin":[50,0,0],"normal":[1,0,0]}})),
+        ("solid.pattern.rectangular", json!({"features":["Lip"],"dir1":[1,0,0],"count1":2,"spacing1":100})),
+    ] {
+        let mut s = Session::default();
+        base(&mut s, 100.0, 60.0);
+        let base_volume = volume(&mut s);
+        run(&mut s, "sheet.flange", json!({"edges":[[0,30,2.5]],"height":20,"profile_sketch":true,"name":"Lip"}));
+        let one_volume = volume(&mut s);
+        let sketches = s.model.state().sketches.clone();
+        run(&mut s, command, params);
+        // Disjoint congruent flanges contribute identical signed volume increments.
+        assert!(rel(volume(&mut s), 2.0 * one_volume - base_volume) < 1e-9, "{command}");
+        let state = s.model.state();
+        assert_eq!(state.bodies[0].body.open_edge_count().unwrap(), 0);
+        for (before, after) in sketches.iter().zip(&state.sketches) {
+            assert_eq!(before.plane, after.plane);
+        }
+    }
 }

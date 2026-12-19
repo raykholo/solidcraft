@@ -1657,7 +1657,7 @@ pub(super) fn replay_sheet_flange(
     copy.edge_names.clear();
     let to_own = relative_transform(doc, src.component, own).unwrap_or(crate::IDENTITY);
     let moved = crate::mat_mul(transform, &to_own);
-    let FeatureKind::SheetFlange { edges, body, .. } = &mut copy.kind else { return Ok(()) };
+    let FeatureKind::SheetFlange { edges, body, profile, corners, .. } = &mut copy.kind else { return Ok(()) };
     let picked = st.surface_sheets.iter().find_map(|sheet| {
         if body.as_ref().is_some_and(|name| name.0 != sheet.body) {
             return None;
@@ -1673,9 +1673,65 @@ pub(super) fn replay_sheet_flange(
     for edge in edges {
         edge.point.0 = apply_point(&m, edge.point.0);
     }
-    *body = Some(crate::BodyName(name));
+    *body = Some(crate::BodyName(name.clone()));
+    // Resolve source corner references before rebuilding: the source names belong to the
+    // original bend, whereas each copy has its own bend names.
+    let corner_picks = corners
+        .iter()
+        .map(|corner| {
+            let point = |source: &crate::sheet_surface_features::SheetEdgeName| -> Result<Vec3> {
+                for built in &st.bodies {
+                    if let Ok(hit) = crate::name_lookup::locate_edge(built, &source.to_string(), Vec3::ZERO)
+                        && hit.verified
+                        && let Some(point) = kernel::edge_middle(&built.body, hit.edge)?
+                    {
+                        return Ok(apply_point(&m, point));
+                    }
+                }
+                Err(DocError::reselect(source.to_string()))
+            };
+            Ok((corner.clone(), [point(&corner.covering)?, point(&corner.covered)?]))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    corners.clear();
+    // A profile is placed with the copy, without changing the sketch in the design.
+    let saved_sketches = st.sketches.clone();
+    if let Some(profile) = profile {
+        let slot = st
+            .sketches
+            .iter_mut()
+            .find(|sk| sk.feature == profile.0)
+            .ok_or_else(|| DocError::Unknown(format!("sketch {profile}")))?;
+        let sketch = Arc::make_mut(slot);
+        let p = sketch.plane;
+        sketch.plane = Plane::new(apply_point(&m, p.origin), crate::apply_vector(&m, p.x), crate::apply_vector(&m, p.y))
+            .ok_or_else(|| DocError::Invalid("the flange's profile plane at the copy".into()))?;
+    }
     copy.component = target;
-    sheet_eval(doc, vals, &copy, st, warning)
+    let result = sheet_eval(doc, vals, &copy, st, warning);
+    st.sketches = saved_sketches;
+    result?;
+    if !corner_picks.is_empty() {
+        let i = st.surface_sheets.iter().position(|sheet| sheet.body == name).ok_or_else(|| DocError::reselect(&name))?;
+        let built = st.body(&name).ok_or_else(|| DocError::reselect(&name))?;
+        let before = st.surface_sheets.get(i).ok_or_else(|| DocError::reselect(&name))?.clone();
+        let mut sheet = before.clone();
+        for (mut corner, points) in corner_picks {
+            let names = super::edge_names_for(st, &Some(crate::BodyName(name.clone())), &points);
+            let source = |index| {
+                names
+                    .get(index)
+                    .ok_or_else(|| DocError::reselect(&name))
+                    .and_then(|name| crate::sheet_surface_features::SheetEdgeName::parse(name))
+            };
+            corner.covering = source(0)?;
+            corner.covered = source(1)?;
+            corner.apply(&mut sheet, |source| before.bend_joint_for_edge_name(source, built), |expr| val(vals, expr, Kind::Length))?;
+        }
+        st.surface_sheets.set(i, sheet);
+        rebuild_surface_sheet(st, i)?;
+    }
+    Ok(())
 }
 
 /// Replay a sheet-metal [`FeatureKind::SheetFold`] for each copy transform of a Pattern or Mirror
