@@ -1793,8 +1793,8 @@ mod tests {
                     })
                     .collect();
                 let refs: Vec<_> = curves.iter().map(Some).collect();
-                let mut b = create_rotational_sweep(&mut k, &refs, origin, Vec3::Z, angle, true)
-                    .unwrap();
+                let mut b =
+                    create_rotational_sweep(&mut k, &refs, origin, Vec3::Z, angle, true).unwrap();
                 let manifold = crate::topology::brep::p2::is_manifold_solid(&b).unwrap();
                 let volume = brep_volume(&k, &mut b, 1e-9, &attributes);
                 let expected = 8000.0 * angle.to_radians();
@@ -1808,7 +1808,10 @@ mod tests {
                 }
             }
         }
-        assert!(failures.is_empty(), "incorrect annular sectors: {failures:?}");
+        assert!(
+            failures.is_empty(),
+            "incorrect annular sectors: {failures:?}"
+        );
     }
 
     #[test]

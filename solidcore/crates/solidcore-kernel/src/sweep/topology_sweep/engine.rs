@@ -1011,7 +1011,21 @@ impl TopologySweep {
                     )?;
                 } else if self.do_stitching {
                     let tolerance = a.brep(original)?.tolerance();
-                    a.stitch(original, self, tolerance, false)?;
+                    // A sweep already bounded by manifold edges has no open edges
+                    // to sew. Preserve those incidences: proximity alone does not
+                    // identify the two sides of a narrow sector (or a long arc's
+                    // nearly coincident ends). Unrestricted stitching can turn
+                    // those two boundaries into a three-face spine.
+                    // Test edges rather than regions: orientation below assigns
+                    // the bounded and infinite regions after construction.
+                    let mut preserve_manifold = true;
+                    for &id in a.brep(original)?.edge_list() {
+                        if !edge::is_manifold(a.brep(original)?, id)? {
+                            preserve_manifold = false;
+                            break;
+                        }
+                    }
+                    a.stitch(original, self, tolerance, preserve_manifold)?;
                     let orient = a.orient(original, true, true);
                     // fork c8f6a31: a failed orientation is passed on unless the sweep is
                     // non-manifold (an edge on three or more faces, a spine), which has no
