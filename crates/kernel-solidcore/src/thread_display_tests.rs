@@ -35,8 +35,8 @@ fn ridge_thread(major: f64, pitch: f64, turns: f64) -> Body {
     crate::boolean(&core, &ridge, crate::BoolOp::Union).unwrap().unwrap()
 }
 
-/// Construction probe for #16866: offset a screw crest by 0.3 mm. Picks are
-/// on the defining helix, rather than a display mesh or its face centroids.
+/// Construction diagnostic: report both distances even when the first is refused.
+/// This is not yet a regression proving that the reported design builds.
 #[test]
 fn offset_thread_crest_construction_probe() {
     let pitch = 1.75;
@@ -44,9 +44,25 @@ fn offset_thread_crest_construction_probe() {
     // Halfway round each turn, the crest is at x = -major/2, y = 0.
     // The ridge starts one pitch above the shaft's bottom.
     let picks: Vec<_> = (0..3).map(|turn| Vec3::new(-6.0, 0.0, pitch * (1.5 + f64::from(turn)))).collect();
-    let result = crate::offset_faces(&body, &picks, 0.3);
-    let moved = result.unwrap_or_else(|error| panic!("thread crest offset: {error}"));
-    assert!(crate::measure(&moved).unwrap().volume > crate::measure(&body).unwrap().volume);
+    // Each flank has dz/dr = +/- 1/sqrt(3). Continuing the flanks
+    // outward consumes the crest half-width P/16 at d = sqrt(3)*P/16.
+    // For P=1.75 this is 0.189443057 mm: a 0.3 mm crest move crosses
+    // the flank intersection. It cannot retain this crest as a valid face.
+    let crest_limit = 3_f64.sqrt() * pitch / 16.0;
+    eprintln!("constructed crest ends at radial displacement {crest_limit} mm");
+    let mut failures = Vec::new();
+    for distance in [0.3, 0.1] {
+        match crate::offset_faces(&body, &picks, distance) {
+            Ok(moved) => {
+                eprintln!("crest offset {distance} mm: volume {}", crate::measure(&moved).unwrap().volume);
+            }
+            Err(error) => {
+                eprintln!("crest offset {distance} mm: {error}");
+                failures.push((distance, error.to_string()));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "construction diagnostic refusals: {failures:?}");
 }
 
 fn tol(b: &Body) -> f64 {
