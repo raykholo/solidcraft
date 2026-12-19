@@ -1,0 +1,1 @@
+blend: a round that overflows past a curved end surface keeps the piece on the fillet's side of that surface, and a plate's straight side rounded past its thickness builds instead of being refused (#34106)

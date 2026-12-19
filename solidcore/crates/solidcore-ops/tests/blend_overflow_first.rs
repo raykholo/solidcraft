@@ -335,40 +335,28 @@ fn a_chamfer_past_a_ball_pocket_s_opening_leaves_no_wall_in_it() {
     }
 }
 
-/// The same plate's front side alone, rounded 1.3, is refused naming the radius that fits: its
-/// round would overflow the wall and run on past its ends onto the corners' cylindrical walls,
-/// which do not cut it (an open end is cut only by a plane). A radius that fits keeps its rail
-/// on the wall, so is under the thickness: the kernel's estimate is the thickness less the fit
-/// margin (a thousand of the edge's tolerances, 0.01 here), 1.09, and the size named is the
-/// one next under the thickness that a search for the largest takes (its steps are 0.001 for
-/// a round asked at 1.3), 1.099, which builds (#27832: the refusal named 1.09 and the search
-/// then built 1.099).
+/// The same plate's front side alone, rounded 1.2, 1.3 and 2.0 (past its 1.1 thickness), builds
+/// one valid solid: the round overflows the wall and runs on past its ends onto the corners'
+/// cylindrical walls, which cut it as a continued surface, keeping the piece on the fillet's
+/// side. It takes at least the round's section over the 44 mm straight portion and at most
+/// over the plate's full 60 mm (#34106: it was refused as too large).
 #[test]
-fn a_plate_s_side_alone_rounded_past_its_thickness_is_refused_naming_its_thickness() {
-    use solidcore_ops::{Error, FitKind};
+fn a_plate_s_side_alone_rounded_past_its_thickness_builds() {
     session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
-    let h = 1.1;
-    let (b, edges) = rounded_plate(h);
-    let front = edges[0];
-    let size = match blend(&b, Blend::Round, &[front], &[1.3], &[], Corners::Filled) {
-        Err(Error::TooLarge {
-            size,
-            kind: FitKind::Radius,
-            ..
-        }) => size,
-        other => panic!("{other:?}"),
-    };
-    let margin = 1000.0 * edge_tolerance(&b.to_smb(false).unwrap(), front);
-    let step = solidcore_ops::fit_step(1.3);
-    assert!(step < margin, "{step} {margin}");
-    assert!(
-        (size - (h - step)).abs() <= 1e-10,
-        "{size} against {}",
-        h - step
-    );
-    blend(&b, Blend::Round, &[front], &[size], &[], Corners::Filled).unwrap();
-    assert!(b.check(CheckLevel::All).unwrap().is_valid());
-    assert_eq!(b.solid_count().unwrap(), 1);
+    for r in [1.2, 1.3, 2.0] {
+        let (b, edges) = rounded_plate(1.1);
+        let before = b.volume(1e-8).unwrap();
+        blend(&b, Blend::Round, &[edges[0]], &[r], &[], Corners::Filled)
+            .unwrap_or_else(|e| panic!("radius {r}: {e:?}"));
+        assert!(b.check(CheckLevel::All).unwrap().is_valid(), "radius {r}");
+        assert_eq!(b.solid_count().unwrap(), 1, "radius {r}");
+        let area = round_section(r, 1.1).0;
+        let taken = before - b.volume(1e-8).unwrap();
+        assert!(
+            taken >= 44.0 * area - 1e-6 && taken <= 60.0 * area + 1e-6,
+            "radius {r}: removed {taken}, section {area}"
+        );
+    }
 }
 
 /// A single corner arc on the same plate should give the usable radius when the

@@ -69,6 +69,7 @@ use crate::kernel::Kernel;
 use crate::math::{Point2, Point3, Vec2, Vec3, BIG_DOUBLE, EFF_ZERO, EFF_ZERO_SQRT};
 use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface_n_lib::p2::OrientType;
+use crate::nurbs::knots::Side;
 use crate::query::brep::BrepFaceServices;
 use crate::query::face::p1::{point_3d_classify, Point3dClassifyOptions};
 use crate::surface::offset_surface::OffsetSurface;
@@ -468,9 +469,10 @@ fn same(a: Point3, b: Point3, tol: f64) -> bool {
 /// `edge_mid`, the middle of the filleted edge. A kept new piece becomes the geometry's face
 /// in `faces`. Refused (`NoRoom`, in `note`) for an end face that is not planar and not
 /// `continued`, and for a rib that does not split a face in two or part it from its middle.
-/// With `several` (not the fork's, #24779: a concave chamfer the concave overflow trim
-/// builds), a continued surface that cuts a face in more than two keeps the one piece holding
-/// the fillet's middle.
+/// A continued surface that cuts a face in more than two keeps the one piece on the fillet's
+/// side of that surface (#34106: a round over a plate's side crosses the corners' cylinders
+/// again at its far rail); where more than one piece lies on that side, the one holding the
+/// fillet's middle.
 /// The section is fitted to `fit_tol` and merged at `tol` (the fork uses `tol` for both;
 /// the crease trim fits it tighter, #17673).
 ///
@@ -485,7 +487,6 @@ pub fn cut_fillet_at_open_end(
     faces: &mut [Option<FaceId>],
     end_surface: &Surface,
     continued: bool,
-    several: bool,
     vertex_point: Point3,
     edge_mid: Point3,
     tol: f64,
@@ -636,22 +637,39 @@ pub fn cut_fillet_at_open_end(
         if new_faces.is_empty() {
             continue; // the section only touches it
         }
-        // Not the fork's (#24779): a continued end surface whose section touches the fillet
-        // face's far side as it crosses (a concave chamfer whose far rail is tangent to the
-        // end face's cylinder at one point) cuts the face in more than two: the piece holding
-        // the fillet's middle is kept as below, every other lies beyond the end.
-        if several && new_faces.len() > 1 && cut.is_none() {
+        // Not the fork's (#34106, #24779): a continued end surface whose section touches or
+        // recrosses the fillet face as it crosses (a concave chamfer whose far rail is tangent
+        // to the end face's cylinder at one point, a round over a plate's side whose far rail
+        // leaves a corner's cylinder) cuts the face in more than two: the piece on the
+        // fillet's side of the end surface is kept as below, every other lies beyond the end.
+        if new_faces.len() > 1 && cut.is_none() {
             let mut pieces = vec![f];
             pieces.extend(new_faces.iter().copied());
+            let keep_side = side_of(k, &cut_surface, &cut_domain, keep)?;
             let mut kept = None;
-            for &piece in &pieces {
-                if holds_point(k, region, piece, keep)? {
-                    if kept.is_some() {
-                        kept = None;
-                        break;
+            if keep_side.abs() > tol {
+                let mut this_side = Vec::new();
+                for &piece in &pieces {
+                    let mut beyond = false;
+                    for v in face::p4::vertices(region, piece, None, false, None)? {
+                        let at = vertex::point(region, v)?;
+                        if side_of(k, &cut_surface, &cut_domain, at)? * keep_side < -tol {
+                            beyond = true;
+                            break;
+                        }
                     }
-                    kept = Some(piece);
+                    if !beyond {
+                        this_side.push(piece);
+                    }
                 }
+                if let [only] = this_side[..] {
+                    kept = Some(only);
+                } else if !this_side.is_empty() {
+                    pieces_holding(k, region, &this_side, keep, &mut kept)?;
+                }
+            }
+            if kept.is_none() {
+                pieces_holding(k, region, &pieces, keep, &mut kept)?;
             }
             let Some(kept) = kept else {
                 return refuse(
@@ -731,6 +749,50 @@ pub fn cut_fillet_at_open_end(
                 },
             )
         })?;
+    }
+    Ok(())
+}
+
+/// The signed distance from `point` to `surface` (within `domain`): along the surface's unit
+/// normal at the foot of the point, so the sign tells the side of the surface it lies on.
+///
+/// # Errors
+/// [`BlendFailure::OverflowPointDoesNotDrop`] where the point does not drop onto the surface;
+/// those of the evaluations.
+fn side_of(k: &mut Kernel, surface: &Surface, domain: &Extent2d, point: Point3) -> Result<f64> {
+    let dropped = surface.drop_point::<NoObject>(k, point, domain, &DropPointOptions::default())?;
+    if !dropped.success {
+        return Err(SolidError::blend(
+            OP,
+            BlendFailure::OverflowPointDoesNotDrop(OverflowDrop::LoopSampleOntoSurface),
+        ));
+    }
+    let foot = surface.evaluate_point(k, dropped.result_uv)?;
+    let normal = surface.evaluate_normal(k, dropped.result_uv, Side::Left, Side::Left)?;
+    Ok((point - foot).dot(normal))
+}
+
+/// Sets `kept` to the one of `pieces` that holds `point` ([`holds_point`]), left `None` where
+/// none does or more than one.
+///
+/// # Errors
+/// Those of the classification.
+fn pieces_holding(
+    k: &mut Kernel,
+    region: &mut Brep,
+    pieces: &[FaceId],
+    point: Point3,
+    kept: &mut Option<FaceId>,
+) -> Result<()> {
+    *kept = None;
+    for &piece in pieces {
+        if holds_point(k, region, piece, point)? {
+            if kept.is_some() {
+                *kept = None;
+                return Ok(());
+            }
+            *kept = Some(piece);
+        }
     }
     Ok(())
 }
