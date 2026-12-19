@@ -200,6 +200,9 @@ pub fn new_owner(app: &mut SolveApp) -> u64 {
 
 /// [`send`] the report with id `owner` (its dialog's): how it goes is that dialog's.
 pub fn send_for(app: &mut SolveApp, mut report: payload::Outgoing, owner: u64) {
+    if crate::edition::SOLIDCAT {
+        return;
+    }
     if app.tickets.sending.is_some() {
         return;
     }
@@ -267,6 +270,9 @@ fn waiting(app: &SolveApp) -> Vec<PathBuf> {
 
 /// Send the last report again (Retry), or the oldest waiting in the queue.
 pub fn retry(app: &mut SolveApp, owner: u64) {
+    if crate::edition::SOLIDCAT {
+        return;
+    }
     if app.tickets.sending.is_some() {
         return;
     }
@@ -408,6 +414,9 @@ fn finish(app: &mut SolveApp, s: Sending) {
 /// Advance a report being sent and the agents' requests. Called every frame; does nothing
 /// without work.
 pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
+    if crate::edition::SOLIDCAT {
+        return;
+    }
     clear_old_token(app);
     tick_send(app);
     agent::tick(app, ctx);

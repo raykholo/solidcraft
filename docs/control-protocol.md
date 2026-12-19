@@ -1740,6 +1740,67 @@ diagonals, its thinnest width must be at least a fifth of its widest. The body i
 snapshot with the preferences and in settings profiles (`settings.profile.*`, as `view_gizmo`), so
 it stays across runs and designs and travels with an exported profile.
 
+The cat edition (the `cat` feature) has two navigators of its own beside Axes and Custom: the
+cat tree (`CatTree`, the default until a navigator is chosen) and the Cube (`Cube`), in the
+navigator's menu and Preferences > Navigation. They are custom navigators saved by name
+(`view_gizmo: {"cat_builtin": "CatTree"}`) and obey the same 10,000-triangle limit. A click on
+a face of either looks along the nearest of the 26 views (6 faces, 12 edges, 8 corners) to the
+face's normal. Handles, drawn while it shows: `cat_nav:face:<front|back|left|right|top|bottom>`,
+`cat_nav:edge:<a>-<b>` and `cat_nav:corner:<a>-<b>-<c>` (words in the order front/back,
+left/right, top/bottom; Front is -Y, Right +X, Top +Z), one per view that has a visible flat face
+(the largest), the same under `cat_tree:` or `cat_cube:` for that navigator alone; counts
+`cat_nav:on`, `cat_tree:on` and `cat_cube:on` (1 while drawn, else 0). The cat tree also
+publishes `cat_tree:anchor:<perch|door|hook>` (handles, view points) with counts
+`cat_tree:anchor:<name>:x` / `:y` and `cat_tree:anchor:door:visible`, -1 when not drawn.
+
+The cat edition also has a helper, Purrcy (`cat_helper.rs`, the preference `cat_helper`, Preferences
+> General > Cat helper; on under SolidCat, off otherwise; `cat_helper_greeted` records that she has
+said hello on this computer). She is a card at the bottom right with a face, the text "Hi, I'm
+Purrcy, your cat helper! I can't do anything, but I can sit on your keyboard.", the buttons Pet me,
+Not now and Feed me, and the line "Parody: Purrcy knows nothing and sends nothing." She comes on
+the first launch and then at most once a run, after the window has been focused and left alone for
+about two minutes; never while a dialog or window is open, a command runs, or a field has the
+keyboard; the switch off removes her. Pet me plays 15 frames of the face at 10 a second, once, and
+closes the card a second after the last one; Not now and Feed me close it at once, and she does not
+come back that run. Handles, while the card shows: `cat_helper` (the card), `cat_helper:face`,
+`cat_helper:text`, `cat_helper:pet`, `cat_helper:not_now` and `cat_helper:feed`; counts
+`cat_helper:on` (1 while shown, else 0) and `cat_helper:frame` (the pet animation's frame 0 to 14,
+-1 when not playing). In SolidCat the card is a box beside the cat, and only while the cat sits still
+in the bottom right corner; any other time the message is a normal toast (`cat_helper:toast`, and its × is
+`cat_helper:close`) with the same buttons. The save reminder adds `cat_helper:save` and `cat_helper:later`.
+The Preferences row is the handle `prefs:cat_helper` (`ui.prefs` takes
+`{"cat_helper": false}`). Purrcy keeps nothing, sends nothing, and makes no request.
+
+Host signals for the overlay cat (`cat_signals.rs`, the `cat` feature; data only, nothing sends
+them yet): sixteen numbers, `cat_signals::current(app)`. Slots 0 to 7 are the cat tree's anchors
+(`cat_tree:anchor:*`: perch x, y, door x, y, door visible, hook x, y, hook visible; -1 when not
+drawn). 8 `saved_age`: seconds since the last successful save, -1 never, at most 60. 9
+`refused_age`: seconds since an error message was shown (a command refused; any error status counts),
+-1 none, at most 60; 10 and 11 `refused_x` and `refused_y`: the centre of that message (the `toast`
+rect) in view points, -1 none or not yet seen. 12 `orbit_spin`: the camera's yaw rate, smoothed over
+0.2 s, -1 turning left to +1 turning right (yaw growing), 0 still; a quarter turn a second is full. 13
+`local_hour`: 0 to 23.99 (the local time; the web app reads the page's zone, a desktop app has no
+local-time source and gives UTC). 14: the bit mask of the cat's behaviours that are on, set by five
+Preferences > General > Cat switches (also `ui.prefs` keys): `cat_stretch_after_saving` (1),
+`cat_react_when_refused` (2), `cat_watch_view_turn` (4), `cat_paw_prints` (8) and `cat_night_naps`
+(16); under SolidCat all on but `cat_paw_prints`, so 23, and under SolidCraft all off. 15: 0. The
+handles of the five rows are `prefs:<key>`.
+
+Host signals for the overlay cat (`cat_signals.rs`, the `cat` feature; data only, nothing sends
+them yet): sixteen numbers, `cat_signals::current(app)`. Slots 0 to 7 are the cat tree's anchors
+(`cat_tree:anchor:*`: perch x, y, door x, y, door visible, hook x, y, hook visible; -1 when not
+drawn). 8 `saved_age`: seconds since the last successful save, -1 never, at most 60. 9
+`refused_age`: seconds since an error message was shown (a command refused; any error status counts),
+-1 none, at most 60; 10 and 11 `refused_x` and `refused_y`: the centre of that message (the `toast`
+rect) in view points, -1 none or not yet seen. 12 `orbit_spin`: the camera's yaw rate, smoothed over
+0.2 s, -1 turning left to +1 turning right (yaw growing), 0 still; a quarter turn a second is full. 13
+`local_hour`: 0 to 23.99 (the local time; the web app reads the page's zone, a desktop app has no
+local-time source and gives UTC). 14: the bit mask of the cat's behaviours that are on, set by five
+Preferences > General > Cat switches (also `ui.prefs` keys): `cat_stretch_after_saving` (1),
+`cat_react_when_refused` (2), `cat_watch_view_turn` (4), `cat_paw_prints` (8) and `cat_night_naps`
+(16); under SolidCat all on but `cat_paw_prints`, so 23, and under SolidCraft all off. 15: 0. The
+handles of the five rows are `prefs:<key>`.
+
 Hold Shift during an orbit gesture to snap to the nearest standard or diagonal view. This applies to
 right-drag, the Orbit navigation tool, and dragging either view navigator. Under the default preset,
 Shift+middle also orbits with snapping; middle alone pans. The custom navigator's inward-pointing
@@ -1807,3 +1868,10 @@ the close and keeps every remaining tab open, including tabs already saved succe
 `engine.execute` save commands continue to require paths and never open pickers.
 With `ui.prefs {"save_prompt_one_at_a_time":true}`, the previous individual prompts
 are used instead (default: false). One unsaved target always uses the original prompt.
+
+Theme pointer extension (2026-12-11): `solidcraft-theme/1` accepts the optional
+`pointer`, `agent_pointer`, and feature-gated `cat` blocks documented in
+[Plugin themes](plugin-themes.md#pointers-and-companion-first-read-by-the-2026-12-11-theme-pointer-release).
+Earlier readers ignore these top-level fields. `pointer_system` forces the native
+pointer; `theme_include_pointer_cat` opts the current-theme export into sharing
+pointer and companion settings. Both preferences default to false.

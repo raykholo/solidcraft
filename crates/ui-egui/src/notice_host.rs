@@ -139,6 +139,8 @@ pub(crate) fn paint(app: &mut SolveApp, ui: &egui::Ui, free: egui::Rect, only: O
         };
         let (cards, clicked) = notices::stack(ui, free, place, &module, &app.ui_runtime.post(), only, |name| remaining(app, ui.ctx(), name));
         for card in cards {
+            #[cfg(feature = "solidcat")]
+            crate::cat_helper::note_toast(ui.ctx(), card.toast.rect);
             shown.push(card.toast.rect);
             record(app, ui.ctx(), card);
         }

@@ -22,6 +22,7 @@ mod ao;
 pub use ao::GroundAo;
 mod cell_occlusion;
 mod clouds;
+mod depth_picture;
 mod edges;
 mod gl_shader;
 mod gpu_cull;
@@ -3857,6 +3858,12 @@ pub struct Renderer {
     /// The picture slot the pyramid was built for (a pyramid is one picture's depth).
     hiz_slot: u64,
     frames: u64,
+    /// The depth picture a plugin overlay asked for ([`Renderer::request_depth_picture`]): by view
+    /// slot, its size in texels, and the frame count it was asked at. The compute pipelines (made
+    /// the first time one is wanted; `depth_picture_failed` where the device cannot).
+    depth_requests: std::collections::HashMap<u64, ([u32; 2], u64)>,
+    depth_kernel: Option<depth_picture::Kernel>,
+    depth_picture_failed: bool,
     /// The device refused memory for a frame or its see-through targets ([`DrawStats::lowered`]).
     lowered: bool,
     /// Reversed depth drawn into the window's pass: egui clears its depth to 1, which is the near
@@ -3922,6 +3929,8 @@ struct Picture {
     cached: Option<CachedPicture>,
     /// Drawn for a tile ([`Renderer::prepare_view`]): only ever shown from the offscreen frame.
     isolated: bool,
+    /// The coarse depth picture of the model a plugin overlay asked for ([`depth_picture`]).
+    depth_picture: Option<depth_picture::Picture>,
 }
 
 /// A supersampled frame: the scene drawn at a multiple of the viewport's pixels.
@@ -5018,6 +5027,9 @@ impl Renderer {
                 hiz_generation: 0,
                 hiz_slot: 0,
                 frames: 0,
+                depth_requests: Default::default(),
+                depth_kernel: None,
+                depth_picture_failed: false,
                 lowered: false,
                 image: image.join(),
                 image_bgl,
@@ -5725,6 +5737,7 @@ impl Renderer {
             // No cull runs, so its statistics would wait for the next one: bring back what an
             // earlier frame copied, and copy the last cull's if the readback was busy then.
             res.pic.model.advance_cull_stats(encoder);
+            res.build_depth_picture(device, encoder, cb, key);
             return;
         }
         res.pic.cached = None;
@@ -5942,6 +5955,7 @@ impl Renderer {
         }
         res.frames += 1;
         res.build_depth_pyramid(device, queue, encoder, cb);
+        res.build_depth_picture(device, encoder, cb, key);
         // A picture drawn with occlusion is not cached: an identical frame would reuse it before
         // the cull could draw a placement the previous pyramid hid.
         res.pic.ss_key = (res.pic.ss_ready && res.refused_upload.is_none() && !used_history).then_some(key);

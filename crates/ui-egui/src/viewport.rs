@@ -12096,6 +12096,11 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         || app.viewport.axis_drag.is_some()
         || app.viewport.spin
         || app.cam_anim.is_some();
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+    {
+        app.plugin_shaders.navigating = (!app.preferences.overlay_shader.is_empty() || !app.preferences.background_shader.is_empty())
+            && (mode.is_some() || pan != egui::Vec2::ZERO || app.viewport.trackpad_gesture || app.viewport.spin || app.viewport.key_hold.is_some());
+    }
     let joint_handle_pointer = hover.is_some_and(|p| inside && crate::joint_handles::owns_pointer(app, &proj, p));
     let canvas_handle_pointer = hover.is_some_and(|p| inside && crate::browser_canvas::owns_pointer(app, &proj, p));
     // Calibration, straighten, and trace markers keep their own click path. Only Edit Canvas grips block a click here.
@@ -12260,7 +12265,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     solidcraft_viewport_egui::paint_background(&painter, paint, t.viewport_top, t.viewport_middle, t.viewport_bottom);
     crate::gpu::paint_background_picture(app, &painter, paint);
     // A plugin's background effect (`shaders@0.1`), when one is chosen.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
     crate::plugin_shaders::paint(app, &painter, paint, &t);
 
     // ---- model ----
@@ -12403,7 +12408,6 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                 painter.add(egui_wgpu::Callback::new_paint_callback(rect, ViewportCallback(frame)));
             }
         }
-
         // The graphics card had no memory for the view's frame (#7296): say once why it looks
         // coarser.
         if !app.viewport.lowered_noted && app.viewport.draw_stats.as_ref().is_some_and(|s| s.lock().is_ok_and(|s| s.lowered)) {
@@ -12412,6 +12416,18 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         }
     } else if let Some(node) = crate::modules::viewport_overlay::gpu_note(app) {
         crate::ui_kit::present::viewport_overlay::note(&painter, rect, &node);
+    }
+    // A plugin's view overlay (`shaders@0.3`): over the 3D view (model, grid, selection tint),
+    // under every piece of host UI painted after this. Not over the notes that say the view
+    // can't be drawn yet.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+    if !app.viewport.gpu_unavailable && !app.viewport.gpu_preparing {
+        crate::frame_watch::step(app, "before the view overlay");
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = std::time::Instant::now();
+        crate::plugin_overlay::paint(app, &painter, rect, &t);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::plugin_overlay::guard(app, started.elapsed());
     }
     app.viewport.backdrop = app.viewport.tile.map(|_| backdrop_from..ui.ctx().graphics_mut(|g| g.entry(layer).next_idx().0));
     // The notices and legends belong to the window, not to a view: a card leaves them to the focused one.
@@ -12795,7 +12811,12 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         // A side button pressed under the held middle one is CATIA's turn or zoom (#14589): its
         // release picks nothing, accepts no dimension and opens no menu.
         let (left_chord, right_chord) = side_chord_presses(app, ui);
-        let reference_pick = (resp.clicked() || resp.double_clicked())
+        #[cfg(any(not(target_arch = "wasm32"), feature = "cat"))]
+        let overlay_click = !left_chord && !held && crate::plugin_shaders::overlay_click(app, ui, &resp, rect);
+        #[cfg(all(target_arch = "wasm32", not(feature = "cat")))]
+        let overlay_click = false;
+        let reference_pick = !overlay_click
+            && (resp.clicked() || resp.double_clicked())
             && !menu_click
             && !left_chord
             && !midpoint_geometry
@@ -12812,7 +12833,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         {
             dialog.restore_value_focus = true;
         }
-        let dim_accept = resp.clicked_by(egui::PointerButton::Primary)
+        let dim_accept = !overlay_click
+            && resp.clicked_by(egui::PointerButton::Primary)
             && !left_chord
             && !held
             && !reference_pick
@@ -12822,6 +12844,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             && !app.viewport.draw_drag_handled
             && crate::dim_view::accept_outside_click(app);
         if resp.clicked()
+            && !overlay_click
             && !menu_click
             && !left_chord
             && !finish_tap
@@ -13959,6 +13982,18 @@ fn usage_notice_pending(_app: &SolveApp) -> bool {
     false
 }
 
+/// Whether the cat has a message for the toast corner (SolidCat).
+#[cfg(feature = "solidcat")]
+fn cat_message_pending(app: &SolveApp) -> bool {
+    crate::cat_helper::toast_pending(app)
+}
+
+/// Only SolidCat's cat speaks in the toast corner.
+#[cfg(not(feature = "solidcat"))]
+fn cat_message_pending(_app: &SolveApp) -> bool {
+    false
+}
+
 pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Rect, readout: Option<Rect>) -> Vec<Rect> {
     app.record_viewport_module(ui.ctx(), "notices");
 
@@ -13987,6 +14022,7 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
         && !crate::stand_up::note_pending(app)
         && crate::safe_graphics::line(app).is_none()
         && !usage_notice_pending(app)
+        && !cat_message_pending(app)
     {
         return Vec::new();
     }
@@ -14002,6 +14038,12 @@ pub(crate) fn transient_messages(app: &mut SolveApp, ui: &egui::Ui, viewport: Re
     let mut free = crate::viewport_layout::free_rect(view, &obstacles).shrink(t.space_8);
     if ToastPlace::current(ui.ctx()) == ToastPlace::Corner {
         free = corner_free(view, &obstacles);
+    }
+    #[cfg(feature = "solidcat")]
+    if let Some(r) = crate::cat_helper::toast(app, ui, free) {
+        obstacles.push(r);
+        free.max.y = r.top() - t.space_8;
+        shown.push(r);
     }
     crate::notice_host::prepare(app, ui.ctx());
     shown.extend(crate::notice_host::paint(app, ui, free, None));
@@ -15886,6 +15928,7 @@ pub(crate) fn show_host_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Re
     refresh_layout(app, ui.ctx());
     if crate::navigation_bar_view::canvas_caps(app).orbit {
         axis_view(app, ui, rect, true);
+        gizmo_edge(app, ui);
         if !crate::render_workspace::active(app) {
             crate::view_angles::show(app, ui, rect);
         }
@@ -15893,6 +15936,17 @@ pub(crate) fn show_host_controls(app: &mut SolveApp, ui: &mut egui::Ui, rect: Re
     crate::review_pins::poll(app, ui.ctx());
     crate::review_pins::show(app, ui, rect);
     crate::navigation_bar_view::show(app, ui, rect);
+}
+
+/// A plugin's view overlay is told of the view gizmo (the orientation axes and the buttons above
+/// them) and may draw on its frame: recorded right after it is painted.
+fn gizmo_edge(app: &SolveApp, ui: &egui::Ui) {
+    if !compass_enabled(app) {
+        return;
+    }
+    if let Some(layout) = app.viewport.layout.as_ref().filter(|l| l.axis_view.is_positive()) {
+        solidcraft_ui_kit::overlay_edges::record(ui.ctx(), ui.layer_id(), layout.axis_view, solidcraft_ui_kit::overlay_edges::kinds::GIZMO);
+    }
 }
 
 /// Controls inside a tiled card, acting on the view the app is standing in for.
@@ -16044,6 +16098,11 @@ pub(crate) fn view_gizmo_at(app: &SolveApp, p: Pos2) -> bool {
 }
 
 pub(crate) fn axis_view(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, focused_view: bool) {
+    #[cfg(feature = "cat")]
+    {
+        crate::cat_tree::tick(app);
+        crate::cat_signals::tick(app);
+    }
     if !compass_enabled(app) {
         return;
     }
@@ -19796,7 +19855,16 @@ mod tests {
                 *counts.entry([px[0], px[1], px[2]]).or_insert(0) += 1;
             }
             let px = counts.into_iter().max_by_key(|(_, n)| *n).map(|(c, _)| c).unwrap_or_default();
-            let want = if dark { Tokens::dark() } else { Tokens::light() }.viewport_top;
+            // SolidCat's view shows its own published theme (the cat themes) on the side it is set to.
+            let published = crate::edition::SOLIDCAT && dark == solidcraft_theme::viewport_dark();
+            let want = if published {
+                Tokens::view()
+            } else if dark {
+                Tokens::dark()
+            } else {
+                Tokens::light()
+            }
+            .viewport_top;
             let near = px.iter().zip([want.r(), want.g(), want.b()]).all(|(a, b)| a.abs_diff(b) <= 2);
             assert!(near, "dark {dark}: top row {px:?}, the window's background {want:?}");
         }

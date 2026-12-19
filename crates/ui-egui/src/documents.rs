@@ -2825,6 +2825,10 @@ pub fn open_tab_at(app: &mut SolveApp, mut session: Session, at: usize) -> Resul
 
 /// Is the active design an untouched new one (it can be replaced instead of opening a tab)?
 pub fn active_is_blank(app: &SolveApp) -> bool {
+    #[cfg(feature = "solidcat")]
+    if crate::home::untouched_launch_bowl(app) {
+        return true;
+    }
     let s = &app.session;
     s.path.is_none() && s.doc.features.is_empty() && s.doc.params.is_empty() && s.doc.components.is_empty() && !s.is_dirty()
 }
@@ -2949,6 +2953,10 @@ fn take_in_active(app: &mut SolveApp, mut session: Session, fresh: bool) -> bool
 /// Show `session` in a new tab after the active one, even when the active design is blank
 /// ([`adopt`] replaces a blank one). Whether it is shown (no tab left for it: the status says so).
 pub fn adopt_in_new_tab(app: &mut SolveApp, session: Session) -> bool {
+    #[cfg(feature = "solidcat")]
+    if crate::home::untouched_launch_bowl(app) {
+        return adopt(app, session);
+    }
     match open_tab(app, session) {
         Ok(()) => true,
         Err(e) => {
@@ -4039,8 +4047,8 @@ impl WindowTitle {
         self.kernel = kernel.map(str::to_owned);
         // The kernel the designs are built on, when it is not solidcore (Preferences' Kernel).
         let app = match kernel {
-            Some(kernel) => format!("SolidCraft ({kernel})"),
-            None => "SolidCraft".into(),
+            Some(kernel) => format!("{} ({kernel})", crate::edition::NAME),
+            None => crate::edition::NAME.into(),
         };
         Some(match name {
             Some(name) => {
@@ -5901,36 +5909,36 @@ mod tests {
         let mut a = app();
         a.home.open = false;
         let initial = a.session.doc.name.clone();
-        assert_eq!(title_commands(&mut a), [format!("{initial} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{initial} — {}", crate::edition::NAME)]);
         assert!(title_commands(&mut a).is_empty(), "unchanged frames send no command");
         a.session.execute("component.rename", &json!({"component": 0, "name": "Bracket"})).unwrap();
-        assert_eq!(title_commands(&mut a), ["Bracket * — SolidCraft"]);
+        assert_eq!(title_commands(&mut a), [format!("Bracket * — {}", crate::edition::NAME)]);
         let path = solidcraft_engine::io::vfs::temp_dir().join(format!("solidcraft-window-title-{}.solidcraft", std::process::id()));
         let path = path.to_string_lossy().into_owned();
         a.session.execute("file.save", &json!({"path": path})).unwrap();
         let saved = a.session.doc.name.clone();
-        assert_eq!(title_commands(&mut a), [format!("{saved} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{saved} — {}", crate::edition::NAME)]);
         a.session.execute("component.rename", &json!({"component": 0, "name": "Housing"})).unwrap();
-        assert_eq!(title_commands(&mut a), ["Housing * — SolidCraft"]);
+        assert_eq!(title_commands(&mut a), [format!("Housing * — {}", crate::edition::NAME)]);
         a.session.execute("edit.undo", &json!({})).unwrap();
-        assert_eq!(title_commands(&mut a), [format!("{saved} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{saved} — {}", crate::edition::NAME)]);
         new_tab(&mut a);
         let blank = a.session.doc.name.clone();
-        assert_eq!(title_commands(&mut a), [format!("{blank} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{blank} — {}", crate::edition::NAME)]);
         switch(&mut a, 0);
-        assert_eq!(title_commands(&mut a), [format!("{saved} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{saved} — {}", crate::edition::NAME)]);
         switch(&mut a, 1);
         title_commands(&mut a);
         a.open_path(&path);
-        assert_eq!(title_commands(&mut a), [format!("{saved} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{saved} — {}", crate::edition::NAME)]);
         a.session.execute("component.rename", &json!({"component": 0, "name": "Saved copy"})).unwrap();
-        assert_eq!(title_commands(&mut a), ["Saved copy * — SolidCraft"]);
+        assert_eq!(title_commands(&mut a), [format!("Saved copy * — {}", crate::edition::NAME)]);
         let copy = format!("{path}.copy.solidcraft");
         a.session.execute("file.save_as", &json!({"path": copy})).unwrap();
         let copy_name = std::path::Path::new(&copy).file_stem().unwrap().to_str().unwrap();
-        assert_eq!(title_commands(&mut a), [format!("{copy_name} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{copy_name} — {}", crate::edition::NAME)]);
         a.open_path(&path);
-        assert_eq!(title_commands(&mut a), [format!("{saved} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{saved} — {}", crate::edition::NAME)]);
         std::fs::remove_file(copy).unwrap();
         std::fs::remove_file(path).unwrap();
     }
@@ -5939,11 +5947,11 @@ mod tests {
     fn window_title_respects_home_and_embedded_hosts() {
         let mut a = app();
         a.home.open = true;
-        assert_eq!(title_commands(&mut a), ["SolidCraft"]);
+        assert_eq!(title_commands(&mut a), [crate::edition::NAME]);
         assert!(title_commands(&mut a).is_empty());
         a.home.open = false;
         let name = a.session.doc.name.clone();
-        assert_eq!(title_commands(&mut a), [format!("{name} — SolidCraft")]);
+        assert_eq!(title_commands(&mut a), [format!("{name} — {}", crate::edition::NAME)]);
         for editor in [false, true] {
             let mut embedded = app();
             embedded.home.open = false;
@@ -5958,26 +5966,29 @@ mod tests {
         let mut a = app();
         a.home.open = false;
         a.session.execute("component.rename", &json!({"component": 0, "name": "Bracket"})).unwrap();
-        assert_eq!(title_commands(&mut a), ["Bracket * — SolidCraft"]);
+        assert_eq!(title_commands(&mut a), [format!("Bracket * — {}", crate::edition::NAME)]);
         a.home.open = true;
         assert!(title_commands(&mut a).is_empty(), "opening the start page does not close the design");
         close(&mut a, 0, true);
-        assert_eq!(title_commands(&mut a), ["SolidCraft"], "closing the last design leaves only the blank placeholder");
+        assert_eq!(title_commands(&mut a), [crate::edition::NAME], "closing the last design leaves only the blank placeholder");
     }
 
     #[test]
     fn window_title_formats_dirty_state_and_suppresses_unchanged_titles() {
         let mut title = WindowTitle::default();
-        assert_eq!(title.update(Some("Plate"), false, "en", None).as_deref(), Some("Plate — SolidCraft"));
+        assert_eq!(title.update(Some("Plate"), false, "en", None).as_deref(), Some(format!("Plate — {}", crate::edition::NAME).as_str()));
         assert!(title.update(Some("Plate"), false, "en", None).is_none());
-        assert_eq!(title.update(Some("Plate"), true, "en", None).as_deref(), Some("Plate * — SolidCraft"));
-        assert_eq!(title.update(None, true, "en", None).as_deref(), Some("SolidCraft"));
+        assert_eq!(title.update(Some("Plate"), true, "en", None).as_deref(), Some(format!("Plate * — {}", crate::edition::NAME).as_str()));
+        assert_eq!(title.update(None, true, "en", None).as_deref(), Some(crate::edition::NAME));
         assert!(title.update(None, false, "fr", None).is_none());
         // The kernel the designs are built on, when it is not solidcore, and back.
-        assert_eq!(title.update(Some("Plate"), false, "en", Some("other")).as_deref(), Some("Plate — SolidCraft (other)"));
+        assert_eq!(
+            title.update(Some("Plate"), false, "en", Some("other")).as_deref(),
+            Some(format!("Plate — {} (other)", crate::edition::NAME).as_str()),
+        );
         assert!(title.update(Some("Plate"), false, "en", Some("other")).is_none());
-        assert_eq!(title.update(Some("Plate"), false, "en", None).as_deref(), Some("Plate — SolidCraft"));
-        assert_eq!(title.update(None, false, "en", Some("other")).as_deref(), Some("SolidCraft (other)"));
+        assert_eq!(title.update(Some("Plate"), false, "en", None).as_deref(), Some(format!("Plate — {}", crate::edition::NAME).as_str()));
+        assert_eq!(title.update(None, false, "en", Some("other")).as_deref(), Some(format!("{} (other)", crate::edition::NAME).as_str()));
     }
 
     #[test]
