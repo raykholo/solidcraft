@@ -2395,3 +2395,17 @@ mod tests {
         }
     }
 }
+
+/// Prove that analytic rails impose the same motion as an ordinary sweep.
+#[must_use]
+pub fn rigid_sweep_rails(path: &[PathSeg], rails: &[Vec<PathSeg>]) -> bool {
+    #[cfg(feature = "solidcore")]
+    {
+        solidcraft_kernel_solidcore::rigid_sweep_rails(path, rails)
+    }
+    #[cfg(not(feature = "solidcore"))]
+    {
+        let _ = (path, rails);
+        false
+    }
+}
