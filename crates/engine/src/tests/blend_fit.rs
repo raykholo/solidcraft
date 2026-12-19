@@ -1120,3 +1120,43 @@ fn a_round_ending_on_an_earlier_round_meshes_every_face_at_ultra() {
         assert!(meshed.iter().all(|&m| m), "faces left out of the mesh: {meshed:?}");
     });
 }
+
+/// Diagnostic for a chamfer crossing the tangent seams of an already rounded bevel.
+/// This independent prism has a 20 x 16 section, with its upper front corner
+/// bevelled 4 mm and the two bevel rails rounded by 3 and 2 mm. In the section,
+/// a radius r removes r²(tan(π/8) - π/8) at a 135° corner and shortens the
+/// perimeter by r(2 tan(π/8) - π/4). The remaining bevel is
+/// 4√2 - 5 tan(π/8) > 3 mm long, so a 1 mm end chamfer fits.
+/// The inward parallel section has area A - P t + (3 + π/4)t²:
+/// three sharp right angles contribute 3, and the two smooth 45° turns π/4.
+/// Integrating that loss over the 1 mm end chamfer gives P/2 - (3 + π/4)/3.
+#[test]
+fn chamfer_across_a_rounded_bevel_end_has_parallel_section_volume() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length": 30, "width": 20, "height": 16, "body_name": "Prism"}));
+    run(&mut s, "solid.chamfer", json!({"edges": [[15, 0, 16]], "distance": 4}));
+    run(&mut s, "solid.fillet", json!({"edges": [[15, 0, 12]], "radius": 3}));
+    run(&mut s, "solid.fillet", json!({"edges": [[15, 4, 16]], "radius": 2}));
+    let tangent = (PI / 8.0).tan();
+    let area = 20.0 * 16.0 - 8.0 - 13.0 * (tangent - PI / 8.0);
+    let perimeter = 72.0 - 4.0 * (2.0 - 2.0_f64.sqrt()) - 5.0 * (2.0 * tangent - PI / 4.0);
+    let before = volume(&mut s);
+    assert!((before - 30.0 * area).abs() < 1e-5, "before: {before}, expected {}", 30.0 * area);
+    let topology = run(&mut s, "model.edges", json!({"body": "Prism"}));
+    println!("rounded bevel topology: {topology}");
+    let edges: Vec<_> = topology["edges"]
+        .as_array()
+        .expect("edge list")
+        .iter()
+        .filter(|edge| {
+            ["start", "end"].iter().all(|key| edge[*key][0].as_f64().is_some_and(|x| x.abs() < 1e-8))
+        })
+        .map(|edge| edge["mid"].clone())
+        .collect();
+    assert!(!edges.is_empty(), "no end perimeter: {topology}");
+    let result = s.execute("solid.chamfer", &json!({"edges": edges, "distance": 1}));
+    assert!(result.is_ok(), "end chamfer: {result:?}");
+    let expected = 30.0 * area - perimeter / 2.0 + (3.0 + PI / 4.0) / 3.0;
+    let after = volume(&mut s);
+    assert!((after - expected).abs() < 1e-5, "after: {after}, expected {expected}");
+}
