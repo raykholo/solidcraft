@@ -65,7 +65,7 @@ mod refine_wait_tests;
 mod plan_first_tests;
 
 #[path = "body_gizmo.rs"]
-mod body_gizmo;
+pub(crate) mod body_gizmo;
 
 #[path = "navigator_controls.rs"]
 mod navigator_controls;

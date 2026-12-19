@@ -87,7 +87,7 @@ struct Offer {
     name: String,
     package_name: String,
     loaded: Arc<Loaded>,
-    preview: Option<crate::body_gizmo::Preview>,
+    preview: Option<crate::viewport::body_gizmo::Preview>,
 }
 
 #[derive(Default)]
@@ -378,7 +378,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let Some(mut offer) = app.plugin_navigators.offer.take() else { return };
     let _language = solidcraft_ui_text::scope(&app.preferences.language);
     if offer.preview.is_none() {
-        offer.preview = crate::body_gizmo::preview(ctx, &offer.loaded);
+        offer.preview = crate::viewport::body_gizmo::preview(ctx, &offer.loaded);
     }
     let title = tr!("view_gizmo.offer_title").to_string();
     let use_it = tr!("view_gizmo.offer_use").to_string();
