@@ -2681,7 +2681,13 @@ impl OffsetExecutive {
                     {
                         continue;
                     }
-                    if !self.squeeze_collapsed_end_edge(kernel, edgeuse, notifications)? {
+                    // A curved end need not shrink to a point: its surviving offset
+                    // can meet the rail offsets along a curve. The merge must trim that
+                    // end before closure is decided; only the unmerged route requires
+                    // an already closed boundary here.
+                    if !self.squeeze_collapsed_end_edge(kernel, edgeuse, notifications)?
+                        && !self.merge_results()
+                    {
                         unbridged = unbridged.or(Some(collapsed));
                     }
                 }
