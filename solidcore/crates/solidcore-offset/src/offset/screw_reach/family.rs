@@ -93,6 +93,36 @@ pub(super) fn edited_motion<'a>(
             motion = Some(next);
         }
     }
+    if motion.is_none() {
+        // Moving a land changes its meetings with both screw flanks as well.
+        // Take their motion from the faces sharing its edges; collect() still
+        // proves that the complete replacement is one compatible family.
+        let mut edges = std::collections::BTreeSet::new();
+        for &face in moved {
+            edges.extend(crate::topology::topology_traverser::face_edges(body, face)?);
+        }
+        for face in crate::topology::brep::p1::faces(body, None)? {
+            if !crate::topology::topology_traverser::face_edges(body, face)?
+                .iter()
+                .any(|edge| edges.contains(edge))
+            {
+                continue;
+            }
+            let Some(next) = body
+                .face(face)?
+                .surface
+                .as_ref()
+                .and_then(Surface::kept_sweep)
+                .and_then(ProceduralSweep::screw)
+            else {
+                continue;
+            };
+            if motion.is_some_and(|first| !same_motion(Some(first), Some(next))) {
+                return Ok(None);
+            }
+            motion = Some(next);
+        }
+    }
     Ok(motion)
 }
 

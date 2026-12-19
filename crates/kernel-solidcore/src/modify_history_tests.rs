@@ -327,13 +327,21 @@ fn offset_outer_wall_of_square_section_spring() {
     // Halfway round the turn, the section centre is at z = pitch / 2.
     let pick = Vec3::new(-11.0, 0.0, 4.0);
     assert!(spring.face_within(pick, 1e-3).unwrap().is_some(), "outer wall selection");
-    let moved = crate::offset_faces(&spring, &[pick], 2.0).unwrap();
-    crate::validation::check_kept(&moved).unwrap();
-    // Integrating the 2 mm high radial section over one turn gives
-    // V = 2 * pi * (R^2 - r^2), independently of pitch. R grows from 11 to 13.
-    let want = 2.0 * std::f64::consts::PI * (13.0 * 13.0 - 9.0 * 9.0);
-    // Screw construction's 8e-4 mm surface bound over < 1000 mm² permits < 0.8 mm³.
-    assert!((volume(&moved) - want).abs() < 0.8, "volume {}, expected {want}", volume(&moved));
+    for distance in [1.0, 2.0, 3.0, 6.6] {
+        let moved = crate::offset_faces(&spring, &[pick], distance).unwrap();
+        crate::validation::check_kept(&moved).unwrap();
+        // Integrating the 2 mm high radial section over one turn gives
+        // V = 2 * pi * (R^2 - r^2), independently of pitch; R = 11 + distance.
+        let radius = 11.0 + distance;
+        let want = 2.0 * std::f64::consts::PI * (radius * radius - 9.0 * 9.0);
+        // Keep the original 2 mm regression's bound unchanged. For the added
+        // sizes, boundary area is at most 2*pi*(R²-r²) + 16*(R-r)
+        // + 4*pi*(R+r) + 4*(R-r) < 2000 mm², using
+        // sqrt(r² + (pitch/TAU)²) <= r + pitch/TAU on each helicoid.
+        // The construction's 8e-4 mm surface certificate then permits 1.6 mm³.
+        let bound = if distance == 2.0 { 0.8 } else { 1.6 };
+        assert!((volume(&moved) - want).abs() < bound, "volume {}, expected {want}", volume(&moved));
+    }
 }
 
 #[test]

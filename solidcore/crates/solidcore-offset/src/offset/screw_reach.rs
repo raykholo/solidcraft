@@ -134,7 +134,7 @@ pub(crate) fn prepare_offset(
         };
         sources.push((id, definition, if moves { signed } else { 0.0 }));
     }
-    let Some((_, common, _)) = sources.iter().find(|(id, _, _)| selected.contains(id)) else {
+    let Some((_, common, _)) = sources.first() else {
         return Ok(None);
     };
     if sources.len() < 2
