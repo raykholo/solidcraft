@@ -314,8 +314,12 @@ impl Lod {
                 requests.push((i, 0));
                 continue;
             };
-            let estimate =
-                |k: u8| self.cache.get(&(source, q, k)).and_then(|e| e.refined.as_ref()).map_or_else(|| base.saturating_mul(1usize << k), |(_, m)| m.triangles.len());
+            let estimate = |k: u8| {
+                self.cache
+                    .get(&(source, q, k))
+                    .and_then(|e| e.refined.as_ref())
+                    .map_or_else(|| base.saturating_mul(1usize << k), |(_, m)| m.triangles.len())
+            };
             while k > 0 && estimate(k) > remaining {
                 k -= 1;
             }
@@ -440,11 +444,7 @@ impl Lod {
                     return;
                 }
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    if k == 0 {
-                        (Some(body.mesh_in_place().0.triangles.len()), None)
-                    } else {
-                        (None, body.refined_source(q, k))
-                    }
+                    if k == 0 { (Some(body.mesh_in_place().0.triangles.len()), None) } else { (None, body.refined_source(q, k)) }
                 }))
                 .unwrap_or((None, None));
                 log::debug!("refined {} {k} steps in {:.1} ms", body.name, t0.elapsed().as_secs_f64() * 1e3);
@@ -592,12 +592,7 @@ mod tests {
         let _senders: Vec<_> = (0..MAX_JOBS)
             .map(|i| {
                 let (tx, rx) = std::sync::mpsc::channel();
-                lod.jobs.push(Job {
-                    key: (i, q, 1),
-                    holder: source_id(&b).1,
-                    rx,
-                    cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                });
+                lod.jobs.push(Job { key: (i, q, 1), holder: source_id(&b).1, rx, cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)) });
                 tx
             })
             .collect();
