@@ -33,10 +33,7 @@ use crate::blend::fillet_cliff_overflow::continued_surface;
 use crate::blend::fillet_corner::p1::face_by_two_edgeuses;
 use crate::blend::fillet_corner::p3::FilletCorner;
 use crate::blend::fillet_executive::session::{FilletBody, FilletObject, SolverObject};
-use crate::blend::fillet_geom::p1::{
-    FilStatus, FilletBrep, FilletCornerId, FilletEdgeType, FilletGeomId, FilletVertex,
-    FilletVertexType,
-};
+use crate::blend::fillet_geom::p1::{FilStatus, FilletBrep, FilletCornerId, FilletEdgeType, FilletGeomId, FilletVertex, FilletVertexType};
 use crate::blend::fillet_solver::p1::FilletSolver;
 use crate::blend::fillet_standard_solver::p1::VariableRadiusFs;
 use crate::blend::fillet_tangent_rollover::planar_section;
@@ -69,33 +66,19 @@ fn need<T>(value: Option<T>, reason: &'static str) -> Result<T> {
 
 /// Continue a blend end on its exact circular support, using the open
 /// part of the turn locally without changing the shared WR-532 budget.
-fn extend_blend_end(
-    k: &Kernel,
-    surface: &Surface,
-    sides: &[BoxSide],
-    how: crate::surface::extend::Continuity,
-    distance: f64,
-) -> Result<Surface> {
+fn extend_blend_end(k: &Kernel, surface: &Surface, sides: &[BoxSide], how: crate::surface::extend::Continuity, distance: f64) -> Result<Surface> {
     let analytic = surface.copy_and_add_analytics(k)?;
     let SurfaceKind::Cone(cone) = analytic.kind() else {
         return Ok(surface.extended_sides(k, sides, how, distance)?.surface);
     };
-    let angular: Vec<_> = sides
-        .iter()
-        .copied()
-        .filter(|&side| crate::surface::extend::round_the_axis(&analytic, side) == Some(true))
-        .collect();
+    let angular: Vec<_> = sides.iter().copied().filter(|&side| crate::surface::extend::round_the_axis(&analytic, side) == Some(true)).collect();
     let step = analytic.step_uv_domain();
     let open = (360.0 - step.u_interval().length()).max(0.0);
     let radius = cone.radius(0.5 * (step.min().y + step.max().y));
     // Share the available turn between the requested angular sides. At the
     // limit they meet once, forming a closed support, never overlapping it.
     let count = angular.len();
-    let reach = if count > 0 {
-        distance.min(radius * open.to_radians() / count as f64)
-    } else {
-        0.0
-    };
+    let reach = if count > 0 { distance.min(radius * open.to_radians() / count as f64) } else { 0.0 };
     let mut grown = analytic;
     if reach > 0.0 {
         for side in angular {
@@ -103,23 +86,13 @@ fn extend_blend_end(
             grown = grown.continued(k, &domain, side, reach)?;
         }
     }
-    let generator: Vec<_> = sides
-        .iter()
-        .copied()
-        .filter(|&side| crate::surface::extend::round_the_axis(&grown, side) != Some(true))
-        .collect();
+    let generator: Vec<_> = sides.iter().copied().filter(|&side| crate::surface::extend::round_the_axis(&grown, side) != Some(true)).collect();
     Ok(grown.extended_sides(k, &generator, how, distance)?.surface)
 }
 
 /// A tangent end's rail can cross a natural boundary beyond the seam's trim.
 /// Continue parallel to that boundary, on which the rib starts.
-fn tangent_end_extension_sides(
-    k: &Kernel,
-    target: &Brep,
-    surface: &Surface,
-    face: FaceId,
-    seam: EdgeId,
-) -> Result<&'static [BoxSide]> {
+fn tangent_end_extension_sides(k: &Kernel, target: &Brep, surface: &Surface, face: FaceId, seam: EdgeId) -> Result<&'static [BoxSide]> {
     let Some(use_) = edge::edgeuse_of_face(target, seam, Some(face))? else {
         return Ok(&BoxSide::ALL);
     };
@@ -128,12 +101,8 @@ fn tangent_end_extension_sides(
     };
     let domain = surface.natural_uv_domain_with_nurb(k)?;
     let along: &[BoxSide] = match constant_trim_coordinates(trim)? {
-        (None, Some(v)) if v == domain.min().y || v == domain.max().y => {
-            &[BoxSide::UMin, BoxSide::UMax]
-        }
-        (Some(u), None) if u == domain.min().x || u == domain.max().x => {
-            &[BoxSide::VMin, BoxSide::VMax]
-        }
+        (None, Some(v)) if v == domain.min().y || v == domain.max().y => &[BoxSide::UMin, BoxSide::UMax],
+        (Some(u), None) if u == domain.min().x || u == domain.max().x => &[BoxSide::VMin, BoxSide::VMax],
         _ => return Ok(&BoxSide::ALL),
     };
     let Some((centre, axis, major, minor)) = revolved_circle_torus(surface)? else {
@@ -142,15 +111,7 @@ fn tangent_end_extension_sides(
     let Some(net) = crate::blend::fillet_section::station::as_b_spline(k, surface)? else {
         return Ok(&BoxSide::ALL);
     };
-    if lies_on(
-        &net,
-        &Implicit::Torus {
-            centre,
-            axis,
-            major,
-            minor,
-        },
-    )? {
+    if lies_on(&net, &Implicit::Torus { centre, axis, major, minor })? {
         Ok(along)
     } else {
         Ok(&BoxSide::ALL)
@@ -174,10 +135,7 @@ fn constant_trim_coordinates(trim: &Curve) -> Result<(Option<f64>, Option<f64>)>
             let [a, b] = curve.control_points()? else {
                 return Ok((None, None));
             };
-            if a.w != crate::nurbs::math::NOW
-                || b.w != crate::nurbs::math::NOW
-                || ![a.x, a.y, b.x, b.y].into_iter().all(f64::is_finite)
-            {
+            if a.w != crate::nurbs::math::NOW || b.w != crate::nurbs::math::NOW || ![a.x, a.y, b.x, b.y].into_iter().all(f64::is_finite) {
                 return Ok((None, None));
             }
             ((a.x == b.x).then_some(a.x), (a.y == b.y).then_some(a.y))
@@ -188,13 +146,7 @@ fn constant_trim_coordinates(trim: &Curve) -> Result<(Option<f64>, Option<f64>)>
 
 /// A sharp planar cap at the band's other end provides its own end surface.
 /// Both side edges must lead directly to that plane at a three-face vertex.
-fn opposite_end_has_own_plane(
-    k: &Kernel,
-    target: &mut Brep,
-    filleted: EdgeuseId,
-    vertex: VertexId,
-    angle: f64,
-) -> Result<bool> {
+fn opposite_end_has_own_plane(k: &Kernel, target: &mut Brep, filleted: EdgeuseId, vertex: VertexId, angle: f64) -> Result<bool> {
     let Some(edge) = eu1::edge(target, filleted)? else {
         return Ok(false);
     };
@@ -206,10 +158,7 @@ fn opposite_end_has_own_plane(
     let Some(across) = eu1::radial(target, filleted)? else {
         return Ok(false);
     };
-    let (Some(a), Some(b)) = (
-        eu1::corner_mate_edgeuse(target, filleted, Some(far))?,
-        eu1::corner_mate_edgeuse(target, across, Some(far))?,
-    ) else {
+    let (Some(a), Some(b)) = (eu1::corner_mate_edgeuse(target, filleted, Some(far))?, eu1::corner_mate_edgeuse(target, across, Some(far))?) else {
         return Ok(false);
     };
     let Some(cap) = face_by_two_edgeuses(target, Some(a), Some(b), None)? else {
@@ -217,18 +166,11 @@ fn opposite_end_has_own_plane(
     };
     if eu1::face(target, filleted)? == Some(cap)
         || eu1::face(target, across)? == Some(cap)
-        || !target
-            .face(cap)?
-            .surface
-            .as_ref()
-            .is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)))
+        || !target.face(cap)?.surface.as_ref().is_some_and(|s| matches!(s.kind(), SurfaceKind::Plane(_)))
     {
         return Ok(false);
     }
-    Ok(
-        !super::check_tangential_edgeuse_at_vertex(k, target, a, far, angle)?
-            && !super::check_tangential_edgeuse_at_vertex(k, target, b, far, angle)?,
-    )
+    Ok(!super::check_tangential_edgeuse_at_vertex(k, target, a, far, angle)? && !super::check_tangential_edgeuse_at_vertex(k, target, b, far, angle)?)
 }
 
 /// Whether the surface of `side`'s face holds the whole edge of `other` within `tol_3d`
@@ -237,22 +179,11 @@ fn opposite_end_has_own_plane(
 /// # Errors
 /// [`SolidError::InvalidInput`] for an edge use without face, surface, edge or curve; those
 /// of the coincidence check.
-fn face_holds_edge(
-    k: &Kernel,
-    target: &mut Brep,
-    side: EdgeuseId,
-    other: EdgeuseId,
-    tol_3d: f64,
-) -> Result<bool> {
+fn face_holds_edge(k: &Kernel, target: &mut Brep, side: EdgeuseId, other: EdgeuseId, tol_3d: f64) -> Result<bool> {
     let face = need(eu1::face(target, side)?, "side edge use without face")?;
-    let surface = need(
-        crate::topology::face::p2::surface(target, face)?,
-        "side face without surface",
-    )?
-    .clone_for_evaluation()?;
+    let surface = need(crate::topology::face::p2::surface(target, face)?, "side face without surface")?.clone_for_evaluation()?;
     let other_edge = need(eu1::edge(target, other)?, "side edge use without edge")?;
-    let curve = need(edge::curve(target, other_edge)?, "side edge without curve")?
-        .clone_for_evaluation()?;
+    let curve = need(edge::curve(target, other_edge)?, "side edge without curve")?.clone_for_evaluation()?;
     let interval = edge::interval(target, other_edge)?;
     // the face's own surface: its trimmed-surface services come from the B-rep
     let mut services = BrepFaceServices::with_caches(target, FaceCaches::new());
@@ -264,10 +195,7 @@ fn face_holds_edge(
             &interval,
             tol_3d,
             false,
-            [
-                Some(CacheObject::Curve(other_edge)),
-                Some(CacheObject::Surface(face)),
-            ],
+            [Some(CacheObject::Curve(other_edge)), Some(CacheObject::Surface(face))],
             None,
             &mut services,
         )?
@@ -283,17 +211,10 @@ fn face_holds_edge(
 /// # Errors
 /// [`SolidError::InvalidInput`] for an edge use without face, edge or curve; those of the
 /// continuation and of the coincidence check.
-pub(super) fn continued_face_holds_edge(
-    k: &Kernel,
-    target: &Brep,
-    side: EdgeuseId,
-    other: EdgeuseId,
-    tol_3d: f64,
-) -> Result<bool> {
+pub(super) fn continued_face_holds_edge(k: &Kernel, target: &Brep, side: EdgeuseId, other: EdgeuseId, tol_3d: f64) -> Result<bool> {
     let face = need(eu1::face(target, side)?, "side edge use without face")?;
     let other_edge = need(eu1::edge(target, other)?, "side edge use without edge")?;
-    let curve = need(edge::curve(target, other_edge)?, "side edge without curve")?
-        .clone_for_evaluation()?;
+    let curve = need(edge::curve(target, other_edge)?, "side edge without curve")?.clone_for_evaluation()?;
     let interval = edge::interval(target, other_edge)?;
     // the continuation reaches the edge's ends and middle; the check below is over all of it
     let mut reach = Vec::new();
@@ -328,14 +249,7 @@ pub(super) fn continued_face_holds_edge(
 ///
 /// # Errors
 /// `Unported` and a cancellation; any other failure answers `false`.
-fn edge_leaves_in_face(
-    k: &Kernel,
-    target: &mut Brep,
-    side: EdgeuseId,
-    other: EdgeuseId,
-    vertex: VertexId,
-    ang_tol_deg: f64,
-) -> Result<bool> {
+fn edge_leaves_in_face(k: &Kernel, target: &mut Brep, side: EdgeuseId, other: EdgeuseId, vertex: VertexId, ang_tol_deg: f64) -> Result<bool> {
     super::or_false((|| {
         let side_edge = need(eu1::edge(target, side)?, "side edge use without edge")?;
         let other_edge = need(eu1::edge(target, other)?, "side edge use without edge")?;
@@ -410,22 +324,13 @@ pub fn find_surface_extension_dist_at_corner(
 /// law to its setback, so the edge's end can be past the law's curve).
 ///
 /// [`FilletLaw::fillet_radius`]: crate::blend::fillet_executive::p1::FilletLaw::fillet_radius
-pub fn variable_radius_at_vertex(
-    target: &Brep,
-    fillet_edgeuse: EdgeuseId,
-    vr: &VariableRadiusFs,
-    corner_vertex: VertexId,
-) -> Result<f64> {
+pub fn variable_radius_at_vertex(target: &Brep, fillet_edgeuse: EdgeuseId, vr: &VariableRadiusFs, corner_vertex: VertexId) -> Result<f64> {
     let e = need(eu1::edge(target, fillet_edgeuse)?, "edge use without edge")?;
     let ivl = edge::interval(target, e)?;
-    let vu = need(
-        eu1::vertexuse(target, fillet_edgeuse)?,
-        "edge use without vertex use",
-    )?;
+    let vu = need(eu1::vertexuse(target, fillet_edgeuse)?, "edge use without vertex use")?;
     let vert = target.vertexuse(vu)?.vertex;
     let orient = eu1::orientation(target, fillet_edgeuse)?;
-    let parameter = if (vert == Some(corner_vertex) && orient == OrientType::Opposite)
-        || (vert != Some(corner_vertex) && orient == OrientType::Same)
+    let parameter = if (vert == Some(corner_vertex) && orient == OrientType::Opposite) || (vert != Some(corner_vertex) && orient == OrientType::Same)
     {
         ivl.max()
     } else {
@@ -433,9 +338,7 @@ pub fn variable_radius_at_vertex(
     };
     // a copy: the evaluation may build the law's extension (`m_pExtendedLaw`), the solver's
     // own law keeps building it when it evaluates
-    vr.law
-        .clone()
-        .fillet_radius(parameter, &vr.law_interval, vr.law_orientation)
+    vr.law.clone().fillet_radius(parameter, &vr.law_interval, vr.law_orientation)
 }
 
 /// Not upstream (solidcore-native, [`crate::blend::fillet_tangent_rollover`]): where a rail
@@ -507,14 +410,7 @@ pub(crate) fn rolled_rail_turns_back(
         if !t_faces.contains(&rolled) {
             continue;
         }
-        if crate::blend::fillet_solver::p1::test_manifold_tangent_rollover(
-            k,
-            target,
-            t,
-            tangency_tol_rad,
-        )?
-        .0
-        {
+        if crate::blend::fillet_solver::p1::test_manifold_tangent_rollover(k, target, t, tangency_tol_rad)?.0 {
             rolled_off = Some(s);
             break;
         }
@@ -525,15 +421,9 @@ pub(crate) fn rolled_rail_turns_back(
     let Some(&p) = e_faces.iter().find(|&&f| f != s) else {
         return Ok(None);
     };
-    let tangent = |edge_id: EdgeId, at_end: bool| -> Result<Vec3> {
-        crate::topology::vertex::edge_end_tangent(k, target, edge_id, !at_end)
-    };
+    let tangent = |edge_id: EdgeId, at_end: bool| -> Result<Vec3> { crate::topology::vertex::edge_end_tangent(k, target, edge_id, !at_end) };
     // E's tangent arriving at `far`
-    let te = if e_arrives_at_end {
-        tangent(e, true)?
-    } else {
-        -tangent(e, false)?
-    };
+    let te = if e_arrives_at_end { tangent(e, true)? } else { -tangent(e, false)? };
     for &n in &edges {
         if n == e || edge::is_closed(target, n)? {
             continue;
@@ -547,11 +437,7 @@ pub(crate) fn rolled_rail_turns_back(
             continue;
         };
         if turns_back(te, tn) {
-            return Ok(Some(TurnedBack {
-                far,
-                edge: n,
-                face: rolled,
-            }));
+            return Ok(Some(TurnedBack { far, edge: n, face: rolled }));
         }
     }
     Ok(None)
@@ -601,9 +487,7 @@ pub(crate) fn rail_passes_side_edge_end(
 ) -> Result<Option<(TurnedBack, f64)>> {
     use crate::blend::fillet_solver::p1::FilletSurfaceGeneratorType;
     let constant_section = matches!(
-        solver.fsg.as_ref().map(
-            crate::blend::fillet_solver::p1::FilletSurfaceGenerator::fillet_surface_generator_type,
-        ),
+        solver.fsg.as_ref().map(crate::blend::fillet_solver::p1::FilletSurfaceGenerator::fillet_surface_generator_type,),
         Some(FilletSurfaceGeneratorType::Circular | FilletSurfaceGeneratorType::Linear)
     );
     if !constant || !constant_section || rail > 1 {
@@ -731,18 +615,10 @@ pub(crate) fn rail_passes_side_edge_end(
         return Ok(None);
     }
     // R on S
-    let surface = need(
-        target.face(s_face)?.surface.as_ref(),
-        "side face without surface",
-    )?
-    .clone_for_evaluation()?;
+    let surface = need(target.face(s_face)?.surface.as_ref(), "side face without surface")?.clone_for_evaluation()?;
     let domain = surface.natural_uv_domain_with_nurb(k)?;
-    let dropped = surface.drop_point::<crate::surface::surface::p4::NoObject>(
-        k,
-        r,
-        &domain,
-        &crate::surface::surface::p5::DropPointOptions::default(),
-    )?;
+    let dropped =
+        surface.drop_point::<crate::surface::surface::p4::NoObject>(k, r, &domain, &crate::surface::surface::p5::DropPointOptions::default())?;
     if !dropped.success {
         return Ok(None);
     }
@@ -764,35 +640,17 @@ pub(crate) fn rail_passes_side_edge_end(
         return Ok(None);
     }
     // the cap edge from R to W on S: no boundary edge of S crosses it
-    let normal = surface.evaluate_normal(
-        k,
-        dropped.result_uv,
-        crate::nurbs::knots::Side::Left,
-        crate::nurbs::knots::Side::Left,
-    )?;
+    let normal = surface.evaluate_normal(k, dropped.result_uv, crate::nurbs::knots::Side::Left, crate::nurbs::knots::Side::Left)?;
     let Ok(across) = normal.cross(u).unitize() else {
         return Ok(None);
     };
-    let frame = SegmentFrame {
-        w,
-        along: u,
-        across,
-        length: (r - w).dot(u),
-        tol,
-    };
+    let frame = SegmentFrame { w, along: u, across, length: (r - w).dot(u), tol };
     for edge_id in crate::topology::face::p4::edges(target, s_face, None, false, None)? {
         if !edge_clear_of_segment(k, target, edge_id, far, &frame)? {
             return Ok(None);
         }
     }
-    Ok(Some((
-        TurnedBack {
-            far,
-            edge: e,
-            face: s_face,
-        },
-        past,
-    )))
+    Ok(Some((TurnedBack { far, edge: e, face: s_face }, past)))
 }
 
 /// The open segment from W to R on S's plane, in its own frame: `along` from W towards R,
@@ -838,28 +696,18 @@ impl SegmentFrame {
 ///
 /// # Errors
 /// Those of the topology queries, the recogniser, the extraction and the evaluations.
-fn edge_clear_of_segment(
-    k: &Kernel,
-    target: &Brep,
-    edge_id: EdgeId,
-    far: VertexId,
-    frame: &SegmentFrame,
-) -> Result<bool> {
+fn edge_clear_of_segment(k: &Kernel, target: &Brep, edge_id: EdgeId, far: VertexId, frame: &SegmentFrame) -> Result<bool> {
     use crate::nurbs::math::{gamma, NOW, NOZ};
     let Some(curve) = edge::curve(target, edge_id)?.cloned() else {
         return Ok(false);
     };
     let ivl = edge::interval(target, edge_id)?;
-    let at_w = edge::start_vertex(target, edge_id)? == Some(far)
-        || edge::end_vertex(target, edge_id)? == Some(far);
+    let at_w = edge::start_vertex(target, edge_id)? == Some(far) || edge::end_vertex(target, edge_id)? == Some(far);
     // the extraction's error on the homogeneous coefficients, and the smallest weight
     let mut extract_err = 0.0_f64;
     let mut w_min = f64::INFINITY;
     let points: Vec<Point3> = if curve.is_line(k, 3, CURVE_TOL)?.is_some() {
-        vec![
-            curve.evaluate_point(k, ivl.min())?,
-            curve.evaluate_point(k, ivl.max())?,
-        ]
+        vec![curve.evaluate_point(k, ivl.min())?, curve.evaluate_point(k, ivl.max())?]
     } else {
         let CurveKind::BSpline(base) = curve.kind() else {
             return Ok(false);
@@ -907,21 +755,13 @@ fn edge_clear_of_segment(
     let Some(&last_point) = points.last() else {
         return Ok(false);
     };
-    let size = points
-        .iter()
-        .chain(std::iter::once(&frame.w))
-        .flat_map(|p| [p.x.abs(), p.y.abs(), p.z.abs()])
-        .fold(frame.length.abs(), f64::max);
+    let size = points.iter().chain(std::iter::once(&frame.w)).flat_map(|p| [p.x.abs(), p.y.abs(), p.z.abs()]).fold(frame.length.abs(), f64::max);
     if !size.is_finite() {
         return Ok(false);
     }
     // the extraction's error carried through the quotient by a weight (as
     // `RailPiece::ball` widens it), then the frame's own rounding
-    let carried = if extract_err > 0.0 {
-        extract_err * (1.0 + size) / (w_min - extract_err)
-    } else {
-        0.0
-    };
+    let carried = if extract_err > 0.0 { extract_err * (1.0 + size) / (w_min - extract_err) } else { 0.0 };
     let err = gamma(16) * size + carried;
     if !err.is_finite() {
         return Ok(false);
@@ -932,11 +772,7 @@ fn edge_clear_of_segment(
         if curve.is_line(k, 3, CURVE_TOL)?.is_some() {
             // the line's end away from W
             let first_point = points.first().copied().unwrap_or(last_point);
-            let away = if first_point.distance(frame.w) > last_point.distance(frame.w) {
-                first_point
-            } else {
-                last_point
-            };
+            let away = if first_point.distance(frame.w) > last_point.distance(frame.w) { first_point } else { last_point };
             let (a, h) = frame.coords(away);
             if !(a.is_finite() && h.is_finite()) {
                 return Ok(false);
@@ -952,10 +788,7 @@ fn edge_clear_of_segment(
         return Ok(above || below);
     }
     let all = |f: &dyn Fn(f64, f64) -> bool| coords.iter().all(|&(a, h)| f(a, h));
-    Ok(all(&|a, _| a < -clear)
-        || all(&|a, _| a > frame.length + clear)
-        || all(&|_, h| h > clear)
-        || all(&|_, h| h < -clear))
+    Ok(all(&|a, _| a < -clear) || all(&|a, _| a > frame.length + clear) || all(&|_, h| h > clear) || all(&|_, h| h < -clear))
 }
 
 /// The tolerance [`rail_passes_side_edge_end`] recognises a side edge's curve as a line
@@ -1029,16 +862,10 @@ impl Cylinder {
         let square = |v: Vec3| v - self.axis * v.dot(self.axis);
         let (p, q) = (square(a - self.origin), square(b - a));
         let qq = q.dot(q);
-        let t = if qq > 0.0 {
-            (-p.dot(q) / qq).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let t = if qq > 0.0 { (-p.dot(q) / qq).clamp(0.0, 1.0) } else { 0.0 };
         let size = (a - self.origin).length() + (b - a).length() + self.radius;
         let slack = tol - gamma(16) * size;
-        p.length() - self.radius <= slack
-            && (p + q).length() - self.radius <= slack
-            && self.radius - (p + q * t).length() <= slack
+        p.length() - self.radius <= slack && (p + q).length() - self.radius <= slack && self.radius - (p + q * t).length() <= slack
     }
 }
 
@@ -1055,11 +882,7 @@ fn cylinder_of(surface: &Surface) -> Option<Cylinder> {
     let place = cone.rev().position();
     let axis = place.z_axis().unitize().ok()?;
     let radius = cone.radius(0.0);
-    (radius.is_finite() && radius > 0.0).then(|| Cylinder {
-        origin: place.origin(),
-        axis,
-        radius,
-    })
+    (radius.is_finite() && radius > 0.0).then(|| Cylinder { origin: place.origin(), axis, radius })
 }
 
 /// Not upstream (solidcore-native, [`TurnedBack`]): the tangent of the edge `edge` leaving its
@@ -1069,20 +892,11 @@ fn cylinder_of(surface: &Surface) -> Option<Cylinder> {
 ///
 /// # Errors
 /// Those of the topology walks and the evaluation.
-pub(crate) fn tangent_leaving(
-    k: &Kernel,
-    target: &Brep,
-    edge: EdgeId,
-    vertex: VertexId,
-) -> Result<Option<Vec3>> {
+pub(crate) fn tangent_leaving(k: &Kernel, target: &Brep, edge: EdgeId, vertex: VertexId) -> Result<Option<Vec3>> {
     if edge::start_vertex(target, edge)? == Some(vertex) {
-        Ok(Some(crate::topology::vertex::edge_end_tangent(
-            k, target, edge, true,
-        )?))
+        Ok(Some(crate::topology::vertex::edge_end_tangent(k, target, edge, true)?))
     } else if edge::end_vertex(target, edge)? == Some(vertex) {
-        Ok(Some(-crate::topology::vertex::edge_end_tangent(
-            k, target, edge, false,
-        )?))
+        Ok(Some(-crate::topology::vertex::edge_end_tangent(k, target, edge, false)?))
     } else {
         Ok(None)
     }
@@ -1090,17 +904,8 @@ pub(crate) fn tangent_leaving(
 
 /// A fillet vertex on the original vertex `tb.far` (`SM_FV_ON_VERTEX`), for a [`TurnedBack`]
 /// cap edge.
-fn turned_back_vertex(
-    k: &Kernel,
-    pseudo: &mut FilletBrep,
-    corner: FilletCornerId,
-    tb: TurnedBack,
-) -> Result<VertexId> {
-    let fv = pseudo.brep_mut().add_unlinked_vertex_record(Vertex {
-        point: Point3::ZERO,
-        tolerance: 0.0,
-        ..Vertex::default()
-    })?;
+fn turned_back_vertex(k: &Kernel, pseudo: &mut FilletBrep, corner: FilletCornerId, tb: TurnedBack) -> Result<VertexId> {
+    let fv = pseudo.brep_mut().add_unlinked_vertex_record(Vertex { point: Point3::ZERO, tolerance: 0.0, ..Vertex::default() })?;
     pseudo.insert_fillet_vertex(fv, FilletVertex::new(k, Some(corner)));
     let record = pseudo.fillet_vertex_mut(fv)?;
     record.set_point_class(PointClassType::Vertex, Some(EntityRef::Vertex(tb.far)));
@@ -1120,8 +925,7 @@ fn rolled_cap_split(
     end_face: FaceId,
     vertex: VertexId,
 ) -> Result<Option<(Point3, FaceId, FaceId)>> {
-    let Some(EntityRef::Edgeuse(side)) = pseudo.fillet_vertex(rail_vertex)?.point_class_object()
-    else {
+    let Some(EntityRef::Edgeuse(side)) = pseudo.fillet_vertex(rail_vertex)?.point_class_object() else {
         return Ok(None);
     };
     let rail = solver.find_index_of_rail_x_side_edgeuse(target, side)?;
@@ -1134,37 +938,21 @@ fn rolled_cap_split(
     let Some(old) = eu1::face(target, side)? else {
         return Ok(None);
     };
-    let surface = need(
-        target.face(end_face)?.surface.as_ref(),
-        "cap end has no surface",
-    )?
-    .clone_for_evaluation()?;
+    let surface = need(target.face(end_face)?.surface.as_ref(), "cap end has no surface")?.clone_for_evaluation()?;
     let tol = target.tolerance();
     if !surface.is_planar(k, tol)?.is_planar {
         return Ok(None);
     }
     let uv = surface.natural_uv_domain_with_nurb(k)?.mid();
     let p = surface.evaluate_point(k, uv)?;
-    let n = surface.evaluate_normal(
-        k,
-        uv,
-        crate::nurbs::knots::Side::Left,
-        crate::nurbs::knots::Side::Left,
-    )?;
+    let n = surface.evaluate_normal(k, uv, crate::nurbs::knots::Side::Left, crate::nurbs::knots::Side::Left)?;
     let at = target.vertex(vertex)?.point;
     let mut nearest: Option<(Point3, f64)> = None;
     for seam in crate::topology::face::p4::edges(target, old, None, false, None)? {
         if !edge::faces(target, seam, None)?.contains(&rolled) {
             continue;
         }
-        if !crate::blend::fillet_solver::p1::test_manifold_tangent_rollover(
-            k,
-            target,
-            seam,
-            solver.tangency_tolerance,
-        )?
-        .0
-        {
+        if !crate::blend::fillet_solver::p1::test_manifold_tangent_rollover(k, target, seam, solver.tangency_tolerance)?.0 {
             continue;
         }
         let Some(curve) = edge::curve(target, seam)? else {
@@ -1187,10 +975,7 @@ fn rolled_cap_split(
         // Split only if the old cap vertex is genuinely off the new support.
         // In particular, two patches of the same cylinder need no split, even
         // when the vertex is outside the new patch's angular trim interval.
-        if crate::blend::fillet_tangent_rollover::prismatic_support_contains_point(
-            k, target, rolled, point, direction, at,
-        )? != Some(false)
-        {
+        if crate::blend::fillet_tangent_rollover::prismatic_support_contains_point(k, target, rolled, point, direction, at)? != Some(false) {
             continue;
         }
         // A real boundary vertex here already connects the old side edge to
@@ -1208,13 +993,7 @@ fn rolled_cap_split(
 }
 
 /// Whether the native cap boundary already connects the two supports at the event.
-fn cap_boundary_vertex_exists(
-    target: &Brep,
-    rolled: FaceId,
-    end_face: FaceId,
-    point: Point3,
-    tol: f64,
-) -> Result<bool> {
+fn cap_boundary_vertex_exists(target: &Brep, rolled: FaceId, end_face: FaceId, point: Point3, tol: f64) -> Result<bool> {
     for boundary in crate::topology::face::p4::edges(target, rolled, None, false, None)? {
         if !edge::faces(target, boundary, None)?.contains(&end_face) {
             continue;
@@ -1242,11 +1021,7 @@ fn split_rolled_cap(
     rail_at_start: bool,
 ) -> Result<[EdgeId; 2]> {
     let (point, old, rolled) = split;
-    let middle = pseudo.brep_mut().add_unlinked_vertex_record(Vertex {
-        point,
-        tolerance: 0.0,
-        ..Vertex::default()
-    })?;
+    let middle = pseudo.brep_mut().add_unlinked_vertex_record(Vertex { point, tolerance: 0.0, ..Vertex::default() })?;
     pseudo.insert_fillet_vertex(middle, FilletVertex::new(k, Some(corner)));
     let record = pseudo.fillet_vertex_mut(middle)?;
     record.set_point_class(PointClassType::Face, Some(EntityRef::Face(old)));
@@ -1255,11 +1030,7 @@ fn split_rolled_cap(
     let [start, end] = ends;
     let first = pseudo.make_fillet_edge(Some(start), Some(middle), Some(corner))?;
     let second = pseudo.make_fillet_edge(Some(middle), Some(end), Some(corner))?;
-    let faces = if rail_at_start {
-        [rolled, old]
-    } else {
-        [old, rolled]
-    };
+    let faces = if rail_at_start { [rolled, old] } else { [old, rolled] };
     for (edge, face) in [first, second].into_iter().zip(faces) {
         let record = pseudo.fillet_edge_mut(edge)?;
         record.set_fillet_edge_type(FilletEdgeType::OnExtendEdge);
@@ -1317,10 +1088,7 @@ fn tangent_leaving_vertex(k: &Kernel, target: &Brep, e: EdgeId, vertex: VertexId
     let ivl = edge::interval(target, e)?;
     let at_start = edge::start_vertex(target, e)? == Some(vertex);
     let t = if at_start { ivl.min() } else { ivl.max() };
-    let d = need(
-        curve.evaluate(k, t, 1, true, true)?.get(1).copied(),
-        "edge without derivative",
-    )?;
+    let d = need(curve.evaluate(k, t, 1, true, true)?.get(1).copied(), "edge without derivative")?;
     let d = if at_start { d } else { -d };
     d.unitize()
 }
@@ -1333,26 +1101,14 @@ fn tangent_leaving_vertex(k: &Kernel, target: &Brep, e: EdgeId, vertex: VertexId
 ///
 /// # Errors
 /// Those of the topology lookups and curve evaluations.
-fn squarest_end_face(
-    k: &Kernel,
-    target: &Brep,
-    filleted: EdgeuseId,
-    sides: [EdgeuseId; 2],
-    vertex: VertexId,
-) -> Result<Option<AcrossFace>> {
-    let blended = need(
-        eu1::edge(target, filleted)?,
-        "filleted edge use without edge",
-    )?;
+fn squarest_end_face(k: &Kernel, target: &Brep, filleted: EdgeuseId, sides: [EdgeuseId; 2], vertex: VertexId) -> Result<Option<AcrossFace>> {
+    let blended = need(eu1::edge(target, filleted)?, "filleted edge use without edge")?;
     let mut side_edges = [blended; 2];
     for (slot, &side) in side_edges.iter_mut().zip(sides.iter()) {
         *slot = need(eu1::edge(target, side)?, "side edge use without edge")?;
     }
     let at_vertex = crate::topology::vertex::edges(target, vertex, None)?;
-    let mut rest = at_vertex
-        .iter()
-        .copied()
-        .filter(|&e| e != blended && !side_edges.contains(&e));
+    let mut rest = at_vertex.iter().copied().filter(|&e| e != blended && !side_edges.contains(&e));
     let (Some(middle), None) = (rest.next(), rest.next()) else {
         return Ok(None);
     };
@@ -1364,11 +1120,7 @@ fn squarest_end_face(
     let mut best: Option<(f64, AcrossFace)> = None;
     for (i, (&side, &e)) in sides.iter().zip(side_edges.iter()).enumerate() {
         let near = eu1::face(target, side)?;
-        let face = if super::is_fillet_side_face(target, filleted, near)? {
-            eu1::face(target, super::radial(target, side)?)?
-        } else {
-            near
-        };
+        let face = if super::is_fillet_side_face(target, filleted, near)? { eu1::face(target, super::radial(target, side)?)? } else { near };
         let Some(face) = face else {
             return Ok(None);
         };
@@ -1437,9 +1189,7 @@ fn rail_ends_on_end_face(
     if edge_leaves_in_face(k, target, on_end, other, vertex, tol_deg)? {
         return Ok(());
     }
-    pseudo
-        .fillet_vertex_mut(fv)?
-        .set_fillet_vertex_type(FilletVertexType::RailXExtendedEdgeuse);
+    pseudo.fillet_vertex_mut(fv)?.set_fillet_vertex_type(FilletVertexType::RailXExtendedEdgeuse);
     // the cap's edge from the rail's end runs on the rail's face, as at a side of the
     // blend's convexity: the side's use on the blend's face
     if !super::is_fillet_side_face(target, filleted, eu1::face(target, other)?)? {
@@ -1522,16 +1272,7 @@ impl FilletCorner {
         let Some(side_edge) = eu1::edge(target, side)? else {
             return Ok(None);
         };
-        crate::blend::blend_corner::rollover::seam_end(
-            k,
-            target,
-            vertex,
-            end_face,
-            side_edge,
-            tangent_seam,
-            r2,
-            self.approx_tol_3d,
-        )
+        crate::blend::blend_corner::rollover::seam_end(k, target, vertex, end_face, side_edge, tangent_seam, r2, self.approx_tol_3d)
     }
 
     /// From the extension distance on: the end rib, its end face, the extended end
@@ -1564,27 +1305,12 @@ impl FilletCorner {
         } = env;
 
         // compute how much to extend the endSurface to make sure it covers the 'hole'
-        let mut ext_dist = if mixed {
-            find_surface_extension_dist_at_corner(target, filleted, solver, vertex)?
-        } else {
-            0.0
-        };
+        let mut ext_dist = if mixed { find_surface_extension_dist_at_corner(target, filleted, solver, vertex)? } else { 0.0 };
 
         // Not upstream (#10876): the Roll-over's second pass's End whose rib runs across the
         // cliff's tangent seam, from the tangent end on the end face to the rail's end on the
         // wall's rim (`rollover::seam_end`)
-        let seam = self.roll_over_seam_end(
-            k,
-            target,
-            &*solver,
-            vertex,
-            mixed,
-            tangent_side,
-            sides,
-            end_face,
-            extend_edge,
-            turned_back,
-        )?;
+        let seam = self.roll_over_seam_end(k, target, &*solver, vertex, mixed, tangent_side, sides, end_face, extend_edge, turned_back)?;
 
         let start = self.vertices.first().copied();
         let end = self.vertices.get(1).copied();
@@ -1593,11 +1319,7 @@ impl FilletCorner {
         let mut split_vertex = None;
         let pieces = match seam {
             Some(se) => {
-                let fs = pseudo.brep_mut().add_unlinked_vertex_record(Vertex {
-                    point: se.split,
-                    tolerance: 0.0,
-                    ..Vertex::default()
-                })?;
+                let fs = pseudo.brep_mut().add_unlinked_vertex_record(Vertex { point: se.split, tolerance: 0.0, ..Vertex::default() })?;
                 pseudo.insert_fillet_vertex(fs, FilletVertex::new(k, Some(corner)));
                 let record = pseudo.fillet_vertex_mut(fs)?;
                 record.set_point_class(PointClassType::Face, Some(EntityRef::Face(se.wall)));
@@ -1605,11 +1327,7 @@ impl FilletCorner {
                 record.set_status(FilStatus::Processed);
                 split_vertex = Some(fs);
                 // tangent_side[1]: the rib's end is the tangent end, its start on the wall
-                let (first_face, second_face) = if tangent_side[1] {
-                    (Some(se.wall), end_face)
-                } else {
-                    (end_face, Some(se.wall))
-                };
+                let (first_face, second_face) = if tangent_side[1] { (Some(se.wall), end_face) } else { (end_face, Some(se.wall)) };
                 vec![(start, Some(fs), first_face), (Some(fs), end, second_face)]
             }
             None => vec![(start, end, None)],
@@ -1617,13 +1335,8 @@ impl FilletCorner {
         let mut ribs = Vec::new();
         for (from, to, face) in pieces {
             let rib = pseudo.make_fillet_edge(from, to, Some(corner))?;
-            pseudo
-                .fillet_edge_mut(rib)?
-                .set_fillet_edge_type(FilletEdgeType::FilletXSideFace);
-            let primary = need(
-                eu1::primary_edgeuse(pseudo.brep(), rib)?,
-                "end rib without primary edge use",
-            )?;
+            pseudo.fillet_edge_mut(rib)?.set_fillet_edge_type(FilletEdgeType::FilletXSideFace);
+            let primary = need(eu1::primary_edgeuse(pseudo.brep(), rib)?, "end rib without primary edge use")?;
             pseudo.set_edgeuse_fillet_geom(primary, Some(geometry))?;
             self.edges.push(rib);
             ribs.push((rib, face));
@@ -1642,11 +1355,7 @@ impl FilletCorner {
                     if seam_side[0] || seam_side[1] {
                         multi_neighbor_end_face = true;
                         // Pick the end face from the side edge that is not the seam (#2843).
-                        let (pick, other) = if seam_side[0] {
-                            (second, first)
-                        } else {
-                            (first, second)
-                        };
+                        let (pick, other) = if seam_side[0] { (second, first) } else { (first, second) };
                         end_face = eu1::face(target, pick)?;
                         extend_edge = eu1::edge(target, pick)?;
                         other_side_edgeuse = Some(other);
@@ -1678,32 +1387,28 @@ impl FilletCorner {
                         // End beside two faces meeting tangentially (a bore's flat wall
                         // and its round bottom) depend on which of them came first round
                         // the vertex: the mirror image built and the part did not (#15768).
-                        let (pick, other) =
-                            if face_holds_edge(k, target, first, second, self.approx_tol_3d)? {
-                                (first, second)
-                            } else if face_holds_edge(k, target, second, first, self.approx_tol_3d)?
+                        let (pick, other) = if face_holds_edge(k, target, first, second, self.approx_tol_3d)? {
+                            (first, second)
+                        } else if face_holds_edge(k, target, second, first, self.approx_tol_3d)? {
+                            (second, first)
+                        } else {
+                            // Neither surface holds the whole other side edge (a wall whose
+                            // slanted end overhangs a plate: the plate's corner edge runs on
+                            // past the wall's end face, the wall's edge leaves the plate's end
+                            // plane). The cap's edge along it, from the vertex to the rail's
+                            // end, lies on the end face's surface only if the edge leaves the
+                            // vertex in it: on the first face's surface, picked whatever, the
+                            // cap was left off the result, refused as no closed solid (#17617,
+                            // WR-783). Where both or neither leave so, the first, as upstream.
+                            let tol_deg = crate::math::rad_to_deg(self.tangency_tol_radians);
+                            if !edge_leaves_in_face(k, target, first, second, vertex, tol_deg)?
+                                && edge_leaves_in_face(k, target, second, first, vertex, tol_deg)?
                             {
                                 (second, first)
                             } else {
-                                // Neither surface holds the whole other side edge (a wall whose
-                                // slanted end overhangs a plate: the plate's corner edge runs on
-                                // past the wall's end face, the wall's edge leaves the plate's end
-                                // plane). The cap's edge along it, from the vertex to the rail's
-                                // end, lies on the end face's surface only if the edge leaves the
-                                // vertex in it: on the first face's surface, picked whatever, the
-                                // cap was left off the result, refused as no closed solid (#17617,
-                                // WR-783). Where both or neither leave so, the first, as upstream.
-                                let tol_deg = crate::math::rad_to_deg(self.tangency_tol_radians);
-                                if !edge_leaves_in_face(k, target, first, second, vertex, tol_deg)?
-                                    && edge_leaves_in_face(
-                                        k, target, second, first, vertex, tol_deg,
-                                    )?
-                                {
-                                    (second, first)
-                                } else {
-                                    (first, second)
-                                }
-                            };
+                                (first, second)
+                            }
+                        };
                         let (mut pick, mut other) = (pick, other);
                         end_face = eu1::face(target, pick)?;
                         // (not upstream) The end face lies across a side edge from the blend.
@@ -1717,9 +1422,7 @@ impl FilletCorner {
                         // upright's back face, nearly flush with the slanted side), so the rail
                         // would meet it far off.
                         if super::is_fillet_side_face(target, filleted, end_face)? {
-                            if let Some(across) =
-                                squarest_end_face(k, target, filleted, [pick, other], vertex)?
-                            {
+                            if let Some(across) = squarest_end_face(k, target, filleted, [pick, other], vertex)? {
                                 if across.side == 1 {
                                     core::mem::swap(&mut pick, &mut other);
                                 }
@@ -1762,9 +1465,7 @@ impl FilletCorner {
         }
         self.end_face = end_face;
         for &(piece, face) in &ribs {
-            pseudo
-                .fillet_edge_mut(piece)?
-                .set_original_face(face.or(end_face));
+            pseudo.fillet_edge_mut(piece)?.set_original_face(face.or(end_face));
         }
 
         // compute how much to extend the sideSurface to make sure it covers the 'hole'
@@ -1791,11 +1492,7 @@ impl FilletCorner {
             // there depends on how its curvature differs from the rail's face across the
             // seam, which a linear (G1) extension would not keep (tangency-labs/smlib@856b54e).
             let tangent_end = mixed && (tangent_side[0] || tangent_side[1]);
-            let extension = if tangent_end {
-                crate::surface::extend::Continuity::Natural
-            } else {
-                crate::surface::extend::Continuity::Tangent
-            };
+            let extension = if tangent_end { crate::surface::extend::Continuity::Natural } else { crate::surface::extend::Continuity::Tangent };
             let tangent_seam = match extend_edge {
                 Some(edge)
                     if tangent_end
@@ -1807,11 +1504,7 @@ impl FilletCorner {
                         && pseudo.geoms().len() == 1
                         && matches!(solver, SolverObject::ConstantRadius(_)) =>
                 {
-                    let (eu, other) = if tangent_side[0] {
-                        (sides[0], sides[1])
-                    } else {
-                        (sides[1], sides[0])
-                    };
+                    let (eu, other) = if tangent_side[0] { (sides[0], sides[1]) } else { (sides[1], sides[0]) };
                     let other_on_end = match eu1::edge(target, other)? {
                         Some(other) => edge::edgeuse_of_face(target, other, Some(face))?.is_some(),
                         None => false,
@@ -1823,19 +1516,8 @@ impl FilletCorner {
             // If the tangent seam is a foot of a previous rolling ball,
             // both the rail solve and the cap need the very same continuation.
             let continued = match (tangent_seam, &mut *solver) {
-                (Some((edge, eu)), SolverObject::ConstantRadius(cr))
-                    if eu1::edge(target, eu)? == Some(edge) =>
-                {
-                    foot::continuation(
-                        k,
-                        target,
-                        cr.as_mut(),
-                        face,
-                        eu,
-                        edge,
-                        vertex,
-                        self.this_approx_tol_3d(),
-                    )?
+                (Some((edge, eu)), SolverObject::ConstantRadius(cr)) if eu1::edge(target, eu)? == Some(edge) => {
+                    foot::continuation(k, target, cr.as_mut(), face, eu, edge, vertex, self.this_approx_tol_3d())?
                 }
                 _ => None,
             };
@@ -1849,33 +1531,28 @@ impl FilletCorner {
                 // The other rail can also end inside a circular section
                 // with a separate plane at the opposite end.
                 let along = match tangent_seam {
-                    Some((edge, _))
-                        if opposite_end_has_own_plane(k, target, filleted, vertex, angle)? =>
-                    {
-                        Some(edge)
-                    }
+                    Some((edge, _)) if opposite_end_has_own_plane(k, target, filleted, vertex, angle)? => Some(edge),
                     _ => None,
                 };
-                let surface = need(
-                    target.face(face)?.surface.as_ref(),
-                    "end face without surface",
-                )?;
+                let surface = need(target.face(face)?.surface.as_ref(), "end face without surface")?;
                 let extension_sides = match along {
                     Some(edge) => tangent_end_extension_sides(k, target, surface, face, edge)?,
                     _ => &BoxSide::ALL,
                 };
-                extend_blend_end(k, surface, extension_sides, extension, ext_dist)?
+                // Only a turned-back end with no tangent neighbour to roll onto
+                // continues past the shared limit; elsewhere the round rolls over.
+                if has_turned_back && !tangent_end && !self.roll_over {
+                    extend_blend_end(k, surface, extension_sides, extension, ext_dist)?
+                } else {
+                    surface.extended_sides(k, extension_sides, extension, ext_dist)?.surface
+                }
             };
             // Copy pNewSurface, when possible as an analytic surface
             let new_extend_surface = new_surface.copy_and_add_analytics(k)?;
             // If AddExtendedOriginalSurface() deleted pNewExtendSurface, then
             // pEndFace already had an extended surface, and we don't have to
             // deal with it anymore.
-            if Self::add_extended_original_surface_with_map(
-                extended_surfaces,
-                face,
-                new_extend_surface,
-            ) {
+            if Self::add_extended_original_surface_with_map(extended_surfaces, face, new_extend_surface) {
                 new_extend_face = Some(face);
             }
         }
@@ -1884,19 +1561,9 @@ impl FilletCorner {
         // itself, whether or not the end face is, so that it holds the rib's piece and the
         // cap's past its own boundary (S is on its continuation, r2 - h past W)
         if let Some(se) = seam {
-            let surface = need(
-                target.face(se.wall)?.surface.as_ref(),
-                "the wall without surface",
-            )?;
-            let new_surface = surface
-                .extended_sides(
-                    k,
-                    &BoxSide::ALL,
-                    crate::surface::extend::Continuity::Natural,
-                    ext_dist,
-                )?
-                .surface
-                .copy_and_add_analytics(k)?;
+            let surface = need(target.face(se.wall)?.surface.as_ref(), "the wall without surface")?;
+            let new_surface =
+                surface.extended_sides(k, &BoxSide::ALL, crate::surface::extend::Continuity::Natural, ext_dist)?.surface.copy_and_add_analytics(k)?;
             Self::add_extended_original_surface_with_map(extended_surfaces, se.wall, new_surface);
         }
 
@@ -1904,23 +1571,13 @@ impl FilletCorner {
         // set up the topology for the end cap.
         if mixed {
             // add a filletVertex at the origVertex location
-            let fv = pseudo.brep_mut().add_unlinked_vertex_record(Vertex {
-                point: Point3::ZERO,
-                tolerance: 0.0,
-                ..Vertex::default()
-            })?;
+            let fv = pseudo.brep_mut().add_unlinked_vertex_record(Vertex { point: Point3::ZERO, tolerance: 0.0, ..Vertex::default() })?;
             pseudo.insert_fillet_vertex(fv, FilletVertex::new(k, Some(corner)));
-            pseudo
-                .fillet_vertex_mut(fv)?
-                .set_point_class(PointClassType::Vertex, Some(EntityRef::Vertex(vertex)));
-            pseudo
-                .fillet_vertex_mut(fv)?
-                .set_fillet_vertex_type(FilletVertexType::OnVertex);
+            pseudo.fillet_vertex_mut(fv)?.set_point_class(PointClassType::Vertex, Some(EntityRef::Vertex(vertex)));
+            pseudo.fillet_vertex_mut(fv)?.set_fillet_vertex_type(FilletVertexType::OnVertex);
             self.vertices.push(fv);
 
-            let v = |i: usize| -> Result<VertexId> {
-                need(self.vertices.get(i).copied(), "corner vertex index")
-            };
+            let v = |i: usize| -> Result<VertexId> { need(self.vertices.get(i).copied(), "corner vertex index") };
             let (v0, v1, v2) = (v(0)?, v(1)?, v(2)?);
 
             let rib_index = self.edges.len().saturating_sub(1);
@@ -1930,16 +1587,8 @@ impl FilletCorner {
             self.turned_back_arcs = [None, None];
             let cap_splits = if let Some(end) = end_face {
                 [
-                    if turned_back[0].is_none() {
-                        rolled_cap_split(k, target, pseudo, solver.base(), v0, end, vertex)?
-                    } else {
-                        None
-                    },
-                    if turned_back[1].is_none() {
-                        rolled_cap_split(k, target, pseudo, solver.base(), v1, end, vertex)?
-                    } else {
-                        None
-                    },
+                    if turned_back[0].is_none() { rolled_cap_split(k, target, pseudo, solver.base(), v0, end, vertex)? } else { None },
+                    if turned_back[1].is_none() { rolled_cap_split(k, target, pseudo, solver.base(), v1, end, vertex)? } else { None },
                 ]
             } else {
                 [None, None]
@@ -1960,9 +1609,7 @@ impl FilletCorner {
                 self.edges.push(arc);
                 *need(self.turned_back_arcs.get_mut(1), "rail index")? = Some(arc);
                 let line = pseudo.make_fillet_edge(Some(f), Some(v2), Some(corner))?;
-                pseudo
-                    .fillet_edge_mut(line)?
-                    .set_fillet_edge_type(FilletEdgeType::OnEdge);
+                pseudo.fillet_edge_mut(line)?.set_fillet_edge_type(FilletEdgeType::OnEdge);
                 if total <= 3 {
                     topo_edges.push(Some(pseudo_edge(line)));
                 }
@@ -1975,17 +1622,12 @@ impl FilletCorner {
             } else {
                 // Add 1st fillet edge from expected rail2/sideEdge2 intersection to origVertex
                 let edge2 = pseudo.make_fillet_edge(Some(v1), Some(v2), Some(corner))?;
-                if pseudo.fillet_vertex(v1)?.fillet_vertex_type()
-                    == FilletVertexType::RailXExtendedEdgeuse
-                    || tangent_side[1]
-                {
+                if pseudo.fillet_vertex(v1)?.fillet_vertex_type() == FilletVertexType::RailXExtendedEdgeuse || tangent_side[1] {
                     let fe = pseudo.fillet_edge_mut(edge2)?;
                     fe.set_fillet_edge_type(FilletEdgeType::OnExtendEdge);
                     fe.set_original_edge(extend_edge);
                 } else {
-                    pseudo
-                        .fillet_edge_mut(edge2)?
-                        .set_fillet_edge_type(FilletEdgeType::OnEdge);
+                    pseudo.fillet_edge_mut(edge2)?.set_fillet_edge_type(FilletEdgeType::OnEdge);
                     if total <= 3 {
                         // Register this edge and process it later
                         // when removing topological vertices
@@ -2009,9 +1651,7 @@ impl FilletCorner {
                 let f = turned_back_vertex(k, pseudo, corner, tb)?;
                 self.vertices.push(f);
                 let line = pseudo.make_fillet_edge(Some(v2), Some(f), Some(corner))?;
-                pseudo
-                    .fillet_edge_mut(line)?
-                    .set_fillet_edge_type(FilletEdgeType::OnEdge);
+                pseudo.fillet_edge_mut(line)?.set_fillet_edge_type(FilletEdgeType::OnEdge);
                 if total <= 3 {
                     topo_edges.push(Some(pseudo_edge(line)));
                 }
@@ -2031,17 +1671,12 @@ impl FilletCorner {
             } else {
                 // Add 2nd fillet edge from origVertex to other expected rail1/sideEdge intersection
                 let edge1 = pseudo.make_fillet_edge(Some(v2), Some(v0), Some(corner))?;
-                if pseudo.fillet_vertex(v0)?.fillet_vertex_type()
-                    == FilletVertexType::RailXExtendedEdgeuse
-                    || tangent_side[0]
-                {
+                if pseudo.fillet_vertex(v0)?.fillet_vertex_type() == FilletVertexType::RailXExtendedEdgeuse || tangent_side[0] {
                     let fe = pseudo.fillet_edge_mut(edge1)?;
                     fe.set_fillet_edge_type(FilletEdgeType::OnExtendEdge);
                     fe.set_original_edge(extend_edge);
                 } else {
-                    pseudo
-                        .fillet_edge_mut(edge1)?
-                        .set_fillet_edge_type(FilletEdgeType::OnEdge);
+                    pseudo.fillet_edge_mut(edge1)?.set_fillet_edge_type(FilletEdgeType::OnEdge);
                     if total <= 3 {
                         topo_edges.push(Some(pseudo_edge(edge1)));
                     }
@@ -2088,12 +1723,7 @@ impl FilletCorner {
             }
 
             if multi_neighbor_end_face {
-                return Ok(Some(Nx1GapCheck {
-                    edge1,
-                    edge2,
-                    extended_face: new_extend_face,
-                    other_side_edgeuse,
-                }));
+                return Ok(Some(Nx1GapCheck { edge1, edge2, extended_face: new_extend_face, other_side_edgeuse }));
             }
         }
         Ok(None)
@@ -2102,10 +1732,7 @@ impl FilletCorner {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        constant_trim_coordinates, leaves_off_e, rolled_rail_turns_back, tangent_leaving,
-        turns_back, Cylinder, TurnedBack,
-    };
+    use super::{constant_trim_coordinates, leaves_off_e, rolled_rail_turns_back, tangent_leaving, turns_back, Cylinder, TurnedBack};
     use crate::blend::fillet_solver::p1::test_manifold_tangent_rollover;
     use crate::boolean::api_brep::boolean_union;
     use crate::curve::curve::Curve;
@@ -2123,14 +1750,8 @@ mod tests {
         let horizontal = Line::infinite(origin, Vec3::X, 2, false);
         let sloped = Line::infinite(origin, Vec3::new(1.0, -f64::EPSILON / 8.0, 0.0), 2, false);
         assert_eq!(sloped.evaluate_point(0.0).y, sloped.evaluate_point(1.0).y);
-        assert_eq!(
-            constant_trim_coordinates(&Curve::from(sloped)).unwrap(),
-            (None, None)
-        );
-        assert_eq!(
-            constant_trim_coordinates(&Curve::from(horizontal)).unwrap(),
-            (None, Some(1.0))
-        );
+        assert_eq!(constant_trim_coordinates(&Curve::from(sloped)).unwrap(), (None, None));
+        assert_eq!(constant_trim_coordinates(&Curve::from(horizontal)).unwrap(), (None, Some(1.0)));
     }
 
     /// The prism `height` tall along z on the closed polygon `pts` (in z = 0).
@@ -2139,21 +1760,14 @@ mod tests {
             let (x, y) = pts[i % pts.len()];
             Point3::new(x, y, 0.0)
         };
-        let sides: Vec<Curve> = (0..pts.len())
-            .map(|i| Curve::from(create_line_segment(p(i), p(i + 1)).unwrap()))
-            .collect();
+        let sides: Vec<Curve> = (0..pts.len()).map(|i| Curve::from(create_line_segment(p(i), p(i + 1)).unwrap())).collect();
         let refs: Vec<Option<&Curve>> = sides.iter().map(Some).collect();
         create_linear_sweep(k, &refs, Vec3::new(0.0, 0.0, 1.0), height, true).unwrap()
     }
 
     /// The one vertex of `b` at `at`.
     fn vertex_at(b: &Brep, at: Point3) -> VertexId {
-        let found: Vec<VertexId> = b
-            .vertex_list()
-            .iter()
-            .copied()
-            .filter(|&v| b.vertex(v).unwrap().point.distance(at) < 1e-9)
-            .collect();
+        let found: Vec<VertexId> = b.vertex_list().iter().copied().filter(|&v| b.vertex(v).unwrap().point.distance(at) < 1e-9).collect();
         assert_eq!(found.len(), 1, "vertices at {at:?}: {found:?}");
         found[0]
     }
@@ -2165,10 +1779,7 @@ mod tests {
             .iter()
             .copied()
             .filter(|&e| {
-                let ends = (
-                    edge::start_vertex(b, e).unwrap(),
-                    edge::end_vertex(b, e).unwrap(),
-                );
+                let ends = (edge::start_vertex(b, e).unwrap(), edge::end_vertex(b, e).unwrap());
                 ends == (Some(p), Some(q)) || ends == (Some(q), Some(p))
             })
             .collect();
@@ -2185,24 +1796,11 @@ mod tests {
     /// the arm, leaving V along -w): N's tangent lies c from antiparallel to E's. #16027's
     /// taller boss, its foot tangent to S, with the tangency opened to a crease of c.
     fn arm_and_creased_boss(k: &mut Kernel, crease_deg: f64) -> Brep {
-        let arm = prism(
-            k,
-            &[(-20.0, -25.0), (0.0, -25.0), (0.0, 5.0), (-20.0, 5.0)],
-            5.0,
-        );
+        let arm = prism(k, &[(-20.0, -25.0), (0.0, -25.0), (0.0, 5.0), (-20.0, 5.0)], 5.0);
         let c = crease_deg.to_radians();
         let (w, l) = ((det::sin(c), det::cos(c)), (-det::cos(c), det::sin(c)));
         let at = |s: f64, t: f64| (s * w.0 + t * l.0, s * w.1 + t * l.1);
-        let boss = prism(
-            k,
-            &[
-                at(-15.0, 0.0),
-                at(15.0, 0.0),
-                at(15.0, 10.0),
-                at(-15.0, 10.0),
-            ],
-            20.0,
-        );
+        let boss = prism(k, &[at(-15.0, 0.0), at(15.0, 0.0), at(15.0, 10.0), at(-15.0, 10.0)], 20.0);
         boolean_union(k, arm, boss).unwrap()
     }
 
@@ -2223,10 +1821,7 @@ mod tests {
             let c = f64::to_radians(crease_deg);
             let corner = vertex_at(&b, Point3::new(0.0, -25.0, 5.0));
             let far = vertex_at(&b, Point3::new(0.0, 0.0, 5.0));
-            let foot = vertex_at(
-                &b,
-                Point3::new(-15.0 * det::sin(c), -15.0 * det::cos(c), 5.0),
-            );
+            let foot = vertex_at(&b, Point3::new(-15.0 * det::sin(c), -15.0 * det::cos(c), 5.0));
             let below = vertex_at(&b, Point3::new(0.0, 0.0, 0.0));
             let e = edge_between(&b, corner, far);
             let n = edge_between(&b, far, foot);
@@ -2238,13 +1833,7 @@ mod tests {
             want.sort();
             assert_eq!(at_far, want, "crease {crease_deg}");
             for (x, smooth) in [(t, true), (e, false), (n, false)] {
-                assert_eq!(
-                    test_manifold_tangent_rollover(&k, &mut b, x, tol)
-                        .unwrap()
-                        .0,
-                    smooth,
-                    "crease {crease_deg}: {x:?}"
-                );
+                assert_eq!(test_manifold_tangent_rollover(&k, &mut b, x, tol).unwrap().0, smooth, "crease {crease_deg}: {x:?}");
             }
             // S: T's face that E shares; X: T's other face, which N lies on too
             let e_faces = edge::faces(&b, e, None).unwrap();
@@ -2265,11 +1854,7 @@ mod tests {
             assert!(te.dot(tn) < 0.0, "crease {crease_deg}");
             let side = edge::edgeuses(&b, e, None, None).unwrap()[0];
             let got = rolled_rail_turns_back(&k, &mut b, side, corner, x, tol).unwrap();
-            let expected = turned.then_some(TurnedBack {
-                far,
-                edge: n,
-                face: x,
-            });
+            let expected = turned.then_some(TurnedBack { far, edge: n, face: x });
             assert_eq!(got, expected, "crease {crease_deg}");
         }
     }
@@ -2336,11 +1921,7 @@ mod tests {
     /// more than 0.0104 off at five-twelfths), nor a ruling just past the tolerance, nor NaN.
     #[test]
     fn a_cylinder_holds_a_segment_only_within_the_tolerance_all_along_it() {
-        let cylinder = Cylinder {
-            origin: Point3::new(0.0, 0.0, 0.0),
-            axis: Vec3::new(0.0, 0.0, 1.0),
-            radius: 1.0,
-        };
+        let cylinder = Cylinder { origin: Point3::new(0.0, 0.0, 0.0), axis: Vec3::new(0.0, 0.0, 1.0), radius: 1.0 };
         let tol = 0.010_001;
         let at = |radius: f64, deg: f64, z: f64| {
             let t = deg.to_radians();
@@ -2415,14 +1996,8 @@ mod tests {
                 }
                 for theta in thetas() {
                     let (te, tn) = tolerance_tangent(phi, delta, theta);
-                    assert!(
-                        turns_back(te, tn),
-                        "delta {delta}, phi {phi_deg}, theta {theta}"
-                    );
-                    assert!(
-                        !turns_back(te, -tn),
-                        "delta {delta}, phi {phi_deg}, theta {theta}"
-                    );
+                    assert!(turns_back(te, tn), "delta {delta}, phi {phi_deg}, theta {theta}");
+                    assert!(!turns_back(te, -tn), "delta {delta}, phi {phi_deg}, theta {theta}");
                 }
             }
         }
