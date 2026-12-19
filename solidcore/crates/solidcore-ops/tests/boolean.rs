@@ -15211,16 +15211,21 @@ fn spline_corner_blind_pocket_at_twenty_nanometres_clearance() {
         [500.0, 0.0],
     ];
     let pieces: Vec<[Vec2; 4]> = (0..8)
-        .map(|i| std::array::from_fn(|j| {
-            let p = points[3 * i + j];
-            Vec2 { x: p[0], y: p[1] }
-        }))
+        .map(|i| {
+            std::array::from_fn(|j| {
+                let p = points[3 * i + j];
+                Vec2 { x: p[0], y: p[1] }
+            })
+        })
         .collect();
-    let outline: Vec<Curve> = pieces.iter().map(|b| Curve::Nurbs {
-        degree: 3,
-        points: b.iter().map(|p| [p.x, p.y, 0.0, 1.0]).collect(),
-        knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
-    }).collect();
+    let outline: Vec<Curve> = pieces
+        .iter()
+        .map(|b| Curve::Nurbs {
+            degree: 3,
+            points: b.iter().map(|p| [p.x, p.y, 0.0, 1.0]).collect(),
+            knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        })
+        .collect();
     let area = bezier_loop_area(&pieces);
     for gap in [0.00002, 0.001] {
         let r = 0.24;
@@ -15233,21 +15238,53 @@ fn spline_corner_blind_pocket_at_twenty_nanometres_clearance() {
             det::atan2(p[1], p[0] - cx)
         };
         let (a, z) = (angle(roots[0]), angle(roots[1]));
-        let arc = 0.5 * (r * r * (a - z)
-            + r * cx * (det::sin(a) - det::sin(z)));
+        let arc = 0.5 * (r * r * (a - z) + r * cx * (det::sin(a) - det::sin(z)));
         let lens = (bezier_green(b, roots[0], roots[1]) + arc).abs();
         let want = area - 0.5 * (PI * r * r - lens);
-        let part = extrude(&outline, [0.0, 0.0, 1.0], 1.0, 0.0,
-            DraftCorner::Curvature, true).unwrap();
-        let tool = cylinder_with_seam([cx, 0.0, 0.0], r, 0.5, 0.6131_f64.to_degrees());
-        let cut = boolean(part, tool, BooleanOp::Subtract)
-            .unwrap_or_else(|e| panic!("gap {gap}: {e}" )).unwrap();
-        let check = cut.check(CheckLevel::All).unwrap();
-        assert!(check.is_valid(), "gap {gap}: {}", check.text);
-        assert!(cut.is_manifold_solid().unwrap(), "gap {gap}");
-        assert_eq!(cut.solid_count().unwrap(), 1);
-        let got = cut.volume(1e-11).unwrap();
-        // 1e-6 mm^3 bounds integration/Boolean rounding at the 500 mm scale.
-        assert!((got - want).abs() < 1e-6, "gap {gap}: {got} vs {want}");
+        // Extrude the sketch circle down from its own plane, as the issue's
+        // pocket does. A rotated cylinder primitive has different construction
+        // and parameter origins despite occupying the same exact point set.
+        // Moving the seam changes no volume: both frames describe this circle.
+        for seam in [0.0, 0.6131] {
+            let part = extrude(
+                &outline,
+                [0.0, 0.0, 1.0],
+                1.0,
+                0.0,
+                DraftCorner::Curvature,
+                true,
+            )
+            .unwrap();
+            let circle = [Curve::Arc {
+                center: [cx, 0.0, 0.5],
+                axis: [0.0, 0.0, 1.0],
+                reference: [1.0, 0.0, 0.0],
+                radius: r,
+                start: seam,
+                end: seam + TAU,
+            }];
+            let tool = extrude(
+                &circle,
+                [0.0, 0.0, -1.0],
+                0.5,
+                0.0,
+                DraftCorner::Curvature,
+                true,
+            )
+            .unwrap();
+            let cut = boolean(part, tool, BooleanOp::Subtract)
+                .unwrap_or_else(|e| panic!("gap {gap}, seam {seam}: {e}"))
+                .unwrap();
+            let check = cut.check(CheckLevel::All).unwrap();
+            assert!(check.is_valid(), "gap {gap}, seam {seam}: {}", check.text);
+            assert!(cut.is_manifold_solid().unwrap(), "gap {gap}, seam {seam}");
+            assert_eq!(cut.solid_count().unwrap(), 1);
+            let got = cut.volume(1e-11).unwrap();
+            // 1e-6 mm^3 bounds integration/Boolean rounding at the 500 mm scale.
+            assert!(
+                (got - want).abs() < 1e-6,
+                "gap {gap}, seam {seam}: {got} vs {want}"
+            );
+        }
     }
 }
