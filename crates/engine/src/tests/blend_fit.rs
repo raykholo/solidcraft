@@ -1120,3 +1120,27 @@ fn a_round_ending_on_an_earlier_round_meshes_every_face_at_ultra() {
         assert!(meshed.iter().all(|&m| m), "faces left out of the mesh: {meshed:?}");
     });
 }
+
+/// Diagnostic control for angle-dependent fillet clearance. A 6-8-10 right triangle
+/// has area 24, semiperimeter 12 and inradius 2. Rounding its three corners by r
+/// removes r²(sum(cot(theta/2)) - pi) = r²(6 - pi). Thus 1.4 mm fits without
+/// neighbouring contact lines crossing. This is public constructed geometry, not
+/// a reproduction of the curved neighbouring faces in #20018.
+#[test]
+fn acute_prism_round_has_the_derived_section_area() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [8, 0], [0, 6]], "closed": true}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 10, "operation": "new", "body_name": "Prism"}));
+    run(&mut s, "solid.fillet", json!({"body": "Prism", "edges": [[0, 0, 5], [8, 0, 5], [0, 6, 5]], "radius": 1.4}));
+    {
+        let state = s.model.state();
+        let body = &state.body("Prism").unwrap().body;
+        assert_eq!(body.shell_count(), 1);
+        assert!(body.validity().is_empty(), "{:?}", body.validity());
+    }
+    let expected = 10.0 * (24.0 - 1.4 * 1.4 * (6.0 - PI));
+    let measured = volume(&mut s);
+    assert!((measured - expected).abs() < 1e-6, "{measured} != {expected}");
+}
