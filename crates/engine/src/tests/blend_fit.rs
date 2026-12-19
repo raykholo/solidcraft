@@ -1129,11 +1129,7 @@ fn a_small_round_crosses_a_round_on_a_spline_wall() {
     let mut s = Session::default();
     run(&mut s, "sketch.create", json!({"plane": "XY"}));
     run(&mut s, "sketch.line", json!({"points": [[0, 10], [0, 0], [10, 0], [10, 10]]}));
-    run(
-        &mut s,
-        "sketch.spline.control_point",
-        json!({"points": [[10, 10], [6, 12], [3, 10], [0, 10]]}),
-    );
+    run(&mut s, "sketch.spline.control_point", json!({"points": [[10, 10], [6, 12], [3, 10], [0, 10]]}));
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"distance": 10}));
     run(&mut s, "solid.fillet", json!({"edges": [[0, 10, 5]], "radius": 0.4}));
@@ -1145,4 +1141,32 @@ fn a_small_round_crosses_a_round_on_a_spline_wall() {
     run(&mut s, "solid.fillet", json!({"edges": [[0, 5, 10]], "radius": 0.1}));
     let after = volume(&mut s);
     assert!(after > 0.0 && after < before, "a convex round removes material: {before} -> {after}");
+}
+
+/// Diagnostic companion: the spline wall continues above the planar wall, so
+/// the top round ends on only part of the preceding vertical blend.
+#[test]
+fn a_small_round_crosses_a_round_on_a_stepped_spline_wall() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [10, 10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 10}));
+    run(&mut s, "sketch.create", json!({"plane": "XY"}));
+    run(&mut s, "sketch.line", json!({"points": [[0, 10], [10, 10]]}));
+    run(&mut s, "sketch.spline.control_point", json!({"points": [[10, 10], [6, 12], [3, 12], [0, 10]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 12, "operation": "join"}));
+    // The upper wall's continuation is a separate edge at the step. Keep the
+    // first round on the lower vertical edge rather than propagating over it.
+    run(&mut s, "solid.fillet", json!({"edges": [[0, 10, 5]], "radius": 0.4, "tangent_chain": false}));
+    let faces = run(&mut s, "model.faces", json!({"body": "Body1"}));
+    println!("faces after the stepped vertical round: {faces}");
+    let before = volume(&mut s);
+    run(&mut s, "solid.fillet", json!({"edges": [[0, 5, 10]], "radius": 0.1}));
+    let after = volume(&mut s);
+    assert!(after > 0.0 && after < before, "a convex round removes material: {before} -> {after}");
+    let state = s.model.state();
+    let body = &state.bodies.first().unwrap().body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
 }
