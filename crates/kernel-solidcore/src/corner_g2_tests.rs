@@ -462,3 +462,47 @@ fn a_shell_under_a_g2_corner_is_sized_by_the_patch_on_its_face() {
     let under = shell(&g2, &open, 0.95 * named).unwrap();
     assert!(under.validity().is_empty(), "{:?}", under.validity());
 }
+
+/// Diagnostic construction for the drafted setback shell. The analytic taper puts each
+/// top corner h*tan(7 degrees) inside the bottom rectangle; picks below are derived
+/// from those corners, rather than saved topology or a display mesh.
+#[test]
+fn drafted_setback_shell_wall_diagnostic() {
+    use solidcore_record::{Loop2, Plane, Region2, Vec2};
+    let (w, d, h) = (50.8, 38.1, 31.75);
+    let angle = 7.0_f64.to_radians();
+    let inset = h * angle.tan();
+    let region = Region2 {
+        outer: Loop2::polygon(&[Vec2::ZERO, Vec2::new(w, 0.0), Vec2::new(w, d), Vec2::new(0.0, d)]),
+        holes: vec![],
+    };
+    let body = extrude_tapered(&Plane::XY, &region, h, 1.0, -angle, DraftCorner::default()).unwrap();
+    let mut edges = Vec::new();
+    let mut setbacks = Vec::new();
+    for (x, y) in [(0.0, 0.0), (w, 0.0), (w, d), (0.0, d)] {
+        let tx = if x == 0.0 { inset } else { w - inset };
+        let ty = if y == 0.0 { inset } else { d - inset };
+        edges.push(Vec3::new((x + tx) / 2.0, (y + ty) / 2.0, h / 2.0));
+        setbacks.push((Vec3::new(tx, ty, h), 6.35));
+    }
+    edges.extend([
+        Vec3::new(w / 2.0, inset, h),
+        Vec3::new(w - inset, d / 2.0, h),
+        Vec3::new(w / 2.0, d - inset, h),
+        Vec3::new(inset, d / 2.0, h),
+    ]);
+    let rounded = fillet_g2_corners(&body, &edges, 3.175, &setbacks).unwrap();
+    assert!(rounded.validity().is_empty(), "{:?}", rounded.validity());
+    for face in 0..rounded.face_count() {
+        eprintln!("face {face}: {:?}", face_min_radius(&rounded, face));
+    }
+    for wall in [1.27, 0.92, 0.91] {
+        match shell(&rounded, &[Vec3::new(w / 2.0, d / 2.0, 0.0)], wall) {
+            Ok(result) => {
+                eprintln!("wall {wall}: {:?}", measure(&result));
+                assert!(result.validity().is_empty(), "{:?}", result.validity());
+            }
+            Err(error) => eprintln!("wall {wall}: {error:?}"),
+        }
+    }
+}
