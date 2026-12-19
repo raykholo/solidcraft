@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="56 40 400 500" role="img" aria-label="SolidCat">
+  <!-- SolidCat's mark (assets/icons/app/solidcat), drawn face by face, then the ears, then the name. It is finished by 2.4 s. -->
+  <style>
+    .name { font: 700 64px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #3a2c20; text-anchor: middle; }
+    .shadow { fill: #3a2c20; opacity: .12; }
+    @media (prefers-color-scheme: dark) { .name { fill: #ece2d3; } .shadow { fill: #000; opacity: .35; } }
+    .left, .right, .top, .ear, .name { animation: 500ms cubic-bezier(.2, .8, .3, 1) both; }
+    .left { animation-name: from-left; }
+    .right { animation-name: from-right; animation-delay: 150ms; }
+    .top { animation-name: from-top; animation-delay: 450ms; }
+    .ear { animation-name: pop; animation-duration: 450ms; animation-timing-function: cubic-bezier(.3, 1.6, .5, 1); transform-box: fill-box; transform-origin: 50% 100%; }
+    .ear.l { animation-delay: 950ms; }
+    .ear.r { animation-delay: 1100ms; }
+    .name { animation-name: show; animation-delay: 1500ms; }
+    .twitch { transform-box: fill-box; transform-origin: 50% 100%; animation: twitch 2.6s ease-in-out 2.4s infinite; }
+    @keyframes from-left { from { opacity: 0; transform: translate(-40px, 24px); } }
+    @keyframes from-right { from { opacity: 0; transform: translate(40px, 24px); } }
+    @keyframes from-top { from { opacity: 0; transform: translateY(-48px); } }
+    @keyframes pop { from { transform: scaleY(0); } }
+    @keyframes show { from { opacity: 0; } }
+    @keyframes twitch { 0%, 12%, 100% { transform: none; } 4% { transform: skewX(-7deg); } 8% { transform: skewX(4deg); } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <ellipse class="shadow" cx="256" cy="452" rx="150" ry="14"/>
+  <g class="ear l"><path fill="#e87a2b" d="M132 84 116 211 212 155Z"/><path fill="#fdd2b0" d="M142 118 140 192 192 162Z"/></g>
+  <g class="ear r"><g class="twitch"><path fill="#e87a2b" d="M380 84 396 211 300 155Z"/><path fill="#fdd2b0" d="M370 118 372 192 320 162Z"/></g></g>
+  <path class="left" fill="#e87a2b" d="M116 211 256 292V454L116 373Z"/>
+  <path class="right" fill="#c4601a" d="M396 211 256 292V454L396 373Z"/>
+  <path class="top" fill="#faa868" d="M256 130 396 211 256 292 116 211Z"/>
+  <text class="name" x="256" y="524">SolidCat</text>
+</svg>

@@ -1,0 +1,12 @@
+{
+  "en": {
+    "prefs.overlay_shader": "View overlay",
+    "prefs.overlay_shader_failed": "Couldn't draw the view overlay",
+    "prefs.overlay_shader_slow": "it was turned off because each frame took {ms} ms to draw it (the limit is 50 ms)"
+  },
+  "de": {
+    "prefs.overlay_shader": "Ansichts-Overlay",
+    "prefs.overlay_shader_failed": "Das Ansichts-Overlay konnte nicht gezeichnet werden",
+    "prefs.overlay_shader_slow": "es wurde ausgeschaltet, weil jedes Bild {ms} ms zum Zeichnen brauchte (die Grenze liegt bei 50 ms)"
+  }
+}

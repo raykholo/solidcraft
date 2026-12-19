@@ -12,10 +12,7 @@ pub fn local_storage_set(key: &str, value: &str) {
     match local_storage() {
         Some(storage) => {
             if let Err(err) = storage.set_item(key, value) {
-                log::warn!(
-                    "local_storage_set failed: key={key}, err={}",
-                    crate::web::string_from_js_value(&err)
-                );
+                log::warn!("local_storage_set failed: key={key}, err={}", crate::web::string_from_js_value(&err));
             }
         }
         None => {
@@ -29,10 +26,7 @@ pub fn local_storage_remove(key: &str) {
     match local_storage() {
         Some(storage) => {
             if let Err(err) = storage.remove_item(key) {
-                log::warn!(
-                    "local_storage_remove failed: key={key}, err={}",
-                    crate::web::string_from_js_value(&err)
-                );
+                log::warn!("local_storage_remove failed: key={key}, err={}", crate::web::string_from_js_value(&err));
             }
         }
         None => {
@@ -43,7 +37,7 @@ pub fn local_storage_remove(key: &str) {
 
 #[cfg(feature = "persistence")]
 pub(crate) fn load_memory(ctx: &egui::Context) {
-    if let Some(memory_string) = local_storage_get("egui_memory_ron") {
+    if let Some(memory_string) = local_storage_get(if cfg!(feature = "solidcat") { "solidcat:egui_memory_ron" } else { "egui_memory_ron" }) {
         match ron::from_str(&memory_string) {
             Ok(memory) => {
                 ctx.memory_mut(|m| *m = memory);
@@ -62,7 +56,7 @@ pub(crate) fn load_memory(_: &egui::Context) {}
 pub(crate) fn save_memory(ctx: &egui::Context) {
     match ctx.memory(ron::to_string) {
         Ok(ron) => {
-            local_storage_set("egui_memory_ron", &ron);
+            local_storage_set(if cfg!(feature = "solidcat") { "solidcat:egui_memory_ron" } else { "egui_memory_ron" }, &ron);
         }
         Err(err) => {
             log::warn!("Failed to serialize memory as RON: {err}");

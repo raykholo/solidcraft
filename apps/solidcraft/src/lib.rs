@@ -1427,11 +1427,19 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         browser_files: None,
         agent_http: Some(std::sync::Arc::new(agent_http)),
         agent_http_stream: Some(std::sync::Arc::new(agent_http_stream)),
-        secrets: Some(std::sync::Arc::new(Keychain("SolidCraft agent chat"))),
+        secrets: Some(std::sync::Arc::new(Keychain(if solidcraft_ui_egui::edition::SOLIDCAT {
+            "SolidCat agent chat"
+        } else {
+            "SolidCraft agent chat"
+        }))),
         tickets_http: Some(std::sync::Arc::new(tickets_http)),
         #[cfg(feature = "usage-stats")]
         usage_http: Some(std::sync::Arc::new(usage_http)),
-        ticket_secrets: Some(std::sync::Arc::new(Keychain("SolidCraft tickets"))),
+        ticket_secrets: Some(std::sync::Arc::new(Keychain(if solidcraft_ui_egui::edition::SOLIDCAT {
+            "SolidCat tickets"
+        } else {
+            "SolidCraft tickets"
+        }))),
         show_in_folder: Some(Box::new(|path| {
             let folder = std::path::Path::new(path).parent().unwrap_or_else(|| std::path::Path::new("."));
             let mut command = std::process::Command::new(if cfg!(target_os = "windows") {
@@ -1748,7 +1756,20 @@ impl solidcraft_ui_egui::agent_chat::backend::Secrets for Keychain {
 /// The per-user settings folder: eframe's storage (`app.ron`) and the anti-aliasing preference.
 fn settings_dir() -> Result<Option<std::path::PathBuf>, String> {
     let selected = std::env::var_os("SOLIDCRAFT_SETTINGS_DIR");
-    startup::settings_directory(selected.as_deref(), eframe::storage_dir("SolidCraft"))
+    startup::settings_directory(selected.as_deref(), edition_settings_dir())
+}
+
+fn edition_settings_dir() -> Option<std::path::PathBuf> {
+    eframe::storage_dir(solidcraft_ui_egui::edition::NAME)
+}
+
+#[cfg(all(test, feature = "solidcat"))]
+#[test]
+fn solidcat_settings_do_not_use_the_stock_profile() {
+    assert_eq!(edition_settings_dir(), eframe::storage_dir("SolidCat"));
+    if let Some(own) = edition_settings_dir() {
+        assert_ne!(Some(own), eframe::storage_dir("SolidCraft"));
+    }
 }
 
 /// The anti-aliasing preference, kept next to eframe's storage (it is needed before the
@@ -1762,6 +1783,9 @@ fn graphics_path() -> Option<std::path::PathBuf> {
 /// kept everything under an old app id's `~/.var/app` folder; those copies come first, newest
 /// first. The old folders are never changed.
 fn adopt_legacy_settings() {
+    if solidcraft_ui_egui::edition::SOLIDCAT {
+        return;
+    }
     let Some(current) = settings_dir().ok().flatten() else { return };
     if let Err(e) = adopt_settings(&current, &solidcraft_engine::io::legacy_flatpak_paths(&current)) {
         log::warn!("settings: could not copy the previous release's settings into {}: {e}", current.display());
@@ -1784,6 +1808,9 @@ fn restore_preferences(app: &mut SolveApp, stored_ui: Option<&str>, saved_graphi
     if let Some(p) = stored_ui.filter(|_| !safe_mode) {
         app.load_prefs(p);
     }
+    // The cat edition's navigator is the cat tree until the person chooses another one.
+    #[cfg(feature = "cat")]
+    solidcraft_ui_egui::cat_tree::apply_default(app);
     // Even safe mode edits the real graphics.json. Keep its choices in Preferences so an
     // anti-aliasing change cannot erase them; safe mode's renderer still uses its own defaults.
     restore_graphics_preferences(app, saved_graphics);
@@ -1888,6 +1915,15 @@ const FLOAT_DEPTH_BITS: u8 = 32;
 const STENCIL_BITS: u8 = 8;
 const MSAA: u16 = 4;
 
+/// The window icon's 64 by 64 pixels: the edition's own (SolidCat's cat-ear cube), else the mark.
+#[cfg(not(target_os = "macos"))]
+fn window_icon_rgba() -> Result<Vec<u8>, String> {
+    match solidcraft_ui_egui::edition::WINDOW_ICON_64 {
+        Some(own) => Ok(own.to_vec()),
+        None => app_icon::rgba(64),
+    }
+}
+
 /// `custom_titlebar`: no OS decorations, the application bar is the title bar.
 fn app_viewport(custom_titlebar: bool) -> Result<egui::ViewportBuilder, eframe::Error> {
     // Let macOS use the bundle's layered icon; eframe's default bitmap would replace it.
@@ -1895,8 +1931,8 @@ fn app_viewport(custom_titlebar: bool) -> Result<egui::ViewportBuilder, eframe::
     let icon = egui::IconData::default();
     #[cfg(not(target_os = "macos"))]
     let icon =
-        egui::IconData { rgba: app_icon::rgba(64).map_err(|e| eframe::Error::AppCreation(std::io::Error::other(e).into()))?, width: 64, height: 64 };
-    Ok(solidcraft_ui_egui::window_chrome::viewport("SolidCraft", APP_ID, custom_titlebar).with_icon(icon))
+        egui::IconData { rgba: window_icon_rgba().map_err(|e| eframe::Error::AppCreation(std::io::Error::other(e).into()))?, width: 64, height: 64 };
+    Ok(solidcraft_ui_egui::window_chrome::viewport(solidcraft_ui_egui::edition::NAME, APP_ID, custom_titlebar).with_icon(icon))
 }
 
 /// The window's app id: it names the desktop entry, so it is the packages' reverse-DNS id.
@@ -1944,6 +1980,10 @@ pub use solidcraft_cli::register_kernel;
 /// Runs the desktop app, or the CLI when started as `solidcraft-cli` or with `--cli`: the whole
 /// `solidcraft` program. A binary that adds its own kernel ([`register_kernel`]) calls this after.
 pub fn run() -> eframe::Result {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--check-coat") {
+        let path = std::env::args().nth(2);
+        cli_exit(solidcraft_cli::check_coat(path.as_deref()));
+    }
     // The command families that live in crates of their own, before the first command lookup.
     solidcraft_engine_app::install();
     // The commit and build date, stamped in the CLI crate (its build_stamp.rs), not in the library
@@ -2592,6 +2632,7 @@ pub fn run() -> eframe::Result {
         app.graphics_fallback = fallback_note.clone();
         let stored_ui = cc.storage.and_then(|s| solidcraft_ui_egui::prefs::stored(|k| s.get_string(k)));
         restore_preferences(&mut app, stored_ui.as_deref(), graphics().as_ref(), safe_mode);
+
         // Plugin approvals live in the plugins folder's grant store, shared with the command
         // line and headless MCP; safe mode keeps to its own empty preferences.
         if !safe_mode {
@@ -2718,6 +2759,8 @@ pub fn run() -> eframe::Result {
         // The 3D view's shader compile starts with the first step and runs beside the app: the
         // start page does not wait for it (#1210).
         let opening = sample || !files.is_empty();
+        #[cfg(feature = "solidcat")]
+        let bowl_blocked = opening || safe_mode || restore.is_some() || control_port.is_some();
         // Driven over the control channel, the app still waits for it before it takes commands:
         // clients take pictures of the view as soon as they are connected.
         let mut setup = solidcraft_ui_egui::starting::Starting::default();
@@ -2788,6 +2831,8 @@ pub fn run() -> eframe::Result {
                         app.recoverable.clear();
                     }
                 }
+                #[cfg(feature = "solidcat")]
+                solidcraft_ui_egui::home::open_first_design(app, bowl_blocked);
                 // Tell the user about crashes since the last start (after the recovery offer is set up).
                 // A start that restored the designs after a crash says so in its note instead of
                 // opening the crash report; the report is listed there as any other.
@@ -3929,6 +3974,8 @@ mod viewport_tests {
         let viewport = super::app_viewport(super::CUSTOM_TITLEBAR).expect("viewport");
         let icon = viewport.icon.expect("running window must have an icon");
         assert_eq!((icon.width, icon.height), (64, 64));
+        assert_eq!(icon.rgba, super::window_icon_rgba().expect("the edition's icon"));
+        #[cfg(not(feature = "solidcat"))]
         assert_eq!(icon.rgba, super::app_icon::rgba(64).expect("original mark"));
         assert_eq!(viewport.app_id.as_deref(), Some(super::APP_ID));
     }

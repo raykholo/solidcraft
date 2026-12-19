@@ -1,9 +1,13 @@
 #![forbid(unsafe_code)]
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/app/windows/exports/solidcraft-executable.ico");
+    // SolidCat's cat-ear cube replaces the mark in the executable's icon.
+    let icon_file =
+        if std::env::var_os("CARGO_FEATURE_SOLIDCAT").is_some() { "solidcat/solidcat.ico" } else { "windows/exports/solidcraft-executable.ico" };
+    let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/app").join(icon_file);
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../assets/icons/app/solidcat/solidcat.ico");
     println!("cargo:rerun-if-env-changed=CARGO_PKG_VERSION");
     if std::env::var("CARGO_CFG_TARGET_OS")? != "windows" {
         return Ok(());

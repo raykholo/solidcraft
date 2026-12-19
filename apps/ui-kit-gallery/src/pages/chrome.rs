@@ -246,6 +246,7 @@ let out = ui_kit::history_bar::strip(ui, &bar, bar_rect, rect, "timeline", &mut 
         let accent = TabAccent::for_ramp(&t, AccentRamp::Main);
         let bar = history_bar::Bar {
             marker_tip: "Drag to roll back",
+            marker_foot: true,
             accent,
             drag_accent: accent,
             marker: 4,

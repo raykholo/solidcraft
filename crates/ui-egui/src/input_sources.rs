@@ -842,6 +842,7 @@ mod tests {
                 let ctx = egui::Context::default();
                 let press = Event::PointerButton { pos: P, button: PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE };
                 ctx.begin_pass(egui::RawInput { events: vec![press.clone()], ..Default::default() });
+                // The fonts atlas is uploaded on the first pass; nothing renders it here.
                 ctx.end_pass().textures_delta.clear();
                 let mirrored = vec![press, events[0].clone()];
                 let mut raw = egui::RawInput { events: mirrored.clone(), ..Default::default() };
