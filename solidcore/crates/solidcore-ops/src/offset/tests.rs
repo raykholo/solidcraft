@@ -1928,12 +1928,16 @@ fn notched_frustum(at: f64, seam: f64) -> Body {
 fn a_notched_cones_top_moves_through_the_nearly_closed_mouth_band() {
     all_fixes();
     for (distance, want) in [
+        (3.999, 52117.5424623),
         (3.9993, 52117.6154520),
         (3.9994, 52117.6397815),
         (3.9995, 52117.6641109),
+        (3.9997, 52117.7127693),
         (3.9999, 52117.7614269),
+        (3.99995, 52117.7735912),
         (3.99996, 52117.7760241),
         (3.99997, 52117.7784569),
+        (3.99999, 52117.7833226),
     ] {
         let cone = crate::make_cone([0.0; 3], 25.0, 10.0, 50.0).unwrap();
         let notch = make_cylinder([0.0, 10.0, 40.0], 1.2, 10.0).unwrap();
@@ -1946,11 +1950,18 @@ fn a_notched_cones_top_moves_through_the_nearly_closed_mouth_band() {
         });
         let moved = offset_faces_with(&body, &o, &[top], distance, Contract::Closed);
         let report = body.check(crate::CheckLevel::All).unwrap();
-        assert!(moved.is_ok(), "move {distance}: {moved:?}; body check: {}", report.text);
+        assert!(
+            moved.is_ok(),
+            "move {distance}: {moved:?}; body check: {}",
+            report.text
+        );
         assert!(report.is_valid(), "move {distance}: {}", report.text);
         assert!(body.is_manifold_solid().unwrap());
         let got = volume(&body);
-        assert!((got - want).abs() < 1e-6, "move {distance}: volume {got}, expected {want}");
+        assert!(
+            (got - want).abs() < 1e-6,
+            "move {distance}: volume {got}, expected {want}"
+        );
     }
 }
 
