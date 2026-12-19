@@ -845,6 +845,11 @@ impl Body {
         refused("outline cuts")
     }
 
+    /// A placed exact face's outline support, and height along the world axis.
+    pub fn face_outline_support(&self, _face: usize, _frame: &[[f64; 4]; 4], _axis: [f64; 3], _maximum: bool) -> Result<([f64; 3], f64)> {
+        refused("face outline support")
+    }
+
     /// Two extreme points of the exact trim curves of the selected faces.
     pub fn face_boundary_ends(&self, _faces: &[usize], _axis: Vec3) -> Result<Option<[Vec3; 2]>> {
         refused("face boundary ends")
