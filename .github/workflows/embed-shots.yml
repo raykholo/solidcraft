@@ -18,6 +18,8 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
+          sudo fallocate -l 16G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+          free -h
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Record head and fetch origin/main
         run: |
@@ -38,7 +40,10 @@ jobs:
           set -euo pipefail
           for version in main head; do
             git checkout --detach "$(cat "$RUNNER_TEMP/$version-revision")"
+            # Screenshots need no size optimisation; wasm-opt runs out of memory here.
+            sed -i 's/data-wasm-opt="z"/data-wasm-opt="0"/' apps/solidcraft-web/index.html
             (cd apps/solidcraft-web && trunk build --release --public-url ./)
+            git checkout -- apps/solidcraft-web/index.html
             mkdir -p "$RUNNER_TEMP/sites/$version"
             cp -a dist/web/. "$RUNNER_TEMP/sites/$version/"
             df -h /
