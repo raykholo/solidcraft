@@ -170,10 +170,33 @@ fn revolved_sphere_shell_without_openings_leaves_a_closed_hollow_sphere() {
 #[test]
 fn variable_round_on_a_small_cone_leaves_a_closed_cavity() {
     let mut s = crate::session();
-    run(&mut s, "solid.cone", json!({"radius": 2, "top_radius": 1, "height": 3,
-        "base": [0, 0, 0], "operation": "new", "body_name": "Part"}));
-    run(&mut s, "solid.fillet", json!({"edges": [[0, -1, 3]], "radius": 0.14,
-        "type": "variable", "radius2": 0.14, "start": [1, 0, 3], "mid": [[0.5, 0.28]]}));
+    run(
+        &mut s,
+        "solid.cone",
+        json!({"radius": 2, "top_radius": 1, "height": 3,
+        "base": [0, 0, 0], "operation": "new", "body_name": "Part"}),
+    );
+    run(
+        &mut s,
+        "solid.fillet",
+        json!({"edges": [[0, -1, 3]], "radius": 0.14,
+        "type": "variable", "radius2": 0.14, "start": [1, 0, 3], "mid": [[0.5, 0.28]]}),
+    );
+    // Diagnose the cavity operand separately from the shell's final difference.
+    // This uses the issue's public command recipe, never a reporter's design.
+    {
+        let state = s.model.state();
+        let source = &state.bodies[0].body;
+        match solidcraft_kernel::offset_tool(source, None, -0.12, None) {
+            Ok(inset) => eprintln!(
+                "cavity operand: shells={}, validity={:?}, measure={:?}",
+                inset.shell_count(),
+                inset.validity(),
+                solidcraft_kernel::measure(&inset).map(|m| m.volume),
+            ),
+            Err(error) => eprintln!("cavity operand refused: {error}"),
+        }
+    }
     run(&mut s, "solid.shell", json!({"faces": [], "thickness": 0.12, "body": "Part"}));
     let state = s.model.state();
     assert_eq!(state.bodies.len(), 1);
@@ -185,4 +208,35 @@ fn variable_round_on_a_small_cone_leaves_a_closed_cavity() {
     // 5 mm³. This deliberately broad interval distinguishes a wall from the
     // unchanged 21.9642 mm³ solid without adopting a fitted numerical answer.
     assert!((4.0..6.0).contains(&volume), "wall volume {volume} mm³");
+}
+
+#[test]
+fn variable_round_on_a_small_cone_unrounded_shell_control() {
+    let mut s = crate::session();
+    run(
+        &mut s,
+        "solid.cone",
+        json!({"radius": 2, "top_radius": 1, "height": 3,
+        "base": [0, 0, 0], "operation": "new", "body_name": "Part"}),
+    );
+    run(
+        &mut s,
+        "solid.shell",
+        json!({"faces": [], "thickness": 0.12, "body": "Part"}),
+    );
+    let state = s.model.state();
+    let body = &state.bodies[0].body;
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    assert_eq!(body.shell_count(), 2, "outer wall and enclosed cavity");
+    // The side is 3r + z = 6. Moving its plane inward by t gives
+    // 3r + z = 6 - sqrt(10)t. Caps move to z=t and z=3-t.
+    // Thus the cavity is a frustum of height 3-2t with endpoint radii
+    // a=2-(sqrt(10)+1)t/3 and b=1-(sqrt(10)-1)t/3.
+    // V_wall = 7pi - pi(3-2t)(a²+ab+b²)/3, exactly.
+    let t = 0.12;
+    let a = 2.0 - (10.0_f64.sqrt() + 1.0) * t / 3.0;
+    let b = 1.0 - (10.0_f64.sqrt() - 1.0) * t / 3.0;
+    let want = std::f64::consts::PI * (7.0 - (3.0 - 2.0 * t) * (a * a + a * b + b * b) / 3.0);
+    let got = solidcraft_kernel::measure(body).expect("measurable hollow cone").volume;
+    assert!((got - want).abs() < 1e-6 * want, "wall volume {got}, want {want}");
 }
