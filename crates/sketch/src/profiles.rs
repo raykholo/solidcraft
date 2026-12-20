@@ -2925,8 +2925,7 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
             // merge tolerance: a circle crossing a polygon's sides a hair from a corner leaves a
             // sliver of 5e-11 mm squared that is 3e-6 mm wide (#20992). Only a loop thinner than
             // that (round-off) is no region.
-            let has_width = area > 0.0 && 2.0 * area / perimeter.max(1e-12) > MERGE_TOL;
-            if area > 1e-9 || has_width {
+            if cad_geom::profile::resolvable_region(area, perimeter, MERGE_TOL) {
                 let c = edges.get(start / 2).map(|e| find(&mut comp, e.u)).unwrap_or(0);
                 let curve = edges.get(start / 2).map(|e| e.curve).unwrap_or(usize::MAX);
                 let complete = whole_graph_complete.then(|| complete_loop(&coverage_tags, &expected, sk)).flatten();
@@ -4229,17 +4228,13 @@ pub fn merge_regions(regions: &[Region2]) -> Vec<Region2> {
         let is_single_line = lp.len() == 1 && matches!(lp.first(), Some(Seg2::Line { .. }));
         if !lp.is_empty() && !is_single_line && lp.first().zip(lp.last()).is_some_and(|(f, l)| l.end().dist(f.start()) <= tol) {
             let lp = Loop2 { segs: rejoined(lp, &rejoin) };
-            if area_about_start(&lp.segs).abs() > 1e-9 {
+            // Use the same resolvability test as profile tracing: a selected
+            // small disc is not a collapsed boundary merely because of its area.
+            let area = area_about_start(&lp.segs).abs();
+            let perimeter = lp.segs.iter().map(Seg2::length).sum();
+            if cad_geom::profile::resolvable_region(area, perimeter, MERGE_TOL) {
                 loops.push(lp);
-            } else {
-                // A small boundary still belongs to the selection. Let the constructor
-                // build the original regions or report its error, rather than returning
-                // only the other components as a successful merge (#31446).
-                return regions.to_vec();
             }
-        } else if !is_single_line {
-            // Reconstruction failed: no selected component may disappear silently.
-            return regions.to_vec();
         }
     }
     let mut out: Vec<Region2> = Vec::new();

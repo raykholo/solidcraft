@@ -2,7 +2,7 @@ use cad_geom::det::DetMath;
 use solidcraft_geom::prelude::*;
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use cad_values::{Plane, Seg2, Vec2, Vec3};
+use cad_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 
 use crate::*;
 
@@ -6418,7 +6418,32 @@ fn merge_regions_keeps_small_selected_component() {
     let small = Region2 { outer: Loop2::circle(v(10.0, 0.0), 1e-5), holes: Vec::new() };
     let selected = vec![rectangle(0.0), rectangle(1.0), small];
     let merged = merge_regions(&selected);
-    // Reconstruction cannot retain the small loop at its current area threshold,
-    // so the complete original selection must reach extrusion instead.
-    assert_eq!(merged, selected);
+    // Two unit squares unite to area 2; the separate disc has area pi*r^2.
+    // Both reconstructed boundaries must survive, rather than returning the
+    // three unmerged inputs or silently discarding the disc.
+    assert_eq!(merged.len(), 2);
+    assert!((merged[0].area() - 2.0).abs() < 1e-12);
+    assert!((merged[1].area() - PI * 1e-10).abs() < 1e-16);
+}
+
+/// Stand-in joined outlines: overlapping rectangular strokes and an outline
+/// touching their union at one vertex. No font or reporter geometry is needed.
+#[test]
+fn merge_regions_joined_sketch_outlines() {
+    let mut sk = Sketch::new();
+    rect(&mut sk, [v(0.0, 0.0), v(4.0, 0.0), v(4.0, 2.0), v(0.0, 2.0)]);
+    rect(&mut sk, [v(3.0, 0.0), v(5.0, 0.0), v(5.0, 2.0), v(3.0, 2.0)]);
+    rect(&mut sk, [v(5.0, 2.0), v(6.0, 2.0), v(6.0, 3.0), v(5.0, 3.0)]);
+    let profiles = find_profiles(&sk);
+    let selected: Vec<_> = profiles.iter().map(|p| p.region.clone()).collect();
+    let merged = merge_regions(&selected);
+    // Inclusion-exclusion: 4*2 + 2*2 - 1*2 + 1*1 = 11 mm².
+    assert!((merged.iter().map(Region2::area).sum::<f64>() - 11.0).abs() < 1e-10);
+    for region in merged {
+        for boundary in std::iter::once(&region.outer).chain(&region.holes) {
+            for (a, b) in boundary.segs.iter().zip(boundary.segs.iter().cycle().skip(1)) {
+                assert!(a.end().dist(b.start()) < 1e-12);
+            }
+        }
+    }
 }
