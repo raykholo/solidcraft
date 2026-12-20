@@ -849,5 +849,45 @@ fn hole_in_solid_with_reference_mesh() {
     let state = s.model.state();
     let reference = state.body("Reference").unwrap();
     assert!(reference.body.is_mesh());
-    assert_eq!(reference.body.face_count(), 4);
+    // A mesh has one selectable face; the tetrahedron has four source triangles.
+    assert_eq!(reference.body.triangle_mesh().unwrap().1.len(), 4);
+}
+
+/// Zero-area fan triangles add neither boundary area nor volume to the command-built box.
+#[test]
+fn hole_in_solid_with_reference_mesh_degenerate_fan_conversion() {
+    let mut source = Session::default();
+    plate(&mut source);
+    let state = source.model.state();
+    let mesh = state.body("Plate").unwrap().body.mesh(&solidcraft_kernel::MeshTolerance::chord(0.01)).unwrap();
+    let mut positions: Vec<f64> = mesh.positions.iter().flat_map(|p| [p.x, p.y, p.z]).collect();
+    let mut triangles: Vec<u32> = mesh.triangles.iter().flatten().copied().collect();
+    let extra = (positions.len() / 3) as u32;
+    // An exactly collinear fan and a repeated-corner triangle, away from the box.
+    // Their cross products are exactly zero, so discarding them changes no measure.
+    positions.extend([80., 0., 0., 81., 0., 0., 82., 0., 0., 83., 0., 0.]);
+    triangles.extend([extra, extra + 1, extra + 2, extra, extra + 2, extra + 3, 0, 0, 0]);
+    let mut doc = solidcraft_doc::Document::default();
+    doc.add_feature(solidcraft_doc::FeatureKind::MeshImport {
+        file: "command-built-box.stl".into(),
+        meshes: vec![solidcraft_doc::MeshData {
+            name: "Plate".into(), positions: positions.into(), triangles: triangles.into(),
+            color: None, corner_normals: Default::default(), fan_diagonals: Default::default(),
+        }],
+    }, Some("Imported plate")).unwrap();
+    let mut s = crate::session_new(doc);
+    run(&mut s, "mesh.convert", json!({"body": "Plate", "repair": false}));
+    {
+        let state = s.model.state();
+        let body = &state.body("Plate").unwrap().body;
+        assert!(!body.is_mesh());
+        assert!(body.validity().is_empty(), "{:?}", body.validity());
+    }
+    let measured = run(&mut s, "inspect.measure", json!({"bodies": ["Plate"]}));
+    assert!((measured["bodies"][0]["volume_mm3"].as_f64().unwrap() - 24000.).abs() < 1e-3);
+    run(&mut s, "solid.hole", json!({"position": [15, 20, 10], "diameter": 6, "depth": 10, "targets": ["Plate"]}));
+    let measured = run(&mut s, "inspect.measure", json!({"bodies": ["Plate"]}));
+    // Box minus a radius-3 cylinder through the full 10 mm thickness.
+    let expected = 24000. - std::f64::consts::PI * 9. * 10.;
+    assert!((measured["bodies"][0]["volume_mm3"].as_f64().unwrap() - expected).abs() < 1e-3);
 }
