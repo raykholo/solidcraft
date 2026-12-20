@@ -35,19 +35,16 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Build main and head as Pages does
+      - name: Build head (debug profile, enough for screenshots)
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: '1'
+          CARGO_PROFILE_DEV_DEBUG: '0'
         run: |
           set -euo pipefail
-          for version in main head; do
-            git checkout --detach "$(cat "$RUNNER_TEMP/$version-revision")"
-            # Screenshots need no size optimisation; wasm-opt runs out of memory here.
-            sed -i 's/data-wasm-opt="z"/data-wasm-opt="0"/' apps/solidcraft-web/index.html
-            (cd apps/solidcraft-web && trunk build --release --public-url ./)
-            git checkout -- apps/solidcraft-web/index.html
-            mkdir -p "$RUNNER_TEMP/sites/$version"
-            cp -a dist/web/. "$RUNNER_TEMP/sites/$version/"
-            df -h /
-          done
+          (cd apps/solidcraft-web && trunk build --public-url ./)
+          mkdir -p "$RUNNER_TEMP/sites/head"
+          cp -a dist/web/. "$RUNNER_TEMP/sites/head/"
+          df -h /
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -58,9 +55,8 @@ jobs:
           npm init -y
           npm install --save-exact playwright@1.58.2
           npx playwright install --with-deps chromium
-      - name: Serve both builds
+      - name: Serve the head build
         run: |
-          python3 -m http.server 8781 --bind 127.0.0.1 --directory "$RUNNER_TEMP/sites/main" > "$RUNNER_TEMP/main-server.log" 2>&1 &
           python3 -m http.server 8782 --bind 127.0.0.1 --directory "$RUNNER_TEMP/sites/head" > "$RUNNER_TEMP/head-server.log" 2>&1 &
       - name: Capture embeds
         working-directory: ${{ runner.temp }}/capture
@@ -83,27 +79,18 @@ jobs:
             await fs.mkdir(shots, {recursive: true});
             const browser = await chromium.launch({args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']});
             try {
-              // The original synthetic box recipe from xtask/src/web_offline_test.rs SMOKE_TEST.
-              // Export once, then serve identical bytes to both revisions; no reporter files.
-              const seed = await browser.newContext({viewport: {width: 1280, height: 720}, deviceScaleFactor: 1});
-              const maker = await seed.newPage();
-              await maker.goto('http://127.0.0.1:8782/');
-              await ready(maker);
-              const text = await maker.evaluate(async () => {
-                await solidcraft.request('ui.home', {open: false});
-                await solidcraft.execute('solid.box', {length: 30, width: 20, height: 10, body_name: 'Browser smoke box'});
-                return (await solidcraft.request('document.export')).text;
-              });
-              for (const version of ['main', 'head']) await fs.writeFile(`${root}/sites/${version}/part.sc`, text);
-              await seed.close();
-              for (const [version, port, width, height] of [['main',8781,390,844], ['head',8782,390,844], ['head',8782,1280,720]]) {
+              // A small design from the repository's own test fixtures, fetched over HTTPS by both.
+              const design = 'https://raw.githubusercontent.com/tangency-labs/solidcraft/main/crates/engine/src/tests/fixtures/revolve-360-cut.sc';
+              const site = {main: 'https://app.solidcraft.io/', head: 'http://127.0.0.1:8782/'};
+              for (const [version, width, height] of [['main',390,844], ['head',390,844], ['head',1280,720]]) {
+               try {
                 const context = await browser.newContext({viewport: {width,height}, deviceScaleFactor: 1});
                 const page = await context.newPage();
                 page.on('pageerror', error => console.error(version, error));
-                await page.goto(`http://127.0.0.1:${port}/?embed&open=/part.sc`);
+                await page.goto(`${site[version]}?embed&open=${design}`);
                 await ready(page);
                 await page.waitForFunction(async () => {
-                  try { return (await solidcraft.inspect()).bodies.some(b => b.name === 'Browser smoke box'); }
+                  try { return (await solidcraft.inspect()).bodies.length > 0; }
                   catch { return false; }
                 }, null, {timeout: 180000});
                 await settled(page);
@@ -125,6 +112,10 @@ jobs:
                   await page.screenshot({path: `${shots}/head-390-browser-open.png`});
                 }
                 await context.close();
+               } catch (error) {
+                 console.error(version, width, error);
+                 if (version === 'head') throw error;
+               }
               }
             } finally { await browser.close(); }
           })().catch(error => { console.error(error); process.exitCode = 1; });
