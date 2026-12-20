@@ -1334,13 +1334,9 @@ fn simpson(f: impl Fn(f64) -> f64, a: f64, b: f64, n: u32) -> f64 {
 fn a_cylinder_rim_with_a_law_corner_at_closure_builds() {
     let build = |knots: &[f64], radii: &[f64]| {
         let mut k = law_kernel();
-        let mut b = solidcore::primitive::api_primitives::create_cylinder(
-            &mut k,
-            Point3::ZERO,
-            20.0,
-            60.0,
-        )
-        .unwrap();
+        let mut b =
+            solidcore::primitive::api_primitives::create_cylinder(&mut k, Point3::ZERO, 20.0, 60.0)
+                .unwrap();
         let rim = b
             .edges()
             .ids()
@@ -1349,9 +1345,7 @@ fn a_cylinder_rim_with_a_law_corner_at_closure_builds() {
                 let c = edge::curve(&b, e).unwrap().unwrap();
                 let a = c.evaluate_point(&k, ivl.min()).unwrap();
                 let m = c.evaluate_point(&k, ivl.mid()).unwrap();
-                (a.z - 60.0).abs() < 1e-9
-                    && (m.z - 60.0).abs() < 1e-9
-                    && a.distance(m) > 39.0
+                (a.z - 60.0).abs() < 1e-9 && (m.z - 60.0).abs() < 1e-9 && a.distance(m) > 39.0
             })
             .expect("top circular rim");
         let law = spline_law(1, knots, radii, false);
@@ -1368,7 +1362,32 @@ fn a_cylinder_rim_with_a_law_corner_at_closure_builds() {
     };
     let small = build(&[0.0, 0.0, 1.0, 1.0], &[1.0, 1.0]);
     let large = build(&[0.0, 0.0, 1.0, 1.0], &[2.0, 2.0]);
+    // Pappus: the removed meridian region is a square minus a quarter disc,
+    // with area A=(1-pi/4)r^2 and first moment about the cylinder's outside
+    // M=(5/6-pi/4)r^3. Its volume of revolution is 2*pi*(20*A-M).
+    let constant_volume = |r: f64| {
+        use std::f64::consts::{FRAC_PI_4, PI};
+        let area = (1.0 - FRAC_PI_4) * r * r;
+        let moment = (5.0 / 6.0 - FRAC_PI_4) * r * r * r;
+        PI * 20.0 * 20.0 * 60.0 - 2.0 * PI * (20.0 * area - moment)
+    };
+    for (r, measured) in [(1.0, small), (2.0, large)] {
+        assert!((measured - constant_volume(r)).abs() < 0.01);
+    }
+    // Rotating the same periodic law by a quarter turn puts both corners
+    // inside the edge. The cylinder is invariant under that rotation, so this
+    // construction must have the same volume as the original, within the
+    // volume integration accuracy. This is a control, not a changed input
+    // to the regression below.
+    let turned = build(
+        &[0.0, 0.0, 0.25, 0.75, 1.0, 1.0],
+        &[1.5, 2.0, 1.0, 1.5],
+    );
+    eprintln!("quarter-turned law volume: {turned}");
     let variable = build(&[0.0, 0.0, 0.5, 1.0, 1.0], &[1.0, 2.0, 1.0]);
-    assert!(large < variable && variable < small,
-        "constant 2: {large}, variable: {variable}, constant 1: {small}");
+    assert!((variable - turned).abs() < 0.01);
+    assert!(
+        large < variable && variable < small,
+        "constant 2: {large}, variable: {variable}, constant 1: {small}"
+    );
 }
