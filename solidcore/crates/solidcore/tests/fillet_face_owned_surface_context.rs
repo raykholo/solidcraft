@@ -435,16 +435,14 @@ fn sphere_slot_floor_round_ends_on_earlier_wall_rounds() {
 
     let mut k = Kernel::default();
     let sphere = create_sphere(&mut k, Point3::new(0.0, 0.0, 0.0), 50.0).unwrap();
-    let slot = create_box(&mut k, Point3::new(-20.0, -60.0, 22.0), 40.0, 120.0, 40.0)
-        .unwrap();
+    let slot = create_box(&mut k, Point3::new(-20.0, -60.0, 22.0), 40.0, 120.0, 40.0).unwrap();
     let mut body = boolean_difference(&mut k, sphere, slot).unwrap();
     let pick = |k: &Kernel, body: &Brep, point: Point3| {
         *body
             .edge_list()
             .iter()
             .find(|&&edge| {
-                edge_closest_point(k, body, edge, point)
-                    .is_ok_and(|c| c.closest.distance < 1e-7)
+                edge_closest_point(k, body, edge, point).is_ok_and(|c| c.closest.distance < 1e-7)
             })
             .unwrap_or_else(|| panic!("no edge at {point:?}"))
     };
@@ -462,9 +460,17 @@ fn sphere_slot_floor_round_ends_on_earlier_wall_rounds() {
     fillet_edges(&mut k, &mut body, &walls, 2.0, 1, 1, 1.0)
         .unwrap_or_else(|e| panic!("wall rounds: {e:?}"));
     let floor = pick(&k, &body, Point3::new(0.0, det::sqrt(2016.0), 22.0));
-    fillet_edges(&mut k, &mut body, &[floor], 2.0, 1, 1, 1.0)
-        .unwrap_or_else(|e| panic!("floor round ending on wall rounds: {e:?}"));
-    let check = check_brep(&mut k, &mut body, CheckLevel::Level2).unwrap();
-    let failures: Vec<_> = check.failures().collect();
-    assert!(failures.is_empty(), "{failures:?}");
+    let mut failures = Vec::new();
+    for radius in [2.0, 0.5] {
+        let mut rounded = body.clone();
+        match fillet_edges(&mut k, &mut rounded, &[floor], radius, 1, 1, 1.0) {
+            Ok(()) => {
+                let check = check_brep(&mut k, &mut rounded, CheckLevel::Level2).unwrap();
+                let errors: Vec<_> = check.failures().collect();
+                assert!(errors.is_empty(), "radius {radius}: {errors:?}");
+            }
+            Err(error) => failures.push(format!("radius {radius}: {error:?}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

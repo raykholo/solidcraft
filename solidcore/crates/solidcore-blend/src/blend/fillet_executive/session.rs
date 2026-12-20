@@ -10202,6 +10202,9 @@ impl SessionObjects<'_> {
         match (made, cusp) {
             (Err(e), _) if e.is_unported_or_cancelled() => Err(e),
             (Err(cause), Some((vertex, location, edge))) => {
+                // Temporary diagnostic for the construction gate: the public refusal
+                // below replaces this error, so retain the failing stage in its log.
+                eprintln!("cusp corner {id:?} at {location:?}: {cause:#?}");
                 executive.error.note_vertex_error(
                     vertex
                         .map(|v| FilletObject::Topology(FilletBody::Target, EntityRef::Vertex(v))),
