@@ -734,3 +734,38 @@ fn a_half_nose_lofted_along_rails_joins_its_mirror_image_on_x_0() {
         assert!((whole.bbox.min.x + whole.bbox.max.x).abs() <= 1e-6, "rails {rails}: {:?}", whole.bbox);
     }
 }
+
+/// Diagnostic for periodic sections with an oppositely oriented final sketch plane.
+/// Four equally spaced fit points give quarter cubics with handles r/2. Green's
+/// integral of one quarter is 61*r^2/80, hence the straight prism's volume is
+/// (61/20)*r^2*h = 6100 mm^3 for r=10 and h=20. No attachment coordinates are used.
+#[test]
+fn periodic_sections_on_opposite_planes_with_straight_rails_close() {
+    let mut s = crate::session();
+    for (name, z, sign) in [("Foot", 0, 1), ("Middle", 10, 1), ("Head", 20, -1)] {
+        run(&mut s, "sketch.create", json!({"name": name, "plane": {
+            "origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, sign, 0]
+        }}));
+        run(&mut s, "sketch.spline.fit_point", json!({
+            "points": [[0, 10], [-10, 0], [0, -10], [10, 0]], "periodic": true
+        }));
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    run(&mut s, "sketch.create", json!({"name": "Guides", "plane": {
+        "origin": [0, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]
+    }}));
+    run(&mut s, "sketch.line", json!({"points": [[10, 0], [10, 20]], "ids": ["upper"]}));
+    run(&mut s, "sketch.line", json!({"points": [[-10, 0], [-10, 20]], "ids": ["lower"]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.loft", json!({
+        "sections": [{"sketch": "Foot"}, {"sketch": "Middle"}, {"sketch": "Head"}],
+        "rails": [{"sketch": "Guides", "curves": ["upper"]}, {"sketch": "Guides", "curves": ["lower"]}],
+        "operation": "new", "body_name": "Prism"
+    }));
+    let world = s.world_state().unwrap();
+    assert_eq!(
+        solidcraft_kernel::failing_check(&world.body("Prism").unwrap().body).unwrap(),
+        solidcraft_kernel::Checked::Passed
+    );
+    assert!((measure(&s, "Prism").volume - 6100.0).abs() < 1e-5);
+}
