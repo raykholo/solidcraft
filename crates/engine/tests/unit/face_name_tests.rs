@@ -1289,3 +1289,38 @@ fn a_faces_centroid_is_of_its_exact_area() {
     s.execute("solid.move", &json!({"bodies": ["Plate"], "translate": [200, 0, 0]})).unwrap();
     check(&mut s, 200.0);
 }
+
+/// A bevel on the intersection of two extruded side faces keeps its identity on a cold
+/// rebuild. Removing the owner is different from changing a piece qualifier: there is
+/// then no exact edge to recover, even if a later feature occupies the same space.
+#[test]
+fn chamfer_side_edge_rebuilds_but_cannot_retarget_a_missing_source() {
+    let mut s = crate::session();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Outline"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch": "Outline", "distance": 8, "name": "Prism", "body_name": "Prism"}));
+    run(&mut s, "solid.chamfer", json!({"edges": [[20, 0, 4]], "distance": 1, "name": "Bevel"}));
+    let source = s.doc.find_feature("Prism").unwrap().id;
+    let bevel = s.doc.find_feature("Bevel").unwrap().id;
+    let names = s.doc.find_feature("Bevel").unwrap().edge_names.clone();
+    assert!(names.iter().all(|name| name.contains(&format!("F{source}:side:"))), "{names:?}");
+
+    let mut reopened = crate::session_new(solidcraft_doc::format::read(&s.doc.to_json()).unwrap());
+    assert_eq!(reopened.model.result(bevel).unwrap().error, None);
+    assert_eq!(reopened.doc.find_feature("Bevel").unwrap().edge_names, names);
+    let measured = run(&mut reopened, "inspect.measure", json!({"bodies": ["Prism"]}));
+    assert_eq!(measured["bodies"][0]["closed"], true, "{measured}");
+    // A 20 x 10 x 8 prism minus the right triangular bevel of legs 1 and length 8:
+    // 20*10*8 - (1*1/2)*8 = 1596 mm³, independently of edge naming or tessellation.
+    assert!((volume(&mut reopened, "Prism") - 1596.0).abs() < 1e-6);
+
+    // Simulate an old saved document with an orphaned blend. Normal deletion may remove
+    // dependants too; retaining the blend here deliberately exercises the loader's case.
+    s.doc.features.retain(|feature| feature.id != source);
+    let orphaned = crate::session_new(solidcraft_doc::format::read(&s.doc.to_json()).unwrap());
+    let result = orphaned.model.result(bevel).unwrap();
+    let error = result.error.as_deref().unwrap_or_default();
+    assert!(error.contains("reselect it"), "the refusal must name the repair: {error}");
+    assert!(names.iter().any(|name| error.contains(name)), "the refusal must identify the lost edge: {error}");
+}
