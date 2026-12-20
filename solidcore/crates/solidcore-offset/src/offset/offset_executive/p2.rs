@@ -5502,7 +5502,11 @@ pub(crate) fn stitch_merged_offset(
     let mut callback = DefaultStitchCallback::new();
     let mut one_pass = Stitch::new(&mut callback, result.tolerance(), true, false);
     one_pass.fast_edge_compare = true;
-    one_pass.split_edges_with_vertices = false;
+    // A round ending at a corner can leave its offset endpoint on the interior
+    // of a neighbouring sheet's rim. Comparing whole edges cannot join that
+    // T-junction: first split the rim at the endpoint, then stitch the matching
+    // pieces. This uses the body's existing tolerance, just like edge matching.
+    one_pass.split_edges_with_vertices = true;
     one_pass.making_manifold_solid = true;
     one_pass.do_stitching(kernel, result, None, None, MinGapRequest::default())?;
     if !to_be_solid || brep_is_closed_manifold(result)? {

@@ -1,0 +1,1 @@
+offset: split merged rim edges at coincident offset endpoints before stitching

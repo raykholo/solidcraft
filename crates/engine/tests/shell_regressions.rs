@@ -712,6 +712,12 @@ fn a_shell_over_a_cavity_saved_by_0_64_0_says_it_came_out_differently() {
 /// build, so an isolated refusal at 2.5 mm is not a geometric wall limit.
 #[test]
 fn shell_drafted_l_with_bottom_round_at_inner_corner() {
+    // Reported exact-body measures at the two surrounding successful walls.
+    // For the two missing measures use linear interpolation over 0.011 mm.
+    // The neighbouring table intervals give a slope change of about
+    // 380 mm³/mm², so the quadratic interpolation error over this interval
+    // is about 380 * 0.011² / 8 = 0.00575 mm³; allow 0.01 mm³,
+    // including the table's four-decimal rounding.
     for thickness in [2.49, 2.499, 2.5, 2.501] {
         let mut s = crate::session();
         run(&mut s, "sketch.create", json!({"plane": "XY", "name": "S"}));
@@ -721,5 +727,9 @@ fn shell_drafted_l_with_bottom_round_at_inner_corner() {
         run(&mut s, "solid.fillet", json!({"edges": [[28, 17, 0]], "radius": 3}));
         run(&mut s, "solid.shell", json!({"faces": [[8.5, 8.5, 12]], "thickness": thickness, "body": "Part"}));
         sound(&s);
+        let fraction = (thickness - 2.49) / (2.501 - 2.49);
+        let expected = 6142.6914 + fraction * (6164.7665 - 6142.6914);
+        let measured = volume(&s);
+        assert!((measured - expected).abs() < 0.01, "wall {thickness}: volume {measured}, interpolated report {expected}");
     }
 }
