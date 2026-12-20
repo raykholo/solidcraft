@@ -3596,36 +3596,85 @@ fn parallel_planes_keep_twice_tolerance_slab() {
         (60.0, 40.0, 25.0, 100000.0, -200000.0, 50000.0),
         (60000.0, 40000.0, 25000.0, 0.0, 0.0, 0.0),
     ] {
-        let mut k = Kernel {
-            fixes: solidcraft_fixes::solidcraft_fixes(),
-            ..Kernel::default()
-        };
-        let block = api::create_box(&mut k, Point3::new(x, y, z), a, b, c).unwrap();
-        let tool = api::create_box(
-            &mut k,
-            Point3::new(x - a, y - b, z + c - 0.00002),
-            3.0 * a,
-            3.0 * b,
-            3.0 * c,
-        )
-        .unwrap();
-        let mut slab = match boolean_intersection(&mut k, block, tool) {
-            Ok(slab) => slab,
-            Err(error) => {
-                failures.push(format!("{a} x {b} x {c} at {x},{y},{z}: {error}"));
-                continue;
+        // Split Body keeps the intersections with the two half-space boxes.
+        // Their volumes are ab*eps and ab*(c-eps), summing to abc.
+        // The assembly overlap has the same area ab and thickness eps, even
+        // after a rigid placement: the given axes are orthogonal unit vectors.
+        for construction in ["upper", "lower", "assembly", "turned assembly"] {
+            let placement_origin = Point3::new(x, y, z);
+            let (x, y, z) = if construction == "turned assembly" {
+                (0.0, 0.0, 0.0)
+            } else {
+                (x, y, z)
+            };
+            let mut k = Kernel {
+                fixes: solidcraft_fixes::solidcraft_fixes(),
+                ..Kernel::default()
+            };
+            let mut block = api::create_box(&mut k, Point3::new(x, y, z), a, b, c).unwrap();
+            let (corner, length, width, height, thickness) = match construction {
+                "lower" => (
+                    Point3::new(x - a, y - b, z - 3.0 * c),
+                    3.0 * a,
+                    3.0 * b,
+                    4.0 * c - 0.00002,
+                    c - 0.00002,
+                ),
+                "assembly" | "turned assembly" => {
+                    (Point3::new(x, y, z + c - 0.00002), a, b, c, 0.00002)
+                }
+                _ => (
+                    Point3::new(x - a, y - b, z + c - 0.00002),
+                    3.0 * a,
+                    3.0 * b,
+                    3.0 * c,
+                    0.00002,
+                ),
+            };
+            let mut tool = api::create_box(&mut k, corner, length, width, height).unwrap();
+            if construction == "turned assembly" {
+                let place = Axis2Placement::new(
+                    placement_origin,
+                    Vec3::new(0.768, -0.576, 0.28),
+                    Vec3::new(0.6, 0.8, 0.0),
+                );
+                for body in [&mut block, &mut tool] {
+                    solidcore::topology::brep::p5::transform(&mut k, body, &place, None, false)
+                        .unwrap();
+                }
             }
-        };
-        let want = a * b * 0.00002;
-        let volume = volume_of(&k, &mut slab);
-        // Far-coordinate subtraction rounds the represented thickness by up to
-        // one ulp of z+c (7.3e-12 here); 1e-5 relative also covers integration.
-        if !volume.is_finite() || (volume - want).abs() > want * 1e-5 {
-            failures.push(format!("{a} at {x},{y},{z}: volume {volume}, expected {want}"));
-        }
-        let check = check_brep(&mut k, &mut slab, CheckLevel::Level2).unwrap();
-        if !check.is_valid() {
-            failures.push(format!("{a} at {x},{y},{z}: {:?}", check.lines()));
+            let label = format!("{construction}: {a} x {b} x {c} at {placement_origin:?}");
+            let mut slab = match boolean_intersection(&mut k, block, tool) {
+                Ok(slab) => slab,
+                Err(error) => {
+                    failures.push(format!("{label}: {error}"));
+                    continue;
+                }
+            };
+            let want = a * b * thickness;
+            let volume = volume_of(&k, &mut slab);
+            // Far-coordinate subtraction rounds the represented thickness by up to
+            // one ulp of z+c (7.3e-12 here); 1e-5 relative also covers integration.
+            if !volume.is_finite() || (volume - want).abs() > want * 1e-5 {
+                failures.push(format!("{label}: volume {volume}, expected {want}"));
+            }
+            if !solidcore::topology::brep::p2::is_closed_manifold(&slab).unwrap() {
+                failures.push(format!("{label}: not a closed manifold"));
+            }
+            let check = check_brep(&mut k, &mut slab, CheckLevel::Level2).unwrap();
+            if !check.is_valid() {
+                failures.push(format!("{label}: {:?}", check.lines()));
+            }
+            // Diagnostics distinguish a selection that discarded the slab from
+            // an imprint that joined its two boundary levels or grew its corners.
+            let vertices = solidcore::topology::brep::p1::vertices(&slab, None).unwrap();
+            for v in vertices {
+                let vertex = slab.vertex(v).unwrap();
+                eprintln!(
+                    "{label}: vertex {:?}, tolerance {}",
+                    vertex.point, vertex.tolerance
+                );
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
