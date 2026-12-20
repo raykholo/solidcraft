@@ -8,7 +8,7 @@ jobs:
   shots:
     if: github.repository == 'raykholo/solidcraft'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       CARGO_PROFILE_RELEASE_DEBUG: '0'
       CARGO_PROFILE_WEB_RELEASE_DEBUG: '0'
@@ -35,16 +35,18 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Build head (debug profile, enough for screenshots)
+      - name: Build head (release as Pages does, without wasm-opt)
         env:
-          CARGO_PROFILE_DEV_OPT_LEVEL: '1'
-          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_BUILD_JOBS: '2'
         run: |
           set -euo pipefail
-          (cd apps/solidcraft-web && trunk build --public-url ./)
+          # Screenshots need no size optimisation; wasm-opt ran out of memory here.
+          sed -i 's/data-wasm-opt="z"/data-wasm-opt="0"/' apps/solidcraft-web/index.html
+          (cd apps/solidcraft-web && trunk build --release --public-url ./)
+          git checkout -- apps/solidcraft-web/index.html
           mkdir -p "$RUNNER_TEMP/sites/head"
           cp -a dist/web/. "$RUNNER_TEMP/sites/head/"
-          df -h /
+          df -h /; free -h
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
