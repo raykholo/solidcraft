@@ -77,7 +77,10 @@ fn shallow_band_torus_plane_difference() {
         // Integrating the circular segment revolved about Z gives the issue's
         // 3840 pi² minus 60 pi times the segment area of the tube disc.
         let measured = volume(&cut);
-        assert!((measured - 37899.28081026554).abs() < 1e-5, "{centre:?}: {measured}");
+        assert!(
+            (measured - 37899.28081026554).abs() < 1e-5,
+            "{centre:?}: {measured}"
+        );
     }
 }
 
@@ -95,6 +98,104 @@ fn shallow_band_cone_insphere_difference() {
     // gives the closed-form integral, 30460882333016.6022087915.
     let measured = volume(&cut);
     assert!((measured - 30460882333016.6).abs() < 1e4, "{measured}");
+}
+
+#[test]
+fn shallow_band_crossing_holes() {
+    all_fixes();
+    let block = make_box([0.0; 3], [60000.0, 40000.0, 25000.0]).unwrap();
+    let vertical = solidcore_ops::make_cylinder([20000.0, 20000.0, 0.0], 5000.0, 25000.0)
+        .unwrap();
+    let horizontal = solidcore_ops::make_cylinder([0.0; 3], 5000.0, 40000.0).unwrap();
+    horizontal
+        .transform(&[
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [29999.99998, 0.0, 12500.0, 1.0],
+        ])
+        .unwrap();
+    let cut = boolean(block, vertical, BooleanOp::Subtract).unwrap().unwrap();
+    let cut = boolean(cut, horizontal, BooleanOp::Subtract).unwrap().unwrap();
+    assert_eq!(cut.solid_count().unwrap(), 1);
+    assert!(cut.is_manifold_solid().unwrap());
+    // Subtract pi r² times the two through-lengths from the block, then add
+    // their overlap. With penetration g, the overlap is enclosed by a box of
+    // width g and other sides 2 sqrt(2rg), so 0 <= overlap <= 8 r g².
+    // This is below 0.000016 mm³; 1e4 mm³ allows relative integration error
+    // below 2e-10 on the approximately 5.5e13 mm³ remaining body.
+    let lower = 60000.0 * 40000.0 * 25000.0 - PI * 5000.0_f64.powi(2) * 65000.0;
+    let upper = lower + 8.0 * 5000.0 * 0.00002_f64.powi(2);
+    let measured = volume(&cut);
+    assert!(measured >= lower - 1e4 && measured <= upper + 1e4, "{measured}");
+}
+
+/// Parallel overlapping holes: inclusion/exclusion needs only adjacent lenses;
+/// all non-adjacent discs are disjoint for these spacings.
+#[test]
+fn shallow_band_parallel_holes() {
+    all_fixes();
+    for scale in [1.0, 0.01] {
+        let r: f64 = 4.0 * scale;
+        let spacing = 2.0 * r - 0.00002;
+        let height = 10.0 * scale;
+        let base = [100000.0, -200000.0, 50000.0];
+        let mut plate = make_box(base, [120.0 * scale, 40.0 * scale, height]).unwrap();
+        for i in 0..5 {
+            let hole = solidcore_ops::make_cylinder(
+                [
+                    base[0] + 44.00004 * scale + f64::from(i) * spacing,
+                    base[1] + 20.0 * scale,
+                    base[2],
+                ],
+                r,
+                height,
+            )
+            .unwrap();
+            plate = boolean(plate, hole, BooleanOp::Subtract).unwrap().unwrap();
+        }
+        // Lens area = two circular sectors minus their triangles:
+        // L = 2 r² acos(d/(2r)) - d sqrt(r²-d²/4).
+        // Five holes share four lenses, hence V = box - h(5 pi r² - 4L).
+        let lens = 2.0 * r * r * (spacing / (2.0 * r)).acos()
+            - spacing * (r * r - spacing * spacing / 4.0).sqrt();
+        let expected = 48000.0 * scale.powi(3) - height * (5.0 * PI * r * r - 4.0 * lens);
+        assert_eq!(plate.solid_count().unwrap(), 1);
+        assert!(plate.is_manifold_solid().unwrap());
+        assert!(near(volume(&plate), expected), "scale {scale}");
+    }
+}
+
+#[test]
+fn shallow_band_ring_holes() {
+    all_fixes();
+    let base = [100000.0, -200000.0, 50000.0];
+    let r: f64 = 0.05;
+    let spacing: f64 = 0.09998;
+    let height = 0.1;
+    let mut plate = solidcore_ops::make_cylinder(base, 0.4, height).unwrap();
+    for i in 0..6 {
+        let angle = f64::from(i) * TAU / 6.0;
+        let hole = solidcore_ops::make_cylinder(
+            [
+                base[0] + spacing * angle.cos(),
+                base[1] + spacing * angle.sin(),
+                base[2],
+            ],
+            r,
+            height,
+        )
+        .unwrap();
+        plate = boolean(plate, hole, BooleanOp::Subtract).unwrap().unwrap();
+    }
+    // Adjacent vertices of a regular hexagon have distance equal to its radius.
+    // Six pairwise lenses, no triple overlaps: V = h(pi R² - 6 pi r² + 6L).
+    let lens = 2.0 * r * r * (spacing / (2.0 * r)).acos()
+        - spacing * (r * r - spacing * spacing / 4.0).sqrt();
+    let expected = height * (PI * 0.4_f64.powi(2) - 6.0 * PI * r * r + 6.0 * lens);
+    assert_eq!(plate.solid_count().unwrap(), 2);
+    assert!(plate.is_manifold_solid().unwrap());
+    assert!(near(volume(&plate), expected));
 }
 
 /// A coarse operand can carry a wide tolerance on an edge well away from the join.
