@@ -1170,8 +1170,8 @@ impl SolveApp {
         answers: Option<Arc<ReadAnswers>>,
         run: impl FnOnce(&mut SolveApp) -> R,
     ) -> R {
-        // Keep the complete worker model: cached feature results alone still require
-        // replaying the timeline on the window during adoption.
+        // Offer every worker result even if the bounded cache has evicted it.
+        // Adoption visits the timeline but reuses its geometry instead of rebuilding it.
         if let Ok(mut model) = evaluated.lock()
             && let Some(model) = model.take()
         {

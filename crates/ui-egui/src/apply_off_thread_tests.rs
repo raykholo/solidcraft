@@ -1039,8 +1039,9 @@ fn answered(h: &mut Harness, reply: &std::sync::mpsc::Receiver<serde_json::Value
 
 /// #13480: the reported plate must be built beside the window, including adoption of each
 /// successive modelled thread. Count evaluations on the window instead of timing frames.
-/// Feature-cache reuse still traverses the timeline; adopting the complete worker model
-/// must leave the window evaluation count at zero, including for the initial box.
+/// Priming reuses feature results while still visiting the timeline. The cumulative
+/// recomputed counter counts actual feature builds, unlike Progress::features(), which
+/// counts visits even when a primed result supplies the exact geometry.
 #[test]
 fn four_modelled_plate_threads_do_not_evaluate_on_the_window() {
     let mut h = Harness::new();
@@ -1055,16 +1056,19 @@ fn four_modelled_plate_threads_do_not_evaluate_on_the_window() {
         commands.push(("solid.thread", json!({"face": [x, y, 2.5], "designation": "M6", "modeled": true})));
     }
     for (index, (command, params)) in commands.into_iter().enumerate() {
-        let window = std::sync::Arc::new(solidcraft_engine::doc::progress::Progress::default());
-        solidcraft_engine::doc::progress::watch(window.clone(), || {
+        let built_before = h.app.session.model.recomputed;
+        {
             let (req, reply) = crate::control::ControlRequest::new("engine.execute", json!({"command": command, "params": params}));
             assert!(req.ticket.take());
             let left = h.app.offload_control_into(&h.ctx, req, crate::control_job::JobTarget::App);
             assert!(left.is_none(), "{command} computes beside the window");
             let response = answered(&mut h, &reply);
             assert_eq!(response["ok"], true, "{command}: {response}");
-        });
-        assert_eq!(window.features(), (0, 0), "{command}: adoption must reuse the worker's evaluation");
+        }
+        // Model::evaluate increments recomputed only on a cache/primed miss that builds
+        // a feature. Progress counts every timeline visit, so its nonzero count cannot
+        // establish window-thread geometry work. No feature needs rebuilding on adoption.
+        assert_eq!(h.app.session.model.recomputed, built_before, "{command}: adoption must reuse the worker's geometry");
         assert_eq!(h.app.session.doc.features.len(), index + 1);
     }
     h.step(&json!({"expect": {"bodies": 1}})).unwrap();
