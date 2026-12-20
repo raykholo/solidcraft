@@ -3148,6 +3148,37 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
                 let [first, second] = fixed;
                 let [opposite_first, opposite_second] = faces;
                 for (fixed, opposite) in [(first, opposite_second), (second, opposite_first)] {
+                    // A line/plane crossing is fixed by its analytic definitions.
+                    // Overlapping capture regions cannot put that point on a different
+                    // plane which is certified outside its local tolerance band (#29806).
+                    if fixed.are_parameters_set()
+                        && fixed.point_class() == PointClassType::Edge
+                        && [first, second, opposite_first, opposite_second]
+                            .iter()
+                            .all(|pc| super::p2::exactly_placed(geometry, pc.object()))
+                    {
+                        if let Some(face) = opposite.face().or_else(|| opposite.face_object()) {
+                            if let (Some(surface), Some(zone), Some(source_zone)) = (
+                                geometry
+                                    .face_surface(face)
+                                    .flatten()
+                                    .and_then(|s| geometry.surface(s)),
+                                geometry.topology_tolerance(face),
+                                fixed.object().and_then(|o| geometry.topology_tolerance(o)),
+                            ) {
+                                if let Some(support @ AnalyticSupport::Plane { .. }) =
+                                    AnalyticSupport::of(surface)
+                                {
+                                    let point = fixed.find_obj_point_3d(k, geometry)?;
+                                    if crate::curve::contact::NativeSupport::point(point)
+                                        .outside_surface(k, source_zone, &support, zone)
+                                    {
+                                        return Ok(true);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let Some(vertex) = fixed.vertex_object() else {
                         continue;
                     };
