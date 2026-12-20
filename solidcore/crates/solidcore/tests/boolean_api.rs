@@ -3589,6 +3589,7 @@ fn a_bore_recut_coaxially_at_its_own_radius_keeps_the_block() {
 /// Keep the small shared square distinct even when the cubes are large or far away.
 #[test]
 fn cubes_with_a_narrow_edge_overlap_join_at_different_scales_and_origins() {
+    let mut failures = Vec::new();
     for side in [0.2, 20.0, 20000.0] {
         for overlap in [0.00002, 0.000025, 0.00003, 0.0001, 0.001] {
             for origin in [
@@ -3603,9 +3604,22 @@ fn cubes_with_a_narrow_edge_overlap_join_at_different_scales_and_origins() {
                     origin.z,
                 );
                 let b = api::create_box(&mut k, corner, side, side, side).unwrap();
-                let joined = boolean_union(&mut k, a, b).unwrap_or_else(|e| {
-                    panic!("side={side}, overlap={overlap}, origin={origin:?}: {e}")
-                });
+                // Report every construction: stopping at the first refusal hides whether
+                // scale and translation produce the same failure or different ones.
+                eprintln!(
+                    "side={side}, overlap={overlap}, origin={origin:?}, tolerances={:?}",
+                    k.tolerances
+                );
+                let joined = match boolean_union(&mut k, a, b) {
+                    Ok(joined) => joined,
+                    Err(e) => {
+                        let failure =
+                            format!("side={side}, overlap={overlap}, origin={origin:?}: {e}");
+                        eprintln!("{failure}");
+                        failures.push(failure);
+                        continue;
+                    }
+                };
                 assert!(solidcore::topology::brep::p2::is_manifold_solid(&joined).unwrap());
                 let want = 2.0 * side * side * side - overlap * overlap * side;
                 // The existing analytic-volume checks use the integrator's relative
@@ -3614,4 +3628,5 @@ fn cubes_with_a_narrow_edge_overlap_join_at_different_scales_and_origins() {
             }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
