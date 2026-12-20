@@ -390,3 +390,49 @@ fn a_blend_of_an_input_its_caller_checked_builds_the_same_without_checking_it() 
     );
     assert_eq!(taken, made, "the same result");
 }
+
+/// Diagnose the public command repro below the adapter's unsized NoRoom mapping.
+#[test]
+fn variable_fillet_over_a_nearby_hole_reports_its_construction_stage() {
+    crate::session::set_fixes(crate::test_corpus::solidcraft_fixes::solidcraft_fix_names())
+        .unwrap();
+    let stock = crate::make_box([-30.0, -20.0, 0.0], [60.0, 40.0, 25.0]).unwrap();
+    let drill = crate::make_cylinder([-26.0, 0.0, 15.0], 2.0, 10.0).unwrap();
+    let body = crate::boolean::boolean(stock, drill, crate::BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    with_body("nearby_hole_diagnostic", &body, |k, b| {
+        let point = Vec3::new(-30.0, 0.0, 25.0);
+        let mut closest = None;
+        for &edge in b.edge_list() {
+            let distance = solidcore::query::api_queries::edge_closest_point(k, b, edge, point)?
+                .closest
+                .distance;
+            if closest.is_none_or(|(_, best)| distance < best) {
+                closest = Some((edge, distance));
+            }
+        }
+        let (edge, distance) = closest.unwrap();
+        assert!(distance < 1e-8);
+        let law = FilletLaw::of_radii(
+            1,
+            &[0.0, 0.0, 0.5, 1.0, 1.0],
+            &[1.5, 3.0, 1.5],
+            false,
+        )?;
+        let mut session = FilletSession::new(k, b)?;
+        prepare(k, &mut session, &[edge], Section::Variable(1.5), vec![law])?;
+        let corner = session.create_corners(k, None);
+        eprintln!("corners: {corner:?}; info: {:?}", session.error_info());
+        corner?;
+        let result = session.do_filleting(k, None);
+        eprintln!(
+            "filleting: {result:?}; info: {:?}; fit: {:?}",
+            session.error_info(),
+            session.fit_size()
+        );
+        // This is a construction attempt, not an accepted refusal baseline.
+        result
+    })
+    .unwrap();
+}
