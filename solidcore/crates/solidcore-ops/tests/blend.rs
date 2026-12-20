@@ -27637,8 +27637,13 @@ fn a_cones_top_rim_builds_with_a_small_variable_round() {
     )
     .unwrap();
     assert!(body.check(CheckLevel::All).unwrap().is_valid());
-    // A convex round removes material and cannot consume the entire cone.
+    assert_eq!(body.solid_count().unwrap(), 1);
+    // The unrounded frustum has V = pi*h*(R² + R*r + r²)/3.
+    // A radius at most 0.28 cannot reach the section 1 mm below the rim:
+    // its meridian setback is r*cot(atan(50/15)/2) < 0.38 mm.
+    // Hence the lower 49 mm frustum (top radius 10.3) remains intact.
     let original = PI * 50.0 / 3.0 * (25.0 * 25.0 + 25.0 * 10.0 + 10.0 * 10.0);
     let rounded = volume(&body);
-    assert!(rounded > 0.0 && rounded < original, "{rounded}");
+    let lower = PI * 49.0 / 3.0 * (25.0 * 25.0 + 25.0 * 10.3 + 10.3 * 10.3);
+    assert!(rounded > lower && rounded < original, "{rounded}");
 }
