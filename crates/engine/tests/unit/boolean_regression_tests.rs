@@ -5200,14 +5200,26 @@ fn a_band_cut_by_a_cylinder_with_a_full_depth_chamfered_round_pocket_builds() {
     assert!((band_wide + sleeve_wide - cylinder).abs() < 1e-6 * cylinder, "band_wide {band_wide} + sleeve_wide {sleeve_wide} vs cylinder {cylinder}");
     assert!((band_wide - band).abs() < 1e-6, "band_wide {band_wide} vs touching band {band}");
 
+    // Diagnose the asymmetric cut independently of the tangent lower rim. Each
+    // construction uses the same public stand-in as the regression above. Catch
+    // test assertions so one refused cut does not hide the other constructions.
+    // No failed construction is accepted: the original regression below still
+    // requires the clipped cut to produce a closed body and the volume enclosure.
+    for (lo, hi) in [(14.5, 15.35), (14.64, 15.3), (14.65, 15.36)] {
+        let result = std::panic::catch_unwind(|| run_round_pocket(lo, hi, DEPTH));
+        match result {
+            Ok((measure, tool_volume)) => eprintln!(
+                "round-pocket diagnostic z=[{lo}, {hi}]: volume={} bbox={:?} faces={} kept tool volume={tool_volume}",
+                measure.volume, measure.bbox, measure.faces
+            ),
+            Err(_) => eprintln!("round-pocket diagnostic z=[{lo}, {hi}]: construction refused (assertion above)"),
+        }
+    }
+
     // Keep the lower end tangent and clip the upper 0.01 mm of the pocket.
     // This asymmetric case was still reported to fail after the tangent case built.
     let (m_clipped, sleeve_clipped) = run_round_pocket(14.64, 15.35, DEPTH);
-    assert!(
-        m_clipped.bbox.max.z <= 15.35 + 1e-3,
-        "clipped Band extends past its flat end: {:?}",
-        m_clipped.bbox
-    );
+    assert!(m_clipped.bbox.max.z <= 15.35 + 1e-3, "clipped Band extends past its flat end: {:?}", m_clipped.bbox);
     assert!((sleeve_clipped - sleeve).abs() < 1e-6, "keeping the tool must preserve Sleeve");
     // The missing circular cap fits inside a rectangle of width 2*RADIUS and
     // height 0.01. Its radial depth is at most DEPTH, so that box bounds the
