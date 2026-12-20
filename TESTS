@@ -1,0 +1,4 @@
+solidcraft-kernel-solidcore corner_g2
+solidcraft-kernel-solidcore blend_corner::tests::issue2422
+solidcraft-engine fillet_fit_taper_closes_to_a_point
+solidcraft-engine reopening_import_reuses_only
