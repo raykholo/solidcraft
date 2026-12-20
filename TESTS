@@ -1,0 +1,6 @@
+solidcraft-kernel-solidcore corner
+solidcraft-engine fillet_fit_taper_closes_to_a_point
+solidcraft-engine reopening_import_reuses_only
+solidcraft-engine crossed_hollow_twisted_vanes_join
+solidcraft-engine midsurface
+solidcraft-doc midsurface
