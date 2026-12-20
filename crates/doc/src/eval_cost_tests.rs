@@ -18970,18 +18970,18 @@ fn a_default_modelled_thread_builds_as_its_half_turn_flanks_do() {
 /// joint path without relying on elapsed time, and compare the resulting solid.
 #[test]
 fn circular_hole_chamfer_replay_work_and_result() {
-    for count in [8usize, 17] {
+    for (count, radius) in [(8usize, 20.0), (17, 20.0), (17, 40.0)] {
         let run = |together: bool, min: usize| {
             let mut doc = Document::new("Circular holes");
             block(&mut doc, "Plate", Vec3::ZERO, [100.0, 100.0, 10.0]);
             let hole: FeatureKind = serde_json::from_value(serde_json::json!({
-                "type": "hole", "position": [70, 50, 10], "direction": [0, 0, -1],
+                "type": "hole", "position": [50.0 + radius, 50, 10], "direction": [0, 0, -1],
                 "diameter": "6", "depth": "10"
             }))
             .unwrap();
             let hole = doc.add_feature(hole, Some("Hole")).unwrap();
             let chamfer: FeatureKind = serde_json::from_value(serde_json::json!({
-                "type": "chamfer", "edges": [[73, 50, 10], [73, 50, 0]], "distance": "1"
+                "type": "chamfer", "edges": [[53.0 + radius, 50, 10], [53.0 + radius, 50, 0]], "distance": "1"
             }))
             .unwrap();
             let chamfer = doc.add_feature(chamfer, Some("Rims")).unwrap();
@@ -19014,6 +19014,10 @@ fn circular_hole_chamfer_replay_work_and_result() {
         };
         let sequential = run(false, usize::MAX);
         let named_sequential = run(true, usize::MAX);
+        let saved_joint = run(false, super::FILLET_COPIES_TOGETHER);
+        assert_eq!(saved_joint.4, sequential.4, "saved positional names survive batching");
+        assert_eq!(saved_joint.0, sequential.0);
+        assert!((saved_joint.1 - sequential.1).abs() <= 1e-9 * sequential.1);
         let joint = run(true, super::FILLET_COPIES_TOGETHER);
         eprintln!("count={count}: legacy={sequential:?}, named sequential={named_sequential:?}, joint={joint:?}");
         assert_eq!(joint.4, named_sequential.4, "edge-derived names survive batching");
@@ -19023,13 +19027,20 @@ fn circular_hole_chamfer_replay_work_and_result() {
         // At seventeen copies the centres are 40*sin(pi/17) < 8 mm apart:
         // neighbouring chamfers overlap, so that independent-hole formula
         // does not apply. Keep that input to diagnose the interaction.
-        if count == 8 {
-            let expected = 100_000.0 - 8.0 * std::f64::consts::PI * (90.0 + 20.0 / 3.0);
+        if count == 8 || radius == 40.0 {
+            let expected = 100_000.0 - count as f64 * std::f64::consts::PI * (90.0 + 20.0 / 3.0);
             assert!((joint.1 - expected).abs() < 0.1, "volume {}, expected {expected}", joint.1);
         }
         assert_eq!(sequential.2, 0);
-        assert_eq!(joint.2, count - 2, "all copies after the first trial share one blend");
-        assert_eq!(joint.3, 0, "no trial blend should be discarded");
+        // The retained radius-20 seventeen-hole diagnostic has overlapping
+        // 4 mm mouths (40*sin(pi/17) < 8), so the batching guard must
+        // fall back. At radius 40 even seventeen mouths are separated:
+        // 80*sin(pi/17) > 8. Both disjoint counts use two blend calls,
+        // with count-2 copies sharing the second call.
+        let disjoint = count == 8 || radius == 40.0;
+        assert_eq!(joint.2, if disjoint { count - 2 } else { 0 });
+        assert_eq!(saved_joint.2, joint.2);
+        assert_eq!(joint.3, usize::from(!disjoint));
         assert_eq!(joint.0, sequential.0);
         assert!((joint.1 - sequential.1).abs() <= 1e-9 * sequential.1);
     }
