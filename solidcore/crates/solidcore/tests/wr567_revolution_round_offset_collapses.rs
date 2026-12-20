@@ -133,6 +133,69 @@ fn shell_round_equal_to_wall_keeps_a_manifold_cavity() {
     }
 }
 
+/// A partial revolution adds an end plane to the collapsed round's neighbours.
+/// At equality its cavity is a circular segment: the diameter plane moves by t,
+/// the cylindrical wall to radius RD-t, and the floor to z=-H+t. The top round
+/// removes half the full disc's Pappus corner; no expected value comes from a run.
+#[test]
+fn shell_half_revolution_round_equal_to_wall() {
+    use solidcore::primitive::api_curves::create_line_segment;
+    use solidcore::sweep::api_brep::create_rotational_sweep;
+
+    let mut k = Kernel::default();
+    let t = 0.4;
+    let points = [
+        Point3::new(0.0, 0.0, -H),
+        Point3::new(RD, 0.0, -H),
+        Point3::new(RD, 0.0, 0.0),
+        Point3::new(0.0, 0.0, 0.0),
+    ];
+    let curves: Vec<_> = (0..4)
+        .map(|i| Curve::from(create_line_segment(points[i], points[(i + 1) % 4]).unwrap()))
+        .collect();
+    let refs: Vec<_> = curves.iter().map(Some).collect();
+    let mut body =
+        create_rotational_sweep(&mut k, &refs, Point3::ZERO, Vec3::Z, 180.0, true).unwrap();
+    body.refresh_cached_topology();
+    let rims: Vec<_> = body
+        .edges()
+        .iter()
+        .filter(|(_, edge)| {
+            let curve = edge.curve.as_ref().unwrap();
+            [edge.interval.min(), edge.interval.mid(), edge.interval.max()]
+                .into_iter()
+                .all(|u| {
+                    let p = curve.evaluate_point(&k, u).unwrap();
+                    p.z.abs() < 1e-9 && (p.x.hypot(p.y) - RD).abs() < 1e-9
+                })
+        })
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(rims.len(), 1);
+    fillet_edges(&mut k, &mut body, &rims, t, 1, 1, 1.0).unwrap();
+    body.refresh_cached_topology();
+    let open = planar_faces_at(&k, &body, 2, -H);
+    assert_eq!(open.len(), 1);
+    let result = shell(&mut k, body, -t, &open);
+    let corner = t * t * (1.0 - PI / 4.0) * PI
+        * (RD - t * (10.0 - 3.0 * PI) / (3.0 * (4.0 - PI)));
+    let ri = RD - t;
+    let segment = ri * ri * det::acos(t / ri) - t * det::sqrt(ri * ri - t * t);
+    let want = PI * RD * RD * H / 2.0 - corner - segment * (H - t);
+    let mut result = result.unwrap();
+    result.refresh_cached_topology();
+    assert!(solidcore::topology::brep::p2::is_manifold_solid(&result).unwrap());
+    let checked = check_brep(&mut k, &mut result, CheckLevel::Level2).unwrap();
+    assert!(checked.is_valid(), "{:?}", checked.lines());
+    assert!(report(
+        &k,
+        "half revolution at round equality",
+        Ok(result),
+        Some(want),
+        1e-6,
+    ));
+}
+
 /// A quarter of the circle r 1.5 about (10, 0, 0) in the XZ plane, as 32 exact rational
 /// quadratic arcs (knots `j / 32`, interior ones double), with the middle control point of
 /// arc 5 (parameters `[5/32, 6/32]`) moved out from the centre by `bulge` of its distance.
