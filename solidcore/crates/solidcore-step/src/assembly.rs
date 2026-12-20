@@ -1017,7 +1017,9 @@ impl<'t> Assembly<'t> {
             return Ok(());
         }
         if !(margin * gap <= MAX_TOLERANCE) {
-            return Err(format!("an edge lies {gap} mm off the face's surface; repair the edge curve or its endpoint vertices to lie on the face before exporting again"));
+            return Err(format!(
+                "an edge lies {gap} mm off the face's surface; repair the edge curve or its endpoint vertices to lie on the face before exporting again"
+            ));
         }
         x.tolerance = margin * gap;
         let (tolerance, ends) = (x.tolerance, x.vertices);

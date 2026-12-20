@@ -12832,8 +12832,12 @@ fn displaced_box_vertex_names_the_face_and_repair() {
     if imported.bodies.len() == 1 && imported.bodies[0].closed {
         assert!((measure(&imported.bodies[0].body).unwrap().volume - 480000.0).abs() < 1e-5);
     } else {
-        assert!(imported.warnings.iter().any(|w| {
-            w.contains("face #") && w.contains("off the face's surface") && w.contains("repair the edge curve or its endpoint vertices")
-        }), "{:?}", imported.warnings);
+        assert!(
+            imported.warnings.iter().any(|w| {
+                w.contains("face #") && w.contains("off the face's surface") && w.contains("repair the edge curve or its endpoint vertices")
+            }),
+            "{:?}",
+            imported.warnings
+        );
     }
 }
