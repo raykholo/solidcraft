@@ -27379,7 +27379,9 @@ fn large_boss_narrow_ring_round_and_chamfer_both_orders() {
         // The issue gives the resulting integral in closed form.
         let expected = 16232500021037499979.0 / 1875000.0 * PI - 94500000000.0 * PI * PI;
         let measured = b.volume(1e-10).unwrap();
-        assert!((measured - expected).abs() <= expected * 1e-10,
-            "rounds_first={rounds_first}: volume={measured}, expected={expected}");
+        assert!(
+            (measured - expected).abs() <= expected * 1e-10,
+            "rounds_first={rounds_first}: volume={measured}, expected={expected}"
+        );
     }
 }
