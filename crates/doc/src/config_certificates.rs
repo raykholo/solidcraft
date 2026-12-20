@@ -521,12 +521,29 @@ impl ExactSketchCurves<'_> {
 
     /// The sketch curves a generated segment is drawn on: [`find_along`](Self::find_along)'s one
     /// curve, else every drawn curve that contains it or runs along and overlaps it (projections
-    /// only where no drawn curve does), in the sketch's order. A segment two coincident curves
+    /// only where no drawn curve does, plus complete coincident projected segments), in the sketch's order. A segment two coincident curves
     /// were drawn over (four squares drawn edge to edge), or one a profile merged from collinear
     /// curves (the outline of several adjacent profiles extruded together), is drawn on all of
     /// them: the set is exact and fixed by the sketch, so its face is named by it (the first its
     /// name, the others aliases) rather than not at all. Empty when it lies on none.
     pub(crate) fn find_all_along(&self, generated: &Seg2) -> Vec<String> {
+        let mut names = self.find_primary_along(generated);
+        // Drawn geometry remains the primary identity. A coincident projection still
+        // names the same complete side, however: old designs may have picked it before
+        // the drawn curve existed (#23046). Require containment both ways so a shorter
+        // projection cannot become a synonym for a longer side.
+        for (id, linked, originals) in &self.segments {
+            if *linked
+                && !names.iter().any(|name| name == id)
+                && originals.iter().any(|original| exact_segment_contains(original, generated) && exact_segment_contains(generated, original))
+            {
+                names.push((*id).to_owned());
+            }
+        }
+        names
+    }
+
+    fn find_primary_along(&self, generated: &Seg2) -> Vec<String> {
         if let Some(id) = self.find_along(generated) {
             return vec![id];
         }
@@ -1185,6 +1202,11 @@ mod tests {
         let mut traced = sketch.clone();
         traced.sketch.add_line(Vec2::ZERO, Vec2::new(10., 0.), None, None, Some("drawn")).unwrap();
         assert_eq!(ExactSketchCurves::new(&traced).find(&edge).as_deref(), Some("drawn"));
+        // Both full segments generate the same wall; the projected name is a synonym.
+        assert_eq!(ExactSketchCurves::new(&traced).find_all_along(&edge), vec!["drawn", "edge"]);
+        let partial = Seg2::Line { a: Vec2::new(2., 0.), b: Vec2::new(8., 0.) };
+        // A projected whole boundary must not alias a shorter generated wall.
+        assert_eq!(ExactSketchCurves::new(&traced).find_all_along(&partial), vec!["drawn"]);
         // Two drawn curves over it, or two projections, stay ambiguous.
         let mut twice = traced.clone();
         twice.sketch.add_line(Vec2::ZERO, Vec2::new(10., 0.), None, None, Some("again")).unwrap();

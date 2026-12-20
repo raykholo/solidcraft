@@ -7740,29 +7740,51 @@ fn offset_curve_from_an_imported_ellipse_rim_lies_its_distance_away() {
 }
 
 
-/// Construction probe for old projected face references: a rectangular extrusion has
-/// four exact side faces, and a saved numbered piece must still find its original side.
+/// A projected rectangle and a coincident drawn side describe the same exact wall.
+/// Its old projected-curve name must survive the preference for the drawn curve.
 #[test]
-fn numbered_rectangular_extrusion_projection_reopens() {
+fn coincident_projected_extrusion_side_reopens() {
     let mut s = Session::default();
-    run(&mut s, "sketch.create", json!({"plane":"XY", "name":"Profile"}));
+    run(&mut s, "sketch.create", json!({"plane":"XY", "name":"Base"}));
     run(&mut s, "sketch.line", json!({"points":[[0,0],[20,0],[20,10],[0,10]],"closed":true}));
     run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":"Base","distance":5,"body_name":"BaseBody"}));
+    let profile = run(&mut s, "sketch.create", json!({"plane":"XY", "name":"Profile"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.project", json!({"refs":[{"body":"BaseBody","face":[10,5,5]}]}));
+    let state = s.model.state();
+    let sk = &state.sketch(profile).unwrap().sketch;
+    let (curve, a, b) = sk
+        .curves
+        .iter()
+        .enumerate()
+        .find_map(|(i, c)| match sk.segs(i).first()? {
+            Seg2::Line { a, b } => Some((c.id.clone(), *a, *b)),
+            _ => None,
+        })
+        .unwrap();
+    run(&mut s, "sketch.line", json!({"points":[[a.x,a.y],[b.x,b.y]]}));
+    run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch":"Profile","distance":5,"body_name":"Source"}));
-    let sketch = run(&mut s, "sketch.create", json!({"plane":"XZ","name":"Receiver"}))["sketch"].as_u64().unwrap();
-    run(&mut s, "sketch.project", json!({"refs":[{"body":"Source","face":[10,0,2]}]}));
+    let producer = s.model.state().body("Source").unwrap().feature;
+    let mid = (a + b) * 0.5;
+    let plane = if a.x == b.x { "YZ" } else { "XZ" };
+    let sketch = run(&mut s, "sketch.create", json!({"plane":plane,"name":"Receiver"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.project", json!({"refs":[{"body":"Source","face":[mid.x,mid.y,2]}]}));
     run(&mut s, "sketch.finish", json!({}));
     let expected = s.model.state().sketch(sketch).unwrap().sketch.clone();
     let link = &mut s.doc_mut().sketch_mut(sketch).unwrap().links[0];
-    let whole = link.face_name.clone().expect("extrusion side has an exact name");
-    assert!(!whole.contains('#'), "{whole}");
-    link.face_name = Some(format!("{whole}#1"));
+    link.face_name = Some(format!("F{producer}:side:{curve}"));
     link.lost = true;
-    let reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
+    let mut reopened = Session::new(solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap());
     let state = reopened.model.state();
-    let actual = &state.sketch(sketch).expect("numbered extrusion side must resolve").sketch;
+    let actual = &state.sketch(sketch).expect("coincident projected side must resolve").sketch;
     assert!(!actual.links[0].lost);
     assert_eq!(actual.link_curves(&actual.links[0].id).len(), 4);
     assert_eq!(actual.points, expected.points);
     assert_eq!(actual.curves, expected.curves);
+    let measured = run(&mut reopened, "document.inspect", json!({"measure":true}));
+    let body = measured["bodies"].as_array().unwrap().iter().find(|b| b["name"] == "Source").unwrap();
+    assert_eq!(body["closed"], true);
+    // Rectangle area 20 * 10, extruded by 5: 1000 mm³.
+    assert!((body["volume_mm3"].as_f64().unwrap() - 1000.0).abs() < 1e-7);
 }
