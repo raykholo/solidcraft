@@ -432,7 +432,7 @@ fn a_corner_after_a_bend_and_a_helix_are_refused_by_name() {
     )));
 }
 
-/// #6065 diagnostic: the inner wall reaches the bend axis, without crossing it.
+/// #6065 regression: the inner wall reaches the bend axis, without crossing it.
 /// The tool is two 5 x 2 straight prisms and a quarter cylinder of radius 5,
 /// length 2. Its volume is 10 * (20 + 15) + pi * 25 / 2. The enclosing
 /// 22 x 4 x 27 box must lose exactly that volume on cutting.
@@ -450,8 +450,61 @@ fn a_sweep_cut_whose_inner_wall_reaches_the_bend_axis() {
     let (mut path, _) = bend_then_corner(5.0);
     // Keep only the tangent line, quarter circle and tangent line.
     path.pieces.truncate(3);
-    let (mut k, mut tool) = sweep(&profile, &path, &Laws::default());
+    // Exercise the general sweep used by the command as well as the piecewise
+    // construction: the on-axis edge must not become a zero-area face.
+    let mut k = Kernel::default();
+    let arc = solidcore::nurbs::b_spline_curve::BSplineCurve::create_circle_segment(
+        3,
+        &solidcore::geom::axis2_placement::Axis2Placement::new(
+            Point3::new(5.0, 0.0, L1),
+            Vec3::Y,
+            -Vec3::X,
+        ),
+        5.0,
+        0.0,
+        90.0,
+        solidcore::nurbs::b_spline_curve::NurbCircleParam::Quadratic,
+    )
+    .unwrap();
+    let pieces = vec![
+        Curve::from(create_line_segment(Point3::ZERO, Point3::new(0.0, 0.0, L1)).unwrap()),
+        Curve::from(arc),
+        Curve::from(
+            create_line_segment(
+                Point3::new(5.0, 0.0, L1 + 5.0),
+                Point3::new(20.0, 0.0, L1 + 5.0),
+            )
+            .unwrap(),
+        ),
+    ];
+    let spine = solidcore::curve::composite_curve::CompositeCurve::build_composites_from_curves(
+        &k, pieces, 1e-6, 0.0,
+    )
+    .unwrap()
+    .composites[0]
+        .make_composite_nurb()
+        .unwrap();
+    let spine = Curve::from(spine);
+    let refs: Vec<Option<&Curve>> = profile.iter().map(Some).collect();
+    let options = solidcore::primitive::primitive_creation::SweepOptions {
+        cap_ends: true,
+        ..Default::default()
+    };
+    let mut tool = solidcore::sweep::api_brep::create_curve_sweep(
+        &mut k,
+        &refs,
+        Some(&spine),
+        None,
+        None,
+        Some(&options),
+    )
+    .unwrap()
+    .brep;
     valid(&mut k, &tool);
+    assert!(solidcore::topology::brep::p2::is_manifold_solid(&tool).unwrap());
+    // The piecewise sweep encloses the same two prisms and quarter cylinder.
+    let (_, piecewise) = sweep(&profile, &path, &Laws::default());
+    assert!(solidcore::topology::brep::p2::is_manifold_solid(&piecewise).unwrap());
     let tool_volume = 350.0 + 12.5 * PI;
     assert!(rel(volume(&k, &mut tool), tool_volume) < 1e-6);
     let stock = solidcore::primitive::api_primitives::create_box(
@@ -462,8 +515,8 @@ fn a_sweep_cut_whose_inner_wall_reaches_the_bend_axis() {
         27.0,
     )
     .unwrap();
-    let mut result =
-        solidcore::boolean::api_brep::boolean_difference(&mut k, stock, tool).unwrap();
+    let mut result = solidcore::boolean::api_brep::boolean_difference(&mut k, stock, tool).unwrap();
     valid(&mut k, &result);
+    assert!(solidcore::topology::brep::p2::is_manifold_solid(&result).unwrap());
     assert!(rel(volume(&k, &mut result), 2376.0 - tool_volume) < 1e-6);
 }

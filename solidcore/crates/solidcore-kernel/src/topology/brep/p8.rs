@@ -495,6 +495,12 @@ pub fn create_faces_from_surface_within(
         // rail on a face boundary, even when the profile's seam is elsewhere.
         for srf in sub_patches {
             for part in split_pole_lines(k, srf, b.tolerance())? {
+                // An axial profile edge swept round a bend has no two-dimensional
+                // image. Do not turn that collapsed patch into a face: its neighbouring
+                // walls must meet along the stationary edge instead.
+                if exactly_axial_patch(&part)? {
+                    continue;
+                }
                 let dom = part.natural_uv_domain_with_nurb(k)?;
                 let region = b.infinite_region();
                 let made =
@@ -505,6 +511,31 @@ pub fn create_faces_from_surface_within(
         Ok(())
     })?;
     Ok(new_faces)
+}
+
+/// A positive-weight control hull with two constant coordinates is a line (or
+/// point), exactly. This deliberately uses equality, not a modelling tolerance:
+/// a narrow wall still has area and must be retained.
+fn exactly_axial_patch(surface: &Surface) -> Result<bool> {
+    let SurfaceKind::BSpline(net) = surface.kind() else {
+        return Ok(false);
+    };
+    let hull = net.control_point_net()?;
+    let Some(first) = hull.points.first() else {
+        return Ok(false);
+    };
+    if !hull.weights.iter().all(|w| w.is_finite() && *w > 0.0)
+        || !hull
+            .points
+            .iter()
+            .all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+    {
+        return Ok(false);
+    }
+    let x = hull.points.iter().all(|p| p.x == first.x);
+    let y = hull.points.iter().all(|p| p.y == first.y);
+    let z = hull.points.iter().all(|p| p.z == first.z);
+    Ok((x && y) || (x && z) || (y && z))
 }
 
 /// Split collapsed interior knot iso curves after the ordinary continuity splits.
