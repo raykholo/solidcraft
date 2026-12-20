@@ -3834,6 +3834,23 @@ fn ball_on_wall_failures(
                     let v = body.volume(1e-11).unwrap();
                     let off = (v - want).abs() / want;
                     let got = body.counts().unwrap();
+                    if !report.is_valid() {
+                        // #32499: try the existing full seam construction on a copy and
+                        // expose its refusal before changing the production move-only path.
+                        // The original body's validity and integral assertions below stay
+                        // authoritative even if this diagnostic construction succeeds.
+                        let order = body.own_order();
+                        let construction = solidcore_ops::heal::heal_periodic_seams(&body, &order);
+                        let (healed, seam) = construction.unwrap();
+                        eprintln!("{what}: full seam construction: {seam:#?}");
+                        if let Some(healed) = healed {
+                            eprintln!(
+                                "{what}: constructed check={:?}, volume={:?}",
+                                healed.body.check(CheckLevel::All),
+                                healed.body.volume(1e-11)
+                            );
+                        }
+                    }
                     let other = counts.is_some_and(|counts| counts != got);
                     (!report.is_valid() || off.is_nan() || off > 1e-9 || other).then(|| {
                         format!(
