@@ -11354,3 +11354,27 @@ fn only_missing_glyphs_path_text_and_whitespace_font_warn_once_through_roundtrip
     let reopened_warn = reopened.model.result(sketch_id).and_then(|res| res.warning.as_deref()).unwrap_or_default();
     assert_eq!(reopened_warn, warn);
 }
+
+/// An endpoint bend of a regular cubic is not a self-intersection. Its extrusion
+/// must keep the exact profile, including when the endpoint radius is tiny.
+#[test]
+fn control_cubic_endpoint_bend_extrudes_to_derived_volume() {
+    let mut s = new_sketch();
+    // Independent analytic stand-in: x(t) = 3t - t^3, y(t) = h t^3.
+    // At t=1, C'=(0,3h), C''=(-6,6h), hence radius = 3h^2/2.
+    // C' never vanishes on [0,1]; x is increasing, so there is no cusp
+    // or self-intersection. h=1/1000 gives radius 1.5e-6 mm.
+    run(&mut s, "sketch.spline.control_point", json!({"points": [[0, 0], [1, 0], [2, 0], [2, 0.001]]}));
+    run(&mut s, "sketch.line", json!({"points": [[2, 0.001], [2, 1], [0, 1], [0, 0]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance": 2, "operation": "new", "name": "Extrude7"}));
+    let measured = run(&mut s, "inspect.measure", json!({}));
+    let bodies = measured["bodies"].as_array().unwrap();
+    assert_eq!(bodies.len(), 1, "{measured}");
+    assert_eq!(bodies[0]["closed"], true, "{measured}");
+    // Area under the cubic is integral y dx = h*(3/4 - 3/6) = h/4.
+    // The closed outline encloses 2-h/4 mm^2, extruded by 2 mm.
+    let expected = 2.0 * (2.0 - 0.001 / 4.0);
+    let volume = bodies[0]["volume_mm3"].as_f64().unwrap();
+    assert!((volume - expected).abs() < 1e-7, "{volume} vs {expected} mm^3");
+}
