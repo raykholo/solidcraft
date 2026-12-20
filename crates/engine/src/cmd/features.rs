@@ -6588,8 +6588,18 @@ pub(super) fn shown_as_placed<'a>(s: &Session, picked: impl IntoIterator<Item = 
         if path.iter().any(|id| uncaptured.contains_key(id)) {
             return Err(bad(cmd, format!("`{what}` has a position that is not captured yet: Capture Position (component.capture_position) first")));
         }
-        if path.iter().any(|id| s.pending_moves.contains_key(id)) {
-            return Err(bad(cmd, format!("`{what}` is shown in an exploded view: show it assembled (explode.show with no view) first")));
+        let displaced = path.iter().enumerate().any(|(depth, id)| {
+            s.pending_moves
+                .get(id)
+                .is_some_and(|shown| s.doc.occurrences.iter().find(|o| o.id == *id).is_none_or(|o| *shown != s.doc.posed_local(&path[..=depth], o)))
+        });
+        if displaced {
+            return Err(bad(
+                cmd,
+                format!(
+                    "`{what}` is shown in an exploded view: open Exploded View, set Explode to 0, and confirm (or use explode.show with no view) first"
+                ),
+            ));
         }
         if s.doc.path_is_posed(path) {
             return Err(bad(

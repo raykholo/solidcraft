@@ -4841,3 +4841,34 @@ fn move_until_contact_reports_no_travel_when_joints_put_it_back() {
     assert_eq!(r["reverted"], true, "{r}");
     assert_eq!(r["until_contact"]["travel_mm"], 0.0, "{r}");
 }
+
+/// A zero-scale explode leaves every placement assembled. Three instances need two new
+/// occurrences, independently of whether the view has an entry for the selected placement.
+#[test]
+fn component_pattern_accepts_an_unmoved_exploded_placement() {
+    for scale in [0, 1] {
+        let mut s = Session::default();
+        created(&mut s, "A");
+        run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10}));
+        run(&mut s, "component.activate", json!({"component":0}));
+        let (_, occurrence) = created(&mut s, "B");
+        run(&mut s, "solid.box", json!({"length":10,"width":10,"height":10,"corner":[30,0,0]}));
+        run(&mut s, "component.activate", json!({"component":0}));
+        run(&mut s, "explode.create", json!({"name":"View","scale":scale}));
+        run(&mut s, "explode.show", json!({"view":"View"}));
+        let params = json!({"occurrences":[[occurrence]],"dir1":[0,1,0],"count1":3,"spacing1":20});
+        let before = s.doc.occurrences.len();
+        let result = s.execute("solid.pattern.rectangular", &params);
+        if scale == 0 {
+            result.unwrap();
+            assert_eq!(s.doc.occurrences.len(), before + 2);
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("exploded view"), "{error}");
+            assert!(error.contains("set Explode to 0"), "{error}");
+            run(&mut s, "explode.show", json!({}));
+            run(&mut s, "solid.pattern.rectangular", params);
+            assert_eq!(s.doc.occurrences.len(), before + 2);
+        }
+    }
+}
