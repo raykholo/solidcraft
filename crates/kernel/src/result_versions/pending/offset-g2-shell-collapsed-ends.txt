@@ -1,0 +1,1 @@
+offset: shell merges surviving curved ends across collapsed rounds before judging closure (#34111)

@@ -2661,8 +2661,9 @@ impl OffsetExecutive {
 
             // Not upstream (WR-346): the offset of an edge along a collapsed face's end now
             // runs from the corner where the mated faces meet back to that corner: squeeze
-            // it out. A collapsed face that could not be bridged leaves the offset open:
-            // refuse it rather than build a body with holes.
+            // it out. With merging enabled, a surviving curved end can instead be trimmed
+            // against the rail offsets by the merge. Without merging, an end that cannot
+            // be squeezed leaves the offset open and must be refused here.
             if !self.collapsed_faces.is_empty() {
                 let strip_ends = self.strip_ends_to_merge(kernel, original, &mapped)?;
                 for &edgeuse in &mapped {
@@ -2681,7 +2682,13 @@ impl OffsetExecutive {
                     {
                         continue;
                     }
-                    if !self.squeeze_collapsed_end_edge(kernel, edgeuse, notifications)? {
+                    // A curved end need not shrink to a point: its surviving offset
+                    // can meet the rail offsets along a curve. The merge must trim that
+                    // end before closure is decided; only the unmerged route requires
+                    // an already closed boundary here.
+                    if !self.squeeze_collapsed_end_edge(kernel, edgeuse, notifications)?
+                        && !self.merge_results()
+                    {
                         unbridged = unbridged.or(Some(collapsed));
                     }
                 }
