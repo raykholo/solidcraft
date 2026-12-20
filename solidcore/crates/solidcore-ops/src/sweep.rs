@@ -4078,16 +4078,12 @@ pub fn face_section(
 ) -> Result<Vec<(Curve, [f64; 2])>> {
     // Validate the selected face even when the plane misses the whole body.
     order::face(order, face)?;
-    let out: Vec<_> = body_sections(body, order, plane_point, plane_normal, tolerance)?
+    let out: Vec<_> = selected_sections(body, order, &[face], plane_point, plane_normal, tolerance)?
         .into_iter()
         .filter(|(index, _, _)| *index == face)
         .map(|(_, curve, interval)| (curve, interval))
         .collect();
-    if out.is_empty() {
-        Err(Error::Empty)
-    } else {
-        Ok(out)
-    }
+    if out.is_empty() { Err(Error::Empty) } else { Ok(out) }
 }
 
 /// Exact plane sections grouped by record face index. Shared boundary curves occur for
@@ -4102,42 +4098,68 @@ pub fn body_sections(
     plane_normal: [f64; 3],
     tolerance: f64,
 ) -> Result<Vec<(usize, Curve, [f64; 2])>> {
-    if !plane_point
-        .iter()
-        .chain(&plane_normal)
-        .all(|x| x.is_finite())
-        || !tolerance_ok(tolerance)
-    {
+    sections(body, order, None, plane_point, plane_normal, tolerance)
+}
+
+/// Exact sections of only the selected record faces. Other faces are never intersected
+/// or converted; shared boundaries remain present for each selected incident face.
+///
+/// # Errors
+/// The same errors as [`body_sections`], including invalid selected face indices.
+pub fn selected_sections(
+    body: &Body,
+    order: &Order,
+    faces: &[usize],
+    plane_point: [f64; 3],
+    plane_normal: [f64; 3],
+    tolerance: f64,
+) -> Result<Vec<(usize, Curve, [f64; 2])>> {
+    sections(body, order, Some(faces), plane_point, plane_normal, tolerance)
+}
+
+fn sections(
+    body: &Body,
+    order: &Order,
+    selected: Option<&[usize]>,
+    plane_point: [f64; 3],
+    plane_normal: [f64; 3],
+    tolerance: f64,
+) -> Result<Vec<(usize, Curve, [f64; 2])>> {
+    if !plane_point.iter().chain(&plane_normal).all(|x| x.is_finite()) || !tolerance_ok(tolerance) {
         return Err(Error::Argument);
     }
     with_body("body_sections", body, |k, b| {
         for index in 0..order.faces.len() {
             parsed!(face_of(b, order, index));
         }
+        let subset_faces = match selected {
+            Some(indices) => {
+                let mut faces = Vec::new();
+                for &index in indices {
+                    faces.push(parsed!(face_of(b, order, index)));
+                }
+                Some(faces)
+            }
+            None => None,
+        };
         // UV curves are asked for, so the classify is forced: an analytic face's intersector
         // makes none, and without it the trim drops the whole section (solidcore#1769).
         let opts = PlanarSectionOptions {
+            subset_faces,
             approx_tol_3d: Some(tolerance),
-            outputs: SectionOutputs {
-                curves_3d: true,
-                uv_curves: true,
-                faces: true,
-            },
+            outputs: SectionOutputs { curves_3d: true, uv_curves: true, faces: true },
             shared_for_each_face: true,
             force_uv_classify: true,
             ..PlanarSectionOptions::default()
         };
-        let made = match directed::section_square_to(k, b, v3(plane_point), v3(plane_normal), &opts)
-        {
+        let made = match directed::section_square_to(k, b, v3(plane_point), v3(plane_normal), &opts) {
             Ok(m) => m,
             Err(e) => return Ok(Err(directed_or_status(e))),
         };
         let curves = made.curves_3d.unwrap_or_default();
         let faces = made.faces.unwrap_or_default();
         if faces.len() != curves.len() {
-            return Ok(Err(Error::Unsupported(
-                "the kernel does not say which face each section curve lies on",
-            )));
+            return Ok(Err(Error::Unsupported("the kernel does not say which face each section curve lies on")));
         }
         let mut out = Vec::new();
         for (c, &f) in curves.iter().zip(&faces) {
@@ -4148,11 +4170,7 @@ pub fn body_sections(
                 }
             }
         }
-        Ok(if out.is_empty() {
-            Err(Error::Empty)
-        } else {
-            Ok(out)
-        })
+        Ok(if out.is_empty() { Err(Error::Empty) } else { Ok(out) })
     })?
 }
 
