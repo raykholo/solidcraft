@@ -74,13 +74,8 @@ fn a_plane_just_below_a_cone_apex_keeps_the_small_circle() {
             let d = height - bottom;
             let cap = PI * 0.75 * 0.75 * d * d * d / 3.0;
             for op in [BooleanOp::Union, BooleanOp::Intersect] {
-                let cone = make_cone(
-                    [30.0 * scale, 20.0 * scale, 0.0],
-                    15.0 * scale,
-                    0.0,
-                    height,
-                )
-                .unwrap();
+                let cone = make_cone([30.0 * scale, 20.0 * scale, 0.0], 15.0 * scale, 0.0, height)
+                    .unwrap();
                 let block = make_box(
                     [0.0, 0.0, bottom],
                     [60.0 * scale, 40.0 * scale, 25.0 * scale],
@@ -100,10 +95,46 @@ fn a_plane_just_below_a_cone_apex_keeps_the_small_circle() {
                 } else {
                     (60000.0 + 1500.0 * PI) * scale * scale * scale - cap
                 };
-                let correct_volume = measured.as_ref().is_ok_and(|v| {
-                    (*v - want).abs() <= 1e-6 * want.abs()
-                });
+                let correct_volume = measured
+                    .as_ref()
+                    .is_ok_and(|v| (*v - want).abs() <= 1e-6 * want.abs());
                 if !report.is_valid() || got.solid_count().unwrap() != 1 || !correct_volume {
+                    // Separate the two sources of an oversized intersection-edge
+                    // tolerance: point projection and UV trim approximation. Reproject
+                    // the actual constructed edge, rather than a sampled substitute.
+                    let native = got.kernel();
+                    let k = solidcore::kernel::Kernel::default();
+                    for &edge in native.edge_list() {
+                        let e = native.edge(edge).unwrap();
+                        if e.tolerance <= 2e-5 {
+                            continue;
+                        }
+                        let Some(curve) = e.curve.as_ref() else {
+                            continue;
+                        };
+                        for &face in native.face_list() {
+                            let f = native.face(face).unwrap();
+                            let Some(surface) = f.surface.as_ref() else {
+                                continue;
+                            };
+                            let drop = solidcore::topology::brep::p9::drop_edge_curve(
+                                &k,
+                                surface,
+                                &f.uv_domain,
+                                curve,
+                                &e.interval,
+                                f.tolerance,
+                            );
+                            let metrics = drop.map(|d| {
+                                (d.uv_curves.len(), d.max_drop_to_surf, d.max_approx_dev)
+                            });
+                            eprintln!(
+                                "{scale} {depth} {op:?} edge={edge:?} face={face:?}: \
+                                 (trims, projection, approximation)={metrics:?}"
+                            );
+                        }
+                    }
+                    drop(native);
                     let (record, _) = got.to_record().unwrap();
                     wrong.push(format!(
                         "{scale} {depth} {op:?}: check={}, volume={measured:?}, expected={want:e}, edge tolerances={:?}",
