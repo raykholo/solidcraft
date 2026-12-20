@@ -1444,8 +1444,16 @@ fn issue15388_small_round_on_a_united_rounded_block() {
     let mut base = Session::default();
     run(&mut base, "solid.box", json!({"length":20,"width":10,"height":50,"corner":[-10,-10,-25],"body_name":"Block"}));
     run(&mut base, "solid.fillet", json!({"body":"Block","edges":[[-10,-5,-25],[10,-5,-25]],"radius":5}));
-    run(&mut base, "solid.fillet", json!({"body":"Block","edges":[[10,0,2.5],[8.535533905932738,0,-23.535533905932738],[0,0,-25],[-8.535533905932738,0,-23.535533905932738],[-10,0,2.5]],"radius":2}));
-    run(&mut base, "solid.box", json!({"length":9.789871753279968,"width":5,"height":65,"corner":[-4.789871753279968,0,-23],"operation":"join","targets":["Block"]}));
+    run(
+        &mut base,
+        "solid.fillet",
+        json!({"body":"Block","edges":[[10,0,2.5],[8.535533905932738,0,-23.535533905932738],[0,0,-25],[-8.535533905932738,0,-23.535533905932738],[-10,0,2.5]],"radius":2}),
+    );
+    run(
+        &mut base,
+        "solid.box",
+        json!({"length":9.789871753279968,"width":5,"height":65,"corner":[-4.789871753279968,0,-23],"operation":"join","targets":["Block"]}),
+    );
     let bytes = crate::io::write_design_container(&base.doc).unwrap();
     let mut failures = Vec::new();
     for radius in [0.01, 0.05, 0.1, 0.5, 3.0] {
