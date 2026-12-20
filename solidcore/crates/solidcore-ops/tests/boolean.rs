@@ -15176,7 +15176,15 @@ fn a_wedge_a_hair_steep_is_cut_or_empty_never_refused() {
 }
 
 /// #31836: the thin annular regions are material, even when their depth is
-/// smaller than their height. Values are the issue's closed-form integrals.
+/// smaller than their height. For the torus use cylindrical radius rho and
+/// z: (rho - R)^2 + z^2 <= r^2. At cylinder radius c the crossing
+/// height is h = sqrt(r^2 - (c - R)^2). Integrating 2*pi*rho d(rho) dz
+/// over -h..h gives the outer cap and inner band below; the complementary
+/// outer intersection is 2*pi^2*R*r^2 minus that cap.
+/// For stacked tori Pappus gives 2*pi*R times the lens area of two radius-r
+/// disks separated by d: 2*(r^2*acos(d/(2*r)) - (d/2)*sqrt(r^2-d^2/4)).
+/// Union is twice the torus volume minus that lens volume. The constants
+/// below evaluate these integrals, rather than a measured kernel result.
 /// Collect failures so the gate reports both classification and cleanup cases.
 #[test]
 fn near_tangent_annular_bands_keep_their_material() {
@@ -15186,8 +15194,7 @@ fn near_tangent_annular_bands_keep_their_material() {
         (
             "outer torus/cylinder intersection",
             solidcore_ops::make_torus([0.0; 3], 30000.0, 8000.0).unwrap(),
-            solidcore_ops::make_cylinder([0.0, 0.0, -16000.0], 37999.99998, 32000.0)
-                .unwrap(),
+            solidcore_ops::make_cylinder([0.0, 0.0, -16000.0], 37999.99998, 32000.0).unwrap(),
             BooleanOp::Intersect,
             37_899_280_900_179.535,
             0.1,
@@ -15195,10 +15202,30 @@ fn near_tangent_annular_bands_keep_their_material() {
         (
             "inner torus/cylinder intersection",
             solidcore_ops::make_torus([0.0; 3], 30000.0, 8000.0).unwrap(),
-            solidcore_ops::make_cylinder([0.0, 0.0, -16000.0], 22000.00002, 32000.0)
-                .unwrap(),
+            solidcore_ops::make_cylinder([0.0, 0.0, -16000.0], 22000.00002, 32000.0).unwrap(),
             BooleanOp::Intersect,
             2.0851930593310905,
+            1e-5,
+        ),
+        (
+            "outer torus/cylinder cut",
+            solidcore_ops::make_torus([0.0; 3], 30000.0, 8000.0).unwrap(),
+            solidcore_ops::make_cylinder([0.0, 0.0, -16000.0], 37999.99998, 32000.0).unwrap(),
+            BooleanOp::Subtract,
+            // Same integral as the inner band, but the cylindrical Jacobian
+            // has rho = R + sqrt(r^2-z^2), giving the plus sign on 2*h^3/3.
+            3.6016970993790345,
+            1e-5,
+        ),
+        (
+            "sphere/bore cut",
+            make_sphere([0.0; 3], 10000.0).unwrap(),
+            solidcore_ops::make_cylinder([0.0, 0.0, -20000.0], 9999.99998, 40000.0).unwrap(),
+            BooleanOp::Subtract,
+            // At z the annulus has area pi*(R^2-c^2-z^2).
+            // Integrate from -h to h, h=sqrt(R^2-c^2): 4*pi*h^3/3.
+            4.0 * PI / 3.0
+                * ((10000.0_f64 - 9999.99998) * (10000.0 + 9999.99998)).powf(1.5),
             1e-5,
         ),
         (
@@ -15218,18 +15245,32 @@ fn near_tangent_annular_bands_keep_their_material() {
             1e-6,
         ),
     ] {
+        // Diagnostic for the next gate: isolate imprinting from classification
+        // and final cleanup. All operands here are public command stand-ins.
+        for (side, source, tool) in [("primary", &a, &b), ("other", &b, &a)] {
+            match imprint(source.copy().unwrap(), tool.copy().unwrap()) {
+                Ok((imprinted, changed)) => {
+                    match imprinted.to_record() {
+                        Ok((record, _)) => {
+                            eprintln!("{name} {side} imprint changed={changed}: {record:?}");
+                        }
+                        Err(error) => eprintln!("{name} {side} record: {error:?}"),
+                    }
+                }
+                Err(error) => eprintln!("{name} {side} imprint: {error:?}"),
+            }
+        }
         match boolean(a, b, op) {
             Ok(Some(result)) => {
                 let measured = volume(&result);
                 eprintln!("{name}: volume {measured}, expected {want}");
-                if (measured - want).abs() > absolute_error
-                    || !result.is_manifold_solid().unwrap()
+                if (measured - want).abs() > absolute_error || !result.is_manifold_solid().unwrap()
                 {
                     failures.push(format!("{name}: volume {measured}, expected {want}"));
                 }
             }
             Ok(None) => failures.push(format!("{name}: empty")),
-            Err(error) => failures.push(format!("{name}: {error}")),
+            Err(error) => failures.push(format!("{name}: {error:?}")),
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
