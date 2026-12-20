@@ -1,0 +1,126 @@
+name: Embed screenshots for 35399
+on:
+  push:
+    branches: [testcheck/embed-shots-35399]
+permissions:
+  contents: read
+jobs:
+  shots:
+    if: github.repository == 'raykholo/solidcraft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Record head and fetch origin/main
+        run: |
+          git rev-parse HEAD > "$RUNNER_TEMP/head-revision"
+          git fetch --no-tags https://github.com/tangency-labs/solidcraft.git main
+          git rev-parse FETCH_HEAD > "$RUNNER_TEMP/main-revision"
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install Trunk
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/trunk.tar.gz" https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$RUNNER_TEMP/trunk.tar.gz" -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Build main and head as Pages does
+        run: |
+          set -euo pipefail
+          for version in main head; do
+            git checkout --detach "$(cat "$RUNNER_TEMP/$version-revision")"
+            (cd apps/solidcraft-web && trunk build --release --public-url ./)
+            mkdir -p "$RUNNER_TEMP/sites/$version"
+            cp -a dist/web/. "$RUNNER_TEMP/sites/$version/"
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/capture"
+          cd "$RUNNER_TEMP/capture"
+          npm init -y
+          npm install --save-exact playwright@1.58.2
+          npx playwright install --with-deps chromium
+      - name: Serve both builds
+        run: |
+          python3 -m http.server 8781 --bind 127.0.0.1 --directory "$RUNNER_TEMP/sites/main" > "$RUNNER_TEMP/main-server.log" 2>&1 &
+          python3 -m http.server 8782 --bind 127.0.0.1 --directory "$RUNNER_TEMP/sites/head" > "$RUNNER_TEMP/head-server.log" 2>&1 &
+      - name: Capture embeds
+        working-directory: ${{ runner.temp }}/capture
+        env:
+          SHOTS_ROOT: ${{ runner.temp }}
+        run: |
+          cat > capture.cjs <<'JS'
+          const { chromium } = require('playwright');
+          const fs = require('node:fs/promises');
+          const root = process.env.SHOTS_ROOT;
+          const shots = `${root}/shots`;
+          async function ready(page) {
+            await page.waitForFunction(() => !!window.solidcraft && !document.getElementById('solidcraft_loading'), null, {timeout: 180000});
+          }
+          async function settled(page) {
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            await page.waitForTimeout(2000);
+          }
+          (async () => {
+            await fs.mkdir(shots, {recursive: true});
+            const browser = await chromium.launch({args: ['--enable-unsafe-swiftshader', '--use-angle=swiftshader']});
+            try {
+              // The original synthetic box recipe from xtask/src/web_offline_test.rs SMOKE_TEST.
+              // Export once, then serve identical bytes to both revisions; no reporter files.
+              const seed = await browser.newContext({viewport: {width: 1280, height: 720}, deviceScaleFactor: 1});
+              const maker = await seed.newPage();
+              await maker.goto('http://127.0.0.1:8782/');
+              await ready(maker);
+              const text = await maker.evaluate(async () => {
+                await solidcraft.request('ui.home', {open: false});
+                await solidcraft.execute('solid.box', {length: 30, width: 20, height: 10, body_name: 'Browser smoke box'});
+                return (await solidcraft.request('document.export')).text;
+              });
+              for (const version of ['main', 'head']) await fs.writeFile(`${root}/sites/${version}/part.sc`, text);
+              await seed.close();
+              for (const [version, port, width, height] of [['main',8781,390,844], ['head',8782,390,844], ['head',8782,1280,720]]) {
+                const context = await browser.newContext({viewport: {width,height}, deviceScaleFactor: 1});
+                const page = await context.newPage();
+                page.on('pageerror', error => console.error(version, error));
+                await page.goto(`http://127.0.0.1:${port}/?embed&open=/part.sc`);
+                await ready(page);
+                await page.waitForFunction(async () => {
+                  try { return (await solidcraft.inspect()).bodies.some(b => b.name === 'Browser smoke box'); }
+                  catch { return false; }
+                }, null, {timeout: 180000});
+                await settled(page);
+                await page.screenshot({path: `${shots}/${version}-${width}.png`});
+                await fs.writeFile(`${shots}/${version}-${width}-ui.json`, JSON.stringify(await page.evaluate(() => solidcraft.request('ui.inspect')), null, 2));
+                if (version === 'head' && width === 390) {
+                  // Click the real disclosure in the Browser's collapsed card.
+                  const observed = await page.evaluate(() => solidcraft.request('ui.panel_fixture'));
+                  await fs.writeFile(`${shots}/host-before.json`, JSON.stringify(observed, null, 2));
+                  const host = observed.host;
+                  if (!host.sections.some(s => s.instance === 'browser' && s.collapsed)) throw new Error('Phone Browser did not start collapsed');
+                  const control = host.controls.find(c => c.enabled && c.target.type === 'collapse' && c.target.instance === 'browser');
+                  if (!control) throw new Error('Browser disclosure was not painted');
+                  const r = control.bounds;
+                  await page.mouse.click(r.origin.x + r.size.width / 2, r.origin.y + r.size.height / 2);
+                  await settled(page);
+                  const after = await page.evaluate(() => solidcraft.request('ui.panel_fixture'));
+                  if (!after.host.sections.some(s => s.instance === 'browser' && !s.collapsed)) throw new Error('Browser disclosure did not expand');
+                  await page.screenshot({path: `${shots}/head-390-browser-open.png`});
+                }
+                await context.close();
+              }
+            } finally { await browser.close(); }
+          })().catch(error => { console.error(error); process.exitCode = 1; });
+          JS
+          node capture.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: ${{ runner.temp }}/shots/
+          if-no-files-found: error
