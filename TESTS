@@ -1,0 +1,4 @@
+solidcore-sweep elliptical
+solidcore-sweep near_parabolic
+solidcore-sweep conic
+solidcore-kernel conic
