@@ -10982,6 +10982,39 @@ fn a_chamfer_pattern_placed_before_its_chamfer_still_skips_copies_whose_edges_do
     }
 }
 
+/// Without a seed run, even a nearby interactive pick must lie on an input edge
+/// within the copied-edge tolerance before any copy can be approved.
+#[test]
+fn a_chamfer_pattern_placed_before_its_chamfer_skips_copies_when_the_source_pick_is_off_edge() {
+    let mut s = Session::default();
+    run(&mut s, "solid.box", json!({"length":120,"width":40,"height":4,"corner":[0,0,0]}));
+    run(&mut s, "sketch.create", json!({"plane":"XY","name":"Slot"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0":[8,10],"p1":[16,18]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"sketch":"Slot","profiles":[0],"distance":4,"operation":"cut","name":"Cut"}));
+    run(&mut s, "solid.pattern.rectangular", json!({"features":["Cut"],"dir1":[1,0,0],"count1":3,"spacing1":16}));
+    run(
+        &mut s,
+        "solid.chamfer",
+        json!({"edges":[[12,10,4.05],[16,14,4.05],[12,18,4.05],[8,14,4.05]],"distance":1,"name":"Lip"}),
+    );
+    let lip = s.doc.features.iter().position(|f| f.name == "Lip").unwrap();
+    run(&mut s, "timeline.rollback", json!({"position":lip}));
+    run(&mut s, "solid.pattern.rectangular", json!({"features":["Lip"],"dir1":[1,0,0],"count1":3,"spacing1":16,"name":"Copies"}));
+    run(&mut s, "timeline.rollback", json!({}));
+    let copies = s.doc.find_feature("Copies").unwrap().id;
+    let result = s.model.result(copies).unwrap();
+    assert!(result.error.is_none(), "{:?}", result.error);
+    let warning = result.warning.as_deref().expect("off-edge source picks must skip copies");
+    for copy in [2, 3] {
+        assert!(warning.contains(&format!("Lip copy {copy} skipped: copied edges do not match")), "{warning}");
+    }
+    // Three 8 x 8 through slots in a 120 x 40 x 4 plate. The original chamfer
+    // removes integral_0^1 ((8 + 2*z)^2 - 8^2) dz = 52/3 mm³.
+    let expected = 120.0 * 40.0 * 4.0 - 3.0 * 8.0 * 8.0 * 4.0 - 52.0 / 3.0;
+    assert!((volume(&mut s) - expected).abs() < 1e-8, "only the original chamfer is cut: {expected}");
+}
+
 /// A Mirror of a chamfer has no original of its own to keep: when its mirrored picks land on a slot
 /// whose edges are 1 mm out from the mirrored slot's (a 10 x 10 slot where the 8 x 8 one would be),
 /// it is refused naming the chamfer, and the design is unchanged. Onto a slot that matches it

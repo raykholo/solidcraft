@@ -30510,8 +30510,8 @@ fn replay_planned(
                     // not (a source later in the timeline than this copy, or one skipped, unkept
                     // or failed) is checked against the model before it in the timeline, else
                     // against the copies' own inputs: a pick that lies on an edge there (within
-                    // the copied-edge tolerance) is checked as a seed's is, and one that does not
-                    // is left unchecked, as main leaves it.
+                    // the copied-edge tolerance) is checked as a seed's is. A pick with no edge
+                    // there cannot establish a copied edge, so its copies are skipped too.
                     let (seed_state, exact) = match inputs.history.seed_inputs(vals, src) {
                         Some((_, before, _)) => (before, true),
                         None => (inputs.before(sources, src).unwrap_or(&*st), false),
@@ -30548,8 +30548,7 @@ fn replay_planned(
                         for i in idx {
                             let copy_pick = *moved_all.get(*i).ok_or_else(|| DocError::Invalid("missing blend copy pick".into()))?;
                             let Some(Some((source, se, sd, sg))) = seed_picks.get(*i) else {
-                                // Unchecked without a seed: blended as before.
-                                missing |= seed_exact;
+                                missing = true;
                                 continue;
                             };
                             let boxes = match target_boxes.entry(*ti) {
