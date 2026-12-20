@@ -3655,6 +3655,50 @@ fn a_steep_spline_law_round_on_a_box_edge_builds() {
     }
 }
 
+/// #29650: expose the solver's retained cause before the application converts it
+/// to a status message. Equal control radii define a constant function by the
+/// B-spline partition of unity, so simultaneous constant and law rounds must agree.
+#[test]
+fn notched_cone_radius_law_solver_diagnostic() {
+    use solidcore::blend::fillet_executive::session::FilletSession;
+    use solidcore::blend::fillet_executive::FilletLaw;
+    use solidcore_ops::boolean::boolean;
+    use solidcore_ops::BooleanOp;
+
+    all_fixes();
+    let mut failures = Vec::new();
+    for (bottom, radius) in [(25.0, 0.3), (20.0, 0.5)] {
+        let stock = make_cone([0.0; 3], bottom, 10.0, 50.0).unwrap();
+        let tool = make_cylinder([10.0, 0.0, 45.0], 1.2, 5.0).unwrap();
+        let body = boolean(stock, tool, BooleanOp::Subtract).unwrap().unwrap();
+        let picks = [[0.0, -10.0, 50.0], [8.8, 0.0, 50.0]];
+        let indices = picks.map(|p| edge_at(&body, p));
+        for count in [1, 2] {
+            for variable in [false, true] {
+                let (mut k, mut b) = kernel_copy(&body);
+                let ids: Vec<_> = indices[..count].iter().map(|&i| b.edge_list()[i]).collect();
+                let mut session = FilletSession::new(&mut k, &mut b).unwrap();
+                let prepared = if variable {
+                    let law = FilletLaw::of_radii(1, &[0.0, 0.0, 1.0, 1.0], &[radius, radius], false).unwrap();
+                    session.prepare_variable_radius_edges(&mut k, &ids, radius, law, 1, 1)
+                } else {
+                    session.prepare_per_edge_constant_radius(
+                        &mut k, &ids, &[radius],
+                        &[solidcore::blend::fillet_solver::p1::FilletSurfaceGeneratorType::Circular],
+                        1, 1.0,
+                    )
+                };
+                let result = prepared.and_then(|()| session.do_fillet(&mut k));
+                eprintln!("bottom={bottom}, radius={radius}, edges={count}, variable={variable}: {result:#?}");
+                if count == 2 && result.is_err() {
+                    failures.push(format!("bottom={bottom}, radius={radius}, variable={variable}: {result:#?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// A variable round of a closed edge, a cylinder's top or bottom rim: a smooth law from 2 at
 /// its seam, rising halfway round and back to 2, and 2 all round, builds a valid body whose
 /// volume lies between the constant rounds' of 2 and 4 (the same as 2's for 2 all round). The

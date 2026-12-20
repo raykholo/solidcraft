@@ -4666,14 +4666,24 @@ fn extend_sheet_metadata_and_refusal_are_distinct() {
 #[test]
 #[ignore = "the whole corpus is slow; run it with --ignored, KERNEL_CASES_AREA shards it"]
 fn kernel_cases() {
+    kernel_cases_for(None);
+}
+
+#[test]
+#[ignore = "fillets corpus; run explicitly through the lane gate"]
+fn kernel_cases_fillets_area() {
+    kernel_cases_for(Some(vec!["fillets".to_owned()]));
+}
+
+fn kernel_cases_for(areas: Option<Vec<String>>) {
     session::set_thread_fixes(solidcraft_fixes::solidcraft_fix_names()).unwrap();
     let listed = known_failing();
-    let areas: Option<Vec<String>> = std::env::var("KERNEL_CASES_AREA").ok().map(|a| {
+    let areas = areas.or_else(|| std::env::var("KERNEL_CASES_AREA").ok().map(|a| {
         a.split(',')
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .collect()
-    });
+    }));
     let only = std::env::var("KERNEL_CASES_CASE").ok();
     if let Some(d) = std::env::var_os("KERNEL_CASES_SMB") {
         assert!(
