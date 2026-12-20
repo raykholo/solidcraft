@@ -27364,4 +27364,109 @@ fn cone_boss_round_beside_bore_rim() {
     let expected = 48156.68581723936;
     let actual = volume(&body);
     assert!((actual - expected).abs() < 1e-4, "{actual} vs {expected}");
+
+    for (turned, far, scale, hole_first) in [
+        (false, true, 1.0, true),
+        (true, false, 1.0, true),
+        (true, true, 1.0, true),
+        (false, true, 1000.0, false),
+    ] {
+        // Rigid motions preserve the meridian integral. The reverse-order
+        // example keeps the *absolute* gap at 0.00002, rather than scaling it.
+        let translation = if far {
+            [100_000.0, -200_000.0, 50_000.0]
+        } else {
+            [0.0; 3]
+        };
+        let mut motion = solidcore::Transform {
+            m: if turned {
+                [
+                    [0.6, 0.8, 0.0, 0.0],
+                    [-0.48, 0.36, 0.8, 0.0],
+                    [0.64, -0.48, 0.6, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+            } else {
+                [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+            },
+        };
+        for (row, offset) in motion.m.iter_mut().zip(translation) {
+            row[3] = offset;
+        }
+        let pick = |p: [f64; 3]| {
+            motion
+                .transform_point(Vec3::from_array(p.map(|v| v * scale)))
+                .to_array()
+        };
+        let plate = make_cylinder([0.0; 3], 40.0 * scale, 8.0 * scale).unwrap();
+        let boss = make_cone(
+            [0.0, 0.0, 8.0 * scale],
+            20.0 * scale,
+            14.6 * scale,
+            24.0 * scale,
+        )
+        .unwrap();
+        let bore = make_cylinder(
+            [0.0, 0.0, -scale],
+            12.2 * scale - 0.00002,
+            34.0 * scale,
+        )
+        .unwrap();
+        for operand in [&plate, &boss, &bore] {
+            operand.transform(&motion.m).unwrap();
+        }
+        let mut body = boolean(plate, boss, BooleanOp::Union).unwrap().unwrap();
+        if hole_first {
+            body = boolean(body, bore.copy().unwrap(), BooleanOp::Subtract)
+                .unwrap()
+                .unwrap();
+        }
+        let rounds = if hole_first {
+            [([8.76, 11.68, 32.0], 3.0), ([12.0, 16.0, 8.0], 4.0)]
+        } else {
+            [([12.0, 16.0, 8.0], 4.0), ([8.76, 11.68, 32.0], 3.0)]
+        };
+        for (point, radius) in rounds {
+            let edge = edge_at(&body, pick(point));
+            blend(
+                &body,
+                Blend::Round,
+                &[edge],
+                &[radius * scale],
+                &[],
+                Corners::Filled,
+            )
+            .unwrap_or_else(|error| {
+                panic!(
+                    "turned={turned} far={far} scale={scale} hole_first={hole_first} round={radius}: {error:#?}"
+                )
+            });
+        }
+        if !hole_first {
+            body = boolean(body, bore, BooleanOp::Subtract)
+                .unwrap_or_else(|error| panic!("reverse-order bore: {error:#?}"))
+                .unwrap();
+        }
+        assert_eq!(body.solid_count().unwrap(), 1);
+        let report = body.check(CheckLevel::All).unwrap();
+        assert!(report.is_valid(), "{report}");
+        // Same revolved circular segments as above. At scale 1000 the bore
+        // radius is 12199.99998: subtract pi*r^2*32000 from the scaled unbored
+        // volume, yielding the issue's independently derived reverse-order value.
+        let expected = if hole_first {
+            expected
+        } else {
+            48_156_636_807_227.805
+        };
+        let actual = volume(&body);
+        assert!(
+            (actual - expected).abs() < 1e-4 * scale * scale * scale,
+            "turned={turned} far={far} scale={scale} hole_first={hole_first}: {actual} vs {expected}"
+        );
+    }
 }
