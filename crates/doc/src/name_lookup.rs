@@ -987,7 +987,50 @@ pub fn locate_vertex(b: &ModelBody, name: &str, near: Vec3) -> Result<VertexHit,
 /// Find a saved Sketch Project vertex in its body, recovering numbered face pieces when the
 /// faces around it now evaluate whole at the saved point.
 pub(crate) fn locate_projected_vertex(b: &ModelBody, name: &str, near: Vec3) -> Result<VertexHit, String> {
-    locate_vertex(b, name, near).or_else(|miss| recover_numbered_projected_vertex(b, name, near).ok_or(miss))
+    locate_vertex(b, name, near).or_else(|miss| {
+        recover_numbered_projected_vertex(b, name, near).or_else(|| recover_whole_projected_vertex(b, name, near)).ok_or(miss)
+    })
+}
+
+/// Old lofts split a wall into neighbour-qualified spans. Several such spans may
+/// meet at one section vertex, while the rebuilt wall contributes just one face.
+/// This is a construction compatibility rule, not permission to follow a merger
+/// performed by a later boolean or to choose a nearby replacement vertex.
+fn recover_whole_projected_vertex(b: &ModelBody, name: &str, near: Vec3) -> Option<VertexHit> {
+    if b.body.is_mesh() || !near.is_finite() || b.body.face_count() > MAX_PROJECTION_RECOVERY_FACES || legacy_name(name).is_some() {
+        return None;
+    }
+    let (wanted, _) = parse_vertex_wanted(name);
+    if wanted.is_empty() || wanted.len() > MAX_VERTEX_INCIDENT || !wanted.iter().any(|part| strip_piece(part) != part) {
+        return None;
+    }
+    let names = naming::names(b);
+    let mut whole = Vec::new();
+    for part in &wanted {
+        // Parse first: malformed qualifiers and pattern instances must not be stripped.
+        let parsed = crate::persistent_name::FaceName::parse(part).ok()?;
+        if parsed.to_string() != *part {
+            return None;
+        }
+        let stem = strip_piece(part);
+        let &[face] = faces_with_stem(b, stem).as_slice() else { return None };
+        if names.faces.get(face)?.as_str() != stem || !built_whole_by_its_maker(b, stem) {
+            return None;
+        }
+        if !whole.contains(&(face as u32)) {
+            whole.push(face as u32);
+        }
+    }
+    let vertices = naming::vertex_name_index(b);
+    let tolerance = saved_point_tolerance(b);
+    let mut hits = vertices.incident.iter().enumerate().filter_map(|(vertex, faces)| {
+        if faces.len() != whole.len() || !faces.iter().all(|face| whole.contains(face)) {
+            return None;
+        }
+        let point = b.body.vertex_point(vertex)?;
+        (point.is_finite() && point.dist(near) <= tolerance).then_some(VertexHit { vertex, point, verified: false, on_point: true })
+    });
+    hits.next().filter(|_| hits.next().is_none())
 }
 
 fn recover_numbered_projected_vertex(b: &ModelBody, name: &str, near: Vec3) -> Option<VertexHit> {

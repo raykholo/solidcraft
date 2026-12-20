@@ -584,7 +584,6 @@ fn a_projected_loft_vertex_reopens_with_numbered_incident_faces() {
     run(&mut s, "sketch.project", json!({"refs": [{"vertex": [0, 25, 15], "body": "Body1"}]}));
     run(&mut s, "sketch.finish", json!({}));
     let original = stored(&s).vertex_name.expect("loft vertex name");
-    eprintln!("loft corner name: {original}");
     let numbered = original.split('|').map(|part| format!("{part}#1")).collect::<Vec<_>>().join("|");
     let mut doc = (*s.doc).clone();
     let top = doc.find_feature("Top").unwrap().id;
@@ -596,4 +595,28 @@ fn a_projected_loft_vertex_reopens_with_numbered_incident_faces() {
     let sk = &st.sketch(top).unwrap().sketch;
     let at = sk.points[sk.link_points(&sk.links[0].id)[0]].pos;
     assert!(at.dist(Vec2::new(25.0, 15.0)) < 1e-6, "the section corner stays at (25, 15): {at:?}");
+    // Two spans of one wall used to meet here. Their neighbour qualifiers
+    // distinguish the spans, but both belong to the same constructed wall.
+    // The expected point remains the rectangle command's (25, 15), regardless
+    // of how many faces represent that wall.
+    let parts: Vec<_> = original.split('|').collect();
+    let wall = parts.iter().position(|part| part.contains(":side:")).expect("loft wall");
+    let mut qualified: Vec<String> = parts.iter().map(|part| (*part).to_string()).collect();
+    qualified[wall] = format!("{}#[{}]", parts[wall], parts[(wall + 1) % parts.len()]);
+    qualified.push(format!("{}#[{}]", parts[wall], parts[(wall + 2) % parts.len()]));
+    doc.sketch_mut(top).unwrap().links[0].vertex_name = Some(qualified.join("|"));
+    let rebuilt = crate::session_new(solidcraft_doc::Document::from_json(&doc.to_json()).unwrap());
+    assert_eq!(trouble(&rebuilt), "");
+    assert!(!link(&rebuilt).lost);
+    let st = rebuilt.model.state();
+    let sk = &st.sketch(top).unwrap().sketch;
+    let at = sk.points[sk.link_points(&sk.links[0].id)[0]].pos;
+    assert!(at.dist(Vec2::new(25.0, 15.0)) < 1e-6, "the rebuilt section corner stays at (25, 15): {at:?}");
+    // A saved point away from that exact vertex must not take another corner.
+    if let LinkSource::Vertex { at, .. } = &mut doc.sketch_mut(top).unwrap().links[0].source {
+        *at = Vec3::new(0.0, 24.0, 15.0);
+    }
+    let moved = crate::session_new(solidcraft_doc::Document::from_json(&doc.to_json()).unwrap());
+    assert!(link(&moved).lost);
+    assert!(trouble(&moved).contains("project"));
 }
