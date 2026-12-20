@@ -1975,7 +1975,10 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         // Not upstream (#29376): an edge that lies along a face of the other operand within
         // the error of its own construction takes the curves that face cuts beside it
         // (module docs of `edge_along_face`).
-        merge_runs_beside_edges(k, brep, &mut intersections)?;
+        let merged = merge_runs_beside_edges(k, brep, &mut intersections)?;
+        // Temporary diagnostic for the guided-lip reproduction: establish whether
+        // this release-range change participates before changing its geometry rule.
+        eprintln!("guided-lip diagnostic: reclassified {merged} intersection intervals");
 
         // Not upstream (tangency-labs/solidcraft#29265): a run along an edge that the
         // classification splits where it enters a neighbour edge's zone is one run along

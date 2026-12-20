@@ -201,5 +201,14 @@ fn a_railed_lip_joins_a_rounded_box_rim() {
     );
     let after = measure(&s, "Box");
     assert_eq!(after.shells, 1, "the lip joins the existing wall");
-    assert!(after.volume > before, "the inward lip adds material");
+    // Rounded rectangle area at radius r is 234*134 + 2*r*(234+134)
+    // + PI*r^2. The radius-8 minus radius-6 rim, extruded 100 mm,
+    // therefore has volume 100*(1472 + 28*PI).
+    let rim = 100.0 * (1472.0 + 28.0 * PI);
+    // The lip adds two straight prisms (134+234)*2*10 and a quarter
+    // annulus of radii 4 and 6, height 10: 10*PI*(36-16)/4.
+    // It meets the rim on their common wall, with no volume overlap.
+    let added = 20.0 * (134.0 + 234.0) + 50.0 * PI;
+    assert!((before - rim).abs() < 1e-2, "rim {} vs {rim}", before);
+    assert!((after.volume - rim - added).abs() < 1e-2, "joined {} vs {}", after.volume, rim + added);
 }

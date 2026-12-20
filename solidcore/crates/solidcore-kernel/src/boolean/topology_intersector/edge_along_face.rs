@@ -318,6 +318,11 @@ pub(super) fn merge_runs_beside_edges<O: ClassObject + Ord>(
             continue;
         }
 
+        // Temporary gate trace: record the actual geometry decision, including
+        // all affected parameter intervals, before the merge can refuse it.
+        eprintln!(
+            "guided-lip diagnostic: second={second} edge={id:?} tolerance={edge_tol:e} body={body_tol:e} gap={gap:e} runs={runs:?}"
+        );
         brep.set_topology_tolerance(k, e, gap, true, true)?;
         for (pi, kk, ll, params) in runs {
             let Some(pair) = intersections.get_mut(pi) else {
