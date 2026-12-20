@@ -15181,18 +15181,33 @@ fn a_wedge_a_hair_steep_is_cut_or_empty_never_refused() {
 #[test]
 fn issue_31834_shallow_curved_intersections_keep_material() {
     all_fixes();
+    // For radii r, R, centre distance d = r + R - g, integrating the
+    // two spherical caps gives pi*g^2*(d^2 + 2*d*(r+R) - 3*(r-R)^2)/(12*d).
+    // Use the prescribed overlap g directly to avoid cancellation in r+R-d.
+    let g = 0.00002;
+    let d = 16_000.0 - g;
+    let lens_volume = PI * g * g
+        * (d * d + 2.0 * d * 16_000.0 - 3.0 * 4_000.0 * 4_000.0)
+        / (12.0 * d);
+    // At the cone apex cos(half-angle) = 40/sqrt(30^2+40^2) = 4/5.
+    // Its spherical sector has volume 2*pi*R^3*(1-4/5)/3.
+    // The part beyond the base is a spherical cap of height g = R-40,
+    // volume pi*g^2*(R-g/3); subtract it from the sector.
+    let radius = 40.0 + g;
+    let cone_volume = 2.0 * PI * radius * radius * radius / 15.0
+        - PI * g * g * (radius - g / 3.0);
     let cases = [
         (
             "sphere lens",
             make_sphere([0.0; 3], 10_000.0).unwrap(),
             make_sphere([15_999.999_98, 0.0, 0.0], 6_000.0).unwrap(),
-            PI * (1_799_999_996_800_000_001.0 / 1_199_999_998_500_000_000_000_000.0),
+            lens_volume,
         ),
         (
             "far cone and sphere",
             make_cone([100_000.0, -200_000.0, 50_000.0], 30.0, 0.0, 40.0).unwrap(),
             make_sphere([100_000.0, -200_000.0, 50_040.0], 40.00002).unwrap(),
-            PI * (2_000_002_999_997_749_999.0 / 234_375_000_000_000.0),
+            cone_volume,
         ),
     ];
     let mut failures = Vec::new();

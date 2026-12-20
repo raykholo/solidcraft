@@ -1084,7 +1084,6 @@ fn sector_classify(
     // A coincidence of the classified face with a face on another surface is held back
     // while the steps grow to see whether the two part; whether the sector face's and the
     // radial partner's surfaces are other surfaces than the classified face's.
-    let mut held = false;
     let mut other_than_sector: Option<Surfaces> = None;
     let mut other_than_radial: Option<Surfaces> = None;
 
@@ -1348,11 +1347,12 @@ fn sector_classify(
             if count == 2 {
                 step_off_distance = tolerance * 2.0;
             }
-            if count > 2 && (zero_sector.is_some() || held) {
-                // Two faces are followed until they part. The step below tracks the
-                // classified face's parting: it would not grow for a zero sector (that face
-                // has parted), and for a parting that grows as the square of the step it
-                // settles where the faces are half the tolerance apart.
+            if count > 2 && zero_sector.is_some() {
+                // The classified face has already parted from a zero sector. Its
+                // distance cannot guide the sector walls' separation, so grow the step.
+                // A held coincidence must instead keep using parting_step below:
+                // tripling can jump over the maximum gap of a thin curved region
+                // and leave its face before reaching a separating step.
                 last_step_off_distance = step_off_distance;
                 step_off_distance = 3.0 * last_step_off_distance;
             } else if count > 2 {
@@ -1476,9 +1476,6 @@ fn sector_classify(
                 } else {
                     RadialSectorClass::CoincidentRadial
                 }));
-            }
-            if on_sector || on_radial {
-                held = true;
             }
         }
 
