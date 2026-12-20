@@ -1,0 +1,6 @@
+{"commands": [
+ {"command":"solid.box","params":{"length":40,"width":30,"height":10,"body_name":"Plate"}},
+ {"command":"solid.fillet","params":{"body":"Plate","edges":[[0,0,5],[40,0,5],[40,30,5],[0,30,5]],"radius":5}},
+ {"command":"sketch.create","params":{"plane":"XY","name":"Section","offset":5,"project_edges":false}},
+ {"command":"sketch.intersect","params":{"refs":[{"body":"Plate","face":[20.0,0,5]},{"body":"Plate","face":[40,15.0,5]},{"body":"Plate","face":[20.0,30,5]},{"body":"Plate","face":[0,15.0,5]},{"body":"Plate","face":[1.4644660940672627,1.4644660940672627,5]},{"body":"Plate","face":[38.53553390593274,1.4644660940672627,5]},{"body":"Plate","face":[38.53553390593274,28.535533905932738,5]},{"body":"Plate","face":[1.4644660940672627,28.535533905932738,5]}]}}
+]}
