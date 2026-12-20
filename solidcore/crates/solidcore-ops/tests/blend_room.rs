@@ -851,7 +851,11 @@ fn a_pocket_floor_round_meets_corner_rounds_a_hair_wider_than_it() {
     let k = 1.0 - pi / 4.0;
     let rows: [(f64, &[f64]); 4] = [
         (1.0, &[4.0, 4.00002, 4.00005, 4.0001]),
-        (1000.0, &[4000.0, 4000.02, 4000.1]),
+        // The reported large parts retain the absolute radius differences: their
+        // corner rails have radii 0.00002 and 0.0001, not 0.02 and 0.1.
+        // The Pappus formula below also applies to these slender tori; only
+        // the block dimensions and floor radius are multiplied by s.
+        (1000.0, &[4000.0, 4000.00002, 4000.0001, 4000.02, 4000.1]),
         (0.1, &[0.4, 0.40002, 0.4001]),
         (0.01, &[0.04, 0.04002, 0.04003, 0.04005, 0.0401]),
     ];
