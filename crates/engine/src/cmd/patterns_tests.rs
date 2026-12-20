@@ -10983,7 +10983,9 @@ fn a_chamfer_pattern_placed_before_its_chamfer_still_skips_copies_whose_edges_do
 }
 
 /// Without a seed run, even a nearby interactive pick must lie on an input edge
-/// within the copied-edge tolerance before any copy can be approved.
+/// within the copied-edge tolerance before any copy can be approved. Keep these
+/// picks inside the body bounds: the command projects out-of-bounds cursor picks
+/// onto their verified edges before saving them.
 #[test]
 fn a_chamfer_pattern_placed_before_its_chamfer_skips_copies_when_the_source_pick_is_off_edge() {
     let mut s = Session::default();
@@ -10993,11 +10995,9 @@ fn a_chamfer_pattern_placed_before_its_chamfer_skips_copies_when_the_source_pick
     run(&mut s, "sketch.finish", json!({}));
     run(&mut s, "solid.extrude", json!({"sketch":"Slot","profiles":[0],"distance":4,"operation":"cut","name":"Cut"}));
     run(&mut s, "solid.pattern.rectangular", json!({"features":["Cut"],"dir1":[1,0,0],"count1":3,"spacing1":16}));
-    run(
-        &mut s,
-        "solid.chamfer",
-        json!({"edges":[[12,10,4.05],[16,14,4.05],[12,18,4.05],[8,14,4.05]],"distance":1,"name":"Lip"}),
-    );
+    run(&mut s, "solid.chamfer", json!({"edges":[[12,10,3.95],[16,14,3.95],[12,18,3.95],[8,14,3.95]],"distance":1,"name":"Lip"}));
+    let solidcraft_doc::FeatureKind::Chamfer { edges, .. } = &s.doc.find_feature("Lip").unwrap().kind else { panic!("expected chamfer") };
+    assert!(edges.iter().all(|p| p.0.z == 3.95), "the saved source picks must remain off-edge");
     let lip = s.doc.features.iter().position(|f| f.name == "Lip").unwrap();
     run(&mut s, "timeline.rollback", json!({"position":lip}));
     run(&mut s, "solid.pattern.rectangular", json!({"features":["Lip"],"dir1":[1,0,0],"count1":3,"spacing1":16,"name":"Copies"}));
