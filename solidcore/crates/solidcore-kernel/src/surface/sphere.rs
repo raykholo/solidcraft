@@ -150,7 +150,7 @@ use crate::geom::geom_utility::p2::{
 };
 use crate::geom::tol::{are_same, are_same_to_tol, is_zero};
 use crate::geom::vector2d::Point2;
-use crate::geom::vector3d::{asin, sqrt, Point3, Vec3};
+use crate::geom::vector3d::{sqrt, Point3, Vec3};
 use crate::kernel::Kernel;
 use crate::math::det;
 use crate::math::{
@@ -2980,13 +2980,18 @@ impl Sphere {
 
         // Get Spherical Coordinates (degrees)
         let d_u = det::atan2(d_y, d_x) * 180.0 / PI; //  dU range:[-180 to 180]
-        let d_v = asin(d_z / self.radius) * 180.0 / PI; //  dV range:[-90 to 90]
+        // asin(z/R) loses the transverse displacement when z/R rounds to 1:
+        // at R = 10000, a 0.00002 mm miss can then become an exact pole.
+        let transverse = det::hypot(d_x, d_y);
+        let d_v = det::atan2(d_z, transverse) * 180.0 / PI;
 
         // set output
         let mut uv = Point2::new(d_u, d_v);
 
         // classify point
-        let on_pole = d_v > 90.0 - tol_2d || d_v < -90.0 + tol_2d;
+        // The projected point's distance to the nearer pole is a length,
+        // independent of sphere size; do not classify from rounded latitude.
+        let on_pole = det::hypot(transverse, d_z.abs() - self.radius) <= d3_tolerance;
         let on_seam = closed && u_domain.is_value_on_boundary(d_u, tol_2d).0;
 
         // return error for points off Sphere or outside of domain
@@ -3802,6 +3807,31 @@ mod tests {
             None,
         );
         assert_eq!(pole.location, LocationType::Pole);
+    }
+
+    /// At either pole, R^2 - d^2 rounds to R^2 for d/R = 2e-9.
+    /// The transverse coordinate still distinguishes the miss from the pole.
+    #[test]
+    fn step_inversion_preserves_a_small_absolute_pole_miss() {
+        let k = Kernel::default();
+        for radius in [10.0, 10_000.0] {
+            let s = canonical(&k, radius);
+            for sign in [-1.0, 1.0] {
+                for offset in [0.0, 0.000_02, -0.000_02] {
+                    let p = frame().origin()
+                        + frame().y_axis() * offset
+                        + frame().z_axis() * (sign * radius);
+                    let inv = s.step_inversion(&s.base.anal_uv_domain, p, 1e-9, None);
+                    assert!(inv.on_surface);
+                    if offset == 0.0 {
+                        assert_eq!(inv.location, LocationType::Pole);
+                    } else {
+                        assert_ne!(inv.location, LocationType::Pole);
+                        assert!(inv.uv.y.abs() < 90.0);
+                    }
+                }
+            }
+        }
     }
 
     /// fork dfc7cb6 (`SmSphere::CreateTrimmedCircleSegments` and the other intersection

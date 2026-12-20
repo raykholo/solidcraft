@@ -1,0 +1,1 @@
+boolean: preserve transverse displacement in sphere inversion and classify poles by absolute distance

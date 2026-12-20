@@ -15192,8 +15192,8 @@ fn a_box_beside_a_large_spheres_pole_axis_survives_its_record() {
     let cut = boolean(sphere, cutter, BooleanOp::Subtract)
         .unwrap()
         .unwrap();
-    let expected = PI * (radius.powi(3) - radius.powi(2) * offset / 2.0
-        + offset.powi(3) / 6.0);
+    let expected =
+        PI * (radius * radius * radius - radius * radius * offset / 2.0 + offset * offset * offset / 6.0);
     let before = cut.check(CheckLevel::All).unwrap();
     eprintln!("before record: {before}");
     let record = cut.to_record().unwrap().0;
@@ -15202,6 +15202,7 @@ fn a_box_beside_a_large_spheres_pole_axis_survives_its_record() {
     eprintln!("after record: {after}");
     for (stage, body) in [("constructed", cut), ("restored", restored)] {
         assert_eq!(body.solid_count().unwrap(), 1, "{stage}");
+        assert!(body.is_manifold_solid().unwrap(), "{stage}");
         let measured = volume(&body);
         eprintln!("{stage}: volume {measured:.10}, expected {expected:.10}");
         // 1 mm^3 is below 1/3000 of the slab's volume and resolves this cut
