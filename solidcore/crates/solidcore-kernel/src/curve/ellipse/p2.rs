@@ -159,7 +159,7 @@ use crate::geom::geom_utility::p1::{
 };
 use crate::geom::geom_utility::p2::{intersect_two_planes, PlanesIntersection};
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
-use crate::geom::solution_array::{ObjectKind, Solution, SolutionObject, SolutionType};
+use crate::geom::solution_array::{Contact, ObjectKind, Solution, SolutionObject, SolutionType};
 use crate::geom::tol::{
     are_same, are_same_to_tol, context_zone_tol_3d, is_zero, is_zero_to_tol, SmallTopoType,
 };
@@ -1935,6 +1935,7 @@ impl Ellipse {
         let other_center = other.position.origin();
 
         let mut intersection_points: Vec<Point3> = Vec::new();
+        let mut contact = Contact::Unclassified;
         // Two crossings upstream would have merged into one (see the module docs):
         // the second one may not add a solution the first already gave.
         let mut merged_upstream = false;
@@ -1974,8 +1975,12 @@ impl Ellipse {
                     out.needs_more_intersections = false;
                     return Ok(out);
                 }
-                CircleCircle::Tangent(p) => intersection_points.push(p),
+                CircleCircle::Tangent(p) => {
+                    contact = Contact::Touching;
+                    intersection_points.push(p);
+                }
                 CircleCircle::Crossing(p0, p1) => {
+                    contact = Contact::Crossing;
                     intersection_points.push(p0);
                     intersection_points.push(p1);
                 }
@@ -2057,6 +2062,7 @@ impl Ellipse {
         sol.objects[1] = other_obj;
         sol.num_variables = 2;
         sol.solution_type = SolutionType::SingleValue;
+        sol.contact = contact;
 
         let mut first_candidate_end = 0;
         for (candidate, ip) in intersection_points.iter().enumerate() {

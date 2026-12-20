@@ -3585,20 +3585,30 @@ fn a_bore_recut_coaxially_at_its_own_radius_keeps_the_block() {
     );
 }
 
-/// #31837: two distinct intersection circles remain at z ≈ ±0.566 despite the
-/// radial penetration being only 0.00002. The volumes are the issue's analytic
-/// integrals of the circular meridian, not values measured from a boolean.
+/// #31837: two distinct intersection circles bound the thin outer band.
 #[test]
 fn a_sphere_crossing_a_torus_outer_equator_keeps_the_material() {
+    // In the meridian, (rho-R)^2+z^2=r^2 and rho^2+z^2=s^2
+    // meet at rho=(s^2+R^2-r^2)/(2R), z=±h, h^2=r^2-a^2,
+    // a=rho-R. Outside the sphere the torus's annular area is
+    // pi[(R+sqrt(r^2-z^2))^2-(s^2-z^2)]. Integrating from -h to h
+    // gives excess=2*pi*((R^2+r^2-s^2)*h+R*(a*h+r^2*asin(h/r))).
+    // Intersection = 2*pi^2*R*r^2 - excess; difference = 4*pi*s^3/3
+    // minus intersection. Translation preserves both measures.
+    let (major, minor, radius): (f64, f64, f64) = (30_000.0, 8_000.0, 37_999.999_98);
+    let pi = core::f64::consts::PI;
+    let a = (radius * radius - major * major - minor * minor) / (2.0 * major);
+    let h = ((minor - a) * (minor + a)).sqrt();
+    let excess = 2.0 * pi
+        * ((major * major + minor * minor - radius * radius) * h
+            + major * (a * h + minor * minor * (h / minor).asin()));
+    let shared = 2.0 * pi * pi * major * minor * minor - excess;
+    let removed = 4.0 * pi * radius.powi(3) / 3.0 - shared;
     let mut failures = Vec::new();
     for (centre, intersection, expected) in [
-        (Point3::new(0.0, 0.0, 0.0), true, 37_899_280_900_179.08),
-        (Point3::new(0.0, 0.0, 0.0), false, 191_948_014_853_942.97),
-        (
-            Point3::new(100_000.0, -200_000.0, 50_000.0),
-            false,
-            191_948_014_853_942.97,
-        ),
+        (Point3::new(0.0, 0.0, 0.0), true, shared),
+        (Point3::new(0.0, 0.0, 0.0), false, removed),
+        (Point3::new(100_000.0, -200_000.0, 50_000.0), false, removed),
     ] {
         let mut k = Kernel::default();
         let sphere = api::create_sphere(&mut k, centre, 37_999.999_98).unwrap();

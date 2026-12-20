@@ -1598,7 +1598,14 @@ pub(crate) fn intersect_revolved_into<T: Revolved + ?Sized, R: Revolved + ?Sized
         // get intersection circle CenterPoint and type
         let circle_center = origin + z_axis.dot(sp0 - origin) * z_axis;
         let circle_radius = circle_center.distance(sp0);
-        let gen_curve_type = if sp1.is_parallel_to(op1, 2.0) {
+        // Preserve the generator solver's contact event. A shallow crossing is
+        // still a crossing: the two-degree tangent heuristic alone calls both
+        // sides of a thin lens tangent and loses its material sectors.
+        let gen_curve_type = if solution.contact == crate::geom::solution_array::Contact::Crossing {
+            TsectCurveType::Crossing
+        } else if solution.contact == crate::geom::solution_array::Contact::Touching
+            || sp1.is_parallel_to(op1, 2.0)
+        {
             TsectCurveType::Tangent
         } else {
             TsectCurveType::Crossing
