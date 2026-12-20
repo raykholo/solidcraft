@@ -15206,7 +15206,13 @@ fn spline_prism_origin_plane_halves_are_valid() {
     .unwrap();
     let report = body.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "operand: {}", report.text);
-    let expected = volume(&body) * 0.5;
+    // On the first half of one side the cubic power coefficients are
+    // x = [-20, 10, 20, -10], y = [-20, -5/2, -10, 15/2].
+    // Integrating gives integral(x dy) = 355/6 and integral(y dx) = -2755/6.
+    // Eight reflected half-sides and Green's 1/2 factor give area 6220/3.
+    // The centred sweep is 40 high, so each origin-plane half is 20 * area.
+    let expected = 124400.0 / 3.0;
+    assert!(near(volume(&body), 2.0 * expected));
     // Round-trip through the same exact record boundary used by imported bodies.
     let (record, _) = body.to_record().unwrap();
     for axis in 0..3 {
