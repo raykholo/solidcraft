@@ -15179,6 +15179,18 @@ fn a_wedge_a_hair_steep_is_cut_or_empty_never_refused() {
 /// This separates noise introduced before the kernel from a sweep/boolean defect.
 #[test]
 fn revolve_block_and_rod_all_three_booleans() {
+    revolve_block_and_rod_boolean_control(false);
+}
+
+/// The same exact quarter-circle in rational quadratic form isolates arc recognition
+/// from sketch solving. Its middle weight is cos(pi/4), and its control point is
+/// the intersection of the endpoint tangents. No fitted coordinates are used.
+#[test]
+fn revolve_block_and_rod_rational_all_three_booleans() {
+    revolve_block_and_rod_boolean_control(true);
+}
+
+fn revolve_block_and_rod_boolean_control(rational: bool) {
     all_fixes();
     let block = make_box([-12.0, -12.0, 0.0], [40.0, 24.0, 24.0]).unwrap();
     let rod_profile = [Curve::Arc {
@@ -15208,7 +15220,10 @@ fn revolve_block_and_rod_all_three_booleans() {
     ];
     let mut profile: Vec<_> = points
         .windows(2)
-        .map(|p| Curve::Line { start: p[0], end: p[1] })
+        .map(|p| Curve::Line {
+            start: p[0],
+            end: p[1],
+        })
         .collect();
     profile.push(Curve::Arc {
         center: [28.0, -24.0, 24.0],
@@ -15218,13 +15233,23 @@ fn revolve_block_and_rod_all_three_booleans() {
         start: PI / 2.0,
         end: PI,
     });
+    if rational {
+        *profile.last_mut().unwrap() = Curve::Nurbs {
+            degree: 2,
+            points: vec![
+                [28.0, -12.0, 24.0, 1.0],
+                [16.0, -12.0, 24.0, std::f64::consts::FRAC_1_SQRT_2],
+                [16.0, -24.0, 24.0, 1.0],
+            ],
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        };
+    }
     let tool = revolve(&profile, [0.0, 0.0, 24.0], [1.0, 0.0, 0.0], PI, true).unwrap();
     // Body: rectangle plus the disc segment above z=24. Tool: Pappus' theorem.
     // Intersection: polar integral in fixtures/solidcraft/11320-*.json, error <4e-12.
-    let d: f64 = 0.2;
-    let body_volume = 40.0
-        * (24.0 * 24.0 + PI * 144.0 / 2.0 + d * (144.0 - d * d).sqrt()
-            + 144.0 * (d / 12.0).asin());
+    // Evaluating 40 * (576 + 72*pi + d*sqrt(144-d*d)
+    // + 144*asin(d/12)) at d=0.2 gives 32279.777953079 mm^3.
+    let body_volume = 32279.777953079;
     let tool_volume = 21401.287697557;
     let intersection = 3293.320340384;
     for (op, expected) in [
@@ -15240,6 +15265,9 @@ fn revolve_block_and_rod_all_three_booleans() {
         assert!(result.is_manifold_solid().unwrap(), "{op:?}");
         assert_eq!(result.to_record().unwrap().0.shells.len(), 1);
         let measured = volume(&result);
-        assert!((measured - expected).abs() < 0.01, "{op:?}: {measured} != {expected}");
+        assert!(
+            (measured - expected).abs() < 0.01,
+            "{op:?}: {measured} != {expected}"
+        );
     }
 }
