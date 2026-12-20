@@ -2823,6 +2823,36 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
                 }
             }
         }
+        // Temporary, test-only junction trace for the crossing-spline regression. In a
+        // planar rotation system every leaving half-edge has exactly one predecessor.
+        #[cfg(test)]
+        if tests::island_course::TRACE_JUNCTIONS.with(std::cell::Cell::get) {
+            for (node, out) in outgoing.iter().enumerate().filter(|(_, out)| out.len() > 2) {
+                let mut successors = Vec::new();
+                eprintln!("junction {node}, pass {pass}, outgoing {out:?}");
+                for &twin in out {
+                    let Some(arrival) = course(twin ^ 1) else { continue };
+                    let Some(reverse) = course(twin) else { continue };
+                    let leaving = out.iter().filter(|&&o| o != twin).filter_map(|&o| course(o).map(|s| (s, o)));
+                    let reach = half(twin ^ 1).map(|(seg, _, _)| chord(&seg)).unwrap_or(0.0);
+                    let next = first_turn((-arrival.end_tangent()).angle(), curvature(&reverse), reach, leaving);
+                    eprintln!("incoming {}, next {next:?}, course {arrival:?}", twin ^ 1);
+                    if let Some(next) = next {
+                        successors.push(next);
+                    }
+                    if let Some(edge) = edges.get(twin / 2) {
+                        eprintln!("edge {twin}, tag {:?}, graph {:?}, course {:?}", edge.tag, half(twin), course(twin));
+                        if let Some((ci, k, _, _)) = edge.tag {
+                            eprintln!("source {:?}", exact.get(&ci).and_then(|pieces| pieces.get(k)));
+                        }
+                    }
+                }
+                successors.sort_unstable();
+                let count = successors.len();
+                successors.dedup();
+                eprintln!("rotation bijective: {}", count == out.len() && successors.len() == count);
+            }
+        }
         let mut visited = vec![false; edges.len() * 2];
         for start in 0..edges.len() * 2 {
             if !alive.get(start / 2).copied().unwrap_or(false) || visited.get(start).copied().unwrap_or(true) {
@@ -4710,16 +4740,16 @@ mod tests {
                     }
                 }
                 for x in [8.0, 7.0] {
-                    let pts = [(0.0, 0.0), (x, 5.0), (14.0, 0.0), (20.0, 0.0)]
-                        .into_iter()
-                        .map(|(x, y)| sk.add_point(point(x, y), None).unwrap())
-                        .collect();
+                    let pts =
+                        [(0.0, 0.0), (x, 5.0), (14.0, 0.0), (20.0, 0.0)].into_iter().map(|(x, y)| sk.add_point(point(x, y), None).unwrap()).collect();
                     sk.add_curve(CurveKind::Spline { pts, control: true, degree: 3, periodic: false, nurbs: None, handles: Vec::new() }, None)
                         .unwrap();
                 }
                 sk.add_line(point(20.0, 0.0), point(10.0, 30.0), None, None, None).unwrap();
                 sk.add_line(point(10.0, 30.0), point(0.0, 0.0), None, None, None).unwrap();
+                island_course::TRACE_JUNCTIONS.with(|trace| trace.set(true));
                 let profiles = find_profiles(&sk);
+                island_course::TRACE_JUNCTIONS.with(|trace| trace.set(false));
                 let picked: Vec<_> = profiles.iter().filter(|p| p.contains(point(10.0, 15.0))).collect();
                 assert_eq!(picked.len(), 1, "scale={scale}, square={square}: {profiles:?}");
                 // The triangle has area 300. Each cubic removes 25.5; their upper
@@ -6147,6 +6177,7 @@ mod tests {
             pub(crate) static SPLITS: Cell<usize> = const { Cell::new(0) };
             /// Off: each course is worked out again wherever the walk asks for it, as before.
             pub(crate) static MEMO: Cell<bool> = const { Cell::new(true) };
+            pub(crate) static TRACE_JUNCTIONS: Cell<bool> = const { Cell::new(false) };
         }
 
         /// The uncached search of `sk` (its `Debug` text: every float to the bit) and the exact parts
