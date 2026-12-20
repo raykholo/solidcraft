@@ -1028,8 +1028,7 @@ fn a_boss_overhanging_a_block_edge_by_the_tolerance_sum_is_valid() {
 fn issue_32156_thin_circular_segments_keep_their_volume() {
     all_fixes();
     for (scale, want) in [(1.0, 1.13137017e-5), (1000.0, 0.3577708761853038)] {
-        let block = make_box([0.0; 3], [60.0 * scale, 40.0 * scale, 25.0 * scale])
-            .unwrap();
+        let block = make_box([0.0; 3], [60.0 * scale, 40.0 * scale, 25.0 * scale]).unwrap();
         // Use SolidCraft's cylinder seam, rather than an axis-aligned cap seam.
         let rod = extrude(
             &[Curve::Arc {
@@ -1057,10 +1056,67 @@ fn issue_32156_thin_circular_segments_keep_their_volume() {
         let got = volume(&common);
         // The 1000x case subtracts coordinates near 30000 to resolve 2e-5.
         // Allow 1 ppm for that rounding, far below losing the sliver entirely.
-        assert!((got - want).abs() <= want * 1e-6, "rod scale {scale}: {got} vs {want}");
+        assert!(
+            (got - want).abs() <= want * 1e-6,
+            "rod scale {scale}: {got} vs {want}"
+        );
     }
+}
+
+/// The equal-circle lens has area 2 r² acos(d / (2 r)) - d sqrt(r² - d² / 4).
+/// Multiplying by height gives 5.333331733333048e-6 mm³ for r=5, d=9.99998,
+/// height=20. Its two cap arcs bound positive area despite their small separation.
+#[test]
+fn issue_32156_thin_circular_segments_lens_keeps_its_volume() {
+    use solidcore::boolean::merge::p3::{BooleanDriver, DependencyMerge};
+    use solidcore::geom::a_object::BooleanOperation;
+    use solidcore::topology::brep::p1;
+
+    all_fixes();
     let a = solidcore_ops::make_cylinder([0.0; 3], 5.0, 20.0).unwrap();
     let b = solidcore_ops::make_cylinder([9.99998, 0.0, 0.0], 5.0, 20.0).unwrap();
+    // Inspect the merge before api_brep's material-region contract. This does not
+    // bypass that contract in the regression below: it identifies where material
+    // was lost rather than attributing the refusal to the later cap repair.
+    let mut k = solidcore::Kernel {
+        fixes: solidcore::kernel::UpstreamFixes::all(),
+        ..solidcore::Kernel::default()
+    };
+    let (ka, _) =
+        solidcore_convert::brep::to_kernel(&mut k, &a.to_record().unwrap().0, true).unwrap();
+    let (kb, _) =
+        solidcore_convert::brep::to_kernel(&mut k, &b.to_record().unwrap().0, true).unwrap();
+    let (mut primary, mut other) = (Some(ka), Some(kb));
+    let mut driver = DependencyMerge::carrying_attributes();
+    driver
+        .construct(&mut k, &mut primary, &mut other, 0.0, 0.0, None)
+        .unwrap();
+    let raw = driver
+        .manifold_boolean(
+            &mut k,
+            &mut primary,
+            &mut other,
+            &mut true,
+            &mut 0,
+            BooleanOperation::Intersection,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    eprintln!(
+        "lens raw faces={} edges={} manifold={}",
+        raw.face_list().len(),
+        p1::edges(&raw, None).unwrap().len(),
+        solidcore::topology::brep::p2::is_manifold_solid(&raw).unwrap()
+    );
+    for region in p1::regions(&raw, None).unwrap() {
+        eprintln!(
+            "lens raw region {region:?}: void={}",
+            raw.region(region).unwrap().is_void()
+        );
+    }
+    let raw_body = Body::from_kernel(raw);
+    eprintln!("lens raw record={:?}", raw_body.to_record());
     let lens = boolean(a, b, BooleanOp::Intersect)
         .unwrap()
         .expect("the lens must survive");
