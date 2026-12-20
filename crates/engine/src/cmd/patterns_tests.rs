@@ -45,6 +45,50 @@ fn circular_pattern_of_an_additive_extrusion_on_a_plate() {
     assert!(rel(volume(&mut s), 8640.0) < 1e-9, "plate plus four posts");
 }
 
+/// Diagnostic construction: a faceted plate and a raised sector share their outer
+/// boundary. Rounding the polygon to binary32 breaks quarter-turn symmetry, as
+/// with a converted faceted body, without importing any attachment geometry.
+#[test]
+fn circular_pattern_of_an_additive_sector_on_a_faceted_plate() {
+    fn area(points: &[[f64; 2]]) -> f64 {
+        points
+            .iter()
+            .zip(points.iter().cycle().skip(1))
+            .take(points.len())
+            .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+            .sum::<f64>()
+            .abs()
+            / 2.0
+    }
+    for center in [[0.0, 0.0], [113.0, 17.0]] {
+        let mut s = Session::default();
+        let polygon: Vec<_> = (0..32)
+            .map(|i| {
+                let angle = 2.0 * PI * i as f64 / 32.0 + 0.017;
+                [(center[0] + 20.0 * angle.det_cos()) as f32 as f64, (center[1] + 20.0 * angle.det_sin()) as f32 as f64]
+            })
+            .collect();
+        let inner = |p: [f64; 2]| [center[0] + (p[0] - center[0]) / 2.0, center[1] + (p[1] - center[1]) / 2.0];
+        let sector = [inner(polygon[1]), polygon[1], polygon[2], inner(polygon[2])];
+        // Shoelace gives the exact planar polygon areas. The four raised sectors
+        // are disjoint and start at the plate's top, so their volumes add.
+        let expected = area(&polygon) * 5.0 + 4.0 * area(&sector) * 12.0;
+        run(&mut s, "sketch.create", json!({"plane":"XY","name":"Facets"}));
+        run(&mut s, "sketch.line", json!({"points":polygon,"closed":true,"infer":false,"connect":false}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch":"Facets","distance":5,"body_name":"Plate"}));
+        run(&mut s, "sketch.create", json!({"plane":"XY","offset":5,"name":"Sector"}));
+        run(&mut s, "sketch.line", json!({"points":sector,"closed":true,"infer":false,"connect":false}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(&mut s, "solid.extrude", json!({"sketch":"Sector","distance":12,"operation":"join","targets":["Plate"],"name":"RaisedSector"}));
+        run(&mut s, "solid.pattern.circular", json!({"features":["RaisedSector"],"axis":{"origin":[center[0],center[1],0],"dir":[0,0,1]},"count":4,"angle":360}));
+        let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
+        assert!(errors.is_empty(), "centre {center:?}: {errors:?}");
+        assert_eq!(s.model.state().bodies.len(), 1);
+        assert!(rel(volume(&mut s), expected) < 1e-8, "centre {center:?}: polygon plate plus four sectors");
+    }
+}
+
 /// A body mirrored as a new body is made of what the body is: the copy takes its physical
 /// material and appearance. Before, the copy came out with neither.
 #[test]
