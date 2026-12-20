@@ -191,19 +191,15 @@ fn large_round_over_a_barely_overlapping_hole_rim() {
     for overlap in [0.0001, 0.001, 0.01, 0.1, 1.0, 10.0] {
         let mut k = kernel();
         let block = create_box(&mut k, Point3::ZERO, 60000.0, 25000.0, 40000.0).unwrap();
-        let drill = create_cylinder(
-            &mut k,
-            p(47000.0 + overlap, 12500.0, 0.0),
-            5000.0,
-            40000.0,
-        )
-        .unwrap();
+        let drill =
+            create_cylinder(&mut k, p(47000.0 + overlap, 12500.0, 0.0), 5000.0, 40000.0).unwrap();
         let mut body = boolean_difference(&mut k, block, drill).unwrap();
         let e = edge_between(&k, &body, p(60000.0, 0.0, 0.0), p(60000.0, 25000.0, 0.0));
         let mut session = FilletSession::new(&mut k, &mut body).unwrap();
         session
             .prepare_constant_radius_edges(&mut k, &[e], 8000.0, 1, 1, 1.0)
             .unwrap();
+        eprintln!("hole-rim overlap {overlap}");
         let result = session.do_fillet(&mut k);
         let info = session.error_info().clone();
         drop(session);

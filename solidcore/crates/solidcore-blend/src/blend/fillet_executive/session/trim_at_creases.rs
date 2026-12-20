@@ -2737,6 +2737,21 @@ impl FilletSession<'_> {
                         )?,
                     },
                 };
+                // Temporary #32233 gate diagnostic: compare the exact intersection
+                // endpoints with the pieces retained by face clipping below.
+                eprintln!(
+                    "crease sheet {s:?} target {f:?} tol {tol:e} held {} found {}",
+                    held.contains(&f),
+                    found.len()
+                );
+                for c in &found {
+                    let ivl = c.natural_interval();
+                    eprintln!(
+                        "  ends {:?} {:?}",
+                        c.evaluate_point(k, ivl.min())?,
+                        c.evaluate_point(k, ivl.max())?
+                    );
+                }
                 // each crease where it lies inside both faces
                 let mut in_face = Vec::new();
                 let mut along = Vec::new();
@@ -2784,6 +2799,13 @@ impl FilletSession<'_> {
                         &mut meet_splits,
                     )?;
                 }
+                eprintln!(
+                    "  clipped {} along {} sheet pieces {} meets {}",
+                    in_face.len(),
+                    face_creases.len(),
+                    pieces.len() - before,
+                    meet_splits.len()
+                );
                 if pieces.len() > before {
                     // A face past a cliff meets the face the rail leaves (one the blend
                     // rolls on) at a sharp edge. One that runs on from it tangentially (a
@@ -3015,6 +3037,7 @@ impl FilletSession<'_> {
             if on.iter().any(|f| own.contains(f)) {
                 on.retain(|f| own.contains(f));
             }
+            eprintln!("sheet boundary {e:?} faces {on:?}");
             on_faces.push(on);
         }
         let mut extensions: Vec<Extension> = Vec::new();
@@ -3173,6 +3196,7 @@ impl FilletSession<'_> {
             let curves = on.clone();
             let (new_faces, on_edges) =
                 self.with_target_env(k, |k, b, env, _| merge_curves(k, b, env, f, tol, on, None))?;
+            eprintln!("imprint {f:?} split {new_faces:?} edges {on_edges:?}");
             imprinted.extend(on_edges);
             imprints.push(([vec![f], new_faces].concat(), curves));
         }
@@ -3379,6 +3403,13 @@ impl FilletSession<'_> {
                 }
                 for g in edge::faces(target, e, None)? {
                     if gone.insert(g) {
+                        let c = edge_curve(k, target, e)?;
+                        let ivl = edge::interval(target, e)?;
+                        eprintln!(
+                            "unblocked {f:?} -> {g:?} edge {e:?}: {:?} {:?}",
+                            c.evaluate_point(k, ivl.min())?,
+                            c.evaluate_point(k, ivl.max())?
+                        );
                         gone_order.push(g);
                         front.push(g);
                     }
