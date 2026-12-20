@@ -1,0 +1,5 @@
+{
+  "en": {
+    "warning.offset_numbered_cylinder_wall": "saved face `{name}` was a numbered piece; the offset now covers the whole side wall"
+  }
+}
