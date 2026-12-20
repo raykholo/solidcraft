@@ -62,3 +62,50 @@ pub fn norm_squared(vector: Box3) -> Ivl {
 pub fn norm(vector: Box3) -> Ivl {
     norm_squared(vector).sqrt()
 }
+
+/// Thickness bound for an unresolved intersection of exact operand boxes whose overlap is
+/// within the uncertainty of their boundaries. Each operand's two opposite boundaries can
+/// each vary by its tolerance, hence the width budget `2 * (ta + tb)`. This is diagnostic
+/// evidence only: overlapping boxes do not prove overlapping material, and a successful
+/// construction must never be refused on this bound. Disjoint or touching boxes return none.
+#[must_use]
+pub fn unresolved_overlap(
+    amin: [f64; 3],
+    amax: [f64; 3],
+    bmin: [f64; 3],
+    bmax: [f64; 3],
+    ta: f64,
+    tb: f64,
+) -> Option<f64> {
+    if !ta.is_finite() || !tb.is_finite() || ta < 0.0 || tb < 0.0 {
+        return None;
+    }
+    let mut width = f64::INFINITY;
+    for ((lo_a, hi_a), (lo_b, hi_b)) in amin.into_iter().zip(amax).zip(bmin.into_iter().zip(bmax)) {
+        if ![lo_a, hi_a, lo_b, hi_b].into_iter().all(f64::is_finite) || lo_a > hi_a || lo_b > hi_b {
+            return None;
+        }
+        let overlap = hi_a.min(hi_b) - lo_a.max(lo_b);
+        if overlap <= 0.0 {
+            return None;
+        }
+        width = width.min(overlap);
+    }
+    (width <= 2.0 * (ta + tb)).then_some(width)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unresolved_overlap;
+
+    #[test]
+    fn unresolved_overlap_requires_positive_thin_overlap() {
+        let a = [0.0; 3];
+        let b = [1.0; 3];
+        // With tolerances 1/64 each, opposite boundaries give a 1/16 width budget.
+        assert_eq!(unresolved_overlap(a, b, [0.96875; 3], [2.0; 3], 0.015625, 0.015625), Some(0.03125));
+        assert_eq!(unresolved_overlap(a, b, [0.5; 3], [2.0; 3], 0.015625, 0.015625), None);
+        assert_eq!(unresolved_overlap(a, b, b, [2.0; 3], 0.015625, 0.015625), None);
+        assert_eq!(unresolved_overlap(a, b, [1.5; 3], [2.0; 3], 0.015625, 0.015625), None);
+    }
+}

@@ -5771,3 +5771,41 @@ fn bench_nurbs_heavy_ops() {
         }
     }
 }
+
+/// #29866: the tip of a cone (base radius 0.15, height 0.2, apex up) a block leaves, 0.00001 and
+/// 0.00002 mm high, at the origin and 100000 mm out, is built or refused once with what to
+/// change, never left as a body that cannot be measured or refused by SMLib's own findings.
+#[test]
+fn a_cone_tip_a_block_leaves_is_built_or_refused_as_too_thin() {
+    for (tip, scale, shift) in [
+        (0.00001, 1.0, Vec3::ZERO),
+        (0.00001, 1.0, Vec3::new(100000.0, -200000.0, 50000.0)),
+        (0.00002, 1.0, Vec3::new(100000.0, -200000.0, 50000.0)),
+        (0.00002, 1.0, Vec3::ZERO),
+        (0.00002, 100.0, Vec3::ZERO),
+        (0.0001, 1.0, Vec3::ZERO),
+        (0.001, 1.0, Vec3::ZERO),
+    ] {
+        let height = 0.2 * scale;
+        let base_radius = 0.15 * scale;
+        let cone = revolve_about_axis(Vec3::new(0.3 * scale, 0.2 * scale, 0.0) + shift, Vec3::Z, &[[0.0, 0.0], [base_radius, 0.0], [0.0, height]]).remove(0);
+        let block = box_solid(Vec3::new(0.0, 0.0, height - tip) + shift, Vec3::new(0.6 * scale, 0.4 * scale, 0.45 * scale) + shift).unwrap();
+        match boolean(&cone, &block, BoolOp::Intersect) {
+            Ok(Some(body)) => {
+                // Similar triangles give r / tip = 0.15 / 0.2; cone volume is pi*r*r*h/3.
+                let radius = base_radius * tip / height;
+                let exact = PI / 3.0 * radius * radius * tip;
+                assert!(body.is_manifold_solid().unwrap());
+                let v = measure(&body).unwrap().volume;
+                assert!(v > 0.0 && (v - exact).abs() < 1e-3 * exact, "tip {tip} at {shift:?}: volume {v} against {exact}");
+            }
+            Ok(None) => panic!("tip {tip} at {shift:?}: no result"),
+            Err(e) => {
+                // These origin cases already build; the diagnostic must preserve them.
+                assert!(tip < 0.0001 && !(tip == 0.00002 && scale == 1.0 && shift == Vec3::ZERO), "previously measurable tip refused: {e}");
+                let e = e.to_string();
+                assert!(e.contains("too thin to be built as a solid"), "tip {tip} at {shift:?}: {e}");
+            }
+        }
+    }
+}

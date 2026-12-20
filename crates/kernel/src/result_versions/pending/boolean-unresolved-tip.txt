@@ -1,0 +1,1 @@
+boolean: report unresolved positive intersections within operand boundary uncertainty with actionable overlap guidance (#29866)

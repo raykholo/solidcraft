@@ -37,6 +37,27 @@ mod smlib {
     /// `a` and `b` combined by `op` in SMLib, with the history SMLib's tags give (none where a
     /// body's face and edge order cannot be matched to SMLib's). `None`: the result is empty.
     pub(crate) fn boolean(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
+        let result = run(a, b, op);
+        if op == BoolOp::Intersect && matches!(&result, Ok(None) | Err(KernelError::Failed(_) | KernelError::Invalid(_))) {
+            let refusal = (|| {
+                let (ba, bb) = (a.exact_bounds().ok()?, b.exact_bounds().ok()?);
+                cad_geom::interval::box3::unresolved_overlap(
+                    [ba.min.x, ba.min.y, ba.min.z], [ba.max.x, ba.max.y, ba.max.z],
+                    [bb.min.x, bb.min.y, bb.min.z], [bb.max.x, bb.max.y, bb.max.z],
+                    a.tolerance(), b.tolerance(),
+                )
+            })();
+            if let Some(width) = refusal {
+                return Err(KernelError::Failed(format!(
+                    "boolean intersection: overlap at most {width:e} mm thick is too thin to be built as a solid at the operands' tolerances; \
+                     move one body to increase the overlap, or leave the shared part out"
+                )));
+            }
+        }
+        result
+    }
+
+    fn run(a: &Body, b: &Body, op: BoolOp) -> Result<Option<Body>> {
         a.require_brep("a boolean")?;
         b.require_brep("a boolean")?;
         let shaft = if op == BoolOp::Cut
