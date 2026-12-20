@@ -1882,7 +1882,7 @@ pub(crate) fn absorb(before: &ModelState, after: &ModelState, f: &Feature, weigh
                 // but accepting it here silently changes the requested bore.
                 if shadowed && matches!(&f.kind, FeatureKind::Hole { .. }) {
                     out.push((i, Absorbed::Refused(format!(
-                        "`{}`: {} is an inclined or partial bore that cannot be kept in sheet metal yet; its swept outline would change the requested hole: drill normal through a flat panel, or drill a separate plain solid copy",
+                        "`{}`: {} has a bore outside the supported single-panel cylinder construction; its swept outline would change the requested hole: keep the bore clear of bends and seams, or drill a separate plain solid copy",
                         sk.body, f.name
                     ))));
                     continue;

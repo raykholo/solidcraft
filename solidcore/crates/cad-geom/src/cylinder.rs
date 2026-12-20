@@ -239,3 +239,56 @@ mod tests {
         assert!(hull_round_axis(&pts, o, Z, x, y, f64::INFINITY).is_none());
     }
 }
+
+/// Axis stations covering a cylinder's intersection with the slab `0..thickness`,
+/// and a rectangle enclosing both elliptical mouths. The axis must be unit length.
+/// The radial z extent is r sqrt(1 - az²); including it keeps the tool's caps
+/// outside the slab, rather than clipping the inclined bore at its mouth.
+#[must_use]
+pub fn slab_bore(
+    base: [f64; 3],
+    axis: [f64; 3],
+    radius: f64,
+    thickness: f64,
+) -> Option<([f64; 2], [[f64; 2]; 4])> {
+    let [x, y, z] = base;
+    let [ax, ay, az] = axis;
+    if !base.into_iter().chain(axis).chain([radius, thickness]).all(f64::is_finite)
+        || az == 0.0 || radius <= 0.0 || thickness <= 0.0
+    {
+        return None;
+    }
+    let radial_z = radius * (1.0 - az * az).max(0.0).sqrt();
+    let a = (-radial_z - z) / az;
+    let b = (thickness + radial_z - z) / az;
+    let near = -z / az;
+    let far = (thickness - z) / az;
+    let rx = radius * (1.0 + ax * ax / (az * az)).sqrt();
+    let ry = radius * (1.0 + ay * ay / (az * az)).sqrt();
+    let x0 = (x + ax * near).min(x + ax * far) - rx;
+    let x1 = (x + ax * near).max(x + ax * far) + rx;
+    let y0 = (y + ay * near).min(y + ay * far) - ry;
+    let y1 = (y + ay * near).max(y + ay * far) + ry;
+    Some(([a.min(b), a.max(b)], [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]))
+}
+
+/// Exact conic section of a unit-axis cylinder on the plane z = `z`.
+#[must_use]
+pub fn slab_mouth(base: [f64; 3], axis: [f64; 3], radius: f64, z: f64) -> Option<cad_values::Region2> {
+    use cad_values::{Loop2, Region2, Seg2, Vec2};
+    let [ax, ay, az] = axis;
+    if az == 0.0 { return None; }
+    let [bx, by, bz] = base;
+    let along = (z - bz) / az;
+    let centre = Vec2::new(bx + ax * along, by + ay * along);
+    let length = (ax * ax + ay * ay).sqrt();
+    let u = if length > 0.0 { Vec2::new(ax / length, ay / length) } else { Vec2::new(1.0, 0.0) };
+    let v = Vec2::new(-u.y, u.x) * radius;
+    let u = u * (radius / az.abs());
+    let radials = [u, v, -u, -v, u];
+    let segs = radials.windows(2).filter_map(|pair| {
+        let [a, b] = pair else { return None };
+        Some(Seg2::Conic { a: centre + *a, apex: centre + *a + *b, b: centre + *b, w: std::f64::consts::FRAC_1_SQRT_2 })
+    }).collect();
+    Some(Region2 { outer: Loop2 { segs }, holes: Vec::new() })
+}

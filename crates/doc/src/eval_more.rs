@@ -3248,6 +3248,14 @@ pub(super) fn surface_hole_cut(f: &Feature, st: &mut ModelState, tools: &[super:
                         return Ok(Vec::new());
                     }
                     through
+                } else if let Some(([lo, hi], corners)) = cad_geom::cylinder::slab_bore([b.x, b.y, b.z], [a.x, a.y, a.z], radius, t) {
+                    let footprint = Region2 { outer: Loop2::polygon(&corners.map(|[x, y]| Vec2::new(x, y))), holes: Vec::new() };
+                    let through = span.0 <= lo + tol && span.1 >= hi - tol && crate::sheet_surface::holds_clear(own, &footprint);
+                    if through {
+                        span = (lo, hi);
+                        past = (t * 1e-2, t * 1e-2);
+                    }
+                    through
                 } else {
                     false
                 };
@@ -3268,6 +3276,11 @@ pub(super) fn surface_hole_cut(f: &Feature, st: &mut ModelState, tools: &[super:
             // panel or a cut through the sheet, read exactly; clear of them, it is cut here.
             let footprint = if across {
                 Loop2::circle(Vec2::new(b.x, b.y), radius)
+            } else if a.z.abs() > 1e-9 {
+                let Some((_, corners)) = cad_geom::cylinder::slab_bore([b.x, b.y, b.z], [a.x, a.y, a.z], radius, t) else {
+                    return Ok(Vec::new());
+                };
+                Loop2::polygon(&corners.map(|[x, y]| Vec2::new(x, y)))
             } else {
                 let (o, d) = (Vec2::new(b.x, b.y), Vec2::new(a.x, a.y));
                 let Some(d) = d.normalized() else { return Ok(Vec::new()) };

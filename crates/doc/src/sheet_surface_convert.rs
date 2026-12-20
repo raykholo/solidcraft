@@ -5932,6 +5932,19 @@ impl SurfaceSheet {
             })
             .collect();
         self.regions = regions;
+        // Flat cut-outs use the bore's exact intersection with the reference face
+        // (chart z = 0), rather than the union of both mouths swept through thickness.
+        for bore in &self.bores {
+            if bore.axis.z.abs() <= 1e-9 { continue; }
+            let Some(place) = dev.placements.get(bore.panel).copied().flatten() else { continue };
+            let Some(mouth) = cad_geom::cylinder::slab_mouth(
+                [bore.base.x, bore.base.y, bore.base.z],
+                [bore.axis.x, bore.axis.y, bore.axis.z], bore.radius, 0.0,
+            ) else { continue };
+            self.regions = solidcraft_kernel::planar_regions_boolean(
+                &self.regions, &[place.region(&mouth)], solidcraft_kernel::BoolOp::Cut, 1e-7,
+            )?;
+        }
         self.slits = junction_slits(&self.sheet, dev, &self.junctions)
             .into_iter()
             .chain(tear_slits(&self.sheet, dev, &self.torn, self.reliefs.depth))

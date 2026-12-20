@@ -10275,38 +10275,22 @@ fn l_bracket(s: &mut Session) -> f64 {
 /// At 30 degrees, r = 5 and t = 2 give 100 pi / sqrt(3) = 181.3799 mm³.
 /// Extruding the swept shadow adds d t² tan(a), which is a different hole.
 #[test]
-fn sheet_inclined_hole_refuses_a_swept_shadow_without_changing_the_plate() {
+fn sheet_inclined_hole_keeps_the_exact_bore() {
     let mut s = Session::default();
-    run(
-        &mut s,
-        "sheet.manage_rules",
-        json!({"name":"S2", "thickness":"2 mm", "k_factor":0.5, "bend_radius":"2 mm", "active":true}),
-    );
+    run(&mut s, "sheet.manage_rules", json!({"name":"S2", "thickness":"2 mm", "k_factor":0.5, "bend_radius":"2 mm", "active":true}));
     base(&mut s, 100.0, 60.0);
-    let before = s.doc.to_json();
-    let before_flat = flat(&mut s);
-    assert!(rel(volume(&mut s), 100.0 * 60.0 * 2.0) < 1e-6);
-    // Small tilt, the reported 30 degrees, and 45 degrees in either direction.
-    for direction in [
-        [0.017452406, 0.0, -0.999847695],
-        [0.5, 0.0, -0.8660254],
-        [FRAC_1_SQRT_2, 0.0, -FRAC_1_SQRT_2],
-        [-FRAC_1_SQRT_2, 0.0, -FRAC_1_SQRT_2],
-    ] {
-        let error = s
-            .execute("solid.hole", &json!({"position":[50,30,2], "direction":direction, "diameter":10, "name":"Inclined"}))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("Inclined") && error.contains("Body1") && error.contains("swept outline"), "{error}");
-        assert!(error.contains("drill normal") && error.contains("plain solid copy"), "{error}");
-        assert_eq!(s.doc.to_json(), before);
-        assert_eq!(flat(&mut s), before_flat);
-        assert!(rel(volume(&mut s), 12000.0) < 1e-6);
-    }
-    // The boundary remains a true normal bore: pi r² t = 50 pi mm³.
-    run(&mut s, "solid.hole", json!({"position":[50,30,2], "direction":[0,0,-1], "diameter":10}));
-    assert!(rel(12000.0 - volume(&mut s), 50.0 * PI) < 1e-4);
-    assert!(rel(12000.0 - unfolded_volume(&mut s), 50.0 * PI) < 1e-4);
+    run(&mut s, "solid.hole", json!({"position":[50,30,2], "direction":[0.5,0,-0.8660254], "diameter":10, "name":"Inclined"}));
+    // Every horizontal section is an ellipse of area pi r² / cos(30°).
+    // Thus V = pi * 25 * 2 / cos(30°) = 181.379936 mm³, not the
+    // swept-shadow volume, which adds d t² tan(30°).
+    let removed = PI * 25.0 * 2.0 / (3.0_f64.sqrt() / 2.0);
+    assert!(rel(12000.0 - volume(&mut s), removed) < 1e-6);
+    let state = s.model.state();
+    let body = &state.bodies[0].body;
+    assert!(body.is_manifold_solid().unwrap());
+    assert!((0..body.face_count()).any(|f| matches!(solidcraft_kernel::face_surface(body, f), Some(solidcraft_kernel::FaceSurface::Cylinder { .. }))));
+    assert_eq!(flat(&mut s)["bores"].as_array().map(Vec::len), Some(1));
+    assert!(rel(12000.0 - unfolded_volume(&mut s), removed) < 1e-6);
 }
 
 #[test]
