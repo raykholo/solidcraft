@@ -30609,7 +30609,7 @@ fn replay_planned(
                     }
                 }
                 if missing || unchecked {
-                    if first_missing.is_none() {
+                    if missing && first_missing.is_none() {
                         first_missing = moved_all.first().copied();
                     }
                     let why = if missing { "copied edges do not match" } else { "its edges could not be checked" };
@@ -30620,7 +30620,8 @@ fn replay_planned(
             }
             // Refuse a replay that blends nothing. A pattern includes its already
             // blended original even when every translated copy is skipped; a mirror
-            // has only its reflected placement and must not silently become a no-op.
+            // has only its reflected placement and refuses a mismatched copy. Unchecked
+            // copies keep their warnings, even when none could be approved.
             // A pattern whose source has not run (placed before it in the timeline) or did not
             // blend keeps its warnings: the source's own row shows whether it blends.
             if approved.is_empty()
