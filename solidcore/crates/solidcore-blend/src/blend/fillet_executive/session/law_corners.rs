@@ -252,16 +252,6 @@ impl FilletSession<'_> {
                 continue;
             };
             let domain = surface.natural_uv_domain_with_nurb(k)?;
-            let uv = calculate_uv_domain_from_uv_trim_curves(
-                k,
-                self.objects.target,
-                face,
-                true,
-                false,
-                false,
-            )?
-            .domain;
-            eprintln!("LC18542 candidate face={face:?} natural={domain:?} uv={uv:?}");
             let mut fillet = None;
             for (index, entry) in noted.iter().enumerate() {
                 // (a chamfer noted at its creases, #16651, by its net and definition: only
@@ -273,6 +263,16 @@ impl FilletSession<'_> {
                     break;
                 }
             }
+            let uv = calculate_uv_domain_from_uv_trim_curves(
+                k,
+                self.objects.target,
+                face,
+                true,
+                false,
+                false,
+            )?
+            .domain;
+            eprintln!("LC18542 candidate face={face:?} natural={domain:?} uv={uv:?}");
             let Some(index) = fillet else {
                 continue;
             };
