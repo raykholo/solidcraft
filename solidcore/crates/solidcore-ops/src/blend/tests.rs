@@ -5,6 +5,38 @@
 use super::*;
 
 #[test]
+fn variable_radius_on_a_notched_cylinder_rim() {
+    use crate::boolean::{boolean, BooleanOp};
+    use crate::{make_box, make_cylinder};
+    use solidcore::kernel::UpstreamFixes;
+    use solidcore::query::api_queries::edge_closest_point;
+
+    crate::session::set_thread_fixes(UpstreamFixes::NAMES.iter().copied()).unwrap();
+    let cylinder = make_cylinder([0.0; 3], 20.0, 60.0).unwrap();
+    let notch = make_box([-2.4, 17.6, 40.0], [4.8, 4.8, 20.0]).unwrap();
+    let body = boolean(cylinder, notch, BooleanOp::Subtract).unwrap().unwrap();
+    let picked = crate::session::read_body("rim pick", &body, |k, b| {
+        let edges = b.edge_list();
+        let distances = edges
+            .iter()
+            .map(|&e| edge_closest_point(k, b, e, Vec3::new(0.0, -20.0, 60.0)))
+            .collect::<solidcore::Result<Vec<_>>>()?;
+        Ok(distances.iter().position(|p| p.closest.distance < 1e-9))
+    })
+    .unwrap()
+    .unwrap();
+    fillet_variable_from(
+        &body,
+        picked,
+        [2.4, 19.8555, 60.0],
+        1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0],
+        &[1.0, 2.0, 1.0],
+    )
+    .unwrap();
+}
+
+#[test]
 fn laws_are_checked_as_their_data() {
     assert!(law_ok(1, &[0.0, 0.0, 1.0, 1.0], &[1.0, 2.0]));
     assert!(!law_ok(1, &[0.0, 0.0, 1.0], &[1.0, 2.0]));

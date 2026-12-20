@@ -1066,6 +1066,8 @@ fn blend_failure_unsized(
     e: SolidError,
     corner: bool,
 ) -> std::result::Result<Refusal, SolidError> {
+    #[cfg(test)]
+    eprintln!("unsized blend failure: {e:?}; session: {info:?}");
     if corner || info.code == FilletErrorType::CornerUnsupported as i32 {
         // the reason and the point are the session's note of the vertex; a later step's note
         // over it (`corner` alone) is not the vertex's
