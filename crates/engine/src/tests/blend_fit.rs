@@ -1147,11 +1147,18 @@ fn leaning_slot_round_reports_its_curvature_limit_through_commands() {
         let mut s = make();
         assert!((volume(&mut s) - want).abs() < want * 1e-6);
         let error = s.execute("solid.fillet", &json!({"edges": [[lean, 14.5, height]], "radius": radius})).unwrap_err().to_string();
-        eprintln!("leaning slot R{radius}, exact curvature limit {tip}: {error}");
+        // The curvature bound is geometric; the named buildable size may include
+        // the kernel's fit margin, so do not demand a radius above that margin.
+        assert!(error.contains("larger than the faces beside its edges allow"), "{error}");
         assert!(error.contains("radius"), "{error}");
         assert!(error.contains("fits") || error.contains("builds at"), "{error}");
     }
     let mut s = make();
     run(&mut s, "solid.fillet", json!({"edges": [[lean, 14.5, height]], "radius": 0.63}));
-    assert!(volume(&mut s) < want);
+    let state = s.model.state();
+    let body = &state.bodies.first().unwrap().body;
+    assert_eq!(body.shell_count(), 1);
+    assert!(body.validity().is_empty(), "{:?}", body.validity());
+    let after = volume(&mut s);
+    assert!(after > 0.0 && after < want, "{after}, original exact volume {want}");
 }
