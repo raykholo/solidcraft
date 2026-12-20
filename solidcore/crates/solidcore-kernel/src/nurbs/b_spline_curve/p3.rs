@@ -2541,8 +2541,14 @@ impl BSplineCurve {
             // for now - allow endPair ControlPoint coincidence, but output a warning
 
             // check for start ControlPoint coincidence
-            let euclid = cpt(0)?.to_euclid();
-            let start_scaled_zero = EFF_ZERO * (1.0 + euclid.max_dimension());
+            // Coincidence is a property of the curve, independent of its placement.
+            // Use displacements from its first control point: translating every point
+            // by T cancels T, whereas the old world-coordinate scale grew with |T|.
+            let anchor = cpt(0)?.to_euclid();
+            let curve_size = pw.iter().fold(0.0_f64, |size, p| {
+                size.max((p.to_euclid() - anchor).max_dimension())
+            });
+            let start_scaled_zero = EFF_ZERO * (1.0 + curve_size);
             let start_cpt_dist = dist_cpt_cpt(cpt(0)?, cpt(1)?);
 
             // not upstream (WR-668): not at a zero-speed tangent end, whose first two
@@ -2565,8 +2571,7 @@ impl BSplineCurve {
 
             // check for end ControlPoint coincidence
             let i_n = cur.n();
-            let euclid = cpt(i_n)?.to_euclid();
-            let end_scaled_zero = EFF_ZERO * (1.0 + euclid.max_dimension());
+            let end_scaled_zero = start_scaled_zero;
             let end_cpt_dist = dist_cpt_cpt(cpt(i_n.wrapping_sub(1))?, cpt(i_n)?);
             if is_zero_to_tol(end_cpt_dist, end_scaled_zero) {
                 // (upstream tests and reports the start pair's values here)
@@ -2978,9 +2983,11 @@ impl BSplineCurve {
             let mut stretch = [-1.0, -1.0];
             if radii {
                 for (end, slot) in stretch.iter_mut().enumerate() {
-                    let i = if end == 0 { 0 } else { cur.n() };
-                    let end_cpt = cpt(i)?.to_euclid();
-                    let scaled_zero = EFF_ZERO * (1.0 + end_cpt.max_dimension());
+                    let anchor = cpt(0)?.to_euclid();
+                    let curve_size = pw.iter().fold(0.0_f64, |size, p| {
+                        size.max((p.to_euclid() - anchor).max_dimension())
+                    });
+                    let scaled_zero = EFF_ZERO * (1.0 + curve_size);
                     if is_zero_speed_tangent_end(self, end, scaled_zero, ovr.edge_ends)? {
                         if let Some(s) = zero_speed_radius_stretch(copy_curve, end, radius_tol)? {
                             // Preserve WR-668 for tangent supports: their endpoint

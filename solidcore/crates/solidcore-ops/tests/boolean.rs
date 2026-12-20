@@ -15212,6 +15212,7 @@ fn viviani_window_small_far_from_origin() {
         let (b, _) = Body::from_record(&rb, true).unwrap();
         let result = boolean(a, b, BooleanOp::Intersect).unwrap().unwrap();
         assert_eq!(result.solid_count().unwrap(), 1);
+        assert!(result.is_manifold_solid().unwrap(), "center={center:?}");
         let actual = volume(&result);
         // Allow 1e-8 relative integration error, including world-coordinate
         // rounding at the distant placement.
