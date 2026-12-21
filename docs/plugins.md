@@ -164,7 +164,8 @@ that triggered the notification. Each invocation uses a fresh guest instance.
 Handler results use the existing 1 MiB JSON reply limit; retained panel data is
 limited to 16 MiB in total. Exceeding either limit reports a typed limit error.
 
-A listener can refresh its own plugin's docked panel with `ui.set-data`. The host
+A listener can refresh its own plugin's docked panel with `ui.set-data`, and rebuild
+its controls tree with `ui.set-controls`. The host
 adopts successful panel updates from the handler's scratch session and merges them
 into the open panel once per frame. The handler cannot update another plugin's
 panel, edit the design, write files, or change panel visibility. Listeners run only

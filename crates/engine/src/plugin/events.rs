@@ -230,6 +230,21 @@ fn publish_listener(session: &mut Session, scratch: &Session, plugin: &str, entr
     {
         current.data.clone_from(&after.data);
     }
+    // A listener may also rebuild its own panels' controls trees (`ui.set-controls`).
+    if let Some(after) = scratch.plugin_state.panels.get(plugin)
+        && let Some(current) = session.plugin_state.panels.get_mut(plugin)
+        && current.approval == after.approval
+    {
+        for panel in &after.declarations.panels {
+            let tree = panel.layout.nodes.iter().find(|node| matches!(node.widget, ui::Widget::Controls(_)));
+            if let Some(tree) = tree
+                && let Some(target) = current.declarations.panels.iter_mut().find(|target| target.id == panel.id)
+                && let Some(node) = target.layout.nodes.iter_mut().find(|node| matches!(node.widget, ui::Widget::Controls(_)))
+            {
+                node.widget = tree.widget.clone();
+            }
+        }
+    }
     Ok(())
 }
 

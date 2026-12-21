@@ -157,7 +157,11 @@ pub(super) fn set_controls(
     controls: &ui::ControlsSpec,
     runtime: &RuntimeManifest,
 ) -> craft_plugin::Result<()> {
-    caller(session, panel)?.declarations.set_controls(panel, controls.clone(), runtime)
+    let session = session.ok_or_else(|| HostError::InvalidInput { field: "ui".into(), reason: "no active transaction".into() })?;
+    if session.plugin_state.on_show_panel.as_deref().is_some_and(|own| own != panel) {
+        return Err(HostError::PermissionDenied { permission: "on_show may update only its own panel".into() });
+    }
+    caller(Some(session), panel)?.declarations.set_controls(panel, controls.clone(), runtime)
 }
 
 pub(super) fn controls(session: &Session, panel: &str) -> Option<ui::ControlsSpec> {

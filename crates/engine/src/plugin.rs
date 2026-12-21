@@ -1749,9 +1749,6 @@ impl PluginHost for SolidCraftHost {
         panels::set_data(self.transaction.as_mut(), panel, updates)
     }
     fn ui_set_controls(&mut self, panel: &str, controls: &ui::ControlsSpec, runtime: &RuntimeManifest) -> craft_plugin::Result<()> {
-        if self.session.plugin_state.listener_design.is_some() {
-            return Err(HostError::PermissionDenied { permission: "ui.set-controls from listener".into() });
-        }
         panels::set_controls(self.transaction.as_mut(), panel, controls, runtime)
     }
     fn ui_controls(&self, panel: &str) -> Option<ui::ControlsSpec> {
