@@ -886,6 +886,13 @@ known to its tolerance, not a crossing of the seam (`runs_along_seam`,
 `proto_topology/p3.rs`): a drill whose wall passed within the tolerance of a cut ball's rim
 vertex on the seam was left open there (tangency-labs/solidcore#3339).
 
+A curve dropped onto a surface (`drop_curve_base`, `intersect/surface_drop_lib/p3.rs`) ends on a
+pole only where its end is within the drop's tolerance of it. A small derivative alone does not
+make a pole (`Surface::is_off_pole`, `surface/surface/p5.rs`): beside a pole the free parameter is
+defined, and moving the end to the meridian of the curve's tangent leaves the curve by up to twice
+the end's distance from the pole. A notch whose corner passes 2e-5 beside a ball's poles had its
+arcs trimmed onto the seam that way (tangency-labs/solidcraft#32271).
+
 A proto vertex can also stand on a seam that no curve meets. Near a tangent touch a crossing is
 known along an edge only to tolerance / sin θ, so one proto vertex (one point, "One point or two")
 can take in two points on one face of an operand, one just after its seam and one just before it,

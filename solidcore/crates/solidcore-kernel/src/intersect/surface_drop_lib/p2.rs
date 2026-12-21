@@ -349,6 +349,8 @@ fn is_between(c: f64, a: f64, b: f64) -> bool {
 
 /// `crSurface.IsSingularity(uv, eSingularDirection, dTol3d)` (virtual: the plane
 /// override, the base body otherwise; `bPtTestOnly` defaults to `FALSE`).
+/// Not upstream (#32271): a point proved farther than `tol` from the pole is not on it
+/// ([`Surface::is_off_pole`]).
 fn is_singularity(
     k: &Kernel,
     surface: &Surface,
@@ -356,12 +358,30 @@ fn is_singularity(
     tol: f64,
 ) -> Result<(bool, SurfParamType)> {
     let r = surface.is_singularity(k, uv, tol, false)?;
-    Ok((r.singular, r.direction))
+    at_pole(k, surface, uv, (r.singular, r.direction), tol)
+}
+
+/// Not upstream (#32271): `found`, an `IsSingularity` answer at `uv`, or no singularity
+/// where the point is proved farther than `tol` from the pole. A drop point taken for the
+/// pole is slid to the meridian of the curve's tangent. From a point `g` beside the pole
+/// that slide moves it by up to `2 g`: a quarter circle `g` beside a sphere's seam, starting
+/// `g` from the pole, was dropped onto the seam.
+fn at_pole(
+    k: &Kernel,
+    surface: &Surface,
+    uv: Point2,
+    found: (bool, SurfParamType),
+    tol: f64,
+) -> Result<(bool, SurfParamType)> {
+    if found.0 && surface.is_off_pole(k, uv, found.1, tol)? {
+        return Ok((false, SurfParamType::Neither));
+    }
+    Ok(found)
 }
 
 /// `crSurface.IsSingularity(uv, lSingularities, pPolePoints, eSingularDirection,
-/// dTol3d)` (virtual: the plane override, the base body otherwise).
-fn is_singularity_with_poles(
+/// dTol3d)` (virtual: the plane override, the base body otherwise; not upstream: [`at_pole`]).
+pub(super) fn is_singularity_with_poles(
     k: &Kernel,
     surface: &Surface,
     uv: Point2,
@@ -377,7 +397,7 @@ fn is_singularity_with_poles(
         tol,
         false,
     )?;
-    Ok((r.singular, r.direction))
+    at_pole(k, surface, uv, (r.singular, r.direction), tol)
 }
 
 /// `crSurface.IsOnSeam(uv, &dTol3d)` (virtual: the plane override, never on a seam;

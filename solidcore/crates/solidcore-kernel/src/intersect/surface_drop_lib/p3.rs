@@ -196,8 +196,9 @@ use super::clamped_sliver::{
 use super::knot_lines::{derivative_jumps, KnotLine, KnotLines};
 use super::p1::{remove_duplicate_drop_point_solutions, DropFailRecord, DropPt};
 use super::p2::{
-    add_span_with_policy, add_to_curve_with_policy, flush_curve_with_policy, near_pole_polygon,
-    seam_uv_tols, BoundaryPolicy, DropOffset, PointOutcome, SS_NONE,
+    add_span_with_policy, add_to_curve_with_policy, flush_curve_with_policy,
+    is_singularity_with_poles, near_pole_polygon, seam_uv_tols, BoundaryPolicy, DropOffset,
+    PointOutcome, SS_NONE,
 };
 
 /// `SM_ERR_NOT_CONVERGING` (`SmMessages.h`).
@@ -2389,16 +2390,18 @@ impl Surface {
 
         // Characterize DropPoint loc: bOnPole
         let on_pole = singularities != SS_NONE && {
-            let s = this.is_singularity_with_poles(
+            // (not upstream: a start proved farther than the tolerance from the pole is not
+            // on it, #32271)
+            let (singular, direction) = is_singularity_with_poles(
                 k,
+                this,
                 start.uv_pd[0],
-                u64::from(singularities),
-                Some(&pole_points),
+                singularities,
+                &pole_points,
                 approx_tol_3d,
-                false,
             )?;
-            singular_direction = s.direction;
-            s.singular
+            singular_direction = direction;
+            singular
         };
 
         // For DropToPolePts, finish setting sSolutions[ii].m_vStart UV values
@@ -6285,5 +6288,73 @@ mod tests {
             knots.iter().any(|&kn| (2.4999..2.5001).contains(&kn)),
             "the crossing was not split at: {knots:?}"
         );
+    }
+
+    /// #32271: a quarter circle on a ball, in a plane `g` beside its seam meridian, starts
+    /// `g` from the pole. `g` is more than the tolerance, so that start is no pole: it keeps
+    /// its own longitude, 90 degrees either side of the seam, where the arc's tangent is
+    /// parallel to the seam's. The trim follows the arc within the tolerance over its whole
+    /// length, sampled ever closer to the pole. Taken for the pole, the start was slid onto
+    /// the seam, `sqrt(2) g` from the arc: no trim fitted, or the seam itself was returned.
+    #[test]
+    fn an_arc_starting_just_beside_a_pole_keeps_its_own_start() {
+        use crate::geom::axis2_placement::Axis2Placement;
+        use crate::nurbs::b_spline_curve::p1::NurbCircleParam;
+        use crate::surface::sphere::{Sphere, SphereOptions};
+        let k = Kernel::default();
+        let tol = 1e-5;
+        for (radius, g) in [(10.0, 2e-5), (10.0, -2e-5), (1e4, 1e-4), (1e4, -1e-4)] {
+            let mut sphere = Sphere::new(
+                &k,
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::Y,
+                Extent2d::from_bounds(0.0, -90.0, 360.0, 90.0),
+                radius,
+                SphereOptions::default(),
+            )
+            .unwrap();
+            sphere.make_nurb(&k).unwrap();
+            let surface = Surface::from(sphere);
+            let domain = surface.natural_uv_domain_with_nurb(&k).unwrap();
+            // from (0, g, -r) to (r, g, 0), r^2 = R^2 - g^2
+            let frame = Axis2Placement::new(Vec3::new(0.0, g, 0.0), -Vec3::Z, Vec3::X);
+            let r = f64::sqrt(radius * radius - g * g);
+            let curve = Curve::from(
+                BSplineCurve::create_circle_segment(
+                    3,
+                    &frame,
+                    r,
+                    0.0,
+                    90.0,
+                    NurbCircleParam::Quadratic,
+                )
+                .unwrap(),
+            );
+            let interval = curve.natural_interval();
+            let dropped = surface
+                .drop_curve::<NoObject>(&k, &domain, &curve, &interval, tol, true, None, true)
+                .unwrap();
+            assert_eq!(dropped.uv_curves.len(), 1, "R={radius}, g={g}");
+            let trim = &dropped.uv_curves[0];
+            let start = trim.evaluate_point(interval.min()).unwrap();
+            let longitude = domain
+                .u_interval()
+                .evaluate(if g > 0.0 { 0.25 } else { 0.75 });
+            // the point solve's angle is within `tol / 100` over `|g|` of a radian
+            let angle = (start.x - longitude) / domain.x_length() * std::f64::consts::TAU;
+            assert!(
+                angle.abs() <= tol / 100.0 / g.abs(),
+                "R={radius}, g={g}: starts at u={}",
+                start.x
+            );
+            for i in 0..=400 {
+                let t = interval.evaluate(f64::powf(2.0, -f64::from(i) / 10.0));
+                let uv = trim.evaluate_point(t).unwrap();
+                let on_trim = surface.evaluate_point(&k, Point2::new(uv.x, uv.y)).unwrap();
+                let gap = on_trim.distance(curve.evaluate_point(&k, t).unwrap());
+                assert!(gap <= tol, "R={radius}, g={g}: {gap} off the arc at {t}");
+            }
+        }
     }
 }

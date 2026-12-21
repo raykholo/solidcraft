@@ -1,0 +1,1 @@
+split: a curve that starts or ends beside a surface's pole, farther from it than the tolerance, keeps its own end on that surface instead of being moved to the pole (#32271)

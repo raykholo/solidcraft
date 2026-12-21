@@ -394,6 +394,50 @@ impl Surface {
         })
     }
 
+    /// Not upstream (#32271): whether the surface point at `uv` is farther than `tol` from
+    /// the pole a singular `direction` names there: the collapsed side nearer to `uv` across
+    /// it. `false` where that side is not collapsed to a point, or either point is not known.
+    ///
+    /// [`Surface::is_singularity`] also calls a point singular for a first derivative that is
+    /// small beside the other one, `|S_u| < 1e-5 |S_v|` with `|S_u| < 1e-3`. On a sphere of
+    /// radius `R` over `[0, 1]^2` that reaches about `5e-6 R` from the pole, at most 1.8e-4:
+    /// past any tolerance on a large ball. The free parameter is defined there, and replacing
+    /// it by another meridian's moves the point by up to twice its distance from the pole.
+    ///
+    /// # Errors
+    ///
+    /// [`SolidError::Unported`] and cancellation from the evaluations and `GetSingularities`.
+    pub(crate) fn is_off_pole(
+        &self,
+        k: &Kernel,
+        uv: Point2,
+        direction: SurfParamType,
+        tol: f64,
+    ) -> Result<bool> {
+        let domain = self.natural_uv_domain_with_nurb(k)?;
+        let (side, index) = match direction {
+            SurfParamType::U if uv.y < domain.v_interval().mid() => (SS_VMIN, 1),
+            SurfParamType::U => (SS_VMAX, 3),
+            SurfParamType::V if uv.x < domain.u_interval().mid() => (SS_UMIN, 0),
+            SurfParamType::V => (SS_UMAX, 2),
+            _ => return Ok(false),
+        };
+        let Some(sings) = ignored(self.get_singularities(k, true, false))? else {
+            return Ok(false);
+        };
+        if u64::from(sings.singular) & side == 0 {
+            return Ok(false);
+        }
+        let Some(pole) = sings
+            .pole_points
+            .and_then(|p| p.get(index).copied())
+            .filter(|p| p.is_initialized())
+        else {
+            return Ok(false);
+        };
+        Ok(ignored(self.evaluate_point(k, uv))?.is_some_and(|p| p.distance(pole) > tol))
+    }
+
     /// The unit surface normal at a singularity, the normalised sum of 17 sample normals
     /// along the iso line next to it (`EvaluateNormalAtSingularity`; the curved-bounded
     /// override forwards to its basis surface; upstream's default `d3dTol` is

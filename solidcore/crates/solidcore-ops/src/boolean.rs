@@ -856,9 +856,37 @@ mod tests {
     /// The corner is beside the poles, so its arc ends must remain distinct from them.
     #[test]
     fn sphere_notch_beside_poles_preserves_the_gap() {
+        assert_sphere_notches(&[(10.0, 0.00002), (10.0, -0.00002), (10000.0, 0.0001)]);
+    }
+
+    /// The gaps on either side of those three, one tolerance and ten: the first are the
+    /// nearest a corner can be to the poles and still be told from them.
+    #[test]
+    fn sphere_notch_one_and_ten_tolerances_beside_poles() {
+        assert_sphere_notches(&[
+            (10.0, 0.00001),
+            (10.0, -0.00001),
+            (10.0, 0.0001),
+            (10.0, -0.0001),
+        ]);
+    }
+
+    /// The other gaps of #32271 on the large ball.
+    #[test]
+    fn sphere_notch_beside_poles_of_a_large_ball() {
+        assert_sphere_notches(&[
+            (10000.0, 0.00002),
+            (10000.0, -0.00002),
+            (10000.0, -0.0001),
+            (10000.0, 0.0002),
+            (10000.0, -0.0005),
+        ]);
+    }
+
+    fn assert_sphere_notches(cases: &[(f64, f64)]) {
         all_fixes();
         let mut failures = Vec::new();
-        for (radius, gap) in [(10.0, 0.00002), (10.0, -0.00002), (10000.0, 0.0001)] {
+        for &(radius, gap) in cases {
             let ball = crate::make_sphere([0.0; 3], radius).unwrap();
             let cutter = make_box(
                 [0.0, gap, -2.0 * radius],
