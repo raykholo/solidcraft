@@ -10148,7 +10148,7 @@ fn command_namespace_snapshot_refuses_new_commands_and_read_entry_edits() {
 }
 
 #[test]
-fn runtime_pictures_are_checked_and_the_package_limit_keeps_the_old_tree() {
+fn runtime_pictures_are_checked_and_the_named_at_once_limit_keeps_the_old_tree() {
     let mut manifest = panel_manifest();
     manifest["capabilities"] = json!(["commands@0.2", "ui@0.4", "ui-controls@0.1"]);
     manifest["runtime"]["ui"]["ui_version"] = json!(4);
@@ -10167,14 +10167,24 @@ fn runtime_pictures_are_checked_and_the_package_limit_keeps_the_old_tree() {
             {"control":"image", "id":"picture", "file":name}
         ]}),
     };
-    for index in 0..64 {
+    // One picture at a time: a package may show far more than 64 pictures over a session, and
+    // only the ones named now stay loaded.
+    for index in 0..90 {
         let name = format!("picture-{index}.png");
         std::fs::write(root.join(&name), crate::drawing_pictures::tests::red_blue()).unwrap();
         host.ui_set_controls("jobs", &tree(&name), runtime).unwrap();
     }
+    let package = &host.transaction.as_ref().unwrap().plugin_state.panels["sample"];
+    assert_eq!(package.pictures.keys().collect::<Vec<_>>(), ["picture-89.png"]);
+    // One tree naming 65 pictures at once is refused and the old tree is kept.
     let previous = host.ui_controls("jobs");
-    assert_eq!(previous, Some(tree("picture-63.png")));
-    assert!(matches!(host.ui_set_controls("jobs", &tree("extra.png"), runtime), Err(HostError::LimitExceeded { .. })));
+    assert_eq!(previous, Some(tree("picture-89.png")));
+    let many = ui::ControlsSpec {
+        root: json!({"control":"column", "id":"root", "children":
+            (0..65).map(|index| json!({"control":"image", "id":format!("p{index}"), "file":format!("picture-{index}.png")})).collect::<Vec<_>>()
+        }),
+    };
+    assert!(matches!(host.ui_set_controls("jobs", &many, runtime), Err(HostError::LimitExceeded { .. })));
     assert_eq!(host.ui_controls("jobs"), previous);
     host.rollback_transaction().unwrap();
     host.begin_transaction().unwrap();

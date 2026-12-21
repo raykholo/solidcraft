@@ -171,17 +171,20 @@ pub(super) fn set_controls(
     let package = caller(Some(session), panel)?;
     let mut declarations = package.declarations.clone();
     declarations.set_controls(panel, controls.clone(), runtime)?;
-    let names: BTreeSet<_> = package.picture_names.iter().cloned().chain(declarations.panel_images()).collect();
+    // The limit counts the pictures named now (declared ones and each panel's current tree), so a
+    // package may ship more pictures than that and show them a few at a time.
+    let names: BTreeSet<_> = declarations.panel_images().into_iter().collect();
     if names.len() > 64 {
-        return Err(HostError::LimitExceeded { limit: "panel images: at most 64 distinct pictures".into() });
+        return Err(HostError::LimitExceeded { limit: "panel images: at most 64 distinct pictures named at once".into() });
     }
-    let paths = declarations.panel_images().into_iter().filter(|path| !package.pictures.contains_key(path)).collect();
+    let paths = names.iter().filter(|path| !package.pictures.contains_key(*path)).cloned().collect();
     let loaded = swatches::check_panel_image_paths(paths, |path| {
         let folder = folder.as_ref().ok_or_else(|| "package folder is unavailable".to_string())?;
         swatches::read_artwork(Path::new(folder), path)
     })
     .map_err(|reason| HostError::InvalidInput { field: "ui.image".into(), reason })?;
     let mut pictures = (*package.pictures).clone();
+    pictures.retain(|path, _| names.contains(path));
     pictures.extend(loaded);
     package.pictures = std::sync::Arc::new(pictures);
     package.picture_names = names;
