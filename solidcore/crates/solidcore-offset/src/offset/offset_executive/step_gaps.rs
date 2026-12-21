@@ -360,6 +360,7 @@ impl OffsetExecutive {
         let mut closed_edges: Vec<(FaceId, Option<(EdgeId, FaceId)>)> = Vec::new();
         // (#26099) the edges that closed to a point, on the faces that keep their surfaces
         let points = self.squeeze_edges_closed_at_points(kernel, original, b, notifications)?;
+        self.diag_16816_loops(kernel, original, b)?;
         let mut closing = self.close_gaps_of_faces(
             kernel,
             original,
@@ -1185,6 +1186,11 @@ impl OffsetExecutive {
         let chord = BSplineCurve::create_line_segment(3, vertex_point, gap_end)?;
         let exact = self.create_offset_solid();
         let straight = chord_on_surface(kernel, &ext, &ext_domain, &chord, tol, exact)?;
+        diag_16816(&format!(
+            "gap face {:?} at_start {at_start} vertex {vertex_point:?} end {gap_end:?} orig {:?} pinched {pinched} straight {straight} tol {tol:e}",
+            self.original_face(original, f),
+            original_vertex.map(|v| original.vertex(v).map(|x| x.point)),
+        ));
 
         // The segment, from the vertex to the gap end, joined at the gap end: straight
         // where that lies on the face's surface, else the face's section by the plane of
@@ -2700,6 +2706,49 @@ struct CapPolygon {
     /// Whether a segment of the polygon is at a vertex that pinches an input face's outline:
     /// the polygon is then not taken into a face (`widen_face_over_polygon`).
     pinched: bool,
+}
+
+/// Diagnostic for solidcraft#16816 only, not for merging: one line added to a file the probe
+/// test reads back.
+fn diag_16816(line: &str) {
+    use std::io::Write as _;
+    let path = std::env::temp_dir().join("diag-16816.txt");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+impl OffsetExecutive {
+    /// Diagnostic for solidcraft#16816 only, not for merging: each offset edge use's ends,
+    /// before any gap is closed, with the original face and edge it is the offset of.
+    fn diag_16816_loops(&self, kernel: &Kernel, original: &Brep, b: &mut Brep) -> Result<()> {
+        for f in bp1::faces(b, None)? {
+            let Some(fu) = face2::upward_faceuse(b, f)? else {
+                continue;
+            };
+            for lu in b.faceuse(fu)?.loopuses.clone() {
+                for u in eu::loopuse_edgeuses(b, lu)? {
+                    let [source] = self.edgeuse_to_edgeuses.firsts(u)[..] else {
+                        continue;
+                    };
+                    let from = original.vertex(edgeuse_vertex(original, source)?)?;
+                    diag_16816(&format!(
+                        "use face {:?} edge {:?} orig start {:?} ends {:?} -> {:?}",
+                        self.original_face(original, f),
+                        self.original_edge(original, b, u)?,
+                        from.point,
+                        point_at(kernel, b, u, 0.0)?,
+                        point_at(kernel, b, u, 1.0)?,
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl GapSegment {
