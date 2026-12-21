@@ -1,4 +1,4 @@
-# Fork-only: build the Learn prototype (learn-integration) for Mac, Windows and Linux and publish a prerelease. Never upstream.
+# Fork-only: build the Learn prototype (learn-integration) for Mac, Windows and Linux and publish a prerelease. Never upstream. Apple silicon only (rerun of a cancelled job).
 name: Fork Learn prerelease
 on:
   push:
@@ -11,32 +11,12 @@ env:
   CARGO_PROFILE_RELEASE_DEBUG: "0"
   CARGO_PROFILE_RELEASE_LTO: "false"
 jobs:
-  linux:
-    runs-on: [self-hosted, aurora-sc]
-    timeout-minutes: 300
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.99.1
-      - name: Build and package (AppImage, tar.gz)
-        run: packaging/linux/package.sh --formats "appimage tar"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: learn-linux-x86_64
-          path: |
-            dist/release/*.AppImage
-            dist/release/*.tar.gz
-          compression-level: 0
-          if-no-files-found: error
-
   macos:
     strategy:
       fail-fast: false
       matrix:
         include:
           - { arch: aarch64, runner: macos-15 }
-          - { arch: x86_64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 300
     steps:
@@ -53,34 +33,8 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 330
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          targets: x86_64-pc-windows-msvc
-      - name: WiX v5
-        shell: pwsh
-        run: |
-          dotnet tool install --global wix --version 5.0.2
-          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
-      - name: Build and package
-        shell: pwsh
-        run: ./packaging/windows/package.ps1 -Arch x64
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: learn-windows-x64
-          path: dist/release/*.msi
-          compression-level: 0
-          if-no-files-found: error
-
   prerelease:
-    needs: [linux, macos, windows]
-    if: always() && needs.linux.result == 'success'
+    needs: [macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
