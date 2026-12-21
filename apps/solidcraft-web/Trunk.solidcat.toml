@@ -13,6 +13,12 @@ features = ["solidcat"]
 addresses = ["127.0.0.1"]
 port = 8782
 
+# The browser plugin runtime (jco), fetched and checked before the build, as Trunk.toml does.
+[[hooks]]
+stage = "pre_build"
+command = "python3"
+command_arguments = ["plugin-runtime.py"]
+
 [[hooks]]
 stage = "post_build"
 command = "sh"
