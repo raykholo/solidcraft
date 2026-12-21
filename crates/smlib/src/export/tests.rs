@@ -41,34 +41,29 @@ mod native_tests {
         }
     }
 
-    /// Command-level kernel recipe: a 50 x 50 x 6 box cut by a through
-    /// cylinder. Its exact volume is 15000 - pi * 5^2 * 6 mm^3.
-    /// Recreate the imported spline representation, then the writer's
-    /// overhanging trim intervals, without reading an external file.
+    /// A 50 x 50 x 6 box cut by a through cylinder of radius 5, each trim's end knots then moved
+    /// 4e-9 of its interval past its edge's, as on an imported part whose booleans were refused
+    /// (solidcraft#32173). The rims are on their circles' splines, which have no point past
+    /// their end knots, so those trims were not found on their edges. They are within tolerance:
+    /// the record is a closed solid of 50 * 50 * 6 - pi * 5^2 * 6 mm^3.
     #[test]
     fn a_boolean_with_overhanging_spline_trims_keeps_its_closed_volume() {
         let block = Brep::make_box([0.0; 3], [50.0, 50.0, 6.0]).unwrap();
         let tool = Brep::make_cylinder([25.0, 25.0, -1.0], 5.0, 8.0).unwrap();
         let cut = block.boolean(&tool, crate::BooleanOp::Subtract).unwrap().unwrap();
-        let record = cut.to_native().unwrap();
-        let arrays = crate::import::arrays_keeping_splines(&record, true).unwrap();
-        let spline_body = Brep::from_arrays(&arrays).unwrap();
-        let mut arrays = spline_body.arrays().unwrap();
+        let mut arrays = cut.arrays().unwrap();
         let counts = arrays.ints[&EDGEUSE_NURBS_VERTEX_COUNT].clone();
         let orders = arrays.ints[&EDGEUSE_NURBS_ORDER].clone();
         let knots = arrays.reals.get_mut(&EDGEUSE_NURBS_KNOTS).unwrap();
         let mut offset = 0;
-        let mut changed = 0;
-        for (n, order) in counts.into_iter().zip(orders) {
-            let (n, order) = (n as usize, order as usize);
-            if n == 0 || order == 0 {
+        for (n, order) in counts.iter().zip(&orders) {
+            let (n, order) = (*n as usize, *order as usize);
+            if n == 0 {
                 continue;
             }
             let k = &mut knots[offset..offset + n + order];
             let (a, z) = (k[order - 1], k[n]);
-            // Keep the endpoint control points: only the parameter domain
-            // overhangs. The lifted endpoint is still exactly on the edge.
-            let gap = 1e-7 * (z - a);
+            let gap = 4e-9 * (z - a);
             for t in k {
                 if *t == a {
                     *t -= gap;
@@ -77,14 +72,28 @@ mod native_tests {
                 }
             }
             offset += n + order;
-            changed += 1;
         }
-        assert!(changed > 0, "the construction must exercise spline trims");
+        // The uses this is about: more than a rounding past an edge whose spline ends there.
+        let flat = View(&arrays);
+        let uses = flat.i(EDGEUSE_EDGE);
+        let (edges, _) = curves(flat, flat.i(EDGE_CURVE_TYPE).len()).unwrap();
+        let mut past = 0;
+        for (u, trim) in trims(View(&arrays), uses.len()).unwrap().iter().enumerate() {
+            let (curve, form, [a, z], Some(map)) = &edges[uses[u] as usize] else { continue };
+            let (Some(trim), Some(edge)) = (trim, solidcore_ops::pcurve::EdgePointEval::new(form.as_ref().unwrap_or(curve))) else { continue };
+            let same = arrays.ints[&EDGEUSE_ORIENTATION][u] == 1;
+            let [lo, hi] = trim.interval().unwrap();
+            let ends = if same { [lo, hi] } else { [-hi, -lo] };
+            let beyond = ends.iter().any(|t| edge.point(map[0] * t + map[1]).is_none());
+            let refused = mapped(trim, same, *map, [a.min(*z), a.max(*z)], &|_, _| false, &|_| false).is_err();
+            past += usize::from(beyond && refused);
+        }
+        assert!(past > 0, "no trim runs past its edge's spline");
         let (record, _) = native(&arrays).unwrap();
         solidcore_ops::record_check::validate(&record).unwrap();
         let back = Brep::from_record(&record, true).unwrap();
         assert!(back.is_manifold_solid().unwrap());
-        let want = 15000.0 - PI * 25.0 * 6.0;
+        let want = 50.0 * 50.0 * 6.0 - PI * 25.0 * 6.0;
         let got = back.mass_properties(MEASURE_ACCURACY).unwrap().volume;
         assert!((got - want).abs() < 1e-6 * want, "{got} vs {want}");
     }
@@ -743,27 +752,39 @@ mod mapped_tests {
         assert_eq!(eval(&out, edge[1]), eval(&trim, -z));
     }
 
-    /// Reduced construction from the imported cover's refused trim interval (#32173).
-    /// The plane trim overhangs a straight spline by 4.235e-9 in parameter,
-    /// also 4.235e-9 mm in space, within the edge's 1e-6 mm tolerance.
+    /// The trim of solidcraft#32173, which starts 4.235e-9 before its edge's spline: on a plane at
+    /// unit speed, 4.235e-9 mm along the face, within the edge's 1e-6 mm, so it is the edge's.
+    /// Asked of the edge's spline, which has no point there, it was refused. The same for the use
+    /// against the edge (the trim reversed by t -> -t, its last end past the edge's start), and
+    /// for an edge parameter mapped by 2t - 1. A trim moving 1e6 mm per unit there is 4.235e-3 mm
+    /// off the edge's start, over the tolerance: still refused.
     #[test]
     fn an_imported_trim_overhanging_its_spline_domain_maps_to_its_edge() {
-        let a = 3.9999999957650445;
-        let edge = [4.0, 4.088763269888404];
-        let curve = b::Curve::Spline { knots: vec![edge[0], edge[0], edge[1], edge[1]], points: vec![[edge[0], 0.0, 0.0], [edge[1], 0.0, 0.0]] };
-        let evaluator = solidcore_ops::pcurve::EdgePointEval::new(&curve).unwrap();
+        let (a, t0, t1) = (3.9999999957650445, 4.0, 4.088763269888404);
         let plane = b::Surface::Plane { origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
-        let trim = b::Curve2::Spline { knots: vec![a, a, edge[1], edge[1]], points: vec![[a, 0.0], [edge[1], 0.0]] };
-        let on_edge = |_: f64, t: f64| solidcore_ops::pcurve::trim_end_meets_edge(&trim, &plane, true, t == edge[0], &evaluator, t, 1e-6);
-        assert!(evaluator.point(a).is_none(), "the edge must never be extrapolated");
-        // Moving the face boundary 1 mm off the edge must still be refused.
-        let off_face = b::Surface::Plane { origin: [0.0, 0.0, 1.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
-        assert!(!solidcore_ops::pcurve::trim_end_meets_edge(&trim, &off_face, true, true, &evaluator, edge[0], 1e-6));
-        let along = |c: &b::Curve2| along_edge(c, &plane, Some(&evaluator), edge, 1e-6);
-        let out = mapped(&trim, true, [1.0, 0.0], edge, &on_edge, &along).unwrap();
-        check_curve2(&out, &mut Budget::input()).unwrap();
-        assert_eq!(out.interval(), Some(edge));
-        assert!(along(&out));
+        let line = |from: f64, to: f64, speed: f64| b::Curve2::Spline {
+            knots: vec![from, from, to, to],
+            points: vec![[speed * from.abs(), 0.0], [speed * to.abs(), 0.0]],
+        };
+        let run = |trim: &b::Curve2, same: bool, map: [f64; 2]| {
+            let edge = [map[0] * t0 + map[1], map[0] * t1 + map[1]];
+            let curve = b::Curve::Spline { knots: vec![edge[0], edge[0], edge[1], edge[1]], points: vec![[t0, 0.0, 0.0], [t1, 0.0, 0.0]] };
+            let evaluator = solidcore_ops::pcurve::EdgePointEval::new(&curve).unwrap();
+            assert!(evaluator.point(map[0] * a + map[1]).is_none(), "the edge has no point before its first knot");
+            let on_edge = |_: f64, t: f64| overhang_within(trim, &plane, same, map, t == edge[0], t, 1e-6);
+            let along = |c: &b::Curve2| along_edge(c, &plane, Some(&evaluator), edge, 1e-6);
+            mapped(trim, same, map, edge, &on_edge, &along).map(|out| {
+                check_curve2(&out, &mut Budget::input()).unwrap();
+                assert_eq!(out.interval(), Some(edge));
+                assert!(along(&out), "{out:?}");
+            })
+        };
+        for map in [[1.0, 0.0], [2.0, -1.0]] {
+            run(&line(a, t1, 1.0), true, map).unwrap_or_else(|e| panic!("{map:?}: {e}"));
+            run(&line(-t1, -a, 1.0), false, map).unwrap_or_else(|e| panic!("{map:?}, reversed: {e}"));
+        }
+        let e = run(&line(a, t1, 1e6), true, [1.0, 0.0]).unwrap_err().to_string();
+        assert!(e.contains("its start") && e.contains("not at one point of the edge within its tolerance"), "{e}");
     }
 
     /// A trim already on its edge is left as it is.
