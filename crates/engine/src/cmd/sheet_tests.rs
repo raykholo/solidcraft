@@ -14901,7 +14901,8 @@ fn a_saved_scale_of_a_perforated_sheet_opens_with_its_holes_scaled() {
 }
 
 /// A mitre in the developed sheet may turn on either tangent of a bend. These
-/// tangents divide the development into panels; they are not physical corners.
+/// tangents divide the development into panels. Rounding a tangent outside linear
+/// resolution must explain an unresolved sliver instead of failing in the boolean.
 #[test]
 fn a_flat_mitre_with_vertices_on_bend_zone_edges_refolds() {
     let half_zone = (19.0 + 2.0 * 0.1) * FRAC_PI_2 / 2.0;
@@ -14925,7 +14926,19 @@ fn a_flat_mitre_with_vertices_on_bend_zone_edges_refolds() {
         );
         run(&mut s, "sketch.finish", json!({}));
         let cut = json!({"sketch": "MitreCut", "through_all": true, "direction": "symmetric", "operation": "cut"});
-        if let Err(e) = s.execute("solid.extrude", &cut) {
+        let result = s.execute("solid.extrude", &cut);
+        if label == "four decimals" {
+            // half_zone = 15.079644737... mm. Rounding to four decimals
+            // leaves a 0.000044737... mm strip at the development seam:
+            // above LINEAR_TOL (1e-6), below the body's working tolerance.
+            // The old success expectation ignored that unresolved panel sliver.
+            let error = result.expect_err("a sub-tolerance seam sliver must be explained").to_string();
+            assert!(error.contains("nearer than the model's tolerance"), "{error}");
+            assert!(error.contains("Draw the cut through the corner, or at least"), "{error}");
+            assert!(!error.contains("status 1001"), "{error}");
+            continue;
+        }
+        if let Err(e) = result {
             failures.push(format!("{label}: cut: {e}"));
             continue;
         }
