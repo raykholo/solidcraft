@@ -1,0 +1,8 @@
+{
+  "en": {
+    "plugin_install.web_fetch_failed": "Could not download the plugin. Check your connection and whether the server allows browser downloads.",
+    "plugin_install.web_http_failed": "Could not download the plugin: the server returned HTTP {status}.",
+    "plugin_install.web_store_failed": "Could not save the downloaded plugin for review.",
+    "plugin_install.web_too_large": "The plugin download exceeds the 80 MiB limit."
+  }
+}

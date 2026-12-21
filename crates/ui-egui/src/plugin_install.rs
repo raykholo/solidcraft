@@ -55,6 +55,8 @@ pub fn from_addresses() -> bool {
 struct Featured {
     name: String,
     url: String,
+    #[serde(default)]
+    web_url: Option<String>,
 }
 
 fn parse_featured(text: &str) -> Result<Vec<Featured>, String> {
@@ -75,6 +77,9 @@ fn parse_featured(text: &str) -> Result<Vec<Featured>, String> {
         if entry.name.trim().is_empty() || entry.name.len() > 128 || entry.name.chars().any(char::is_control) {
             return Err("invalid featured plugin name".into());
         }
+        if entry.web_url.as_deref().is_some_and(|url| !valid_web_url(url)) {
+            return Err("invalid featured plugin web address".into());
+        }
         let source = solidcraft_engine::plugin::github::Source::parse(&entry.url).map_err(|error| error.to_string())?;
         if !sources.insert((source.repository.to_lowercase(), source.tag)) {
             return Err("duplicate featured plugin".into());
@@ -83,15 +88,30 @@ fn parse_featured(text: &str) -> Result<Vec<Featured>, String> {
     Ok(entries)
 }
 
+fn valid_web_url(value: &str) -> bool {
+    if value.is_empty() || value.len() > 2048 || value.chars().any(|c| c.is_control() || c.is_whitespace()) || value.contains('\\') {
+        return false;
+    }
+    if let Ok(url) = url::Url::parse(value) {
+        return url.scheme() == "https" && url.host_str().is_some() && url.username().is_empty() && url.password().is_none();
+    }
+    !value.starts_with('/') && !value.contains([':', '?', '#', '%']) && !value.split('/').any(|part| part == "..")
+}
+
+fn featured_visible(entry: &Featured, web: bool, network: bool) -> bool {
+    if web { entry.web_url.is_some() } else { network }
+}
+
 pub(crate) fn featured(app: &mut SolveApp, ui: &mut egui::Ui) {
     featured_list(app, ui, include_str!(concat!(env!("OUT_DIR"), "/package-inputs/assets/featured-plugins.json")));
 }
 
 fn featured_list(app: &mut SolveApp, ui: &mut egui::Ui, text: &str) {
-    if !available() || !from_addresses() {
+    if !available() {
         return;
     }
     let Ok(entries) = parse_featured(text) else { return };
+    let entries: Vec<_> = entries.iter().filter(|entry| featured_visible(entry, cfg!(target_arch = "wasm32"), from_addresses())).collect();
     if entries.is_empty() {
         return;
     }
@@ -100,13 +120,65 @@ fn featured_list(app: &mut SolveApp, ui: &mut egui::Ui, text: &str) {
             if crate::ui_kit::settings_search::querying(ui) && crate::ui_kit::settings_search::texts_hit(ui, &[&entry.name]) {
                 crate::ui_kit::settings_search::reveal(ui);
             }
-            let response = ui_kit::icon_label_button(ui, &entry.name, "import", !crate::plugins::busy(app), false);
+            let response = ui_kit::icon_label_button(
+                ui,
+                &entry.name,
+                "import",
+                !crate::plugins::busy(app) && !(cfg!(target_arch = "wasm32") && app.file_picker_busy()),
+                false,
+            );
             crate::scenario::publish_target(&format!("prefs:plugins:featured:{index}"), response.rect);
             if response.clicked() {
+                #[cfg(not(target_arch = "wasm32"))]
                 review_url(app, entry.url.clone());
+                #[cfg(target_arch = "wasm32")]
+                if let Some(url) = &entry.web_url {
+                    app.begin_file_task(fetch_featured(url.clone()), |app, result| match result {
+                        Ok(bytes) => {
+                            let path = "/plugin-download.zip";
+                            match solidcraft_engine::io::vfs::write(path, &bytes) {
+                                Ok(()) => review(app, path.into()),
+                                Err(_) => app.set_status(tr!("plugin_install.web_store_failed"), true),
+                            }
+                        }
+                        Err(error) => app.set_status(error, true),
+                    });
+                }
             }
         }
     });
+}
+
+/// Read incrementally so an untrusted response cannot allocate an unlimited archive.
+#[cfg(target_arch = "wasm32")]
+async fn fetch_featured(address: String) -> Result<Vec<u8>, String> {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+    let failed = || tr!("plugin_install.web_fetch_failed");
+    let window = web_sys::window().ok_or_else(failed)?;
+    let base = window.document().and_then(|doc| doc.base_uri().ok().flatten()).ok_or_else(failed)?;
+    let url = url::Url::parse(&base).and_then(|base| base.join(&address)).map_err(|_| failed())?;
+    let response: web_sys::Response =
+        JsFuture::from(window.fetch_with_str(url.as_str())).await.map_err(|_| failed())?.dyn_into().map_err(|_| failed())?;
+    if !response.ok() {
+        return Err(tr!("plugin_install.web_http_failed", status = &response.status().to_string()));
+    }
+    let reader: web_sys::ReadableStreamDefaultReader = response.body().ok_or_else(failed)?.get_reader().dyn_into().map_err(|_| failed())?;
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = JsFuture::from(reader.read()).await.map_err(|_| failed())?;
+        if js_sys::Reflect::get(&chunk, &"done".into()).map_err(|_| failed())?.as_bool() == Some(true) {
+            break;
+        }
+        let value = js_sys::Reflect::get(&chunk, &"value".into()).map_err(|_| failed())?;
+        let data = js_sys::Uint8Array::new(&value);
+        if data.length() as usize > solidcraft_engine::plugin::install::MAX_ZIP_BYTES.saturating_sub(bytes.len()) {
+            let _ = reader.cancel();
+            return Err(tr!("plugin_install.web_too_large"));
+        }
+        bytes.extend_from_slice(&data.to_vec());
+    }
+    Ok(bytes)
 }
 
 /// Both URL entry points use the ordinary dry-run, digest checks, and confirmation.
@@ -690,6 +762,33 @@ pub(crate) fn installed(app: &mut SolveApp, plugin: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn featured_web_addresses_and_visibility() {
+        for address in ["plugins/learn.zip", "./plugins/learn.zip", "https://example.org/learn.zip"] {
+            let entries = parse_featured(&json!([{"name":"Learn", "url":"maker/learn", "web_url":address}]).to_string()).unwrap();
+            assert!(featured_visible(&entries[0], true, false));
+            assert!(!featured_visible(&entries[0], false, false));
+            assert!(featured_visible(&entries[0], false, true));
+        }
+        for address in [
+            "",
+            "../learn.zip",
+            "plugins/../learn.zip",
+            "//evil.test/a.zip",
+            "/a.zip",
+            "http://example.org/a.zip",
+            "javascript:alert(1)",
+            "https://user:pass@example.org/a.zip",
+            "plugins/%2e%2e/a.zip",
+            "a\\b.zip",
+            "a\n.zip",
+        ] {
+            assert!(parse_featured(&json!([{"name":"Learn", "url":"maker/learn", "web_url":address}]).to_string()).is_err(), "{address}");
+        }
+        let entries = parse_featured(r#"[{"name":"Learn","url":"maker/learn"}]"#).unwrap();
+        assert!(!featured_visible(&entries[0], true, true));
+    }
 
     #[test]
     fn featured_list_refuses_hostile_input() {

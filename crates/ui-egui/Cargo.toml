@@ -96,6 +96,7 @@ ttf-parser = { workspace = true }
 # The system's preferred languages on a first start (MIT OR Apache-2.0, maintained by
 # 1Password): the OS locale on desktop and, with `js`, `navigator.languages` in the browser (#10138).
 semver = { workspace = true }
+url = { workspace = true }
 # Updates: the downloaded package's SHA-256 (against the release's SHA256SUMS.txt), its optional
 # minisign signature (MIT), and the portable .zip's executables.
 sha2 = { workspace = true }
@@ -189,3 +190,7 @@ required-features = ["bench-support"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 craft-plugin-wasm = { workspace = true }
 wasm-bindgen-futures = "0.4"
+
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Document", "Node", "Window", "Response", "ReadableStream", "ReadableStreamDefaultReader"] }
