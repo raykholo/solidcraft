@@ -1630,3 +1630,30 @@ fn gizmo_orbit_keeps_tracking_after_the_cursor_hits_the_window_edge() {
     assert!(h.app.viewport.axis_drag.is_none());
     assert!(h.app.viewport.axis_warp.is_none());
 }
+
+#[test]
+fn opening_a_face_sketch_frames_its_bounds_between_docked_panels() {
+    for mode in [crate::ui_kit::LayoutMode::Floating, crate::ui_kit::LayoutMode::Docked] {
+        let mut h = Harness::new();
+        h.call("ui.set", json!({"layout":mode}));
+        h.app.run("solid.box", json!({"length":40,"width":30,"height":20})).unwrap();
+        h.call("ui.view", json!({"view":"top"}));
+        h.call("ui.view", json!({"view":"fit"}));
+        h.settle();
+        h.step(&json!({"click":{"world":[20,15,20]}})).unwrap();
+        h.step(&json!({"start":"sketch.create"})).unwrap();
+        h.settle();
+        assert!(h.app.session.active_sketch.is_some());
+        assert!(h.app.pending_fit.is_none());
+        let layout = h.app.viewport.layout.as_ref().unwrap();
+        let usable = crate::shell::host_usable(&h.app).unwrap();
+        let projection = crate::viewport::projection(&h.app, layout.viewport);
+        let mut footprint = Rect::NOTHING;
+        for x in [0.0, 40.0] {
+            for y in [0.0, 30.0] {
+                footprint.extend_with(projection.to_screen(Vec3::new(x, y, 20.0)).unwrap());
+            }
+        }
+        assert!(usable.contains_rect(crate::panel_runtime::logical_rect(footprint)), "{mode:?}: {footprint:?} {usable:?}");
+    }
+}

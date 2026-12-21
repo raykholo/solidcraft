@@ -4918,6 +4918,17 @@ impl SolveApp {
                 app.animate_to(to);
             } else if turn {
                 dialogs::look_at_sketch(app);
+                // A face sketch opens before its panel has been measured. Use the same
+                // deferred, uncovered-canvas fit as Fit, rather than the full view.
+                if matches!(
+                    app.session.doc.feature(sketch).map(|feature| &feature.kind),
+                    Some(solidcraft_engine::doc::FeatureKind::Sketch { plane: solidcraft_engine::doc::PlaneRef::Face { .. }, .. })
+                ) {
+                    let to = app.settled_cam();
+                    let bounds = viewport::view_bounds(app);
+                    app.pending_fit = Some((to, bounds, true, false));
+                    app.fit_waits = 0;
+                }
             }
             let facing = app.settled_cam();
             app.sketch_camera_target = Some(facing);
@@ -5906,6 +5917,12 @@ impl SolveApp {
                 return;
             };
             self.fit_waits = 0;
+            if self.sketch_camera_target == Some(cam) {
+                self.sketch_camera_target = Some(to);
+                if let Some(pre) = self.pre_sketch_cam.as_mut().filter(|pre| pre.facing == cam) {
+                    pre.facing = to;
+                }
+            }
             if animate {
                 let screen_up_turn = self.cam_anim.as_ref().is_some_and(CameraAnim::is_screen_up_turn);
                 self.animate_to(to);
