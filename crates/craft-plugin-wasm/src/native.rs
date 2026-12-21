@@ -1187,7 +1187,7 @@ fn run_mode<H: PluginHost + 'static>(
             .runtime
             .as_ref()
             .ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "no executable runtime".into() })?;
-        runtime.validate()?;
+        runtime.validate_expanded_commands(&host.command_catalog().into_iter().map(|command| command.name).collect())?;
         ui::validate_manifest(manifest, runtime)?;
         if let Some(event) = event {
             event.validate()?;
@@ -1624,7 +1624,7 @@ fn check_dialog_export(manifest: &Manifest, engine: &Engine, component: &Compone
 pub(super) fn check_component(manifest: &Manifest, bytes: &[u8], options: RuntimeOptions) -> Result<()> {
     let runtime =
         manifest.runtime.as_ref().ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "no executable runtime".into() })?;
-    runtime.validate()?;
+    runtime.validate_expanded_commands(&runtime.commands)?;
     if runtime.screen.is_some() {
         if bytes.starts_with(&CORE_MODULE_HEADER) {
             return Err(component_error("this is a core WebAssembly module, not a component"));
@@ -1888,7 +1888,7 @@ fn compile_fresh_reporting(
 /// Foreground cache warming uses the same stack and engine configuration as execution.
 pub(super) fn precompile(manifest: &Manifest, bytes: &[u8], options: RuntimeOptions) -> Result<bool> {
     let runtime = manifest.runtime.as_ref().ok_or_else(|| component_error("no executable runtime"))?;
-    runtime.validate()?;
+    runtime.validate_expanded_commands(&runtime.commands)?;
     if bytes.is_empty() || bytes.len() > runtime.max_component_bytes() {
         return Err(component_error("missing or oversized component"));
     }
@@ -2186,7 +2186,7 @@ fn run_import_or_dialog<H: PluginHost + 'static>(
             .runtime
             .as_ref()
             .ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "no executable runtime".into() })?;
-        runtime.validate()?;
+        runtime.validate_expanded_commands(&host.command_catalog().into_iter().map(|command| command.name).collect())?;
         ui::validate_manifest(manifest, runtime)?;
         if !runtime.is_importer() {
             return Err(HostError::InvalidInput { field: "entry".into(), reason: "this plugin is not an importer".into() });
@@ -2408,7 +2408,7 @@ pub(super) fn run_export<H: PluginHost + 'static>(
             .runtime
             .as_ref()
             .ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "no executable runtime".into() })?;
-        runtime.validate()?;
+        runtime.validate_expanded_commands(&host.command_catalog().into_iter().map(|command| command.name).collect())?;
         if !runtime.is_exporter() {
             return Err(HostError::InvalidInput { field: "format".into(), reason: "this plugin is not an exporter".into() });
         }
@@ -2530,7 +2530,7 @@ pub(crate) fn ui_describe<H: PluginHost + 'static>(
 ) -> (H, Result<craft_plugin::ui::Declarations>) {
     let prepared = (|| {
         let runtime = manifest.runtime.as_ref().ok_or_else(|| component_error("no executable runtime"))?;
-        runtime.validate()?;
+        runtime.validate_expanded_commands(&host.command_catalog().into_iter().map(|command| command.name).collect())?;
         ui::validate_manifest(manifest, runtime)?;
         if bytes.len() > runtime.max_component_bytes() {
             return Err(limit("component size"));

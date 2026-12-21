@@ -344,6 +344,12 @@ fn replacement_comparison(plugin: &Value) -> Option<String> {
 }
 
 /// Compare named requests with the stored approval, not the selected host paths.
+fn effective_grants(grants: &solidcraft_engine::plugin::Grants, commands: Vec<String>) -> solidcraft_engine::plugin::Grants {
+    let mut effective = grants.clone();
+    effective.commands = Some(grants.commands.clone().unwrap_or_else(|| commands.into_iter().collect()));
+    effective
+}
+
 fn permission_changes(old: &solidcraft_engine::plugin::Grants, new: &solidcraft_engine::plugin::Grants) -> (Vec<String>, Vec<String>) {
     use std::collections::BTreeMap;
     fn entries(grants: &solidcraft_engine::plugin::Grants) -> BTreeMap<(u8, String), String> {
@@ -396,11 +402,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let (name, version, summary) = (text(plugin, "name"), text(plugin, "version"), text(plugin, "description"));
     let replaces = plugin.get("replaces").and_then(Value::as_str).map(str::to_string);
     let lines = permission_lines(plugin);
-    let changes = replaces
-        .as_ref()
-        .and_then(|_| plugin.get("id").and_then(Value::as_str))
-        .and_then(|id| app.session.plugin_state.grants.get(id))
-        .map(|old| permission_changes(old, &ask.grants));
+    let changes =
+        replaces.as_ref().and_then(|_| plugin.get("id").and_then(Value::as_str)).and_then(|id| app.session.plugin_state.grants.get(id)).map(|old| {
+            permission_changes(
+                &effective_grants(old, list(plugin.get("previous_commands"))),
+                &effective_grants(&ask.grants, list(plugin.get("commands"))),
+            )
+        });
     let title = (if ask.update { tr!("plugin_update.title") } else { tr!("plugin_install.title") }).to_string();
     let install = if ask.update { tr!("plugin_update.update") } else { solidcraft_ui_text::tr_by_id(install_action(plugin)) }.to_string();
     let cancel = tr!("plugin_install.cancel").to_string();
@@ -1152,4 +1160,16 @@ fn permission_comparison_checks_exact_access_and_ignores_paths() {
     assert!(added.iter().any(|line| line.contains("data") && line.contains("write")));
     assert!(removed[0].contains("data") && removed[0].contains("read"));
     assert!(added.iter().chain(&removed).all(|line| !line.contains("/private/")));
+}
+
+#[test]
+fn effective_command_changes_across_manifest_forms() {
+    use solidcraft_engine::plugin::Grants;
+    let exact = Grants::default();
+    let namespace = Grants { commands: Some(["solid.box".into()].into()), ..Default::default() };
+    let commands = vec!["solid.box".into()];
+    assert_eq!(permission_changes(&effective_grants(&namespace, vec![]), &effective_grants(&exact, commands.clone())), (vec![], vec![]));
+    assert_eq!(permission_changes(&effective_grants(&exact, commands.clone()), &effective_grants(&exact, commands.clone())), (vec![], vec![]));
+    let broader = Grants { commands: Some(["solid.box".into(), "solid.sphere".into()].into()), ..Default::default() };
+    assert_eq!(permission_changes(&effective_grants(&exact, commands), &effective_grants(&broader, vec![])), (vec!["solid.sphere".into()], vec![]));
 }

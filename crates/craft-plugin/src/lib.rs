@@ -1102,6 +1102,19 @@ impl RuntimeManifest {
         self.entries.iter().find(|e| e.claims(path))
     }
     pub fn validate(&self) -> Result<()> {
+        self.validate_commands(false)
+    }
+
+    /// Validate a host-resolved command set against the registered command catalogue.
+    pub fn validate_expanded_commands(&self, registered: &BTreeSet<String>) -> Result<()> {
+        self.validate_commands(true)?;
+        if self.commands.iter().any(|id| !valid_command_name(id) || !registered.contains(id)) {
+            return Err(invalid("runtime.commands", "requires registered exact command names"));
+        }
+        Ok(())
+    }
+
+    fn validate_commands(&self, expanded: bool) -> Result<()> {
         if !valid_id(self.module.strip_suffix(".wasm").unwrap_or("")) {
             return Err(invalid("runtime.module", "must be one lowercase .wasm file name"));
         }
@@ -1207,7 +1220,7 @@ impl RuntimeManifest {
                 ));
             }
         }
-        if self.commands.len() > 128 || self.commands.iter().any(|id| !valid_command_request(id)) {
+        if (!expanded && self.commands.len() > 128) || self.commands.iter().any(|id| !valid_command_request(id)) {
             return Err(invalid("runtime.commands", "requires at most 128 exact command names or namespace patterns such as drawing.*"));
         }
         if let Some(ui) = &self.ui {

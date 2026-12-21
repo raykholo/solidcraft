@@ -201,6 +201,11 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
     let replaces = plugin::install::installed(&dir, &manifest.id).map(|(name, version)| format!("{name} {version}").trim().to_string());
     #[cfg(target_arch = "wasm32")]
     let replaces: Option<String> = None;
+    let previous_commands = solidcraft_io::vfs::read(&folder.join("plugin.json").to_string_lossy(), plugin::MAX_MANIFEST_BYTES)
+        .ok()
+        .and_then(|bytes| plugin::parse_package_manifest(&bytes, &manifest.id, &folder).ok())
+        .and_then(|previous| previous.runtime.map(|runtime| runtime.commands))
+        .unwrap_or_default();
     let installed = !p.dry_run;
     if installed {
         // The plugins folder is the app's own, but a scoped caller must have been given it.
@@ -256,6 +261,7 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
         panel_shaders: keys(craft_plugin::shader::ShaderKind::Panel),
         themes: manifest.themes.clone(),
         replaces,
+        previous_commands,
         installed,
         folder: folder.to_string_lossy().into_owned(),
         param_warnings: plugin.swatch_warnings(),

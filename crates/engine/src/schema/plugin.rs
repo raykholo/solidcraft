@@ -450,6 +450,9 @@ pub struct InstallResult {
     /// The installed plugin of the same id, `name version`, when there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
+    /// Effective commands from the installed package, for approval comparisons.
+    #[serde(default)]
+    pub previous_commands: std::collections::BTreeSet<String>,
     /// Whether it was written (false for a dry run).
     pub installed: bool,
     /// Its folder.

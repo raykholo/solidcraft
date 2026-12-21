@@ -1860,6 +1860,19 @@ mod native {
         }
     }
     #[test]
+    fn namespace_expansion_over_128_installs_and_runs() {
+        let fixture = Fixture::new("call $box");
+        let value = command_namespace_manifest(json!(["solid.*", "sketch.*", "drawing.*"]));
+        std::fs::write(fixture.0.join("sample/plugin.json"), value.to_string()).unwrap();
+        let mut session = Session::default();
+        let folder = fixture.install(&mut session, json!({"command_groups":["app","doc","file","plugin"]}));
+        assert!(session.plugin_state.grants["sample"].commands.as_ref().unwrap().len() > 128);
+        let approval = session.execute("plugin.inspect", &json!({"path":folder})).unwrap()["approval"].clone();
+        session.execute("plugin.run", &json!({"path":folder,"approval":approval,"entry":"make","params":{}})).unwrap();
+        assert_eq!(session.model.state().bodies.len(), 1);
+    }
+
+    #[test]
     fn limit_messages_preserve_explicit_requests_and_omit_missing_requests() {
         let fixture = Fixture::new("(loop $forever br $forever)");
         let path = fixture.0.join("sample/plugin.json");
