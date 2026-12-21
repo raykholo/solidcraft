@@ -407,3 +407,23 @@ fn rich_text_declarations_require_ui_version_four_and_preserve_package_paths() {
     wire["uiVersion"] = json!(3);
     assert!(ui::declarations(wire, &older).is_err());
 }
+
+#[wasm_bindgen_test]
+fn command_namespace_snapshot_refuses_new_commands_and_read_entry_edits() {
+    let mut manifest = manifest();
+    manifest.capabilities.push("command-namespaces@0.1".into());
+    let runtime = manifest.runtime.as_mut().unwrap();
+    runtime.command_patterns.insert("app.*".into(), ["app.write".to_owned()].into());
+    // The engine resolves patterns at install and intersects the run with the approved snapshot.
+    runtime.commands.clear();
+    let runtime = runtime.clone();
+    let mut denied = state::State::new(Host::default(), &manifest, &runtime, Effect::Edit, false);
+    assert!(matches!(denied.dispatch("command.run", r#"["app.write","{}"]"#), Err(HostError::PermissionDenied { .. })));
+    let mut approved = runtime;
+    approved.commands.insert("app.write".into());
+    let mut read = state::State::new(Host::default(), &manifest, &approved, Effect::Read, false);
+    assert!(matches!(read.dispatch("command.run", r#"["app.write","{}"]"#), Err(HostError::PermissionDenied { .. })));
+    let mut edit = state::State::new(Host::default(), &manifest, &approved, Effect::Edit, false);
+    edit.dispatch("command.run", r#"["app.write","{}"]"#).unwrap();
+    assert_eq!(edit.host.value, 1);
+}
