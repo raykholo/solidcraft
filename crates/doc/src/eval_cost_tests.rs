@@ -19002,6 +19002,8 @@ fn circular_hole_chamfer_replay_work_and_result() {
             assert!(model.results.iter().all(|r| r.error.is_none()), "{count}, {together}: {:?}", model.results);
             assert_eq!(model.state().bodies.len(), 1);
             let body = &model.state().bodies[0].body;
+            assert!(body.topology().open_face_shells().is_empty(), "{count}, radius {radius}: open shell");
+            assert!(body.validity().is_empty(), "{count}, radius {radius}: {:?}", body.validity());
             let mut names = (*crate::naming::face_names(&model.state().bodies[0])).clone();
             names.sort();
             (
@@ -19026,7 +19028,8 @@ fn circular_hole_chamfer_replay_work_and_result() {
         // pi * ((4^2 + 4*3 + 3^2)/3 - 3^2) = 10*pi/3 mm^3.
         // At seventeen copies the centres are 40*sin(pi/17) < 8 mm apart:
         // neighbouring chamfers overlap, so that independent-hole formula
-        // does not apply. Keep that input to diagnose the interaction.
+        // does not apply. Keep that input to verify the guarded sequential
+        // fallback preserves its result and names.
         if count == 8 || radius == 40.0 {
             let expected = 100_000.0 - count as f64 * std::f64::consts::PI * (90.0 + 20.0 / 3.0);
             assert!((joint.1 - expected).abs() < 0.1, "volume {}, expected {expected}", joint.1);

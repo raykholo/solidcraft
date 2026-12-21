@@ -29447,8 +29447,10 @@ fn replay_planned(
             // Copies that cannot meet: blended together, not one by one (#27889), in a pattern made
             // since (`blend_copies_together`). Its copies' rounds are named after the edges they
             // round on either path, so a switch between them renames nothing. An older pattern
-            // blends them one by one and names them as before: by their place in the body, which
-            // a joint blend would change, so every saved pick of them finds the same face.
+            // keeps its positional naming policy. Fillets still run one by one; chamfers can
+            // compose their edge-origin history through a joint blend without opting saved
+            // patterns into edge-derived names. The regression compares both naming policies
+            // against sequential replay.
             let copies_together = matches!(f.kind, FeatureKind::Pattern { blend_copies_together: true, .. });
             let _names = crate::lineage::CopiedBlendNames::on(copies_together);
             // Chamfers retain edge-origin history even with positional copy names.
