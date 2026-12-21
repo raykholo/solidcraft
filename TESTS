@@ -1,0 +1,4 @@
+solidcraft-engine plugin_point_at_is_transactional_and_panel_scoped
+solidcraft-engine plugin_point_at_command_marks_clears_and_refuses_unknown_targets
+solidcraft-ui-egui plugin_point_at_closes_with_panel_and_clears_on_host_action
+solidcraft-engine command_registry
