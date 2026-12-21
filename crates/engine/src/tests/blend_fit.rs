@@ -1143,10 +1143,13 @@ fn leaning_slot_round_reports_its_curvature_limit_through_commands() {
     };
     // Translation of a constant section: V = h (20 * 9 + pi * 4.5²).
     let want = height * (180.0 + PI * 4.5 * 4.5);
+    // Select only the end arc, as in the kernel regression: expanding the tangent
+    // chain also rounds the straight sides and the other end, a different operation
+    // that may build by removing those edges. Its success must remain a success.
     for radius in [2.0, 0.65] {
         let mut s = make();
         assert!((volume(&mut s) - want).abs() < want * 1e-6);
-        let error = s.execute("solid.fillet", &json!({"edges": [[lean, 14.5, height]], "radius": radius})).unwrap_err().to_string();
+        let error = s.execute("solid.fillet", &json!({"edges": [[lean, 14.5, height]], "radius": radius, "tangent_chain": false})).unwrap_err().to_string();
         // The curvature bound is geometric; the named buildable size may include
         // the kernel's fit margin, so do not demand a radius above that margin.
         assert!(error.contains("larger than the faces beside its edges allow"), "{error}");
@@ -1154,7 +1157,7 @@ fn leaning_slot_round_reports_its_curvature_limit_through_commands() {
         assert!(error.contains("fits") || error.contains("builds at"), "{error}");
     }
     let mut s = make();
-    run(&mut s, "solid.fillet", json!({"edges": [[lean, 14.5, height]], "radius": 0.63}));
+    run(&mut s, "solid.fillet", json!({"edges": [[lean, 14.5, height]], "radius": 0.63, "tangent_chain": false}));
     let state = s.model.state();
     let body = &state.bodies.first().unwrap().body;
     assert_eq!(body.shell_count(), 1);
