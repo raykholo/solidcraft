@@ -313,7 +313,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
                 items: Some(&preview_layout),
                 quick_ids: &quick_ids,
                 mark: &|painter, at| solidcraft_look::glyphs::brand_mark(painter, at),
-                name: "SolidCraft",
+                name: if cfg!(feature = "sc3000") { crate::tr!(app, "sc3000.title") } else { "SolidCraft" },
                 leading: crate::parts_library::available(app).then_some(vec2(app_bar::ITEM_HEIGHT, app_bar::ITEM_HEIGHT)),
                 home: app_bar::BarButton { id: "home", icon: "home", tip: tr!(app, "ui.start_page"), enabled: idle, narrow: false, wide_only: false },
                 file: tr!(app, "ui.file"),
@@ -479,6 +479,27 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::titlebar::run(app, ui.ctx(), action);
         }
     });
+    #[cfg(feature = "sc3000")]
+    {
+        let panel = Container::new(ui.ctx(), Surface::ApplicationBar).edge("sc3000_maintenance", Edge::Top);
+        let frame = Container::new(ui.ctx(), Surface::ApplicationBar).edge_frame(t.app_bar);
+        Container::new(ui.ctx(), Surface::ApplicationBar).show_edge(ui, panel.show_separator_line(false), frame, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Clear of the window's edge, so the account link is never cut off.
+                ui.add_space(t.space_8);
+                crate::sc3000_account::strip(app, ui);
+                ui.label(egui::RichText::new(crate::tr!(app, "sc3000.maintenance")).size(t.font_small).color(t.text_dim));
+                let (rect, _) = ui.allocate_exact_size(vec2(t.space_16, t.space_16), egui::Sense::hover());
+                let angle = ui.input(|i| i.time) as f32 * 0.5;
+                let centre = rect.center() + vec2(angle.cos(), angle.sin()) * t.space_4;
+                ui.painter().circle_filled(centre, t.space_2, t.accent);
+            });
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    // Community Support opens below the app bar and the maintenance strip.
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_support::set_chrome_bottom(ui.ctx(), ui.available_rect_before_wrap().top());
     file_menu(app, ui.ctx());
     crate::plugin_menu::menu(app, &ui.ctx().clone());
     let help_x = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("sc_help_anchor")).unwrap_or(300.0));
@@ -1093,6 +1114,8 @@ pub fn save(app: &mut SolveApp) {
         }
         return;
     }
+    #[cfg(feature = "sc3000")]
+    app.help.sc3000_account.saving();
     if crate::browser::needs_capture(app, crate::browser::SAVE) {
         app.tree.capture_prompt = Some(crate::browser::SAVE.into());
         return;
@@ -1116,6 +1139,8 @@ pub fn save_all(app: &mut SolveApp) {
 }
 
 pub(crate) fn save_as(app: &mut SolveApp) {
+    #[cfg(feature = "sc3000")]
+    app.help.sc3000_account.saving();
     // Drawing shows a drawing kept in a drawing file of its own: Save As writes that file anew.
     if crate::drawing_workspace::active(app)
         && let Some(id) = app.session.open_drawing

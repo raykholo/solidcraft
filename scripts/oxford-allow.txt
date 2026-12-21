@@ -1,0 +1,8 @@
+# Exact substrings followed by two spaces, #, and a reason.
+workspace, create a drawing and right-click  # Introductory location followed by two actions.
+gag, while SVG and PNG  # Subordinate clause containing a pair of formats.
+storage, the account lasts until the tab closes and the  # Two clauses joined after an introductory condition.
+click, and saving and exporting  # Clause boundary followed by a pair of actions.
+works, at every level and even  # Two adverbial phrases, not three list items.
+touched, and saving and exporting  # Clause boundary followed by a pair of actions.
+it, please start a new thread and describe  # Conditional clause followed by two actions.

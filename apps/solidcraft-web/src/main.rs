@@ -35,14 +35,28 @@ mod mouse_buttons;
 mod pen_detection;
 #[cfg(any(target_arch = "wasm32", test))]
 mod pointer_stream;
+#[cfg(all(feature = "sc3000", any(target_arch = "wasm32", test)))]
+mod sc3000;
+#[cfg(all(feature = "sc3000", any(target_arch = "wasm32", test)))]
+mod sc3000_phone;
 #[cfg(any(target_arch = "wasm32", test))]
 mod space_mouse;
 #[cfg(target_arch = "wasm32")]
 mod tickets;
-#[cfg(all(target_arch = "wasm32", feature = "usage-stats"))]
+#[cfg(all(target_arch = "wasm32", feature = "usage-stats", not(feature = "sc3000")))]
 mod usage;
 #[cfg(target_arch = "wasm32")]
 mod wheel_samples;
+
+/// Do not overlap editors which can retain typing while taking a report screenshot.
+#[cfg(all(feature = "sc3000", any(target_arch = "wasm32", test)))]
+fn phone_available(app: &solidcraft_ui_egui::SolveApp, ctx: &egui::Context) -> bool {
+    !solidcraft_ui_egui::sc3000_helper::busy(app, ctx)
+        && app.issue_report.draft.is_none()
+        && !app.file_picker_busy()
+        && app.dialog.is_none()
+        && !solidcraft_ui_egui::ui_kit::Container::modal_input_blocked(ctx)
+}
 
 /// The folder the page serves its fonts from: index.html copies each there, and a drawing's text
 /// fetches its fonts from it (#4890).
@@ -550,6 +564,8 @@ mod web {
         after: FormRestoreAfter,
     }
     struct Shell {
+        #[cfg(feature = "sc3000")]
+        cloud: crate::sc3000::Cloud,
         app: SolveApp,
         launch: crate::Launch,
         linked: crate::linked::Download,
@@ -1421,6 +1437,8 @@ mod web {
                     // Neither the recovery copy nor the open design is changed until
                     // both the timeline and its draft have restored successfully.
                     if solidcraft_ui_egui::documents::adopt(&mut self.app, *session) {
+                        #[cfg(feature = "sc3000")]
+                        self.app.help.sc3000_round5.request(solidcraft_ui_egui::sc3000_round5::Page::Buy);
                         self.app.home.open = false;
                         match pending.after {
                             FormRestoreAfter::Kept { id, drop: true } => self.drop_kept(&id),
@@ -1655,6 +1673,16 @@ mod web {
                     }
                 });
             }
+            #[cfg(feature = "sc3000")]
+            {
+                // Drawn outside the app's own language scope: use the person's language here too.
+                let _language = solidcraft_ui_text::scope(&self.app.preferences.language);
+                self.cloud.banner(ui);
+                self.cloud.strip(ui);
+                self.app.sc3000_odd_version = self.cloud.odd_version;
+            }
+            #[cfg(feature = "sc3000")]
+            solidcraft_ui_egui::sc3000_helper::set_web_busy(ui.ctx(), self.cloud.phone.step.is_some() || self.cloud.scene.is_some());
             self.app.ui(ui);
             self.app.retain_view_pictures(frame.wgpu_render_state());
             self.files.suppress_recovery_after_leave.set(crate::suppress_recovery_after_leave(&self.app.preferences));
@@ -1667,6 +1695,20 @@ mod web {
             }
             self.watch_text_for_font(&ctx);
             self.store_prefs(&ctx);
+            #[cfg(feature = "sc3000")]
+            {
+                let _language = solidcraft_ui_text::scope(&self.app.preferences.language);
+                if std::mem::take(&mut self.app.sc3000_drawing_pdf) {
+                    self.cloud.drawing_pdf_export();
+                }
+                self.cloud.popup_blocked = solidcraft_ui_egui::sc3000_helper::busy(&self.app, &ctx);
+                self.cloud.phone.tick(
+                    ui.input(|i| i.time),
+                    !self.app.home.open,
+                    self.cloud.scene.is_none() && crate::phone_available(&self.app, &ctx),
+                );
+                self.cloud.show(ui.ctx(), self.app.sc3000_saves, self.app.sc3000_fillets, self.app.sc3000_parsecs, &self.app.sbox.text);
+            }
         }
         #[cfg(target_arch = "wasm32")]
         fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
@@ -1763,6 +1805,8 @@ mod web {
             leave_browser_keys_to_the_browser(&window);
             keep_ctrl_w_for_the_design(&window);
             let Some(document) = window.document() else { return };
+            #[cfg(feature = "sc3000")]
+            crate::sc3000::brand(&document);
             let Some(canvas) = document.get_element_by_id(CANVAS_ID).and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok()) else {
                 log::error!("missing <canvas id=\"{CANVAS_ID}\">");
                 return;
@@ -1860,7 +1904,8 @@ mod web {
                             ticket_secrets: Some(std::sync::Arc::new(crate::tickets::BrowserSecrets)),
                             browser_files: Some(Box::new(move || shown.panel.set(true))),
                             install_app: Some(crate::install::service(&cc.egui_ctx)),
-                            #[cfg(feature = "usage-stats")]
+                            // SolidCraft 3000 never posts usage statistics: no HTTP is handed over.
+                            #[cfg(all(feature = "usage-stats", not(feature = "sc3000")))]
                             usage_http: Some(std::sync::Arc::new(crate::usage::post)),
                             ..Default::default()
                         }};
@@ -1924,7 +1969,15 @@ mod web {
                         let font_language = app.preferences.language.clone();
                         let linked = crate::linked::Download::start(launch.open.as_deref(), &cc.egui_ctx);
                         let full_url = window.location().href().ok().and_then(|value| url::Url::parse(&value).ok()).map(|url| launch.full_app_url(url));
+                        // The pretend Cloud Account keeps to this browser's storage, when it allows any.
+                        #[cfg(feature = "sc3000")]
+                        {
+                            use solidcraft_ui_egui::sc3000_account::{Account, unix_now};
+                            app.help.sc3000_account = Account::new(Some(Box::new(crate::sc3000::AccountStorage)), js_sys::Math::random, unix_now);
+                        }
                         Ok(Box::new(Shell {
+                            #[cfg(feature = "sc3000")]
+                            cloud: crate::sc3000::Cloud::browser(),
                             app,
                             launch,
                             linked,
@@ -2060,6 +2113,476 @@ mod tests {
         assert!(!pointer_motion_only(&Event::Zoom(1.1)));
         let frame = [Event::PointerMoved(Pos2::ZERO), press];
         assert!(!frame.iter().all(pointer_motion_only), "motion with a release in the same frame saves");
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn phone_waits_for_an_open_credits_note() {
+        let mut h = solidcraft_ui_egui::scenario::Harness::new();
+        let ctx = egui::Context::default();
+        let mut phone = crate::sc3000_phone::Phone::default();
+        phone.tick(0.0, true, phone_available(&h.app, &ctx));
+        h.app.help.sc3000_credits.note = Some(solidcraft_ui_egui::sc3000_credits::Charge { text: "Charge".into(), amount: 12.4 });
+        phone.tick(3.0, true, phone_available(&h.app, &ctx));
+        assert_eq!(phone.step, None);
+        h.app.help.sc3000_credits.note = None;
+        phone.tick(4.0, true, phone_available(&h.app, &ctx));
+        assert_eq!(phone.step, Some(crate::sc3000_phone::Step::Number));
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn phone_and_helper_popups_wait_in_both_orders() {
+        use solidcraft_ui_egui::sc3000_helper::{set_web_busy, show};
+        for update in [false, true] {
+            for phone_first in [false, true] {
+                let mut h = solidcraft_ui_egui::scenario::Harness::new();
+                let ctx = egui::Context::default();
+                let mut phone = crate::sc3000_phone::Phone::default();
+                phone.tick(0.0, true, true);
+                if phone_first {
+                    phone.tick(3.0, true, true);
+                }
+                set_web_busy(&ctx, phone.step.is_some());
+                if update {
+                    h.app.help.sc3000_updates.due_now();
+                } else {
+                    h.app.help.sc3000_helper.visit_now();
+                }
+                ctx.run_ui(egui::RawInput::default(), |ui| show(&mut h.app, ui.ctx())).textures_delta.clear();
+                phone.tick(4.0, true, phone_available(&h.app, &ctx));
+                assert_eq!(phone.step.is_some(), phone_first);
+                assert_eq!(h.app.help.sc3000_updates.open, update && !phone_first);
+                assert_eq!(h.app.help.sc3000_helper.tip.is_some(), !update && !phone_first);
+                if phone_first {
+                    phone.skip(4.0);
+                    set_web_busy(&ctx, false);
+                    ctx.run_ui(egui::RawInput::default(), |ui| show(&mut h.app, ui.ctx())).textures_delta.clear();
+                    assert_eq!(h.app.help.sc3000_updates.open, update);
+                    assert_eq!(h.app.help.sc3000_helper.tip.is_some(), !update);
+                } else {
+                    h.app.help.sc3000_updates.later();
+                    h.app.help.sc3000_helper.away(false);
+                    phone.tick(5.0, true, phone_available(&h.app, &ctx));
+                    assert!(phone.step.is_some(), "queued phone appears after the first closes");
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn phone_waits_for_other_modals_and_reports_that_may_hold_typing() {
+        use solidcraft_ui_egui::{
+            issue_report,
+            scenario::Harness,
+            ui_kit::{Container, Surface},
+        };
+        let mut h = Harness::new();
+        let ctx = egui::Context::default();
+        let mut phone = crate::sc3000_phone::Phone::default();
+        phone.tick(0.0, true, phone_available(&h.app, &ctx));
+        h.app.issue_report.draft = Some(issue_report::draft_for(&h.app, None, None));
+        phone.tick(3.0, true, phone_available(&h.app, &ctx));
+        assert_eq!(phone.step, None, "A hidden report can hold typing; never interrupt it");
+        h.app.issue_report.draft = None;
+        // No renderer in these tests: each frame's texture uploads are dropped on purpose.
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            Container::new(ui.ctx(), Surface::Window).modal(egui::Id::unique("other_modal")).show(ui.ctx(), |_| {
+                phone.tick(4.0, true, phone_available(&h.app, &ctx));
+                assert_eq!(phone.step, None, "Wait for any other modal");
+            });
+        })
+        .textures_delta
+        .clear();
+        for second in 5..9 {
+            ctx.run_ui(egui::RawInput::default(), |_| {
+                phone.tick(f64::from(second), true, phone_available(&h.app, &ctx));
+            })
+            .textures_delta
+            .clear();
+        }
+        assert_eq!(phone.step, Some(crate::sc3000_phone::Step::Number), "Show the queued gag when the workspace is free");
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn phone_appears_once_after_design_opens_and_skip_defers_three_minutes() {
+        use crate::sc3000_phone::{Phone, Step};
+        let mut phone = Phone::default();
+        phone.tick(100.0, false, true);
+        assert_eq!(phone.step, None);
+        phone.tick(101.0, true, true);
+        phone.tick(103.9, true, true);
+        assert_eq!(phone.step, None);
+        phone.tick(104.0, true, false);
+        assert_eq!(phone.step, None, "another modal delays the gag");
+        phone.tick(105.0, true, true);
+        assert_eq!(phone.step, Some(Step::Number));
+        assert!(phone.surprise_calls);
+        phone.number = "+1 202 555 0100".into();
+        phone.code = "123".into();
+        phone.skip(110.0);
+        assert_eq!(phone.step, None);
+        assert!(phone.number.is_empty() && phone.code.is_empty());
+        phone.tick(289.9, true, true);
+        assert_eq!(phone.step, None);
+        phone.tick(290.0, true, true);
+        assert_eq!(phone.step, Some(Step::Number));
+        phone.send_code();
+        phone.code = "000000".into();
+        assert!(phone.verify());
+        phone.tick(9999.0, true, true);
+        phone.tick(10000.0, false, true);
+        phone.tick(10001.0, true, true);
+        assert_eq!(phone.step, None, "opening another design never repeats verification");
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn phone_any_six_digits_verify_and_all_input_is_discarded() {
+        use crate::sc3000_phone::{Phone, Step};
+        for code in ["000000", "123456", "999999", "070809"] {
+            let mut phone = Phone::default();
+            phone.tick(0.0, true, true);
+            phone.tick(3.0, true, true);
+            phone.number = "invented phone number".into();
+            phone.send_code();
+            assert!(phone.number.is_empty(), "Send code discards the number immediately");
+            for invalid in ["", "12345", "1234567", "12345x", "１２３４５６"] {
+                phone.code = invalid.into();
+                assert!(!phone.verify());
+                assert_eq!(phone.step, Some(Step::Code));
+            }
+            phone.code = code.into();
+            assert!(phone.verify());
+            assert!(phone.number.is_empty() && phone.code.is_empty());
+            assert_eq!(phone.step, None);
+        }
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn phone_module_has_no_network_storage_or_logging_capability() {
+        // Guard the architectural boundary as well as exercising it in the browser:
+        // no browser handles, service objects, serialisation or effect APIs enter this module.
+        let source = include_str!("sc3000_phone.rs");
+        for forbidden in [
+            "web_sys",
+            "js_sys",
+            "wasm_bindgen",
+            "reqwest",
+            "std::fs",
+            "std::net",
+            "serde",
+            "log::",
+            "println!",
+            "dbg!",
+            "include!",
+            "super::",
+            "crate::",
+        ] {
+            assert!(!source.contains(forbidden), "Phone form acquired an external capability: {forbidden}");
+        }
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn phone_modal_actions_and_footer_fit_both_themes_and_small_windows() -> Result<(), String> {
+        use crate::sc3000_phone::{Phone, Step};
+        use solidcraft_ui_kit::test_support::{each_shape, pointer};
+        fn frame(ctx: &egui::Context, phone: &mut Phone, size: egui::Vec2, events: Vec<egui::Event>) -> egui::FullOutput {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    time: Some(5.0),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    phone.show(ui.ctx(), 5.0);
+                },
+            );
+            // No renderer here: the font atlas upload is not needed.
+            output.textures_delta.clear();
+            output
+        }
+        fn label(output: &egui::FullOutput, wanted: &str) -> Result<egui::Rect, String> {
+            let mut found = None;
+            let mut painted = Vec::new();
+            for shape in &output.shapes {
+                each_shape(&shape.shape, &mut |s| {
+                    if let egui::Shape::Text(t) = s {
+                        painted.push(t.galley.text().to_owned());
+                        if t.galley.text() == wanted {
+                            found = Some(t.galley.rect.translate(t.pos.to_vec2()));
+                        }
+                    }
+                });
+            }
+            found.ok_or_else(|| format!("Missing phone label: {wanted}; painted: {painted:?}"))
+        }
+        solidcraft_ui_text::pin_system_language();
+        solidcraft_ui_egui::i18n::install();
+        for dark in [false, true] {
+            for size in [egui::vec2(1280.0, 720.0), egui::vec2(480.0, 640.0)] {
+                let ctx = egui::Context::default();
+                solidcraft_look::install(&ctx);
+                ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+                let mut phone = Phone::default();
+                phone.tick(0.0, true, true);
+                phone.tick(3.0, true, true);
+                let mut output = frame(&ctx, &mut phone, size, vec![]);
+                for _ in 0..3 {
+                    output = frame(&ctx, &mut phone, size, vec![]);
+                }
+                let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                let send = label(&output, "Send code")?;
+                assert!(bounds.contains_rect(label(&output, "Sign me up for surprise calls from our Customer Success Team")?));
+                assert!(bounds.contains_rect(label(&output, "SolidCraft 3000 is a parody. Nothing you type here is sent or stored.")?));
+                frame(&ctx, &mut phone, size, pointer(send.center(), true)).textures_delta.clear();
+                frame(&ctx, &mut phone, size, pointer(send.center(), false)).textures_delta.clear();
+                assert_eq!(phone.step, Some(Step::Code));
+                output = frame(&ctx, &mut phone, size, vec![]);
+                label(&output, "Enter the 6-digit code we texted you")?;
+                let skip = label(&output, "Skip for now (ask again in 3 minutes)")?;
+                assert!(bounds.contains_rect(skip));
+                frame(&ctx, &mut phone, size, pointer(skip.center(), true)).textures_delta.clear();
+                frame(&ctx, &mut phone, size, pointer(skip.center(), false)).textures_delta.clear();
+                assert_eq!(phone.step, None);
+            }
+        }
+        Ok(())
+    }
+
+    /// Only the optional parody offers a PDF; real sheet export commands always remain local.
+    #[test]
+    fn drawing_pdf_choice_exists_only_in_sc3000_and_keeps_local_exports_working() {
+        use serde_json::json;
+        use solidcraft_ui_egui::scenario::Harness;
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.app.ui.show_browser = true;
+        h.app.run("solid.box", json!({"length":40,"width":20,"height":3})).unwrap();
+        solidcraft_ui_egui::drawing_workspace::enter(&mut h.app, true).unwrap();
+        let created = h.app.run("drawing.create", json!({})).unwrap();
+        let sheet = created["sheets"][0]["id"].as_str().unwrap().to_owned();
+        h.frames(8);
+        let before = h.app.session.doc.to_json();
+        let undo = h.app.session.undo.len();
+        h.step(&json!({"click":{"handle":format!("drawing:browser:sheet:{sheet}")},"button":"right"})).unwrap();
+        h.frames(3);
+        assert_eq!(h.widget("PDF (cloud-rendered)").is_some(), cfg!(feature = "sc3000"));
+        #[cfg(feature = "sc3000")]
+        {
+            h.step(&json!({"widget":"PDF (cloud-rendered)"})).unwrap();
+            h.frames(3);
+            assert!(std::mem::take(&mut h.app.sc3000_drawing_pdf), "The host receives a single fake incident");
+            assert!(!h.app.sc3000_drawing_pdf);
+            // After the host dismisses its screen, both genuine choices still save real files.
+            for (label, extension) in [("Export sheet as SVG", "svg"), ("Export sheet as PNG", "png")] {
+                let path = h.dir.join(format!("drawing.{extension}"));
+                let chosen = path.to_string_lossy().into_owned();
+                h.app.services.pick_save = Some(Box::new(move |_, _| {
+                    let chosen = chosen.clone();
+                    Box::pin(async move { Some(chosen) })
+                }));
+                h.step(&json!({"click":{"handle":format!("drawing:browser:sheet:{sheet}")},"button":"right"})).unwrap();
+                h.frames(3);
+                h.step(&json!({"widget":label})).unwrap();
+                h.frames(3);
+                h.settle();
+                let bytes = std::fs::read(&path).unwrap();
+                if extension == "png" {
+                    assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+                } else {
+                    assert!(String::from_utf8(bytes).unwrap().contains("<svg"));
+                }
+                assert!(!h.app.sc3000_drawing_pdf, "SVG/PNG never trigger a fake incident");
+            }
+        }
+        assert_eq!(h.app.session.doc.to_json(), before);
+        assert_eq!(h.app.session.undo.len(), undo);
+        assert!(h.app.session.execute("drawing.export", &json!({"sheet":sheet,"format":"pdf"})).is_err(), "No fake engine PDF exporter");
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn the_banners_dismiss_stays_published_after_the_app_clears_its_targets() {
+        use solidcraft_ui_egui::scenario::{clear_handles, handle_at};
+        solidcraft_ui_egui::i18n::install();
+        let ctx = egui::Context::default();
+        let mut cloud = crate::sc3000::Cloud::new(false, "2026-11-24".into(), "test".into());
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0));
+        // As the page draws a frame: the banner, then the app (which starts by clearing every
+        // published target), then the cloud's own screens.
+        let mut frame = |cloud: &mut crate::sc3000::Cloud, time: f64| {
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), time: Some(time), ..Default::default() }, |ui| {
+                cloud.banner(ui);
+                clear_handles();
+                cloud.show(ui.ctx(), 0, 0, 0, "");
+            });
+            // No renderer here: the font atlas upload is not needed.
+            output.textures_delta.clear();
+        };
+        frame(&mut cloud, 0.0);
+        let at = handle_at("sc3000:banner:dismiss").expect("the banner's Dismiss is published for the browser check");
+        assert!(bounds.contains(at), "{at:?}");
+        cloud.banner_at = 100.0;
+        frame(&mut cloud, 1.0);
+        assert!(handle_at("sc3000:banner:dismiss").is_none(), "a dismissed banner publishes no Dismiss");
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn drawing_pdf_cloud_screen_reports_and_relaunches_in_both_themes() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::sc3000::{Cloud, Scene};
+        use solidcraft_ui_kit::test_support::{each_shape, pointer, raster, textures_update};
+        use std::collections::HashMap;
+
+        fn frame(ctx: &egui::Context, cloud: &mut Cloud, bounds: egui::Rect, events: Vec<egui::Event>) -> egui::FullOutput {
+            ctx.run_ui(
+                egui::RawInput { screen_rect: Some(bounds), events, time: Some(ctx.cumulative_frame_nr() as f64 * 0.25), ..Default::default() },
+                |ui| {
+                    cloud.show(ui.ctx(), 0, 0, 0, "");
+                },
+            )
+        }
+
+        fn text_rect(output: &egui::FullOutput, label: &str) -> Result<egui::Rect, String> {
+            let mut rect = None;
+            for clipped in &output.shapes {
+                each_shape(&clipped.shape, &mut |shape| {
+                    if let egui::Shape::Text(text) = shape
+                        && text.galley.text() == label
+                    {
+                        rect = Some(text.galley.rect.translate(text.pos.to_vec2()));
+                    }
+                });
+            }
+            rect.ok_or_else(|| format!("Missing rendered label: {label}"))
+        }
+
+        solidcraft_ui_text::pin_system_language();
+        solidcraft_ui_egui::i18n::install();
+        let evidence = std::env::var_os("SOLIDCRAFT_PDF_CRASH_EVIDENCE");
+        if let Some(dir) = &evidence {
+            std::fs::create_dir_all(dir)?;
+        }
+        let previous_dark = solidcraft_theme::is_dark();
+        for dark in [false, true] {
+            solidcraft_theme::set_dark(dark);
+            for (size, suffix) in [(egui::vec2(1280.0, 720.0), ""), (egui::vec2(480.0, 640.0), "-small")] {
+                let ctx = egui::Context::default();
+                solidcraft_look::install(&ctx);
+                solidcraft_theme::apply(&ctx);
+                let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+                let mut cloud = Cloud::new(false, String::new(), String::new());
+                cloud.drawing_pdf_export();
+                assert_eq!(cloud.scene, Some(Scene::DrawingPdf { reported: false }));
+                let mut textures = HashMap::new();
+                let mut output = frame(&ctx, &mut cloud, bounds, Vec::new());
+                textures_update(&mut textures, &output.textures_delta);
+                output.textures_delta.clear();
+                for _ in 0..2 {
+                    output = frame(&ctx, &mut cloud, bounds, Vec::new());
+                    textures_update(&mut textures, &output.textures_delta);
+                    output.textures_delta.clear();
+                }
+                let send = text_rect(&output, "Send report")?;
+                let relaunch = text_rect(&output, "Relaunch")?;
+                assert!(bounds.contains_rect(send) && bounds.contains_rect(relaunch), "Both actions must fit at {size:?}");
+                if let Some(dir) = &evidence {
+                    let image = raster(&ctx, output.shapes, output.pixels_per_point, bounds, &textures);
+                    assert!(image.pixels().all(|pixel| pixel.0[3] == 255), "The error screen fills the window");
+                    image.save(std::path::Path::new(dir).join(format!("pdf-crash{suffix}-{}.png", if dark { "dark" } else { "light" })))?;
+                }
+                frame(&ctx, &mut cloud, bounds, pointer(send.center(), true)).textures_delta.clear();
+                frame(&ctx, &mut cloud, bounds, pointer(send.center(), false)).textures_delta.clear();
+                assert_eq!(cloud.scene, Some(Scene::DrawingPdf { reported: true }));
+                output = frame(&ctx, &mut cloud, bounds, Vec::new());
+                output.textures_delta.clear();
+                text_rect(&output, "Report sent to the cloud. The cloud says thanks.")?;
+                let relaunch = text_rect(&output, "Relaunch")?;
+                frame(&ctx, &mut cloud, bounds, pointer(relaunch.center(), true)).textures_delta.clear();
+                frame(&ctx, &mut cloud, bounds, pointer(relaunch.center(), false)).textures_delta.clear();
+                assert_eq!(cloud.scene, None, "Relaunch dismisses the report screen");
+            }
+        }
+        solidcraft_theme::set_dark(previous_dark);
+        Ok(())
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn cloud_timers_preserve_cad_and_finish_their_waits() {
+        use crate::sc3000::{Cloud, Scene, update_progress};
+        assert_eq!(update_progress(2.0), 0.99);
+        assert_eq!(update_progress(9.99), 0.99);
+        let mut cloud = Cloud::new(true, "2026-11-13".into(), "3000.317.1".into());
+        cloud.tick(0.0, true, false);
+        for second in 1..=10 {
+            cloud.tick(f64::from(second), true, false);
+        }
+        assert_eq!(cloud.scene, Some(Scene::Update(10.0)));
+        cloud.scene = Some(Scene::Sync(0.0));
+        for second in 11..=13 {
+            cloud.tick(f64::from(second), true, false);
+        }
+        assert_eq!(cloud.scene, Some(Scene::Conflict));
+        cloud.scene = Some(Scene::Outage(0.0));
+        for second in 14..=18 {
+            cloud.tick(f64::from(second), true, false);
+        }
+        assert_eq!(cloud.scene, None);
+        for second in 19..=1300 {
+            cloud.tick(f64::from(second), true, false);
+        }
+        assert_eq!(cloud.scene, None, "sign-outs belong to the Cloud Account (solidcraft_ui_egui::sc3000_account)");
+        let mut same_day = Cloud::new(false, String::new(), String::new());
+        for second in 0..=1000 {
+            same_day.tick(f64::from(second), false, false);
+        }
+        assert_eq!(same_day.scene, None, "background time does not expire a session");
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn fourth_fillet_notice_is_soft_and_limited_to_once_per_rolling_hour() {
+        let mut cloud = crate::sc3000::Cloud::new(false, String::new(), String::new());
+        for count in 1..=3 {
+            assert!(!cloud.record_fillets(count as f64, count));
+        }
+        assert!(cloud.record_fillets(4.0, 4));
+        assert!(!cloud.record_fillets(4.0, 4), "repainting does not repeat the notice");
+        assert!(!cloud.record_fillets(5.0, 5), "later fillets remain allowed without another notice");
+        assert!(!cloud.record_fillets(3605.0, 6), "old fillets leave the rolling hour");
+        assert!(!cloud.record_fillets(3606.0, 7));
+        assert!(!cloud.record_fillets(3607.0, 8));
+        assert!(cloud.record_fillets(3608.0, 9));
+        assert_eq!(cloud.scene, None, "observing fillets never changes or blocks CAD");
+    }
+
+    #[cfg(feature = "sc3000")]
+    #[test]
+    fn hidden_cloud_eggs_trigger_only_on_their_exact_input() {
+        use crate::sc3000::{konami_step, salmon_query, upload_percent};
+        let code = [
+            egui::Key::ArrowUp,
+            egui::Key::ArrowUp,
+            egui::Key::ArrowDown,
+            egui::Key::ArrowDown,
+            egui::Key::ArrowLeft,
+            egui::Key::ArrowRight,
+            egui::Key::ArrowLeft,
+            egui::Key::ArrowRight,
+            egui::Key::B,
+            egui::Key::A,
+        ];
+        assert_eq!(code.iter().fold(0, |progress, key| konami_step(progress, *key)), code.len());
+        assert_eq!([egui::Key::ArrowUp, egui::Key::B].iter().fold(0, |progress, key| konami_step(progress, *key)), 0);
+        assert!(salmon_query(" Salmon ") && salmon_query("FISH") && !salmon_query("fillet"));
+        assert_eq!([0.0, 1.0, 1.9].map(upload_percent), [100, 99, 100]);
     }
 
     #[test]

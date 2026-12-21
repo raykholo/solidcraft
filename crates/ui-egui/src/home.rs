@@ -694,7 +694,13 @@ pub fn open_sample(app: &mut SolveApp, i: usize) {
         Some(s) => {
             let mut copy = s.scratch();
             copy.mark_saved();
-            crate::documents::adopt(app, copy);
+            let opened = crate::documents::adopt(app, copy);
+            #[cfg(feature = "sc3000")]
+            if opened {
+                app.help.sc3000_round5.request(crate::sc3000_round5::Page::Buy);
+            }
+            #[cfg(not(feature = "sc3000"))]
+            let _ = opened;
             app.home.open = false;
         }
         None if i < solidcraft_engine::sample::samples().len() => {
@@ -897,6 +903,10 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         interactive,
         back: Some(start_page::Back {
             template: template!(app, "home.back").into(),
+            // The tab's name, translated like the tab (an untitled design is "Ohne Titel" in German).
+            #[cfg(feature = "sc3000")]
+            document: crate::i18n::tr_name(&crate::documents::tab_name(app, &app.session)).into(),
+            #[cfg(not(feature = "sc3000"))]
             document: app.session.doc.name.as_str().into(),
             shortcut: "Esc".into(),
             chosen: FileAction::Back,
@@ -905,13 +915,31 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         }),
         rail: rail(app),
         title: match app.home.section {
-            Section::Start => app.tr_label("Start").into(),
+            Section::Start => {
+                #[cfg(feature = "sc3000")]
+                {
+                    crate::tr!(app, "sc3000.title").into()
+                }
+                #[cfg(not(feature = "sc3000"))]
+                {
+                    app.tr_label("Start").into()
+                }
+            }
             Section::Recovery => app.tr_label("Recover").into(),
             Section::Export => tr!(app, "home.export").into(),
         },
         hint: app
             .tr_by_id(match app.home.section {
-                Section::Start => "home.start_hint",
+                Section::Start => {
+                    #[cfg(feature = "sc3000")]
+                    {
+                        "sc3000.tagline"
+                    }
+                    #[cfg(not(feature = "sc3000"))]
+                    {
+                        "home.start_hint"
+                    }
+                }
                 Section::Recovery => "home.recovery_hint",
                 Section::Export => "home.export_hint",
             })

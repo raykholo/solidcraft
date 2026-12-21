@@ -35,12 +35,29 @@ use solidcraft_engine::licences::{LICENSE_APACHE, LICENSE_MIT, NOTICE, THIRD_PAR
 
 #[derive(Default)]
 pub struct HelpState {
+    #[cfg(feature = "sc3000")]
+    pub sc3000_round5: crate::sc3000_round5::Round5,
     pub menu: bool,
     pub about: bool,
     /// Connect AI assistants, while its window is open.
     pub connect: Option<ConnectView>,
     /// The GPU the window renders with (set by the host).
     pub gpu: Option<String>,
+    /// SolidCraft 3000: the Community Support chat the Discord and Documentation links open.
+    #[cfg(feature = "sc3000")]
+    pub sc3000_support: crate::sc3000_support::Chat,
+    /// SolidCraft 3000: the pretend Cloud Account (sign-ins, sign-outs, the back-up note).
+    #[cfg(feature = "sc3000")]
+    pub sc3000_account: crate::sc3000_account::Account,
+    /// SolidCraft 3000: the pretend SolidCredits (prices, the free trial, Top up).
+    #[cfg(feature = "sc3000")]
+    pub sc3000_credits: crate::sc3000_credits::Credits,
+    /// SolidCraft 3000: Cumulo, the cloud helper.
+    #[cfg(feature = "sc3000")]
+    pub sc3000_helper: crate::sc3000_helper::Helper,
+    /// SolidCraft 3000: the update notice that asks more firmly each time.
+    #[cfg(feature = "sc3000")]
+    pub sc3000_updates: crate::sc3000_helper::Updates,
 }
 
 /// One line per fact, for bug reports.
@@ -111,6 +128,14 @@ pub fn run(app: &mut SolveApp, ctx: &egui::Context, item: &str) {
         return;
     }
     match item {
+        #[cfg(feature = "sc3000")]
+        "round5_help" => app.help.sc3000_round5.request(crate::sc3000_round5::Page::Help),
+        #[cfg(feature = "sc3000")]
+        "round5_agent" => app.agent_chat.open = true,
+        // SolidCraft 3000 parody: Documentation opens Community Support instead.
+        #[cfg(feature = "sc3000")]
+        "docs" => crate::sc3000_support::request(ctx),
+        #[cfg(not(feature = "sc3000"))]
         "docs" => ctx.open_url(egui::OpenUrl::new_tab(DOCS_URL)),
         "about" => app.help.about = true,
         "version" => {
@@ -283,6 +308,11 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
     if app.help.menu {
         use crate::ui_kit::{Item, Menu, MenuAnchor};
         let mut items = Vec::new();
+        #[cfg(feature = "sc3000")]
+        {
+            items.push(Item::action("round5_help", crate::tr!(app, "sc3000.round5.help_entry"), "help").alias("sc3000_helploop:open"));
+            items.push(Item::action("round5_agent", crate::tr!(app, "sc3000.round5.agent"), "help").alias("sc3000_agent:open"));
+        }
         for (id, label, icon) in [
             ("docs", "Documentation", "library"),
             ("about", "About SolidCraft", "help"),
@@ -328,17 +358,32 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context, anchor: egui::Pos2) {
     connect(app, ctx);
     crate::crash_ui::show(app, ctx);
     crate::messages::show(app, ctx);
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_support::show(app, ctx);
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_account::show(app, ctx);
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_credits::show(app, ctx);
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_helper::show(app, ctx);
+    #[cfg(feature = "sc3000")]
+    crate::sc3000_round5::show(app, ctx);
 }
 
 fn about(app: &mut SolveApp, ctx: &egui::Context) {
     if !app.help.about {
         return;
     }
+    let version = VERSION;
+    #[cfg(feature = "sc3000")]
+    let version = if app.sc3000_odd_version { crate::tr!("sc3000.web.version") } else { version };
     let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_about"), "help", solidcraft_ui_text::tr_label("About SolidCraft"))
         .cards(2.0)
         .actions("", "ui.close", None)
         .show(ctx, true, |ui| {
-            ui_kit::text(ui, &tr!("help.build", version = VERSION, commit = commit(), date = build_date()), ui_kit::Text::Report("version", false));
+            ui_kit::text(ui, &tr!("help.build", version = version, commit = commit(), date = build_date()), ui_kit::Text::Report("version", false));
+            #[cfg(feature = "sc3000")]
+            ui_kit::text(ui, crate::tr!("sc3000.web.uptime"), ui_kit::Text::Note("sc3000_uptime"));
             ui_kit::text(
                 ui,
                 solidcraft_ui_text::tr_label("Open-source parametric 3D CAD in Rust. Licensed MIT OR Apache-2.0."),

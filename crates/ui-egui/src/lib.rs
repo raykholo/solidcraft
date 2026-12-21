@@ -430,6 +430,16 @@ mod rule_editor;
 mod rule_editor_tests;
 pub mod safe_graphics;
 pub mod save_job;
+#[cfg(feature = "sc3000")]
+pub mod sc3000_account;
+#[cfg(feature = "sc3000")]
+pub mod sc3000_credits;
+#[cfg(feature = "sc3000")]
+pub mod sc3000_helper;
+#[cfg(feature = "sc3000")]
+pub mod sc3000_round5;
+#[cfg(feature = "sc3000")]
+pub mod sc3000_support;
 mod scale_bar;
 pub mod scenario;
 pub(crate) mod scene_palette;
@@ -979,6 +989,21 @@ pub struct SolveApp {
     notice_frame: notice_host::NoticeFrame,
     ui_runtime: ui_intent::Runtime<SolveApp>,
     module_presentation: module_host::DesktopState,
+    /// Successful saves observed by the optional browser parody.
+    #[cfg(feature = "sc3000")]
+    pub sc3000_saves: u64,
+    /// Successful fillets observed by the optional browser parody.
+    #[cfg(feature = "sc3000")]
+    pub sc3000_fillets: u64,
+    /// Times the parody's parsecs-per-fortnight unit was picked from the units menu.
+    #[cfg(feature = "sc3000")]
+    pub sc3000_parsecs: u64,
+    /// A drawing PDF request for the browser-local cloud parody; consumed by the host.
+    #[cfg(feature = "sc3000")]
+    pub sc3000_drawing_pdf: bool,
+    /// Whether the About window shows the parody's cloud version string.
+    #[cfg(feature = "sc3000")]
+    pub sc3000_odd_version: bool,
     /// Common panel foundation, internal opt-in; stays on the app across document tabs.
     pub(crate) panel_runtime: Option<panel_runtime::AppPanelRuntime>,
     /// Current immutable geometry while production content borrows the app.
@@ -1580,6 +1605,16 @@ impl SolveApp {
         solidcraft_engine::slicer_files::clean_old();
         let tree = browser::TreeState::for_session(session.uid);
         let mut app = SolveApp {
+            #[cfg(feature = "sc3000")]
+            sc3000_saves: 0,
+            #[cfg(feature = "sc3000")]
+            sc3000_fillets: 0,
+            #[cfg(feature = "sc3000")]
+            sc3000_parsecs: 0,
+            #[cfg(feature = "sc3000")]
+            sc3000_drawing_pdf: false,
+            #[cfg(feature = "sc3000")]
+            sc3000_odd_version: false,
             panel_runtime: None,
             notice_frame: Default::default(),
             ui_runtime: modules::runtime(),
@@ -2552,6 +2587,12 @@ impl SolveApp {
             self.cam_anim = self.cam_anim.map(|animation| Self::screen_up_turn(animation).about(pivot));
         }
         issue_report::ticket::step_params(self, id, params);
+        // SolidCraft 3000: a priced command's note, after it has run (it never stops one).
+        #[cfg(feature = "sc3000")]
+        if done.is_ok() {
+            crate::sc3000_credits::after_command(self, id, params);
+            self.help.sc3000_helper.command(id);
+        }
         if self.session.revision != revision {
             timeline::stop_playback(self);
         }
@@ -3087,6 +3128,14 @@ impl SolveApp {
         issue_report::ticket::record_step(self, id, r);
         match r {
             Ok(v) => {
+                #[cfg(feature = "sc3000")]
+                if matches!(id, "file.save" | "file.save_as") {
+                    self.sc3000_saves = self.sc3000_saves.saturating_add(1);
+                }
+                #[cfg(feature = "sc3000")]
+                if matches!(id, "solid.fillet" | "sketch.fillet") {
+                    self.sc3000_fillets = self.sc3000_fillets.saturating_add(1);
+                }
                 // Programmatic callers (the control channel, scripts) run outside a render
                 // language scope, so resolve the echo from the saved preference instead of the
                 // thread-local scope. The command's own label is translated too, so the echo
@@ -6276,7 +6325,7 @@ impl SolveApp {
         // Over a quiet view, pointer motion asks egui for no frame after this one: the window
         // asked for this one only if the motion lit up something new
         // (`viewport::follow_pointer_without_frame`). Queued control-channel input keeps the frames
-        // coming as before, one pointer event a frame.
+        // coming as before, one pointer step a frame (a click's press/release stay together).
         raw.repaint_on_pointer_move = self.viewport.quiet_motion.is_none() || !self.synthetic.is_empty() || !self.held_click.is_empty();
     }
 
@@ -6309,7 +6358,7 @@ impl SolveApp {
         }
     }
 
-    /// Inject synthetic events (one pointer event per frame).
+    /// Inject synthetic events (one pointer step per frame, keeping a click together).
     fn synthetic_input(&mut self, raw: &mut egui::RawInput) {
         self.synthetic_primary_press = false;
         if self.synthetic.is_empty() {
@@ -6327,7 +6376,7 @@ impl SolveApp {
             self.synthetic_clock = Some((window, given));
         }
         // Text and modifier prefixes may precede a pointer event. Never drain past that event.
-        let n = self
+        let mut n = self
             .synthetic
             .iter()
             .position(|e| {
@@ -6341,6 +6390,20 @@ impl SolveApp {
                 )
             })
             .map_or(self.synthetic.len(), |i| i + 1);
+        // ui.click queues an adjacent press/release at the same point. Deliver that pair in
+        // one frame: splitting it makes a slow frame exceed egui's max_click_duration and
+        // turns the requested click into a long press. Drags have intervening motion and
+        // still advance one step per frame.
+        if let (
+            Some(egui::Event::PointerButton { pos: a, button: ab, pressed: true, modifiers: am }),
+            Some(egui::Event::PointerButton { pos: b, button: bb, pressed: false, modifiers: bm }),
+        ) = (n.checked_sub(1).and_then(|i| self.synthetic.get(i)), self.synthetic.get(n))
+            && a == b
+            && ab == bb
+            && am == bm
+        {
+            n += 1;
+        }
         let follow = self.ui.agent_cursor.show;
         for event in self.synthetic.drain(..n) {
             // The agent cursor shows the agent's own pointer input too, not only its commands.

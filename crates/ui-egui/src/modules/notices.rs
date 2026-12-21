@@ -95,12 +95,13 @@ impl Notices {
         }
         #[cfg(feature = "usage-stats")]
         if crate::usage_stats::notice_pending(app) {
-            add("usage_stats", message("usage.notice"), Persistent, &|n| {
+            let sc3000 = cfg!(feature = "sc3000");
+            add("usage_stats", message(if sc3000 { "sc3000.usage.notice" } else { "usage.notice" }), Persistent, &|n| {
                 if app.home.open {
                     n.anchor = Anchor::Screen;
                 }
-                n.respond("settings", message("usage.settings"), None, None);
-                n.respond("ok", message("usage.ok"), primary, None);
+                n.respond("settings", message(if sc3000 { "sc3000.usage.accept" } else { "usage.settings" }), None, None);
+                n.respond("ok", message(if sc3000 { "sc3000.usage.accept_all" } else { "usage.ok" }), primary, None);
                 n.dismiss();
             });
         }
