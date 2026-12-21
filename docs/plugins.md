@@ -2439,3 +2439,9 @@ Programs and MCP pass the same result object with a path they are already allowe
 to use. They never open a chooser or manufacture UI consent. Without an applicable
 approval, the host refuses access plainly. A required capability is listed at
 installation, and hosts lacking it refuse it through the existing capability message.
+
+Command discovery exposes each built-in command's default `ribbon` placements through
+`engine.commands` (see [the control protocol](control-protocol.md)). Use these
+placements to describe where a command lives; its legacy `panel` category and
+command label can differ from the ribbon's group and button caption. This is
+catalogue metadata and requires no new plugin capability or manifest field.
