@@ -2376,3 +2376,9 @@ Namespace command approvals store the exact commands reviewed at installation. T
 namespace may expand to more than 128 registered commands and still run. Plugin
 tests use the same expanded approval snapshot. Update reviews compare effective
 command sets, including when a package switches between exact names and namespaces.
+
+Command discovery exposes each built-in command's default `ribbon` placements through
+`engine.commands` (see [the control protocol](control-protocol.md)). Use these
+placements to describe where a command lives; its legacy `panel` category and
+command label can differ from the ribbon's group and button caption. This is
+catalogue metadata and requires no new plugin capability or manifest field.
