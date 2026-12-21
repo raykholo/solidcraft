@@ -400,6 +400,7 @@ fn tick_with_spawner(
                 app.session.plugin_state.timers.iter().any(|timer| timer.due_ms <= app.session.plugin_state.timer_now_ms).then(|| Notification {
                     token: Some(app.session.design_token()),
                     design_changed: false,
+                    view_changed: false,
                     links: BTreeMap::new(),
                     panels: Default::default(),
                 })
