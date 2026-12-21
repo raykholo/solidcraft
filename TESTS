@@ -1,0 +1,6 @@
+craft-plugin-wasm optional
+craft-plugin-wasm importer_source_binding_survives_an_unavailable_optional_formats_request
+craft-plugin-wasm screens_refuse_even_inert_optional_interfaces
+craft-plugin-wasm native::tests
+solidcraft-engine optional
+craft-plugin capabilit
