@@ -9409,7 +9409,7 @@ fn an_elliptic_quarter_saved_by_0_69_0_opens_without_a_shape_change() {
     let said = opened.settle_recheck(true);
     assert!(said.is_empty(), "{said:?}");
     let rebuilt = opened.model.state().body("Quarter").expect("rebuilt body").clone();
-    assert_eq!(super::open_saved_model::difference(&saved, Some(&rebuilt)), None);
+    assert_eq!(crate::cmd::open_saved_model::difference(&saved, Some(&rebuilt)), None);
     assert!((body_volume(&opened, "Quarter") - expected).abs() < 1e-3, "same quarter ellipse after recheck");
 }
 
@@ -9431,13 +9431,8 @@ fn an_ellipse_with_smooth_saved_by_0_69_0_opens_with_its_saved_body() {
     assert!(body_volume(&opened, "Smooth") > 0.0, "shown as saved at first");
     let said = opened.settle_recheck(true).join(" ");
     let shown = opened.model.state().body("Smooth").expect("shown body").clone();
-    assert_eq!(super::open_saved_model::difference(&saved, Some(&shown)), None, "kept as saved");
-    if !said.is_empty() {
-        assert!(said.contains("Smooth came out differently") && said.contains("Undo shows the rebuilt one"), "{said}");
-        run(&mut opened, "edit.undo", json!({}));
-        let rebuilt = opened.model.state().body("Smooth").expect("rebuilt body");
-        assert_ne!(super::open_saved_model::difference(&saved, Some(rebuilt)), None, "Undo shows the changed rebuild");
-    }
+    assert_eq!(crate::cmd::open_saved_model::difference(&saved, Some(&shown)), None, "kept as saved");
+    assert!(said.is_empty(), "the rebuild matches the saved body within the open tolerance: {said}");
 }
 
 /// Opens `fixture`, saved with its model by a build of main from just before #32517, where a face
