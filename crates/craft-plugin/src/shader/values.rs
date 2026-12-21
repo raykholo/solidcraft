@@ -79,6 +79,8 @@ impl ValueEntry {
     pub fn to_entry(&self) -> Entry {
         Entry {
             name: self.name.clone(),
+            title: None,
+            description: None,
             kind: EntryKind::Command,
             extensions: Vec::new(),
             label: self.label.trim().to_string(),
