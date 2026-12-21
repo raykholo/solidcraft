@@ -3252,17 +3252,19 @@ mod tests {
             p.tint_shader = "test-glass/amber".into();
         });
         for theme in ["light", "dark"] {
-            // The theme cards are a carousel: SolidCat's own themes can fill the first page.
-            let card = format!("prefs:theme:{theme}");
+            // The theme cards are a carousel: SolidCat's own themes can fill the first page. Page to the
+            // tile and click it, as theme_onyx_is_reachable_selectable_and_shows_its_options_in_both_views does.
+            let tile = format!("prefs:theme_tile:{theme}");
             while crate::scenario::rect_of("prefs:theme_previous").is_some() {
                 h.step(&serde_json::json!({"click":{"handle":"prefs:theme_previous"}})).unwrap();
                 h.frames(3);
             }
-            while crate::scenario::rect_of(&card).is_none() && crate::scenario::rect_of("prefs:theme_next").is_some() {
+            while crate::scenario::rect_of(&tile).is_none() && crate::scenario::rect_of("prefs:theme_next").is_some() {
                 h.step(&serde_json::json!({"click":{"handle":"prefs:theme_next"}})).unwrap();
                 h.frames(3);
             }
-            click(&mut h, &card);
+            h.step(&serde_json::json!({"click":{"handle":tile}})).unwrap();
+            h.frames(4);
             assert_eq!(h.app.preferences.theme, theme);
             assert_eq!(effects(&h), ["test-glass/frost", "test-glass/sky", "test-glass/amber"]);
             assert_eq!(effect_rows(), ["panel", "background", "tint"]);

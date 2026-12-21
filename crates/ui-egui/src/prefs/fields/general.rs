@@ -124,7 +124,7 @@ macro_rules! general_preferences {
             show_home_on_startup: bool = true, PAGE_GENERAL;
             /// Slicers that can load a file into the window that is already open do so (default on).
             slicer_single_instance: bool = true, 0;
-            theme_include_pointer_cat: bool = false, PAGE_GENERAL => check_id("prefs.theme_include_pointer_cat");
+            theme_include_pointer_cat: bool = false, PAGE_GENERAL => check_id_help("prefs.theme_include_pointer_cat", "prefs.theme_include_pointer_cat_tip");
         }
     };
 }
