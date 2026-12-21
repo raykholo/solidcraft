@@ -66,7 +66,10 @@ impl State {
         }
         self.observed_view = Some(view);
         let (pending, due) = self.pending.get_or_insert_with(|| {
-            (Notification { token: self.observed.clone(), design_changed: false, view_changed: false, links: BTreeMap::new() }, now + INTERVAL)
+            (
+                Notification { token: self.observed.clone(), design_changed: false, view_changed: false, links: BTreeMap::new(), panels: Default::default() },
+                now + INTERVAL,
+            )
         });
         pending.view_changed = true;
         *due = now + INTERVAL;
@@ -106,7 +109,7 @@ impl State {
         if !newly_opened.is_empty() {
             let token = self.observed.clone();
             let (pending, _) = self.pending.get_or_insert_with(|| {
-                (Notification { token, design_changed: false, links: BTreeMap::new(), panels: Default::default() }, now + INTERVAL)
+                (Notification { token, design_changed: false, view_changed: false, links: BTreeMap::new(), panels: Default::default() }, now + INTERVAL)
             });
             pending.panels.extend(newly_opened);
         }
