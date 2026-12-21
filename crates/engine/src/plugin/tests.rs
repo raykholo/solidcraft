@@ -613,6 +613,7 @@ fn layout_file_budgets_are_separate_from_manifest_and_count_distinct_files() {
 }
 
 fn design_host(session: Session) -> SolidCraftHost {
+    drawing_steps: Vec::new(),
     SolidCraftHost {
         user_data: None,
         session,
@@ -966,6 +967,7 @@ fn accepting_a_computation_keeps_sketch_flags_apart_and_a_live_unisolate() {
 }
 
 fn panel_host() -> SolidCraftHost {
+    drawing_steps: Vec::new(),
     let package = Package {
         requested_limits: None,
         manifest: parse_manifest(panel_manifest().to_string().as_bytes(), "sample").unwrap(),
@@ -8723,6 +8725,7 @@ fn background(px: ScPixel) -> vec4<f32> { return sc.top; }
 }
 
 fn user_storage_host(root: &Path, id: &str) -> SolidCraftHost {
+    drawing_steps: Vec::new(),
     let mut session = Session::new(solidcraft_doc::Document::new("A different design"));
     session.plugin_state.user.user_settings_dir = Some(root.to_path_buf());
     session.plugin_state.user.user_storage_caller = Some(id.into());
@@ -9331,6 +9334,7 @@ fn a_panel_file_control_grants_its_one_chosen_file_with_bound_ui_consent_or_a_re
     // The runtime asks again for each path it opens: only the chosen file is covered, and it is
     // handed over as a file, not a folder.
     let host = SolidCraftHost {
+        drawing_steps: Vec::new(),
         messages: Vec::new(),
         usage: None,
         user_data: None,
@@ -9367,6 +9371,7 @@ fn a_panel_file_control_grants_its_one_chosen_file_with_bound_ui_consent_or_a_re
 fn the_host_hands_a_chosen_file_to_the_plugin_as_a_file_and_an_input_folder_as_a_folder() {
     let grant = |name: &str| FileGrant { name: name.into(), folder: std::path::PathBuf::from(name), read: true, write: false };
     let host = SolidCraftHost {
+        drawing_steps: Vec::new(),
         user_data: None,
         session: Session::default(),
         input_folders: vec![InputGrant::Folder(grant("work")), InputGrant::File(grant("mesh"))],
