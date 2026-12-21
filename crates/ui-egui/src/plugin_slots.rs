@@ -15,7 +15,6 @@ use crate::{SolveApp, plugins, ui_kit};
 /// meanwhile.
 #[cfg(not(target_arch = "wasm32"))]
 const WATCH_MS: u64 = 2000;
-#[cfg(not(target_arch = "wasm32"))]
 use solidcraft_engine::plugin::UiSlot;
 
 #[derive(Clone)]
@@ -118,7 +117,6 @@ pub(crate) fn menu_name(name: &str) -> Option<&'static str> {
         _ => None,
     }
 }
-#[cfg(not(target_arch = "wasm32"))]
 fn declared(plugin: &plugins::Plugin) -> Vec<Item> {
     let mut items = Vec::new();
     for entry in &plugin.entries {
@@ -175,13 +173,12 @@ fn discovered(app: &mut SolveApp, inventory: Inventory) {
             let present = |id: &str| inventory.plugins.iter().any(|p| p.id == id) || inventory.skipped.iter().any(|s| s.folder == id);
             crate::plugin_shaders::drop_pictures_not_in(app, &present);
         }
-        app.plugin_slots.items = inventory.plugins.iter().flat_map(declared).take(8192).collect();
     }
+    app.plugin_slots.items = inventory.plugins.iter().flat_map(declared).take(8192).collect();
     crate::plugin_workspaces::discovered(app, &inventory.plugins);
     let root = inventory.root.clone();
     // The Plugins menu and the Model tab's ribbon list what this scan found, once, here: no frame
     // reads the plugin folders itself (#21594).
-    #[cfg(not(target_arch = "wasm32"))]
     if !app.plugin_menu.loaded {
         crate::plugin_menu::adopt(app, &inventory.plugins);
     }
@@ -646,6 +643,10 @@ mod tests {
         assert_eq!(items[1].slot, Slot::Menu("File"));
         assert_eq!(items[2].slot, Slot::Menu("Help"));
         assert_eq!(menu_name("Manufacturing"), None);
+        let mut h = crate::scenario::Harness::new();
+        discovered(&mut h.app, Inventory { root: None, plugins: vec![plugin], skipped: Vec::new() });
+        assert_eq!(h.app.plugin_slots.items.len(), 3, "discovery publishes the declared placements");
+        assert!(h.app.plugin_menu.loaded, "discovery also publishes the menu inventory");
     }
 
     /// A plugin folder deleted by hand takes the pictures chosen for its backgrounds with it.
