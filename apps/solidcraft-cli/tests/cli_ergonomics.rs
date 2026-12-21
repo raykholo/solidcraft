@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
-#[path = "cat_coat_check.rs"]
+#[path = "cli_ergonomics/cat_coat_check.rs"]
 mod cat_coat_check;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
