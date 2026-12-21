@@ -5936,9 +5936,8 @@ impl SurfaceSheet {
             let Surface::ContourBend { radius, material_inward } = panel.surface else { continue };
             let bounds = crate::sheet_surface_cuts::loop_box(&panel.region.outer);
             let (lo, hi) = (bounds.min, bounds.max);
-            let [inside, angle, middle, allowance] = cad_geom::cylinder::bend_measure(
-                radius, material_inward, self.sheet.thickness, self.sheet.k_factor, lo.y, hi.y,
-            );
+            let [inside, angle, middle, allowance] =
+                cad_geom::cylinder::bend_measure(radius, material_inward, self.sheet.thickness, self.sheet.k_factor, lo.y, hi.y);
             let point = |x, y| folded.flat_point(i, Vec2::new(x, y));
             let (Some(start), Some(end)) = (point(lo.x, middle), point(hi.x, middle)) else { continue };
             let corners = [point(lo.x, lo.y), point(hi.x, lo.y), point(hi.x, hi.y), point(lo.x, hi.y)];

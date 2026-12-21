@@ -1375,7 +1375,9 @@ fn contour_flange_arc_and_sharp_corner_are_two_bends() {
     assert!((length - expected_length).abs() < 1e-6, "{f}");
     assert!((across - 50.0).abs() < 1e-6, "{f}");
     assert!(rel(volume(&mut s), expected_length * 50.0 * 2.0) < 1e-9);
-    let body = &s.model.body("Body1").expect("contour body").body;
+    let state = s.model.state();
+    let body = &state.bodies.iter().find(|body| body.name == "Body1").expect("contour body").body;
+    assert!(!body.is_surface(), "contour flange must be a closed body");
     assert!(solidcraft_kernel::validity(body).record.is_ok());
     let bends = f["bends"].as_array().expect("bend table");
     assert_eq!(bends.len(), 2, "{f}");

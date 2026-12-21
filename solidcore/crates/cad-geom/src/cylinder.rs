@@ -137,6 +137,27 @@ pub fn hull_round_axis(
     (b[1] - b[0] < std::f64::consts::PI && b.iter().all(|v| v.is_finite())).then_some(b)
 }
 
+/// Inside radius, angle, mid-angle and neutral arc length of a cylindrical bend.
+/// `radius` is the reference surface's radius; material inward makes it the outside.
+#[must_use]
+pub fn bend_measure(
+    radius: f64,
+    inward: bool,
+    thickness: f64,
+    k: f64,
+    lo: f64,
+    hi: f64,
+) -> [f64; 4] {
+    let inside = if inward { radius - thickness } else { radius };
+    let angle = hi - lo;
+    [
+        inside,
+        angle,
+        (lo + hi) * 0.5,
+        angle * (inside + k * thickness),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,13 +259,4 @@ mod tests {
         assert!(hull_round_axis(&[[f64::NAN, 1.0, 0.0]], o, Z, x, y, 0.0).is_none());
         assert!(hull_round_axis(&pts, o, Z, x, y, f64::INFINITY).is_none());
     }
-}
-
-/// Inside radius, angle, mid-angle and neutral arc length of a cylindrical bend.
-/// `radius` is the reference surface's radius; material inward makes it the outside.
-#[must_use]
-pub fn bend_measure(radius: f64, inward: bool, thickness: f64, k: f64, lo: f64, hi: f64) -> [f64; 4] {
-    let inside = if inward { radius - thickness } else { radius };
-    let angle = hi - lo;
-    [inside, angle, (lo + hi) * 0.5, angle * (inside + k * thickness)]
 }
