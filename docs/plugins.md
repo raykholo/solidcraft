@@ -179,6 +179,24 @@ point must lie on the selected face when one is supplied. Mesh bodies, invalid
 references and points where a normal is undefined return an error. This command
 leaves the design and undo history unchanged.
 
+## Measuring distance to a body
+
+The read-only command `inspect.distance_to_body` accepts the same `body` and
+`points` parameters as `inspect.classify_points`. For example, for a 10 mm cube
+named Block with its minimum corner at the origin, call it with
+
+```json
+{"body":"Block","points":[[2,5,5],[13,5,5]]}
+```
+
+The reply contains `body` and a `results` array in input order. Each result gives
+`distance_mm`, the `closest` world-space point on the trimmed surface and the
+persistent `face` name from `model.faces`. Here the first distance is −2 mm at
+`[0,5,5]` and the second is 3 mm at `[10,5,5]`. Distances are negative in
+material, positive outside it (including holes) and zero on the boundary at the
+body's modelling tolerance. At a shared edge or vertex the result identifies
+one incident face. Mesh bodies and open surfaces return an error.
+
 ## Installing
 
 **Install plugin…** in **Preferences > Plugins** (desktop only) picks a plugin `.zip`.
@@ -1369,6 +1387,15 @@ After Run commits the result, the app applies the run's last view command. `view
 frames the result, keeping the view direction; `view.home` frames it from the home direction.
 A run with no view command leaves the camera unchanged.
 
+### Drawing commands
+
+After Run commits the result, the app shows the sheets of the run's drawing commands, in the
+order it called them, as it does when the same commands are sent to it directly (with sheets
+shown as views of the design, the default): `drawing.open` and `drawing.create` show the
+drawing's first sheet, `drawing.sheet.add` the new sheet, and `drawing.close` closes the
+drawing's sheets. A sheet the run closed or deleted again is not shown. The live preview in a
+plugin's form shows none of them.
+
 ### Preview
 
 In an ordinary plugin form, a command entry that edits the design is previewed the way native
@@ -1881,7 +1908,7 @@ outside the granted folders was refused ends the run, even when the plugin handl
 and exporters (below) and the author tools (`plugin check` and `plugin test`, below); browser
 execution follows.
 
-A `file` or `doc` command names a file in a granted folder by the grant's name, the `name` the manifest gives that folder in `runtime.permissions.files`: `grant:<name>/<path>` (for example `{"path": "grant:exports/part.step"}`), so a plugin never needs the folder's absolute path. After the name come plain names only (no `..`, `.`, root or drive). A name the command may not use is refused before it runs; any command but an input reader such as `file.insert_step` needs a folder granted for reading and writing. An input reader never writes in a folder granted for reading only: `file.insert_step` with `split_to_files` writes its `.sc` files only to a folder granted for writing, and is refused, naming the folder that needs write access, when its `split_folder` (by default the STEP file's folder) is read-only. Replies name the file by its full path.
+A `file` or `doc` command names a file in a granted folder by the grant's name, the `name` the manifest gives that folder in `runtime.permissions.files`: `grant:<name>/<path>` (for example `{"path": "grant:exports/part.step"}`), so a plugin never needs the folder's absolute path. After the name come plain names only (no `..`, `.`, root or drive). A name the command may not use is refused before it runs; any command but an input reader such as `file.insert_step`, `drawing.image.add`, `drawing.title_block.logo`, `drawing.template.import`, `drawing.open_file`, or `drawing.create` / `drawing.template.apply` with a template file needs a folder granted for reading and writing. An input reader never writes in a folder granted for reading only: `file.insert_step` with `split_to_files` writes its `.sc` files only to a folder granted for writing, and `drawing.template.import` reads its SVG from a read-only grant while writing its template only to a writable grant; writing to a read-only folder is refused, naming the folder that needs write access. `drawing.create` and `drawing.template.apply` need the `file` group only when given an external template or source file (not for blank or built-in templates). Replies name the file by its full path. Note that a failed host command rolls back the active transaction and ends the run.
 
 With `doc` granted, `doc.info` tells a plugin which design it runs on: `path` (null until first
 saved), `read_only`, `unsaved`, `disk` (`{len, modified_ns}`, `modified_ns` a decimal string) and

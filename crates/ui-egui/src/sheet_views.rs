@@ -172,9 +172,52 @@ fn open_local(app: &mut SolveApp, drawing: u64, sheet: u64, new: bool, beside: b
     Ok(id)
 }
 
+/// Window effects of `drawing.close` (#31548): the drawing's Sheet views go with the close, so
+/// its focused tab cannot bind the closed drawing open again (`bind`) and leave Drawing's undo
+/// refusing the model's steps. New drawing… keeps them: it sets `return_to` to show its setup
+/// page in place of the focused Sheet, so those views are not this close's.
+pub(crate) fn command_closed(app: &mut SolveApp, reply: &serde_json::Value) {
+    if let Some(closed) = reply.get("closed").and_then(serde_json::Value::as_str).and_then(ids::decode) {
+        close_views(app, closed);
+    }
+}
+
+/// [`command_closed`] for the drawing `closed`.
+fn close_views(app: &mut SolveApp, closed: u64) {
+    if !app.preferences.design_sub_tab_sheets {
+        return; // the close's mirror of [`command_opened`]: sheet views the design manages itself
+    }
+    if app.drawing_workspace.return_to == Some(closed) {
+        return;
+    }
+    let doomed: Vec<u64> = app
+        .docs
+        .views
+        .views()
+        .iter()
+        .chain(app.docs.views.windows().iter().flat_map(|window| window.views.views()))
+        .filter(|view| owned_by(&app.session, view, closed))
+        .map(|view| view.id)
+        .collect();
+    if doomed.is_empty() {
+        return; // no view of this drawing is open
+    }
+    crate::documents::change_views(app, |views| views.drop_views(|view| !doomed.contains(&view.id)));
+}
+
+/// Whether a view is a Sheet view of this drawing.
+fn owned_by(session: &solidcraft_engine::Session, view: &DesignView, drawing: u64) -> bool {
+    view.kind == ViewKind::Sheet && resolve_for_session(session, view.subject.as_deref()).is_some_and(|(owner, _)| owner == drawing)
+}
+
 /// Window effects of public drawing commands. Headless Session execution has no UI effects.
 pub(crate) fn command_opened(app: &mut SolveApp, id: &str, reply: &serde_json::Value) {
-    if !app.preferences.design_sub_tab_sheets || !matches!(id, "drawing.open" | "drawing.create" | "drawing.sheet.add") {
+    // A drawing opened or made by any path ends New drawing…'s setup page: the drawing it left is
+    // no longer the one to go back to, and a later close must take the views (#31733).
+    if matches!(id, "drawing.open" | "drawing.create") {
+        app.drawing_workspace.return_to = None;
+    }
+    if !matches!(id, "drawing.open" | "drawing.create" | "drawing.sheet.add") {
         return;
     }
     let drawing =
@@ -186,10 +229,44 @@ pub(crate) fn command_opened(app: &mut SolveApp, id: &str, reply: &serde_json::V
     }
     .and_then(serde_json::Value::as_str)
     .and_then(ids::decode);
-    if let Some((drawing, sheet)) = drawing.zip(sheet)
-        && let Err(error) = open_in(app, drawing, sheet, false)
-    {
+    if let Some((drawing, sheet)) = drawing.zip(sheet) {
+        show_sheet(app, drawing, sheet);
+    }
+}
+
+/// [`command_opened`]'s view of `sheet` of `drawing`.
+fn show_sheet(app: &mut SolveApp, drawing: u64, sheet: u64) {
+    if !app.preferences.design_sub_tab_sheets {
+        return;
+    }
+    if let Err(error) = open_in(app, drawing, sheet, false) {
         app.set_status(error, true);
+    }
+}
+
+/// The window effects of the drawing commands an accepted plugin run called (#35874): its
+/// `drawing_steps`, in call order, as for the same commands sent directly. The window shows what
+/// the run left: no sheet of a drawing a later step closed, nor one the run deleted.
+pub(crate) fn plugin_steps(app: &mut SolveApp, reply: &serde_json::Value) {
+    let Some(steps) = reply.get("drawing_steps").and_then(serde_json::Value::as_array) else { return };
+    let id = |step: &serde_json::Value, key: &str| step.get(key).and_then(serde_json::Value::as_str).and_then(ids::decode);
+    let command = |step: &serde_json::Value| step.get("command").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+    for (k, step) in steps.iter().enumerate() {
+        let command = command(step);
+        let Some(drawing) = id(step, "drawing") else { continue };
+        if command == "drawing.close" {
+            close_views(app, drawing);
+            continue;
+        }
+        if matches!(command.as_str(), "drawing.open" | "drawing.create") {
+            app.drawing_workspace.return_to = None;
+        }
+        let closed_later = steps[k + 1..].iter().any(|later| command(later) == "drawing.close" && id(later, "drawing") == Some(drawing));
+        let Some(sheet) = id(step, "sheet") else { continue };
+        let kept = app.session.doc.drawing(drawing).is_some_and(|d| d.sheets.iter().any(|s| s.id == sheet));
+        if kept && !closed_later {
+            show_sheet(app, drawing, sheet);
+        }
     }
 }
 
