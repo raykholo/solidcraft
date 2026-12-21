@@ -1,0 +1,12 @@
+{"sleep": 3}
+{"method": "ui.home", "params": {"open": false}}
+{"click_match": "toast:usage"}
+{"method": "engine.execute", "params": {"command": "solid.box", "params": {"length": 40, "width": 20, "height": 3}}}
+{"method": "ui.workspace", "params": {"workspace": "drawing"}}
+{"sleep": 2}
+{"method": "engine.execute", "params": {"command": "drawing.create", "params": {}}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/1-drawing.png"}}
+{"method": "ui.start", "params": {"command": "drawing.check"}}
+{"sleep": 3}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/2-check-report.png"}}
