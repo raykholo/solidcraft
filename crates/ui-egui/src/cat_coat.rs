@@ -1,4 +1,6 @@
 //! Coat selection and the still preview. Validation is shared with the headless CLI.
+#[cfg(feature = "cat")]
+use crate::ui_kit::BackingTooltipExt as _;
 pub use solidcraft_engine::plugin::cat_coat::Coat;
 
 #[cfg(any(feature = "cat", test))]
@@ -61,7 +63,8 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
         if crate::ui_kit::button(ui, tr!(app, "cat.coat.file"), crate::ui_kit::Button::Normal).clicked() {
             choose = true;
         }
-    });
+    })
+    .backing_on_hover_text(tr!(app, "cat.coat.tip"));
     if choose {
         let ctx = ui.ctx().clone();
         app.pick_file(tr!("cat.coat.label"), &["json"], move |app, path| {
@@ -118,7 +121,7 @@ pub(crate) fn chonk_control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     let label = tr!(app, "cat.chonk.label");
     let thin = tr!(app, "cat.chonk.thin");
     let max = tr!(app, "cat.chonk.max");
-    crate::ui_kit::row(ui, label, |ui| {
+    crate::ui_kit::settings_row_help(ui, label, tr!(app, "cat.chonk.tip"), |ui| {
         ui.add(egui::Label::new(thin).extend());
         // Keep room for the right-hand end label, so the row does not clip it.
         let font = egui::TextStyle::Body.resolve(ui.style());
