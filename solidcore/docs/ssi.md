@@ -451,6 +451,14 @@ Port (`intersect/surface_intersector/p3.rs`, `compute_next_point`; `p4.rs`, `tra
   (locally increasing in `s` near `s = 0`), solves for `s` with safeguarded Newton-bisection,
   computes the exact 3D tangent all the way to `x = 0` (`P*`), inverts onto each surface
   separately, and ends the half-branch cleanly once `P*` is reached (`terminal_contact`).
+- **At a plane-torus node.** A plane parallel to a ring torus's axis at the distance `R - r` from
+  it touches the inner equator at one point `N`, where two branches cross. Where `N` lies on a
+  side of a domain (a flat side tangent to a bore, at the round of the bore's rim) both branches
+  end there, and the normals, parallel at `N`, name neither. With `d = R - r`, `z` along the axis
+  from `N`, `w = r + sqrt(r² - z²)` and `a = z² / w`, the branches are
+  `x = ±z sqrt((2d + a) / w)`. Within 5° of tangency `step_on_plane_torus_node` (`p3.rs`) steps
+  along the branch the trace is on with its exact tangent and ends it at `N`. Inside both domains
+  the general step goes on through `N`, and the singular-point split (§4.4) cuts the curve there.
 - **Grazing a domain boundary.** When a curve approaches a domain edge at a higher-order
   tangency (for example, a plane cutting a torus along a boundary tangent to its top circle,
   approaching the edge quartically), `Extent2d::clip_line` can clip the step to zero as soon as

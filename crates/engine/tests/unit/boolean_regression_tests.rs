@@ -5643,25 +5643,66 @@ fn filling_a_hex_pocket_preserves_a_side_hole_ending_at_its_corner() {
     assert!((got - want).abs() < 1e-6, "{got} vs {want}");
 }
 
-/// #33591: the y=7.5 box side touches the bore along x=0 and meets the
-/// bore's bottom round at z=-26.5. Crossing the bottom must still join.
+/// #33591: the box side y = 7.5 is tangent to the bore (radius 7.5) along x = 0 and meets the
+/// 1 mm round of the bore's bottom rim at (0, 7.5, -26.5), where two branches of its
+/// intersection with the round cross. The join was refused with the box from x = -7.5 to 2.5
+/// ("no radial sector lies between the faces"), and from -7.5 to 5 its result failed the check
+/// (a kink in the intersection curve at that point).
+///
+/// The volume wanted: the tube `pi (15^2 - 7.5^2) 27.5` less the round's
+/// `int pi (rho^2 - 7.5^2) dz`, plus the box outside it. With `rho(z)` the radius of the hole
+/// at the height z, that is the box below the tube (0.5 high), and above z = -27.5 the area
+/// `A(rho)` of the box's section inside the hole: `rho = 7.5` over the 8.5 above the round and
+/// `rho = 8.5 - cos t` at `z = -26.5 - sin t` in it.
 #[test]
 fn box_tangent_to_a_filleted_bore_joins_across_the_bottom() {
-    let mut s = crate::session();
-    for (command, params) in [
-        ("sketch.create", json!({"plane": "XZ"})),
-        ("sketch.rectangle.two_point", json!({"p0": [7.5, 0], "p1": [15.0, 27.5]})),
-        ("sketch.finish", json!({})),
-        ("solid.revolve", json!({"angle": "360 deg", "axis": "Z"})),
-        ("solid.fillet", json!({"edges": [[-7.5, 0, -27.5]], "radius": 1.0})),
-        ("solid.box", json!({"corner": [-7.5, 5.0, -28.0], "length": 10.0, "width": 2.5, "height": 10.0, "operation": "join"})),
-    ] {
-        s.execute(command, &params).unwrap_or_else(|err| panic!("{command}: {err}"));
+    use std::f64::consts::{FRAC_PI_2, PI};
+    // the area of 0 < x < wide, 5 < y < 7.5 inside the circle of radius rho >= 7.5 about 0:
+    // x runs to `wide` up to the height c where the circle is that wide, to the circle above it
+    let half = |rho: f64, wide: f64| {
+        let under = |y: f64| 0.5 * (y * (rho * rho - y * y).max(0.0).sqrt() + rho * rho * (y / rho).min(1.0).det_asin());
+        let c = (rho * rho - wide * wide).max(0.0).sqrt().clamp(5.0, 7.5);
+        wide * (c - 5.0) + under(7.5) - under(c)
+    };
+    for right in [2.5, 5.0] {
+        let mut s = crate::session();
+        for (command, params) in [
+            ("sketch.create", json!({"plane": "XZ"})),
+            ("sketch.rectangle.two_point", json!({"p0": [7.5, 0], "p1": [15.0, 27.5]})),
+            ("sketch.finish", json!({})),
+            ("solid.revolve", json!({"angle": "360 deg", "axis": "Z"})),
+            ("solid.fillet", json!({"edges": [[-7.5, 0, -27.5]], "radius": 1.0})),
+            ("solid.box", json!({"corner": [-7.5, 5.0, -28.0], "length": 7.5 + right, "width": 2.5, "height": 10.0, "operation": "join"})),
+        ] {
+            s.execute(command, &params).unwrap_or_else(|err| panic!("to x = {right}: {command}: {err}"));
+        }
+        let state = s.model.state();
+        assert_eq!(state.bodies.len(), 1, "to x = {right}");
+        let body = &state.bodies[0].body;
+        assert!(body.validity().is_empty(), "to x = {right}: {:?}", body.validity());
+        assert_eq!(body.shell_count(), 1, "to x = {right}");
+        assert_eq!(body.open_edge_count().unwrap(), 0, "to x = {right}");
+
+        let section = |rho: f64| half(rho, 7.5) + half(rho, right);
+        // Simpson's rule in t over the round, dz = cos t dt
+        let n = 2000;
+        let (mut boxed, mut rounded) = (0.0, 0.0);
+        for i in 0..=n {
+            let t = FRAC_PI_2 * f64::from(i) / f64::from(n);
+            let weight = if i == 0 || i == n {
+                1.0
+            } else if i % 2 == 1 {
+                4.0
+            } else {
+                2.0
+            };
+            let dz = weight * t.det_cos() * FRAC_PI_2 / f64::from(n) / 3.0;
+            let rho = 8.5 - t.det_cos();
+            boxed += section(rho) * dz;
+            rounded += PI * (rho * rho - 56.25) * dz;
+        }
+        let want = PI * (225.0 - 56.25) * 27.5 - rounded + (7.5 + right) * 2.5 * 0.5 + section(7.5) * 8.5 + boxed;
+        let got = solidcraft_kernel::measure(body).unwrap().volume;
+        assert!((got - want).abs() < 1e-4, "to x = {right}: {got} vs {want}");
     }
-    let state = s.model.state();
-    assert_eq!(state.bodies.len(), 1);
-    let body = &state.bodies[0].body;
-    assert!(body.validity().is_empty(), "{:?}", body.validity());
-    assert_eq!(body.shell_count(), 1);
-    assert_eq!(body.open_edge_count().unwrap(), 0);
 }

@@ -231,7 +231,7 @@ pub(super) fn drop_crv_deriv(p: &mut TsectPnt) -> Result<()> {
 }
 
 /// `AngleBetween` of the surface normals, folded into `[0, PI/2]`.
-fn normal_angle(p: &mut TsectPnt) -> Result<()> {
+pub(super) fn normal_angle(p: &mut TsectPnt) -> Result<()> {
     p.tangent_plane_angle_rad = p
         .srf_norm(SrfIndex::First)
         .angle_between(p.srf_norm(SrfIndex::Second))?;

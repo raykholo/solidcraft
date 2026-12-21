@@ -130,7 +130,7 @@ use crate::nurbs::b_spline_curve_n_lib::TrimMode;
 use crate::nurbs::b_spline_surface::SurfParamType;
 use crate::nurbs::knots::Side;
 use crate::nurbs::math::gamma;
-use crate::surface::implicit::AnalyticSupport::{self, Cylinder, Torus};
+use crate::surface::implicit::AnalyticSupport::{self, Cylinder, Plane, Torus};
 use crate::surface::surface::p1::{LentSurfaceCache, SurfaceSolveContext};
 use crate::surface::surface::p2::surface_cache;
 use crate::surface::surface::p2::TsectCurveType;
@@ -213,7 +213,7 @@ pub struct NextPoint {
     /// evaluated); the trace ends.
     pub boundary_hit: bool,
     /// The previous point already reached a terminal singular contact (such as a
-    /// torus-cylinder tacnode); end the trace without step-halving retries.
+    /// torus-cylinder tacnode or a plane-torus node); end the trace without step-halving retries.
     pub terminal_contact: bool,
 }
 
@@ -1647,6 +1647,12 @@ impl SurfaceIntersector<'_> {
         if tacnode.is_none() && res.clipped {
             tacnode = self.step_on_torus_cylinder_tacnode(k, &prev_tsp, guess, step_size)?;
         }
+        if tacnode.is_none() {
+            tacnode = self.step_on_plane_torus_node(k, &prev_tsp, guess, unclipped_step_size)?;
+        }
+        if tacnode.is_none() && res.clipped {
+            tacnode = self.step_on_plane_torus_node(k, &prev_tsp, guess, step_size)?;
+        }
         match tacnode {
             Some(TacnodeStep::StopAtContact) => {
                 res.terminal_contact = true;
@@ -2529,6 +2535,175 @@ impl SurfaceIntersector<'_> {
         *point.crv_deriv_mut() = tangent;
         self.compute_point_values(k, uvs, &mut point, Some(prev), None)?;
         if !at_star {
+            point.point_type = IntersectionPointType::Crossing;
+        }
+        Ok(Some(TacnodeStep::Point(Box::new(point))))
+    }
+
+    /// Steps along an exact crossing branch near the point where a plane parallel to a ring
+    /// torus's axis touches its inner equator, where that point lies on a side of a domain
+    /// (a flat side tangent to a bore, at the round of the bore's rim).
+    ///
+    /// At the node `N` the two normals are parallel and two branches cross, so `n1 x n2`
+    /// gives no direction there. With `N` on a side of the round's domain both branches
+    /// leave the domain at `N`; the general solve, whose tangent there is undefined, could
+    /// turn the trace from one branch onto the other or hook its last span between them.
+    ///
+    /// In local coordinates centred at `N`, `e_z` along the torus axis, `e_y` away from it
+    /// and `e_x` across, the plane is `y = 0` and with `d = R - r` the distance from the axis
+    /// is `rho = sqrt(d^2 + x^2)`. The torus's inner half is `rho = R - sqrt(r^2 - z^2)`, so
+    /// with `w = r + sqrt(r^2 - z^2)` and `a = rho - d = z^2 / w`,
+    /// `x^2 = rho^2 - d^2 = a (2 d + a)`, and the branches are
+    /// `x = +-z sqrt((2 d + a) / w)`: smooth through `N`, with slope `+-sqrt(d / r)` there and
+    /// `dx/dz` of one sign along each, so the trace's direction names its branch.
+    fn step_on_plane_torus_node(
+        &self,
+        k: &Kernel,
+        prev: &TsectPnt,
+        guess: [Point2; 2],
+        step: f64,
+    ) -> Result<Option<TacnodeStep>> {
+        use crate::geom::vector3d::sqrt;
+
+        if !matches!(
+            prev.point_type,
+            IntersectionPointType::Crossing | IntersectionPointType::Singularity
+        ) {
+            return Ok(None);
+        }
+        let surfaces = [SrfIndex::First, SrfIndex::Second];
+        let (p, t, major, r) = match surfaces.map(|s| AnalyticSupport::of(self.surface(s))) {
+            [Some(Plane { placement: p, .. }), Some(Torus {
+                placement: t,
+                major_radius,
+                minor_radius,
+            })]
+            | [Some(Torus {
+                placement: t,
+                major_radius,
+                minor_radius,
+            }), Some(Plane { placement: p, .. })] => (p, t, major_radius, minor_radius),
+            _ => return Ok(None),
+        };
+        let (normal, axial) = (p.z_axis(), t.z_axis());
+        let offset = (p.origin() - t.origin()).dot(normal);
+        let e_y = if offset < 0.0 { -normal } else { normal };
+        let e_x = e_y.cross(axial);
+        let d = major - r;
+        let rounding = gamma(64) * (1.0 + major + r + p.origin().length() + t.origin().length());
+        if !(r > rounding
+            && d > rounding
+            && rounding < self.this_approx_tol_3d
+            && axes_are_orthonormal(p.x_axis(), p.y_axis())
+            && axes_are_orthonormal(t.x_axis(), t.y_axis())
+            && normal.dot(axial).abs() <= gamma(32)
+            && (offset.abs() - d).abs() <= rounding)
+        {
+            return Ok(None);
+        }
+        let node = t.origin() + e_y * d;
+        let old = prev.crv_pos() - node;
+        let (old_x, old_z) = (old.dot(e_x), old.dot(axial));
+        let at_node = old.length() <= rounding;
+        if at_node && self.curve_points.len() > 1 {
+            return Ok(Some(TacnodeStep::StopAtContact));
+        }
+
+        // the point `(x, dx/dz)` at the height `z` of the branch the trace runs along
+        let dir = prev.crv_deriv();
+        let (dir_x, dir_z) = (dir.dot(e_x), dir.dot(axial));
+        if dir_x == 0.0 || dir_z == 0.0 {
+            return Ok(None);
+        }
+        let side = (dir_x * dir_z).signum();
+        let branch = |z: f64| -> Option<(f64, f64)> {
+            let q = sqrt((r - z) * (r + z));
+            if !(q.is_finite() && q > rounding) {
+                return None;
+            }
+            let w = r + q;
+            let a = z * z / w;
+            let g = sqrt((2.0 * d + a) / w);
+            Some((side * z * g, side * (d + a) / (q * g)))
+        };
+        // the trace must already be on that branch
+        let Some((x, slope)) = branch(old_z) else {
+            return Ok(None);
+        };
+        let heading = (e_x * slope + axial) * dir_z.signum();
+        if (old_x - x).abs() > self.this_approx_tol_3d
+            || old.dot(e_y).abs() > self.this_approx_tol_3d
+            || heading.dot(dir) < 0.999 * heading.length() * dir.length()
+        {
+            return Ok(None);
+        }
+
+        let z = old_z + dir_z * step;
+        let ends = !at_node && (z * old_z <= 0.0 || z.abs() <= rounding);
+        let z = if ends { 0.0 } else { z };
+        if (z - old_z).abs() <= rounding {
+            return Ok(None);
+        }
+        let Some((x, slope)) = branch(z) else {
+            return Ok(None);
+        };
+        // only within 5 degrees of tangency: the cosine between the normals at the height z
+        // is `(q / r) (d / rho)`
+        let near = |z: f64| {
+            let q = sqrt((r - z) * (r + z));
+            let rho = d + z * z / (r + q);
+            q * d >= crate::math::det::cos(5.0 * (crate::math::PI / 180.0)) * r * rho
+        };
+        if !(near(old_z) || near(z)) {
+            return Ok(None);
+        }
+
+        // Invert a point on each surface separately, within the trace's domains; whether it
+        // lies on a side of one
+        let invert = |at: Point3| -> Result<Option<([Point2; 2], bool)>> {
+            let mut uvs = guess;
+            let mut on_side = false;
+            for ((s, domain), uv) in surfaces.into_iter().zip(self.uv_domains).zip(&mut uvs) {
+                let solve = self.surface(s).local_point_solve_0::<ObjectHandle>(
+                    k,
+                    &domain,
+                    SolverOperation::Intersect,
+                    at,
+                    *uv,
+                )?;
+                if !solve.found || solve.solution.start.solution_value > rounding {
+                    return Ok(None);
+                }
+                *uv = Point2::new(
+                    solve.solution.start.param(0)?,
+                    solve.solution.start.param(1)?,
+                );
+                on_side |= domain
+                    .is_point_on_boundary(*uv, EFF_ZERO * (1.0 + domain.max_dimension()))
+                    .0;
+            }
+            Ok(Some((uvs, on_side)))
+        };
+        // Inside both domains the branch goes on through the node, which the general step
+        // follows and the singular-point split cuts.
+        let Some((node_uvs, true)) = invert(node)? else {
+            return Ok(None);
+        };
+        let uvs = if ends {
+            node_uvs
+        } else {
+            let Some((uvs, _)) = invert(node + e_x * x + axial * z)? else {
+                return Ok(None);
+            };
+            uvs
+        };
+        // marked singular while its values are made, so that the exact tangent is kept
+        let mut point = TsectPnt::zeroed();
+        point.point_type = IntersectionPointType::Singularity;
+        *point.crv_deriv_mut() = (e_x * slope + axial) * dir_z.signum();
+        self.compute_point_values(k, uvs, &mut point, Some(prev), None)?;
+        super::p2::normal_angle(&mut point)?;
+        if !ends {
             point.point_type = IntersectionPointType::Crossing;
         }
         Ok(Some(TacnodeStep::Point(Box::new(point))))
@@ -3570,9 +3745,10 @@ pub fn test_point_with<'s, V: super::p4::IntersectorVirtuals<'s> + ?Sized>(
 
 // ---- callees ----------------------------------------------------------------------------------
 
-/// Result of [`SurfaceIntersector::step_on_torus_cylinder_tacnode`].
+/// Result of [`SurfaceIntersector::step_on_torus_cylinder_tacnode`] and
+/// [`SurfaceIntersector::step_on_plane_torus_node`].
 enum TacnodeStep {
-    /// The previous point is already at the tacnode contact; stop tracing this half-branch.
+    /// The previous point is already at the contact; stop tracing this half-branch.
     StopAtContact,
     /// The next analytic point along the current branch (at the contact or still on the branch).
     Point(Box<TsectPnt>),
@@ -4999,6 +5175,115 @@ mod tests {
                 );
                 used[i] = true;
                 used[mate.expect("checked")] = true;
+            }
+        }
+    }
+
+    /// A plane tangent to a bore meets the round of the bore's rim (a quarter of a torus
+    /// tube, its inner equator the round's upper side) in two branches that cross where the
+    /// round starts. Each must end at that node along its own direction
+    /// (tangency-labs/solidcraft#33591): with `R = 8.5`, `r = 1` and `z` below the node,
+    /// `x^2 = (8.5 - sqrt(1 - z^2))^2 - 7.5^2`, whose slope at the node is `+-sqrt(7.5)`.
+    #[test]
+    fn plane_tangent_to_a_bore_meets_its_round_in_two_branches_ending_at_the_node() {
+        use crate::surface::torus::{Torus, TorusOptions};
+
+        let k = &Kernel::default();
+        let node = Point3::new(0.0, 7.5, -26.5);
+        let round = Surface::from(
+            Torus::new(
+                k,
+                Point3::new(0.0, 0.0, -26.5),
+                Vec3::X,
+                Vec3::Y,
+                Extent2d::from_bounds(0.0, 180.0, 360.0, 270.0),
+                8.5,
+                1.0,
+                TorusOptions::default(),
+            )
+            .expect("round"),
+        );
+        // the side y = 7.5 of the box, x from x0 to x1 and z from -28 to -18
+        for (x0, x1) in [(-7.5, 2.5), (-5.0, 5.0), (-7.5, 5.0), (-5.5, 2.5)] {
+            let side = Surface::from(Plane::new(
+                Point3::new(x0, 7.5, -28.0),
+                Vec3::X,
+                Vec3::Z,
+                Point2::new(x1 - x0, 10.0),
+                &Extent2d::from_bounds(0.0, 0.0, 1.0, 1.0),
+            ));
+            let rdom = round.natural_uv_domain_with_nurb(k).expect("round domain");
+            let sdom = side.natural_uv_domain_with_nurb(k).expect("side domain");
+            for swapped in [false, true] {
+                let sols = if swapped {
+                    side.global_surface_intersect(
+                        k,
+                        &sdom,
+                        &round,
+                        &rdom,
+                        [true, true],
+                        Some(1e-5),
+                        None,
+                    )
+                } else {
+                    round.global_surface_intersect(
+                        k,
+                        &rdom,
+                        &side,
+                        &sdom,
+                        [true, true],
+                        Some(1e-5),
+                        None,
+                    )
+                }
+                .expect("ssi");
+                let label = format!("x {x0}..{x1}, swapped {swapped}");
+                let crossing: Vec<_> = sols
+                    .curves_3d
+                    .iter()
+                    .zip(&sols.curve_types)
+                    .filter(|(_, &ty)| ty != TsectCurveType::Touching)
+                    .map(|(c, _)| c)
+                    .collect();
+                let mut branches = [0; 2];
+                for c in &crossing {
+                    let ivl = c.natural_interval();
+                    let ends = [ivl.min(), ivl.max()].map(|t| c.evaluate_point(k, t).expect("end"));
+                    let at_start = ends[0].distance(node) <= 1e-9;
+                    let at_end = ends[1].distance(node) <= 1e-9;
+                    assert!(
+                        at_start != at_end,
+                        "{label}: a branch must have one end at the node, got {ends:?}"
+                    );
+                    let far = if at_start { ends[1] } else { ends[0] };
+                    branches[usize::from(far.x > 0.0)] += 1;
+                    for i in 0..=2000 {
+                        let t = ivl.min() + (ivl.max() - ivl.min()) * f64::from(i) / 2000.0;
+                        let q = c.evaluate_point(k, t).expect("point");
+                        // the branch's height at this x (near the node the surfaces' gap of
+                        // 1e-5 lets the curve lie further off it than that sideways)
+                        let inner = 8.5 - (56.25 + q.x * q.x).sqrt();
+                        let z = -(1.0 - inner * inner).max(0.0).sqrt();
+                        assert!(
+                            q.x * far.x >= -1e-9 && (q.z - node.z - z).abs() <= 1e-4,
+                            "{label}: {q:?} is off the branch (z = {z} below the node)"
+                        );
+                    }
+                    // the slope right beside the node, where a hooked span turned off it
+                    let d = 1e-4 * (ivl.max() - ivl.min());
+                    let t = if at_start {
+                        ivl.min() + d
+                    } else {
+                        ivl.max() - d
+                    };
+                    let q = c.evaluate_point(k, t).expect("beside the node");
+                    let slope = q.x.abs() / (node.z - q.z);
+                    assert!(
+                        (slope - 7.5_f64.sqrt()).abs() <= 1e-3,
+                        "{label}: the branch leaves the node at slope {slope}"
+                    );
+                }
+                assert_eq!(branches, [1, 1], "{label}: one curve on each branch");
             }
         }
     }
