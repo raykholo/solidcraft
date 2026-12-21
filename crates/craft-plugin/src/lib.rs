@@ -234,6 +234,7 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
     ("themes", (0, 1)),
     ("timer", (0, 1)),
     ("ui", (0, 1)),
+    ("undo-own", (0, 1)),
     ("user-storage", (0, 1)),
 ];
 /// Older versions of [`CAPABILITIES`] the host still serves: plugins built against
