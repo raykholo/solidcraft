@@ -1182,6 +1182,8 @@ pub(crate) fn page_in_dir(app: &mut SolveApp, ui: &mut egui::Ui, dir: Option<&Pa
             });
         }
     });
+    #[cfg(feature = "cat")]
+    crate::cat_overlay::settings(app, ui);
     remove_confirmation(app, ui.ctx());
 }
 
@@ -2313,9 +2315,31 @@ mod tests {
             assert!((section.left() - heading.left()).abs() <= 1.0 && (section.right() - heading.right()).abs() <= 1.0);
             assert!((section.height() - (t.control_height + t.space_2)).abs() <= 1.0);
             assert!((body.top() - section.bottom() - t.space_10).abs() <= 1.0);
+            #[cfg(feature = "cat")]
+            {
+                let cat = crate::scenario::rect_of("prefs:section:cat_overlay").unwrap();
+                assert!(heading.bottom() < cat.top() && body.bottom() < cat.top());
+            }
             assert!(!dir.exists(), "production layout does not create the plugin folder");
         }
         solidcraft_theme::set_dark(previous);
+    }
+
+    #[cfg(feature = "cat")]
+    #[test]
+    fn browser_plugins_page_places_cat_settings_below_the_heading() {
+        let mut h = crate::scenario::Harness::new();
+        let ctx = crate::fonts::test_context();
+        for _ in 0..3 {
+            crate::scenario::clear_handles();
+            let _ = crate::test_support::frame(&ctx, egui::RawInput::default(), |ui| {
+                crate::ui_kit::scope(ui, |ui| page_in_dir(&mut h.app, ui, None));
+            });
+        }
+        let heading = crate::scenario::rect_of("prefs:page_heading").unwrap();
+        let cat = crate::scenario::rect_of("prefs:section:cat_overlay").unwrap();
+        assert!(heading.bottom() < cat.top());
+        assert!(crate::scenario::rect_of("cat_overlay:switch").is_some());
     }
 
     /// A new user's Plugins page leads with installation help. Resource controls remain
