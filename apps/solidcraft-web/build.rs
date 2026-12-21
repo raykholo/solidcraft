@@ -38,7 +38,7 @@ fn bundled_plugins() -> Result<(), Box<dyn std::error::Error>> {
                 if file.is_dir() {
                     continue;
                 }
-                let name = file.name().to_owned();
+                let name = file.name()?.into_owned();
                 let mut bytes = Vec::new();
                 file.take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
                 total = total.checked_add(bytes.len()).ok_or("bundle size overflow")?;
