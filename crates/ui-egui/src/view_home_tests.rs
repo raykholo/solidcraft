@@ -1,7 +1,7 @@
 // Home and Fit frame what is shown now, and a middle-button double-click goes Home.
 use crate::scenario::Harness;
+use cad_values::Vec3;
 use serde_json::json;
-use solidcore_record::Vec3;
 use solidcraft_engine::geom::Aabb3;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_viewport::StandardView;
@@ -86,6 +86,12 @@ fn middle_double_click_goes_home_in_every_preset() {
 #[test]
 fn middle_drags_and_single_clicks_do_not_go_home() {
     for preset in crate::prefs::NAV_PRESETS.iter().map(|p| p.id) {
+        // A preset whose middle click centres the view (CATIA, #14589) moves the camera on a single
+        // middle click on purpose; navigation.rs's tests and the catia_navigation_bindings
+        // scenario cover it.
+        if crate::prefs::nav_preset(preset).middle_click_centres {
+            continue;
+        }
         let mut h = Harness::new();
         h.call("ui.prefs", json!({"nav": preset}));
         moved_block(&mut h);
@@ -535,6 +541,27 @@ fn a_double_toggle_of_the_browser_tree_leaves_it_open() {
     assert!(crate::browser::panel_open(&h.app), "the tree is open again");
 }
 
+/// The shared navigation menu retains manufacturing visibility after the menu migration.
+#[test]
+fn navigation_bar_display_menu_toggles_manufacturing_intent() {
+    let mut h = Harness::new();
+    moved_block(&mut h);
+    let before = serde_json::to_value(&h.app.session.doc).unwrap();
+    h.step(&json!({"click":{"handle":"nav:view"}})).unwrap();
+    for visible in [true, false] {
+        h.step(&json!({"click":{"handle":"view:intent_shown"}})).unwrap();
+        let module = h.app.navigation_placement(&h.ctx).unwrap();
+        let display = crate::ui_kit::present::view_navigation::child(&module.root, "display").unwrap();
+        let row = crate::ui_kit::present::view_navigation::child(display, "intent_shown").unwrap();
+        match &row.kind {
+            crate::ui_intent::NodeKind::Action(action) => assert_eq!(action.checked, Some(visible)),
+            _ => panic!("manufacturing intent must be a Display action"),
+        }
+        assert_eq!(h.app.intent_shown.get(), visible);
+        assert_eq!(serde_json::to_value(&h.app.session.doc).unwrap(), before, "visibility must not change the design");
+    }
+}
+
 /// The Design ribbon's Manufacturing group, the View menu and the Browser's eye are one setting:
 /// `intent.show` sets and toggles it, and Setups... opens Document Settings, Manufacturing, while a
 /// programmatic `intent.setups` opens nothing.
@@ -670,6 +697,36 @@ fn save_as_mesh_follows_the_views_intent_switch_after_the_dialog_opens() {
     assert_eq!(asks(&h), None, "intent was turned off after the dialog opened");
     h.app.intent_shown.set(true);
     assert_eq!(asks(&h), Some(json!(true)));
+}
+
+/// Send uses the current view at apply time; the plain-design override wins in both views.
+#[test]
+fn send_to_slicer_follows_the_views_intent_switch_after_the_dialog_opens() {
+    let mut h = Harness::new();
+    plate_with_a_bridge(&mut h);
+    h.app.intent_shown.set(true);
+    h.app.run("select.set", json!({"items": [{"type": "body", "name": "Plate"}]})).unwrap();
+    h.app.services.pick_program = Some(Box::new(|_| Box::pin(async { None })));
+    h.app.start("file.send_to_slicer");
+    h.frames(4);
+    {
+        let d = h.app.dialog.as_mut().expect("the dialog is open");
+        let crate::dialogs::Kind::SaveMesh(k) = &mut d.kind else { panic!("mesh dialog") };
+        k.slicer = "prusa".into();
+        k.copy = false;
+    }
+    for plain in [false, true] {
+        let d = h.app.dialog.as_mut().unwrap();
+        let crate::dialogs::Kind::SaveMesh(k) = &mut d.kind else { panic!("mesh dialog") };
+        k.plain = plain;
+        for shown in [false, true, false] {
+            h.app.intent_shown.set(shown);
+            let d = h.app.dialog.as_ref().unwrap();
+            let commands = crate::dialogs::apply_commands(&h.app, d).unwrap();
+            assert_eq!(commands[0].0, "file.send_to_slicer");
+            assert_eq!(commands[0].1.get("manufacturing_intent").cloned(), (shown && !plain).then_some(json!(true)));
+        }
+    }
 }
 
 /// The intent is drawn whether the highlight is built fresh or taken from its cache (a zoom with

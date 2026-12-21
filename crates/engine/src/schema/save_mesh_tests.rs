@@ -29,7 +29,9 @@ fn schemas_and_the_key_check_agree() {
         &[
             "ascii",
             "bodies",
+            "curved_faces",
             "export_anyway",
+            "flat_faces",
             "format",
             "lay_on_print_faces",
             "manufacturing_intent",

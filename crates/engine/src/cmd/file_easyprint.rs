@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use solidcraft_io::Format;
 
 use crate::easyprint::{self, MAX_BYTES};
-use crate::params::{bad, bool_, str_, string_list};
+use crate::params::{bad, bool_, str_};
 use crate::{Result, Session};
 
 /// The bodies to send as the bytes of a mesh file.
@@ -36,16 +36,38 @@ pub(super) fn export_bodies(s: &Session, cmd: &str, named: &[String], format: Fo
     if bodies.is_empty() {
         return Err(bad(cmd, "select the bodies to send, or give `bodies`"));
     }
+    // A slicer drops every 3MF object onto the bed on its own, so the bodies sent together from one
+    // placed component are one object: they stay where they are to each other (#27495). It is one
+    // mesh with each body a shell of its own, not an object with components, which SuperSlicer
+    // splits into its parts and drops onto the bed one by one (#28199).
+    let mut parts = if matches!(format, Format::ThreeMf | Format::ThreeMfTagged) { sent_component_parts(s, &bodies) } else { Vec::new() };
     let world = s.world_state()?;
     let mut doc = s.doc.painted(&world);
     // The bodies asked for; `listed` also holds what the intent added to the copy.
     let mut listed = bodies.clone();
     let note = crate::cmd::intent::for_export(s, cmd, ix.on, ix.anyway, &world, &mut doc, format, &mut listed)?;
-    let mut laid = super::print_face::lay_on_print_faces_with(s, &mut doc, &listed, &[], &note.hosts);
+    // What the intent added to a part of an object is a part of it too, or it would drop on its own.
+    for (added, host) in &note.hosts {
+        if let Some((_, members)) = parts.iter_mut().find(|(_, members)| members.contains(host)) {
+            members.push(added.clone());
+        }
+    }
+    let mut laid = super::print_face::lay_on_print_faces_with(s, &mut doc, &listed, &parts, &note.hosts);
     laid.warnings.extend(note.warnings);
-    // What meshing the bodies reported goes with the print-face warnings.
+    // What meshing the bodies reported goes with the print-face warnings. Only a 3MF has parts.
     let write = |format| {
-        solidcraft_io::export_with_parts_noted(&doc, &listed, &[], format, &s.doc.name, &s.doc.metadata, solidcraft_io::MeshQuality::Standard, None)
+        let parts = if matches!(format, Format::ThreeMf | Format::ThreeMfTagged) { parts.as_slice() } else { &[] };
+        solidcraft_io::export_with_parts_as_noted(
+            &doc,
+            &listed,
+            parts,
+            solidcraft_io::PartsAs::OneMesh,
+            format,
+            &s.doc.name,
+            &s.doc.metadata,
+            solidcraft_io::MeshQuality::Standard,
+            None,
+        )
     };
     let mut fell_back = false;
     let ((bytes, notes), ext) = match (format, write(format)) {
@@ -58,6 +80,19 @@ pub(super) fn export_bodies(s: &Session, cmd: &str, named: &[String], format: Fo
     };
     laid.warnings.extend(notes);
     Ok(Exported { bytes, ext, fell_back, bodies, laid })
+}
+
+/// The placed components with two or more of the sent `bodies`, each with those bodies: the 3MF
+/// objects with parts of a sent file (as `objects: "component"` of `file.export`, #8139, less the
+/// bodies that are not sent).
+fn sent_component_parts(s: &Session, bodies: &[String]) -> Vec<(String, Vec<String>)> {
+    super::component_parts(s)
+        .into_iter()
+        .filter_map(|(object, members)| {
+            let members: Vec<String> = members.into_iter().filter(|m| bodies.contains(m)).collect();
+            (members.len() >= 2).then_some((object, members))
+        })
+        .collect()
 }
 
 /// The file extension a sent file gets.
@@ -80,7 +115,7 @@ pub(super) fn open_in_easyprint(s: &mut Session, p: &Value) -> Result<Value> {
     if !bool_(p, "consent").unwrap_or(false) {
         return Err(bad(cmd, "this uploads the model to Printables' servers: ask the user, then pass `consent: true`"));
     }
-    let Exported { bytes, ext, fell_back, laid, .. } = export_bodies(s, cmd, &string_list(cmd, p, "bodies")?, format, super::IntentOpt::default())?;
+    let Exported { bytes, ext, fell_back, laid, .. } = export_bodies(s, cmd, &super::named_bodies(s, cmd, p)?, format, super::IntentOpt::default())?;
     if bytes.len() > MAX_BYTES {
         let mb = bytes.len().div_ceil(1_000_000);
         return Err(bad(cmd, format!("the model is {mb} MB and EasyPrint takes {} MB at most: send fewer bodies", MAX_BYTES / 1_000_000)));

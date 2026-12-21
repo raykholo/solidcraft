@@ -76,6 +76,21 @@ pub struct RevolutionRecord {
     pub semi_angle_deg: f64,
 }
 
+/// A plane the NURBS form was built from: its placement's origin and orthonormal axes,
+/// and the parameter scales along those axes. A reader uses it only where the form lies
+/// on that plane and reproduces its parametrisation.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PlaneSupportRecord {
+    /// The placement's origin, the point at `(u, v) = (0, 0)`.
+    pub origin: [f64; 3],
+    /// The placement's unit X axis.
+    pub x_axis: [f64; 3],
+    /// The placement's unit Y axis, square to [`Self::x_axis`].
+    pub y_axis: [f64; 3],
+    /// The parameter scales `[su, sv]` along `x_axis` and `y_axis`.
+    pub uv_scale: [f64; 2],
+}
+
 /// The analytic kind of a support, a label beside its NURBS form, which is the support's
 /// one geometric truth: the kernel derives the analytic surface from the form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -117,6 +132,9 @@ pub enum SupportRecord {
         /// The cone or cylinder the form was built from. None for any other surface.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         revolution: Option<RevolutionRecord>,
+        /// The plane the form was built from. None for any other surface.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plane: Option<PlaneSupportRecord>,
     },
     /// A procedural blend (nested, at most [`RECORD_MAX_DEPTH`] deep in all).
     Blend(Box<ProceduralBlendRecord>),
@@ -127,7 +145,7 @@ pub enum SupportRecord {
 pub enum RadiusRecord {
     /// A ball of constant offsets from the two supports.
     Constant {
-        /// The offsets from S1 and S2.
+        /// The offsets from S1 and S2. A chamfer signs them towards the inside of its reference wedge.
         offsets: [f64; 2],
     },
     /// A ball whose radius is the x of a curve over the leader's parameter.
@@ -136,7 +154,9 @@ pub enum RadiusRecord {
     /// ([`ChamferKindRecord::Setbacks`]). The leader is the edge itself, extended past its
     /// ends and stored as written; the seeds are the feet's (u, v) on each support.
     Edge,
-    /// The rolling radius is set by the chamfer's equal setbacks at each pair of feet.
+    /// The ball's offsets are set by the chamfer's setbacks at each pair of feet: equal ones
+    /// (one rolling radius) or, since T-7073, two that differ (each support's own offset; a
+    /// reader from before refuses those).
     EqualSetback,
 }
 
@@ -321,14 +341,29 @@ fn revolution_finite(r: &RevolutionRecord) -> bool {
         && r.semi_angle_deg.is_finite()
 }
 
+fn plane_finite(p: &PlaneSupportRecord) -> bool {
+    points_finite(&[p.origin, p.x_axis, p.y_axis])
+        && p.uv_scale[0].is_finite()
+        && p.uv_scale[1].is_finite()
+        && p.uv_scale[0] != 0.0
+        && p.uv_scale[1] != 0.0
+}
+
 fn validate_support_form(
     form: &NurbsSurfaceRecord,
     revolution: Option<&RevolutionRecord>,
+    plane: Option<&PlaneSupportRecord>,
     field: &'static str,
 ) -> Result<(), RecordError> {
     form.validate(field)?;
     if revolution.is_some_and(|r| !revolution_finite(r)) {
         return Err(refuse(field, "a cone or cylinder's numbers are finite"));
+    }
+    if plane.is_some_and(|p| !plane_finite(p)) {
+        return Err(refuse(
+            field,
+            "a plane's numbers are finite with non-zero scales",
+        ));
     }
     Ok(())
 }
@@ -447,8 +482,16 @@ impl ProceduralBlendRecord {
         for support in &d.supports {
             match support {
                 SupportRecord::Nurbs {
-                    form, revolution, ..
-                } => validate_support_form(form, revolution.as_ref(), "definition.supports")?,
+                    form,
+                    revolution,
+                    plane,
+                    ..
+                } => validate_support_form(
+                    form,
+                    revolution.as_ref(),
+                    plane.as_ref(),
+                    "definition.supports",
+                )?,
                 SupportRecord::Blend(b) => b.validate_at(depth + 1)?,
             }
         }
@@ -491,11 +534,11 @@ impl ProceduralBlendRecord {
                 if d.order != 0
                     || !matches!(d.chamfer.as_ref().map(|c| (c.size, c.kind)),
                     Some((ChamferSizeRecord::Distances([a, b]), ChamferKindRecord::Offsets))
-                        if a == b && a > 0.0)
+                        if a > 0.0 && b > 0.0)
                 {
                     return Err(refuse(
                         "definition.radius",
-                        "a local wedge needs an equal-setback chamfer",
+                        "a local wedge needs a chamfer of two positive setbacks",
                     ));
                 }
             }
@@ -644,8 +687,11 @@ impl ExactRoundRecord {
         for support in &self.supports {
             match support {
                 SupportRecord::Nurbs {
-                    form, revolution, ..
-                } => validate_support_form(form, revolution.as_ref(), "supports")?,
+                    form,
+                    revolution,
+                    plane,
+                    ..
+                } => validate_support_form(form, revolution.as_ref(), plane.as_ref(), "supports")?,
                 SupportRecord::Blend(_) => {
                     return Err(refuse("supports", "an exact round's supports are faces"))
                 }
@@ -1139,8 +1185,11 @@ fn mixed_breaks_split(breaks: &[f64]) -> bool {
 fn corner_surface(s: &SupportRecord, field: &'static str) -> Result<(), RecordError> {
     match s {
         SupportRecord::Nurbs {
-            form, revolution, ..
-        } => validate_support_form(form, revolution.as_ref(), field),
+            form,
+            revolution,
+            plane,
+            ..
+        } => validate_support_form(form, revolution.as_ref(), plane.as_ref(), field),
         SupportRecord::Blend(_) => Err(refuse(field, "a corner's face is a NURBS form")),
     }
 }
@@ -1203,8 +1252,16 @@ impl CornerRecord {
                 for round in &r.rounds {
                     match &round.surface {
                         SupportRecord::Nurbs {
-                            form, revolution, ..
-                        } => validate_support_form(form, revolution.as_ref(), "rounds")?,
+                            form,
+                            revolution,
+                            plane,
+                            ..
+                        } => validate_support_form(
+                            form,
+                            revolution.as_ref(),
+                            plane.as_ref(),
+                            "rounds",
+                        )?,
                         SupportRecord::Blend(b) => b.validate()?,
                     }
                     if !round.end.is_finite() {
@@ -1256,8 +1313,16 @@ impl CornerRecord {
                 for b in &r.blends {
                     match b {
                         SupportRecord::Nurbs {
-                            form, revolution, ..
-                        } => validate_support_form(form, revolution.as_ref(), "blends")?,
+                            form,
+                            revolution,
+                            plane,
+                            ..
+                        } => validate_support_form(
+                            form,
+                            revolution.as_ref(),
+                            plane.as_ref(),
+                            "blends",
+                        )?,
                         SupportRecord::Blend(b) => b.validate()?,
                     }
                 }
@@ -1518,9 +1583,15 @@ pub struct FootRampRecord {
 
 /// A foot blend's section face (`blend::foot_blend`, a weld bead's, #15129): its definition
 /// (the supports and the face's side on each, the leader and the face's piece of it, the legs,
-/// the sagitta, the weld's spans and end shapes, the face's leg law at a shaped end, the fit
-/// tolerance and the motions its net took) and its net. A kind of its own, not fields added to an older record, so no reader
-/// that predates it can read a bead as another kind.
+/// the sagitta (and the second half's, for a face of two halves), the weld's spans and end
+/// shapes, the face's leg law at a shaped end, the fit
+/// tolerance and the motions its net took) and its net. A kind of its own, so no reader that
+/// predates it can read a bead as another kind. A face of two halves is fields added to it
+/// (`second_half`, `half`): a reader older than the halves ignores them and reads a half's face
+/// as one arc over the whole chord at that half's sagitta. Recertifying a curved half's net
+/// against that arc refuses it; a flat half between two planes is not refused, since the whole
+/// chord lies in the same plane and the plane's check does not compare the half's extent with
+/// the chord's. Such a reader keeps that face with a whole-chord definition.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FootBlendRecord {
     /// The supports S1, S2, by value (faces: NURBS forms with their kinds).
@@ -1534,8 +1605,20 @@ pub struct FootBlendRecord {
     pub interval: [f64; 2],
     /// The legs on S1 and S2, straight from the root to the toe.
     pub legs: [f64; 2],
-    /// The arc's height over the chord: `> 0` convex, `< 0` concave, 0 the chord.
+    /// The arc's height over the chord: `> 0` convex, `< 0` concave, 0 the chord. For a face of
+    /// two halves (`second_half` present), the first half's over its half-chord.
     pub sagitta: f64,
+    /// The second half's height over its half-chord, where the face is two halves meeting on
+    /// the chord's middle ([`crate::surface::procedural_blend::bead::BeadFace::Halves`]`([sagitta,
+    /// second_half])`); absent (and not written) for one arc, so such a record reads and writes
+    /// as it did before the halves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_half: Option<f64>,
+    /// Which half of a face of two halves this face is (each half is a face of its own, the
+    /// ridge between them an edge): 0 from foot 1 (S1's toe) to the chord's middle, 1 from the
+    /// middle to foot 2. Present exactly where `second_half` is; absent for one arc's face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub half: Option<u8>,
     /// The weld's spans along the leader, as its parameters, ascending and not overlapping
     /// ([`crate::surface::procedural_blend::bead::BeadSpan::along`] joins two that touch); the face's
     /// piece lies in one of them.
@@ -1563,7 +1646,8 @@ pub struct FootBlendRecord {
 impl FootBlendRecord {
     /// The structural check: the supports NURBS forms (a foot blend runs on faces), the leader
     /// and the net as their own checks, the net's kind free or a plane, the sides `+1` or `-1`, the legs and the tolerance
-    /// finite and positive, the sagitta finite, the piece and the spans finite, each `a < b`,
+    /// finite and positive, the sagitta (and a second half's) finite, a half named (0 or 1)
+    /// exactly where there is a second half, the piece and the spans finite, each `a < b`,
     /// the spans ascending and not overlapping (they may touch) and the piece inside one of
     /// them, a leg law's ends the piece's (its tip one of them) and its shape tapered or
     /// rounded, and the motions' numbers finite. The rebuild checks what the numbers mean (the piece on the leader, the feet, the
@@ -1576,8 +1660,11 @@ impl FootBlendRecord {
         for support in &self.supports {
             match support {
                 SupportRecord::Nurbs {
-                    form, revolution, ..
-                } => validate_support_form(form, revolution.as_ref(), "supports")?,
+                    form,
+                    revolution,
+                    plane,
+                    ..
+                } => validate_support_form(form, revolution.as_ref(), plane.as_ref(), "supports")?,
                 SupportRecord::Blend(_) => {
                     return Err(refuse("supports", "a foot blend's supports are faces"))
                 }
@@ -1605,6 +1692,18 @@ impl FootBlendRecord {
         }
         if !self.sagitta.is_finite() {
             return Err(refuse("sagitta", "the sagitta is finite"));
+        }
+        if self.second_half.is_some_and(|s| !s.is_finite()) {
+            return Err(refuse("second_half", "the second half's sagitta is finite"));
+        }
+        if self.half.is_some() != self.second_half.is_some() {
+            return Err(refuse(
+                "half",
+                "a face of two halves names its half, and only such a face does",
+            ));
+        }
+        if self.half.is_some_and(|h| h > 1) {
+            return Err(refuse("half", "a half is 0 or 1"));
         }
         let piece = |[a, b]: [f64; 2]| a.is_finite() && b.is_finite() && a < b;
         if !piece(self.interval) {

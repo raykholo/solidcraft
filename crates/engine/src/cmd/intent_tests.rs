@@ -3,6 +3,7 @@
 //! a setup adds (File > Export adds nothing). The expected values are derived by hand from each
 //! fixture's geometry.
 
+use cad_geom::det::DetMath;
 use serde_json::{Value, json};
 
 use solidcraft_doc::FabricationMode;
@@ -237,6 +238,33 @@ fn renaming_a_body_renames_the_setup_target_that_names_it() {
     assert_eq!(setups[1].target, solidcraft_doc::SetupTarget::Body { body: "Slab".to_string() });
     run(&mut s, "body.rename", json!({"body": "Spare", "name": "Other"}));
     assert_eq!(s.doc.manufacturing_intent.setups[1].target, solidcraft_doc::SetupTarget::Body { body: "Slab".to_string() });
+}
+
+/// A batch rename must read every original name once, including setup targets and item ids.
+#[test]
+fn swapping_two_body_names_swaps_their_manufacturing_intent() {
+    let mut s = plate(true);
+    floor_style(&mut s, [19.0, 15.0, 4.0]);
+    run(&mut s, "solid.box", json!({"length": 10, "width": 10, "height": 10, "corner": [100, 0, 0], "body_name": "Spare"}));
+    run(&mut s, "intent.setup.add", json!({"name": "Plate only", "process": "fdm", "body": "Plate"}));
+    run(&mut s, "intent.setup.add", json!({"name": "Spare only", "process": "fdm", "body": "Spare"}));
+    let plate_item = s.doc.manufacturing_intent.items[0].clone();
+    let mut spare_item = plate_item.clone();
+    spare_item.target.body = "Spare".into();
+    spare_item.id = format!("{}:Spare:{}", spare_item.kind, spare_item.target.faces[0]);
+    spare_item.visible = false;
+    s.doc_mut().manufacturing_intent.items.push(spare_item.clone());
+    s.doc_mut().rename_body_keys_batch(&[("Plate".into(), "Spare".into()), ("Spare".into(), "Plate".into())]);
+    let intent = &s.doc.manufacturing_intent;
+    assert_eq!(intent.setups[0].target, solidcraft_doc::SetupTarget::Design);
+    assert_eq!(intent.setups[1].target, solidcraft_doc::SetupTarget::Body { body: "Spare".into() });
+    assert_eq!(intent.setups[2].target, solidcraft_doc::SetupTarget::Body { body: "Plate".into() });
+    let mut expected_plate = plate_item;
+    expected_plate.target.body = "Spare".into();
+    expected_plate.id = format!("{}:Spare:{}", expected_plate.kind, expected_plate.target.faces[0]);
+    spare_item.target.body = "Plate".into();
+    spare_item.id = format!("{}:Plate:{}", spare_item.kind, spare_item.target.faces[0]);
+    assert_eq!(intent.items, [expected_plate, spare_item]);
 }
 
 /// The positions of every object of a 3MF the export wrote.
@@ -715,7 +743,7 @@ fn a_floor_fills_one_whole_layer_on_the_grid() {
 fn a_criss_cross_bridge_has_the_slot_and_the_square_openings() {
     let (big, small, layer) = (5.5_f64, 3.0_f64, 0.2);
     let disc = std::f64::consts::PI * big * big;
-    let slot = 2.0 * (small * (big * big - small * small).sqrt() + big * big * (small / big).asin());
+    let slot = 2.0 * (small * (big * big - small * small).sqrt() + big * big * (small / big).det_asin());
     let first = disc - slot;
     let second = disc - 4.0 * small * small;
     // The default for a hole this wide (6 mm, at least two 0.45 mm lines across) is criss-cross.
@@ -785,7 +813,7 @@ fn plate_volume(s: &Session) -> f64 {
 /// wider than the hole, each less the bore's disc.
 fn layers_volume(rc: f64, r: f64, layer: f64) -> f64 {
     let q = r + 0.01;
-    let slot = 2.0 * (q * (rc * rc - q * q).sqrt() + rc * rc * (q / rc).asin());
+    let slot = 2.0 * (q * (rc * rc - q * q).sqrt() + rc * rc * (q / rc).det_asin());
     layer * (slot - std::f64::consts::PI * r * r) + layer * (4.0 * q * q - std::f64::consts::PI * r * r)
 }
 
@@ -940,6 +968,72 @@ fn move_from_hole_refuses_a_hole_that_cuts_a_covered_and_an_uncovered_body() {
     assert!(refused.contains("does not cover") && refused.contains("Twin") && refused.contains("nothing was changed"), "{refused}");
     assert!(!refused.contains("`Plate`"), "{refused}");
     assert_eq!(s.doc.to_json(), before, "the design is as it was");
+}
+
+/// The cap is reduced on this test's thread so two real bodies cross the report boundary.
+#[test]
+fn move_from_hole_refuses_an_uncovered_body_after_the_report_limit() {
+    let _limit = crate::intent::report_test_limit::Guard::set(1);
+    let mut s = migration_pair(false);
+    let plain = migration_pair_plain(false);
+    let setup = plain.doc.manufacturing_intent.active().unwrap();
+    let whole = solidcraft_doc::IntentSetup { target: solidcraft_doc::SetupTarget::Design, ..setup.clone() };
+    let world = plain.world_state().unwrap();
+    let report = crate::intent::report(&plain.doc, &world, &whole, Some("print_bridge")).unwrap();
+    assert_eq!(report.len(), 1);
+    assert_eq!(report[0].body, "Plate");
+    let found = crate::intent::kind("print_bridge").unwrap().detect(&crate::intent::Ctx::of(&plain.doc, &world, &whole)).unwrap();
+    assert!(found.iter().skip(1).any(|f| f.body == "Twin"), "the uncovered body is beyond the cap");
+    assert_migration_pair_refused(&mut s);
+}
+
+/// The upper slab is cut only by the shaft: it has no step for detection to report. Coverage
+/// must therefore come from the hole result even though the covered plate supplies a finding.
+#[test]
+fn move_from_hole_refuses_an_uncovered_cut_without_a_bridge_finding() {
+    let plain = migration_pair_plain(true);
+    let setup = plain.doc.manufacturing_intent.active().unwrap();
+    let whole = solidcraft_doc::IntentSetup { target: solidcraft_doc::SetupTarget::Design, ..setup.clone() };
+    let world = plain.world_state().unwrap();
+    let found = crate::intent::kind("print_bridge").unwrap().detect(&crate::intent::Ctx::of(&plain.doc, &world, &whole)).unwrap();
+    assert!(found.iter().any(|f| f.body == "Plate"));
+    assert!(found.iter().all(|f| f.body != "Twin"));
+    assert_migration_pair_refused(&mut migration_pair(true));
+}
+
+fn migration_pair_plain(shaft_only: bool) -> Session {
+    let mut s = Session::default();
+    for (name, z, height) in [("Plate", 0, 10), ("Twin", if shaft_only { 6 } else { 0 }, if shaft_only { 4 } else { 10 })] {
+        run(&mut s, "solid.box", json!({"length": 30, "width": 30, "height": height, "corner": [0, 0, z], "body_name": name}));
+    }
+    run(
+        &mut s,
+        "solid.hole",
+        json!({"position": [15, 15, 0], "direction": [0, 0, 1], "diameter": 6, "type": "counterbore", "cb_diameter": 11, "cb_depth": 4}),
+    );
+    run(&mut s, "intent.setup.add", json!({"name": "Plate only", "process": "fdm", "body": "Plate"}));
+    s
+}
+
+fn migration_pair(shaft_only: bool) -> Session {
+    let s = migration_pair_plain(shaft_only);
+    let mut v: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    for f in v["features"].as_array_mut().unwrap() {
+        if f["type"] == "hole" {
+            f["hole"]["bridge"] = json!("0.2 mm");
+        }
+    }
+    Session::new(solidcraft_doc::Document::from_json(&v.to_string()).unwrap())
+}
+
+fn assert_migration_pair_refused(s: &mut Session) {
+    let before = s.doc.to_json();
+    let undo = s.undo.len();
+    let id = hole_id(s);
+    let refused = s.execute("intent.move_from_hole", &json!({"feature": id})).unwrap_err().to_string();
+    assert!(refused.contains("does not cover") && refused.contains("Twin") && refused.contains("nothing was changed"), "{refused}");
+    assert_eq!(s.doc.to_json(), before);
+    assert_eq!(s.undo.len(), undo);
 }
 
 /// Coverage is read from every body the hole cuts, wherever it comes in the order: with many

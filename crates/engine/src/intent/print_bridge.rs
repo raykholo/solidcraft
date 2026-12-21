@@ -1,7 +1,7 @@
 //! The print bridge, the first kind of manufacturing intent (FDM): a one-layer floor in a hole
 //! that would print unsupported (a counterbore printed upside down, a hole opening onto a ledge
 //! above, the round roof of a horizontal hole). The search is exact geometry
-//! ([`solidcraft_print_bridges::print_bridges`]) along the design's print direction; the floor is the
+//! ([`solidcraft_feature_print_bridges::print_bridges`]) along the design's print direction; the floor is the
 //! a whole layer thick: it starts on the step plane (or at the roof's strip plane) and its top
 //! snaps up to the next layer boundary at or above the plane plus the layer height, the
 //! boundaries being multiples of the layer height from the body's lowest point along the print
@@ -11,11 +11,13 @@
 
 use std::sync::Arc;
 
+use cad_geom::det::DetMath;
+
 use solidcraft_doc::{Document, FabricationMode, IntentSetup, IntentValue, ModelBody};
+use solidcraft_feature_print_bridges::{Finding, Kind};
 use solidcraft_io::Format;
 use solidcraft_kernel::EdgeCurveKind;
 use solidcraft_kernel::api::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
-use solidcraft_print_bridges::{Finding, Kind};
 
 use super::{Ctx, Entry, ExportCopy, IntentKind, OverlayShape, Solids, Suggestion};
 
@@ -279,7 +281,7 @@ fn slabs(floor: &Floor, body: Option<&ModelBody>, style: Style, direction: [f64;
     let r = floor.finding.radius;
     let line = |a: Vec2, b: Vec2| Seg2::Line { a, b };
     let w = (big * big - r * r).max(0.0).sqrt();
-    let theta = (r / big).clamp(-1.0, 1.0).asin();
+    let theta = (r / big).clamp(-1.0, 1.0).det_asin();
     let sweep = std::f64::consts::PI - 2.0 * theta;
     // The two half-moons either side of a slot 2 r wide along the plane's x.
     let pad = |sign: f64| {
@@ -334,7 +336,7 @@ fn ring(floor: &Floor, n: [f64; 3], offset: f64, outline: f64) -> Vec<[f64; 3]> 
         Kind::Step => (0..RING)
             .map(|k| {
                 let a = std::f64::consts::TAU * k as f64 / RING as f64;
-                at(outline * a.cos(), outline * a.sin())
+                at(outline * a.det_cos(), outline * a.det_sin())
             })
             .collect(),
         Kind::Roof => {
@@ -360,7 +362,7 @@ impl IntentKind for PrintBridge {
             if b.body.is_mesh() {
                 continue;
             }
-            let found = solidcraft_print_bridges::print_bridges(b.body.record(), fdm.direction).map_err(|e| e.to_string())?;
+            let found = solidcraft_feature_print_bridges::print_bridges(b.body.record(), fdm.direction).map_err(|e| e.to_string())?;
             if found.is_empty() {
                 continue;
             }

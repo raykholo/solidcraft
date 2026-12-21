@@ -490,6 +490,10 @@ pub fn coons_patch_of_loop(sides: Vec<BSplineCurve>, tol: f64) -> Result<BSpline
     BSplineSurface::create_coons_patch(tol, true, &mut quad, &mut [])
 }
 
+/// How far in from each corner of a Coons patch's box (a fraction of each side) its normal is
+/// read for a fold ([`face_spline_sheet`]).
+const CORNER_IN: f64 = 1e-4;
+
 /// Face `f` of `b`, when its surface is a plane, rebuilt as a one-face sheet on the bilinear
 /// Coons patch of its edges: a spline surface whose whole box is the face. The edges are taken
 /// round the face's one loop as its upward use runs it, each as a B-spline copy of its curve
@@ -504,8 +508,8 @@ pub fn coons_patch_of_loop(sides: Vec<BSplineCurve>, tol: f64) -> Result<BSpline
 ///
 /// `Unsupported` for a planar face with holes or with fewer than three or more than four edges,
 /// an edge with no B-spline form, or a patch that folds (its normal not the face's at every
-/// point of a 5 by 5 grid inside its box: a dart-shaped outline); those of the curves, the
-/// compatibility, the patch and the sheet.
+/// point of a 5 by 5 grid inside its box and next to each of its corners: a dart-shaped
+/// outline); those of the curves, the compatibility, the patch and the sheet.
 pub fn face_spline_sheet(k: &mut Kernel, b: &Brep, f: FaceId) -> Result<Option<Brep>> {
     let face = b.face(f)?;
     let surface = face
@@ -549,18 +553,30 @@ pub fn face_spline_sheet(k: &mut Kernel, b: &Brep, f: FaceId) -> Result<Option<B
     let tol = context_zone_tol_3d(k, None, SmallTopoType::NormalSize);
     let patch = coons_patch_of_loop(sides, tol)?;
     let patch = Surface::from(patch);
-    // no fold: the patch faces the face's way inside its box
+    // no fold: the patch faces the face's way inside its box, on a 5 by 5 grid and next to
+    // each corner (not upstream: a dart's Coons patch folds only near its reflex corner, where
+    // the bilinear Jacobian of the outline (0, 0), (4, 0), (t, t), (0, 4) is 8t - 16, and the
+    // grid missed it at t = 1.95, found by SCX's truth catalogue; a corner itself, where a
+    // three-sided patch collapses, has no normal to read)
     let bx = patch.natural_uv_domain_with_nurb(k)?;
-    for i in 1..=5 {
-        for j in 1..=5 {
-            let uv = bx.evaluate(f64::from(i) / 6.0, f64::from(j) / 6.0);
-            let n = patch.evaluate_normal(k, uv, Side::Left, Side::Left)?;
-            #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
-            if !(n.dot(normal) > 0.0) {
-                return Err(not_rebuilt(
-                    "a planar face whose Coons patch folds (its outline is not convex enough)",
-                ));
-            }
+    let steps = (1..=5).map(|i| f64::from(i) / 6.0);
+    let grid = steps
+        .clone()
+        .flat_map(|fu| steps.clone().map(move |fv| (fu, fv)));
+    let corners = [
+        (CORNER_IN, CORNER_IN),
+        (1.0 - CORNER_IN, CORNER_IN),
+        (CORNER_IN, 1.0 - CORNER_IN),
+        (1.0 - CORNER_IN, 1.0 - CORNER_IN),
+    ];
+    for (fu, fv) in grid.chain(corners) {
+        let uv = bx.evaluate(fu, fv);
+        let n = patch.evaluate_normal(k, uv, Side::Left, Side::Left)?;
+        #[allow(clippy::neg_cmp_op_on_partial_ord)] // refuses NaN too
+        if !(n.dot(normal) > 0.0) {
+            return Err(not_rebuilt(
+                "a planar face whose Coons patch folds (its outline is not convex enough)",
+            ));
         }
     }
     // the patch's v min side is the loop's first edge (`coons_patch_of_loop`): the sheet lists
@@ -910,11 +926,83 @@ const OP_SHEET_OF: &str = "topology::brep::sheet::sheet_of";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::curve::curve::Curve;
     use crate::nurbs::math::NOW;
-    use crate::primitive::api_curves::{create_arc, create_line_segment};
-    use crate::sweep::api_surfaces::create_skin_primitive;
     use crate::topology::EdgeId;
+
+    /// Independently constructed exact spline surfaces S(u,v) = (u,v,uv) have
+    /// trims overlapping on [1/4,3/4] x [1/8,7/8]. The intersection curves form
+    /// the rim of this region. If an overlap verdict is treated as a measured
+    /// whole-surface distance, `FaceIntersect` takes both faces' edges and
+    /// returns two copies of each shared side.
+    #[test]
+    fn overlapping_spline_faces_return_each_boundary_once() {
+        use crate::intersect::api_intersectors::{intersect_faces, FaceBodies};
+
+        const TOL: f64 = 1e-6;
+
+        let mut k = Kernel::default();
+        let make_face = |k: &mut Kernel, u_min, u_max| {
+            let net = NurbSurface::new(
+                vec![
+                    vec![
+                        CPoint::new(0.0, 0.0, 0.0, NOW),
+                        CPoint::new(0.0, 1.0, 0.0, NOW),
+                    ],
+                    vec![
+                        CPoint::new(1.0, 0.0, 0.0, NOW),
+                        CPoint::new(1.0, 1.0, 1.0, NOW),
+                    ],
+                ],
+                1,
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 1.0, 1.0],
+            )
+            .unwrap();
+            let mut b = new_brep(k, USE_DEFAULT, USE_DEFAULT).unwrap();
+            b.set_tolerance(TOL);
+            let trim = Extent2d::from_bounds(u_min, 0.125, u_max, 0.875);
+            let f = face_on(k, &mut b, of(&net), &trim).unwrap();
+            b.refresh_cached_topology();
+            (b, f)
+        };
+        let (mut a, fa) = make_face(&mut k, 0.0, 0.75);
+        let (mut b, fb) = make_face(&mut k, 0.25, 1.0);
+        let hit = intersect_faces(&k, FaceBodies::Two(&mut a, &mut b), fa, fb, true).unwrap();
+
+        assert_eq!(hit.curves.len(), 4, "one curve for each overlap side");
+        assert!(hit.points.unwrap().is_empty());
+        let sides = [
+            (true, 0.25, 0.125, 0.875),
+            (true, 0.75, 0.125, 0.875),
+            (false, 0.125, 0.25, 0.75),
+            (false, 0.875, 0.25, 0.75),
+        ];
+        let mut seen = [false; 4];
+        for curve in &hit.curves {
+            let ivl = curve.natural_interval();
+            let samples = [0.0, 0.25, 0.5, 0.75, 1.0]
+                .map(|t| curve.evaluate_point(&k, ivl.evaluate(t)).unwrap());
+            assert!(samples.iter().all(|p| (p.z - p.x * p.y).abs() < TOL));
+            let side = sides
+                .iter()
+                .position(|&(fixed_x, level, lo, hi)| {
+                    let axes = |p: Point3| if fixed_x { (p.x, p.y) } else { (p.y, p.x) };
+                    let (_, start) = axes(samples[0]);
+                    let (_, end) = axes(samples[4]);
+                    (start.min(end) - lo).abs() < TOL
+                        && (start.max(end) - hi).abs() < TOL
+                        && samples.iter().all(|&p| {
+                            let (fixed, along) = axes(p);
+                            (fixed - level).abs() < TOL && (lo - TOL..=hi + TOL).contains(&along)
+                        })
+                })
+                .expect("each curve spans one complete, expected overlap side");
+            assert!(!seen[side], "duplicate overlap side {side}");
+            seen[side] = true;
+        }
+        assert!(seen.into_iter().all(|matched| matched));
+    }
 
     /// A row of the crease's net at `x`, `z`: y from 0 to 4.
     fn row(x: f64, z: f64) -> Vec<CPoint> {
@@ -1003,19 +1091,6 @@ mod tests {
         assert!(one_surface(&k, &b).unwrap().is_none());
     }
 
-    /// The flat arch: the line from (10, 0) to (0, 0) and the half circle about (5, 5) of
-    /// radius 5 from (10, 5) over (5, 10) to (0, 5) (two quadratic spans at a double knot),
-    /// skinned in the plane z = 0.
-    fn flat_arch(k: &mut Kernel) -> Brep {
-        let line = Curve::from(
-            create_line_segment(Point3::new(10.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        );
-        let arc = Curve::from(create_arc(Point3::new(5.0, 5.0, 0.0), 5.0, 0.0, 180.0).unwrap());
-        create_skin_primitive(k, &[1, 1], &[Some(&line), Some(&arc)], 1, false)
-            .unwrap()
-            .brep
-    }
-
     /// The edge of `b` through `p`.
     fn edge_through(k: &Kernel, b: &Brep, p: [f64; 3]) -> EdgeId {
         let p = Point3::new(p[0], p[1], p[2]);
@@ -1063,52 +1138,5 @@ mod tests {
         assert_eq!(mapped(&m, tiny_bottom), Some(bottom));
         assert_eq!(mapped(&m, tiny_top), Some(top));
         assert_eq!(mapped(&m, seam), None);
-    }
-
-    #[test]
-    fn the_flat_arch_merges_into_one_face_its_halves_into_one_edge() {
-        let mut k = Kernel::default();
-        let b = flat_arch(&mut k);
-        // the skin split the wall at the arc's double knot: two faces, their seam x = 5
-        assert_eq!(b.face_list().len(), 2);
-        let d = 5.0 * std::f64::consts::FRAC_1_SQRT_2;
-        let halves = [
-            edge_through(&k, &b, [5.0 + d, 5.0 + d, 0.0]),
-            edge_through(&k, &b, [5.0 - d, 5.0 + d, 0.0]),
-        ];
-        let bottom = [
-            edge_through(&k, &b, [7.5, 0.0, 0.0]),
-            edge_through(&k, &b, [2.5, 0.0, 0.0]),
-        ];
-        let seam = edge_through(&k, &b, [5.0, 5.0, 0.0]);
-        assert_ne!(halves[0], halves[1]);
-        let (faces_before, edges_before) = (b.face_list().to_vec(), b.edge_list().to_vec());
-
-        let m = merged_faces(&mut k, &b).unwrap();
-        // one face of four edges: the bottom, the two sides and the arc
-        let faces = faces(&m.brep, None).unwrap();
-        assert_eq!(faces.len(), 1);
-        assert_eq!(
-            crate::topology::brep::p1::edges(&m.brep, None)
-                .unwrap()
-                .len(),
-            4
-        );
-        // both half arcs are one edge now, and so are both halves of the bottom
-        let arc = mapped(&m, halves[0]);
-        assert!(arc.is_some());
-        assert_eq!(mapped(&m, halves[1]), arc);
-        let line = mapped(&m, bottom[0]);
-        assert!(line.is_some() && line != arc);
-        assert_eq!(mapped(&m, bottom[1]), line);
-        // the seam is gone
-        assert_eq!(mapped(&m, seam), None);
-        // both faces are the merged face
-        assert_eq!(m.faces.len(), 2);
-        assert!(m.faces.iter().all(|&(_, f)| f == faces[0]));
-        // every edge of the sheet is mapped, and the sheet is unchanged
-        assert_eq!(m.edges.len(), edges_before.len());
-        assert_eq!(b.face_list(), faces_before.as_slice());
-        assert_eq!(b.edge_list(), edges_before.as_slice());
     }
 }

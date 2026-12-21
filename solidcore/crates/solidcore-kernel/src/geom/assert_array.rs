@@ -329,6 +329,14 @@ impl AssertReport {
         labels::is_warning(self.reporting_type, self.list_index, self.test_index)
     }
 
+    /// Whether this report's check finds a kink (not upstream): its label is one of
+    /// [`labels::KINKS`], a curve kinked at an interior knot or a surface discontinuous across
+    /// one, decided by the label's codes, never its text.
+    #[must_use]
+    pub fn is_kink(&self) -> bool {
+        labels::is_kink(self.reporting_type, self.list_index, self.test_index)
+    }
+
     /// `SmAssertReport::SetValue`.
     pub fn set_value(&mut self, value: f64) {
         self.value = value;
@@ -365,7 +373,7 @@ impl AssertReport {
 /// notation for `precision` significant digits (exponent form when the decimal
 /// exponent is below -4 or at least `precision`), trailing zeros removed, right-aligned
 /// in `width`.
-pub(crate) fn c_general(x: f64, width: usize, precision: usize) -> String {
+pub fn c_general(x: f64, width: usize, precision: usize) -> String {
     let p = precision.max(1);
     let body = if x.is_nan() {
         if x.is_sign_negative() { "-nan" } else { "nan" }.to_string()

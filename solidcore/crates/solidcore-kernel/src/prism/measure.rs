@@ -13,9 +13,10 @@
 //!   axis along it; an extrusion along it; or a net ruled along it (degree one across, each
 //!   pair of rows a translation along the direction within its hull's bound). Each wall stands
 //!   on cap edges at both levels (its support read in the frame is the cap's), its other edges
-//!   lines along the direction.
+//!   straight segments along the direction (lines, or degree-one two-point splines).
 //! - **The section:** the caps' loops matched one to one; a convex straight outline or a circle
-//!   with separated round holes (the profiles the separation proof covers).
+//!   with separated round holes, or a convex outline of lines and arcs with no holes (the
+//!   profiles the separation proof covers).
 //! - **The volume:** the section's area interval, widened by the strip the corridor allows,
 //!   times the height's interval.
 //!
@@ -164,7 +165,7 @@ fn net_of(s: &Surface) -> Option<Net> {
 /// of `height`, as a prism's wall from cap to cap does ([`section`]); without it any rows do (the
 /// face then lies within the bound of its first row's curve swept along `d`). `None` where none
 /// is proved.
-fn wall_error(
+pub fn wall_error(
     surface: &Surface,
     d: Vec3,
     height: f64,
@@ -362,9 +363,8 @@ fn loops_same(a: &CapLoop, b: &CapLoop, tolerance: f64, work: &mut usize) -> Opt
 /// A face's walk: each loop's edges, each with the way it runs about the face's outward normal.
 type Walk = Vec<Vec<(EdgeId, bool)>>;
 
-/// Whether face `f`'s outward side is its surface's natural normal's: its outer use (the one
-/// bounding the infinite region, [`face_p2::outer_faceuse`]) is its upward use (on the normal's
-/// side).
+/// Whether face `f`'s outward side is its surface's natural normal's: its outer use
+/// ([`face_p2::outer_faceuse`]) is its upward use (on the normal's side).
 pub fn outward_is_natural(b: &Brep, f: FaceId) -> Option<bool> {
     let up = face_p2::upward_faceuse(b, f).ok()??;
     let outer = face_p2::outer_faceuse(b, f).ok()??;
@@ -754,7 +754,7 @@ fn certificate(k: &Kernel, b: &Brep, size: f64, frame: &Frame, tol: f64) -> Opti
                 }
                 continue;
             }
-            if !matches!(run.curve.kind(), crate::curve::curve::CurveKind::Line(_)) {
+            if !straight_run(run.curve) {
                 return None;
             }
             let (p, q) = (
@@ -800,7 +800,9 @@ fn certificate(k: &Kernel, b: &Brep, size: f64, frame: &Frame, tol: f64) -> Opti
     let lo = (area.lo - strip) * (height_ - h_error);
     let hi = (area.hi + strip) * (height_ + h_error);
     let volume = Interval::enclosing((lo + hi) * 0.5, (hi - lo) * 0.5)?;
-    if volume.lo <= 0.0 || volume.hi - volume.lo > 0.001 {
+    // (the enclosure's width grows with the body: the corridor's strip times its height, a few
+    // parts in 1e8 of its volume; past a thousandth of a mm^3 it is held to a millionth of it)
+    if volume.lo <= 0.0 || volume.hi - volume.lo > 0.001_f64.max(volume.lo * 1e-6) {
         return None;
     }
     Some(Certificate {
@@ -820,6 +822,14 @@ fn separated_material(loops: &[CapLoop], clearance: f64, work: &mut usize) -> Op
         return None;
     }
     let outer_circle = circle(&outer.segments, clearance);
+    // A convex outline of lines and arcs with no holes (a rounded rectangle): one turn, every
+    // joint tangent or turning left, so the outline is simple.
+    if outer_circle.is_none()
+        && loops.len() == 1
+        && outer.segments.iter().any(|s| matches!(s, Seg2::Arc { .. }))
+    {
+        return convex_outline(&outer.segments, clearance, work);
+    }
     if outer_circle.is_none() {
         *work = work.checked_sub(outer.segments.len().checked_mul(outer.segments.len())?)?;
         for s in &outer.segments {
@@ -883,6 +893,73 @@ fn separated_material(loops: &[CapLoop], clearance: f64, work: &mut usize) -> Op
             return None;
         }
         holes.push((center, radius));
+    }
+    Some(())
+}
+
+/// Whether `run`'s curve is a straight segment exactly: a line, or a B-spline of degree one with
+/// two control points (the segment between them, whatever their weights).
+fn straight_run(curve: &crate::curve::curve::Curve) -> bool {
+    match curve.kind() {
+        crate::curve::curve::CurveKind::Line(_) => true,
+        crate::curve::curve::CurveKind::BSpline(c) => {
+            c.degree().ok() == Some(1) && c.number_control_points().ok() == Some(2)
+        }
+        _ => false,
+    }
+}
+
+/// [`separated_material`] for an outline of lines and arcs with no holes: every arc turning
+/// counter-clockwise with more than `clearance` of radius, every line longer than `clearance`,
+/// each joint running on tangent or turning left, and the turning adding up to one whole turn
+/// within its error, so the outline is a simple convex curve (a closed curve that never turns
+/// right and turns once is convex); no two joints within `clearance` of each other.
+fn convex_outline(segments: &[Seg2], clearance: f64, work: &mut usize) -> Option<()> {
+    *work = work.checked_sub(segments.len().checked_mul(segments.len())?)?;
+    let tangents = |s: &Seg2| -> Option<(Vec2, Vec2, f64)> {
+        match *s {
+            Seg2::Line { a, b } => {
+                let d = b - a;
+                let len = d.length();
+                (len > clearance).then(|| (d * (1.0 / len), d * (1.0 / len), 0.0))
+            }
+            Seg2::Arc {
+                radius,
+                start,
+                sweep,
+                ..
+            } if radius > clearance && sweep > 0.0 && sweep.is_finite() => {
+                let (s0, c0) = det::sin_cos(start);
+                let (s1, c1) = det::sin_cos(start + sweep);
+                Some((Vec2::new(-s0, c0), Vec2::new(-s1, c1), sweep))
+            }
+            _ => None,
+        }
+    };
+    let mut turn = 0.0;
+    let mut angular_error = 0.0;
+    let next = segments.iter().cycle().skip(1);
+    for (i, (s, nx)) in segments.iter().zip(next).enumerate() {
+        let (_, out, sweep) = tangents(s)?;
+        let (into, _, _) = tangents(nx)?;
+        let scale = match *s {
+            Seg2::Arc { radius, .. } => radius,
+            _ => (s.end() - s.start()).length(),
+        };
+        angular_error += clearance * 8.0 / scale + 256.0 * f64::EPSILON;
+        let corner = det::atan2(cross2(out, into), out.dot(into));
+        if corner < -angular_error {
+            return None;
+        }
+        turn += sweep + corner;
+        for (j, t) in segments.iter().enumerate() {
+            if i != j && s.start().distance(t.start()) <= clearance {
+                return None;
+            }
+        }
+    }
+    if angular_error > 1e-3 || (turn - TAU).abs() > angular_error {
+        return None;
     }
     Some(())
 }
@@ -1823,73 +1900,6 @@ mod tests {
             area: Interval::enclosing(800.0, 1e-8).unwrap(),
         };
         assert!(separated_material(&[doubled], 1e-6, &mut 16_000_000).is_none());
-    }
-
-    /// An extrusion's wall (here a free-form curve swept along z) is bounded by its direction
-    /// against the prism's, whatever its generator: straight along z, and a degree off is not.
-    #[test]
-    fn an_extrusion_wall_is_bounded_by_its_direction() {
-        let mut k = Kernel::default();
-        let p = |x: f64, y: f64| Vec2::new(x, y);
-        let region = Region2 {
-            outer: Loop2 {
-                segs: vec![
-                    Seg2::Cubic {
-                        p0: p(0.0, 0.0),
-                        p1: p(4.0, -2.0),
-                        p2: p(8.0, 2.0),
-                        p3: p(12.0, 0.0),
-                    },
-                    Seg2::Line {
-                        a: p(12.0, 0.0),
-                        b: p(12.0, 6.0),
-                    },
-                    Seg2::Line {
-                        a: p(12.0, 6.0),
-                        b: p(0.0, 6.0),
-                    },
-                    Seg2::Line {
-                        a: p(0.0, 6.0),
-                        b: p(0.0, 0.0),
-                    },
-                ],
-            },
-            holes: Vec::new(),
-        };
-        let frame = Frame {
-            origin: [0.0, 0.0, 0.0],
-            x_axis: [1.0, 0.0, 0.0],
-            y_axis: [0.0, 1.0, 0.0],
-        };
-        let b = crate::prism::extrude::extrude_region(&mut k, &frame, &region, 0.0, 120.0).unwrap();
-        let extrusions: Vec<&Surface> = b
-            .face_list()
-            .iter()
-            .filter_map(|&f| b.face(f).ok()?.surface.as_ref())
-            .filter(|s| matches!(s.kind(), SurfaceKind::SurfOfExtrusion(_)))
-            .collect();
-        assert_eq!(extrusions.len(), 1);
-        let mut work = usize::MAX;
-        let along = wall_error(
-            extrusions[0],
-            Vec3::new(0.0, 0.0, 1.0),
-            120.0,
-            &mut work,
-            true,
-        )
-        .unwrap();
-        assert!(along < 1e-9, "{along}");
-        let off = Vec3::new(
-            0.0,
-            det::sin(1.0_f64.to_radians()),
-            det::cos(1.0_f64.to_radians()),
-        );
-        let skew = wall_error(extrusions[0], off, 120.0, &mut work, true).unwrap();
-        // 4 x 120 x sin(1 degree), and the 1024 eps
-        assert!(
-            (skew - 480.0 * det::sin(1.0_f64.to_radians())).abs() < 1e-9,
-            "{skew}"
-        );
     }
 }
 
