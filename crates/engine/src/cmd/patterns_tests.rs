@@ -24,68 +24,67 @@ fn rel(a: f64, b: f64) -> f64 {
     (a - b).abs() / b.abs().max(1e-12)
 }
 
-/// Four disjoint 4 × 4 × 10 posts join a 40 × 40 × 5 plate.
-/// The union volume is 8000 + 4 × 160 = 8640 mm³; the seed is counted once.
+/// #31189: a valve key's plate has four arms whose walls run into fillets cut into facets, its
+/// corners rounded to binary32 as a converted mesh's are, and half of one arm is raised by an
+/// extrusion joined to it. A circular pattern puts three copies on the other arms, whose corners
+/// lie up to 5.3e-6 off the plate's. An arm's straight side then crosses the first facet of the
+/// fillet beside it, 90°/`facets`/2 off it, up to 3.6e-5 from the corner the two share, and that
+/// crossing was made a second corner: refused ("a merged vertex needs tolerance …", "another
+/// entity is already related", "not a closed solid", by the number of facets).
+///
+/// The plate lies below z = 0 and the raised halves above it, disjoint, so the volume is the
+/// plate's polygon area × 8 plus four times the raised polygon's × 12. The corners taken for one
+/// lie within the 2e-5 two tolerances reach, along at most 4 × 27 mm of outline 12 high: under
+/// 0.026 mm³ of 8800, 3e-6 of it.
 #[test]
-fn circular_pattern_of_an_additive_extrusion_on_a_plate() {
-    let mut s = Session::default();
-    for (command, params) in [
-        ("solid.box", json!({"corner":[-20,-20,-5],"length":40,"width":40,"height":5,"body_name":"Plate"})),
-        ("sketch.create", json!({"plane":"XY","name":"PostProfile"})),
-        ("sketch.rectangle.two_point", json!({"p0":[10,-2],"p1":[14,2]})),
-        ("sketch.finish", json!({})),
-        ("solid.extrude", json!({"sketch":"PostProfile","distance":10,"operation":"join","targets":["Plate"],"name":"Post"})),
-        ("solid.pattern.circular", json!({"features":["Post"],"axis":{"origin":[0,0,0],"dir":[0,0,1]},"count":4,"angle":360})),
-    ] {
-        run(&mut s, command, params);
-    }
-    let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(s.model.state().bodies.len(), 1, "all four posts join the plate");
-    assert!(rel(volume(&mut s), 8640.0) < 1e-9, "plate plus four posts");
-}
-
-/// Diagnostic construction: a faceted plate and a raised sector share their outer
-/// boundary. Rounding the polygon to binary32 breaks quarter-turn symmetry, as
-/// with a converted faceted body, without importing any attachment geometry.
-#[test]
-fn circular_pattern_of_an_additive_sector_on_a_faceted_plate() {
+fn circular_pattern_of_a_raised_half_arm_on_a_faceted_plate() {
     fn area(points: &[[f64; 2]]) -> f64 {
-        points
-            .iter()
-            .zip(points.iter().cycle().skip(1))
-            .take(points.len())
-            .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
-            .sum::<f64>()
-            .abs()
-            / 2.0
+        points.iter().zip(points.iter().cycle().skip(1)).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum::<f64>().abs() / 2.0
     }
-    for center in [[0.0, 0.0], [113.0, 17.0]] {
-        let mut s = Session::default();
-        let polygon: Vec<_> = (0..32)
+    let round = |v: f64| v as f32 as f64;
+    let center = [113.0, 17.3];
+    for facets in [3, 5, 6, 8] {
+        // One side of the arm along +x: a fillet of radius 3 off the hub (radius 14), the
+        // straight wall 4 off the axis, and a flare at the tip.
+        let start = (14.0f64 * 14.0 - 7.0 * 7.0).sqrt();
+        let mut side: Vec<[f64; 2]> = (0..=facets)
             .map(|i| {
-                let angle = 2.0 * PI * i as f64 / 32.0 + 0.017;
-                [(center[0] + 20.0 * angle.det_cos()) as f32 as f64, (center[1] + 20.0 * angle.det_sin()) as f32 as f64]
+                let angle = PI + PI / 2.0 * i as f64 / facets as f64;
+                [start + 3.0 + 3.0 * angle.det_cos(), 7.0 + 3.0 * angle.det_sin()]
             })
             .collect();
-        let inner = |p: [f64; 2]| [center[0] + (p[0] - center[0]) / 2.0, center[1] + (p[1] - center[1]) / 2.0];
-        let sector = [inner(polygon[1]), polygon[1], polygon[2], inner(polygon[2])];
-        // Shoelace gives the exact planar polygon areas. The four raised sectors
-        // are disjoint and start at the plate's top, so their volumes add.
-        let expected = area(&polygon) * 5.0 + 4.0 * area(&sector) * 12.0;
-        run(&mut s, "sketch.create", json!({"plane":"XY","name":"Facets"}));
-        run(&mut s, "sketch.line", json!({"points":polygon,"closed":true,"infer":false,"connect":false}));
-        run(&mut s, "sketch.finish", json!({}));
-        run(&mut s, "solid.extrude", json!({"sketch":"Facets","distance":5,"body_name":"Plate"}));
-        run(&mut s, "sketch.create", json!({"plane":"XY","offset":5,"name":"Sector"}));
-        run(&mut s, "sketch.line", json!({"points":sector,"closed":true,"infer":false,"connect":false}));
-        run(&mut s, "sketch.finish", json!({}));
-        run(&mut s, "solid.extrude", json!({"sketch":"Sector","distance":12,"operation":"join","targets":["Plate"],"name":"RaisedSector"}));
-        run(&mut s, "solid.pattern.circular", json!({"features":["RaisedSector"],"axis":{"origin":[center[0],center[1],0],"dir":[0,0,1]},"count":4,"angle":360}));
+        side.extend([[23.0, 4.0], [24.5, 7.0]]);
+        let arm: Vec<_> = side.iter().map(|p| [p[0], -p[1]]).chain(side.iter().rev().copied()).collect();
+        let plate: Vec<[f64; 2]> = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]]
+            .iter()
+            .flat_map(|[c, s]| arm.iter().map(move |p| [round(center[0] + p[0] * c - p[1] * s), round(center[1] + p[0] * s + p[1] * c)]))
+            .collect();
+        let upper = &plate[side.len()..arm.len()];
+        let cut = round(center[1] + 2.5);
+        let mut raised = vec![[upper[0][0], cut]];
+        raised.extend_from_slice(upper);
+        raised.push([upper[upper.len() - 1][0], cut]);
+        let expected = area(&plate) * 8.0 + 4.0 * area(&raised) * 12.0;
+
+        let mut s = Session::default();
+        for (command, params) in [
+            ("sketch.create", json!({"plane":"XY","name":"Key"})),
+            ("sketch.line", json!({"points":plate,"closed":true,"infer":false,"connect":false})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"sketch":"Key","distance":-8,"body_name":"Plate"})),
+            ("sketch.create", json!({"plane":"XY","name":"HalfArm"})),
+            ("sketch.line", json!({"points":raised,"closed":true,"infer":false,"connect":false})),
+            ("sketch.finish", json!({})),
+            ("solid.extrude", json!({"sketch":"HalfArm","distance":12,"operation":"join","targets":["Plate"],"name":"Raised"})),
+            ("solid.pattern.circular", json!({"features":["Raised"],"axis":{"origin":[center[0],center[1],0],"dir":[0,0,1]},"count":4,"angle":360})),
+        ] {
+            run(&mut s, command, params);
+        }
         let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref()).collect();
-        assert!(errors.is_empty(), "centre {center:?}: {errors:?}");
-        assert_eq!(s.model.state().bodies.len(), 1);
-        assert!(rel(volume(&mut s), expected) < 1e-8, "centre {center:?}: polygon plate plus four sectors");
+        assert!(errors.is_empty(), "{facets} facets: {errors:?}");
+        assert_eq!(s.model.state().bodies.len(), 1, "{facets} facets: all four halves join the plate");
+        let v = volume(&mut s);
+        assert!(rel(v, expected) < 3e-6, "{facets} facets: volume {v} against {expected}");
     }
 }
 
