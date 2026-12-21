@@ -66,6 +66,11 @@ pub fn design_changed(session: &mut Session, design: Option<DesignToken>) {
 /// Deliver only the events each approved read listener declared. Disk observations alone do
 /// not change the design token or invoke existing whole-design listeners.
 pub fn design_notifications(session: &mut Session, design: Option<DesignToken>, changed: bool, links: &[LinkChange]) {
+    view_notifications(session, design, changed, links, false);
+}
+
+/// Deliver coalesced view and design events through the same read-only listener boundary.
+pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, changed: bool, links: &[LinkChange], view_changed: bool) {
     session.plugin_state.refresh_stored();
     let mut approved_listeners = BTreeSet::new();
     for (id, folder) in import::package_folders(session) {
@@ -86,6 +91,9 @@ pub fn design_notifications(session: &mut Session, design: Option<DesignToken>, 
             }
         };
         if runtime_has_panels(&package) && !session.plugin_state.listener_open_plugins.as_ref().is_some_and(|open| open.contains(&id)) {
+            continue;
+        }
+        if runtime_has_view_listener(&package) && !session.plugin_state.listener_open_plugins.as_ref().is_some_and(|open| open.contains(&id)) {
             continue;
         }
         // Background execution requires approval of this exact declaration and component.
@@ -114,11 +122,30 @@ pub fn design_notifications(session: &mut Session, design: Option<DesignToken>, 
         let mut invoked = false;
         for listener in listeners {
             let include_links = !links.is_empty() && listener.on.iter().any(|on| on == "design.links_changed");
-            if !(include_links || changed && listener.on.iter().any(|on| on == "design.changed")) {
+            if !(view_changed && listener.on.iter().any(|on| on == "view.changed")
+                || include_links
+                || changed && listener.on.iter().any(|on| on == "design.changed"))
+            {
                 continue;
             }
             invoked = true;
             std::sync::Arc::make_mut(&mut session.plugin_state.listener_data).remove(&format!("{id}.{}", listener.entry));
+            let mut scratch = session.scratch();
+            scratch.plugin_state.listener_data = Default::default();
+            scratch.plugin_state.listener_design = Some(design.clone());
+            let mut manifest = package.manifest.clone();
+            let Some(runtime) = manifest.runtime.as_mut() else { continue };
+            // These independent budgets never borrow time/fuel from the action that notified us.
+            runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
+            runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
+            runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
+            runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
+            runtime.permissions.files.clear();
+            // run_package restricts execution groups without changing the grants view.
+            if let Some(entry) = runtime.entries.iter_mut().find(|entry| entry.name == listener.entry) {
+                // The host supplies the event envelope, independently of user entry inputs.
+                entry.input_schema = json!({"type":"object"});
+            }
             let mut event = json!({"design":design});
             if include_links {
                 event["links"] = json!(links);
@@ -204,6 +231,14 @@ fn publish_listener(session: &mut Session, scratch: &Session, plugin: &str, entr
         current.data.clone_from(&after.data);
     }
     Ok(())
+}
+
+fn runtime_has_view_listener(package: &Package) -> bool {
+    package
+        .manifest
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.listeners.iter().any(|listener| listener.on.iter().any(|on| on == "view.changed")))
 }
 
 fn invoke_listener(session: &mut Session, package: &Package, id: &str, entry: &str, design: Option<DesignToken>, event: &Value) -> Result<()> {

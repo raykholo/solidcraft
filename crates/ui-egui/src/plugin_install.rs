@@ -1,5 +1,5 @@
 //! Install plugin…: pick a plugin `.zip`, review what it asks for, and install it with
-//! `plugin.install`. Preferences › Plugins and menus call [`start`]. The command itself never asks anything:
+//! `plugin.install`. Desktop only; Preferences › Plugins and menus call [`start`]. The command itself never asks anything:
 //! this question is the menu's.
 
 use serde_json::{Value, json};
@@ -25,6 +25,7 @@ pub(crate) struct State {
 }
 
 pub(crate) struct Ask {
+    details: bool,
     pub(crate) path: String,
     /// `plugin.install`'s dry-run reply.
     pub(crate) plugin: Value,
@@ -214,6 +215,7 @@ pub(crate) fn described(app: &mut SolveApp, path: String, plugin: Value) {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
+            .filter(|folder| folder.get("optional") != Some(&Value::Bool(true)))
             .map(|folder| {
                 let mut grant = solidcraft_engine::plugin::FileGrant {
                     name: text(folder, "name"),
@@ -247,7 +249,7 @@ pub(crate) fn described(app: &mut SolveApp, path: String, plugin: Value) {
     // every folder on its worker, including a stored folder that has since disappeared.
     app.plugin_install.generation = app.plugin_install.generation.wrapping_add(1);
     let source = plugin.get("source").and_then(Value::as_str).map(str::to_owned);
-    app.plugin_install.ask = Some(Ask { path, plugin, grants, update, source });
+    app.plugin_install.ask = Some(Ask { details: false, path, plugin, grants, update, source });
 }
 
 fn browse_folder(app: &mut SolveApp, name: String) {
@@ -352,6 +354,9 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
             _ => "prefs.plugin_folder_read",
         });
         lines.push(tr!("prefs.plugin_folder", name = name, access = access));
+        if folder.get("optional") == Some(&Value::Bool(true)) {
+            lines.push(tr!("plugin_install.folder_deferred").to_owned());
+        }
     }
     let opens = list(plugin.get("opens"));
     if !opens.is_empty() {
@@ -444,6 +449,12 @@ fn replacement_comparison(plugin: &Value) -> Option<String> {
 }
 
 /// Compare named requests with the stored approval, not the selected host paths.
+fn effective_grants(grants: &solidcraft_engine::plugin::Grants, commands: Vec<String>) -> solidcraft_engine::plugin::Grants {
+    let mut effective = grants.clone();
+    effective.commands = Some(grants.commands.clone().unwrap_or_else(|| commands.into_iter().collect()));
+    effective
+}
+
 fn permission_changes(old: &solidcraft_engine::plugin::Grants, new: &solidcraft_engine::plugin::Grants) -> (Vec<String>, Vec<String>) {
     use std::collections::BTreeMap;
     fn entries(grants: &solidcraft_engine::plugin::Grants) -> BTreeMap<(u8, String), String> {
@@ -496,11 +507,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let (name, version, summary) = (text(plugin, "name"), text(plugin, "version"), text(plugin, "description"));
     let replaces = plugin.get("replaces").and_then(Value::as_str).map(str::to_string);
     let lines = permission_lines(plugin);
-    let changes = replaces
-        .as_ref()
-        .and_then(|_| plugin.get("id").and_then(Value::as_str))
-        .and_then(|id| app.session.plugin_state.grants.get(id))
-        .map(|old| permission_changes(old, &ask.grants));
+    let changes =
+        replaces.as_ref().and_then(|_| plugin.get("id").and_then(Value::as_str)).and_then(|id| app.session.plugin_state.grants.get(id)).map(|old| {
+            permission_changes(
+                &effective_grants(old, list(plugin.get("previous_commands"))),
+                &effective_grants(&ask.grants, list(plugin.get("commands"))),
+            )
+        });
     let title = (if ask.update { tr!("plugin_update.title") } else { tr!("plugin_install.title") }).to_string();
     let install = if ask.update { tr!("plugin_update.update") } else { solidcraft_ui_text::tr_by_id(install_action(plugin)) }.to_string();
     let cancel = tr!("plugin_install.cancel").to_string();
@@ -590,9 +603,16 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     plugin.get("entry_points").cloned().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
                 if !entries.is_empty() {
                     ui_kit::text(ui, tr!("prefs.plugin_entries"), ui_kit::Text::Report("plugin_entries", false));
+                    ui_kit::checkbox(ui, tr!("plugin_install.entry_details"), &mut ask.details);
                 }
                 for entry in &entries {
-                    ui_kit::text(ui, &entry.name, ui_kit::Text::Hint("plugin_entry"));
+                    ui_kit::text(ui, entry.title.as_deref().unwrap_or(&entry.name), ui_kit::Text::Hint("plugin_entry"));
+                    if let Some(description) = &entry.description {
+                        ui_kit::text(ui, description, ui_kit::Text::Hint("plugin_entry_description"));
+                    }
+                    if ask.details {
+                        ui_kit::text(ui, &entry.name, ui_kit::Text::Hint("plugin_entry_id"));
+                    }
                     for slot in &entry.slots {
                         let (key, name) = match slot {
                             solidcraft_engine::plugin::UiSlot::Menu { name, .. } => {
@@ -664,11 +684,6 @@ pub(crate) fn install_now(app: &mut SolveApp, ask: &Ask) {
 }
 
 pub(crate) fn installed(app: &mut SolveApp, plugin: &Value) {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(id) = plugin.get("id").and_then(Value::as_str) {
-        app.preferences.disabled_plugins.remove(id);
-        app.session.disabled_plugins.remove(id);
-    }
     let shown = std::format!("{} {}", text(plugin, "name"), text(plugin, "version"));
     app.set_status(tr!("plugin_install.done", plugin = &shown), false);
 }
@@ -727,6 +742,12 @@ mod tests {
         assert!(crate::plugins::busy(&h.app), "click starts the ordinary package review worker");
         assert!(h.app.plugin_install.ask.is_none());
         assert!(h.app.session.plugin_state.packages.is_empty(), "click cannot install or run code");
+        // The worker finishes with the stubbed fetch failure: no review question, no install.
+        crate::plugins::tick(&mut h.app, &h.ctx, true);
+        assert!(!crate::plugins::busy(&h.app));
+        assert!(h.app.plugin_install.ask.is_none());
+        assert!(h.app.session.plugin_state.packages.is_empty());
+        assert!(h.app.status.as_ref().is_some_and(|(message, _, error)| *error && message.contains("offline test")), "{:?}", h.app.status);
     }
 
     fn capture_confirm(app: &mut SolveApp) {
@@ -769,6 +790,43 @@ mod tests {
         assert!(lines.iter().any(|line| line.contains("Review")));
         assert!(lines.iter().any(|line| line == tr!("ui.plugin_workspace.hooks")));
         assert!(permission_lines(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn install_review_uses_entry_titles_and_reveals_ids_in_details() {
+        let mut h = crate::scenario::Harness::new();
+        described(
+            &mut h.app,
+            "test.zip".into(),
+            json!({
+                "name":"Tools", "version":"1", "entry_points":[
+                    {"name":"internal-start", "title":"Start a guided part", "description":"Choose the first face"},
+                    "legacy-command"
+                ]
+            }),
+        );
+        let ctx = crate::fonts::test_context();
+        for details in [false, true] {
+            h.app.plugin_install.ask.as_mut().unwrap().details = details;
+            for frame in 0..6 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+                        time: Some((frame + if details { 6 } else { 0 }) as f64 / 60.0),
+                        ..Default::default()
+                    },
+                    |ui| ui_kit::scope(ui, |ui| show(&mut h.app, ui.ctx())),
+                );
+                output.textures_delta.clear();
+                if frame == 5 {
+                    let text = crate::test_support::text_shapes(&output).map(|shape| shape.galley.text().to_owned()).collect::<Vec<_>>().join("\n");
+                    assert!(text.contains("Start a guided part"), "{text}");
+                    assert!(text.contains("Choose the first face"), "{text}");
+                    assert!(text.contains("legacy-command"), "{text}");
+                    assert_eq!(text.contains("internal-start"), details, "{text}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -945,7 +1003,8 @@ mod tests {
 
         // The actual confirmation draws the replacement text above the permissions.
         let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
-        app.plugin_install.ask = Some(Ask { path: "unused.zip".into(), plugin: newer, grants: Default::default(), update: false, source: None });
+        app.plugin_install.ask =
+            Some(Ask { details: false, path: "unused.zip".into(), plugin: newer, grants: Default::default(), update: false, source: None });
         let ctx = crate::fonts::test_context();
         for frame in 0..3 {
             let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 680.0));
@@ -1001,7 +1060,12 @@ mod tests {
 
     fn review_folder_package(h: &mut crate::scenario::Harness, version: &str, files: Value) {
         h.app.session.plugin_state.plugins_dir = Some(h.dir.join("plugins"));
-        let manifest = json!({"id":"gears","name":"Gears","version":version,"capabilities":["commands@0.1"],
+        let capabilities = if files.as_array().is_some_and(|files| files.iter().any(|file| file["optional"] == true)) {
+            json!(["commands@0.1", "deferred-folders@0.1"])
+        } else {
+            json!(["commands@0.1"])
+        };
+        let manifest = json!({"id":"gears","name":"Gears","version":version,"capabilities":capabilities,
             "runtime":{"module":"gears.wasm","entries":[{"name":"make"}],"commands":["file.export_stl"],
             "permissions":{"command_groups":["file"],"files":files}}});
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -1027,6 +1091,25 @@ mod tests {
         install_now(&mut h.app, &ask);
         crate::plugins::tick(&mut h.app, &h.ctx, true);
         assert!(h.app.session.plugin_state.packages.contains_key("gears"), "{:?}", h.app.status);
+    }
+
+    #[test]
+    fn plugin_install_required_folder_still_blocks_review() {
+        let mut h = crate::scenario::Harness::new();
+        review_folder_package(&mut h, "0.1.0", json!([{"name":"exports","write":true}]));
+        assert!(!crate::plugins::valid_grants(&h.app.plugin_install.ask.as_ref().unwrap().grants));
+    }
+
+    #[test]
+    fn plugin_install_optional_folder_can_be_deferred() {
+        let mut h = crate::scenario::Harness::new();
+        review_folder_package(&mut h, "0.1.0", json!([{"name":"exports","write":true,"optional":true}]));
+        let ask = h.app.plugin_install.ask.take().unwrap();
+        assert!(ask.grants.folders.is_empty());
+        assert!(crate::plugins::valid_grants(&ask.grants));
+        install_now(&mut h.app, &ask);
+        crate::plugins::tick(&mut h.app, &h.ctx, true);
+        assert!(h.app.session.plugin_state.grants["gears"].folders.is_empty());
     }
 
     #[test]
@@ -1327,4 +1410,16 @@ fn permission_comparison_checks_exact_access_and_ignores_paths() {
     assert!(added.iter().any(|line| line.contains("data") && line.contains("write")));
     assert!(removed[0].contains("data") && removed[0].contains("read"));
     assert!(added.iter().chain(&removed).all(|line| !line.contains("/private/")));
+}
+
+#[test]
+fn effective_command_changes_across_manifest_forms() {
+    use solidcraft_engine::plugin::Grants;
+    let exact = Grants::default();
+    let namespace = Grants { commands: Some(["solid.box".into()].into()), ..Default::default() };
+    let commands = vec!["solid.box".into()];
+    assert_eq!(permission_changes(&effective_grants(&namespace, vec![]), &effective_grants(&exact, commands.clone())), (vec![], vec![]));
+    assert_eq!(permission_changes(&effective_grants(&exact, commands.clone()), &effective_grants(&exact, commands.clone())), (vec![], vec![]));
+    let broader = Grants { commands: Some(["solid.box".into(), "solid.sphere".into()].into()), ..Default::default() };
+    assert_eq!(permission_changes(&effective_grants(&exact, commands), &effective_grants(&broader, vec![])), (vec!["solid.sphere".into()], vec![]));
 }

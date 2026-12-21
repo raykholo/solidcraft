@@ -17,6 +17,10 @@ use serde_json::Value;
 use crate::schema::plugin::{OwnGrantsParams, OwnGrantsResult};
 
 pub static COMMANDS: &[CommandSpec] = &[
+    CommandSpec::new("ui.point_at", "Point at Host Control", checked!("ui.point_at", point_at)).icon("help").noundo().doc_only()
+        .contract(&TypedContract::<crate::schema::plugin::PointAtParams>::new())
+        .output(output_schema_for::<crate::schema::plugin::PointAtResult>)
+        .params("plugin, panel, target: host command id, browser, timeline-marker, or null to clear; requires point-at@0.1"),
     CommandSpec::new("plugin.undo_own", "Undo Own Plugin Step", checked!("plugin.undo_own", undo_own)).icon("undo").noundo().doc_only()
         .contract(&TypedContract::<PreviewParams>::new()).output(output_schema_for::<crate::schema::plugin::UndoOwnResult>)
         .params("No parameters; requests undo of the calling plugin's newest step, with undo-own@0.1; run without other edits"),
@@ -26,6 +30,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("model.mesh", "Read Body Mesh", checked!("model.mesh", mesh)).icon("inspect").noundo().read_only()
         .contract(&TypedContract::<MeshParams>::new()).output(output_schema_for::<MeshResult>)
         .params("body, tolerance?: finite positive chord tolerance in mm (default 0.05); evaluated component-local mesh, corners at the same point shared, at most 8192 vertices and 16384 triangles; no files or model changes"),
+    CommandSpec::new("plugin.approve", "Change Plugin Approvals", checked!("plugin.approve", approve)).icon("settings").noundo().doc_only()
+        .contract(&TypedContract::<crate::schema::plugin::ApproveParams>::new()).output(output_schema_for::<crate::schema::plugin::ApproveResult>)
+        .params("path: installed package folder, approval: reviewed package hash, approve: replacement approvals using the install approval shape; requested names and access only; never opens a dialog or executes code"),
     CommandSpec::new("plugin.check", "Check Plugin", checked!("plugin.check", check)).icon("inspect").noundo().read_only().doc_only()
         .contract(&TypedContract::<CheckParams>::new()).output(output_schema_for::<crate::schema::plugin::CheckResult>)
         .params("path: plugin package folder or .zip; checks it as Install and a call would (manifest, size limits, permissions, the component's WIT world and version) and lists each problem with how to fix it; runs no plugin code and installs nothing"),
@@ -54,7 +61,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&TypedContract::<crate::schema::plugin::PrecompileParams>::new()).output(output_schema_for::<crate::schema::plugin::PrecompileResult>)
         .params("plugin: name or id of an installed plugin; synchronously compile into the plugin cache without executing guest code"),
     CommandSpec::new("plugin.preview", "Plugin Preview", checked!("plugin.preview", preview)).icon("inspect").noundo().read_only()
-        .contract(&TypedContract::<PreviewParams>::new()).output(output_schema_for::<crate::schema::plugin::UndoOwnResult>)
+        .contract(&TypedContract::<PreviewParams>::new()).output(output_schema_for::<PreviewResult>)
         .params("No parameters. For a plugin's own code: preview is true while a plugin dialog's live preview runs the entry on a scratch design that is thrown away, so the entry can leave out detail the preview does not need (small holes, fastener models); false in a run whose result is kept. Needs no command group"),
     CommandSpec::new("plugin.remove", "Remove Plugin", checked!("plugin.remove", remove)).icon("delete").noundo().doc_only()
         .contract(&TypedContract::<RemoveParams>::new()).output(output_schema_for::<RemoveResult>)
@@ -219,6 +226,11 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
     let replaces = plugin::install::installed(&dir, &manifest.id).map(|(name, version)| format!("{name} {version}").trim().to_string());
     #[cfg(target_arch = "wasm32")]
     let replaces: Option<String> = None;
+    let previous_commands = solidcraft_io::vfs::read(&folder.join("plugin.json").to_string_lossy(), plugin::MAX_MANIFEST_BYTES)
+        .ok()
+        .and_then(|bytes| plugin::parse_package_manifest(&bytes, &manifest.id, &folder).ok())
+        .and_then(|previous| previous.runtime.map(|runtime| runtime.commands))
+        .unwrap_or_default();
     let installed = !p.dry_run;
     if installed {
         // The plugins folder is the app's own, but a scoped caller must have been given it.
@@ -282,6 +294,7 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
         overlay_shaders: keys(craft_plugin::shader::ShaderKind::Overlay),
         themes: manifest.themes.clone(),
         replaces,
+        previous_commands,
         installed,
         folder: folder.to_string_lossy().into_owned(),
         param_warnings: plugin.swatch_warnings(),
@@ -533,6 +546,45 @@ fn grants(s: &mut Session, _p: &Value) -> Result<Value> {
     serde_json::to_value(GrantsResult { grants, param_warnings: vec![] }).map_err(|e| bad("plugin.grants", e.to_string()))
 }
 
+fn approve(s: &mut Session, p: &Value) -> Result<Value> {
+    use crate::schema::plugin::{ApproveParams, ApproveResult};
+    let cmd = "plugin.approve";
+    if !p.is_object()
+        || !p.get("approve").is_some_and(Value::is_object)
+        || p.pointer("/approve/folders").and_then(Value::as_array).is_some_and(|folders| folders.iter().any(|folder| !folder.is_object()))
+    {
+        return Err(bad(cmd, "parameters, approve, and folder approvals must be objects"));
+    }
+    let p: ApproveParams = serde_json::from_value(p.clone()).map_err(|e| bad(cmd, e.to_string()))?;
+    let package = plugin::with_installed(s, &p.path, || plugin::read_package(&p.path))?;
+    let installed = s.plugin_state.plugins_dir().map(|dir| dir.join(&package.manifest.id));
+    if !plugin::is_installed_folder(s, &p.path) || installed.as_ref().and_then(|path| path.canonicalize().ok()) != std::fs::canonicalize(&p.path).ok()
+    {
+        return Err(bad(cmd, "path must name the installed package"));
+    }
+    if p.approval != package.approval {
+        return Err(bad(cmd, "approval does not match this manifest and component; inspect and review again"));
+    }
+    let mut grants: plugin::Grants = p.approve.into();
+    plugin::validate_grants(&package.manifest, &grants)?;
+    grants.package_hash = Some(package.approval.clone());
+    grants.folders.sort_by(|a, b| a.name.cmp(&b.name));
+    s.plugin_state.refresh_stored();
+    if !s.plugin_state.grants.contains_key(&package.manifest.id) && s.plugin_state.grants.len() >= 256 {
+        return Err(bad(cmd, "at most 256 stored plugin grants"));
+    }
+    let previous = s.plugin_state.grants.insert(package.manifest.id.clone(), grants);
+    if let Err(error) = s.plugin_state.persist_stored() {
+        if let Some(previous) = previous {
+            s.plugin_state.grants.insert(package.manifest.id.clone(), previous);
+        } else {
+            s.plugin_state.grants.remove(&package.manifest.id);
+        }
+        return Err(error);
+    }
+    serde_json::to_value(ApproveResult { id: package.manifest.id, approval: package.approval }).map_err(|e| bad(cmd, e.to_string()))
+}
+
 fn revoke(s: &mut Session, p: &Value) -> Result<Value> {
     let p: RevokeParams = serde_json::from_value(p.clone()).map_err(|e| bad("plugin.revoke", e.to_string()))?;
     let revoked = plugin::revoke(s, &p.id)?;
@@ -671,6 +723,12 @@ fn precompile(s: &mut Session, p: &Value) -> Result<Value> {
         let _ = (s, p);
         Err(bad("plugin.precompile", "plugin precompilation requires the plugins feature and a native x86-64 or AArch64 build"))
     }
+}
+
+fn point_at(s: &mut Session, p: &Value) -> Result<Value> {
+    let p: crate::schema::plugin::PointAtParams = serde_json::from_value(p.clone()).map_err(|e| bad("ui.point_at", e.to_string()))?;
+    plugin::point_at_command(s, &p.plugin, &p.panel, p.target.as_deref()).map_err(|e| bad("ui.point_at", e.to_string()))?;
+    Ok(serde_json::json!({"marked": p.target.is_some()}))
 }
 
 fn undo_own(s: &mut Session, p: &Value) -> Result<Value> {

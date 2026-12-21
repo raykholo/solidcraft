@@ -396,6 +396,7 @@ pub(crate) mod plugin_menu;
 pub(crate) mod plugin_overlay;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_panels;
+mod plugin_point_at;
 pub(crate) mod plugin_run_failures;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod plugin_screen_shader;
@@ -4991,6 +4992,17 @@ impl SolveApp {
                 app.animate_to(to);
             } else if turn {
                 dialogs::look_at_sketch(app);
+                // A face sketch opens before its panel has been measured. Use the same
+                // deferred, uncovered-canvas fit as Fit, rather than the full view.
+                if matches!(
+                    app.session.doc.feature(sketch).map(|feature| &feature.kind),
+                    Some(solidcraft_engine::doc::FeatureKind::Sketch { plane: solidcraft_engine::doc::PlaneRef::Face { .. }, .. })
+                ) {
+                    let to = app.settled_cam();
+                    let bounds = viewport::view_bounds(app);
+                    app.pending_fit = Some((to, bounds, true, false));
+                    app.fit_waits = 0;
+                }
             }
             let facing = app.settled_cam();
             app.sketch_camera_target = Some(facing);
@@ -5984,6 +5996,12 @@ impl SolveApp {
                 return;
             };
             self.fit_waits = 0;
+            if self.sketch_camera_target == Some(cam) {
+                self.sketch_camera_target = Some(to);
+                if let Some(pre) = self.pre_sketch_cam.as_mut().filter(|pre| pre.facing == cam) {
+                    pre.facing = to;
+                }
+            }
             if animate {
                 let screen_up_turn = self.cam_anim.as_ref().is_some_and(CameraAnim::is_screen_up_turn);
                 self.animate_to(to);
@@ -6353,6 +6371,8 @@ impl SolveApp {
         frame_watch::enters(self, "control jobs");
         self.poll_control_jobs(ctx);
         self.drain_control(ctx);
+        // Panel replies must progress even when a clean view hides the plugin UI.
+        plugin_menu::poll(self);
         frame_watch::step(self, "control jobs");
         self.follow_view_request(true);
         self.return_from_extrude_view();
@@ -6827,6 +6847,7 @@ impl SolveApp {
         self.poll_feature_edit(ui.ctx());
         self.poll_deferred(ui.ctx());
         self.poll_delete_check(ui.ctx());
+        dialogs::poll_apply(self, ui.ctx());
         timeline::tick_playback(self, ui.ctx());
         if !self.home.open && view_windows::is_clean(self) {
             view_windows::show_clean(self, ui);
@@ -7076,6 +7097,9 @@ impl SolveApp {
 
     fn request_must_hold_for(&self, req: &ControlRequest, target: control_job::JobTarget, waits: bool, shot_waits: bool) -> bool {
         shot_waits
+            // Panel entries must snapshot the committed feature, even when its apply result
+            // is ready but the dialog has not adopted it yet in this frame.
+            || (self.applying.is_some() && plugin_menu::is_panel_run(self, req.serial))
             || (!control_job::is_read_only_request(req) && waits && control_job::changes_the_design(&req.method))
             // An in-place link or point-cloud reload updates the shown design asynchronously (e.g.
             // after `component.finish_edit`), so follow-up design inspections wait for it to land

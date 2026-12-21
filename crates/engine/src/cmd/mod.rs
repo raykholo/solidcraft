@@ -87,6 +87,7 @@ pub(crate) mod diagnostics;
 mod dogbone;
 mod drag_scope;
 mod drawing;
+pub(crate) use drawing::resolve_view_label;
 mod drawing_auto_mark;
 mod drawing_balloon;
 mod drawing_break;
@@ -599,6 +600,8 @@ pub struct CommandSpec {
     pub edit_start: crate::EditStart,
     /// Command authority, independent of undo history. New commands require edit authority.
     pub effect: craft_plugin::Effect,
+    /// Parameter-dependent edit authority; returns the reason a read entry must refuse.
+    pub read_refusal: Option<fn(&Value) -> Option<&'static str>>,
     /// What runs instead of `run` when the command is given `live: true` (a frame of an
     /// interactive gesture, see [`Session::execute`]).
     pub live: Option<LiveRun>,
@@ -634,6 +637,7 @@ impl CommandSpec {
             undoable: true,
             edit_start: crate::EditStart::Preserve,
             effect: craft_plugin::Effect::Edit,
+            read_refusal: None,
             live: None,
             reads_model: true,
             planned: None,
@@ -716,6 +720,12 @@ impl CommandSpec {
     /// Explicitly reviewed to leave the design and authoring state unchanged.
     pub const fn read_only(mut self) -> Self {
         self.effect = craft_plugin::Effect::Read;
+        self
+    }
+    /// A read command whose optional parameters can require edit authority.
+    pub const fn read_unless(mut self, rule: fn(&Value) -> Option<&'static str>) -> Self {
+        self.effect = craft_plugin::Effect::Read;
+        self.read_refusal = Some(rule);
         self
     }
     pub const fn noundo(mut self) -> Self {
@@ -814,6 +824,7 @@ impl CommandSpec {
             label: self.label,
             tab: self.tab,
             panel: self.panel,
+            ribbon: crate::ribbon::placements(self.id),
             icon: self.icon,
             shortcut: self.shortcut,
             params: self.params,
@@ -828,9 +839,13 @@ impl CommandSpec {
 #[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 pub struct CommandInfo {
     pub id: &'static str,
+    /// The command’s own label, not its ribbon caption.
     pub label: &'static str,
     pub tab: &'static str,
+    /// The command’s category, not its ribbon placement.
     pub panel: &'static str,
+    /// Default built-in ribbon placements; empty when absent from the ribbon.
+    pub ribbon: Vec<crate::ribbon::Placement>,
     pub icon: &'static str,
     pub shortcut: Option<&'static str>,
     pub params: &'static str,

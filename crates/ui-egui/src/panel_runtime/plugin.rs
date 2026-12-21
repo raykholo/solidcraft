@@ -293,6 +293,9 @@ fn sync_visibility(app: &mut crate::SolveApp, state: &PluginState, id: String, p
     let open =
         (existing.is_none() && (panel.visible || request)) || (request && panel.visible && existing.is_some_and(|instance| !instance.requested_open));
     let close = request && !panel.visible && (existing.is_none() || existing.is_some_and(|instance| instance.requested_open));
+    if !open && existing.is_some_and(|instance| !instance.requested_open) {
+        app.session.clear_plugin_point_at(&panel.plugin);
+    }
     if !open && !close {
         state
             .0
@@ -513,14 +516,9 @@ impl PanelController for PluginController {
             snapshot.run_failures.dismiss(&panel.plugin, failure.seq);
             snapshot.dismissed.insert((panel.plugin.clone(), failure.seq));
         }
-        if let Some(artwork) = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.artwork.get(&panel.plugin).cloned())
-            && let Some(artwork) = artwork.get()
-        {
-            let prefix = format!("plugin-panel:{}:{}", panel.plugin, panel.panel.id);
-            for (path, picture) in &artwork.pictures {
-                crate::ui_kit::plugin_ui::set_image(ui.ctx(), &prefix, path, Some(picture.texture(ui.ctx())));
-            }
-        }
+        let artwork = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.artwork.get(&panel.plugin).cloned());
+        let prefix = format!("plugin-panel:{}:{}", panel.plugin, panel.panel.id);
+        crate::plugin_images::register_panel(ui.ctx(), &prefix, artwork.as_ref());
         let units = panel.units.as_str();
         let images = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.images.get(&panel.plugin).cloned());
         let mut events = Vec::new();

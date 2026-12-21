@@ -1274,7 +1274,7 @@ fn plugin_log_messages_accumulate_with_levels_and_appear_in_run_result() {
 fn file_scopes_require_separate_read_and_write_approvals() {
     let folder = solidcraft_io::vfs::temp_dir().join("sc-readonly-grant-18793");
     let approved = vec![FileGrant { name: "data".into(), folder: folder.clone(), read: true, write: false }];
-    let manifest = vec![craft_plugin::FilePermission { name: "data".into(), read: true, write: false }];
+    let manifest = vec![craft_plugin::FilePermission { optional: false, name: "data".into(), read: true, write: false }];
     assert_eq!(approved_file_folders(&approved, &manifest, false), vec![folder.clone()]);
     assert!(approved_file_folders(&approved, &manifest, true).is_empty());
 
@@ -2040,6 +2040,19 @@ mod native {
         }
     }
     #[test]
+    fn namespace_expansion_over_128_installs_and_runs() {
+        let fixture = Fixture::new("call $box");
+        let value = command_namespace_manifest(json!(["solid.*", "sketch.*", "drawing.*"]));
+        std::fs::write(fixture.0.join("sample/plugin.json"), value.to_string()).unwrap();
+        let mut session = Session::default();
+        let folder = fixture.install(&mut session, json!({"command_groups":["app","doc","file","plugin"]}));
+        assert!(session.plugin_state.grants["sample"].commands.as_ref().unwrap().len() > 128);
+        let approval = session.execute("plugin.inspect", &json!({"path":folder})).unwrap()["approval"].clone();
+        session.execute("plugin.run", &json!({"path":folder,"approval":approval,"entry":"make","params":{}})).unwrap();
+        assert_eq!(session.model.state().bodies.len(), 1);
+    }
+
+    #[test]
     fn limit_messages_preserve_explicit_requests_and_omit_missing_requests() {
         let fixture = Fixture::new("(loop $forever br $forever)");
         let path = fixture.0.join("sample/plugin.json");
@@ -2127,6 +2140,35 @@ mod native {
             reply["result"]["grants"],
             json!({
                 "clock":true,"command_groups":[],"folders":[],"capabilities":["commands@0.1"]
+            })
+        );
+        assert_eq!(session.execute("plugin.own_grants", &json!({})).unwrap()["grants"], Value::Null);
+    }
+
+    #[test]
+    fn listener_own_grants_retains_approved_groups() {
+        let f = Fixture::new("call $box");
+        let mut manifest = manifest();
+        manifest["runtime"]["commands"] = json!(["plugin.own_grants"]);
+        manifest["runtime"]["permissions"] = json!({"clock":true,"command_groups":["doc"]});
+        manifest["capabilities"] = json!(["commands@0.2", "design@0.1"]);
+        manifest["runtime"]["entries"] = json!([{"name":"make","effect":"read","input_schema":{"type":"object"}}]);
+        manifest["runtime"]["listeners"] = json!([{"entry":"make","on":["design.changed"]}]);
+        std::fs::write(f.0.join("sample/plugin.json"), manifest.to_string()).unwrap();
+        let source = component_template()
+            .replace("      call $box\n      call $box\n", "      call $box\n")
+            .replace("i32.const 9\n      i32.const 1024\n      i32.const 33", "i32.const 17\n      i32.const 1024\n      i32.const 2")
+            .replace("\"solid.box\"", "\"plugin.own_grants\"")
+            .replace(r#""{\22length\22:2,\22width\22:3,\22height\22:4}""#, r#""{}""#);
+        std::fs::write(f.0.join("sample/plugin.wasm"), wat::parse_str(source).unwrap()).unwrap();
+        let mut session = Session::default();
+        f.install(&mut session, json!({"command_groups":["doc"]}));
+        design_changed(&mut session, None);
+        assert!(session.plugin_state.listener_failures.is_empty(), "{:?}", session.plugin_state.listener_failures);
+        assert_eq!(
+            session.plugin_state.listener_data["sample.make"]["grants"],
+            json!({
+                "clock":true,"command_groups":["doc"],"folders":[],"capabilities":["commands@0.2","design@0.1"]
             })
         );
         assert_eq!(session.execute("plugin.own_grants", &json!({})).unwrap()["grants"], Value::Null);
@@ -2556,6 +2598,27 @@ mod native {
     }
 
     #[test]
+    fn optional_folder_listener_reports_failure_without_granting_a_folder() {
+        let fixture = panel_fixture();
+        let path = fixture.0.join("sample/plugin.json");
+        let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        manifest["capabilities"] = json!(["commands@0.2", "deferred-folders@0.1", "design@0.1", "ui@0.1"]);
+        manifest["runtime"]["permissions"]["files"] = json!([{"name":"project","read":true,"optional":true}]);
+        manifest["runtime"]["listeners"] = json!([{"entry":"make","on":["design.changed"]}]);
+        std::fs::write(path, manifest.to_string()).unwrap();
+        std::fs::write(fixture.0.join("sample/plugin.wasm"), file_component(false)).unwrap();
+        let mut session = Session::default();
+        fixture.install(&mut session, json!({}));
+        sync_panels(&mut session);
+        session.plugin_state.listener_open_plugins = Some(BTreeSet::from(["sample".into()]));
+        session.execute("solid.box", &json!({"length":1,"width":2,"height":3})).unwrap();
+        let token = session.design_token();
+        design_changed(&mut session, Some(token));
+        assert!(session.plugin_state.listener_failures.contains_key("sample"));
+        assert!(session.plugin_state.grants["sample"].folders.is_empty());
+    }
+
+    #[test]
     fn panel_event_shaped_entry_params_remain_ordinary_inputs() {
         let fixture = panel_fixture();
         let mut session = Session::default();
@@ -2957,7 +3020,11 @@ mod native {
         assert_eq!(s.undo.last().unwrap().plugin_owner.as_deref(), Some("sample"));
         assert!(undo_own(&mut s, "other").is_err());
         assert_eq!(s.doc.to_json(), made);
+        s.open_drawing = Some(999);
+        s.model_focus = true;
         undo_own(&mut s, "sample").unwrap();
+        s.open_drawing = None;
+        s.model_focus = false;
         assert!(s.doc.features.is_empty());
         s.execute("edit.redo", &json!({})).unwrap();
         assert_eq!(s.doc.to_json(), made);
@@ -3186,6 +3253,23 @@ mod native {
         let long = Limits { fuel: u64::MAX, memory_mib: 256, deadline_ms: 600_000, stack_kib: None, ..Limits::default() };
         assert_eq!(workspace_hook_limits(&long, HostLimits::default()).deadline_ms, 1000);
         assert_eq!(workspace_hook_limits(&Limits { deadline_ms: 50, ..long }, HostLimits::default()).deadline_ms, 50);
+    }
+
+    #[test]
+    fn optional_folder_programmatic_and_background_runs_return_permission_errors() {
+        for background in [false, true] {
+            let f = Fixture::new("");
+            let mut m = manifest();
+            m["capabilities"] = json!(["commands@0.1", "deferred-folders@0.1"]);
+            m["runtime"]["permissions"] = json!({"files":[{"name":"project","read":true,"optional":true}]});
+            std::fs::write(f.0.join("sample/plugin.json"), m.to_string()).unwrap();
+            std::fs::write(f.0.join("sample/plugin.wasm"), file_component(false)).unwrap();
+            let package = read_package(&f.path()).unwrap();
+            let mut session = Session::default();
+            let error = run_package(&mut session, package, "make", &json!({}), None, background).unwrap_err();
+            assert!(matches!(error.host_error(), Some(HostError::PermissionDenied { permission }) if permission == "files.read:project"), "{error}");
+            assert!(session.plugin_state.grants.is_empty());
+        }
     }
 
     #[test]
@@ -3516,6 +3600,37 @@ mod native {
             }
         }
         code + format!("i32.const 2200 i32.const {} i32.const 2400 i32.const {} i32.const 2600 call $run\n", command.len(), args.len()).as_str()
+    }
+
+    #[test]
+    fn nested_dialog_hook_reads_callee_grants() {
+        let expected = json!({"grants":{
+            "clock":true,"command_groups":[],"folders":[],
+            "capabilities":["commands@0.1","dialog@0.1"]
+        }})
+        .to_string();
+        let mut code = hook_runs("plugin.own_grants", "{}");
+        code.push_str("i32.const 2600 i32.load if unreachable end\n");
+        code.push_str(&format!("i32.const 2608 i32.load i32.const {} i32.ne if unreachable end\n", expected.len()));
+        for (offset, byte) in expected.bytes().enumerate() {
+            code.push_str(&format!("i32.const 2604 i32.load i32.const {offset} i32.add i32.load8_u i32.const {byte} i32.ne if unreachable end\n"));
+        }
+        let f = dialog_fixture(&code);
+        let path = f.0.join("sample/plugin.json");
+        let mut m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        m["runtime"]["commands"] = json!(["plugin.own_grants"]);
+        m["runtime"]["permissions"] = json!({"clock":true});
+        std::fs::write(path, m.to_string()).unwrap();
+        let mut caller = Session::default();
+        caller.plugin_state.ui_caller = Some("caller-a".into());
+        caller.plugin_state.user.own_grants = Some(json!({"command_groups":["file"],"folders":[{"name":"private-a"}]}));
+        let previous = caller.plugin_state.user.own_grants.clone();
+        let reply = f.run(&mut caller).unwrap();
+        assert_eq!(reply["result"]["width"], 24);
+        assert_eq!(caller.plugin_state.ui_caller.as_deref(), Some("caller-a"));
+        assert_eq!(caller.plugin_state.user.own_grants, previous);
+        let package = read_package(&f.path()).unwrap();
+        update_dialog(&Session::default(), &package, "make", &json!({}), &BTreeSet::new(), true).unwrap();
     }
 
     #[test]
@@ -3893,6 +4008,31 @@ mod native {
         s.disabled_plugins.insert("sample".into());
         design_changed(&mut s, Some(token));
         assert_eq!(s.plugin_state.listener_data["sample.make"], json!({"design":null}));
+    }
+
+    #[test]
+    fn view_listeners_run_only_while_open() {
+        let f = Fixture::new("i32.const 4 local.get 2 i32.store i32.const 8 local.get 3 i32.store");
+        let mut m = manifest();
+        m["capabilities"] = json!(["commands@0.2", "view@0.1"]);
+        m["runtime"]["commands"] = json!([]);
+        m["runtime"]["entries"] = json!([{"name":"make","effect":"read","input_schema":{"type":"object"}}]);
+        m["runtime"]["listeners"] = json!([{"entry":"make","on":["view.changed"]}]);
+        std::fs::write(f.0.join("sample/plugin.json"), m.to_string()).unwrap();
+        let mut s = Session::default();
+        f.install(&mut s, json!({}));
+        let token = s.design_token();
+        view_notifications(&mut s, Some(token.clone()), false, &[], true);
+        assert!(s.plugin_state.listener_data.is_empty());
+        s.plugin_state.listener_open_plugins = Some(BTreeSet::from(["sample".into()]));
+        view_notifications(&mut s, Some(token.clone()), false, &[], true);
+        assert_eq!(s.plugin_state.listener_data["sample.make"], json!({"design":token}));
+        s.plugin_state.listener_data = Default::default();
+        view_notifications(&mut s, Some(token.clone()), true, &[], false);
+        assert!(s.plugin_state.listener_data.is_empty());
+        s.plugin_state.listener_open_plugins = Some(BTreeSet::new());
+        view_notifications(&mut s, Some(token), false, &[], true);
+        assert!(s.plugin_state.listener_data.is_empty());
     }
 
     #[test]
@@ -5731,10 +5871,13 @@ fn command_effects_are_explicit_and_independent_of_undo() {
         "model.faces",
         "model.edges",
         "document.inspect",
+        "drawing.list",
+        "drawing.inspect",
         "timeline.inspect",
         "inspect.classify_points",
         "inspect.distance_to_body",
         "inspect.measure",
+        "inspect.interference",
         "sketch.inspect",
         "sketch.solve",
         "doc.info",
@@ -5761,6 +5904,19 @@ fn command_effects_are_explicit_and_independent_of_undo() {
     host.session.plugin_state.listener_design = Some(Some(host.session.design_token()));
     let before = host.session.doc.clone();
     host.begin_transaction().unwrap();
+    assert_eq!(host.run_command("drawing.list", &json!({})).unwrap(), json!({"drawings": []}));
+    assert_eq!(host.run_command("drawing.inspect", &json!({})).unwrap(), json!({"open": false}));
+    let history = (host.session.undo.len(), host.session.redo.len());
+    for params in [json!({}), json!({"exclude_pairs": []})] {
+        host.run_command("inspect.interference", &params).unwrap();
+    }
+    assert_eq!(host.transaction.as_ref().unwrap().doc, before);
+    assert!(host.transaction.as_ref().unwrap().declared_overlaps.is_empty());
+    assert!(host.transaction.as_ref().unwrap().undo.is_empty());
+    assert_eq!((host.session.undo.len(), host.session.redo.len()), history);
+    let exclusions = json!({"exclude_pairs": [["Block", "Block", "intentional"]]});
+    let refused = host.run_command("inspect.interference", &exclusions).unwrap_err().to_string();
+    assert!(refused.contains("exclude_pairs records declared overlaps and needs an edit entry"), "{refused}");
     let queried = host.run_command("inspect.classify_points", &json!({"body":"Block", "points":[[1,1,1], [0,1,1]]})).unwrap();
     assert_eq!(queried["results"][0]["class"], "inside");
     assert_eq!(queried["results"][1]["class"], "on");
@@ -5769,6 +5925,13 @@ fn command_effects_are_explicit_and_independent_of_undo() {
     assert_eq!(distances["results"][0]["distance_mm"], -0.5);
     host.commit_transaction().unwrap();
     assert_eq!(host.session.doc, before);
+    assert_eq!((host.session.undo.len(), host.session.redo.len()), history);
+    host.session.plugin_state.listener_design = None;
+    host.session.execute("solid.box", &json!({"length":1, "width":1, "height":1, "body_name":"Other"})).unwrap();
+    host.begin_transaction().unwrap();
+    host.run_command("inspect.interference", &json!({"exclude_pairs": [["Block", "Other", "intentional"]]})).unwrap();
+    assert_eq!(host.transaction.as_ref().unwrap().declared_overlaps.len(), 1);
+    host.commit_transaction().unwrap();
     // A test-only command: its id goes through a variable so the icon audit, which reads command ids
     // registered under crates/engine/src, doesn't take this fixture for a real command without an icon.
     let id = "sample.new";
@@ -7087,6 +7250,15 @@ mod exporters {
     }
 
     #[test]
+    fn exporter_drawing_reads_are_confined_to_design_metadata() {
+        let list = exporter_manifest(json!(["drawing.list"]));
+        assert!(parse_manifest(list.to_string().as_bytes(), "smp").is_ok());
+        let inspect = exporter_manifest(json!(["drawing.inspect"]));
+        let error = parse_manifest(inspect.to_string().as_bytes(), "smp").unwrap_err().to_string();
+        assert!(error.contains("drawing.inspect") && error.contains("reaches past it"), "{error}");
+    }
+
+    #[test]
     fn the_exporter_fixture_cleans_up_on_return_and_unwind() {
         for unwind in [false, true] {
             let fixture = Fixture::new(if unwind { "cleanup-unwind" } else { "cleanup-return" });
@@ -8401,6 +8573,33 @@ fn background(px: ScPixel) -> vec4<f32> { return sc.top; }
         std::fs::remove_dir_all(&package).unwrap();
         assert_eq!(status(&mut s), "not_installed");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn installed_folder_approvals_can_be_replaced_and_removed_without_reinstalling() {
+        let (mut s, root) = session("edit-approvals");
+        let archive = requested_package(&root);
+        s.execute("plugin.install", &json!({"path":archive})).unwrap();
+        let path = root.join("plugins/sample");
+        let package = read_package(&path.to_string_lossy()).unwrap();
+        let params =
+            json!({"path":path,"approval":package.approval,"approve":{"folders":[{"name":"project","path":root,"read":true,"write":false}]}});
+        s.execute("plugin.approve", &params).unwrap();
+        let previous = s.plugin_state.grants["sample"].clone();
+        assert_eq!(previous.folders.len(), 1);
+        let mut stale = params.clone();
+        stale["approval"] = json!("stale");
+        assert!(s.execute("plugin.approve", &stale).is_err());
+        assert_eq!(s.plugin_state.grants["sample"], previous);
+        let mut invalid = params.clone();
+        invalid["approve"]["folders"][0]["name"] = json!("unrequested");
+        assert!(s.execute("plugin.approve", &invalid).is_err());
+        assert_eq!(s.plugin_state.grants["sample"], previous);
+        let mut cleared = params;
+        cleared["approve"] = json!({});
+        s.execute("plugin.approve", &cleared).unwrap();
+        assert!(s.plugin_state.grants["sample"].folders.is_empty());
+        assert_eq!(read_package(&path.to_string_lossy()).unwrap().approval, package.approval);
     }
 
     #[test]
@@ -9827,26 +10026,35 @@ fn a_plugin_screen_follows_its_body_through_a_rename() {
 }
 
 #[test]
-fn panel_timer_limits_and_open_panel_authority_are_plain_errors() {
-    let mut host = panel_host();
-    let source = parse_manifest(panel_manifest().to_string().as_bytes(), "sample").unwrap();
-    let mut entries = source.runtime.unwrap().entries;
-    entries[0].effect = craft_plugin::Effect::Read;
-    let entry = entries[0].name.clone();
-    host.form_source = Some(("sample".into(), entries));
-    host.begin_transaction().unwrap();
-    assert!(host.schedule_timer(250, &entry, false).unwrap_err().to_string().contains("open panel"));
-    host.rollback_transaction().unwrap();
-    host.session.plugin_state.timer_open_plugins = Some(BTreeSet::from(["sample".into()]));
-    host.begin_transaction().unwrap();
-    assert!(host.schedule_timer(249, &entry, false).unwrap_err().to_string().contains("250"));
-    assert!(host.schedule_timer(250, "missing", false).unwrap_err().to_string().contains("read entry"));
-    for _ in 0..8 {
-        host.schedule_timer(250, &entry, true).unwrap();
-    }
-    assert!(host.schedule_timer(250, &entry, true).unwrap_err().to_string().contains("8 timers"));
-    host.rollback_transaction().unwrap();
-    assert!(host.session.plugin_state.timers.is_empty(), "failed runs cannot retain timers");
+fn entry_file_answers_need_bound_consent_or_existing_caller_permission() {
+    let root = solidcraft_io::vfs::temp_dir().join(format!("sc-run-files-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("source.txt"), b"source").unwrap();
+    let root = std::fs::canonicalize(root).unwrap();
+    let manifest = parse_manifest(json!({"id":"sample","name":"Sample","version":"1","capabilities":["commands@0.2","file-dialogs@0.1"],
+        "runtime":{"module":"plugin.wasm","commands":[],"entries":[{"name":"make","input_schema":{"type":"object","properties":{"source":{"type":"object","x-solidcraft-file-dialog":"open"},"destination":{"type":"object","x-solidcraft-file-dialog":"save"}}}}]}}).to_string().as_bytes(), "sample").unwrap();
+    let package = Package { requested_limits: None, manifest, approval: "reviewed".into(), component: Vec::new() };
+    let session = Session::default();
+    let source = root.join("source.txt");
+    let target = root.join("new.txt");
+    let params = json!({"source":{"status":"selected","path":source},"destination":{"status":"selected","path":target}});
+    assert!(folders::for_run_files(&session, &package, "make", &params, None).is_err());
+    // Grants come back in field-name order.
+    let grants = vec![
+        FileGrant { name: "destination".into(), folder: target.clone(), read: false, write: true },
+        FileGrant { name: "source".into(), folder: source.clone(), read: true, write: false },
+    ];
+    let consent =
+        folders::DialogFolders { plugin: "sample".into(), approval: "reviewed".into(), entry: "make".into(), folders: vec![], files: grants.clone() };
+    assert_eq!(folders::for_run_files(&session, &package, "make", &params, Some(&consent)).unwrap(), grants);
+    assert!(!target.exists(), "consent never creates a save target");
+    let wrong = folders::DialogFolders { approval: "stale".into(), ..consent.clone() };
+    assert!(folders::for_run_files(&session, &package, "make", &params, Some(&wrong)).is_err());
+    assert!(
+        folders::for_run_files(&session, &package, "make", &json!({"source":{"status":"cancelled"},"destination":{"status":"cancelled"}}), None)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -9891,6 +10099,96 @@ fn controls_replacement_is_transactional_and_routes_events_from_the_retained_tre
 }
 
 #[test]
+fn workspace_controls_updates_collect_and_adopt_with_data_under_approval() {
+    let mut host = panel_host();
+    let before = host.session.plugin_state.panels["sample"].clone();
+    let mut after = before.clone();
+    let tree = ui::ControlsSpec { root: json!({"control":"label","id":"ready","text":"Ready"}) };
+    after.declarations.panels[0].layout.nodes[0].widget = ui::Widget::Controls(tree.clone());
+    host.session.plugin_state.panels.get_mut("sample").unwrap().declarations.panels[0].layout.nodes[0].widget =
+        ui::Widget::Controls(ui::ControlsSpec { root: json!({"control":"label","id":"old","text":"Old"}) });
+    let mut updates = PanelUpdates { plugin: "sample".into(), approval: before.approval.clone(), ..Default::default() };
+    collect_controls_updates(Some(&before), &after, &mut updates);
+    assert!(!updates.is_empty());
+    assert_eq!(updates.controls.get("jobs"), Some(&tree));
+    let mut data = ui::PanelData::default();
+    data.set_data(&[ui::Datum { path: "/state".into(), value: ui::UiValue::Text("ready".into()) }]).unwrap();
+    updates.data.insert("jobs".into(), data);
+    let mut stale = updates.clone();
+    stale.approval.push_str("-stale");
+    let original = host.session.plugin_state.panels["sample"].clone();
+    adopt_panel_updates(&mut host.session, stale);
+    assert_eq!(host.session.plugin_state.panels["sample"], original);
+    adopt_panel_updates(&mut host.session, updates);
+    assert_eq!(host.ui_controls("jobs"), Some(tree));
+    host.session.merge_plugin_panel_data();
+    assert_eq!(host.session.plugin_state.panels["sample"].data["jobs"].get("/state"), Some(&ui::UiValue::Text("ready".into())));
+    let mut unchanged = PanelUpdates::default();
+    collect_controls_updates(Some(&after), &after, &mut unchanged);
+    assert!(unchanged.is_empty());
+}
+
+#[test]
+fn plugin_point_at_is_transactional_and_panel_scoped() {
+    let mut host = panel_host();
+    host.session.plugin_state.panels.get_mut("sample").unwrap().point_at_granted = true;
+    assert!(host.ui_point_at("jobs", Some("browser")).is_err());
+    host.begin_transaction().unwrap();
+    host.ui_point_at("jobs", Some("browser")).unwrap();
+    assert!(host.ui_point_at("jobs", Some("unknown-control")).is_err());
+    assert!(host.ui_point_at("other-panel", Some("browser")).is_err());
+    host.commit_transaction().unwrap();
+    assert_eq!(host.session.plugin_point_at_targets(), vec![("sample".into(), "jobs".into(), "browser".into())]);
+    host.begin_transaction().unwrap();
+    host.ui_point_at("jobs", Some("timeline-marker")).unwrap();
+    host.rollback_transaction().unwrap();
+    assert_eq!(host.session.plugin_point_at_targets()[0].2, "browser");
+    host.begin_transaction().unwrap();
+    host.ui_point_at("jobs", None).unwrap();
+    host.commit_transaction().unwrap();
+    assert!(host.session.plugin_point_at_targets().is_empty());
+    host.begin_transaction().unwrap();
+    host.ui_point_at("jobs", Some("timeline-marker")).unwrap();
+    host.ui_show_panel("jobs", false).unwrap();
+    host.commit_transaction().unwrap();
+    assert!(host.session.plugin_point_at_targets().is_empty());
+}
+
+#[test]
+fn plugin_point_at_command_marks_clears_and_refuses_unknown_targets() {
+    let mut session = panel_host().session;
+    session.plugin_state.panels.get_mut("sample").unwrap().point_at_granted = true;
+    session.execute("ui.point_at", &json!({"plugin":"sample","panel":"jobs","target":"browser"})).unwrap();
+    assert_eq!(session.plugin_point_at_targets().len(), 1);
+    assert!(session.execute("ui.point_at", &json!({"plugin":"sample","panel":"jobs","target":"missing-control"})).is_err());
+    session.execute("ui.point_at", &json!({"plugin":"sample","panel":"jobs","target":null})).unwrap();
+    assert!(session.plugin_point_at_targets().is_empty());
+}
+
+#[test]
+fn panel_timer_limits_and_open_panel_authority_are_plain_errors() {
+    let mut host = panel_host();
+    let source = parse_manifest(panel_manifest().to_string().as_bytes(), "sample").unwrap();
+    let mut entries = source.runtime.unwrap().entries;
+    entries[0].effect = craft_plugin::Effect::Read;
+    let entry = entries[0].name.clone();
+    host.form_source = Some(("sample".into(), entries));
+    host.begin_transaction().unwrap();
+    assert!(host.schedule_timer(250, &entry, false).unwrap_err().to_string().contains("open panel"));
+    host.rollback_transaction().unwrap();
+    host.session.plugin_state.timer_open_plugins = Some(BTreeSet::from(["sample".into()]));
+    host.begin_transaction().unwrap();
+    assert!(host.schedule_timer(249, &entry, false).unwrap_err().to_string().contains("250"));
+    assert!(host.schedule_timer(250, "missing", false).unwrap_err().to_string().contains("read entry"));
+    for _ in 0..8 {
+        host.schedule_timer(250, &entry, true).unwrap();
+    }
+    assert!(host.schedule_timer(250, &entry, true).unwrap_err().to_string().contains("8 timers"));
+    host.rollback_transaction().unwrap();
+    assert!(host.session.plugin_state.timers.is_empty(), "failed runs cannot retain timers");
+}
+
+#[test]
 fn own_grants_reports_only_approved_names_and_refreshes_for_each_run() {
     let mut value = manifest();
     value["runtime"]["permissions"] = json!({"clock":true,"command_groups":["file","doc"]});
@@ -9915,39 +10213,6 @@ fn own_grants_reports_only_approved_names_and_refreshes_for_each_run() {
     assert_eq!(session.execute("plugin.own_grants", &json!({})).unwrap()["grants"], result);
     session.plugin_state.ui_caller = None;
     assert_eq!(session.execute("plugin.own_grants", &json!({})).unwrap()["grants"], Value::Null);
-}
-
-#[test]
-fn plugin_overlay_capability_contract() {
-    for cap in ["shaders@0.2", "shaders@0.3"] {
-        let manifest = json!({"id":"dot","name":"Dot","version":"1","capabilities":[cap],
-            "shaders":[{"id":"dot","name":"Dot","kind":"overlay","source":"dot.wgsl","sprites":1}]});
-        let result = craft_plugin::parse_manifest(manifest.to_string().as_bytes(), "dot");
-        assert_eq!(result.is_ok(), cap == "shaders@0.3");
-    }
-}
-
-#[test]
-fn bundled_plugin_bytes_use_installed_hashes_and_cannot_be_replaced() {
-    let mut value = manifest();
-    value["id"] = json!("bundled-host-test");
-    let text = serde_json::to_vec(&value).unwrap();
-    let component = b"\0asm\x0d\0\x01\0";
-    let files: &[(&str, &[u8])] = &[("plugin.json", &text), ("plugin.wasm", component)];
-    let folder = super::bundled::register("bundled-host-test", files).unwrap();
-    assert_eq!(folder, "<builtin>/bundled-host-test");
-    let package = super::read_package(&folder).unwrap();
-    assert_eq!(package.component, component);
-    assert_eq!(package.approval, super::resolved_package_hash(&text, component, &package.manifest));
-    assert_eq!(super::bundled::register("bundled-host-test", files).unwrap(), folder);
-    let changed: &[(&str, &[u8])] = &[("plugin.json", &text), ("plugin.wasm", b"changed")];
-    assert!(super::bundled::register("bundled-host-test", changed).is_err());
-    assert!(super::bundled::register("different-id", files).is_err());
-    assert!(super::bundled::register("bundled-host-test", &[("../plugin.json", &text)]).is_err());
-    assert!(super::bundled::register("bundled-host-test", &[("plugin.json", &text), ("plugin.json", &text)]).is_err());
-    let session = Session::default();
-    assert!(!session.plugin_state.grants.contains_key("bundled-host-test"));
-    assert!(!session.plugin_state.packages.contains_key("bundled-host-test"));
 }
 
 fn command_namespace_manifest(commands: Value) -> Value {

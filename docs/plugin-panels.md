@@ -218,6 +218,79 @@ restarts. Nothing is drawn halfway.
 `shaders@0.2` is a superset of `shaders@0.1`: backgrounds work the same under it, and 0.1
 plugins keep working unchanged. While it is 0.x, a later minor version may change it, and SolidCraft then asks you to update the plugin rather than drawing it wrongly.
 
+### Text and package pictures (UI version 4)
+
+Declare `ui@0.4` and `runtime.ui.ui_version: 4` to use `paragraph`, `heading`,
+and `image` in a controls tree. Earlier UI versions keep their existing controls.
+The install confirmation lists the capability; an older host refuses an unsupported
+capability before running the plugin.
+
+`paragraph` takes `text`: plain plugin text that wraps within the panel, without
+links. `heading` takes `text` and introduces a section above the smaller
+`label` with `role: "heading"`. Neither accepts styling properties.
+
+`image` takes a literal `file` path inside the plugin package and optional `alt`
+text. It preserves the picture's proportions and fits within the panel width.
+Only still PNG and JPEG pictures are accepted: at most 512 KiB per file,
+1024 pixels per side before decoding, and 64 distinct pictures per package.
+Decoded pictures are kept at most 512 pixels per side, within a 64 MiB total.
+The host validates package paths when loading the manifest. It reads and decodes
+pictures in the background, using the picture limits independently of the 256 KiB
+layout-file limit. Missing files and invalid pictures produce warnings and show
+the declared alt text; the rest of the plugin keeps working. Pictures never read
+granted folders or URLs.
+
+For example, a column's children can include:
+
+```json
+[
+  {"control":"heading","id":"intro","text":"Make a bracket"},
+  {"control":"paragraph","id":"instructions","text":"Choose the dimensions, and then make the part."},
+  {"control":"image","id":"diagram","file":"pictures/bracket.png","alt":"The bracket and its two mounting holes"}
+]
+```
+
+This vocabulary addition builds on the version 3 file control in PR #25116.
+
+## Reading the view
+
+`view.camera {}` is a read command available to MCP and plugin entries. It returns
+`camera` (the complete existing camera state), `eye`, `target`, and `up` as world-space
+three-number arrays, and `projection` (`orthographic` or `perspective`). The camera
+contains distance, field of view in radians, yaw, pitch, roll, the world up axis,
+and any design view frame. In a headless session without a camera, it reports the home view.
+
+A panel can request `view@0.1` and declare
+`"listeners": [{"entry": "refresh", "on": ["view.changed"]}]` in `runtime`.
+The capability appears in installation review. Older hosts refuse it through the
+usual unsupported-capability message. The listener entry must have `effect: "read"`;
+it can query `view.camera` and update its own panel data, but cannot edit or write files.
+View changes settle for 100 ms before delivery. Only open panels or workspaces
+receive these events. One worker runs at a time, with changes during that call
+folded into one pending notification. A listener failure stays in its own diagnostics
+and never cancels camera navigation. Existing design listeners keep their subscriptions.
+
+## Pointing at host controls
+
+A guided panel can request the optional `point-at@0.1` capability. The host lists
+this capability on the install confirmation, and an older host refuses a required
+capability with its usual unsupported-capability error. Existing UI capabilities
+and panel layouts are unchanged.
+
+Import `craft:host/guidance@0.1.0` and call `point-at(panel, some(target))`.
+The panel must belong to the calling plugin. A target is a registered host command
+ID (for its ribbon button or menu item), `browser`, or `timeline-marker`.
+An unknown target returns an error without drawing a marker. The host draws its
+own theme accent outline when the control is visible; it never opens a menu or
+switches a ribbon tab to reveal the target.
+
+Each plugin has at most one marker. Another successful request replaces it;
+`point-at(panel, none)` clears it. Acting on the control or closing the owning
+panel also clears it. The plugin receives no screen coordinates and cannot click
+the control. For example, an open tutorial panel named `lesson` can point at the
+Browser with `point-at("lesson", some("browser"))`, then clear the marker with
+`point-at("lesson", none)`.
+
 ### Undoing an entry's own step
 
 A panel button may call an edit entry that lists `plugin.undo_own` in
@@ -238,37 +311,9 @@ The capability appears alongside the plugin's other requested capabilities on
 installation. Older hosts refuse it through the existing unsupported-capability
 message; existing manifests do not need to change. No new WIT interface is needed.
 
-### Text and package pictures (UI version 4)
-
-Declare `ui@0.4` and `runtime.ui.ui_version: 4` to use `paragraph`, `heading`,
-and `image` in a controls tree. Earlier UI versions keep their existing controls.
-The install confirmation lists the capability; an older host refuses an unsupported
-capability before running the plugin.
-
-`paragraph` takes `text`: plain plugin text that wraps within the panel, without
-links. `heading` takes `text` and introduces a section above the smaller
-`label` with `role: "heading"`. Neither accepts styling properties.
-
-`image` takes a literal `file` path inside the plugin package and optional `alt`
-text. It preserves the picture's proportions and fits within the panel width.
-Only still PNG and JPEG pictures are accepted: at most 512 KiB per file,
-1024 pixels per side before decoding, and 64 distinct pictures per package.
-Decoded pictures are kept at most 512 pixels per side, within a 64 MiB total.
-The host checks paths, file size,
-and decoded dimensions before drawing; missing files and invalid pictures are
-refused with a plain message. Pictures never read granted folders or URLs.
-
-For example, a column's children can include:
-
-```json
-[
-  {"control":"heading","id":"intro","text":"Make a bracket"},
-  {"control":"paragraph","id":"instructions","text":"Choose the dimensions, and then make the part."},
-  {"control":"image","id":"diagram","file":"pictures/bracket.png","alt":"The bracket and its two mounting holes"}
-]
-```
-
-This vocabulary addition builds on the version 3 file control in PR #25116.
+Own-step undo requests from background plugin runs are checked against the live
+session when the window accepts the result. A newer user step causes refusal; a
+successful request preserves redo and does not append another edit.
 
 ### Initial panel data
 

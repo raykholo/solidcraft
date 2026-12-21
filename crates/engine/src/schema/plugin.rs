@@ -472,6 +472,9 @@ pub struct InstallResult {
     /// The installed plugin of the same id, `name version`, when there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
+    /// Effective commands from the installed package, for approval comparisons.
+    #[serde(default)]
+    pub previous_commands: std::collections::BTreeSet<String>,
     /// Whether it was written (false for a dry run).
     pub installed: bool,
     /// Its folder.
@@ -551,6 +554,20 @@ pub struct RevokeResult {
     pub revoked: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
+}
+
+/// Replace approvals for an installed package without reinstalling or executing it.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApproveParams {
+    pub path: String,
+    pub approval: String,
+    pub approve: InstallApproval,
+}
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ApproveResult {
+    pub id: String,
+    pub approval: String,
 }
 
 /// A subset of the manifest's requested permissions; no unrequested access is accepted.
@@ -806,6 +823,20 @@ pub struct ScreenRunResult {
     pub action: ScreenAction,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
+}
+
+/// Host-owned guidance, scoped to one declared plugin panel.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PointAtParams {
+    pub plugin: String,
+    pub panel: String,
+    /// Host command id, browser, or timeline-marker; null clears the marker.
+    pub target: Option<String>,
+}
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PointAtResult {
+    pub marked: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]

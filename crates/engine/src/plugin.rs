@@ -110,12 +110,17 @@ pub struct UserState {
 /// Trusted host state, never loaded from a design or supplied by guest code.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppState {
+    /// Latest window camera snapshot, never saved in the design.
+    pub view_camera: Option<solidcraft_viewport::Camera>,
     /// Host-owned panel timers, outside designs and undo history.
     pub timers: Vec<PanelTimer>,
     /// Monotonic panel-host time used when registering a timer.
     pub timer_now_ms: u64,
     /// Window-owned plugins with a requested-open panel, excluding workspace-only activity.
     pub timer_open_plugins: Option<BTreeSet<String>>,
+    // Worker runs carry host-authenticated intent; only live acceptance moves history.
+    pub(crate) defer_own_undo: bool,
+    pub(crate) pending_own_undo: Option<String>,
     pub(crate) step_owner: Option<String>,
     pub(crate) undo_caller: Option<String>,
     pub(crate) undo_requested: bool,
@@ -579,6 +584,7 @@ fn newly_failing<'a>(before: &Session, after: &'a Session) -> Option<&'a solidcr
 
 /// Publish a successful plugin transaction. Selection-only runs need a redraw and keep the live model.
 fn accept_plugin_session(live: &mut Session, computed: Session) -> Result<()> {
+    live.plugin_state.pending_own_undo.clone_from(&computed.plugin_state.pending_own_undo);
     live.plugin_state.panels.clone_from(&computed.plugin_state.panels);
     live.plugin_state.timers.clone_from(&computed.plugin_state.timers);
     if changed_by(live, &computed) {
@@ -629,7 +635,7 @@ fn resolve_grant_paths(params: &Value, grants: &[(&str, &Path)]) -> std::io::Res
 pub fn command_group(id: &str) -> Option<&'static str> {
     // Whether the run is a preview, and the plugin's own last failure: they read nothing past
     // the plugin itself.
-    if id == "plugin.preview" || id == "plugin.last_failure" || id == "plugin.undo_own" || id == "plugin.own_grants" {
+    if id == "plugin.preview" || id == "plugin.last_failure" || id == "ui.point_at" || id == "plugin.undo_own" || id == "plugin.own_grants" {
         return None;
     }
     // Closing a design blanks the host session and drops its path, like `doc.new`.
@@ -785,6 +791,14 @@ fn own_grants(manifest: &Manifest, grants: &Grants) -> Value {
         "folders": folders, "capabilities": manifest.granted_capabilities()})
 }
 
+/// Bind observations to the callee, independently of the host's execution authority.
+#[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn initialise_grant_view(scratch: &mut Session, session: &Session, manifest: &Manifest) {
+    let grants = session.plugin_state.grants.get(&manifest.id).cloned().unwrap_or_default();
+    scratch.plugin_state.ui_caller = Some(manifest.id.clone());
+    scratch.plugin_state.user.own_grants = Some(own_grants(manifest, &grants));
+}
+
 /// The most files and folders one plugin folder holds; install and removal both stop there.
 pub(super) const MAX_FILES: usize = 1024;
 
@@ -881,6 +895,7 @@ fn update_dialog_with_schema(
         // The hook reads the plugin's own data the way its entry does: `storage.get {}` is its own
         // (#22038). It runs as a read entry, so a write is still refused.
         let mut scratch = session.scratch();
+        initialise_grant_view(&mut scratch, session, &package.manifest);
         scratch.plugin_state.user.user_storage_caller =
             package.manifest.granted_capabilities().iter().any(|c| c.starts_with("user-storage@")).then(|| package.manifest.id.clone());
         scratch.plugin_state.storage_caller = storage_caller(&package.manifest, rt);
@@ -950,13 +965,14 @@ pub struct PanelUpdates {
     /// The package approval the hook ran against; updates for another approval are dropped.
     pub approval: String,
     pub data: BTreeMap<String, ui::PanelData>,
+    pub controls: BTreeMap<String, ui::ControlsSpec>,
     /// Panels the hook asked to show or hide.
     pub visible: BTreeMap<String, bool>,
 }
 
 impl PanelUpdates {
     pub fn is_empty(&self) -> bool {
-        self.data.is_empty() && self.visible.is_empty()
+        self.data.is_empty() && self.visible.is_empty() && self.controls.is_empty()
     }
 }
 
@@ -979,6 +995,8 @@ pub fn run_workspace_hook(
     let requested_limits = package.requested_limits.clone();
     let result = (|| {
         let mut scratch = session.scratch();
+        #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        initialise_grant_view(&mut scratch, session, &package.manifest);
         scratch.plugin_state.refresh_stored();
         if scratch.disabled_plugins.contains(&package.manifest.id) {
             return Err(error("plugin is disabled"));
@@ -1025,6 +1043,7 @@ pub fn run_workspace_hook(
         let result = run_package(&mut scratch, package, &entry, &params, None, true)?;
         let mut updates = PanelUpdates { plugin: plugin.clone(), approval, ..Default::default() };
         if let Some(after) = scratch.plugin_state.panels.get(&plugin) {
+            collect_controls_updates(before.as_ref(), after, &mut updates);
             for (id, data) in &after.data {
                 if before.as_ref().and_then(|b| b.data.get(id)).unwrap_or(&ui::PanelData::default()) != data {
                     updates.data.insert(id.clone(), data.clone());
@@ -1048,10 +1067,35 @@ pub fn run_workspace_hook(
     result.map_err(messages::named_fixed_budget(&name, requested_limits))
 }
 
+fn collect_controls_updates(before: Option<&panels::PanelPackage>, after: &panels::PanelPackage, updates: &mut PanelUpdates) {
+    for panel in &after.declarations.panels {
+        for node in &panel.layout.nodes {
+            if let ui::Widget::Controls(tree) = &node.widget {
+                let previous = before.and_then(|package| package.declarations.panel(&panel.id)).and_then(|panel| {
+                    panel.layout.nodes.iter().find_map(|node| match &node.widget {
+                        ui::Widget::Controls(tree) => Some(tree),
+                        _ => None,
+                    })
+                });
+                if previous != Some(tree) {
+                    updates.controls.insert(panel.id.clone(), tree.clone());
+                }
+            }
+        }
+    }
+}
+
 /// Apply the panel changes a workspace hook made, to the live session. Only the plugin's own
 /// panels change, and only when the package is the one the hook ran against.
 pub fn adopt_panel_updates(session: &mut Session, updates: PanelUpdates) {
     let Some(package) = session.plugin_state.panels.get_mut(&updates.plugin).filter(|package| package.approval == updates.approval) else { return };
+    for (id, tree) in updates.controls {
+        if let Some(panel) = package.declarations.panels.iter_mut().find(|panel| panel.id == id)
+            && let Some(node) = panel.layout.nodes.iter_mut().find(|node| matches!(node.widget, ui::Widget::Controls(_)))
+        {
+            node.widget = ui::Widget::Controls(tree);
+        }
+    }
     for (id, data) in updates.data {
         if let Some(slot) = package.data.get_mut(&id) {
             *slot = data;
@@ -1121,6 +1165,7 @@ fn run_package(
     let input_folders: Vec<_> = folders::for_entry(session, &package, entry, params, consent.as_ref())?
         .into_iter()
         .map(InputGrant::Folder)
+        .chain(folders::for_run_files(session, &package, entry, params, consent.as_ref())?.into_iter().map(InputGrant::RunFile))
         .chain(folders::for_panel_event(session, &package, entry, ui_event, consent.as_ref())?.into_iter().map(InputGrant::File))
         .collect();
     #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
@@ -1128,22 +1173,25 @@ fn run_package(
         // What this call may reach: the groups both the manifest asks for and the user granted,
         // and for `file` commands the granted folders the manifest may both read and write.
         let mut grants = session.plugin_state.grants.get(&package.manifest.id).cloned().unwrap_or_default();
-        let approved_grants = own_grants(&package.manifest, &grants);
+
         if read_only {
             // After the last grant-store refresh, so nothing can restore write access.
             for folder in &mut grants.folders {
                 folder.write = false;
             }
         }
-        let groups: BTreeSet<String> = rt.permissions.command_groups.intersection(&grants.command_groups).cloned().collect();
+        let groups: BTreeSet<String> = if session.plugin_state.listener_design.is_some() {
+            BTreeSet::new()
+        } else {
+            rt.permissions.command_groups.intersection(&grants.command_groups).cloned().collect()
+        };
         let mut scratch = session.scratch();
+        initialise_grant_view(&mut scratch, session, &package.manifest);
         panels::register_package(&mut scratch, &package)?;
         scratch.plugin_state.workspace_hook = read_only;
         scratch.plugin_state.undo_caller =
             package.manifest.granted_capabilities().iter().any(|c| c.starts_with("undo-own@")).then(|| package.manifest.id.clone());
         scratch.plugin_state.undo_requested = false;
-        scratch.plugin_state.ui_caller = Some(package.manifest.id.clone());
-        scratch.plugin_state.user.own_grants = Some(approved_grants);
         scratch.plugin_state.file_grants = grants.folders;
         scratch.plugin_state.user.user_storage_caller =
             package.manifest.granted_capabilities().iter().any(|c| c.starts_with("user-storage@")).then(|| package.manifest.id.clone());
@@ -1189,14 +1237,20 @@ fn run_package(
             if changed_by(session, &host.session) {
                 return Err(error("Undo own step must run without other edits."));
             }
-            undo_own(session, &package.manifest.id)?;
-            session.plugin_state.own_undo_applied = true;
+            if session.plugin_state.defer_own_undo {
+                if session.plugin_state.pending_own_undo.is_some() {
+                    return Err(error("Only one own undo may be requested per run."));
+                }
+                session.plugin_state.pending_own_undo = Some(package.manifest.id.clone());
+            } else {
+                undo_own(session, &package.manifest.id)?;
+                session.plugin_state.own_undo_applied = true;
+            }
         } else {
             accept_plugin_session(session, host.session)?;
             session.plugin_state.step_owner = Some(package.manifest.id.clone());
         }
-        session.plugin_state.undo_caller = None;
-        session.plugin_state.undo_requested = false;
+        // The enclosing invocation owns its caller and request; nested runs must leave them intact.
         Ok(crate::schema::plugin::RunResult {
             result: value,
             forms: host.forms,
@@ -1220,7 +1274,9 @@ pub mod bundled;
 pub mod check;
 mod events;
 mod export;
-pub use events::{LinkChange, advance_panel_timers, design_changed, design_notifications, panel_shown, prune_panel_timers, timer_notifications};
+pub use events::{
+    LinkChange, advance_panel_timers, design_changed, design_notifications, panel_shown, prune_panel_timers, timer_notifications, view_notifications,
+};
 pub(crate) use events::{record_changed_link_reads, record_link_change, record_link_reads};
 pub mod folders;
 mod form;
@@ -1262,12 +1318,13 @@ pub use values::{run_value_entry, set_value};
 enum InputGrant {
     Folder(FileGrant),
     File(FileGrant),
+    RunFile(FileGrant),
 }
 
 impl InputGrant {
     fn grant(&self) -> &FileGrant {
         match self {
-            Self::Folder(grant) | Self::File(grant) => grant,
+            Self::Folder(grant) | Self::File(grant) | Self::RunFile(grant) => grant,
         }
     }
 }
@@ -1490,6 +1547,11 @@ impl PluginHost for SolidCraftHost {
         {
             return Err(HostError::PermissionDenied { permission: format!("edit command {name} from read entry") });
         }
+        if self.session.plugin_state.listener_design.is_some()
+            && let Some(reason) = catalog_command(name).and_then(|command| command.read_refusal).and_then(|rule| rule(params))
+        {
+            return Err(HostError::PermissionDenied { permission: reason.into() });
+        }
         // A workspace hook may not reach files: only the input readers, which are confined to
         // read-only folders, and no other grouped command, whatever its declared effect.
         if self.session.plugin_state.workspace_hook
@@ -1603,7 +1665,9 @@ impl PluginHost for SolidCraftHost {
             "drawing.sheet.add" => self.drawing_steps.push(step(s.open_drawing.map(crate::doc::ids::encode), text(reply.get("sheet")))),
             "drawing.close" => self.drawing_steps.push(step(text(reply.get("closed")), None)),
             "plugin.run" => {
-                if let Some(inner) = reply.get("drawing_steps").cloned().and_then(|v| serde_json::from_value::<Vec<_>>(v).ok()) {
+                if let Some(inner) =
+                    reply.get("drawing_steps").cloned().and_then(|v| serde_json::from_value::<Vec<crate::schema::plugin::PluginDrawingStep>>(v).ok())
+                {
                     self.drawing_steps.extend(inner);
                 }
             }
@@ -1708,6 +1772,12 @@ impl PluginHost for SolidCraftHost {
         }
         panels::clear_data(self.transaction.as_mut(), panel)
     }
+    fn ui_point_at(&mut self, panel: &str, target: Option<&str>) -> craft_plugin::Result<()> {
+        if self.session.plugin_state.listener_design.is_some() {
+            return Err(HostError::PermissionDenied { permission: "ui.point-at from listener".into() });
+        }
+        panels::point_at(self.transaction.as_mut(), panel, target)
+    }
     fn ui_show_panel(&mut self, panel: &str, visible: bool) -> craft_plugin::Result<()> {
         if self.session.plugin_state.listener_design.is_some() {
             return Err(HostError::PermissionDenied { permission: "ui.show-panel from listener".into() });
@@ -1725,6 +1795,9 @@ impl PluginHost for SolidCraftHost {
     }
     fn granted_input_folders(&self) -> Vec<FileGrant> {
         self.input_folders.iter().filter_map(|grant| if let InputGrant::Folder(grant) = grant { Some(grant.clone()) } else { None }).collect()
+    }
+    fn granted_run_files(&self) -> Vec<FileGrant> {
+        self.input_folders.iter().filter_map(|grant| if let InputGrant::RunFile(grant) = grant { Some(grant.clone()) } else { None }).collect()
     }
     fn granted_input_files(&self) -> Vec<FileGrant> {
         self.input_folders.iter().filter_map(|grant| if let InputGrant::File(grant) = grant { Some(grant.clone()) } else { None }).collect()
@@ -1745,6 +1818,13 @@ impl PluginHost for SolidCraftHost {
             // ancestor must be in scope, as with `check_new`. A read needs the whole path to exist.
             let allowed = if write { scope.check_new(&path.to_string_lossy()) } else { scope.check(&path.to_string_lossy()) };
             return allowed.map_err(|e| HostError::PermissionDenied { permission: e.to_string() });
+        }
+        if self
+            .input_folders
+            .iter()
+            .any(|grant| matches!(grant, InputGrant::RunFile(file) if file.folder == path && if write { file.write } else { file.read }))
+        {
+            return Ok(());
         }
         grant_covers(&self.session.plugin_state.file_grants, path, write)
     }
@@ -1859,11 +1939,22 @@ pub fn describe_entry(s: &Session, id: &str) -> Result<Option<Value>> {
     tools::describe(s, id)
 }
 
+/// Programmatic guidance uses the same namespace checks as the plugin import.
+pub fn point_at_command(session: &mut Session, plugin: &str, panel: &str, target: Option<&str>) -> craft_plugin::Result<()> {
+    if session.plugin_state.ui_caller.as_deref().is_some_and(|caller| caller != plugin) {
+        return Err(HostError::PermissionDenied { permission: "ui.point_at belongs to another plugin".into() });
+    }
+    let previous = session.plugin_state.ui_caller.replace(plugin.into());
+    let result = panels::point_at(Some(session), panel, target);
+    session.plugin_state.ui_caller = previous;
+    result
+}
+
 /// Undo only the newest, authenticated entry's step, without searching older history.
 pub(crate) fn undo_own(session: &mut Session, plugin: &str) -> Result<Value> {
     if session.active_sketch.is_some()
         || session.active_sheet_sketch.is_some()
-        || session.undo.last().is_some_and(|step| step.part != session.open_drawing)
+        || session.undo.last().is_some_and(|step| step.part != session.history_part())
     {
         return Err(error("Close the current editor before undoing a plugin step."));
     }

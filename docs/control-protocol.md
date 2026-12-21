@@ -1889,9 +1889,12 @@ the close and keeps every remaining tab open, including tabs already saved succe
 With `ui.prefs {"save_prompt_one_at_a_time":true}`, the previous individual prompts
 are used instead (default: false). One unsaved target always uses the original prompt.
 
-Theme pointer extension (2026-12-11): `solidcraft-theme/1` accepts the optional
-`pointer`, `agent_pointer`, and feature-gated `cat` blocks documented in
-[Plugin themes](plugin-themes.md#pointers-and-companion-first-read-by-the-2026-12-11-theme-pointer-release).
-Earlier readers ignore these top-level fields. `pointer_system` forces the native
-pointer; `theme_include_pointer_cat` opts the current-theme export into sharing
-pointer and companion settings. Both preferences default to false.
+Command catalogue entries (`engine.commands`, `solidcraft-cli commands`, and MCP
+`list_commands` with `compact: false`) include `ribbon`, a list of default built-in
+placements `{tab, group, label, in_menu}`. Names are English captions; `in_menu`
+marks a group menu entry rather than a promoted button. For example, `sketch.create`
+includes Model › Sketch › New Sketch, and `parameters.change` includes Configure.
+An empty list means the command has no ribbon placement. These defaults precede
+user customisation and responsive overflow. The existing `label`, `tab`, and
+`panel` fields retain the command's own label and legacy categories; they do not
+describe ribbon placement. MCP field projections can omit `ribbon`.

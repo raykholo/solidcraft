@@ -1889,6 +1889,8 @@ fn timeline_strip(app: &mut SolveApp, ui: &mut egui::Ui, floating: bool, x: f32)
     if floating {
         // A plugin's view overlay is told of the floating bar and may draw on its frame.
         solidcraft_ui_kit::overlay_edges::record(ui.ctx(), ui.layer_id(), r, solidcraft_ui_kit::overlay_edges::kinds::BAR);
+    if let Some(response) = &out.marker {
+        crate::plugin_point_at::response(app, ui, "timeline-marker", response);
     }
     crate::semantic_content::set_timeline_feature_hover(app, out.hovered);
     // The design's position of a slot; at the marker's, on the side of the marker the pointer is

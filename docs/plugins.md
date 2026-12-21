@@ -194,8 +194,18 @@ The example face name must be replaced with one from the inspected body.
 The reply is `{body, results}`, with one result per point in input order:
 `{"class":"inside"}`, `{"class":"outside"}`, or
 `{"class":"on","face":"…","normal":[nx,ny,nz]}`. Classification uses exact trimmed
-geometry at the body's modelling tolerance. Holes and cavities are outside material;
-a hole wall's unit normal points into the hole and a boss wall's points away from
+geometry. The query assigns the body's modelling tolerance to each point. In the
+interior of a face, the gap can be as large as that tolerance plus the face's own
+tolerance. For example, when both are 0.00001 mm, a point 0.00002 mm from a flat
+face on either side still counts as `on`.
+
+At a vertex the test adds the body and vertex tolerances and checks each axis
+separately. A point 0.000012 mm beyond a box corner on each axis can therefore
+count as `on` even though its distance from the corner is about 0.0000208 mm.
+The reported face supplies the normal for that vertex hit.
+
+Holes and cavities are outside material.
+A hole wall's unit normal points into the hole and a boss wall's points away from
 its axis. Face names use the persistent naming system shared with `model.faces`.
 At an edge or vertex, `face` selects which incident face supplies the normal;
 otherwise the first containing face in `model.faces` order is used. Every `on`
@@ -233,6 +243,13 @@ exactly one plugin `.zip` among the release's files, in a stable, versioned rele
 repository's own release downloads. Missing or ambiguous packages are refused; source archives are not installed.
 GitHub lists a SHA256 digest for each file and the download must match it, as for plugin updates.
 One confirmation screen shows its name, version, summary, requested permissions and entry placements.
+Object entries in `runtime.entries` may include optional `title` (1..80 characters) and
+`description` (at most 240 characters). Both are trimmed plain text; control characters are
+refused. Plugins supply their own translated text, as with other labels. The install review
+shows the title and description, falling back to the entry id when no title is supplied.
+**Details** reveals the ids. Legacy string entries and object entries without these fields
+keep their existing behaviour. These metadata fields add no runtime capability or permissions.
+
 Each command group explains its access in plain words: files, designs, application settings or other plugins.
 Use **Browse…** to choose each requested folder, or type or paste its absolute local path.
 Each folder shows its requested read/write access. When updating an installed plugin, a stored folder
@@ -252,6 +269,21 @@ manifest and component. Other plugins keep the user's default limits.
 Fuel approval has a hard host ceiling of **10,000,000,000,000** (`craft_plugin::MAX_APPROVED_FUEL`).
 A request above it is refused at install with `OverCeiling`, naming the request and the hard ceiling,
 even when Max plugin fuel is higher.
+
+After installation, the plugin's card in **Preferences > Plugins** lists its requested
+folder names and access. Type a folder path and choose **Apply folder**, use **Browse…**,
+or choose **Remove folder** to take back that folder's grant. The same directory and
+manifest permission checks apply as at installation. Other approvals remain unchanged.
+
+Programs replace the complete approval set without reinstalling through `plugin.approve`:
+
+```json
+{"path":"/plugins/gears","approval":"REVIEWED_PACKAGE_HASH","approve":{"folders":[{"name":"project","path":"/parts","read":true,"write":false}]}}
+```
+
+The path must name the installed package. Include other approvals to keep them;
+an empty `approve` object removes all approvals. A stale hash, an unrequested name,
+or excessive access refuses the change. No code runs, and no dialog opens.
 
 Programs use the same `plugin.install` command without opening dialogs:
 
@@ -1625,6 +1657,12 @@ it. See [plugin panels](plugin-panels.md).
 
 ## Docked panels
 
+Panel presses wait for a feature that is finishing to commit before the entry takes its design
+snapshot, including while Home or a clean view hides the feature dialog. The entry runs once
+against that finished design. Finishing the feature or the panel action preserves Home or the
+clean view if it is shown. A later change while the entry runs
+still refuses its result rather than applying it against a stale snapshot.
+
 Add `"ui@0.1"` alongside `"commands@0.2"`, declare `runtime.ui`, and target `panel-plugin` in
 `crates/craft-plugin/wit/plugin.wit`. The `panel-plugin` world includes `command-plugin`, bringing
 `storage`, `forms` and `design-state` to panel plugins. Plugins that also provide a dialog field hook
@@ -1775,26 +1813,6 @@ Rust plugins can build the tree with the generated `panel!` macro in
 [crates/ui-kit/plugin-ui/solidcraft_ui.rs](../crates/ui-kit/plugin-ui/solidcraft_ui.rs). Up to 512 nodes and
 16 levels.
 
-Compiled components can declare the same tree with `ui-controls@0.1`, alongside `ui@0.1` and
-`commands@0.2`. Target `panel-plugin-v3` in `craft:plugin@0.2.0`: import `ui-v3` and export
-`ui-provider-v3`. Set `runtime.ui.ui_version` to 2. The older `ui` and `ui-v2` interfaces remain
-unchanged. The install confirmation lists the new capability, and an older host refuses it with
-the existing update message before running code.
-
-WIT represents `widget.controls` as a `control-tree`: a root index and a list of `control-node`
-records. Each node has `control`, `id`, `props`, and child indexes. A prop has a name and one of
-`flag(bool)`, `number(f64)`, `text(string)`, or `bind(string)`. Prop names use the JSON spelling,
-such as `on_press`. The host converts this flat tree to the JSON form and applies the same shape,
-id, depth, size, text, binding, and entry checks. The component's initial `describe` must still
-match the approved manifest.
-
-During an entry, `ui-v3.set-controls(panel, tree)` replaces the tree in that panel's sole
-`controls` widget. It cannot turn an older widget layout into a controls panel, change another
-plugin's panels, or name undeclared entries. The host validates the replacement before retaining
-it. Tree and data changes share the entry's transaction: a failed entry leaves both as they were.
-Subsequent events resolve their node ids and entries against the current tree. Send `set-data`
-with bound values as usual; replacing the tree does not clear its data.
-
 #### File controls and read access to one file
 
 With `"ui_version": 3`, a `file` control is a file's path in a labelled row. On a desktop host its
@@ -1820,6 +1838,26 @@ Scripts, the CLI and MCP have no file dialog and so give no consent: there, the 
 when it lies in a folder that already has read approval. Without `grant`, the control only sends
 the path. A string property with `"format": "file"` in an entry's input schema stays a plain text
 field and grants nothing.
+
+Compiled components can declare the same tree with `ui-controls@0.1`, alongside `ui@0.1` and
+`commands@0.2`. Target `panel-plugin-v3` in `craft:plugin@0.2.0`: import `ui-v3` and export
+`ui-provider-v3`. Set `runtime.ui.ui_version` to 2. The older `ui` and `ui-v2` interfaces remain
+unchanged. The install confirmation lists the new capability, and an older host refuses it with
+the existing update message before running code.
+
+WIT represents `widget.controls` as a `control-tree`: a root index and a list of `control-node`
+records. Each node has `control`, `id`, `props`, and child indexes. A prop has a name and one of
+`flag(bool)`, `number(f64)`, `text(string)`, or `bind(string)`. Prop names use the JSON spelling,
+such as `on_press`. The host converts this flat tree to the JSON form and applies the same shape,
+id, depth, size, text, binding, and entry checks. The component's initial `describe` must still
+match the approved manifest.
+
+During an entry, `ui-v3.set-controls(panel, tree)` replaces the tree in that panel's sole
+`controls` widget. It cannot turn an older widget layout into a controls panel, change another
+plugin's panels, or name undeclared entries. The host validates the replacement before retaining
+it. Tree and data changes share the entry's transaction: a failed entry leaves both as they were.
+Subsequent events resolve their node ids and entries against the current tree. Send `set-data`
+with bound values as usual; replacing the tree does not clear its data.
 
 ## Live screens on a face
 
@@ -2408,6 +2446,72 @@ TypeScript bindings with `jco types`) to call it. Host bindings are generated by
 Wasmtime from that same WIT during the build; sample guests need rebuilding only
 when they choose to use the new function.
 
+## Recovering from a missing folder grant
+
+A plugin may require `folder-errors@0.1` to handle a missing named folder grant.
+For a declared folder with no matching user approval, `files.read-file` and
+`files.write-file` return the existing typed `permission-denied` error. The guest
+can catch it and complete successfully, for example by showing an explanation.
+This works with both frozen 0.1 and current 0.2 command interfaces; no WIT
+signature changes are needed. It does not grant access or open a dialog.
+
+Without this additive capability, a missing folder grant still fails the
+transaction even if the guest catches the error. Undeclared names, hostile paths,
+and access beyond an existing grant remain fatal with either policy. An older
+host refuses the required capability through its existing unsupported-capability
+message. Installation shows the requested capability before approval.
+
+## Open or save one file for an entry run
+
+Require `file-dialogs@0.1` and annotate a top-level entry input property with
+`x-solidcraft-file-dialog`. For example, an entry that saves a report declares:
+
+```json
+{"type":"object","properties":{"report":{"type":"object","title":"Report","x-solidcraft-file-dialog":"save"}},"required":["report"]}
+```
+
+Use `"open"` to read an existing file or `"save"` to write one selected file.
+The host's entry form offers a file chooser. The entry receives
+`{"status":"selected","path":"/absolute/report.txt"}` for that field, or
+`{"status":"cancelled"}` when the chooser is cancelled. The plugin can handle
+cancellation without attempting a file operation.
+
+Read with `files.read-file("report", "")` or write with
+`files.write-file("report", "", bytes)`. Only the selected file is accessible;
+paths naming siblings or children are refused. Open grants read access, and save
+grants write access. Writes follow the existing transaction staging and publication
+rules. The grant is bound to this package, entry, and invocation, and is never saved.
+The existing panel `file` control and its read grant are unchanged.
+
+Programs and MCP pass the same result object with a path they are already allowed
+to use. They never open a chooser or manufacture UI consent. Without an applicable
+approval, the host refuses access plainly. A required capability is listed at
+installation, and hosts lacking it refuse it through the existing capability message.
+
+### Folders requested when first needed
+
+A plugin requiring `deferred-folders@0.1` can mark a named file permission
+`"optional": true`, for example:
+
+```json
+{"name":"exports","write":true,"optional":true}
+```
+
+The install confirmation shows the capability and lists this folder as asked when
+first needed. Installation proceeds without choosing it. Permissions without
+`optional`, or with `optional: false`, keep the existing install review.
+
+When a panel button or a menu or ribbon entry first tries to use an unapproved
+optional folder, the window asks for a folder through its asynchronous folder
+picker. Approval is checked and stored through the same command as the folder
+editor in Preferences, then that run is retried once. Cancellation leaves the
+missing-grant permission error; a retry cannot open another picker. Failed runs
+roll back before a retry, including staged file writes.
+
+Scripts, MCP, control-channel calls, listeners, and timers never ask for folders.
+They receive the typed permission-denied error. A folder can also be approved,
+changed, or removed on the plugin card before running an entry.
+
 ### Featured plugins
 
 Preferences > Plugins can offer a short featured list. Selecting a plugin fetches its
@@ -2431,8 +2535,45 @@ contains `clock`, approved `command_groups`, `folders` (only `name`, `read`, and
 `write`), and supported requested `capabilities`, including optional capabilities.
 It never returns folder paths or another plugin's approvals. Outside a plugin run,
 `grants` is null. Each run reads the current approvals, including folders approved
-since installation.
+since installation. The result says what the user approved, not what this run may
+do: a read entry or workspace hook still sees `write: true` for a folder approved
+for writing, although that run cannot write.
 
 Wasm plugins declaring `host@0.1` may import `craft:host/grants@0.1.0` and call
 `get` for the same JSON object. Hosts without that interface refuse the import;
 existing plugins need no changes. The install review already lists `host@0.1`.
+
+Panel entries and static panel descriptions can use the same capability-gated
+Wasm grants import. Describing panels still grants no command, file, or clock
+access. Design listeners report their approved command groups even though their
+execution cannot use those groups. Dialog hooks, importers, and exporters read
+their own package's approvals, including when another plugin starts the call.
+
+Namespace command approvals store the exact commands reviewed at installation. The
+128-entry limit applies to requests written in the manifest, so an approved
+namespace may expand to more than 128 registered commands and still run. Plugin
+tests use the same expanded approval snapshot. Update reviews compare effective
+command sets, including when a package switches between exact names and namespaces.
+
+### Reading drawings from a plugin
+
+`drawing.list` and `drawing.inspect` are read commands and need no edit grant.
+When no drawing is open, `drawing.inspect` succeeds with `{"open": false}`, so a
+plugin can continue with the model. When a drawing is open, it returns the existing
+full drawing inspection, without an `open` field.
+
+`inspect.interference` is available to read entries when `exclude_pairs` is absent
+or an empty list. Other values are refused: “exclude_pairs records declared
+overlaps and needs an edit entry”. Edit entries retain the existing parameters;
+exclusions with a reason record intended overlaps for later session checks.
+The interference cache is derived session memo state, not saved design state.
+
+Exporters use an explicit list of design-only read commands. `drawing.list` reads
+design metadata and is allowed. `drawing.inspect` is refused because resolving
+fonts can read installed font files and reveal font availability and fallback names.
+
+Command discovery exposes each built-in command's default `ribbon` placements through
+`engine.commands` (see [the control protocol](control-protocol.md)). Use these
+placements to describe where a command lives; its legacy `panel` category and
+command label can differ from the ribbon's group and button caption. This is
+catalogue metadata and requires no new plugin capability or manifest field.
