@@ -59,8 +59,9 @@ export async function prepare(bytes, memory, meter) {
   for (const [name, range] of output.inputFiles || []) files.set(name, bytes.slice(range.offset, range.offset + range.length));
   const allowed = new Set(['types','commands','log','control','clock','files','ui','ui-v2','ui-v3','design-state','user-storage']);
   for (const name of output.imports) {
-    const match = /^craft:plugin\/([^@]+)@0\.2\.0$/.exec(name);
-    if (name !== 'craft:host/grants@0.1.0' && (!match || !allowed.has(match[1]))) throw new Error(`unsupported component import: ${name}`);
+    // jco lists an import by its interface name, with or without the package version.
+    const match = /^craft:plugin\/([^@]+)(?:@0\.2\.0)?$/.exec(name);
+    if (!/^craft:host\/grants(?:@0\.1\.0)?$/.test(name) && (!match || !allowed.has(match[1]))) throw new Error(`unsupported component import: ${name}`);
   }
   const modules = new Map();
   for (const [name, content] of files) if (name.endsWith('.wasm')) modules.set(name, await WebAssembly.compile(meter(limitMemory(content, memory))));
@@ -140,8 +141,9 @@ export function check_imports(bytes, memory, capabilities) {
   if (!prepared) throw new Error('component must be prepared asynchronously before execution');
   const granted = JSON.parse(capabilities);
   for (const name of prepared.imports) {
-    const required = name === 'craft:host/grants@0.1.0' ? 'host@0.1'
-      : name === 'craft:plugin/ui-v3@0.2.0' ? 'ui-controls@0.1'
+    const base = name.replace(/@[0-9.]+$/, '');
+    const required = base === 'craft:host/grants' ? 'host@0.1'
+      : base === 'craft:plugin/ui-v3' ? 'ui-controls@0.1'
       : /^craft:plugin\/ui(?:-v2)?@/.test(name) ? 'ui@0.1' : undefined;
     if (required && !(required === 'ui@0.1' ? granted.some(cap => /^ui@0\.[1-4]$/.test(cap)) : granted.includes(required))) throw { payload: { tag: 'permission-denied', val: required } };
   }
