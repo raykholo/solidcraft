@@ -1,0 +1,6 @@
+solidcraft-ui-egui package_panel_picture_above_layout_limit_loads_and_missing_picture_shows_alt
+solidcraft-ui-egui panel_artwork_reloads_clear_stale_images_and_readiness_repaints
+solidcraft-ui-egui declared_plugin_panel_uses_the_shared_host_and_renders_in_both_themes
+solidcraft-ui-egui plugin_images
+craft-plugin panel
+solidcraft-ui-kit plugin_ui
