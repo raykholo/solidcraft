@@ -251,3 +251,21 @@ For example, a column's children can include:
 ```
 
 This vocabulary addition builds on the version 3 file control in PR #25116.
+
+## Reading the view
+
+`view.camera {}` is a read command available to MCP and plugin entries. It returns
+`camera` (the complete existing camera state), `eye`, `target`, and `up` as world-space
+three-number arrays, and `projection` (`orthographic` or `perspective`). The camera
+contains distance, field of view in radians, yaw, pitch, roll, the world up axis,
+and any design view frame. In a headless session without a camera, it reports the home view.
+
+A panel can request `view@0.1` and declare
+`"listeners": [{"entry": "refresh", "on": ["view.changed"]}]` in `runtime`.
+The capability appears in installation review. Older hosts refuse it through the
+usual unsupported-capability message. The listener entry must have `effect: "read"`;
+it can query `view.camera` and update its own panel data, but cannot edit or write files.
+View changes settle for 100 ms before delivery. Only open panels or workspaces
+receive these events. One worker runs at a time, with changes during that call
+folded into one pending notification. A listener failure stays in its own diagnostics
+and never cancels camera navigation. Existing design listeners keep their subscriptions.
