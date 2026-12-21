@@ -37,7 +37,7 @@ pub fn configure_process_plugins(plugins: Option<PathBuf>, keep_grants: bool) ->
 /// cache folder ([`crate::recovery::cache_dir`]), so a large importer compiles once per version
 /// rather than at the first file of every session. Call it once at startup, before any plugin runs.
 pub fn configure_compile_cache() {
-    #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
     craft_plugin_wasm::set_compile_cache_dir(crate::recovery::cache_dir().map(|dir| dir.join("plugin-compile")));
 }
 pub fn configure_process_host_limits(limits: HostLimits) -> Result<()> {
@@ -199,7 +199,7 @@ impl AppState {
     /// A fresh host session for one of `caller`'s plugin calls (an importer's, on its own thread)
     /// reads the caller's time-limit clock. The app's clock always runs, so this does nothing there.
     /// Built only where the importers that call it are.
-    #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
     pub(crate) fn follow_time_limit_clock(&mut self, caller: &AppState) {
         #[cfg(any(test, feature = "test-support"))]
         {
@@ -261,7 +261,7 @@ impl AppState {
     /// The installed plugins' folder, if this platform has one.
     pub fn plugins_dir(&self) -> Option<PathBuf> {
         if cfg!(target_arch = "wasm32") {
-            return None;
+            return Some(PathBuf::from("/plugins"));
         }
         self.plugins_dir.clone().or_else(|| crate::recovery::data_dir().map(|p| p.join("plugins")))
     }
@@ -577,6 +577,7 @@ fn catalog_command(id: &str) -> Option<&'static crate::CommandSpec> {
     crate::command_specs().into_iter().find(|c| c.id == id && c.planned.is_none())
 }
 
+#[derive(Clone)]
 pub struct Package {
     /// Limits explicitly present in the manifest, before defaults are applied.
     pub requested_limits: Option<Value>,
@@ -587,6 +588,9 @@ pub struct Package {
 
 /// Reads through the caller's existing file scope; no permissions are added here.
 pub fn read_package(path: &str) -> Result<Package> {
+    if let Some(package) = bundled::read(path) {
+        return Ok(package);
+    }
     let dir = Path::new(path);
     let folder = dir.file_name().and_then(|s| s.to_str()).ok_or_else(|| error("package needs an id folder"))?;
     let manifest_path = dir.join("plugin.json");
@@ -710,7 +714,7 @@ pub(super) fn package_hash(manifest: &[u8], component: &[u8]) -> String {
 
 /// Who a plugin's storage reads and writes are for during its run: the plugin itself, when it has
 /// the storage capability and says which data format it writes.
-#[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
 fn storage_caller(manifest: &Manifest, rt: &RuntimeManifest) -> Option<storage::StorageCaller> {
     rt.data_format.filter(|_| manifest.granted_capabilities().iter().any(|c| c.starts_with("storage@"))).map(|data_format| storage::StorageCaller {
         id: manifest.id.clone(),
@@ -759,7 +763,7 @@ fn update_dialog_with_schema(
     if !declared.dialog_hook {
         return dialog::apply(schema, &baseline, protected, None, complete).map_err(Into::into);
     }
-    #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
     let (messages, result) = {
         // The hook reads the plugin's own data the way its entry does: `storage.get {}` is its own
         // (#22038). It runs as a read entry, so a write is still refused.
@@ -793,7 +797,7 @@ fn update_dialog_with_schema(
         );
         (host.messages, result)
     };
-    #[cfg(not(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    #[cfg(not(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32"))))]
     let (messages, result): (Vec<_>, craft_plugin::Result<String>) =
         (Vec::new(), Err(HostError::Trap { reason: "plugin execution requires a native build with plugins".into() }));
     match result {
@@ -998,7 +1002,7 @@ fn run_package(
     };
     let params = prepared.as_ref().unwrap_or(params);
     let input_folders = folders::for_entry(session, &package, entry, params, consent.as_ref())?;
-    #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
     {
         // What this call may reach: the groups both the manifest asks for and the user granted,
         // and for `file` commands the granted folders the manifest may both read and write.
@@ -1063,13 +1067,14 @@ fn run_package(
             usage: host.usage,
         })
     }
-    #[cfg(not(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    #[cfg(not(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32"))))]
     {
         let _ = (params, input_folders, ui_event, read_only);
         Err(error("plugin execution requires an x86-64 or AArch64 native build with the plugins feature"))
     }
 }
 
+pub mod bundled;
 pub mod check;
 mod events;
 mod export;
@@ -1086,7 +1091,6 @@ mod import;
 pub mod import_consent;
 pub mod install;
 pub mod messages;
-#[cfg(not(target_arch = "wasm32"))]
 mod package;
 mod panels;
 pub use panels::{PanelPackage, PanelSnapshot, check_retained_data, sync_panels};
@@ -1094,7 +1098,8 @@ pub mod run_failures;
 pub mod storage;
 pub mod user_storage;
 #[cfg(not(target_arch = "wasm32"))]
-pub use package::{remove, store_grants, validate_grants};
+pub use package::remove;
+pub use package::{store_grants, validate_grants};
 
 pub use export::{describe as describe_exporters, export_file, exporter_for, exporters};
 pub use import::{

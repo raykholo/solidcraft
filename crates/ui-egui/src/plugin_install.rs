@@ -1,5 +1,5 @@
 //! Install plugin…: pick a plugin `.zip`, review what it asks for, and install it with
-//! `plugin.install`. Desktop only; Preferences › Plugins and menus call [`start`]. The command itself never asks anything:
+//! `plugin.install`. Preferences › Plugins and menus call [`start`]. The command itself never asks anything:
 //! this question is the menu's.
 
 use serde_json::{Value, json};
@@ -32,9 +32,9 @@ pub(crate) struct Ask {
     pub(crate) source: Option<String>,
 }
 
-/// Whether this build installs plugins: the browser has no plugins folder.
+/// Whether this build offers package installation through its file picker.
 pub fn available() -> bool {
-    !cfg!(target_arch = "wasm32")
+    true
 }
 
 /// Whether this build installs plugins from an address: from a URL, a Workshop link or a plugin's
@@ -42,7 +42,7 @@ pub fn available() -> bool {
 /// Review guideline 2.5.2 bars downloading code that adds features; there plugins install from a
 /// `.zip` the user picks only. `plugin.install` refuses a `url` there too.
 pub fn from_addresses() -> bool {
-    solidcraft_engine::plugin::install::NETWORK_INSTALLS
+    !cfg!(target_arch = "wasm32") && solidcraft_engine::plugin::install::NETWORK_INSTALLS
 }
 
 /// Install plugin…: the file dialog for a `.zip`, then the question.
@@ -516,6 +516,11 @@ pub(crate) fn install_now(app: &mut SolveApp, ask: &Ask) {
 }
 
 pub(crate) fn installed(app: &mut SolveApp, plugin: &Value) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(id) = plugin.get("id").and_then(Value::as_str) {
+        app.preferences.disabled_plugins.remove(id);
+        app.session.disabled_plugins.remove(id);
+    }
     let shown = std::format!("{} {}", text(plugin, "name"), text(plugin, "version"));
     app.set_status(tr!("plugin_install.done", plugin = &shown), false);
 }

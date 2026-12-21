@@ -202,7 +202,6 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
     let folder = dir.join(&manifest.id);
     s.plugin_state.refresh_stored();
     // Validate a prospective state before publishing any files. Omitted approval resets grants.
-    #[cfg(not(target_arch = "wasm32"))]
     let mut approved_state = {
         let mut scratch = s.scratch();
         plugin::store_grants(&mut scratch, &plugin, p.approve.map(Into::into).unwrap_or_default())?;
@@ -224,6 +223,13 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
             std::mem::swap(&mut s.plugin_state.grants, &mut approved_state.grants);
             // Installed: a later session finds the approvals bound to this exact package.
             s.plugin_state.persist_stored().map_err(|e| crate::EngineError::Other(format!("“{}” is installed, but {e}", manifest.name)))?;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            plugin::install::install_locked(&plugin, &dir, p.replace).map_err(failed)?;
+            std::mem::swap(&mut s.plugin_state.grants, &mut approved_state.grants);
+            solidcraft_io::vfs::write(&format!("/plugin-archives/{}.zip", manifest.id), &zip)
+                .map_err(|error| bad("plugin.install", error.to_string()))?;
         }
         // Its entries resolve at once, as an inspected package's do.
         s.plugin_state.packages.insert(manifest.id.clone(), folder.to_string_lossy().into_owned());
@@ -595,8 +601,26 @@ fn remove(_s: &mut Session, p: &Value) -> Result<Value> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = p;
-        Err(bad("plugin.remove", "plugin management is desktop only"))
+        if !plugin::valid_id(&p.id) {
+            return Err(bad("plugin.remove", "invalid plugin id"));
+        }
+        let folder = format!("/plugins/{}", p.id);
+        solidcraft_io::vfs::check(&folder).map_err(|error| bad("plugin.remove", error.to_string()))?;
+        if p.remove_user_data {
+            let settings = _s.plugin_state.user_settings_dir().ok_or_else(|| bad("plugin.remove", "no user settings directory"))?;
+            solidcraft_io::vfs::check_new(&settings.join("plugin-user-data").join(format!("{}.json", p.id)).to_string_lossy())
+                .map_err(|error| bad("plugin.remove", error.to_string()))?;
+            plugin::user_storage::remove(&settings, &p.id)?;
+        }
+        for (path, _) in solidcraft_io::vfs::list(&format!("{folder}/")) {
+            solidcraft_io::vfs::remove(&path).map_err(|error| bad("plugin.remove", error.to_string()))?;
+        }
+        solidcraft_io::vfs::write(&format!("/plugin-archives/{}.zip", p.id), &[]).map_err(|error| bad("plugin.remove", error.to_string()))?;
+        _s.plugin_state.grants.remove(&p.id);
+        _s.plugin_state.packages.remove(&p.id);
+        _s.disabled_plugins.remove(&p.id);
+        serde_json::to_value(crate::schema::plugin::RemoveResult { id: p.id, removed: true, param_warnings: vec![] })
+            .map_err(|error| bad("plugin.remove", error.to_string()))
     }
 }
 

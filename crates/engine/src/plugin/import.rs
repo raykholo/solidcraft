@@ -31,6 +31,9 @@ pub type Importer = FormatSlot;
 
 /// Reads `plugin.json` and its layout files from a package folder, through the caller's file scope.
 pub(super) fn read_manifest(folder: &str) -> Result<Manifest> {
+    if let Some(package) = super::bundled::read(folder) {
+        return Ok(package.manifest);
+    }
     let dir = Path::new(folder);
     let id = dir.file_name().and_then(|s| s.to_str()).ok_or_else(|| error("package needs an id folder"))?;
     let bytes = solidcraft_io::vfs::read(&dir.join("plugin.json").to_string_lossy(), MAX_MANIFEST_BYTES).map_err(|e| error(e.to_string()))?;
@@ -49,6 +52,14 @@ pub(super) fn package_folders(session: &Session) -> BTreeMap<String, String> {
             let name = entry.file_name().to_string_lossy().into_owned();
             if valid_id(&name) && entry.file_type().is_ok_and(|t| t.is_dir()) {
                 folders.entry(name).or_insert_with(|| entry.path().to_string_lossy().into_owned());
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(root) = session.plugin_state.plugins_dir() {
+        for path in solidcraft_io::vfs::dirs_in(&root.to_string_lossy(), 1024).unwrap_or_default() {
+            if let Some(id) = Path::new(&path).file_name().and_then(|name| name.to_str()).filter(|id| valid_id(id)) {
+                folders.entry(id.into()).or_insert(path);
             }
         }
     }

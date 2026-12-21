@@ -1,6 +1,8 @@
 use std::{env, error::Error, fs, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn Error>> {
+    learn_test_fixture()?;
+    browser_test_assets()?;
     let wit = "../craft-plugin/wit/plugin.wit";
     println!("cargo:rerun-if-changed={wit}");
     let source = fs::read_to_string(wit)?;
@@ -165,5 +167,59 @@ fn main() -> Result<(), Box<dyn Error>> {
          }}\n"
     );
     fs::write(PathBuf::from(env::var("OUT_DIR")?).join("dialog_0_1.rs"), dialog)?;
+    Ok(())
+}
+
+// Private test packages are opt-in build inputs, never repository assets. A configured but
+// incomplete package is a build error so a requested integration test cannot silently disappear.
+fn learn_test_fixture() -> Result<(), Box<dyn Error>> {
+    println!("cargo:rustc-check-cfg=cfg(craft_plugin_learn_test)");
+    println!("cargo:rerun-if-env-changed=CRAFT_PLUGIN_LEARN_TEST_DIR");
+    let Some(directory) = env::var_os("CRAFT_PLUGIN_LEARN_TEST_DIR") else { return Ok(()) };
+    let directory = PathBuf::from(directory);
+    if directory.as_os_str().is_empty() {
+        return Err("CRAFT_PLUGIN_LEARN_TEST_DIR must name a package folder".into());
+    }
+    let manifest = directory.join("plugin.json");
+    let component = directory.join("learn.wasm");
+    println!("cargo:rerun-if-changed={}", manifest.display());
+    println!("cargo:rerun-if-changed={}", component.display());
+    let manifest = fs::read_to_string(manifest)?;
+    let component = fs::read(component)?;
+    if !component.starts_with(b"\0asm\x0d\0\x01\0") {
+        return Err("Learn test fixture must be a WebAssembly component".into());
+    }
+    let output = PathBuf::from(env::var("OUT_DIR")?);
+    fs::write(output.join("learn-test-plugin.json"), manifest)?;
+    fs::write(output.join("learn-test.wasm"), component)?;
+    fs::write(
+        output.join("learn_fixture.rs"),
+        r#"
+const LEARN_MANIFEST: &str = include_str!(concat!(env!("OUT_DIR"), "/learn-test-plugin.json"));
+const LEARN_COMPONENT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/learn-test.wasm"));
+"#,
+    )?;
+    println!("cargo:rustc-cfg=craft_plugin_learn_test");
+    Ok(())
+}
+
+fn browser_test_assets() -> Result<(), Box<dyn Error>> {
+    println!("cargo:rustc-check-cfg=cfg(craft_plugin_browser_test_assets)");
+    println!("cargo:rerun-if-env-changed=CRAFT_PLUGIN_BROWSER_TEST_ASSETS");
+    let Some(directory) = env::var_os("CRAFT_PLUGIN_BROWSER_TEST_ASSETS") else { return Ok(()) };
+    let directory = fs::canonicalize(directory)?;
+    let mut source = String::from("fn configure_test_assets() { let tools = js_sys::Array::new();\n");
+    for suffix in ["", "2", "3", "4"] {
+        let path = directory.join(format!("js-component-bindgen-component.core{suffix}.wasm"));
+        fs::metadata(&path)?;
+        println!("cargo:rerun-if-changed={}", path.display());
+        source.push_str(&format!("tools.push(&js_sys::Uint8Array::from(include_bytes!({:?}).as_slice()));\n", path));
+    }
+    let path = directory.join("js-component-bindgen-component-instantiation.js");
+    fs::metadata(&path)?;
+    println!("cargo:rerun-if-changed={}", path.display());
+    source.push_str(&format!("configure_test_tool(tools, include_str!({path:?})); }}\n"));
+    fs::write(PathBuf::from(env::var("OUT_DIR")?).join("browser_test_assets.rs"), source)?;
+    println!("cargo:rustc-cfg=craft_plugin_browser_test_assets");
     Ok(())
 }

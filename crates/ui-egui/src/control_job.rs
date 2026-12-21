@@ -778,6 +778,7 @@ fn label_for(language: &str, command: &str) -> String {
 
 /// Run `f` on a worker thread (with the request's folder scope, stopping early once `progress`
 /// is cancelled), answering on the returned channel. `None` without threads (the web).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn spawn<T: Send + 'static>(
     scope: Option<solidcraft_engine::io::vfs::PathScope>,
     progress: Arc<Progress>,
@@ -792,6 +793,20 @@ pub(crate) fn spawn<T: Send + 'static>(
         })
         .ok()?;
     Some(rx)
+}
+
+/// Browser guest execution remains synchronous after asynchronous installation preparation.
+/// Keep the ordinary result channel so transaction adoption follows the desktop path.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn spawn<T: Send + 'static>(
+    scope: Option<solidcraft_engine::io::vfs::PathScope>,
+    progress: Arc<Progress>,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<Receiver<T>> {
+    let (send, done) = std::sync::mpsc::channel();
+    let result = solidcraft_engine::io::vfs::scoped(scope, || solidcraft_engine::doc::progress::watch(progress, f));
+    let _ = send.send(result);
+    Some(done)
 }
 
 /// How far a request evaluating ahead has got: the step running (from 1) of how many, and
@@ -1689,8 +1704,7 @@ impl SolveApp {
             JobTarget::App => self.control_answering.len(),
             JobTarget::Chat => self.chat_jobs.answering.len(),
         };
-        if cfg!(not(target_arch = "wasm32"))
-            && matches!(req.method.as_str(), "engine.execute" | "command")
+        if matches!(req.method.as_str(), "engine.execute" | "command")
             && let Some((command, params)) = executed(&req.params)
             && command.eq_ignore_ascii_case("plugin.run")
         {
@@ -3040,7 +3054,7 @@ pub(crate) fn background_checks_hold(
 pub(crate) fn answered_on_a_copy_now(session: &solidcraft_engine::Session, answering: usize, req: &ControlRequest, agent_off_thread: bool) -> bool {
     // A plugin's own command (`acme.gear`) is a plugin run too: the queue makes it one
     // (`plugins::normalize_request`) only once it takes the request.
-    let plugin_run = cfg!(not(target_arch = "wasm32")) && matches!(req.method.as_str(), "engine.execute" | "command") && {
+    let plugin_run = matches!(req.method.as_str(), "engine.execute" | "command") && {
         let mut params = req.params.clone();
         crate::plugins::normalize_request(session, &req.method, &mut params).is_ok()
             && executed(&params).is_some_and(|(command, _)| command.eq_ignore_ascii_case("plugin.run"))
@@ -3060,8 +3074,7 @@ fn offload_background_chat_control(
     #[cfg(test)] apply_gate: &Option<Arc<std::sync::Mutex<Receiver<()>>>>,
 ) -> Option<ControlRequest> {
     crate::plugins::apply_policy(&mut slot.session, bg.preferences);
-    if cfg!(not(target_arch = "wasm32"))
-        && matches!(req.method.as_str(), "engine.execute" | "command")
+    if matches!(req.method.as_str(), "engine.execute" | "command")
         && let Some((command, params)) = executed(&req.params)
         && command.eq_ignore_ascii_case("plugin.run")
     {

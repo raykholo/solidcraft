@@ -168,7 +168,6 @@ pub(crate) fn invalidate(app: &mut SolveApp) {
     app.plugin_menu.loaded = false;
 }
 
-#[cfg(any(test, not(target_arch = "wasm32")))]
 fn discovered(app: &mut SolveApp, inventory: Inventory) {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -191,7 +190,11 @@ fn discovered(app: &mut SolveApp, inventory: Inventory) {
 }
 pub(crate) fn refresh(app: &mut SolveApp) {
     #[cfg(target_arch = "wasm32")]
-    let _ = app;
+    if app.plugin_slots.scanned.is_none() {
+        let root = app.session.plugin_state.plugins_dir();
+        let (plugins, skipped) = plugins::inventory(root.as_deref(), app.session.plugin_state.packages.values());
+        discovered(app, Inventory { root, plugins, skipped });
+    }
     #[cfg(not(target_arch = "wasm32"))]
     {
         let root = app.session.plugin_state.plugins_dir();

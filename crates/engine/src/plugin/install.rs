@@ -5,7 +5,6 @@
 use super::Manifest;
 use craft_plugin::HostError;
 use solidcraft_io::safe_zip;
-#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
 /// The largest `.zip` read, and the most it may unpack to: room for an importer's component (up
@@ -406,4 +405,33 @@ pub fn install_locked(plugin: &Unpacked, plugins: &Path, replace: bool) -> Resul
         let _ = retry_while_held(|| std::fs::remove_dir_all(&old), held_for_a_moment, HELD_TRIES, HELD_PAUSE);
     }
     Ok(target)
+}
+
+/// Publish an already validated package to the browser's memory filesystem. The web host
+/// persists these writes to browser storage; no native filesystem is involved.
+#[cfg(target_arch = "wasm32")]
+pub fn install_locked(plugin: &Unpacked, plugins: &Path, replace: bool) -> Result<PathBuf, InstallError> {
+    let folder = plugins.join(&plugin.manifest.id);
+    let root = folder.to_string_lossy();
+    let existing = solidcraft_io::vfs::real_dir(&root).map_err(|error| InstallError::Io(error.to_string()))?;
+    if existing && !replace {
+        return Err(InstallError::AlreadyInstalled {
+            id: plugin.manifest.id.clone(),
+            name: plugin.manifest.name.clone(),
+            version: plugin.manifest.version.clone(),
+        });
+    }
+    // Every fallible validation happens before publication. Browser VFS writes only copy bytes.
+    for file in &plugin.files {
+        solidcraft_io::safe_zip::checked_path(&file.path).map_err(|reason| InstallError::Io(reason.into()))?;
+    }
+    if existing {
+        for (path, _) in solidcraft_io::vfs::list(&format!("{root}/")) {
+            solidcraft_io::vfs::remove(&path).map_err(|error| InstallError::Io(error.to_string()))?;
+        }
+    }
+    for file in &plugin.files {
+        solidcraft_io::vfs::write(&folder.join(&file.path).to_string_lossy(), &file.bytes).map_err(|error| InstallError::Io(error.to_string()))?;
+    }
+    Ok(folder)
 }

@@ -44,6 +44,18 @@ mod usage;
 #[cfg(target_arch = "wasm32")]
 mod wheel_samples;
 
+/// Host-selected package files included by the web build. Packages begin disabled and use the
+/// ordinary installation consent prompt when enabled.
+#[cfg(all(target_arch = "wasm32", feature = "plugins"))]
+struct BundledPlugin {
+    id: &'static str,
+    files: &'static [(&'static str, &'static [u8])],
+}
+#[cfg(all(target_arch = "wasm32", feature = "plugins"))]
+const BUNDLED_PLUGINS: &[BundledPlugin] = &[];
+#[cfg(all(target_arch = "wasm32", feature = "plugins"))]
+include!(concat!(env!("OUT_DIR"), "/bundled_plugins.rs"));
+
 /// Runs independently of the frame loop, which stops after a wasm panic.
 #[cfg(target_arch = "wasm32")]
 fn install_panic_card() {
@@ -768,6 +780,9 @@ mod web {
             if self.app.file_picker_busy() {
                 ctx.request_repaint();
                 return;
+            }
+            if self.files.plugins_changed.replace(false) {
+                self.app.refresh_plugin_inventory();
             }
             files::flush(&self.files);
             // A write to the computer's disk that failed: the design is not saved after all.
@@ -1932,6 +1947,12 @@ mod web {
                         let mut app = SolveApp::new(Session::default(), services)
                             .with_control(receiver)
                             .with_browser_form_check(form_check_worker.clone());
+                        #[cfg(feature = "plugins")]
+                        for package in crate::BUNDLED_PLUGINS.iter().chain(crate::BUILD_BUNDLED_PLUGINS.iter()) {
+                            if let Err(error) = app.register_bundled_plugin(package.id, package.files) {
+                                log::error!("bundled plugin {}: {error}", package.id);
+                            }
+                        }
                         app.embedded = launch.embed;
                         app.embed_editor = launch.editor;
                         // Listening before reading: settings another tab writes from now on are

@@ -221,12 +221,14 @@ fn check(m: Manifest, folder: &str) -> Result<Plugin, String> {
 
 /// What a listed package's approval hash was worked out from: its manifest's bytes and its
 /// component's size and modification time.
+#[cfg(not(target_arch = "wasm32"))]
 type ListedKey = (Vec<u8>, Option<(u64, std::time::SystemTime)>);
 
 /// A package's manifest and approval hash, as `read_package` gives them, for the listing only
 /// (Preferences, menus, ribbon slots). Hashing a large component stalls the thread that does it
 /// (#21228), so an unchanged manifest and component reuse the hash worked out before. Running a
 /// plugin never takes this path: it reads and hashes the package again (`read_package`).
+#[cfg(not(target_arch = "wasm32"))]
 fn read_package_listed(dir: &Path, folder: &str) -> Result<(solidcraft_engine::plugin::Manifest, String), String> {
     static LISTED: std::sync::Mutex<Option<std::collections::HashMap<std::path::PathBuf, (ListedKey, String)>>> = std::sync::Mutex::new(None);
     let key = || -> Option<(solidcraft_engine::plugin::Manifest, ListedKey)> {
@@ -260,6 +262,7 @@ fn read_package_listed(dir: &Path, folder: &str) -> Result<(solidcraft_engine::p
     Ok((package.manifest, package.approval))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
     let path = dir.join("plugin.json");
     let meta = std::fs::symlink_metadata(&path).map_err(|_| "no plugin.json".to_string())?;
@@ -270,11 +273,23 @@ fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
     plugin_of(parsed, approval, dir, folder, true)
 }
 
+#[cfg(target_arch = "wasm32")]
+fn read_plugin(dir: &Path, folder: &str) -> Result<(Plugin, bool), String> {
+    let package = solidcraft_engine::plugin::read_package(&dir.to_string_lossy()).map_err(|error| error.to_string())?;
+    plugin_of(package.manifest, package.approval, dir, folder, true)
+}
+
 /// A package built into the app, listed like an installed one but with no folder to read: its
-/// manifest comes from memory (`builtin_plugins`) and it has no component, images, or approval.
+/// manifest comes from memory (`builtin_plugins`). Executable packages retain their component hash.
 fn built_in_plugin(package: &crate::builtin_plugins::Package) -> Result<(Plugin, bool), String> {
     let dir = std::path::PathBuf::from(crate::builtin_plugins::folder(package.id));
-    plugin_of(crate::builtin_plugins::manifest(package.id)?, String::new(), &dir, package.id, false)
+    let parsed = crate::builtin_plugins::manifest(package.id)?;
+    let approval = if parsed.runtime.is_some() {
+        solidcraft_engine::plugin::read_package(&dir.to_string_lossy()).map_err(|e| e.to_string())?.approval
+    } else {
+        String::new()
+    };
+    plugin_of(parsed, approval, &dir, package.id, false)
 }
 
 /// A listed plugin from its checked manifest. `images`: whether its entries' pictures are read
@@ -389,6 +404,7 @@ pub(crate) fn panel_entries(ui: &solidcraft_engine::plugin::ui::Declarations) ->
 }
 
 /// The plugins in `dir`, and the folders that were not. A missing directory is an empty list.
+#[cfg(not(target_arch = "wasm32"))]
 fn scan_packages(dir: &Path) -> (Vec<(Plugin, bool)>, Vec<Skipped>) {
     let mut plugins = Vec::new();
     let mut skipped = Vec::new();
@@ -412,6 +428,21 @@ fn scan_packages(dir: &Path) -> (Vec<(Plugin, bool)>, Vec<Skipped>) {
         }
     }
     skipped.sort_by(|a, b| a.folder.cmp(&b.folder));
+    (plugins, skipped)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn scan_packages(dir: &Path) -> (Vec<(Plugin, bool)>, Vec<Skipped>) {
+    let mut plugins = Vec::new();
+    let mut skipped = Vec::new();
+    for path in solidcraft_engine::io::vfs::dirs_in(&dir.to_string_lossy(), 1024).unwrap_or_default() {
+        let path = Path::new(&path);
+        let Some(folder) = path.file_name().and_then(|name| name.to_str()) else { continue };
+        match read_plugin(path, folder) {
+            Ok(plugin) => plugins.push(plugin),
+            Err(reason) => skipped.push(Skipped { folder: folder.into(), reason }),
+        }
+    }
     (plugins, skipped)
 }
 
@@ -631,7 +662,6 @@ pub(crate) fn running_jobs() -> Vec<serde_json::Value> {
 }
 
 /// The archive or plugin a package command works on, short enough to repeat in a message.
-#[cfg(not(target_arch = "wasm32"))]
 fn job_subject(command: &str, params: &serde_json::Value) -> Option<String> {
     let name = if command == "plugin.remove" {
         params.get("id")?.as_str()?.to_owned()
@@ -664,7 +694,6 @@ impl Drop for PackageJob {
 }
 
 impl PackageJob {
-    #[cfg(not(target_arch = "wasm32"))]
     fn new(
         command: &'static str,
         subject: Option<String>,
@@ -744,8 +773,39 @@ fn spawn_package(
     }
     #[cfg(target_arch = "wasm32")]
     {
-        let _ = (command, params, scope, level, action);
-        Err(tr!(app, "ui.plugins_desktop").to_owned())
+        sync_policy(app);
+        let grants_before = app.session.plugin_state.grants.clone();
+        let mut copy = app.session.scratch();
+        if let Some(level) = level {
+            copy.param_check = level;
+        }
+        let subject = job_subject(command, &params);
+        let (send, done) = std::sync::mpsc::channel();
+        wasm_bindgen_futures::spawn_local(async move {
+            let prepared = async {
+                if command == "plugin.install" {
+                    let path = params.get("path").and_then(serde_json::Value::as_str).ok_or("browser installation needs a picked package")?;
+                    let bytes = solidcraft_engine::io::vfs::scoped(scope.clone(), || solidcraft_engine::plugin::install::read_zip(path))?;
+                    let package = solidcraft_engine::plugin::install::unpack(&bytes).map_err(|error| error.to_string())?;
+                    if let Some(runtime) = &package.manifest.runtime {
+                        let component = package.files.iter().find(|file| file.path == runtime.module).ok_or("missing component")?;
+                        craft_plugin_wasm::precompile_async(&package.manifest, &component.bytes, Default::default())
+                            .await
+                            .map_err(|error| error.to_string())?;
+                    }
+                }
+                Ok::<(), String>(())
+            }
+            .await;
+            let reply = prepared.and_then(|()| {
+                solidcraft_engine::io::vfs::scoped(scope, || {
+                    copy.execute(command, &params).map(|reply| (reply, copy.plugin_state)).map_err(|error| error.to_string())
+                })
+            });
+            let _ = send.send(reply);
+        });
+        app.prefs_window.plugin_job = Some(PackageJob::new(command, subject, action, grants_before, app.prefs_window.grants_revision, done));
+        Ok(())
     }
 }
 
@@ -859,7 +919,7 @@ pub(crate) fn offload_control(
     ctx: &egui::Context,
     request: crate::control::ControlRequest,
 ) -> Option<crate::control::ControlRequest> {
-    if cfg!(target_arch = "wasm32") || !matches!(request.method.as_str(), "engine.execute" | "command") {
+    if !matches!(request.method.as_str(), "engine.execute" | "command") {
         return Some(request);
     }
     let Ok(execute) = crate::control_params::parse::<crate::control_params::Execute>(&request.params) else { return Some(request) };
@@ -995,9 +1055,9 @@ fn matches_query(plugin: &Plugin, query: &str) -> bool {
         .any(|text| text.to_lowercase().contains(&query))
 }
 
-/// The Plugins page. Desktop only: the browser build has no per-user plugin folder.
+/// The Plugins page uses the native plugin folder or the browser package store.
 pub fn page(app: &mut SolveApp, ui: &mut egui::Ui) {
-    let dir = if cfg!(target_arch = "wasm32") { None } else { app.session.plugin_state.plugins_dir() };
+    let dir = app.session.plugin_state.plugins_dir();
     page_in_dir(app, ui, dir.as_deref());
 }
 
@@ -1216,6 +1276,15 @@ fn plugin_card(app: &mut SolveApp, ui: &mut egui::Ui, dir: &Path, plugin: &Plugi
     if was_on != on {
         // Turned off or on again: what its commands set for its shaders goes back to 0.
         app.session.plugin_state.shader_values.clear(&plugin.id);
+        #[cfg(target_arch = "wasm32")]
+        if on
+            && crate::builtin_plugins::owns(Path::new(&plugin.path))
+            && !plugin.entries.is_empty()
+            && !app.session.plugin_state.grants.get(&plugin.id).is_some_and(|grants| grants.package_hash.as_deref() == Some(plugin.approval.as_str()))
+        {
+            crate::plugin_install::review(app, format!("/bundled-install/{}.zip", plugin.id));
+            return;
+        }
         if on {
             app.preferences.disabled_plugins.remove(&plugin.id);
         } else if app.preferences.disabled_plugins.len() < MAX_DISABLED {
@@ -1343,7 +1412,7 @@ pub(crate) fn effects_on(app: &mut SolveApp, ui: &mut egui::Ui) {
     if on.iter().all(|(_, key)| key.is_empty()) {
         return;
     }
-    let dir = if cfg!(target_arch = "wasm32") { None } else { app.session.plugin_state.plugins_dir() };
+    let dir = app.session.plugin_state.plugins_dir();
     let plugins = dir.map(|dir| crate::plugin_slots::preferences_inventory(app, &dir)).unwrap_or_default();
     for (kind, key) in on.into_iter().filter(|(_, key)| !key.is_empty()) {
         let (owner, shader) = key.split_once('/').unwrap_or((key.as_str(), key.as_str()));

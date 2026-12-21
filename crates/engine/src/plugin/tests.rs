@@ -9157,3 +9157,26 @@ fn plugin_overlay_capability_contract() {
         assert_eq!(result.is_ok(), cap == "shaders@0.3");
     }
 }
+
+#[test]
+fn bundled_plugin_bytes_use_installed_hashes_and_cannot_be_replaced() {
+    let mut value = manifest();
+    value["id"] = json!("bundled-host-test");
+    let text = serde_json::to_vec(&value).unwrap();
+    let component = b"\0asm\x0d\0\x01\0";
+    let files: &[(&str, &[u8])] = &[("plugin.json", &text), ("plugin.wasm", component)];
+    let folder = super::bundled::register("bundled-host-test", files).unwrap();
+    assert_eq!(folder, "<builtin>/bundled-host-test");
+    let package = super::read_package(&folder).unwrap();
+    assert_eq!(package.component, component);
+    assert_eq!(package.approval, super::resolved_package_hash(&text, component, &package.manifest));
+    assert_eq!(super::bundled::register("bundled-host-test", files).unwrap(), folder);
+    let changed: &[(&str, &[u8])] = &[("plugin.json", &text), ("plugin.wasm", b"changed")];
+    assert!(super::bundled::register("bundled-host-test", changed).is_err());
+    assert!(super::bundled::register("different-id", files).is_err());
+    assert!(super::bundled::register("bundled-host-test", &[("../plugin.json", &text)]).is_err());
+    assert!(super::bundled::register("bundled-host-test", &[("plugin.json", &text), ("plugin.json", &text)]).is_err());
+    let session = Session::default();
+    assert!(!session.plugin_state.grants.contains_key("bundled-host-test"));
+    assert!(!session.plugin_state.packages.contains_key("bundled-host-test"));
+}

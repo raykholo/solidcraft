@@ -64,6 +64,7 @@ pub struct Entry {
 /// State shared between the async browser calls and the app's frames.
 #[derive(Default)]
 pub struct Files {
+    pub plugins_changed: Cell<bool>,
     pub entries: RefCell<Vec<Entry>>,
     /// Files read from the computer: (name, bytes, what to do).
     pub incoming: RefCell<Vec<(String, Vec<u8>, Intent)>>,
@@ -382,6 +383,11 @@ pub fn start(files: &Rc<Files>, suppress_recovery_after_leave: bool) {
     *files.keep_page.borrow_mut() = page;
     let files = files.clone();
     spawn_local(async move {
+        #[cfg(feature = "plugins")]
+        match restore_plugins().await {
+            Ok(()) => files.plugins_changed.set(true),
+            Err(error) => files.say(solidcraft_ui_text::format("plugin_storage.restore_failed", &[("error", &error)]), true),
+        }
         match disk::known_ids().await {
             Ok(ids) => files.disk_known.borrow_mut().extend(ids),
             Err(e) => log::info!("no remembered files: {e}"),
@@ -452,6 +458,11 @@ pub fn start(files: &Rc<Files>, suppress_recovery_after_leave: bool) {
 /// Store what commands wrote: OPFS paths into OPFS, download paths as downloads.
 pub fn flush(files: &Rc<Files>) {
     for (path, bytes) in vfs::take_writes() {
+        #[cfg(feature = "plugins")]
+        if plugin_storage_name(&path).is_some() {
+            enqueue_plugin_write(files, path, bytes);
+            continue;
+        }
         match disk::route(&path) {
             disk::WriteTo::Opfs | disk::WriteTo::Disk => enqueue(files, Write { path, bytes, done: None, replaces: None }),
             disk::WriteTo::Download => {
@@ -1237,6 +1248,122 @@ pub fn remove_kept(files: &Rc<Files>, id: &str) {
         let _ = remove_file(&keep::design_file(&id)).await;
         files.kept.borrow_mut().remove(&id);
         files.keeping.borrow_mut().remove(&id);
+        files.wake();
+    });
+}
+
+#[cfg(feature = "plugins")]
+fn plugin_storage_name(path: &str) -> Option<String> {
+    if let Some(id) = path.strip_prefix("/plugin-archives/").and_then(|name| name.strip_suffix(".zip")) {
+        return solidcraft_engine::plugin::valid_id(id).then(|| format!("package-{id}.zip"));
+    }
+    if let Some(id) = path.strip_prefix("/plugin-settings/plugin-user-data/").and_then(|name| name.strip_suffix(".json")) {
+        return solidcraft_engine::plugin::valid_id(id).then(|| format!("settings-{id}.json"));
+    }
+    None
+}
+
+#[cfg(feature = "plugins")]
+async fn plugin_directory() -> Result<FileSystemDirectoryHandle, String> {
+    let opts = FileSystemGetDirectoryOptions::new();
+    opts.set_create(true);
+    JsFuture::from(root().await?.get_directory_handle_with_options("craft-plugins", &opts)).await.map_err(err)?.dyn_into().map_err(err)
+}
+
+#[cfg(feature = "plugins")]
+async fn restore_plugins() -> Result<(), String> {
+    let dir = plugin_directory().await?;
+    let iter: JsValue = dir.values().into();
+    let next: Function = Reflect::get(&iter, &"next".into()).map_err(err)?.dyn_into().map_err(err)?;
+    let mut total = 0usize;
+    for _ in 0..512 {
+        let step = JsFuture::from(js_sys::Promise::resolve(&next.call0(&iter).map_err(err)?)).await.map_err(err)?;
+        if Reflect::get(&step, &"done".into()).map_err(err)?.as_bool() == Some(true) {
+            break;
+        }
+        let Ok(handle) = Reflect::get(&step, &"value".into()).map_err(err)?.dyn_into::<FileSystemFileHandle>() else { continue };
+        let name = handle.name();
+        let package_id =
+            name.strip_prefix("package-").and_then(|name| name.strip_suffix(".zip")).filter(|id| solidcraft_engine::plugin::valid_id(id));
+        let settings_id =
+            name.strip_prefix("settings-").and_then(|name| name.strip_suffix(".json")).filter(|id| solidcraft_engine::plugin::valid_id(id));
+        let limit = if package_id.is_some() {
+            solidcraft_engine::plugin::install::MAX_ZIP_BYTES
+        } else if settings_id.is_some() {
+            65536
+        } else {
+            continue;
+        };
+        let file: web_sys::File = JsFuture::from(handle.get_file()).await.map_err(err)?.dyn_into().map_err(err)?;
+        if file.size() > limit as f64 {
+            return Err(format!("{name}: stored plugin record exceeds its limit"));
+        }
+        let bytes = blob_bytes(&file).await?;
+        total = total.checked_add(bytes.len()).ok_or("stored plugins exceed their total limit")?;
+        if total > 256 * 1024 * 1024 {
+            return Err("stored plugins exceed 256 MiB".into());
+        }
+        if let Some(id) = package_id {
+            let package = solidcraft_engine::plugin::install::unpack(&bytes).map_err(|error| error.to_string())?;
+            if package.manifest.id != id {
+                return Err("stored plugin id does not match its package".into());
+            }
+            if let Some(runtime) = &package.manifest.runtime {
+                let component = package.files.iter().find(|file| file.path == runtime.module).ok_or("missing stored component")?;
+                craft_plugin_wasm::precompile_async(&package.manifest, &component.bytes, Default::default())
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            for file in package.files {
+                vfs::insert(&format!("/plugins/{id}/{}", file.path), file.bytes);
+            }
+        } else if let Some(id) = settings_id {
+            let data: solidcraft_engine::plugin::user_storage::Data = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+            if data.len() > 128 {
+                return Err("too many stored plugin settings".into());
+            }
+            vfs::insert(&format!("/plugin-settings/plugin-user-data/{id}.json"), bytes);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "plugins")]
+thread_local! {
+    static PLUGIN_WRITES: RefCell<VecDeque<(String, Vec<u8>)>> = const { RefCell::new(VecDeque::new()) };
+    static PLUGIN_WRITING: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(feature = "plugins")]
+fn enqueue_plugin_write(files: &Rc<Files>, path: String, bytes: Vec<u8>) {
+    PLUGIN_WRITES.with(|queue| queue.borrow_mut().push_back((path, bytes)));
+    if PLUGIN_WRITING.with(|active| active.replace(true)) {
+        return;
+    }
+    let files = files.clone();
+    spawn_local(async move {
+        loop {
+            let Some((path, bytes)) = PLUGIN_WRITES.with(|queue| queue.borrow_mut().pop_front()) else { break };
+            let result = async {
+                let name = plugin_storage_name(&path).ok_or("invalid plugin storage path")?;
+                let directory = plugin_directory().await?;
+                if bytes.is_empty() {
+                    if let Err(error) = JsFuture::from(directory.remove_entry(&name)).await
+                        && Reflect::get(&error, &"name".into()).ok().and_then(|name| name.as_string()).as_deref() != Some("NotFoundError")
+                    {
+                        return Err(err(error));
+                    }
+                    return Ok(());
+                }
+                let handle = file_handle(&directory, &name, true).await?;
+                write_handle(&handle, &bytes).await
+            }
+            .await;
+            if let Err(error) = result {
+                files.say(solidcraft_ui_text::format("plugin_storage.write_failed", &[("error", &error)]), true);
+            }
+        }
+        PLUGIN_WRITING.with(|active| active.set(false));
         files.wake();
     });
 }

@@ -18,7 +18,7 @@ path = "src/main.rs"
 path = "src/compute_protocol.rs"
 
 [features]
-default = ["profile", "usage-stats", "mesh-convert", "cadir", "solidcore"]
+default = ["profile", "usage-stats", "mesh-convert", "cadir", "solidcore", "plugins"]
 # solidcore, the kernel we ship (crates/kernel's `solidcore`); off in the kernel stub build
 # (`cargo xtask kernel-stub`, docs/design/kernel-layer.md §3).
 solidcore = ["solidcraft-engine/solidcore", "solidcraft-engine-app/solidcore"]
@@ -39,6 +39,8 @@ cadir = ["solidcraft-engine/cadir"]
 cat = ["solidcraft-ui-egui/cat"]
 solidcat = ["cat", "solidcraft-ui-egui/solidcat", "eframe/solidcat"]
 
+plugins = ["solidcraft-engine/plugins", "dep:craft-plugin-wasm"]
+
 [dependencies]
 solidcraft-engine = { workspace = true }
 solidcraft-engine-app = { workspace = true }
@@ -58,6 +60,7 @@ url = "2"
 percent-encoding = "2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+craft-plugin-wasm = { workspace = true, optional = true }
 eframe = { workspace = true, features = ["default_fonts", "wgpu", "accesskit"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
@@ -72,3 +75,7 @@ web-sys = { version = "0.3", features = [
     "PointerEvent", "Node", "VisibilityState", "WheelEvent", "MouseEvent", "AddEventListenerOptions", "Touch", "TouchEvent", "TouchList",
     "DedicatedWorkerGlobalScope", "MessageEvent", "Worker", "WorkerGlobalScope", "WorkerOptions", "WorkerType",
 ] }
+
+[build-dependencies]
+serde_json = { workspace = true }
+zip = { workspace = true }

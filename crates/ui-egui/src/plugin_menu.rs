@@ -1,7 +1,6 @@
 //! The Plugins menu, and the dialog each plugin entry gets from its input schema.
 //!
-//! The menu sits after File in the application bar (desktop builds only; the web build runs no
-//! plugins). "Install plugin…" comes first, then one row per command of each installed plugin
+//! The menu sits after File in the application bar. "Install plugin…" comes first, then one row per command of each installed plugin
 //! that is turned on in Preferences › Plugins, labelled by [`command_title`]. A plugin with more
 //! than one command gets a submenu named after the plugin. The Model tab of the ribbon has a
 //! Plugins group with individual commands or explicitly declared menus ([`ribbon_buttons`]).
@@ -1090,11 +1089,8 @@ fn individually_pinned(app: &SolveApp, plugin: &Listed, entry: &solidcraft_engin
 }
 
 /// Explicit menus replace only their own entries. Without declarations, the menu's original
-/// order, labels and individual buttons are preserved. Empty on the web build.
+/// order, labels, and individual buttons are preserved.
 pub(crate) fn ribbon_buttons(app: &SolveApp) -> Vec<RibbonButton> {
-    if cfg!(target_arch = "wasm32") {
-        return Vec::new();
-    }
     let mut buttons = Vec::new();
     for plugin in app.plugin_menu.listed.iter().filter(|p| shown(app, p)) {
         // A live-screen plugin's button opens its screen's menu (on Face, Stop).
@@ -1219,7 +1215,7 @@ pub(crate) fn toggle_ribbon_group(app: &mut SolveApp, ctx: &egui::Context, id: &
 /// Read the installed plugins now when no discovery has listed them since they last changed. For
 /// a plugin's own request (a form to open): never from a frame, which waits for the discovery.
 pub(crate) fn ensure_listed(app: &mut SolveApp) {
-    if !app.plugin_menu.loaded && !cfg!(target_arch = "wasm32") {
+    if !app.plugin_menu.loaded {
         refresh(app);
     }
 }
@@ -1392,7 +1388,6 @@ pub(crate) fn refresh(app: &mut SolveApp) {
     app.plugin_menu.loaded = true;
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 /// Take a background discovery's plugins as the listed ones. No file is read here but the panel
 /// declarations of the plugins that have panels, and only when the installed plugins changed.
 pub(crate) fn adopt(app: &mut SolveApp, plugins: &[Listed]) {
