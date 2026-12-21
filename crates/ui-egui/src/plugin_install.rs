@@ -149,6 +149,12 @@ fn featured_list(app: &mut SolveApp, ui: &mut egui::Ui, text: &str) {
     });
 }
 
+/// Check before copying a stream chunk into the archive buffer.
+#[cfg(any(target_arch = "wasm32", test))]
+fn featured_chunk_fits(buffered: usize, incoming: usize) -> bool {
+    incoming <= solidcraft_engine::plugin::install::MAX_ZIP_BYTES.saturating_sub(buffered)
+}
+
 /// Read incrementally so an untrusted response cannot allocate an unlimited archive.
 #[cfg(target_arch = "wasm32")]
 async fn fetch_featured(address: String) -> Result<Vec<u8>, String> {
@@ -172,7 +178,7 @@ async fn fetch_featured(address: String) -> Result<Vec<u8>, String> {
         }
         let value = js_sys::Reflect::get(&chunk, &"value".into()).map_err(|_| failed())?;
         let data = js_sys::Uint8Array::new(&value);
-        if data.length() as usize > solidcraft_engine::plugin::install::MAX_ZIP_BYTES.saturating_sub(bytes.len()) {
+        if !featured_chunk_fits(bytes.len(), data.length() as usize) {
             let _ = reader.cancel();
             return Err(tr!("plugin_install.web_too_large").into());
         }
@@ -764,21 +770,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn featured_web_addresses_and_visibility() {
-        for address in ["plugins/learn.zip", "./plugins/learn.zip", "https://example.org/learn.zip"] {
+    fn featured_web_addresses() {
+        // Absolute HTTPS addresses are accepted regardless of the page's origin;
+        // relative addresses are resolved against its base URI by the browser.
+        for address in ["plugins/learn.zip", "./plugins/learn.zip", "https://solidcraft.org/plugins/learn.zip", "https://other.example/learn.zip"] {
             let entries = parse_featured(&json!([{"name":"Learn", "url":"maker/learn", "web_url":address}]).to_string()).unwrap();
-            assert!(featured_visible(&entries[0], true, false));
-            assert!(!featured_visible(&entries[0], false, false));
-            assert!(featured_visible(&entries[0], false, true));
+            assert_eq!(entries[0].web_url.as_deref(), Some(address));
         }
         for address in [
             "",
+            "..",
             "../learn.zip",
             "plugins/../learn.zip",
+            "plugins/..",
             "//evil.test/a.zip",
             "/a.zip",
             "http://example.org/a.zip",
             "javascript:alert(1)",
+            "data:application/zip;base64,UEs=",
             "https://user:pass@example.org/a.zip",
             "plugins/%2e%2e/a.zip",
             "a\\b.zip",
@@ -786,8 +795,53 @@ mod tests {
         ] {
             assert!(parse_featured(&json!([{"name":"Learn", "url":"maker/learn", "web_url":address}]).to_string()).is_err(), "{address}");
         }
-        let entries = parse_featured(r#"[{"name":"Learn","url":"maker/learn"}]"#).unwrap();
-        assert!(!featured_visible(&entries[0], true, true));
+    }
+
+    #[test]
+    fn featured_visibility_for_every_platform_network_and_address_combination() {
+        for (web, network, has_web_url, visible) in [
+            (false, false, false, false),
+            (false, false, true, false),
+            (false, true, false, true),
+            (false, true, true, true),
+            (true, false, false, false),
+            (true, false, true, true),
+            (true, true, false, false),
+            (true, true, true, true),
+        ] {
+            let mut entry = json!({"name":"Learn", "url":"maker/learn"});
+            if has_web_url {
+                entry["web_url"] = json!("plugins/learn.zip");
+            }
+            let entries = parse_featured(&json!([entry]).to_string()).unwrap();
+            assert_eq!(featured_visible(&entries[0], web, network), visible, "web={web}, network={network}, web_url={has_web_url}");
+        }
+    }
+
+    #[test]
+    fn featured_download_chunks_respect_archive_limit() {
+        let limit = solidcraft_engine::plugin::install::MAX_ZIP_BYTES;
+        for (buffered, incoming, fits) in [
+            (0, 0, true),
+            (0, limit, true),
+            (0, limit + 1, false),
+            (limit - 1, 1, true),
+            (limit - 1, 2, false),
+            (limit, 0, true),
+            (limit, 1, false),
+            (1, usize::MAX, false),
+            (usize::MAX, 1, false),
+        ] {
+            assert_eq!(featured_chunk_fits(buffered, incoming), fits, "buffered={buffered}, incoming={incoming}");
+        }
+        // A sequence of chunks can fill the cap exactly, then must reject more data.
+        let mut buffered = 0;
+        for incoming in [limit / 2, limit - limit / 2] {
+            assert!(featured_chunk_fits(buffered, incoming));
+            buffered += incoming;
+        }
+        assert_eq!(buffered, limit);
+        assert!(!featured_chunk_fits(buffered, 1));
     }
 
     #[test]
