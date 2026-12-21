@@ -46,3 +46,4 @@ jobs:
               echo "=== TIME round=$round build=$which rc=$rc seconds=$(echo "$e - $s" | bc) $n"
             done
           done
+          grep -h PROBE run-head.txt | head -400 || true
