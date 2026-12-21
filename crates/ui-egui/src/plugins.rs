@@ -1242,6 +1242,8 @@ fn folder_grants(app: &mut SolveApp, ui: &mut egui::Ui, plugin: &Plugin) {
 }
 
 fn change_folder_grant(app: &mut SolveApp, plugin: &Plugin, request: &craft_plugin::FilePermission, path: Option<String>) {
+    sync_policy(app);
+    let expected = app.session.plugin_state.grants.get(&plugin.id).cloned();
     let mut grants = app
         .session
         .plugin_state
@@ -1260,7 +1262,7 @@ fn change_folder_grant(app: &mut SolveApp, plugin: &Plugin, request: &craft_plug
         });
     }
     let folders: Vec<_> = grants.folders.iter().map(|g| serde_json::json!({"name":g.name,"path":g.folder,"read":g.read,"write":g.write})).collect();
-    let params = serde_json::json!({"path":plugin.path,"approval":plugin.approval,"approve":{
+    let params = serde_json::json!({"path":plugin.path,"approval":plugin.approval,"expected":{"grants":expected},"approve":{
         "folders":folders,"command_groups":grants.command_groups,"fuel":grants.fuel,"memory_mib":grants.memory_mib,"input_folder":grants.input_folder
     }});
     if let Err(error) = start_package(app, "plugin.approve", params, PackageAction::Remove) {
@@ -1479,6 +1481,27 @@ mod tests {
         change_folder_grant(&mut h.app, &plugin, request, None);
         tick(&mut h.app, &h.ctx, true);
         assert!(h.app.session.plugin_state.grants["workshop-helper"].folders.is_empty());
+    }
+
+    #[test]
+    fn folder_edits_preserve_shared_revocations_before_building_replacement() {
+        use serde_json::json;
+        use solidcraft_engine::plugin::grant_store;
+        let mut h = crate::scenario::Harness::new();
+        let root = h.dir.join("installed");
+        h.app.session.plugin_state.plugins_dir = Some(root.clone());
+        let path = package(&h, "workshop-helper");
+        h.app.session.execute("plugin.install", &json!({"path":zip_package(&path),"approve":{"command_groups":["file"]}})).unwrap();
+        persist_grants(&mut h.app).unwrap();
+        let (plugin, _) = read_plugin(&root.join("workshop-helper"), "workshop-helper").unwrap();
+        let mut narrowed = h.app.session.plugin_state.grants["workshop-helper"].clone();
+        narrowed.command_groups.clear();
+        grant_store::write(&root, "workshop-helper", &narrowed).unwrap();
+        change_folder_grant(&mut h.app, &plugin, &plugin.folder_requests[0], Some(h.dir.display().to_string()));
+        tick(&mut h.app, &h.ctx, true);
+        let stored = grant_store::read_all(&root);
+        assert!(stored["workshop-helper"].command_groups.is_empty());
+        assert_eq!(stored["workshop-helper"].folders.len(), 1);
     }
 
     fn zip_package(path: &Path) -> PathBuf {

@@ -1435,6 +1435,26 @@ impl LossReport {
 /// Top-level fields whose host dialog chooses one file for this invocation.
 /// The value is `{ "status": "selected", "path": "…" }` or `{ "status": "cancelled" }`.
 pub fn file_dialog_fields(schema: &Value) -> Result<BTreeMap<String, bool>> {
+    // Keep discovery and placement validation in step across schema drafts.
+    const SCHEMA_MAPS: &[&str] = &["$defs", "definitions", "dependencies", "dependentSchemas", "patternProperties", "properties"];
+    const SCHEMAS: &[&str] = &[
+        "additionalItems",
+        "additionalProperties",
+        "allOf",
+        "anyOf",
+        "contains",
+        "contentSchema",
+        "else",
+        "if",
+        "items",
+        "not",
+        "oneOf",
+        "prefixItems",
+        "propertyNames",
+        "then",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+    ];
     let mut pending = vec![schema];
     let mut annotated = false;
     while let Some(node) = pending.pop() {
@@ -1443,7 +1463,16 @@ pub fn file_dialog_fields(schema: &Value) -> Result<BTreeMap<String, bool>> {
             break;
         }
         match node {
-            Value::Object(object) => pending.extend(object.values()),
+            Value::Object(object) => {
+                for &key in SCHEMA_MAPS {
+                    if let Some(children) = object.get(key).and_then(Value::as_object) {
+                        pending.extend(children.values());
+                    }
+                }
+                for &key in SCHEMAS {
+                    pending.extend(object.get(key));
+                }
+            }
             Value::Array(array) => pending.extend(array),
             _ => {}
         }
@@ -1475,20 +1504,23 @@ pub fn file_dialog_fields(schema: &Value) -> Result<BTreeMap<String, bool>> {
                     "file dialog fields use the host's selected or cancelled answer without additional constraints or defaults",
                 ));
             }
-            for (key, value) in object {
-                if depth == 0 && key == "properties" {
-                    if let Some(properties) = value.as_object() {
-                        for value in properties.values() {
-                            visit(value, true, depth + 1, steps)?;
-                        }
-                    }
-                } else {
-                    visit(value, false, depth + 1, steps)?;
+        }
+        for &key in SCHEMA_MAPS {
+            if let Some(properties) = node.get(key).and_then(Value::as_object) {
+                for property in properties.values() {
+                    visit(property, depth == 0 && key == "properties", depth + 1, steps)?;
                 }
             }
-        } else if let Some(values) = node.as_array() {
-            for value in values {
-                visit(value, false, depth + 1, steps)?;
+        }
+        for &key in SCHEMAS {
+            if let Some(child) = node.get(key) {
+                if let Some(children) = child.as_array() {
+                    for child in children {
+                        visit(child, false, depth + 1, steps)?;
+                    }
+                } else {
+                    visit(child, false, depth + 1, steps)?;
+                }
             }
         }
         Ok(())

@@ -226,6 +226,11 @@ The path must name the installed package. Include other approvals to keep them;
 an empty `approve` object removes all approvals. A stale hash, an unrequested name,
 or excessive access refuses the change. No code runs, and no dialog opens.
 
+For an edit based on a previous approval record, include `expected: {"grants": RECORD}`
+(or `expected: {"grants": null}` when no record existed). SolidCraft refuses the replacement
+if the stored record has changed. Preferences uses this check so a concurrent revocation
+cannot be restored by an edit based on older approvals.
+
 Programs use the same `plugin.install` command without opening dialogs:
 
 ```json
@@ -1747,7 +1752,7 @@ With `"ui_version": 3`, a `file` control is a file's path in a labelled row. On 
 typed or pasted. `extensions` lists what the dialog offers, comma-separated without dots (1 to 32,
 each 1 to 16 letters or digits). It only filters the dialog: a typed path of another kind is sent
 as it is. A chosen path, or a typed one confirmed with Enter or by leaving the field, is sent once
-as the control's `change`, with the full path as its value.
+as the control's `change`, with the path as entered (absolute for `grant: "read"`) as its value.
 
 ```json
 {"control": "file", "id": "mesh", "label": "Mesh", "extensions": "stl,obj", "grant": "read",
@@ -1755,7 +1760,7 @@ as the control's `change`, with the full path as its value.
 ```
 
 With `"grant": "read"` and the `folders@0.1` capability, the entry the change runs may read that
-one file, for that run. The control says so under the field. The path must name an existing regular
+one file, for that run. The control says so under the field. The path must be absolute and name an existing regular
 file, and the app looks the control up in the approved `plugin.json`, never in the event. Nothing is
 remembered. Read the file with the `folders` functions, with the control's id as `grant` and `""`
 as `path`: `folders.size("mesh", "")`, then `folders.read("mesh", "", offset, len)` in parts of up
@@ -2381,7 +2386,12 @@ Use `"open"` to read an existing file or `"save"` to write one selected file.
 The host's entry form offers a file chooser. The entry receives
 `{"status":"selected","path":"/absolute/report.txt"}` for that field, or
 `{"status":"cancelled"}` when the chooser is cancelled. The plugin can handle
-cancellation without attempting a file operation.
+cancellation without attempting a file operation. Selected paths must contain 1 to 4096 UTF-8
+bytes and no control characters. The published tool schema includes a control-character
+`pattern`, `x-solidcraft-max-utf8-bytes: 4096`, and
+`x-solidcraft-no-control-characters: true`. SolidCraft enforces these extensions; external
+JSON Schema validators need extension support to enforce the byte limit, since `maxLength`
+counts Unicode characters.
 
 Read with `files.read-file("report", "")` or write with
 `files.write-file("report", "", bytes)`. Only the selected file is accessible;
