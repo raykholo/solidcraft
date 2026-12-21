@@ -19,6 +19,7 @@ pub(crate) struct State {
     /// A late folder picker answer belongs only to the review that opened it.
     generation: u64,
     pub(crate) url: Option<String>,
+    url_shown: bool,
 }
 
 pub(crate) struct Ask {
@@ -59,7 +60,10 @@ pub fn start(app: &mut SolveApp) {
 
 /// The URL form starts the same background command and permission review as a local archive.
 fn show_url(app: &mut SolveApp, ctx: &egui::Context) {
-    let Some(mut url) = app.plugin_install.url.take() else { return };
+    let Some(mut url) = app.plugin_install.url.take() else {
+        app.plugin_install.url_shown = false;
+        return;
+    };
     if !from_addresses() {
         return;
     }
@@ -68,7 +72,14 @@ fn show_url(app: &mut SolveApp, ctx: &egui::Context) {
         .actions(tr!("plugin_install.url_fetch"), tr!("plugin_install.cancel"), None)
         .show(ctx, valid, |ui| {
             ui_kit::text(ui, tr!("plugin_install.url_label"), ui_kit::Text::Report("plugin_url_label", false));
-            let response = ui.scope(|ui| ui_kit::text_field(ui, &mut url, tr!("plugin_install.url_hint")));
+            let response = ui.scope(|ui| {
+                let (_, response) = ui_kit::text_field_reserving(ui, &mut url, tr!("plugin_install.url_hint"), 0.0);
+                // Measuring passes are disabled; give the editor focus on its first interactive pass.
+                if !app.plugin_install.url_shown && ui.is_enabled() {
+                    ui_kit::hold_focus(&response);
+                    app.plugin_install.url_shown = true;
+                }
+            });
             crate::scenario::publish_target("prefs:plugins:url", response.response.rect);
             ui_kit::text(ui, tr!("plugin_install.url_hint"), ui_kit::Text::Hint("plugin_url_hint"));
         });
@@ -87,6 +98,9 @@ fn show_url(app: &mut SolveApp, ctx: &egui::Context) {
         ui_kit::Action::Cancel => {}
         _ if closed => {}
         _ => app.plugin_install.url = Some(url),
+    }
+    if app.plugin_install.url.is_none() {
+        app.plugin_install.url_shown = false;
     }
 }
 
@@ -626,6 +640,51 @@ mod tests {
         }
         assert!(h.app.plugin_install.ask.is_none() && !crate::plugins::busy(&h.app));
         assert!(h.app.session.plugin_state.packages.is_empty());
+    }
+
+    #[cfg(not(feature = "mas"))]
+    #[test]
+    fn plugin_install_url_takes_focus_once_per_opening() {
+        crate::i18n::install();
+        let mut h = crate::scenario::Harness::new();
+        let ctx = crate::fonts::test_context();
+        let search = crate::prefs::search_id();
+        let mut search_text = String::new();
+        let mut frame = |app: &mut SolveApp, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    crate::ui_kit::multiline_text_field(ui, "Search", search, &mut search_text);
+                    crate::ui_kit::scope(ui, |ui| show(app, ui.ctx()));
+                },
+            );
+            output.textures_delta.clear();
+        };
+        frame(&mut h.app, vec![]);
+        ctx.memory_mut(|m| m.request_focus(search));
+        h.app.plugin_install.url = Some(String::new());
+        for _ in 0..3 {
+            frame(&mut h.app, vec![]);
+        }
+        let repository = ctx.memory(|m| m.focused()).expect("repository has focus");
+        assert_ne!(repository, search);
+        frame(&mut h.app, vec![egui::Event::Text("maker/gears".into())]);
+        assert_eq!(h.app.plugin_install.url.as_deref(), Some("maker/gears"));
+        ctx.memory_mut(|m| m.request_focus(search));
+        frame(&mut h.app, vec![]);
+        frame(&mut h.app, vec![]);
+        assert!(ctx.memory(|m| m.has_focus(search)), "the dialog must not steal focus again");
+        h.app.plugin_install.url = None;
+        frame(&mut h.app, vec![]);
+        h.app.plugin_install.url = Some(String::new());
+        frame(&mut h.app, vec![]);
+        frame(&mut h.app, vec![]);
+        assert!(ctx.memory(|m| m.has_focus(repository)), "reopening focuses the repository again");
+        assert!(search_text.is_empty(), "typing must not reach Preferences search");
     }
 
     #[test]
