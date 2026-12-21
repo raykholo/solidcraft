@@ -125,11 +125,6 @@ fn artwork(report: solidcraft_engine::plugin::swatches::Report) -> Artwork {
     Artwork { swatches: report.images.into_iter().map(texture).collect(), pictures: report.pictures.into_iter().map(texture).collect() }
 }
 
-#[cfg(test)]
-pub(crate) fn load_swatches(dir: &Path, entries: &[solidcraft_engine::plugin::Entry]) -> Swatches {
-    load_panel_artwork(dir, entries, &Default::default())
-}
-
 pub(crate) fn load_panel_artwork(
     dir: &Path,
     entries: &[solidcraft_engine::plugin::Entry],
