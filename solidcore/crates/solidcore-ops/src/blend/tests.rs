@@ -14,8 +14,10 @@ fn variable_radius_on_a_notched_cylinder_rim() {
     crate::session::set_thread_fixes(UpstreamFixes::NAMES.iter().copied()).unwrap();
     let cylinder = make_cylinder([0.0; 3], 20.0, 60.0).unwrap();
     let notch = make_box([-2.4, 17.6, 40.0], [4.8, 4.8, 20.0]).unwrap();
-    let body = boolean(cylinder, notch, BooleanOp::Subtract).unwrap().unwrap();
-    let picked = crate::session::read_body("rim pick", &body, |k, b| {
+    let body = boolean(cylinder, notch, BooleanOp::Subtract)
+        .unwrap()
+        .unwrap();
+    let picked = read_body("rim pick", &body, |k, b| {
         let edges = b.edge_list();
         let distances = edges
             .iter()
@@ -34,6 +36,17 @@ fn variable_radius_on_a_notched_cylinder_rim() {
         &[1.0, 2.0, 1.0],
     )
     .unwrap();
+    assert!(body.is_manifold_solid().unwrap());
+    // The unrounded volume is pi R² H minus the notch: integrating the
+    // circular cap gives a sqrt(R²-a²) + R² asin(a/R) - 2 a y0.
+    // A round of radius <= 2 removes material only in the top annulus
+    // 18 <= rho <= 20, 58 <= z <= 60. This gives an independent enclosure.
+    let a = 2.4_f64;
+    let cap = a * (400.0 - a * a).sqrt() + 400.0 * (a / 20.0).asin() - 2.0 * a * 17.6;
+    let original = std::f64::consts::PI * 400.0 * 60.0 - 20.0 * cap;
+    let volume = body.volume(1e-8).unwrap();
+    let annulus = std::f64::consts::PI * (400.0 - 324.0) * 2.0;
+    assert!(volume > original - annulus && volume < original, "{volume}");
 }
 
 #[test]

@@ -4663,6 +4663,17 @@ fn extend_sheet_metadata_and_refusal_are_distinct() {
     ));
 }
 
+/// A filterable entry for the fillets shard, including the ignored corpus runner.
+#[test]
+fn kernel_cases_fillets() {
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "kernel_cases", "--nocapture"])
+        .env("KERNEL_CASES_AREA", "fillets")
+        .status()
+        .unwrap();
+    assert!(status.success(), "fillets corpus failed: {status}");
+}
+
 #[test]
 #[ignore = "the whole corpus is slow; run it with --ignored, KERNEL_CASES_AREA shards it"]
 fn kernel_cases() {
