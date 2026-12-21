@@ -463,6 +463,8 @@ fn namespace_plugin_test_runs_with_install_snapshot() {
     let mut manifest = command_manifest();
     manifest["capabilities"] = json!(["commands@0.1", "command-namespaces@0.1"]);
     manifest["runtime"]["commands"] = json!(["solid.*", "sketch.*", "drawing.*"]);
+    // `drawing.*` takes in commands that read files (drawing.image.add), so the package says so.
+    manifest["runtime"]["permissions"]["command_groups"] = json!(["file"]);
     let path = package(&scratch.0, &manifest, &command_component("call $box"), &[]);
     let output = cli(&["plugin", "test", &path]);
     assert!(output.status.success(), "{}\n{}", text(&output.stdout), text(&output.stderr));
