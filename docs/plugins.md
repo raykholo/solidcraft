@@ -2562,3 +2562,9 @@ The interference cache is derived session memo state, not saved design state.
 Exporters use an explicit list of design-only read commands. `drawing.list` reads
 design metadata and is allowed. `drawing.inspect` is refused because resolving
 fonts can read installed font files and reveal font availability and fallback names.
+
+Command discovery exposes each built-in command's default `ribbon` placements through
+`engine.commands` (see [the control protocol](control-protocol.md)). Use these
+placements to describe where a command lives; its legacy `panel` category and
+command label can differ from the ribbon's group and button caption. This is
+catalogue metadata and requires no new plugin capability or manifest field.
