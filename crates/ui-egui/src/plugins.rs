@@ -377,7 +377,7 @@ fn plugin_of(
     plugin.entries.extend(parsed.entries.iter().map(solidcraft_engine::plugin::shader::values::ValueEntry::to_entry));
     if images {
         plugin.images = crate::plugin_images::load_all(dir, &plugin.id, &plugin.entries, &plugin.ribbon_groups, Some(&plugin.declarations));
-        plugin.swatches = crate::plugin_images::load_swatches(dir, &plugin.entries);
+        plugin.swatches = crate::plugin_images::load_panel_artwork(dir, &plugin.entries, &plugin.declarations);
     }
     Ok((plugin, executable))
 }
