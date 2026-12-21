@@ -2465,3 +2465,18 @@ roll back before a retry, including staged file writes.
 Scripts, MCP, control-channel calls, listeners, and timers never ask for folders.
 They receive the typed permission-denied error. A folder can also be approved,
 changed, or removed on the plugin card before running an entry.
+
+### Featured plugins
+
+Preferences > Plugins can offer a short featured list. Selecting a plugin fetches its
+package through **Install from URL**, including the usual digest checks and permission
+confirmation. Selection never installs or runs a plugin without confirmation.
+File-only builds, including the Mac App Store build, show no featured list.
+
+The offline list is shipped in `assets/featured-plugins.json`; upstream ships `[]`.
+Forks may supply up to 16 entries, each with only `name` (printable text, at most
+128 bytes) and `url` (a repository or release address accepted by Install from URL).
+For example: `[{"name":"Gears","url":"maker/gears"}]`. This example is a format
+illustration, not a recommendation. The list is limited to 16 KiB; malformed entries,
+unknown fields, and duplicate repositories at the same tag cause the whole list to
+be refused. Opening Preferences never fetches the list or its packages.
