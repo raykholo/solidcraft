@@ -116,6 +116,23 @@ fn pieces_are_numbered_along_their_definition_where_the_feature_says() {
     assert!(!names.verified(0) && !names.verified(1));
 }
 
+/// Numbering is local to a neighbour-qualified group, not to the original face.
+/// An older unqualified ordinal therefore cannot identify either group's piece.
+#[test]
+fn numbered_sweep_side_does_not_identify_a_neighbour_qualified_piece() {
+    let mut faces = named(&["F3:side:c1", "F3:side:c1", "F3:side:c1", "F3:side:c1", "F3:start", "F3:end"]);
+    for (face, place) in faces.iter_mut().zip([0, 1, 2, 3]) {
+        face.ordinal = Some(place);
+    }
+    let names = qualify(faces, &[(0, 4), (1, 4), (2, 5), (3, 5)]);
+    // Each group has two distinct definition ordinals, so each has an exact #2.
+    assert_eq!(names.faces[1], "F3:side:c1#[F3:start]#2");
+    assert_eq!(names.faces[3], "F3:side:c1#[F3:end]#2");
+    assert!(names.verified(1) && names.verified(3));
+    assert_eq!(matches(&names, 1, "F3:side:c1#2"), Some(Match::Stem));
+    assert_eq!(matches(&names, 3, "F3:side:c1#2"), Some(Match::Stem));
+}
+
 /// #5860: a piece of a split face that is split again must not stack another qualifier on
 /// its name: the name grew with every split (728 characters after eleven splits).
 #[test]
