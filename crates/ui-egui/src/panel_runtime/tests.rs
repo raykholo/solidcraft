@@ -14482,6 +14482,7 @@ fn plugin_table_snapshot() -> solidcraft_engine::plugin::PanelSnapshot {
     data.set_data(&updates).unwrap();
     data.merge_frame();
     solidcraft_engine::plugin::PanelSnapshot {
+        pictures: Default::default(),
         plugin: "machining".into(),
         plugin_name: "Machining".into(),
         approval: "fixture".into(),
@@ -15251,6 +15252,8 @@ fn plugin_panel_harness() -> crate::scenario::Harness {
 fn install_plugin_panel(app: &mut crate::SolveApp, panel: solidcraft_engine::plugin::PanelSnapshot) {
     use solidcraft_engine::plugin::{PanelPackage, ui::Declarations};
     let package = app.session.plugin_state.panels.entry(panel.plugin).or_insert_with(|| PanelPackage {
+        picture_names: Default::default(),
+        pictures: Default::default(),
         point_at: None,
         point_at_granted: true,
         name: panel.plugin_name,

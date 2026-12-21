@@ -1279,6 +1279,8 @@ mod tests {
             [(solidcraft_engine::plugin::ui::DockZone::Right, vec!["operations".into(), "help".into(), "notes".into()])].into();
         h.app.plugin_menu.loaded = true;
         let mut package = solidcraft_engine::plugin::PanelPackage {
+            picture_names: Default::default(),
+            pictures: Default::default(),
             point_at: None,
             point_at_granted: true,
             name: plugin.name.clone(),
@@ -1343,6 +1345,8 @@ mod tests {
         let mut plugin = workspace_plugin();
         plugin.declarations.panels[0].initially_visible = false;
         let mut package = PanelPackage {
+            picture_names: Default::default(),
+            pictures: Default::default(),
             point_at: None,
             point_at_granted: true,
             name: plugin.name.clone(),

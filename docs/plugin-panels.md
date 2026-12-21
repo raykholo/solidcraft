@@ -238,7 +238,13 @@ The host validates package paths when loading the manifest. It reads and decodes
 pictures in the background, using the picture limits independently of the 256 KiB
 layout-file limit. Missing files and invalid pictures produce warnings and show
 the declared alt text; the rest of the plugin keeps working. Pictures never read
-granted folders or URLs.
+granted folders or URLs. Pictures anywhere in a `ui.set-controls` tree use the
+same package path, format, size, and still-image checks. An invalid runtime
+picture refuses the update and keeps the previous tree. The 64-picture limit
+counts the distinct pictures named at once: the declared ones and those in each
+panel's current tree. A package may ship more and show them a few at a time;
+a picture no tree names any more is released. Runtime pictures are decoded on the
+command worker; the window only uploads the checked pixels.
 
 For example, a column's children can include:
 
@@ -280,7 +286,10 @@ and panel layouts are unchanged.
 Import `craft:host/guidance@0.1.0` and call `point-at(panel, some(target))`.
 The panel must belong to the calling plugin. A target is a registered host command
 ID (for its ribbon button or menu item), `browser`, or `timeline-marker`.
-An unknown target returns an error without drawing a marker. The host draws its
+An unknown target returns `refused(reason)` without drawing a marker. Errors are a
+`guidance-error`: `refused` when the host turns a request down, and `unsupported`
+when the app offers no guidance, so a plugin that can do without the outline
+can carry on. The host draws its
 own theme accent outline when the control is visible; it never opens a menu or
 switches a ribbon tab to reveal the target.
 
