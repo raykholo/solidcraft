@@ -1737,6 +1737,11 @@ macro_rules! preference_settings {
     (@control $app:ident, $ui:ident, $field:ident, check_id_help($label:literal, $help:literal)) => {
         ui_kit::checkbox($ui, tr!($app, $label), &mut $app.preferences.$field).backing_on_hover_text(tr!($app, $help))
     };
+    (@control $app:ident, $ui:ident, $field:ident, number_help($label:literal, $help:literal, $range:expr)) => {
+        ui_kit::settings_row_help($ui, tr!($app, $label), tr!($app, $help), |ui| {
+            ui_kit::number_field(ui, &mut $app.preferences.$field, $range, 1.0, "")
+        })
+    };
     (@control $app:ident, $ui:ident, $field:ident, number($label:literal, $range:expr)) => {
         ui_kit::row($ui, tr!($app, $label), |ui| {
             ui_kit::number_field(ui, &mut $app.preferences.$field, $range, 1.0, "")
