@@ -103,9 +103,21 @@ mod tests {
         let a = [0.0; 3];
         let b = [1.0; 3];
         // With tolerances 1/64 each, opposite boundaries give a 1/16 width budget.
-        assert_eq!(unresolved_overlap(a, b, [0.96875; 3], [2.0; 3], 0.015625, 0.015625), Some(0.03125));
-        assert_eq!(unresolved_overlap(a, b, [0.5; 3], [2.0; 3], 0.015625, 0.015625), None);
-        assert_eq!(unresolved_overlap(a, b, b, [2.0; 3], 0.015625, 0.015625), None);
-        assert_eq!(unresolved_overlap(a, b, [1.5; 3], [2.0; 3], 0.015625, 0.015625), None);
+        assert_eq!(
+            unresolved_overlap(a, b, [0.96875; 3], [2.0; 3], 0.015625, 0.015625),
+            Some(0.03125)
+        );
+        assert_eq!(
+            unresolved_overlap(a, b, [0.5; 3], [2.0; 3], 0.015625, 0.015625),
+            None
+        );
+        assert_eq!(
+            unresolved_overlap(a, b, b, [2.0; 3], 0.015625, 0.015625),
+            None
+        );
+        assert_eq!(
+            unresolved_overlap(a, b, [1.5; 3], [2.0; 3], 0.015625, 0.015625),
+            None
+        );
     }
 }

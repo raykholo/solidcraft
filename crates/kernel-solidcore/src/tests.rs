@@ -5777,6 +5777,7 @@ fn bench_nurbs_heavy_ops() {
 /// change, never left as a body that cannot be measured or refused by SMLib's own findings.
 #[test]
 fn a_cone_tip_a_block_leaves_is_built_or_refused_as_too_thin() {
+    let mut failures = 0;
     for (tip, scale, shift) in [
         (0.00001, 1.0, Vec3::ZERO),
         (0.00001, 1.0, Vec3::new(100000.0, -200000.0, 50000.0)),
@@ -5788,9 +5789,18 @@ fn a_cone_tip_a_block_leaves_is_built_or_refused_as_too_thin() {
     ] {
         let height = 0.2 * scale;
         let base_radius = 0.15 * scale;
-        let cone = revolve_about_axis(Vec3::new(0.3 * scale, 0.2 * scale, 0.0) + shift, Vec3::Z, &[[0.0, 0.0], [base_radius, 0.0], [0.0, height]]).remove(0);
+        let cone =
+            revolve_about_axis(Vec3::new(0.3 * scale, 0.2 * scale, 0.0) + shift, Vec3::Z, &[[0.0, 0.0], [base_radius, 0.0], [0.0, height]]).remove(0);
         let block = box_solid(Vec3::new(0.0, 0.0, height - tip) + shift, Vec3::new(0.6 * scale, 0.4 * scale, 0.45 * scale) + shift).unwrap();
-        match boolean(&cone, &block, BoolOp::Intersect) {
+        // Public command stand-in only: no reporter design is read by this test.
+        // Report all rows before failing so one empty result cannot hide the other failures.
+        println!(
+            "tip={tip:e} scale={scale} shift={shift:?} cone_bounds={:?} block_bounds={:?} tolerances={:?}",
+            cone.exact_bounds(),
+            block.exact_bounds(),
+            (cone.tolerance(), block.tolerance())
+        );
+        let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match boolean(&cone, &block, BoolOp::Intersect) {
             Ok(Some(body)) => {
                 // Similar triangles give r / tip = 0.15 / 0.2; cone volume is pi*r*r*h/3.
                 let radius = base_radius * tip / height;
@@ -5806,6 +5816,10 @@ fn a_cone_tip_a_block_leaves_is_built_or_refused_as_too_thin() {
                 let e = e.to_string();
                 assert!(e.contains("too thin to be built as a solid"), "tip {tip} at {shift:?}: {e}");
             }
+        }));
+        if checked.is_err() {
+            failures += 1;
         }
     }
+    assert_eq!(failures, 0, "cone-tip cases failed; see each row above");
 }

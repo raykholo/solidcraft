@@ -42,9 +42,12 @@ mod smlib {
             let refusal = (|| {
                 let (ba, bb) = (a.exact_bounds().ok()?, b.exact_bounds().ok()?);
                 cad_geom::interval::box3::unresolved_overlap(
-                    [ba.min.x, ba.min.y, ba.min.z], [ba.max.x, ba.max.y, ba.max.z],
-                    [bb.min.x, bb.min.y, bb.min.z], [bb.max.x, bb.max.y, bb.max.z],
-                    a.tolerance(), b.tolerance(),
+                    [ba.min.x, ba.min.y, ba.min.z],
+                    [ba.max.x, ba.max.y, ba.max.z],
+                    [bb.min.x, bb.min.y, bb.min.z],
+                    [bb.max.x, bb.max.y, bb.max.z],
+                    a.tolerance(),
+                    b.tolerance(),
                 )
             })();
             if let Some(width) = refusal {
