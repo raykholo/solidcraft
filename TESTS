@@ -1,0 +1,4 @@
+craft-plugin panel_on_show_requires_a_capability_and_a_read_command
+solidcraft-engine panel_on_show_populates_initial_data_and_failure_keeps_it_open
+solidcraft-ui-egui on_show_is_queued_once_per_opening
+solidcraft-ui-egui plugin_install_review_names_panel_on_show
