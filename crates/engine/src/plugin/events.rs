@@ -268,7 +268,7 @@ fn invoke_listener(session: &mut Session, package: &Package, id: &str, entry: &s
     runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
     runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
     runtime.permissions.files.clear();
-    runtime.permissions.command_groups.clear();
+    // run_package restricts execution groups without changing the grants view.
     if let Some(entry) = runtime.entries.iter_mut().find(|declared| declared.name == entry) {
         // The host supplies the event envelope, independently of user entry inputs.
         entry.input_schema = json!({"type":"object"});
@@ -411,7 +411,7 @@ pub fn panel_shown(session: &mut Session, plugin: &str, panel: &str) {
         runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
         runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
         runtime.permissions.files.clear();
-        runtime.permissions.command_groups.clear();
+        // run_package restricts execution groups without changing the grants view.
         if let Some(entry) = runtime.entries.iter_mut().find(|item| item.name == entry) {
             entry.input_schema = json!({"type":"object"});
             entry.dialog_hook = false;
