@@ -121,6 +121,7 @@ fn a_loft_whose_walls_cross_saved_by_0_67_1_says_so_on_open() {
     let errors = |s: &Session| s.model.results.iter().filter_map(|r| r.error.clone()).collect::<Vec<_>>();
     // Opening forgives: the Loft is no longer built, so the last saved result is shown and kept
     // as it was saved, 0.67.1's 4,631,961.9 mm³.
+    assert!(!refused(&opened), "opening keeps the saved result: {:?}", errors(&opened));
     let names: Vec<String> = opened.model.state().bodies.iter().map(|b| b.name.clone()).collect();
     assert_eq!(names.len(), 1, "{names:?}");
     let got = run(&mut opened, "inspect.measure", json!({"bodies": names}))["bodies"][0]["volume_mm3"].as_f64().unwrap();
@@ -128,4 +129,12 @@ fn a_loft_whose_walls_cross_saved_by_0_67_1_says_so_on_open() {
     // Undo shows the rebuild, which is refused because its walls cross.
     run(&mut opened, "edit.undo", json!({}));
     assert!(refused(&opened), "{:?}", errors(&opened));
+    // Keeping the saved result is an undoable decision: Redo must restore that
+    // same body, rather than leave the refused rebuild in the document.
+    run(&mut opened, "edit.redo", json!({}));
+    assert!(!refused(&opened), "redo keeps the saved result: {:?}", errors(&opened));
+    let names: Vec<String> = opened.model.state().bodies.iter().map(|b| b.name.clone()).collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    let kept = run(&mut opened, "inspect.measure", json!({"bodies": names}))["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    assert!((kept - 4_631_961.9).abs() < 0.1, "the saved body is kept after redo: {kept}");
 }
