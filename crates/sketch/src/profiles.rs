@@ -2908,10 +2908,24 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
                     break;
                 }
             }
+            #[cfg(test)]
+            if tests::island_course::TRACE_JUNCTIONS.with(std::cell::Cell::get) {
+                eprintln!(
+                    "walk start={start} end={h} ok={ok} edges={} closed={} chord_area={}",
+                    hs.len(),
+                    h == start,
+                    Loop2 { segs: segs.clone() }.signed_area()
+                );
+            }
             if !ok || h != start {
                 continue;
             }
             let keep = without_lobes_of_no_area(&segs, &edge_nodes, |q| curve_end_index.contains(q));
+            #[cfg(test)]
+            if tests::island_course::TRACE_JUNCTIONS.with(std::cell::Cell::get) {
+                let removed: Vec<_> = hs.iter().zip(&keep).filter(|(_, kept)| !**kept).map(|(h, _)| *h).collect();
+                eprintln!("walk start={start} lobe edges removed={removed:?}");
+            }
             // The lobe traced from its other side is a loop of its own: no region either (below).
             lobe_twins.extend(hs.iter().zip(&keep).filter(|(_, k)| !**k).map(|(h, _)| h ^ 1));
             if keep.iter().any(|k| !k) {
@@ -2932,6 +2946,10 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
             let lp = Loop2 { segs: close_line_joints(restore_exact(segs, &ptags, &exact), ENDPOINT_JOIN_TOL) };
             let area = lp.signed_area();
             let perimeter: f64 = lp.segs.iter().map(Seg2::length).sum();
+            #[cfg(test)]
+            if tests::island_course::TRACE_JUNCTIONS.with(std::cell::Cell::get) {
+                eprintln!("walk start={start} restored area={area} perimeter={perimeter} segments={:?}", lp.segs);
+            }
             // A sliver a chorded curve's chords leave against an analytic curve where the two
             // only touch: the tangent contact is found as two crossings a few hundredths apart. The
             // drawing has no region there, so its longest chord goes and the sliver joins the region
@@ -2969,6 +2987,10 @@ fn island_loops(sk: &Sketch, curves: &[usize], max_edges: usize) -> Island {
         // seen from outside: no region of its own, so "all" doesn't build it alone (#22630).
         let gone: HashSet<usize> =
             traced.iter().filter(|(_, hs, thin)| *thin && !hs.is_empty() && hs.iter().all(|h| lobe_twins.contains(h))).map(|(i, _, _)| *i).collect();
+        #[cfg(test)]
+        if tests::island_course::TRACE_JUNCTIONS.with(std::cell::Cell::get) {
+            eprintln!("pass={pass} lobe loops removed={gone:?} sliver edges removed={slivers:?}");
+        }
         if !gone.is_empty() {
             let mut i = 0;
             loops.retain(|_| {
