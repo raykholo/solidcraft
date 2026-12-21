@@ -873,8 +873,7 @@ pub(crate) fn params(fields: &[(Field, Input)]) -> Result<Value, Problem> {
         let missing = || Problem::Missing(field.label.clone());
         let invalid = || Problem::Invalid(field.label.clone());
         if field.file_dialog.is_some() {
-            let Input::Text(path) = input else { return Err(invalid()) };
-            out.insert(field.key.clone(), if path.is_empty() { json!({"status":"cancelled"}) } else { json!({"status":"selected","path":path}) });
+            out.insert(field.key.clone(), file_answer(input).ok_or_else(invalid)?);
             continue;
         }
         let value = match (&field.kind, input) {
@@ -2162,7 +2161,19 @@ fn open_form_with_guard(
     Ok(())
 }
 
+fn file_answer(input: &Input) -> Option<Value> {
+    let Input::Text(path) = input else { return None };
+    Some(if path.is_empty() { json!({"status":"cancelled"}) } else { json!({"status":"selected","path":path}) })
+}
+
 fn stored_input(field: &Field, value: &Value) -> Option<Input> {
+    if field.file_dialog.is_some() {
+        return match value.get("status")?.as_str()? {
+            "selected" => Some(Input::Text(value.get("path")?.as_str()?.to_owned())),
+            "cancelled" => Some(Input::Text(String::new())),
+            _ => None,
+        };
+    }
     if let Kind::Selection { names, .. } = field.kind {
         let items = value
             .as_array()?
@@ -2194,6 +2205,9 @@ fn stored_input(field: &Field, value: &Value) -> Option<Input> {
 }
 
 fn input_value(field: &Field, input: &Input) -> Option<Value> {
+    if field.file_dialog.is_some() {
+        return file_answer(input);
+    }
     match input {
         Input::Raw(text) => Some(serde_json::from_str(text).unwrap_or_else(|_| json!(text))),
         Input::Selection(picks) => {
@@ -3157,7 +3171,12 @@ fn queue(app: &mut SolveApp, id: u64, request: Value, consent: Option<solidcraft
 /// Give a panel field's newer change to the run still waiting for its last one (#33497): the
 /// latest value wins, so quick changes do not line up a run each. Only when that run is the last
 /// thing queued, so nothing queued after it, such as a button press, sees a value set later.
-fn replace_waiting_change(app: &mut SolveApp, command: &str, params: &Value) -> bool {
+fn replace_waiting_change(
+    app: &mut SolveApp,
+    command: &str,
+    params: &Value,
+    consent: &Option<solidcraft_engine::plugin::folders::DialogFolders>,
+) -> bool {
     let is_change = |params: &Value| params["ui_event"]["event"] == "change";
     let field = |params: &Value| {
         let event = &params["ui_event"];
@@ -3174,6 +3193,10 @@ fn replace_waiting_change(app: &mut SolveApp, command: &str, params: &Value) -> 
         && field(&waiting.params["params"]) == field(params);
     if same {
         waiting.params["params"] = params.clone();
+        plugin_menu.folder_consents.remove(&waiting.serial);
+        if let Some(consent) = consent {
+            plugin_menu.folder_consents.insert(waiting.serial, consent.clone());
+        }
     }
     same
 }
@@ -3185,7 +3208,7 @@ pub(crate) fn run_panel(
     params: Value,
     consent: Option<solidcraft_engine::plugin::folders::DialogFolders>,
 ) -> Result<(), String> {
-    if replace_waiting_change(app, &command, &params) {
+    if replace_waiting_change(app, &command, &params, &consent) {
         return Ok(());
     }
     if app.plugin_menu.panel_runs.len() >= 16 {

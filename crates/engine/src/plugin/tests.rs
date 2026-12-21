@@ -7903,6 +7903,35 @@ fn background(px: ScPixel) -> vec4<f32> { return sc.top; }
     }
 
     #[test]
+    fn approval_edits_refuse_a_changed_or_revoked_baseline() {
+        let (mut s, root) = session("approval-baseline");
+        s.plugin_state.stored = Some(Default::default());
+        let archive = requested_package(&root);
+        s.execute(
+            "plugin.install",
+            &json!({"path":archive,"approve":{"command_groups":["file"],"folders":[{"name":"project","path":root,"read":true}]}}),
+        )
+        .unwrap();
+        let path = root.join("plugins/sample");
+        let package = read_package(&path.to_string_lossy()).unwrap();
+        let before = s.plugin_state.grants["sample"].clone();
+        let mut params = json!({"path":path,"approval":package.approval,"expected":{"grants":before},
+            "approve":{"command_groups":["file"],"folders":[{"name":"project","path":root,"read":true}]}});
+        let mut narrowed = before.clone();
+        narrowed.command_groups.clear();
+        narrowed.folders.clear();
+        grant_store::write(&root.join("plugins"), "sample", &narrowed).unwrap();
+        assert!(s.execute("plugin.approve", &params).is_err());
+        assert_eq!(grant_store::read_all(&root.join("plugins"))["sample"], narrowed);
+        grant_store::delete(&root.join("plugins"), "sample").unwrap();
+        assert!(s.execute("plugin.approve", &params).is_err());
+        assert!(!grant_store::read_all(&root.join("plugins")).contains_key("sample"));
+        params["expected"]["grants"] = Value::Null;
+        s.execute("plugin.approve", &params).unwrap();
+        assert_eq!(s.plugin_state.grants["sample"].folders.len(), 1);
+    }
+
+    #[test]
     fn install_approvals_are_validated_before_writing_and_dry_run_never_stores_them() {
         let (mut s, root) = session("approval");
         let path = requested_package(&root);

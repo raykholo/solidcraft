@@ -2869,3 +2869,52 @@ fn file_dialog_fields_validate_modes_placement_and_typed_answers() {
         file_dialog_fields(&json!({"properties":{"nested":{"properties":{"source":{"type":"object","x-solidcraft-file-dialog":"open"}}}}})).is_err()
     );
 }
+
+#[test]
+fn file_dialog_schema_preserves_field_conditions() {
+    let schema = json!({"type":"object","required":["source"],"properties":{
+        "use":{"type":"boolean"},
+        "source":{"type":"object","x-solidcraft-file-dialog":"open",
+            "x-solidcraft-visible-when":{"field":"use","eq":true},
+            "x-solidcraft-enabled-when":{"field":"use","eq":true}}
+    }});
+    let listed = strict_input_schema(&schema);
+    for key in ["x-solidcraft-visible-when", "x-solidcraft-enabled-when"] {
+        assert_eq!(listed["properties"]["source"][key], schema["properties"]["source"][key]);
+    }
+    check_input(&schema, &json!({"use":false})).unwrap();
+    check_input(&listed, &json!({"use":false})).unwrap();
+    assert!(check_input(&listed, &json!({"use":true})).is_err());
+}
+
+#[test]
+fn file_dialog_discovery_ignores_literal_values() {
+    for name in ["default", "const", "x-solidcraft-file-dialog"] {
+        let field = json!({"type":"object","x-solidcraft-file-dialog":"open"});
+        let mut schema = json!({"type":"object","properties":{}});
+        schema["properties"][name] = field.clone();
+        assert_eq!(file_dialog_fields(&schema).unwrap(), BTreeMap::from([(name.into(), false)]));
+        schema["properties"][name] = json!({"type":"object","properties":{"nested":field}});
+        assert!(file_dialog_fields(&schema).is_err());
+    }
+    for key in ["default", "const", "enum", "examples", "x-solidcraft-defaults"] {
+        let mut property = json!({"type":"object"});
+        property[key] = json!({"x-solidcraft-file-dialog":"open"});
+        let mut schema = json!({"type":"object","properties":{"literal":property}});
+        assert!(file_dialog_fields(&schema).unwrap().is_empty());
+        schema["properties"]["source"] = json!({"type":"object","x-solidcraft-file-dialog":"open"});
+        assert_eq!(file_dialog_fields(&schema).unwrap(), BTreeMap::from([("source".into(), false)]));
+    }
+}
+
+#[test]
+fn file_dialog_published_schema_checks_path_byte_and_control_limits() {
+    let schema = json!({"type":"object","properties":{"source":{"type":"object","x-solidcraft-file-dialog":"open"}}});
+    let listed = strict_input_schema(&schema);
+    assert!(listed["properties"]["source"]["oneOf"][1]["properties"]["path"]["pattern"].is_string());
+    for (path, valid) in [("é".repeat(2048), true), ("é".repeat(2049), false), ("a\nb".into(), false), ("a\u{85}b".into(), false)] {
+        let input = json!({"source":{"status":"selected","path":path}});
+        assert_eq!(check_input(&schema, &input).is_ok(), valid);
+        assert_eq!(check_input(&listed, &input).is_ok(), valid);
+    }
+}

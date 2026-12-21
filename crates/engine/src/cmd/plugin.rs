@@ -22,7 +22,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params("body, tolerance?: finite positive chord tolerance in mm (default 0.05); evaluated component-local mesh, corners at the same point shared, at most 8192 vertices and 16384 triangles; no files or model changes"),
     CommandSpec::new("plugin.approve", "Change Plugin Approvals", checked!("plugin.approve", approve)).icon("settings").noundo().doc_only()
         .contract(&TypedContract::<crate::schema::plugin::ApproveParams>::new()).output(output_schema_for::<crate::schema::plugin::ApproveResult>)
-        .params("path: installed package folder, approval: reviewed package hash, approve: replacement approvals using the install approval shape; requested names and access only; never opens a dialog or executes code"),
+        .params("path: installed package folder, approval: reviewed package hash, approve: replacement approvals using the install approval shape, expected?: {grants: prior stored record or null}; requested names and access only; never opens a dialog or executes code"),
     CommandSpec::new("plugin.check", "Check Plugin", checked!("plugin.check", check)).icon("inspect").noundo().read_only().doc_only()
         .contract(&TypedContract::<CheckParams>::new()).output(output_schema_for::<crate::schema::plugin::CheckResult>)
         .params("path: plugin package folder or .zip; checks it as Install and a call would (manifest, size limits, permissions, the component's WIT world and version) and lists each problem with how to fix it; runs no plugin code and installs nothing"),
@@ -531,6 +531,9 @@ fn approve(s: &mut Session, p: &Value) -> Result<Value> {
     grants.package_hash = Some(package.approval.clone());
     grants.folders.sort_by(|a, b| a.name.cmp(&b.name));
     s.plugin_state.refresh_stored();
+    if p.expected.as_ref().is_some_and(|expected| expected.grants.as_ref() != s.plugin_state.grants.get(&package.manifest.id)) {
+        return Err(bad(cmd, "stored approvals changed; review them again"));
+    }
     if !s.plugin_state.grants.contains_key(&package.manifest.id) && s.plugin_state.grants.len() >= 256 {
         return Err(bad(cmd, "at most 256 stored plugin grants"));
     }

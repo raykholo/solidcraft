@@ -4746,6 +4746,24 @@ mod native {
         assert_eq!(h.app.plugin_menu.panel_runs.len(), 2);
     }
 
+    #[test]
+    fn replacing_a_queued_file_change_replaces_and_removes_consent() {
+        let mut h = crate::scenario::Harness::new();
+        let consent = |approval: &str| solidcraft_engine::plugin::folders::DialogFolders {
+            plugin: "sample".into(),
+            approval: approval.into(),
+            entry: "set".into(),
+            folders: vec![],
+            files: vec![],
+        };
+        for chosen in [Some(consent("first")), Some(consent("second")), None] {
+            run_panel(&mut h.app, "sample.set".into(), panel_call("change", "/source", json!("file")), chosen.clone()).unwrap();
+            assert_eq!(h.app.control_held.len(), 1);
+            let serial = h.app.control_held.front().unwrap().serial;
+            assert_eq!(h.app.plugin_menu.folder_consents.get(&serial), chosen.as_ref());
+        }
+    }
+
     /// #33497: only a change waiting last in the queue is replaced, by a change of the same
     /// field: presses, other fields, other panels, other entries, other approvals and anything
     /// queued in between keep their runs and their order.
@@ -6583,4 +6601,24 @@ fn remembered_options_omit_run_file_answers() {
     h.app.plugin_menu.listed = vec![listed("files", vec![command])];
     remember_options(&mut h.app, "files", "load", &json!({"source":{"status":"selected","path":"/tmp/private.txt"},"size":2}), true);
     assert_eq!(remembered(&h.app, "files", "load").unwrap(), &json!({"size":2}));
+}
+
+#[test]
+fn stored_file_answers_use_the_same_encoding_for_validation_and_submission() {
+    let mut h = Harness::new();
+    let mut command = entry("load", "read", json!([]));
+    command.input_schema = json!({"type":"object","properties":{"source":{"type":"object","x-solidcraft-file-dialog":"open"}}});
+    h.app.plugin_menu.listed = vec![listed("files", vec![command])];
+    open_entry(&mut h.app, 0, 0);
+    let fields = h.app.plugin_menu.dialogs.last_mut().unwrap().fields.as_mut().unwrap();
+    let (field, input) = fields.iter_mut().find(|(field, _)| field.key == "source").unwrap();
+    for answer in [json!({"status":"selected","path":"/tmp/input.txt"}), json!({"status":"cancelled"})] {
+        *input = stored_input(field, &answer).unwrap();
+        assert!(matches!(input, Input::Text(_)));
+        assert_eq!(input_value(field, input), Some(answer.clone()));
+        let schema = json!({"type":"object","properties":{"source":{"type":"object","x-solidcraft-file-dialog":"open"}}});
+        craft_plugin::check_input(&schema, &json!({"source":input_value(field, input).unwrap()})).unwrap();
+        assert_eq!(params(&[(field.clone(), input.clone())]).unwrap()["source"], answer);
+        assert!(!field.folder_chosen, "restoration must not grant access");
+    }
 }
