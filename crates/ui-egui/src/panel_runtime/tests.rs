@@ -14482,6 +14482,7 @@ fn plugin_table_snapshot() -> solidcraft_engine::plugin::PanelSnapshot {
     data.set_data(&updates).unwrap();
     data.merge_frame();
     solidcraft_engine::plugin::PanelSnapshot {
+        pictures: Default::default(),
         plugin: "machining".into(),
         plugin_name: "Machining".into(),
         approval: "fixture".into(),

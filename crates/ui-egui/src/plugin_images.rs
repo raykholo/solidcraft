@@ -259,3 +259,33 @@ fn read(dir: &Path, plugin_id: &str, rel: &str) -> Result<String, String> {
 #[cfg(test)]
 #[path = "plugin_images_tests.rs"]
 mod tests;
+
+/// Runtime pictures arrive decoded from the command worker; the window only uploads pixels.
+pub(crate) fn register_runtime_panel(
+    ctx: &egui::Context,
+    prefix: &str,
+    pictures: &std::sync::Arc<BTreeMap<String, solidcraft_engine::plugin::swatches::Swatch>>,
+) {
+    type Cached = (std::sync::Arc<BTreeMap<String, solidcraft_engine::plugin::swatches::Swatch>>, std::sync::Arc<Artwork>);
+    let key = egui::Id::unique(("plugin-runtime-pictures", prefix));
+    let cached = ctx.data_mut(|data| data.get_temp::<Cached>(key));
+    if let Some((previous, _)) = &cached {
+        for path in previous.keys().filter(|path| !pictures.contains_key(*path)) {
+            crate::ui_kit::plugin_ui::set_image(ctx, prefix, path, None);
+        }
+    }
+    let loaded = match cached {
+        Some((previous, loaded)) if std::sync::Arc::ptr_eq(&previous, pictures) => loaded,
+        _ => {
+            let loaded = std::sync::Arc::new(artwork(solidcraft_engine::plugin::swatches::Report {
+                pictures: (**pictures).clone(),
+                ..Default::default()
+            }));
+            ctx.data_mut(|data| data.insert_temp(key, (pictures.clone(), loaded.clone())));
+            loaded
+        }
+    };
+    for (path, picture) in &loaded.pictures {
+        crate::ui_kit::plugin_ui::set_image(ctx, prefix, path, Some(picture.texture(ctx)));
+    }
+}

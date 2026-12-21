@@ -238,7 +238,12 @@ The host validates package paths when loading the manifest. It reads and decodes
 pictures in the background, using the picture limits independently of the 256 KiB
 layout-file limit. Missing files and invalid pictures produce warnings and show
 the declared alt text; the rest of the plugin keeps working. Pictures never read
-granted folders or URLs.
+granted folders or URLs. Pictures anywhere in a `ui.set-controls` tree use the
+same package path, format, size, and still-image checks. An invalid runtime
+picture refuses the update and keeps the previous tree. The 64-picture limit
+counts distinct declared and accepted runtime names together for the package,
+including names used by earlier trees. Runtime pictures are decoded on the
+command worker; the window only uploads the checked pixels.
 
 For example, a column's children can include:
 

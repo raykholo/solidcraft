@@ -369,6 +369,7 @@ fn panel_button_package_icons_load_and_missing_or_refused_images_show_label_alon
     assert_eq!(crate::panel_runtime::resolve_plugin_panel_icon(None, Some(&listed.images)), None);
 
     let panel = PanelSnapshot {
+        pictures: Default::default(),
         plugin: "cam".into(),
         units: "mm".into(),
         plugin_name: "CAM".into(),
@@ -511,4 +512,18 @@ fn package_panel_picture_above_layout_limit_loads_and_missing_picture_shows_alt(
         }
     }
     assert!(output.shapes.iter().any(|shape| has_alt(&shape.shape)));
+}
+
+#[test]
+fn runtime_package_picture_registers_without_a_static_declaration() {
+    let ctx = crate::fonts::test_context();
+    let prefix = "plugin-panel:runtime:main";
+    let pictures = std::sync::Arc::new(
+        [("undeclared.png".into(), solidcraft_engine::plugin::swatches::Swatch { size: [1, 1], rgba: vec![255; 4] })].into(),
+    );
+    register_runtime_panel(&ctx, prefix, &pictures);
+    let key = egui::Id::unique(("plugin-ui-image", prefix, "undeclared.png"));
+    assert!(ctx.data_mut(|data| data.get_temp::<egui::load::SizedTexture>(key)).is_some());
+    register_runtime_panel(&ctx, prefix, &Default::default());
+    assert!(ctx.data_mut(|data| data.get_temp::<egui::load::SizedTexture>(key)).is_none());
 }

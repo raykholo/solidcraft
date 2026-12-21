@@ -518,6 +518,7 @@ impl PanelController for PluginController {
         }
         let artwork = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.artwork.get(&panel.plugin).cloned());
         let prefix = format!("plugin-panel:{}:{}", panel.plugin, panel.panel.id);
+        crate::plugin_images::register_runtime_panel(ui.ctx(), &prefix, &panel.pictures);
         crate::plugin_images::register_panel(ui.ctx(), &prefix, artwork.as_ref());
         let units = panel.units.as_str();
         let images = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.images.get(&panel.plugin).cloned());

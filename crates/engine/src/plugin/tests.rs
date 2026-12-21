@@ -10148,3 +10148,47 @@ fn command_namespace_snapshot_refuses_new_commands_and_read_entry_edits() {
     assert!(matches!(error.host_error(), Some(HostError::PermissionDenied { permission }) if permission.contains("install approval")), "{error}");
     assert!(host.session.doc.features.is_empty());
 }
+
+#[test]
+fn runtime_pictures_are_checked_and_the_package_limit_keeps_the_old_tree() {
+    let mut manifest = panel_manifest();
+    manifest["capabilities"] = json!(["commands@0.2", "ui@0.4", "ui-controls@0.1"]);
+    manifest["runtime"]["ui"]["ui_version"] = json!(4);
+    manifest["runtime"]["ui"]["panels"][0]["layout"]["nodes"][0]["widget"] =
+        json!({"controls":{"root":{"control":"label", "id":"old", "text":"Ready"}}});
+    let parsed = parse_manifest(manifest.to_string().as_bytes(), "sample").unwrap();
+    let runtime = parsed.runtime.as_ref().unwrap();
+    let mut host = panel_host();
+    host.session.plugin_state.panels.get_mut("sample").unwrap().declarations = runtime.ui.clone().unwrap();
+    let root = solidcraft_io::vfs::temp_dir().join(format!("sc-runtime-pictures-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    host.session.plugin_state.packages.insert("sample".into(), root.to_string_lossy().into_owned());
+    host.begin_transaction().unwrap();
+    let tree = |name: &str| ui::ControlsSpec {
+        root: json!({"control":"column", "id":"root", "children":[
+            {"control":"image", "id":"picture", "file":name}
+        ]}),
+    };
+    for index in 0..64 {
+        let name = format!("picture-{index}.png");
+        std::fs::write(root.join(&name), crate::drawing_pictures::tests::red_blue()).unwrap();
+        host.ui_set_controls("jobs", &tree(&name), runtime).unwrap();
+    }
+    let previous = host.ui_controls("jobs");
+    assert_eq!(previous, Some(tree("picture-63.png")));
+    assert!(matches!(host.ui_set_controls("jobs", &tree("extra.png"), runtime), Err(HostError::LimitExceeded { .. })));
+    assert_eq!(host.ui_controls("jobs"), previous);
+    host.rollback_transaction().unwrap();
+    host.begin_transaction().unwrap();
+    for name in ["missing.png", "bad.png"] {
+        if name == "bad.png" {
+            std::fs::write(root.join(name), b"invalid").unwrap();
+        }
+        let previous = host.ui_controls("jobs");
+        assert!(matches!(host.ui_set_controls("jobs", &tree(name), runtime), Err(HostError::InvalidInput { .. })));
+        assert_eq!(host.ui_controls("jobs"), previous);
+    }
+    host.ui_set_controls("jobs", &tree("picture-0.png"), runtime).unwrap();
+    host.commit_transaction().unwrap();
+    assert!(host.session.plugin_panels()[0].pictures.contains_key("picture-0.png"));
+}

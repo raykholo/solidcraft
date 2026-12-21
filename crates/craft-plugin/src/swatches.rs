@@ -33,7 +33,7 @@ const SWATCH_LIMITS: Limits = Limits { bytes: MAX_BYTES, side: 256, kept_side: 2
 const IMAGE_LIMITS: Limits = Limits { bytes: IMAGE_MAX_BYTES, side: IMAGE_MAX_SIDE, kept_side: IMAGE_KEPT_SIDE, alloc: 32 * 1024 * 1024 };
 
 /// Decoded once at package load, independent of any UI or theme.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Swatch {
     pub size: [usize; 2],
     pub rgba: Vec<u8>,
@@ -236,9 +236,16 @@ fn decode_panel_image(path: &str, bytes: &[u8]) -> Result<Swatch, String> {
 /// path as option pictures, and keeps at most 64 MiB of pixels across a panel declaration.
 pub fn check_panel_images(
     ui: &crate::ui::Declarations,
+    read: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<BTreeMap<String, Swatch>, String> {
+    check_panel_image_paths(ui.panel_images(), read)
+}
+
+/// Check an explicit set of runtime or declared package pictures with identical limits.
+pub fn check_panel_image_paths(
+    paths: Vec<String>,
     mut read: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<BTreeMap<String, Swatch>, String> {
-    let paths = ui.panel_images();
     if paths.len() > 64 {
         return Err("panel images: at most 64 distinct pictures".into());
     }

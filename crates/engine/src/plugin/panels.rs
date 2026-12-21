@@ -3,6 +3,8 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelPackage {
+    pub picture_names: BTreeSet<String>,
+    pub pictures: std::sync::Arc<BTreeMap<String, swatches::Swatch>>,
     pub point_at_granted: bool,
     pub point_at: Option<(String, String)>,
     pub name: String,
@@ -16,6 +18,7 @@ pub struct PanelPackage {
 
 #[derive(Clone, Debug)]
 pub struct PanelSnapshot {
+    pub pictures: std::sync::Arc<BTreeMap<String, swatches::Swatch>>,
     pub plugin: String,
     pub units: String,
     pub plugin_name: String,
@@ -38,6 +41,8 @@ pub(super) fn register_package(session: &mut Session, package: &Package) -> Resu
     session.plugin_state.panels.insert(
         id.clone(),
         PanelPackage {
+            picture_names: declarations.panel_images().into_iter().collect(),
+            pictures: Default::default(),
             point_at_granted: package.manifest.granted_capabilities().iter().any(|capability| capability == "point-at@0.1"),
             point_at: None,
             name: package.manifest.name.clone(),
@@ -101,6 +106,7 @@ impl Session {
             .filter(|(id, _)| !self.disabled_plugins.contains(*id))
             .flat_map(|(id, package)| {
                 package.declarations.panels.iter().map(move |panel| PanelSnapshot {
+                    pictures: package.pictures.clone(),
                     plugin: id.clone(),
                     units: self.doc.units.clone(),
                     plugin_name: package.name.clone(),
@@ -161,7 +167,26 @@ pub(super) fn set_controls(
     if session.plugin_state.on_show_panel.as_deref().is_some_and(|own| own != panel) {
         return Err(HostError::PermissionDenied { permission: "on_show may update only its own panel".into() });
     }
-    caller(Some(session), panel)?.declarations.set_controls(panel, controls.clone(), runtime)
+    let folder = session.plugin_state.ui_caller.as_ref().and_then(|id| session.plugin_state.packages.get(id)).cloned();
+    let package = caller(Some(session), panel)?;
+    let mut declarations = package.declarations.clone();
+    declarations.set_controls(panel, controls.clone(), runtime)?;
+    let names: BTreeSet<_> = package.picture_names.iter().cloned().chain(declarations.panel_images()).collect();
+    if names.len() > 64 {
+        return Err(HostError::LimitExceeded { limit: "panel images: at most 64 distinct pictures".into() });
+    }
+    let paths = declarations.panel_images().into_iter().filter(|path| !package.pictures.contains_key(path)).collect();
+    let loaded = swatches::check_panel_image_paths(paths, |path| {
+        let folder = folder.as_ref().ok_or_else(|| "package folder is unavailable".to_string())?;
+        swatches::read_artwork(Path::new(folder), path)
+    })
+    .map_err(|reason| HostError::InvalidInput { field: "ui.image".into(), reason })?;
+    let mut pictures = (*package.pictures).clone();
+    pictures.extend(loaded);
+    package.pictures = std::sync::Arc::new(pictures);
+    package.picture_names = names;
+    package.declarations = declarations;
+    Ok(())
 }
 
 pub(super) fn controls(session: &Session, panel: &str) -> Option<ui::ControlsSpec> {
