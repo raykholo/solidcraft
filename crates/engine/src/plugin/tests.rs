@@ -613,7 +613,6 @@ fn layout_file_budgets_are_separate_from_manifest_and_count_distinct_files() {
 }
 
 fn design_host(session: Session) -> SolidCraftHost {
-    drawing_steps: Vec::new(),
     SolidCraftHost {
         user_data: None,
         session,
@@ -967,7 +966,6 @@ fn accepting_a_computation_keeps_sketch_flags_apart_and_a_live_unisolate() {
 }
 
 fn panel_host() -> SolidCraftHost {
-    drawing_steps: Vec::new(),
     let package = Package {
         requested_limits: None,
         manifest: parse_manifest(panel_manifest().to_string().as_bytes(), "sample").unwrap(),
@@ -8869,7 +8867,6 @@ fn background(px: ScPixel) -> vec4<f32> { return sc.top; }
 }
 
 fn user_storage_host(root: &Path, id: &str) -> SolidCraftHost {
-    drawing_steps: Vec::new(),
     let mut session = Session::new(solidcraft_doc::Document::new("A different design"));
     session.plugin_state.user.user_settings_dir = Some(root.to_path_buf());
     session.plugin_state.user.user_storage_caller = Some(id.into());
