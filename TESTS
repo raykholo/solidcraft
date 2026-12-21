@@ -1,0 +1,4 @@
+solidcraft-ui-egui optional_folder_window_recovery_uses_picker_and_retries_once
+solidcraft-ui-egui plugin_install_optional_folder_can_be_deferred
+solidcraft-ui-egui plugin_install_required_folder_still_blocks_review
+solidcraft-ui-egui remembered_options_omit_run_file_answers
