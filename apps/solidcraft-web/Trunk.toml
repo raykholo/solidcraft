@@ -14,3 +14,8 @@ port = 8781
 stage = "post_build"
 command = "cargo"
 command_arguments = ["xtask", "web-offline"]
+
+[[hooks]]
+stage = "pre_build"
+command = "python3"
+command_arguments = ["plugin-runtime.py"]

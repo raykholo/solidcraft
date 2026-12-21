@@ -5,7 +5,8 @@
 //! ([`folder`]). With nothing registered, which is every build but a host's own, none of it does
 //! anything.
 //!
-//! A package here has no runtime component: it offers shaders, themes, and pictures.
+//! Runtime packages are registered through `SolveApp::register_bundled_plugin`, which leaves
+//! them disabled until approved.
 
 use std::path::Path;
 #[cfg(not(test))]
@@ -33,7 +34,6 @@ thread_local! {
 }
 
 /// Makes `package` installed for good. A second registration of the same id changes nothing.
-#[cfg(any(feature = "cat", test))]
 pub(crate) fn register(package: Package) {
     #[cfg(not(test))]
     let mut packages = PACKAGES.lock().unwrap_or_else(PoisonError::into_inner);
@@ -79,6 +79,9 @@ fn split(path: &Path) -> Option<(Package, String)> {
 /// A built-in package's manifest, read, and checked as an installed package's is.
 pub(crate) fn manifest(id: &str) -> Result<solidcraft_engine::plugin::Manifest, String> {
     let dir = std::path::PathBuf::from(folder(id));
+    if let Some(package) = solidcraft_engine::plugin::bundled::read(&dir.to_string_lossy()) {
+        return Ok(package.manifest);
+    }
     let Some(bytes) = read(&dir.join("plugin.json"), solidcraft_engine::plugin::MAX_MANIFEST_BYTES) else {
         return Err("not a built-in package".into());
     };

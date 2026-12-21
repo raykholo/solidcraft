@@ -1,0 +1,6 @@
+{
+  "en": {
+    "plugin_storage.restore_failed": "Could not restore browser plugins: {error}",
+    "plugin_storage.write_failed": "Could not save browser plugin data: {error}"
+  }
+}

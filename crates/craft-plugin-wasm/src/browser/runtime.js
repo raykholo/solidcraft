@@ -1,0 +1,136 @@
+// Original browser adapter. The tool has private, empty WASI; guests receive only Craft imports.
+let toolPromise;
+let testTool;
+// Tests use the same checksum-verified build assets without requiring a custom HTTP server.
+export function configure_test_tool(tools, source) { if (!testTool) testTool = { tools, source }; }
+const cache = [];
+class ClosedResource {
+  constructor() { throw new Error('the transpiler has no filesystem or terminal authority'); }
+}
+class OutputStream {
+  blockingWriteAndFlush() {}
+  write() {}
+  flush() {}
+  checkWrite() { return 65536n; }
+}
+class InputStream { blockingRead() { throw { tag: 'closed' }; } }
+function toolImports() {
+  return {
+    'wasi:cli/environment': { getEnvironment: () => [] },
+    'wasi:cli/exit': { exit: () => { throw new Error('transpiler exit'); } },
+    'wasi:cli/stderr': { getStderr: () => new OutputStream() },
+    'wasi:cli/stdout': { getStdout: () => new OutputStream() },
+    'wasi:cli/stdin': { getStdin: () => new InputStream() },
+    'wasi:cli/terminal-input': { TerminalInput: ClosedResource },
+    'wasi:cli/terminal-output': { TerminalOutput: ClosedResource },
+    'wasi:cli/terminal-stderr': { getTerminalStderr: () => undefined },
+    'wasi:cli/terminal-stdin': { getTerminalStdin: () => undefined },
+    'wasi:cli/terminal-stdout': { getTerminalStdout: () => undefined },
+    'wasi:filesystem/preopens': { getDirectories: () => [] },
+    'wasi:filesystem/types': { Descriptor: ClosedResource, DirectoryEntryStream: ClosedResource, filesystemErrorCode: () => undefined },
+    'wasi:io/error': { Error: ClosedResource },
+    'wasi:io/streams': { InputStream, OutputStream },
+    'wasi:random/random': { getRandomBytes: len => { const bytes = new Uint8Array(Number(len)); for (let i = 0; i < bytes.length; i += 65536) crypto.getRandomValues(bytes.subarray(i, i + 65536)); return bytes; } },
+  };
+}
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+function hit(bytes, memory) { return cache.find(e => e.memory === memory && same(bytes, e.bytes)); }
+export async function prepare(bytes, memory, meter) {
+  bytes = bytes.slice();
+  if (hit(bytes, memory)) return true;
+  if (!toolPromise) toolPromise = (async () => {
+    const base = new URL('plugin-runtime/', document.baseURI);
+    const sourceUrl = testTool ? URL.createObjectURL(new Blob([testTool.source], { type: 'text/javascript' })) : undefined;
+    let instantiateTool;
+    try { ({ instantiate: instantiateTool } = await import(sourceUrl || new URL('js-component-bindgen-component-instantiation.js', base).href)); }
+    finally { if (sourceUrl) URL.revokeObjectURL(sourceUrl); }
+    const modules = testTool ? await Promise.all(testTool.tools.map(bytes => WebAssembly.compile(bytes))) : await Promise.all(['', '2', '3', '4'].map(async suffix => {
+      const response = await fetch(new URL(`js-component-bindgen-component.core${suffix}.wasm`, base));
+      if (!response.ok) throw new Error('missing pinned plugin runtime assets');
+      return WebAssembly.compile(await response.arrayBuffer());
+    }));
+    return instantiateTool(path => modules[Number(/core(\d*)\.wasm$/.exec(path)[1] || 1) - 1], toolImports());
+  })();
+  const tool = await toolPromise;
+  let output;
+  try { output = tool.generate(bytes, { name: 'plugin', instantiation: { tag: 'sync' }, noTypescript: true, noNodejsCompat: true, base64Cutoff: 0 }); }
+  catch (error) { if (error instanceof WebAssembly.RuntimeError) toolPromise = undefined; throw error; }
+  const files = new Map(output.files);
+  for (const [name, range] of output.inputFiles || []) files.set(name, bytes.slice(range.offset, range.offset + range.length));
+  const allowed = new Set(['types','commands','log','control','clock','files','ui','ui-v2','design-state','user-storage']);
+  for (const name of output.imports) {
+    const match = /^craft:plugin\/([^@]+)@0\.2\.0$/.exec(name);
+    if (!match || !allowed.has(match[1])) throw new Error(`unsupported component import: ${name}`);
+  }
+  const modules = new Map();
+  for (const [name, content] of files) if (name.endsWith('.wasm')) modules.set(name, await WebAssembly.compile(meter(limitMemory(content, memory))));
+  const source = files.get('plugin.js');
+  if (!source) throw new Error('transpiler emitted no instantiation glue');
+  const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  let instantiate;
+  try { ({ instantiate } = await import(/* @vite-ignore */ url)); } finally { URL.revokeObjectURL(url); }
+  if (typeof instantiate !== 'function') throw new Error('transpiler emitted no synchronous instantiate export');
+  cache.push({ bytes: bytes.slice(), memory, modules, instantiate, imports: output.imports });
+  if (cache.length > 8) cache.shift();
+  return false;
+}
+// Bound each locally defined Wasm32 memory before the browser compiles it. Imported memories
+// can only come from another generated core module; arbitrary imports are never provided.
+function limitMemory(bytes, maximum) {
+  let pos = 8;
+  const read = () => { let value = 0, shift = 0, byte; do { if (pos >= bytes.length || shift > 28) throw new Error('invalid wasm integer'); byte = bytes[pos++]; value += (byte & 127) * 2 ** shift; shift += 7; } while (byte & 128); return value; };
+  const leb = value => { const out = []; do { const part = value % 128; value = Math.floor(value / 128); out.push(part | (value ? 128 : 0)); } while (value); return out; };
+  const output = [...bytes.subarray(0, 8)];
+  while (pos < bytes.length) {
+    const id = bytes[pos++], size = read(), start = pos, end = start + size;
+    if (end > bytes.length) throw new Error('invalid wasm section');
+    let content;
+    if (id === 5) {
+      const count = read();
+      if (count > 1) throw new Error('multiple memories are unsupported');
+      content = [...leb(count)];
+      for (let i = 0; i < count; i++) {
+        const flags = read(), min = read(), max = flags & 1 ? read() : maximum;
+        if (flags & ~1 || min > maximum) throw new Error('memory exceeds the approved Wasm32 limit');
+        content.push(1, ...leb(min), ...leb(Math.min(max, maximum)));
+      }
+      if (pos !== end) throw new Error('invalid memory section');
+    } else content = bytes.subarray(start, end);
+    output.push(id, ...leb(content.length));
+    // Avoid spreading large modules onto the JavaScript call stack.
+    for (const byte of content) output.push(byte);
+    pos = end;
+  }
+  return new Uint8Array(output);
+}
+export function ready(bytes, memory) { return Boolean(hit(bytes, memory)); }
+export function invoke(bytes, memory, fuel, callback, kind, entry, params, event) {
+  const fuelGlobal = new WebAssembly.Global({ value: 'i64', mutable: true }, BigInt(fuel));
+  try { return invokeWithFuel(bytes, memory, fuelGlobal, callback, kind, entry, params, event); }
+  catch (error) {
+    if (error instanceof WebAssembly.RuntimeError && fuelGlobal.value === 0n) throw { craftFuelExhausted: true };
+    throw error;
+  }
+}
+function invokeWithFuel(bytes, memory, fuelGlobal, callback, kind, entry, params, event) {
+  const prepared = hit(bytes, memory);
+  if (!prepared) throw new Error('component must be prepared asynchronously before execution');
+  const imports = {};
+  for (const name of prepared.imports) {
+    const iface = name.split('/')[1].split('@')[0];
+    imports[name] = new Proxy({}, { get: (_, method) => (...args) => {
+      const result = JSON.parse(callback(`${iface === 'commands' ? 'command' : iface === 'ui-v2' ? 'ui' : iface}.${String(method).replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`, JSON.stringify(args, (_, value) => typeof value === 'bigint' ? value.toString() : value)));
+      if (!result.ok) throw result.error;
+      if (iface === "clock") return BigInt(result.value);
+      if (iface === "control" && method === "usage") return Object.fromEntries(Object.entries(result.value).map(([key, value]) => [key, BigInt(value)]));
+      return result.value;
+    } });
+  }
+  const instance = prepared.instantiate(path => { const module = prepared.modules.get(path); if (!module) throw new Error('unknown core module'); return module; }, imports, (module, imports) => new WebAssembly.Instance(module, { ...imports, 'craft:fuel': { remaining: fuelGlobal } }));
+  const iface = name => instance[`craft:plugin/${name}@0.2.0`] || instance[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())];
+  const provider = iface('ui-provider-v2') || iface('ui-provider');
+  if (kind === 'describe') return JSON.stringify(provider.describe());
+  if (provider) { const validated = JSON.parse(callback('$describe', JSON.stringify(provider.describe()))); if (!validated.ok) throw validated.error; }
+  if (event) (iface('ui-provider-v2') || iface('ui-provider')).onEvent(JSON.parse(event, (_, value) => value && value.tag === 'integer' ? { ...value, val: BigInt(value.val) } : value));
+  return iface('entry').execute(entry, params);
+}

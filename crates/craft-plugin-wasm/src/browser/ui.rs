@@ -1,0 +1,161 @@
+//! Conversion between jco's WIT objects and the shared panel model.
+use craft_plugin::{HostError, Result, RuntimeManifest, ui as model};
+use serde_json::{Map, Value};
+
+fn invalid(reason: impl ToString) -> HostError {
+    HostError::InvalidInput { field: "ui-provider.describe".into(), reason: reason.to_string() }
+}
+
+fn snake(name: &str) -> String {
+    let mut result = String::new();
+    for c in name.chars() {
+        if c.is_ascii_uppercase() {
+            result.push('_');
+            result.push(c.to_ascii_lowercase());
+        } else {
+            result.push(c);
+        }
+    }
+    result
+}
+
+/// WIT variants use `{tag, val}`; serde uses an externally tagged object.
+fn variant(value: Value) -> Result<Value> {
+    let Value::Object(mut object) = value else { return Err(invalid("expected a WIT variant")) };
+    let tag = object.remove("tag").and_then(|v| v.as_str().map(str::to_owned)).ok_or_else(|| invalid("missing variant tag"))?;
+    if let Some(payload) = object.remove("val") { Ok(Value::Object(Map::from_iter([(tag, payload)]))) } else { Ok(Value::String(tag)) }
+}
+
+fn normalize(value: Value, depth: usize) -> Result<Value> {
+    if depth > 64 {
+        return Err(invalid("declarations exceed 64 nested levels"));
+    }
+    match value {
+        Value::Array(values) => values.into_iter().map(|value| normalize(value, depth + 1)).collect::<Result<Vec<_>>>().map(Value::Array),
+        Value::Object(values) => {
+            let mut result = Map::new();
+            for (key, value) in values {
+                let key = snake(&key);
+                let value = normalize(value, depth + 1)?;
+                let value = match key.as_str() {
+                    "widget" => variant(value)?,
+                    "enabled" if !value.is_null() => {
+                        let tag = value.get("tag").and_then(Value::as_str).ok_or_else(|| invalid("missing enabled tag"))?;
+                        let payload = value.get("val").cloned().ok_or_else(|| invalid("missing enabled value"))?;
+                        match tag {
+                            "literal" if payload.is_boolean() => payload,
+                            "bind" if payload.is_string() => Value::Object(Map::from_iter([("bind".into(), payload)])),
+                            _ => return Err(invalid("invalid enabled variant")),
+                        }
+                    }
+                    _ => value,
+                };
+                result.insert(key, value);
+            }
+            Ok(Value::Object(result))
+        }
+        value => Ok(value),
+    }
+}
+
+pub(super) fn declarations(value: Value, runtime: &RuntimeManifest) -> Result<model::Declarations> {
+    let mut declarations: model::Declarations = serde_json::from_value(normalize(value, 0)?).map_err(invalid)?;
+    if let Some(approved) = runtime.ui.as_ref() {
+        for panel in &mut declarations.panels {
+            if let Some(declared) = approved.panel(&panel.id) {
+                panel.initially_visible = declared.initially_visible;
+                panel.default_height = declared.default_height;
+            }
+        }
+    }
+    declarations.validate(runtime)?;
+    if runtime.ui.as_ref().is_some_and(|approved| approved != &declarations) {
+        return Err(HostError::InvalidManifest {
+            field: "runtime.ui".into(),
+            reason: "ui-provider.describe differs from the manifest's approved declarations".into(),
+        });
+    }
+    Ok(declarations)
+}
+
+pub(super) fn event(event: &model::UiEvent) -> Result<Value> {
+    let mut value = serde_json::to_value(event).map_err(invalid)?;
+    if let Some(scalar) = value.get_mut("value") {
+        *scalar = match scalar.take() {
+            Value::String(tag) => serde_json::json!({"tag": tag}),
+            Value::Object(object) => {
+                let (tag, payload) = object.into_iter().next().ok_or_else(|| invalid("empty event value"))?;
+                let payload = if tag == "integer" { Value::String(payload.to_string()) } else { payload };
+                serde_json::json!({"tag": tag, "val": payload})
+            }
+            Value::Null => Value::Null,
+            _ => return Err(invalid("invalid event value")),
+        };
+    }
+    Ok(value)
+}
+
+pub(super) fn data(value: Value) -> Result<Vec<model::Datum>> {
+    let Value::Array(values) = value else { return Err(invalid("expected datum list")) };
+    values
+        .into_iter()
+        .map(|mut value| {
+            let object = value.as_object_mut().ok_or_else(|| invalid("expected datum"))?;
+            let mut scalar = object.remove("value").ok_or_else(|| invalid("missing datum value"))?;
+            if scalar.get("tag").and_then(Value::as_str) == Some("integer") {
+                if let Some(text) = scalar.get("val").and_then(Value::as_str) {
+                    let integer: i64 = text.parse().map_err(invalid)?;
+                    scalar["val"] = Value::from(integer);
+                }
+            }
+            object.insert("value".into(), variant(scalar)?);
+            serde_json::from_value(value).map_err(invalid)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn panel_v2_buttons_keep_enabled_bindings() {
+        let value = normalize(
+            json!({"widget": {"tag": "button", "val": {
+                "label": "Next", "icon": null, "entry": "next",
+                "enabled": {"tag": "bind", "val": "/ready"}
+            }}}),
+            0,
+        )
+        .expect("valid WIT button");
+        let node: model::Node = serde_json::from_value(value).expect("shared node model");
+        assert!(matches!(node.widget, model::Widget::Button(model::ButtonSpec {
+            enabled: Some(model::BindableBool::Binding { bind }), ..
+        }) if bind == "/ready"));
+    }
+
+    #[wasm_bindgen_test]
+    fn panel_values_round_trip_without_losing_integer_precision() {
+        let event = model::UiEvent {
+            panel: "lesson".into(),
+            event: model::EventKind::Change,
+            path: "/step".into(),
+            row: None,
+            value: Some(model::UiValue::Integer(i64::MAX)),
+        };
+        let wire = super::event(&event).expect("event");
+        let converted = data(json!([{"path": "/step", "value": wire["value"]}])).expect("data");
+        assert_eq!(converted[0].value, model::UiValue::Integer(i64::MAX));
+    }
+
+    #[wasm_bindgen_test]
+    fn oversized_ui_nesting_is_refused() {
+        let mut value = Value::Null;
+        for _ in 0..66 {
+            value = json!([value]);
+        }
+        assert!(normalize(value, 0).is_err());
+    }
+}

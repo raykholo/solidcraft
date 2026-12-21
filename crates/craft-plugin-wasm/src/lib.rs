@@ -8,6 +8,11 @@ use std::path::PathBuf;
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod native;
 
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(target_arch = "wasm32")]
+pub use browser::{precompile, precompile_async};
+
 /// A live screen (`screen@0.1`): one instance the app keeps running on a worker of its own.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub use native::screen::{ScreenSession, thread_stack_bytes as screen_thread_stack_bytes};
@@ -70,7 +75,11 @@ pub fn run_with_options<H: PluginHost + 'static>(
         let _ = native::optimize_in_background();
         ran
     }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        browser::run(host, manifest, component, entry, params, None, options)
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
     {
         let _ = (manifest, component, entry, params, options);
         (host, Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() }))
@@ -110,7 +119,11 @@ pub fn check_component(manifest: &Manifest, component: &[u8]) -> Result<()> {
     {
         native::check_component(manifest, component, RuntimeOptions::default())
     }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        browser::check_component(manifest, component)
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
     {
         let _ = (manifest, component);
         Err(craft_plugin::HostError::Trap { reason: "checking a component requires an x86-64 or AArch64 native build".into() })
@@ -188,7 +201,11 @@ pub fn describe_ui<H: PluginHost + 'static>(host: H, manifest: &Manifest, compon
     {
         native::ui_describe(host, manifest, component, RuntimeOptions::default())
     }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        browser::describe_ui(host, manifest, component)
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
     {
         let _ = (manifest, component);
         (host, Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() }))
@@ -209,7 +226,11 @@ pub fn run_ui_event<H: PluginHost + 'static>(
     {
         native::run_call(host, manifest, component, entry, params, Some(event), RuntimeOptions::default())
     }
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(target_arch = "wasm32")]
+    {
+        browser::run(host, manifest, component, entry, params, Some(event), RuntimeOptions::default())
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
     {
         let _ = (manifest, component, entry, params, event);
         (host, Err(craft_plugin::HostError::Trap { reason: "component execution requires an x86-64 or AArch64 native build".into() }))

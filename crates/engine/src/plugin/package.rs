@@ -1,5 +1,6 @@
 //! Validation and storage of approved grants, and native plugin removal.
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::schema::plugin::RemoveResult;
 
 fn invalid(reason: impl Into<String>) -> EngineError {
@@ -61,6 +62,7 @@ pub fn validate_grants(manifest: &Manifest, grants: &Grants) -> Result<()> {
     }
     Ok(())
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn root(s: &Session) -> Result<PathBuf> {
     s.plugin_state.plugins_dir().ok_or_else(|| invalid("plugin directory is unavailable"))
 }
@@ -82,6 +84,7 @@ pub fn store_grants(s: &mut Session, package: &install::Unpacked, mut grants: Gr
 }
 
 /// Deleting a whole folder must not bypass a caller's hidden-path restrictions.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn check_remove_tree(root: &Path) -> Result<()> {
     if solidcraft_io::vfs::current_scope().is_none() {
         return Ok(());
@@ -105,6 +108,7 @@ pub(super) fn check_remove_tree(root: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn remove(s: &mut Session, id: &str, remove_user_data: bool) -> Result<RemoveResult> {
     if !valid_id(id) {
         return Err(invalid("invalid plugin id"));

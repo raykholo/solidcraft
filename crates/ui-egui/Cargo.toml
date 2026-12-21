@@ -185,3 +185,7 @@ path = "tests/integration.rs"
 name = "ui_modules"
 harness = false
 required-features = ["bench-support"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+craft-plugin-wasm = { workspace = true }
+wasm-bindgen-futures = "0.4"
