@@ -5,6 +5,7 @@
     "cat.coat.theme": "Default (from theme: {name})",
     "prefs.pointer": "Pointer",
     "prefs.pointer_theme": "From theme (default)",
-    "prefs.pointer_system_choice": "System"
+    "prefs.pointer_system_choice": "System",
+    "prefs.theme_include_pointer_cat_tip": "A theme file saved from your current look also keeps your pointer and cat."
   }
 }
