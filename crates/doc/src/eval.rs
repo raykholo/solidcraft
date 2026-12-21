@@ -16428,6 +16428,7 @@ fn separate_touching(
 /// within the larger of their record tolerances. A distance only the meshes give is not trusted
 /// to say they touch.
 fn unrecorded_touches(pieces: &[Body], touches: &[Vec<usize>]) -> Result<Vec<[usize; 2]>> {
+    eprintln!("PROBE call pieces {}", pieces.len());
     let mut out = Vec::new();
     for [a, b] in kernel::overlapping_piece_pairs(pieces) {
         if touches.get(a).is_some_and(|t| t.contains(&b)) {
@@ -16435,7 +16436,10 @@ fn unrecorded_touches(pieces: &[Body], touches: &[Vec<usize>]) -> Result<Vec<[us
         }
         let (Some(pa), Some(pb)) = (pieces.get(a), pieces.get(b)) else { continue };
         let tol = pa.tolerance().max(pb.tolerance());
-        let touching = match pa.touches_within(pb, tol)? {
+        let probe_t = std::time::Instant::now();
+        let probe_r = pa.touches_within(pb, tol)?;
+        eprintln!("PROBE pair {a} {b} faces {} {} result {:?} {:.3} ms", pa.face_count(), pb.face_count(), probe_r, probe_t.elapsed().as_secs_f64() * 1e3);
+        let touching = match probe_r {
             Some(touching) => touching,
             None => {
                 let faces_a: Vec<_> = (0..pa.face_count()).collect();
