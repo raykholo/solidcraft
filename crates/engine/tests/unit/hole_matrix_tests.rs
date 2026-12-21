@@ -1558,13 +1558,18 @@ fn a_large_counterbore_preserves_a_thin_band_at_the_exit() {
             json!({"position": [30000.0, 20000.0, 25000.0], "direction": [0.0, 0.0, -1.0], "diameter": 10000.0, "targets": ["A"], "type": "counterbore", "cb_diameter": 16000.0, "cb_depth": 25000.0 - gap}),
         )
         .unwrap_or_else(|e| panic!("gap {gap}: {e}"));
-        assert_eq!(s.model.state().bodies.len(), 1, "gap {gap}: one body");
+        let state = s.model.state();
+        assert_eq!(state.bodies.len(), 1, "gap {gap}: one body");
+        let body = &state.bodies[0].body;
+        let bad = body.validity();
+        assert!(bad.is_empty() && body.shell_count() == 1, "gap {gap}: not one closed valid solid: {bad:?}");
         // Box minus the wide cylinder, plus the annulus left in the bottom gap.
         // At the smallest gap the annulus is about 2450 mm³; 1 mm³ allows numerical
         // integration error while detecting loss of even that shortest band.
-        let expected = 60000.0 * 40000.0 * 25000.0 - PI * 8000.0_f64.powi(2) * 25000.0
-            + PI * (8000.0_f64.powi(2) - 5000.0_f64.powi(2)) * gap;
-        let (actual, _) = measure(&mut s).unwrap();
+        let expected = 60000.0 * 40000.0 * 25000.0 - cyl(8000.0, 25000.0) + (cyl(8000.0, gap) - cyl(5000.0, gap));
+        let (actual, faces) = measure(&mut s).unwrap();
         assert!((actual - expected).abs() < 1.0, "gap {gap}: volume {actual}, expected {expected}");
+        // The box's six faces, the counterbore's wall and floor, and the band.
+        assert_eq!(faces, 9, "gap {gap}: faces");
     }
 }
