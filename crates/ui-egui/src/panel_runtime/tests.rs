@@ -15252,6 +15252,8 @@ fn plugin_panel_harness() -> crate::scenario::Harness {
 fn install_plugin_panel(app: &mut crate::SolveApp, panel: solidcraft_engine::plugin::PanelSnapshot) {
     use solidcraft_engine::plugin::{PanelPackage, ui::Declarations};
     let package = app.session.plugin_state.panels.entry(panel.plugin).or_insert_with(|| PanelPackage {
+        picture_names: Default::default(),
+        pictures: Default::default(),
         point_at: None,
         point_at_granted: true,
         name: panel.plugin_name,

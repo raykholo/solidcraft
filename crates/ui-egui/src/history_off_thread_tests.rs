@@ -3612,6 +3612,8 @@ fn listener_panel_adoption_budgets_the_panels_still_open_at_completion() {
             data.insert(format!("panel{index}"), panel);
         }
         PanelPackage {
+            picture_names: Default::default(),
+            pictures: Default::default(),
             point_at: None,
             point_at_granted: true,
             name: "Budget test".into(),

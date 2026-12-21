@@ -4756,7 +4756,8 @@ mod native {
             progress: Default::default(),
             quality: Default::default(),
         });
-        run_panel(&mut h.app, "boxes.make".into(), json!({"approval":inspected["approval"],"params":{"length":2,"width":3,"height":4}}), None).unwrap();
+        run_panel(&mut h.app, "boxes.make".into(), json!({"approval":inspected["approval"],"params":{"length":2,"width":3,"height":4}}), None)
+            .unwrap();
         h.frames(1);
         assert_eq!(h.app.control_held.len(), 1, "the press waits before taking its source snapshot");
         assert!(h.app.plugin_menu.panel_runs[0].source_guard.is_none());

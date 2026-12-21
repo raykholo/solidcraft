@@ -614,7 +614,6 @@ fn layout_file_budgets_are_separate_from_manifest_and_count_distinct_files() {
 
 fn design_host(session: Session) -> SolidCraftHost {
     SolidCraftHost {
-        drawing_steps: Vec::new(),
         user_data: None,
         session,
         input_folders: Vec::new(),
