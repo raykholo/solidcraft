@@ -1,0 +1,4 @@
+craft-plugin-wasm own_grants_import_is_linked_only_with_host_capability
+craft-plugin-wasm panel_grants_import_describes_and_runs_with_host_capability
+solidcraft-engine listener_own_grants_retains_approved_groups
+solidcraft-engine nested_dialog_hook_reads_callee_grants
