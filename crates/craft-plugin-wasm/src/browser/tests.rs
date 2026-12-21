@@ -197,6 +197,8 @@ async fn panel_fixture_describes_and_forwards_data() {
     let (_, result) = crate::describe_ui(Host::default(), &manifest, &looping);
     assert!(matches!(result, Err(HostError::Exhausted { limit, .. }) if limit == "fuel"));
     prepare_fixture(&manifest, &bytes).await;
+    // jco's import inventory omits package versions. Capability checks must still apply.
+    assert!(check_imports(&bytes, memory(&manifest).unwrap(), "[]").is_err());
     let (host, declarations) = crate::describe_ui(Host::default(), &manifest, &bytes);
     assert_eq!(declarations.unwrap(), manifest.runtime.as_ref().unwrap().ui.clone().unwrap());
     let (mut host, result) = crate::run(host, &manifest, &bytes, "make", &json!({}));
@@ -480,4 +482,79 @@ async fn panel_on_show_describes_and_populates_initial_data() {
     result.unwrap();
     host.data.merge_frame();
     assert_eq!(host.data.get("/jobs/0/state"), Some(&craft_plugin::ui::UiValue::Text("ready".into())));
+}
+
+// Exercise the exact JS conversion functions used by imports and exports, before serde sees them.
+#[wasm_bindgen(module = "/src/browser/runtime.js")]
+extern "C" {
+    fn encode_wit(value: &JsValue) -> String;
+    fn decode_event(encoded: &str) -> JsValue;
+    #[wasm_bindgen(catch)]
+    fn host_value(iface: &str, method: &str, encoded: &str) -> std::result::Result<JsValue, JsValue>;
+}
+
+#[wasm_bindgen_test]
+fn jco_numeric_lists_and_bigints_cross_json_without_loss() {
+    let values = js_sys::Array::new();
+    values.push(&js_sys::Uint32Array::from(&[0_u32, u32::MAX][..]));
+    values.push(&js_sys::Uint8Array::from(&[0_u8, 255][..]));
+    assert_eq!(encode_wit(values.as_ref()), "[[0,4294967295],[0,255]]");
+    let usage = host_value("control", "usage", r#"{"ok":true,"value":{"fuelLimit":"18446744073709551615"}}"#).unwrap();
+    assert_eq!(encode_wit(&usage), r#"{"fuelLimit":"18446744073709551615"}"#);
+    let clock = host_value("clock", "now", r#"{"ok":true,"value":"18446744073709551615"}"#).unwrap();
+    assert_eq!(encode_wit(&clock), r#""18446744073709551615""#);
+}
+
+#[wasm_bindgen_test]
+fn jco_options_units_bytes_and_opaque_json_have_distinct_shapes() {
+    for (iface, method) in [("user-storage", "get"), ("user-storage", "set"), ("ui", "setData")] {
+        assert!(host_value(iface, method, r#"{"ok":true,"value":null}"#).unwrap().is_undefined());
+    }
+    let text = host_value("user-storage", "get", r#"{"ok":true,"value":"null"}"#).unwrap();
+    assert_eq!(text.as_string().as_deref(), Some("null"));
+    let bytes = host_value("files", "readFile", r#"{"ok":true,"value":[0,255]}"#).unwrap();
+    assert!(bytes.is_instance_of::<js_sys::Uint8Array>());
+    assert_eq!(encode_wit(&bytes), "[0,255]");
+    let event = decode_event(r#"{"row":null,"value":null}"#);
+    for key in ["row", "value"] {
+        assert!(js_sys::Reflect::get(&event, &JsValue::from_str(key)).unwrap().is_undefined());
+    }
+    let event = decode_event(r#"{"row":"r","value":{"tag":"integer","val":"-9223372036854775808"}}"#);
+    assert_eq!(encode_wit(&event), r#"{"row":"r","value":{"tag":"integer","val":"-9223372036854775808"}}"#);
+    let none = decode_event(r#"{"value":{"tag":"none"}}"#);
+    assert_eq!(encode_wit(&none), r#"{"value":{"tag":"none"}}"#);
+}
+
+#[wasm_bindgen_test]
+fn jco_errors_preserve_variants_in_both_directions() {
+    for error in [
+        HostError::Cancelled,
+        HostError::PermissionDenied { permission: "commands".into() },
+        HostError::InvalidInput { field: "x".into(), reason: "bad".into() },
+        HostError::Unsupported { reason: "format".into() },
+    ] {
+        let reply = json!({"ok":false,"error":wit_error(error.clone())}).to_string();
+        let thrown = host_value("commands", "run", &reply).unwrap_err();
+        assert_eq!(browser_error(thrown.clone()).to_string(), error.to_string());
+        let wrapper = js_sys::Object::new();
+        js_sys::Reflect::set(&wrapper, &JsValue::from_str("payload"), &thrown).unwrap();
+        assert_eq!(browser_error(wrapper.into()).to_string(), error.to_string());
+    }
+}
+
+#[wasm_bindgen_test]
+fn jco_declarations_preserve_camel_case_records_and_kebab_tags() {
+    let manifest = browser_panel_manifest();
+    let runtime = manifest.runtime.as_ref().unwrap();
+    let wire = json!({"uiVersion":1,"panels":[{"id":"jobs","title":"Jobs","zones":["bottom"],
+        "layout":{"root":0,"nodes":[{"widget":{"tag":"button","val":{"label":"Make","entry":"make"}}}]}}],
+        "workspaces":[]});
+    assert_eq!(ui::declarations(wire, runtime).unwrap(), *runtime.ui.as_ref().unwrap());
+    let values = ui::data(json!([
+        {"path":"/ref","value":{"tag":"geometry-ref","val":"face-1"}},
+        {"path":"/empty","value":{"tag":"none"}}
+    ]))
+    .unwrap();
+    assert_eq!(values[0].value, craft_plugin::ui::UiValue::GeometryRef("face-1".into()));
+    assert_eq!(values[1].value, craft_plugin::ui::UiValue::None);
 }

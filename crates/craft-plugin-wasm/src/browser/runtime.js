@@ -116,6 +116,24 @@ export function invoke(bytes, memory, fuel, callback, kind, entry, params, event
 // jco hands a WIT list of numbers over as a typed array (Uint32Array for list<u32>), which JSON writes
 // as an object; the host reads lists, so typed arrays go out as plain arrays and 64-bit integers as text.
 const plain = (_, value) => typeof value === 'bigint' ? value.toString() : ArrayBuffer.isView(value) && !(value instanceof DataView) ? Array.from(value, v => typeof v === 'bigint' ? v.toString() : v) : value;
+// Keep conversions schema-specific: JSON strings returned by commands/storage/grants are opaque.
+export function encode_wit(value) { return JSON.stringify(value, plain); }
+export function host_value(iface, method, encoded) {
+  const result = JSON.parse(encoded);
+  if (!result.ok) throw result.error;
+  if (iface === 'clock') return BigInt(result.value);
+  if (iface === 'control' && method === 'usage') return Object.fromEntries(Object.entries(result.value).map(([key, value]) => [key, BigInt(value)]));
+  if (iface === 'files' && method === 'readFile') return Uint8Array.from(result.value);
+  // WIT option and unit use undefined, whereas the Rust JSON envelope uses null.
+  return result.value === null ? undefined : result.value;
+}
+export function decode_event(encoded) {
+  const event = JSON.parse(encoded);
+  if (event.row === null) event.row = undefined;
+  if (event.value === null) event.value = undefined;
+  else if (event.value?.tag === 'integer') event.value.val = BigInt(event.value.val);
+  return event;
+}
 function invokeWithFuel(bytes, memory, fuelGlobal, callback, kind, entry, params, event) {
   const prepared = hit(bytes, memory);
   if (!prepared) throw new Error('component must be prepared asynchronously before execution');
@@ -123,19 +141,15 @@ function invokeWithFuel(bytes, memory, fuelGlobal, callback, kind, entry, params
   for (const name of prepared.imports) {
     const iface = name.split('/')[1].split('@')[0];
     imports[name] = new Proxy({}, { get: (_, method) => (...args) => {
-      const result = JSON.parse(callback(`${iface === 'commands' ? 'command' : (iface === 'ui-v2' || iface === 'ui-v3') ? 'ui' : iface}.${String(method).replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`, JSON.stringify(args, plain)));
-      if (!result.ok) throw result.error;
-      if (iface === "clock") return BigInt(result.value);
-      if (iface === "control" && method === "usage") return Object.fromEntries(Object.entries(result.value).map(([key, value]) => [key, BigInt(value)]));
-      return result.value;
+      return host_value(iface, method, callback(`${iface === 'commands' ? 'command' : (iface === 'ui-v2' || iface === 'ui-v3') ? 'ui' : iface}.${String(method).replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`, encode_wit(args)));
     } });
   }
   const instance = prepared.instantiate(path => { const module = prepared.modules.get(path); if (!module) throw new Error('unknown core module'); return module; }, imports, (module, imports) => new WebAssembly.Instance(module, { ...imports, 'craft:fuel': { remaining: fuelGlobal } }));
   const iface = name => instance[`craft:plugin/${name}@0.2.0`] || instance[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())];
   const provider = iface('ui-provider-v3') || iface('ui-provider-v2') || iface('ui-provider');
-  if (kind === 'describe') return JSON.stringify(provider.describe(), plain);
-  if (provider) { const validated = JSON.parse(callback('$describe', JSON.stringify(provider.describe(), plain))); if (!validated.ok) throw validated.error; }
-  if (event) (iface('ui-provider-v3') || iface('ui-provider-v2') || iface('ui-provider')).onEvent(JSON.parse(event, (_, value) => value && value.tag === 'integer' ? { ...value, val: BigInt(value.val) } : value));
+  if (kind === 'describe') return encode_wit(provider.describe());
+  if (provider) { const validated = JSON.parse(callback('$describe', encode_wit(provider.describe()))); if (!validated.ok) throw validated.error; }
+  if (event) (iface('ui-provider-v3') || iface('ui-provider-v2') || iface('ui-provider')).onEvent(decode_event(event));
   return iface('entry').execute(entry, params);
 }
 
@@ -147,7 +161,7 @@ export function check_imports(bytes, memory, capabilities) {
     const base = name.replace(/@[0-9.]+$/, '');
     const required = base === 'craft:host/grants' ? 'host@0.1'
       : base === 'craft:plugin/ui-v3' ? 'ui-controls@0.1'
-      : /^craft:plugin\/ui(?:-v2)?@/.test(name) ? 'ui@0.1' : undefined;
+      : /^craft:plugin\/ui(?:-v2)?$/.test(base) ? 'ui@0.1' : undefined;
     if (required && !(required === 'ui@0.1' ? granted.some(cap => /^ui@0\.[1-4]$/.test(cap)) : granted.includes(required))) throw { payload: { tag: 'permission-denied', val: required } };
   }
 }

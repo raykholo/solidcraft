@@ -35,6 +35,8 @@ fn trap(error: impl std::fmt::Debug) -> HostError {
 fn browser_error(error: JsValue) -> HostError {
     if let Some(payload) = js_sys::Reflect::get(&error, &JsValue::from_str("payload"))
         .ok()
+        .filter(|value| !value.is_undefined())
+        .or_else(|| Some(error.clone()))
         .and_then(|value| js_sys::JSON::stringify(&value).ok())
         .and_then(|value| value.as_string())
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
