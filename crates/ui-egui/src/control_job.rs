@@ -216,8 +216,6 @@ const READ_ON_A_COPY: &[&str] = &[
     "inspect.compare",
     // Exact point classification against a body, called again and again for many points.
     "inspect.classify_points",
-    // The same classification, then the closest point on every face, for each point asked.
-    "inspect.distance_to_body",
     // Every hole of every body, and the screws fitted in them.
     "inspect.hole_stacks",
     "inspect.fastener_rationalize",
@@ -2166,6 +2164,7 @@ impl SolveApp {
                     })
                     .and_then(|prepared| {
                         let before = self.session.doc.clone();
+                        let opened_drawing = prepared.plugin_opened_drawing();
                         // Move the redo stack instead of cloning the whole history on the window thread.
                         let redo = std::mem::take(&mut self.session.redo);
                         let chat_turn = job.req.chat_turn.as_ref();
@@ -2178,6 +2177,11 @@ impl SolveApp {
                             self.home.open = false;
                         } else {
                             self.session.redo = redo;
+                        }
+                        if replies.is_ok()
+                            && let Some(drawing) = opened_drawing
+                        {
+                            crate::sheet_views::accepted_drawing(self, drawing);
                         }
                         replies.map_err(|error| {
                             plugin_refusal = plugin_error_value(&error);

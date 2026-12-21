@@ -22,11 +22,7 @@ impl Session {
     pub fn body_features(&self) -> BTreeMap<String, Vec<u64>> {
         let order: HashMap<u64, usize> = self.doc.features.iter().enumerate().map(|(i, f)| (f.id, i)).collect();
         // Each body before the feature being looked at: its geometry, its creator and its features.
-        // Kept from one feature to the next and changed only where a body changed: most features
-        // change one body, and copying every body's entry at every feature cost features × bodies
-        // (a quarter of a second at 1,500 features and 743 bodies, #33250).
         let mut before: HashMap<String, (solidcraft_doc::kernel::Body, u64, Vec<u64>)> = HashMap::new();
-        let mut changed: Vec<(String, (solidcraft_doc::kernel::Body, u64, Vec<u64>))> = Vec::new();
         for r in &self.model.results {
             let id = r.id;
             let after = &r.state.bodies;
@@ -34,12 +30,11 @@ impl Session {
             // What the feature consumed: bodies there before and gone after.
             let consumed: Vec<u64> =
                 before.iter().filter(|(name, _)| !names.contains(name.as_str())).flat_map(|(_, (_, _, list))| list.iter().copied()).collect();
-            // Every entry is worked out from the bodies before this feature, then applied.
-            changed.clear();
+            let mut next: HashMap<String, (solidcraft_doc::kernel::Body, u64, Vec<u64>)> = HashMap::with_capacity(after.len());
             for b in after {
                 let list = match before.get(&b.name) {
-                    // Passed through unchanged: its entry stays as it is.
-                    Some((old, creator, _)) if old.same(&b.body) && *creator == b.feature => continue,
+                    // Passed through unchanged.
+                    Some((old, creator, list)) if old.same(&b.body) && *creator == b.feature => list.clone(),
                     // Changed: it keeps what built it so far.
                     Some((_, creator, list)) if *creator == b.feature => touched(list.clone(), &consumed, id, &order),
                     // Made by this feature.
@@ -51,12 +46,9 @@ impl Session {
                         touched(inherited, &consumed, id, &order)
                     }
                 };
-                changed.push((b.name.clone(), (b.body.clone(), b.feature, list)));
+                next.insert(b.name.clone(), (b.body.clone(), b.feature, list));
             }
-            if before.len() != names.len() || before.keys().any(|n| !names.contains(n.as_str())) {
-                before.retain(|n, _| names.contains(n.as_str()));
-            }
-            before.extend(changed.drain(..));
+            before = next;
         }
         // The model as it stands (a sketch shown live keeps its last results).
         self.model

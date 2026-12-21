@@ -105,7 +105,6 @@ mod concave_nxn;
 mod corner_marks;
 mod ease;
 mod edge_refusals;
-mod end_rib_knees;
 pub(crate) mod finish;
 pub mod fit_size;
 mod keep_features;

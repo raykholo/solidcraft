@@ -230,6 +230,16 @@ pub(crate) fn command_opened(app: &mut SolveApp, id: &str, reply: &serde_json::V
     }
 }
 
+/// Show a drawing selected by an accepted worker session through the public command policy.
+pub(crate) fn accepted_drawing(app: &mut SolveApp, drawing: u64) {
+    let Some(drawing) = app.session.doc.drawing(drawing) else { return };
+    let reply = serde_json::json!({
+        "id": ids::encode(drawing.id),
+        "sheets": drawing.sheets.iter().map(|sheet| serde_json::json!({"id": ids::encode(sheet.id)})).collect::<Vec<_>>()
+    });
+    command_opened(app, "drawing.open", &reply);
+}
+
 pub(crate) fn menu_entries(app: &SolveApp) -> Vec<(String, String)> {
     app.session
         .doc
