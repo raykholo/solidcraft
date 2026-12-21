@@ -1206,3 +1206,13 @@ pub struct GroundShadowReply {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub param_warnings: Vec<String>,
 }
+
+/// The current view, including the complete camera state.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ViewCameraResult {
+    pub camera: solidcraft_viewport::Camera,
+    pub eye: [f64; 3],
+    pub target: [f64; 3],
+    pub up: [f64; 3],
+    pub projection: String,
+}
