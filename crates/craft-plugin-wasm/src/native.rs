@@ -1249,6 +1249,7 @@ fn run_mode<H: PluginHost + 'static>(
     let user_storage = granted_capabilities.iter().any(|c| c.starts_with("user-storage@"));
     let (mut state, outcome) = execute(
         host,
+        manifest,
         runtime,
         entry,
         params,
@@ -1292,6 +1293,7 @@ fn run_mode<H: PluginHost + 'static>(
 #[allow(clippy::too_many_arguments)]
 fn execute<H: PluginHost + 'static>(
     host: H,
+    manifest: &Manifest,
     runtime: &craft_plugin::RuntimeManifest,
     entry: &craft_plugin::Entry,
     params: String,
