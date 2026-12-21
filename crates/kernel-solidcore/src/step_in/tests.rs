@@ -771,6 +771,34 @@ fn a_cone_band_with_two_rims_winding_alike_imports_closed() {
     }
 }
 
+/// #36157: a capped cylinder of radius 3 and height 2 whose wall is a closed rational spline with
+/// both rims winding alike. Either way round it is one closed body of volume 18π and area
+/// 2π·3·2 + 2·9π = 30π.
+#[test]
+fn a_closed_spline_wall_with_two_rims_winding_alike_imports_closed() {
+    use std::f64::consts::PI;
+
+    let positive = include_str!("../../../../tests/step-regressions/spline_band_rims_same_winding.step");
+    let bounds: Vec<_> = positive.lines().filter(|line| line.contains("=FACE_BOUND(")).collect();
+    assert_eq!(bounds.len(), 2);
+    let mut negative = positive.to_owned();
+    for bound in bounds {
+        assert!(bound.ends_with(",.T.);"), "{bound}");
+        negative = negative.replace(bound, &bound.replace(",.T.);", ",.F.);"));
+    }
+    for text in [positive, &negative] {
+        let imp = step_import(text).unwrap();
+        assert_eq!(imp.bodies.len(), 1, "{:?}", imp.warnings);
+        assert!(imp.bodies[0].closed, "{:?}", imp.warnings);
+        assert!(!imp.warnings.iter().any(|w| w.contains("left out") || w.contains("imported as surfaces")), "{:?}", imp.warnings);
+
+        let m = measure(&imp.bodies[0].body).unwrap();
+        assert_eq!((m.faces, m.shells), (3, 1));
+        assert!(rel(m.volume, 18.0 * PI) < 1e-6, "volume {}", m.volume);
+        assert!(rel(m.area, 30.0 * PI) < 1e-6, "area {}", m.area);
+    }
+}
+
 /// A ball of radius 5 and the plane z = 3 written as two faces sharing the plane's circle of
 /// radius 4 about +z (run counter-clockwise about +z): the flat, on the plane with normal
 /// `normal`, its loop the circle run `flat`; the sphere about `axis` (x axis `reference`), its

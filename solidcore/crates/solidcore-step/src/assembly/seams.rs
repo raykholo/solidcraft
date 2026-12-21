@@ -673,6 +673,23 @@ impl Assembly<'_> {
                 up = vec![lower];
                 down = vec![upper];
             }
+            if let ([a, b], []) | ([], [a, b]) = (up.as_slice(), down.as_slice()) {
+                let face = self.faces.get(fi).ok_or("face reference")?;
+                if let Some([lower, upper]) = self.spline_band_rims(face, &ax, [*a, *b], periods, &eval, &poles)? {
+                    // The band lies between the two rims, so one of them is written the wrong way
+                    // round. A loop winding up a surface closed in u has the band above it; one
+                    // closed in v has it below (`left_of_up`).
+                    let (first, second) = if ax.kind.winds_in() == 1 { (upper, lower) } else { (lower, upper) };
+                    let reverse = if up.is_empty() { first } else { second };
+                    let Some(Bound::Edges(rim)) = self.faces.get_mut(fi).and_then(|f| f.loops.get_mut(reverse)) else {
+                        return Err("loop reference".into());
+                    };
+                    super::reverse(rim);
+                    self.inner_loops_turned += 1;
+                    up = vec![first];
+                    down = vec![second];
+                }
+            }
             // The face lies to the left of its loops in (u, v): above a loop running +u, and on
             // the side of lower u of a loop running +v.
             let (left_of_up, left_of_down) = if ax.kind.winds_in() == 1 { (ax.poles[0], ax.poles[1]) } else { (ax.poles[1], ax.poles[0]) };
@@ -723,6 +740,37 @@ impl Assembly<'_> {
         } else {
             None
         }
+    }
+
+    /// The lower and upper rim of one band of a spline closed in one parameter only, whose two
+    /// loops `[a, b]` each wind round it once. Loops that bound a face do not meet, and two that
+    /// wind once round such a surface without meeting have one wholly past the other, so their
+    /// ranges across the seam order them. `None` where the ranges overlap.
+    fn spline_band_rims(
+        &self,
+        face: &super::FaceB,
+        ax: &Axis,
+        [a, b]: [usize; 2],
+        periods: [Option<f64>; 2],
+        eval: &SurfaceEval,
+        poles: &[Vec3],
+    ) -> R<Option<[usize; 2]>> {
+        let across = 1 - ax.kind.winds_in();
+        if !matches!(face.surface, BSurface::Spline { .. } | BSurface::RationalSpline { .. })
+            || face.loops.len() != 2
+            || periods.get(across).copied().flatten().is_some()
+        {
+            return Ok(None);
+        }
+        let range = |i: usize| self.loop_across_range(face.loops.get(i).ok_or("loop reference")?, ax, across, periods, eval, poles);
+        let (Some([a_lo, a_hi]), Some([b_lo, b_hi])) = (range(a)?, range(b)?) else { return Ok(None) };
+        Ok(if a_hi < b_lo {
+            Some([a, b])
+        } else if b_hi < a_lo {
+            Some([b, a])
+        } else {
+            None
+        })
     }
 
     /// Split face `fi`, whose loops wind around its periodic surface more than once (e.g. both

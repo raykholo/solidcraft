@@ -2131,6 +2131,42 @@ fn a_cone_band_with_a_rational_spline_rim_repairs_winding() {
     assert_eq!(asm.faces[face as usize].loops.len(), 1);
 }
 
+/// #36157: a cylinder of radius 3 and height 1 whose wall is an exact rational spline and whose
+/// rims wind alike closes as a solid of volume 9π, whichever way they wind and whichever
+/// parameter the spline closes in. Two rims at one height bound no band: still refused.
+#[test]
+fn a_closed_spline_wall_whose_rims_wind_alike_closes_as_one_band() {
+    let r = 3.0;
+    let BSurface::RationalSpline { u_knots, v_knots, homogeneous } = whole_cylinder_of(r) else { panic!("a rational spline") };
+    let across: Vec<Vec<[f64; 4]>> = (0..2).map(|j| homogeneous.iter().map(|row| row[j]).collect()).collect();
+    let in_v = BSurface::RationalSpline { u_knots: v_knots, v_knots: u_knots, homogeneous: across };
+    let plane = |z: f64| BSurface::Plane { origin: [0.0, 0.0, z], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0] };
+    // Exchanging u and v turns the normal, so that wall is used against its own.
+    for (wall, same_sense) in [(whole_cylinder_of(r), true), (in_v, false)] {
+        for wound in [true, false] {
+            let mut asm = Assembly::new(1e-6, None);
+            let (e0, a0) = add_circle_edge(&mut asm, 1, r, 0.0, 0.0);
+            let (e1, a1) = add_circle_edge(&mut asm, 2, r, 1.0, 0.0);
+            let bottom = asm.add_face(3, plane(0.0), vec![Bound::Edges(vec![(e0, a0)])], Some(0), false).unwrap();
+            let top = asm.add_face(4, plane(1.0), vec![Bound::Edges(vec![(e1, a1)])], Some(0), true).unwrap();
+            let rims = vec![Bound::Edges(vec![(e0, a0 == wound)]), Bound::Edges(vec![(e1, a1 == wound)])];
+            let side = asm.add_face(5, wall.clone(), rims, None, same_sense).unwrap();
+            let solid = asm.finish(0, "tube".into(), vec![vec![(bottom, true), (top, true), (side, true)]], Kind::Solid).unwrap();
+            assert!(!solid.sheet, "same_sense {same_sense}, wound {wound}: closes as a solid");
+            assert_eq!(solid.brep.faces.len(), 3);
+            let (got, expected) = (volume(&solid), 9.0 * std::f64::consts::PI);
+            assert!((got - expected).abs() <= 1e-6 * expected, "same_sense {same_sense}, wound {wound}: volume {got}, expected {expected}");
+        }
+    }
+    let mut asm = Assembly::new(1e-6, None);
+    let (e0, a0) = add_circle_edge(&mut asm, 1, r, 0.5, 0.0);
+    let (e1, a1) = add_circle_edge(&mut asm, 2, r, 0.5, 1.0);
+    let rims = vec![Bound::Edges(vec![(e0, a0)]), Bound::Edges(vec![(e1, a1)])];
+    let side = asm.add_face(3, whole_cylinder_of(r), rims, None, true).unwrap();
+    let refused = asm.add_seams(&mut [vec![(side, true)]]).expect_err("two rims at one height");
+    assert!(refused.contains("a face with several loops around its axis"), "{refused}");
+}
+
 /// #25900: a cone with an apex vertex loop and a mid-height groove (apex cap + upper band in one
 /// conical face) splits into a pole cap and a band and closes with the exact analytic volume.
 #[test]
