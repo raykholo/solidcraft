@@ -131,13 +131,13 @@ pub(crate) fn centred_in(painter: &egui::Painter, galley: &egui::Galley, centre:
 /// Plain plugin or application prose, wrapped to the available panel width.
 pub fn paragraph(ui: &mut Ui, text: &str) -> egui::Response {
     let t = Tokens::get();
-    ui.add(egui::Label::new(egui::RichText::new(text).size(t.font_body).color(t.form_primary)).wrap())
+    ui.add(egui::Label::new(egui::RichText::new(text).size(t.font_body).color(t.form_ink)).wrap())
 }
 
 /// A panel heading above the compact group-heading role.
 pub fn heading(ui: &mut Ui, text: &str) -> egui::Response {
     let t = Tokens::get();
-    ui.add(egui::Label::new(egui::RichText::new(text).size(t.font_heading).color(t.form_primary).strong()).wrap())
+    ui.add(egui::Label::new(egui::RichText::new(text).size(t.font_heading).color(t.form_ink).strong()).wrap())
 }
 
 /// A host-decoded still picture, preserving its aspect ratio within the panel.
