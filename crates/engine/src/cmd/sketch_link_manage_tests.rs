@@ -89,6 +89,53 @@ fn a_copy_is_projected_by_its_body_name() {
     assert!((hole_centre(&s, sketch, &face) - Vec2::new(120.0, 27.0)).len() < 1e-6);
 }
 
+/// The rims of a part placed four times in a sub-assembly, each copy turned slightly about its
+/// own axis, are projected in one call into a sketch of the design's root. The first copy goes by
+/// the body's own name and the others by their placement's (#13124).
+#[test]
+fn the_rims_of_every_copy_are_projected_in_one_call() {
+    // Round about Z: a foot of radius 2.75 from z = 5.8 to 6, and a post of radius 1.35 on it, so
+    // a copy at (x, y) has rims of those radii at z = 5.8 and z = 6, centred on (x, y).
+    let rims = [(2.75, 5.8), (1.35, 6.0)];
+    let turn = 1.35e-4_f64;
+    let copies = [(160.0, 4.0), (160.0, 93.0), (4.0, 4.0), (4.0, 93.0)];
+    let mut s = Session::default();
+    let board = run(&mut s, "component.create", json!({"name":"Board"}))["component"].as_u64().unwrap();
+    let standoff = run(&mut s, "component.create", json!({"name":"Standoff","parent":board}))["occurrence"].as_u64().unwrap();
+    run(&mut s, "solid.cylinder", json!({"radius":2.75,"height":0.2,"base":[0,0,5.8],"body_name":"Standoff"}));
+    run(&mut s, "solid.cylinder", json!({"radius":1.35,"height":2,"base":[0,0,6],"operation":"join","targets":["Standoff"]}));
+    run(&mut s, "component.activate", json!({"component":0}));
+    run(&mut s, "occurrence.move", json!({"occurrence":standoff,"translate":[160,4,0],"axis":[0,0,1],"angle":turn}));
+    for (x, y) in &copies[1..] {
+        run(&mut s, "occurrence.copy", json!({"occurrence":standoff,"translate":[x - 160.0, y - 4.0, 0.0]}));
+    }
+    let sketch = run(&mut s, "sketch.create", json!({"plane":"XY","name":"Receiver"}))["sketch"].as_u64().unwrap();
+    // Two points on opposite sides of each rim: the second finds the circle already there.
+    let mut refs = Vec::new();
+    for (i, (x, y)) in copies.iter().enumerate() {
+        let body = if i == 0 { "Standoff".to_string() } else { format!("Standoff (Board:1/Standoff:{})", i + 1) };
+        for (radius, z) in rims {
+            for r in [radius, -radius] {
+                refs.push(json!({"body":&body,"edge":[x - r * turn.det_sin(), y + r * turn.det_cos(), z]}));
+            }
+        }
+    }
+    let made = run(&mut s, "sketch.project", json!({"projection_link":true,"refs":refs}));
+    assert_eq!(made["already_projected"].as_array().map(Vec::len), Some(8), "{made}");
+    let links = made["links"].as_array().unwrap();
+    assert_eq!(links.len(), 8, "two rims of each of the four copies: {made}");
+    let st = s.model.state();
+    let sk = &st.sketch(sketch).unwrap().sketch;
+    let expected = copies.iter().flat_map(|(x, y)| rims.map(|(radius, _)| (Vec2::new(*x, *y), radius)));
+    for (link, (centre, radius)) in links.iter().zip(expected) {
+        let curves = sk.link_curves(link["link"].as_str().unwrap());
+        let [curve] = curves.as_slice() else { panic!("one circle for each rim: {link}") };
+        let CurveKind::Circle { c, r } = sk.curves[*curve].kind else { panic!("a whole circle: {link}") };
+        let at = sk.point(c).unwrap();
+        assert!((at - centre).len() < 1e-6 && (r - radius).abs() < 1e-6, "{link}: {at:?} r {r}, not {centre:?} r {radius}");
+    }
+}
+
 #[test]
 fn a_face_brings_every_boundary_loop_and_an_edge_only_itself() {
     let (mut s, _, a2, sketch) = holed_parts();

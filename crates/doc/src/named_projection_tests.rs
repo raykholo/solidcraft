@@ -1768,30 +1768,3 @@ fn a_planar_pick_checks_face_trims_before_testing_plane_ambiguity() {
     assert!(solidcraft_kernel::query::Query::new(state.bodies[0].body.try_record().unwrap()).face_contains(index, pick, 1e-6));
     assert!(crate::project::pick_planar_face(&state, Some("L"), Vec3::new(20.0, 15.0, 10.0)).unwrap_err().contains("different planes meet"));
 }
-
-/// Analytic construction attempt for the report's four placed standoffs. Both circular
-/// rims must project to their full circle, independently of body naming and placement.
-#[test]
-fn placed_standoff_rims_project_as_eight_circles() {
-    let mut state = ModelState::default();
-    let centres = [(4.0, 4.0), (160.0, 4.0), (160.0, 93.0), (4.0, 93.0)];
-    for (i, (x, y)) in centres.iter().copied().enumerate() {
-        let body = solidcraft_kernel::cylinder(Vec3::new(x, y, 5.8), Vec3::Z, 2.75, 0.2).unwrap();
-        state.bodies.push(ModelBody::new(format!("Standoff {i}"), body, 1));
-    }
-    let mut count = 0;
-    for (i, (x, y)) in centres.iter().copied().enumerate() {
-        for z in [5.8, 6.0] {
-            let source = LinkSource::Edge { body: format!("Standoff {i}"), at: Vec3::new(x, y + 2.75, z) };
-            let resolved = crate::project::resolve(&Document::default(), &BTreeMap::new(), &state, &Plane::XY, LinkKind::Project, &source).unwrap();
-            assert!(
-                matches!(resolved.geom.as_slice(), [LinkGeom::Circle(centre, radius)]
-                    if centre.dist(Vec2::new(x, y)) < 1e-8 && (radius - 2.75).abs() < 1e-8),
-                "{source:?}: {:?}",
-                resolved.geom
-            );
-            count += resolved.geom.len();
-        }
-    }
-    assert_eq!(count, 8);
-}
