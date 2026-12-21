@@ -15192,8 +15192,9 @@ fn a_box_beside_a_large_spheres_pole_axis_survives_its_record() {
     let cut = boolean(sphere, cutter, BooleanOp::Subtract)
         .unwrap()
         .unwrap();
-    let expected =
-        PI * (radius * radius * radius - radius * radius * offset / 2.0 + offset * offset * offset / 6.0);
+    let expected = PI
+        * (radius * radius * radius - radius * radius * offset / 2.0
+            + offset * offset * offset / 6.0);
     let before = cut.check(CheckLevel::All).unwrap();
     eprintln!("before record: {before}");
     let record = cut.to_record().unwrap().0;

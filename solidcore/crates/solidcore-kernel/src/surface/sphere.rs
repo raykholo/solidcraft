@@ -2979,7 +2979,8 @@ impl Sphere {
         let d_z = vec.dot(z_axis);
 
         // Get Spherical Coordinates (degrees)
-        let d_u = det::atan2(d_y, d_x) * 180.0 / PI; //  dU range:[-180 to 180]
+        // dU range: [-180, 180].
+        let d_u = det::atan2(d_y, d_x) * 180.0 / PI;
         // asin(z/R) loses the transverse displacement when z/R rounds to 1:
         // at R = 10000, a 0.00002 mm miss can then become an exact pole.
         let transverse = det::hypot(d_x, d_y);
