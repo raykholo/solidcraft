@@ -17297,8 +17297,8 @@ mod settings_search_tests {
                 assert!(role != Role::CheckBox || node.label().is_none(), "page {page}: the checkbox \"{name}\" has no tooltip");
                 missing.insert((page, name.to_owned()));
             }
-            // A build without usage statistics has only a note on the Privacy page.
-            let none_expected = page == crate::prefs::PAGE_PRIVACY && !cfg!(feature = "usage-stats");
+            // A build without usage statistics has only a note on the Privacy page, as does SolidCat.
+            let none_expected = page == crate::prefs::PAGE_PRIVACY && (!cfg!(feature = "usage-stats") || crate::edition::SOLIDCAT);
             assert!(settings > 0 || none_expected, "page {page} drew no settings");
         }
         let listed: std::collections::BTreeSet<(usize, String)> = ROWS_WITHOUT_HELP.iter().map(|(page, name)| (*page, (*name).to_owned())).collect();

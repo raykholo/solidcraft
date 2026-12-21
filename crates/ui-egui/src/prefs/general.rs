@@ -274,7 +274,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 ui_kit::dropdown_menu(ui, "cat_agent", &selected, |ui| {
                     for (id, label) in choices {
                         if ui_kit::list_picker(ui, &id, &label, app.preferences.cat_agent == id).clicked() {
-                            app.preferences.cat_agent = id.into();
+                            app.preferences.cat_agent = id;
                         }
                     }
                 })
