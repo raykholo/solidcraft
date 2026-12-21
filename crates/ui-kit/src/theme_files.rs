@@ -485,9 +485,11 @@ macro_rules! theme_keys {
         fn every_colour_has_a_key(t: &Tokens) {
             // Not colours: the hover lift is a grey step, the analysis colours belong to shaders.
             // Not a theme's: the view's middle colour is only ever the user's own (#9230).
+            // SolidCraft 3000's helper drawing keeps its own fixed greys in every theme.
             let Tokens {
                 $($one: _,)* $($many: _,)*
                 hover_face_lift: _, viewport_middle: _, analysis: _, kernel_kinds: _, icons: _, borders: _,
+                sc3000_helper_body: _, sc3000_helper_ink: _, font_sc3000_pro: _, font_sc3000_watermark: _,
                 file_action_height: _, file_back_height: _, file_recovery_icon: _, file_grid_gap: _,
                 file_nav_width: _, file_nav_height: _, file_tile_height: _, file_tile_icon: _, file_recent_height: _,
                 file_sample_image_height: _, file_content_inset_x: _, file_content_inset_y: _, file_section_gap: _, font_start_title: _,
