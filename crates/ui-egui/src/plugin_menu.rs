@@ -3226,6 +3226,11 @@ pub(crate) fn run_panel(
     Ok(())
 }
 
+/// Whether this queued request came from a panel in the active design.
+pub(crate) fn is_panel_run(app: &SolveApp, serial: u64) -> bool {
+    app.plugin_menu.panel_runs.iter().any(|run| run.serial == serial && run.session == app.session.uid)
+}
+
 /// A queued run is for the design its dialog was opened on: refused, when its turn comes, if
 /// another design tab is active by then.
 pub(crate) fn check_dispatch(app: &mut SolveApp, req: &solidcraft_control::ControlRequest) -> Result<(), String> {
@@ -3573,7 +3578,6 @@ fn open_requested_forms(app: &mut SolveApp, reply: &Value, source_guard: Option<
 
 /// Draw every open entry dialog, each in its own window.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
-    poll(app);
     sync_picks(app);
     poll_hooks(app, ctx);
     app.plugin_menu.previewed = preview_commands(app).map(|(id, _, _)| id);
