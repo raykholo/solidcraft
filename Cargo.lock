@@ -1462,6 +1462,7 @@ dependencies = [
  "craft-plugin",
  "js-sys",
  "log",
+ "serde",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -7779,6 +7780,7 @@ dependencies = [
 name = "solidcraft-web"
 version = "0.69.0"
 dependencies = [
+ "craft-plugin-wasm",
  "eframe",
  "egui",
  "js-sys",
