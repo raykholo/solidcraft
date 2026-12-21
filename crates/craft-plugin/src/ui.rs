@@ -923,10 +923,10 @@ impl Declarations {
             if depth >= 16 {
                 return;
             }
-            if node.get("control").and_then(Value::as_str) == Some("image") {
-                if let Some(path) = node.get("file").and_then(Value::as_str) {
-                    paths.insert(path.to_owned());
-                }
+            if node.get("control").and_then(Value::as_str) == Some("image")
+                && let Some(path) = node.get("file").and_then(Value::as_str)
+            {
+                paths.insert(path.to_owned());
             }
             for child in node.get("children").and_then(Value::as_array).into_iter().flatten() {
                 visit(child, paths, depth + 1);
