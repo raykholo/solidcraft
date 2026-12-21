@@ -1,0 +1,6 @@
+solidcraft-engine listener_panel_authority_refuses_other_panels_and_design_edits
+solidcraft-engine design_listener_updates_only_its_open_panel
+solidcraft-ui-kit plugin_ui
+solidcraft-ui-egui panel_runtime
+solidcraft-ui-egui on_show_is_queued_once_per_opening
+solidcraft-ui-egui view_changes_settle_and_coalesce
