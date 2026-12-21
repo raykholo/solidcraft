@@ -1,0 +1,5 @@
+{
+  "en": {
+    "plugin_install.panel_on_show": "panel-on-show@0.1: runs a read-only entry when a panel opens."
+  }
+}
