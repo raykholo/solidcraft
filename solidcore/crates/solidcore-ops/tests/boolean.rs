@@ -15130,11 +15130,23 @@ fn issue_32272_torus_cut_near_seam_meridian_at_scale_1000() {
     );
 }
 
-/// #19255: the issue's fixed cubic control points, extruded from z = 0 to 2,
-/// with the circle at (1.85498, 0, 1) cut down to z = 0. The small lens outside
-/// the outline means the removed volume is positive and less than the full
-/// cylinder pi r² × 1; the remaining material must be one valid solid.
+/// #19255: a pocket of radius 0.145 about (1.85498, 0), 1 mm deep from z = 1 down to the
+/// bottom face z = 0 of a 2 mm extrusion of eight cubic Bézier pieces closed at (2, 0). Its
+/// floor's rim crosses the last piece at y ≈ -9.37e-3 and y ≈ -6.84e-4, at a sine of 0.027,
+/// so each crossing is known along the rim to about 1e-5 / 0.027 = 3.7e-4 (4.5e-4 enclosed):
+/// the two crossings and the corner (2, 0) are three points. In the bottom plane the outline
+/// and the rim are edges, and a run along one of them ending at the other was taken to reach
+/// the whole capture distance (1e-2), which made the three one point there and refused the cut.
+///
+/// Closed form of the volume removed, over 1 mm: the disc less the lens of it outside the
+/// outline, `π r² - lens`. The lens lies between the last piece and the circle from one
+/// crossing to the other: Green's theorem about the circle's centre, where the circle's part
+/// is `r² Δφ / 2` and the piece's is a quintic. The sliver of the part between the second
+/// crossing and the corner, the same integral from there to (2, 0), is 2e-5 thick at most,
+/// the sum of the bodies' tolerances (1e-5 each), so its two walls may be taken for one: the
+/// volume removed is the closed form, or that and the sliver (6.7e-9), and nothing else.
 #[test]
+#[allow(clippy::disallowed_methods)] // the test's own construction and closed form
 fn a_circular_pocket_near_a_fixed_spline_seam_leaves_one_valid_solid() {
     all_fixes();
     let points = [
@@ -15164,6 +15176,28 @@ fn a_circular_pocket_near_a_fixed_spline_seam_leaves_one_valid_solid() {
         [1.9821021042245237, -0.5707506943525623],
         [2.0, 0.0],
     ];
+    let (r, height) = (0.145, 1.0);
+    let c = [1.85498, 0.0];
+    // the last piece about the circle's centre
+    let last = [21, 22, 23, 24].map(|i: usize| Vec2 {
+        x: points[i][0] - c[0],
+        y: points[i][1] - c[1],
+    });
+    let roots = bezier_circle_crossings(&last, [0.0, 0.0], r);
+    assert_eq!(roots.len(), 2, "{roots:?}");
+    // the area between the circle and the piece from `t0` to `t1`, positive where the circle
+    // lies outside the outline
+    let between = |t0: f64, t1: f64| {
+        let angle = |t: f64| {
+            let (p, _) = bezier_at(&last, t);
+            det::atan2(p[1], p[0])
+        };
+        0.5 * r * r * (angle(t1) - angle(t0)) - bezier_green(&last, t0, t1)
+    };
+    let lens = between(roots[0], roots[1]);
+    let sliver = -between(roots[1], 1.0);
+    assert!(lens > 3.4e-7 && lens < 3.5e-7, "{lens}");
+    assert!(sliver > 6e-9 && sliver < 7e-9, "{sliver}");
     let outline: Vec<Curve> = points
         .windows(4)
         .step_by(3)
@@ -15182,28 +15216,36 @@ fn a_circular_pocket_near_a_fixed_spline_seam_leaves_one_valid_solid() {
         true,
     )
     .unwrap();
-    let before = part.volume(1e-10).unwrap();
+    let before = part.volume(1e-11).unwrap();
     let circle = Curve::Arc {
-        center: [1.85498, 0.0, 1.0],
+        center: [c[0], c[1], height],
         axis: [0.0, 0.0, 1.0],
         reference: [1.0, 0.0, 0.0],
-        radius: 0.145,
+        radius: r,
         start: 0.0,
         end: TAU,
     };
     let tool = extrude(
         &[circle],
         [0.0, 0.0, -1.0],
-        1.0,
+        height,
         0.0,
         DraftCorner::Curvature,
         true,
     )
     .unwrap();
-    let cut = boolean(part, tool, BooleanOp::Subtract).unwrap().unwrap();
+    let cut = boolean(part, tool, BooleanOp::Subtract)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .unwrap();
     assert_eq!(cut.solid_count().unwrap(), 1);
     let report = cut.check(CheckLevel::All).unwrap();
     assert!(report.is_valid(), "{}", report.text);
-    let removed = before - cut.volume(1e-10).unwrap();
-    assert!(removed > 0.0 && removed <= PI * 0.145 * 0.145 + 1e-9);
+    let removed = before - cut.volume(1e-11).unwrap();
+    let least = (PI * r * r - lens) * height;
+    let most = least + sliver * height;
+    // 1e-9: the two volumes' quadrature, 1e-11 of 18.8 each, and some rounding
+    assert!(
+        removed >= least - 1e-9 && removed <= most + 1e-9,
+        "removed {removed}, closed form {least} to {most}"
+    );
 }
