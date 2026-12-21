@@ -25,7 +25,9 @@
 //! is where it is widest within the thickness, between its ends (see [`lying`]). A cut whose
 //! walls cross a joint (a bend, a seam) is read the same way across every piece it
 //! reaches at once, its outline in the flat, and kept as a cut of the sheet's: what it leaves
-//! of a bend bends, or is a tab of the one panel it still joins. Unfolded, the sheet lies in one
+//! of a bend bends, or is a tab of the one panel it still joins. A wall of such a cut that lies
+//! in the plane of a panel's face is one face with it in the cut body, and is parted from it at
+//! the panel's tangent line first (see [`part_flush_walls`]). Unfolded, the sheet lies in one
 //! plane, and such a cut with walls square to it is what the flat's faces lost, read over the
 //! whole flat at once, up to the sheet's outline where it reaches it. Every face the cut made
 //! must be read; checking each step, the sheet built again must also weigh what the cut body
@@ -51,7 +53,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cad_values::{Loop2, Plane, Region2, Seg2, Vec2, Vec3};
 use solidcraft_feature_sheet_metal::{Cut, Development, EdgeFrom, Fold, Joint, JointKind, Query, Rigid2, Rigid3, Surface, curve_through};
 use solidcraft_kernel::api::record::brep::Loop as Bounds;
-use solidcraft_kernel::{Body, BoolOp, FaceSurface, face_surface, planar_regions_boolean};
+use solidcraft_kernel::{Body, BoolOp, FaceSurface, SplitTool, face_surface, planar_regions_boolean, split_faces_with_map};
 
 use crate::sheet::FlatWork;
 use crate::sheet_surface::{Piece, holds_clear};
@@ -604,6 +606,123 @@ fn coplanar_flat_panel_wall(
         }
     }
     matched == 1
+}
+
+/// Whether face `f` of `b` lies in the plane of either face of the flat panel in `frame`, `t` thick.
+fn flush(b: &Body, f: usize, frame: &Rigid3, t: f64, tol: f64) -> bool {
+    matches!(lean(b, f, frame, t, tol), Lean::Parallel(depth) if depth.abs() <= tol || (depth - t).abs() <= tol)
+}
+
+/// The planes square to flat panel `p` (in its `frame`) through its tangent lines, where its
+/// material ends and a bend's starts.
+fn tangent_planes(dev: &Development, p: usize, frame: &Rigid3) -> Vec<Plane> {
+    let Some(back) = dev.placements.get(p).copied().flatten().map(|place| place.inverse()) else { return Vec::new() };
+    let panel = Plane { origin: frame.shift, x: frame.x, y: frame.y };
+    dev.zones
+        .iter()
+        .flat_map(|z| z.panels.into_iter().zip([z.near, z.far]))
+        .filter(|(q, _)| *q == p)
+        .filter_map(|(_, [a, b])| {
+            let (a, b) = (panel.to_world(back.point(a)), panel.to_world(back.point(b)));
+            Plane::new(a, b - a, frame.z)
+        })
+        .collect()
+}
+
+/// Points along the edges of face `f`, its corners among them.
+fn rim_points(q: &Query, f: usize, sag: f64) -> Vec<Vec3> {
+    q.face_loops(f)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|l| match l {
+            TopoLoop::Edges(edges) => Some(edges),
+            TopoLoop::Vertex(_) => None,
+        })
+        .flatten()
+        .flat_map(|(e, _)| q.edge_points(e as usize, sag).unwrap_or_default())
+        .map(|(_, p)| p)
+        .collect()
+}
+
+/// `now` with the walls of `group` parted from the panel faces they run on from, and the faces of
+/// it the cut made there. A cut through a bend whose wall lies in the plane of a flat panel's face
+/// leaves one face there: the panel's own, and what the cut left of the bend's material beside it.
+/// Its shadow would be the whole panel's (#34075). So it is split, exactly, along the panel's
+/// tangent lines, and only the pieces that are no part of a face `was` had are the cut's. None
+/// where no wall runs over a tangent line. Refused: a wall that still holds some of the panel's
+/// face once it is split.
+#[allow(clippy::too_many_arguments)]
+fn part_flush_walls(
+    sk: &SurfaceSheet,
+    dev: &Development,
+    frames: &[Option<Rigid3>],
+    pieces: &[(Piece, Region2)],
+    was: &Body,
+    now: &Body,
+    group: &[usize],
+    tol: f64,
+    sag: f64,
+) -> std::result::Result<Option<(Body, Vec<usize>)>, String> {
+    let (t, near) = (sk.sheet.thickness, tol * 10.0);
+    let stuck = |name: &str| format!("leaves a wall on the face of {name} that can't be told apart from it: move the wall off that face's plane");
+    // The flat panels with a face in the plane of one of the walls.
+    let flat: Vec<(usize, &str, Rigid3)> = sk
+        .sheet
+        .panels
+        .iter()
+        .zip(frames)
+        .enumerate()
+        .filter_map(|(p, (panel, frame))| Some((p, panel.name.as_str(), (*frame)?)).filter(|_| matches!(panel.surface, Surface::Plane)))
+        .filter(|(_, _, frame)| group.iter().any(|f| flush(now, *f, frame, t, tol)))
+        .collect();
+    // The faces of a body `ours` names that lie in a plane of the panel in `frame` and run over the
+    // tangent line `line` stands on: a face is one piece, so it does where it has points on both sides.
+    let runs_over = |body: &Body, frame: &Rigid3, line: &Plane, ours: &dyn Fn(usize) -> bool| -> Vec<usize> {
+        let q = Query::of(body);
+        (0..q.face_count())
+            .filter(|f| ours(*f) && flush(body, *f, frame, t, tol))
+            .filter(|f| {
+                let heights: Vec<f64> = rim_points(&q, *f, sag).into_iter().map(|x| line.height(x)).collect();
+                heights.iter().any(|h| *h > near) && heights.iter().any(|h| *h < -near)
+            })
+            .collect()
+    };
+    // The body as split so far, and the face of `now` each of its faces came from.
+    let mut parted: Option<(Body, Vec<usize>)> = None;
+    for (p, name, frame) in &flat {
+        for plane in tangent_planes(dev, *p, frame) {
+            let body = parted.as_ref().map_or(now, |x| &x.0);
+            let source = |f: usize| parted.as_ref().map_or(Some(f), |x| x.1.get(f).copied());
+            let over = runs_over(body, frame, &plane, &|f| source(f).is_some_and(|s| group.contains(&s)));
+            if over.is_empty() {
+                continue;
+            }
+            let (split, from) = split_faces_with_map(body, &over, &SplitTool::Plane(plane)).map_err(|e| format!("{} ({e})", stuck(name)))?;
+            let from = from.into_iter().map(source).collect::<Option<Vec<usize>>>().ok_or_else(|| stuck(name))?;
+            parted = Some((split, from));
+        }
+    }
+    let cut: Vec<usize> = match &parted {
+        Some((body, from)) => made(was, body, tol).into_iter().filter(|f| from.get(*f).is_some_and(|s| group.contains(s))).collect(),
+        None => group.to_vec(),
+    };
+    let body = parted.as_ref().map_or(now, |x| &x.0);
+    for (p, name, frame) in &flat {
+        let Some(place) = dev.placements.get(*p).copied().flatten() else { continue };
+        let lines = tangent_planes(dev, *p, frame);
+        let panel = Plane { origin: frame.shift, x: frame.x, y: frame.y };
+        // On the panel's flat material, away from its tangent lines.
+        let held = |x: Vec3| {
+            let at = place.point(panel.to_local(x));
+            lines.iter().all(|l| l.height(x).abs() > near)
+                && pieces.iter().any(|(piece, r)| *piece == Piece::Panel(*p) && (region_holds(r, at) || outline_gap(r, at) <= near))
+        };
+        let q = Query::of(body);
+        if cut.iter().any(|f| flush(body, *f, frame, t, tol) && rim_points(&q, *f, sag).into_iter().any(held)) {
+            return Err(stuck(name));
+        }
+    }
+    Ok(parted.map(|(body, _)| (body, cut)))
 }
 
 /// What the cut takes through flat panel `name` (its frame `frame`, `t` thick) with each bore
@@ -2307,9 +2426,19 @@ fn onto_panels(
                 taken.claimed.extend(group);
                 continue;
             }
-            touched.extend(reach.iter().copied());
-            let through = shadow(now, &qb, &folded, &group, &names(sk, &pieces, &reach), 0.0, tol, sag)?;
-            eprintln!("sheet cut diagnostic: walls={group:?} reach={reach:?} shadow area={}", area(&through));
+            // Of a wall that runs on from a panel's own face, only what the cut made casts a shadow.
+            let through = match part_flush_walls(sk, &dev, &frames, &pieces, was, now, &group, tol, sag)? {
+                Some((parted, cut)) => {
+                    let q = Query::of(&parted);
+                    let reach = reached(&q, &folded, &cut, sag).map_err(|e| e.to_string())?;
+                    touched.extend(reach.iter().copied());
+                    shadow(&parted, &q, &folded, &cut, &names(sk, &pieces, &reach), 0.0, tol, sag)?
+                }
+                None => {
+                    touched.extend(reach.iter().copied());
+                    shadow(now, &qb, &folded, &group, &names(sk, &pieces, &reach), 0.0, tol, sag)?
+                }
+            };
             // Each region is kept in the chart of the panel where it lies (see `holder`).
             for r in &through {
                 let anchor = holder(&pieces, r).ok_or("leaves no panel of the sheet any material: not supported yet")?;
@@ -2378,10 +2507,6 @@ fn onto_panels(
         let (bands, bored) = lying(now, &qb, frame, t, &here, &panel.name, tol)?;
         let read = |b: &Body, q: &Query| on_panel(b, q, frame, t, std::slice::from_ref(&region), tol, level, drawn).map_err(|e| e.to_string());
         let (before, after) = (read(was, &qa)?, read(now, &qb)?);
-        eprintln!(
-            "sheet cut diagnostic: panel={} here={here:?} before near={} far={} after near={} far={}",
-            panel.name, area(&before.near), area(&before.far), area(&after.near), area(&after.far)
-        );
         // A panel the cut left as it was, none of its walls here and each of its faces showing
         // what it showed before, stays as it is (#32780): whatever its faces show unevenly was
         // there before the cut (the end of a flange beside it standing in its slab, say), and is

@@ -39,6 +39,14 @@ fn a_cut_across_a_bend_flush_with_a_sheet_face_keeps_the_other_panel() {
         let want = before - 640.0 - 60.0 * PI;
         let got = exact_volume(&s);
         assert!((got - want).abs() < 1e-6 * want, "mirror={mirror}: {got} vs {want}");
+        let m = run(&mut s, "inspect.measure", json!({}));
+        assert_eq!(m["body_count"], 1, "{m}");
+        assert_eq!(m["bodies"][0]["closed"], json!(true), "{m}");
+        // The sheet holds the cut: unfolded and folded again, it stays as it was.
+        run(&mut s, "sheet.unfold", json!({}));
+        run(&mut s, "sheet.refold", json!({}));
+        let again = exact_volume(&s);
+        assert!((again - want).abs() < 1e-6 * want, "mirror={mirror}, folded again: {again} vs {want}");
     }
 }
 
