@@ -14,6 +14,8 @@ extern "C" {
     async fn prepare(bytes: &[u8], memory: u32, meter: &js_sys::Function) -> std::result::Result<JsValue, JsValue>;
     #[cfg(all(test, craft_plugin_browser_test_assets))]
     fn configure_test_tool(tools: js_sys::Array, source: &str);
+    #[wasm_bindgen(catch)]
+    fn check_imports(bytes: &[u8], memory: u32, capabilities: &str) -> std::result::Result<(), JsValue>;
     fn ready(bytes: &[u8], memory: u32) -> bool;
     #[wasm_bindgen(catch)]
     fn invoke(
@@ -98,11 +100,14 @@ pub async fn precompile_async(manifest: &Manifest, bytes: &[u8], _options: Runti
     let pages = validate(manifest, bytes)?;
     let mut meter = |bytes: Vec<u8>| -> std::result::Result<Vec<u8>, JsValue> { fuel::instrument(&bytes).map_err(|error| JsValue::from_str(&error)) };
     let meter = wasm_bindgen::closure::ScopedClosure::borrow_mut_aborting(&mut meter);
-    prepare(bytes, pages, meter.as_ref().unchecked_ref()).await.map_err(browser_error)?.as_bool().ok_or_else(|| trap("invalid preparation response"))
+    let cached = prepare(bytes, pages, meter.as_ref().unchecked_ref()).await.map_err(browser_error)?.as_bool()
+        .ok_or_else(|| trap("invalid preparation response"))?;
+    check_imports(bytes, pages, &serde_json::to_string(&manifest.granted_capabilities()).map_err(trap)?).map_err(browser_error)?;
+    Ok(cached)
 }
 pub fn check_component(manifest: &Manifest, bytes: &[u8]) -> Result<()> {
     let pages = validate(manifest, bytes)?;
-    if ready(bytes, pages) { Ok(()) } else { Err(trap("prepare this component with precompile_async before synchronous execution")) }
+    if ready(bytes, pages) { check_imports(bytes, pages, &serde_json::to_string(&manifest.granted_capabilities()).map_err(trap)?).map_err(browser_error) } else { Err(trap("prepare this component with precompile_async before synchronous execution")) }
 }
 pub fn precompile(manifest: &Manifest, bytes: &[u8], _options: RuntimeOptions) -> Result<bool> {
     validate_options(_options)?;

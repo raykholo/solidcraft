@@ -13,6 +13,7 @@ extern "C" {
 pub(super) struct State<H> {
     pub(super) host: H,
     effect: Effect,
+    runtime: craft_plugin::RuntimeManifest,
     commands: BTreeMap<String, CommandSchema>,
     groups: BTreeSet<String>,
     capabilities: Vec<String>,
@@ -57,6 +58,7 @@ impl<H: PluginHost> State<H> {
         let groups = runtime.permissions.command_groups.intersection(&host.granted_command_groups()).cloned().collect();
         Self {
             host,
+            runtime: runtime.clone(),
             effect,
             commands,
             groups,
@@ -216,6 +218,21 @@ impl<H: PluginHost> State<H> {
                 Ok(Value::String(json_text(
                     &serde_json::to_value(self.host.design_token()?).map_err(|error| invalid("design token", error.to_string()))?,
                 )?))
+            }
+            "grants.get" => {
+                self.capability("host@0.1")?;
+                Ok(Value::String(json_text(&self.host.own_grants()?)?))
+            }
+            "ui.set-controls" => {
+                self.capability("ui-controls@0.1")?;
+                let panel = text(args, 0)?;
+                self.panel(panel)?;
+                let tree = super::ui::controls(args.get(1).cloned().unwrap_or(Value::Null))?;
+                let mut candidate = self.panels.clone().ok_or_else(|| invalid("ui.panel", "missing declarations"))?;
+                candidate.set_controls(panel, tree.clone(), &self.runtime)?;
+                self.host.ui_set_controls(panel, &tree, &self.runtime)?;
+                self.panels = Some(candidate);
+                Ok(Value::Null)
             }
             "ui.set-data" => {
                 let panel = text(args, 0)?;

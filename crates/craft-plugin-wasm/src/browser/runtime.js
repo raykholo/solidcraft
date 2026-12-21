@@ -57,10 +57,10 @@ export async function prepare(bytes, memory, meter) {
   catch (error) { if (error instanceof WebAssembly.RuntimeError) toolPromise = undefined; throw error; }
   const files = new Map(output.files);
   for (const [name, range] of output.inputFiles || []) files.set(name, bytes.slice(range.offset, range.offset + range.length));
-  const allowed = new Set(['types','commands','log','control','clock','files','ui','ui-v2','design-state','user-storage']);
+  const allowed = new Set(['types','commands','log','control','clock','files','ui','ui-v2','ui-v3','design-state','user-storage']);
   for (const name of output.imports) {
     const match = /^craft:plugin\/([^@]+)@0\.2\.0$/.exec(name);
-    if (!match || !allowed.has(match[1])) throw new Error(`unsupported component import: ${name}`);
+    if (name !== 'craft:host/grants@0.1.0' && (!match || !allowed.has(match[1]))) throw new Error(`unsupported component import: ${name}`);
   }
   const modules = new Map();
   for (const [name, content] of files) if (name.endsWith('.wasm')) modules.set(name, await WebAssembly.compile(meter(limitMemory(content, memory))));
@@ -119,7 +119,7 @@ function invokeWithFuel(bytes, memory, fuelGlobal, callback, kind, entry, params
   for (const name of prepared.imports) {
     const iface = name.split('/')[1].split('@')[0];
     imports[name] = new Proxy({}, { get: (_, method) => (...args) => {
-      const result = JSON.parse(callback(`${iface === 'commands' ? 'command' : iface === 'ui-v2' ? 'ui' : iface}.${String(method).replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`, JSON.stringify(args, (_, value) => typeof value === 'bigint' ? value.toString() : value)));
+      const result = JSON.parse(callback(`${iface === 'commands' ? 'command' : (iface === 'ui-v2' || iface === 'ui-v3') ? 'ui' : iface}.${String(method).replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`, JSON.stringify(args, (_, value) => typeof value === 'bigint' ? value.toString() : value)));
       if (!result.ok) throw result.error;
       if (iface === "clock") return BigInt(result.value);
       if (iface === "control" && method === "usage") return Object.fromEntries(Object.entries(result.value).map(([key, value]) => [key, BigInt(value)]));
@@ -128,9 +128,21 @@ function invokeWithFuel(bytes, memory, fuelGlobal, callback, kind, entry, params
   }
   const instance = prepared.instantiate(path => { const module = prepared.modules.get(path); if (!module) throw new Error('unknown core module'); return module; }, imports, (module, imports) => new WebAssembly.Instance(module, { ...imports, 'craft:fuel': { remaining: fuelGlobal } }));
   const iface = name => instance[`craft:plugin/${name}@0.2.0`] || instance[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())];
-  const provider = iface('ui-provider-v2') || iface('ui-provider');
+  const provider = iface('ui-provider-v3') || iface('ui-provider-v2') || iface('ui-provider');
   if (kind === 'describe') return JSON.stringify(provider.describe());
   if (provider) { const validated = JSON.parse(callback('$describe', JSON.stringify(provider.describe()))); if (!validated.ok) throw validated.error; }
-  if (event) (iface('ui-provider-v2') || iface('ui-provider')).onEvent(JSON.parse(event, (_, value) => value && value.tag === 'integer' ? { ...value, val: BigInt(value.val) } : value));
+  if (event) (iface('ui-provider-v3') || iface('ui-provider-v2') || iface('ui-provider')).onEvent(JSON.parse(event, (_, value) => value && value.tag === 'integer' ? { ...value, val: BigInt(value.val) } : value));
   return iface('entry').execute(entry, params);
+}
+
+export function check_imports(bytes, memory, capabilities) {
+  const prepared = hit(bytes, memory);
+  if (!prepared) throw new Error('component must be prepared asynchronously before execution');
+  const granted = JSON.parse(capabilities);
+  for (const name of prepared.imports) {
+    const required = name === 'craft:host/grants@0.1.0' ? 'host@0.1'
+      : name === 'craft:plugin/ui-v3@0.2.0' ? 'ui-controls@0.1'
+      : /^craft:plugin\/ui(?:-v2)?@/.test(name) ? 'ui@0.1' : undefined;
+    if (required && !granted.includes(required)) throw { payload: { tag: 'permission-denied', val: required } };
+  }
 }

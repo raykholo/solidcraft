@@ -38,7 +38,13 @@ fn normalize(value: Value, depth: usize) -> Result<Value> {
                 let key = snake(&key);
                 let value = normalize(value, depth + 1)?;
                 let value = match key.as_str() {
-                    "widget" => variant(value)?,
+                    "widget" => {
+                        let mut widget = variant(value)?;
+                        if let Some(tree) = widget.get_mut("controls") {
+                            *tree = serde_json::to_value(controls(tree.take())?).map_err(invalid)?;
+                        }
+                        widget
+                    },
                     "enabled" if !value.is_null() => {
                         let tag = value.get("tag").and_then(Value::as_str).ok_or_else(|| invalid("missing enabled tag"))?;
                         let payload = value.get("val").cloned().ok_or_else(|| invalid("missing enabled value"))?;
@@ -157,5 +163,97 @@ mod tests {
             value = json!([value]);
         }
         assert!(normalize(value, 0).is_err());
+    }
+}
+
+
+#[derive(serde::Deserialize)]
+struct ControlTree { root: u32, nodes: Vec<ControlNode> }
+#[derive(serde::Deserialize)]
+struct ControlNode { control: String, id: String, props: Vec<Prop>, children: Vec<u32> }
+#[derive(serde::Deserialize)]
+struct Prop { name: String, value: PropValue }
+#[derive(serde::Deserialize)]
+#[serde(tag = "tag", content = "val", rename_all = "kebab-case")]
+enum PropValue { Flag(bool), Number(f64), Text(String), Bind(String) }
+use std::collections::BTreeSet;
+fn limit(reason: &str) -> HostError { HostError::LimitExceeded { limit: reason.into() } }
+pub(super) fn controls(value: Value) -> Result<model::ControlsSpec> {
+    control_tree(serde_json::from_value(value).map_err(invalid)?)
+}
+// Included with the additive ui-v3 adapter; older panel interfaces remain unchanged.
+fn control_tree(tree: ControlTree) -> Result<model::ControlsSpec> {
+    fn bad(reason: &str) -> HostError {
+        HostError::InvalidInput { field: "ui.controls".into(), reason: reason.into() }
+    }
+    fn visit(index: u32, nodes: &[ControlNode], seen: &mut BTreeSet<u32>, depth: usize) -> Result<Value> {
+        if depth >= model::CONTROLS_MAX_DEPTH {
+            return Err(limit("ui.controls: at most 16 levels deep"));
+        }
+        if !seen.insert(index) {
+            return Err(bad("control nodes must form a tree, without cycles or shared children"));
+        }
+        let node = nodes.get(index as usize).ok_or_else(|| bad("control child index is out of range"))?;
+        if node.props.len() > 32 {
+            return Err(limit("ui.controls: at most 32 props per node"));
+        }
+        let mut object = serde_json::Map::new();
+        object.insert("control".into(), Value::String(node.control.clone()));
+        object.insert("id".into(), Value::String(node.id.clone()));
+        for prop in &node.props {
+            let value = match &prop.value {
+                PropValue::Flag(value) => Value::Bool(*value),
+                PropValue::Number(value) => {
+                    serde_json::Number::from_f64(*value).map(Value::Number).ok_or_else(|| bad("numbers must be finite"))?
+                }
+                PropValue::Text(value) => Value::String(value.clone()),
+                PropValue::Bind(value) => serde_json::json!({"bind": value}),
+            };
+            if prop.name == "children" || object.insert(prop.name.clone(), value).is_some() {
+                return Err(bad("duplicate or reserved control prop"));
+            }
+        }
+        if !node.children.is_empty() {
+            let children = node.children.iter().map(|child| visit(*child, nodes, seen, depth + 1)).collect::<Result<Vec<_>>>()?;
+            object.insert("children".into(), Value::Array(children));
+        }
+        Ok(Value::Object(object))
+    }
+    if tree.nodes.len() > model::MAX_WIDGETS {
+        return Err(limit("ui.controls: at most 512 nodes"));
+    }
+    let mut seen = BTreeSet::new();
+    let root = visit(tree.root, &tree.nodes, &mut seen, 0)?;
+    if seen.len() != tree.nodes.len() {
+        return Err(bad("control tree contains unreachable nodes"));
+    }
+    Ok(model::ControlsSpec { root })
+}
+
+#[cfg(test)]
+mod controls_tests {
+    use super::*;
+    use serde_json::json;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn flat_controls_reject_invalid_graphs_and_hostile_props() {
+        let node = |children: Vec<u32>| json!({"control":"column","id":"root","props":[],"children":children});
+        for value in [
+            json!({"root":0,"nodes":[]}),
+            json!({"root":1,"nodes":[node(vec![])]}),
+            json!({"root":0,"nodes":[node(vec![0])]}),
+            json!({"root":0,"nodes":[node(vec![1,1]),node(vec![])]}),
+            json!({"root":0,"nodes":[node(vec![]),node(vec![])]}),
+            json!({"root":0,"nodes":[{"control":"column","id":"root","children":[],"props":[
+                {"name":"id","value":{"tag":"text","val":"reserved"}}
+            ]}]}),
+        ] {
+            assert!(controls(value).is_err());
+        }
+        let tree = controls(json!({"root":0,"nodes":[{"control":"label","id":"title","children":[],"props":[
+            {"name":"text","value":{"tag":"text","val":"Ready"}}
+        ]}]})).unwrap();
+        assert_eq!(tree.root["text"], "Ready");
     }
 }

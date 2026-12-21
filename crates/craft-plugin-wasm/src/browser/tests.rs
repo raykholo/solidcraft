@@ -17,8 +17,13 @@ struct Host {
     data: craft_plugin::ui::PanelData,
     catalog: Option<Vec<CommandSchema>>,
     panel_visible: bool,
+    panel_controls: Option<craft_plugin::ui::ControlsSpec>,
 }
 impl PluginHost for Host {
+    fn ui_set_controls(&mut self, _: &str, tree: &craft_plugin::ui::ControlsSpec, _: &craft_plugin::RuntimeManifest) -> Result<()> {
+        self.panel_controls = Some(tree.clone());
+        Ok(())
+    }
     fn command_catalog(&self) -> Vec<CommandSchema> {
         if let Some(catalog) = &self.catalog {
             return catalog.clone();
@@ -258,4 +263,68 @@ mod learn {
         assert_eq!(host.commits, 2);
         assert_eq!(host.rollbacks, 0);
     }
+}
+
+#[wasm_bindgen_test]
+fn own_grants_requires_host_capability_and_propagates_host_refusal() {
+    let mut manifest = manifest();
+    let runtime = manifest.runtime.as_ref().unwrap().clone();
+    let mut denied = state::State::new(Host::default(), &manifest, &runtime, Effect::Read, false);
+    assert!(matches!(denied.dispatch("grants.get", "[]"), Err(HostError::PermissionDenied { .. })));
+    manifest.capabilities.push("host@0.1".into());
+    let mut refused = state::State::new(Host::default(), &manifest, &runtime, Effect::Read, false);
+    assert!(refused.dispatch("grants.get", "[]").is_err());
+}
+
+#[wasm_bindgen_test(async)]
+async fn controls_component_describes_receives_events_and_replaces_its_tree() {
+    let mut manifest = browser_panel_manifest();
+    manifest.capabilities.push("ui-controls@0.1".into());
+    let root = json!({"control":"column","id":"root","children":[
+        {"control":"label","id":"title","text":"Initial","role":"heading"},
+        {"control":"slider","id":"depth","label":"Depth","min":0.0,"max":10.0,"value":3.0,"on_change":"make"},
+        {"control":"button","id":"make","label":"Make","on_press":"make"}
+    ]});
+    let declarations = manifest.runtime.as_mut().unwrap().ui.as_mut().unwrap();
+    declarations.ui_version = 2;
+    declarations.panels[0].layout = serde_json::from_value(json!({"root":0,"nodes":[{"widget":{"controls":{"root":root}}}]})).unwrap();
+    let (package, version) = "craft:plugin@0.2.0".split_once('@').unwrap();
+    let source = include_str!("../controls_fixture.wat")
+        .replace("__PACKAGE__", package)
+        .replace("__VERSION__", version)
+        .replace("__COMMAND__", "app.write")
+        .replace("__COMMAND_LEN__", "9")
+        .replace("__ARGS__", "{}")
+        .replace("__ARGS_LEN__", "2");
+    let component = wat::parse_str(source).unwrap();
+    prepare_fixture(&manifest, &component).await;
+    let mut undeclared = manifest.clone();
+    undeclared.capabilities.retain(|cap| cap != "ui-controls@0.1");
+    assert!(matches!(check_component(&undeclared, &component), Err(HostError::PermissionDenied { .. })));
+    let mut newer = manifest.clone();
+    newer.capabilities.retain(|cap| cap != "ui-controls@0.1");
+    newer.capabilities.push("ui-controls@0.2".into());
+    assert!(matches!(check_component(&newer, &component), Err(HostError::UnsupportedCapability { .. })));
+    let (_, described) = crate::describe_ui(Host::default(), &manifest, &component);
+    assert_eq!(described.unwrap(), manifest.runtime.as_ref().unwrap().ui.clone().unwrap());
+    for (kind, path, value) in [
+        (craft_plugin::ui::EventKind::Press, "make", None),
+        (craft_plugin::ui::EventKind::Change, "depth", Some(craft_plugin::ui::UiValue::Number(5.0))),
+    ] {
+        let event = craft_plugin::ui::UiEvent { panel: "jobs".into(), event: kind, path: path.into(), row: None, value };
+        let (app, result) = crate::run_ui_event(Host::default(), &manifest, &component, "make", &json!({}), &event);
+        result.unwrap();
+        assert_eq!(app.panel_controls.unwrap().root["children"][0]["text"], "Updated");
+        assert_eq!((app.value, app.commits), (1, 1));
+    }
+}
+
+fn browser_panel_manifest() -> Manifest {
+    let mut manifest = manifest();
+    manifest.capabilities.push("ui@0.1".into());
+    manifest.runtime.as_mut().unwrap().ui = Some(serde_json::from_value(json!({
+        "ui_version":1,"panels":[{"id":"jobs","title":"Jobs","zones":["bottom"],
+        "layout":{"root":0,"nodes":[{"widget":{"button":{"label":"Make","entry":"make"}}}]}}]
+    })).unwrap());
+    manifest
 }
