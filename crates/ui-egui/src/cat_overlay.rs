@@ -99,10 +99,9 @@ fn unsafe_kind(backend: egui_wgpu::wgpu::Backend, device: egui_wgpu::wgpu::Devic
 /// window has a device. The browser's WebGL2 has none, and there the cat stays off, as it does where
 /// its shader is not safe ([`unsafe_on`]).
 fn compute(app: &SolveApp) -> Option<bool> {
-    app.plugin_shaders.render_state().map(|rs| {
-        rs.adapter.get_downlevel_capabilities().flags.contains(egui_wgpu::wgpu::DownlevelFlags::COMPUTE_SHADERS)
-            && !unsafe_on(&rs.adapter)
-    })
+    app.plugin_shaders
+        .render_state()
+        .map(|rs| rs.adapter.get_downlevel_capabilities().flags.contains(egui_wgpu::wgpu::DownlevelFlags::COMPUTE_SHADERS) && !unsafe_on(&rs.adapter))
 }
 
 /// Every frame, before the view is drawn: gives a new profile the cat, follows reduced motion, and
