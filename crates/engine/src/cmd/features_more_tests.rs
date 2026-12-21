@@ -9413,6 +9413,33 @@ fn an_elliptic_quarter_saved_by_0_69_0_opens_without_a_shape_change() {
     assert!((body_volume(&opened, "Quarter") - expected).abs() < 1e-3, "same quarter ellipse after recheck");
 }
 
+/// A quarter ellipse and a circular arc sharing (15, 0), saved with a model by the
+/// 0.69.0 release CLI. That CLI represents the ellipse arc as a rational conic:
+/// fixed ends (15, 0), (0, 10), apex (15, 10), rho = sqrt(2) - 1.
+/// Smooth requires 1/radius = major/minor² = 15/100, hence radius 100/15.
+/// The release already solves this conic to radius 6.666657, so promotion to an
+/// analytic elliptical arc may fall within the open comparison's tolerance.
+/// Either a matching rebuild is silent, or it keeps the saved body and offers Undo.
+#[test]
+fn an_ellipse_with_smooth_saved_by_0_69_0_opens_with_its_saved_body() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/tests/fixtures/ellipse-smooth-0.69.0.sc");
+    let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    run(&mut opened, "doc.open", json!({"path": path}));
+    assert!(opened.rechecking(), "the saved model is shown before the background rebuild");
+    let saved = opened.model.state().body("Smooth").expect("saved body").clone();
+    assert!(body_volume(&opened, "Smooth") > 0.0, "shown as saved at first");
+    let said = opened.settle_recheck(true).join(" ");
+    let shown = opened.model.state().body("Smooth").expect("shown body").clone();
+    assert_eq!(super::open_saved_model::difference(&saved, Some(&shown)), None, "kept as saved");
+    if !said.is_empty() {
+        assert!(said.contains("Smooth came out differently") && said.contains("Undo shows the rebuilt one"), "{said}");
+        run(&mut opened, "edit.undo", json!({}));
+        let rebuilt = opened.model.state().body("Smooth").expect("rebuilt body");
+        assert_ne!(super::open_saved_model::difference(&saved, Some(rebuilt)), None, "Undo shows the changed rebuild");
+    }
+}
+
 /// Opens `fixture`, saved with its model by a build of main from just before #32517, where a face
 /// standing in a closed cavity of `Base` was read as facing into the material: the design is shown
 /// as saved at first (`Base` of volume `saved`), the rebuild beside the window says `Base` came out
