@@ -359,6 +359,7 @@ fn tick_with_spawner(
                     token: Some(app.session.design_token()),
                     design_changed: false,
                     links: BTreeMap::new(),
+                    panels: Default::default(),
                 })
             })
         {

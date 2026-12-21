@@ -1220,7 +1220,7 @@ pub mod bundled;
 pub mod check;
 mod events;
 mod export;
-pub use events::{LinkChange, advance_panel_timers, design_changed, design_notifications, prune_panel_timers, timer_notifications, panel_shown};
+pub use events::{LinkChange, advance_panel_timers, design_changed, design_notifications, panel_shown, prune_panel_timers, timer_notifications};
 pub(crate) use events::{record_changed_link_reads, record_link_change, record_link_reads};
 pub mod folders;
 mod form;

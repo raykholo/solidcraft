@@ -427,3 +427,57 @@ fn command_namespace_snapshot_refuses_new_commands_and_read_entry_edits() {
     edit.dispatch("command.run", r#"["app.write","{}"]"#).unwrap();
     assert_eq!(edit.host.value, 1);
 }
+
+#[wasm_bindgen_test(async)]
+async fn panel_on_show_describes_and_populates_initial_data() {
+    let mut manifest = manifest();
+    manifest.capabilities.push("ui@0.1".into());
+    manifest.runtime.as_mut().unwrap().ui = Some(
+        serde_json::from_value(json!({
+            "ui_version":1,"panels":[{"id":"jobs","title":"Jobs","zones":["bottom"],"layout":{"root":0,"nodes":[{"widget":{"table":{
+                "bind":"/jobs","row_id":"id","columns":[{"key":"state","label":"state","unit":null}],
+                "select":"single","on_select":"make","on_edit":"make"
+            }}}]}}],"workspaces":[]
+        }))
+        .unwrap(),
+    );
+    manifest.capabilities.push("panel-on-show@0.1".into());
+    let runtime = manifest.runtime.as_mut().unwrap();
+    runtime.ui.as_mut().unwrap().panels[0].on_show = Some("make".into());
+    runtime.entries[0].effect = Effect::Read;
+    let mut host = Host::default();
+    let mut read_command = host.command_catalog().remove(0);
+    read_command.effect = Effect::Read;
+    host.catalog = Some(vec![read_command]);
+    let bytes = wat::parse_str(
+        include_str!("../ui_fixture.wat")
+            .replace("__PACKAGE__", "craft:plugin")
+            .replace("__VERSION__", "0.2.0")
+            .replace("__COMMAND__", "app.write")
+            .replace("__COMMAND_LEN__", "9")
+            .replace("__ARGS__", "{}")
+            .replace("__ARGS_LEN__", "2"),
+    )
+    .unwrap();
+    let looping = wat::parse_str(
+        include_str!("../ui_fixture.wat")
+            .replace("__PACKAGE__", "craft:plugin")
+            .replace("__VERSION__", "0.2.0")
+            .replace("__COMMAND__", "app.write")
+            .replace("__COMMAND_LEN__", "9")
+            .replace("__ARGS__", "{}")
+            .replace("__ARGS_LEN__", "2")
+            .replace("(result i32) i32.const 3000)", "(result i32) (loop $forever br $forever) i32.const 3000)"),
+    )
+    .unwrap();
+    prepare_fixture(&manifest, &looping).await;
+    let (_, result) = crate::describe_ui(Host::default(), &manifest, &looping);
+    assert!(matches!(result, Err(HostError::Exhausted { limit, .. }) if limit == "fuel"));
+    prepare_fixture(&manifest, &bytes).await;
+    let (host, declarations) = crate::describe_ui(host, &manifest, &bytes);
+    assert_eq!(declarations.unwrap(), manifest.runtime.as_ref().unwrap().ui.clone().unwrap());
+    let (mut host, result) = crate::run(host, &manifest, &bytes, "make", &json!({"panel":"jobs"}));
+    result.unwrap();
+    host.data.merge_frame();
+    assert_eq!(host.data.get("/jobs/0/state"), Some(&craft_plugin::ui::UiValue::Text("ready".into())));
+}

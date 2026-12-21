@@ -71,6 +71,7 @@ pub(super) fn declarations(value: Value, runtime: &RuntimeManifest) -> Result<mo
             if let Some(declared) = approved.panel(&panel.id) {
                 panel.initially_visible = declared.initially_visible;
                 panel.default_height = declared.default_height;
+                panel.on_show.clone_from(&declared.on_show);
             }
         }
     }
