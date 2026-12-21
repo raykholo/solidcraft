@@ -381,8 +381,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let due = save_nudge(app);
     let sprite = crate::plugin_overlay::cat_sprite(app, ctx);
     let resting = app.help.cat_helper.rest.follow(sprite, frame.now);
-    app.help.cat_helper.nudge_minutes =
-        if due && !frame.blocked { Some(crate::plugin_shaders::unsaved_values(app).1.floor() as u32) } else { None };
+    app.help.cat_helper.nudge_minutes = if due && !frame.blocked { Some(crate::plugin_shaders::unsaved_values(app).1.floor() as u32) } else { None };
     let mut greeted = app.preferences.cat_helper_greeted;
     app.help.cat_helper.tick(frame, &mut greeted);
     if greeted != app.preferences.cat_helper_greeted {
