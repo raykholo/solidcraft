@@ -445,7 +445,7 @@ pub struct SplitEdges {
 /// to `other` or a vertex standing on it, the edge longer than its own tolerance. `gap` is the
 /// distance from `v` to `other`, and `near` the vertices the stitch found within its tolerance
 /// of `v` with their distances from it; a vertex stands on `v` (on `other`) within a quarter of
-/// `gap`. A stitch keeping edge ends ([`Stitch::keep_edge_ends`], the offset executive's) asks
+/// `gap`. A stitch keeping edge ends ([`Stitch::keep_edge_ends`], the offset executive's and a sweep's) asks
 /// it of a pair within the two vertices' tolerances added and not within its own tolerance,
 /// when it does not squeeze small edges: glued, `v` and `other` would close that edge up to
 /// nothing, though nothing but their own tolerances puts them together, and the edge says they

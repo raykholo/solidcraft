@@ -1256,6 +1256,99 @@ pub fn make_face_with_curve_owners(
     )
 }
 
+/// (not upstream) [`make_face_with_curve_owners`] for a swept face, whose 3D curves say which
+/// corners it has. Where every curve of every loop ends within the B-rep's tolerance of where
+/// the next starts ([`loops_meet_within`]), a corner is looked up within that tolerance and
+/// not twice it, so two corners further apart than the tolerance stay two. A tube turned by
+/// 0.0001 or by 359.9999 degrees has the start and end of its turn 0.0000175 apart at radius
+/// 10: looked up within 0.00002, the inner face's end corners were its start corners, and
+/// the face lost its end edge (#32255). Curves that meet more loosely are joined as
+/// [`make_face_with_curve_owners`] joins them.
+///
+/// # Errors
+/// As [`make_face_with_curves`]; those of the curves' end points.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn make_swept_face_with_curve_owners(
+    k: &mut Kernel,
+    b: &mut Brep,
+    region: Option<RegionId>,
+    input: FaceCurvesInput,
+    surface: Surface,
+    uv_domain: &Extent2d,
+    orientation: OrientType,
+    this_face: &dyn Fn(FaceId) -> ObjectRef,
+    curve_owners: &mut Vec<Option<EdgeId>>,
+    env: &mut ed::NotifyEnv<'_>,
+) -> Result<NewFace> {
+    let corners_told_apart = loops_meet_within(k, &input, b.tolerance())?;
+    let mut transfer = p6::FaceSurfaceTransfer::new(surface);
+    let mut out = NewFace::default();
+    make_face_with_curves_transfer_impl(
+        k,
+        b,
+        region,
+        input,
+        &mut transfer,
+        uv_domain,
+        orientation,
+        None,
+        this_face,
+        &[],
+        false,
+        curve_owners,
+        &mut ed::NotifyState::from_env(env),
+        &mut out,
+        true,
+        corners_told_apart,
+    )?;
+    Ok(out)
+}
+
+/// Whether each 3D curve of each loop of `input`, followed along its orientation, ends nearer
+/// than `tolerance` to where the loop's next curve starts (the last one's next is the first).
+/// `false` without 3D curves, or for a list shorter than the loops need.
+///
+/// # Errors
+/// Those of the curves' end points.
+fn loops_meet_within(k: &Kernel, input: &FaceCurvesInput, tolerance: f64) -> Result<bool> {
+    let Some(curves) = input.curves_3d.as_deref() else {
+        return Ok(false);
+    };
+    let mut first = 0usize;
+    for &n in &input.loops {
+        let mut ends: Vec<(Point3, Point3)> = Vec::new();
+        for (slot, orientation) in curves.iter().zip(&input.orientations).skip(first).take(n) {
+            let Some(curve) = slot else {
+                return Ok(false);
+            };
+            let ivl = curve.natural_interval();
+            let (low, high) = (
+                curve.evaluate_point(k, ivl.min())?,
+                curve.evaluate_point(k, ivl.max())?,
+            );
+            ends.push(if *orientation == OrientType::Same {
+                (low, high)
+            } else {
+                (high, low)
+            });
+        }
+        if ends.len() != n {
+            return Ok(false);
+        }
+        let next_starts = ends.iter().map(|e| e.0).cycle().skip(1);
+        // (`<`, as the vertex lookup compares; a NaN distance does not meet)
+        if !ends
+            .iter()
+            .zip(next_starts)
+            .all(|(e, next)| e.1.distance(next) < tolerance)
+        {
+            return Ok(false);
+        }
+        first = first.saturating_add(n);
+    }
+    Ok(true)
+}
+
 /// [`make_face_with_curves`] retaining each input curve slot's owning edge.
 /// Degenerate and coincident curves discarded by construction have no owner;
 /// output slots preserve their original input positions. Completed owners remain

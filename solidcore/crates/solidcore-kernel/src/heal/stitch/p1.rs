@@ -1064,7 +1064,8 @@ pub struct Stitch<'c> {
     /// `tol_3d`, where an edge longer than its own tolerance runs from the place of one to the
     /// place of the other, is not glued (`edge_joins`; default `FALSE`, and only where small
     /// edges are not squeezed). For sheets that are each the image of a face of one valid
-    /// body (the offset executive's), whose vertices an edge joins are two by construction.
+    /// body (the offset executive's), whose vertices an edge joins are two by construction, and
+    /// for a sweep's faces, where the edge a vertex sweeps joins its start and its end (#32255).
     pub(crate) keep_edge_ends: bool,
     /// When `Some`, the stitch records what it closed: the entities, the gap it
     /// enclosed, and the tolerance growth its editing applied (not upstream,

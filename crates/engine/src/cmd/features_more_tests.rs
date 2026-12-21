@@ -9025,6 +9025,34 @@ fn revolved_tube_end_accepts_an_exact_face_sketch() {
     assert!((volume(&mut s) - expected).abs() < 1e-5);
 }
 
+/// #32255: a tube turned by all but 0.0001 degrees, and one turned by 0.0001 degrees far from
+/// the origin, are closed solids: the start and end of the turn, 0.0000175 apart at radius 10,
+/// stay two edges.
+#[test]
+fn a_tube_revolved_by_a_tiny_or_nearly_full_turn_is_a_closed_solid() {
+    for (origin, angle) in [([0.0, 0.0, 0.0], 359.9999_f64), ([100000.0, -200000.0, 50000.0], 0.0001)] {
+        let mut s = Session::default();
+        run(&mut s, "sketch.create", json!({"plane": {"origin": origin, "x_dir": [1.0, 0.0, 0.0], "y_dir": [0.0, 0.0, -1.0]}, "name": "sk0"}));
+        run(&mut s, "sketch.line", json!({"points": [[10.0, 0.0], [30.0, 0.0], [30.0, -20.0], [10.0, -20.0]], "closed": true}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(
+            &mut s,
+            "solid.revolve",
+            json!({"sketch": "sk0", "axis": {"origin": origin, "dir": [0.0, 0.0, 1.0]}, "angle": format!("{angle} deg"), "operation": "new", "name": "A"}),
+        );
+        let total = measure(&mut s)["total"].clone();
+        assert_eq!([&total["faces"], &total["edges"], &total["vertices"]], [6, 12, 8], "{angle} degrees: {total}");
+        // A half annulus area (30^2 - 10^2) / 2 = 400 per radian, times the height 20. At
+        // 200000 a coordinate is stored to 2.9e-11 and a swept point takes a few such roundings,
+        // 8 of 4.4e-11 at most; the two caps' area, 800, times that is 2.9e-7.
+        let turn = angle.to_radians();
+        let far = origin.iter().fold(30.0_f64, |m, c| m.max(c.abs() + 30.0));
+        let allowed = 8000.0 * turn * 1e-7 + (800.0 + 1600.0 * turn) * 8.0 * f64::EPSILON * far;
+        let got = total["volume_mm3"].as_f64().unwrap_or(f64::NAN);
+        assert!((got - 8000.0 * turn).abs() <= allowed, "{angle} degrees: {got}");
+    }
+}
+
 // Refs #8890: reference distances can put a larger shallow hole over a bore.
 #[test]
 fn referenced_shallow_hole_can_enlarge_an_existing_bore() {

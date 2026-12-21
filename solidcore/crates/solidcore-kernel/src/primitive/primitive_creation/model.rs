@@ -473,6 +473,8 @@ impl SweepAccess for PrimitiveModel<'_> {
             let mut stitch =
                 crate::heal::stitch::p1::Stitch::new(&mut callback, tolerance, true, true);
             stitch.making_manifold_solid = making_manifold_solid;
+            // not upstream (#32255): the two ends of the edge a vertex sweeps are two vertices
+            stitch.keep_edge_ends = true;
             stitch.edits = Some(&mut edits);
             stitch
                 .do_stitching(

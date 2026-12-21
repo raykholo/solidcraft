@@ -312,7 +312,8 @@ pub trait SweepAccess {
             Ok((region.0, edge))
         })
     }
-    /// `SmBrep::MakeFaceWithCurves`, retaining owners of the original curve slots.
+    /// `SmBrep::MakeFaceWithCurves`, retaining owners of the original curve slots. Not
+    /// upstream (#32255): corners the curves keep further apart than the tolerance stay apart.
     fn make_face(&mut self, input: FaceInput) -> Result<FaceBuild> {
         let FaceInput {
             region,
@@ -327,7 +328,7 @@ pub trait SweepAccess {
         } = input;
         self.with_brep_mut(region.0, |kernel, brep, face_objects, env| {
             let mut owners = Vec::new();
-            let built = crate::topology::brep::p7::make_face_with_curve_owners(
+            let built = crate::topology::brep::p7::make_swept_face_with_curve_owners(
                 kernel,
                 brep,
                 Some(region.1),
@@ -341,7 +342,6 @@ pub trait SweepAccess {
                 surface,
                 &domain,
                 orientation,
-                None,
                 face_objects,
                 &mut owners,
                 env,
@@ -699,6 +699,8 @@ pub trait SweepAccess {
             let mut stitch =
                 crate::heal::stitch::p1::Stitch::new(&mut callback, tolerance, true, true);
             stitch.making_manifold_solid = making_manifold_solid;
+            // not upstream (#32255): the two ends of the edge a vertex sweeps are two vertices
+            stitch.keep_edge_ends = true;
             stitch
                 .do_stitching(
                     kernel,

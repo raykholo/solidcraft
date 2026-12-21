@@ -1763,8 +1763,10 @@ mod tests {
             .collect()
     }
 
-    /// The annular sector has volume (30² - 10²) * 20 * angle / 2.
-    /// Its two inner cap edges must stay distinct even below the stitch tolerance.
+    /// #32255: a tube of radii 10 and 30, 20 high, turned by 0.0001 or 359.9999 degrees. The
+    /// start and end of the turn are 0.0000175 apart at radius 10, further than the tolerance
+    /// (0.00001) and nearer than twice it: they stay two edges, so the body is a closed one of
+    /// 6 faces, 12 edges and 8 vertices and volume `(30^2 - 10^2) / 2 * 20 * angle`.
     #[test]
     fn a_tube_revolved_by_a_tiny_or_nearly_full_turn_stays_closed() {
         use crate::geom::attribute::{AttributeStore, ObjectKey};
@@ -1796,21 +1798,44 @@ mod tests {
                 let mut b =
                     create_rotational_sweep(&mut k, &refs, origin, Vec3::Z, angle, true).unwrap();
                 let manifold = crate::topology::brep::p2::is_manifold_solid(&b).unwrap();
-                let volume = brep_volume(&k, &mut b, 1e-9, &attributes);
-                let expected = 8000.0 * angle.to_radians();
-                eprintln!("origin={origin:?} angle={angle} manifold={manifold} volume={volume:?} expected={expected}");
+                let counts = [
+                    b.face_list().len(),
+                    b.edge_list().len(),
+                    b.vertex_list().len(),
+                ];
+                let turn = angle.to_radians();
+                let expected = 8000.0 * turn;
+                // A point is stored to within half a unit in the last place of its largest
+                // coordinate, and a swept one has gone through a few such roundings (the
+                // rotation's sum, the curve's or surface's evaluation, the difference from
+                // the point the volume is taken about): 8 of them, under 4e-10 at 200000 and
+                // under 6e-14 at the origin.
+                let far = origin.x.abs().max(origin.y.abs()).max(origin.z.abs()) + 30.0;
+                let rounding = 8.0 * f64::EPSILON * far;
+                // The integrator cannot settle closer than that rounding is to the narrowest
+                // face's width, the inner arc's length.
+                let accuracy = (rounding / (10.0 * turn)).max(1e-9);
+                let volume = brep_volume(&k, &mut b, accuracy, &attributes);
+                // Faces moved by the rounding change the volume by at most their area times
+                // it: caps 2 * 20 * 20, walls (10 + 30) * 20 * turn, ends (30^2 - 10^2) * turn.
+                let allowed = expected * 1e-7 + (800.0 + 1600.0 * turn) * rounding;
                 if !manifold
+                    || counts != [6, 12, 8]
                     || !volume
                         .as_ref()
-                        .is_ok_and(|v| (*v - expected).abs() <= expected * 1e-7)
+                        .is_ok_and(|v| (*v - expected).abs() <= allowed)
                 {
-                    failures.push((origin, angle));
+                    failures.push(format!(
+                        "{origin:?} by {angle}: closed {manifold}, faces, edges and vertices \
+                         {counts:?}, volume {volume:?} for {expected}"
+                    ));
                 }
             }
         }
         assert!(
             failures.is_empty(),
-            "incorrect annular sectors: {failures:?}"
+            "incorrect annular sectors:\n{}",
+            failures.join("\n")
         );
     }
 
