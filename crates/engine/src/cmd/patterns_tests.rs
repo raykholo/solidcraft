@@ -3357,37 +3357,64 @@ fn patterns_and_mirrors_of_a_rib() {
     assert!(rel(volume(&mut s), before + 2.0 * rib) < 1e-6, "two ribs: {} vs {}", volume(&mut s), before + 2.0 * rib);
 }
 
-/// Construction probe for #29931: the report omits the source design. Exercise its
-/// 72-copy rib command at the reported metre-scale coordinates on a synthetic support.
+/// Construction probe for #29931: the reported vertex is at radius 2900, 5 degrees round and on
+/// the floor z = 2562, so on the first copy's middle plane: where a flat rib end drawn up a round
+/// wall touches it along one line. Ribs with and without that end, on a hub made both ways.
 #[test]
-fn circular_pattern_of_seventy_two_ribs_on_a_large_support() {
-    use cad_values::Vec3;
-    let mut s = Session::default();
-    run(&mut s, "solid.cylinder", json!({"radius": 3200, "height": 2562}));
-    run(&mut s, "solid.cylinder", json!({"radius": 1000, "height": 5000, "operation": "join"}));
-    run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "RibSketch"}));
-    run(&mut s, "sketch.line", json!({"points": [[1000, 4500], [3000, 2562]], "ids": ["l1"]}));
-    run(&mut s, "sketch.finish", json!({}));
-    run(&mut s, "solid.rib", json!({"sketch": "RibSketch", "curves": ["l1"], "thickness": 10, "name": "Rib1"}));
-    run(
-        &mut s,
-        "solid.pattern.circular",
-        json!({"features": ["Rib1"], "axis": {"origin": [0, 0, 0], "dir": [3.0372112431559984e-17, 0, 1]},
-               "count": "72", "angle": "360 deg", "alignment": "center", "join": false, "reversed": false}),
-    );
-    assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results.iter().map(|r| &r.error).collect::<Vec<_>>());
-    let st = s.world_state().unwrap();
-    assert_eq!(st.bodies.len(), 1);
-    let body = &st.bodies[0].body;
-    assert_eq!(body.lumps().unwrap().len(), 1);
-    for i in 0..72 {
-        let angle = i as f64 * 2.0 * PI / 72.0;
-        // At radius 2000 the rib's sloping top is at z=3531; z=3000 is
-        // above the base and below that top. Halfway to the next rib is empty.
-        let at = |a: f64| Vec3::new(2000.0 * a.cos(), 2000.0 * a.sin(), 3000.0);
-        assert_eq!(body.classify_point(at(angle)).unwrap(), solidcraft_kernel::PointClass::Inside, "rib {i}");
-        assert_eq!(body.classify_point(at(angle + PI / 72.0)).unwrap(), solidcraft_kernel::PointClass::Outside, "gap {i}");
+fn rib_probe_29931() {
+    let shapes: [(&str, &[[f64; 2]]); 6] = [
+        ("wall+top+slope", &[[2900.0, 2562.0], [2900.0, 2800.0], [2930.0, 2800.0], [3090.0, 2562.0]]),
+        ("below+wall+top+slope", &[[2900.0, 2500.0], [2900.0, 2800.0], [2930.0, 2800.0], [3090.0, 2562.0]]),
+        ("inside+top+slope (control)", &[[2890.0, 2562.0], [2890.0, 2800.0], [2930.0, 2800.0], [3090.0, 2562.0]]),
+        ("top+slope", &[[2900.0, 2800.0], [2930.0, 2800.0], [3090.0, 2562.0]]),
+        ("slope", &[[2900.0, 2800.0], [3090.0, 2562.0]]),
+        ("wall+slope", &[[2900.0, 2562.0], [2900.0, 2800.0], [3090.0, 2562.0]]),
+    ];
+    let mut lines = Vec::new();
+    let mut probe = |revolved: bool, shape: &str, pts: &[[f64; 2]], t: i32, count: i32| {
+        let mut s = Session::default();
+        if revolved {
+            let hub = [[0, 0], [3200, 0], [3200, 2562], [2900, 2562], [2900, 5000], [0, 5000], [0, 0]];
+            run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "Hub"}));
+            run(&mut s, "sketch.line", json!({"points": hub}));
+            run(&mut s, "sketch.finish", json!({}));
+            run(&mut s, "solid.revolve", json!({"sketch": "Hub", "axis": {"origin": [0, 0, 0], "dir": [0, 0, 1]}, "angle": 360}));
+        } else {
+            run(&mut s, "solid.cylinder", json!({"radius": 3200, "height": 2562}));
+            run(&mut s, "solid.cylinder", json!({"radius": 2900, "height": 5000, "operation": "join"}));
+        }
+        run(&mut s, "sketch.create", json!({"plane": {"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, 0, 1]}, "name": "RibSketch"}));
+        let ids: Vec<String> = (1..pts.len()).map(|i| format!("l{i}")).collect();
+        run(&mut s, "sketch.line", json!({"points": pts, "ids": ids}));
+        run(&mut s, "sketch.finish", json!({}));
+        let measured = |s: &mut Session| {
+            s.execute("inspect.measure", &json!({})).map(|m| m["total"]["volume_mm3"].as_f64().unwrap_or(f64::NAN)).map_err(|e| e.to_string())
+        };
+        let before = measured(&mut s);
+        let rib = s.execute("solid.rib", &json!({"sketch": "RibSketch", "curves": ids, "thickness": t, "name": "Rib1"})).map(|_| ()).map_err(|e| e.to_string());
+        let one = measured(&mut s);
+        let angle = if count == 72 { 360 } else { 5 * (count - 1) };
+        let pattern = json!({"features": ["Rib1"], "axis": {"origin": [0, 0, 0], "dir": [3.0372112431559984e-17, 0, 1]},
+                             "count": count, "angle": angle, "alignment": "center"});
+        let got = s.execute("solid.pattern.circular", &pattern).map(|_| ()).map_err(|e| e.to_string());
+        let all = measured(&mut s);
+        let errors: Vec<_> = s.model.results.iter().filter_map(|r| r.error.as_ref().map(|e| format!("{e:?}"))).collect();
+        let bodies = s.world_state().map(|w| w.bodies.iter().map(|b| (b.body.face_count(), b.body.lumps().map(|l| l.len()).ok())).collect::<Vec<_>>());
+        lines.push(format!(
+            "PROBE revolved={revolved} {shape} t={t} n={count}: rib={rib:?} pattern={got:?} before={before:?} one={one:?} all={all:?} bodies={:?} errors={errors:?}",
+            bodies.ok()
+        ));
+    };
+    for revolved in [false, true] {
+        for (shape, pts) in shapes {
+            for (t, count) in [(10, 2), (10, 3), (20, 2)] {
+                probe(revolved, shape, pts, t, count);
+            }
+        }
     }
+    let [(shape, pts), ..] = shapes;
+    probe(true, shape, pts, 10, 72);
+    panic!("probe results\n{}", lines.join("\n"));
 }
 
 /// #395: a pattern or mirror of features takes a pattern or mirror of features as a source: it
