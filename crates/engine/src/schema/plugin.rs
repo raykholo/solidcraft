@@ -790,3 +790,12 @@ pub struct PointAtResult {
 pub struct UndoOwnResult {
     pub requested: bool,
 }
+
+/// Read the authenticated plugin's own grants; no caller-supplied identity.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OwnGrantsParams {}
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct OwnGrantsResult {
+    pub grants: Option<Value>,
+}

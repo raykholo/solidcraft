@@ -130,6 +130,22 @@ pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, ch
             }
             invoked = true;
             std::sync::Arc::make_mut(&mut session.plugin_state.listener_data).remove(&format!("{id}.{}", listener.entry));
+            let mut scratch = session.scratch();
+            scratch.plugin_state.listener_data = Default::default();
+            scratch.plugin_state.listener_design = Some(design.clone());
+            let mut manifest = package.manifest.clone();
+            let Some(runtime) = manifest.runtime.as_mut() else { continue };
+            // These independent budgets never borrow time/fuel from the action that notified us.
+            runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
+            runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
+            runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
+            runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
+            runtime.permissions.files.clear();
+            // run_package restricts execution groups without changing the grants view.
+            if let Some(entry) = runtime.entries.iter_mut().find(|entry| entry.name == listener.entry) {
+                // The host supplies the event envelope, independently of user entry inputs.
+                entry.input_schema = json!({"type":"object"});
+            }
             let mut event = json!({"design":design});
             if include_links {
                 event["links"] = json!(links);
