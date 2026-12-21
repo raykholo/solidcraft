@@ -90,7 +90,7 @@ pub static CONTROLS: &[Control] = &[
         events: &[],
         draw: |ui, node, out| {
             let file = node.text("file", out);
-            let id = egui::Id::new(("plugin-ui-image", out.host.prefix, file.as_str()));
+            let id = egui::Id::unique(("plugin-ui-image", out.host.prefix, file.as_str()));
             let texture = ui.ctx().data_mut(|data| data.get_temp::<egui::load::SizedTexture>(id));
             let alt = node.text("alt", out);
             let response = if let Some(texture) = texture {

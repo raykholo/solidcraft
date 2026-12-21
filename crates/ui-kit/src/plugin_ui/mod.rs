@@ -526,7 +526,7 @@ pub fn draw(ui: &mut egui::Ui, root: &Value, host: &Host<'_>, entry: &dyn Fn(&st
 /// Register or remove a package picture decoded and bounded by the host.
 /// The prefix is the same plugin-and-panel prefix supplied to [`Host`].
 pub fn set_image(ctx: &egui::Context, prefix: &str, file: &str, texture: Option<egui::load::SizedTexture>) {
-    let id = egui::Id::new(("plugin-ui-image", prefix, file));
+    let id = egui::Id::unique(("plugin-ui-image", prefix, file));
     ctx.data_mut(|data| {
         if let Some(texture) = texture {
             data.insert_temp(id, texture);
