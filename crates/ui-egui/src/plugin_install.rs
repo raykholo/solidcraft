@@ -267,6 +267,9 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
     if !themes.is_empty() {
         lines.push(tr!("plugin_install.themes", names = &themes.join(", ")));
     }
+    if list(plugin.get("capabilities")).iter().any(|capability| capability.split('@').next() == Some("practice")) {
+        lines.push(tr!("plugin_install.practice").to_owned());
+    }
     // Review every declaration, including capabilities a newer host might grant.
     let granted = list(plugin.get("granted_capabilities"));
     for capability in list(plugin.get("optional_capabilities")) {
@@ -669,6 +672,13 @@ mod tests {
             ]
         );
         assert!(permission_lines(&json!({"capabilities":["commands@0.2"]})).is_empty());
+    }
+
+    #[test]
+    fn plugin_install_review_names_practice_tab_access() {
+        crate::i18n::install();
+        let lines = permission_lines(&json!({"capabilities":["commands@0.2", "practice@0.1"]}));
+        assert_eq!(lines, ["Open a practice design in a new tab; panel actions stay in that design."]);
     }
 
     #[test]

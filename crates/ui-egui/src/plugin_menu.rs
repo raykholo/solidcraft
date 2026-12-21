@@ -51,6 +51,9 @@ const PREVIEW_WORKING_MS: f64 = 500.0;
 /// The menu's state, and the open entry dialog.
 #[derive(Default)]
 pub(crate) struct State {
+    pub(crate) practice_tabs: std::collections::BTreeMap<String, u64>,
+    pub(crate) practice_host: solidcraft_engine::plugin::practice::PracticeHost,
+    practice_requests: Vec<(u64, solidcraft_control::ControlRequest)>,
     pub(crate) open: bool,
     /// The pass the menu opened on: that click is not a click elsewhere.
     opened_pass: u64,
@@ -3133,6 +3136,25 @@ fn replace_waiting_change(app: &mut SolveApp, command: &str, params: &Value) -> 
 
 /// Panel actions enter the same namespaced command queue as the control channel.
 pub(crate) fn run_panel(app: &mut SolveApp, command: String, params: Value) -> Result<(), String> {
+    if app.plugin_menu.panel_runs.len() >= 16 {
+        return Err(tr!(app, "prefs.plugin_busy").into());
+    }
+    if let Some(uid) = command.split_once('.').and_then(|(plugin, _)| app.plugin_menu.practice_tabs.get(plugin)).copied() {
+        if crate::documents::render_owner(app, uid).is_none() {
+            return Err(tr!(app, "ui.plugin_practice.closed").to_owned());
+        }
+        let session = if uid == app.session.uid {
+            &mut app.session
+        } else {
+            &mut app.docs.background_slot_mut(uid).ok_or_else(|| tr!("ui.plugin_practice.closed").to_owned())?.session
+        };
+        let guard = solidcraft_engine::schema::plugin::FormGuard { document_id: session.document_id.clone(), revision: session.design_revision() };
+        let (request, reply) = solidcraft_control::ControlRequest::new("engine.execute", json!({"command":command,"params":params}));
+        app.plugin_menu.panel_runs.push(PanelRun { serial: request.serial, session: uid, reply, source_guard: Some(guard), received: None });
+        app.plugin_menu.practice_requests.push((uid, request));
+        return Ok(());
+    }
+
     if replace_waiting_change(app, &command, &params) {
         return Ok(());
     }
@@ -3144,6 +3166,18 @@ pub(crate) fn run_panel(app: &mut SolveApp, command: String, params: Value) -> R
     app.plugin_menu.panel_runs.push(PanelRun { serial: request.serial, session: app.session.uid, reply, source_guard: None, received: None });
     app.control_held.push_back(request);
     Ok(())
+}
+
+/// A trusted panel request can move to its owner's background worker while queued.
+pub(crate) fn practice_dispatch_owner(app: &mut SolveApp, req: &solidcraft_control::ControlRequest) -> Option<u64> {
+    let at = app.plugin_menu.pending.iter().position(|(serial, _)| *serial == req.serial)?;
+    let uid = app.plugin_menu.pending[at].1;
+    let plugin = req.params.get("command")?.as_str()?.split_once('.')?.0;
+    if uid == app.session.uid || app.plugin_menu.practice_tabs.get(plugin) != Some(&uid) {
+        return None;
+    }
+    app.plugin_menu.pending.remove(at);
+    Some(uid)
 }
 
 /// A queued run is for the design its dialog was opened on: refused, when its turn comes, if
@@ -4030,3 +4064,52 @@ fn selection_row(
 #[cfg(test)]
 #[path = "plugin_menu_tests.rs"]
 pub(crate) mod tests;
+
+/// Process accepted practice sessions and route panel requests without selecting their tabs.
+pub(crate) fn tick_practice(app: &mut SolveApp, ctx: &egui::Context) {
+    let bridge = app.plugin_menu.practice_host.clone();
+    app.session.plugin_state.practice_host = Some(bridge.clone());
+    let mut pending = std::mem::take(&mut app.session.plugin_state.pending_practice);
+    for slot in app.docs.background_mut() {
+        slot.session.plugin_state.practice_host = Some(bridge.clone());
+        pending.append(&mut slot.session.plugin_state.pending_practice);
+    }
+    for pending in pending {
+        if let Some(request) = pending.take() {
+            let uid = request.session.uid;
+            match crate::documents::open_tab_behind(app, request.session) {
+                Ok(()) => {
+                    app.plugin_menu.practice_tabs.insert(request.plugin, uid);
+                }
+                Err(reason) => app.set_status(reason, false),
+            }
+        }
+    }
+    app.session.plugin_state.practice_bindings.clone_from(&app.plugin_menu.practice_tabs);
+    for slot in app.docs.background_mut() {
+        slot.session.plugin_state.practice_bindings.clone_from(&app.plugin_menu.practice_tabs);
+    }
+    for (uid, request) in std::mem::take(&mut app.plugin_menu.practice_requests) {
+        if uid == app.session.uid {
+            app.plugin_menu.pending.push((request.serial, uid));
+            app.control_held.push_back(request);
+        } else if let Some(tab) = app.docs.background_slots().find(|slot| slot.session.uid == uid).map(|slot| slot.tab) {
+            app.run_background_control_request(ctx, tab, request);
+        } else {
+            let _ = request.reply.send(json!({"ok":false,"error":tr!(app,"ui.plugin_practice.closed")}));
+        }
+    }
+}
+
+pub(crate) fn practice_panels(app: &SolveApp) -> Vec<solidcraft_engine::plugin::PanelSnapshot> {
+    let mut panels = app.session.plugin_panels();
+    panels.retain(|panel| app.plugin_menu.practice_tabs.get(&panel.plugin).is_none_or(|uid| *uid == app.session.uid));
+    for (plugin, uid) in &app.plugin_menu.practice_tabs {
+        if *uid != app.session.uid
+            && let Some(session) = crate::documents::render_owner(app, *uid)
+        {
+            panels.extend(session.plugin_panels().into_iter().filter(|panel| &panel.plugin == plugin));
+        }
+    }
+    panels
+}

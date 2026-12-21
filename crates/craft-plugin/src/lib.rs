@@ -228,6 +228,7 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
     ("formats", (0, 2)),
     ("forms", (0, 1)),
     ("host", (0, 1)),
+    ("practice", (0, 1)),
     ("screen", (0, 1)),
     ("shaders", (0, 2)),
     ("storage", (0, 1)),
@@ -436,6 +437,11 @@ pub trait PluginHost {
     /// Existing hosts need not implement this additive read-only capability.
     fn design_token(&self) -> Result<Option<DesignToken>> {
         Err(HostError::PermissionDenied { permission: "design@0.1 is not available in this host".into() })
+    }
+    /// Open a private practice design in a new tab, optionally from the plugin's package.
+    /// The returned handle names only that tab; it confers no access to other designs.
+    fn new_practice_tab(&mut self, _source: Option<&str>) -> Result<String> {
+        Err(HostError::PermissionDenied { permission: "practice@0.1 is unavailable in this host".into() })
     }
     fn command_catalog(&self) -> Vec<CommandSchema>;
     /// Run a command for the guest. [`HostError::CommandFailed`] is the command's own error, with
@@ -949,6 +955,10 @@ pub struct Manifest {
     /// Capabilities the host grants when supported; the plugin must provide a fallback.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub optional_capabilities: Vec<String>,
+    /// Package-relative practice designs and their SHA-256 digests (`practice@0.1`).
+    /// Digests bind the file bytes to the manifest shown at installation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub practice_designs: BTreeMap<String, String>,
     /// Inert metadata reserved for future optional fields. Unknown keys are deliberately accepted.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     #[schemars(with = "std::collections::BTreeMap<String, Value>")]
@@ -1669,6 +1679,21 @@ pub fn parse_manifest_with_layouts(
     }
     if manifest.description.chars().count() > 240 || manifest.description.chars().any(char::is_control) {
         return Err(invalid("description", "requires at most 240 printable characters"));
+    }
+    if manifest.practice_designs.len() > 8 {
+        return Err(invalid("practice_designs", "at most eight package designs are allowed"));
+    }
+    for (path, digest) in &manifest.practice_designs {
+        if path.len() > 256
+            || !path.ends_with(".sc")
+            || path.contains(['\\', ':'])
+            || path.chars().any(char::is_control)
+            || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+            || digest.len() != 64
+            || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(invalid("practice_designs", "expected relative .sc paths and lowercase SHA-256 digests"));
+        }
     }
     check_capability_declarations(&manifest.capabilities, &manifest.optional_capabilities)?;
     check_capabilities(&manifest.capabilities, app)?;

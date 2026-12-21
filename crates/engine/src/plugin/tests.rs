@@ -1860,6 +1860,37 @@ mod native {
         }
     }
     #[test]
+    fn practice_source_uses_only_approved_package_bytes() {
+        let fixture = Fixture::new("");
+        let mut metadata = manifest();
+        metadata["capabilities"] = json!(["commands@0.2", "practice@0.1"]);
+        let bytes = solidcraft_io::write_design(&solidcraft_doc::Document::default()).unwrap();
+        metadata["practice_designs"] = json!({"practice.sc":format!("{:x}", Sha256::digest(&bytes))});
+        std::fs::write(fixture.0.join("sample/plugin.json"), metadata.to_string()).unwrap();
+        std::fs::write(fixture.0.join("sample/practice.sc"), &bytes).unwrap();
+        let package = read_package(&fixture.path()).unwrap();
+        let mut session = Session::default();
+        session.plugin_state.practice_host = Some(practice::PracticeHost);
+        session.plugin_state.ui_caller = Some("sample".into());
+        session.plugin_state.packages.insert("sample".into(), fixture.path());
+        session.plugin_state.grants.insert("sample".into(), Grants { package_hash: Some(package.approval), ..Default::default() });
+        let original_uid = session.uid;
+        let mut host = design_host(session.scratch());
+        let handle = host.new_practice_tab(Some("practice.sc")).unwrap();
+        assert_ne!(host.session.uid, original_uid);
+        assert_eq!(handle, host.session.document_id);
+        assert_eq!(host.session.doc.name, "Sample");
+        assert!(session.plugin_state.pending_practice.is_empty());
+        std::fs::write(fixture.0.join("sample/practice.sc"), b"changed").unwrap();
+        let mut host = design_host(session.scratch());
+        assert!(host.new_practice_tab(Some("practice.sc")).is_err());
+        assert!(host.new_practice_tab(Some("../other.sc")).is_err());
+        assert_eq!(host.session.uid, original_uid);
+        assert!(host.new_practice_tab(None).is_ok());
+        assert_ne!(host.session.uid, original_uid);
+    }
+
+    #[test]
     fn limit_messages_preserve_explicit_requests_and_omit_missing_requests() {
         let fixture = Fixture::new("(loop $forever br $forever)");
         let path = fixture.0.join("sample/plugin.json");
@@ -9123,4 +9154,40 @@ fn a_plugin_screen_follows_its_body_through_a_rename() {
     let world = s.world_state().unwrap();
     let on = s.doc.plugin_screen(&world, "arcade").unwrap().unwrap();
     assert_eq!(on.body.name, "Case");
+}
+
+#[test]
+fn practice_requests_are_staged_until_the_candidate_is_accepted() {
+    let mut live = Session::new(solidcraft_doc::Document::default());
+    let mut candidate = live.scratch();
+    candidate.plugin_state.pending_practice.push(practice::PendingPractice::new(practice::OpenPractice {
+        plugin: "lesson".into(),
+        session: Session::new(solidcraft_doc::Document::default()),
+    }));
+    assert!(live.plugin_state.pending_practice.is_empty());
+    drop(candidate);
+    assert!(live.plugin_state.pending_practice.is_empty());
+
+    let mut candidate = live.scratch();
+    candidate.plugin_state.pending_practice.push(practice::PendingPractice::new(practice::OpenPractice {
+        plugin: "lesson".into(),
+        session: Session::new(solidcraft_doc::Document::default()),
+    }));
+    accept_plugin_session(&mut live, candidate).unwrap();
+    let request = live.plugin_state.pending_practice.pop().unwrap();
+    assert_eq!(request.take().unwrap().plugin, "lesson");
+    assert!(request.take().is_none());
+}
+
+#[test]
+fn practice_hosts_refuse_other_tabs_even_with_broad_legacy_grants() {
+    let mut session = Session::new(solidcraft_doc::Document::default());
+    session.plugin_state.practice_owner = Some("lesson".into());
+    let mut host = design_host(session);
+    host.groups.extend(["doc", "app", "file", "plugin"].map(String::from));
+    for command in ["doc.info", "file.new", "document.list", "document.close", "plugin.list"] {
+        assert!(host.run_command(command, &json!({})).is_err(), "{command}");
+    }
+    let mut host = design_host(Session::new(solidcraft_doc::Document::default()));
+    assert!(host.new_practice_tab(None).is_err());
 }

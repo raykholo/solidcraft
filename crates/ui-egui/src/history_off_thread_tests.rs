@@ -3585,3 +3585,20 @@ fn compute_all_is_built_beside_the_window_and_not_again_on_it() {
     assert_eq!(want["features"], 3, "{want}");
     assert!((volume(&mut h) - volume(&mut direct)).abs() < 1e-6, "the same design");
 }
+
+#[test]
+fn practice_listener_data_stays_with_its_owner_when_tabs_switch() {
+    let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    let owner = app.session.uid;
+    app.plugin_menu.practice_tabs.insert("lesson".into(), owner);
+    std::sync::Arc::make_mut(&mut app.session.plugin_state.listener_data).insert("lesson.refresh".into(), json!({"step":2}));
+    crate::plugin_events::observe(&mut app);
+    assert_eq!(app.session.plugin_state.listener_data["lesson.refresh"], json!({"step":2}));
+    crate::documents::open_tab(&mut app, solidcraft_engine_app::session()).unwrap();
+    crate::plugin_events::observe(&mut app);
+    assert!(!app.session.plugin_state.listener_data.contains_key("lesson.refresh"));
+    assert_eq!(crate::documents::render_owner(&app, owner).unwrap().plugin_state.listener_data["lesson.refresh"], json!({"step":2}));
+    crate::documents::switch(&mut app, 0);
+    crate::plugin_events::observe(&mut app);
+    assert_eq!(app.session.plugin_state.listener_data["lesson.refresh"], json!({"step":2}));
+}

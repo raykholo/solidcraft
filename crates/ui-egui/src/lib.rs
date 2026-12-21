@@ -6711,6 +6711,7 @@ impl SolveApp {
         documents::sync_linked_active(self);
         documents::sync_views(self);
         documents::sync_window_title(self, ui.ctx());
+        plugin_menu::tick_practice(self, ui.ctx());
         plugin_events::tick(self, ui.ctx());
         touch_keyboard::hold(self, ui.ctx());
         self.view_windows.opening_host(opening_host);
@@ -7021,6 +7022,16 @@ impl SolveApp {
 
     fn dispatch_control_request_now(&mut self, ctx: &egui::Context, mut req: ControlRequest, target: control_job::JobTarget) {
         if req.refuse_cancelled_chat() || agent_chat::refuse_stale_review(&mut self.session, &req) {
+            return;
+        }
+        if target == control_job::JobTarget::App
+            && let Some(uid) = plugin_menu::practice_dispatch_owner(self, &req)
+        {
+            if let Some(tab) = self.docs.background_slots().find(|slot| slot.session.uid == uid).map(|slot| slot.tab) {
+                self.run_background_control_request(ctx, tab, req);
+            } else {
+                let _ = req.reply.send(json!({"ok":false,"error":tr!(self,"ui.plugin_practice.closed")}));
+            }
             return;
         }
         if Self::is_mutating_existing_tab(&req)

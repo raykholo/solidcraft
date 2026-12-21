@@ -31,6 +31,13 @@ pub(crate) struct State {
     observed_links: Arc<BTreeMap<u64, LinkChange>>,
     pending: Option<(Notification, f64)>,
     job: Option<Job>,
+    practice: BTreeMap<u64, PracticeListeners>,
+}
+
+#[derive(Default)]
+struct PracticeListeners {
+    observations: Box<State>,
+    job: Option<Job>,
 }
 
 impl State {
@@ -96,7 +103,9 @@ impl State {
 pub(crate) fn observe(app: &mut SolveApp) {
     let token = app.session.design_token();
     if app.plugins.events.observed_uid != Some(app.session.uid) {
-        app.session.plugin_state.listener_data = Default::default();
+        let uid = app.session.uid;
+        Arc::make_mut(&mut app.session.plugin_state.listener_data)
+            .retain(|key, _| key.split_once('.').is_some_and(|(plugin, _)| app.plugin_menu.practice_tabs.get(plugin) == Some(&uid)));
         app.plugins.events.observed_uid = Some(app.session.uid);
         app.plugins.events.pending = None;
         app.plugins.events.observed_links = Default::default();
@@ -138,6 +147,7 @@ fn open_plugins(app: &SolveApp) -> std::collections::BTreeSet<String> {
             }
         }
     }
+    open.retain(|plugin| !app.plugin_menu.practice_tabs.contains_key(plugin));
     open
 }
 
@@ -192,17 +202,34 @@ fn completed(app: &mut SolveApp, job: Job, mut state: AppState) {
             }
         }
     }
-    panel_data(app, candidate.plugin_state.listener_data);
+    let mut data = candidate.plugin_state.listener_data;
+    Arc::make_mut(&mut data).retain(|key, _| key.split_once('.').is_none_or(|(plugin, _)| !app.plugin_menu.practice_tabs.contains_key(plugin)));
+    for (key, value) in app.session.plugin_state.listener_data.iter() {
+        if key.split_once('.').is_some_and(|(plugin, _)| app.plugin_menu.practice_tabs.contains_key(plugin)) {
+            Arc::make_mut(&mut data).insert(key.clone(), value.clone());
+        }
+    }
+    panel_data(app, data);
 }
 
 /// Validate the exact combination that will be published, including closed panels' live data.
 pub(crate) fn panel_candidate(app: &SolveApp, state: &AppState, open: &std::collections::BTreeSet<String>) -> Option<solidcraft_engine::Session> {
-    let mut candidate = app.session.scratch();
+    panel_candidate_for(&app.session, &app.preferences.plugin_grants, &app.preferences.disabled_plugins, state, open)
+}
+
+fn panel_candidate_for(
+    session: &solidcraft_engine::Session,
+    grants: &BTreeMap<String, solidcraft_engine::plugin::Grants>,
+    disabled: &std::collections::BTreeSet<String>,
+    state: &AppState,
+    open: &std::collections::BTreeSet<String>,
+) -> Option<solidcraft_engine::Session> {
+    let mut candidate = session.scratch();
     for (id, package) in &state.panels {
         if open.contains(id)
-            && !app.preferences.disabled_plugins.contains(id)
-            && app.preferences.plugin_grants.get(id) == state.grants.get(id)
-            && app.preferences.plugin_grants.get(id).and_then(|grant| grant.package_hash.as_deref()) == Some(package.approval.as_str())
+            && !disabled.contains(id)
+            && grants.get(id) == state.grants.get(id)
+            && grants.get(id).and_then(|grant| grant.package_hash.as_deref()) == Some(package.approval.as_str())
             && let Some(live) = candidate.plugin_state.panels.get_mut(id).filter(|live| live.approval == package.approval)
         {
             // Adopt data only: a listener cannot change placement or declarations.
@@ -212,9 +239,7 @@ pub(crate) fn panel_candidate(app: &SolveApp, state: &AppState, open: &std::coll
     candidate.plugin_state.listener_data = state.listener_data.clone();
     Arc::make_mut(&mut candidate.plugin_state.listener_data).retain(|key, _| {
         key.split_once('.').is_some_and(|(id, _)| {
-            app.preferences.plugin_grants.get(id).is_some_and(|grant| grant.package_hash.is_some())
-                && app.preferences.plugin_grants.get(id) == state.grants.get(id)
-                && !app.preferences.disabled_plugins.contains(id)
+            grants.get(id).is_some_and(|grant| grant.package_hash.is_some()) && grants.get(id) == state.grants.get(id) && !disabled.contains(id)
         })
     });
     solidcraft_engine::plugin::check_retained_data(&candidate).ok()?;
@@ -236,6 +261,7 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
 
 /// [`tick`], on a platform with worker `threads` or (the web) without.
 pub(crate) fn tick_on(app: &mut SolveApp, ctx: &egui::Context, threads: bool) {
+    tick_practice(app, ctx, threads);
     tick_with_spawner(app, ctx, |mut scratch, notification| {
         let run = move || {
             let links: Vec<_> = notification.links.into_values().collect();
@@ -322,4 +348,127 @@ fn tick_with_spawner(
     if app.plugins.events.pending.is_some() || app.plugins.events.job.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
+}
+
+/// Bound panels observe their own design even while its tab is behind the user's design.
+fn tick_practice(app: &mut SolveApp, ctx: &egui::Context, threads: bool) {
+    let mut listeners = std::mem::take(&mut app.plugins.events.practice);
+    let bindings = app.plugin_menu.practice_tabs.clone();
+    let grants = app.preferences.plugin_grants.clone();
+    let disabled = app.preferences.disabled_plugins.clone();
+    let limits = crate::plugins::host_limits(&app.preferences);
+    let owners: std::collections::BTreeSet<_> = bindings.values().copied().collect();
+    listeners.retain(|uid, _| owners.contains(uid) && crate::documents::render_owner(app, *uid).is_some());
+    for uid in owners {
+        let Some(session) = crate::documents::render_owner(app, uid) else { continue };
+        let open: std::collections::BTreeSet<_> = session
+            .plugin_panels()
+            .into_iter()
+            .filter_map(|panel| {
+                (bindings.get(&panel.plugin) == Some(&uid)
+                    && crate::plugin_workspaces::panel_allowed(app, &panel.plugin, &panel.panel.id)
+                    && app.panel_runtime.as_ref().is_some_and(|integration| {
+                        crate::panel_runtime::plugin_instance(&panel.plugin, &panel.panel)
+                            .ok()
+                            .is_some_and(|id| integration.runtime().layout().layout().instance(&id).is_ok_and(|instance| instance.requested_open))
+                    }))
+                .then_some(panel.plugin)
+            })
+            .collect();
+        if open.is_empty() {
+            listeners.remove(&uid);
+            continue;
+        }
+        let token = session.design_token();
+        let listener = listeners.entry(uid).or_default();
+        listener.observations.observe(Some(token.clone()), app.now);
+        listener.observations.observe_links(session.plugin_state.link_changes.clone(), app.now);
+        if let Some(job) = listener.job.take() {
+            let retry = Notification { token: Some(token.clone()), ..job.notification.clone() };
+            match job.done.try_recv() {
+                Ok(state) => {
+                    let valid = job.notification.token == Some(token.clone())
+                        && job.panels == session.plugin_state.panels
+                        && job.link_snapshot == session.plugin_state.link_changes;
+                    if valid {
+                        if let Some(mut candidate) = panel_candidate_for(session, &grants, &disabled, &state, &open) {
+                            let mut data = session.plugin_state.listener_data.clone();
+                            Arc::make_mut(&mut data).retain(|key, _| key.split_once('.').is_none_or(|(plugin, _)| !open.contains(plugin)));
+                            for (key, value) in candidate.plugin_state.listener_data.iter() {
+                                if key.split_once('.').is_some_and(|(plugin, _)| open.contains(plugin)) {
+                                    Arc::make_mut(&mut data).insert(key.clone(), value.clone());
+                                }
+                            }
+                            candidate.plugin_state.listener_data = data;
+                            if solidcraft_engine::plugin::check_retained_data(&candidate).is_err() {
+                                listener.observations.retry(retry.clone(), app.now);
+                                continue;
+                            }
+                            let owner = if app.session.uid == uid {
+                                Some(&mut app.session)
+                            } else {
+                                app.docs.background_slot_mut(uid).map(|slot| &mut slot.session)
+                            };
+                            if let Some(owner) = owner {
+                                owner.plugin_state.panels = candidate.plugin_state.panels;
+                                owner.plugin_state.listener_data = candidate.plugin_state.listener_data;
+                                for plugin in &open {
+                                    if grants.get(plugin) == state.grants.get(plugin) && !disabled.contains(plugin) {
+                                        if let Some(failures) = state.listener_entry_failures.get(plugin) {
+                                            owner.plugin_state.listener_entry_failures.insert(plugin.clone(), failures.clone());
+                                        } else {
+                                            owner.plugin_state.listener_entry_failures.remove(plugin);
+                                        }
+                                        if let Some(error) = state.listener_failures.get(plugin) {
+                                            owner.plugin_state.listener_failures.insert(plugin.clone(), error.clone());
+                                        } else {
+                                            owner.plugin_state.listener_failures.remove(plugin);
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            listener.observations.retry(retry.clone(), app.now);
+                        }
+                    } else {
+                        listener.observations.retry(retry.clone(), app.now);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => listener.job = Some(job),
+                Err(mpsc::TryRecvError::Disconnected) => listener.observations.retry(retry, app.now),
+            }
+        }
+        if listener.job.is_none()
+            && let Some(notification) = listener.observations.take_notification(app.now)
+        {
+            let Some(session) = crate::documents::render_owner(app, uid) else { continue };
+            let mut scratch = session.scratch();
+            scratch.plugin_state.grants = grants.clone();
+            scratch.disabled_plugins = disabled.clone();
+            scratch.plugin_limits = limits;
+            scratch.plugin_state.listener_open_plugins = Some(open);
+            let link_snapshot = session.plugin_state.link_changes.clone();
+            let panels = session.plugin_state.panels.clone();
+            let delivered = notification.clone();
+            let run = move || {
+                let links: Vec<_> = delivered.links.into_values().collect();
+                solidcraft_engine::plugin::design_notifications(&mut scratch, delivered.token, delivered.design_changed, &links);
+                scratch.plugin_state
+            };
+            let done = if threads {
+                crate::control_job::spawn(None, Arc::new(solidcraft_engine::doc::progress::Progress::default()), run)
+            } else {
+                Some(answered(run()))
+            };
+            if let Some(done) = done {
+                listener.job = Some(Job { uid, notification, link_snapshot, panels, done });
+            } else {
+                listener.observations.retry(notification, app.now);
+            }
+        }
+        if listener.job.is_some() || listener.observations.pending.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+    app.plugins.events.practice = listeners;
 }

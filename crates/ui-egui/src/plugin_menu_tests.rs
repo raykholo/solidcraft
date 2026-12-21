@@ -4659,6 +4659,47 @@ mod native {
         );
     }
 
+    #[test]
+    fn a_bound_practice_entry_edits_only_its_background_design() {
+        let root = package("practice-background");
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.plugin_menu.listed = list(&h.app, Some(&root));
+        h.app.plugin_menu.loaded = true;
+        let plugin = h.app.plugin_menu.listed[0].clone();
+        h.app.run("solid.box", json!({"length":1,"width":2,"height":3})).unwrap();
+        let user_uid = h.app.session.uid;
+        let user_doc = h.app.session.doc.clone();
+        let mut practice = solidcraft_engine_app::session();
+        practice.execute("plugin.inspect", &json!({"path":plugin.path})).unwrap();
+        practice.plugin_state.practice_owner = Some("boxes".into());
+        let practice_uid = practice.uid;
+        crate::documents::open_tab_behind(&mut h.app, practice).unwrap();
+        h.app.plugin_menu.practice_tabs.insert("boxes".into(), practice_uid);
+        run_panel(
+            &mut h.app,
+            "boxes.make".into(),
+            json!({
+                "approval":plugin.approval, "params":{"length":30,"width":10,"height":3}
+            }),
+        )
+        .unwrap();
+        // The normal frame dispatcher and background worker must both keep this owner.
+        for _ in 0..500 {
+            h.frames(1);
+            let edited = crate::documents::render_owner(&h.app, practice_uid).unwrap().doc.features.len() == 1;
+            if edited {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(h.app.session.uid, user_uid);
+        assert_eq!(h.app.session.doc, user_doc, "the user's design is untouched");
+        let practice = crate::documents::render_owner(&h.app, practice_uid).unwrap();
+        assert_eq!(practice.doc.features.len(), 1, "the edit ran on the practice design");
+        assert_ne!(practice.doc, user_doc, "the practice entry used its own dimensions");
+    }
+
     fn settle(h: &mut crate::scenario::Harness) {
         for _ in 0..500 {
             h.frames(1);
@@ -6550,4 +6591,30 @@ fn a_plugin_dialog_at_rest_stops_redrawing_on_the_frame_clock() {
     assert!(busy.count() < 30, "the preview settles within 30 frames (0.5 s of frame time)");
     let rest = h.frames_at_rest(1.0, 0.016);
     assert!(rest <= 2, "{rest} frames drawn in a second at rest");
+}
+
+#[test]
+fn practice_panel_queues_its_own_session_after_a_tab_switch() {
+    let mut h = Harness::new();
+    let user = h.app.session.uid;
+    let practice = solidcraft_engine::Session::default();
+    let uid = practice.uid;
+    crate::documents::open_tab_behind(&mut h.app, practice).unwrap();
+    h.app.plugin_menu.practice_tabs.insert("lesson".into(), uid);
+    run_panel(&mut h.app, "lesson.step".into(), json!({})).unwrap();
+    assert_eq!(h.app.session.uid, user);
+    assert!(h.app.control_held.is_empty());
+    assert_eq!(h.app.plugin_menu.practice_requests.len(), 1);
+    assert_eq!(h.app.plugin_menu.panel_runs.last().unwrap().session, uid);
+    assert!(h.app.plugin_menu.pending.is_empty());
+}
+
+#[test]
+fn practice_panel_never_falls_back_to_the_user_design_after_close() {
+    let mut h = Harness::new();
+    let uid = solidcraft_engine::Session::default().uid;
+    h.app.plugin_menu.practice_tabs.insert("lesson".into(), uid);
+    assert!(run_panel(&mut h.app, "lesson.step".into(), json!({})).is_err());
+    assert!(h.app.control_held.is_empty());
+    assert!(h.app.plugin_menu.practice_requests.is_empty());
 }

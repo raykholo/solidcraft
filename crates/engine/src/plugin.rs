@@ -95,6 +95,10 @@ pub struct UserState {
 /// Trusted host state, never loaded from a design or supplied by guest code.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppState {
+    pub practice_bindings: BTreeMap<String, u64>,
+    pub practice_host: Option<practice::PracticeHost>,
+    pub practice_owner: Option<String>,
+    pub pending_practice: Vec<practice::PendingPractice>,
     /// Listener failures are application state, displayed in Preferences, never design data.
     pub listener_failures: BTreeMap<String, String>,
     /// Diagnostics by package and listener entry. A different entry's success cannot clear them.
@@ -242,7 +246,10 @@ impl AppState {
 
     /// Listener caches and panel frame adoption do not revoke an in-flight command's authority.
     pub(crate) fn same_execution_context(&self, other: &Self) -> bool {
-        self.packages == other.packages
+        self.practice_host == other.practice_host
+            && self.practice_owner == other.practice_owner
+            && self.practice_bindings == other.practice_bindings
+            && self.packages == other.packages
             && self.panels == other.panels
             && self.ui_caller == other.ui_caller
             && self.grants == other.grants
@@ -500,6 +507,8 @@ fn newly_failing<'a>(before: &Session, after: &'a Session) -> Option<&'a solidcr
 /// Publish a successful plugin transaction. Selection-only runs need a redraw and keep the live model.
 fn accept_plugin_session(live: &mut Session, computed: Session) -> Result<()> {
     live.plugin_state.panels.clone_from(&computed.plugin_state.panels);
+    live.plugin_state.pending_practice.clone_from(&computed.plugin_state.pending_practice);
+    live.plugin_state.practice_bindings.clone_from(&computed.plugin_state.practice_bindings);
     if changed_by(live, &computed) {
         return live.accept_computed(computed);
     }
@@ -747,6 +756,11 @@ fn update_dialog_with_schema(
     if session.disabled_plugins.contains(&package.manifest.id) {
         return Err(error("plugin is disabled"));
     }
+    if session.plugin_state.practice_bindings.get(&package.manifest.id).is_some_and(|uid| *uid != session.uid) {
+        return Err(
+            HostError::PermissionDenied { permission: "this plugin is bound to its practice design; that design must still be open".into() }.into()
+        );
+    }
     if session.plugin_state.grants.get(&package.manifest.id).is_some_and(|g| g.package_hash.as_deref() != Some(package.approval.as_str())) {
         return Err(HostError::PermissionDenied { permission: "plugin grants need re-approval".into() }.into());
     }
@@ -977,6 +991,11 @@ fn run_package(
         }
         .into());
     }
+    if session.plugin_state.practice_bindings.get(&package.manifest.id).is_some_and(|uid| *uid != session.uid) {
+        return Err(
+            HostError::PermissionDenied { permission: "this plugin is bound to its practice design; that design must still be open".into() }.into()
+        );
+    }
     let rt = package.manifest.runtime.as_ref().ok_or_else(|| error("no executable runtime"))?;
     host_limits_for(session, &package.manifest.id, &package.approval).check(&rt.limits)?;
     let declared = rt.entries.iter().find(|e| e.name == entry).ok_or_else(|| error("unknown entry"))?;
@@ -1048,7 +1067,16 @@ fn run_package(
             Err(error) => return Err(messages::with_log(error, host.messages)),
         };
         session.plugin_state.user.pending_user_settings = host.session.plugin_state.user.pending_user_settings.clone();
-        accept_plugin_session(session, host.session)?;
+        if host.session.uid != session.uid {
+            if session.plugin_state.practice_host.is_none() {
+                return Err(error("practice host is unavailable"));
+            }
+            let plugin = host.session.plugin_state.practice_owner.clone().ok_or_else(|| error("practice owner is unavailable"))?;
+            session.plugin_state.practice_bindings.insert(plugin.clone(), host.session.uid);
+            session.plugin_state.pending_practice.push(practice::PendingPractice::new(practice::OpenPractice { plugin, session: host.session }));
+        } else {
+            accept_plugin_session(session, host.session)?;
+        }
         Ok(crate::schema::plugin::RunResult {
             result: value,
             forms: host.forms,
@@ -1086,6 +1114,7 @@ pub mod messages;
 #[cfg(not(target_arch = "wasm32"))]
 mod package;
 mod panels;
+pub mod practice;
 pub use panels::{PanelPackage, PanelSnapshot, check_retained_data, sync_panels};
 pub mod run_failures;
 pub mod storage;
@@ -1206,6 +1235,9 @@ fn command_error(command: &str, error: EngineError, refused_path: bool) -> HostE
 /// `timeline.roll_to` moves only that private session's marker.
 pub const EVALUATE_COMMANDS: &[&str] = &["document.inspect", "inspect.measure", "model.edges", "model.faces", "timeline.roll_to"];
 impl PluginHost for SolidCraftHost {
+    fn new_practice_tab(&mut self, source: Option<&str>) -> craft_plugin::Result<String> {
+        practice::create(self, source)
+    }
     fn importer_stage(&mut self, plugin: &str, preparing: bool) {
         solidcraft_doc::progress::importer_stage(Some((plugin, preparing)));
     }
@@ -1311,6 +1343,9 @@ impl PluginHost for SolidCraftHost {
             return Err(HostError::PermissionDenied { permission: format!("command {name} is not granted") });
         }
         let group = command_group(name);
+        if self.session.plugin_state.practice_owner.is_some() && group.is_some() {
+            return Err(HostError::PermissionDenied { permission: "practice entries cannot access other designs or files".into() });
+        }
         if let Some(group) = group
             && !self.groups.contains(group)
         {

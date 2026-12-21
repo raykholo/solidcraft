@@ -74,6 +74,10 @@ impl PluginHost for App {
     fn user_storage_list(&mut self) -> Result<Vec<String>> {
         Ok(self.user_data.keys().cloned().collect())
     }
+    fn new_practice_tab(&mut self, source: Option<&str>) -> Result<String> {
+        self.forms.push(("practice".into(), json!(source)));
+        Ok("practice-one".into())
+    }
     fn design_token(&self) -> Result<Option<craft_plugin::DesignToken>> {
         if self.design_token_json_bytes > 0 {
             // The ids, field names, quotes and braces around this document id come to 66 bytes, so
@@ -3656,4 +3660,79 @@ fn previous_control_interface_without_usage_still_loads_and_runs() {
     let mut app = App::default();
     run(&mut app, &manifest(), &bytes, "make", &json!({})).unwrap();
     assert_eq!((app.value, app.commits), (2, 1));
+}
+
+#[test]
+fn practice_tab_import_is_scoped_to_its_capability_and_package() {
+    let mut st = state(App::default());
+    assert!(st.practice_tab(None).is_err());
+    assert!(st.host.forms.is_empty());
+    let mut st = state(App::default());
+    st.granted_capabilities.push("practice@0.1".into());
+    assert_eq!(st.practice_tab(None).unwrap(), "practice-one");
+    assert_eq!(st.practice_tab(Some("examples/practice.sc")).unwrap(), "practice-one");
+    assert_eq!(st.host.forms.len(), 2);
+    for source in ["", "/user.sc", "../user.sc", "examples/../user.sc", "C:\\user.sc"] {
+        let mut st = state(App::default());
+        st.granted_capabilities.push("practice@0.1".into());
+        assert!(st.practice_tab(Some(source)).is_err(), "{source}");
+        assert!(st.host.forms.is_empty());
+    }
+    for group in ["doc", "designs"] {
+        let mut st = state(App::default());
+        st.granted_capabilities.push("practice@0.1".into());
+        st.groups.insert(group.into());
+        assert!(st.practice_tab(None).is_err());
+        assert!(st.host.forms.is_empty());
+    }
+}
+
+#[test]
+fn practice_tabs_accept_capability_patch_versions_but_refuse_read_entries() {
+    for version in ["practice@0.1.0", "practice@0.1.3"] {
+        let mut st = state(App::default());
+        st.granted_capabilities.push(version.into());
+        assert_eq!(st.practice_tab(None).unwrap(), "practice-one");
+        let mut st = state(App::default());
+        st.granted_capabilities.push(version.into());
+        st.effect = Effect::Read;
+        assert!(st.practice_tab(None).is_err());
+        assert!(st.host.forms.is_empty());
+    }
+}
+
+/// Exercise the canonical ABI of the additive import with a real component. The fixture
+/// checks the returned handle's length, then returns JSON null from its command entry.
+fn practice_tab_component() -> Vec<u8> {
+    let source = design_token_source()
+        .replace("design-state", "practice-design")
+        .replace("get-token", "new-tab")
+        .replace(
+            "(type (;5;) (func (result 4)))",
+            "(type (;5;) (option string)) (type (;6;) (func (param \"source\" 5) (result 4)))",
+        )
+        .replace("(func (type 5))", "(func (type 6))")
+        .replace("(type (;0;) (func (param i32)))", "(type (;0;) (func (param i32 i32 i32 i32)))")
+        .replace("(type 0) (param i32)", "(type 0) (param i32 i32 i32 i32)")
+        .replace("      local.get 0\n      i32.const 0\n      call_indirect", "      local.get 0 local.get 1 local.get 2 local.get 3\n      i32.const 0\n      call_indirect")
+        .replace("      i32.const 0\n      call $run", "      i32.const 0 i32.const 0 i32.const 0 i32.const 0\n      call $run\n      i32.const 0 i32.load if unreachable end\n      i32.const 8 i32.load i32.const 12 i32.ne if unreachable end")
+        .replace("      call $box\n      i32.const 0", "      call $box\n      i32.const 4 i32.const 1024 i32.store\n      i32.const 8 i32.const 4 i32.store\n      i32.const 0")
+        .replace(r#"{\22length\22:2,\22width\22:3,\22height\22:4}"#, "null");
+    wat::parse_str(source).unwrap()
+}
+
+#[test]
+fn practice_tab_component_links_only_with_its_grant_and_returns_a_handle() {
+    let bytes = practice_tab_component();
+    let mut manifest = manifest();
+    let (app, result) = crate::run(App::default(), &manifest, &bytes, "make", &json!({}));
+    assert!(result.is_err());
+    assert!(app.forms.is_empty());
+    for capability in ["practice@0.1", "practice@0.1.3"] {
+        manifest.capabilities = vec!["commands@0.1".into(), capability.into()];
+        crate::check_component(&manifest, &bytes).unwrap();
+        let (app, result) = crate::run(App::default(), &manifest, &bytes, "make", &json!({}));
+        assert_eq!(result.unwrap(), Value::Null);
+        assert_eq!(app.forms, vec![("practice".into(), Value::Null)]);
+    }
 }

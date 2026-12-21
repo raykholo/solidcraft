@@ -1572,6 +1572,35 @@ plugin's card (`choose`). See [plugin shaders](plugin-shaders.md#tints) and
 It also adds panel shaders, which draw every see-through panel's background from what is behind
 it. See [plugin panels](plugin-panels.md).
 
+## Practice design tabs
+
+A guided panel can request `practice@0.1` alongside its command and UI capabilities.
+The install confirmation explains that the plugin can open a practice design. A host
+without this capability refuses it before running the component, with the usual
+unsupported-capability message. Existing command plugins need no changes.
+
+The additive `craft:plugin/practice-design@0.2.0` import exposes
+`new-tab(source: option<string>) -> result<string, plugin-error>`, the host operation
+`design.new_tab`. Omit `source` for an empty design, or name a design file inside the
+plugin's own approved package. List each bundled source in the optional
+`practice_designs` object, mapping its relative `.sc` path to its lowercase SHA-256
+hex digest (at most eight sources). The host checks the file against that digest
+before loading it, so replacing a source requires renewed package approval.
+Paths are relative to the package; absolute paths,
+parent traversal, and files outside the package are refused. This grants no file
+picker or access to the user's files. The tab's title uses the plugin's name.
+
+The returned string is an opaque practice-tab handle. The host binds the plugin's
+panel to that tab: its entries and listeners use the practice session even while the
+user views another tab. Switching tabs never redirects a lesson's edits to the user's
+design. Closing the practice tab leaves the binding closed; later edit entries receive
+a plain refusal instead of falling back to the frontmost design.
+
+This capability grants no access to open, inspect, switch, or close another tab.
+A practice plugin does not request the general design command group (`doc` in the
+current command catalogue). Commands and file access still require their existing
+manifest declarations and approvals. A failed entry does not publish a practice tab.
+
 ## Docked panels
 
 Add `"ui@0.1"` alongside `"commands@0.2"`, declare `runtime.ui`, and target `panel-plugin` in

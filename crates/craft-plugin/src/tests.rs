@@ -2822,3 +2822,30 @@ fn panel_icons_collect_svg_paths_and_allow_up_to_package_path_limit() {
         ]
     );
 }
+
+#[test]
+fn practice_capability_is_additive_and_versioned() {
+    let mut value = manifest();
+    value["capabilities"] = json!(["commands@0.1", "practice@0.1"]);
+    assert!(parse(&value).is_ok());
+    value["capabilities"] = json!(["commands@0.1", "practice@0.2"]);
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { capability, .. }) if capability == "practice@0.2"));
+}
+
+#[test]
+fn practice_sources_are_bounded_relative_designs_with_approved_digests() {
+    let mut value = manifest();
+    value["practice_designs"] = json!({"examples/practice.sc": "a".repeat(64)});
+    assert!(parse(&value).is_ok());
+    for path in ["/user.sc", "../user.sc", "examples/../user.sc", "practice.txt", "C:/user.sc"] {
+        value["practice_designs"] = json!({path: "a".repeat(64)});
+        assert!(parse(&value).is_err(), "{path}");
+    }
+    for digest in ["a".repeat(63), "a".repeat(65), "A".repeat(64), "z".repeat(64)] {
+        value["practice_designs"] = json!({"practice.sc": digest});
+        assert!(parse(&value).is_err());
+    }
+    value["practice_designs"] =
+        serde_json::to_value((0..9).map(|index| (format!("{index}.sc"), "a".repeat(64))).collect::<BTreeMap<_, _>>()).unwrap();
+    assert!(parse(&value).is_err());
+}

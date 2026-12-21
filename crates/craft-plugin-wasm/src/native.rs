@@ -63,6 +63,18 @@ struct ExecutionLimits {
 }
 
 fn link_host_query<H: PluginHost + 'static>(linker: &mut Linker<State<H>>, granted: &[String]) -> wasmtime::Result<()> {
+    if granted.iter().any(|capability| {
+        capability.split_once('@').is_some_and(|(name, version)| name == "practice" && craft_plugin::capability_version(version) == Some((0, 1)))
+    }) {
+        linker.instance("craft:plugin/practice-design@0.2.0")?.func_wrap(
+            "new-tab",
+            |mut context: wasmtime::StoreContextMut<'_, State<H>>, (source,): (Option<String>,)| {
+                let state = context.data_mut();
+                let result = state.practice_tab(source.as_deref());
+                Ok((result,))
+            },
+        )?;
+    }
     if granted.iter().any(|capability| capability.starts_with("host@")) {
         host_bindings::HostQuery::add_to_linker::<_, wasmtime::component::HasSelf<_>>(linker, |s| s)?;
         linker.instance("craft:host/limits@0.1.0")?.func_wrap("get", |mut context: wasmtime::StoreContextMut<'_, State<H>>, (): ()| {
@@ -508,6 +520,38 @@ impl<H: PluginHost> user_storage::Host for State<H> {
             craft_plugin::check_user_storage_key(key).map_err(|e| self.fail(e))?;
         }
         Ok(keys)
+    }
+}
+impl<H: PluginHost> State<H> {
+    fn practice_tab(&mut self, source: Option<&str>) -> std::result::Result<String, PluginError> {
+        self.check()?;
+        if self.effect == Effect::Read {
+            return Err(self.fail(craft_plugin::read_entry_refusal("design.new_tab")));
+        }
+        if !self.granted_capabilities.iter().any(|capability| {
+            capability.split_once('@').is_some_and(|(name, version)| name == "practice" && craft_plugin::capability_version(version) == Some((0, 1)))
+        }) {
+            return Err(self.fail(HostError::PermissionDenied { permission: "practice@0.1 capability is required".into() }));
+        }
+        if self.groups.contains("designs") || self.groups.contains("doc") {
+            return Err(self.fail(HostError::PermissionDenied { permission: "practice tabs cannot use the designs command group".into() }));
+        }
+        if source.is_some_and(|path| {
+            path.is_empty()
+                || path.len() > 1024
+                || path.contains('\\')
+                || path.contains(':')
+                || path.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+        }) {
+            return Err(
+                self.fail(HostError::InvalidInput { field: "source".into(), reason: "expected a relative file in the plugin package".into() })
+            );
+        }
+        let handle = self.host.new_practice_tab(source).map_err(|error| self.fail(error))?;
+        if handle.is_empty() || handle.len() > 128 || !handle.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(self.fail(trap("invalid practice tab handle")));
+        }
+        Ok(handle)
     }
 }
 impl<H: PluginHost> design_state::Host for State<H> {
@@ -1179,8 +1223,13 @@ fn run_mode<H: PluginHost + 'static>(
     let prepared = (|| {
         // A direct runtime caller may not have used parse_manifest. Validate only this new
         // capability here, preserving older imports' existing validated-manifest contract.
-        let design_capabilities: Vec<String> =
-            manifest.capabilities.iter().filter(|capability| capability.split('@').next() == Some("design")).take(17).cloned().collect();
+        let design_capabilities: Vec<String> = manifest
+            .capabilities
+            .iter()
+            .filter(|capability| matches!(capability.split('@').next(), Some("design" | "practice")))
+            .take(17)
+            .cloned()
+            .collect();
         craft_plugin::check_capabilities(&design_capabilities, "the host")?;
         let design_tokens = manifest.granted_capabilities().iter().any(|capability| capability.starts_with("design@"));
         let runtime = manifest

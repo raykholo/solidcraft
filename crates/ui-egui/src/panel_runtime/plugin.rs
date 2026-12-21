@@ -185,7 +185,14 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
         return Ok(());
     }
     app.session.merge_plugin_panel_data();
-    let panels = app.session.plugin_panels();
+    let panels = crate::plugin_menu::practice_panels(app);
+    let closed_practice: BTreeSet<_> = app
+        .plugin_menu
+        .practice_tabs
+        .iter()
+        .filter(|(_, uid)| crate::documents::render_owner(app, **uid).is_none())
+        .map(|(plugin, _)| plugin.clone())
+        .collect();
     let Some(integration) = app.panel_runtime.as_mut().filter(|integration| integration.production.is_some()) else { return Ok(()) };
     let state = integration.plugins.clone();
     let actions = {
@@ -196,7 +203,14 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
             app.session.plugin_state.run_failures.dismiss(&plugin, seq);
         }
         snapshot.run_failures.clone_from(&app.session.plugin_state.run_failures);
+        let closed: Vec<_> = snapshot
+            .panels
+            .iter()
+            .filter(|(_, panel)| closed_practice.contains(&panel.plugin))
+            .map(|(id, panel)| (id.clone(), panel.clone()))
+            .collect();
         snapshot.panels = panels.into_iter().map(|panel| Ok((instance(&panel)?.0, panel))).collect::<PanelResult<_>>()?;
+        snapshot.panels.extend(closed);
         snapshot.images.clear();
         for plugin in app.plugin_menu.listed.iter().chain(crate::plugin_slots::discovered_plugins(app)) {
             if !plugin.images.is_empty() && snapshot.panels.values().any(|panel| panel.plugin == plugin.id) {
@@ -206,7 +220,7 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
         std::mem::take(&mut snapshot.actions)
     };
     for QueuedAction { document, approval, plugin, entry, event } in actions {
-        if document != app.session.document_id {
+        if document != app.session.document_id && !app.plugin_menu.practice_tabs.contains_key(&plugin) {
             continue;
         }
         let current = state.0.try_borrow().map_err(|_| error(Rule::Lifecycle, "plugin panel data borrowed"))?;
@@ -215,6 +229,10 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
         drop(current);
         if let Some(panel) = panel {
             if event.event == model::EventKind::Change && event.value.is_none() {
+                if app.plugin_menu.practice_tabs.get(&plugin).is_some_and(|uid| *uid != app.session.uid) {
+                    app.set_status(tr!(app, "ui.plugin_dialog_other_design").to_owned(), false);
+                    continue;
+                }
                 crate::plugin_menu::start_panel_picking(app, plugin, approval, entry, event);
                 continue;
             }
@@ -249,11 +267,18 @@ pub(super) fn refresh_document_if_stale(app: &crate::SolveApp) -> PanelResult<()
     if !stale {
         return Ok(());
     }
-    let panels = app.session.plugin_panels();
+    let panels = crate::plugin_menu::practice_panels(app);
     let mut snapshot = integration.plugins.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "plugin panel data borrowed"))?;
     snapshot.document = app.session.document_id.clone();
     snapshot.listener_failures.clone_from(&app.session.plugin_state.listener_failures);
+    let closed: Vec<_> = snapshot
+        .panels
+        .iter()
+        .filter(|(_, panel)| app.plugin_menu.practice_tabs.get(&panel.plugin).is_some_and(|uid| crate::documents::render_owner(app, *uid).is_none()))
+        .map(|(id, panel)| (id.clone(), panel.clone()))
+        .collect();
     snapshot.panels = panels.into_iter().map(|panel| Ok((instance(&panel)?.0, panel))).collect::<PanelResult<_>>()?;
+    snapshot.panels.extend(closed);
     Ok(())
 }
 

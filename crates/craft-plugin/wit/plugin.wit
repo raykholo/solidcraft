@@ -676,3 +676,11 @@ world screen-plugin {
     import source;
     export screen-provider;
 }
+
+// Additive practice@0.1 import. Existing worlds remain unchanged.
+// The source, when present, is a relative file in this plugin's own package.
+// The opaque handle never authorises reading, switching, or closing another tab.
+interface practice-design {
+    use types.{plugin-error};
+    new-tab: func(source: option<string>) -> result<string, plugin-error>;
+}
