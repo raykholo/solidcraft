@@ -153,6 +153,36 @@ fn fallback_pixels() -> Option<Vec<u8>> {
     (pixels.len() == 255 * 165 * 4).then_some(pixels)
 }
 
+#[cfg(feature = "cat")]
+pub(crate) const EXPORTED_DEFAULT: &str = include_str!("../../../assets/solidcat/coats/default.json");
+
+#[cfg(feature = "cat")]
+pub(crate) fn themed(app: &crate::SolveApp, plugin: &str) -> Coat {
+    if plugin == "cat-chases-mouse"
+        && app.preferences.cat_coat == "default"
+        && let Some(coat) = crate::prefs::active_theme_file(app)
+            .and_then(|f| f.cat.as_ref())
+            .and_then(|v| v.get("coat"))
+            .and_then(|v| Coat::parse(&v.to_string()).ok())
+    {
+        return coat;
+    }
+    selected(&app.preferences, plugin).0
+}
+
+#[cfg(feature = "cat")]
+pub(crate) fn agent_mode(app: &crate::SolveApp) -> &str {
+    if app.preferences.cat_agent != "theme" {
+        return &app.preferences.cat_agent;
+    }
+    crate::prefs::active_theme_file(app)
+        .and_then(|f| f.cat.as_ref())
+        .and_then(|v| v.get("agent"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|v| ["cat", "chase", "ignore"].contains(v))
+        .unwrap_or("cat")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,9 +208,8 @@ mod tests {
             if let Some(value) = value {
                 h.app.preferences.cat_chonk = value;
             }
-            let mut input = egui::RawInput::default();
-            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0)));
-            input.events = events;
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
             let mut output = ctx.run_pass(input, |ctx| {
                 let mut ui = egui::Ui::new(ctx.clone(), egui::Id::unique("chonk test"), egui::UiBuilder::new());
                 chonk_control(&mut h.app, &mut ui);
@@ -267,7 +296,7 @@ mod tests {
         assert!(output.textures_delta.set.iter().any(|(_, deltas)| deltas.iter().any(|delta| delta.image.size() == [255, 165])));
         output.textures_delta.clear();
         let pixels = fallback_pixels().unwrap();
-        assert!(pixels.chunks_exact(4).any(|rgba| rgba[3] > 0));
+        assert!(pixels.as_chunks::<4>().0.iter().any(|rgba| rgba[3] > 0));
     }
 
     #[test]
@@ -282,34 +311,4 @@ mod tests {
         assert_eq!(coat.palette(), Coat::default().palette());
         assert!(reason.is_some());
     }
-}
-
-#[cfg(feature = "cat")]
-pub(crate) const EXPORTED_DEFAULT: &str = include_str!("../../../assets/solidcat/coats/default.json");
-
-#[cfg(feature = "cat")]
-pub(crate) fn themed(app: &crate::SolveApp, plugin: &str) -> Coat {
-    if plugin == "cat-chases-mouse"
-        && app.preferences.cat_coat == "default"
-        && let Some(coat) = crate::prefs::active_theme_file(app)
-            .and_then(|f| f.cat.as_ref())
-            .and_then(|v| v.get("coat"))
-            .and_then(|v| Coat::parse(&v.to_string()).ok())
-    {
-        return coat;
-    }
-    selected(&app.preferences, plugin).0
-}
-
-#[cfg(feature = "cat")]
-pub(crate) fn agent_mode(app: &crate::SolveApp) -> &str {
-    if app.preferences.cat_agent != "theme" {
-        return &app.preferences.cat_agent;
-    }
-    crate::prefs::active_theme_file(app)
-        .and_then(|f| f.cat.as_ref())
-        .and_then(|v| v.get("agent"))
-        .and_then(serde_json::Value::as_str)
-        .filter(|v| ["cat", "chase", "ignore"].contains(v))
-        .unwrap_or("cat")
 }

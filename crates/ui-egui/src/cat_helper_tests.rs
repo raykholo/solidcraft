@@ -113,8 +113,7 @@ fn she_waits_while_something_is_in_the_way() {
 
 #[test]
 fn pet_me_plays_the_frames_once_at_ten_a_second_and_then_closes() {
-    let mut helper = Helper::default();
-    helper.open = true;
+    let mut helper = Helper { open: true, ..Helper::default() };
     assert_eq!(helper.pet_frame(5.0), None);
     helper.answer(Answer::Pet, 10.0);
     assert!(helper.open && helper.petting(10.0));
@@ -134,8 +133,7 @@ fn pet_me_plays_the_frames_once_at_ten_a_second_and_then_closes() {
 #[test]
 fn feed_me_and_not_now_close_the_card() {
     for answer in [Answer::Feed, Answer::NotNow] {
-        let mut helper = Helper::default();
-        helper.open = true;
+        let mut helper = Helper { open: true, ..Helper::default() };
         helper.answer(answer, 1.0);
         assert!(!helper.open, "{answer:?}");
     }
