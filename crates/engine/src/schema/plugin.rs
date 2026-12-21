@@ -419,6 +419,9 @@ pub struct InstallResult {
     pub host_limits: craft_plugin::HostLimits,
     /// App commands it calls.
     pub commands: Vec<String>,
+    /// Namespace patterns and the exact ids covered by this review.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub command_patterns: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
     /// Its entries, as namespaced commands (`id.entry`).
     pub entries: Vec<String>,
     /// Entry declarations, including where the host will show them.
