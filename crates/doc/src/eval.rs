@@ -1909,7 +1909,7 @@ pub struct ModelState {
     pub modelled_threads: BTreeMap<u64, Vec<ThreadInfo>>,
     pub bodies: Vec<ModelBody>,
     /// Stored names of joined mirror pieces now contained in their source body.
-    merged_mirror_pieces: BTreeMap<String, String>,
+    pub(crate) merged_mirror_pieces: BTreeMap<String, String>,
     /// Shared between states: a feature that does not change a sketch keeps it as it was.
     pub sketches: Vec<Arc<SolvedSketch>>,
     /// The other placements of each component sketch (by sketch feature id), in a world state:
@@ -2157,6 +2157,7 @@ impl ModelState {
             sketch_copies,
             body_counter,
             reserved_body_names,
+            merged_mirror_pieces,
             surface_sheets,
             construct,
             frame_members,
@@ -2198,6 +2199,7 @@ impl ModelState {
             sketch_copies: sketch_copies.clone(),
             body_counter: *body_counter,
             reserved_body_names: reserved_body_names.clone(),
+            merged_mirror_pieces: merged_mirror_pieces.clone(),
             surface_sheets: surface_sheets.clone(),
             construct: construct.clone(),
             frame_members: frame_members.clone(),
@@ -32674,7 +32676,9 @@ fn eval_feature(
             for tool in tools.iter_mut() {
                 resolve(tool);
             }
-            if matches!(operation, Operation::Join | Operation::NewBody) && matches!(&f.kind, FeatureKind::Combine { target: old_target, tools: old_tools, .. } if old_tools.iter().all(|tool| tool != old_target) && (old_target != target || old_tools != tools)) {
+            if matches!(operation, Operation::Join | Operation::NewBody)
+                && matches!(&f.kind, FeatureKind::Combine { target: old_target, tools: old_tools, .. } if old_tools.iter().all(|tool| tool != old_target) && (old_target != target || old_tools != tools))
+            {
                 tools.retain(|tool| tool != target);
                 if tools.is_empty() {
                     return Ok(());
