@@ -1081,7 +1081,7 @@ fn ribs_and_webs_build_beside_and_onto_imported_mesh_bodies() {
                 run(&mut s, "file.insert_mesh", json!({"path":stl}));
                 run(&mut s, "component.activate", json!({"component":"root"}));
                 let x = if onto_mesh { 100 } else { 0 };
-                let corner = if normal { json!([x,-5,-6]) } else { json!([x,-6,-5]) };
+                let corner = if normal { json!([x, -5, -6]) } else { json!([x, -6, -5]) };
                 run(&mut s, "solid.box", json!({"corner":corner,"length":20,"width":size[1],"height":size[2],"body_name":"Exact"}));
                 run(&mut s, "sketch.create", json!({"plane":"XY","name":"RibSketch"}));
                 run(&mut s, "sketch.line", json!({"points":[[9.5,0],[10.5,0]],"ids":["l1"]}));
@@ -1098,15 +1098,20 @@ fn ribs_and_webs_build_beside_and_onto_imported_mesh_bodies() {
                     .bodies
                     .iter()
                     .find(|b| {
-                        !b.body.is_mesh()
-                            && b.body.exact_bounds().is_ok_and(|bb| if normal { bb.max.z.abs() < 1e-8 } else { bb.max.y.abs() < 1e-8 })
+                        !b.body.is_mesh() && b.body.exact_bounds().is_ok_and(|bb| if normal { bb.max.z.abs() < 1e-8 } else { bb.max.y.abs() < 1e-8 })
                     })
                     .expect("the rib built");
                 let bb = rib.body.exact_bounds().unwrap();
                 let end = if normal { bb.min.z } else { bb.min.y };
                 // A join onto the exact wall includes its full depth. A mesh wall is kept
                 // separately, so the new exact rib's bound shows main's overlap directly.
-                let want = if !onto_mesh { -6.0 } else if normal { -5.0 } else { -4.5 };
+                let want = if !onto_mesh {
+                    -6.0
+                } else if normal {
+                    -5.0
+                } else {
+                    -4.5
+                };
                 assert!((end - want).abs() < 1e-7, "normal={normal}, mesh={onto_mesh}: {bb:?}");
             }
         }

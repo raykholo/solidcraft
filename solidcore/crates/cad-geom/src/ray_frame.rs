@@ -110,7 +110,9 @@ pub fn crossing_distances(
     let mut out = Vec::new();
     let mut from = 0.0;
     for _ in 0..maximum.min(4096) {
-        let Some(distance) = nearest(origin + direction * from, direction) else { break };
+        let Some(distance) = nearest(origin + direction * from, direction) else {
+            break;
+        };
         from += distance;
         out.push(from);
         if !(from <= limit) {
@@ -132,12 +134,25 @@ mod tests {
         let nearest = |o: cad_values::Vec3, _: cad_values::Vec3| {
             [1.0, 3.0].into_iter().find(|x| *x > o.x).map(|x| x - o.x)
         };
-        let hits = super::crossing_distances(cad_values::Vec3::ZERO, cad_values::Vec3::X, 2.0, 1e-7, 4096, nearest);
+        let hits = super::crossing_distances(
+            cad_values::Vec3::ZERO,
+            cad_values::Vec3::X,
+            2.0,
+            1e-7,
+            4096,
+            nearest,
+        );
         assert_eq!(hits, vec![1.0, 3.0]);
-        let hits = super::crossing_distances(cad_values::Vec3::ZERO, cad_values::Vec3::X, 4.0, 1e-7, 1, nearest);
+        let hits = super::crossing_distances(
+            cad_values::Vec3::ZERO,
+            cad_values::Vec3::X,
+            4.0,
+            1e-7,
+            1,
+            nearest,
+        );
         assert_eq!(hits, vec![1.0]);
     }
-
 
     #[test]
     fn a_ray_down_z_hits_the_triangle_under_it_at_its_height_and_misses_beside_it() {
