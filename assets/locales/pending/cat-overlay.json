@@ -5,7 +5,8 @@
     "cat.overlay.no_compute": "This graphics card cannot run the cat, so it stays off.",
     "cat.overlay.not_running": "The cat is on but has not started in the view yet.",
     "cat.overlay.on": "Show the cat",
-    "cat.overlay.title": "Cat chases mouse"
+    "cat.overlay.title": "Cat chases mouse",
+    "cat.overlay.size_tip": "How big the cat is on the screen."
   },
   "de": {
     "cat.overlay.asleep": "Die Katze schläft (aus). Schalte sie im SolidCat-Menü mit „Die Katze zeigen“ ein.",
@@ -13,6 +14,7 @@
     "cat.overlay.no_compute": "Diese Grafikkarte kann die Katze nicht ausführen, daher bleibt sie aus.",
     "cat.overlay.not_running": "Die Katze ist an, aber noch nicht in der Ansicht gestartet.",
     "cat.overlay.on": "Die Katze zeigen",
-    "cat.overlay.title": "Katze jagt Maus"
+    "cat.overlay.title": "Katze jagt Maus",
+    "cat.overlay.size_tip": "Wie groß die Katze auf dem Bildschirm ist."
   }
 }

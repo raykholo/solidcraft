@@ -9,6 +9,7 @@
 //! keeps the stock preferences as they are.
 use crate::SolveApp;
 use crate::builtin_plugins::Package;
+use crate::ui_kit::BackingTooltipExt as _;
 
 /// The package's id, as its manifest, and its folder name it.
 pub const ID: &str = "cat-chases-mouse";
@@ -254,7 +255,7 @@ pub(crate) fn settings(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::ui_kit::settings_section(ui, "cat_overlay", title, |ui| {
             let mut on = is_on(app);
             let was = on;
-            let switch = crate::ui_kit::checkbox(ui, label, &mut on);
+            let switch = crate::ui_kit::checkbox(ui, label, &mut on).backing_on_hover_text(help);
             crate::scenario::publish_target("cat_overlay:switch", switch.rect);
             if on != was {
                 set_on(app, on, reduced);
@@ -296,7 +297,8 @@ fn size_slider(app: &mut SolveApp, ui: &mut egui::Ui) {
             ui.label(&setting.name);
             crate::ui_kit::slider(ui, &mut value, setting.min..=setting.max, crate::ui_kit::Slider::default())
         })
-        .inner;
+        .inner
+        .backing_on_hover_text(app.tr_by_id("cat.overlay.size_tip"));
     crate::scenario::publish_target("cat_overlay:size", response.rect);
     if response.changed() {
         for key in [ANIMATED, STILL] {

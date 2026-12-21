@@ -218,7 +218,7 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                 setting::dialog_first_letter_buttons(app, ui).backing_on_hover_text(tr!(app, "prefs.dialog_first_letter_buttons_help"));
             crate::scenario::publish_target("prefs:dialog_first_letter_buttons", first_letter.rect);
         });
-        ui_kit::row(ui, tr!(app, "prefs.pointer"), |ui| {
+        ui_kit::settings_row_help(ui, tr!(app, "prefs.pointer"), tr!(app, "prefs.pointer_tip"), |ui| {
             let selected = if app.preferences.pointer_system { tr!(app, "prefs.pointer_system_choice") } else { tr!(app, "prefs.pointer_theme") };
             ui_kit::dropdown_menu(ui, "pointer_choice", selected, |ui| {
                 if ui_kit::list_picker(ui, "false", tr!("prefs.pointer_theme"), !app.preferences.pointer_system).clicked() {
@@ -252,7 +252,8 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                                 app.preferences.cat_energy = id.into();
                             }
                         }
-                    });
+                    })
+                    .backing_on_hover_text(tr!(app, "cat.prefs.energy_tip"));
                 });
             }
             crate::cat_coat::chonk_control(app, ui);
@@ -276,7 +277,8 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
                             app.preferences.cat_agent = id.into();
                         }
                     }
-                });
+                })
+                .backing_on_hover_text(tr!(app, "cat.prefs.agent_help"));
                 ui.label(tr!(app, "cat.prefs.agent_help"));
                 setting::cat_save_nudge(app, ui);
                 setting::cat_save_nudge_minutes(app, ui);

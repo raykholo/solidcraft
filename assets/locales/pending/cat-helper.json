@@ -24,7 +24,8 @@
     "cat.prefs.paw_prints_tip": "The cat leaves paw prints where it walks.",
     "cat.prefs.react_when_refused_tip": "When a command is refused, the cat reacts beside the message.",
     "cat.prefs.stretch_after_saving_tip": "The cat stretches each time you save.",
-    "cat.prefs.watch_view_turn_tip": "The cat watches while you turn the view."
+    "cat.prefs.watch_view_turn_tip": "The cat watches while you turn the view.",
+    "cat.prefs.energy_tip": "How lively the cat is."
   },
   "de": {
     "cat.helper.feed": "Füttern",
@@ -51,6 +52,7 @@
     "cat.prefs.paw_prints_tip": "Die Katze hinterlässt Pfotenabdrücke, wo sie läuft.",
     "cat.prefs.react_when_refused_tip": "Wird ein Befehl abgelehnt, reagiert die Katze neben der Meldung.",
     "cat.prefs.stretch_after_saving_tip": "Die Katze streckt sich bei jedem Speichern.",
-    "cat.prefs.watch_view_turn_tip": "Die Katze schaut zu, während Sie die Ansicht drehen."
+    "cat.prefs.watch_view_turn_tip": "Die Katze schaut zu, während Sie die Ansicht drehen.",
+    "cat.prefs.energy_tip": "Wie lebhaft die Katze ist."
   }
 }
