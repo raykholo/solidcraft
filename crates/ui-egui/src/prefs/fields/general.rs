@@ -34,24 +34,24 @@ macro_rules! general_preferences {
             cat_energy_playful_moved: bool = false, 0;
             /// SolidCat: Purrcy, the cat helper, may come now and then ([`crate::cat_helper`]). On under
             /// SolidCat, off in SolidCraft, which has no such switch. Off removes the card for good.
-            cat_helper: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.helper");
+            cat_helper: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.helper", "cat.prefs.helper_help");
             /// Purrcy has said hello on this computer before, so she waits for a quiet spell from now on.
             cat_helper_greeted: bool = false, 0;
             /// SolidCat: the overlay cat sleeps at night (the local hour). The cat's behaviours are
             /// bits of the host signal's slot 14 ([`crate::cat_signals`]).
-            cat_night_naps: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.night_naps");
+            cat_night_naps: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.night_naps", "cat.prefs.night_naps_tip");
             /// SolidCat: optional paw pointer, off by default.
             cat_paw_pointer: bool = false, PAGE_GENERAL;
             /// SolidCat: paw prints (off by default, even in SolidCat).
-            cat_paw_prints: bool = false, PAGE_GENERAL => check_id("cat.prefs.paw_prints");
+            cat_paw_prints: bool = false, PAGE_GENERAL => check_id_help("cat.prefs.paw_prints", "cat.prefs.paw_prints_tip");
             /// SolidCat: the overlay cat reacts where a command's refusal is shown.
-            cat_react_when_refused: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.react_when_refused");
-            cat_save_nudge: bool = true, PAGE_GENERAL => check_id("cat.prefs.save_nudge");
-            cat_save_nudge_minutes: u32 = 10, PAGE_GENERAL, accept(1..=120) => number("cat.prefs.save_nudge_minutes", 1..=120);
+            cat_react_when_refused: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.react_when_refused", "cat.prefs.react_when_refused_tip");
+            cat_save_nudge: bool = true, PAGE_GENERAL => check_id_help("cat.prefs.save_nudge", "cat.prefs.save_nudge_tip");
+            cat_save_nudge_minutes: u32 = 10, PAGE_GENERAL, accept(1..=120) => number_help("cat.prefs.save_nudge_minutes", "cat.prefs.save_nudge_minutes_tip", 1..=120);
             /// SolidCat: the overlay cat stretches after a save.
-            cat_stretch_after_saving: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.stretch_after_saving");
+            cat_stretch_after_saving: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.stretch_after_saving", "cat.prefs.stretch_after_saving_tip");
             /// SolidCat: the overlay cat watches the view turn.
-            cat_watch_view_turn: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id("cat.prefs.watch_view_turn");
+            cat_watch_view_turn: bool = crate::edition::SOLIDCAT, PAGE_GENERAL => check_id_help("cat.prefs.watch_view_turn", "cat.prefs.watch_view_turn_tip");
             /// Check for updates at start and once a day (docs/updates.md).
             check_updates: bool = true, 0;
             /// With a dialog open, typing the first letter of a button's label presses it: O for OK,

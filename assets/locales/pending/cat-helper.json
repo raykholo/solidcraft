@@ -19,7 +19,12 @@
     "cat.prefs.paw_prints": "Paw prints",
     "cat.prefs.react_when_refused": "React when a command is refused",
     "cat.prefs.stretch_after_saving": "Stretch after saving",
-    "cat.prefs.watch_view_turn": "Watch the view turn"
+    "cat.prefs.watch_view_turn": "Watch the view turn",
+    "cat.prefs.night_naps_tip": "The cat curls up and sleeps at night, by your computer's clock.",
+    "cat.prefs.paw_prints_tip": "The cat leaves paw prints where it walks.",
+    "cat.prefs.react_when_refused_tip": "When a command is refused, the cat reacts beside the message.",
+    "cat.prefs.stretch_after_saving_tip": "The cat stretches each time you save.",
+    "cat.prefs.watch_view_turn_tip": "The cat watches while you turn the view."
   },
   "de": {
     "cat.helper.feed": "Füttern",
@@ -41,6 +46,11 @@
     "cat.prefs.paw_prints": "Pfotenabdrücke",
     "cat.prefs.react_when_refused": "Reagieren, wenn ein Befehl abgelehnt wird",
     "cat.prefs.stretch_after_saving": "Nach dem Speichern strecken",
-    "cat.prefs.watch_view_turn": "Der Drehung der Ansicht zusehen"
+    "cat.prefs.watch_view_turn": "Der Drehung der Ansicht zusehen",
+    "cat.prefs.night_naps_tip": "Die Katze rollt sich nachts zusammen und schläft, nach der Uhr Ihres Computers.",
+    "cat.prefs.paw_prints_tip": "Die Katze hinterlässt Pfotenabdrücke, wo sie läuft.",
+    "cat.prefs.react_when_refused_tip": "Wird ein Befehl abgelehnt, reagiert die Katze neben der Meldung.",
+    "cat.prefs.stretch_after_saving_tip": "Die Katze streckt sich bei jedem Speichern.",
+    "cat.prefs.watch_view_turn_tip": "Die Katze schaut zu, während Sie die Ansicht drehen."
   }
 }
