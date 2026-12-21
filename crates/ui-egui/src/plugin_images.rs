@@ -175,7 +175,7 @@ impl Swatch {
 }
 
 pub(crate) fn read_swatches(dir: &Path, entries: &[solidcraft_engine::plugin::Entry]) -> Artwork {
-    let report = solidcraft_engine::plugin::swatches::check(entries, |rel| solidcraft_engine::plugin::swatches::read_artwork(dir, rel));
+    let report = solidcraft_engine::plugin::swatches::check(entries, |rel| solidcraft_engine::plugin::read_artwork(dir, rel));
     for warning in &report.warnings {
         log::warn!("plugin {}: {warning}", dir.display());
     }
@@ -212,16 +212,19 @@ pub(crate) fn load_panel_artwork(
     }
     let (dir, entries, result) = (dir.to_path_buf(), entries.to_vec(), swatches.clone());
     let declarations = declarations.clone();
-    if let Err(error) = std::thread::Builder::new().name("plugin-swatches".into()).spawn(move || {
+    let load = move || {
         let mut loaded = read_swatches(&dir, &entries);
-        let report =
-            solidcraft_engine::plugin::swatches::load_panel_images(&declarations, |rel| solidcraft_engine::plugin::swatches::read_artwork(&dir, rel));
+        let report = solidcraft_engine::plugin::swatches::load_panel_images(&declarations, |rel| solidcraft_engine::plugin::read_artwork(&dir, rel));
         for warning in &report.warnings {
             log::warn!("plugin panel image: {warning}");
         }
         loaded.pictures.extend(artwork(report).pictures);
         let _ = result.set(loaded);
-    }) {
+    };
+    // The web has no worker threads, and its packages are already in memory.
+    if cfg!(target_arch = "wasm32") {
+        load();
+    } else if let Err(error) = std::thread::Builder::new().name("plugin-swatches".into()).spawn(load) {
         log::warn!("could not load plugin swatches: {error}");
         let _ = swatches.set(Artwork::default());
     }
@@ -233,6 +236,20 @@ fn read(dir: &Path, plugin_id: &str, rel: &str) -> Result<String, String> {
     if !valid_path(rel) {
         return Err("not a relative .svg path inside the package".into());
     }
+    #[cfg(target_arch = "wasm32")]
+    let bytes = solidcraft_engine::plugin::read_package_file(dir, rel, MAX_BYTES as usize)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let bytes = read_plain_file(dir, rel)?;
+    let src = images::source(&bytes)?;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    src.hash(&mut hash);
+    let name = format!("plugin:{plugin_id}:{rel}:{:016x}", hash.finish());
+    solidcraft_ui_kit::icons::add(&name, src)?;
+    Ok(name)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_plain_file(dir: &Path, rel: &str) -> Result<Vec<u8>, String> {
     let path = dir.join(rel);
     // Every component a plain folder or file: no link leads out of the package.
     let mut at = dir.to_path_buf();
@@ -247,13 +264,7 @@ fn read(dir: &Path, plugin_id: &str, rel: &str) -> Result<String, String> {
     if !meta.is_file() || meta.len() > MAX_BYTES {
         return Err(format!("not a file of at most {} KiB", MAX_BYTES / 1024));
     }
-    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let src = images::source(&bytes)?;
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    src.hash(&mut hash);
-    let name = format!("plugin:{plugin_id}:{rel}:{:016x}", hash.finish());
-    solidcraft_ui_kit::icons::add(&name, src)?;
-    Ok(name)
+    std::fs::read(&path).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

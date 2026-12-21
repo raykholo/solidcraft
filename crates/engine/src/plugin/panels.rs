@@ -180,7 +180,7 @@ pub(super) fn set_controls(
     let paths = names.iter().filter(|path| !package.pictures.contains_key(*path)).cloned().collect();
     let loaded = swatches::check_panel_image_paths(paths, |path| {
         let folder = folder.as_ref().ok_or_else(|| "package folder is unavailable".to_string())?;
-        swatches::read_artwork(Path::new(folder), path)
+        super::read_artwork(Path::new(folder), path)
     })
     .map_err(|reason| HostError::InvalidInput { field: "ui.image".into(), reason })?;
     let mut pictures = (*package.pictures).clone();

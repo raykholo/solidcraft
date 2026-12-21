@@ -368,6 +368,20 @@ fn timers_reach_the_host_only_with_the_capability_and_a_real_delay() {
     }
 }
 
+/// The app lowers a background run to 16 MiB, so that size must be ready as well.
+#[wasm_bindgen_test(async)]
+async fn preparing_a_large_plugin_also_prepares_its_background_runs() {
+    let mut manifest = manifest();
+    manifest.runtime.as_mut().unwrap().limits.memory_mib = 64;
+    let bytes = fixture("0.2.0");
+    prepare_fixture(&manifest, &bytes).await;
+    manifest.runtime.as_mut().unwrap().limits.memory_mib = 16;
+    check_component(&manifest, &bytes).unwrap();
+    let (host, result) = crate::run(Host::default(), &manifest, &bytes, "make", &json!({}));
+    result.unwrap();
+    assert_eq!(host.commits, 1);
+}
+
 fn browser_panel_manifest() -> Manifest {
     let mut manifest = manifest();
     manifest.capabilities.push("ui@0.1".into());

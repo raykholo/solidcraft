@@ -35,7 +35,8 @@ function toolImports() {
 }
 const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 function hit(bytes, memory) { return cache.find(e => e.memory === memory && same(bytes, e.bytes)); }
-export async function prepare(bytes, memory, meter) {
+// `background` is the smaller memory the app allows a run nobody pressed for; each size is compiled apart.
+export async function prepare(bytes, memory, background, meter) {
   bytes = bytes.slice();
   if (hit(bytes, memory)) return true;
   if (!toolPromise) toolPromise = (async () => {
@@ -63,16 +64,25 @@ export async function prepare(bytes, memory, meter) {
     const match = /^craft:plugin\/([^@]+)(?:@0\.2\.0)?$/.exec(name);
     if (!/^craft:host\/grants(?:@0\.1\.0)?$/.test(name) && (!match || !allowed.has(match[1]))) throw new Error(`unsupported component import: ${name}`);
   }
-  const modules = new Map();
-  for (const [name, content] of files) if (name.endsWith('.wasm')) modules.set(name, await WebAssembly.compile(meter(limitMemory(content, memory))));
+  const compile = async maximum => {
+    const modules = new Map();
+    for (const [name, content] of files) if (name.endsWith('.wasm')) modules.set(name, await WebAssembly.compile(meter(limitMemory(content, maximum))));
+    return modules;
+  };
+  const modules = await compile(memory);
   const source = files.get('plugin.js');
   if (!source) throw new Error('transpiler emitted no instantiation glue');
   const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
   let instantiate;
   try { ({ instantiate } = await import(/* @vite-ignore */ url)); } finally { URL.revokeObjectURL(url); }
   if (typeof instantiate !== 'function') throw new Error('transpiler emitted no synchronous instantiate export');
-  cache.push({ bytes: bytes.slice(), memory, modules, instantiate, imports: output.imports });
-  if (cache.length > 8) cache.shift();
+  cache.push({ bytes, memory, modules, instantiate, imports: output.imports });
+  if (background < memory) {
+    // A plugin that starts with more memory than that still runs when pressed.
+    try { cache.push({ bytes, memory: background, modules: await compile(background), instantiate, imports: output.imports }); }
+    catch (error) { console.warn('plugin background runs are unavailable:', error); }
+  }
+  while (cache.length > 16) cache.shift();
   return false;
 }
 // Bound each locally defined Wasm32 memory before the browser compiles it. Imported memories

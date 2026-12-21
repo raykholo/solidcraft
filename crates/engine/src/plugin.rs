@@ -691,6 +691,24 @@ pub fn read_package(path: &str) -> Result<Package> {
     Ok(Package { requested_limits, manifest, approval, component })
 }
 
+/// A picture file of the package at `dir`, at most `max` bytes. The web keeps packages in the app's
+/// own file store, which has no links; `relative` still has to name a file inside the package.
+#[cfg(target_arch = "wasm32")]
+pub fn read_package_file(dir: &Path, relative: &str, max: usize) -> std::result::Result<Vec<u8>, String> {
+    if relative.contains('\\') || relative.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return Err("path leaves the package".into());
+    }
+    solidcraft_io::vfs::read(&dir.join(relative).to_string_lossy(), max).map_err(|e| e.to_string())
+}
+
+/// [`swatches::read_artwork`], from wherever this platform keeps packages.
+pub fn read_artwork(dir: &Path, relative: &str) -> std::result::Result<Vec<u8>, String> {
+    #[cfg(target_arch = "wasm32")]
+    return read_package_file(dir, relative, swatches::IMAGE_MAX_BYTES);
+    #[cfg(not(target_arch = "wasm32"))]
+    swatches::read_artwork(dir, relative)
+}
+
 /// Freeze namespace requests to the exact command ids approved at installation.
 fn apply_command_snapshot(session: &Session, package: &mut Package) -> Result<()> {
     let Some(runtime) = package.manifest.runtime.as_mut() else { return Ok(()) };

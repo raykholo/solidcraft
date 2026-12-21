@@ -11,7 +11,7 @@ mod ui;
 #[wasm_bindgen(module = "/src/browser/runtime.js")]
 extern "C" {
     #[wasm_bindgen(catch)]
-    async fn prepare(bytes: &[u8], memory: u32, meter: &js_sys::Function) -> std::result::Result<JsValue, JsValue>;
+    async fn prepare(bytes: &[u8], memory: u32, background: u32, meter: &js_sys::Function) -> std::result::Result<JsValue, JsValue>;
     #[cfg(all(test, craft_plugin_browser_test_assets))]
     fn configure_test_tool(tools: js_sys::Array, source: &str);
     #[wasm_bindgen(catch)]
@@ -29,6 +29,8 @@ extern "C" {
         event: &str,
     ) -> std::result::Result<String, JsValue>;
 }
+/// Listeners, timers, and on-show entries run in at most 16 MiB (the engine's `invoke_listener`).
+const BACKGROUND_PAGES: u32 = 16 * 16;
 fn trap(error: impl std::fmt::Debug) -> HostError {
     HostError::Trap { reason: format!("browser component: {error:?}") }
 }
@@ -108,7 +110,7 @@ pub async fn precompile_async(manifest: &Manifest, bytes: &[u8], _options: Runti
     let pages = validate(manifest, bytes)?;
     let mut meter = |bytes: Vec<u8>| -> std::result::Result<Vec<u8>, JsValue> { fuel::instrument(&bytes).map_err(|error| JsValue::from_str(&error)) };
     let meter = wasm_bindgen::closure::ScopedClosure::borrow_mut_aborting(&mut meter);
-    let cached = prepare(bytes, pages, meter.as_ref().unchecked_ref())
+    let cached = prepare(bytes, pages, pages.min(BACKGROUND_PAGES), meter.as_ref().unchecked_ref())
         .await
         .map_err(browser_error)?
         .as_bool()
