@@ -1,0 +1,5 @@
+craft-plugin view_listeners_require_capability_and_read_effect
+solidcraft-engine query_follows_front_and_orbit_without_changing_view
+solidcraft-engine view_listeners_run_only_while_open
+solidcraft-ui-egui view_changes_settle_and_coalesce
+solidcraft-engine command_registry
