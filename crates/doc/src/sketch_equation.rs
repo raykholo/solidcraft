@@ -433,23 +433,30 @@ pub fn fit3(vals: &BTreeMap<String, Value>, eq: &EquationCurve) -> Result<Equati
 
 impl crate::Document {
     /// Place the points of the sketch's equation curves where their formulas put them now (in
-    /// place). 3D curves are refitted just as at creation, keeping their wire ids. The 2D
-    /// curves keep their point counts and fixed points, so the solve keeps
-    /// them there; a 3D curve's fit points are the drawn 3D curve's, which the solve does not
-    /// touch. A curve that is gone or is no longer of the kind it was made as is left as it is.
+    /// place). A 3D curve is fitted again just as at creation, keeping its id, unless a
+    /// constraint names one of its points between the ends; its fit points are the drawn 3D
+    /// curve's, which the solve does not touch. A 2D curve keeps its number of points, which are
+    /// fixed, so the solve keeps them there. A curve that is gone or is no longer of the kind it
+    /// was made as is left as it is.
     pub fn apply_equation_values(&self, vals: &BTreeMap<String, Value>, sk: &mut Sketch) -> Result<()> {
-        // Replacing a wire updates its equation entry; iterate a snapshot so every curve
-        // is visited even when replacement moves that entry to the end of the list.
-        for eq in sk.equations.clone() {
+        for k in 0..sk.equations.len() {
+            let Some(eq) = sk.equations.get(k).cloned() else { continue };
             if eq.is_3d() {
                 let Some(wi) = sk.wire_index(&eq.curve) else { continue };
-                if sk.wires.get(wi).is_none_or(|w| w.link.is_some()) {
+                let Some(w) = sk.wires.get(wi).filter(|w| w.link.is_none()) else { continue };
+                let count = w.fit.len();
+                let failed = |e: DocError| DocError::Expr(format!("equation curve {}: {e}", eq.curve));
+                if sk.constrains_inner_fit_point(&eq.curve) {
+                    // The same number of points, so the constrained one keeps its place along the
+                    // curve; whether the curve closes still comes from the formulas (#12662).
+                    let fit = sample3(vals, &eq, count, None).map_err(failed)?;
+                    sk.place_equation_wire_points(wi, &fit.points)?;
                     continue;
                 }
-                // A radius or range edit changes the sample count required by the tolerance.
-                // Reusing the old count makes the exact spline (and its end tangent, used by
-                // attached planes) depend on the edit history instead of the final formulas.
-                let fit = fit3(vals, &eq).map_err(|e| DocError::Expr(format!("equation curve {}: {e}", eq.curve)))?;
+                // How many points the tolerance asks for changes with the parameters. With the
+                // old count the spline (and its end tangents, which planes along the path take)
+                // would depend on the edits made, not only on the formulas (#29376).
+                let fit = fit3(vals, &eq).map_err(failed)?;
                 sk.replace_equation_wire(&eq.curve, &fit.points, eq.clone())?;
                 continue;
             }
@@ -822,6 +829,39 @@ mod tests {
             assert!((p.x * p.x + p.y * p.y - 26.475 * 26.475).abs() < 1e-9);
             let t = 4.0 * k as f64 / (wire.fit.len() - 1) as f64;
             assert!((p.z - t / 2.0).abs() < 1e-12);
+        }
+    }
+
+    /// A refit that changes the number of points keeps what is constrained to the helix's end
+    /// on its end: at t = 4 (four full turns) that is (r, 0, 2). A constraint on a point between
+    /// the ends keeps the count instead, so that point k of n stays at t = 4 k / (n - 1). The
+    /// equations keep their order either way.
+    #[test]
+    fn a_3d_equation_rebuild_keeps_what_is_constrained_to_its_points() {
+        use solidcraft_sketch::{WireConstraintKind, WirePoint};
+        let values = |r: f64| BTreeMap::from([("r".to_string(), Value::length(r))]);
+        let e = eq3("r * cos(t * 360)", "r * sin(t * 360)", "t / 2", "0", "4");
+        let (small, large) = (fit3(&values(2.0), &e).unwrap(), fit3(&values(26.475), &e).unwrap());
+        let (old, new) = (small.points.len(), large.points.len());
+        assert!(new > old, "a larger radius takes more points: {old}, {new}");
+        for (index, count) in [(old - 1, new), (3, old)] {
+            let mut sk = Sketch::default();
+            let id = sk.add_equation_wire(&small.points, e.clone()).unwrap();
+            let other = sk.add_equation_wire(&small.points, e.clone()).unwrap();
+            let start = small.points[index];
+            let line = sk.add_drawn_wire(&[start, start + Vec3::new(0.0, 0.0, 10.0)]).unwrap();
+            let at = |wire: &str, index: usize| WirePoint { wire: wire.to_string(), index };
+            sk.add_wire_constraint(WireConstraintKind::Coincident { a: at(&line, 0), b: at(&id, index) }).unwrap();
+            crate::Document::new("helix").apply_equation_values(&values(26.475), &mut sk).unwrap();
+            sk.validate_wire_constraints().unwrap();
+            assert_eq!(sk.equations.iter().map(|e| e.curve.as_str()).collect::<Vec<_>>(), [id.as_str(), other.as_str()]);
+            assert_eq!(sk.wires[sk.wire_index(&id).unwrap()].fit.len(), count);
+            let Some(WireConstraintKind::Coincident { b, .. }) = sk.wire_constraints.first().map(|c| c.kind.clone()) else { panic!("no constraint") };
+            let p = sk.wire_point_at(&b).unwrap();
+            let t = 4.0 * index as f64 / (old - 1) as f64;
+            let turn = t * std::f64::consts::TAU;
+            let want = Vec3::new(26.475 * turn.det_cos(), 26.475 * turn.det_sin(), t / 2.0);
+            assert!(p.dist(want) < 1e-9, "point {index} of {old} is at {p:?}, not {want:?}");
         }
     }
 

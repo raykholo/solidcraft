@@ -277,7 +277,8 @@ impl Sketch {
 
     /// Give a 3D equation curve new points (its formulas were edited), keeping its id: the drawn
     /// curve's fit points are replaced (however many the new formulas need) and its polyline is
-    /// made from them again.
+    /// made from them again. What is constrained to the curve's end stays on its end, whose
+    /// number the new count changes, and the equation keeps its place in the list.
     pub fn replace_equation_wire(&mut self, wire: &str, at: &[Vec3], mut equation: EquationCurve) -> Result<()> {
         let index = self.wire_index(wire).ok_or_else(|| SketchError::Invalid("unknown 3D curve".into()))?;
         if self.wires.get(index).is_none_or(|w| w.link.is_some()) {
@@ -285,19 +286,38 @@ impl Sketch {
         }
         let pts = crate::wire::drawn_polyline(at)?;
         self.wire_budget_for(Some(index), pts.len(), at.len())?;
+        let new_end = at.len().saturating_sub(1);
         if let Some(w) = self.wires.get_mut(index) {
+            let old_end = w.fit.len().saturating_sub(1);
             w.fit = at.to_vec();
             w.arc = None;
             w.pts = pts;
+            if old_end > 0 && old_end != new_end {
+                let named = self.wire_constraints.iter_mut().flat_map(|c| c.kind.named_points_mut());
+                for p in named.filter(|p| p.wire == wire && p.index == old_end) {
+                    p.index = new_end;
+                }
+            }
         }
         equation.curve = wire.to_string();
-        self.equations.retain(|e| e.curve != wire);
-        self.equations.push(equation);
+        match self.equations.iter_mut().find(|e| e.curve == wire) {
+            Some(kept) => *kept = equation,
+            None => self.equations.push(equation),
+        }
         Ok(())
     }
 
+    /// Whether a 3D constraint names one of the 3D curve `wire`'s fit points between its ends.
+    /// Such a point is known only by its number, so it stays where it is along the curve only
+    /// while the curve keeps its number of points.
+    pub fn constrains_inner_fit_point(&self, wire: &str) -> bool {
+        let Some(end) = self.wire_index(wire).and_then(|i| self.wires.get(i)).map(|w| w.fit.len().saturating_sub(1)) else { return false };
+        self.wire_constraints.iter().flat_map(|c| c.kind.points()).any(|p| p.wire == wire && p.index > 0 && p.index < end)
+    }
+
     /// Move a 3D equation curve's fit points to `at`, one per fit point: the polyline follows
-    /// them, as `sketch.move3d` would have it. Used each time the formulas are worked out again.
+    /// them, as `sketch.move3d` would have it. Used when the formulas are worked out again and the
+    /// points keep their numbers ([`Self::constrains_inner_fit_point`]).
     pub fn place_equation_wire_points(&mut self, wire: usize, at: &[Vec3]) -> Result<()> {
         let current = self.wires.get(wire).filter(|w| w.link.is_none()).map(|w| w.fit.len()).unwrap_or(0);
         if current != at.len() || current == 0 {
