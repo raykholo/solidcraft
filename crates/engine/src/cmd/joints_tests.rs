@@ -8539,20 +8539,29 @@ fn legacy_pin_in_hole_joint_preserves_closed_body_geometry() {
     let check = |s: &Session| {
         assert!(s.model.results.iter().all(|r| r.error.is_none()), "{:?}", s.model.results);
         assert_eq!(s.model.state().bodies.len(), 2);
-        s.model.state().bodies.iter().map(|b| {
-            let m = solidcraft_kernel::measure(&b.body).unwrap();
-            // Shell: 20²*10 - 18²*9; two radius-2 holes through the 1 mm roof.
-            // Pin: pi*2²*5. These are analytic volumes, independent of placement.
-            let expected = if b.name == "CaseBody" { 1084.0 - 8.0 * std::f64::consts::PI } else { 20.0 * std::f64::consts::PI };
-            assert!(!b.body.is_surface());
-            assert!((m.volume - expected).abs() < 1e-6, "{}: {}", b.name, m.volume);
-            (b.name.clone(), m.faces)
-        }).collect::<Vec<_>>()
+        s.model
+            .state()
+            .bodies
+            .iter()
+            .map(|b| {
+                let m = solidcraft_kernel::measure(&b.body).unwrap();
+                // Shell: 20²*10 - 18²*9; two radius-2 holes through the 1 mm roof.
+                // Pin: pi*2²*5. These are analytic volumes, independent of placement.
+                let expected = if b.name == "CaseBody" { 1084.0 - 8.0 * std::f64::consts::PI } else { 20.0 * std::f64::consts::PI };
+                assert!(!b.body.is_surface());
+                assert!((m.volume - expected).abs() < 1e-6, "{}: {}", b.name, m.volume);
+                (b.name.clone(), m.faces)
+            })
+            .collect::<Vec<_>>()
     };
     let before = check(&s);
-    run(&mut s, "joint.create", json!({"type": "rigid",
+    run(
+        &mut s,
+        "joint.create",
+        json!({"type": "rigid",
         "a": {"occurrence": "Pin", "face": [50, 0, 5]},
-        "b": {"occurrence": "Case", "circle": [14, 10, 10]}}));
+        "b": {"occurrence": "Case", "circle": [14, 10, 10]}}),
+    );
     assert_eq!(check(&s), before);
     let mut model = solidcraft_doc::Model::new();
     model.no_cache = true;
