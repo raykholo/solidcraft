@@ -1342,6 +1342,12 @@ struct ComputedCommand {
 }
 
 impl ComputedCommands {
+    /// Drawing opened by a successful plugin host command in this evaluation.
+    /// Window effects must wait until acceptance succeeds.
+    pub fn plugin_opened_drawing(&self) -> Option<u64> {
+        self.computed.plugin_state.opened_drawing
+    }
+
     /// Read-only Forms feedback from this exact, still-unaccepted transaction.
     /// Displaying it does not change the source design or its recovery journal.
     pub fn form_preview(&self) -> Option<&forms_prototype::Form> {
@@ -3011,6 +3017,7 @@ impl Session {
         self.plugin_state = plugin_state;
         self.plugin_state.link_changes = Default::default();
         self.plugin_state.link_reads = Default::default();
+        self.plugin_state.opened_drawing = None;
         self.plugin_state.link_read_source = Default::default();
         self.libraries = libraries;
         self.library_picks = library_picks;
@@ -6662,6 +6669,7 @@ impl Session {
             plugin_state: {
                 let mut state = self.plugin_state.clone();
                 state.link_reads = Default::default();
+                state.opened_drawing = None;
                 state.link_read_source = state.link_changes.clone();
                 state
             },
@@ -6916,6 +6924,7 @@ impl Session {
             plugin_state: {
                 let mut state = self.plugin_state.clone();
                 state.link_reads = Default::default();
+                state.opened_drawing = None;
                 state.link_read_source = state.link_changes.clone();
                 state
             },

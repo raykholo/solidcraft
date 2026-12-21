@@ -95,6 +95,8 @@ pub struct UserState {
 /// Trusted host state, never loaded from a design or supplied by guest code.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AppState {
+    /// Last drawing successfully opened or created in this evaluation, even if already selected.
+    pub(crate) opened_drawing: Option<u64>,
     /// Listener failures are application state, displayed in Preferences, never design data.
     pub listener_failures: BTreeMap<String, String>,
     /// Diagnostics by package and listener entry. A different entry's success cannot clear them.
@@ -499,6 +501,7 @@ fn newly_failing<'a>(before: &Session, after: &'a Session) -> Option<&'a solidcr
 
 /// Publish a successful plugin transaction. Selection-only runs need a redraw and keep the live model.
 fn accept_plugin_session(live: &mut Session, computed: Session) -> Result<()> {
+    live.plugin_state.opened_drawing = computed.plugin_state.opened_drawing;
     live.plugin_state.panels.clone_from(&computed.plugin_state.panels);
     if changed_by(live, &computed) {
         return live.accept_computed(computed);
@@ -1379,6 +1382,9 @@ impl PluginHost for SolidCraftHost {
             self.sketch_exits.push(Some(event.sketch));
         }
         let reply = reply.map_err(|e| command_error(name, e, refused_path))?;
+        if matches!(name, "drawing.open" | "drawing.create") {
+            s.plugin_state.opened_drawing = s.open_drawing;
+        }
         // A linked design the plugin brought in (any link its file or design command added or
         // pointed elsewhere, those of a design it opened too) is read again later, by the app,
         // within the folders the plugin could read then (`link_read_scope`).
@@ -1448,6 +1454,7 @@ impl PluginHost for SolidCraftHost {
         }
         self.session.plugin_state.user.pending_user_settings = merged.clone();
         computed.plugin_state.user.pending_user_settings = merged;
+        computed.plugin_state.opened_drawing = computed.plugin_state.opened_drawing.or(self.session.plugin_state.opened_drawing);
         computed.undo.clear();
         computed.redo.clear();
         // Session::execute(plugin.run) owns the one outer undo step.

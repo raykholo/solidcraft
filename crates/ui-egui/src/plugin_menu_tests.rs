@@ -4490,6 +4490,83 @@ mod native {
         root
     }
 
+    #[test]
+    fn a_plugin_created_drawing_is_shown_as_a_sheet() {
+        let mut h = crate::scenario::Harness::new();
+        let root = h.dir.join("drawing-plugin");
+        let dir = root.join("sheet");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (name, version) = solidcraft_engine::plugin::API.rsplit_once('@').unwrap();
+        let source = include_str!("plugin_menu_fixture.wat")
+            .replace("PLUGIN_PACKAGE", name)
+            .replace("PLUGIN_VERSION", version)
+            .replace("solid.box", "drawing.create")
+            .replace("i32.const 9", "i32.const 14");
+        std::fs::write(dir.join("plugin.wasm"), wat::parse_str(source).unwrap()).unwrap();
+        let manifest = json!({"id":"sheet","name":"Sheet","version":"1","capabilities":["commands@0.1"],"runtime":{
+            "module":"plugin.wasm","commands":["drawing.create"],
+            "entries":[{"name":"make","effect":"edit","input_schema":{"type":"object"},"slots":[{"kind":"menu","name":"Make sheet"}]}]}});
+        std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        h.app.preferences.design_sub_tab_sheets = true;
+        h.app.plugin_menu.listed = list(&h.app, Some(&root));
+        assert_eq!(h.app.plugin_menu.listed.len(), 1);
+        open_entry(&mut h.app, 0, 0);
+        run(&mut h.app).unwrap();
+        settle(&mut h);
+        assert!(h.app.plugin_menu.dialogs.is_empty());
+        let drawing = h.app.session.open_drawing.unwrap();
+        let sheet = h.app.session.doc.drawing(drawing).unwrap().sheets[0].id;
+        assert_eq!(h.app.docs.views.active().subject.as_deref(), Some(crate::sheet_views::subject(drawing, sheet).as_str()));
+        assert!(
+            h.app.docs.views.views().iter().any(|view| {
+                view.kind == solidcraft_views::ViewKind::Sheet
+                    && view.subject.as_deref() == Some(crate::sheet_views::subject(drawing, sheet).as_str())
+            }),
+            "the accepted drawing has a Sheet view"
+        );
+    }
+
+    #[test]
+    fn a_plugin_reopening_the_selected_drawing_shows_its_sheet() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.session.execute("drawing.create", &json!({})).unwrap();
+        let selected = h.app.session.open_drawing.unwrap();
+        assert_eq!(h.app.docs.views.active().kind, solidcraft_views::ViewKind::Model);
+        let root = h.dir.join("drawing-plugin");
+        let dir = root.join("sheet");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (name, version) = solidcraft_engine::plugin::API.rsplit_once('@').unwrap();
+        let source = include_str!("plugin_menu_fixture.wat")
+            .replace("PLUGIN_PACKAGE", name)
+            .replace("PLUGIN_VERSION", version)
+            .replace("solid.box", "drawing.open")
+            .replace("i32.const 9", "i32.const 12");
+        std::fs::write(dir.join("plugin.wasm"), wat::parse_str(source).unwrap()).unwrap();
+        let manifest = json!({"id":"sheet","name":"Sheet","version":"1","capabilities":["commands@0.1"],"runtime":{
+            "module":"plugin.wasm","commands":["drawing.open"],
+            "entries":[{"name":"make","effect":"edit","input_schema":{"type":"object","properties":{"drawing":{"type":"string","default":solidcraft_engine::doc::ids::encode(selected)}}},"slots":[{"kind":"menu","name":"Make sheet"}]}]}});
+        std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        h.app.preferences.design_sub_tab_sheets = true;
+        h.app.plugin_menu.listed = list(&h.app, Some(&root));
+        assert_eq!(h.app.plugin_menu.listed.len(), 1);
+        open_entry(&mut h.app, 0, 0);
+        run(&mut h.app).unwrap();
+        settle(&mut h);
+        assert!(h.app.plugin_menu.dialogs.is_empty());
+        let drawing = h.app.session.open_drawing.unwrap();
+        assert_eq!(drawing, selected, "opening the selected drawing keeps its identity");
+        assert_eq!(h.app.docs.views.active().kind, solidcraft_views::ViewKind::Sheet);
+        let sheet = h.app.session.doc.drawing(drawing).unwrap().sheets[0].id;
+        assert_eq!(h.app.docs.views.active().subject.as_deref(), Some(crate::sheet_views::subject(drawing, sheet).as_str()));
+        assert!(
+            h.app.docs.views.views().iter().any(|view| {
+                view.kind == solidcraft_views::ViewKind::Sheet
+                    && view.subject.as_deref() == Some(crate::sheet_views::subject(drawing, sheet).as_str())
+            }),
+            "the accepted drawing has a Sheet view"
+        );
+    }
+
     /// Write the "sample" plugin, whose panel "jobs" lists rows that run its `make` entry, to `folder`.
     fn write_panel_plugin(folder: &std::path::Path) {
         std::fs::create_dir_all(folder).unwrap();
