@@ -444,47 +444,23 @@ impl FilletSurfaceGenerator {
         if let (Self::Circular(g), Some(ball), Some(center)) =
             (&*self, ball, center_line.as_deref_mut())
         {
-            let interval = center.natural_interval();
-            let seam_turn = if solver_type == FilletSolverType::VariableRadius
-                && center
-                    .evaluate_point(interval.min())?
-                    .closer_than(approx_tol_3d, center.evaluate_point(interval.max())?)
-            {
-                let first = center.evaluate(interval.min(), 1, false, false)?;
-                let last = center.evaluate(interval.max(), 1, true, false)?;
-                match (first.get(1), last.get(1)) {
-                    (Some(a), Some(b)) if a.length() > 0.0 && b.length() > 0.0 => {
-                        (*a / a.length() - *b / b.length()).length() > EFF_ZERO
-                    }
-                    _ => false,
-                }
-            } else {
-                false
-            };
-            eprintln!("LC18542 generator seam_turn={seam_turn}");
-            if !seam_turn {
-                if let Some(s) = g.definition_surface(
-                    k,
-                    approx_tol_3d,
-                    solver_type,
-                    center,
-                    [&mut *rail1, &mut *rail2],
-                    points,
-                    surfaces,
-                    [&mut *uv1, &mut *uv2],
-                    ball,
-                )? {
-                    return Ok((s, None));
-                }
+            if let Some(s) = g.definition_surface(
+                k,
+                approx_tol_3d,
+                solver_type,
+                center,
+                [&mut *rail1, &mut *rail2],
+                points,
+                surfaces,
+                [&mut *uv1, &mut *uv2],
+                ball,
+            )? {
+                return Ok((s, None));
             }
             // the fork's `SmGnSectionFSG::CircleSurface` (6eecf04, 5fbffc9): where the
             // centre line or a rail turns, the round skinned piece by piece and joined
-            let mut corners =
+            let corners =
                 fillet_curve_corners(center, rail1, rail2, corner_angle(ball.ang_tol_rad))?;
-            if seam_turn && corners.is_empty() {
-                // A smooth interior still needs two faces to keep the two seam sections.
-                corners.push(0.5 * (interval.min() + interval.max()));
-            }
             if !corners.is_empty() {
                 // (each piece by its definition where it is one, #430)
                 let definition = crate::blend::fillet_standard_solver::p2::PieceDefinitionInputs {
