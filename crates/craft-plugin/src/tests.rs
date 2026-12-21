@@ -3023,3 +3023,19 @@ fn own_undo_capability_is_additive_and_versioned() {
     assert!(check_capabilities(&["commands@0.1".into(), "undo-own@0.1".into()], "Craft").is_ok());
     assert!(matches!(check_capabilities(&["undo-own@0.2".into()], "Craft"), Err(HostError::UnsupportedCapability { .. })));
 }
+
+#[test]
+fn panel_on_show_requires_a_capability_and_a_read_command() {
+    let mut value = panel_manifest();
+    value["runtime"]["ui"]["panels"][0]["on_show"] = json!("make");
+    assert!(parse(&value).is_err());
+    value["capabilities"] = json!(["commands@0.2", "ui@0.1", "panel-on-show@0.1"]);
+    value["runtime"]["entries"] = json!([{"name":"make","effect":"read"}]);
+    assert!(parse(&value).is_ok());
+    value["runtime"]["entries"][0]["effect"] = json!("edit");
+    assert!(parse(&value).is_err());
+    value["runtime"]["ui"]["panels"][0]["on_show"] = json!("missing");
+    assert!(parse(&value).is_err());
+    value["capabilities"] = json!(["commands@0.2", "ui@0.1", "panel-on-show@0.2"]);
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { .. })));
+}
