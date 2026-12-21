@@ -2545,3 +2545,20 @@ Namespace command approvals store the exact commands reviewed at installation. T
 namespace may expand to more than 128 registered commands and still run. Plugin
 tests use the same expanded approval snapshot. Update reviews compare effective
 command sets, including when a package switches between exact names and namespaces.
+
+### Reading drawings from a plugin
+
+`drawing.list` and `drawing.inspect` are read commands and need no edit grant.
+When no drawing is open, `drawing.inspect` succeeds with `{"open": false}`, so a
+plugin can continue with the model. When a drawing is open, it returns the existing
+full drawing inspection, without an `open` field.
+
+`inspect.interference` is available to read entries when `exclude_pairs` is absent
+or an empty list. Other values are refused: “exclude_pairs records declared
+overlaps and needs an edit entry”. Edit entries retain the existing parameters;
+exclusions with a reason record intended overlaps for later session checks.
+The interference cache is derived session memo state, not saved design state.
+
+Exporters use an explicit list of design-only read commands. `drawing.list` reads
+design metadata and is allowed. `drawing.inspect` is refused because resolving
+fonts can read installed font files and reveal font availability and fallback names.

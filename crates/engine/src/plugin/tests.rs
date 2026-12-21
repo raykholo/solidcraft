@@ -5799,10 +5799,13 @@ fn command_effects_are_explicit_and_independent_of_undo() {
         "model.faces",
         "model.edges",
         "document.inspect",
+        "drawing.list",
+        "drawing.inspect",
         "timeline.inspect",
         "inspect.classify_points",
         "inspect.distance_to_body",
         "inspect.measure",
+        "inspect.interference",
         "sketch.inspect",
         "sketch.solve",
         "doc.info",
@@ -5829,6 +5832,19 @@ fn command_effects_are_explicit_and_independent_of_undo() {
     host.session.plugin_state.listener_design = Some(Some(host.session.design_token()));
     let before = host.session.doc.clone();
     host.begin_transaction().unwrap();
+    assert_eq!(host.run_command("drawing.list", &json!({})).unwrap(), json!({"drawings": []}));
+    assert_eq!(host.run_command("drawing.inspect", &json!({})).unwrap(), json!({"open": false}));
+    let history = (host.session.undo.len(), host.session.redo.len());
+    for params in [json!({}), json!({"exclude_pairs": []})] {
+        host.run_command("inspect.interference", &params).unwrap();
+    }
+    assert_eq!(host.transaction.as_ref().unwrap().doc, before);
+    assert!(host.transaction.as_ref().unwrap().declared_overlaps.is_empty());
+    assert!(host.transaction.as_ref().unwrap().undo.is_empty());
+    assert_eq!((host.session.undo.len(), host.session.redo.len()), history);
+    let exclusions = json!({"exclude_pairs": [["Block", "Block", "intentional"]]});
+    let refused = host.run_command("inspect.interference", &exclusions).unwrap_err().to_string();
+    assert!(refused.contains("exclude_pairs records declared overlaps and needs an edit entry"), "{refused}");
     let queried = host.run_command("inspect.classify_points", &json!({"body":"Block", "points":[[1,1,1], [0,1,1]]})).unwrap();
     assert_eq!(queried["results"][0]["class"], "inside");
     assert_eq!(queried["results"][1]["class"], "on");
@@ -5837,6 +5853,13 @@ fn command_effects_are_explicit_and_independent_of_undo() {
     assert_eq!(distances["results"][0]["distance_mm"], -0.5);
     host.commit_transaction().unwrap();
     assert_eq!(host.session.doc, before);
+    assert_eq!((host.session.undo.len(), host.session.redo.len()), history);
+    host.session.plugin_state.listener_design = None;
+    host.session.execute("solid.box", &json!({"length":1, "width":1, "height":1, "body_name":"Other"})).unwrap();
+    host.begin_transaction().unwrap();
+    host.run_command("inspect.interference", &json!({"exclude_pairs": [["Block", "Other", "intentional"]]})).unwrap();
+    assert_eq!(host.transaction.as_ref().unwrap().declared_overlaps.len(), 1);
+    host.commit_transaction().unwrap();
     // A test-only command: its id goes through a variable so the icon audit, which reads command ids
     // registered under crates/engine/src, doesn't take this fixture for a real command without an icon.
     let id = "sample.new";
@@ -7150,6 +7173,15 @@ mod exporters {
             std::fs::read_dir(root.join("files")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn exporter_drawing_reads_are_confined_to_design_metadata() {
+        let list = exporter_manifest(json!(["drawing.list"]));
+        assert!(parse_manifest(list.to_string().as_bytes(), "smp").is_ok());
+        let inspect = exporter_manifest(json!(["drawing.inspect"]));
+        let error = parse_manifest(inspect.to_string().as_bytes(), "smp").unwrap_err().to_string();
+        assert!(error.contains("drawing.inspect") && error.contains("reaches past it"), "{error}");
     }
 
     #[test]
