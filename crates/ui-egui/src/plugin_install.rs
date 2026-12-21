@@ -773,12 +773,7 @@ mod tests {
     fn featured_web_addresses() {
         // Absolute HTTPS addresses are accepted regardless of the page's origin;
         // relative addresses are resolved against its base URI by the browser.
-        for address in [
-            "plugins/learn.zip",
-            "./plugins/learn.zip",
-            "https://solidcraft.org/plugins/learn.zip",
-            "https://other.example/learn.zip",
-        ] {
+        for address in ["plugins/learn.zip", "./plugins/learn.zip", "https://solidcraft.org/plugins/learn.zip", "https://other.example/learn.zip"] {
             let entries = parse_featured(&json!([{"name":"Learn", "url":"maker/learn", "web_url":address}]).to_string()).unwrap();
             assert_eq!(entries[0].web_url.as_deref(), Some(address));
         }
