@@ -44,7 +44,7 @@ fn normalize(value: Value, depth: usize) -> Result<Value> {
                             *tree = serde_json::to_value(controls(tree.take())?).map_err(invalid)?;
                         }
                         widget
-                    },
+                    }
                     "enabled" if !value.is_null() => {
                         let tag = value.get("tag").and_then(Value::as_str).ok_or_else(|| invalid("missing enabled tag"))?;
                         let payload = value.get("val").cloned().ok_or_else(|| invalid("missing enabled value"))?;
@@ -166,18 +166,35 @@ mod tests {
     }
 }
 
-
 #[derive(serde::Deserialize)]
-struct ControlTree { root: u32, nodes: Vec<ControlNode> }
+struct ControlTree {
+    root: u32,
+    nodes: Vec<ControlNode>,
+}
 #[derive(serde::Deserialize)]
-struct ControlNode { control: String, id: String, props: Vec<Prop>, children: Vec<u32> }
+struct ControlNode {
+    control: String,
+    id: String,
+    props: Vec<Prop>,
+    children: Vec<u32>,
+}
 #[derive(serde::Deserialize)]
-struct Prop { name: String, value: PropValue }
+struct Prop {
+    name: String,
+    value: PropValue,
+}
 #[derive(serde::Deserialize)]
 #[serde(tag = "tag", content = "val", rename_all = "kebab-case")]
-enum PropValue { Flag(bool), Number(f64), Text(String), Bind(String) }
+enum PropValue {
+    Flag(bool),
+    Number(f64),
+    Text(String),
+    Bind(String),
+}
 use std::collections::BTreeSet;
-fn limit(reason: &str) -> HostError { HostError::LimitExceeded { limit: reason.into() } }
+fn limit(reason: &str) -> HostError {
+    HostError::LimitExceeded { limit: reason.into() }
+}
 pub(super) fn controls(value: Value) -> Result<model::ControlsSpec> {
     control_tree(serde_json::from_value(value).map_err(invalid)?)
 }
@@ -203,9 +220,7 @@ fn control_tree(tree: ControlTree) -> Result<model::ControlsSpec> {
         for prop in &node.props {
             let value = match &prop.value {
                 PropValue::Flag(value) => Value::Bool(*value),
-                PropValue::Number(value) => {
-                    serde_json::Number::from_f64(*value).map(Value::Number).ok_or_else(|| bad("numbers must be finite"))?
-                }
+                PropValue::Number(value) => serde_json::Number::from_f64(*value).map(Value::Number).ok_or_else(|| bad("numbers must be finite"))?,
                 PropValue::Text(value) => Value::String(value.clone()),
                 PropValue::Bind(value) => serde_json::json!({"bind": value}),
             };
@@ -253,7 +268,8 @@ mod controls_tests {
         }
         let tree = controls(json!({"root":0,"nodes":[{"control":"label","id":"title","children":[],"props":[
             {"name":"text","value":{"tag":"text","val":"Ready"}}
-        ]}]})).unwrap();
+        ]}]}))
+        .unwrap();
         assert_eq!(tree.root["text"], "Ready");
     }
 }

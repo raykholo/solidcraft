@@ -322,10 +322,13 @@ async fn controls_component_describes_receives_events_and_replaces_its_tree() {
 fn browser_panel_manifest() -> Manifest {
     let mut manifest = manifest();
     manifest.capabilities.push("ui@0.1".into());
-    manifest.runtime.as_mut().unwrap().ui = Some(serde_json::from_value(json!({
-        "ui_version":1,"panels":[{"id":"jobs","title":"Jobs","zones":["bottom"],
-        "layout":{"root":0,"nodes":[{"widget":{"button":{"label":"Make","entry":"make"}}}]}}]
-    })).unwrap());
+    manifest.runtime.as_mut().unwrap().ui = Some(
+        serde_json::from_value(json!({
+            "ui_version":1,"panels":[{"id":"jobs","title":"Jobs","zones":["bottom"],
+            "layout":{"root":0,"nodes":[{"widget":{"button":{"label":"Make","entry":"make"}}}]}}]
+        }))
+        .unwrap(),
+    );
     manifest
 }
 
