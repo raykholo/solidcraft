@@ -1,0 +1,3 @@
+solidcraft-engine command_effects_are_explicit_and_independent_of_undo
+solidcraft-engine drawing_inspection_without_an_open_drawing_succeeds
+solidcraft-engine model_and_drawing_commands_each_run_on_their_own_part
