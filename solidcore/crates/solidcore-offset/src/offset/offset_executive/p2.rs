@@ -5303,7 +5303,14 @@ fn run_shell_offset(
         {
             return Ok(cavity);
         }
-        let clipped = super::consumed::regularize(kernel, &attributed, faces, t)?;
+        // (not upstream, solidcraft#29672) a rod whose modelled thread the wall consumes: its
+        // cavity is its core's
+        let clipped =
+            match crate::offset::screw_reach::thread_core::rod_core(kernel, &attributed, faces, t)?
+            {
+                Some(core) => Some(core),
+                None => super::consumed::regularize(kernel, &attributed, faces, t)?,
+            };
         let was_clipped = clipped.is_some();
         let (mut source, open) = clipped.unwrap_or_else(|| (attributed, faces.to_vec()));
         let seams = super::spline_seams::clear_crossed_seams(kernel, &mut source, &open, t)?;
