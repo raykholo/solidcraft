@@ -174,7 +174,7 @@ async fn fetch_featured(address: String) -> Result<Vec<u8>, String> {
         let data = js_sys::Uint8Array::new(&value);
         if data.length() as usize > solidcraft_engine::plugin::install::MAX_ZIP_BYTES.saturating_sub(bytes.len()) {
             let _ = reader.cancel();
-            return Err(tr!("plugin_install.web_too_large"));
+            return Err(tr!("plugin_install.web_too_large").into());
         }
         bytes.extend_from_slice(&data.to_vec());
     }
