@@ -130,6 +130,24 @@ async fn command_fixture_commits_and_fresh_instances_repeat() {
     result.unwrap();
     assert_eq!((host.value, host.commits), (4, 2));
 }
+/// `sketch.constraint.*` and 121 names is a valid manifest that expands past 128 commands.
+#[wasm_bindgen_test(async)]
+async fn an_expanded_command_list_may_pass_the_written_limit_but_not_the_catalogue() {
+    let mut manifest = manifest();
+    let commands = &mut manifest.runtime.as_mut().unwrap().commands;
+    commands.extend((0..140).map(|n| format!("app.extra{n}")));
+    let catalog: Vec<_> =
+        commands.iter().map(|name| CommandSchema { name: name.clone(), ..Host::default().command_catalog().remove(0) }).collect();
+    let bytes = fixture("0.2.0");
+    prepare_fixture(&manifest, &bytes).await;
+    let host = Host { catalog: Some(catalog), ..Host::default() };
+    let (host, result) = crate::run(host, &manifest, &bytes, "make", &json!({}));
+    assert_eq!(result.unwrap(), json!({}));
+    assert_eq!(host.commits, 1);
+    let (host, result) = crate::run(Host::default(), &manifest, &bytes, "make", &json!({}));
+    assert!(matches!(result, Err(HostError::InvalidManifest { field, .. }) if field == "runtime.commands"));
+    assert_eq!(host.value, 0, "nothing ran");
+}
 #[wasm_bindgen_test(async)]
 async fn read_entry_cannot_call_edit_command_and_rolls_back() {
     let mut manifest = manifest();

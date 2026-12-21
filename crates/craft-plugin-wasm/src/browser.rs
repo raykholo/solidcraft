@@ -74,13 +74,19 @@ fn validate_options(options: RuntimeOptions) -> Result<()> {
 fn memory(manifest: &Manifest) -> Result<u32> {
     let runtime =
         manifest.runtime.as_ref().ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "missing runtime".into() })?;
-    runtime.validate()?;
+    // The app has already expanded `sketch.*` to its commands, which may pass the 128 a manifest may write.
+    runtime.validate_expanded_commands(&runtime.commands)?;
     craft_plugin::check_capabilities(&manifest.capabilities, "the host")?;
     let ui = manifest.capabilities.iter().any(|value| value.split_once('@').is_some_and(|(name, _)| name == "ui"));
     if ui != runtime.ui.is_some() {
         return Err(HostError::InvalidManifest { field: "runtime.ui".into(), reason: "ui capability and declarations must both be present".into() });
     }
     u32::try_from(runtime.limits.memory_mib.saturating_mul(16)).map_err(trap)
+}
+/// Before code runs, every command it may ask for must be one this host has.
+fn check_commands<H: PluginHost>(host: &H, manifest: &Manifest) -> Result<()> {
+    let runtime = manifest.runtime.as_ref().ok_or_else(|| trap("missing runtime"))?;
+    runtime.validate_expanded_commands(&host.command_catalog().into_iter().map(|command| command.name).collect())
 }
 fn validate(manifest: &Manifest, bytes: &[u8]) -> Result<u32> {
     let pages = memory(manifest)?;
@@ -176,7 +182,7 @@ pub fn run<H: PluginHost + 'static>(
     if let Err(error) = validate_options(_options) {
         return (host, Err(error));
     }
-    if let Err(error) = check_component(manifest, bytes) {
+    if let Err(error) = check_commands(&host, manifest).and_then(|()| check_component(manifest, bytes)) {
         return (host, Err(error));
     }
     if params.to_string().len() > craft_plugin::MAX_JSON_BYTES {
@@ -230,7 +236,7 @@ pub fn run<H: PluginHost + 'static>(
     state.finish(result, true)
 }
 pub fn describe_ui<H: PluginHost + 'static>(host: H, manifest: &Manifest, bytes: &[u8]) -> (H, Result<craft_plugin::ui::Declarations>) {
-    if let Err(error) = check_component(manifest, bytes) {
+    if let Err(error) = check_commands(&host, manifest).and_then(|()| check_component(manifest, bytes)) {
         return (host, Err(error));
     }
     let pages = match memory(manifest) {
