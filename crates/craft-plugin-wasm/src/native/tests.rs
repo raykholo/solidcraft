@@ -4030,3 +4030,22 @@ fn controls_approval_accepts_empty_children_on_either_side() {
     explicit["children"][0]["text"] = json!("Different");
     assert!(controls_approval_case(root, explicit).is_err());
 }
+
+#[test]
+fn timer_import_checks_capability_delay_and_host_call_budget() {
+    let mut denied = state(App::default());
+    assert!(matches!(timer::Host::after(&mut denied, 250, "make".into()), Err(PluginError::PermissionDenied(_))));
+    let mut short = state(App::default());
+    short.granted_capabilities.push("timer@0.1".into());
+    short.panels = panel_manifest().runtime.unwrap().ui;
+    assert!(matches!(timer::Host::every(&mut short, 249, "make".into()), Err(PluginError::InvalidInput(_))));
+    let mut budget = state(App::default());
+    budget.granted_capabilities.push("timer@0.1".into());
+    budget.panels = panel_manifest().runtime.unwrap().ui;
+    budget.max_calls = 0;
+    assert!(matches!(timer::Host::after(&mut budget, 250, "make".into()), Err(PluginError::LimitExceeded(_))));
+    let mut closed = state(App::default());
+    closed.granted_capabilities.push("timer@0.1".into());
+    closed.panels = panel_manifest().runtime.unwrap().ui;
+    assert!(matches!(timer::Host::every(&mut closed, 250, "make".into()), Err(PluginError::PermissionDenied(_))));
+}

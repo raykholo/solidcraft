@@ -3002,3 +3002,18 @@ fn view_listeners_require_capability_and_read_effect() {
     value["runtime"]["entries"][0]["effect"] = json!("edit");
     assert!(parse(&value).is_err());
 }
+
+#[test]
+fn timers_require_panels_and_background_timers_remain_refused() {
+    let mut value = panel_manifest();
+    value["capabilities"].as_array_mut().unwrap().push(json!("timer@0.1"));
+    assert!(parse(&value).is_ok());
+    value["runtime"]["role"] = json!("background");
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { reason, .. }) if reason.contains("background")));
+    value["runtime"].as_object_mut().unwrap().remove("role");
+    value["runtime"].as_object_mut().unwrap().remove("ui");
+    value["capabilities"] = json!(["commands@0.2", "timer@0.1"]);
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { reason, .. }) if reason.contains("panel")));
+    value["capabilities"] = json!(["commands@0.2", "timer@0.2"]);
+    assert!(matches!(parse(&value), Err(HostError::UnsupportedCapability { .. })));
+}
