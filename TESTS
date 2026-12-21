@@ -1,0 +1,4 @@
+solidcraft-ui-egui plugin_own_undo
+solidcraft-engine plugin_own_undo
+solidcraft-engine plugin_preview
+craft-plugin own_undo
