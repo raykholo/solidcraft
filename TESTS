@@ -1,0 +1,3 @@
+craft-plugin-wasm own_grants_import_is_linked_only_with_host_capability
+solidcraft-engine own_grants_command_uses_the_running_plugins_identity
+solidcraft-engine own_grants_reports_only_approved_names_and_refreshes_for_each_run
