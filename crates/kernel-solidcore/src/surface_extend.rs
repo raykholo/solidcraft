@@ -2555,6 +2555,35 @@ mod tests {
         }
     }
 
+    /// Twisted ruled stand-in: S(x,y)=(x,y,xy/10), -10≤x≤10, 0≤y≤10.
+    /// Its area density is sqrt(1+(x/10)²+(y/10)²). Monotone rectangular
+    /// sums enclose the base area (symmetry doubles x≥0).
+    /// The picked ruling y=10 is a straight geodesic, length 20 sqrt(2).
+    /// K=-0.01/(1+(x/10)²+(y/10)²)² lies in [-0.01,0]. The normal
+    /// geodesic strip's Jacobi field therefore lies between 1 and cosh(t/10):
+    /// its area lies between L*d and L*10*sinh(d/10), independently of the fit.
+    #[test]
+    fn a_twisted_ruled_extension_respects_square_sides() {
+        let front = (Plane::XY, vec![Seg2::Line { a: Vec2::new(-10.0, 0.0), b: Vec2::new(10.0, 0.0) }]);
+        let back = (Plane { origin: Vec3::new(0.0, 10.0, 0.0), ..Plane::XZ }, vec![Seg2::Line { a: Vec2::new(-10.0, 10.0), b: Vec2::new(10.0, -10.0) }]);
+        let sheet = crate::loft_sheet(&[front, back]).unwrap();
+        let (mut lower, mut upper) = (0.0, 0.0);
+        let n = 128;
+        for i in 0..n {
+            for j in 0..n {
+                let density = |i: i32, j: i32| (1.0 + (i as f64 / n as f64).det_powi(2) + (j as f64 / n as f64).det_powi(2)).sqrt();
+                let cell = 200.0 / (n * n) as f64;
+                lower += cell * density(i, j);
+                upper += cell * density(i + 1, j + 1);
+            }
+        }
+        let length = 20.0 * 2.0f64.sqrt();
+        let extended = extend_surface(&sheet, &[Vec3::new(0.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::Distance(2.0), false)).unwrap();
+        let measured = area(&extended);
+        assert!(measured >= lower + length * 2.0 && measured <= upper + length * 10.0 * 0.2f64.det_sinh(), "{measured}");
+        assert_eq!(extended.face_count(), 1);
+    }
+
     /// A cylinder strip (radius 10, a quarter turn, heights 0…20): extended 5 along its axis
     /// (its top arc picked), 10 · π/2 · 25; 5 around its circumference (a straight edge
     /// picked), 10 · (π/2 + ½) · 20; both, meeting at the box's corner, 10 · (π/2 + ½) · 25; up

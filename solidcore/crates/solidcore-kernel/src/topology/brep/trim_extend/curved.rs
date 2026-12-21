@@ -262,7 +262,9 @@ pub fn extend_trim_with_neighbours(
         Continuity::Natural,
         GROWTH * distance,
     )?;
-    let trial = trimmed(k, &probe, &own, &whole, outer, at, distance, left, tol, neighbours)?;
+    let trial = trimmed(
+        k, &probe, &own, &whole, outer, at, distance, left, tol, neighbours,
+    )?;
     let crossed = sides_crossed(k, &own, &whole, trial.fresh(), tol)?;
     let (on, trim) = if crossed.is_empty() {
         // within the box the continued surface is the face's own, bit for bit
@@ -283,7 +285,9 @@ pub fn extend_trim_with_neighbours(
                 Continuity::Natural,
                 GROWTH * distance,
             )?;
-            trimmed(k, &work, &own, &whole, outer, at, distance, left, tol, neighbours)?
+            trimmed(
+                k, &work, &own, &whole, outer, at, distance, left, tol, neighbours,
+            )?
         };
         let on_whole = on.natural_uv_domain_with_nurb(k)?;
         if !sides_crossed(k, &on, &on_whole, trim.fresh(), tol)?.is_empty() {
@@ -792,6 +796,19 @@ fn offset_by_pieces(
     }
 }
 
+/// A straight neighbour and carried side can share one edge only when their
+/// endpoints lie on one line. Square sides preserve a slanted neighbour's corner,
+/// but a neighbour already square to the picked edge remains one lengthened edge.
+fn joins_straight(k: &Kernel, neighbour: &Use, corner: &Corner, tol: f64) -> Result<bool> {
+    if !is_straight(&neighbour.curve, tol)? || !is_straight(&corner.carried, tol)? {
+        return Ok(false);
+    }
+    let a = neighbour.start(k)?;
+    let b = neighbour.end(k)?;
+    let chord = b - a;
+    Ok(chord.cross(corner.point - a).length() <= tol * chord.length())
+}
+
 /// The outer loop `outer` grown on surface `on` past its use `at`, moved `distance` (module
 /// docs): its curves in loop order and the new ones among them. `left`: the face lies to the
 /// loop's left about `own`'s normal (`own` the face's surface, `whole` its box).
@@ -861,35 +878,63 @@ fn trimmed(
         let n = normal_at(k, own, whole, v)?;
         Ok(if left { d.cross(n) } else { n.cross(d) })
     };
-    let c0 = if !neighbours {
-        Corner { point: m0, t: Some(t_start), carried: geodesic(k, on, &dom, v0, outward(v0, picked.direction(k, false)?)?, distance, tol)?, added: None }
-    } else { corner(
-        k,
-        on,
-        &dom,
-        v0,
-        before.direction(k, true)?,
-        &moved,
-        (m0, t_start),
-        d0 * -sense,
-        REACH * distance,
-        tol,
-    )?
+    let c0 = if neighbours {
+        corner(
+            k,
+            on,
+            &dom,
+            v0,
+            before.direction(k, true)?,
+            &moved,
+            (m0, t_start),
+            d0 * -sense,
+            REACH * distance,
+            tol,
+        )?
+    } else {
+        Corner {
+            point: m0,
+            t: Some(t_start),
+            carried: geodesic(
+                k,
+                on,
+                &dom,
+                v0,
+                outward(v0, picked.direction(k, false)?)?,
+                distance,
+                tol,
+            )?,
+            added: None,
+        }
     };
-    let c1 = if !neighbours {
-        Corner { point: m1, t: Some(t_end), carried: geodesic(k, on, &dom, v1, outward(v1, picked.direction(k, true)?)?, distance, tol)?, added: None }
-    } else { corner(
-        k,
-        on,
-        &dom,
-        v1,
-        -after.direction(k, false)?,
-        &moved,
-        (m1, t_end),
-        d1 * sense,
-        REACH * distance,
-        tol,
-    )?
+    let c1 = if neighbours {
+        corner(
+            k,
+            on,
+            &dom,
+            v1,
+            -after.direction(k, false)?,
+            &moved,
+            (m1, t_end),
+            d1 * sense,
+            REACH * distance,
+            tol,
+        )?
+    } else {
+        Corner {
+            point: m1,
+            t: Some(t_end),
+            carried: geodesic(
+                k,
+                on,
+                &dom,
+                v1,
+                outward(v1, picked.direction(k, true)?)?,
+                distance,
+                tol,
+            )?,
+            added: None,
+        }
     };
     let (a, z) = (c0.t.unwrap_or(t_start), c1.t.unwrap_or(t_end));
     // the corners in the loop's order along the moved edge
@@ -920,7 +965,7 @@ fn trimmed(
         new_outer.push(c);
     };
     // the edge before, carried to the first corner
-    if neighbours && is_straight(&before.curve, tol)? && is_straight(&c0.carried, tol)? {
+    if joins_straight(k, &before, &c0, tol)? {
         let mut c = segment(before.start(k)?, c0.point)?;
         c.from = Some(before.edge);
         push(c, true);
@@ -972,7 +1017,7 @@ fn trimmed(
         );
     }
     // the edge after, carried back from the last corner
-    if neighbours && is_straight(&after.curve, tol)? && is_straight(&c1.carried, tol)? {
+    if joins_straight(k, &after, &c1, tol)? {
         let mut c = segment(c1.point, after.end(k)?)?;
         c.from = Some(after.edge);
         push(c, true);
