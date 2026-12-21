@@ -169,11 +169,7 @@ fn parallel_rails_on_a_curved_path_preserve_sweep_and_union_volume() {
     for fit in ["stretch", "scale"] {
         let mut s = crate::session();
         for (name, offset) in [("Path", 0), ("RailR", 10), ("RailL", -10)] {
-            run(
-                &mut s,
-                "sketch.create",
-                json!({"plane": "YZ", "name": name, "offset": offset}),
-            );
+            run(&mut s, "sketch.create", json!({"plane": "YZ", "name": name, "offset": offset}));
             run(&mut s, "sketch.line", json!({"points": [[0, 0], [0, 20]]}));
             run(
                 &mut s,
@@ -195,11 +191,7 @@ fn parallel_rails_on_a_curved_path_preserve_sweep_and_union_volume() {
             run(&mut s, "sketch.finish", json!({}));
         }
         for name in ["ProfA", "ProfB"] {
-            run(
-                &mut s,
-                "sketch.create",
-                json!({"plane": "XY", "name": name}),
-            );
+            run(&mut s, "sketch.create", json!({"plane": "XY", "name": name}));
             run(
                 &mut s,
                 "sketch.line",
@@ -223,22 +215,10 @@ fn parallel_rails_on_a_curved_path_preserve_sweep_and_union_volume() {
             }
             run(&mut s, "solid.sweep", params);
             let m = measure(&s, body);
-            assert!(
-                (m.volume - expected).abs() < 1e-3,
-                "{fit} {body}: {} vs {expected}",
-                m.volume
-            );
+            assert!((m.volume - expected).abs() < 1e-3, "{fit} {body}: {} vs {expected}", m.volume);
         }
-        run(
-            &mut s,
-            "solid.combine",
-            json!({"target": "SweepA", "tools": ["SweepB"]}),
-        );
+        run(&mut s, "solid.combine", json!({"target": "SweepA", "tools": ["SweepB"]}));
         let m = measure(&s, "SweepA");
-        assert!(
-            (m.volume - expected).abs() < 1e-3,
-            "{fit} union: {} vs {expected}",
-            m.volume
-        );
+        assert!((m.volume - expected).abs() < 1e-3, "{fit} union: {} vs {expected}", m.volume);
     }
 }

@@ -1075,6 +1075,20 @@ pub fn loft_to_point_with_rails(plane: &Plane, lp: &Loop2, apex: Vec3, rails: &[
     }
 }
 
+/// Prove that analytic rails impose the same motion as an ordinary sweep.
+#[must_use]
+pub fn rigid_sweep_rails(path: &[PathSeg], rails: &[Vec<PathSeg>]) -> bool {
+    #[cfg(feature = "solidcore")]
+    {
+        solidcraft_kernel_solidcore::rigid_sweep_rails(path, rails)
+    }
+    #[cfg(not(feature = "solidcore"))]
+    {
+        let _ = (path, rails);
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2393,19 +2407,5 @@ mod tests {
             assert_eq!(got.record(), want.record(), "takes: {takes}");
             assert_eq!(held.held_record_reads().is_some_and(|(made, _)| made), !takes, "the body's record made only when solidcore untrims");
         }
-    }
-}
-
-/// Prove that analytic rails impose the same motion as an ordinary sweep.
-#[must_use]
-pub fn rigid_sweep_rails(path: &[PathSeg], rails: &[Vec<PathSeg>]) -> bool {
-    #[cfg(feature = "solidcore")]
-    {
-        solidcraft_kernel_solidcore::rigid_sweep_rails(path, rails)
-    }
-    #[cfg(not(feature = "solidcore"))]
-    {
-        let _ = (path, rails);
-        false
     }
 }

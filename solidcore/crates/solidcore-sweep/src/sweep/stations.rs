@@ -102,9 +102,9 @@ use crate::kernel::Kernel;
 use crate::math::det;
 use crate::math::{Point3, Vec3};
 use crate::nurbs::crv_basic::Curve as NurbCurve;
-use crate::nurbs::math::{CPoint, NOW, gamma};
-use crate::query::tangent_edge::{MAX_DEPTH, MAX_SUBDIVISIONS, bernstein_roots};
-use crate::surface::procedural_sweep::path::{G1_TANGENTS, rodrigues};
+use crate::nurbs::math::{gamma, CPoint, NOW};
+use crate::query::tangent_edge::{bernstein_roots, MAX_DEPTH, MAX_SUBDIVISIONS};
+use crate::surface::procedural_sweep::path::{rodrigues, G1_TANGENTS};
 
 const OP: &str = "sweep::stations";
 
@@ -920,7 +920,11 @@ pub(crate) fn rail_crossing(k: &Kernel, rail: &Curve, p: Point3, t: Vec3) -> Res
                 let wc = w(c);
                 let at = Vec3::new(c.x / wc, c.y / wc, c.z / wc);
                 let touches = rail_end && (d / wc).abs() <= 1e-9 * (1.0 + at.length());
-                if d.abs() <= floor || touches { 0.0 } else { d }
+                if d.abs() <= floor || touches {
+                    0.0
+                } else {
+                    d
+                }
             })
             .collect();
         if c.iter().all(|x| *x == 0.0) {
@@ -1166,10 +1170,11 @@ pub fn rigid_translated_rails(path: &[Piece], rails: &[Vec<Piece>]) -> bool {
             let size = start(p).length() + start(r).length() + d.length();
             match (*p, *r) {
                 (Piece::Line { a, b }, Piece::Line { a: ra, b: rb }) => {
+                    let perpendicular =
+                        d.dot(b - a).abs() <= 32.0 * f64::EPSILON * d.length() * (b - a).length();
                     if !near(ra - a - d, size)
                         || !near(rb - b - d, size + b.length() + rb.length())
-                        || !(d.dot(b - a).abs()
-                            <= 32.0 * f64::EPSILON * d.length() * (b - a).length())
+                        || !perpendicular
                     {
                         return false;
                     }
@@ -1223,7 +1228,7 @@ mod rigid_rail_tests {
             start: Vec3::X * 40.0 + Vec3::Z * 10.0,
             angle: std::f64::consts::FRAC_PI_6,
         }];
-        assert!(rigid_translated_rails(&path, &[rail.clone()]));
+        assert!(rigid_translated_rails(&path, std::slice::from_ref(&rail)));
         let mut changed = rail;
         if let Some(Piece::Arc { centre, .. }) = changed.first_mut() {
             *centre += Vec3::X * 0.001;
