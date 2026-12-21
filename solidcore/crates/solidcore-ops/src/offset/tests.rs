@@ -18057,8 +18057,7 @@ fn a_hole_shell_with_a_shallow_side_overlap_scales_to_its_closed_form() {
                 } else {
                     0.0
                 };
-                let cavity = ((60.0 - 2.0 * wall) * (40.0 - 2.0 * wall)
-                    - PI * radius * radius
+                let cavity = ((60.0 - 2.0 * wall) * (40.0 - 2.0 * wall) - PI * radius * radius
                     + segment)
                     * (25.0 - wall);
                 let expected = (60000.0 - PI * 25.0 * 25.0 - cavity) * scale.powi(3);

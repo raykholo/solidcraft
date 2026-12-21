@@ -1423,7 +1423,8 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
     // ---- intersect, insert, relate ----------------------------------------------------
 
     /// `IntersectInsertRelate()`: makes the proto topology manager (capture distance
-    /// relative to the exact operands' bounds), intersects the
+    /// 0.01, at least 2000 times the approximation tolerance, and no longer than a
+    /// ten-thousandth of the operands' joint span), intersects the
     /// topology, resolves and imprints the intersections, sets the relationships and
     /// deletes the manager. `ti` is the handle the manager stores for this
     /// intersector. Returns the curve handles deleted.
@@ -1456,11 +1457,12 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             .other
             .ok_or(invalid(OP_INSERT_RELATE, "no other B-rep"))?;
 
-        // Capture is a search length, not a geometric tolerance. The former absolute
-        // 0.01 (and 2000-tolerance floor) swallowed separate events in small shells.
-        // Derive its length from the exact geometry, without changing any entity's
-        // tolerance. A ten-thousandth of the joint span preserves similarity; the
-        // intersection tolerance remains the minimum distinguishable distance.
+        // Capture Distance (see upstream's [B669] note): upstream's 0.01, at least 2000
+        // times the tolerance, is an absolute search length. Not upstream (#32231): it is
+        // no longer than a ten-thousandth of the operands' joint span, from their exact
+        // geometry, or a small body's separate events are captured into one vertex (the two
+        // crossings of a hole's wall with a side it just runs into, on a 0.6 mm body). It
+        // never drops below the intersection tolerance, within which points are one.
         let options = crate::query::brep::BoundingBoxOptions {
             expand_by_zone_tol_3d: false,
             ..Default::default()
@@ -1469,7 +1471,8 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
             crate::query::brep::calculate_bounding_box(k, brep.brep_arena(this)?, options)?.union(
                 &crate::query::brep::calculate_bounding_box(k, brep.brep_arena(other)?, options)?,
             );
-        let mut capture_distance = max2(1.0e-4 * bounds.max_dimension(), topo_int_tol);
+        let mut capture_distance = max2(0.01, 2000.0 * topo_int_tol)
+            .min(max2(1.0e-4 * bounds.max_dimension(), topo_int_tol));
 
         // Not upstream (#15718): a vertex of one operand within the intersection tolerance
         // of a line edge of the other, off that edge's ends and off its line by more than

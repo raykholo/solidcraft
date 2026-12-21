@@ -56,6 +56,9 @@
 //! where each passes through the other and they meet again away from there
 //! (`crossed_again_apart`), and a stretch the lens leaves within the face's tolerance of the
 //! other loop is placed by the side it leaves its crossing to (`side_left_at_crossing`).
+//! A stretch of any other offset within the tolerance of the other loop is placed so too
+//! where it leaves both its crossings with that loop to one side (#32231: a shell of a small
+//! body whose hole's wall runs into the side wall by no more than the tolerance).
 //!
 //! Not in the fork (solidcraft#16983): a face of one loop is resolved as well. Where the
 //! offsets of the faces either side of a face cross over each other (a wall thicker than
@@ -360,7 +363,9 @@ struct StretchInputs<'a> {
 /// it leaves one to; this places a stretch that lies within the face's tolerance of the
 /// other loop all along, which containment cannot: the lens between two loops crossing at
 /// a shallow angle, no wider than the tolerance. `None` where neither end is a crossing
-/// with `other`, or the turn is not decided above the rounding of its product.
+/// with `other`, or the turn is not decided above the rounding of its product. With
+/// `both_ends` (#32231), the stretch must run from one crossing with `other` to another and
+/// leave both to the same side, else `None`.
 ///
 /// # Errors
 ///
@@ -371,16 +376,37 @@ fn side_left_at_crossing(
     f: FaceId,
     s: &LoopStretch,
     other: usize,
+    both_ends: bool,
     inp: &StretchInputs<'_>,
 ) -> Result<Option<bool>> {
-    // the crossing it starts at, else the one it ends at, and whether it is its start
-    let (node, at_start) = if s.start >= 0 {
-        (s.start, true)
-    } else if s.end >= 0 {
-        (s.end, false)
-    } else {
+    if both_ends {
+        let from_start = side_left_at_end(kernel, b, f, s, other, true, inp)?;
+        let from_end = side_left_at_end(kernel, b, f, s, other, false, inp)?;
+        return Ok(from_start.filter(|_| from_start == from_end));
+    }
+    // the crossing it starts at, else the one it ends at
+    side_left_at_end(kernel, b, f, s, other, s.start >= 0, inp)
+}
+
+/// [`side_left_at_crossing`] read at one end of the stretch: its start where `at_start`,
+/// else its end. `None` where that end is no crossing with `other`.
+///
+/// # Errors
+///
+/// Those of the curve and surface evaluations.
+fn side_left_at_end(
+    kernel: &Kernel,
+    b: &Brep,
+    f: FaceId,
+    s: &LoopStretch,
+    other: usize,
+    at_start: bool,
+    inp: &StretchInputs<'_>,
+) -> Result<Option<bool>> {
+    let node = if at_start { s.start } else { s.end };
+    if node < 0 {
         return Ok(None);
-    };
+    }
     // the edge use of `other` cut at the crossing, and its parameter there
     let mut across = None;
     for (gg, edge_cuts) in inp.cuts.iter().enumerate() {
@@ -1615,17 +1641,17 @@ impl OffsetExecutive {
                         contains_uv_point(kernel, b, l, None, uv, zone_tol)?.containment;
                     // (solidcraft#18301) a stretch within the face's tolerance of the other
                     // loop all along (the lens between two shallow crossings no wider than
-                    // the tolerance) lies on the side it leaves its crossing to
-                    if found != PointContainment::Inside
-                        && found != PointContainment::Outside
-                        && self.operation() == OffsetOperation::LocalOperation
-                    {
+                    // the tolerance) lies on the side it leaves its crossing to. (#32231) Of
+                    // any other offset (a shell of a small body, whose hole's wall runs into
+                    // the side by no more than the tolerance) both its ends must say so
+                    if found != PointContainment::Inside && found != PointContainment::Outside {
                         let side = side_left_at_crossing(
                             kernel,
                             b,
                             f,
                             stretch,
                             ll,
+                            self.operation() != OffsetOperation::LocalOperation,
                             &StretchInputs {
                                 edgeuses: &edgeuses,
                                 loop_of: &loop_of,
