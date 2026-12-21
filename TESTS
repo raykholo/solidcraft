@@ -1,0 +1,4 @@
+solidcraft-cli namespace_plugin_test_runs_with_install_snapshot
+solidcraft-engine namespace_expansion_over_128_installs_and_runs
+solidcraft-ui-egui effective_command_changes_across_manifest_forms
+craft-plugin namespace
