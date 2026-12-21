@@ -391,7 +391,7 @@ fn a_blend_of_an_input_its_caller_checked_builds_the_same_without_checking_it() 
     assert_eq!(taken, made, "the same result");
 }
 
-/// Diagnose the public command repro below the adapter's unsized NoRoom mapping.
+/// Diagnose the public command repro below the adapter's unsized `NoRoom` mapping.
 #[test]
 fn variable_fillet_over_a_nearby_hole_reports_its_construction_stage() {
     crate::session::set_fixes(crate::test_corpus::solidcraft_fixes::solidcraft_fix_names())
@@ -414,12 +414,7 @@ fn variable_fillet_over_a_nearby_hole_reports_its_construction_stage() {
         }
         let (edge, distance) = closest.unwrap();
         assert!(distance < 1e-8);
-        let law = FilletLaw::of_radii(
-            1,
-            &[0.0, 0.0, 0.5, 1.0, 1.0],
-            &[1.5, 3.0, 1.5],
-            false,
-        )?;
+        let law = FilletLaw::of_radii(1, &[0.0, 0.0, 0.5, 1.0, 1.0], &[1.5, 3.0, 1.5], false)?;
         let mut session = FilletSession::new(k, b)?;
         prepare(k, &mut session, &[edge], Section::Variable(1.5), vec![law])?;
         let corner = session.create_corners(k, None);

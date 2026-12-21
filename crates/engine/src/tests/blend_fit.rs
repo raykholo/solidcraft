@@ -1175,8 +1175,5 @@ fn variable_fillet_over_a_nearby_hole_is_trimmed_by_the_hole() {
     let after = volume(&mut s);
     // The convex round removes material. Its section lies inside a 3 x 3 square
     // along the 40 mm edge, so it cannot remove more than 360 cubic mm.
-    assert!(
-        after < before && after > before - 360.0,
-        "before {before}, after {after}"
-    );
+    assert!(after < before && after > before - 360.0, "before {before}, after {after}");
 }
