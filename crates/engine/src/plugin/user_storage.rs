@@ -39,7 +39,9 @@ fn invalid(reason: impl std::fmt::Display) -> HostError {
     HostError::InvalidInput { field: "user-storage".into(), reason: reason.to_string() }
 }
 fn path(settings: &Path, id: &str) -> Result<PathBuf> {
-    if !valid_id(id) || !settings.is_absolute() {
+    // In the browser build `/plugin-settings` is rooted but not "absolute": wasm32-unknown-unknown has
+    // no platform path rules, and its Path::is_absolute is always false.
+    if !valid_id(id) || !(settings.is_absolute() || cfg!(target_arch = "wasm32") && settings.has_root()) {
         return Err(invalid("invalid plugin id or settings directory"));
     }
     let folder = settings.join("plugin-user-data");

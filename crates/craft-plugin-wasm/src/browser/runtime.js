@@ -113,6 +113,9 @@ export function invoke(bytes, memory, fuel, callback, kind, entry, params, event
     throw error;
   }
 }
+// jco hands a WIT list of numbers over as a typed array (Uint32Array for list<u32>), which JSON writes
+// as an object; the host reads lists, so typed arrays go out as plain arrays and 64-bit integers as text.
+const plain = (_, value) => typeof value === 'bigint' ? value.toString() : ArrayBuffer.isView(value) && !(value instanceof DataView) ? Array.from(value, v => typeof v === 'bigint' ? v.toString() : v) : value;
 function invokeWithFuel(bytes, memory, fuelGlobal, callback, kind, entry, params, event) {
   const prepared = hit(bytes, memory);
   if (!prepared) throw new Error('component must be prepared asynchronously before execution');
@@ -120,7 +123,7 @@ function invokeWithFuel(bytes, memory, fuelGlobal, callback, kind, entry, params
   for (const name of prepared.imports) {
     const iface = name.split('/')[1].split('@')[0];
     imports[name] = new Proxy({}, { get: (_, method) => (...args) => {
-      const result = JSON.parse(callback(`${iface === 'commands' ? 'command' : (iface === 'ui-v2' || iface === 'ui-v3') ? 'ui' : iface}.${String(method).replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`, JSON.stringify(args, (_, value) => typeof value === 'bigint' ? value.toString() : value)));
+      const result = JSON.parse(callback(`${iface === 'commands' ? 'command' : (iface === 'ui-v2' || iface === 'ui-v3') ? 'ui' : iface}.${String(method).replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`, JSON.stringify(args, plain)));
       if (!result.ok) throw result.error;
       if (iface === "clock") return BigInt(result.value);
       if (iface === "control" && method === "usage") return Object.fromEntries(Object.entries(result.value).map(([key, value]) => [key, BigInt(value)]));
@@ -130,8 +133,8 @@ function invokeWithFuel(bytes, memory, fuelGlobal, callback, kind, entry, params
   const instance = prepared.instantiate(path => { const module = prepared.modules.get(path); if (!module) throw new Error('unknown core module'); return module; }, imports, (module, imports) => new WebAssembly.Instance(module, { ...imports, 'craft:fuel': { remaining: fuelGlobal } }));
   const iface = name => instance[`craft:plugin/${name}@0.2.0`] || instance[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())];
   const provider = iface('ui-provider-v3') || iface('ui-provider-v2') || iface('ui-provider');
-  if (kind === 'describe') return JSON.stringify(provider.describe());
-  if (provider) { const validated = JSON.parse(callback('$describe', JSON.stringify(provider.describe()))); if (!validated.ok) throw validated.error; }
+  if (kind === 'describe') return JSON.stringify(provider.describe(), plain);
+  if (provider) { const validated = JSON.parse(callback('$describe', JSON.stringify(provider.describe(), plain))); if (!validated.ok) throw validated.error; }
   if (event) (iface('ui-provider-v3') || iface('ui-provider-v2') || iface('ui-provider')).onEvent(JSON.parse(event, (_, value) => value && value.tag === 'integer' ? { ...value, val: BigInt(value.val) } : value));
   return iface('entry').execute(entry, params);
 }
