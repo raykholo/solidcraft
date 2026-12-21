@@ -18017,7 +18017,9 @@ fn an_extruded_rounded_square_with_a_chamfered_rim_keeps_mains_shell() {
     );
 }
 
-/// The rounded boxes of #32235, including the hundredth-scale cases. For a box
+/// The rounded boxes of #32235, including the hundredth-scale cases: each corner's ball patch
+/// is extended to the length its certified measure reads, not to another formula's, which
+/// points stored this far out part from it by more than the solve's stop. For a box
 /// rounded on every edge, write its volume as that of the core box dilated by r:
 /// xyz + 2r(xy + yz + zx) + pi r²(x + y + z) + 4pi r³/3.
 /// Subtracting the same core dilated by r - t gives the closed shell's volume.

@@ -34,7 +34,10 @@
 //! patch is the inverse stereographic image of a rational quadratic arc's sector (blend
 //! corner `ball_triangle_patch`), so its isos run their circles monotonically, and Natural
 //! carries on the same rational map. The extension parameter is solved for the distance
-//! (or the cap) by bisection on that closed form, met to `1e-12` of it.
+//! (or the cap) by bisection on that closed form, met to `1e-12` of it. In the local frame
+//! the certified length is another closed form (chord and radius, not the angle), and the
+//! two agree only as far as the stored points lie on their circle: the parameter found is
+//! settled on the certified one ([`settle`]), so the stop holds for the length reported.
 //!
 //! **Weights.** An extension whose weights are not all positive is refused
 //! ([`ExtendRefusal::WeightVanishes`]) naming the longest distance found whose weights are.
@@ -683,6 +686,20 @@ fn extend_side_local(
             }
         }
     };
+    // The probe and the certified measure are different closed forms, equal only on an exact
+    // circle. Far from the origin the stored points are a few ulps of the position off it,
+    // which can part the two by more than the bisection's stop, so the parameter is settled
+    // on the length the extension is accepted by.
+    let certified = |e: f64| -> Result<Probe> {
+        Ok(match made(e)? {
+            Some(g) => Probe::Value(measure(&g)?.length),
+            None => Probe::WeightVanishes,
+        })
+    };
+    let e = match goal {
+        Some(goal) => settle(&certified, goal, e, least)?,
+        None => e,
+    };
     let g = made(e)?.ok_or_else(|| {
         SolidError::surface(
             OP,
@@ -879,6 +896,55 @@ fn bisect(
         }
     }
     Ok(hi)
+}
+
+/// The parameter near `e` where `f` (increasing) is within the bisection's stop of `target`:
+/// `e` itself where it already is, else bisected between `e` and a neighbour on the other side
+/// of the target, found by steps that double from `f`'s own relative miss at `e`. `e` is the
+/// solution for another measure of the same length, so the neighbour is close; where none is
+/// found within a factor of two of `e`, `e` stands and the caller's check of the length
+/// ([`solved_length_met`]) refuses it. No ask is below `least`, which meets any shorter target.
+///
+/// # Errors
+///
+/// Those of `f` and of the bisection.
+fn settle(f: &dyn Fn(f64) -> Result<Probe>, target: f64, e: f64, least: f64) -> Result<f64> {
+    let Probe::Value(v) = f(e)? else {
+        return Ok(e);
+    };
+    let miss = (v - target).abs();
+    if miss <= MEET * target {
+        return Ok(e);
+    }
+    let short = v < target;
+    let mut step = e * (miss / target).max(f64::EPSILON);
+    for _ in 0..BRACKET_TRIES {
+        if step.is_nan() || step > 0.5 * e {
+            break;
+        }
+        let x = if short {
+            e + step
+        } else {
+            (e - step).max(least)
+        };
+        let Probe::Value(w) = f(x)? else {
+            break;
+        };
+        if (w - target).abs() <= MEET * target {
+            return Ok(x);
+        }
+        if short && w > target {
+            return bisect(f, target, e, x, least);
+        }
+        if !short && w < target {
+            return bisect(f, target, x, e, least);
+        }
+        if x <= least {
+            return Ok(least);
+        }
+        step *= 2.0;
+    }
+    Ok(e)
 }
 
 /// Whether the iso across `side` of `s` at the side's middle `middle` lies in a plane:
@@ -1107,6 +1173,27 @@ mod tests {
             let theta = farthest_from_pole(p, a, b);
             assert!((theta - (0.5 * PI + t)).abs() <= 1e-14, "{t}: {theta}");
         }
+    }
+
+    /// #32235: a parameter solved on one measure of the length is settled on another that
+    /// differs from it by more than the stop (the two arc formulas on a circle stored far from
+    /// the origin), from either side; one already met is kept as it is, a target below the
+    /// least step's length is met by that step, and a length that never reaches the target
+    /// leaves the parameter for the caller's check to refuse.
+    #[test]
+    fn a_solved_side_is_settled_on_the_length_it_is_accepted_by() {
+        let target = 3.0;
+        for off in [-1.8e-9, -5e-11, 5e-11, 1.8e-9] {
+            let f = |e: f64| Ok(Probe::Value(4.0 * e * (1.0 + off)));
+            let e = settle(&f, target, 0.75, 1e-8).unwrap();
+            let length = 4.0 * e * (1.0 + off);
+            assert!((length - target).abs() <= MEET * target, "{off}: {length}");
+        }
+        let exact = |e: f64| Ok(Probe::Value(4.0 * e));
+        assert_eq!(settle(&exact, target, 0.75, 1e-8).unwrap(), 0.75);
+        assert_eq!(settle(&exact, target, 0.8, 0.79).unwrap(), 0.79);
+        let stuck = |_: f64| Ok(Probe::Value(2.9));
+        assert_eq!(settle(&stuck, target, 0.75, 1e-8).unwrap(), 0.75);
     }
 
     /// Real defects are still caught: a pole on the third side's great circle, across from a
