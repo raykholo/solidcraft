@@ -505,6 +505,11 @@ fn point_end_knot(knots: &[f64], degree: usize) -> Option<&f64> {
     knots.iter().rev().nth(degree)
 }
 
+/// Temporary (#25994 diagnostic, not for merging): whether a knot's multiplicity bounds the
+/// continuity measured there.
+pub static DIAG_GUARANTEE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
 impl BSplineCurve {
     /// Prepays the header classification before reserving a native Point call.
     /// General Evaluate/Into calls retain their conservative derivative credit.
@@ -1221,7 +1226,9 @@ impl BSplineCurve {
                     2 => ContinuityType::C1C2,
                     _ => ContinuityType::C1C2C3,
                 };
-            let c = if (measured as i32) < (guaranteed as i32) {
+            let c = if DIAG_GUARANTEE.load(std::sync::atomic::Ordering::SeqCst)
+                && (measured as i32) < (guaranteed as i32)
+            {
                 guaranteed
             } else {
                 measured

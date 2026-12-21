@@ -73,6 +73,9 @@ const SHARE_PASSES: usize = 16;
 /// surface's control net refuses closer ones): knots of two sections closer than would put their
 /// control points this near share one knot.
 pub const MIN_CONTROL_GAP: f64 = 1e-6;
+/// Temporary (#25994 diagnostic, not for merging): the bits of a trial sharing distance; 0
+/// keeps the rule as it is.
+pub static DIAG_NEAR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// How far, in units of the last place of the curve's largest coordinate, a joint knot's removal
 /// may move the curve: rounding, as the compact fit spline's certificate allows
 /// (`curve::fit_projection`).
@@ -789,6 +792,12 @@ fn unify_column(chains: &[Chain]) -> Result<Vec<SectionCurve>> {
         ONE_DERIVATIVE.max(MIN_CONTROL_GAP * p as f64 / shortest)
     } else {
         ONE_DERIVATIVE
+    };
+    let trial = f64::from_bits(DIAG_NEAR.load(std::sync::atomic::Ordering::SeqCst));
+    let near = if trial > 0.0 {
+        trial.max(MIN_CONTROL_GAP * p as f64 / shortest)
+    } else {
+        near
     };
     // Every break with its chain and index, in order; runs of breaks of different sections within
     // `near` of the first of them share their mean. Merged means can come within `near` of the

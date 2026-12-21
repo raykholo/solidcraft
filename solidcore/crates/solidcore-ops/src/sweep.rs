@@ -2185,6 +2185,8 @@ pub fn match_loft_section_runs(
 /// An exact curve of a loft section (degree, clamped knots, homogeneous control points), a
 /// section as its pieces with which come from one drawn curve, and a run of a section as the
 /// skin takes it: the kernel's `sweep::loft_sections::runs`.
+pub use solidcore::nurbs::b_spline_curve::p1::DIAG_GUARANTEE;
+pub use solidcore::sweep::loft_sections::runs::DIAG_NEAR;
 pub use solidcore::sweep::loft_sections::runs::{
     RunSection as LoftRunSection, SectionCurve as LoftCurve, SectionRun as LoftRun,
 };

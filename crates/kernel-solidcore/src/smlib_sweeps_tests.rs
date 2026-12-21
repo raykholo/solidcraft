@@ -1793,3 +1793,60 @@ fn airfoil_loft_with_differing_fit_point_spacing() {
     assert_eq!(body.face_count(), 4);
     close(crate::measure(&body).unwrap().volume, 12000.0, 1e-6, "exact arch prism");
 }
+
+/// Temporary (#25994 diagnostic, not for merging): the issue's tapered airfoil sections under
+/// several knot-sharing distances, with each loft's faces, checks, volume and time. It always fails:
+/// the failure text is the report.
+#[test]
+fn diag_25994_knot_sharing() {
+    use solidcore_ops::sweep::{DIAG_GUARANTEE, DIAG_NEAR};
+    use std::sync::atomic::Ordering::SeqCst;
+    let section = |k: usize, count: usize, n: usize, extra: bool| -> (Plane, Region2) {
+        let along = k as f64 / (count - 1) as f64;
+        let (y, c) = (120.0 * along, 300.0 - 50.0 * along);
+        let mut xs: Vec<f64> = (0..n).map(|j| (1.0 - (PI * j as f64 / (n - 1) as f64).det_cos()) / 2.0).collect();
+        if extra {
+            xs.push(1.0 - 40.0 / c);
+            xs.sort_by(f64::total_cmp);
+        }
+        let te = 1.0 / c - 1.2 * (0.2969 - 0.1260 - 0.3516 + 0.2843 - 0.1036);
+        let thick = |x: f64| 0.6 * (0.2969 * x.sqrt() + x * (-0.1260 + x * (-0.3516 + x * (0.2843 - 0.1036 * x)))) + x * te / 2.0;
+        let camber = |x: f64| if x < 0.4 { 0.125 * (0.8 * x - x * x) } else { 0.02 / 0.36 * (0.2 + 0.8 * x - x * x) };
+        let round = |v: f64| (v * 1e4).round() / 1e4;
+        let at = |x: f64, s: f64| Vec2::new(round(0.3 * y + c * x), round(c * (camber(x) + s * thick(x))));
+        let mut pts: Vec<Vec2> = xs.iter().rev().map(|x| at(*x, 1.0)).collect();
+        pts.extend(xs.iter().skip(1).map(|x| at(*x, -1.0)));
+        let mut segs = crate::loft_rails_tests::fit_cubics(&pts, false);
+        segs.push(Seg2::Line { a: pts[pts.len() - 1], b: pts[0] });
+        (Plane { origin: Vec3::new(0.0, y, 0.0), x: Vec3::X, y: Vec3::Z }, region(Loop2 { segs }))
+    };
+    let mut report: Vec<String> = Vec::new();
+    // 0: the rule as it is.
+    for (near, bound) in [(0.0_f64, false), (0.0, true), (1.4e-9, false), (1.4e-9, true)] {
+        DIAG_NEAR.store(near.to_bits(), SeqCst);
+        DIAG_GUARANTEE.store(bound, SeqCst);
+        for (count, n, extra) in [(3, 20, true), (5, 20, true), (9, 20, true), (13, 80, true)] {
+            let sections: Vec<(Plane, Region2)> = (0..count).map(|k| section(k, count, n, extra)).collect();
+            let joins: Vec<bool> = sections
+                .iter()
+                .flat_map(|(_, r)| {
+                    let m = r.outer.segs.len();
+                    (0..m).map(move |i| i > 0 && i + 1 < m)
+                })
+                .collect();
+            let area = |k: usize| sections[k].1.outer.signed_area().abs();
+            let want = 20.0 * (area(0) + 4.0 * area(count / 2) + area(count - 1));
+            let start = std::time::Instant::now();
+            let made = crate::loft_regions_joined(&sections, &joins);
+            let took = start.elapsed();
+            let what = format!("DIAG near {near:e} bound {bound} {count}x{n} extra {extra} loft {took:?}");
+            match made {
+                Ok(b) => report.push(format!("{what}: faces {} failed checks {} volume {} simpson {want}", b.face_count(), b.validity().len(), volume(&b))),
+                Err(e) => report.push(format!("{what}: refused {e:?}")),
+            }
+        }
+    }
+    DIAG_NEAR.store(0, SeqCst);
+    DIAG_GUARANTEE.store(true, SeqCst);
+    panic!("DIAG report\n{}", report.join("\n"));
+}
