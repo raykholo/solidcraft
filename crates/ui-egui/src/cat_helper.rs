@@ -660,7 +660,12 @@ pub(crate) fn toast(app: &mut SolveApp, ui: &egui::Ui, free: egui::Rect) -> Opti
     };
     let labels: Vec<(&str, Action)> = actions.iter().map(|(label, kind, _)| (*label, *kind)).collect();
     let extras = Extras { close: Some("cat_helper:close"), ..Default::default() };
-    let shown = crate::viewport::paint_toast_ext(ui, free, text, Lead::Dot(false), &labels, extras)?;
+    let place = match crate::viewport::ToastPlace::current(ui.ctx()) {
+        crate::viewport::ToastPlace::Corner => ui_kit::toast::Place::Corner,
+        crate::viewport::ToastPlace::Centre => ui_kit::toast::Place::Centre,
+    };
+    let shown = ui_kit::toast::show(ui, free, place, text, Lead::Dot(false), &labels, extras)?;
+    note_toast(ui.ctx(), shown.rect);
     crate::scenario::publish_rect("cat_helper", shown.rect);
     crate::scenario::publish_rect("cat_helper:text", shown.rect);
     crate::scenario::publish_rect("cat_helper:toast", shown.rect);
