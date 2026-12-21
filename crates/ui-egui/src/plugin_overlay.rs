@@ -937,9 +937,7 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
         retire(app);
         return;
     }
-    if solidcraft_viewport_egui::window_device(&rs).lost.is_lost()
-        || crate::gpu::OVERLAY_DEVICE_FAILED.load(std::sync::atomic::Ordering::Acquire)
-    {
+    if solidcraft_viewport_egui::window_device(&rs).lost.is_lost() || crate::gpu::OVERLAY_DEVICE_FAILED.load(std::sync::atomic::Ordering::Acquire) {
         if !app.plugin_shaders.overlay.device_failed {
             log::warn!("cat overlay disabled for this session: device lost or out of memory");
         }
