@@ -290,3 +290,27 @@ panel also clears it. The plugin receives no screen coordinates and cannot click
 the control. For example, an open tutorial panel named `lesson` can point at the
 Browser with `point-at("lesson", some("browser"))`, then clear the marker with
 `point-at("lesson", none)`.
+
+### Undoing an entry's own step
+
+A panel button may call an edit entry that lists `plugin.undo_own` in
+`runtime.commands` and declares `undo-own@0.1` in its capabilities. The entry
+calls `plugin.undo_own` with `{}` through the existing command interface. No
+additional command group is needed. The reply is `{"requested": true}`; the
+host applies the request only after the entry succeeds. The entry must make no
+other design edits and may request only one undo per run.
+
+The host undoes only the newest step, and only if that step was made by an
+entry of the same plugin. A user edit or another plugin's step blocks it with
+a plain refusal. It never searches older history or accepts a caller-supplied
+plugin identity. Close an active sketch editor before requesting it. Ordinary
+Redo restores the step, including its ownership. Ownership is transient history
+state, so loading a design grants no ownership over earlier work.
+
+The capability appears alongside the plugin's other requested capabilities on
+installation. Older hosts refuse it through the existing unsupported-capability
+message; existing manifests do not need to change. No new WIT interface is needed.
+
+Own-step undo requests from background plugin runs are checked against the live
+session when the window accepts the result. A newer user step causes refusal; a
+successful request preserves redo and does not append another edit.

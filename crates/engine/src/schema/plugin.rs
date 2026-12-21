@@ -785,3 +785,8 @@ pub struct PointAtParams {
 pub struct PointAtResult {
     pub marked: bool,
 }
+
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct UndoOwnResult {
+    pub requested: bool,
+}

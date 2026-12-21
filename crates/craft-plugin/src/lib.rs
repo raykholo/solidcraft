@@ -239,6 +239,7 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
     ("timer", (0, 1)),
     ("ui", (0, 4)),
     ("ui-controls", (0, 1)),
+    ("undo-own", (0, 1)),
     ("user-storage", (0, 1)),
     ("view", (0, 1)),
 ];
