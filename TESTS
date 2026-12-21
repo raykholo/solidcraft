@@ -1,0 +1,5 @@
+craft-plugin panel_pictures
+solidcraft-ui-kit rich_controls
+solidcraft-ui-kit plugin_ui
+solidcraft-ui-egui plugin_menu
+solidcraft-ui-egui plugin_images
