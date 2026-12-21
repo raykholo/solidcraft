@@ -1971,6 +1971,19 @@ mod native {
         }
     }
     #[test]
+    fn namespace_expansion_over_128_installs_and_runs() {
+        let fixture = Fixture::new("call $box");
+        let value = command_namespace_manifest(json!(["solid.*", "sketch.*", "drawing.*"]));
+        std::fs::write(fixture.0.join("sample/plugin.json"), value.to_string()).unwrap();
+        let mut session = Session::default();
+        let folder = fixture.install(&mut session, json!({"command_groups":["app","doc","file","plugin"]}));
+        assert!(session.plugin_state.grants["sample"].commands.as_ref().unwrap().len() > 128);
+        let approval = session.execute("plugin.inspect", &json!({"path":folder})).unwrap()["approval"].clone();
+        session.execute("plugin.run", &json!({"path":folder,"approval":approval,"entry":"make","params":{}})).unwrap();
+        assert_eq!(session.model.state().bodies.len(), 1);
+    }
+
+    #[test]
     fn limit_messages_preserve_explicit_requests_and_omit_missing_requests() {
         let fixture = Fixture::new("(loop $forever br $forever)");
         let path = fixture.0.join("sample/plugin.json");
@@ -4512,6 +4525,7 @@ mod native {
                     "sample".into(),
                     Grants {
                         package_hash: Some(read_package(&f.path()).unwrap().approval),
+                        commands: None,
                         command_groups: BTreeSet::new(),
                         folders: s.plugin_state.file_grants.clone(),
                         fuel: None,
@@ -4574,6 +4588,7 @@ mod native {
                 "sample".into(),
                 Grants {
                     package_hash: Some(read_package(&f.path()).unwrap().approval),
+                    commands: None,
                     command_groups: BTreeSet::from(["file".into()]),
                     folders: vec![FileGrant { name: "outbox".into(), folder: outbox.clone(), read: true, write }],
                     fuel: None,
@@ -9939,4 +9954,82 @@ fn own_grants_reports_only_approved_names_and_refreshes_for_each_run() {
     assert_eq!(session.execute("plugin.own_grants", &json!({})).unwrap()["grants"], result);
     session.plugin_state.ui_caller = None;
     assert_eq!(session.execute("plugin.own_grants", &json!({})).unwrap()["grants"], Value::Null);
+}
+
+fn command_namespace_manifest(commands: Value) -> Value {
+    let mut value = manifest();
+    value["capabilities"] = json!(["commands@0.2", "command-namespaces@0.1"]);
+    value["runtime"]["commands"] = commands;
+    value["runtime"]["permissions"] = json!({"command_groups":["app","doc","file","plugin"]});
+    value
+}
+
+#[test]
+fn command_namespaces_install_more_than_200_commands_with_three_items() {
+    let value = command_namespace_manifest(json!(["drawing.*", "sketch.*", "solid.*"]));
+    let manifest = parse_manifest(&serde_json::to_vec(&value).unwrap(), "sample").unwrap();
+    let runtime = manifest.runtime.as_ref().unwrap();
+    assert_eq!(runtime.command_patterns.len(), 3);
+    assert!(runtime.commands.len() >= 200, "three namespaces cover {} commands", runtime.commands.len());
+    assert!(runtime.commands.iter().all(|id| !id.contains('*')));
+    for (pattern, commands) in &runtime.command_patterns {
+        assert!(!commands.is_empty());
+        assert!(commands.iter().all(|id| id.starts_with(pattern.strip_suffix('*').unwrap()) && runtime.commands.contains(id)));
+    }
+    let expanded = runtime.commands.clone();
+    let package = install::Unpacked { manifest, approval: "snapshot".into(), archive: "archive".into(), files: vec![] };
+    let mut session = Session::default();
+    package::store_grants(
+        &mut session,
+        &package,
+        Grants { command_groups: COMMAND_GROUPS.iter().map(|group| (*group).into()).collect(), ..Default::default() },
+    )
+    .unwrap();
+    let stored = &session.plugin_state.grants["sample"];
+    assert_eq!(stored.commands.as_ref(), Some(&expanded));
+    let saved = serde_json::to_value(stored).unwrap();
+    let reopened: Grants = serde_json::from_value(saved).unwrap();
+    assert_eq!(reopened.commands.as_ref(), Some(&expanded));
+    assert!(reopened.commands.unwrap().iter().all(|id| !id.contains('*')));
+}
+
+#[test]
+fn command_namespaces_refuse_empty_matches_and_require_command_groups() {
+    let value = command_namespace_manifest(json!(["no_such_namespace.*"]));
+    let error = parse_manifest(&serde_json::to_vec(&value).unwrap(), "sample").unwrap_err();
+    assert!(error.to_string().contains("no_such_namespace.*"), "{error}");
+    let mut value = command_namespace_manifest(json!(["file.*"]));
+    value["runtime"]["permissions"] = json!({"command_groups":[]});
+    let error = parse_manifest(&serde_json::to_vec(&value).unwrap(), "sample").unwrap_err();
+    assert!(error.to_string().contains("command_groups") && error.to_string().contains("file"), "{error}");
+}
+
+#[test]
+fn command_namespace_snapshot_refuses_new_commands_and_read_entry_edits() {
+    let value = command_namespace_manifest(json!(["solid.*"]));
+    let manifest = parse_manifest(&serde_json::to_vec(&value).unwrap(), "sample").unwrap();
+    let mut approved = manifest.runtime.unwrap().commands;
+    assert!(approved.remove("solid.box"));
+    let mut session = Session::default();
+    session.plugin_state.ui_caller = Some("sample".into());
+    session.plugin_state.grants.insert("sample".into(), Grants { commands: Some(approved), ..Default::default() });
+    let mut host = design_host(session);
+    assert!(matches!(host.run_command("solid.box", &json!({})), Err(HostError::PermissionDenied { .. })));
+    host.session.plugin_state.grants.get_mut("sample").unwrap().commands = Some(BTreeSet::from(["solid.box".into()]));
+    host.session.plugin_state.listener_design = Some(Some(host.session.design_token()));
+    assert!(
+        matches!(host.run_command("solid.box", &json!({})), Err(HostError::PermissionDenied { permission }) if permission.contains("read entry"))
+    );
+    host.session.plugin_state.listener_design = None;
+    host.session.plugin_state.grants.get_mut("sample").unwrap().commands = None;
+    let mut package = Package {
+        manifest: parse_manifest(&serde_json::to_vec(&value).unwrap(), "sample").unwrap(),
+        approval: "snapshot".into(),
+        component: vec![],
+        requested_limits: None,
+    };
+    host.session.plugin_state.grants.get_mut("sample").unwrap().package_hash = Some(package.approval.clone());
+    let error = apply_command_snapshot(&host.session, &mut package).unwrap_err();
+    assert!(matches!(error.host_error(), Some(HostError::PermissionDenied { permission }) if permission.contains("install approval")), "{error}");
+    assert!(host.session.doc.features.is_empty());
 }

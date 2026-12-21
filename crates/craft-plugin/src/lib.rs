@@ -220,6 +220,7 @@ fn exhausted(limit: &str, allowed: u64) -> String {
 /// a plugin names in its manifest's `capabilities` list. While a major version is 0, a minor
 /// version may break the one before it, so 0.x matches only the same minor.
 pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
+    ("command-namespaces", (0, 1)),
     ("commands", (0, 2)),
     ("deferred-folders", (0, 1)),
     ("design", (0, 1)),
@@ -1069,8 +1070,11 @@ pub struct RuntimeManifest {
     /// Opt-in notifications, under capability `design@0.1`. Missing for existing packages.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub listeners: Vec<Listener>,
-    /// Exact app command ids, intersected with the app catalog by the runtime.
+    /// Exact app command IDs or namespace patterns expanded by the app at install.
     pub commands: BTreeSet<String>,
+    /// Host-resolved pattern coverage for install review; never a package field.
+    #[serde(skip)]
+    pub command_patterns: BTreeMap<String, BTreeSet<String>>,
     #[serde(default)]
     pub limits: Limits,
     #[serde(default)]
@@ -1143,6 +1147,19 @@ impl RuntimeManifest {
         self.entries.iter().find(|e| e.claims(path))
     }
     pub fn validate(&self) -> Result<()> {
+        self.validate_commands(false)
+    }
+
+    /// Validate a host-resolved command set against the registered command catalogue.
+    pub fn validate_expanded_commands(&self, registered: &BTreeSet<String>) -> Result<()> {
+        self.validate_commands(true)?;
+        if self.commands.iter().any(|id| !valid_command_name(id) || !registered.contains(id)) {
+            return Err(invalid("runtime.commands", "requires registered exact command names"));
+        }
+        Ok(())
+    }
+
+    fn validate_commands(&self, expanded: bool) -> Result<()> {
         if !valid_id(self.module.strip_suffix(".wasm").unwrap_or("")) {
             return Err(invalid("runtime.module", "must be one lowercase .wasm file name"));
         }
@@ -1258,8 +1275,8 @@ impl RuntimeManifest {
                 ));
             }
         }
-        if self.commands.len() > 128 || self.commands.iter().any(|id| !valid_command_name(id)) {
-            return Err(invalid("runtime.commands", "requires at most 128 exact command names"));
+        if (!expanded && self.commands.len() > 128) || self.commands.iter().any(|id| !valid_command_request(id)) {
+            return Err(invalid("runtime.commands", "requires at most 128 exact command names or namespace patterns such as drawing.*"));
         }
         if let Some(ui) = &self.ui {
             if self.is_importer() {
@@ -1668,6 +1685,12 @@ pub fn valid_id(id: &str) -> bool {
 fn valid_command_name(id: &str) -> bool {
     (1..=128).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-'))
 }
+fn valid_command_request(id: &str) -> bool {
+    match id.strip_suffix(".*") {
+        Some(prefix) => id.len() <= 128 && prefix.split('.').all(|segment| !segment.is_empty() && valid_command_name(segment)),
+        None => valid_command_name(id),
+    }
+}
 fn plain(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
 }
@@ -1771,6 +1794,9 @@ pub fn parse_manifest_with_layouts(
             }
             check_capabilities(&requested, app)?;
         }
+        if value.get("runtime").and_then(|runtime| runtime.get("commands")).and_then(Value::as_array).is_some_and(|commands| commands.len() > 128) {
+            return Err(invalid("runtime.commands", "requires at most 128 command names or namespace patterns as written"));
+        }
     }
     // Shared field definitions are inlined first; a manifest without them keeps its exact
     // deserialization (and error positions).
@@ -1859,6 +1885,11 @@ pub fn parse_manifest_with_layouts(
             }
             swatches::validate_panel_image_paths(ui).map_err(|why| invalid("runtime.ui.images", why))?;
         }
+    }
+    if manifest.runtime.as_ref().is_some_and(|runtime| runtime.commands.iter().any(|id| id.ends_with(".*")))
+        && !manifest.capabilities.iter().any(|capability| capability.split('@').next() == Some("command-namespaces"))
+    {
+        return Err(invalid("runtime.commands", "namespace patterns require capability command-namespaces@0.1"));
     }
     if manifest
         .runtime

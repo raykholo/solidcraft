@@ -181,6 +181,7 @@ pub(crate) fn described(app: &mut SolveApp, path: String, plugin: Value) {
         .and_then(|id| app.session.plugin_state.grants.get(id));
     let grants = solidcraft_engine::plugin::Grants {
         package_hash: None,
+        commands: (!command_pattern_rows(&plugin).is_empty()).then(|| list(plugin.get("commands")).into_iter().collect()),
         command_groups: list(permissions.and_then(|p| p.get("command_groups"))).into_iter().collect(),
         folders: permissions
             .and_then(|p| p.get("files"))
@@ -257,6 +258,45 @@ fn list(value: Option<&Value>) -> Vec<String> {
     value.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default()
 }
 
+/// Pattern rows keep their reviewed command list, including overlapping namespaces.
+fn command_pattern_rows(plugin: &Value) -> Vec<(String, Vec<String>)> {
+    plugin
+        .get("command_patterns")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(pattern, commands)| (pattern.clone(), list(Some(commands))))
+        .collect()
+}
+
+fn command_pattern_label(pattern: &str, commands: &[String]) -> String {
+    tr!("plugin_install.command_pattern", pattern = pattern, count = &commands.len().to_string())
+}
+
+fn show_command_patterns(ui: &mut egui::Ui, plugin: &Value) {
+    for (pattern, commands) in command_pattern_rows(plugin) {
+        ui.push_id(("command_pattern", text(plugin, "approval"), &pattern), |ui| {
+            let id = ui.make_persistent_id("expanded");
+            let mut open = ui.ctx().data_mut(|data| data.get_temp::<bool>(id).unwrap_or(false));
+            let label = command_pattern_label(&pattern, &commands);
+            ui.horizontal(|ui| {
+                let t = solidcraft_theme::Tokens::get();
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(t.control_height, t.control_height), egui::Sense::hover());
+                if ui_kit::disclosure_button_at(ui, rect, open, &label).clicked() {
+                    open = !open;
+                }
+                ui_kit::text(ui, &label, ui_kit::Text::Hint("plugin_command_pattern"));
+            });
+            ui.ctx().data_mut(|data| data.insert_temp(id, open));
+            if open {
+                for command in commands {
+                    ui_kit::text(ui, &command, ui_kit::Text::Hint("plugin_pattern_command"));
+                }
+            }
+        });
+    }
+}
+
 /// What the plugin asks for, one line each, in plain words.
 pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
     let permissions = plugin.get("permissions");
@@ -317,7 +357,8 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
             lines.push(tr!("prefs.plugin_design_listener", entry = entry));
         }
     }
-    let commands = list(plugin.get("commands")).len();
+    let covered: std::collections::BTreeSet<String> = command_pattern_rows(plugin).into_iter().flat_map(|(_, ids)| ids).collect();
+    let commands = list(plugin.get("commands")).into_iter().filter(|id| !covered.contains(id)).count();
     match commands {
         0 => {}
         1 => lines.push(tr!("plugin_install.command_one").to_string()),
@@ -344,6 +385,9 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
     }
     if list(plugin.get("capabilities")).iter().any(|capability| capability == "ui-controls@0.1") {
         lines.push(tr!("plugin_install.controls_capability").to_string());
+    }
+    if list(plugin.get("capabilities")).iter().any(|capability| capability == "command-namespaces@0.1") {
+        lines.push("command-namespaces@0.1".to_string());
     }
     // Review every declaration, including capabilities a newer host might grant.
     let granted = list(plugin.get("granted_capabilities"));
@@ -378,6 +422,12 @@ fn replacement_comparison(plugin: &Value) -> Option<String> {
 }
 
 /// Compare named requests with the stored approval, not the selected host paths.
+fn effective_grants(grants: &solidcraft_engine::plugin::Grants, commands: Vec<String>) -> solidcraft_engine::plugin::Grants {
+    let mut effective = grants.clone();
+    effective.commands = Some(grants.commands.clone().unwrap_or_else(|| commands.into_iter().collect()));
+    effective
+}
+
 fn permission_changes(old: &solidcraft_engine::plugin::Grants, new: &solidcraft_engine::plugin::Grants) -> (Vec<String>, Vec<String>) {
     use std::collections::BTreeMap;
     fn entries(grants: &solidcraft_engine::plugin::Grants) -> BTreeMap<(u8, String), String> {
@@ -409,6 +459,9 @@ fn permission_changes(old: &solidcraft_engine::plugin::Grants, new: &solidcraft_
         if let Some(memory) = grants.memory_mib {
             entries.insert((5, memory.to_string()), tr!("plugin_install.comparison_memory", value = &memory.to_string()));
         }
+        for command in grants.commands.iter().flatten() {
+            entries.insert((6, command.clone()), command.clone());
+        }
         entries
     }
     let old = entries(old);
@@ -427,11 +480,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let (name, version, summary) = (text(plugin, "name"), text(plugin, "version"), text(plugin, "description"));
     let replaces = plugin.get("replaces").and_then(Value::as_str).map(str::to_string);
     let lines = permission_lines(plugin);
-    let changes = replaces
-        .as_ref()
-        .and_then(|_| plugin.get("id").and_then(Value::as_str))
-        .and_then(|id| app.session.plugin_state.grants.get(id))
-        .map(|old| permission_changes(old, &ask.grants));
+    let changes =
+        replaces.as_ref().and_then(|_| plugin.get("id").and_then(Value::as_str)).and_then(|id| app.session.plugin_state.grants.get(id)).map(|old| {
+            permission_changes(
+                &effective_grants(old, list(plugin.get("previous_commands"))),
+                &effective_grants(&ask.grants, list(plugin.get("commands"))),
+            )
+        });
     let title = (if ask.update { tr!("plugin_update.title") } else { tr!("plugin_install.title") }).to_string();
     let install = if ask.update { tr!("plugin_update.update") } else { solidcraft_ui_text::tr_by_id(install_action(plugin)) }.to_string();
     let cancel = tr!("plugin_install.cancel").to_string();
@@ -476,12 +531,13 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     ui_kit::text(ui, &summary, ui_kit::Text::Report("plugin_install_summary", false));
                 }
                 ui_kit::text(ui, tr!("plugin_install.asks"), ui_kit::Text::Report("plugin_install_asks", false));
-                if lines.is_empty() && ask.grants.memory_mib.is_none() && ask.grants.fuel.is_none() {
+                if lines.is_empty() && command_pattern_rows(plugin).is_empty() && ask.grants.memory_mib.is_none() && ask.grants.fuel.is_none() {
                     ui_kit::text(ui, tr!("plugin_install.asks_nothing"), ui_kit::Text::Hint("plugin_install_nothing"));
                 }
                 for (i, line) in lines.iter().enumerate() {
                     ui.push_id(i, |ui| ui_kit::text(ui, &std::format!("• {line}"), ui_kit::Text::Hint("plugin_install_permission")));
                 }
+                show_command_patterns(ui, plugin);
                 if let Some(fuel) = ask.grants.fuel {
                     let line = tr!("plugin_install.fuel", fuel = &fuel.to_string(), limit = &app.preferences.plugin_max_fuel.to_string());
                     ui_kit::text(ui, &std::format!("• {line}"), ui_kit::Text::Hint("plugin_install_fuel"));
@@ -763,6 +819,29 @@ mod tests {
         }
         assert!(h.app.plugin_install.ask.is_none() && !crate::plugins::busy(&h.app));
         assert!(h.app.session.plugin_state.packages.is_empty());
+    }
+
+    #[test]
+    fn plugin_install_update_shows_command_expansion_changes() {
+        use solidcraft_engine::plugin::Grants;
+        let old = Grants { commands: Some(["drawing.create".into(), "drawing.old".into()].into()), ..Default::default() };
+        let new = Grants { commands: Some(["drawing.create".into(), "drawing.new".into()].into()), ..Default::default() };
+        assert_eq!(permission_changes(&old, &new), (vec!["drawing.new".into()], vec!["drawing.old".into()]));
+    }
+
+    #[test]
+    fn plugin_install_review_lists_each_pattern_and_covered_commands() {
+        crate::i18n::install();
+        let plugin = json!({"commands":["drawing.create", "drawing.view.add", "solid.box"],
+            "command_patterns":{"drawing.*":["drawing.create", "drawing.view.add"], "drawing.view.*":["drawing.view.add"]}});
+        let rows = command_pattern_rows(&plugin);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], ("drawing.*".into(), vec!["drawing.create".into(), "drawing.view.add".into()]));
+        assert_eq!(rows[1], ("drawing.view.*".into(), vec!["drawing.view.add".into()]));
+        assert_eq!(command_pattern_label(&rows[0].0, &rows[0].1), "drawing.* - 2 commands");
+        assert_eq!(permission_lines(&plugin), permission_lines(&json!({"commands":["solid.box"]})));
+        let only_patterns = json!({"commands":["drawing.create"], "command_patterns":{"drawing.*":["drawing.create"]}});
+        assert!(permission_lines(&only_patterns).is_empty());
     }
 
     #[test]
@@ -1259,4 +1338,16 @@ fn permission_comparison_checks_exact_access_and_ignores_paths() {
     assert!(added.iter().any(|line| line.contains("data") && line.contains("write")));
     assert!(removed[0].contains("data") && removed[0].contains("read"));
     assert!(added.iter().chain(&removed).all(|line| !line.contains("/private/")));
+}
+
+#[test]
+fn effective_command_changes_across_manifest_forms() {
+    use solidcraft_engine::plugin::Grants;
+    let exact = Grants::default();
+    let namespace = Grants { commands: Some(["solid.box".into()].into()), ..Default::default() };
+    let commands = vec!["solid.box".into()];
+    assert_eq!(permission_changes(&effective_grants(&namespace, vec![]), &effective_grants(&exact, commands.clone())), (vec![], vec![]));
+    assert_eq!(permission_changes(&effective_grants(&exact, commands.clone()), &effective_grants(&exact, commands.clone())), (vec![], vec![]));
+    let broader = Grants { commands: Some(["solid.box".into(), "solid.sphere".into()].into()), ..Default::default() };
+    assert_eq!(permission_changes(&effective_grants(&exact, commands), &effective_grants(&broader, vec![])), (vec!["solid.sphere".into()], vec![]));
 }
