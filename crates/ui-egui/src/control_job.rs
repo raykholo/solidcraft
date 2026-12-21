@@ -838,10 +838,10 @@ pub(crate) fn spawn<T: Send + 'static>(
 /// Browser guest execution remains synchronous after asynchronous installation preparation.
 /// Keep the ordinary result channel so transaction adoption follows the desktop path.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn spawn<T: Send + 'static>(
+pub(crate) fn spawn<T: 'static>(
     scope: Option<solidcraft_engine::io::vfs::PathScope>,
     progress: Arc<Progress>,
-    f: impl FnOnce() -> T + Send + 'static,
+    f: impl FnOnce() -> T + 'static,
 ) -> Option<Receiver<T>> {
     let (send, done) = std::sync::mpsc::channel();
     let result = solidcraft_engine::io::vfs::scoped(scope, || solidcraft_engine::doc::progress::watch(progress, f));

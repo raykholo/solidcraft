@@ -792,7 +792,7 @@ fn own_grants(manifest: &Manifest, grants: &Grants) -> Value {
 }
 
 /// Bind observations to the callee, independently of the host's execution authority.
-#[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
 fn initialise_grant_view(scratch: &mut Session, session: &Session, manifest: &Manifest) {
     let grants = session.plugin_state.grants.get(&manifest.id).cloned().unwrap_or_default();
     scratch.plugin_state.ui_caller = Some(manifest.id.clone());
@@ -995,7 +995,7 @@ pub fn run_workspace_hook(
     let requested_limits = package.requested_limits.clone();
     let result = (|| {
         let mut scratch = session.scratch();
-        #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(all(feature = "plugins", any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "wasm32")))]
         initialise_grant_view(&mut scratch, session, &package.manifest);
         scratch.plugin_state.refresh_stored();
         if scratch.disabled_plugins.contains(&package.manifest.id) {
