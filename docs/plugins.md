@@ -2345,3 +2345,17 @@ For example: `[{"name":"Gears","url":"maker/gears"}]`. This example is a format
 illustration, not a recommendation. The list is limited to 16 KiB; malformed entries,
 unknown fields, and duplicate repositories at the same tag cause the whole list to
 be refused. Opening Preferences never fetches the list or its packages.
+
+### Reading your own grants
+
+A command or JSON-panel plugin may declare the read-only `plugin.own_grants`
+command. It needs no command group and accepts `{}` only. Its `grants` result
+contains `clock`, approved `command_groups`, `folders` (only `name`, `read`, and
+`write`), and supported requested `capabilities`, including optional capabilities.
+It never returns folder paths or another plugin's approvals. Outside a plugin run,
+`grants` is null. Each run reads the current approvals, including folders approved
+since installation.
+
+Wasm plugins declaring `host@0.1` may import `craft:host/grants@0.1.0` and call
+`get` for the same JSON object. Hosts without that interface refuse the import;
+existing plugins need no changes. The install review already lists `host@0.1`.

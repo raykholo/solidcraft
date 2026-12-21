@@ -3770,3 +3770,34 @@ fn flat_controls_reject_invalid_graphs_and_hostile_props() {
     assert!(ui_v3::control_tree(ControlTree { root: 0, nodes: chain(16) }).is_ok());
     reject(0, chain(17));
 }
+
+#[test]
+fn own_grants_import_is_linked_only_with_host_capability() {
+    let source = include_str!("../fixture.wat");
+    let query = r#"
+  (import "craft:host/grants@0.1.0" (instance $grants-query
+    (export "get" (func (result string)))))
+  (alias export $grants-query "get" (func $get-grants))
+  (core func $get-grants-lowered (canon lower (func $get-grants)
+    (memory $memory) (realloc __REALLOC__) string-encoding=utf8))
+  (core module $grant-probe
+    (import "query" "get" (func $get (param i32)))
+    (func $check i32.const 128 call $get)
+    (start $check))
+  (core instance $grant-imports (export "get" (func $get-grants-lowered)))
+  (core instance $grant-probe (instantiate $grant-probe
+    (with "query" (instance $grant-imports))))
+"#;
+    let (package, version) = API.split_once('@').unwrap();
+    let source = source.replace("__PACKAGE__", package).replace("__VERSION__", version);
+    let realloc = if source.contains("(core func $cabi_realloc") { "$cabi_realloc" } else { "$realloc" };
+    let end = source.rfind(')').unwrap();
+    let bytes = wat::parse_str(format!("{}{}\n)", &source[..end], query.replace("__REALLOC__", realloc))).unwrap();
+    let mut manifest = manifest();
+    assert!(crate::check_component(&manifest, &bytes).is_err());
+    manifest.capabilities.push("host@0.1".into());
+    crate::check_component(&manifest, &bytes).unwrap();
+    // Existing hosts can refuse this additive query without exposing any ambient authority.
+    let (_, result) = crate::run(App::default(), &manifest, &bytes, "make", &json!({}));
+    assert!(result.is_err());
+}

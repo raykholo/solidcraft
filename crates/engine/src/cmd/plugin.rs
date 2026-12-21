@@ -13,6 +13,8 @@ use crate::{
 };
 use serde_json::Value;
 
+use crate::schema::plugin::{OwnGrantsParams, OwnGrantsResult};
+
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("plugin.undo_own", "Undo Own Plugin Step", checked!("plugin.undo_own", undo_own)).icon("undo").noundo().doc_only()
         .contract(&TypedContract::<PreviewParams>::new()).output(output_schema_for::<crate::schema::plugin::UndoOwnResult>)
@@ -44,6 +46,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new("plugin.list", "List Plugins", checked!("plugin.list", list)).icon("inspect").noundo().doc_only()
         .contract(&TypedContract::<ListParams>::new()).output(output_schema_for::<ListResult>)
         .params("List inspected and installed plugin manifests, namespaced entries, declared effects and input schemas; no plugin code runs"),
+    CommandSpec::new("plugin.own_grants", "Plugin Own Grants", checked!("plugin.own_grants", own_grants)).icon("inspect").noundo().read_only()
+        .contract(&TypedContract::<OwnGrantsParams>::new()).output(output_schema_for::<OwnGrantsResult>)
+        .params("No parameters. Read the calling plugin's grants, with folder names only; null outside a plugin run. Needs no command group"),
     CommandSpec::new("plugin.precompile", "Precompile Plugin", checked!("plugin.precompile", precompile)).icon("import").noundo().doc_only()
         .contract(&TypedContract::<crate::schema::plugin::PrecompileParams>::new()).output(output_schema_for::<crate::schema::plugin::PrecompileResult>)
         .params("plugin: name or id of an installed plugin; synchronously compile into the plugin cache without executing guest code"),
@@ -636,4 +641,10 @@ fn undo_own(s: &mut Session, p: &Value) -> Result<Value> {
     }
     s.plugin_state.undo_requested = true;
     Ok(serde_json::json!({"requested": true}))
+}
+
+fn own_grants(s: &mut Session, p: &Value) -> Result<Value> {
+    let _: OwnGrantsParams = serde_json::from_value(p.clone()).map_err(|e| bad("plugin.own_grants", e.to_string()))?;
+    serde_json::to_value(OwnGrantsResult { grants: s.plugin_state.ui_caller.as_ref().and(s.plugin_state.user.own_grants.clone()) })
+        .map_err(|e| bad("plugin.own_grants", e.to_string()))
 }
