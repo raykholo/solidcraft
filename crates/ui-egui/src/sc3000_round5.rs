@@ -189,7 +189,7 @@ pub fn watermark(ui: &egui::Ui, rect: egui::Rect) {
     let painter = ui.painter().with_clip_rect(rect);
     let color = ui.visuals().text_color().gamma_multiply(0.35);
     let pos = rect.right_bottom() - egui::vec2(16.0, 80.0);
-    let font = egui::FontId::proportional(12.0);
+    let font = egui::FontId::proportional(solidcraft_theme::Tokens::get().font_sc3000_watermark);
     let a = painter.text(pos, egui::Align2::RIGHT_BOTTOM, text("watermark_note"), font.clone(), color);
     let b = painter.text(pos - egui::vec2(0.0, 18.0), egui::Align2::RIGHT_BOTTOM, text("watermark"), font, color);
     crate::scenario::publish_target("sc3000_watermark", a.union(b));

@@ -1131,6 +1131,14 @@ pub struct Tokens {
     pub radius_md: u8,
     pub radius_lg: u8,
     pub radius_xl: u8,
+    /// Cloud helper illustration fill.
+    pub sc3000_helper_body: Color32,
+    /// Cloud helper illustration ink.
+    pub sc3000_helper_ink: Color32,
+    /// Small PRO mark on appearance swatches.
+    pub font_sc3000_pro: f32,
+    /// Parody watermark text.
+    pub font_sc3000_watermark: f32,
     pub font_badge: f32,
     pub font_micro: f32,
     pub font_panel: f32,

@@ -123,7 +123,7 @@ pub fn account_rows(credits: &mut Credits, ui: &mut egui::Ui) {
 pub fn badge(ui: &egui::Ui, rect: egui::Rect) {
     let t = solidcraft_theme::Tokens::get();
     let galley =
-        ui.painter().layout_no_wrap(crate::tr!("sc3000.credits.pro").to_string(), egui::FontId::proportional(t.font_small * 0.8), t.on_accent);
+        ui.painter().layout_no_wrap(crate::tr!("sc3000.credits.pro").to_string(), egui::FontId::proportional(t.font_sc3000_pro), t.on_accent);
     let size = galley.size() + egui::vec2(t.space_4, t.space_2);
     let tag = egui::Rect::from_min_size(egui::pos2(rect.right() - size.x, rect.top()), size);
     ui.painter().rect_filled(tag, t.space_2, t.accent);

@@ -20,7 +20,7 @@ fn app_with_server(status: Option<u16>) -> (SolveApp, Requests) {
     let requests: Requests = Arc::default();
     let seen = requests.clone();
     let http: crate::tickets::Http = Arc::new(move |r: HttpRequest, done: std::sync::mpsc::Sender<crate::tickets::Reply>| {
-        seen.lock().unwrap().push(r);
+        seen.lock().expect("report requests lock").push(r);
         let _ = done.send(status.map(|status| (status, Vec::new())).ok_or_else(|| "network unreachable".to_string()));
     });
     let services = crate::Services { usage_http: Some(http), ..Default::default() };
@@ -41,7 +41,7 @@ fn plain_app() -> SolveApp {
 
 /// An operation: a command that changes the design (an undo step).
 fn make_box(app: &mut SolveApp) {
-    app.session.execute("solid.box", &json!({"length": 2, "width": 2, "height": 2})).unwrap();
+    app.session.execute("solid.box", &json!({"length": 2, "width": 2, "height": 2})).expect("create usage test box");
 }
 
 /// A day of counting: a tick turns counting on, an operation runs, a tick takes it in.
@@ -201,7 +201,7 @@ fn several_days_kept_offline_are_sent_one_after_another() {
     let (_, server) = app_with_server(Some(200));
     let seen = server.clone();
     app.services.usage_http = Some(Arc::new(move |r: HttpRequest, done: std::sync::mpsc::Sender<crate::tickets::Reply>| {
-        seen.lock().unwrap().push(r);
+        seen.lock().expect("report requests lock").push(r);
         let _ = done.send(Ok((200, Vec::new())));
     }));
     for frame in 0..10 {

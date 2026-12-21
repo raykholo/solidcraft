@@ -310,8 +310,8 @@ fn updates(updates: &mut Updates, ctx: &egui::Context) {
 /// Cumulo: a small grey cloud with two eyes and a smile.
 fn paint_cumulo(painter: &egui::Painter, rect: egui::Rect) {
     let t = solidcraft_theme::Tokens::get();
-    let body = egui::Color32::from_gray(222);
-    let ink = egui::Color32::from_gray(60);
+    let body = t.sc3000_helper_body;
+    let ink = t.sc3000_helper_ink;
     let c = rect.center();
     let r = rect.height() * 0.22;
     for (dx, dy, k) in [(-1.3, 0.35, 1.0), (1.3, 0.35, 1.0), (-0.45, -0.25, 1.35), (0.6, -0.05, 1.2)] {
