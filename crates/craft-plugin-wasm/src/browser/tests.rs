@@ -18,8 +18,12 @@ struct Host {
     catalog: Option<Vec<CommandSchema>>,
     panel_visible: bool,
     panel_controls: Option<craft_plugin::ui::ControlsSpec>,
+    own_grants: Option<Value>,
 }
 impl PluginHost for Host {
+    fn own_grants(&mut self) -> Result<Value> {
+        self.own_grants.clone().ok_or_else(|| HostError::PermissionDenied { permission: "grant query requires a running plugin".into() })
+    }
     fn ui_set_controls(&mut self, _: &str, tree: &craft_plugin::ui::ControlsSpec, _: &craft_plugin::RuntimeManifest) -> Result<()> {
         self.panel_controls = Some(tree.clone());
         Ok(())
@@ -361,6 +365,10 @@ async fn own_grants_import_is_linked_only_with_host_capability() {
     // Existing hosts can refuse this additive query without exposing any ambient authority.
     let (_, result) = crate::run(Host::default(), &manifest, &bytes, "make", &json!({}));
     assert!(result.is_err());
+    let host = Host { own_grants: Some(json!({"clock":false,"command_groups":[],"folders":[],"capabilities":["host@0.1"]})), ..Host::default() };
+    let (host, result) = crate::run(host, &manifest, &bytes, "make", &json!({}));
+    result.unwrap();
+    assert_eq!((host.value, host.commits), (2, 1));
 }
 
 #[wasm_bindgen_test]
