@@ -2977,7 +2977,7 @@ mod tests {
     #[test]
     fn choosing_a_theme_leaves_plugin_effects_on() {
         let mut h = appearance(true, |p| {
-            // SolidCat starts on the system theme, where a card sets the day or night theme instead.
+            // SolidCat starts on the system theme. There a card sets only the day or night theme.
             p.theme = "dark".into();
             p.panel_shader = "test-glass/frost".into();
             p.background_shader = "test-glass/sky".into();
