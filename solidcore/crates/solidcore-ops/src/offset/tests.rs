@@ -10420,6 +10420,9 @@ mod drafts {
     /// the existing plane cutter's contact topology without bypassing offset checks.
     #[test]
     fn drafted_side_touching_bore_at_top_point_plane_section_construction() {
+        use solidcore::topology::edgeuse::p1::faceuse_loopuses;
+        use solidcore::topology::face::p2::outer_faceuse;
+
         all_fixes();
         let mut failures = Vec::new();
         for scale in [0.01_f64, 1.0, 1000.0] {
@@ -10439,14 +10442,26 @@ mod drafts {
                 };
                 let (back, front) = crate::split::split_body(&bored, &tool)?
                     .expect("the draft plane cuts a nonempty wedge");
+                // A point-contact face has one boundary through the common vertex,
+                // not separate outer and hole loops touching in their interiors
+                // (validity-and-tolerances.md). Volume alone cannot prove this.
+                let back_order = order(&back);
+                let top = face(&back, &back_order, |bx| {
+                    (bx.min().z - 25.0 * scale).abs() < 1e-9 * scale
+                        && (bx.max().z - 25.0 * scale).abs() < 1e-9 * scale
+                });
+                {
+                    let brep = back.lock();
+                    let fu = outer_faceuse(&brep, back_order.faces[top])?
+                        .expect("the cut top has an outward face use");
+                    let loops = faceuse_loopuses(&brep, fu, false, None)?;
+                    assert_eq!(loops.len(), 1, "point-contact top at scale {scale}");
+                }
                 // Wedge = 5*40*25/2 = 2500; remainder = 60000 - 625*pi - 2500.
                 for (body, unscaled) in [(back, 57_500.0 - 625.0 * PI), (front, 2_500.0)] {
                     let want = unscaled * scale * scale * scale;
                     let got = volume(&body);
-                    assert!(
-                        (got - want).abs() < want * 1e-9,
-                        "{scale}: {got} vs {want}"
-                    );
+                    assert!((got - want).abs() < want * 1e-9, "{scale}: {got} vs {want}");
                     assert!(body.is_manifold_solid()?);
                     let report = body.check(crate::CheckLevel::All)?;
                     assert_eq!(report.failures, 0, "{}", report.text);
