@@ -9660,3 +9660,40 @@ fn workspace_controls_updates_collect_and_adopt_with_data_under_approval() {
     collect_controls_updates(Some(&after), &after, &mut unchanged);
     assert!(unchanged.is_empty());
 }
+
+#[test]
+fn plugin_point_at_is_transactional_and_panel_scoped() {
+    let mut host = panel_host();
+    host.session.plugin_state.panels.get_mut("sample").unwrap().point_at_granted = true;
+    assert!(host.ui_point_at("jobs", Some("browser")).is_err());
+    host.begin_transaction().unwrap();
+    host.ui_point_at("jobs", Some("browser")).unwrap();
+    assert!(host.ui_point_at("jobs", Some("unknown-control")).is_err());
+    assert!(host.ui_point_at("other-panel", Some("browser")).is_err());
+    host.commit_transaction().unwrap();
+    assert_eq!(host.session.plugin_point_at_targets(), vec![("sample".into(), "jobs".into(), "browser".into())]);
+    host.begin_transaction().unwrap();
+    host.ui_point_at("jobs", Some("timeline-marker")).unwrap();
+    host.rollback_transaction().unwrap();
+    assert_eq!(host.session.plugin_point_at_targets()[0].2, "browser");
+    host.begin_transaction().unwrap();
+    host.ui_point_at("jobs", None).unwrap();
+    host.commit_transaction().unwrap();
+    assert!(host.session.plugin_point_at_targets().is_empty());
+    host.begin_transaction().unwrap();
+    host.ui_point_at("jobs", Some("timeline-marker")).unwrap();
+    host.ui_show_panel("jobs", false).unwrap();
+    host.commit_transaction().unwrap();
+    assert!(host.session.plugin_point_at_targets().is_empty());
+}
+
+#[test]
+fn plugin_point_at_command_marks_clears_and_refuses_unknown_targets() {
+    let mut session = panel_host().session;
+    session.plugin_state.panels.get_mut("sample").unwrap().point_at_granted = true;
+    session.execute("ui.point_at", &json!({"plugin":"sample","panel":"jobs","target":"browser"})).unwrap();
+    assert_eq!(session.plugin_point_at_targets().len(), 1);
+    assert!(session.execute("ui.point_at", &json!({"plugin":"sample","panel":"jobs","target":"missing-control"})).is_err());
+    session.execute("ui.point_at", &json!({"plugin":"sample","panel":"jobs","target":null})).unwrap();
+    assert!(session.plugin_point_at_targets().is_empty());
+}

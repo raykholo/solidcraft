@@ -269,3 +269,24 @@ View changes settle for 100 ms before delivery. Only open panels or workspaces
 receive these events. One worker runs at a time, with changes during that call
 folded into one pending notification. A listener failure stays in its own diagnostics
 and never cancels camera navigation. Existing design listeners keep their subscriptions.
+
+## Pointing at host controls
+
+A guided panel can request the optional `point-at@0.1` capability. The host lists
+this capability on the install confirmation, and an older host refuses a required
+capability with its usual unsupported-capability error. Existing UI capabilities
+and panel layouts are unchanged.
+
+Import `craft:host/guidance@0.1.0` and call `point-at(panel, some(target))`.
+The panel must belong to the calling plugin. A target is a registered host command
+ID (for its ribbon button or menu item), `browser`, or `timeline-marker`.
+An unknown target returns an error without drawing a marker. The host draws its
+own theme accent outline when the control is visible; it never opens a menu or
+switches a ribbon tab to reveal the target.
+
+Each plugin has at most one marker. Another successful request replaces it;
+`point-at(panel, none)` clears it. Acting on the control or closing the owning
+panel also clears it. The plugin receives no screen coordinates and cannot click
+the control. For example, an open tutorial panel named `lesson` can point at the
+Browser with `point-at("lesson", some("browser"))`, then clear the marker with
+`point-at("lesson", none)`.
