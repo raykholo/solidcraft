@@ -9828,3 +9828,33 @@ fn a_rib_reads_its_chain_however_its_curves_were_drawn_and_listed() {
         assert!((v - 1760.).abs() < 1e-3, "{curves:?}: {v}");
     }
 }
+
+#[test]
+fn probe_30407_back_offsets() {
+    for drum in [10., 20., 40.] {
+        for boss in [1., 2.4, 5.] {
+            for overhang in [0.000001, 0.00001, 0.001, 0.1] {
+                for radius in [0.5, 2.4, 5.] {
+                    for step in [0., 5., 10.] {
+                        eprintln!("CASE drum={drum} boss={boss} overhang={overhang} radius={radius} step={step}");
+                        let mut s = Session::default();
+                        run(&mut s, "solid.cylinder", json!({"radius":drum,"height":65,"body_name":"Part"}));
+                        let cut = s.execute("solid.box", &json!({"length":2.*drum+10.,"width":drum+step,"height":10,"corner":[-drum-5.,-drum,60],"operation":"cut","targets":["Part"]}));
+                        if cut.is_err() { continue; }
+                        let joined = s.execute("solid.cylinder", &json!({"radius":boss,"height":10,"base":[drum-boss+overhang,0,60],"operation":"join","targets":["Part"]}));
+                        if joined.is_err() { continue; }
+                        for pick in [[0.,step,60.], [drum-boss+overhang, -boss, 60.], [drum-boss+overhang, boss,60.]] {
+                            for chain in [false, true] {
+                                let mut t = s.scratch();
+                                eprintln!("PICK {pick:?} chain={chain}");
+                                let result = t.execute("solid.fillet", &json!({"body":"Part","edges":[pick],"radius":radius,"tangent_chain":chain}));
+                                eprintln!("FILLET ok={} err={:?}", result.is_ok(), result.as_ref().err().map(|e| e.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    panic!("PROBE-END");
+}

@@ -7880,6 +7880,7 @@ fn moved_faces_fill(
     prism: &Prism,
     p: &solidcore::blend::run_out::RunOut,
 ) -> Result<Option<Body>> {
+    eprintln!("MOVED-FACES-FILL");
     let mut fill: Option<Body> = None;
     for at in p.backs {
         let Some(backed) = offset_face_at(out, at, p.reach, p.tolerance)? else {
@@ -7995,7 +7996,9 @@ fn offset_face_at(body: &Body, at: Vec3, distance: f64, tol: f64) -> Result<Opti
             return Ok(Ok::<_, Error>(false));
         };
         let mut exec = solidcore::offset::offset_faces::OffsetFacesExecutive::new();
-        Ok(Ok(exec.offset_faces(k, b, &[f], distance).is_ok()))
+        let result = exec.offset_faces(k, b, &[f], distance);
+        eprintln!("OFFSET-BACK at={at:?} distance={distance} result={result:?}");
+        Ok(Ok(result.is_ok()))
     })??;
     Ok(made.then_some(moved))
 }
