@@ -4493,6 +4493,8 @@ mod native {
     #[test]
     fn a_plugin_created_drawing_is_shown_as_a_sheet() {
         let mut h = crate::scenario::Harness::new();
+        // A drawing needs something to draw.
+        h.app.session.execute("solid.box", &json!({"length":10,"width":10,"height":10})).unwrap();
         let root = h.dir.join("drawing-plugin");
         let dir = root.join("sheet");
         std::fs::create_dir_all(&dir).unwrap();
@@ -4529,6 +4531,7 @@ mod native {
     #[test]
     fn a_plugin_reopening_the_selected_drawing_shows_its_sheet() {
         let mut h = crate::scenario::Harness::new();
+        h.app.session.execute("solid.box", &json!({"length":10,"width":10,"height":10})).unwrap();
         h.app.session.execute("drawing.create", &json!({})).unwrap();
         let selected = h.app.session.open_drawing.unwrap();
         assert_eq!(h.app.docs.views.active().kind, solidcraft_views::ViewKind::Model);
