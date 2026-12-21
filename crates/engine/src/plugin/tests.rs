@@ -7514,7 +7514,9 @@ mod install_zip {
         for (label, image, reason) in [
             ("missing", None, Some("cat.png")),
             ("invalid", Some(b"not PNG".to_vec()), Some("PNG")),
-            ("wide", Some(png(2049)), Some("2048")),
+            ("wide", Some(png(craft_plugin::shader::MAX_TEXTURE_SIDE + 1)), Some("8192")),
+            ("above_old_limit", Some(png(2049)), None),
+            ("at_limit", Some(png(craft_plugin::shader::MAX_TEXTURE_SIDE)), None),
             ("large", Some(vec![0; 4 * 1024 * 1024 + 1]), Some("4 MiB")),
             ("accepted", Some(png(1)), None),
         ] {
