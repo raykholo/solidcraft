@@ -444,14 +444,22 @@ fn ring_plane_cylinder_chamfer_modes_build() {
         assert_eq!(body.lumps().unwrap().len(), 1);
         if extra.get("angle").is_some() {
             let expected = if turn == "170 deg" {
-                // In the section normal to the straight edge, O=(24,0), A=(23,0).
-                // AB makes 30 degrees with the radial face: y=(x-23)/sqrt(3).
-                // Intersecting x²+y²=24² gives 4x²-46x-1199=0.
-                // Removed area = triangle OAB + circular segment OB. Extrude 10 mm.
-                let x = (46.0 + 21300.0_f64.sqrt()) / 8.0;
-                let y = (x - 23.0) / 3.0_f64.sqrt();
-                let theta = (y / 24.0).det_asin();
-                10.0 * (y / 2.0 + 24.0 * 24.0 * (theta - theta.det_sin()) / 2.0)
+                // Both faces are vertical: the direction choice ties and takes the cylinder
+                // first. Its 1 mm setback is a chord, so B=(24-1/48, sqrt(1-1/2304)).
+                // From B towards the flat face the chamfer is 30 degrees from the
+                // cylinder tangent at B, not from the radial face at O=(24,0).
+                // Intersect that ray with y=0 at A. Removed section = triangle OAB
+                // plus circular segment OB, extruded 10 mm. The former plane-first
+                // expectation 2.87352294695 measured the angle on the wrong face.
+                let r = 24.0;
+                let x = r - 1.0 / (2.0 * r);
+                let y = (1.0_f64 - 1.0 / (4.0 * r * r)).sqrt();
+                let (sin, cos) = (0.5, 3.0_f64.sqrt() / 2.0);
+                let dx = (y * cos - x * sin) / r;
+                let dy = -(x * cos + y * sin) / r;
+                let a = x - y * dx / dy;
+                let theta = (y / r).det_asin();
+                10.0 * ((r - a) * y / 2.0 + r * r * (theta - theta.det_sin()) / 2.0)
             } else {
                 // The bottom rim takes the wall first: 1 mm up the cylinder,
                 // tan(30 degrees) radially inward. Pappus: area w/2 times

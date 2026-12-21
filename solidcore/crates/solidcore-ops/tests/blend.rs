@@ -19982,6 +19982,7 @@ fn two_distance_and_angle_chamfers_on_revolved_plane_cone_edge() {
         // The cone meets the meridional end plane at 90° everywhere along the straight generator.
         // Offset-plane setback along the flat end is ~ d_plane + d_cone^2 / (2 R) (R in [24, 26]).
         let nominal = 0.5 * d_cone * (d_plane + d_cone * d_cone / (2.0 * 25.0)) * edge_len;
+        println!("{label}: removed {removed:.12} mm3; tangent-triangle estimate {nominal:.12} mm3");
         assert!(
             removed > 0.85 * nominal && removed < 1.15 * nominal,
             "{label}: removed volume {removed} outside [0.85, 1.15] * {nominal}"
