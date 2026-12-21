@@ -809,11 +809,11 @@ fn shader_activity_and_edge_uniform_offsets() {
     assert_eq!(&bytes[452..456], &1_u32.to_le_bytes());
     assert_eq!(&bytes[456..460], &2_u32.to_le_bytes());
     assert!(bytes[460..].iter().all(|b| *b == 0));
-    // More than sixteen is clamped, and a kind past 3 is not passed on.
+    // More than sixteen is clamped, and a kind past 4 (the cat bowl) is not passed on.
     let many = FrameValues { edges, edge_kinds: [9; MAX_EDGES], edge_count: 99, ..Default::default() };
     let bytes = many.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap();
     assert_eq!(&bytes[180..184], &16_u32.to_le_bytes());
-    assert_eq!(&bytes[448..452], &3_u32.to_le_bytes());
+    assert_eq!(&bytes[448..452], &4_u32.to_le_bytes());
     // A non-finite rectangle is passed as zero.
     let nan = FrameValues { edges: [[f32::NAN; 4]; MAX_EDGES], edge_count: 1, ..Default::default() };
     assert!(nan.uniforms(&[0; HOST_UNIFORM_BYTES], ShaderKind::Overlay).unwrap()[192..208].iter().all(|b| *b == 0));
