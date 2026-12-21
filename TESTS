@@ -1,0 +1,5 @@
+solidcraft-engine panel_timer
+solidcraft-engine plugin_own_undo
+craft-plugin timers_require
+craft-plugin own_undo
+solidcraft-ui-egui featured
