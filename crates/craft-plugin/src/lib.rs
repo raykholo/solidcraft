@@ -242,8 +242,16 @@ pub const CAPABILITIES: &[(&str, (u32, u32))] = &[
 ];
 /// Older versions of [`CAPABILITIES`] the host still serves: plugins built against
 /// `craft:plugin@0.1.0` ([`WIT_0_1`]) run unchanged.
-pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] =
-    &[("ui", (0, 1)), ("ui", (0, 2)), ("ui", (0, 3)), ("commands", (0, 1)), ("evaluate", (0, 1)), ("formats", (0, 1)), ("shaders", (0, 1)), ("shaders", (0, 2))];
+pub const OLDER_CAPABILITIES: &[(&str, (u32, u32))] = &[
+    ("ui", (0, 1)),
+    ("ui", (0, 2)),
+    ("ui", (0, 3)),
+    ("commands", (0, 1)),
+    ("evaluate", (0, 1)),
+    ("formats", (0, 1)),
+    ("shaders", (0, 1)),
+    ("shaders", (0, 2)),
+];
 /// The WIT versions a host runs, newest first: [`API`]'s and the frozen 0.1 one.
 pub const WIT_VERSIONS: &[&str] = &["0.2.0", "0.1.0"];
 /// `craft:plugin@0.1.0`, unchanged, for plugins built before 0.2.

@@ -74,7 +74,7 @@ fn memory(manifest: &Manifest) -> Result<u32> {
         manifest.runtime.as_ref().ok_or_else(|| HostError::InvalidManifest { field: "runtime".into(), reason: "missing runtime".into() })?;
     runtime.validate()?;
     craft_plugin::check_capabilities(&manifest.capabilities, "the host")?;
-    let ui = manifest.capabilities.iter().any(|value| value == "ui@0.1");
+    let ui = manifest.capabilities.iter().any(|value| value.split_once('@').is_some_and(|(name, _)| name == "ui"));
     if ui != runtime.ui.is_some() {
         return Err(HostError::InvalidManifest { field: "runtime.ui".into(), reason: "ui capability and declarations must both be present".into() });
     }

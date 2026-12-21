@@ -362,3 +362,40 @@ async fn own_grants_import_is_linked_only_with_host_capability() {
     let (_, result) = crate::run(Host::default(), &manifest, &bytes, "make", &json!({}));
     assert!(result.is_err());
 }
+
+#[wasm_bindgen_test]
+fn rich_text_declarations_require_ui_version_four_and_preserve_package_paths() {
+    let mut manifest = browser_panel_manifest();
+    manifest.capabilities.retain(|cap| !cap.starts_with("ui@"));
+    manifest.capabilities.push("ui@0.4".into());
+    let root = json!({"control":"column","id":"root","children":[
+        {"control":"heading","id":"title","text":"Make a bracket"},
+        {"control":"paragraph","id":"instructions","text":"Choose the dimensions."},
+        {"control":"image","id":"diagram","file":"pictures/bracket.png","alt":"Two mounting holes"}
+    ]});
+    let runtime = manifest.runtime.as_mut().unwrap();
+    let panels = runtime.ui.as_mut().unwrap();
+    panels.ui_version = 4;
+    panels.panels[0].layout = serde_json::from_value(json!({"root":0,"nodes":[{"widget":{"controls":{"root":root}}}]})).unwrap();
+    assert!(memory(&manifest).is_ok());
+    let runtime = manifest.runtime.as_ref().unwrap();
+    let approved = runtime.ui.as_ref().unwrap();
+    let nodes = json!([
+        {"control":"column","id":"root","props":[],"children":[1,2,3]},
+        {"control":"heading","id":"title","children":[],"props":[{"name":"text","value":{"tag":"text","val":"Make a bracket"}}]},
+        {"control":"paragraph","id":"instructions","children":[],"props":[{"name":"text","value":{"tag":"text","val":"Choose the dimensions."}}]},
+        {"control":"image","id":"diagram","children":[],"props":[
+            {"name":"file","value":{"tag":"text","val":"pictures/bracket.png"}},
+            {"name":"alt","value":{"tag":"text","val":"Two mounting holes"}}
+        ]}
+    ]);
+    let wire = json!({"uiVersion":4,"panels":[{"id":"jobs","title":"Jobs","zones":["bottom"],
+        "layout":{"root":0,"nodes":[{"widget":{"tag":"controls","val":{"root":0,"nodes":nodes}}}]}}]});
+    assert_eq!(ui::declarations(wire.clone(), runtime).unwrap(), *approved);
+    assert_eq!(approved.panel_images(), vec!["pictures/bracket.png"]);
+    let mut older = runtime.clone();
+    older.ui.as_mut().unwrap().ui_version = 3;
+    let mut wire = wire;
+    wire["uiVersion"] = json!(3);
+    assert!(ui::declarations(wire, &older).is_err());
+}

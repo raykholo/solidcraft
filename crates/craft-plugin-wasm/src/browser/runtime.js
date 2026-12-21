@@ -143,6 +143,6 @@ export function check_imports(bytes, memory, capabilities) {
     const required = name === 'craft:host/grants@0.1.0' ? 'host@0.1'
       : name === 'craft:plugin/ui-v3@0.2.0' ? 'ui-controls@0.1'
       : /^craft:plugin\/ui(?:-v2)?@/.test(name) ? 'ui@0.1' : undefined;
-    if (required && !granted.includes(required)) throw { payload: { tag: 'permission-denied', val: required } };
+    if (required && !(required === 'ui@0.1' ? granted.some(cap => /^ui@0\.[1-4]$/.test(cap)) : granted.includes(required))) throw { payload: { tag: 'permission-denied', val: required } };
   }
 }
