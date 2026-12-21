@@ -178,8 +178,10 @@ pub fn list(edges: &[Edge], view: Rect) -> Vec<Listed> {
             // An outline must reach the view grown by NEAR; one that merely touches it is too far.
             // In the view's own pixels: the cut moved so the view's corner is the origin.
             let local = cut.translate(-view.min.to_vec2());
-            (cut.is_positive() && cut.is_finite())
-                .then(|| Listed { rect: [local.min.x, local.min.y, local.width(), local.height()], kind: edge.kind.min(kinds::SAVE) })
+            (cut.is_positive() && cut.is_finite()).then(|| Listed {
+                rect: [local.min.x, local.min.y, local.width(), local.height()],
+                kind: if edge.kind <= kinds::SAVE { edge.kind } else { kinds::GIZMO },
+            })
         })
         .take(MAX_LISTED)
         .collect()
