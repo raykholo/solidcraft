@@ -2549,6 +2549,13 @@ impl OffsetFacesExecutive {
         let exact = super::screw_reach::prepare_offset(k, b, moved, distance, |id| {
             ordinary_face_offset(k, b, make, id, distance)
         });
+        // TEMPORARY gate diagnostic (#16866): remove before review
+        #[allow(clippy::print_stderr)]
+        match &exact {
+            Ok(None) => eprintln!("prepared screw offset {distance}: not recognised"),
+            Err(e) => eprintln!("prepared screw offset {distance}: {e}"),
+            Ok(Some(r)) => eprintln!("prepared screw offset {distance}: {} surfaces", r.len()),
+        }
         match exact {
             Ok(Some(replacements)) => {
                 let seam =
@@ -2583,6 +2590,10 @@ impl OffsetFacesExecutive {
                     |body| self.apply_prepared_screw(k, body, replacements, moved, tol, false),
                     Result::is_ok,
                 );
+                #[allow(clippy::print_stderr)]
+                if let Err(e) = &result {
+                    eprintln!("prepared screw offset {distance}: operation: {e} ({e:?})");
+                }
                 match result {
                     Ok(()) => return Ok(true),
                     Err(e) if super::screw_reach::refuses_move(&e) => return Err(e),
