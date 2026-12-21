@@ -256,6 +256,20 @@ impl<H: PluginHost> State<H> {
                 self.host.ui_show_panel(panel, visible)?;
                 Ok(Value::Null)
             }
+            "timer.after" | "timer.every" => {
+                self.capability("timer@0.1")?;
+                if self.describe_only || self.panels.is_none() {
+                    return Err(denied("timers need a running panel plugin"));
+                }
+                // A 64-bit integer crosses as text.
+                let ms = text(args, 0)?.parse::<u64>().map_err(|error| invalid("timer.ms", error.to_string()))?;
+                let entry = text(args, 1)?;
+                if ms < 250 || !craft_plugin::valid_id(entry) {
+                    return Err(invalid("timer", "timers need at least 250 ms and a valid read entry"));
+                }
+                self.host.schedule_timer(ms, entry, operation == "timer.every")?;
+                Ok(Value::Null)
+            }
             "log.log" => {
                 let level = text(args, 0)?;
                 let message = text(args, 1)?;

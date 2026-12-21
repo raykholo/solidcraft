@@ -19,6 +19,7 @@ struct Host {
     panel_visible: bool,
     panel_controls: Option<craft_plugin::ui::ControlsSpec>,
     own_grants: Option<Value>,
+    timers: Vec<(u64, String, bool)>,
 }
 impl PluginHost for Host {
     fn own_grants(&mut self) -> Result<Value> {
@@ -26,6 +27,10 @@ impl PluginHost for Host {
     }
     fn ui_set_controls(&mut self, _: &str, tree: &craft_plugin::ui::ControlsSpec, _: &craft_plugin::RuntimeManifest) -> Result<()> {
         self.panel_controls = Some(tree.clone());
+        Ok(())
+    }
+    fn schedule_timer(&mut self, ms: u64, entry: &str, repeating: bool) -> Result<()> {
+        self.timers.push((ms, entry.into(), repeating));
         Ok(())
     }
     fn command_catalog(&self) -> Vec<CommandSchema> {
@@ -340,6 +345,26 @@ async fn controls_component_describes_receives_events_and_replaces_its_tree() {
         result.unwrap();
         assert_eq!(app.panel_controls.unwrap().root["children"][0]["text"], "Updated");
         assert_eq!((app.value, app.commits), (1, 1));
+    }
+}
+
+#[wasm_bindgen_test]
+fn timers_reach_the_host_only_with_the_capability_and_a_real_delay() {
+    let mut manifest = browser_panel_manifest();
+    let state = |manifest: &Manifest| {
+        let runtime = manifest.runtime.as_ref().unwrap();
+        let mut state = state::State::new(Host::default(), manifest, runtime, Effect::Read, false);
+        state.set_panels(runtime.ui.clone().unwrap());
+        state
+    };
+    assert!(state(&manifest).dispatch("timer.after", r#"["250","make"]"#).is_err(), "not declared");
+    manifest.capabilities.push("timer@0.1".into());
+    let mut granted = state(&manifest);
+    granted.dispatch("timer.after", r#"["250","make"]"#).unwrap();
+    granted.dispatch("timer.every", r#"["60000","make"]"#).unwrap();
+    assert_eq!(granted.host.timers, [(250, "make".into(), false), (60000, "make".into(), true)]);
+    for refused in [r#"["249","make"]"#, r#"["1000","Not An Id"]"#, r#"["soon","make"]"#] {
+        assert!(state(&manifest).dispatch("timer.after", refused).is_err(), "{refused}");
     }
 }
 

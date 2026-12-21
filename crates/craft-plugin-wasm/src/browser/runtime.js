@@ -57,7 +57,7 @@ export async function prepare(bytes, memory, meter) {
   catch (error) { if (error instanceof WebAssembly.RuntimeError) toolPromise = undefined; throw error; }
   const files = new Map(output.files);
   for (const [name, range] of output.inputFiles || []) files.set(name, bytes.slice(range.offset, range.offset + range.length));
-  const allowed = new Set(['types','commands','log','control','clock','files','ui','ui-v2','ui-v3','design-state','user-storage']);
+  const allowed = new Set(['types','commands','log','control','clock','files','ui','ui-v2','ui-v3','design-state','user-storage','timer']);
   for (const name of output.imports) {
     // jco lists an import by its interface name, with or without the package version.
     const match = /^craft:plugin\/([^@]+)(?:@0\.2\.0)?$/.exec(name);
@@ -161,6 +161,7 @@ export function check_imports(bytes, memory, capabilities) {
     const base = name.replace(/@[0-9.]+$/, '');
     const required = base === 'craft:host/grants' ? 'host@0.1'
       : base === 'craft:plugin/ui-v3' ? 'ui-controls@0.1'
+      : base === 'craft:plugin/timer' ? 'timer@0.1'
       : /^craft:plugin\/ui(?:-v2)?$/.test(base) ? 'ui@0.1' : undefined;
     if (required && !(required === 'ui@0.1' ? granted.some(cap => /^ui@0\.[1-4]$/.test(cap)) : granted.includes(required))) throw { payload: { tag: 'permission-denied', val: required } };
   }
