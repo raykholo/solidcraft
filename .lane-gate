@@ -1,0 +1,9 @@
+-p solidcraft-viewport-gpu -p solidcraft-web -p ui-kit-gallery -p xtask
+test plugin
+test featured
+test i18n::tests
+test cat
+test prefs
+test shader
+test copy_read_audit_tests
+test apply_off_thread_tests
