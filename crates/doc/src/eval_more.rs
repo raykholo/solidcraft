@@ -485,8 +485,10 @@ fn contour_profile(ss: &SolvedSketch, ids: &[String]) -> Result<(Vec<Seg2>, Vec<
 /// Exact probes normally use the B-rep. Imported mesh bodies, and exact queries that
 /// cannot answer, use the same indexed triangle probes as mesh walls did before.
 /// A stop is never a geometric answer and must reach the caller.
+/// One probe of a body serves a whole rib, so its exact queries are set up once, by the first.
 struct RibBodyProbe<'a> {
     body: &'a Body,
+    exact: std::cell::RefCell<Box<dyn kernel::api::BodyQueries + 'a>>,
     mesh: &'a Mesh,
     fallback: std::cell::Cell<bool>,
     index: std::cell::OnceCell<solidcraft_geom::MeshIndex>,
@@ -495,7 +497,14 @@ struct RibBodyProbe<'a> {
 
 impl<'a> RibBodyProbe<'a> {
     fn new(body: &'a Body, mesh: &'a Mesh) -> Self {
-        Self { body, mesh, fallback: std::cell::Cell::new(body.is_mesh()), index: Default::default(), inside: Default::default() }
+        Self {
+            body,
+            exact: std::cell::RefCell::new(Box::new(body.queries())),
+            mesh,
+            fallback: std::cell::Cell::new(body.is_mesh()),
+            index: Default::default(),
+            inside: Default::default(),
+        }
     }
 
     fn bounds(&self) -> Result<Aabb3> {
@@ -511,7 +520,7 @@ impl<'a> RibBodyProbe<'a> {
 
     fn contains(&self, q: Vec3) -> Result<bool> {
         if !self.fallback.get() {
-            match self.body.classify_point(q) {
+            match self.exact.borrow_mut().classify_point(q) {
                 Ok(class) => return Ok(matches!(class, kernel::PointClass::Inside | kernel::PointClass::OnBoundary)),
                 Err(e @ kernel::KernelError::Stopped(_)) => return Err(e.into()),
                 Err(_) => self.fallback.set(true),
@@ -522,7 +531,7 @@ impl<'a> RibBodyProbe<'a> {
 
     fn cuts(&self, o: Vec3, dir: Vec3, limit: f64, tol: f64, cuts: &mut Vec<f64>) -> Result<()> {
         if !self.fallback.get() {
-            match self.body.face_hits_by_ray([o.x, o.y, o.z], [dir.x, dir.y, dir.z]) {
+            match self.exact.borrow_mut().face_hits_by_ray([o.x, o.y, o.z], [dir.x, dir.y, dir.z]) {
                 Ok(hits) => {
                     cuts.extend(hits.into_iter().map(|hit| hit.distance));
                     return Ok(());

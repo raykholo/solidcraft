@@ -1092,9 +1092,8 @@ fn ribs_and_webs_build_beside_and_onto_imported_mesh_bodies() {
                     json!({"sketch":"RibSketch","curves":["l1"],"thickness":2,"direction":if normal { "normal" } else { "in_plane" }}),
                 );
                 assert!(s.model.state().bodies.iter().any(|b| b.body.is_mesh()));
-                let rib = s
-                    .model
-                    .state()
+                let state = s.model.state();
+                let rib = state
                     .bodies
                     .iter()
                     .find(|b| {

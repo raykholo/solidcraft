@@ -1187,7 +1187,8 @@ pub(crate) fn with_body_proof<T: Answer>(
 /// not before every ray, and put back on a refusal, a failure, a cancellation or a panic, so
 /// the body is then exactly the one that came in, as [`with_body`] leaves it; a ray that
 /// edits nothing copies nothing. Everything else is [`with_body`]'s: the proof and the
-/// template dropped, a failure reported as any call's is.
+/// template dropped, a failure reported as any call's is. When a snapshot is put back, the slot
+/// is emptied: what it kept may have been made from the edits undone.
 ///
 /// # Errors
 /// As [`with_body`].
@@ -1206,11 +1207,12 @@ pub(crate) fn with_body_rays<T: Answer>(
     run_on(call, &[("brep", body)], |k| {
         let mut b = body.lock();
         let (brep, rays) = b.for_rays();
+        let stamps_before = brep.write_stamps();
         let log_before = k.blend_face_log.clone();
         let mut committed = false;
         let r = catch_unwind(AssertUnwindSafe(|| {
             brep.with_rollback_on_write(
-                |br| f(k, br, rays),
+                |br| f(k, br, &mut *rays),
                 |result| {
                     committed = kept(result);
                     committed
@@ -1219,6 +1221,9 @@ pub(crate) fn with_body_rays<T: Answer>(
         }));
         if !committed || r.is_err() {
             k.blend_face_log = log_before;
+            if brep.write_stamps() != stamps_before {
+                *rays = None;
+            }
         }
         drop(b);
         r.unwrap_or_else(|p| resume_unwind(p))

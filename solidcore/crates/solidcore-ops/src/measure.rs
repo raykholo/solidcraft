@@ -30,7 +30,9 @@ use solidcore::query::api_queries::{
     self as q, brep_bounding_box, brep_is_manifold_solid, brep_material_census,
     edge_face_gap_samples, edge_trim_gap_bound, face_internal_point, face_normal_at_edge,
 };
-use solidcore::query::brep::{BrepClassifier, BrepQuery, LazyBrep, LiveBrepObjects, Ray};
+use solidcore::query::brep::{
+    BrepClassifier, BrepQuery, ClassifierState, LazyBrep, LiveBrepObjects, Ray, RayMeetings,
+};
 use solidcore::query::circle_edge;
 use solidcore::query::face::p1 as face_p1;
 use solidcore::query::face_normal_angle::{normal_angle_interval, normal_angle_interval_on_rounds};
@@ -45,11 +47,13 @@ use solidcore::topology::face::p4 as face_p4;
 use solidcore::topology::loopuse::loop_edges;
 use solidcore::topology::proto_topology::p1::CopyBrepMap;
 use solidcore::topology::{edge, face, vertex};
-use solidcore::topology::{Brep, BrepId, EdgeId, FaceId, FaceuseId, RegionId, VertexId};
+use solidcore::topology::{
+    Brep, BrepId, EdgeId, FaceId, FaceuseId, RegionId, VertexId, WriteStamps,
+};
 use solidcore::{Kernel, Point3, Vec3};
 
 use crate::blend::middle;
-use crate::body::{Body, RayCache};
+use crate::body::{Body, RayCache, Settings};
 use crate::error::status;
 use crate::order::{self, Order};
 use crate::session::{
@@ -379,6 +383,129 @@ fn locate(
     located(classifier.brep(), &pc)
 }
 
+/// The classifier of a B-rep a [`BodyQueries`] keeps between its calls, with the zone tolerance
+/// it classifies at, and what it was made of: the B-rep's write stamps and the kernel's settings.
+#[derive(Debug)]
+struct KeptClassifier {
+    stamps: WriteStamps,
+    settings: Settings,
+    tolerance: f64,
+    state: ClassifierState<'static>,
+}
+
+/// [`locate_points`] for the one point `p`, through the classifier in `kept` while it is of `b`
+/// as it is now, else through one made here. It is left in `kept` for the next point, unless
+/// this one fails: a failed solve may leave the classifier's copy half edited.
+fn locate_kept(
+    k: &Kernel,
+    b: &Brep,
+    kept: &mut Option<KeptClassifier>,
+    p: [f64; 3],
+) -> std::result::Result<Located, LocateFailure> {
+    let (stamps, settings) = (b.write_stamps(), Settings::of(k));
+    let made = kept
+        .take()
+        .filter(|kept| kept.stamps == stamps && kept.settings == settings);
+    let (tolerance, mut classifier) = match made {
+        Some(kept) => (kept.tolerance, BrepClassifier::resume(b, kept.state)),
+        None => (
+            brep_zone_tol_3d(k, b, SmallTopoType::NormalSize),
+            BrepClassifier::of_brep(b),
+        ),
+    };
+    let located = locate(k, &mut classifier, tolerance, p)?;
+    *kept = Some(KeptClassifier {
+        stamps,
+        settings,
+        tolerance,
+        state: classifier.into_state(),
+    });
+    Ok(located)
+}
+
+/// One body asked many questions in a row, where each may depend on the last answer: where rays
+/// meet its faces and where points lie. Each answer is the one the body's own call gives
+/// ([`Body::face_hits_by_ray`], [`Body::classify_point`]), which is this with nothing kept, and
+/// each question is a kernel call of its own, so one that fails, is cancelled or panics fails
+/// alone. What the calls share is the work before the answer: the search structures and face
+/// caches the body keeps for its rays ([`RayCache`]), and the classifier, with its private copy
+/// of the body, kept here. A change of the body between two questions is seen, and what was made
+/// of it before is made again.
+///
+/// The body is not locked between questions; `B` is a borrow of it or a handle that keeps it.
+#[derive(Debug)]
+pub struct BodyQueries<B> {
+    body: B,
+    classifier: Option<KeptClassifier>,
+}
+
+impl<B: std::borrow::Borrow<Body>> BodyQueries<B> {
+    /// The queries of `body`; nothing is made until the first question.
+    #[must_use]
+    pub const fn new(body: B) -> Self {
+        Self {
+            body,
+            classifier: None,
+        }
+    }
+
+    /// [`Body::face_hits_by_ray`].
+    ///
+    /// # Errors
+    /// Those of [`Body::face_hits_by_ray`].
+    pub fn face_hits_by_ray(
+        &mut self,
+        order: &Order,
+        origin: [f64; 3],
+        direction: [f64; 3],
+    ) -> Result<Vec<FaceHit>> {
+        let body: &Body = self.body.borrow();
+        body.face_hits_by_ray(order, origin, direction)
+    }
+
+    /// [`Body::classify_point`].
+    ///
+    /// # Errors
+    /// Those of [`Body::classify_point`].
+    pub fn classify_point(&mut self, p: [f64; 3]) -> Result<PointClass> {
+        point(p)?;
+        self.locate("classify_point", |k, b, kept| {
+            Ok(point_class(locate_kept(k, b, kept, p)))
+        })?
+    }
+
+    /// [`Body::locate_points`] for one point: the call's own failure, or the point's location or
+    /// its error.
+    ///
+    /// # Errors
+    /// Those of [`Body::locate_points`].
+    pub fn locate_point(&mut self, p: [f64; 3]) -> Result<Result<PointLocation>> {
+        if let Err(e) = point(p) {
+            return Ok(Err(e));
+        }
+        // (in an `Option`: the point's own error is no failure of the call, as in a batch)
+        self.locate("locate_points", |k, b, kept| {
+            Ok(Some(point_location(locate_kept(k, b, kept, p))))
+        })?
+        .ok_or(Error::Exception)
+    }
+
+    /// The call `call` that reads the body with the kept classifier, which a failed call drops.
+    fn locate<T: Answer>(
+        &mut self,
+        call: &'static str,
+        read: impl FnOnce(&Kernel, &Brep, &mut Option<KeptClassifier>) -> solidcore::Result<T>,
+    ) -> Result<T> {
+        let body: &Body = self.body.borrow();
+        let kept = &mut self.classifier;
+        let answer = read_body(call, body, |k, b| read(k, b, &mut *kept));
+        if answer.is_err() {
+            self.classifier = None;
+        }
+        answer
+    }
+}
+
 /// Read a classification against the body that supplied its region ids.
 fn located(
     b: &Brep,
@@ -403,13 +530,6 @@ fn located(
         }
         _ => Err(LocateFailure::Unclassified),
     }
-}
-
-/// The only answer of a [`locate_points`] call on one point.
-fn one(
-    mut v: Vec<std::result::Result<Located, LocateFailure>>,
-) -> std::result::Result<Located, LocateFailure> {
-    v.pop().unwrap_or(Err(LocateFailure::Unclassified))
 }
 
 /// [`Body::locate_points`]'s location of a point [`locate_points`] placed.
@@ -1265,10 +1385,7 @@ impl Body {
     /// point in a region the kernel is unsure is material (never read as outside or inside,
     /// the rule of the mass properties too); the kernel's status.
     pub fn classify_point(&self, p: [f64; 3]) -> Result<PointClass> {
-        point(p)?;
-        read_body("classify_point", self, |k, b| {
-            Ok(point_class(one(locate_points(k, b, &[p]))))
-        })?
+        BodyQueries::new(self).classify_point(p)
     }
 
     /// Where each of `points` lies against this body, in order, through one classification of
@@ -1463,7 +1580,8 @@ impl Body {
     /// edge or a vertex meets each face there at one point and distance, those hits in `order`'s
     /// face order, of which [`Body::face_hit_by_ray`] names one. A hit at the origin is at
     /// distance 0; a stretch along a face is no hit. Empty where the ray meets no face. The
-    /// kernel's solves may add UV trim curves to the body.
+    /// kernel's solves may add UV trim curves to the body. The body keeps the search structure,
+    /// the face caches and the boxes the ray needed for the next, as [`Body::fire_ray`] does.
     ///
     /// # Errors
     /// [`Error::Argument`] for a coordinate that is not finite or a direction of no length;
@@ -1476,8 +1594,18 @@ impl Body {
         direction: [f64; 3],
     ) -> Result<Vec<FaceHit>> {
         let ray = Ray::new(point(origin)?, point(direction)?).map_err(|_| Error::Argument)?;
-        let hits = with_body("face_hits_by_ray", self, |k, b| {
-            solidcore::query::brep::face_hits(k, b, ray)
+        let hits = with_body_rays("face_hits_by_ray", self, |k, mut b, slot| {
+            // the kernel's `query::brep::face_hits`, over what the body keeps for its rays
+            let query = BrepQuery::of_brep(&b);
+            let identity = query.effective_identity();
+            let kept = RayCache::kept(slot, k, &b, identity.keys)?;
+            let met = RayMeetings::of(k, &mut b, ray, &kept.faces, &mut kept.boxes)?;
+            let Some(met) = met else {
+                return Ok(Vec::new());
+            };
+            // (asked again: the solves may have made trims or raised tolerances)
+            let kept = RayCache::kept(slot, k, &b, identity.keys)?;
+            met.face_hits(k, &mut b, &query, &kept.cache, &kept.faces)
         })?;
         let mut hits = hits
             .into_iter()
