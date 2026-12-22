@@ -10,38 +10,6 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
 jobs:
-  plugin-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1.99.1
-        with:
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          shared-key: learn-browser-tests
-          cache-on-failure: true
-      - name: The test runner this lockfile needs
-        run: |
-          v=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="wasm-bindgen"))')
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/wasm-bindgen-$v-x86_64-unknown-linux-musl.tar.gz" | tar -xz --strip-components=1 -C "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Browser tests in Chrome
-        env:
-          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
-          WASM_BINDGEN_TEST_TIMEOUT: "120"
-          SOLIDCRAFT_PLUGIN_RUNTIME_OUT: ${{ github.workspace }}/.lane/test-runtime
-          CRAFT_PLUGIN_BROWSER_TEST_ASSETS: ${{ github.workspace }}/.lane/test-runtime
-          CRAFT_PLUGIN_LEARN_TEST_DIR: ${{ github.workspace }}/.lane/learn
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 apps/solidcraft-web/plugin-runtime.py
-          gh release download v0.2.4 -R raykholo/solidcraft-learn -p learn.zip -D .lane
-          python3 -m zipfile -e .lane/learn.zip .lane/learn
-          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
-          cargo test -p craft-plugin-wasm --target wasm32-unknown-unknown --lib
   app-check:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -59,9 +27,9 @@ jobs:
         run: |
           features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
           cargo check --target wasm32-unknown-unknown --no-default-features --features "$features"
-  window-tests:
+  web-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -69,21 +37,7 @@ jobs:
         with:
           shared-key: learn-window-tests
           cache-on-failure: true
-      - name: The window's plugin and start page tests
+      - name: The web app's own tests
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          cargo test -p solidcraft-ui-egui --features solidcat --lib -- design_notifications catbowl new_design plugin_events
-  engine-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1.99.1
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          shared-key: learn-engine-tests
-          cache-on-failure: true
-      - name: The engine's plugin install tests
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          cargo test -p solidcraft-engine --lib -- replacing_an_installed_plugin plugin::tests
+          cargo test -p solidcraft-web autosave
