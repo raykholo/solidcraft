@@ -62,6 +62,21 @@
 //! bulge past each other. The witness lies off the band's middle on the side away from `g`:
 //! towards the sphere's centre from the cone, away from it from the sphere.
 //!
+//! **The cap a sphere dips a hair into a sphere or a plane** ([`cap_witness`], #31834). A sphere
+//! `δ` past touching a sphere or a plane crosses it in one small circle about the common normal,
+//! the line `ℓ` of the two centres or the plane's normal through the centre, and inside the circle
+//! each surface's cap lies within `δ` of the other surface: along a sphere the distance to the
+//! other's centre is monotone in the angle off `ℓ`, and along the plane the distance to the
+//! sphere's centre is monotone in the distance from `ℓ`, so the gap falls from `δ` on `ℓ` to
+//! nothing at the circle. The step the radial sector takes at the circle sees no more than `δ`
+//! between them, and two caps of large spheres meet at so small an angle that it read them as one
+//! surface. A sphere's cap is what a half space cuts off it and a plane's is a disc, both convex
+//! conditions, so a face whose edges' hulls lie in the cap lies in it whole (or is all the rest of
+//! its surface, which the witness's point tells apart). A seam may cut the cap in two faces, so the
+//! point is sought half way out to the circle in eight directions: it must classify into `f`, and
+//! its foot on the other surface into a face there. `δ` must be within twice the intersection
+//! tolerance, and the circle wide enough that the point is clear of it.
+//!
 //! **A plane crossing a plane at a small angle** ([`plane_strip_witness`], #32349). A plane
 //! face that crosses a plane face of the other operand along a line, and on one side of the
 //! crossing runs on within the intersection tolerance of it to an edge of its own (a block's
@@ -100,7 +115,7 @@
 //!
 //! | Rust | What |
 //! |------|------|
-//! | [`strip_witness`] | where a face is such a strip or band of a wall of the other operand, the point whose class it takes |
+//! | [`strip_witness`] | where a face is such a strip, band or cap of a wall of the other operand, the point whose class it takes |
 //!
 //! Deviations: not upstream. Two cylinders only from outside each other (two bosses, two holes
 //! or a boss and a hole crossing by a hair, not one cylinder inside another); a cone only with a
@@ -167,6 +182,9 @@ pub(crate) fn strip_witness(
     opposite: &Brep,
 ) -> Result<Option<Point3>> {
     if let Some(witness) = band_witness(k, source, f, opposite)? {
+        return Ok(Some(witness));
+    }
+    if let Some(witness) = cap_witness(k, source, f, opposite)? {
         return Ok(Some(witness));
     }
     if let Some(witness) = plane_strip_witness(k, source, f, opposite)? {
@@ -511,6 +529,206 @@ fn band_witness(k: &Kernel, source: &Brep, f: FaceId, opposite: &Brep) -> Result
         ));
     }
     Ok(None)
+}
+
+/// A sphere or a plane, as [`cap_witness`] reads it.
+#[derive(Clone, Copy)]
+enum Round {
+    /// The centre and the radius.
+    Sphere(Point3, f64),
+    /// A point and the unit normal.
+    Plane(Point3, Vec3),
+}
+
+impl Round {
+    /// The sphere or plane of face `f`; `None` for another surface.
+    fn of(b: &Brep, f: FaceId) -> Result<Option<Self>> {
+        Ok(match b.face(f)?.surface.as_ref().map(Surface::kind) {
+            Some(SurfaceKind::Sphere(s)) => {
+                Some(Self::Sphere(s.base().position().origin(), s.radius()))
+            }
+            Some(SurfaceKind::Plane(p)) => {
+                Some(Self::Plane(p.position().origin(), p.evaluate_normal()))
+            }
+            _ => None,
+        })
+    }
+}
+
+/// The caps two surfaces cut off each other inside the one circle they cross in.
+struct Caps {
+    /// The unit direction of the common normal, towards the caps from the own sphere's centre
+    /// (from the other sphere's, for a plane).
+    axis: Vec3,
+    /// The circle's centre and radius.
+    centre: Point3,
+    radius: f64,
+    /// The least distance along the axis from the circle's plane to a sphere's cap's top.
+    depth: f64,
+    /// How far the surfaces lie apart on the common normal, the farthest inside the circle.
+    apart: f64,
+}
+
+/// The caps of `own` and `wall`, crossing in one circle; `None` where they do not, for two planes,
+/// or where a cap is no small part of its sphere.
+fn caps(own: Round, wall: Round) -> Option<Caps> {
+    // the circle's distance from the own centre (the sphere's, against a plane) along the axis
+    let (from, axis, across, apart, spheres) = match (own, wall) {
+        (Round::Sphere(c, r), Round::Sphere(d, s)) => {
+            let line = d - c;
+            let distance = line.length();
+            let foot = 0.5 * (distance * distance + (r - s) * (r + s)) / distance;
+            // from outside each other, or one inside the other: the caps lie where they are
+            // nearest to touching
+            let (outside, inside) = (r + s - distance, distance - (r - s).abs());
+            let (side, apart, other) = if outside <= inside {
+                (1.0, outside, s - (distance - foot))
+            } else if r > s {
+                (1.0, inside, s - (foot - distance))
+            } else {
+                (-1.0, inside, s - (distance - foot))
+            };
+            let depth = r - side * foot;
+            let small = depth <= 0.25 * r && other <= 0.25 * s;
+            if !small || other.is_nan() || other <= 0.0 {
+                return None;
+            }
+            (
+                c,
+                line * (side / distance),
+                side * foot,
+                apart,
+                [r, depth.min(other)],
+            )
+        }
+        (Round::Sphere(c, r), Round::Plane(p, n)) | (Round::Plane(p, n), Round::Sphere(c, r)) => {
+            let height = (p - c).dot(n);
+            let side = if height < 0.0 { -1.0 } else { 1.0 };
+            let depth = r - height.abs();
+            if depth > 0.25 * r {
+                return None;
+            }
+            (c, side * n, height.abs(), depth, [r, depth])
+        }
+        (Round::Plane(..), Round::Plane(..)) => return None,
+    };
+    let [r, depth] = spheres;
+    let radius = ((r - across) * (r + across)).sqrt();
+    // (a NaN is no crossing)
+    (apart > 0.0 && depth > 0.0 && radius > 0.0).then_some(Caps {
+        axis,
+        centre: from + across * axis,
+        radius,
+        depth,
+        apart,
+    })
+}
+
+/// Where face `f` of `source`, on a sphere or a plane, lies in the cap a sphere or a plane of
+/// `opposite` cuts off its surface inside the one small circle they cross in (the module's proof):
+/// the point whose class it takes, a hundred intersection tolerances off the other surface on the
+/// side of it `f` lies; `None` where it is not proved to be there.
+///
+/// # Errors
+///
+/// Those of the queries of the faces, edges and curves, and of the classification of the cap's
+/// point.
+fn cap_witness(k: &Kernel, source: &Brep, f: FaceId, opposite: &Brep) -> Result<Option<Point3>> {
+    let contact = contact_tol_3d(k);
+    let reach = xsect_tol_3d(k, SmallTopoType::NormalSize);
+    let Some(own) = Round::of(source, f)? else {
+        return Ok(None);
+    };
+    for g in bp1::faces(opposite, None)? {
+        let Some(wall) = Round::of(opposite, g)? else {
+            continue;
+        };
+        let Some(caps) = caps(own, wall) else {
+            continue;
+        };
+        if caps.apart > 2.0 * reach || caps.radius <= 16.0 * contact {
+            continue;
+        }
+        if !edges_in_cap(source, f, own, &caps)? {
+            continue;
+        }
+        let least = if caps.axis.x.abs() < 0.6 {
+            Vec3::new(1.0, 0.0, 0.0)
+        } else {
+            Vec3::new(0.0, 1.0, 0.0)
+        };
+        let u = caps.axis.cross(least);
+        let u = u / u.length();
+        let v = caps.axis.cross(u);
+        for i in 0..8_u8 {
+            // off the principal directions, where a sphere's seam would run
+            let (sin, cos) = det::sin_cos((f64::from(i) + 0.3) * core::f64::consts::FRAC_PI_4);
+            let flat = caps.centre + (0.5 * caps.radius) * (cos * u + sin * v);
+            let point = match own {
+                Round::Plane(..) => flat,
+                Round::Sphere(c, r) => c + (flat - c) * (r / (flat - c).length()),
+            };
+            // the foot on the other surface, how far the point lies off it, and which way out
+            let (foot, off, out, room) = match wall {
+                Round::Plane(p, n) => {
+                    let off = (point - p).dot(n);
+                    (point - off * n, off, n, f64::INFINITY)
+                }
+                Round::Sphere(c, r) => {
+                    let ray = point - c;
+                    let length = ray.length();
+                    (c + ray * (r / length), length - r, ray / length, 0.5 * r)
+                }
+            };
+            // (a NaN gives no side)
+            if off.is_nan() || off.abs() <= 0.25 * caps.apart {
+                continue;
+            }
+            if points_in_face(k, source, f, &[point], contact)?
+                && points_in_face(k, opposite, g, &[foot], contact)?
+            {
+                let step = (WITNESS_STEP * reach).min(room);
+                return Ok(Some(foot + step.copysign(off) * out));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Whether every edge of face `f`, on `own`, lies in its cap: on a sphere on the cap's side of the
+/// circle's plane, to a quarter of the cap's depth, by the hull of the edge; on a plane within the
+/// circle, to a quarter of a thousandth of its radius, by the hull or as an arc of that circle.
+fn edges_in_cap(b: &Brep, f: FaceId, own: Round, caps: &Caps) -> Result<bool> {
+    let mut any = false;
+    for e in face4::edges(b, f, None, false, None)? {
+        any = true;
+        let data = b.edge(e)?;
+        let Some(curve) = data.curve.as_ref() else {
+            return Ok(false);
+        };
+        let rim = 1.000_25 * caps.radius;
+        if let (Round::Plane(..), CurveKind::Ellipse(c)) = (own, curve.kind()) {
+            // an arc is within the circle where its own circle is
+            let off = (c.position().origin() - caps.centre).length();
+            if c.is_circle() && off + c.x_radius() <= rim {
+                continue;
+            }
+        }
+        let Some(hull) = curve.piece_hull_points(&data.interval) else {
+            return Ok(false);
+        };
+        let inside = hull.iter().all(|&(p, error)| {
+            let off = p - caps.centre;
+            match own {
+                Round::Sphere(..) => off.dot(caps.axis) >= 2.0 * error - 0.25 * caps.depth,
+                Round::Plane(..) => off.length() + 2.0 * error <= rim,
+            }
+        });
+        if !inside {
+            return Ok(false);
+        }
+    }
+    Ok(any)
 }
 
 /// The two circles about `axis` through `centre` that bound face `f`, the lower first, where

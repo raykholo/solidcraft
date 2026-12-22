@@ -16534,3 +16534,105 @@ fn clean_body_boolean_failure_keeps_mains_error_unchanged() {
         "clean body failure must keep main's LoopLeftOpen error unchanged, got: {err:?}"
     );
 }
+
+/// tangency-labs/solidcraft#31834: a sphere `g` = 0.00002 past touching a sphere (from outside it,
+/// and from inside) or a plane leaves two caps in the circle they cross in, nowhere more than `g`
+/// apart; both were read as one surface, and the result kept faces that bound no material.
+///
+/// Two balls of radii r and s whose centres lie d = r + s - g apart share a lens of volume
+/// pi g^2 (d^2 + 2 d (r + s) - 3 (r - s)^2) / 12 d. With the small ball inside the large, d =
+/// r - s + g, and what it has outside is that ball's cap over the crossing plane less the large
+/// one's, V(R, h) = pi h^2 (R - h / 3) with heights a = g (2 r + g) / 2 d for the small ball
+/// and a - g for the large, from d^2 + 2 x d + s^2 = r^2. A ball of radius r dipping g into a
+/// block takes V(r, g) off it. A ball of radius 40 + g about the apex of a cone of base
+/// radius 30 and height 40 (half angle cos 4/5) keeps the sector 2 pi R^3 (1 - 4/5) / 3 less the
+/// cap V(R, g) past the base. Each shared solid has two faces, the cone's three (its side, and
+/// the ball's zone and the base's disc).
+#[test]
+fn a_ball_a_hair_into_a_ball_or_a_plane_shares_a_closed_cap() {
+    all_fixes();
+    let g = 0.00002;
+    let cap = |r: f64, h: f64| PI * h * h * (r - h / 3.0);
+    let lens = |r: f64, s: f64| {
+        let d = r + s - g;
+        PI * g * g * (d * d + 2.0 * d * (r + s) - 3.0 * (r - s) * (r - s)) / (12.0 * d)
+    };
+    let ball = |x: f64, r: f64| make_sphere([x, 0.0, 0.0], r).unwrap();
+    let block = || make_box([-2000.0, -2000.0, -500.0], [4000.0, 4000.0, 500.0]).unwrap();
+    let (apex, radius) = ([100_000.0, -200_000.0, 50_040.0], 40.0 + g);
+    let (big, small) = (1000.0, 600.0);
+    let d = big - small + g;
+    // the crossing plane's depth under the small ball's top, and under the large one's
+    let high = g * (2.0 * big + g) / (2.0 * d);
+    let mut wrong = Vec::new();
+    for (what, a, b, op, faces, want) in [
+        (
+            "balls 10000 and 6000",
+            ball(0.0, 10_000.0),
+            ball(16_000.0 - g, 6_000.0),
+            BooleanOp::Intersect,
+            2,
+            lens(10_000.0, 6_000.0),
+        ),
+        (
+            "balls 1000 and 600",
+            ball(0.0, big),
+            ball(big + small - g, small),
+            BooleanOp::Intersect,
+            2,
+            lens(big, small),
+        ),
+        (
+            "a ball reaching out of a ball",
+            ball(d, small),
+            ball(0.0, big),
+            BooleanOp::Subtract,
+            2,
+            cap(small, high) - cap(big, high - g),
+        ),
+        (
+            "a ball in a block",
+            make_sphere([0.0, 0.0, big - g], big).unwrap(),
+            block(),
+            BooleanOp::Intersect,
+            2,
+            cap(big, g),
+        ),
+        (
+            "a block less a ball",
+            block(),
+            make_sphere([0.0, 0.0, big - g], big).unwrap(),
+            BooleanOp::Subtract,
+            7,
+            8e9 - cap(big, g),
+        ),
+        (
+            "a cone and a ball",
+            make_cone([100_000.0, -200_000.0, 50_000.0], 30.0, 0.0, 40.0).unwrap(),
+            make_sphere(apex, radius).unwrap(),
+            BooleanOp::Intersect,
+            3,
+            2.0 * PI * radius * radius * radius / 15.0 - cap(radius, g),
+        ),
+    ] {
+        let body = match boolean(a, b, op) {
+            Ok(Some(body)) => body,
+            other => {
+                wrong.push(format!("{what}: {other:?}"));
+                continue;
+            }
+        };
+        let report = body.check(CheckLevel::All).unwrap();
+        let found = (body.solid_count().unwrap(), body.counts().unwrap()[0]);
+        let measured = body.volume(1e-10).unwrap();
+        // the overlap is a difference of coordinates near 16000: 4e-12 of 2e-5 at most, and the
+        // lens goes with its square
+        if !report.is_valid() || found != (1, faces) || (measured - want).abs() > 1e-5 * want {
+            wrong.push(format!(
+                "{what}: {found:?} solids and faces of {measured}, want (1, {faces}) of {want}: {}",
+                report.text
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

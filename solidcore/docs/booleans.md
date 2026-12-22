@@ -1059,6 +1059,15 @@ What the port does today:
   tolerance each band takes the class of the point a hundred intersection tolerances off its
   middle, away from the other band. There is no lower bound: the circles are imprinted below the
   contact tolerance too.
+  A sphere δ past touching a sphere (from outside it or from inside) or a plane crosses it in one
+  small circle, and the two caps inside the circle lie at most δ apart, on the common normal
+  (`cap_witness`). Large spheres cross at so small an angle that, for δ up to twice the
+  intersection tolerance, the radial sector read the caps as one surface, and the result kept
+  faces that bound no material. A face is in the cap where the hulls of its edges are: on the
+  circle's side of its plane on a sphere, within the circle on a plane. A sphere's seam can cut
+  the cap in two faces, so the point is one of eight half way out to the circle that classifies
+  into the face with its foot in the other operand's face, and the face takes the class of the
+  point a hundred intersection tolerances off the other surface on its own side.
   Two planes crossing at a small angle θ leave the same kind of strip where one stops a hair
   inside the other (#32349, `plane_strip_witness`): a block's side drafted until its top edge
   stops g inside a box's wall crosses the wall g / sin θ below that edge, and between the
