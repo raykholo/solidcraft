@@ -743,29 +743,122 @@ fn a_half_nose_lofted_along_rails_joins_its_mirror_image_on_x_0() {
 fn periodic_sections_on_opposite_planes_with_straight_rails_close() {
     let mut s = crate::session();
     for (name, z, sign) in [("Foot", 0, 1), ("Middle", 10, 1), ("Head", 20, -1)] {
-        run(&mut s, "sketch.create", json!({"name": name, "plane": {
-            "origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, sign, 0]
-        }}));
-        run(&mut s, "sketch.spline.fit_point", json!({
-            "points": [[0, 10], [-10, 0], [0, -10], [10, 0]], "periodic": true
-        }));
+        run(
+            &mut s,
+            "sketch.create",
+            json!({"name": name, "plane": {
+                "origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, sign, 0]
+            }}),
+        );
+        run(
+            &mut s,
+            "sketch.spline.fit_point",
+            json!({
+                "points": [[0, 10], [-10, 0], [0, -10], [10, 0]], "periodic": true
+            }),
+        );
         run(&mut s, "sketch.finish", json!({}));
     }
-    run(&mut s, "sketch.create", json!({"name": "Guides", "plane": {
-        "origin": [0, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]
-    }}));
+    run(
+        &mut s,
+        "sketch.create",
+        json!({"name": "Guides", "plane": {
+            "origin": [0, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]
+        }}),
+    );
     run(&mut s, "sketch.line", json!({"points": [[10, 0], [10, 20]], "ids": ["upper"]}));
     run(&mut s, "sketch.line", json!({"points": [[-10, 0], [-10, 20]], "ids": ["lower"]}));
     run(&mut s, "sketch.finish", json!({}));
-    run(&mut s, "solid.loft", json!({
-        "sections": [{"sketch": "Foot"}, {"sketch": "Middle"}, {"sketch": "Head"}],
-        "rails": [{"sketch": "Guides", "curves": ["upper"]}, {"sketch": "Guides", "curves": ["lower"]}],
-        "operation": "new", "body_name": "Prism"
-    }));
-    let world = s.world_state().unwrap();
-    assert_eq!(
-        solidcraft_kernel::failing_check(&world.body("Prism").unwrap().body).unwrap(),
-        solidcraft_kernel::Checked::Passed
+    run(
+        &mut s,
+        "solid.loft",
+        json!({
+            "sections": [{"sketch": "Foot"}, {"sketch": "Middle"}, {"sketch": "Head"}],
+            "rails": [{"sketch": "Guides", "curves": ["upper"]}, {"sketch": "Guides", "curves": ["lower"]}],
+            "operation": "new", "body_name": "Prism"
+        }),
     );
+    let world = s.world_state().unwrap();
+    assert_eq!(solidcraft_kernel::failing_check(&world.body("Prism").unwrap().body).unwrap(), solidcraft_kernel::Checked::Passed);
+    assert!((measure(&s, "Prism").volume - 6100.0).abs() < 1e-5);
+}
+
+/// Exact subdivision changes the spline representation, not the section geometry.
+/// The middle section has eight cubic spans; the end sections have four.
+/// Four equally spaced fit points give quarter cubics with handles r/2. Green's
+/// integral of one quarter is 61*r^2/80, hence the straight prism's volume is
+/// (61/20)*r^2*h = 6100 mm^3 for r=10 and h=20. No attachment coordinates are used.
+#[test]
+fn subdivided_sections_on_opposite_planes_with_straight_rails_close() {
+    let mut s = crate::session();
+    for (name, z, sign) in [("Foot", 0, 1), ("Middle", 10, 1), ("Head", 20, -1)] {
+        run(
+            &mut s,
+            "sketch.create",
+            json!({"name": name, "plane": {
+                "origin": [0, 0, z], "x_dir": [1, 0, 0], "y_dir": [0, sign, 0]
+            }}),
+        );
+        let quarters = [
+            [[0.0, 10.0], [-5.0, 10.0], [-10.0, 5.0], [-10.0, 0.0]],
+            [[-10.0, 0.0], [-10.0, -5.0], [-5.0, -10.0], [0.0, -10.0]],
+            [[0.0, -10.0], [5.0, -10.0], [10.0, -5.0], [10.0, 0.0]],
+            [[10.0, 0.0], [10.0, 5.0], [5.0, 10.0], [0.0, 10.0]],
+        ];
+        let midpoint = |a: [f64; 2], b: [f64; 2]| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let mut spans = Vec::new();
+        for [a, b, c, d] in quarters {
+            if z == 10 {
+                // de Casteljau at 1/2 preserves each cubic exactly.
+                let ab = midpoint(a, b);
+                let bc = midpoint(b, c);
+                let cd = midpoint(c, d);
+                let abc = midpoint(ab, bc);
+                let bcd = midpoint(bc, cd);
+                let center = midpoint(abc, bcd);
+                spans.extend([[a, ab, abc, center], [center, bcd, cd, d]]);
+            } else {
+                spans.push([a, b, c, d]);
+            }
+        }
+        let mut points = vec![spans[0][0]];
+        for span in &spans {
+            points.extend_from_slice(&span[1..]);
+        }
+        let mut knots = vec![0.0; 4];
+        for i in 1..spans.len() {
+            knots.extend([i as f64 / spans.len() as f64; 3]);
+        }
+        knots.extend([1.0; 4]);
+        run(
+            &mut s,
+            "sketch.spline.control_knots",
+            json!({
+                "points": points, "degree": 3, "knots": knots
+            }),
+        );
+        run(&mut s, "sketch.finish", json!({}));
+    }
+    run(
+        &mut s,
+        "sketch.create",
+        json!({"name": "Guides", "plane": {
+            "origin": [0, 0, 0], "x_dir": [0, 1, 0], "y_dir": [0, 0, 1]
+        }}),
+    );
+    run(&mut s, "sketch.line", json!({"points": [[10, 0], [10, 20]], "ids": ["upper"]}));
+    run(&mut s, "sketch.line", json!({"points": [[-10, 0], [-10, 20]], "ids": ["lower"]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(
+        &mut s,
+        "solid.loft",
+        json!({
+            "sections": [{"sketch": "Foot"}, {"sketch": "Middle"}, {"sketch": "Head"}],
+            "rails": [{"sketch": "Guides", "curves": ["upper"]}, {"sketch": "Guides", "curves": ["lower"]}],
+            "operation": "new", "body_name": "Prism"
+        }),
+    );
+    let world = s.world_state().unwrap();
+    assert_eq!(solidcraft_kernel::failing_check(&world.body("Prism").unwrap().body).unwrap(), solidcraft_kernel::Checked::Passed);
     assert!((measure(&s, "Prism").volume - 6100.0).abs() < 1e-5);
 }
