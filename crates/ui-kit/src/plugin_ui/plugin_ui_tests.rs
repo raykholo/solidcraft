@@ -254,6 +254,44 @@ fn toolbar_flags_resolve_with_disabled_missing_data() {
     assert!(super::resolve_flag(None, &data, true, false));
 }
 
+/// A finished step reads in the theme's success colour, whatever the label's role; without the
+/// tone a label keeps its role's colour.
+#[test]
+fn a_label_with_the_success_tone_draws_in_the_success_colour() {
+    let ctx = context();
+    let ink =
+        |tree: Value| {
+            assert_eq!(check(&tree, &declared), Ok(()));
+            let host = Host { prefix: "plugin-panel:guide:main", data: &data, browse: None, read_once: "Read once." };
+            let output = frame(&ctx, Vec::new(), |ui| {
+                assert!(draw(ui, &tree, &host, &declared).unwrap().fired.is_empty());
+            });
+            let inks: Vec<_> =
+                output
+                    .shapes
+                    .iter()
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == "Done" => text.galley.job.sections.first().map(|section| {
+                            if section.format.color == egui::Color32::PLACEHOLDER { text.fallback_color } else { section.format.color }
+                        }),
+                        _ => None,
+                    })
+                    .collect();
+            assert_eq!(inks.len(), 1, "{tree}");
+            inks[0]
+        };
+    let t = Tokens::get();
+    assert_ne!(t.form_success, t.form_ink);
+    assert_eq!(ink(json!({"control": "label", "id": "a", "text": "Done", "tone": "success"})), t.form_success);
+    assert_eq!(ink(json!({"control": "label", "id": "a", "text": "Done", "role": "heading", "tone": "success"})), t.form_success);
+    assert_eq!(ink(json!({"control": "label", "id": "a", "text": "Done", "role": "heading", "tone": "plain"})), t.form_ink);
+    assert_eq!(ink(json!({"control": "label", "id": "a", "text": "Done"})), t.form_dim);
+    assert_eq!(
+        check(&json!({"control": "label", "id": "a", "text": "Done", "tone": "green"}), &declared),
+        Err(Refusal::UnknownValue { control: "label".into(), prop: "tone".into(), value: "green".into() })
+    );
+}
+
 #[test]
 fn rich_controls_draw_through_the_kit_and_stay_within_the_panel() {
     let ctx = context();

@@ -109,6 +109,11 @@ impl Label {
         self.0.insert("role".into(), value.into_value());
         self
     }
+    /// `success` for a finished step, such as Done. It replaces the role's look.
+    pub fn tone(mut self, value: impl PropValue) -> Self {
+        self.0.insert("tone".into(), value.into_value());
+        self
+    }
     pub fn into_json(self) -> Value {
         Value::Object(self.0)
     }

@@ -24,6 +24,7 @@ A line of text. Since version 2.
 |---|---|---|---|
 | `text` | text, bindable | required | The text. |
 | `role` | `note`, `hint`, `heading` | `"note"` | `hint` for dim help text, `heading` above a group. |
+| `tone` | `plain`, `success` | `"plain"` | `success` for a finished step, such as Done. It replaces the role's look. |
 
 ## `paragraph`
 

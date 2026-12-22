@@ -229,6 +229,9 @@ capability before running the plugin.
 links. `heading` takes `text` and introduces a section above the smaller
 `label` with `role: "heading"`. Neither accepts styling properties.
 
+`label` takes `tone: "success"` for a finished step, such as "Done": it is drawn in the
+theme's success colour, whatever its `role`. It needs UI version 4.
+
 `image` takes a literal `file` path inside the plugin package and optional `alt`
 text. It preserves the picture's proportions and fits within the panel width.
 Only still PNG and JPEG pictures are accepted: at most 512 KiB per file,

@@ -97,6 +97,12 @@ fn validate_node(node: &Value, depth: usize, ids: &mut BTreeSet<String>, nodes: 
     {
         return Err(invalid(FIELD, "paragraph, heading, and image need UI version 4"));
     }
+    if node.get("control").and_then(Value::as_str) == Some("label")
+        && node.get("tone").is_some()
+        && runtime.ui.as_ref().is_none_or(|ui| ui.ui_version < 4)
+    {
+        return Err(invalid(FIELD, "a label's tone needs UI version 4"));
+    }
     if node.get("control").and_then(Value::as_str) == Some("file") && runtime.ui.as_ref().is_none_or(|ui| ui.ui_version < 3) {
         return Err(invalid(FIELD, "file needs UI version 3"));
     }

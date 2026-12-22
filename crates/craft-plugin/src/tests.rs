@@ -2888,6 +2888,28 @@ fn panel_pictures_refuse_missing_bad_oversized_and_animated_files() {
 }
 
 #[test]
+fn a_label_tone_requires_version_four() {
+    let mut value = panel_manifest();
+    value["capabilities"] = json!(["commands@0.2", "ui@0.4"]);
+    for version in [2, 3, 4] {
+        value["runtime"]["ui"]["ui_version"] = json!(version);
+        value["runtime"]["ui"]["panels"][0]["layout"]["nodes"][0]["widget"] = json!({"controls":{"root":
+            {"control":"label", "id":"state", "text":"Done", "tone":"success"}
+        }});
+        if version == 4 {
+            parse(&value).unwrap();
+        } else {
+            let error = parse(&value).unwrap_err().to_string();
+            assert!(error.contains("runtime.ui.controls") && error.contains("UI version 4"), "{error}");
+        }
+        value["runtime"]["ui"]["panels"][0]["layout"]["nodes"][0]["widget"] = json!({"controls":{"root":
+            {"control":"label", "id":"state", "text":"Done"}
+        }});
+        parse(&value).unwrap();
+    }
+}
+
+#[test]
 fn panel_file_control_requires_version_three() {
     let mut value = panel_manifest();
     value["capabilities"] = json!(["commands@0.2", "ui@0.4"]);

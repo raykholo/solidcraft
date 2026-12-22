@@ -38,6 +38,10 @@ pub static CONTROLS: &[Control] = &[
         props: &[
             Prop::text("text", "The text.").required(),
             Prop::choice("role", &["note", "hint", "heading"], "`hint` for dim help text, `heading` above a group.").fixed(),
+            Prop {
+                since: 4,
+                ..Prop::choice("tone", &["plain", "success"], "`success` for a finished step, such as Done. It replaces the role's look.").fixed()
+            },
         ],
         events: &[],
         draw: |ui, node, out| {
@@ -45,9 +49,10 @@ pub static CONTROLS: &[Control] = &[
             // The style's key names the text's scenario handle; the plugin-scoped one keeps two
             // plugins' labels apart.
             let key = out.handle(node);
-            let style = match node.text("role", out).as_str() {
-                "hint" => Text::Hint(&key),
-                "heading" => Text::Heading(&key),
+            let style = match (node.text("tone", out).as_str(), node.text("role", out).as_str()) {
+                ("success", _) => Text::SuccessReport(&key),
+                (_, "hint") => Text::Hint(&key),
+                (_, "heading") => Text::Heading(&key),
                 _ => Text::Note(&key),
             };
             let response = text(ui, &shown, style);

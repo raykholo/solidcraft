@@ -320,6 +320,14 @@
             }
           ],
           "description": "The text."
+        },
+        "tone": {
+          "default": "plain",
+          "description": "`success` for a finished step, such as Done. It replaces the role's look.",
+          "enum": [
+            "plain",
+            "success"
+          ]
         }
       },
       "required": [
