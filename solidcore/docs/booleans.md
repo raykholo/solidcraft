@@ -1059,6 +1059,15 @@ What the port does today:
   tolerance each band takes the class of the point a hundred intersection tolerances off its
   middle, away from the other band. There is no lower bound: the circles are imprinted below the
   contact tolerance too.
+  A sphere δ past touching a sphere (from outside it or from inside) or a plane crosses it in one
+  small circle, and the two caps inside the circle lie at most δ apart, on the common normal
+  (#31834, `cap_witness`). Large spheres cross at so small an angle that, for δ up to twice the
+  intersection tolerance, the radial sector read the caps as one surface, and the result kept
+  faces that bound no material. A face is in the cap where the hulls of its edges are: on the
+  circle's side of its plane on a sphere, within the circle on a plane. A sphere's seam can cut
+  the cap in two faces, so the point is one of eight half way out to the circle that classifies
+  into the face with its foot in the other operand's face, and the face takes the class of the
+  point a hundred intersection tolerances off the other surface on its own side.
   Two planes crossing at a small angle θ leave the same kind of strip where one stops a hair
   inside the other (#32349, `plane_strip_witness`): a block's side drafted until its top edge
   stops g inside a box's wall crosses the wall g / sin θ below that edge, and between the
@@ -1136,6 +1145,19 @@ What the port does today:
   (`solidcore-ops` `boolean.rs`, `parallel_holes_a_hair_less_than_tangent_cut_as_touching`).
   Parallel cones overlapping past the tolerance (drill points) are still met by the marching
   intersection, and so are coplanar faces bounded by such circles.
+  Two cylinders whose axes cross and whose walls overlap past touching by no more than the
+  contact tolerance, where both bound faces, touch at one point (`crossed_walls_in_contact`,
+  `surface/cone/p3.rs`): on the common perpendicular of the axes, the walls are nearest there,
+  and the point is taken midway between them, which must lie within that tolerance of both
+  walls and on both faces' domains; elsewhere they cross nowhere. A hole along a pocket wall
+  that ends in an exact round, the round's start a hair inside the hole's wall, had the
+  marching intersection trace a loop about ten micrometres long across the round, which the
+  wall's line of contact with the hole did not meet, and the merge put a face in the wrong
+  sector (`kernel-solidcore` `tests.rs`,
+  `a_hole_along_a_pocket_wall_leaning_a_hair_into_it_at_an_exact_round_cuts`, and
+  `solidcore-ops` `boolean.rs`,
+  `a_hole_whose_wall_dips_a_hair_into_a_crossing_hole_cuts_as_touching`). Walls overlapping
+  past the tolerance are still met by the marching intersection.
 - **A contact at the tolerance.** Each site decides the contact from its own copy of the two
   curves (an edge's circle, a face pair's intersection curve, an osculating circle), the same
   curves by different constructions, a few roundings of their coordinates apart. A boss placed
@@ -1201,6 +1223,18 @@ What the port does today:
   them had no vertex to end on (a plate cut by notches whose entry arcs are tangent to its
   side). The touch is taken only along an end that the requested part of the wall holds and
   where its line meets the plane's own patch; else the crossing stays.
+  A plane that leans a hair off a cylinder's axis direction, past the parallel test's angle
+  (3.6e-8 rad), is read as a cone's generator is: where a face's wall and the plane meet and
+  both ends of the wall's generator under the normal lie within the zone tolerance of the
+  plane (by `within_contact_tol`), the plane touches the wall along that generator. The
+  plane's distance is affine along the generator, so the whole of it lies within that
+  tolerance. The exact section is an ellipse of major radius r / θ (1.5e7 mm at r = 7.55 and
+  θ = 5e-7): trimmed to the face, a hairpin round the generator whose tip has a radius of
+  curvature θ r, a few millionths of a millimetre, about a sliver no deeper than the
+  tolerance, which the check refused as a cusp (a hole whose side runs along a pocket wall
+  drawn 1e-6 off parallel, `solidcore-ops` `boolean.rs`,
+  `a_cylinder_cut_along_a_pocket_wall_leaning_a_hair_into_it_at_a_fillet_is_valid`). Bare
+  surfaces keep the ellipse.
 - **A cusp swept onto a face.** A profile whose arc runs tangentially into its line at a
   corner (a cusp) has two edges there that stay within the tolerance of each other for
   `√(2rτ)` past the corner, about 0.02 mm at r = 30, and swept, two faces as close.
