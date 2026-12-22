@@ -8551,6 +8551,10 @@ fn background(px: ScPixel) -> vec4<f32> { return sc.top; }
         let newer = put(&root, "b.zip", &gears("0.2.0"));
         let dry = s.execute("plugin.install", &json!({"path": newer, "dry_run": true})).unwrap();
         assert_eq!(dry["replaces"], "Gears 0.1.0");
+        // What the browser asks: the same answer from the virtual filesystem.
+        let plugins = root.join("plugins");
+        assert_eq!(crate::plugin::install::installed_in_vfs(&plugins, "gears"), Some(("Gears".into(), "0.1.0".into())));
+        assert_eq!(crate::plugin::install::installed_in_vfs(&plugins, "other"), None);
         let refused = s.execute("plugin.install", &json!({"path": newer})).unwrap_err().to_string();
         assert!(refused.contains("already installed"), "{refused}");
         let dir = root.join("plugins");

@@ -222,10 +222,7 @@ fn install(s: &mut Session, p: &Value) -> Result<Value> {
         plugin::store_grants(&mut scratch, &plugin, p.approve.map(Into::into).unwrap_or_default())?;
         scratch.plugin_state
     };
-    #[cfg(not(target_arch = "wasm32"))]
     let replaces = plugin::install::installed(&dir, &manifest.id).map(|(name, version)| format!("{name} {version}").trim().to_string());
-    #[cfg(target_arch = "wasm32")]
-    let replaces: Option<String> = None;
     let previous_commands = solidcraft_io::vfs::read(&folder.join("plugin.json").to_string_lossy(), plugin::MAX_MANIFEST_BYTES)
         .ok()
         .and_then(|bytes| plugin::parse_package_manifest(&bytes, &manifest.id, &folder).ok())
