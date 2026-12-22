@@ -3691,7 +3691,9 @@ fn panel_timers_are_cancelled_before_dispatch_when_the_panel_is_closed() {
     let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
     let ctx = egui::Context::default();
     crate::plugin_events::observe(&mut app);
-    app.plugins.events.take_due(0.11);
+    // Clear the first design notice and the first camera notice, so only the timer is left.
+    while app.plugins.events.take_due(0.11).is_some() {}
+    assert!(app.plugins.events.take_due(1.0).is_none());
     app.session.plugin_state.timers.push(solidcraft_engine::plugin::PanelTimer {
         plugin: "closed".into(),
         entry: "refresh".into(),
