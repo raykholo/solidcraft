@@ -276,6 +276,11 @@ receive these events. One worker runs at a time, with changes during that call
 folded into one pending notification. A listener failure stays in its own diagnostics
 and never cancels camera navigation. Existing design listeners keep their subscriptions.
 
+While the last listener, timer or `on_show` entry to finish has failed, the plugin's panels
+show one line saying the page may be out of date. Any entry's success removes it, including a
+button's. The reason is in the line's tooltip, in Preferences > Plugins and in the log. A
+failure of a button the user pressed is shown in full.
+
 ## Pointing at host controls
 
 A guided panel can request the optional `point-at@0.1` capability. The host lists

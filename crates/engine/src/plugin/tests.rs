@@ -4437,13 +4437,16 @@ mod native {
         design_changed(&mut s, Some(token.clone()));
         let failure = s.plugin_state.listener_entry_failures["sample"]["fail"].clone();
         let diagnostic = s.plugin_state.listener_failures["sample"].clone();
+        assert!(s.plugin_state.listener_stale.contains("sample"));
         let links = [LinkChange { component: 1, name: Some("Bracket".into()), path: "part.sc".into(), read: true, digest: "new".into() }];
         design_notifications(&mut s, Some(token.clone()), false, &links);
         assert!(s.plugin_state.listener_data.contains_key("sample.refresh"), "the other listener succeeded");
         assert_eq!(s.plugin_state.listener_entry_failures["sample"]["fail"], failure);
         assert_eq!(s.plugin_state.listener_failures["sample"], diagnostic, "links-only success retains the design listener's diagnostic");
+        assert!(!s.plugin_state.listener_stale.contains("sample"), "any entry's success ends the out-of-date line");
         design_notifications(&mut s, Some(token.clone()), true, &links);
         assert_eq!(s.plugin_state.listener_entry_failures["sample"]["fail"], failure, "later success in the same delivery cannot clear it");
+        assert!(s.plugin_state.listener_stale.contains("sample"), "a delivery with a failure shows the line");
 
         std::fs::write(f.0.join("sample/plugin.wasm"), component("i32.const 4 local.get 2 i32.store i32.const 8 local.get 3 i32.store")).unwrap();
         f.install(&mut s, json!({}));

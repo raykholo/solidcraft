@@ -131,6 +131,9 @@ pub struct AppState {
     pub listener_failures: BTreeMap<String, String>,
     /// Diagnostics by package and listener entry. A different entry's success cannot clear them.
     pub listener_entry_failures: BTreeMap<String, BTreeMap<String, String>>,
+    /// Packages whose panels may be out of date after a failure above. Any entry's success takes
+    /// the package out, while the diagnostics stay until the failed entry itself succeeds.
+    pub listener_stale: BTreeSet<String>,
     /// Each plugin's last failed run, until its next successful one: shown in its panels and read
     /// by the plugin (`plugin.last_failure`). Application state, never design data.
     pub run_failures: run_failures::RunFailures,

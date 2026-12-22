@@ -9,6 +9,7 @@ use solidcraft_engine::panels::*;
 use solidcraft_engine::plugin::{PanelSnapshot, ui as model};
 
 use super::*;
+use crate::ui_kit::BackingTooltipExt as _;
 
 pub(super) const PREFIX: &str = "plugin.";
 const MAX_ACTIONS: usize = 16;
@@ -25,7 +26,8 @@ struct Snapshot {
     actions: VecDeque<QueuedAction>,
     visibility: BTreeMap<(u64, String, String), u64>,
     document: String,
-    listener_failures: BTreeMap<String, String>,
+    /// Why each plugin's panels may be out of date; only those with no success since.
+    stale: BTreeMap<String, String>,
     /// Each plugin's last failed run, as the window keeps it (#30451).
     run_failures: solidcraft_engine::plugin::run_failures::RunFailures,
     /// The failure banners the user closed since the last frame's sync: plugin and the `seq` of
@@ -179,6 +181,11 @@ fn default_height(requested: Option<f32>, min_height: f32) -> f32 {
     }
 }
 
+fn stale_failures(session: &solidcraft_engine::Session) -> BTreeMap<String, String> {
+    let state = &session.plugin_state;
+    state.listener_failures.iter().filter(|(id, _)| state.listener_stale.contains(*id)).map(|(id, error)| (id.clone(), error.clone())).collect()
+}
+
 /// Merge writes and capture data once per egui frame. No plugin code runs here.
 pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
     // Restore the actual workspace before consuming a guest visibility request.
@@ -192,7 +199,7 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
     let actions = {
         let mut snapshot = state.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "plugin panel data borrowed"))?;
         snapshot.document = app.session.document_id.clone();
-        snapshot.listener_failures.clone_from(&app.session.plugin_state.listener_failures);
+        snapshot.stale = stale_failures(&app.session);
         for (plugin, seq) in std::mem::take(&mut snapshot.dismissed) {
             app.session.plugin_state.run_failures.dismiss(&plugin, seq);
         }
@@ -271,7 +278,7 @@ pub(super) fn refresh_document_if_stale(app: &crate::SolveApp) -> PanelResult<()
     let panels = app.session.plugin_panels();
     let mut snapshot = integration.plugins.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "plugin panel data borrowed"))?;
     snapshot.document = app.session.document_id.clone();
-    snapshot.listener_failures.clone_from(&app.session.plugin_state.listener_failures);
+    snapshot.stale = stale_failures(&app.session);
     snapshot.panels = panels.into_iter().map(|panel| Ok((instance(&panel)?.0, panel))).collect::<PanelResult<_>>()?;
     Ok(())
 }
@@ -504,8 +511,11 @@ impl PanelController for PluginController {
             return Ok(());
         }
         self.availability(&context.owner, services.models).require()?;
-        if let Some(failure) = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.listener_failures.get(&panel.plugin).cloned()) {
-            ui.label(tr!("prefs.plugin_listener_failed", error = &failure));
+        if let Some(failure) = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.stale.get(&panel.plugin).cloned()) {
+            // One quiet line: the whole reason is for the plugin's author, on hover, in Preferences and in the log.
+            let id = format!("plugin-stale:{}:{}", panel.plugin, panel.panel.id);
+            crate::ui_kit::text(ui, tr!("ui.plugin_page_stale"), crate::ui_kit::Text::Note(&id))
+                .backing_on_hover_text(tr!("prefs.plugin_listener_failed", error = &failure));
         }
         let run_failure = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.run_failures.shown(&panel.plugin).cloned());
         if let Some(failure) = run_failure

@@ -86,6 +86,7 @@ pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, ch
         let package = match package {
             Ok(package) => package,
             Err(error) => {
+                mark_stale(session, &id, "package", &error);
                 retain_failure(session, id, error);
                 continue;
             }
@@ -120,6 +121,8 @@ pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, ch
             failures.retain(|entry, _| entry.starts_with("on_show:") || listeners.iter().any(|listener| listener.entry == *entry));
         }
         let mut invoked = false;
+        // One delivery counts as a whole, so the order of its listeners does not matter.
+        let mut failed = false;
         for listener in listeners {
             let include_links = !links.is_empty() && listener.on.iter().any(|on| on == "design.links_changed");
             if !(view_changed && listener.on.iter().any(|on| on == "view.changed")
@@ -158,6 +161,8 @@ pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, ch
                     }
                 }
                 Err(error) => {
+                    failed = true;
+                    mark_stale(session, &id, &listener.entry, &error);
                     session
                         .plugin_state
                         .listener_entry_failures
@@ -169,6 +174,9 @@ pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, ch
         }
         if !invoked {
             continue;
+        }
+        if !failed {
+            session.plugin_state.listener_stale.remove(&id);
         }
         let failures = session.plugin_state.listener_entry_failures.get(&id);
         if let Some(failures) = failures.filter(|failures| !failures.is_empty()) {
@@ -184,6 +192,12 @@ pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, ch
     // behavior; the window filters their output before publishing it.
     std::sync::Arc::make_mut(&mut session.plugin_state.listener_data)
         .retain(|key, _| approved_listeners.contains(key) || key.split_once('.').is_some_and(|(id, _)| session.disabled_plugins.contains(id)));
+}
+
+/// The panels say they may be out of date; the log keeps the whole reason.
+fn mark_stale(session: &mut Session, id: &str, entry: &str, error: &impl std::fmt::Display) {
+    log::warn!("plugin {id}: {entry}: {error}");
+    session.plugin_state.listener_stale.insert(id.into());
 }
 
 fn retain_failure(session: &mut Session, id: String, error: impl std::fmt::Display) {
@@ -360,6 +374,7 @@ pub fn timer_notifications(session: &mut Session, now_ms: u64) {
         })();
         match result {
             Ok(()) => {
+                session.plugin_state.listener_stale.remove(&timer.plugin);
                 if let Some(failures) = session.plugin_state.listener_entry_failures.get_mut(&timer.plugin) {
                     failures.remove(&timer.entry);
                     if failures.is_empty() {
@@ -368,6 +383,7 @@ pub fn timer_notifications(session: &mut Session, now_ms: u64) {
                 }
             }
             Err(error) => {
+                mark_stale(session, &timer.plugin, &timer.entry, &error);
                 session
                     .plugin_state
                     .listener_entry_failures
@@ -437,6 +453,12 @@ pub fn panel_shown(session: &mut Session, plugin: &str, panel: &str) {
         Ok(())
     })();
     let key = format!("on_show:{panel}");
+    match &result {
+        Ok(()) => {
+            session.plugin_state.listener_stale.remove(plugin);
+        }
+        Err(error) => mark_stale(session, plugin, &key, error),
+    }
     let failures = session.plugin_state.listener_entry_failures.entry(plugin.into()).or_default();
     if let Err(error) = result {
         failures.insert(key, error.to_string().chars().take(4096).collect());

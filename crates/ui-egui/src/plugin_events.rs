@@ -292,6 +292,11 @@ fn completed(app: &mut SolveApp, job: Job, mut state: AppState) {
             } else {
                 app.session.plugin_state.listener_entry_failures.remove(&id);
             }
+            if state.listener_stale.contains(&id) {
+                app.session.plugin_state.listener_stale.insert(id.clone());
+            } else {
+                app.session.plugin_state.listener_stale.remove(&id);
+            }
             if let Some(error) = state.listener_failures.remove(&id) {
                 app.session.plugin_state.listener_failures.insert(id, error);
             } else {
