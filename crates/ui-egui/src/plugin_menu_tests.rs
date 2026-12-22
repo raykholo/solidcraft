@@ -4941,6 +4941,8 @@ mod native {
         h.app.session.plugin_state.plugins_dir = Some(h.dir.clone());
         h.app.services.tickets_http = Some(Arc::new(|_, _| {}));
         let inspected = h.app.run("plugin.inspect", json!({"path": folder.to_string_lossy()})).unwrap();
+        // SolidCat never offers Report…: its problem reports don't go to SolidCraft.
+        #[cfg(not(feature = "solidcat"))]
         assert!(crate::issue_report::toast_offers_report(&h.app), "precondition: error toasts offer Report… here");
 
         // The structured control-channel reply carries the invalid-input refusal details.
