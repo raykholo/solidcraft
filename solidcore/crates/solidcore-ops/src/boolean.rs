@@ -1034,6 +1034,85 @@ mod tests {
         session::set_thread_fixes(solidcore::kernel::UpstreamFixes::NAMES.iter().copied()).unwrap();
     }
 
+    /// The removed quadrant has volume pi/2 * (2 R^3/3 - R^2 g + g^3/3).
+    /// Subtracting it from 4 pi R^3/3 gives pi * (R^3 + R^2 g/2 - g^3/6).
+    /// The corner is beside the poles, so its arc ends must remain distinct from them.
+    #[test]
+    fn sphere_notch_beside_poles_preserves_the_gap() {
+        assert_sphere_notches(&[(10.0, 0.00002), (10.0, -0.00002), (10000.0, 0.0001)]);
+    }
+
+    /// The gaps on either side of those three, one tolerance and ten: the first are the
+    /// nearest a corner can be to the poles and still be told from them.
+    #[test]
+    fn sphere_notch_one_and_ten_tolerances_beside_poles() {
+        assert_sphere_notches(&[
+            (10.0, 0.00001),
+            (10.0, -0.00001),
+            (10.0, 0.0001),
+            (10.0, -0.0001),
+        ]);
+    }
+
+    /// The other gaps of #32271 on the large ball.
+    #[test]
+    fn sphere_notch_beside_poles_of_a_large_ball() {
+        assert_sphere_notches(&[
+            (10000.0, 0.00002),
+            (10000.0, -0.00002),
+            (10000.0, -0.0001),
+            (10000.0, 0.0002),
+            (10000.0, -0.0005),
+        ]);
+    }
+
+    fn assert_sphere_notches(cases: &[(f64, f64)]) {
+        all_fixes();
+        let mut failures = Vec::new();
+        for &(radius, gap) in cases {
+            let ball = crate::make_sphere([0.0; 3], radius).unwrap();
+            let cutter = make_box(
+                [0.0, gap, -2.0 * radius],
+                [2.0 * radius, 2.0 * radius - gap, 4.0 * radius],
+            )
+            .unwrap();
+            let result = boolean(ball, cutter, BooleanOp::Subtract);
+            let body = match result {
+                Ok(Some(body)) => body,
+                Ok(None) => {
+                    failures.push(format!("R={radius}, g={gap}: empty result"));
+                    continue;
+                }
+                Err(error) => {
+                    failures.push(format!("R={radius}, g={gap}: {error}"));
+                    continue;
+                }
+            };
+            let expected = std::f64::consts::PI
+                * (radius * radius * radius + radius * radius * gap / 2.0 - gap * gap * gap / 6.0);
+            // Collect every case before asserting: a wrong volume in the first case must
+            // not hide a refusal or invalid topology in either of the other two.
+            let volume = body.volume(1e-10);
+            let solids = body.solid_count();
+            let check = body.check(CheckLevel::All);
+            match volume {
+                Ok(volume) if (volume - expected).abs() < expected * 1e-9 => {}
+                other => failures.push(format!(
+                    "R={radius}, g={gap}: volume {other:?}, expected {expected}"
+                )),
+            }
+            match solids {
+                Ok(1) => {}
+                other => failures.push(format!("R={radius}, g={gap}: solid count {other:?}")),
+            }
+            match check {
+                Ok(report) if report.failures == 0 => {}
+                other => failures.push(format!("R={radius}, g={gap}: validity {other:?}")),
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     #[test]
     fn crossing_reports_the_second_operands_original_face_slots() {
         use solidcore::math::Point3;

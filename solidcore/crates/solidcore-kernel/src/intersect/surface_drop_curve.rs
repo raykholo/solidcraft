@@ -187,8 +187,15 @@ impl SolutionObject for NoObject {
 // ---- callees that dispatch on the surface kind ------------------------------------------
 
 /// `IsSingularity(uv, eSingDir)` (virtual, default tolerances): the plane override
-/// (none); other kinds run `SmSurface::IsSingularity`.
-fn is_singularity(k: &Kernel, surface: &Surface, uv: Point2) -> Result<(bool, SurfParamType)> {
+/// (none); other kinds run `SmSurface::IsSingularity`. Not upstream (#32271): a point
+/// proved farther than the drop's tolerance `tol` from the pole is not on it
+/// ([`Surface::is_off_pole`]).
+fn is_singularity(
+    k: &Kernel,
+    surface: &Surface,
+    uv: Point2,
+    tol: f64,
+) -> Result<(bool, SurfParamType)> {
     match surface.kind() {
         SurfaceKind::Plane(p) => Ok(p.is_singularity()),
 
@@ -205,6 +212,9 @@ fn is_singularity(k: &Kernel, surface: &Surface, uv: Point2) -> Result<(bool, Su
         | SurfaceKind::OffsetSurface(_)
         | SurfaceKind::SrfInVolume(_) => {
             let s = surface.is_singularity(k, uv, EFF_ZERO, false)?;
+            if s.singular && surface.is_off_pole(k, uv, s.direction, tol)? {
+                return Ok((false, SurfParamType::Neither));
+            }
             Ok((s.singular, s.direction))
         }
     }
@@ -796,7 +806,7 @@ impl<'s> SurfaceDropCurve<'s> {
 
         // output DropUVCurve tangent as projection of curve3DTangent to SurfaceTangentPlane
         //   when surface point is singular - return appropriate isoParam direction
-        let (singular, sing_dir) = is_singularity(k, surface, uv)?;
+        let (singular, sing_dir) = is_singularity(k, surface, uv, self.base.approx_tol_3d)?;
         if !singular {
             // when surfPoint is not singular - project curve3dTangent to get curveUVTangent
             let uvs = drop_vectors(pnt.surface[1][0], pnt.surface[0][1], &[pnt.curve_3d[1]])?;
@@ -1448,7 +1458,7 @@ impl<'s> SurfaceDropCurve<'s> {
 
                 // If we start out at a singularity point then we need to step
                 // off a little and try again.
-                let (singular, singular_dir) = is_singularity(k, surface, uv)?;
+                let (singular, singular_dir) = is_singularity(k, surface, uv, approx_tol)?;
                 if singular {
                     start = curve.evaluate_point(k, ivl.evaluate(0.001))?;
                     let (tmp, answer) = surface_global_point_solve_answer(
