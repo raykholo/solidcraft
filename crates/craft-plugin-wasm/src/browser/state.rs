@@ -10,6 +10,9 @@ extern "C" {
     fn now() -> f64;
 }
 
+/// The host call that marks a control. Its WIT error type is its own, not the plugin API's.
+pub(super) const POINT_AT: &str = "guidance.point-at";
+
 pub(super) struct State<H> {
     pub(super) host: H,
     effect: Effect,
@@ -132,7 +135,8 @@ impl<H: PluginHost> State<H> {
         }
         Ok(())
     }
-    /// Every error is sticky: a caught WIT error still prevents commit.
+    /// An error is sticky: a caught WIT error still prevents commit. Only a refused marker is not,
+    /// as on the desktop: the plugin carries on without it.
     pub(super) fn dispatch(&mut self, operation: &str, encoded: &str) -> Result<Value> {
         let entered = now();
         let result = (|| {
@@ -147,7 +151,10 @@ impl<H: PluginHost> State<H> {
         })();
         self.host_ms += (now() - entered).max(0.0);
         if let Err(error) = &result {
-            self.failed.get_or_insert_with(|| error.clone());
+            let ends_run = matches!(error, HostError::Cancelled | HostError::Exhausted { .. });
+            if ends_run || operation != POINT_AT {
+                self.failed.get_or_insert_with(|| error.clone());
+            }
         }
         result
     }
@@ -254,6 +261,13 @@ impl<H: PluginHost> State<H> {
                 self.panel(panel)?;
                 let visible = args.get(1).and_then(Value::as_bool).ok_or_else(|| invalid("ui.visible", "expected boolean"))?;
                 self.host.ui_show_panel(panel, visible)?;
+                Ok(Value::Null)
+            }
+            POINT_AT => {
+                self.capability("point-at@0.1")?;
+                let panel = text(args, 0)?;
+                self.panel(panel)?;
+                self.host.ui_point_at(panel, args.get(1).and_then(Value::as_str))?;
                 Ok(Value::Null)
             }
             "timer.after" | "timer.every" => {

@@ -154,6 +154,9 @@ fn call<H: PluginHost + 'static>(
         };
         let reply = match dispatched {
             Ok(value) => serde_json::json!({"ok": true, "value": value}),
+            Err(error) if operation == state::POINT_AT => {
+                serde_json::json!({"ok": false, "error": {"tag": "refused", "val": error.to_string()}})
+            }
             Err(error) => serde_json::json!({"ok": false, "error": wit_error(error)}),
         };
         reply.to_string()

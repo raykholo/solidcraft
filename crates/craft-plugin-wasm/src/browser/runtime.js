@@ -62,7 +62,7 @@ export async function prepare(bytes, memory, background, meter) {
   for (const name of output.imports) {
     // jco lists an import by its interface name, with or without the package version.
     const match = /^craft:plugin\/([^@]+)(?:@0\.2\.0)?$/.exec(name);
-    if (!/^craft:host\/grants(?:@0\.1\.0)?$/.test(name) && (!match || !allowed.has(match[1]))) throw new Error(`unsupported component import: ${name}`);
+    if (!/^craft:host\/(?:grants|guidance)(?:@0\.1\.0)?$/.test(name) && (!match || !allowed.has(match[1]))) throw new Error(`unsupported component import: ${name}`);
   }
   const compile = async maximum => {
     const modules = new Map();
@@ -170,6 +170,7 @@ export function check_imports(bytes, memory, capabilities) {
   for (const name of prepared.imports) {
     const base = name.replace(/@[0-9.]+$/, '');
     const required = base === 'craft:host/grants' ? 'host@0.1'
+      : base === 'craft:host/guidance' ? 'point-at@0.1'
       : base === 'craft:plugin/ui-v3' ? 'ui-controls@0.1'
       : base === 'craft:plugin/timer' ? 'timer@0.1'
       : /^craft:plugin\/ui(?:-v2)?$/.test(base) ? 'ui@0.1' : undefined;

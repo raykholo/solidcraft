@@ -20,6 +20,7 @@ struct Host {
     panel_controls: Option<craft_plugin::ui::ControlsSpec>,
     own_grants: Option<Value>,
     timers: Vec<(u64, String, bool)>,
+    marker: Option<(String, Option<String>)>,
 }
 impl PluginHost for Host {
     fn own_grants(&mut self) -> Result<Value> {
@@ -27,6 +28,13 @@ impl PluginHost for Host {
     }
     fn ui_set_controls(&mut self, _: &str, tree: &craft_plugin::ui::ControlsSpec, _: &craft_plugin::RuntimeManifest) -> Result<()> {
         self.panel_controls = Some(tree.clone());
+        Ok(())
+    }
+    fn ui_point_at(&mut self, panel: &str, target: Option<&str>) -> Result<()> {
+        if target == Some("nowhere") {
+            return Err(HostError::InvalidInput { field: "target".into(), reason: "unknown control".into() });
+        }
+        self.marker = Some((panel.into(), target.map(str::to_owned)));
         Ok(())
     }
     fn schedule_timer(&mut self, ms: u64, entry: &str, repeating: bool) -> Result<()> {
@@ -365,6 +373,67 @@ fn timers_reach_the_host_only_with_the_capability_and_a_real_delay() {
     for refused in [r#"["249","make"]"#, r#"["1000","Not An Id"]"#, r#"["soon","make"]"#] {
         assert!(state(&manifest).dispatch("timer.after", refused).is_err(), "{refused}");
     }
+}
+
+#[wasm_bindgen_test]
+fn a_marker_needs_the_capability_and_a_refused_one_does_not_end_the_run() {
+    let mut manifest = browser_panel_manifest();
+    let state = |manifest: &Manifest| {
+        let runtime = manifest.runtime.as_ref().unwrap();
+        let mut state = state::State::new(Host::default(), manifest, runtime, Effect::Read, false);
+        state.set_panels(runtime.ui.clone().unwrap());
+        state
+    };
+    assert!(state(&manifest).dispatch("guidance.point-at", r#"["jobs","browser"]"#).is_err(), "not declared");
+    manifest.capabilities.push("point-at@0.1".into());
+    let mut granted = state(&manifest);
+    granted.dispatch("guidance.point-at", r#"["jobs","sketch.create"]"#).unwrap();
+    assert_eq!(granted.host.marker, Some(("jobs".into(), Some("sketch.create".into()))));
+    for refused in [r#"["other","browser"]"#, r#"["jobs","nowhere"]"#] {
+        assert!(granted.dispatch("guidance.point-at", refused).is_err(), "{refused}");
+    }
+    granted.dispatch("guidance.point-at", r#"["jobs",null]"#).unwrap();
+    assert_eq!(granted.host.marker, Some(("jobs".into(), None)));
+    let (_, result) = granted.finish(Ok(Value::Null), false);
+    result.unwrap();
+}
+
+/// The marker's error is a type of its own, so the component has to read it back as one.
+#[wasm_bindgen_test(async)]
+async fn a_component_reads_a_refused_marker_and_carries_on() {
+    let source = include_str!("../fixture.wat").replace("__PACKAGE__", "craft:plugin").replace("__VERSION__", "0.2.0");
+    let marker = r#"
+  (import "craft:host/guidance@0.1.0" (instance $guidance
+    (type $reasons (variant (case "unsupported" string) (case "refused" string)))
+    (export "guidance-error" (type $guidance-error (eq $reasons)))
+    (export "point-at" (func (param "panel" string) (param "target" (option string))
+      (result (result (error $guidance-error)))))))
+  (alias export $guidance "point-at" (func $point-at))
+  (core func $point-at-lowered (canon lower (func $point-at)
+    (memory $memory) (realloc __REALLOC__) string-encoding=utf8))
+  (core module $marker-probe
+    (import "guidance" "point-at" (func $point (param i32 i32 i32 i32 i32 i32)))
+    (import "guidance" "memory" (memory 1))
+    (func $check
+      i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 0 i32.const 128 call $point
+      ;; err, refused
+      i32.const 128 i32.load8_u i32.const 1 i32.ne if unreachable end
+      i32.const 132 i32.load8_u i32.const 1 i32.ne if unreachable end)
+    (start $check))
+  (core instance $marker-imports (export "point-at" (func $point-at-lowered)) (export "memory" (memory $memory)))
+  (core instance $marker-probe (instantiate $marker-probe (with "guidance" (instance $marker-imports))))
+"#;
+    let realloc = if source.contains("(core func $cabi_realloc") { "$cabi_realloc" } else { "$realloc" };
+    let end = source.rfind(')').unwrap();
+    let bytes = wat::parse_str(format!("{}{}\n)", &source[..end], marker.replace("__REALLOC__", realloc))).unwrap();
+    let mut manifest = manifest();
+    manifest.capabilities.push("point-at@0.1".into());
+    prepare_fixture(&manifest, &bytes).await;
+    let (host, result) = crate::run(Host::default(), &manifest, &bytes, "make", &json!({}));
+    result.unwrap();
+    assert_eq!((host.commits, host.marker), (1, None));
+    manifest.capabilities.retain(|cap| cap != "point-at@0.1");
+    assert!(matches!(check_component(&manifest, &bytes), Err(HostError::PermissionDenied { .. })));
 }
 
 /// The app lowers a background run to 16 MiB, so that size must be ready as well.
