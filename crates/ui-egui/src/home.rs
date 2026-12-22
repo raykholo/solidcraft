@@ -105,6 +105,9 @@ pub struct HomeState {
     pub open: bool,
     /// Recent design paths, newest first (kept in the preferences).
     pub recent: Vec<String>,
+    /// The web build has read its stored files (`recheck_recent`): only then is a design that
+    /// can't be found really missing.
+    files_read: bool,
     pub opened_at: std::collections::BTreeMap<String, u64>,
     /// Designs the user removed from the list. Kept in the preferences so a host that rebuilds
     /// the recent list from its stored designs (the web build, see `sync_recents`) does not add
@@ -219,6 +222,7 @@ impl HomeState {
     /// each reload) calls this once they are in: until then the answers were "missing", and
     /// they were kept, so a design stored in the browser stayed marked missing and got no picture.
     pub fn recheck_recent(&mut self) {
+        self.files_read = true;
         for path in &self.recent {
             self.present.remove(path);
             self.signed.remove(path);
@@ -1158,7 +1162,7 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
 fn recent_entry<'a>(app: &'a SolveApp, index: usize, path: &'a str) -> start_page::Recent<'a, FileAction> {
     // Keep the extension so plate.step and plate.stl are not both "plate" (#9081).
     let title = std::path::Path::new(path).file_name().map_or_else(|| path.into(), |name| name.to_string_lossy());
-    let missing = !available(app, path);
+    let missing = !available(app, path) && (app.home.files_read || !cfg!(target_arch = "wasm32"));
     let when = if app.session.path.as_deref() == Some(path) { tr!(app, "home.open_now").to_string() } else { recent_time(app, path) };
     let shown_path: start_page::Label<'a> = if missing {
         format!("{} · {}", tr!(app, "home.missing"), friendly_path(path)).into()
