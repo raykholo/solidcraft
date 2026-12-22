@@ -30,6 +30,9 @@ impl PluginHost for Host {
         self.panel_controls = Some(tree.clone());
         Ok(())
     }
+    fn ui_controls(&self, _: &str) -> Option<craft_plugin::ui::ControlsSpec> {
+        self.panel_controls.clone()
+    }
     fn ui_point_at(&mut self, panel: &str, target: Option<&str>) -> Result<()> {
         if target == Some("nowhere") {
             return Err(HostError::InvalidInput { field: "target".into(), reason: "unknown control".into() });
@@ -353,6 +356,25 @@ async fn controls_component_describes_receives_events_and_replaces_its_tree() {
         assert_eq!(app.panel_controls.unwrap().root["children"][0]["text"], "Updated");
         assert_eq!((app.value, app.commits), (1, 1));
     }
+    // A button the plugin added later works, and only while its tree is on screen.
+    let later: craft_plugin::ui::ControlsSpec = serde_json::from_value(json!({"root":{"control":"column","id":"root","children":[
+        {"control":"button","id":"later","label":"Next","on_press":"make"}
+    ]}}))
+    .unwrap();
+    let press = |path: &str| craft_plugin::ui::UiEvent {
+        panel: "jobs".into(),
+        event: craft_plugin::ui::EventKind::Press,
+        path: path.into(),
+        row: None,
+        value: None,
+    };
+    let shown = Host { panel_controls: Some(later.clone()), ..Default::default() };
+    let (app, result) = crate::run_ui_event(shown, &manifest, &component, "make", &json!({}), &press("later"));
+    result.unwrap();
+    assert_eq!((app.value, app.commits), (1, 1));
+    let shown = Host { panel_controls: Some(later), ..Default::default() };
+    assert!(crate::run_ui_event(shown, &manifest, &component, "make", &json!({}), &press("make")).1.is_err());
+    assert!(crate::run_ui_event(Host::default(), &manifest, &component, "make", &json!({}), &press("later")).1.is_err());
 }
 
 #[wasm_bindgen_test]
@@ -361,7 +383,7 @@ fn timers_reach_the_host_only_with_the_capability_and_a_real_delay() {
     let state = |manifest: &Manifest| {
         let runtime = manifest.runtime.as_ref().unwrap();
         let mut state = state::State::new(Host::default(), manifest, runtime, Effect::Read, false);
-        state.set_panels(runtime.ui.clone().unwrap());
+        state.set_panels(runtime.ui.clone().unwrap()).unwrap();
         state
     };
     assert!(state(&manifest).dispatch("timer.after", r#"["250","make"]"#).is_err(), "not declared");
@@ -381,7 +403,7 @@ fn a_marker_needs_the_capability_and_a_refused_one_does_not_end_the_run() {
     let state = |manifest: &Manifest| {
         let runtime = manifest.runtime.as_ref().unwrap();
         let mut state = state::State::new(Host::default(), manifest, runtime, Effect::Read, false);
-        state.set_panels(runtime.ui.clone().unwrap());
+        state.set_panels(runtime.ui.clone().unwrap()).unwrap();
         state
     };
     assert!(state(&manifest).dispatch("guidance.point-at", r#"["jobs","browser"]"#).is_err(), "not declared");

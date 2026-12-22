@@ -90,8 +90,9 @@ impl<H: PluginHost> State<H> {
         self.deadline_ms = deadline_ms;
         self.max_calls = self.max_calls.max(craft_plugin::MAX_JOB_CALLS as u64);
     }
-    pub(super) fn set_panels(&mut self, panels: craft_plugin::ui::Declarations) {
-        self.panels = Some(panels);
+    pub(super) fn set_panels(&mut self, panels: craft_plugin::ui::Declarations) -> Result<()> {
+        self.panels = Some(super::ui::live(&self.host, panels, &self.runtime)?);
+        Ok(())
     }
     pub(super) fn begin(&mut self) -> Result<()> {
         self.host.begin_transaction()?;

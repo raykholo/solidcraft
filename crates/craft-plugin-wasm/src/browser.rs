@@ -144,10 +144,10 @@ fn call<H: PluginHost + 'static>(
 ) -> Result<Value> {
     let mut callback = |operation: String, args: String| -> String {
         let dispatched = if operation == "$describe" {
-            serde_json::from_str(&args).map_err(trap).and_then(|value| ui::declarations(value, runtime)).map(|panels| {
-                state.set_panels(panels);
+            serde_json::from_str(&args).map_err(trap).and_then(|value| ui::declarations(value, runtime)).and_then(|panels| {
+                state.set_panels(panels)?;
                 state.enable_authority();
-                Value::Null
+                Ok(Value::Null)
             })
         } else {
             state.dispatch(&operation, &args)
@@ -211,15 +211,18 @@ pub fn run<H: PluginHost + 'static>(
         None => return (host, Err(trap("missing runtime"))),
     };
     if let Some(action) = event {
-        let declared =
-            runtime.ui.as_ref().and_then(|panels| panels.panel(&action.panel).map(|panel| (panels, panel))).is_some_and(|(panels, panel)| {
-                panel.layout.nodes.iter().enumerate().any(|(node, _)| {
-                    u32::try_from(node)
-                        .ok()
-                        .and_then(|node| panels.action_command("panel", node, action).ok())
-                        .is_some_and(|command| command == format!("panel.{entry}"))
-                })
-            });
+        let panels = match runtime.ui.clone().map(|panels| ui::live(&host, panels, runtime)).transpose() {
+            Ok(panels) => panels,
+            Err(error) => return (host, Err(error)),
+        };
+        let declared = panels.as_ref().and_then(|panels| panels.panel(&action.panel).map(|panel| (panels, panel))).is_some_and(|(panels, panel)| {
+            panel.layout.nodes.iter().enumerate().any(|(node, _)| {
+                u32::try_from(node)
+                    .ok()
+                    .and_then(|node| panels.action_command("panel", node, action).ok())
+                    .is_some_and(|command| command == format!("panel.{entry}"))
+            })
+        });
         if !declared {
             return (
                 host,

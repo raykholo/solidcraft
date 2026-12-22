@@ -85,6 +85,22 @@ pub(super) fn declarations(value: Value, runtime: &RuntimeManifest) -> Result<mo
     Ok(declarations)
 }
 
+/// The declared panels with the control trees the plugin last set: the buttons on screen now.
+/// The approved declarations stay as they are, and a press is checked against these.
+pub(super) fn live<H: craft_plugin::PluginHost>(host: &H, mut panels: model::Declarations, runtime: &RuntimeManifest) -> Result<model::Declarations> {
+    for panel in &mut panels.panels {
+        if let Some(tree) = host.ui_controls(&panel.id) {
+            for node in &mut panel.layout.nodes {
+                if matches!(node.widget, model::Widget::Controls(_)) {
+                    node.widget = model::Widget::Controls(tree.clone());
+                }
+            }
+        }
+    }
+    panels.validate(runtime)?;
+    Ok(panels)
+}
+
 pub(super) fn event(event: &model::UiEvent) -> Result<Value> {
     let mut value = serde_json::to_value(event).map_err(invalid)?;
     if let Some(scalar) = value.get_mut("value") {
