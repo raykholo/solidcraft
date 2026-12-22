@@ -54,6 +54,13 @@
 //!   edges `MergeCurvesOnSurface` names; a later imprint that splits one of them keeps only
 //!   one piece named. Here every piece of a face's edges along one of its imprint curves is
 //!   the imprint, whichever way the edge runs.
+//! - **A bore only just past a rail (not the fork's, #32233).** Where a hole square to a
+//!   round reaches so little past its rail that the round is still within the trim's
+//!   tolerance of the hole's end plane, the crease is the closed form
+//!   ([`crate::blend::fillet_overflow::shallow_bore_creases`]): the general intersection
+//!   follows only part of it, and the sheet was not cut at the hole's wall. The piece of the
+//!   sheet inside the hole is told by its edges, not by a probe, which lies nearer the
+//!   hole's rim than the classification tells apart.
 //! - **A shallow crossing ends on the meet.** A crease that meets a boundary edge at a
 //!   shallow angle is classified short of that meet, by more than the trim's tolerance,
 //!   and the two edges there do not sew. Each curve lies in a tube of that tolerance, so
@@ -75,8 +82,8 @@ use crate::blend::fillet_geom::p1::{
 };
 use crate::blend::fillet_overflow::{
     continued_cone_covering, creases, creases_with_surface, edge_curve, edge_on_continued_wall,
-    edge_on_surface, extend, in_material, make_extension_face, plane_of, ContinuedWall,
-    ExtendOutcome, Extension, Rail,
+    edge_on_surface, extend, in_material, make_extension_face, plane_of, shallow_bore_creases,
+    ContinuedWall, ExtendOutcome, Extension, Rail,
 };
 use crate::blend::fillet_solver::p5::is_concave_edge;
 use crate::curve::curve::{Curve, CurveKind};
@@ -100,6 +107,7 @@ use crate::query::brep::BrepIdentity;
 use crate::surface::offset_surface::OffsetSurface;
 use crate::surface::plane::Plane;
 use crate::surface::procedural_blend::NetScope;
+use crate::surface::recognise::analytic_of;
 use crate::surface::surface::p4::NoObject;
 use crate::surface::surface::p5::DropPointOptions;
 use crate::surface::surface::Surface;
@@ -2607,6 +2615,8 @@ impl FilletSession<'_> {
             // the sheet edges the pieces meet, each at the meet's parameter on it
             let mut meet_splits: Vec<(EdgeId, f64)> = Vec::new();
             let mut only: Option<Surface> = None;
+            // #32233: the bores that reach only just past a rail and crease the sheet
+            let mut shallow_bores: Vec<ContinuedWall> = Vec::new();
             let mut crossed = 0_usize;
             // the faces the sheet face rolls on or ends on: each holds one of its boundary
             // edges
@@ -2687,6 +2697,24 @@ impl FilletSession<'_> {
                 } else {
                     None
                 };
+                let shallow = if continues || is_obstacle || s_adds || certified.is_some() {
+                    None
+                } else {
+                    creases_with_shallow_bore(
+                        k,
+                        &sheet,
+                        s,
+                        &sheet_edges,
+                        self.objects.target,
+                        f,
+                        tol,
+                        body_tol * SECTION_FIT,
+                    )?
+                };
+                let (certified, bore) = match shallow {
+                    Some((curves, wall)) => (Some(curves), Some(wall)),
+                    None => (certified, None),
+                };
                 let found = match certified {
                     Some(found) => found,
                     None => match cliffs.get(&f).copied().flatten() {
@@ -2737,21 +2765,6 @@ impl FilletSession<'_> {
                         )?,
                     },
                 };
-                // Temporary #32233 gate diagnostic: compare the exact intersection
-                // endpoints with the pieces retained by face clipping below.
-                eprintln!(
-                    "crease sheet {s:?} target {f:?} tol {tol:e} held {} found {}",
-                    held.contains(&f),
-                    found.len()
-                );
-                for c in &found {
-                    let ivl = c.natural_interval();
-                    eprintln!(
-                        "  ends {:?} {:?}",
-                        c.evaluate_point(k, ivl.min())?,
-                        c.evaluate_point(k, ivl.max())?
-                    );
-                }
                 // each crease where it lies inside both faces
                 let mut in_face = Vec::new();
                 let mut along = Vec::new();
@@ -2799,13 +2812,6 @@ impl FilletSession<'_> {
                         &mut meet_splits,
                     )?;
                 }
-                eprintln!(
-                    "  clipped {} along {} sheet pieces {} meets {}",
-                    in_face.len(),
-                    face_creases.len(),
-                    pieces.len() - before,
-                    meet_splits.len()
-                );
                 if pieces.len() > before {
                     // A face past a cliff meets the face the rail leaves (one the blend
                     // rolls on) at a sharp edge. One that runs on from it tangentially (a
@@ -2833,6 +2839,7 @@ impl FilletSession<'_> {
                         );
                     }
                     crossed += 1;
+                    shallow_bores.extend(bore);
                     only = Some(
                         face::p2::surface(self.objects.target, f)?
                             .ok_or_else(|| input_missing(OverflowInput::FaceSurface))?
@@ -2856,6 +2863,10 @@ impl FilletSession<'_> {
             all.extend(new_faces);
             let mut kept_of_s: Vec<(FaceId, crate::geom::extent2d::Extent2d)> = Vec::new();
             for p in all {
+                if piece_in_a_bore(k, &sheet, p, &shallow_bores, tol)? {
+                    with_kernel_callbacks(k, &mut sheet, |k, b, env| delete(k, b, env, p))?;
+                    continue;
+                }
                 // a piece keeps the domain of the face it was split from: its own, from its
                 // trims
                 let domain = face::p1::calculate_uv_domain_from_uv_trim_curves(
@@ -3037,7 +3048,6 @@ impl FilletSession<'_> {
             if on.iter().any(|f| own.contains(f)) {
                 on.retain(|f| own.contains(f));
             }
-            eprintln!("sheet boundary {e:?} faces {on:?}");
             on_faces.push(on);
         }
         let mut extensions: Vec<Extension> = Vec::new();
@@ -3196,7 +3206,6 @@ impl FilletSession<'_> {
             let curves = on.clone();
             let (new_faces, on_edges) =
                 self.with_target_env(k, |k, b, env, _| merge_curves(k, b, env, f, tol, on, None))?;
-            eprintln!("imprint {f:?} split {new_faces:?} edges {on_edges:?}");
             imprinted.extend(on_edges);
             imprints.push(([vec![f], new_faces].concat(), curves));
         }
@@ -3403,13 +3412,6 @@ impl FilletSession<'_> {
                 }
                 for g in edge::faces(target, e, None)? {
                     if gone.insert(g) {
-                        let c = edge_curve(k, target, e)?;
-                        let ivl = edge::interval(target, e)?;
-                        eprintln!(
-                            "unblocked {f:?} -> {g:?} edge {e:?}: {:?} {:?}",
-                            c.evaluate_point(k, ivl.min())?,
-                            c.evaluate_point(k, ivl.max())?
-                        );
                         gone_order.push(g);
                         front.push(g);
                     }
@@ -3776,6 +3778,77 @@ fn curved_obstacle_walls_for_sheet_face(
         }
     }
     Ok(walls)
+}
+
+/// #32233: the closed-form creases of sheet face `s` with target face `f`, and the bore `f`
+/// is, where `s` is a round's cylinder and `f` a hole square to it that reaches only just past
+/// its rail ([`shallow_bore_creases`]); `None` for any other pair.
+#[allow(clippy::too_many_arguments)]
+fn creases_with_shallow_bore(
+    k: &Kernel,
+    sheet: &Brep,
+    s: FaceId,
+    sheet_edges: &[EdgeId],
+    target: &Brep,
+    f: FaceId,
+    tol: f64,
+    fit: f64,
+) -> Result<Option<(Vec<Curve>, ContinuedWall)>> {
+    let Some(wall) = ContinuedWall::of(k, target, f)? else {
+        return Ok(None);
+    };
+    let ContinuedWall::Cone {
+        tan_angle: 0.0,
+        material_inside: false,
+        ..
+    } = wall
+    else {
+        return Ok(None);
+    };
+    let (Some(round), Some(bore)) = (face::p2::surface(sheet, s)?, face::p2::surface(target, f)?)
+    else {
+        return Ok(None);
+    };
+    // the round's own cylinder, proved on its net to rounding
+    let round = match analytic_of(k, round, 0.0)? {
+        Some(found) if found.exact => found.implicit,
+        _ => return Ok(None),
+    };
+    let mut edge_points = Vec::new();
+    for &e in sheet_edges {
+        edge_points.push(edge_midpoint(k, sheet, e)?);
+    }
+    let seam = bore.evaluate_point(k, face::p2::uv_domain(target, f)?.evaluate(0.0, 0.5))?;
+    let creases = shallow_bore_creases(&round, &edge_points, &wall, seam, tol, fit)?;
+    Ok(creases.map(|curves| (curves, wall)))
+}
+
+/// #32233: whether sheet piece `p` lies inside one of the holes `bores`: each of its edges
+/// inside the hole's cylinder or on it, within `tol`, and one of them inside by more.
+fn piece_in_a_bore(
+    k: &Kernel,
+    sheet: &Brep,
+    p: FaceId,
+    bores: &[ContinuedWall],
+    tol: f64,
+) -> Result<bool> {
+    if bores.is_empty() {
+        return Ok(false);
+    }
+    let mut points = Vec::new();
+    for e in face::p4::edges(sheet, p, None, false, None)? {
+        points.push(edge_midpoint(k, sheet, e)?);
+    }
+    Ok(bores.iter().any(|bore| {
+        let inside = |q: &Point3| bore.signed_outward_distance(*q);
+        points.iter().all(|q| inside(q) >= -tol) && points.iter().any(|q| inside(q) > tol)
+    }))
+}
+
+/// The middle of edge `e`'s curve over its interval.
+fn edge_midpoint(k: &Kernel, b: &Brep, e: EdgeId) -> Result<Point3> {
+    let curve = edge_curve(k, b, e)?;
+    curve.evaluate_point(k, curve.natural_interval().evaluate(0.5))
 }
 
 /// Side of `point` relative to `wall`'s outward faceuse (`Front` = air/outward, `Back` =

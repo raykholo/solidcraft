@@ -199,7 +199,6 @@ fn large_round_over_a_barely_overlapping_hole_rim() {
         session
             .prepare_constant_radius_edges(&mut k, &[e], 8000.0, 1, 1, 1.0)
             .unwrap();
-        eprintln!("hole-rim overlap {overlap}");
         let result = session.do_fillet(&mut k);
         let info = session.error_info().clone();
         drop(session);
