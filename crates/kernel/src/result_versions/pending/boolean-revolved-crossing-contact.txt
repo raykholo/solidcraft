@@ -1,1 +1,0 @@
-boolean: preserve circle-generator crossing contacts in revolved intersections
