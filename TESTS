@@ -1,0 +1,5 @@
+solidcraft-kernel-solidcore touches_within
+solidcraft-kernel-solidcore radius_band
+solidcraft-kernel-solidcore distance
+cad-geom radius_band
+cad-geom cylinder
