@@ -2715,6 +2715,27 @@ fn half_revolve_arc_near_axis_joins_closed_body() {
     assert!(rel(got, want) < 1e-6, "{got} vs {want}");
 }
 
+/// SolidCraft 0.69.0 saved `half-turn-dome-join-0.69.0.sc`: the box and the near-axis dome of
+/// [`half_revolve_arc_near_axis_joins_closed_body`], the revolve's angle set to 180 degrees by its
+/// parameter `turn`. 0.69.0 refused that Join, so it left the box alone, 32 mm³. This build makes
+/// the exact pole (`make-circular-meridian-poles.txt`): opened, the design is shown as saved, the
+/// rebuild says the body came out differently and keeps it, and Undo shows the dome joined.
+#[test]
+fn half_revolve_arc_join_refused_by_0_69_0_is_built_on_reopen() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/half-turn-dome-join-0.69.0.sc");
+    let mut opened = Session { open_stale: Some(Box::new(|_| panic!("nothing view-only is shown"))), ..Session::default() };
+    let total = |s: &mut Session| run(s, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
+    run(&mut opened, "doc.open", json!({"path": path}));
+    assert!(rel(total(&mut opened), 32.0) < 1e-9, "shown as 0.69.0 saved it");
+    let said = opened.settle_recheck(true).join(" ");
+    assert!(said.contains("came out differently"), "{said}");
+    assert!(rel(total(&mut opened), 32.0) < 1e-9, "kept as saved");
+    run(&mut opened, "edit.undo", json!({}));
+    let want = 32.0 + PI / 2.0 * (3.0 * 3.0_f64.sqrt() - 4.0 * PI / 3.0);
+    let got = total(&mut opened);
+    assert!(rel(got, want) < 1e-6, "{got} vs {want}");
+}
+
 #[test]
 fn revolve_and_primitives() {
     let mut s = Session::default();
