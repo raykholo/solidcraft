@@ -298,6 +298,26 @@ pub fn installed(plugins: &Path, id: &str) -> Option<(String, String)> {
     })
 }
 
+/// [`installed`] in the browser, whose plugins live in the memory filesystem: without it a newer
+/// package is offered as a first install, which [`install_locked`] then refuses.
+#[cfg(target_arch = "wasm32")]
+pub fn installed(plugins: &Path, id: &str) -> Option<(String, String)> {
+    installed_in_vfs(plugins, id)
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(super) fn installed_in_vfs(plugins: &Path, id: &str) -> Option<(String, String)> {
+    let folder = plugins.join(id);
+    if !solidcraft_io::vfs::real_dir(&folder.to_string_lossy()).unwrap_or(false) {
+        return None;
+    }
+    let text = solidcraft_io::vfs::read(&folder.join("plugin.json").to_string_lossy(), super::MAX_MANIFEST_BYTES).ok();
+    Some(match text.and_then(|t| super::parse_package_manifest(&t, id, &folder).ok()) {
+        Some(m) => (m.name, m.version),
+        None => (id.to_string(), String::new()),
+    })
+}
+
 /// [`install_locked`] under the write lock.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn install(plugin: &Unpacked, plugins: &Path, replace: bool) -> Result<PathBuf, InstallError> {
@@ -415,11 +435,9 @@ pub fn install_locked(plugin: &Unpacked, plugins: &Path, replace: bool) -> Resul
     let root = folder.to_string_lossy();
     let existing = solidcraft_io::vfs::real_dir(&root).map_err(|error| InstallError::Io(error.to_string()))?;
     if existing && !replace {
-        return Err(InstallError::AlreadyInstalled {
-            id: plugin.manifest.id.clone(),
-            name: plugin.manifest.name.clone(),
-            version: plugin.manifest.version.clone(),
-        });
+        let id = plugin.manifest.id.clone();
+        let (name, version) = installed(plugins, &id).unwrap_or_else(|| (id.clone(), String::new()));
+        return Err(InstallError::AlreadyInstalled { id, name, version });
     }
     // Every fallible validation happens before publication. Browser VFS writes only copy bytes.
     for file in &plugin.files {
