@@ -48,7 +48,7 @@
 //!   classified face and one of the sector's) from fixed steps and angle thresholds, which
 //!   a tangent contact of a large enough part passes: a cylinder of radius `r` on a plane
 //!   makes the angle `d / r` at a step `d`. The zero sector's class is kept while the steps
-//!   grow (three times each round) until its faces are apart, and a coincidence of faces the
+//!   grow by the walls' own parting model until its faces are apart, and a coincidence of faces the
 //!   definitions show to lie on different surfaces
 //!   ([`crate::query::face::p1::faces_on_other_surfaces`]), or on surfaces of different kinds
 //!   (a blend and a cylinder in G2 contact) once the steps show them part by more than
@@ -1099,6 +1099,7 @@ fn sector_classify(
 
     // The step of the previous round, whose distance is `last_min`.
     let mut last_round_step = 0.0;
+    let mut last_sector_gap = 0.0;
     while !done {
         let round_step = step_off_distance;
         let (last1, last2) = (s1, s2);
@@ -1271,6 +1272,7 @@ fn sector_classify(
         let diff2 = s1.point.distance(s3.point);
         let diff3 = s2.point.distance(s3.point);
         min_dist = diff2.min(diff3);
+        let sector_gap = s1.point.distance(s2.point);
 
         // after 2 iterations and given nicely separated stepoff points
         if count > 2 && min_dist > tolerance {
@@ -1347,15 +1349,16 @@ fn sector_classify(
             if count == 2 {
                 step_off_distance = tolerance * 2.0;
             }
-            if count > 2 && zero_sector.is_some() {
-                // The classified face has already parted from a zero sector. Its
-                // distance cannot guide the sector walls' separation, so grow the step.
-                // A held coincidence must instead keep using parting_step below:
-                // tripling can jump over the maximum gap of a thin curved region
-                // and leave its face before reaching a separating step.
-                last_step_off_distance = step_off_distance;
-                step_off_distance = 3.0 * last_step_off_distance;
-            } else if count > 2 {
+            if count > 2 {
+                // Once the classified face has parted from a zero sector, its distance
+                // says nothing about the sector walls. Use their own gap in the same
+                // quadratic construction. Tripling instead can cross the maximum of
+                // a thin curved region and leave its face without seeing it part.
+                let (min_dist, last_min) = if zero_sector.is_some() {
+                    (sector_gap, last_sector_gap)
+                } else {
+                    (min_dist, last_min)
+                };
                 let denom = min_dist - last_min;
                 if denom.abs() < EFF_ZERO {
                     last_step_off_distance = step_off_distance;
@@ -1483,6 +1486,7 @@ fn sector_classify(
             break;
         }
 
+        last_sector_gap = sector_gap;
         last_round_step = round_step;
         last2_min = last_min;
         last_min = min_dist;
@@ -1713,6 +1717,20 @@ mod tests {
     use crate::topology::{
         Edge, Edgeuse, EdgeuseOwner, Region, Shell, Vertex, Vertexuse, VertexuseOwner,
     };
+
+    #[test]
+    fn issue_31834_parting_step_stays_before_thin_gap_maximum() {
+        // In the normal section, two crossing curved walls have second-order
+        // gap d(s) = a*s - b*s^2. This parabola has its maximum 2*tolerance
+        // at s = 0.4; at s = 0.8 the walls meet again. Tripling s = 0.3
+        // would leave the region. The parting construction instead targets
+        // (tolerance + maximum)/2 on the rising side of the parabola.
+        let tolerance = 1e-5;
+        let gap = |s: f64| 1e-4 * s - 1.25e-4 * s * s;
+        let next = parting_step((0.1, gap(0.1)), (0.3, gap(0.3)), tolerance).unwrap();
+        assert!(next > 0.0 && next < 0.4);
+        assert!((gap(next) - 1.5 * tolerance).abs() < 1e-15);
+    }
 
     /// A wire edge along a line from `a` to `b` over `[0, 1]`, as
     /// `SmBrep::CreateWireEdgeFromCurve` links it (two shell edge uses, the first

@@ -15186,16 +15186,14 @@ fn issue_31834_shallow_curved_intersections_keep_material() {
     // Use the prescribed overlap g directly to avoid cancellation in r+R-d.
     let g = 0.00002;
     let d = 16_000.0 - g;
-    let lens_volume = PI * g * g
-        * (d * d + 2.0 * d * 16_000.0 - 3.0 * 4_000.0 * 4_000.0)
-        / (12.0 * d);
+    let lens_volume =
+        PI * g * g * (d * d + 2.0 * d * 16_000.0 - 3.0 * 4_000.0 * 4_000.0) / (12.0 * d);
     // At the cone apex cos(half-angle) = 40/sqrt(30^2+40^2) = 4/5.
     // Its spherical sector has volume 2*pi*R^3*(1-4/5)/3.
     // The part beyond the base is a spherical cap of height g = R-40,
     // volume pi*g^2*(R-g/3); subtract it from the sector.
     let radius = 40.0 + g;
-    let cone_volume = 2.0 * PI * radius * radius * radius / 15.0
-        - PI * g * g * (radius - g / 3.0);
+    let cone_volume = 2.0 * PI * radius * radius * radius / 15.0 - PI * g * g * (radius - g / 3.0);
     let cases = [
         (
             "sphere lens",
