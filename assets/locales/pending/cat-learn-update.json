@@ -1,0 +1,8 @@
+{
+  "de": {
+    "cat.update_available": "Version {version} ist verfügbar"
+  },
+  "en": {
+    "cat.update_available": "Version {version} is available"
+  }
+}

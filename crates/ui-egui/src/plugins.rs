@@ -1262,6 +1262,11 @@ fn plugin_card(app: &mut SolveApp, ui: &mut egui::Ui, dir: &Path, plugin: &Plugi
         .inner;
     let response = card.response;
     let ((folder, check, update), remove) = card.inner;
+    // Not beside the card's own update button, which a newer GitHub release already gives.
+    #[cfg(feature = "solidcat")]
+    if offer.is_none() && !crate::builtin_plugins::owns(Path::new(&plugin.path)) {
+        crate::plugin_install::update_notice(app, ui, &plugin.id, &plugin.version, plugin.updates.as_deref());
+    }
     // What the user approved for this exact package, under its card.
     ui.add_space(solidcraft_theme::Tokens::get().space_2);
     let approved = approved_text(app, plugin);

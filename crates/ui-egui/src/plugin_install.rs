@@ -25,6 +25,88 @@ pub(crate) struct State {
     /// An install begun at the start page's lessons tile, which opens the lessons when it is done.
     #[cfg(feature = "solidcat")]
     lessons: Option<Lessons>,
+    /// The featured versions the page offers, read once per visit.
+    #[cfg(feature = "solidcat")]
+    offered: Option<Offers>,
+}
+
+/// Empty until read.
+#[cfg(feature = "solidcat")]
+type Offers = std::sync::Arc<std::sync::OnceLock<Vec<Offered>>>;
+
+/// A featured plugin's version on this page.
+#[cfg(feature = "solidcat")]
+struct Offered {
+    /// Its id, read from the package in the browser, or its repository on the desktop.
+    plugin: String,
+    version: String,
+    entry: Featured,
+}
+
+/// The offer that is newer than the installed `id`, comparing version numbers part by part.
+#[cfg(feature = "solidcat")]
+fn update_for<'a>(offers: &'a [Offered], id: &str, version: &str, repository: Option<&str>) -> Option<&'a Offered> {
+    offers.iter().find(|offer| {
+        let same = offer.plugin == id || repository.is_some_and(|repository| repository.eq_ignore_ascii_case(&offer.plugin));
+        same && crate::update::is_newer(&offer.version, version)
+    })
+}
+
+/// The desktop's offers: each address names its tag, so nothing is fetched to compare.
+#[cfg(all(feature = "solidcat", any(not(target_arch = "wasm32"), test)))]
+fn tagged_offers(text: &str, network: bool) -> Vec<Offered> {
+    let offer = |entry: Featured| -> Option<Offered> {
+        let source = solidcraft_engine::plugin::github::Source::parse(&entry.url).ok()?;
+        let version = source.tag?.trim_start_matches('v').to_string();
+        featured_visible(&entry, false, network).then_some(Offered { plugin: source.repository, version, entry })
+    };
+    parse_featured(text).unwrap_or_default().into_iter().filter_map(offer).collect()
+}
+
+#[cfg(all(feature = "solidcat", not(target_arch = "wasm32")))]
+fn read_offers(_ctx: &egui::Context) -> Offers {
+    std::sync::Arc::new(std::sync::OnceLock::from(tagged_offers(FEATURED, from_addresses())))
+}
+
+/// The browser's offers: the page serves the package itself, which can be newer than the tag the
+/// list names, so its manifest says which version is offered. A failed read offers nothing.
+#[cfg(all(feature = "solidcat", target_arch = "wasm32"))]
+fn read_offers(ctx: &egui::Context) -> Offers {
+    let offers = Offers::default();
+    let (done, ctx) = (offers.clone(), ctx.clone());
+    wasm_bindgen_futures::spawn_local(async move {
+        let mut read = Vec::new();
+        for entry in parse_featured(FEATURED).unwrap_or_default() {
+            let Some(url) = entry.web_url.clone() else { continue };
+            let Ok(bytes) = fetch_featured(url).await else { continue };
+            let Ok(package) = solidcraft_engine::plugin::install::unpack(&bytes) else { continue };
+            read.push(Offered { plugin: package.manifest.id, version: package.manifest.version, entry });
+        }
+        // Only this task sets it.
+        let _ = done.set(read);
+        ctx.request_repaint();
+    });
+    offers
+}
+
+/// Under an installed plugin's card: the newer version the page offers, and a button that asks the
+/// install question for it. Installing replaces the package only, so what the plugin saved stays.
+#[cfg(feature = "solidcat")]
+pub(crate) fn update_notice(app: &mut SolveApp, ui: &mut egui::Ui, id: &str, version: &str, repository: Option<&str>) {
+    let offers = app.plugin_install.offered.get_or_insert_with(|| read_offers(ui.ctx())).clone();
+    let Some(offer) = offers.get().and_then(|offers| update_for(offers, id, version, repository)) else { return };
+    let ready = available() && !crate::plugins::busy(app) && !(cfg!(target_arch = "wasm32") && app.file_picker_busy());
+    let t = solidcraft_theme::Tokens::get();
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(t.space_12);
+        ui.label(egui::RichText::new(tr!("cat.update_available", version = &offer.version)).size(t.font_small));
+        let button = ui.add_enabled_ui(ready, |ui| ui_kit::button(ui, tr!("plugin_update.update"), ui_kit::Button::Normal)).inner;
+        crate::scenario::publish_target(&format!("prefs:plugin:{id}:featured_update"), button.rect);
+        if button.clicked() {
+            app.plugin_install.lessons = None;
+            choose_featured(app, &offer.entry);
+        }
+    });
 }
 
 #[cfg(feature = "solidcat")]
@@ -932,6 +1014,28 @@ mod tests {
         assert_eq!(lessons_step(lessons_installed(waiting, "learn"), false), (None, true));
         assert_eq!(lessons_installed(waiting, "gears"), None);
         assert_eq!(lessons_installed(None, "learn"), None, "an install from the Plugins page");
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn an_update_is_offered_only_for_an_older_install() {
+        let list = r#"[{"name":"Learn","url":"Maker/solidcraft-learn@v0.2.10"}, {"name":"Gears","url":"maker/gears"}]"#;
+        let offers = tagged_offers(list, true);
+        assert_eq!(offers.len(), 1, "an address without a tag names no version");
+        let offered = |id, version, repository| update_for(&offers, id, version, repository).map(|offer| offer.version.as_str());
+        let repository = Some("maker/solidcraft-learn");
+        assert_eq!(offered("learn", "0.2.9", repository), Some("0.2.10"), "numbers, not text");
+        assert_eq!(offered("learn", "0.1.7", repository), Some("0.2.10"));
+        assert_eq!(offered("learn", "0.2.10", repository), None);
+        assert_eq!(offered("learn", "0.3.0", repository), None);
+        assert_eq!(offered("gears", "0.1.0", Some("maker/gears")), None);
+        assert_eq!(offered("learn", "0.1.7", None), None);
+        assert!(tagged_offers(list, false).is_empty(), "a file-only build");
+        // The browser knows the plugin by the id in the package.
+        let entry = parse_featured(list).unwrap().remove(0);
+        let read = [Offered { plugin: "learn".into(), version: "0.2.5".into(), entry }];
+        assert!(update_for(&read, "learn", "0.2.4", None).is_some());
+        assert!(update_for(&read, "gears", "0.2.4", None).is_none());
     }
 
     #[test]
