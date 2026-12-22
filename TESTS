@@ -1,0 +1,4 @@
+solidcore-blend fillet_cap_end_keeps_neighbouring_arc_wall_cylindrical
+solidcraft-engine fillet_cap_end_retains_analytic_wall_in_commands_and_step
+solidcore-ops a_window_
+solidcore-ops a_notch_s_round_and_chamfer_end_across_the_cylinder_s_seam
