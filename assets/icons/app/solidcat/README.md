@@ -52,6 +52,17 @@ payload = b''.join(chunks)
 PY
 ```
 
+## No SolidCraft marks
+
+SolidCat shows and ships none of SolidCraft's logo or icons. The in-app marks are under
+`cfg(feature = "solidcat")`, `solidcat.svg` is the SpaceMouse display's icon, and the packages give
+the file types the cat-ear cube too. `packaging/tests/solidcat_marks_test.py` checks the source and
+the Linux icon staging. Check a finished web build or an unpacked package with:
+
+```sh
+python3 scripts/solidcat-no-sc-marks.py <directory or file>...
+```
+
 ## Optional paw pointer
 
 `cursor-32.png` is the approved original SolidCat paw pointer, copied unchanged

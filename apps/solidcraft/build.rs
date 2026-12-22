@@ -2,8 +2,8 @@
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // SolidCat's cat-ear cube replaces the mark in the executable's icon.
-    let icon_file =
-        if std::env::var_os("CARGO_FEATURE_SOLIDCAT").is_some() { "solidcat/solidcat.ico" } else { "windows/exports/solidcraft-executable.ico" };
+    let solidcat = std::env::var_os("CARGO_FEATURE_SOLIDCAT").is_some();
+    let icon_file = if solidcat { "solidcat/solidcat.ico" } else { "windows/exports/solidcraft-executable.ico" };
     let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/app").join(icon_file);
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-changed=build.rs");
@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::copy(icon, &copy)?;
     let rc = out.join("solidcraft.rc");
     let icon_line = format!("1 ICON \"{}\"\n", copy.display().to_string().replace('\\', "/"));
-    std::fs::write(&rc, format!("{icon_line}{}", version_resource(&std::env::var("CARGO_PKG_VERSION")?)))?;
+    std::fs::write(&rc, format!("{icon_line}{}", version_resource(&std::env::var("CARGO_PKG_VERSION")?, solidcat)))?;
     embed_resource::compile_for(&rc, ["solidcraft"], embed_resource::NONE).manifest_required()?;
     Ok(())
 }
@@ -38,11 +38,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// `FileVersion` and `ProductVersion` are the package version verbatim (`0.25.1`, `0.26.0-rc.1`):
 /// ArtCraft's launcher parses the `ProductVersion` string as semver, so a fourth `.0` would not
 /// read. The binary `FILEVERSION` fields need four numbers and take the leading `major.minor.patch`.
-fn version_resource(version: &str) -> String {
+fn version_resource(version: &str, solidcat: bool) -> String {
+    let (product, description) =
+        if solidcat { ("SolidCat", "SolidCat, SolidCraft with a cat") } else { ("SolidCraft", "SolidCraft, parametric 3D CAD") };
     let mut numbers = version.split(['-', '+']).next().unwrap_or("").split('.').map(|p| p.parse::<u16>().unwrap_or(0));
     let mut next = || numbers.next().unwrap_or(0);
     let (major, minor, patch) = (next(), next(), next());
     format!(
-        "1 VERSIONINFO\nFILEVERSION {major},{minor},{patch},0\nPRODUCTVERSION {major},{minor},{patch},0\nFILEOS 0x40004\nFILETYPE 0x1\n{{\nBLOCK \"StringFileInfo\"\n{{\nBLOCK \"040904B0\"\n{{\nVALUE \"CompanyName\", \"SolidCraft contributors\"\nVALUE \"FileDescription\", \"SolidCraft, parametric 3D CAD\"\nVALUE \"FileVersion\", \"{version}\"\nVALUE \"InternalName\", \"solidcraft\"\nVALUE \"OriginalFilename\", \"solidcraft.exe\"\nVALUE \"ProductName\", \"SolidCraft\"\nVALUE \"ProductVersion\", \"{version}\"\n}}\n}}\nBLOCK \"VarFileInfo\"\n{{\nVALUE \"Translation\", 0x0409, 1200\n}}\n}}\n"
+        "1 VERSIONINFO\nFILEVERSION {major},{minor},{patch},0\nPRODUCTVERSION {major},{minor},{patch},0\nFILEOS 0x40004\nFILETYPE 0x1\n{{\nBLOCK \"StringFileInfo\"\n{{\nBLOCK \"040904B0\"\n{{\nVALUE \"CompanyName\", \"SolidCraft contributors\"\nVALUE \"FileDescription\", \"{description}\"\nVALUE \"FileVersion\", \"{version}\"\nVALUE \"InternalName\", \"solidcraft\"\nVALUE \"OriginalFilename\", \"solidcraft.exe\"\nVALUE \"ProductName\", \"{product}\"\nVALUE \"ProductVersion\", \"{version}\"\n}}\n}}\nBLOCK \"VarFileInfo\"\n{{\nVALUE \"Translation\", 0x0409, 1200\n}}\n}}\n"
     )
 }

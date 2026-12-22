@@ -18,31 +18,6 @@ pub const BUILD_NOTE: &str = if SOLIDCAT { " (SolidCat build)" } else { "" };
 /// (`assets/icons/app/solidcat`); none for SolidCraft itself, whose icon is drawn by the viewport crate.
 pub const WINDOW_ICON_64: Option<&[u8]> = if SOLIDCAT { Some(include_bytes!("../../../assets/icons/app/solidcat/solidcat-64.rgba")) } else { None };
 
-/// Paint the edition's mark using the same original artwork as the window icon.
-pub fn brand_mark(painter: &egui::Painter, at: egui::Pos2) {
-    if let Some(rgba) = WINDOW_ICON_64 {
-        let id = egui::Id::unique("solidcat.brand_mark");
-        let ctx = painter.ctx();
-        // Made outside `data_mut`: `load_texture` takes the context lock `data_mut` holds, so
-        // making it inside would hang the first frame for good.
-        let cached = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id));
-        let texture = cached.unwrap_or_else(|| {
-            let texture =
-                ctx.load_texture("solidcat.brand_mark", egui::ColorImage::from_rgba_unmultiplied([64, 64], rgba), egui::TextureOptions::LINEAR);
-            ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
-            texture
-        });
-        painter.image(
-            texture.id(),
-            egui::Rect::from_center_size(at, egui::vec2(28.0, 28.0)),
-            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-            solidcraft_theme::Tokens::get().texture_tint,
-        );
-    } else {
-        solidcraft_look::glyphs::brand_mark(painter, at);
-    }
-}
-
 /// The label of the About command and the About window's title.
 /// `text` with the product name this build ships as: SolidCat says "SolidCat" where a message names the app.
 pub fn named(text: impl AsRef<str>) -> String {

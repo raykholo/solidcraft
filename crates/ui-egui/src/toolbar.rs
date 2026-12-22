@@ -326,7 +326,7 @@ pub fn app_bar(app: &mut SolveApp, ui: &mut egui::Ui) {
             let bar = app_bar::AppBar {
                 items: Some(&preview_layout),
                 quick_ids: &quick_ids,
-                mark: &|painter, at| crate::edition::brand_mark(painter, at),
+                mark: &solidcraft_look::glyphs::brand_mark,
                 name: crate::edition::NAME,
                 leading: crate::parts_library::available(app).then_some(vec2(app_bar::ITEM_HEIGHT, app_bar::ITEM_HEIGHT)),
                 home: app_bar::BarButton { id: "home", icon: "home", tip: tr!(app, "ui.start_page"), enabled: idle, narrow: false, wide_only: false },
@@ -634,7 +634,7 @@ fn solidcat_menu(app: &mut SolveApp, ui: &mut egui::Ui) {
     use ui_kit::Item;
     let ctx = ui.ctx();
     let Some(rect) = crate::scenario::rect_of("titlebar:solidcat") else { return };
-    crate::edition::brand_mark(ui.painter(), rect.center());
+    solidcraft_look::glyphs::brand_mark(ui.painter(), rect.center());
     let id = egui::Id::unique("solidcat.menu");
     if !ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false)) {
         return;

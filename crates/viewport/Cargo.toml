@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+# SolidCat: the application mark is the cat-ear cube.
+solidcat = []
+
 [dependencies]
 image = { workspace = true }
 serde = { workspace = true }
