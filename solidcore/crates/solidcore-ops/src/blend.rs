@@ -1343,6 +1343,8 @@ struct ConcaveTrim {
     auto_turn_asked: std::cell::Cell<bool>,
     /// A session of the blend came to a Turn corner ([`FilletSession::met_a_turn`]).
     met_a_turn: std::cell::Cell<bool>,
+    /// A session failed to map a generated edge into the fillet body.
+    unmapped_edge: std::cell::Cell<bool>,
     /// Lone rounds keep the far edges of faces they are bigger than ([`EdgeOverflow`]).
     keep_edges: bool,
     /// Its sessions build an End across a notch split along the notch's line
@@ -1352,20 +1354,22 @@ struct ConcaveTrim {
 }
 
 impl ConcaveTrim {
-    /// What the blend's sessions have noted so far: taken, auto turn asked, met a turn.
-    fn noted(&self) -> [bool; 3] {
+    /// The sessions' trim, turn and generated-edge mapping diagnostics.
+    fn noted(&self) -> [bool; 4] {
         [
             self.taken.get(),
             self.auto_turn_asked.get(),
             self.met_a_turn.get(),
+            self.unmapped_edge.get(),
         ]
     }
 
     /// Puts back what [`Self::noted`] gave, after a pass whose result was discarded.
-    fn note_back(&self, [taken, auto_turn_asked, met_a_turn]: [bool; 3]) {
+    fn note_back(&self, [taken, auto_turn_asked, met_a_turn, unmapped_edge]: [bool; 4]) {
         self.taken.set(taken);
         self.auto_turn_asked.set(auto_turn_asked);
         self.met_a_turn.set(met_a_turn);
+        self.unmapped_edge.set(unmapped_edge);
     }
 
     /// The trim on (every blend but [`blend_session`]'s retry), not taken yet.
@@ -1380,6 +1384,7 @@ impl ConcaveTrim {
             taken: std::cell::Cell::new(false),
             auto_turn_asked: std::cell::Cell::new(false),
             met_a_turn: std::cell::Cell::new(false),
+            unmapped_edge: std::cell::Cell::new(false),
             keep_edges: true,
             split_ends_at_notches: false,
         }
@@ -1799,6 +1804,7 @@ fn pass_on(
     turned: &[TurnedSeam],
     names: Option<Names<'_>>,
 ) -> solidcore::Result<std::result::Result<Made, Refused>> {
+    p.trim.unmapped_edge.set(false);
     let before = face_set(b);
     let mut fit_edge = None;
     let done = {
@@ -1919,6 +1925,10 @@ fn pass_on(
                         }
                     }
                     let names = names.unwrap_or_else(|| Names::of(s.target()));
+                    p.trim.unmapped_edge.set(matches!(
+                        e.blend_failure(),
+                        Some(BlendFailure::FilletEdgeMatchesNoBrepEdge { .. })
+                    ));
                     let (error, edge) = blend_failure(&s, e, call, names);
                     fit_edge = edge;
                     Ok(Err(Refused::Error(error)))
@@ -1930,6 +1940,10 @@ fn pass_on(
                     Ok(Err(Refused::Error(crate::session::noted(&e, why))))
                 } else {
                     let names = names.unwrap_or_else(|| Names::of(s.target()));
+                    p.trim.unmapped_edge.set(matches!(
+                        e.blend_failure(),
+                        Some(BlendFailure::FilletEdgeMatchesNoBrepEdge { .. })
+                    ));
                     let (error, edge) = blend_failure(&s, e, call, names);
                     fit_edge = edge;
                     Ok(Err(Refused::Error(error)))
@@ -3716,6 +3730,9 @@ pub fn edges_kept() -> u64 {
 enum InTurn {
     No,
     Yes,
+    /// One turn of [`sides_in_turns`]: the rounds of one side, which may still have an opening
+    /// beside them and so may be built past it.
+    Side,
 }
 
 /// (not upstream, tangency-labs/solidcraft#34108) Whether a blend's fillet sessions build an
@@ -3971,6 +3988,7 @@ fn blend_impl_in(
     // whether a session came to a Turn corner, the one corner whose making reads the turns
     // ([`FilletSession::met_a_turn`])
     let met_a_turn = std::cell::Cell::new(false);
+    let unmapped_edge = std::cell::Cell::new(false);
     let first = crate::attempts::run("ops.blend.session", || {
         blend_session(
             body,
@@ -3985,6 +4003,7 @@ fn blend_impl_in(
             &mut crossing,
             &auto_turn_asked,
             &met_a_turn,
+            &unmapped_edge,
             split,
         )
     });
@@ -4007,6 +4026,7 @@ fn blend_impl_in(
         {
             let (auto, auto_edges) = mitre_first_as(turn, edge_turns, Turn::Auto);
             let mitre_crossing = std::mem::take(&mut crossing);
+            let mitre_unmapped_edge = unmapped_edge.get();
             match crate::attempts::run("ops.blend.mitre_first_to_auto", || {
                 blend_session(
                     body,
@@ -4024,6 +4044,7 @@ fn blend_impl_in(
                     &mut crossing,
                     &auto_turn_asked,
                     &met_a_turn,
+                    &unmapped_edge,
                     split,
                 )
             }) {
@@ -4031,6 +4052,7 @@ fn blend_impl_in(
                 Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => Err(e),
                 Err(swept) => {
                     crossing = mitre_crossing;
+                    unmapped_edge.set(mitre_unmapped_edge);
                     Err(larger_fit(mitred, swept))
                 }
             }
@@ -4107,6 +4129,7 @@ fn blend_impl_in(
                     &mut crossing,
                     &std::cell::Cell::new(false),
                     &std::cell::Cell::new(false),
+                    &unmapped_edge,
                     split,
                 );
                 tried.end(&session);
@@ -4488,10 +4511,74 @@ fn blend_impl_in(
         }
         other => other,
     };
+    let blended = match blended {
+        // (not upstream) an outside and an inside round that overrun each other, one side
+        // first. Bands that overlap on the wall between two edges closed on themselves (a low
+        // round step's top edge and its foot) have no free ends to cross past, so
+        // [`crossing_in_turns`] never takes them: the outside round first, then the foot's on
+        // it, as a straight step's build. An outside round that reaches past the end of an
+        // inside one beside it (no edge for one of its rails, or, with an opening beside it
+        // too, a rail that leaves its face): the inside round first.
+        Err(refused)
+            if ((unmapped_edge.get() && matches!(refused, Error::BlendFailed { .. }))
+                || matches!(
+                    refused,
+                    Error::TooLarge {
+                        why: Some(RoomReason::BandsOverlap | RoomReason::RailLeavesFace),
+                        ..
+                    }
+                ))
+                && kind == Blend::Round
+                && in_turn == InTurn::No
+                && corners == Corners::Filled
+                && setbacks.is_empty()
+                && !any_swept(turn, edge_turns) =>
+        {
+            let note = crate::session::note();
+            let code = crate::session::code_now();
+            let asked = Asked {
+                order,
+                edges,
+                each: &each,
+                edge_turns,
+                split,
+            };
+            let overlap = matches!(
+                refused,
+                Error::TooLarge {
+                    why: Some(RoomReason::BandsOverlap),
+                    ..
+                }
+            );
+            let (name, sides) = if overlap {
+                (
+                    "ops.blend.convex_first_in_turns",
+                    [Side::Convex, Side::Concave],
+                )
+            } else {
+                (
+                    "ops.blend.concave_first_in_turns",
+                    [Side::Concave, Side::Convex],
+                )
+            };
+            match crate::attempts::run_opt(name, || sides_in_turns(body, asked, options, sides)) {
+                Ok(Some(made)) => Ok(made),
+                Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
+                    Err(e)
+                }
+                Ok(None) | Err(_) => {
+                    crate::session::note_back(note);
+                    crate::session::code_back(code);
+                    Err(refused)
+                }
+            }
+        }
+        other => other,
+    };
     match blended {
         Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => Err(e),
         Err(refused)
-            if in_turn == InTurn::No
+            if in_turn != InTurn::Yes
                 && kind == Blend::Round
                 && corners == Corners::Filled
                 && setbacks.is_empty()
@@ -4663,6 +4750,7 @@ fn crossing_in_turns(
             },
             caps: None,
             whole: kind == Blend::Chamfer,
+            in_turn: InTurn::Yes,
         };
         if let Some((out, made, _)) = in_turns(body, turned, &sequence)? {
             body.take_from(&out);
@@ -4674,6 +4762,100 @@ fn crossing_in_turns(
         }
     }
     Ok(None)
+}
+
+/// Which side of an edge its round is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    /// An inside edge: its round adds material.
+    Concave,
+    /// An outside edge: its round takes material off.
+    Convex,
+}
+
+/// The rounds of `asked` built in two turns, those of one side first, as `sides` orders them:
+/// inside edges first where a convex band passes a concave foot's end (a failed generated-edge
+/// map), outside edges first where the two overlap on the wall between them.
+/// A tangent chain or a shared vertex must never be split between those turns. `None`, `body`
+/// untouched, where the picks are all of one side, or a turn is refused.
+fn sides_in_turns(
+    body: &Body,
+    asked: Asked<'_>,
+    options: BlendOptions,
+    sides: [Side; 2],
+) -> Result<Option<Blended>> {
+    let Asked {
+        order,
+        edges,
+        each,
+        edge_turns,
+        split,
+    } = asked;
+    let Some(places) = native_places(body, order, edges)? else {
+        return Ok(None);
+    };
+    let turn_of = measure_body("blend_sides_in_turns", body, |k, b| {
+        let native = b.edge_list().to_vec();
+        let picked: Option<Vec<EdgeId>> = places.iter().map(|&p| native.get(p).copied()).collect();
+        let Some(picked) = picked else {
+            return Ok(Ok::<_, Error>(None));
+        };
+        let chains = chains_among(k, b, &picked, BAND_CHAIN_TANGENCY)?;
+        let mut turns = Vec::new();
+        let mut ends = Vec::new();
+        for &e in &picked {
+            let side = if is_concave_edge(k, b, e)? {
+                Side::Concave
+            } else {
+                Side::Convex
+            };
+            turns.push(sides.iter().position(|&s| s == side));
+            let (a, z) = edge::start_end_vertices(b, e)?;
+            ends.push([a, z]);
+        }
+        if !turns.contains(&Some(0)) || !turns.contains(&Some(1)) {
+            return Ok(Ok(None));
+        }
+        for (i, mine) in ends.iter().enumerate() {
+            for (j, other) in ends.iter().enumerate().skip(i + 1) {
+                if turns.get(i) != turns.get(j)
+                    && (chains.get(i) == chains.get(j)
+                        || mine.iter().flatten().any(|v| other.contains(&Some(*v))))
+                {
+                    return Ok(Ok(None));
+                }
+            }
+        }
+        Ok(Ok(Some(turns)))
+    })??;
+    let Some(turn_of) = turn_of else {
+        return Ok(None);
+    };
+    let turned = Turned {
+        places: &places,
+        turn_of: &turn_of,
+        build: TurnBuild::Blend {
+            kind: Blend::Round,
+            each,
+            edge_turns,
+            options,
+            split,
+        },
+        caps: None,
+        whole: false,
+        in_turn: InTurn::Side,
+    };
+    let Some((out, made, seen)) = in_turns(body, turned, &[0, 1])? else {
+        return Ok(None);
+    };
+    if !body.take_from_unchanged(&out, seen) {
+        return Err(Error::ChangedMeanwhile);
+    }
+    Ok(Some(Blended {
+        dropped: vec![false; edges.len()],
+        holes: Vec::new(),
+        made,
+    }))
 }
 
 /// (#26813) The rounds of `asked` built in two steps where their chain passes a vertex at
@@ -5033,6 +5215,7 @@ fn pinched_wall_in_turns(
             },
             caps: None,
             whole: false,
+            in_turn: InTurn::Yes,
         };
         if let Some((out, made, seen)) = in_turns(body, turned, &sequence)? {
             if !body.take_from_unchanged(&out, seen) {
@@ -5200,6 +5383,7 @@ fn turned_over_in_turns(
         },
         caps: None,
         whole: false,
+        in_turn: InTurn::Yes,
     };
     match in_turns(body, turned, &[0, 1]) {
         Ok(Some((out, made, _))) => {
@@ -5316,6 +5500,7 @@ fn sides_turned_over_in_turns(
         },
         caps: None,
         whole: false,
+        in_turn: InTurn::Yes,
     };
     match in_turns(body, turned, &[0, 1]) {
         Ok(Some((out, ..))) => {
@@ -5339,6 +5524,8 @@ struct Turned<'a> {
     caps: Option<f64>,
     /// (#19967) Whether a later turn takes an edge only while its ends are still `body`'s.
     whole: bool,
+    /// What each blend of a turn is told it is part of.
+    in_turn: InTurn,
 }
 
 /// How each turn of [`in_turns`] builds its asked edges.
@@ -5413,6 +5600,7 @@ fn in_turns(
         build,
         caps,
         whole,
+        in_turn,
     } = turned;
     let (out, seen) = body.copy_counted()?;
     let mut ends_of = Vec::new();
@@ -5562,14 +5750,16 @@ fn in_turns(
                 &[],
                 Corners::Filled,
                 options,
-                InTurn::Yes,
+                in_turn,
                 split,
             )
             .map(|made| made.made),
         };
         let made = match turn {
             Ok(made) => made,
-            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. })) => return Err(e),
+            Err(e @ (Error::Cancelled | Error::OutOfFuel { .. } | Error::ChangedMeanwhile)) => {
+                return Err(e)
+            }
             Err(_) => return Ok(None),
         };
         with_body("blend_in_turns", &out, |_, b| {
@@ -5714,6 +5904,7 @@ fn full_round_in_turns(
         },
         caps: Some(radius),
         whole: false,
+        in_turn: InTurn::Yes,
     };
     match in_turns(body, turned, &[0, 1]) {
         Ok(Some((out, made, _))) => {
@@ -5744,6 +5935,7 @@ fn blend_session(
     crossing: &mut Vec<[usize; 2]>,
     auto_turn_asked: &std::cell::Cell<bool>,
     met_a_turn: &std::cell::Cell<bool>,
+    unmapped_edge: &std::cell::Cell<bool>,
     split: SplitEnds,
 ) -> Result<Blended> {
     let run = |crossing: &mut Vec<[usize; 2]>, trim: &ConcaveTrim| {
@@ -5759,6 +5951,7 @@ fn blend_session(
         if trim.met_a_turn.get() {
             met_a_turn.set(true);
         }
+        unmapped_edge.set(trim.unmapped_edge.get());
         ran?
     };
     // A round asked alone keeps the edges past a face it is bigger than (#30466); a round
@@ -8733,7 +8926,7 @@ fn chamfer_sides_impl(
     };
     match in_turn {
         InTurn::No => held_or_one_offset(body, once),
-        InTurn::Yes => once(),
+        InTurn::Yes | InTurn::Side => once(),
     }
 }
 
