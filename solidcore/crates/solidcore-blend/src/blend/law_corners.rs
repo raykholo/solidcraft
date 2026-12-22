@@ -466,7 +466,7 @@ pub fn curve_between(
                 SolutionRequested::Single,
                 &GlobalPointSolveOptions::<NoObject>::default(),
             )?;
-            let Some(solution) = solutions.first() else {
+            let Some(solution) = solutions.as_slice().first() else {
                 return Ok(None);
             };
             let t = solution.start.param(0)?;
