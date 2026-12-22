@@ -279,8 +279,8 @@ fn first_uv<O: SolutionObject>(solutions: &SolutionArray<O>, op: &'static str) -
     Ok(Point2::new(s.start.param(0)?, s.start.param(1)?))
 }
 
-/// A planar side's continuation is defined by its two supports, independently of
-/// the trim imposed by another body (for example, a cylinder at a shoulder).
+/// Whether the edge lies between two planes: their intersection runs on along the edge's
+/// line past its ends.
 fn has_planar_side_supports(target: &Brep, edge_id: EdgeId) -> Result<bool> {
     let faces = edge::faces(target, edge_id, None)?;
     if faces.len() != 2 {
@@ -299,7 +299,8 @@ fn has_planar_side_supports(target: &Brep, edge_id: EdgeId) -> Result<bool> {
     Ok(true)
 }
 
-/// A roll-over may cross a face trim, but must stay on the bounded side itself.
+/// Whether both points lie on the line `curve` within its own ends, to `tol`, however short
+/// the edge's interval on it.
 fn line_segment_contains(
     k: &Kernel,
     curve: &Curve,
@@ -322,11 +323,22 @@ fn line_segment_contains(
     }))
 }
 
+/// How a straight side edge may be continued past its end ([`continued_line_segment`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SideContinuation {
+    /// Not at all: both points drop onto the edge.
+    Never,
+    /// Where both points lie at or past the same end.
+    PastOneEnd,
+    /// Also where one point lies on the edge and the other past its end.
+    AcrossEnd,
+}
+
 /// Not the fork's: the segment from `start` to `end` when `curve`
 /// (the side edge's) is a line, both points lie on its line within the edge's tolerance,
-/// and the segment continues past its trim. A segment spanning the trim is continued
-/// only for a plane-plane edge: its support intersection remains the same line.
-/// `None` otherwise (the points drop onto the bounded original edge).
+/// and both lie at or past the same end of the edge, one past it, where their drops would
+/// both clamp to that end, or, with [`SideContinuation::AcrossEnd`], one lies past an end
+/// whatever the other; `None` otherwise (the points drop onto the edge as upstream does).
 fn continued_line_segment(
     k: &Kernel,
     target: &Brep,
@@ -334,7 +346,11 @@ fn continued_line_segment(
     curve: &Curve,
     start: Point3,
     end: Point3,
+    continuation: SideContinuation,
 ) -> Result<Option<Curve>> {
+    if continuation == SideContinuation::Never {
+        return Ok(None);
+    }
     // every test below accepts only on a positive, finite result
     if ![start.x, start.y, start.z, end.x, end.y, end.z]
         .iter()
@@ -373,9 +389,9 @@ fn continued_line_segment(
     let past_high = ts.iter().all(|&t| t >= 1.0 - reach) && ts.iter().any(|&t| t > 1.0 + reach);
     let past_low = ts.iter().all(|&t| t <= reach) && ts.iter().any(|&t| t < -reach);
     let span = (end - start).length();
-    let spans_planar_trim = ts.iter().any(|&t| t < -reach || t > 1.0 + reach)
-        && has_planar_side_supports(target, orig_edge)?;
-    if !(past_high || past_low || spans_planar_trim) || !span.is_finite() || span <= tol {
+    let across_end = continuation == SideContinuation::AcrossEnd
+        && ts.iter().any(|&t| t < -reach || t > 1.0 + reach);
+    if !(past_high || past_low || across_end) || !span.is_finite() || span <= tol {
         return Ok(None);
     }
     Ok(Some(Curve::from(Line::from_points(start, end, 3))))
@@ -1124,7 +1140,7 @@ impl FilletBrep {
             .ok_or_else(|| broken_link(OP_ON_EDGE, SIDE_EDGE_NO_CURVE))?;
         let new_3d_curve = copy_as_b_spline(k, orig_curve)?
             .ok_or_else(|| side_edge_not_b_spline(orig_edge, orig_curve, SM_ERR_NULL_POINTER))?;
-        self.finish_edge_on_edge(k, e, target, new_3d_curve, false, false)
+        self.finish_edge_on_edge(k, e, target, new_3d_curve, false, SideContinuation::Never)
     }
 
     /// [`Self::calc_edge_on_edge`] of an edge of a corner at `corner_vertex` (the fork's
@@ -1163,14 +1179,31 @@ impl FilletBrep {
             .ok_or_else(|| broken_link(OP_ON_EDGE, SIDE_EDGE_NO_CURVE))?;
         let mut new_3d_curve = copy_as_b_spline(k, orig_curve)?
             .ok_or_else(|| side_edge_not_b_spline(orig_edge, orig_curve, SM_ERR_NULL_POINTER))?;
-        let within_side_segment = !roll_over
-            || line_segment_contains(
+        // In a roll-over's second pass only a side edge between two planes is continued, and
+        // only along its own curve: the planes still meet in that line past the edge's end
+        let continuation = if !roll_over {
+            SideContinuation::PastOneEnd
+        } else if has_planar_side_supports(target, orig_edge)?
+            && line_segment_contains(
                 k,
                 orig_curve,
                 self.vertex_point(start_fv)?,
                 self.vertex_point(end_fv)?,
                 edge::tolerance(target, orig_edge)?,
-            )?;
+            )?
+        {
+            SideContinuation::AcrossEnd
+        } else {
+            SideContinuation::Never
+        };
+        eprintln!(
+            "TR22150 on_edge roll_over={roll_over} {continuation:?} orig={orig_edge:?} ivl={:?} edge={:?}->{:?} start={:?} end={:?}",
+            edge::interval(target, orig_edge)?,
+            orig_curve.evaluate_point(k, edge::interval(target, orig_edge)?.min())?,
+            orig_curve.evaluate_point(k, edge::interval(target, orig_edge)?.max())?,
+            self.vertex_point(start_fv)?,
+            self.vertex_point(end_fv)?,
+        );
         let mut joined = false;
         let tol_deg = crate::math::rad_to_deg(tangency_tol_radians);
         for fv in [start_fv, end_fv] {
@@ -1324,19 +1357,14 @@ impl FilletBrep {
             joined = true;
             break;
         }
-        // A roll-over does not invalidate a plane-plane side's exact continuation.
-        // Keep the same pseudo edge: the End and the retained support must consume
-        // opposite uses of this boundary, rather than a separate closing connector.
-        let continue_line =
-            !roll_over || (has_planar_side_supports(target, orig_edge)? && within_side_segment);
-        self.finish_edge_on_edge(k, e, target, new_3d_curve, joined, continue_line)
+        self.finish_edge_on_edge(k, e, target, new_3d_curve, joined, continuation)
     }
 
     /// The rest of `CalcEdgeOnEdge` after the curve's copy: the trim between the end
     /// points' drops (on the joined curve's natural interval when `joined`, else on the
-    /// original edge's interval), the reversal and the curve's setting. `continue_line`:
-    /// at an ordinary corner or a planar roll-over side, a straight edge may continue past its
-    /// end ([`continued_line_segment`]).
+    /// original edge's interval), the reversal and the curve's setting. `continuation`:
+    /// how far a straight side edge may be continued past its end
+    /// ([`continued_line_segment`]).
     fn finish_edge_on_edge(
         &mut self,
         k: &Kernel,
@@ -1344,7 +1372,7 @@ impl FilletBrep {
         target: &Brep,
         mut new_3d_curve: Curve,
         joined: bool,
-        continue_line: bool,
+        continuation: SideContinuation,
     ) -> Result<()> {
         // get filletEdge vertices
         let (start_fv, end_fv) = self.edge_end_vertices(e, OP_ON_EDGE)?;
@@ -1355,7 +1383,7 @@ impl FilletBrep {
 
         // Not the fork's: on a straight side edge
         // continued past its end (a cliff overflow at a concave crease), the segment of its line
-        if !joined && continue_line {
+        if !joined {
             if let Some(line) = continued_line_segment(
                 k,
                 target,
@@ -1363,6 +1391,7 @@ impl FilletBrep {
                 &new_3d_curve,
                 self.vertex_point(start_fv)?,
                 self.vertex_point(end_fv)?,
+                continuation,
             )? {
                 set_rail_curve(self.brep_mut(), e, line)?;
                 return Ok(());

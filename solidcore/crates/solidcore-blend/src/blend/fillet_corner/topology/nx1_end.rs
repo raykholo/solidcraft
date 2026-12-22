@@ -760,6 +760,10 @@ pub(crate) fn rail_passes_side_edge_end(
             ..crate::query::face::p2::PointClassifyOptions::default()
         },
     )?;
+    eprintln!(
+        "TR22150 rail_passes rail={rail} V={origin:?} W={w:?} R={r:?} past={past} S={s_face:?} P={p_face:?} class={:?}",
+        class.point_class()
+    );
     if class.point_class() != PointClassType::Face {
         return Ok(None);
     }
@@ -782,9 +786,11 @@ pub(crate) fn rail_passes_side_edge_end(
     };
     for edge_id in crate::topology::face::p4::edges(target, s_face, None, false, None)? {
         if !edge_clear_of_segment(k, target, edge_id, far, &frame)? {
+            eprintln!("TR22150 rail_passes not clear of {edge_id:?}");
             return Ok(None);
         }
     }
+    eprintln!("TR22150 rail_passes taken");
     Ok(Some((
         TurnedBack {
             far,
@@ -861,10 +867,13 @@ fn edge_clear_of_segment(
             curve.evaluate_point(k, ivl.max())?,
         ]
     } else {
-        let CurveKind::BSpline(base) = curve.kind() else {
-            return Ok(false);
-        };
-        let Some(nurb) = base.nurb.as_ref() else {
+        if !matches!(curve.kind(), CurveKind::BSpline(_)) {
+            eprintln!(
+                "TR22150 edge_clear kind={} edge={edge_id:?} at_w={at_w}: main declines here",
+                curve.kind().name()
+            );
+        }
+        let Some(nurb) = curve.b_spline_base().and_then(|base| base.nurb.as_ref()) else {
             return Ok(false);
         };
         let (Some(&first), Some(&last)) = (nurb.knots().first(), nurb.knots().last()) else {

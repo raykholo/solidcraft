@@ -3770,6 +3770,7 @@ impl<O: ClassObject + SolutionObject + Ord> FilletExecutive<O> {
                 return refused;
             }
             self.cliff_overflow = true;
+            eprintln!("TR22150 cliff_overflow");
         }
         Ok(())
     }
