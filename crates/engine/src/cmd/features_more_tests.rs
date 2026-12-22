@@ -10002,3 +10002,55 @@ fn a_shelled_half_sphere_saved_by_0_67_1_rebuilds_cleanly() {
     assert!((vols[0] - want_hollow).abs() < 1e-6 * want_hollow, "hollow: {} vs {want_hollow}", vols[0]);
     assert!((vols[1] - want_solid).abs() < 1e-6 * want_solid, "solid: {} vs {want_solid}", vols[1]);
 }
+
+/// A cap round trims the neighbouring cylinder, including the sliver beyond its end.
+#[cfg(feature = "solidcore")]
+#[test]
+fn fillet_cap_end_retains_analytic_wall_in_commands_and_step() {
+    let recipes = [
+        r#"[{"command": "sketch.create", "params": {"plane": "XY"}}, {"command": "sketch.line", "params": {"points": [[0, 0], [30, 0]]}}, {"command": "sketch.arc.center_point", "params": {"center": [38, 0], "start": [30, 0], "end": [34, -6.928203230275509], "clockwise": false}}, {"command": "sketch.line", "params": {"points": [[34, -6.928203230275509], [50, -6.928203230275509]]}}, {"command": "sketch.line", "params": {"points": [[50, -6.928203230275509], [50, 20]]}}, {"command": "sketch.line", "params": {"points": [[50, 20], [0, 20]]}}, {"command": "sketch.line", "params": {"points": [[0, 20], [0, 0]]}}, {"command": "sketch.finish", "params": {}}, {"command": "solid.extrude", "params": {"distance": 12}}, {"command": "solid.fillet", "params": {"edges": [[15, 0, 12]], "radius": 1}}]"#,
+        r#"[{"command": "sketch.create", "params": {"plane": "XY"}}, {"command": "sketch.line", "params": {"points": [[-20.0, -15.0], [20.0, -15.0], [20.0, 15.0], [-20.0, 15.0], [-20.0, -15.0]]}}, {"command": "sketch.circle.center", "params": {"center": [0.0, 15.0], "radius": 3}}, {"command": "sketch.finish", "params": {}}, {"command": "solid.extrude", "params": {"distance": 12, "profiles": [{"point": [-10.0, 0.0]}, {"point": [0.0, 14.0]}, {"point": [0.0, 16.0]}]}}, {"command": "solid.fillet", "params": {"edges": [[-11.0, 15.0, 12]], "radius": 1}}]"#,
+    ];
+    for (case, recipe) in recipes.iter().enumerate() {
+        for (radius, z) in [(1.0, 12.0), (1.0, 0.0), (0.3, 12.0)] {
+            let mut commands: Vec<Value> = serde_json::from_str(recipe).unwrap();
+            let last = commands.last_mut().unwrap();
+            last["params"]["radius"] = json!(radius);
+            last["params"]["edges"][0][2] = json!(z);
+            let mut s = Session::default();
+            for command in commands {
+                run(&mut s, command["command"].as_str().unwrap(), command["params"].clone());
+            }
+            let measured = run(&mut s, "inspect.measure", json!({}));
+            let body = &measured["bodies"][0];
+            assert_eq!(body["face_types"], json!({"cylinder": 2, "plane": 7}), "{body}");
+            assert_eq!(body["closed"], true);
+            let (area, length, wall_radius) = if case == 0 {
+                (1000.0 + 18.0 * 48.0_f64.sqrt() + 32.0 * (std::f64::consts::FRAC_PI_3 - 3.0_f64.sqrt() / 2.0), 38.0, 8.0)
+            } else {
+                (1200.0 + 4.5 * std::f64::consts::PI, 20.0, 3.0)
+            };
+            // Composite midpoint rule: each factor is monotone in opposite
+            // directions, so total variation of the product is at most
+            // 2*r*length. Error <= step*variation/2 < 0.002 mm³ here.
+            let n = 20_000;
+            let step = radius / f64::from(n);
+            let removed: f64 = (0..n)
+                .map(|i| {
+                    let t = (f64::from(i) + 0.5) * step;
+                    (length - (wall_radius * wall_radius - t * t).sqrt()) * (radius - (radius * radius - (t - radius) * (t - radius)).sqrt()) * step
+                })
+                .sum();
+            let expected = 12.0 * area - removed;
+            let actual = body["volume_mm3"].as_f64().unwrap();
+            assert!((actual - expected).abs() < 0.02, "{actual} vs {expected}");
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.lane");
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(format!("cap-wall-{case}-{radius}-{z}.step"));
+            run(&mut s, "file.export_step", json!({"path": path.to_string_lossy()}));
+            let step = std::fs::read_to_string(path).unwrap();
+            assert_eq!(step.matches("CYLINDRICAL_SURFACE(").count(), 2);
+            assert!(!step.contains("B_SPLINE_SURFACE"));
+        }
+    }
+}
