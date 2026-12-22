@@ -22,6 +22,47 @@ pub(crate) struct State {
     /// The URL form's field asks for the keyboard until it has it, once per opening: asked on
     /// every frame, it would take the keyboard back from Tab (#35802).
     pub(crate) url_focus: bool,
+    /// An install begun at the start page's lessons tile, which opens the lessons when it is done.
+    #[cfg(feature = "solidcat")]
+    lessons: Option<Lessons>,
+}
+
+#[cfg(feature = "solidcat")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Lessons {
+    Installing,
+    Installed,
+}
+
+/// The tile's install after a package was installed. Another plugin means the tile's own question
+/// was replaced, so nothing waits any more.
+#[cfg(feature = "solidcat")]
+fn lessons_installed(waiting: Option<Lessons>, id: &str) -> Option<Lessons> {
+    waiting.filter(|_| id == "learn").map(|_| Lessons::Installed)
+}
+
+/// What still waits after this frame, and whether to open the lessons now. An install that is no
+/// longer under way and didn't succeed was cancelled or failed.
+#[cfg(feature = "solidcat")]
+fn lessons_step(waiting: Option<Lessons>, under_way: bool) -> (Option<Lessons>, bool) {
+    match waiting {
+        Some(Lessons::Installed) => (None, true),
+        Some(Lessons::Installing) if under_way => (waiting, false),
+        _ => (None, false),
+    }
+}
+
+/// Runs after the install question, so a Cancel is seen in the frame it was given.
+#[cfg(feature = "solidcat")]
+fn follow_lessons(app: &mut SolveApp, ctx: &egui::Context) {
+    // Under way: the browser's download, the package being checked or installed, or the question.
+    let downloading = cfg!(target_arch = "wasm32") && app.file_picker_busy();
+    let under_way = downloading || crate::plugins::busy(app) || app.plugin_install.ask.is_some();
+    let (waiting, open) = lessons_step(app.plugin_install.lessons, under_way);
+    app.plugin_install.lessons = waiting;
+    if open {
+        crate::home::open_lessons(app, ctx);
+    }
 }
 
 pub(crate) struct Ask {
@@ -133,6 +174,7 @@ pub(crate) fn ask_learn(app: &mut SolveApp) {
     }
     if let Some(entry) = featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()) {
         choose_featured(app, &entry);
+        app.plugin_install.lessons = Some(Lessons::Installing);
     }
 }
 
@@ -178,6 +220,11 @@ fn featured_list(app: &mut SolveApp, ui: &mut egui::Ui, text: &str) {
             );
             crate::scenario::publish_target(&format!("prefs:plugins:featured:{index}"), response.rect);
             if response.clicked() {
+                // An install from this page opens nothing afterwards.
+                #[cfg(feature = "solidcat")]
+                {
+                    app.plugin_install.lessons = None;
+                }
                 choose_featured(app, entry);
             }
         }
@@ -613,6 +660,12 @@ fn permission_changes(old: &solidcraft_engine::plugin::Grants, new: &solidcraft_
 
 /// The question, while a plugin waits for it.
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    show_questions(app, ctx);
+    #[cfg(feature = "solidcat")]
+    follow_lessons(app, ctx);
+}
+
+fn show_questions(app: &mut SolveApp, ctx: &egui::Context) {
     show_url(app, ctx);
     let Some(mut ask) = app.plugin_install.ask.take() else { return };
     let _language = solidcraft_ui_text::scope(&app.preferences.language);
@@ -799,6 +852,11 @@ pub(crate) fn install_now(app: &mut SolveApp, ask: &Ask) {
 pub(crate) fn installed(app: &mut SolveApp, plugin: &Value) {
     let shown = std::format!("{} {}", text(plugin, "name"), text(plugin, "version"));
     app.set_status(tr!("plugin_install.done", plugin = &shown), false);
+    // Opened by `follow_lessons`, once the installed plugins are read again.
+    #[cfg(feature = "solidcat")]
+    {
+        app.plugin_install.lessons = lessons_installed(app.plugin_install.lessons, &text(plugin, "id"));
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -863,6 +921,17 @@ mod tests {
         assert!(featured_learn(desktop, true, false).is_none(), "no web address");
         assert_eq!(featured_learn(web, true, false).and_then(|entry| entry.web_url).as_deref(), Some("plugins/learn.zip"));
         assert!(featured_learn(r#"[{"name":"Gears","url":"maker/gears"}]"#, false, true).is_none());
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn lessons_open_only_after_the_tiles_install_succeeds() {
+        let waiting = Some(Lessons::Installing);
+        assert_eq!(lessons_step(waiting, true), (waiting, false));
+        assert_eq!(lessons_step(waiting, false), (None, false), "cancelled or failed");
+        assert_eq!(lessons_step(lessons_installed(waiting, "learn"), false), (None, true));
+        assert_eq!(lessons_installed(waiting, "gears"), None);
+        assert_eq!(lessons_installed(None, "learn"), None, "an install from the Plugins page");
     }
 
     #[test]

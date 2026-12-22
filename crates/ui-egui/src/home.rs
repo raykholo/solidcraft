@@ -57,9 +57,10 @@ fn open_catbowl(app: &mut SolveApp) {
     }
 }
 
-/// The start page's lessons tile: ask to install SolidCraft Learn, or show its panel.
+/// The start page's lessons tile: ask to install SolidCraft Learn, or show its panel. Also run
+/// once an install begun at the tile has succeeded.
 #[cfg(feature = "solidcat")]
-fn open_lessons(app: &mut SolveApp) {
+pub(crate) fn open_lessons(app: &mut SolveApp, ctx: &egui::Context) {
     crate::plugin_menu::ensure_listed(app);
     let Some(plugin) = app.plugin_menu.listed.iter().find(|plugin| plugin.id == "learn").cloned() else {
         crate::plugin_install::ask_learn(app);
@@ -78,6 +79,8 @@ fn open_lessons(app: &mut SolveApp) {
     } else {
         app.home.open = false;
     }
+    // The workspace, and the panel's retry, need a frame that no input may bring.
+    ctx.request_repaint();
 }
 
 /// The lesson panel may have been closed, or sit behind another tab. Its layout entry can only be
@@ -1509,7 +1512,7 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, action: FileAction) {
         #[cfg(feature = "solidcat")]
         FileAction::CatBowl => open_catbowl(app),
         #[cfg(feature = "solidcat")]
-        FileAction::Lessons => open_lessons(app),
+        FileAction::Lessons => open_lessons(app, ctx),
     }
 }
 
