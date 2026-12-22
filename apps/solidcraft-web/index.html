@@ -101,6 +101,11 @@
     // the app's File ▸ Install app… item (src/install.rs). Installed, the browser makes no more offers.
     addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); window.solidcraftInstall = e; });
     addEventListener("appinstalled", () => { window.solidcraftInstall = null; });
+    // Ctrl+1 to Ctrl+9 (Cmd on a Mac) look at the model from a side here; the browser would
+    // switch to another tab.
+    addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[1-9]$/.test(e.key)) e.preventDefault();
+    });
   </script>
   <script>
     // The loading screen's numbers: the bytes of the app's wasm as they arrive, counted from the
