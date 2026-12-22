@@ -22,16 +22,19 @@ pub(super) fn validate_manifest(manifest: &Manifest, runtime: &craft_plugin::Run
 
 pub(super) fn check_imports(engine: &Engine, component: &Component, runtime: &craft_plugin::RuntimeManifest, manifest: &Manifest) -> Result<()> {
     if (super::panel_v3(engine, component) || component.component_type().imports(engine).any(|(name, _)| name.starts_with("craft:plugin/ui-v3@")))
-        && !manifest.capabilities.iter().any(|cap| cap.starts_with("ui-controls@0.1"))
+        && !manifest.granted_capabilities().iter().any(|cap| cap.starts_with("ui-controls@0.1"))
     {
         return Err(HostError::PermissionDenied { permission: "ui-controls@0.1 is not declared".into() });
     }
     if !enabled(runtime) {
         let package = craft_plugin::API.split_once('@').map(|(package, _)| package).unwrap_or(craft_plugin::API);
         if component.component_type().imports(engine).any(|(name, _)| {
-            name.starts_with(&format!("{package}/ui@"))
-                || name.starts_with(&format!("{package}/ui-v2@"))
-                || name.starts_with(&format!("{package}/ui-v3@"))
+            let ui_import = ["ui", "ui-v2", "ui-v3"].iter().any(|interface| name.starts_with(&format!("{package}/{interface}@")));
+            let unavailable_ui = manifest.optional_capabilities.iter().any(|capability| {
+                craft_plugin::check_capabilities(std::slice::from_ref(capability), "the host").is_err()
+                    && craft_plugin::capability_interfaces(capability).iter().any(|interface| name.starts_with(&format!("{package}/{interface}@")))
+            });
+            ui_import && !unavailable_ui
         }) {
             return Err(HostError::PermissionDenied { permission: "ui capability and panel declarations are not granted".into() });
         }
@@ -308,6 +311,7 @@ pub(super) fn call_entry<H: PluginHost + 'static>(
     let clock = std::mem::replace(&mut store.data_mut().clock, false);
     let effect = std::mem::replace(&mut store.data_mut().effect, Effect::Read);
     let described = (|| -> wasmtime::Result<_> {
+        super::link_optional(&mut linker, engine, component, &store.data().optional_capabilities)?;
         let guest = panel_bindings::PanelPlugin::instantiate(&mut *store, component, &linker)?;
         let described = panel_provider!(guest).call_describe(&mut *store)?;
         Ok((guest, described))
@@ -406,7 +410,8 @@ pub(crate) fn describe<H: PluginHost + 'static>(
         host,
         commands: BTreeMap::new(),
         groups: BTreeSet::new(),
-        granted_capabilities: Vec::new(),
+        granted_capabilities: manifest.granted_capabilities(),
+        optional_capabilities: manifest.optional_capabilities.clone(),
         effect: Effect::Read,
         user_storage: false,
         folders: BTreeMap::new(),
@@ -438,6 +443,7 @@ pub(crate) fn describe<H: PluginHost + 'static>(
             // The component instantiates with its `folders` import bound; describing grants no folder.
             folders::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
             panel_bindings::PanelPlugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
+            super::link_optional(&mut linker, &engine, &component, &store.data().optional_capabilities)?;
             let guest = panel_bindings::PanelPlugin::instantiate(&mut store, &component, &linker)?;
             panel_provider!(guest).call_describe(&mut store)
         })?;
