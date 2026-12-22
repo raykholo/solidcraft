@@ -211,6 +211,9 @@ pub struct ExtendOptions<'a, B> {
     pub limit: ExtendLimit<'a, B>,
     /// Lengthen the edges next to an extended edge to meet the extension. On a face that is its
     /// surface's whole box those edges are parameter lines, which the extension continues.
+    /// Without, the extension's sides leave the picked edge square to it and those edges stay
+    /// (`extend_surface` by a distance, up to a target or a body; extending at each other does
+    /// not read it).
     pub neighbours: bool,
     /// The law extension's angle to the surface at the edge (radians, between −90° and 90°
     /// exclusive): 0 continues the surface tangent to it; positive turns the strip toward the

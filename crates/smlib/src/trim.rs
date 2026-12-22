@@ -103,14 +103,15 @@ impl Brep {
     /// face's offset folding or leaving its surface) is [`crate::Error::ExtendTooFar`], with the
     /// kernel's reason and the longest distance that works when it names one.
     pub fn extend_sheet(&self, point: [f64; 3], tolerance: f64, distance: f64, how: Continuation) -> Result<Brep> {
-        self.extend_sheet_measured(point, tolerance, distance, how, Measure::AllAlong).map(|(b, _)| b)
+        self.extend_sheet_measured(point, tolerance, distance, how, Measure::AllAlong, true).map(|(b, _)| b)
     }
 
     /// [`Brep::extend_sheet`] with the distance met where `measure` says: all along the edge
     /// (what [`Brep::extend_sheet`] asks), or at the middle of the side it runs along, for a
     /// caller that grows a sheet's faces one by one and sews them. With solidcore-ops' note on
     /// the extension, where it has one ([`ExtendNote::MiddleOnly`]: asked all along, the
-    /// distance is met at the side's middle only).
+    /// distance is met at the side's middle only). Without `neighbours` the new sides leave the
+    /// edge square to it, and the edges next to it are not lengthened.
     pub fn extend_sheet_measured(
         &self,
         point: [f64; 3],
@@ -118,8 +119,9 @@ impl Brep {
         distance: f64,
         how: Continuation,
         measure: Measure,
+        neighbours: bool,
     ) -> Result<(Brep, Option<ExtendNote>)> {
-        let (r, note) = match core::trim::extend_sheet_measured(self.core(), point, tolerance, distance, how, measure) {
+        let (r, note) = match core::trim::extend_sheet_measured(self.core(), point, tolerance, distance, how, measure, neighbours) {
             Ok((b, note)) => (Ok(Brep::made_core(b)), note),
             Err(e) => (Err(e), None),
         };
@@ -131,10 +133,15 @@ impl Brep {
                 Continuation::Ruled => "ruled",
             };
             let edge = trace::picks(self, trace::PickKind::NearestEdge, &[point], tolerance);
-            match measure {
+            let mut said = match measure {
                 Measure::AllAlong => json!({"edge": edge, "distance": distance, "how": how}),
                 Measure::AtMiddle => json!({"edge": edge, "distance": distance, "how": how, "measure": "middle"}),
+            };
+            // said only when off, so a trace of an extension that lengthens them is as before
+            if !neighbours && let Some(params) = said.as_object_mut() {
+                params.insert("neighbours".into(), json!(false));
             }
+            said
         });
         r.map(|b| (b, note))
     }

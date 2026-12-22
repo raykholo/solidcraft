@@ -704,8 +704,11 @@ fn call_with_copy(
                     )));
                 }
             };
+            // a case recorded before the choice existed lengthens the neighbours
+            let neighbours = p["neighbours"].as_bool().unwrap_or(true);
             made(
-                extend_sheet_measured(&s.body, order, edge, distance, how, measure).map(|(b, _)| b),
+                extend_sheet_measured(&s.body, order, edge, distance, how, measure, neighbours)
+                    .map(|(b, _)| b),
             )
         }
         "split_faces" => {

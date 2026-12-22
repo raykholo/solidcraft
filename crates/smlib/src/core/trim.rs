@@ -121,7 +121,8 @@ pub(crate) fn untrim_face(
 ///
 /// The distance is met where `measure` says (all along the edge, what
 /// [`crate::Brep::extend_sheet`] asks, or at the middle of its side), with ops' note on the
-/// extension ([`solidcore_ops::extend::extend_sheet_measured`]).
+/// extension ([`solidcore_ops::extend::extend_sheet_measured`]). Without `neighbours` the new
+/// sides leave the edge square to it instead of lengthening the edges next to it.
 pub(crate) fn extend_sheet_measured(
     sheet: &Body,
     point: [f64; 3],
@@ -129,6 +130,7 @@ pub(crate) fn extend_sheet_measured(
     distance: f64,
     how: Continuation,
     measure: Measure,
+    neighbours: bool,
 ) -> Result<(Body, Option<ExtendNote>)> {
     const CALL: &str = "smlib_extend_sheet";
     if !point.iter().all(|x| x.is_finite()) || !tol.is_finite() || !(tol > 0.0) || !distance.is_finite() || !(distance > 0.0) {
@@ -155,7 +157,9 @@ pub(crate) fn extend_sheet_measured(
         Continuation::Curvature => solidcore_ops::extend::Continuation::Curvature,
         Continuation::Ruled => solidcore_ops::extend::Continuation::Ruled,
     };
-    ops_as(CALL, &[("sheet", sheet)], extend_error, || solidcore_ops::extend::extend_sheet_measured(sheet, &order, edge, distance, how, measure))
+    ops_as(CALL, &[("sheet", sheet)], extend_error, || {
+        solidcore_ops::extend::extend_sheet_measured(sheet, &order, edge, distance, how, measure, neighbours)
+    })
 }
 
 /// How far each edge of `sheet` nearest one of `points` (within `tol`, each the nearest by the

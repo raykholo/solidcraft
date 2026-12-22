@@ -246,16 +246,18 @@ fn extend_meeting(body: &Body, at: &[Vec3], opts: &ExtendOptions, notes: &mut Ve
             back_to_bounds(body, &faces.into_iter().collect::<Vec<_>>()).map(alone)
         }
         // Not returned early: a tangent refusal is taken below.
-        ExtendLimit::Distance(d) => continued(body, at, &picked, d, opts.mode, true).map_err(KernelError::from).and_then(|(out, _, free, said)| {
-            crosses_nothing_now(&out, &free)?;
-            if body.face_count() == 1 {
-                notes.extend(runs_back_through_nothing(body, &out, &picked, opts.mode)?);
-            }
-            notes.extend(said);
-            Ok(alone(out))
-        }),
-        ExtendLimit::UpTo(tool) => up_to(body, at, &picked, tool, opts.mode).map(alone),
-        ExtendLimit::UpToBody(target) => up_to_body(body, at, &picked, target, opts.mode),
+        ExtendLimit::Distance(d) => {
+            continued(body, at, &picked, d, opts.mode, true, opts.neighbours).map_err(KernelError::from).and_then(|(out, _, free, said)| {
+                crosses_nothing_now(&out, &free)?;
+                if body.face_count() == 1 {
+                    notes.extend(runs_back_through_nothing(body, &out, &picked, opts.mode)?);
+                }
+                notes.extend(said);
+                Ok(alone(out))
+            })
+        }
+        ExtendLimit::UpTo(tool) => up_to(body, at, &picked, tool, opts.mode, opts.neighbours).map(alone),
+        ExtendLimit::UpToBody(target) => up_to_body(body, at, &picked, target, opts.mode, opts.neighbours),
         // Taken above.
         ExtendLimit::EachOther => each_other(body, &picked, opts.mode).map(alone),
     };
@@ -274,14 +276,14 @@ fn extend_meeting(body: &Body, at: &[Vec3], opts: &ExtendOptions, notes: &mut Ve
                 _ => body.size().max(1e-6) * REACH,
             };
             let grown = |notes: &mut Vec<ExtendNote>| match opts.limit {
-                ExtendLimit::Distance(d) => {
-                    continued(body, at, &picked, d, ExtendMode::Natural, true).map_err(KernelError::from).and_then(|(out, _, free, said)| {
+                ExtendLimit::Distance(d) => continued(body, at, &picked, d, ExtendMode::Natural, true, opts.neighbours)
+                    .map_err(KernelError::from)
+                    .and_then(|(out, _, free, said)| {
                         crosses_nothing_now(&out, &free)?;
                         notes.extend(said);
                         Ok(alone(out))
-                    })
-                }
-                ExtendLimit::UpTo(tool) => up_to(body, at, &picked, tool, ExtendMode::Natural).map(alone),
+                    }),
+                ExtendLimit::UpTo(tool) => up_to(body, at, &picked, tool, ExtendMode::Natural, opts.neighbours).map(alone),
                 _ => Err(KernelError::Invalid(m.clone())),
             };
             if straight_across(&record, &picked, reach, far_tolerance(body.size(), reach))? {
@@ -424,12 +426,13 @@ fn continued(
     distance: f64,
     mode: ExtendMode,
     exact: bool,
+    neighbours: bool,
 ) -> Attempted<(Body, Vec<usize>, BTreeSet<usize>, Vec<ExtendNote>)> {
     if body.face_count() == 1 {
         // one built long to be trimmed back to a target is measured at the middle, as before:
         // the target, not the length, sets where it ends
         let measure = if exact { Measure::AllAlong } else { Measure::AtMiddle };
-        let (out, notes) = one_face(body, at, distance, mode, measure)?;
+        let (out, notes) = one_face(body, at, distance, mode, measure, neighbours)?;
         return Ok((out, vec![0], BTreeSet::new(), notes));
     }
     let r = body.record();
@@ -460,7 +463,8 @@ fn continued(
         )
         .into());
     }
-    let distances = if has_corner(r, &grow)? { corner_distances(body, r, &grow, distance, mode)? } else { BTreeMap::new() };
+    // sides square to the edge end where the distance puts them: no corner is moved on to
+    let distances = if neighbours && has_corner(r, &grow)? { corner_distances(body, r, &grow, distance, mode)? } else { BTreeMap::new() };
     let mut shells = Vec::new();
     // Each grown face may add edges of its own (a neighbour kept and a piece carried on beside
     // it); every edge the body had stays one edge, each side two faces shared shared again.
@@ -475,11 +479,11 @@ fn continued(
             let (longer, _) = match distances.get(&f) {
                 // a face moved on to meet its neighbour at a corner: refused as too far, it is
                 // refused at the distance asked, naming no distance of its own to build at
-                Some(&d) => one_face(&alone, &points, d, mode, Measure::AtMiddle).map_err(|r| match r {
+                Some(&d) => one_face(&alone, &points, d, mode, Measure::AtMiddle, neighbours).map_err(|r| match r {
                     Refusal::TooFar { at, why, .. } => Refusal::TooFar { at, distance, why, largest: None },
                     r => r,
                 })?,
-                None => one_face(&alone, &points, distance, mode, Measure::AtMiddle)?,
+                None => one_face(&alone, &points, distance, mode, Measure::AtMiddle, neighbours)?,
             };
             added = added.saturating_add(longer.edge_count().saturating_sub(alone.edge_count()));
             pieces.push((longer.record().clone(), vec![record::from_face(0, f, Change::Modified)]));
@@ -1459,7 +1463,7 @@ fn edge_middle(r: &brep::Brep, e: usize) -> Result<Vec3> {
 /// distance from the old; [`Measure::AtMiddle`]: at the middle of the side of its surface's box
 /// the edge runs along, for a face that is that whole box). With a note for each edge whose
 /// distance, asked all along it, is met at the middle only.
-fn one_face(body: &Body, at: &[Vec3], distance: f64, mode: ExtendMode, measure: Measure) -> Attempted<(Body, Vec<ExtendNote>)> {
+fn one_face(body: &Body, at: &[Vec3], distance: f64, mode: ExtendMode, measure: Measure, neighbours: bool) -> Attempted<(Body, Vec<ExtendNote>)> {
     let how = match mode {
         ExtendMode::Natural => Continuation::Natural,
         // Tangent goes on flat, straight along the surface's tangent across the edge: the
@@ -1473,7 +1477,7 @@ fn one_face(body: &Body, at: &[Vec3], distance: f64, mode: ExtendMode, measure: 
     let mut sheet = sb.tagged(0).map_err(|e| failed("tag", e))?;
     let mut notes = Vec::new();
     for p in at {
-        let (next, note) = sheet.extend_sheet_measured([p.x, p.y, p.z], reach, distance, how, measure).map_err(|e| match e {
+        let (next, note) = sheet.extend_sheet_measured([p.x, p.y, p.z], reach, distance, how, measure, neighbours).map_err(|e| match e {
             // too far for the surface: the kernel's reason and the longest that works, kept
             // whole for a search for a length, worded where it is said ([`Refusal::error`])
             solidcraft_smlib::Error::ExtendTooFar { largest, why } => Refusal::TooFar { at: Some(*p), distance, why, largest },
@@ -1798,7 +1802,7 @@ fn stopped() -> bool {
 /// shorter refused as too long, is a target that cuts part of the far edge taken as it cuts (a
 /// target narrower than the extension). A side run on free is checked as it is kept, after the
 /// cut.
-fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendMode) -> Result<Body> {
+fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, mode: ExtendMode, neighbours: bool) -> Result<Body> {
     let longest = body.size().max(1e-6) * REACH;
     let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_tool(tool), longest);
     // the cut's first refusal (the target misses the extension), said where no length reaches it
@@ -1808,7 +1812,7 @@ fn up_to(body: &Body, at: &[Vec3], picked: &[(usize, usize)], tool: &SplitTool, 
     let mut shortened = false;
     let attempt = |length: f64| -> Attempted<Option<(Body, BTreeSet<usize>)>> {
         // built long to be cut back to the target: no distance to say anything about
-        let (long, grown, free, _) = continued(body, at, picked, length, mode, false).inspect_err(|r| shortened |= too_long(r))?;
+        let (long, grown, free, _) = continued(body, at, picked, length, mode, false, neighbours).inspect_err(|r| shortened |= too_long(r))?;
         let cut = match cut_back(body, &long, &grown, tool) {
             Ok(cut) => cut,
             Err(e @ KernelError::Invalid(_)) => {
@@ -1997,7 +2001,7 @@ fn never_meets(e: &KernelError) -> bool {
 /// shorter length is stopped whole by the body as it is, the longest one is stopped by the faces
 /// it meets first, as the whole extension is: a body smaller than the extension (a lid narrower
 /// than the edge) is still reached.
-fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body, mode: ExtendMode) -> Result<(Body, Vec<usize>)> {
+fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body, mode: ExtendMode, neighbours: bool) -> Result<(Body, Vec<usize>)> {
     let inside = inside_points(body)?;
     let reach = reach_of(body, at, target)?;
     let first = first_length(body, body.record(), picked.iter().map(|(e, _)| *e), toward_body(target), reach);
@@ -2008,7 +2012,7 @@ fn up_to_body(body: &Body, at: &[Vec3], picked: &[(usize, usize)], target: &Body
     // stop it
     let mut longest: Option<(f64, Body, Vec<usize>, BTreeSet<usize>, KernelError)> = None;
     let attempt = |length: f64| -> Attempted<Option<((Body, Vec<usize>), BTreeSet<usize>)>> {
-        let (long, grown, free, _) = continued(body, at, picked, length, mode, false).inspect_err(|r| shortened |= too_long(r))?;
+        let (long, grown, free, _) = continued(body, at, picked, length, mode, false, neighbours).inspect_err(|r| shortened |= too_long(r))?;
         match crate::surface_trim::stop_extension(&long, body, &inside, target) {
             Ok(cut) => Ok(Some(((crate::record::after(cut, &long, &crate::record::counts(&[body])), Vec::new()), free))),
             // a shortened extension, or one short of the longest, that misses part of the body
@@ -2524,7 +2528,7 @@ fn ends_run_free(body: &Body, r: &brep::Brep, e: usize, f: usize) -> Result<()> 
 fn continued_alone(body: &Body, r: &brep::Brep, e: usize, f: usize, reach: f64, mode: ExtendMode) -> Result<Body> {
     let alone = crate::surfaces::taken(body, r, &[(f, false)])?;
     // built long to be cut where it meets the other, as it always was
-    Ok(one_face(&alone, &[edge_middle(r, e)?], reach, mode, Measure::AtMiddle)?.0)
+    Ok(one_face(&alone, &[edge_middle(r, e)?], reach, mode, Measure::AtMiddle, true)?.0)
 }
 
 /// The surface the other face is cut by: `long` (face `f` of `r` continued past its end edge
@@ -2539,7 +2543,7 @@ fn continued_alone(body: &Body, r: &brep::Brep, e: usize, f: usize, reach: f64, 
 /// so the job keeps one implementation.
 fn cut_surface(r: &brep::Brep, e: usize, f: usize, long: &Body, corner: u32, reach: f64) -> Result<Body> {
     let Some((far, _)) = next_to(r, f, e)?.into_iter().find(|(_, at)| *at != corner) else { return Ok(long.clone()) };
-    Ok(one_face(long, &[edge_middle(r, far)?], reach, ExtendMode::Natural, Measure::AtMiddle)?.0)
+    Ok(one_face(long, &[edge_middle(r, far)?], reach, ExtendMode::Natural, Measure::AtMiddle, true)?.0)
 }
 
 /// `long` (face `f` of `body` continued past its end edge) cut where it first runs into `tool`
@@ -3289,6 +3293,61 @@ mod tests {
         assert!(rel(area(&up), 170.0) < 1e-9, "{}", area(&up));
         let bb = measure(&up).unwrap().bbox;
         assert!((bb.max.x - 17.0).abs() < 1e-9, "{bb:?}");
+    }
+
+    /// The trapezoid has area (20 + 10) * 10 / 2 = 150. Lengthening its
+    /// slanted neighbours adds (10 + 5) * 5 / 2 = 37.5; square sides add 10 * 5 = 50.
+    #[test]
+    fn a_trapezoid_extension_respects_square_sides() {
+        let region = Region2 {
+            outer: Loop2::polygon(&[Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), Vec2::new(15.0, 10.0), Vec2::new(5.0, 10.0)]),
+            holes: vec![],
+        };
+        let sheet = patch_region(&Plane::XY, &region).unwrap();
+        let pick = [Vec3::new(10.0, 10.0, 0.0)];
+        assert!(rel(area(&sheet), 150.0) < 1e-9);
+        // Split the same trapezoid at x=10: each half has area 75.
+        // Each square-sided strip is 5*5=25, so the sewn sheet totals 200.
+        let cut = SplitTool::Plane(Plane::from_normal(Vec3::new(10.0, 0.0, 0.0), Vec3::X).unwrap());
+        let split = crate::split_faces(&sheet, &[0], &cut).unwrap();
+        for (name, body, picks) in
+            [("one face", &sheet, pick.to_vec()), ("stitched halves", &split, vec![Vec3::new(7.5, 10.0, 0.0), Vec3::new(12.5, 10.0, 0.0)])]
+        {
+            for (neighbours, expected) in [(true, 187.5), (false, 200.0)] {
+                let extended = extend_surface(body, &picks, &with(ExtendMode::Natural, ExtendLimit::Distance(5.0), neighbours)).unwrap();
+                assert!(rel(area(&extended), expected) < 1e-9, "{name}, neighbours={neighbours}: {} vs {expected}", area(&extended));
+            }
+        }
+    }
+
+    /// Twisted ruled stand-in: S(x,y)=(x,y,xy/10), -10≤x≤10, 0≤y≤10.
+    /// Its area density is sqrt(1+(x/10)²+(y/10)²). Monotone rectangular
+    /// sums enclose the base area (symmetry doubles x≥0).
+    /// The picked ruling y=10 is a straight geodesic, length 20 sqrt(2).
+    /// K=-0.01/(1+(x/10)²+(y/10)²)² lies in [-0.01,0]. The normal
+    /// geodesic strip's Jacobi field therefore lies between 1 and cosh(t/10):
+    /// its area lies between L*d and L*10*sinh(d/10), independently of the fit.
+    #[test]
+    fn a_twisted_ruled_extension_respects_square_sides() {
+        let front = (Plane::XY, vec![Seg2::Line { a: Vec2::new(-10.0, 0.0), b: Vec2::new(10.0, 0.0) }]);
+        let back =
+            (Plane { origin: Vec3::new(0.0, 10.0, 0.0), ..Plane::XZ }, vec![Seg2::Line { a: Vec2::new(-10.0, 10.0), b: Vec2::new(10.0, -10.0) }]);
+        let sheet = crate::loft_sheet(&[front, back]).unwrap();
+        let (mut lower, mut upper) = (0.0, 0.0);
+        let n = 128;
+        for i in 0..n {
+            for j in 0..n {
+                let density = |i: i32, j: i32| (1.0 + (i as f64 / n as f64).det_powi(2) + (j as f64 / n as f64).det_powi(2)).sqrt();
+                let cell = 200.0 / (n * n) as f64;
+                lower += cell * density(i, j);
+                upper += cell * density(i + 1, j + 1);
+            }
+        }
+        let length = 20.0 * 2.0f64.sqrt();
+        let extended = extend_surface(&sheet, &[Vec3::new(0.0, 10.0, 0.0)], &with(ExtendMode::Natural, ExtendLimit::Distance(2.0), false)).unwrap();
+        let measured = area(&extended);
+        assert!(measured >= lower + length * 2.0 && measured <= upper + length * 10.0 * 0.2f64.det_sinh(), "{measured}");
+        assert_eq!(extended.face_count(), 1);
     }
 
     /// A cylinder strip (radius 10, a quarter turn, heights 0…20): extended 5 along its axis

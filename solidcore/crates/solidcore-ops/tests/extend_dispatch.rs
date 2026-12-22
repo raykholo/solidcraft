@@ -651,7 +651,7 @@ fn a_lofted_sheet_is_extended_the_distance_all_along_its_edge() {
     for d in [10.0, 20.0] {
         for how in HOWS {
             let (out, note) =
-                extend_sheet_measured(&sheet, &order, edge, d, how, Measure::AllAlong)
+                extend_sheet_measured(&sheet, &order, edge, d, how, Measure::AllAlong, true)
                     .unwrap_or_else(|e| panic!("{d} {how:?}: {e:?}"));
             assert_eq!(out.counts().unwrap()[0], 1, "{d} {how:?}");
             match (how, note) {
@@ -678,6 +678,7 @@ fn a_lofted_sheet_is_extended_the_distance_all_along_its_edge() {
         20.0,
         Continuation::Natural,
         Measure::AtMiddle,
+        true,
     )
     .unwrap();
     assert_eq!(note, None);
@@ -763,7 +764,7 @@ fn a_fit_point_loft_is_extended_the_distance_across_its_knot_lines() {
     for d in [10.0, 20.0] {
         for how in HOWS {
             let (out, note) =
-                extend_sheet_measured(&sheet, &order, edge, d, how, Measure::AllAlong)
+                extend_sheet_measured(&sheet, &order, edge, d, how, Measure::AllAlong, true)
                     .unwrap_or_else(|e| panic!("{d} {how:?}: {e:?}"));
             assert_eq!(out.counts().unwrap()[0], 1, "{d} {how:?}");
             match (how, note) {
@@ -808,8 +809,9 @@ fn a_cone_is_extended_round_its_axis_the_distance_from_its_line() {
     // Natural and Curvature continue the cone as itself; Tangent mirrors each control row
     // normal to its last leg, which leaves the cone, so the closed form is not its
     for how in [Continuation::Natural, Continuation::Curvature] {
-        let (out, note) = extend_sheet_measured(&sheet, &order, edge, 2.0, how, Measure::AllAlong)
-            .unwrap_or_else(|e| panic!("{how:?}: {e:?}"));
+        let (out, note) =
+            extend_sheet_measured(&sheet, &order, edge, 2.0, how, Measure::AllAlong, true)
+                .unwrap_or_else(|e| panic!("{how:?}: {e:?}"));
         assert_eq!(note, None, "{how:?}");
         for p in along_edges_where(&out, |p| p[0] < -0.1, 20) {
             let at = unrolled(p);
@@ -823,6 +825,7 @@ fn a_cone_is_extended_round_its_axis_the_distance_from_its_line() {
         2.0,
         Continuation::Natural,
         Measure::AtMiddle,
+        true,
     )
     .unwrap()
     .0;
@@ -871,11 +874,12 @@ fn a_side_one_step_extends_all_along_grows_its_surface_as_before() {
         let edge = edge_through(sheet, order, p);
         for how in HOWS {
             let (along, note) =
-                extend_sheet_measured(sheet, order, edge, 5.0, how, Measure::AllAlong)
+                extend_sheet_measured(sheet, order, edge, 5.0, how, Measure::AllAlong, true)
                     .unwrap_or_else(|e| panic!("{p:?} {how:?}: {e:?}"));
             assert_eq!(note, None);
             let (middle, _) =
-                extend_sheet_measured(sheet, order, edge, 5.0, how, Measure::AtMiddle).unwrap();
+                extend_sheet_measured(sheet, order, edge, 5.0, how, Measure::AtMiddle, true)
+                    .unwrap();
             assert_eq!(
                 along.to_record().unwrap().0,
                 middle.to_record().unwrap().0,
@@ -926,6 +930,7 @@ fn an_offset_that_cannot_be_built_keeps_the_middle_extension_and_says_so() {
         20.0,
         Continuation::Natural,
         Measure::AllAlong,
+        true,
     )
     .unwrap();
     // the note keeps the offset route's refusal, typed, in the kernel's words
@@ -951,6 +956,7 @@ fn an_offset_that_cannot_be_built_keeps_the_middle_extension_and_says_so() {
         20.0,
         Continuation::Natural,
         Measure::AtMiddle,
+        true,
     )
     .unwrap();
     assert_eq!(along.to_record().unwrap().0, middle.to_record().unwrap().0);
@@ -959,7 +965,7 @@ fn an_offset_that_cannot_be_built_keeps_the_middle_extension_and_says_so() {
     let edge = edge_through(&sheet, &order, [50.0, 120.0, 2.25]);
     for d in [1e-9, f64::MIN_POSITIVE] {
         let r = |m| {
-            extend_sheet_measured(&sheet, &order, edge, d, Continuation::Natural, m)
+            extend_sheet_measured(&sheet, &order, edge, d, Continuation::Natural, m, true)
                 .map(|(b, note)| (b.to_record().unwrap().0, note))
         };
         let (along, middle) = (r(Measure::AllAlong), r(Measure::AtMiddle));

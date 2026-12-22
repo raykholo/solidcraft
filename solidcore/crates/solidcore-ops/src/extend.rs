@@ -284,6 +284,13 @@ const HOLED: &str = "a face with holes";
 /// [`whole_box_side`]'s refusal of a face that is not its surface's whole box.
 const NOT_WHOLE_BOX: &str = "a face that is not its surface's whole box";
 
+/// The refusal of square sides on a sheet of one surface's pieces whose parameter lines do not
+/// leave the picked edge square to it.
+const PIECES_NOT_SQUARE: &str = "sides square to the edge on a sheet split from a surface whose sides do not leave the edge square";
+/// The refusal of square sides on a curved face and the planes beside it.
+const SIDE_NOT_SQUARE: &str =
+    "sides square to the edge on a sheet of a curved face and the planes beside it";
+
 /// Whether [`whole_box_side`]'s refusal says the face is trimmed within its surface, the edge
 /// not a side of its box (holes, a box not the face's, an edge along no side of it): the face
 /// whose trim grows within the surface instead ([`solidcore::topology::brep::trim_extend::curved::extend_trim_on_surface`]).
@@ -412,12 +419,21 @@ pub fn extend_sheet(
     distance: f64,
     how: Continuation,
 ) -> Result<Body> {
-    extend_sheet_measured(sheet, order, edge, distance, how, Measure::AllAlong).map(|(b, _)| b)
+    extend_sheet_measured(sheet, order, edge, distance, how, Measure::AllAlong, true)
+        .map(|(b, _)| b)
 }
 
 /// [`extend_sheet`] with the distance met where `measure` says, and what the caller may want to
 /// say about the extension ([`ExtendNote`]; none for most). [`extend_sheet`] is this
-/// [`Measure::AllAlong`], its note dropped.
+/// [`Measure::AllAlong`] with `neighbours`, its note dropped.
+///
+/// With `neighbours` the edges next to the picked one are lengthened, as [`extend_sheet`] says.
+/// Without, the new sides leave the picked edge square to it: a face grows its surface only
+/// where its parameter lines do that ([`Surface::distance_is_uniform`]) or, a plane, where it
+/// is its surface's whole box, and grows its trim with square sides otherwise, whatever
+/// `measure` says. A [`Continuation::Ruled`] extension of a curved face that needs the trim is
+/// refused with [`FLAT_RUN_OFF_OF_A_TRIMMED_EDGE`]; a sheet of several faces that cannot keep
+/// its sides square is [`Error::Unsupported`].
 ///
 /// # Errors
 /// Those of [`extend_sheet`]. [`Measure::AllAlong`] refuses nothing [`Measure::AtMiddle`]
@@ -430,6 +446,7 @@ pub fn extend_sheet_measured(
     distance: f64,
     how: Continuation,
     measure: Measure,
+    neighbours: bool,
 ) -> Result<(Body, Option<ExtendNote>)> {
     if !(distance.is_finite() && distance > 0.0) {
         return Err(Error::Argument);
@@ -446,18 +463,22 @@ pub fn extend_sheet_measured(
         let faces = brep_p1::faces(b, None)?;
         match faces.as_slice() {
             [] => return Ok(Err(Error::Unsupported("a sheet with no faces"))),
-            [f] => return one_face(k, b, *f, picked, how, distance, measure),
+            [f] => return one_face(k, b, *f, picked, how, distance, measure, neighbours),
             _ => {}
         }
         if let Some(pieces) = one_surface(k, b)? {
-            return Ok(pieces_extended(k, b, &pieces, picked, how, distance)?.map(plain));
+            return Ok(
+                pieces_extended(k, b, &pieces, picked, how, distance, neighbours)?.map(plain),
+            );
         }
         let mut planes = true;
         for &f in &faces {
             planes = planes && face_p2::surface(b, f)?.is_some_and(Surface::reaches_past_trims);
         }
         if planes {
-            merged_extended(k, b, picked, how, distance)
+            merged_extended(k, b, picked, how, distance, neighbours)
+        } else if !neighbours {
+            Ok(Err(Error::Unsupported(SIDE_NOT_SQUARE)))
         } else {
             Ok(side_extended(k, b, &faces, picked, how, distance)?.map(plain))
         }
@@ -471,6 +492,7 @@ fn plain(b: Brep) -> (Brep, Option<ExtendNote>) {
 }
 
 /// [`extend_sheet`] on a sheet of one face `f`, the distance met where `measure` says.
+#[allow(clippy::too_many_arguments)]
 fn one_face(
     k: &mut Kernel,
     b: &Brep,
@@ -479,6 +501,7 @@ fn one_face(
     how: Continuity,
     distance: f64,
     measure: Measure,
+    neighbours: bool,
 ) -> solidcore::Result<Result<(Brep, Option<ExtendNote>)>> {
     let Some(surf) = face_p2::surface(b, f)?.cloned() else {
         return Ok(Err(Error::Unsupported("a face with no surface")));
@@ -498,10 +521,20 @@ fn one_face(
                 return Ok(Err(Error::Unsupported(FLAT_RUN_OFF_OF_A_TRIMMED_EDGE)))
             }
             Err(e) if trimmed_within(&e) => {
-                return Ok(curved_trim_grown(k, b, f, picked, how, distance)?.map(plain))
+                return Ok(
+                    curved_trim_grown(k, b, f, picked, how, distance, neighbours)?.map(plain),
+                )
             }
             Err(e) => return Ok(Err(e)),
         };
+        // square sides: the surface's own growth only where its parameter lines leave the edge
+        // square to it, and never the middle's fallback, whose sides may slant
+        if !neighbours && !surf.distance_is_uniform(k, grow, how)? {
+            if how == Continuity::Ruled {
+                return Ok(Err(Error::Unsupported(FLAT_RUN_OFF_OF_A_TRIMMED_EDGE)));
+            }
+            return Ok(curved_trim_grown(k, b, f, picked, how, distance, false)?.map(plain));
+        }
         if measure == Measure::AtMiddle || surf.distance_is_uniform(k, grow, how)? {
             return Ok(surface_grown(k, b, f, &surf, &dom, grow, how, distance)?.map(plain));
         }
@@ -520,7 +553,7 @@ fn one_face(
             return Ok(r.map(plain));
         }
     }
-    Ok(trim_grown(k, b, f, picked, distance)?.map(plain))
+    Ok(trim_grown(k, b, f, picked, distance, neighbours)?.map(plain))
 }
 
 /// [`one_face`] on a curved face that is its surface's whole box, side `grow` of which the
@@ -551,7 +584,7 @@ fn all_along(
     // that built on main (measured at the middle) must still build. Which route builds is not
     // known before trying (a fold, a surface that cannot be continued under the trim, a
     // geodesic that does not settle); its refusal is kept in the note, typed, not dropped.
-    let why = match curved_trim_grown(k, b, f, picked, how, distance) {
+    let why = match curved_trim_grown(k, b, f, picked, how, distance, true) {
         Ok(Ok(r)) => return Ok(Ok(plain(r))),
         Err(e) if e.is_cancelled() => return Err(e),
         Ok(Err(why)) => why,
@@ -566,14 +599,20 @@ fn all_along(
 }
 
 /// [`one_face`] on a plane face by its trim ([`extend_trim`]): the edge, on its outer loop,
-/// moved `distance` outward, its neighbours carried along their tangents.
+/// moved `distance` outward, its neighbours carried along their tangents; without
+/// `neighbours`, its sides square to the edge instead ([`curved_trim_grown`], which takes a
+/// plane then).
 fn trim_grown(
     k: &mut Kernel,
     b: &Brep,
     f: FaceId,
     picked: EdgeId,
     distance: f64,
+    neighbours: bool,
 ) -> solidcore::Result<Result<Brep>> {
+    if !neighbours {
+        return curved_trim_grown(k, b, f, picked, Continuity::Natural, distance, false);
+    }
     // the trim grows past an edge of its outer loop, not of a hole
     if !face_p4::edges(b, f, None, true, None)?.contains(&picked) {
         return Ok(Err(Error::Argument));
@@ -601,20 +640,9 @@ fn trim_grown(
 /// surface, its neighbours carried on along the geodesics leaving their ends along their
 /// tangents, the surface continued as `how` says past the sides of its box the new trim crosses.
 /// An offset or geodesic not within a tenth of the tolerance is `Unsupported` with its own
-/// reason (not the box route's `NotExact`: no distance is too far for it).
+/// reason (not the box route's `NotExact`: no distance is too far for it). Without
+/// `neighbours` the new sides leave the edge square to it and the old neighbours stay.
 fn curved_trim_grown(
-    k: &mut Kernel,
-    b: &Brep,
-    f: FaceId,
-    picked: EdgeId,
-    how: Continuity,
-    distance: f64,
-) -> solidcore::Result<Result<Brep>> {
-    curved_trim_grown_with_neighbours(k, b, f, picked, how, distance, true)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn curved_trim_grown_with_neighbours(
     k: &mut Kernel,
     b: &Brep,
     f: FaceId,
@@ -728,6 +756,7 @@ fn pieces_extended(
     picked: EdgeId,
     how: Continuity,
     distance: f64,
+    neighbours: bool,
 ) -> solidcore::Result<Result<Brep>> {
     // the face the picked edge bounds, and its side the edge is all of
     let mut at = None;
@@ -752,6 +781,9 @@ fn pieces_extended(
     // a side inside the whole box is a seam, which two faces share
     if !pieces.on_side(&dom, grow) {
         return Ok(Err(Error::Unsupported("an edge between two faces")));
+    }
+    if !neighbours && !pieces.surface.distance_is_uniform(k, grow, how)? {
+        return Ok(Err(Error::Unsupported(PIECES_NOT_SQUARE)));
     }
     // the one surface extended once, the distance met at the picked edge's face
     let made = pieces
@@ -805,6 +837,7 @@ fn merged_extended(
     picked: EdgeId,
     how: Continuity,
     distance: f64,
+    neighbours: bool,
 ) -> solidcore::Result<Result<(Brep, Option<ExtendNote>)>> {
     let merged = merged_faces(k, b)?;
     let faces = brep_p1::faces(&merged.brep, None)?;
@@ -820,7 +853,8 @@ fn merged_extended(
         Some(&(_, Some(now))) => now,
     };
     // a plane: one route whatever the measure
-    one_face(k, &merged.brep, *f, edge, how, distance, Measure::AllAlong)
+    let all = Measure::AllAlong;
+    one_face(k, &merged.brep, *f, edge, how, distance, all, neighbours)
 }
 
 /// [`extend_sheet`] on any other sheet of `faces`: one side across a curved face and the plane
