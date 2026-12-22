@@ -2127,8 +2127,9 @@ fn design_notifications_without_threads_wait_for_a_double_click() {
     let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
     let frame = |app: &mut crate::SolveApp, time: f64, events: Vec<egui::Event>, threads: bool| {
         app.now = time;
-        let _ =
+        let mut output =
             ctx.run_ui(egui::RawInput { time: Some(time), events, ..Default::default() }, |ui| crate::plugin_events::tick_on(app, ui.ctx(), threads));
+        output.textures_delta.clear();
         app.plugins.events.waiting()
     };
     assert!(frame(&mut app, 1.0, vec![egui::Event::PointerMoved(pos), button(true)], false), "the change is noticed");
