@@ -1063,69 +1063,94 @@ fn issue_32156_thin_circular_segments_keep_their_volume() {
     }
 }
 
-/// The equal-circle lens has area 2 r² acos(d / (2 r)) - d sqrt(r² - d² / 4).
-/// Multiplying by height gives 5.333331733333048e-6 mm³ for r=5, d=9.99998,
-/// height=20. Its two cap arcs bound positive area despite their small separation.
-#[test]
-fn issue_32156_thin_circular_segments_lens_keeps_its_volume() {
-    use solidcore::boolean::merge::p3::{BooleanDriver, DependencyMerge};
-    use solidcore::geom::a_object::BooleanOperation;
-    use solidcore::topology::brep::p1;
+/// The lens two cylinders of radius `r` and height `h` share when their parallel axes stand
+/// `2 r - overlap` apart. Each circle's segment is `r² (t - sin t cos t)`, `t` half its angle,
+/// `sin(t / 2) = sqrt(overlap / (4 r))`, and `t - sin t cos t = 2 t³/3 - 2 t⁵/15 + 4 t⁷/315 -
+/// ...`. The first two terms leave less than `t⁴ / 50` of the sum out (under 1e-12 here, `t`
+/// at most 2e-3), without the cancellation the closed form has for so thin a lens.
+fn thin_lens_volume(r: f64, h: f64, overlap: f64) -> f64 {
+    let t = 2.0 * det::asin((overlap / (4.0 * r)).sqrt());
+    let t3 = t * t * t;
+    2.0 * r * r * h * (2.0 / 3.0 * t3 - 2.0 / 15.0 * t3 * t * t)
+}
 
-    all_fixes();
-    let a = solidcore_ops::make_cylinder([0.0; 3], 5.0, 20.0).unwrap();
-    let b = solidcore_ops::make_cylinder([9.99998, 0.0, 0.0], 5.0, 20.0).unwrap();
-    // Inspect the merge before api_brep's material-region contract. This does not
-    // bypass that contract in the regression below: it identifies where material
-    // was lost rather than attributing the refusal to the later cap repair.
-    let mut k = solidcore::Kernel {
-        fixes: solidcore::kernel::UpstreamFixes::all(),
-        ..solidcore::Kernel::default()
-    };
-    let (ka, _) =
-        solidcore_convert::brep::to_kernel(&mut k, &a.to_record().unwrap().0, true).unwrap();
-    let (kb, _) =
-        solidcore_convert::brep::to_kernel(&mut k, &b.to_record().unwrap().0, true).unwrap();
-    let (mut primary, mut other) = (Some(ka), Some(kb));
-    let mut driver = DependencyMerge::carrying_attributes();
-    driver
-        .construct(&mut k, &mut primary, &mut other, 0.0, 0.0, None)
-        .unwrap();
-    let raw = driver
-        .manifold_boolean(
-            &mut k,
-            &mut primary,
-            &mut other,
-            &mut true,
-            &mut 0,
-            BooleanOperation::Intersection,
-            None,
-        )
-        .unwrap()
-        .unwrap();
-    eprintln!(
-        "lens raw faces={} edges={} manifold={}",
-        raw.face_list().len(),
-        p1::edges(&raw, None).unwrap().len(),
-        solidcore::topology::brep::p2::is_manifold_solid(&raw).unwrap()
-    );
-    for region in p1::regions(&raw, None).unwrap() {
-        eprintln!(
-            "lens raw region {region:?}: void={}",
-            raw.region(region).unwrap().is_void()
-        );
+/// Every boolean of two cylinders along z that overlap by 2e-5, in either order, against the
+/// closed forms: what each gave that is not one valid solid of the right volume. The overlap is
+/// the one the operands' doubles have (`b.x - a.x`), known to a few units in the last place of
+/// the largest coordinate, which moves the lens by 3/2 of its relative size.
+fn thin_lens_failures(
+    make: impl Fn([f64; 3], f64, f64) -> Body,
+    scale: f64,
+    at: [f64; 3],
+) -> Vec<String> {
+    let (r, h) = (5.0 * scale, 20.0 * scale);
+    let far = [at[0] + (2.0 * r - 2e-5), at[1], at[2]];
+    let overlap = 2.0 * r - (far[0] - at[0]);
+    let lens = thin_lens_volume(r, h, overlap);
+    let whole = PI * r * r * h;
+    let size = at
+        .iter()
+        .fold(2.0 * r + h, |m, c| m.max(c.abs() + 2.0 * r + h));
+    let lens_error = lens * (1e-6 + 1.5 * 4.0 * f64::EPSILON * size / overlap);
+    let mut wrong = Vec::new();
+    for (order, first, second) in [("a, b", at, far), ("b, a", far, at)] {
+        for (op, want, error) in [
+            (BooleanOp::Intersect, lens, lens_error),
+            (BooleanOp::Union, 2.0 * whole - lens, 1e-9 * whole),
+            (BooleanOp::Subtract, whole - lens, 1e-9 * whole),
+        ] {
+            let what = format!("scale {scale} at {at:?}, {order}, {op:?}");
+            let got = match boolean(make(first, r, h), make(second, r, h), op) {
+                Ok(Some(got)) => got,
+                other => {
+                    wrong.push(format!("{what}: {other:?}"));
+                    continue;
+                }
+            };
+            let report = got.check(CheckLevel::All).unwrap();
+            let (solids, v) = (got.solid_count().unwrap(), volume(&got));
+            if !report.is_valid() || solids != 1 || (v - want).abs() > error {
+                wrong.push(format!(
+                    "{what}: {solids} solids of {v}, closed form {want}: {}",
+                    report.text
+                ));
+            }
+        }
     }
-    let raw_body = Body::from_kernel(raw);
-    eprintln!("lens raw record={:?}", raw_body.to_record());
-    let lens = boolean(a, b, BooleanOp::Intersect)
-        .unwrap()
-        .expect("the lens must survive");
-    let report = lens.check(CheckLevel::All).unwrap();
-    assert!(report.is_valid(), "{}", report.text);
-    assert_eq!(lens.solid_count().unwrap(), 1);
-    let want = 0.000005333331733333048;
-    let got = volume(&lens);
-    assert!((got - want).abs() <= want * 1e-6, "lens: {got} vs {want}");
+    wrong
+}
+
+/// #32156 (N3MI-DG's comment): two cylinders with SolidCraft's seam, overlapping by 2e-5, the
+/// sum of their edges' tolerances. The lens's end faces lie between an arc of either rim, 2e-5
+/// apart at the middle. Each rim is asked whether it is the other one, in the other's end face;
+/// moved to (100000, -200000, 50000) at a radius of 5000 the two proofs rounded apart, one rim
+/// was given an edge of its own and the other was not, and the boolean was refused ("another
+/// entity is already related to the other one"). One decision holds for both now.
+#[test]
+fn issue_32156_two_cylinders_overlapping_by_the_tolerance_sum() {
+    all_fixes();
+    let wrong: Vec<String> = [
+        (1.0, [0.0; 3]),
+        (1000.0, [0.0; 3]),
+        (1000.0, [100_000.0, -200_000.0, 50_000.0]),
+    ]
+    .into_iter()
+    .flat_map(|(scale, at)| thin_lens_failures(rod, scale, at))
+    .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The same pair with solidcore's seam, which for the cylinder at the origin runs through the
+/// middle of the lens, where the other wall is 2e-5 away: the seam's ends split the rims there.
+#[test]
+fn issue_32156_a_seam_through_the_middle_of_the_thin_lens() {
+    all_fixes();
+    let make = |base, r, h| solidcore_ops::make_cylinder(base, r, h).unwrap();
+    let wrong: Vec<String> = [1.0, 1000.0]
+        .into_iter()
+        .flat_map(|scale| thin_lens_failures(make, scale, [0.0; 3]))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A 0.68 mm sphere and a box whose edge runs 1.5e-4 inside it, 4.2e-6 deep, across the
