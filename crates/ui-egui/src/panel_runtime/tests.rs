@@ -17535,6 +17535,78 @@ fn plugin_controls_panel_sends_presses_and_changes_by_node_id() {
     );
 }
 
+/// Controls taller than the panel scroll with the wheel, so the last one can be reached and pressed;
+/// a button laid out after them stays in the panel. Controls that fit do not move.
+#[test]
+fn plugin_controls_taller_than_the_panel_scroll_to_the_last_one() {
+    use solidcraft_engine::plugin::ui::*;
+    const HEIGHT: f32 = 300.0;
+    let next = |lines: usize, after: bool| {
+        let mut panel = plugin_table_snapshot();
+        let mut children: Vec<_> =
+            (0..lines).map(|i| serde_json::json!({"control": "label", "id": format!("line{i}"), "text": format!("Line {i}")})).collect();
+        children.push(serde_json::json!({"control": "button", "id": "next", "label": "Next", "on_press": "show"}));
+        let root = serde_json::json!({"control": "column", "id": "lesson", "children": children});
+        let controls = Node { widget: Widget::Controls(ControlsSpec { root }) };
+        panel.panel.layout = if after {
+            let button = ButtonSpec { label: "Close".into(), icon: None, entry: "choose".into(), enabled: None };
+            Layout { root: 0, nodes: vec![Node { widget: Widget::Group(vec![1, 2]) }, controls, Node { widget: Widget::Button(button) }] }
+        } else {
+            Layout { root: 0, nodes: vec![controls] }
+        };
+        let ctx = crate::fonts::test_context();
+        let mut actions = Vec::new();
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.1;
+            crate::test_support::frame(
+                &ctx,
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, HEIGHT))),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ui| super::plugin::draw(ui, &panel, 0, &mut actions, "in", 0),
+            );
+        };
+        let rect = |name: &str| crate::scenario::rect_of(&format!("plugin-panel:machining:tools:{name}")).unwrap();
+        frame(Vec::new());
+        frame(Vec::new());
+        let start = rect("next");
+        if after {
+            assert!(rect("button:choose").bottom() <= HEIGHT, "the button after the controls stays in: {:?}", rect("button:choose"));
+        }
+        for _ in 0..40 {
+            frame(vec![
+                egui::Event::PointerMoved(egui::pos2(100.0, 80.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -60.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                    source: egui::MouseWheelSource::Unknown,
+                },
+            ]);
+        }
+        for _ in 0..10 {
+            frame(Vec::new());
+        }
+        let end = rect("next");
+        frame(crate::test_support::pointer(end.center(), true));
+        frame(crate::test_support::pointer(end.center(), false));
+        (start, end, actions.iter().filter(|(entry, _)| entry == "show").count())
+    };
+    for after in [false, true] {
+        let (start, end, pressed) = next(60, after);
+        assert!(start.top() > HEIGHT, "Next starts below the panel: {start:?}");
+        assert!(end.top() >= 0.0 && end.bottom() <= HEIGHT, "the wheel brings Next into the panel: {end:?}");
+        assert_eq!(pressed, 1, "Next can be pressed there");
+    }
+    let (start, end, pressed) = next(3, false);
+    assert_eq!((start, pressed), (end, 1), "controls that fit stay where they are");
+}
+
 #[test]
 fn plugin_file_control_browses_through_the_host_and_grants_only_a_chosen_file() {
     use solidcraft_engine::plugin::ui::*;
