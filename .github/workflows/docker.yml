@@ -55,7 +55,8 @@ env:
 
 jobs:
   image:
-    if: ${{ !github.event.repository.private }}
+    # This fork has no container registry to publish to, so its builds skip this.
+    if: ${{ !github.event.repository.private && github.repository == 'tangency-labs/solidcraft' }}
     # The web app's release build takes about 55 minutes from cold on 2 vCPUs, past a 60-minute limit:
     # build it on the runner and with the time the Pages build has.
     runs-on: blacksmith-8vcpu-ubuntu-2404
