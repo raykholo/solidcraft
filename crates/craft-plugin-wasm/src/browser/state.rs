@@ -140,8 +140,9 @@ impl<H: PluginHost> State<H> {
         }
         Ok(())
     }
-    /// An error is sticky: a caught WIT error still prevents commit. Only a refused marker is not,
-    /// as on the desktop: the plugin carries on without it.
+    /// An error is sticky: a caught WIT error still prevents commit. Two are not, as on the desktop:
+    /// a refused marker, which the plugin carries on without, and a command's own error, which is an
+    /// answer the plugin can act on (#25682).
     pub(super) fn dispatch(&mut self, operation: &str, encoded: &str) -> Result<Value> {
         let entered = now();
         let result = (|| {
@@ -157,7 +158,8 @@ impl<H: PluginHost> State<H> {
         self.host_ms += (now() - entered).max(0.0);
         if let Err(error) = &result {
             let ends_run = matches!(error, HostError::Cancelled | HostError::Exhausted { .. });
-            if ends_run || operation != POINT_AT {
+            let answer = operation == POINT_AT || matches!((operation, error), ("commands.run" | "command.run", HostError::CommandFailed { .. }));
+            if ends_run || !answer {
                 self.failed.get_or_insert_with(|| error.clone());
             }
         }

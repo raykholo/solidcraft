@@ -21,6 +21,7 @@ struct Host {
     own_grants: Option<Value>,
     timers: Vec<(u64, String, bool)>,
     marker: Option<(String, Option<String>)>,
+    refuse_next: Option<HostError>,
 }
 impl PluginHost for Host {
     fn own_grants(&mut self) -> Result<Value> {
@@ -59,6 +60,9 @@ impl PluginHost for Host {
     fn run_command(&mut self, name: &str, _: &Value) -> Result<Value> {
         if name == "document.inspect" {
             return Ok(json!({"bodies":[],"features":[],"parameters":[],"sketches":[],"timeline":[]}));
+        }
+        if let Some(refusal) = self.refuse_next.take() {
+            return Err(refusal);
         }
         self.value += 1;
         Ok(json!({"value": self.value}))
@@ -145,6 +149,29 @@ async fn command_fixture_commits_and_fresh_instances_repeat() {
     let (host, result) = crate::run(host, &manifest, &bytes, "make", &json!({}));
     result.unwrap();
     assert_eq!((host.value, host.commits), (4, 2));
+}
+/// As on the desktop (#25682): the plugin gets a command's own error back and its run goes on and
+/// commits; a refused permission, a limit, or a cancel from the host still ends the run.
+#[wasm_bindgen_test(async)]
+async fn a_commands_own_error_comes_back_and_only_host_refusals_end_the_run() {
+    let manifest = manifest();
+    let bytes = fixture("0.2.0");
+    prepare_fixture(&manifest, &bytes).await;
+    let failed = HostError::CommandFailed { command: "app.write".into(), reason: "no body `Nope`".into() };
+    let host = Host { value: 7, refuse_next: Some(failed), ..Host::default() };
+    let (host, result) = crate::run(host, &manifest, &bytes, "make", &json!({}));
+    result.unwrap();
+    assert_eq!((host.value, host.commits, host.rollbacks), (8, 1, 0), "the second call ran after the first was refused");
+    for refusal in [
+        HostError::PermissionDenied { permission: "command app.write: outside the folders this agent may use".into() },
+        HostError::LimitExceeded { limit: "command JSON size".into() },
+        HostError::Cancelled,
+    ] {
+        let host = Host { value: 7, refuse_next: Some(refusal.clone()), ..Host::default() };
+        let (host, result) = crate::run(host, &manifest, &bytes, "make", &json!({}));
+        assert_eq!(result.unwrap_err(), refusal);
+        assert_eq!((host.value, host.commits, host.rollbacks), (7, 0, 1), "{refusal}");
+    }
 }
 /// `sketch.constraint.*` and 121 names is a valid manifest that expands past 128 commands.
 #[wasm_bindgen_test(async)]

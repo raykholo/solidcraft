@@ -106,7 +106,8 @@ See [the runtime reference](../../docs/plugin-runtime.md) for full limits and ap
 The browser bridge applies the shared manifest validation, component-size checks, JSON limits,
 command allowlists, sensitive command groups, read-entry restrictions, panel validation,
 user-storage checks, and host-call budgets. A refused host call remains a sticky failure even
-if the component catches its WIT error. The owned host is returned after commit or rollback.
+if the component catches its WIT error. A command's own error (`command-failed`) is not a
+refusal: as on native targets, it comes back to the component and the run goes on. The owned host is returned after commit or rollback.
 
 Every guest core module is instrumented before compilation using wasmparser/wasm-encoder.
 One imported mutable i64 global holds the manifest fuel budget across all core instances,
