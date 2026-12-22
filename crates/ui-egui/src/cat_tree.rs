@@ -12,15 +12,17 @@
 //! ([`choose`]).
 //!
 //! A click on a face of either looks along the nearest of the 26 directions to the face's normal
-//! ([`snap`]). Browser tests find the faces, edges, and corners through `cat_nav:*` handles (and
-//! the same under `cat_tree:*` or `cat_cube:*` for that navigator), and the cat finds the
+//! ([`snap`]); a click on what is part of a face ([`parts`]) is a click on that face. Browser tests
+//! find the faces, edges, and corners through `cat_nav:*` handles (and the same under
+//! `cat_tree:*` or `cat_cube:*` for that navigator), and the cat finds the
 //! perch, the door, and the hook through [`Tree::anchors`].
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use cad_values::Vec3;
 use egui::Pos2;
 use serde_json::{Value, json};
+use solidcraft_engine::geom::Mesh;
 #[cfg(test)]
 use solidcraft_engine::geom::Vec3Geom;
 
@@ -129,6 +131,73 @@ pub fn directions() -> Vec<Vec3> {
 /// The nearest of the 26 directions to `normal`.
 pub fn snap(normal: Vec3) -> Vec3 {
     cad_geom::navigator::snap(normal)
+}
+
+/// Above this height the tree is its lid: the top of the box is just over it.
+const LID_FROM: f64 = 0.8;
+
+/// The faces of a built-in navigator that are part of another face, each with that face: what is cut into a face and
+/// coloured (the words and the door), the islands inside its letters, and on the `tree` the whole lid, which is all a
+/// straight side view shows of the top. Without this the walls of a cut word look along their own sides.
+pub fn parts(mesh: &Mesh, colours: &BTreeMap<u32, [u8; 3]>, tree: bool) -> BTreeMap<u32, u32> {
+    // Each flat face's direction and area.
+    let flat = cad_geom::navigator::face_directions(mesh);
+    let area = |f: u32| flat.get(&f).map_or(0.0, |f| f.1);
+    // Per face, its lowest and highest point; per point, the faces that meet there.
+    let mut heights: BTreeMap<u32, (f64, f64)> = BTreeMap::new();
+    let mut points: HashMap<[u64; 3], BTreeSet<u32>> = HashMap::new();
+    for (t, &face) in mesh.triangle_indices().iter().zip(&mesh.tri_face) {
+        let Some(p) = mesh.tri(t) else { continue };
+        let height = heights.entry(face).or_insert((f64::INFINITY, f64::NEG_INFINITY));
+        for v in p {
+            *height = (height.0.min(v.z), height.1.max(v.z));
+            points.entry([v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]).or_default().insert(face);
+        }
+    }
+    let mut near: BTreeMap<u32, BTreeSet<u32>> = BTreeMap::new();
+    for meeting in points.values() {
+        for &face in meeting {
+            near.entry(face).or_default().extend(meeting);
+        }
+    }
+    let mut parts = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for &start in colours.keys() {
+        if !seen.insert(start) {
+            continue;
+        }
+        // The coloured faces that touch make one marking; `around` is what it is cut into.
+        let mut marking = vec![start];
+        let mut around = BTreeSet::new();
+        let mut i = 0;
+        while let Some(&face) = marking.get(i) {
+            i += 1;
+            for &next in near.get(&face).into_iter().flatten() {
+                if !colours.contains_key(&next) {
+                    around.insert(next);
+                } else if seen.insert(next) {
+                    marking.push(next);
+                }
+            }
+        }
+        let Some(host) = around.iter().copied().filter(|f| flat.contains_key(f)).max_by(|a, b| area(*a).total_cmp(&area(*b))) else { continue };
+        // Only small islands beside it: what joins two large faces (the post) is a thing of its own.
+        if around.iter().all(|&f| f == host || area(f) < area(host) * 0.25) {
+            // A curved face beside it (an edge of the box the word reaches) stays clickable.
+            let islands = around.iter().filter(|&&f| f != host && flat.contains_key(&f));
+            parts.extend(marking.iter().chain(islands).map(|&f| (f, host)));
+        }
+    }
+    if tree {
+        let lid = || heights.iter().filter(|(_, h)| h.0 > LID_FROM && h.1 > LID_FROM + 0.02);
+        // The disc's top: the highest flat plain face, the largest of those as high.
+        let plain = lid().filter(|(f, _)| !colours.contains_key(*f) && flat.contains_key(*f));
+        if let Some((&top, _)) = plain.max_by(|a, b| a.1.0.total_cmp(&b.1.0).then(area(*a.0).total_cmp(&area(*b.0)))) {
+            parts.extend(lid().map(|(&f, _)| (f, top)));
+            parts.remove(&top);
+        }
+    }
+    parts
 }
 
 /// What a snapped direction is called by browser tests: `("face", "front")`, `("edge", "front-right")`,
@@ -279,7 +348,8 @@ pub fn drawn(app: &mut SolveApp, shape: &Shape, centre: Pos2, anchors: Option<[f
     let table = app.cat_tree.table(shape);
     // One handle per direction: the visible face of it with the most area.
     let mut best: HashMap<String, (f64, Pos2)> = HashMap::new();
-    for (face, at) in faces {
+    // A part's handle would name its face's direction from a place off that face.
+    for (face, at) in faces.iter().filter(|(face, _)| shape.whole(*face) == *face) {
         let Some((direction, area)) = table.get(face) else { continue };
         let Some((kind, name)) = direction_name(*direction) else { continue };
         let slot = best.entry(format!("{kind}:{name}")).or_insert((-1.0, *at));
@@ -509,6 +579,64 @@ mod tests {
             let cam = h.app.cam;
             assert!(cam.pitch.abs() < 1e-6 && cam.yaw.abs() < 1e-6, "{name}: front view: yaw {} pitch {}", cam.yaw, cam.pitch);
         }
+    }
+
+    #[test]
+    fn cat_the_words_the_door_and_the_lid_give_their_own_face() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.preferences.look_at_anim = false;
+        choose(&mut h.app, TREE);
+        let tree = shape(TREE);
+        // A marking lies on the side its points are furthest out on; the post (tan) is not one.
+        let side = |face: u32| -> Option<Vec3> {
+            let t = tree.mesh.tri_face.iter().position(|f| *f == face)?;
+            let p = tree.mesh.tri(tree.mesh.triangles.get(t)?)?;
+            let c = (p[0] + p[1] + p[2]) * (1.0 / 3.0);
+            let (x, y, z) = (c.x.abs(), c.y.abs(), c.z.abs());
+            Some(if x > y && x > z {
+                Vec3::new(c.x.signum(), 0.0, 0.0)
+            } else if y > z {
+                Vec3::new(0.0, c.y.signum(), 0.0)
+            } else {
+                Vec3::new(0.0, 0.0, c.z.signum())
+            })
+        };
+        let mut sides = BTreeSet::new();
+        for (&face, _) in tree.face_colours.iter().filter(|(_, c)| **c != [185, 138, 78]) {
+            let want = side(face).expect("a coloured face has a triangle");
+            let t = tree.mesh.tri_face.iter().position(|f| *f == face).unwrap();
+            let got = tree.face_normal(tree.whole_triangle(t)).map(snap).unwrap();
+            assert!((got - want).len() < 1e-9, "face {face}: {got:?}, wanted {want:?}");
+            sides.insert(direction_name(want).unwrap().1);
+        }
+        assert_eq!(sides.len(), 6, "words on all six sides: {sides:?}");
+        // With the pointer: every word and door face seen from a corner, then the lid seen from the front.
+        let click = |h: &mut crate::scenario::Harness, face: u32| -> Option<Vec3> {
+            let p = crate::scenario::handle_at(&format!("body_gizmo:face:{face}"))?;
+            h.call("ui.click", json!({"x": p.x, "y": p.y}));
+            h.frames(3);
+            Some(h.app.cam.back())
+        };
+        let mut clicked = BTreeSet::new();
+        for &face in tree.face_colours.keys().filter(|f| tree.whole(**f) != **f) {
+            iso(&mut h);
+            h.frames(3);
+            let Some(back) = click(&mut h, face) else { continue };
+            let want = side(face).unwrap();
+            assert!(back.dist(want) < 1e-6, "face {face}: looks from {back:?}, not {want:?}");
+            clicked.insert(direction_name(want).unwrap().1);
+        }
+        assert_eq!(clicked, ["front", "right", "top"].map(String::from).into());
+        h.call("ui.view", json!({"view": "front"}));
+        h.frames(3);
+        let of_lid = |f: &u32| tree.whole(*f) != *f && !tree.face_colours.contains_key(f) && side(*f) == Some(Vec3::Z);
+        let seen = |f: &u32| crate::scenario::handle_at(&format!("body_gizmo:face:{f}")).is_some();
+        let shown = tree.mesh.tri_face.iter().copied().filter(of_lid).find(seen);
+        let back = click(&mut h, shown.expect("the lid shows from the front")).unwrap();
+        assert!(back.dist(Vec3::Z) < 1e-6, "the lid seen from the front looks from the top: {back:?}");
+        // The plain cube's faces are each their own.
+        let cube = shape(CUBE);
+        assert!(cube.mesh.tri_face.iter().all(|f| cube.whole(*f) == *f));
     }
 
     #[test]

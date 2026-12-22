@@ -96,6 +96,9 @@ pub struct Shape {
     /// name, and read from the app's own snapshot.
     #[cfg(feature = "cat")]
     pub builtin: Option<&'static str>,
+    /// Cat edition: the faces of a built-in navigator that are part of another face ([`crate::cat_tree::parts`]).
+    #[cfg(feature = "cat")]
+    parts: Arc<BTreeMap<u32, u32>>,
 }
 
 impl Shape {
@@ -207,6 +210,8 @@ impl Shape {
             .unwrap_or_default();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(feature = "cat")]
+        let parts = Arc::new(builtin.map(|b| crate::cat_tree::parts(&mesh, &face_colours, b == crate::cat_tree::TREE)).unwrap_or_default());
         let shape = Shape {
             name,
             id,
@@ -215,12 +220,30 @@ impl Shape {
             face_colours,
             #[cfg(feature = "cat")]
             builtin,
+            #[cfg(feature = "cat")]
+            parts,
         };
         let _ = builtin;
         // A stored body meets the limits a picked one does (a hand-edited file or an imported
         // profile could hold a stick), and is kept only if it saves again: a face number or
         // bounds the packer refuses would be drawn now and dropped at the next save.
         (refusal(&shape.mesh).is_none() && shape.to_json().is_object()).then_some(shape)
+    }
+
+    /// The face `face` is part of: itself, but for a built-in navigator's words, door, and lid.
+    pub(crate) fn whole(&self, face: u32) -> u32 {
+        #[cfg(feature = "cat")]
+        if let Some(whole) = self.parts.get(&face) {
+            return *whole;
+        }
+        face
+    }
+
+    /// Triangle `tri`, or for one of a part a triangle of the face it is part of.
+    pub fn whole_triangle(&self, tri: usize) -> usize {
+        let Some(&face) = self.mesh.tri_face.get(tri) else { return tri };
+        let whole = self.whole(face);
+        if whole == face { tri } else { self.mesh.tri_face.iter().position(|f| *f == whole).unwrap_or(tri) }
     }
 
     /// The direction to look from to see the face of triangle `tri` straight on: a planar

@@ -331,7 +331,8 @@ fn compose(r: &Raster, shape: &Shape, look: &Look) -> egui::ColorImage {
                 for sx in 0..SS {
                     let i = (y * SS + sy) * r.side + x * SS + sx;
                     let Some(&tri) = r.tri.get(i).filter(|t| **t != NONE) else { continue };
-                    let face = mesh.tri_face.get(tri as usize).copied();
+                    // A part with no colour of its own (the rim of the tree's lid) lights with its whole face.
+                    let face = mesh.tri_face.get(tri as usize).map(|f| if shape.face_colours.contains_key(f) { *f } else { shape.whole(*f) });
                     let base = *colours.entry(face).or_insert_with(|| face_colour(shape, face, look));
                     let flat = face.is_some() && face == look.hovered && look.texture == NavigatorTexture::Themed;
                     let add = if highlights { r.spec.get(i).copied().unwrap_or(0.0) * 255.0 } else { 0.0 };
@@ -439,6 +440,8 @@ pub(super) fn show(app: &mut SolveApp, ui: &mut egui::Ui, rect: Rect, shown: cra
                 let s = (p - image.min) / step;
                 (s.x >= 0.0 && s.y >= 0.0).then(|| cache.raster.at(s.x as usize, s.y as usize)).flatten()
             });
+            // The pointer on a word, the door, or the lid's rim is on the face it belongs to.
+            let tri = tri.map(|t| shape.whole_triangle(t));
             let face = tri.and_then(|t| mesh.tri_face.get(t).copied());
             let hover_outline = hover_outline(texture, &t, &view);
             let look = Look {
