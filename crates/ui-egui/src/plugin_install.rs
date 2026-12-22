@@ -591,6 +591,16 @@ fn show_command_patterns(ui: &mut egui::Ui, plugin: &Value) {
     }
 }
 
+/// The technical names behind the plain lines, shown under Details.
+fn technical_lines(plugin: &Value) -> Vec<String> {
+    let capabilities = list(plugin.get("capabilities"));
+    ["panel-on-show@0.1", "ui-controls@0.1", "command-namespaces@0.1"]
+        .into_iter()
+        .filter(|name| capabilities.iter().any(|capability| capability == name))
+        .map(str::to_string)
+        .collect()
+}
+
 /// What the plugin asks for, one line each, in plain words.
 pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
     let permissions = plugin.get("permissions");
@@ -615,12 +625,12 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
         let name = folder.get("name").and_then(Value::as_str).unwrap_or_default();
         let read = folder.get("read").and_then(Value::as_bool).unwrap_or(false);
         let write = folder.get("write").and_then(Value::as_bool).unwrap_or(false);
-        let access = tr_by_id(match (read, write) {
-            (true, true) => "prefs.plugin_folder_read_write",
-            (false, true) => "prefs.plugin_folder_write",
-            _ => "prefs.plugin_folder_read",
-        });
-        lines.push(tr!("prefs.plugin_folder", name = name, access = access));
+        let key = match (read, write) {
+            (true, true) => "plugin_install.folder_write",
+            (false, true) => "plugin_install.folder_write_only",
+            _ => "plugin_install.folder_read",
+        };
+        lines.push(format(key, &[("name", name)]));
         if folder.get("optional") == Some(&Value::Bool(true)) {
             lines.push(tr!("plugin_install.folder_deferred").to_owned());
         }
@@ -651,9 +661,8 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
             lines.push(tr!("prefs.plugin_design_listener", entry = entry));
         }
     }
-    let covered: std::collections::BTreeSet<String> = command_pattern_rows(plugin).into_iter().flat_map(|(_, ids)| ids).collect();
-    let commands = list(plugin.get("commands")).into_iter().filter(|id| !covered.contains(id)).count();
-    match commands {
+    // Every command counts, also those a pattern under Details covers.
+    match list(plugin.get("commands")).len() {
         0 => {}
         1 => lines.push(tr!("plugin_install.command_one").to_string()),
         n => lines.push(tr!("plugin_install.commands", count = &n.to_string())),
@@ -679,9 +688,6 @@ pub(crate) fn permission_lines(plugin: &Value) -> Vec<String> {
     }
     if list(plugin.get("capabilities")).iter().any(|capability| capability == "ui-controls@0.1") {
         lines.push(tr!("plugin_install.controls_capability").to_string());
-    }
-    if list(plugin.get("capabilities")).iter().any(|capability| capability == "command-namespaces@0.1") {
-        lines.push("command-namespaces@0.1".to_string());
     }
     // Review every declaration, including capabilities a newer host might grant.
     let granted = list(plugin.get("granted_capabilities"));
@@ -837,7 +843,6 @@ fn show_questions(app: &mut SolveApp, ctx: &egui::Context) {
                 for (i, line) in lines.iter().enumerate() {
                     ui.push_id(i, |ui| ui_kit::text(ui, &std::format!("• {line}"), ui_kit::Text::Hint("plugin_install_permission")));
                 }
-                show_command_patterns(ui, plugin);
                 if let Some(fuel) = ask.grants.fuel {
                     let line = tr!("plugin_install.fuel", fuel = &fuel.to_string(), limit = &app.preferences.plugin_max_fuel.to_string());
                     ui_kit::text(ui, &std::format!("• {line}"), ui_kit::Text::Hint("plugin_install_fuel"));
@@ -876,7 +881,16 @@ fn show_questions(app: &mut SolveApp, ctx: &egui::Context) {
                     plugin.get("entry_points").cloned().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_default();
                 if !entries.is_empty() {
                     ui_kit::text(ui, tr!("prefs.plugin_entries"), ui_kit::Text::Report("plugin_entries", false));
+                }
+                let technical = technical_lines(plugin);
+                if !entries.is_empty() || !technical.is_empty() || !command_pattern_rows(plugin).is_empty() {
                     ui_kit::checkbox(ui, tr!("plugin_install.entry_details"), &mut ask.details);
+                }
+                if ask.details {
+                    for (i, line) in technical.iter().enumerate() {
+                        ui.push_id(("technical", i), |ui| ui_kit::text(ui, line, ui_kit::Text::Hint("plugin_install_technical")));
+                    }
+                    show_command_patterns(ui, plugin);
                 }
                 for entry in &entries {
                     ui_kit::text(ui, entry.title.as_deref().unwrap_or(&entry.name), ui_kit::Text::Hint("plugin_entry"));
@@ -1317,9 +1331,7 @@ mod tests {
         assert_eq!(rows[0], ("drawing.*".into(), vec!["drawing.create".into(), "drawing.view.add".into()]));
         assert_eq!(rows[1], ("drawing.view.*".into(), vec!["drawing.view.add".into()]));
         assert_eq!(command_pattern_label(&rows[0].0, &rows[0].1), "drawing.* - 2 commands");
-        assert_eq!(permission_lines(&plugin), permission_lines(&json!({"commands":["solid.box"]})));
-        let only_patterns = json!({"commands":["drawing.create"], "command_patterns":{"drawing.*":["drawing.create"]}});
-        assert!(permission_lines(&only_patterns).is_empty());
+        assert_eq!(permission_lines(&plugin), permission_lines(&json!({"commands":["a", "b", "c"]})), "covered commands count too");
     }
 
     #[test]
@@ -1339,20 +1351,21 @@ mod tests {
                 "Open, recover or switch designs, and see where the open design is saved.",
                 "Read or write files within the approved folders.",
                 "Inspect, install, remove or run other plugins.",
-                "source (read)",
-                "output (write)",
-                "project (read and write)",
+                "Read files in the folder you choose for “source”",
+                "Write files in the folder you choose for “output”",
+                "Read and write files in the folder you choose for “project”",
                 "Refresh after design changes (refresh); cannot edit, write files or start jobs"
             ]
         );
     }
 
     #[test]
-    fn plugin_install_review_names_required_controls_capability() {
+    fn plugin_install_review_names_required_controls_capability_in_plain_words() {
         crate::i18n::install();
         let _language = solidcraft_ui_text::scope("en");
         let plugin = json!({"capabilities":["commands@0.2", "ui@0.1", "ui-controls@0.1"]});
-        assert_eq!(permission_lines(&plugin), ["Native controls panels (ui-controls@0.1)"]);
+        assert_eq!(permission_lines(&plugin), ["Shows its own buttons and fields in a panel"]);
+        assert_eq!(technical_lines(&plugin), ["ui-controls@0.1"]);
         assert!(permission_lines(&json!({"capabilities":["commands@0.2", "ui@0.1"]})).is_empty());
     }
 
@@ -1360,8 +1373,13 @@ mod tests {
     fn plugin_install_review_names_panel_on_show() {
         // Each test runs in its own process under nextest: load the catalogs, or `tr` returns ids.
         crate::i18n::install();
-        let lines = permission_lines(&json!({"capabilities":["commands@0.2", "ui@0.1", "panel-on-show@0.1"]}));
-        assert!(lines.iter().any(|line| line.contains("panel-on-show@0.1")));
+        let _language = solidcraft_ui_text::scope("en");
+        let plugin = json!({"capabilities":["commands@0.2", "ui@0.1", "panel-on-show@0.1", "command-namespaces@0.1"], "commands":["solid.box"]});
+        assert_eq!(
+            permission_lines(&plugin),
+            ["Runs a step that only reads when its panel opens", "Runs 1 command, which may read or change your design"]
+        );
+        assert_eq!(technical_lines(&plugin), ["panel-on-show@0.1", "command-namespaces@0.1"]);
     }
 
     #[test]

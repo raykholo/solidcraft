@@ -1339,6 +1339,14 @@ fn plugin_card(app: &mut SolveApp, ui: &mut egui::Ui, dir: &Path, plugin: &Plugi
 /// Edit only the named folders declared by this package. The command rechecks the package
 /// hash, requested access, caller scope, and directory before storing any approval.
 fn folder_grants(app: &mut SolveApp, ui: &mut egui::Ui, plugin: &Plugin) {
+    // A browser has no folder to give: `folders::check_chosen_path` refuses every path there. What a
+    // plugin saves through `user-storage` is kept by the browser (the web app's `files.rs`).
+    if cfg!(target_arch = "wasm32") {
+        if !plugin.folder_requests.is_empty() {
+            crate::ui_kit::text(ui, tr!("prefs.plugin_folder_browser"), crate::ui_kit::Text::Hint("plugin_folder_browser"));
+        }
+        return;
+    }
     for request in &plugin.folder_requests {
         let stored = app
             .session
