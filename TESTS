@@ -1,0 +1,4 @@
+craft-plugin-wasm native::
+craft-plugin tests::
+solidcraft-engine plugin::tests::native
+solidcraft-engine plugin::check
