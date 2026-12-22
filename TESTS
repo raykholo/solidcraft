@@ -1,0 +1,7 @@
+solidcore-ops round
+solidcore-ops chamfer
+solidcore-ops window
+solidcore-blend roll
+solidcraft-engine fillet_connected_rounds
+solidcraft-engine narrow_shoulder_round_commutes_with_through_holes
+solidcore end_rail
