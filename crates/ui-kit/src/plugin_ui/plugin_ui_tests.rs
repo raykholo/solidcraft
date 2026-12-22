@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::test_support::{context, frame, key, pointer};
+use crate::test_support::{context, frame, frame_output, key, pointer, text_shapes};
 
 const ENTRIES: &[&str] = &["post", "set-peck", "set-depth", "set-mesh"];
 
@@ -259,28 +259,21 @@ fn toolbar_flags_resolve_with_disabled_missing_data() {
 #[test]
 fn a_label_with_the_success_tone_draws_in_the_success_colour() {
     let ctx = context();
-    let ink =
-        |tree: Value| {
-            assert_eq!(check(&tree, &declared), Ok(()));
-            let host = Host { prefix: "plugin-panel:guide:main", data: &data, browse: None, read_once: "Read once." };
-            let output = frame(&ctx, Vec::new(), |ui| {
-                assert!(draw(ui, &tree, &host, &declared).unwrap().fired.is_empty());
-            });
-            let inks: Vec<_> =
-                output
-                    .shapes
-                    .iter()
-                    .filter_map(|shape| match &shape.shape {
-                        egui::Shape::Text(text) if text.galley.text() == "Done" => text.galley.job.sections.first().map(|section| {
-                            if section.format.color == egui::Color32::PLACEHOLDER { text.fallback_color } else { section.format.color }
-                        }),
-                        _ => None,
-                    })
-                    .collect();
-            assert_eq!(inks.len(), 1, "{tree}");
-            inks[0]
-        };
-    let t = Tokens::get();
+    let ink = |tree: Value| {
+        assert_eq!(check(&tree, &declared), Ok(()));
+        let host = Host { prefix: "plugin-panel:guide:main", data: &data, browse: None, read_once: "Read once." };
+        let output = frame_output(&ctx, Vec::new(), |ui| {
+            assert!(draw(ui, &tree, &host, &declared).unwrap().fired.is_empty());
+        });
+        let inks: Vec<_> = text_shapes(&output)
+            .filter(|text| text.galley.text() == "Done")
+            .filter_map(|text| text.galley.job.sections.first().map(|section| (section.format.color, text.fallback_color)))
+            .map(|(color, fallback)| if color == egui::Color32::PLACEHOLDER { fallback } else { color })
+            .collect();
+        assert_eq!(inks.len(), 1, "{tree}");
+        inks[0]
+    };
+    let t = solidcraft_theme::Tokens::get();
     assert_ne!(t.form_success, t.form_ink);
     assert_eq!(ink(json!({"control": "label", "id": "a", "text": "Done", "tone": "success"})), t.form_success);
     assert_eq!(ink(json!({"control": "label", "id": "a", "text": "Done", "role": "heading", "tone": "success"})), t.form_success);
