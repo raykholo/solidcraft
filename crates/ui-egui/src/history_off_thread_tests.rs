@@ -2139,6 +2139,41 @@ fn design_notifications_without_threads_wait_for_a_double_click() {
     assert!(!frame(&mut app, 1.8, vec![], false), "delivered once the click is over");
 }
 
+/// The answer comes in after the frame's panels are drawn: without another frame it would show
+/// only at the next mouse move.
+#[test]
+fn a_finished_listener_asks_for_one_frame_to_show_its_answer() {
+    let now = std::time::Duration::ZERO;
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    // A context of its own for each frame, so that every frame's request is seen.
+    let frame = || {
+        let ctx = egui::Context::default();
+        let asked = asked.clone();
+        ctx.set_request_repaint_callback(move |info| asked.lock().unwrap().push(info.delay));
+        ctx
+    };
+    let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    crate::plugin_events::observe(&mut app);
+    app.now = 0.11;
+    let (send, done) = std::sync::mpsc::channel();
+    let mut reply = None;
+    crate::plugin_events::tick_with_spawner_for_test(&mut app, &frame(), |scratch, _| {
+        reply = Some(scratch.plugin_state);
+        Some(done)
+    });
+    app.now = 0.12;
+    crate::plugin_events::tick_with_spawner_for_test(&mut app, &frame(), |_, _| None);
+    assert!(!asked.lock().unwrap().contains(&now), "nothing to show while the listener runs");
+    send.send(reply.unwrap()).unwrap();
+    app.now = 0.13;
+    crate::plugin_events::tick_with_spawner_for_test(&mut app, &frame(), |_, _| None);
+    assert!(asked.lock().unwrap().contains(&now), "the answer is shown at once");
+    asked.lock().unwrap().clear();
+    app.now = 0.14;
+    crate::plugin_events::tick_with_spawner_for_test(&mut app, &frame(), |_, _| None);
+    assert!(!asked.lock().unwrap().contains(&now), "one frame is enough");
+}
+
 #[test]
 fn design_notifications_retry_a_disconnected_worker_after_the_interval() {
     let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
