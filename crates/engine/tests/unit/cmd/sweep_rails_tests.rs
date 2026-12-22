@@ -201,6 +201,7 @@ fn a_railed_lip_joins_a_rounded_box_rim() {
     );
     let after = measure(&s, "Box");
     assert_eq!(after.shells, 1, "the lip joins the existing wall");
+    assert!(s.world_state().unwrap().body("Box").unwrap().body.is_manifold_solid().unwrap(), "the joined lip must be a closed manifold solid");
     // Rounded rectangle area at radius r is 234*134 + 2*r*(234+134)
     // + PI*r^2. The radius-8 minus radius-6 rim, extruded 100 mm,
     // therefore has volume 100*(1472 + 28*PI).

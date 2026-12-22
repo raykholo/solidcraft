@@ -1,7 +1,7 @@
 //! Not upstream (tangency-labs/solidcraft#29376): an edge E of one operand that lies along a
 //! face G of the other within the error of E's own construction takes every curve G cuts
-//! beside it: E's tolerance is raised to the certified distance of those curves from E, and
-//! their intervals are classified as on E before any edge or vertex definition is made of
+//! beside it only within E's existing tolerance: their intervals are classified as on E
+//! before any edge or vertex definition is made of
 //! them ([`merge_runs_beside_edges`]).
 //!
 //! **The case.** A bead is swept along a helix on a cylinder, its profile starting on the
@@ -21,6 +21,11 @@
 //! (933 faces at radius 28), or failed earlier with an open intersection loop or a face in
 //! the wrong sector, depending on where the fit happened to put the crossings.
 //!
+//! **Certificate guard.** The search described below is only a candidate search. Its
+//! distance bound must also fit E's existing tolerance before any classification changes.
+//! A body-size threshold does not certify the construction error of E, and an analytic
+//! face alone does not prove that E was intended to lie on it. No tolerance is raised.
+//!
 //! **The rule.** For an open edge E whose curve is a B-spline, and a face G of the other
 //! operand on an analytic surface, take every interval that G's curves have inside the
 //! faces of E (their classification on E's side reads the interval's middle as inside the
@@ -35,8 +40,7 @@
 //! A near interval that runs parallel to E at both its ends is part of the chain along E:
 //! with E it bounds a sliver that has no corner where it meets E, or it is a piece of such
 //! a sliver cut off at G's seam (its end there is not on E, and still parallel to it).
-//! E's tolerance is raised to the largest of those intervals' distances `g` (cascading to
-//! its vertices), which states that the exact boundary there lies within `g` of E, and each
+//! The largest of those intervals' distances `g` must fit E's existing tolerance; each
 //! of them is classified as on E ([`CurveClassification::set_interval_on_edge`]). The merge
 //! then imprints the curves on G as G's side of E, as it does for a curve that runs along
 //! an edge within the tolerance. A near interval with a steep end crosses E at an angle the
@@ -152,7 +156,7 @@ type Run = (usize, usize, usize, [f64; 2]);
 
 /// For each open B-spline edge of either operand whose grazing curves from the other
 /// operand's faces, all of them exact, lie within one certified distance of the edge, under
-/// [`LIMIT`] body tolerances: raises the edge's tolerance to that distance and classifies
+/// [`LIMIT`] body tolerances and its existing edge tolerance: classifies
 /// those intervals as on the edge (module docs). Returns the number of intervals
 /// classified.
 ///
@@ -318,12 +322,15 @@ pub(super) fn merge_runs_beside_edges<O: ClassObject + Ord>(
             continue;
         }
 
-        // Temporary gate trace: record the actual geometry decision, including
-        // all affected parameter intervals, before the merge can refuse it.
-        eprintln!(
-            "guided-lip diagnostic: second={second} edge={id:?} tolerance={edge_tol:e} body={body_tol:e} gap={gap:e} runs={runs:?}"
-        );
-        brep.set_topology_tolerance(k, e, gap, true, true)?;
+        // A distance to a nearby curve does not certify that the edge was
+        // intended to lie on it. In particular, a fitted sweep can genuinely
+        // cross the other operand between these intervals. Collapsing those
+        // crossings changes the radial sectors and can leave no face use for
+        // the merge. Identification must fit the edge's existing zone; the
+        // body size class is only a search bound, not an approximation error.
+        if gap > edge_tol {
+            continue;
+        }
         for (pi, kk, ll, params) in runs {
             let Some(pair) = intersections.get_mut(pi) else {
                 continue;
