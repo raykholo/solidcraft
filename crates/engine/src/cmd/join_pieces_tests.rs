@@ -189,3 +189,431 @@ fn a_join_to_object_with_its_body_apart_gets_a_verdict() {
     )];
     assert_eq!(addition(&s, &cmds, false), Some(Addition::Apart));
 }
+
+/// The issue's rounded end and tangent neck, rotated five degrees about its bore.
+#[test]
+fn ring_under_rotated_rod_end_with_shared_bore_joins() {
+    let mut s = Session::default();
+    run(&mut s, "sketch.create", json!({"plane":{"origin":[0,0,-2.5],"x_dir":[1,0,0],"y_dir":[0,1,0]},"name":"Rod"}));
+    run(&mut s, "sketch.arc.three_point", json!({"start":[30.954185,-4.430732],"through":[40.977168,0.522934],"end":[30.246262,3.660871]}));
+    run(&mut s, "sketch.arc.three_point", json!({"start":[30.246262,3.660871],"through":[28.373866,2.058865],"end":[26.015459,1.344574]}));
+    run(&mut s, "sketch.line", json!({"points":[[26.015459,1.344574],[-0.051804,-0.936016],[0.318175,-5.164886],[26.385437,-2.884296]]}));
+    run(&mut s, "sketch.arc.three_point", json!({"start":[26.385437,-2.884296],"through":[28.83205,-3.178202],"end":[30.954185,-4.430732]}));
+    run(&mut s, "sketch.circle.center", json!({"center":[35,0],"radius":4}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.extrude", json!({"distance":5,"operation":"new","body_name":"Rod","name":"Rod"}));
+    let before = solidcraft_kernel::measure(&s.model.state().body("Rod").unwrap().body).unwrap().volume;
+    sketch(&mut s, -3.175, "Ring", &[([35., 0.], 6.), ([35., 0.], 4.)], &[]);
+    run(&mut s, "solid.extrude", json!({"distance":0.675,"operation":"join","targets":["Rod"],"name":"Ring"}));
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let state = s.model.state();
+    let rod = &state.body("Rod").unwrap().body;
+    assert_eq!(rod.lumps().unwrap().len(), 1);
+    let after = solidcraft_kernel::measure(rod).unwrap().volume;
+    // The ring occupies z = -3.175 .. -2.5, meeting the rod only on its
+    // lower face. Its added volume is pi * (6² - 4²) * 0.675 mm³.
+    let expected = std::f64::consts::PI * (36. - 16.) * 0.675;
+    assert!((after - before - expected).abs() < 1e-5, "added volume: {}, expected: {expected}", after - before);
+}
+
+/// Six-decimal points from #24636, turned 20 degrees about (35, 0).
+#[test]
+fn ring_under_rounded_20_degree_rod_end_with_shared_bore_joins() {
+    let commands = json!([
+        {
+            "command": "sketch.create",
+            "params": {
+                "plane": {
+                    "origin": [
+                        0,
+                        0,
+                        -2.5
+                    ],
+                    "x_dir": [
+                        1,
+                        0,
+                        0
+                    ],
+                    "y_dir": [
+                        0,
+                        1,
+                        0
+                    ]
+                },
+                "name": "Rod"
+            }
+        },
+        {
+            "command": "sketch.arc.three_point",
+            "params": {
+                "start": [
+                    32.238801,
+                    -5.326892
+                ],
+                "through": [
+                    40.638156,
+                    2.05212
+                ],
+                "end": [
+                    29.460739,
+                    2.305772
+                ]
+            }
+        },
+        {
+            "command": "sketch.arc.three_point",
+            "params": {
+                "start": [
+                    29.460739,
+                    2.305772
+                ],
+                "through": [
+                    28.066773,
+                    0.273741
+                ],
+                "end": [
+                    25.973598,
+                    -1.026612
+                ]
+            }
+        },
+        {
+            "command": "sketch.line",
+            "params": {
+                "points": [
+                    [
+                        25.973598,
+                        -1.026612
+                    ],
+                    [
+                        1.384816,
+                        -9.976196
+                    ],
+                    [
+                        2.8367,
+                        -13.965214
+                    ],
+                    [
+                        27.425482,
+                        -5.015629
+                    ]
+                ]
+            }
+        },
+        {
+            "command": "sketch.arc.three_point",
+            "params": {
+                "start": [
+                    27.425482,
+                    -5.015629
+                ],
+                "through": [
+                    29.864797,
+                    -4.66629
+                ],
+                "end": [
+                    32.238801,
+                    -5.326892
+                ]
+            }
+        },
+        {
+            "command": "sketch.circle.center",
+            "params": {
+                "center": [
+                    35.0,
+                    0.0
+                ],
+                "radius": 4
+            }
+        },
+        {
+            "command": "sketch.finish",
+            "params": {}
+        },
+        {
+            "command": "solid.extrude",
+            "params": {
+                "distance": 5,
+                "operation": "new",
+                "body_name": "Rod",
+                "name": "Rod"
+            }
+        },
+        {
+            "command": "sketch.create",
+            "params": {
+                "plane": {
+                    "origin": [
+                        0,
+                        0,
+                        -3.175
+                    ],
+                    "x_dir": [
+                        1,
+                        0,
+                        0
+                    ],
+                    "y_dir": [
+                        0,
+                        1,
+                        0
+                    ]
+                },
+                "name": "Ring"
+            }
+        },
+        {
+            "command": "sketch.circle.center",
+            "params": {
+                "center": [
+                    35.0,
+                    0.0
+                ],
+                "radius": 6.0
+            }
+        },
+        {
+            "command": "sketch.circle.center",
+            "params": {
+                "center": [
+                    35.0,
+                    0.0
+                ],
+                "radius": 4
+            }
+        },
+        {
+            "command": "sketch.finish",
+            "params": {}
+        },
+        {
+            "command": "solid.extrude",
+            "params": {
+                "distance": 0.675,
+                "operation": "join",
+                "targets": [
+                    "Rod"
+                ],
+                "name": "Ring"
+            }
+        }
+    ]);
+    let mut s = Session::default();
+    for command in commands.as_array().unwrap() {
+        run(&mut s, command["command"].as_str().unwrap(), command["params"].clone());
+    }
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let state = s.model.state();
+    let rod = &state.body("Rod").unwrap().body;
+    assert_eq!(rod.lumps().unwrap().len(), 1);
+    assert_eq!(rod.open_edge_count().unwrap(), 0, "joined rod must be closed");
+    let volume = solidcraft_kernel::measure(rod).unwrap().volume;
+    // Green's theorem: each line contributes cross(a,b)/2; each circular
+    // arc contributes (cross(centre,b-a) + radius² * signed_sweep)/2.
+    // The rounded outline encloses 239.374985127649 mm². Subtract the
+    // radius-4 bore, extrude 5 mm, then add the 0.675-mm annulus.
+    let expected = (239.374985127649 - std::f64::consts::PI * 16.) * 5. + std::f64::consts::PI * 20. * 0.675;
+    assert!((volume - expected).abs() < 1e-4, "volume: {volume}, expected: {expected}");
+}
+
+/// Six-decimal points from #24636, turned 30 degrees about (35, 0).
+#[test]
+fn ring_under_rounded_30_degree_rod_end_with_shared_bore_joins() {
+    let commands = json!([
+        {
+            "command": "sketch.create",
+            "params": {
+                "plane": {
+                    "origin": [
+                        0,
+                        0,
+                        -2.5
+                    ],
+                    "x_dir": [
+                        1,
+                        0,
+                        0
+                    ],
+                    "y_dir": [
+                        0,
+                        1,
+                        0
+                    ]
+                },
+                "name": "Rod"
+            }
+        },
+        {
+            "command": "sketch.arc.three_point",
+            "params": {
+                "start": [
+                    33.205755,
+                    -5.725442
+                ],
+                "through": [
+                    40.196152,
+                    3.0
+                ],
+                "end": [
+                    29.144499,
+                    1.308859
+                ]
+            }
+        },
+        {
+            "command": "sketch.arc.three_point",
+            "params": {
+                "start": [
+                    29.144499,
+                    1.308859
+                ],
+                "through": [
+                    28.124569,
+                    -0.93436
+                ],
+                "end": [
+                    26.288999,
+                    -2.578433
+                ]
+            }
+        },
+        {
+            "command": "sketch.line",
+            "params": {
+                "points": [
+                    [
+                        26.288999,
+                        -2.578433
+                    ],
+                    [
+                        3.627855,
+                        -15.661851
+                    ],
+                    [
+                        5.750367,
+                        -19.338149
+                    ],
+                    [
+                        28.411511,
+                        -6.254732
+                    ]
+                ]
+            }
+        },
+        {
+            "command": "sketch.arc.three_point",
+            "params": {
+                "start": [
+                    28.411511,
+                    -6.254732
+                ],
+                "through": [
+                    30.753105,
+                    -5.487118
+                ],
+                "end": [
+                    33.205755,
+                    -5.725442
+                ]
+            }
+        },
+        {
+            "command": "sketch.circle.center",
+            "params": {
+                "center": [
+                    35.0,
+                    0.0
+                ],
+                "radius": 4
+            }
+        },
+        {
+            "command": "sketch.finish",
+            "params": {}
+        },
+        {
+            "command": "solid.extrude",
+            "params": {
+                "distance": 5,
+                "operation": "new",
+                "body_name": "Rod",
+                "name": "Rod"
+            }
+        },
+        {
+            "command": "sketch.create",
+            "params": {
+                "plane": {
+                    "origin": [
+                        0,
+                        0,
+                        -3.175
+                    ],
+                    "x_dir": [
+                        1,
+                        0,
+                        0
+                    ],
+                    "y_dir": [
+                        0,
+                        1,
+                        0
+                    ]
+                },
+                "name": "Ring"
+            }
+        },
+        {
+            "command": "sketch.circle.center",
+            "params": {
+                "center": [
+                    35.0,
+                    0.0
+                ],
+                "radius": 6.0
+            }
+        },
+        {
+            "command": "sketch.circle.center",
+            "params": {
+                "center": [
+                    35.0,
+                    0.0
+                ],
+                "radius": 4
+            }
+        },
+        {
+            "command": "sketch.finish",
+            "params": {}
+        },
+        {
+            "command": "solid.extrude",
+            "params": {
+                "distance": 0.675,
+                "operation": "join",
+                "targets": [
+                    "Rod"
+                ],
+                "name": "Ring"
+            }
+        }
+    ]);
+    let mut s = Session::default();
+    for command in commands.as_array().unwrap() {
+        run(&mut s, command["command"].as_str().unwrap(), command["params"].clone());
+    }
+    assert_eq!(s.model.state().bodies.len(), 1);
+    let state = s.model.state();
+    let rod = &state.body("Rod").unwrap().body;
+    assert_eq!(rod.lumps().unwrap().len(), 1);
+    assert_eq!(rod.open_edge_count().unwrap(), 0, "joined rod must be closed");
+    let volume = solidcraft_kernel::measure(rod).unwrap().volume;
+    // Green's theorem: each line contributes cross(a,b)/2; each circular
+    // arc contributes (cross(centre,b-a) + radius² * signed_sweep)/2.
+    // The rounded outline encloses 239.374988878706 mm². Subtract the
+    // radius-4 bore, extrude 5 mm, then add the 0.675-mm annulus.
+    let expected = (239.374988878706 - std::f64::consts::PI * 16.) * 5. + std::f64::consts::PI * 20. * 0.675;
+    assert!((volume - expected).abs() < 1e-4, "volume: {volume}, expected: {expected}");
+}

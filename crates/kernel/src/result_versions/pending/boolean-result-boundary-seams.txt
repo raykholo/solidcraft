@@ -1,0 +1,1 @@
+boolean: inspect retained result boundaries as well as new edges when moving periodic seams away from near misses

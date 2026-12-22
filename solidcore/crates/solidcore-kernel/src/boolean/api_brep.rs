@@ -1237,7 +1237,7 @@ fn merge_boolean_with_driver_in(
         .engine()
         .map(|engine| engine.state.edges.clone())
         .unwrap_or_default();
-    move_seams_off_new_edges(k, &mut result, &edges)?;
+    move_seams_off_result_boundaries(k, &mut result)?;
     if manifold_solids {
         if let Err(err) = solid_result_holds(k, &mut result, operation) {
             return Err(maybe_operand_self_intersects(
@@ -1352,53 +1352,22 @@ fn maybe_operand_self_intersects(
     err
 }
 
-/// Not upstream (tangency-labs/solidcraft#4280): the seam of each periodic face along the
-/// boolean's new edges `edges` moved off the face's boundary where the face fails a seam check
-/// ([`crate::heal::periodic_seams::move_seams_of`]: the widest gap the boundary leaves round
-/// the turn, the face's topology and every point of it unchanged).
+/// Moves periodic seams away from result boundaries without changing topology or tolerances.
 ///
-/// A seam is where the surface's parameterisation closes, not a feature of the body
-/// (docs/booleans.md, "Seams and poles"). An operand's seam can lie along the other operand's
-/// face, so the boolean's new edge runs beside it within the tolerance and ends a hair off it:
-/// a round groove swept along a flat face, whose tube's seam lies in that face, leaves the
-/// groove's edge 1.2e-5 beside the tube's seam where the flat face ends. The seam test refuses
-/// such a face (test 36, "Face Near missing Seam"), though the face is whole and its boundary
-/// stays on one side of the seam. Moved into the gap the face leaves, the seam meets no edge.
+/// The merge's new-edge list is not the boundary of its result: retained edges can also
+/// nearly miss a seam after coincident faces are merged. Nor must a suspicious edge run
+/// beside the seam over its whole length. Inspect every result face with the seam checks
+/// themselves rather than preselecting faces from samples of newly created edges.
+/// Nonperiodic and seam-clean faces are left alone by `move_seams_of`.
 ///
-/// Only a face that a new edge runs along the seam of is checked
-/// ([`crate::heal::periodic_seams::runs_along_seam`]): an edge that crosses a seam, as a hole's
-/// circle crosses its cylinder's, leaves no such problem, and the checks cost a classification
-/// of the face's edges.
-///
-/// A face whose seam cannot be moved so (it has no gap, or the moved seam fails the checks or
-/// grows a tolerance) is left as the merge made it. Only cancellation stops the boolean: a
-/// move that fails is rolled back.
+/// The repair changes only the surface parameterisation and trims, and verifies the seam
+/// checks, geometry and tolerance non-growth before accepting an edit. A face without a
+/// clear placement stays unchanged for the caller's validity check to report.
 ///
 /// # Errors
-/// [`SolidError::Cancelled`] when stopped, and those of the face walk.
-fn move_seams_off_new_edges(k: &mut Kernel, b: &mut Brep, edges: &[EdgeId]) -> Result<()> {
-    let mut seen = std::collections::BTreeSet::new();
-    let mut faces = Vec::new();
-    for &e in edges {
-        if b.edge(e).is_err() {
-            continue;
-        }
-        for f in crate::topology::edge::faces(b, e, None)? {
-            if !seen.contains(&f)
-                && matches!(
-                    crate::heal::periodic_seams::runs_along_seam(k, b, e, f),
-                    Ok(true)
-                )
-            {
-                seen.insert(f);
-                faces.push(f);
-            }
-        }
-    }
-    if faces.is_empty() {
-        return Ok(());
-    }
-    // A seam the repair can't move leaves the result as it was; only a cancel stops the boolean.
+/// Cancellation; other repair failures leave the merge result unchanged.
+fn move_seams_off_result_boundaries(k: &mut Kernel, b: &mut Brep) -> Result<()> {
+    let faces = b.face_list().to_vec();
     match crate::heal::periodic_seams::move_seams_of(k, b, &faces) {
         Err(e) if e.is_cancelled() => Err(e),
         Ok(_) | Err(_) => Ok(()),
