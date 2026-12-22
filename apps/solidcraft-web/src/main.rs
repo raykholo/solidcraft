@@ -264,6 +264,14 @@ fn autosave_wait(every: f64, now: f64, written_at: f64, removal_failed_at: Optio
     last.map_or(0.0, |at| every - (now - at))
 }
 
+/// The recovery prompt's design line: the name, and how old the backup is when its metadata has the
+/// time (`saved_at` and `now` in ms since 1970).
+#[cfg(any(target_arch = "wasm32", test))]
+fn recovery_line(name: &str, saved_at: Option<f64>, now: f64) -> String {
+    let Some(at) = saved_at.filter(|at| *at > 0.0) else { return name.to_string() };
+    format!("{name} · {}", solidcraft_ui_egui::recovery_ui::ago_between((now / 1000.0) as u64, (at / 1000.0) as u64))
+}
+
 /// Whether the autosave this `meta` describes was written by a page other than `page`: tabs share
 /// the one archive, and a design saved in one tab leaves another tab's unsaved work there.
 /// Metadata that names no page is nobody else's.
@@ -1458,14 +1466,22 @@ mod web {
                 return;
             }
             let Some((name, path)) = self.files.recovery.borrow().clone() else { return };
+            let line = {
+                let _language = solidcraft_ui_text::scope(&self.app.preferences.language);
+                crate::recovery_line(&name, self.files.recovery_saved_at.get(), js_sys::Date::now())
+            };
+            let intro = solidcraft_ui_egui::edition::named(
+                self.app.tr_label("This design wasn't saved before SolidCraft closed. Its last autosave can be opened."),
+            );
             let mut answer = None;
             let _ = ui_kit::Window::new(egui::Id::unique("sc_browser_recovery"), "restore", self.app.tr_label("Recover unsaved design?"))
                 .required()
                 .show_body(ctx, |ui| {
-                    ui.label(self.app.tr_label("SolidCraft closed before these designs were saved. Their last autosave can be opened."));
-                    ui.label(&name);
+                    // The kit's report text wraps; a plain label is cut off at the card's edge.
+                    ui_kit::text(ui, &intro, ui_kit::Text::Report("intro", false));
+                    ui_kit::text(ui, &line, ui_kit::Text::Report("design", false));
                     ui.horizontal(|ui| {
-                        let restore = ui_kit::button(ui, self.app.tr_label("Recover"), ui_kit::Button::Normal);
+                        let restore = ui_kit::button(ui, self.app.tr_label("Recover"), ui_kit::Button::Primary);
                         let discard = ui_kit::button(ui, self.app.tr_label("Discard"), ui_kit::Button::Normal);
                         solidcraft_ui_egui::scenario::publish_handle("browser_recovery:recover", restore.rect.center());
                         solidcraft_ui_egui::scenario::publish_handle("browser_recovery:discard", discard.rect.center());
@@ -2393,6 +2409,15 @@ mod tests {
         assert!(!autosave_of_another_page(by("a1").as_bytes(), "a1"));
         for meta in ["", "null", "{}", r#"{"recovery_owner":"../b2"}"#] {
             assert!(!autosave_of_another_page(meta.as_bytes(), "a1"), "{meta}");
+        }
+    }
+
+    #[test]
+    fn the_recovery_line_says_how_old_the_backup_is_when_it_knows() {
+        let now = 1_000_000_000.0;
+        assert_eq!(recovery_line("Bowl", Some(now - 5.0 * 60_000.0), now), "Bowl · 5 min ago");
+        for unknown in [None, Some(0.0)] {
+            assert_eq!(recovery_line("Bowl", unknown, now), "Bowl");
         }
     }
 
