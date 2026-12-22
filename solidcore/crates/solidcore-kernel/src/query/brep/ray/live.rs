@@ -226,13 +226,13 @@ impl KeptFaceCaches {
     pub fn with_services<T>(
         &self,
         k: &Kernel,
-        brep: &mut Brep,
+        brep: BrepEdit<'_>,
         f: impl FnOnce(&mut BrepFaceServices<'_>) -> Result<T>,
     ) -> Result<T> {
-        let key = FaceCacheKey::of(k, brep);
+        let key = FaceCacheKey::of(k, &brep);
         let caches = self.take(&key);
         let built_before: Vec<FaceId> = built_faces(&caches).collect();
-        let mut services = BrepFaceServices::with_caches(brep, caches);
+        let mut services = BrepFaceServices::with_edit(brep, caches);
         let res = f(&mut services);
         let caches = services.into_caches();
         let built = built_faces(&caches)

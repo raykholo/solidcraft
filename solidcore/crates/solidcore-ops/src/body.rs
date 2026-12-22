@@ -276,7 +276,7 @@ pub struct Outward {
 /// ([`crate::session::set_fixes`], [`crate::session::set_thread_fixes`]), so they can differ
 /// between two operations; a proof made under other settings is not taken.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Settings {
+pub(crate) struct Settings {
     tolerances: solidcore::kernel::Tolerances,
     fixes: solidcore::kernel::UpstreamFixes,
     /// The context's stored model size estimate, size ratio and zone tolerance, by their bits.
@@ -284,7 +284,7 @@ struct Settings {
 }
 
 impl Settings {
-    fn of(k: &Kernel) -> Settings {
+    pub(crate) fn of(k: &Kernel) -> Settings {
         Settings {
             tolerances: k.tolerances,
             fixes: k.fixes,
@@ -379,7 +379,75 @@ impl std::ops::DerefMut for BodyGuard<'_> {
     }
 }
 
+// Not upstream: a body this thread's next change of it must find as it was, and how
+// many times its B-rep had been open to change then (`expecting_unchanged`).
+thread_local! {
+    static EXPECT_UNCHANGED: std::cell::Cell<Option<(usize, u64)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn body_key(body: &Body) -> usize {
+    std::ptr::from_ref(body) as usize
+}
+
+/// `f`, during which the first change of `body` this thread keeps ([`with_body`] and its kin
+/// committing, [`Body::take_from_unchanged`] installing) is kept only where the body is as it
+/// was when it had been open to change `edits` times: a retry of an operation that failed on
+/// `body` (whose rollback left that count, [`BodyGuard::reset_edits`]) never installs a result
+/// on a body another call changed meanwhile, as its picks, indices into the body's lists, may
+/// name other entities there. Where it was changed, that change is not kept and the call
+/// answers [`Error::ChangedMeanwhile`].
+pub(crate) fn expecting_unchanged<T>(body: &Body, edits: u64, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<(usize, u64)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let before = self.0;
+            EXPECT_UNCHANGED.with(|c| c.set(before));
+        }
+    }
+    let _restore = Restore(EXPECT_UNCHANGED.with(|c| c.replace(Some((body_key(body), edits)))));
+    f()
+}
+
+/// Whether `body`, its lock held with the count `edits`, is not as [`expecting_unchanged`]
+/// expects it on this thread. False where nothing is expected of it.
+pub(crate) fn changed_since_expected(body: &Body, edits: u64) -> bool {
+    EXPECT_UNCHANGED.with(|c| {
+        c.get()
+            .is_some_and(|(key, want)| key == body_key(body) && want != edits)
+    })
+}
+
+/// A change of `body` was kept: what [`expecting_unchanged`] expected of it is answered.
+pub(crate) fn expected_change_kept(body: &Body) {
+    EXPECT_UNCHANGED.with(|c| {
+        if c.get().is_some_and(|(key, _)| key == body_key(body)) {
+            c.set(None);
+        }
+    });
+}
+
+impl Body {
+    /// How many times this body's B-rep has been open to change ([`Held::edits`]).
+    pub(crate) fn edits_now(&self) -> u64 {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).edits
+    }
+}
+
 impl BodyGuard<'_> {
+    /// How many times the B-rep has been open to change ([`Held::edits`]).
+    pub(crate) fn edits(&self) -> u64 {
+        self.0.edits
+    }
+
+    /// Not upstream: after an edit that was rolled back, the B-rep exactly as it was
+    /// when the lock was taken with the count `edits`: the count as it was, so a copy or an
+    /// expectation read before the edit still finds the body unchanged. The proof and the kept
+    /// ray structure the edit dropped stay dropped.
+    pub(crate) fn reset_edits(&mut self, edits: u64) {
+        self.0.edits = edits;
+    }
+
     /// A copy of the proof and template the body holds beside its B-rep, for an operation that
     /// works on a copy of the B-rep (the same content, so the same proof stands for it, as
     /// [`Body::copy_counted`]'s copy keeps it): [`Expect::of_held`] then reads it instead of
@@ -568,9 +636,10 @@ impl Body {
     /// body stays and the result built on the older one is not installed.
     pub(crate) fn take_from_unchanged(&self, other: &Body, seen: u64) -> bool {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if held.edits != seen {
+        if held.edits != seen || changed_since_expected(self, held.edits) {
             return false;
         }
+        expected_change_kept(self);
         let (brep, proof) = other.take_held();
         held.brep = brep;
         held.outward = proof.outward;
@@ -699,7 +768,7 @@ impl Body {
     /// # Errors
     /// Those of [`Body::copy_with_order`].
     pub(crate) fn copy_counted_with_order(&self, order: &Order) -> Result<(Body, Order, u64)> {
-        let (copy, order, edits) = read_held("SmApiBrepCopy", self, |k, held| {
+        let (copy, order, trusted_record, edits) = read_held("SmApiBrepCopy", self, |k, held| {
             let b: &Brep = held;
             let (copy, map) = brep_copy_mapped(k, b)?;
             let Some(faces) = copies_of(&map, &order.faces, EntityRef::Face, |e| match e {
@@ -734,10 +803,15 @@ impl Body {
                     edges,
                     vertices,
                 },
+                held.0.trusted_record,
                 held.0.edits,
             )))
         })??;
-        Ok((Body::new(copy), order, edits))
+        let out = Body::new(copy);
+        if trusted_record {
+            out.lock().set_trusted_record();
+        }
+        Ok((out, order, edits))
     }
 
     /// Moves this body by the affine `matrix` (`SmBrep::Transform(matrix, TRUE)`): rows 0-2 the
@@ -756,8 +830,20 @@ impl Body {
         if map.is_regular(REGULAR_RATIO) != Verdict::Yes {
             return Err(Error::Argument);
         }
+        // A body built from a trusted record keeps the tolerances it states (#19593). A
+        // similarity keeps each edge's distance to its trims, times its scale, as the tolerances
+        // are scaled: only the rounding of the moved points is left, and the move proves and
+        // raises nothing. Any other map may widen a gap by more than it scales a tolerance, so
+        // there a trusted body is covered as every body is (#21780).
+        let keeps_stated = self.lock().trusted_record() && map.is_similarity();
         with_body("SmBrep::Transform", self, |k, b| {
-            Ok(transform_matrix(k, b, matrix, true).map_err(status))
+            let was = b.validate_only();
+            if keeps_stated {
+                b.set_validate_only(true);
+            }
+            let res = transform_matrix(k, b, matrix, true).map_err(status);
+            b.set_validate_only(was);
+            Ok(res)
         })?
     }
 
@@ -1374,16 +1460,30 @@ pub(crate) fn finish_closed(
 /// The kernel's error from the solid test.
 pub(crate) fn finish_proved(
     k: &mut Kernel,
-    mut b: Brep,
+    b: Brep,
     expect: Expect,
 ) -> solidcore::Result<Result<(Brep, Option<Outward>)>> {
+    finish_proved_or_keep(k, b, expect).map(|r| r.map_err(|(e, _)| e))
+}
+
+/// Result of finishing a body while keeping the refused `Brep` beside its error so a caller on
+/// the refusal path can inspect it without copying on the success path.
+pub(crate) type FinishOutcome = std::result::Result<(Brep, Option<Outward>), (Error, Brep)>;
+
+/// As [`finish_proved`], handing the refused `Brep` back beside its error so a caller on the
+/// refusal path can run diagnostics on it without copying on the success path.
+fn finish_proved_or_keep(
+    k: &mut Kernel,
+    mut b: Brep,
+    expect: Expect,
+) -> solidcore::Result<FinishOutcome> {
     if b.face_list().is_empty() {
-        return Ok(Err(Error::Empty));
+        return Ok(Err((Error::Empty, b)));
     }
     if !expect.solid {
         // a Roll-over's result on an input not proved outward (`Expect::valid_as`)
         if let Some(test) = invalid_as_held(k, &mut b, expect)? {
-            return Ok(Err(Error::NotSolidBecause(test)));
+            return Ok(Err((Error::NotSolidBecause(test), b)));
         }
         return Ok(Ok((b, None)));
     }
@@ -1396,18 +1496,21 @@ pub(crate) fn finish_proved(
     let outward = if closed {
         match prove_naming(k, &mut b)? {
             Ok(outward) => outward,
-            Err(test) => return Ok(Err(Error::NotSolidBecause(test))),
+            Err(test) => return Ok(Err((Error::NotSolidBecause(test), b))),
         }
     } else {
         // the topology test failed first, so it is the one named
-        return Ok(Err(Error::NotSolidBecause(if expect.touching {
-            SolidTest::NotClosedSolids
-        } else {
-            SolidTest::NotManifold
-        })));
+        return Ok(Err((
+            Error::NotSolidBecause(if expect.touching {
+                SolidTest::NotClosedSolids
+            } else {
+                SolidTest::NotManifold
+            }),
+            b,
+        )));
     };
     if let Some(test) = invalid_as_held(k, &mut b, expect)? {
-        return Ok(Err(Error::NotSolidBecause(test)));
+        return Ok(Err((Error::NotSolidBecause(test), b)));
     }
     Ok(Ok((b, Some(outward))))
 }
@@ -1556,24 +1659,35 @@ fn invalid_as_held(
 /// The kernel's error from the solid test and the validity check.
 pub fn finish_under(
     k: &mut Kernel,
-    mut b: Brep,
+    b: Brep,
     expect: Expect,
     contract: Contract,
 ) -> solidcore::Result<Result<(Brep, Option<Outward>)>> {
+    finish_under_or_keep(k, b, expect, contract).map(|r| r.map_err(|(e, _)| e))
+}
+
+/// As [`finish_under`], returning the refused `Brep` beside its error so a caller on the
+/// refusal path can inspect it without copying on the success path.
+pub(crate) fn finish_under_or_keep(
+    k: &mut Kernel,
+    mut b: Brep,
+    expect: Expect,
+    contract: Contract,
+) -> solidcore::Result<FinishOutcome> {
     if contract == Contract::Proved {
-        return finish_proved(k, b, expect);
+        return finish_proved_or_keep(k, b, expect);
     }
     if b.face_list().is_empty() {
-        return Ok(Err(Error::Empty));
+        return Ok(Err((Error::Empty, b)));
     }
     if expect.solid
         && !is_manifold_solid(&b)?
         && !(expect.touching && brep_is_closed_touching_solids(&b)?)
     {
-        return Ok(Err(Error::NotSolid));
+        return Ok(Err((Error::NotSolid, b)));
     }
     if let Some(test) = invalid_as_held(k, &mut b, expect)? {
-        return Ok(Err(Error::NotSolidBecause(test)));
+        return Ok(Err((Error::NotSolidBecause(test), b)));
     }
     Ok(Ok((b, None)))
 }
@@ -1797,6 +1911,97 @@ mod tests {
         assert!(!body.take_from_unchanged(&stale, seen));
         assert_eq!(faces(&body), built_faces);
         assert_eq!(faces(&stale), 6);
+    }
+
+    /// An edit that is rolled back leaves the body's count of changes as it was: a result built
+    /// on a copy counted before it, on another thread, is still installed. An edit that is kept
+    /// moves the count, and such a result is refused.
+    #[test]
+    fn a_rolled_back_edit_on_another_thread_leaves_a_copy_installable() {
+        let mut k = Kernel::default();
+        let faces = |b: &Body| b.lock().face_list().len();
+        let body = Body::from_kernel(
+            primitives::create_box(&mut k, Vec3::ZERO, 10.0, 10.0, 10.0).unwrap(),
+        );
+        let before = body.edits_now();
+        let (_, seen) = body.copy_counted().unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                // the B-rep lent to the edit (open to change), which refuses: rolled back
+                let r: Result<()> = with_body("on purpose: refused", &body, |_, _| {
+                    Err(SolidError::invalid_input("test", "refused"))
+                });
+                assert!(r.is_err());
+            })
+            .join()
+            .unwrap();
+        });
+        assert_eq!(body.edits_now(), before, "rolled back: the count as it was");
+        let built = Body::from_kernel(united(&mut k));
+        let built_faces = faces(&built);
+        assert!(body.take_from_unchanged(&built, seen));
+        assert_eq!(faces(&body), built_faces);
+
+        // a kept edit on another thread: the count moves, a result on the older copy is refused
+        let (_, seen) = body.copy_counted().unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let r: Result<()> = with_body("kept", &body, |_, _| Ok(()));
+                assert!(r.is_ok());
+            })
+            .join()
+            .unwrap();
+        });
+        let stale =
+            Body::from_kernel(primitives::create_box(&mut k, Vec3::ZERO, 1.0, 1.0, 1.0).unwrap());
+        assert!(!body.take_from_unchanged(&stale, seen));
+        assert_eq!(faces(&body), built_faces);
+    }
+
+    /// Under [`expecting_unchanged`], an edit of a body another call changed since the count
+    /// expected is not kept and answers [`Error::ChangedMeanwhile`], the body as the other call
+    /// left it; on the body as expected it is kept, and once kept nothing more is expected.
+    #[test]
+    fn an_edit_expecting_an_unchanged_body_answers_changed_meanwhile_after_another_edit() {
+        let mut k = Kernel::default();
+        let body = Body::from_kernel(
+            primitives::create_box(&mut k, Vec3::ZERO, 10.0, 10.0, 10.0).unwrap(),
+        );
+        let expected = body.edits_now();
+        // another thread changes the body (a kept edit)
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let r: Result<()> = with_body("the other edit", &body, |_, _| Ok(()));
+                assert!(r.is_ok());
+            })
+            .join()
+            .unwrap();
+        });
+        let after_other = body.edits_now();
+        assert_ne!(after_other, expected);
+        let r: Result<()> = expecting_unchanged(&body, expected, || {
+            with_body("the retry", &body, |_, _| Ok(()))
+        });
+        assert_eq!(r, Err(Error::ChangedMeanwhile));
+        assert_eq!(
+            body.edits_now(),
+            after_other,
+            "not kept: the body as the other call left it"
+        );
+        // a result built on a copy is not installed either
+        let (_, seen) = body.copy_counted().unwrap();
+        let other =
+            Body::from_kernel(primitives::create_box(&mut k, Vec3::ZERO, 1.0, 1.0, 1.0).unwrap());
+        assert!(!expecting_unchanged(&body, expected, || body.take_from_unchanged(&other, seen)));
+        assert_eq!(body.lock().face_list().len(), 6);
+
+        // on the body as expected: kept, and nothing more is expected after the first kept edit
+        let now = body.edits_now();
+        let r: Result<()> = expecting_unchanged(&body, now, || {
+            with_body("first", &body, |_, _| Ok(()))?;
+            with_body("second", &body, |_, _| Ok(()))
+        });
+        assert_eq!(r, Ok(()));
     }
 
     /// The faces of `b` without their UV trims.
@@ -2295,6 +2500,208 @@ mod tests {
         );
     }
 
+    /// `b` with every UV trim curve dropped: the solves of its rays and points make them.
+    fn without_trims(mut b: Brep) -> Brep {
+        let uses: Vec<_> = b.edgeuses().ids().collect();
+        for eu in uses {
+            b.edgeuse_mut(eu).unwrap().uv_trim_curve = None;
+        }
+        b
+    }
+
+    /// The body's B-rep, its caches left out, as a copy of it holds it.
+    fn written_out(body: &Body) -> String {
+        let copy = body.lock().clone_standing_for_self().unwrap();
+        format!("{:?}", copy.snapshot().unwrap())
+    }
+
+    /// A copy of the body as it stands, with nothing kept beside it.
+    fn as_it_stands(body: &Body) -> Body {
+        Body::new(body.lock().clone_standing_for_self().unwrap())
+    }
+
+    /// Hits to the bit: each one's face, point and distance.
+    type HitBits = Vec<(usize, [u64; 3], u64)>;
+
+    /// The hits of a ray by the kernel's one-ray query, which keeps nothing from any other ray,
+    /// in the order [`Body::face_hits_by_ray`] gives them.
+    fn hits_of_one_ray(body: &Body, o: [f64; 3], d: [f64; 3]) -> HitBits {
+        use solidcore::query::brep::{face_hits, Ray};
+        let v = |a: [f64; 3]| Vec3::new(a[0], a[1], a[2]);
+        let ray = Ray::new(v(o), v(d)).unwrap();
+        let order = body.own_order();
+        let mut hits: Vec<_> = with_body("one ray", body, |k, b| face_hits(k, b, ray))
+            .unwrap()
+            .into_iter()
+            .map(|h| {
+                let face = order.faces.iter().position(|&f| f == h.face).unwrap();
+                (face, [h.point.x, h.point.y, h.point.z], h.distance)
+            })
+            .collect();
+        hits.sort_by(|p, q| p.2.total_cmp(&q.2).then(p.0.cmp(&q.0)));
+        hits.into_iter()
+            .map(|(face, point, distance)| (face, point.map(f64::to_bits), distance.to_bits()))
+            .collect()
+    }
+
+    fn hit_bits(hits: &[crate::measure::FaceHit]) -> HitBits {
+        hits.iter()
+            .map(|h| (h.face, h.point.map(f64::to_bits), h.distance.to_bits()))
+            .collect()
+    }
+
+    /// Rays and points asked of one body in turn through [`BodyQueries`] answer, to the bit, as
+    /// each does alone of a copy of the body as it stands with nothing kept, and leave the same
+    /// B-rep: on a box, a cylinder and a plate with three blind holes, and on the plate without
+    /// its UV trims, which the rays then make. A refused question between two others changes
+    /// neither. The distances and classes are the shapes' own: the plate is 60 x 20 x 8 with
+    /// holes of radius 2 at x = 6, 14 and 22 down to z = 3.
+    #[test]
+    fn queries_of_one_body_answer_as_each_alone_to_the_bit() {
+        use crate::{BodyQueries, PointClass, PointClass::*};
+        type Asked = (
+            Vec<([f64; 3], [f64; 3], Vec<f64>)>,
+            Vec<([f64; 3], PointClass)>,
+        );
+        let mut k = Kernel::default();
+        let (down, along) = ([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+        let plate_asked: Asked = (
+            vec![
+                ([6.0, 10.0, 20.0], down, vec![17.0, 20.0]),
+                ([10.0, 10.0, 20.0], down, vec![12.0, 20.0]),
+                (
+                    [-5.0, 10.0, 6.0],
+                    along,
+                    vec![5.0, 9.0, 13.0, 17.0, 21.0, 25.0, 29.0, 65.0],
+                ),
+                ([10.0, 10.0, 6.0], along, vec![2.0, 6.0, 10.0, 14.0, 50.0]),
+                ([30.0, 50.0, 20.0], down, vec![]),
+            ],
+            vec![
+                ([6.0, 10.0, 5.0], Outside),
+                ([6.0, 10.0, 1.0], Inside),
+                ([6.0, 10.0, 3.0], OnBoundary),
+                ([10.0, 10.0, 5.0], Inside),
+                ([8.0, 10.0, 5.0], OnBoundary),
+            ],
+        );
+        let plate = holed_plate(&mut k, 3);
+        let bodies: Vec<(&str, Brep, Asked)> = vec![
+            (
+                "box",
+                primitives::create_box(&mut k, Vec3::ZERO, 10.0, 10.0, 10.0).unwrap(),
+                (
+                    vec![
+                        ([3.0, 4.0, 20.0], down, vec![10.0, 20.0]),
+                        ([5.0, 5.0, 5.0], along, vec![5.0]),
+                        ([10.0, 4.0, 20.0], down, vec![10.0, 10.0, 20.0, 20.0]),
+                        ([50.0, 50.0, 20.0], down, vec![]),
+                    ],
+                    vec![
+                        ([3.0, 4.0, 5.0], Inside),
+                        ([3.0, 4.0, 10.0], OnBoundary),
+                        ([3.0, 4.0, 11.0], Outside),
+                    ],
+                ),
+            ),
+            (
+                "cylinder",
+                primitives::create_cylinder(&mut k, Vec3::ZERO, 5.0, 10.0).unwrap(),
+                (
+                    vec![
+                        ([-20.0, 3.0, 4.0], along, vec![16.0, 24.0]),
+                        ([-20.0, 0.0, 4.0], along, vec![15.0, 25.0]),
+                        ([1.0, 2.0, 20.0], down, vec![10.0, 20.0]),
+                        ([9.0, 9.0, 20.0], down, vec![]),
+                    ],
+                    vec![
+                        ([1.0, 2.0, 5.0], Inside),
+                        ([3.0, 4.0, 5.0], OnBoundary),
+                        ([4.0, 4.0, 5.0], Outside),
+                    ],
+                ),
+            ),
+            (
+                "plate",
+                plate.clone_standing_for_self().unwrap(),
+                plate_asked.clone(),
+            ),
+            ("plate without trims", without_trims(plate), plate_asked),
+        ];
+        for (name, brep, (rays, points)) in bodies {
+            let body = Body::new(brep);
+            let order = body.own_order();
+            let mut queries = BodyQueries::new(&body);
+            for pass in 0..2 {
+                for (i, (o, d, distances)) in rays.iter().enumerate() {
+                    let at = format!("{name}, pass {pass}, ray {i}");
+                    let alone = as_it_stands(&body);
+                    let hits = queries.face_hits_by_ray(&order, *o, *d).unwrap();
+                    assert_eq!(hit_bits(&hits), hits_of_one_ray(&alone, *o, *d), "{at}");
+                    assert_eq!(written_out(&body), written_out(&alone), "{at}: the body");
+                    assert_eq!(hits.len(), distances.len(), "{at}: {hits:?}");
+                    for (hit, want) in hits.iter().zip(distances) {
+                        assert!((hit.distance - want).abs() < 1e-6, "{at}: {hits:?}");
+                    }
+                    // refused, between two that are answered
+                    assert_eq!(
+                        queries.face_hits_by_ray(&order, *o, [0.0; 3]),
+                        Err(Error::Argument)
+                    );
+                    assert_eq!(
+                        queries.classify_point([f64::NAN, 0.0, 0.0]),
+                        Err(Error::Argument)
+                    );
+                    for (p, want) in points.iter().cycle().skip(i).take(2) {
+                        let class = queries.classify_point(*p);
+                        assert_eq!(class, as_it_stands(&body).classify_point(*p), "{at}, {p:?}");
+                        assert_eq!(class, Ok(*want), "{at}, {p:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A question cancelled part way leaves the body as it was, and the questions after it answer
+    /// as if it had not been asked: at doubling numbers of the kernel's checks for a cancel, on a
+    /// plate without its UV trims, which the ray makes.
+    #[test]
+    fn queries_of_one_body_go_on_as_before_after_a_cancelled_one() {
+        use crate::cancel::{within, CancelToken};
+        use crate::{BodyQueries, PointClass};
+        let mut k = Kernel::default();
+        let plate = without_trims(holed_plate(&mut k, 1));
+        let (o, d) = ([-5.0, 10.0, 6.0], [1.0, 0.0, 0.0]);
+        let p = [6.0, 10.0, 1.0];
+        let (mut rays, mut points) = (0, 0);
+        for polls in (0..=14).map(|n| 1_u64 << n) {
+            let body = Body::new(plate.clone_standing_for_self().unwrap());
+            let order = body.own_order();
+            let before = written_out(&body);
+            let mut queries = BodyQueries::new(&body);
+            let stopped = within(&CancelToken::after_polls(polls), || {
+                queries.face_hits_by_ray(&order, o, d)
+            });
+            if stopped == Err(Error::Cancelled) {
+                rays += 1;
+                assert_eq!(written_out(&body), before, "{polls} checks: the body");
+            }
+            let alone = as_it_stands(&body);
+            let hits = queries.face_hits_by_ray(&order, o, d).unwrap();
+            assert_eq!(hit_bits(&hits), hits_of_one_ray(&alone, o, d), "{polls}");
+            assert_eq!(written_out(&body), written_out(&alone), "{polls}: after");
+            let stopped = within(&CancelToken::after_polls(polls), || {
+                queries.classify_point(p)
+            });
+            points += usize::from(stopped == Err(Error::Cancelled));
+            assert_eq!(queries.classify_point(p), Ok(PointClass::Inside), "{polls}");
+        }
+        assert!(
+            rays > 0 && points > 0,
+            "{rays} rays, {points} points cancelled"
+        );
+    }
+
     /// The first face a ray meets over the B-rep cache the body keeps for its rays (shared
     /// with `fire_ray`) is the one over a cache made for the body as it stands, on a box, a
     /// sphere, the union whose rays make trims and a plate with seven blind holes: rays
@@ -2398,6 +2805,104 @@ mod tests {
                 hits >= rays.len(),
                 "{name}: {hits} hits of {} rays",
                 rays.len()
+            );
+        }
+    }
+
+    /// A non-uniform scale is no similarity, so it covers the trims of a trusted body as it
+    /// does any body's: its edges end at the tolerances the same body, not trusted, ends at.
+    /// The edges state far less than the rounding of the points moved 8e8 away, so the cover
+    /// raises them: a B-rep that only validates, which takes no cover, ends at others.
+    #[test]
+    fn a_trusted_body_keeps_its_trim_covers_under_a_non_uniform_scale() {
+        let mut k = Kernel::default();
+        let src =
+            Body::from_kernel(primitives::create_cylinder(&mut k, Vec3::ZERO, 4.0, 10.0).unwrap());
+        let (rec, _) = src.to_record().unwrap();
+        let stretch = [
+            [1.2, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 0.5, 0.0],
+            [-4.23e8, -6.05e8, 4.46e8, 1.0],
+        ];
+        let moved = |trusted: bool, validate_only: bool| -> Vec<f64> {
+            let (body, _) = Body::from_record(&rec, true).unwrap();
+            let mut guard = body.lock();
+            for e in guard.edge_list().to_vec() {
+                guard.edge_mut(e).unwrap().tolerance = 1.0e-9;
+            }
+            guard.0.trusted_record = trusted;
+            guard.set_validate_only(validate_only);
+            drop(guard);
+            body.transform(&stretch).unwrap();
+            let guard = body.lock();
+            assert_eq!(guard.trusted_record(), trusted);
+            assert_eq!(guard.validate_only(), validate_only);
+            guard
+                .edge_list()
+                .iter()
+                .map(|&e| guard.edge(e).unwrap().tolerance)
+                .collect()
+        };
+        let covered = moved(false, false);
+        assert_ne!(covered, moved(false, true), "the scale raised no edge");
+        assert_eq!(moved(true, false), covered);
+    }
+
+    #[test]
+    fn trusted_record_copy_with_order_and_transform_keep_contract() {
+        let mut k = Kernel::default();
+        let src =
+            Body::from_kernel(primitives::create_cylinder(&mut k, Vec3::ZERO, 4.0, 10.0).unwrap());
+        let (rec, _) = src.to_record().unwrap();
+        let (trusted, order) = Body::from_record(&rec, true).unwrap();
+        assert!(trusted.lock().trusted_record());
+
+        let (copied, _) = trusted.copy_with_order(&order).unwrap();
+        assert!(copied.lock().trusted_record());
+        assert!(!copied.lock().validate_only());
+
+        let edge_tols = |body: &Body| -> Vec<f64> {
+            let guard = body.lock();
+            guard
+                .edge_list()
+                .iter()
+                .map(|&e| guard.edge(e).unwrap().tolerance)
+                .collect()
+        };
+
+        // Rigid translation far from the origin keeps edge tolerances bit-for-bit and restores
+        // `validate_only` to false.
+        let before_tols = edge_tols(&copied);
+        assert!(!before_tols.is_empty());
+        assert!(before_tols.iter().all(|&t| t > 0.0));
+        let before_bits: Vec<u64> = before_tols.iter().map(|t| t.to_bits()).collect();
+        let shift = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [1.0e5, -2.0e5, 3.0e5, 1.0],
+        ];
+        copied.transform(&shift).unwrap();
+        assert!(!copied.lock().validate_only());
+        let after_bits: Vec<u64> = edge_tols(&copied).iter().map(|t| t.to_bits()).collect();
+        assert_eq!(after_bits, before_bits);
+
+        // Non-rigid uniform scale still scales tolerances by the scale factor.
+        let scale = [
+            [2.0, 0.0, 0.0, 0.0],
+            [0.0, 2.0, 0.0, 0.0],
+            [0.0, 0.0, 2.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        copied.transform(&scale).unwrap();
+        assert!(!copied.lock().validate_only());
+        let scaled_tols = edge_tols(&copied);
+        assert_eq!(scaled_tols.len(), before_tols.len());
+        for (&a, &b) in before_tols.iter().zip(&scaled_tols) {
+            assert!(
+                (a * 1.99..=a * 2.01).contains(&b),
+                "expected 2x scaled tol: {a:e} -> {b:e}"
             );
         }
     }

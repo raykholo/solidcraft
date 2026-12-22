@@ -7,7 +7,8 @@
 use cad_values::Vec3;
 use solidcore_record::brep::{Brep, Surface};
 
-use crate::Backend;
+use crate::body_values::PointClass;
+use crate::{Backend, KernelError};
 
 /// One stretch of an edge on a body's outline ([`Queries::query_outline_stretches`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -83,6 +84,24 @@ pub struct FaceHit {
     pub point: [f64; 3],
     /// The distance from the ray's origin to the point, along the ray.
     pub distance: f64,
+}
+
+/// One body asked many questions in a row, where each may depend on the last answer: where rays
+/// meet its faces and where points lie (the router's `Body::queries`). Each answer is the one the
+/// body's own call gives; a kernel keeps what a question sets up for the next. A question that
+/// fails leaves the others as they were.
+pub trait BodyQueries {
+    /// Every point where the ray from `origin` along `direction` meets a face, nearest first.
+    ///
+    /// # Errors
+    /// Those of the router's `Body::face_hits_by_ray`.
+    fn face_hits_by_ray(&mut self, origin: [f64; 3], direction: [f64; 3]) -> Result<Vec<FaceHit>, KernelError>;
+
+    /// Where `point` lies against the body.
+    ///
+    /// # Errors
+    /// Those of the router's `Body::classify_point`.
+    fn classify_point(&mut self, point: Vec3) -> Result<PointClass, KernelError>;
 }
 
 /// What a wall between two faces may be (the router's `Body::offset_walls`).
@@ -278,6 +297,17 @@ pub trait Queries: Backend {
     /// exactly, nearest first, and the first face it could not test (and may reach), if any. A
     /// meeting given is certain; the untested face could come before it.
     fn query_ray_known(&self, query: &Self::Query<'_>, o: Vec3, d: Vec3, accept: f64, reach: f64) -> (Vec<(f64, usize, Vec3)>, Option<usize>);
+    /// Partial wall-segment answer; backends without certified enclosures retain uncertainty.
+    fn query_ray_known_in_segment(
+        &self,
+        query: &Self::Query<'_>,
+        o: Vec3,
+        d: Vec3,
+        accept: f64,
+        reach: f64,
+    ) -> (Vec<(f64, usize, Vec3)>, Option<usize>) {
+        self.query_ray_known(query, o, d, accept, reach)
+    }
     /// Nearest point on the body's analytic faces strictly inside the ball about `center` of
     /// radius `radius`, and the untested non-analytic faces whose enclosing boxes may enter it.
     fn query_closest_in_ball_known(
