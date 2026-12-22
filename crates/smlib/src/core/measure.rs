@@ -8,8 +8,10 @@
 //! ([`solidcore_ops::Body`]). [`check`] fails with "not supported yet" while a test it reaches is
 //! unported in solidcore.
 
-use solidcore_ops::PointLocation;
+use std::borrow::Borrow;
+
 use solidcore_ops::check::ValidityScope;
+use solidcore_ops::{BodyQueries, PointLocation};
 
 use super::Body;
 use super::call::{ops_as, ops_on};
@@ -125,10 +127,17 @@ pub(crate) fn curve_face_gap_bound(
 /// (`solidcore_ops::measure::locate_points`), which runs on a private copy when a solve needs one:
 /// upstream's `const` method may add UV trim curves to the body.
 pub(crate) fn classify_point(body: &Body, p: [f64; 3]) -> Result<PointClass> {
+    classify_next(&mut BodyQueries::new(body), body, p)
+}
+
+/// [`classify_point`] of `queries`' body, `body`, through the classification `queries` keeps from
+/// the points before.
+pub(crate) fn classify_next<B: Borrow<Body>>(queries: &mut BodyQueries<B>, body: &Body, p: [f64; 3]) -> Result<PointClass> {
     if !finite(&p) {
         return Err(Error::Argument);
     }
-    classify_points(body, &[p])?.pop().unwrap_or(Err(Error::Status(SM_ERR)))
+    let located = ops_on("classify_points", &[("brep", body)], || queries.locate_point(p))?;
+    placed(located)
 }
 
 /// [`classify_point`] for each of `points`, through one classification of the body
@@ -140,7 +149,12 @@ pub(crate) fn classify_points(body: &Body, points: &[[f64; 3]]) -> Result<Vec<Re
         return Ok(points.iter().map(|_| Err(Error::Argument)).collect());
     }
     let located = ops_on("classify_points", &[("brep", body)], || body.locate_points(points))?;
-    Ok(located.into_iter().map(|l| point_class(l.map_err(|e| super::blend::refused("classify_point", e, None)))).collect())
+    Ok(located.into_iter().map(placed).collect())
+}
+
+/// A point's class from its location, or its own error.
+fn placed(l: solidcore_ops::Result<PointLocation>) -> Result<PointClass> {
+    point_class(l.map_err(|e| super::blend::refused("classify_point", e, None)))
 }
 
 /// [`classify_point`]'s class of a point the modelling layer placed. A region the kernel is unsure
@@ -153,9 +167,6 @@ fn point_class(l: Result<PointLocation>) -> Result<PointClass> {
         PointLocation::Inside | PointLocation::Unsure { .. } => Ok(PointClass::Inside),
     }
 }
-
-/// `SM_ERR`.
-const SM_ERR: i32 = 1001;
 
 /// `smlib_brep_is_manifold_solid`: `SmApiBrepIsManifoldSolid`.
 pub(crate) fn is_manifold_solid(body: &Body) -> Result<bool> {
@@ -183,26 +194,33 @@ pub(crate) fn solid_count(body: &Body) -> Result<usize> {
 /// owners' identities the check cannot know, fails the check with "not supported yet": the check
 /// never reports a body valid on fewer tests than the C++ kernel runs.
 pub(crate) fn check(body: &Body, level: CheckLevel) -> Result<CheckReport> {
-    check_with(body, level, false)
+    check_scoped(body, level, ValidityScope::Body)
 }
 
-/// [`check`], stopped by the token over this thread's work when `stoppable` (a body the caller
-/// consumes); a body others read too is never stopped part way (solidcore#3247).
-pub(crate) fn check_with(body: &Body, level: CheckLevel, stoppable: bool) -> Result<CheckReport> {
-    check_scoped(body, level, stoppable, ValidityScope::Body)
-}
-
-/// [`check_with`] holding the tolerance pass to `scope`: [`ValidityScope::Stitched`] for a body a
-/// stitch produced.
-pub(crate) fn check_scoped(body: &Body, level: CheckLevel, stoppable: bool, scope: ValidityScope) -> Result<CheckReport> {
+/// [`check`] holding the tolerance pass to `scope`: [`ValidityScope::Stitched`] for a body a
+/// stitch produced. A body others read too is never stopped part way (solidcore#3247); a body
+/// the caller consumes is checked by [`check_owned`].
+pub(crate) fn check_scoped(body: &Body, level: CheckLevel, scope: ValidityScope) -> Result<CheckReport> {
     let lv = match level {
         CheckLevel::Basic => solidcore_ops::check::CheckLevel::Basic,
         CheckLevel::Geometry => solidcore_ops::check::CheckLevel::Geometry,
         CheckLevel::All => solidcore_ops::check::CheckLevel::All,
     };
-    let checked = || ops_as("check", &[("brep", body)], refused, || body.check_scoped(lv, scope));
     // a body others read too is checked whatever the token says (solidcore#3247)
-    let c = if stoppable { checked()? } else { crate::stop::unstoppable(checked)? };
+    let c = crate::stop::unstoppable(|| ops_as("check", &[("brep", body)], refused, || body.check_scoped(lv, scope)))?;
+    Ok(CheckReport { failures: c.failures, text: c.text })
+}
+
+/// [`check`] of a body nobody else reads, which it takes (a body made to be checked), stopped
+/// by the token over this thread's work: checked as it stands rather than on a copy of it
+/// ([`Body::check_scoped_taken`]). The body goes with the call, so a failure dumps no input.
+pub(crate) fn check_owned(body: Body, level: CheckLevel) -> Result<CheckReport> {
+    let lv = match level {
+        CheckLevel::Basic => solidcore_ops::check::CheckLevel::Basic,
+        CheckLevel::Geometry => solidcore_ops::check::CheckLevel::Geometry,
+        CheckLevel::All => solidcore_ops::check::CheckLevel::All,
+    };
+    let c = ops_as("check", &[], refused, || body.check_scoped_taken(lv, ValidityScope::Body))?;
     Ok(CheckReport { failures: c.failures, text: c.text })
 }
 
