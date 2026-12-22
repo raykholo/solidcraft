@@ -1379,10 +1379,7 @@ fn a_cylinder_rim_with_a_law_corner_at_closure_builds() {
     // construction must have the same volume as the original, within the
     // volume integration accuracy. This is a control, not a changed input
     // to the regression below.
-    let turned = build(
-        &[0.0, 0.0, 0.25, 0.75, 1.0, 1.0],
-        &[1.5, 2.0, 1.0, 1.5],
-    );
+    let turned = build(&[0.0, 0.0, 0.25, 0.75, 1.0, 1.0], &[1.5, 2.0, 1.0, 1.5]);
     eprintln!("quarter-turned law volume: {turned}");
     let variable = build(&[0.0, 0.0, 0.5, 1.0, 1.0], &[1.0, 2.0, 1.0]);
     assert!((variable - turned).abs() < 0.01);
