@@ -5923,6 +5923,7 @@ fn command_effects_are_explicit_and_independent_of_undo() {
         "parameters.list",
         // Reading the selection changes nothing (#34835).
         "selection.get",
+        "sheet.rules",
     ] {
         assert_eq!(catalog.iter().find(|c| c.name == command).unwrap().effect, Effect::Read, "{command}");
     }
