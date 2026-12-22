@@ -293,7 +293,10 @@ fi
 cp "$BUNDLE_ICON" "$APP/Contents/Resources/$BUNDLE_NAME.icns"
 # The file types' document icons (CFBundleTypeIconFile and UTTypeIconFile in Info.plist).
 for kind in part:Part assembly:Assembly drawing:Drawing drawing-template:DrawingTemplate; do
-  cp "$ROOT/assets/icons/documents/macos/exports/${kind%%:*}.icns" "$APP/Contents/Resources/${kind#*:}.icns"
+  # SolidCat's file types carry the cat-ear cube, not SolidCraft's document icons.
+  doc_icon="$ROOT/assets/icons/documents/macos/exports/${kind%%:*}.icns"
+  [ "$BUNDLE_NAME" != SolidCat ] || doc_icon="$BUNDLE_ICON"
+  cp "$doc_icon" "$APP/Contents/Resources/${kind#*:}.icns"
 done
 # The crash symbol indexes, one per architecture, beside the stripped app (docs/crash-reports.md).
 if [ "$ARCH" = universal ]; then archs=(aarch64 x86_64); else archs=("$(arch_of "${TARGETS[0]}")"); fi
@@ -365,8 +368,16 @@ VENV="$WORK/dmg-venv"
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --quiet --disable-pip-version-check --require-hashes -r "$ROOT/packaging/macos/dmg-requirements.txt"
 rm -f "$DMG"
+# The disk image's window art and read-me name the app: SolidCat has its own.
+DMG_BACKGROUND=background.tiff
+DMG_README="$ROOT/assets/platforms/macos/README.txt"
+if [ "$BUNDLE_NAME" = SolidCat ]; then
+  DMG_BACKGROUND=background-solidcat.tiff
+  sed -e 's/Install SolidCraft/Install SolidCat/' -e 's/SolidCraft\.app/SolidCat.app/g' "$DMG_README" >"$WORK/README.txt"
+  DMG_README="$WORK/README.txt"
+fi
 "$VENV/bin/dmgbuild" -s "$DMG_ART/settings.py" \
-  -D "here=$DMG_ART" -D "app=$APP" -D "readme=$ROOT/assets/platforms/macos/README.txt" \
+  -D "here=$DMG_ART" -D "app=$APP" -D "readme=$DMG_README" -D "background=$DMG_BACKGROUND" \
   -D "icns=$BUNDLE_ICON" \
   "$BUNDLE_NAME" "$DMG"
 
@@ -393,7 +404,7 @@ if [ "$BUNDLE_NAME" = SolidCraft ]; then
 else
   test ! -e "$MNT/${BUNDLE_NAME}.app/Contents/Resources/Assets.car"
 fi
-cmp "$ROOT/assets/platforms/macos/README.txt" "$MNT/README.txt"
+cmp "$DMG_README" "$MNT/README.txt"
 for app_bin in \
   "$MNT/${BUNDLE_NAME}.app/Contents/MacOS/SolidCraft" \
   "$MNT/${BUNDLE_NAME}.app/Contents/MacOS/solidcraft-cli" \

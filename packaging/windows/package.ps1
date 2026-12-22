@@ -130,7 +130,9 @@ if ($Phase -ne 'package') {
   # The file types' document icons (solidcraft.wxs installs them in the icons folder).
   New-Item -ItemType Directory -Force -Path (Join-Path $Stage 'icons') | Out-Null
   foreach ($kind in 'part', 'assembly', 'drawing', 'drawing-template') {
-    Copy-Item (Join-Path $Root "assets/icons/documents/windows/exports/$kind.ico") (Join-Path $Stage 'icons')
+    # SolidCat's file types carry the cat-ear cube, not SolidCraft's document icons.
+    $docIcon = if ($env:SOLIDCRAFT_EDITION -eq 'solidcat') { 'assets/icons/app/solidcat/solidcat.ico' } else { "assets/icons/documents/windows/exports/$kind.ico" }
+    Copy-Item (Join-Path $Root $docIcon) (Join-Path $Stage "icons/$kind.ico")
   }
 }
 $CheckDir = $Stage
@@ -196,6 +198,7 @@ if ($Phase -eq 'stage') {
 }
 
 $Icon = if ($env:SOLIDCRAFT_ICONS) { Join-Path $env:SOLIDCRAFT_ICONS 'solidcraft.ico' } else { Join-Path $Root 'assets/icons/app/windows/exports/solidcraft.ico' }
+if ($env:SOLIDCRAFT_EDITION -eq 'solidcat') { $Icon = Join-Path $Root 'assets/icons/app/solidcat/solidcat.ico' }
 if (-not (Test-Path $Icon)) { throw "Missing package icon: $Icon" }
 
 # ---- MSI ---------------------------------------------------------------------------------------

@@ -100,16 +100,22 @@ if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
 fi
 # solidcraft:// links: a hidden entry of their own, so the visible one opens files as it always has.
 install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.workshop-links.desktop" "$STAGE/usr/share/applications/$APP_ID.workshop-links.desktop"
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
+  sed -i -e 's/^Name=SolidCraft$/Name=SolidCat/' -e 's/^Comment=Opens Workshop links in SolidCraft$/Comment=Opens Workshop links in SolidCat/' \
+    "$STAGE/usr/share/applications/$APP_ID.workshop-links.desktop"
+fi
 install -Dm644 "$ROOT/assets/platforms/linux/$APP_ID.mime.xml" "$STAGE/usr/share/mime/packages/$APP_ID.xml"
 mkdir -p "$STAGE/usr/share/metainfo"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@DATE@/$SOLIDCRAFT_BUILD_DATE/g" \
   "$ROOT/assets/platforms/linux/$APP_ID.metainfo.xml.in" >"$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
-make_icons "$BIN/solidcraft-cli" "$WORK/icons"
+# Software centers show this: SolidCat's own name, and no screenshots of SolidCraft.
 if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
-  for size in 16 24 32 48 64 128 256 512; do
-    cp "$ROOT/assets/icons/app/solidcat/solidcat-$size.png" "$WORK/icons/hicolor/${size}x${size}/apps/$APP_ID.png"
-  done
+  sed -i -e 's|<name>SolidCraft</name>|<name>SolidCat</name>|' \
+    -e 's|SolidCraft is an open-source|SolidCat is SolidCraft with a cat, an open-source|' \
+    -e 's|SolidCraft — открытая|SolidCat — это SolidCraft с котом, открытая|' \
+    -e '/<screenshots>/,/<\/screenshots>/d' "$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
 fi
+make_icons "$BIN/solidcraft-cli" "$WORK/icons"
 mkdir -p "$STAGE/usr/share/icons"
 cp -R "$WORK/icons/hicolor" "$STAGE/usr/share/icons/"
 mkdir -p "$STAGE/usr/share/doc/solidcraft"

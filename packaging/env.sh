@@ -56,15 +56,28 @@ copy_docs() {
 }
 
 # Copy canonical package exports; $1 is retained for callers' CLI argument compatibility.
+# SOLIDCRAFT_EDITION=solidcat takes SolidCat's cat-ear cube for every icon, the file types'
+# included, under the same file names: none of SolidCraft's marks go into a SolidCat package.
 make_icons() {
-  local out="$2" s
+  local out="$2" s kind png
   for s in 16 24 32 48 64 128 256 512; do
-    mkdir -p "$out/hicolor/${s}x${s}/apps"
-    cp "$ROOT/assets/icons/app/linux/exports/hicolor/${s}x${s}/apps/$APP_ID.png" "$out/hicolor/${s}x${s}/apps/$APP_ID.png" || return
-    # The file types' document icons, named in the shared-mime-info file (Part, Assembly, Drawing,
-    # Drawing Template). Their names start with the app id, so the Flatpak exports them too.
-    mkdir -p "$out/hicolor/${s}x${s}/mimetypes"
-    cp "$ROOT/assets/icons/documents/linux/exports/hicolor/${s}x${s}/mimetypes/"*.png "$out/hicolor/${s}x${s}/mimetypes/" || return
+    mkdir -p "$out/hicolor/${s}x${s}/apps" "$out/hicolor/${s}x${s}/mimetypes"
+    # The file types' document icons are named in the shared-mime-info file (Part, Assembly,
+    # Drawing, Drawing Template). Their names start with the app id, so the Flatpak exports them too.
+    if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
+      png="$ROOT/assets/icons/app/solidcat/solidcat-$s.png"
+      for kind in part assembly drawing drawing-template; do
+        cp "$png" "$out/hicolor/${s}x${s}/mimetypes/$APP_ID.$kind.png" || return
+      done
+    else
+      png="$ROOT/assets/icons/app/linux/exports/hicolor/${s}x${s}/apps/$APP_ID.png"
+      cp "$ROOT/assets/icons/documents/linux/exports/hicolor/${s}x${s}/mimetypes/"*.png "$out/hicolor/${s}x${s}/mimetypes/" || return
+    fi
+    cp "$png" "$out/hicolor/${s}x${s}/apps/$APP_ID.png" || return
   done
-  cp "$ROOT/assets/icons/app/windows/exports/solidcraft.ico" "$out/solidcraft.ico"
+  if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
+    cp "$ROOT/assets/icons/app/solidcat/solidcat.ico" "$out/solidcraft.ico"
+  else
+    cp "$ROOT/assets/icons/app/windows/exports/solidcraft.ico" "$out/solidcraft.ico"
+  fi
 }

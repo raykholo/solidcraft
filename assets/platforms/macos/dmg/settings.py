@@ -22,7 +22,7 @@ symlinks = {"Applications": "/Applications"}
 hide = ["README.txt"]
 icon = defines["icns"]  # noqa: F821
 
-background = os.path.join(here, "background.tiff")
+background = os.path.join(here, defines.get("background", "background.tiff"))  # noqa: F821
 show_status_bar = False
 show_tab_view = False
 show_toolbar = False
