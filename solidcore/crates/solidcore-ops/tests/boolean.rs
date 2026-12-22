@@ -16188,7 +16188,7 @@ fn a_sphere_cut_by_a_cylinder_touching_its_pole_passes_the_check() {
 /// Two balls of radii r and s whose centres lie d = r + s - g apart share a lens of volume
 /// pi g^2 (d^2 + 2 d (r + s) - 3 (r - s)^2) / 12 d. With the small ball inside the large, d =
 /// r - s + g, and what it has outside is that ball's cap over the crossing plane less the large
-/// one's, V(R, h) = pi h^2 (R - h / 3) with heights a = g (2 r - g) / 2 d for the small ball
+/// one's, V(R, h) = pi h^2 (R - h / 3) with heights a = g (2 r + g) / 2 d for the small ball
 /// and a - g for the large, from d^2 + 2 x d + s^2 = r^2. A ball of radius r dipping g into a
 /// block takes V(r, g) off it. A ball of radius 40 + g about the apex of a cone of base
 /// radius 30 and height 40 (half angle cos 4/5) keeps the sector 2 pi R^3 (1 - 4/5) / 3 less the
@@ -16209,7 +16209,7 @@ fn a_ball_a_hair_into_a_ball_or_a_plane_shares_a_closed_cap() {
     let (big, small) = (1000.0, 600.0);
     let d = big - small + g;
     // the crossing plane's depth under the small ball's top, and under the large one's
-    let high = g * (2.0 * big - g) / (2.0 * d);
+    let high = g * (2.0 * big + g) / (2.0 * d);
     let mut wrong = Vec::new();
     for (what, a, b, op, faces, want) in [
         (
