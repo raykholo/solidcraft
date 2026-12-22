@@ -1,0 +1,9 @@
+-p solidcraft-sketch -p solidcraft-theme -p solidcraft-ui-egui -p solidcraft-ui-kit -p solidcraft-viewport-egui
+test plugin
+test featured
+test i18n::tests
+test cat
+test prefs
+test shader
+test copy_read_audit_tests
+test apply_off_thread_tests
