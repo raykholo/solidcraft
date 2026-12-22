@@ -57,6 +57,46 @@ fn open_catbowl(app: &mut SolveApp) {
     }
 }
 
+/// The start page's lessons tile: ask to install SolidCraft Learn, or show its panel.
+#[cfg(feature = "solidcat")]
+fn open_lessons(app: &mut SolveApp) {
+    crate::plugin_menu::ensure_listed(app);
+    let Some(plugin) = app.plugin_menu.listed.iter().find(|plugin| plugin.id == "learn").cloned() else {
+        crate::plugin_install::ask_learn(app);
+        return;
+    };
+    // Turned off by the user: turning it on again is theirs to do, on the Plugins page.
+    if !crate::plugin_menu::shown(app, &plugin) {
+        crate::prefs::open_at(app, crate::prefs::PAGE_PLUGINS);
+        return;
+    }
+    app.home.lessons_panel =
+        plugin.declarations.panels.first().and_then(|panel| crate::panel_runtime::plugin_instance(&plugin.id, panel).ok()).map(|id| (id, 30));
+    if crate::documents::active_is_blank(app) {
+        // Also puts an empty design in place of the untouched sample a first visit opens.
+        crate::documents::new_design(app);
+    } else {
+        app.home.open = false;
+    }
+}
+
+/// The lesson panel may have been closed, or sit behind another tab. Its layout entry can only be
+/// opened once the workspace has drawn, so this tries for a few frames.
+#[cfg(feature = "solidcat")]
+pub(crate) fn reveal_lessons(app: &mut SolveApp, ctx: &egui::Context) {
+    let Some((panel, tries)) = app.home.lessons_panel.take() else { return };
+    crate::browser::reveal_shared_panel(app, &panel.0);
+    let in_front = app.panel_runtime().is_some_and(|runtime| {
+        let layout = runtime.layout().layout();
+        layout.instance(&panel).is_ok_and(|instance| instance.requested_open)
+            && layout.containing(&panel).is_ok_and(|section| !section.collapsed && section.active == panel)
+    });
+    if !in_front && tries > 1 {
+        app.home.lessons_panel = Some((panel, tries - 1));
+        ctx.request_repaint();
+    }
+}
+
 /// Recent designs kept.
 pub const MAX_RECENT: usize = 12;
 const THUMB: [usize; 2] = solidcraft_engine::io::THUMBNAIL_SIZE;
@@ -101,6 +141,9 @@ pub struct HomeState {
     launch_checked: bool,
     #[cfg(feature = "solidcat")]
     launch_bowl: Option<(std::sync::Arc<solidcraft_engine::doc::Document>, u64)>,
+    /// The lesson panel still to be brought to the front, and the frames left to try.
+    #[cfg(feature = "solidcat")]
+    lessons_panel: Option<(solidcraft_engine::panels::InstanceId, u8)>,
     section: Section,
     pub open: bool,
     /// Recent design paths, newest first (kept in the preferences).
@@ -886,6 +929,8 @@ enum FileAction {
     Sample(usize),
     #[cfg(feature = "solidcat")]
     CatBowl,
+    #[cfg(feature = "solidcat")]
+    Lessons,
 }
 
 /// File view replaces the workspace while keeping the open design and its history intact.
@@ -1095,7 +1140,8 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
     });
     let shortcut = if cfg!(target_os = "macos") { "⌘O" } else { "Ctrl+O" };
     let open_hint = tr!("home.open_hint", shortcut = shortcut);
-    let tiles = [
+    #[cfg_attr(not(feature = "solidcat"), allow(unused_mut))]
+    let mut tiles: Vec<_> = [
         // A Unified design: everything in one .sc, as ever, first.
         ("home:new_mm", "new", tr!(app, "home.new_mm"), start_page::Label::from(tr!(app, "home.new_unified_hint")), true, FileAction::New("mm")),
         ("home:new_inches", "new", tr!(app, "home.new_inches"), tr!(app, "home.new_unified_inches_hint").into(), false, FileAction::New("in")),
@@ -1123,6 +1169,21 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
         chosen,
     })
     .collect();
+    // First, where someone new to the app looks.
+    #[cfg(feature = "solidcat")]
+    if crate::plugin_install::offers_learn() {
+        tiles.insert(
+            0,
+            start_page::Tile {
+                id: "home:lessons".into(),
+                icon: start_page::Icon::Kit("help"),
+                title: tr!(app, "cat.lessons").into(),
+                hint: tr!(app, "cat.lessons_hint").into(),
+                primary: false,
+                chosen: FileAction::Lessons,
+            },
+        );
+    }
     let recent = app.home.recent.iter().enumerate().map(|(index, path)| recent_entry(app, index, path)).collect();
     #[cfg_attr(not(feature = "solidcat"), allow(unused_mut))]
     let mut samples: Vec<_> = solidcraft_engine::sample::samples()
@@ -1447,6 +1508,8 @@ fn dispatch(app: &mut SolveApp, ctx: &egui::Context, action: FileAction) {
         FileAction::Sample(index) => open_sample(app, index),
         #[cfg(feature = "solidcat")]
         FileAction::CatBowl => open_catbowl(app),
+        #[cfg(feature = "solidcat")]
+        FileAction::Lessons => open_lessons(app),
     }
 }
 

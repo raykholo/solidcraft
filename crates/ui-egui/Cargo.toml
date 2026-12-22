@@ -25,6 +25,9 @@ mesh-convert = ["solidcraft-engine/mesh-convert"]
 cadir = ["solidcraft-engine/cadir"]
 bench-allocs = ["bench-support"]
 bench-support = []
+# The browser app keeps installed plugins (its own `plugins` feature turns this on). Desktop
+# builds always do.
+plugins = []
 # Anonymous usage statistics (docs/privacy.md, src/usage_stats.rs). Without it none of the
 # counting, the notice, the network code or the endpoint is compiled in.
 usage-stats = ["dep:getrandom", "solidcraft-engine/usage-stats"]

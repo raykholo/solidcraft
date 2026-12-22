@@ -102,8 +102,57 @@ fn featured_visible(entry: &Featured, web: bool, network: bool) -> bool {
     if web { entry.web_url.is_some() } else { network }
 }
 
+const FEATURED: &str = include_str!(concat!(env!("OUT_DIR"), "/package-inputs/assets/featured-plugins.json"));
+
 pub(crate) fn featured(app: &mut SolveApp, ui: &mut egui::Ui) {
-    featured_list(app, ui, include_str!(concat!(env!("OUT_DIR"), "/package-inputs/assets/featured-plugins.json")));
+    featured_list(app, ui, FEATURED);
+}
+
+/// SolidCraft Learn's entry in a featured list, when this build can install it from there.
+#[cfg(feature = "solidcat")]
+fn featured_learn(text: &str, web: bool, network: bool) -> Option<Featured> {
+    parse_featured(text).ok()?.into_iter().find(|entry| {
+        featured_visible(entry, web, network)
+            && solidcraft_engine::plugin::github::Source::parse(&entry.url).is_ok_and(|source| source.repository.ends_with("/solidcraft-learn"))
+    })
+}
+
+/// Whether the start page offers lessons. A browser build without the `plugins` feature doesn't keep
+/// installed plugins, so it offers none.
+#[cfg(feature = "solidcat")]
+pub(crate) fn offers_learn() -> bool {
+    let keeps_plugins = cfg!(any(not(target_arch = "wasm32"), feature = "plugins"));
+    keeps_plugins && available() && featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()).is_some()
+}
+
+/// Ask the Plugins page's install question for SolidCraft Learn.
+#[cfg(feature = "solidcat")]
+pub(crate) fn ask_learn(app: &mut SolveApp) {
+    if crate::plugins::busy(app) || (cfg!(target_arch = "wasm32") && app.file_picker_busy()) {
+        return;
+    }
+    if let Some(entry) = featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()) {
+        choose_featured(app, &entry);
+    }
+}
+
+/// Fetch a featured plugin and ask the install question. Nothing is installed here.
+fn choose_featured(app: &mut SolveApp, entry: &Featured) {
+    #[cfg(not(target_arch = "wasm32"))]
+    review_url(app, entry.url.clone());
+    #[cfg(target_arch = "wasm32")]
+    if let Some(url) = &entry.web_url {
+        app.begin_file_task(fetch_featured(url.clone()), |app, result| match result {
+            Ok(bytes) => {
+                let path = "/plugin-download.zip";
+                match solidcraft_engine::io::vfs::write(path, &bytes) {
+                    Ok(()) => review(app, path.into()),
+                    Err(_) => app.set_status(tr!("plugin_install.web_store_failed"), true),
+                }
+            }
+            Err(error) => app.set_status(error, true),
+        });
+    }
 }
 
 fn featured_list(app: &mut SolveApp, ui: &mut egui::Ui, text: &str) {
@@ -129,21 +178,7 @@ fn featured_list(app: &mut SolveApp, ui: &mut egui::Ui, text: &str) {
             );
             crate::scenario::publish_target(&format!("prefs:plugins:featured:{index}"), response.rect);
             if response.clicked() {
-                #[cfg(not(target_arch = "wasm32"))]
-                review_url(app, entry.url.clone());
-                #[cfg(target_arch = "wasm32")]
-                if let Some(url) = &entry.web_url {
-                    app.begin_file_task(fetch_featured(url.clone()), |app, result| match result {
-                        Ok(bytes) => {
-                            let path = "/plugin-download.zip";
-                            match solidcraft_engine::io::vfs::write(path, &bytes) {
-                                Ok(()) => review(app, path.into()),
-                                Err(_) => app.set_status(tr!("plugin_install.web_store_failed"), true),
-                            }
-                        }
-                        Err(error) => app.set_status(error, true),
-                    });
-                }
+                choose_featured(app, entry);
             }
         }
     });
@@ -816,6 +851,18 @@ mod tests {
             let entries = parse_featured(&json!([entry]).to_string()).unwrap();
             assert_eq!(featured_visible(&entries[0], web, network), visible, "web={web}, network={network}, web_url={has_web_url}");
         }
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn lessons_are_offered_only_when_learn_can_be_installed() {
+        let desktop = r#"[{"name":"Gears","url":"maker/gears"}, {"name":"Learn","url":"maker/solidcraft-learn@v1"}]"#;
+        let web = r#"[{"name":"Learn","url":"maker/solidcraft-learn@v1","web_url":"plugins/learn.zip"}]"#;
+        assert_eq!(featured_learn(desktop, false, true).map(|entry| entry.name).as_deref(), Some("Learn"));
+        assert!(featured_learn(desktop, false, false).is_none(), "a file-only build");
+        assert!(featured_learn(desktop, true, false).is_none(), "no web address");
+        assert_eq!(featured_learn(web, true, false).and_then(|entry| entry.web_url).as_deref(), Some("plugins/learn.zip"));
+        assert!(featured_learn(r#"[{"name":"Gears","url":"maker/gears"}]"#, false, true).is_none());
     }
 
     #[test]

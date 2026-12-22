@@ -39,7 +39,7 @@ cadir = ["solidcraft-engine/cadir"]
 cat = ["solidcraft-ui-egui/cat"]
 solidcat = ["cat", "solidcraft-ui-egui/solidcat", "eframe/solidcat"]
 
-plugins = ["solidcraft-engine/plugins", "dep:craft-plugin-wasm"]
+plugins = ["solidcraft-engine/plugins", "solidcraft-ui-egui/plugins", "dep:craft-plugin-wasm"]
 
 [dependencies]
 solidcraft-engine = { workspace = true }
