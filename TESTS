@@ -1,0 +1,7 @@
+solidcraft-engine narrow_shoulder_round
+solidcore-ops a_corner_round_whose
+solidcore-ops a_window_chamfer_of_the_wall_s_thickness
+solidcore-ops a_tube_window_blend_that_is_not_built
+solidcore-ops tangent_rollover
+solidcore-blend nx1_end
+solidcraft-engine fillet_connected_rounds
