@@ -1,0 +1,4 @@
+solidcore-kernel query::brep::tests
+solidcore-ops queries_of_one_body
+solidcraft-kernel-solidcore queries_of_one_body
+solidcraft-engine rib_
