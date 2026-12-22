@@ -10,9 +10,26 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
 jobs:
-  window-tests:
+  app-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-browser-check
+          cache-on-failure: true
+      - name: Compile check
+        working-directory: apps/solidcraft-web
+        run: |
+          features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
+          cargo check --target wasm32-unknown-unknown --no-default-features --features "$features"
+  web-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -20,21 +37,7 @@ jobs:
         with:
           shared-key: learn-window-tests
           cache-on-failure: true
-      - name: The window's plugin and start page tests
+      - name: The web app's own tests
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          cargo test -p solidcraft-ui-egui --features solidcat --lib -- design_notifications catbowl new_design plugin_events
-  engine-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@1.99.1
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          shared-key: learn-engine-tests
-          cache-on-failure: true
-      - name: The engine's plugin install tests
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          CARGO_BUILD_JOBS=2 cargo test -p solidcraft-engine --lib -- replacing_an_installed_plugin plugin::tests
+          cargo test -p solidcraft-web -- autosave without_input setting_recorded
