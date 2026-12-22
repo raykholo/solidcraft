@@ -1309,10 +1309,17 @@ mod tests {
         let expected =
             (polygon + segment) * 12.0 - 30.0 * (1.0 - std::f64::consts::FRAC_PI_4) - sliver;
         let after = volume(&k, &mut body);
-        assert!(
-            (after - expected).abs() <= 1e-6 * expected,
-            "{after} vs {expected}"
-        );
+        let mut seen = String::new();
+        for face in p1::faces(&body, None).unwrap() {
+            let s = body.face(face).unwrap().surface.as_ref().unwrap();
+            seen += &format!("\n{face:?} kind {} domain {:?}", match s.kind() { SurfaceKind::Plane(_) => "plane", _ => "other" }, s.step_uv_domain());
+        }
+        for &e in &body.edge_list() {
+            let iv = crate::topology::edge::interval(&body, e).unwrap();
+            let c = body.edge(e).unwrap().curve.as_ref().unwrap();
+            seen += &format!("\n{e:?} {:?} {:?}", c.evaluate_point(&k, iv.min()), c.evaluate_point(&k, iv.max()));
+        }
+        panic!("{after} vs {expected}{seen}");
     }
 
     fn volume(k: &Kernel, body: &mut Brep) -> f64 {
