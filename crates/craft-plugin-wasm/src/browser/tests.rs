@@ -141,8 +141,7 @@ async fn an_expanded_command_list_may_pass_the_written_limit_but_not_the_catalog
     let mut manifest = manifest();
     let commands = &mut manifest.runtime.as_mut().unwrap().commands;
     commands.extend((0..140).map(|n| format!("app.extra{n}")));
-    let catalog: Vec<_> =
-        commands.iter().map(|name| CommandSchema { name: name.clone(), ..Host::default().command_catalog().remove(0) }).collect();
+    let catalog: Vec<_> = commands.iter().map(|name| CommandSchema { name: name.clone(), ..Host::default().command_catalog().remove(0) }).collect();
     let bytes = fixture("0.2.0");
     prepare_fixture(&manifest, &bytes).await;
     let host = Host { catalog: Some(catalog), ..Host::default() };
