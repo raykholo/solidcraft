@@ -3543,15 +3543,22 @@ fn poll_dialog(app: &mut SolveApp, id: u64) {
         open_requested_forms(app, &reply, source_guard);
         return;
     }
-    let mut done = tr!("ui.plugin_dialog_done", entry = &dialog.label);
-    if let Some(last_warn) = reply
+    let last_warn = reply
         .pointer("/result/messages")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .rfind(|m| m.get("level").and_then(Value::as_str) == Some("warn") || m.get("level").and_then(Value::as_str) == Some("error"))
-        .and_then(|m| m.get("message").and_then(Value::as_str))
-    {
+        .and_then(|m| m.get("message").and_then(Value::as_str));
+    // A command with no dialog, from a plugin with its own panel, shows what it did there. "Learn
+    // finished." read as the end of the course to someone who had just started it.
+    if dialog.quiet && last_warn.is_none() && app.session.plugin_panels().iter().any(|panel| panel.plugin == dialog.plugin.id) {
+        app.plugin_menu.dialogs.remove(at);
+        open_requested_forms(app, &reply, source_guard);
+        return;
+    }
+    let mut done = tr!("ui.plugin_dialog_done", entry = &dialog.label);
+    if let Some(last_warn) = last_warn {
         done = format!("{done} · {last_warn}");
     }
     app.plugin_menu.dialogs.remove(at);

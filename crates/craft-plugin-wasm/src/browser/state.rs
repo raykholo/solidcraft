@@ -79,8 +79,12 @@ impl<H: PluginHost> State<H> {
             failed: None,
         }
     }
+    /// The plugin is loaded and has described itself: its own time starts now. A browser prepares
+    /// a plugin's code on its first run, which alone can take longer than a short limit.
     pub(super) fn enable_authority(&mut self) {
         self.describe_only = false;
+        self.started = now();
+        self.host_ms = 0.0;
     }
     pub(super) fn set_job_limits(&mut self, deadline_ms: u64) {
         self.deadline_ms = deadline_ms;

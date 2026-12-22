@@ -138,7 +138,7 @@ pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, ch
             // These independent budgets never borrow time/fuel from the action that notified us.
             runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
             runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
-            runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
+            runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(LISTENER_DEADLINE_MS);
             runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
             runtime.permissions.files.clear();
             // run_package restricts execution groups without changing the grants view.
@@ -265,7 +265,7 @@ fn invoke_listener(session: &mut Session, package: &Package, id: &str, entry: &s
     // These independent budgets never borrow time/fuel from the action that notified us.
     runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
     runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
-    runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
+    runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(LISTENER_DEADLINE_MS);
     runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
     runtime.permissions.files.clear();
     // run_package restricts execution groups without changing the grants view.
@@ -398,6 +398,10 @@ pub fn advance_panel_timers(session: &mut Session, now_ms: u64) -> Vec<PanelTime
     due
 }
 
+/// How long a plugin may take over a change or a newly opened panel. A browser runs new code
+/// slowly until it has compiled it, so a first run gets more there; the fuel limit still applies.
+const LISTENER_DEADLINE_MS: u64 = if cfg!(target_arch = "wasm32") { 1000 } else { 100 };
+
 /// Initialise a newly opened panel. Failure is diagnostic data, never an opening failure.
 pub fn panel_shown(session: &mut Session, plugin: &str, panel: &str) {
     let result = (|| -> Result<()> {
@@ -417,7 +421,7 @@ pub fn panel_shown(session: &mut Session, plugin: &str, panel: &str) {
         };
         runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
         runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
-        runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
+        runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(LISTENER_DEADLINE_MS);
         runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
         runtime.permissions.files.clear();
         // run_package restricts execution groups without changing the grants view.
