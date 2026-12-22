@@ -1147,3 +1147,44 @@ fn a_round_ending_on_an_earlier_round_meshes_every_face_at_ultra() {
         assert!(meshed.iter().all(|&m| m), "faces left out of the mesh: {meshed:?}");
     });
 }
+
+/// A released 0.69.0 design: fix the four outline endpoints, add the two-edge R.4
+/// fillet with arc_x = -.26 (a tangent semicircle), then change arc_x to -.28.
+/// The release keeps Fillet1, failing at the now 2.25-degree junction, and saves
+/// the extrusion. The fixture is unmodified output of that release, whose cache
+/// build is 07bd6cc58c56cac64cd2ae1d4b08cfd6dab110d2.
+#[test]
+fn shallow_arc_junction_saved_by_0_69_0_keeps_its_body_until_undo() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/fixtures/fillet-shallow-arc-junction-0.69.0.sc");
+    let mut s = Session { open_stale: Some(Box::new(|_| panic!("the saved model must open"))), ..Session::default() };
+    run(&mut s, "doc.open", json!({"path": path}));
+
+    // The 1.16 x 1 rectangle ends in a circular segment of chord 1 and
+    // sagitta h=.52. R=(h²+.5²)/(2h), d=h-R, angle=pi+2 asin(d/R).
+    // Segment area = (R²*angle - R²*sin(angle))/2 = (R²*angle+d)/2.
+    // Extruding 10 mm gives 15.7292891106 mm³, without taking a measured value.
+    let h = 0.52_f64;
+    let r = (h * h + 0.25) / (2.0 * h);
+    let d = h - r;
+    let angle = PI + 2.0 * (d / r).det_asin();
+    let saved_volume = 10.0 * (1.16 + (r * r * angle + d) / 2.0);
+    assert!((volume(&mut s) - saved_volume).abs() < 1e-6, "shown as saved on open");
+    assert!(s.model.results.iter().any(|f| f.name == "Fillet1" && f.error.as_deref().is_some_and(|e| e.contains("continues tangentially"))));
+
+    let said = s.settle_recheck(true).join(" ");
+    assert!(said.contains("Block came out differently"), "{said}");
+    assert!(said.contains("as it was saved is kept") && said.contains("Undo shows the rebuilt one"), "{said}");
+    assert!((volume(&mut s) - saved_volume).abs() < 1e-6, "kept as saved after recheck");
+
+    run(&mut s, "edit.undo", json!({}));
+    assert!(s.model.results.iter().all(|f| f.error.is_none()), "{:?}", s.model.results);
+    let measured = run(&mut s, "inspect.measure", json!({"bodies": ["Block"]}));
+    assert_eq!(measured["body_count"], 1);
+    assert_eq!(measured["bodies"][0]["closed"], true);
+    let rebuilt = measured["bodies"][0]["volume_mm3"].as_f64().unwrap();
+    // As in issue9451_arc_junction_round_ends_at_a_real_corner: the bottom
+    // round removes section .4²*(1-pi/4). Its middle .36 mm alone removes
+    // >.012 mm³; over all 1.16 mm it removes <.04 mm³. The shallow upright
+    // removes <.001 mm³; allowing the end transitions bounds the loss by .06.
+    assert!((0.012..0.06).contains(&(saved_volume - rebuilt)), "{saved_volume} -> {rebuilt}");
+}
