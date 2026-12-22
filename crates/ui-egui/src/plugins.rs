@@ -1105,8 +1105,8 @@ pub(crate) fn page_in_dir(app: &mut SolveApp, ui: &mut egui::Ui, dir: Option<&Pa
             crate::scenario::publish_rect("prefs:plugins:file_only", note.rect);
         }
         ui.add_space(8.0);
-        // Suggestions lead only while nothing is installed; after that, what is installed and its
-        // errors come first. A package built into the app is not one anyone installed.
+        // Suggestions lead only while nothing is installed. Then the installed plugins come first,
+        // with their errors. A package built into the app is not one anyone installed.
         let none_installed = plugins.iter().all(|plugin| crate::builtin_plugins::owns(Path::new(&plugin.path)));
         if none_installed {
             crate::plugin_install::featured(app, ui);
