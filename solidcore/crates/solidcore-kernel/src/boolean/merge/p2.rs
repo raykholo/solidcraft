@@ -140,6 +140,10 @@ const OP_FACEUSE: &str = "boolean::merge::p2::make_faceuse";
 /// Copy a B-spline face with its pole and the parameterisation needed by its trims.
 fn copy_face_surface(k: &Kernel, b: &Brep, f: FaceId, surface: &Surface) -> Result<Surface> {
     let copy = surface.copy_and_add_analytics(k)?;
+    {
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr(), "31632 merge {:?}: source={:?} copied={:?}", f, matches!(surface.kind(), SurfaceKind::BSpline(_)), matches!(copy.kind(), SurfaceKind::BSpline(_)));
+    }
     if !matches!(surface.kind(), SurfaceKind::BSpline(_))
         || surface.procedural_definition().is_some()
         || !matches!(

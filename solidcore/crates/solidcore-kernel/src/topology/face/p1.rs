@@ -2655,6 +2655,10 @@ pub fn move_seam_notified<O: LoopObject>(
             }
 
             // replace the face surface
+            {
+                use std::io::Write as _;
+                let _ = writeln!(std::io::stderr(), "31632 seam joined spline={}", matches!(joined.kind(), SurfaceKind::BSpline(_)));
+            }
             surface = joined.clone();
             if let Some(env) = env.as_deref_mut() {
                 if has_brep(b, f)? {
