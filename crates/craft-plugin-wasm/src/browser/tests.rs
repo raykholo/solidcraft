@@ -264,8 +264,10 @@ mod learn {
     // runtime without weakening the application's normal 0.67.1 installation refusal.
     #[wasm_bindgen_test(async)]
     async fn learn_package_describes_starts_from_panel_and_checks_read_only() {
-        let manifest =
+        let mut manifest =
             craft_plugin::parse_manifest_for_version(LEARN_MANIFEST.as_bytes(), "learn", "the test host", "0.68.0").expect("Learn manifest");
+        // The app resolves command groups before a run; this test names each command itself.
+        manifest.runtime.as_mut().expect("Learn runtime").commands.retain(|name| !name.ends_with(".*"));
         let runtime = manifest.runtime.as_ref().expect("Learn runtime");
         let catalog = runtime
             .commands
@@ -295,6 +297,16 @@ mod learn {
         assert!(host.panel_visible, "Start shows the Learn panel");
         assert!(!host.data.values().is_empty(), "Start supplies lesson panel data");
         assert_eq!(host.commits, 1);
+        if let Some(shown) = &host.panel_controls {
+            // Start replaced the buttons: Next is one the package need not declare up front.
+            assert!(shown.root.to_string().contains(r#""next""#), "the lesson shows Next");
+            let next = craft_plugin::ui::UiEvent { path: "next".into(), ..event.clone() };
+            let (after, pressed) = crate::run_ui_event(host, &manifest, LEARN_COMPONENT, "next", &json!({}), &next);
+            pressed.expect("Learn Next panel event");
+            host = after;
+            assert_eq!(host.commits, 2);
+            host.commits = 1;
+        }
         let edits = host.value;
         let (host, checked) = crate::run(host, &manifest, LEARN_COMPONENT, "check", &json!({}));
         checked.expect("Learn read check");
