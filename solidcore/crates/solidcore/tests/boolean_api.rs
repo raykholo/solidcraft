@@ -3684,7 +3684,9 @@ fn parallel_planes_keep_twice_tolerance_slab() {
             for v in vertices {
                 let at = slab.vertex(v).unwrap().point;
                 if levels.iter().all(|level| (at.z - level).abs() > 1e-9) {
-                    failures.push(format!("{label}: corner {at:?} is on neither of {levels:?}"));
+                    failures.push(format!(
+                        "{label}: corner {at:?} is on neither of {levels:?}"
+                    ));
                 }
             }
         }
@@ -3710,5 +3712,8 @@ fn a_pocket_stopping_twice_the_tolerance_short_of_a_side_keeps_the_wall() {
     let want = 60.0 * 40.0 * 25.0 - 9.99998 * 10.0 * 8.0;
     let volume = volume_of(&k, &mut cut);
     // a lost wall is 0.00002 x 10 x 8 = 1.6e-3 of volume
-    assert!((volume - want).abs() < 1e-6, "volume {volume}, expected {want}");
+    assert!(
+        (volume - want).abs() < 1e-6,
+        "volume {volume}, expected {want}"
+    );
 }

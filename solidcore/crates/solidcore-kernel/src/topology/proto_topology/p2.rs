@@ -467,6 +467,28 @@ pub trait ProtoBrep<O>: ProtoGeometry<O> + ProtoTopology<O> {
         tolerance: f64,
         boundary_intersections: bool,
     ) -> Result<PointClassification<O>>;
+    /// Not upstream (#34101): `point` classified on the face or edge `topo` alone: the
+    /// face, one of its edges or vertices, or the edge or one of its ends. Read by
+    /// [`ProtoTopologyManager::edge_definition_split`] when the whole B-rep's
+    /// classification found `found`, an object `topo` is not connected to. `None` unless
+    /// `found` lies on another shell of the B-rep than `topo` (two solids touching
+    /// there), or when the point is not on `topo` within `tolerance`; the default (an
+    /// owner with no B-rep behind its handles) has no such classification.
+    ///
+    /// # Errors
+    ///
+    /// Those of the face classification; [`SolidError::InvalidInput`] for a handle
+    /// that names no face or edge.
+    fn source_point_3d_classify(
+        &mut self,
+        _k: &Kernel,
+        _topo: O,
+        _found: Option<O>,
+        _point: Point3,
+        _tolerance: f64,
+    ) -> Result<Option<PointClassification<O>>> {
+        Ok(None)
+    }
     /// `pBrep->MakeEdgeInFace(pFace, pStartVtx, pEndVtx, pCurve, pTempUV, ivl, eOrient,
     /// dTol, rpNewEdge, rpNewLoop, rpNewFace)` of `SmEdgeDefinition::Imprint` on the
     /// B-rep `brep` (`GetWhichBrep`): the owner of real B-reps runs
@@ -4511,7 +4533,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         tol *= factor;
         if factor == EXACT_TOL_FACTOR {
             // (#32094) exactly placed points at the summed tolerance are two
-            let size = v1.position().max_dimension().max(v2.position().max_dimension());
+            let size = v1
+                .position()
+                .max_dimension()
+                .max(v2.position().max_dimension());
             tol = xsect_tol_3d_of_lines(k, v1.tolerance(k), v2.tolerance(k), size);
         }
         if dist > tol {
