@@ -59,60 +59,6 @@ fn two_overlapping_boxes() {
     assert!(near(volume(&i), 1.0), "{}", volume(&i));
 }
 
-/// tangency-labs/solidcraft#31835: a torus (radii 30 and 8, and 1000 times larger and 100 times
-/// smaller) cut by, and joined with, a box whose bottom lies `gap` under the torus's top. The
-/// plane crosses the torus in two circles about its axis, and between them each surface lies
-/// within `gap` of the other along a band all round (docs/booleans.md §6): the cap over the
-/// plane was kept, and the result was not a closed solid. By Pappus the box takes
-/// 2π · R · S off the torus, S the segment of the tube's disc over the plane,
-/// r² acos(h / r) − h √(r² − h²) with h = r − gap: the cut is the torus, 2π² R r², less that, one
-/// solid of two faces (the torus's and the plane's ring), and the union is the torus and the box
-/// less that, one solid of eight (those of the box, its bottom in two pieces, and the torus's).
-#[test]
-#[allow(clippy::disallowed_methods)] // the test's closed form, not ops computing geometry
-fn shallow_band_a_box_a_hair_into_a_torus_cuts_and_joins_it() {
-    all_fixes();
-    let mut wrong = Vec::new();
-    for (scale, gap) in [
-        (1.0, 5e-6),
-        (1.0, 1.5e-5),
-        (1.0, 2e-5),
-        (1.0, 1e-4),
-        (1000.0, 1e-4),
-        (0.01, 1.5e-5),
-    ] {
-        for centre in [[0.0; 3], [100000.0, -200000.0, 50000.0]] {
-            let (major, minor) = (30.0 * scale, 8.0 * scale);
-            // the box's bottom as the coordinates hold it: its height over the centre is exact
-            let bottom = centre[2] + (minor - gap);
-            let h = bottom - centre[2];
-            let side = 92.0 * scale;
-            let segment = minor * minor * det::acos(h / minor) - h * (minor * minor - h * h).sqrt();
-            let shared = TAU * major * segment;
-            let torus = TAU * PI * major * minor * minor;
-            for (op, faces, want) in [
-                (BooleanOp::Subtract, 2, torus - shared),
-                (BooleanOp::Union, 8, torus + side * side * minor - shared),
-            ] {
-                let a = solidcore_ops::make_torus(centre, major, minor).unwrap();
-                let b = make_box(
-                    [centre[0] - 0.5 * side, centre[1] - 0.5 * side, bottom],
-                    [side, side, minor],
-                )
-                .unwrap();
-                shallow_band_judge(
-                    &format!("scale {scale}, gap {gap}, at {centre:?}, {op:?}"),
-                    boolean(round_tripped(&a), round_tripped(&b), op),
-                    (1, faces),
-                    want,
-                    &mut wrong,
-                );
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
 /// tangency-labs/solidcraft#31835: a 60 x 40 x 25 block (times `scale`) with a hole of radius 5
 /// along z and one along y whose walls run `gap` into each other. The walls cross in one small
 /// loop, and each wall's patch inside it lies within `gap` of the other (docs/booleans.md §6);

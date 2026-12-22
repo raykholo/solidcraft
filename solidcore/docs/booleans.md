@@ -1059,14 +1059,6 @@ What the port does today:
   where those are within r₂ + t the face is too, since the points of the wall that near the other
   axis form a disc. The patch must hold its point on the common perpendicular, and the other
   face its own.
-  A plane square to a torus's axis, δ under the tube's top, crosses it in two circles R ± c about
-  the axis, c = √(δ (2r − δ)) (#31835, `torus_band_witness`). The torus's cap over the plane and
-  the plane's ring in the tube each have just those two circles and at most a seam for edges and
-  hold the middle of their band, and each takes the class of the point off that middle on the
-  side away from the other. The radial sector's step grows with the faces, and on radii 30000
-  and 8000 it still read past the bands at 2e-4, so the rule holds up to a hundred intersection
-  tolerances; past twice the tolerance the middle itself is clear of the other face and is the
-  point classified.
   Such a ball (#29896, `band_witness`) whose radius R is a hair δ more than its centre's
   distance from the wall crosses the wall in two circles about the axis, and the two bands
   between them took no class in the same way; up to 2.5e-5 past touching the cut and the union

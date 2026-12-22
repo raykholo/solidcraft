@@ -98,20 +98,6 @@
 //! whose faces stay within the tolerance across a strip), which stays a contact: their overlap
 //! is under the tolerance everywhere.
 //!
-//! **A plane across a torus's axis** ([`torus_band_witness`], #31835). A plane square to the
-//! axis of a torus, at a height `h` over its centre a hair `δ = r − |h|` under the tube's radius
-//! `r`, crosses it in two circles about the axis, `R ± c` in radius for the torus's `R` and
-//! `c = √(δ (2r − δ))`. Between them the torus's cap bulges `δ` past the plane and the plane's
-//! ring runs inside the tube. The two faces are proved to be those bands from the definitions:
-//! each has just those two circles, each closed, and at most a seam from one to the other, and
-//! holds the middle of its band (the tube's crest, the plane's point under it), so it is the
-//! part between the circles and not the rest of its surface. No edge crosses a band, so all of it
-//! lies in one region, the one of the crest or of the point under it. The radial sector's step
-//! grows with the faces, so it reads past the bands beyond twice the intersection tolerance on a
-//! large torus (2e-4 on radii 30000 and 8000); the bands are read here up to the witness's step.
-//! Within twice the intersection tolerance the witness lies that step off the band, on the side
-//! away from the other; past it the band's own middle is clear of the other operand's face.
-//!
 //! **Two walls crossing at an angle** ([`crossed_strip_witness`], #31835). Two cylinders whose
 //! axes are not parallel and pass each other at `d = r₁ + r₂ − δ` cross in one small loop about
 //! their common perpendicular, and each wall's patch inside the loop lies inside the other
@@ -138,8 +124,8 @@
 //!
 //! Deviations: not upstream. Two cylinders only from outside each other (two bosses, two holes
 //! or a boss and a hole crossing by a hair, not one cylinder inside another); a cone only with a
-//! sphere centred on its axis, and a torus only with a plane square to its axis, and only bands
-//! all round (not one a plane cuts through); two planes only where every edge of the strip is a line.
+//! sphere centred on its axis, and only bands all round (not one a plane cuts through); two
+//! planes only where every edge of the strip is a line.
 
 use crate::boolean::merge::p4::points_in_face;
 use crate::curve::curve::{Curve, CurveKind};
@@ -205,9 +191,6 @@ pub(crate) fn strip_witness(
         return Ok(Some(witness));
     }
     if let Some(witness) = plane_strip_witness(k, source, f, opposite)? {
-        return Ok(Some(witness));
-    }
-    if let Some(witness) = torus_band_witness(k, source, f, opposite)? {
         return Ok(Some(witness));
     }
     let Some(own) = cylinder(source, f)? else {
@@ -550,101 +533,6 @@ fn band_witness(k: &Kernel, source: &Brep, f: FaceId, opposite: &Brep) -> Result
         return Ok(Some(
             centre + (to * middle.0 / length) * out + (to * middle.1 / length) * axis,
         ));
-    }
-    Ok(None)
-}
-
-/// Where face `f` of `source` and a face of `opposite` are the two bands between the circles a
-/// torus and a plane square to its axis cross in (the module's proof, "A plane across a torus's
-/// axis"): the point whose class `f` takes; `None` where they are not proved to be.
-///
-/// # Errors
-///
-/// Those of the queries of the faces, edges, vertices and curves, and of the classification of
-/// the bands' middles.
-fn torus_band_witness(
-    k: &Kernel,
-    source: &Brep,
-    f: FaceId,
-    opposite: &Brep,
-) -> Result<Option<Point3>> {
-    let Some(own) = source.face(f)?.surface.as_ref().map(Surface::kind) else {
-        return Ok(None);
-    };
-    if !matches!(own, SurfaceKind::Torus(_) | SurfaceKind::Plane(_)) {
-        return Ok(None);
-    }
-    let contact = contact_tol_3d(k);
-    let reach = xsect_tol_3d(k, SmallTopoType::NormalSize);
-    for g in bp1::faces(opposite, None)? {
-        let wall = opposite.face(g)?.surface.as_ref().map(Surface::kind);
-        let (torus, plane, own_is_torus) = match (own, wall) {
-            (SurfaceKind::Torus(t), Some(SurfaceKind::Plane(p))) => (t, p, true),
-            (SurfaceKind::Plane(p), Some(SurfaceKind::Torus(t))) => (t, p, false),
-            _ => continue,
-        };
-        let position = torus.base().position();
-        let (axis, centre) = (position.z_axis(), position.origin());
-        let (major, minor) = (torus.major_radius(), torus.minor_radius());
-        let normal = plane.evaluate_normal();
-        let across = normal.dot(axis);
-        let tilt = normal.cross(axis).length() / across.abs();
-        // the plane's height over the centre along the axis, and how far the tube passes it
-        let height = (plane.position().origin() - centre).dot(normal) / across;
-        let apart = minor - height.abs();
-        // (written so that a NaN is no band)
-        if !(tilt <= PARALLEL
-            && tilt * (major + minor) <= 0.25 * apart
-            && apart > 0.0
-            && apart <= WITNESS_STEP * reach
-            && apart <= 0.5 * minor
-            && minor < major)
-        {
-            continue;
-        }
-        let half = (apart * (2.0 * minor - apart)).sqrt();
-        // the face's two circles are the two the surfaces cross in, closer than half of how far
-        // the bands lie apart
-        let crossing = |found: Option<[Ring; 2]>| {
-            let [a, b] = found?;
-            let (inner, outer) = if a.radius <= b.radius { (a, b) } else { (b, a) };
-            let on = |r: &Ring, radius: f64| {
-                det::hypot(r.radius - radius, r.height - height) <= 0.5 * apart
-            };
-            (on(&inner, major - half) && on(&outer, major + half)).then_some(inner)
-        };
-        let Some(ring) = crossing(rings(k, source, f, centre, axis)?) else {
-            continue;
-        };
-        if crossing(rings(k, opposite, g, centre, axis)?).is_none() {
-            continue;
-        }
-        // the middles of the two bands, over each other on the tube's centre circle
-        let out = ring.point - centre;
-        let out = out - out.dot(axis) * axis;
-        let length = out.length();
-        if length.is_nan() || length <= 0.0 {
-            continue;
-        }
-        let foot = centre + (major / length) * out;
-        let side = if height > 0.0 { 1.0 } else { -1.0 };
-        let (crest, under) = (foot + (side * minor) * axis, foot + height * axis);
-        let (middle, other, away) = if own_is_torus {
-            (crest, under, side)
-        } else {
-            (under, crest, -side)
-        };
-        if !points_in_face(k, source, f, &[middle], contact)?
-            || !points_in_face(k, opposite, g, &[other], contact)?
-        {
-            continue;
-        }
-        let step = if apart <= 2.0 * reach {
-            (WITNESS_STEP * reach).min(0.5 * minor)
-        } else {
-            0.0
-        };
-        return Ok(Some(middle + (away * step) * axis));
     }
     Ok(None)
 }
