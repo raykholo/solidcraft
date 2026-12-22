@@ -76,6 +76,7 @@
 //! - **Recursion.** None: `MergeCoincidentSurfaces` calls `MergeCurveOnSurfaces`,
 //!   which calls `MergeCurveClasses`; none calls back.
 
+use crate::curve::contact::line_band_3d;
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::error::boolean::{BooleanFailure, BooleanStage, ClassificationStep};
 use crate::error::{Failure, Result, SolidError};
@@ -1082,8 +1083,12 @@ impl<O: ClassObject + SolutionObject + Ord> TopologyIntersector<O> {
         let d = brep
             .edge_other_vertex(other, Some(c))?
             .ok_or(dangling("edge without vertex"))?;
+        // (#32094) two line edges whose ends are the tolerance apart are two edges
+        let (curve, ivl) = edge_curve_interval(brep, primary)?;
         let close = |v, w| -> Result<bool> {
-            let tolerance = xsect_tol_3d_from_zones(k, tol_of(brep, v)?, tol_of(brep, w)?);
+            let (v_tol, w_tol) = (tol_of(brep, v)?, tol_of(brep, w)?);
+            let tolerance = xsect_tol_3d_from_zones(k, v_tol, w_tol);
+            let tolerance = line_band_3d(k, curve, ivl.min(), tolerance, v_tol, w_tol)?;
             Ok(brep.vertex_point(v)?.distance(brep.vertex_point(w)?) <= tolerance)
         };
         let compatible = |v, w| -> Result<bool> {

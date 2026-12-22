@@ -130,6 +130,7 @@ use crate::blend::fillet_section::certificate::{
 };
 use crate::blend::fillet_section::interval::Ivl;
 use crate::blend::fillet_section::station::{span, Nurbs};
+use crate::curve::contact::line_band_3d;
 use crate::curve::crv_on_surf::CrvOnSurf;
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::curve::native_affine::{exact_four_products_zero, of_line};
@@ -1281,11 +1282,11 @@ impl<O: ClassObject> CurveClassification<O> {
                 && tgt_mid.point_class() == edge
                 && tgt_mid.object() == tgt_beg.object()
             {
-                let xsect_tol_3d = xsect_tol_3d_from_zones(
-                    k,
+                let run_zones = (
                     src_zone_tol_3d_of(k, Some(mate_owner)),
                     tgt_mid.obj_zone_tol_3d(k, geometry)?,
                 );
+                let xsect_tol_3d = xsect_tol_3d_from_zones(k, run_zones.0, run_zones.1);
 
                 // get Edge, Interval, and Curve lengths
                 let Some(edge_obj) = tgt_beg
@@ -1314,7 +1315,14 @@ impl<O: ClassObject> CurveClassification<O> {
                         &tgt_ivl.interval,
                         edge_curve,
                         &edge_ivl,
-                        xsect_tol_3d,
+                        line_band_3d(
+                            k,
+                            tgt_curve_3d,
+                            tgt_ivl.interval.min(),
+                            xsect_tol_3d,
+                            run_zones.0,
+                            run_zones.1,
+                        )?,
                     )?
                 {
                     continue;

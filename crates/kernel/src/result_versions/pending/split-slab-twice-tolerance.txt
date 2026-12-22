@@ -1,0 +1,1 @@
+split: two straight edges or parallel planes exactly twice the tolerance apart are two, so a slab that thick between them is kept (#32094)

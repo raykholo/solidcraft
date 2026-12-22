@@ -82,6 +82,7 @@
 //!   and the topology zone tolerances of point classifications (through
 //!   `intersect.point_class`).
 
+use crate::curve::contact::line_band_3d;
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::curve::curve::p3::PointSolveOptions;
 use crate::error::intersect::IntersectFailure;
@@ -743,11 +744,14 @@ impl<O: ClassObject> CurveClassification<O> {
         let curve = self.curve_geometry(geometry)?;
         if curve.dim() == 3 {
             let ivl = self.at(neighbour)?;
-            Ok(xsect_tol_3d_from_zones(
-                k,
-                ivl.start.obj_zone_tol_3d(k, geometry)?,
-                ivl.end.obj_zone_tol_3d(k, geometry)?,
-            ))
+            let zone1 = ivl.start.obj_zone_tol_3d(k, geometry)?;
+            let zone2 = ivl.end.obj_zone_tol_3d(k, geometry)?;
+            let tol = xsect_tol_3d_from_zones(k, zone1, zone2);
+            if self.doing_fillets() {
+                return Ok(tol);
+            }
+            // (#32094) a straight piece at the tolerance is no point
+            line_band_3d(k, curve, ivl.interval.min(), tol, zone1, zone2)
         } else {
             // the curve being classified is in 2d
             let first = self.at(0)?;
@@ -775,15 +779,21 @@ impl<O: ClassObject> CurveClassification<O> {
         collapse: bool,
     ) -> Result<()> {
         let curve = self.curve_geometry(geometry)?;
-        let tol = xsect_tol_2d_or_3d_for_classify_pair(
+        let zone1 = ivl.start.obj_zone_tol_3d(k, geometry)?;
+        let zone2 = ivl.end.obj_zone_tol_3d(k, geometry)?;
+        let mut tol = xsect_tol_2d_or_3d_for_classify_pair(
             k,
             curve,
             self.surface1_geometry(geometry)?,
             ivl.interval.min(),
-            ivl.start.obj_zone_tol_3d(k, geometry)?,
+            zone1,
             ivl.interval.max(),
-            ivl.end.obj_zone_tol_3d(k, geometry)?,
+            zone2,
         )?;
+        if !self.doing_fillets() {
+            // (#32094) a straight piece at the tolerance is no point
+            tol = line_band_3d(k, curve, ivl.interval.min(), tol, zone1, zone2)?;
+        }
         if collapse && curve_is_degenerate(k, Some(curve), &ivl.interval, tol)? {
             // remove the interval from the SmCurveClassification (status ignored)
             ignore_status(self.collapse_interval(k, geometry, index))?;

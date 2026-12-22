@@ -165,7 +165,7 @@ use crate::geom::extent1d::Extent1d;
 use crate::geom::extent2d::Extent2d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::solution_array::{ObjectKind, SolutionObject};
-use crate::geom::tol::{xsect_tol3d, zone_tol3d, ScaledZero};
+use crate::geom::tol::{xsect_tol3d, xsect_tol_3d_of_lines, zone_tol3d, ScaledZero};
 use crate::intersect::curve_class::p3::curve_runs_along;
 use crate::intersect::curve_class::p6::MergeContext;
 use crate::intersect::curve_class::{CurveClassification, CurveInterval};
@@ -4509,6 +4509,11 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let dist = v1.position().distance(v2.position());
         let mut tol = v1.tolerance(k) + v2.tolerance(k);
         tol *= factor;
+        if factor == EXACT_TOL_FACTOR {
+            // (#32094) exactly placed points at the summed tolerance are two
+            let size = v1.position().max_dimension().max(v2.position().max_dimension());
+            tol = xsect_tol_3d_of_lines(k, v1.tolerance(k), v2.tolerance(k), size);
+        }
         if dist > tol {
             let on_face = t11.class_kind() == ClassObjectKind::Face
                 || t12.class_kind() == ClassObjectKind::Face;

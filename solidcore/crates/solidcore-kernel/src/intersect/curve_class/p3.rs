@@ -116,6 +116,7 @@
 //!   whose stub still names `curve.curve_p2`) is [`curve_is_degenerate`] here for the one
 //!   case this file needs (an explicit tolerance).
 
+use crate::curve::contact::line_band_3d;
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::error::{ignore_status, EntityRef, Result, SolidError};
 use crate::geom::certified::{next_down, next_up};
@@ -125,6 +126,7 @@ use crate::geom::global_solver::SolverOperation;
 use crate::geom::tol::{
     are_parallel, are_same, are_same_to_tol, eff_zero_param, eff_zero_sq, is_zero_to_tol,
     scaled_zero_of_curve, scaled_zero_sqrt_of, xsect_tol_3d_from_zones, ScaledZero,
+    TOLERANCE_EDGE_MARGIN,
 };
 use crate::intersect::curve_class::p1::{
     object_dimension, src_zone_tol_3d_of, xsect_tol_2d_or_3d_for_classify_pair,
@@ -426,7 +428,7 @@ pub fn curve_is_degenerate(
 /// and a NaN distance, are not two points.
 ///
 /// Not upstream (#32502): the ends must be farther apart than the reach by more than
-/// [`TWO_POINTS_MARGIN`] of it. Ends exactly the reach apart are one point, since either may
+/// [`TOLERANCE_EDGE_MARGIN`] of it. Ends exactly the reach apart are one point, since either may
 /// lie where the other is, and the two lengths are then often one length read twice. Where
 /// a block's top corner lies g inside two walls of a box, the line where its top plane
 /// crosses one wall has an end piece g long, from the wall's corner edge to the foot of the
@@ -460,12 +462,8 @@ pub(crate) fn interval_ends_are_two_points<O: ClassObject>(
     }
     let start = curve.evaluate_point(k, this.interval.min())?;
     let end = curve.evaluate_point(k, this.interval.max())?;
-    Ok(start.distance(end) > reach * (1.0 + TWO_POINTS_MARGIN))
+    Ok(start.distance(end) > reach * (1.0 + TOLERANCE_EDGE_MARGIN))
 }
-
-/// How far past their reach two ends of a short piece must lie, as a fraction of the reach,
-/// to be two points ([`interval_ends_are_two_points`]): ends at the reach are one point.
-const TWO_POINTS_MARGIN: f64 = 1.0e-3;
 
 // ---- helpers ------------------------------------------------------------------------------
 
@@ -620,6 +618,43 @@ fn pair_tol<O: ClassObject>(
         obj1_param,
         obj1_zone_tol_3d,
         obj2_param,
+        obj2_zone_tol_3d,
+    )
+}
+
+/// [`pair_tol`] as the sites that merge two points of a classified curve read it: along a 3D
+/// line, exact to rounding, the open band (#32094, [`line_band_3d`]), so two points at the
+/// intersection tolerance are the two that the proto vertices hold them for.
+#[allow(clippy::too_many_arguments)] // pair_tol's
+fn pair_band<O: ClassObject>(
+    k: &Kernel,
+    geometry: &impl ClassGeometry<O>,
+    cc: &CurveClassification<O>,
+    op: &'static str,
+    obj1_param: f64,
+    obj1_zone_tol_3d: f64,
+    obj2_param: f64,
+    obj2_zone_tol_3d: f64,
+) -> Result<f64> {
+    let tol = pair_tol(
+        k,
+        geometry,
+        cc,
+        op,
+        obj1_param,
+        obj1_zone_tol_3d,
+        obj2_param,
+        obj2_zone_tol_3d,
+    )?;
+    if cc.doing_fillets() {
+        return Ok(tol);
+    }
+    line_band_3d(
+        k,
+        cc_curve(cc, geometry, op)?,
+        obj2_param,
+        tol,
+        obj1_zone_tol_3d,
         obj2_zone_tol_3d,
     )
 }
@@ -953,7 +988,7 @@ impl<O: ClassObject> CurveClassification<O> {
             let classify_pt = curve.evaluate_point(k, param)?;
 
             // Start/End tolerances - 2d or 3d as needed
-            let start_tol = pair_tol(
+            let start_tol = pair_band(
                 k,
                 geometry,
                 self,
@@ -963,7 +998,7 @@ impl<O: ClassObject> CurveClassification<O> {
                 ivl.min(),
                 test.start.obj_zone_tol_3d(k, geometry)?,
             )?;
-            let end_tol = pair_tol(
+            let end_tol = pair_band(
                 k,
                 geometry,
                 self,
@@ -1098,7 +1133,7 @@ impl<O: ClassObject> CurveClassification<O> {
         };
         // any failure to measure keeps upstream's snap, which needed none of these
         let measured = || -> Result<bool> {
-            let tol = pair_tol(
+            let tol = pair_band(
                 k,
                 geometry,
                 self,
@@ -1401,7 +1436,7 @@ impl<O: ClassObject> CurveClassification<O> {
             };
 
             // XSectTol3d(IvlEnd_Obj, ThisPointClass_Obj) mapped to working space
-            let xsect_tol_2d_or_3d = pair_tol(
+            let xsect_tol_2d_or_3d = pair_band(
                 k,
                 geometry,
                 self,
@@ -1675,7 +1710,7 @@ impl<O: ClassObject> CurveClassification<O> {
             }
 
             // XSectTol3d(IvlEnd_Obj, ThisPointClass_Obj) mapped to working space
-            let xsect_tol_2d_or_3d = pair_tol(
+            let xsect_tol_2d_or_3d = pair_band(
                 k,
                 geometry,
                 self,
@@ -2259,8 +2294,18 @@ pub fn change_edge_point_class_to_near_vertex<O: ClassObject>(
         let reach = cc.source_reach_at_point(k, geometry, source, vpt)?;
         Ok(reach.contact_tolerance(crate::geom::tol::xsect_tol3d(k, src_zone_tol_3d), summed))
     };
-    let xsect_tol_3d1 = vertex_tol(edge_vertex1, p1, dist1, summed1)?;
-    let xsect_tol_3d2 = vertex_tol(edge_vertex2, p2, dist2, summed2)?;
+    // a point of a line edge at the tolerance from its end is not on that end (#32094)
+    let end_band = |tol: f64, vertex: O| -> Result<f64> {
+        let target = edge_curve(geometry, edge)?.filter(|_| !cc.doing_fillets());
+        let Some(target) = target else {
+            return Ok(tol);
+        };
+        let t = edge_interval(geometry, edge)?.min();
+        let zone = object_zone_tol_3d(k, geometry, Some(vertex))?;
+        line_band_3d(k, target, t, tol, src_zone_tol_3d, zone)
+    };
+    let xsect_tol_3d1 = end_band(vertex_tol(edge_vertex1, p1, dist1, summed1)?, edge_vertex1)?;
+    let xsect_tol_3d2 = end_band(vertex_tol(edge_vertex2, p2, dist2, summed2)?, edge_vertex2)?;
 
     let accepts_native_vertex = |vertex| -> Result<bool> {
         if !cc.native_material_contacts() {
@@ -2698,7 +2743,15 @@ impl<O: ClassObject> CurveClassification<O> {
                 && matches!(target.kind(), CurveKind::Line(_));
             let on_edge = if straight {
                 let edge_ivl = edge_interval(geometry, edge)?;
-                straight_run_on_line(k, curve, &ivl.interval, target, &edge_ivl, xsect_tol_3d)?
+                let band = line_band_3d(
+                    k,
+                    curve,
+                    ivl.interval.min(),
+                    xsect_tol_3d,
+                    src_zone_tol_3d_of(k, Some(&*self)),
+                    object_zone_tol_3d(k, geometry, Some(edge))?,
+                )?;
+                straight_run_on_line(k, curve, &ivl.interval, target, &edge_ivl, band)?
             } else if between_distinct_vertices {
                 // Both ends already match this boundary edge's two distinct vertices, so
                 // prove directly against the edge's full interval even when the edge is

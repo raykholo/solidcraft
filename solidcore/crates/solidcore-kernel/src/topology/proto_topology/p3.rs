@@ -147,6 +147,7 @@
 //!   topology, offset and fillet intersector units, four calls replace a group, one
 //!   each.
 
+use crate::curve::contact::line_band_3d;
 use crate::curve::curve::p2::Curve;
 use crate::curve::curve::p6::is_measurable_box;
 use crate::curve::curve::p8::CurveIntersectOptions;
@@ -511,11 +512,15 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         if pc1.point_class() == PointClassType::Vertex
             && pc2.point_class() == PointClassType::Vertex
         {
-            let tol = xsect_tol_3d_from_zones(
-                k,
+            let (zone1, zone2) = (
                 pc1.obj_zone_tol_3d(k, geometry)?,
                 pc2.obj_zone_tol_3d(k, geometry)?,
             );
+            let mut tol = xsect_tol_3d_from_zones(k, zone1, zone2);
+            // (#32094) on a line, vertices at the tolerance from each other are two
+            if let Some((curve, t)) = crossing.and_then(|(c, t)| Some((geometry.curve(c)?, t))) {
+                tol = line_band_3d(k, curve, t, tol, zone1, zone2)?;
+            }
             // (a vertex's point needs no parameters: copies marked as set read it even
             // when a caller unset them)
             let vertex_point = |pc: &PointClassification<O>| {

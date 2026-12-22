@@ -66,7 +66,7 @@ use super::p6::{
 use super::{
     make_consistent_classifications, src_zone_tol_3d_of, CurveClassification, CurveInterval,
 };
-use crate::curve::contact::NativeSupport;
+use crate::curve::contact::{line_band_3d, NativeSupport};
 use crate::curve::crv_on_surf::CrvOnSurf;
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::error::intersect::IntersectFailure;
@@ -1092,6 +1092,14 @@ impl<O: ClassObject> CurveClassification<O> {
                     Some(c) => c,
                     None => self.curve_geometry(geometry)?,
                 };
+                // not upstream (#32094): a line at the tolerance from a vertex passes it by
+                if ordinary_contact {
+                    let t = solution.start.param(0)?;
+                    let band = line_band_3d(k, curve, t, tolerance, source_zone, vertex_zone)?;
+                    if band < tolerance && solution.start.solution_value >= band {
+                        continue;
+                    }
+                }
                 // not upstream: the curve reaches a pole across itself by its reach, along
                 // itself by its own tolerance (docs/booleans.md, "Seams and poles")
                 if regional
@@ -1757,7 +1765,17 @@ fn insert_solutions_in<O: ClassObject>(
         ));
     }
     for sol in solutions {
-        collapse_short_range(k, access.geometry(), sol, tol)?;
+        // (#32094) a straight range at the tolerance is a range, not a point
+        let short = {
+            let source = classification.curve_geometry(access.geometry())?;
+            let start = classification.interval().min();
+            if classification.doing_fillets() {
+                tol
+            } else {
+                line_band_3d(k, source, start, tol, source_zone, target_zone)?
+            }
+        };
+        collapse_short_range(k, access.geometry(), sol, short)?;
         if sol.solution_type == SolutionType::SingleValue {
             // Not upstream (#26813): a tangent touch that reaches an end of the classified
             // interval is that end's
@@ -2015,6 +2033,21 @@ fn edge_end_vertex_snap<O: ClassObject>(
         && (param - edge_dom.min()).abs() < (param - edge_dom.max()).abs();
     let near_end = (param - edge_dom.max()).abs() < param_xsect_tol
         && (param - edge_dom.max()).abs() < (param - edge_dom.min()).abs();
+
+    // Not upstream (#32094): on a line edge, a point at the tolerance from an end is a point
+    // of the edge, not that end.
+    let (mut near_start, mut near_end) = (near_start, near_end);
+    if (near_start || near_end) && !classification.doing_fillets() {
+        let band = line_band_3d(k, edge_curve, param, xsect_tol, source_zone, edge_zone)?;
+        if band < xsect_tol {
+            let at = edge_curve.evaluate_point(k, param)?;
+            let clear = |end: f64| -> Result<bool> {
+                Ok(edge_curve.evaluate_point(k, end)?.distance(at) >= band)
+            };
+            near_start = near_start && !clear(edge_dom.min())?;
+            near_end = near_end && !clear(edge_dom.max())?;
+        }
+    }
 
     // if Param is near EdgeIvlStart (then EdgeIvlEnd) avoiding probs with closed curves
     for (near, at_end) in [(near_start, false), (near_end, true)] {

@@ -61,6 +61,7 @@ use super::{
     curve_is_degenerate, fix_problems_by_squeezing, squeeze_out_smallest_interval,
     CurveClassification, CurveInterval, IntervalPosition,
 };
+use crate::curve::contact::line_band_3d;
 use crate::curve::crv_on_surf::CrvOnSurf;
 use crate::curve::curve::p2::{Curve, CurveKind};
 use crate::error::boolean::BooleanFailure;
@@ -2344,15 +2345,21 @@ fn interval_degenerate<O: ClassObject>(
                 .ok_or_else(|| SolidError::invalid_input(OP, "surface handle does not resolve"))
         })
         .transpose()?;
-    let tol = super::xsect_tol_2d_or_3d_for_classify_pair(
+    let zone1 = ivl.start.obj_zone_tol_3d(k, geometry)?;
+    let zone2 = ivl.end.obj_zone_tol_3d(k, geometry)?;
+    let mut tol = super::xsect_tol_2d_or_3d_for_classify_pair(
         k,
         curve,
         surface,
         ivl.min(),
-        ivl.start.obj_zone_tol_3d(k, geometry)?,
+        zone1,
         ivl.max(),
-        ivl.end.obj_zone_tol_3d(k, geometry)?,
+        zone2,
     )?;
+    if !cc.doing_fillets() {
+        // (#32094) a straight piece at the tolerance is no point
+        tol = line_band_3d(k, curve, ivl.min(), tol, zone1, zone2)?;
+    }
     curve_is_degenerate(k, Some(curve), &ivl.interval, tol)
 }
 

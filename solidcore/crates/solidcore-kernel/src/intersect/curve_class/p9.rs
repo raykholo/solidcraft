@@ -37,7 +37,7 @@
 use super::p1::{cull_or_refine_cci_in_3d, in_reach_region, src_zone_tol_3d_of, SourceReach};
 use super::p5::{insert_solutions, insert_solutions_mut, ClassGeometryMut};
 use super::CurveClassification;
-use crate::curve::contact::NativeSupport;
+use crate::curve::contact::{line_band_3d, line_pieces_apart, NativeSupport};
 use crate::curve::crv_on_surf::CrvOnSurf;
 use crate::curve::curve::p5::make_curve_cache;
 use crate::curve::curve::p6::DroppedPoint;
@@ -947,6 +947,23 @@ impl<O: ClassObject> CurveClassification<O> {
         }
         // Certified native supports can separate ordinary material contacts.
         let ordinary = !options.has_big_gaps && !self.doing_fillets();
+        // Not upstream (#32094): two straight pieces at the intersection tolerance from each
+        // other do not meet. The solver compares the computed distance with the tolerance
+        // sharply, so the rounding of a gap built as that tolerance decided it.
+        if ordinary && edge.seam.is_none() {
+            let start = self.interval().min();
+            let band = line_band_3d(k, working, start, tolerance, edge_zone, source_zone)?;
+            if band < tolerance
+                && line_pieces_apart(
+                    k,
+                    (working, &self.interval()),
+                    (target, &edge.interval),
+                    band,
+                )?
+            {
+                return Ok((Vec::new(), tolerance));
+            }
+        }
         let native_pair = matches!(
             (working.kind(), target.kind()),
             (

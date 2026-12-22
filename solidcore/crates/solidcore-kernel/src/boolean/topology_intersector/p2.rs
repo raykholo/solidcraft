@@ -145,7 +145,7 @@ use crate::error::{Failure, Result, SolidError};
 use crate::geom::extent3d::Extent3d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::solution_array::{SolutionObject, SolutionType};
-use crate::geom::tol::xsect_tol_3d_from_zones;
+use crate::geom::tol::{xsect_tol_3d_from_zones, xsect_tol_3d_of_lines};
 use crate::intersect::curve_class::p1::CurveClassification;
 use crate::intersect::curve_class::p2::ResetOptions;
 use crate::intersect::point_class::{
@@ -3497,7 +3497,8 @@ fn split_edges_at_vertices<O: ClassObject + SolutionObject + Ord>(
             let Some((subs, zone)) = pieces.get(ii) else {
                 continue;
             };
-            let tol = xsect_tol_3d_from_zones(k, v_zone, *zone);
+            // (#32094) the open band, as the curve classifier reads a vertex and a line
+            let tol = xsect_tol_3d_of_lines(k, v_zone, *zone, point.max_dimension());
             for &e in subs {
                 let Some((curve, ivl)) = line_edge(&*brep, e) else {
                     continue;
@@ -3622,7 +3623,10 @@ fn coincident_line_edges<O: ClassObject + SolutionObject + Ord>(
                 continue;
             };
             let tol = xsect_tol_3d_from_zones(k, zone, their_zone);
-            let within = |p: Point3, q: Point3| rounded(p, q) < tol;
+            // (#32094) the open band, as the curve classifier reads two lines
+            let size = a0.max_dimension().max(a1.max_dimension());
+            let band = xsect_tol_3d_of_lines(k, zone, their_zone, size);
+            let within = |p: Point3, q: Point3| rounded(p, q) < band;
             if !(rounded(a0, a1) > 2.0 * tol && rounded(b0, b1) > 2.0 * tol) {
                 continue;
             }

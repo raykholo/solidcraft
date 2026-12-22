@@ -3665,17 +3665,50 @@ fn parallel_planes_keep_twice_tolerance_slab() {
             if !check.is_valid() {
                 failures.push(format!("{label}: {:?}", check.lines()));
             }
-            // Diagnostics distinguish a selection that discarded the slab from
-            // an imprint that joined its two boundary levels or grew its corners.
+            // The part is a box: eight corners. A lower part whose top joined the slab's is
+            // 1e-6 off by volume at most, so the corners' heights are checked as well: each
+            // on one of the two planes, to the rounding of coordinates of 5e4 (7.3e-12).
             let vertices = solidcore::topology::brep::p1::vertices(&slab, None).unwrap();
+            if vertices.len() != 8 {
+                failures.push(format!("{label}: {} corners, expected 8", vertices.len()));
+            }
+            if construction == "turned assembly" {
+                continue;
+            }
+            let split = z + c - 0.00002;
+            let levels = if construction == "lower" {
+                [z, split]
+            } else {
+                [split, z + c]
+            };
             for v in vertices {
-                let vertex = slab.vertex(v).unwrap();
-                eprintln!(
-                    "{label}: vertex {:?}, tolerance {}",
-                    vertex.point, vertex.tolerance
-                );
+                let at = slab.vertex(v).unwrap().point;
+                if levels.iter().all(|level| (at.z - level).abs() > 1e-9) {
+                    failures.push(format!("{label}: corner {at:?} is on neither of {levels:?}"));
+                }
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// #32094: a pocket whose end face stops 0.00002 short of a side face leaves a wall that thick,
+/// twice the tolerance, on the block. The pocket is open at the top only, so the block loses the
+/// pocket's own volume, 9.99998 x 10 x 8.
+#[test]
+fn a_pocket_stopping_twice_the_tolerance_short_of_a_side_keeps_the_wall() {
+    let mut k = Kernel {
+        fixes: solidcraft_fixes::solidcraft_fixes(),
+        ..Kernel::default()
+    };
+    let block = api::create_box(&mut k, Point3::new(0.0, 0.0, 0.0), 60.0, 40.0, 25.0).unwrap();
+    let corner = Point3::new(50.0, 15.0, 17.0);
+    let tool = api::create_box(&mut k, corner, 9.99998, 10.0, 8.0).unwrap();
+    let mut cut = boolean_difference(&mut k, block, tool).unwrap();
+    let check = check_brep(&mut k, &mut cut, CheckLevel::Level2).unwrap();
+    assert!(check.is_valid(), "Level2 {:?}", check.lines());
+    let want = 60.0 * 40.0 * 25.0 - 9.99998 * 10.0 * 8.0;
+    let volume = volume_of(&k, &mut cut);
+    // a lost wall is 0.00002 x 10 x 8 = 1.6e-3 of volume
+    assert!((volume - want).abs() < 1e-6, "volume {volume}, expected {want}");
 }

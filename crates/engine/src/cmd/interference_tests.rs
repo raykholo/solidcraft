@@ -2213,3 +2213,19 @@ fn issue_32155_linked_tori_interference_and_clearance_are_zero_and_checked() {
     assert!(pair.contains(&"A") && pair.contains(&"B"), "expected pair (A, B): {clear}");
     assert!(near[0]["distance_mm"].as_f64().is_some_and(|d| d.abs() <= 1e-6), "expected touching distance 0: {clear}");
 }
+
+/// #32094: two turned and moved blocks that overlap by a slab 0.00002 thick (twice the tolerance)
+/// interfere by 60 x 40 x 0.00002 = 0.048, with nothing left unchecked.
+#[test]
+fn turned_blocks_overlapping_by_twice_the_tolerance_interfere() {
+    let mut s = Session::default();
+    for (name, z) in [("A", 0.0), ("B", 24.99998)] {
+        run(&mut s, "solid.box", json!({"length": 60, "width": 40, "height": 25, "corner": [0, 0, z], "operation": "new", "name": name, "body_name": name}));
+    }
+    run(&mut s, "solid.move", json!({"bodies": ["A", "B"], "matrix": [[0.6, -0.224, 0.768, 100_000.0], [0.8, 0.168, -0.576, -200_000.0], [0.0, 0.96, 0.28, 50_000.0]]}));
+    let found = run(&mut s, "inspect.interference", json!({}));
+    assert_eq!(found["unchecked"].as_array().map(Vec::len), Some(0), "{found}");
+    assert_eq!(found["interferences"].as_array().map(Vec::len), Some(1), "{found}");
+    let volume = found["interferences"][0]["volume_mm3"].as_f64().unwrap_or(f64::NAN);
+    assert!((volume - 0.048).abs() < 0.048 * 1e-5, "{found}");
+}

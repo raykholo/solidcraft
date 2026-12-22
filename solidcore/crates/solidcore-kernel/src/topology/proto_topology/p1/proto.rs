@@ -12,7 +12,7 @@ use crate::geom::attribute::ObjectKey;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
 use crate::geom::solution_array::{ObjectKind, SolutionObject};
-use crate::geom::tol::{within_coincidence_tol, xsect_tol3d, zone_tol3d};
+use crate::geom::tol::{within_coincidence_tol, xsect_tol3d, xsect_tol_3d_of_lines, zone_tol3d};
 use crate::intersect::curve_class::{src_zone_tol_3d_of, CurveClassification, CurveInterval};
 use crate::intersect::point_class::{
     object_zone_tol_3d, ClassGeometry, ClassObject, ClassObjectKind, PointClassType,
@@ -4865,8 +4865,10 @@ impl<O: ClassObject> ProtoTopologyManager<O> {
         let same = if factor == EXACT_TOL_FACTOR {
             // Not upstream (#15718): at the exact radius both definitions are lines
             // (`edge_combine_factor`), and the decision is a certificate over both whole
-            // pieces, not upstream's one midpoint.
-            exact_lines_coincide(k, geometry, d1, d2, tol)?
+            // pieces, not upstream's one midpoint. (#32094) Lines at the summed tolerance are
+            // two; the certificate counts the rounding of the coordinates itself.
+            let band = xsect_tol_3d_of_lines(k, d1.tolerance(k), d2.tolerance(k), 0.0);
+            exact_lines_coincide(k, geometry, d1, d2, band)?
         } else {
             are_same_curve(
                 k,

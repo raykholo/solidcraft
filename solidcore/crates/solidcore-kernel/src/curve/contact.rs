@@ -5,6 +5,7 @@
 //! | Rust | Upstream |
 //! |------|----------|
 //! | [`NativeSupport`] | none |
+//! | [`line_band_3d`], [`line_pieces_apart`] | none |
 //!
 //! Positive-weight B-splines lie in their Euclidean control hulls. A direction only
 //! chooses a witness: outward-rounded projections must separate the entire hulls.
@@ -13,10 +14,11 @@
 use crate::blend::fillet_section::interval::Ivl;
 use crate::curve::curve::{Curve, CurveKind};
 use crate::curve::ellipse::{Ellipse, RadialSupport};
+use crate::error::Result;
 use crate::geom::axis2_placement::axes_are_orthonormal;
 use crate::geom::extent1d::Extent1d;
 use crate::geom::interval_vector::{cross, dot, norm, unit};
-use crate::geom::tol::coincidence_reach_3d;
+use crate::geom::tol::{coincidence_reach_3d, xsect_tol_3d_from_zones, xsect_tol_3d_of_lines};
 use crate::kernel::Kernel;
 use crate::math::{Point3, Vec3};
 use crate::surface::implicit::AnalyticSupport;
@@ -338,9 +340,104 @@ fn xyz(point: Point3) -> [Ivl; 3] {
     [Ivl::from(point.x), Ivl::from(point.y), Ivl::from(point.z)]
 }
 
+/// The intersection tolerance `band` of two objects with zone tolerances `zone1` and `zone2`
+/// as a site reads it for `curve` at parameter `t`: for a 3D line the open band
+/// ([`xsect_tol_3d_of_lines`], #32094), else `band` unchanged, as is a band narrower than that
+/// or wider than the two tolerances' sum (a repair's allowance).
+///
+/// # Errors
+///
+/// Those of the line's evaluation.
+pub(crate) fn line_band_3d(
+    k: &Kernel,
+    curve: &Curve,
+    t: f64,
+    band: f64,
+    zone1: f64,
+    zone2: f64,
+) -> Result<f64> {
+    if curve.dim() != 3 || !matches!(curve.kind(), CurveKind::Line(_)) {
+        return Ok(band);
+    }
+    if band > xsect_tol_3d_from_zones(k, zone1, zone2) {
+        return Ok(band);
+    }
+    let size = curve.evaluate_point(k, t)?.max_dimension();
+    let open = xsect_tol_3d_of_lines(k, zone1, zone2, size);
+    Ok(if open < band { open } else { band })
+}
+
+/// Whether two pieces of 3D lines are proved at least `gap` apart, by the projections of their
+/// ends onto one direction: a piece lies in the hull of its two ends, so the distance between
+/// the two is at least that between their projections. The directions tried are the offset of the second
+/// piece square to the first line, which separates parallel pieces by their whole distance, and
+/// the common normal of the two lines. `gap` carries the allowance for rounding
+/// ([`xsect_tol_3d_of_lines`]). `false`, no proof, for any other curve and for a degenerate
+/// direction.
+///
+/// # Errors
+///
+/// Those of the lines' evaluations.
+pub(crate) fn line_pieces_apart(
+    k: &Kernel,
+    (first, first_ivl): (&Curve, &Extent1d),
+    (second, second_ivl): (&Curve, &Extent1d),
+    gap: f64,
+) -> Result<bool> {
+    let line = |c: &Curve| c.dim() == 3 && matches!(c.kind(), CurveKind::Line(_));
+    if !line(first) || !line(second) {
+        return Ok(false);
+    }
+    let a0 = first.evaluate_point(k, first_ivl.min())?;
+    let a1 = first.evaluate_point(k, first_ivl.max())? - a0;
+    let b0 = second.evaluate_point(k, second_ivl.min())? - a0;
+    let b1 = second.evaluate_point(k, second_ivl.max())? - a0;
+    let Ok(along) = a1.unitize() else {
+        return Ok(false);
+    };
+    for direction in [b0 - along * b0.dot(along), a1.cross(b1 - b0)] {
+        let Ok(n) = direction.unitize() else {
+            continue;
+        };
+        let (a, b) = ([0.0, a1.dot(n)], [b0.dot(n), b1.dot(n)]);
+        let low = |[p, q]: [f64; 2]| p.min(q);
+        let high = |[p, q]: [f64; 2]| p.max(q);
+        if low(b) - high(a) >= gap || low(a) - high(b) >= gap {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_pieces_are_apart_by_their_distance_and_not_past_it() {
+        use crate::curve::line::Line;
+        let k = Kernel::default();
+        let piece = |p: Point3, q: Point3| Curve::from(Line::from_points(p, q, 3));
+        let apart = |a: &Curve, b: &Curve, gap: f64| {
+            line_pieces_apart(
+                &k,
+                (a, &a.natural_interval()),
+                (b, &b.natural_interval()),
+                gap,
+            )
+            .unwrap()
+        };
+        let base = piece(Vec3::new(0.0, 0.0, 1.0), Vec3::new(4.0, 0.0, 1.0));
+        // parallel, square to it past its end, and crossing it
+        let beside = piece(Vec3::new(-1.0, 0.0, 1.5), Vec3::new(5.0, 0.0, 1.5));
+        let over = piece(Vec3::new(4.0, 0.0, 1.5), Vec3::new(4.0, 3.0, 1.5));
+        let through = piece(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 2.0));
+        for other in [&beside, &over] {
+            assert!(apart(&base, other, 0.5) && apart(other, &base, 0.5));
+            assert!(!apart(&base, other, 0.5001) && !apart(other, &base, 0.5001));
+        }
+        assert!(!apart(&base, &through, 1e-9) && !apart(&through, &base, 1e-9));
+    }
 
     /// The projection test as it read before the hull stopped early: both whole
     /// projections, then the gap.

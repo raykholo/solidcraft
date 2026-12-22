@@ -53,7 +53,9 @@ use crate::geom::certified::{above, gamma};
 use crate::geom::extent1d::Extent1d;
 use crate::geom::extent3d::Extent3d;
 use crate::geom::global_solver::{SolutionRequested, SolverOperation};
-use crate::geom::tol::{coincidence_tol_3d, xsect_tol_3d_from_zones, zone_tol3d};
+use crate::geom::tol::{
+    coincidence_tol_3d, xsect_tol_3d_from_zones, xsect_tol_3d_of_lines, zone_tol3d,
+};
 use crate::geom::vector2d::Point2;
 use crate::geom::vector3d::{Point3, Vec3};
 use crate::intersect::point_class::{ClassGeometry, PointClassType, PointClassification};
@@ -240,7 +242,8 @@ fn planes_part(
     let offset = PlaneLevel::new(face_plane, other_plane)
         .is_some_and(|level| level.sin_phi * diagonal <= coincidence);
     let band = if offset {
-        xsect_tol_3d_from_zones(k, zone, other_zone)
+        // (#32094) as the edge classifier reads it: planes at the tolerance are two
+        xsect_tol_3d_of_lines(k, zone, other_zone, region.max_dimension())
     } else {
         coincidence
     };

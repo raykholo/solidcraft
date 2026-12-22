@@ -25,6 +25,7 @@
 //! | [`xsect_tol_3d_from_zones`]            | `SmTol::GetXSectTol3d(const SmZoneTol3d&, const SmZoneTol3d&)` |
 //! | [`contact_tol_3d`]                     | not upstream (WR-787, #15429): when circles a hair less than tangent touch |
 //! | [`within_contact_tol`]                 | not upstream: the one reading of a contact at the tolerance, shared by every contact site |
+//! | [`xsect_tol_3d_of_lines`]              | not upstream (#32094): the intersection tolerance as an open band, for lines and planes |
 //! | [`coincidence_tol_3d`], [`coincidence_reach_3d`], [`within_coincidence_tol`] | not upstream: when two places are one, the larger of the contact tolerance and the two zone tolerances |
 //! | [`zone_reach_3d`]                      | not upstream: when two places are one within a body's own tolerance, no contact floor |
 //! | [`ang_tol_rad`]                        | `SmTol::GetAngTolRad()`                        |
@@ -476,6 +477,40 @@ pub fn context_xsect_tol_3d(k: &Kernel, ctx: Option<&Context>, small: SmallTopoT
 #[must_use]
 pub fn xsect_tol_3d_from_zones(k: &Kernel, zone1: f64, zone2: f64) -> f64 {
     xsect_tol3d(k, zone1 + zone2)
+}
+
+/// How far past a tolerance two places must lie to be two, or short of the intersection
+/// tolerance two lines or planes must lie to be one, as a fraction of that tolerance: a gap
+/// built as exactly the tolerance is read with the rounding of its construction. That rounding
+/// is a few units in the last place of the coordinates the operands were given at, before the
+/// boolean moved them near the origin: 2.8e-11 at 1e5 (#32502), 1.4e-6 of a tolerance of 2e-5.
+pub const TOLERANCE_EDGE_MARGIN: f64 = 1.0e-3;
+
+/// The intersection tolerance of two objects on lines or planes ([`xsect_tol_3d_from_zones`]),
+/// read as an open band: a gap at the tolerance is outside it. Not upstream (#32094).
+///
+/// By the coincidence rule ([`coincidence_tol_3d`]) two places farther apart than the larger
+/// zone tolerance are two; the intersection tolerance, the sum, is the wider band the curve
+/// classifier still reads. A gap at its very edge is two places to every site that counts
+/// rounding (`split_edges_at_vertices`, `straight_run_on_line`, the proto vertices), so a site
+/// that compares the computed gap sharply must not take it for one: a slab built 2e-5 thick
+/// at a tolerance of 1e-5 has a computed thickness of 1.9999999999992e-5, and its two faces'
+/// edges were one edge to the classifier and two to the imprint. The distance between lines and
+/// planes is exact to rounding, so the band ends [`TOLERANCE_EDGE_MARGIN`] of itself, or the
+/// rounding of coordinates of size `size` where that is more, short of the sum.
+///
+/// Where that end would lie within the coincidence rule's own reach (one zone tolerance far
+/// larger than the other, or both under the contact tolerance) the rule makes the two places
+/// one, and the band is the sum. A NaN tolerance or size gives the sum.
+#[must_use]
+pub fn xsect_tol_3d_of_lines(k: &Kernel, zone1: f64, zone2: f64, size: f64) -> f64 {
+    let sum = xsect_tol_3d_from_zones(k, zone1, zone2);
+    let open = sum - max2(sum * TOLERANCE_EDGE_MARGIN, rounding_of_copies(size));
+    if open > coincidence_reach_3d(k, zone1, zone2, size) {
+        open
+    } else {
+        sum
+    }
 }
 
 /// The bound a construction certifies for the distance between two stored entities that
@@ -1864,6 +1899,34 @@ mod tests {
             SmallTopoType::from_code(3).map(SmallTopoType::code),
             Some(3)
         );
+    }
+
+    #[test]
+    fn a_gap_built_as_the_summed_tolerance_is_outside_the_band_of_lines() {
+        let k = Kernel::default();
+        let zone = contact_tol_3d(&k);
+        let sum = xsect_tol_3d_from_zones(&k, zone, zone);
+        // the same gap, twice the zone tolerance, as subtracting it from each height leaves it:
+        // under the sum by the rounding of that height
+        for height in [0.25, 25.0, 25_000.0, 50_025.0] {
+            let gap = height - (height - sum);
+            assert!(gap < sum);
+            for size in [1.0, height] {
+                assert!(gap >= xsect_tol_3d_of_lines(&k, zone, zone, size));
+            }
+        }
+        // a gap inside the band stays in it (1.9e-5 and 1.98e-5 at a zone tolerance of 1e-5)
+        assert!(1.9 * zone < xsect_tol_3d_of_lines(&k, zone, zone, 25.0));
+        assert!(1.98 * zone < xsect_tol_3d_of_lines(&k, zone, zone, 25.0));
+        // where the coincidence rule itself reaches the sum, the band is the sum
+        for (zone1, zone2) in [(zone, 0.0), (0.4 * zone, 0.4 * zone), (1e6 * zone, zone)] {
+            assert_eq!(
+                xsect_tol_3d_of_lines(&k, zone1, zone2, 1.0),
+                xsect_tol_3d_from_zones(&k, zone1, zone2)
+            );
+        }
+        assert_eq!(xsect_tol_3d_of_lines(&k, zone, zone, f64::NAN), sum);
+        assert!(xsect_tol_3d_of_lines(&k, f64::NAN, zone, 1.0).is_nan());
     }
 
     #[test]

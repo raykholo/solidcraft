@@ -637,6 +637,22 @@ The sites move to the rule one at a time (§10, "The coincidence rule in migrati
   parameter bounds, the face keeps its exact rational trim. Its annular area then
   agrees with the two spatial boundary circles at every seam orientation.
 
+- Lines and planes exactly the intersection tolerance apart are two, not one
+  (`xsect_tol_3d_of_lines`, `geom/tol.rs`). The sites below still read the sum, and a gap built
+  as the sum comes out a rounding under it: a slab 2e-5 thick under a face at 0.25 is
+  1.9999999999992e-5 thick as computed. The certificates of straight runs and the split of an
+  edge at a vertex count rounding, so they held the slab's two levels apart, while the curve
+  classifier compared the computed gap sharply and put one level on the other: the slab came out
+  empty, or its corners were merged across it and refused (#32094). The distance between lines
+  is exact to rounding, so for them the band is open: it ends a thousandth short of the sum
+  (`TOLERANCE_EDGE_MARGIN`, the margin by which a short interval's ends must pass their reach),
+  which covers the rounding of coordinates of 1e5 before the boolean's move near the origin.
+  Where the coincidence rule itself reaches that far (unequal tolerances) the band stays the
+  sum. It is read by the curve/edge and curve/vertex classification of a line, the merging of
+  two points of a classified line, the edge pairs and split vertices of
+  `topology_intersector/p2.rs`, the exactly placed combine radius and the offset planes of
+  `planes_part`. Curved edges, and gaps between one tolerance and that end, read as before.
+
 Still on the intersection tolerance:
 - an intersection curve along an edge (`edge_solutions`, `intersect/curve_class/p9.rs`).
   Where the curve/edge classifier lacks a separation proof, a curve that stays within the

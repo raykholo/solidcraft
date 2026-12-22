@@ -5642,3 +5642,18 @@ fn filling_a_hex_pocket_preserves_a_side_hole_ending_at_its_corner() {
     let got = solidcraft_kernel::measure(&bodies[0].body).unwrap().volume;
     assert!((got - want).abs() < 1e-6, "{got} vs {want}");
 }
+
+/// #32094: Split Body by a plane 0.00002 (twice the tolerance) under the top face keeps both
+/// parts: the slab, 0.6 x 0.4 x 0.00002, and the rest of the 0.6 x 0.4 x 0.25 block.
+#[test]
+fn split_body_keeps_a_slab_twice_the_tolerance_thick() {
+    let mut s = crate::session();
+    s.execute("solid.box", &json!({"length": 0.6, "width": 0.4, "height": 0.25, "corner": [0, 0, 0], "operation": "new", "name": "A", "body_name": "A"})).unwrap();
+    s.execute("solid.split_body", &json!({"body": "A", "plane": {"origin": [0, 0, 0.24998], "normal": [0, 0, 1]}})).unwrap();
+    let mut volumes: Vec<f64> = s.model.state().bodies.iter().map(|b| volume(&s, &b.name)).collect();
+    volumes.sort_by(f64::total_cmp);
+    assert_eq!(volumes.len(), 2, "{volumes:?}");
+    for (got, want) in volumes.iter().zip([0.6 * 0.4 * 0.00002, 0.6 * 0.4 * 0.24998]) {
+        assert!((got - want).abs() < 1e-5 * want, "{got}, expected {want}");
+    }
+}
