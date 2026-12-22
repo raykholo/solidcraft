@@ -32,6 +32,15 @@ pub(crate) fn untouched_launch_bowl(app: &SolveApp) -> bool {
     })
 }
 
+/// Put an empty design in place of the untouched launch copy.
+#[cfg(feature = "solidcat")]
+pub(crate) fn clear_launch_bowl(app: &mut SolveApp) {
+    if untouched_launch_bowl(app) && crate::documents::adopt(app, Session::default()) {
+        app.home.launch_bowl = None;
+        crate::prefs::apply_new_design(app);
+    }
+}
+
 #[cfg(feature = "solidcat")]
 fn open_catbowl(app: &mut SolveApp) {
     match solidcraft_engine::io::read_design(include_bytes!("../assets/cat/catbowl.sc")) {
@@ -2579,6 +2588,28 @@ mod catbowl_tests {
         super::open_first_design(&mut app, false);
         assert!(app.session.doc.features.is_empty());
         assert_eq!(app.recoverable.len(), 1);
+    }
+
+    #[test]
+    fn new_design_replaces_the_untouched_launch_bowl() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        super::open_first_design(&mut app, false);
+        crate::documents::new_design(&mut app);
+        assert!(app.session.doc.features.is_empty());
+        assert_eq!(app.docs.count(), 1);
+    }
+
+    #[test]
+    fn lessons_start_in_an_empty_design_but_keep_a_changed_bowl() {
+        for changed in [false, true] {
+            let mut app = crate::SolveApp::new(Default::default(), Default::default());
+            super::open_first_design(&mut app, false);
+            if changed {
+                app.session.doc_mut().name = "Mine".into();
+            }
+            super::clear_launch_bowl(&mut app);
+            assert_eq!(app.session.doc.features.is_empty(), !changed);
+        }
     }
 
     #[test]
