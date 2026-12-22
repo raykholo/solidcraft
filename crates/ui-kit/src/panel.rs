@@ -1756,7 +1756,7 @@ pub fn page_list<S>(ui: &mut Ui, selected: &mut usize, pages: &[WindowPage<'_, S
 /// Content running on past either end of a scrolled viewport fades out into `fill`, so a row cut
 /// off there reads as "scroll for more" rather than as the end. `top` is off for a body that draws
 /// its own bar there.
-fn scroll_fade<R>(ui: &Ui, scroll: &egui::scroll_area::ScrollAreaOutput<R>, fill: egui::Color32, top: bool) {
+pub fn scroll_fade<R>(ui: &Ui, scroll: &egui::scroll_area::ScrollAreaOutput<R>, fill: egui::Color32, top: bool) {
     let (view, offset) = (scroll.inner_rect, scroll.state.clamped_offset().y);
     let band = Tokens::get().space_24.min(view.height() / 2.0);
     let edges = [

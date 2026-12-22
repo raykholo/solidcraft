@@ -8,7 +8,10 @@
 //! The tree is plain `serde_json` data, so this module needs nothing from the plugin host. The host
 //! gives a [`Host`]: the handle prefix, the panel's bound data and the plugin's declared entries.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Map, Value};
+use solidcraft_theme::Tokens;
 
 mod controls;
 #[cfg(test)]
@@ -420,7 +423,23 @@ pub struct Out<'a> {
     host: &'a Host<'a>,
     fired: Vec<Fired>,
     browse: Option<Browse>,
+    reading: Reading,
 }
+
+/// What a panel's reader last saw, so that a scrolled panel shows what a press brought: a text that
+/// changes after one comes into view, and a new heading starts its page at the top.
+#[derive(Clone, Default)]
+struct Reading {
+    texts: BTreeMap<String, String>,
+    /// When a control was last used, until its answer has come into view.
+    pressed: Option<f64>,
+    /// The text to bring into view, and whether it is a heading, with the frame that found it: a
+    /// frame laid out again needs it again.
+    target: Option<(u64, String, bool)>,
+}
+
+/// How long after a press a changed text counts as its answer.
+const ANSWER_SECONDS: f64 = 5.0;
 
 /// A value the user is editing, kept until the plugin's value changes or, if the plugin keeps
 /// its old value, [`DRAFT_SECONDS`] after the user last touched it.
@@ -471,6 +490,24 @@ impl<'a> Out<'a> {
         solidcraft_ui_registry::publish_rect(&self.handle(node), response.rect);
     }
 
+    /// Bring a text that answers a press into view.
+    fn follow(&mut self, ui: &egui::Ui, node: &Node<'_>, heading: bool, rect: egui::Rect) {
+        let text = node.text("text", self);
+        let (frame, now) = (ui.ctx().cumulative_frame_nr(), ui.input(|input| input.time));
+        let changed = self.reading.texts.get(node.id).is_some_and(|old| *old != text);
+        self.reading.texts.insert(node.id.into(), text.clone());
+        let this_frame = self.reading.target.as_ref().filter(|(at, ..)| *at == frame);
+        let paged = this_frame.is_some_and(|(_, _, heading)| *heading);
+        let answers = self.reading.pressed.is_some_and(|at| now - at <= ANSWER_SECONDS);
+        if changed && !text.is_empty() && (heading || (answers && !paged)) {
+            self.reading.target = Some((frame, node.id.into(), heading));
+            self.reading.pressed = None;
+        }
+        if self.reading.target.as_ref().is_some_and(|(at, id, _)| *at == frame && id == node.id) {
+            ui.scroll_to_rect(rect.expand2(egui::vec2(0.0, Tokens::get().space_8)), heading.then_some(egui::Align::TOP));
+        }
+    }
+
     fn fire(&mut self, node: &Node<'_>, kind: EventKind, value: Option<Value>) {
         let Some(event) = node.control.events.iter().find(|event| event.kind == kind) else { return };
         if let Some(entry) = node.object.get(event.prop).and_then(Value::as_str) {
@@ -511,15 +548,24 @@ fn draw_node(ui: &mut egui::Ui, value: &Value, depth: usize, out: &mut Out<'_>) 
         return;
     }
     let node = Node { control, object, id, depth };
-    ui.push_id(id, |ui| (control.draw)(ui, &node, out));
+    let rect = ui.push_id(id, |ui| (control.draw)(ui, &node, out)).response.rect;
+    if matches!(name, "heading" | "paragraph" | "label") {
+        out.follow(ui, &node, name == "heading", rect);
+    }
 }
 
 /// Check `root` and draw it, returning the events the user sent this frame. A refused tree draws
 /// the refusal instead, in the panel's note style, and sends nothing.
 pub fn draw(ui: &mut egui::Ui, root: &Value, host: &Host<'_>, entry: &dyn Fn(&str) -> bool) -> Result<Drawn, Refusal> {
     check(root, entry)?;
-    let mut out = Out { host, fired: Vec::new(), browse: None };
+    let reading_id = egui::Id::unique(("plugin-ui-reading", host.prefix, root.get("id").and_then(Value::as_str)));
+    let reading = ui.ctx().data_mut(|data| data.remove_temp::<Reading>(reading_id)).unwrap_or_default();
+    let mut out = Out { host, fired: Vec::new(), browse: None, reading };
     draw_node(ui, root, 0, &mut out);
+    if !out.fired.is_empty() {
+        out.reading.pressed = Some(ui.input(|input| input.time));
+    }
+    ui.ctx().data_mut(|data| data.insert_temp(reading_id, out.reading));
     Ok(Drawn { fired: out.fired, browse: out.browse })
 }
 

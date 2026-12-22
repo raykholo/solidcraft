@@ -17535,6 +17535,77 @@ fn plugin_controls_panel_sends_presses_and_changes_by_node_id() {
     );
 }
 
+/// A small window cuts a plugin's page: the answer to a press at its end comes into view, the wheel
+/// scrolls the page, and a new page starts at its top.
+#[test]
+fn a_cut_plugin_panel_scrolls_and_shows_the_answer_to_a_press() {
+    use solidcraft_engine::plugin::ui::*;
+    let mut panel = plugin_table_snapshot();
+    panel.data = PanelData::default();
+    let set = |panel: &mut solidcraft_engine::plugin::PanelSnapshot, path: &str, text: &str| {
+        panel.data.set_data(&[Datum { path: path.into(), value: UiValue::Text(text.into()) }]).unwrap();
+        panel.data.merge_frame();
+    };
+    set(&mut panel, "/title", "Round one edge");
+    set(&mut panel, "/hint", "");
+    let mut children = vec![serde_json::json!({"control": "heading", "id": "title", "text": {"bind": "/title"}})];
+    children.extend(
+        (0..8).map(|n| serde_json::json!({"control": "paragraph", "id": format!("line{n}"), "text": "Click Fillet, then the upright edge."})),
+    );
+    children.push(serde_json::json!({"control": "button", "id": "ask", "label": "Hint", "on_press": "show"}));
+    children.push(serde_json::json!({"control": "paragraph", "id": "hint", "text": {"bind": "/hint"}}));
+    let root = serde_json::json!({"control": "column", "id": "lesson", "children": children});
+    panel.panel.layout = Layout { root: 0, nodes: vec![Node { widget: Widget::Controls(ControlsSpec { root }) }] };
+    let ctx = crate::fonts::test_context();
+    let mut actions = Vec::new();
+    let mut time = 0.0;
+    let mut frames = |panel: &solidcraft_engine::plugin::PanelSnapshot, height: f32, count: usize, mut events: Vec<egui::Event>| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(260.0, height));
+        for _ in 0..count {
+            time += 1.0 / 60.0;
+            crate::scenario::clear_handles();
+            let input = egui::RawInput { screen_rect: Some(screen), events: std::mem::take(&mut events), time: Some(time), ..Default::default() };
+            crate::test_support::frame(&ctx, input, |ui| super::plugin::body(ui, panel, None, &mut actions, "in"));
+        }
+    };
+    let rect = |id: &str| crate::scenario::rect_of(&format!("plugin-panel:machining:tools:{id}")).unwrap();
+    frames(&panel, 2_000.0, 3, Vec::new());
+    // Just high enough for the button, not for a hint under it.
+    let height = rect("ask").bottom() + 4.0;
+    frames(&panel, height, 3, Vec::new());
+    let top = rect("title").top();
+    assert!(top >= 0.0 && rect("ask").bottom() <= height);
+    frames(&panel, height, 1, crate::test_support::pointer(rect("ask").center(), true));
+    frames(&panel, height, 1, crate::test_support::pointer(rect("ask").center(), false));
+    set(&mut panel, "/hint", "Click the small house to see the part from the side. The upright edge at the far left is then a line you can click.");
+    frames(&panel, height, 60, Vec::new());
+    let hint = rect("hint");
+    assert!(hint.height() > 20.0 && hint.bottom() <= height + 0.5, "the whole hint is in view: {hint:?} of {height}");
+    let wheel = |by: f32| {
+        vec![
+            egui::Event::PointerMoved(egui::pos2(100.0, height / 2.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, by),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ]
+    };
+    frames(&panel, height, 60, wheel(5_000.0));
+    assert!((rect("title").top() - top).abs() < 0.5, "the wheel goes back to the top");
+    // A text that changes without a press leaves the page where the reader put it.
+    set(&mut panel, "/hint", "Click the small house to see the part from the side. The upright edge is then a line you can click, at the far left.");
+    frames(&panel, height, 60, Vec::new());
+    assert!((rect("title").top() - top).abs() < 0.5, "nothing moves by itself");
+    frames(&panel, height, 60, wheel(-5_000.0));
+    assert!(rect("title").top() < top - 10.0, "the wheel goes down again");
+    set(&mut panel, "/title", "Save it");
+    frames(&panel, height, 60, Vec::new());
+    assert!((rect("title").top() - top).abs() < 1.0, "a new page starts at its top");
+}
+
 #[test]
 fn plugin_file_control_browses_through_the_host_and_grants_only_a_chosen_file() {
     use solidcraft_engine::plugin::ui::*;
