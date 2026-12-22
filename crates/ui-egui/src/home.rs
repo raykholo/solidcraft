@@ -18,7 +18,9 @@ pub fn open_first_design(app: &mut SolveApp, blocked: bool) {
     if std::mem::replace(&mut app.home.launch_checked, true) {
         return;
     }
-    if !blocked && app.recoverable.is_empty() && app.file_load.idle() && crate::documents::active_is_blank(app) && app.docs.count() == 1 {
+    // Someone with designs of their own comes back to Home, which lists them.
+    let first_visit = app.home.recent.is_empty() && app.recoverable.is_empty();
+    if !blocked && first_visit && app.file_load.idle() && crate::documents::active_is_blank(app) && app.docs.count() == 1 {
         open_catbowl(app);
         app.home.launch_bowl = Some((app.session.doc.clone(), app.session.revision));
     }
@@ -2588,6 +2590,14 @@ mod catbowl_tests {
         super::open_first_design(&mut app, false);
         assert!(app.session.doc.features.is_empty());
         assert_eq!(app.recoverable.len(), 1);
+    }
+
+    #[test]
+    fn someone_with_recent_designs_comes_back_to_home() {
+        let mut app = crate::SolveApp::new(Default::default(), Default::default());
+        app.home.recent.push("shelf.sc".into());
+        super::open_first_design(&mut app, false);
+        assert!(app.session.doc.features.is_empty());
     }
 
     #[test]
