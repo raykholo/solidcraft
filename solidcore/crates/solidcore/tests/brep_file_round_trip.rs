@@ -289,7 +289,7 @@ fn crossing_creases_rotated_shallow_union() {
                     // u,v >= 0, u+v <= sqrt(2)*depth and x width
                     // sqrt(2)*(sqrt(2)*depth-u-v). Integrating this triangle
                     // gives 2*depth^3/3. The operands have volumes 1000 and 2000.
-                    let expected_volume = 3000.0 - 2.0 * depth.powi(3) / 3.0;
+                    let expected_volume = 3000.0 - 2.0 * (depth * depth * depth) / 3.0;
                     let props = measure(&k, &mut u).2;
                     if !props.is_some_and(|(v, _)| (v - expected_volume).abs() < 1e-5) {
                         failures.push(format!("depth={depth} angle={angle}: properties={props:?}"));
