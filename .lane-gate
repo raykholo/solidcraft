@@ -1,0 +1,7 @@
+-p solidcraft-sketch -p solidcraft-theme -p solidcraft-ui-egui -p solidcraft-ui-kit -p solidcraft-viewport-egui
+test timer
+test cat_helper
+test featured
+test plugin
+test i18n::tests
+test copy_read_audit_tests
