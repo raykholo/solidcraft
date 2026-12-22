@@ -1,0 +1,54 @@
+name: Learn browser check
+# The plugin backend's browser tests, and a compile check of the web app the Learn preview is built from.
+on:
+  push:
+    branches: [lane/cat-learn-browser-tests]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  plugin-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-browser-tests
+          cache-on-failure: true
+      - name: The test runner this lockfile needs
+        run: |
+          v=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="wasm-bindgen"))')
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$v/wasm-bindgen-$v-x86_64-unknown-linux-musl.tar.gz" | tar -xz --strip-components=1 -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Browser tests in Chrome
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+          WASM_BINDGEN_TEST_TIMEOUT: "120"
+        run: |
+          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
+          cargo test -p craft-plugin-wasm --target wasm32-unknown-unknown --lib
+  app-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-browser-check
+          cache-on-failure: true
+      - name: Compile check
+        working-directory: apps/solidcraft-web
+        run: |
+          features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
+          cargo check --target wasm32-unknown-unknown --no-default-features --features "$features"
