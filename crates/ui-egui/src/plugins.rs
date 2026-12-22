@@ -1106,8 +1106,9 @@ pub(crate) fn page_in_dir(app: &mut SolveApp, ui: &mut egui::Ui, dir: Option<&Pa
         }
         ui.add_space(8.0);
         // Suggestions lead only while nothing is installed; after that, what is installed and its
-        // errors come first.
-        if plugins.is_empty() {
+        // errors come first. A package built into the app is not one anyone installed.
+        let none_installed = plugins.iter().all(|plugin| crate::builtin_plugins::owns(Path::new(&plugin.path)));
+        if none_installed {
             crate::plugin_install::featured(app, ui);
         }
         let t = solidcraft_theme::Tokens::get();
@@ -1147,7 +1148,7 @@ pub(crate) fn page_in_dir(app: &mut SolveApp, ui: &mut egui::Ui, dir: Option<&Pa
                 ui.label(tr!("ui.plugins_none"));
             }
         });
-        if !plugins.is_empty() {
+        if !none_installed {
             crate::plugin_install::featured(app, ui);
         }
         if !searching && query.trim().is_empty() && !skipped.is_empty() {
@@ -1703,6 +1704,39 @@ mod tests {
         std::fs::create_dir_all(&target).unwrap();
         for name in ["plugin.json", "plugin.wasm"] {
             std::fs::copy(path.join(name), target.join(name)).unwrap();
+        }
+    }
+
+    /// Featured plugins lead the page until something is installed; a package built into the app
+    /// doesn't count.
+    #[test]
+    fn featured_plugins_lead_until_one_is_installed() {
+        if !crate::plugin_install::from_addresses() {
+            return;
+        }
+        crate::builtin_plugins::register(crate::builtin_plugins::Package {
+            id: "built-in",
+            files: &[("plugin.json", br#"{"id":"built-in","name":"Built in","version":"1","description":"Public fixture."}"#)],
+        });
+        for installed in [false, true] {
+            let mut h = crate::scenario::Harness::new();
+            let root = h.dir.join("featured-order");
+            std::fs::create_dir_all(&root).unwrap();
+            if installed {
+                write(&root, "public-one", r#"{"id":"public-one","name":"Public one","version":"1.2.3","description":"Public fixture."}"#);
+            }
+            let ctx = crate::fonts::test_context();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 1600.0));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                crate::ui_kit::scope(ui, |ui| page_in_dir(&mut h.app, ui, Some(&root)))
+            });
+            output.textures_delta.clear();
+            let top = |name: &str| {
+                let shape = crate::test_support::text_shapes(&output).find(|shape| shape.galley.text().contains(name));
+                shape.unwrap_or_else(|| panic!("{name} is drawn")).pos.y
+            };
+            let featured = crate::scenario::rect_of("prefs:plugins:featured:0").expect("a featured plugin is listed").top();
+            assert_eq!(featured > top("Built in"), installed, "installed: {installed}");
         }
     }
 
