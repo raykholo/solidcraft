@@ -907,6 +907,13 @@ fn click(app: &mut SolveApp, proj: &Proj, pos: Pos2, shift: bool) {
                             return;
                         }
                     }
+                    // One point (often a line's end, clicked instead of the line) has no size. Let
+                    // go of it, so that the next click on the line measures the line.
+                    Err(_) if tool.picks.len() == 1 && !sketch_curve_picked(app, &tool.picks[0]) => {
+                        tool.picks.clear();
+                        tool.point_picks.clear();
+                        app.set_status(tr!("sketch.dimension_one_point"), true);
+                    }
                     Err(error) => app.set_status(error, true),
                 }
             }
@@ -915,6 +922,11 @@ fn click(app: &mut SolveApp, proj: &Proj, pos: Pos2, shift: bool) {
     if !tool.finished && !crate::sketch_text::editing(app) && !crate::sketch_tools::image_placement_finished(&tool) {
         app.tool = Some(tool);
     }
+}
+
+/// Whether `id` is a curve of the sketch being edited (not a point, vertex or axis).
+fn sketch_curve_picked(app: &SolveApp, id: &str) -> bool {
+    app.session.active_sketch.and_then(|sid| app.session.doc.sketch(sid).ok()).is_some_and(|sk| sk.curve_index(id).is_some())
 }
 
 /// A single edge still measures its length; a second pick uses the snapped midpoints.

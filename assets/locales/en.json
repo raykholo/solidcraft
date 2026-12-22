@@ -6813,6 +6813,7 @@
   "sketch.dimension_applied": "Dimension applied",
   "sketch.dimension_applied_defined": "Dimension applied; parameter `{name}` defined",
   "sketch.dimension_applied_renamed": "Dimension applied; parameter named `{name}`",
+  "sketch.dimension_one_point": "A single point has no size. Click the line itself, away from its ends, or click two points.",
   "sketch.divide_hint": "Points divide each curve into equal lengths and keep them as it changes.",
   "sketch.dof_left": "{count} degrees of freedom left",
   "sketch.dof_left_one": "{count} degree of freedom left",
