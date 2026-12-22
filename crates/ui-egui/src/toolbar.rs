@@ -2185,7 +2185,12 @@ impl<'n> RibbonPanels<'n> {
         let exit = panels
             .last()
             .is_some_and(|p| children(p.section).iter().any(|s| matches!(s.kind, NodeKind::ActionSet { purpose: ActionSetPurpose::Exit, .. })));
-        let all = if tab == "MODEL" { crate::plugin_menu::ribbon_buttons(app) } else { Vec::new() };
+        #[cfg_attr(not(all(feature = "solidcat", feature = "plugins")), allow(unused_mut))]
+        let mut all = if tab == "MODEL" { crate::plugin_menu::ribbon_buttons(app) } else { Vec::new() };
+        #[cfg(all(feature = "solidcat", feature = "plugins"))]
+        if tab == "MODEL" {
+            all.extend(crate::plugin_install::lessons_button(app));
+        }
         // Declared plugin group buttons remain as upstream; only individual commands
         // use the personal unpinned list.
         let buttons: Vec<_> =
@@ -2777,6 +2782,11 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
                     if crate::plugin_menu::toggle_ribbon_group(app, ui.ctx(), &id, rect) {
                         continue;
                     }
+                    #[cfg(all(feature = "solidcat", feature = "plugins"))]
+                    if id == crate::plugin_install::LESSONS_BUTTON {
+                        crate::home::open_lessons(app, ui.ctx());
+                        continue;
+                    }
                     // A plugin command's button opens that command's dialog, and nothing else.
                     if crate::plugin_menu::choose_ribbon(app, &id) {
                         continue;
@@ -2816,6 +2826,10 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
                     });
                 }
                 ribbon::Action::Drop { id, group, before } => {
+                    #[cfg(all(feature = "solidcat", feature = "plugins"))]
+                    if id == crate::plugin_install::LESSONS_BUTTON {
+                        continue;
+                    }
                     // Plugin buttons stay in their own group; they are not pinned commands.
                     if id.starts_with(crate::plugin_menu::RIBBON_PREFIX) || id.starts_with(crate::plugin_menu::RIBBON_GROUP_PREFIX) {
                         continue;

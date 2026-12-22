@@ -260,6 +260,31 @@ pub(crate) fn ask_learn(app: &mut SolveApp) {
     }
 }
 
+/// The id of the ribbon's Learn button, shown only until Learn is installed.
+#[cfg(all(feature = "solidcat", feature = "plugins"))]
+pub(crate) const LESSONS_BUTTON: &str = "plugin_lessons";
+
+/// Whether the plugins have been read and Learn isn't among them: installed, its own button stands
+/// in the ribbon, so there are never two.
+#[cfg(all(feature = "solidcat", any(feature = "plugins", test)))]
+fn learn_missing<'a>(read: bool, mut installed: impl Iterator<Item = &'a str>) -> bool {
+    read && !installed.any(|id| id == "learn")
+}
+
+/// The ribbon's Learn button while Learn is offered and not installed. It does what the start
+/// page's lessons tile does.
+#[cfg(all(feature = "solidcat", feature = "plugins"))]
+pub(crate) fn lessons_button(app: &SolveApp) -> Option<crate::plugin_menu::RibbonButton> {
+    let installed = app.plugin_menu.listed.iter().map(|plugin| plugin.id.as_str());
+    (learn_missing(app.plugin_menu.loaded, installed) && offers_learn()).then(|| crate::plugin_menu::RibbonButton {
+        id: LESSONS_BUTTON.into(),
+        label: tr!(app, "cat.learn").to_string(),
+        name: tr!(app, "cat.lessons").to_string(),
+        icon: crate::plugin_images::GENERIC.to_owned(),
+        description: Some(tr!(app, "cat.lessons_hint").to_string()),
+    })
+}
+
 /// Fetch a featured plugin and ask the install question. Nothing is installed here.
 fn choose_featured(app: &mut SolveApp, entry: &Featured) {
     #[cfg(not(target_arch = "wasm32"))]
@@ -1003,6 +1028,15 @@ mod tests {
         assert!(featured_learn(desktop, true, false).is_none(), "no web address");
         assert_eq!(featured_learn(web, true, false).and_then(|entry| entry.web_url).as_deref(), Some("plugins/learn.zip"));
         assert!(featured_learn(r#"[{"name":"Gears","url":"maker/gears"}]"#, false, true).is_none());
+    }
+
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn the_ribbon_offers_learn_only_until_it_is_installed() {
+        assert!(learn_missing(true, [].into_iter()));
+        assert!(learn_missing(true, ["gears"].into_iter()));
+        assert!(!learn_missing(true, ["gears", "learn"].into_iter()), "Learn's own button stands there");
+        assert!(!learn_missing(false, [].into_iter()), "not read yet");
     }
 
     #[cfg(feature = "solidcat")]
