@@ -92,6 +92,30 @@ fn purrcy_comes_on_the_first_launch_and_then_once_after_two_quiet_minutes() {
 }
 
 #[test]
+fn she_says_nothing_while_a_lesson_is_open() {
+    let mut h = harness();
+    let open = |id: &str| Some(std::collections::BTreeSet::from([id.to_owned()]));
+    h.app.session.plugin_state.timer_open_plugins = open("gears");
+    assert!(!learning(&h.app), "another plugin's panel is not a lesson");
+    h.app.session.plugin_state.timer_open_plugins = open("learn");
+    let helper = &mut h.app.help.cat_helper;
+    (helper.open, helper.visited, helper.place, helper.nudge_minutes) = (true, true, Some(MessagePlace::Toast), Some(10));
+    let ctx = h.ctx.clone();
+    show(&mut h.app, &ctx);
+    let helper = &h.app.help.cat_helper;
+    assert!(!helper.open && helper.place.is_none() && helper.nudge_minutes.is_none(), "the message goes away");
+    assert!(!helper.visited(), "a visit the lesson cut short comes again");
+
+    // The lesson closes: she comes as on any launch, after her usual wait.
+    let (helper, mut greeted) = (&mut h.app.help.cat_helper, false);
+    let from = helper.previous.unwrap();
+    let now = quiet(helper, &mut greeted, from, 2);
+    assert!(!helper.open, "not at once");
+    quiet(helper, &mut greeted, now, 2);
+    assert!(helper.open);
+}
+
+#[test]
 fn an_unfocused_window_is_not_quiet_time() {
     let (mut helper, mut greeted) = (Helper::default(), true);
     for s in 0..400 {

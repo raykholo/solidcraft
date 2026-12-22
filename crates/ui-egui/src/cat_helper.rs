@@ -247,6 +247,20 @@ impl Helper {
         self.menu_feed = None;
     }
 
+    /// Say nothing for now: no message shows, and the quiet time starts again. A visit cut short
+    /// does not count as this run's visit.
+    fn hush(&mut self, now: f64) {
+        if self.open && self.menu_feed.is_none() && self.pet_at.is_none() {
+            self.visited = false;
+        }
+        self.close();
+        self.previous = Some(now);
+        self.active = 0.0;
+        self.idle = 0.0;
+        self.nudge_minutes = None;
+        self.place = None;
+    }
+
     /// The pet animation's frame at `now`: none before Pet me, the last one after it ends.
     pub fn pet_frame(&self, now: f64) -> Option<usize> {
         let at = self.pet_at?;
@@ -276,6 +290,11 @@ impl Helper {
             Answer::NotNow => self.close(),
         }
     }
+}
+
+/// The Learn plugin's panel is open. A learner would read a message as part of the lesson.
+fn learning(app: &SolveApp) -> bool {
+    app.session.plugin_state.timer_open_plugins.as_ref().is_some_and(|open| open.contains("learn"))
 }
 
 /// Something is in the way: a dialog or window is open, a command runs, a field is being typed in.
@@ -377,6 +396,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if app.prefs_window.shell.open {
         app.help.cat_helper.active = 0.0;
         app.help.cat_helper.idle = 0.0;
+    }
+    if learning(app) {
+        app.help.cat_helper.hush(frame.now);
+        crate::scenario::publish_count("cat_helper:on", 0.0);
+        crate::scenario::publish_count("cat_helper:frame", -1.0);
+        return;
     }
     let due = save_nudge(app);
     let sprite = crate::plugin_overlay::cat_sprite(app, ctx);
