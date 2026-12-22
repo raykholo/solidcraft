@@ -432,7 +432,8 @@ pub fn sphere_zone(
 
 /// `sm_CurveBetween` (7babe17): a copy of `curve` running from `from` to `to` (reversed
 /// if it runs the other way), trimming a longer crossing to those points.
-/// Returns `None` when either point is off the curve by more than `tol`.
+/// Returns `None` when either point is off the curve by more than `tol`, or when a closed
+/// curve does not start at one of them.
 ///
 /// # Errors
 ///
@@ -452,6 +453,9 @@ pub fn curve_between(
     let mut copy = curve.copy(k)?;
     let reverse = if forward || backward {
         !forward
+    } else if start.closer_than(tol, end) {
+        // a closed crossing runs between the points both ways round, and nothing here says which
+        return Ok(None);
     } else {
         // SSI ends at the pieces' domain boundaries, which need not be the
         // topological rail points. Invert those points on the crossing itself;
