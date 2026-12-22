@@ -1199,6 +1199,8 @@ mod web {
             let known = self.files.disk_known.borrow().clone();
             // A design on the computer's disk stays listed while its file is remembered.
             recent.retain(|p| vfs::exists(p) || disk::parse(p).is_some_and(|(id, _)| known.contains(id)));
+            // The autosave is offered under Recover; it isn't a design to open from the list.
+            recent.retain(|p| p.strip_prefix(files::OPFS) != Some(files::RECOVERY));
             for e in entries.iter().filter(|e| solidcraft_engine::io::is_design_path(&e.name)) {
                 let p = format!("{}{}", files::OPFS, e.name);
                 // A design the user removed from the list is not added back while it is stored.
