@@ -5419,6 +5419,7 @@ fn blend_on_body_inner(
     // each corner opened: its patch removed, the edges round its hole in the result's
     // orders
     if !is_manifold_solid(b)? {
+        crate::body::trace_open_result(b)?;
         return Ok(Err(Error::NotSolid));
     }
     let rims = match open_corners(k, b, &made.patches)? {
@@ -5892,22 +5893,6 @@ fn done(
     expect: Expect,
     contract: Contract,
 ) -> solidcore::Result<Result<()>> {
-    // Temporary #15388 diagnostic: retain exact topology evidence before the
-    // result contract consumes an open result. Remove once its construction is fixed.
-    if !is_manifold_solid(b)? {
-        eprintln!("#15388 rejected blend: tolerance {}", b.tolerance());
-        for &e in b.edge_list() {
-            let ends = edge::vertices(b, e, None)?
-                .into_iter()
-                .map(|v| v.map(|v| vertex::point(b, v)).transpose())
-                .collect::<solidcore::Result<Vec<_>>>()?;
-            eprintln!(
-                "edge {e:?}: ends {ends:?}, faces {:?}, tolerance {}",
-                edge::faces(b, e, None)?,
-                edge::tolerance(b, e)?,
-            );
-        }
-    }
     let made = std::mem::take(b);
     Ok(match finish_under(k, made, expect, contract)? {
         Ok((r, _)) => {

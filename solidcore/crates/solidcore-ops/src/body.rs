@@ -1570,12 +1570,35 @@ pub fn finish_under(
         && !is_manifold_solid(&b)?
         && !(expect.touching && brep_is_closed_touching_solids(&b)?)
     {
+        trace_open_result(&b)?;
         return Ok(Err(Error::NotSolid));
     }
     if let Some(test) = invalid_as_held(k, &mut b, expect)? {
         return Ok(Err(Error::NotSolidBecause(test)));
     }
     Ok(Ok((b, None)))
+}
+
+/// Temporary exact-topology diagnostic for the small-round refusal.
+///
+/// # Errors
+/// The kernel's errors reading edge endpoints, adjacency and tolerances.
+pub(crate) fn trace_open_result(b: &Brep) -> solidcore::Result<()> {
+    use solidcore::topology::{edge, vertex};
+
+    eprintln!("#15388 rejected result: tolerance {}", b.tolerance());
+    for &e in b.edge_list() {
+        let ends = edge::vertices(b, e, None)?
+            .into_iter()
+            .map(|v| v.map(|v| vertex::point(b, v)).transpose())
+            .collect::<solidcore::Result<Vec<_>>>()?;
+        eprintln!(
+            "edge {e:?}: ends {ends:?}, faces {:?}, tolerance {}",
+            edge::faces(b, e, None)?,
+            edge::tolerance(b, e)?,
+        );
+    }
+    Ok(())
 }
 
 /// Copies of each attribute `from` carries in `src`.
