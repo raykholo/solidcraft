@@ -8,6 +8,9 @@ use solidcraft_engine::plugin::{AppState, DesignToken, LinkChange};
 use crate::SolveApp;
 
 const INTERVAL: f64 = 0.1;
+/// On the web a listener runs on the window's frame. One that starts between the two presses of a
+/// double-click hides the second, so it waits this many seconds after a click.
+const CLICK_REST: f32 = 0.45;
 
 struct Job {
     camera: solidcraft_viewport::Camera,
@@ -144,6 +147,11 @@ impl State {
 
     fn take_notification(&mut self, now: f64) -> Option<Notification> {
         if self.pending.as_ref().is_some_and(|(_, due)| now >= *due) { self.pending.take().map(|(notification, _)| notification) } else { None }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> bool {
+        self.pending.is_some()
     }
 
     #[cfg(test)]
@@ -341,7 +349,8 @@ pub(crate) fn tick(app: &mut SolveApp, ctx: &egui::Context) {
 
 /// [`tick`], on a platform with worker `threads` or (the web) without.
 pub(crate) fn tick_on(app: &mut SolveApp, ctx: &egui::Context, threads: bool) {
-    tick_with_spawner(app, ctx, |mut scratch, notification| {
+    let hold = !threads && ctx.input(|i| i.pointer.any_down() || i.pointer.time_since_last_click() < CLICK_REST);
+    tick_with_spawner(app, ctx, hold, |mut scratch, notification| {
         let run = move || {
             let links: Vec<_> = notification.links.into_values().collect();
             solidcraft_engine::plugin::view_notifications(
@@ -382,12 +391,14 @@ pub(crate) fn tick_with_spawner_for_test(
     ctx: &egui::Context,
     spawn: impl FnOnce(solidcraft_engine::Session, Option<DesignToken>) -> Option<mpsc::Receiver<AppState>>,
 ) {
-    tick_with_spawner(app, ctx, |scratch, notification| spawn(scratch, notification.token));
+    tick_with_spawner(app, ctx, false, |scratch, notification| spawn(scratch, notification.token));
 }
 
+/// `hold` keeps what is due for a later frame.
 fn tick_with_spawner(
     app: &mut SolveApp,
     ctx: &egui::Context,
+    hold: bool,
     spawn: impl FnOnce(solidcraft_engine::Session, Notification) -> Option<mpsc::Receiver<AppState>>,
 ) {
     // Preferences can change during this frame, and another tab may hold an older policy.
@@ -418,7 +429,8 @@ fn tick_with_spawner(
     // are not committed changes; their latest invalidation waits for the finished action.
     if app.applying.is_none() && app.deferred.is_none() && app.control_job.is_none() && !app.file_load.busy() {
         observe(app);
-        if app.plugins.events.job.is_none()
+        if !hold
+            && app.plugins.events.job.is_none()
             && let Some(notification) = app.plugins.events.take_notification(app.now).or_else(|| {
                 app.session.plugin_state.timers.iter().any(|timer| timer.due_ms <= app.session.plugin_state.timer_now_ms).then(|| Notification {
                     token: Some(app.session.design_token()),

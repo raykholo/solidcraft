@@ -33,7 +33,12 @@ function toolImports() {
     'wasi:random/random': { getRandomBytes: len => { const bytes = new Uint8Array(Number(len)); for (let i = 0; i < bytes.length; i += 65536) crypto.getRandomValues(bytes.subarray(i, i + 65536)); return bytes; } },
   };
 }
-const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+// Every run asks this about a component of a megabyte or more: a plain loop, not a call per byte.
+function same(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 function hit(bytes, memory) { return cache.find(e => e.memory === memory && same(bytes, e.bytes)); }
 // `background` is the smaller memory the app allows a run nobody pressed for; each size is compiled apart.
 export async function prepare(bytes, memory, background, meter) {

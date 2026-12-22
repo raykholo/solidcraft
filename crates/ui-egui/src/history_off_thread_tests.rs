@@ -2117,6 +2117,26 @@ fn design_notifications_without_threads_are_delivered_and_come_to_rest() {
     assert_eq!(app.plugins.events.take_due(2.11), Some(Some(app.session.design_token())), "a later edit still notifies");
 }
 
+/// On the web a listener blocks the window, so it stays out of a double-click: it waits while a
+/// button is down and for a moment after a click.
+#[test]
+fn design_notifications_without_threads_wait_for_a_double_click() {
+    let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    let ctx = egui::Context::default();
+    let pos = egui::pos2(20.0, 20.0);
+    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    let frame = |app: &mut crate::SolveApp, time: f64, events: Vec<egui::Event>, threads: bool| {
+        app.now = time;
+        let _ = ctx.run(egui::RawInput { time: Some(time), events, ..Default::default() }, |ctx| crate::plugin_events::tick_on(app, ctx, threads));
+        app.plugins.events.waiting()
+    };
+    assert!(frame(&mut app, 1.0, vec![egui::Event::PointerMoved(pos), button(true)], false), "the change is noticed");
+    assert!(frame(&mut app, 1.2, vec![], false), "due, but the button is down");
+    assert!(frame(&mut app, 1.25, vec![button(false)], false), "due, but a second click may follow");
+    assert!(frame(&mut app, 1.6, vec![], false), "still inside a double-click");
+    assert!(!frame(&mut app, 1.8, vec![], false), "delivered once the click is over");
+}
+
 #[test]
 fn design_notifications_retry_a_disconnected_worker_after_the_interval() {
     let mut app = crate::SolveApp::new(solidcraft_engine::Session::default(), Default::default());
