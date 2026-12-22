@@ -6565,7 +6565,7 @@ fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = (spec, parts);
-            return Err(bad(cmd, "a slicer can't be started from the browser"));
+            return Err(bad(cmd, "a browser can't start a slicer. Export an STL or 3MF (File > Export > Mesh) and open that file in your slicer"));
         }
         #[cfg(not(target_arch = "wasm32"))]
         return send::send(
@@ -6597,7 +6597,11 @@ fn save_mesh(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// The browser build can't start a program.
 fn starts_programs(_: &Session) -> std::result::Result<(), String> {
-    if cfg!(target_arch = "wasm32") { Err("a slicer can't be started from the browser".into()) } else { Ok(()) }
+    if cfg!(target_arch = "wasm32") {
+        Err("a browser can't start a slicer. Export an STL or 3MF (File > Export > Mesh) and open that file in your slicer".into())
+    } else {
+        Ok(())
+    }
 }
 
 /// Save the bodies to this user's slicer folder and start the slicer with the file. The file
@@ -6607,7 +6611,7 @@ fn send_to_slicer(s: &mut Session, p: &Value) -> Result<Value> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (s, p);
-        Err(bad(cmd, "a slicer can't be started from the browser"))
+        Err(bad(cmd, "a browser can't start a slicer. Export an STL or 3MF (File > Export > Mesh) and open that file in your slicer"))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
