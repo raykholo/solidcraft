@@ -288,10 +288,8 @@ pub(crate) fn register_runtime_panel(
     let loaded = match cached {
         Some((previous, loaded)) if std::sync::Arc::ptr_eq(&previous, pictures) => loaded,
         _ => {
-            let loaded = std::sync::Arc::new(artwork(solidcraft_engine::plugin::swatches::Report {
-                pictures: (**pictures).clone(),
-                ..Default::default()
-            }));
+            let loaded =
+                std::sync::Arc::new(artwork(solidcraft_engine::plugin::swatches::Report { pictures: (**pictures).clone(), ..Default::default() }));
             ctx.data_mut(|data| data.insert_temp(key, (pictures.clone(), loaded.clone())));
             loaded
         }
