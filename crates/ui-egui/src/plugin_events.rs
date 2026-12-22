@@ -153,6 +153,11 @@ impl State {
 }
 
 pub(crate) fn observe(app: &mut SolveApp) {
+    // A lesson starts from an empty design, so the sample a first visit opens makes way for it.
+    #[cfg(feature = "solidcat")]
+    if app.plugins.events.opened.iter().any(|(plugin, _)| plugin == "learn") {
+        crate::home::clear_launch_bowl(app);
+    }
     let token = app.session.design_token();
     if app.plugins.events.observed_uid != Some(app.session.uid) {
         app.session.plugin_state.listener_data = Default::default();

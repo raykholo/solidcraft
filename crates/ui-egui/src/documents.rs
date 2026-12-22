@@ -3252,6 +3252,8 @@ pub fn new_design(app: &mut SolveApp) {
         return;
     }
     app.home.open = false;
+    #[cfg(feature = "solidcat")]
+    crate::home::clear_launch_bowl(app);
     if active_is_blank(app) {
         crate::prefs::apply_new_design(app);
         // A blank tab kept for New Design is a Unified design's again, after New Part.
