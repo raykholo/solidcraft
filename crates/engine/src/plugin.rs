@@ -1130,8 +1130,9 @@ pub fn adopt_panel_updates(session: &mut Session, updates: PanelUpdates) {
 }
 
 /// The most fuel a design listener or workspace hook runs on, whatever it asks for or Max plugin
-/// fuel allows.
-pub(crate) const FIXED_ENTRY_FUEL: u64 = 1_000_000;
+/// fuel allows. A browser allows more: there a lesson's check ran out of it on small designs, and
+/// no setting raises it.
+pub(crate) const FIXED_ENTRY_FUEL: u64 = if cfg!(target_arch = "wasm32") { 5_000_000 } else { 1_000_000 };
 
 fn workspace_hook_limits(requested: &Limits, ceilings: HostLimits) -> Limits {
     Limits {

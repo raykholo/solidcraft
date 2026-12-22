@@ -45,20 +45,28 @@ impl Reencode for Meter {
         let mut function = self.new_function_with_parsed_locals(&body)?;
         let mut reader = body.get_operators_reader()?;
         while !reader.eof() {
-            // Instrument every original instruction.
-            // The check precedes subtraction, so an exhausted unsigned budget cannot wrap.
-            for instruction in [
-                Instruction::GlobalGet(self.imported),
-                Instruction::I64Eqz,
-                Instruction::If(BlockType::Empty),
-                Instruction::Unreachable,
-                Instruction::End,
-                Instruction::GlobalGet(self.imported),
-                Instruction::I64Const(1),
-                Instruction::I64Sub,
-                Instruction::GlobalSet(self.imported),
-            ] {
-                function.instruction(&instruction);
+            use wasmparser::Operator as Op;
+            // What the desktop's engine counts as free is free here too, so a limit means the same
+            // in both. A loop still pays: only a branch, which costs one, repeats its body.
+            let free = matches!(
+                reader.clone().read()?,
+                Op::Nop | Op::Drop | Op::Block { .. } | Op::Loop { .. } | Op::Unreachable | Op::Return | Op::Else | Op::End
+            );
+            if !free {
+                // The check precedes subtraction, so an exhausted unsigned budget cannot wrap.
+                for instruction in [
+                    Instruction::GlobalGet(self.imported),
+                    Instruction::I64Eqz,
+                    Instruction::If(BlockType::Empty),
+                    Instruction::Unreachable,
+                    Instruction::End,
+                    Instruction::GlobalGet(self.imported),
+                    Instruction::I64Const(1),
+                    Instruction::I64Sub,
+                    Instruction::GlobalSet(self.imported),
+                ] {
+                    function.instruction(&instruction);
+                }
             }
             function.instruction(&self.parse_instruction(&mut reader)?);
         }
