@@ -85,17 +85,14 @@ fn hole_scan(t: vec2<u32>) -> vec4<f32> {
     }
     return best;
 }
-// The best hole any unit holds, four units a turn.
-fn hole_best() -> vec4<f32> {
-    var best = vec4<f32>(0.);
-    for (var n = 0; n < HOLE_UNITS*4; n++) {
-        let x = n%4*4; let y = 1+n/4;
-        let p = textureLoad(sc_state_prev,vec2<i32>(x,y),0); let q = textureLoad(sc_state_prev,vec2<i32>(x+1,y),0);
-        let r = textureLoad(sc_state_prev,vec2<i32>(x+2,y),0); let s = textureLoad(sc_state_prev,vec2<i32>(x+3,y),0);
-        if (p.w > best.w) { best = p; }
-        if (q.w > best.w) { best = q; }
-        if (r.w > best.w) { best = r; }
-        if (s.w > best.w) { best = s; }
+// One of the holes the units hold, a different one each time (`pick`, 0 to 1): the largest may have no room beside
+// it.  Units whose holes lie close together hold the same hole: among those the best score counts.
+fn hole_pick(pick: f32) -> vec4<f32> {
+    var best = vec4<f32>(0.); var most = 0.;
+    for (var n = 0; n < HOLE_UNITS*HOLE_UNITS; n++) {
+        let p = textureLoad(sc_state_prev,vec2<i32>(n%HOLE_UNITS,1+n/HOLE_UNITS),0);
+        let luck = floor(fract(sin(dot(floor(p.xy/24.),vec2<f32>(7.31,3.17))+pick*91.7)*4375.85)*32.)+1.+p.w*.001;
+        if (p.w > 0. && luck > most) { most = luck; best = p; }
     }
     return best;
 }
@@ -151,15 +148,14 @@ fn hole_centre_ok(ac: Act) -> bool {
     let c = hole_centre_pt(ac)*.25;
     return dep(i32(c.x),i32(c.y)) > ac.g.x+HOLE_DEEP*.5;
 }
-// Is the row of the top face from `a` to `b` (points) at depth-texel row j on the plane?
-fn hole_row_clear(j: i32, a: f32, b: f32, pl: vec4<f32>, cx: f32, cy: f32) -> bool {
-    let i0 = i32(floor(min(a,b)*.25)); let i1 = i32(floor(max(a,b)*.25));
-    for (var i = i0; i <= i1; i += 2) {
-        let d = dep(i,j);
-        let p = pl.x+pl.y*(f32(i)-cx)+pl.z*(f32(j)-cy);
-        if (d > .5 && abs(d-p) > 3.) { return false; }
+// How far (points) the top face carries the cat along depth-texel row j, from `a` toward `way`, `most` at the most.
+fn hole_run(j: i32, a: f32, way: f32, most: f32, pl: vec4<f32>, cx: f32, cy: f32) -> f32 {
+    for (var s = 0.; s <= most; s += 8.) {
+        let i = floor((a+way*s)*.25); let d = dep(i32(i),j);
+        // (The first texel is still half rim.)
+        if (s > 0. && (d < .5 || abs(d-pl.x-pl.y*(i-cx)-pl.z*(f32(j)-cy)) > 3.)) { return s-8.; }
     }
-    return true;
+    return most;
 }
 // Lock a hole for a visit: returns an act (a.x = 0 when it is no good).  `cand` is a scan unit's result,
 // `view` the view's size in points, `from_left` the side the cat comes from by default.
@@ -167,9 +163,13 @@ fn hole_start(cand: vec4<f32>, view: vec2<f32>, from_left: bool) -> Act {
     var ac = act_zero();
     if (cand.w <= 0. || !depth_ok()) { return ac; }
     let sh = hole_shape(u32(cand.z)-1u);
-    let cx = i32(cand.x); let cy = i32(cand.y);
-    let pl = hole_plane(cx,cy,sh.x,sh.y);
-    let rims = hole_measure(cx,cy,vec4<f32>(pl.x,pl.y,pl.z,0.));
+    var cx = i32(cand.x); var cy = i32(cand.y);
+    var pl = hole_plane(cx,cy,sh.x,sh.y);
+    var rims = hole_measure(cx,cy,pl);
+    // The scan's grid is coarse: once more from the middle of the rims, or a hole met off its centre looks too small.
+    let mx = i32(floor((rims.x+rims.y)*.5)); let my = i32(floor((rims.z+rims.w)*.5));
+    pl.x += pl.y*f32(mx-cx)+pl.z*f32(my-cy); cx = mx; cy = my;
+    rims = hole_measure(cx,cy,pl);
     let w = (rims.y-rims.x)*4.; let h = (rims.w-rims.z)*4.;
     if (w < HOLE_MIN_W || h < HOLE_MIN_H || w > 200. || h > 120.) { return ac; }
     let rs = ride_scale();
@@ -184,16 +184,17 @@ fn hole_start(cand: vec4<f32>, view: vec2<f32>, from_left: bool) -> Act {
     let rim_l = ctr.x-.9165*a; let rim_r = ctr.x+.9165*a;
     let row = i32(yw*.25);
     let ccx = f32(cx); let ccy = f32(cy);
+    // From the rim back to where the cat stops, and from there as long a run-up as the face has room for.
+    let back = 46.*rs; let most = back+160.*rs;
     var side = select(-1.,1.,from_left);
-    var stop = select(rim_r+46.*rs,rim_l-46.*rs,side > 0.);
-    var ok = hole_row_clear(row,stop-side*(160.+56.)*rs,select(rim_r,rim_l,side > 0.)-side*4.,pl,ccx,ccy);
-    if (!ok) {
+    var run = hole_run(row,select(rim_r,rim_l,side > 0.)-side*4.,-side,most,pl,ccx,ccy);
+    if (run < back) {
         side = -side;
-        stop = select(rim_r+46.*rs,rim_l-46.*rs,side > 0.);
-        ok = hole_row_clear(row,stop-side*(160.+56.)*rs,select(rim_r,rim_l,side > 0.)-side*4.,pl,ccx,ccy);
+        run = hole_run(row,select(rim_r,rim_l,side > 0.)-side*4.,-side,most,pl,ccx,ccy);
     }
-    if (!ok) { return ac; }
-    let start = stop-side*160.*rs;
+    if (run < back) { return ac; }
+    let stop = select(rim_r+back,rim_l-back,side > 0.);
+    let start = stop-side*(run-back);
     // the plane at the middle of the rims
     let mid = vec2<f32>(ctr.x*.25-.5,ctr.y*.25-.5);
     let p0 = pl.x+pl.y*(mid.x-ccx)+pl.z*(mid.y-ccy);
