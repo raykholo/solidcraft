@@ -212,6 +212,35 @@ mod tests {
         assert!(!h.app.home.open);
     }
 
+    /// The panel shows at once with its cards, and their pictures come one a frame.
+    #[test]
+    fn the_panel_opens_at_once_and_its_six_pictures_come_one_a_frame() {
+        crate::cat_overlay::register();
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.plugin_shaders.overlay.pretend_stills();
+        h.call("ui.resize", json!({"width":2400,"height":1100}));
+        h.frames(3);
+        super::toggle(&h.ctx);
+        let looks = crate::cat_coat::PICKER_COATS.len();
+        assert_eq!(looks, 6);
+        let mut drawn = 0;
+        // Two frames to spare for the window's own layout.
+        for frame in 0..looks + 2 {
+            h.frame();
+            let now = h.app.plugin_shaders.overlay.stills_drawn();
+            assert!(now <= drawn + 1, "frame {frame} drew {} pictures", now - drawn);
+            drawn = now;
+            if frame == 1 {
+                assert!(drawn < looks);
+                for (id, _) in crate::cat_coat::PICKER_COATS {
+                    assert!(crate::scenario::rect_of(&format!("cat_looks:{id}")).is_some(), "{id} has its card before its picture");
+                }
+            }
+        }
+        assert_eq!(drawn, looks);
+    }
+
     #[test]
     fn a_new_profile_shows_which_background_it_has() {
         let h = crate::scenario::Harness::new();
