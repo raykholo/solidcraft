@@ -171,9 +171,17 @@ test('the page shows the counts, and no failure reaches it', async () => {
 test("SolidCat's page looks for the choice of WebGL under SolidCat's name", async (t) => {
   const site = fs.mkdtempSync(path.join(os.tmpdir(), 'solidcat-skin-'));
   t.after(() => fs.rmSync(site, { recursive: true, force: true }));
-  for (const file of ['index.html', 'manifest.webmanifest']) fs.copyFileSync(path.join(__dirname, file), path.join(site, file));
-  for (const size of [32, 256, 512]) fs.mkdirSync(path.join(site, 'icons', `${size}x${size}`), { recursive: true });
-  execFileSync('sh', [path.join(__dirname, '../../scripts/solidcat-web-skin.sh'), site]);
+  fs.copyFileSync(path.join(__dirname, 'manifest.webmanifest'), path.join(site, 'manifest.webmanifest'));
+  // Trunk takes its own link lines off the page before the skin runs.
+  const source = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8').split('\n');
+  fs.writeFileSync(path.join(site, 'index.html'), source.filter((line) => !line.includes('<link data-trunk')).join('\n'));
+  // The skin stops when a stock file it replaces is missing.
+  for (const size of [32, 256, 512]) {
+    fs.mkdirSync(path.join(site, 'icons', `${size}x${size}`), { recursive: true });
+    fs.writeFileSync(path.join(site, 'icons', `${size}x${size}`, 'io.tangencylabs.solidcraft.png'), 'stock');
+  }
+  fs.writeFileSync(path.join(site, 'solidcraft-mark.svg'), 'stock');
+  execFileSync('bash', [path.join(__dirname, '../../scripts/solidcat-web-skin.sh'), site]);
   const page = pagePart(fs.readFileSync(path.join(site, 'index.html'), 'utf8'));
   // src/channel.rs `name_in`
   for (const [url, key, starts] of [
