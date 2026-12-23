@@ -305,7 +305,9 @@ pub fn this_install() -> InstallKind {
 #[cfg(windows)]
 fn msi_install_dir(machine: bool) -> Option<PathBuf> {
     let hive = if machine { winreg::enums::HKEY_LOCAL_MACHINE } else { winreg::enums::HKEY_CURRENT_USER };
-    let key = winreg::RegKey::predef(hive).open_subkey(r"Software\SolidCraft").ok()?;
+    // SolidCat's installer keeps its record apart, so the two can be installed side by side.
+    let record = if crate::edition::SOLIDCAT { r"Software\SolidCat" } else { r"Software\SolidCraft" };
+    let key = winreg::RegKey::predef(hive).open_subkey(record).ok()?;
     key.get_value::<String, _>("InstallDir").ok().map(PathBuf::from)
 }
 

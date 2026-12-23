@@ -41,6 +41,19 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 APP_ID=io.tangencylabs.solidcraft
 export APP_ID
 
+# SOLIDCRAFT_EDITION: unset for SolidCraft, solidcat for SolidCat. Anything else is a typing mistake
+# that would package SolidCraft's icons, and SolidCat without its whole icon set stops here, before
+# the build.
+case "${SOLIDCRAFT_EDITION:-}" in
+  "") ;;
+  solidcat)
+    # shellcheck disable=SC1091
+    . "$ROOT/scripts/solidcat-lib.sh"
+    solidcat_icon_set "$ROOT"
+    ;;
+  *) echo "error: SOLIDCRAFT_EDITION is \"$SOLIDCRAFT_EDITION\"; it must be solidcat, or not set for SolidCraft." >&2; exit 1 ;;
+esac
+
 # Emit a GitHub Actions warning (plain stderr outside Actions).
 warn() {
   if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::warning::$*"; else echo "warning: $*" >&2; fi
@@ -67,7 +80,7 @@ make_icons() {
     if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
       png="$ROOT/assets/icons/app/solidcat/solidcat-$s.png"
       for kind in part assembly drawing drawing-template; do
-        cp "$png" "$out/hicolor/${s}x${s}/mimetypes/$APP_ID.$kind.png" || return
+        solidcat_copy "file type icons" "$png" "$out/hicolor/${s}x${s}/mimetypes/$APP_ID.$kind.png"
       done
     else
       png="$ROOT/assets/icons/app/linux/exports/hicolor/${s}x${s}/apps/$APP_ID.png"
@@ -76,7 +89,7 @@ make_icons() {
     cp "$png" "$out/hicolor/${s}x${s}/apps/$APP_ID.png" || return
   done
   if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then
-    cp "$ROOT/assets/icons/app/solidcat/solidcat.ico" "$out/solidcraft.ico"
+    solidcat_copy "app icon" "$ROOT/assets/icons/app/solidcat/solidcat.ico" "$out/solidcraft.ico"
   else
     cp "$ROOT/assets/icons/app/windows/exports/solidcraft.ico" "$out/solidcraft.ico"
   fi

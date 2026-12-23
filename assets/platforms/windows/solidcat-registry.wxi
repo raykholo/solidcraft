@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SolidCat's registry values, included by solidcraft.wxs once per install scope in place of
+  solidcraft-registry.wxi. HKMU is HKLM for all users and HKCU just for me.
+
+  Nothing here is a key or a value that SolidCraft's installer writes, so installing, updating, or
+  removing one leaves the other's alone. An extension, a link scheme, and a program's file name have
+  one owner each in Windows, and an uninstaller removes the owner it wrote, whoever is there by then.
+  So SolidCat only offers itself, under "Open with" and in Settings > Default apps.
+-->
+<Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- What SolidCat opens, under ids of its own. -->
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Design" Value="SolidCat Design" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Design\DefaultIcon" Value="&quot;[#SolidcraftExe]&quot;,0" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Design\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; &quot;%1&quot;" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Part" Value="SolidCat Part" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Part\DefaultIcon" Value="[#PartIcon]" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Part\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; &quot;%1&quot;" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Assembly" Value="SolidCat Assembly" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Assembly\DefaultIcon" Value="[#AssemblyIcon]" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Assembly\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; &quot;%1&quot;" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Drawing" Value="SolidCat Drawing" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Drawing\DefaultIcon" Value="[#DrawingIcon]" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Drawing\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; &quot;%1&quot;" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.DrawingTemplate" Value="SolidCat Drawing Template" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.DrawingTemplate\DefaultIcon" Value="[#DrawingTemplateIcon]" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.DrawingTemplate\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; &quot;%1&quot;" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Model" Value="3D model" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Model\DefaultIcon" Value="&quot;[#SolidcraftExe]&quot;,0" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Model\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; &quot;%1&quot;" Type="string" />
+
+  <!-- "Open with". -->
+  <RegistryValue Root="HKMU" Key="Software\Classes\.sc\OpenWithProgids" Name="Solidcat.Design" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.solidcraft\OpenWithProgids" Name="Solidcat.Design" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.scprt\OpenWithProgids" Name="Solidcat.Part" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.scasm\OpenWithProgids" Name="Solidcat.Assembly" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.scdwg\OpenWithProgids" Name="Solidcat.Drawing" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.scdwgt\OpenWithProgids" Name="Solidcat.DrawingTemplate" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.step\OpenWithProgids" Name="Solidcat.Model" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.stp\OpenWithProgids" Name="Solidcat.Model" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.igs\OpenWithProgids" Name="Solidcat.Model" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.iges\OpenWithProgids" Name="Solidcat.Model" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.3mf\OpenWithProgids" Name="Solidcat.Model" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\.stl\OpenWithProgids" Name="Solidcat.Model" Value="" Type="string" />
+
+  <!-- solidcraft:// links, which SolidCat understands too. -->
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Link" Value="URL:SolidCat" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Link" Name="URL Protocol" Value="" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Link\DefaultIcon" Value="&quot;[#SolidcraftExe]&quot;,0" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\Classes\Solidcat.Link\shell\open\command" Value="&quot;[#SolidcraftExe]&quot; --open-url &quot;%1&quot;" Type="string" />
+
+  <!-- Settings > Default apps: the user can choose SolidCat for any of these. -->
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities" Name="ApplicationName" Value="SolidCat" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities" Name="ApplicationDescription" Value="SolidCat parametric 3D CAD" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities" Name="ApplicationIcon" Value="&quot;[#SolidcraftExe]&quot;,0" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".sc" Value="Solidcat.Design" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".solidcraft" Value="Solidcat.Design" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".scprt" Value="Solidcat.Part" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".scasm" Value="Solidcat.Assembly" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".scdwg" Value="Solidcat.Drawing" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".scdwgt" Value="Solidcat.DrawingTemplate" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".step" Value="Solidcat.Model" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".stp" Value="Solidcat.Model" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".igs" Value="Solidcat.Model" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".iges" Value="Solidcat.Model" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".3mf" Value="Solidcat.Model" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\FileAssociations" Name=".stl" Value="Solidcat.Model" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\SolidCat\Capabilities\UrlAssociations" Name="solidcraft" Value="Solidcat.Link" Type="string" />
+  <RegistryValue Root="HKMU" Key="Software\RegisteredApplications" Name="SolidCat" Value="Software\SolidCat\Capabilities" Type="string" />
+
+  <!-- The Run dialog (Win+R "solidcat"). -->
+  <RegistryValue Root="HKMU" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\solidcat.exe" Value="[#SolidcraftExe]" Type="string" />
+
+  <!-- Where it is installed, for updates and for the app (crates/ui-egui/src/update.rs). -->
+  <RegistryValue Root="HKMU" Key="Software\SolidCat" Name="InstallDir" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+</Include>
