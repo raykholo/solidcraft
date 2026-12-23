@@ -3781,6 +3781,28 @@ fn ui_v2_toolbar_enabled_binding_describes_and_runs() {
         .replace("__ARGS_LEN__", "2")
         .replace("/ui@", "/ui-v2@")
         .replace("/ui-provider@", "/ui-provider-v2@");
+    // The provider's export shim restates the record, so it needs the new type too.
+    let button = r#"(type $def-button-spec (record (field "label" string) (field "icon" (option string)) (field "entry" string)"#;
+    for (from, to) in [
+        (
+            format!("{button}))"),
+            format!(
+                r#"(type $def-bindable-bool (variant (case "literal" bool) (case "bind" string)))
+(import "import-type-bindable-bool" (type $import-bindable-bool (eq $def-bindable-bool)))
+{button} (field "enabled" (option $import-bindable-bool))))"#
+            ),
+        ),
+        (
+            r#"(with "import-type-button-spec""#.into(),
+            r#"(with "import-type-bindable-bool" (type $shim-bindable-bool))
+(with "import-type-button-spec""#
+                .into(),
+        ),
+        ("(component $provider-shim".into(), "(alias export $ui \"bindable-bool\" (type $shim-bindable-bool))\n(component $provider-shim".into()),
+    ] {
+        assert!(source.contains(&from), "ui fixture changed: {from}");
+        source = source.replace(&from, &to);
+    }
     source = source
         .replace(
             "(type $button-spec (record",

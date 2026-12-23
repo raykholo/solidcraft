@@ -144,7 +144,7 @@ async fn command_fixture_commits_and_fresh_instances_repeat() {
     let bytes = fixture("0.2.0");
     prepare_fixture(&manifest, &bytes).await;
     let (host, result) = crate::run(Host::default(), &manifest, &bytes, "make", &json!({}));
-    assert_eq!(result.unwrap(), json!({}));
+    assert_eq!(result.unwrap(), json!({"value":2}), "the entry answers with its last command's result");
     assert_eq!((host.value, host.commits, host.rollbacks), (2, 1, 0));
     let (host, result) = crate::run(host, &manifest, &bytes, "make", &json!({}));
     result.unwrap();
@@ -184,7 +184,7 @@ async fn an_expanded_command_list_may_pass_the_written_limit_but_not_the_catalog
     prepare_fixture(&manifest, &bytes).await;
     let host = Host { catalog: Some(catalog), ..Host::default() };
     let (host, result) = crate::run(host, &manifest, &bytes, "make", &json!({}));
-    assert_eq!(result.unwrap(), json!({}));
+    assert_eq!(result.unwrap(), json!({"value":2}));
     assert_eq!(host.commits, 1);
     let (host, result) = crate::run(Host::default(), &manifest, &bytes, "make", &json!({}));
     assert!(matches!(result, Err(HostError::InvalidManifest { field, .. }) if field == "runtime.commands"));
