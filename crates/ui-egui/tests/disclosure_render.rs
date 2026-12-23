@@ -612,12 +612,12 @@ fn solidcat_ribbon_cat_group() {
         let mode = if dark { "dark" } else { "light" };
         raster::raster(&mut h, &textures, output).save(dir.join(format!("ribbon-cat-{mode}.png"))).unwrap();
         if !dark {
-            h.step(&json!({"click":{"handle":"ribbon:cat:energy"}})).unwrap();
+            h.step(&json!({"click":{"handle":"ribbon:cat:looks"}})).unwrap();
             for _ in 0..3 {
                 raster::paint(&mut h, &mut textures, vec![]);
             }
             let output = raster::paint(&mut h, &mut textures, vec![]);
-            raster::raster(&mut h, &textures, output).save(dir.join("ribbon-cat-energy-open.png")).unwrap();
+            raster::raster(&mut h, &textures, output).save(dir.join("ribbon-cat-looks-open.png")).unwrap();
         }
     }
     solidcraft_theme::set_dark(previous);

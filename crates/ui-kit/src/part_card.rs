@@ -144,6 +144,42 @@ pub fn part_card(ui: &mut Ui, card: PartCard<'_>) -> Response {
     response.on_hover_text(card.name)
 }
 
+/// A card that is one picture the host drew itself (a texture `picture_size` in shape), with its
+/// name under it. The picture keeps its shape; `None` leaves the tile empty until it is drawn.
+pub fn picture_card(
+    ui: &mut Ui,
+    name: &str,
+    picture: Option<egui::TextureId>,
+    picture_size: egui::Vec2,
+    width: f32,
+    selected: bool,
+    accent: TabAccent,
+) -> Response {
+    let t = Tokens::get();
+    let size = PartCardSize::Medium;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, size.height()), Sense::click());
+    let tile = egui::Rect::from_min_size(rect.min, vec2(width, size.picture()));
+    let painter = ui.painter_at(rect.expand(1.0));
+    painter.rect_filled(tile, t.radius_md, if selected { accent.soft } else { t.dialog_footer });
+    if let Some(id) = picture.filter(|_| picture_size.x > 0.0 && picture_size.y > 0.0) {
+        let scale = (tile.width() / picture_size.x).min(tile.height() / picture_size.y);
+        let at = egui::Rect::from_center_size(tile.center(), picture_size * scale);
+        painter.image(id, at, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+    }
+    let edge = if selected {
+        t.primary_border(accent.color)
+    } else if response.hovered() {
+        t.control_border_stroke(t.form_dim)
+    } else {
+        t.control_border_stroke(t.control_border)
+    };
+    painter.rect_stroke(tile, t.radius_md, edge, egui::StrokeKind::Inside);
+    let line = egui::Rect::from_min_max(egui::pos2(rect.left(), tile.bottom() + t.space_4), rect.max);
+    super::text::paint_text(ui, line, name, egui::FontId::proportional(size.font()), t.form_ink, false);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, name));
+    response.on_hover_text(name)
+}
+
 /// A names-only row (the List size): the kind's icon, the name and the kind's pill, in the host's `accent`.
 pub fn part_row(ui: &mut Ui, name: &str, icon: &str, badge: Option<&str>, selected: bool, accent: TabAccent) -> Response {
     let t = Tokens::get();

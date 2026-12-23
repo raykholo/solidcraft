@@ -30,7 +30,7 @@ mod design;
 #[macro_use]
 mod fields;
 pub(crate) mod figures;
-mod general;
+pub(crate) mod general;
 mod graphics;
 #[cfg(test)]
 #[path = "ground_shadow_settings_tests.rs"]
@@ -5083,6 +5083,12 @@ pub fn migrate(mut p: Prefs) -> Prefs {
         p.escape_twice_finishes_sketch = false;
         p.escape_twice_migrated = true;
     }
+    // Every SolidCat file saved while a line drag drew nothing by default carries it off, chosen
+    // or not; it reads as the new default, on, once. Turned off from then on, it stays.
+    if !p.line_drag_migrated {
+        p.line_drag_draws_one |= crate::edition::SOLIDCAT;
+        p.line_drag_migrated = true;
+    }
     let valid_resource = |(kind, id): &(String, String)| !kind.is_empty() && kind.len() <= 64 && !id.is_empty() && id.len() <= 4096;
     p.render_library_favorites = p.render_library_favorites.into_iter().filter(valid_resource).take(256).collect();
     p.render_library_recent = p.render_library_recent.into_iter().filter(valid_resource).take(32).collect();
@@ -5321,6 +5327,7 @@ pub fn lenient(saved: &serde_json::Value) -> Prefs {
         o.insert("agent_chat_turn_limit_migrated".into(), serde_json::Value::Bool(false));
         o.insert("navigator_texture_migrated".into(), serde_json::Value::Bool(false));
         o.insert("escape_twice_migrated".into(), serde_json::Value::Bool(false));
+        o.insert("line_drag_migrated".into(), serde_json::Value::Bool(false));
         for (k, v) in src.iter().take(1000) {
             // Keys this version doesn't have are ignored anyway.
             if !o.contains_key(k) && !LEGACY_PANEL_FIELDS.contains(&k.as_str()) {
@@ -16076,6 +16083,23 @@ mod tests {
             lenient(&json!({"navigator_texture": "themed", "navigator_texture_migrated": true, "msaa": "lots"})).navigator_texture,
             NavigatorTexture::Themed
         );
+    }
+
+    #[test]
+    fn a_line_drag_draws_a_line_once_for_older_solidcat_preferences() {
+        let on = crate::edition::SOLIDCAT;
+        for old in [json!({"line_drag_draws_one": false}), json!({"line_drag_draws_one": false, "msaa": "lots"})] {
+            let read = lenient(&old);
+            assert_eq!(read.line_drag_draws_one, on);
+            assert!(read.line_drag_migrated, "remembered");
+        }
+        assert!(lenient(&json!({"line_drag_draws_one": true})).line_drag_draws_one, "a choice of on stays in both editions");
+        // Turned off afterwards, it stays off across a save and a restart.
+        let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        control(&mut app, &json!({"line_drag_draws_one": false})).unwrap();
+        let mut restored = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+        restored.load_prefs(&app.prefs());
+        assert!(!restored.preferences.line_drag_draws_one);
     }
 
     #[test]

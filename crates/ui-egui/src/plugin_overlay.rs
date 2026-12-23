@@ -68,9 +68,16 @@ pub(crate) struct State {
 struct Preview {
     pending: Option<Pending>,
     gpu: Option<Gpu>,
-    target: Option<Target>,
-    drawn: Option<Vec<u8>>,
+    /// The pictures drawn so far, by slot: Preferences', and one for each look in the panel.
+    stills: std::collections::BTreeMap<usize, Still>,
     failed: bool,
+}
+
+/// One still picture and the palette it was drawn with.
+#[cfg(feature = "cat")]
+struct Still {
+    target: Target,
+    drawn: Option<Vec<u8>>,
 }
 
 #[cfg(feature = "cat")]
@@ -78,20 +85,76 @@ fn preview_changed(drawn: Option<&[u8]>, palette: &[u8]) -> bool {
     drawn != Some(palette)
 }
 
+/// A still cat's picture, in pixels.
+#[cfg(feature = "cat")]
+pub(crate) const STILL_SIZE: [u32; 2] = [272, 176];
+
+/// The cat as it is set now, for Preferences. `false` when it can't be drawn here.
 #[cfg(feature = "cat")]
 pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
-    let Some(rs) = app.plugin_shaders.render_state().cloned() else { return false };
-    let palette = crate::cat_coat::palette_bytes(&crate::cat_coat::themed(app, crate::cat_overlay::ID), app.preferences.cat_chonk);
+    let coat = crate::cat_coat::themed(app, crate::cat_overlay::ID);
+    let Some(id) = cat_still(app, ui.ctx(), 0, &coat) else { return false };
+    ui.image((id, egui::vec2(STILL_SIZE[0] as f32, STILL_SIZE[1] as f32)));
+    true
+}
+
+/// A still picture of the real cat in `coat`, at the size chosen now. Each `slot` keeps its own
+/// picture, drawn again only when the coat or the size changes. `None` while the shader loads, or
+/// without a graphics device.
+#[cfg(feature = "cat")]
+pub(crate) fn cat_still(app: &mut SolveApp, ctx: &egui::Context, slot: usize, coat: &crate::cat_coat::Coat) -> Option<egui::TextureId> {
+    let rs = app.plugin_shaders.render_state().cloned()?;
+    let palette = crate::cat_coat::palette_bytes(coat, app.preferences.cat_chonk);
+    if app.plugin_shaders.overlay.preview.failed {
+        return None;
+    }
+    load_preview(app, ctx, &rs)?;
+    let preview = &mut app.plugin_shaders.overlay.preview;
+    let gpu = preview.gpu.as_mut()?;
+    let still = match preview.stills.entry(slot) {
+        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            let texture = rs.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("cat preview"),
+                size: wgpu::Extent3d { width: STILL_SIZE[0], height: STILL_SIZE[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let id = rs.renderer.write().register_native_texture(&rs.device, &view, wgpu::FilterMode::Linear);
+            entry.insert(Still { target: Target { size: STILL_SIZE, view, id }, drawn: None })
+        }
+    };
+    if preview_changed(still.drawn.as_deref(), &palette) {
+        if let Some(buffer) = &gpu.binds.palette {
+            rs.queue.write_buffer(buffer, 0, &palette);
+        }
+        let tokens = solidcraft_theme::Tokens::get();
+        let legacy = crate::plugin_shaders::host_uniforms(STILL_SIZE, 0.0, 1.0, &app.cam, &tokens, (0.0, [0.0; 2]), [1.0; shader::MAX_SETTINGS]);
+        let uniforms =
+            shader::FrameValues { pointer: [-1.0; 2], reduced_motion: true, ..Default::default() }.uniforms(&legacy, ShaderKind::Overlay).ok()?;
+        // Reserve space around the same sprite box for the largest breed's silhouette.
+        let sprites = [Sprite { rect: [51.0, 33.0, 170.0, 110.0], show: true, clicks: false }];
+        let _ = frame(&rs.device, &rs.queue, gpu, &still.target.view, &uniforms, &sprites, [272.0, 176.0], false, false);
+        still.drawn = Some(palette);
+    }
+    Some(still.target.id)
+}
+
+/// Load the still cat's shader once; `None` when that can't start.
+#[cfg(feature = "cat")]
+fn load_preview(app: &mut SolveApp, ctx: &egui::Context, rs: &egui_wgpu::RenderState) -> Option<()> {
     let folder = crate::plugin_shaders::folder_of(app, crate::cat_overlay::STILL);
     let preview = &mut app.plugin_shaders.overlay.preview;
-    if preview.failed {
-        return false;
-    }
     if preview.gpu.is_none() && preview.pending.is_none() {
-        let Some(folder) = folder else { return false };
+        let folder = folder?;
         let pending: Pending = Arc::default();
         let slot = pending.clone();
-        let repaint = ui.ctx().clone();
+        let repaint = ctx.clone();
         let (device, queue) = (rs.device.clone(), rs.queue.clone());
         let path = place_path(Caps::of(&rs.adapter));
         let load = move || {
@@ -115,7 +178,7 @@ pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
         };
         if spawned.is_err() {
             preview.failed = true;
-            return false;
+            return None;
         }
         preview.pending = Some(pending);
     }
@@ -130,42 +193,7 @@ pub(crate) fn cat_preview(app: &mut SolveApp, ui: &mut egui::Ui) -> bool {
             }
         }
     }
-    let Some(gpu) = preview.gpu.as_mut() else { return false };
-    const SIZE: [u32; 2] = [272, 176];
-    if preview.target.is_none() {
-        let texture = rs.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cat preview"),
-            size: wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
-        let id = rs.renderer.write().register_native_texture(&rs.device, &view, wgpu::FilterMode::Linear);
-        preview.target = Some(Target { size: SIZE, view, id });
-    }
-    let Some(target) = &preview.target else { return false };
-    if preview_changed(preview.drawn.as_deref(), &palette) {
-        if let Some(buffer) = &gpu.binds.palette {
-            rs.queue.write_buffer(buffer, 0, &palette);
-        }
-        let tokens = solidcraft_theme::Tokens::get();
-        let legacy = crate::plugin_shaders::host_uniforms(SIZE, 0.0, 1.0, &app.cam, &tokens, (0.0, [0.0; 2]), [1.0; shader::MAX_SETTINGS]);
-        let Ok(uniforms) =
-            shader::FrameValues { pointer: [-1.0; 2], reduced_motion: true, ..Default::default() }.uniforms(&legacy, ShaderKind::Overlay)
-        else {
-            return false;
-        };
-        // Reserve space around the same sprite box for the largest breed's silhouette.
-        let sprites = [Sprite { rect: [51.0, 33.0, 170.0, 110.0], show: true, clicks: false }];
-        let _ = frame(&rs.device, &rs.queue, gpu, &target.view, &uniforms, &sprites, [272.0, 176.0], false, false);
-        preview.drawn = Some(palette);
-    }
-    ui.image((target.id, egui::vec2(272.0, 176.0)));
-    true
+    Some(())
 }
 
 struct Active {

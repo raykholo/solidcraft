@@ -55,6 +55,12 @@ macro_rules! unpaged_preferences {
             /// back on in Preferences stays.
             #[serde(default)]
             escape_twice_migrated: bool = true;
+            /// Read with a line drag drawing a line by default in SolidCat. Missing (false) only in
+            /// preferences saved before that, which carry `line_drag_draws_one: false` whether it was
+            /// chosen or not: [`migrate`] turns it on once in SolidCat and sets this, so turning it off
+            /// in Preferences stays.
+            #[serde(default)]
+            line_drag_migrated: bool = true;
             /// The distance the last new extrude was applied with, in mm (empty until one is); kept when
             /// defaults are restored.
             extrude_last_distance: String = String::new();

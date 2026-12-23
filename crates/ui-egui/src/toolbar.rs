@@ -534,7 +534,7 @@ fn draw_bar_offers(app: &mut SolveApp, ui: &mut egui::Ui, out: &app_bar::BarOut)
 }
 
 /// Edition-local settings use the same appearance host as Preferences.
-fn solidcat_pick(app: &mut SolveApp, id: &str, _now: f64) {
+pub(crate) fn solidcat_pick(app: &mut SolveApp, id: &str, _now: f64) {
     if !crate::edition::SOLIDCAT {
         return;
     }
@@ -572,53 +572,21 @@ fn solidcat_pick(app: &mut SolveApp, id: &str, _now: f64) {
 
 // These are ordinary ribbon buttons; their actions share the title-bar dispatcher.
 #[cfg(feature = "cat")]
-const CAT_BUTTONS: [&str; 6] = ["purrcy", "pet", "feed", "energy", "background", "toggle"];
+const CAT_BUTTONS: [&str; 5] = ["looks", "purrcy", "pet", "feed", "toggle"];
 
 #[cfg(feature = "cat")]
-fn cat_ribbon_rows(app: &SolveApp, mode: &str) -> Vec<ui_kit::Item> {
-    use ui_kit::Item;
-    let mut rows: Vec<Item> = Vec::new();
-    if mode == "all" {
-        for action in CAT_BUTTONS {
-            let mut item = Item::action(&format!("solidcat:{action}"), app.tr(&format!("cat.ribbon.{action}")), &format!("cat_{action}"));
-            if action == "energy" || action == "background" {
-                item.children = cat_ribbon_rows(app, action);
-            }
-            if action == "toggle" {
-                item = item.checked(crate::cat_overlay::is_on(app));
-            }
-            rows.push(item);
-        }
-    } else if mode == "energy" {
-        for energy in ["calm", "playful", "zoomies", "chaos", "background"] {
-            let id = format!("solidcat:energy:{energy}");
-            rows.push(
-                Item::action(&id, app.tr(&format!("cat.energy.{energy}")), "")
-                    .checked(app.preferences.cat_energy == energy)
-                    .alias(&format!("ribbon:cat:energy:{energy}")),
-            );
-        }
-    } else {
-        for (slug, theme, rgb) in [
-            ("cream", "solidcat", [255, 244, 221]),
-            ("peach", "solidcat-peach", [255, 216, 192]),
-            ("apricot", "solidcat-apricot", [255, 194, 139]),
-            ("orange", "solidcat-orange", [245, 143, 55]),
-            ("night", "solidcat-dark", [39, 32, 44]),
-        ] {
-            let mut item = Item::action(&format!("solidcat:background:{slug}"), app.tr(&format!("cat.menu.{slug}")), "")
-                .checked(app.preferences.theme == theme)
-                .alias(&format!("ribbon:cat:background:{slug}"));
-            item.swatch = Some(rgb);
-            rows.push(item);
-        }
-    }
-    rows
+fn cat_ribbon_rows(app: &SolveApp) -> Vec<ui_kit::Item> {
+    let row = |action: &str| {
+        let item = ui_kit::Item::action(&format!("solidcat:{action}"), app.tr(&format!("cat.ribbon.{action}")), &format!("cat_{action}"));
+        if action == "toggle" { item.checked(crate::cat_overlay::is_on(app)) } else { item }
+    };
+    CAT_BUTTONS.iter().map(|action| row(action)).collect()
 }
 
 #[cfg(feature = "cat")]
 fn cat_ribbon_pick(app: &mut SolveApp, ctx: &egui::Context, id: &str) {
     match id {
+        "solidcat:looks" => crate::cat_looks::toggle(ctx),
         "solidcat:purrcy" => app.help.cat_helper.visit_now(),
         "solidcat:toggle" => {
             let on = !crate::cat_overlay::is_on(app);
@@ -2575,7 +2543,11 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
                             size: ribbon::ButtonSize { width: ribbon::button_width(&painter, &cat_labels[i]), min_width: BUTTON_MIN_WIDTH },
                             enabled: true,
                             planned: false,
-                            pressed: *action == "toggle" && crate::cat_overlay::is_on(app),
+                            pressed: match *action {
+                                "toggle" => crate::cat_overlay::is_on(app),
+                                "looks" => crate::cat_looks::is_open(ui.ctx()),
+                                _ => false,
+                            },
                             exit: false,
                             split: None,
                             app_paints: false,
@@ -2588,7 +2560,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
                     enabled: true,
                     open: false,
                     running: None,
-                    more: cat_ribbon_rows(app, "all"),
+                    more: cat_ribbon_rows(app),
                 },
             );
         }
@@ -2604,7 +2576,7 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
                 #[cfg(feature = "cat")]
                 let group = if let Some(index) = cat_index {
                     if group == index {
-                        return Some(cat_ribbon_rows(app, "all"));
+                        return Some(cat_ribbon_rows(app));
                     }
                     group - usize::from(group > index)
                 } else {
@@ -2641,23 +2613,15 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
             // The pass the Cat popup opened on: its opening click must not also close it.
             let pass = ui.ctx().cumulative_pass_nr();
             out.actions.retain_mut(|action| match action {
-                ribbon::Action::Run { id, rect, .. } if id.starts_with("solidcat:") => {
-                    if id == "solidcat:energy" || id == "solidcat:background" {
-                        let mode = id.trim_start_matches("solidcat:").to_owned();
-                        ui.ctx().data_mut(|d| {
-                            d.insert_temp(popup, (mode, *rect));
-                            d.insert_temp(popup.with("opened"), pass);
-                        });
-                    } else {
-                        cat_ribbon_pick(app, ui.ctx(), id);
-                    }
+                ribbon::Action::Run { id, .. } if id.starts_with("solidcat:") => {
+                    cat_ribbon_pick(app, ui.ctx(), id);
                     false
                 }
                 ribbon::Action::Section { group } | ribbon::Action::Open { group } => {
                     if *group == index {
                         if let Some(g) = out.groups.iter().find(|g| g.group == index) {
                             ui.ctx().data_mut(|d| {
-                                d.insert_temp(popup, ("all".to_owned(), g.label));
+                                d.insert_temp(popup, g.label);
                                 d.insert_temp(popup.with("opened"), pass);
                             });
                         }
@@ -2673,15 +2637,15 @@ fn ribbon_contents(app: &mut SolveApp, ui: &mut egui::Ui, shape: RibbonShape) ->
                 }
                 _ => true,
             });
-            if let Some((mode, rect)) = ui.ctx().data(|d| d.get_temp::<(String, Rect)>(popup)) {
-                let items = cat_ribbon_rows(app, &mode);
+            if let Some(rect) = ui.ctx().data(|d| d.get_temp::<Rect>(popup)) {
+                let items = cat_ribbon_rows(app);
                 let just_opened = ui.ctx().data(|d| d.get_temp::<u64>(popup.with("opened"))) == Some(pass);
                 let result = ui_kit::Menu::popup(ui.ctx(), popup.with("menu"), ui_kit::MenuAnchor::Rect(rect), &items, just_opened);
                 if let Some(item) = result.picked {
                     cat_ribbon_pick(app, ui.ctx(), &item.id);
                 }
                 if result.close {
-                    ui.ctx().data_mut(|d| d.remove::<(String, Rect)>(popup));
+                    ui.ctx().data_mut(|d| d.remove::<Rect>(popup));
                 }
             }
             out.buttons.retain(|b| b.group != index);
@@ -7746,14 +7710,6 @@ mod app_bar_tests {
         let on = crate::cat_overlay::is_on(&h.app);
         h.step(&json!({"click":{"handle":"ribbon:cat:toggle"}})).unwrap();
         assert_eq!(crate::cat_overlay::is_on(&h.app), !on);
-        h.step(&json!({"click":{"handle":"ribbon:cat:energy"}})).unwrap();
-        h.frames(2);
-        h.step(&json!({"click":{"handle":"ribbon:cat:energy:chaos"}})).unwrap();
-        assert_eq!(h.app.preferences.cat_energy, "chaos");
-        h.step(&json!({"click":{"handle":"ribbon:cat:background"}})).unwrap();
-        h.frames(2);
-        h.step(&json!({"click":{"handle":"ribbon:cat:background:peach"}})).unwrap();
-        assert_eq!(h.app.preferences.theme, "solidcat-peach");
     }
 
     use super::*;
