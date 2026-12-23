@@ -23,6 +23,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use solidcraft_doc::value_reader;
 use solidcraft_io::{AirfoilFormat, MAX_AIRFOIL_BYTES, MAX_DRAWING_BYTES};
 
 use super::check::{located, whole};
@@ -169,7 +170,7 @@ fn leave_unread(value: &mut Value) {
 fn read_keys<'de, D: Deserializer<'de>>(d: D) -> Result<InsertDrawingKeys, D::Error> {
     let mut value = Value::deserialize(d)?;
     leave_unread(&mut value);
-    serde_path_to_error::deserialize(&value).map_err(|e| D::Error::custom(located(&e)))
+    value_reader::located(&value).map_err(|e| D::Error::custom(located(&e)))
 }
 
 /// Insert a DXF drawing into a sketch as curves: the active sketch, or a new one when none is
@@ -476,7 +477,7 @@ impl<'de> Deserialize<'de> for InsertAirfoilParams {
         {
             keys.remove("path");
         }
-        serde_path_to_error::deserialize(&value).map(InsertAirfoilParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(InsertAirfoilParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 

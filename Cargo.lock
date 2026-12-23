@@ -6944,7 +6944,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "serde_path_to_error",
  "sha2 0.10.9",
  "solidcraft-bookmarks",
  "solidcraft-color",
@@ -7212,7 +7211,9 @@ name = "solidcraft-format"
 version = "0.69.0"
 dependencies = [
  "crc32fast",
+ "serde",
  "serde_json",
+ "serde_path_to_error",
  "sha2 0.10.9",
  "zip",
 ]

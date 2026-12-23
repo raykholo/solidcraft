@@ -21,6 +21,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+use solidcraft_doc::value_reader;
 
 use super::check::{located, whole};
 use super::types::{not_blank_pattern, whitespace_class};
@@ -106,7 +107,7 @@ fn leave_unread(value: &mut Value) {
 fn read_keys<'de, D: Deserializer<'de>>(d: D) -> Result<SaveMeshKeys, D::Error> {
     let mut value = Value::deserialize(d)?;
     leave_unread(&mut value);
-    serde_path_to_error::deserialize(&value).map_err(|e| D::Error::custom(located(&e)))
+    value_reader::located(&value).map_err(|e| D::Error::custom(located(&e)))
 }
 
 /// Save bodies as a mesh file: binary or ASCII STL, 3MF, or 3MF with a face tag on each triangle.

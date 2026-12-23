@@ -9,6 +9,7 @@ use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, Schema};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use solidcraft_doc::value_reader::{self, Located};
 
 use super::record;
 use crate::cmd::Run;
@@ -197,7 +198,7 @@ impl<P: DeserializeOwned + JsonSchema + 'static> Contract for TypedContract<P> {
             _ => return vec![Issue { path: String::new(), message: "parameters must be an object".into(), suggestion: None }],
         };
         let mut issues = unknown_keys(object, &self.allowed_keys());
-        if let Err(e) = serde_path_to_error::deserialize::<_, P>(params) {
+        if let Err(e) = value_reader::located::<P>(params) {
             issues.push(parse_issue(&e));
         }
         issues
@@ -237,14 +238,9 @@ const LOCATED: char = '\u{2}';
 
 /// `e`, an error deserializing a flattened `FeatureCommon`, as a deserializer's message that
 /// keeps its path, for [`parse_issue`].
-pub(crate) fn located(e: &serde_path_to_error::Error<serde_json::Error>) -> String {
-    let located = serde_json::to_string(&(error_path(e), e.inner().to_string())).unwrap_or_default();
+pub(crate) fn located(e: &Located) -> String {
+    let located = serde_json::to_string(&(&e.path, e.error.to_string())).unwrap_or_default();
     format!("{LOCATED}{located}")
-}
-
-fn error_path(e: &serde_path_to_error::Error<serde_json::Error>) -> String {
-    let path = e.path().to_string();
-    if path == "." { String::new() } else { path }
 }
 
 /// The top-level property names of a schema, following `allOf`/`anyOf`/`oneOf` and `$ref`s
@@ -351,13 +347,13 @@ fn typo_distance(a: &str, b: &str) -> usize {
 /// The command `cmd`'s parameters `p` as its contract type `P`, refused in the words the contract
 /// check uses, so the handler and the check say the same thing about the same mistake.
 pub(crate) fn read<P: DeserializeOwned>(cmd: &str, p: &Value) -> Result<P> {
-    serde_path_to_error::deserialize(p).map_err(|e| bad(cmd, parse_issue(&e).message))
+    value_reader::located(p).map_err(|e| bad(cmd, parse_issue(&e).message))
 }
 
 /// A deserialization failure as an issue, in the engine's style.
-pub(crate) fn parse_issue(e: &serde_path_to_error::Error<serde_json::Error>) -> Issue {
-    let path = error_path(e);
-    let inner = e.inner().to_string();
+pub(crate) fn parse_issue(e: &Located) -> Issue {
+    let path = e.path.clone();
+    let inner = e.error.to_string();
     // An error from a flattened `FeatureCommon`: its field continues the path.
     let (path, inner) = match inner.strip_prefix(LOCATED).and_then(|r| serde_json::from_str::<(String, String)>(r).ok()) {
         Some((field, inner)) if path.is_empty() => (field, inner),

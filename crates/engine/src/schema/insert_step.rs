@@ -30,6 +30,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+use solidcraft_doc::value_reader;
 
 use super::check::{located, whole};
 use super::component::{ExprMatrixParam, MatrixTolerance};
@@ -332,10 +333,10 @@ impl<'de> Deserialize<'de> for InsertStepParams {
             && !path.and_then(Value::as_str).is_some_and(crate::cmd::usable_path)
         {
             let only = json!({"path": path.cloned().unwrap_or(Value::Null)});
-            return serde_path_to_error::deserialize::<_, InsertStepKeys>(&only).map(InsertStepParams).map_err(|e| D::Error::custom(located(&e)));
+            return value_reader::located::<InsertStepKeys>(&only).map(InsertStepParams).map_err(|e| D::Error::custom(located(&e)));
         }
         leave_unread(&mut value);
-        serde_path_to_error::deserialize(&value).map(InsertStepParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(InsertStepParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 

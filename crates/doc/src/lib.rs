@@ -116,6 +116,7 @@ mod profile_refs;
 pub mod progress;
 pub mod routes;
 pub mod worker_scope;
+pub use solidcraft_format::value_reader;
 pub use thread_forms::ScrewThread;
 pub use thread_forms::read_thread;
 pub use thread_forms::series_sizes;

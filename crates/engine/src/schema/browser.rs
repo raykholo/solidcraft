@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use solidcraft_doc::BrowserEntry;
 use solidcraft_doc::ids::ObjectId;
+use solidcraft_doc::value_reader;
 
 use super::canvas::CanvasPlane;
 use super::check::{located, whole};
@@ -1987,7 +1988,7 @@ impl<'de> Deserialize<'de> for ViewApplyParams {
         } else if let Some(keys) = value.as_object_mut() {
             keys.remove("view");
         }
-        serde_path_to_error::deserialize(&value).map(ViewApplyParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(ViewApplyParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 
