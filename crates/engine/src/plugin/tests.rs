@@ -7548,7 +7548,14 @@ mod exporters {
                 (type $export-type (func (param "slot" string) (param "options" $"#type4 json") (result $export-result)))"##,
             )
             .replace("(func $execute (;1;) (type 7)", "(func $execute (;1;) (type $export-type)")
-            .replace(r#"(export "execute" (func $execute))"#, r#"(export "export-file" (func $execute))"#)
+            .replace(
+                r#"(func $import-execute (param "entry" string) (param "params" $import-json) (result (result $import-json (error $import-plugin-error))))"#,
+                r#"(func $import-execute (param "slot" string) (param "options" $import-json) (result (result (list u8) (error $import-plugin-error))))"#,
+            )
+            .replace(
+                r#"(export "execute" (func $import-execute) (func (param "entry" string) (param "params" $export-json) (result (result $export-json (error $export-plugin-error)))))"#,
+                r#"(export "export-file" (func $import-execute) (func (param "slot" string) (param "options" $export-json) (result (result (list u8) (error $export-plugin-error)))))"#,
+            )
             .replace(
                 r#"(export "__PACKAGE__/entry@__VERSION__" (instance $command))"#,
                 r#"(export "__PACKAGE__/formats-provider@__VERSION__" (instance $command))"#,

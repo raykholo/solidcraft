@@ -2136,7 +2136,9 @@ fn design_notifications_without_threads_wait_for_a_double_click() {
     assert!(frame(&mut app, 1.2, vec![], false), "due, but the button is down");
     assert!(frame(&mut app, 1.25, vec![button(false)], false), "due, but a second click may follow");
     assert!(frame(&mut app, 1.6, vec![], false), "still inside a double-click");
-    assert!(!frame(&mut app, 1.8, vec![], false), "delivered once the click is over");
+    // The design's news goes first, the view's in the frame after it.
+    frame(&mut app, 1.8, vec![], false);
+    assert!(!frame(&mut app, 1.85, vec![], false), "delivered once the click is over");
 }
 
 /// The answer comes in after the frame's panels are drawn: without another frame it would show
@@ -3749,6 +3751,8 @@ fn panel_timers_are_cancelled_before_dispatch_when_the_panel_is_closed() {
     let ctx = egui::Context::default();
     crate::plugin_events::observe(&mut app);
     app.plugins.events.take_due(0.11);
+    // The settled view has its own notification; this test is about the timer alone.
+    assert!(app.plugins.events.take_due(0.11).is_none());
     app.session.plugin_state.timers.push(solidcraft_engine::plugin::PanelTimer {
         plugin: "closed".into(),
         entry: "refresh".into(),
