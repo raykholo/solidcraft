@@ -385,6 +385,7 @@ fn the_policy_interval_sets_the_hours_between_automatic_checks() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn the_policy_interval_reaches_the_scheduler_in_the_app() {
     let dir = scratch();
     let (feed, _version) = next_release_feed(&dir.0);
@@ -463,6 +464,7 @@ fn wait_for_check(h: &mut crate::scenario::Harness) {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn a_new_launch_checks_even_when_the_last_check_was_today() {
     let dir = scratch();
     let (feed, version) = next_release_feed(&dir.0);
@@ -486,6 +488,7 @@ fn a_new_launch_checks_even_when_the_last_check_was_today() {
 /// context inside its own read of it (the tab strip's `ctx.viewport_id()` inside `ctx.data`): the
 /// inner read waited on the repaint, which waited on the outer read (#21091). No frame nests them.
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn the_window_never_locks_its_context_inside_its_own_lock_while_a_check_runs() {
     let dir = scratch();
     let (feed, version) = next_release_feed(&dir.0);
@@ -545,6 +548,7 @@ fn an_organizations_policy_turns_update_checks_off_whatever_the_preference_says(
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn an_organizations_policy_keeps_update_checks_on_whatever_the_preference_says() {
     let dir = scratch();
     let (feed, version) = next_release_feed(&dir.0);
@@ -559,6 +563,7 @@ fn an_organizations_policy_keeps_update_checks_on_whatever_the_preference_says()
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn a_setting_under_policy_shows_the_organizations_value_and_cannot_be_changed() {
     use egui::accesskit::{Role, Toggled};
     let _language = solidcraft_ui_text::scope("en");
@@ -608,6 +613,7 @@ fn a_setting_under_policy_shows_the_organizations_value_and_cannot_be_changed() 
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn help_menu_checks_with_automatic_checks_off_and_offers_installation() {
     let dir = scratch();
     let (feed, version) = next_release_feed(&dir.0);
@@ -649,6 +655,7 @@ fn pending_check() -> (crate::scenario::Harness, std::sync::mpsc::Sender<Result<
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn help_check_shows_progress_and_up_to_date_then_closes() {
     let (mut h, tx) = pending_check();
     h.call("ui.help", json!({"item": "updates"}));
@@ -675,6 +682,7 @@ fn help_check_shows_progress_and_up_to_date_then_closes() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn help_check_reports_network_errors_and_rate_limits_in_the_window() {
     for error in [FetchError::Failed("offline".into()), FetchError::RateLimited { retry_after_s: 3600 }] {
         let (mut h, tx) = pending_check();
@@ -693,6 +701,7 @@ fn help_check_reports_network_errors_and_rate_limits_in_the_window() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn help_check_result_follows_the_selected_language() {
     let (mut h, tx) = pending_check();
     h.call("ui.prefs", json!({"language": "de"}));
@@ -714,6 +723,7 @@ fn help_check_result_follows_the_selected_language() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn help_check_explains_when_checks_are_unavailable() {
     let mut h = crate::scenario::Harness::new();
     h.app.updater.off = true;
@@ -724,6 +734,7 @@ fn help_check_explains_when_checks_are_unavailable() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn closing_a_manual_check_does_not_reopen_it_when_an_update_arrives() {
     let (mut h, tx) = pending_check();
     h.call("ui.help", json!({"item": "updates"}));
@@ -802,6 +813,7 @@ fn the_updater_lets_the_window_rest() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn help_check_keeps_an_active_installation_on_screen() {
     let (mut h, dir) = open_update_window(None);
     let (_tx, rx) = std::sync::mpsc::channel();
@@ -815,6 +827,7 @@ fn help_check_keeps_an_active_installation_on_screen() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn the_title_bar_offers_the_new_version_and_opens_the_update_window() {
     let dir = scratch();
     let (feed, version) = next_release_feed(&dir.0);
@@ -908,6 +921,7 @@ fn windows_update_offer(notes: &str) -> crate::scenario::Harness {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn russian_update_actions_fit_when_the_window_is_narrow() {
     let notes = "- Confirm the full footer stays visible even with a long list of release notes.\n".repeat(28);
     for (width, action) in [(449, "cancel"), (220, "apply")] {
@@ -962,6 +976,7 @@ fn release_note_pr_numbers_are_painted_once_and_keep_their_link() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn the_pill_shortens_in_a_narrow_title_bar() {
     let dir = scratch();
     let (feed, version) = next_release_feed(&dir.0);
@@ -1003,6 +1018,7 @@ fn the_pill_shortens_in_a_narrow_title_bar() {
 /// Update, Donate and Discord are one kind of chip: the same height in both panel layouts, never
 /// crossing each other or Report a bug, at a wide and at narrow window widths.
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn the_update_chip_matches_the_link_chips_in_both_layouts() {
     let dir = scratch();
     let (feed, _) = next_release_feed(&dir.0);
@@ -1265,6 +1281,7 @@ fn unavailable_preferences_show_disabled_update_controls_and_real_values() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn general_updates_show_real_status_and_time_and_check_now_uses_the_existing_feed() {
     let dir = scratch();
     let (feed, version) = next_release_feed(&dir.0);
@@ -1416,6 +1433,7 @@ fn open_update_window(managed: Option<&str>) -> (crate::scenario::Harness, Scrat
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn a_managed_install_points_to_its_manager_instead_of_updating_itself() {
     let (mut h, _dir) = open_update_window(Some("ArtCraft Launcher"));
     assert_eq!(install_method(&mut h.app), None, "no AppImage self-replace");
@@ -1430,6 +1448,7 @@ fn a_managed_install_points_to_its_manager_instead_of_updating_itself() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn an_unmanaged_install_updates_itself_as_before() {
     let (mut h, _dir) = open_update_window(None);
     assert_eq!(install_method(&mut h.app), Some(install::Method::AppImage("/home/me/SolidCraft.AppImage".into())));
@@ -1441,6 +1460,7 @@ fn an_unmanaged_install_updates_itself_as_before() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn periodic_checks_refresh_the_offered_label() {
     let dir = scratch();
     let (feed, first) = next_release_feed(&dir.0);
@@ -1463,6 +1483,7 @@ fn periodic_checks_refresh_the_offered_label() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn install_selection_refreshes_the_button_and_progress_before_completion() {
     let dir = scratch();
     let target = dir.0.join("SolidCraft.AppImage");
@@ -1505,6 +1526,7 @@ fn install_selection_refreshes_the_button_and_progress_before_completion() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn cancel_download_leaves_downloading_immediately() {
     // Cancel must clear the job from the UI at once so the card leaves "Downloading" without
     // waiting for a stalled feed or checksum GET (#8908).
@@ -1829,6 +1851,7 @@ fn the_test_feed_file_wins_over_the_policy_feed() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn a_check_started_by_the_app_reads_the_policy_feed() {
     let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut h = crate::scenario::Harness::new();
@@ -1844,6 +1867,7 @@ fn a_check_started_by_the_app_reads_the_policy_feed() {
 
 /// Every build but the Mac App Store one keeps the updater (`STORE_BUILD`, issue #26091).
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn every_other_build_keeps_the_updater() {
     assert!(crate::help::listed("updates"));
     let dir = scratch();
@@ -1919,6 +1943,7 @@ fn update_max_version_bar_paints_approval_notice() {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn update_max_version_check_keeps_status_alongside_approval() {
     let cases: [fn() -> (Status, String); 3] = [
         || (Status::Checking, tr!("update.checking").to_string()),
@@ -2176,6 +2201,7 @@ fn on_unix_a_window_is_never_signalled_and_the_update_waits_for_the_user_to_clos
 /// installation. The update finds both, closes the CLI and leaves the window running.
 #[cfg(unix)]
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no updater of its own")]
 fn a_running_mcp_server_holding_the_installation_is_closed_and_a_window_is_left_alone() {
     let install = scratch();
     let sleep = ["/bin/sleep", "/usr/bin/sleep"].into_iter().find(|p| Path::new(p).exists()).unwrap();
