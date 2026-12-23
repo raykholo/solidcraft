@@ -1257,6 +1257,8 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
     });
     let shortcut = if cfg!(target_os = "macos") { "⌘O" } else { "Ctrl+O" };
     let open_hint = tr!("home.open_hint", shortcut = shortcut);
+    // The browser build of SolidCat has no IGES reader.
+    let import_hint = if solidcraft_engine::io::SLIM_BROWSER { tr!(app, "cat.import_hint_web") } else { tr!(app, "home.import_hint") };
     #[cfg_attr(not(feature = "solidcat"), allow(unused_mut))]
     let mut tiles: Vec<_> = [
         // A Unified design: everything in one .sc, as ever, first.
@@ -1274,7 +1276,7 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
             FileAction::NewDrawingFile,
         ),
         ("home:open_tile", "open", tr!(app, "home.open"), open_hint.into(), false, FileAction::Open),
-        ("home:import", "import", tr!(app, "home.import"), tr!(app, "home.import_hint").into(), false, FileAction::Import),
+        ("home:import", "import", tr!(app, "home.import"), import_hint.into(), false, FileAction::Import),
     ]
     .into_iter()
     .map(|(id, icon, title, hint, primary, chosen)| start_page::Tile {
