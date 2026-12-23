@@ -223,6 +223,7 @@ pub(super) fn sync(app: &mut crate::SolveApp) -> PanelResult<()> {
         let panel =
             current.panels.values().find(|panel| panel.plugin == plugin && panel.panel.id == event.panel && panel.approval == approval).cloned();
         drop(current);
+        app.plugins.events.pressed(&plugin);
         if let Some(panel) = panel {
             let file = file_control(&panel.panel, &event.path);
             // A change without a value asks the host to choose one: a file for a file control, a

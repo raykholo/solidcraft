@@ -156,13 +156,20 @@ listener declaring only `design.changed` never receives `links` or disk-only
 notifications.
 
 Handlers run on the command worker, away from the window thread, with their own
-budget: at most 1,000,000 fuel, 16 MiB memory, 512 KiB stack and 100 ms execution time, further
+budget: at most 1,000,000 fuel, 16 MiB memory, 512 KiB stack and 2,000 ms execution time, further
 limited by their requested budgets. They may refresh caches.
 Editing, file writes and starting jobs are refused with existing typed permission
 errors. A failure is shown in Preferences › Plugins and never fails the action
 that triggered the notification. Each invocation uses a fresh guest instance.
 Handler results use the existing 1 MiB JSON reply limit; retained panel data is
 limited to 16 MiB in total. Exceeding either limit reports a typed limit error.
+
+A listener that found the user done with something can ask for one of its own panel's buttons to be
+pressed: `{"follow_up": {"panel": "main", "button": "next", "entry": "next", "after_ms": 1000}}` in its
+reply, where `button` is the control's id and `entry` its `on_press`. The host presses it once, with the
+same checks as a click, when the wait is over (250 ms to 10 s), no mouse button is down, no shape is
+half drawn, no command is open and no text is being typed. It is dropped if the design, the open sketch or the view changes first, or the user presses a
+button of that plugin; the listener can ask again.
 
 A listener can refresh its own plugin's docked panel with `ui.set-data`, and rebuild
 its controls tree with `ui.set-controls`. The host
