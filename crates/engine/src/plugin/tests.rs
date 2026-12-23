@@ -8845,6 +8845,28 @@ fn background(px: ScPixel) -> vec4<f32> { return sc.top; }
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// A `.zip` holds as many files as the folder it installs to: a package with a small picture
+    /// for each of its many pages installs, and one file more is refused with the count.
+    #[test]
+    fn a_zip_holds_as_many_files_as_a_plugin_folder() {
+        let manifest = manifest_bytes("gears", json!(["commands@0.1"]));
+        let pictures: Vec<String> = (0..1023).map(|i| format!("{i}.png")).collect();
+        let package = |pictures: &[String]| {
+            let mut files: Vec<(&str, &[u8])> = vec![("plugin.json", &manifest[..]), ("plugin.wasm", b"\0asm")];
+            files.extend(pictures.iter().map(|name| (name.as_str(), &b"x"[..])));
+            zip(&files)
+        };
+        let (mut s, root) = session("many-files");
+        let path = put(&root, "full.zip", &package(&pictures[..1022]));
+        let dry = s.execute("plugin.install", &json!({"path": path, "dry_run": true})).unwrap();
+        s.execute("plugin.install", &json!({"path": path, "approval": dry["approval"], "archive": dry["archive"]})).unwrap();
+        assert!(root.join("plugins/gears/1021.png").is_file());
+        let error = unpack(&package(&pictures)).unwrap_err();
+        assert_eq!(error, InstallError::Archive(safe_zip::Error::TooManyEntries(1024)));
+        assert!(error.to_string().contains("1024"), "{error}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn unsafe_oversized_and_incomplete_zips_are_refused_before_anything_is_written() {
         let good_bytes = manifest_bytes("gears", json!(["commands@0.1"]));

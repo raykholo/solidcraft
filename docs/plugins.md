@@ -370,8 +370,8 @@ These calls never open a dialog, and neither review nor installation runs plugin
 
 A zip holds one plugin, with `plugin.json` and its component at the top or inside one top-level folder.
 The existing `solidcraft_io::safe_zip` reader refuses absolute paths, `..`, symlinks and device entries.
-The installer limits the archive to 256 entries, each file to 16 MiB (an importer component may be up to 64 MiB), and input and unpacked content to
-64 MiB. The manifest has a separate 128 KiB cap. Panel layout files have their own limits:
+The installer limits the archive to 1024 entries, as many as an installed plugin folder holds, each file to 16 MiB (an importer component may be up to 64 MiB), and input and unpacked content to
+80 MiB. The manifest has a separate 128 KiB cap. Panel layout files have their own limits:
 256 KiB per file and 1 MiB across distinct layout files in one plugin. Before publication, the host checks
 `min_host_version`, then parses and validates the manifest. It refuses unknown or incompatible
 required capabilities; unsupported optional capabilities are left ungranted. It unpacks into a

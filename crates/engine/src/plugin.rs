@@ -825,7 +825,8 @@ fn initialise_grant_view(scratch: &mut Session, session: &Session, manifest: &Ma
     scratch.plugin_state.user.own_grants = Some(own_grants(manifest, &grants));
 }
 
-/// The most files and folders one plugin folder holds; install and removal both stop there.
+/// The most files and folders one plugin folder holds, and the most entries its `.zip` has; install,
+/// `plugin check` and removal all stop there.
 pub(super) const MAX_FILES: usize = 1024;
 
 // Keep inline approvals unchanged. File layouts are part of the reviewed package too.
