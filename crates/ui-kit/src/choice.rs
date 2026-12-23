@@ -269,6 +269,15 @@ pub fn segmented(ui: &mut Ui, selected: &mut usize, options: &[&str], config: Se
     clicked
 }
 
+/// Whether `options` fit the row in [`segmented`]'s equal segments, each name whole.
+pub fn segments_fit(ui: &Ui, options: &[&str]) -> bool {
+    let t = Tokens::get();
+    let shown: Vec<&str> = options.iter().map(|option| solidcraft_ui_text::tr_label(option)).collect();
+    // `segment_widths` counts 16 pt beside a name; a compact segment keeps 8 of them free.
+    let widest = segment_widths(ui, &shown, &[], &[], false, t.font_label).into_iter().fold(0.0, f32::max) - t.space_16 + t.space_4 * 2.0;
+    widest * options.len() as f32 <= dimension(ui.available_width())
+}
+
 pub(super) fn segment_widths(ui: &Ui, shown: &[&str], icons: &[&str], counts: &[usize], page: bool, font_size: f32) -> Vec<f32> {
     let t = Tokens::get();
     shown

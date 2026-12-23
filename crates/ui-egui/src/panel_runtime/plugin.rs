@@ -725,7 +725,12 @@ fn draw_above(
             let id = ui.scope_id().with("plugin-tabs");
             let mut active = ui.ctx().data_mut(|data| data.get_temp::<usize>(id).filter(|index| *index < tabs.len()).unwrap_or_default());
             let labels: Vec<&str> = tabs.iter().map(|tab| tab.label.as_str()).collect();
-            inset(ui, |ui| crate::ui_kit::segmented(ui, &mut active, &labels, crate::ui_kit::Segments { compact: true, ..Default::default() }));
+            inset(ui, |ui| {
+                // Names too wide for equal segments get the room they need and smaller text, so none is cut.
+                let tight = !crate::ui_kit::segments_fit(ui, &labels);
+                let style = crate::ui_kit::Segments { compact: true, proportional: tight, small: tight, ..Default::default() };
+                crate::ui_kit::segmented(ui, &mut active, &labels, style)
+            });
             ui.ctx().data_mut(|data| data.insert_temp(id, active));
             if let Some(tab) = tabs.get(active) {
                 draw_above(ui, panel, images, tab.child, actions, units, depth + 1, below);

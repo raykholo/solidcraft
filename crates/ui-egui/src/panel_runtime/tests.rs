@@ -7663,8 +7663,16 @@ fn sequential_application_routes_refresh_after_file_new_and_same_document_model_
         assert_ne!(app.session.document_id, "context-a");
         assert_eq!(app.session.doc.name, "Same name");
         assert_eq!(app.panel_runtime().unwrap().environment().document.as_ref().unwrap().0, app.session.document_id);
-        assert_eq!(probe.state(&a).unwrap().draft, "same instance, outgoing owner", "the new design takes nothing from the old one's panel");
-        assert_eq!(probe.state(&a).unwrap().cancels, 1, "no tab holds the old design any more: its panel is closed, once");
+        assert_eq!(probe.state(&a).unwrap().draft, "same instance, outgoing owner", "nobody rewrites the old design's draft");
+        let closed = |when: &str| {
+            let state = probe.state(&a).unwrap();
+            assert_eq!((state.cancels, state.destroys), (1, 1), "no tab holds the old design any more: its panel is closed, once ({when})");
+        };
+        closed("after file.new");
+        let b = ControllerKey { instance: id("editor"), owner: ContentOwner::Document(DocumentId::new(app.session.document_id.clone()).unwrap()) };
+        assert_ne!(a, b);
+        let carried = || probe.state(&b).is_ok_and(|state| state.draft == "same instance, outgoing owner");
+        assert!(!carried(), "the new design takes nothing from the old one's panel");
         let success = context_control(
             &mut app,
             method,
@@ -7685,6 +7693,8 @@ fn sequential_application_routes_refresh_after_file_new_and_same_document_model_
         );
         let reason = if method == "engine.batch" { &failure["result"]["failed"]["panel_error"] } else { &failure["panel_error"] };
         assert_eq!(reason["rule"], "availability", "{failure}");
+        closed("after later commands");
+        assert_eq!(probe.state(&b).unwrap().draft, "", "the new design's own panel starts empty");
     }
 }
 

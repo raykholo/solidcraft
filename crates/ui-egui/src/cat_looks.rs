@@ -70,7 +70,9 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 }
 
 fn contents(app: &mut SolveApp, ui: &mut egui::Ui) {
-    ui_kit::settings_section(ui, "cat_looks_look", tr!(app, "cat.looks.look"), |ui| {
+    // The first heading sits right under the panel's title: without the space that parts later sections.
+    ui_kit::editor_section(ui, "cat_looks_look", tr!(app, "cat.looks.look"), true, |ui| {
+        ui.spacing_mut().item_spacing.y = solidcraft_theme::Tokens::get().space_8;
         cards(app, ui);
         cat_coat::chonk_control(app, ui);
         ui.horizontal_wrapped(|ui| {
@@ -239,6 +241,14 @@ mod tests {
             }
         }
         assert_eq!(drawn, looks);
+    }
+
+    #[test]
+    fn the_first_heading_sits_right_under_the_title() {
+        let _h = opened();
+        let body = crate::scenario::rect_of("dialog:body:viewport").unwrap();
+        let card = crate::scenario::rect_of("cat_looks:default").unwrap();
+        assert!(card.top() - body.top() <= 52.0, "{} pt above the first picture", card.top() - body.top());
     }
 
     #[test]

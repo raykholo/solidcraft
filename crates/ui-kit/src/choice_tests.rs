@@ -252,6 +252,29 @@ fn segmented_availability_keeps_unsupported_options_visible_and_inert() {
     assert_eq!(selected, 1);
 }
 
+/// The lesson panel's tabs: three names in text 1.4 times as large, in a 250 pt panel.
+#[test]
+fn compact_segments_that_do_not_fit_get_smaller_text_and_keep_their_names_whole() {
+    let names = ["Lesson", "Lessons", "Learners"];
+    frame(&context(), vec![], |ui| {
+        let mut large = solidcraft_theme::Tokens::get();
+        large.font_label *= 1.4;
+        large.font_small *= 1.4;
+        let _large = solidcraft_theme::scoped_panel_tokens(large);
+        ui.set_width(218.0);
+        assert!(!segments_fit(ui, &names), "the case needs names too wide for equal segments");
+        let t = solidcraft_theme::Tokens::get();
+        let natural = crate::choice::segment_widths(ui, &names, &[], &[], false, t.font_small);
+        let share = 218.0 / natural.iter().sum::<f32>();
+        for (name, width) in names.iter().zip(natural) {
+            let text = width - t.space_16;
+            assert!(width * share - t.space_4 * 2.0 >= text, "{name}: {text} pt of text in {} pt", width * share);
+        }
+        ui.set_width(400.0);
+        assert!(segments_fit(ui, &["Lesson", "Lessons", "Learners"]));
+    });
+}
+
 #[test]
 fn segmented_click_changes_selection_and_keeps_all_choices_visible() {
     let ctx = crate::test_support::context();
