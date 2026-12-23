@@ -14755,6 +14755,131 @@ fn plugin_panel_button_after_a_long_table_stays_in_the_panel_as_it_resizes() {
 }
 
 #[test]
+fn plugin_panel_long_table_keeps_its_button_in_view_inside_the_scrolling_body() {
+    use solidcraft_engine::plugin::ui::*;
+    // #26057 again, with the panel's own scroll around the page: the table still scrolls in what the
+    // button leaves, so the page fits and the wheel over the table doesn't move the button.
+    let mut panel = plugin_table_snapshot();
+    panel.data = PanelData::default();
+    let updates: Vec<_> = (0..80)
+        .flat_map(|row| {
+            [
+                Datum { path: format!("/tools/{row}/id"), value: UiValue::Text(format!("tool-{row}")) },
+                Datum { path: format!("/tools/{row}/name"), value: UiValue::Text(format!("Cutter {row}")) },
+            ]
+        })
+        .collect();
+    panel.data.set_data(&updates).unwrap();
+    panel.data.merge_frame();
+    let table = panel.panel.layout.nodes[0].clone();
+    let apply = Node { widget: Widget::Button(ButtonSpec { label: "Apply".into(), icon: None, entry: "apply".into(), enabled: None }) };
+    panel.panel.layout = Layout { root: 0, nodes: vec![Node { widget: Widget::Group(vec![1, 2]) }, table, apply] };
+    let ctx = crate::fonts::test_context();
+    let mut actions = Vec::new();
+    let mut time = 0.0;
+    for height in [510.0, 300.0, 200.0] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, height));
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 1.0 / 60.0;
+            crate::scenario::clear_handles();
+            let input = egui::RawInput { screen_rect: Some(screen), events, time: Some(time), ..Default::default() };
+            crate::test_support::frame(&ctx, input, |ui| super::plugin::body(ui, &panel, None, &mut actions, "in"));
+        };
+        frame(Vec::new());
+        frame(Vec::new());
+        let button = crate::scenario::rect_of("plugin-panel:machining:tools:button:apply").unwrap();
+        assert!(screen.contains_rect(button), "at {height} the button after 80 rows is in the panel: {button:?}");
+        frame(vec![
+            egui::Event::PointerMoved(egui::pos2(screen.center().x, button.top() - 40.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -5_000.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ]);
+        for _ in 0..120 {
+            frame(Vec::new());
+        }
+        let last = crate::scenario::rect_of("plugin-panel:machining:tools:row:tool-79").unwrap();
+        let after = crate::scenario::rect_of("plugin-panel:machining:tools:button:apply").unwrap();
+        assert!(last.bottom() <= after.top(), "at {height} the last row {last:?} scrolls into view above the button {after:?}");
+        assert!((after.top() - button.top()).abs() < 0.5, "at {height} only the table scrolled: {button:?} {after:?}");
+    }
+}
+
+/// A page longer than its panel: the wheel reaches its end and goes back to the top, and a faded
+/// edge says there is more. A panel with room for the page neither scrolls nor fades.
+#[test]
+fn a_cut_plugin_panel_scrolls_to_its_end_and_back() {
+    use solidcraft_engine::plugin::ui::*;
+    let mut panel = plugin_table_snapshot();
+    panel.data = PanelData::default();
+    let mut children = vec![serde_json::json!({"control": "label", "id": "title", "text": "Round one edge", "role": "heading"})];
+    children
+        .extend((0..10).map(|n| serde_json::json!({"control": "label", "id": format!("line{n}"), "text": "Click Fillet, then the upright edge."})));
+    children.push(serde_json::json!({"control": "button", "id": "done", "label": "Done", "on_press": "show"}));
+    let root = serde_json::json!({"control": "column", "id": "page", "children": children});
+    panel.panel.layout = Layout { root: 0, nodes: vec![Node { widget: Widget::Controls(ControlsSpec { root }) }] };
+    let ctx = crate::fonts::test_context();
+    let mut actions = Vec::new();
+    let mut time = 0.0;
+    // Returns how many of the body's fades the last frame painted.
+    let mut frames = |height: f32, count: usize, mut events: Vec<egui::Event>| {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(260.0, height));
+        let mut fades = 0;
+        for _ in 0..count {
+            time += 1.0 / 60.0;
+            crate::scenario::clear_handles();
+            let input = egui::RawInput { screen_rect: Some(screen), events: std::mem::take(&mut events), time: Some(time), ..Default::default() };
+            let output = crate::test_support::frame(&ctx, input, |ui| super::plugin::body(ui, &panel, None, &mut actions, "in"));
+            let fill = solidcraft_theme::Tokens::get().panel;
+            fades = 0;
+            for clipped in &output.shapes {
+                crate::test_support::each_shape(&clipped.shape, &mut |shape| {
+                    if let egui::Shape::Mesh(mesh) = shape
+                        && mesh.vertices.len() == 4
+                    {
+                        let ends = (mesh.vertices[0].color, mesh.vertices[2].color);
+                        if ends == (fill, egui::Color32::TRANSPARENT) || ends == (egui::Color32::TRANSPARENT, fill) {
+                            fades += 1;
+                        }
+                    }
+                });
+            }
+        }
+        fades
+    };
+    let rect = |id: &str| crate::scenario::rect_of(&format!("plugin-panel:machining:tools:{id}")).unwrap();
+    let wheel = |height: f32, by: f32| {
+        vec![
+            egui::Event::PointerMoved(egui::pos2(100.0, height / 2.0)),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, by),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            },
+        ]
+    };
+    assert_eq!(frames(2_000.0, 3, Vec::new()), 0, "a page that fits has no fade");
+    let (top, end) = (rect("title").top(), rect("done").bottom());
+    frames(2_000.0, 60, wheel(2_000.0, -5_000.0));
+    assert!((rect("title").top() - top).abs() < 0.5, "a page that fits doesn't scroll");
+    // Half the page's height: the button at its end starts below the panel's edge.
+    let height = end / 2.0;
+    assert_eq!(frames(height, 3, Vec::new()), 1, "the cut bottom edge fades");
+    assert!(rect("done").top() > height, "the end of the page is cut off");
+    assert_eq!(frames(height, 60, wheel(height, -5_000.0)), 1, "at the end only the top edge fades");
+    assert!(rect("done").bottom() <= height + 0.5, "the wheel reaches the end: {:?} of {height}", rect("done"));
+    assert!(rect("title").top() < top, "the page moved up");
+    frames(height, 60, wheel(height, 5_000.0));
+    assert!((rect("title").top() - top).abs() < 0.5, "the wheel goes back to the top");
+}
+
+#[test]
 fn plugin_panel_text_and_buttons_start_where_a_table_card_does() {
     use solidcraft_engine::plugin::ui::*;
     // #29501: only tables were set in from the panel's sides; text and buttons sat on its edge.

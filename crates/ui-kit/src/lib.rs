@@ -236,6 +236,7 @@ pub use panel::collapsible_header;
 pub use panel::header;
 pub use panel::inspector_header;
 pub use panel::panel_header_hover;
+pub use panel::scroll_fade;
 pub use panel::within;
 pub use panel_host::*;
 pub use part_card::{PartCard, PartCardSize, PartFace, folder_button, part_card, part_row};

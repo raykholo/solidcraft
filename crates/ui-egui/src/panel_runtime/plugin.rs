@@ -446,7 +446,11 @@ impl PanelController for PluginController {
         let images = self.state.0.try_borrow().ok().and_then(|snapshot| snapshot.images.get(&panel.plugin).cloned());
         let mut events = Vec::new();
         ui.push_id((&context.workspace.0, &self.id), |ui| {
-            draw_with_images(ui, &panel, images.as_ref(), panel.panel.layout.root, &mut events, units, 0);
+            if slot == ContentSlot::Body {
+                body(ui, &panel, images.as_ref(), &mut events, units);
+            } else {
+                draw_with_images(ui, &panel, images.as_ref(), panel.panel.layout.root, &mut events, units, 0);
+            }
         });
         if !context.preview_geometry {
             let mut snapshot = self.state.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "plugin panel actions borrowed"))?;
@@ -539,6 +543,19 @@ pub(crate) fn draw_with_images(
     depth: usize,
 ) {
     draw_above(ui, panel, images, index, actions, units, depth, 0.0);
+}
+
+/// Draws a whole panel in the height it has. What doesn't fit scrolls, and a cut end shows: a faded
+/// edge and a bar that stays in sight. A long table or list still scrolls in what the controls
+/// after it leave, and the panel only scrolls once those don't fit either.
+pub(super) fn body(ui: &mut egui::Ui, panel: &PanelSnapshot, images: Option<&BTreeMap<String, String>>, actions: &mut Actions, units: &str) {
+    let bar = &mut ui.spacing_mut().scroll;
+    bar.dormant_handle_opacity = bar.dormant_handle_opacity.max(0.35);
+    // No least height: a panel shorter than egui's would leave the end of the page under its edge.
+    let scroll = egui::ScrollArea::vertical().id_salt("plugin-body").min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
+        draw_with_images(ui, panel, images, panel.panel.layout.root, actions, units, 0);
+    });
+    crate::ui_kit::scroll_fade(ui, &scroll, solidcraft_theme::Tokens::get().panel, true);
 }
 
 /// Draws a node with `below` points kept free under it for the controls laid out after it, so a
