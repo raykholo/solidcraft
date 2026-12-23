@@ -1,0 +1,22 @@
+{"sleep": 8}
+{"method": "ui.resize", "params": {"width": 1280, "height": 720}}
+{"sleep": 3}
+{"method": "ui.resize", "params": {"width": 1280, "height": 860}}
+{"sleep": 3}
+{"method": "engine.execute", "params": {"command": "solid.cylinder", "params": {"base": [6, 8, 2], "height": 10, "radius": 10, "body_name": "Roll"}}}
+{"method": "ui.set", "params": {"showOrigin": true}}
+{"method": "ui.view", "params": {"view": "iso"}}
+{"method": "ui.view", "params": {"view": "fit"}}
+{"sleep": 2}
+{"method": "ui.camera", "params": {"target": [3, 4, 7], "yaw": 0.6, "pitch": 0.6, "distance": 70}}
+{"sleep": 3}
+{"method": "ui.start", "params": {"command": "inspect.measure"}}
+{"sleep": 3}
+{"click_world": [0, 0, 4]}
+{"sleep": 3}
+{"click_world": [-3.397, 4.58, 2]}
+{"sleep": 5}
+{"method": "ui.move", "params": {"x": 60, "y": 600}}
+{"sleep": 2}
+{"method": "ui.screenshot", "params": {"path": "@SHOTS@/measure.png"}}
+{"sleep": 3}
