@@ -35,7 +35,7 @@ pub(super) fn route_key<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option
 }
 
 pub(super) fn route_schema(_: &mut SchemaGenerator) -> Schema {
-    schemars::json_schema!({"description": "A saved route, by id (a number) or name.", "type": ["number", "string"]})
+    crate::schema::json_schema!({"description": "A saved route, by id (a number) or name.", "type": ["number", "string"]})
 }
 
 fn anchor_occurrence_schema(generator: &mut SchemaGenerator) -> Schema {

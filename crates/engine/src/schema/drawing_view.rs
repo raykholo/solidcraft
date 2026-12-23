@@ -8,8 +8,9 @@
 
 use std::borrow::Cow;
 
+use crate::schema::json_schema;
 use cad_values::Seg2;
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use solidcraft_doc::drawing::cutting_line::{ArrowSide, CuttingLine, SectionKind};

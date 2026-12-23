@@ -10,7 +10,8 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::schema::json_schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
@@ -72,7 +73,7 @@ fn expression<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error
 }
 
 fn expression_schema(_: &mut schemars::SchemaGenerator) -> Schema {
-    schemars::json_schema!({
+    crate::schema::json_schema!({
         "description": "The value: a number, or an expression as text (`25 mm`, `W / 2`). For a text parameter, its text; quotes round it are optional.",
         "type": ["number", "string", "null"]
     })

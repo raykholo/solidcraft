@@ -1,12 +1,14 @@
 //! Contracts, the unknown-key check and the adapter that runs a converted command.
 
 use std::any::TypeId;
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use schemars::generate::SchemaSettings;
-use schemars::{JsonSchema, Schema};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use solidcraft_doc::value_reader::{self, Located};
@@ -53,7 +55,60 @@ impl ParamCheck {
 
 /// The JSON Schema (2020-12) of what deserializes into `T`: a command's parameters.
 pub fn input_schema_for<T: JsonSchema>() -> Schema {
-    SchemaSettings::draft2020_12().for_deserialize().into_generator().into_root_schema_for::<T>()
+    root_schema(SchemaSettings::draft2020_12().for_deserialize(), Described::of::<T>())
+}
+
+/// What a schema says about a type, as plain function pointers. schemars builds a root schema in a
+/// generic function, which would be compiled again for each command's parameters and result
+/// (about 1,800 types). [`root_schema`] hands it one type, [`AnyType`], that answers with these.
+#[derive(Clone, Copy)]
+struct Described {
+    name: fn() -> Cow<'static, str>,
+    id: fn() -> Cow<'static, str>,
+    schema: fn(&mut SchemaGenerator) -> Schema,
+}
+
+impl Described {
+    fn of<T: JsonSchema>() -> Self {
+        Self { name: T::schema_name, id: T::schema_id, schema: T::json_schema }
+    }
+}
+
+thread_local! {
+    /// The type [`AnyType`] stands for, while [`root_schema`] runs.
+    static DESCRIBED: Cell<Option<Described>> = const { Cell::new(None) };
+}
+
+/// The type `DESCRIBED` holds. It has that type's id, so a schema that refers to itself still
+/// refers to the root (`#`). Only [`root_schema`] names it, so it always stands for a type.
+struct AnyType;
+
+impl JsonSchema for AnyType {
+    fn schema_name() -> Cow<'static, str> {
+        DESCRIBED.get().map_or_else(Cow::default, |of| (of.name)())
+    }
+
+    fn schema_id() -> Cow<'static, str> {
+        DESCRIBED.get().map_or_else(Cow::default, |of| (of.id)())
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        DESCRIBED.get().map_or_else(Schema::default, |of| (of.schema)(generator))
+    }
+}
+
+/// The root schema of the type `of` describes: what `into_root_schema_for::<T>()` gives.
+fn root_schema(settings: SchemaSettings, of: Described) -> Schema {
+    // A type's schema may ask for another root schema while it is built: put its own type back after.
+    let outer = DESCRIBED.replace(Some(of));
+    let schema = settings.into_generator().into_root_schema_for::<AnyType>();
+    DESCRIBED.set(outer);
+    schema
+}
+
+/// `value`, an object `json_schema!` wrote, as a schema.
+pub(crate) fn object_schema(value: Value) -> Schema {
+    Schema::try_from(value).unwrap_or_default()
 }
 
 /// The JSON Schema (2020-12) of what `T` serializes to: a command's result.
@@ -63,7 +118,11 @@ pub fn output_schema_for<T: JsonSchema>() -> Schema {
     if solidcraft_io::SLIM_BROWSER {
         return true.into();
     }
-    let schema = SchemaSettings::draft2020_12().for_serialize().into_generator().into_root_schema_for::<T>();
+    result_schema(Described::of::<T>())
+}
+
+fn result_schema(of: Described) -> Schema {
+    let schema = root_schema(SchemaSettings::draft2020_12().for_serialize(), of);
     let mut value = schema.clone().to_value();
     // All object replies share optional command-dispatch metadata. Describe it here rather
     // than duplicating a transport field in every operation's domain result type.
@@ -185,24 +244,35 @@ impl<P: DeserializeOwned + JsonSchema + 'static> Contract for TypedContract<P> {
     }
 
     fn allowed_keys(&self) -> Arc<BTreeSet<String>> {
-        let keys = KEYS.get_or_init(Default::default);
-        let mut keys = keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        keys.entry(TypeId::of::<P>()).or_insert_with(|| Arc::new(schema_keys(input_schema_for::<P>().as_value()))).clone()
+        keys_of(TypeId::of::<P>(), input_schema_for::<P>)
     }
 
     fn check(&self, params: &Value) -> Vec<Issue> {
-        let object = match params {
-            // `Session::execute` reads `null` as `{}`.
-            Value::Null => return Vec::new(),
-            Value::Object(o) => o,
-            _ => return vec![Issue { path: String::new(), message: "parameters must be an object".into(), suggestion: None }],
-        };
-        let mut issues = unknown_keys(object, &self.allowed_keys());
-        if let Err(e) = value_reader::located::<P>(params) {
-            issues.push(parse_issue(&e));
-        }
-        issues
+        check_keys_and_read(params, &|| self.allowed_keys(), |params| value_reader::located::<P>(params).err())
     }
+}
+
+/// [`Contract::allowed_keys`], compiled once for all contracts.
+fn keys_of(contract: TypeId, schema: fn() -> Schema) -> Arc<BTreeSet<String>> {
+    let keys = KEYS.get_or_init(Default::default);
+    let mut keys = keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    keys.entry(contract).or_insert_with(|| Arc::new(schema_keys(schema().as_value()))).clone()
+}
+
+/// [`Contract::check`], compiled once for all contracts: `keys` are the contract's keys, and `read`
+/// gives what is wrong when `params` don't read as its type.
+fn check_keys_and_read(params: &Value, keys: &dyn Fn() -> Arc<BTreeSet<String>>, read: fn(&Value) -> Option<Located>) -> Vec<Issue> {
+    let object = match params {
+        // `Session::execute` reads `null` as `{}`.
+        Value::Null => return Vec::new(),
+        Value::Object(o) => o,
+        _ => return vec![Issue { path: String::new(), message: "parameters must be an object".into(), suggestion: None }],
+    };
+    let mut issues = unknown_keys(object, &keys());
+    if let Some(e) = read(params) {
+        issues.push(parse_issue(&e));
+    }
+    issues
 }
 
 /// The most keys of one call that are looked at, and the longest key given a suggestion.

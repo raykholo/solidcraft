@@ -1,7 +1,8 @@
 //! Contract for `surface.blend` in `cmd/surface.rs`. It returns `add_feature`'s reply, a
 //! [`super::features::FeatureResult`].
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::schema::json_schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;

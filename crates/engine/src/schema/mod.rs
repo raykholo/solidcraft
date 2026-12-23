@@ -280,3 +280,13 @@ macro_rules! checked {
         |s: &mut $crate::Session, p: &serde_json::Value| $crate::schema::run_checked_as(s, p, $id, $handler)
     };
 }
+
+/// `schemars::json_schema!` for an object, the same schema for much less compiled code: the parts
+/// written out in full are one JSON text (`solidcraft_derive::json!`), not an insert a key. The
+/// hand-written schemas here use it over 700 times.
+macro_rules! json_schema {
+    ({$($object:tt)*}) => {
+        $crate::schema::check::object_schema(::solidcraft_derive::json!({$($object)*}))
+    };
+}
+pub(crate) use json_schema;

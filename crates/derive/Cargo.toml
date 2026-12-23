@@ -1,6 +1,6 @@
 [package]
 name = "solidcraft-derive"
-description = "SolidCraft macros: the walk over a feature's geometry, from role attributes on its fields, and a lighter json! for tests"
+description = "SolidCraft macros: the walk over a feature's geometry, from role attributes on its fields, and a lighter json!"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

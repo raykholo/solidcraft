@@ -4,8 +4,9 @@
 
 use std::borrow::Cow;
 
+use crate::schema::json_schema;
 use cad_values::{Vec2, Vec3};
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};

@@ -2014,3 +2014,59 @@ fn units_recipes_name_listed_fields() {
     assert!(bad.is_empty(), "tests/units/recipes:\n{}", bad.join("\n"));
     assert!(covered.len() > 400, "only {} fields have a recipe", covered.len());
 }
+
+/// The one shared root-schema builder and the lighter `json_schema!` give what schemars gives.
+#[test]
+fn schemas_are_the_ones_schemars_builds() {
+    use schemars::generate::SchemaSettings;
+    use schemars::{JsonSchema, Schema, SchemaGenerator};
+
+    /// A type that holds itself: its schema refers to the root.
+    #[derive(serde::Deserialize, serde::Serialize, JsonSchema)]
+    struct Branch {
+        name: String,
+        children: Vec<Branch>,
+        size: Option<Leaf>,
+    }
+    #[derive(serde::Deserialize, serde::Serialize, JsonSchema)]
+    struct Leaf {
+        width: f64,
+    }
+    /// A type whose schema asks for another root schema while its own is built.
+    struct Nested;
+    impl JsonSchema for Nested {
+        fn schema_name() -> std::borrow::Cow<'static, str> {
+            "Nested".into()
+        }
+        fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+            let keys: Vec<String> = schema_keys(input_schema_for::<Branch>().as_value()).into_iter().collect();
+            let leaf = generator.subschema_for::<Leaf>();
+            crate::schema::json_schema!({"type": "object", "properties": {"leaf": leaf}, "required": keys})
+        }
+    }
+    fn same<T: JsonSchema>() {
+        let direct = SchemaSettings::draft2020_12().for_deserialize().into_generator().into_root_schema_for::<T>();
+        assert_eq!(input_schema_for::<T>(), direct, "{}", T::schema_name());
+    }
+    same::<Branch>();
+    same::<Nested>();
+    same::<Vec<Leaf>>();
+    same::<BoxParams>();
+    same::<ExtrudeParams>();
+    same::<super::weld::WeldCreateParams>();
+    assert_eq!(input_schema_for::<Branch>().as_value()["properties"]["children"]["items"], json!({"$ref": "#"}));
+    let nested = input_schema_for::<Nested>().to_value();
+    assert_eq!((&nested["title"], &nested["required"]), (&json!("Nested"), &json!(["children", "name", "size"])));
+
+    macro_rules! both {
+        ($($t:tt)*) => {
+            assert_eq!(crate::schema::json_schema!($($t)*), schemars::json_schema!($($t)*))
+        };
+    }
+    let (words, most) = (["a", "b"], 2.5);
+    both!({});
+    both!({"type": "string", "description": "A \"quoted\" word,\nand µm", "minLength": 1});
+    both!({"type": ["number", "null"], "exclusiveMinimum": 0.0, "minimum": -1e3, "maximum": most, "default": null});
+    both!({"anyOf": [{"type": "string", "enum": words}, {"type": "array", "items": {"type": "integer"}, "maxItems": usize::MAX}, true]});
+    both!({"description": format!("one of {}", words.join(", ")), "enum": words.iter().map(|w| w.to_uppercase()).collect::<Vec<_>>()});
+}

@@ -1,6 +1,7 @@
 //! Contract and reply types for `inspect.tolerance_stack` in `cmd/tolerance_stack.rs` (#24699).
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::schema::json_schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 /// Statistical distribution assumed across a contributor's tolerance band.

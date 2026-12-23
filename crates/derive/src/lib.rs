@@ -34,7 +34,7 @@
 //! Conditions and labels are worked out before the walk starts. The generated code names
 //! `crate::walk`, so the derive is for `solidcraft-doc`.
 //!
-//! `json!`: a test `serde_json::json!` that compiles to far less code (`json.rs`).
+//! `json!`: a `serde_json::json!` that compiles to far less code (`json.rs`).
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -45,8 +45,9 @@ use syn::{Data, DeriveInput, Expr, Fields, Ident, Member, parse_macro_input};
 
 mod json;
 
-/// `json!`: the value `serde_json::json!` gives, for much less compiled code (see `json.rs`). For
-/// tests: it reads the parts written out in full from one JSON text when the test runs.
+/// `json!`: the value `serde_json::json!` gives, for much less compiled code (see `json.rs`). It
+/// reads the parts written out in full from one JSON text each time it runs, so it suits tests and
+/// schemas, not code that runs every frame.
 #[proc_macro]
 pub fn json(input: TokenStream) -> TokenStream {
     json::expand(input.into()).into()

@@ -7,7 +7,8 @@
 //! may be written, stay the handlers' to check. Where a handler ignores a key of the wrong type
 //! (a `quiet` that isn't true or false, a `path` that isn't text), the contract refuses it.
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::schema::json_schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;

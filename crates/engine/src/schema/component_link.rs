@@ -11,8 +11,9 @@
 
 use std::borrow::Cow;
 
+use crate::schema::json_schema;
 use cad_values::Vec3;
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -493,7 +494,7 @@ pub struct UpdateLinksKeys {
 }
 
 fn linked_bodies_schema(_: &mut SchemaGenerator) -> Schema {
-    schemars::json_schema!({"type": "string", "enum": ["all", "folder"]})
+    crate::schema::json_schema!({"type": "string", "enum": ["all", "folder"]})
 }
 
 /// `component.update_links`' parameters: [`UpdateLinksKeys`], with `component` and `components`

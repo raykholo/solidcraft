@@ -4,7 +4,7 @@
 //! a `to_value` per number. The engine's tests hold over 60,000 of them, and that code was most of
 //! the memory and time their build took. Here every part that is written out in full (strings,
 //! numbers, `true`, `false`, `null`, and arrays and objects of them) becomes one JSON text, read
-//! back with `serde_json::from_str` when the test runs. Only Rust expressions inside it become
+//! back with `serde_json::from_str` when it runs. Only Rust expressions inside it become
 //! code, the code `serde_json::json!` writes for them (`serde_json::to_value(&expr).unwrap()`).
 //!
 //! The value is the same as `serde_json::json!`'s: a decimal literal reads back as the same number

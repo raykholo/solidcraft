@@ -1,5 +1,6 @@
 //! Render shell requests. The UI applies validated echoes without design edits.
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::schema::json_schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::borrow::Cow;

@@ -2,7 +2,8 @@
 
 use super::drawing_dimension::{CandidateResult, EdgeParam};
 use super::drawing_view::ViewIdParam;
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::schema::json_schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;

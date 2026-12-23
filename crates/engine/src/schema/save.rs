@@ -9,7 +9,8 @@
 //! schema lists the words and the handler stays the one to refuse them. Whether the path can be
 //! written, or the design has moved or changed on disk, stays the handler's to check.
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::schema::json_schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;

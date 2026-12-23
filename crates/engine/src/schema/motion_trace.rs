@@ -10,7 +10,8 @@
 //! by the check in its own words. Where a handler ignores a key of the wrong type (a `name` that
 //! isn't text, an `auto_update` that isn't true or false), the contract refuses it.
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::schema::json_schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;

@@ -2,8 +2,9 @@
 
 use std::borrow::Cow;
 
+use crate::schema::json_schema;
 use cad_values::{MAX_BEZIER_CTRL, MAX_BEZIER_DEGREE, Seg2};
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use solidcraft_doc::ids;

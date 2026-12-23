@@ -1,6 +1,7 @@
 //! Contracts and result types for crates/engine-cam (`solid.cam`): parametric multi-stage radial lift cams (#24700).
 
-use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use crate::schema::json_schema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 
 /// Radial follower lift law for one angular stage.
