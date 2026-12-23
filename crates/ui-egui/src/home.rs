@@ -2,7 +2,7 @@
 //! picture of the design rendered from it. Shown on launch without a file and from the house
 //! button or the first document tab; selecting a design returns to its view.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use solidcraft_engine::Session;
 use solidcraft_engine::io::vfs::same_path_text;
@@ -195,6 +195,10 @@ pub struct HomeState {
     /// Recover still lists the designs.
     pub recovery_banner_hidden: bool,
     thumbs: HashMap<String, Option<PreviewTextures>>,
+    /// The app's own pictures on their way to their tiles, in the order the page shows them: the
+    /// picture's key, and the picture when a thread has unpacked it already. The page puts one up
+    /// in each frame ([`show_next_picture`]).
+    shipped: VecDeque<(String, Option<PreviewImage>)>,
     /// Keys whose picture could not be made (an empty or unreadable design). Terminal: the card
     /// shows a placeholder instead of spinning forever. Cleared when the design is opened or saved
     /// (see `add_recent`), which asks for the picture again.
@@ -608,6 +612,55 @@ fn sample_picture(i: usize) -> Option<PreviewImage> {
         .ok()
 }
 
+/// The bowl's key among the pictures.
+#[cfg(feature = "solidcat")]
+const BOWL_PICTURE: &str = "catbowl";
+
+/// Unpack the picture shipped with the app under this key.
+fn shipped_picture(key: &str) -> Option<PreviewImage> {
+    #[cfg(feature = "solidcat")]
+    if key == BOWL_PICTURE {
+        return decode_thumbnail(include_bytes!("../assets/cat/catbowl.png").to_vec());
+    }
+    sample_picture(key.strip_prefix("sample:")?.parse().ok()?)
+}
+
+/// Ask for the app's own pictures, once: the bowl's first, then the samples' in the order of
+/// their tiles, so those on the screen come before those further down.
+fn want_shipped(h: &mut HomeState) {
+    #[cfg(feature = "solidcat")]
+    if !h.thumbs.contains_key(BOWL_PICTURE) {
+        h.thumbs.insert(BOWL_PICTURE.into(), None);
+        h.shipped.push_front((BOWL_PICTURE.into(), None));
+    }
+    for i in 0..solidcraft_engine::sample::samples().len() {
+        let key = format!("sample:{i}");
+        if h.thumbs.contains_key(&key) {
+            continue;
+        }
+        h.thumbs.insert(key.clone(), None);
+        // Unpacked on the thumbnail thread where there is one; `poll` takes it up from there.
+        if cfg!(target_arch = "wasm32") {
+            h.shipped.push_back((key, None));
+        } else {
+            h.queued.push(format!("samplepic:{i}"));
+        }
+    }
+}
+
+/// Put up the next of the app's own pictures: one in a frame, since all of them at once held up
+/// a browser page's first picture. A frame drawn in several passes still takes only one.
+fn show_next_picture(h: &mut HomeState, ctx: &egui::Context) {
+    if ctx.current_pass_index() > 0 {
+        return;
+    }
+    let Some((key, unpacked)) = h.shipped.pop_front() else { return };
+    let picture = unpacked.or_else(|| shipped_picture(&key));
+    install(h, ctx, &key, picture);
+    // For the next one, or for the recent designs that waited for the last.
+    ctx.request_repaint();
+}
+
 /// Build what a key stands for (on the web, which has no threads; elsewhere [`make_watched`]).
 #[cfg(any(test, target_arch = "wasm32"))]
 fn make(key: &str) -> Made {
@@ -876,7 +929,8 @@ fn poll(app: &mut SolveApp, ctx: &egui::Context) {
             done.push(made);
             ctx.request_repaint();
         }
-    } else if !app.home.queued.is_empty() {
+    } else if app.home.shipped.is_empty() && !app.home.queued.is_empty() {
+        // The app's own pictures go first: a recent design can take seconds to build.
         let key = app.home.queued.remove(0);
         done.push(make(&key));
         ctx.request_repaint();
@@ -892,6 +946,10 @@ fn poll(app: &mut SolveApp, ctx: &egui::Context) {
         // settle into a terminal "failed" state so its card stops spinning (#4655); `install`
         // records that.
         let is_sample = key.starts_with("sample:");
+        if is_sample && session.is_none() && img.is_some() {
+            app.home.shipped.push_back((key, img));
+            continue;
+        }
         let already_ready = app.home.thumbs.get(&key).is_some_and(Option::is_some);
         if img.is_some() || (!is_sample && !already_ready) || !app.home.thumbs.contains_key(&key) {
             install(&mut app.home, ctx, &key, img);
@@ -1053,13 +1111,12 @@ enum FileAction {
 
 /// File view replaces the workspace while keeping the open design and its history intact.
 pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
-    #[cfg(feature = "solidcat")]
-    if !app.home.thumbs.contains_key("catbowl") {
-        let image = decode_thumbnail(include_bytes!("../assets/cat/catbowl.png").to_vec());
-        let texture = image.map(|image| PreviewTextures::load(ui.ctx(), "catbowl", image));
-        app.home.thumbs.insert("catbowl".into(), texture);
-    }
     poll(app, ui.ctx());
+    show_next_picture(&mut app.home, ui.ctx());
+    want_shipped(&mut app.home);
+    if !app.home.shipped.is_empty() {
+        ui.ctx().request_repaint();
+    }
     let file_menu_open = ui.ctx().data(|data| data.get_temp::<bool>(egui::Id::unique("sc_file_menu"))).unwrap_or(false);
     let interactive = !app.file_picker_busy() && !app.file_load_holds() && !file_menu_open;
     // Help windows draw before Home; remember their prior visibility so one Escape closes only the window.
@@ -1108,22 +1165,6 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
         if let Some(action) = action {
             dispatch(app, ui.ctx(), action);
             return;
-        }
-    }
-    #[allow(unused_mut)]
-    let mut samples: Vec<_> = solidcraft_engine::sample::samples();
-    for i in 0..samples.len() {
-        let key = format!("sample:{i}");
-        if !app.home.thumbs.contains_key(&key) {
-            // Decoded on the thumbnail thread where there is one; the card shows its placeholder
-            // until the picture arrives.
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                app.home.queued.push(format!("samplepic:{i}"));
-                app.home.thumbs.insert(key, None);
-            }
-            #[cfg(target_arch = "wasm32")]
-            install(&mut app.home, ui.ctx(), &key, sample_picture(i));
         }
     }
     let recent = app.home.recent.clone();
@@ -1323,7 +1364,7 @@ fn start_body(app: &SolveApp) -> start_page::Start<'_, FileAction> {
             title: tr!(app, "cat.bowl_title").into(),
             description: (if bowl_opening(app) { tr!(app, "home.opening") } else { tr!(app, "cat.bowl_about") }).into(),
             icon: start_page::Icon::Kit("box"),
-            thumbnail: texture(app.home.thumbs.get("catbowl").and_then(Option::as_ref)),
+            thumbnail: texture(app.home.thumbs.get(BOWL_PICTURE).and_then(Option::as_ref)),
             chosen: FileAction::CatBowl,
         },
     );
@@ -2215,6 +2256,68 @@ mod tests {
         }
         assert_eq!(h.app.home.ready_samples(), solidcraft_engine::sample::samples().len());
         assert!(h.app.home.samples.is_empty(), "no sample model was built");
+    }
+
+    /// The bowl's picture and the samples', whether they come packed (the browser) or unpacked by
+    /// the thumbnail thread: a frame puts up one, however many passes it is drawn in, and as many
+    /// frames as there are pictures put up all of them, in the order of the tiles.
+    #[test]
+    fn each_frame_puts_up_one_of_the_apps_own_pictures_until_all_are_there() {
+        let samples = solidcraft_engine::sample::samples().len();
+        for unpacked in [false, true] {
+            let mut h = HomeState::default();
+            want_shipped(&mut h);
+            assert!(h.thumbs.values().all(Option::is_none), "asking for the pictures unpacks none");
+            let bowl = h.shipped.len();
+            assert_eq!(bowl, usize::from(crate::edition::SOLIDCAT));
+            h.shipped.extend((0..samples).map(|i| (format!("sample:{i}"), unpacked.then(|| sample_picture(i)).flatten())));
+            let order: Vec<String> = h.shipped.iter().map(|(key, _)| key.clone()).collect();
+            let ctx = egui::Context::default();
+            let up = |h: &HomeState| h.thumbs.values().filter(|textures| textures.is_some()).count();
+            for (frame, key) in order.iter().enumerate() {
+                let mut passes = 0;
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    show_next_picture(&mut h, ui.ctx());
+                    if ui.ctx().current_pass_index() == 0 {
+                        ui.ctx().request_discard("a second pass");
+                    }
+                    passes += 1;
+                });
+                output.textures_delta.clear();
+                assert_eq!(passes, 2);
+                assert_eq!(up(&h), frame + 1, "frame {frame}");
+                assert!(h.thumbs.get(key).is_some_and(Option::is_some), "frame {frame}: {key}");
+                assert!(ctx.has_requested_repaint(), "frame {frame} asks for the next");
+            }
+            assert_eq!(h.ready_samples(), samples);
+            assert!(h.shipped.is_empty() && h.failed.is_empty());
+        }
+    }
+
+    /// On the page: no picture in its first frame, then at most one more in each.
+    #[test]
+    fn the_start_page_puts_up_at_most_one_of_its_own_pictures_in_a_frame() {
+        let mut h = crate::scenario::Harness::new();
+        // As at launch: the harness has drawn a few frames already.
+        h.app.home = HomeState::default();
+        h.app.home.show(0);
+        let up = |h: &crate::scenario::Harness| h.app.home.thumbs.values().filter(|textures| textures.is_some()).count();
+        let all = solidcraft_engine::sample::samples().len() + usize::from(crate::edition::SOLIDCAT);
+        h.frames(1);
+        assert_eq!(up(&h), 0, "the first frame waits for no picture");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut before = 0;
+        while before < all && std::time::Instant::now() < deadline {
+            h.frames(1);
+            let now = up(&h);
+            assert!(now <= before + 1, "{before} pictures, then {now}");
+            if now == before {
+                // The thumbnail thread is still unpacking.
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            before = now;
+        }
+        assert_eq!(before, all);
     }
 
     #[test]
