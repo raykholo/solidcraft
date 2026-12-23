@@ -69,6 +69,10 @@ pub fn design_notifications(session: &mut Session, design: Option<DesignToken>, 
     view_notifications(session, design, changed, links, false);
 }
 
+/// How long a listener may compute. Fuel bounds its work; this only stops one that hangs, so a busy
+/// computer that gives it little time doesn't turn into an error message in the panel.
+const LISTENER_DEADLINE_MS: u64 = 2_000;
+
 /// Deliver coalesced view and design events through the same read-only listener boundary.
 pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, changed: bool, links: &[LinkChange], view_changed: bool) {
     session.plugin_state.refresh_stored();
@@ -239,7 +243,7 @@ fn invoke_listener(session: &mut Session, package: &Package, id: &str, entry: &s
     // These independent budgets never borrow time/fuel from the action that notified us.
     runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
     runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
-    runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
+    runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(LISTENER_DEADLINE_MS);
     runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
     runtime.permissions.files.clear();
     // run_package restricts execution groups without changing the grants view.
@@ -391,7 +395,7 @@ pub fn panel_shown(session: &mut Session, plugin: &str, panel: &str) {
         };
         runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
         runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
-        runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(100);
+        runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(LISTENER_DEADLINE_MS);
         runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
         runtime.permissions.files.clear();
         // run_package restricts execution groups without changing the grants view.
