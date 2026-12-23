@@ -101,6 +101,35 @@ fn validate(manifest: &Manifest, bytes: &[u8]) -> Result<u32> {
     }
     Ok(pages)
 }
+/// The transpiler drops versions from its import list and takes exports it has no caller for, so a
+/// component for another API version, or a live screen that calls no import, would otherwise prepare.
+fn check_interfaces(bytes: &[u8]) -> Result<()> {
+    let check = |name: &str| {
+        let Some(interface) = name.strip_prefix("craft:plugin/") else { return Ok(()) };
+        let (interface, version) = interface.split_once('@').unwrap_or((interface, ""));
+        if interface == "screen-provider" || !matches!(version, "0.1.0" | "0.2.0") {
+            let reason = "the browser host does not provide this interface".into();
+            return Err(HostError::UnsupportedCapability { capability: name.into(), reason });
+        }
+        Ok(())
+    };
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        match payload.map_err(trap)? {
+            wasmparser::Payload::ComponentImportSection(imports) => {
+                for import in imports {
+                    check(import.map_err(trap)?.name.name)?;
+                }
+            }
+            wasmparser::Payload::ComponentExportSection(exports) => {
+                for export in exports {
+                    check(export.map_err(trap)?.name.name)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
 /// Compile every core module asynchronously, including large modules Chrome cannot compile
 /// synchronously on the main thread. No guest code is run during this operation.
 pub async fn precompile_async(manifest: &Manifest, bytes: &[u8], _options: RuntimeOptions) -> Result<bool> {
@@ -108,6 +137,7 @@ pub async fn precompile_async(manifest: &Manifest, bytes: &[u8], _options: Runti
     #[cfg(all(test, craft_plugin_browser_test_assets))]
     configure_test_assets();
     let pages = validate(manifest, bytes)?;
+    check_interfaces(bytes)?;
     let mut meter = |bytes: Vec<u8>| -> std::result::Result<Vec<u8>, JsValue> { fuel::instrument(&bytes).map_err(|error| JsValue::from_str(&error)) };
     let meter = wasm_bindgen::closure::ScopedClosure::borrow_mut_aborting(&mut meter);
     let cached = prepare(bytes, pages, pages.min(BACKGROUND_PAGES), meter.as_ref().unchecked_ref())
