@@ -17,6 +17,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use solidcraft_doc::NamedView;
+use solidcraft_doc::value_reader;
 
 use super::check::{located, whole};
 use super::types::{CameraParam, not_blank_pattern};
@@ -187,7 +188,7 @@ impl<'de> Deserialize<'de> for SilhouetteParams {
         if value.get("view").is_some() && value.get("camera").is_some() {
             return Err(D::Error::custom(whole("give `view` or `camera`, not both")));
         }
-        serde_path_to_error::deserialize(&value).map(SilhouetteParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(SilhouetteParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 

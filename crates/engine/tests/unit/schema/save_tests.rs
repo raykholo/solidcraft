@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 use solidcraft_derive::json;
+use solidcraft_doc::value_reader;
 
 use super::{SaveAsParams, SaveParams, SaveResult};
 use crate::Session;
@@ -46,7 +47,7 @@ fn strict_keeps_todays_errors() {
 }
 
 fn parse<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
-    serde_path_to_error::deserialize::<_, T>(&v).map_err(|e| e.to_string())
+    value_reader::located::<T>(&v).map_err(|e| e.to_string())
 }
 
 /// The types read each key as the handlers do: `null` is absent, `file.save` takes any text for

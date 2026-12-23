@@ -15,6 +15,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use solidcraft_doc::expr::Kind;
+use solidcraft_doc::value_reader;
 use solidcraft_doc::{ParamRow, ParamUser};
 
 use super::check::{located, whole};
@@ -520,7 +521,7 @@ impl<'de> Deserialize<'de> for ParamChangeParams {
                 keys.remove("value");
             }
         }
-        serde_path_to_error::deserialize(&value).map(ParamChangeParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(ParamChangeParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 
@@ -733,7 +734,7 @@ impl<'de> Deserialize<'de> for ParamListParams {
         if let Some(keys) = value.as_object_mut().filter(|o| o.get("favorites") == Some(&Value::Bool(true))) {
             keys.remove("filter");
         }
-        serde_path_to_error::deserialize(&value).map(ParamListParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(ParamListParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 
@@ -1112,7 +1113,7 @@ impl<'de> Deserialize<'de> for ParamImportParams {
                 _ => {}
             }
         }
-        serde_path_to_error::deserialize(&value).map(ParamImportParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(ParamImportParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 
@@ -1214,7 +1215,7 @@ impl<'de> Deserialize<'de> for ExprEvaluateParams {
         {
             keys.remove("kind");
         }
-        serde_path_to_error::deserialize(&value).map(ExprEvaluateParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(ExprEvaluateParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 

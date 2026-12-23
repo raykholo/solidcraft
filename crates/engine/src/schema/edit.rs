@@ -7,6 +7,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 use solidcraft_doc::ids::ObjectId;
+use solidcraft_doc::value_reader;
 
 use super::check::{located, whole};
 use super::types::{not_blank_pattern, present};
@@ -679,7 +680,7 @@ fn read_marker_keys<'de, D: Deserializer<'de>>(d: D) -> Result<MarkerKeys, D::Er
     {
         o.remove("position");
     }
-    serde_path_to_error::deserialize(&value).map_err(|e| D::Error::custom(located(&e)))
+    value_reader::located(&value).map_err(|e| D::Error::custom(located(&e)))
 }
 
 macro_rules! marker_params {
@@ -960,7 +961,7 @@ impl<'de> Deserialize<'de> for TimelineInspectParams {
                 o.remove("feature");
             }
         }
-        serde_path_to_error::deserialize(&value).map(TimelineInspectParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(TimelineInspectParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 
@@ -1536,7 +1537,7 @@ impl<'de> Deserialize<'de> for TimelineUngroupParams {
         {
             o.remove("group");
         }
-        serde_path_to_error::deserialize(&value).map(TimelineUngroupParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(TimelineUngroupParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 

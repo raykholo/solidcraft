@@ -32,6 +32,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
+use solidcraft_doc::value_reader;
 
 use super::canvas::{CanvasPlane, plane_schema};
 use super::check::{located, whole};
@@ -461,7 +462,7 @@ impl<'de> Deserialize<'de> for CreateParams {
         if !face && let Some(keys) = value.as_object_mut() {
             keys.remove("project_edges");
         }
-        serde_path_to_error::deserialize(&value).map(CreateParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(CreateParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 
@@ -1072,7 +1073,7 @@ impl<'de> Deserialize<'de> for DimensionTextParams {
         {
             keys.remove("at");
         }
-        serde_path_to_error::deserialize(&value).map(DimensionTextParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(DimensionTextParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 

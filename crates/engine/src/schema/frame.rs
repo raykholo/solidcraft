@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 use solidcraft_doc::Expr;
 use solidcraft_doc::frame::sizes::Family;
 use solidcraft_doc::frame::{self, Anchor, CornerOverride, CornerType, MAX_MEMBERS, MemberRef, Profile, ProfileSpec, UP_AXES, UpAxis};
+use solidcraft_doc::value_reader;
 
 use super::check::{keyed, located, parse_issue, whole};
 use super::motion::require;
@@ -1058,7 +1059,7 @@ impl<'de> Deserialize<'de> for MemberGroups {
                 if group.get("lines").is_none_or(Value::is_null) {
                     return Err(D::Error::custom(whole(format!("group {}: `lines` must list 1…{MAX_MEMBERS} curve ids", k + 1))));
                 }
-                serde_path_to_error::deserialize(group).map_err(|e| D::Error::custom(whole(format!("group {}: {}", k + 1, parse_issue(&e).message))))
+                value_reader::located(group).map_err(|e| D::Error::custom(whole(format!("group {}: {}", k + 1, parse_issue(&e).message))))
             })
             .collect::<Result<Vec<_>, _>>()
             .map(MemberGroups)
@@ -1363,7 +1364,7 @@ impl<'de> Deserialize<'de> for FrameMemberParams {
                 }
             }
         }
-        serde_path_to_error::deserialize(&value).map(FrameMemberParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(FrameMemberParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 

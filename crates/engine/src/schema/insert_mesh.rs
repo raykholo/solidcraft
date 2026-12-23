@@ -30,6 +30,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use solidcraft_doc::value_reader;
 
 use super::check::{located, whole};
 use super::types::{not_blank_pattern, whitespace_class};
@@ -248,11 +249,11 @@ impl<'de> Deserialize<'de> for InsertMeshParams {
             let ok = path.and_then(Value::as_str).is_some_and(|p| !p.trim().is_empty() && p.len() < 4096);
             if !ok {
                 let only = serde_json::json!({"path": path.cloned().unwrap_or(Value::Null)});
-                return serde_path_to_error::deserialize::<_, InsertMeshKeys>(&only).map(InsertMeshParams).map_err(|e| D::Error::custom(located(&e)));
+                return value_reader::located::<InsertMeshKeys>(&only).map(InsertMeshParams).map_err(|e| D::Error::custom(located(&e)));
             }
         }
         leave_unread(&mut value);
-        serde_path_to_error::deserialize(&value).map(InsertMeshParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(InsertMeshParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 
@@ -432,7 +433,7 @@ impl<'de> Deserialize<'de> for StlToStepParams {
         if let Some(message) = value.as_object().and_then(stl_to_step_refusal) {
             return Err(D::Error::custom(whole(message)));
         }
-        serde_path_to_error::deserialize(&value).map(StlToStepParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(StlToStepParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 

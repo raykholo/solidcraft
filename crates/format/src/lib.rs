@@ -17,6 +17,8 @@
 //! doesn't have ([`Family::newer`]); the app then reads what it can and keeps the rest
 //! ([`newer`]). A file is saved as JSON, or in a [`container`] with its binary payloads.
 //!
+//! A type is read from a JSON value by [`value_reader`], for every app and command alike.
+//!
 //! Steps are JSON-level (the file's shape) and return the app's own error type; every error this
 //! crate makes is a [`FormatError`], which the app's error type takes `From`.
 
@@ -25,6 +27,7 @@ use serde_json::Value;
 pub mod build;
 pub mod container;
 pub mod newer;
+pub mod value_reader;
 
 /// Why a file is refused: its text says what is wrong, as the user reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]

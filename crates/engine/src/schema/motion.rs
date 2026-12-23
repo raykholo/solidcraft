@@ -8,6 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
 use solidcraft_doc::motion::StudyEasing;
+use solidcraft_doc::value_reader;
 use solidcraft_geom::Vec3Geom as _;
 
 use super::check::{located, whole};
@@ -1000,7 +1001,7 @@ impl<'de> Deserialize<'de> for ExplodeCreateParams {
         {
             keys.remove("scale");
         }
-        serde_path_to_error::deserialize(&value).map(ExplodeCreateParams).map_err(|e| D::Error::custom(located(&e)))
+        value_reader::located(&value).map(ExplodeCreateParams).map_err(|e| D::Error::custom(located(&e)))
     }
 }
 
