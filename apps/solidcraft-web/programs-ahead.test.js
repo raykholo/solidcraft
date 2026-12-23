@@ -2,13 +2,16 @@
 // The page's part (index.html) and the worker (programs-ahead.js), with a made-up browser around them.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 
 const read = (file) => fs.readFileSync(path.join(__dirname, file), 'utf8');
 const WORKER = read('programs-ahead.js');
-const PAGE = read('index.html').match(/<script id="solidcraft_programs_ahead">([\s\S]*?)<\/script>/)[1];
+const pagePart = (html) => html.match(/<script id="solidcraft_programs_ahead">([\s\S]*?)<\/script>/)[1];
+const PAGE = pagePart(read('index.html'));
 const GLSL = 'WebGL GLSL ES 3.00';
 const SHADOW = 'GL_EXT_texture_shadow_lod';
 
@@ -118,10 +121,10 @@ test('a lost context and a program that never ends stop the work', async () => {
 });
 
 /** Runs the page's part; `adapter`: what WebGPU offers, undefined for a browser without WebGPU. */
-async function open(url, { adapter, stored = {}, Worker, localStorage } = {}) {
+async function open(url, { adapter, stored = {}, Worker, localStorage, page = PAGE } = {}) {
   const started = [], window = {};
   class Counted { constructor(file) { this.file = file; started.push(this); } postMessage(data) { this.sent = data; } }
-  vm.runInNewContext(PAGE, {
+  vm.runInNewContext(page, {
     window, URLSearchParams, location: new URL(url), performance: { timeOrigin: 400 },
     navigator: adapter === undefined ? {} : { gpu: { requestAdapter: async () => { if (adapter instanceof Error) throw adapter; return adapter; } } },
     localStorage: localStorage ?? { getItem: (key) => stored[key] ?? null }, Worker: Worker ?? Counted,
@@ -162,5 +165,22 @@ test('the page shows the counts, and no failure reaches it', async () => {
   const blocked = { getItem: () => { throw new Error('blocked'); } };
   for (const browser of [{ Worker: refuses }, { localStorage: blocked, adapter: {} }, { adapter: new Error('no') }]) {
     assert.equal((await open('https://example.org/', browser)).ahead.asked, 0);
+  }
+});
+
+test("SolidCat's page looks for the choice of WebGL under SolidCat's name", async (t) => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'solidcat-skin-'));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  for (const file of ['index.html', 'manifest.webmanifest']) fs.copyFileSync(path.join(__dirname, file), path.join(site, file));
+  for (const size of [32, 256, 512]) fs.mkdirSync(path.join(site, 'icons', `${size}x${size}`), { recursive: true });
+  execFileSync('sh', [path.join(__dirname, '../../scripts/solidcat-web-skin.sh'), site]);
+  const page = pagePart(fs.readFileSync(path.join(site, 'index.html'), 'utf8'));
+  // src/channel.rs `name_in`
+  for (const [url, key, starts] of [
+    ['https://example.org/app/', 'solidcat:solidcraft.webgl', 1],
+    ['https://example.org/app-rc/', 'solidcat:rc:solidcraft.webgl', 1],
+    ['https://example.org/app/', 'solidcraft.webgl', 0],
+  ]) {
+    assert.equal((await open(url, { page, adapter: {}, stored: { [key]: '1' } })).started.length, starts, `${url} ${key}`);
   }
 });

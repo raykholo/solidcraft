@@ -12,6 +12,7 @@ sed -i \
   -e 's|content="SolidCraft: try it in your browser"|content="SolidCat: try it in your browser"|' \
   -e 's|Loading SolidCraft&hellip;|Loading SolidCat\&hellip;|' \
   -e 's|alt" content="SolidCraft:|alt" content="SolidCat:|' \
+  -e 's|const edition = ""|const edition = "solidcat:"|' \
   "$dir/index.html"
 
 sed -i \
