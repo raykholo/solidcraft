@@ -1,0 +1,170 @@
+name: Wasm names build
+
+# Measures what is in SolidCat's web wasm. The same build as learn-preview.yml with wasm-opt off, so
+# the name section survives, then `cargo xtask web-size` and a per-crate / per-function breakdown.
+# Uploads the tables only, never the site. Deploys nothing.
+# Start: push this file to a branch named size-names (cut from the branch to measure).
+on:
+  push:
+    branches: [size-names]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TRUNK_VERSION: v0.21.14
+
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          workspaces: ". -> target"
+          shared-key: learn-preview
+          cache-on-failure: true
+      - name: Give the runner 16 GB of swap
+        run: |
+          sudo swapoff -a
+          sudo rm -f /swapfile /mnt/swapfile
+          sudo fallocate -l 16G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -h
+      - name: Install trunk
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -sSL "https://github.com/trunk-rs/trunk/releases/download/${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" | tar -xz -C "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Turn wasm-opt off (it strips the names)
+        run: |
+          sed -i 's|data-wasm-opt="z"|data-wasm-opt="0"|' apps/solidcraft-web/index.html
+          grep -q 'data-wasm-opt="0"' apps/solidcraft-web/index.html
+      - name: Build the web app with SolidCat and plugins on
+        timeout-minutes: 270
+        working-directory: apps/solidcraft-web
+        env:
+          CARGO_BUILD_JOBS: "2"
+        run: |
+          features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
+          echo "features: $features"
+          sudo -E env PATH="$PATH" HOME="$HOME" \
+            systemd-run --scope --quiet -p MemoryHigh=12500M -p MemoryMax=13G -- \
+            setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups -- \
+            nice -n 5 /usr/bin/time -v trunk --config Trunk.solidcat.toml build --release --no-default-features --features "$features" --dist ../../dist/names --public-url ./
+      - name: The per-crate tables
+        run: |
+          mkdir -p "$RUNNER_TEMP/size"
+          # Limits far above any build: this run measures, it does not judge.
+          printf '[solidcraft-web]\nraw = 4000000000\ngzip = 2000000000\nbaseline-raw = 0\nbaseline-gzip = 0\n' > "$RUNNER_TEMP/budget.toml"
+          cargo xtask web-size --site dist/names --budget "$RUNNER_TEMP/budget.toml" | tee "$RUNNER_TEMP/size/web-size.txt"
+          cat > "$RUNNER_TEMP/names.py" <<'PYTHON'
+          import collections, glob, json, re, sys
+
+          path, = glob.glob(sys.argv[1] + "/*_bg.wasm")
+          b = open(path, "rb").read()
+
+          def leb(p):
+              r = s = 0
+              while True:
+                  c = b[p]; p += 1; r |= (c & 127) << s; s += 7
+                  if c < 128: return r, p
+
+          def string(p):
+              n, p = leb(p)
+              return b[p:p + n].decode("utf-8", "replace"), p + n
+
+          p, imported, bodies, names, sections = 8, 0, [], {}, {}
+          while p < len(b):
+              ident = b[p]; size, q = leb(p + 1); end = q + size
+              if ident == 0:
+                  name, q2 = string(q)
+                  sections["custom:" + name] = size
+                  if name == "name":
+                      while q2 < end:
+                          sub = b[q2]; n, q2 = leb(q2 + 1); stop = q2 + n
+                          if sub == 1:
+                              count, q2 = leb(q2)
+                              for _ in range(count):
+                                  i, q2 = leb(q2); names[i], q2 = string(q2)
+                          q2 = stop
+              else:
+                  sections[str(ident)] = size
+              if ident == 2:
+                  count, q = leb(q)
+                  for _ in range(count):
+                      _, q = string(q); _, q = string(q); kind = b[q]; q += 1
+                      if kind == 0: _, q = leb(q); imported += 1
+                      elif kind in (1, 2):
+                          if kind == 1: q += 1
+                          flags, q = leb(q); _, q = leb(q)
+                          if flags & 1: _, q = leb(q)
+                      elif kind == 3: q += 2
+                      else: q += 1; _, q = leb(q)
+              if ident == 10:
+                  count, q = leb(q)
+                  for _ in range(count):
+                      n, q = leb(q); bodies.append(n); q += n
+              p = end
+          if not names:
+              sys.exit("::error::no name section: the build stripped the names")
+
+          STD = {"core", "alloc", "std", "hashbrown"}
+          def crate(n):
+              m = re.match(r"[<&*(\[ ]*(?:(?:dyn|mut|const) )*([A-Za-z0-9_]+)(?:\[[0-9a-f]+\])?::", n)
+              return m.group(1) if m else "(other)"
+          def owner(n):
+              # std generics (drop_in_place, sort, fmt) count for the first other crate they are made for.
+              c = crate(n)
+              if c in STD:
+                  for other in re.findall(r"([A-Za-z_][A-Za-z0-9_]*)::", n):
+                      if other.startswith(("solid", "cad", "egui", "epaint", "wgpu", "naga", "serde", "craft", "truck", "wasm")):
+                          return other
+              return c
+          def family(n):
+              n = re.sub(r"::h[0-9a-f]{16}$", "", n)
+              while True:
+                  m = re.sub(r"(?<!^)<[^<>]*>", "", n)
+                  if m == n: return n
+                  n = m
+
+          by_crate, by_owner, count = collections.Counter(), collections.Counter(), collections.Counter()
+          families = collections.defaultdict(lambda: [0, 0, 0])
+          functions = []
+          for i, size in enumerate(bodies):
+              n = names.get(imported + i, "(unnamed)")
+              by_crate[crate(n)] += size; by_owner[owner(n)] += size; count[crate(n)] += 1
+              f = families[family(n)]; f[0] += size; f[1] += 1; f[2] = max(f[2], size)
+              functions.append((size, n))
+          functions.sort(reverse=True)
+          dup = sorted(((t, c, t - big, k) for k, (t, c, big) in families.items() if c > 1), reverse=True)
+          out = {
+              "bytes": len(b), "code": sum(bodies), "functions_total": len(bodies), "sections": sections,
+              "crates": [{"crate": k, "bytes": v, "functions": count[k]} for k, v in by_crate.most_common()],
+              "crates_with_std_generics_given_to_their_user": [{"crate": k, "bytes": v} for k, v in by_owner.most_common()],
+              "top_functions": [{"bytes": s, "name": n[:300]} for s, n in functions[:100]],
+              "repeated_names": [{"bytes": t, "copies": c, "beyond_largest_copy": e, "name": k[:300]} for t, c, e, k in dup[:150]],
+          }
+          json.dump(out, open(sys.argv[2] + "/crates.json", "w"), indent=1)
+          with open(sys.argv[2] + "/top.txt", "w") as t:
+              for title, rows in (("Top 40 crates", [(r["bytes"], r["crate"]) for r in out["crates"][:40]]),
+                                  ("Top 30 functions", functions[:30]),
+                                  ("Top 30 repeated names (bytes, name x copies)", [(x[0], f"{x[3][:200]} x{x[1]}") for x in dup[:30]])):
+                  t.write(title + "\n" + "".join(f"{s / 1e6:9.3f} MB  {n[:220]}\n" for s, n in rows) + "\n")
+          PYTHON
+          python3 -I "$RUNNER_TEMP/names.py" dist/names "$RUNNER_TEMP/size"
+          { echo '```'; cat "$RUNNER_TEMP/size/top.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-names
+          path: ${{ runner.temp }}/size
+          retention-days: 90
