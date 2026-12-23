@@ -43,6 +43,8 @@ mod space_mouse;
 mod tickets;
 #[cfg(all(target_arch = "wasm32", feature = "usage-stats"))]
 mod usage;
+#[cfg(any(target_arch = "wasm32", test))]
+mod warm_up;
 #[cfg(target_arch = "wasm32")]
 mod wheel_samples;
 
@@ -1736,6 +1738,8 @@ mod web {
             self.app.logic(ctx);
             self.form_check_worker.poll(ctx);
             self.ahead_worker.poll();
+            let input = ctx.input(|i| !i.events.is_empty() || i.pointer.any_down());
+            self.ahead_worker.warm_up(self.app.home.open && self.app.deferred.is_none(), input);
             self.api.poll();
             self.space_mouse.logic(&mut self.app, ctx);
             self.files_tick(ctx);

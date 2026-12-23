@@ -29,6 +29,9 @@ pub enum Kind {
     Aheaded,
     Gear,
     GearPreviewed,
+    /// One piece of the warm-up ([`solidcraft_engine::browser_ahead::warm_up`]): its number.
+    WarmUp,
+    WarmedUp,
 }
 impl Kind {
     fn byte(self) -> u8 {
@@ -47,12 +50,15 @@ impl Kind {
             Self::Aheaded => 11,
             Self::Gear => 12,
             Self::GearPreviewed => 13,
+            Self::WarmUp => 14,
+            Self::WarmedUp => 15,
         }
     }
 
     fn max_payload(self) -> usize {
         match self {
             Self::Ready | Self::Failed => 0,
+            Self::WarmUp | Self::WarmedUp => 1,
             Self::Mesh | Self::Meshed => mesh_wire::LIMIT,
             Self::Ahead => solidcraft_engine::browser_ahead::MAX_REQUEST,
             Self::Aheaded => solidcraft_engine::browser_ahead::MAX_REPLY,
@@ -104,6 +110,8 @@ pub fn read(bytes: &[u8]) -> Result<(Kind, u64, &[u8]), &'static str> {
         (Some(11), 1.., false) => Kind::Aheaded,
         (Some(12), 1.., false) => Kind::Gear,
         (Some(13), 1.., false) => Kind::GearPreviewed,
+        (Some(14), 1.., false) => Kind::WarmUp,
+        (Some(15), 1.., false) => Kind::WarmedUp,
         _ => return Err("invalid Form CAD worker frame"),
     };
     if payload.len() > kind.max_payload() {
@@ -177,6 +185,17 @@ mod tests {
         }
         assert_ne!(Kind::Gear.byte(), Kind::GearPreviewed.byte());
         assert_ne!(Kind::Gear.byte(), Kind::Preview.byte());
+    }
+
+    #[test]
+    fn a_warm_up_piece_is_one_byte_with_a_job_identity() {
+        for kind in [Kind::WarmUp, Kind::WarmedUp] {
+            let bytes = frame(kind, 5, &[2]).unwrap();
+            assert_eq!(read(&bytes), Ok((kind, 5, [2].as_slice())));
+            assert!(read(&frame(kind, 0, &[2]).unwrap()).is_err());
+            assert!(read(&frame(kind, 5, &[]).unwrap()).is_err());
+            assert!(frame(kind, 5, &[2, 2]).is_err());
+        }
     }
 
     #[test]

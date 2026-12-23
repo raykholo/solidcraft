@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{EngineError, Evaluated, Result, Session};
 
@@ -139,10 +139,54 @@ pub fn script_commands(script: &Value) -> Result<Vec<(String, Value)>> {
         .collect()
 }
 
+/// The pieces of the worker's warm-up ([`warm_up`]).
+pub const WARM_UP_PIECES: u8 = 3;
+
+/// Warm the app's code up before anyone needs it. A browser compiles a wasm function on the
+/// thread that calls it first, then runs it as slow code until it has optimized it; page and
+/// worker run one compiled module, so what the worker has called may cost the page less (to be
+/// shown by measuring, not promised by anything here). Each piece builds a small everyday design
+/// from nothing the way a request is answered, opens the reply the way the page does, and makes
+/// its display meshes. All of it is then dropped: it takes no [`Mirror`], so it can't change
+/// what a later request answers.
+///
+/// Pieces rather than one script, so that a request arriving meanwhile waits for one at most.
+pub fn warm_up(piece: u8) -> Result<()> {
+    warm_up_design(piece).map(drop)
+}
+
+/// [`warm_up`]'s design for `piece`, as the page would open it.
+fn warm_up_design(piece: u8) -> Result<Session> {
+    // Between them: a sketch with a rectangle, one with a circle, extrude, fillet, and cut.
+    let script = match piece {
+        0 => json!({"commands": [
+            {"command": "sketch.create", "params": {"plane": "XY"}},
+            {"command": "sketch.rectangle.two_point", "params": {"p0": [0, 0], "p1": [40, 30]}},
+            {"command": "sketch.finish", "params": {}},
+            {"command": "solid.extrude", "params": {"distance": 10}},
+        ]}),
+        1 => json!({"commands": [
+            {"command": "solid.box", "params": {"length": 40, "width": 30, "height": 10}},
+            {"command": "solid.fillet", "params": {"edges": [[20, 0, 10]], "radius": 3}},
+        ]}),
+        2 => json!({"commands": [
+            {"command": "solid.box", "params": {"length": 40, "width": 30, "height": 10}},
+            {"command": "sketch.create", "params": {"plane": "XY"}},
+            {"command": "sketch.circle.center", "params": {"center": [20, 15], "diameter": 10}},
+            {"command": "sketch.finish", "params": {}},
+            {"command": "solid.extrude", "params": {"distance": 10, "operation": "cut"}},
+        ]}),
+        _ => return Err(bad("no such warm-up piece")),
+    };
+    let bytes = request(&Session::default().doc, &script_commands(&script)?)?;
+    let session = opened(&Mirror::default().answer(&bytes)?)?;
+    session.world_state()?.warm_display();
+    Ok(session)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use solidcraft_geom::MeshGeom;
 
     fn run(s: &mut Session, id: &str, params: Value) -> Value {
@@ -252,6 +296,35 @@ mod tests {
             assert_eq!(bodies(&there), bodies(&here), "{name}: the same bodies");
         }
         assert!(opened(b"").is_err());
+    }
+
+    /// Every piece of the warm-up runs from nothing and ends with a body.
+    #[test]
+    fn the_warm_up_runs_on_an_empty_design() {
+        for piece in 0..WARM_UP_PIECES {
+            let session = warm_up_design(piece).unwrap_or_else(|e| panic!("piece {piece}: {e}"));
+            assert_eq!(session.model.state().bodies.len(), 1, "piece {piece}");
+        }
+        assert!(warm_up(WARM_UP_PIECES).is_err());
+    }
+
+    /// The warm-up leaves nothing behind that changes a later answer: after it, a worker answers
+    /// a request exactly as one did before it.
+    #[test]
+    fn a_warmed_up_worker_answers_as_a_fresh_one() {
+        let s = part();
+        let commands = vec![("parameters.change".to_string(), json!({"name": "w", "expression": "50 mm"}))];
+        let bytes = request(&s.doc, &commands).unwrap();
+        let answer = || {
+            let there = opened(&Mirror::default().answer(&bytes).unwrap()).unwrap();
+            let bodies = there.model.state().bodies.iter().map(|b| (b.name.clone(), b.mesh().bounds())).collect::<Vec<_>>();
+            (there.doc.features.len(), bodies)
+        };
+        let fresh = answer();
+        for piece in 0..WARM_UP_PIECES {
+            warm_up(piece).unwrap();
+        }
+        assert_eq!(answer(), fresh);
     }
 
     /// A request or reply that isn't one, or is cut short, is refused, never a panic.
