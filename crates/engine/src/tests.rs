@@ -2298,6 +2298,7 @@ mod kicad_import;
 pub(crate) mod large_step_import;
 mod loft_ring;
 mod loft_spacing;
+mod loose_hole_rim_join_refused_saved;
 mod match_surface_gap_saved;
 mod midsurface_blend_pairs_saved;
 mod mirror_placed;
