@@ -1,0 +1,44 @@
+name: Learn browser check
+# The plugin backend's browser tests, and a compile check of the web app the Learn preview is built from.
+on:
+  push:
+    branches: [lane/cat-plugin-browser-tests]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  plugin-browser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-plugin-browser-tests
+          cache-on-failure: true
+      - name: The browser plugin host's own tests, in headless Chrome
+        run: |
+          python3 apps/solidcraft-web/plugin-runtime.py
+          export CRAFT_PLUGIN_BROWSER_TEST_ASSETS="$PWD/apps/solidcraft-web/plugin-runtime"
+          cargo install wasm-bindgen-cli --version 0.2.129 --locked --root "$RUNNER_TEMP/wb"
+          export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="$RUNNER_TEMP/wb/bin/wasm-bindgen-test-runner"
+          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver" WASM_BINDGEN_TEST_TIMEOUT=300
+          cargo test -p craft-plugin-wasm --target wasm32-unknown-unknown --lib
+  plugin-native-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-plugin-native-tests
+          cache-on-failure: true
+      - name: The same fixtures on the native host
+        run: cargo test -p craft-plugin-wasm --lib
