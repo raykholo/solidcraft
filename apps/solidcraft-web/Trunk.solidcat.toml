@@ -19,9 +19,9 @@ stage = "pre_build"
 command = "python3"
 command_arguments = ["plugin-runtime.py"]
 
-# One hook for both: Trunk starts all hooks of a stage at the same time, and web-offline must hash
-# the files the skin has finished, or browsers refuse them as changed.
+# One hook for all three: Trunk starts all hooks of a stage at the same time, and web-offline must hash
+# the files the skin and the cat's pictures have finished, or browsers refuse them as changed.
 [[hooks]]
 stage = "post_build"
 command = "bash"
-command_arguments = ["-c", "bash ../../scripts/solidcat-web-skin.sh && cargo xtask web-offline"]
+command_arguments = ["-c", "bash ../../scripts/solidcat-web-skin.sh && python3 ../../scripts/solidcat-web-pictures.py \"$TRUNK_STAGING_DIR\" && cargo xtask web-offline"]

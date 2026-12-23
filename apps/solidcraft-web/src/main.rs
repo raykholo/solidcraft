@@ -11,6 +11,8 @@
 mod ahead_worker;
 #[cfg(target_arch = "wasm32")]
 mod api;
+#[cfg(all(target_arch = "wasm32", feature = "solidcat"))]
+mod cat_pictures;
 #[cfg(any(target_arch = "wasm32", test))]
 mod channel;
 #[cfg(target_arch = "wasm32")]
@@ -1721,7 +1723,7 @@ mod web {
             let ctx = ctx.clone();
             let path = path.to_owned();
             wasm_bindgen_futures::spawn_local(async move {
-                let res = fetch_font_bytes(&path).await.map(|bytes| (path, bytes));
+                let res = fetch_file(&path).await.map(|bytes| (path, bytes));
                 *slot.borrow_mut() = Some(res);
                 ctx.request_repaint();
             });
@@ -1747,7 +1749,7 @@ mod web {
                 }
                 let (done, ctx) = (self.drawing_fonts_done.clone(), ctx.clone());
                 wasm_bindgen_futures::spawn_local(async move {
-                    let res = fetch_font_bytes(&format!("./{}/{}", crate::FONTS, font.file())).await;
+                    let res = fetch_file(&format!("./{}/{}", crate::FONTS, font.file())).await;
                     done.borrow_mut().push((font, res));
                     ctx.request_repaint();
                 });
@@ -1765,6 +1767,8 @@ mod web {
             self.load_other_tabs_prefs();
             self.tick_font(ctx);
             self.fetch_drawing_fonts(ctx);
+            #[cfg(feature = "solidcat")]
+            crate::cat_pictures::fetch_wanted(ctx);
             self.app.logic(ctx);
             self.form_check_worker.poll(ctx);
             self.ahead_worker.poll();
@@ -1834,6 +1838,11 @@ mod web {
                 self.keep_prompt(&ctx);
             }
             self.watch_text_for_font(&ctx);
+            // This frame is drawn first; the next one fetches what it asked for.
+            #[cfg(feature = "solidcat")]
+            if solidcraft_ui_egui::cat_pictures::wanted() {
+                ctx.request_repaint();
+            }
             self.store_prefs(&ctx);
         }
         #[cfg(target_arch = "wasm32")]
@@ -1903,8 +1912,8 @@ mod web {
         log::info!("SolidCraft graphics: {backend:?}, MSAA {drawn}x (saved {}x)", app.preferences.msaa);
     }
 
-    /// Fetch font bytes asynchronously through the browser.
-    async fn fetch_font_bytes(url: &str) -> Result<Vec<u8>, String> {
+    /// Fetch a file of the site asynchronously through the browser: a font, or one of the cat's pictures.
+    pub(crate) async fn fetch_file(url: &str) -> Result<Vec<u8>, String> {
         let window = web_sys::window().ok_or("no window")?;
         let resp_val = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url)).await.map_err(|e| format!("{e:?}"))?;
         let resp: web_sys::Response = resp_val.dyn_into().map_err(|_| "response cast failed")?;
@@ -2101,6 +2110,8 @@ mod web {
                                 app.home.show(rev);
                             }
                         }
+                        #[cfg(feature = "solidcat")]
+                        crate::cat_pictures::watch_return(&window, &cc.egui_ctx);
                         let mouse_buttons = crate::mouse_buttons::install(&window, &mouse_canvas, &cc.egui_ctx);
                         let pointer_stream = crate::pointer_stream::install(&window, &mouse_canvas, &cc.egui_ctx);
                         crate::pen_detection::install(&mut app, &window, &cc.egui_ctx);

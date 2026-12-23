@@ -51,6 +51,8 @@ jobs:
         run: python3 -I packaging/tests/solidcat_marks_test.py
       - name: SolidCat's build steps stop on a missing file or a changed page
         run: python3 -I packaging/tests/solidcat_skin_test.py
+      - name: SolidCat's web site gets the cat's pictures beside the page
+        run: python3 -I packaging/tests/solidcat_web_pictures_test.py
       - name: PowerShell
         shell: pwsh
         run: |

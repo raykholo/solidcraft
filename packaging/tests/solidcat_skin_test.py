@@ -185,7 +185,7 @@ class WebHooks(unittest.TestCase):
         # Trunk starts all hooks of a stage at the same time, so the order has to be in one hook.
         config = (WEB / "Trunk.solidcat.toml").read_text(encoding="utf-8")
         self.assertEqual(config.count('stage = "post_build"'), 1)
-        self.assertIn("solidcat-web-skin.sh && cargo xtask web-offline", config)
+        self.assertRegex(config, r"solidcat-web-skin\.sh && (.* && )?cargo xtask web-offline")
 
 
 class WebPackage(Case):

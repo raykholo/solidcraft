@@ -108,6 +108,10 @@ pub(crate) fn cat_still(app: &mut SolveApp, ctx: &egui::Context, slot: usize, co
     if app.plugin_shaders.overlay.preview.failed {
         return None;
     }
+    crate::cat_overlay::ask_for_pictures();
+    if !crate::cat_overlay::pictures_here() {
+        return None;
+    }
     load_preview(app, ctx, &rs)?;
     let preview = &mut app.plugin_shaders.overlay.preview;
     let gpu = preview.gpu.as_mut()?;
@@ -978,6 +982,11 @@ pub(crate) fn paint(app: &mut SolveApp, painter: &egui::Painter, rect: egui::Rec
     let ctx = painter.ctx().clone();
     if app.plugin_shaders.overlay.active.as_ref().is_some_and(|a| a.key != shader) {
         retire(app);
+    }
+    // The cat's pictures can come after the page's first frame: no cat until they are here.
+    #[cfg(feature = "cat")]
+    if crate::cat_overlay::ours(&shader) && !crate::cat_overlay::pictures_here() {
+        return;
     }
     if app.plugin_shaders.overlay.active.is_none() {
         if app.plugin_shaders.overlay.loading.as_ref().is_none_or(|(k, _)| *k != shader) {

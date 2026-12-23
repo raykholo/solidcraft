@@ -1,0 +1,8 @@
+# The cat's pictures that SolidCat's browser build keeps beside the page and fetches after the first
+# frame; every other build has them inside the program. One path from the repository's root a line.
+# Read by crates/ui-egui/build.rs (the program's list, with each picture's SHA-256) and by
+# scripts/solidcat-web-pictures.py (the files beside the page).
+vendor/solidcat/dist/pkg/cat-atlas.png
+vendor/solidcat/dist/pkg/cat-mask.png
+crates/ui-egui/assets/cat/catbowl.png
+crates/ui-egui/assets/cat/pet-me-frames.png

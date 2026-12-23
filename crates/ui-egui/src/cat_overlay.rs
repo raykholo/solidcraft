@@ -22,17 +22,34 @@ pub const STILL: &str = "cat-chases-mouse/cat-still";
 // Keep the stored marker so existing profiles retain their choice.
 const CHOSEN: &str = "sc3000-cat-chosen";
 
-/// The package as `vendor/solidcat/build.sh` made it (committed under `dist/pkg`).
+/// The package as `vendor/solidcat/build.sh` made it (committed under `dist/pkg`), but for its two
+/// large pictures ([`PICTURES`]).
 const FILES: &[(&str, &[u8])] = &[
     ("cursor-32.png", include_bytes!("../../../vendor/solidcat/dist/pkg/cursor-32.png")),
     ("plugin.json", include_bytes!("../../../vendor/solidcat/dist/pkg/plugin.json")),
     ("pointer-cat.wgsl", include_bytes!("../../../vendor/solidcat/dist/pkg/pointer-cat.wgsl")),
     ("cat-still.wgsl", include_bytes!("../../../vendor/solidcat/dist/pkg/cat-still.wgsl")),
-    ("cat-atlas.png", include_bytes!("../../../vendor/solidcat/dist/pkg/cat-atlas.png")),
-    ("cat-mask.png", include_bytes!("../../../vendor/solidcat/dist/pkg/cat-mask.png")),
     ("day.json", include_bytes!("../../../vendor/solidcat/dist/pkg/day.json")),
     ("night.json", include_bytes!("../../../vendor/solidcat/dist/pkg/night.json")),
 ];
+
+/// The package's pictures, which the browser gets after its first frame ([`crate::cat_pictures`]).
+const PICTURES: [&str; 2] = [crate::cat_pictures::ATLAS, crate::cat_pictures::MASK];
+
+/// The picture `file` of the package `id`, when it is one of the cat's and it is here.
+pub(crate) fn picture(id: &str, file: &str) -> Option<&'static [u8]> {
+    (id == ID && PICTURES.contains(&file)).then(|| crate::cat_pictures::bytes(file)).flatten()
+}
+
+/// Asks for the package's pictures, for a cat that is about to be drawn.
+pub(crate) fn ask_for_pictures() {
+    PICTURES.into_iter().for_each(crate::cat_pictures::ask);
+}
+
+/// Whether the cat can be drawn: its pictures are here. Until then it isn't loaded, which would fail.
+pub(crate) fn pictures_here() -> bool {
+    PICTURES.into_iter().all(|name| crate::cat_pictures::bytes(name).is_some())
+}
 
 /// Makes the cat an installed plugin, on every platform. Once, when the app starts.
 pub(crate) fn register() {
@@ -127,8 +144,17 @@ pub(crate) fn sync(app: &mut SolveApp, ctx: &egui::Context) {
     move_calm_to_playful(app);
     let (reduced, compute) = (reduced_motion(app, ctx), compute(app));
     apply(app, reduced, compute);
+    want_pictures(app, compute);
     log_state(app, compute);
     tell(app);
+}
+
+/// Asks for the pictures of a cat that is on, where it can run: a person without the cat doesn't
+/// download it.
+fn want_pictures(app: &SolveApp, compute: Option<bool>) {
+    if compute == Some(true) && is_on(app) {
+        ask_for_pictures();
+    }
 }
 
 /// Once in SolidCat: a cat saved as calm, the old default at which it only naps, becomes playful,
@@ -155,6 +181,7 @@ fn state(app: &SolveApp, compute: Option<bool>) -> String {
         match compute {
             Some(false) => "disabled because this graphics card cannot run it".to_owned(),
             None => format!("chosen ({overlay}), waiting for the graphics device"),
+            Some(true) if !pictures_here() => format!("chosen ({overlay}), waiting for its pictures"),
             Some(true) => format!("running ({overlay})"),
         }
     } else if !overlay.is_empty() {

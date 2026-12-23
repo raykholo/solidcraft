@@ -116,6 +116,7 @@ pub(crate) fn control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
     }
     file_error(app, ui);
     make_link(app, ui);
+    crate::cat_overlay::ask_for_pictures();
     if crate::plugin_overlay::cat_preview(app, ui) {
         return;
     }
@@ -168,7 +169,7 @@ pub(crate) fn chonk_control(app: &mut crate::SolveApp, ui: &mut egui::Ui) {
 /// The cached sitting cell remains available without a graphics device.
 #[cfg(feature = "cat")]
 fn fallback_pixels() -> Option<Vec<u8>> {
-    let (size, rgba) = solidcraft_engine::plugin::shader::decode_atlas(include_bytes!("../../../vendor/solidcat/dist/pkg/cat-atlas.png")).ok()?;
+    let (size, rgba) = solidcraft_engine::plugin::shader::decode_atlas(crate::cat_pictures::bytes(crate::cat_pictures::ATLAS)?).ok()?;
     let width = size[0] as usize;
     let mut pixels: Vec<u8> = Vec::new();
     for y in 825..990 {

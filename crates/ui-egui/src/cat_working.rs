@@ -25,7 +25,8 @@ const SIDE: f32 = 32.0;
 pub(crate) struct State {
     /// When the app was first seen busy (the frames' clock, in seconds).
     since: Option<f64>,
-    /// The pet animation's frames, loaded the first time a cat shows.
+    /// The pet animation's frames, loaded the first time a cat shows. Without its picture the text
+    /// shows alone.
     pictures: Vec<egui::TextureHandle>,
     /// What this frame drew, for the tests.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -60,6 +61,10 @@ fn busy(app: &SolveApp) -> bool {
 
 /// Every frame, after the app is drawn.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    // Before the first job, so its picture is here by then.
+    if !crate::cat_overlay::switched_off(app) {
+        crate::cat_pictures::ask(crate::cat_pictures::PET);
+    }
     let working = busy(app);
     let now = ctx.input(|i| i.time);
     app.cat_overlay.working.shown = None;
@@ -178,6 +183,20 @@ mod tests {
         crate::cat_overlay::set_on(&mut h.app, false, false);
         h.frames(30);
         assert_eq!(cat(&h), Some(Cat::Off));
+    }
+
+    #[test]
+    fn until_its_picture_is_here_the_text_shows_alone() {
+        crate::cat_pictures::beside_the_page();
+        let (mut h, _sender) = computing("timeline.roll_to");
+        h.frames(30);
+        let text = h.app.cat_overlay.working.shown.expect("the text doesn't wait").rect;
+        assert!(h.app.cat_overlay.working.pictures.is_empty());
+        assert!(crate::cat_pictures::fetch_for_test() > 0);
+        h.frames(1);
+        assert_eq!(h.app.cat_overlay.working.pictures.len(), crate::cat_helper::PET_FRAMES);
+        let both = h.app.cat_overlay.working.shown.expect("still shown").rect;
+        assert!(both.width() > text.width() + SIDE * 0.5, "{both:?} has a cat beside the text of {text:?}");
     }
 
     #[test]
