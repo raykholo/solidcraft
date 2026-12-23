@@ -2525,7 +2525,9 @@ Forks may supply up to 16 entries, each with `name` (printable text, at most
 128 bytes), `url` (a repository or release address accepted by Install from URL),
 `web_url` (where a browser build gets the package), and `sha256` (the checksum of the
 package's `.zip`). SolidCat's Learn buttons install Learn without the question when its
-`.zip` has the `sha256` this build names; every other package is asked about.
+`.zip` has the `sha256` this build names, or, in a browser, the one in
+`plugins/learn.sha256` beside the page, which the deployment writes; every other package
+is asked about.
 For example: `[{"name":"Gears","url":"maker/gears"}]`. This example is a format
 illustration, not a recommendation. The list is limited to 16 KiB; malformed entries,
 unknown fields, and duplicate repositories at the same tag cause the whole list to

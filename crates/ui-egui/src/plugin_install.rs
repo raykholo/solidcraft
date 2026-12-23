@@ -25,6 +25,10 @@ pub(crate) struct State {
     /// An install begun at the start page's lessons tile, which opens the lessons when it is done.
     #[cfg(feature = "solidcat")]
     lessons: Option<Lessons>,
+    /// The checksum of the Learn package the page serves, from the file our deployment writes beside
+    /// it. A page that has none leaves it to the checksum this build names.
+    #[cfg(feature = "solidcat")]
+    page_learn: Option<String>,
     /// The featured versions the page offers, read once per visit.
     #[cfg(feature = "solidcat")]
     offered: Option<Offers>,
@@ -216,7 +220,7 @@ fn parse_featured(text: &str) -> Result<Vec<Featured>, String> {
         if entry.web_url.as_deref().is_some_and(|url| !valid_web_url(url)) {
             return Err("invalid featured plugin web address".into());
         }
-        if entry.sha256.as_deref().is_some_and(|hash| hash.len() != 64 || !hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))) {
+        if entry.sha256.as_deref().is_some_and(|hash| !valid_checksum(hash)) {
             return Err("invalid featured plugin checksum".into());
         }
         let source = solidcraft_engine::plugin::github::Source::parse(&entry.url).map_err(|error| error.to_string())?;
@@ -225,6 +229,10 @@ fn parse_featured(text: &str) -> Result<Vec<Featured>, String> {
         }
     }
     Ok(entries)
+}
+
+fn valid_checksum(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn valid_web_url(value: &str) -> bool {
@@ -271,6 +279,19 @@ pub(crate) fn ask_learn(app: &mut SolveApp) {
         return;
     }
     if let Some(entry) = featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()) {
+        app.plugin_install.page_learn = None;
+        #[cfg(target_arch = "wasm32")]
+        if entry.web_url.as_deref() == Some(PAGE_LEARN) {
+            app.begin_file_task(fetch_page_learn(), |app, result| {
+                let result = result.map(|(bytes, checksum)| {
+                    app.plugin_install.page_learn = checksum;
+                    bytes
+                });
+                review_download(app, result);
+            });
+            app.plugin_install.lessons = Some(Lessons::Installing);
+            return;
+        }
         choose_featured(app, &entry);
         app.plugin_install.lessons = Some(Lessons::Installing);
     }
@@ -307,17 +328,45 @@ fn choose_featured(app: &mut SolveApp, entry: &Featured) {
     review_url(app, entry.url.clone());
     #[cfg(target_arch = "wasm32")]
     if let Some(url) = &entry.web_url {
-        app.begin_file_task(fetch_featured(url.clone()), |app, result| match result {
-            Ok(bytes) => {
-                let path = "/plugin-download.zip";
-                match solidcraft_engine::io::vfs::write(path, &bytes) {
-                    Ok(()) => review(app, path.into()),
-                    Err(_) => app.set_status(tr!("plugin_install.web_store_failed"), true),
-                }
-            }
-            Err(error) => app.set_status(error, true),
-        });
+        app.begin_file_task(fetch_featured(url.clone()), review_download);
     }
+}
+
+/// Checks a downloaded package, as a picked `.zip` is.
+#[cfg(target_arch = "wasm32")]
+fn review_download(app: &mut SolveApp, result: Result<Vec<u8>, String>) {
+    match result {
+        Ok(bytes) => {
+            let path = "/plugin-download.zip";
+            match solidcraft_engine::io::vfs::write(path, &bytes) {
+                Ok(()) => review(app, path.into()),
+                Err(_) => app.set_status(tr!("plugin_install.web_store_failed"), true),
+            }
+        }
+        Err(error) => app.set_status(error, true),
+    }
+}
+
+/// Learn's package beside the page. Only this name, on the page's own site, can have a checksum
+/// file: who can change that file can change the app itself.
+#[cfg(all(feature = "solidcat", target_arch = "wasm32"))]
+const PAGE_LEARN: &str = "plugins/learn.zip";
+
+/// The checksum in the file our deployment writes beside Learn's package: 64 lower-case hex digits,
+/// then nothing or a space and more (`sha256sum` adds the file name). Anything else is no checksum.
+#[cfg(all(feature = "solidcat", any(target_arch = "wasm32", test)))]
+fn page_checksum(file: &[u8]) -> Option<String> {
+    let hash = std::str::from_utf8(file).ok()?.split_ascii_whitespace().next()?;
+    valid_checksum(hash).then(|| hash.to_owned())
+}
+
+/// Learn's package and its checksum from the page. The checksum is read first, past any cache, and
+/// named in the package's address, so the browser never pairs a new checksum with an old package.
+#[cfg(all(feature = "solidcat", target_arch = "wasm32"))]
+async fn fetch_page_learn() -> Result<(Vec<u8>, Option<String>), String> {
+    let checksum = fetch_featured(format!("plugins/learn.sha256?{}", js_sys::Date::now())).await.ok().and_then(|file| page_checksum(&file));
+    let address = checksum.as_ref().map_or_else(|| PAGE_LEARN.to_owned(), |hash| format!("{PAGE_LEARN}?{hash}"));
+    Ok((fetch_featured(address).await?, checksum))
 }
 
 fn featured_list(app: &mut SolveApp, ui: &mut egui::Ui, text: &str) {
@@ -535,7 +584,11 @@ pub(crate) fn described(app: &mut SolveApp, path: String, plugin: Value) {
     let ask = Ask { details: false, path, plugin, grants, update, source };
     #[cfg(feature = "solidcat")]
     {
-        let own = featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()).and_then(|entry| entry.sha256);
+        let own = app
+            .plugin_install
+            .page_learn
+            .take()
+            .or_else(|| featured_learn(FEATURED, cfg!(target_arch = "wasm32"), from_addresses()).and_then(|entry| entry.sha256));
         if own_learn(app.plugin_install.lessons, &ask.plugin, own.as_deref()) && crate::plugins::valid_grants(&ask.grants) {
             install_now(app, &ask);
             return;
@@ -1033,6 +1086,19 @@ mod tests {
         described(&mut h.app, "learn.zip".into(), plugin);
         assert!(h.app.plugin_install.ask.is_some());
         assert!(!crate::plugins::busy(&h.app), "nothing is installed");
+    }
+
+    /// The file beside the page: one checksum, and never a page that answers for a missing file.
+    #[cfg(feature = "solidcat")]
+    #[test]
+    fn a_checksum_file_holds_one_checksum() {
+        let hash = "a1".repeat(32);
+        assert_eq!(page_checksum(format!("{hash}\n").as_bytes()), Some(hash.clone()));
+        assert_eq!(page_checksum(format!("{hash}  learn.zip\n").as_bytes()), Some(hash.clone()));
+        for bad in ["", "<!DOCTYPE html>", &hash[1..], &hash.to_uppercase(), &format!("{hash}0")] {
+            assert_eq!(page_checksum(bad.as_bytes()), None, "{bad}");
+        }
+        assert_eq!(page_checksum(&[0xff, 0xfe]), None);
     }
 
     #[test]
