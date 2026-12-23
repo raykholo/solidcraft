@@ -1152,13 +1152,12 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui) {
             Section::Recovery => app.tr_label("Recover").into(),
             Section::Export => tr!(app, "home.export").into(),
         },
-        hint: app
-            .tr_by_id(match app.home.section {
-                Section::Start => "home.start_hint",
-                Section::Recovery => "home.recovery_hint",
-                Section::Export => "home.export_hint",
-            })
-            .into(),
+        hint: crate::edition::named(app.tr_by_id(match app.home.section {
+            Section::Start => "home.start_hint",
+            Section::Recovery => "home.recovery_hint",
+            Section::Export => "home.export_hint",
+        }))
+        .into(),
         error: app.status.as_ref().filter(|(_, _, error)| *error).map(|(message, _, _)| message.as_str().into()),
         body: match app.home.section {
             Section::Start => start_page::Body::Start(Box::new(start_body(app))),

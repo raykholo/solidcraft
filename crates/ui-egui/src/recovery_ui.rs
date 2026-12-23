@@ -418,11 +418,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 ctx,
                 true,
                 |ui| {
-                    ui_kit::text(
-                        ui,
-                        solidcraft_ui_text::tr_label("SolidCraft closed before these designs were saved. Their last autosave can be opened."),
-                        ui_kit::Text::Report("intro", false),
-                    );
+                    let text = solidcraft_ui_text::tr_label("SolidCraft closed before these designs were saved. Their last autosave can be opened.");
+                    ui_kit::text(ui, &crate::edition::named(text), ui_kit::Text::Report("intro", false));
                     for (index, e) in app.recoverable.iter().take(20).enumerate() {
                         ui_kit::divider(ui, &format!("entry:{index}"));
                         ui_kit::label_actions(ui, &e.name, |ui| {
@@ -1392,6 +1389,30 @@ mod tests {
         h.step(&json!({"widget": "Later"})).unwrap();
         h.frames(2);
         assert!(h.app.recoverable.is_empty(), "Later hides the card for this launch");
+    }
+
+    /// The window and Home's Recover page both name the app this build ships as.
+    #[test]
+    fn recovery_names_this_builds_product() {
+        let mut h = crate::scenario::Harness::new();
+        h.app.home.open = false;
+        h.app.recoverable = vec![entry("a", "Bracket")];
+        h.frames(4);
+        let said = |h: &mut crate::scenario::Harness, rest: &str| {
+            let mut output = h.ctx.run_ui(egui::RawInput { screen_rect: Some(h.ctx.content_rect()), focused: true, ..Default::default() }, |ui| {
+                h.app.logic(ui.ctx());
+                h.app.ui(ui);
+            });
+            output.textures_delta.clear();
+            let expected = format!("{} closed before these designs were saved.{rest}", crate::edition::NAME);
+            assert!(crate::test_support::text_shapes(&output).any(|t| t.galley.text() == expected), "not shown: {expected}");
+        };
+        said(&mut h, " Their last autosave can be opened.");
+        h.app.home.open = true;
+        h.frames(4);
+        h.step(&json!({"click": {"handle": "home:recover"}})).unwrap();
+        h.frames(2);
+        said(&mut h, "");
     }
 
     /// #9299: Discard all asks first; Cancel keeps every entry, confirming discards them all.
