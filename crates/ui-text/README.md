@@ -18,6 +18,8 @@ carry into a worker thread.
 | Item | What it does |
 |---|---|
 | `Catalog::new(id, name, json)` | A language's messages, parsed the first time they are read (`const`, for a `static`) |
+| `Catalog::fetched(id, name, file)` | A language the program leaves out, whose texts come from a file beside the host's web page |
+| `Catalog::file()` / `is_ready()` / `provide(bytes)` | That file's name; whether the texts are here; take the fetched file (refused unless it is this version's) |
 | `install(locales)` | Install the host's catalogs, once, before the first message is read |
 | `locales()` | The installed catalogs |
 | `tr(id)` | The current language's message, else English's, else the id |
@@ -25,7 +27,7 @@ carry into a worker thread.
 | `format(id, args)` | `tr(id)` with each `{name}` replaced in one pass; values are literal, unknown names stay |
 | `scope(id)` / `language()` | Set the thread's language for a scope; read it |
 | `resolved_labels()` | Within the guard, `tr_label` shows labels verbatim (already translated text) |
-| `Locale` | One language: `for_language`, `text`, `label`, `format`, `name`, `display_name`, `catalog` |
+| `Locale` | One language: `for_language` (English while the language's file isn't here), `chosen` (the choice itself), `text`, `label`, `format`, `name`, `display_name`, `catalog` |
 | `locale()` | The thread's current `Locale` |
 | `SYSTEM` | The preference value that follows the system language |
 | `is_supported(id)` | Whether a catalog with that id is installed |

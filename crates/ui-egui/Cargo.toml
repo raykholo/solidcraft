@@ -163,9 +163,9 @@ wat = { workspace = true }
 serde_json = { workspace = true }
 # The catalogs packed as tables of numbered texts (`solidcraft_ui_text::numbered`), in display order.
 solidcraft-ui-text = { workspace = true }
-# Deflates the tables of the message catalogs the app embeds (build.rs).
+# Deflates the tables of the message catalogs the app embeds (catalogs.rs).
 flate2 = { workspace = true }
-# The hashes of the cat's pictures, by which the browser build checks the ones it fetches (build.rs).
+# Names and checks the files the browser build fetches: the cat's pictures (build.rs) and the languages (catalogs.rs).
 sha2 = { workspace = true }
 
 # Most integration tests share one binary, tests/integration.rs, which takes each file in tests/ as

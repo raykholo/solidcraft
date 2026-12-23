@@ -7,7 +7,10 @@
 //! same as `build.json` (which launches check to find a newly deployed build). The version is the
 //! workspace version plus a hash of all that, so any change to the build changes `sw.js`, which
 //! is what makes browsers install the update.
-//! As the hook, it first has scripts/web-programs-ahead.py add `programs-ahead.json` to the site.
+//! Either way it first writes the language files the program leaves out (`languages/`,
+//! crates/ui-egui/catalogs.rs), which the page fetches one of; the worker is told of them all and
+//! keeps the one in use.
+//! As the hook, it then has scripts/web-programs-ahead.py add `programs-ahead.json` to the site.
 //! Debug builds (`trunk serve`) get the unbuilt template instead, a worker that keeps nothing and
 //! retires one a release build left on the same origin.
 
@@ -15,6 +18,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+// What the app's build script embeds the names of: made from the same sources by the same code. The
+// build script also uses the embedded tables, which are not needed here.
+#[path = "../../crates/ui-egui/catalogs.rs"]
+#[allow(dead_code)]
+mod catalogs;
 
 /// The template line the build is written into.
 const MARKER: &str = "/* @build */";
@@ -24,16 +33,24 @@ const BUILD: &str = "build.json";
 /// subsets under `fonts/` in apps/solidcraft-web): not kept for offline use, so not every user
 /// downloads them. The worker leaves them to the network.
 const ON_DEMAND: &[&str] = &["fonts/"];
+/// The language files, on demand as well: listed apart, so the worker can keep the one in use.
+const LANGUAGES: &str = "languages/";
 /// The version that makes sw.js retire (the template's own).
 const RETIRE_VERSION: &str = "dev";
 
 pub fn run(root: &Path, dir: Option<&str>) -> Result<(), String> {
     let dir = match dir {
-        Some(d) => PathBuf::from(d),
+        Some(d) => {
+            let dir = PathBuf::from(d);
+            write_languages(root, &dir)?;
+            dir
+        }
         None => {
             let dir = PathBuf::from(
                 std::env::var("TRUNK_STAGING_DIR").map_err(|_| "web-offline: give the built site's directory (or run as Trunk's hook)")?,
             );
+            // For a debug build too, whose program holds English only as well.
+            write_languages(root, &dir)?;
             if std::env::var("TRUNK_PROFILE").is_ok_and(|p| p != "release") {
                 retire(root, &dir)?;
                 println!("web-offline: debug build, {SW} retires a kept release build");
@@ -46,6 +63,50 @@ pub fn run(root: &Path, dir: Option<&str>) -> Result<(), String> {
     let (version, n) = generate(root, &dir)?;
     println!("web-offline: {SW} keeps {n} files (version {version})");
     Ok(())
+}
+
+/// Write each language but English to `dir/languages/`, and nothing else there. The program names
+/// each file it will ask for, so a site whose program was built from other catalogs is refused
+/// rather than shipped with languages nobody can choose.
+fn write_languages(root: &Path, dir: &Path) -> Result<(), String> {
+    let files: Vec<catalogs::LanguageFile> =
+        catalogs::pack(&catalogs::merged(root, &mut |_| {})?)?.into_iter().filter_map(|packed| packed.file).collect();
+    for program in programs(dir)? {
+        let bytes = std::fs::read(&program).map_err(|e| format!("{}: {e}", program.display()))?;
+        check_program_names(&bytes, &files).map_err(|e| format!("web-offline: {}: {e}", program.display()))?;
+    }
+    let folder = dir.join(solidcraft_ui_text::LANGUAGE_FILES);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    for old in std::fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?.filter_map(Result::ok) {
+        let name = old.file_name().to_string_lossy().into_owned();
+        if name.ends_with(solidcraft_ui_text::LANGUAGE_FILE_EXTENSION) && !files.iter().any(|file| file.name == name) {
+            std::fs::remove_file(old.path()).map_err(|e| format!("{}: {e}", old.path().display()))?;
+        }
+    }
+    for file in &files {
+        let path = folder.join(&file.name);
+        std::fs::write(&path, &file.bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    println!("web-offline: {} language files, {} bytes in all", files.len(), files.iter().map(|file| file.bytes.len()).sum::<usize>());
+    Ok(())
+}
+
+/// The app's wasm in the site `dir` (none in a site that isn't built yet).
+fn programs(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.to_string_lossy().ends_with("_bg.wasm")).collect())
+}
+
+fn check_program_names(program: &[u8], files: &[catalogs::LanguageFile]) -> Result<(), String> {
+    // Every place a name can end, found in one pass: the program is 200 MB.
+    let extension = solidcraft_ui_text::LANGUAGE_FILE_EXTENSION.as_bytes();
+    let ends: Vec<usize> =
+        program.windows(extension.len()).enumerate().filter(|(_, w)| *w == extension).map(|(at, _)| at + extension.len()).collect();
+    let named = |name: &str| ends.iter().any(|end| program.get(..*end).is_some_and(|before| before.ends_with(name.as_bytes())));
+    match files.iter().find(|file| !named(&file.name)) {
+        Some(file) => Err(format!("the program doesn't ask for {}: it was built from other message catalogs; build it again", file.name)),
+        None => Ok(()),
+    }
 }
 
 /// Have scripts/web-programs-ahead.py write the site's list of WebGL programs, which its page links
@@ -66,14 +127,23 @@ pub fn generate(root: &Path, dir: &Path) -> Result<(String, usize), String> {
     if !files.iter().any(|(name, _)| name == "index.html") {
         return Err(format!("web-offline: {} has no index.html", dir.display()));
     }
-    let manifest: Vec<Value> = files.iter().map(|(name, bytes)| json!({ "file": name, "sha256": sha256(bytes), "size": bytes.len() })).collect();
-    let manifest = Value::Array(manifest);
-    let digest = sha256(manifest.to_string().as_bytes());
+    let entry = |name: &str, bytes: &[u8]| json!({ "file": name, "sha256": sha256(bytes), "size": bytes.len() });
+    let manifest: Value = files.iter().map(|(name, bytes)| entry(name, bytes)).collect();
+    let languages = languages(dir)?;
+    let languages: Value = languages
+        .iter()
+        .map(|(id, name, bytes)| {
+            let mut language = entry(name, bytes);
+            language["id"] = Value::from(id.as_str());
+            language
+        })
+        .collect();
+    let digest = sha256(format!("{manifest}{languages}").as_bytes());
     let version = format!("{}-{}", env!("CARGO_PKG_VERSION"), digest.get(..16).unwrap_or(&digest));
     let template = template(root)?;
-    let sw = render(&template, &version, &manifest)?;
+    let sw = render(&template, &version, &manifest, &languages)?;
     std::fs::write(dir.join(SW), sw).map_err(|e| format!("{}: {e}", dir.join(SW).display()))?;
-    let build = json!({ "version": version, "files": manifest }).to_string();
+    let build = json!({ "version": version, "files": manifest, "languages": languages }).to_string();
     std::fs::write(dir.join(BUILD), build).map_err(|e| format!("{}: {e}", dir.join(BUILD).display()))?;
     Ok((version, files.len()))
 }
@@ -81,7 +151,7 @@ pub fn generate(root: &Path, dir: &Path) -> Result<(String, usize), String> {
 /// Write `dir/sw.js` as the worker that keeps nothing and retires a kept release build.
 pub fn retire(root: &Path, dir: &Path) -> Result<(), String> {
     let template = template(root)?;
-    let sw = render(&template, RETIRE_VERSION, &json!([]))?;
+    let sw = render(&template, RETIRE_VERSION, &json!([]), &json!([]))?;
     std::fs::write(dir.join(SW), sw).map_err(|e| format!("{}: {e}", dir.join(SW).display()))
 }
 
@@ -90,7 +160,26 @@ fn template(root: &Path) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Every file under `dir` (but `sw.js`, `build.json` and ON_DEMAND ones) as (URL path relative to `dir`, contents), sorted.
+/// The language files of the site in `dir`, as (language id, URL path relative to `dir`, contents),
+/// sorted; none when it has none.
+fn languages(dir: &Path) -> Result<Vec<(String, String, Vec<u8>)>, String> {
+    let folder = dir.join(LANGUAGES);
+    if !folder.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))? {
+        let path = e.map_err(|e| format!("{}: {e}", folder.display()))?.path();
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let Some((id, _)) = name.strip_suffix(solidcraft_ui_text::LANGUAGE_FILE_EXTENSION).and_then(|n| n.rsplit_once('-')) else { continue };
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        out.push((id.to_string(), format!("{LANGUAGES}{name}"), bytes));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Every file under `dir` (but `sw.js`, `build.json`, LANGUAGES and ON_DEMAND ones) as (URL path relative to `dir`, contents), sorted.
 fn list(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
         let rd = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -100,7 +189,7 @@ fn list(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, &format!("{name}/"), out)?;
-            } else if name != SW && name != BUILD && !ON_DEMAND.iter().any(|p| name.starts_with(p)) {
+            } else if name != SW && name != BUILD && !name.starts_with(LANGUAGES) && !ON_DEMAND.iter().any(|p| name.starts_with(p)) {
                 out.push((name, std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?));
             }
         }
@@ -117,9 +206,9 @@ fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The template with its marker line replaced by the version and files.
-fn render(template: &str, version: &str, files: &Value) -> Result<String, String> {
-    let build = format!("{MARKER} const VERSION = {}, FILES = {files};", Value::from(version));
+/// The template with its marker line replaced by the version, the files and the language files.
+fn render(template: &str, version: &str, files: &Value, languages: &Value) -> Result<String, String> {
+    let build = format!("{MARKER} const VERSION = {}, FILES = {files}, LANGUAGES = {languages};", Value::from(version));
     let mut found = false;
     let lines: Vec<&str> = template
         .lines()
@@ -146,18 +235,18 @@ mod tests {
     fn render_replaces_the_marker_line_only() {
         let t = "// head\n/* @build */ const VERSION = \"dev\", FILES = [];\nconst X = 1;\n";
         let files = json!([{ "file": "a \"b\".js", "sha256": "00" }]);
-        let out = render(t, "0.3.2-00ff", &files).unwrap_or_default();
+        let out = render(t, "0.3.2-00ff", &files, &json!([])).unwrap_or_default();
         assert_eq!(
             out,
-            "// head\n/* @build */ const VERSION = \"0.3.2-00ff\", FILES = [{\"file\":\"a \\\"b\\\".js\",\"sha256\":\"00\"}];\nconst X = 1;\n"
+            "// head\n/* @build */ const VERSION = \"0.3.2-00ff\", FILES = [{\"file\":\"a \\\"b\\\".js\",\"sha256\":\"00\"}], LANGUAGES = [];\nconst X = 1;\n"
         );
-        assert!(render("no marker\n", "v", &json!([])).is_err());
+        assert!(render("no marker\n", "v", &json!([]), &json!([])).is_err());
     }
 
     #[test]
     fn the_template_has_the_marker() {
         let t = std::fs::read_to_string(crate::root().join("apps/solidcraft-web").join(SW)).unwrap_or_default();
-        assert!(render(&t, "v", &json!(["x"])).is_ok_and(|s| s.contains("FILES = [\"x\"]")));
+        assert!(render(&t, "v", &json!(["x"]), &json!(["y"])).is_ok_and(|s| s.contains("FILES = [\"x\"], LANGUAGES = [\"y\"];")));
     }
 
     #[test]
@@ -172,7 +261,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let ok = std::fs::create_dir_all(dir.join("snippets"))
             .and_then(|()| std::fs::create_dir_all(dir.join("fonts")))
+            .and_then(|()| std::fs::create_dir_all(dir.join("languages")))
             .and_then(|()| std::fs::write(dir.join("fonts/big.ttf"), "on demand"))
+            .and_then(|()| std::fs::write(dir.join("languages/pt-BR-0011223344556677.lang"), "abc"))
             .and_then(|()| std::fs::write(dir.join("index.html"), "<html>"))
             .and_then(|()| std::fs::write(dir.join("snippets/a.js"), "abc"))
             .and_then(|()| std::fs::write(dir.join(SW), "old"));
@@ -184,6 +275,38 @@ mod tests {
         assert_eq!(build["version"], version.as_str());
         assert_eq!(build["files"][1], json!({ "file": "snippets/a.js", "sha256": sha256(b"abc"), "size": 3 }));
         assert_eq!(build["files"][0]["file"], "index.html");
+        let language = json!({ "id": "pt-BR", "file": "languages/pt-BR-0011223344556677.lang", "sha256": sha256(b"abc"), "size": 3 });
+        assert_eq!(build["languages"], json!([language]));
+    }
+
+    /// Every language but English gets one file, named as the program names it; a file an earlier
+    /// build left goes. A program built from other catalogs is refused.
+    #[test]
+    fn each_language_the_program_asks_for_is_beside_the_page() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-web-languages-unit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("languages")).unwrap();
+        std::fs::write(dir.join("languages/de-0011223344556677.lang"), "old").unwrap();
+        write_languages(&crate::root(), &dir).unwrap();
+        let written = languages(&dir).unwrap();
+        let mut ids: Vec<&str> = written.iter().map(|(id, ..)| id.as_str()).collect();
+        let mut expected: Vec<String> = std::fs::read_dir(crate::root().join("assets/locales"))
+            .unwrap()
+            .filter_map(|e| Some(e.unwrap().file_name().to_str()?.strip_suffix(".json")?.to_string()))
+            .filter(|id| id != "en")
+            .chain(["sr-Latn".to_string()])
+            .collect();
+        ids.sort();
+        expected.sort();
+        assert_eq!(ids, expected);
+
+        let program: Vec<u8> = written.iter().flat_map(|(_, name, _)| name.bytes()).collect();
+        std::fs::write(dir.join("solidcraft-web-00_bg.wasm"), &program).unwrap();
+        write_languages(&crate::root(), &dir).unwrap();
+        std::fs::write(dir.join("solidcraft-web-00_bg.wasm"), &program[30..]).unwrap();
+        let refused = write_languages(&crate::root(), &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(refused.unwrap_err().contains("built from other message catalogs"));
     }
 
     #[test]

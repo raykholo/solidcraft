@@ -4090,7 +4090,9 @@ pub(crate) fn sync_window_title(app: &mut SolveApp, ctx: &egui::Context) {
     });
     let name = child_title.as_deref().or_else(|| (!no_design).then_some(app.session.doc.name.as_str()));
     let kernel = solidcraft_engine::kernel::held_kernel::first();
-    if let Some(title) = app.window_title.update(name, app.session.is_dirty(), &app.preferences.language, kernel.as_deref()) {
+    // The language shown, not the one chosen: in the browser a chosen language's file comes later.
+    let language = solidcraft_ui_text::effective_language(&app.preferences.language);
+    if let Some(title) = app.window_title.update(name, app.session.is_dirty(), language, kernel.as_deref()) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 }

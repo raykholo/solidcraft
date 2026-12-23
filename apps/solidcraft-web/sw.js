@@ -3,7 +3,9 @@
 // `cargo xtask web-offline` (Trunk's post_build hook) writes the build into the line below: the
 // version (workspace version + a hash of every built file) and the files to keep, each with its
 // SHA-256, and the same as `build.json` next to it. Files the app only fetches when it needs
-// them (the CJK font) aren't kept: they come from the network. Every download is checked
+// them (the CJK font) aren't kept: they come from the network. Of the language files
+// (`languages/`) only the one in use is kept: the page says which that is (LANGUAGE), and an
+// update keeps the new build's file for it with the rest. Every download is checked
 // against its SHA-256: a deployment that lands mid-download (another build's `index.html`) fails
 // the download instead of mixing into the kept build. A new build changes this file, so the
 // browser installs the new worker, which keeps the whole new build before taking over.
@@ -28,7 +30,7 @@
 // Unbuilt (VERSION "dev", as debug builds get it), the worker retires: it drops what a release
 // build kept and unregisters, so `trunk serve` after `trunk serve --release --no-autoreload`
 // shows the development build. Deploying this file unbuilt switches the worker off for everyone.
-/* @build */ const VERSION = "dev", FILES = [];
+/* @build */ const VERSION = "dev", FILES = [], LANGUAGES = [];
 const RETIRE = VERSION === "dev";
 
 const PATH = new URL(self.registration.scope).pathname;
@@ -36,6 +38,9 @@ const CACHE_PREFIX = `solidcraft-app ${PATH} `;
 const CACHE = CACHE_PREFIX + VERSION;
 /** Which build each open page started: page id → cache name (or NETWORK). */
 const PAGES = `solidcraft-app-pages ${PATH}`;
+/** The id of the language the app was last used in, when that language is a file of its own. */
+const LANGUAGE = `solidcraft-app-language ${PATH}`;
+const LANGUAGE_ENTRY = "~language";
 /** A page that came from the network gets its files from there too. */
 const NETWORK = "network";
 const NAVIGATE_TIMEOUT_MS = 4000;
@@ -73,28 +78,40 @@ async function download(file, sha256, mode, signal) {
   return [body, response.headers];
 }
 
+/** The bytes of a file of a build as a response to keep. */
+async function fetched(file, sha256, signal) {
+  // The browser's HTTP cache first (the page has just loaded most files), which saves asking
+  // the server. A copy only counts when its SHA-256 is this build's, so a stale one never mixes
+  // builds; anything else is revalidated with the server (`no-cache`).
+  const cached = await download(file, sha256, "force-cache", signal).catch(() => null);
+  const [body, headers] = cached || (await download(file, sha256, "no-cache", signal));
+  return new Response(body, { headers });
+}
+
+/** The entry of `languages` (a build's language files) for the language in use, if it has a file. */
+async function languageInUse(languages) {
+  const id = await caches.match(url(LANGUAGE_ENTRY), { cacheName: LANGUAGE }).then((r) => r?.text());
+  return id && languages.find((language) => language.id === id);
+}
+
 /**
- * Keep every file of a build (an earlier partial download is resumed, and what a first visit's page
- * already kept is used: index.html puts only files with this build's SHA-256 here); resolves to
- * its cache's name. The first file that fails cancels the others.
+ * Keep every file of a build and the file of the language in use (an earlier partial download is
+ * resumed, and what a first visit's page already kept is used: index.html puts only files with this
+ * build's SHA-256 here); resolves to its cache's name. The first file that fails cancels the others.
  */
-function keep(version, files) {
+function keep(version, files, languages = []) {
   const name = CACHE_PREFIX + version;
   return using(name, async () => {
     const cache = await caches.open(name);
     await cache.delete(url(RETIRED)); // Back in use (a rollback).
     if (await has(name, COMPLETE)) return name;
     const cancel = new AbortController();
+    const language = await languageInUse(languages).catch(() => null);
     const results = await Promise.allSettled(
-      files.map(async ({ file, sha256 }) => {
+      (language ? [...files, language] : files).map(async ({ file, sha256 }) => {
         try {
           if (await cache.match(url(file))) return;
-          // The browser's HTTP cache first (the page has just loaded most files), which saves asking
-          // the server. A copy only counts when its SHA-256 is this build's, so a stale one never mixes
-          // builds; anything else is revalidated with the server (`no-cache`).
-          const cached = await download(file, sha256, "force-cache", cancel.signal).catch(() => null);
-          const [body, headers] = cached || (await download(file, sha256, "no-cache", cancel.signal));
-          await cache.put(url(file), new Response(body, { headers }));
+          await cache.put(url(file), await fetched(file, sha256, cancel.signal));
         } catch (error) {
           cancel.abort();
           throw error;
@@ -126,6 +143,38 @@ async function startedBy(id) {
   return response ? (await response.json()).build : null;
 }
 
+/**
+ * The app in the page `client` uses `language` now (its id, file and SHA-256), or null for one that has
+ * no file: remember that for updates, and keep the file, and no other language's, with the page's build.
+ */
+async function keepLanguage(client, language) {
+  if (language) await (await caches.open(LANGUAGE)).put(url(LANGUAGE_ENTRY), new Response(language.id));
+  else await caches.delete(LANGUAGE);
+  // A page from the network (a first visit) starts offline from this worker's build next time, so that
+  // build's file is the one to keep.
+  const started = await startedBy(client).catch(() => null);
+  const name = started && started !== NETWORK ? started : CACHE;
+  const file = language && name === CACHE ? LANGUAGES.find(({ id }) => id === language.id) : language;
+  await using(name, async () => {
+    if (!(await whole(name))) return;
+    const cache = await caches.open(name);
+    if (file && !(await cache.match(url(file.file)))) await cache.put(url(file.file), await fetched(file.file, file.sha256));
+    for (const request of await cache.keys()) {
+      if (request.url.startsWith(url("languages/")) && !(file && request.url === url(file.file))) await cache.delete(request);
+    }
+  });
+}
+
+/** One at a time, in the order they were said, so the last one is what stays. */
+let languageKept = Promise.resolve();
+self.addEventListener("message", (event) => {
+  const language = event.data?.language;
+  const valid = language === null || ["id", "file", "sha256"].every((key) => typeof language?.[key] === "string");
+  if (RETIRE || !valid) return;
+  languageKept = languageKept.then(() => keepLanguage(event.source?.id, language)).catch(() => {});
+  event.waitUntil(languageKept);
+});
+
 /** The builds open pages use (pages closed since are forgotten). */
 async function inUse() {
   const open = new Set((await self.clients.matchAll({ includeUncontrolled: true })).map((c) => c.id));
@@ -150,7 +199,7 @@ async function sweep() {
 
 self.addEventListener("install", (event) => {
   // Clean up first: a page open for days sees updates (and failed ones) without any launch.
-  const install = () => sweep().catch(() => {}).then(() => keep(VERSION, FILES));
+  const install = () => sweep().catch(() => {}).then(() => keep(VERSION, FILES, LANGUAGES));
   event.waitUntil(RETIRE ? self.skipWaiting() : install().then(() => self.skipWaiting()));
 });
 
@@ -158,7 +207,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       if (RETIRE) {
-        for (const name of await caches.keys()) if (name.startsWith(CACHE_PREFIX) || name === PAGES) await caches.delete(name);
+        for (const name of await caches.keys()) if (name.startsWith(CACHE_PREFIX) || name === PAGES || name === LANGUAGE) await caches.delete(name);
         return self.registration.unregister();
       }
       const older = (await caches.keys()).filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE);
@@ -200,7 +249,9 @@ async function deployed() {
   if (response.status === 404 || response.status === 410) return GONE;
   const build = response.ok ? await response.json() : null;
   const valid = build && typeof build.version === "string" && Array.isArray(build.files);
-  return valid && build.files.every((f) => typeof f.file === "string" && typeof f.sha256 === "string") ? build : null;
+  if (!valid) return null;
+  const languages = Array.isArray(build.languages) ? build.languages : [];
+  return [...build.files, ...languages].every((f) => typeof f.file === "string" && typeof f.sha256 === "string") ? { ...build, languages } : null;
 }
 
 /** Keep the worker alive for `promise` (allowed while the launch is being answered). */
@@ -224,7 +275,7 @@ async function launch(event) {
     return page && page.ok ? [page, NETWORK] : [kept, CACHE];
   }
   if (!build || build.version === VERSION) return [kept, CACHE];
-  const download = keep(build.version, build.files);
+  const download = keep(build.version, build.files, build.languages);
   extend(event, download);
   const name = await within(UPDATE_TIMEOUT_MS, download);
   const page = name && (await caches.match(url("index.html"), { cacheName: name }));

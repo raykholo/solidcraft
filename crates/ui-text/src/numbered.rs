@@ -144,6 +144,40 @@ fn table_fingerprint(table: &[u8]) -> u32 {
     u32_at(table, 4).unwrap_or(0)
 }
 
+/// Every place's text in `table` (`None` where the catalog lacks it), or `None` when it is not a
+/// whole table.
+pub(crate) fn texts(table: &[u8]) -> Option<Vec<Option<&str>>> {
+    let count = u32_at(table, 0)? as usize;
+    let has = table.get(8..8usize.checked_add(count.div_ceil(8))?)?;
+    let offsets = 8 + has.len();
+    let texts = table.get(offsets.checked_add(count.checked_add(1)?.checked_mul(4)?)?..)?;
+    let at = |place: usize| u32_at(table, offsets + place * 4).map(|at| at as usize);
+    (0..count)
+        .map(|place| {
+            let text = std::str::from_utf8(texts.get(at(place)?..at(place + 1)?)?).ok()?;
+            Some((has.get(place / 8)? & (1 << (place % 8)) != 0).then_some(text))
+        })
+        .collect()
+}
+
+/// `table` with each of its texts replaced, for the same ids. `None` when it is not a whole table.
+pub(crate) fn with_texts<'a>(table: &'a [u8], replace: impl Fn(&'a str) -> std::borrow::Cow<'a, str>) -> Option<Vec<u8>> {
+    let texts = texts(table)?;
+    let offsets = 8 + texts.len().div_ceil(8);
+    // The count, the fingerprint and which texts there are stay as they were.
+    let mut out = table.get(..offsets)?.to_vec();
+    let mut body = Vec::new();
+    for text in texts {
+        out.extend_from_slice(&u32::try_from(body.len()).ok()?.to_le_bytes());
+        if let Some(text) = text {
+            body.extend_from_slice(replace(text).as_bytes());
+        }
+    }
+    out.extend_from_slice(&u32::try_from(body.len()).ok()?.to_le_bytes());
+    out.extend_from_slice(&body);
+    Some(out)
+}
+
 /// The text of `msg` in `table`, or `None` when the catalog lacks it, the table was made for
 /// another list of ids, or it is not a table.
 pub(crate) fn lookup(table: &'static [u8], msg: Msg) -> Option<&'static str> {
@@ -215,6 +249,21 @@ mod tests {
         assert_eq!(lookup(table, Msg::checked(4, fingerprint(IDS), "")), None);
         assert_eq!(lookup(table, Msg::checked(0, fingerprint(["ui.cancel"]), "")), None);
         assert_eq!(lookup(leak(encode(&[], |_| None).unwrap()), Msg::checked(0, fingerprint([]), "")), None);
+    }
+
+    #[test]
+    fn a_tables_texts_are_read_and_replaced_in_place() {
+        let table = encode(&IDS, |id| (id != "ui.empty").then_some(id)).unwrap();
+        assert_eq!(texts(&table), Some(vec![Some("ui.cancel"), None, Some("ui.file"), Some("ui.only_english")]));
+        let longer = |id: &str| (id != "ui.empty").then(|| format!("{id}!"));
+        let expected: Vec<Option<String>> = IDS.iter().map(|id| longer(id)).collect();
+        let expected = encode(&IDS, |id| expected[IDS.iter().position(|i| *i == id).unwrap()].as_deref()).unwrap();
+        assert_eq!(with_texts(&table, |text| format!("{text}!").into()), Some(expected));
+        // Cut short, or not a table at all.
+        for cut in 0..table.len() {
+            assert_eq!(texts(&table[..cut]), None, "{cut}");
+        }
+        assert_eq!(texts(&[0xff; 64]), None);
     }
 
     /// A table that is cut short, or is not a table, gives nothing and never panics.

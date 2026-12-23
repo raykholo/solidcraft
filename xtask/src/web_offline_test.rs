@@ -54,7 +54,9 @@
 //!
 //! The stand-in app has a content-named script, a wasm the page fetches itself (served `no-store`),
 //! a `shared.js` whose name is the same in every build (a page must get its own build's), more files under `icons/` than the browser asks for
-//! at once, and an on-demand file under `fonts/` (not kept). Builds v1, v3 and v4 also have the
+//! at once, an on-demand file under `fonts/` (not kept), and two language files, named after their
+//! build: the one in use is kept from the first visit (step 1), served offline (2), and replaced by
+//! the update's own (8, 9); then none is, as for English. Builds v1, v3 and v4 also have the
 //! app's compute worker: the real `compute-worker.js` and a script and wasm for it to run, named
 //! the same in each of them (a worker must get its page's build's, as the page does).
 
@@ -1014,11 +1016,17 @@ pub fn run(root: &Path, site: Option<&str>, required: bool) -> Result<(), String
         return Err(format!("app-v1.wasm was asked for {} times, not once (by the page)", server.app_wasm.load(Ordering::SeqCst)));
     }
     step("online: build v1 starts and is kept for offline use, the app downloaded once", t);
+    // The first visit's page uses a language with a file of its own, as the app does.
+    if site.is_none() {
+        cdp.eval(&format!("window.solidcraftKeepLanguage({}), true", stand_in_language(&v1)?))?;
+        wait_for(&mut cdp, &language_kept_js("de"), "the language in use is kept, and no other", |s| s == true)?;
+    }
 
     server.set(Mode::Refuse);
     step("offline: build v1 starts from the kept copy", launch(&mut cdp, "v1")?);
     if site.is_none() {
         check_compute_bundle(&mut cdp, "v1")?;
+        check_language(&mut cdp, "v1")?;
     }
 
     // The other copy is always online, with build v2.
@@ -1070,6 +1078,13 @@ pub fn run(root: &Path, site: Option<&str>, required: bool) -> Result<(), String
 
     server.set(Mode::Refuse);
     step("offline: build v3 starts from the kept copy", launch(&mut cdp, "v3")?);
+    if site.is_none() {
+        // The update brought its own file for the language, with no page asking for it.
+        check_language(&mut cdp, "v3")?;
+        // Back to English, which has no file: none is kept.
+        cdp.eval("window.solidcraftKeepLanguage(null), true")?;
+        wait_for(&mut cdp, &language_kept_js(""), "no language's file is kept", |s| s == true)?;
+    }
 
     server.set(Mode::Hang);
     let t = launch(&mut cdp, "v3")?;
@@ -1361,6 +1376,43 @@ fn check_compute_bundle(cdp: &mut Cdp, build: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The stand-in's German file in the build in `dir`, as the app names its language to the page.
+fn stand_in_language(dir: &Path) -> Result<Value, String> {
+    let path = dir.join("build.json");
+    let build: Value =
+        std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or_else(|| format!("{}: not readable", path.display()))?;
+    let german = build["languages"].as_array().into_iter().flatten().find(|l| l["id"] == "de");
+    german.cloned().ok_or_else(|| format!("{}: no German file listed", path.display()))
+}
+
+/// Whether the only language files kept for this copy are those of the language `id` (none for "").
+fn language_kept_js(id: &str) -> String {
+    format!(
+        "(async () => {{
+            const at = new URL('languages/', new URL('.', location.href)).href, ids = [];
+            for (const k of await caches.keys()) {{
+                if (!k.startsWith('solidcraft-app ' + new URL('.', location.href).pathname + ' ')) continue;
+                for (const r of await (await caches.open(k)).keys()) if (r.url.startsWith(at)) ids.push(r.url.slice(at.length).split('-')[0]);
+            }}
+            return ids.join() === '{id}';
+        }})()"
+    )
+}
+
+/// Offline, the page gets its own build's file for the language in use, from the kept copy.
+fn check_language(cdp: &mut Cdp, build: &str) -> Result<(), String> {
+    let text = cdp.eval(&format!("fetch('languages/de-{}.lang', {{ cache: 'no-store' }}).then((r) => r.text())", stand_in_digest(build)))?;
+    if text != format!("{build} de\n") {
+        return Err(format!("offline, build {build}'s language file came as {text}"));
+    }
+    Ok(())
+}
+
+/// What the stand-in names a build's language files after.
+fn stand_in_digest(build: &str) -> String {
+    build.bytes().chain(std::iter::repeat(0)).take(8).map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// A stand-in app: a page and a content-named script, as Trunk builds them.
 fn stand_in(dir: &Path, build: &str, registration: &str, loader: &str) -> Result<(), String> {
     let write = |name: &str, text: String| std::fs::write(dir.join(name), text).map_err(|e| format!("{name}: {e}"));
@@ -1389,6 +1441,10 @@ fn stand_in(dir: &Path, build: &str, registration: &str, loader: &str) -> Result
     std::fs::create_dir_all(dir.join("icons")).map_err(|e| format!("icons: {e}"))?;
     for i in 0..CONNECTIONS_PER_SERVER {
         write(&format!("icons/{i}.txt"), format!("{build} {i}\n"))?;
+    }
+    std::fs::create_dir_all(dir.join("languages")).map_err(|e| format!("languages: {e}"))?;
+    for id in ["de", "pt-BR"] {
+        write(&format!("languages/{id}-{}.lang", stand_in_digest(build)), format!("{build} {id}\n"))?;
     }
     std::fs::create_dir_all(dir.join("fonts")).map_err(|e| format!("fonts: {e}"))?;
     write("fonts/on-demand.txt", format!("{build}\n"))

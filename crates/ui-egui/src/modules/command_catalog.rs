@@ -210,7 +210,8 @@ impl TabLayout {
 
 struct CachedTab {
     layout: TabLayout,
-    language: String,
+    /// The language shown, not the one chosen: in the browser a chosen language's file comes later.
+    language: &'static str,
     profile: String,
     variants: crate::sketch_families::Choices,
     bindings: BTreeMap<String, Vec<String>>,
@@ -224,7 +225,7 @@ struct CachedTab {
 impl CachedTab {
     fn matches(&self, app: &SolveApp, layout: &TabLayout, overlay: &StateOverlay) -> bool {
         self.layout == *layout
-            && self.language == app.preferences.language
+            && self.language == solidcraft_ui_text::effective_language(&app.preferences.language)
             && self.profile == app.preferences.keyboard_profile
             && self.variants == app.preferences.sketch_variants
             && self.bindings == app.keymap.custom
@@ -550,7 +551,7 @@ impl Module<SolveApp> for CommandCatalog {
             layout,
             commands,
             description: description.clone(),
-            language: app.preferences.language.clone(),
+            language: solidcraft_ui_text::effective_language(&app.preferences.language),
             profile: app.preferences.keyboard_profile.clone(),
             variants: app.preferences.sketch_variants.clone(),
             bindings: app.keymap.custom.clone(),

@@ -1,0 +1,26 @@
+{
+  "ar": {
+    "web.language_unavailable": "تعذّر تحميل اللغة المختارة، لذلك يبقى التطبيق بالإنجليزية. تحقّق من اتصالك، ثم أعد تحميل الصفحة للمحاولة مرة أخرى."
+  },
+  "de": {
+    "web.language_unavailable": "Die gewählte Sprache konnte nicht geladen werden, daher bleibt die App auf Englisch. Prüfen Sie Ihre Verbindung und laden Sie die Seite neu, um es noch einmal zu versuchen."
+  },
+  "en": {
+    "web.language_unavailable": "The chosen language couldn't be loaded, so the app stays in English. Check your connection, then reload the page to try again."
+  },
+  "he": {
+    "web.language_unavailable": "לא ניתן היה לטעון את השפה שנבחרה, ולכן היישום נשאר באנגלית. בדקו את החיבור ולאחר מכן טענו מחדש את הדף כדי לנסות שוב."
+  },
+  "ja": {
+    "web.language_unavailable": "選択した言語を読み込めなかったため、アプリは英語のままです。接続を確認し、ページを再読み込みしてもう一度お試しください。"
+  },
+  "ko": {
+    "web.language_unavailable": "선택한 언어를 불러올 수 없어 앱이 영어로 유지됩니다. 연결을 확인한 다음 페이지를 새로 고쳐 다시 시도하세요."
+  },
+  "vi": {
+    "web.language_unavailable": "Không thể tải ngôn ngữ đã chọn nên ứng dụng vẫn dùng tiếng Anh. Hãy kiểm tra kết nối rồi tải lại trang để thử lại."
+  },
+  "zh": {
+    "web.language_unavailable": "无法加载所选语言，因此应用仍使用英语。请检查网络连接，然后重新加载页面重试。"
+  }
+}

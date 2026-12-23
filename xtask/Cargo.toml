@@ -17,6 +17,9 @@ resvg = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+# `web-offline`: the browser build's language files, packed as the app's build script packs them
+# (crates/ui-egui/catalogs.rs).
+solidcraft-ui-text = { workspace = true }
 syn = { workspace = true, features = ["visit"] }
 toml = { workspace = true }
 # `plugin-examples --run`: wraps a module as a component, as `wasm-tools component new` does.

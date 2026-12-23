@@ -5,6 +5,15 @@ Japanese, Georgian, Korean, Latvian, Malay, Norwegian Bokmål, Dutch, Polish, Br
 embedded catalog and one registration there; the preferences selector and validation use the same
 registry.
 
+The desktop builds hold every language. The browser build's program holds English only: each other
+language is a file beside the page, `languages/<id>-<hash>.lang`, which the page fetches when the
+language is chosen, at start or in Preferences. The interface is English until the file is there,
+and stays English, with one status message, when it can't be had. `cargo xtask web-offline` writes
+the files and the app's build script embeds their names, both with `crates/ui-egui/catalogs.rs`; the
+hash is of the texts, so a program never takes another version's file. The service worker keeps the
+file of the language in use for offline visits, and an update brings its own. Nothing more is needed
+for a new language or message.
+
 The `language` preference is a registered locale ID, or `system` (the default on a first start):
 the app then matches the system's preferred locales — the OS locale on desktop,
 `navigator.languages` in the browser, read with the `sys-locale` crate — against the registry:

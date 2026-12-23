@@ -151,6 +151,11 @@
         window.fetch = fetchFirst;
         Promise.all(keeping).then(() => navigator.serviceWorker.register("sw.js")).catch(() => {});
       });
+      // The app says which language it uses (src/language_files.rs), null for one it holds itself: the
+      // worker keeps that language's file for offline visits. On a first visit there is no worker yet.
+      window.solidcraftKeepLanguage = (language) => {
+        navigator.serviceWorker.ready.then((registration) => registration.active.postMessage({ language })).catch(() => {});
+      };
     }
     // Install as an app: the browser's offer can come before the app runs, so it is kept here for
     // the app's File ▸ Install app… item (src/install.rs). Installed, the browser makes no more offers.

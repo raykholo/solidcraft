@@ -2,6 +2,9 @@
 //! substitution, the language choice and the per-thread language. Front-end neutral: it holds no
 //! app types and draws nothing.
 //!
+//! A host on the web can leave languages out of its program and fetch each from a file beside its
+//! page when it is chosen ([`Catalog::fetched`]).
+//!
 //! The host installs its catalogs once at startup with [`install`], before the first message is
 //! read. Every lookup searches the installed list; English is the installed catalog with the id
 //! `en` and is the fallback for a message a translation lacks. With nothing installed (or no `en`
@@ -11,7 +14,10 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::sync::OnceLock;
+
+use sha2::Digest as _;
 
 pub mod bidi;
 pub mod numbered;
@@ -99,6 +105,45 @@ pub fn merge_shared(language: &str, messages: &mut Messages) -> Vec<String> {
     both
 }
 
+/// The folder beside a host's web page with the files of the languages its program leaves out
+/// ([`Catalog::fetched`]).
+pub const LANGUAGE_FILES: &str = "languages";
+
+/// How a language file's name ends: `<id>-<16 hex digits>.lang`.
+pub const LANGUAGE_FILE_EXTENSION: &str = ".lang";
+
+/// More than any language's table takes unpacked (Georgian's, the largest, is 1.2 MB), so a broken
+/// file can't take the memory.
+const LARGEST_TABLE: u64 = 16 * 1024 * 1024;
+
+/// Why [`Catalog::provide`] didn't take a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileRefused {
+    /// It isn't a packed language file, or it was cut short.
+    Broken,
+    /// It holds other texts than the ones this program was built with: another version's file.
+    OtherVersion,
+}
+
+impl std::fmt::Display for FileRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Broken => "it is not a whole language file",
+            Self::OtherVersion => "it is another version's",
+        })
+    }
+}
+
+impl std::error::Error for FileRefused {}
+
+/// A fetched language file, unpacked.
+struct Arrived {
+    /// The table of texts in reading order, as the file holds it.
+    reading: Vec<u8>,
+    /// The table in display order, for a language with right-to-left text.
+    shown: Option<Vec<u8>>,
+}
+
 /// One language's messages, parsed from JSON (`{"id": "text", …}`) the first time they are read.
 pub struct Catalog {
     pub id: &'static str,
@@ -108,6 +153,10 @@ pub struct Catalog {
     /// The catalog's table of numbered texts ([`numbered`]) deflated (zlib), or empty when the
     /// host has none.
     packed_table: &'static [u8],
+    /// The name of the file the catalog is fetched from, or empty for an embedded one.
+    file: &'static str,
+    /// What that file held, once the host has provided it.
+    arrived: OnceLock<Arrived>,
     /// [`Self::packed_table`] inflated, the first time it is read.
     table: OnceLock<Vec<u8>>,
     messages: OnceLock<Messages>,
@@ -128,6 +177,8 @@ impl Catalog {
             name,
             source,
             packed_table: &[],
+            file: "",
+            arrived: OnceLock::new(),
             table: OnceLock::new(),
             messages: OnceLock::new(),
             shown: OnceLock::new(),
@@ -149,6 +200,8 @@ impl Catalog {
             name,
             source,
             packed_table,
+            file: "",
+            arrived: OnceLock::new(),
             table: OnceLock::new(),
             messages: OnceLock::new(),
             shown: OnceLock::new(),
@@ -156,6 +209,51 @@ impl Catalog {
             ids: OnceLock::new(),
             ids_fingerprint: OnceLock::new(),
         }
+    }
+
+    /// A language the program leaves out: its texts come from `file` in [`LANGUAGE_FILES`] beside
+    /// the page, which the host fetches when the language is chosen and hands to
+    /// [`Self::provide`]. Until then [`Locale::for_language`] gives English for it. The name ends
+    /// in the start of the SHA-256 of the texts, so it is this version's file and no other's.
+    pub const fn fetched(id: &'static str, name: &'static str, file: &'static str) -> Self {
+        let mut catalog = Self::new(id, name, "");
+        catalog.file = file;
+        catalog
+    }
+
+    /// The name of the file the host fetches this catalog from; `None` for an embedded one.
+    pub fn file(&self) -> Option<&'static str> {
+        (!self.file.is_empty()).then_some(self.file)
+    }
+
+    /// Whether the catalog's texts are here: embedded, or fetched and provided.
+    pub fn is_ready(&self) -> bool {
+        self.file.is_empty() || self.arrived.get().is_some()
+    }
+
+    /// Take the bytes of the catalog's file ([`Self::file`]): from now on the language reads from
+    /// them. Refused, and the language stays unavailable, unless they are exactly the texts the
+    /// file is named after. An embedded catalog, or one that has its file, ignores them.
+    pub fn provide(&self, packed: &[u8]) -> Result<(), FileRefused> {
+        if self.is_ready() {
+            return Ok(());
+        }
+        let mut reading = Vec::new();
+        flate2::read::ZlibDecoder::new(packed).take(LARGEST_TABLE).read_to_end(&mut reading).map_err(|_| FileRefused::Broken)?;
+        let digest: String = sha2::Sha256::digest(&reading).iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+        let named = self.file.strip_suffix(LANGUAGE_FILE_EXTENSION).and_then(|name| name.rsplit_once('-')).map(|(_, digest)| digest);
+        if named != Some(digest.as_str()) {
+            return Err(FileRefused::OtherVersion);
+        }
+        let texts = numbered::texts(&reading).ok_or(FileRefused::Broken)?;
+        let shown = if texts.iter().flatten().any(|text| bidi::has_rtl(text)) {
+            Some(numbered::with_texts(&reading, bidi::visual_template).ok_or(FileRefused::Broken)?)
+        } else {
+            None
+        };
+        // Provided twice at once, both are the same texts.
+        let _ = self.arrived.set(Arrived { reading, shown });
+        Ok(())
     }
 
     /// The messages in reading order, as the catalog holds them. An invalid catalog is logged and
@@ -212,14 +310,17 @@ impl Catalog {
 
     /// The table of numbered texts, inflated the first time it is read; empty when the catalog has
     /// none. A table that does not inflate is logged and reads as empty, so its messages fall back
-    /// to English.
+    /// to English. A fetched catalog's is empty until its file is here.
     fn table(&'static self) -> &'static [u8] {
+        if !self.file.is_empty() {
+            return self.arrived.get().map_or(&[], |file| file.shown.as_deref().unwrap_or(&file.reading));
+        }
         self.table.get_or_init(|| {
             if self.packed_table.is_empty() {
                 return Vec::new();
             }
             let mut table = Vec::new();
-            match std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(self.packed_table), &mut table) {
+            match flate2::read::ZlibDecoder::new(self.packed_table).read_to_end(&mut table) {
                 Ok(_) => table,
                 Err(error) => {
                     log::error!("invalid packed {} message table: {error}", self.id);
@@ -227,6 +328,14 @@ impl Catalog {
                 }
             }
         })
+    }
+
+    /// The table in reading order: [`Self::table`], but for a fetched right-to-left catalog.
+    fn reading_table(&'static self) -> &'static [u8] {
+        match self.arrived.get() {
+            Some(file) => &file.reading,
+            None => self.table(),
+        }
     }
 
     /// The id of `msg`, when it was numbered among this catalog's ids.
@@ -427,7 +536,7 @@ pub fn pin_system_language() {
 }
 
 /// The catalog id a `language` preference resolves to: the saved choice, or the system's for
-/// [`SYSTEM`]. For callers that need the id as text (font fallbacks), not a [`Locale`].
+/// [`SYSTEM`]; English while the choice's file isn't here ([`Locale::for_language`]). For callers that need the id as text (font fallbacks), not a [`Locale`].
 pub fn effective_language(preference: &str) -> &'static str {
     Locale::for_language(preference).0.id
 }
@@ -442,7 +551,17 @@ impl Locale {
         Self(catalog)
     }
 
+    /// The locale for a `language` preference; English while its catalog's file isn't here
+    /// ([`Catalog::is_ready`]), so everything that goes by the language in use, right-to-left
+    /// layout and fonts among it, changes together when the file arrives.
     pub fn for_language(id: &str) -> Self {
+        let chosen = Self::chosen(id);
+        if chosen.0.is_ready() { chosen } else { Self(english()) }
+    }
+
+    /// The locale a `language` preference names, also while its catalog's file isn't here: to show
+    /// which language is chosen, and to fetch its file.
+    pub fn chosen(id: &str) -> Self {
         let id = if id == SYSTEM { system_language().to_string() } else { normalize_legacy_id(id.trim()).replace('_', "-") };
         let catalog = locales().iter().copied().find(|catalog| catalog.id.eq_ignore_ascii_case(&id)).unwrap_or_else(english);
         if cfg!(target_arch = "wasm32") && NO_WEB_FONT.contains(&catalog.id) {
@@ -468,7 +587,7 @@ impl Locale {
     /// This catalog's own text for `id`, as it is shown: from its table when it has one, else from
     /// its JSON. No fall back to English.
     fn own(self, id: &str) -> Option<&'static str> {
-        if self.0.packed_table.is_empty() {
+        if self.0.packed_table.is_empty() && self.0.file.is_empty() {
             return self.0.shown().get(id).map(String::as_str);
         }
         numbered::lookup(self.0.table(), Msg::of(id)?)
@@ -478,12 +597,13 @@ impl Locale {
     /// only: `None` when the language lacks it. What a design stores, where [`Self::text`] is what
     /// egui draws (right-to-left lines in display order). A catalog that embeds its JSON reads it;
     /// one that left it out (a release build) reads its table, which holds reading order for every
-    /// language but a right-to-left one, so those must embed their JSON.
+    /// language but a right-to-left one, so those must embed their JSON. A fetched catalog's file
+    /// holds reading order for every language.
     pub fn reading(self, id: &str) -> Option<&'static str> {
         if !self.0.source.is_empty() {
             return self.0.messages().get(id).map(String::as_str);
         }
-        numbered::lookup(self.0.table(), Msg::of(id)?)
+        numbered::lookup(self.0.reading_table(), Msg::of(id)?)
     }
 
     /// The message with the id `id`: in this language, then in English, then the id itself. For
@@ -751,9 +871,11 @@ mod tests {
     static JAPANESE: Catalog = Catalog::new("ja", "日本語", r#"{"document.save_changes":"{name} への変更を保存しますか？"}"#);
     static HEBREW: Catalog = Catalog::new("he", "עברית", r#"{"ui.cancel":"ביטול חלון"}"#);
     static HINDI: Catalog = Catalog::new("hi", "हिन्दी", r#"{"ui.cancel":"रद्द करें"}"#);
+    /// Left out of the program, and its file never comes.
+    static KOREAN: Catalog = Catalog::fetched("ko", "한국어", "ko-0000000000000000.lang");
     static CHINESE: Catalog = Catalog::new("zh", "中文", "{}");
     static CHINESE_TRADITIONAL: Catalog = Catalog::new("zh-TW", "繁體中文", "{}");
-    static LOCALES: &[&Catalog] = &[&ENGLISH, &GERMAN, &JAPANESE, &HEBREW, &HINDI, &CHINESE, &CHINESE_TRADITIONAL];
+    static LOCALES: &[&Catalog] = &[&ENGLISH, &GERMAN, &JAPANESE, &HEBREW, &HINDI, &KOREAN, &CHINESE, &CHINESE_TRADITIONAL];
 
     fn installed() {
         install(LOCALES);
@@ -798,6 +920,73 @@ mod tests {
         }
     }
 
+    /// A language file's name and bytes, as the build writes them (crates/ui-egui/catalogs.rs).
+    fn language_file(id: &str, texts: &[(&str, &str)]) -> (&'static str, &'static [u8]) {
+        let table = numbered::encode(ENGLISH.ids(), |id| texts.iter().find(|(key, _)| *key == id).map(|(_, text)| *text)).unwrap();
+        let digest: String = sha2::Sha256::digest(&table).iter().take(8).map(|byte| format!("{byte:02x}")).collect();
+        (Box::leak(format!("{id}-{digest}{LANGUAGE_FILE_EXTENSION}").into_boxed_str()), deflated(&table))
+    }
+
+    fn fetched(id: &'static str, file: &'static str) -> &'static Catalog {
+        Box::leak(Box::new(Catalog::fetched(id, "Test", file)))
+    }
+
+    /// A catalog the program leaves out reads as English until its file is provided, then by id
+    /// and by number as an embedded one does, with English where it lacks a text.
+    #[test]
+    fn a_fetched_catalog_reads_english_until_its_file_is_here() {
+        installed();
+        let (file, bytes) = language_file("de", &[("ui.cancel", "Abbrechen")]);
+        let catalog = fetched("de", file);
+        let de = Locale::new(catalog);
+        let cancel = Msg::of("ui.cancel").unwrap();
+        assert_eq!(catalog.file(), Some(file));
+        assert!(!catalog.is_ready());
+        assert_eq!((de.text("ui.cancel"), de.tr(cancel), de.reading("ui.cancel")), ("Cancel", "Cancel", None));
+        assert_eq!(catalog.provide(bytes), Ok(()));
+        assert!(catalog.is_ready());
+        assert_eq!((de.text("ui.cancel"), de.tr(cancel), de.reading("ui.cancel")), ("Abbrechen", "Abbrechen", Some("Abbrechen")));
+        assert_eq!(de.text("ui.open"), "Open");
+        // An embedded catalog has no file and is always there.
+        assert!(GERMAN.is_ready() && GERMAN.file().is_none());
+    }
+
+    /// A file of another version of the app, one cut short and one that is something else (a
+    /// server's own page for a missing file) are refused: the language stays English, and the
+    /// right file is still taken afterwards.
+    #[test]
+    fn a_language_file_of_another_version_is_refused() {
+        installed();
+        let (file, bytes) = language_file("de", &[("ui.cancel", "Abbrechen")]);
+        let (_, other) = language_file("de", &[("ui.cancel", "Abbruch")]);
+        let catalog = fetched("de", file);
+        assert_eq!(catalog.provide(other), Err(FileRefused::OtherVersion));
+        assert_eq!(catalog.provide(b"<!DOCTYPE html>"), Err(FileRefused::Broken));
+        for cut in 0..bytes.len() / 2 {
+            assert!(catalog.provide(&bytes[..cut]).is_err(), "{cut} of {} bytes", bytes.len());
+        }
+        assert!(!catalog.is_ready());
+        assert_eq!(Locale::new(catalog).text("ui.cancel"), "Cancel");
+        assert_eq!(catalog.provide(bytes), Ok(()));
+        assert_eq!(Locale::new(catalog).text("ui.cancel"), "Abbrechen");
+    }
+
+    /// A right-to-left language's file holds reading order, which a design stores; the interface
+    /// gets display order, as from an embedded catalog.
+    #[test]
+    fn a_fetched_right_to_left_catalog_is_shown_in_display_order() {
+        installed();
+        let text = "ביטול חלון";
+        let (file, bytes) = language_file("he", &[("ui.cancel", text), ("ui.open", "")]);
+        let catalog = fetched("he", file);
+        catalog.provide(bytes).unwrap();
+        let he = Locale::new(catalog);
+        assert_eq!(he.text("ui.cancel"), bidi::visual_template(text));
+        assert_eq!(he.reading("ui.cancel"), Some(text));
+        assert_eq!(he.text("ui.open"), "");
+        assert_eq!(he.text("ui.profile"), "Profile");
+    }
+
     #[test]
     fn installed_catalogs_are_looked_up_by_id() {
         installed();
@@ -813,6 +1002,19 @@ mod tests {
         // Installing the same list again changes nothing.
         installed();
         assert_eq!(Locale::for_language("de").text("ui.cancel"), "Abbrechen");
+    }
+
+    /// A chosen language whose file isn't here is English for everything that asks which language
+    /// is in use, and still itself where the choice is shown.
+    #[test]
+    fn a_language_without_its_file_is_english_but_stays_chosen() {
+        installed();
+        assert_eq!(effective_language("ko"), "en");
+        assert_eq!(Locale::for_language("ko").name(), "English");
+        assert_eq!(Locale::chosen("ko").name(), "한국어");
+        assert!(is_supported("ko"));
+        let _ko = scope("ko");
+        assert_eq!(language(), "en");
     }
 
     #[test]

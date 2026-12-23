@@ -260,7 +260,8 @@ impl ViewState {
 struct CachedBar {
     state: ViewState,
     slots: Vec<String>,
-    language: String,
+    /// The language shown, not the one chosen: in the browser a chosen language's file comes later.
+    language: &'static str,
     profile: String,
     bindings: BTreeMap<String, Vec<String>>,
     /// Where the view is and the shortcut preferences the shown keys depend on (#35620).
@@ -404,11 +405,12 @@ impl Module<SolveApp> for ViewNavigation {
     fn placement(&self, app: &SolveApp) -> Arc<Described> {
         let state = ViewState::read(app);
         let prefs = &app.preferences;
+        let language = solidcraft_ui_text::effective_language(&prefs.language);
         let mut displayed = self.displayed.borrow_mut();
         if let Some(bar) = displayed.as_ref()
             && bar.state == state
             && bar.slots == prefs.navigation_bar.slots
-            && bar.language == prefs.language
+            && bar.language == language
             && bar.profile == prefs.keyboard_profile
             && bar.bindings == app.keymap.custom
             && bar.keys == crate::keymap::KeyContext::read(app)
@@ -419,7 +421,7 @@ impl Module<SolveApp> for ViewNavigation {
         *displayed = Some(CachedBar {
             state,
             slots: prefs.navigation_bar.slots.clone(),
-            language: prefs.language.clone(),
+            language,
             profile: prefs.keyboard_profile.clone(),
             bindings: app.keymap.custom.clone(),
             keys: crate::keymap::KeyContext::read(app),
