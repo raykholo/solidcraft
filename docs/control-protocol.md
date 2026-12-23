@@ -1851,3 +1851,8 @@ An empty list means the command has no ribbon placement. These defaults precede
 user customisation and responsive overflow. The existing `label`, `tab`, and
 `panel` fields retain the command's own label and legacy categories; they do not
 describe ribbon placement. MCP field projections can omit `ribbon`.
+
+Plugin-owned Design ribbon tabs use `ui.set {"tab":"<label> · <plugin-id>"}`.
+The stable key is exposed by the tab handles (`tab:<key>`); the displayed label includes a
+translated plugin badge. For example, the Joinery fixture uses `Joinery · joinery`.
+This uses the existing `tab` parameter and never runs a plugin entry.
