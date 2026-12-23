@@ -2022,6 +2022,7 @@ fn opened_url(h: &mut Harness) -> Option<String> {
 }
 
 #[test]
+#[cfg_attr(feature = "solidcat", ignore = "SolidCat has no Report button")]
 fn title_bar_pills_open_their_pages_and_the_x_turns_off_only_that_pill() {
     let mut h = Harness::new();
     h.call("ui.resize", json!({"width":1280,"height":720}));
