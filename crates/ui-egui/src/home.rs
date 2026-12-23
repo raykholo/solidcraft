@@ -11,8 +11,9 @@ use crate::SolveApp;
 use crate::start_page;
 use crate::ui_kit::{PreviewImage, PreviewShadow, PreviewTextures};
 
-/// Complete a host's startup after file and recovery discovery. Called once on desktop
-/// and once browser storage is ready on the web.
+/// Complete a host's startup after file and recovery discovery. Called once on desktop. The web
+/// app starts on Home instead, where the bowl is a sample: it takes seconds to build, and in the
+/// browser that would hold up the page's only thread just when it first shows.
 #[cfg(feature = "solidcat")]
 pub fn open_first_design(app: &mut SolveApp, blocked: bool) {
     if std::mem::replace(&mut app.home.launch_checked, true) {
