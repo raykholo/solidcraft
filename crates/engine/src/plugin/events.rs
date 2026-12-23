@@ -98,9 +98,7 @@ pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, ch
         if runtime_has_panels(&package) && !session.plugin_state.listener_open_plugins.as_ref().is_some_and(|open| open.contains(&id)) {
             continue;
         }
-        if runtime_has_view_listener(&package) && !session.plugin_state.listener_open_plugins.as_ref().is_some_and(|open| open.contains(&id)) {
-            continue;
-        }
+        let view_changed = view_changed && session.plugin_state.listener_open_plugins.as_ref().is_some_and(|open| open.contains(&id));
         // Background execution requires approval of this exact declaration and component.
         if session.plugin_state.grants.get(&id).and_then(|grants| grants.package_hash.as_deref()) != Some(package.approval.as_str()) {
             continue;
@@ -137,22 +135,6 @@ pub fn view_notifications(session: &mut Session, design: Option<DesignToken>, ch
             }
             invoked = true;
             std::sync::Arc::make_mut(&mut session.plugin_state.listener_data).remove(&format!("{id}.{}", listener.entry));
-            let mut scratch = session.scratch();
-            scratch.plugin_state.listener_data = Default::default();
-            scratch.plugin_state.listener_design = Some(design.clone());
-            let mut manifest = package.manifest.clone();
-            let Some(runtime) = manifest.runtime.as_mut() else { continue };
-            // These independent budgets never borrow time/fuel from the action that notified us.
-            runtime.limits.fuel = runtime.limits.fuel.min(FIXED_ENTRY_FUEL);
-            runtime.limits.memory_mib = runtime.limits.memory_mib.min(16);
-            runtime.limits.deadline_ms = runtime.limits.deadline_ms.min(LISTENER_DEADLINE_MS);
-            runtime.limits.stack_kib = Some(runtime.limits.stack_kib.unwrap_or(512).min(512));
-            runtime.permissions.files.clear();
-            // run_package restricts execution groups without changing the grants view.
-            if let Some(entry) = runtime.entries.iter_mut().find(|entry| entry.name == listener.entry) {
-                // The host supplies the event envelope, independently of user entry inputs.
-                entry.input_schema = json!({"type":"object"});
-            }
             let mut event = json!({"design":design});
             if include_links {
                 event["links"] = json!(links);
@@ -264,14 +246,6 @@ fn publish_listener(session: &mut Session, scratch: &Session, plugin: &str, entr
         }
     }
     Ok(())
-}
-
-fn runtime_has_view_listener(package: &Package) -> bool {
-    package
-        .manifest
-        .runtime
-        .as_ref()
-        .is_some_and(|runtime| runtime.listeners.iter().any(|listener| listener.on.iter().any(|on| on == "view.changed")))
 }
 
 fn invoke_listener(session: &mut Session, package: &Package, id: &str, entry: &str, design: Option<DesignToken>, event: &Value) -> Result<()> {

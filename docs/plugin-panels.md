@@ -275,6 +275,8 @@ View changes settle for 100 ms before delivery. Only open panels or workspaces
 receive these events. One worker runs at a time, with changes during that call
 folded into one pending notification. A listener failure stays in its own diagnostics
 and never cancels camera navigation. Existing design listeners keep their subscriptions.
+Design and linked-file notifications keep their own delivery deadline and publish
+independently of camera movement. Settled view notifications run in a separate call.
 
 While the last listener, timer or `on_show` entry to finish has failed, the plugin's panels
 show one line saying the page may be out of date. Any entry's success removes it, including a

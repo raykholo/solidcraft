@@ -40,6 +40,7 @@ pub(crate) struct State {
     observed_sketch: Option<u64>,
     observed_links: Arc<BTreeMap<u64, LinkChange>>,
     pending: Option<(Notification, f64)>,
+    view_due: Option<f64>,
     job: Option<Job>,
     follow_ups: Vec<FollowUp>,
     observed_window: Option<serde_json::Value>,
@@ -116,12 +117,15 @@ impl State {
 
     fn invalidate(&mut self, token: Option<DesignToken>, now: f64) {
         self.observed = token.clone();
-        let (pending, _) = self.pending.get_or_insert_with(|| {
+        let (pending, due) = self.pending.get_or_insert_with(|| {
             (
                 Notification { token: token.clone(), design_changed: false, view_changed: false, links: BTreeMap::new(), panels: Default::default() },
                 now + INTERVAL,
             )
         });
+        if !pending.design_changed && pending.links.is_empty() && pending.panels.is_empty() {
+            *due = now + INTERVAL;
+        }
         pending.token = token;
         pending.design_changed = true;
     }
@@ -131,7 +135,7 @@ impl State {
             return;
         }
         self.observed_view = Some(view);
-        let (pending, due) = self.pending.get_or_insert_with(|| {
+        let (pending, _) = self.pending.get_or_insert_with(|| {
             (
                 Notification {
                     token: self.observed.clone(),
@@ -144,7 +148,7 @@ impl State {
             )
         });
         pending.view_changed = true;
-        *due = now + INTERVAL;
+        self.view_due = Some(now + INTERVAL);
     }
 
     fn observe_links(&mut self, links: Arc<BTreeMap<u64, LinkChange>>, now: f64) {
@@ -155,7 +159,7 @@ impl State {
         // separate so existing design.changed listeners are not invoked by a link check.
         for (component, link) in links.iter() {
             if self.observed_links.get(component) != Some(link) {
-                let (pending, _) = self.pending.get_or_insert_with(|| {
+                let (pending, due) = self.pending.get_or_insert_with(|| {
                     (
                         Notification {
                             token: self.observed.clone(),
@@ -167,6 +171,9 @@ impl State {
                         now + INTERVAL,
                     )
                 });
+                if !pending.design_changed && pending.links.is_empty() && pending.panels.is_empty() {
+                    *due = now + INTERVAL;
+                }
                 pending.links.insert(*component, link.clone());
             }
         }
@@ -180,23 +187,35 @@ impl State {
         let newly_opened: Vec<_> = opened.difference(&self.opened).cloned().collect();
         if !newly_opened.is_empty() {
             let token = self.observed.clone();
-            let (pending, _) = self.pending.get_or_insert_with(|| {
+            let (pending, due) = self.pending.get_or_insert_with(|| {
                 (
                     Notification { token, design_changed: false, view_changed: false, links: BTreeMap::new(), panels: Default::default() },
                     now + INTERVAL,
                 )
             });
+            if !pending.design_changed && pending.links.is_empty() && pending.panels.is_empty() {
+                *due = now + INTERVAL;
+            }
             pending.panels.extend(newly_opened);
         }
         if let Some((pending, _)) = &mut self.pending {
             pending.panels.retain(|panel| opened.contains(panel));
+            if !pending.design_changed && !pending.view_changed && pending.links.is_empty() && pending.panels.is_empty() {
+                self.pending = None;
+            }
         }
         self.opened = opened;
     }
 
     fn retry(&mut self, mut notification: Notification, now: f64) {
         notification.links.retain(|component, link| self.observed_links.get(component) == Some(link));
-        if let Some((pending, _)) = &mut self.pending {
+        if notification.view_changed && self.view_due.is_none() {
+            self.view_due = Some(now + INTERVAL);
+        }
+        if let Some((pending, due)) = &mut self.pending {
+            if !pending.design_changed && pending.links.is_empty() && pending.panels.is_empty() {
+                *due = now + INTERVAL;
+            }
             pending.panels.extend(notification.panels.clone());
             pending.design_changed |= notification.design_changed;
             pending.view_changed |= notification.view_changed;
@@ -209,12 +228,34 @@ impl State {
     }
 
     fn take_notification(&mut self, now: f64) -> Option<Notification> {
-        if self.pending.as_ref().is_some_and(|(_, due)| now >= *due) { self.pending.take().map(|(notification, _)| notification) } else { None }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn waiting(&self) -> bool {
-        self.pending.is_some()
+        let (pending, due) = self.pending.as_mut()?;
+        // Publish design and link results independently of camera settlement. Keeping
+        // view delivery in a separate job also keeps its stale-camera check local.
+        let notification = if now >= *due && (pending.design_changed || !pending.links.is_empty() || !pending.panels.is_empty()) {
+            Notification {
+                token: pending.token.clone(),
+                design_changed: std::mem::take(&mut pending.design_changed),
+                view_changed: false,
+                links: std::mem::take(&mut pending.links),
+                panels: std::mem::take(&mut pending.panels),
+            }
+        } else if pending.view_changed && self.view_due.is_some_and(|due| now >= due) {
+            pending.view_changed = false;
+            self.view_due = None;
+            Notification {
+                token: pending.token.clone(),
+                design_changed: false,
+                view_changed: true,
+                links: BTreeMap::new(),
+                panels: Default::default(),
+            }
+        } else {
+            return None;
+        };
+        if !pending.design_changed && !pending.view_changed && pending.links.is_empty() && pending.panels.is_empty() {
+            self.pending = None;
+        }
+        Some(notification)
     }
 
     /// Any press in this plugin's panels answers what its listener was waiting for.
@@ -236,8 +277,19 @@ impl State {
     }
 
     #[cfg(test)]
+    pub(crate) fn waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Test helper for design and linked-file delivery; drain view-only notifications separately.
+    #[cfg(test)]
     pub(crate) fn take_due(&mut self, now: f64) -> Option<Option<DesignToken>> {
-        self.take_notification(now).map(|notification| notification.token)
+        while let Some(notification) = self.take_notification(now) {
+            if notification.design_changed || !notification.links.is_empty() {
+                return Some(notification.token);
+            }
+        }
+        None
     }
 }
 
@@ -254,6 +306,7 @@ pub(crate) fn observe(app: &mut SolveApp) {
         app.plugins.events.pending = None;
         app.plugins.events.opened.clear();
         app.plugins.events.follow_ups.clear();
+        app.plugins.events.view_due = None;
         app.plugins.events.observed_links = Default::default();
         app.plugins.events.observed_sketch = app.session.active_sketch;
         app.plugins.events.invalidate(Some(token), app.now);
@@ -331,7 +384,7 @@ fn completed(app: &mut SolveApp, job: Job, mut state: AppState) {
     }
     let mut camera = app.cam;
     camera.fov = app.view_fov();
-    if job.camera != camera {
+    if job.notification.view_changed && job.camera != camera {
         observe(app);
         app.plugins.events.retry(job.notification, app.now);
         return;
@@ -406,7 +459,10 @@ fn pointer_used(input: &egui::InputState) -> Option<&'static str> {
 
 /// The view control, the theme and the running tool, for `view.camera`'s `window`.
 fn window(app: &SolveApp, ctx: &egui::Context) -> serde_json::Value {
-    let tool = app.tool.as_ref().map(|tool| serde_json::json!({"command": tool.cmd, "points": tool.pts.len(), "picks": tool.picks.len() + tool.point_picks.len()}));
+    let tool = app
+        .tool
+        .as_ref()
+        .map(|tool| serde_json::json!({"command": tool.cmd, "points": tool.pts.len(), "picks": tool.picks.len() + tool.point_picks.len()}));
     serde_json::json!({
         "navigator": app.preferences.navigator_style,
         "theme": if ctx.global_style().visuals.dark_mode { "dark" } else { "light" },
@@ -662,6 +718,35 @@ mod view_tests {
     use super::*;
 
     #[test]
+    fn camera_changes_do_not_postpone_design_notifications() {
+        let mut state = State::default();
+        state.invalidate(None, 0.0);
+        state.observe_view(serde_json::json!({"yaw": 1}), 0.0);
+        state.observe_view(serde_json::json!({"yaw": 2}), 0.05);
+        state.observe_view(serde_json::json!({"yaw": 3}), 0.1);
+        let design = state.take_notification(0.1).unwrap();
+        assert!(design.design_changed);
+        assert!(!design.view_changed);
+        state.observe_view(serde_json::json!({"yaw": 4}), 0.15);
+        assert!(state.take_notification(0.2).is_none());
+        let view = state.take_notification(0.26).unwrap();
+        assert!(view.view_changed);
+        assert!(!view.design_changed);
+    }
+
+    #[test]
+    fn settled_view_is_delivered_separately_from_design() {
+        let mut state = State::default();
+        state.invalidate(None, 0.0);
+        state.observe_view(serde_json::json!({"yaw": 1}), 0.0);
+        assert!(!state.take_notification(0.11).unwrap().view_changed);
+        let view = state.take_notification(0.11).unwrap();
+        assert!(view.view_changed);
+        assert!(!view.design_changed);
+        assert!(state.take_notification(1.0).is_none());
+    }
+
+    #[test]
     fn view_changes_settle_and_coalesce() {
         let mut state = State::default();
         state.observe_view(serde_json::json!({"yaw": 1}), 0.0);
@@ -697,7 +782,11 @@ mod tests {
         let mut state = State::default();
         state.observe_window(serde_json::json!({"tool": null}), 0.0);
         assert!(state.take_notification(0.2).is_none());
-        for (at, tool) in [(1.0, serde_json::json!({"command": "sketch.line", "points": 0})), (2.0, serde_json::json!({"command": "sketch.line", "points": 1})), (3.0, serde_json::json!(null))] {
+        for (at, tool) in [
+            (1.0, serde_json::json!({"command": "sketch.line", "points": 0})),
+            (2.0, serde_json::json!({"command": "sketch.line", "points": 1})),
+            (3.0, serde_json::json!(null)),
+        ] {
             state.observe_window(serde_json::json!({ "tool": tool }), at);
             state.observe_window(serde_json::json!({ "tool": tool }), at + 0.05);
             assert!(state.take_notification(at + 0.2).unwrap().design_changed);
@@ -762,6 +851,6 @@ mod tests {
         state.observe_panels(Default::default(), 4.0);
         state.observe_panels(opened, 5.0);
         state.observe_panels(Default::default(), 5.01);
-        assert!(state.take_notification(5.2).unwrap().panels.is_empty());
+        assert!(state.take_notification(5.2).is_none());
     }
 }
