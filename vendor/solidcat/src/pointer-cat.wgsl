@@ -215,6 +215,7 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
     let button = save_rect();
     if (ac.a.x != 0.) { mode = s_mode; age = s_age; face = s_face; x = s_x; t = s_t; jump = s_jump; }
     let reduced = sc.reduced_motion > .5;
+    let was = ac.a;
     if (reduced && ac.a.x != 0.) { ac = act_end(ac,2.); }
     else if (ac.a.x == A_CLIMB) {
         if (s_mode != 16. && s_mode != 17.) { ac = climb_update(ac,dt,v); }
@@ -254,11 +255,12 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
             ac = ride_start(act_zero(),x,pointer/rs,select(-1.,1.,pointer.x >= x));
             flags = flags | 1u;
         }
-        // Outings: every so often a cat at rest goes to hide in a hole of the part, or runs up a wall.
+        // Outings: every so often a cat at rest, or one that runs laps and never rests for long, goes to hide in a hole of the part, or runs up a wall.
         let wait = max(20./max(energy,.01),13.);
-        if (ac.a.x == 0. && energy > 0. && !yarn && button.z <= 0. && (mode == 2. || mode == 10.) && b.y == mode && ring(t.w) > wait) {
+        if (ac.a.x == 0. && energy > 0. && !yarn && button.z <= 0. && ring(t.w) > wait && walk.w > 1.5
+            && (((mode == 2. || mode == 10.) && b.y == mode) || (trots() && inside && idle_s > 18./energy && (b.y == 1. || b.y == 6.)))) {
             if (rnd(7.) < .5 && depth_ok()) {
-                ac = hole_start(hole_best(),v,x < v.x*.5);
+                ac = hole_start(hole_pick(rnd(9.)),v,x < v.x*.5);
                 if (ac.a.x != 0.) {
                     ac.a.y = 9.; ac.a.w = select(-1.,1.,ac.h.y >= x);
                     ac.q = vec4f(x,gy-49.*k,ac.h.y,ac.h.x-49.*k);
@@ -288,7 +290,9 @@ let s_mode = mode; let s_age = age; let s_face = face; let s_x = x; let s_t = t;
         if (ac.m.w == 2.) { x = spot; }
         // On free floor in full view, whatever the act did.
         if (!free_at(x)) { x = free_near(x); }
-        goal = x; t.w = stamp_ago(0.); walk.z = face; walk.w = 0.;
+        goal = x; walk.z = face; walk.w = 0.;
+        // (Over a bar in its way is no outing: a cat that runs laps would never get to one.)
+        if (!(trots() && inside && idle_s > 18./energy) || was.x != A_CLIMB || was.y < 11.) { t.w = stamp_ago(0.); }
         age = 0.; b.y = mode;
     }
 ac.m = vec4f(idle_s,idle_f,f32(flags),0.);
