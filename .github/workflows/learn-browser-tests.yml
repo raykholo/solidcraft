@@ -1,0 +1,75 @@
+name: Learn browser check
+# The plugin backend's browser tests, and a compile check of the web app the Learn preview is built from.
+on:
+  push:
+    branches: [lane/cat-learn-b22e-tests]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+jobs:
+  app-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-browser-check
+          cache-on-failure: true
+      - name: Compile check
+        working-directory: apps/solidcraft-web
+        run: |
+          features=$(python3 -c 'import tomllib; d=tomllib.load(open("Cargo.toml","rb"))["features"]["default"]; print(",".join(["solidcat"]+[f for f in d if f!="usage-stats"]+(["plugins"] if "plugins" not in d else [])))')
+          cargo check --target wasm32-unknown-unknown --no-default-features --features "$features"
+          cargo check --target wasm32-unknown-unknown --no-default-features --features "${features#solidcat,}"
+  parts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          cache-on-failure: true
+      - name: The window's plugin and start page tests
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          CARGO_BUILD_JOBS=2 cargo test -p solidcraft-viewport-gpu --lib -- pipeline environment depth_picture || bad=1
+          CARGO_BUILD_JOBS=2 cargo test -p craft-plugin -p solidcraft-ui-kit -p solidcraft-look --lib || bad=1
+          CARGO_BUILD_JOBS=2 cargo test -p solidcraft-engine --lib -- browser_ahead placements ribbon plugin:: || bad=1
+          (cd apps/solidcraft-web && CARGO_BUILD_JOBS=2 cargo test --no-default-features --features solidcat,plugins -- warm autosave protocol recover keep) || bad=1
+          exit ${bad:-0}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: panel-shots-parts
+          path: shots
+  window:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: learn-gpu-tests
+          cache-on-failure: true
+      - name: The window's plugin and start page tests
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+          sudo fallocate -l 16G /mnt/more-swap && sudo chmod 600 /mnt/more-swap && sudo mkswap /mnt/more-swap && sudo swapon /mnt/more-swap
+          CARGO_BUILD_JOBS=2 cargo test -p solidcraft-ui-egui --features solidcat --lib -- cat_ bowl builtin_plugins own_pictures solidcat_pet control_job keep_unsaved line_drag double_esc panel_runtime cat_overlay cat_working kit_host edition featured dimension_centre sketch_moving_click settings_profiles hint the_history_controls recover messages notices home:: catbowl plugin_ lessons shell::tests update::tests preferences about brand deferred history_off_thread panel_runtime documents:: || bad=1
+          exit ${bad:-0}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: panel-shots-window
+          path: shots
