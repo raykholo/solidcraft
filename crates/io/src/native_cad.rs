@@ -35,7 +35,7 @@ pub fn is_freecad_path(path: &str) -> bool {
 /// (a Rhino file can be called `.FCStd`, and a FreeCAD file `.3dm`). Panics inside cadmpeg
 /// become `false`.
 pub fn detects_freecad(bytes: &[u8]) -> bool {
-    solidcraft_cadmpeg::detect(bytes) == Some(solidcraft_cadmpeg::Format::FreeCad)
+    !crate::SLIM_BROWSER && solidcraft_cadmpeg::detect(bytes) == Some(solidcraft_cadmpeg::Format::FreeCad)
 }
 
 /// A file read by cadmpeg into an import kept as B-rep records.
@@ -472,6 +472,9 @@ fn records_read(imported: solidcraft_cadmpeg::Imported) -> RecordsRead {
 /// contents say which of the two it is (a Rhino file can be called `.FCStd`), the name only where
 /// they do not. Panics inside cadmpeg or the reader become errors.
 pub fn native_cad_records(bytes: &[u8], file: &str) -> Result<RecordsRead, String> {
+    if crate::SLIM_BROWSER {
+        return Err(crate::BROWSER_REFUSAL.into());
+    }
     use solidcraft_cadmpeg::Format;
     let name = file_name(file);
     let ext = extension(&name);
@@ -492,6 +495,9 @@ pub fn native_cad_records(bytes: &[u8], file: &str) -> Result<RecordsRead, Strin
 /// it is named from its header as SolidCraft's own reader names it. Panics inside cadmpeg or the
 /// reader become errors.
 pub fn cadmpeg_step_records(bytes: &[u8], file: &str) -> Result<RecordsRead, String> {
+    if crate::SLIM_BROWSER {
+        return Err(crate::BROWSER_REFUSAL.into());
+    }
     let name = file_name(file);
     solidcraft_kernel::guard("cadmpeg STEP import", || step_records(&name, bytes).map_err(solidcraft_kernel::KernelError::Invalid)).map_err(|e| {
         match e {
@@ -519,6 +525,9 @@ fn step_records(name: &str, bytes: &[u8]) -> Result<RecordsRead, String> {
 /// SolidCraft's own IGES reader, chosen by the caller ([`crate::StepReader`]). Panics inside
 /// cadmpeg or the reader become errors.
 pub fn cadmpeg_iges_records(bytes: &[u8], file: &str) -> Result<RecordsRead, String> {
+    if crate::SLIM_BROWSER {
+        return Err(crate::BROWSER_REFUSAL.into());
+    }
     let name = file_name(file);
     if !matches!(extension(&name).as_str(), "igs" | "iges") {
         return Err(format!("{name}: not an IGES file (.igs or .iges)"));
@@ -532,6 +541,9 @@ pub fn cadmpeg_iges_records(bytes: &[u8], file: &str) -> Result<RecordsRead, Str
 /// solids then import as before ([`native_cad_to_step`], or [`native_cad_records`] with the
 /// cadmpeg reader). Rhino files carry no such history.
 pub fn native_cad_design(bytes: &[u8], file: &str) -> Result<NativeDesign, String> {
+    if crate::SLIM_BROWSER {
+        return Err(crate::BROWSER_REFUSAL.into());
+    }
     let name = std::path::Path::new(file).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string());
     let design = solidcraft_kernel::guard("cadmpeg design", || convert::design(&name, bytes).map_err(solidcraft_kernel::KernelError::Invalid))
         .map_err(|e| match e {
@@ -553,6 +565,9 @@ pub fn native_cad_design(bytes: &[u8], file: &str) -> Result<NativeDesign, Strin
 /// is not rebuilt: its solids come in as an Import feature and these sketches beside them. A
 /// sketch that cannot be read is left out with a warning; an error when none can be.
 pub fn native_cad_sketches(bytes: &[u8], file: &str) -> Result<NativeDesign, String> {
+    if crate::SLIM_BROWSER {
+        return Err(crate::BROWSER_REFUSAL.into());
+    }
     let name = std::path::Path::new(file).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string());
     solidcraft_kernel::guard("cadmpeg sketches", || convert::sketches(&name, bytes).map_err(solidcraft_kernel::KernelError::Invalid)).map_err(|e| {
         match e {
@@ -567,6 +582,9 @@ pub fn native_cad_sketches(bytes: &[u8], file: &str) -> Result<NativeDesign, Str
 /// to build: `None` when the file holds a face, or when its design cannot be read (the import's
 /// own error then stands); else the sketches, or why none can be read.
 pub fn native_cad_shapeless_sketches(bytes: &[u8], file: &str) -> Option<Result<NativeDesign, String>> {
+    if crate::SLIM_BROWSER {
+        return None;
+    }
     let name = std::path::Path::new(file).file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| file.to_string());
     solidcraft_kernel::guard("cadmpeg sketches", || Ok(convert::shapeless_sketches(&name, bytes))).ok().flatten()
 }
@@ -644,6 +662,9 @@ pub fn cadmpeg_export(
     quality: crate::MeshQuality,
     format: crate::Format,
 ) -> Result<(Vec<u8>, Vec<String>), String> {
+    if crate::SLIM_BROWSER {
+        return Err(crate::BROWSER_REFUSAL.into());
+    }
     solidcraft_kernel::guard("cadmpeg export", || {
         export::from_design(doc, model, world, bodies, options, file, quality, format).map_err(solidcraft_kernel::KernelError::Invalid)
     })
@@ -674,6 +695,9 @@ pub fn usd_from_design(
 /// could not bring over, and whether the file says Y is up (OpenUSD's default when it says
 /// nothing). Panics inside cadmpeg or the reader become errors.
 pub fn usd_records(bytes: &[u8], file: &str) -> Result<(solidcraft_kernel::ImportRecords, Vec<String>, bool), String> {
+    if crate::SLIM_BROWSER {
+        return Err(crate::BROWSER_REFUSAL.into());
+    }
     let name = file_name(file);
     crate::limits::check(crate::limits::Kind::Step, bytes.len() as u64).map_err(|e| format!("{name}: {e}"))?;
     let imported = solidcraft_cadmpeg::import(bytes, solidcraft_cadmpeg::Format::Usd, &cadmpeg_options(&name)).map_err(|e| e.to_string())?;
@@ -684,6 +708,9 @@ pub fn usd_records(bytes: &[u8], file: &str) -> Result<(solidcraft_kernel::Impor
 /// tree a component plan and the materials the bodies' looks, as a glTF file is read
 /// ([`crate::read_gltf`]); and whether the file says Y is up. Panics inside cadmpeg become errors.
 pub fn read_usd(bytes: &[u8], file: &str) -> crate::Result<(crate::GltfImport, bool)> {
+    if crate::SLIM_BROWSER {
+        return Err(crate::IoError::Invalid(crate::BROWSER_REFUSAL.into()));
+    }
     solidcraft_kernel::guard("cadmpeg USD import", || usd::read(bytes, file).map_err(solidcraft_kernel::KernelError::Invalid)).map_err(|e| match e {
         solidcraft_kernel::KernelError::Invalid(m) => crate::IoError::Invalid(m),
         e => crate::IoError::Invalid(e.to_string()),

@@ -902,6 +902,10 @@ pub fn begin(app: &mut SolveApp, path: &str, insert: bool) {
     if !insert && crate::plugin_menu::offer_import(app, path) {
         return;
     }
+    // Before any question about the file: this build may not read its kind at all.
+    if app.refuse_left_out(path) {
+        return;
+    }
     // An STL or OBJ file states no unit: ask which, then import (see `crate::mesh_units`).
     if crate::mesh_units::ask(app, path, insert) {
         return;
@@ -976,7 +980,7 @@ pub(crate) fn preferred_options(app: &SolveApp, path: &str) -> serde_json::Map<S
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("step") || e.eq_ignore_ascii_case("stp"));
     let cadmpeg_reads = step || solidcraft_engine::io::is_iges_path(path) || solidcraft_engine::io::is_native_cad_path(path);
-    if cadmpeg_reads && app.preferences.cadmpeg_import {
+    if cadmpeg_reads && app.preferences.cadmpeg_import && !solidcraft_engine::io::SLIM_BROWSER {
         out.insert("reader".into(), json!("cadmpeg"));
     }
     out
@@ -1008,6 +1012,10 @@ pub fn begin_request(app: &mut SolveApp, mut request: Request) -> Result<(), Str
         && let Some(reused) = reuse_open(app, &request)
     {
         return if request.reply.is_some() { Ok(()) } else { reused };
+    }
+    if matches!(request.kind, Kind::Open | Kind::Insert) && !request.plugin_import && app.refuse_left_out(&request.path) {
+        request.answer(Err(solidcraft_engine::io::BROWSER_REFUSAL.into()));
+        return Ok(());
     }
     if matches!(request.kind, Kind::Open | Kind::Insert) && !request.plugin_import {
         // After `reuse_open`: an already open tab is kept whatever the import preferences say,

@@ -1011,7 +1011,9 @@ pub(crate) fn file_rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
     if app.session.named_face_selections().next().is_some() {
         cad.push(row("export_step_options", tr!(app, "file_menu.step_options"), "", "export", FileAction::Export("step").enabled(app)));
     }
-    cad.push(row("export_iges", tr!(app, "file_menu.iges"), "", "export", shown));
+    if !solidcraft_engine::io::SLIM_BROWSER {
+        cad.push(row("export_iges", tr!(app, "file_menu.iges"), "", "export", shown));
+    }
     cad.push(row("file.export_view_dxf", tr!(app, "file_menu.view_dxf"), &key("file.export_view_dxf"), "export", shown));
     let mut exports = vec![
         sub("file.menu.cad_2d", tr!(app, "file_menu.cad_2d"), "export", cad),
@@ -1029,10 +1031,13 @@ pub(crate) fn file_rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
             "file.menu.scene",
             tr!(app, "file_menu.scene"),
             "export",
-            vec![
-                row("export_glb", tr!(app, "file_menu.glb"), "", "export", shown),
-                row("export_usd", tr!(app, "file_menu.openusd"), "", "export", shown),
-            ],
+            [
+                Some(row("export_glb", tr!(app, "file_menu.glb"), "", "export", shown)),
+                (!solidcraft_engine::io::SLIM_BROWSER).then(|| row("export_usd", tr!(app, "file_menu.openusd"), "", "export", shown)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         ),
         sub(
             "file.menu.simulation",

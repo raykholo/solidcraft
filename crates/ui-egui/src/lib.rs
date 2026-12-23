@@ -4170,7 +4170,9 @@ impl SolveApp {
             // Like Insert SVG it asks the host for its own kind of file (on the web a file dialog,
             // not the window that also opens and downloads designs), so the file comes straight
             // back here and nothing has to remember which command asked.
-            self.pick_open_many_for(&["3mf", "stl", "obj", "ply", "glb", "gltf", "usd", "usda", "usdc", "usdz"], |app, paths| {
+            let mut extensions = vec!["3mf", "stl", "obj", "ply", "glb", "gltf", "usd", "usda", "usdc", "usdz"];
+            extensions.retain(|e| !solidcraft_engine::io::left_out_path(&format!("file.{e}")));
+            self.pick_open_many_for(&extensions, |app, paths| {
                 mesh_units::insert_chosen(app, paths);
             });
             return;
@@ -5516,6 +5518,9 @@ impl SolveApp {
     /// (`units` of an STL or OBJ file). The web file loader uses it for its own formats that have
     /// no staged open, and answers its request with the result.
     pub fn open_path_with(&mut self, path: &str, options: &serde_json::Map<String, Value>) -> Result<(), String> {
+        if self.refuse_left_out(path) {
+            return Err(solidcraft_engine::io::BROWSER_REFUSAL.into());
+        }
         match documents::reuse_path(self, path) {
             Ok(true) => return Ok(()),
             Err(e) => {
@@ -5668,6 +5673,9 @@ impl SolveApp {
     /// `mesh`: insert it as a mesh whatever its extension says (a PLY with faces). The result is
     /// the insert command's, which the web file loader answers its request with.
     pub fn insert_path_with(&mut self, path: &str, options: &serde_json::Map<String, Value>, mesh: bool) -> Result<(), String> {
+        if self.refuse_left_out(path) {
+            return Err(solidcraft_engine::io::BROWSER_REFUSAL.into());
+        }
         let cmd = if mesh {
             "file.insert_mesh"
         } else if solidcraft_engine::io::is_point_cloud_path(path) {
@@ -5697,6 +5705,16 @@ impl SolveApp {
     /// instead of trying to open it as a design (#18761).
     /// A dropped SVG shows the SVG placement window first, as Insert SVG and File Open do
     /// ([`Self::drop_starts_svg_command`]).
+    /// Says so, and answers true, when `path` is a kind of file this build leaves out
+    /// (`solidcraft_engine::io::left_out_path`).
+    pub(crate) fn refuse_left_out(&mut self, path: &str) -> bool {
+        let left_out = solidcraft_engine::io::left_out_path(path);
+        if left_out {
+            self.set_status(solidcraft_engine::io::BROWSER_REFUSAL, true);
+        }
+        left_out
+    }
+
     pub fn drop_path(&mut self, path: &str) {
         self.drop_paths(&[path.to_string()]);
     }
@@ -5723,6 +5741,9 @@ impl SolveApp {
     }
 
     fn drop_one(&mut self, path: &str, alone: bool) {
+        if self.refuse_left_out(path) {
+            return;
+        }
         if plugin_install::available()
             && std::path::Path::new(path).extension().and_then(std::ffi::OsStr::to_str).is_some_and(|e| e.eq_ignore_ascii_case("zip"))
         {
@@ -7804,3 +7825,21 @@ const STARTED_WITH_VALUES: &[&str] = &[
 /// Command id prefixes `SolveApp::start` handles as a group (Settings profiles open Preferences
 /// on their page), so command search lists their commands too (#9734).
 const STARTED_BY_PREFIX: &[&str] = &["settings.profile."];
+
+#[cfg(test)]
+mod slim_browser_tests {
+    #[test]
+    fn slim_browser_dropping_a_left_out_file_says_so() {
+        if !solidcraft_engine::io::SLIM_BROWSER {
+            return;
+        }
+        for name in ["part.fcstd", "part.3dm", "part.usdz", "part.iges"] {
+            let mut h = crate::scenario::Harness::new();
+            h.app.drop_path(name);
+            let said = h.app.status.as_ref().map(|(text, _, error)| (text.clone(), *error));
+            assert_eq!(said, Some((solidcraft_engine::io::BROWSER_REFUSAL.to_string(), true)), "{name}");
+            let opened = h.app.run("doc.open", serde_json::json!({"path": name}));
+            assert_eq!(opened.err().as_deref(), Some(solidcraft_engine::io::BROWSER_REFUSAL), "{name}");
+        }
+    }
+}
