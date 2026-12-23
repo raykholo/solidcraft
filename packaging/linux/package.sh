@@ -68,6 +68,7 @@ else
     BIN="$CARGO_TARGET_DIR/release"
   fi
 fi
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then solidcat_built "$BIN/solidcraft"; fi
 WORK="$CARGO_TARGET_DIR/linux-package"
 STAGE="$WORK/root"
 rm -rf "$WORK"

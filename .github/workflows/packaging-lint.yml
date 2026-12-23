@@ -62,7 +62,7 @@ jobs:
           }
       - name: XML, desktop entry, AppStream, Flatpak manifest
         run: |
-          xmllint --noout assets/platforms/windows/solidcraft.wxs assets/platforms/windows/solidcraft-registry.wxi assets/platforms/windows/solidcraft.en-us.wxl assets/platforms/macos/*.plist* assets/platforms/linux/*.xml* packaging/windows/policies/*.admx packaging/windows/policies/*/*.adml packaging/macos/policies/*.mobileconfig
+          xmllint --noout assets/platforms/windows/solidcraft.wxs assets/platforms/windows/*.wxi assets/platforms/windows/*.wxl assets/platforms/macos/*.plist* assets/platforms/linux/*.xml* packaging/windows/policies/*.admx packaging/windows/policies/*/*.adml packaging/macos/policies/*.mobileconfig
           # An MSI update installs before it removes the old version, so Start menu pins survive (#9366).
           grep -q 'Schedule="afterInstallExecute"' assets/platforms/windows/solidcraft.wxs
           grep -q 'Id="REINSTALLMODE" Value="amus"' assets/platforms/windows/solidcraft.wxs
@@ -70,7 +70,7 @@ jobs:
           # No advertised shortcuts: their Start menu app ID follows the ProductCode, which changes every build, so pins are dropped on update (#9366).
           ! grep -q 'Advertise="yes"' assets/platforms/windows/solidcraft.wxs || { echo '::error file=assets/platforms/windows/solidcraft.wxs::Advertise="yes": an advertised shortcut loses its Start menu pin on every update; use Advertise="no" (#9366)'; exit 1; }
           # The Start menu shortcut is named "SolidCraft"; a leftover "SolidCraft CAD.lnk" from 0.42 is removed on install. Upgrading straight from 0.30.1 or older can lose the entry until a repair: accepted.
-          grep -q 'Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="SolidCraft"' assets/platforms/windows/solidcraft.wxs || { echo '::error file=assets/platforms/windows/solidcraft.wxs::the Start menu shortcut must stay Name="SolidCraft"'; exit 1; }
+          grep -q 'Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name=".(var.AppName)"' assets/platforms/windows/solidcraft.wxs && grep -qF 'define AppName = "SolidCraft"' assets/platforms/windows/solidcraft.wxs || { echo '::error file=assets/platforms/windows/solidcraft.wxs::the Start menu shortcut must stay Name="SolidCraft"'; exit 1; }
           grep -q 'RemoveFile Id="RemoveStartMenuShortcutCad".*Name="SolidCraft CAD.lnk"' assets/platforms/windows/solidcraft.wxs
           desktop-file-validate assets/platforms/linux/io.tangencylabs.solidcraft.desktop
           desktop-file-validate assets/platforms/linux/io.tangencylabs.solidcraft.workshop-links.desktop

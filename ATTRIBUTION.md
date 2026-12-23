@@ -200,6 +200,8 @@ Editable drawing code, native projects and shipped exports are collected under `
 | assets/platforms/macos/dmg/settings.py | SolidCraft contributors | dmgbuild settings (MIT, https://github.com/dmgbuild/dmgbuild) for the SolidCraft disk image; original settings, no dmgbuild code copied | MIT OR Apache-2.0 |
 | assets/platforms/macos/Info.plist.in | PhotoCraft / SolidCraft contributors | PhotoCraft packaging templates (https://github.com/storytold/photocraft), adapted for SolidCraft | Apache-2.0 |
 | assets/platforms/macos/README.txt | PhotoCraft / SolidCraft contributors | PhotoCraft packaging templates (https://github.com/storytold/photocraft), adapted for SolidCraft | Apache-2.0 |
+| assets/platforms/windows/solidcat.en-us.wxl | SolidCat contributors | the setup wizard's two strings that name the app, for SolidCat's installer; original | MIT OR Apache-2.0 |
+| assets/platforms/windows/solidcat-registry.wxi | SolidCat contributors | the registry values of SolidCat's installer; original | MIT OR Apache-2.0 |
 | assets/platforms/windows/solidcraft.en-us.wxl | PhotoCraft / SolidCraft contributors | PhotoCraft packaging templates (https://github.com/storytold/photocraft), adapted for SolidCraft | Apache-2.0 |
 | assets/platforms/windows/solidcraft.wxs | PhotoCraft / SolidCraft contributors | PhotoCraft packaging templates (https://github.com/storytold/photocraft), adapted for SolidCraft | Apache-2.0 |
 | crates/viewport-gpu/shaders/viewport.wgsl | SolidCraft contributors | Original SolidCraft resource data or drawing code, collected without redesign | MIT OR Apache-2.0 |
@@ -225,6 +227,8 @@ Editable drawing code, native projects and shipped exports are collected under `
 | assets/styles/web/loading-logo-solidcat.svg | SolidCat contributors | SolidCat's loading animation: the cat-ear cube of assets/icons/app/solidcat drawn as paths, with the name; original drawing and animation | MIT OR Apache-2.0 |
 | assets/styles/web/loading-solidcat.css | SolidCat contributors | SolidCat's loading screen colours, taken from its two themes; original | MIT OR Apache-2.0 |
 | assets/icons/app/solidcat/solidcat.svg | SolidCat contributors | the cat-ear cube of assets/icons/app/solidcat drawn as paths, without the name (the faces of loading-logo-solidcat.svg); original | MIT OR Apache-2.0 |
+| assets/icons/app/solidcat/link-preview.png | SolidCat contributors | the picture link previews show for SolidCat's page (1200 x 630): the cat-ear cube of solidcat.svg and the sitting cat of vendor/solidcat/art/make_cat.py, with the name and one line in IBM Plex Sans; drawn by make_link_preview.py beside it; original | MIT OR Apache-2.0 |
+| assets/icons/app/solidcat/make_link_preview.py | SolidCat contributors | authoring script that draws link-preview.png (Pillow and ImageMagick); not part of any build; original | MIT OR Apache-2.0 |
 | assets/styles/web/loading.css | SolidCraft contributors | Original SolidCraft resource data or drawing code, collected without redesign | MIT OR Apache-2.0 |
 | crates/io/src/native_cad/fixtures/block.FCStd | SolidCraft contributors | original 10 × 20 × 30 mm test box saved by FreeCAD 1.1.4 run as an external program (`make_block_fcstd.py` beside it); no third-party geometry | MIT OR Apache-2.0 |
 | crates/io/src/native_cad/fixtures/swept.FCStd | SolidCraft contributors | original revolved and extruded test solids, each with a moved copy, saved by FreeCAD 26.3 run as an external program (`make_swept_fcstd.py` beside it); no third-party geometry | MIT OR Apache-2.0 |

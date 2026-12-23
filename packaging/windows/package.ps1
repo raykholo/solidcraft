@@ -220,12 +220,17 @@ if (-not (Test-Path $Icon)) { throw "Missing package icon: $Icon" }
 
 # ---- MSI ---------------------------------------------------------------------------------------
 $Msi = Join-Path $Dist "solidcraft-$Version-windows-$Arch.msi"
+# SolidCat's installer is a product of its own: name, folder, upgrade code (solidcraft.wxs).
+$WixEdition = @()
+if ($env:SOLIDCRAFT_EDITION -eq 'solidcat') {
+  $WixEdition = @('-d', 'SolidCat=1', '-loc', (Join-Path $Root 'assets/platforms/windows/solidcat.en-us.wxl'))
+}
 if (-not $PortableOnly) {
 Invoke-Native 'wix build' {
   wix build (Join-Path $Root 'assets/platforms/windows/solidcraft.wxs') -arch $Arch `
     -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext `
     -culture en-US -loc (Join-Path $Root 'assets/platforms/windows/solidcraft.en-us.wxl') `
-    -d "Version=$MsiVersion" -d "DisplayVersion=$Version" -d "SortableVersion=$SortableVersion" -d "BinDir=$Stage" -d "IconPath=$Icon" `
+    -d "Version=$MsiVersion" -d "DisplayVersion=$Version" -d "SortableVersion=$SortableVersion" -d "BinDir=$Stage" -d "IconPath=$Icon" @WixEdition `
     -o $Msi
 }
 Invoke-Native 'MSI shortcut icon validation (ICE50)' {

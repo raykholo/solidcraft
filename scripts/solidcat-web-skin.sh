@@ -21,9 +21,24 @@ step="page names"
 solidcat_replace "$step" "$page" 1 '<title>SolidCraft</title>' '<title>SolidCat</title>'
 solidcat_replace "$step" "$page" 1 'content="SolidCraft"' 'content="SolidCat"'
 solidcat_replace "$step" "$page" 2 'content="SolidCraft: try it in your browser"' 'content="SolidCat: try it in your browser"'
-solidcat_replace "$step" "$page" 2 'alt" content="SolidCraft: ' 'alt" content="SolidCat: '
 solidcat_replace "$step" "$page" 1 'aria-label="Loading SolidCraft"' 'aria-label="Loading SolidCat"'
 solidcat_replace "$step" "$page" 1 'SolidCraft failed to start' 'SolidCat failed to start'
+
+# What chat apps and social sites show for a link to the page: SolidCat's own address, words, and
+# picture (assets/icons/app/solidcat/make_link_preview.py draws it). They need whole addresses.
+step="link preview"
+site="https://raykholo.github.io/solidcat/"
+about="Open-source parametric CAD with a cat, in your browser or on your desktop."
+solidcat_replace "$step" "$page" 3 'content="Open-source parametric CAD built in Rust. Desktop, browser, and MCP for AI agents."' "content=\"$about\""
+solidcat_replace "$step" "$page" 1 'rel="canonical" href="https://solidcraft.io/"' "rel=\"canonical\" href=\"$site\""
+solidcat_replace "$step" "$page" 1 'property="og:url" content="https://app.solidcraft.io/"' "property=\"og:url\" content=\"$site\""
+solidcat_copy "$step" "$icons/link-preview.png" "$dir/link-preview.png"
+solidcat_replace "$step" "$page" 1 'property="og:image" content="https://docs.solidcraft.io/og.png"' "property=\"og:image\" content=\"${site}link-preview.png\""
+solidcat_replace "$step" "$page" 1 'name="twitter:image" content="https://docs.solidcraft.io/og.png"' "name=\"twitter:image\" content=\"${site}link-preview.png\""
+solidcat_replace "$step" "$page" 1 'property="og:image:width" content="1280"' 'property="og:image:width" content="1200"'
+solidcat_replace "$step" "$page" 1 'property="og:image:height" content="640"' 'property="og:image:height" content="630"'
+solidcat_replace "$step" "$page" 2 'alt" content="SolidCraft: open-source parametric CAD built in Rust"' \
+  'alt" content="SolidCat: a cube with cat ears and an orange cat sitting beside it"'
 
 step="installed app names"
 solidcat_replace "$step" "$manifest" 1 '"name": "SolidCraft"' '"name": "SolidCat"'
@@ -65,6 +80,7 @@ solidcat_expect "$step" "$page" 1 '<style id="solidcat_loading">'
 
 # Nothing left over: a name or a logo SolidCraft's page gained since the steps above were written.
 solidcat_expect "leftover names" "$page" 0 'SolidCraft'
+solidcat_expect "leftover addresses" "$page" 0 'solidcraft.io'
 # The app itself (.wasm) is left out: packaging/tests/solidcat_marks_test.py holds its source to
 # our marks, and the scan of a debug build's hundreds of megabytes would hold up `trunk serve`.
 step="leftover marks"

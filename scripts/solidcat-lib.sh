@@ -74,6 +74,18 @@ solidcat_icon_set() {
     "$1/assets/platforms/macos/dmg/background-solidcat.tiff"
 }
 
+# solidcat_built <program>...: each was compiled with the feature solidcat. Its icon and its name in
+# the window come from that feature, not from the package. The text is SOLIDCAT_MARK in
+# apps/solidcraft/src/lib.rs; it is read from the file, so a program for another system is checked too.
+solidcat_built() {
+  local program
+  solidcat_need "program" "$@"
+  for program in "$@"; do
+    LC_ALL=C grep -aqF 'solidcraft-edition:solidcat' "$program" ||
+      solidcat_fail "program" "$program was built without the solidcat feature."
+  done
+}
+
 # solidcat_freedesktop_names <applications folder> <metainfo file> <app id>: SolidCat's name in the
 # desktop entries and the software center's page. Its screenshots show SolidCraft: they are left out.
 # The desktop ids and the window class stay: they are the program's own app id.

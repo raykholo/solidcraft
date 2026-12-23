@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The setup wizard's strings that name the app, for SolidCat. Given with solidcraft.en-us.wxl, whose
+  strings of these ids are marked Overridable.
+-->
+<WixLocalization Culture="en-US" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="SolidcraftScopeDlgTitle" Value="{\WixUI_Font_Title}Who is SolidCat for?" />
+  <String Id="SolidcraftScopeDlgPerUserDescription" Value="Installs in your own folder (AppData\Local\Programs\SolidCat), with no administrator needed. The Start menu entry and the &quot;Open with&quot; entries are set up for your account only." />
+</WixLocalization>

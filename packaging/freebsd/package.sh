@@ -47,6 +47,7 @@ fi
 WORK="$CARGO_TARGET_DIR/freebsd-package"
 STAGE="$WORK/$BASENAME"
 BIN="$CARGO_TARGET_DIR/release"
+if [ "${SOLIDCRAFT_EDITION:-}" = solidcat ]; then solidcat_built "$BIN/solidcraft"; fi
 rm -rf "$WORK"
 
 # FreeBSD's install(1) has no -D: create the directories first.

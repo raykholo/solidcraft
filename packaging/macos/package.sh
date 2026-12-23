@@ -194,6 +194,7 @@ if [ -n "$BUILD_ONLY" ]; then
   esac
   echo "==> SolidCraft $VERSION for macOS ($BUILD_ONLY, build only)"
   (cd "$ROOT" && cargo build --release --locked -p solidcraft -p solidcraft-cli -p solidcraft-quicklook --target "$BUILD_ONLY")
+  if [ "$BUNDLE_NAME" = SolidCat ]; then solidcat_built "$CARGO_TARGET_DIR/$BUILD_ONLY/release/solidcraft"; fi
   write_symbols "$BUILD_ONLY"
   exit 0
 fi
@@ -204,6 +205,10 @@ if [ "$SKIP_BUILD" = 0 ]; then
   for t in "${TARGETS[@]}"; do args+=(--target "$t"); done
   (cd "$ROOT" && cargo build --release --locked -p solidcraft -p solidcraft-cli -p solidcraft-quicklook "${args[@]}")
   for t in "${TARGETS[@]}"; do write_symbols "$t"; done
+fi
+if [ "$BUNDLE_NAME" = SolidCat ]; then
+  # Each architecture on its own: one built without the feature would hide in a universal app.
+  for t in "${TARGETS[@]}"; do solidcat_built "$CARGO_TARGET_DIR/$t/release/solidcraft"; done
 fi
 
 assert_macho_archs() {
