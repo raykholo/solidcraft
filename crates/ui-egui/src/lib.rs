@@ -7843,4 +7843,153 @@ mod slim_browser_tests {
             assert_eq!(opened.err().as_deref(), Some(solidcraft_engine::io::BROWSER_REFUSAL), "{name}");
         }
     }
+
+    #[test]
+    fn slim_browser_keeps_parameter_checks_and_the_lessons_commands() {
+        use serde_json::json;
+        if !solidcraft_engine::io::SLIM_BROWSER {
+            return;
+        }
+        let mut h = crate::scenario::Harness::new();
+        let wrong = h.app.session.execute("solid.box", &json!({"length": true, "width": 1, "height": 1}));
+        let wrong = wrong.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(wrong.contains("length"), "{wrong}");
+        h.app.session.param_check = solidcraft_engine::schema::ParamCheck::Strict;
+        let typo = h.app.session.execute("solid.box", &json!({"length": 1, "width": 1, "height": 1, "hieght": 2}));
+        let typo = typo.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(typo.contains("unknown key `hieght`; did you mean `height`?"), "{typo}");
+        h.app.session.param_check = solidcraft_engine::schema::ParamCheck::Off;
+        let described = h.app.session.execute("engine.describe", &json!({"command": "solid.box"})).unwrap();
+        assert_eq!(described["output"], json!(true));
+        assert!(described["input"]["properties"]["height"].is_object(), "{described}");
+        for id in LESSON_COMMANDS {
+            assert!(solidcraft_engine::find_command(id).is_some(), "{id}");
+        }
+        h.app.session.execute("construct.plane", &json!({"refs": [{"plane": "XY"}], "with": {"offset": 10}})).unwrap();
+    }
+
+    const LESSON_COMMANDS: &[&str] = &[
+        "assembly.bom",
+        "assembly.mass_properties",
+        "browser.visibility",
+        "component.from_bodies",
+        "component.list",
+        "component.mirror",
+        "config.activate",
+        "config.column",
+        "config.row",
+        "config.table",
+        "construct.plane",
+        "construct.plane.at_angle",
+        "document.inspect",
+        "drawing.balloon.add",
+        "drawing.create",
+        "drawing.dimension.add",
+        "drawing.inspect",
+        "drawing.list",
+        "drawing.open",
+        "drawing.sheet.set",
+        "drawing.table.add",
+        "drawing.view.break",
+        "drawing.view.detail",
+        "drawing.view.inspect",
+        "drawing.view.section",
+        "explode.create",
+        "explode.list",
+        "explode.show",
+        "face.delete",
+        "frame.end_cap",
+        "frame.gusset",
+        "frame.member",
+        "frame.trim",
+        "gear.insert",
+        "inspect.clearance",
+        "inspect.holes",
+        "inspect.interference",
+        "joint.as_built",
+        "joint.create",
+        "joint.drive",
+        "joint.gear",
+        "joint.list",
+        "material.assign",
+        "occurrence.ground",
+        "parameters.add",
+        "parameters.change",
+        "parameters.list",
+        "parts.fastener",
+        "parts.resize",
+        "plastic.boss",
+        "plastic.lip",
+        "plastic.snap_fit",
+        "sheet.flange",
+        "sheet.flat_pattern",
+        "sheet.fold",
+        "sheet.hem",
+        "sheet.manage_rules",
+        "sheet.path_flange",
+        "sheet.refold",
+        "sheet.rules",
+        "sheet.tab",
+        "sheet.unfold",
+        "sketch.arc.tangent",
+        "sketch.arc.three_point",
+        "sketch.cancel",
+        "sketch.circle.center",
+        "sketch.create",
+        "sketch.dimension",
+        "sketch.fillet",
+        "sketch.finish",
+        "sketch.inspect",
+        "sketch.line",
+        "sketch.offset",
+        "sketch.pattern.circular",
+        "sketch.polygon.inscribed",
+        "sketch.rectangle.rounded",
+        "sketch.rectangle.two_point",
+        "sketch.slot.center_to_center",
+        "sketch.text",
+        "sketch.trim",
+        "solid.box",
+        "solid.chamfer",
+        "solid.coil",
+        "solid.combine",
+        "solid.cone",
+        "solid.cylinder",
+        "solid.draft",
+        "solid.extrude",
+        "solid.fillet",
+        "solid.hole",
+        "solid.loft",
+        "solid.mirror",
+        "solid.move",
+        "solid.offset_face",
+        "solid.pattern.circular",
+        "solid.pattern.path",
+        "solid.pattern.rectangular",
+        "solid.press_pull",
+        "solid.revolve",
+        "solid.rib",
+        "solid.scale",
+        "solid.shell",
+        "solid.sphere",
+        "solid.split_body",
+        "solid.sweep",
+        "solid.thread",
+        "solid.web",
+        "surface.extend",
+        "surface.extrude",
+        "surface.patch",
+        "surface.stitch",
+        "surface.thicken",
+        "timeline.edit",
+        "timeline.inspect",
+        "timeline.redefine",
+        "timeline.roll_to",
+        "view.fit",
+        "view.front",
+        "view.home",
+        "view.isometric",
+        "view.right",
+        "view.top",
+    ];
 }
